@@ -823,7 +823,7 @@ type menuItem struct{ Name, Desc, Group string }
 var sessionCommands = []menuItem{
 	{"config", "All settings, changed right here", "SESSION"},
 	{"model", "Switch model or set the vision model", "SESSION"}, {"mode", "Ask, Auto or Full", "SESSION"},
-	{"effort", "Reasoning effort: low, medium, xhigh", "SESSION"}, {"agents", "How many subagents may run at once", "SESSION"},
+	{"effort", "Reasoning level, from the model's own list", "SESSION"}, {"agents", "How many subagents may run at once", "SESSION"},
 	{"connect", "Servers, tools, keys", "SESSION"},
 	{"context", "What fills the context", "SESSION"}, {"compact", "Summarise older turns now", "SESSION"},
 	{"undo", "Restore the last turn's files", "SESSION"}, {"rewind", "Go back to before an earlier message", "SESSION"},

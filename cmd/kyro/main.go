@@ -69,7 +69,7 @@ Usage:
   kyro --continue, -c     reopen the last session in this folder
   kyro --resume           pick an earlier session in this folder
   kyro -C <folder>        start in another folder
-  kyro --effort <level>   reasoning effort for this session (low, medium, xhigh)
+  kyro --effort <level>   reasoning level for this session (low … max, as the model offers)
   kyro --agents <n>       subagents for this session (0 turns them off)
   kyro -p "task" --output json   one task, result as JSON for scripts
   kyro sessions           list the sessions in this folder
@@ -96,7 +96,7 @@ func run() error {
 	trust := fs.Bool("trust", false, "trust this folder without asking (headless)")
 	resume := fs.Bool("resume", false, "pick an earlier session to reopen")
 	dir := fs.String("C", "", "start in this folder")
-	effort := fs.String("effort", "", "reasoning effort for this session: low, medium or xhigh")
+	effort := fs.String("effort", "", "reasoning level for this session, as the model offers")
 	agents := fs.Int("agents", -1, "subagents for this session (0 turns them off)")
 	output := fs.String("output", "text", "with -p: text or json")
 	if err := fs.Parse(os.Args[1:]); err != nil {

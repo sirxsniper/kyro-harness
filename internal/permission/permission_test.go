@@ -80,6 +80,7 @@ func TestToolModeTable(t *testing.T) {
 		{"ask_user", map[string]any{"question": "?"}, CatOther, d3{Allow, Allow, Allow}},
 		{"save_memory", map[string]any{"fact": "x"}, CatOther, d3{Allow, Allow, Allow}},
 		{"verify", nil, CatOther, d3{Allow, Allow, Allow}},
+		{"agent", map[string]any{"role": "reviewer", "task": "review the change"}, CatOther, d3{Allow, Allow, Allow}},
 		{"github__create_issue", map[string]any{"title": "x"}, CatOther, d3{AskUser, AskUser, Allow}},
 		{"some_new_tool", nil, CatOther, d3{AskUser, AskUser, Allow}},
 		{"run_shell_command", map[string]any{"command": "ls -la"}, CatShell, d3{Allow, Allow, Allow}},

@@ -203,9 +203,11 @@ type Checker struct {
 	ToolCategories map[string]Category
 }
 
-// Tools that never need a question: they only touch the harness's own state
-// or run the project's own checks.
+// Tools that never need a question: they only touch the harness's own state,
+// run the project's own checks, or start a subagent (whose every step is
+// judged by the same checker).
 var helperTools = map[string]bool{
+	"agent":       true,
 	"todo_write":  true,
 	"workflow":    true,
 	"ask_user":    true,
