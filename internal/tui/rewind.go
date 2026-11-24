@@ -21,6 +21,7 @@ func (m *model) cmdRewind() tea.Cmd {
 	if len(turns) == 0 {
 		return m.say("Nothing to go back to yet.", "info")
 	}
+	labelMax := min(max(m.width-40, 20), 70)
 	var items []pickItem
 	for i := len(turns) - 1; i >= 0 && len(items) < 30; i-- {
 		t := turns[i]
@@ -33,9 +34,9 @@ func (m *model) cmdRewind() tea.Cmd {
 		case !t.HasConversation():
 			detail += " · files only"
 		}
-		items = append(items, pickItem{Label: truncate(firstLineOf(t.Text), 50), Detail: detail, Value: i})
+		items = append(items, pickItem{Label: truncate(firstLineOf(t.Text), labelMax), Detail: detail, Value: i})
 	}
-	m.pick = &picker{title: "Go back to before which message?", items: items, onPick: func(it pickItem) tea.Cmd {
+	m.pick = &picker{title: "Go back to before which message?", items: items, labelMax: labelMax, onPick: func(it pickItem) tea.Cmd {
 		return m.rewindChoose(it.Value.(int))
 	}}
 	return nil

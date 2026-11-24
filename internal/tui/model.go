@@ -118,6 +118,7 @@ type picker struct {
 	sel      int
 	onPick   func(it pickItem) tea.Cmd
 	required bool // esc quits instead of closing (folder trust)
+	labelMax int  // widest label column (default 34)
 }
 
 type model struct {
@@ -1006,7 +1007,11 @@ func (m *model) viewPicker() string {
 	for _, it := range p.items {
 		labelW = max(labelW, lipgloss.Width(it.Label))
 	}
-	labelW = min(labelW, 34)
+	labelMax := 34
+	if p.labelMax > 0 {
+		labelMax = p.labelMax
+	}
+	labelW = min(labelW, labelMax)
 	for i, it := range p.items {
 		line := it.Label
 		if it.Detail != "" {

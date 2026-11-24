@@ -50,13 +50,14 @@ func (m *model) shellDone(msg shellDoneMsg) tea.Cmd {
 		m.endRun()
 	}
 	ev := agent.Event{Kind: agent.EvToolEnd, Tool: "run_shell_command", Summary: msg.command,
-		Display: msg.res.Display, Output: msg.res.Content, IsError: msg.res.IsError}
+		Display: msg.res.Display, Output: agent.ShellOutput(msg.res.Content), IsError: msg.res.IsError}
 	m.lastTool = &ev
 	m.a.AddNote(agent.ShellNote(msg.command, msg.res, msg.stopped))
 	cmds := []tea.Cmd{m.emit(func(w int) string { return renderToolEnd(ev, w, false) })}
 	if msg.stopped {
 		cmds = append(cmds, m.say("Stopped the command.", "warn"))
 	}
+	cmds = append(cmds, m.emit(static("")))
 	if next := m.takeQueued(); next != "" {
 		cmds = append(cmds, m.startTurn(next))
 	}

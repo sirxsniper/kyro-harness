@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
@@ -45,7 +46,7 @@ func TestRewindCutsConversationBeforeTheTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.ToLower(msg), "removed that message") {
+	if !strings.Contains(msg, "conversation is back to before that message") {
 		t.Fatalf("unexpected message %q", msg)
 	}
 	msgs := a.Messages()
@@ -103,7 +104,7 @@ func TestRewindRestoresFiles(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "new.txt")); err == nil {
 		t.Fatal("new file not removed")
 	}
-	if !strings.Contains(msg, "removed 1 new file") {
+	if !strings.Contains(msg, "1 file restored, 1 new file removed") || !strings.Contains(msg, "conversation is kept") {
 		t.Fatalf("message %q", msg)
 	}
 	// files only: the conversation stays, with a note
@@ -172,6 +173,11 @@ func TestShellRunsInTheProject(t *testing.T) {
 	res := a.Shell(context.Background(), "ls")
 	if res.IsError || !strings.Contains(res.Content, "here.txt") || !strings.Contains(res.Display, "exit 0") {
 		t.Fatalf("got %+v", res)
+	}
+	a.env.Tree = func() string { return time.Now().String() } // every look sees a change
+	a.Shell(context.Background(), "touch made.txt")
+	if a.State().Unverified() {
+		t.Fatal("the user's own command must not make Kyro's work unverified")
 	}
 }
 

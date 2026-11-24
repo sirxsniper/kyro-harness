@@ -98,13 +98,13 @@ func (a *Agent) Rewind(i int, files, conversation bool) (string, error) {
 	if conversation && !t.HasConversation() {
 		return "", errors.New("that part of the conversation has been summarised and cannot be cut back")
 	}
-	var done []string
+	counts := ""
 	if files {
 		restored, removed, err := a.cfg.Snap.Restore(t.Snap)
 		if err != nil {
 			return "", err
 		}
-		done = append(done, fmt.Sprintf("restored %s and removed %s", plural(restored, "file"), plural(removed, "new file")))
+		counts = fmt.Sprintf("%s restored, %s removed", plural(restored, "file"), plural(removed, "new file"))
 	}
 	if conversation {
 		a.mu.Lock()
@@ -115,7 +115,6 @@ func (a *Agent) Rewind(i int, files, conversation bool) (string, error) {
 		msgs := append([]provider.Message(nil), a.msgs...)
 		a.mu.Unlock()
 		a.cfg.Log.Reset(msgs)
-		done = append(done, "removed that message and everything after it from the conversation")
 	}
 	a.cfg.Log.Event("rewind", map[string]any{"turn": i, "files": files, "conversation": conversation})
 	switch {
@@ -124,8 +123,13 @@ func (a *Agent) Rewind(i int, files, conversation bool) (string, error) {
 	case conversation && !files:
 		a.add(provider.Message{Role: "user", Content: "[Kyro] The user went back to this point of the conversation. Files changed after it were kept as they are now; read files again before editing them."})
 	}
-	s := strings.Join(done, "; ")
-	return strings.ToUpper(s[:1]) + s[1:] + ".", nil
+	switch {
+	case files && conversation:
+		return "Files and conversation are back to before that message (" + counts + ").", nil
+	case files:
+		return "Files are back to before that message (" + counts + "); the conversation is kept.", nil
+	}
+	return "The conversation is back to before that message; the files are kept as they are.", nil
 }
 
 // cutAt keeps the messages before index i.
@@ -155,7 +159,9 @@ func (a *Agent) AddNote(text string) {
 // Shell runs a command the user typed (with !) in the project, without the
 // model and without asking for permission.
 func (a *Agent) Shell(ctx context.Context, command string) tools.Result {
-	res := tools.RunShell{}.Run(ctx, a.env, map[string]any{"command": command})
+	env := *a.env
+	env.Tree = nil // what the user changes does not make Kyro's own work unverified
+	res := tools.RunShell{}.Run(ctx, &env, map[string]any{"command": command})
 	a.cfg.Log.Event("user_shell", map[string]any{"command": command, "error": res.IsError})
 	return res
 }
@@ -165,8 +171,18 @@ const maxNoteOutput = 8000
 
 // ShellNote is the note that tells the model about a command the user ran.
 func ShellNote(command string, res tools.Result, stopped bool) string {
+	out, _ := tools.Cap(ShellOutput(res.Content), maxNoteOutput)
+	note := "[The user ran: " + command + "]\n" + strings.TrimSpace(out)
+	if stopped {
+		note += "\n(stopped by the user before it finished)"
+	}
+	return note
+}
+
+// ShellOutput is a command's output without the advice meant for the model.
+func ShellOutput(content string) string {
 	var keep []string
-	for _, l := range strings.Split(strings.TrimRight(res.Content, "\n"), "\n") {
+	for _, l := range strings.Split(strings.TrimRight(content, "\n"), "\n") {
 		switch {
 		case strings.HasPrefix(l, "The command failed."),
 			strings.HasPrefix(l, "The command was stopped because"):
@@ -177,10 +193,5 @@ func ShellNote(command string, res tools.Result, stopped bool) string {
 		}
 		keep = append(keep, l)
 	}
-	out, _ := tools.Cap(strings.Join(keep, "\n"), maxNoteOutput)
-	note := "[The user ran: " + command + "]\n" + strings.TrimSpace(out)
-	if stopped {
-		note += "\n(stopped by the user before it finished)"
-	}
-	return note
+	return strings.Join(keep, "\n")
 }

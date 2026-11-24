@@ -377,7 +377,17 @@ func renderNotice(e agent.Event, width int) string {
 	if e.Sub != "" {
 		prefix = "  " + sDim.Render(glyphPipe+" "+e.Sub) + " "
 	}
-	return prefix + st.Render(mark+" "+wrap(e.Text, width-6))
+	indent := strings.Repeat(" ", lipgloss.Width(prefix)+2)
+	lines := strings.Split(wrap(e.Text, width-lipgloss.Width(indent)-1), "\n")
+	for i, l := range lines {
+		l = strings.TrimRight(l, " ")
+		if i == 0 {
+			lines[i] = prefix + st.Render(mark+" "+l)
+		} else {
+			lines[i] = indent + st.Render(l)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // gitBranch reads the current branch without running git.
