@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/lsp"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -129,6 +130,7 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	}
 	if a.State().Unverified() {
 		fmt.Fprintln(os.Stderr, "  ! Not verified: files changed since the last passing check")
+		lsp.StopAll() // os.Exit skips the deferred stop
 		os.Exit(2)
 	}
 	return nil

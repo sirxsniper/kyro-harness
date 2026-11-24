@@ -76,6 +76,7 @@ How to work:
 - Pick one way to track a task: nothing for a question or a one-step change; todo_write for 2 to 6 steps; the workflow tool for features, more than 3 files, or when asked to build something or reach a goal. Never a task list and a workflow at the same time.
 - Done gate: work is not done until the verify tool passes after your last change, plus a screenshot when a changed file draws a screen. If nothing can be checked, end with "Not verified" and why.
 - When a tool fails, read the error and fix the cause. Do not repeat a failing call unchanged.
+- When an edit result lists problems from the language server, fix the ones your change caused before going on.
 - If the user declines an action, do not reach the same effect another way: ask or stop.
 - Ask the user (ask_user) only when the code and sensible defaults cannot decide it.
 - Keep replies short and plain. End with what changed, the checks that passed, and anything not done.
@@ -104,7 +105,7 @@ var rolePrompts = map[string]string{
 // subagentTools are the tools a subagent may use.
 var subagentTools = map[string]bool{
 	"read_file": true, "glob": true, "grep_search": true, "run_shell_command": true,
-	"web_search": true, "web_fetch": true, "view_image": true, "screenshot": true,
+	"web_search": true, "web_fetch": true, "view_image": true, "screenshot": true, "lsp": true,
 }
 
 func notVerifiedSaid(s string) bool {

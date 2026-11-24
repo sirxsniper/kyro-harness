@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sirxsniper/kyro-harness/internal/lsp"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
@@ -58,6 +59,15 @@ type Env struct {
 	Headless bool
 	// AutoApprove skips the plan approval question (Full mode).
 	AutoApprove bool
+
+	// Code intelligence from language servers; each is nil when there is none.
+	// Diagnose sends a changed file to its server and returns the problems
+	// for the model and how many there are; count < 0 means no answer.
+	Diagnose func(ctx context.Context, path string) (summary string, count int)
+	// Warm starts the file's server in the background, ready for an edit.
+	Warm func(path string)
+	// Code answers the lsp tool's questions.
+	Code func(ctx context.Context, q lsp.Query) (lsp.Answer, error)
 }
 
 // Tool is one callable tool.

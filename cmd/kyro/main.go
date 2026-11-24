@@ -14,6 +14,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/lsp"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
@@ -201,6 +202,7 @@ func run() error {
 	}
 	defer log.Close()
 	defer tools.StopAllJobs()
+	defer lsp.StopAll()
 
 	webClient := web.New(web.Options{ExaKey: config.GetKey(s.ExaKeyName, "EXA_API_KEY")})
 	cfg := agent.Config{
@@ -211,6 +213,8 @@ func run() error {
 		Headless: headless, System: system, Checks: agent.ChecksFromNotes(notes),
 		MemDir: memDir, TmpDir: config.Path("tmp", slug), Shell: shell,
 		MaxSubagents: s.Subagents(),
+		// Language servers start on first use, and only in a trusted folder.
+		LSP: lsp.NewManager(root, lsp.Options{Allow: func() bool { return config.IsTrusted(root) }}),
 	}
 	if *agents >= 0 {
 		cfg.MaxSubagents = min(*agents, 8)
