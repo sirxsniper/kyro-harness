@@ -14,6 +14,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/lsp"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
@@ -83,6 +84,8 @@ type Config struct {
 	MaxSteps       int
 	// MaxSubagents is how many subagents may run at once (0 = off).
 	MaxSubagents int
+	// LSP gives code intelligence from language servers (nil = none).
+	LSP *lsp.Manager
 }
 
 // Agent runs one conversation.
@@ -143,7 +146,7 @@ func New(cfg Config, ui UI) *Agent {
 	a := &Agent{
 		cfg:   cfg,
 		ui:    ui,
-		reg:   tools.NewRegistry(tools.All()...),
+		reg:   tools.NewRegistry(builtinTools(cfg)...),
 		state: tools.NewState(),
 		checker: &permission.Checker{Root: cfg.Root, Home: home, Mode: cfg.Mode,
 			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}},
@@ -160,9 +163,33 @@ func New(cfg Config, ui UI) *Agent {
 		a.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
 	}
 	a.env.Spawn = a.spawn
+	if cfg.LSP != nil {
+		a.env.Diagnose, a.env.Warm, a.env.Code = cfg.LSP.Diagnose, cfg.LSP.Warm, cfg.LSP.Query
+	}
 	a.lastStats = Stats{Model: cfg.Main.Info.ID, Provider: cfg.Main.Provider, CtxMax: cfg.Main.Info.Context}
 	a.SetSubagents(cfg.MaxSubagents)
 	return a
+}
+
+// builtinTools lists the tools for the model; lsp only when a language
+// server is installed.
+func builtinTools(cfg Config) []tools.Tool {
+	var out []tools.Tool
+	for _, t := range tools.All() {
+		if t.Name() == "lsp" && (cfg.LSP == nil || !cfg.LSP.Available()) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// LanguageServers lists the language servers running now, for the screen.
+func (a *Agent) LanguageServers() []string {
+	if a.cfg.LSP == nil {
+		return nil
+	}
+	return a.cfg.LSP.Running()
 }
 
 // State is the shared tool state (task list, workflow, done gate).
@@ -643,7 +670,8 @@ func (a *Agent) spawn(ctx context.Context, role, task string) (string, error) {
 		cfg: cfg, ui: &subUI{parent: a.ui, role: role}, reg: a.reg, state: tools.NewState(),
 		checker: a.checker, sub: role,
 	}
-	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless}
+	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
+		Warm: a.env.Warm, Code: a.env.Code}
 	if !cfg.Headless {
 		child.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
 	}
@@ -780,6 +808,18 @@ func Summarise(name string, args map[string]any) string {
 		return "build, tests, lint"
 	case "agent":
 		return g("role") + ": " + firstLine(g("task"), 70)
+	case "lsp":
+		s := g("action") + " " + g("file_path")
+		if sym := g("symbol"); sym != "" {
+			return s + " " + sym
+		}
+		if l := g("line"); l != "" {
+			s += ":" + l
+			if c := g("column"); c != "" {
+				s += ":" + c
+			}
+		}
+		return s
 	}
 	b, _ := json.Marshal(args)
 	return firstLine(string(b), 80)
