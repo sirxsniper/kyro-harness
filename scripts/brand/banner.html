@@ -1,0 +1,71 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=block" rel="stylesheet">
+<style>
+  :root { --blue: #1E56F0; --sky: #7FA5FF; --navy: #070B1A; --ink: #EEF2FF; --dim: #8B97BF; }
+  html, body { margin: 0; background: transparent; }
+  .card {
+    width: 1440px; height: 480px; box-sizing: border-box; position: relative; overflow: hidden;
+    border-radius: 36px; background: var(--navy);
+    background-image:
+      radial-gradient(900px 420px at 78% -10%, rgba(30, 86, 240, .55), transparent 70%),
+      radial-gradient(700px 380px at 8% 120%, rgba(127, 165, 255, .22), transparent 70%),
+      linear-gradient(180deg, #0A1130 0%, #060914 100%);
+    box-shadow: inset 0 0 0 2px rgba(127, 165, 255, .14);
+    font-family: Geist, system-ui, sans-serif; color: var(--ink);
+    display: flex; align-items: center; padding: 0 112px;
+  }
+  .grid {
+    position: absolute; inset: 0; opacity: .5;
+    background-image:
+      linear-gradient(rgba(127,165,255,.07) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(127,165,255,.07) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(800px 400px at 70% 40%, #000 20%, transparent 75%);
+  }
+  .left { position: relative; flex: 1; }
+  .word { font-weight: 800; font-size: 168px; letter-spacing: -8px; line-height: 1; display: flex; align-items: baseline; }
+  .br { color: var(--sky); font-weight: 500; letter-spacing: -2px; }
+  .k { color: #fff; padding: 0 4px; }
+  .yro { color: #fff; margin-left: 6px; }
+  .harness { font-family: "Geist Mono", monospace; font-size: 26px; letter-spacing: 14px; color: var(--sky); margin-top: 18px; text-transform: uppercase; }
+  .tag { margin-top: 30px; font-size: 30px; color: var(--dim); font-weight: 400; letter-spacing: -.3px; }
+  .tag b { color: var(--ink); font-weight: 500; }
+  .term {
+    position: relative; width: 430px; border-radius: 20px; background: rgba(6, 9, 20, .82);
+    box-shadow: 0 30px 80px rgba(0,0,0,.55), inset 0 0 0 1.5px rgba(127,165,255,.18);
+    font-family: "Geist Mono", monospace; font-size: 19px; line-height: 1.75; padding: 22px 28px 26px;
+  }
+  .dots { display: flex; gap: 9px; margin-bottom: 14px; }
+  .dots i { width: 12px; height: 12px; border-radius: 50%; background: #2A3358; display: block; }
+  .p { color: var(--sky); }
+  .ok { color: #4ADE80; }
+  .d { color: #5E6A94; }
+  .w { color: var(--ink); }
+  .bar { margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(127,165,255,.14); color: #5E6A94; font-size: 15px; }
+  .bar b { color: var(--sky); font-weight: 500; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="grid"></div>
+    <div class="left">
+      <div class="word"><span class="br">[</span><span class="k">K</span><span class="br">]</span><span class="yro">yro</span></div>
+      <div class="harness">Harness</div>
+      <div class="tag"><b>The terminal coding agent built for Qwen.</b><br>Fast, careful, and done only when it's verified.</div>
+    </div>
+    <div class="term">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div><span class="p">›</span> <span class="w">fix the failing test</span></div>
+      <div><span class="d">◇</span> <span class="w">Read</span> <span class="d">parse.go</span></div>
+      <div><span class="d">✎</span> <span class="w">Edit</span> <span class="d">parse.go ·</span> <span class="ok">+2</span> <span style="color:#F87171">−1</span></div>
+      <div><span class="ok">✓</span> <span class="w">Verify</span> <span class="d">2 checks passed</span></div>
+      <div><span class="ok">✓ Verified</span></div>
+      <div class="bar"><b>412 tok/s</b> · cache 98% · 6k / 524k</div>
+    </div>
+  </div>
+</body>
+</html>

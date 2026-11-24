@@ -1,8 +1,72 @@
-# [K]yro Harness
+<p align="center">
+  <img src="docs/brand/banner.png" alt="[K]yro Harness" width="720">
+</p>
 
-A terminal coding agent that works with the model you choose, installs with one command, and lets you decide how much freedom it gets.
+<p align="center">
+  Bring your own model: on your own GPU, or any OpenAI-compatible server.<br>
+  One binary for macOS, Linux and Windows.
+</p>
 
-Built first for Qwen3.8-Flash-Next and Qwen3.8-27B: it speaks their own tool format and uses the tool names they already know, so they call tools right the first time. Any OpenAI-compatible server works (dgpp, llama.cpp, vLLM, SGLang, Ollama, LM Studio), plus the OpenAI and Anthropic APIs.
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#a-tour">Tour</a> ·
+  <a href="#tools">Tools</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="#permission-modes">Permissions</a> ·
+  <a href="#models-and-servers">Models</a> ·
+  <a href="#extend-it">Extend</a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/fix.png" alt="Kyro fixing a bug: reading the file, editing it with a red and green diff, running the checks and reporting it verified" width="900">
+</p>
+
+## Why Kyro
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**Native to Qwen3.8**<br>
+Built first for Qwen3.8-Flash-Next and Qwen3.8-27B. Kyro speaks their own tool-call format, uses the tool names they already know and keeps their reasoning between steps, so calls land right the first time with no retries.
+
+</td>
+<td width="50%" valign="top">
+
+**Done means verified**<br>
+Nothing is called done until the project's checks pass after the last change, plus a screenshot when a changed file draws a screen. If nothing can be checked, Kyro says so plainly.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**You choose the freedom**<br>
+Ask before every change, Auto with a free hand that still stops before anything risky, or Full for a session. Disasters are blocked in every mode, and every turn is snapshotted.
+
+</td>
+<td valign="top">
+
+**Every number in view**<br>
+The status bar shows live writing speed, prefill speed, context used, prompt cache, reasoning level, MCP servers, skills, memory, subagents and the git branch.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**Knows your model**<br>
+Context window, longest reply, pictures or text only, and reasoning levels are read from the server the moment you connect. Long sessions compact themselves before the window fills.
+
+</td>
+<td valign="top">
+
+**One file, one command**<br>
+A single binary with nothing to install beside it, on macOS, Linux and Windows. Starts in about 20 ms, idles in about 16 MB, and updates itself.
+
+</td>
+</tr>
+</table>
 
 ## Install
 
@@ -19,71 +83,186 @@ Windows (PowerShell):
 irm -Headers @{Authorization="Bearer $(gh auth token)"; Accept="application/vnd.github.raw"} https://api.github.com/repos/sirxsniper/kyro-harness/contents/install.ps1 | iex
 ```
 
-While the repository is private, the GitHub CLI must be signed in (`gh auth login`). Then open a new terminal and type `kyro`.
+While the repository is private, the GitHub CLI must be signed in (`gh auth login`). Open a new terminal afterwards and type `kyro`.
 
-## Use
+## Get started
 
-- `kyro` in a project folder. The first time, it asks which model server to use and whether you trust the folder.
-- Type what you want done. `/` shows every command; `shift+tab` switches Ask and Auto; `esc` stops.
-- `@` and part of a file name attaches a project file to the message (text files up to 200 KB, pictures as images). Drop a picture on the terminal, or press `ctrl+v` on an empty input, to attach a picture.
-- `!` runs a shell command yourself, for example `!git status`; Kyro sees the command and its output.
-- `esc` twice (or `/rewind`) goes back to before an earlier message: files and conversation, conversation only, or files only.
-- `kyro --continue` (or `-c`) reopens the last session in the folder; `kyro --resume` lets you pick one; `kyro sessions` lists them.
-- `kyro -p "task"` runs one task without the screen; add `--output json` for scripts.
-- `kyro -C <folder>`, `--mode ask|auto|full`, `--model <name>`, `--effort low|medium|xhigh` and `--agents <n>` set things for one session.
-- `kyro update` installs the newest version; Kyro also checks once a day and tells you (or installs it, if Updates is set to automatic in `/config`). `kyro doctor` checks the install and connections.
+1. Open a terminal in a project folder and type `kyro`.
+2. Say whether you trust the folder, then pick your model server. Kyro finds servers already running on your machine and reads everything else from the server itself.
+3. Type what you want done.
+
+`/` lists every command, `@` attaches a file, `!` runs a shell command yourself, `shift+tab` switches Ask and Auto, and `esc` stops Kyro at any moment.
+
+## A tour
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/start.png" alt="The start screen"></td>
+<td width="50%"><img src="docs/screenshots/permission.png" alt="A permission prompt in Ask mode"></td>
+</tr>
+<tr>
+<td align="center"><sub>A clean start: the model, its context window, the folder and the mode.</sub></td>
+<td align="center"><sub>Ask mode shows exactly what will change before it happens.</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/workflow.png" alt="A task run as a workflow"></td>
+<td><img src="docs/screenshots/config.png" alt="The settings panel"></td>
+</tr>
+<tr>
+<td align="center"><sub>Bigger work runs as a workflow: plan, build, verify, review, critique, fix, done.</sub></td>
+<td align="center"><sub>Every setting is changed inside Kyro with <code>/config</code>. No files to edit.</sub></td>
+</tr>
+</table>
+
+## Tools
+
+What the model can use. Each tool belongs to a group, and the [permission mode](#permission-modes) decides when a group asks first: **read** and **helper** never ask; **edit**, **web** and **run** ask in Ask mode; in Auto only risky steps ask.
+
+| Tool | What it does | Group |
+| --- | --- | --- |
+| `read_file` | Reads a file with line numbers, in parts for large files. Pictures come back as images. | read |
+| `glob` | Finds files by pattern, newest first, skipping `.git`, `node_modules` and the like. | read |
+| `grep_search` | Searches file contents with a regular expression. | read |
+| `lsp` | Asks the language server for diagnostics, definitions, references, types and outlines. | read |
+| `edit` | Replaces exact text in a file it has read. Shows a red and green diff, then the language server's report. | edit |
+| `write_file` | Creates a file or replaces all of it. | edit |
+| `run_shell_command` | Runs a command with exit code, output and errors; servers and watchers run in the background. | run |
+| `verify` | Runs the project's build, tests, lint and type checks. The done gate listens to it. | helper |
+| `screenshot` | Opens a page in a headless browser and looks at it, at desktop and phone widths. | web |
+| `web_search` | Searches the web through Exa. No key needed. | web |
+| `web_fetch` | Reads a web page as clean text. | web |
+| `todo_write` | Keeps the task list for a small job of 2 to 6 steps. | helper |
+| `workflow` | Moves a bigger job through plan, build, verify, review, critique, fix and done. | helper |
+| `agent` | Hands a task to a subagent with a clean context: a reviewer, a critic or an explorer. | helper |
+| `ask_user` | Asks you a question with a few short options when the code cannot decide. | helper |
+| `save_memory` | Remembers one fact about the project or you for later sessions. | helper |
+| `skill` | Loads a skill's instructions when a task needs them (when skills are installed). | helper |
+| `server__tool` | Every tool of every connected MCP server. Tools the server marks read-only never ask; the others ask, in Auto too. | MCP |
+
+## Commands
+
+**Work commands** are instruction files, so each one does one job properly. Put a file with the same name in `.kyro/commands/` (the project) or `~/.kyro/commands/` (you) to change one, or a new file to add your own.
+
+| Command | What it does |
+| --- | --- |
+| `/plan` | Plans first and changes nothing. |
+| `/build` | Runs a plan as a workflow. |
+| `/goal` | Keeps working until a stated goal is met. |
+| `/review` | A fresh-eyes review of the changes. |
+| `/critique` | Tries to break the change. |
+| `/fix` | Fixes the findings, then verifies. |
+| `/verify` | Tests, lint and a visual check. |
+| `/test` | Writes and runs tests. |
+| `/commit` | Commits from the diff with a clear message. |
+| `/explain` | Explains code without touching it. |
+| `/init` | Writes a `KYRO.md` for the project. |
+
+**Session commands**
+
+| Command | What it does |
+| --- | --- |
+| `/config` | Every setting, changed right there. |
+| `/model` | Switches the model, or sets the vision and subagent models. |
+| `/mode` | Ask, Auto or Full. |
+| `/effort` | The reasoning level, from the model's own list. |
+| `/agents` | How many subagents may run at once. |
+| `/connect` | Servers, keys and tools, with their state. |
+| `/context` | What fills the context window. |
+| `/compact` | Summarises older turns now. |
+| `/undo` | Restores the files of the last turn. |
+| `/rewind` | Goes back to before an earlier message: files, conversation, or both. |
+| `/resume` | Opens an earlier session. |
+| `/new` | Starts a clean session. |
+| `/export` | Saves the conversation as Markdown. |
+| `/memory`, `/jobs`, `/mcp`, `/skills`, `/hooks` | What is loaded and running. |
+| `/accept` | Accepts unverified work for now. |
+| `/help` | Keys and commands. |
+
+## Keys
+
+| Key | Does |
+| --- | --- |
+| `enter` | Sends the message. |
+| `alt+enter`, `ctrl+j` | A new line. |
+| `tab` | Completes a command or a file name. |
+| `shift+tab` | Switches Ask and Auto. |
+| `@` | Attaches a file: text up to 200 KB, pictures as images. |
+| `!command` | Runs a shell command yourself; Kyro sees the command and its output. |
+| `ctrl+v` | Attaches a picture from the clipboard. Dropping a picture on the terminal works too. |
+| `esc` | Stops Kyro. |
+| `esc esc` | Goes back to before an earlier message. |
+| `ctrl+t` | Shows the last thinking in full. |
+| `ctrl+o` | Shows the last tool output in full. |
+| `ctrl+l` | Redraws the screen. |
+| `up`, `down` | Earlier messages. |
+| `ctrl+c` twice | Quits. |
 
 ## Permission modes
 
 | Mode | What it does |
 | --- | --- |
-| Ask | Reads freely, asks before every edit and command. The default. |
-| Auto | Free hand inside the project. Asks only before deleting, discarding work, pushing or sending anything off the machine, stopping processes, system changes, reading secrets, or commands it cannot read clearly. |
-| Full | Never asks. Chosen per session with `--mode full` or `/mode full`; never saved. |
+| **Ask** | Reads freely and asks before every edit and command. The default. |
+| **Auto** | A free hand inside the project. Asks only before deleting, discarding work, pushing or sending anything off the machine, stopping processes, system changes, reading secrets, or a command it cannot read clearly. |
+| **Full** | Never asks. Chosen for one session with `--mode full` or `/mode full`, and never saved. |
 
-Disasters (`rm -rf /`, wiping a disk) are blocked in every mode. Every change is snapshotted; `/undo` restores the files of the last turn and `/rewind` goes back to before any earlier message.
+Disasters such as `rm -rf /` or wiping a disk are blocked in every mode. Shell commands are parsed, not pattern-matched, so a risky command cannot hide inside a pipe, a subshell or a `bash -c`. Every turn is snapshotted: `/undo` restores the last turn's files and `/rewind` goes back to before any earlier message.
 
-## Flows
+The first time Kyro opens a folder it asks whether you trust it. Until you do, the folder's own instructions, commands, MCP servers and hooks are left alone.
 
-Every task runs in one flow: a quick answer, a task list (2 to 6 steps), or a workflow (plan, build, verify, review, critique, fix, done). Never a task list and a workflow at once.
+## Flows and the done gate
 
-**Done gate:** nothing is called done until the `verify` tool passes after the last change, plus a screenshot when a changed file draws a screen. If nothing can be checked, Kyro says "Not verified" and why.
+Every task runs in one flow, never two at once:
+
+- **Quick:** a question or a one-step change.
+- **Task list:** 2 to 6 steps, shown and ticked off as they finish.
+- **Workflow:** plan, build, verify, review, critique, fix, done. Each phase must finish before the next one starts, and review needs a passing verify.
+
+**The done gate.** Every change marks the work unverified. Only a passing `verify` after the last change clears it, plus a screenshot when a changed file draws a screen. Kyro reminds the model before it can stop, and the screen always shows where the work stands: verified, or not verified and why.
+
+## Models and servers
+
+Any OpenAI-compatible server works: dgpp, llama.cpp, vLLM, SGLang, Ollama and LM Studio, as well as the OpenAI and Anthropic APIs. On connecting, Kyro reads from the server:
+
+- the context window and the longest reply it allows,
+- whether the model sees pictures,
+- the reasoning levels it accepts and its default,
+- whether it calls tools natively.
+
+Kyro uses up to three models: the **main** model, a **vision** model that describes pictures for a main model that cannot see, and a **subagent** model for reviewers, critics and explorers. `/model` switches the main and vision models, and `/config` sets all three. `/connect` shows each server, its address, its key and whether it answers.
+
+Before the context window fills, Kyro trims old tool output, then summarises older turns and keeps the latest ones word for word. `/context` shows what fills the window and `/compact` does it on demand.
+
+API keys live in the system key store (macOS Keychain, Linux Secret Service) or in environment variables, never in settings files. Nothing leaves your machine except calls to the model you chose and, for web search, Exa.
 
 ## Code intelligence
 
-Kyro uses a language server for a language when one is installed (on PATH):
+When a language server is installed, Kyro uses it:
 
 | Language | Server |
 | --- | --- |
 | Go | `gopls` |
 | TypeScript, JavaScript | `typescript-language-server` |
-| Python | `pyright-langserver`, or `pylsp` |
+| Python | `pyright-langserver` or `pylsp` |
 | Rust | `rust-analyzer` |
 | C, C++ | `clangd` |
-| PHP | `intelephense`, or `phpactor` |
+| PHP | `intelephense` or `phpactor` |
 
-A server starts the first time a file of its language is read or edited, only in a trusted folder, and stops when Kyro exits. After every `edit` and `write_file`, Kyro sends the new content to the server and waits up to 2.5 seconds for its report: errors and warnings (up to 20, errors first) go into the result so the model fixes what it broke, and the screen shows how many there are. The `lsp` tool answers diagnostics, definition, references, hover and symbols. With no server installed, nothing changes and nothing waits.
+A server starts the first time a file of its language is read or edited, only in a trusted folder. After every edit Kyro waits up to 2.5 seconds for the server's report, and any errors go straight back to the model so it fixes what it broke. With no server installed, nothing waits.
 
-## Commands
+## Extend it
 
-Work commands are Markdown instruction files: `/plan`, `/build`, `/goal`, `/review`, `/critique`, `/fix`, `/verify`, `/test`, `/commit`, `/explain`, `/init`. Put a file with the same name in `.kyro/commands/` (project) or `~/.kyro/commands/` (you) to change one, or a new file to add a command.
+Extensions go in `~/.kyro/settings.json` (yours) or the project's `.kyro/settings.json` (used once the folder is trusted). `/mcp`, `/skills` and `/hooks` show what is loaded.
 
-Session commands: `/model`, `/mode`, `/effort`, `/connect`, `/context`, `/compact`, `/undo`, `/rewind`, `/resume`, `/new`, `/export`, `/jobs`, `/mcp`, `/skills`, `/hooks`, `/help`.
-
-## MCP servers, skills and hooks
-
-Your own extensions go in `~/.kyro/settings.json`, or in the project's `.kyro/settings.json` (used only once you trust the folder). `/mcp`, `/skills` and `/hooks` show what is loaded.
-
-**MCP servers.** A command Kyro starts (stdio) or the URL of a Streamable HTTP server. They connect in the background when Kyro starts; each tool appears as `<server>__<tool>`. Tools a server marks read-only run without asking; tools marked destructive always ask in Auto. `${NAME}` takes a value from the environment, so keys stay out of the file.
+**MCP servers.** A command Kyro starts (stdio) or the address of a Streamable HTTP server. They connect in the background; tools a server marks read-only run without asking, and the others ask first, in Auto too. `${NAME}` reads a value from the environment, so keys stay out of the file.
 
 ```json
 "mcp_servers": {
   "github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": {"GITHUB_TOKEN": "${GITHUB_TOKEN}"}},
-  "docs": {"url": "https://docs.example.com/mcp", "headers": {"Authorization": "Bearer ${DOCS_KEY}"}, "enabled": true}
+  "docs": {"url": "https://docs.example.com/mcp", "headers": {"Authorization": "Bearer ${DOCS_KEY}"}}
 }
 ```
 
-**Skills.** A folder with a `SKILL.md` in `~/.kyro/skills/<name>/` or `.kyro/skills/<name>/`. Kyro tells the model each skill's name and description; the model loads the instructions (and sees the folder's other files) only when a task needs them.
+**Skills.** A folder with a `SKILL.md` in `~/.kyro/skills/<name>/` or `.kyro/skills/<name>/`. The model sees each skill's name and description, and loads the full instructions only when a task needs them.
 
 ```markdown
 ---
@@ -95,7 +274,7 @@ description: Cut a release: version bump, changelog, tag.
 3. Commit and tag it vX.Y.Z.
 ```
 
-**Hooks.** Commands run in the project with the event as JSON on stdin (`event`, `tool`, `args`, `result`, `root`), 30 seconds each. `match` is a tool name or glob; leave it out for every tool. A `pre_tool` hook that exits with code 2 blocks the call and its stderr tells the model why. What a `post_tool` hook prints is added to the tool's result; what a `session_start` hook prints is added to the instructions before the first turn; `stop` runs when a turn ends.
+**Hooks.** Commands that run on events, with the event as JSON on stdin. A `pre_tool` hook that exits with code 2 blocks the call and tells the model why; what a `post_tool` hook prints is added to the tool's result; `session_start` adds to the instructions; `stop` runs when a turn ends.
 
 ```json
 "hooks": {
@@ -105,57 +284,54 @@ description: Cut a release: version bump, changelog, tag.
 }
 ```
 
-## Settings
+## From the command line
 
-Every setting can be changed inside Kyro with `/config`: mode, model, vision and subagent models, how many subagents run at once, reasoning effort, longest reply, servers and keys, the Exa key, saved permission rules, trusted folders. Nobody needs to open these files; they are listed for reference.
+| Command | What it does |
+| --- | --- |
+| `kyro` | Starts in the current folder. |
+| `kyro -C <folder>` | Starts in another folder. |
+| `kyro --continue`, `-c` | Reopens the last session here, with its conversation on screen. |
+| `kyro --resume` | Picks an earlier session. |
+| `kyro sessions` | Lists the sessions in this folder. |
+| `kyro -p "task"` | Runs one task without the screen. Add `--output json` for scripts. |
+| `kyro --mode auto` | Starts in another mode (`full` lasts one session). |
+| `kyro --model <name>` | Uses another model, as `provider/model` or `model`. |
+| `kyro --effort <level>` | The reasoning level for this session. |
+| `kyro --agents <n>` | Subagents for this session; `0` turns them off. |
+| `kyro update` | Installs the newest version. Kyro also checks once a day. |
+| `kyro doctor` | Checks the install, servers, tools and keys. |
+| `kyro setup` | Connects a model server. |
+| `kyro bench` | Runs the eval tasks and measures speed. |
+| `kyro uninstall` | Removes Kyro. |
 
 ## Files
 
+You never need to open these: `/config` changes everything. They are listed for reference.
+
 | Where | What |
 | --- | --- |
-| `~/.kyro/settings.json` | servers, model, default mode, rules, MCP servers, hooks |
-| `~/.kyro/KYRO.md` | your instructions for every project |
-| `KYRO.md` (or AGENTS.md / CLAUDE.md) | project instructions; a `## Checks` list sets what verify runs |
-| `.kyro/settings.json`, `.kyro/settings.local.json` | project rules, MCP servers and hooks |
-| `.kyro/commands/` | project commands |
-| `~/.kyro/skills/`, `.kyro/skills/` | your skills, the project's skills |
-| `~/.kyro/logs/` | what local MCP servers write to stderr |
-| `~/.kyro/sessions/`, `~/.kyro/memory/`, `~/.kyro/snapshots/` | session logs, memory notes, undo snapshots |
+| `~/.kyro/settings.json` | Servers, model, default mode, rules, MCP servers, hooks. |
+| `~/.kyro/KYRO.md` | Your instructions for every project. |
+| `KYRO.md` (or `AGENTS.md`, `CLAUDE.md`) | The project's instructions. A `## Checks` list sets what verify runs. |
+| `.kyro/settings.json`, `.kyro/settings.local.json` | The project's rules, MCP servers and hooks. |
+| `.kyro/commands/`, `.kyro/skills/` | The project's commands and skills. |
+| `~/.kyro/sessions/`, `memory/`, `snapshots/` | Session logs, memory notes and undo snapshots. |
 
-API keys live in the system key store (macOS Keychain, Linux Secret Service) or environment variables, never in settings files. Nothing is sent anywhere except to the model you chose and, for web search, Exa.
+## Measured
 
-## Eval bench
+| | Kyro | Target |
+| --- | --- | --- |
+| Start-up (`kyro version`) | 2.4 ms | under 50 ms |
+| Start screen, model connected | 21 ms | under 50 ms |
+| Idle memory | 16 MB | under 40 MB |
+| Eval bench | 25 of 25 tasks | |
 
-`kyro bench` runs Kyro on small tasks that a script can check, so a change to Kyro shows up as a number.
+`kyro bench` runs Kyro on 25 small tasks that a script can check (bug fixes in Go and Python, features, refactors, tests, shell chores, questions, a needle in a large codebase, the done gate and Auto's safety), so any change to Kyro shows up as a number. See [docs/bench.md](docs/bench.md).
 
-```sh
-kyro bench list                                # the tasks
-kyro bench run --parallel 2                    # every task; results in bench/results/
-kyro bench run --tasks go-pages,py-median --model local/qwen3.8-27b
-kyro bench report                              # the latest result, compared with the one before
-scripts/measure.sh                             # start-up, memory and prompt size against the targets
-```
-
-Run it from the repository folder. Each task runs headless inside a fresh git copy (in the system temp folder, or `--work` / `KYRO_BENCH_WORK`), in Full mode unless its `meta.json` says otherwise, using the model from your settings. A run records pass or fail, steps, tool calls and tool errors, tool calls read from text, arguments that were not valid JSON, done-gate prompts, whether it ended verified, tokens and time. It writes `bench/results/<time>.json` and a Markdown report beside it, compared with the previous result on the tasks both share, and exits with 1 when that pass rate dropped. Results name the model only, never the server.
-
-To add a task, make a folder `bench/tasks/<name>/`:
-
-| File | What |
-| --- | --- |
-| `task.md` | the request, sent as the user's message |
-| `files/` | the starting project |
-| `check.sh` | exit 0 means passed; runs in the project copy after the agent. It gets `$TASK_DIR` (the task folder), `$ANSWER` (a file with the agent's last reply), `$BENCH_BASE` (the starting commit), `$BENCH_VERIFIED`, `$BENCH_CHANGED` and `$BENCH_GATES` |
-| `meta.json` | `{"category": "bugfix-go", "max_steps": 30, "timeout_sec": 240, "mode": "full"}` |
-| `setup.sh` | optional: makes large files in the copy before the run |
-| `hidden/` | optional: tests and files only `check.sh` uses |
-| `solution/`, `solution.sh`, `solution-answer.txt` | a reference solution: `go test ./internal/bench` proves `check.sh` fails on the starting files and passes on it |
-
-Keep tasks small, checks strict and the same on every run (no network, no clock). Targets for `scripts/measure.sh`: start-up under 50 ms, idle memory under 40 MB, tool definitions under 2,000 tokens.
-
-## Build
+## Build from source
 
 ```sh
 go test ./...
 go build -o kyro ./cmd/kyro
-scripts/release.sh v0.1.0 --dry   # all six release files in dist/
+scripts/release.sh v0.1.0 --dry   # every release file in dist/
 ```
