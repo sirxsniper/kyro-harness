@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
@@ -60,6 +62,7 @@ type Options struct {
 	StartNotice string                      // e.g. why the saved server could not be reached
 	Locals      []LocalServer               // servers found on this computer
 	Reconnect   func() (agent.Model, error) // try the saved model again
+	Resumed     bool                        // the last session was reopened
 }
 
 type evMsg agent.Event
@@ -76,6 +79,14 @@ type turnDoneMsg struct {
 	id  int
 }
 type forceStopMsg struct{ id int }
+type resizeDoneMsg struct{ seq int }
+
+// block is one printed item, drawn for a given width so it can be redrawn
+// when the terminal is resized.
+type block func(width int) string
+
+func static(s string) block { return func(int) string { return s } }
+
 type tickMsg time.Time
 type printMsg string
 type pickerMsg *picker
@@ -137,6 +148,10 @@ type model struct {
 	input      *inputState
 	turnID     int
 	stopping   bool
+	printed    []block // everything printed, kept so a resize can redraw it
+	bridge     *Bridge // the agent's ordered queue to the screen
+	sized      bool
+	resizeSeq  int
 	tabBase    string // what was typed before Tab started cycling
 	tabLast    string // what the last Tab filled in
 	tabIdx     int
@@ -190,11 +205,53 @@ func tick() tea.Cmd {
 	return tea.Tick(100*time.Millisecond, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
-func (m *model) Init() tea.Cmd {
-	if m.o.StartNotice != "" {
-		return tea.Batch(textarea.Blink, m.say(m.o.StartNotice, "warn"))
+func (m *model) Init() tea.Cmd { return textarea.Blink }
+
+// emit prints an item and keeps it for redrawing.
+func (m *model) emit(b block) tea.Cmd {
+	m.printed = append(m.printed, b)
+	if len(m.printed) > 4000 {
+		m.printed = m.printed[len(m.printed)-4000:]
 	}
-	return textarea.Blink
+	return tea.Println(b(m.width))
+}
+
+// reflow clears the terminal and redraws everything at the current width.
+func (m *model) reflow() tea.Cmd {
+	parts := make([]string, 0, len(m.printed))
+	for _, b := range m.printed {
+		parts = append(parts, b(m.width))
+	}
+	all := strings.Join(parts, "\n")
+	clear := func() tea.Msg {
+		os.Stdout.WriteString("\x1b[H\x1b[2J\x1b[3J")
+		return nil
+	}
+	return tea.Sequence(clear, tea.ClearScreen, tea.Println(all))
+}
+
+// header is the start screen: logo, model, folder and mode.
+func (m *model) header(w int) string {
+	home, _ := os.UserHomeDir()
+	shown := m.o.Root
+	if home != "" && strings.HasPrefix(shown, home) {
+		shown = "~" + strings.TrimPrefix(shown, home)
+	}
+	modeName := map[permission.Mode]string{permission.Ask: "Ask", permission.Auto: "Auto", permission.Full: "Full"}[m.a.Mode()]
+	modelLine := sWarn.Render("no model connected")
+	if m.a.HasModel() {
+		mm := m.a.Model()
+		modelLine = mm.Info.ID + sDim.Render(" · "+mm.Provider)
+		if mm.Info.Context > 0 {
+			modelLine += sDim.Render(fmt.Sprintf(" · %dk context", mm.Info.Context/1000))
+		}
+	}
+	info := []string{sBold.Render("Kyro Harness") + "  " + sDim.Render(m.o.Version), modelLine, shown + sDim.Render(" · "+modeName)}
+	tips := sDim.Render("/ commands · /config settings · shift+tab mode · esc stop")
+	if m.o.Resumed {
+		tips = sDim.Render("Reopened the last session · ") + tips
+	}
+	return "\n" + Banner(info, w) + "\n\n  " + tips + "\n"
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -202,7 +259,25 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.ta.SetWidth(max(msg.Width-6, 20))
-		return m, nil
+		if !m.sized {
+			m.sized = true
+			cmds := []tea.Cmd{m.emit(m.header)}
+			if m.a.Mode() == permission.Full {
+				cmds = append(cmds, m.emit(func(w int) string { return fullBanner(w) }))
+			}
+			if m.o.StartNotice != "" {
+				cmds = append(cmds, m.say(m.o.StartNotice, "warn"))
+			}
+			return m, tea.Sequence(cmds...)
+		}
+		m.resizeSeq++
+		seq := m.resizeSeq
+		return m, tea.Tick(150*time.Millisecond, func(time.Time) tea.Msg { return resizeDoneMsg{seq: seq} })
+	case resizeDoneMsg:
+		if msg.seq != m.resizeSeq {
+			return m, nil
+		}
+		return m, m.reflow()
 	case tickMsg:
 		m.frame++
 		if m.running {
@@ -210,7 +285,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case printMsg:
-		return m, tea.Println(string(msg))
+		return m, m.emit(static(string(msg)))
 	case pickerMsg:
 		m.pick = msg
 		return m, nil
@@ -248,7 +323,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if wasStopping {
 			cmds = append(cmds, m.say("Stopped. Tell Kyro what to do differently.", "warn"))
 		} else if msg.err != nil {
-			cmds = append(cmds, tea.Println(renderNotice(agent.Event{Text: msg.err.Error(), Level: "error"}, m.width)))
+			cmds = append(cmds, m.say(msg.err.Error(), "error"))
 		}
 		if len(m.queued) > 0 {
 			next := strings.Join(m.queued, "\n\n")
@@ -296,7 +371,7 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		m.live.Reset()
 		m.thinking = false
 		if strings.TrimSpace(text) != "" {
-			return tea.Println(renderReply(text, m.width))
+			return m.emit(func(w int) string { return renderReply(text, w) })
 		}
 	case agent.EvToolStart:
 		ev := e
@@ -306,14 +381,17 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		ev := e
 		m.lastTool = &ev
 		m.toolCount++
-		return tea.Println(renderToolEnd(e, m.width, false))
+		return m.emit(func(w int) string { return renderToolEnd(ev, w, false) })
 	case agent.EvStats:
 		m.stats = e.Stats
 	case agent.EvNotice:
-		return tea.Println(renderNotice(e, m.width))
+		return m.emit(func(w int) string { return renderNotice(e, w) })
 	case agent.EvCompacted:
-		box := lipgloss.NewStyle().Border(lipgloss.ThickBorder(), false, false, false, true).BorderForeground(cWarn).PaddingLeft(1)
-		return tea.Println(box.Render(sWarn.Bold(true).Render("Context compacted automatically") + "\n" + sDim.Render(wrap(e.Text, m.width-6))))
+		text := e.Text
+		return m.emit(func(w int) string {
+			box := lipgloss.NewStyle().Border(lipgloss.ThickBorder(), false, false, false, true).BorderForeground(cWarn).PaddingLeft(1)
+			return box.Render(sWarn.Bold(true).Render("Context compacted automatically") + "\n" + sDim.Render(wrap(text, w-6)))
+		})
 	case agent.EvTurnEnd:
 		m.stats = m.a.Stats()
 		took := time.Since(m.turnStart).Round(time.Second)
@@ -326,9 +404,9 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		}
 		meta := sDim.Render(fmt.Sprintf("%d tool calls · %s", m.toolCount, took))
 		if foot != "" {
-			return tea.Println("  " + foot + "\n  " + meta + "\n")
+			return m.emit(static("  " + foot + "\n  " + meta + "\n"))
 		}
-		return tea.Println("  " + meta + "\n")
+		return m.emit(static("  " + meta + "\n"))
 	}
 	return nil
 }
@@ -344,8 +422,11 @@ func (m *model) startTurn(text string) tea.Cmd {
 	m.stopping = false
 	id := m.turnID
 	a := m.a
-	return tea.Sequence(tea.Println(renderUser(text, m.width)), tea.Batch(tick(), func() tea.Msg {
-		return turnDoneMsg{err: a.Run(ctx, text), id: id}
+	b := m.bridge
+	return tea.Sequence(m.emit(func(w int) string { return renderUser(text, w) }), tea.Batch(tick(), func() tea.Msg {
+		// "Done" goes through the same queue as the reply so it never overtakes it.
+		b.done(turnDoneMsg{err: a.Run(ctx, text), id: id})
+		return nil
 	}))
 }
 
@@ -360,12 +441,14 @@ func (m *model) startCommand(c *commands.Command, args string) tea.Cmd {
 	m.stopping = false
 	id := m.turnID
 	a := m.a
+	b := m.bridge
 	shown := "/" + c.Name
 	if args != "" {
 		shown += " " + args
 	}
-	return tea.Sequence(tea.Println(renderUser(shown, m.width)), tea.Batch(tick(), func() tea.Msg {
-		return turnDoneMsg{err: a.RunCommand(ctx, c, args), id: id}
+	return tea.Sequence(m.emit(func(w int) string { return renderUser(shown, w) }), tea.Batch(tick(), func() tea.Msg {
+		b.done(turnDoneMsg{err: a.RunCommand(ctx, c, args), id: id})
+		return nil
 	}))
 }
 
@@ -386,7 +469,7 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		m.quitArmed = time.Now()
-		return m, tea.Println(sDim.Render("  Press Ctrl+C again to quit."))
+		return m, m.emit(static(sDim.Render("  Press Ctrl+C again to quit.")))
 	case "ctrl+d":
 		if m.ta.Value() == "" {
 			return m, tea.Quit
@@ -412,9 +495,12 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.o.SaveMode(next)
 		}
 		return m, nil
+	case "ctrl+l":
+		return m, m.reflow()
 	case "ctrl+o":
 		if m.lastTool != nil {
-			return m, tea.Println(renderToolEnd(*m.lastTool, m.width, true))
+			lt := *m.lastTool
+			return m, m.emit(func(w int) string { return renderToolEnd(lt, w, true) })
 		}
 		return m, nil
 	case "tab":
@@ -471,7 +557,7 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if m.running {
 			m.queued = append(m.queued, text)
-			return m, tea.Println(sDim.Render("  Queued for when this step finishes: " + truncate(text, m.width-40)))
+			return m, m.emit(static(sDim.Render("  Queued for when this step finishes: " + truncate(text, m.width-40))))
 		}
 		if !m.a.HasModel() {
 			if m.o.Reconnect != nil && len(m.o.Settings.Providers) > 0 {
@@ -1038,6 +1124,8 @@ func (m *model) statusBar() string {
 	right := sDim.Render("shift+tab mode · / commands")
 	if gap := m.width - lipgloss.Width(line1) - lipgloss.Width(right) - 1; gap > 1 {
 		line1 += strings.Repeat(" ", gap) + right
+	} else {
+		line1 = fit(line1, m.width-1)
 	}
 	var l2 []string
 	if s.Phase != "" {
@@ -1059,12 +1147,20 @@ func (m *model) statusBar() string {
 	if br := gitBranch(m.o.Root); br != "" {
 		l2 = append(l2, sDim.Render(br))
 	}
-	line2 := "  " + strings.Join(l2, dot)
+	line2 := fit("  "+strings.Join(l2, dot), m.width-1)
 	if m.a.Mode() == permission.Full {
 		bar := lipgloss.NewStyle().Background(cFullBG).Width(max(m.width, 20))
 		return bar.Render(line1) + "\n" + bar.Render(line2)
 	}
 	return line1 + "\n" + line2
+}
+
+// fit cuts a styled line to width, keeping its colours.
+func fit(s string, w int) string {
+	if w < 10 || lipgloss.Width(s) <= w {
+		return s
+	}
+	return ansi.Truncate(s, w-1, "…")
 }
 
 func commas(n int) string {

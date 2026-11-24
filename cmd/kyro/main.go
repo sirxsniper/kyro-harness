@@ -217,14 +217,11 @@ func run() error {
 			locals = append(locals, tui.LocalServer{Name: f.name, URL: f.url, Models: len(f.models)})
 		}
 	}
-	printStart(root, main, permMode, resumed != nil)
-	if permMode == permission.Full {
-		fmt.Println(fullBannerText())
-	}
+	fmt.Print("\x1b[H\x1b[2J\x1b[3J") // a clean screen; Kyro draws its own start
 	return tui.Run(bridge, tui.Options{
 		Agent: a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
 		NotesName: notesName, MemoryCount: len(memory), MCPCount: 1, SkillCount: 0,
-		Untrusted: !trusted, NeedsModel: needsModel, StartNotice: startNotice, Locals: locals,
+		Untrusted: !trusted, NeedsModel: needsModel, StartNotice: startNotice, Locals: locals, Resumed: resumed != nil,
 		OnTrust: func() (tui.TrustResult, error) {
 			if err := config.Trust(root); err != nil {
 				return tui.TrustResult{}, err
@@ -411,35 +408,4 @@ func askTrust(root string) error {
 		return tui.ErrCancelled
 	}
 	return config.Trust(root)
-}
-
-func printStart(root string, m agent.Model, mode permission.Mode, resumed bool) {
-	home, _ := os.UserHomeDir()
-	shown := root
-	if home != "" && strings.HasPrefix(root, home) {
-		shown = "~" + strings.TrimPrefix(root, home)
-	}
-	modeName := map[permission.Mode]string{permission.Ask: "Ask", permission.Auto: "Auto", permission.Full: "Full"}[mode]
-	modelLine := tui.Warn("no model connected")
-	if m.Client != nil {
-		modelLine = m.Info.ID + tui.Dim(" · "+m.Provider)
-		if m.Info.Context > 0 {
-			modelLine += tui.Dim(fmt.Sprintf(" · %dk context", m.Info.Context/1000))
-		}
-	}
-	info := []string{
-		tui.Bold("Kyro Harness") + "  " + tui.Dim(version.Version),
-		modelLine,
-		shown + tui.Dim(" · "+modeName),
-	}
-	tips := tui.Dim("/ commands · /config settings · shift+tab mode · esc stop")
-	if resumed {
-		tips = tui.Dim("Reopened the last session · ") + tips
-	}
-	tui.Header(info, tips, termWidth())
-}
-
-func fullBannerText() string {
-	return "  " + tui.Warn("▲ FULL PERMISSIONS") + "  Kyro will not ask before deleting, pushing, deploying or stopping anything.\n  " +
-		tui.Dim("Snapshots and the session log stay on. Full lasts for this session only.")
 }

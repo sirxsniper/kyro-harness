@@ -19,7 +19,7 @@ import (
 )
 
 func (m *model) say(text string, level string) tea.Cmd {
-	return tea.Println(renderNotice(agent.Event{Text: text, Level: level}, m.width))
+	return m.emit(func(w int) string { return renderNotice(agent.Event{Text: text, Level: level}, w) })
 }
 
 func (m *model) slash(text string) tea.Cmd {
@@ -33,7 +33,7 @@ func (m *model) slash(text string) tea.Cmd {
 	}
 	switch name {
 	case "help", "?":
-		return tea.Println(m.helpText())
+		return m.emit(static(m.helpText()))
 	case "exit", "quit":
 		return tea.Quit
 	case "mode":
@@ -73,7 +73,7 @@ func (m *model) slash(text string) tea.Cmd {
 	case "connect":
 		return m.cmdConnect()
 	case "context":
-		return tea.Println(m.contextView())
+		return m.emit(static(m.contextView()))
 	case "compact":
 		if m.running {
 			return m.say("Wait for Kyro to finish first.", "warn")
@@ -83,9 +83,10 @@ func (m *model) slash(text string) tea.Cmd {
 		m.started = time.Now()
 		m.turnID++
 		id := m.turnID
+		b := m.bridge
 		return tea.Batch(tick(), func() tea.Msg {
-			err := a.Compact(context.Background(), args)
-			return turnDoneMsg{err: err, id: id}
+			b.done(turnDoneMsg{err: a.Compact(context.Background(), args), id: id})
+			return nil
 		})
 	case "undo":
 		if m.running {
@@ -122,7 +123,7 @@ func (m *model) slash(text string) tea.Cmd {
 			}
 			fmt.Fprintf(&b, "  job %d · %s · %s\n  %s\n", j.ID, st, truncate(j.Command, m.width-30), sDim.Render(j.Log))
 		}
-		return tea.Println(b.String())
+		return m.emit(static(b.String()))
 	case "accept":
 		m.a.State().Accepted = true
 		m.stats = m.a.Stats()
@@ -139,7 +140,7 @@ func (m *model) cmdMode(args string) tea.Cmd {
 		}
 		switch md {
 		case permission.Full:
-			return tea.Println(fullBanner(m.width))
+			return m.emit(func(w int) string { return fullBanner(w) })
 		case permission.Auto:
 			return m.say("Auto: free hand in the project; asks before deleting, pushing, stopping or system changes.", "ok")
 		}

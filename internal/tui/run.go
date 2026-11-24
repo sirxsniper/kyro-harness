@@ -28,6 +28,14 @@ func (b *Bridge) send(m tea.Msg) {
 	}
 }
 
+// done queues the end of a turn behind every event the turn sent.
+func (b *Bridge) done(m turnDoneMsg) {
+	if b == nil {
+		return
+	}
+	b.q <- m
+}
+
 // Event forwards an agent event to the screen.
 func (b *Bridge) Event(e agent.Event) { b.send(evMsg(e)) }
 
@@ -59,6 +67,7 @@ func (b *Bridge) Ask(ctx context.Context, q tools.Question) (string, error) {
 // created with the same bridge as its UI.
 func Run(b *Bridge, o Options) error {
 	m := newModel(o)
+	m.bridge = b
 	p := tea.NewProgram(m)
 	b.p = p
 	done := make(chan struct{})

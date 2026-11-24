@@ -449,7 +449,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	}
 	if res.TTFT > 0 && res.Usage.PromptTokens > 0 {
 		fresh := res.Usage.PromptTokens - res.Usage.CachedTokens
-		if fresh > 0 {
+		if fresh >= 256 { // too few new tokens give a meaningless speed
 			ls.PrefillTPS = float64(fresh) / res.TTFT.Seconds()
 		}
 	}
