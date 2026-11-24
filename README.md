@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="#install">Install</a> ·
+  <a href="#a-tour">Tour</a> ·
   <a href="#tools">Tools</a> ·
   <a href="#commands">Commands</a> ·
   <a href="#permission-modes">Permissions</a> ·
@@ -16,11 +17,9 @@
   <a href="#extend-it">Extend</a>
 </p>
 
-<!-- hero shot
 <p align="center">
   <img src="docs/screenshots/fix.png" alt="Kyro fixing a bug: reading the file, editing it with a red and green diff, running the checks and reporting it verified" width="900">
 </p>
--->
 
 ## Why Kyro
 
@@ -49,7 +48,7 @@ Ask before every change, Auto with a free hand that still stops before anything 
 <td valign="top">
 
 **Every number in view**<br>
-The status bar shows live writing speed, prefill speed, context used, prompt cache, reasoning level, MCP servers, skills, memory, subagents and the git branch.
+A context bar that turns amber and red before it compacts, writing, prefill and first-token speed, prompt cache, reasoning level, running jobs and agents, and the git branch, always on screen.
 
 </td>
 </tr>
@@ -96,7 +95,6 @@ The [install guide](docs/install.md) has each system step by step, a ten-minute 
 
 `/` lists every command, `@` attaches a file, `!` runs a shell command yourself, `shift+tab` switches Ask and Auto, and `esc` stops Kyro at any moment.
 
-<!-- tour
 ## A tour
 
 <table>
@@ -110,14 +108,21 @@ The [install guide](docs/install.md) has each system step by step, a ten-minute 
 </tr>
 <tr>
 <td><img src="docs/screenshots/workflow.png" alt="A task run as a workflow"></td>
-<td><img src="docs/screenshots/config.png" alt="The settings panel"></td>
+<td><img src="docs/screenshots/work.png" alt="The work view: the workflow's phases, agents, tokens and times"></td>
 </tr>
 <tr>
-<td align="center"><sub>Bigger work runs as a workflow: plan, build, verify, review, critique, fix, done.</sub></td>
+<td align="center"><sub>Bigger work runs as a workflow, pinned above the input while it runs.</sub></td>
+<td align="center"><sub><code>Tab</code> opens the work view: every phase, agent and job, and what each is doing.</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/config.png" alt="The settings panel"></td>
+<td><img src="docs/screenshots/context.png" alt="What fills the context window"></td>
+</tr>
+<tr>
 <td align="center"><sub>Every setting is changed inside Kyro with <code>/config</code>. No files to edit.</sub></td>
+<td align="center"><sub><code>/context</code> shows what fills the window, and when it compacts.</sub></td>
 </tr>
 </table>
--->
 
 ## Tools
 
@@ -131,14 +136,15 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `lsp` | Asks the language server for diagnostics, definitions, references, types and outlines. | read |
 | `edit` | Replaces exact text in a file it has read. Shows a red and green diff, then the language server's report. | edit |
 | `write_file` | Creates a file or replaces all of it. | edit |
-| `run_shell_command` | Runs a command with exit code, output and errors; servers and watchers run in the background. | run |
+| `run_shell_command` | Runs a command with exit code, output and errors; servers, watchers and long builds run in the background. | run |
 | `verify` | Runs the project's build, tests, lint and type checks. The done gate listens to it. | helper |
 | `screenshot` | Opens a page in a headless browser and looks at it, at desktop and phone widths. | web |
 | `web_search` | Searches the web through Exa. No key needed. | web |
 | `web_fetch` | Reads a web page as clean text. | web |
 | `todo_write` | Keeps the task list for a small job of 2 to 6 steps. | helper |
 | `workflow` | Moves a bigger job through plan, build, verify, review, critique, fix and done. | helper |
-| `agent` | Hands a task to a subagent with a clean context: a reviewer, a critic or an explorer. | helper |
+| `agent` | Hands a task to a subagent with a clean context: a reviewer, a critic or an explorer. It can work in the background while Kyro carries on. | helper |
+| `jobs` | Lists the background jobs and agents, reads a job's latest output or an agent's report, waits for one, or stops it. | helper |
 | `ask_user` | Asks you a question with a few short options when the code cannot decide. | helper |
 | `save_memory` | Remembers one fact about the project or you for later sessions. | helper |
 | `skill` | Loads a skill's instructions when a task needs them (when skills are installed). | helper |
@@ -189,7 +195,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | --- | --- |
 | `enter` | Sends the message. |
 | `alt+enter`, `ctrl+j` | A new line. |
-| `tab` | Completes a command or a file name. |
+| `tab` | Completes a command or a file name. On an empty input, opens the work view. |
 | `shift+tab` | Switches Ask and Auto. |
 | `@` | Attaches a file: text up to 200 KB, pictures as images. |
 | `!command` | Runs a shell command yourself; Kyro sees the command and its output. |
@@ -223,6 +229,20 @@ Every task runs in one flow, never two at once:
 - **Workflow:** plan, build, verify, review, critique, fix, done. Each phase must finish before the next one starts, and review needs a passing verify.
 
 **The done gate.** Every change marks the work unverified. Only a passing `verify` after the last change clears it, plus a screenshot when a changed file draws a screen. Kyro reminds the model before it can stop, and the screen always shows where the work stands: verified, or not verified and why.
+
+## See the work
+
+While a task list or a workflow runs, it stays pinned above the input: each step with how long it took and what the current one is running, or the workflow's phases with its time, tokens and the agents working now. Background jobs and agents get a pinned **Running** list of their own.
+
+**Tab** on an empty input opens the work view. A sidebar lists the workflow or task list, every agent of the session and the background jobs; beside it is the one you choose:
+
+- **A workflow:** its time, agents and tokens, then each phase with its time, how many of its agents are done, progress squares and a table of the agents with their tokens and time.
+- **An agent:** what it was asked to do, every step it has taken, and its report.
+- **A job:** its command and its latest output.
+
+Arrow keys or Tab choose, Enter folds the phases, `s` stops a background agent or job, Esc goes back. What happened meanwhile follows in the conversation, in order.
+
+**The model knows its background work too.** It starts servers and long builds in the background, and agents that work in parallel. The `jobs` tool lets it check on them, and the moment one ends, Kyro tells it what happened, with the exit code and last lines, or the agent's report. If it tries to finish while agents it started are still running, it is reminded once.
 
 ## Models and servers
 

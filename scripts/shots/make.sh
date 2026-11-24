@@ -172,8 +172,7 @@ record() {
   ) &
   local spid=$!
   exec {fd}>"$fifo"
-  # Answer the terminal's background-colour question as a dark terminal does.
-  wait_for $'\e]11;?' 10 && send '\033]11;rgb:0b0b/1010/2020\033\\\033[1;1R'
+  # COLORFGBG above tells Kyro the terminal is dark, so it asks nothing.
   "$player" || true
   # Stop Kyro at once so the screen stays as it is, then whatever it started
   # (language servers, jobs) in its terminal session.
