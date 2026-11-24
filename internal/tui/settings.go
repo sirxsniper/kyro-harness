@@ -119,6 +119,7 @@ func (m *model) cmdConfig() tea.Cmd {
 		{"Status line", statusLine, "statusline"},
 		{"Longest reply", out, "output"},
 		{"Context window", ctxLimit, "ctxlimit"},
+		{"Compact when idle", idleCompactText(s), "idlecompact"},
 		{"Wait for a silent server", fmt.Sprintf("%d min", s.IdleTimeoutSec/60), "idle"},
 		{"Servers and keys", fmt.Sprintf("%d server%s", len(s.Providers), map[bool]string{true: "", false: "s"}[len(s.Providers) == 1]), "servers"},
 		{"Web search key (Exa)", exa, "exa"},
@@ -262,6 +263,8 @@ func (m *model) configItem(key string) tea.Cmd {
 			m.a.Model().Client.IdleTimeout = time.Duration(s.IdleTimeoutSec) * time.Second
 			return tea.Batch(m.save(), m.say(fmt.Sprintf("Waiting up to %d min for a silent server.", s.IdleTimeoutSec/60), "ok"), m.back())
 		}}
+	case "idlecompact":
+		return m.configIdleCompact()
 	case "servers":
 		return m.configServers()
 	case "mcp", "skills", "hooks":

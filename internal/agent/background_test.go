@@ -235,7 +235,9 @@ func TestBackgroundEndNoteGoesWithNextMessage(t *testing.T) {
 	}
 }
 
-// A background shell job that ends during the turn is told before the next call.
+// A background shell job that ends during the turn is told before the next
+// call, at the end of the latest tool result: a user message in the middle
+// of a turn would make Qwen's template drop the turn's reasoning.
 func TestBackgroundShellNoteBeforeNextCall(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs a POSIX shell")
@@ -253,8 +255,9 @@ func TestBackgroundShellNoteBeforeNextCall(t *testing.T) {
 	if r := lastText(f.mainSeen[1]); !strings.Contains(r, "Started background job 1 (running)") {
 		t.Fatalf("start: %s", r)
 	}
-	if r := lastText(f.mainSeen[2]); !strings.HasPrefix(r, "[Kyro] Background job 1 (sleep 2; echo built) finished: exit 0 after 2 s. Last lines:\nbuilt") {
-		t.Fatalf("note: %q", r)
+	last := f.mainSeen[2][len(f.mainSeen[2])-1]
+	if r := fmt.Sprint(last.Content); last.Role != "tool" || !strings.Contains(r, "\n\n<system-reminder>\n[Kyro] Background job 1 (sleep 2; echo built) finished: exit 0 after 2 s. Last lines:\nbuilt\n</system-reminder>") {
+		t.Fatalf("note at the end of the tool result: %s %q", last.Role, r)
 	}
 	if n := countMsgs(a.Messages(), "[Kyro] Background job 1"); n != 1 {
 		t.Fatalf("one note, got %d", n)

@@ -18,6 +18,7 @@ type Extensions struct {
 	Skills  *Skills
 	Hooks   *Hooks
 	Plugins *Plugins
+	Guides  *Guides
 
 	mu          sync.Mutex
 	skillHanded bool
@@ -26,7 +27,7 @@ type Extensions struct {
 // New makes an empty set for the project at root. Stdio servers log to
 // logDir; hooks run with shell.
 func New(root, logDir, shell string) *Extensions {
-	return &Extensions{MCP: NewMCP(root, logDir), Skills: &Skills{}, Hooks: NewHooks(root, shell), Plugins: &Plugins{}}
+	return &Extensions{MCP: NewMCP(root, logDir), Skills: &Skills{}, Hooks: NewHooks(root, shell), Plugins: &Plugins{}, Guides: &Guides{}}
 }
 
 // Tools waits for the MCP connections begun so far (each has its own time

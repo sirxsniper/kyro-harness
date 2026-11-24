@@ -15,7 +15,13 @@ func Report(r *RunResult, cmp *Comparison) string {
 	if r.Effort != "" {
 		fmt.Fprintf(&b, " (effort %s)", r.Effort)
 	}
-	fmt.Fprintf(&b, ", Kyro %s, %d tasks, %d at once, %s in all.\n\n", r.Version, t.Tasks, max(r.Parallel, 1), dur(r.WallMS))
+	fmt.Fprintf(&b, ", Kyro %s, %d tasks, %d at once, %s in all", r.Version, t.Tasks, max(r.Parallel, 1), dur(r.WallMS))
+	if r.Guidance == "off" {
+		b.WriteString(", guidance off")
+	} else {
+		fmt.Fprintf(&b, ", %d guidance notes", t.Guides)
+	}
+	b.WriteString(".\n\n")
 
 	b.WriteString("| Passed | Ended verified (of runs that changed files) | Steps | Tool calls | Tool errors | Read from text | Bad JSON | Gate prompts | Timed out | Prompt tokens | Completion tokens | Cached tokens | Agent time |\n")
 	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
@@ -29,7 +35,7 @@ func Report(r *RunResult, cmp *Comparison) string {
 	}
 
 	b.WriteString("\n## Tasks\n\n")
-	b.WriteString("| Task | Category | Mode | Result | Steps | Tools | Tool errors | Read from text | Bad JSON | Gates | Verified | Prompt | Completion | Cached | Time |\n")
+	b.WriteString("| Task | Category | Mode | Result | Steps | Tools | Tool errors | Read from text | Bad JSON | Gates · guidance | Verified | Prompt | Completion | Cached | Time |\n")
 	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, x := range r.Tasks {
 		res := "pass"
@@ -42,9 +48,13 @@ func Report(r *RunResult, cmp *Comparison) string {
 		default:
 			res = "**fail**"
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %d | %d | %d | %d | %d | %d | %s | %s | %s | %s | %s |\n",
+		gates := fmt.Sprint(x.GatePrompts)
+		if len(x.GuideIDs) > 0 {
+			gates += " · " + strings.Join(x.GuideIDs, ", ")
+		}
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %d | %d | %d | %d | %d | %s | %s | %s | %s | %s | %s |\n",
 			x.Name, x.Category, x.Mode, res, x.Steps, x.ToolCalls, x.ToolErrors, x.TextToolCalls, x.BadJSON,
-			x.GatePrompts, verified(x), short(x.PromptTokens), short(x.CompletionTokens), short(x.CachedTokens), dur(x.WallMS))
+			gates, verified(x), short(x.PromptTokens), short(x.CompletionTokens), short(x.CachedTokens), dur(x.WallMS))
 	}
 
 	if cmp != nil {

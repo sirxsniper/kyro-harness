@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -230,7 +231,11 @@ echo checked
 	}
 	got := r
 	got.WallMS, got.CheckMS = 0, 0
-	if got != want {
+	if len(got.GuideIDs) != got.Guides {
+		t.Fatalf("guide ids %v, count %d", got.GuideIDs, got.Guides)
+	}
+	got.GuideIDs = nil
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("metrics\n got %+v\nwant %+v", got, want)
 	}
 	if b, _ := os.ReadFile(filepath.Join(runDir, "answer.txt")); strings.TrimSpace(string(b)) != "Wrote a.txt; verify passed." {

@@ -37,12 +37,13 @@ type Hooks struct {
 	PreTool      []Hook `json:"pre_tool,omitempty"`
 	PostTool     []Hook `json:"post_tool,omitempty"`
 	SessionStart []Hook `json:"session_start,omitempty"`
+	UserPrompt   []Hook `json:"user_prompt,omitempty"`
 	Stop         []Hook `json:"stop,omitempty"`
 }
 
 // Count is how many hooks there are.
 func (h Hooks) Count() int {
-	return len(h.PreTool) + len(h.PostTool) + len(h.SessionStart) + len(h.Stop)
+	return len(h.PreTool) + len(h.PostTool) + len(h.SessionStart) + len(h.UserPrompt) + len(h.Stop)
 }
 
 // Append adds o's hooks after h's.
@@ -51,6 +52,7 @@ func (h Hooks) Append(o Hooks) Hooks {
 		PreTool:      append(append([]Hook(nil), h.PreTool...), o.PreTool...),
 		PostTool:     append(append([]Hook(nil), h.PostTool...), o.PostTool...),
 		SessionStart: append(append([]Hook(nil), h.SessionStart...), o.SessionStart...),
+		UserPrompt:   append(append([]Hook(nil), h.UserPrompt...), o.UserPrompt...),
 		Stop:         append(append([]Hook(nil), h.Stop...), o.Stop...),
 	}
 }
@@ -84,6 +86,9 @@ func ProjectExtensions(root string) (map[string]MCPServer, Hooks) {
 
 // SkillsDir is the folder of the user's own skills.
 func SkillsDir() string { return Path("skills") }
+
+// GuidesDir is the folder of the user's guides.
+func GuidesDir() string { return Path("guides") }
 
 // PluginsDir is the folder of the user's plugins.
 func PluginsDir() string { return Path("plugins") }

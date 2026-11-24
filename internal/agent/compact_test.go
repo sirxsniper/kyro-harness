@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // fakeSized is a fake Qwen server that reports the prompt size the way a
@@ -267,5 +269,30 @@ func TestSummaryReplyWithinAQuarterOfTheWindow(t *testing.T) {
 		if n > 9000/4 {
 			t.Fatalf("request %d asked for %d reply tokens on a 9000-token window", i, n)
 		}
+	}
+}
+
+// After a compaction the status bar shows the new size, and the summary
+// carries the task list.
+func TestCompactUpdatesContextAndKeepsTaskList(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{"The summary."}, &seen)
+	defer srv.Close()
+	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	big := strings.Repeat("word ", 30000)
+	a.LoadMessages([]provider.Message{{Role: "user", Content: "start"}, {Role: "assistant", Content: big}, {Role: "user", Content: "next"}, {Role: "assistant", Content: big}, {Role: "user", Content: "last"}, {Role: "assistant", Content: "ok"}})
+	a.state.Todos = []tools.Todo{{Content: "first step", Status: "completed"}, {Content: "second step", Status: "in_progress"}}
+	a.mu.Lock()
+	a.lastStats.CtxUsed = 90000
+	a.mu.Unlock()
+	if err := a.Compact(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := a.Stats().CtxUsed; n <= 0 || n >= 90000 {
+		t.Fatalf("context after compacting: %d", n)
+	}
+	head := fmt.Sprint(a.Messages()[0].Content)
+	if !strings.Contains(head, "[The task list now]\n[x] first step\n[~] second step") {
+		t.Fatalf("summary head: %q", head)
 	}
 }

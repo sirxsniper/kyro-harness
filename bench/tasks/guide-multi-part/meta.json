@@ -1,0 +1,6 @@
+{
+  "category": "guidance",
+  "max_steps": 45,
+  "timeout_sec": 420,
+  "mode": "full"
+}

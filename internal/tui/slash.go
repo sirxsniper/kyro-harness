@@ -119,7 +119,7 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.cmdExport()
 	case "memory":
 		return m.cmdMemory()
-	case "mcp", "skills", "hooks", "plugins":
+	case "mcp", "skills", "hooks", "plugins", "guides":
 		return m.extView(name)
 	case "jobs":
 		return m.cmdJobs(args)
@@ -233,7 +233,7 @@ func (m *model) cmdModel(args string) tea.Cmd {
 			}
 			m.a.SetModel(mm)
 			m.stats = m.a.Stats()
-			return m.afterSettingsPick(m.say("Model: "+c.Provider+"/"+c.Info.ID+contextNote(c.Info), "ok"))
+			return tea.Batch(m.afterSettingsPick(m.say("Model: "+c.Provider+"/"+c.Info.ID+contextNote(c.Info), "ok")), m.weekRefresh(true))
 		}})
 	}
 }

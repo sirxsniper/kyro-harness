@@ -179,18 +179,22 @@ type model struct {
 	tabBase      string // what was typed before Tab started cycling
 	tabLast      string // what the last Tab filled in
 	tabIdx       int
-	mention      mentionState // the @ file list
-	turnAt       map[int]int  // agent turn → where its user line starts in printed (counting dropped blocks)
-	dropped      int          // blocks dropped from the front of printed
-	drawnWidth   int          // the width everything on screen was drawn at
-	drawnHeight  int          // the height the last full redraw filled
-	onScreen     int          // rows printed since the screen was last cleared
-	viewTop      int          // rows of the window above the input area, as the renderer lays them out
-	viewSeen     int          // onScreen when viewTop was last worked out
-	lastReflow   time.Time    // the last full redraw
-	escAt        time.Time    // the last Esc while idle, for Esc Esc → /rewind
-	statusGen    int          // the status command loop that is current
-	statusText   string       // the status command's last line
+	mention      mentionState   // the @ file list
+	turnAt       map[int]int    // agent turn → where its user line starts in printed (counting dropped blocks)
+	dropped      int            // blocks dropped from the front of printed
+	drawnWidth   int            // the width everything on screen was drawn at
+	drawnHeight  int            // the height the last full redraw filled
+	guidesGiven  map[string]int // guidance notes given this session, by guide
+	lastActive   time.Time      // the last key, message or turn, for compacting when idle
+	idleGen      int            // the idle wait that is current
+	idleCompact  bool           // the compaction running is the idle one
+	onScreen     int            // rows printed since the screen was last cleared
+	viewTop      int            // rows of the window above the input area, as the renderer lays them out
+	viewSeen     int            // onScreen when viewTop was last worked out
+	lastReflow   time.Time      // the last full redraw
+	escAt        time.Time      // the last Esc while idle, for Esc Esc → /rewind
+	statusGen    int            // the status command loop that is current
+	statusText   string         // the status command's last line
 }
 
 // nextQuestion shows the next waiting permission or ask question.
@@ -235,7 +239,7 @@ func newModel(o Options) *model {
 	ta.FocusedStyle, ta.BlurredStyle = st, st
 	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("alt+enter", "ctrl+j"))
 	ta.Focus()
-	m := &model{o: o, a: o.Agent, ta: ta, width: 100, stats: o.Agent.Stats(), histIdx: -1}
+	m := &model{o: o, a: o.Agent, ta: ta, width: 100, stats: o.Agent.Stats(), histIdx: -1, guidesGiven: map[string]int{}}
 	switch {
 	case o.Untrusted:
 		m.pick = m.trustPicker()
@@ -392,7 +396,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				})
 			}
 			m.drawnHeight = m.height
-			batch := []tea.Cmd{tea.Sequence(cmds...), m.extWatch(), m.statusStart()}
+			m.lastActive = time.Now()
+			batch := []tea.Cmd{tea.Sequence(cmds...), m.extWatch(), m.statusStart(), m.armIdle(), m.weekRefresh(true)}
 			if connect := m.o.Connect; connect != nil && !m.a.HasModel() {
 				m.connecting = true
 				batch = append(batch, func() tea.Msg {
@@ -472,11 +477,19 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if msg.err != nil {
 			cmds = append(cmds, m.say(msg.err.Error(), "error"))
 		}
+		m.lastActive = time.Now()
 		if next := m.takeQueued(); next != "" {
 			cmds = append(cmds, m.startTurn(next))
+		} else {
+			cmds = append(cmds, m.armIdle())
 		}
 		return m, tea.Sequence(cmds...)
+	case idleCheckMsg:
+		return m, m.idleCheck(msg)
+	case weekMsg:
+		return m, nil // the status bar reads the week when it draws
 	case tea.KeyMsg:
+		m.lastActive = time.Now()
 		if m.work != nil && m.perm == nil && m.ask == nil {
 			return m, m.keyWork(msg)
 		}
@@ -542,6 +555,9 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		m.stats = e.Stats
 	case agent.EvNotice:
 		return m.emit(func(w int) string { return renderNotice(e, w) })
+	case agent.EvGuide:
+		m.guidesGiven[e.Summary]++
+		return m.emit(func(w int) string { return renderGuide(e, w) })
 	case agent.EvBackground:
 		// Ends are worth a line; the running list shows the rest.
 		if e.Text != "" && e.Background != nil && !e.Background.Running {
@@ -550,6 +566,9 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		return m.startTick()
 	case agent.EvCompacted:
 		text, title := e.Text, compactTitle(m.compacting)
+		if m.idleCompact {
+			title = "Context compacted while nothing was happening"
+		}
 		return m.emit(func(w int) string {
 			box := lipgloss.NewStyle().Border(lipgloss.ThickBorder(), false, false, false, true).BorderForeground(cWarn).PaddingLeft(1)
 			return box.Render(sWarn.Bold(true).Render(title) + "\n" + sDim.Render(wrap(text, w-6)))
@@ -796,7 +815,7 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				if mm, err := m.o.Reconnect(); err == nil {
 					m.a.SetModel(mm)
 					m.stats = m.a.Stats()
-					return m, tea.Batch(m.say("Connected to "+mm.Provider+" · "+mm.Info.ID+".", "ok"), m.startTurn(text))
+					return m, tea.Batch(m.say("Connected to "+mm.Provider+" · "+mm.Info.ID+".", "ok"), m.startTurn(text), m.weekRefresh(true))
 				} else {
 					m.ta.SetValue(text)
 					return m, m.say("Still cannot reach the model server: "+err.Error()+". /settings → Servers and keys to change it.", "error")
@@ -839,6 +858,7 @@ func (m *model) endRun() {
 	m.running = false
 	m.stopping = false
 	m.compacting = false
+	m.idleCompact = false
 	m.cancel = nil
 	m.activeTool = nil
 	m.thinking = false
@@ -943,6 +963,7 @@ var sessionCommands = []menuItem{
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},
 	{"memory", "Memory notes", "PROJECT"}, {"jobs", "Background jobs and agents", "PROJECT"},
 	{"mcp", "MCP servers and their tools", "PROJECT"}, {"skills", "Skills", "PROJECT"}, {"hooks", "Hooks", "PROJECT"},
+	{"guides", "Guidance Kyro gives the model", "PROJECT"},
 	{"plugins", "Plugins and what each adds", "PROJECT"},
 	{"accept", "Accept unverified work for now", "PROJECT"}, {"help", "Keys and commands", "PROJECT"},
 	{"exit", "Quit Kyro", "PROJECT"}, {"quit", "Quit Kyro", "PROJECT"},
@@ -1297,6 +1318,8 @@ func (m *model) view() string {
 	if m.running && m.perm == nil && m.ask == nil {
 		state, hint := "Working", ""
 		switch {
+		case m.compacting:
+			state = "Compacting the conversation"
 		case m.stats.Stage == "snapshot":
 			state = "Saving a snapshot"
 		case m.stats.Stage == "waiting":

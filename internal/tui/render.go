@@ -398,6 +398,15 @@ func truncate(s string, w int) string {
 	return string(r) + "…"
 }
 
+// renderGuide is the quiet line for a guidance note the model was given.
+func renderGuide(e agent.Event, width int) string {
+	prefix := "  "
+	if e.Sub != "" {
+		prefix = "  " + glyphPipe + " " + e.Sub + " "
+	}
+	return sDim.Render(truncate(prefix+"✦ guidance · "+e.Text, width-2))
+}
+
 func renderNotice(e agent.Event, width int) string {
 	st := sDim
 	mark := "·"
@@ -408,6 +417,8 @@ func renderNotice(e agent.Event, width int) string {
 		st, mark = sBad, glyphFail
 	case "ok":
 		st, mark = sOK, glyphOK
+	case "limit": // the weekly limit: news, said calmly
+		st, mark = sLight, "◷"
 	}
 	prefix := "  "
 	if e.Sub != "" {

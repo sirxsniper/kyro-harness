@@ -245,7 +245,7 @@ func FlatText(content any) string {
 // (they start with "[") give false, and attached files and images in front
 // of the message are left out.
 func TypedText(content any) (string, bool) {
-	s := FlatText(content)
+	s := StripNotes(FlatText(content))
 	for strings.HasPrefix(s, "[Attached ") {
 		nl := strings.IndexByte(s, '\n')
 		if nl < 0 {
@@ -272,4 +272,19 @@ func TypedText(content any) (string, bool) {
 		return "", false
 	}
 	return s, true
+}
+
+// NoteOpen and NoteClose wrap the notes Kyro adds to a message for the model
+// (guidance, hook context); they are not part of what the user typed.
+const (
+	NoteOpen  = "<system-reminder>"
+	NoteClose = "</system-reminder>"
+)
+
+// StripNotes removes the notes Kyro added at the end of a message.
+func StripNotes(s string) string {
+	if i := strings.Index(s, "\n\n"+NoteOpen); i >= 0 {
+		return s[:i]
+	}
+	return s
 }

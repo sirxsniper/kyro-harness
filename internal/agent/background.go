@@ -39,6 +39,9 @@ func (a *Agent) backgroundEvent(it tools.BackgroundItem, line string) {
 // once. It has its own context, so Esc on the turn does not stop it, and it
 // waits for a free subagent slot like any other.
 func (a *Agent) spawnBackground(role, task string) (tools.BackgroundItem, error) {
+	if a.weekClosed() {
+		return tools.BackgroundItem{}, errWeekClosed
+	}
 	if _, err := a.subagentSlots(role); err != nil {
 		return tools.BackgroundItem{}, err
 	}

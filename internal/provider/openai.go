@@ -44,9 +44,13 @@ func New(baseURL, apiKey string) *Client {
 type APIError struct {
 	Status int
 	Body   string
+	Header http.Header // the answer's headers (nil when not kept)
 }
 
 func (e *APIError) Error() string {
+	if e.Quota() {
+		return e.Message() // a weekly limit is news, not a failure
+	}
 	b := strings.TrimSpace(e.Body)
 	var j struct {
 		Error struct {
@@ -160,7 +164,7 @@ func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return nil, &APIError{Status: resp.StatusCode, Body: string(b)}
+		return nil, &APIError{Status: resp.StatusCode, Body: string(b), Header: resp.Header}
 	}
 
 	// Idle watchdog: long reasoning is fine as long as bytes keep arriving.
@@ -173,7 +177,7 @@ func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 	})
 	defer timer.Stop()
 
-	res := &Result{}
+	res := &Result{Week: WeekFromHeaders(resp.Header, time.Now()), LastTurn: resp.Header.Get("x-kyro-last-turn") == "1"}
 	var content, reasoning strings.Builder
 	type partial struct {
 		id, name string

@@ -43,6 +43,8 @@ type Options struct {
 
 	Progress io.Writer // one line per finished task; nil for none
 	Redact   []string  // text never written to results (server address, key)
+
+	GuidesOff bool // run without guidance notes, to compare
 }
 
 // Run runs the tasks and returns the results in task order.
@@ -57,6 +59,9 @@ func Run(ctx context.Context, tasks []*Task, o Options) (*RunResult, error) {
 	res := &RunResult{
 		Version: version.Version, Model: o.Model.Info.ID, Effort: o.Effort,
 		Started: time.Now(), Parallel: par,
+	}
+	if o.GuidesOff {
+		res.Guidance = "off"
 	}
 	root := filepath.Join(o.WorkDir, res.Started.Format(StampFormat))
 	if err := os.MkdirAll(root, 0o755); err != nil {
@@ -157,6 +162,7 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 		MemDir:   filepath.Join(dir, "memory"),
 		TmpDir:   filepath.Join(dir, "tmp"),
 		Shell:    shell, MaxSteps: t.Meta.MaxSteps, MaxSubagents: o.Subagents,
+		GuidesOff: o.GuidesOff,
 	}
 	col := &collector{r: &r}
 	a := agent.New(cfg, col)
@@ -368,7 +374,7 @@ func readLog(path string, r *TaskResult) {
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
 	for sc.Scan() {
 		line := sc.Bytes()
-		if !bytes.Contains(line, []byte(`"kind":"usage"`)) && !bytes.Contains(line, []byte(`"kind":"text_tool_call"`)) {
+		if !bytes.Contains(line, []byte(`"kind":"usage"`)) && !bytes.Contains(line, []byte(`"kind":"text_tool_call"`)) && !bytes.Contains(line, []byte(`"kind":"guide"`)) {
 			continue
 		}
 		var rec struct {
@@ -397,6 +403,14 @@ func readLog(path string, r *TaskResult) {
 			if json.Unmarshal(rec.Data, &n) == nil {
 				r.TextToolSteps++
 				r.TextToolCalls += n
+			}
+		case "guide":
+			var g struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(rec.Data, &g) == nil {
+				r.Guides++
+				r.GuideIDs = append(r.GuideIDs, g.ID)
 			}
 		}
 	}

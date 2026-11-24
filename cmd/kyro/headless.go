@@ -22,6 +22,7 @@ type headlessUI struct {
 	last  string
 	quiet bool
 	tools []toolRecord
+	limit string // the weekly limit notice, when the week ended or refused
 }
 
 type toolRecord struct {
@@ -57,6 +58,9 @@ func (h *headlessUI) Event(e agent.Event) {
 		}
 		fmt.Fprintf(os.Stderr, "  %s %s %s %s\n", mark, e.Tool, e.Summary, dimText(e.Display))
 	case agent.EvNotice, agent.EvCompacted:
+		if e.Level == "limit" {
+			h.limit = e.Text
+		}
 		if !h.quiet {
 			fmt.Fprintf(os.Stderr, "  · %s\n", e.Text)
 		}
@@ -140,11 +144,18 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		if err != nil {
 			out["error"] = err.Error()
 		}
+		if ui.limit != "" {
+			out["weekly_limit"] = ui.limit
+		}
 		b, _ := json.MarshalIndent(out, "", "  ")
 		fmt.Println(string(b))
 		if err != nil {
 			tools.StopAllJobs() // os.Exit skips the deferred stop
 			os.Exit(1)
+		}
+		if refusedByWeek(a, ui) {
+			tools.StopAllJobs()
+			os.Exit(3)
 		}
 		return nil
 	}
@@ -154,6 +165,12 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	if err != nil {
 		return err
 	}
+	if refusedByWeek(a, ui) {
+		lsp.StopAll()
+		tools.StopAllJobs()
+		cfg.Ext.Close()
+		os.Exit(3)
+	}
 	if a.State().Unverified() {
 		fmt.Fprintln(os.Stderr, "  ! Not verified: files changed since the last passing check")
 		lsp.StopAll()       // os.Exit skips the deferred stop
@@ -162,4 +179,11 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		os.Exit(2)
 	}
 	return nil
+}
+
+// refusedByWeek reports a run the server refused for the weekly limit (exit
+// code 3). The week's last turn is not one: its reply is the run's answer.
+func refusedByWeek(a *agent.Agent, ui *headlessUI) bool {
+	w := a.Week()
+	return ui.limit != "" && w != nil && w.State == "closed"
 }

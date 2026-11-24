@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -160,6 +162,9 @@ func (m *model) statusBar() string {
 		if s.CtxMax > 0 {
 			segs[0] += "  " + ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 12) + " " + usedColour(s.CtxUsed, s.CtxMax).Render(fmt.Sprintf("%d%%", s.CtxUsed*100/s.CtxMax))
 		}
+		if wk := m.weekText(); wk != "" {
+			segs = append(segs, wk)
+		}
 		if m.running && s.LiveTPS > 0 {
 			segs = append(segs, sAccent.Bold(true).Render(fmt.Sprintf("%.1f", s.LiveTPS))+sDim.Render(" tok/s"))
 		}
@@ -191,6 +196,9 @@ func (m *model) statusBar() string {
 	}
 	if s.CachePct > 0 {
 		l1 = append(l1, sDim.Render("cache ")+sWhite.Render(fmt.Sprintf("%d%%", s.CachePct)))
+	}
+	if wk := m.weekText(); wk != "" {
+		l1 = append(l1, wk)
 	}
 	var chips []string
 	if jobs > 0 {
@@ -266,4 +274,36 @@ func (m *model) fullBar(s string) string {
 		out = append(out, bar.Render(l))
 	}
 	return strings.Join(out, "\n")
+}
+
+// weekText is the weekly allowance for the status bar: "Kyro 42% · resets
+// Mon 09:00", red from 90%; "Kyro 100% · last turn"; "Kyro limit reached ·
+// resets Mon 09:00". Nothing for a server without a weekly limit, or once
+// the reset time has passed (the next answer says how the new week stands).
+func (m *model) weekText() string {
+	w := m.a.Week()
+	if w == nil || !w.Limited {
+		return ""
+	}
+	now := time.Now()
+	if !w.ResetsAt.IsZero() && !now.Before(w.ResetsAt) {
+		return ""
+	}
+	reset := ""
+	if !w.ResetsAt.IsZero() {
+		reset = " · resets " + agent.ResetText(w.ResetsAt)
+	}
+	switch {
+	case w.State == "last_turn":
+		return sBad.Render("Kyro 100%") + sDim.Render(" · last turn")
+	case w.State == "closed":
+		return sBad.Render("Kyro limit reached") + sDim.Render(reset)
+	case w.UsedPct < 0:
+		return ""
+	}
+	st := sWhite
+	if w.UsedPct >= 90 {
+		st = sBad
+	}
+	return sDim.Render("Kyro ") + st.Render(fmt.Sprintf("%d%%", w.UsedPct)) + sDim.Render(reset)
 }

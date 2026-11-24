@@ -27,6 +27,9 @@ const (
 	// line worth showing (on start and end only, "" otherwise) and Level
 	// its notice level. The full list is Agent.Background().
 	EvBackground
+	// EvGuide: Kyro gave the model a guidance note. Text is a short label,
+	// Summary the guide's id, Output the note itself.
+	EvGuide
 )
 
 // Event is something the screen should show.

@@ -186,7 +186,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `/resume` | Opens an earlier session. |
 | `/new` | Starts a clean session. |
 | `/export` | Saves the conversation as Markdown. |
-| `/memory`, `/jobs`, `/mcp`, `/skills`, `/hooks`, `/plugins` | What is loaded and running. |
+| `/memory`, `/jobs`, `/mcp`, `/skills`, `/guides`, `/hooks`, `/plugins` | What is loaded and running. |
 | `/accept` | Accepts unverified work for now. |
 | `/help` | Keys and commands. |
 
@@ -245,6 +245,10 @@ While a task list or a workflow runs, it stays pinned above the input: each step
 
 Arrow keys or Tab choose, Enter folds the phases, `s` stops a background agent or job, Esc goes back. What happened meanwhile follows in the conversation, in order.
 
+**Guidance at the right moment.** Instructions in a system prompt are read once and forgotten fifty messages later. Kyro watches the work instead and, when it sees one of the pitfalls that cost an agent the most (repeating what failed, a placeholder instead of code, a test changed to pass, the request drifting out of sight), gives the model one short note: what it saw and one thing to do. It fires once, at the end of the latest tool result, so Qwen keeps its reasoning and the prompt cache stays valid. A quiet `✦ guidance` line shows each one. Your own rules work the same way: a guide in `.kyro/guides/` fires when certain files are touched, a command runs, a tool fails, a workflow phase starts or the task is about to finish. Details in [docs/guides.md](docs/guides.md).
+
+**Compacting when idle.** After 10 quiet minutes, once the conversation fills 15% of the context, Kyro summarises the older turns so your next message starts lean. The latest turns stay word for word; Esc stops it.
+
 **The model knows its background work too.** It starts servers and long builds in the background, and agents that work in parallel. The `jobs` tool lets it check on them, and the moment one ends, Kyro tells it what happened, with the exit code and last lines, or the agent's report. If it tries to finish while agents it started are still running, it is reminded once.
 
 ## Models and servers
@@ -259,6 +263,8 @@ Any OpenAI-compatible server works: dgpp, llama.cpp, vLLM, SGLang, Ollama and LM
 Kyro uses up to three models: the **main** model, a **vision** model that describes pictures for a main model that cannot see, and a **subagent** model for reviewers, critics and explorers. `/model` switches the main and vision models, and `/settings` sets all three. `/connect` shows each server, its address, its key and whether it answers.
 
 Before the context window fills, Kyro trims old tool output, then summarises older turns and keeps the latest ones word for word, even in the middle of one long task, carrying the request over exactly. Sizes are measured against the server's own token counts, and if a server still refuses a prompt as too long, Kyro learns its real limit, compacts and carries on. `/settings` → Context window caps the window below what the server reports; `/context` shows what fills it and `/compact` does it on demand.
+
+**Weekly limits.** A server that gives an account a weekly allowance, as the Kyro console does, shows on the status bar: `Kyro 42% · resets Mon 09:00`, red from 90%. The request that reaches 100% is the week's last turn: Kyro shows its reply and ends the turn there, with no checks, reminders, compaction or new agents after it, stops any background agents, and says `Weekly limit reached · resets Mon 09:00`. Until the reset, a message gets the server's own answer as a calm line, never an error. Servers without a weekly limit show nothing and behave as before.
 
 API keys live in the system key store (macOS Keychain, Linux Secret Service) or in environment variables; where there is no key store (Windows, or Linux without `secret-tool`) they go in `~/.kyro/keys.json`, readable only by you. Never in settings files. Nothing leaves your machine except calls to the model you chose and, for web search, Exa.
 
@@ -279,7 +285,7 @@ A server starts the first time a file of its language is read or edited, only in
 
 ## Extend it
 
-Extensions go in `~/.kyro/settings.json` (yours) or the project's `.kyro/settings.json` (used once the folder is trusted). `/mcp`, `/skills` and `/hooks` show what is loaded.
+Extensions go in `~/.kyro/settings.json` (yours) or the project's `.kyro/settings.json` (used once the folder is trusted). `/mcp`, `/skills`, `/guides` and `/hooks` show what is loaded.
 
 **MCP servers.** A command Kyro starts (stdio) or the address of a Streamable HTTP server. They connect in the background; tools a server marks read-only run without asking, and the others ask first, in Auto too. `${NAME}` reads a value from the environment, so keys stay out of the file.
 
@@ -302,12 +308,23 @@ description: Cut a release: version bump, changelog, tag.
 3. Commit and tag it vX.Y.Z.
 ```
 
-**Hooks.** Commands that run on events, with the event as JSON on stdin. A `pre_tool` hook that exits with code 2 blocks the call and tells the model why; what a `post_tool` hook prints is added to the tool's result; `session_start` adds to the instructions; `stop` runs when a turn ends.
+**Guides.** A short rule given at the moment it applies, one Markdown file each in `~/.kyro/guides/` or `.kyro/guides/`. Ask Kyro to write one: its built-in `create-guide` skill knows when a guide beats a line in KYRO.md, a skill or a hook.
+
+```markdown
+---
+when: files
+paths: ["**/migrations/**"]
+---
+Never edit a committed migration: production has run it. Add a new one.
+```
+
+**Hooks.** Commands that run on events, with the event as JSON on stdin. A `pre_tool` hook that exits with code 2 blocks the call and tells the model why; what a `post_tool` hook prints is added to the tool's result; what a `user_prompt` hook prints goes with your message; `session_start` adds to the instructions; `stop` runs when a turn ends.
 
 ```json
 "hooks": {
   "pre_tool": [{"match": "run_shell_command", "command": "grep -q 'git push' && { echo 'Pushing is done by hand here.' >&2; exit 2; } || exit 0"}],
   "post_tool": [{"match": "edit|write_file", "command": "gofmt -l . | head"}],
+  "user_prompt": [{"command": "git status --short | head -20"}],
   "session_start": [{"command": "git log --oneline -5"}]
 }
 ```
@@ -337,7 +354,7 @@ Your own theme is a file in `~/.kyro/themes/<name>.json`, listed under Theme bes
 
 ## Plugins
 
-A plugin bundles skills, commands, hooks, MCP servers and themes in one folder, so a way of working can be installed and shared as one piece:
+A plugin bundles skills, commands, guides, hooks, MCP servers and themes in one folder, so a way of working can be installed and shared as one piece:
 
 ```
 changelog/
@@ -358,7 +375,7 @@ changelog/
 | `kyro --continue`, `-c` | Reopens the last session here, with its conversation on screen. |
 | `kyro --resume` | Picks an earlier session. |
 | `kyro sessions` | Lists the sessions in this folder. |
-| `kyro -p "task"` | Runs one task without the screen. Add `--output json` for scripts. |
+| `kyro -p "task"` | Runs one task without the screen. Add `--output json` for scripts. Exits with 2 when the work ended unverified, 3 when the server refused it for a weekly limit. |
 | `kyro --trust` | Trusts the folder without asking, for `-p` in a new folder. |
 | `kyro --mode auto` | Starts in another mode (`full` lasts one session). |
 | `kyro --model <name>` | Uses another model, as `provider/model` or `model`. |
@@ -382,7 +399,8 @@ You never need to open these: `/settings` changes everything. They are listed fo
 | `~/.kyro/KYRO.md` | Your instructions for every project. |
 | `KYRO.md` (or `AGENTS.md`, `CLAUDE.md`) | The project's instructions. A `## Checks` list sets what verify runs. |
 | `.kyro/settings.json`, `.kyro/settings.local.json` | The project's rules, MCP servers and hooks. |
-| `.kyro/commands/`, `.kyro/skills/` | The project's commands and skills. |
+| `.kyro/commands/`, `.kyro/skills/`, `.kyro/guides/` | The project's commands, skills and guides. |
+| `~/.kyro/guides/` | Your guides for every project. |
 | `~/.kyro/plugins/`, `.kyro/plugins/` | Your plugins and the project's. |
 | `~/.kyro/sessions/`, `memory/`, `snapshots/` | Session logs, memory notes and undo snapshots. |
 
@@ -395,7 +413,7 @@ You never need to open these: `/settings` changes everything. They are listed fo
 | Idle memory | 16 MB | under 40 MB |
 | Eval bench | 25 of 25 tasks | |
 
-`kyro bench` runs Kyro on 25 small tasks that a script can check (bug fixes in Go and Python, features, refactors, tests, shell chores, questions, a needle in a large codebase, the done gate and Auto's safety), so any change to Kyro shows up as a number. See [docs/bench.md](docs/bench.md).
+`kyro bench` runs Kyro on 29 small tasks that a script can check (bug fixes in Go and Python, features, refactors, tests, shell chores, questions, a needle in a large codebase, the done gate, Auto's safety, and four that tempt the mistakes guidance catches), so any change to Kyro shows up as a number. `--guides off` runs it without guidance, to compare. See [docs/bench.md](docs/bench.md).
 
 ## Build from source
 

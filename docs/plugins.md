@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin is a folder that bundles skills, commands, hooks, MCP servers and themes, so they are installed, updated and shared as one piece.
+A plugin is a folder that bundles skills, commands, guides, hooks, MCP servers and themes, so they are installed, updated and shared as one piece.
 
 ```sh
 kyro plugin add https://github.com/acme/kyro-changelog   # from git
@@ -30,6 +30,7 @@ changelog/
   plugin.json
   skills/changelog-entry/SKILL.md     skills: a folder each, as in ~/.kyro/skills
   commands/changelog.md               commands: the file name is the command, as in ~/.kyro/commands
+  guides/changelog.md                 guides: notes given at the right moment, as in ~/.kyro/guides
   themes/dusk.json                    themes
   scripts/check.sh                    anything the hooks or servers run
   README.md
@@ -56,7 +57,7 @@ changelog/
 | `name` | Required. Letters, digits, `.`, `-` and `_`, at most 64. The installed folder's name, and the label on everything it adds (`plugin changelog`). |
 | `version` | Shown by `list`, `add` and `update`. |
 | `description` | One line for `list` and `/plugins`. |
-| `hooks` | Exactly as in `settings.json`: `pre_tool`, `post_tool`, `session_start`, `stop`, each a list of `{"match", "command"}`. |
+| `hooks` | Exactly as in `settings.json`: `pre_tool`, `post_tool`, `session_start`, `user_prompt`, `stop`, each a list of `{"match", "command"}`. |
 | `mcp_servers` | Exactly as in `settings.json`: by name, `{"command", "args", "env"}` or `{"url", "headers"}`, and `"enabled": false` to leave one off. |
 
 `kyro plugin add` and `list` point out fields Kyro does not read, unknown hook events, hooks without a command and servers without a command or URL. A plugin whose `plugin.json` cannot be read, or has no usable name, is skipped with a notice at start and shown as "not loaded" with the reason.
@@ -65,6 +66,7 @@ changelog/
 
 - **Skills** join the skill list, labelled `plugin <name>`. A skill of yours or the project's with the same name wins over a plugin's, which wins over a built-in one.
 - **Commands** join the `/` menu. Yours and the project's win over a plugin's of the same name.
+- **Guides** join `/guides`, labelled `plugin <name>`, and fire like your own (see [guides.md](guides.md)). Yours and the project's win over a plugin's of the same name.
 - **Hooks** run after yours and the project's, in the project folder, with the event as JSON on stdin. They also get `KYRO_PLUGIN_DIR`, the plugin's folder, so `"$KYRO_PLUGIN_DIR/scripts/check.sh"` runs the plugin's own script. A `pre_tool` hook that exits with 2 blocks the call.
 - **MCP servers** start with the others. `${KYRO_PLUGIN_DIR}` in the command, arguments, environment, URL or headers is replaced by the plugin's folder; `${NAME}` reads your environment, so keys never sit in the plugin. A server named like one of yours or the project's is left out, with a notice: yours is used.
 - **Themes**: each `themes/<name>.json` is a theme in the same format as one in `~/.kyro/themes/`. `/settings` → Theme lists them after your own; a built-in theme or one of yours with the same name wins.

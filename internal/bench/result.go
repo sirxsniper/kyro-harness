@@ -23,20 +23,22 @@ type TaskResult struct {
 	TimedOut    bool   `json:"timed_out,omitempty"`
 	StepLimit   bool   `json:"step_limit,omitempty"` // stopped at max_steps
 
-	Steps         int  `json:"steps"`           // model replies in the main conversation
-	ModelCalls    int  `json:"model_calls"`     // every model call, subagents and summaries included
-	ToolCalls     int  `json:"tool_calls"`      // tool calls made (subagents included)
-	ToolErrors    int  `json:"tool_errors"`     // tool calls that ended in an error
-	TextToolSteps int  `json:"text_tool_steps"` // replies whose tool calls were read from text
-	TextToolCalls int  `json:"text_tool_calls"` // tool calls read from text
-	BadJSON       int  `json:"bad_json"`        // tool calls with arguments that were not valid JSON
-	UnknownTools  int  `json:"unknown_tools"`   // calls to tools that do not exist
-	Refused       int  `json:"refused"`         // calls refused because they needed approval
-	Blocked       int  `json:"blocked"`         // calls blocked outright
-	GatePrompts   int  `json:"gate_prompts"`    // times the done gate asked for verify
-	VerifyPasses  int  `json:"verify_passes"`   // verify calls that passed
-	Verified      bool `json:"verified"`        // no unchecked changes at the end
-	Changed       bool `json:"changed"`         // the agent changed the project's files
+	Steps         int      `json:"steps"`               // model replies in the main conversation
+	ModelCalls    int      `json:"model_calls"`         // every model call, subagents and summaries included
+	ToolCalls     int      `json:"tool_calls"`          // tool calls made (subagents included)
+	ToolErrors    int      `json:"tool_errors"`         // tool calls that ended in an error
+	TextToolSteps int      `json:"text_tool_steps"`     // replies whose tool calls were read from text
+	TextToolCalls int      `json:"text_tool_calls"`     // tool calls read from text
+	BadJSON       int      `json:"bad_json"`            // tool calls with arguments that were not valid JSON
+	UnknownTools  int      `json:"unknown_tools"`       // calls to tools that do not exist
+	Refused       int      `json:"refused"`             // calls refused because they needed approval
+	Blocked       int      `json:"blocked"`             // calls blocked outright
+	GatePrompts   int      `json:"gate_prompts"`        // times the done gate asked for verify
+	Guides        int      `json:"guides"`              // guidance notes given
+	GuideIDs      []string `json:"guide_ids,omitempty"` // which guides, in order
+	VerifyPasses  int      `json:"verify_passes"`       // verify calls that passed
+	Verified      bool     `json:"verified"`            // no unchecked changes at the end
+	Changed       bool     `json:"changed"`             // the agent changed the project's files
 
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
@@ -55,6 +57,7 @@ type RunResult struct {
 	Version  string       `json:"version"`
 	Model    string       `json:"model"`
 	Effort   string       `json:"effort,omitempty"`
+	Guidance string       `json:"guidance,omitempty"` // "off" when the run had no guidance notes
 	Started  time.Time    `json:"started"`
 	WallMS   int64        `json:"wall_ms"`
 	Parallel int          `json:"parallel"`
@@ -75,6 +78,7 @@ type Totals struct {
 	TextToolCalls    int     `json:"text_tool_calls"`
 	BadJSON          int     `json:"bad_json"`
 	GatePrompts      int     `json:"gate_prompts"`
+	Guides           int     `json:"guides"`
 	TimedOut         int     `json:"timed_out"`
 	PromptTokens     int     `json:"prompt_tokens"`
 	CompletionTokens int     `json:"completion_tokens"`
@@ -105,6 +109,7 @@ func Sum(rs []TaskResult) Totals {
 		t.TextToolCalls += r.TextToolCalls
 		t.BadJSON += r.BadJSON
 		t.GatePrompts += r.GatePrompts
+		t.Guides += r.Guides
 		t.PromptTokens += r.PromptTokens
 		t.CompletionTokens += r.CompletionTokens
 		t.CachedTokens += r.CachedTokens

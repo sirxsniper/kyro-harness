@@ -148,6 +148,9 @@ type Config struct {
 	LSP *lsp.Manager
 	// Ext are the user's MCP servers, skills and hooks (nil = none).
 	Ext *ext.Extensions
+	// GuidesOff runs without guidance notes, for the bench's comparison
+	// runs only: built-in guidance is not a user setting.
+	GuidesOff bool
 }
 
 // Agent runs one conversation.
@@ -190,6 +193,10 @@ type Agent struct {
 	sessionStarted bool // session_start hooks have run
 
 	bg *tools.Background // shell jobs and agents running beside the conversation
+
+	guide   guidance // notes for the model (guide.go)
+	sentLen int      // messages the model has been sent (the rest are new)
+	week    *weekBox // the weekly allowance, shared with subagents (week.go)
 }
 
 // SetSubagents changes how many subagents may run at once (0 = off).
@@ -475,6 +482,17 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		defer a.stopHooks()
 	}
 	msg := a.userMessage(ctx, input, in.Images)
+	var hook func() string
+	if a.sub == "" && a.cfg.Ext != nil {
+		hook = func() string {
+			out := a.cfg.Ext.Hooks.UserPrompt(ctx, in.Text)
+			a.hookNotices(out.Notices)
+			return out.Output
+		}
+	}
+	if block := a.guideTurnStart(hook, input, len(a.Turns())); block != "" {
+		appendNote(&msg, block)
+	}
 	if a.sub == "" {
 		// Background work that ended while no turn ran is told first.
 		if note := a.endedNote(); note != "" {
@@ -490,9 +508,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		if err := a.maybeCompact(ctx); err != nil && ctx.Err() == nil {
 			a.ui.Event(Event{Kind: EvNotice, Text: "Could not compact the context: " + err.Error(), Level: "warn"})
 		}
-		if a.sub == "" {
+		if a.sub == "" && step > 0 {
 			if note := a.endedNote(); note != "" {
-				a.add(provider.Message{Role: "user", Content: note})
+				a.addNote(note)
 			}
 		}
 		res, err := a.call(ctx)
@@ -513,11 +531,29 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 				a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
 				return nil
 			}
+			if ae := quotaError(err); ae != nil {
+				// The weekly limit: news, not a failure. Nothing more is sent.
+				a.refused(ae)
+				if a.sub != "" {
+					a.add(provider.Message{Role: "assistant", Content: "Stopped: weekly limit reached."})
+				}
+				a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
+				return nil
+			}
 			a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
 			return err
 		}
 		if res.TextToolCall {
 			a.cfg.Log.Event("text_tool_call", len(res.ToolCalls))
+		}
+		if res.LastTurn {
+			// The week's last turn: show the reply and end here. Every
+			// request after it would be refused, so no tool runs, no gate,
+			// no reminder, no compaction.
+			a.add(provider.Message{Role: "assistant", Content: res.Content, ReasoningContent: res.Reasoning})
+			a.lastTurn()
+			a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), Evidence: append([]string(nil), a.state.Evidence...)})
+			return nil
 		}
 		a.add(provider.Message{Role: "assistant", Content: res.Content, ReasoningContent: res.Reasoning, ToolCalls: res.ToolCalls})
 		if len(res.ToolCalls) == 0 {
@@ -526,6 +562,12 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 				a.ui.Event(Event{Kind: EvNotice, Text: "Not done yet: no passing check since the last change. Asking for verify.", Level: "warn"})
 				a.add(provider.Message{Role: "user", Content: gateNote(a.state)})
 				continue
+			}
+			if a.sub == "" && !readOnly {
+				if note := a.guideFinish(res.Content); note != "" {
+					a.add(provider.Message{Role: "user", Content: note})
+					continue
+				}
 			}
 			if a.sub == "" && !reminded {
 				if note := a.finishNote(); note != "" {
@@ -559,6 +601,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			imgs[i] = a.execTool(ctx, tc, &outs[i])
 		}
 		wg.Wait()
+		if block := a.guideAfterStep(readOnly); block != "" && len(outs) > 0 {
+			appendNote(&outs[len(outs)-1], block)
+		}
 		var images []tools.Image
 		for i := range outs {
 			a.add(outs[i])
@@ -586,6 +631,9 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	if m.Client == nil {
 		return nil, ErrNoModel
 	}
+	a.mu.Lock()
+	a.sentLen = len(a.msgs)
+	a.mu.Unlock()
 	msgs := append([]provider.Message{{Role: "system", Content: a.cfg.System}}, a.Messages()...)
 	sentChars := 6000 // the tool definitions, roughly
 	for _, mm := range msgs {
@@ -679,6 +727,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	}
 	a.mu.Unlock()
 	a.cfg.Log.Event("usage", map[string]any{"prompt": res.Usage.PromptTokens, "completion": res.Usage.CompletionTokens, "cached": res.Usage.CachedTokens, "ttft_ms": res.TTFT.Milliseconds(), "gen_ms": res.GenTime.Milliseconds()})
+	a.noteWeek(res.Week)
 	a.ui.Event(Event{Kind: EvStats, Stats: a.stats()})
 	return res, nil
 }
@@ -812,6 +861,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		atomic.StoreInt64(&a.wfBase, a.session.Load())
 	}
 	res.Content += a.postToolNote(ctx, name, args, res.Content)
+	a.guideAfterTool(name, args, res)
 	content := res.Content
 	// One result may fill at most a quarter of the window.
 	if limit := min(32000, a.window()/4*35/10); len(content) > limit {
@@ -951,6 +1001,9 @@ func dataURL(im tools.Image) string {
 
 // spawn runs a subagent with a clean context and returns its final report.
 func (a *Agent) spawn(ctx context.Context, role, task string) (string, error) {
+	if a.weekClosed() {
+		return "", errWeekClosed
+	}
 	slots, err := a.subagentSlots(role)
 	if err != nil {
 		return "", err
@@ -1003,7 +1056,7 @@ func (a *Agent) child(role string, ui UI) *Agent {
 	cfg.Snap = nil
 	child := &Agent{
 		cfg: cfg, ui: ui, reg: a.reg, state: tools.NewState(),
-		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session,
+		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, week: a.box(),
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
 		Warm: a.env.Warm, Code: a.env.Code, BG: a.bg, Sub: role}

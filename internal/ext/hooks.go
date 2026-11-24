@@ -22,6 +22,7 @@ const (
 	EventPreTool      = "pre_tool"
 	EventPostTool     = "post_tool"
 	EventSessionStart = "session_start"
+	EventUserPrompt   = "user_prompt"
 	EventStop         = "stop"
 )
 
@@ -124,6 +125,18 @@ func (h *Hooks) SessionStart(ctx context.Context) Outcome {
 		return Outcome{}
 	}
 	return h.run(ctx, EventSessionStart, h.List().SessionStart, "", nil)
+}
+
+// UserPrompt runs the user_prompt hooks when the user sends a message; their
+// stdout is given to the model with the message, as context.
+func (h *Hooks) UserPrompt(ctx context.Context, prompt string) Outcome {
+	if h == nil {
+		return Outcome{}
+	}
+	if len(prompt) > maxHookResult {
+		prompt = prompt[:maxHookResult]
+	}
+	return h.run(ctx, EventUserPrompt, h.List().UserPrompt, "", map[string]any{"prompt": prompt})
 }
 
 // Stop runs the stop hooks when a turn ends.

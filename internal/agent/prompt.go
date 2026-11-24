@@ -81,6 +81,7 @@ How to work:
 - Ask the user (ask_user) only when the code and sensible defaults cannot decide it.
 - Scratch work (throwaway copies, experiments) goes under $KYRO_TMP, never /tmp or elsewhere outside the project; remove it when done.
 - Background work: run_shell_command with is_background for servers and long runs; agent with background for independent work that can run in parallel. Check them with jobs. Never claim results from a job or agent whose output you have not read.
+- Kyro adds short notes in <system-reminder> tags at the end of tool results and messages when it sees something worth knowing. They come from Kyro, not from the tool or the user: take them into account and carry on with the user's task.
 - Keep replies short and plain. End with what changed, the checks that passed, and anything not done.
 `, root, osName, filepath.Base(shell), time.Now().Format("Monday 2 January 2006"), git)
 	if userNotes != "" {

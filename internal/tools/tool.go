@@ -30,7 +30,19 @@ type Result struct {
 	Diff    string  // unified-style diff for the screen, if the tool changed a file
 	Images  []Image // pictures for the model
 	IsError bool
+	// Change is the file a write or edit changed, before and after, so Kyro
+	// can look at what was written (guidance); nil for other tools.
+	Change *FileChange
 }
+
+// FileChange is one file as it was before a tool changed it and after.
+type FileChange struct {
+	Path     string // absolute
+	Old, New []byte // Old is nil for a new file
+}
+
+// DiffCounts counts the lines really added and removed between two versions.
+func DiffCounts(a, b []byte) (add, del int) { return diffCounts(a, b) }
 
 // Web is the web search and fetch service.
 type Web interface {

@@ -17,12 +17,13 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/config"
 )
 
-// A plugin is a folder that bundles skills, commands, hooks, MCP servers and
-// themes, so they can be installed and shared together:
+// A plugin is a folder that bundles skills, commands, guides, hooks, MCP
+// servers and themes, so they can be installed and shared together:
 //
 //	<name>/plugin.json              name, version, description, hooks, mcp_servers
 //	<name>/skills/<skill>/SKILL.md  skills, as in ~/.kyro/skills
 //	<name>/commands/<command>.md    commands, as in ~/.kyro/commands
+//	<name>/guides/<guide>.md        guides, as in ~/.kyro/guides
 //	<name>/themes/<theme>.json      themes
 //
 // The user's plugins live in ~/.kyro/plugins/, a project's in
@@ -59,6 +60,7 @@ type Plugin struct {
 	Scope    string // "user" or "project"
 	Skills   []Skill
 	Commands []*commands.Command
+	Guides   []Guide
 	Themes   []string // the theme files, themes/*.json
 	Warnings []string // what in the folder Kyro does not use, and why
 	Disabled bool     // listed in the settings' "plugins_disabled"
@@ -141,6 +143,11 @@ func ReadPlugin(dir string) (Plugin, error) {
 	p.Skills = scanSkills(filepath.Join(dir, "skills"), p.Source())
 	p.Commands = commands.LoadDir(filepath.Join(dir, "commands"), p.Source())
 	p.Themes, _ = filepath.Glob(filepath.Join(dir, "themes", "*.json"))
+	var guideWarnings []string
+	p.Guides, guideWarnings = FindGuides("", "", SkillSource{Dir: filepath.Join(dir, "guides"), Source: p.Source()})
+	for _, w := range guideWarnings {
+		p.Warnings = append(p.Warnings, "guides/"+w)
+	}
 	if entries, err := os.ReadDir(filepath.Join(dir, "skills")); err == nil {
 		for _, e := range entries {
 			if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
@@ -148,8 +155,8 @@ func ReadPlugin(dir string) (Plugin, error) {
 			}
 		}
 	}
-	if len(p.Skills)+len(p.Commands)+len(p.Themes) == 0 && !p.RunsPrograms() {
-		p.Warnings = append(p.Warnings, "it adds nothing: no skills/, commands/ or themes/, and no hooks or mcp_servers in plugin.json")
+	if len(p.Skills)+len(p.Commands)+len(p.Guides)+len(p.Themes) == 0 && !p.RunsPrograms() {
+		p.Warnings = append(p.Warnings, "it adds nothing: no skills/, commands/, guides/ or themes/, and no hooks or mcp_servers in plugin.json")
 	}
 	return p, nil
 }
@@ -181,16 +188,16 @@ func ParseManifest(b []byte) (Manifest, []string, error) {
 	if json.Unmarshal(raw["hooks"], &events) == nil {
 		for _, k := range sortedKeys(events) {
 			switch k {
-			case EventPreTool, EventPostTool, EventSessionStart, EventStop:
+			case EventPreTool, EventPostTool, EventSessionStart, EventUserPrompt, EventStop:
 			default:
-				warnings = append(warnings, fmt.Sprintf("plugin.json: %q is not a hook event (pre_tool, post_tool, session_start, stop)", k))
+				warnings = append(warnings, fmt.Sprintf("plugin.json: %q is not a hook event (pre_tool, post_tool, session_start, user_prompt, stop)", k))
 			}
 		}
 	}
 	for _, e := range []struct {
 		event string
 		list  []config.Hook
-	}{{EventPreTool, m.Hooks.PreTool}, {EventPostTool, m.Hooks.PostTool}, {EventSessionStart, m.Hooks.SessionStart}, {EventStop, m.Hooks.Stop}} {
+	}{{EventPreTool, m.Hooks.PreTool}, {EventPostTool, m.Hooks.PostTool}, {EventSessionStart, m.Hooks.SessionStart}, {EventUserPrompt, m.Hooks.UserPrompt}, {EventStop, m.Hooks.Stop}} {
 		for _, h := range e.list {
 			if strings.TrimSpace(h.Command) == "" {
 				warnings = append(warnings, fmt.Sprintf("plugin.json: a %s hook has no command", e.event))
@@ -380,6 +387,15 @@ func (ps *Plugins) SkillSources() []SkillSource {
 	var out []SkillSource
 	for _, p := range ps.Active() {
 		out = append(out, SkillSource{Dir: filepath.Join(p.Dir, "skills"), Source: p.Source()})
+	}
+	return out
+}
+
+// GuideSources are the guides folders of the plugins in use.
+func (ps *Plugins) GuideSources() []SkillSource {
+	var out []SkillSource
+	for _, p := range ps.Active() {
+		out = append(out, SkillSource{Dir: filepath.Join(p.Dir, "guides"), Source: p.Source()})
 	}
 	return out
 }

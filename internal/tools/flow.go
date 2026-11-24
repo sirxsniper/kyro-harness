@@ -133,7 +133,7 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 			PhaseStart: map[string]time.Time{"plan": now}, PhaseEnd: map[string]time.Time{}}
 		s.Todos = nil
 		s.mu.Unlock()
-		return Result{Content: "Workflow started at the plan phase. Read what you need (read-only), then advance to build with the plan as result.", Display: "plan · " + firstLine(goal, 60)}
+		return Result{Content: "Workflow started at the plan phase. Read what you need (read-only), then advance to build with the plan as result: the files to change, the approach, and how verify will prove it works.", Display: "plan · " + firstLine(goal, 60)}
 	case "status":
 		_, wf := s.Snapshot()
 		if wf == nil {
@@ -195,7 +195,7 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	s.Workflow.Phase = to
 	s.mu.Unlock()
 	hint := map[string]string{
-		"build":    "Make the changes in the plan.",
+		"build":    "Make the changes in the plan: the smallest change that does the job, in the project's style. Run the code as you go.",
 		"verify":   "Run the verify tool; take a screenshot if a changed file draws a screen.",
 		"review":   "Review the diff against the plan with fresh eyes: use the agent tool with role reviewer if available.",
 		"critique": "Try to break it: bad input, edge cases, security, speed. Use the agent tool with role critic if available.",

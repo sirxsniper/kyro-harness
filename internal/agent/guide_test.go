@@ -1,0 +1,374 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/ext"
+	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/session"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
+)
+
+// runScript runs one turn against a scripted model and returns what the
+// model was sent at each call.
+func runScript(t *testing.T, prompt string, replies []string, setup func(a *Agent, root string)) (*Agent, *recUI, [][]provider.Message) {
+	t.Helper()
+	var seen [][]provider.Message
+	srv := fakeQwen(t, replies, &seen)
+	t.Cleanup(srv.Close)
+	ui := &recUI{}
+	a, root := newTestAgent(t, srv.URL, permission.Full, ui, true)
+	if setup != nil {
+		setup(a, root)
+	}
+	if err := a.Run(context.Background(), prompt); err != nil {
+		t.Fatal(err)
+	}
+	return a, ui, seen
+}
+
+func guidesFired(ui *recUI) []string {
+	ui.mu.Lock()
+	defer ui.mu.Unlock()
+	var out []string
+	for _, e := range ui.events {
+		if e.Kind == EvGuide {
+			out = append(out, e.Summary)
+		}
+	}
+	return out
+}
+
+// noteIn returns the note block at the end of a message ("" when none).
+func noteIn(m provider.Message) string {
+	s := fmt.Sprint(m.Content)
+	if i := strings.Index(s, "\n\n"+session.NoteOpen); i >= 0 {
+		return s[i:]
+	}
+	return ""
+}
+
+// userMessages counts the user messages the model was sent.
+func userMessages(msgs []provider.Message) int {
+	n := 0
+	for _, m := range msgs {
+		if m.Role == "user" {
+			n++
+		}
+	}
+	return n
+}
+
+func TestGuideRepeatFailureRidesOnTheToolResult(t *testing.T) {
+	failing := call("run_shell_command", map[string]string{"command": "ls /no-such-folder-kyro"})
+	_, ui, seen := runScript(t, "list it", []string{failing, failing, failing, "It does not exist."}, nil)
+	if n := noteIn(last(seen[1])); n != "" {
+		t.Fatalf("no note after the first failure: %q", n)
+	}
+	n := noteIn(last(seen[2]))
+	if last(seen[2]).Role != "tool" || !strings.Contains(n, "has now failed twice with the same result") || !strings.Contains(n, "check its log or status") {
+		t.Fatalf("note after the second failure: %s %q", last(seen[2]).Role, n)
+	}
+	if n := noteIn(last(seen[3])); n != "" {
+		t.Fatalf("the note fires once: %q", n)
+	}
+	for i, req := range seen {
+		if u := userMessages(req); u != 1 {
+			t.Fatalf("request %d: notes must not add user messages mid-turn (%d user messages)", i, u)
+		}
+	}
+	if got := guidesFired(ui); strings.Join(got, ",") != "repeat-failure" {
+		t.Fatalf("guides: %v", got)
+	}
+}
+
+func TestGuideSameCallAndEmptySearch(t *testing.T) {
+	read := call("read_file", map[string]string{"file_path": "a.txt"})
+	_, ui, seen := runScript(t, "look", []string{
+		read, read, read,
+		call("grep_search", map[string]string{"pattern": "zzqqxxnothing"}),
+		call("grep_search", map[string]string{"pattern": "qqzzyynothing"}),
+		"Not found.",
+	}, func(a *Agent, root string) { os.WriteFile(filepath.Join(root, "a.txt"), []byte("hello\n"), 0o644) })
+	if n := noteIn(last(seen[2])); n != "" {
+		t.Fatalf("two reads are fine: %q", n)
+	}
+	if n := noteIn(last(seen[3])); !strings.Contains(n, "same call (read_file a.txt) 3 times") {
+		t.Fatalf("third read: %q", n)
+	}
+	if n := noteIn(last(seen[5])); !strings.Contains(n, "last 2 searches found nothing") {
+		t.Fatalf("second empty search: %q", n)
+	}
+	if got := guidesFired(ui); strings.Join(got, ",") != "same-call,empty-search" {
+		t.Fatalf("guides: %v", got)
+	}
+}
+
+func TestGuidePlaceholderAndTestChange(t *testing.T) {
+	_, ui, seen := runScript(t, "fix the sum", []string{
+		call("run_shell_command", map[string]string{"command": "pytest -q no_such_tests_dir"}),
+		call("write_file", map[string]string{"file_path": "new_test.py", "content": "def test_new():\n    assert True\n"}),
+		call("read_file", map[string]string{"file_path": "calc_test.py"}),
+		call("write_file", map[string]string{"file_path": "calc_test.py", "content": "def test_sum():\n    assert True\n"}),
+		call("write_file", map[string]string{"file_path": "calc.py", "content": "def total(xs):\n    # ... existing code ...\n    return 0\n"}),
+		call("verify", map[string]string{}),
+		"Done.",
+	}, func(a *Agent, root string) {
+		os.WriteFile(filepath.Join(root, "calc_test.py"), []byte("def test_sum():\n    assert total([1, 2]) == 3\n"), 0o644)
+	})
+	if n := noteIn(last(seen[2])); n != "" {
+		t.Fatalf("a test the model writes in this task is its own: %q", n)
+	}
+	if n := noteIn(last(seen[4])); !strings.Contains(n, "changed the test file calc_test.py right after the tests failed") {
+		t.Fatalf("test change: %q", n)
+	}
+	if n := noteIn(last(seen[5])); !strings.Contains(n, `placeholder line ("# ... existing code ...")`) {
+		t.Fatalf("placeholder: %q", n)
+	}
+	if got := guidesFired(ui); strings.Join(got, ",") != "test-change,placeholder" {
+		t.Fatalf("guides: %v", got)
+	}
+}
+
+func TestNewPlaceholder(t *testing.T) {
+	cases := []struct {
+		line string
+		want bool
+	}{
+		{"// ... existing code ...", true},
+		{"    // ...rest of the code", true},
+		{"# rest of the file unchanged", true},
+		{"/* ... rest of implementation ... */", true},
+		{"{/* ... existing code ... */}", true},
+		{"<!-- ... other methods ... -->", true},
+		{"// The rest of the code remains the same", true},
+		{"// remaining methods unchanged", true},
+		{"function f(...rest) { return rest }", false},
+		{"    ...", false},
+		{"# ...", false},
+		{"// existing users keep their settings", false},
+		{"// rest of the handlers come from gen.go", false},
+		{"return a...b", false},
+	}
+	for _, c := range cases {
+		got := newPlaceholder(nil, []byte("x := 1\n"+c.line+"\n")) != ""
+		if got != c.want {
+			t.Errorf("%q: got %v, want %v", c.line, got, c.want)
+		}
+	}
+	if newPlaceholder([]byte("// ... existing code ...\n"), []byte("a\n// ... existing code ...\n")) != "" {
+		t.Error("a line the file already had is not new")
+	}
+}
+
+func TestGuideLargeRemoval(t *testing.T) {
+	var long strings.Builder
+	for i := range 100 {
+		fmt.Fprintf(&long, "line %d\n", i)
+	}
+	_, _, seen := runScript(t, "trim", []string{
+		call("read_file", map[string]string{"file_path": "big.txt"}),
+		call("write_file", map[string]string{"file_path": "big.txt", "content": "line 0\nline 1\n"}),
+		call("verify", map[string]string{}),
+		"Done.",
+	}, func(a *Agent, root string) {
+		os.WriteFile(filepath.Join(root, "big.txt"), []byte(long.String()), 0o644)
+	})
+	if n := noteIn(last(seen[2])); !strings.Contains(n, "removed 98 of the 100 lines of big.txt") {
+		t.Fatalf("large removal: %q", n)
+	}
+}
+
+func TestGuideTaskListAndUnfinishedItems(t *testing.T) {
+	a, ui, seen := runScript(t, "make three files", []string{
+		call("write_file", map[string]string{"file_path": "a.txt", "content": "a"}),
+		call("write_file", map[string]string{"file_path": "b.txt", "content": "b"}),
+		call("write_file", map[string]string{"file_path": "c.txt", "content": "c"}),
+		call("todo_write", map[string]string{"todos": `[{"content":"write a, b, c","status":"completed"},{"content":"update the readme","status":"pending"}]`}),
+		call("verify", map[string]string{}),
+		"Done.",
+		"Done; the readme needs nothing.",
+	}, nil)
+	for i := range seen {
+		if strings.Contains(noteIn(last(seen[i])), "task list") {
+			t.Fatalf("no note suggests a task list (it cost steps on the bench): %q", noteIn(last(seen[i])))
+		}
+	}
+	finish := last(seen[6])
+	if finish.Role != "user" || !strings.HasPrefix(fmt.Sprint(finish.Content), `[Kyro] Your task list still has unfinished items: "update the readme".`) {
+		t.Fatalf("unfinished items: %s %q", finish.Role, finish.Content)
+	}
+	if len(seen) != 7 {
+		t.Fatalf("the finish note is said once: %d calls", len(seen))
+	}
+	if got := guidesFired(ui); strings.Join(got, ",") != "task-list-open" {
+		t.Fatalf("guides: %v", got)
+	}
+	if !strings.Contains(a.trackingNow(), "[The task list now]\n[x] write a, b, c\n[ ] update the readme") {
+		t.Fatalf("tracking: %q", a.trackingNow())
+	}
+}
+
+func TestGuideFinishSkipsAQuestion(t *testing.T) {
+	_, ui, seen := runScript(t, "plan it", []string{
+		call("todo_write", map[string]string{"todos": `[{"content":"pick a name","status":"pending"}]`}),
+		"Which name do you want?",
+	}, nil)
+	if len(seen) != 2 || len(guidesFired(ui)) != 0 {
+		t.Fatalf("a reply that asks the user ends the turn: %d calls, %v", len(seen), guidesFired(ui))
+	}
+}
+
+func TestGuideRequestRepeatedInALongTask(t *testing.T) {
+	var replies []string
+	for i := range 26 {
+		replies = append(replies, call("run_shell_command", map[string]string{"command": fmt.Sprintf("echo step %d", i)}))
+	}
+	replies = append(replies, "Done.")
+	_, ui, seen := runScript(t, "count to twenty-six, one echo each", replies, nil)
+	n := noteIn(last(seen[25]))
+	if !strings.Contains(n, "This task has taken 25 tool calls. The user's request, word for word:\n«count to twenty-six, one echo each»") {
+		t.Fatalf("request: %q", n)
+	}
+	if got := guidesFired(ui); strings.Join(got, ",") != "request" {
+		t.Fatalf("guides: %v", got)
+	}
+}
+
+func TestGuideAtMostTwoAStep(t *testing.T) {
+	failing := call("run_shell_command", map[string]string{"command": "ls /no-such-folder-kyro"})
+	empty1 := call("grep_search", map[string]string{"pattern": "zzqqxxnothing"})
+	empty2 := call("grep_search", map[string]string{"pattern": "qqzzyynothing"})
+	read := call("read_file", map[string]string{"file_path": "a.txt"})
+	_, ui, seen := runScript(t, "look", []string{
+		failing + "\n" + read + "\n" + read,
+		failing + "\n" + empty1 + "\n" + empty2 + "\n" + read,
+		"Done.",
+	}, func(a *Agent, root string) { os.WriteFile(filepath.Join(root, "a.txt"), []byte("hello\n"), 0o644) })
+	if n := noteIn(last(seen[2])); strings.Count(n, "\n\n") != 2 {
+		t.Fatalf("two notes in the step: %q", n)
+	}
+	if got := guidesFired(ui); len(got) != 2 || len(seen) != 3 {
+		t.Fatalf("two notes; the third is dropped when the model finishes, costing no step: %v, %d calls", got, len(seen))
+	}
+}
+
+// Built-in guidance is part of Kyro: only the bench's comparison runs go
+// without it, and no environment variable turns it off.
+func TestGuideOffOnlyForTheBench(t *testing.T) {
+	failing := call("run_shell_command", map[string]string{"command": "ls /no-such-folder-kyro"})
+	_, ui, seen := runScript(t, "list it", []string{failing, failing, "Gone."}, func(a *Agent, root string) { a.cfg.GuidesOff = true })
+	if noteIn(last(seen[2])) != "" || len(guidesFired(ui)) != 0 {
+		t.Fatal("a comparison run gives no notes")
+	}
+	t.Setenv("KYRO_GUIDES", "off")
+	_, ui, _ = runScript(t, "list it", []string{failing, failing, "Gone."}, nil)
+	if len(guidesFired(ui)) != 1 {
+		t.Fatal("KYRO_GUIDES does not turn guidance off")
+	}
+}
+
+func TestGuideCorrectionOnTheUsersMessage(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{"Done.", "Looking again."}, &seen)
+	defer srv.Close()
+	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	a.Run(context.Background(), "make the button blue")
+	if n := noteIn(last(seen[0])); n != "" {
+		t.Fatalf("no note on a first message: %q", n)
+	}
+	a.Run(context.Background(), "it still doesn’t work")
+	msg := last(seen[1])
+	if msg.Role != "user" || !strings.Contains(noteIn(msg), "reproduce the problem and find out why") {
+		t.Fatalf("correction: %q", msg.Content)
+	}
+	if s, ok := session.TypedText(msg.Content); !ok || s != "it still doesn’t work" {
+		t.Fatalf("the typed text leaves the note out: %q", s)
+	}
+	if tt := a.Turns(); tt[1].Text != "it still doesn’t work" {
+		t.Fatalf("turn text: %q", tt[1].Text)
+	}
+}
+
+func TestUserGuidesAndPromptHook(t *testing.T) {
+	user := t.TempDir()
+	write := func(name, body string) { os.WriteFile(filepath.Join(user, name), []byte(body), 0o644) }
+	write("release.md", "---\nwhen: prompt\nmatch: [release, ship]\n---\nReleases go out from main only.")
+	write("sql.md", "---\nwhen: files\npaths: [\"*.sql\"]\n---\nMigrations are never edited once committed.")
+	write("deploy.md", "---\nwhen: command\nmatch: deploy\n---\nDeploys need the staging check first.")
+	write("docs.md", "---\nwhen: finish\npaths: [\"docs/**\"]\n---\nUpdate the docs index.")
+	write("plan.md", "---\nwhen: phase\nmatch: [review]\n---\nReview against the issue text.")
+	_, ui, seen := runScript(t, "prepare the release", []string{
+		call("read_file", map[string]string{"file_path": "q.sql"}),
+		call("read_file", map[string]string{"file_path": "q.sql"}),
+		call("run_shell_command", map[string]string{"command": "echo deploy"}),
+		call("write_file", map[string]string{"file_path": "docs/a.md", "content": "a"}),
+		call("verify", map[string]string{}),
+		"Done.",
+		"Done; index updated.",
+	}, func(a *Agent, root string) {
+		os.WriteFile(filepath.Join(root, "q.sql"), []byte("select 1;\n"), 0o644)
+		a.cfg.Ext = ext.New(root, t.TempDir(), "sh")
+		a.cfg.Ext.Guides.Load(user, "")
+		a.cfg.Ext.Hooks.Set(config.Hooks{UserPrompt: []config.Hook{{Command: "echo from-the-hook"}}})
+	})
+	first := last(seen[0])
+	if n := noteIn(first); !strings.Contains(n, "The user's guide \"release\":\nReleases go out from main only.") || !strings.Contains(n, "Context from the user's user_prompt hook:\nfrom-the-hook") {
+		t.Fatalf("prompt guide and hook: %q", n)
+	}
+	if n := noteIn(last(seen[1])); !strings.Contains(n, "The user's guide \"sql\" (for q.sql):\nMigrations are never edited once committed.") {
+		t.Fatalf("files guide: %q", n)
+	}
+	if n := noteIn(last(seen[2])); n != "" {
+		t.Fatalf("once a turn: %q", n)
+	}
+	if n := noteIn(last(seen[3])); !strings.Contains(n, "Deploys need the staging check first.") {
+		t.Fatalf("command guide: %q", n)
+	}
+	if f := fmt.Sprint(last(seen[6]).Content); !strings.Contains(f, `[Kyro] The user's guide "docs" (for docs/a.md):`+"\nUpdate the docs index.") {
+		t.Fatalf("finish guide: %q", f)
+	}
+	if got := guidesFired(ui); strings.Join(got, ",") != "user:release,user:sql,user:deploy,user:docs" {
+		t.Fatalf("guides: %v", got)
+	}
+}
+
+func TestIdleCompactWorth(t *testing.T) {
+	a, _ := newTestAgent(t, "http://127.0.0.1:1", permission.Full, &recUI{}, true)
+	small := []provider.Message{{Role: "user", Content: "hi"}, {Role: "assistant", Content: "hello"}, {Role: "user", Content: "more"}, {Role: "assistant", Content: "ok"}}
+	a.LoadMessages(small)
+	if a.IdleCompactWorth(15) {
+		t.Fatal("a short conversation is not worth compacting")
+	}
+	big := strings.Repeat("word ", 30000) // about 43k tokens a message
+	a.LoadMessages([]provider.Message{{Role: "user", Content: "start"}, {Role: "assistant", Content: big}, {Role: "user", Content: "next"}, {Role: "assistant", Content: big}})
+	if !a.IdleCompactWorth(15) {
+		t.Fatalf("about 86k tokens of a 262k window is over 15%%: estimate %d", a.estimate())
+	}
+	if a.IdleCompactWorth(40) {
+		t.Fatal("but not over 40%")
+	}
+}
+
+func TestToolsGlobMatch(t *testing.T) {
+	for _, c := range []struct {
+		pat, rel string
+		want     bool
+	}{
+		{"*.sql", "db/q.sql", true}, {"**/migrations/**", "db/migrations/001.sql", true},
+		{"docs/**", "docs/a.md", true}, {"docs/**", "src/docs.md", false}, {"src/*.go", "src/a/b.go", false},
+	} {
+		if got := tools.GlobMatch(c.pat, c.rel); got != c.want {
+			t.Errorf("%s %s: %v", c.pat, c.rel, got)
+		}
+	}
+}
+
+func last(msgs []provider.Message) provider.Message { return msgs[len(msgs)-1] }

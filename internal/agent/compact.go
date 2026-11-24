@@ -49,6 +49,9 @@ func (a *Agent) tailTokens(chars int) int {
 
 // isOverflow tells a server's "prompt too long" refusal from other errors.
 func isOverflow(err error) bool {
+	if quotaError(err) != nil {
+		return false // a weekly limit is not a prompt too long
+	}
 	s := strings.ToLower(err.Error())
 	for _, k := range []string{"context length", "context_length", "maximum context", "context window", "too many tokens",
 		"prompt is too long", "input is too long", "exceeds the context", "exceed_context", "n_ctx", "reduce the length", "too long for the context"} {
@@ -156,6 +159,9 @@ func (a *Agent) compactAt() int {
 }
 
 func (a *Agent) maybeCompact(ctx context.Context) error {
+	if a.weekClosed() {
+		return nil // the summary would be refused too
+	}
 	w := a.window()
 	est := a.estimate()
 	if est > w*6/10 && !a.pruned {
@@ -190,6 +196,10 @@ func (a *Agent) pruneToolOutput() {
 
 // Compact summarises older turns and keeps the latest ones word for word.
 func (a *Agent) Compact(ctx context.Context, focus string) error {
+	if a.weekClosed() {
+		a.ui.Event(Event{Kind: EvNotice, Text: "Not compacted: " + WeekLine(a.Week()) + ".", Level: "limit"})
+		return nil
+	}
 	msgs := a.Messages()
 	if len(msgs) < 4 {
 		return nil
@@ -273,7 +283,16 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	a.ui.Event(Event{Kind: EvNotice, Text: "Compacting the context…", Level: "info"})
 	res, err := a.cfg.Main.Client.Complete(ctx, req)
 	if err != nil {
+		if ae := quotaError(err); ae != nil {
+			a.refused(ae)
+			return nil
+		}
 		return err
+	}
+	a.noteWeek(res.Week)
+	if res.LastTurn {
+		// The summary was the week's last turn: use it, and say so.
+		defer a.lastTurn()
 	}
 	summary := strings.TrimSpace(res.Content)
 	if summary == "" {
@@ -284,6 +303,7 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	if request != "" {
 		head += "\n\n[The request being worked on, word for word]\n" + request
 	}
+	head += a.trackingNow()
 	newMsgs := append([]provider.Message{{Role: "user", Content: head}}, msgs[cut:]...)
 	a.mu.Lock()
 	a.msgs = newMsgs
@@ -295,6 +315,14 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 		a.cfg.Log.Reset(newMsgs)
 	}
 	after := a.estimate()
+	// The status bar shows what the server measured on the last call, which
+	// was before the summary: show the new size until the next call measures it.
+	a.mu.Lock()
+	a.lastStats.CtxUsed = after
+	a.mu.Unlock()
+	if a.sub == "" {
+		a.ui.Event(Event{Kind: EvStats, Stats: a.stats()})
+	}
 	what := "the earlier part of this task"
 	switch n := countUser(old); {
 	case n == 1:
@@ -482,4 +510,41 @@ func (a *Agent) Context() ContextReport {
 		r.Largest = append(r.Largest, fmt.Sprintf("%s · %s", items[i].name, kTok(items[i].n)))
 	}
 	return r
+}
+
+// trackingNow is the task list or workflow as it is now, for the summary:
+// the calls that set them up may be among the turns summarised away.
+func (a *Agent) trackingNow() string {
+	todos, wf := a.state.Snapshot()
+	var b strings.Builder
+	if len(todos) > 0 {
+		b.WriteString("\n\n[The task list now]")
+		for _, t := range todos {
+			mark := map[string]string{"completed": "[x]", "in_progress": "[~]"}[t.Status]
+			if mark == "" {
+				mark = "[ ]"
+			}
+			b.WriteString("\n" + mark + " " + t.Content)
+		}
+	}
+	if wf != nil && wf.Phase != "done" {
+		fmt.Fprintf(&b, "\n\n[The workflow now]\nGoal: %s\nPhase: %s", wf.Goal, wf.Phase)
+		if wf.Round > 0 {
+			fmt.Fprintf(&b, " (fix round %d of 3)", wf.Round)
+		}
+	}
+	return b.String()
+}
+
+// IdleCompactWorth reports whether a quiet conversation is worth compacting:
+// it fills at least pct percent of the window and holds clearly more than
+// the part compaction keeps word for word.
+func (a *Agent) IdleCompactWorth(pct int) bool {
+	w := a.window()
+	if w <= 0 || len(a.Messages()) < 4 || a.weekClosed() {
+		return false
+	}
+	est := a.estimate()
+	keep := min(keepTokens, w/4)
+	return est*100 >= w*pct && est > keep+keep/2
 }

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"mime"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -163,9 +164,11 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		lines++ // a last line without its newline
 	}
 	if !exists {
-		return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Created %s (%d line%s).", Rel(env.Root, p), lines, plural(lines)), Display: fmt.Sprintf("%s · new, %d line%s", Rel(env.Root, p), lines, plural(lines)), Diff: lineDiff(nil, []byte(content), 1)})
+		return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Created %s (%d line%s).", Rel(env.Root, p), lines, plural(lines)), Display: fmt.Sprintf("%s · new, %d line%s", Rel(env.Root, p), lines, plural(lines)), Diff: lineDiff(nil, []byte(content), 1),
+			Change: &FileChange{Path: p, New: []byte(content)}})
 	}
-	return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Replaced %s (%d line%s).", Rel(env.Root, p), lines, plural(lines)), Display: fmt.Sprintf("%s · %d line%s", Rel(env.Root, p), lines, plural(lines)), Diff: lineDiff(old, []byte(content), 1)})
+	return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Replaced %s (%d line%s).", Rel(env.Root, p), lines, plural(lines)), Display: fmt.Sprintf("%s · %d line%s", Rel(env.Root, p), lines, plural(lines)), Diff: lineDiff(old, []byte(content), 1),
+		Change: &FileChange{Path: p, Old: old, New: []byte(content)}})
 }
 
 // withProblems adds what the file's language server reports after a change:
@@ -258,6 +261,7 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		Content: fmt.Sprintf("Edited %s (%d replacement%s).", Rel(env.Root, p), max(1, nIf(boolean(args, "replace_all"), n)), plural(nIf(boolean(args, "replace_all"), n))),
 		Display: fmt.Sprintf("%s  +%d -%d", Rel(env.Root, p), add, del),
 		Diff:    lineDiff(b, []byte(out), 1),
+		Change:  &FileChange{Path: p, Old: b, New: []byte(out)},
 	})
 }
 
@@ -485,6 +489,18 @@ func (Glob) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		fmt.Fprintf(&out, "[%d more not shown; narrow the pattern]\n", total-100)
 	}
 	return Result{Content: out.String(), Display: fmt.Sprintf("%s · %d files", pat, total)}
+}
+
+// GlobMatch reports whether a slash-separated path relative to the project
+// matches a pattern of the glob tool (**, *, ?, {a,b}); a pattern without a
+// slash also matches the file's name in any folder.
+func GlobMatch(pattern, rel string) bool {
+	re, err := globRegexp(pattern)
+	if err != nil {
+		return false
+	}
+	rel = strings.TrimPrefix(rel, "./")
+	return re.MatchString(rel) || (!strings.Contains(pattern, "/") && re.MatchString(path.Base(rel)))
 }
 
 func globRegexp(pat string) (*regexp.Regexp, error) {

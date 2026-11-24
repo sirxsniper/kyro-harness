@@ -160,7 +160,7 @@ func (m *model) saveServer(base, key, name string, models []provider.ModelInfo) 
 		}
 		m.a.SetModel(mm)
 		m.stats = m.a.Stats()
-		return m.say(fmt.Sprintf("Connected to %s · %s · %s. Type what you want done.", name, mi.ID, mi.Summary())+keyMsg, "ok")
+		return tea.Batch(m.say(fmt.Sprintf("Connected to %s · %s · %s. Type what you want done.", name, mi.ID, mi.Summary())+keyMsg, "ok"), m.weekRefresh(true))
 	}
 	if len(models) == 1 {
 		return use(models[0])

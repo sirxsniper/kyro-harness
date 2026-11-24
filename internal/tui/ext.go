@@ -75,6 +75,8 @@ func (m *model) extView(name string) tea.Cmd {
 		body = m.hooksView
 	case "plugins":
 		body = m.pluginsView
+	case "guides":
+		body = m.guidesView
 	default:
 		return nil
 	}
@@ -165,7 +167,7 @@ func (m *model) hooksView(w int) string {
 			if match == "" {
 				match = "all tools"
 			}
-			if event == ext.EventSessionStart || event == ext.EventStop {
+			if event == ext.EventSessionStart || event == ext.EventUserPrompt || event == ext.EventStop {
 				match = ""
 			}
 			fmt.Fprintf(&b, "  %-18s %s\n", truncate(match, 18), truncate(h.Command, max(w-22, 20)))
@@ -175,6 +177,7 @@ func (m *model) hooksView(w int) string {
 	group(ext.EventPreTool, "before a tool runs; exit code 2 blocks it", set.PreTool)
 	group(ext.EventPostTool, "after a tool runs; what it prints goes to the model", set.PostTool)
 	group(ext.EventSessionStart, "before the first turn; what it prints joins the instructions", set.SessionStart)
+	group(ext.EventUserPrompt, "when you send a message; what it prints goes to the model with it", set.UserPrompt)
 	group(ext.EventStop, "when a turn ends", set.Stop)
 	if set.Count() == 0 {
 		b.WriteString(sDim.Render("No hooks yet.") + "\n\n")

@@ -77,6 +77,24 @@ type Settings struct {
 	// 10 s; the first line it prints shows on the status line. It is only
 	// ever read from the user's own settings, never from a project's.
 	StatusCommand string `json:"status_command,omitempty"`
+	// IdleCompactMinutes: after this many minutes with nothing happening,
+	// Kyro compacts the conversation if it fills at least IdleCompactPercent
+	// of the context. Default 10 minutes and 15%; 0 minutes turns it off.
+	IdleCompactMinutes *int `json:"idle_compact_minutes,omitempty"`
+	IdleCompactPercent int  `json:"idle_compact_percent,omitempty"`
+}
+
+// IdleCompact returns when to compact a quiet conversation: after minutes
+// (0: never) once it fills percent of the context.
+func (s *Settings) IdleCompact() (minutes, percent int) {
+	minutes, percent = 10, 15
+	if s.IdleCompactMinutes != nil {
+		minutes = max(*s.IdleCompactMinutes, 0)
+	}
+	if s.IdleCompactPercent > 0 {
+		percent = min(s.IdleCompactPercent, 90)
+	}
+	return minutes, percent
 }
 
 // Subagents returns the subagent limit (default 1).

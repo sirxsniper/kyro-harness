@@ -243,12 +243,13 @@ func run() error {
 		var userNotes string
 		var projServers map[string]config.MCPServer
 		var projHooks config.Hooks
-		projSkills, projCommands, projPlugins := "", "", ""
+		projSkills, projCommands, projPlugins, projGuides := "", "", "", ""
 		if config.IsTrusted(root) {
 			notesName, notes, userNotes = agent.ProjectNotes(root, config.Path("KYRO.md"))
 			rules = config.ProjectRules(root)
 			projServers, projHooks = config.ProjectExtensions(root)
 			projSkills = filepath.Join(root, ".kyro", "skills")
+			projGuides = filepath.Join(root, ".kyro", "guides")
 			projCommands = filepath.Join(root, ".kyro", "commands")
 			projPlugins = config.ProjectPluginsDir(root)
 		} else if b, err := os.ReadFile(config.Path("KYRO.md")); err == nil {
@@ -260,6 +261,7 @@ func run() error {
 		ex.Plugins.Load(config.PluginsDir(), projPlugins, s.PluginsDisabled)
 		cmds = commands.Load(config.Path("commands"), projCommands, ex.Plugins.CommandDirs()...)
 		ex.Skills.Load(config.SkillsDir(), projSkills, ex.Plugins.SkillSources()...)
+		ex.Guides.Load(config.GuidesDir(), projGuides, ex.Plugins.GuideSources()...)
 		ex.Hooks.Set(s.Hooks.Append(projHooks).Append(ex.Plugins.Hooks()))
 		ex.MCP.Start(s.MCPServers, "user")
 		ex.MCP.Start(projServers, "project")

@@ -195,7 +195,7 @@ func pluginHookLines(h config.Hooks) []string {
 	for _, e := range []struct {
 		event string
 		list  []config.Hook
-	}{{ext.EventPreTool, h.PreTool}, {ext.EventPostTool, h.PostTool}, {ext.EventSessionStart, h.SessionStart}, {ext.EventStop, h.Stop}} {
+	}{{ext.EventPreTool, h.PreTool}, {ext.EventPostTool, h.PostTool}, {ext.EventSessionStart, h.SessionStart}, {ext.EventUserPrompt, h.UserPrompt}, {ext.EventStop, h.Stop}} {
 		for _, hk := range e.list {
 			line := e.event
 			if hk.Match != "" && (e.event == ext.EventPreTool || e.event == ext.EventPostTool) {
