@@ -235,16 +235,26 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	env.State.MarkRead(p)
 	env.State.MarkChanged(p)
-	add := strings.Count(newS, "\n") + 1
-	del := strings.Count(oldS, "\n") + 1
-	if n > 1 {
-		add, del = add*n, del*n
-	}
+	add, del := diffCounts(b, []byte(out))
 	return withProblems(ctx, env, p, Result{
 		Content: fmt.Sprintf("Edited %s (%d replacement%s).", Rel(env.Root, p), max(1, nIf(boolean(args, "replace_all"), n)), plural(nIf(boolean(args, "replace_all"), n))),
 		Display: fmt.Sprintf("%s  +%d -%d", Rel(env.Root, p), add, del),
 		Diff:    lineDiff(b, []byte(out), 1),
 	})
+}
+
+// diffCounts counts the lines really added and removed between two versions.
+func diffCounts(a, b []byte) (add, del int) {
+	al, bl := splitLines(a), splitLines(b)
+	pre := 0
+	for pre < len(al) && pre < len(bl) && al[pre] == bl[pre] {
+		pre++
+	}
+	suf := 0
+	for suf < len(al)-pre && suf < len(bl)-pre && al[len(al)-1-suf] == bl[len(bl)-1-suf] {
+		suf++
+	}
+	return len(bl) - pre - suf, len(al) - pre - suf
 }
 
 func nIf(all bool, n int) int {

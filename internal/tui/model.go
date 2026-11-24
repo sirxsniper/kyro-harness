@@ -1169,6 +1169,9 @@ func (m *model) statusBar() string {
 		l2 = append(l2, sDim.Render("reasoning: server default"))
 	}
 	l2 = append(l2, sDim.Render(fmt.Sprintf("subagents %d", m.a.Subagents())))
+	if ls := m.a.LanguageServers(); len(ls) > 0 {
+		l2 = append(l2, sDim.Render(strings.Join(ls, " ")))
+	}
 	if br := gitBranch(m.o.Root); br != "" {
 		l2 = append(l2, sDim.Render(br))
 	}

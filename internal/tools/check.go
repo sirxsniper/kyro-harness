@@ -34,7 +34,9 @@ func DetectChecks(root string) []string {
 	has := func(f string) bool { _, err := os.Stat(filepath.Join(root, f)); return err == nil }
 	var cs []string
 	if has("go.mod") {
-		cs = append(cs, "go build ./...", "go vet ./...", "go test ./...")
+		// vet and test compile every package; "go build ./..." would leave a
+		// program behind in a one-package project.
+		cs = append(cs, "go vet ./...", "go test ./...")
 	}
 	if has("package.json") {
 		pm := "npm run"
