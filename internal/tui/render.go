@@ -135,7 +135,7 @@ func renderUserWith(text, extra string, width int) string {
 var toolLabel = map[string]string{
 	"read_file": "Read", "write_file": "Write", "edit": "Edit", "glob": "Find", "grep_search": "Search",
 	"run_shell_command": "Shell", "todo_write": "Tasks", "workflow": "Workflow", "ask_user": "Ask",
-	"web_search": "Web", "web_fetch": "Fetch", "screenshot": "Screenshot", "view_image": "Image",
+	"web_search": "Web", "web_fetch": "Fetch", "screenshot": "Screenshot",
 	"verify": "Verify", "save_memory": "Memory", "agent": "Agent", "lsp": "Code", "skill": "Skill",
 }
 
@@ -160,7 +160,7 @@ func toolLook(tool string) (string, lipgloss.TerminalColor) {
 		return "$", cOK
 	case "web_search", "web_fetch":
 		return "⌁", cCyan
-	case "screenshot", "view_image":
+	case "screenshot":
 		return "▣", cPurple
 	case "verify":
 		return "✓", cOK

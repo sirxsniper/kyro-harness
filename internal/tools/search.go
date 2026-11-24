@@ -17,14 +17,14 @@ type GrepSearch struct{}
 
 func (GrepSearch) Name() string { return "grep_search" }
 func (GrepSearch) Description() string {
-	return "Search file contents with a regular expression (case-insensitive). Returns path:line: text. Use glob to filter files, e.g. *.go."
+	return "Search file contents with a case-insensitive regex. Returns path:line: text."
 }
 func (GrepSearch) Schema() map[string]any {
 	return schema([]string{"pattern"}, map[string]any{
-		"pattern": prop("string", "Regular expression to search for."),
-		"path":    prop("string", "File or folder to search (default: the project)."),
-		"glob":    prop("string", "Only search files matching this glob, e.g. *.ts or src/**/*.go."),
-		"limit":   prop("integer", "Maximum matching lines (default 100)."),
+		"pattern": prop("string", "The regex."),
+		"path":    prop("string", "File or folder (default: the project)."),
+		"glob":    prop("string", "Only files matching this glob, e.g. *.go."),
+		"limit":   prop("integer", "Most lines returned (default 100)."),
 	})
 }
 

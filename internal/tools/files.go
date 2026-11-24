@@ -20,13 +20,13 @@ type ReadFile struct{}
 
 func (ReadFile) Name() string { return "read_file" }
 func (ReadFile) Description() string {
-	return "Read a file. Text comes back with line numbers; images come back as pictures. Use offset and limit for large files."
+	return "Read a file: text with line numbers, or an image. Use offset and limit for large files."
 }
 func (ReadFile) Schema() map[string]any {
 	return schema([]string{"file_path"}, map[string]any{
-		"file_path": prop("string", "Path to the file, absolute or relative to the project."),
-		"offset":    prop("integer", "0-based line to start from. Use with limit."),
-		"limit":     prop("integer", "Number of lines to read (default 2000)."),
+		"file_path": prop("string", "Absolute, or relative to the project."),
+		"offset":    prop("integer", "0-based first line."),
+		"limit":     prop("integer", "Lines to read (default 2000)."),
 	})
 }
 
@@ -108,12 +108,12 @@ type WriteFile struct{}
 
 func (WriteFile) Name() string { return "write_file" }
 func (WriteFile) Description() string {
-	return "Create a file or replace its whole content. An existing file must be read first. Prefer edit for changes to existing files."
+	return "Create a file or replace all of it. Read an existing file first; prefer edit for changes."
 }
 func (WriteFile) Schema() map[string]any {
 	return schema([]string{"file_path", "content"}, map[string]any{
-		"file_path": prop("string", "Path to the file, absolute or relative to the project."),
-		"content":   prop("string", "The complete new content."),
+		"file_path": prop("string", "Absolute, or relative to the project."),
+		"content":   prop("string", "The whole content."),
 	})
 }
 
@@ -177,14 +177,14 @@ type Edit struct{}
 
 func (Edit) Name() string { return "edit" }
 func (Edit) Description() string {
-	return "Replace exact text in a file. old_string must match the file exactly (including indentation) and only once, unless replace_all is true. An empty old_string creates a new file. Read the file first."
+	return "Replace exact text in a file you have read. old_string must match exactly, indentation included, and only once unless replace_all. An empty old_string creates a new file."
 }
 func (Edit) Schema() map[string]any {
 	return schema([]string{"file_path", "old_string", "new_string"}, map[string]any{
-		"file_path":   prop("string", "Path to the file, absolute or relative to the project."),
+		"file_path":   prop("string", "Absolute, or relative to the project."),
 		"old_string":  prop("string", "The exact text to replace."),
 		"new_string":  prop("string", "The replacement text."),
-		"replace_all": prop("boolean", "Replace every match instead of exactly one (default false)."),
+		"replace_all": prop("boolean", "Replace every match."),
 	})
 }
 
@@ -399,12 +399,12 @@ type Glob struct{}
 
 func (Glob) Name() string { return "glob" }
 func (Glob) Description() string {
-	return "Find files by name pattern, e.g. **/*.go or src/**/*.ts. Newest first, up to 100 results. Skips .git, node_modules and similar folders."
+	return "Find files by pattern, e.g. **/*.go. Newest first, at most 100. Skips .git, node_modules and the like."
 }
 func (Glob) Schema() map[string]any {
 	return schema([]string{"pattern"}, map[string]any{
-		"pattern": prop("string", "Glob pattern. ** matches any number of folders."),
-		"path":    prop("string", "Folder to search in (default: the project)."),
+		"pattern": prop("string", "** matches any folders."),
+		"path":    prop("string", "Folder (default: the project)."),
 	})
 }
 

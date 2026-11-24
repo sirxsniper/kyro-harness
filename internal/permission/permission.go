@@ -214,7 +214,7 @@ var helperTools = map[string]bool{
 	"skill":       true,
 }
 
-var readTools = map[string]bool{"read_file": true, "glob": true, "grep_search": true, "view_image": true, "lsp": true}
+var readTools = map[string]bool{"read_file": true, "glob": true, "grep_search": true, "lsp": true}
 var editTools = map[string]bool{"write_file": true, "edit": true}
 var webTools = map[string]bool{"web_search": true, "web_fetch": true, "screenshot": true}
 

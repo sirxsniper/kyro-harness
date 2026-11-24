@@ -978,7 +978,7 @@ func Summarise(name string, args map[string]any) string {
 		return fmt.Sprint(v)
 	}
 	switch name {
-	case "read_file", "write_file", "edit", "view_image":
+	case "read_file", "write_file", "edit":
 		return g("file_path")
 	case "glob":
 		return g("pattern")

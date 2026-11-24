@@ -15,15 +15,14 @@ type TodoWrite struct{}
 
 func (TodoWrite) Name() string { return "todo_write" }
 func (TodoWrite) Description() string {
-	return "Keep the task list for a small task (2 to 6 steps). Send the whole list each time with each item's status: pending, in_progress or completed. Not available while a workflow runs."
+	return "Task list for a small task (2 to 6 steps). Send the whole list each time. Not while a workflow runs."
 }
 func (TodoWrite) Schema() map[string]any {
 	return schema([]string{"todos"}, map[string]any{
 		"todos": map[string]any{
-			"type":        "array",
-			"description": "The full task list.",
+			"type": "array",
 			"items": schema([]string{"content", "status"}, map[string]any{
-				"content": prop("string", "What the step is."),
+				"content": prop("string", "The step."),
 				"status":  map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "completed"}},
 			}),
 		},
@@ -77,14 +76,14 @@ type WorkflowTool struct{}
 
 func (WorkflowTool) Name() string { return "workflow" }
 func (WorkflowTool) Description() string {
-	return "Run a bigger task as a workflow: plan, build, verify, review, critique, fix, done. action start (with goal) begins at plan; action advance (with phase and result) moves on once the current phase is finished; action status shows where you are. Not available while a task list is open."
+	return "Run a bigger task through plan, build, verify, review, critique, fix, done. start (with goal) begins at plan; advance (with phase and result) moves on when a phase is finished; status shows where you are. Not while a task list is open."
 }
 func (WorkflowTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
 		"action": map[string]any{"type": "string", "enum": []string{"start", "advance", "status"}},
 		"goal":   prop("string", "For start: what the work must achieve."),
-		"phase":  map[string]any{"type": "string", "enum": Phases, "description": "For advance: the phase to move to."},
-		"result": prop("string", "For advance: what the finished phase produced (the plan, what was built, the review findings…)."),
+		"phase":  map[string]any{"type": "string", "enum": Phases, "description": "For advance: the next phase."},
+		"result": prop("string", "For advance: what the phase produced (plan, changes, findings…)."),
 	})
 }
 
@@ -183,12 +182,12 @@ type AskUser struct{}
 
 func (AskUser) Name() string { return "ask_user" }
 func (AskUser) Description() string {
-	return "Ask the user a question when you cannot decide from the code or a sensible default. Give 2 to 4 short options; the user can also type their own answer."
+	return "Ask the user when the code and sensible defaults cannot decide. Give 2 to 4 short options; they can also type an answer."
 }
 func (AskUser) Schema() map[string]any {
 	return schema([]string{"question"}, map[string]any{
 		"question": prop("string", "The question, complete on its own."),
-		"options":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "2 to 4 short options."},
+		"options":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 	})
 }
 
@@ -217,7 +216,7 @@ type SaveMemory struct{}
 
 func (SaveMemory) Name() string { return "save_memory" }
 func (SaveMemory) Description() string {
-	return "Save one fact about this project or the user that should be remembered in later sessions (a preference, a decision, a command that works). One fact per call."
+	return "Remember one fact about this project or the user for later sessions (a preference, a decision, a command that works)."
 }
 func (SaveMemory) Schema() map[string]any {
 	return schema([]string{"fact"}, map[string]any{"fact": prop("string", "The fact, in one or two sentences.")})

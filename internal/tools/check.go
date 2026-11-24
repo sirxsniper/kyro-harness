@@ -25,7 +25,7 @@ func (Verify) Description() string {
 }
 func (Verify) Schema() map[string]any {
 	return schema(nil, map[string]any{
-		"checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Commands to run instead of the detected ones (optional)."},
+		"checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Commands to run instead of the detected ones."},
 	})
 }
 
@@ -153,14 +153,14 @@ type Screenshot struct{}
 
 func (Screenshot) Name() string { return "screenshot" }
 func (Screenshot) Description() string {
-	return "Open a web page in a headless browser and return a picture of it, to check how it looks. Check desktop (1280×800) and phone (390×844) widths for layout changes."
+	return "Picture a web page in a headless browser to check how it looks. For layout changes check 1280×800 and 390×844."
 }
 func (Screenshot) Schema() map[string]any {
 	return schema([]string{"url"}, map[string]any{
-		"url":     prop("string", "Page to open: http(s) URL or a local file path."),
-		"width":   prop("integer", "Window width in pixels (default 1280)."),
-		"height":  prop("integer", "Window height in pixels (default 800)."),
-		"wait_ms": prop("integer", "Extra time to let the page settle, in milliseconds (default 1500)."),
+		"url":     prop("string", "http(s) URL or local file."),
+		"width":   prop("integer", "Pixels (default 1280)."),
+		"height":  prop("integer", "Pixels (default 800)."),
+		"wait_ms": prop("integer", "Extra settle time in ms (default 1500)."),
 	})
 }
 
@@ -263,41 +263,13 @@ func fileExists(p string) bool { fi, err := os.Stat(p); return err == nil && fi.
 
 func clamp(v, lo, hi int) int { return max(lo, min(hi, v)) }
 
-// ---- view_image ---------------------------------------------------------------
-
-type ViewImage struct{}
-
-func (ViewImage) Name() string { return "view_image" }
-func (ViewImage) Description() string {
-	return "Look at an image file (png, jpg, gif, webp)."
-}
-func (ViewImage) Schema() map[string]any {
-	return schema([]string{"file_path"}, map[string]any{"file_path": prop("string", "Path to the image.")})
-}
-
-func (ViewImage) Run(ctx context.Context, env *Env, args map[string]any) Result {
-	p := Resolve(env.Root, str(args, "file_path"))
-	m, ok := imageExt[strings.ToLower(filepath.Ext(p))]
-	if !ok {
-		return errResult("%s is not a png, jpg, gif or webp image", Rel(env.Root, p))
-	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return errResult("cannot read %s: %v", Rel(env.Root, p), err)
-	}
-	if len(b) > 8<<20 {
-		return errResult("image is over 8 MB")
-	}
-	return Result{Content: "Image attached: " + Rel(env.Root, p), Images: []Image{{MIME: m, Data: b, Note: Rel(env.Root, p)}}, Display: Rel(env.Root, p)}
-}
-
 // ---- agent (subagent) -----------------------------------------------------------
 
 type AgentTool struct{}
 
 func (AgentTool) Name() string { return "agent" }
 func (AgentTool) Description() string {
-	return "Hand a task to a subagent with its own clean context; it returns only its final report. Roles: reviewer (fresh-eyes review of the changes), critic (tries to break the change), explorer (finds things in a large codebase). Subagents can read and run commands but cannot edit files."
+	return "Give a task to a subagent with a clean context; it returns only its report. reviewer: fresh-eyes review of the changes; critic: tries to break them; explorer: finds things in a large codebase. Subagents read and run commands, never edit."
 }
 func (AgentTool) Schema() map[string]any {
 	return schema([]string{"role", "task"}, map[string]any{
@@ -326,6 +298,6 @@ func All() []Tool {
 	return []Tool{
 		ReadFile{}, WriteFile{}, Edit{}, Glob{}, GrepSearch{}, RunShell{},
 		TodoWrite{}, WorkflowTool{}, AskUser{}, WebSearch{}, WebFetch{},
-		Screenshot{}, ViewImage{}, Verify{}, SaveMemory{}, AgentTool{}, LSP{},
+		Screenshot{}, Verify{}, SaveMemory{}, AgentTool{}, LSP{},
 	}
 }

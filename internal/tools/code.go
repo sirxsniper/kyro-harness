@@ -16,15 +16,15 @@ type LSP struct{}
 
 func (LSP) Name() string { return "lsp" }
 func (LSP) Description() string {
-	return "Ask the language server about code: diagnostics (errors and warnings in a file), definition, references, hover (type and docs) or symbols (outline of a file). Point at code with line and column, or with symbol."
+	return "Ask the language server: diagnostics (a file's errors and warnings), definition, references, hover (type and docs) or symbols (a file's outline). Point at code by line and column, or by symbol."
 }
 func (LSP) Schema() map[string]any {
 	return schema([]string{"action", "file_path"}, map[string]any{
-		"action":    map[string]any{"type": "string", "enum": codeActions, "description": "What to ask."},
-		"file_path": prop("string", "File to ask about, absolute or relative to the project."),
-		"line":      prop("integer", "1-based line, for definition, references and hover."),
-		"column":    prop("integer", "1-based column on that line (default: its first non-blank character)."),
-		"symbol":    prop("string", "A name to use instead of line and column, e.g. parseConfig or Server.Run: its declaration in the file, else its first appearance."),
+		"action":    map[string]any{"type": "string", "enum": codeActions},
+		"file_path": prop("string", "Absolute, or relative to the project."),
+		"line":      prop("integer", "1-based, for definition, references, hover."),
+		"column":    prop("integer", "1-based (default: first non-blank)."),
+		"symbol":    prop("string", "Instead of line and column, e.g. parseConfig or Server.Run."),
 	})
 }
 

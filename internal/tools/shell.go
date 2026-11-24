@@ -18,14 +18,14 @@ type RunShell struct{}
 
 func (RunShell) Name() string { return "run_shell_command" }
 func (RunShell) Description() string {
-	return "Run a shell command in the project. Returns exit code, stdout and stderr. Times out after 2 minutes; set is_background for servers and other long-running commands (do not add &)."
+	return "Run a shell command in the project; returns exit code, stdout and stderr. 2-minute limit: use is_background (not &) for servers and other long runs."
 }
 func (RunShell) Schema() map[string]any {
 	return schema([]string{"command"}, map[string]any{
 		"command":       prop("string", "The command to run."),
 		"description":   prop("string", "A few words on what it does."),
-		"directory":     prop("string", "Folder to run in, relative to the project (default: the project root)."),
-		"is_background": prop("boolean", "Run in the background and return at once (for servers, watchers)."),
+		"directory":     prop("string", "Folder relative to the project (default: its root)."),
+		"is_background": prop("boolean", "Return at once and leave it running."),
 	})
 }
 
