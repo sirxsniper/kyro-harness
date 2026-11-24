@@ -7,6 +7,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
@@ -97,5 +98,47 @@ func TestConnectKyroAsksAddressAndKey(t *testing.T) {
 	}
 	if cmd := m.input.onSubmit(""); cmd == nil {
 		t.Fatal("Kyro needs a key: an empty one is refused with a line")
+	}
+}
+
+// Ask, Auto and Bypass can be chosen wherever the mode is chosen, and the
+// first start asks for it once a server is connected.
+func TestModeChoicesEverywhere(t *testing.T) {
+	m, _ := connectModel(t)
+	var saved []string
+	m.o.SaveMode = func(md permission.Mode) { saved = append(saved, md.String()); m.o.Settings.Mode = md.String() }
+	labels := func() string {
+		var l []string
+		for _, it := range m.pick.items {
+			l = append(l, it.Label)
+		}
+		return strings.Join(l, "|")
+	}
+	m.cmdMode("")
+	if labels() != "Ask|Auto|Bypass" {
+		t.Fatalf("/mode: %s", labels())
+	}
+	m.pick.onPick(m.pick.items[2])
+	if m.a.Mode() != permission.Full || len(saved) != 1 || saved[0] != "bypass" {
+		t.Fatalf("Bypass is used and saved: %v %v", m.a.Mode(), saved)
+	}
+	m.configItem("mode")
+	if labels() != "Ask|Auto|Bypass" || m.pick.sel != 2 {
+		t.Fatalf("/settings → Default mode: %s, on %d", labels(), m.pick.sel)
+	}
+	for in, want := range map[string]string{"": "Ask", "ask": "Ask", "auto": "Auto", "bypass": "Bypass", "full": "Bypass"} {
+		if modeLabel(in) != want {
+			t.Errorf("%q: %s", in, modeLabel(in))
+		}
+	}
+	m.pick = nil
+	m.saveServer("http://127.0.0.1:1/v1", "", "local", []provider.ModelInfo{{ID: "m"}}, "custom", "")
+	if m.pick == nil || !strings.HasPrefix(m.pick.title, "How much should Kyro ask you?") || labels() != "Ask|Auto|Bypass" {
+		t.Fatalf("the first start asks for the mode: %+v", m.pick)
+	}
+	m.pick = nil
+	m.saveServer("http://127.0.0.1:2/v1", "", "other", []provider.ModelInfo{{ID: "m"}}, "custom", "")
+	if m.pick != nil {
+		t.Fatal("only the first server asks")
 	}
 }

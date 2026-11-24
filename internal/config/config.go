@@ -48,7 +48,7 @@ type Settings struct {
 	Model           ModelRef   `json:"model"`
 	VisionModel     ModelRef   `json:"vision_model,omitempty"`
 	SubagentModel   ModelRef   `json:"subagent_model,omitempty"`
-	Mode            string     `json:"mode,omitempty"`   // ask (default) or auto; full is never saved
+	Mode            string     `json:"mode,omitempty"`   // ask (default), auto or bypass
 	Effort          string     `json:"effort,omitempty"` // xhigh by default where the server supports it
 	MaxOutputTokens int        `json:"max_output_tokens,omitempty"`
 	ContextLimit    int        `json:"context_limit,omitempty"` // use at most this much of the window; 0 = all the server reports

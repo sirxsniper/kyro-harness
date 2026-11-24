@@ -216,6 +216,7 @@ func (m *model) testServer(base, key string, p provider.Preset, keyEnv string) t
 
 func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, preset, keyEnv string) tea.Cmd {
 	s := m.o.Settings
+	first := len(s.Providers) == 0 // the first start: the mode is asked too
 	p := config.Provider{Name: name, Kind: "openai", BaseURL: base, Preset: preset}
 	keyMsg := ""
 	if keyEnv != "" {
@@ -239,7 +240,15 @@ func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, 
 		}
 		m.a.SetModel(mm)
 		m.stats = m.a.Stats()
-		return tea.Batch(m.say(fmt.Sprintf("Connected to %s · %s · %s. Type what you want done.", name, mi.ID, mi.Summary())+keyMsg, "ok"), m.weekRefresh(true))
+		next := "Type what you want done."
+		if first {
+			next = "One more choice."
+		}
+		cmds := []tea.Cmd{m.say(fmt.Sprintf("Connected to %s · %s · %s. %s", name, mi.ID, mi.Summary(), next)+keyMsg, "ok"), m.weekRefresh(true)}
+		if first {
+			cmds = append(cmds, m.modePicker("How much should Kyro ask you? (Shift+Tab changes it any time)"))
+		}
+		return tea.Batch(cmds...)
 	}
 	if len(models) == 1 {
 		return use(models[0])

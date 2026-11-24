@@ -188,13 +188,19 @@ func (m *model) cmdMode(args string) tea.Cmd {
 	if md, ok := permission.ParseMode(args); ok {
 		return set(md)
 	}
+	return m.modePicker("Permission mode")
+}
+
+// modePicker offers Ask, Auto and Bypass, starting on the mode in use; the
+// choice is used now and saved as the default.
+func (m *model) modePicker(title string) tea.Cmd {
 	sel := map[permission.Mode]int{permission.Ask: 0, permission.Auto: 1, permission.Full: 2}[m.a.Mode()]
-	m.pick = &picker{title: "Permission mode", sel: sel, items: []pickItem{
+	m.pick = &picker{title: title, sel: sel, items: []pickItem{
 		{"Ask", "asks before every edit and command", permission.Ask},
 		{"Auto", "free hand; asks before deleting, pushing, stopping, system changes", permission.Auto},
 		{"Bypass", "never asks you anything; disasters stay blocked", permission.Full},
 	}, onPick: func(it pickItem) tea.Cmd {
-		return set(it.Value.(permission.Mode))
+		return m.cmdMode(it.Value.(permission.Mode).String())
 	}}
 	return nil
 }

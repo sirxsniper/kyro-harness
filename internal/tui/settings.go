@@ -109,7 +109,7 @@ func (m *model) cmdConfig() tea.Cmd {
 	pr := config.ProjectRules(m.o.Root)
 	prn := len(pr.Allow) + len(pr.Ask) + len(pr.Deny)
 	items := []pickItem{
-		{"Default mode", strings.Title(s.Mode), "mode"},
+		{"Default mode", modeLabel(s.Mode), "mode"},
 		{"Model", s.Model.String(), "model"},
 		{"Vision model", vision, "vision"},
 		{"Subagents at once", fmt.Sprintf("%d (beside the main agent)", s.Subagents()), "agents"},
@@ -147,10 +147,14 @@ func (m *model) configItem(key string) tea.Cmd {
 			{"Ask", "asks before every edit and command", "ask"}, {"Auto", "asks only before deleting, pushing, stopping, system changes", "auto"},
 			{"Bypass", "never asks you anything; disasters stay blocked", "bypass"},
 		}, onPick: func(it pickItem) tea.Cmd {
+			// The same as /mode: used now, saved as the default, and
+			// Bypass shows its warning.
 			s.Mode = it.Value.(string)
-			md, _ := permission.ParseMode(s.Mode)
-			m.a.SetMode(md)
-			return tea.Batch(m.save(), m.say("Default mode: "+strings.Title(s.Mode), "ok"), m.back())
+			cmds := []tea.Cmd{m.cmdMode(s.Mode), m.back()}
+			if m.o.SaveMode == nil {
+				cmds = append(cmds, m.save())
+			}
+			return tea.Batch(cmds...)
 		}}
 	case "model":
 		m.fromSettings = true
@@ -498,4 +502,15 @@ func (m *model) afterSettingsPick(c tea.Cmd) tea.Cmd {
 	}
 	m.fromSettings = false
 	return tea.Batch(c, m.back())
+}
+
+// modeLabel names a saved mode as the screen does: Ask, Auto or Bypass.
+func modeLabel(saved string) string {
+	switch strings.ToLower(saved) {
+	case "auto":
+		return "Auto"
+	case "bypass", "full":
+		return "Bypass"
+	}
+	return "Ask"
 }

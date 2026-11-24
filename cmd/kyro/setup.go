@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -78,7 +79,14 @@ func runSetup() error {
 		} else if pre.ID == "kyro" {
 			def = ""
 		}
-		typed, err := tui.Input("Address of the "+pre.Name+" server (an IP, host:port or URL)", def)
+		label := "Address of the " + pre.Name + " server (an IP, host:port or URL)"
+		switch pre.ID {
+		case provider.CustomPreset.ID:
+			label = "Server address (an IP, host:port or URL)"
+		case "kyro":
+			label = "Address of your Kyro console (as its Connect page shows it)"
+		}
+		typed, err := tui.Input(label, def)
 		if err != nil {
 			return err
 		}
@@ -90,7 +98,8 @@ func runSetup() error {
 	}
 	name := pre.ID
 	if name == provider.CustomPreset.ID {
-		if u, e := url.Parse(base); e == nil {
+		name = "server" // an IP or localhost says nothing
+		if u, e := url.Parse(base); e == nil && net.ParseIP(u.Hostname()) == nil && u.Hostname() != "localhost" {
 			name = strings.Split(u.Hostname(), ".")[0]
 		}
 	}
@@ -121,7 +130,7 @@ func runSetup() error {
 		return tui.ErrCancelled
 	}
 	base = found
-	tui.Say("ok", fmt.Sprintf("Connected, %d models available", len(models)))
+	tui.Say("ok", fmt.Sprintf("Connected, %d model%s available", len(models), map[bool]string{true: "", false: "s"}[len(models) == 1]))
 
 	var model provider.ModelInfo
 	if len(models) == 1 {
@@ -178,11 +187,15 @@ func runSetup() error {
 	s.Model = config.ModelRef{Provider: name, Model: model.ID}
 
 	fmt.Println()
-	k, err := tui.Choose("2/2  Default mode?", "", []string{"Ask", "Auto"}, []string{"asks before edits and commands", "free hand, asks before deleting, pushing or stopping anything"})
+	k, err := tui.Choose("2/2  How much should Kyro ask you?", "", []string{"Ask", "Auto", "Bypass"}, []string{
+		"asks before every edit and command",
+		"free hand in the project; asks before deleting, pushing, stopping or system changes",
+		"never asks you anything; disasters stay blocked",
+	})
 	if err != nil {
 		return err
 	}
-	s.Mode = []string{"ask", "auto"}[k]
+	s.Mode = []string{"ask", "auto", "bypass"}[k]
 	if err := s.Save(); err != nil {
 		return err
 	}

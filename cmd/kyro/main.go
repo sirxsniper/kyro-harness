@@ -153,7 +153,7 @@ Usage:
   kyro plugin list        the plugins; also update, remove, enable, disable (kyro plugin help)
 
 Inside: type / for commands, @ to attach a file, ! to run a shell command,
-shift+tab to switch Ask and Auto, esc to stop, esc twice to go back.
+shift+tab to switch Ask, Auto and Bypass, esc to stop, esc twice to go back.
 `)
 }
 
