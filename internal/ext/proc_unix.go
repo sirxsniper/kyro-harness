@@ -1,0 +1,22 @@
+//go:build !windows
+
+package ext
+
+import (
+	"os/exec"
+	"syscall"
+	"time"
+)
+
+// setProcGroup runs a hook in its own process group so a timeout stops
+// everything it started.
+func setProcGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		return nil
+	}
+	cmd.WaitDelay = 2 * time.Second
+}
