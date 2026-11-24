@@ -14,6 +14,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
@@ -83,6 +84,8 @@ type Config struct {
 	MaxSteps       int
 	// MaxSubagents is how many subagents may run at once (0 = off).
 	MaxSubagents int
+	// Ext are the user's MCP servers, skills and hooks (nil = none).
+	Ext *ext.Extensions
 }
 
 // Agent runs one conversation.
@@ -110,7 +113,8 @@ type Agent struct {
 	subSlots chan struct{} // one token per subagent allowed to run
 	subLimit int
 
-	snapWarned bool
+	snapWarned     bool
+	sessionStarted bool // session_start hooks have run
 }
 
 // SetSubagents changes how many subagents may run at once (0 = off).
@@ -259,6 +263,7 @@ func (a *Agent) Run(ctx context.Context, input string) error {
 func (a *Agent) RunCommand(ctx context.Context, c *commands.Command, args string) error {
 	text := c.Expand(args)
 	if c.Agent != "" {
+		defer a.stopHooks()
 		a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("Running /%s in a %s subagent with a clean context.", c.Name, c.Agent), Level: "info"})
 		rep, err := a.spawn(ctx, c.Agent, text)
 		if err != nil {
@@ -296,6 +301,10 @@ func (a *Agent) turn(ctx context.Context, input string, readOnly bool) error {
 			a.env.Tree = nil
 			a.ui.Event(Event{Kind: EvNotice, Text: "Snapshots are off here (" + a.cfg.Snap.Reason + "), so /undo cannot restore files in this folder.", Level: "warn"})
 		}
+	}
+	if a.sub == "" {
+		a.prepareExtensions(ctx)
+		defer a.stopHooks()
 	}
 	a.add(provider.Message{Role: "user", Content: input})
 	gates := 0
@@ -528,6 +537,9 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	}
 
 	v := a.checker.Tool(name, args)
+	if v.Decision != permission.Deny && a.hookBlocked(ctx, name, summary, args, reply) {
+		return nil
+	}
 	switch v.Decision {
 	case permission.Deny:
 		reply(fmt.Sprintf("Blocked: this %s (%s). It is never allowed; do not try another way.", v.Reason, v.Detail))
@@ -563,6 +575,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	a.ui.Event(Event{Kind: EvToolStart, Tool: name, Summary: summary, Sub: a.sub})
 	start := time.Now()
 	res := tool.Run(ctx, a.env, args)
+	res.Content += a.postToolNote(ctx, name, args, res.Content)
 	content := res.Content
 	if len(content) > 32000 {
 		content, _ = tools.Cap(content, 32000)
@@ -780,6 +793,8 @@ func Summarise(name string, args map[string]any) string {
 		return "build, tests, lint"
 	case "agent":
 		return g("role") + ": " + firstLine(g("task"), 70)
+	case "skill":
+		return g("name")
 	}
 	b, _ := json.Marshal(args)
 	return firstLine(string(b), 80)
