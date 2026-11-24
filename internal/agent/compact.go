@@ -295,8 +295,15 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 		a.cfg.Log.Reset(newMsgs)
 	}
 	after := a.estimate()
-	a.ui.Event(Event{Kind: EvCompacted, Text: fmt.Sprintf("Context compacted at %s of %s: %d turns summarised into %s; the last %s kept word for word.",
-		kTok(before), kTok(w), countUser(old), kTok(estTokens(len(summary))), kTok(max(after-estTokens(len(summary)), 0)))})
+	what := "the earlier part of this task"
+	switch n := countUser(old); {
+	case n == 1:
+		what = "1 earlier turn"
+	case n > 1:
+		what = fmt.Sprintf("%d earlier turns", n)
+	}
+	a.ui.Event(Event{Kind: EvCompacted, Text: fmt.Sprintf("Context compacted at %s of %s: %s summarised into %s; the last %s kept word for word.",
+		kTok(before), kTok(w), what, kTok(estTokens(len(summary))), kTok(max(after-estTokens(len(summary)), 0)))})
 	return nil
 }
 

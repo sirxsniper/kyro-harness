@@ -25,7 +25,7 @@ func (Verify) Description() string {
 }
 func (Verify) Schema() map[string]any {
 	return schema(nil, map[string]any{
-		"checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Commands to run instead of the detected ones."},
+		"checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Extra commands to run as well; the project's own checks always run."},
 	})
 }
 
@@ -80,19 +80,29 @@ func DetectChecks(root string) []string {
 }
 
 func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
-	var checks []string
+	// The project's own checks always run; checks the model names come on
+	// top, never instead: a narrow test of its choosing must not pass the
+	// done gate while the full suite fails.
+	checks := append([]string(nil), env.Checks...)
+	if len(checks) == 0 {
+		checks = DetectChecks(env.Root)
+	}
 	if raw, ok := args["checks"].([]any); ok {
 		for _, c := range raw {
-			if s, ok := c.(string); ok && strings.TrimSpace(s) != "" {
+			s, ok := c.(string)
+			if !ok || strings.TrimSpace(s) == "" {
+				continue
+			}
+			dup := false
+			for _, have := range checks {
+				if strings.TrimSpace(have) == strings.TrimSpace(s) {
+					dup = true
+				}
+			}
+			if !dup {
 				checks = append(checks, s)
 			}
 		}
-	}
-	if len(checks) == 0 {
-		checks = env.Checks
-	}
-	if len(checks) == 0 {
-		checks = DetectChecks(env.Root)
 	}
 	if len(checks) == 0 {
 		return errResult("no checks found for this project. Pass checks explicitly, or add a '## Checks' list to KYRO.md. If nothing can be checked, say 'Not verified' and why in your final message.")

@@ -225,3 +225,16 @@ func TestWriteCountsLines(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyAlwaysRunsTheProjectChecks(t *testing.T) {
+	env := newEnv(t)
+	env.Checks = []string{"false"} // the project's suite fails
+	run(t, env, WriteFile{}, map[string]any{"file_path": "a.go", "content": "package a\n"})
+	r := run(t, env, Verify{}, map[string]any{"checks": []any{"true"}})
+	if !r.IsError || !env.State.Unverified() {
+		t.Fatalf("a check of the model's choosing must not replace the project's: %+v", r)
+	}
+	if !strings.Contains(r.Content, "FAIL  false") || !strings.Contains(r.Content, "PASS  true") {
+		t.Fatalf("both must run:\n%s", r.Content)
+	}
+}
