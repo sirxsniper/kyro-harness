@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,28 +29,77 @@ import (
 
 func main() {
 	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "version", "--version", "-v":
-			fmt.Println("kyro", version.Version)
-			return
-		case "setup":
-			exit(runSetup())
-		case "update":
-			exit(runUpdate())
-		case "doctor":
-			exit(runDoctor())
-		case "sessions":
-			exit(runSessions())
-		case "uninstall":
-			exit(runUninstall(os.Args[2:]))
-		case "bench":
-			exit(runBench(os.Args[2:]))
-		case "help", "--help", "-h":
-			usage()
-			return
+		if cmd, ok := subcommand(os.Args[1], os.Args[2:]); ok {
+			exit(cmd())
 		}
 	}
 	exit(run())
+}
+
+// subcommand returns the kyro command called name, or false when name is
+// not one.
+func subcommand(name string, args []string) (func() error, bool) {
+	switch name {
+	case "version", "--version", "-v":
+		return func() error { fmt.Println("kyro", version.Version); return nil }, true
+	case "setup":
+		return runSetup, true
+	case "update":
+		return runUpdate, true
+	case "doctor":
+		return runDoctor, true
+	case "sessions":
+		return runSessions, true
+	case "uninstall":
+		return func() error { return runUninstall(args) }, true
+	case "bench":
+		return func() error { return runBench(args) }, true
+	case "help", "--help", "-h":
+		return func() error { usage(); return nil }, true
+	}
+	return nil, false
+}
+
+// startFlags are the flags kyro starts with.
+type startFlags struct {
+	mode, model, prompt, dir, effort, output string
+	cont, trust, resume                      bool
+	agents                                   int
+	// command is a kyro command written after the flags, as in
+	// `kyro -C ~/proj sessions`; it runs in that folder instead of a task.
+	command func() error
+}
+
+func parseFlags(args []string) (*startFlags, error) {
+	f := &startFlags{}
+	fs := flag.NewFlagSet("kyro", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&f.mode, "mode", "", "ask, auto or full")
+	fs.StringVar(&f.model, "model", "", "model to use")
+	fs.StringVar(&f.prompt, "p", "", "run one task and print the result")
+	fs.BoolVar(&f.cont, "continue", false, "reopen the last session")
+	fs.BoolVar(&f.cont, "c", false, "reopen the last session")
+	fs.BoolVar(&f.trust, "trust", false, "trust this folder without asking (headless)")
+	fs.BoolVar(&f.resume, "resume", false, "pick an earlier session to reopen")
+	fs.StringVar(&f.dir, "C", "", "start in this folder")
+	fs.StringVar(&f.effort, "effort", "", "reasoning level for this session, as the model offers")
+	fs.IntVar(&f.agents, "agents", -1, "subagents for this session (0 turns them off)")
+	fs.StringVar(&f.output, "output", "text", "with -p: text or json")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			f.command = func() error { usage(); return nil }
+			return f, nil
+		}
+		return nil, fmt.Errorf("%v (kyro help lists the options)", err)
+	}
+	if f.prompt == "" && fs.NArg() > 0 {
+		if cmd, ok := subcommand(fs.Arg(0), fs.Args()[1:]); ok {
+			f.command = cmd
+		} else {
+			f.prompt = strings.Join(fs.Args(), " ")
+		}
+	}
+	return f, nil
 }
 
 func exit(err error) {
@@ -87,29 +137,20 @@ shift+tab to switch Ask and Auto, esc to stop, esc twice to go back.
 }
 
 func run() error {
-	fs := flag.NewFlagSet("kyro", flag.ContinueOnError)
-	mode := fs.String("mode", "", "ask, auto or full")
-	modelFlag := fs.String("model", "", "model to use")
-	prompt := fs.String("p", "", "run one task and print the result")
-	cont := fs.Bool("continue", false, "reopen the last session")
-	fs.BoolVar(cont, "c", false, "reopen the last session")
-	trust := fs.Bool("trust", false, "trust this folder without asking (headless)")
-	resume := fs.Bool("resume", false, "pick an earlier session to reopen")
-	dir := fs.String("C", "", "start in this folder")
-	effort := fs.String("effort", "", "reasoning level for this session, as the model offers")
-	agents := fs.Int("agents", -1, "subagents for this session (0 turns them off)")
-	output := fs.String("output", "text", "with -p: text or json")
-	if err := fs.Parse(os.Args[1:]); err != nil {
-		return nil
+	f, err := parseFlags(os.Args[1:])
+	if err != nil {
+		return err
 	}
-	if *prompt == "" && fs.NArg() > 0 {
-		*prompt = strings.Join(fs.Args(), " ")
-	}
+	mode, modelFlag, prompt, cont, trust, resume, dir, effort, agents, output :=
+		&f.mode, &f.model, &f.prompt, &f.cont, &f.trust, &f.resume, &f.dir, &f.effort, &f.agents, &f.output
 	headless := *prompt != ""
 	if *dir != "" {
 		if err := os.Chdir(*dir); err != nil {
 			return fmt.Errorf("cannot start in %s: %v", *dir, err)
 		}
+	}
+	if f.command != nil {
+		return f.command()
 	}
 
 	root, err := os.Getwd()
