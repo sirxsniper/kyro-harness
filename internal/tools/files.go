@@ -90,6 +90,9 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return errResult("%s looks like a binary file", Rel(env.Root, p))
 	}
 	env.State.MarkRead(p)
+	if env.Warm != nil {
+		env.Warm(p) // likely to be edited next
+	}
 	if total == 0 {
 		return Result{Content: "(empty file)", Display: Rel(env.Root, p) + " · empty"}
 	}
@@ -142,9 +145,30 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	env.State.MarkChanged(p)
 	lines := strings.Count(content, "\n") + 1
 	if !exists {
-		return Result{Content: fmt.Sprintf("Created %s (%d lines).", Rel(env.Root, p), lines), Display: fmt.Sprintf("%s · new, %d lines", Rel(env.Root, p), lines), Diff: lineDiff(nil, []byte(content), 1)}
+		return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Created %s (%d lines).", Rel(env.Root, p), lines), Display: fmt.Sprintf("%s · new, %d lines", Rel(env.Root, p), lines), Diff: lineDiff(nil, []byte(content), 1)})
 	}
-	return Result{Content: fmt.Sprintf("Replaced %s (%d lines).", Rel(env.Root, p), lines), Display: fmt.Sprintf("%s · %d lines", Rel(env.Root, p), lines), Diff: lineDiff(old, []byte(content), 1)}
+	return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Replaced %s (%d lines).", Rel(env.Root, p), lines), Display: fmt.Sprintf("%s · %d lines", Rel(env.Root, p), lines), Diff: lineDiff(old, []byte(content), 1)})
+}
+
+// withProblems adds what the file's language server reports after a change:
+// the problem lines for the model and their number on screen.
+func withProblems(ctx context.Context, env *Env, path string, r Result) Result {
+	if env.Diagnose == nil || r.IsError {
+		return r
+	}
+	summary, n := env.Diagnose(ctx, path)
+	if n < 0 {
+		return r
+	}
+	if summary != "" {
+		r.Content += "\n\n" + summary
+	}
+	if n == 0 {
+		r.Display += " · no problems"
+	} else {
+		r.Display += fmt.Sprintf(" · %d problem%s", n, plural(n))
+	}
+	return r
 }
 
 // ---- edit -------------------------------------------------------------------
@@ -216,11 +240,11 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if n > 1 {
 		add, del = add*n, del*n
 	}
-	return Result{
+	return withProblems(ctx, env, p, Result{
 		Content: fmt.Sprintf("Edited %s (%d replacement%s).", Rel(env.Root, p), max(1, nIf(boolean(args, "replace_all"), n)), plural(nIf(boolean(args, "replace_all"), n))),
 		Display: fmt.Sprintf("%s  +%d -%d", Rel(env.Root, p), add, del),
 		Diff:    lineDiff(b, []byte(out), 1),
-	}
+	})
 }
 
 func nIf(all bool, n int) int {

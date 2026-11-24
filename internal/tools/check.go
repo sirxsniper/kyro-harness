@@ -324,6 +324,6 @@ func All() []Tool {
 	return []Tool{
 		ReadFile{}, WriteFile{}, Edit{}, Glob{}, GrepSearch{}, RunShell{},
 		TodoWrite{}, WorkflowTool{}, AskUser{}, WebSearch{}, WebFetch{},
-		Screenshot{}, ViewImage{}, Verify{}, SaveMemory{}, AgentTool{},
+		Screenshot{}, ViewImage{}, Verify{}, SaveMemory{}, AgentTool{}, LSP{},
 	}
 }

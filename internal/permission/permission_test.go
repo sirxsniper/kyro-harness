@@ -50,6 +50,8 @@ func TestToolModeTable(t *testing.T) {
 		{"glob", map[string]any{"pattern": "**/*.go"}, CatRead, d3{Allow, Allow, Allow}},
 		{"grep_search", map[string]any{"pattern": "TODO", "path": "."}, CatRead, d3{Allow, Allow, Allow}},
 		{"view_image", map[string]any{"file_path": "shot.png"}, CatRead, d3{Allow, Allow, Allow}},
+		{"lsp", map[string]any{"action": "hover", "file_path": "main.go", "line": 3}, CatRead, d3{Allow, Allow, Allow}},
+		{"lsp", map[string]any{"action": "symbols", "file_path": ".env"}, CatSecrets, d3{AskUser, AskUser, Allow}},
 		{"read_file", map[string]any{"file_path": ".env"}, CatSecrets, d3{AskUser, AskUser, Allow}},
 		{"read_file", map[string]any{"file_path": "~/.ssh/id_rsa"}, CatSecrets, d3{AskUser, AskUser, Allow}},
 		{"read_file", map[string]any{"file_path": "/home/tester/.aws/credentials"}, CatSecrets, d3{AskUser, AskUser, Allow}},
