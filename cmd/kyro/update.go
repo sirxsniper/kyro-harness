@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+
 	"fmt"
 	"github.com/sirxsniper/kyro-harness/internal/session"
+	"golang.org/x/term"
 	"io"
 	"net/http"
 	"os"
@@ -328,6 +330,9 @@ func runUninstall(args []string) error {
 		case "--yes", "-y":
 			yes = true
 		}
+	}
+	if !yes && !term.IsTerminal(int(os.Stdin.Fd())) {
+		return errors.New("kyro uninstall asks first: run it in a terminal, or add -y (and --all to remove settings and keys too)")
 	}
 	if !yes {
 		opts := []string{"Remove the program only", "Remove everything: program, settings, sessions, memory and keys", "Cancel"}

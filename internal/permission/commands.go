@@ -1201,6 +1201,22 @@ func (cl *classifier) mv(args []arg, sc *scope) result {
 		}
 		r.cat = stricter(r.cat, cl.writeCat(s, sc))
 	}
+	// Moving a project file out of the project takes it away from the
+	// project, the way rm does, wherever it lands (even /tmp).
+	srcInside, destOutside := false, false
+	for _, s := range srcs {
+		if abs, ok := cl.resolve(s, sc); ok && cl.pe.inside(abs) {
+			srcInside = true
+		}
+	}
+	for _, d := range dest {
+		if abs, ok := cl.resolve(d, sc); !ok || !cl.pe.inside(abs) {
+			destOutside = true
+		}
+	}
+	if srcInside && destOutside {
+		r.cat = stricter(r.cat, CatDelete)
+	}
 	return r
 }
 

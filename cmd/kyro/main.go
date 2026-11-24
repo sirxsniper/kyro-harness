@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -104,10 +105,25 @@ func parseFlags(args []string) (*startFlags, error) {
 
 func exit(err error) {
 	if err != nil && !errors.Is(err, tui.ErrCancelled) {
-		tui.Say("error", err.Error())
+		if wantJSON() { // a script asked for JSON: errors come as JSON too
+			b, _ := json.Marshal(map[string]any{"error": err.Error()})
+			fmt.Println(string(b))
+		} else {
+			tui.Say("error", err.Error())
+		}
 		os.Exit(1)
 	}
 	os.Exit(0)
+}
+
+// wantJSON reports whether the command line asked for --output json.
+func wantJSON() bool {
+	for i, a := range os.Args {
+		if a == "--output=json" || a == "-output=json" || (a == "--output" || a == "-output") && i+1 < len(os.Args) && os.Args[i+1] == "json" {
+			return true
+		}
+	}
+	return false
 }
 
 func usage() {
@@ -119,6 +135,7 @@ Usage:
   kyro --continue, -c     reopen the last session in this folder
   kyro --resume           pick an earlier session in this folder
   kyro -C <folder>        start in another folder
+  kyro --trust            trust this folder without asking (for -p in a new folder)
   kyro --effort <level>   reasoning level for this session (low … max, as the model offers)
   kyro --agents <n>       subagents for this session (0 turns them off)
   kyro -p "task" --output json   one task, result as JSON for scripts
@@ -162,6 +179,9 @@ func run() error {
 		return err
 	}
 	if *effort != "" {
+		if _, ok := provider.EffortRank[*effort]; !ok && *effort != "off" {
+			return fmt.Errorf("unknown reasoning level %q (none, low, medium, high, xhigh, max; the model may offer fewer)", *effort)
+		}
 		s.Effort = *effort // this session only; nothing is saved unless changed in /settings
 	}
 
@@ -403,7 +423,7 @@ func connectModel(s *config.Settings, ref config.ModelRef) (agent.Model, error) 
 	defer cancel()
 	models, err := c.Models(ctx)
 	if err != nil {
-		return agent.Model{}, fmt.Errorf("cannot reach %s at %s: %v (check the server, or run kyro setup)", p.Name, p.BaseURL, err)
+		return agent.Model{}, fmt.Errorf("%s does not answer: %v (check the server, or /settings → Servers and keys)", p.Name, err)
 	}
 	info := provider.ModelInfo{ID: ref.Model}
 	found := false

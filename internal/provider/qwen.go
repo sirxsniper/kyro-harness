@@ -148,3 +148,23 @@ func SchemaTypes(defs []ToolDef) map[string]map[string]string {
 	}
 	return out
 }
+
+// leakedThink finds a closing think tag on its own line in a reply whose
+// reasoning came separately, outside any code block: what comes before it is
+// the end of the reasoning, what follows is the answer.
+func leakedThink(content string) (tail, rest string, ok bool) {
+	i := strings.Index(content, "</think>")
+	if i < 0 {
+		return "", content, false
+	}
+	before, after := content[:i], content[i+len("</think>"):]
+	lineStart := strings.TrimRight(before, " \t")
+	if lineStart != "" && !strings.HasSuffix(lineStart, "\n") {
+		return "", content, false // the tag is part of a sentence, not a marker
+	}
+	if strings.Count(before, "```")%2 == 1 {
+		return "", content, false // inside a code block
+	}
+	before = strings.Replace(before, "<think>", "", 1)
+	return strings.TrimSpace(before), strings.TrimLeft(after, " \t\r\n"), true
+}

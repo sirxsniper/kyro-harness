@@ -101,6 +101,9 @@ func (m *model) tableFlush() tea.Cmd {
 func (m *model) streamLine(line string) tea.Cmd {
 	st := &m.stream
 	t := strings.TrimSpace(line)
+	if !st.inCode && (t == "<think>" || t == "</think>") {
+		return nil // a reasoning marker the server left in the reply
+	}
 	if !st.inCode && strings.HasPrefix(t, "|") {
 		st.table = append(st.table, line)
 		return nil

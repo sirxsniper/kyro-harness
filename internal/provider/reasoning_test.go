@@ -3,9 +3,11 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -64,5 +66,28 @@ func TestReasoningNotSentToServerWithoutTheField(t *testing.T) {
 	}
 	if _, ok := last["messages"].([]any)[1].(map[string]any)["reasoning_content"]; ok {
 		t.Fatalf("reasoning_content sent to a server that never used it")
+	}
+}
+
+func TestLeakedThinkTagGoesToTheReasoning(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"The user wants ok.\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\\n</thi\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"nk>\\n\\nok\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	res, err := New(srv.URL, "").Stream(context.Background(), Request{Model: "m"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Content != "ok" || !strings.Contains(res.Reasoning, "The user wants ok.") || strings.Contains(res.Content, "think") {
+		t.Fatalf("content %q reasoning %q", res.Content, res.Reasoning)
+	}
+	for _, keep := range []string{"Use `</think>` to close it.", "```\n</think>\n```"} {
+		if _, rest, ok := leakedThink(keep); ok || rest != keep {
+			t.Errorf("%q: a tag in a sentence or code must stay", keep)
+		}
 	}
 }

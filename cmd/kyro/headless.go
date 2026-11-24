@@ -121,8 +121,16 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		if ui.tools == nil {
 			ui.tools = []toolRecord{}
 		}
+		reply := ui.last
+		msgs := a.Messages() // the stored answer, cleaned of reasoning markers
+		for i := len(msgs) - 1; i >= 0; i-- {
+			if s, ok := msgs[i].Content.(string); ok && msgs[i].Role == "assistant" && strings.TrimSpace(s) != "" {
+				reply = strings.TrimSpace(s)
+				break
+			}
+		}
 		out := map[string]any{
-			"reply": ui.last, "tools": ui.tools, "verified": !a.State().Unverified(),
+			"reply": reply, "tools": ui.tools, "verified": !a.State().Unverified(),
 			"evidence": nonNil(a.State().Evidence), "changed_files": nonNil(a.State().ChangedFiles()),
 			"model": st.Model, "context_used": st.CtxUsed, "cache_percent": st.CachePct,
 		}

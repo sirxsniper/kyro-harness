@@ -281,6 +281,12 @@ func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 		if th, rest := SplitThink(res.Content); th != "" {
 			res.Reasoning, res.Content = th, rest
 		}
+	} else if tail, rest, ok := leakedThink(res.Content); ok {
+		// The server split the reasoning off but missed its end: the last of
+		// it and the closing tag came in the reply. They belong to the
+		// reasoning, not the answer the history keeps.
+		res.Reasoning = strings.TrimSpace(res.Reasoning + "\n" + tail)
+		res.Content = rest
 	}
 	idx := make([]int, 0, len(calls))
 	for i := range calls {

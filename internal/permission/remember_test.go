@@ -82,3 +82,19 @@ func TestRememberUnclearStaysExact(t *testing.T) {
 		t.Fatalf("%v %q", rules, label)
 	}
 }
+
+func TestMovingAFileOutOfTheProjectAsks(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "src"), 0o755)
+	c := &Checker{Mode: Auto, Root: root, Home: "/home/u"}
+	for cmd, want := range map[string]Decision{
+		"mv src/a.go /tmp/":         AskUser, // leaves the project
+		"mv src/a.go src/b.go":      Allow,   // stays inside
+		"mv /tmp/x.go src/x.go":     Allow,   // comes in
+		"mv src/a.go ../elsewhere/": AskUser,
+	} {
+		if got := c.Shell(cmd).Decision; got != want {
+			t.Errorf("%s: %v, want %v", cmd, got, want)
+		}
+	}
+}

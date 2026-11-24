@@ -1066,7 +1066,11 @@ func (s *subUI) Ask(ctx context.Context, q tools.Question) (string, error) {
 // one turn further back.
 func (a *Agent) Undo() (string, error) {
 	if a.cfg.Snap == nil || !a.cfg.Snap.Available() {
-		return "", errors.New("undo needs git installed")
+		why := "git is not installed"
+		if a.cfg.Snap != nil && a.cfg.Snap.Reason != "" {
+			why = a.cfg.Snap.Reason
+		}
+		return "", errors.New("undo is off here: " + why)
 	}
 	a.mu.Lock()
 	i := len(a.turns) - 1
