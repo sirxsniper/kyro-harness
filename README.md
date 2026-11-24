@@ -321,6 +321,7 @@ description: Cut a release: version bump, changelog, tag.
 | `kyro --resume` | Picks an earlier session. |
 | `kyro sessions` | Lists the sessions in this folder. |
 | `kyro -p "task"` | Runs one task without the screen. Add `--output json` for scripts. |
+| `kyro --trust` | Trusts the folder without asking, for `-p` in a new folder. |
 | `kyro --mode auto` | Starts in another mode (`full` lasts one session). |
 | `kyro --model <name>` | Uses another model, as `provider/model` or `model`. |
 | `kyro --effort <level>` | The reasoning level for this session. |
