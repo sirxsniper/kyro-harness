@@ -91,6 +91,9 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if cfg.Ext != nil {
+		for _, n := range cfg.Ext.Plugins.TakeNotices() {
+			fmt.Fprintf(os.Stderr, "  ! %s\n", n)
+		}
 		cfg.Ext.MCP.WaitAll(ctx)
 		for _, n := range cfg.Ext.MCP.TakeNotices() {
 			fmt.Fprintf(os.Stderr, "  ! %s\n", n)

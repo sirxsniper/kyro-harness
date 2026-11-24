@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // MCPServer is one of the user's MCP servers: a command Kyro starts and talks
@@ -25,6 +26,10 @@ func (s MCPServer) IsEnabled() bool { return s.Enabled == nil || *s.Enabled }
 type Hook struct {
 	Match   string `json:"match,omitempty"`
 	Command string `json:"command"`
+	// Plugin and Dir are set for a hook that came from a plugin: its name
+	// and folder (the hook gets the folder as $KYRO_PLUGIN_DIR). Never saved.
+	Plugin string `json:"-"`
+	Dir    string `json:"-"`
 }
 
 // Hooks are the commands run around tool calls and turns.
@@ -79,3 +84,39 @@ func ProjectExtensions(root string) (map[string]MCPServer, Hooks) {
 
 // SkillsDir is the folder of the user's own skills.
 func SkillsDir() string { return Path("skills") }
+
+// PluginsDir is the folder of the user's plugins.
+func PluginsDir() string { return Path("plugins") }
+
+// ProjectPluginsDir is the folder of a project's plugins.
+func ProjectPluginsDir(root string) string { return filepath.Join(root, ".kyro", "plugins") }
+
+// PluginDisabled reports whether the plugin called name is turned off.
+func (s *Settings) PluginDisabled(name string) bool {
+	for _, n := range s.PluginsDisabled {
+		if strings.EqualFold(n, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// SetPluginEnabled turns a plugin on or off; it reports whether anything
+// changed.
+func (s *Settings) SetPluginEnabled(name string, on bool) bool {
+	if on != s.PluginDisabled(name) {
+		return false
+	}
+	if !on {
+		s.PluginsDisabled = append(s.PluginsDisabled, name)
+		return true
+	}
+	var keep []string
+	for _, n := range s.PluginsDisabled {
+		if !strings.EqualFold(n, name) {
+			keep = append(keep, n)
+		}
+	}
+	s.PluginsDisabled = keep
+	return true
+}

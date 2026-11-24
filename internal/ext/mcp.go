@@ -38,7 +38,7 @@ const (
 // ServerStatus is one MCP server as /mcp shows it.
 type ServerStatus struct {
 	Name      string
-	Source    string // "user" or "project"
+	Source    string // "user", "project" or "plugin <name>"
 	Transport string // "stdio" or "http"
 	Target    string // the command line or the URL
 	State     string
@@ -79,8 +79,8 @@ func NewMCP(root, logDir string) *MCP {
 
 // Start connects the given servers in the background, all at once, each
 // with its own 10 second limit. A name that was already started is kept as
-// it is, so the user's own server wins over a project server of the same
-// name and calling Start again is harmless.
+// it is, so the user's own server wins over a project's or a plugin's server
+// of the same name and calling Start again is harmless.
 func (m *MCP) Start(servers map[string]config.MCPServer, source string) {
 	if m == nil {
 		return
@@ -99,7 +99,7 @@ func (m *MCP) Start(servers map[string]config.MCPServer, source string) {
 		}
 		if prev, ok := m.byName[name]; ok {
 			if prev.status.Source != source {
-				m.notices = append(m.notices, fmt.Sprintf("The project's MCP server %q has the same name as one of yours; yours is used.", name))
+				m.notices = append(m.notices, fmt.Sprintf("The MCP server %q from %s has the same name as the one from %s, which is used.", name, sourceName(source), sourceName(prev.status.Source)))
 			}
 			m.mu.Unlock()
 			continue
@@ -119,6 +119,17 @@ func (m *MCP) Start(servers map[string]config.MCPServer, source string) {
 			go m.connect(s, cfg)
 		}
 	}
+}
+
+// sourceName says where a server's settings came from.
+func sourceName(source string) string {
+	switch source {
+	case "user":
+		return "your settings"
+	case "project":
+		return "the project's settings"
+	}
+	return source // "plugin <name>"
 }
 
 // describe fills the transport and target of a server's status.

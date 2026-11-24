@@ -912,6 +912,7 @@ var sessionCommands = []menuItem{
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},
 	{"memory", "Memory notes", "PROJECT"}, {"jobs", "Background jobs and agents", "PROJECT"},
 	{"mcp", "MCP servers and their tools", "PROJECT"}, {"skills", "Skills", "PROJECT"}, {"hooks", "Hooks", "PROJECT"},
+	{"plugins", "Plugins and what each adds", "PROJECT"},
 	{"accept", "Accept unverified work for now", "PROJECT"}, {"help", "Keys and commands", "PROJECT"},
 	{"exit", "Quit Kyro", "PROJECT"}, {"quit", "Quit Kyro", "PROJECT"},
 }
@@ -924,7 +925,7 @@ func (m *model) menuItems() []menuItem {
 	q := strings.TrimPrefix(v, "/")
 	var out []menuItem
 	for _, c := range commands.Sorted(m.o.Commands) {
-		if strings.HasPrefix(c.Name, q) {
+		if strings.HasPrefix(c.Name, q) && !hidesScreenCommand(c) {
 			out = append(out, menuItem{c.Name, c.Description, "WORK"})
 		}
 	}

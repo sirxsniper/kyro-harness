@@ -1,5 +1,5 @@
 // Package commands loads work commands (/plan, /review, …). Each is a
-// Markdown instruction file with a small front matter. Files in
+// Markdown instruction file with a small front matter. Files in plugins,
 // ~/.kyro/commands/ and <project>/.kyro/commands/ replace or add to the
 // built-in ones.
 package commands
@@ -24,11 +24,17 @@ type Command struct {
 	Tools       []string // allowed tools; empty = all. "run_shell_command:git" limits commands to that prefix
 	Agent       string   // run as a subagent with this role
 	Body        string
-	Source      string // "built-in", "user" or "project"
+	Source      string // "built-in", "user", "project" or "plugin <name>"
 }
 
-// Load returns all commands; project files win over user files, which win over built-ins.
-func Load(userDir, projectDir string) map[string]*Command {
+// Dir is a folder of command files and the source shown for them, such as
+// "plugin changelog".
+type Dir struct{ Path, Source string }
+
+// Load returns all commands: project files win over user files, which win
+// over the commands of plugins, which win over the built-in ones. Among
+// plugins a later one wins.
+func Load(userDir, projectDir string, plugins ...Dir) map[string]*Command {
 	out := map[string]*Command{}
 	entries, _ := fs.ReadDir(builtin, "builtin")
 	for _, e := range entries {
@@ -38,23 +44,33 @@ func Load(userDir, projectDir string) map[string]*Command {
 			out[c.Name] = c
 		}
 	}
-	for _, d := range []struct{ dir, src string }{{userDir, "user"}, {projectDir, "project"}} {
-		if d.dir == "" {
+	dirs := append(append([]Dir(nil), plugins...), Dir{userDir, "user"}, Dir{projectDir, "project"})
+	for _, d := range dirs {
+		for _, c := range LoadDir(d.Path, d.Source) {
+			out[c.Name] = c
+		}
+	}
+	return out
+}
+
+// LoadDir reads the command files (<name>.md) of one folder, sorted by name.
+func LoadDir(dir, source string) []*Command {
+	if dir == "" {
+		return nil
+	}
+	files, _ := os.ReadDir(dir)
+	var out []*Command
+	for _, f := range files {
+		if f.IsDir() || !strings.HasSuffix(f.Name(), ".md") {
 			continue
 		}
-		files, _ := os.ReadDir(d.dir)
-		for _, f := range files {
-			if f.IsDir() || !strings.HasSuffix(f.Name(), ".md") {
-				continue
-			}
-			b, err := os.ReadFile(filepath.Join(d.dir, f.Name()))
-			if err != nil {
-				continue
-			}
-			if c := Parse(strings.TrimSuffix(f.Name(), ".md"), string(b)); c != nil {
-				c.Source = d.src
-				out[c.Name] = c
-			}
+		b, err := os.ReadFile(filepath.Join(dir, f.Name()))
+		if err != nil {
+			continue
+		}
+		if c := Parse(strings.TrimSuffix(f.Name(), ".md"), string(b)); c != nil {
+			c.Source = source
+			out = append(out, c)
 		}
 	}
 	return out

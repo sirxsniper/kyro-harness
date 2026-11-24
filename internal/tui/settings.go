@@ -128,6 +128,7 @@ func (m *model) cmdConfig() tea.Cmd {
 		{"MCP servers", fmt.Sprintf("%d connected · view only", m.mcpCount()), "mcp"},
 		{"Skills", fmt.Sprintf("%d · view only", m.skillCount()), "skills"},
 		{"Hooks", fmt.Sprintf("%d · view only", m.hookCount()), "hooks"},
+		{"Plugins", fmt.Sprintf("%d · turn on or off", len(m.pluginList())), "plugins"},
 		{"Disaster block in Full mode", map[bool]string{true: "off (dangerous)", false: "on"}[s.AllowDisasters], "disasters"},
 	}
 	m.pick = &picker{title: "Settings", items: items, onPick: func(it pickItem) tea.Cmd { return m.configItem(it.Value.(string)) }}
@@ -264,6 +265,8 @@ func (m *model) configItem(key string) tea.Cmd {
 		return m.configServers()
 	case "mcp", "skills", "hooks":
 		return m.extView(key)
+	case "plugins":
+		return m.configPlugins()
 	case "exa":
 		m.input = &inputState{label: "Exa API key", hint: "Leave empty to use Exa's free access with no key. The key goes to the system key store.", mask: true,
 			onSubmit: func(v string) tea.Cmd {

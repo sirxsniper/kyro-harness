@@ -72,3 +72,34 @@ func TestProjectExtensions(t *testing.T) {
 		t.Fatal("Append must not change the receiver")
 	}
 }
+
+func TestPluginSettings(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	s, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.PluginDisabled("tools") || s.SetPluginEnabled("tools", true) {
+		t.Fatal("plugins are on unless listed")
+	}
+	if !s.SetPluginEnabled("tools", false) || !s.PluginDisabled("Tools") || s.SetPluginEnabled("TOOLS", false) {
+		t.Fatalf("turning off: %v", s.PluginsDisabled)
+	}
+	s.SetPluginEnabled("other", false)
+	// A plugin's hooks never reach the settings file.
+	s.Hooks = Hooks{Stop: []Hook{{Command: "echo", Plugin: "tools", Dir: "/x"}}}
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(SettingsPath())
+	if !strings.Contains(string(b), `"plugins_disabled": [`) || strings.Contains(string(b), "/x") {
+		t.Fatalf("saved:\n%s", b)
+	}
+	again, _ := Load()
+	if !again.PluginDisabled("tools") || !again.SetPluginEnabled("tools", true) || again.PluginDisabled("tools") || !again.PluginDisabled("other") {
+		t.Fatalf("after load: %v", again.PluginsDisabled)
+	}
+	if PluginsDir() != filepath.Join(Dir(), "plugins") || ProjectPluginsDir("/p") != filepath.Join("/p", ".kyro", "plugins") {
+		t.Fatal("plugin folders")
+	}
+}

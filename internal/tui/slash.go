@@ -26,7 +26,7 @@ func (m *model) say(text string, level string) tea.Cmd {
 func (m *model) slash(text string) tea.Cmd {
 	name, args, _ := strings.Cut(strings.TrimPrefix(text, "/"), " ")
 	args = strings.TrimSpace(args)
-	if c, ok := m.o.Commands[name]; ok {
+	if c, ok := m.o.Commands[name]; ok && !hidesScreenCommand(c) {
 		if m.running {
 			return m.say("Kyro is working; wait for it to finish or press Esc first.", "warn")
 		}
@@ -119,7 +119,7 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.cmdExport()
 	case "memory":
 		return m.cmdMemory()
-	case "mcp", "skills", "hooks":
+	case "mcp", "skills", "hooks", "plugins":
 		return m.extView(name)
 	case "jobs":
 		return m.cmdJobs(args)

@@ -33,7 +33,8 @@ const (
 )
 
 // Hooks runs the user's hook commands. Each runs in the project folder
-// through the shell, gets the event as JSON on stdin, and has 30 seconds.
+// through the shell, gets the event as JSON on stdin, and has 30 seconds. A
+// plugin's hook also gets the plugin's folder as $KYRO_PLUGIN_DIR.
 type Hooks struct {
 	root  string
 	shell string
@@ -148,21 +149,25 @@ func (h *Hooks) run(ctx context.Context, event string, list []config.Hook, tool 
 			payload[k] = v
 		}
 		stdin, _ := json.Marshal(payload)
-		stdout, stderr, code, err := h.exec(ctx, hk.Command, stdin, event, tool)
+		stdout, stderr, code, err := h.exec(ctx, hk, stdin, event, tool)
 		name := shortCommand(hk.Command)
+		from := ""
+		if hk.Plugin != "" {
+			from = " of plugin " + hk.Plugin
+		}
 		switch {
 		case err != nil:
-			out.Notices = append(out.Notices, fmt.Sprintf("The %s hook %q did not run: %v", event, name, err))
+			out.Notices = append(out.Notices, fmt.Sprintf("The %s hook %q%s did not run: %v", event, name, from, err))
 			continue
 		case code == 2 && event == EventPreTool:
 			out.Block = true
 			out.Reason = strings.TrimSpace(stderr)
 			if out.Reason == "" {
-				out.Reason = fmt.Sprintf("the hook %q refused it", name)
+				out.Reason = fmt.Sprintf("the hook %q%s refused it", name, from)
 			}
 			return out
 		case code != 0:
-			msg := fmt.Sprintf("The %s hook %q failed (exit code %d)", event, name, code)
+			msg := fmt.Sprintf("The %s hook %q%s failed (exit code %d)", event, name, from, code)
 			if l := lastLine(stderr); l != "" {
 				msg += ": " + l
 			}
@@ -179,7 +184,8 @@ func (h *Hooks) run(ctx context.Context, event string, list []config.Hook, tool 
 
 // exec runs one hook command. err is set when it could not start or ran out
 // of time; otherwise code is its exit code.
-func (h *Hooks) exec(ctx context.Context, command string, stdin []byte, event, tool string) (stdout, stderr string, code int, err error) {
+func (h *Hooks) exec(ctx context.Context, hk config.Hook, stdin []byte, event, tool string) (stdout, stderr string, code int, err error) {
+	command := hk.Command
 	h.mu.Lock()
 	timeout := h.timeout
 	h.mu.Unlock()
@@ -197,6 +203,9 @@ func (h *Hooks) exec(ctx context.Context, command string, stdin []byte, event, t
 	}
 	cmd.Dir = h.root
 	cmd.Env = append(os.Environ(), "KYRO_HOOK_EVENT="+event, "KYRO_PROJECT_DIR="+h.root, "KYRO_TOOL="+tool)
+	if hk.Dir != "" {
+		cmd.Env = append(cmd.Env, "KYRO_PLUGIN_DIR="+hk.Dir)
+	}
 	cmd.Stdin = bytes.NewReader(stdin)
 	var ob, eb capBuffer
 	ob.max, eb.max = maxHookOutput, maxHookOutput

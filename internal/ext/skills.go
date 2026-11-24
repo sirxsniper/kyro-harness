@@ -32,38 +32,25 @@ type Skill struct {
 	Name        string
 	Description string
 	Dir         string // the skill's folder
-	Source      string // "user" or "project"
+	Source      string // "built-in", "plugin <name>", "user" or "project"
 }
 
+// SkillSource is a folder of skill folders and the source shown for them.
+type SkillSource struct{ Dir, Source string }
+
 // FindSkills lists the skills in userDir/<name>/SKILL.md and, when
-// projectDir is not empty, projectDir/<name>/SKILL.md. A project skill
-// replaces a user skill of the same name. The list is sorted by name.
-func FindSkills(userDir, projectDir string) []Skill {
+// projectDir is not empty, projectDir/<name>/SKILL.md, with the skills of
+// the given plugins and the built-in ones. A project skill replaces a user
+// skill of the same name, which replaces a plugin's, which replaces a
+// built-in one; among plugins a later one wins. The list is sorted by name.
+func FindSkills(userDir, projectDir string, plugins ...SkillSource) []Skill {
 	byName := map[string]Skill{}
 	for _, sk := range builtinSkills() {
 		byName[strings.ToLower(sk.Name)] = sk
 	}
-	for _, d := range []struct{ dir, src string }{{userDir, "user"}, {projectDir, "project"}} {
-		if d.dir == "" {
-			continue
-		}
-		entries, err := os.ReadDir(d.dir)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			dir := filepath.Join(d.dir, e.Name())
-			if strings.HasPrefix(e.Name(), ".") {
-				continue
-			}
-			if fi, err := os.Stat(dir); err != nil || !fi.IsDir() { // follows links
-				continue
-			}
-			sk, ok := readSkill(dir)
-			if !ok {
-				continue
-			}
-			sk.Source = d.src
+	sources := append(append([]SkillSource(nil), plugins...), SkillSource{userDir, "user"}, SkillSource{projectDir, "project"})
+	for _, d := range sources {
+		for _, sk := range scanSkills(d.Dir, d.Source) {
 			byName[strings.ToLower(sk.Name)] = sk
 		}
 	}
@@ -72,6 +59,34 @@ func FindSkills(userDir, projectDir string) []Skill {
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// scanSkills reads the skill folders directly inside dir.
+func scanSkills(dir, source string) []Skill {
+	if dir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []Skill
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		if fi, err := os.Stat(path); err != nil || !fi.IsDir() { // follows links
+			continue
+		}
+		sk, ok := readSkill(path)
+		if !ok {
+			continue
+		}
+		sk.Source = source
+		out = append(out, sk)
+	}
 	return out
 }
 
@@ -176,6 +191,7 @@ type Skills struct {
 	mu                  sync.Mutex
 	list                []Skill
 	userDir, projectDir string // where Load looked, to look again for new skills
+	plugins             []SkillSource
 	loaded              bool
 }
 
@@ -202,8 +218,8 @@ func (s *Skills) List() []Skill {
 // Count is how many skills there are.
 func (s *Skills) Count() int { return len(s.List()) }
 
-// OwnCount is how many skills the user and the project added (the built-in
-// ones left out), for the status bar.
+// OwnCount is how many skills the user, the project and plugins added (the
+// built-in ones left out), for the status bar.
 func (s *Skills) OwnCount() int {
 	n := 0
 	for _, sk := range s.List() {
@@ -234,22 +250,23 @@ func (s *Skills) Find(name string) (Skill, bool) {
 	// A skill made during this session (for one, with create-skill) is
 	// found by looking at the folders again.
 	s.mu.Lock()
-	user, project, loaded := s.userDir, s.projectDir, s.loaded
+	user, project, plugins, loaded := s.userDir, s.projectDir, s.plugins, s.loaded
 	s.mu.Unlock()
 	if !loaded {
 		return Skill{}, false
 	}
-	s.Set(FindSkills(user, project))
+	s.Set(FindSkills(user, project, plugins...))
 	return find()
 }
 
-// Load finds the skills in the user's and the project's folders and
-// remembers the folders, so a skill made later in the session is found too.
-func (s *Skills) Load(userDir, projectDir string) {
+// Load finds the skills in the user's and the project's folders and the
+// plugins' ones, and remembers the folders, so a skill made later in the
+// session is found too.
+func (s *Skills) Load(userDir, projectDir string, plugins ...SkillSource) {
 	s.mu.Lock()
-	s.userDir, s.projectDir, s.loaded = userDir, projectDir, true
+	s.userDir, s.projectDir, s.plugins, s.loaded = userDir, projectDir, plugins, true
 	s.mu.Unlock()
-	s.Set(FindSkills(userDir, projectDir))
+	s.Set(FindSkills(userDir, projectDir, plugins...))
 }
 
 // SkillTool loads a skill for the model.

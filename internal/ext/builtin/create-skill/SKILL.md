@@ -11,6 +11,7 @@ A skill teaches you how to do one kind of task the way this user or project want
 
 - `.kyro/skills/<name>/SKILL.md` in the project: this repository's conventions. Used once the folder is trusted.
 - `~/.kyro/skills/<name>/SKILL.md`: the user's own habits, in every project.
+- `<plugin>/skills/<name>/SKILL.md`: inside a plugin, when the skill belongs with commands, hooks or servers that are installed and shared together (load `create-plugin` for the rest of it).
 
 Pick the one the request implies and ask only when it is really unclear. `<name>` is short kebab-case and matches the `name` field. A project skill replaces a user skill of the same name, and either replaces a built-in one.
 

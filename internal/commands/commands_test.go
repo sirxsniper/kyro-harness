@@ -40,3 +40,34 @@ func TestProjectOverride(t *testing.T) {
 		t.Fatal("new command not loaded")
 	}
 }
+
+func TestPluginCommands(t *testing.T) {
+	user, project, a, b := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	write := func(dir, name, text string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(a, "changelog.md", "---\ndescription: from plugin a\n---\nWrite the changelog.")
+	write(a, "review.md", "---\ndescription: the plugin's review\n---\nReview it the plugin's way.")
+	write(a, "mine.md", "From plugin a.")
+	write(a, "ours.md", "From plugin a.")
+	write(a, "both.md", "From plugin a.")
+	write(a, "notes.txt", "not a command")
+	write(b, "both.md", "From plugin b.")
+	write(user, "mine.md", "The user's.")
+	write(project, "ours.md", "The project's.")
+	m := Load(user, project, Dir{a, "plugin a"}, Dir{b, "plugin b"})
+	want := map[string]string{"changelog": "plugin a", "review": "plugin a", "mine": "user", "ours": "project", "both": "plugin b", "plan": "built-in"}
+	for name, src := range want {
+		if m[name] == nil || m[name].Source != src {
+			t.Errorf("/%s: %+v, want it from %s", name, m[name], src)
+		}
+	}
+	if m["notes"] != nil || m["changelog"].Description != "from plugin a" {
+		t.Fatal("only .md files are commands")
+	}
+	if got := LoadDir(a, "plugin a"); len(got) != 5 || got[0].Name != "both" || LoadDir("", "x") != nil {
+		t.Fatalf("LoadDir = %v", got)
+	}
+}

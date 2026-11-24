@@ -1,0 +1,442 @@
+package ext
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/sirxsniper/kyro-harness/internal/commands"
+	"github.com/sirxsniper/kyro-harness/internal/config"
+)
+
+// A plugin is a folder that bundles skills, commands, hooks, MCP servers and
+// themes, so they can be installed and shared together:
+//
+//	<name>/plugin.json              name, version, description, hooks, mcp_servers
+//	<name>/skills/<skill>/SKILL.md  skills, as in ~/.kyro/skills
+//	<name>/commands/<command>.md    commands, as in ~/.kyro/commands
+//	<name>/themes/<theme>.json      themes
+//
+// The user's plugins live in ~/.kyro/plugins/, a project's in
+// <project>/.kyro/plugins/ (used once the folder is trusted). Every plugin
+// is used unless the settings list it in "plugins_disabled".
+
+// PluginManifest is the file that makes a folder a plugin.
+const PluginManifest = "plugin.json"
+
+// PluginDirVar names the plugin's folder: ${KYRO_PLUGIN_DIR} in a plugin's
+// MCP server settings is replaced by it, and its hooks and servers get it in
+// their environment.
+const PluginDirVar = "KYRO_PLUGIN_DIR"
+
+var rePluginName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// ValidPluginName reports whether name can name a plugin (and its folder).
+func ValidPluginName(name string) bool { return rePluginName.MatchString(name) }
+
+// Manifest is a plugin's plugin.json. Hooks and MCP servers are written
+// exactly as in settings.json.
+type Manifest struct {
+	Name        string                      `json:"name"`
+	Version     string                      `json:"version,omitempty"`
+	Description string                      `json:"description,omitempty"`
+	Hooks       config.Hooks                `json:"hooks,omitzero"`
+	MCPServers  map[string]config.MCPServer `json:"mcp_servers,omitempty"`
+}
+
+// Plugin is one plugin folder and what it adds.
+type Plugin struct {
+	Manifest
+	Dir      string
+	Scope    string // "user" or "project"
+	Skills   []Skill
+	Commands []*commands.Command
+	Themes   []string // the theme files, themes/*.json
+	Warnings []string // what in the folder Kyro does not use, and why
+	Disabled bool     // listed in the settings' "plugins_disabled"
+	Replaced bool     // a project plugin of the same name is used instead
+	Problem  string   // why it could not be read; such a plugin is skipped
+}
+
+// Source is how the plugin's skills, commands, hooks and servers are labelled.
+func (p Plugin) Source() string { return "plugin " + p.Name }
+
+// Active reports whether the plugin is loaded.
+func (p Plugin) Active() bool { return p.Problem == "" && !p.Disabled && !p.Replaced }
+
+// RunsPrograms reports whether the plugin has hooks or MCP servers, which
+// run programs on the computer.
+func (p Plugin) RunsPrograms() bool { return p.Hooks.Count() > 0 || len(p.MCPServers) > 0 }
+
+// TaggedHooks are the plugin's hooks, each marked with the plugin's name and
+// folder.
+func (p Plugin) TaggedHooks() config.Hooks {
+	tag := func(list []config.Hook) []config.Hook {
+		var out []config.Hook
+		for _, h := range list {
+			h.Plugin, h.Dir = p.Name, p.Dir
+			out = append(out, h)
+		}
+		return out
+	}
+	return config.Hooks{PreTool: tag(p.Hooks.PreTool), PostTool: tag(p.Hooks.PostTool), SessionStart: tag(p.Hooks.SessionStart), Stop: tag(p.Hooks.Stop)}
+}
+
+// Servers are the plugin's MCP servers, with ${KYRO_PLUGIN_DIR} replaced by
+// the plugin's folder and set in their environment.
+func (p Plugin) Servers() map[string]config.MCPServer {
+	if len(p.MCPServers) == 0 {
+		return nil
+	}
+	sub := func(v string) string { return strings.ReplaceAll(v, "${"+PluginDirVar+"}", p.Dir) }
+	out := map[string]config.MCPServer{}
+	for name, s := range p.MCPServers {
+		s.Command, s.URL = sub(s.Command), sub(s.URL)
+		args := make([]string, len(s.Args))
+		for i, a := range s.Args {
+			args[i] = sub(a)
+		}
+		s.Args = args
+		env := map[string]string{PluginDirVar: p.Dir}
+		for k, v := range s.Env {
+			env[k] = sub(v)
+		}
+		s.Env = env
+		if len(s.Headers) > 0 {
+			h := map[string]string{}
+			for k, v := range s.Headers {
+				h[k] = sub(v)
+			}
+			s.Headers = h
+		}
+		out[name] = s
+	}
+	return out
+}
+
+// ReadPlugin reads the plugin in dir. An error means it cannot be used: no
+// plugin.json, JSON that cannot be read, or a missing or unusable name.
+func ReadPlugin(dir string) (Plugin, error) {
+	p := Plugin{Dir: dir}
+	b, err := readSmall(filepath.Join(dir, PluginManifest))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return p, errors.New("it has no plugin.json")
+		}
+		return p, err
+	}
+	m, warnings, err := ParseManifest([]byte(b))
+	if err != nil {
+		return p, err
+	}
+	p.Manifest, p.Warnings = m, warnings
+	p.Skills = scanSkills(filepath.Join(dir, "skills"), p.Source())
+	p.Commands = commands.LoadDir(filepath.Join(dir, "commands"), p.Source())
+	p.Themes, _ = filepath.Glob(filepath.Join(dir, "themes", "*.json"))
+	if entries, err := os.ReadDir(filepath.Join(dir, "skills")); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
+				p.Warnings = append(p.Warnings, fmt.Sprintf("skills/%s is not used: a skill is a folder, skills/<name>/SKILL.md", e.Name()))
+			}
+		}
+	}
+	if len(p.Skills)+len(p.Commands)+len(p.Themes) == 0 && !p.RunsPrograms() {
+		p.Warnings = append(p.Warnings, "it adds nothing: no skills/, commands/ or themes/, and no hooks or mcp_servers in plugin.json")
+	}
+	return p, nil
+}
+
+// ParseManifest reads a plugin.json. The warnings name what Kyro will not use.
+func ParseManifest(b []byte) (Manifest, []string, error) {
+	var m Manifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		return Manifest{}, nil, errors.New("plugin.json: " + jsonProblem(b, err))
+	}
+	m.Name = strings.TrimSpace(m.Name)
+	switch {
+	case m.Name == "":
+		return m, nil, errors.New(`plugin.json has no "name"`)
+	case !ValidPluginName(m.Name):
+		return m, nil, fmt.Errorf(`plugin.json: the name %q may only have letters, digits, ".", "-" and "_", at most 64, starting with a letter or digit`, m.Name)
+	}
+	var warnings []string
+	var raw map[string]json.RawMessage
+	json.Unmarshal(b, &raw)
+	for _, k := range sortedKeys(raw) {
+		switch k {
+		case "name", "version", "description", "hooks", "mcp_servers":
+		default:
+			warnings = append(warnings, fmt.Sprintf("plugin.json: %q is not a field Kyro reads", k))
+		}
+	}
+	var events map[string]json.RawMessage
+	if json.Unmarshal(raw["hooks"], &events) == nil {
+		for _, k := range sortedKeys(events) {
+			switch k {
+			case EventPreTool, EventPostTool, EventSessionStart, EventStop:
+			default:
+				warnings = append(warnings, fmt.Sprintf("plugin.json: %q is not a hook event (pre_tool, post_tool, session_start, stop)", k))
+			}
+		}
+	}
+	for _, e := range []struct {
+		event string
+		list  []config.Hook
+	}{{EventPreTool, m.Hooks.PreTool}, {EventPostTool, m.Hooks.PostTool}, {EventSessionStart, m.Hooks.SessionStart}, {EventStop, m.Hooks.Stop}} {
+		for _, h := range e.list {
+			if strings.TrimSpace(h.Command) == "" {
+				warnings = append(warnings, fmt.Sprintf("plugin.json: a %s hook has no command", e.event))
+			}
+		}
+	}
+	for _, name := range sortedKeys(m.MCPServers) {
+		s := m.MCPServers[name]
+		if strings.TrimSpace(s.Command) == "" && strings.TrimSpace(s.URL) == "" {
+			warnings = append(warnings, fmt.Sprintf("plugin.json: the MCP server %q needs a command or a url", name))
+		}
+	}
+	return m, warnings, nil
+}
+
+// jsonProblem says where and how a JSON file is wrong.
+func jsonProblem(b []byte, err error) string {
+	line := func(off int64) int {
+		if off > int64(len(b)) {
+			off = int64(len(b))
+		}
+		return strings.Count(string(b[:off]), "\n") + 1
+	}
+	var se *json.SyntaxError
+	var te *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &se):
+		return fmt.Sprintf("line %d: %s", line(se.Offset), strings.TrimPrefix(se.Error(), "json: "))
+	case errors.As(err, &te):
+		field := te.Field
+		if field == "" {
+			return fmt.Sprintf("line %d: the file should hold one object, not %s", line(te.Offset), jsonWord(te.Value))
+		}
+		return fmt.Sprintf("line %d: %q should be %s, not %s", line(te.Offset), field, jsonKind(te.Type), jsonWord(te.Value))
+	}
+	return strings.TrimPrefix(err.Error(), "json: ")
+}
+
+func jsonKind(t reflect.Type) string {
+	switch t.Kind() {
+	case reflect.Struct, reflect.Map:
+		return "an object"
+	case reflect.Slice, reflect.Array:
+		return "a list"
+	case reflect.String:
+		return "text"
+	case reflect.Bool:
+		return "true or false"
+	case reflect.Pointer:
+		return jsonKind(t.Elem())
+	}
+	return "a number"
+}
+
+func jsonWord(v string) string {
+	switch v {
+	case "string":
+		return "text"
+	case "array":
+		return "a list"
+	case "object":
+		return "an object"
+	case "bool":
+		return "true or false"
+	}
+	if strings.HasPrefix(v, "number") {
+		return "a number"
+	}
+	return v
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// FindPlugins reads the plugin folders in userDir and, when projectDir is
+// not empty, projectDir: the user's first, then the project's, each sorted
+// by folder name. Broken plugins are returned too, with their Problem set. A
+// project plugin replaces the user's plugin of the same name.
+func FindPlugins(userDir, projectDir string, disabled []string) []Plugin {
+	if projectDir != "" && filepath.Clean(projectDir) == filepath.Clean(userDir) {
+		projectDir = "" // a project in the home folder: its .kyro/plugins are the user's
+	}
+	off := map[string]bool{}
+	for _, n := range disabled {
+		off[strings.ToLower(n)] = true
+	}
+	var out []Plugin
+	inUse := map[string]int{} // lower-case name → index in out
+	for _, d := range []struct{ dir, scope string }{{userDir, "user"}, {projectDir, "project"}} {
+		if d.dir == "" {
+			continue
+		}
+		entries, err := os.ReadDir(d.dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			dir := filepath.Join(d.dir, e.Name())
+			if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+				continue
+			}
+			p, err := ReadPlugin(dir)
+			p.Scope = d.scope
+			if err != nil {
+				p.Name, p.Problem = e.Name(), err.Error()
+				out = append(out, p)
+				continue
+			}
+			key := strings.ToLower(p.Name)
+			if i, ok := inUse[key]; ok {
+				if out[i].Scope == d.scope {
+					p.Problem = "another plugin here has the same name: " + ShortPath(out[i].Dir)
+					out = append(out, p)
+					continue
+				}
+				out[i].Replaced = true
+			}
+			p.Disabled = off[key]
+			inUse[key] = len(out)
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Plugins is the session's set of plugins; it grows once a folder is trusted.
+type Plugins struct {
+	mu      sync.Mutex
+	list    []Plugin
+	notices []string
+	told    map[string]bool // problems already reported
+}
+
+// Load reads the user's plugins and, when projectDir is not empty, the
+// project's, leaving out the disabled ones.
+func (ps *Plugins) Load(userDir, projectDir string, disabled []string) {
+	if ps == nil {
+		return
+	}
+	list := FindPlugins(userDir, projectDir, disabled)
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	ps.list = list
+	if ps.told == nil {
+		ps.told = map[string]bool{}
+	}
+	for _, p := range list {
+		if key := p.Dir + "\n" + p.Problem; p.Problem != "" && !ps.told[key] {
+			ps.told[key] = true
+			ps.notices = append(ps.notices, fmt.Sprintf("The plugin in %s is not loaded: %s", ShortPath(p.Dir), p.Problem))
+		}
+	}
+}
+
+// List returns every plugin found, the broken and disabled ones included.
+func (ps *Plugins) List() []Plugin {
+	if ps == nil {
+		return nil
+	}
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	return append([]Plugin(nil), ps.list...)
+}
+
+// Active returns the plugins in use.
+func (ps *Plugins) Active() []Plugin {
+	var out []Plugin
+	for _, p := range ps.List() {
+		if p.Active() {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// SkillSources are the skills folders of the plugins in use.
+func (ps *Plugins) SkillSources() []SkillSource {
+	var out []SkillSource
+	for _, p := range ps.Active() {
+		out = append(out, SkillSource{Dir: filepath.Join(p.Dir, "skills"), Source: p.Source()})
+	}
+	return out
+}
+
+// CommandDirs are the commands folders of the plugins in use.
+func (ps *Plugins) CommandDirs() []commands.Dir {
+	var out []commands.Dir
+	for _, p := range ps.Active() {
+		out = append(out, commands.Dir{Path: filepath.Join(p.Dir, "commands"), Source: p.Source()})
+	}
+	return out
+}
+
+// Hooks are the hooks of the plugins in use.
+func (ps *Plugins) Hooks() config.Hooks {
+	var out config.Hooks
+	for _, p := range ps.Active() {
+		out = out.Append(p.TaggedHooks())
+	}
+	return out
+}
+
+// StartServers starts the MCP servers of the plugins in use; a server named
+// like one already started (the user's, the project's or another plugin's)
+// is left out with a notice.
+func (ps *Plugins) StartServers(m *MCP) {
+	for _, p := range ps.Active() {
+		m.Start(p.Servers(), p.Source())
+	}
+}
+
+// ThemeFiles are the theme files (themes/*.json) of the plugins in use, for
+// the list of themes.
+func (ps *Plugins) ThemeFiles() []string {
+	var out []string
+	for _, p := range ps.Active() {
+		out = append(out, p.Themes...)
+	}
+	return out
+}
+
+// TakeNotices returns the problems not reported yet.
+func (ps *Plugins) TakeNotices() []string {
+	if ps == nil {
+		return nil
+	}
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	n := ps.notices
+	ps.notices = nil
+	return n
+}
+
+// ShortPath writes a path under the home folder as ~/….
+func ShortPath(p string) string {
+	if h, err := os.UserHomeDir(); err == nil && h != "" && strings.HasPrefix(p, h+string(filepath.Separator)) {
+		return "~" + strings.TrimPrefix(p, h)
+	}
+	return p
+}

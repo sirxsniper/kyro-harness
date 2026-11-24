@@ -66,6 +66,8 @@ type Settings struct {
 	Updates string `json:"updates,omitempty"`
 	// MCPServers are the user's own MCP servers, by name (see ext.go).
 	MCPServers map[string]MCPServer `json:"mcp_servers,omitempty"`
+	// PluginsDisabled names the installed plugins that are not loaded.
+	PluginsDisabled []string `json:"plugins_disabled,omitempty"`
 	// Hooks are commands run around tool calls and turns (see ext.go).
 	Hooks Hooks `json:"hooks,omitzero"`
 	// Theme is the screen's colour theme: kyro (default), mono, ember or

@@ -38,18 +38,23 @@ func (m *model) hookCount() int {
 	return m.o.Ext.Hooks.List().Count()
 }
 
-// extWatch waits in the background for the MCP connections begun so far,
-// then shows each failure once and refreshes the counts.
+// extWatch shows the plugins that could not be loaded, waits in the
+// background for the MCP connections begun so far, then shows each failure
+// once and refreshes the counts.
 func (m *model) extWatch() tea.Cmd {
 	ex := m.o.Ext
 	if ex == nil {
 		return nil
 	}
+	plugins := ex.Plugins.TakeNotices()
 	return func() tea.Msg {
 		ex.MCP.WaitAll(context.Background())
 		notes := ex.MCP.TakeNotices()
 		return funcMsg(func(m *model) tea.Cmd {
 			var cmds []tea.Cmd
+			for _, n := range plugins {
+				cmds = append(cmds, m.say(n+" · /plugins for details", "warn"))
+			}
 			for _, n := range notes {
 				cmds = append(cmds, m.say(n+" · /mcp for details", "warn"))
 			}
@@ -58,7 +63,7 @@ func (m *model) extWatch() tea.Cmd {
 	}
 }
 
-// extView prints /mcp, /skills or /hooks.
+// extView prints /mcp, /skills, /hooks or /plugins.
 func (m *model) extView(name string) tea.Cmd {
 	var body func(w int) string
 	switch name {
@@ -68,6 +73,8 @@ func (m *model) extView(name string) tea.Cmd {
 		body = m.skillsView
 	case "hooks":
 		body = m.hooksView
+	case "plugins":
+		body = m.pluginsView
 	default:
 		return nil
 	}

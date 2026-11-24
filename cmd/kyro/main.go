@@ -55,6 +55,8 @@ func subcommand(name string, args []string) (func() error, bool) {
 		return func() error { return runUninstall(args) }, true
 	case "bench":
 		return func() error { return runBench(args) }, true
+	case "plugin", "plugins":
+		return func() error { return runPlugin(args) }, true
 	case "help", "--help", "-h":
 		return func() error { usage(); return nil }, true
 	}
@@ -147,6 +149,8 @@ Usage:
   kyro doctor             check the install and connections
   kyro uninstall          remove Kyro (--all also removes settings and keys; -y skips the question)
   kyro bench              run the eval tasks, measure speed (kyro bench help)
+  kyro plugin add <src>   install a plugin from a git URL or a folder (shows what it adds first)
+  kyro plugin list        the plugins; also update, remove, enable, disable (kyro plugin help)
 
 Inside: type / for commands, @ to attach a file, ! to run a shell command,
 shift+tab to switch Ask and Auto, esc to stop, esc twice to go back.
@@ -230,8 +234,8 @@ func run() error {
 	memDir := config.Path("memory", slug)
 	memory := tools.LoadMemory(memDir, 6000)
 	shell := tools.DefaultShell()
-	// MCP servers, skills and hooks: the user's always, the project's once
-	// the folder is trusted. Servers connect in the background.
+	// MCP servers, skills, hooks and plugins: the user's always, the
+	// project's once the folder is trusted. Servers connect in the background.
 	ex := ext.New(root, config.Path("logs", slug), shell)
 	defer ex.Close()
 	// The folder's own files count only once it is trusted.
@@ -239,26 +243,27 @@ func run() error {
 		var userNotes string
 		var projServers map[string]config.MCPServer
 		var projHooks config.Hooks
-		projSkills := ""
+		projSkills, projCommands, projPlugins := "", "", ""
 		if config.IsTrusted(root) {
 			notesName, notes, userNotes = agent.ProjectNotes(root, config.Path("KYRO.md"))
 			rules = config.ProjectRules(root)
-			cmds = commands.Load(config.Path("commands"), filepath.Join(root, ".kyro", "commands"))
 			projServers, projHooks = config.ProjectExtensions(root)
 			projSkills = filepath.Join(root, ".kyro", "skills")
-		} else {
-			if b, err := os.ReadFile(config.Path("KYRO.md")); err == nil {
-				userNotes = strings.TrimSpace(string(b))
-			}
-			cmds = commands.Load(config.Path("commands"), "")
+			projCommands = filepath.Join(root, ".kyro", "commands")
+			projPlugins = config.ProjectPluginsDir(root)
+		} else if b, err := os.ReadFile(config.Path("KYRO.md")); err == nil {
+			userNotes = strings.TrimSpace(string(b))
 		}
 		rules.Allow = append(rules.Allow, s.Permissions.Allow...)
 		rules.Ask = append(rules.Ask, s.Permissions.Ask...)
 		rules.Deny = append(rules.Deny, s.Permissions.Deny...)
-		ex.Skills.Load(config.SkillsDir(), projSkills)
-		ex.Hooks.Set(s.Hooks.Append(projHooks))
+		ex.Plugins.Load(config.PluginsDir(), projPlugins, s.PluginsDisabled)
+		cmds = commands.Load(config.Path("commands"), projCommands, ex.Plugins.CommandDirs()...)
+		ex.Skills.Load(config.SkillsDir(), projSkills, ex.Plugins.SkillSources()...)
+		ex.Hooks.Set(s.Hooks.Append(projHooks).Append(ex.Plugins.Hooks()))
 		ex.MCP.Start(s.MCPServers, "user")
 		ex.MCP.Start(projServers, "project")
+		ex.Plugins.StartServers(ex.MCP)
 		system = agent.SystemPrompt(root, shell, notesName, notes, userNotes, memory) + ex.Skills.Prompt()
 		return
 	}

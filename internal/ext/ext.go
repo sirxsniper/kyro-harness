@@ -1,7 +1,8 @@
 // Package ext holds the user's own extensions: MCP servers (their tools
-// become Kyro tools), skills (instructions loaded when needed) and hooks
-// (commands run around tool calls and turns). Project extensions count only
-// once the folder is trusted; the caller decides what to load.
+// become Kyro tools), skills (instructions loaded when needed), hooks
+// (commands run around tool calls and turns) and plugins (folders that
+// bundle them with commands and themes). Project extensions count only once
+// the folder is trusted; the caller decides what to load.
 package ext
 
 import (
@@ -11,11 +12,12 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
-// Extensions are the MCP servers, skills and hooks of one session.
+// Extensions are the MCP servers, skills, hooks and plugins of one session.
 type Extensions struct {
-	MCP    *MCP
-	Skills *Skills
-	Hooks  *Hooks
+	MCP     *MCP
+	Skills  *Skills
+	Hooks   *Hooks
+	Plugins *Plugins
 
 	mu          sync.Mutex
 	skillHanded bool
@@ -24,7 +26,7 @@ type Extensions struct {
 // New makes an empty set for the project at root. Stdio servers log to
 // logDir; hooks run with shell.
 func New(root, logDir, shell string) *Extensions {
-	return &Extensions{MCP: NewMCP(root, logDir), Skills: &Skills{}, Hooks: NewHooks(root, shell)}
+	return &Extensions{MCP: NewMCP(root, logDir), Skills: &Skills{}, Hooks: NewHooks(root, shell), Plugins: &Plugins{}}
 }
 
 // Tools waits for the MCP connections begun so far (each has its own time
