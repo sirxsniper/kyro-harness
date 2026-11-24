@@ -121,8 +121,9 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 			r.Pass = false
 			r.Error = fmt.Sprintf("the run crashed: %v", p)
 		}
-		r.Error = redact(r.Error, o.Redact)
-		r.CheckOutput = redact(r.CheckOutput, o.Redact)
+		// Results get shared: no server address, key or local folder in them.
+		r.Error = strings.ReplaceAll(redact(r.Error, o.Redact), dir, "$RUN_DIR")
+		r.CheckOutput = strings.ReplaceAll(redact(r.CheckOutput, o.Redact), dir, "$RUN_DIR")
 		if r.Pass && !o.Keep {
 			os.RemoveAll(dir)
 		}

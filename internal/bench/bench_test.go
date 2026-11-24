@@ -260,11 +260,11 @@ func TestRunTaskFailingCheckAndPassedFolderRemoved(t *testing.T) {
 	srv := scriptServer(t, map[string][]step{"the answer": {{text: "It is 41."}}, "say hi": {{text: "hi"}}})
 	root := t.TempDir()
 	failDir := writeTask(t, root, "q", "What is the answer?", `{"category":"question"}`,
-		"echo \"wanted 42, got: $(cat \"$ANSWER\")\"\ngrep -qw 42 \"$ANSWER\"\n", nil)
+		"echo \"wanted 42, got: $(cat \"$ANSWER\")\"\necho \"left in $PWD\"\ngrep -qw 42 \"$ANSWER\"\n", nil)
 	passDir := writeTask(t, root, "hi", "Please say hi.", `{"category":"question"}`, "grep -qx hi \"$ANSWER\"\n", nil)
 	work := t.TempDir()
 	r := RunTask(context.Background(), loadOne(t, failDir), Options{Model: testModel(srv.URL)}, filepath.Join(work, "q"))
-	if r.Pass || !strings.Contains(r.CheckOutput, "wanted 42, got: It is 41.") || r.Changed {
+	if r.Pass || !strings.Contains(r.CheckOutput, "wanted 42, got: It is 41.") || !strings.Contains(r.CheckOutput, "left in $RUN_DIR/project") || r.Changed {
 		t.Fatalf("result: %+v", r)
 	}
 	if _, err := os.Stat(filepath.Join(work, "q", "check.log")); err != nil {
