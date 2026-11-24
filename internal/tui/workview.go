@@ -408,7 +408,7 @@ func (m *model) agentDetail(r agent.Run, w, h int) []string {
 		who += " · in the background"
 	}
 	out := []string{"", spread(sAccent.Bold(true).Render("AGENT")+"  "+sWhite.Bold(true).Render(r.Role)+sDim.Render(fmt.Sprintf("  · %s", who)),
-		sDim.Render(fmt.Sprintf("%d tools · %s tokens · %s", len(r.Steps), kfmt(int(r.Tokens)), runTime(r))), w)}
+		sDim.Render(fmt.Sprintf("%s · %s tokens · %s", toolCount(len(r.Steps)), kfmt(int(r.Tokens)), runTime(r))), w)}
 	out = append(out, "", caps("its task"))
 	for i, l := range strings.Split(wrap(strings.TrimSpace(r.Task), w-2), "\n") {
 		if i == 4 {

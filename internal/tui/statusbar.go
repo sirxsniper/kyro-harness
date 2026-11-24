@@ -89,6 +89,9 @@ func (m *model) backgroundCounts() (jobs, agents int) {
 	return jobs, agents
 }
 
+// toolCount reads "1 tool" or "n tools".
+func toolCount(n int) string { return plural1(n, "tool", "tools") }
+
 func plural1(n int, one, many string) string {
 	if n == 1 {
 		return fmt.Sprintf("%d %s", n, one)

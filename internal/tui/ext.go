@@ -99,7 +99,7 @@ func (m *model) mcpView(w int) string {
 		var state, detail string
 		switch s.State {
 		case ext.StateConnected:
-			state = sOK.Render(fmt.Sprintf("%d tools", len(s.Tools)))
+			state = sOK.Render(toolCount(len(s.Tools)))
 			detail = strings.Join(s.Tools, ", ")
 		case ext.StateConnecting:
 			state = sWarn.Render("connecting")

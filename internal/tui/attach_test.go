@@ -345,3 +345,9 @@ func TestTurnMetaCountsOneToolCall(t *testing.T) {
 		t.Errorf("turnMeta(5) = %q, want %q", got, "5 tool calls · 29s")
 	}
 }
+
+func TestToolCountSingular(t *testing.T) {
+	if toolCount(1) != "1 tool" || toolCount(3) != "3 tools" {
+		t.Fatalf("toolCount gives %q and %q", toolCount(1), toolCount(3))
+	}
+}
