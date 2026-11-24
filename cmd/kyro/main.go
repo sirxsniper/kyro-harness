@@ -42,6 +42,8 @@ func main() {
 			exit(runSessions())
 		case "uninstall":
 			exit(runUninstall())
+		case "bench":
+			exit(runBench(os.Args[2:]))
 		case "help", "--help", "-h":
 			usage()
 			return
@@ -77,6 +79,7 @@ Usage:
   kyro update             install the latest version
   kyro doctor             check the install and connections
   kyro uninstall          remove Kyro
+  kyro bench              run the eval tasks, measure speed (kyro bench help)
 
 Inside: type / for commands, @ to attach a file, ! to run a shell command,
 shift+tab to switch Ask and Auto, esc to stop, esc twice to go back.

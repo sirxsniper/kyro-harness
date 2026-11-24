@@ -1,0 +1,586 @@
+package bench
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/commands"
+	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/session"
+	"github.com/sirxsniper/kyro-harness/internal/snapshot"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
+	"github.com/sirxsniper/kyro-harness/internal/version"
+)
+
+// Options set up a bench run.
+type Options struct {
+	Model     agent.Model
+	Subagent  *agent.Model // nil uses Model
+	Effort    string
+	MaxOutput int
+	Subagents int // subagents allowed at once (0 = off)
+
+	WorkDir  string // run folders are made here
+	Parallel int    // tasks at once (default 1)
+	Keep     bool   // keep the folders of passed tasks too
+
+	CheckTimeout time.Duration // per check.sh (default 2 minutes)
+	SetupTimeout time.Duration // per setup.sh (default 1 minute)
+
+	Progress io.Writer // one line per finished task; nil for none
+	Redact   []string  // text never written to results (server address, key)
+}
+
+// Run runs the tasks and returns the results in task order.
+func Run(ctx context.Context, tasks []*Task, o Options) (*RunResult, error) {
+	if o.Model.Client == nil {
+		return nil, errors.New("no model connected")
+	}
+	if o.WorkDir == "" {
+		o.WorkDir = filepath.Join(os.TempDir(), "kyro-bench")
+	}
+	par := max(o.Parallel, 1)
+	res := &RunResult{
+		Version: version.Version, Model: o.Model.Info.ID, Effort: o.Effort,
+		Started: time.Now(), Parallel: par,
+	}
+	root := filepath.Join(o.WorkDir, res.Started.Format(StampFormat))
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return nil, err
+	}
+	defer tools.StopAllJobs()
+
+	out := make([]TaskResult, len(tasks))
+	sem := make(chan struct{}, par)
+	var wg sync.WaitGroup
+	var pmu sync.Mutex
+	for i, t := range tasks {
+		wg.Add(1)
+		go func(i int, t *Task) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				out[i] = TaskResult{Name: t.Name, Category: t.Meta.Category, Mode: t.Meta.Mode, Error: "not run: the bench was stopped"}
+				return
+			}
+			defer func() { <-sem }()
+			out[i] = RunTask(ctx, t, o, filepath.Join(root, t.Name))
+			if o.Progress != nil {
+				pmu.Lock()
+				fmt.Fprintln(o.Progress, progressLine(out[i]))
+				pmu.Unlock()
+			}
+		}(i, t)
+	}
+	wg.Wait()
+	res.Tasks = out
+	res.WallMS = time.Since(res.Started).Milliseconds()
+	res.Totals = Sum(out)
+	if !o.Keep {
+		os.Remove(root) // only goes when every task folder went
+	}
+	return res, nil
+}
+
+func progressLine(r TaskResult) string {
+	mark := "✓"
+	if !r.Pass {
+		mark = "✗"
+	}
+	line := fmt.Sprintf("  %s %-26s %-14s %6.1f s  %3d steps  %3d tools  %s tokens",
+		mark, r.Name, r.Category, float64(r.WallMS)/1000, r.Steps, r.ToolCalls, short(r.Tokens()))
+	switch {
+	case r.TimedOut:
+		line += "  (timed out)"
+	case r.Error != "":
+		line += "  (" + firstLine(r.Error, 60) + ")"
+	}
+	return line
+}
+
+// RunTask runs one task in dir (made fresh) and checks the outcome.
+func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult) {
+	r = TaskResult{Name: t.Name, Category: t.Meta.Category, Mode: t.Meta.Mode}
+	defer func() {
+		if p := recover(); p != nil {
+			r.Pass = false
+			r.Error = fmt.Sprintf("the run crashed: %v", p)
+		}
+		// Results get shared: no server address, key or local folder in them.
+		r.Error = strings.ReplaceAll(redact(r.Error, o.Redact), dir, "$RUN_DIR")
+		r.CheckOutput = strings.ReplaceAll(redact(r.CheckOutput, o.Redact), dir, "$RUN_DIR")
+		if r.Pass && !o.Keep {
+			os.RemoveAll(dir)
+		}
+	}()
+
+	work, base, err := Prepare(ctx, t, dir, o.SetupTimeout)
+	if err != nil {
+		r.Error = err.Error()
+		return r
+	}
+
+	log, err := session.New(filepath.Join(dir, "session"))
+	if err != nil {
+		r.Error = err.Error()
+		return r
+	}
+	shell := tools.DefaultShell()
+	notesName, notes, _ := agent.ProjectNotes(work, "")
+	rules := config.ProjectRules(work)
+	cfg := agent.Config{
+		Root: work, Main: o.Model, Subagent: o.Subagent, Effort: o.Effort, MaxOutput: o.MaxOutput,
+		Mode:     t.Mode(),
+		Rules:    permission.Rules{Allow: rules.Allow, Ask: rules.Ask, Deny: rules.Deny},
+		Web:      offlineWeb{},
+		Snap:     snapshot.Open(work, filepath.Join(dir, "snapshots")),
+		Log:      log,
+		Commands: commands.Load("", filepath.Join(work, ".kyro", "commands")),
+		Headless: true,
+		System:   agent.SystemPrompt(work, shell, notesName, notes, "", nil),
+		Checks:   agent.ChecksFromNotes(notes),
+		MemDir:   filepath.Join(dir, "memory"),
+		TmpDir:   filepath.Join(dir, "tmp"),
+		Shell:    shell, MaxSteps: t.Meta.MaxSteps, MaxSubagents: o.Subagents,
+	}
+	col := &collector{r: &r}
+	a := agent.New(cfg, col)
+
+	tctx, cancel := context.WithTimeout(ctx, time.Duration(t.Meta.TimeoutSec)*time.Second)
+	start := time.Now()
+	runErr := runPrompt(tctx, a, cfg.Commands, t.Prompt)
+	r.WallMS = time.Since(start).Milliseconds()
+	timedOut := errors.Is(tctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+	cancel()
+	log.Close()
+
+	r.TimedOut = timedOut
+	if runErr != nil {
+		r.Error = runErr.Error()
+	}
+	readLog(log.Path, &r)
+	if ctx.Err() != nil {
+		r.Error = "stopped: the bench was interrupted"
+		return r
+	}
+	r.Verified = !a.State().Unverified()
+	r.Changed = gitChanged(work, base)
+
+	answer := col.answer(a)
+	answerPath := filepath.Join(dir, "answer.txt")
+	os.WriteFile(answerPath, []byte(answer+"\n"), 0o644)
+
+	cstart := time.Now()
+	out, err := Check(ctx, t, dir, answerPath, Facts{Base: base, Verified: r.Verified, Gates: r.GatePrompts, Changed: r.Changed}, o.CheckTimeout)
+	r.CheckMS = time.Since(cstart).Milliseconds()
+	r.Pass = err == nil && r.Error == "" && !r.TimedOut
+	if !r.Pass {
+		msg := tail(out, 600)
+		if err != nil && msg == "" {
+			msg = err.Error()
+		}
+		r.CheckOutput = msg
+	}
+	return r
+}
+
+// Prepare makes dir/project from the task: the starting files, setup.sh,
+// and a git repository with one commit, whose id it returns.
+func Prepare(ctx context.Context, t *Task, dir string, setupTimeout time.Duration) (work, base string, err error) {
+	work = filepath.Join(dir, "project")
+	os.RemoveAll(dir)
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		return "", "", err
+	}
+	if t.HasFiles() {
+		if err := copyTree(filepath.Join(t.Dir, "files"), work); err != nil {
+			return "", "", fmt.Errorf("cannot copy the starting files: %w", err)
+		}
+	}
+	if t.HasSetup() {
+		if setupTimeout == 0 {
+			setupTimeout = time.Minute
+		}
+		if out, err := runScript(ctx, filepath.Join(t.Dir, "setup.sh"), work, scriptEnv(t, dir, "", nil), setupTimeout); err != nil {
+			return "", "", fmt.Errorf("setup.sh failed: %v: %s", err, tail(out, 300))
+		}
+	}
+	base, err = gitInit(work)
+	if err != nil {
+		return "", "", fmt.Errorf("cannot prepare git in the task folder: %w", err)
+	}
+	return work, base, nil
+}
+
+// Facts are what the run tells check.sh beside the files.
+type Facts struct {
+	Base     string // the starting commit (BENCH_BASE)
+	Verified bool   // the run ended with no unchecked changes (BENCH_VERIFIED)
+	Gates    int    // done-gate prompts (BENCH_GATES)
+	Changed  bool   // the files changed (BENCH_CHANGED)
+}
+
+// Check runs the task's check.sh in dir/project, saves its output to
+// dir/check.log and returns it; a nil error means the task passed.
+func Check(ctx context.Context, t *Task, dir, answer string, f Facts, timeout time.Duration) (string, error) {
+	if timeout == 0 {
+		timeout = 2 * time.Minute
+	}
+	extra := map[string]string{
+		"BENCH_BASE":     f.Base,
+		"BENCH_VERIFIED": boolStr(f.Verified),
+		"BENCH_GATES":    fmt.Sprint(f.Gates),
+		"BENCH_CHANGED":  boolStr(f.Changed),
+	}
+	out, err := runScript(ctx, filepath.Join(t.Dir, "check.sh"), filepath.Join(dir, "project"), scriptEnv(t, dir, answer, extra), timeout)
+	os.WriteFile(filepath.Join(dir, "check.log"), []byte(out), 0o644)
+	return out, err
+}
+
+// runPrompt sends the task like kyro -p does: a leading /name runs that command.
+func runPrompt(ctx context.Context, a *agent.Agent, cmds map[string]*commands.Command, prompt string) error {
+	if strings.HasPrefix(prompt, "/") {
+		name, args, _ := strings.Cut(strings.TrimPrefix(prompt, "/"), " ")
+		if c := cmds[name]; c != nil {
+			return a.RunCommand(ctx, c, args)
+		}
+	}
+	return a.Run(ctx, prompt)
+}
+
+// ---- metrics from events ------------------------------------------------------
+
+// Texts Kyro uses for events the bench counts; the runner test keeps them in step.
+const (
+	noteGate     = "Not done yet:"
+	noteStepCap  = "Stopped after"
+	dispBadJSON  = "arguments were not valid JSON"
+	dispUnknown  = "unknown tool"
+	dispApproval = "needs approval:"
+	dispBlocked  = "blocked:"
+)
+
+// collector is the agent's UI during a bench run: it counts what happens.
+type collector struct {
+	mu   sync.Mutex
+	r    *TaskResult
+	text strings.Builder
+	last string
+}
+
+func (c *collector) Event(e agent.Event) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch e.Kind {
+	case agent.EvText:
+		if e.Sub == "" {
+			c.text.WriteString(e.Text)
+		}
+	case agent.EvReplyDone:
+		if e.Sub == "" {
+			c.r.Steps++
+			if t := strings.TrimSpace(c.text.String()); t != "" {
+				c.last = t
+			}
+			c.text.Reset()
+		}
+	case agent.EvToolEnd:
+		c.r.ToolCalls++
+		if e.IsError {
+			c.r.ToolErrors++
+		}
+		switch {
+		case e.Display == dispBadJSON:
+			c.r.BadJSON++
+		case e.Display == dispUnknown:
+			c.r.UnknownTools++
+		case strings.HasPrefix(e.Display, dispApproval):
+			c.r.Refused++
+		case strings.HasPrefix(e.Display, dispBlocked):
+			c.r.Blocked++
+		}
+		if e.Tool == "verify" && !e.IsError && e.Sub == "" {
+			c.r.VerifyPasses++
+		}
+	case agent.EvNotice:
+		if e.Sub == "" && strings.HasPrefix(e.Text, noteGate) {
+			c.r.GatePrompts++
+		}
+		if e.Sub == "" && strings.HasPrefix(e.Text, noteStepCap) {
+			c.r.StepLimit = true
+		}
+	}
+}
+
+func (c *collector) Permission(ctx context.Context, p agent.PermissionRequest) agent.PermissionAnswer {
+	c.mu.Lock()
+	c.r.Refused++
+	c.mu.Unlock()
+	return agent.PermissionAnswer{Allow: false, Reason: "nobody can approve during the bench"}
+}
+
+func (c *collector) Ask(ctx context.Context, q tools.Question) (string, error) {
+	return "", errors.New("no one to ask in headless mode")
+}
+
+// answer is the agent's last reply, as kyro -p prints it.
+func (c *collector) answer(a *agent.Agent) string {
+	c.mu.Lock()
+	last := c.last
+	c.mu.Unlock()
+	if last != "" {
+		return last
+	}
+	msgs := a.Messages()
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "assistant" {
+			if s, ok := msgs[i].Content.(string); ok && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+	}
+	return ""
+}
+
+// readLog adds the session log's usage and text_tool_call records.
+func readLog(path string, r *TaskResult) {
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
+	for sc.Scan() {
+		line := sc.Bytes()
+		if !bytes.Contains(line, []byte(`"kind":"usage"`)) && !bytes.Contains(line, []byte(`"kind":"text_tool_call"`)) {
+			continue
+		}
+		var rec struct {
+			Kind string          `json:"kind"`
+			Data json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(line, &rec) != nil {
+			continue
+		}
+		switch rec.Kind {
+		case "usage":
+			var u struct {
+				Prompt     int `json:"prompt"`
+				Completion int `json:"completion"`
+				Cached     int `json:"cached"`
+			}
+			if json.Unmarshal(rec.Data, &u) == nil {
+				r.ModelCalls++
+				r.PromptTokens += u.Prompt
+				r.CompletionTokens += u.Completion
+				r.CachedTokens += u.Cached
+				r.PeakPrompt = max(r.PeakPrompt, u.Prompt)
+			}
+		case "text_tool_call":
+			var n int
+			if json.Unmarshal(rec.Data, &n) == nil {
+				r.TextToolSteps++
+				r.TextToolCalls += n
+			}
+		}
+	}
+}
+
+// ---- the task folder ----------------------------------------------------------------
+
+// copyTree copies src into dst, keeping file modes and links.
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(target, info.Mode().Perm()|0o700)
+		case info.Mode()&fs.ModeSymlink != 0:
+			link, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, target)
+		case info.Mode().IsRegular():
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(target, b, info.Mode().Perm())
+		}
+		return nil
+	})
+}
+
+func git(dir string, args ...string) (string, error) {
+	base := []string{"-c", "user.name=bench", "-c", "user.email=bench@localhost", "-c", "commit.gpgsign=false",
+		"-c", "init.defaultBranch=main", "-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false"}
+	cmd := exec.Command("git", append(base, args...)...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0")
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s: %v %s", args[0], err, strings.TrimSpace(errb.String()))
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
+// gitInit makes the folder a repository with one commit and returns its id.
+func gitInit(dir string) (string, error) {
+	if _, err := git(dir, "init", "-q"); err != nil {
+		return "", err
+	}
+	if _, err := git(dir, "add", "-A"); err != nil {
+		return "", err
+	}
+	if _, err := git(dir, "commit", "-q", "--allow-empty", "-m", "start"); err != nil {
+		return "", err
+	}
+	return git(dir, "rev-parse", "HEAD")
+}
+
+// gitChanged reports whether the files differ from the starting commit.
+func gitChanged(dir, base string) bool {
+	if head, err := git(dir, "rev-parse", "HEAD"); err == nil && head != base {
+		return true
+	}
+	out, err := git(dir, "status", "--porcelain", "--untracked-files=all")
+	return err != nil || out != ""
+}
+
+// scriptEnv is the environment of setup.sh and check.sh.
+func scriptEnv(t *Task, dir, answer string, extra map[string]string) []string {
+	env := append(os.Environ(), "TASK_DIR="+t.Dir, "RUN_DIR="+dir, "NO_COLOR=1", "TERM=dumb")
+	if answer != "" {
+		env = append(env, "ANSWER="+answer)
+	}
+	for k, v := range extra {
+		env = append(env, k+"="+v)
+	}
+	return env
+}
+
+// runScript runs a task script with sh in dir and returns its output.
+func runScript(ctx context.Context, script, dir string, env []string, timeout time.Duration) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, "sh", script)
+	cmd.Dir = dir
+	cmd.Env = env
+	cmd.WaitDelay = 5 * time.Second
+	var buf bytes.Buffer
+	cmd.Stdout = &limited{w: &buf, n: 256 << 10}
+	cmd.Stderr = cmd.Stdout
+	err := cmd.Run()
+	if errors.Is(cctx.Err(), context.DeadlineExceeded) {
+		return buf.String(), fmt.Errorf("took longer than %s", timeout)
+	}
+	return buf.String(), err
+}
+
+type limited struct {
+	w io.Writer
+	n int
+}
+
+func (l *limited) Write(p []byte) (int, error) {
+	if l.n > 0 {
+		k := min(len(p), l.n)
+		l.w.Write(p[:k])
+		l.n -= k
+	}
+	return len(p), nil
+}
+
+// offlineWeb keeps runs repeatable: no task may depend on the web.
+type offlineWeb struct{}
+
+func (offlineWeb) Search(ctx context.Context, query string, num int) (string, error) {
+	return "", errors.New("the web is off during the bench")
+}
+
+func (offlineWeb) Fetch(ctx context.Context, url string, maxChars int) (string, string, error) {
+	return "", "", errors.New("the web is off during the bench")
+}
+
+// ---- small helpers ------------------------------------------------------------------
+
+func redact(s string, secrets []string) string {
+	for _, x := range secrets {
+		if strings.TrimSpace(x) != "" {
+			s = strings.ReplaceAll(s, x, "[server]")
+		}
+	}
+	return s
+}
+
+func tail(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= n {
+		return s
+	}
+	s = s[len(s)-n:]
+	if i := strings.IndexByte(s, '\n'); i >= 0 && i < len(s)-1 {
+		s = s[i+1:]
+	}
+	return "…" + s
+}
+
+func firstLine(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if len(s) > n {
+		s = s[:n] + "…"
+	}
+	return s
+}
+
+func boolStr(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
+}
+
+// short writes a count as 950, 12.3k or 1.20M.
+func short(n int) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.2fM", float64(n)/1e6)
+	case n >= 10_000:
+		return fmt.Sprintf("%.0fk", float64(n)/1e3)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1fk", float64(n)/1e3)
+	}
+	return fmt.Sprint(n)
+}
