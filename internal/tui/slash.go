@@ -334,7 +334,7 @@ func (m *model) cmdResume() tea.Cmd {
 		if i == 15 {
 			break
 		}
-		items = append(items, pickItem{Label: s.Title, Detail: fmt.Sprintf("%s · %d turns", s.Started.Format("Mon 2 Jan 15:04"), s.Turns), Value: s.Path})
+		items = append(items, pickItem{Label: s.Title, Detail: s.Started.Format("Mon 2 Jan 15:04") + " · " + plural(s.Turns, "turn"), Value: s.Path})
 	}
 	m.pick = &picker{title: "Open an earlier session", items: items, onPick: func(it pickItem) tea.Cmd {
 		msg, err := m.o.Resume(it.Value.(string))
