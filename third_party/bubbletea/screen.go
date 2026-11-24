@@ -23,6 +23,20 @@ func ClearScreen() Msg {
 // You can send a clearScreenMsg with ClearScreen.
 type clearScreenMsg struct{}
 
+// FillWindow is a special command that makes the program's output fill the
+// terminal window while the alt screen is not in use: what the window shows is
+// scrolled into the terminal's scrollback, output starts on the top row, and
+// while the output is shorter than the window, blank lines above the view keep
+// the view's last line on the window's bottom row. Lines printed with Println
+// take the place of those blank lines, so the view stays where it is until
+// the window is full and the terminal scrolls as usual.
+func FillWindow() Msg {
+	return fillWindowMsg{}
+}
+
+// fillWindowMsg is an internal message that turns on FillWindow.
+type fillWindowMsg struct{}
+
 // EnterAltScreen is a special command that tells the Bubble Tea program to
 // enter the alternate screen buffer.
 //

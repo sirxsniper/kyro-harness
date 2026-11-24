@@ -58,6 +58,13 @@ type standardRenderer struct {
 
 	// lines explicitly set not to render
 	ignoreLines map[int]struct{}
+
+	// FillWindow: blank lines above the view keep its last line on the
+	// window's bottom row. top is how many rows of the window are above the
+	// view, known while topKnown.
+	fill     bool
+	top      int
+	topKnown bool
 }
 
 // newRenderer creates a new renderer. Normally you'll want to initialize it
@@ -189,6 +196,21 @@ func (r *standardRenderer) flush() {
 
 	flushQueuedMessages := len(r.queuedMessageLines) > 0 && !r.altScreenActive
 
+	// FillWindow: the printed lines go where the view starts, and blank lines
+	// above the view take whatever room is left below them.
+	filling := r.fill && r.topKnown && !r.altScreenActive && r.height > 0
+	printedRows := 0
+	if filling && flushQueuedMessages {
+		for _, line := range r.queuedMessageLines {
+			printedRows += rowsOf(line, r.width)
+		}
+	}
+	if filling {
+		if room := r.height - r.top - printedRows; room > len(newLines) {
+			newLines = append(make([]string, room-len(newLines)), newLines...)
+		}
+	}
+
 	if flushQueuedMessages {
 		// Dump the lines we've queued up for printing.
 		for _, line := range r.queuedMessageLines {
@@ -269,6 +291,14 @@ func (r *standardRenderer) flush() {
 		r.linesRendered = len(newLines)
 	}
 
+	if filling {
+		if end := r.top + printedRows + len(newLines); end > r.height {
+			r.top = max(r.height-len(newLines), 0) // the terminal scrolled
+		} else {
+			r.top += printedRows
+		}
+	}
+
 	// Make sure the cursor is at the start of the last line to keep rendering
 	// behavior consistent.
 	if r.altScreenActive {
@@ -329,6 +359,34 @@ func (r *standardRenderer) clearScreen() {
 	r.execute(ansi.CursorHomePosition)
 
 	r.repaint()
+	if r.fill && !r.altScreenActive {
+		r.top, r.topKnown, r.linesRendered = 0, true, 0
+	}
+}
+
+// fillWindow scrolls what the window shows into the scrollback, puts the
+// cursor on the top row and keeps the view's last line on the bottom row from
+// now on.
+func (r *standardRenderer) fillWindow() {
+	r.mtx.Lock()
+	defer r.mtx.Unlock()
+
+	r.fill = true
+	if r.altScreenActive || r.height <= 0 {
+		return
+	}
+	r.execute(ansi.CursorPosition(1, r.height) + strings.Repeat("\n", r.height) + ansi.CursorHomePosition)
+	r.top, r.topKnown, r.linesRendered = 0, true, 0
+	r.repaint()
+}
+
+// rowsOf is how many rows of a window width wide a printed line takes.
+func rowsOf(line string, width int) int {
+	w := ansi.StringWidth(line)
+	if width <= 0 || w <= width {
+		return 1
+	}
+	return (w + width - 1) / width
 }
 
 func (r *standardRenderer) altScreen() bool {
@@ -629,10 +687,18 @@ func (r *standardRenderer) handleMessages(msg Msg) {
 
 	case WindowSizeMsg:
 		r.mtx.Lock()
+		if r.fill && r.topKnown && r.height > 0 && msg.Height != r.height {
+			// Terminals keep the bottom row where it is when the window
+			// changes height, so the view still ends on it.
+			r.top = max(msg.Height-r.linesRendered, 0)
+		}
 		r.width = msg.Width
 		r.height = msg.Height
 		r.repaint()
 		r.mtx.Unlock()
+
+	case fillWindowMsg:
+		r.fillWindow()
 
 	case clearScrollAreaMsg:
 		r.clearIgnoredLines()

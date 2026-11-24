@@ -13,6 +13,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
@@ -312,22 +313,31 @@ func TestRewindTakesTheTurnOffTheScreen(t *testing.T) {
 	}
 }
 
-func TestResizeRedrawsOnlyOnWidthChange(t *testing.T) {
+func TestResizeRedraws(t *testing.T) {
 	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
 	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
 	m.Update(teaSize(100, 30))
-	if !m.sized || m.drawnWidth != 100 {
+	if !m.sized || m.drawnWidth != 100 || m.drawnHeight != 30 {
 		t.Fatal("first size draws the start screen")
 	}
-	if _, cmd := m.Update(teaSize(100, 50)); cmd != nil || m.resizeSeq != 0 {
-		t.Fatal("a height change must not redraw")
+	if _, cmd := m.Update(teaSize(100, 50)); cmd == nil || m.resizeSeq != 1 {
+		t.Fatal("a height change while the conversation is short lays the window out again")
 	}
-	if _, cmd := m.Update(teaSize(90, 50)); cmd == nil || m.resizeSeq != 1 {
+	if _, cmd := m.Update(resizeDoneMsg{seq: m.resizeSeq}); cmd == nil || m.drawnHeight != 50 {
+		t.Fatal("the height change is redrawn after the settle delay")
+	}
+	for range 80 {
+		m.emit(func(int) string { return "a line of the conversation" })
+	}
+	if _, cmd := m.Update(teaSize(100, 40)); cmd != nil || m.resizeSeq != 1 {
+		t.Fatal("a height change once the conversation fills the window must not redraw")
+	}
+	if _, cmd := m.Update(teaSize(90, 40)); cmd == nil || m.resizeSeq != 2 {
 		t.Fatal("a width change schedules a redraw")
 	}
-	m.Update(teaSize(100, 50)) // back to the drawn width before the redraw ran
+	m.Update(teaSize(100, 50)) // back to the drawn size before the redraw ran
 	if _, cmd := m.Update(resizeDoneMsg{seq: m.resizeSeq}); cmd != nil {
-		t.Fatal("nothing to redraw at the width already drawn")
+		t.Fatal("nothing to redraw at the size already drawn")
 	}
 	m.Update(teaSize(70, 50))
 	if _, cmd := m.Update(resizeDoneMsg{seq: m.resizeSeq}); cmd == nil || m.drawnWidth != 70 {
@@ -349,5 +359,46 @@ func TestTurnMetaCountsOneToolCall(t *testing.T) {
 func TestToolCountSingular(t *testing.T) {
 	if toolCount(1) != "1 tool" || toolCount(3) != "3 tools" {
 		t.Fatalf("toolCount gives %q and %q", toolCount(1), toolCount(3))
+	}
+}
+
+func TestClosingATallMenuRedrawsTheConversation(t *testing.T) {
+	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
+	m.Update(teaSize(100, 30))
+	m.View()
+	if m.hiddenGap(lipgloss.Height(m.view())) {
+		t.Fatal("the start screen has blank rows above the input but nothing hidden")
+	}
+	for range 40 {
+		m.emit(func(int) string { return "a line of the conversation" })
+	}
+	m.View()
+	idle := m.viewTop
+	if h := lipgloss.Height(m.view()); m.hiddenGap(h-1) || m.hiddenGap(h-3) || !m.hiddenGap(h-4) {
+		t.Fatal("a row or two above the input is space; more is a gap to fill")
+	}
+	items := make([]pickItem, 30)
+	for i := range items {
+		items[i] = pickItem{Label: fmt.Sprintf("item %d", i)}
+	}
+	m.pick = &picker{title: "Settings", items: items}
+	m.View()
+	if m.viewTop >= idle {
+		t.Fatalf("a tall menu scrolls the window: top %d, before %d", m.viewTop, idle)
+	}
+	m.lastReflow = time.Time{}
+	m.pick = nil
+	before := m.onScreen
+	if m.Update(tickMsg(time.Now())); m.lastReflow.IsZero() {
+		t.Fatal("closing the menu redraws the conversation")
+	}
+	if m.onScreen != before || m.viewTop != 0 {
+		t.Fatalf("after the redraw: %d rows printed (was %d), top %d", m.onScreen, before, m.viewTop)
+	}
+	m.View()
+	m.lastReflow = time.Time{}
+	if m.Update(tickMsg(time.Now())); !m.lastReflow.IsZero() {
+		t.Fatal("one redraw is enough")
 	}
 }

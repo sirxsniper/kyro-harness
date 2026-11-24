@@ -183,6 +183,11 @@ type model struct {
 	turnAt       map[int]int  // agent turn → where its user line starts in printed (counting dropped blocks)
 	dropped      int          // blocks dropped from the front of printed
 	drawnWidth   int          // the width everything on screen was drawn at
+	drawnHeight  int          // the height the last full redraw filled
+	onScreen     int          // rows printed since the screen was last cleared
+	viewTop      int          // rows of the window above the input area, as the renderer lays them out
+	viewSeen     int          // onScreen when viewTop was last worked out
+	lastReflow   time.Time    // the last full redraw
 	escAt        time.Time    // the last Esc while idle, for Esc Esc → /rewind
 	statusGen    int          // the status command loop that is current
 	statusText   string       // the status command's last line
@@ -255,8 +260,10 @@ func (m *model) emit(b block) tea.Cmd {
 		m.printed = m.printed[n:]
 		m.dropped += n
 	}
+	p := b(m.width)
+	m.onScreen += lipgloss.Height(p)
 	m.printMu.Lock()
-	m.pending = append(m.pending, b(m.width))
+	m.pending = append(m.pending, p)
 	m.printMu.Unlock()
 	return m.flushPrints
 }
@@ -281,13 +288,16 @@ func (m *model) flushPrints() tea.Msg {
 
 // reflow clears the terminal and redraws everything at the current width.
 func (m *model) reflow() tea.Cmd {
-	m.drawnWidth = m.width
+	m.drawnWidth, m.drawnHeight = m.width, m.height
 	m.printMu.Lock()
 	m.pending = nil // everything waiting is in the full redraw below
 	m.printMu.Unlock()
 	parts := make([]string, 0, len(m.printed))
+	m.onScreen, m.viewTop, m.viewSeen, m.lastReflow = 0, 0, 0, time.Now()
 	for _, b := range m.printed {
-		parts = append(parts, b(m.width))
+		p := b(m.width)
+		m.onScreen += lipgloss.Height(p)
+		parts = append(parts, p)
 	}
 	all := strings.Join(parts, "\n")
 	clear := func() tea.Msg {
@@ -330,11 +340,26 @@ func (m *model) header(w int) string {
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	_, cmd := m.update(msg)
+	if m.sized && m.work == nil && !m.running && time.Since(m.lastReflow) > 300*time.Millisecond &&
+		m.hiddenGap(lipgloss.Height(m.view())) {
+		// A menu or panel that pushed the conversation into the scrollback
+		// has closed: redraw so the conversation fills the window again.
+		cmd = tea.Batch(cmd, m.reflow())
+	}
+	return m, cmd
+}
+
+func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case connectedMsg:
 		return m, m.connected(msg)
 	case tea.WindowSizeMsg:
 		widthChanged := msg.Width != m.width
+		if m.height > 0 {
+			// the terminal keeps its bottom row where it is
+			m.viewTop = max(m.viewTop+msg.Height-m.height, 0)
+		}
 		m.width, m.height = msg.Width, msg.Height
 		if m.work != nil {
 			m.ta.SetWidth(max(msg.Width-6, 20))
@@ -344,7 +369,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.sized {
 			m.sized = true
 			m.drawnWidth = msg.Width
-			cmds := []tea.Cmd{m.emit(m.header)}
+			// The screen fills the window: the logo on the top row, the
+			// input on the bottom row.
+			cmds := []tea.Cmd{tea.FillWindow, m.emit(m.header)}
 			if m.o.Resumed {
 				if h := historyBlock(m.a.Messages()); h != nil {
 					cmds = append(cmds, m.emit(h))
@@ -364,6 +391,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return nil
 				})
 			}
+			m.drawnHeight = m.height
 			batch := []tea.Cmd{tea.Sequence(cmds...), m.extWatch(), m.statusStart()}
 			if connect := m.o.Connect; connect != nil && !m.a.HasModel() {
 				m.connecting = true
@@ -374,14 +402,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, tea.Batch(batch...)
 		}
-		if !widthChanged {
-			return m, nil // only the height changed: nothing printed needs redrawing
+		if !widthChanged && !m.shortConversation() {
+			return m, nil // only the height changed and the screen is full: nothing to redraw
 		}
 		m.resizeSeq++
 		seq := m.resizeSeq
 		return m, tea.Tick(250*time.Millisecond, func(time.Time) tea.Msg { return resizeDoneMsg{seq: seq} })
 	case resizeDoneMsg:
-		if msg.seq != m.resizeSeq || m.width == m.drawnWidth {
+		if msg.seq != m.resizeSeq || (m.width == m.drawnWidth && m.height == m.drawnHeight) {
 			return m, nil
 		}
 		return m, m.reflow()
@@ -1224,6 +1252,14 @@ func (m *model) viewPicker() string {
 // ---- view ---------------------------------------------------------------------
 
 func (m *model) View() string {
+	s := m.view()
+	if m.work == nil || m.perm != nil || m.ask != nil {
+		m.track(lipgloss.Height(s))
+	}
+	return s
+}
+
+func (m *model) view() string {
 	if m.work != nil && m.perm == nil && m.ask == nil {
 		return m.viewWork()
 	}
@@ -1350,4 +1386,41 @@ func commas(n int) string {
 		out = append(out, c)
 	}
 	return string(out)
+}
+
+// shortConversation reports whether the conversation is shorter than the
+// window, before or after a change of height. The blank space above the input
+// then has to be laid out again, so the change needs a redraw; once the
+// conversation fills the window the terminal keeps everything in place.
+func (m *model) shortConversation() bool {
+	return m.onScreen <= max(m.height, m.drawnHeight)
+}
+
+// track follows how the renderer lays the window out (tea.FillWindow):
+// printed rows take the blank rows above the input area, and an input area
+// taller than the room left scrolls the window.
+func (m *model) track(view int) {
+	m.viewTop = m.topAfter(view)
+	m.viewSeen = m.onScreen
+}
+
+func (m *model) topAfter(view int) int {
+	view = min(view, m.height)
+	top := m.viewTop + m.onScreen - m.viewSeen
+	if top+view > m.height {
+		return max(m.height-view, 0)
+	}
+	return top
+}
+
+// hiddenGap reports whether an input area this tall would leave several
+// blank rows above it while printed rows that would fit there are in the
+// scrollback. A row or two, as when the working line goes at the end of a
+// reply, is only space between the conversation and the input.
+func (m *model) hiddenGap(view int) bool {
+	if m.height <= 0 {
+		return false
+	}
+	top := m.topAfter(view)
+	return m.height-top-min(view, m.height) > 3 && m.onScreen > top
 }

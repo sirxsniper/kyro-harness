@@ -332,7 +332,6 @@ func run() error {
 			locals = append(locals, tui.LocalServer{Name: f.name, URL: f.url, Models: len(f.models)})
 		}
 	}
-	fmt.Print("\x1b[H\x1b[2J\x1b[3J") // a clean screen; Kyro draws its own start
 	return tui.Run(bridge, tui.Options{
 		Agent: a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
 		NotesName: notesName, MemoryCount: len(memory), MCPCount: 1, Ext: ex,
