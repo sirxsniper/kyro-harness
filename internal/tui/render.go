@@ -69,8 +69,21 @@ func renderReply(text string, width int) string {
 	}
 	var out []string
 	inCode := false
-	for _, line := range strings.Split(text, "\n") {
+	all := strings.Split(text, "\n")
+	for i := 0; i < len(all); i++ {
+		line := all[i]
 		t := strings.TrimSpace(line)
+		if !inCode && strings.HasPrefix(t, "|") && i+1 < len(all) && isTableRule(all[i+1]) {
+			j := i + 2
+			for j < len(all) && strings.HasPrefix(strings.TrimSpace(all[j]), "|") {
+				j++
+			}
+			if tbl := renderTable(all[i:j], width-4); tbl != "" {
+				out = append(out, tbl)
+				i = j - 1
+				continue
+			}
+		}
 		if strings.HasPrefix(t, "```") {
 			inCode = !inCode
 			continue
@@ -516,4 +529,70 @@ func phaseDivider(display string, width int) string {
 		return rule(left)
 	}
 	return ""
+}
+
+var reTableRule = regexp.MustCompile(`^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$`)
+
+func isTableRule(l string) bool { return reTableRule.MatchString(l) }
+
+func tableCells(l string) []string {
+	l = strings.TrimSpace(l)
+	l = strings.TrimPrefix(strings.TrimSuffix(l, "|"), "|")
+	var out []string
+	for _, c := range strings.Split(l, "|") {
+		out = append(out, inline(strings.TrimSpace(c)))
+	}
+	return out
+}
+
+// renderTable draws a Markdown table with aligned columns, the header in
+// bold; "" when it would not fit in width, so the raw lines are shown.
+func renderTable(lines []string, width int) string {
+	head := tableCells(lines[0])
+	var rows [][]string
+	for _, l := range lines[2:] {
+		rows = append(rows, tableCells(l))
+	}
+	n := len(head)
+	w := make([]int, n)
+	for i, c := range head {
+		w[i] = lipgloss.Width(c)
+	}
+	for _, r := range rows {
+		for i := 0; i < n && i < len(r); i++ {
+			w[i] = max(w[i], lipgloss.Width(r[i]))
+		}
+	}
+	total := 0
+	for _, x := range w {
+		total += x + 3
+	}
+	if total > width || n == 0 {
+		return ""
+	}
+	cell := func(s string, i int) string { return s + strings.Repeat(" ", max(w[i]-lipgloss.Width(s), 0)) }
+	sep := sFaint.Render(" │ ")
+	var b strings.Builder
+	var hs []string
+	for i, c := range head {
+		hs = append(hs, sBold.Render(cell(c, i)))
+	}
+	b.WriteString(strings.Join(hs, sep))
+	var rule []string
+	for _, x := range w {
+		rule = append(rule, strings.Repeat("─", x))
+	}
+	b.WriteString("\n" + sFaint.Render(strings.Join(rule, "─┼─")))
+	for _, r := range rows {
+		var cs []string
+		for i := 0; i < n; i++ {
+			c := ""
+			if i < len(r) {
+				c = r[i]
+			}
+			cs = append(cs, cell(c, i))
+		}
+		b.WriteString("\n" + strings.Join(cs, sep))
+	}
+	return b.String()
 }

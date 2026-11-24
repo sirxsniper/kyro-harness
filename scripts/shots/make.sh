@@ -7,7 +7,7 @@
 #   scripts/shots/make.sh fix config      only these
 #   scripts/shots/make.sh --render fix    render again from the last recording
 #
-# Scenes: start fix context permission workflow config, and model (not in
+# Scenes: start fix context permission workflow work config, and model (not in
 # the default set: with one model on the server the picker is nearly empty).
 #
 # Needs chromium (or CHROME), Go, and:
@@ -44,7 +44,7 @@ if [ "${1:-}" = "--render" ]; then
   shift
 fi
 scenes=("$@")
-[ ${#scenes[@]} -gt 0 ] || scenes=(start fix context permission workflow config)
+[ ${#scenes[@]} -gt 0 ] || scenes=(start fix context permission workflow work config)
 
 mkdir -p "$work/rec" "$work/page" "$out"
 home=$work/home
@@ -301,7 +301,7 @@ play_workflow() {
   send "/build add a --units flag that switches between metric and imperial"
   enter
   # Stop once the review is in: the shot is taken as the critique starts.
-  drive_until "→ critique" 600 || true
+  drive_until "● Critique" 600 || true
   pause 4
 }
 scene_workflow() {
@@ -310,7 +310,26 @@ scene_workflow() {
     record workflow 80 play_workflow --mode auto
   fi
   # During the review: verify passed, the reviewer at work, phases live.
-  shot workflow workflow 80 -until "Reviewer started" -wait 14 -from "→ verify"
+  shot workflow workflow 80 -until "Reviewer started" -wait 14 -from "● Verify"
+}
+
+play_work() {
+  wait_for "Kyro to do something" 15
+  pause 1
+  send "/build add a --units flag that switches between metric and imperial"
+  enter
+  # Open the work view while the reviewer is at work.
+  drive_until "Reviewer started" 600 || true
+  pause 9
+  send '\t'
+  pause 3
+}
+scene_work() {
+  if [ $render_only = 0 ]; then
+    fresh_project auto fixed
+    record work 44 play_work --mode auto
+  fi
+  shot work work 44
 }
 
 play_config() {

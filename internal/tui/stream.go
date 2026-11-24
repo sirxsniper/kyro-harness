@@ -17,6 +17,7 @@ type streamState struct {
 	inCode    bool
 	lastBlank bool
 	buf       strings.Builder
+	table     []string // the rows of a table being written, drawn once it ends
 }
 
 // streamFeed adds text and prints every line that is now complete.
@@ -44,18 +45,79 @@ func (m *model) streamFeed(text string) tea.Cmd {
 // streamFlush prints whatever is left when the reply ends.
 func (m *model) streamFlush() tea.Cmd {
 	st := &m.stream
-	var c tea.Cmd
+	var cmds []tea.Cmd
 	if rest := st.buf.String(); strings.TrimSpace(rest) != "" {
-		c = m.streamLine(rest)
+		cmds = append(cmds, m.streamLine(rest))
 	}
+	cmds = append(cmds, m.tableFlush())
 	m.stream = streamState{}
-	return c
+	return tea.Sequence(cmds...)
+}
+
+// tableFlush draws a table that has been written in full.
+func (m *model) tableFlush() tea.Cmd {
+	st := &m.stream
+	rows := st.table
+	st.table = nil
+	if len(rows) == 0 {
+		return nil
+	}
+	first := !st.started
+	st.started, st.lastBlank = true, false
+	if len(rows) >= 2 && isTableRule(rows[1]) {
+		return m.emit(func(w int) string {
+			mark := "  "
+			if first {
+				mark = sAccent.Render(glyphAgent) + " "
+			}
+			if t := renderTable(rows, w-4); t != "" {
+				lines := strings.Split(t, "\n")
+				for i := range lines {
+					if i == 0 {
+						lines[i] = mark + lines[i]
+					} else {
+						lines[i] = "  " + lines[i]
+					}
+				}
+				return strings.Join(lines, "\n")
+			}
+			var out []string
+			for i, r := range rows {
+				out = append(out, renderLine(r, first && i == 0, false, w))
+			}
+			return strings.Join(out, "\n")
+		})
+	}
+	var cmds []tea.Cmd
+	for i, r := range rows {
+		f := first && i == 0
+		r := r
+		cmds = append(cmds, m.emit(func(w int) string { return renderLine(r, f, false, w) }))
+	}
+	return tea.Sequence(cmds...)
 }
 
 // streamLine prints one finished line of the reply.
 func (m *model) streamLine(line string) tea.Cmd {
 	st := &m.stream
 	t := strings.TrimSpace(line)
+	if !st.inCode && strings.HasPrefix(t, "|") {
+		st.table = append(st.table, line)
+		return nil
+	}
+	var pre tea.Cmd
+	if len(st.table) > 0 {
+		pre = m.tableFlush()
+	}
+	c := m.streamLineAfterTable(line, t)
+	if pre != nil {
+		return tea.Sequence(pre, c)
+	}
+	return c
+}
+
+func (m *model) streamLineAfterTable(line, t string) tea.Cmd {
+	st := &m.stream
 	if strings.HasPrefix(t, "```") {
 		st.inCode = !st.inCode
 		return nil
