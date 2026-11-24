@@ -94,5 +94,8 @@ case ":$PATH:" in
     ;;
 esac
 
-command -v rg >/dev/null 2>&1 || printf '  \033[2m· optional: install ripgrep for faster search (brew install ripgrep)\033[0m\n'
+if ! command -v rg >/dev/null 2>&1; then
+  if [ "$os" = darwin ]; then how="brew install ripgrep"; else how="your package manager's ripgrep"; fi
+  printf '  \033[2m· optional: %s makes search faster\033[0m\n' "$how"
+fi
 printf '\n  Done. Open a new terminal and type %s.\n\n' "$(blue kyro)"
