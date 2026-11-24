@@ -14,7 +14,8 @@
   <a href="#commands">Commands</a> ·
   <a href="#permission-modes">Permissions</a> ·
   <a href="#models-and-servers">Models</a> ·
-  <a href="#extend-it">Extend</a>
+  <a href="#extend-it">Extend</a> ·
+  <a href="#plugins">Plugins</a>
 </p>
 
 <p align="center">
@@ -185,7 +186,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `/resume` | Opens an earlier session. |
 | `/new` | Starts a clean session. |
 | `/export` | Saves the conversation as Markdown. |
-| `/memory`, `/jobs`, `/mcp`, `/skills`, `/hooks` | What is loaded and running. |
+| `/memory`, `/jobs`, `/mcp`, `/skills`, `/hooks`, `/plugins` | What is loaded and running. |
 | `/accept` | Accepts unverified work for now. |
 | `/help` | Keys and commands. |
 
@@ -334,6 +335,20 @@ Your own theme is a file in `~/.kyro/themes/<name>.json`, listed under Theme bes
 "status_command": "echo $(git branch --show-current) · $(git status --short | wc -l) changed"
 ```
 
+## Plugins
+
+A plugin bundles skills, commands, hooks, MCP servers and themes in one folder, so a way of working can be installed and shared as one piece:
+
+```
+changelog/
+  plugin.json                       {"name": "changelog", "version": "1.0.0", "description": "…", "hooks": {…}, "mcp_servers": {…}}
+  skills/changelog-entry/SKILL.md
+  commands/changelog.md
+  themes/dusk.json
+```
+
+`kyro plugin add <git URL or folder>` shows exactly what a plugin adds, including every command its hooks and servers run, and asks before installing it (`--project` installs it into the project's `.kyro/plugins`). `kyro plugin list`, `update`, `remove`, `enable` and `disable` manage them; an update asks again when what runs has changed. `/plugins` shows what is loaded and `/settings` → Plugins turns one on or off. Ask Kyro to make one: its built-in `create-plugin` guidance covers when a plugin beats a single skill, every part of the folder, and how to test it. Details in [docs/plugins.md](docs/plugins.md).
+
 ## From the command line
 
 | Command | What it does |
@@ -353,6 +368,7 @@ Your own theme is a file in `~/.kyro/themes/<name>.json`, listed under Theme bes
 | `kyro doctor` | Checks the install, servers, tools and keys. |
 | `kyro setup` | Connects a model server. |
 | `kyro bench` | Runs the eval tasks and measures speed. |
+| `kyro plugin add <git URL or folder>` | Installs a plugin after showing what it adds. `kyro plugin help` lists `list`, `update`, `remove`, `enable` and `disable`. |
 | `kyro uninstall` | Removes Kyro. |
 
 ## Files
@@ -367,6 +383,7 @@ You never need to open these: `/settings` changes everything. They are listed fo
 | `KYRO.md` (or `AGENTS.md`, `CLAUDE.md`) | The project's instructions. A `## Checks` list sets what verify runs. |
 | `.kyro/settings.json`, `.kyro/settings.local.json` | The project's rules, MCP servers and hooks. |
 | `.kyro/commands/`, `.kyro/skills/` | The project's commands and skills. |
+| `~/.kyro/plugins/`, `.kyro/plugins/` | Your plugins and the project's. |
 | `~/.kyro/sessions/`, `memory/`, `snapshots/` | Session logs, memory notes and undo snapshots. |
 
 ## Measured
