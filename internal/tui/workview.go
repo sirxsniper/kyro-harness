@@ -292,7 +292,7 @@ func (m *model) workflowDetail(w, h int) []string {
 		elapsed = end.Sub(wf.Started)
 	}
 	out := []string{"", sAccent.Render("●") + " " + sWhite.Bold(true).Render(truncate(wf.Goal, w-4))}
-	stats := sWhite.Render("Workflow") + "  " + sDim.Render(span(elapsed)) + "     " + sWhite.Bold(true).Render(fmt.Sprint(len(runs))) + sDim.Render(" agents") +
+	stats := sWhite.Render("Workflow") + "  " + sDim.Render(span(elapsed)) + "     " + sWhite.Bold(true).Render(fmt.Sprint(len(runs))) + sDim.Render(map[bool]string{true: " agent", false: " agents"}[len(runs) == 1]) +
 		"     " + sWhite.Bold(true).Render(kfmt(int(m.a.WorkflowTokens()))) + sDim.Render(" tokens")
 	if wf.Round > 0 {
 		stats += sDim.Render(fmt.Sprintf("     round %d of 3", wf.Round+1))
