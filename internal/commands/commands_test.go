@@ -9,11 +9,20 @@ import (
 
 func TestBuiltinsLoad(t *testing.T) {
 	m := Load("", "")
-	for _, n := range []string{"plan", "build", "goal", "review", "critique", "fix", "verify", "test", "commit", "explain", "init"} {
+	for _, n := range []string{"plan", "build", "goal", "review", "commit", "init"} {
 		c, ok := m[n]
 		if !ok || c.Description == "" || c.Body == "" {
 			t.Fatalf("command %s missing or empty: %+v", n, c)
 		}
+	}
+	// The workflow's own steps are not commands for the user.
+	for _, n := range []string{"critique", "explain", "fix", "test", "verify"} {
+		if _, ok := m[n]; ok {
+			t.Fatalf("/%s is a step of the workflow, not a command", n)
+		}
+	}
+	if len(m) != 6 {
+		t.Fatalf("built-in commands: %d", len(m))
 	}
 	r := m["review"]
 	if r.Agent != "reviewer" || r.Flow != "quick" {

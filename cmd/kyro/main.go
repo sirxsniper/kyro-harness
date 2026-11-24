@@ -330,8 +330,8 @@ func run() error {
 	}
 	var locals []tui.LocalServer
 	if needsModel {
-		for _, f := range detectLocal() {
-			locals = append(locals, tui.LocalServer{Name: f.name, URL: f.url, Models: len(f.models)})
+		for _, f := range provider.DetectLocal(800 * time.Millisecond) {
+			locals = append(locals, tui.LocalServer{Name: f.Preset.Name, URL: f.Preset.BaseURL, ID: f.Preset.ID, Models: len(f.Models)})
 		}
 	}
 	return tui.Run(bridge, tui.Options{
@@ -490,7 +490,11 @@ func connections(ctx context.Context, s *config.Settings, w *web.Client) []tui.C
 	var rows []tui.ConnRow
 	for _, p := range s.Providers {
 		c := clientFor(p, s)
-		row := tui.ConnRow{Name: p.Name, Kind: "OpenAI-compatible", Address: p.BaseURL, Account: keyState(p)}
+		kind := "OpenAI-compatible"
+		if pre, ok := provider.PresetByID(p.Preset); ok && p.Preset != provider.CustomPreset.ID {
+			kind = pre.Name
+		}
+		row := tui.ConnRow{Name: p.Name, Kind: kind, Address: p.BaseURL, Account: keyState(p)}
 		if d, err := c.Ping(ctx); err == nil {
 			row.OK, row.Ping = true, fmt.Sprintf("%d ms", d.Milliseconds())
 			if ms, err := c.Models(ctx); err == nil {

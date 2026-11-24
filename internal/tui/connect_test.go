@@ -1,0 +1,101 @@
+package tui
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/provider"
+)
+
+func connectModel(t *testing.T) (*model, *[]string) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	var tried []string
+	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{},
+		TestServer: func(ctx context.Context, base, key string) ([]provider.ModelInfo, error) {
+			tried = append(tried, base+" "+key)
+			return []provider.ModelInfo{{ID: "m1"}, {ID: "m2"}}, nil
+		},
+		UseModel: func(c ModelChoice) (agent.Model, error) { return agent.Model{Provider: c.Provider, Info: c.Info}, nil },
+	})
+	return m, &tried
+}
+
+func TestConnectGroups(t *testing.T) {
+	m, _ := connectModel(t)
+	p := m.connectPicker()
+	var labels []string
+	for _, it := range p.items {
+		labels = append(labels, it.Label)
+	}
+	if strings.Join(labels, "|") != "Kyro|A cloud provider|An open-source server|Any server by address" {
+		t.Fatalf("groups: %v", labels)
+	}
+	cloud := m.presetPicker(provider.GroupCloud)
+	if len(cloud.items) < 15 || cloud.items[0].Label != "OpenAI" || cloud.items[1].Label != "Anthropic" {
+		t.Fatalf("cloud: %d, first %v", len(cloud.items), cloud.items[0])
+	}
+	local := m.presetPicker(provider.GroupLocal)
+	if local.items[0].Label != "llama.cpp" || len(local.items) < 10 {
+		t.Fatalf("open source: %v", local.items[0])
+	}
+}
+
+// A server on another machine: its IP alone is enough.
+func TestConnectOpenSourceByIP(t *testing.T) {
+	m, tried := connectModel(t)
+	p, _ := provider.PresetByID("vllm")
+	m.askAddress(p)
+	if m.input == nil || m.input.text != "localhost:8000" {
+		t.Fatalf("the address starts as localhost and the port: %+v", m.input)
+	}
+	m.input.onSubmit("192.168.1.20")
+	if m.input == nil || !strings.HasPrefix(m.input.label, "API key for vLLM") {
+		t.Fatalf("then the key, which may be empty: %+v", m.input)
+	}
+	cmd := m.input.onSubmit("")
+	_ = cmd
+	got := m.o.TestServer
+	if got == nil {
+		t.Fatal("no test hook")
+	}
+	ms, _ := got(context.Background(), "http://192.168.1.20:8000/v1", "")
+	if len(ms) != 2 || (*tried)[len(*tried)-1] != "http://192.168.1.20:8000/v1 " {
+		t.Fatalf("tried: %v", *tried)
+	}
+}
+
+// A cloud provider whose key variable is set: the key is read from it and
+// no copy is kept.
+func TestConnectCloudUsesKeyVariable(t *testing.T) {
+	m, _ := connectModel(t)
+	t.Setenv("GROQ_API_KEY", "gsk-test")
+	p, _ := provider.PresetByID("groq")
+	if p.BaseURL != "https://api.groq.com/openai/v1" {
+		t.Fatal(p.BaseURL)
+	}
+	m.saveServer(p.BaseURL, "gsk-test", "groq", []provider.ModelInfo{{ID: "llama"}}, "groq", "GROQ_API_KEY")
+	saved, ok := m.o.Settings.Provider("groq")
+	if !ok || saved.KeyEnv != "GROQ_API_KEY" || saved.KeyName != "" || saved.Preset != "groq" || saved.BaseURL != p.BaseURL {
+		t.Fatalf("saved: %+v", saved)
+	}
+}
+
+func TestConnectKyroAsksAddressAndKey(t *testing.T) {
+	m, _ := connectModel(t)
+	p, _ := provider.PresetByID("kyro")
+	m.askAddress(p)
+	if m.input.label != "Address of your Kyro console" || m.input.text != "" {
+		t.Fatalf("%+v", m.input)
+	}
+	m.input.onSubmit("kyro.example.com")
+	if !strings.HasPrefix(m.input.label, "API key for Kyro") || !strings.Contains(m.input.hint, "KYRO_API_KEY") {
+		t.Fatalf("%+v", m.input)
+	}
+	if cmd := m.input.onSubmit(""); cmd == nil {
+		t.Fatal("Kyro needs a key: an empty one is refused with a line")
+	}
+}

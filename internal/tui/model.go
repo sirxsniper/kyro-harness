@@ -580,7 +580,7 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		var foot string
 		switch {
 		case e.Unverified:
-			foot = sWarn.Render("! Not verified") + sDim.Render(" · files changed since the last passing check · /verify")
+			foot = sWarn.Render("! Not verified") + sDim.Render(" · files changed since the last passing check · ask Kyro to check it, or /accept to leave it")
 		case len(e.Evidence) > 0:
 			foot = sOK.Render(glyphOK+" Verified") + sDim.Render(" · "+truncate(strings.Join(e.Evidence, " · "), m.width-20))
 		}

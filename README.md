@@ -161,12 +161,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `/build` | Runs a plan as a workflow. |
 | `/goal` | Keeps working until a stated goal is met. |
 | `/review` | A fresh-eyes review of the changes. |
-| `/critique` | Tries to break the change. |
-| `/fix` | Fixes the findings, then verifies. |
-| `/verify` | Tests, lint and a visual check. |
-| `/test` | Writes and runs tests. |
 | `/commit` | Commits from the diff with a clear message. |
-| `/explain` | Explains code without touching it. |
 | `/init` | Writes a `KYRO.md` for the project. |
 
 **Session commands**
@@ -187,7 +182,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `/new` | Starts a clean session. |
 | `/export` | Saves the conversation as Markdown. |
 | `/memory`, `/jobs`, `/mcp`, `/skills`, `/guides`, `/hooks`, `/plugins` | What is loaded and running. |
-| `/accept` | Accepts unverified work for now. |
+| `/accept` | Leaves the current changes as they are without a passing check: the "Not verified" mark goes and Kyro stops asking the model to verify, until the next change. |
 | `/help` | Keys and commands. |
 
 ## Keys
@@ -253,7 +248,14 @@ Arrow keys or Tab choose, Enter folds the phases, `s` stops a background agent o
 
 ## Models and servers
 
-Any OpenAI-compatible server works: dgpp, llama.cpp, vLLM, SGLang, Ollama and LM Studio, as well as the OpenAI and Anthropic APIs. On connecting, Kyro reads from the server:
+`/connect` (or /settings → Servers and keys → Add a server) offers:
+
+- **Kyro:** your Kyro console, by its address and an API key.
+- **A cloud provider:** OpenAI, Anthropic, Google Gemini, xAI, DeepSeek, Mistral, Qwen (Alibaba Cloud), Moonshot (Kimi), Z.ai (GLM), MiniMax, OpenRouter, Groq, Cerebras, Together AI, Fireworks AI, DeepInfra, Hugging Face, NVIDIA NIM, SambaNova and Nebius. The address is filled in; when the provider's usual key variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …) is set, Kyro uses it and keeps no copy.
+- **An open-source server,** on this computer or another one: llama.cpp, Ollama, LM Studio, vLLM, SGLang, LocalAI, Jan, KoboldCpp, text-generation-webui, TabbyAPI, Text Generation Inference, llamafile and MLX LM. Type `localhost`, an IP or a name: the server's usual port and `/v1` are added.
+- **Any server by address:** an IP and port or a URL, with a key if it needs one.
+
+Servers already running on this computer are found at the first start. On connecting, Kyro reads from the server:
 
 - the context window and the longest reply it allows,
 - whether the model sees pictures,

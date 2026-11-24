@@ -14,6 +14,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
 // Every setting can be changed here; nobody has to open a settings file.
@@ -367,7 +368,7 @@ func (m *model) configServers() tea.Cmd {
 		}
 		items = append(items, pickItem{p.Name, p.BaseURL + " · " + acct, p.Name})
 	}
-	items = append(items, pickItem{"Add a server", "any OpenAI-compatible server, or the Anthropic or OpenAI API", ""})
+	items = append(items, pickItem{"Add a server", "Kyro, a cloud provider, an open-source server or any address", ""})
 	m.pick = &picker{title: "Servers and keys", items: items, onPick: func(it pickItem) tea.Cmd {
 		name := it.Value.(string)
 		if name == "" {
@@ -394,11 +395,12 @@ func (m *model) configServers() tea.Cmd {
 					return tea.Batch(m.save(), m.say("Key saved for "+p.Name+" (applies from the next start).", "ok"))
 				}}
 			case "addr":
-				m.input = &inputState{label: "Address for " + p.Name, hint: "e.g. http://10.0.0.20:8888/v1", text: p.BaseURL, onSubmit: func(v string) tea.Cmd {
+				m.input = &inputState{label: "Address for " + p.Name, hint: "An IP and port (192.168.1.20:8080) or a URL; /v1 is added when there is no path.", text: p.BaseURL, onSubmit: func(v string) tea.Cmd {
 					if v == "" {
 						return nil
 					}
-					p.BaseURL = normaliseBase(v)
+					pre, _ := provider.PresetByID(p.Preset)
+					p.BaseURL = provider.NormaliseAddress(v, pre.Port)
 					s.UpsertProvider(p)
 					return tea.Batch(m.save(), m.say(p.Name+" now points at "+p.BaseURL+" (applies from the next start).", "ok"))
 				}}
@@ -444,18 +446,6 @@ func hostName(base string) string {
 		return parts[0]
 	}
 	return "server"
-}
-
-func normaliseBase(b string) string {
-	b = strings.TrimSpace(strings.TrimRight(b, "/"))
-	if !strings.Contains(b, "://") {
-		b = "http://" + b
-	}
-	rest := b[strings.Index(b, "://")+3:]
-	if !strings.Contains(rest, "/") {
-		b += "/v1"
-	}
-	return b
 }
 
 func (m *model) configRules() tea.Cmd {

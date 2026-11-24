@@ -19,6 +19,7 @@ type Provider struct {
 	BaseURL string `json:"base_url"`           // e.g. http://10.0.0.20:8888/v1
 	KeyEnv  string `json:"key_env,omitempty"`  // read the key from this environment variable
 	KeyName string `json:"key_name,omitempty"` // or from the system key store under this name
+	Preset  string `json:"preset,omitempty"`   // the kind of server it was added as (provider.Presets)
 }
 
 // ModelRef points at a model on a provider.

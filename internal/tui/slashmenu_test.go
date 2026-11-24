@@ -21,7 +21,7 @@ func menuModel(t *testing.T) *model {
 // Typing a command's full name runs that command: /mode is not /model.
 func TestSlashMenuTypedNameFirst(t *testing.T) {
 	m := menuModel(t)
-	for _, name := range []string{"mode", "model", "exit", "test", "plan"} {
+	for _, name := range []string{"mode", "model", "exit", "review", "plan"} {
 		m.ta.SetValue("/" + name)
 		items := m.menuItems()
 		if len(items) == 0 || items[0].Name != name {

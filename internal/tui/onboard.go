@@ -2,7 +2,9 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 // LocalServer is a model server found on this machine.
 type LocalServer struct {
 	Name, URL string
+	ID        string // its preset (provider.Presets)
 	Models    int
 }
 
@@ -63,60 +66,133 @@ func (m *model) trustPicker() *picker {
 	}}
 }
 
-// connectPicker offers the ways to connect a model server.
+// connectPicker offers the ways to connect a model server: what is already
+// running on this computer, then Kyro, a cloud provider, an open-source
+// server (here or on another machine) or any server by its address.
 func (m *model) connectPicker() *picker {
 	var items []pickItem
 	for _, l := range m.o.Locals {
-		items = append(items, pickItem{l.Name + " on this computer", fmt.Sprintf("%s · %d models", l.URL, l.Models), [3]string{"local", l.URL, strings.ToLower(strings.NewReplacer(" ", "", ".", "").Replace(l.Name))}})
+		items = append(items, pickItem{l.Name + " on this computer", fmt.Sprintf("%s · %d models", l.URL, l.Models), "found\x00" + l.URL + "\x00" + l.ID})
 	}
 	items = append(items,
-		pickItem{"A server address", "dgpp, llama.cpp, vLLM, SGLang, Ollama, LM Studio, a gateway", [3]string{"address", "", ""}},
-		pickItem{"Anthropic API", "needs an API key", [3]string{"key", "https://api.anthropic.com/v1", "anthropic"}},
-		pickItem{"OpenAI API", "needs an API key", [3]string{"key", "https://api.openai.com/v1", "openai"}},
+		pickItem{"Kyro", "your Kyro console: its address and an API key", "kyro"},
+		pickItem{"A cloud provider", "OpenAI, Anthropic, Google Gemini, xAI, DeepSeek, Mistral, Qwen, OpenRouter, Groq and more", "cloud"},
+		pickItem{"An open-source server", "llama.cpp, Ollama, LM Studio, vLLM, SGLang, LocalAI, Jan and more, on this computer or another", "local"},
+		pickItem{provider.CustomPreset.Name, provider.CustomPreset.Detail, "custom"},
 	)
 	title := "Connect a model server"
 	if len(m.o.Settings.Providers) == 0 {
 		title = "Welcome to Kyro. Connect a model server to start."
 	}
-	return &picker{title: title, items: items, onPick: func(it pickItem) tea.Cmd {
-		v := it.Value.([3]string)
-		switch v[0] {
-		case "local":
-			return m.testServer(v[1], "", v[2])
-		case "key":
-			return m.askKey(v[1], v[2], true)
+	return &picker{title: title, items: items, labelMax: 26, onPick: func(it pickItem) tea.Cmd {
+		v := it.Value.(string)
+		switch {
+		case strings.HasPrefix(v, "found\x00"):
+			parts := strings.Split(v, "\x00")
+			p, _ := provider.PresetByID(parts[2])
+			return m.testServer(parts[1], "", p, "")
+		case v == "cloud", v == "local":
+			m.pick = m.presetPicker(v)
+			return nil
 		}
-		m.input = &inputState{label: "Server address", hint: "e.g. http://10.0.0.20:8888/v1 or https://my-gateway.example/v1", onSubmit: func(addr string) tea.Cmd {
-			if addr == "" {
-				return nil
-			}
-			base := normaliseBase(addr)
-			return m.askKey(base, hostName(base), false)
-		}}
-		return nil
+		p, _ := provider.PresetByID(v)
+		return m.askAddress(p)
 	}}
 }
 
-func (m *model) askKey(base, name string, required bool) tea.Cmd {
-	hint := "Leave empty if the server needs none. Stored in the system key store, never in a file."
-	if required {
-		hint = "Stored in the system key store, never in a file."
-	}
-	m.input = &inputState{label: "API key for " + base, hint: hint, mask: true, onSubmit: func(key string) tea.Cmd {
-		if required && key == "" {
-			return m.say("This server needs a key.", "warn")
+// presetPicker lists the cloud providers or the open-source servers.
+func (m *model) presetPicker(group string) *picker {
+	var items []pickItem
+	for _, p := range provider.InGroup(group) {
+		detail := p.Detail
+		if p.KeyEnv != "" && group == provider.GroupCloud && os.Getenv(p.KeyEnv) != "" {
+			detail += " · $" + p.KeyEnv + " is set"
 		}
-		return m.testServer(base, key, name)
+		items = append(items, pickItem{p.Name, detail, p.ID})
+	}
+	title := "Which cloud provider?"
+	if group == provider.GroupLocal {
+		title = "Which server? It can run on this computer or another one."
+	}
+	return &picker{title: title, items: items, labelMax: 26, onPick: func(it pickItem) tea.Cmd {
+		p, _ := provider.PresetByID(it.Value.(string))
+		if p.BaseURL != "" {
+			return m.askKeyFor(p, p.BaseURL)
+		}
+		return m.askAddress(p)
+	}}
+}
+
+// askAddress asks where the server is. An IP or a name alone will do: the
+// usual port and /v1 are added (provider.NormaliseAddress).
+func (m *model) askAddress(p provider.Preset) tea.Cmd {
+	in := &inputState{label: "Address of the " + p.Name + " server"}
+	switch {
+	case p.ID == "kyro":
+		in.label = "Address of your Kyro console"
+		in.hint = "As its Connect page shows it, for example https://kyro.example.com/v1."
+	case p.Port > 0:
+		in.text = fmt.Sprintf("localhost:%d", p.Port)
+		in.hint = fmt.Sprintf("This computer: localhost:%d. Another one: its IP or name, for example 192.168.1.20 (port %d and /v1 are added).", p.Port, p.Port)
+	default:
+		in.label = "Server address"
+		in.hint = "An IP and port (192.168.1.20:8080) or a URL (https://gateway.example.com/v1)."
+	}
+	in.onSubmit = func(addr string) tea.Cmd {
+		base := provider.NormaliseAddress(addr, p.Port)
+		if base == "" {
+			return nil
+		}
+		return m.askKeyFor(p, base)
+	}
+	m.input = in
+	return nil
+}
+
+// askKeyFor asks for the server's API key, unless its usual environment
+// variable holds one: then that is used, and the key stays out of Kyro.
+func (m *model) askKeyFor(p provider.Preset, base string) tea.Cmd {
+	if p.KeyEnv != "" && p.Group != provider.GroupLocal {
+		if k := os.Getenv(p.KeyEnv); k != "" {
+			return tea.Batch(m.say("Using the key in $"+p.KeyEnv+".", "info"), m.testServer(base, k, p, p.KeyEnv))
+		}
+	}
+	required := p.NeedsKey()
+	hint := "Leave empty if the server needs none. Stored in " + config.KeyStore() + ", never in a settings file."
+	if required {
+		hint = "Stored in " + config.KeyStore() + ", never in a settings file."
+		if p.KeyEnv != "" {
+			hint += " Or set $" + p.KeyEnv + " and Kyro reads it from there."
+		}
+	}
+	m.input = &inputState{label: "API key for " + p.Name, hint: hint, mask: true, onSubmit: func(key string) tea.Cmd {
+		if required && key == "" {
+			return m.say(p.Name+" needs an API key.", "warn")
+		}
+		return m.testServer(base, key, p, "")
 	}}
 	return nil
 }
 
-func (m *model) testServer(base, key, name string) tea.Cmd {
+// testServer lists the server's models; on success it asks for a name and
+// saves the server. When nothing answers at the address and it has no /v1,
+// the address with /v1 is tried too.
+func (m *model) testServer(base, key string, p provider.Preset, keyEnv string) tea.Cmd {
 	test := m.o.TestServer
+	name := p.ID
+	if name == "" || name == provider.CustomPreset.ID {
+		name = hostName(base)
+	}
 	return tea.Batch(m.say("Connecting to "+base+"…", "info"), func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		models, err := test(ctx, base, key)
+		var ae *provider.APIError
+		if err != nil && errors.As(err, &ae) && (ae.Status == 404 || ae.Status == 405) && !strings.HasSuffix(base, "/v1") {
+			if ms, err2 := test(ctx, base+"/v1", key); err2 == nil {
+				models, err, base = ms, nil, base+"/v1"
+			}
+		}
 		return funcMsg(func(m *model) tea.Cmd {
 			if err != nil {
 				return tea.Batch(m.say("Could not connect to "+base+": "+err.Error(), "error"), func() tea.Msg {
@@ -131,18 +207,21 @@ func (m *model) testServer(base, key, name string) tea.Cmd {
 				if n == "" {
 					n = name
 				}
-				return m.saveServer(base, key, n, models)
+				return m.saveServer(base, key, n, models, p.ID, keyEnv)
 			}}
 			return nil
 		})
 	})
 }
 
-func (m *model) saveServer(base, key, name string, models []provider.ModelInfo) tea.Cmd {
+func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, preset, keyEnv string) tea.Cmd {
 	s := m.o.Settings
-	p := config.Provider{Name: name, Kind: "openai", BaseURL: base}
+	p := config.Provider{Name: name, Kind: "openai", BaseURL: base, Preset: preset}
 	keyMsg := ""
-	if key != "" {
+	if keyEnv != "" {
+		p.KeyEnv = keyEnv
+		keyMsg = " The key is read from $" + keyEnv + "."
+	} else if key != "" {
 		if err := config.SetKey(name, key); err != nil {
 			return m.say("Could not store the key: "+err.Error(), "error")
 		}

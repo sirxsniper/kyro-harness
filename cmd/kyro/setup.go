@@ -22,30 +22,6 @@ func termWidth() int {
 	return 100
 }
 
-type found struct {
-	name, url string
-	models    []provider.ModelInfo
-}
-
-// detectLocal looks for model servers on this machine.
-func detectLocal() []found {
-	cands := []struct{ name, url string }{
-		{"Ollama", "http://localhost:11434/v1"},
-		{"LM Studio", "http://localhost:1234/v1"},
-		{"llama.cpp", "http://localhost:8080/v1"},
-	}
-	var out []found
-	for _, c := range cands {
-		ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
-		ms, err := provider.New(c.url, "").Models(ctx)
-		cancel()
-		if err == nil && len(ms) > 0 {
-			out = append(out, found{c.name, c.url, ms})
-		}
-	}
-	return out
-}
-
 func runSetup() error {
 	s, err := config.Load()
 	if err != nil {
@@ -54,74 +30,97 @@ func runSetup() error {
 	tui.Say("title", "Welcome to Kyro Harness. Two questions and you are ready.")
 	fmt.Println()
 
-	local := detectLocal()
+	local := provider.DetectLocal(800 * time.Millisecond)
 	var opts, details []string
 	for _, f := range local {
-		opts = append(opts, f.name+" on this machine")
-		details = append(details, fmt.Sprintf("%s · %d models found", f.url, len(f.models)))
+		opts = append(opts, f.Preset.Name+" on this machine")
+		details = append(details, fmt.Sprintf("%s · %d models found", f.Preset.BaseURL, len(f.Models)))
 	}
-	opts = append(opts, "OpenAI-compatible server", "Anthropic API", "OpenAI API")
-	details = append(details, "dgpp, llama.cpp, vLLM, SGLang, Ollama, LM Studio", "needs an API key", "needs an API key")
+	opts = append(opts, "Kyro", "A cloud provider", "An open-source server", provider.CustomPreset.Name)
+	details = append(details, "your Kyro console: its address and an API key",
+		"OpenAI, Anthropic, Google Gemini, xAI, DeepSeek, Mistral, Qwen, OpenRouter, Groq and more",
+		"llama.cpp, Ollama, LM Studio, vLLM, SGLang, LocalAI, Jan and more, here or on another machine",
+		provider.CustomPreset.Detail)
 	i, err := tui.Choose("1/2  Which model server?", "", opts, details)
 	if err != nil {
 		return err
 	}
 
-	var base, name, keyEnvHint string
-	needKey := false
+	var pre provider.Preset
+	var base string
 	switch {
 	case i < len(local):
-		base = local[i].url
-		name = strings.ToLower(strings.ReplaceAll(local[i].name, " ", ""))
-		name = strings.ReplaceAll(name, ".", "")
-	case opts[i] == "Anthropic API":
-		base, name, needKey, keyEnvHint = "https://api.anthropic.com/v1", "anthropic", true, "ANTHROPIC_API_KEY"
-	case opts[i] == "OpenAI API":
-		base, name, needKey, keyEnvHint = "https://api.openai.com/v1", "openai", true, "OPENAI_API_KEY"
-	default:
-		for {
-			base, err = tui.Input("Server address", "http://localhost:8080/v1")
-			if err != nil {
-				return err
-			}
-			base = normaliseBase(base)
-			if u, e := url.Parse(base); e == nil && u.Host != "" {
-				break
-			}
-			tui.Say("warn", "That does not look like an address, e.g. http://10.0.0.20:8888/v1")
+		pre, base = local[i].Preset, local[i].Preset.BaseURL
+	case opts[i] == "Kyro":
+		pre, _ = provider.PresetByID("kyro")
+	case opts[i] == "A cloud provider", opts[i] == "An open-source server":
+		group := provider.GroupCloud
+		if opts[i] == "An open-source server" {
+			group = provider.GroupLocal
 		}
+		list := provider.InGroup(group)
+		var po, pd []string
+		for _, p := range list {
+			po, pd = append(po, p.Name), append(pd, p.Detail)
+		}
+		j, err := tui.Choose("Which one?", "", po, pd)
+		if err != nil {
+			return err
+		}
+		pre, base = list[j], list[j].BaseURL
+	default:
+		pre = provider.CustomPreset
+	}
+	for base == "" {
+		def := "http://localhost:8080/v1"
+		if pre.Port > 0 {
+			def = fmt.Sprintf("localhost:%d", pre.Port)
+		} else if pre.ID == "kyro" {
+			def = ""
+		}
+		typed, err := tui.Input("Address of the "+pre.Name+" server (an IP, host:port or URL)", def)
+		if err != nil {
+			return err
+		}
+		base = provider.NormaliseAddress(typed, pre.Port)
+		if u, e := url.Parse(base); e != nil || u.Host == "" {
+			tui.Say("warn", "That does not look like an address, e.g. 192.168.1.20:8080 or https://gateway.example.com/v1")
+			base = ""
+		}
+	}
+	name := pre.ID
+	if name == provider.CustomPreset.ID {
 		if u, e := url.Parse(base); e == nil {
 			name = strings.Split(u.Hostname(), ".")[0]
 		}
 	}
 
-	key := ""
-	if needKey {
-		key = os.Getenv(keyEnvHint)
-		if key == "" {
-			key, err = tui.Input("API key (kept in the system key store)", "")
-			if err != nil {
-				return err
-			}
-		} else {
-			tui.Say("ok", "Using the key from "+keyEnvHint)
+	key, keyEnv := "", ""
+	switch {
+	case pre.KeyEnv != "" && pre.Group != provider.GroupLocal && os.Getenv(pre.KeyEnv) != "":
+		key, keyEnv = os.Getenv(pre.KeyEnv), pre.KeyEnv
+		tui.Say("ok", "Using the key from $"+pre.KeyEnv)
+	case pre.NeedsKey():
+		key, err = tui.Input("API key (kept in the system key store)", "")
+		if err != nil {
+			return err
 		}
-	} else if i >= len(local) {
+	case i >= len(local):
 		key, _ = tui.Input("API key, if the server needs one", "none")
 		if key == "none" {
 			key = ""
 		}
 	}
 
-	c := provider.New(base, key)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	models, err := c.Models(ctx)
+	models, found, err := provider.Discover(ctx, base, key)
 	cancel()
 	if err != nil {
 		tui.Say("error", "Could not connect: "+err.Error())
 		tui.Say("dim", "Check the address and that the server is running, then run kyro setup again.")
 		return tui.ErrCancelled
 	}
+	base = found
 	tui.Say("ok", fmt.Sprintf("Connected, %d models available", len(models)))
 
 	var model provider.ModelInfo
@@ -163,10 +162,10 @@ func runSetup() error {
 	if name == "" {
 		name = "local"
 	}
-	p := config.Provider{Name: name, Kind: "openai", BaseURL: base}
+	p := config.Provider{Name: name, Kind: "openai", BaseURL: base, Preset: pre.ID}
 	if key != "" {
-		if needKey && os.Getenv(keyEnvHint) == key {
-			p.KeyEnv = keyEnvHint
+		if keyEnv != "" {
+			p.KeyEnv = keyEnv
 		} else if err := config.SetKey(name, key); err == nil {
 			p.KeyName = name
 		} else {
@@ -191,15 +190,4 @@ func runSetup() error {
 	tui.Say("ok", "Saved to "+config.SettingsPath()+". Type kyro in any project to start.")
 	fmt.Println()
 	return nil
-}
-
-func normaliseBase(b string) string {
-	b = strings.TrimSpace(strings.TrimRight(b, "/"))
-	if !strings.Contains(b, "://") {
-		b = "http://" + b
-	}
-	if u, err := url.Parse(b); err == nil && (u.Path == "" || u.Path == "/") {
-		b += "/v1"
-	}
-	return b
 }
