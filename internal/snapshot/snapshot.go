@@ -4,7 +4,9 @@ package snapshot
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +20,35 @@ type Store struct {
 	root, dir string
 	ok        bool
 	mu        sync.Mutex
+	// Reason says why snapshots are off, when they are.
+	Reason string
+}
+
+// maxFiles is the most files a folder may hold for snapshots to stay quick.
+const maxFiles = 30000
+
+// tooBig counts files (skipping the usual heavy folders) and stops early.
+func tooBig(root string) bool {
+	n := 0
+	skip := map[string]bool{".git": true, "node_modules": true, ".venv": true, "venv": true, "__pycache__": true, ".next": true, ".nuxt": true, ".cache": true, "target": true}
+	errStop := errors.New("stop")
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if p != root && skip[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		n++
+		if n > maxFiles {
+			return errStop
+		}
+		return nil
+	})
+	return errors.Is(err, errStop)
 }
 
 // Entry is one snapshot.
@@ -45,6 +76,16 @@ target/
 func Open(root, dir string) *Store {
 	s := &Store{root: root, dir: dir}
 	if _, err := exec.LookPath("git"); err != nil {
+		s.Reason = "git is not installed"
+		return s
+	}
+	clean := filepath.Clean(root)
+	if home, err := os.UserHomeDir(); (err == nil && filepath.Clean(home) == clean) || clean == "/" || clean == filepath.VolumeName(clean)+`\` {
+		s.Reason = "this is the home folder or the top of the disk"
+		return s
+	}
+	if tooBig(root) {
+		s.Reason = fmt.Sprintf("the folder has more than %d files", maxFiles)
 		return s
 	}
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
@@ -68,29 +109,54 @@ func Open(root, dir string) *Store {
 // Available reports whether snapshots work here.
 func (s *Store) Available() bool { return s != nil && s.ok }
 
+// gitTimeout keeps a slow snapshot from ever holding up the work.
+const gitTimeout = 15 * time.Second
+
 func (s *Store) git(args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"--git-dir=" + s.dir, "--work-tree=" + s.root}, args...)...)
+	return s.gitCtx(context.Background(), args...)
+}
+
+// gitCtx runs git, stopping when ctx ends (Esc) or after gitTimeout.
+func (s *Store) gitCtx(parent context.Context, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, gitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir=" + s.dir, "--work-tree=" + s.root}, args...)...)
 	cmd.Dir = s.root
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
+		if parent.Err() != nil {
+			return "", parent.Err()
+		}
+		if ctx.Err() != nil {
+			// Too slow for this folder: turn snapshots off for the session.
+			s.ok = false
+			s.Reason = "snapshots took too long in this folder"
+			return "", errors.New(s.Reason)
+		}
 		return "", errors.New(strings.TrimSpace(errb.String()))
 	}
 	return strings.TrimSpace(out.String()), nil
 }
 
 // Tree returns an id for the current content of the project ("" if unknown).
-func (s *Store) Tree() string {
+func (s *Store) Tree() string { return s.TreeCtx(context.Background()) }
+
+// TreeCtx is Tree that stops when ctx ends.
+func (s *Store) TreeCtx(ctx context.Context) string {
 	if !s.Available() {
 		return ""
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.git("add", "-A", "--ignore-errors", "."); err != nil {
+	if !s.ok {
 		return ""
 	}
-	t, err := s.git("write-tree")
+	if _, err := s.gitCtx(ctx, "add", "-A", "--ignore-errors", "."); err != nil {
+		return ""
+	}
+	t, err := s.gitCtx(ctx, "write-tree")
 	if err != nil {
 		return ""
 	}
@@ -98,11 +164,11 @@ func (s *Store) Tree() string {
 }
 
 // Take records the current files with a label and returns the snapshot id.
-func (s *Store) Take(label string) (string, error) {
+func (s *Store) Take(ctx context.Context, label string) (string, error) {
 	if !s.Available() {
 		return "", errors.New("snapshots need git")
 	}
-	tree := s.Tree()
+	tree := s.TreeCtx(ctx)
 	if tree == "" {
 		return "", errors.New("could not read the project files")
 	}

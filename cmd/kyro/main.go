@@ -92,39 +92,39 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if !config.Exists() {
-		if headless {
-			return errors.New("Kyro is not set up yet: run kyro once without -p, or kyro setup")
-		}
-		if err := runSetup(); err != nil {
-			return err
-		}
-	}
 	s, err := config.Load()
 	if err != nil {
 		return err
 	}
 
-	// Folder trust
-	if !config.IsTrusted(root) {
-		if headless {
-			if !*trust {
-				return fmt.Errorf("this folder is not trusted yet: run kyro here once, or pass --trust")
-			}
-			config.Trust(root)
-		} else if err := askTrust(root); err != nil {
-			return err
+	// Folder trust: headless needs it settled up front; the screen asks inside.
+	trusted := config.IsTrusted(root)
+	if headless && !trusted {
+		if !*trust {
+			return fmt.Errorf("this folder is not trusted yet: run kyro here once, or pass --trust")
 		}
+		config.Trust(root)
+		trusted = true
 	}
 
-	// Model
+	// Model: the screen opens without one and connects inside.
 	ref := s.Model
 	if *modelFlag != "" {
 		ref = parseModelFlag(*modelFlag, s)
 	}
-	main, err := connectModel(s, ref)
-	if err != nil {
-		return err
+	needsModel := len(s.Providers) == 0
+	var main agent.Model
+	startNotice := ""
+	if needsModel {
+		if headless {
+			return errors.New("no model server is set up yet: run kyro once and connect one")
+		}
+	} else if main, err = connectModel(s, ref); err != nil {
+		if headless {
+			return err
+		}
+		startNotice = err.Error() + " Send a message to try again, or /config → Servers and keys."
+		main = agent.Model{}
 	}
 
 	permMode := permission.Ask
@@ -140,16 +140,29 @@ func run() error {
 	}
 
 	slug := config.ProjectSlug(root)
-	notesName, notes, userNotes := agent.ProjectNotes(root, config.Path("KYRO.md"))
 	memDir := config.Path("memory", slug)
 	memory := tools.LoadMemory(memDir, 6000)
 	shell := tools.DefaultShell()
-	system := agent.SystemPrompt(root, shell, notesName, notes, userNotes, memory)
-	rules := config.ProjectRules(root)
-	rules.Allow = append(rules.Allow, s.Permissions.Allow...)
-	rules.Ask = append(rules.Ask, s.Permissions.Ask...)
-	rules.Deny = append(rules.Deny, s.Permissions.Deny...)
-	cmds := commands.Load(config.Path("commands"), filepath.Join(root, ".kyro", "commands"))
+	// The folder's own files count only once it is trusted.
+	project := func() (notesName, notes, system string, rules config.Rules, cmds map[string]*commands.Command) {
+		var userNotes string
+		if config.IsTrusted(root) {
+			notesName, notes, userNotes = agent.ProjectNotes(root, config.Path("KYRO.md"))
+			rules = config.ProjectRules(root)
+			cmds = commands.Load(config.Path("commands"), filepath.Join(root, ".kyro", "commands"))
+		} else {
+			if b, err := os.ReadFile(config.Path("KYRO.md")); err == nil {
+				userNotes = strings.TrimSpace(string(b))
+			}
+			cmds = commands.Load(config.Path("commands"), "")
+		}
+		rules.Allow = append(rules.Allow, s.Permissions.Allow...)
+		rules.Ask = append(rules.Ask, s.Permissions.Ask...)
+		rules.Deny = append(rules.Deny, s.Permissions.Deny...)
+		system = agent.SystemPrompt(root, shell, notesName, notes, userNotes, memory)
+		return
+	}
+	notesName, notes, system, rules, cmds := project()
 
 	sessDir := config.Path("sessions", slug)
 	var log *session.Log
@@ -178,8 +191,10 @@ func run() error {
 		MemDir: memDir, TmpDir: config.Path("tmp", slug), Shell: shell,
 		MaxSubagents: s.Subagents(),
 	}
-	if v := pickVision(s, main); v != nil {
-		cfg.Vision = v
+	if main.Client != nil {
+		if v := pickVision(s, main); v != nil {
+			cfg.Vision = v
+		}
 	}
 	if s.SubagentModel.Model != "" {
 		if sm, err := connectModel(s, s.SubagentModel); err == nil {
@@ -196,13 +211,29 @@ func run() error {
 	if resumed != nil {
 		a.LoadMessages(resumed)
 	}
-	printStart(root, s, main, permMode, notesName, len(memory), len(cmds), sessDir, resumed != nil)
+	var locals []tui.LocalServer
+	if needsModel {
+		for _, f := range detectLocal() {
+			locals = append(locals, tui.LocalServer{Name: f.name, URL: f.url, Models: len(f.models)})
+		}
+	}
+	printStart(root, main, permMode, resumed != nil)
 	if permMode == permission.Full {
 		fmt.Println(fullBannerText())
 	}
 	return tui.Run(bridge, tui.Options{
 		Agent: a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
 		NotesName: notesName, MemoryCount: len(memory), MCPCount: 1, SkillCount: 0,
+		Untrusted: !trusted, NeedsModel: needsModel, StartNotice: startNotice, Locals: locals,
+		OnTrust: func() (tui.TrustResult, error) {
+			if err := config.Trust(root); err != nil {
+				return tui.TrustResult{}, err
+			}
+			nn, nt, sys, rl, cm := project()
+			a.UpdateProject(sys, permission.Rules{Allow: rl.Allow, Ask: rl.Ask, Deny: rl.Deny}, agent.ChecksFromNotes(nt))
+			return tui.TrustResult{Commands: cm, NotesName: nn, MemoryCount: len(memory)}, nil
+		},
+		Reconnect:  func() (agent.Model, error) { return connectModel(s, s.Model) },
 		ListModels: func(ctx context.Context) []tui.ModelChoice { return listModels(ctx, s) },
 		UseModel: func(c tui.ModelChoice) (agent.Model, error) {
 			m, err := connectModel(s, config.ModelRef{Provider: c.Provider, Model: c.Info.ID})
@@ -382,46 +413,30 @@ func askTrust(root string) error {
 	return config.Trust(root)
 }
 
-func printStart(root string, s *config.Settings, m agent.Model, mode permission.Mode, notesName string, mem, ncmd int, sessDir string, resumed bool) {
+func printStart(root string, m agent.Model, mode permission.Mode, resumed bool) {
 	home, _ := os.UserHomeDir()
 	shown := root
 	if home != "" && strings.HasPrefix(root, home) {
 		shown = "~" + strings.TrimPrefix(root, home)
 	}
-	modeLine := map[permission.Mode]string{permission.Ask: "Ask · shift+tab for Auto", permission.Auto: "Auto · shift+tab for Ask", permission.Full: "Full · this session only"}[mode]
-	ctxNote := ""
-	if m.Info.Context > 0 {
-		ctxNote = fmt.Sprintf(" · %dk context", m.Info.Context/1000)
-	}
-	project := []string{}
-	if notesName != "" {
-		project = append(project, notesName)
-	}
-	project = append(project, fmt.Sprintf("%d commands", ncmd), fmt.Sprintf("memory %d", mem))
-	info := []string{
-		tui.Bold("Kyro Harness") + " " + tui.Dim(version.Version),
-		"",
-		tui.Dim("model    ") + m.Info.ID + tui.Dim(" · "+m.Provider+ctxNote),
-		tui.Dim("folder   ") + shown,
-		tui.Dim("mode     ") + modeLine,
-		tui.Dim("project  ") + strings.Join(project, tui.Dim(" · ")),
-	}
-	width := termWidth()
-	tui.Header(info, width)
-	if resumed {
-		tui.Say("ok", "Reopened the last session in this folder.")
-	} else if list := session.List(sessDir); len(list) > 0 {
-		fmt.Println("  " + tui.Bold("Recent sessions"))
-		for i, si := range list {
-			if i == 3 {
-				break
-			}
-			fmt.Printf("    %-18s %-44s %s\n", si.Started.Format("Mon 2 Jan 15:04"), si.Title, tui.Dim(fmt.Sprintf("%d turns", si.Turns)))
+	modeName := map[permission.Mode]string{permission.Ask: "Ask", permission.Auto: "Auto", permission.Full: "Full"}[mode]
+	modelLine := tui.Warn("no model connected")
+	if m.Client != nil {
+		modelLine = m.Info.ID + tui.Dim(" · "+m.Provider)
+		if m.Info.Context > 0 {
+			modelLine += tui.Dim(fmt.Sprintf(" · %dk context", m.Info.Context/1000))
 		}
-		fmt.Println("  " + tui.Dim("/resume or kyro --continue to open one"))
 	}
-	fmt.Println("\n  " + tui.Dim("Tips  ") + tui.Accent("/init") + tui.Dim(" writes a KYRO.md   ") + tui.Accent("/plan") + tui.Dim(" plans first   ") + tui.Accent("esc") + tui.Dim(" stops Kyro   ") + tui.Accent("/help") + tui.Dim(" keys and commands"))
-	fmt.Println()
+	info := []string{
+		tui.Bold("Kyro Harness") + "  " + tui.Dim(version.Version),
+		modelLine,
+		shown + tui.Dim(" · "+modeName),
+	}
+	tips := tui.Dim("/ commands · /config settings · shift+tab mode · esc stop")
+	if resumed {
+		tips = tui.Dim("Reopened the last session · ") + tips
+	}
+	tui.Header(info, tips, termWidth())
 }
 
 func fullBannerText() string {

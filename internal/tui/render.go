@@ -301,39 +301,61 @@ func kfmt(n int) string {
 	return fmt.Sprint(n)
 }
 
-// Banner is the start screen logo and details.
-func Banner(info []string, width int) string {
-	b := sAccent
-	k := lipgloss.NewStyle().Bold(true)
-	bracketL := []string{"███╗", "██╔╝", "██║ ", "██║ ", "███╗", "╚══╝"}
-	kk := []string{"██╗  ██╗", "██║ ██╔╝", "█████╔╝ ", "██╔═██╗ ", "██║  ██╗", "╚═╝  ╚═╝"}
-	bracketR := []string{"███╗", " ██║", " ██║", " ██║", "███║", "╚══╝"}
-	yro := []string{
-		"██╗   ██╗██████╗  ██████╗ ",
-		"╚██╗ ██╔╝██╔══██╗██╔═══██╗",
-		" ╚████╔╝ ██████╔╝██║   ██║",
-		"  ╚██╔╝  ██╔══██╗██║   ██║",
-		"   ██║   ██║  ██║╚██████╔╝",
-		"   ╚═╝   ╚═╝  ╚═╝ ╚═════╝ ",
-	}
-	var rows []string
-	art := width >= 90
-	for i := 0; i < 6; i++ {
-		line := ""
-		if art {
-			line = "  " + b.Render(bracketL[i]) + " " + k.Render(kk[i]) + b.Render(bracketR[i]) + b.Render(yro[i]) + "   "
+// glyphs draw [K]YRO in a 6-pixel-high block font. Two pixel rows share one
+// terminal row (▀ ▄ █), so the logo is three lines tall and renders cleanly
+// in any font.
+var glyphs = []struct {
+	rows  [6]string
+	style lipgloss.Style
+}{
+	{[6]string{"###", "#..", "#..", "#..", "#..", "###"}, lipgloss.NewStyle().Foreground(cAccent)},
+	{[6]string{"#...#", "#..#.", "###..", "#.#..", "#..#.", "#...#"}, lipgloss.NewStyle().Bold(true)},
+	{[6]string{"###", "..#", "..#", "..#", "..#", "###"}, lipgloss.NewStyle().Foreground(cAccent)},
+	{[6]string{"#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."}, lipgloss.NewStyle().Foreground(cAccent)},
+	{[6]string{"####.", "#...#", "####.", "#.#..", "#..#.", "#...#"}, lipgloss.NewStyle().Foreground(cAccent)},
+	{[6]string{".###.", "#...#", "#...#", "#...#", "#...#", ".###."}, lipgloss.NewStyle().Foreground(cAccent)},
+}
+
+// Logo returns the three lines of the [K]YRO logo.
+func Logo() []string {
+	lines := make([]string, 3)
+	for gi, g := range glyphs {
+		for r := 0; r < 3; r++ {
+			top, bot := g.rows[r*2], g.rows[r*2+1]
+			var b strings.Builder
+			for c := 0; c < len(top); c++ {
+				t, u := top[c] == '#', bot[c] == '#'
+				switch {
+				case t && u:
+					b.WriteString("█")
+				case t:
+					b.WriteString("▀")
+				case u:
+					b.WriteString("▄")
+				default:
+					b.WriteString(" ")
+				}
+			}
+			sep := " "
+			if gi == len(glyphs)-1 {
+				sep = ""
+			}
+			lines[r] += g.style.Render(b.String()) + sep
 		}
+	}
+	return lines
+}
+
+// Banner puts the logo beside up to three lines of details.
+func Banner(info []string, width int) string {
+	logo := Logo()
+	var rows []string
+	for i := 0; i < 3; i++ {
+		line := "  " + logo[i] + "    "
 		if i < len(info) {
 			line += info[i]
 		}
 		rows = append(rows, line)
-	}
-	for i := 6; i < len(info); i++ {
-		pad := ""
-		if art {
-			pad = strings.Repeat(" ", 2+4+1+8+4+26+3)
-		}
-		rows = append(rows, pad+info[i])
 	}
 	return strings.Join(rows, "\n")
 }

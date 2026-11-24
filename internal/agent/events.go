@@ -55,6 +55,7 @@ type Stats struct {
 	CachePct   int
 	Phase      string // workflow phase, if any
 	Unverified bool
+	Stage      string // what is happening before tokens arrive: "snapshot", "waiting"
 }
 
 // PermissionRequest asks the user to allow a tool call.

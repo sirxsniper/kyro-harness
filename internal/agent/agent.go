@@ -28,6 +28,37 @@ type Model struct {
 	Info     provider.ModelInfo
 }
 
+// ErrNoModel means no model is connected yet.
+var ErrNoModel = errors.New("no model connected yet")
+
+// HasModel reports whether a model is connected.
+func (a *Agent) HasModel() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg.Main.Client != nil
+}
+
+// UpdateProject applies the project's files after the folder is trusted.
+func (a *Agent) UpdateProject(system string, rules permission.Rules, checks []string) {
+	a.mu.Lock()
+	a.cfg.System = system
+	a.cfg.Checks = checks
+	a.mu.Unlock()
+	a.env.Checks = checks
+	a.checker.Rules.Allow = rules.Allow
+	a.checker.Rules.Ask = rules.Ask
+	a.checker.Rules.Deny = rules.Deny
+}
+
+// EffortActive reports the effort sent to the model, or "" when the server
+// does not report effort levels (its own default applies).
+func (a *Agent) EffortActive() string {
+	if contains(a.cfg.Main.Info.EffortLevels, a.cfg.Effort) {
+		return a.cfg.Effort
+	}
+	return ""
+}
+
 // Config sets up an agent.
 type Config struct {
 	Root           string
@@ -78,6 +109,8 @@ type Agent struct {
 	subMu    sync.Mutex
 	subSlots chan struct{} // one token per subagent allowed to run
 	subLimit int
+
+	snapWarned bool
 }
 
 // SetSubagents changes how many subagents may run at once (0 = off).
@@ -245,9 +278,23 @@ func (a *Agent) RunCommand(ctx context.Context, c *commands.Command, args string
 }
 
 func (a *Agent) turn(ctx context.Context, input string, readOnly bool) error {
-	if a.cfg.Snap != nil && a.cfg.Snap.Available() && a.sub == "" {
-		if id, err := a.cfg.Snap.Take("before: " + firstLine(input, 60)); err == nil {
-			a.turnSnaps = append(a.turnSnaps, id)
+	if a.cfg.Snap != nil && a.sub == "" {
+		if a.cfg.Snap.Available() {
+			st := a.stats()
+			st.Working, st.Stage = true, "snapshot"
+			a.ui.Event(Event{Kind: EvStats, Stats: st})
+			if id, err := a.cfg.Snap.Take(ctx, "before: "+firstLine(input, 60)); err == nil {
+				a.turnSnaps = append(a.turnSnaps, id)
+			}
+			if ctx.Err() != nil {
+				a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
+				return nil
+			}
+		}
+		if !a.cfg.Snap.Available() && !a.snapWarned {
+			a.snapWarned = true
+			a.env.Tree = nil
+			a.ui.Event(Event{Kind: EvNotice, Text: "Snapshots are off here (" + a.cfg.Snap.Reason + "), so /undo cannot restore files in this folder.", Level: "warn"})
 		}
 	}
 	a.add(provider.Message{Role: "user", Content: input})
@@ -323,7 +370,12 @@ func (a *Agent) turn(ctx context.Context, input string, readOnly bool) error {
 
 // call sends the conversation to the model and streams the reply.
 func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
+	a.mu.Lock()
 	m := a.cfg.Main
+	a.mu.Unlock()
+	if m.Client == nil {
+		return nil, ErrNoModel
+	}
 	msgs := append([]provider.Message{{Role: "system", Content: a.cfg.System}}, a.Messages()...)
 	req := provider.Request{
 		Model: m.Info.ID, Messages: msgs, Tools: a.toolDefs(),
@@ -335,7 +387,21 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	st := a.stats()
 	st.Working = true
 	st.LiveTPS = 0
+	st.Stage = "waiting"
 	a.ui.Event(Event{Kind: EvStats, Stats: st})
+
+	// Say so if the server stays silent for a long time.
+	var gotFirst sync.Once
+	firstCh := make(chan struct{})
+	go func() {
+		select {
+		case <-firstCh:
+		case <-ctx.Done():
+		case <-time.After(45 * time.Second):
+			a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("No reply from %s yet after 45 seconds. It may be busy, loading the model, or offline. Esc to stop.", m.Info.ID), Level: "warn", Sub: a.sub})
+		}
+	}()
+	defer gotFirst.Do(func() { close(firstCh) })
 
 	var first time.Time
 	chunks := 0
@@ -344,6 +410,9 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		now := time.Now()
 		if first.IsZero() {
 			first = now
+			gotFirst.Do(func() { close(firstCh) })
+			st.Stage = ""
+			a.ui.Event(Event{Kind: EvStats, Stats: st})
 		}
 		chunks++
 		if d.Reasoning != "" {

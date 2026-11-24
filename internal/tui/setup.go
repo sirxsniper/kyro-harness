@@ -126,11 +126,16 @@ func Say(kind, text string) {
 	}
 }
 
-// Header prints the start screen.
-func Header(info []string, width int) {
+// Header clears the terminal and prints the start screen.
+func Header(info []string, tips string, width int) {
+	fmt.Print("\x1b[H\x1b[2J\x1b[3J")
 	fmt.Println()
 	fmt.Println(Banner(info, width))
 	fmt.Println()
+	if tips != "" {
+		fmt.Println("  " + tips)
+		fmt.Println()
+	}
 }
 
 // Styles exposed for the main program's start screen.

@@ -10,22 +10,31 @@ import (
 )
 
 // Bridge connects the agent (running in the background) to the screen.
-type Bridge struct{ p *tea.Program }
+// Everything goes through one ordered queue that never blocks the sender, so
+// the agent can report from any goroutine, the screen's own included.
+type Bridge struct {
+	p *tea.Program
+	q chan tea.Msg
+}
 
-// Event forwards an agent event to the screen.
-func (b *Bridge) Event(e agent.Event) {
-	if b.p != nil {
-		b.p.Send(evMsg(e))
+// NewBridge makes a bridge; call Run with it.
+func NewBridge() *Bridge { return &Bridge{q: make(chan tea.Msg, 1<<14)} }
+
+func (b *Bridge) send(m tea.Msg) {
+	select {
+	case b.q <- m:
+	default:
+		// The queue is full only if the screen is gone; drop rather than hang.
 	}
 }
 
+// Event forwards an agent event to the screen.
+func (b *Bridge) Event(e agent.Event) { b.send(evMsg(e)) }
+
 // Permission shows the permission box and waits for the answer.
 func (b *Bridge) Permission(ctx context.Context, r agent.PermissionRequest) agent.PermissionAnswer {
-	if b.p == nil {
-		return agent.PermissionAnswer{}
-	}
 	ch := make(chan agent.PermissionAnswer, 1)
-	b.p.Send(permMsg{req: r, reply: ch})
+	b.send(permMsg{req: r, reply: ch})
 	select {
 	case a := <-ch:
 		return a
@@ -36,11 +45,8 @@ func (b *Bridge) Permission(ctx context.Context, r agent.PermissionRequest) agen
 
 // Ask shows a question and waits for the answer.
 func (b *Bridge) Ask(ctx context.Context, q tools.Question) (string, error) {
-	if b.p == nil {
-		return "", context.Canceled
-	}
 	ch := make(chan string, 1)
-	b.p.Send(askMsg{q: q, reply: ch})
+	b.send(askMsg{q: q, reply: ch})
 	select {
 	case a := <-ch:
 		return a, nil
@@ -49,16 +55,24 @@ func (b *Bridge) Ask(ctx context.Context, q tools.Question) (string, error) {
 	}
 }
 
-// NewBridge makes a bridge; call Run with it.
-func NewBridge() *Bridge { return &Bridge{} }
-
 // Run shows the screen until the user quits. The agent in o must have been
 // created with the same bridge as its UI.
 func Run(b *Bridge, o Options) error {
 	m := newModel(o)
 	p := tea.NewProgram(m)
 	b.p = p
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case msg := <-b.q:
+				p.Send(msg)
+			case <-done:
+				return
+			}
+		}
+	}()
 	_, err := p.Run()
-	b.p = nil
+	close(done)
 	return err
 }

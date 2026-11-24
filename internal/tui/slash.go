@@ -81,9 +81,11 @@ func (m *model) slash(text string) tea.Cmd {
 		a := m.a
 		m.running = true
 		m.started = time.Now()
+		m.turnID++
+		id := m.turnID
 		return tea.Batch(tick(), func() tea.Msg {
 			err := a.Compact(context.Background(), args)
-			return turnDoneMsg{err: err}
+			return turnDoneMsg{err: err, id: id}
 		})
 	case "undo":
 		if m.running {

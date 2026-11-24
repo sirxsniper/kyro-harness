@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,7 +15,7 @@ func TestTakeAndRestore(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(root, "a.txt"), []byte("one"), 0o644)
 	t1 := s.Tree()
-	id, err := s.Take("turn 1")
+	id, err := s.Take(context.Background(), "turn 1")
 	if err != nil {
 		t.Fatal(err)
 	}

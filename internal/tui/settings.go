@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -310,48 +311,7 @@ func (m *model) configServers() tea.Cmd {
 }
 
 func (m *model) addServer() tea.Cmd {
-	s := m.o.Settings
-	m.input = &inputState{label: "Server address", hint: "OpenAI-compatible, e.g. http://10.0.0.20:8888/v1 · https://api.anthropic.com/v1 · https://api.openai.com/v1", onSubmit: func(addr string) tea.Cmd {
-		if addr == "" {
-			return nil
-		}
-		base := normaliseBase(addr)
-		m.input = &inputState{label: "Key for " + base, hint: "Leave empty if the server needs none.", mask: true, onSubmit: func(key string) tea.Cmd {
-			test := m.o.TestServer
-			return func() tea.Msg {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				models, err := test(ctx, base, key)
-				return funcMsg(func(m *model) tea.Cmd {
-					if err != nil {
-						return m.say("Could not connect to "+base+": "+err.Error(), "error")
-					}
-					def := hostName(base)
-					m.input = &inputState{label: fmt.Sprintf("Connected, %d models. Name this server", len(models)), text: def, onSubmit: func(name string) tea.Cmd {
-						name = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(name), " ", "-"))
-						if name == "" {
-							name = def
-						}
-						p := config.Provider{Name: name, Kind: "openai", BaseURL: base}
-						if key != "" {
-							if err := config.SetKey(name, key); err != nil {
-								return m.say("Could not store the key: "+err.Error(), "error")
-							}
-							p.KeyName = name
-						}
-						s.UpsertProvider(p)
-						var lines []string
-						for _, mi := range models {
-							lines = append(lines, mi.ID+" · "+mi.Summary())
-						}
-						return tea.Batch(m.save(), m.say("Added "+name+". Detected: "+strings.Join(lines, "; ")+". Use /model to switch to it.", "ok"))
-					}}
-					return nil
-				})
-			}
-		}}
-		return nil
-	}}
+	m.pick = m.connectPicker()
 	return nil
 }
 
@@ -359,6 +319,9 @@ func hostName(base string) string {
 	h := strings.TrimPrefix(strings.TrimPrefix(base, "http://"), "https://")
 	h = strings.Split(h, "/")[0]
 	h = strings.Split(h, ":")[0]
+	if net.ParseIP(h) != nil || h == "localhost" {
+		return "server"
+	}
 	if parts := strings.Split(h, "."); len(parts) > 0 && parts[0] != "" {
 		if parts[0] == "api" && len(parts) > 1 {
 			return parts[1]

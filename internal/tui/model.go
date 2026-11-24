@@ -52,6 +52,14 @@ type Options struct {
 	SaveMode    func(m permission.Mode)
 	SaveAgents  func(n int)
 	TestServer  func(ctx context.Context, baseURL, key string) ([]provider.ModelInfo, error)
+
+	// Start-up inside the screen
+	Untrusted   bool                        // ask to trust the folder first
+	OnTrust     func() (TrustResult, error) // loads the folder's files once trusted
+	NeedsModel  bool                        // no server set up yet: open the connect step
+	StartNotice string                      // e.g. why the saved server could not be reached
+	Locals      []LocalServer               // servers found on this computer
+	Reconnect   func() (agent.Model, error) // try the saved model again
 }
 
 type evMsg agent.Event
@@ -63,7 +71,11 @@ type askMsg struct {
 	q     tools.Question
 	reply chan string
 }
-type turnDoneMsg struct{ err error }
+type turnDoneMsg struct {
+	err error
+	id  int
+}
+type forceStopMsg struct{ id int }
 type tickMsg time.Time
 type printMsg string
 type pickerMsg *picker
@@ -90,10 +102,11 @@ type pickItem struct {
 }
 
 type picker struct {
-	title  string
-	items  []pickItem
-	sel    int
-	onPick func(it pickItem) tea.Cmd
+	title    string
+	items    []pickItem
+	sel      int
+	onPick   func(it pickItem) tea.Cmd
+	required bool // esc quits instead of closing (folder trust)
 }
 
 type model struct {
@@ -122,6 +135,11 @@ type model struct {
 	turnStart  time.Time
 	waiting    []tea.Msg // questions from parallel subagents, shown one at a time
 	input      *inputState
+	turnID     int
+	stopping   bool
+	tabBase    string // what was typed before Tab started cycling
+	tabLast    string // what the last Tab filled in
+	tabIdx     int
 }
 
 // nextQuestion shows the next waiting permission or ask question.
@@ -158,14 +176,26 @@ func newModel(o Options) *model {
 	ta.FocusedStyle, ta.BlurredStyle = st, st
 	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("alt+enter", "ctrl+j"))
 	ta.Focus()
-	return &model{o: o, a: o.Agent, ta: ta, width: 100, stats: o.Agent.Stats(), histIdx: -1}
+	m := &model{o: o, a: o.Agent, ta: ta, width: 100, stats: o.Agent.Stats(), histIdx: -1}
+	switch {
+	case o.Untrusted:
+		m.pick = m.trustPicker()
+	case o.NeedsModel && !o.Agent.HasModel():
+		m.pick = m.connectPicker()
+	}
+	return m
 }
 
 func tick() tea.Cmd {
 	return tea.Tick(100*time.Millisecond, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
-func (m *model) Init() tea.Cmd { return textarea.Blink }
+func (m *model) Init() tea.Cmd {
+	if m.o.StartNotice != "" {
+		return tea.Batch(textarea.Blink, m.say(m.o.StartNotice, "warn"))
+	}
+	return textarea.Blink
+}
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -202,11 +232,22 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.ask = &askState{q: msg.q, reply: msg.reply}
 		return m, nil
+	case forceStopMsg:
+		if m.running && msg.id == m.turnID {
+			m.endRun()
+			return m, m.say("Stopped. Tell Kyro what to do differently.", "warn")
+		}
+		return m, nil
 	case turnDoneMsg:
-		m.running = false
-		m.cancel = nil
+		if msg.id != m.turnID {
+			return m, nil // a stopped turn finishing late
+		}
+		wasStopping := m.stopping
+		m.endRun()
 		var cmds []tea.Cmd
-		if msg.err != nil {
+		if wasStopping {
+			cmds = append(cmds, m.say("Stopped. Tell Kyro what to do differently.", "warn"))
+		} else if msg.err != nil {
 			cmds = append(cmds, tea.Println(renderNotice(agent.Event{Text: msg.err.Error(), Level: "error"}, m.width)))
 		}
 		if len(m.queued) > 0 {
@@ -299,9 +340,12 @@ func (m *model) startTurn(text string) tea.Cmd {
 	m.toolCount = 0
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
+	m.turnID++
+	m.stopping = false
+	id := m.turnID
 	a := m.a
 	return tea.Sequence(tea.Println(renderUser(text, m.width)), tea.Batch(tick(), func() tea.Msg {
-		return turnDoneMsg{err: a.Run(ctx, text)}
+		return turnDoneMsg{err: a.Run(ctx, text), id: id}
 	}))
 }
 
@@ -312,22 +356,27 @@ func (m *model) startCommand(c *commands.Command, args string) tea.Cmd {
 	m.toolCount = 0
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
+	m.turnID++
+	m.stopping = false
+	id := m.turnID
 	a := m.a
 	shown := "/" + c.Name
 	if args != "" {
 		shown += " " + args
 	}
 	return tea.Sequence(tea.Println(renderUser(shown, m.width)), tea.Batch(tick(), func() tea.Msg {
-		return turnDoneMsg{err: a.RunCommand(ctx, c, args)}
+		return turnDoneMsg{err: a.RunCommand(ctx, c, args), id: id}
 	}))
 }
 
 func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+c":
-		if m.running && m.cancel != nil {
-			m.cancel()
-			return m, tea.Println(renderNotice(agent.Event{Text: "Stopping…", Level: "warn"}, m.width))
+		if m.running {
+			if m.stopping {
+				return m, tea.Quit
+			}
+			return m, m.stop()
 		}
 		if m.ta.Value() != "" {
 			m.ta.Reset()
@@ -343,9 +392,11 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 	case "esc":
-		if m.running && m.cancel != nil {
-			m.cancel()
-			return m, tea.Println(renderNotice(agent.Event{Text: "Stopped. Tell Kyro what to do differently.", Level: "warn"}, m.width))
+		if m.running {
+			if m.stopping {
+				return m, nil
+			}
+			return m, m.stop()
 		}
 		if strings.HasPrefix(m.ta.Value(), "/") {
 			m.ta.Reset()
@@ -367,9 +418,7 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "tab":
-		if items := m.menuItems(); len(items) > 0 {
-			m.ta.SetValue("/" + items[clampSel(m.menuSel, len(items))].Name + " ")
-			m.ta.CursorEnd()
+		if m.completeCommand() {
 			return m, nil
 		}
 	case "up":
@@ -424,8 +473,24 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.queued = append(m.queued, text)
 			return m, tea.Println(sDim.Render("  Queued for when this step finishes: " + truncate(text, m.width-40)))
 		}
+		if !m.a.HasModel() {
+			if m.o.Reconnect != nil && len(m.o.Settings.Providers) > 0 {
+				if mm, err := m.o.Reconnect(); err == nil {
+					m.a.SetModel(mm)
+					m.stats = m.a.Stats()
+					return m, tea.Batch(m.say("Connected to "+mm.Provider+" · "+mm.Info.ID+".", "ok"), m.startTurn(text))
+				} else {
+					m.ta.SetValue(text)
+					return m, m.say("Still cannot reach the model server: "+err.Error()+". /config → Servers and keys to change it.", "error")
+				}
+			}
+			m.ta.SetValue(text)
+			m.pick = m.connectPicker()
+			return m, m.say("No model connected yet. Pick a server first; your message is kept.", "warn")
+		}
 		return m, m.startTurn(text)
 	}
+	m.tabBase = ""
 	var cmd tea.Cmd
 	m.ta, cmd = m.ta.Update(msg)
 	m.ta.SetHeight(min(max(m.ta.LineCount(), 1), 10))
@@ -433,6 +498,75 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.menuSel = 0
 	}
 	return m, cmd
+}
+
+// stop cancels the running turn; it is let go after 3 seconds whatever happens.
+func (m *model) stop() tea.Cmd {
+	m.stopping = true
+	if m.cancel != nil {
+		m.cancel()
+	}
+	id := m.turnID
+	return tea.Batch(m.say("Stopping…", "warn"), tea.Tick(3*time.Second, func(time.Time) tea.Msg { return forceStopMsg{id: id} }))
+}
+
+func (m *model) endRun() {
+	m.running = false
+	m.stopping = false
+	m.cancel = nil
+	m.activeTool = nil
+	m.thinking = false
+	m.live.Reset()
+	m.stats.Working = false
+	m.stats.Stage = ""
+}
+
+// completeCommand fills in a command after "/": one match completes it, several
+// complete their common start, and each further Tab moves to the next match.
+func (m *model) completeCommand() bool {
+	v := m.ta.Value()
+	if !strings.HasPrefix(v, "/") || strings.Contains(strings.TrimSpace(v), " ") {
+		return false
+	}
+	cycling := m.tabBase != "" && v == m.tabLast
+	base := v
+	if cycling {
+		base = m.tabBase
+	}
+	q := strings.TrimPrefix(strings.TrimSpace(base), "/")
+	var names []string
+	seen := map[string]bool{}
+	for _, it := range m.menuAll() {
+		if strings.HasPrefix(it.Name, q) && !seen[it.Name] {
+			seen[it.Name] = true
+			names = append(names, it.Name)
+		}
+	}
+	if len(names) == 0 {
+		return false
+	}
+	idx := 0
+	if cycling {
+		idx = (m.tabIdx + 1) % len(names)
+	} else if len(names) > 1 {
+		cp := names[0]
+		for _, n := range names[1:] {
+			for !strings.HasPrefix(n, cp) {
+				cp = cp[:len(cp)-1]
+			}
+		}
+		if len(cp) > len(q) {
+			m.ta.SetValue("/" + cp)
+			m.ta.CursorEnd()
+			m.tabBase = ""
+			return true
+		}
+	}
+	m.tabBase, m.tabIdx = base, idx
+	m.tabLast = "/" + names[idx] + " "
+	m.ta.SetValue(m.tabLast)
+	m.ta.CursorEnd()
+	return true
 }
 
 func clampSel(i, n int) int {
@@ -455,7 +589,7 @@ var sessionCommands = []menuItem{
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},
 	{"memory", "Memory notes", "PROJECT"}, {"jobs", "Background jobs", "PROJECT"},
 	{"accept", "Accept unverified work for now", "PROJECT"}, {"help", "Keys and commands", "PROJECT"},
-	{"exit", "Quit Kyro", "PROJECT"},
+	{"exit", "Quit Kyro", "PROJECT"}, {"quit", "Quit Kyro", "PROJECT"},
 }
 
 func (m *model) menuItems() []menuItem {
@@ -677,6 +811,9 @@ func (m *model) keyPicker(msg tea.KeyMsg) tea.Cmd {
 	case "down", "j":
 		p.sel = clampSel(p.sel+1, len(p.items))
 	case "esc", "ctrl+c", "q":
+		if p.required {
+			return tea.Quit
+		}
 		m.pick = nil
 	case "enter":
 		m.pick = nil
@@ -740,10 +877,17 @@ func (m *model) View() string {
 	}
 	if m.running && m.perm == nil && m.ask == nil {
 		state := "Working"
-		if m.thinking {
+		switch {
+		case m.stats.Stage == "snapshot":
+			state = "Saving a snapshot"
+		case m.stats.Stage == "waiting":
+			state = "Waiting for " + m.stats.Model
+		case m.thinking:
 			state = "Thinking"
-		} else if m.live.Len() > 0 {
+		case m.live.Len() > 0:
 			state = "Writing"
+		case m.activeTool != nil:
+			state = "Running " + label(m.activeTool.Tool)
 		}
 		b.WriteString(spin + " " + state + sDim.Render(fmt.Sprintf(" · %s · esc to stop", time.Since(m.started).Round(time.Second))) + "\n")
 	}
@@ -866,7 +1010,11 @@ func (m *model) statusBar() string {
 		pill = pillAsk.Render("ASK")
 	}
 	dot := sDim.Render(" · ")
-	left := []string{pill, s.Model}
+	modelName := s.Model
+	if !m.a.HasModel() {
+		modelName = sWarn.Render("no model connected")
+	}
+	left := []string{pill, modelName}
 	switch {
 	case m.running && s.LiveTPS > 0:
 		left = append(left, sDim.Render("writing ")+sAccent.Bold(true).Render(fmt.Sprintf("%.1f tok/s", s.LiveTPS)))
@@ -902,8 +1050,10 @@ func (m *model) statusBar() string {
 	if m.o.NotesName != "" {
 		l2 = append(l2, sDim.Render(m.o.NotesName))
 	}
-	if e := m.a.Effort(); e != "" {
+	if e := m.a.EffortActive(); e != "" {
 		l2 = append(l2, sDim.Render("reasoning "+e))
+	} else if m.a.HasModel() {
+		l2 = append(l2, sDim.Render("reasoning: server default"))
 	}
 	l2 = append(l2, sDim.Render(fmt.Sprintf("subagents %d", m.a.Subagents())))
 	if br := gitBranch(m.o.Root); br != "" {
