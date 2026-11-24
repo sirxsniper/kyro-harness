@@ -160,8 +160,13 @@ func toolLook(tool string) (string, lipgloss.TerminalColor) {
 	return "◆", cCyan // MCP and other tools
 }
 
+// untab turns tabs into spaces: terminals widen a tab to the next tab stop,
+// which the screen cannot measure, so tabs would break the layout.
+func untab(s string) string { return strings.ReplaceAll(s, "\t", "    ") }
+
 // renderToolEnd prints a finished tool call with a short preview.
 func renderToolEnd(e agent.Event, width int, expanded bool) string {
+	e.Diff, e.Output, e.Display, e.Summary = untab(e.Diff), untab(e.Output), untab(e.Display), untab(e.Summary)
 	indent := "  "
 	if e.Sub != "" {
 		indent = "  " + sDim.Render(glyphPipe+" "+e.Sub) + " "

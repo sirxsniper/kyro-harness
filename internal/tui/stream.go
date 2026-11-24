@@ -77,6 +77,7 @@ func (m *model) streamLine(line string) tea.Cmd {
 // renderLine draws one line of a reply: the first gets the ◆ mark, the rest
 // are indented to match; long lines wrap inside that indent.
 func renderLine(line string, first, inCode bool, width int) string {
+	line = untab(line)
 	t := strings.TrimSpace(line)
 	var body string
 	switch {

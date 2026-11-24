@@ -507,6 +507,8 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		return nil
 	}
 	summary := Summarise(name, args)
+	// Paths inside the project read better relative to it.
+	summary = strings.ReplaceAll(summary, a.cfg.Root+string(os.PathSeparator), "")
 	if a.turnTools != nil && !a.turnTools[name] {
 		reply(fmt.Sprintf("This command does not allow %s. Allowed: %s.", name, strings.Join(keys(a.turnTools), ", ")))
 		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})

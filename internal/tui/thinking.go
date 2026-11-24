@@ -77,6 +77,9 @@ func (m *model) reasonDone() tea.Cmd {
 	case "hidden":
 		return nil
 	}
+	if took < time.Second {
+		return nil // a moment's thought needs no line; ctrl+t still shows it
+	}
 	return m.emit(static("  " + sDim.Render(fmt.Sprintf("✻ Thought for %s · ctrl+t to read it", took))))
 }
 
@@ -114,7 +117,7 @@ func (m *model) reasonShow() tea.Cmd {
 }
 
 func thinkLine(line string, width int) string {
-	body := wrap(strings.TrimRight(line, " "), max(width-6, 20))
+	body := wrap(untab(strings.TrimRight(line, " ")), max(width-6, 20))
 	parts := strings.Split(body, "\n")
 	for i := range parts {
 		parts[i] = "  " + sDim.Render("┊ ") + sDim.Italic(true).Render(parts[i])
