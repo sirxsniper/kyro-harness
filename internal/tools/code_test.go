@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -176,5 +177,21 @@ func TestEditShowsGoplsError(t *testing.T) {
 	r = run(t, env, Edit{}, map[string]any{"file_path": "main.go", "old_string": `return "one"`, "new_string": "return 1"})
 	if r.IsError || !strings.HasSuffix(r.Display, "· no problems") {
 		t.Fatalf("fix: %+v", r)
+	}
+}
+
+func TestReadRefusesBinaryWithNoNULInTheFirstLine(t *testing.T) {
+	env := newEnv(t)
+	// A first line of plain bytes, then data with NUL bytes, as in many
+	// compressed or random files.
+	b := append([]byte("\xff\xfe\x81 header\n"), bytes.Repeat([]byte{0x9c, 0x00, 0xe3, '\n'}, 500)...)
+	os.WriteFile(filepath.Join(env.Root, "blob.dat"), b, 0o644)
+	r := run(t, env, ReadFile{}, map[string]any{"file_path": "blob.dat"})
+	if !r.IsError || !strings.Contains(r.Content, "binary") {
+		t.Fatalf("binary data must not be sent as text: %.120q", r.Content)
+	}
+	os.WriteFile(filepath.Join(env.Root, "ok.txt"), []byte("one\ntwo\n"), 0o644)
+	if r := run(t, env, ReadFile{}, map[string]any{"file_path": "ok.txt"}); r.IsError || !strings.Contains(r.Content, "two") {
+		t.Fatalf("text: %+v", r)
 	}
 }

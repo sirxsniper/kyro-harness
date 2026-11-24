@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"mime"
 	"os"
@@ -64,6 +65,16 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	limit := num(args, "limit", 2000)
 	if limit <= 0 {
 		limit = 2000
+	}
+	// A NUL byte in the first 8 KB means binary, as git judges it. The first
+	// line alone is not enough: random or compressed data often has none.
+	head := make([]byte, 8000)
+	n, _ := io.ReadFull(f, head)
+	if bytes.IndexByte(head[:n], 0) >= 0 {
+		return errResult("%s looks like a binary file", Rel(env.Root, p))
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return errResult("cannot read %s: %v", Rel(env.Root, p), err)
 	}
 	var out strings.Builder
 	sc := bufio.NewScanner(f)
