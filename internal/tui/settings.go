@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
@@ -98,6 +100,10 @@ func (m *model) cmdConfig() tea.Cmd {
 	if k := config.GetKey(s.ExaKeyName, "EXA_API_KEY"); k != "" {
 		exa = "key " + config.Mask(k)
 	}
+	statusLine := "off"
+	if c := strings.TrimSpace(s.StatusCommand); c != "" {
+		statusLine = ansi.Truncate(c, 40, "…")
+	}
 	rules := len(s.Permissions.Allow) + len(s.Permissions.Ask) + len(s.Permissions.Deny)
 	pr := config.ProjectRules(m.o.Root)
 	prn := len(pr.Allow) + len(pr.Ask) + len(pr.Deny)
@@ -109,6 +115,8 @@ func (m *model) cmdConfig() tea.Cmd {
 		{"Subagent model", sub, "submodel"},
 		{"Reasoning effort", s.Effort, "effort"},
 		{"Thinking", map[string]string{"": "collapsed", "collapsed": "collapsed", "full": "full", "hidden": "hidden"}[s.ShowThinking], "thinking"},
+		{"Theme", activeTheme, "theme"},
+		{"Status line", statusLine, "statusline"},
 		{"Longest reply", out, "output"},
 		{"Context window", ctxLimit, "ctxlimit"},
 		{"Wait for a silent server", fmt.Sprintf("%d min", s.IdleTimeoutSec/60), "idle"},
@@ -196,6 +204,20 @@ func (m *model) configItem(key string) tea.Cmd {
 			s.ShowThinking = it.Value.(string)
 			return tea.Batch(m.save(), m.say("Thinking: "+s.ShowThinking, "ok"), m.back())
 		}}
+	case "theme":
+		return m.themePicker()
+	case "statusline":
+		m.input = &inputState{label: "Status line command",
+			hint: "A shell command run in this folder every 10 s; the first line it prints shows on the right of the status line. Leave empty to turn it off.",
+			text: s.StatusCommand,
+			onSubmit: func(v string) tea.Cmd {
+				s.StatusCommand = v
+				msg := "Status line: " + v
+				if v == "" {
+					msg = "Status line command cleared."
+				}
+				return tea.Batch(m.save(), m.say(msg, "ok"), m.statusStart(), m.back())
+			}}
 	case "output":
 		m.pick = &picker{title: "Longest reply (output tokens; never more than the server allows)", items: []pickItem{
 			{"8k", "", 8192}, {"16k", "", 16384}, {"32k", "default", 32768}, {"64k", "for very long reasoning", 65536},
@@ -290,6 +312,42 @@ func (m *model) configItem(key string) tea.Cmd {
 		}}
 	}
 	return nil
+}
+
+// themePicker lists the built-in themes and the user's own; the chosen one
+// applies at once, the screen redraws, and it is saved.
+func (m *model) themePicker() tea.Cmd {
+	s := m.o.Settings
+	themes := listThemes()
+	items := make([]pickItem, 0, len(themes))
+	sel := 0
+	for i, t := range themes {
+		items = append(items, pickItem{t.Name, t.Description, t.Name})
+		if t.Name == activeTheme {
+			sel = i
+		}
+	}
+	dir := themesDir()
+	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(dir, home+string(os.PathSeparator)) {
+		dir = "~" + dir[len(home):]
+	}
+	m.pick = &picker{title: "Theme (your own: " + dir + "/<name>.json)", items: items, sel: sel, onPick: func(it pickItem) tea.Cmd {
+		name := it.Value.(string)
+		if err := setTheme(name); err != nil {
+			return m.say(err.Error(), "error")
+		}
+		m.restyle()
+		s.Theme = name
+		return tea.Batch(m.save(), m.say("Theme: "+name, "ok"), m.reflow(), m.back())
+	}}
+	return nil
+}
+
+// restyle gives the parts that keep their own copy of a style the current
+// theme's.
+func (m *model) restyle() {
+	m.ta.FocusedStyle.Placeholder = sDim
+	m.ta.BlurredStyle.Placeholder = sDim
 }
 
 func (m *model) configServers() tea.Cmd {

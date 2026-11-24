@@ -6,19 +6,9 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
-)
-
-var (
-	cTrack   = lipgloss.AdaptiveColor{Light: "#D5DCEA", Dark: "#26324F"}
-	cWarnBG  = lipgloss.AdaptiveColor{Light: "#FFF1DB", Dark: "#3A2A0E"}
-	cInfoBG  = lipgloss.AdaptiveColor{Light: "#E3EBFF", Dark: "#13265A"}
-	cPanelBG = lipgloss.AdaptiveColor{Light: "#F5F8FE", Dark: "#0C1630"}
-	cFaint   = lipgloss.AdaptiveColor{Light: "#8A97B0", Dark: "#5D6B8A"}
-	sFaint   = lipgloss.NewStyle().Foreground(cFaint)
-	sTrack   = lipgloss.NewStyle().Foreground(cTrack)
-	sWhite   = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#0B1530", Dark: "#E3E8F2"})
 )
 
 // ctxBar draws the context bar: blue, amber from 60 %, red from 85 %, with a
@@ -243,6 +233,9 @@ func (m *model) statusBar() string {
 	hint := sFaint.Render("shift+tab mode · / commands")
 	if jobs+agents > 0 || m.workOpen() {
 		hint = sFaint.Render("tab: the work · / commands")
+	}
+	if m.statusText != "" {
+		hint = sDim.Render(ansi.Truncate(m.statusText, max(w/2, 12), "…"))
 	}
 	line2 := spread(" "+joinFit(l2, sep, w-lipgloss.Width(hint)-3), hint, w)
 	return m.fullBar(line1 + "\n" + line2)

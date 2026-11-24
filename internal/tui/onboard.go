@@ -52,7 +52,8 @@ func (m *model) trustPicker() *picker {
 			m.o.NotesName = res.NotesName
 			m.o.MemoryCount = res.MemoryCount
 		}
-		cmds = append(cmds, m.say("Folder trusted.", "ok"), m.extWatch())
+		m.o.Untrusted = false
+		cmds = append(cmds, m.say("Folder trusted.", "ok"), m.extWatch(), m.statusStart())
 		if !m.a.HasModel() && m.o.NeedsModel {
 			m.pick = m.connectPicker()
 		} else if m.o.OpenResume {

@@ -300,7 +300,7 @@ func (m *model) contextView() string {
 		}
 		return lipgloss.NewStyle().Foreground(c).Render(strings.Repeat("█", k))
 	}
-	used := seg(r.System, cLight) + seg(r.Summary, cWarn) + seg(r.Conversation, cAccent) + seg(r.ToolOutput, lipgloss.Color("#F08A5D"))
+	used := seg(r.System, cLight) + seg(r.Summary, cWarn) + seg(r.Conversation, cAccent) + seg(r.ToolOutput, cOrange)
 	free := barW - lipgloss.Width(used)
 	bar := used + sDim.Render(strings.Repeat("░", max(free, 0)))
 	var b strings.Builder
@@ -312,7 +312,7 @@ func (m *model) contextView() string {
 	row(cLight, "System prompt, tools, notes", r.System)
 	row(cWarn, "Summary of earlier turns", r.Summary)
 	row(cAccent, "Conversation", r.Conversation)
-	row(lipgloss.Color("#F08A5D"), "Tool output", r.ToolOutput)
+	row(cOrange, "Tool output", r.ToolOutput)
 	row(cDim, "Free", r.Free)
 	if r.CachePct > 0 {
 		fmt.Fprintf(&b, "\n%s %d%% of the last prompt came from the server's cache\n", sBold.Render("Prompt cache"), r.CachePct)

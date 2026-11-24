@@ -18,8 +18,6 @@ var (
 	reLink   = regexp.MustCompile(`\[([^\]]+)\]\((https?://[^)\s]+)\)`)
 	reNum    = regexp.MustCompile(`^(\s*)(\d+)\.\s+`)
 	reBullet = regexp.MustCompile(`^(\s*)[-*+]\s+`)
-	sCode    = lipgloss.NewStyle().Foreground(cLight).Background(cCodeBG)
-	sLinkTxt = lipgloss.NewStyle().Foreground(cAccent).Underline(true)
 )
 
 // wrap folds text to width, keeping existing line breaks.
@@ -455,15 +453,15 @@ func kfmt(n int) string {
 // terminal row (▀ ▄ █), so the logo is three lines tall and renders cleanly
 // in any font.
 var glyphs = []struct {
-	rows  [6]string
-	style lipgloss.Style
+	rows   [6]string
+	accent bool // in the theme's accent colour; the K is bold in the text colour
 }{
-	{[6]string{"###", "#..", "#..", "#..", "#..", "###"}, lipgloss.NewStyle().Foreground(cAccent)},
-	{[6]string{"#...#", "#..#.", "###..", "#.#..", "#..#.", "#...#"}, lipgloss.NewStyle().Bold(true)},
-	{[6]string{"###", "..#", "..#", "..#", "..#", "###"}, lipgloss.NewStyle().Foreground(cAccent)},
-	{[6]string{"#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."}, lipgloss.NewStyle().Foreground(cAccent)},
-	{[6]string{"####.", "#...#", "####.", "#.#..", "#..#.", "#...#"}, lipgloss.NewStyle().Foreground(cAccent)},
-	{[6]string{".###.", "#...#", "#...#", "#...#", "#...#", ".###."}, lipgloss.NewStyle().Foreground(cAccent)},
+	{[6]string{"###", "#..", "#..", "#..", "#..", "###"}, true},
+	{[6]string{"#...#", "#..#.", "###..", "#.#..", "#..#.", "#...#"}, false},
+	{[6]string{"###", "..#", "..#", "..#", "..#", "###"}, true},
+	{[6]string{"#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."}, true},
+	{[6]string{"####.", "#...#", "####.", "#.#..", "#..#.", "#...#"}, true},
+	{[6]string{".###.", "#...#", "#...#", "#...#", "#...#", ".###."}, true},
 }
 
 // Logo returns the three lines of the [K]YRO logo.
@@ -490,7 +488,11 @@ func Logo() []string {
 			if gi == len(glyphs)-1 {
 				sep = ""
 			}
-			lines[r] += g.style.Render(b.String()) + sep
+			style := sBold
+			if g.accent {
+				style = sAccent
+			}
+			lines[r] += style.Render(b.String()) + sep
 		}
 	}
 	return lines

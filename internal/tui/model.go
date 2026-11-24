@@ -184,6 +184,8 @@ type model struct {
 	dropped      int          // blocks dropped from the front of printed
 	drawnWidth   int          // the width everything on screen was drawn at
 	escAt        time.Time    // the last Esc while idle, for Esc Esc → /rewind
+	statusGen    int          // the status command loop that is current
+	statusText   string       // the status command's last line
 }
 
 // nextQuestion shows the next waiting permission or ask question.
@@ -202,6 +204,11 @@ func (m *model) nextQuestion() {
 }
 
 func newModel(o Options) *model {
+	if o.Settings != nil && o.Settings.Theme != "" {
+		if err := setTheme(o.Settings.Theme); err != nil {
+			o.StartNotice = strings.TrimSpace(o.StartNotice + " " + err.Error() + "; using the kyro theme.")
+		}
+	}
 	ta := textarea.New()
 	ta.Placeholder = "Ask Kyro to do something · / commands · @ files · ! shell"
 	ta.ShowLineNumbers = false
@@ -354,7 +361,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return nil
 				})
 			}
-			batch := []tea.Cmd{tea.Sequence(cmds...), m.extWatch()}
+			batch := []tea.Cmd{tea.Sequence(cmds...), m.extWatch(), m.statusStart()}
 			if connect := m.o.Connect; connect != nil && !m.a.HasModel() {
 				m.connecting = true
 				batch = append(batch, func() tea.Msg {
@@ -377,6 +384,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.reflow()
 	case shellDoneMsg:
 		return m, m.shellDone(msg)
+	case statusOutMsg, statusTickMsg:
+		return m, m.onStatus(msg)
 	case tickMsg:
 		m.frame++
 		if m.running || m.work != nil || m.bgRunning() {
