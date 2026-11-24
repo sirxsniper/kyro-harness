@@ -100,6 +100,8 @@ const (
 	reasonOutside  = "writes outside the project"
 	reasonOther    = "uses a helper tool"
 	reasonExternal = "uses an outside tool"
+	reasonExtRead  = "uses an outside tool that only reads"
+	reasonExtWipe  = "uses an outside tool that can delete or overwrite"
 )
 
 func reasonFor(c Category) string {
@@ -195,6 +197,10 @@ type Checker struct {
 	Home  string // user home dir (for ~ and secret paths)
 	Mode  Mode
 	Rules Rules
+	// ToolCategories judges outside tools (MCP servers) by what they say
+	// about themselves: CatRead for read-only tools, CatDelete for
+	// destructive ones. Tools not listed are CatOther.
+	ToolCategories map[string]Category
 }
 
 // Tools that never need a question: they only touch the harness's own state
@@ -205,6 +211,7 @@ var helperTools = map[string]bool{
 	"ask_user":    true,
 	"save_memory": true,
 	"verify":      true,
+	"skill":       true,
 }
 
 var readTools = map[string]bool{"read_file": true, "glob": true, "grep_search": true, "view_image": true}
@@ -307,6 +314,12 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 		return tc
 	case helperTools[name]:
 		return toolCall{cat: CatOther, reason: reasonOther, detail: name, helper: true, ruleArg: []string{""}}
+	}
+	switch c.ToolCategories[name] {
+	case CatRead:
+		return toolCall{cat: CatRead, reason: reasonExtRead, detail: name, ruleArg: []string{""}}
+	case CatDelete:
+		return toolCall{cat: CatDelete, reason: reasonExtWipe, detail: name, ruleArg: []string{""}}
 	}
 	return toolCall{cat: CatOther, reason: reasonExternal, detail: name, ruleArg: []string{""}}
 }

@@ -60,6 +60,10 @@ type Settings struct {
 	// ShowThinking is how the model's reasoning is shown: collapsed
 	// (default), full or hidden.
 	ShowThinking string `json:"show_thinking,omitempty"`
+	// MCPServers are the user's own MCP servers, by name (see ext.go).
+	MCPServers map[string]MCPServer `json:"mcp_servers,omitempty"`
+	// Hooks are commands run around tool calls and turns (see ext.go).
+	Hooks Hooks `json:"hooks,omitzero"`
 }
 
 // Subagents returns the subagent limit (default 1).
