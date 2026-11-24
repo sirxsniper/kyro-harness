@@ -580,7 +580,7 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		var foot string
 		switch {
 		case e.Unverified:
-			foot = sWarn.Render("! Not verified") + sDim.Render(" · files changed since the last passing check · ask Kyro to check it, or /accept to leave it")
+			foot = sWarn.Render("! Not verified") + sDim.Render(" · files changed since the last passing check · ask Kyro to check it")
 		case len(e.Evidence) > 0:
 			foot = sOK.Render(glyphOK+" Verified") + sDim.Render(" · "+truncate(strings.Join(e.Evidence, " · "), m.width-20))
 		}
@@ -966,7 +966,7 @@ var sessionCommands = []menuItem{
 	{"mcp", "MCP servers and their tools", "PROJECT"}, {"skills", "Skills", "PROJECT"}, {"hooks", "Hooks", "PROJECT"},
 	{"guides", "Guidance Kyro gives the model", "PROJECT"},
 	{"plugins", "Plugins and what each adds", "PROJECT"},
-	{"accept", "Accept unverified work for now", "PROJECT"}, {"help", "Keys and commands", "PROJECT"},
+	{"help", "Keys and commands", "PROJECT"},
 	{"exit", "Quit Kyro (or /quit)", "PROJECT"},
 }
 

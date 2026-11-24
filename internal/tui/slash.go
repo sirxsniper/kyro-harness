@@ -129,13 +129,6 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.extView(name)
 	case "jobs":
 		return m.cmdJobs(args)
-	case "accept":
-		if !m.a.State().Unverified() {
-			return m.say("Nothing to accept: there are no unverified changes.", "info")
-		}
-		m.a.State().Accepted = true
-		m.stats = m.a.Stats()
-		return m.say("Accepted the current work as unverified. The next change makes it unverified again.", "warn")
 	}
 	return m.say("Unknown command /"+name+". Type / to see them all.", "warn")
 }

@@ -202,7 +202,6 @@ type State struct {
 	verifiedTree string
 	Evidence     []string // checks that passed, shown in the closing summary
 	Goal         string
-	Accepted     bool // the user accepted unverified work
 	lastChange   time.Time
 	testsOK      time.Time
 	shotAt       time.Time
@@ -290,7 +289,6 @@ func (s *State) MarkChanged(path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.unverified = true
-	s.Accepted = false
 	s.lastChange = time.Now()
 	if path != "" {
 		s.changed[path] = true
@@ -310,7 +308,7 @@ func (s *State) MarkVerified(tree, evidence string) {
 func (s *State) Unverified() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.unverified && !s.Accepted
+	return s.unverified
 }
 
 // ChangedFiles lists files changed this session.

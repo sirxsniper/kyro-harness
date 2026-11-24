@@ -182,7 +182,6 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `/new` | Starts a clean session. |
 | `/export` | Saves the conversation as Markdown. |
 | `/memory`, `/jobs`, `/mcp`, `/skills`, `/guides`, `/hooks`, `/plugins` | What is loaded and running. |
-| `/accept` | Leaves the current changes as they are without a passing check: the "Not verified" mark goes and Kyro stops asking the model to verify, until the next change. |
 | `/help` | Keys and commands. |
 
 ## Keys
