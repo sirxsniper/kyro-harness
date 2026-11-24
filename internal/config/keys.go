@@ -67,6 +67,22 @@ func DeleteKey(name string) {
 	}
 }
 
+// DeleteAllKeys removes every key Kyro stored, whatever its name.
+func DeleteAllKeys() {
+	switch runtime.GOOS {
+	case "darwin":
+		for i := 0; i < 100; i++ { // one item per call, until none is left
+			if exec.Command("security", "delete-generic-password", "-s", keyService).Run() != nil {
+				return
+			}
+		}
+	case "linux":
+		if _, err := exec.LookPath("secret-tool"); err == nil {
+			exec.Command("secret-tool", "clear", "service", keyService).Run()
+		}
+	}
+}
+
 // Mask shows only the last 4 characters of a key.
 func Mask(k string) string {
 	if len(k) <= 4 {

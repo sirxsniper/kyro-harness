@@ -307,23 +307,124 @@ func runDoctor() error {
 	return nil
 }
 
-func runUninstall() error {
-	i, err := tui.Choose("Remove Kyro?", "", []string{"Remove the program only", "Remove the program, settings, sessions and memory", "Cancel"}, nil)
-	if err != nil || i == 2 {
-		return tui.ErrCancelled
+// runUninstall removes Kyro: the program, the PATH line the installer added
+// and, with everything, the settings, sessions, memory and stored keys.
+//
+//	kyro uninstall           asks which
+//	kyro uninstall --all     everything, after one confirmation
+//	kyro uninstall --all -y  everything, no questions
+func runUninstall(args []string) error {
+	all, yes := false, false
+	for _, a := range args {
+		switch a {
+		case "--all":
+			all = true
+		case "--yes", "-y":
+			yes = true
+		}
+	}
+	if !yes {
+		opts := []string{"Remove the program only", "Remove everything: program, settings, sessions, memory and keys", "Cancel"}
+		if all {
+			opts = []string{"Remove everything: program, settings, sessions, memory and keys", "Cancel"}
+		}
+		i, err := tui.Choose("Remove Kyro?", "", opts, nil)
+		if err != nil || i == len(opts)-1 {
+			return tui.ErrCancelled
+		}
+		all = all || i == 1
 	}
 	self, _ := os.Executable()
-	if s, err := config.Load(); err == nil {
-		for _, p := range s.Providers {
-			if p.KeyName != "" && i == 1 {
-				config.DeleteKey(p.KeyName)
+	if r, err := filepath.EvalSymlinks(self); err == nil {
+		self = r
+	}
+	binDir := filepath.Join(config.Dir(), "bin")
+	if runtime.GOOS == "windows" {
+		// A running program cannot be deleted on Windows, but it can be moved
+		// out of the way and deleted once it has exited.
+		old := filepath.Join(os.TempDir(), fmt.Sprintf("kyro-removed-%d.exe", os.Getpid()))
+		if os.Rename(self, old) == nil {
+			self = old
+		}
+	}
+	if all {
+		if s, err := config.Load(); err == nil {
+			for _, p := range s.Providers {
+				if p.KeyName != "" {
+					config.DeleteKey(p.KeyName)
+				}
+			}
+			if s.ExaKeyName != "" {
+				config.DeleteKey(s.ExaKeyName)
+			}
+		}
+		config.DeleteAllKeys()
+		os.RemoveAll(config.Dir())
+	}
+	cleaned := removePathEntry(binDir)
+	if runtime.GOOS == "windows" {
+		exec.Command("cmd", "/c", "ping -n 3 127.0.0.1 >nul & del /f /q \""+self+"\"").Start()
+	} else {
+		os.Remove(self)
+	}
+	if !all {
+		os.Remove(binDir) // only when empty
+	}
+	msg := "Kyro removed."
+	if len(cleaned) > 0 {
+		msg += " Its PATH line is gone from " + strings.Join(cleaned, ", ") + "."
+	}
+	tui.Say("ok", msg+" Open a new terminal to finish.")
+	return nil
+}
+
+// removePathEntry undoes what the installer added to PATH: the "# Kyro
+// Harness" line and the line after it in the shell profiles, or the folder in
+// the Windows user PATH. It returns where something was removed.
+func removePathEntry(binDir string) []string {
+	var done []string
+	if runtime.GOOS == "windows" {
+		ps := "$d='" + strings.ReplaceAll(binDir, "'", "''") + "'; $p=[Environment]::GetEnvironmentVariable('Path','User'); " +
+			"if ($p -and ($p -split ';') -contains $d) { [Environment]::SetEnvironmentVariable('Path', (($p -split ';') | Where-Object { $_ -and $_ -ne $d }) -join ';', 'User'); 'removed' }"
+		if out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", ps).Output(); err == nil && strings.Contains(string(out), "removed") {
+			done = append(done, "your user PATH")
+		}
+		return done
+	}
+	home, _ := os.UserHomeDir()
+	for _, rc := range []string{".zshrc", ".bash_profile", ".bashrc", ".profile", ".config/fish/config.fish"} {
+		p := filepath.Join(home, rc)
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		if out, changed := dropKyroLines(string(b), binDir); changed {
+			if st, err := os.Stat(p); err == nil && os.WriteFile(p, []byte(out), st.Mode().Perm()) == nil {
+				done = append(done, "~/"+rc)
 			}
 		}
 	}
-	if i == 1 {
-		os.RemoveAll(config.Dir())
+	return done
+}
+
+// dropKyroLines removes the installer's block from a shell profile: the
+// "# Kyro Harness" comment, the PATH line for binDir and the blank line the
+// installer put before them.
+func dropKyroLines(text, binDir string) (string, bool) {
+	lines := strings.Split(text, "\n")
+	var out []string
+	changed := false
+	for i := 0; i < len(lines); i++ {
+		l := strings.TrimSpace(lines[i])
+		isPath := strings.Contains(l, binDir) && (strings.HasPrefix(l, "export PATH=") || strings.HasPrefix(l, "fish_add_path"))
+		if l == "# Kyro Harness" || isPath {
+			if n := len(out); n > 0 && strings.TrimSpace(out[n-1]) == "" && l == "# Kyro Harness" {
+				out = out[:n-1]
+			}
+			changed = true
+			continue
+		}
+		out = append(out, lines[i])
 	}
-	os.Remove(self)
-	tui.Say("ok", "Kyro removed. The PATH line in your shell profile can be deleted by hand.")
-	return nil
+	return strings.Join(out, "\n"), changed
 }

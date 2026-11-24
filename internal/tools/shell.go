@@ -32,7 +32,14 @@ func (RunShell) Schema() map[string]any {
 // DefaultShell picks the shell to run commands with.
 func DefaultShell() string {
 	if runtime.GOOS == "windows" {
-		if p, err := exec.LookPath("bash"); err == nil { // Git Bash
+		// Git Bash, never System32's bash.exe: that one starts WSL, with
+		// other paths, or fails when WSL is not installed.
+		for _, p := range []string{os.Getenv("ProgramFiles") + `\Git\bin\bash.exe`, os.Getenv("ProgramW6432") + `\Git\bin\bash.exe`} {
+			if _, err := os.Stat(p); err == nil && !strings.HasPrefix(p, `\`) {
+				return p
+			}
+		}
+		if p, err := exec.LookPath("bash"); err == nil && !strings.Contains(strings.ToLower(p), `\system32\`) {
 			return p
 		}
 		return "powershell"

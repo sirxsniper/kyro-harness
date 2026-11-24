@@ -16,3 +16,15 @@ func TestNewer(t *testing.T) {
 		}
 	}
 }
+
+func TestDropKyroLines(t *testing.T) {
+	bin := "/Users/me/.kyro/bin"
+	in := "export EDITOR=vim\n\n# Kyro Harness\nexport PATH=\"/Users/me/.kyro/bin:$PATH\"\nalias ll='ls -l'\n"
+	out, changed := dropKyroLines(in, bin)
+	if !changed || out != "export EDITOR=vim\nalias ll='ls -l'\n" {
+		t.Fatalf("changed=%v out=%q", changed, out)
+	}
+	if _, changed := dropKyroLines("export PATH=\"/opt/other/bin:$PATH\"\n", bin); changed {
+		t.Fatal("other PATH lines must stay")
+	}
+}
