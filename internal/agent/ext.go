@@ -1,0 +1,91 @@
+package agent
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/ext"
+	"github.com/sirxsniper/kyro-harness/internal/permission"
+)
+
+// prepareExtensions registers the tools that became ready since the last
+// turn (MCP servers, the skill tool) and, before the first turn, adds the
+// session_start hooks' output to the end of the system prompt. Tools are
+// added only between turns, so the list the model sees stays the same within
+// a turn and the system prompt stays the same after the first one.
+func (a *Agent) prepareExtensions(ctx context.Context) {
+	ex := a.cfg.Ext
+	if ex == nil {
+		return
+	}
+	for _, t := range ex.Tools(ctx) {
+		a.reg.Add(t)
+		if c, ok := t.(interface{ Category() permission.Category }); ok && c.Category() != "" {
+			if a.checker.ToolCategories == nil {
+				a.checker.ToolCategories = map[string]permission.Category{}
+			}
+			a.checker.ToolCategories[t.Name()] = c.Category()
+		}
+	}
+	if a.sessionStarted {
+		return
+	}
+	a.sessionStarted = true
+	out := ex.Hooks.SessionStart(ctx)
+	a.hookNotices(out.Notices)
+	if s := strings.TrimSpace(out.Output); s != "" {
+		a.mu.Lock()
+		a.cfg.System += "\n# Session start\n" + s + "\n"
+		a.mu.Unlock()
+	}
+}
+
+// hookBlocked runs the pre_tool hooks; when one refuses the call it answers
+// the model with the hook's reason and reports true.
+func (a *Agent) hookBlocked(ctx context.Context, name, summary string, args map[string]any, reply func(string)) bool {
+	if a.cfg.Ext == nil {
+		return false
+	}
+	out := a.cfg.Ext.Hooks.PreTool(ctx, name, args)
+	a.hookNotices(out.Notices)
+	if !out.Block {
+		return false
+	}
+	reply("Blocked by the user's hook: " + out.Reason + "\nDo not try to reach the same effect another way; change the approach or ask the user.")
+	a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "blocked by a hook: " + firstLine(out.Reason, 70), IsError: true, Sub: a.sub})
+	a.cfg.Log.Event("hook_blocked", map[string]any{"tool": name, "args": args, "reason": out.Reason})
+	return true
+}
+
+// postToolNote runs the post_tool hooks and returns what to add to the
+// tool's result ("" when they printed nothing).
+func (a *Agent) postToolNote(ctx context.Context, name string, args map[string]any, result string) string {
+	if a.cfg.Ext == nil {
+		return ""
+	}
+	out := a.cfg.Ext.Hooks.PostTool(ctx, name, args, result)
+	a.hookNotices(out.Notices)
+	return ext.PostToolNote(out.Output)
+}
+
+// stopHooks runs the stop hooks at the end of a turn. They get their own
+// time limit, so they also run after the user pressed Esc.
+func (a *Agent) stopHooks() {
+	if a.cfg.Ext == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	out := a.cfg.Ext.Hooks.Stop(ctx)
+	a.hookNotices(out.Notices)
+	if s := strings.TrimSpace(out.Output); s != "" {
+		a.ui.Event(Event{Kind: EvNotice, Text: "[hook] " + s, Level: "info"})
+	}
+}
+
+func (a *Agent) hookNotices(ns []string) {
+	for _, n := range ns {
+		a.ui.Event(Event{Kind: EvNotice, Text: n, Level: "warn", Sub: a.sub})
+	}
+}

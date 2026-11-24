@@ -82,6 +82,12 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	if cfg.Ext != nil {
+		cfg.Ext.MCP.WaitAll(ctx)
+		for _, n := range cfg.Ext.MCP.TakeNotices() {
+			fmt.Fprintf(os.Stderr, "  ! %s\n", n)
+		}
+	}
 	var err error
 	if name, args, _ := strings.Cut(strings.TrimPrefix(prompt, "/"), " "); strings.HasPrefix(prompt, "/") && cfg.Commands[name] != nil {
 		err = a.RunCommand(ctx, cfg.Commands[name], args)
@@ -130,7 +136,8 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	}
 	if a.State().Unverified() {
 		fmt.Fprintln(os.Stderr, "  ! Not verified: files changed since the last passing check")
-		lsp.StopAll() // os.Exit skips the deferred stop
+		lsp.StopAll()   // os.Exit skips the deferred stop
+		cfg.Ext.Close() // os.Exit skips the deferred close
 		os.Exit(2)
 	}
 	return nil

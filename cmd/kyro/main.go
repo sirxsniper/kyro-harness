@@ -14,6 +14,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/lsp"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
@@ -165,13 +166,22 @@ func run() error {
 	memDir := config.Path("memory", slug)
 	memory := tools.LoadMemory(memDir, 6000)
 	shell := tools.DefaultShell()
+	// MCP servers, skills and hooks: the user's always, the project's once
+	// the folder is trusted. Servers connect in the background.
+	ex := ext.New(root, config.Path("logs", slug), shell)
+	defer ex.Close()
 	// The folder's own files count only once it is trusted.
 	project := func() (notesName, notes, system string, rules config.Rules, cmds map[string]*commands.Command) {
 		var userNotes string
+		var projServers map[string]config.MCPServer
+		var projHooks config.Hooks
+		projSkills := ""
 		if config.IsTrusted(root) {
 			notesName, notes, userNotes = agent.ProjectNotes(root, config.Path("KYRO.md"))
 			rules = config.ProjectRules(root)
 			cmds = commands.Load(config.Path("commands"), filepath.Join(root, ".kyro", "commands"))
+			projServers, projHooks = config.ProjectExtensions(root)
+			projSkills = filepath.Join(root, ".kyro", "skills")
 		} else {
 			if b, err := os.ReadFile(config.Path("KYRO.md")); err == nil {
 				userNotes = strings.TrimSpace(string(b))
@@ -181,7 +191,11 @@ func run() error {
 		rules.Allow = append(rules.Allow, s.Permissions.Allow...)
 		rules.Ask = append(rules.Ask, s.Permissions.Ask...)
 		rules.Deny = append(rules.Deny, s.Permissions.Deny...)
-		system = agent.SystemPrompt(root, shell, notesName, notes, userNotes, memory)
+		ex.Skills.Set(ext.FindSkills(config.SkillsDir(), projSkills))
+		ex.Hooks.Set(s.Hooks.Append(projHooks))
+		ex.MCP.Start(s.MCPServers, "user")
+		ex.MCP.Start(projServers, "project")
+		system = agent.SystemPrompt(root, shell, notesName, notes, userNotes, memory) + ex.Skills.Prompt()
 		return
 	}
 	notesName, notes, system, rules, cmds := project()
@@ -212,7 +226,7 @@ func run() error {
 		Snap: snapshot.Open(root, config.Path("snapshots", slug)), Log: log, Commands: cmds,
 		Headless: headless, System: system, Checks: agent.ChecksFromNotes(notes),
 		MemDir: memDir, TmpDir: config.Path("tmp", slug), Shell: shell,
-		MaxSubagents: s.Subagents(),
+		MaxSubagents: s.Subagents(), Ext: ex,
 		// Language servers start on first use, and only in a trusted folder.
 		LSP: lsp.NewManager(root, lsp.Options{Allow: func() bool { return config.IsTrusted(root) }}),
 	}
@@ -248,7 +262,7 @@ func run() error {
 	fmt.Print("\x1b[H\x1b[2J\x1b[3J") // a clean screen; Kyro draws its own start
 	return tui.Run(bridge, tui.Options{
 		Agent: a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
-		NotesName: notesName, MemoryCount: len(memory), MCPCount: 1, SkillCount: 0,
+		NotesName: notesName, MemoryCount: len(memory), MCPCount: 1, Ext: ex,
 		Untrusted: !trusted, NeedsModel: needsModel, StartNotice: startNotice, Locals: locals, Resumed: resumed != nil,
 		OpenResume: *resume, UpdateNotice: updateNotice(s),
 		OnTrust: func() (tui.TrustResult, error) {

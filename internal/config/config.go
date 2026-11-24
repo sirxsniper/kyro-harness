@@ -63,6 +63,10 @@ type Settings struct {
 	// Updates is what to do when a new version is out: notify (default),
 	// auto (install it in the background) or off.
 	Updates string `json:"updates,omitempty"`
+	// MCPServers are the user's own MCP servers, by name (see ext.go).
+	MCPServers map[string]MCPServer `json:"mcp_servers,omitempty"`
+	// Hooks are commands run around tool calls and turns (see ext.go).
+	Hooks Hooks `json:"hooks,omitzero"`
 }
 
 // Subagents returns the subagent limit (default 1).

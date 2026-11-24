@@ -65,7 +65,42 @@ A server starts the first time a file of its language is read or edited, only in
 
 Work commands are Markdown instruction files: `/plan`, `/build`, `/goal`, `/review`, `/critique`, `/fix`, `/verify`, `/test`, `/commit`, `/explain`, `/init`. Put a file with the same name in `.kyro/commands/` (project) or `~/.kyro/commands/` (you) to change one, or a new file to add a command.
 
-Session commands: `/model`, `/mode`, `/effort`, `/connect`, `/context`, `/compact`, `/undo`, `/resume`, `/new`, `/export`, `/jobs`, `/help`.
+Session commands: `/model`, `/mode`, `/effort`, `/connect`, `/context`, `/compact`, `/undo`, `/resume`, `/new`, `/export`, `/jobs`, `/mcp`, `/skills`, `/hooks`, `/help`.
+
+## MCP servers, skills and hooks
+
+Your own extensions go in `~/.kyro/settings.json`, or in the project's `.kyro/settings.json` (used only once you trust the folder). `/mcp`, `/skills` and `/hooks` show what is loaded.
+
+**MCP servers.** A command Kyro starts (stdio) or the URL of a Streamable HTTP server. They connect in the background when Kyro starts; each tool appears as `<server>__<tool>`. Tools a server marks read-only run without asking; tools marked destructive always ask in Auto. `${NAME}` takes a value from the environment, so keys stay out of the file.
+
+```json
+"mcp_servers": {
+  "github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": {"GITHUB_TOKEN": "${GITHUB_TOKEN}"}},
+  "docs": {"url": "https://docs.example.com/mcp", "headers": {"Authorization": "Bearer ${DOCS_KEY}"}, "enabled": true}
+}
+```
+
+**Skills.** A folder with a `SKILL.md` in `~/.kyro/skills/<name>/` or `.kyro/skills/<name>/`. Kyro tells the model each skill's name and description; the model loads the instructions (and sees the folder's other files) only when a task needs them.
+
+```markdown
+---
+name: release
+description: Cut a release: version bump, changelog, tag.
+---
+1. Bump the version in internal/version/version.go.
+2. Add the changes to CHANGELOG.md under the new version.
+3. Commit and tag it vX.Y.Z.
+```
+
+**Hooks.** Commands run in the project with the event as JSON on stdin (`event`, `tool`, `args`, `result`, `root`), 30 seconds each. `match` is a tool name or glob; leave it out for every tool. A `pre_tool` hook that exits with code 2 blocks the call and its stderr tells the model why. What a `post_tool` hook prints is added to the tool's result; what a `session_start` hook prints is added to the instructions before the first turn; `stop` runs when a turn ends.
+
+```json
+"hooks": {
+  "pre_tool": [{"match": "run_shell_command", "command": "grep -q 'git push' && { echo 'Pushing is done by hand here.' >&2; exit 2; } || exit 0"}],
+  "post_tool": [{"match": "edit|write_file", "command": "gofmt -l . | head"}],
+  "session_start": [{"command": "git log --oneline -5"}]
+}
+```
 
 ## Settings
 
@@ -75,11 +110,13 @@ Every setting can be changed inside Kyro with `/config`: mode, model, vision and
 
 | Where | What |
 | --- | --- |
-| `~/.kyro/settings.json` | servers, model, default mode, rules |
+| `~/.kyro/settings.json` | servers, model, default mode, rules, MCP servers, hooks |
 | `~/.kyro/KYRO.md` | your instructions for every project |
 | `KYRO.md` (or AGENTS.md / CLAUDE.md) | project instructions; a `## Checks` list sets what verify runs |
-| `.kyro/settings.json`, `.kyro/settings.local.json` | project rules |
+| `.kyro/settings.json`, `.kyro/settings.local.json` | project rules, MCP servers and hooks |
 | `.kyro/commands/` | project commands |
+| `~/.kyro/skills/`, `.kyro/skills/` | your skills, the project's skills |
+| `~/.kyro/logs/` | what local MCP servers write to stderr |
 | `~/.kyro/sessions/`, `~/.kyro/memory/`, `~/.kyro/snapshots/` | session logs, memory notes, undo snapshots |
 
 API keys live in the system key store (macOS Keychain, Linux Secret Service) or environment variables, never in settings files. Nothing is sent anywhere except to the model you chose and, for web search, Exa.

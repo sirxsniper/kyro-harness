@@ -120,7 +120,7 @@ var toolLabel = map[string]string{
 	"read_file": "Read", "write_file": "Write", "edit": "Edit", "glob": "Find", "grep_search": "Search",
 	"run_shell_command": "Shell", "todo_write": "Tasks", "workflow": "Workflow", "ask_user": "Ask",
 	"web_search": "Web", "web_fetch": "Fetch", "screenshot": "Screenshot", "view_image": "Image",
-	"verify": "Verify", "save_memory": "Memory", "agent": "Agent", "lsp": "Code",
+	"verify": "Verify", "save_memory": "Memory", "agent": "Agent", "lsp": "Code", "skill": "Skill",
 }
 
 func label(tool string) string {
@@ -158,6 +158,8 @@ func toolLook(tool string) (string, lipgloss.TerminalColor) {
 		return "✦", cLight
 	case "lsp":
 		return "⊙", cLight
+	case "skill":
+		return "✧", cLight
 	}
 	return "◆", cCyan // MCP and other tools
 }

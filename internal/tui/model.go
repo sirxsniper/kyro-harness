@@ -16,6 +16,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -43,8 +44,9 @@ type Options struct {
 	Version     string
 	NotesName   string
 	MemoryCount int
-	MCPCount    int
-	SkillCount  int
+	MCPCount    int             // built-in servers; connected ones are added from Ext
+	SkillCount  int             // used when there is no Ext
+	Ext         *ext.Extensions // the user's MCP servers, skills and hooks
 	ListModels  func(ctx context.Context) []ModelChoice
 	UseModel    func(c ModelChoice) (agent.Model, error)
 	SetVision   func(c ModelChoice) error
@@ -283,7 +285,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return nil
 				})
 			}
-			return m, tea.Sequence(cmds...)
+			return m, tea.Batch(tea.Sequence(cmds...), m.extWatch())
 		}
 		m.resizeSeq++
 		seq := m.resizeSeq
@@ -700,6 +702,7 @@ var sessionCommands = []menuItem{
 	{"undo", "Restore the last turn's files", "SESSION"}, {"resume", "Open an earlier session", "SESSION"},
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},
 	{"memory", "Memory notes", "PROJECT"}, {"jobs", "Background jobs", "PROJECT"},
+	{"mcp", "MCP servers and their tools", "PROJECT"}, {"skills", "Skills", "PROJECT"}, {"hooks", "Hooks", "PROJECT"},
 	{"accept", "Accept unverified work for now", "PROJECT"}, {"help", "Keys and commands", "PROJECT"},
 	{"exit", "Quit Kyro", "PROJECT"}, {"quit", "Quit Kyro", "PROJECT"},
 }
@@ -1159,7 +1162,7 @@ func (m *model) statusBar() string {
 	if s.Unverified {
 		l2 = append(l2, sWarn.Render("unverified"))
 	}
-	l2 = append(l2, sDim.Render(fmt.Sprintf("MCP %d", m.o.MCPCount)), sDim.Render(fmt.Sprintf("skills %d", m.o.SkillCount)), sDim.Render(fmt.Sprintf("memory %d", m.o.MemoryCount)))
+	l2 = append(l2, sDim.Render(fmt.Sprintf("MCP %d", m.mcpCount())), sDim.Render(fmt.Sprintf("skills %d", m.skillCount())), sDim.Render(fmt.Sprintf("memory %d", m.o.MemoryCount)))
 	if m.o.NotesName != "" {
 		l2 = append(l2, sDim.Render(m.o.NotesName))
 	}

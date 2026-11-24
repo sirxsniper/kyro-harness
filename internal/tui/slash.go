@@ -110,6 +110,8 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.cmdExport()
 	case "memory":
 		return m.cmdMemory()
+	case "mcp", "skills", "hooks":
+		return m.extView(name)
 	case "jobs":
 		js := tools.Jobs()
 		if len(js) == 0 {

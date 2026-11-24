@@ -112,6 +112,9 @@ func (m *model) cmdConfig() tea.Cmd {
 		{"Permission rules", fmt.Sprintf("%d yours · %d this project", rules, prn), "rules"},
 		{"Trusted folders", fmt.Sprintf("%d", len(config.TrustedFolders())), "trusted"},
 		{"Updates", map[string]string{"": "tell me", "notify": "tell me", "auto": "install automatically", "off": "off"}[s.Updates], "updates"},
+		{"MCP servers", fmt.Sprintf("%d connected · view only", m.mcpCount()), "mcp"},
+		{"Skills", fmt.Sprintf("%d · view only", m.skillCount()), "skills"},
+		{"Hooks", fmt.Sprintf("%d · view only", m.hookCount()), "hooks"},
 		{"Disaster block in Full mode", map[bool]string{true: "off (dangerous)", false: "on"}[s.AllowDisasters], "disasters"},
 	}
 	m.pick = &picker{title: "Settings", items: items, onPick: func(it pickItem) tea.Cmd { return m.configItem(it.Value.(string)) }}
@@ -212,6 +215,8 @@ func (m *model) configItem(key string) tea.Cmd {
 		}}
 	case "servers":
 		return m.configServers()
+	case "mcp", "skills", "hooks":
+		return m.extView(key)
 	case "exa":
 		m.input = &inputState{label: "Exa API key", hint: "Leave empty to use Exa's free access with no key. The key goes to the system key store.", mask: true,
 			onSubmit: func(v string) tea.Cmd {

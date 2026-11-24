@@ -1,0 +1,269 @@
+package ext
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/config"
+)
+
+// Hook events.
+const (
+	EventPreTool      = "pre_tool"
+	EventPostTool     = "post_tool"
+	EventSessionStart = "session_start"
+	EventStop         = "stop"
+)
+
+const (
+	hookTimeout   = 30 * time.Second
+	maxHookOutput = 64 << 10 // kept of a hook's stdout or stderr
+	maxHookResult = 100 << 10
+	maxHookNote   = 8 << 10 // of a post_tool note given to the model
+)
+
+// Hooks runs the user's hook commands. Each runs in the project folder
+// through the shell, gets the event as JSON on stdin, and has 30 seconds.
+type Hooks struct {
+	root  string
+	shell string
+
+	mu      sync.Mutex
+	set     config.Hooks
+	timeout time.Duration
+}
+
+// NewHooks makes a runner for the project at root.
+func NewHooks(root, shell string) *Hooks {
+	return &Hooks{root: root, shell: shell, timeout: hookTimeout}
+}
+
+// Set replaces the hooks.
+func (h *Hooks) Set(set config.Hooks) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.set = set
+	h.mu.Unlock()
+}
+
+// List returns the hooks.
+func (h *Hooks) List() config.Hooks {
+	if h == nil {
+		return config.Hooks{}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.set
+}
+
+// Outcome is what running the hooks of one event gave.
+type Outcome struct {
+	Block   bool     // a pre_tool hook refused the call
+	Reason  string   // its stderr, for the model
+	Output  string   // stdout of the hooks, joined
+	Notices []string // failures, for the user
+}
+
+// Matches reports whether a hook's match covers a tool: "" or "*" match
+// every tool, otherwise a name or glob, or several joined with "|".
+func Matches(pattern, tool string) bool {
+	pattern = strings.TrimSpace(pattern)
+	if pattern == "" || pattern == "*" {
+		return true
+	}
+	for _, p := range strings.Split(pattern, "|") {
+		p = strings.TrimSpace(p)
+		if p == tool {
+			return true
+		}
+		if ok, err := path.Match(p, tool); err == nil && ok {
+			return true
+		}
+	}
+	return false
+}
+
+// PreTool runs the pre_tool hooks for a call. The first hook that exits
+// with code 2 blocks it.
+func (h *Hooks) PreTool(ctx context.Context, tool string, args map[string]any) Outcome {
+	if h == nil {
+		return Outcome{}
+	}
+	return h.run(ctx, EventPreTool, h.List().PreTool, tool, map[string]any{"tool": tool, "args": args})
+}
+
+// PostTool runs the post_tool hooks after a call; their stdout becomes a note
+// for the model.
+func (h *Hooks) PostTool(ctx context.Context, tool string, args map[string]any, result string) Outcome {
+	if h == nil {
+		return Outcome{}
+	}
+	if len(result) > maxHookResult {
+		result = result[:maxHookResult]
+	}
+	return h.run(ctx, EventPostTool, h.List().PostTool, tool, map[string]any{"tool": tool, "args": args, "result": result})
+}
+
+// SessionStart runs the session_start hooks; their stdout goes to the end of
+// the system prompt.
+func (h *Hooks) SessionStart(ctx context.Context) Outcome {
+	if h == nil {
+		return Outcome{}
+	}
+	return h.run(ctx, EventSessionStart, h.List().SessionStart, "", nil)
+}
+
+// Stop runs the stop hooks when a turn ends.
+func (h *Hooks) Stop(ctx context.Context) Outcome {
+	if h == nil {
+		return Outcome{}
+	}
+	return h.run(ctx, EventStop, h.List().Stop, "", nil)
+}
+
+func (h *Hooks) run(ctx context.Context, event string, list []config.Hook, tool string, fields map[string]any) Outcome {
+	var out Outcome
+	var outputs []string
+	for _, hk := range list {
+		if strings.TrimSpace(hk.Command) == "" {
+			continue
+		}
+		if tool != "" && !Matches(hk.Match, tool) {
+			continue
+		}
+		payload := map[string]any{"event": event, "root": h.root}
+		for k, v := range fields {
+			payload[k] = v
+		}
+		stdin, _ := json.Marshal(payload)
+		stdout, stderr, code, err := h.exec(ctx, hk.Command, stdin, event, tool)
+		name := shortCommand(hk.Command)
+		switch {
+		case err != nil:
+			out.Notices = append(out.Notices, fmt.Sprintf("The %s hook %q did not run: %v", event, name, err))
+			continue
+		case code == 2 && event == EventPreTool:
+			out.Block = true
+			out.Reason = strings.TrimSpace(stderr)
+			if out.Reason == "" {
+				out.Reason = fmt.Sprintf("the hook %q refused it", name)
+			}
+			return out
+		case code != 0:
+			msg := fmt.Sprintf("The %s hook %q failed (exit code %d)", event, name, code)
+			if l := lastLine(stderr); l != "" {
+				msg += ": " + l
+			}
+			out.Notices = append(out.Notices, msg)
+			continue
+		}
+		if s := strings.TrimSpace(stdout); s != "" {
+			outputs = append(outputs, s)
+		}
+	}
+	out.Output = strings.Join(outputs, "\n")
+	return out
+}
+
+// exec runs one hook command. err is set when it could not start or ran out
+// of time; otherwise code is its exit code.
+func (h *Hooks) exec(ctx context.Context, command string, stdin []byte, event, tool string) (stdout, stderr string, code int, err error) {
+	h.mu.Lock()
+	timeout := h.timeout
+	h.mu.Unlock()
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	shell := h.shell
+	if shell == "" {
+		shell = "/bin/sh"
+	}
+	var cmd *exec.Cmd
+	if base := strings.ToLower(filepath.Base(shell)); strings.Contains(base, "powershell") || strings.Contains(base, "pwsh") {
+		cmd = exec.CommandContext(cctx, shell, "-NoProfile", "-NonInteractive", "-Command", command)
+	} else {
+		cmd = exec.CommandContext(cctx, shell, "-c", command)
+	}
+	cmd.Dir = h.root
+	cmd.Env = append(os.Environ(), "KYRO_HOOK_EVENT="+event, "KYRO_PROJECT_DIR="+h.root, "KYRO_TOOL="+tool)
+	cmd.Stdin = bytes.NewReader(stdin)
+	var ob, eb capBuffer
+	ob.max, eb.max = maxHookOutput, maxHookOutput
+	cmd.Stdout, cmd.Stderr = &ob, &eb
+	setProcGroup(cmd)
+	runErr := cmd.Run()
+	stdout, stderr = ob.String(), eb.String()
+	if cctx.Err() == context.DeadlineExceeded {
+		return stdout, stderr, -1, fmt.Errorf("stopped after %d seconds", int(timeout.Seconds()))
+	}
+	if ctx.Err() != nil {
+		return stdout, stderr, -1, errors.New("stopped")
+	}
+	var ee *exec.ExitError
+	if errors.As(runErr, &ee) {
+		return stdout, stderr, ee.ExitCode(), nil
+	}
+	if runErr != nil {
+		return stdout, stderr, -1, runErr
+	}
+	return stdout, stderr, 0, nil
+}
+
+// PostToolNote is how post_tool output is added to a tool result.
+func PostToolNote(output string) string {
+	output = strings.TrimSpace(output)
+	if output == "" {
+		return ""
+	}
+	if len(output) > maxHookNote {
+		output = output[:maxHookNote] + "\n[cut]"
+	}
+	return "\n\n[hook] " + output
+}
+
+func shortCommand(c string) string {
+	c = strings.Join(strings.Fields(c), " ")
+	if len(c) > 60 {
+		c = c[:60] + "…"
+	}
+	return c
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	l := strings.TrimSpace(lines[len(lines)-1])
+	if len(l) > 200 {
+		l = l[:200] + "…"
+	}
+	return l
+}
+
+// capBuffer keeps the first max bytes written to it.
+type capBuffer struct {
+	max int
+	b   bytes.Buffer
+}
+
+func (c *capBuffer) Write(p []byte) (int, error) {
+	if room := c.max - c.b.Len(); room > 0 {
+		if len(p) > room {
+			c.b.Write(p[:room])
+		} else {
+			c.b.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (c *capBuffer) String() string { return c.b.String() }

@@ -1,0 +1,52 @@
+// Package ext holds the user's own extensions: MCP servers (their tools
+// become Kyro tools), skills (instructions loaded when needed) and hooks
+// (commands run around tool calls and turns). Project extensions count only
+// once the folder is trusted; the caller decides what to load.
+package ext
+
+import (
+	"context"
+	"sync"
+
+	"github.com/sirxsniper/kyro-harness/internal/tools"
+)
+
+// Extensions are the MCP servers, skills and hooks of one session.
+type Extensions struct {
+	MCP    *MCP
+	Skills *Skills
+	Hooks  *Hooks
+
+	mu          sync.Mutex
+	skillHanded bool
+}
+
+// New makes an empty set for the project at root. Stdio servers log to
+// logDir; hooks run with shell.
+func New(root, logDir, shell string) *Extensions {
+	return &Extensions{MCP: NewMCP(root, logDir), Skills: &Skills{}, Hooks: NewHooks(root, shell)}
+}
+
+// Tools waits for the MCP connections begun so far (each has its own time
+// limit) and returns the tools that became ready since the last call: the
+// skill tool once there are skills, then the servers' tools.
+func (e *Extensions) Tools(ctx context.Context) []tools.Tool {
+	if e == nil {
+		return nil
+	}
+	var out []tools.Tool
+	e.mu.Lock()
+	if !e.skillHanded && e.Skills.Count() > 0 {
+		e.skillHanded = true
+		out = append(out, SkillTool{Skills: e.Skills})
+	}
+	e.mu.Unlock()
+	return append(out, e.MCP.Wait(ctx)...)
+}
+
+// Close stops the MCP servers.
+func (e *Extensions) Close() {
+	if e != nil {
+		e.MCP.Close()
+	}
+}

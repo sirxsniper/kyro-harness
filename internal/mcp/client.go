@@ -1,8 +1,8 @@
 // Package mcp is a small client for the Model Context Protocol over the
-// Streamable HTTP transport. It covers what an agent needs from a tool
-// server: initialize, tools/list (with pagination) and tools/call.
+// Streamable HTTP and stdio transports. It covers what an agent needs from a
+// tool server: initialize, tools/list (with pagination) and tools/call.
 //
-// Every request is a JSON-RPC 2.0 POST to one endpoint. The server answers
+// Over HTTP every request is a JSON-RPC 2.0 POST to one endpoint. The server answers
 // with either a JSON body or a text/event-stream whose data lines carry
 // JSON-RPC messages; the client reads until the reply with the matching id
 // arrives. The Mcp-Session-Id header given on initialize is sent back on every
@@ -37,10 +37,12 @@ const (
 	maxPages        = 100      // tools/list pages before giving up on a cursor loop
 )
 
-// Client talks to one MCP server over Streamable HTTP. It is safe for
-// concurrent use. Timeouts and cancellation come from the contexts passed to
-// its methods.
+// Client talks to one MCP server over Streamable HTTP or stdio. It is safe
+// for concurrent use. Timeouts and cancellation come from the contexts passed
+// to its methods.
 type Client struct {
+	stdio *stdioTransport // set for a child-process server; the HTTP fields are then unused
+
 	endpoint string
 	headers  map[string]string
 	hc       *http.Client
@@ -56,9 +58,33 @@ type Client struct {
 
 // Tool is one entry of tools/list.
 type Tool struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description,omitempty"`
-	InputSchema map[string]any `json:"inputSchema,omitempty"`
+	Name        string           `json:"name"`
+	Title       string           `json:"title,omitempty"`
+	Description string           `json:"description,omitempty"`
+	InputSchema map[string]any   `json:"inputSchema,omitempty"`
+	Annotations *ToolAnnotations `json:"annotations,omitempty"`
+}
+
+// ToolAnnotations are the server's hints about what a tool does. A nil hint
+// means the server did not say.
+type ToolAnnotations struct {
+	Title           string `json:"title,omitempty"`
+	ReadOnlyHint    *bool  `json:"readOnlyHint,omitempty"`
+	DestructiveHint *bool  `json:"destructiveHint,omitempty"`
+	IdempotentHint  *bool  `json:"idempotentHint,omitempty"`
+	OpenWorldHint   *bool  `json:"openWorldHint,omitempty"`
+}
+
+// ReadOnly reports whether the server marks the tool as only reading.
+func (t Tool) ReadOnly() bool {
+	return t.Annotations != nil && t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint
+}
+
+// Destructive reports whether the server marks the tool as able to delete or
+// overwrite. As in the protocol, it only counts for tools that are not
+// read-only.
+func (t Tool) Destructive() bool {
+	return !t.ReadOnly() && t.Annotations != nil && t.Annotations.DestructiveHint != nil && *t.Annotations.DestructiveHint
 }
 
 // Content is one content item of a tool result. Text items fill Text; image
@@ -232,13 +258,18 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]any)
 	return out, nil
 }
 
-// Close ends the session with a DELETE when the server gave a session id.
-// Errors are ignored; the next call starts a new session.
+// Close ends the session with a DELETE when the server gave a session id,
+// or stops the child process of a stdio server. Errors are ignored; the next
+// call starts a new session.
 func (c *Client) Close(ctx context.Context) error {
 	c.mu.Lock()
 	sid, proto := c.sessionID, c.protocol
 	c.sessionID, c.protocol, c.initialized = "", "", false
 	c.mu.Unlock()
+	if c.stdio != nil {
+		c.stdio.close()
+		return nil
+	}
 	if sid == "" {
 		return nil
 	}
@@ -256,10 +287,25 @@ func (c *Client) Close(ctx context.Context) error {
 
 // call runs a request after making sure the session is initialized. When the
 // server answers 404 to a request that carried a session id, the session has
-// expired: the client starts a new one and retries once.
+// expired: the client starts a new one and retries once. A stdio server whose
+// process stopped before the request is started again and the request sent
+// once more; a request the server stopped on is not repeated.
 func (c *Client) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	if err := c.Initialize(ctx); err != nil {
 		return nil, err
+	}
+	if c.stdio != nil {
+		raw, err := c.roundTrip(ctx, method, params)
+		if err == nil || !errors.Is(err, errNotRunning) || ctx.Err() != nil {
+			return raw, err
+		}
+		c.mu.Lock()
+		c.initialized = false
+		c.mu.Unlock()
+		if err := c.Initialize(ctx); err != nil {
+			return nil, err
+		}
+		return c.roundTrip(ctx, method, params)
 	}
 	c.mu.Lock()
 	sid := c.sessionID
@@ -285,6 +331,9 @@ func (c *Client) call(ctx context.Context, method string, params any) (json.RawM
 func (c *Client) roundTrip(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	if params == nil {
 		params = map[string]any{}
+	}
+	if c.stdio != nil {
+		return c.stdio.request(ctx, method, params)
 	}
 	c.mu.Lock()
 	c.nextID++
@@ -341,6 +390,9 @@ func (c *Client) roundTrip(ctx context.Context, method string, params any) (json
 
 // notify sends a JSON-RPC notification (no id, no reply expected).
 func (c *Client) notify(ctx context.Context, method string, params any) error {
+	if c.stdio != nil {
+		return c.stdio.notify(method, params)
+	}
 	msg := map[string]any{"jsonrpc": "2.0", "method": method}
 	if params != nil {
 		msg["params"] = params
