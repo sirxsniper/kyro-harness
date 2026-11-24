@@ -8,9 +8,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// The model's reasoning: shown live while it thinks, then collapsed to one
-// line (ctrl+t prints it in full), or streamed in full, or hidden, as set in
-// /settings → Thinking.
+// The model's reasoning. Collapsed by default: one line while it thinks and
+// one line after. Ctrl+T while it thinks opens it live, growing as the model
+// writes, up to the room the terminal has; Ctrl+T again closes it. Ctrl+T
+// afterwards prints the last reasoning in full. /settings → Thinking can
+// instead stream it in full, or hide it.
 
 func (m *model) thinkingMode() string {
 	switch m.o.Settings.ShowThinking {
@@ -25,6 +27,7 @@ type reasonState struct {
 	buf   strings.Builder // unfinished line, full mode
 	start time.Time
 	last  string // the last finished reasoning, for ctrl+t
+	open  bool   // shown live (ctrl+t while thinking); stays open until ctrl+t again
 }
 
 // reasonFeed collects reasoning; in full mode it prints finished lines.
@@ -77,10 +80,36 @@ func (m *model) reasonDone() tea.Cmd {
 	case "hidden":
 		return nil
 	}
+	if r.open { // it was being watched: keep it on screen to read back
+		text := r.last
+		return m.emit(func(w int) string {
+			return "  " + sDim.Render(fmt.Sprintf("✻ Thought for %s", took)) + "\n" + thinkBlock(text, w)
+		})
+	}
 	if took < time.Second {
 		return nil // a moment's thought needs no line; ctrl+t still shows it
 	}
 	return m.emit(static("  " + sDim.Render(fmt.Sprintf("✻ Thought for %s · ctrl+t to read it", took))))
+}
+
+// reasonToggle is ctrl+t: while the model thinks it opens or closes the live
+// reasoning; otherwise it prints the last reasoning in full.
+func (m *model) reasonToggle() tea.Cmd {
+	if m.thinking && m.reason.text.Len() > 0 && m.thinkingMode() == "collapsed" {
+		m.reason.open = !m.reason.open
+		return nil
+	}
+	return m.reasonShow()
+}
+
+func thinkBlock(text string, w int) string {
+	var out []string
+	for _, l := range strings.Split(text, "\n") {
+		if strings.TrimSpace(l) != "" {
+			out = append(out, thinkLine(l, w))
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // reasonLive is the latest line of reasoning, for the live area.
@@ -94,9 +123,19 @@ func (m *model) reasonLive() string {
 		}
 		return ""
 	}
-	lines := strings.Split(strings.TrimSpace(m.reason.text.String()), "\n")
-	last := strings.TrimSpace(lines[len(lines)-1])
-	return "  " + sDim.Italic(true).Render("✻ "+truncateLeft(last, m.width-8))
+	if !m.reason.open {
+		return "" // collapsed: the state line says it is thinking
+	}
+	// Open: all of it, wrapped, growing up to the room the screen has; the
+	// newest lines stay in view.
+	all := strings.Split(thinkBlock(strings.TrimSpace(m.reason.text.String()), m.width), "\n")
+	room := max(m.height-14, 4)
+	head := "  " + sDim.Render("✻ Thinking · ctrl+t to hide")
+	if len(all) > room {
+		head += sFaint.Render(fmt.Sprintf(" · %d earlier lines above", len(all)-room))
+		all = all[len(all)-room:]
+	}
+	return head + "\n" + strings.Join(all, "\n")
 }
 
 // reasonShow prints the last reasoning in full (ctrl+t).
@@ -105,15 +144,7 @@ func (m *model) reasonShow() tea.Cmd {
 	if text == "" {
 		return m.say("No reasoning to show yet.", "info")
 	}
-	return m.emit(func(w int) string {
-		var out []string
-		for _, l := range strings.Split(text, "\n") {
-			if strings.TrimSpace(l) != "" {
-				out = append(out, thinkLine(l, w))
-			}
-		}
-		return strings.Join(out, "\n")
-	})
+	return m.emit(func(w int) string { return thinkBlock(text, w) })
 }
 
 func thinkLine(line string, width int) string {
@@ -123,13 +154,4 @@ func thinkLine(line string, width int) string {
 		parts[i] = "  " + sDim.Render("┊ ") + sDim.Italic(true).Render(parts[i])
 	}
 	return strings.Join(parts, "\n")
-}
-
-// truncateLeft keeps the end of a line (the newest words) within w columns.
-func truncateLeft(s string, w int) string {
-	r := []rune(s)
-	if len(r) <= w || w < 4 {
-		return s
-	}
-	return "…" + string(r[len(r)-w+1:])
 }

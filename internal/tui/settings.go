@@ -187,7 +187,7 @@ func (m *model) configItem(key string) tea.Cmd {
 		return m.effortPicker(true)
 	case "thinking":
 		m.pick = &picker{title: "How to show the model's thinking", items: []pickItem{
-			{"Collapsed", "the latest line live, then one line; ctrl+t prints it all", "collapsed"},
+			{"Collapsed", "one line; ctrl+t opens it live while it thinks, or prints it after", "collapsed"},
 			{"Full", "all of it, dimmed, above the answer", "full"},
 			{"Hidden", "only the answer", "hidden"},
 		}, onPick: func(it pickItem) tea.Cmd {

@@ -662,7 +662,7 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "ctrl+t":
-		return m, m.reasonShow()
+		return m, m.reasonToggle()
 	case "ctrl+l":
 		return m, m.reflow()
 	case "ctrl+o":
@@ -1192,7 +1192,7 @@ func (m *model) View() string {
 		b.WriteString(panel + "\n")
 	}
 	if m.running && m.perm == nil && m.ask == nil {
-		state := "Working"
+		state, hint := "Working", ""
 		switch {
 		case m.stats.Stage == "snapshot":
 			state = "Saving a snapshot"
@@ -1200,12 +1200,15 @@ func (m *model) View() string {
 			state = "Waiting for " + m.stats.Model
 		case m.thinking:
 			state = "Thinking"
+			if m.thinkingMode() == "collapsed" && !m.reason.open {
+				hint = " · ctrl+t to show"
+			}
 		case m.live.Len() > 0:
 			state = "Writing"
 		case m.activeTool != nil:
 			state = "Running " + label(m.activeTool.Tool)
 		}
-		b.WriteString(spin + " " + state + sDim.Render(fmt.Sprintf(" · %s · esc to stop", time.Since(m.started).Round(time.Second))) + "\n")
+		b.WriteString(spin + " " + state + sDim.Render(fmt.Sprintf(" · %s%s · esc to stop", time.Since(m.started).Round(time.Second), hint)) + "\n")
 	}
 	switch {
 	case m.perm != nil:

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -95,5 +96,38 @@ func TestStreamedTableIsDrawnWhenItEnds(t *testing.T) {
 	out := strings.Join(all, "\n")
 	if !strings.Contains(out, "─┼─") || strings.Contains(out, "|---|") || !strings.Contains(out, "total │ 10") || !strings.Contains(out, "That is all.") {
 		t.Fatalf("streamed table:\n%s", out)
+	}
+}
+
+func TestThinkingIsCollapsedUntilAsked(t *testing.T) {
+	srv := fakeServer()
+	defer srv.Close()
+	a := agent.New(agent.Config{
+		Root: t.TempDir(), Main: agent.Model{Provider: "fake", Client: provider.New(srv.URL, ""), Info: provider.ModelInfo{ID: "m", Context: 100000}},
+		Mode: permission.Full, Headless: true, TmpDir: t.TempDir(), MemDir: t.TempDir(),
+	}, NewBridge())
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
+	m.width, m.height = 100, 40
+	m.thinking = true
+	var long []string
+	for i := 0; i < 60; i++ {
+		long = append(long, fmt.Sprintf("step %d of the reasoning", i))
+	}
+	m.reasonFeed(strings.Join(long, "\n"))
+	if m.reasonLive() != "" {
+		t.Fatal("collapsed by default: no reasoning text until asked")
+	}
+	m.reasonToggle() // ctrl+t while thinking
+	live := ansi.Strip(m.reasonLive())
+	lines := strings.Split(live, "\n")
+	if len(lines) < 20 || !strings.Contains(live, "step 59") || !strings.Contains(live, "earlier lines above") {
+		t.Fatalf("open: it must grow to the room the screen has and keep the newest lines (%d lines):\n%s", len(lines), live)
+	}
+	if len(lines) > m.height {
+		t.Fatalf("never taller than the screen: %d lines", len(lines))
+	}
+	m.reasonToggle()
+	if m.reasonLive() != "" {
+		t.Fatal("ctrl+t again closes it")
 	}
 }
