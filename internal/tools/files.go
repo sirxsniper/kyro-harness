@@ -99,7 +99,7 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if offset+shown < total {
 		fmt.Fprintf(&out, "\n[showing lines %d-%d of %d; use offset to read more]\n", offset+1, offset+shown, total)
 	}
-	return Result{Content: out.String(), Display: fmt.Sprintf("%s · %d lines", Rel(env.Root, p), shown)}
+	return Result{Content: out.String(), Display: fmt.Sprintf("%s · %d line%s", Rel(env.Root, p), shown, plural(shown))}
 }
 
 // readMaxChars is about where read_file stops; the note at the end says
@@ -147,11 +147,14 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	}
 	env.State.MarkRead(p)
 	env.State.MarkChanged(p)
-	lines := strings.Count(content, "\n") + 1
-	if !exists {
-		return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Created %s (%d lines).", Rel(env.Root, p), lines), Display: fmt.Sprintf("%s · new, %d lines", Rel(env.Root, p), lines), Diff: lineDiff(nil, []byte(content), 1)})
+	lines := strings.Count(content, "\n")
+	if content != "" && !strings.HasSuffix(content, "\n") {
+		lines++ // the last line has no newline of its own
 	}
-	return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Replaced %s (%d lines).", Rel(env.Root, p), lines), Display: fmt.Sprintf("%s · %d lines", Rel(env.Root, p), lines), Diff: lineDiff(old, []byte(content), 1)})
+	if !exists {
+		return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Created %s (%d line%s).", Rel(env.Root, p), lines, plural(lines)), Display: fmt.Sprintf("%s · new, %d line%s", Rel(env.Root, p), lines, plural(lines)), Diff: lineDiff(nil, []byte(content), 1)})
+	}
+	return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Replaced %s (%d line%s).", Rel(env.Root, p), lines, plural(lines)), Display: fmt.Sprintf("%s · %d line%s", Rel(env.Root, p), lines, plural(lines)), Diff: lineDiff(old, []byte(content), 1)})
 }
 
 // withProblems adds what the file's language server reports after a change:

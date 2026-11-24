@@ -24,7 +24,7 @@ func TestEditAndWriteShowProblems(t *testing.T) {
 	p := filepath.Join(env.Root, "a.go")
 
 	r := run(t, env, WriteFile{}, map[string]any{"file_path": "a.go", "content": "package a\n\nvar y = x\n"})
-	if r.IsError || !strings.HasSuffix(r.Content, "\n\ngopls reports 1 problem:\na.go:3:9 error: undefined: x") || r.Display != "a.go · new, 4 lines · 1 problem" {
+	if r.IsError || !strings.HasSuffix(r.Content, "\n\ngopls reports 1 problem:\na.go:3:9 error: undefined: x") || r.Display != "a.go · new, 3 lines · 1 problem" {
 		t.Fatalf("write: %+v", r)
 	}
 	if len(asked) != 1 || asked[0] != p {

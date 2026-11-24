@@ -207,9 +207,7 @@ func (s *State) RecordChecks(ok bool, tree, evidence string) (verified bool, nee
 		return false, false
 	}
 	s.testsOK = time.Now()
-	if evidence != "" {
-		s.Evidence = append(s.Evidence, evidence)
-	}
+	s.addEvidence(evidence)
 	if ui && s.shotAt.Before(s.lastChange) {
 		return false, true
 	}
@@ -224,14 +222,26 @@ func (s *State) RecordShot(evidence string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.shotAt = time.Now()
-	if evidence != "" {
-		s.Evidence = append(s.Evidence, evidence)
-	}
+	s.addEvidence(evidence)
 	if s.unverified && s.testsOK.After(s.lastChange) {
 		s.unverified = false
 		return true
 	}
 	return false
+}
+
+// addEvidence records a passing check once; the same checks passing again
+// later add nothing new to the closing summary. The caller holds s.mu.
+func (s *State) addEvidence(evidence string) {
+	if evidence == "" {
+		return
+	}
+	for _, e := range s.Evidence {
+		if e == evidence {
+			return
+		}
+	}
+	s.Evidence = append(s.Evidence, evidence)
 }
 
 // NewState makes an empty state.
@@ -281,9 +291,7 @@ func (s *State) MarkVerified(tree, evidence string) {
 	defer s.mu.Unlock()
 	s.unverified = false
 	s.verifiedTree = tree
-	if evidence != "" {
-		s.Evidence = append(s.Evidence, evidence)
-	}
+	s.addEvidence(evidence)
 }
 
 // Unverified reports whether files changed since the last passing check.
