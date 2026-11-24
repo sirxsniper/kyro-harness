@@ -174,8 +174,8 @@ func benchRun(args []string) error {
 		return err
 	}
 	t := res.Totals
-	fmt.Printf("\nPassed %d of %d (%.0f%%), verified at the end %d, %s prompt and %s completion tokens, %s.\n",
-		t.Passed, t.Tasks, t.PassRate*100, t.Verified, shortCount(t.PromptTokens), shortCount(t.CompletionTokens), msText(res.WallMS))
+	fmt.Printf("\nPassed %d of %d (%.0f%%); %d of the %d runs that changed files ended verified; %s prompt and %s completion tokens; %s.\n",
+		t.Passed, t.Tasks, t.PassRate*100, t.Verified, t.Changed, shortCount(t.PromptTokens), shortCount(t.CompletionTokens), msText(res.WallMS))
 	if cmp != nil && cmp.Common > 0 {
 		fmt.Printf("Before: %.0f%% on the %d tasks both runs have; now %.0f%%.\n", cmp.PassBefore*100, cmp.Common, cmp.PassNow*100)
 	}

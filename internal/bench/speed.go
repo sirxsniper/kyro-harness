@@ -77,8 +77,11 @@ type Speed struct {
 	// Kyro's colour question (0 when not measured).
 	SilentTerminalMS float64 `json:"silent_terminal_ms,omitempty"`
 
-	IdleRSSKB  int `json:"idle_rss_kb"`  // the idle screen after Idle
+	IdleRSSKB  int `json:"idle_rss_kb"`  // the idle screen after Idle, no model set up
 	IdlePeakKB int `json:"idle_peak_kb"` // its peak so far, where the system says
+	// The same with a model connected.
+	IdleModelRSSKB  int `json:"idle_model_rss_kb,omitempty"`
+	IdleModelPeakKB int `json:"idle_model_peak_kb,omitempty"`
 
 	SystemTokens  int      `json:"system_tokens,omitempty"` // system prompt and a short message, measured
 	PromptTokens  int      `json:"prompt_tokens,omitempty"` // the same with every tool, measured
@@ -201,12 +204,19 @@ func MeasureSpeed(ctx context.Context, o SpeedOptions) (*Speed, error) {
 			os.WriteFile(filepath.Join(homeModel, "trusted.json"), trust, 0o600)
 			var wm []float64
 			for i := 0; i < screenRuns; i++ {
-				r, err := screenRun(ctx, o.Exe, proj, homeModel, 0, true)
+				idle := time.Duration(0)
+				if i == screenRuns-1 {
+					idle = o.Idle
+				}
+				r, err := screenRun(ctx, o.Exe, proj, homeModel, idle, true)
 				if err != nil {
 					sp.Notes = append(sp.Notes, "screen with a model not measured: "+err.Error())
 					break
 				}
 				wm = append(wm, max(r.frame-sp.TerminalMS, 0))
+				if idle > 0 {
+					sp.IdleModelRSSKB, sp.IdleModelPeakKB = r.rssKB, r.peakKB
+				}
 			}
 			sp.ScreenWithModel = stat(wm)
 		}
@@ -461,13 +471,18 @@ func SpeedReport(sp *Speed) string {
 	if sp.SilentTerminalMS > 0 {
 		row("Start screen, silent terminal", fmt.Sprintf("%.0f ms", sp.SilentTerminalMS), fmt.Sprintf("under %d ms", TargetStartMS), okp(sp.SilentTerminalMS < TargetStartMS))
 	}
-	if sp.IdleRSSKB > 0 {
-		v := fmt.Sprintf("%.1f MB", float64(sp.IdleRSSKB)/1024)
-		if sp.IdlePeakKB > 0 {
-			v += fmt.Sprintf(" (peak %.1f)", float64(sp.IdlePeakKB)/1024)
+	mem := func(name string, rss, peak int) {
+		if rss == 0 {
+			return
 		}
-		row("Idle memory of the screen", v, fmt.Sprintf("under %d MB", TargetIdleMB), okp(sp.IdleRSSKB < TargetIdleMB*1024))
+		v := fmt.Sprintf("%.1f MB", float64(rss)/1024)
+		if peak > 0 {
+			v += fmt.Sprintf(" (peak %.1f)", float64(peak)/1024)
+		}
+		row(name, v, fmt.Sprintf("under %d MB", TargetIdleMB), okp(rss < TargetIdleMB*1024))
 	}
+	mem("Idle memory, no model set up", sp.IdleRSSKB, sp.IdlePeakKB)
+	mem("Idle memory, model connected", sp.IdleModelRSSKB, sp.IdleModelPeakKB)
 	if sp.ToolTokens > 0 {
 		row("Tool definitions", fmt.Sprintf("%d tokens (%d tools)", sp.ToolTokens, sp.ToolCount), fmt.Sprintf("under %d tokens", TargetToolTokens), okp(sp.ToolTokens < TargetToolTokens))
 		row("System prompt and tools", fmt.Sprintf("%d tokens", sp.PromptTokens), "", nil)

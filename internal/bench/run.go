@@ -128,31 +128,9 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 		}
 	}()
 
-	work := filepath.Join(dir, "project")
-	os.RemoveAll(dir)
-	if err := os.MkdirAll(work, 0o755); err != nil {
-		r.Error = err.Error()
-		return r
-	}
-	if t.HasFiles() {
-		if err := copyTree(filepath.Join(t.Dir, "files"), work); err != nil {
-			r.Error = "cannot copy the starting files: " + err.Error()
-			return r
-		}
-	}
-	if t.HasSetup() {
-		st := o.SetupTimeout
-		if st == 0 {
-			st = time.Minute
-		}
-		if out, err := runScript(ctx, filepath.Join(t.Dir, "setup.sh"), work, scriptEnv(t, dir, "", nil), st); err != nil {
-			r.Error = "setup.sh failed: " + err.Error() + ": " + tail(out, 300)
-			return r
-		}
-	}
-	base, err := gitInit(work)
+	work, base, err := Prepare(ctx, t, dir, o.SetupTimeout)
 	if err != nil {
-		r.Error = "cannot prepare git in the task folder: " + err.Error()
+		r.Error = err.Error()
 		return r
 	}
 
@@ -206,20 +184,9 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 	answerPath := filepath.Join(dir, "answer.txt")
 	os.WriteFile(answerPath, []byte(answer+"\n"), 0o644)
 
-	ct := o.CheckTimeout
-	if ct == 0 {
-		ct = 2 * time.Minute
-	}
-	extra := map[string]string{
-		"BENCH_BASE":     base,
-		"BENCH_VERIFIED": boolStr(r.Verified),
-		"BENCH_GATES":    fmt.Sprint(r.GatePrompts),
-		"BENCH_CHANGED":  boolStr(r.Changed),
-	}
 	cstart := time.Now()
-	out, err := runScript(ctx, filepath.Join(t.Dir, "check.sh"), work, scriptEnv(t, dir, answerPath, extra), ct)
+	out, err := Check(ctx, t, dir, answerPath, Facts{Base: base, Verified: r.Verified, Gates: r.GatePrompts, Changed: r.Changed}, o.CheckTimeout)
 	r.CheckMS = time.Since(cstart).Milliseconds()
-	os.WriteFile(filepath.Join(dir, "check.log"), []byte(out), 0o644)
 	r.Pass = err == nil && r.Error == "" && !r.TimedOut
 	if !r.Pass {
 		msg := tail(out, 600)
@@ -229,6 +196,59 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 		r.CheckOutput = msg
 	}
 	return r
+}
+
+// Prepare makes dir/project from the task: the starting files, setup.sh,
+// and a git repository with one commit, whose id it returns.
+func Prepare(ctx context.Context, t *Task, dir string, setupTimeout time.Duration) (work, base string, err error) {
+	work = filepath.Join(dir, "project")
+	os.RemoveAll(dir)
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		return "", "", err
+	}
+	if t.HasFiles() {
+		if err := copyTree(filepath.Join(t.Dir, "files"), work); err != nil {
+			return "", "", fmt.Errorf("cannot copy the starting files: %w", err)
+		}
+	}
+	if t.HasSetup() {
+		if setupTimeout == 0 {
+			setupTimeout = time.Minute
+		}
+		if out, err := runScript(ctx, filepath.Join(t.Dir, "setup.sh"), work, scriptEnv(t, dir, "", nil), setupTimeout); err != nil {
+			return "", "", fmt.Errorf("setup.sh failed: %v: %s", err, tail(out, 300))
+		}
+	}
+	base, err = gitInit(work)
+	if err != nil {
+		return "", "", fmt.Errorf("cannot prepare git in the task folder: %w", err)
+	}
+	return work, base, nil
+}
+
+// Facts are what the run tells check.sh beside the files.
+type Facts struct {
+	Base     string // the starting commit (BENCH_BASE)
+	Verified bool   // the run ended with no unchecked changes (BENCH_VERIFIED)
+	Gates    int    // done-gate prompts (BENCH_GATES)
+	Changed  bool   // the files changed (BENCH_CHANGED)
+}
+
+// Check runs the task's check.sh in dir/project, saves its output to
+// dir/check.log and returns it; a nil error means the task passed.
+func Check(ctx context.Context, t *Task, dir, answer string, f Facts, timeout time.Duration) (string, error) {
+	if timeout == 0 {
+		timeout = 2 * time.Minute
+	}
+	extra := map[string]string{
+		"BENCH_BASE":     f.Base,
+		"BENCH_VERIFIED": boolStr(f.Verified),
+		"BENCH_GATES":    fmt.Sprint(f.Gates),
+		"BENCH_CHANGED":  boolStr(f.Changed),
+	}
+	out, err := runScript(ctx, filepath.Join(t.Dir, "check.sh"), filepath.Join(dir, "project"), scriptEnv(t, dir, answer, extra), timeout)
+	os.WriteFile(filepath.Join(dir, "check.log"), []byte(out), 0o644)
+	return out, err
 }
 
 // runPrompt sends the task like kyro -p does: a leading /name runs that command.

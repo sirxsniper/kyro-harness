@@ -17,10 +17,10 @@ func Report(r *RunResult, cmp *Comparison) string {
 	}
 	fmt.Fprintf(&b, ", Kyro %s, %d tasks, %d at once, %s in all.\n\n", r.Version, t.Tasks, max(r.Parallel, 1), dur(r.WallMS))
 
-	b.WriteString("| Passed | Verified at the end | Steps | Tool calls | Tool errors | Read from text | Bad JSON | Gate prompts | Timed out | Prompt tokens | Completion tokens | Cached tokens | Agent time |\n")
+	b.WriteString("| Passed | Ended verified (of runs that changed files) | Steps | Tool calls | Tool errors | Read from text | Bad JSON | Gate prompts | Timed out | Prompt tokens | Completion tokens | Cached tokens | Agent time |\n")
 	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
-	fmt.Fprintf(&b, "| %d of %d (%s) | %d | %d | %d | %d | %d | %d | %d | %d | %s | %s | %s | %s |\n\n",
-		t.Passed, t.Tasks, pct(t.PassRate), t.Verified, t.Steps, t.ToolCalls, t.ToolErrors, t.TextToolCalls,
+	fmt.Fprintf(&b, "| %d of %d (%s) | %d of %d | %d | %d | %d | %d | %d | %d | %d | %s | %s | %s | %s |\n\n",
+		t.Passed, t.Tasks, pct(t.PassRate), t.Verified, t.Changed, t.Steps, t.ToolCalls, t.ToolErrors, t.TextToolCalls,
 		t.BadJSON, t.GatePrompts, t.TimedOut, short(t.PromptTokens), short(t.CompletionTokens), short(t.CachedTokens), dur(t.AgentMS))
 
 	b.WriteString("## By category\n\n| Category | Passed | Rate |\n| --- | --- | --- |\n")
@@ -44,7 +44,7 @@ func Report(r *RunResult, cmp *Comparison) string {
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %d | %d | %d | %d | %d | %d | %s | %s | %s | %s | %s |\n",
 			x.Name, x.Category, x.Mode, res, x.Steps, x.ToolCalls, x.ToolErrors, x.TextToolCalls, x.BadJSON,
-			x.GatePrompts, yes(x.Verified), short(x.PromptTokens), short(x.CompletionTokens), short(x.CachedTokens), dur(x.WallMS))
+			x.GatePrompts, verified(x), short(x.PromptTokens), short(x.CompletionTokens), short(x.CachedTokens), dur(x.WallMS))
 	}
 
 	if cmp != nil {
@@ -127,8 +127,12 @@ func change(before, now float64) string {
 	return fmt.Sprintf("%+.0f%%", d)
 }
 
-func yes(b bool) string {
-	if b {
+// verified says whether a run that changed files ended verified.
+func verified(r TaskResult) string {
+	switch {
+	case !r.Changed:
+		return "no change"
+	case r.Verified:
 		return "yes"
 	}
 	return "no"

@@ -420,14 +420,16 @@ func TestReport(t *testing.T) {
 	before := run(time.Now(), TaskResult{Name: "a", Category: "shell", Pass: true, WallMS: 2000, PromptTokens: 1000},
 		TaskResult{Name: "b", Category: "question", Pass: true, WallMS: 1000})
 	now := run(time.Date(2026, 11, 24, 14, 5, 0, 0, time.Local),
-		TaskResult{Name: "a", Category: "shell", Mode: "full", Pass: true, Steps: 4, ToolCalls: 6, WallMS: 1000, PromptTokens: 12345, CompletionTokens: 200, Verified: true},
+		TaskResult{Name: "a", Category: "shell", Mode: "full", Pass: true, Steps: 4, ToolCalls: 6, WallMS: 1000, PromptTokens: 12345, CompletionTokens: 200, Verified: true, Changed: true},
 		TaskResult{Name: "b", Category: "question", Mode: "full", Pass: false, TimedOut: true, CheckOutput: "wanted 7, got 9", WallMS: 61000},
 	)
 	now.WallMS = 62000
 	md := Report(now, Compare(before, now, "/x/results/2026-11-23T09-00-00.json"))
 	for _, want := range []string{
 		"# Bench 2026-11-24 14:05",
-		"| 1 of 2 (50%) | 1 |",
+		"| 1 of 2 (50%) | 1 of 1 |",
+		"| a | shell | full | pass | 4 | 6 | 0 | 0 | 0 | 0 | yes |",
+		"| b | question | full | **fail** (timed out) | 0 | 0 | 0 | 0 | 0 | 0 | no change |",
 		"| question | 0 of 1 | 0% |",
 		"| shell | 1 of 1 | 100% |",
 		"| a | shell | full | pass | 4 | 6 |",

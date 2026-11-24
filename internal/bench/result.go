@@ -67,7 +67,8 @@ type Totals struct {
 	Tasks            int     `json:"tasks"`
 	Passed           int     `json:"passed"`
 	PassRate         float64 `json:"pass_rate"`
-	Verified         int     `json:"verified"`
+	Changed          int     `json:"changed"`  // runs that changed files
+	Verified         int     `json:"verified"` // of those, runs that ended verified
 	Steps            int     `json:"steps"`
 	ToolCalls        int     `json:"tool_calls"`
 	ToolErrors       int     `json:"tool_errors"`
@@ -89,8 +90,11 @@ func Sum(rs []TaskResult) Totals {
 		if r.Pass {
 			t.Passed++
 		}
-		if r.Verified {
-			t.Verified++
+		if r.Changed {
+			t.Changed++
+			if r.Verified {
+				t.Verified++
+			}
 		}
 		if r.TimedOut {
 			t.TimedOut++
