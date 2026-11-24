@@ -317,7 +317,9 @@ func (a *Agent) add(m provider.Message) {
 	a.mu.Lock()
 	a.msgs = append(a.msgs, m)
 	a.mu.Unlock()
-	a.cfg.Log.Message(m)
+	if a.sub == "" { // a subagent's conversation is not the session's
+		a.cfg.Log.Message(m)
+	}
 }
 
 func (a *Agent) stats() Stats {

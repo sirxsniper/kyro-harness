@@ -284,7 +284,9 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	a.lastPrompt = 0
 	a.pruned = false
 	a.mu.Unlock()
-	a.cfg.Log.Reset(newMsgs)
+	if a.sub == "" { // a subagent's conversation is not the session's
+		a.cfg.Log.Reset(newMsgs)
+	}
 	after := a.estimate()
 	a.ui.Event(Event{Kind: EvCompacted, Text: fmt.Sprintf("Context compacted at %s of %s: %d turns summarised into %s; the last %s kept word for word.",
 		kTok(before), kTok(w), countUser(old), kTok(estTokens(len(summary))), kTok(max(after-estTokens(len(summary)), 0)))})
