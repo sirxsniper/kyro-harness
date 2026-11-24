@@ -105,6 +105,7 @@ var rolePrompts = map[string]string{
 var subagentTools = map[string]bool{
 	"read_file": true, "glob": true, "grep_search": true, "run_shell_command": true,
 	"web_search": true, "web_fetch": true, "view_image": true, "screenshot": true,
+	"skill": true,
 }
 
 func notVerifiedSaid(s string) bool {

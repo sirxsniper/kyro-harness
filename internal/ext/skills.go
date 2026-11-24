@@ -91,9 +91,7 @@ func readSkill(dir string) (Skill, bool) {
 			}
 		}
 	}
-	if len(desc) > maxSkillDesc {
-		desc = desc[:maxSkillDesc] + "..."
-	}
+	desc = cut(desc, maxSkillDesc)
 	return Skill{Name: name, Description: desc, Dir: dir}, true
 }
 

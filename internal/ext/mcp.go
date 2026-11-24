@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/mcp"
@@ -362,9 +363,7 @@ func newTool(name, server string, c *mcp.Client, t mcp.Tool) *mcpTool {
 	if desc == "" {
 		desc = fmt.Sprintf("The %s tool of the %s MCP server.", t.Name, server)
 	}
-	if len(desc) > maxDescription {
-		desc = desc[:maxDescription] + "..."
-	}
+	desc = cut(desc, maxDescription)
 	mt := &mcpTool{name: name, desc: desc, schema: CleanSchema(t.InputSchema), server: server, remote: t.Name, client: c}
 	switch {
 	case t.ReadOnly():
@@ -441,13 +440,21 @@ func convert(name string, res *mcp.CallResult) tools.Result {
 	return tools.Result{Content: content, Display: disp, Images: imgs, IsError: res.IsError}
 }
 
+// cut shortens s to at most n bytes on a character boundary, adding "...".
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "..."
+}
+
 func firstLine(s string, n int) string {
 	s = strings.TrimSpace(s)
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
 	}
-	if len(s) > n {
-		s = s[:n] + "…"
-	}
-	return s
+	return cut(s, n)
 }

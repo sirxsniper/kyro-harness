@@ -2,7 +2,10 @@ package ext
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
@@ -229,4 +233,63 @@ func keysOf(m map[string]tools.Tool) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+func TestMCPOverHTTP(t *testing.T) {
+	t.Setenv("KYRO_TEST_TOKEN", "t0ken")
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var msg struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		json.NewDecoder(r.Body).Decode(&msg)
+		gotAuth = r.Header.Get("Authorization")
+		if len(msg.ID) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		var result any
+		switch msg.Method {
+		case "initialize":
+			result = map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}}
+		case "tools/list":
+			result = map[string]any{"tools": []any{map[string]any{"name": "search", "description": "Search the docs.",
+				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"q": map[string]any{"type": "string"}}},
+				"annotations": map[string]any{"readOnlyHint": true}}}}
+		case "tools/call":
+			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "found it"}}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": result})
+	}))
+	defer srv.Close()
+
+	m := NewMCP(t.TempDir(), t.TempDir())
+	defer m.Close()
+	m.Start(map[string]config.MCPServer{"docs": {URL: srv.URL, Headers: map[string]string{"Authorization": "Bearer ${KYRO_TEST_TOKEN}"}}}, "project")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ts := m.Wait(ctx)
+	if len(ts) != 1 || ts[0].Name() != "docs__search" {
+		t.Fatalf("tools = %v", ts)
+	}
+	if r := ts[0].Run(ctx, &tools.Env{}, map[string]any{"q": "x"}); r.Content != "found it" {
+		t.Fatalf("call = %+v", r)
+	}
+	if gotAuth != "Bearer t0ken" {
+		t.Fatalf("${VAR} in headers not expanded: %q", gotAuth)
+	}
+	s := m.Status()[0]
+	if s.Transport != "http" || s.Target != srv.URL || s.Log != "" || s.State != StateConnected {
+		t.Fatalf("status = %+v", s)
+	}
+}
+
+func TestCutKeepsCharacters(t *testing.T) {
+	s := strings.Repeat("é", 10) // two bytes each
+	got := cut(s, 5)
+	if !utf8.ValidString(got) || got != "éé..." {
+		t.Fatalf("cut = %q", got)
+	}
 }
