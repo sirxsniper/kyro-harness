@@ -68,7 +68,7 @@ Use Windows Terminal rather than the old console window. With [Git for Windows](
 
 1. Open a terminal in a project folder and type `kyro`.
 2. Say yes to trusting the folder.
-3. Connect your model server. Servers already running on your machine are found for you. Otherwise choose **Add a server**, then enter its address (for example `http://192.168.1.50:8080/v1`) and its key if it needs one. Kyro reads the model's context window, longest reply, picture support and reasoning levels from the server.
+3. Connect your model server. Servers already running on your machine are found for you. Otherwise choose **Add a server**, then enter its address (for example `http://10.0.0.20:8080/v1`) and its key if it needs one. Kyro reads the model's context window, longest reply, picture support and reasoning levels from the server.
 
 You land on the start screen with the model, its context window, the folder and the mode on top.
 

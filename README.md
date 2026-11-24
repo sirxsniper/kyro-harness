@@ -9,7 +9,6 @@
 
 <p align="center">
   <a href="#install">Install</a> ·
-  <a href="#a-tour">Tour</a> ·
   <a href="#tools">Tools</a> ·
   <a href="#commands">Commands</a> ·
   <a href="#permission-modes">Permissions</a> ·
@@ -17,9 +16,11 @@
   <a href="#extend-it">Extend</a>
 </p>
 
+<!-- hero shot
 <p align="center">
   <img src="docs/screenshots/fix.png" alt="Kyro fixing a bug: reading the file, editing it with a red and green diff, running the checks and reporting it verified" width="900">
 </p>
+-->
 
 ## Why Kyro
 
@@ -95,6 +96,7 @@ The [install guide](docs/install.md) has each system step by step, a ten-minute 
 
 `/` lists every command, `@` attaches a file, `!` runs a shell command yourself, `shift+tab` switches Ask and Auto, and `esc` stops Kyro at any moment.
 
+<!-- tour
 ## A tour
 
 <table>
@@ -115,6 +117,7 @@ The [install guide](docs/install.md) has each system step by step, a ten-minute 
 <td align="center"><sub>Every setting is changed inside Kyro with <code>/config</code>. No files to edit.</sub></td>
 </tr>
 </table>
+-->
 
 ## Tools
 
