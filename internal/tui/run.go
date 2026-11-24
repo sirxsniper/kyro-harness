@@ -66,9 +66,9 @@ func (b *Bridge) Ask(ctx context.Context, q tools.Question) (string, error) {
 // Run shows the screen until the user quits. The agent in o must have been
 // created with the same bridge as its UI.
 func Run(b *Bridge, o Options) error {
+	prepareTerminal() // before any style is built: some ask the terminal themselves
 	m := newModel(o)
 	m.bridge = b
-	prepareTerminal()
 	p := tea.NewProgram(m)
 	b.p = p
 	done := make(chan struct{})

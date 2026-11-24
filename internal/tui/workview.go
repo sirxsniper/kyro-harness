@@ -1,0 +1,514 @@
+package tui
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
+)
+
+// workView is the full-screen view of everything Kyro is working on: a
+// sidebar of the workflow or task list, the agents and the background jobs,
+// and the chosen one's detail beside it. Tab opens it, Esc goes back.
+type workView struct {
+	sel     int
+	allOpen bool // every workflow phase unfolded
+}
+
+type workItem struct {
+	kind string // workflow, tasks, agent, job
+	run  agent.Run
+	job  tools.BackgroundItem
+}
+
+func (m *model) workItems() []workItem {
+	var items []workItem
+	todos, wf := m.a.State().Snapshot()
+	if wf != nil {
+		items = append(items, workItem{kind: "workflow"})
+	} else if len(todos) > 0 {
+		items = append(items, workItem{kind: "tasks"})
+	}
+	runs := m.a.Runs()
+	sort.SliceStable(runs, func(i, j int) bool { // running first, then the newest
+		ri, rj := runs[i].Ended.IsZero(), runs[j].Ended.IsZero()
+		if ri != rj {
+			return ri
+		}
+		return runs[i].Started.After(runs[j].Started)
+	})
+	for _, r := range runs {
+		items = append(items, workItem{kind: "agent", run: r})
+	}
+	for _, it := range m.a.Background() {
+		if it.Kind == tools.KindShell {
+			items = append(items, workItem{kind: "job", job: it})
+		}
+	}
+	return items
+}
+
+func (m *model) openWork() tea.Cmd {
+	m.work = &workView{}
+	m.altOn.Store(true)
+	return tea.Batch(tea.EnterAltScreen, m.startTick())
+}
+
+func (m *model) closeWork() tea.Cmd {
+	m.work = nil
+	m.altOn.Store(false)
+	cmds := []tea.Cmd{tea.ExitAltScreen}
+	if m.drawnWidth != m.width {
+		cmds = append(cmds, m.reflow())
+	} else {
+		cmds = append(cmds, m.flushPrints)
+	}
+	return tea.Sequence(cmds...)
+}
+
+func (m *model) keyWork(msg tea.KeyMsg) tea.Cmd {
+	items := m.workItems()
+	switch msg.String() {
+	case "esc", "q", "ctrl+c", "left":
+		return m.closeWork()
+	case "up", "k", "shift+tab":
+		m.work.sel = (m.work.sel - 1 + max(len(items), 1)) % max(len(items), 1)
+	case "down", "j", "tab":
+		m.work.sel = (m.work.sel + 1) % max(len(items), 1)
+	case "enter", "right":
+		if m.work.sel < len(items) && items[m.work.sel].kind == "workflow" {
+			m.work.allOpen = !m.work.allOpen
+		}
+	case "s":
+		if m.work.sel < len(items) {
+			it := items[m.work.sel]
+			switch {
+			case it.kind == "agent" && it.run.Background && it.run.Ended.IsZero():
+				m.a.StopBackground(it.run.BgID)
+			case it.kind == "job" && it.job.Running:
+				m.a.StopBackground(it.job.ID)
+			}
+		}
+	}
+	return nil
+}
+
+// ---- drawing ------------------------------------------------------------------
+
+func (m *model) viewWork() string {
+	W, H := max(m.width-1, 60), max(m.height, 16) // never the last column: terminals wrap there
+	items := m.workItems()
+	if m.work.sel >= len(items) {
+		m.work.sel = max(len(items)-1, 0)
+	}
+	running, finished := 0, 0
+	for _, it := range items {
+		switch {
+		case it.kind == "agent" && it.run.Ended.IsZero(), it.kind == "job" && it.job.Running:
+			running++
+		case it.kind == "agent", it.kind == "job":
+			finished++
+		}
+	}
+	head := " " + sAccent.Bold(true).Render("[K]") + sWhite.Bold(true).Render("yro") + "  " + sDim.Render("WORK") + sFaint.Render("  ·  ") +
+		sDim.Render(fmt.Sprintf("%d running · %d finished", running, finished))
+	lines := []string{spread(head, sFaint.Render("esc back to the conversation "), W), sFaint.Render(strings.Repeat("─", W))}
+
+	bodyH := H - 4
+	lw := min(44, W/3)
+	rw := W - lw - 3
+	left := m.workSidebar(items, lw, bodyH)
+	var right []string
+	if len(items) == 0 {
+		right = []string{"", sDim.Render("Nothing is running. A workflow, a task list, agents and background jobs show here.")}
+	} else {
+		switch it := items[m.work.sel]; it.kind {
+		case "workflow":
+			right = m.workflowDetail(rw, bodyH)
+		case "tasks":
+			right = m.tasksDetail(rw)
+		case "agent":
+			right = m.agentDetail(it.run, rw, bodyH)
+		case "job":
+			right = m.jobDetail(it.job, rw, bodyH)
+		}
+	}
+	for i := 0; i < bodyH; i++ {
+		l, r := "", ""
+		if i < len(left) {
+			l = left[i]
+		}
+		if i < len(right) {
+			r = right[i]
+		}
+		oneLine := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ") // a step's summary can hold a whole script
+		lines = append(lines, padTo(oneLine.Replace(l), lw)+sFaint.Render(" │ ")+fit(oneLine.Replace(r), rw))
+	}
+	lines = append(lines, sFaint.Render(strings.Repeat("─", W)))
+	keys := "↑↓ or tab choose · enter folds the phases · s stops a background agent or job · esc back"
+	lines = append(lines, " "+sFaint.Render(truncate(keys, W-2)))
+	return strings.Join(lines, "\n")
+}
+
+func padTo(s string, w int) string {
+	s = fit(s, w)
+	return s + strings.Repeat(" ", max(w-lipgloss.Width(s), 0))
+}
+
+func caps(s string) string { return sFaint.Render(strings.ToUpper(s)) }
+
+func runMark(r agent.Run, frame int) string {
+	switch r.State {
+	case "running":
+		return sAccent.Render(spinnerFrames[frame%len(spinnerFrames)])
+	case "finished":
+		return sOK.Render(glyphOK)
+	case "stopped":
+		return sWarn.Render("■")
+	}
+	return sBad.Render(glyphFail)
+}
+
+func runTime(r agent.Run) string {
+	end := r.Ended
+	if end.IsZero() {
+		end = time.Now()
+	}
+	return span(end.Sub(r.Started))
+}
+
+func (m *model) workSidebar(items []workItem, w, h int) []string {
+	var out []string
+	section := ""
+	for i, it := range items {
+		sec := map[string]string{"workflow": "workflow", "tasks": "tasks", "agent": "agents", "job": "jobs"}[it.kind]
+		if sec != section {
+			if section != "" {
+				out = append(out, "")
+			}
+			out = append(out, " "+caps(sec))
+			section = sec
+		}
+		var rows []string
+		switch it.kind {
+		case "workflow":
+			_, wf := m.a.State().Snapshot()
+			rows = append(rows, spread(sWhite.Bold(true).Render(truncate(wf.Goal, w-12)), sDim.Render(span(time.Since(wf.Started))), w-3))
+			rows = append(rows, phaseMarks(wf))
+		case "tasks":
+			todos, _ := m.a.State().Snapshot()
+			done := 0
+			for _, t := range todos {
+				if t.Status == "completed" {
+					done++
+				}
+			}
+			rows = append(rows, sWhite.Bold(true).Render("Task list")+"  "+progress(done, len(todos), 10)+sDim.Render(fmt.Sprintf(" %d/%d", done, len(todos))))
+		case "agent":
+			r := it.run
+			what := r.Activity
+			if what == "" {
+				what = map[string]string{"running": "thinking", "finished": "finished", "failed": "failed", "stopped": "stopped"}[r.State]
+			}
+			name := r.Role
+			if r.Background {
+				name += sFaint.Render(" bg")
+			}
+			rows = append(rows, spread(runMark(r, m.frame)+" "+sWhite.Render(name)+"  "+sDim.Render(truncate(what, w-24)), sDim.Render(runTime(r)), w-3))
+		case "job":
+			j := it.job
+			mark := sWarn.Render("⚙")
+			if !j.Running {
+				mark = sFaint.Render("⚙")
+			}
+			rows = append(rows, spread(mark+" "+sWhite.Render(j.Name())+"  "+sDim.Render(truncate(headLine(j.Command), w-22)), sDim.Render(span(j.Age())), w-3))
+		}
+		for _, r := range rows {
+			if i == m.work.sel {
+				out = append(out, withBG(sAccent.Bold(true).Render("▌")+" "+r, cInfoBG, w))
+			} else {
+				out = append(out, "  "+r)
+			}
+		}
+	}
+	if len(out) > h {
+		out = out[:h]
+	}
+	return out
+}
+
+// phaseMarks is a workflow's phases as marks: ✓ ✓ ● ○ …
+func phaseMarks(wf *tools.Workflow) string {
+	cur := -1
+	for i, p := range tools.Phases {
+		if p == wf.Phase {
+			cur = i
+		}
+	}
+	var b strings.Builder
+	for i := range tools.Phases {
+		switch {
+		case i < cur || wf.Phase == "done":
+			b.WriteString(sOK.Render("✓ "))
+		case i == cur:
+			b.WriteString(sAccent.Bold(true).Render("● "))
+		default:
+			b.WriteString(sFaint.Render("○ "))
+		}
+	}
+	return b.String() + " " + sLight.Render(phaseName[wf.Phase]) + sDim.Render(fmt.Sprintf(" · %d of %d", cur+1, len(tools.Phases)))
+}
+
+func square(state string) string {
+	switch state {
+	case "running":
+		return sWarn.Render("■")
+	case "finished":
+		return sDim.Render("■")
+	case "failed":
+		return sBad.Render("■")
+	}
+	return sFaint.Render("□")
+}
+
+func (m *model) workflowDetail(w, h int) []string {
+	_, wf := m.a.State().Snapshot()
+	if wf == nil {
+		return nil
+	}
+	var runs []agent.Run
+	for _, r := range m.a.Runs() {
+		if r.Phase != "" && !r.Started.Before(wf.Started) {
+			runs = append(runs, r)
+		}
+	}
+	elapsed := time.Since(wf.Started)
+	if end, ok := wf.PhaseEnd["done"]; ok {
+		elapsed = end.Sub(wf.Started)
+	}
+	out := []string{"", sAccent.Render("●") + " " + sWhite.Bold(true).Render(truncate(wf.Goal, w-4))}
+	stats := sWhite.Render("Workflow") + "  " + sDim.Render(span(elapsed)) + "     " + sWhite.Bold(true).Render(fmt.Sprint(len(runs))) + sDim.Render(" agents") +
+		"     " + sWhite.Bold(true).Render(kfmt(int(m.a.WorkflowTokens()))) + sDim.Render(" tokens")
+	if wf.Round > 0 {
+		stats += sDim.Render(fmt.Sprintf("     round %d of 3", wf.Round+1))
+	}
+	out = append(out, stats)
+	if plan := strings.TrimSpace(wf.Results["plan"]); plan != "" {
+		for i, l := range strings.Split(wrap(plan, w-2), "\n") {
+			if i == 2 {
+				break
+			}
+			out = append(out, sDim.Render(l))
+		}
+	}
+	out = append(out, "", sWhite.Bold(true).Render("Phases"))
+	cur := -1
+	for i, p := range tools.Phases {
+		if p == wf.Phase {
+			cur = i
+		}
+	}
+	for i, p := range tools.Phases {
+		var in []agent.Run
+		for _, r := range runs {
+			if r.Phase == p {
+				in = append(in, r)
+			}
+		}
+		done := 0
+		for _, r := range in {
+			if r.State != "running" {
+				done++
+			}
+		}
+		name := phaseName[p]
+		var nameS string
+		switch {
+		case i == cur && wf.Phase != "done":
+			nameS = sLight.Bold(true).Render(name)
+		case i < cur || wf.Phase == "done":
+			nameS = sWhite.Render(name)
+		default:
+			nameS = sDim.Render(name)
+		}
+		open := m.work.allOpen || (i == cur && wf.Phase != "done") || (len(in) > 0 && in[len(in)-1].State == "running")
+		count := ""
+		if len(in) > 0 {
+			count = fmt.Sprintf("%d/%d", done, len(in))
+		} else if i < cur || wf.Phase == "done" {
+			count = "✓"
+		}
+		chev := "›"
+		if open {
+			chev = "⌄"
+		}
+		took := ""
+		if s, ok := wf.PhaseStart[p]; ok {
+			if e, ok := wf.PhaseEnd[p]; ok {
+				took = span(e.Sub(s))
+			} else if i == cur {
+				took = span(time.Since(s))
+			}
+		}
+		out = append(out, sFaint.Render(strings.Repeat("─", w)))
+		out = append(out, spread(nameS, sDim.Render(strings.TrimSpace(took+"   "+count))+"  "+sDim.Render(chev), w))
+		if !open {
+			continue
+		}
+		var sq strings.Builder
+		for _, r := range in {
+			sq.WriteString(square(r.State) + " ")
+		}
+		if len(in) == 0 && (i < cur || wf.Phase == "done") {
+			sq.WriteString(square("finished"))
+		}
+		if sq.Len() > 0 {
+			out = append(out, sq.String())
+		}
+		if len(in) == 0 {
+			if res := strings.TrimSpace(wf.Results[p]); res != "" {
+				out = append(out, sDim.Render("main · ")+truncate(headLine(res), w-10))
+			} else if i == cur {
+				out = append(out, sDim.Render("main · working on it"))
+			}
+			continue
+		}
+		out = append(out, spread(sFaint.Render("Agent"), sFaint.Render(fmt.Sprintf("%8s  %8s", "Tokens", "Time")), w))
+		for _, r := range in {
+			label := runMark(r, m.frame) + " " + sWhite.Render(r.Role) + sDim.Render(" · "+truncate(headLine(r.Task), w-40))
+			if r.Activity != "" {
+				label = runMark(r, m.frame) + " " + sLight.Render(r.Role) + sDim.Render(" · "+truncate(r.Activity, w-40))
+			}
+			out = append(out, spread(label, sWhite.Render(fmt.Sprintf("%8s  %8s", kfmt(int(r.Tokens)), runTime(r))), w))
+		}
+	}
+	if len(out) > h {
+		out = out[:h]
+	}
+	return out
+}
+
+func (m *model) tasksDetail(w int) []string {
+	todos, _ := m.a.State().Snapshot()
+	box := m.tasksPanelLines(todos, w)
+	return append([]string{""}, box...)
+}
+
+func (m *model) agentDetail(r agent.Run, w, h int) []string {
+	who := "started by the main agent"
+	if r.Phase != "" {
+		who = "started in the " + phaseName[r.Phase] + " phase"
+	}
+	if r.Background {
+		who += " · in the background"
+	}
+	out := []string{"", spread(sAccent.Bold(true).Render("AGENT")+"  "+sWhite.Bold(true).Render(r.Role)+sDim.Render(fmt.Sprintf("  · %s", who)),
+		sDim.Render(fmt.Sprintf("%d tools · %s tokens · %s", len(r.Steps), kfmt(int(r.Tokens)), runTime(r))), w)}
+	out = append(out, "", caps("its task"))
+	for i, l := range strings.Split(wrap(strings.TrimSpace(r.Task), w-2), "\n") {
+		if i == 4 {
+			out = append(out, sFaint.Render("…"))
+			break
+		}
+		out = append(out, sDim.Render(l))
+	}
+	out = append(out, "", caps("what it has done"))
+	room := h - len(out) - 6
+	if r.Report != "" {
+		room = min(room, (h-len(out))/2)
+	}
+	steps := r.Steps
+	if room > 0 && len(steps) > room {
+		out = append(out, sFaint.Render(fmt.Sprintf("… %d earlier steps", len(steps)-room+1)))
+		steps = steps[len(steps)-room+1:]
+	}
+	for _, s := range steps {
+		icon, col := toolLook(s.Tool)
+		if s.IsError {
+			icon, col = glyphFail, cBad
+		}
+		st := lipgloss.NewStyle().Foreground(col)
+		line := st.Render(icon) + " " + st.Bold(true).Render(fmt.Sprintf("%-8s", label(s.Tool))) + " " + truncate(untab(s.Summary), w/2)
+		if d := untab(s.Display); d != "" && d != s.Summary {
+			line += sDim.Render(" · " + strings.TrimPrefix(d, s.Summary))
+		}
+		out = append(out, fit(line, w))
+	}
+	if len(r.Steps) == 0 && r.Activity == "" && r.State == "running" {
+		out = append(out, sDim.Render("starting…"))
+	}
+	if r.Activity != "" {
+		out = append(out, sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])+" "+sLight.Render(truncate(r.Activity, w-4)))
+	}
+	if r.Report != "" {
+		title := "its report"
+		if r.State != "finished" {
+			title = r.State
+		}
+		out = append(out, "", caps(title))
+		for _, l := range strings.Split(renderReply(r.Report, w), "\n") {
+			out = append(out, l)
+		}
+	}
+	if len(out) > h {
+		out = out[:h]
+	}
+	return out
+}
+
+func (m *model) jobDetail(j tools.BackgroundItem, w, h int) []string {
+	state := sWarn.Render(j.State)
+	switch {
+	case j.Running:
+		state = sOK.Render("running")
+	case j.Exit == 0:
+		state = sDim.Render(j.State)
+	}
+	out := []string{"", spread(sAccent.Bold(true).Render("JOB")+"  "+sWhite.Bold(true).Render(j.Name())+"  "+state, sDim.Render(fmt.Sprintf("pid %d · %s", j.PID, span(j.Age()))), w)}
+	out = append(out, "", caps("command"))
+	for _, l := range strings.Split(wrap(j.Command, w-2), "\n") {
+		out = append(out, sWhite.Render(l))
+	}
+	out = append(out, "", caps("latest output")+sFaint.Render("  "+j.Log))
+	tail := strings.Split(strings.TrimRight(tools.ShellTail(j, max(h-len(out)-1, 3)), "\n"), "\n")
+	for _, l := range tail {
+		out = append(out, sDim.Render(truncate(untab(l), w)))
+	}
+	if len(out) > h {
+		out = out[:h]
+	}
+	return out
+}
+
+// headLine is the first line of s, without a continuation mark.
+func headLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return s
+}
+
+// startTick starts the screen timer unless it already runs.
+func (m *model) startTick() tea.Cmd {
+	if m.ticking {
+		return nil
+	}
+	m.ticking = true
+	return tick()
+}
+
+// bgRunning reports whether background work is running.
+func (m *model) bgRunning() bool {
+	for _, it := range m.a.Background() {
+		if it.Running || (!it.Ended.IsZero() && time.Since(it.Ended) < 8*time.Second) {
+			return true
+		}
+	}
+	return false
+}

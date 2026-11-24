@@ -34,7 +34,7 @@ func (m *model) startShell(command string) tea.Cmd {
 	m.toolStart = time.Now()
 	a := m.a
 	shown := "!" + command
-	return tea.Sequence(m.emit(func(w int) string { return renderUser(shown, w) }), tea.Batch(tick(), func() tea.Msg {
+	return tea.Sequence(m.emit(func(w int) string { return renderUser(shown, w) }), tea.Batch(m.startTick(), func() tea.Msg {
 		res := a.Shell(ctx, command)
 		stopped := ctx.Err() != nil
 		cancel()

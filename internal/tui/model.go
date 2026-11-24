@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -157,6 +158,10 @@ type model struct {
 	turnStart    time.Time
 	waiting      []tea.Msg // questions from parallel subagents, shown one at a time
 	input        *inputState
+	work         *workView   // the full-screen work view, when open
+	ticking      bool        // the screen timer is running
+	altOn        atomic.Bool // the work view is on the alternate screen: hold prints
+	height       int
 	printMu      sync.Mutex
 	pending      []string // lines emitted but not yet printed
 	turnID       int
@@ -248,6 +253,9 @@ func (m *model) emit(b block) tea.Cmd {
 // takes whatever is waiting when it runs: the first prints all of it, later
 // ones find nothing. Lines can never overtake each other.
 func (m *model) flushPrints() tea.Msg {
+	if m.altOn.Load() {
+		return nil // printed once the work view closes
+	}
 	m.printMu.Lock()
 	lines := m.pending
 	m.pending = nil
@@ -314,7 +322,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.connected(msg)
 	case tea.WindowSizeMsg:
 		widthChanged := msg.Width != m.width
-		m.width = msg.Width
+		m.width, m.height = msg.Width, msg.Height
+		if m.work != nil {
+			m.ta.SetWidth(max(msg.Width-6, 20))
+			return m, nil // the conversation is redrawn when the work view closes
+		}
 		m.ta.SetWidth(max(msg.Width-6, 20))
 		if !m.sized {
 			m.sized = true
@@ -364,9 +376,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.shellDone(msg)
 	case tickMsg:
 		m.frame++
-		if m.running {
+		if m.running || m.work != nil || m.bgRunning() {
 			return m, tick()
 		}
+		m.ticking = false
 		return m, nil
 	case printMsg:
 		return m, m.emit(static(string(msg)))
@@ -383,6 +396,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.perm = &permState{req: msg.req, reply: msg.reply}
+		if m.work != nil {
+			return m, m.closeWork() // the question needs the conversation screen
+		}
 		return m, nil
 	case askMsg:
 		if m.perm != nil || m.ask != nil {
@@ -390,6 +406,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.ask = &askState{q: msg.q, reply: msg.reply}
+		if m.work != nil {
+			return m, m.closeWork()
+		}
 		return m, nil
 	case forceStopMsg:
 		if m.running && msg.id == m.turnID {
@@ -415,6 +434,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Sequence(cmds...)
 	case tea.KeyMsg:
+		if m.work != nil && m.perm == nil && m.ask == nil {
+			return m, m.keyWork(msg)
+		}
 		if m.perm != nil {
 			return m, m.keyPermission(msg)
 		}
@@ -478,10 +500,11 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 	case agent.EvNotice:
 		return m.emit(func(w int) string { return renderNotice(e, w) })
 	case agent.EvBackground:
-		// Ends are worth a line; the list itself is /jobs.
+		// Ends are worth a line; the running list shows the rest.
 		if e.Text != "" && e.Background != nil && !e.Background.Running {
 			return m.emit(func(w int) string { return renderNotice(e, w) })
 		}
+		return m.startTick()
 	case agent.EvCompacted:
 		text := e.Text
 		return m.emit(func(w int) string {
@@ -536,7 +559,7 @@ func (m *model) startTurn(text string) tea.Cmd {
 	for _, w := range warns {
 		cmds = append(cmds, m.say(w, "warn"))
 	}
-	cmds = append(cmds, tea.Batch(tick(), func() tea.Msg {
+	cmds = append(cmds, tea.Batch(m.startTick(), func() tea.Msg {
 		// "Done" goes through the same queue as the reply so it never overtakes it.
 		b.done(turnDoneMsg{err: a.RunInput(ctx, in), id: id})
 		return nil
@@ -561,7 +584,7 @@ func (m *model) startCommand(c *commands.Command, args string) tea.Cmd {
 		shown += " " + args
 	}
 	m.markTurn()
-	return tea.Sequence(m.emit(func(w int) string { return renderUser(shown, w) }), tea.Batch(tick(), func() tea.Msg {
+	return tea.Sequence(m.emit(func(w int) string { return renderUser(shown, w) }), tea.Batch(m.startTick(), func() tea.Msg {
 		b.done(turnDoneMsg{err: a.RunCommand(ctx, c, args), id: id})
 		return nil
 	}))
@@ -576,6 +599,14 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if imgs := pastedImages(m.o.Root, string(msg.Runes)); len(imgs) > 0 {
 			return m, m.insertMentions(imgs)
 		}
+	}
+	// Text that arrives in one burst (a paste without bracketed paste, or
+	// fast typing over a slow link) comes as one run of letters. Its words
+	// are text, never keys: "end", "up" or "enter" must not act as keys.
+	if msg.Type == tea.KeyRunes && !msg.Alt && len(msg.Runes) > 1 {
+		m.ta.InsertString(string(msg.Runes))
+		m.fitInput()
+		return m, m.refreshMention()
 	}
 	switch msg.String() {
 	case "ctrl+c":
@@ -643,6 +674,9 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "tab":
 		if m.completeCommand() {
 			return m, nil
+		}
+		if m.ta.Value() == "" && len(m.workItems()) > 0 {
+			return m, m.openWork()
 		}
 	case "up":
 		if items := m.menuItems(); len(items) > 0 {
@@ -948,7 +982,12 @@ func (m *model) viewPermission() string {
 			what = c
 		}
 	}
-	b.WriteString(lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(0, 1).Render(wrap(what, w-10)) + "\n")
+	shown := strings.Split(wrap(untab(what), w-10), "\n")
+	if len(shown) > 16 { // a long script: its start and end, so the choices stay on screen
+		n := len(shown)
+		shown = append(append(shown[:10:10], sFaint.Render(fmt.Sprintf("… %d more lines …", n-14))), shown[n-4:]...)
+	}
+	b.WriteString(lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(0, 1).Render(strings.Join(shown, "\n")) + "\n")
 	if ch := changePreview(r.Tool, r.Args, w-8); ch != "" {
 		b.WriteString(ch + "\n")
 	}
@@ -1110,6 +1149,9 @@ func (m *model) viewPicker() string {
 // ---- view ---------------------------------------------------------------------
 
 func (m *model) View() string {
+	if m.work != nil && m.perm == nil && m.ask == nil {
+		return m.viewWork()
+	}
 	var b strings.Builder
 	spin := sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])
 	if m.running {
@@ -1119,7 +1161,9 @@ func (m *model) View() string {
 		if live := m.streamLive(); live != "" {
 			b.WriteString(live + "\n")
 		}
-		if t := m.activeTool; t != nil {
+		if _, wf := m.a.State().Snapshot(); wf != nil && wf.Phase != "done" {
+			// the workflow panel shows the running step
+		} else if t := m.activeTool; t != nil {
 			who := ""
 			if t.Sub != "" {
 				who = sDim.Render(t.Sub+" ") + ""

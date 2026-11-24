@@ -63,10 +63,73 @@ func progress(done, total, cells int) string {
 // flowPanel is the pinned task list or workflow, above the input.
 func (m *model) flowPanel() string {
 	todos, wf := m.a.State().Snapshot()
+	var parts []string
 	if wf != nil && wf.Phase != "done" {
-		return m.workflowPanel(wf)
+		parts = append(parts, m.workflowPanel(wf))
+	} else if p := m.tasksPanel(todos); p != "" {
+		parts = append(parts, p)
 	}
-	return m.tasksPanel(todos)
+	if p := m.runningPanel(wf != nil && wf.Phase != "done"); p != "" {
+		parts = append(parts, p)
+	}
+	return strings.Join(parts, "\n")
+}
+
+// runningPanel lists the background jobs and agents that are running (and
+// those that ended in the last few seconds), pinned above the input.
+func (m *model) runningPanel(inWorkflow bool) string {
+	inner := max(m.width-6, 30)
+	var rows []string
+	jobs, agents := 0, 0
+	for _, it := range m.a.Background() {
+		recent := !it.Running && !it.Ended.IsZero() && time.Since(it.Ended) < 8*time.Second
+		if !it.Running && !recent {
+			continue
+		}
+		var mark, what, now string
+		if it.Kind == tools.KindShell {
+			if it.Running {
+				jobs++
+			}
+			mark, what = sWarn.Render("⚙"), headLine(it.Command)
+			now = "running"
+			if len(it.Tail) > 0 {
+				now = it.Tail[len(it.Tail)-1]
+			}
+		} else {
+			if inWorkflow && it.Running {
+				continue // the workflow panel shows its agents
+			}
+			if it.Running {
+				agents++
+			}
+			mark, what = sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)]), it.Label
+			now = it.Activity
+			if now == "" {
+				now = fmt.Sprintf("%d tools", it.Tools)
+			}
+		}
+		if !it.Running {
+			mark, now = sOK.Render(glyphOK), it.State
+			if strings.HasPrefix(it.State, "exited") && it.Exit != 0 || it.State == "failed" {
+				mark = sBad.Render(glyphFail)
+			}
+		}
+		left := mark + " " + sWhite.Render(fmt.Sprintf("%-8s", it.Name())) + " " + sWhite.Render(truncate(what, inner/3)) + "  " + sDim.Render(truncate(untab(now), inner/3))
+		rows = append(rows, spread(left, sDim.Render(span(it.Age())), inner))
+	}
+	if len(rows) == 0 {
+		return ""
+	}
+	var sum []string
+	if jobs > 0 {
+		sum = append(sum, plural1(jobs, "job", "jobs"))
+	}
+	if agents > 0 {
+		sum = append(sum, plural1(agents, "agent", "agents"))
+	}
+	head := spread(sAccent.Bold(true).Render("RUNNING")+"  "+sDim.Render(strings.Join(sum, " · ")), sFaint.Render("tab: the work"), inner)
+	return panel(append([]string{head}, rows...), m.width)
 }
 
 func (m *model) tasksPanel(todos []tools.Todo) string {
@@ -79,7 +142,11 @@ func (m *model) tasksPanel(todos []tools.Todo) string {
 	if !open {
 		return ""
 	}
-	inner := max(m.width-6, 30)
+	return panel(m.tasksPanelLines(todos, max(m.width-6, 30)), m.width)
+}
+
+// tasksPanelLines is the task list: a head with progress, then one row a step.
+func (m *model) tasksPanelLines(todos []tools.Todo, inner int) []string {
 	done := 0
 	var first time.Time
 	for _, t := range todos {
@@ -127,7 +194,7 @@ func (m *model) tasksPanel(todos []tools.Todo) string {
 			lines = append(lines, sFaint.Render("○")+"  "+sDim.Render(truncate(t.Content, inner-4)))
 		}
 	}
-	return panel(lines, m.width)
+	return lines
 }
 
 var phaseName = map[string]string{"plan": "Plan", "build": "Build", "verify": "Verify", "review": "Review", "critique": "Critique", "fix": "Fix", "done": "Done"}
@@ -182,7 +249,30 @@ func (m *model) workflowPanel(wf *tools.Workflow) string {
 	}
 	title := sAccent.Render("●") + " " + sWhite.Bold(true).Render(truncate(wf.Goal, max(inner-lipgloss.Width(stats)-24, 20))) + "   " + stats
 	lines := []string{spread(title, sFaint.Render("tab: the work"), inner), phaseChips(wf, inner)}
-	if at := m.activeTool; at != nil && m.running {
+	// the agents of this phase, with their tokens and time
+	var rows []string
+	for _, r := range m.a.Runs() {
+		if r.Phase != wf.Phase || r.Started.Before(wf.Started) {
+			continue
+		}
+		what := headLine(r.Task)
+		if r.Activity != "" {
+			what = r.Activity
+		}
+		name := sWhite.Render(r.Role)
+		if r.State == "running" {
+			name = sLight.Render(r.Role)
+		}
+		left := runMark(r, m.frame) + " " + name + sDim.Render(" · "+truncate(what, inner/2))
+		rows = append(rows, spread(left, sWhite.Render(fmt.Sprintf("%7s  %7s", kfmt(int(r.Tokens)), runTime(r))), inner))
+	}
+	if len(rows) > 3 {
+		rows = rows[len(rows)-3:]
+	}
+	if len(rows) > 0 {
+		lines = append(lines, sFaint.Render(strings.Repeat("─", inner)))
+		lines = append(lines, rows...)
+	} else if at := m.activeTool; at != nil && m.running {
 		who := "main"
 		if at.Sub != "" {
 			who = at.Sub

@@ -150,9 +150,13 @@ type Agent struct {
 	charsPer   float64 // characters per token, measured on the last call (0: not yet)
 	learned    int     // a window the server proved smaller than it reports (0: none)
 
-	own       atomic.Int64  // tokens this agent sent and received
-	session   *atomic.Int64 // tokens of the whole session, subagents included
-	wfBase    int64         // session tokens when the current workflow started
+	own     atomic.Int64  // tokens this agent sent and received
+	session *atomic.Int64 // tokens of the whole session, subagents included
+	wfBase  int64         // session tokens when the current workflow started
+
+	crewMu    sync.Mutex
+	crew      []*runRec // every subagent this session, for the work view
+	crewNext  int
 	lastStats Stats
 	turns     []Turn // what the user sent, for /rewind and /undo
 	pruned    bool
@@ -934,9 +938,13 @@ func (a *Agent) spawn(ctx context.Context, role, task string) (string, error) {
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	child := a.child(role, &subUI{parent: a.ui, role: role})
+	run := a.newRun(role, task, false)
+	child := a.child(role, &subUI{parent: a.ui, role: role, run: run, owner: a})
+	a.runChild(run, child)
 	a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("%s started with a clean context", strings.Title(role)), Level: "info", Sub: role})
-	return child.report(ctx, task)
+	rep, err := child.report(ctx, task)
+	a.endRun(run, rep, err)
+	return rep, err
 }
 
 // subagentSlots checks that a subagent with this role may start and returns
@@ -1003,9 +1011,14 @@ func (a *Agent) report(ctx context.Context, task string) (string, error) {
 type subUI struct {
 	parent UI
 	role   string
+	run    *runRec
+	owner  *Agent
 }
 
 func (s *subUI) Event(e Event) {
+	if s.owner != nil {
+		s.owner.runEvent(s.run, e)
+	}
 	switch e.Kind {
 	case EvText, EvReasoning, EvReplyDone, EvTurnEnd:
 		return // only the final report is shown, by the caller

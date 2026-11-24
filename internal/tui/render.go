@@ -136,7 +136,7 @@ var toolLabel = map[string]string{
 	"read_file": "Read", "write_file": "Write", "edit": "Edit", "glob": "Find", "grep_search": "Search",
 	"run_shell_command": "Shell", "todo_write": "Tasks", "workflow": "Workflow", "ask_user": "Ask",
 	"web_search": "Web", "web_fetch": "Fetch", "screenshot": "Screenshot",
-	"verify": "Verify", "save_memory": "Memory", "agent": "Agent", "lsp": "Code", "skill": "Skill",
+	"verify": "Verify", "save_memory": "Memory", "agent": "Agent", "lsp": "Code", "skill": "Skill", "jobs": "Jobs",
 }
 
 func label(tool string) string {
@@ -168,6 +168,8 @@ func toolLook(tool string) (string, lipgloss.TerminalColor) {
 		return "◈", cPurple
 	case "todo_write", "workflow":
 		return "☰", cAccent
+	case "jobs":
+		return "⚙", cWarn
 	case "ask_user":
 		return "?", cWarn
 	case "save_memory":
@@ -224,6 +226,8 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 			b.WriteString("\n" + diffLine(l, width))
 		}
 		b.WriteString("\n")
+	case e.Tool == "run_shell_command" && strings.HasPrefix(e.Output, "Started background job"):
+		// the line says it all; the running list shows the rest
 	case e.Tool == "run_shell_command" || e.Tool == "verify":
 		prev := outputPreview(e.Output, e.IsError, expanded)
 		for _, l := range prev {

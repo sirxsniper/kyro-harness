@@ -88,7 +88,7 @@ func (m *model) slash(text string) tea.Cmd {
 		m.turnID++
 		id := m.turnID
 		b := m.bridge
-		return tea.Batch(tick(), func() tea.Msg {
+		return tea.Batch(m.startTick(), func() tea.Msg {
 			b.done(turnDoneMsg{err: a.Compact(context.Background(), args), id: id})
 			return nil
 		})

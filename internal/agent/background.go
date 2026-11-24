@@ -42,7 +42,8 @@ func (a *Agent) spawnBackground(role, task string) (tools.BackgroundItem, error)
 	if _, err := a.subagentSlots(role); err != nil {
 		return tools.BackgroundItem{}, err
 	}
-	return a.bg.StartAgent(role, task, func(ctx context.Context, p tools.Progress) (string, error) {
+	run := a.newRun(role, task, true)
+	it := a.bg.StartAgent(role, task, func(ctx context.Context, p tools.Progress) (string, error) {
 		slots, err := a.subagentSlots(role)
 		if err != nil {
 			return "", err
@@ -59,8 +60,16 @@ func (a *Agent) spawnBackground(role, task string) (tools.BackgroundItem, error)
 			p.Waiting("")
 		}
 		defer func() { <-slots }()
-		return a.child(role, &bgUI{parent: a.ui, role: role, p: p}).report(ctx, task)
-	}), nil
+		c := a.child(role, &bgUI{parent: a.ui, role: role, p: p, run: run, owner: a})
+		a.runChild(run, c)
+		rep, err := c.report(ctx, task)
+		a.endRun(run, rep, err)
+		return rep, err
+	})
+	a.crewMu.Lock()
+	run.BgID = it.ID
+	a.crewMu.Unlock()
+	return it, nil
 }
 
 // endedNote takes the background work that ended since the last note and
@@ -103,9 +112,14 @@ type bgUI struct {
 	parent UI
 	role   string
 	p      tools.Progress
+	run    *runRec
+	owner  *Agent
 }
 
 func (s *bgUI) Event(e Event) {
+	if s.owner != nil {
+		s.owner.runEvent(s.run, e)
+	}
 	switch e.Kind {
 	case EvToolStart:
 		s.p.Doing(strings.TrimSpace(e.Tool + " " + e.Summary))
