@@ -235,7 +235,7 @@ Any OpenAI-compatible server works: dgpp, llama.cpp, vLLM, SGLang, Ollama and LM
 
 Kyro uses up to three models: the **main** model, a **vision** model that describes pictures for a main model that cannot see, and a **subagent** model for reviewers, critics and explorers. `/model` switches the main and vision models, and `/config` sets all three. `/connect` shows each server, its address, its key and whether it answers.
 
-Before the context window fills, Kyro trims old tool output, then summarises older turns and keeps the latest ones word for word. `/context` shows what fills the window and `/compact` does it on demand.
+Before the context window fills, Kyro trims old tool output, then summarises older turns and keeps the latest ones word for word, even in the middle of one long task, carrying the request over exactly. Sizes are measured against the server's own token counts, and if a server still refuses a prompt as too long, Kyro learns its real limit, compacts and carries on. `/config` → Context window caps the window below what the server reports; `/context` shows what fills it and `/compact` does it on demand.
 
 API keys live in the system key store (macOS Keychain, Linux Secret Service) or in environment variables, never in settings files. Nothing leaves your machine except calls to the model you chose and, for web search, Exa.
 

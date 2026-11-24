@@ -90,6 +90,10 @@ func (m *model) cmdConfig() tea.Cmd {
 	if s.MaxOutputTokens > 0 {
 		out = fmt.Sprintf("%dk tokens", s.MaxOutputTokens/1000)
 	}
+	ctxLimit := "all the server reports"
+	if s.ContextLimit > 0 {
+		ctxLimit = fmt.Sprintf("at most %dk tokens", s.ContextLimit/1000)
+	}
 	exa := "free, no key"
 	if k := config.GetKey(s.ExaKeyName, "EXA_API_KEY"); k != "" {
 		exa = "key " + config.Mask(k)
@@ -106,6 +110,7 @@ func (m *model) cmdConfig() tea.Cmd {
 		{"Reasoning effort", s.Effort, "effort"},
 		{"Thinking", map[string]string{"": "collapsed", "collapsed": "collapsed", "full": "full", "hidden": "hidden"}[s.ShowThinking], "thinking"},
 		{"Longest reply", out, "output"},
+		{"Context window", ctxLimit, "ctxlimit"},
 		{"Wait for a silent server", fmt.Sprintf("%d min", s.IdleTimeoutSec/60), "idle"},
 		{"Servers and keys", fmt.Sprintf("%d server%s", len(s.Providers), map[bool]string{true: "", false: "s"}[len(s.Providers) == 1]), "servers"},
 		{"Web search key (Exa)", exa, "exa"},
@@ -196,6 +201,30 @@ func (m *model) configItem(key string) tea.Cmd {
 			s.MaxOutputTokens = it.Value.(int)
 			m.a.SetMaxOutput(s.MaxOutputTokens)
 			return tea.Batch(m.save(), m.say(fmt.Sprintf("Longest reply: %dk tokens", s.MaxOutputTokens/1024), "ok"), m.back())
+		}}
+	case "ctxlimit":
+		reported := 0
+		if m.a.HasModel() {
+			reported = m.a.Model().Info.Context
+		}
+		all := "all the server reports"
+		if reported > 0 {
+			all = fmt.Sprintf("all %dk the server reports", reported/1000)
+		}
+		items := []pickItem{{"All of it", all, 0}}
+		for _, n := range []int{32768, 65536, 131072, 262144} {
+			if reported == 0 || n < reported {
+				items = append(items, pickItem{fmt.Sprintf("%dk", n/1024), "compacts sooner; shorter prompts are faster on local hardware", n})
+			}
+		}
+		m.pick = &picker{title: "Context window Kyro uses", items: items, onPick: func(it pickItem) tea.Cmd {
+			s.ContextLimit = it.Value.(int)
+			m.a.SetContextLimit(s.ContextLimit)
+			msg := "Context window: all the server reports."
+			if s.ContextLimit > 0 {
+				msg = fmt.Sprintf("Context window: at most %dk tokens.", s.ContextLimit/1024)
+			}
+			return tea.Batch(m.save(), m.say(msg, "ok"), m.back())
 		}}
 	case "idle":
 		var items []pickItem

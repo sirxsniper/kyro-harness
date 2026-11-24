@@ -77,7 +77,7 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			binary = true
 			break
 		}
-		if line >= offset && shown < limit {
+		if line >= offset && shown < limit && out.Len() < readMaxChars {
 			if len(t) > 2000 {
 				t = t[:2000] + " [line cut]"
 			}
@@ -101,6 +101,10 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	return Result{Content: out.String(), Display: fmt.Sprintf("%s · %d lines", Rel(env.Root, p), shown)}
 }
+
+// readMaxChars is about where read_file stops; the note at the end says
+// which lines were shown and how to read on.
+const readMaxChars = 28000
 
 // ---- write_file -------------------------------------------------------------
 

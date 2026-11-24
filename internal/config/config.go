@@ -50,6 +50,7 @@ type Settings struct {
 	Mode            string     `json:"mode,omitempty"`   // ask (default) or auto; full is never saved
 	Effort          string     `json:"effort,omitempty"` // xhigh by default where the server supports it
 	MaxOutputTokens int        `json:"max_output_tokens,omitempty"`
+	ContextLimit    int        `json:"context_limit,omitempty"` // use at most this much of the window; 0 = all the server reports
 	IdleTimeoutSec  int        `json:"idle_timeout_sec,omitempty"`
 	Permissions     Rules      `json:"permissions,omitempty"`
 	ExaKeyName      string     `json:"exa_key_name,omitempty"`

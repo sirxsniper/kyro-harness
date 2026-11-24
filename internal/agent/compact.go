@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/sirxsniper/kyro-harness/internal/provider"
@@ -35,6 +37,72 @@ func msgChars(m provider.Message) int {
 
 func estTokens(chars int) int { return chars * 10 / 35 } // about 3.5 characters per token
 
+// tailTokens estimates new text with the ratio measured on the last call,
+// which varies a lot (code, prose and numbers tokenise very differently).
+// The caller holds a.mu.
+func (a *Agent) tailTokens(chars int) int {
+	if a.charsPer > 0 {
+		return int(float64(chars) / a.charsPer)
+	}
+	return estTokens(chars)
+}
+
+// isOverflow tells a server's "prompt too long" refusal from other errors.
+func isOverflow(err error) bool {
+	s := strings.ToLower(err.Error())
+	for _, k := range []string{"context length", "context_length", "maximum context", "context window", "too many tokens",
+		"prompt is too long", "input is too long", "exceeds the context", "exceed_context", "n_ctx", "reduce the length", "too long for the context"} {
+		if strings.Contains(s, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// statedLimit reads the real window from a refusal, when the server says it:
+// "maximum context length is 9000 tokens", "available context size (16384
+// tokens)", "n_ctx: 16384", "context length of 32768".
+func statedLimit(err error) int {
+	m := reStated.FindStringSubmatch(strings.ToLower(err.Error()))
+	if m == nil {
+		return 0
+	}
+	for _, g := range m[1:] {
+		if n, e := strconv.Atoi(g); e == nil && n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
+var reStated = regexp.MustCompile(`(?:maximum context length is|context length of|context size \(|context window of|n_ctx[ :=]*|n_ctx_slot[ :=]*)\s*(\d{4,7})`)
+
+// learnWindow shrinks the window to a little under what the server holds:
+// the limit it stated, else a size it refused.
+func (a *Agent) learnWindow(refused, stated int) {
+	n := refused * 85 / 100
+	if stated > 0 {
+		n = stated * 95 / 100
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if n > 4096 && (a.learned == 0 || n < a.learned) {
+		a.learned = n
+		a.lastStats.CtxMax = windowOf(a.cfg.Main.Info.Context, a.limitLocked())
+	}
+}
+
+// limitLocked is the tighter of the setting and what the server proved.
+func (a *Agent) limitLocked() int {
+	switch {
+	case a.learned == 0:
+		return a.cfg.ContextLimit
+	case a.cfg.ContextLimit == 0 || a.learned < a.cfg.ContextLimit:
+		return a.learned
+	}
+	return a.cfg.ContextLimit
+}
+
 // estimate is the expected prompt size of the next call.
 func (a *Agent) estimate() int {
 	a.mu.Lock()
@@ -46,7 +114,7 @@ func (a *Agent) estimate() int {
 		for i := len(a.msgs) - 1; i >= 0 && a.msgs[i].Role != "assistant"; i-- {
 			extra += msgChars(a.msgs[i])
 		}
-		return a.lastPrompt + estTokens(extra)
+		return a.lastPrompt + a.tailTokens(extra)
 	}
 	total := len(a.cfg.System) + 6000 // tools
 	for _, m := range a.msgs {
@@ -55,11 +123,26 @@ func (a *Agent) estimate() int {
 	return estTokens(total)
 }
 
+// window is the context Kyro works within: what the server reports (32k when
+// it says nothing), capped by the Context window setting.
 func (a *Agent) window() int {
-	if c := a.cfg.Main.Info.Context; c > 0 {
-		return c
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return windowOf(a.cfg.Main.Info.Context, a.limitLocked())
+}
+
+// Window is the context window Kyro works within.
+func (a *Agent) Window() int { return a.window() }
+
+func windowOf(reported, limit int) int {
+	w := reported
+	if w <= 0 {
+		w = 32768
 	}
-	return 32768
+	if limit > 0 && limit < w {
+		w = limit
+	}
+	return w
 }
 
 func (a *Agent) maybeCompact(ctx context.Context) error {
@@ -107,18 +190,42 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	}
 	// Find the cut: keep about keepTokens at the end, starting at a user message
 	// that is not a tool result, so tool calls stay paired with their results.
+	w := a.window()
+	keepMax := min(keepTokens, w/4)
+	a.mu.Lock()
+	cp := a.charsPer
+	a.mu.Unlock()
+	tok := func(chars int) int { // with the ratio measured on this conversation
+		if cp > 0 {
+			return int(float64(chars) / cp)
+		}
+		return estTokens(chars)
+	}
 	keep := 0
 	cut := -1
 	for i := len(msgs) - 1; i > 0; i-- {
-		keep += estTokens(msgChars(msgs[i]))
-		if keep > keepTokens && msgs[i].Role == "user" {
+		keep += tok(msgChars(msgs[i]))
+		if keep > keepMax && msgs[i].Role == "user" {
 			cut = i
 			break
 		}
 	}
+	// One long request (many steps on one task) has no later user message
+	// to cut at: cut before one of its steps instead, so a tool call is never
+	// parted from its result, and carry the request over word for word.
+	if cut <= 0 {
+		keep = 0
+		for i := len(msgs) - 1; i > 0; i-- {
+			keep += tok(msgChars(msgs[i]))
+			if keep > keepMax && msgs[i].Role == "assistant" {
+				cut = i
+				break
+			}
+		}
+	}
 	if cut <= 0 {
 		for i := len(msgs) - 1; i > 0; i-- {
-			if msgs[i].Role == "user" {
+			if msgs[i].Role == "user" || msgs[i].Role == "assistant" {
 				cut = i
 				break
 			}
@@ -127,14 +234,30 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	if cut <= 0 {
 		return nil
 	}
+	request := ""
+	if msgs[cut].Role == "assistant" {
+		for i := cut - 1; i >= 0; i-- {
+			if s, ok := session.TypedText(msgs[i].Content); ok && msgs[i].Role == "user" {
+				request = s
+				break
+			}
+		}
+	}
 	old := msgs[:cut]
+	budget := w - 4096 - estTokens(len(a.cfg.System)) - 1024
+	a.mu.Lock()
+	if a.charsPer > 0 { // fitTokens counts 3.5 characters a token; this text may differ
+		budget = int(float64(budget) * a.charsPer / 3.5)
+	}
+	a.mu.Unlock()
+	flat := fitTokens(flatten(old), budget)
 	ask := "Summarise the conversation so far so you can continue the work without it. Include: the goal; decisions made and why; files changed (paths) and what changed; commands that work and their results; checks run and whether they passed; open tasks and the exact current step; anything the user asked for that is not done yet. Be specific and brief. Do not call tools."
 	if focus != "" {
 		ask += " Keep in full: " + focus
 	}
 	req := provider.Request{
 		Model:     a.cfg.Main.Info.ID,
-		Messages:  append(append([]provider.Message{{Role: "system", Content: a.cfg.System}}, flatten(old)...), provider.Message{Role: "user", Content: ask}),
+		Messages:  append(append([]provider.Message{{Role: "system", Content: a.cfg.System}}, flat...), provider.Message{Role: "user", Content: ask}),
 		MaxTokens: 4096,
 	}
 	if a.cfg.Effort != "" {
@@ -150,7 +273,11 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 		return fmt.Errorf("the summary came back empty")
 	}
 	before := a.estimate()
-	newMsgs := append([]provider.Message{{Role: "user", Content: "[Summary of the earlier conversation]\n" + summary}}, msgs[cut:]...)
+	head := "[Summary of the earlier conversation]\n" + summary
+	if request != "" {
+		head += "\n\n[The request being worked on, word for word]\n" + request
+	}
+	newMsgs := append([]provider.Message{{Role: "user", Content: head}}, msgs[cut:]...)
 	a.mu.Lock()
 	a.msgs = newMsgs
 	shiftTurns(a.turns, cut)
@@ -160,8 +287,45 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	a.cfg.Log.Reset(newMsgs)
 	after := a.estimate()
 	a.ui.Event(Event{Kind: EvCompacted, Text: fmt.Sprintf("Context compacted at %s of %s: %d turns summarised into %s; the last %s kept word for word.",
-		kTok(before), kTok(a.window()), countUser(old), kTok(estTokens(len(summary))), kTok(max(after-estTokens(len(summary)), 0)))})
+		kTok(before), kTok(w), countUser(old), kTok(estTokens(len(summary))), kTok(max(after-estTokens(len(summary)), 0)))})
 	return nil
+}
+
+// fitTokens keeps the latest messages that fit in budget tokens; what is
+// left out at the start is replaced by a note. A summary request must never
+// be larger than the window it is meant to free.
+func fitTokens(msgs []provider.Message, budget int) []provider.Message {
+	total := 0
+	for _, m := range msgs {
+		total += estTokens(msgChars(m))
+	}
+	if total <= budget || len(msgs) == 0 {
+		return msgs
+	}
+	start := len(msgs)
+	used := 0
+	for start > 0 {
+		n := estTokens(msgChars(msgs[start-1]))
+		if used+n > budget {
+			break
+		}
+		used += n
+		start--
+	}
+	if start == len(msgs) { // even the last message is too long: keep its end
+		last := msgs[len(msgs)-1]
+		s := fmt.Sprint(last.Content)
+		if keep := budget * 35 / 10; keep < len(s) {
+			last.Content = "[…]\n" + s[len(s)-keep:]
+		}
+		return []provider.Message{last}
+	}
+	out := append([]provider.Message{{Role: "user", Content: fmt.Sprintf("[%d earlier messages left out: the conversation was too long to summarise in one go]", start)}}, msgs[start:]...)
+	if len(out) > 1 && out[1].Role == "user" { // keep roles alternating
+		out[1].Content = fmt.Sprint(out[0].Content) + "\n\n" + fmt.Sprint(out[1].Content)
+		out = out[1:]
+	}
+	return out
 }
 
 // flatten turns tool traffic into plain text so the summary call needs no tools.

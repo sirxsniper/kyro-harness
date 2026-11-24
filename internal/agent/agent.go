@@ -107,6 +107,7 @@ type Config struct {
 	Vision         *Model // used when the main model cannot see images
 	Subagent       *Model // used for reviewer, critic and explorer; defaults to Main
 	Effort         string
+	ContextLimit   int // use at most this much of the window (0: all of it)
 	MaxOutput      int
 	Mode           permission.Mode
 	Rules          permission.Rules
@@ -142,6 +143,8 @@ type Agent struct {
 	mu         sync.Mutex
 	msgs       []provider.Message
 	lastPrompt int
+	charsPer   float64 // characters per token, measured on the last call (0: not yet)
+	learned    int     // a window the server proved smaller than it reports (0: none)
 	lastStats  Stats
 	turns      []Turn // what the user sent, for /rewind and /undo
 	pruned     bool
@@ -209,7 +212,7 @@ func New(cfg Config, ui UI) *Agent {
 	if cfg.LSP != nil {
 		a.env.Diagnose, a.env.Warm, a.env.Code = cfg.LSP.Diagnose, cfg.LSP.Warm, cfg.LSP.Query
 	}
-	a.lastStats = Stats{Model: cfg.Main.Info.ID, Provider: cfg.Main.Provider, CtxMax: cfg.Main.Info.Context}
+	a.lastStats = Stats{Model: cfg.Main.Info.ID, Provider: cfg.Main.Provider, CtxMax: windowOf(cfg.Main.Info.Context, cfg.ContextLimit)}
 	a.SetSubagents(cfg.MaxSubagents)
 	return a
 }
@@ -252,7 +255,8 @@ func (a *Agent) SetMode(m permission.Mode) {
 func (a *Agent) SetModel(m Model) {
 	a.mu.Lock()
 	a.cfg.Main = m
-	a.lastStats.Model, a.lastStats.Provider, a.lastStats.CtxMax = m.Info.ID, m.Provider, m.Info.Context
+	a.learned, a.charsPer = 0, 0 // another model or server: learn afresh
+	a.lastStats.Model, a.lastStats.Provider, a.lastStats.CtxMax = m.Info.ID, m.Provider, windowOf(m.Info.Context, a.cfg.ContextLimit)
 	a.mu.Unlock()
 	a.cfg.Log.Event("model", m.Provider+"/"+m.Info.ID)
 	a.ui.Event(Event{Kind: EvStats, Stats: a.stats()})
@@ -428,6 +432,17 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			a.ui.Event(Event{Kind: EvNotice, Text: "Could not compact the context: " + err.Error(), Level: "warn"})
 		}
 		res, err := a.call(ctx)
+		if err != nil && ctx.Err() == nil && isOverflow(err) {
+			// The server refused the prompt as too long: it holds less than
+			// it reports. Remember that, compact, and try this step once more.
+			est := a.estimate()
+			a.learnWindow(est, statedLimit(err))
+			a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: fmt.Sprintf(
+				"The server refused a prompt of about %s tokens as too long; Kyro keeps the context under %s from now on and compacts.", kTok(est), kTok(a.window()))})
+			if cerr := a.Compact(ctx, ""); cerr == nil {
+				res, err = a.call(ctx)
+			}
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				a.add(provider.Message{Role: "user", Content: "[Kyro] The user stopped you here."})
@@ -501,6 +516,10 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		return nil, ErrNoModel
 	}
 	msgs := append([]provider.Message{{Role: "system", Content: a.cfg.System}}, a.Messages()...)
+	sentChars := 6000 // the tool definitions, roughly
+	for _, mm := range msgs {
+		sentChars += msgChars(mm)
+	}
 	req := provider.Request{
 		Model: m.Info.ID, Messages: msgs, Tools: a.toolDefs(),
 		MaxTokens: a.maxTokens(),
@@ -558,6 +577,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	a.mu.Lock()
 	if res.Usage.PromptTokens > 0 {
 		a.lastPrompt = res.Usage.PromptTokens + res.Usage.CompletionTokens
+		a.charsPer = min(max(float64(sentChars)/float64(res.Usage.PromptTokens), 1.5), 6)
 	}
 	ls := &a.lastStats
 	ls.Working = false
@@ -590,10 +610,19 @@ func (a *Agent) maxTokens() int {
 	if mo := a.cfg.Main.Info.MaxOutput; mo > 0 && n > mo {
 		n = mo
 	}
-	if c := a.cfg.Main.Info.Context; c > 0 && n > c/4 {
+	if c := a.window(); n > c/4 {
 		n = c / 4
 	}
 	return n
+}
+
+// SetContextLimit caps the context window Kyro uses (0: all the server reports).
+func (a *Agent) SetContextLimit(n int) {
+	a.mu.Lock()
+	a.cfg.ContextLimit = n
+	a.lastStats.CtxMax = windowOf(a.cfg.Main.Info.Context, a.limitLocked())
+	a.mu.Unlock()
+	a.ui.Event(Event{Kind: EvStats, Stats: a.stats()})
 }
 
 func (a *Agent) toolDefs() []provider.ToolDef {
@@ -692,8 +721,9 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	res := tool.Run(ctx, a.env, args)
 	res.Content += a.postToolNote(ctx, name, args, res.Content)
 	content := res.Content
-	if len(content) > 32000 {
-		content, _ = tools.Cap(content, 32000)
+	// One result may fill at most a quarter of the window.
+	if limit := min(32000, a.window()/4*35/10); len(content) > limit {
+		content, _ = tools.Cap(content, limit)
 	}
 	reply(content)
 	disp := res.Display

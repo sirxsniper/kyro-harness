@@ -294,7 +294,9 @@ func (m *model) header(w int) string {
 		if mm.Provider != "" && !strings.EqualFold(mm.Provider, mm.Info.ID) {
 			modelLine += sDim.Render(" · " + mm.Provider)
 		}
-		if mm.Info.Context > 0 {
+		if w := m.a.Window(); mm.Info.Context > 0 && w < mm.Info.Context {
+			modelLine += sDim.Render(fmt.Sprintf(" · %dk of %dk context", w/1000, mm.Info.Context/1000))
+		} else if mm.Info.Context > 0 {
 			modelLine += sDim.Render(fmt.Sprintf(" · %dk context", mm.Info.Context/1000))
 		}
 	}
