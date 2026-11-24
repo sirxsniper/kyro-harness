@@ -213,3 +213,59 @@ func TestStatedLimit(t *testing.T) {
 		}
 	}
 }
+
+// Every call, the summary call included, asks for at most a quarter of the
+// window as its reply.
+func TestSummaryReplyWithinAQuarterOfTheWindow(t *testing.T) {
+	var seen [][]provider.Message
+	inner := fakeSized(t, []string{
+		call("read_file", map[string]string{"file_path": "a.txt"}),
+		call("read_file", map[string]string{"file_path": "b.txt"}),
+		call("read_file", map[string]string{"file_path": "c.txt"}),
+		"Both tables are read.",
+	}, &seen)
+	defer inner.Close()
+	var mu sync.Mutex
+	var asked []int
+	summaries := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		json.Unmarshal(raw, &body)
+		mu.Lock()
+		asked = append(asked, body.MaxTokens)
+		if strings.Contains(string(raw), "Summarise the conversation") {
+			summaries++
+		}
+		mu.Unlock()
+		resp, err := http.Post(inner.URL+r.URL.Path, "application/json", strings.NewReader(string(raw)))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer resp.Body.Close()
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.Copy(w, resp.Body)
+	}))
+	defer srv.Close()
+	ui := &recUI{}
+	a, root := newTestAgent(t, srv.URL, permission.Auto, ui, true)
+	a.SetContextLimit(9000)
+	for _, f := range []string{"a", "b", "c"} {
+		line := strings.Repeat(f+"-row ", 12) + "\n"
+		os.WriteFile(filepath.Join(root, f+".txt"), []byte("MARKER-"+f+"\n"+strings.Repeat(line, 110)), 0o644)
+	}
+	if err := a.Run(t.Context(), "Read a.txt, b.txt and c.txt and tell me what the tables hold."); err != nil {
+		t.Fatal(err)
+	}
+	if summaries == 0 {
+		t.Fatal("a long request on a small window must compact")
+	}
+	for i, n := range asked {
+		if n > 9000/4 {
+			t.Fatalf("request %d asked for %d reply tokens on a 9000-token window", i, n)
+		}
+	}
+}

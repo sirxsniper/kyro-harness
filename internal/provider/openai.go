@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,6 +24,10 @@ type Client struct {
 	// SendReasoning sends reasoning_content back on assistant turns
 	// (Qwen3.8 keeps its reasoning across tool calls).
 	SendReasoning bool
+	// reasoningField is set once the server has streamed reasoning in its
+	// own reasoning_content field: a server that writes the field reads it
+	// back, whatever the model is called.
+	reasoningField atomic.Bool
 }
 
 // New makes a client with sensible defaults.
@@ -121,7 +126,7 @@ type wireChunk struct {
 // whole reply once the stream ends.
 func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*Result, error) {
 	msgs := r.Messages
-	if !c.SendReasoning {
+	if !c.SendReasoning && !c.reasoningField.Load() {
 		msgs = make([]Message, len(r.Messages))
 		copy(msgs, r.Messages)
 		for i := range msgs {
@@ -214,6 +219,7 @@ func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 			var out Delta
 			if d.ReasoningContent != nil && *d.ReasoningContent != "" {
 				out.Reasoning = *d.ReasoningContent
+				c.reasoningField.Store(true)
 			} else if d.Reasoning != nil && *d.Reasoning != "" {
 				out.Reasoning = *d.Reasoning
 			}
