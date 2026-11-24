@@ -55,6 +55,8 @@ func (m *model) trustPicker() *picker {
 		cmds = append(cmds, m.say("Folder trusted.", "ok"))
 		if !m.a.HasModel() && m.o.NeedsModel {
 			m.pick = m.connectPicker()
+		} else if m.o.OpenResume {
+			m.cmdResume()
 		}
 		return tea.Batch(cmds...)
 	}}

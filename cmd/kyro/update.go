@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sirxsniper/kyro-harness/internal/session"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -74,20 +76,23 @@ func assetName() string {
 	return n
 }
 
-func runUpdate() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
+// latestRelease reads the newest release from GitHub.
+func latestRelease(ctx context.Context) (*release, error) {
 	resp, err := ghGet(ctx, "https://api.github.com/repos/"+version.Repo+"/releases/latest", "application/vnd.github+json")
 	if err != nil {
-		return err
+		return nil, err
 	}
+	defer resp.Body.Close()
 	var rel release
-	json.NewDecoder(resp.Body).Decode(&rel)
-	resp.Body.Close()
-	if rel.Tag == version.Version || "v"+version.Version == rel.Tag {
-		tui.Say("ok", "Kyro "+version.Version+" is the latest version.")
-		return nil
+	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+		return nil, err
 	}
+	return &rel, nil
+}
+
+// installRelease downloads this system's build, checks it and replaces the
+// running program.
+func installRelease(ctx context.Context, rel *release, say func(string)) error {
 	var binID, sumID int64
 	for _, a := range rel.Assets {
 		switch a.Name {
@@ -100,7 +105,6 @@ func runUpdate() error {
 	if binID == 0 {
 		return fmt.Errorf("release %s has no build for %s/%s", rel.Tag, runtime.GOOS, runtime.GOARCH)
 	}
-	tui.Say("", "Downloading Kyro "+rel.Tag+"…")
 	get := func(id int64) ([]byte, error) {
 		r, err := ghGet(ctx, fmt.Sprintf("https://api.github.com/repos/%s/releases/assets/%d", version.Repo, id), "application/octet-stream")
 		if err != nil {
@@ -109,6 +113,7 @@ func runUpdate() error {
 		defer r.Body.Close()
 		return io.ReadAll(io.LimitReader(r.Body, 200<<20))
 	}
+	say("Downloading Kyro " + rel.Tag + "…")
 	bin, err := get(binID)
 	if err != nil {
 		return err
@@ -129,7 +134,6 @@ func runUpdate() error {
 		if want == "" || want != hex.EncodeToString(h[:]) {
 			return errors.New("checksum does not match; the download was not installed")
 		}
-		tui.Say("ok", "Checksum verified")
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -143,10 +147,113 @@ func runUpdate() error {
 	if runtime.GOOS == "windows" {
 		os.Rename(self, self+".old")
 	}
-	if err := os.Rename(tmp, self); err != nil {
+	return os.Rename(tmp, self)
+}
+
+// newer reports whether version a is newer than b (v1.2.3 style).
+func newer(a, b string) bool {
+	parse := func(v string) []int {
+		v = strings.TrimPrefix(strings.SplitN(v, "-", 2)[0], "v")
+		var out []int
+		for _, p := range strings.Split(v, ".") {
+			n, _ := strconv.Atoi(p)
+			out = append(out, n)
+		}
+		return out
+	}
+	x, y := parse(a), parse(b)
+	for i := 0; i < max(len(x), len(y)); i++ {
+		var p, q int
+		if i < len(x) {
+			p = x[i]
+		}
+		if i < len(y) {
+			q = y[i]
+		}
+		if p != q {
+			return p > q
+		}
+	}
+	return false
+}
+
+func runUpdate() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	rel, err := latestRelease(ctx)
+	if err != nil {
 		return err
 	}
-	tui.Say("ok", "Updated to "+rel.Tag)
+	if !newer(rel.Tag, version.Version) && !strings.Contains(version.Version, "-") {
+		tui.Say("ok", "Kyro "+version.Version+" is the latest version.")
+		return nil
+	}
+	if err := installRelease(ctx, rel, func(s string) { tui.Say("", s) }); err != nil {
+		return err
+	}
+	tui.Say("ok", "Updated to "+rel.Tag+". Start kyro again to use it.")
+	return nil
+}
+
+// updateNotice returns the background check run once the screen is up: at
+// most once a day it looks for a newer release and either says so or, with
+// Updates set to automatic, installs it. Test builds are never updated.
+func updateNotice(s *config.Settings) func() string {
+	if s.Updates == "off" || strings.Contains(version.Version, "dev") || strings.Contains(version.Version, "test") {
+		return nil
+	}
+	mode := s.Updates
+	return func() string {
+		type cache struct {
+			Checked time.Time `json:"checked"`
+			Latest  string    `json:"latest"`
+		}
+		var c cache
+		path := config.Path("update.json")
+		if b, err := os.ReadFile(path); err == nil {
+			json.Unmarshal(b, &c)
+		}
+		if time.Since(c.Checked) > 24*time.Hour {
+			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			rel, err := latestRelease(ctx)
+			cancel()
+			c.Checked = time.Now()
+			if err == nil {
+				c.Latest = rel.Tag
+			}
+			b, _ := json.Marshal(c)
+			os.WriteFile(path, b, 0o600)
+		}
+		if c.Latest == "" || !newer(c.Latest, version.Version) {
+			return ""
+		}
+		if mode == "auto" {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			if rel, err := latestRelease(ctx); err == nil && installRelease(ctx, rel, func(string) {}) == nil {
+				return "Kyro " + c.Latest + " was installed in the background. Start kyro again to use it."
+			}
+		}
+		return "Kyro " + c.Latest + " is out. Run kyro update, or set Updates to automatic in /config."
+	}
+}
+
+// runSessions lists the sessions in the current folder.
+func runSessions() error {
+	root, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	list := session.List(config.Path("sessions", config.ProjectSlug(root)))
+	if len(list) == 0 {
+		tui.Say("", "No sessions in this folder yet.")
+		return nil
+	}
+	tui.Say("title", fmt.Sprintf("%d sessions in this folder", len(list)))
+	for i, si := range list {
+		fmt.Printf("  %2d  %-17s %-50s %s\n", i+1, si.Started.Format("Mon 2 Jan 15:04"), si.Title, tui.Dim(fmt.Sprintf("%d turns", si.Turns)))
+	}
+	fmt.Println("\n  " + tui.Dim("kyro --continue reopens the newest · kyro --resume picks one"))
 	return nil
 }
 

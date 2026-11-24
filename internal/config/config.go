@@ -60,6 +60,9 @@ type Settings struct {
 	// ShowThinking is how the model's reasoning is shown: collapsed
 	// (default), full or hidden.
 	ShowThinking string `json:"show_thinking,omitempty"`
+	// Updates is what to do when a new version is out: notify (default),
+	// auto (install it in the background) or off.
+	Updates string `json:"updates,omitempty"`
 }
 
 // Subagents returns the subagent limit (default 1).

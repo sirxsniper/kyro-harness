@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
@@ -14,8 +15,17 @@ import (
 
 // headlessUI prints the reply and tool lines to the terminal.
 type headlessUI struct {
-	text strings.Builder
-	last string
+	text  strings.Builder
+	last  string
+	quiet bool
+	tools []toolRecord
+}
+
+type toolRecord struct {
+	Tool    string `json:"tool"`
+	Summary string `json:"summary"`
+	Result  string `json:"result"`
+	Error   bool   `json:"error,omitempty"`
 }
 
 func (h *headlessUI) Event(e agent.Event) {
@@ -32,13 +42,19 @@ func (h *headlessUI) Event(e agent.Event) {
 			h.text.Reset()
 		}
 	case agent.EvToolEnd:
+		h.tools = append(h.tools, toolRecord{Tool: e.Tool, Summary: e.Summary, Result: e.Display, Error: e.IsError})
+		if h.quiet {
+			return
+		}
 		mark := "▸"
 		if e.IsError {
 			mark = "✗"
 		}
 		fmt.Fprintf(os.Stderr, "  %s %s %s %s\n", mark, e.Tool, e.Summary, dimText(e.Display))
 	case agent.EvNotice, agent.EvCompacted:
-		fmt.Fprintf(os.Stderr, "  · %s\n", e.Text)
+		if !h.quiet {
+			fmt.Fprintf(os.Stderr, "  · %s\n", e.Text)
+		}
 	}
 }
 
@@ -57,8 +73,8 @@ func (h *headlessUI) Ask(ctx context.Context, q tools.Question) (string, error) 
 	return "", fmt.Errorf("no one to ask in headless mode")
 }
 
-func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message) error {
-	ui := &headlessUI{}
+func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, asJSON bool) error {
+	ui := &headlessUI{quiet: asJSON}
 	a := agent.New(cfg, ui)
 	if resumed != nil {
 		a.LoadMessages(resumed)
@@ -78,6 +94,32 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message) er
 		}
 	} else {
 		err = a.Run(ctx, prompt)
+	}
+	if asJSON {
+		st := a.Stats()
+		nonNil := func(l []string) []string {
+			if l == nil {
+				return []string{}
+			}
+			return l
+		}
+		if ui.tools == nil {
+			ui.tools = []toolRecord{}
+		}
+		out := map[string]any{
+			"reply": ui.last, "tools": ui.tools, "verified": !a.State().Unverified(),
+			"evidence": nonNil(a.State().Evidence), "changed_files": nonNil(a.State().ChangedFiles()),
+			"model": st.Model, "context_used": st.CtxUsed, "cache_percent": st.CachePct,
+		}
+		if err != nil {
+			out["error"] = err.Error()
+		}
+		b, _ := json.MarshalIndent(out, "", "  ")
+		fmt.Println(string(b))
+		if err != nil {
+			os.Exit(1)
+		}
+		return nil
 	}
 	if ui.last != "" {
 		fmt.Println(ui.last)

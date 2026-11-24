@@ -25,7 +25,10 @@ While the repository is private, the GitHub CLI must be signed in (`gh auth logi
 
 - `kyro` in a project folder. The first time, it asks which model server to use and whether you trust the folder.
 - Type what you want done. `/` shows every command; `shift+tab` switches Ask and Auto; `esc` stops.
-- `kyro -p "task"` runs one task without the screen. `kyro --continue` reopens the last session.
+- `kyro --continue` (or `-c`) reopens the last session in the folder; `kyro --resume` lets you pick one; `kyro sessions` lists them.
+- `kyro -p "task"` runs one task without the screen; add `--output json` for scripts.
+- `kyro -C <folder>`, `--mode ask|auto|full`, `--model <name>`, `--effort low|medium|xhigh` and `--agents <n>` set things for one session.
+- `kyro update` installs the newest version; Kyro also checks once a day and tells you (or installs it, if Updates is set to automatic in `/config`). `kyro doctor` checks the install and connections.
 
 ## Permission modes
 

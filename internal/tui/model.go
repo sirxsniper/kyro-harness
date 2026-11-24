@@ -56,13 +56,15 @@ type Options struct {
 	TestServer  func(ctx context.Context, baseURL, key string) ([]provider.ModelInfo, error)
 
 	// Start-up inside the screen
-	Untrusted   bool                        // ask to trust the folder first
-	OnTrust     func() (TrustResult, error) // loads the folder's files once trusted
-	NeedsModel  bool                        // no server set up yet: open the connect step
-	StartNotice string                      // e.g. why the saved server could not be reached
-	Locals      []LocalServer               // servers found on this computer
-	Reconnect   func() (agent.Model, error) // try the saved model again
-	Resumed     bool                        // the last session was reopened
+	Untrusted    bool                        // ask to trust the folder first
+	OnTrust      func() (TrustResult, error) // loads the folder's files once trusted
+	NeedsModel   bool                        // no server set up yet: open the connect step
+	StartNotice  string                      // e.g. why the saved server could not be reached
+	Locals       []LocalServer               // servers found on this computer
+	Reconnect    func() (agent.Model, error) // try the saved model again
+	Resumed      bool                        // the last session was reopened
+	OpenResume   bool                        // open the session picker at start (--resume)
+	UpdateNotice func() string               // background check for a newer version
 }
 
 type evMsg agent.Event
@@ -200,6 +202,8 @@ func newModel(o Options) *model {
 		m.pick = m.trustPicker()
 	case o.NeedsModel && !o.Agent.HasModel():
 		m.pick = m.connectPicker()
+	case o.OpenResume:
+		m.cmdResume()
 	}
 	return m
 }
@@ -270,6 +274,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if m.o.StartNotice != "" {
 				cmds = append(cmds, m.say(m.o.StartNotice, "warn"))
+			}
+			if check := m.o.UpdateNotice; check != nil {
+				cmds = append(cmds, func() tea.Msg {
+					if n := check(); n != "" {
+						return funcMsg(func(m *model) tea.Cmd { return m.say(n, "info") })
+					}
+					return nil
+				})
 			}
 			return m, tea.Sequence(cmds...)
 		}

@@ -36,6 +36,8 @@ func main() {
 			exit(runUpdate())
 		case "doctor":
 			exit(runDoctor())
+		case "sessions":
+			exit(runSessions())
 		case "uninstall":
 			exit(runUninstall())
 		case "help", "--help", "-h":
@@ -60,7 +62,13 @@ func usage() {
 Usage:
   kyro                    start in the current folder
   kyro -p "task"          run one task without the screen and print the result
-  kyro --continue         reopen the last session in this folder
+  kyro --continue, -c     reopen the last session in this folder
+  kyro --resume           pick an earlier session in this folder
+  kyro -C <folder>        start in another folder
+  kyro --effort <level>   reasoning effort for this session (low, medium, xhigh)
+  kyro --agents <n>       subagents for this session (0 turns them off)
+  kyro -p "task" --output json   one task, result as JSON for scripts
+  kyro sessions           list the sessions in this folder
   kyro --mode auto|full   start in another permission mode (full lasts one session)
   kyro --model name       use another model (provider/model or model)
   kyro setup              connect a model server
@@ -80,6 +88,11 @@ func run() error {
 	cont := fs.Bool("continue", false, "reopen the last session")
 	fs.BoolVar(cont, "c", false, "reopen the last session")
 	trust := fs.Bool("trust", false, "trust this folder without asking (headless)")
+	resume := fs.Bool("resume", false, "pick an earlier session to reopen")
+	dir := fs.String("C", "", "start in this folder")
+	effort := fs.String("effort", "", "reasoning effort for this session: low, medium or xhigh")
+	agents := fs.Int("agents", -1, "subagents for this session (0 turns them off)")
+	output := fs.String("output", "text", "with -p: text or json")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		return nil
 	}
@@ -87,6 +100,11 @@ func run() error {
 		*prompt = strings.Join(fs.Args(), " ")
 	}
 	headless := *prompt != ""
+	if *dir != "" {
+		if err := os.Chdir(*dir); err != nil {
+			return fmt.Errorf("cannot start in %s: %v", *dir, err)
+		}
+	}
 
 	root, err := os.Getwd()
 	if err != nil {
@@ -95,6 +113,9 @@ func run() error {
 	s, err := config.Load()
 	if err != nil {
 		return err
+	}
+	if *effort != "" {
+		s.Effort = *effort // this session only; nothing is saved unless changed in /config
 	}
 
 	// Folder trust: headless needs it settled up front; the screen asks inside.
@@ -191,6 +212,9 @@ func run() error {
 		MemDir: memDir, TmpDir: config.Path("tmp", slug), Shell: shell,
 		MaxSubagents: s.Subagents(),
 	}
+	if *agents >= 0 {
+		cfg.MaxSubagents = min(*agents, 8)
+	}
 	if main.Client != nil {
 		if v := pickVision(s, main); v != nil {
 			cfg.Vision = v
@@ -203,7 +227,7 @@ func run() error {
 	}
 
 	if headless {
-		return runHeadless(cfg, *prompt, resumed)
+		return runHeadless(cfg, *prompt, resumed, *output == "json")
 	}
 
 	bridge := tui.NewBridge()
@@ -222,6 +246,7 @@ func run() error {
 		Agent: a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
 		NotesName: notesName, MemoryCount: len(memory), MCPCount: 1, SkillCount: 0,
 		Untrusted: !trusted, NeedsModel: needsModel, StartNotice: startNotice, Locals: locals, Resumed: resumed != nil,
+		OpenResume: *resume, UpdateNotice: updateNotice(s),
 		OnTrust: func() (tui.TrustResult, error) {
 			if err := config.Trust(root); err != nil {
 				return tui.TrustResult{}, err
@@ -252,7 +277,17 @@ func run() error {
 				return "", err
 			}
 			a.LoadMessages(msgs)
-			return fmt.Sprintf("Opened the session from %s (%d messages).", filepath.Base(path), len(msgs)), nil
+			title := "the session"
+			for _, m := range msgs {
+				if t, ok := m.Content.(string); ok && m.Role == "user" && !strings.HasPrefix(t, "[") {
+					title = "“" + strings.SplitN(strings.TrimSpace(t), "\n", 2)[0] + "”"
+					break
+				}
+			}
+			if r := []rune(title); len(r) > 70 {
+				title = string(r[:69]) + "…”"
+			}
+			return fmt.Sprintf("Reopened %s · %d messages. Carry on where you left off.", title, len(msgs)), nil
 		},
 		TestServer: func(ctx context.Context, base, key string) ([]provider.ModelInfo, error) {
 			return provider.New(base, key).Models(ctx)

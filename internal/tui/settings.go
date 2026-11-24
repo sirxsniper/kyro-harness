@@ -111,6 +111,7 @@ func (m *model) cmdConfig() tea.Cmd {
 		{"Web search key (Exa)", exa, "exa"},
 		{"Permission rules", fmt.Sprintf("%d yours · %d this project", rules, prn), "rules"},
 		{"Trusted folders", fmt.Sprintf("%d", len(config.TrustedFolders())), "trusted"},
+		{"Updates", map[string]string{"": "tell me", "notify": "tell me", "auto": "install automatically", "off": "off"}[s.Updates], "updates"},
 		{"Disaster block in Full mode", map[bool]string{true: "off (dangerous)", false: "on"}[s.AllowDisasters], "disasters"},
 	}
 	m.pick = &picker{title: "Settings", items: items, onPick: func(it pickItem) tea.Cmd { return m.configItem(it.Value.(string)) }}
@@ -240,6 +241,15 @@ func (m *model) configItem(key string) tea.Cmd {
 		m.pick = &picker{title: "Trusted folders", items: items, onPick: func(it pickItem) tea.Cmd {
 			config.Untrust(it.Value.(string))
 			return tea.Batch(m.say("No longer trusted: "+it.Value.(string)+". Kyro asks again next time it starts there.", "ok"), m.back())
+		}}
+	case "updates":
+		m.pick = &picker{title: "When a new version of Kyro is out", items: []pickItem{
+			{"Tell me", "a line at start; run kyro update when you like", "notify"},
+			{"Install automatically", "downloaded, checked and installed in the background", "auto"},
+			{"Off", "never check", "off"},
+		}, onPick: func(it pickItem) tea.Cmd {
+			s.Updates = it.Value.(string)
+			return tea.Batch(m.save(), m.say("Updates: "+it.Label, "ok"), m.back())
 		}}
 	case "disasters":
 		m.pick = &picker{title: "Block disasters (rm -rf /, wiping a disk) even in Full mode?", items: []pickItem{
