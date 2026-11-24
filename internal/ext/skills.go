@@ -2,6 +2,7 @@ package ext
 
 import (
 	"context"
+	"embed"
 	"fmt"
 	"io"
 	"io/fs"
@@ -39,6 +40,9 @@ type Skill struct {
 // replaces a user skill of the same name. The list is sorted by name.
 func FindSkills(userDir, projectDir string) []Skill {
 	byName := map[string]Skill{}
+	for _, sk := range builtinSkills() {
+		byName[strings.ToLower(sk.Name)] = sk
+	}
 	for _, d := range []struct{ dir, src string }{{userDir, "user"}, {projectDir, "project"}} {
 		if d.dir == "" {
 			continue
@@ -169,8 +173,10 @@ func SkillsPrompt(list []Skill) string {
 
 // Skills is the session's set of skills; it grows once a folder is trusted.
 type Skills struct {
-	mu   sync.Mutex
-	list []Skill
+	mu                  sync.Mutex
+	list                []Skill
+	userDir, projectDir string // where Load looked, to look again for new skills
+	loaded              bool
 }
 
 // Set replaces the list.
@@ -196,18 +202,54 @@ func (s *Skills) List() []Skill {
 // Count is how many skills there are.
 func (s *Skills) Count() int { return len(s.List()) }
 
+// OwnCount is how many skills the user and the project added (the built-in
+// ones left out), for the status bar.
+func (s *Skills) OwnCount() int {
+	n := 0
+	for _, sk := range s.List() {
+		if sk.Source != "built-in" {
+			n++
+		}
+	}
+	return n
+}
+
 // Prompt is the system prompt block for the current list.
 func (s *Skills) Prompt() string { return SkillsPrompt(s.List()) }
 
 // Find looks a skill up by name (any case).
 func (s *Skills) Find(name string) (Skill, bool) {
 	name = strings.TrimSpace(name)
-	for _, sk := range s.List() {
-		if strings.EqualFold(sk.Name, name) || strings.EqualFold(filepath.Base(sk.Dir), name) {
-			return sk, true
+	find := func() (Skill, bool) {
+		for _, sk := range s.List() {
+			if strings.EqualFold(sk.Name, name) || strings.EqualFold(filepath.Base(sk.Dir), name) {
+				return sk, true
+			}
 		}
+		return Skill{}, false
 	}
-	return Skill{}, false
+	if sk, ok := find(); ok {
+		return sk, true
+	}
+	// A skill made during this session (for one, with create-skill) is
+	// found by looking at the folders again.
+	s.mu.Lock()
+	user, project, loaded := s.userDir, s.projectDir, s.loaded
+	s.mu.Unlock()
+	if !loaded {
+		return Skill{}, false
+	}
+	s.Set(FindSkills(user, project))
+	return find()
+}
+
+// Load finds the skills in the user's and the project's folders and
+// remembers the folders, so a skill made later in the session is found too.
+func (s *Skills) Load(userDir, projectDir string) {
+	s.mu.Lock()
+	s.userDir, s.projectDir, s.loaded = userDir, projectDir, true
+	s.mu.Unlock()
+	s.Set(FindSkills(userDir, projectDir))
 }
 
 // SkillTool loads a skill for the model.
@@ -232,6 +274,14 @@ func (t SkillTool) Run(ctx context.Context, env *tools.Env, args map[string]any)
 			names = append(names, s.Name)
 		}
 		return tools.Result{Content: fmt.Sprintf("There is no skill named %q. Skills: %s.", name, strings.Join(names, ", ")), IsError: true}
+	}
+	if sk.Source == "built-in" {
+		b, err := builtinFS.ReadFile(sk.Dir + "/SKILL.md")
+		if err != nil {
+			return tools.Result{Content: "Cannot read the skill: " + err.Error(), IsError: true}
+		}
+		_, body := splitFront(string(b))
+		return tools.Result{Content: fmt.Sprintf("Skill %q (built into Kyro)\n\n%s\n", sk.Name, body), Display: sk.Name + " · built in"}
 	}
 	text, err := readSmall(filepath.Join(sk.Dir, "SKILL.md"))
 	if err != nil {
@@ -287,4 +337,29 @@ func skillFiles(dir string) (files []string, more bool) {
 		return nil
 	})
 	return files, more
+}
+
+// Skills built into Kyro: the guidance a model needs to make good skills of
+// its own. A user or project skill of the same name replaces one.
+//
+//go:embed builtin
+var builtinFS embed.FS
+
+func builtinSkills() []Skill {
+	entries, _ := builtinFS.ReadDir("builtin")
+	var out []Skill
+	for _, e := range entries {
+		dir := "builtin/" + e.Name()
+		b, err := builtinFS.ReadFile(dir + "/SKILL.md")
+		if err != nil {
+			continue
+		}
+		front, _ := splitFront(string(b))
+		name := strings.TrimSpace(front["name"])
+		if name == "" {
+			name = e.Name()
+		}
+		out = append(out, Skill{Name: name, Description: cut(strings.Join(strings.Fields(front["description"]), " "), maxSkillDesc), Dir: dir, Source: "built-in"})
+	}
+	return out
 }

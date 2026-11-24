@@ -39,7 +39,7 @@ func TestFindSkills(t *testing.T) {
 		names = append(names, s.Name)
 		byName[s.Name] = s
 	}
-	if strings.Join(names, ",") != "badname,deploy,folded,nofront,quoted,release,shared" {
+	if strings.Join(names, ",") != "badname,create-skill,deploy,folded,nofront,quoted,release,shared" {
 		t.Fatalf("skills = %v", names)
 	}
 	if s := byName["shared"]; s.Source != "project" || s.Description != "The project's version." {
@@ -59,11 +59,11 @@ func TestFindSkills(t *testing.T) {
 	}
 
 	// Untrusted folder: no project directory, only the user's skills.
-	if n := len(FindSkills(user, "")); n != 6 {
+	if n := len(FindSkills(user, "")); n != 7 { // the user's six and the built-in one
 		t.Fatalf("user only: %d skills", n)
 	}
-	if len(FindSkills(filepath.Join(user, "missing"), "")) != 0 {
-		t.Fatal("a missing folder has no skills")
+	if got := FindSkills(filepath.Join(user, "missing"), ""); len(got) != 1 || got[0].Source != "built-in" {
+		t.Fatal("a missing folder adds no skills to the built-in one")
 	}
 }
 
@@ -129,5 +129,37 @@ func TestExtensionsHandOutSkillToolOnce(t *testing.T) {
 	}
 	if len(e.Tools(context.Background())) != 0 {
 		t.Fatal("the skill tool is handed out once")
+	}
+}
+
+func TestBuiltInCreateSkill(t *testing.T) {
+	var s Skills
+	user, project := t.TempDir(), t.TempDir()
+	s.Load(user, project)
+	sk, ok := s.Find("create-skill")
+	if !ok || sk.Source != "built-in" || !strings.Contains(sk.Description, "Use when") {
+		t.Fatalf("built-in skill: %+v %v", sk, ok)
+	}
+	r := SkillTool{Skills: &s}.Run(context.Background(), nil, map[string]any{"name": "create-skill"})
+	for _, want := range []string{".kyro/skills/<name>/SKILL.md", "description", "verify", "Examples to adapt, not to copy"} {
+		if r.IsError || !strings.Contains(r.Content, want) {
+			t.Fatalf("missing %q in:\n%s", want, r.Content)
+		}
+	}
+	if strings.Contains(r.Content, "name: create-skill") {
+		t.Fatal("the front matter is not part of the instructions")
+	}
+
+	// A skill made during the session is found without a restart.
+	writeFile(t, filepath.Join(project, "release-notes", "SKILL.md"), "---\nname: release-notes\ndescription: Write release notes. Use when asked for release notes.\n---\nGroup by Added, Changed, Fixed.\n")
+	if sk, ok := s.Find("release-notes"); !ok || sk.Source != "project" {
+		t.Fatalf("new skill not found: %+v %v", sk, ok)
+	}
+
+	// The user's own create-skill replaces the built-in one.
+	writeFile(t, filepath.Join(user, "create-skill", "SKILL.md"), "---\nname: create-skill\ndescription: My own way.\n---\nMine.\n")
+	s.Load(user, project)
+	if sk, _ := s.Find("create-skill"); sk.Source != "user" {
+		t.Fatalf("the user's skill must win: %+v", sk)
 	}
 }

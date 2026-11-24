@@ -194,7 +194,7 @@ func run() error {
 		rules.Allow = append(rules.Allow, s.Permissions.Allow...)
 		rules.Ask = append(rules.Ask, s.Permissions.Ask...)
 		rules.Deny = append(rules.Deny, s.Permissions.Deny...)
-		ex.Skills.Set(ext.FindSkills(config.SkillsDir(), projSkills))
+		ex.Skills.Load(config.SkillsDir(), projSkills)
 		ex.Hooks.Set(s.Hooks.Append(projHooks))
 		ex.MCP.Start(s.MCPServers, "user")
 		ex.MCP.Start(projServers, "project")

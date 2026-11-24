@@ -28,7 +28,7 @@ func (m *model) skillCount() int {
 	if m.o.Ext == nil {
 		return m.o.SkillCount
 	}
-	return m.o.Ext.Skills.Count()
+	return m.o.Ext.Skills.OwnCount()
 }
 
 func (m *model) hookCount() int {

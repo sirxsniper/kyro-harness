@@ -289,7 +289,7 @@ Extensions go in `~/.kyro/settings.json` (yours) or the project's `.kyro/setting
 }
 ```
 
-**Skills.** A folder with a `SKILL.md` in `~/.kyro/skills/<name>/` or `.kyro/skills/<name>/`. The model sees each skill's name and description, and loads the full instructions only when a task needs them.
+**Skills.** A folder with a `SKILL.md` in `~/.kyro/skills/<name>/` or `.kyro/skills/<name>/`. The model sees each skill's name and description, and loads the full instructions only when a task needs them. The easiest way to make one is to ask: Kyro has built-in guidance (`create-skill`) on where skills go, writing a description that brings the skill in at the right time, and instructions that explain the reasons and fit how Kyro works, with examples to adapt. It studies how you really work first, and a new skill can be used at once.
 
 ```markdown
 ---
