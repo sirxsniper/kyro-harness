@@ -247,9 +247,9 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 			b.WriteString("\n" + pipe + truncate(l, width-6))
 		}
 	case e.IsError && e.Output != "":
-		for _, l := range strings.Split(strings.TrimSpace(e.Output), "\n") {
-			b.WriteString("\n" + pipe + sBad.Render(truncate(l, width-6)))
-			break
+		first := strings.SplitN(strings.TrimSpace(e.Output), "\n", 2)[0]
+		if !strings.Contains(e.Display, strings.TrimSpace(first)) { // not when the line above says it
+			b.WriteString("\n" + pipe + sBad.Render(truncate(first, width-6)))
 		}
 	case e.Tool == "todo_write" || (e.Tool == "workflow" && expanded):
 		for _, l := range strings.Split(strings.TrimSpace(e.Output), "\n")[1:] {
