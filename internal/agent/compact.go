@@ -145,17 +145,23 @@ func windowOf(reported, limit int) int {
 	return w
 }
 
-func (a *Agent) maybeCompact(ctx context.Context) error {
+// compactAt is the context size at which Kyro compacts.
+func (a *Agent) compactAt() int {
 	w := a.window()
 	reserve := reserveTokens
 	if w < 65536 {
 		reserve = w / 4
 	}
+	return w - reserve - a.maxTokens()/4
+}
+
+func (a *Agent) maybeCompact(ctx context.Context) error {
+	w := a.window()
 	est := a.estimate()
 	if est > w*6/10 && !a.pruned {
 		a.pruneToolOutput()
 	}
-	if est < w-reserve-a.maxTokens()/4 {
+	if est < a.compactAt() {
 		return nil
 	}
 	return a.Compact(ctx, "")
@@ -441,6 +447,16 @@ func (a *Agent) Context() ContextReport {
 	r.Used = r.System + r.Summary + r.Conversation + r.ToolOutput
 	st := a.stats()
 	if st.CtxUsed > 0 {
+		// The rows are estimates; the server measured the total. Scale the
+		// rows so they add up to it.
+		if est := r.Used; est > 0 {
+			scale := func(n int) int { return n * st.CtxUsed / est }
+			r.System, r.Summary, r.ToolOutput = scale(r.System), scale(r.Summary), scale(r.ToolOutput)
+			r.Conversation = st.CtxUsed - r.System - r.Summary - r.ToolOutput
+			for i := range items {
+				items[i].n = scale(items[i].n)
+			}
+		}
 		r.Used = st.CtxUsed
 		r.CachePct = st.CachePct
 	}

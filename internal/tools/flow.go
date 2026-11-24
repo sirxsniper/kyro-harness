@@ -52,6 +52,26 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		return errResult("%d steps is too many for a task list; start a workflow instead (workflow action start)", len(list))
 	}
 	env.State.mu.Lock()
+	now := time.Now()
+	prev := map[string]Todo{}
+	for _, t := range env.State.Todos {
+		prev[t.Content] = t
+	}
+	for i := range list {
+		t := &list[i]
+		if p, ok := prev[t.Content]; ok {
+			t.Started, t.Ended = p.Started, p.Ended
+		}
+		if t.Status != "pending" && t.Started.IsZero() {
+			t.Started = now
+		}
+		if t.Status == "completed" && t.Ended.IsZero() {
+			t.Ended = now
+		}
+		if t.Status != "completed" {
+			t.Ended = time.Time{}
+		}
+	}
 	env.State.Todos = list
 	env.State.mu.Unlock()
 	done := 0
@@ -108,7 +128,9 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 			return errResult("goal is required to start a workflow")
 		}
 		s.mu.Lock()
-		s.Workflow = &Workflow{Goal: goal, Phase: "plan", Results: map[string]string{}, Started: time.Now()}
+		now := time.Now()
+		s.Workflow = &Workflow{Goal: goal, Phase: "plan", Results: map[string]string{}, Started: now,
+			PhaseStart: map[string]time.Time{"plan": now}, PhaseEnd: map[string]time.Time{}}
 		s.Todos = nil
 		s.mu.Unlock()
 		return Result{Content: "Workflow started at the plan phase. Read what you need (read-only), then advance to build with the plan as result.", Display: "plan · " + firstLine(goal, 60)}
@@ -162,6 +184,13 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	s.Workflow.Results[wf.Phase] = result
 	if wf.Phase == "fix" {
 		s.Workflow.Round++
+	}
+	now := time.Now()
+	s.Workflow.PhaseEnd[wf.Phase] = now
+	s.Workflow.PhaseStart[to] = now
+	delete(s.Workflow.PhaseEnd, to) // a phase run again (after a fix) starts afresh
+	if to == "done" {
+		s.Workflow.PhaseEnd["done"] = now
 	}
 	s.Workflow.Phase = to
 	s.mu.Unlock()

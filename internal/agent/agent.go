@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/commands"
@@ -145,9 +146,13 @@ type Agent struct {
 	lastPrompt int
 	charsPer   float64 // characters per token, measured on the last call (0: not yet)
 	learned    int     // a window the server proved smaller than it reports (0: none)
-	lastStats  Stats
-	turns      []Turn // what the user sent, for /rewind and /undo
-	pruned     bool
+
+	own       atomic.Int64  // tokens this agent sent and received
+	session   *atomic.Int64 // tokens of the whole session, subagents included
+	wfBase    int64         // session tokens when the current workflow started
+	lastStats Stats
+	turns     []Turn // what the user sent, for /rewind and /undo
+	pruned    bool
 
 	// per-turn limits set by a command
 	turnTools map[string]bool
@@ -190,10 +195,11 @@ func New(cfg Config, ui UI) *Agent {
 	}
 	home, _ := os.UserHomeDir()
 	a := &Agent{
-		cfg:   cfg,
-		ui:    ui,
-		reg:   tools.NewRegistry(builtinTools(cfg)...),
-		state: tools.NewState(),
+		session: new(atomic.Int64),
+		cfg:     cfg,
+		ui:      ui,
+		reg:     tools.NewRegistry(builtinTools(cfg)...),
+		state:   tools.NewState(),
 		checker: &permission.Checker{Root: cfg.Root, Home: home, Mode: cfg.Mode,
 			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}},
 	}
@@ -331,8 +337,16 @@ func (a *Agent) stats() Stats {
 		s.Phase = ""
 	}
 	s.Unverified = a.state.Unverified()
+	s.CompactAt = a.compactAt()
 	return s
 }
+
+// Tokens is what this agent has sent and received so far.
+func (a *Agent) Tokens() int64 { return a.own.Load() }
+
+// WorkflowTokens is what the session has used since the workflow started,
+// subagents included.
+func (a *Agent) WorkflowTokens() int64 { return a.session.Load() - atomic.LoadInt64(&a.wfBase) }
 
 // Stats returns the latest numbers for the status bar.
 func (a *Agent) Stats() Stats { return a.stats() }
@@ -595,6 +609,13 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			ls.PrefillTPS = float64(fresh) / res.TTFT.Seconds()
 		}
 	}
+	if res.TTFT > 0 {
+		ls.TTFT = res.TTFT.Seconds()
+	}
+	if n := int64(res.Usage.PromptTokens + res.Usage.CompletionTokens); n > 0 {
+		a.own.Add(n)
+		a.session.Add(n)
+	}
 	if res.Usage.PromptTokens > 0 {
 		ls.CtxUsed = res.Usage.PromptTokens + res.Usage.CompletionTokens
 		ls.CachePct = res.Usage.CachedTokens * 100 / res.Usage.PromptTokens
@@ -719,6 +740,9 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	a.ui.Event(Event{Kind: EvToolStart, Tool: name, Summary: summary, Sub: a.sub})
 	start := time.Now()
 	res := tool.Run(ctx, a.env, args)
+	if name == "workflow" && !res.IsError && fmt.Sprint(args["action"]) == "start" {
+		atomic.StoreInt64(&a.wfBase, a.session.Load())
+	}
 	res.Content += a.postToolNote(ctx, name, args, res.Content)
 	content := res.Content
 	// One result may fill at most a quarter of the window.
@@ -889,7 +913,7 @@ func (a *Agent) spawn(ctx context.Context, role, task string) (string, error) {
 	cfg.Snap = nil
 	child := &Agent{
 		cfg: cfg, ui: &subUI{parent: a.ui, role: role}, reg: a.reg, state: tools.NewState(),
-		checker: a.checker, sub: role,
+		checker: a.checker, sub: role, session: a.session,
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
 		Warm: a.env.Warm, Code: a.env.Code}

@@ -157,7 +157,7 @@ func (m *model) viewMention() string {
 		}
 		shown := truncate("@"+p, m.width-12)
 		if i == sel {
-			b.WriteString(sSel.Render(" "+sAccent.Bold(true).Render(shown)+sDim.Render(kind)+" ") + "\n")
+			b.WriteString(withBG(" "+sAccent.Bold(true).Render(shown)+sDim.Render(kind)+" ", cSelBG, 0) + "\n")
 		} else {
 			b.WriteString(" " + shown + sDim.Render(kind) + "\n")
 		}

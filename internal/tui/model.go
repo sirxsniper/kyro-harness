@@ -943,8 +943,11 @@ func (m *model) viewPermission() string {
 			what = c
 		}
 	}
-	b.WriteString(lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(0, 1).Render(wrap(what, w-10)) + "\n\n")
-	b.WriteString(sDim.Render("Why it asks   ") + r.Verdict.Reason + "\n")
+	b.WriteString(lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(0, 1).Render(wrap(what, w-10)) + "\n")
+	if ch := changePreview(r.Tool, r.Args, w-8); ch != "" {
+		b.WriteString(ch + "\n")
+	}
+	b.WriteString("\n" + sDim.Render("Why it asks   ") + r.Verdict.Reason + "\n")
 	if r.Verdict.Category == permission.CatDelete || r.Verdict.Category == permission.CatDiscard {
 		b.WriteString(sDim.Render("Undo          ") + "project files can be restored with /undo; files git ignores cannot\n")
 	}
@@ -955,7 +958,7 @@ func (m *model) viewPermission() string {
 	for i, o := range permOptions {
 		line := fmt.Sprintf("%d  %s", i+1, o)
 		if i == p.sel {
-			b.WriteString(sSel.Render(sWarn.Render(glyphSel)+" "+sBold.Render(line)) + "\n")
+			b.WriteString(withBG(sWarn.Render(glyphSel)+" "+sBold.Render(line), cSelBG, w-4) + "\n")
 		} else {
 			b.WriteString("  " + line + "\n")
 		}
@@ -1033,7 +1036,7 @@ func (m *model) viewAsk() string {
 	for i, o := range opts {
 		line := fmt.Sprintf("%d  %s", i+1, o)
 		if i == a.sel {
-			b.WriteString(sSel.Render(sAccent.Render(glyphSel)+" "+sBold.Render(line)) + "\n")
+			b.WriteString(withBG(sAccent.Render(glyphSel)+" "+sBold.Render(line), cSelBG, w-4) + "\n")
 		} else {
 			b.WriteString("  " + line + "\n")
 		}
@@ -1090,7 +1093,7 @@ func (m *model) viewPicker() string {
 			line += strings.Repeat(" ", pad+3) + sDim.Render(truncate(it.Detail, w-labelW-14))
 		}
 		if i == p.sel {
-			b.WriteString(sSel.Render(sAccent.Render(glyphSel)+" "+line) + "\n")
+			b.WriteString(withBG(sAccent.Render(glyphSel)+" "+line, cSelBG, w-4) + "\n")
 		} else {
 			b.WriteString("  " + line + "\n")
 		}
@@ -1179,7 +1182,7 @@ func (m *model) viewMenu(items []menuItem) string {
 		it := items[i]
 		line := fmt.Sprintf("/%-9s %s", it.Name, sDim.Render(it.Desc))
 		if i == sel {
-			b.WriteString(sSel.Render(" " + sAccent.Bold(true).Render(fmt.Sprintf("/%-9s", it.Name)) + " " + it.Desc + " "))
+			b.WriteString(withBG(" "+sAccent.Bold(true).Render(fmt.Sprintf("/%-9s", it.Name))+" "+it.Desc+" ", cSelBG, 0))
 		} else {
 			b.WriteString(" " + line)
 		}
@@ -1197,133 +1200,6 @@ func (m *model) viewMenu(items []menuItem) string {
 		b.WriteString(sDim.Render(" " + truncate(first, m.width-4)))
 	}
 	return strings.TrimRight(b.String(), "\n")
-}
-
-// flowPanel shows the task list or the workflow phases.
-func (m *model) flowPanel() string {
-	todos, wf := m.a.State().Snapshot()
-	if wf != nil && wf.Phase != "done" {
-		var parts []string
-		passed := true
-		for _, ph := range tools.Phases {
-			name := strings.ToUpper(ph[:1]) + ph[1:]
-			switch {
-			case ph == wf.Phase:
-				parts = append(parts, sAccent.Bold(true).Render("● "+name))
-				passed = false
-			case passed:
-				parts = append(parts, sOK.Render(glyphOK+" "+name))
-			default:
-				parts = append(parts, sDim.Render("○ "+name))
-			}
-		}
-		round := ""
-		if wf.Round > 0 {
-			round = sDim.Render(fmt.Sprintf("  round %d of 3", wf.Round+1))
-		}
-		return "  " + sAccent.Bold(true).Render("WORKFLOW") + "  " + truncate(wf.Goal, m.width/2) + round + "\n  " + strings.Join(parts, sDim.Render(" ─ "))
-	}
-	open := false
-	for _, t := range todos {
-		if t.Status != "completed" {
-			open = true
-		}
-	}
-	if !open || len(todos) == 0 {
-		return ""
-	}
-	done := 0
-	var lines []string
-	for _, t := range todos {
-		mark := "[ ] "
-		switch t.Status {
-		case "completed":
-			mark = "[x] "
-			done++
-		case "in_progress":
-			mark = "[>] "
-		}
-		lines = append(lines, "  "+taskLine(mark+t.Content))
-	}
-	return "  " + sBold.Render("Tasks") + sDim.Render(fmt.Sprintf("  %d of %d done", done, len(todos))) + "\n" + strings.Join(lines, "\n")
-}
-
-func (m *model) statusBar() string {
-	s := m.stats
-	var pill string
-	switch m.a.Mode() {
-	case permission.Full:
-		pill = pillFull.Render("FULL")
-	case permission.Auto:
-		pill = pillAuto.Render("AUTO")
-	default:
-		pill = pillAsk.Render("ASK")
-	}
-	dot := sDim.Render(" · ")
-	modelName := s.Model
-	if m.connecting {
-		modelName = sDim.Render("connecting…")
-	} else if !m.a.HasModel() {
-		modelName = sWarn.Render("no model connected")
-	}
-	left := []string{pill, modelName}
-	switch {
-	case m.running && s.LiveTPS > 0:
-		left = append(left, sDim.Render("writing ")+sAccent.Bold(true).Render(fmt.Sprintf("%.1f tok/s", s.LiveTPS)))
-	case m.perm != nil || m.ask != nil:
-		left = append(left, sWarn.Render("waiting for your answer"))
-	case s.LastTPS > 0:
-		left = append(left, sDim.Render(fmt.Sprintf("last reply %.1f tok/s", s.LastTPS)))
-	default:
-		left = append(left, sDim.Render("ready"))
-	}
-	if s.PrefillTPS > 0 {
-		left = append(left, sDim.Render(fmt.Sprintf("prefill %s tok/s", commas(int(s.PrefillTPS)))))
-	}
-	if s.CtxMax > 0 {
-		left = append(left, sDim.Render(fmt.Sprintf("context %s / %s", kfmt(s.CtxUsed), kfmt(s.CtxMax))))
-	}
-	if s.CachePct > 0 {
-		left = append(left, sDim.Render(fmt.Sprintf("cache %d%%", s.CachePct)))
-	}
-	line1 := " " + left[0] + " " + strings.Join(left[1:], dot)
-	right := sDim.Render("shift+tab mode · / commands")
-	if gap := m.width - lipgloss.Width(line1) - lipgloss.Width(right) - 1; gap > 1 {
-		line1 += strings.Repeat(" ", gap) + right
-	} else {
-		line1 = fit(line1, m.width-1)
-	}
-	var l2 []string
-	if s.Phase != "" {
-		l2 = append(l2, sAccent.Render("workflow: "+s.Phase))
-	}
-	if s.Unverified {
-		l2 = append(l2, sWarn.Render("unverified"))
-	}
-	l2 = append(l2, sDim.Render(fmt.Sprintf("MCP %d", m.mcpCount())), sDim.Render(fmt.Sprintf("skills %d", m.skillCount())), sDim.Render(fmt.Sprintf("memory %d", m.o.MemoryCount)))
-	if m.o.NotesName != "" {
-		l2 = append(l2, sDim.Render(m.o.NotesName))
-	}
-	if e := m.a.EffortActive(); e != "" {
-		l2 = append(l2, sDim.Render("reasoning "+e))
-	} else if d := m.a.DefaultEffort(); m.a.HasModel() && d != "" {
-		l2 = append(l2, sDim.Render("reasoning "+d+" (server default)"))
-	} else if m.a.HasModel() {
-		l2 = append(l2, sDim.Render("reasoning: server default"))
-	}
-	l2 = append(l2, sDim.Render(fmt.Sprintf("subagents %d", m.a.Subagents())))
-	if ls := m.a.LanguageServers(); len(ls) > 0 {
-		l2 = append(l2, sDim.Render(strings.Join(ls, " ")))
-	}
-	if br := gitBranch(m.o.Root); br != "" {
-		l2 = append(l2, sDim.Render(br))
-	}
-	line2 := fit("  "+strings.Join(l2, dot), m.width-1)
-	if m.a.Mode() == permission.Full {
-		bar := lipgloss.NewStyle().Background(cFullBG).Width(max(m.width, 20))
-		return bar.Render(line1) + "\n" + bar.Render(line2)
-	}
-	return line1 + "\n" + line2
 }
 
 // fit cuts a styled line to width, keeping its colours.

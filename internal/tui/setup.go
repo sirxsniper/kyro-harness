@@ -66,7 +66,7 @@ func (c *chooseModel) View() string {
 			d = "   " + sDim.Render(c.details[i])
 		}
 		if i == c.sel {
-			b.WriteString(sSel.Render(" "+sAccent.Render(glyphSel)+" "+o) + d + "\n")
+			b.WriteString(withBG(" "+sAccent.Render(glyphSel)+" "+o, cSelBG, 0) + d + "\n")
 		} else {
 			b.WriteString("   " + o + d + "\n")
 		}

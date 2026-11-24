@@ -136,8 +136,10 @@ func (r *Registry) Defs(keep func(string) bool) []provider.ToolDef {
 
 // Todo is one task-list item.
 type Todo struct {
-	Content string `json:"content"`
-	Status  string `json:"status"` // pending, in_progress, completed
+	Content string    `json:"content"`
+	Status  string    `json:"status"` // pending, in_progress, completed
+	Started time.Time `json:"-"`      // when it went in progress
+	Ended   time.Time `json:"-"`      // when it was completed
 }
 
 // Phase names of a workflow, in order.
@@ -145,11 +147,13 @@ var Phases = []string{"plan", "build", "verify", "review", "critique", "fix", "d
 
 // Workflow is a running workflow.
 type Workflow struct {
-	Goal    string
-	Phase   string
-	Round   int // fix rounds used
-	Results map[string]string
-	Started time.Time
+	Goal       string
+	Phase      string
+	Round      int // fix rounds used
+	Results    map[string]string
+	Started    time.Time
+	PhaseStart map[string]time.Time // when each phase last began
+	PhaseEnd   map[string]time.Time // when each phase last ended
 }
 
 type stamp struct {
@@ -323,9 +327,20 @@ func (s *State) Snapshot() (todos []Todo, wf *Workflow) {
 	todos = append([]Todo(nil), s.Todos...)
 	if s.Workflow != nil {
 		w := *s.Workflow
+		w.Results = copyMap(w.Results)
+		w.PhaseStart = copyMap(w.PhaseStart)
+		w.PhaseEnd = copyMap(w.PhaseEnd)
 		wf = &w
 	}
 	return
+}
+
+func copyMap[V any](m map[string]V) map[string]V {
+	out := make(map[string]V, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
 }
 
 // ---- helpers ----------------------------------------------------------------

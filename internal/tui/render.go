@@ -197,7 +197,12 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 	}
 	st := lipgloss.NewStyle().Foreground(col)
 	lbl := st.Bold(true).Render(fmt.Sprintf("%-11s", label(e.Tool)))
-	head := indent + st.Render(icon) + " " + lbl + " " + toolSummaryLine(e, width-16)
+	if e.Tool == "workflow" && !e.IsError {
+		if d := phaseDivider(e.Display, width); d != "" {
+			return d
+		}
+	}
+	head := fit(indent+st.Render(icon)+" "+lbl+" "+toolSummaryLine(e, width-lipgloss.Width(indent)-16), width-1)
 	var b strings.Builder
 	b.WriteString(head)
 	pipe := sDim.Render("  " + glyphPipe + " ")
@@ -482,4 +487,29 @@ func Banner(info []string, width int) string {
 		rows = append(rows, line)
 	}
 	return strings.Join(rows, "\n")
+}
+
+// phaseDivider turns a workflow step into a divider across the screen:
+// "── ● Plan ── the goal ───" when it starts, "── ✓ Build ── ● Verify ───"
+// as it moves on.
+func phaseDivider(display string, width int) string {
+	rule := func(left string) string {
+		return left + " " + sFaint.Render(strings.Repeat("─", max(width-lipgloss.Width(left)-3, 3)))
+	}
+	if from, to, ok := strings.Cut(display, " → "); ok {
+		from, to = strings.TrimSpace(from), strings.TrimSpace(to)
+		if phaseName[from] == "" || phaseName[to] == "" {
+			return ""
+		}
+		left := sFaint.Render("──") + " " + sOK.Render(glyphOK+" "+phaseName[from]) + " " + sFaint.Render("──") + " "
+		if to == "done" {
+			return rule(left + sOK.Bold(true).Render(glyphOK+" Done"))
+		}
+		return rule(left + sAccent.Bold(true).Render("● "+phaseName[to]))
+	}
+	if goal, ok := strings.CutPrefix(display, "plan · "); ok {
+		left := sFaint.Render("──") + " " + sAccent.Bold(true).Render("● Plan") + " " + sFaint.Render("──") + " " + sWhite.Render(truncate(goal, width/2))
+		return rule(left)
+	}
+	return ""
 }

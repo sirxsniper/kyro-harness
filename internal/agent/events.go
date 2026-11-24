@@ -55,7 +55,9 @@ type Stats struct {
 	CachePct   int
 	Phase      string // workflow phase, if any
 	Unverified bool
-	Stage      string // what is happening before tokens arrive: "snapshot", "waiting"
+	Stage      string  // what is happening before tokens arrive: "snapshot", "waiting"
+	TTFT       float64 // seconds to the first token of the last reply
+	CompactAt  int     // the context size at which Kyro compacts
 }
 
 // PermissionRequest asks the user to allow a tool call.

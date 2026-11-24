@@ -1,0 +1,268 @@
+package tui
+
+import (
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
+)
+
+var (
+	cTrack   = lipgloss.AdaptiveColor{Light: "#D5DCEA", Dark: "#26324F"}
+	cWarnBG  = lipgloss.AdaptiveColor{Light: "#FFF1DB", Dark: "#3A2A0E"}
+	cInfoBG  = lipgloss.AdaptiveColor{Light: "#E3EBFF", Dark: "#13265A"}
+	cPanelBG = lipgloss.AdaptiveColor{Light: "#F5F8FE", Dark: "#0C1630"}
+	cFaint   = lipgloss.AdaptiveColor{Light: "#8A97B0", Dark: "#5D6B8A"}
+	sFaint   = lipgloss.NewStyle().Foreground(cFaint)
+	sTrack   = lipgloss.NewStyle().Foreground(cTrack)
+	sWhite   = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#0B1530", Dark: "#E3E8F2"})
+)
+
+// ctxBar draws the context bar: blue, amber from 60 %, red from 85 %, with a
+// mark where Kyro compacts.
+func ctxBar(used, max, compactAt, cells int) string {
+	if max <= 0 || cells <= 0 {
+		return ""
+	}
+	pct := float64(used) / float64(max)
+	fill := int(math.Round(pct * float64(cells)))
+	if used > 0 && fill == 0 {
+		fill = 1
+	}
+	fill = min(fill, cells)
+	col := cAccent
+	switch {
+	case pct >= 0.85:
+		col = cBad
+	case pct >= 0.60:
+		col = cWarn
+	}
+	mark := -1
+	if compactAt > 0 && compactAt < max && pct >= 0.5 {
+		mark = int(math.Round(float64(compactAt) / float64(max) * float64(cells)))
+	}
+	var b strings.Builder
+	b.WriteString(lipgloss.NewStyle().Foreground(col).Render(strings.Repeat("━", fill)))
+	for i := fill; i < cells; i++ {
+		if i == mark {
+			b.WriteString(sDim.Render("┃"))
+			continue
+		}
+		b.WriteString(sTrack.Render("━"))
+	}
+	return b.String()
+}
+
+// usedColour picks the colour of the context figure.
+func usedColour(used, max int) lipgloss.Style {
+	if max <= 0 {
+		return sWhite
+	}
+	switch p := float64(used) / float64(max); {
+	case p >= 0.85:
+		return sBad
+	case p >= 0.60:
+		return sWarn
+	}
+	return sWhite
+}
+
+func chip(text string, fg, bg lipgloss.TerminalColor) string {
+	return lipgloss.NewStyle().Foreground(fg).Background(bg).Padding(0, 1).Render(text)
+}
+
+// backgroundCounts is how many shell jobs and agents run in the background.
+func (m *model) backgroundCounts() (jobs, agents int) {
+	for _, j := range tools.Jobs() {
+		if j.Running() {
+			jobs++
+		}
+	}
+	return jobs, 0
+}
+
+func plural1(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// joinFit joins segments with sep, leaving out the later ones that do not
+// fit in w.
+func joinFit(segs []string, sep string, w int) string {
+	out := ""
+	for i, s := range segs {
+		next := s
+		if i > 0 && out != "" {
+			next = out + sep + s
+		}
+		if lipgloss.Width(next) > w {
+			break
+		}
+		out = next
+	}
+	return out
+}
+
+// spread puts left and right on one line of width w; right goes when it
+// does not fit.
+func spread(left, right string, w int) string {
+	gap := w - lipgloss.Width(left) - lipgloss.Width(right)
+	if right == "" || gap < 2 {
+		return fit(left, w)
+	}
+	return left + strings.Repeat(" ", gap) + right
+}
+
+func (m *model) statusBar() string {
+	s := m.stats
+	w := max(m.width-1, 20)
+	var pill string
+	switch m.a.Mode() {
+	case permission.Full:
+		pill = pillFull.Render("FULL")
+	case permission.Auto:
+		pill = pillAuto.Render("AUTO")
+	default:
+		pill = pillAsk.Render("ASK")
+	}
+	model := sWhite.Bold(true).Render(s.Model)
+	switch {
+	case m.connecting:
+		model = sDim.Render("connecting…")
+	case !m.a.HasModel():
+		model = sWarn.Render("no model connected")
+	}
+	jobs, agents := m.backgroundCounts()
+	sep := sFaint.Render("  ·  ")
+	branch := ""
+	if br := gitBranch(m.o.Root); br != "" {
+		branch = sDim.Render("⎇ " + br)
+	}
+
+	// speed: live while writing, else the last reply
+	speed := sDim.Render("ready")
+	switch {
+	case m.perm != nil || m.ask != nil:
+		speed = sWarn.Render("waiting for your answer")
+	case m.running && s.LiveTPS > 0:
+		speed = sDim.Render("writing ") + sAccent.Bold(true).Render(fmt.Sprintf("%.1f tok/s", s.LiveTPS))
+	case m.running:
+		speed = sDim.Render("working")
+	case s.LastTPS > 0:
+		speed = sDim.Render("last reply ") + sWhite.Render(fmt.Sprintf("%.1f tok/s", s.LastTPS))
+	}
+
+	if m.width < 100 { // one line on a narrow terminal
+		segs := []string{pill + " " + model}
+		if s.CtxMax > 0 {
+			segs[0] += "  " + ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 12) + " " + usedColour(s.CtxUsed, s.CtxMax).Render(fmt.Sprintf("%d%%", s.CtxUsed*100/s.CtxMax))
+		}
+		if m.running && s.LiveTPS > 0 {
+			segs = append(segs, sAccent.Bold(true).Render(fmt.Sprintf("%.1f", s.LiveTPS))+sDim.Render(" tok/s"))
+		}
+		if jobs+agents > 0 {
+			bg := ""
+			if jobs > 0 {
+				bg += sWarn.Render(fmt.Sprintf("⚙ %d", jobs))
+			}
+			if agents > 0 {
+				bg += " " + sLight.Render(fmt.Sprintf("◇ %d", agents))
+			}
+			segs = append(segs, strings.TrimSpace(bg))
+		}
+		if branch != "" {
+			segs = append(segs, branch)
+		}
+		return m.fullBar(joinFit(segs, sep, w))
+	}
+
+	// line 1: mode, model, context, cache, background work, branch
+	l1 := []string{pill + " " + model}
+	if s.CtxMax > 0 {
+		c := ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 24) + " " + usedColour(s.CtxUsed, s.CtxMax).Render(kfmt(s.CtxUsed)) +
+			sDim.Render(fmt.Sprintf(" / %s  %d%%", kfmt(s.CtxMax), s.CtxUsed*100/s.CtxMax))
+		if s.CompactAt > 0 && s.CtxUsed*10 >= s.CtxMax*6 {
+			c += sDim.Render("  · compacts at " + kfmt(s.CompactAt))
+		}
+		l1[0] += "  " + c
+	}
+	if s.CachePct > 0 {
+		l1 = append(l1, sDim.Render("cache ")+sWhite.Render(fmt.Sprintf("%d%%", s.CachePct)))
+	}
+	var chips []string
+	if jobs > 0 {
+		chips = append(chips, chip("⚙ "+plural1(jobs, "job", "jobs"), cWarn, cWarnBG))
+	}
+	if agents > 0 {
+		chips = append(chips, chip("◇ "+plural1(agents, "agent", "agents"), cLight, cInfoBG))
+	}
+	if s.Unverified {
+		chips = append(chips, chip("unverified", cWarn, cWarnBG))
+	}
+	if len(chips) > 0 {
+		l1 = append(l1, strings.Join(chips, " "))
+	}
+	line1 := spread(" "+joinFit(l1, sep, w-lipgloss.Width(branch)-3), branch, w)
+
+	// line 2: speeds, reasoning, what is loaded
+	l2 := []string{speed}
+	if s.PrefillTPS > 0 {
+		l2 = append(l2, sDim.Render("prefill ")+sWhite.Render(commas(int(s.PrefillTPS))+" tok/s"))
+	}
+	if s.TTFT > 0 {
+		l2 = append(l2, sDim.Render("first token ")+sWhite.Render(fmt.Sprintf("%.1f s", s.TTFT)))
+	}
+	if e := m.a.EffortActive(); e != "" {
+		l2 = append(l2, sDim.Render("reasoning "+e))
+	} else if d := m.a.DefaultEffort(); m.a.HasModel() && d != "" {
+		l2 = append(l2, sDim.Render("reasoning "+d))
+	}
+	l2 = append(l2, sDim.Render(fmt.Sprintf("MCP %d", m.mcpCount())), sDim.Render(fmt.Sprintf("skills %d", m.skillCount())), sDim.Render(fmt.Sprintf("memory %d", m.o.MemoryCount)))
+	if m.o.NotesName != "" {
+		l2 = append(l2, sDim.Render(m.o.NotesName))
+	}
+	if ls := m.a.LanguageServers(); len(ls) > 0 {
+		l2 = append(l2, sDim.Render(strings.Join(ls, " ")))
+	}
+	if n := m.a.Subagents(); n != 1 {
+		l2 = append(l2, sDim.Render(fmt.Sprintf("subagents %d", n)))
+	}
+	hint := sFaint.Render("shift+tab mode · / commands")
+	if jobs+agents > 0 || m.workOpen() {
+		hint = sFaint.Render("tab: the work · / commands")
+	}
+	line2 := spread(" "+joinFit(l2, sep, w-lipgloss.Width(hint)-3), hint, w)
+	return m.fullBar(line1 + "\n" + line2)
+}
+
+// workOpen reports whether a task list or workflow is open.
+func (m *model) workOpen() bool {
+	todos, wf := m.a.State().Snapshot()
+	if wf != nil && wf.Phase != "done" {
+		return true
+	}
+	for _, t := range todos {
+		if t.Status != "completed" {
+			return true
+		}
+	}
+	return false
+}
+
+// fullBar gives the status bar Full mode's red band.
+func (m *model) fullBar(s string) string {
+	if m.a.Mode() != permission.Full {
+		return s
+	}
+	bar := lipgloss.NewStyle().Background(cFullBG).Width(max(m.width, 20))
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		out = append(out, bar.Render(l))
+	}
+	return strings.Join(out, "\n")
+}
