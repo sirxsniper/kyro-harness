@@ -276,3 +276,14 @@ func TestCommandsGetKyroScratchFolder(t *testing.T) {
 		t.Fatalf("commands must get Kyro's scratch folder:\n%s", r.Content)
 	}
 }
+
+func TestBypassAsksNoQuestions(t *testing.T) {
+	env := newEnv(t)
+	env.AutoApprove = true // Bypass
+	asked := false
+	env.Ask = func(ctx context.Context, q Question) (string, error) { asked = true; return "x", nil }
+	r := run(t, env, AskUser{}, map[string]any{"question": "Which colour?", "options": []any{"red", "blue"}})
+	if asked || r.IsError || !strings.Contains(r.Content, "Bypass") {
+		t.Fatalf("Bypass must not ask the user: asked=%v %+v", asked, r)
+	}
+}

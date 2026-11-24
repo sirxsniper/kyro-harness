@@ -77,7 +77,7 @@ func parseFlags(args []string) (*startFlags, error) {
 	f := &startFlags{}
 	fs := flag.NewFlagSet("kyro", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.StringVar(&f.mode, "mode", "", "ask, auto or full")
+	fs.StringVar(&f.mode, "mode", "", "ask, auto or bypass")
 	fs.StringVar(&f.model, "model", "", "model to use")
 	fs.StringVar(&f.prompt, "p", "", "run one task and print the result")
 	fs.BoolVar(&f.cont, "continue", false, "reopen the last session")
@@ -142,7 +142,7 @@ Usage:
   kyro --agents <n>       subagents for this session (0 turns them off)
   kyro -p "task" --output json   one task, result as JSON for scripts
   kyro sessions           list the sessions in this folder
-  kyro --mode auto|full   start in another permission mode (full lasts one session)
+  kyro --mode auto|bypass start in another permission mode (bypass never asks)
   kyro --model name       use another model (provider/model or model)
   kyro setup              connect a model server
   kyro update             install the latest version
@@ -225,7 +225,7 @@ func run() error {
 	if *mode != "" {
 		m, ok := permission.ParseMode(*mode)
 		if !ok {
-			return fmt.Errorf("unknown mode %q (ask, auto, full)", *mode)
+			return fmt.Errorf("unknown mode %q (ask, auto, bypass)", *mode)
 		}
 		permMode = m
 	}
@@ -394,10 +394,8 @@ func run() error {
 			s.Save()
 		},
 		SaveMode: func(m permission.Mode) {
-			if m != permission.Full {
-				s.Mode = m.String()
-				s.Save()
-			}
+			s.Mode = m.String()
+			s.Save()
 		},
 	})
 }

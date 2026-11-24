@@ -129,7 +129,7 @@ func (m *model) cmdConfig() tea.Cmd {
 		{"Skills", fmt.Sprintf("%d · view only", m.skillCount()), "skills"},
 		{"Hooks", fmt.Sprintf("%d · view only", m.hookCount()), "hooks"},
 		{"Plugins", fmt.Sprintf("%d · turn on or off", len(m.pluginList())), "plugins"},
-		{"Disaster block in Full mode", map[bool]string{true: "off (dangerous)", false: "on"}[s.AllowDisasters], "disasters"},
+		{"Disaster block in Bypass mode", map[bool]string{true: "off (dangerous)", false: "on"}[s.AllowDisasters], "disasters"},
 	}
 	m.pick = &picker{title: "Settings", items: items, onPick: func(it pickItem) tea.Cmd { return m.configItem(it.Value.(string)) }}
 	return nil
@@ -141,8 +141,9 @@ func (m *model) configItem(key string) tea.Cmd {
 	s := m.o.Settings
 	switch key {
 	case "mode":
-		m.pick = &picker{title: "Default mode (Full is never saved; use /mode full for one session)", items: []pickItem{
+		m.pick = &picker{title: "Default mode", items: []pickItem{
 			{"Ask", "asks before every edit and command", "ask"}, {"Auto", "asks only before deleting, pushing, stopping, system changes", "auto"},
+			{"Bypass", "never asks you anything; disasters stay blocked", "bypass"},
 		}, onPick: func(it pickItem) tea.Cmd {
 			s.Mode = it.Value.(string)
 			md, _ := permission.ParseMode(s.Mode)
@@ -307,8 +308,8 @@ func (m *model) configItem(key string) tea.Cmd {
 			return tea.Batch(m.save(), m.say("Updates: "+it.Label, "ok"), m.back())
 		}}
 	case "disasters":
-		m.pick = &picker{title: "Block disasters (rm -rf /, wiping a disk) even in Full mode?", items: []pickItem{
-			{"On", "recommended", false}, {"Off", "Full mode can do anything, even destroy the system", true},
+		m.pick = &picker{title: "Block disasters (rm -rf /, wiping a disk) even in Bypass mode?", items: []pickItem{
+			{"On", "recommended", false}, {"Off", "Bypass can do anything, even destroy the system", true},
 		}, onPick: func(it pickItem) tea.Cmd {
 			s.AllowDisasters = it.Value.(bool)
 			return tea.Batch(m.save(), m.say("Disaster block: "+map[bool]string{true: "off", false: "on"}[s.AllowDisasters]+" (applies from the next start).", map[bool]string{true: "warn", false: "ok"}[s.AllowDisasters]), m.back())

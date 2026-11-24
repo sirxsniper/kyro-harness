@@ -165,7 +165,7 @@ func (m *model) cmdJobs(args string) tea.Cmd {
 func (m *model) cmdMode(args string) tea.Cmd {
 	set := func(md permission.Mode) tea.Cmd {
 		m.a.SetMode(md)
-		if m.o.SaveMode != nil && md != permission.Full {
+		if m.o.SaveMode != nil {
 			m.o.SaveMode(md)
 		}
 		switch md {
@@ -177,42 +177,22 @@ func (m *model) cmdMode(args string) tea.Cmd {
 		return m.say("Ask: asks before every edit and command.", "ok")
 	}
 	if md, ok := permission.ParseMode(args); ok {
-		if md == permission.Full {
-			return m.confirmFull(set)
-		}
 		return set(md)
 	}
 	m.pick = &picker{title: "Permission mode", items: []pickItem{
 		{"Ask", "asks before every edit and command", permission.Ask},
 		{"Auto", "free hand; asks before deleting, pushing, stopping, system changes", permission.Auto},
-		{"Full", "never asks, for this session only", permission.Full},
+		{"Bypass", "never asks you anything; disasters stay blocked", permission.Full},
 	}, onPick: func(it pickItem) tea.Cmd {
-		md := it.Value.(permission.Mode)
-		if md == permission.Full {
-			return m.confirmFull(set)
-		}
-		return set(md)
-	}}
-	return nil
-}
-
-func (m *model) confirmFull(set func(permission.Mode) tea.Cmd) tea.Cmd {
-	m.pick = &picker{title: "Full permissions: Kyro will not ask before deleting, pushing, deploying or stopping anything.", items: []pickItem{
-		{"Yes, for this session", "snapshots and the session log stay on", true},
-		{"No, keep the current mode", "", false},
-	}, onPick: func(it pickItem) tea.Cmd {
-		if it.Value.(bool) {
-			return set(permission.Full)
-		}
-		return nil
+		return set(it.Value.(permission.Mode))
 	}}
 	return nil
 }
 
 func fullBanner(width int) string {
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cBad).Padding(0, 1).Width(max(width-4, 40))
-	return box.Render(sBad.Bold(true).Render("▲ FULL PERMISSIONS") + "  Kyro will not ask before deleting, pushing, deploying or stopping anything.\n" +
-		sDim.Render("Snapshots and the session log stay on. Full lasts for this session only. /mode ask to leave."))
+	return box.Render(sBad.Bold(true).Render("▲ BYPASS PERMISSIONS") + "  Kyro will not ask you anything: not before deleting, pushing or stopping, and no questions.\n" +
+		sDim.Render("Disasters stay blocked (/settings). Snapshots keep /undo working. Shift+Tab or /mode ask to leave."))
 }
 
 func (m *model) cmdModel(args string) tea.Cmd {
@@ -391,7 +371,7 @@ func memoryNote(n int) string {
 func (m *model) helpText() string {
 	var b strings.Builder
 	b.WriteString(sBold.Render("Keys") + "\n")
-	keys := [][2]string{{"enter", "send"}, {"alt+enter, ctrl+j", "new line"}, {"shift+tab", "switch Ask and Auto (Full only through /mode)"},
+	keys := [][2]string{{"enter", "send"}, {"alt+enter, ctrl+j", "new line"}, {"shift+tab", "cycle the mode: Ask, Auto, Bypass"},
 		{"@", "attach a file: type part of its name, tab or enter picks it"}, {"!command", "run a shell command yourself; Kyro sees the output"},
 		{"ctrl+v", "attach a picture from the clipboard (input empty)"}, {"drop a picture", "its path becomes an attachment"},
 		{"esc", "stop Kyro"}, {"esc esc", "go back to before an earlier message (/rewind)"},

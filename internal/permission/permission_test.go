@@ -31,8 +31,11 @@ func TestParseMode(t *testing.T) {
 			t.Errorf("round trip of %v failed", m)
 		}
 	}
-	if Ask.String() != "ask" || Auto.String() != "auto" || Full.String() != "full" {
+	if Ask.String() != "ask" || Auto.String() != "auto" || Full.String() != "bypass" {
 		t.Error("mode names")
+	}
+	if m, ok := ParseMode("full"); !ok || m != Full {
+		t.Error("full still names bypass")
 	}
 }
 

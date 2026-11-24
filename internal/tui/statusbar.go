@@ -122,7 +122,7 @@ func (m *model) statusBar() string {
 	var pill string
 	switch m.a.Mode() {
 	case permission.Full:
-		pill = pillFull.Render("FULL")
+		pill = pillFull.Render("BYPASS")
 	case permission.Auto:
 		pill = pillAuto.Render("AUTO")
 	default:
@@ -255,7 +255,7 @@ func (m *model) workOpen() bool {
 	return false
 }
 
-// fullBar gives the status bar Full mode's red band.
+// fullBar gives the status bar Bypass mode's red band.
 func (m *model) fullBar(s string) string {
 	if m.a.Mode() != permission.Full {
 		return s

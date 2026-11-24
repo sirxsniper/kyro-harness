@@ -241,6 +241,9 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 		// the line says it all; the running list shows the rest
 	case e.Tool == "run_shell_command" || e.Tool == "verify":
 		prev := outputPreview(e.Output, e.IsError, expanded)
+		if e.IsError && len(prev) > 0 && len(e.Display) > 20 && strings.Contains(e.Display, strings.TrimSpace(prev[0])[:min(40, len(strings.TrimSpace(prev[0])))]) {
+			prev = prev[1:] // the line above already says it
+		}
 		for _, l := range prev {
 			b.WriteString("\n" + pipe + truncate(l, width-6))
 		}

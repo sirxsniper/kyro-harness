@@ -304,7 +304,7 @@ func (m *model) header(w int) string {
 	if home != "" && strings.HasPrefix(shown, home) {
 		shown = "~" + strings.TrimPrefix(shown, home)
 	}
-	modeName := map[permission.Mode]string{permission.Ask: "Ask", permission.Auto: "Auto", permission.Full: "Full"}[m.a.Mode()]
+	modeName := map[permission.Mode]string{permission.Ask: "Ask", permission.Auto: "Auto", permission.Full: "Bypass"}[m.a.Mode()]
 	modelLine := sWarn.Render("no model connected")
 	if m.connecting {
 		modelLine = sDim.Render("connecting to " + m.o.ConnectName + "…")
@@ -666,14 +666,14 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if strings.TrimSpace(m.ta.Value()) == "" {
 			return m, m.pasteImage()
 		}
-	case "shift+tab":
-		next := permission.Auto
-		if m.a.Mode() != permission.Ask {
-			next = permission.Ask
-		}
+	case "shift+tab": // Ask → Auto → Bypass → Ask
+		next := map[permission.Mode]permission.Mode{permission.Ask: permission.Auto, permission.Auto: permission.Full, permission.Full: permission.Ask}[m.a.Mode()]
 		m.a.SetMode(next)
 		if m.o.SaveMode != nil {
 			m.o.SaveMode(next)
+		}
+		if next == permission.Full {
+			return m, m.emit(func(w int) string { return fullBanner(w) })
 		}
 		return m, nil
 	case "ctrl+t":
@@ -906,7 +906,7 @@ type menuItem struct{ Name, Desc, Group string }
 
 var sessionCommands = []menuItem{
 	{"settings", "All settings, changed right here", "SESSION"},
-	{"model", "Switch model or set the vision model", "SESSION"}, {"mode", "Ask, Auto or Full", "SESSION"},
+	{"model", "Switch model or set the vision model", "SESSION"}, {"mode", "Ask, Auto or Bypass", "SESSION"},
 	{"effort", "Reasoning level, from the model's own list", "SESSION"}, {"agents", "How many subagents may run at once", "SESSION"},
 	{"connect", "Servers, tools, keys", "SESSION"},
 	{"context", "What fills the context", "SESSION"}, {"compact", "Summarise older turns now", "SESSION"},

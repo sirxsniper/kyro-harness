@@ -25,7 +25,7 @@ func ParseMode(s string) (Mode, bool) {
 		return Ask, true
 	case "auto":
 		return Auto, true
-	case "full":
+	case "bypass", "full":
 		return Full, true
 	}
 	return Ask, false
@@ -38,7 +38,7 @@ func (m Mode) String() string {
 	case Auto:
 		return "auto"
 	case Full:
-		return "full"
+		return "bypass"
 	}
 	return fmt.Sprintf("mode(%d)", int(m))
 }

@@ -43,7 +43,7 @@ Nothing is called done until the project's checks pass after the last change, pl
 <td valign="top">
 
 **You choose the freedom**<br>
-Ask before every change, Auto with a free hand that still stops before anything risky, or Full for a session. Disasters are blocked in every mode, and every turn is snapshotted.
+Ask before every change, Auto with a free hand that still stops before anything risky, or Bypass that never asks. Disasters are blocked in every mode, and every turn is snapshotted.
 
 </td>
 <td valign="top">
@@ -94,7 +94,7 @@ The [install guide](docs/install.md) has each system step by step, a ten-minute 
 2. Say whether you trust the folder, then pick your model server. Kyro finds servers already running on your machine and reads everything else from the server itself.
 3. Type what you want done.
 
-`/` lists every command, `@` attaches a file, `!` runs a shell command yourself, `shift+tab` switches Ask and Auto, and `esc` stops Kyro at any moment.
+`/` lists every command, `@` attaches a file, `!` runs a shell command yourself, `shift+tab` cycles Ask, Auto and Bypass, and `esc` stops Kyro at any moment.
 
 ## A tour
 
@@ -175,7 +175,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | --- | --- |
 | `/settings` | Every setting, changed right there. |
 | `/model` | Switches the model, or sets the vision and subagent models. |
-| `/mode` | Ask, Auto or Full. |
+| `/mode` | Ask, Auto or Bypass. |
 | `/effort` | The reasoning level, from the model's own list. |
 | `/agents` | How many subagents may run at once. |
 | `/connect` | Servers, keys and tools, with their state. |
@@ -197,7 +197,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `enter` | Sends the message. |
 | `alt+enter`, `ctrl+j` | A new line. |
 | `tab` | Completes a command or a file name. On an empty input, opens the work view. |
-| `shift+tab` | Switches Ask and Auto. |
+| `shift+tab` | Cycles Ask → Auto → Bypass. |
 | `@` | Attaches a file: text up to 200 KB, pictures as images. |
 | `!command` | Runs a shell command yourself; Kyro sees the command and its output. |
 | `ctrl+v` | Attaches a picture from the clipboard. Dropping a picture on the terminal works too. |
@@ -215,7 +215,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | --- | --- |
 | **Ask** | Reads freely and asks before every edit and command. The default. |
 | **Auto** | A free hand inside the project. Asks only before deleting, discarding work, pushing or sending anything off the machine, stopping processes, system changes, reading secrets, or a command it cannot read clearly. |
-| **Full** | Never asks. Chosen for one session with `--mode full` or `/mode full`, and never saved. |
+| **Bypass** | Never asks you anything: no permission prompts and no questions; the model picks sensible defaults and says what it chose. Shift+Tab cycles Ask → Auto → Bypass, and /settings can make it the default. `--mode bypass` (or `full`) starts in it. |
 
 "Yes, and don't ask again" remembers the kind of action for this project, and says so: deleting files inside the project, `git push`, `kill`, editing files. A delete outside the project, a secret or anything worse still asks. `/settings` → Permission rules lists them in words and removes them.
 

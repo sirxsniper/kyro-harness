@@ -221,6 +221,9 @@ func (AskUser) Schema() map[string]any {
 }
 
 func (AskUser) Run(ctx context.Context, env *Env, args map[string]any) Result {
+	if env.AutoApprove { // Bypass: the user wants no questions
+		return Result{Content: "The user is in Bypass mode and wants no questions. Choose the sensible option yourself, carry on, and say what you chose in your reply.", Display: "no questions in Bypass; deciding"}
+	}
 	if env.Ask == nil {
 		return errResult("no one can answer in headless mode; pick the sensible default and say what you assumed")
 	}
