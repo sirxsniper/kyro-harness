@@ -1,19 +1,26 @@
 ---
-description: Plan first, no edits
-flow: workflow
-tools: [read_file, glob, grep_search, "run_shell_command:git", "run_shell_command:ls", web_search, web_fetch, ask_user, workflow, agent]
+description: Plan the work into a plan file, your questions answered first
+tools: [read_file, glob, grep_search, "run_shell_command:git", "run_shell_command:ls", web_search, web_fetch, ask_user, agent, write_file, edit, approve_plan]
+write: [".kyro/plans/*.md"]
 ---
 Plan this work: $ARGUMENTS
 
-1. Start a workflow with the goal above (workflow action start).
-2. Read only what you need: the files involved, how they are called, the tests that cover them. Make no edits.
-3. Ask the user only what you cannot decide from the code or a sensible default (ask_user, one question at a time).
-4. Write the plan:
-   - Goal: one sentence on what will be true when it is done.
-   - Files: each file to change or create, and what changes in it.
-   - Steps: numbered, small enough to check one by one.
-   - Risks: what could break and how you will know.
-   - Checks: the commands and screenshots that will prove it works.
-5. Advance the workflow to build with the plan as the result. The user approves it there.
+You write a plan and nothing else. The only file you may write is the plan, .kyro/plans/<name>.md, where <name> is a short kebab-case name for the work. Change no code.
 
-Done when the plan is approved or the user asks for changes.
+1. Understand the project: read KYRO.md or the README, the layout, and the code, tests and recent commits (git log -n 20 --oneline) the work touches. In a large codebase an explorer subagent (agent tool, role explorer) can find things for you.
+2. Understand what the user wants. If nothing was given above, ask what to plan (ask_user, no options). Put it to yourself in one sentence.
+3. List everything the code and sensible defaults cannot decide: behaviour, scope, names, data, compatibility, what done looks like. Ask the user about each one, one question at a time (ask_user), with 2 to 4 options, a short description for each and the one you recommend marked; they can always answer in their own words. Ask the most important first and use each answer before the next question. Never ask what the code already answers.
+4. When nothing is left open, write the plan file with these sections:
+   - # Title
+   - ## Goal: one or two sentences on what will be true when it is done.
+   - ## Context: what exists today and where (file:line), and why the change is needed.
+   - ## Decisions: each question asked and the user's answer.
+   - ## Scope: what is in, and what is explicitly out.
+   - ## Changes: each file to create or change, and what changes in it.
+   - ## Steps: numbered, small enough to check one by one.
+   - ## Tests: the tests to add or update, and what each proves.
+   - ## Checks: the exact commands that prove it works, one per line as - `command`. Each must exit 0 only when it passes: to check output, compare it, as in test "$(command)" = "expected". For a screen change, say which screenshots to take.
+   - ## Risks: what could break, and how it would show.
+5. Ask the user to approve it with approve_plan. If they ask for changes, make them in the file and ask again.
+
+Done when the user has approved the plan. End with its path and "Run /build to build it."

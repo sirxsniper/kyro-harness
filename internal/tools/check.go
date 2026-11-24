@@ -87,6 +87,15 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if len(checks) == 0 {
 		checks = DetectChecks(env.Root)
 	}
+	// A workflow's own checks (the success criteria of /goal, the checks of
+	// a plan) run on every verify of it, so none can be left out.
+	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase != "done" {
+		for _, c := range wf.Checks {
+			if !containsString(checks, c) {
+				checks = append(checks, c)
+			}
+		}
+	}
 	if raw, ok := args["checks"].([]any); ok {
 		for _, c := range raw {
 			s, ok := c.(string)
@@ -321,7 +330,16 @@ func (AgentTool) Run(ctx context.Context, env *Env, args map[string]any) Result 
 func All() []Tool {
 	return []Tool{
 		ReadFile{}, WriteFile{}, Edit{}, Glob{}, GrepSearch{}, RunShell{},
-		TodoWrite{}, WorkflowTool{}, AskUser{}, WebSearch{}, WebFetch{},
+		TodoWrite{}, WorkflowTool{}, ApprovePlan{}, AskUser{}, WebSearch{}, WebFetch{},
 		Screenshot{}, Verify{}, SaveMemory{}, AgentTool{}, JobsTool{}, LSP{},
 	}
+}
+
+func containsString(list []string, s string) bool {
+	for _, x := range list {
+		if strings.TrimSpace(x) == strings.TrimSpace(s) {
+			return true
+		}
+	}
+	return false
 }

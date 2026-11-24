@@ -5,10 +5,14 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 func connectModel(t *testing.T) (*model, *[]string) {
@@ -140,5 +144,57 @@ func TestModeChoicesEverywhere(t *testing.T) {
 	m.saveServer("http://127.0.0.1:2/v1", "", "other", []provider.ModelInfo{{ID: "m"}}, "custom", "")
 	if m.pick != nil {
 		t.Fatal("only the first server asks")
+	}
+}
+
+// The question box: its label, each choice with what it means, the
+// recommended one marked and chosen first, and an answer of your own.
+func TestQuestionBox(t *testing.T) {
+	m, _ := connectModel(t)
+	m.Update(teaSize(110, 40))
+	reply := make(chan string, 1)
+	m.Update(askMsg{q: tools.Question{Header: "Database", Text: "Which database should it use?", Recommended: 1,
+		Options: []string{"SQLite", "Postgres"}, Details: []string{"one file, nothing to run", "what production uses"}}, reply: reply})
+	v := ansi.Strip(m.viewAsk())
+	for _, want := range []string{"KYRO ASKS · DATABASE", "Which database should it use?", "1  SQLite", "one file, nothing to run", "2  Postgres  recommended", "3  Something else", "type your own answer"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("%q missing:\n%s", want, v)
+		}
+	}
+	if m.ask.sel != 1 {
+		t.Fatal("the recommended choice is selected first")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("3")})
+	if !m.ask.typing {
+		t.Fatal("Something else opens the text field")
+	}
+	for _, r := range "MariaDB, as the host has it" {
+		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if got := <-reply; got != "MariaDB, as the host has it" {
+		t.Fatalf("answer: %q", got)
+	}
+	// No options: straight into the text field.
+	m.Update(askMsg{q: tools.Question{Text: "What should be true when this is done?", Recommended: -1}, reply: reply})
+	if v := ansi.Strip(m.viewAsk()); !m.ask.typing || !strings.Contains(v, "enter send · esc skip") || strings.Contains(v, "Something else") {
+		t.Fatalf("a question without options is only a text field:\n%s", v)
+	}
+}
+
+// A work command sent while the model is still connecting waits for it.
+func TestCommandWaitsForTheConnection(t *testing.T) {
+	m, _ := connectModel(t)
+	m.o.Commands = commands.Load("", "")
+	m.Update(teaSize(110, 30))
+	m.connecting = true
+	m.ta.SetValue("/review")
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.afterConnect != "/review" || m.running {
+		t.Fatalf("held: %q running %v", m.afterConnect, m.running)
+	}
+	m.Update(connectedMsg{m: agent.Model{Provider: "p", Info: provider.ModelInfo{ID: "m"}}})
+	if !m.running || m.afterConnect != "" {
+		t.Fatal("the command starts once connected")
 	}
 }

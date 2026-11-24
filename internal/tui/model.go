@@ -12,6 +12,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/textarea"
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -114,7 +115,25 @@ type askState struct {
 	reply  chan string
 	sel    int
 	typing bool
-	text   string
+	text   string // kept for tests; the field holds the typed answer
+	field  textinput.Model
+}
+
+// newAsk opens a question: on the recommended option, or straight in the
+// text field when there are no options.
+func newAsk(q tools.Question, reply chan string) *askState {
+	a := &askState{q: q, reply: reply, field: textinput.New()}
+	a.field.Placeholder = "Type your answer"
+	a.field.Prompt = ""
+	a.field.CharLimit = 4000
+	if q.Recommended >= 0 && q.Recommended < len(q.Options) {
+		a.sel = q.Recommended
+	}
+	if len(q.Options) == 0 {
+		a.typing = true
+		a.field.Focus()
+	}
+	return a
 }
 
 type pickItem struct {
@@ -209,7 +228,7 @@ func (m *model) nextQuestion() {
 	case permMsg:
 		m.perm = &permState{req: q.req, reply: q.reply}
 	case askMsg:
-		m.ask = &askState{q: q.q, reply: q.reply}
+		m.ask = newAsk(q.q, q.reply)
 	}
 }
 
@@ -450,11 +469,21 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case askMsg:
+		var show tea.Cmd
+		if msg.q.Show != "" {
+			show = m.emit(func(w int) string { return renderShown(msg.q.Header, msg.q.Show, w) })
+		}
 		if m.perm != nil || m.ask != nil {
 			m.waiting = append(m.waiting, msg)
-			return m, nil
+			return m, show
 		}
-		m.ask = &askState{q: msg.q, reply: msg.reply}
+		m.ask = newAsk(msg.q, msg.reply)
+		if show != nil {
+			if m.work != nil {
+				return m, tea.Batch(show, m.closeWork())
+			}
+			return m, show
+		}
 		if m.work != nil {
 			return m, m.closeWork()
 		}
@@ -790,6 +819,13 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.history = append(m.history, text)
 		}
 		if strings.HasPrefix(text, "/") {
+			// A work command needs the model: while it connects, the
+			// command waits for it, as a message does.
+			name, _, _ := strings.Cut(strings.TrimPrefix(text, "/"), " ")
+			if _, work := m.o.Commands[name]; work && m.connecting {
+				m.afterConnect = text
+				return m, m.emit(static(sDim.Render("  Connecting to the model server; /" + name + " starts as soon as it answers.")))
+			}
 			return m, m.slash(text)
 		}
 		if strings.HasPrefix(text, "!") {
@@ -1140,22 +1176,27 @@ func (m *model) viewPermission() string {
 
 func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 	a := m.ask
-	n := len(a.q.Options) + 1
+	n := len(a.q.Options) + 1 // the last choice is "Something else"
 	if a.typing {
 		switch msg.Type {
 		case tea.KeyEnter:
-			m.answerAsk(a.text)
-		case tea.KeyEsc:
-			a.typing = false
-		case tea.KeyBackspace:
-			if len(a.text) > 0 {
-				r := []rune(a.text)
-				a.text = string(r[:len(r)-1])
+			if t := strings.TrimSpace(a.field.Value()); t != "" {
+				m.answerAsk(t)
 			}
-		case tea.KeyRunes, tea.KeySpace:
-			a.text += string(msg.Runes)
+			return nil
+		case tea.KeyEsc:
+			if len(a.q.Options) == 0 {
+				m.answerAsk("(the user did not answer; use a sensible default and say which)")
+				return nil
+			}
+			a.typing = false
+			a.field.Blur()
+			return nil
 		}
-		return nil
+		var cmd tea.Cmd
+		a.field, cmd = a.field.Update(msg)
+		a.text = a.field.Value()
+		return cmd
 	}
 	switch s := msg.String(); s {
 	case "up", "k":
@@ -1169,6 +1210,7 @@ func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 			m.answerAsk(a.q.Options[a.sel])
 		} else {
 			a.typing = true
+			return a.field.Focus()
 		}
 	default:
 		if len(s) == 1 && s[0] >= '1' && s[0] <= '9' {
@@ -1177,6 +1219,7 @@ func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 				m.answerAsk(a.q.Options[i])
 			} else if i == len(a.q.Options) {
 				a.sel, a.typing = i, true
+				return a.field.Focus()
 			}
 		}
 	}
@@ -1192,26 +1235,69 @@ func (m *model) answerAsk(s string) {
 	m.nextQuestion()
 }
 
+// viewAsk is the question box: a label, the question, the choices with
+// what each means (the recommended one marked and selected first), and
+// "Something else" to type an answer of your own.
 func (m *model) viewAsk() string {
 	a := m.ask
 	w := max(m.width-4, 40)
+	inner := w - 8
 	var b strings.Builder
-	b.WriteString(sAccent.Bold(true).Render("Kyro asks") + "\n\n" + wrap(a.q.Text, w-8) + "\n\n")
-	opts := append(append([]string(nil), a.q.Options...), "Type an answer…")
-	for i, o := range opts {
+	head := "KYRO ASKS"
+	if a.q.Header != "" {
+		head += " · " + strings.ToUpper(a.q.Header)
+	}
+	b.WriteString(sAccent.Bold(true).Render(head) + "\n\n")
+	b.WriteString(sBold.Render(wrap(a.q.Text, inner)) + "\n\n")
+	other, otherDetail := "Something else", "type your own answer"
+	if a.q.Other != "" {
+		other, otherDetail = a.q.Other, a.q.OtherDetail
+	}
+	details := append([]string(nil), a.q.Details...)
+	for len(details) < len(a.q.Options) {
+		details = append(details, "")
+	}
+	labels := append(append([]string(nil), a.q.Options...), other)
+	details = append(details[:len(a.q.Options)], otherDetail)
+	if len(a.q.Options) == 0 {
+		labels = nil // a question to answer in words: only the field
+	}
+	for i, o := range labels {
+		mark := ""
+		if i == a.q.Recommended {
+			mark = "  " + sOK.Render("recommended")
+		}
 		line := fmt.Sprintf("%d  %s", i+1, o)
-		if i == a.sel {
-			b.WriteString(withBG(sAccent.Render(glyphSel)+" "+sBold.Render(line), cSelBG, w-4) + "\n")
+		if i == a.sel && !(a.typing && i < len(a.q.Options)) {
+			b.WriteString(withBG(sAccent.Render(glyphSel)+" "+sBold.Render(line)+mark, cSelBG, inner) + "\n")
 		} else {
-			b.WriteString("  " + line + "\n")
+			b.WriteString("  " + line + mark + "\n")
+		}
+		if d := details[i]; d != "" {
+			b.WriteString(sDim.Render(wrap("     "+d, inner)) + "\n")
 		}
 	}
 	if a.typing {
-		b.WriteString("\n" + sAccent.Render("› ") + a.text + "█\n" + sDim.Render("enter send · esc back"))
+		a.field.Width = max(inner-4, 10)
+		b.WriteString("\n" + sAccent.Render("› ") + a.field.View() + "\n")
+		hint := "enter send · esc back to the choices"
+		if len(a.q.Options) == 0 {
+			hint = "enter send · esc skip"
+		}
+		b.WriteString(sDim.Render(hint))
 	} else {
-		b.WriteString("\n" + sDim.Render("↑↓ choose · enter confirm · esc skip"))
+		b.WriteString("\n" + sDim.Render(fmt.Sprintf("↑↓ choose · 1-%d pick · enter confirm · esc skip", len(labels))))
 	}
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cAccent).Padding(1, 2).Width(w).Render(b.String())
+}
+
+// renderShown is a document printed before a question, such as a plan.
+func renderShown(title, text string, w int) string {
+	if title == "" {
+		title = "Plan"
+	}
+	box := lipgloss.NewStyle().Border(lipgloss.ThickBorder(), false, false, false, true).BorderForeground(cAccent).PaddingLeft(1)
+	return box.Render(sAccent.Bold(true).Render(strings.ToUpper(title)) + "\n" + renderReply(text, max(w-4, 30)))
 }
 
 // ---- picker -------------------------------------------------------------------

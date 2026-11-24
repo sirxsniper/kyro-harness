@@ -96,14 +96,16 @@ type WorkflowTool struct{}
 
 func (WorkflowTool) Name() string { return "workflow" }
 func (WorkflowTool) Description() string {
-	return "Run a bigger task through plan, build, verify, review, critique, fix, done. start (with goal) begins at plan; advance (with phase and result) moves on when a phase is finished; status shows where you are. Not while a task list is open."
+	return "Run a big task through plan, build, verify, review, critique, fix, done. start (with goal) begins at plan; start with plan_file begins at build from an approved plan; checks given at start run on every verify. advance (with phase and result) moves on when a phase is finished; status shows where you are. Not while a task list is open."
 }
 func (WorkflowTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
-		"action": map[string]any{"type": "string", "enum": []string{"start", "advance", "status"}},
-		"goal":   prop("string", "For start: what the work must achieve."),
-		"phase":  map[string]any{"type": "string", "enum": Phases, "description": "For advance: the next phase."},
-		"result": prop("string", "For advance: what the phase produced (plan, changes, findings…)."),
+		"action":    map[string]any{"type": "string", "enum": []string{"start", "advance", "status"}},
+		"goal":      prop("string", "For start: what the work must achieve."),
+		"plan_file": prop("string", "For start: an approved plan under .kyro/plans/ to build."),
+		"checks":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For start: commands that prove the goal is met; every verify runs them."},
+		"phase":     map[string]any{"type": "string", "enum": Phases, "description": "For advance: the next phase."},
+		"result":    prop("string", "For advance: what the phase produced (plan, changes, findings…)."),
 	})
 }
 
@@ -124,16 +126,61 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 			return errResult("a task list is open for this task; finish it, or clear it with todo_write and an empty list, before starting a workflow")
 		}
 		goal := strings.TrimSpace(str(args, "goal"))
+		var checks []string
+		if raw, ok := args["checks"].([]any); ok {
+			for _, c := range raw {
+				if c, ok := c.(string); ok && strings.TrimSpace(c) != "" {
+					checks = append(checks, strings.TrimSpace(c))
+				}
+			}
+		}
+		planFile := strings.TrimSpace(str(args, "plan_file"))
+		var plan string
+		if planFile != "" {
+			p := Resolve(env.Root, planFile)
+			if !IsPlanFile(env.Root, p) {
+				return errResult("a plan file lives under %s/ and ends in .md", PlansDir)
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return errResult("cannot read the plan: %v", err)
+			}
+			if !env.Approvals.Approved(p) {
+				ans, err := askApproval(ctx, env, p)
+				if err != nil {
+					return errResult("could not ask for approval: %v", err)
+				}
+				if ans != "" {
+					return Result{Content: "The user did not approve the plan. Their answer: " + ans + "\nChange the plan file as they say, then start the workflow again.", Display: "plan sent back", IsError: true}
+				}
+			}
+			plan, planFile = string(b), Rel(env.Root, p)
+			if goal == "" {
+				goal = "Build " + planFile
+			}
+		}
 		if goal == "" {
 			return errResult("goal is required to start a workflow")
 		}
 		s.mu.Lock()
 		now := time.Now()
-		s.Workflow = &Workflow{Goal: goal, Phase: "plan", Results: map[string]string{}, Started: now,
+		wf := &Workflow{Goal: goal, Checks: checks, PlanFile: planFile, Phase: "plan", Results: map[string]string{}, Started: now,
 			PhaseStart: map[string]time.Time{"plan": now}, PhaseEnd: map[string]time.Time{}}
+		if plan != "" { // the plan is approved: it is the plan phase's result
+			wf.Results["plan"], wf.PhaseEnd["plan"], wf.Phase = plan, now, "build"
+			wf.PhaseStart["build"] = now
+		}
+		s.Workflow = wf
 		s.Todos = nil
 		s.mu.Unlock()
-		return Result{Content: "Workflow started at the plan phase. Read what you need (read-only), then advance to build with the plan as result: the files to change, the approach, and how verify will prove it works.", Display: "plan · " + firstLine(goal, 60)}
+		note := ""
+		if len(checks) > 0 {
+			note = fmt.Sprintf(" Every verify runs its %d check%s.", len(checks), map[bool]string{true: "", false: "s"}[len(checks) == 1])
+		}
+		if plan != "" {
+			return Result{Content: "Workflow started at build from the approved plan " + planFile + "." + note + " " + phaseHint["build"], Display: "build · " + planFile}
+		}
+		return Result{Content: "Workflow started at the plan phase." + note + " " + phaseHint["plan"], Display: "plan · " + firstLine(goal, 60)}
 	case "status":
 		_, wf := s.Snapshot()
 		if wf == nil {
@@ -164,9 +211,11 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	if result == "" {
 		return errResult("give the result of the %s phase", wf.Phase)
 	}
+
 	switch {
 	case wf.Phase == "plan" && to == "build" && !env.AutoApprove && env.Ask != nil:
-		ans, err := env.Ask(ctx, Question{Text: "Approve this plan?\n\n" + result, Options: []string{"Approve", "Change it"}})
+		ans, err := env.Ask(ctx, Question{Header: "Plan", Show: result, Text: "Approve this plan?", Recommended: -1,
+			Options: []string{"Approve"}, Details: []string{"build it as planned"}, Other: "Change it", OtherDetail: "say what to change"})
 		if err != nil {
 			return errResult("could not ask for approval: %v", err)
 		}
@@ -194,15 +243,18 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	}
 	s.Workflow.Phase = to
 	s.mu.Unlock()
-	hint := map[string]string{
-		"build":    "Make the changes in the plan: the smallest change that does the job, in the project's style. Run the code as you go.",
-		"verify":   "Run the verify tool; take a screenshot if a changed file draws a screen.",
-		"review":   "Review the diff against the plan with fresh eyes: use the agent tool with role reviewer if available.",
-		"critique": "Try to break it: bad input, edge cases, security, speed. Use the agent tool with role critic if available.",
-		"fix":      "Fix the accepted findings, then advance to verify.",
-		"done":     "Write the closing summary: what was done, the checks that passed, and anything not done.",
-	}[to]
-	return Result{Content: fmt.Sprintf("Now in %s. %s", to, hint), Display: wf.Phase + " → " + to}
+	return Result{Content: fmt.Sprintf("Now in %s. %s", to, phaseHint[to]), Display: wf.Phase + " → " + to}
+}
+
+// phaseHint is what the model is told as each phase begins.
+var phaseHint = map[string]string{
+	"plan":     "Read what you need (read-only): the code involved, how it is called, its tests. Ask the user (ask_user, one question at a time) what the code and sensible defaults cannot decide. Then advance to build with the plan as result: the goal, each file to change and how, the tests to add or update, and the checks that will prove it works.",
+	"build":    "Make the changes in the plan, nothing more: the smallest change that does the job, in the project's style. Read each file before changing it. Write or update the tests that prove the change. Run the code as you go.",
+	"verify":   "Run the verify tool with the checks that prove this change (the project's own checks and the workflow's run too); take a screenshot if a changed file draws a screen. If anything fails, advance to fix.",
+	"review":   "Get a fresh-eyes review: use the agent tool with role reviewer and give it the goal, the plan and the changed files. Without subagents, review the diff yourself against the plan, hunk by hunk.",
+	"critique": "Try to break it: use the agent tool with role critic and give it the same. Without subagents, try it yourself: bad and huge input, edge cases, failure paths, security, speed.",
+	"fix":      "Take each finding in turn: fix it, or reject it and say why. Fix the cause, not the symptom. Never weaken, skip or delete a test or a check to make it pass, and never special-case what a check looks for. Then advance to verify.",
+	"done":     "Write the closing summary: what was done, the checks that passed, the findings fixed and the ones rejected with why, and anything not done.",
 }
 
 // ---- ask_user -----------------------------------------------------------------
@@ -211,12 +263,18 @@ type AskUser struct{}
 
 func (AskUser) Name() string { return "ask_user" }
 func (AskUser) Description() string {
-	return "Ask the user when the code and sensible defaults cannot decide. Give 2 to 4 short options; they can also type an answer."
+	return "Ask the user one question when the code and sensible defaults cannot decide. Give 2 to 4 options, each with a short description, and mark the one you recommend; the user can always type their own answer instead. With no options the user types the answer."
 }
 func (AskUser) Schema() map[string]any {
 	return schema([]string{"question"}, map[string]any{
 		"question": prop("string", "The question, complete on its own."),
-		"options":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"header":   prop("string", "A label of one to three words shown above it, such as Scope or Database."),
+		"options": map[string]any{"type": "array", "description": "2 to 4 choices.", "items": schema([]string{"label"}, map[string]any{
+			"label":       prop("string", "The choice, in a few words."),
+			"description": prop("string", "What choosing it means, in one short sentence."),
+			"recommended": prop("boolean", "True for the one you recommend (at most one)."),
+		})},
+		"other": prop("string", "Optional: the label of the last choice, which lets the user type their own answer (default Something else), such as Change them."),
 	})
 }
 
@@ -227,19 +285,38 @@ func (AskUser) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if env.Ask == nil {
 		return errResult("no one can answer in headless mode; pick the sensible default and say what you assumed")
 	}
-	var opts []string
+	q := Question{Text: str(args, "question"), Header: strings.TrimSpace(str(args, "header")), Recommended: -1, Other: strings.TrimSpace(str(args, "other"))}
+	if q.Other != "" {
+		q.OtherDetail = "type your own answer"
+	}
 	if raw, ok := args["options"].([]any); ok {
 		for _, o := range raw {
-			if s, ok := o.(string); ok && strings.TrimSpace(s) != "" {
-				opts = append(opts, s)
+			label, detail, rec := "", "", false
+			switch v := o.(type) {
+			case string:
+				label = v
+			case map[string]any:
+				label, detail = str(v, "label"), str(v, "description")
+				rec, _ = v["recommended"].(bool)
 			}
+			if label = strings.TrimSpace(label); label == "" || len(q.Options) == 6 {
+				continue
+			}
+			if rec && q.Recommended < 0 {
+				q.Recommended = len(q.Options)
+			}
+			q.Options = append(q.Options, label)
+			q.Details = append(q.Details, strings.TrimSpace(detail))
 		}
 	}
-	ans, err := env.Ask(ctx, Question{Text: str(args, "question"), Options: opts})
+	if strings.TrimSpace(q.Text) == "" {
+		return errResult("question is required")
+	}
+	ans, err := env.Ask(ctx, q)
 	if err != nil {
 		return errResult("no answer: %v", err)
 	}
-	return Result{Content: "The user answered: " + ans, Display: ans}
+	return Result{Content: "The user answered: " + ans, Display: "→ " + ans}
 }
 
 // ---- save_memory --------------------------------------------------------------

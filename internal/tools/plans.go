@@ -1,0 +1,146 @@
+package tools
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// PlansDir is where plans are written, relative to the project.
+const PlansDir = ".kyro/plans"
+
+// IsPlanFile reports whether path (absolute) is a plan in the project.
+func IsPlanFile(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	rel = filepath.ToSlash(rel)
+	return strings.HasPrefix(rel, PlansDir+"/") && strings.HasSuffix(strings.ToLower(rel), ".md")
+}
+
+// Approvals records the plans the user approved, by the content of the file
+// when they did: a plan changed since is not approved any more. Kyro keeps
+// the record outside the project, so the model cannot approve a plan itself.
+type Approvals struct {
+	mu   sync.Mutex
+	path string // "" keeps them in memory only
+	seen map[string]string
+}
+
+// NewApprovals opens the record at path ("" for memory only).
+func NewApprovals(path string) *Approvals {
+	a := &Approvals{path: path, seen: map[string]string{}}
+	if path != "" {
+		if b, err := os.ReadFile(path); err == nil {
+			json.Unmarshal(b, &a.seen)
+		}
+	}
+	return a
+}
+
+func fileSum(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:]), nil
+}
+
+// Approved reports whether the plan file is approved as it is now.
+func (a *Approvals) Approved(path string) bool {
+	if a == nil {
+		return false
+	}
+	sum, err := fileSum(path)
+	if err != nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.seen[path] == sum
+}
+
+// Record notes that the user approved the plan file as it is now.
+func (a *Approvals) Record(path string) error {
+	if a == nil {
+		return nil
+	}
+	sum, err := fileSum(path)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.seen[path] = sum
+	if a.path == "" {
+		return nil
+	}
+	b, _ := json.MarshalIndent(a.seen, "", "  ")
+	os.MkdirAll(filepath.Dir(a.path), 0o700)
+	return os.WriteFile(a.path, b, 0o600)
+}
+
+// askApproval shows the plan file and asks the user to approve it. It
+// returns "" when approved, else the user's answer.
+func askApproval(ctx context.Context, env *Env, path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if env.AutoApprove || env.Ask == nil {
+		env.Approvals.Record(path) // Bypass and headless: no questions
+		return "", nil
+	}
+	ans, err := env.Ask(ctx, Question{
+		Header: "Plan", Show: string(b), Recommended: -1,
+		Text:    "Approve this plan (" + Rel(env.Root, path) + ")?",
+		Options: []string{"Approve"}, Details: []string{"build from it as it is"},
+		Other: "Change it", OtherDetail: "say what to change",
+	})
+	if err != nil {
+		return "", err
+	}
+	if strings.EqualFold(strings.TrimSpace(ans), "Approve") {
+		return "", env.Approvals.Record(path)
+	}
+	return ans, nil
+}
+
+// ---- approve_plan -------------------------------------------------------------
+
+type ApprovePlan struct{}
+
+func (ApprovePlan) Name() string { return "approve_plan" }
+func (ApprovePlan) Description() string {
+	return "Show the user a plan file (under .kyro/plans/) and ask them to approve it. Kyro records the approval; a plan changed after it needs approving again."
+}
+func (ApprovePlan) Schema() map[string]any {
+	return schema([]string{"plan_file"}, map[string]any{"plan_file": prop("string", "The plan file, e.g. .kyro/plans/units-flag.md.")})
+}
+
+func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Result {
+	p := Resolve(env.Root, str(args, "plan_file"))
+	if !IsPlanFile(env.Root, p) {
+		return errResult("a plan file lives under %s/ and ends in .md", PlansDir)
+	}
+	if env.Approvals.Approved(p) {
+		return Result{Content: "The user already approved this plan as it is.", Display: "already approved"}
+	}
+	ans, err := askApproval(ctx, env, p)
+	if err != nil {
+		return errResult("could not ask for approval: %v", err)
+	}
+	if ans != "" {
+		return Result{Content: "The user did not approve the plan. Their answer: " + ans + "\nChange the plan file as they say, then ask for approval again.", Display: "changes asked", IsError: true}
+	}
+	return Result{Content: fmt.Sprintf("The user approved %s (%s).", Rel(env.Root, p), time.Now().Format("2 Jan 15:04")), Display: "approved"}
+}

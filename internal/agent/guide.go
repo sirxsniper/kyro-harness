@@ -54,6 +54,7 @@ var builtinGuides = []struct{ ID, What string }{
 	{"task-list-open", "about to finish with items of the task list not done"},
 	{"request", "the user's request repeated, word for word, in a long task"},
 	{"correction", "the user says an earlier change did not work"},
+	{"git-skill", "git work asked for, or done, without the git skill"},
 }
 
 type guideNote struct {
@@ -129,6 +130,10 @@ func (a *Agent) guideTurnStart(ctxHook func() string, text string, earlierTurns 
 		a.fire(guideNote{id: "correction", label: "the user says it did not work",
 			text: "If the user is saying an earlier change did not work, reproduce the problem and find out why before changing more code."})
 	}
+	if a.sub == "" && gitWork.MatchString(text) && !a.gitSkillLoaded() && a.hasSkill("git") {
+		a.fire(guideNote{id: "git-skill", label: "git work: the git skill",
+			text: "This asks for git work. Load the git skill (skill tool, name git) before you commit, push or open a pull request, and follow it."})
+	}
 	for _, ug := range a.userGuides() {
 		if ug.When == "prompt" && ug.Matches(text) {
 			a.fireUser(ug, "")
@@ -199,6 +204,12 @@ func (a *Agent) guideAfterTool(name string, args map[string]any, res tools.Resul
 	}
 	rel := relPath(a.cfg.Root, path)
 	switch name {
+	case "skill":
+		if fmt.Sprint(args["name"]) == "git" {
+			g.mu.Lock()
+			g.sessFired["git:loaded"] = true
+			g.mu.Unlock()
+		}
 	case "grep_search", "glob":
 		a.emptySearch(res)
 	case "todo_write":
@@ -233,10 +244,15 @@ func (a *Agent) guideAfterTool(name string, args map[string]any, res tools.Resul
 			g.mu.Unlock()
 		}
 	case "run_shell_command":
-		if cmd, _ := args["command"].(string); testCommand.MatchString(cmd) {
+		cmd, _ := args["command"].(string)
+		if testCommand.MatchString(cmd) {
 			g.mu.Lock()
 			g.testFailed = res.IsError
 			g.mu.Unlock()
+		}
+		if gitCommand.MatchString(cmd) && !a.gitSkillLoaded() && a.hasSkill("git") {
+			a.fire(guideNote{id: "git-skill", label: "git work: the git skill",
+				text: "You are committing or pushing without the git skill. Load it now (skill tool, name git), check what was done against it, and follow it from here."})
 		}
 	}
 	if a.state.TodosOpen() && name != "todo_write" {
@@ -622,4 +638,24 @@ func pathMatches(globs []string, rel string) bool {
 		}
 	}
 	return false
+}
+
+// gitWork matches a request for commits, pushes or pull requests.
+var gitWork = regexp.MustCompile(`(?i)\b(commit|commits|committing|push|pushing|pull request|PR|rebase)\b|\b(to|on) github\b`)
+
+// gitCommand matches a command that commits, pushes or opens a pull request.
+var gitCommand = regexp.MustCompile(`(?i)(^|[\s;&|(])(git\s+(commit|push|tag|merge|rebase)|gh\s+(pr|release)\s+create)\b`)
+
+func (a *Agent) gitSkillLoaded() bool {
+	a.guide.mu.Lock()
+	defer a.guide.mu.Unlock()
+	return a.guide.sessFired["git:loaded"]
+}
+
+func (a *Agent) hasSkill(name string) bool {
+	if a.cfg.Ext == nil || a.cfg.Ext.Skills == nil {
+		return false
+	}
+	_, ok := a.cfg.Ext.Skills.Find(name)
+	return ok
 }

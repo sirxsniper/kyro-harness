@@ -1,6 +1,5 @@
 ---
 description: Write KYRO.md for this project
-flow: quick
 tools: [read_file, glob, grep_search, "run_shell_command:git", "run_shell_command:ls", write_file, edit]
 ---
 Write or update KYRO.md at the project root so a new session can start work quickly. $ARGUMENTS

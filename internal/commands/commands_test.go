@@ -9,19 +9,22 @@ import (
 
 func TestBuiltinsLoad(t *testing.T) {
 	m := Load("", "")
-	for _, n := range []string{"plan", "build", "goal", "review", "commit", "init"} {
+	for _, n := range []string{"plan", "build", "goal", "review", "init"} {
 		c, ok := m[n]
 		if !ok || c.Description == "" || c.Body == "" {
 			t.Fatalf("command %s missing or empty: %+v", n, c)
 		}
 	}
 	// The workflow's own steps are not commands for the user.
-	for _, n := range []string{"critique", "explain", "fix", "test", "verify"} {
+	for _, n := range []string{"critique", "explain", "fix", "test", "verify", "commit"} {
 		if _, ok := m[n]; ok {
 			t.Fatalf("/%s is a step of the workflow, not a command", n)
 		}
 	}
-	if len(m) != 6 {
+	if p := m["plan"]; len(p.Write) != 1 || p.Write[0] != ".kyro/plans/*.md" {
+		t.Fatalf("/plan writes only plans: %v", p.Write)
+	}
+	if len(m) != 5 {
 		t.Fatalf("built-in commands: %d", len(m))
 	}
 	r := m["review"]

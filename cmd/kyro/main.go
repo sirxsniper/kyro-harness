@@ -298,6 +298,7 @@ func run() error {
 		Headless: headless, System: system, Checks: agent.ChecksFromNotes(notes),
 		MemDir: memDir, TmpDir: config.Path("tmp", slug), Shell: shell,
 		MaxSubagents: s.Subagents(), Ext: ex,
+		ApprovalsFile: config.Path("approvals", slug+".json"),
 		// Language servers start on first use, and only in a trusted folder.
 		LSP: lsp.NewManager(root, lsp.Options{Allow: func() bool { return config.IsTrusted(root) }}),
 	}

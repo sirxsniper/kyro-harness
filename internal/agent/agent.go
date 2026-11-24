@@ -151,6 +151,8 @@ type Config struct {
 	// GuidesOff runs without guidance notes, for the bench's comparison
 	// runs only: built-in guidance is not a user setting.
 	GuidesOff bool
+	// ApprovalsFile keeps the plans the user approved ("" = memory only).
+	ApprovalsFile string
 }
 
 // Agent runs one conversation.
@@ -183,7 +185,8 @@ type Agent struct {
 	// per-turn limits set by a command
 	turnTools map[string]bool
 	turnShell []string
-	sub       string // role, for subagents
+	turnWrite []string // the files the command may write (globs); nil = any
+	sub       string   // role, for subagents
 
 	subMu    sync.Mutex
 	subSlots chan struct{} // one token per subagent allowed to run
@@ -240,6 +243,7 @@ func New(cfg Config, ui UI) *Agent {
 		Root: cfg.Root, State: a.state, Web: cfg.Web, TmpDir: cfg.TmpDir, MemDir: cfg.MemDir,
 		Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
 		AutoApprove: cfg.Mode == permission.Full,
+		Approvals:   tools.NewApprovals(cfg.ApprovalsFile),
 	}
 	if cfg.Snap != nil && cfg.Snap.Available() {
 		a.env.Tree = cfg.Snap.Tree
@@ -418,7 +422,7 @@ func (a *Agent) RunWith(ctx context.Context, text string, images []tools.Image) 
 
 // RunInput handles one user message with its attachments.
 func (a *Agent) RunInput(ctx context.Context, in Input) error {
-	a.turnTools, a.turnShell = nil, nil
+	a.turnTools, a.turnShell, a.turnWrite = nil, nil, nil
 	return a.turn(ctx, in, false)
 }
 
@@ -443,7 +447,8 @@ func (a *Agent) RunCommand(ctx context.Context, c *commands.Command, args string
 		return nil
 	}
 	a.turnTools, a.turnShell = c.ToolNames()
-	defer func() { a.turnTools, a.turnShell = nil, nil }()
+	a.turnWrite = c.Write
+	defer func() { a.turnTools, a.turnShell, a.turnWrite = nil, nil, nil }()
 	readOnly := a.turnTools != nil && !a.turnTools["write_file"] && !a.turnTools["edit"]
 	return a.turn(ctx, Input{Text: shownCommand(c.Name, args), Prompt: fmt.Sprintf("[/%s] %s", c.Name, text)}, readOnly)
 }
@@ -795,16 +800,19 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
 		return nil
 	}
-	if name == "run_shell_command" && len(a.turnShell) > 0 {
-		cmd := strings.TrimSpace(fmt.Sprint(args["command"]))
-		okPrefix := false
-		for _, p := range a.turnShell {
-			if strings.HasPrefix(cmd, p) {
-				okPrefix = true
-			}
+	if (name == "write_file" || name == "edit") && len(a.turnWrite) > 0 {
+		rel := relPath(a.cfg.Root, tools.Resolve(a.cfg.Root, fmt.Sprint(args["file_path"])))
+		if !pathMatches(a.turnWrite, rel) {
+			reply(fmt.Sprintf("This command may only write %s; %s is not one of them.", strings.Join(a.turnWrite, ", "), rel))
+			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
+			return nil
 		}
-		if !okPrefix {
-			reply(fmt.Sprintf("This command only allows shell commands starting with: %s.", strings.Join(a.turnShell, ", ")))
+	}
+	if name == "run_shell_command" && len(a.turnShell) > 0 {
+		// Every command in the line must be one the command allows, not
+		// only the first: "git status; python3 x.py" is not git.
+		if ok, bad := permission.OnlyPrograms(fmt.Sprint(args["command"]), a.turnShell); !ok {
+			reply(fmt.Sprintf("This command only allows shell commands starting with: %s. Not allowed here: %s. Run each allowed command on its own; nothing else can run in this command.", strings.Join(a.turnShell, ", "), firstLine(bad, 120)))
 			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
 			return nil
 		}
@@ -1228,6 +1236,8 @@ func Summarise(name string, args map[string]any) string {
 		return g("action") + " " + firstLine(g("goal"), 60)
 	case "ask_user":
 		return firstLine(g("question"), 80)
+	case "approve_plan":
+		return g("plan_file")
 	case "save_memory":
 		return firstLine(g("fact"), 80)
 	case "verify":

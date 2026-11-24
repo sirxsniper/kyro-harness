@@ -53,7 +53,17 @@ type Web interface {
 // Question is an ask_user question.
 type Question struct {
 	Text    string
-	Options []string
+	Header  string   // a short label above it: "Scope", "Database", "Plan"
+	Options []string // the choices; the user can always type their own answer
+	Details []string // a short description per option ("" for none)
+	// Recommended is the option the model would choose (-1: none).
+	Recommended int
+	// Show is a document printed into the conversation before the question,
+	// such as a plan to approve.
+	Show string
+	// Other names the last choice, which opens a text field (default
+	// "Something else", "type your own answer").
+	Other, OtherDetail string
 }
 
 // Env is what tools get to work with.
@@ -71,6 +81,8 @@ type Env struct {
 	Headless bool
 	// AutoApprove skips the plan approval question (Full mode).
 	AutoApprove bool
+	// Approvals records which plan files the user approved (nil: none kept).
+	Approvals *Approvals
 
 	// Code intelligence from language servers; each is nil when there is none.
 	// Diagnose sends a changed file to its server and returns the problems
@@ -178,6 +190,8 @@ var Phases = []string{"plan", "build", "verify", "review", "critique", "fix", "d
 // Workflow is a running workflow.
 type Workflow struct {
 	Goal       string
+	Checks     []string // run by every verify of this workflow
+	PlanFile   string   // the approved plan it builds, relative to the project
 	Phase      string
 	Round      int // fix rounds used
 	Results    map[string]string

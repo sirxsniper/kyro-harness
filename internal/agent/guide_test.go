@@ -430,3 +430,62 @@ func TestAgentCommandKeepsItsToolList(t *testing.T) {
 		t.Fatalf("git is allowed: %q", r)
 	}
 }
+
+// /plan writes the plan and nothing else.
+func TestPlanCommandWritesOnlyPlans(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{
+		call("write_file", map[string]string{"file_path": "main.go", "content": "package main\n"}),
+		call("write_file", map[string]string{"file_path": ".kyro/plans/units.md", "content": "# Units\n"}),
+		"Plan written.",
+	}, &seen)
+	defer srv.Close()
+	a, root := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	if err := a.RunCommand(context.Background(), commands.Load("", "")["plan"], "add --units"); err != nil {
+		t.Fatal(err)
+	}
+	if r := fmt.Sprint(last(seen[1]).Content); !strings.Contains(r, "This command may only write .kyro/plans/*.md; main.go is not one of them.") {
+		t.Fatalf("code is refused: %q", r)
+	}
+	if _, err := os.Stat(filepath.Join(root, "main.go")); err == nil {
+		t.Fatal("main.go was written")
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, ".kyro/plans/units.md")); string(b) != "# Units\n" {
+		t.Fatal("the plan is written")
+	}
+	if a.State().Unverified() {
+		t.Fatal("a plan leaves nothing to verify")
+	}
+}
+
+// Git work goes through the git skill.
+func TestGuideGitSkill(t *testing.T) {
+	setup := func(a *Agent, root string) {
+		a.cfg.Ext = ext.New(root, t.TempDir(), "sh")
+		a.cfg.Ext.Skills.Load(t.TempDir(), "")
+		exec.Command("git", "-C", root, "init", "-q").Run()
+	}
+	_, ui, seen := runScript(t, "commit this and push it", []string{"Done."}, setup)
+	if n := noteIn(last(seen[0])); !strings.Contains(n, "Load the git skill (skill tool, name git)") {
+		t.Fatalf("on the message: %q", n)
+	}
+	_, ui, seen = runScript(t, "tidy the readme", []string{
+		call("run_shell_command", map[string]string{"command": "git commit -m tidy"}),
+		"Done.",
+	}, setup)
+	if n := noteIn(last(seen[1])); !strings.Contains(n, "committing or pushing without the git skill") {
+		t.Fatalf("on the command: %q", n)
+	}
+	_, ui, _ = runScript(t, "commit it", []string{
+		call("skill", map[string]string{"name": "git"}),
+		call("run_shell_command", map[string]string{"command": "git commit -m x"}),
+		"Done.",
+	}, setup)
+	if got := guidesFired(ui); len(got) != 1 {
+		t.Fatalf("once the skill is loaded, no more notes: %v", got)
+	}
+	_, ui, _ = runScript(t, "add a section on release notes to the docs", []string{"Done."}, setup)
+	if len(guidesFired(ui)) != 0 {
+		t.Fatal("ordinary words are not git work")
+	}
+}

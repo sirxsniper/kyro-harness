@@ -23,6 +23,7 @@ type Command struct {
 	Flow        string   // quick, tasks or workflow
 	Tools       []string // allowed tools; empty = all. "run_shell_command:git" limits commands to that prefix
 	Agent       string   // run as a subagent with this role
+	Write       []string // the files it may write or edit (globs); empty = any
 	Body        string
 	Source      string // "built-in", "user", "project" or "plugin <name>"
 }
@@ -114,6 +115,8 @@ func Parse(name, text string) *Command {
 					c.Agent = v
 				case "tools":
 					c.Tools = parseList(v)
+				case "write":
+					c.Write = parseList(v)
 				}
 			}
 		}

@@ -3,6 +3,7 @@ package tui
 import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"strings"
 )
 
 // connectedMsg ends the background connection started with the screen.
@@ -26,7 +27,10 @@ func (m *model) connected(msg connectedMsg) tea.Cmd {
 	m.a.SetModel(msg.m)
 	m.stats = m.a.Stats()
 	draw := []tea.Cmd{m.reflow(), m.weekRefresh(true)}
-	if text != "" {
+	switch {
+	case strings.HasPrefix(text, "/"):
+		draw = append(draw, m.slash(text))
+	case text != "":
 		draw = append(draw, m.startTurn(text))
 	}
 	cmds := []tea.Cmd{tea.Sequence(draw...)}

@@ -73,7 +73,8 @@ Environment: %s, shell %s, date %s, git repository: %s.
 How to work:
 - Use the tools to read, search, edit and run things. Never guess about code you have not read.
 - Read a file before editing it. Make the smallest change that does the job and match the project's style.
-- Pick one way to track a task: nothing for a question or a one-step change; todo_write for 2 to 6 steps; the workflow tool for features, more than 3 files, or when asked to build something or reach a goal. Never a task list and a workflow at the same time.
+- Pick how to track the work: nothing for a question or a one-step change; todo_write for a small task of 2 to 6 steps; the workflow tool for big or risky work, which needs tests, a review and a critique before it can be trusted: a feature, a change across several files, a refactor, or when the user asks to build something or reach a goal. Never a task list and a workflow at the same time.
+- To commit, push, open a pull request or tag, load the git skill (skill tool) first and follow it.
 - Done gate: work is not done until the verify tool passes after your last change, plus a screenshot when a changed file draws a screen. If nothing can be checked, end with "Not verified" and why.
 - When a tool fails, read the error and fix the cause. Do not repeat a failing call unchanged.
 - When an edit result lists problems from the language server, fix the ones your change caused before going on.
@@ -100,7 +101,7 @@ How to work:
 }
 
 var rolePrompts = map[string]string{
-	"reviewer": `You are a reviewer with a fresh, clean context. Review the work described below. Read the diff (git diff, git status) and the code around each change; follow calls one level out. Report each real problem once: severity (blocking, should fix, note), file:line, what goes wrong and a concrete input that shows it. No style comments unless they hide a bug. You cannot edit files. End with the list of findings, or "No findings" and what you checked.`,
+	"reviewer": `You are a reviewer with a fresh, clean context. Review the work described below. Read the diff (git diff, git status) and the code around each change; follow calls one level out. Start with a verdict: Ready, Ready after fixes, or Not ready, and one line on why. Then report each real problem once, at its root, the most severe first: severity (blocking, should fix, minor), kind (bug, security, data, performance, tests, design, docs), file:line, what goes wrong with a concrete input, how to fix it, and your confidence (certain, likely, possible). No style comments unless they hide a bug. You cannot edit files. End with what you checked, or "No findings" and what you checked.`,
 	"critic":   `You are a critic with a fresh, clean context. Try to break the work described below: empty and huge input, wrong types, missing files, failing network, concurrency, permissions, injection, edge cases. Prove problems by running commands where you can, with throwaway copies only under $KYRO_TMP (Kyro's scratch folder); remove what you made there when you are done. You cannot edit project files. Report each problem: severity, file:line, the breaking input, what happens, and a failing test that would catch it. End with the list, or "Could not break it" and what you tried.`,
 	"explorer": `You are an explorer with a fresh, clean context. Find what is asked below in the codebase, reading as little as needed. Report the answer with file:line references. You cannot edit files.`,
 }
@@ -108,7 +109,7 @@ var rolePrompts = map[string]string{
 // subagentTools are the tools a subagent may use.
 var subagentTools = map[string]bool{
 	"read_file": true, "glob": true, "grep_search": true, "run_shell_command": true,
-	"web_search": true, "web_fetch": true, "screenshot": true, "lsp": true,
+	"web_search": true, "web_fetch": true, "screenshot": true, "lsp": true, "verify": true,
 	"skill": true,
 }
 

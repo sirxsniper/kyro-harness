@@ -158,7 +158,9 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		return errResult("cannot write %s: %v", Rel(env.Root, p), err)
 	}
 	env.State.MarkRead(p)
-	env.State.MarkChanged(p)
+	if !IsPlanFile(env.Root, p) { // a plan is not code to check
+		env.State.MarkChanged(p)
+	}
 	lines := strings.Count(content, "\n")
 	if content != "" && !strings.HasSuffix(content, "\n") {
 		lines++ // a last line without its newline
@@ -255,7 +257,9 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return errResult("cannot write %s: %v", Rel(env.Root, p), err)
 	}
 	env.State.MarkRead(p)
-	env.State.MarkChanged(p)
+	if !IsPlanFile(env.Root, p) {
+		env.State.MarkChanged(p)
+	}
 	add, del := diffCounts(b, []byte(out))
 	return withProblems(ctx, env, p, Result{
 		Content: fmt.Sprintf("Edited %s (%d replacement%s).", Rel(env.Root, p), max(1, nIf(boolean(args, "replace_all"), n)), plural(nIf(boolean(args, "replace_all"), n))),

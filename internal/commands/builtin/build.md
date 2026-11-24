@@ -1,16 +1,17 @@
 ---
-description: Run a plan as a workflow
-flow: workflow
+description: Build an approved plan from .kyro/plans/
 ---
-Build this: $ARGUMENTS
+Build: $ARGUMENTS
 
-Run it as a workflow: plan, build, verify, review, critique, fix, done.
-- If no plan is approved yet, start the workflow and plan first (read-only), then advance to build with the plan; the user approves it.
-- Build: make the changes in the plan, nothing more. Keep edits small and read each file before changing it.
-- Verify: run the verify tool; take a screenshot at 1280 and 390 wide when a changed file draws a screen.
-- Review: use the agent tool with role reviewer. Give it the goal, the plan and the list of changed files.
-- Critique: use the agent tool with role critic. Give it the same, and ask it to break the change.
-- Fix: fix the findings you accept (say which ones you reject and why), then verify again. At most 3 rounds.
-- Done: summarise what changed, the checks that passed, and anything not done.
+1. Find the plan: the one named above (a name or a path under .kyro/plans/), or else the most recent file in .kyro/plans/. If there is none, ask the user whether to plan it now (ask_user: "Plan it now", recommended, or "Stop"); to plan it, follow the steps of /plan (understand the project, ask one question at a time, write .kyro/plans/<name>.md, approve_plan), then go on.
+2. Read the plan, then the code it names, and check that it is complete and still true:
+   - the goal says what will be true when it is done;
+   - every decision is made: nothing marked TBD, open or to decide;
+   - each change names a file, and the files and code it describes are still as it says;
+   - it names the tests to add or update and the commands that prove it works.
+3. Ask the user about each gap, one question at a time (ask_user, with options and your recommendation), and write each answer into the plan. Never fill a gap with a guess.
+4. Start the workflow: workflow action start with plan_file and checks (the commands under the plan's Checks). Kyro asks the user to approve the plan again only if it changed since they did.
+5. Work through the phases as the workflow tells you at each one: build, verify, review, critique, fix (at most 3 rounds), done. Build what the plan says and nothing more; if building shows the plan is wrong, stop and ask the user before going another way.
+6. At done, add a ## Result section to the plan file: what was built, the checks that passed, the findings fixed and the ones rejected with why, and anything not done.
 
-Done when the workflow reaches done with every check passing.
+Done when the workflow reaches done with every check passing, or when you are blocked and have said exactly why.
