@@ -43,6 +43,21 @@ Every task runs in one flow: a quick answer, a task list (2 to 6 steps), or a wo
 
 **Done gate:** nothing is called done until the `verify` tool passes after the last change, plus a screenshot when a changed file draws a screen. If nothing can be checked, Kyro says "Not verified" and why.
 
+## Code intelligence
+
+Kyro uses a language server for a language when one is installed (on PATH):
+
+| Language | Server |
+| --- | --- |
+| Go | `gopls` |
+| TypeScript, JavaScript | `typescript-language-server` |
+| Python | `pyright-langserver`, or `pylsp` |
+| Rust | `rust-analyzer` |
+| C, C++ | `clangd` |
+| PHP | `intelephense`, or `phpactor` |
+
+A server starts the first time a file of its language is read or edited, only in a trusted folder, and stops when Kyro exits. After every `edit` and `write_file`, Kyro sends the new content to the server and waits up to 2.5 seconds for its report: errors and warnings (up to 20, errors first) go into the result so the model fixes what it broke, and the screen shows how many there are. The `lsp` tool answers diagnostics, definition, references, hover and symbols. With no server installed, nothing changes and nothing waits.
+
 ## Commands
 
 Work commands are Markdown instruction files: `/plan`, `/build`, `/goal`, `/review`, `/critique`, `/fix`, `/verify`, `/test`, `/commit`, `/explain`, `/init`. Put a file with the same name in `.kyro/commands/` (project) or `~/.kyro/commands/` (you) to change one, or a new file to add a command.
