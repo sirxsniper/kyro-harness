@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
@@ -84,6 +85,7 @@ func (m *model) slash(text string) tea.Cmd {
 		}
 		a := m.a
 		m.running = true
+		m.compacting = true
 		m.started = time.Now()
 		m.turnID++
 		id := m.turnID
@@ -377,7 +379,13 @@ func (m *model) cmdExport() tea.Cmd {
 }
 
 func (m *model) cmdMemory() tea.Cmd {
-	return m.say(fmt.Sprintf("%d memory notes for this project. Kyro saves new ones with save_memory; they live in ~/.kyro/memory.", m.o.MemoryCount), "info")
+	return m.say(memoryNote(m.o.MemoryCount), "info")
+}
+
+// memoryNote says how many notes there are and where they live, under
+// Kyro's home folder ($KYRO_HOME when set).
+func memoryNote(n int) string {
+	return fmt.Sprintf("%s for this project. Kyro saves new ones with save_memory; they live in %s.", plural(n, "memory note"), tildify(config.Path("memory")))
 }
 
 func (m *model) helpText() string {

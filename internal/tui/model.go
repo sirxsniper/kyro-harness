@@ -166,6 +166,7 @@ type model struct {
 	pending      []string // lines emitted but not yet printed
 	turnID       int
 	stopping     bool
+	compacting   bool    // /compact is running: its notice is not an automatic one
 	printed      []block // everything printed, kept so a resize can redraw it
 	bridge       *Bridge // the agent's ordered queue to the screen
 	stream       streamState
@@ -506,10 +507,10 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		}
 		return m.startTick()
 	case agent.EvCompacted:
-		text := e.Text
+		text, title := e.Text, compactTitle(m.compacting)
 		return m.emit(func(w int) string {
 			box := lipgloss.NewStyle().Border(lipgloss.ThickBorder(), false, false, false, true).BorderForeground(cWarn).PaddingLeft(1)
-			return box.Render(sWarn.Bold(true).Render("Context compacted automatically") + "\n" + sDim.Render(wrap(text, w-6)))
+			return box.Render(sWarn.Bold(true).Render(title) + "\n" + sDim.Render(wrap(text, w-6)))
 		})
 	case agent.EvTurnEnd:
 		m.stats = m.a.Stats()
@@ -521,7 +522,7 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		case len(e.Evidence) > 0:
 			foot = sOK.Render(glyphOK+" Verified") + sDim.Render(" · "+truncate(strings.Join(e.Evidence, " · "), m.width-20))
 		}
-		meta := sDim.Render(fmt.Sprintf("%d tool calls · %s", m.toolCount, took))
+		meta := sDim.Render(turnMeta(m.toolCount, took))
 		if foot != "" {
 			return m.emit(static("  " + foot + "\n  " + meta + "\n"))
 		}
@@ -795,6 +796,7 @@ func (m *model) stop() tea.Cmd {
 func (m *model) endRun() {
 	m.running = false
 	m.stopping = false
+	m.compacting = false
 	m.cancel = nil
 	m.activeTool = nil
 	m.thinking = false
@@ -849,6 +851,20 @@ func (m *model) completeCommand() bool {
 	m.ta.SetValue(m.tabLast)
 	m.ta.CursorEnd()
 	return true
+}
+
+// compactTitle heads the compaction notice; only one Kyro started on its
+// own says so.
+func compactTitle(asked bool) string {
+	if asked {
+		return "Context compacted"
+	}
+	return "Context compacted automatically"
+}
+
+// turnMeta is the line under a finished turn: its tool calls and time.
+func turnMeta(tools int, took time.Duration) string {
+	return plural1(tools, "tool call", "tool calls") + " · " + took.String()
 }
 
 func clampSel(i, n int) int {

@@ -1087,7 +1087,12 @@ func (a *Agent) Undo() (string, error) {
 		return "", err
 	}
 	a.add(provider.Message{Role: "user", Content: "[Kyro] The user undid the file changes of the last turn; the files are back as they were before it."})
-	return fmt.Sprintf("Restored %d files and removed %d new files from the last turn.", restored, removed), nil
+	return undoNote(restored, removed), nil
+}
+
+// undoNote says what an undo put back.
+func undoNote(restored, removed int) string {
+	return "Restored " + plural(restored, "file") + " and removed " + plural(removed, "new file") + " from the last turn."
 }
 
 // ---- small helpers ------------------------------------------------------------

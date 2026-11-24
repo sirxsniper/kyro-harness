@@ -336,3 +336,12 @@ func TestResizeRedrawsOnlyOnWidthChange(t *testing.T) {
 }
 
 func teaSize(w, h int) tea.WindowSizeMsg { return tea.WindowSizeMsg{Width: w, Height: h} }
+
+func TestTurnMetaCountsOneToolCall(t *testing.T) {
+	if got := turnMeta(1, 32*time.Second); got != "1 tool call · 32s" {
+		t.Errorf("turnMeta(1) = %q, want %q", got, "1 tool call · 32s")
+	}
+	if got := turnMeta(5, 29*time.Second); got != "5 tool calls · 29s" {
+		t.Errorf("turnMeta(5) = %q, want %q", got, "5 tool calls · 29s")
+	}
+}

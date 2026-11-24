@@ -97,3 +97,32 @@ func TestStreamedTableIsDrawnWhenItEnds(t *testing.T) {
 		t.Fatalf("streamed table:\n%s", out)
 	}
 }
+
+func TestStepDetailDropsTheRepeatedSummary(t *testing.T) {
+	cases := []struct{ summary, display, want string }{
+		{"calc.go", "calc.go · 16 lines", "16 lines"},
+		{"go test ./...", "exit 0 · 200ms", "exit 0 · 200ms"},
+		{"calc.go", "calc.go", ""},
+		{"calc.go", "", ""},
+	}
+	for _, c := range cases {
+		if got := stepDetail(c.summary, c.display); got != c.want {
+			t.Errorf("stepDetail(%q, %q) = %q, want %q", c.summary, c.display, got, c.want)
+		}
+	}
+}
+
+func TestAskedCompactionIsNotCalledAutomatic(t *testing.T) {
+	m := &model{width: 80}
+	m.onEvent(agent.Event{Kind: agent.EvCompacted, Text: "Context compacted at 5k of 524k."})
+	m.compacting = true
+	m.onEvent(agent.Event{Kind: agent.EvCompacted, Text: "Context compacted at 5k of 524k."})
+	got := strings.Join(printedText(m), "\n")
+	if strings.Count(got, "Context compacted automatically") != 1 {
+		t.Fatalf("only the compaction Kyro started itself is automatic, got:\n%s", got)
+	}
+	m.endRun()
+	if m.compacting {
+		t.Fatal("the end of a run must clear the /compact flag")
+	}
+}
