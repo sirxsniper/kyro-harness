@@ -169,7 +169,7 @@ func (m *MCP) connect(s *server, cfg config.MCPServer) {
 			msg = fmt.Sprintf("no answer within %d seconds", int(m.timeout.Seconds()))
 		}
 		s.client.Close(context.Background())
-		m.finish(s, StateFailed, strings.TrimPrefix(msg, "mcp: "), nil)
+		m.finish(s, StateFailed, cleanErr(msg), nil)
 		return
 	}
 	m.mu.Lock()
@@ -322,6 +322,14 @@ func (m *MCP) Close() {
 		}()
 	}
 	wg.Wait()
+}
+
+// cleanErr drops the protocol prefixes from a connection error.
+func cleanErr(msg string) string {
+	for _, p := range []string{"mcp: ", "initialize: ", "tools/list: "} {
+		msg = strings.TrimPrefix(msg, p)
+	}
+	return msg
 }
 
 var reVar = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)

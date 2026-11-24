@@ -51,7 +51,7 @@ func (m *model) extWatch() tea.Cmd {
 		return funcMsg(func(m *model) tea.Cmd {
 			var cmds []tea.Cmd
 			for _, n := range notes {
-				cmds = append(cmds, m.say(n+" /mcp for details.", "warn"))
+				cmds = append(cmds, m.say(n+" · /mcp for details", "warn"))
 			}
 			return tea.Sequence(cmds...)
 		})
