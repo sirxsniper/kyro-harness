@@ -14,12 +14,19 @@ If that prints an account that can see `sirxsniper/kyro-harness`, go straight to
 
 | System | Install the GitHub CLI | Then |
 | --- | --- | --- |
-| macOS | `brew install gh` | `gh auth login` |
+| macOS with Homebrew | `brew install gh` | `gh auth login` |
+| macOS without Homebrew | the command below the table | `gh auth login` |
 | Windows | `winget install --id GitHub.cli` | open a new terminal, then `gh auth login` |
 | Debian, Ubuntu | `sudo apt install gh` | `gh auth login` |
 | Fedora | `sudo dnf install gh` | `gh auth login` |
 
-Choose GitHub.com and log in with a browser. Instead of the CLI you can also put a token that can read the repository in `KYRO_GITHUB_TOKEN`.
+Without Homebrew, GitHub's own installer puts `gh` in `/usr/local/bin` (it asks for your Mac password):
+
+```sh
+curl -fsSLo /tmp/gh.pkg https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_macOS_universal.pkg && sudo installer -pkg /tmp/gh.pkg -target /
+```
+
+For `gh auth login`, choose GitHub.com, HTTPS, and log in with a web browser. Instead of the CLI you can also put a token that can read the repository in `KYRO_GITHUB_TOKEN`.
 
 ## macOS
 
