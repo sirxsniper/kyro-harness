@@ -98,7 +98,7 @@ type Agent struct {
 	msgs       []provider.Message
 	lastPrompt int
 	lastStats  Stats
-	turnSnaps  []string
+	turns      []Turn // what the user sent, for /rewind and /undo
 	pruned     bool
 
 	// per-turn limits set by a command
@@ -207,10 +207,12 @@ func (a *Agent) Messages() []provider.Message {
 	return append([]provider.Message(nil), a.msgs...)
 }
 
-// LoadMessages replaces the conversation (resume).
+// LoadMessages replaces the conversation (resume). The user's messages in
+// it can be rewound to; their files cannot, as no snapshot belongs to them.
 func (a *Agent) LoadMessages(m []provider.Message) {
 	a.mu.Lock()
 	a.msgs = m
+	a.turns = turnsFrom(m)
 	a.mu.Unlock()
 }
 
@@ -219,7 +221,7 @@ func (a *Agent) Reset() {
 	a.mu.Lock()
 	a.msgs = nil
 	a.lastPrompt = 0
-	a.turnSnaps = nil
+	a.turns = nil
 	a.mu.Unlock()
 	a.state = tools.NewState()
 	a.env.State = a.state
@@ -249,10 +251,28 @@ func (a *Agent) stats() Stats {
 // Stats returns the latest numbers for the status bar.
 func (a *Agent) Stats() Stats { return a.stats() }
 
+// Input is one message from the user.
+type Input struct {
+	Text   string        // as typed; /rewind lists it and puts it back in the input box
+	Prompt string        // what is sent to the model, if not Text (attached files in front)
+	Images []tools.Image // pictures sent with it
+}
+
 // Run handles one user message.
 func (a *Agent) Run(ctx context.Context, input string) error {
+	return a.RunInput(ctx, Input{Text: input})
+}
+
+// RunWith handles one user message with pictures. They go to the model as
+// image parts, or through the vision model when the main model cannot see.
+func (a *Agent) RunWith(ctx context.Context, text string, images []tools.Image) error {
+	return a.RunInput(ctx, Input{Text: text, Images: images})
+}
+
+// RunInput handles one user message with its attachments.
+func (a *Agent) RunInput(ctx context.Context, in Input) error {
 	a.turnTools, a.turnShell = nil, nil
-	return a.turn(ctx, input, false)
+	return a.turn(ctx, in, false)
 }
 
 // RunCommand runs a work command such as /review.
@@ -264,7 +284,7 @@ func (a *Agent) RunCommand(ctx context.Context, c *commands.Command, args string
 		if err != nil {
 			return err
 		}
-		a.add(provider.Message{Role: "user", Content: "/" + c.Name + " " + args})
+		a.addTurn(provider.Message{Role: "user", Content: "/" + c.Name + " " + args}, Turn{Text: shownCommand(c.Name, args)})
 		a.add(provider.Message{Role: "assistant", Content: rep})
 		a.ui.Event(Event{Kind: EvText, Text: rep})
 		a.ui.Event(Event{Kind: EvReplyDone})
@@ -274,17 +294,29 @@ func (a *Agent) RunCommand(ctx context.Context, c *commands.Command, args string
 	a.turnTools, a.turnShell = c.ToolNames()
 	defer func() { a.turnTools, a.turnShell = nil, nil }()
 	readOnly := a.turnTools != nil && !a.turnTools["write_file"] && !a.turnTools["edit"]
-	return a.turn(ctx, fmt.Sprintf("[/%s] %s", c.Name, text), readOnly)
+	return a.turn(ctx, Input{Text: shownCommand(c.Name, args), Prompt: fmt.Sprintf("[/%s] %s", c.Name, text)}, readOnly)
 }
 
-func (a *Agent) turn(ctx context.Context, input string, readOnly bool) error {
+func shownCommand(name, args string) string {
+	if args == "" {
+		return "/" + name
+	}
+	return "/" + name + " " + args
+}
+
+func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
+	input := in.Prompt
+	if input == "" {
+		input = in.Text
+	}
+	snap := ""
 	if a.cfg.Snap != nil && a.sub == "" {
 		if a.cfg.Snap.Available() {
 			st := a.stats()
 			st.Working, st.Stage = true, "snapshot"
 			a.ui.Event(Event{Kind: EvStats, Stats: st})
-			if id, err := a.cfg.Snap.Take(ctx, "before: "+firstLine(input, 60)); err == nil {
-				a.turnSnaps = append(a.turnSnaps, id)
+			if id, err := a.cfg.Snap.Take(ctx, "before: "+firstLine(in.Text, 60)); err == nil {
+				snap = id
 			}
 			if ctx.Err() != nil {
 				a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
@@ -297,7 +329,12 @@ func (a *Agent) turn(ctx context.Context, input string, readOnly bool) error {
 			a.ui.Event(Event{Kind: EvNotice, Text: "Snapshots are off here (" + a.cfg.Snap.Reason + "), so /undo cannot restore files in this folder.", Level: "warn"})
 		}
 	}
-	a.add(provider.Message{Role: "user", Content: input})
+	msg := a.userMessage(ctx, input, in.Images)
+	if a.sub == "" {
+		a.addTurn(msg, Turn{Text: in.Text, Snap: snap})
+	} else {
+		a.add(msg)
+	}
 	gates := 0
 	for step := 0; step < a.cfg.MaxSteps; step++ {
 		if err := a.maybeCompact(ctx); err != nil && ctx.Err() == nil {
@@ -580,7 +617,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 // attachImages shows pictures to the model, or to the vision model when the
 // main model cannot see.
 func (a *Agent) attachImages(ctx context.Context, imgs []tools.Image) {
-	if a.cfg.Main.Info.Vision {
+	if a.mainSees() {
 		parts := []provider.Part{{Type: "text", Text: "[Kyro] Images from the tool calls above:"}}
 		for _, im := range imgs {
 			parts = append(parts, provider.Part{Type: "text", Text: im.Note}, provider.Part{Type: "image_url", ImageURL: &provider.ImageURL{URL: dataURL(im)}})
@@ -594,15 +631,86 @@ func (a *Agent) attachImages(ctx context.Context, imgs []tools.Image) {
 	}
 	var out strings.Builder
 	for _, im := range imgs {
-		parts := []provider.Part{{Type: "text", Text: "Describe this image precisely for a developer who cannot see it: layout, every visible text, alignment, colours, anything broken, cut off, overlapping or misaligned. (" + im.Note + ")"}, {Type: "image_url", ImageURL: &provider.ImageURL{URL: dataURL(im)}}}
-		res, err := a.cfg.Vision.Client.Complete(ctx, provider.Request{Model: a.cfg.Vision.Info.ID, Messages: []provider.Message{{Role: "user", Content: parts}}, MaxTokens: 4096})
+		desc, err := a.describe(ctx, im)
 		if err != nil {
 			fmt.Fprintf(&out, "%s: the vision model failed (%v)\n", im.Note, err)
 			continue
 		}
-		fmt.Fprintf(&out, "%s, as seen by %s:\n%s\n\n", im.Note, a.cfg.Vision.Info.ID, strings.TrimSpace(res.Content))
+		fmt.Fprintf(&out, "%s, as seen by %s:\n%s\n\n", im.Note, a.cfg.Vision.Info.ID, desc)
 	}
 	a.add(provider.Message{Role: "user", Content: "[Kyro] " + strings.TrimSpace(out.String())})
+}
+
+func (a *Agent) mainSees() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg.Main.Info.Vision
+}
+
+// describe asks the vision model to put a picture into words.
+func (a *Agent) describe(ctx context.Context, im tools.Image) (string, error) {
+	parts := []provider.Part{{Type: "text", Text: "Describe this image precisely for a developer who cannot see it: layout, every visible text, alignment, colours, anything broken, cut off, overlapping or misaligned. (" + im.Note + ")"}, {Type: "image_url", ImageURL: &provider.ImageURL{URL: dataURL(im)}}}
+	res, err := a.cfg.Vision.Client.Complete(ctx, provider.Request{Model: a.cfg.Vision.Info.ID, Messages: []provider.Message{{Role: "user", Content: parts}}, MaxTokens: 4096})
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(res.Content), nil
+}
+
+// userMessage builds the user's message. Pictures come first, each with its
+// name, then the text; a model that cannot see gets the vision model's
+// description of each picture instead.
+func (a *Agent) userMessage(ctx context.Context, text string, imgs []tools.Image) provider.Message {
+	if len(imgs) == 0 {
+		return provider.Message{Role: "user", Content: text}
+	}
+	if a.mainSees() {
+		var parts []provider.Part
+		for _, im := range imgs {
+			parts = append(parts, provider.Part{Type: "text", Text: "[Attached image: " + im.Note + "]\n"}, provider.Part{Type: "image_url", ImageURL: &provider.ImageURL{URL: dataURL(im)}})
+		}
+		parts = append(parts, provider.Part{Type: "text", Text: text})
+		return provider.Message{Role: "user", Content: parts}
+	}
+	var b strings.Builder
+	for _, im := range imgs {
+		var head, body string
+		switch {
+		case a.cfg.Vision == nil:
+			head = "[Attached image: " + im.Note + "]"
+			body = "Not shown: this model cannot see images and no vision model is set."
+		default:
+			a.ui.Event(Event{Kind: EvNotice, Text: "Asking " + a.cfg.Vision.Info.ID + " to describe " + im.Note + ".", Level: "info"})
+			desc, err := a.describe(ctx, im)
+			if err != nil {
+				head = "[Attached image: " + im.Note + "]"
+				body = "Not shown: the vision model failed (" + err.Error() + ")."
+			} else {
+				head = "[Attached image: " + im.Note + ", as seen by " + a.cfg.Vision.Info.ID + "]"
+				body = desc
+			}
+		}
+		fence := Fence(body)
+		b.WriteString(head + "\n" + fence + "\n" + body + "\n" + fence + "\n\n")
+	}
+	if a.cfg.Vision == nil {
+		a.ui.Event(Event{Kind: EvNotice, Text: "This model cannot see images and no vision model is set, so the picture was not shown. /model vision sets one.", Level: "warn"})
+	}
+	return provider.Message{Role: "user", Content: b.String() + text}
+}
+
+// Fence returns a code fence longer than any run of backticks in s.
+func Fence(s string) string {
+	longest, run := 0, 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	return strings.Repeat("`", max(3, longest+1))
 }
 
 func dataURL(im tools.Image) string {
@@ -649,7 +757,7 @@ func (a *Agent) spawn(ctx context.Context, role, task string) (string, error) {
 	}
 	child.lastStats = a.lastStats
 	a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("%s started with a clean context", strings.Title(role)), Level: "info", Sub: role})
-	if err := child.turn(ctx, task, true); err != nil {
+	if err := child.turn(ctx, Input{Text: task}, true); err != nil {
 		return "", err
 	}
 	msgs := child.Messages()
@@ -690,16 +798,26 @@ func (s *subUI) Ask(ctx context.Context, q tools.Question) (string, error) {
 	return s.parent.Ask(ctx, q)
 }
 
-// Undo restores the files from before the last turn.
+// Undo restores the files from before the last turn; each further undo goes
+// one turn further back.
 func (a *Agent) Undo() (string, error) {
 	if a.cfg.Snap == nil || !a.cfg.Snap.Available() {
 		return "", errors.New("undo needs git installed")
 	}
-	if len(a.turnSnaps) == 0 {
+	a.mu.Lock()
+	i := len(a.turns) - 1
+	for ; i >= 0; i-- {
+		if a.turns[i].Snap != "" && !a.turns[i].undone {
+			break
+		}
+	}
+	if i < 0 {
+		a.mu.Unlock()
 		return "", errors.New("nothing to undo yet")
 	}
-	id := a.turnSnaps[len(a.turnSnaps)-1]
-	a.turnSnaps = a.turnSnaps[:len(a.turnSnaps)-1]
+	a.turns[i].undone = true
+	id := a.turns[i].Snap
+	a.mu.Unlock()
 	restored, removed, err := a.cfg.Snap.Restore(id)
 	if err != nil {
 		return "", err
