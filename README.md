@@ -311,6 +311,29 @@ description: Cut a release: version bump, changelog, tag.
 }
 ```
 
+## Themes and the status line
+
+**Themes.** `/settings` → Theme switches at once and remembers the choice. Three come built in: `kyro` (the default), `mono` (quiet greys with one blue accent) and `ember` (warm amber on deep brown-black). Every colour has a shade for light terminals and one for dark, and text in `mono` and `ember` keeps at least 4.5:1 contrast on both.
+
+Your own theme is a file in `~/.kyro/themes/<name>.json`, listed under Theme beside the built-in ones. Give only the roles you want to change; the rest come from `kyro`. The roles are `accent`, `brand`, `light`, `text`, `dim`, `faint`, `ok`, `bad`, `warn`, `line`, `track`, `user_bg`, `selection_bg`, `info_bg`, `warn_bg`, `panel_bg`, `code_bg`, `diff_add_bg`, `diff_remove_bg`, `full_bg`, `auto_bg`, `ask_bg`, `full_pill_bg`, `full_pill_fg`, `cyan`, `purple` and `orange`. Colours are `#rrggbb` (or a 0–255 terminal colour number).
+
+```json
+{
+  "description": "deep sea greens",
+  "colours": {
+    "accent": {"light": "#005F73", "dark": "#94D2BD"},
+    "info_bg": {"light": "#E6F2F1", "dark": "#0B2A2E"},
+    "user_bg": {"light": "#EEF6F5", "dark": "#0E2326"}
+  }
+}
+```
+
+**Status line.** `/settings` → Status line takes a shell command, saved as `status_command` in `~/.kyro/settings.json`. Kyro runs it in the project folder every 10 seconds, in the background, and shows the first line it prints, dimmed, on the right of the second status line. A run that takes more than 2 seconds is stopped. It comes only from your own settings, never from a project's, and does not run until the folder is trusted.
+
+```json
+"status_command": "echo $(git branch --show-current) · $(git status --short | wc -l) changed"
+```
+
 ## From the command line
 
 | Command | What it does |
@@ -337,7 +360,8 @@ You never need to open these: `/settings` changes everything. They are listed fo
 
 | Where | What |
 | --- | --- |
-| `~/.kyro/settings.json` | Servers, model, default mode, rules, MCP servers, hooks. |
+| `~/.kyro/settings.json` | Servers, model, default mode, rules, MCP servers, hooks, theme, status line. |
+| `~/.kyro/themes/` | Your own colour themes. |
 | `~/.kyro/KYRO.md` | Your instructions for every project. |
 | `KYRO.md` (or `AGENTS.md`, `CLAUDE.md`) | The project's instructions. A `## Checks` list sets what verify runs. |
 | `.kyro/settings.json`, `.kyro/settings.local.json` | The project's rules, MCP servers and hooks. |

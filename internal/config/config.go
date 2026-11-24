@@ -68,6 +68,13 @@ type Settings struct {
 	MCPServers map[string]MCPServer `json:"mcp_servers,omitempty"`
 	// Hooks are commands run around tool calls and turns (see ext.go).
 	Hooks Hooks `json:"hooks,omitzero"`
+	// Theme is the screen's colour theme: kyro (default), mono, ember or
+	// the name of a file in ~/.kyro/themes.
+	Theme string `json:"theme,omitempty"`
+	// StatusCommand is a shell command run in the project folder every
+	// 10 s; the first line it prints shows on the status line. It is only
+	// ever read from the user's own settings, never from a project's.
+	StatusCommand string `json:"status_command,omitempty"`
 }
 
 // Subagents returns the subagent limit (default 1).
