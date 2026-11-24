@@ -466,10 +466,7 @@ func connections(ctx context.Context, s *config.Settings, w *web.Client) []tui.C
 	var rows []tui.ConnRow
 	for _, p := range s.Providers {
 		c := clientFor(p, s)
-		row := tui.ConnRow{Name: p.Name, Kind: "OpenAI-compatible", Address: p.BaseURL, Account: "no key needed"}
-		if k := config.GetKey(p.KeyName, p.KeyEnv); k != "" {
-			row.Account = "key " + config.Mask(k)
-		}
+		row := tui.ConnRow{Name: p.Name, Kind: "OpenAI-compatible", Address: p.BaseURL, Account: keyState(p)}
 		if d, err := c.Ping(ctx); err == nil {
 			row.OK, row.Ping = true, fmt.Sprintf("%d ms", d.Milliseconds())
 			if ms, err := c.Models(ctx); err == nil {
@@ -497,6 +494,20 @@ func connections(ctx context.Context, s *config.Settings, w *web.Client) []tui.C
 		er.Detail = "web_fetch still works by reading pages directly"
 	}
 	return append(rows, er)
+}
+
+// keyState says which key a server uses, masked, or which one is missing.
+func keyState(p config.Provider) string {
+	if k := config.GetKey(p.KeyName, p.KeyEnv); k != "" {
+		return "key " + config.Mask(k)
+	}
+	switch {
+	case p.KeyEnv != "":
+		return "no key: " + p.KeyEnv + " is not set"
+	case p.KeyName != "":
+		return "no key: " + p.KeyName + " is not in the key store"
+	}
+	return "no key needed"
 }
 
 func askTrust(root string) error {

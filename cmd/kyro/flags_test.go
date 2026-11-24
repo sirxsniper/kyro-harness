@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/sirxsniper/kyro-harness/internal/config"
+)
 
 func TestParseFlags(t *testing.T) {
 	f, err := parseFlags([]string{"-C", "/work/proj", "sessions"})
@@ -24,5 +29,19 @@ func TestParseFlags(t *testing.T) {
 	}
 	if f, err := parseFlags([]string{"-C", "x", "-h"}); err != nil || f.command == nil {
 		t.Fatalf("-h after a flag shows the help: %v", err)
+	}
+}
+
+func TestKeyState(t *testing.T) {
+	t.Setenv("KYRO_SWEEP_KEY", "")
+	if got := keyState(config.Provider{KeyEnv: "KYRO_SWEEP_KEY"}); got != "no key: KYRO_SWEEP_KEY is not set" {
+		t.Fatalf("a missing key must be named, got %q", got)
+	}
+	t.Setenv("KYRO_SWEEP_KEY", "sk-abcdefghijklmnop")
+	if got := keyState(config.Provider{KeyEnv: "KYRO_SWEEP_KEY"}); !strings.HasPrefix(got, "key ") || strings.Contains(got, "abcdefghijklmnop") {
+		t.Fatalf("a key is shown masked, got %q", got)
+	}
+	if got := keyState(config.Provider{}); got != "no key needed" {
+		t.Fatalf("got %q", got)
 	}
 }
