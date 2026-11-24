@@ -1,0 +1,156 @@
+# Install, try and remove
+
+Kyro is one program file. The installer downloads the build for your system from the latest release, checks its checksum, puts it in `~/.kyro/bin` and adds that folder to your PATH. Nothing else is installed.
+
+## Before you start: sign in to GitHub
+
+While the repository is private, the installer needs to sign in to GitHub, and it uses the GitHub CLI for that. Check whether you already have it:
+
+```sh
+gh auth status
+```
+
+If that prints an account that can see `sirxsniper/kyro-harness`, go straight to your system below. If not:
+
+| System | Install the GitHub CLI | Then |
+| --- | --- | --- |
+| macOS | `brew install gh` | `gh auth login` |
+| Windows | `winget install --id GitHub.cli` | open a new terminal, then `gh auth login` |
+| Debian, Ubuntu | `sudo apt install gh` | `gh auth login` |
+| Fedora | `sudo dnf install gh` | `gh auth login` |
+
+Choose GitHub.com and log in with a browser. Instead of the CLI you can also put a token that can read the repository in `KYRO_GITHUB_TOKEN`.
+
+## macOS
+
+```sh
+curl -fsSL -H "Authorization: Bearer $(gh auth token)" -H "Accept: application/vnd.github.raw" \
+  https://api.github.com/repos/sirxsniper/kyro-harness/contents/install.sh | sh
+```
+
+Open a new terminal window, then check it:
+
+```sh
+kyro version
+kyro doctor
+```
+
+Kyro looks its best in a terminal with full colour: Ghostty, iTerm2, WezTerm, Kitty or Warp. Apple's Terminal works too, with slightly flatter colours.
+
+Optional extras: `brew install ripgrep` makes search faster on big projects, and Google Chrome (or Chromium, Edge, Brave) lets Kyro take screenshots of web pages it builds.
+
+## Linux
+
+The same command as macOS:
+
+```sh
+curl -fsSL -H "Authorization: Bearer $(gh auth token)" -H "Accept: application/vnd.github.raw" \
+  https://api.github.com/repos/sirxsniper/kyro-harness/contents/install.sh | sh
+```
+
+Open a new terminal, then run `kyro version` and `kyro doctor`.
+
+Optional extras: `ripgrep` for faster search, Chromium or Chrome for screenshots, and `secret-tool` (package `libsecret-tools`) so API keys are kept in the system key store. Without it, put keys in environment variables.
+
+## Windows
+
+In PowerShell:
+
+```powershell
+irm -Headers @{Authorization="Bearer $(gh auth token)"; Accept="application/vnd.github.raw"} https://api.github.com/repos/sirxsniper/kyro-harness/contents/install.ps1 | iex
+```
+
+Open a new Windows Terminal tab, then run `kyro version` and `kyro doctor`.
+
+Use Windows Terminal rather than the old console window. With [Git for Windows](https://git-scm.com/download/win) installed, Kyro runs commands in Git Bash; without it, in PowerShell. On Windows, API keys are read from environment variables.
+
+## First run
+
+1. Open a terminal in a project folder and type `kyro`.
+2. Say yes to trusting the folder.
+3. Connect your model server. Servers already running on your machine are found for you. Otherwise choose **Add a server**, then enter its address (for example `http://192.168.1.50:8080/v1`) and its key if it needs one. Kyro reads the model's context window, longest reply, picture support and reasoning levels from the server.
+
+You land on the start screen with the model, its context window, the folder and the mode on top.
+
+## Try it
+
+A ten-minute tour of the main features. Use a project in git so you can see every change.
+
+| Try | What you should see |
+| --- | --- |
+| `what does this project do?` | Kyro reads and searches the code without asking, then answers. |
+| Ask for a small change | In Ask mode a prompt shows exactly what will change. Allow it, and a red and green diff appears. |
+| `shift+tab`, then ask for a bug fix | Auto mode: Kyro edits, runs the checks, and ends with **Verified**. |
+| `esc` while it works | It stops at once. |
+| `esc` `esc` | Pick an earlier message and go back to it: files, conversation, or both. |
+| `/undo` | The last turn's files come back. |
+| `@` and part of a file name | The file is attached to your message. |
+| `!git status` | You run a command yourself, and Kyro sees the output. |
+| `search the web for the latest Go release` | Kyro searches the web and reads the pages. No key needed. |
+| `/plan`, then `/build` | A plan first, then a workflow: plan, build, verify, review, critique, fix, done. |
+| `/config` | Every setting, changed right there. |
+| `/model`, `/effort`, `/context` | Switch the model, set the reasoning level, see what fills the context. |
+| Quit, then `kyro --continue` | The last session comes back with its conversation on screen. |
+| `kyro -p "list the TODO comments" --output json` | One task without the screen, as JSON. |
+
+The status bar shows the live writing speed while Kyro answers, then the prefill speed, context used, prompt cache, reasoning level, MCP servers, skills, memory, subagents and the git branch.
+
+## Update
+
+```sh
+kyro update
+```
+
+Kyro also checks once a day and tells you when a new version is out. Set **Updates** to automatic in `/config` to have it install new versions by itself.
+
+## Remove
+
+```sh
+kyro uninstall
+```
+
+It asks whether to remove the program only, or everything: the program, settings, sessions, memory, undo snapshots and the keys Kyro stored. Either way it also removes the PATH line the installer added. For no questions at all:
+
+```sh
+kyro uninstall --all -y
+```
+
+### Removing by hand
+
+For a copy too old to have `kyro uninstall --all`, or when the `kyro` command is gone but files are left:
+
+macOS:
+
+```sh
+while security delete-generic-password -s kyro-harness >/dev/null 2>&1; do :; done
+rm -rf ~/.kyro
+for f in ~/.zshrc ~/.bash_profile ~/.bashrc ~/.profile; do [ -f "$f" ] && sed -i '' '/# Kyro Harness/d;/\.kyro\/bin/d' "$f"; done
+```
+
+Linux:
+
+```sh
+command -v secret-tool >/dev/null && secret-tool clear service kyro-harness
+rm -rf ~/.kyro
+for f in ~/.zshrc ~/.bash_profile ~/.bashrc ~/.profile; do [ -f "$f" ] && sed -i '/# Kyro Harness/d;/\.kyro\/bin/d' "$f"; done
+```
+
+Windows (PowerShell):
+
+```powershell
+Remove-Item -Recurse -Force "$HOME\.kyro"
+$d = "$HOME\.kyro\bin"; $p = [Environment]::GetEnvironmentVariable("Path", "User")
+[Environment]::SetEnvironmentVariable("Path", (($p -split ";") | Where-Object { $_ -and $_ -ne $d }) -join ";", "User")
+```
+
+Then open a new terminal. `which -a kyro` (or `where.exe kyro` on Windows) should print nothing.
+
+## When something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| `cannot read the latest release` | GitHub sign-in is missing: run `gh auth status`, then `gh auth login`. |
+| `kyro: command not found` | Open a new terminal so the new PATH applies. |
+| `cannot reach … at …` | The model server is down or the address is wrong. `/connect` shows each server and whether it answers; `/config` → Servers and keys changes it. |
+| Colours look flat | Use a terminal with full colour (see macOS above). |
+| Anything else | `kyro doctor` checks the install, the servers, the tools and the keys, and says what to fix. |

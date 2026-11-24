@@ -85,6 +85,8 @@ irm -Headers @{Authorization="Bearer $(gh auth token)"; Accept="application/vnd.
 
 While the repository is private, the GitHub CLI must be signed in (`gh auth login`). Open a new terminal afterwards and type `kyro`.
 
+The [install guide](docs/install.md) has each system step by step, a ten-minute tour to try every feature, updating, and removing Kyro cleanly.
+
 ## Get started
 
 1. Open a terminal in a project folder and type `kyro`.

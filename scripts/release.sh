@@ -28,4 +28,9 @@ if [ "$dry" = "--dry" ]; then
   echo "Dry run: not published."
   exit 0
 fi
-gh release create "$tag" dist/* --repo sirxsniper/kyro-harness --title "Kyro Harness $tag" --notes "Kyro Harness $tag"
+notes="docs/releases/$tag.md"
+if [ -f "$notes" ]; then
+  gh release create "$tag" dist/* --repo sirxsniper/kyro-harness --title "Kyro Harness $tag" --notes-file "$notes"
+else
+  gh release create "$tag" dist/* --repo sirxsniper/kyro-harness --title "Kyro Harness $tag" --notes "Kyro Harness $tag"
+fi
