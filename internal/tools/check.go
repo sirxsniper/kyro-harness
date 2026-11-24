@@ -25,7 +25,7 @@ func (Verify) Description() string {
 }
 func (Verify) Schema() map[string]any {
 	return schema(nil, map[string]any{
-		"checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Extra commands to run as well; the project's own checks always run."},
+		"checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Commands that prove this change works (run the script and compare its output, a test); the project's own checks always run too."},
 	})
 }
 
@@ -105,7 +105,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 	}
 	if len(checks) == 0 {
-		return errResult("no checks found for this project. Pass checks explicitly, or add a '## Checks' list to KYRO.md. If nothing can be checked, say 'Not verified' and why in your final message.")
+		return errResult("this project has no checks of its own. Call verify again with checks: commands that prove this change works, for example running the script and comparing its output with what is expected. If nothing can be checked, end your final message with 'Not verified' and why.")
 	}
 	shell := env.Shell
 	if shell == "" {
