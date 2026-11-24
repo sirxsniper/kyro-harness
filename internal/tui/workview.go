@@ -408,7 +408,7 @@ func (m *model) agentDetail(r agent.Run, w, h int) []string {
 		who += " · in the background"
 	}
 	out := []string{"", spread(sAccent.Bold(true).Render("AGENT")+"  "+sWhite.Bold(true).Render(r.Role)+sDim.Render(fmt.Sprintf("  · %s", who)),
-		sDim.Render(fmt.Sprintf("%d tools · %s tokens · %s", len(r.Steps), kfmt(int(r.Tokens)), runTime(r))), w)}
+		sDim.Render(fmt.Sprintf("%s · %s tokens · %s", toolCount(len(r.Steps)), kfmt(int(r.Tokens)), runTime(r))), w)}
 	out = append(out, "", caps("its task"))
 	for i, l := range strings.Split(wrap(strings.TrimSpace(r.Task), w-2), "\n") {
 		if i == 4 {
@@ -434,8 +434,8 @@ func (m *model) agentDetail(r agent.Run, w, h int) []string {
 		}
 		st := lipgloss.NewStyle().Foreground(col)
 		line := st.Render(icon) + " " + st.Bold(true).Render(fmt.Sprintf("%-8s", label(s.Tool))) + " " + truncate(untab(s.Summary), w/2)
-		if d := untab(s.Display); d != "" && d != s.Summary {
-			line += sDim.Render(" · " + strings.TrimPrefix(d, s.Summary))
+		if d := stepDetail(untab(s.Summary), untab(s.Display)); d != "" {
+			line += sDim.Render(" · " + d)
 		}
 		out = append(out, fit(line, w))
 	}
@@ -511,4 +511,13 @@ func (m *model) bgRunning() bool {
 		}
 	}
 	return false
+}
+
+// stepDetail is what a step's display adds to its summary: a display that
+// repeats the summary ("calc.go · 16 lines") gives only the rest.
+func stepDetail(summary, display string) string {
+	if display == "" || display == summary {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(display, summary), " · "))
 }

@@ -10,6 +10,8 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
+	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/session"
 )
 
 func TestExtViews(t *testing.T) {
@@ -53,5 +55,32 @@ func TestExtViews(t *testing.T) {
 	}
 	if !strings.Contains(ansi.Strip(empty.hooksView(80)), "No hooks yet.") || !strings.Contains(ansi.Strip(empty.skillsView(80)), "No skills yet.") {
 		t.Fatal("empty views")
+	}
+}
+
+func TestMemoryNoteNamesKyroHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KYRO_HOME", home)
+	got := memoryNote(1)
+	if !strings.Contains(got, tildify(filepath.Join(home, "memory"))) {
+		t.Errorf("memoryNote = %q, want the notes folder under %s", got, home)
+	}
+	if !strings.HasPrefix(got, "1 memory note for") {
+		t.Errorf("memoryNote = %q, want it to start with \"1 memory note for\"", got)
+	}
+}
+
+func TestResumeListSaysOneTurn(t *testing.T) {
+	dir := t.TempDir()
+	l, err := session.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Message(provider.Message{Role: "user", Content: "Fix the failing test"})
+	l.Close()
+	m := &model{o: Options{SessionsDir: dir}}
+	m.cmdResume()
+	if m.pick == nil || len(m.pick.items) != 1 || !strings.HasSuffix(m.pick.items[0].Detail, " · 1 turn") {
+		t.Fatalf("resume picker = %+v, want one session ending in \" · 1 turn\"", m.pick)
 	}
 }

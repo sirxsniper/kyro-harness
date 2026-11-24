@@ -231,3 +231,15 @@ func TestFence(t *testing.T) {
 		t.Fatal("fence must be longer than any backtick run")
 	}
 }
+
+func TestUndoNoteCountsInTheRightNumber(t *testing.T) {
+	cases := map[[2]int]string{
+		{1, 0}: "Restored 1 file and removed 0 new files from the last turn.",
+		{2, 1}: "Restored 2 files and removed 1 new file from the last turn.",
+	}
+	for in, want := range cases {
+		if got := undoNote(in[0], in[1]); got != want {
+			t.Errorf("undoNote(%d, %d) = %q, want %q", in[0], in[1], got, want)
+		}
+	}
+}

@@ -29,3 +29,29 @@ func TestTypedText(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactedSessionStaysInTheList(t *testing.T) {
+	dir := t.TempDir()
+	l, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Message(provider.Message{Role: "user", Content: "Fix the failing test"})
+	l.Message(provider.Message{Role: "assistant", Content: "Fixed."})
+	l.Message(provider.Message{Role: "user", Content: "Thanks"})
+	// a compaction leaves only the summary and a note, nothing typed
+	l.Reset([]provider.Message{
+		{Role: "user", Content: "[Summary of the earlier conversation]\nGoal: fix the test"},
+		{Role: "user", Content: "[Kyro] The user undid the file changes of the last turn."},
+		{Role: "user", Content: "Thanks"}, // kept word for word
+	})
+	l.Close()
+	list := List(dir)
+	if len(list) != 1 || list[0].Title != "Fix the failing test" || list[0].Turns != 2 {
+		t.Fatalf("List = %+v, want the session titled by its first message with 2 turns", list)
+	}
+	msgs, _ := Load(list[0].Path)
+	if len(msgs) != 3 {
+		t.Fatalf("Load gives %d messages, want the 3 the compaction kept", len(msgs))
+	}
+}

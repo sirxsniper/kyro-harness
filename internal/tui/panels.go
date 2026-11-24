@@ -106,7 +106,7 @@ func (m *model) runningPanel(inWorkflow bool) string {
 			mark, what = sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)]), it.Label
 			now = it.Activity
 			if now == "" {
-				now = fmt.Sprintf("%d tools", it.Tools)
+				now = toolCount(it.Tools)
 			}
 		}
 		if !it.Running {

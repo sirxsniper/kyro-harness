@@ -126,10 +126,15 @@ func List(dir string) []Info {
 		if t, err := time.ParseInLocation("2006-01-02T15-04-05", strings.TrimSuffix(e.Name(), ".jsonl"), time.Local); err == nil {
 			info.Started = t
 		}
-		msgs, _ := Load(p)
+		// A compaction rewrites the messages it keeps after a reset; reading
+		// past resets keeps a compacted session's title and turns, and a
+		// kept message is counted once.
+		msgs, _ := load(p, false)
+		typed := map[string]bool{}
 		for _, m := range msgs {
 			if m.Role == "user" {
-				if s, ok := TypedText(m.Content); ok {
+				if s, ok := TypedText(m.Content); ok && !typed[s] {
+					typed[s] = true
 					if info.Title == "" {
 						info.Title = firstLine(s)
 					}
@@ -157,7 +162,11 @@ func firstLine(s string) string {
 }
 
 // Load reads the conversation from a session log.
-func Load(path string) ([]provider.Message, error) {
+func Load(path string) ([]provider.Message, error) { return load(path, true) }
+
+// load reads a session's messages; with resets false it keeps the messages a
+// compaction replaced, which is what the list of sessions describes.
+func load(path string, resets bool) ([]provider.Message, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -176,7 +185,9 @@ func Load(path string) ([]provider.Message, error) {
 		}
 		switch r.Kind {
 		case "reset":
-			msgs = nil
+			if resets {
+				msgs = nil
+			}
 		case "message":
 			var m provider.Message
 			if json.Unmarshal(r.Msg, &m) == nil {
