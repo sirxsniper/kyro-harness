@@ -1090,7 +1090,13 @@ func (cl *classifier) rm(args []arg, sc *scope) result {
 			}
 		}
 	}
-	return result{cat: CatDelete}
+	inside := len(targets) > 0
+	for _, t := range targets {
+		if abs, ok := cl.resolve(t, sc); !ok || !cl.pe.inside(abs) || strings.ContainsAny(t.val, "*?[") && !cl.pe.inside(filepath.Dir(abs)) {
+			inside = false
+		}
+	}
+	return result{cat: CatDelete, inside: inside}
 }
 
 func (cl *classifier) find(args []arg, cx *cmdCtx) result {

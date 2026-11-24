@@ -248,7 +248,11 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 		}
 	case e.IsError && e.Output != "":
 		first := strings.SplitN(strings.TrimSpace(e.Output), "\n", 2)[0]
-		if !strings.Contains(e.Display, strings.TrimSpace(first)) { // not when the line above says it
+		said := strings.TrimSpace(first)
+		if len(said) > 40 {
+			said = said[:40]
+		}
+		if !strings.Contains(e.Display, said) { // not when the line above says it
 			b.WriteString("\n" + pipe + sBad.Render(truncate(first, width-6)))
 		}
 	case e.Tool == "todo_write" || (e.Tool == "workflow" && expanded):

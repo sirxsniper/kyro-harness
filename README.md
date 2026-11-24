@@ -216,6 +216,8 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | **Auto** | A free hand inside the project. Asks only before deleting, discarding work, pushing or sending anything off the machine, stopping processes, system changes, reading secrets, or a command it cannot read clearly. |
 | **Full** | Never asks. Chosen for one session with `--mode full` or `/mode full`, and never saved. |
 
+"Yes, and don't ask again" remembers the kind of action for this project, and says so: deleting files inside the project, `git push`, `kill`, editing files. A delete outside the project, a secret or anything worse still asks. `/config` → Permission rules lists them in words and removes them.
+
 Disasters such as `rm -rf /` or wiping a disk are blocked in every mode. Shell commands are parsed, not pattern-matched, so a risky command cannot hide inside a pipe, a subshell or a `bash -c`. Every turn is snapshotted: `/undo` restores the last turn's files and `/rewind` goes back to before any earlier message.
 
 The first time Kyro opens a folder it asks whether you trust it. Until you do, the folder's own instructions, commands, MCP servers and hooks are left alone.

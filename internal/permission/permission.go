@@ -254,7 +254,7 @@ func (c *Checker) Tool(name string, args map[string]any) Verdict {
 		v.Decision = Deny
 	case c.matchTool(c.Rules.Ask, name, tc.ruleArg):
 		v.Decision = AskUser
-	case c.matchTool(c.Rules.Allow, name, tc.ruleArg):
+	case c.matchTool(c.Rules.Allow, name, tc.ruleArg), c.kindAllowsTool(tc.cat, name):
 		v.Decision = Allow
 	default:
 		v.Decision = c.modeDecision(tc.cat, false, tc.helper)
@@ -417,6 +417,12 @@ func (c *Checker) Shell(command string) Verdict {
 // findingDecision is the decision for one simple command, allow rules and
 // mode defaults considered.
 func (c *Checker) findingDecision(f Finding) Decision {
+	if c.kindAllows(f) {
+		if f.redirCat == "" || f.redirCat == CatShell {
+			return Allow
+		}
+		return c.modeDecision(f.redirCat, false, false)
+	}
 	for _, p := range c.Rules.Allow {
 		r, ok := parseRule(p)
 		if !ok || !globMatch(r.tool, "run_shell_command") {

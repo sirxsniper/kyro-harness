@@ -396,7 +396,7 @@ func (m *model) configRules() tea.Cmd {
 	var items []pickItem
 	add := func(kind, scope string, list []string) {
 		for _, r := range list {
-			items = append(items, pickItem{r, kind + " · " + scope + " · enter to remove", [3]string{kind, scope, r}})
+			items = append(items, pickItem{permission.Describe(r), kind + " · " + scope + " · enter to remove", [3]string{kind, scope, r}})
 		}
 	}
 	add("allow", "yours", s.Permissions.Allow)
@@ -422,12 +422,14 @@ func (m *model) configRules() tea.Cmd {
 				return out
 			}
 			s.Permissions.Allow, s.Permissions.Ask, s.Permissions.Deny = drop(s.Permissions.Allow), drop(s.Permissions.Ask), drop(s.Permissions.Deny)
-			return tea.Batch(m.save(), m.say("Removed the rule "+v[2]+" (applies from the next start).", "ok"))
+			m.a.DropRule(v[2])
+			return tea.Batch(m.save(), m.say("Removed the rule for "+permission.Describe(v[2])+".", "ok"))
 		}
 		if err := config.RemoveProjectRule(m.o.Root, v[2]); err != nil {
 			return m.say("Could not remove it: "+err.Error(), "error")
 		}
-		return m.say("Removed the project rule "+v[2]+" (applies from the next start).", "ok")
+		m.a.DropRule(v[2])
+		return m.say("Removed the project rule for "+permission.Describe(v[2])+".", "ok")
 	}}
 	return nil
 }

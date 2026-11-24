@@ -898,7 +898,23 @@ func (m *model) menuItems() []menuItem {
 
 // ---- permission box -----------------------------------------------------------
 
-var permOptions = []string{"Yes, run it", "Yes, and don't ask again for this in this project", "No, and tell Kyro what to do instead"}
+// permOptions are the answers to a permission prompt; the second says what
+// "don't ask again" will cover.
+func permOptions(r agent.PermissionRequest) []string {
+	what := r.Remember
+	if what == "" {
+		what = "this"
+	}
+	yes := "Yes, run it"
+	switch r.Tool {
+	case "write_file", "edit":
+		yes = "Yes, change it"
+	case "run_shell_command":
+	default:
+		yes = "Yes"
+	}
+	return []string{yes, "Yes, and don't ask again for " + what + " in this project", "No, and tell Kyro what to do instead"}
+}
 
 func (m *model) keyPermission(msg tea.KeyMsg) tea.Cmd {
 	p := m.perm
@@ -999,7 +1015,7 @@ func (m *model) viewPermission() string {
 		b.WriteString(sDim.Render("Undo          ") + "what is sent off this machine cannot be undone from here\n")
 	}
 	b.WriteString("\n")
-	for i, o := range permOptions {
+	for i, o := range permOptions(r) {
 		line := fmt.Sprintf("%d  %s", i+1, o)
 		if i == p.sel {
 			b.WriteString(withBG(sWarn.Render(glyphSel)+" "+sBold.Render(line), cSelBG, w-4) + "\n")

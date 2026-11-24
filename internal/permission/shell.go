@@ -18,6 +18,7 @@ type Finding struct {
 	Detail   string // the simple command as written, redirections included
 
 	readOnly bool     // clearly read-only (allowed without asking in Ask mode)
+	inside   bool     // a delete whose every target is inside the project
 	cmdText  string   // the command without its redirections
 	effText  string   // the command from its real command word on (after sudo, env, ...)
 	redirCat Category // what the redirections alone do
@@ -74,6 +75,7 @@ type result struct {
 	ro      bool
 	eff     *syntax.Word // the real command word, after wrappers
 	secrets bool         // the handler already checked its arguments for secrets
+	inside  bool         // a delete whose every target is inside the project
 }
 
 // arg is one argument after expansion. known is false when its value depends
@@ -407,6 +409,7 @@ func (cl *classifier) call(src string, st *syntax.Stmt, ce *syntax.CallExpr, sc 
 	}
 	f.Category = stricter(res.cat, redirCat)
 	f.readOnly = res.ro && !writes && len(ce.Assigns) == 0 && f.Category == CatShell
+	f.inside = res.inside && f.Category == CatDelete
 	cl.add(f)
 }
 

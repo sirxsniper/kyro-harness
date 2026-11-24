@@ -55,6 +55,22 @@ func (a *Agent) UpdateProject(system string, rules permission.Rules, checks []st
 	a.perm.Unlock()
 }
 
+// DropRule takes a saved rule out of the running checker at once.
+func (a *Agent) DropRule(rule string) {
+	drop := func(l []string) []string {
+		var out []string
+		for _, x := range l {
+			if x != rule {
+				out = append(out, x)
+			}
+		}
+		return out
+	}
+	a.perm.Lock()
+	a.checker.Rules.Allow, a.checker.Rules.Ask, a.checker.Rules.Deny = drop(a.checker.Rules.Allow), drop(a.checker.Rules.Ask), drop(a.checker.Rules.Deny)
+	a.perm.Unlock()
+}
+
 // EffortActive reports the effort sent to the model, or "" when the server
 // does not report effort levels (its own default applies).
 func (a *Agent) EffortActive() string {
@@ -760,7 +776,10 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "needs approval: " + v.Reason, IsError: true, Sub: a.sub})
 			return nil
 		}
-		ans := a.ui.Permission(ctx, PermissionRequest{Tool: name, Summary: summary, Args: args, Verdict: v, Sub: a.sub})
+		a.perm.RLock()
+		remember, rememberLabel := a.checker.Remember(name, args)
+		a.perm.RUnlock()
+		ans := a.ui.Permission(ctx, PermissionRequest{Tool: name, Summary: summary, Args: args, Verdict: v, Sub: a.sub, Remember: rememberLabel})
 		a.cfg.Log.Event("permission", map[string]any{"tool": name, "args": args, "allow": ans.Allow, "always": ans.Always, "reason": v.Reason})
 		if !ans.Allow {
 			msg := "The user declined this action."
@@ -772,13 +791,17 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 			return nil
 		}
 		if ans.Always {
-			p := permission.Pattern(name, args)
+			// the kind of action, not this exact command: see permission.Remember
 			a.perm.Lock()
-			a.checker.Rules.Allow = append(a.checker.Rules.Allow, p)
+			a.checker.Rules.Allow = append(a.checker.Rules.Allow, remember...)
 			a.perm.Unlock()
-			if err := config.AddProjectAllow(a.cfg.Root, p); err != nil {
-				a.ui.Event(Event{Kind: EvNotice, Text: "Could not save the rule: " + err.Error(), Level: "warn"})
+			for _, p := range remember {
+				if err := config.AddProjectAllow(a.cfg.Root, p); err != nil {
+					a.ui.Event(Event{Kind: EvNotice, Text: "Could not save the rule: " + err.Error(), Level: "warn"})
+					break
+				}
 			}
+			a.ui.Event(Event{Kind: EvNotice, Level: "ok", Sub: a.sub, Text: "Kyro will not ask again for " + rememberLabel + " in this project. /config → Permission rules to undo it."})
 		}
 	}
 

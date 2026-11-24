@@ -1,0 +1,183 @@
+package permission
+
+import (
+	"path/filepath"
+	"strings"
+)
+
+// "Yes, and don't ask again" remembers the kind of action, not one exact
+// command: deleting files inside this project, `git push`, `kill`, editing
+// files in this project. These rules say which kind of finding they cover,
+// so a command that does something worse (a secret, a path outside the
+// project, a disaster) still asks or is blocked.
+//
+//	Kind(delete project)   rm whose every target is inside the project
+//	Kind(leave git push)   a finding of that category whose command is git push
+//	Kind(edit project)     edit and write_file inside the project
+//	Kind(web)              web search, fetch and screenshots
+
+// Programs whose first plain word is a subcommand worth keeping.
+var withSub = map[string]bool{
+	"git": true, "go": true, "npm": true, "pnpm": true, "yarn": true, "bun": true, "npx": true, "cargo": true,
+	"docker": true, "podman": true, "kubectl": true, "gh": true, "pip": true, "pip3": true, "uv": true,
+	"brew": true, "apt": true, "apt-get": true, "systemctl": true, "launchctl": true, "make": true,
+	"composer": true, "php": true, "rails": true, "bundle": true, "dotnet": true, "flutter": true, "terraform": true,
+}
+
+// cmdKey is a command's program and its subcommand: ("git", "push"),
+// ("kill", "").
+func cmdKey(text string) (prog, sub string) {
+	w := strings.Fields(text)
+	if len(w) == 0 {
+		return "", ""
+	}
+	prog = filepath.Base(w[0])
+	if !withSub[prog] {
+		return prog, ""
+	}
+	skipNext := false
+	for _, x := range w[1:] {
+		switch {
+		case skipNext:
+			skipNext = false
+		case x == "-C" || x == "-c" || x == "--git-dir" || x == "--work-tree" || x == "-f" || x == "--prefix":
+			skipNext = true
+		case strings.HasPrefix(x, "-"):
+		default:
+			return prog, x
+		}
+	}
+	return prog, ""
+}
+
+func parseKind(p string) (cat Category, what string, ok bool) {
+	in, ok := strings.CutPrefix(strings.TrimSpace(p), "Kind(")
+	if !ok || !strings.HasSuffix(in, ")") {
+		return "", "", false
+	}
+	in = strings.TrimSuffix(in, ")")
+	c, w, _ := strings.Cut(in, " ")
+	return Category(c), strings.TrimSpace(w), true
+}
+
+func kindOf(f Finding) string {
+	t := f.effText
+	if t == "" {
+		t = f.cmdText
+	}
+	if t == "" {
+		t = f.Detail
+	}
+	prog, sub := cmdKey(t)
+	return strings.TrimSpace(prog + " " + sub)
+}
+
+// kindAllows reports whether a remembered kind of action covers a finding.
+func (c *Checker) kindAllows(f Finding) bool {
+	for _, p := range c.Rules.Allow {
+		cat, what, ok := parseKind(p)
+		if !ok || cat != f.Category {
+			continue
+		}
+		if cat == CatDelete && what == "project" {
+			if f.inside {
+				return true
+			}
+			continue
+		}
+		if what != "" && what == kindOf(f) {
+			return true
+		}
+	}
+	return false
+}
+
+// kindAllowsTool reports whether a remembered kind covers a tool call.
+func (c *Checker) kindAllowsTool(cat Category, tool string) bool {
+	for _, p := range c.Rules.Allow {
+		k, what, ok := parseKind(p)
+		if !ok {
+			continue
+		}
+		switch {
+		case k == CatEdit && what == "project" && cat == CatEdit && editTools[tool]:
+			return true
+		case k == CatWeb && cat == CatWeb && webTools[tool]:
+			return true
+		}
+	}
+	return false
+}
+
+// Remember gives the rules that stop Kyro asking again for this kind of
+// action in this project, and how to say what they cover ("deleting files",
+// "`git push`"; the caller adds "in this project").
+func (c *Checker) Remember(tool string, args map[string]any) (rules []string, label string) {
+	var labels []string
+	add := func(rule, l string) {
+		for _, r := range rules {
+			if r == rule {
+				return
+			}
+		}
+		rules = append(rules, rule)
+		labels = append(labels, l)
+	}
+	switch {
+	case tool == "run_shell_command":
+		for _, f := range classifyWith(argString(args, "command"), c.paths()) {
+			if c.findingDecision(f) == Allow || f.Category == CatDisaster {
+				continue
+			}
+			switch f.Category {
+			case CatDelete:
+				if f.inside {
+					add("Kind(delete project)", "deleting files")
+					continue
+				}
+				add("run_shell_command("+normSpace(f.Detail)+")", "this exact command")
+			case CatSecrets, CatSystem, CatUnclear:
+				add("run_shell_command("+normSpace(f.Detail)+")", "this exact command")
+			default:
+				if k := kindOf(f); k != "" {
+					add("Kind("+string(f.Category)+" "+k+")", "`"+k+"`")
+				}
+			}
+		}
+	case editTools[tool]:
+		if c.judgeTool(tool, args).cat == CatEdit {
+			add("Kind(edit project)", "editing files")
+		} else {
+			add(c.Pattern(tool, args), "changes to this file")
+		}
+	case webTools[tool]:
+		if c.judgeTool(tool, args).cat == CatWeb {
+			add("Kind(web)", "web searches and pages")
+		} else {
+			add(c.Pattern(tool, args), "this exact action")
+		}
+	}
+	if len(rules) == 0 {
+		add(c.Pattern(tool, args), "this exact action")
+	}
+	return rules, strings.Join(labels, ", ")
+}
+
+// Describe says in words what a saved rule allows, asks or denies.
+func Describe(rule string) string {
+	if cat, what, ok := parseKind(rule); ok {
+		switch {
+		case cat == CatDelete && what == "project":
+			return "deleting files inside this project"
+		case cat == CatEdit && what == "project":
+			return "editing files in this project"
+		case cat == CatWeb:
+			return "web searches and pages"
+		}
+		return "`" + what + "`"
+	}
+	if in, ok := strings.CutPrefix(rule, "run_shell_command("); ok {
+		return "`" + strings.TrimSuffix(in, ")") + "`"
+	}
+	return rule
+}

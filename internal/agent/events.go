@@ -69,11 +69,12 @@ type Stats struct {
 
 // PermissionRequest asks the user to allow a tool call.
 type PermissionRequest struct {
-	Tool    string
-	Summary string
-	Args    map[string]any
-	Verdict permission.Verdict
-	Sub     string
+	Tool     string
+	Summary  string
+	Args     map[string]any
+	Verdict  permission.Verdict
+	Sub      string
+	Remember string // what "don't ask again" would cover, e.g. "`git push`"
 }
 
 // PermissionAnswer is the user's answer.
