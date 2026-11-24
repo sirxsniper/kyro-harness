@@ -1,0 +1,65 @@
+package tui
+
+import (
+	"context"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
+)
+
+// A message starting with ! runs the rest as a shell command in the project,
+// without the model. The model sees the command and its output next turn.
+
+type shellDoneMsg struct {
+	id      int
+	command string
+	res     tools.Result
+	stopped bool
+}
+
+func (m *model) startShell(command string) tea.Cmd {
+	m.running = true
+	m.started = time.Now()
+	m.turnStart = time.Now()
+	m.toolCount = 0
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
+	m.turnID++
+	m.stopping = false
+	id := m.turnID
+	m.activeTool = &agent.Event{Kind: agent.EvToolStart, Tool: "run_shell_command", Summary: command}
+	m.toolStart = time.Now()
+	a := m.a
+	shown := "!" + command
+	return tea.Sequence(m.emit(func(w int) string { return renderUser(shown, w) }), tea.Batch(tick(), func() tea.Msg {
+		res := a.Shell(ctx, command)
+		stopped := ctx.Err() != nil
+		cancel()
+		return shellDoneMsg{id: id, command: command, res: res, stopped: stopped}
+	}))
+}
+
+func (m *model) shellDone(msg shellDoneMsg) tea.Cmd {
+	if msg.id != m.turnID {
+		return nil // a new turn started after this one was let go
+	}
+	if m.running {
+		m.endRun()
+	}
+	ev := agent.Event{Kind: agent.EvToolEnd, Tool: "run_shell_command", Summary: msg.command,
+		Display: msg.res.Display, Output: agent.ShellOutput(msg.res.Content), IsError: msg.res.IsError}
+	m.lastTool = &ev
+	m.a.AddNote(agent.ShellNote(msg.command, msg.res, msg.stopped))
+	cmds := []tea.Cmd{m.emit(func(w int) string { return renderToolEnd(ev, w, false) })}
+	if msg.stopped {
+		cmds = append(cmds, m.say("Stopped the command.", "warn"))
+	}
+	cmds = append(cmds, m.emit(static("")))
+	if next := m.takeQueued(); next != "" {
+		cmds = append(cmds, m.startTurn(next))
+	}
+	return tea.Sequence(cmds...)
+}

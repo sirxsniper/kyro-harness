@@ -129,7 +129,7 @@ func List(dir string) []Info {
 		msgs, _ := Load(p)
 		for _, m := range msgs {
 			if m.Role == "user" {
-				if s, ok := m.Content.(string); ok && !strings.HasPrefix(s, "[") {
+				if s, ok := TypedText(m.Content); ok {
 					if info.Title == "" {
 						info.Title = firstLine(s)
 					}
@@ -197,4 +197,68 @@ func Load(path string) ([]provider.Message, error) {
 		}
 	}
 	return msgs, sc.Err()
+}
+
+// FlatText joins a message's content into one text; pictures read "[image]".
+func FlatText(content any) string {
+	switch c := content.(type) {
+	case string:
+		return c
+	case []provider.Part:
+		var b strings.Builder
+		for _, p := range c {
+			if p.Type == "image_url" {
+				b.WriteString("[image]")
+				continue
+			}
+			b.WriteString(p.Text)
+		}
+		return b.String()
+	case []any:
+		var b strings.Builder
+		for _, x := range c {
+			if pm, ok := x.(map[string]any); ok {
+				if t, ok := pm["text"].(string); ok {
+					b.WriteString(t)
+				} else if pm["type"] == "image_url" {
+					b.WriteString("[image]")
+				}
+			}
+		}
+		return b.String()
+	}
+	return ""
+}
+
+// TypedText returns what the user typed in a user message: notes from Kyro
+// (they start with "[") give false, and attached files and images in front
+// of the message are left out.
+func TypedText(content any) (string, bool) {
+	s := FlatText(content)
+	for strings.HasPrefix(s, "[Attached ") {
+		nl := strings.IndexByte(s, '\n')
+		if nl < 0 {
+			return "", false
+		}
+		s = s[nl+1:]
+		switch {
+		case strings.HasPrefix(s, "[image]"):
+			s = s[len("[image]"):]
+		case strings.HasPrefix(s, "```"):
+			fence := s[:len(s)-len(strings.TrimLeft(s, "`"))]
+			end := strings.Index(s, "\n"+fence+"\n")
+			if end < 0 {
+				return "", false // nothing typed after the attachments
+			}
+			s = s[end+len(fence)+2:]
+		default:
+			return "", false
+		}
+		s = strings.TrimLeft(s, "\n")
+	}
+	s = strings.TrimSpace(s)
+	if s == "" || strings.HasPrefix(s, "[") {
+		return "", false
+	}
+	return s, true
 }

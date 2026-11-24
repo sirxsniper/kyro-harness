@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/session"
 )
 
 const (
@@ -152,6 +153,7 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	newMsgs := append([]provider.Message{{Role: "user", Content: "[Summary of the earlier conversation]\n" + summary}}, msgs[cut:]...)
 	a.mu.Lock()
 	a.msgs = newMsgs
+	shiftTurns(a.turns, cut)
 	a.lastPrompt = 0
 	a.pruned = false
 	a.mu.Unlock()
@@ -218,7 +220,7 @@ func countUser(msgs []provider.Message) int {
 	n := 0
 	for _, m := range msgs {
 		if m.Role == "user" {
-			if s, ok := m.Content.(string); ok && !strings.HasPrefix(s, "[") {
+			if _, ok := session.TypedText(m.Content); ok {
 				n++
 			}
 		}

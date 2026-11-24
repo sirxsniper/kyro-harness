@@ -78,7 +78,8 @@ Usage:
   kyro doctor             check the install and connections
   kyro uninstall          remove Kyro
 
-Inside: type / for commands, shift+tab to switch Ask and Auto, esc to stop.
+Inside: type / for commands, @ to attach a file, ! to run a shell command,
+shift+tab to switch Ask and Auto, esc to stop, esc twice to go back.
 `)
 }
 

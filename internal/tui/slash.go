@@ -97,11 +97,14 @@ func (m *model) slash(text string) tea.Cmd {
 			return m.say("Cannot undo: "+err.Error(), "error")
 		}
 		return m.say(msg, "ok")
+	case "rewind":
+		return m.cmdRewind()
 	case "new", "clear":
 		if m.running {
 			return m.say("Wait for Kyro to finish first.", "warn")
 		}
 		m.a.Reset()
+		m.turnAt = nil
 		m.stats = m.a.Stats()
 		return m.say("Started a clean session.", "ok")
 	case "resume":
@@ -313,6 +316,7 @@ func (m *model) cmdResume() tea.Cmd {
 		if err != nil {
 			return m.say("Cannot open it: "+err.Error(), "error")
 		}
+		m.turnAt = nil
 		return m.say(msg, "ok")
 	}}
 	return nil
@@ -354,17 +358,20 @@ func (m *model) helpText() string {
 	var b strings.Builder
 	b.WriteString(sBold.Render("Keys") + "\n")
 	keys := [][2]string{{"enter", "send"}, {"alt+enter, ctrl+j", "new line"}, {"shift+tab", "switch Ask and Auto (Full only through /mode)"},
-		{"esc", "stop Kyro"}, {"ctrl+o", "show the last tool output in full"}, {"ctrl+t", "show the last thinking in full"}, {"ctrl+l", "redraw the screen"}, {"up / down", "earlier messages"}, {"ctrl+c twice", "quit"}}
+		{"@", "attach a file: type part of its name, tab or enter picks it"}, {"!command", "run a shell command yourself; Kyro sees the output"},
+		{"ctrl+v", "attach a picture from the clipboard (input empty)"}, {"drop a picture", "its path becomes an attachment"},
+		{"esc", "stop Kyro"}, {"esc esc", "go back to before an earlier message (/rewind)"},
+		{"ctrl+o", "show the last tool output in full"}, {"ctrl+t", "show the last thinking in full"}, {"ctrl+l", "redraw the screen"}, {"up / down", "earlier messages"}, {"ctrl+c twice", "quit"}}
 	for _, k := range keys {
-		fmt.Fprintf(&b, "  %-20s %s\n", sAccent.Render(k[0]), k[1])
+		fmt.Fprintf(&b, "  %s %s\n", sAccent.Render(fmt.Sprintf("%-18s", k[0])), k[1])
 	}
 	b.WriteString("\n" + sBold.Render("Work commands") + sDim.Render("  (instruction files; add your own in .kyro/commands/)") + "\n")
 	for _, c := range sortedCmds(m) {
-		fmt.Fprintf(&b, "  %-12s %s\n", sAccent.Render("/"+c[0]), c[1])
+		fmt.Fprintf(&b, "  %s %s\n", sAccent.Render(fmt.Sprintf("%-12s", "/"+c[0])), c[1])
 	}
 	b.WriteString("\n" + sBold.Render("Session") + "\n")
 	for _, s := range sessionCommands {
-		fmt.Fprintf(&b, "  %-12s %s\n", sAccent.Render("/"+s.Name), s.Desc)
+		fmt.Fprintf(&b, "  %s %s\n", sAccent.Render(fmt.Sprintf("%-12s", "/"+s.Name)), s.Desc)
 	}
 	return lipgloss.NewStyle().Padding(0, 2).Render(b.String())
 }
