@@ -268,3 +268,11 @@ func TestOneLineFileSaysOneLine(t *testing.T) {
 		t.Fatalf("write display without a final newline = %q, want it to end in \"new, 1 line\"", r.Display)
 	}
 }
+
+func TestCommandsGetKyroScratchFolder(t *testing.T) {
+	env := newEnv(t)
+	r := run(t, env, RunShell{}, map[string]any{"command": "echo \"$KYRO_TMP\"; test -d \"$KYRO_TMP\" && echo exists"})
+	if r.IsError || !strings.Contains(r.Content, filepath.Join(env.TmpDir, "scratch")) || !strings.Contains(r.Content, "exists") {
+		t.Fatalf("commands must get Kyro's scratch folder:\n%s", r.Content)
+	}
+}

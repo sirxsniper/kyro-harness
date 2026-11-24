@@ -118,7 +118,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		cmd := shellCmd(cctx, shell, c)
 		cmd.Dir = env.Root
-		cmd.Env = append(os.Environ(), "KYRO=1", "NO_COLOR=1", "CI=1", "TERM=dumb")
+		cmd.Env = append(os.Environ(), "KYRO=1", "NO_COLOR=1", "CI=1", "TERM=dumb", "KYRO_TMP="+ScratchDir(env))
 		setProcGroup(cmd)
 		var buf bytes.Buffer
 		cmd.Stdout = &capped{w: &buf, max: 2 << 20}

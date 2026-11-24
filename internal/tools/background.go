@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -412,7 +413,9 @@ func (b *Background) StartShell(shell, dir, command, tmp, owner string) (Backgro
 	}
 	cmd := shellCmd(context.Background(), shell, command)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "KYRO=1", "NO_COLOR=1", "TERM=dumb")
+	scratch := filepath.Join(tmp, "scratch")
+	os.MkdirAll(scratch, 0o700)
+	cmd.Env = append(os.Environ(), "KYRO=1", "NO_COLOR=1", "TERM=dumb", "KYRO_TMP="+scratch)
 	// The file itself, not a pipe: a server the command leaves behind keeps
 	// writing to the log after the shell has gone.
 	cmd.Stdout, cmd.Stderr = lf, lf

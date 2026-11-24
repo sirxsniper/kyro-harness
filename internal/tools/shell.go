@@ -91,7 +91,7 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	defer cancel()
 	cmd := shellCmd(cctx, shell, command)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "KYRO=1", "GIT_PAGER=cat", "PAGER=cat", "NO_COLOR=1", "TERM=dumb", "CI=1")
+	cmd.Env = append(os.Environ(), "KYRO=1", "GIT_PAGER=cat", "PAGER=cat", "NO_COLOR=1", "TERM=dumb", "CI=1", "KYRO_TMP="+ScratchDir(env))
 	cmd.Stdin = nil
 	setProcGroup(cmd)
 	var stdout, stderr bytes.Buffer
@@ -207,4 +207,17 @@ func startJob(env *Env, shell, dir, command string) Result {
 	}
 	content := fmt.Sprintf("Started background job %d (%s), pid %d.\nOutput goes to %s. %s\nFirst output:\n%s", it.ID, state, it.PID, it.Log, how, strings.TrimSpace(head))
 	return Result{Content: content, Display: fmt.Sprintf("background job %d · %s", it.ID, state)}
+}
+
+// ScratchDir is Kyro's own temporary folder for this project, given to every
+// command as $KYRO_TMP: throwaway copies and experiments go there instead of
+// the system temp folder, where nothing would clear them.
+func ScratchDir(env *Env) string {
+	base := env.TmpDir
+	if base == "" {
+		base = os.TempDir()
+	}
+	d := filepath.Join(base, "scratch")
+	os.MkdirAll(d, 0o700)
+	return d
 }
