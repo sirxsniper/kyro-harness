@@ -12,8 +12,14 @@ import (
 )
 
 var (
-	reBold = regexp.MustCompile(`\*\*([^*]+)\*\*`)
-	reCode = regexp.MustCompile("`([^`]+)`")
+	reBold   = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+	reItalic = regexp.MustCompile(`(^|[^*\w])\*([^*\s][^*]*)\*`)
+	reCode   = regexp.MustCompile("`([^`]+)`")
+	reLink   = regexp.MustCompile(`\[([^\]]+)\]\((https?://[^)\s]+)\)`)
+	reNum    = regexp.MustCompile(`^(\s*)(\d+)\.\s+`)
+	reBullet = regexp.MustCompile(`^(\s*)[-*+]\s+`)
+	sCode    = lipgloss.NewStyle().Foreground(cLight).Background(cCodeBG)
+	sLinkTxt = lipgloss.NewStyle().Foreground(cAccent).Underline(true)
 )
 
 // wrap folds text to width, keeping existing line breaks.
@@ -25,9 +31,34 @@ func wrap(s string, width int) string {
 }
 
 func inline(s string) string {
-	s = reCode.ReplaceAllStringFunc(s, func(m string) string { return sLight.Render(strings.Trim(m, "`")) })
+	// The list marker is taken off first and put back last, so nothing below
+	// ever sees its colour codes.
+	marker := ""
+	if m := reBullet.FindStringSubmatch(s); m != nil {
+		marker = m[1] + sAccent.Render("•") + " "
+		s = s[len(m[0]):]
+	} else if m := reNum.FindStringSubmatch(s); m != nil {
+		marker = m[1] + sAccent.Bold(true).Render(m[2]+".") + " "
+		s = s[len(m[0]):]
+	}
+	var codes []string
+	s = reCode.ReplaceAllStringFunc(s, func(m string) string {
+		codes = append(codes, sCode.Render(" "+strings.Trim(m, "`")+" "))
+		return fmt.Sprintf("\x00%d\x00", len(codes)-1)
+	})
+	s = reLink.ReplaceAllStringFunc(s, func(m string) string {
+		p := reLink.FindStringSubmatch(m)
+		return sLinkTxt.Render(p[1]) + sDim.Render(" ("+p[2]+")")
+	})
 	s = reBold.ReplaceAllStringFunc(s, func(m string) string { return sBold.Render(strings.Trim(m, "*")) })
-	return s
+	s = reItalic.ReplaceAllStringFunc(s, func(m string) string {
+		sub := reItalic.FindStringSubmatch(m)
+		return sub[1] + lipgloss.NewStyle().Italic(true).Render(sub[2])
+	})
+	for i, c := range codes {
+		s = strings.Replace(s, fmt.Sprintf("\x00%d\x00", i), c, 1)
+	}
+	return marker + s
 }
 
 // renderReply turns the model's Markdown into terminal text.
@@ -96,7 +127,37 @@ func label(tool string) string {
 	if l, ok := toolLabel[tool]; ok {
 		return l
 	}
+	if i := strings.Index(tool, "__"); i > 0 { // MCP tools: server__tool
+		return tool[i+2:]
+	}
 	return tool
+}
+
+// toolLook gives each kind of tool its own mark and colour.
+func toolLook(tool string) (string, lipgloss.TerminalColor) {
+	switch tool {
+	case "read_file", "glob", "grep_search":
+		return "◇", cAccent
+	case "write_file", "edit":
+		return "✎", cOrange
+	case "run_shell_command":
+		return "$", cOK
+	case "web_search", "web_fetch":
+		return "⌁", cCyan
+	case "screenshot", "view_image":
+		return "▣", cPurple
+	case "verify":
+		return "✓", cOK
+	case "agent":
+		return "◈", cPurple
+	case "todo_write", "workflow":
+		return "☰", cAccent
+	case "ask_user":
+		return "?", cWarn
+	case "save_memory":
+		return "✦", cLight
+	}
+	return "◆", cCyan // MCP and other tools
 }
 
 // renderToolEnd prints a finished tool call with a short preview.
@@ -105,12 +166,13 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 	if e.Sub != "" {
 		indent = "  " + sDim.Render(glyphPipe+" "+e.Sub) + " "
 	}
-	mark := sAccent.Render(glyphTool)
+	icon, col := toolLook(e.Tool)
 	if e.IsError {
-		mark = sBad.Render(glyphTool)
+		icon, col = glyphFail, cBad
 	}
-	lbl := sBold.Render(fmt.Sprintf("%-10s", label(e.Tool)))
-	head := indent + mark + " " + lbl + " " + toolSummaryLine(e, width-16)
+	st := lipgloss.NewStyle().Foreground(col)
+	lbl := st.Bold(true).Render(fmt.Sprintf("%-11s", label(e.Tool)))
+	head := indent + st.Render(icon) + " " + lbl + " " + toolSummaryLine(e, width-16)
 	var b strings.Builder
 	b.WriteString(head)
 	pipe := sDim.Render("  " + glyphPipe + " ")
@@ -131,6 +193,7 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 			}
 			b.WriteString("\n" + diffLine(l, width))
 		}
+		b.WriteString("\n")
 	case e.Tool == "run_shell_command" || e.Tool == "verify":
 		prev := outputPreview(e.Output, e.IsError, expanded)
 		for _, l := range prev {
@@ -155,7 +218,7 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 
 func toolSummaryLine(e agent.Event, width int) string {
 	s := e.Summary
-	d := e.Display
+	d := colourCounts(e.Display)
 	if d != "" && d != s {
 		if s != "" && strings.HasPrefix(d, s) {
 			d = strings.TrimPrefix(d, s)
@@ -175,6 +238,27 @@ func toolSummaryLine(e agent.Event, width int) string {
 	return truncate(s, width)
 }
 
+var (
+	reCounts = regexp.MustCompile(`\+(\d+) -(\d+)`)
+	reExit   = regexp.MustCompile(`exit (-?\d+)`)
+)
+
+// colourCounts colours "+3 -1" green and red, and "exit 0" green or red.
+func colourCounts(d string) string {
+	d = reCounts.ReplaceAllStringFunc(d, func(m string) string {
+		p := reCounts.FindStringSubmatch(m)
+		return sOK.Render("+"+p[1]) + " " + sBad.Render("−"+p[2])
+	})
+	d = reExit.ReplaceAllStringFunc(d, func(m string) string {
+		code := reExit.FindStringSubmatch(m)[1]
+		if code == "0" {
+			return sOK.Render("✓ exit 0")
+		}
+		return sBad.Render("✗ exit " + code)
+	})
+	return d
+}
+
 func taskLine(l string) string {
 	switch {
 	case strings.HasPrefix(l, "[x] "):
@@ -192,13 +276,18 @@ func diffLine(l string, width int) string {
 	if l == "" {
 		return pipe
 	}
+	band := func(st lipgloss.Style, text string) string {
+		text = truncate(text, width-6)
+		pad := max(width-6-lipgloss.Width(text), 0)
+		return pipe + st.Render(text+strings.Repeat(" ", pad))
+	}
 	switch l[0] {
 	case '-':
 		n, rest := splitNum(l[1:])
-		return pipe + sDel.Render(truncate(fmt.Sprintf("%4s - %s", n, rest), width-6))
+		return band(sDel, fmt.Sprintf("%4s − %s", n, rest))
 	case '+':
 		n, rest := splitNum(l[1:])
-		return pipe + sAdd.Render(truncate(fmt.Sprintf("%4s + %s", n, rest), width-6))
+		return band(sAdd, fmt.Sprintf("%4s + %s", n, rest))
 	default:
 		n, rest := splitNum(strings.TrimPrefix(l, " "))
 		return pipe + sDim.Render(fmt.Sprintf("%4s   ", n)) + truncate(rest, width-14)

@@ -22,6 +22,11 @@ var (
 	cAutoBG = lipgloss.AdaptiveColor{Light: "#E7F6EF", Dark: "#0F3A28"}
 	cAskBG  = lipgloss.AdaptiveColor{Light: "#E3E8F2", Dark: "#1E2A47"}
 
+	cCyan   = lipgloss.AdaptiveColor{Light: "#0E7490", Dark: "#5ED3E0"}
+	cPurple = lipgloss.AdaptiveColor{Light: "#6D28D9", Dark: "#B48CFF"}
+	cOrange = lipgloss.AdaptiveColor{Light: "#C2410C", Dark: "#F08A5D"}
+	cCodeBG = lipgloss.AdaptiveColor{Light: "#EEF3FF", Dark: "#16223F"}
+
 	sAccent = lipgloss.NewStyle().Foreground(cAccent)
 	sBold   = lipgloss.NewStyle().Bold(true)
 	sDim    = lipgloss.NewStyle().Foreground(cDim)

@@ -150,6 +150,9 @@ type model struct {
 	stopping   bool
 	printed    []block // everything printed, kept so a resize can redraw it
 	bridge     *Bridge // the agent's ordered queue to the screen
+	stream     streamState
+	reason     reasonState
+	toolStart  time.Time
 	sized      bool
 	resizeSeq  int
 	tabBase    string // what was typed before Tab started cycling
@@ -272,7 +275,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.resizeSeq++
 		seq := m.resizeSeq
-		return m, tea.Tick(150*time.Millisecond, func(time.Time) tea.Msg { return resizeDoneMsg{seq: seq} })
+		return m, tea.Tick(250*time.Millisecond, func(time.Time) tea.Msg { return resizeDoneMsg{seq: seq} })
 	case resizeDoneMsg:
 		if msg.seq != m.resizeSeq {
 			return m, nil
@@ -309,8 +312,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case forceStopMsg:
 		if m.running && msg.id == m.turnID {
+			flush := m.streamFlush()
 			m.endRun()
-			return m, m.say("Stopped. Tell Kyro what to do differently.", "warn")
+			return m, tea.Sequence(flush, m.say("Stopped. Tell Kyro what to do differently.", "warn"))
 		}
 		return m, nil
 	case turnDoneMsg:
@@ -318,8 +322,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil // a stopped turn finishing late
 		}
 		wasStopping := m.stopping
+		cmds := []tea.Cmd{m.streamFlush()}
 		m.endRun()
-		var cmds []tea.Cmd
 		if wasStopping {
 			cmds = append(cmds, m.say("Stopped. Tell Kyro what to do differently.", "warn"))
 		} else if msg.err != nil {
@@ -330,7 +334,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.queued = nil
 			cmds = append(cmds, m.startTurn(next))
 		}
-		return m, tea.Batch(cmds...)
+		return m, tea.Sequence(cmds...)
 	case tea.KeyMsg:
 		if m.perm != nil {
 			return m, m.keyPermission(msg)
@@ -357,25 +361,33 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		if e.Sub != "" {
 			return nil
 		}
+		done := m.reasonDone()
 		m.thinking = false
 		m.live.WriteString(e.Text)
+		return tea.Sequence(done, m.streamFeed(e.Text))
 	case agent.EvReasoning:
-		if e.Sub == "" && m.live.Len() == 0 {
+		if e.Sub != "" {
+			return nil
+		}
+		if m.live.Len() == 0 {
 			m.thinking = true
 		}
+		return m.reasonFeed(e.Text)
 	case agent.EvReplyDone:
 		if e.Sub != "" {
 			return nil
 		}
-		text := m.live.String()
+		done := m.reasonDone()
 		m.live.Reset()
 		m.thinking = false
-		if strings.TrimSpace(text) != "" {
-			return m.emit(func(w int) string { return renderReply(text, w) })
-		}
+		return tea.Sequence(done, m.streamFlush())
 	case agent.EvToolStart:
 		ev := e
 		m.activeTool = &ev
+		m.toolStart = time.Now()
+		if e.Sub == "" {
+			return m.reasonDone()
+		}
 	case agent.EvToolEnd:
 		m.activeTool = nil
 		ev := e
@@ -495,6 +507,8 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.o.SaveMode(next)
 		}
 		return m, nil
+	case "ctrl+t":
+		return m, m.reasonShow()
 	case "ctrl+l":
 		return m, m.reflow()
 	case "ctrl+o":
@@ -942,20 +956,19 @@ func (m *model) View() string {
 	var b strings.Builder
 	spin := sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])
 	if m.running {
-		if m.live.Len() > 0 {
-			r := renderReply(m.live.String(), m.width)
-			lines := strings.Split(r, "\n")
-			if len(lines) > 12 {
-				lines = lines[len(lines)-12:]
-			}
-			b.WriteString(strings.Join(lines, "\n") + "\n")
+		if live := m.reasonLive(); live != "" && m.live.Len() == 0 {
+			b.WriteString(live + "\n")
+		}
+		if live := m.streamLive(); live != "" {
+			b.WriteString(live + "\n")
 		}
 		if t := m.activeTool; t != nil {
 			who := ""
 			if t.Sub != "" {
 				who = sDim.Render(t.Sub+" ") + ""
 			}
-			b.WriteString("  " + spin + " " + who + sBold.Render(label(t.Tool)) + "  " + truncate(t.Summary, m.width-24) + "\n")
+			_, col := toolLook(t.Tool)
+			b.WriteString("  " + spin + " " + who + lipgloss.NewStyle().Foreground(col).Bold(true).Render(label(t.Tool)) + "  " + truncate(t.Summary, m.width-24) + sDim.Render(fmt.Sprintf("  %ds", int(time.Since(m.toolStart).Seconds()))) + "\n")
 		}
 	}
 	if panel := m.flowPanel(); panel != "" {

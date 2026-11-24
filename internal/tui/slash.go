@@ -352,7 +352,7 @@ func (m *model) helpText() string {
 	var b strings.Builder
 	b.WriteString(sBold.Render("Keys") + "\n")
 	keys := [][2]string{{"enter", "send"}, {"alt+enter, ctrl+j", "new line"}, {"shift+tab", "switch Ask and Auto (Full only through /mode)"},
-		{"esc", "stop Kyro"}, {"ctrl+o", "show the last tool output in full"}, {"up / down", "earlier messages"}, {"ctrl+c twice", "quit"}}
+		{"esc", "stop Kyro"}, {"ctrl+o", "show the last tool output in full"}, {"ctrl+t", "show the last thinking in full"}, {"ctrl+l", "redraw the screen"}, {"up / down", "earlier messages"}, {"ctrl+c twice", "quit"}}
 	for _, k := range keys {
 		fmt.Fprintf(&b, "  %-20s %s\n", sAccent.Render(k[0]), k[1])
 	}

@@ -57,6 +57,9 @@ type Settings struct {
 	// MaxSubagents is how many subagents may run at once beside the main
 	// agent (default 1; 0 turns subagents off).
 	MaxSubagents *int `json:"max_subagents,omitempty"`
+	// ShowThinking is how the model's reasoning is shown: collapsed
+	// (default), full or hidden.
+	ShowThinking string `json:"show_thinking,omitempty"`
 }
 
 // Subagents returns the subagent limit (default 1).

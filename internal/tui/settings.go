@@ -104,6 +104,7 @@ func (m *model) cmdConfig() tea.Cmd {
 		{"Subagents at once", fmt.Sprintf("%d (beside the main agent)", s.Subagents()), "agents"},
 		{"Subagent model", sub, "submodel"},
 		{"Reasoning effort", s.Effort, "effort"},
+		{"Thinking", map[string]string{"": "collapsed", "collapsed": "collapsed", "full": "full", "hidden": "hidden"}[s.ShowThinking], "thinking"},
 		{"Longest reply", out, "output"},
 		{"Wait for a silent server", fmt.Sprintf("%d min", s.IdleTimeoutSec/60), "idle"},
 		{"Servers and keys", fmt.Sprintf("%d server%s", len(s.Providers), map[bool]string{true: "", false: "s"}[len(s.Providers) == 1]), "servers"},
@@ -180,6 +181,15 @@ func (m *model) configItem(key string) tea.Cmd {
 			s.Effort = it.Value.(string)
 			m.a.SetEffort(s.Effort)
 			return tea.Batch(m.save(), m.say("Reasoning effort: "+s.Effort, "ok"), m.back())
+		}}
+	case "thinking":
+		m.pick = &picker{title: "How to show the model's thinking", items: []pickItem{
+			{"Collapsed", "the latest line live, then one line; ctrl+t prints it all", "collapsed"},
+			{"Full", "all of it, dimmed, above the answer", "full"},
+			{"Hidden", "only the answer", "hidden"},
+		}, onPick: func(it pickItem) tea.Cmd {
+			s.ShowThinking = it.Value.(string)
+			return tea.Batch(m.save(), m.say("Thinking: "+s.ShowThinking, "ok"), m.back())
 		}}
 	case "output":
 		m.pick = &picker{title: "Longest reply (output tokens; never more than the server allows)", items: []pickItem{
