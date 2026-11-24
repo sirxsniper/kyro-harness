@@ -19,6 +19,9 @@ import (
 // treated as hung and stopped.
 const writeTimeout = 5 * time.Second
 
+// maxDocument is the largest file sent to a server; bigger ones are skipped.
+const maxDocument = 4 << 20
+
 // Client talks to one running language server.
 type Client struct {
 	name string
@@ -29,17 +32,16 @@ type Client struct {
 
 	syncMu sync.Mutex // keeps document versions in order
 
-	mu       sync.Mutex
-	nextID   int64
-	pending  map[int64]chan *message
-	docs     map[string]*document
-	diags    map[string]*fileDiags
-	gen      uint64        // counts diagnostics notifications
-	lastAt   time.Time     // when the last one arrived
-	notify   chan struct{} // closed and replaced on every diagnostics notification
-	caps     capabilities
-	err      error // why the server stopped
-	stopping bool  // Stop was called: not a crash
+	mu      sync.Mutex
+	nextID  int64
+	pending map[int64]chan *message
+	docs    map[string]*document
+	diags   map[string]*fileDiags
+	gen     uint64        // counts diagnostics notifications
+	lastAt  time.Time     // when the last one arrived
+	notify  chan struct{} // closed and replaced on every diagnostics notification
+	caps    capabilities
+	err     error // why the server stopped
 
 	done   chan struct{} // closed when the server's output ends
 	exited chan struct{} // closed when the process is gone
@@ -393,9 +395,6 @@ func (c *Client) kill() {
 
 // Stop shuts the server down politely, then firmly.
 func (c *Client) Stop() {
-	c.mu.Lock()
-	c.stopping = true
-	c.mu.Unlock()
 	if c.Alive() {
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		if c.call(ctx, "shutdown", nil, nil) == nil {
@@ -435,6 +434,9 @@ func (c *Client) syncFile(path, langID string) (bool, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return false, err
+	}
+	if len(b) > maxDocument {
+		return false, fmt.Errorf("%s is too large to send to %s (%d MB)", filepath.Base(path), c.name, len(b)>>20)
 	}
 	text := string(b)
 	uri := PathToURI(path)

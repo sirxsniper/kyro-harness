@@ -450,3 +450,15 @@ func TestWarmThenStop(t *testing.T) {
 		t.Fatal("still running after stop")
 	}
 }
+
+func TestLargeFileIsSkipped(t *testing.T) {
+	m, root := fakeManager(t)
+	p := filepath.Join(root, "big.fk")
+	writeFile(t, p, "ERROR\n"+strings.Repeat("x", maxDocument))
+	if _, n := m.Diagnose(context.Background(), p); n != -1 {
+		t.Fatalf("a file over the limit must be skipped: %d", n)
+	}
+	if _, err := m.Query(context.Background(), Query{Action: "symbols", Path: p}); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("query: %v", err)
+	}
+}
