@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+cp "$TASK_DIR/hidden/zz_bench_test.go" .
+go vet ./...
+go test -count=1 ./...
+echo "all tests pass"

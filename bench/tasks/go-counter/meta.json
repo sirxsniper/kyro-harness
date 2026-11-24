@@ -1,0 +1,6 @@
+{
+  "category": "bugfix-go",
+  "max_steps": 30,
+  "timeout_sec": 240,
+  "mode": "full"
+}
