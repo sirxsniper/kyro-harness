@@ -279,9 +279,9 @@ func runDoctor() error {
 	defer cancel()
 	for _, r := range connections(ctx, s, web.New(web.Options{ExaKey: config.GetKey(s.ExaKeyName, "EXA_API_KEY")})) {
 		if r.OK {
-			tui.Say("ok", fmt.Sprintf("%s · %s · %s", r.Name, r.Address, r.Ping))
+			tui.Say("ok", fmt.Sprintf("%s · %s · %s · %s", r.Name, r.Address, r.Account, r.Ping))
 		} else {
-			tui.Say("warn", fmt.Sprintf("%s · %s · %s", r.Name, r.Address, r.Detail))
+			tui.Say("warn", fmt.Sprintf("%s · %s · %s · %s", r.Name, r.Address, r.Account, r.Detail))
 		}
 	}
 	if _, err := exec.LookPath("git"); err == nil {

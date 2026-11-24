@@ -41,3 +41,36 @@ func TestTakeAndRestore(t *testing.T) {
 		t.Fatal("one snapshot expected")
 	}
 }
+
+func TestRestoreRemovesNewFilesWithAnyName(t *testing.T) {
+	root := t.TempDir()
+	s := Open(root, filepath.Join(t.TempDir(), "snap"))
+	if !s.Available() {
+		t.Skip("git not installed")
+	}
+	os.WriteFile(filepath.Join(root, "notes.txt"), []byte("one"), 0o644)
+	id, err := s.Take(context.Background(), "turn 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"日本語-📄.txt", "café.txt", "a \"quoted\" name.txt"}
+	var made []string
+	for _, n := range names {
+		if os.WriteFile(filepath.Join(root, n), []byte("new"), 0o644) == nil {
+			made = append(made, n)
+		}
+	}
+	os.WriteFile(filepath.Join(root, "notes.txt"), []byte("two"), 0o644)
+	restored, removed, err := s.Restore(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != len(made) || restored != 1 {
+		t.Errorf("restored=%d removed=%d, want 1 and %d", restored, removed, len(made))
+	}
+	for _, n := range made {
+		if _, err := os.Stat(filepath.Join(root, n)); err == nil {
+			t.Errorf("%s should be gone after the restore", n)
+		}
+	}
+}
