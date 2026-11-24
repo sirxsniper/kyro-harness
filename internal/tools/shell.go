@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -187,104 +186,25 @@ func firstLine(s string, n int) string {
 
 // ---- background jobs ----------------------------------------------------------
 
-// Job is a background command.
-type Job struct {
-	ID      int
-	Command string
-	Log     string
-	Started time.Time
-	cmd     *exec.Cmd
-	done    chan struct{}
-	Exit    int
-}
-
-var (
-	jobsMu sync.Mutex
-	jobs   = map[int]*Job{}
-	nextID = 1
-)
-
 func startJob(env *Env, shell, dir, command string) Result {
-	tmp := env.TmpDir
-	if tmp == "" {
-		tmp = os.TempDir()
-	}
-	os.MkdirAll(tmp, 0o700)
-	jobsMu.Lock()
-	id := nextID
-	nextID++
-	jobsMu.Unlock()
-	logPath := filepath.Join(tmp, fmt.Sprintf("job-%d-%d.log", id, time.Now().Unix()))
-	lf, err := os.Create(logPath)
+	b := env.bg()
+	it, err := b.StartShell(shell, dir, command, env.TmpDir, env.Sub)
 	if err != nil {
-		return errResult("cannot create the job log: %v", err)
+		return errResult("%v", err)
 	}
-	cmd := shellCmd(context.Background(), shell, command)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "KYRO=1", "NO_COLOR=1", "TERM=dumb")
-	cmd.Stdout, cmd.Stderr = lf, lf
-	setProcGroup(cmd)
-	if err := cmd.Start(); err != nil {
-		lf.Close()
-		return errResult("cannot start the job: %v", err)
-	}
-	j := &Job{ID: id, Command: command, Log: logPath, Started: time.Now(), cmd: cmd, done: make(chan struct{})}
-	jobsMu.Lock()
-	jobs[id] = j
-	jobsMu.Unlock()
-	go func() {
-		cmd.Wait()
-		lf.Close()
-		if cmd.ProcessState != nil {
-			j.Exit = cmd.ProcessState.ExitCode()
-		}
-		close(j.done)
-	}()
 	// Give servers a moment to print their first lines.
-	select {
-	case <-j.done:
-	case <-time.After(1500 * time.Millisecond):
-	}
-	b, _ := os.ReadFile(logPath)
-	head, _ := Cap(string(b), 3000)
+	got, ended, _ := b.Wait(context.Background(), it.ID, 1500*time.Millisecond)
+	b2, _ := os.ReadFile(it.Log)
+	head, _ := Cap(string(b2), 3000)
 	state := "running"
-	select {
-	case <-j.done:
-		state = fmt.Sprintf("already exited with code %d", j.Exit)
-	default:
+	if ended {
+		state = "already " + got.State
+		b.MarkSeen(it.ID) // the model gets its whole outcome here
 	}
-	content := fmt.Sprintf("Started background job %d (%s), pid %d.\nOutput goes to %s; read it with read_file.\nFirst output:\n%s", id, state, cmd.Process.Pid, logPath, strings.TrimSpace(head))
-	return Result{Content: content, Display: fmt.Sprintf("background job %d · %s", id, state)}
-}
-
-// Jobs lists background jobs.
-func Jobs() []*Job {
-	jobsMu.Lock()
-	defer jobsMu.Unlock()
-	var out []*Job
-	for i := 1; i < nextID; i++ {
-		if j, ok := jobs[i]; ok {
-			out = append(out, j)
-		}
+	how := "Check it with the jobs tool (output, wait, stop); you will be told when it ends."
+	if env.Sub != "" {
+		how = "Read it with read_file."
 	}
-	return out
-}
-
-// Running reports whether a job is still running.
-func (j *Job) Running() bool {
-	select {
-	case <-j.done:
-		return false
-	default:
-		return true
-	}
-}
-
-// StopAllJobs stops every background job (called when Kyro exits).
-func StopAllJobs() {
-	for _, j := range Jobs() {
-		if j.Running() {
-			killGroup(j.cmd)
-		}
-	}
+	content := fmt.Sprintf("Started background job %d (%s), pid %d.\nOutput goes to %s. %s\nFirst output:\n%s", it.ID, state, it.PID, it.Log, how, strings.TrimSpace(head))
+	return Result{Content: content, Display: fmt.Sprintf("background job %d · %s", it.ID, state)}
 }

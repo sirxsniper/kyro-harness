@@ -214,6 +214,7 @@ var helperTools = map[string]bool{
 	"save_memory": true,
 	"verify":      true,
 	"skill":       true,
+	"jobs":        true, // reads, waits for and stops only work Kyro itself started
 }
 
 var readTools = map[string]bool{"read_file": true, "glob": true, "grep_search": true, "lsp": true}

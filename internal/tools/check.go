@@ -273,8 +273,9 @@ func (AgentTool) Description() string {
 }
 func (AgentTool) Schema() map[string]any {
 	return schema([]string{"role", "task"}, map[string]any{
-		"role": map[string]any{"type": "string", "enum": []string{"reviewer", "critic", "explorer"}},
-		"task": prop("string", "The complete task: what to look at, what to report. The subagent sees nothing else."),
+		"role":       map[string]any{"type": "string", "enum": []string{"reviewer", "critic", "explorer"}},
+		"task":       prop("string", "The complete task: what to look at, what to report. The subagent sees nothing else."),
+		"background": prop("boolean", "Return at once; the report comes later."),
 	})
 }
 
@@ -285,6 +286,19 @@ func (AgentTool) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	role, task := str(args, "role"), str(args, "task")
 	if strings.TrimSpace(task) == "" {
 		return errResult("task is required")
+	}
+	if boolean(args, "background") {
+		if env.SpawnBackground == nil {
+			return errResult("background agents are not available here; leave background out")
+		}
+		it, err := env.SpawnBackground(role, task)
+		if err != nil {
+			return errResult("the %s subagent could not start: %v", role, err)
+		}
+		return Result{
+			Content: fmt.Sprintf("Started %s as agent %d; its report comes to you when it finishes. Check it with jobs.", role, it.ID),
+			Display: fmt.Sprintf("agent %d · background", it.ID),
+		}
 	}
 	rep, err := env.Spawn(ctx, role, task)
 	if err != nil {
@@ -298,6 +312,6 @@ func All() []Tool {
 	return []Tool{
 		ReadFile{}, WriteFile{}, Edit{}, Glob{}, GrepSearch{}, RunShell{},
 		TodoWrite{}, WorkflowTool{}, AskUser{}, WebSearch{}, WebFetch{},
-		Screenshot{}, Verify{}, SaveMemory{}, AgentTool{}, LSP{},
+		Screenshot{}, Verify{}, SaveMemory{}, AgentTool{}, JobsTool{}, LSP{},
 	}
 }

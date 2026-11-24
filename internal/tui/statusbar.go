@@ -76,12 +76,17 @@ func chip(text string, fg, bg lipgloss.TerminalColor) string {
 
 // backgroundCounts is how many shell jobs and agents run in the background.
 func (m *model) backgroundCounts() (jobs, agents int) {
-	for _, j := range tools.Jobs() {
-		if j.Running() {
+	for _, it := range m.a.Background() {
+		if !it.Running {
+			continue
+		}
+		if it.Kind == tools.KindShell {
 			jobs++
+		} else {
+			agents++
 		}
 	}
-	return jobs, 0
+	return jobs, agents
 }
 
 func plural1(n int, one, many string) string {

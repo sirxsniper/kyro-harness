@@ -48,9 +48,11 @@ func (a *Agent) UpdateProject(system string, rules permission.Rules, checks []st
 	a.cfg.Checks = checks
 	a.mu.Unlock()
 	a.env.Checks = checks
+	a.perm.Lock()
 	a.checker.Rules.Allow = rules.Allow
 	a.checker.Rules.Ask = rules.Ask
 	a.checker.Rules.Deny = rules.Deny
+	a.perm.Unlock()
 }
 
 // EffortActive reports the effort sent to the model, or "" when the server
@@ -140,6 +142,7 @@ type Agent struct {
 	state   *tools.State
 	env     *tools.Env
 	checker *permission.Checker
+	perm    *sync.RWMutex // guards checker: background agents judge calls while a turn changes rules
 
 	mu         sync.Mutex
 	msgs       []provider.Message
@@ -165,6 +168,8 @@ type Agent struct {
 
 	snapWarned     bool
 	sessionStarted bool // session_start hooks have run
+
+	bg *tools.Background // shell jobs and agents running beside the conversation
 }
 
 // SetSubagents changes how many subagents may run at once (0 = off).
@@ -202,6 +207,7 @@ func New(cfg Config, ui UI) *Agent {
 		state:   tools.NewState(),
 		checker: &permission.Checker{Root: cfg.Root, Home: home, Mode: cfg.Mode,
 			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}},
+		perm: &sync.RWMutex{},
 	}
 	a.env = &tools.Env{
 		Root: cfg.Root, State: a.state, Web: cfg.Web, TmpDir: cfg.TmpDir, MemDir: cfg.MemDir,
@@ -215,6 +221,10 @@ func New(cfg Config, ui UI) *Agent {
 		a.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
 	}
 	a.env.Spawn = a.spawn
+	a.bg = tools.NewBackground()
+	a.bg.SetNotify(a.backgroundEvent)
+	a.env.BG = a.bg
+	a.env.SpawnBackground = a.spawnBackground
 	if cfg.LSP != nil {
 		a.env.Diagnose, a.env.Warm, a.env.Code = cfg.LSP.Diagnose, cfg.LSP.Warm, cfg.LSP.Query
 	}
@@ -248,11 +258,17 @@ func (a *Agent) LanguageServers() []string {
 func (a *Agent) State() *tools.State { return a.state }
 
 // Mode returns the permission mode.
-func (a *Agent) Mode() permission.Mode { return a.checker.Mode }
+func (a *Agent) Mode() permission.Mode {
+	a.perm.RLock()
+	defer a.perm.RUnlock()
+	return a.checker.Mode
+}
 
 // SetMode changes the permission mode.
 func (a *Agent) SetMode(m permission.Mode) {
+	a.perm.Lock()
 	a.checker.Mode = m
+	a.perm.Unlock()
 	a.env.AutoApprove = m == permission.Full
 	a.cfg.Log.Event("mode", m.String())
 }
@@ -306,6 +322,7 @@ func (a *Agent) LoadMessages(m []provider.Message) {
 	a.msgs = m
 	a.turns = turnsFrom(m)
 	a.mu.Unlock()
+	a.bg.Forget()
 }
 
 // Reset starts a clean conversation.
@@ -317,13 +334,16 @@ func (a *Agent) Reset() {
 	a.mu.Unlock()
 	a.state = tools.NewState()
 	a.env.State = a.state
+	a.bg.Forget()
 }
 
 func (a *Agent) add(m provider.Message) {
 	a.mu.Lock()
 	a.msgs = append(a.msgs, m)
 	a.mu.Unlock()
-	a.cfg.Log.Message(m)
+	if a.sub == "" { // a subagent's conversation is not the session's
+		a.cfg.Log.Message(m)
+	}
 }
 
 func (a *Agent) stats() Stats {
@@ -436,14 +456,24 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 	}
 	msg := a.userMessage(ctx, input, in.Images)
 	if a.sub == "" {
+		// Background work that ended while no turn ran is told first.
+		if note := a.endedNote(); note != "" {
+			a.add(provider.Message{Role: "user", Content: note})
+		}
 		a.addTurn(msg, Turn{Text: in.Text, Snap: snap})
 	} else {
 		a.add(msg)
 	}
 	gates := 0
+	reminded := false // the model was told about background work as it tried to finish
 	for step := 0; step < a.cfg.MaxSteps; step++ {
 		if err := a.maybeCompact(ctx); err != nil && ctx.Err() == nil {
 			a.ui.Event(Event{Kind: EvNotice, Text: "Could not compact the context: " + err.Error(), Level: "warn"})
+		}
+		if a.sub == "" {
+			if note := a.endedNote(); note != "" {
+				a.add(provider.Message{Role: "user", Content: note})
+			}
 		}
 		res, err := a.call(ctx)
 		if err != nil && ctx.Err() == nil && isOverflow(err) {
@@ -476,6 +506,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 				a.ui.Event(Event{Kind: EvNotice, Text: "Not done yet: no passing check since the last change. Asking for verify.", Level: "warn"})
 				a.add(provider.Message{Role: "user", Content: gateNote(a.state)})
 				continue
+			}
+			if a.sub == "" && !reminded {
+				if note := a.finishNote(); note != "" {
+					reminded = true
+					a.add(provider.Message{Role: "user", Content: note})
+					continue
+				}
 			}
 			a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), Evidence: append([]string(nil), a.state.Evidence...)})
 			return nil
@@ -701,7 +738,9 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		}
 	}
 
+	a.perm.RLock()
 	v := a.checker.Tool(name, args)
+	a.perm.RUnlock()
 	if v.Decision != permission.Deny && a.hookBlocked(ctx, name, summary, args, reply) {
 		return nil
 	}
@@ -730,7 +769,9 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		}
 		if ans.Always {
 			p := permission.Pattern(name, args)
+			a.perm.Lock()
 			a.checker.Rules.Allow = append(a.checker.Rules.Allow, p)
+			a.perm.Unlock()
 			if err := config.AddProjectAllow(a.cfg.Root, p); err != nil {
 				a.ui.Event(Event{Kind: EvNotice, Text: "Could not save the rule: " + err.Error(), Level: "warn"})
 			}
@@ -883,18 +924,9 @@ func dataURL(im tools.Image) string {
 
 // spawn runs a subagent with a clean context and returns its final report.
 func (a *Agent) spawn(ctx context.Context, role, task string) (string, error) {
-	if a.sub != "" {
-		return "", errors.New("a subagent cannot start another subagent")
-	}
-	rp, ok := rolePrompts[role]
-	if !ok {
-		return "", fmt.Errorf("unknown role %q (reviewer, critic, explorer)", role)
-	}
-	a.subMu.Lock()
-	limit, slots := a.subLimit, a.subSlots
-	a.subMu.Unlock()
-	if limit == 0 {
-		return "", errors.New("subagents are turned off (the user can turn them on with /agents 1); do the work yourself")
+	slots, err := a.subagentSlots(role)
+	if err != nil {
+		return "", err
 	}
 	select {
 	case slots <- struct{}{}:
@@ -902,30 +934,61 @@ func (a *Agent) spawn(ctx context.Context, role, task string) (string, error) {
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
+	child := a.child(role, &subUI{parent: a.ui, role: role})
+	a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("%s started with a clean context", strings.Title(role)), Level: "info", Sub: role})
+	return child.report(ctx, task)
+}
+
+// subagentSlots checks that a subagent with this role may start and returns
+// the semaphore that limits how many run at once.
+func (a *Agent) subagentSlots(role string) (chan struct{}, error) {
+	if a.sub != "" {
+		return nil, errors.New("a subagent cannot start another subagent")
+	}
+	if _, ok := rolePrompts[role]; !ok {
+		return nil, fmt.Errorf("unknown role %q (reviewer, critic, explorer)", role)
+	}
+	a.subMu.Lock()
+	limit, slots := a.subLimit, a.subSlots
+	a.subMu.Unlock()
+	if limit == 0 {
+		return nil, errors.New("subagents are turned off (the user can turn them on with /agents 1); do the work yourself")
+	}
+	return slots, nil
+}
+
+// child makes a subagent with a clean context that talks to the screen
+// through ui.
+func (a *Agent) child(role string, ui UI) *Agent {
 	a.mu.Lock()
 	cfg := a.cfg
+	stats := a.lastStats
 	a.mu.Unlock()
 	if cfg.Subagent != nil {
 		cfg.Main = *cfg.Subagent
 	}
-	cfg.System = cfg.System + "\n# Your role\n" + rp
+	cfg.System = cfg.System + "\n# Your role\n" + rolePrompts[role]
 	cfg.MaxSteps = 60
 	cfg.Snap = nil
 	child := &Agent{
-		cfg: cfg, ui: &subUI{parent: a.ui, role: role}, reg: a.reg, state: tools.NewState(),
-		checker: a.checker, sub: role, session: a.session,
+		cfg: cfg, ui: ui, reg: a.reg, state: tools.NewState(),
+		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session,
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
-		Warm: a.env.Warm, Code: a.env.Code}
+		Warm: a.env.Warm, Code: a.env.Code, BG: a.bg, Sub: role}
 	if !cfg.Headless {
 		child.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
 	}
-	child.lastStats = a.lastStats
-	a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("%s started with a clean context", strings.Title(role)), Level: "info", Sub: role})
-	if err := child.turn(ctx, Input{Text: task}, true); err != nil {
+	child.lastStats = stats
+	return child
+}
+
+// report runs a subagent's task and returns its last reply.
+func (a *Agent) report(ctx context.Context, task string) (string, error) {
+	if err := a.turn(ctx, Input{Text: task}, true); err != nil {
 		return "", err
 	}
-	msgs := child.Messages()
+	msgs := a.Messages()
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == "assistant" {
 			if s, ok := msgs[i].Content.(string); ok && strings.TrimSpace(s) != "" {
@@ -1062,7 +1125,13 @@ func Summarise(name string, args map[string]any) string {
 	case "verify":
 		return "build, tests, lint"
 	case "agent":
-		return g("role") + ": " + firstLine(g("task"), 70)
+		s := g("role") + ": " + firstLine(g("task"), 70)
+		if g("background") == "true" {
+			s += " (background)"
+		}
+		return s
+	case "jobs":
+		return strings.TrimSpace(g("action") + " " + g("id"))
 	case "lsp":
 		s := g("action") + " " + g("file_path")
 		if sym := g("symbol"); sym != "" {

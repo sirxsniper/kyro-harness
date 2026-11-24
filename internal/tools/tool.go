@@ -68,6 +68,14 @@ type Env struct {
 	Warm func(path string)
 	// Code answers the lsp tool's questions.
 	Code func(ctx context.Context, q lsp.Query) (lsp.Answer, error)
+
+	// BG holds the conversation's background work (nil: a shared fallback).
+	BG *Background
+	// SpawnBackground starts a subagent beside the conversation and returns
+	// at once; nil where background agents cannot start.
+	SpawnBackground func(role, task string) (BackgroundItem, error)
+	// Sub is the subagent's role when the tools run for one ("" = main agent).
+	Sub string
 }
 
 // Tool is one callable tool.
@@ -83,8 +91,10 @@ func Def(t Tool) provider.ToolDef {
 	return provider.ToolDef{Type: "function", Function: provider.FuncDef{Name: t.Name(), Description: t.Description(), Parameters: t.Schema()}}
 }
 
-// Registry is an ordered set of tools.
+// Registry is an ordered set of tools. It is safe for use from several
+// goroutines: background agents read it while a new turn adds tools.
 type Registry struct {
+	mu     sync.RWMutex
 	list   []Tool
 	byName map[string]Tool
 }
@@ -100,6 +110,8 @@ func NewRegistry(ts ...Tool) *Registry {
 
 // Add registers a tool (replacing one with the same name).
 func (r *Registry) Add(t Tool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if _, ok := r.byName[t.Name()]; !ok {
 		r.list = append(r.list, t)
 	} else {
@@ -114,17 +126,23 @@ func (r *Registry) Add(t Tool) {
 
 // Get finds a tool.
 func (r *Registry) Get(name string) (Tool, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	t, ok := r.byName[name]
 	return t, ok
 }
 
 // All lists tools in order.
-func (r *Registry) All() []Tool { return r.list }
+func (r *Registry) All() []Tool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return append([]Tool(nil), r.list...)
+}
 
 // Defs builds definitions, keeping only names that pass keep (nil = all).
 func (r *Registry) Defs(keep func(string) bool) []provider.ToolDef {
 	var out []provider.ToolDef
-	for _, t := range r.list {
+	for _, t := range r.All() {
 		if keep == nil || keep(t.Name()) {
 			out = append(out, Def(t))
 		}

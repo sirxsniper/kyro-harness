@@ -22,6 +22,11 @@ const (
 	EvNotice                // a line from Kyro itself
 	EvTurnEnd               // the turn is over
 	EvCompacted             // the context was compacted
+	// EvBackground: a background job or agent started, changed what it is
+	// doing, or ended. Background holds the item as it is now; Text is a
+	// line worth showing (on start and end only, "" otherwise) and Level
+	// its notice level. The full list is Agent.Background().
+	EvBackground
 )
 
 // Event is something the screen should show.
@@ -40,6 +45,8 @@ type Event struct {
 	// TurnEnd details
 	Unverified bool
 	Evidence   []string
+	// Background is the item an EvBackground event is about.
+	Background *BackgroundItem
 }
 
 // Stats are the numbers on the status bar.

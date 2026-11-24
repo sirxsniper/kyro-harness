@@ -120,25 +120,44 @@ func (m *model) slash(text string) tea.Cmd {
 	case "mcp", "skills", "hooks":
 		return m.extView(name)
 	case "jobs":
-		js := tools.Jobs()
-		if len(js) == 0 {
-			return m.say("No background jobs.", "info")
-		}
-		var b strings.Builder
-		for _, j := range js {
-			st := "running"
-			if !j.Running() {
-				st = fmt.Sprintf("exited %d", j.Exit)
-			}
-			fmt.Fprintf(&b, "  job %d · %s · %s\n  %s\n", j.ID, st, truncate(j.Command, m.width-30), sDim.Render(j.Log))
-		}
-		return m.emit(static(b.String()))
+		return m.cmdJobs(args)
 	case "accept":
 		m.a.State().Accepted = true
 		m.stats = m.a.Stats()
 		return m.say("Accepted the current work as unverified. The next change makes it unverified again.", "warn")
 	}
 	return m.say("Unknown command /"+name+". Type / to see them all.", "warn")
+}
+
+// cmdJobs lists the background jobs and agents, or stops one.
+func (m *model) cmdJobs(args string) tea.Cmd {
+	if rest, ok := strings.CutPrefix(args, "stop"); ok {
+		var id int
+		if _, err := fmt.Sscan(strings.TrimLeft(strings.TrimSpace(rest), "jobagent #"), &id); err != nil {
+			return m.say("Give the number to stop, as /jobs shows it: /jobs stop 3.", "warn")
+		}
+		it, err := m.a.StopBackground(id)
+		if err != nil {
+			return m.say(err.Error()+".", "warn")
+		}
+		if !it.Running {
+			return m.say(fmt.Sprintf("%s had already ended (%s).", it.Name(), it.State), "info")
+		}
+		return m.say("Stopping "+it.Name()+" ("+it.Label+").", "ok")
+	}
+	items := m.a.Background()
+	if len(items) == 0 {
+		return m.say("No background jobs or agents.", "info")
+	}
+	var b strings.Builder
+	for _, it := range items {
+		b.WriteString("  " + truncate(it.Line(), m.width-4) + "\n")
+		if it.Kind == tools.KindShell {
+			b.WriteString("  " + sDim.Render(it.Log) + "\n")
+		}
+	}
+	b.WriteString(sDim.Render("  /jobs stop <number> stops one.") + "\n")
+	return m.emit(static(b.String()))
 }
 
 func (m *model) cmdMode(args string) tea.Cmd {
