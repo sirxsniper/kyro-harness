@@ -15,7 +15,8 @@ scrollback, output starts on the top row, and blank lines above the view keep
 its last line on the bottom row until the printed lines fill the window. The
 renderer works the blank lines out when it draws, from the lines it is about
 to print and the rows above the view, so the view never jumps or scrolls a
-printed line away. `fill_test.go` is Kyro's test for it.
+printed line away. A view can mark with `FillPoint` where the blank lines
+go, so its live part sits under the printed lines and the rest at the bottom. `fill_test.go` is Kyro's test for it.
 
 To update: copy the new release here, delete `tea_init.go` and the tests,
 put `FillWindow` and `fill_test.go` back, and change the version in this note.

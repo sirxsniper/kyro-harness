@@ -13,7 +13,6 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
@@ -367,7 +366,7 @@ func TestClosingATallMenuRedrawsTheConversation(t *testing.T) {
 	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
 	m.Update(teaSize(100, 30))
 	m.View()
-	if m.hiddenGap(lipgloss.Height(m.view())) {
+	if m.hiddenGap(viewRows(m.view())) {
 		t.Fatal("the start screen has blank rows above the input but nothing hidden")
 	}
 	for range 40 {
@@ -375,7 +374,7 @@ func TestClosingATallMenuRedrawsTheConversation(t *testing.T) {
 	}
 	m.View()
 	idle := m.viewTop
-	if h := lipgloss.Height(m.view()); m.hiddenGap(h-1) || m.hiddenGap(h-3) || !m.hiddenGap(h-4) {
+	if h := viewRows(m.view()); m.hiddenGap(h-1) || m.hiddenGap(h-3) || !m.hiddenGap(h-4) {
 		t.Fatal("a row or two above the input is space; more is a gap to fill")
 	}
 	items := make([]pickItem, 30)

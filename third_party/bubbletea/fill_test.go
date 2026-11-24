@@ -58,6 +58,25 @@ func TestFillWindowKeepsTheViewOnTheBottomRow(t *testing.T) {
 	check("a shorter view keeps the bottom row", 5, 5)
 }
 
+func TestFillPointPlacesTheBlankLines(t *testing.T) {
+	r, out := fillRenderer(40, 8)
+	draw(r, "logo")
+	out.Reset()
+	draw(r, "live 1\nlive 2\n"+FillPoint+"\ninput\nstatus", "you asked")
+	want := []string{"live 1", "live 2", "", "", "", "input", "status"}
+	if strings.Join(r.lastRenderedLines, "|") != strings.Join(want, "|") {
+		t.Fatalf("lines %q, want %q", r.lastRenderedLines, want)
+	}
+	if strings.Contains(out.String(), FillPoint) {
+		t.Fatal("the fill point is never drawn")
+	}
+	draw(r, FillPoint+"\ninput\nstatus", "live 1", "live 2")
+	want = []string{"", "", "", "input", "status"} // rows 4 to 8; the live lines are rows 2 and 3
+	if r.top != 3 || strings.Join(r.lastRenderedLines, "|") != strings.Join(want, "|") {
+		t.Fatalf("printed where the live lines were: top %d, lines %q", r.top, r.lastRenderedLines)
+	}
+}
+
 func TestFillWindowAfterClearAndResize(t *testing.T) {
 	r, _ := fillRenderer(40, 10)
 	draw(r, "input\nstatus", "a", "b", "c", "d")
@@ -80,8 +99,8 @@ func TestNoFillWithoutFillWindow(t *testing.T) {
 	var out bytes.Buffer
 	r := newRenderer(&out, false, 60).(*standardRenderer)
 	r.handleMessages(WindowSizeMsg{Width: 40, Height: 10})
-	draw(r, "input\nstatus", "a")
-	if r.linesRendered != 2 {
-		t.Fatalf("without FillWindow the view is its own height: %d", r.linesRendered)
+	draw(r, FillPoint+"\ninput\nstatus", "a")
+	if r.linesRendered != 2 || strings.Contains(out.String(), FillPoint) {
+		t.Fatalf("without FillWindow the view is its own height, fill point unseen: %d", r.linesRendered)
 	}
 }

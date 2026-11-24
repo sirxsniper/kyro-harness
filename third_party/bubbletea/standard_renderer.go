@@ -186,12 +186,24 @@ func (r *standardRenderer) flush() {
 
 	newLines := strings.Split(r.buf.String(), "\n")
 
+	// FillWindow: the blank lines go where the view marks FillPoint.
+	fillAt := 0
+	for i, line := range newLines {
+		if line == FillPoint {
+			fillAt = i
+			newLines = append(newLines[:i], newLines[i+1:]...)
+			break
+		}
+	}
+
 	// If we know the output's height, we can use it to determine how many
 	// lines we can render. We drop lines from the top of the render buffer if
 	// necessary, as we can't navigate the cursor into the terminal's scrollback
 	// buffer.
 	if r.height > 0 && len(newLines) > r.height {
-		newLines = newLines[len(newLines)-r.height:]
+		cut := len(newLines) - r.height
+		newLines = newLines[cut:]
+		fillAt = max(fillAt-cut, 0)
 	}
 
 	flushQueuedMessages := len(r.queuedMessageLines) > 0 && !r.altScreenActive
@@ -207,7 +219,10 @@ func (r *standardRenderer) flush() {
 	}
 	if filling {
 		if room := r.height - r.top - printedRows; room > len(newLines) {
-			newLines = append(make([]string, room-len(newLines)), newLines...)
+			padded := make([]string, 0, room)
+			padded = append(padded, newLines[:fillAt]...)
+			padded = append(padded, make([]string, room-len(newLines))...)
+			newLines = append(padded, newLines[fillAt:]...)
 		}
 	}
 

@@ -342,7 +342,7 @@ func (m *model) header(w int) string {
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	_, cmd := m.update(msg)
 	if m.sized && m.work == nil && !m.running && time.Since(m.lastReflow) > 300*time.Millisecond &&
-		m.hiddenGap(lipgloss.Height(m.view())) {
+		m.hiddenGap(viewRows(m.view())) {
 		// A menu or panel that pushed the conversation into the scrollback
 		// has closed: redraw so the conversation fills the window again.
 		cmd = tea.Batch(cmd, m.reflow())
@@ -1254,9 +1254,14 @@ func (m *model) viewPicker() string {
 func (m *model) View() string {
 	s := m.view()
 	if m.work == nil || m.perm != nil || m.ask != nil {
-		m.track(lipgloss.Height(s))
+		m.track(viewRows(s))
 	}
 	return s
+}
+
+// viewRows is how many rows a view takes on the screen.
+func viewRows(s string) int {
+	return lipgloss.Height(s) - strings.Count(s, tea.FillPoint)
 }
 
 func (m *model) view() string {
@@ -1283,6 +1288,9 @@ func (m *model) view() string {
 			b.WriteString("  " + spin + " " + who + lipgloss.NewStyle().Foreground(col).Bold(true).Render(label(t.Tool)) + "  " + truncate(t.Summary, m.width-24) + sDim.Render(fmt.Sprintf("  %ds", int(time.Since(m.toolStart).Seconds()))) + "\n")
 		}
 	}
+	// The reply being written sits under the conversation, where it will be
+	// printed; the blank rows go below it and the rest stays at the bottom.
+	b.WriteString(tea.FillPoint + "\n")
 	if panel := m.flowPanel(); panel != "" {
 		b.WriteString(panel + "\n")
 	}

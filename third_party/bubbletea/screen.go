@@ -37,6 +37,13 @@ func FillWindow() Msg {
 // fillWindowMsg is an internal message that turns on FillWindow.
 type fillWindowMsg struct{}
 
+// FillPoint, on a line of its own in the view, is where FillWindow puts its
+// blank lines: what is above it stays just under the printed lines, as if it
+// were printed already, and what is below it stays on the window's bottom
+// rows. Without it the blank lines go above the whole view. The renderer
+// never draws this line.
+const FillPoint = "\x1b]8888;fill-point\x07"
+
 // EnterAltScreen is a special command that tells the Bubble Tea program to
 // enter the alternate screen buffer.
 //
