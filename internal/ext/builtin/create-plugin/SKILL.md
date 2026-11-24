@@ -15,7 +15,7 @@ A plugin is a folder Kyro installs as one piece: skills you load when a task nee
 
 ## Where it goes
 
-- While you build it: its own folder, `<name>/`, where the user wants it (a sibling of the project, or their own projects folder). Ask only when it is really unclear. It is usually its own git repository, which is how others install it: `kyro plugin add <git URL>`.
+- While you build it: its own folder, `<name>/`, where the user wants it (a sibling of the project, or their own projects folder). Ask only when it is really unclear. To share it through git, make the folder a repository (`git init`, then commit) so others can run `kyro plugin add <git URL>` once it is pushed; never push it yourself.
 - For one repository's team: `.kyro/plugins/<name>/` inside it, committed with the code and used once the folder is trusted. `kyro plugin add <folder> --project` puts a copy there.
 - `~/.kyro/plugins/<name>/` is where `kyro plugin add` installs it for the user. Do not write there yourself: installing shows the user what will run and asks first.
 
@@ -57,7 +57,7 @@ Leave out `hooks` and `mcp_servers` unless the plugin needs them; most plugins n
 
 **Skills.** Exactly like any other skill: load `create-skill` and follow it. The description decides whether a skill is ever used. A project's or the user's skill of the same name replaces a plugin's, so give each a specific name (`changelog-entry`, not `entry`).
 
-**Commands.** Read one of Kyro's own (`/review`, `/commit`) for the shape: numbered steps, then "Done when …".
+**Commands.** Shape them like Kyro's built-in ones (they live inside Kyro, so there is no file to read): what to do with `$ARGUMENTS`, a few numbered steps, then "Done when …" naming what proves it is finished.
 
 ```markdown
 ---
@@ -66,7 +66,12 @@ flow: quick              # quick, tasks or workflow: how much the work needs pla
 agent: reviewer          # optional: run in a subagent with a clean context (reviewer, critic, explorer)
 tools: [read_file, glob, grep_search, edit, "run_shell_command:git"]   # optional: limit the tools
 ---
-<instructions; $ARGUMENTS is what the user typed after the command, $TARGET the same or "the current changes">
+<what to do with $ARGUMENTS, what the user typed after the command; $TARGET is the same, or "the current changes" when nothing was typed>
+
+1. <step>
+2. <step>
+
+Done when <what proves it is finished>.
 ```
 
 `"run_shell_command:git"` allows only shell commands that start with `git`. A command that limits its tools and relies on one of the plugin's skills must list `skill` too. A user's or project's command of the same name wins over the plugin's.
@@ -90,7 +95,7 @@ tools: [read_file, glob, grep_search, edit, "run_shell_command:git"]   # optiona
 
 ## Test it
 
-1. Validate: `kyro plugin add ./<name>` shows what it adds and any problem with `plugin.json`, and asks before installing. Run it with `-y` only when the user asked you to install it, and say what it runs; otherwise give them the command. Add `--project` for a project plugin.
+1. Validate: `kyro plugin add ./<name>` shows what it adds and any problem with `plugin.json`, then asks before installing. Run from your shell tool it has no terminal to ask on, so it shows everything and stops without installing: that is the way to check a plugin. Install it (`-y`) only when the user asked you to, and say what it runs; otherwise give them the command. Add `--project` for a project plugin.
 2. Plugins load when Kyro starts, so start a new session: `/plugins` shows each part, warnings and each server's state; `/skills`, `/hooks` and `/mcp` show them among the rest.
 3. Try every part: type the command (or `kyro --trust -p "/<command> …"`), ask for a task the skill should catch, make a tool call the hook matches, call a server's tool.
 4. After changing the folder, `kyro plugin update <name>` copies the change in; it asks again when the hooks, the servers or the files they run changed.
