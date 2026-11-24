@@ -111,8 +111,11 @@ func (m *model) runningPanel(inWorkflow bool) string {
 		}
 		if !it.Running {
 			mark, now = sOK.Render(glyphOK), it.State
-			if strings.HasPrefix(it.State, "exited") && it.Exit != 0 || it.State == "failed" {
+			switch {
+			case strings.HasPrefix(it.State, "exited") && it.Exit != 0 || it.State == "failed":
 				mark = sBad.Render(glyphFail)
+			case it.State == "stopped":
+				mark = sWarn.Render("■")
 			}
 		}
 		left := mark + " " + sWhite.Render(fmt.Sprintf("%-8s", it.Name())) + " " + sWhite.Render(truncate(what, inner/3)) + "  " + sDim.Render(truncate(untab(now), inner/3))

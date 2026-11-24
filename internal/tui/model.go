@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -160,6 +161,7 @@ type model struct {
 	input        *inputState
 	work         *workView   // the full-screen work view, when open
 	ticking      bool        // the screen timer is running
+	fromSettings bool        // a model picker opened from /settings returns there
 	altOn        atomic.Bool // the work view is on the alternate screen: hold prints
 	height       int
 	printMu      sync.Mutex
@@ -829,6 +831,19 @@ func (m *model) completeCommand() bool {
 	if len(names) == 0 {
 		return false
 	}
+	// The commands people reach for most come first: /e Tab is /exit, /q
+	// Tab is /quit, /s Tab is /settings.
+	first := map[string]int{"exit": 1, "quit": 1, "settings": 2, "help": 3, "model": 4}
+	sort.SliceStable(names, func(i, j int) bool {
+		pi, pj := first[names[i]], first[names[j]]
+		if pi == 0 {
+			pi = 99
+		}
+		if pj == 0 {
+			pj = 99
+		}
+		return pi < pj
+	})
 	idx := 0
 	if cycling {
 		idx = (m.tabIdx + 1) % len(names)

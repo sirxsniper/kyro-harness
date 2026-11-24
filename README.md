@@ -259,7 +259,7 @@ Kyro uses up to three models: the **main** model, a **vision** model that descri
 
 Before the context window fills, Kyro trims old tool output, then summarises older turns and keeps the latest ones word for word, even in the middle of one long task, carrying the request over exactly. Sizes are measured against the server's own token counts, and if a server still refuses a prompt as too long, Kyro learns its real limit, compacts and carries on. `/settings` → Context window caps the window below what the server reports; `/context` shows what fills it and `/compact` does it on demand.
 
-API keys live in the system key store (macOS Keychain, Linux Secret Service) or in environment variables, never in settings files. Nothing leaves your machine except calls to the model you chose and, for web search, Exa.
+API keys live in the system key store (macOS Keychain, Linux Secret Service) or in environment variables; where there is no key store (Windows, or Linux without `secret-tool`) they go in `~/.kyro/keys.json`, readable only by you. Never in settings files. Nothing leaves your machine except calls to the model you chose and, for web search, Exa.
 
 ## Code intelligence
 

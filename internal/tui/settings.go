@@ -141,8 +141,10 @@ func (m *model) configItem(key string) tea.Cmd {
 			return tea.Batch(m.save(), m.say("Default mode: "+strings.Title(s.Mode), "ok"), m.back())
 		}}
 	case "model":
+		m.fromSettings = true
 		return m.cmdModel("")
 	case "vision":
+		m.fromSettings = true
 		return m.cmdModel("vision")
 	case "agents":
 		var items []pickItem
@@ -212,9 +214,9 @@ func (m *model) configItem(key string) tea.Cmd {
 			all = fmt.Sprintf("all %dk the server reports", reported/1000)
 		}
 		items := []pickItem{{"All of it", all, 0}}
-		for _, n := range []int{32768, 65536, 131072, 262144} {
+		for _, n := range []int{32000, 64000, 128000, 256000} { // round figures, as the status bar shows them
 			if reported == 0 || n < reported {
-				items = append(items, pickItem{fmt.Sprintf("%dk", n/1024), "compacts sooner; shorter prompts are faster on local hardware", n})
+				items = append(items, pickItem{fmt.Sprintf("%dk", n/1000), "compacts sooner; shorter prompts are faster on local hardware", n})
 			}
 		}
 		m.pick = &picker{title: "Context window Kyro uses", items: items, onPick: func(it pickItem) tea.Cmd {
@@ -222,7 +224,7 @@ func (m *model) configItem(key string) tea.Cmd {
 			m.a.SetContextLimit(s.ContextLimit)
 			msg := "Context window: all the server reports."
 			if s.ContextLimit > 0 {
-				msg = fmt.Sprintf("Context window: at most %dk tokens.", s.ContextLimit/1024)
+				msg = fmt.Sprintf("Context window: at most %dk tokens.", s.ContextLimit/1000)
 			}
 			return tea.Batch(m.save(), m.say(msg, "ok"), m.back())
 		}}
@@ -432,4 +434,13 @@ func (m *model) configRules() tea.Cmd {
 		return m.say("Removed the project rule for "+permission.Describe(v[2])+".", "ok")
 	}}
 	return nil
+}
+
+// afterSettingsPick goes back to /settings when the pick was opened from it.
+func (m *model) afterSettingsPick(c tea.Cmd) tea.Cmd {
+	if !m.fromSettings {
+		return c
+	}
+	m.fromSettings = false
+	return tea.Batch(c, m.back())
 }

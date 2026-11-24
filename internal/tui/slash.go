@@ -245,7 +245,7 @@ func (m *model) cmdModel(args string) tea.Cmd {
 				if err := o.SetVision(c); err != nil {
 					return m.say("Cannot use it: "+err.Error(), "error")
 				}
-				return m.say("Vision model: "+c.Provider+"/"+c.Info.ID, "ok")
+				return m.afterSettingsPick(m.say("Vision model: "+c.Provider+"/"+c.Info.ID, "ok"))
 			}
 			mm, err := o.UseModel(c)
 			if err != nil {
@@ -253,7 +253,7 @@ func (m *model) cmdModel(args string) tea.Cmd {
 			}
 			m.a.SetModel(mm)
 			m.stats = m.a.Stats()
-			return m.say("Model: "+c.Provider+"/"+c.Info.ID+contextNote(c.Info), "ok")
+			return m.afterSettingsPick(m.say("Model: "+c.Provider+"/"+c.Info.ID+contextNote(c.Info), "ok"))
 		}})
 	}
 }
@@ -304,7 +304,7 @@ func (m *model) contextView() string {
 	free := barW - lipgloss.Width(used)
 	bar := used + sDim.Render(strings.Repeat("░", max(free, 0)))
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s  %s of %s used %s\n\n", sBold.Render("Context"), kfmt(r.Used), kfmt(r.Window), sDim.Render(fmt.Sprintf("· window read from the server · compacts at %s", kfmt(r.CompactAt))))
+	fmt.Fprintf(&b, "%s  %s of %s used %s\n\n", sBold.Render("Context"), kfmt(r.Used), kfmt(r.Window), sDim.Render(fmt.Sprintf("· %s · compacts at %s", map[bool]string{true: "window read from the server", false: "window capped in /settings"}[m.o.Settings.ContextLimit == 0], kfmt(r.CompactAt))))
 	b.WriteString(bar + "\n\n")
 	row := func(c lipgloss.TerminalColor, name string, n int) {
 		fmt.Fprintf(&b, "%s %-28s %8s\n", lipgloss.NewStyle().Foreground(c).Render("■"), name, sDim.Render(kfmt(n)))

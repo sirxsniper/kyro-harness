@@ -140,11 +140,13 @@ func (m *model) testServer(base, key, name string) tea.Cmd {
 func (m *model) saveServer(base, key, name string, models []provider.ModelInfo) tea.Cmd {
 	s := m.o.Settings
 	p := config.Provider{Name: name, Kind: "openai", BaseURL: base}
+	keyMsg := ""
 	if key != "" {
 		if err := config.SetKey(name, key); err != nil {
 			return m.say("Could not store the key: "+err.Error(), "error")
 		}
 		p.KeyName = name
+		keyMsg = " The key is kept in " + config.KeyStore() + "."
 	}
 	s.UpsertProvider(p)
 	if err := s.Save(); err != nil {
@@ -157,7 +159,7 @@ func (m *model) saveServer(base, key, name string, models []provider.ModelInfo) 
 		}
 		m.a.SetModel(mm)
 		m.stats = m.a.Stats()
-		return m.say(fmt.Sprintf("Connected to %s · %s · %s. Type what you want done.", name, mi.ID, mi.Summary()), "ok")
+		return m.say(fmt.Sprintf("Connected to %s · %s · %s. Type what you want done.", name, mi.ID, mi.Summary())+keyMsg, "ok")
 	}
 	if len(models) == 1 {
 		return use(models[0])
