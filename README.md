@@ -316,7 +316,7 @@ description: Cut a release: version bump, changelog, tag.
 
 **Themes.** `/settings` → Theme switches at once and remembers the choice. Three come built in: `kyro` (the default), `mono` (quiet greys with one blue accent) and `ember` (warm amber on deep brown-black). Every colour has a shade for light terminals and one for dark, and text in `mono` and `ember` keeps at least 4.5:1 contrast on both.
 
-Your own theme is a file in `~/.kyro/themes/<name>.json`, listed under Theme beside the built-in ones. Give only the roles you want to change; the rest come from `kyro`. The roles are `accent`, `brand`, `light`, `text`, `dim`, `faint`, `ok`, `bad`, `warn`, `line`, `track`, `user_bg`, `selection_bg`, `info_bg`, `warn_bg`, `panel_bg`, `code_bg`, `diff_add_bg`, `diff_remove_bg`, `full_bg`, `auto_bg`, `ask_bg`, `full_pill_bg`, `full_pill_fg`, `cyan`, `purple` and `orange`. Colours are `#rrggbb` (or a 0–255 terminal colour number).
+Your own theme is a file in `~/.kyro/themes/<name>.json`, listed under Theme beside the built-in ones (plugins can bring themes too). Give only the roles you want to change; the rest come from `kyro`. The roles are `accent`, `brand`, `light`, `text`, `dim`, `faint`, `ok`, `bad`, `warn`, `line`, `track`, `user_bg`, `selection_bg`, `info_bg`, `warn_bg`, `panel_bg`, `code_bg`, `diff_add_bg`, `diff_remove_bg`, `full_bg`, `auto_bg`, `ask_bg`, `full_pill_bg`, `full_pill_fg`, `cyan`, `purple` and `orange`. Colours are `#rrggbb` (or a 0–255 terminal colour number).
 
 ```json
 {

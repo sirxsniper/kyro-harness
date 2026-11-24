@@ -64,7 +64,7 @@ Leave out `hooks` and `mcp_servers` unless the plugin needs them; most plugins n
 description: <shown in the / menu>
 flow: quick              # quick, tasks or workflow: how much the work needs planning
 agent: reviewer          # optional: run in a subagent with a clean context (reviewer, critic, explorer)
-tools: [read_file, glob, grep_search, edit, "run_shell_command:git"]   # optional: limit the tools
+tools: [read_file, glob, grep_search, edit, skill, verify, "run_shell_command:git"]   # optional: limit the tools
 ---
 <what to do with $ARGUMENTS, what the user typed after the command; $TARGET is the same, or "the current changes" when nothing was typed>
 
@@ -74,7 +74,7 @@ tools: [read_file, glob, grep_search, edit, "run_shell_command:git"]   # optiona
 Done when <what proves it is finished>.
 ```
 
-`"run_shell_command:git"` allows only shell commands that start with `git`. A command that limits its tools and relies on one of the plugin's skills must list `skill` too. A user's or project's command of the same name wins over the plugin's.
+`"run_shell_command:git"` allows only shell commands that start with `git`. A command that limits its tools must still list what its steps need: `skill` to load the plugin's skill, and `verify` when it changes files, since work is only done once verify passes. A user's or project's command of the same name wins over the plugin's.
 
 **Hooks.** Each runs through the shell in the user's project folder, gets the event as JSON on stdin (`event`, `root`, `tool`, `args`, and `result` after a tool) and has 30 seconds. The environment has `KYRO_HOOK_EVENT`, `KYRO_TOOL`, `KYRO_PROJECT_DIR` and `KYRO_PLUGIN_DIR`, the plugin's own folder.
 - `pre_tool` exit code 2 blocks the call; what it prints on stderr is the reason the model reads, so say what to do instead.
@@ -84,7 +84,7 @@ Done when <what proves it is finished>.
 
 **MCP servers.** A command Kyro starts in the project folder, or a URL. `${KYRO_PLUGIN_DIR}` in the command, arguments, environment, URL or headers becomes the plugin's folder; `${NAME}` reads the user's environment variable `NAME`, which is how keys stay out of the plugin. A server named like one the user or project already has is left out, so pick a distinctive name. Its tools appear as `<server>__<tool>`.
 
-**Themes.** `themes/<name>.json` in the same format as the theme files in `~/.kyro/themes/`; Kyro offers them with the others.
+**Themes.** `themes/<name>.json` in the format of a theme in `~/.kyro/themes/`: a `description` and `colours`, each role (`accent`, `text`, `dim`, `ok`, `bad`, `warn`, `user_bg`, …) with a `light` and a `dark` shade as `#rrggbb`; roles left out come from the default theme. `/settings` → Theme lists them after the user's own, and a built-in or user theme of the same name wins.
 
 ## Safety
 

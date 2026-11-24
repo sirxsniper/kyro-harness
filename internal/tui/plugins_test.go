@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
@@ -104,5 +105,40 @@ func TestPluginsScreen(t *testing.T) {
 	empty := &model{o: Options{Settings: &config.Settings{}}}
 	if !strings.Contains(ansi.Strip(empty.pluginsView(80)), "No plugins yet.") || empty.configPlugins() == nil {
 		t.Fatal("no plugins")
+	}
+}
+
+func TestPluginThemes(t *testing.T) {
+	home, user := t.TempDir(), t.TempDir()
+	t.Setenv("KYRO_HOME", home)
+	defer func() { pluginThemes = nil; applyTheme(builtinThemes[0]) }()
+	write := func(path, text string) {
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		os.WriteFile(path, []byte(text), 0o644)
+	}
+	write(filepath.Join(user, "kit", "plugin.json"), `{"name": "kit"}`)
+	write(filepath.Join(user, "kit", "themes", "dusk.json"), `{"description": "evening blues", "colours": {"accent": {"light": "#123456", "dark": "#654321"}}}`)
+	write(filepath.Join(user, "kit", "themes", "mine.json"), `{"colours": {}}`)
+	write(filepath.Join(user, "kit", "themes", "mono.json"), `{"colours": {}}`)
+	write(filepath.Join(home, "themes", "mine.json"), `{"description": "the user's", "colours": {}}`)
+	ex := ext.New(t.TempDir(), "", "/bin/sh")
+	ex.Plugins.Load(user, "", nil)
+
+	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
+	newModel(Options{Agent: a, Root: t.TempDir(), Ext: ex, Settings: &config.Settings{Theme: "dusk"}})
+	if activeTheme != "dusk" || cAccent.Dark != "#654321" {
+		t.Fatalf("a plugin's theme chosen in the settings applies at start: %s %v", activeTheme, cAccent)
+	}
+	by := map[string]Theme{}
+	var names []string
+	for _, th := range listThemes() {
+		by[th.Name] = th
+		names = append(names, th.Name)
+	}
+	if by["dusk"].Description != "evening blues · plugin kit" || by["mine"].Description != "the user's" {
+		t.Fatalf("themes = %v (dusk %q, mine %q)", names, by["dusk"].Description, by["mine"].Description)
+	}
+	if n := strings.Count(strings.Join(names, ","), "mono"); n != 1 || names[len(names)-1] != "dusk" {
+		t.Fatalf("the built-in and user themes win over a plugin's of the same name, and plugins come last: %v", names)
 	}
 }

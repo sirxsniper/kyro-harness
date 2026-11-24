@@ -132,6 +132,24 @@ func (t Theme) role(name string) (Shade, bool) {
 // themesDir holds the user's own themes.
 func themesDir() string { return config.Path("themes") }
 
+// pluginThemes gives the theme files of the plugins in use, each a
+// themes/<name>.json in its plugin. They come after the user's own themes;
+// a built-in or user theme of the same name wins.
+var pluginThemes func() []string
+
+// pluginThemeFile finds a plugin's theme file by the theme's name.
+func pluginThemeFile(name string) string {
+	if pluginThemes == nil {
+		return ""
+	}
+	for _, f := range pluginThemes() {
+		if filepath.Base(f) == name+".json" {
+			return f
+		}
+	}
+	return ""
+}
+
 // loadTheme finds a built-in theme or reads ~/.kyro/themes/<name>.json.
 func loadTheme(name string) (Theme, error) {
 	name = strings.TrimSpace(name)
@@ -147,6 +165,9 @@ func loadTheme(name string) (Theme, error) {
 		return Theme{}, errors.New("no theme called " + name)
 	}
 	b, err := os.ReadFile(filepath.Join(themesDir(), name+".json"))
+	if f := pluginThemeFile(name); err != nil && f != "" {
+		b, err = os.ReadFile(f)
+	}
 	if err != nil {
 		return Theme{}, errors.New("no theme called " + name)
 	}
@@ -168,7 +189,8 @@ func setTheme(name string) error {
 	return nil
 }
 
-// listThemes returns the built-in themes, then the user's own, by name.
+// listThemes returns the built-in themes, then the user's own, by name, then
+// the plugins'.
 func listThemes() []Theme {
 	out := append([]Theme(nil), builtinThemes...)
 	entries, _ := os.ReadDir(themesDir())
@@ -186,7 +208,31 @@ func listThemes() []Theme {
 		}
 	}
 	sort.Slice(user, func(i, j int) bool { return user[i].Name < user[j].Name })
-	return append(out, user...)
+	out = append(out, user...)
+	if pluginThemes != nil {
+		for _, f := range pluginThemes() {
+			n := strings.TrimSuffix(filepath.Base(f), ".json")
+			if t, err := loadTheme(n); err == nil && pluginThemeFile(n) == f && !isBuiltinTheme(n) && !hasTheme(out, n) {
+				from := "plugin " + filepath.Base(filepath.Dir(filepath.Dir(f)))
+				if t.Description == "" {
+					t.Description = from
+				} else {
+					t.Description += " · " + from
+				}
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+func hasTheme(list []Theme, name string) bool {
+	for _, t := range list {
+		if t.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func isBuiltinTheme(name string) bool {

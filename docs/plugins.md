@@ -67,7 +67,7 @@ changelog/
 - **Commands** join the `/` menu. Yours and the project's win over a plugin's of the same name.
 - **Hooks** run after yours and the project's, in the project folder, with the event as JSON on stdin. They also get `KYRO_PLUGIN_DIR`, the plugin's folder, so `"$KYRO_PLUGIN_DIR/scripts/check.sh"` runs the plugin's own script. A `pre_tool` hook that exits with 2 blocks the call.
 - **MCP servers** start with the others. `${KYRO_PLUGIN_DIR}` in the command, arguments, environment, URL or headers is replaced by the plugin's folder; `${NAME}` reads your environment, so keys never sit in the plugin. A server named like one of yours or the project's is left out, with a notice: yours is used.
-- **Themes**: the plugin's `themes/*.json` files are offered with the other themes.
+- **Themes**: each `themes/<name>.json` is a theme in the same format as one in `~/.kyro/themes/`. `/settings` → Theme lists them after your own; a built-in theme or one of yours with the same name wins.
 
 ## Installing, updating, removing
 
@@ -111,7 +111,7 @@ changelog/
 ```markdown
 ---
 description: Add a changelog entry for the current changes
-tools: [read_file, glob, grep_search, edit, skill, "run_shell_command:git"]
+tools: [read_file, glob, grep_search, edit, skill, verify, "run_shell_command:git"]
 ---
 Add a changelog entry for $TARGET.
 
@@ -121,6 +121,8 @@ Add a changelog entry for $TARGET.
 
 Done when CHANGELOG.md has the new entry at the top.
 ```
+
+A command that limits its `tools` must list what its steps use: `skill` to load a skill, and `verify` when it changes files, because work is only done once verify passes.
 
 ### Example: a rule enforced by a hook
 

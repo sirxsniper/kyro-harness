@@ -204,6 +204,9 @@ func (m *model) nextQuestion() {
 }
 
 func newModel(o Options) *model {
+	if o.Ext != nil {
+		pluginThemes = o.Ext.Plugins.ThemeFiles
+	}
 	if o.Settings != nil && o.Settings.Theme != "" {
 		if err := setTheme(o.Settings.Theme); err != nil {
 			o.StartNotice = strings.TrimSpace(o.StartNotice + " " + err.Error() + "; using the kyro theme.")
