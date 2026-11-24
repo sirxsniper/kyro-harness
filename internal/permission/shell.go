@@ -1,0 +1,767 @@
+package permission
+
+import (
+	"errors"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// Finding is the judgement on one simple command of a shell line.
+type Finding struct {
+	Category Category
+	Reason   string
+	Detail   string // the simple command as written, redirections included
+
+	readOnly bool     // clearly read-only (allowed without asking in Ask mode)
+	cmdText  string   // the command without its redirections
+	effText  string   // the command from its real command word on (after sudo, env, ...)
+	redirCat Category // what the redirections alone do
+}
+
+// Classify parses a shell line and judges every simple command in it,
+// including those inside pipelines, lists, subshells, command and process
+// substitutions, compound commands, functions and `bash -c` strings. A line
+// that cannot be parsed yields a single unclear finding.
+func Classify(command string, root, home string) []Finding {
+	return classifyWith(command, newPathEnv(root, home))
+}
+
+const maxDepth = 8
+
+var errNotLiteral = errors.New("not a literal")
+
+const (
+	hdocOp     = syntax.Hdoc
+	dashHdocOp = syntax.DashHdoc
+	wordHdocOp = syntax.WordHdoc
+	rdrInOp    = syntax.RdrIn
+	rdrOutOp   = syntax.RdrOut
+	appOutOp   = syntax.AppOut
+	rdrClobOp  = syntax.RdrClob
+	rdrAllOp   = syntax.RdrAll
+)
+
+type classifier struct {
+	pe        *pathEnv
+	out       []Finding
+	downloads map[string]bool // files fetched from the network earlier in the line
+	depth     int
+}
+
+// scope is the shell state that matters for paths: the working directory.
+type scope struct {
+	cwd   string
+	known bool
+}
+
+// cmdCtx is the context one simple command runs in.
+type cmdCtx struct {
+	src   string
+	st    *syntax.Stmt // may be nil for commands run by find -exec and the like
+	sc    *scope
+	piped bool // standard input comes from a pipe
+	xargs bool // more arguments arrive on standard input
+}
+
+// result is the judgement on one command before redirections.
+type result struct {
+	cat     Category
+	ro      bool
+	eff     *syntax.Word // the real command word, after wrappers
+	secrets bool         // the handler already checked its arguments for secrets
+}
+
+// arg is one argument after expansion. known is false when its value depends
+// on something we cannot see (a variable, a command substitution, ...).
+type arg struct {
+	val   string
+	known bool
+	word  *syntax.Word
+}
+
+func classifyWith(command string, pe *pathEnv) (out []Finding) {
+	cl := &classifier{pe: pe, downloads: map[string]bool{}}
+	defer func() {
+		if recover() != nil {
+			out = []Finding{unclearFinding(command)}
+		}
+	}()
+	sc := &scope{cwd: pe.root, known: pe.root != ""}
+	cl.parse(command, sc)
+	return cl.out
+}
+
+func unclearFinding(detail string) Finding {
+	d := strings.TrimSpace(detail)
+	return Finding{Category: CatUnclear, Reason: reasonUnclear, Detail: d, cmdText: d}
+}
+
+func (cl *classifier) add(f Finding) {
+	if f.Reason == "" {
+		f.Reason = reasonFor(f.Category)
+	}
+	cl.out = append(cl.out, f)
+}
+
+// parse parses src as a bash script and walks it.
+func (cl *classifier) parse(src string, sc *scope) {
+	if strings.TrimSpace(src) == "" {
+		return
+	}
+	if cl.depth >= maxDepth {
+		cl.add(unclearFinding(src))
+		return
+	}
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
+	if err != nil {
+		cl.add(unclearFinding(src))
+		return
+	}
+	cl.depth++
+	defer func() { cl.depth-- }()
+	cl.stmts(src, f.Stmts, sc, false)
+}
+
+func (cl *classifier) stmts(src string, list []*syntax.Stmt, sc *scope, piped bool) {
+	for _, s := range list {
+		cl.stmt(src, s, sc, piped)
+	}
+}
+
+func (cl *classifier) stmt(src string, s *syntax.Stmt, sc *scope, piped bool) {
+	if s == nil {
+		return
+	}
+	switch x := s.Cmd.(type) {
+	case nil:
+		cl.call(src, s, nil, sc, piped)
+		return
+	case *syntax.CallExpr:
+		cl.call(src, s, x, sc, piped)
+		return
+	case *syntax.DeclClause:
+		cl.decl(src, s, x, sc)
+		return
+	case *syntax.BinaryCmd:
+		if x.Op == syntax.Pipe || x.Op == syntax.PipeAll {
+			l, r := *sc, *sc
+			cl.stmt(src, x.X, &l, piped)
+			cl.stmt(src, x.Y, &r, true)
+		} else {
+			cl.stmt(src, x.X, sc, piped)
+			cl.stmt(src, x.Y, sc, piped)
+		}
+	case *syntax.Subshell:
+		c := *sc
+		cl.stmts(src, x.Stmts, &c, piped)
+	case *syntax.Block:
+		cl.stmts(src, x.Stmts, sc, piped)
+	case *syntax.IfClause:
+		for c := x; c != nil; c = c.Else {
+			cl.stmts(src, c.Cond, sc, piped)
+			cl.stmts(src, c.Then, sc, piped)
+		}
+	case *syntax.WhileClause:
+		cl.stmts(src, x.Cond, sc, piped)
+		cl.stmts(src, x.Do, sc, piped)
+	case *syntax.ForClause:
+		switch l := x.Loop.(type) {
+		case *syntax.WordIter:
+			for _, w := range l.Items {
+				cl.subsWord(src, w, sc)
+			}
+		case *syntax.CStyleLoop:
+			cl.subsNode(src, l, sc)
+		}
+		cl.stmts(src, x.Do, sc, piped)
+	case *syntax.CaseClause:
+		cl.subsWord(src, x.Word, sc)
+		for _, it := range x.Items {
+			for _, p := range it.Patterns {
+				cl.subsWord(src, p, sc)
+			}
+			cl.stmts(src, it.Stmts, sc, piped)
+		}
+	case *syntax.FuncDecl:
+		if forkBomb(x) {
+			d := text(src, s.Pos(), stmtEnd(s))
+			cl.add(Finding{Category: CatDisaster, Detail: d, cmdText: d})
+		}
+		c := *sc
+		cl.stmt(src, x.Body, &c, false)
+	case *syntax.ArithmCmd:
+		cl.subsNode(src, x, sc)
+	case *syntax.TestClause:
+		cl.subsNode(src, x, sc)
+	case *syntax.LetClause:
+		cl.subsNode(src, x, sc)
+	case *syntax.TimeClause:
+		cl.stmt(src, x.Stmt, sc, piped)
+	case *syntax.CoprocClause:
+		c := *sc
+		cl.stmt(src, x.Stmt, &c, piped)
+	case *syntax.TestDecl:
+		cl.stmt(src, x.Body, sc, piped)
+	default:
+		cl.add(unclearFinding(text(src, s.Pos(), stmtEnd(s))))
+	}
+	// Redirections on a compound command apply to all of it.
+	if len(s.Redirs) > 0 {
+		for _, r := range s.Redirs {
+			cl.subsWord(src, r.Word, sc)
+			cl.subsWord(src, r.Hdoc, sc)
+		}
+		cat, writes := cl.redirects(s.Redirs, sc)
+		if writes || rank(cat) > rank(CatShell) {
+			d := text(src, s.Pos(), stmtEnd(s))
+			if cat == "" {
+				cat = CatShell
+			}
+			cl.add(Finding{Category: cat, Detail: d, cmdText: d, redirCat: cat})
+		}
+	}
+}
+
+// subsWord walks command and process substitutions inside a word.
+func (cl *classifier) subsWord(src string, w *syntax.Word, sc *scope) {
+	if w == nil {
+		return
+	}
+	cl.subsNode(src, w, sc)
+}
+
+func (cl *classifier) subsNode(src string, n syntax.Node, sc *scope) {
+	syntax.Walk(n, func(x syntax.Node) bool {
+		switch x := x.(type) {
+		case *syntax.CmdSubst:
+			c := *sc
+			cl.stmts(src, x.Stmts, &c, false)
+			return false
+		case *syntax.ProcSubst:
+			// >(cmd) feeds the outer command's output into cmd.
+			c := *sc
+			cl.stmts(src, x.Stmts, &c, x.Op == syntax.CmdOut)
+			return false
+		}
+		return true
+	})
+}
+
+// text returns the trimmed source between two positions.
+func text(src string, a, b syntax.Pos) string {
+	s, e := int(a.Offset()), int(b.Offset())
+	if s < 0 || e > len(src) || s > e {
+		return ""
+	}
+	return strings.TrimSpace(src[s:e])
+}
+
+// stmtEnd is where a statement ends, its trailing ; or & left out.
+func stmtEnd(s *syntax.Stmt) syntax.Pos {
+	if s.Semicolon.IsValid() {
+		return s.Semicolon
+	}
+	return s.End()
+}
+
+// stmtText is the simple command with its redirections (heredoc bodies left
+// out).
+func stmtText(src string, st *syntax.Stmt, ce *syntax.CallExpr) string {
+	var start, end syntax.Pos
+	set := func(a, b syntax.Pos) {
+		if !start.IsValid() || a.Offset() < start.Offset() {
+			start = a
+		}
+		if !end.IsValid() || b.Offset() > end.Offset() {
+			end = b
+		}
+	}
+	if ce != nil && (len(ce.Args) > 0 || len(ce.Assigns) > 0) {
+		set(ce.Pos(), ce.End())
+	}
+	for _, r := range st.Redirs {
+		if r.Word != nil {
+			set(r.Pos(), r.Word.End())
+		}
+	}
+	if !start.IsValid() {
+		return ""
+	}
+	return text(src, start, end)
+}
+
+func (cl *classifier) cfg(sc *scope) *expand.Config {
+	pe := cl.pe
+	return &expand.Config{
+		Env: expand.FuncEnviron(func(name string) string {
+			switch name {
+			case "HOME":
+				return pe.home
+			case "TMPDIR":
+				return os.TempDir()
+			case "PWD":
+				if sc.known {
+					return sc.cwd
+				}
+			}
+			return ""
+		}),
+		NoUnset:   true,
+		ProcSubst: func(*syntax.ProcSubst) (string, error) { return "", errNotLiteral },
+	}
+}
+
+func fields(cfg *expand.Config, w *syntax.Word) (fs []string, ok bool) {
+	defer func() {
+		if recover() != nil {
+			fs, ok = nil, false
+		}
+	}()
+	fs, err := expand.Fields(cfg, w)
+	return fs, err == nil
+}
+
+// argv expands words into arguments the way bash would (brace and tilde
+// expansion, quote removal), without running anything or globbing.
+func argv(cfg *expand.Config, words []*syntax.Word) []arg {
+	var out []arg
+	for _, w := range words {
+		fs, ok := fields(cfg, w)
+		if !ok {
+			out = append(out, arg{word: w})
+			continue
+		}
+		for _, f := range fs {
+			out = append(out, arg{val: f, known: true, word: w})
+		}
+	}
+	return out
+}
+
+// wordArg expands a single word (a redirection target, say).
+func wordArg(cfg *expand.Config, w *syntax.Word) arg {
+	if w == nil {
+		return arg{}
+	}
+	fs, ok := fields(cfg, w)
+	if !ok || len(fs) != 1 {
+		return arg{word: w}
+	}
+	return arg{val: fs[0], known: true, word: w}
+}
+
+func document(cfg *expand.Config, w *syntax.Word) (s string, ok bool) {
+	defer func() {
+		if recover() != nil {
+			s, ok = "", false
+		}
+	}()
+	if w == nil {
+		return "", true
+	}
+	s, err := expand.Document(cfg, w)
+	return s, err == nil
+}
+
+// call judges one simple command (or a statement made of redirections only).
+func (cl *classifier) call(src string, st *syntax.Stmt, ce *syntax.CallExpr, sc *scope, piped bool) {
+	// Substitutions run first, in a copy of the shell state.
+	if ce != nil {
+		for _, a := range ce.Assigns {
+			cl.subsNode(src, a, sc)
+		}
+		for _, w := range ce.Args {
+			cl.subsWord(src, w, sc)
+		}
+	}
+	for _, r := range st.Redirs {
+		cl.subsWord(src, r.Word, sc)
+		cl.subsWord(src, r.Hdoc, sc)
+	}
+	f := Finding{Detail: stmtText(src, st, ce)}
+	if ce != nil && (len(ce.Args) > 0 || len(ce.Assigns) > 0) {
+		f.cmdText = text(src, ce.Pos(), ce.End())
+	}
+	redirCat, writes := cl.redirects(st.Redirs, sc)
+	f.redirCat = redirCat
+
+	if ce == nil || len(ce.Args) == 0 {
+		// Plain assignments and bare redirections.
+		f.Category = stricter(CatShell, redirCat)
+		f.readOnly = !writes && f.Category == CatShell && harmlessAssigns(ce)
+		cl.add(f)
+		return
+	}
+	cx := &cmdCtx{src: src, st: st, sc: sc, piped: piped}
+	res := cl.command(argv(cl.cfg(sc), ce.Args), cx)
+	if res.eff != nil {
+		f.effText = text(src, res.eff.Pos(), ce.End())
+	}
+	if res.cat == "" {
+		res.cat = CatShell
+	}
+	f.Category = stricter(res.cat, redirCat)
+	f.readOnly = res.ro && !writes && len(ce.Assigns) == 0 && f.Category == CatShell
+	cl.add(f)
+}
+
+// Variables whose value changes what later commands run.
+var riskyVars = map[string]bool{
+	"PATH": true, "LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "DYLD_INSERT_LIBRARIES": true,
+	"DYLD_LIBRARY_PATH": true, "BASH_ENV": true, "ENV": true, "IFS": true, "PROMPT_COMMAND": true,
+	"PS4": true, "SHELLOPTS": true, "BASHOPTS": true, "CDPATH": true, "GIT_SSH_COMMAND": true,
+	"GIT_PAGER": true, "PAGER": true, "EDITOR": true, "VISUAL": true,
+}
+
+func harmlessAssigns(ce *syntax.CallExpr) bool {
+	if ce == nil {
+		return true
+	}
+	for _, a := range ce.Assigns {
+		if a.Name == nil || riskyVars[a.Name.Value] {
+			return false
+		}
+	}
+	return true
+}
+
+// decl judges export, declare, local, readonly and typeset.
+func (cl *classifier) decl(src string, st *syntax.Stmt, d *syntax.DeclClause, sc *scope) {
+	for _, a := range d.Args {
+		cl.subsNode(src, a, sc)
+	}
+	for _, r := range st.Redirs {
+		cl.subsWord(src, r.Word, sc)
+		cl.subsWord(src, r.Hdoc, sc)
+	}
+	names, dumpFlag, flags := 0, false, 0
+	for _, a := range d.Args {
+		if a.Name != nil {
+			names++
+			continue
+		}
+		lit := ""
+		if a.Value != nil {
+			lit = a.Value.Lit()
+		}
+		if strings.HasPrefix(lit, "-") || strings.HasPrefix(lit, "+") {
+			flags++
+			if strings.ContainsAny(lit, "px") {
+				dumpFlag = true
+			}
+		} else {
+			names++
+		}
+	}
+	cat := CatShell
+	switch d.Variant.Value {
+	case "export":
+		if names == 0 {
+			cat = CatSecrets // prints every exported variable
+		}
+	case "declare", "typeset":
+		if names == 0 && (flags == 0 || dumpFlag) {
+			cat = CatSecrets
+		}
+	}
+	redirCat, _ := cl.redirects(st.Redirs, sc)
+	t := text(src, st.Pos(), stmtEnd(st))
+	cl.add(Finding{
+		Category: stricter(cat, redirCat),
+		Detail:   t,
+		cmdText:  text(src, d.Pos(), d.End()),
+		redirCat: redirCat,
+	})
+}
+
+// redirects judges a statement's redirections: what they write, what they
+// read and whether they touch real files.
+func (cl *classifier) redirects(rs []*syntax.Redirect, sc *scope) (cat Category, writes bool) {
+	if len(rs) == 0 {
+		return "", false
+	}
+	cfg := cl.cfg(sc)
+	for _, r := range rs {
+		switch r.Op {
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.AppClob,
+			syntax.RdrAll, syntax.AppAll, syntax.RdrAllClob, syntax.AppAllClob, syntax.RdrInOut:
+			a := wordArg(cfg, r.Word)
+			if !a.known {
+				writes = true
+				continue
+			}
+			if abs, ok := cl.resolve(a, sc); ok && devSink(abs) {
+				continue
+			}
+			writes = true
+			cat = stricter(cat, cl.writeCat(a, sc))
+			if r.Op == syntax.RdrInOut && cl.secretArg(a, sc) {
+				cat = stricter(cat, CatSecrets)
+			}
+		case syntax.DplOut:
+			a := wordArg(cfg, r.Word)
+			if a.known && (a.val == "-" || isDigits(a.val)) {
+				continue
+			}
+			writes = true
+			if a.known {
+				cat = stricter(cat, cl.writeCat(a, sc))
+			}
+		case syntax.RdrIn:
+			a := wordArg(cfg, r.Word)
+			if !a.known {
+				continue
+			}
+			if abs, ok := cl.resolve(a, sc); ok && netDev(abs) {
+				cat = stricter(cat, CatLeave)
+			}
+			if cl.secretArg(a, sc) {
+				cat = stricter(cat, CatSecrets)
+			}
+		}
+	}
+	return cat, writes
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// resolve turns an argument into an absolute path, if it can be known.
+func (cl *classifier) resolve(a arg, sc *scope) (string, bool) {
+	if !a.known || a.val == "" {
+		return "", false
+	}
+	v := a.val
+	if !sc.known && !filepath.IsAbs(v) && !strings.HasPrefix(v, "~") {
+		return "", false
+	}
+	return cl.pe.abs(v, sc.cwd), true
+}
+
+// writeCat judges writing to the path an argument names.
+func (cl *classifier) writeCat(a arg, sc *scope) Category {
+	abs, ok := cl.resolve(a, sc)
+	if !ok {
+		return CatShell
+	}
+	switch {
+	case blockDevice(abs):
+		return CatDisaster
+	case netDev(abs):
+		return CatLeave
+	case devSink(abs):
+		return CatShell
+	case cl.pe.outsideWrite(abs):
+		return CatSystem
+	}
+	return CatShell
+}
+
+// remoteSpec reports host:path style arguments (scp, rsync).
+func remoteSpec(v string) bool {
+	if v == "" || strings.HasPrefix(v, "/") || strings.HasPrefix(v, ".") || strings.HasPrefix(v, "~") {
+		return false
+	}
+	i := strings.IndexByte(v, ':')
+	if i <= 0 {
+		return false
+	}
+	slash := strings.IndexByte(v, '/')
+	return slash < 0 || i < slash
+}
+
+// secretCandidates lists the file names hidden in an argument: as is,
+// after curl's @, after --opt= and after dd's key=.
+func secretCandidates(v string) []string {
+	out := []string{v}
+	if s, ok := strings.CutPrefix(v, "@"); ok {
+		out = append(out, s)
+	}
+	if i := strings.Index(v, "=@"); i >= 0 {
+		out = append(out, v[i+2:])
+	}
+	if strings.HasPrefix(v, "--") {
+		if _, after, ok := strings.Cut(v, "="); ok {
+			out = append(out, after)
+		}
+	} else if k, after, ok := strings.Cut(v, "="); ok && k != "" && isWord(k) {
+		out = append(out, after)
+	}
+	if s, ok := strings.CutPrefix(v, "file://"); ok {
+		out = append(out, s)
+	}
+	return out
+}
+
+func isWord(s string) bool {
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// secretArg reports whether an argument names a secret file.
+func (cl *classifier) secretArg(a arg, sc *scope) bool {
+	if !a.known {
+		return false
+	}
+	for _, c := range secretCandidates(a.val) {
+		if c == "" || strings.HasPrefix(c, "-") || strings.Contains(c, "://") || remoteSpec(c) {
+			continue
+		}
+		if sc.known || filepath.IsAbs(c) || strings.HasPrefix(c, "~") {
+			if cl.pe.secret(cl.pe.abs(c, sc.cwd)) {
+				return true
+			}
+		} else if secretBase(filepath.Base(c)) {
+			return true
+		}
+	}
+	return false
+}
+
+// Options whose value is a key or file the command uses rather than shows.
+var secretSkipOpts = map[string][]string{
+	"scp":    {"-i", "-F"},
+	"sftp":   {"-i", "-F"},
+	"rsync":  {"-e", "--rsh"},
+	"curl":   {"--key", "--cert", "-E", "--cacert", "--capath", "--proxy-key", "--proxy-cert"},
+	"wget":   {"--private-key", "--certificate", "--ca-certificate"},
+	"docker": {"--env-file"},
+	"podman": {"--env-file"},
+}
+
+// anySecret reports whether a command that reads its arguments is given a
+// secret file.
+func (cl *classifier) anySecret(base string, args []arg, sc *scope) bool {
+	skip := secretSkipOpts[base]
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a.known {
+			name, _, eq := strings.Cut(a.val, "=")
+			if name == "--env-file" || contains(skip, name) {
+				if !eq {
+					i++
+				}
+				continue
+			}
+		}
+		if cl.secretArg(a, sc) {
+			return true
+		}
+	}
+	return false
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func set(xs ...string) map[string]bool {
+	m := make(map[string]bool, len(xs))
+	for _, x := range xs {
+		m[x] = true
+	}
+	return m
+}
+
+// forkBomb reports a function that calls itself in a pipeline or in the
+// background, such as :(){ :|:& };:
+func forkBomb(fd *syntax.FuncDecl) bool {
+	name := ""
+	if fd.Name != nil {
+		name = fd.Name.Value
+	}
+	if name == "" || fd.Body == nil {
+		return false
+	}
+	bomb := false
+	syntax.Walk(fd.Body, func(n syntax.Node) bool {
+		st, ok := n.(*syntax.Stmt)
+		if !ok || bomb {
+			return !bomb
+		}
+		bin, isBin := st.Cmd.(*syntax.BinaryCmd)
+		if st.Background || isBin && (bin.Op == syntax.Pipe || bin.Op == syntax.PipeAll) {
+			if callsName(st, name) {
+				bomb = true
+				return false
+			}
+		}
+		return true
+	})
+	return bomb
+}
+
+func callsName(n syntax.Node, name string) bool {
+	found := false
+	syntax.Walk(n, func(x syntax.Node) bool {
+		if ce, ok := x.(*syntax.CallExpr); ok && len(ce.Args) > 0 && ce.Args[0].Lit() == name {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// cd follows the working directory so later relative paths resolve right.
+func (cl *classifier) cd(args []arg, sc *scope, pop bool) {
+	if pop {
+		sc.known = false
+		return
+	}
+	var target *arg
+	for i := range args {
+		a := args[i]
+		if a.known && (a.val == "-L" || a.val == "-P" || a.val == "-e" || a.val == "-@" || a.val == "--") {
+			continue
+		}
+		target = &args[i]
+		break
+	}
+	if target == nil {
+		if cl.pe.home != "" {
+			sc.cwd, sc.known = cl.pe.home, true
+		} else {
+			sc.known = false
+		}
+		return
+	}
+	if !target.known || target.val == "-" || strings.HasPrefix(target.val, "+") || target.val == "" {
+		sc.known = false
+		return
+	}
+	abs, ok := cl.resolve(*target, sc)
+	if !ok {
+		sc.known = false
+		return
+	}
+	sc.cwd, sc.known = abs, true
+}
+
+// baseName is the command name used for matching: the last path element,
+// lower-cased (macOS file systems ignore case).
+func baseName(name string) string {
+	return strings.ToLower(path.Base(name))
+}

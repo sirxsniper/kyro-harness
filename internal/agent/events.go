@@ -1,0 +1,81 @@
+// Package agent runs the conversation: model calls, tool calls, permission
+// checks, the done gate, context compaction and subagents.
+package agent
+
+import (
+	"context"
+
+	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
+)
+
+// Kind is the type of an event sent to the screen.
+type Kind int
+
+const (
+	EvText      Kind = iota // a piece of the reply
+	EvReasoning             // a piece of the model's reasoning
+	EvReplyDone             // the reply text of this step is complete
+	EvToolStart             // a tool call begins
+	EvToolEnd               // a tool call ended
+	EvStats                 // speed, context, cache
+	EvNotice                // a line from Kyro itself
+	EvTurnEnd               // the turn is over
+	EvCompacted             // the context was compacted
+)
+
+// Event is something the screen should show.
+type Event struct {
+	Kind    Kind
+	Text    string
+	Tool    string
+	Summary string // one-line description of a tool call
+	Display string
+	Diff    string
+	Output  string // the tool output (for expanding)
+	IsError bool
+	Sub     string // subagent role when the event comes from a subagent
+	Level   string // notice level: info, warn, error, ok
+	Stats   Stats
+	// TurnEnd details
+	Unverified bool
+	Evidence   []string
+}
+
+// Stats are the numbers on the status bar.
+type Stats struct {
+	Model      string
+	Provider   string
+	Working    bool
+	LiveTPS    float64 // while writing
+	LastTPS    float64 // last reply
+	PrefillTPS float64
+	CtxUsed    int
+	CtxMax     int
+	CachePct   int
+	Phase      string // workflow phase, if any
+	Unverified bool
+}
+
+// PermissionRequest asks the user to allow a tool call.
+type PermissionRequest struct {
+	Tool    string
+	Summary string
+	Args    map[string]any
+	Verdict permission.Verdict
+	Sub     string
+}
+
+// PermissionAnswer is the user's answer.
+type PermissionAnswer struct {
+	Allow  bool
+	Always bool   // allow this exact action in this project from now on
+	Reason string // why not, passed to the model
+}
+
+// UI is what the agent needs from the screen (or the headless runner).
+type UI interface {
+	Event(Event)
+	Permission(ctx context.Context, r PermissionRequest) PermissionAnswer
+	Ask(ctx context.Context, q tools.Question) (string, error)
+}

@@ -1,0 +1,409 @@
+// Package tools holds the tools the model can call. Names and parameters
+// follow Qwen Code, Qwen's own harness, so Qwen3.8 models already know them.
+package tools
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/provider"
+)
+
+// Image is a picture a tool returns for the model to look at.
+type Image struct {
+	MIME string
+	Data []byte
+	Note string // where it came from, e.g. "screenshot of http://… at 1280×800"
+}
+
+// Result is what a tool returns.
+type Result struct {
+	Content string  // text for the model
+	Display string  // short line for the screen (defaults to a summary of Content)
+	Diff    string  // unified-style diff for the screen, if the tool changed a file
+	Images  []Image // pictures for the model
+	IsError bool
+}
+
+// Web is the web search and fetch service.
+type Web interface {
+	Search(ctx context.Context, query string, num int) (string, error)
+	Fetch(ctx context.Context, url string, maxChars int) (text, source string, err error)
+}
+
+// Question is an ask_user question.
+type Question struct {
+	Text    string
+	Options []string
+}
+
+// Env is what tools get to work with.
+type Env struct {
+	Root     string
+	State    *State
+	Web      Web
+	Ask      func(ctx context.Context, q Question) (string, error) // nil in headless mode
+	Tree     func() string                                         // content id of the work tree, "" if unknown
+	TmpDir   string                                                // for long outputs and screenshots
+	MemDir   string                                                // project memory notes
+	Shell    string                                                // shell to run commands with
+	Checks   []string                                              // verify commands from KYRO.md, if any
+	Spawn    func(ctx context.Context, role, task string) (string, error)
+	Headless bool
+	// AutoApprove skips the plan approval question (Full mode).
+	AutoApprove bool
+}
+
+// Tool is one callable tool.
+type Tool interface {
+	Name() string
+	Description() string
+	Schema() map[string]any
+	Run(ctx context.Context, env *Env, args map[string]any) Result
+}
+
+// Def turns a tool into the definition sent to the model.
+func Def(t Tool) provider.ToolDef {
+	return provider.ToolDef{Type: "function", Function: provider.FuncDef{Name: t.Name(), Description: t.Description(), Parameters: t.Schema()}}
+}
+
+// Registry is an ordered set of tools.
+type Registry struct {
+	list   []Tool
+	byName map[string]Tool
+}
+
+// NewRegistry makes a registry from tools.
+func NewRegistry(ts ...Tool) *Registry {
+	r := &Registry{byName: map[string]Tool{}}
+	for _, t := range ts {
+		r.Add(t)
+	}
+	return r
+}
+
+// Add registers a tool (replacing one with the same name).
+func (r *Registry) Add(t Tool) {
+	if _, ok := r.byName[t.Name()]; !ok {
+		r.list = append(r.list, t)
+	} else {
+		for i, x := range r.list {
+			if x.Name() == t.Name() {
+				r.list[i] = t
+			}
+		}
+	}
+	r.byName[t.Name()] = t
+}
+
+// Get finds a tool.
+func (r *Registry) Get(name string) (Tool, bool) {
+	t, ok := r.byName[name]
+	return t, ok
+}
+
+// All lists tools in order.
+func (r *Registry) All() []Tool { return r.list }
+
+// Defs builds definitions, keeping only names that pass keep (nil = all).
+func (r *Registry) Defs(keep func(string) bool) []provider.ToolDef {
+	var out []provider.ToolDef
+	for _, t := range r.list {
+		if keep == nil || keep(t.Name()) {
+			out = append(out, Def(t))
+		}
+	}
+	return out
+}
+
+// ---- shared state -------------------------------------------------------
+
+// Todo is one task-list item.
+type Todo struct {
+	Content string `json:"content"`
+	Status  string `json:"status"` // pending, in_progress, completed
+}
+
+// Phase names of a workflow, in order.
+var Phases = []string{"plan", "build", "verify", "review", "critique", "fix", "done"}
+
+// Workflow is a running workflow.
+type Workflow struct {
+	Goal    string
+	Phase   string
+	Round   int // fix rounds used
+	Results map[string]string
+	Started time.Time
+}
+
+type stamp struct {
+	mod  time.Time
+	size int64
+}
+
+// State is per-session state shared by tools and the agent loop.
+type State struct {
+	mu           sync.Mutex
+	Todos        []Todo
+	Workflow     *Workflow
+	read         map[string]stamp
+	unverified   bool
+	changed      map[string]bool
+	verifiedTree string
+	Evidence     []string // checks that passed, shown in the closing summary
+	Goal         string
+	Accepted     bool // the user accepted unverified work
+	lastChange   time.Time
+	testsOK      time.Time
+	shotAt       time.Time
+}
+
+// RecordChecks notes a verify run; it clears the unverified flag when the
+// checks passed after the last change and, for screen changes, a screenshot
+// was also taken after it.
+func (s *State) RecordChecks(ok bool, tree, evidence string) (verified bool, needShot bool) {
+	ui := s.UIChanged()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !ok {
+		return false, false
+	}
+	s.testsOK = time.Now()
+	if evidence != "" {
+		s.Evidence = append(s.Evidence, evidence)
+	}
+	if ui && s.shotAt.Before(s.lastChange) {
+		return false, true
+	}
+	s.unverified = false
+	s.verifiedTree = tree
+	return true, false
+}
+
+// RecordShot notes a screenshot; it completes verification when checks
+// already passed after the last change.
+func (s *State) RecordShot(evidence string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shotAt = time.Now()
+	if evidence != "" {
+		s.Evidence = append(s.Evidence, evidence)
+	}
+	if s.unverified && s.testsOK.After(s.lastChange) {
+		s.unverified = false
+		return true
+	}
+	return false
+}
+
+// NewState makes an empty state.
+func NewState() *State {
+	return &State{read: map[string]stamp{}, changed: map[string]bool{}}
+}
+
+// MarkRead records that a file was read (write/edit need this).
+func (s *State) MarkRead(path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if fi, err := os.Stat(path); err == nil {
+		s.read[path] = stamp{fi.ModTime(), fi.Size()}
+	}
+}
+
+// ReadUnchanged reports whether a file was read and has not changed since.
+func (s *State) ReadUnchanged(path string) (read bool, unchanged bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.read[path]
+	if !ok {
+		return false, false
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return true, false
+	}
+	return true, fi.ModTime().Equal(st.mod) && fi.Size() == st.size
+}
+
+// MarkChanged records a file change: the work becomes unverified.
+func (s *State) MarkChanged(path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unverified = true
+	s.Accepted = false
+	s.lastChange = time.Now()
+	if path != "" {
+		s.changed[path] = true
+	}
+}
+
+// MarkVerified clears the unverified flag after a passing check.
+func (s *State) MarkVerified(tree, evidence string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unverified = false
+	s.verifiedTree = tree
+	if evidence != "" {
+		s.Evidence = append(s.Evidence, evidence)
+	}
+}
+
+// Unverified reports whether files changed since the last passing check.
+func (s *State) Unverified() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.unverified && !s.Accepted
+}
+
+// ChangedFiles lists files changed this session.
+func (s *State) ChangedFiles() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for f := range s.changed {
+		out = append(out, f)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// UIChanged reports whether a changed file draws a screen.
+func (s *State) UIChanged() bool {
+	for _, f := range s.ChangedFiles() {
+		switch strings.ToLower(filepath.Ext(f)) {
+		case ".html", ".htm", ".css", ".scss", ".sass", ".less", ".jsx", ".tsx", ".vue", ".svelte", ".astro", ".twig", ".blade", ".erb", ".hbs", ".ejs", ".swift", ".kt", ".xaml":
+			return true
+		}
+		if strings.Contains(f, "/templates/") || strings.Contains(f, "/views/") || strings.Contains(f, "/components/") {
+			return true
+		}
+	}
+	return false
+}
+
+// TodosOpen reports whether a task list is in use.
+func (s *State) TodosOpen() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.Todos {
+		if t.Status != "completed" {
+			return true
+		}
+	}
+	return false
+}
+
+// WorkflowActive reports whether a workflow is running.
+func (s *State) WorkflowActive() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Workflow != nil && s.Workflow.Phase != "done"
+}
+
+// Snapshot returns copies for the screen.
+func (s *State) Snapshot() (todos []Todo, wf *Workflow) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	todos = append([]Todo(nil), s.Todos...)
+	if s.Workflow != nil {
+		w := *s.Workflow
+		wf = &w
+	}
+	return
+}
+
+// ---- helpers ----------------------------------------------------------------
+
+func str(args map[string]any, k string) string {
+	switch v := args[k].(type) {
+	case string:
+		return v
+	case nil:
+		return ""
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+func num(args map[string]any, k string, def int) int {
+	switch v := args[k].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case string:
+		var n int
+		if _, err := fmt.Sscan(v, &n); err == nil {
+			return n
+		}
+	}
+	return def
+}
+
+func boolean(args map[string]any, k string) bool {
+	switch v := args[k].(type) {
+	case bool:
+		return v
+	case string:
+		return strings.EqualFold(v, "true")
+	}
+	return false
+}
+
+// Resolve turns a path argument into an absolute path inside or relative to root.
+func Resolve(root, p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return root
+	}
+	if strings.HasPrefix(p, "~/") || p == "~" {
+		if h, err := os.UserHomeDir(); err == nil {
+			p = filepath.Join(h, strings.TrimPrefix(p, "~"))
+		}
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(root, p)
+	}
+	return filepath.Clean(p)
+}
+
+// Rel shows a path relative to root when it is inside it.
+func Rel(root, p string) string {
+	if r, err := filepath.Rel(root, p); err == nil && !strings.HasPrefix(r, "..") {
+		return r
+	}
+	return p
+}
+
+func errResult(format string, a ...any) Result {
+	return Result{Content: fmt.Sprintf(format, a...), IsError: true}
+}
+
+func schema(required []string, props map[string]any) map[string]any {
+	s := map[string]any{"type": "object", "properties": props}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
+func prop(typ, desc string) map[string]any { return map[string]any{"type": typ, "description": desc} }
+
+// Cap keeps the head and tail of long text and says how much was cut.
+func Cap(s string, max int) (string, bool) {
+	if len(s) <= max {
+		return s, false
+	}
+	head := max * 2 / 3
+	tail := max - head
+	cut := len(s) - head - tail
+	return s[:head] + fmt.Sprintf("\n\n[… %d characters cut …]\n\n", cut) + s[len(s)-tail:], true
+}

@@ -1,0 +1,295 @@
+// Package config holds Kyro's settings, folders and stored keys.
+package config
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// Provider is one model server connection.
+type Provider struct {
+	Name    string `json:"name"`               // short name shown everywhere, e.g. "spark"
+	Kind    string `json:"kind"`               // "openai" = any OpenAI-compatible server
+	BaseURL string `json:"base_url"`           // e.g. http://10.0.0.20:8888/v1
+	KeyEnv  string `json:"key_env,omitempty"`  // read the key from this environment variable
+	KeyName string `json:"key_name,omitempty"` // or from the system key store under this name
+}
+
+// ModelRef points at a model on a provider.
+type ModelRef struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+}
+
+func (m ModelRef) String() string {
+	if m.Model == "" {
+		return ""
+	}
+	return m.Provider + "/" + m.Model
+}
+
+// Rules are permission patterns (see the permission package).
+type Rules struct {
+	Allow []string `json:"allow,omitempty"`
+	Ask   []string `json:"ask,omitempty"`
+	Deny  []string `json:"deny,omitempty"`
+}
+
+// Settings is the user's ~/.kyro/settings.json.
+type Settings struct {
+	Providers       []Provider `json:"providers"`
+	Model           ModelRef   `json:"model"`
+	VisionModel     ModelRef   `json:"vision_model,omitempty"`
+	SubagentModel   ModelRef   `json:"subagent_model,omitempty"`
+	Mode            string     `json:"mode,omitempty"`   // ask (default) or auto; full is never saved
+	Effort          string     `json:"effort,omitempty"` // xhigh by default where the server supports it
+	MaxOutputTokens int        `json:"max_output_tokens,omitempty"`
+	IdleTimeoutSec  int        `json:"idle_timeout_sec,omitempty"`
+	Permissions     Rules      `json:"permissions,omitempty"`
+	ExaKeyName      string     `json:"exa_key_name,omitempty"`
+	AllowDisasters  bool       `json:"allow_disasters_in_full,omitempty"`
+	// MaxSubagents is how many subagents may run at once beside the main
+	// agent (default 1; 0 turns subagents off).
+	MaxSubagents *int `json:"max_subagents,omitempty"`
+}
+
+// Subagents returns the subagent limit (default 1).
+func (s *Settings) Subagents() int {
+	if s.MaxSubagents == nil {
+		return 1
+	}
+	return max(*s.MaxSubagents, 0)
+}
+
+// SetSubagents changes the subagent limit.
+func (s *Settings) SetSubagents(n int) {
+	n = max(min(n, 8), 0)
+	s.MaxSubagents = &n
+}
+
+// Dir is Kyro's home folder (~/.kyro, or $KYRO_HOME).
+func Dir() string {
+	if d := os.Getenv("KYRO_HOME"); d != "" {
+		return d
+	}
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return ".kyro"
+	}
+	return filepath.Join(h, ".kyro")
+}
+
+// Path joins parts under Kyro's home folder.
+func Path(parts ...string) string { return filepath.Join(append([]string{Dir()}, parts...)...) }
+
+// SettingsPath is the user settings file.
+func SettingsPath() string { return Path("settings.json") }
+
+// Exists reports whether first-run setup has been done.
+func Exists() bool {
+	_, err := os.Stat(SettingsPath())
+	return err == nil
+}
+
+// Load reads the user settings and applies defaults.
+func Load() (*Settings, error) {
+	s := &Settings{}
+	b, err := os.ReadFile(SettingsPath())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if len(b) > 0 {
+		if err := json.Unmarshal(b, s); err != nil {
+			return nil, errors.New("cannot read " + SettingsPath() + ": " + err.Error())
+		}
+	}
+	s.defaults()
+	return s, nil
+}
+
+func (s *Settings) defaults() {
+	if s.Mode == "" || s.Mode == "full" {
+		s.Mode = "ask"
+	}
+	if s.Effort == "" {
+		s.Effort = "xhigh"
+	}
+	if s.MaxOutputTokens == 0 {
+		s.MaxOutputTokens = 32768
+	}
+	if s.IdleTimeoutSec == 0 {
+		s.IdleTimeoutSec = 600
+	}
+	for i := range s.Providers {
+		if s.Providers[i].Kind == "" {
+			s.Providers[i].Kind = "openai"
+		}
+	}
+}
+
+// Save writes the user settings (Full mode is never saved).
+func (s *Settings) Save() error {
+	if s.Mode == "full" {
+		s.Mode = "ask"
+	}
+	if err := os.MkdirAll(Dir(), 0o700); err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(s, "", "  ")
+	tmp := SettingsPath() + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, SettingsPath())
+}
+
+// Provider finds a provider by name.
+func (s *Settings) Provider(name string) (Provider, bool) {
+	for _, p := range s.Providers {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	return Provider{}, false
+}
+
+// UpsertProvider adds or replaces a provider by name.
+func (s *Settings) UpsertProvider(p Provider) {
+	for i := range s.Providers {
+		if s.Providers[i].Name == p.Name {
+			s.Providers[i] = p
+			return
+		}
+	}
+	s.Providers = append(s.Providers, p)
+}
+
+// ProjectRules merges .kyro/settings.json and .kyro/settings.local.json of a project.
+func ProjectRules(root string) Rules {
+	var out Rules
+	for _, f := range []string{"settings.json", "settings.local.json"} {
+		b, err := os.ReadFile(filepath.Join(root, ".kyro", f))
+		if err != nil {
+			continue
+		}
+		var p struct {
+			Permissions Rules `json:"permissions"`
+		}
+		if json.Unmarshal(b, &p) == nil {
+			out.Allow = append(out.Allow, p.Permissions.Allow...)
+			out.Ask = append(out.Ask, p.Permissions.Ask...)
+			out.Deny = append(out.Deny, p.Permissions.Deny...)
+		}
+	}
+	return out
+}
+
+// AddProjectAllow saves an "always allow in this project" answer.
+func AddProjectAllow(root, pattern string) error {
+	dir := filepath.Join(root, ".kyro")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f := filepath.Join(dir, "settings.local.json")
+	m := map[string]any{}
+	if b, err := os.ReadFile(f); err == nil {
+		json.Unmarshal(b, &m)
+	}
+	perms, _ := m["permissions"].(map[string]any)
+	if perms == nil {
+		perms = map[string]any{}
+	}
+	var allow []any
+	if a, ok := perms["allow"].([]any); ok {
+		allow = a
+	}
+	for _, x := range allow {
+		if x == pattern {
+			return nil
+		}
+	}
+	perms["allow"] = append(allow, pattern)
+	m["permissions"] = perms
+	b, _ := json.MarshalIndent(m, "", "  ")
+	if err := os.WriteFile(f, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	ensureGitignored(root, ".kyro/settings.local.json")
+	return nil
+}
+
+// RemoveProjectRule deletes a rule from the project's settings files.
+func RemoveProjectRule(root, pattern string) error {
+	for _, f := range []string{"settings.local.json", "settings.json"} {
+		path := filepath.Join(root, ".kyro", f)
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		m := map[string]any{}
+		if json.Unmarshal(b, &m) != nil {
+			continue
+		}
+		perms, _ := m["permissions"].(map[string]any)
+		if perms == nil {
+			continue
+		}
+		changed := false
+		for _, k := range []string{"allow", "ask", "deny"} {
+			list, _ := perms[k].([]any)
+			var keep []any
+			for _, x := range list {
+				if x == pattern {
+					changed = true
+					continue
+				}
+				keep = append(keep, x)
+			}
+			perms[k] = keep
+		}
+		if changed {
+			out, _ := json.MarshalIndent(m, "", "  ")
+			return os.WriteFile(path, append(out, '\n'), 0o644)
+		}
+	}
+	return errors.New("rule not found")
+}
+
+func ensureGitignored(root, entry string) {
+	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
+		return
+	}
+	f := filepath.Join(root, ".gitignore")
+	b, _ := os.ReadFile(f)
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.TrimSpace(l) == entry {
+			return
+		}
+	}
+	s := string(b)
+	if s != "" && !strings.HasSuffix(s, "\n") {
+		s += "\n"
+	}
+	os.WriteFile(f, []byte(s+entry+"\n"), 0o644)
+}
+
+var reSlug = regexp.MustCompile(`[^a-zA-Z0-9]+`)
+
+// ProjectSlug is a stable folder name for a project root.
+func ProjectSlug(root string) string {
+	h := sha256.Sum256([]byte(root))
+	base := strings.Trim(reSlug.ReplaceAllString(filepath.Base(root), "-"), "-")
+	if base == "" {
+		base = "root"
+	}
+	if len(base) > 40 {
+		base = base[:40]
+	}
+	return base + "-" + hex.EncodeToString(h[:4])
+}

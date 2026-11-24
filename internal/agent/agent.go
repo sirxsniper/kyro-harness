@@ -1,0 +1,717 @@
+package agent
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/commands"
+	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/session"
+	"github.com/sirxsniper/kyro-harness/internal/snapshot"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
+)
+
+// Model is a connected model.
+type Model struct {
+	Provider string
+	Client   *provider.Client
+	Info     provider.ModelInfo
+}
+
+// Config sets up an agent.
+type Config struct {
+	Root           string
+	Main           Model
+	Vision         *Model // used when the main model cannot see images
+	Subagent       *Model // used for reviewer, critic and explorer; defaults to Main
+	Effort         string
+	MaxOutput      int
+	Mode           permission.Mode
+	Rules          permission.Rules
+	AllowDisasters bool
+	Web            tools.Web
+	Snap           *snapshot.Store
+	Log            *session.Log
+	Commands       map[string]*commands.Command
+	Headless       bool
+	System         string
+	Checks         []string
+	MemDir         string
+	TmpDir         string
+	Shell          string
+	MaxSteps       int
+	// MaxSubagents is how many subagents may run at once (0 = off).
+	MaxSubagents int
+}
+
+// Agent runs one conversation.
+type Agent struct {
+	cfg     Config
+	ui      UI
+	reg     *tools.Registry
+	state   *tools.State
+	env     *tools.Env
+	checker *permission.Checker
+
+	mu         sync.Mutex
+	msgs       []provider.Message
+	lastPrompt int
+	lastStats  Stats
+	turnSnaps  []string
+	pruned     bool
+
+	// per-turn limits set by a command
+	turnTools map[string]bool
+	turnShell []string
+	sub       string // role, for subagents
+
+	subMu    sync.Mutex
+	subSlots chan struct{} // one token per subagent allowed to run
+	subLimit int
+}
+
+// SetSubagents changes how many subagents may run at once (0 = off).
+func (a *Agent) SetSubagents(n int) {
+	a.subMu.Lock()
+	defer a.subMu.Unlock()
+	a.subLimit = max(n, 0)
+	a.subSlots = make(chan struct{}, max(a.subLimit, 1))
+}
+
+// Subagents returns the subagent limit.
+func (a *Agent) Subagents() int {
+	a.subMu.Lock()
+	defer a.subMu.Unlock()
+	return a.subLimit
+}
+
+// New makes an agent.
+func New(cfg Config, ui UI) *Agent {
+	if cfg.MaxSteps == 0 {
+		cfg.MaxSteps = 200
+	}
+	if cfg.MaxOutput == 0 {
+		cfg.MaxOutput = 32768
+	}
+	if cfg.Shell == "" {
+		cfg.Shell = tools.DefaultShell()
+	}
+	home, _ := os.UserHomeDir()
+	a := &Agent{
+		cfg:   cfg,
+		ui:    ui,
+		reg:   tools.NewRegistry(tools.All()...),
+		state: tools.NewState(),
+		checker: &permission.Checker{Root: cfg.Root, Home: home, Mode: cfg.Mode,
+			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}},
+	}
+	a.env = &tools.Env{
+		Root: cfg.Root, State: a.state, Web: cfg.Web, TmpDir: cfg.TmpDir, MemDir: cfg.MemDir,
+		Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
+		AutoApprove: cfg.Mode == permission.Full,
+	}
+	if cfg.Snap != nil && cfg.Snap.Available() {
+		a.env.Tree = cfg.Snap.Tree
+	}
+	if !cfg.Headless {
+		a.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
+	}
+	a.env.Spawn = a.spawn
+	a.lastStats = Stats{Model: cfg.Main.Info.ID, Provider: cfg.Main.Provider, CtxMax: cfg.Main.Info.Context}
+	a.SetSubagents(cfg.MaxSubagents)
+	return a
+}
+
+// State is the shared tool state (task list, workflow, done gate).
+func (a *Agent) State() *tools.State { return a.state }
+
+// Mode returns the permission mode.
+func (a *Agent) Mode() permission.Mode { return a.checker.Mode }
+
+// SetMode changes the permission mode.
+func (a *Agent) SetMode(m permission.Mode) {
+	a.checker.Mode = m
+	a.env.AutoApprove = m == permission.Full
+	a.cfg.Log.Event("mode", m.String())
+}
+
+// SetModel switches the main model.
+func (a *Agent) SetModel(m Model) {
+	a.mu.Lock()
+	a.cfg.Main = m
+	a.lastStats.Model, a.lastStats.Provider, a.lastStats.CtxMax = m.Info.ID, m.Provider, m.Info.Context
+	a.mu.Unlock()
+	a.cfg.Log.Event("model", m.Provider+"/"+m.Info.ID)
+	a.ui.Event(Event{Kind: EvStats, Stats: a.stats()})
+}
+
+// Model returns the main model.
+func (a *Agent) Model() Model { return a.cfg.Main }
+
+// SetEffort changes the reasoning effort.
+func (a *Agent) SetEffort(e string) { a.cfg.Effort = e }
+
+// SetMaxOutput changes the longest reply asked for.
+func (a *Agent) SetMaxOutput(n int) { a.cfg.MaxOutput = n }
+
+// Effort returns the reasoning effort.
+func (a *Agent) Effort() string { return a.cfg.Effort }
+
+// Messages returns a copy of the conversation.
+func (a *Agent) Messages() []provider.Message {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]provider.Message(nil), a.msgs...)
+}
+
+// LoadMessages replaces the conversation (resume).
+func (a *Agent) LoadMessages(m []provider.Message) {
+	a.mu.Lock()
+	a.msgs = m
+	a.mu.Unlock()
+}
+
+// Reset starts a clean conversation.
+func (a *Agent) Reset() {
+	a.mu.Lock()
+	a.msgs = nil
+	a.lastPrompt = 0
+	a.turnSnaps = nil
+	a.mu.Unlock()
+	a.state = tools.NewState()
+	a.env.State = a.state
+}
+
+func (a *Agent) add(m provider.Message) {
+	a.mu.Lock()
+	a.msgs = append(a.msgs, m)
+	a.mu.Unlock()
+	a.cfg.Log.Message(m)
+}
+
+func (a *Agent) stats() Stats {
+	a.mu.Lock()
+	s := a.lastStats
+	a.mu.Unlock()
+	_, wf := a.state.Snapshot()
+	if wf != nil && wf.Phase != "done" {
+		s.Phase = wf.Phase
+	} else {
+		s.Phase = ""
+	}
+	s.Unverified = a.state.Unverified()
+	return s
+}
+
+// Stats returns the latest numbers for the status bar.
+func (a *Agent) Stats() Stats { return a.stats() }
+
+// Run handles one user message.
+func (a *Agent) Run(ctx context.Context, input string) error {
+	a.turnTools, a.turnShell = nil, nil
+	return a.turn(ctx, input, false)
+}
+
+// RunCommand runs a work command such as /review.
+func (a *Agent) RunCommand(ctx context.Context, c *commands.Command, args string) error {
+	text := c.Expand(args)
+	if c.Agent != "" {
+		a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("Running /%s in a %s subagent with a clean context.", c.Name, c.Agent), Level: "info"})
+		rep, err := a.spawn(ctx, c.Agent, text)
+		if err != nil {
+			return err
+		}
+		a.add(provider.Message{Role: "user", Content: "/" + c.Name + " " + args})
+		a.add(provider.Message{Role: "assistant", Content: rep})
+		a.ui.Event(Event{Kind: EvText, Text: rep})
+		a.ui.Event(Event{Kind: EvReplyDone})
+		a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
+		return nil
+	}
+	a.turnTools, a.turnShell = c.ToolNames()
+	defer func() { a.turnTools, a.turnShell = nil, nil }()
+	readOnly := a.turnTools != nil && !a.turnTools["write_file"] && !a.turnTools["edit"]
+	return a.turn(ctx, fmt.Sprintf("[/%s] %s", c.Name, text), readOnly)
+}
+
+func (a *Agent) turn(ctx context.Context, input string, readOnly bool) error {
+	if a.cfg.Snap != nil && a.cfg.Snap.Available() && a.sub == "" {
+		if id, err := a.cfg.Snap.Take("before: " + firstLine(input, 60)); err == nil {
+			a.turnSnaps = append(a.turnSnaps, id)
+		}
+	}
+	a.add(provider.Message{Role: "user", Content: input})
+	gates := 0
+	for step := 0; step < a.cfg.MaxSteps; step++ {
+		if err := a.maybeCompact(ctx); err != nil && ctx.Err() == nil {
+			a.ui.Event(Event{Kind: EvNotice, Text: "Could not compact the context: " + err.Error(), Level: "warn"})
+		}
+		res, err := a.call(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				a.add(provider.Message{Role: "user", Content: "[Kyro] The user stopped you here."})
+				a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
+				return nil
+			}
+			a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
+			return err
+		}
+		if res.TextToolCall {
+			a.cfg.Log.Event("text_tool_call", len(res.ToolCalls))
+		}
+		a.add(provider.Message{Role: "assistant", Content: res.Content, ReasoningContent: res.Reasoning, ToolCalls: res.ToolCalls})
+		if len(res.ToolCalls) == 0 {
+			if a.sub == "" && !readOnly && a.state.Unverified() && !notVerifiedSaid(res.Content) && gates < 2 {
+				gates++
+				a.ui.Event(Event{Kind: EvNotice, Text: "Not done yet: no passing check since the last change. Asking for verify.", Level: "warn"})
+				a.add(provider.Message{Role: "user", Content: gateNote(a.state)})
+				continue
+			}
+			a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), Evidence: append([]string(nil), a.state.Evidence...)})
+			return nil
+		}
+		// Tool calls run in order; several agent calls in one reply run side
+		// by side, up to the subagent limit. Results keep the call order,
+		// which Qwen's template relies on.
+		outs := make([]provider.Message, len(res.ToolCalls))
+		imgs := make([][]tools.Image, len(res.ToolCalls))
+		var wg sync.WaitGroup
+		for i, tc := range res.ToolCalls {
+			if ctx.Err() != nil {
+				outs[i] = provider.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: "Not run: the user stopped you."}
+				continue
+			}
+			if tc.Function.Name == "agent" && a.sub == "" && a.Subagents() > 1 {
+				wg.Add(1)
+				go func(i int, tc provider.ToolCall) {
+					defer wg.Done()
+					imgs[i] = a.execTool(ctx, tc, &outs[i])
+				}(i, tc)
+				continue
+			}
+			imgs[i] = a.execTool(ctx, tc, &outs[i])
+		}
+		wg.Wait()
+		var images []tools.Image
+		for i := range outs {
+			a.add(outs[i])
+			images = append(images, imgs[i]...)
+		}
+		if len(images) > 0 {
+			a.attachImages(ctx, images)
+		}
+		if ctx.Err() != nil {
+			a.add(provider.Message{Role: "user", Content: "[Kyro] The user stopped you here."})
+			a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
+			return nil
+		}
+	}
+	a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("Stopped after %d steps. Say \"continue\" to go on.", a.cfg.MaxSteps), Level: "warn"})
+	a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
+	return nil
+}
+
+// call sends the conversation to the model and streams the reply.
+func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
+	m := a.cfg.Main
+	msgs := append([]provider.Message{{Role: "system", Content: a.cfg.System}}, a.Messages()...)
+	req := provider.Request{
+		Model: m.Info.ID, Messages: msgs, Tools: a.toolDefs(),
+		MaxTokens: a.maxTokens(),
+	}
+	if e := a.cfg.Effort; e != "" && contains(m.Info.EffortLevels, e) {
+		req.Effort = e
+	}
+	st := a.stats()
+	st.Working = true
+	st.LiveTPS = 0
+	a.ui.Event(Event{Kind: EvStats, Stats: st})
+
+	var first time.Time
+	chunks := 0
+	lastEmit := time.Now()
+	res, err := m.Client.Stream(ctx, req, func(d provider.Delta) {
+		now := time.Now()
+		if first.IsZero() {
+			first = now
+		}
+		chunks++
+		if d.Reasoning != "" {
+			a.ui.Event(Event{Kind: EvReasoning, Text: d.Reasoning, Sub: a.sub})
+		}
+		if d.Content != "" {
+			a.ui.Event(Event{Kind: EvText, Text: d.Content, Sub: a.sub})
+		}
+		if now.Sub(lastEmit) > 250*time.Millisecond && now.Sub(first) > 300*time.Millisecond {
+			lastEmit = now
+			st.LiveTPS = float64(chunks) / now.Sub(first).Seconds()
+			a.ui.Event(Event{Kind: EvStats, Stats: st})
+		}
+	})
+	if err != nil {
+		st.Working = false
+		a.ui.Event(Event{Kind: EvStats, Stats: st})
+		return nil, err
+	}
+	a.ui.Event(Event{Kind: EvReplyDone, Sub: a.sub})
+	a.mu.Lock()
+	if res.Usage.PromptTokens > 0 {
+		a.lastPrompt = res.Usage.PromptTokens + res.Usage.CompletionTokens
+	}
+	ls := &a.lastStats
+	ls.Working = false
+	ls.LiveTPS = 0
+	if res.GenTime > 0 {
+		toks := res.Usage.CompletionTokens
+		if toks == 0 {
+			toks = res.Chunks
+		}
+		ls.LastTPS = float64(toks) / res.GenTime.Seconds()
+	}
+	if res.TTFT > 0 && res.Usage.PromptTokens > 0 {
+		fresh := res.Usage.PromptTokens - res.Usage.CachedTokens
+		if fresh > 0 {
+			ls.PrefillTPS = float64(fresh) / res.TTFT.Seconds()
+		}
+	}
+	if res.Usage.PromptTokens > 0 {
+		ls.CtxUsed = res.Usage.PromptTokens + res.Usage.CompletionTokens
+		ls.CachePct = res.Usage.CachedTokens * 100 / res.Usage.PromptTokens
+	}
+	a.mu.Unlock()
+	a.cfg.Log.Event("usage", map[string]any{"prompt": res.Usage.PromptTokens, "completion": res.Usage.CompletionTokens, "cached": res.Usage.CachedTokens, "ttft_ms": res.TTFT.Milliseconds(), "gen_ms": res.GenTime.Milliseconds()})
+	a.ui.Event(Event{Kind: EvStats, Stats: a.stats()})
+	return res, nil
+}
+
+func (a *Agent) maxTokens() int {
+	n := a.cfg.MaxOutput
+	if mo := a.cfg.Main.Info.MaxOutput; mo > 0 && n > mo {
+		n = mo
+	}
+	if c := a.cfg.Main.Info.Context; c > 0 && n > c/4 {
+		n = c / 4
+	}
+	return n
+}
+
+func (a *Agent) toolDefs() []provider.ToolDef {
+	if a.sub != "" {
+		return a.reg.Defs(func(n string) bool { return subagentTools[n] })
+	}
+	// The same list every turn keeps the server's prompt cache warm; limits
+	// are enforced when a call arrives.
+	return a.reg.Defs(nil)
+}
+
+// execTool runs one tool call and puts its result message in out.
+func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provider.Message) []tools.Image {
+	name := tc.Function.Name
+	reply := func(content string) {
+		*out = provider.Message{Role: "tool", ToolCallID: tc.ID, Name: name, Content: content}
+	}
+	var args map[string]any
+	if strings.TrimSpace(tc.Function.Arguments) != "" {
+		if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
+			reply(fmt.Sprintf("The arguments were not valid JSON (%v). Send the call again with a JSON object.", err))
+			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "arguments were not valid JSON", IsError: true, Sub: a.sub})
+			return nil
+		}
+	}
+	if args == nil {
+		args = map[string]any{}
+	}
+	tool, ok := a.reg.Get(name)
+	if !ok || (a.sub != "" && !subagentTools[name]) {
+		reply(fmt.Sprintf("There is no tool named %q here. Use one of the tools listed.", name))
+		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "unknown tool", IsError: true, Sub: a.sub})
+		return nil
+	}
+	summary := Summarise(name, args)
+	if a.turnTools != nil && !a.turnTools[name] {
+		reply(fmt.Sprintf("This command does not allow %s. Allowed: %s.", name, strings.Join(keys(a.turnTools), ", ")))
+		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
+		return nil
+	}
+	if name == "run_shell_command" && len(a.turnShell) > 0 {
+		cmd := strings.TrimSpace(fmt.Sprint(args["command"]))
+		okPrefix := false
+		for _, p := range a.turnShell {
+			if strings.HasPrefix(cmd, p) {
+				okPrefix = true
+			}
+		}
+		if !okPrefix {
+			reply(fmt.Sprintf("This command only allows shell commands starting with: %s.", strings.Join(a.turnShell, ", ")))
+			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
+			return nil
+		}
+	}
+
+	v := a.checker.Tool(name, args)
+	switch v.Decision {
+	case permission.Deny:
+		reply(fmt.Sprintf("Blocked: this %s (%s). It is never allowed; do not try another way.", v.Reason, v.Detail))
+		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "blocked: " + v.Reason, IsError: true, Sub: a.sub})
+		a.cfg.Log.Event("blocked", map[string]any{"tool": name, "args": args, "reason": v.Reason})
+		return nil
+	case permission.AskUser:
+		if a.cfg.Headless {
+			reply(fmt.Sprintf("Not run: this %s and needs the user's approval, which headless mode cannot give. Say what you would run instead.", v.Reason))
+			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "needs approval: " + v.Reason, IsError: true, Sub: a.sub})
+			return nil
+		}
+		ans := a.ui.Permission(ctx, PermissionRequest{Tool: name, Summary: summary, Args: args, Verdict: v, Sub: a.sub})
+		a.cfg.Log.Event("permission", map[string]any{"tool": name, "args": args, "allow": ans.Allow, "always": ans.Always, "reason": v.Reason})
+		if !ans.Allow {
+			msg := "The user declined this action."
+			if ans.Reason != "" {
+				msg += " They said: " + ans.Reason
+			}
+			reply(msg + " Do not try to reach the same effect another way; ask or stop.")
+			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "declined", IsError: true, Sub: a.sub})
+			return nil
+		}
+		if ans.Always {
+			p := permission.Pattern(name, args)
+			a.checker.Rules.Allow = append(a.checker.Rules.Allow, p)
+			if err := config.AddProjectAllow(a.cfg.Root, p); err != nil {
+				a.ui.Event(Event{Kind: EvNotice, Text: "Could not save the rule: " + err.Error(), Level: "warn"})
+			}
+		}
+	}
+
+	a.ui.Event(Event{Kind: EvToolStart, Tool: name, Summary: summary, Sub: a.sub})
+	start := time.Now()
+	res := tool.Run(ctx, a.env, args)
+	content := res.Content
+	if len(content) > 32000 {
+		content, _ = tools.Cap(content, 32000)
+	}
+	reply(content)
+	disp := res.Display
+	if disp == "" {
+		disp = firstLine(res.Content, 80)
+	}
+	a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: disp, Diff: res.Diff, Output: res.Content, IsError: res.IsError, Sub: a.sub})
+	a.cfg.Log.Event("tool", map[string]any{"tool": name, "ms": time.Since(start).Milliseconds(), "error": res.IsError})
+	return res.Images
+}
+
+// attachImages shows pictures to the model, or to the vision model when the
+// main model cannot see.
+func (a *Agent) attachImages(ctx context.Context, imgs []tools.Image) {
+	if a.cfg.Main.Info.Vision {
+		parts := []provider.Part{{Type: "text", Text: "[Kyro] Images from the tool calls above:"}}
+		for _, im := range imgs {
+			parts = append(parts, provider.Part{Type: "text", Text: im.Note}, provider.Part{Type: "image_url", ImageURL: &provider.ImageURL{URL: dataURL(im)}})
+		}
+		a.add(provider.Message{Role: "user", Content: parts})
+		return
+	}
+	if a.cfg.Vision == nil {
+		a.add(provider.Message{Role: "user", Content: "[Kyro] The images above were not shown to you: this model cannot see images and no vision model is set (/model to set one)."})
+		return
+	}
+	var out strings.Builder
+	for _, im := range imgs {
+		parts := []provider.Part{{Type: "text", Text: "Describe this image precisely for a developer who cannot see it: layout, every visible text, alignment, colours, anything broken, cut off, overlapping or misaligned. (" + im.Note + ")"}, {Type: "image_url", ImageURL: &provider.ImageURL{URL: dataURL(im)}}}
+		res, err := a.cfg.Vision.Client.Complete(ctx, provider.Request{Model: a.cfg.Vision.Info.ID, Messages: []provider.Message{{Role: "user", Content: parts}}, MaxTokens: 4096})
+		if err != nil {
+			fmt.Fprintf(&out, "%s: the vision model failed (%v)\n", im.Note, err)
+			continue
+		}
+		fmt.Fprintf(&out, "%s, as seen by %s:\n%s\n\n", im.Note, a.cfg.Vision.Info.ID, strings.TrimSpace(res.Content))
+	}
+	a.add(provider.Message{Role: "user", Content: "[Kyro] " + strings.TrimSpace(out.String())})
+}
+
+func dataURL(im tools.Image) string {
+	return "data:" + im.MIME + ";base64," + base64.StdEncoding.EncodeToString(im.Data)
+}
+
+// spawn runs a subagent with a clean context and returns its final report.
+func (a *Agent) spawn(ctx context.Context, role, task string) (string, error) {
+	if a.sub != "" {
+		return "", errors.New("a subagent cannot start another subagent")
+	}
+	rp, ok := rolePrompts[role]
+	if !ok {
+		return "", fmt.Errorf("unknown role %q (reviewer, critic, explorer)", role)
+	}
+	a.subMu.Lock()
+	limit, slots := a.subLimit, a.subSlots
+	a.subMu.Unlock()
+	if limit == 0 {
+		return "", errors.New("subagents are turned off (the user can turn them on with /agents 1); do the work yourself")
+	}
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	m := a.cfg.Main
+	if a.cfg.Subagent != nil {
+		m = *a.cfg.Subagent
+	}
+	cfg := a.cfg
+	cfg.Main = m
+	cfg.System = a.cfg.System + "\n# Your role\n" + rp
+	cfg.MaxSteps = 60
+	cfg.Snap = nil
+	child := &Agent{
+		cfg: cfg, ui: &subUI{parent: a.ui, role: role}, reg: a.reg, state: tools.NewState(),
+		checker: a.checker, sub: role,
+	}
+	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless}
+	if !cfg.Headless {
+		child.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
+	}
+	child.lastStats = a.lastStats
+	a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("%s started with a clean context", strings.Title(role)), Level: "info", Sub: role})
+	if err := child.turn(ctx, task, true); err != nil {
+		return "", err
+	}
+	msgs := child.Messages()
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "assistant" {
+			if s, ok := msgs[i].Content.(string); ok && strings.TrimSpace(s) != "" {
+				return s, nil
+			}
+		}
+	}
+	return "", errors.New("the subagent gave no report")
+}
+
+// subUI passes a subagent's events and questions to the main screen.
+type subUI struct {
+	parent UI
+	role   string
+}
+
+func (s *subUI) Event(e Event) {
+	switch e.Kind {
+	case EvText, EvReasoning, EvReplyDone, EvTurnEnd:
+		return // only the final report is shown, by the caller
+	case EvStats:
+		s.parent.Event(e)
+		return
+	}
+	e.Sub = s.role
+	s.parent.Event(e)
+}
+
+func (s *subUI) Permission(ctx context.Context, r PermissionRequest) PermissionAnswer {
+	r.Sub = s.role
+	return s.parent.Permission(ctx, r)
+}
+
+func (s *subUI) Ask(ctx context.Context, q tools.Question) (string, error) {
+	return s.parent.Ask(ctx, q)
+}
+
+// Undo restores the files from before the last turn.
+func (a *Agent) Undo() (string, error) {
+	if a.cfg.Snap == nil || !a.cfg.Snap.Available() {
+		return "", errors.New("undo needs git installed")
+	}
+	if len(a.turnSnaps) == 0 {
+		return "", errors.New("nothing to undo yet")
+	}
+	id := a.turnSnaps[len(a.turnSnaps)-1]
+	a.turnSnaps = a.turnSnaps[:len(a.turnSnaps)-1]
+	restored, removed, err := a.cfg.Snap.Restore(id)
+	if err != nil {
+		return "", err
+	}
+	a.add(provider.Message{Role: "user", Content: "[Kyro] The user undid the file changes of the last turn; the files are back as they were before it."})
+	return fmt.Sprintf("Restored %d files and removed %d new files from the last turn.", restored, removed), nil
+}
+
+// ---- small helpers ------------------------------------------------------------
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func keys(m map[string]bool) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func firstLine(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if len(s) > n {
+		s = s[:n] + "…"
+	}
+	return s
+}
+
+// Summarise makes the one-line description of a tool call shown on screen.
+func Summarise(name string, args map[string]any) string {
+	g := func(k string) string {
+		v, ok := args[k]
+		if !ok || v == nil {
+			return ""
+		}
+		return fmt.Sprint(v)
+	}
+	switch name {
+	case "read_file", "write_file", "edit", "view_image":
+		return g("file_path")
+	case "glob":
+		return g("pattern")
+	case "grep_search":
+		s := fmt.Sprintf("%q", g("pattern"))
+		if p := g("path"); p != "" {
+			s += " in " + p
+		}
+		return s
+	case "run_shell_command":
+		return firstLine(g("command"), 100)
+	case "web_search":
+		return fmt.Sprintf("search %q", g("query"))
+	case "web_fetch", "screenshot":
+		return g("url")
+	case "todo_write":
+		return "task list"
+	case "workflow":
+		if g("action") == "advance" {
+			return "→ " + g("phase")
+		}
+		return g("action") + " " + firstLine(g("goal"), 60)
+	case "ask_user":
+		return firstLine(g("question"), 80)
+	case "save_memory":
+		return firstLine(g("fact"), 80)
+	case "verify":
+		return "build, tests, lint"
+	case "agent":
+		return g("role") + ": " + firstLine(g("task"), 70)
+	}
+	b, _ := json.Marshal(args)
+	return firstLine(string(b), 80)
+}

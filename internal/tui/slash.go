@@ -1,0 +1,383 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/session"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
+)
+
+func (m *model) say(text string, level string) tea.Cmd {
+	return tea.Println(renderNotice(agent.Event{Text: text, Level: level}, m.width))
+}
+
+func (m *model) slash(text string) tea.Cmd {
+	name, args, _ := strings.Cut(strings.TrimPrefix(text, "/"), " ")
+	args = strings.TrimSpace(args)
+	if c, ok := m.o.Commands[name]; ok {
+		if m.running {
+			return m.say("Kyro is working; wait for it to finish or press Esc first.", "warn")
+		}
+		return m.startCommand(c, args)
+	}
+	switch name {
+	case "help", "?":
+		return tea.Println(m.helpText())
+	case "exit", "quit":
+		return tea.Quit
+	case "mode":
+		return m.cmdMode(args)
+	case "effort":
+		switch args {
+		case "low", "medium", "high", "xhigh", "max", "off":
+			m.a.SetEffort(args)
+			return m.say("Reasoning effort: "+args, "ok")
+		}
+		return m.say("Reasoning effort is "+m.a.Effort()+". Use /effort low, medium or xhigh.", "info")
+	case "config", "settings":
+		return m.cmdConfig()
+	case "agents":
+		if args == "" {
+			n := m.a.Subagents()
+			state := fmt.Sprintf("1 main agent + up to %d subagent%s at once", n, map[bool]string{true: "", false: "s"}[n == 1])
+			if n == 0 {
+				state = "subagents are off; the main agent does all the work"
+			}
+			return m.say(state+". Change it with /agents 0 to 8.", "info")
+		}
+		var n int
+		if _, err := fmt.Sscan(args, &n); err != nil || n < 0 || n > 8 {
+			return m.say("Give a number from 0 (off) to 8.", "warn")
+		}
+		m.a.SetSubagents(n)
+		if m.o.SaveAgents != nil {
+			m.o.SaveAgents(n)
+		}
+		if n == 0 {
+			return m.say("Subagents off. Saved as your default.", "ok")
+		}
+		return m.say(fmt.Sprintf("1 main agent + up to %d subagent%s at once. Saved as your default.", n, map[bool]string{true: "", false: "s"}[n == 1]), "ok")
+	case "model":
+		return m.cmdModel(args)
+	case "connect":
+		return m.cmdConnect()
+	case "context":
+		return tea.Println(m.contextView())
+	case "compact":
+		if m.running {
+			return m.say("Wait for Kyro to finish first.", "warn")
+		}
+		a := m.a
+		m.running = true
+		m.started = time.Now()
+		return tea.Batch(tick(), func() tea.Msg {
+			err := a.Compact(context.Background(), args)
+			return turnDoneMsg{err: err}
+		})
+	case "undo":
+		if m.running {
+			return m.say("Wait for Kyro to finish first.", "warn")
+		}
+		msg, err := m.a.Undo()
+		if err != nil {
+			return m.say("Cannot undo: "+err.Error(), "error")
+		}
+		return m.say(msg, "ok")
+	case "new", "clear":
+		if m.running {
+			return m.say("Wait for Kyro to finish first.", "warn")
+		}
+		m.a.Reset()
+		m.stats = m.a.Stats()
+		return m.say("Started a clean session.", "ok")
+	case "resume":
+		return m.cmdResume()
+	case "export":
+		return m.cmdExport()
+	case "memory":
+		return m.cmdMemory()
+	case "jobs":
+		js := tools.Jobs()
+		if len(js) == 0 {
+			return m.say("No background jobs.", "info")
+		}
+		var b strings.Builder
+		for _, j := range js {
+			st := "running"
+			if !j.Running() {
+				st = fmt.Sprintf("exited %d", j.Exit)
+			}
+			fmt.Fprintf(&b, "  job %d · %s · %s\n  %s\n", j.ID, st, truncate(j.Command, m.width-30), sDim.Render(j.Log))
+		}
+		return tea.Println(b.String())
+	case "accept":
+		m.a.State().Accepted = true
+		m.stats = m.a.Stats()
+		return m.say("Accepted the current work as unverified. The next change makes it unverified again.", "warn")
+	}
+	return m.say("Unknown command /"+name+". Type / to see them all.", "warn")
+}
+
+func (m *model) cmdMode(args string) tea.Cmd {
+	set := func(md permission.Mode) tea.Cmd {
+		m.a.SetMode(md)
+		if m.o.SaveMode != nil && md != permission.Full {
+			m.o.SaveMode(md)
+		}
+		switch md {
+		case permission.Full:
+			return tea.Println(fullBanner(m.width))
+		case permission.Auto:
+			return m.say("Auto: free hand in the project; asks before deleting, pushing, stopping or system changes.", "ok")
+		}
+		return m.say("Ask: asks before every edit and command.", "ok")
+	}
+	if md, ok := permission.ParseMode(args); ok {
+		if md == permission.Full {
+			return m.confirmFull(set)
+		}
+		return set(md)
+	}
+	m.pick = &picker{title: "Permission mode", items: []pickItem{
+		{"Ask", "asks before every edit and command", permission.Ask},
+		{"Auto", "free hand; asks before deleting, pushing, stopping, system changes", permission.Auto},
+		{"Full", "never asks, for this session only", permission.Full},
+	}, onPick: func(it pickItem) tea.Cmd {
+		md := it.Value.(permission.Mode)
+		if md == permission.Full {
+			return m.confirmFull(set)
+		}
+		return set(md)
+	}}
+	return nil
+}
+
+func (m *model) confirmFull(set func(permission.Mode) tea.Cmd) tea.Cmd {
+	m.pick = &picker{title: "Full permissions: Kyro will not ask before deleting, pushing, deploying or stopping anything.", items: []pickItem{
+		{"Yes, for this session", "snapshots and the session log stay on", true},
+		{"No, keep the current mode", "", false},
+	}, onPick: func(it pickItem) tea.Cmd {
+		if it.Value.(bool) {
+			return set(permission.Full)
+		}
+		return nil
+	}}
+	return nil
+}
+
+func fullBanner(width int) string {
+	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cBad).Padding(0, 1).Width(max(width-4, 40))
+	return box.Render(sBad.Bold(true).Render("▲ FULL PERMISSIONS") + "  Kyro will not ask before deleting, pushing, deploying or stopping anything.\n" +
+		sDim.Render("Snapshots and the session log stay on. Full lasts for this session only. /mode ask to leave."))
+}
+
+func (m *model) cmdModel(args string) tea.Cmd {
+	vision := args == "vision"
+	o := m.o
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		choices := o.ListModels(ctx)
+		if len(choices) == 0 {
+			return printMsg(renderNotice(agent.Event{Text: "No models found. Check /connect.", Level: "warn"}, m.width))
+		}
+		cur := m.a.Model()
+		var items []pickItem
+		for _, c := range choices {
+			d := []string{c.Provider, c.Info.Summary()}
+			lbl := c.Info.ID
+			if !vision && c.Provider == cur.Provider && c.Info.ID == cur.Info.ID {
+				lbl += sAccent.Render("  current")
+			}
+			items = append(items, pickItem{Label: lbl, Detail: strings.Join(d, " · "), Value: c})
+		}
+		title := "Choose a model"
+		if vision {
+			title = "Choose the vision model (looks at screenshots when the main model cannot)"
+		}
+		return pickerMsg(&picker{title: title, items: items, onPick: func(it pickItem) tea.Cmd {
+			c := it.Value.(ModelChoice)
+			if vision {
+				if err := o.SetVision(c); err != nil {
+					return m.say("Cannot use it: "+err.Error(), "error")
+				}
+				return m.say("Vision model: "+c.Provider+"/"+c.Info.ID, "ok")
+			}
+			mm, err := o.UseModel(c)
+			if err != nil {
+				return m.say("Cannot use it: "+err.Error(), "error")
+			}
+			m.a.SetModel(mm)
+			m.stats = m.a.Stats()
+			return m.say("Model: "+c.Provider+"/"+c.Info.ID+contextNote(c.Info), "ok")
+		}})
+	}
+}
+
+func contextNote(i provider.ModelInfo) string {
+	return " · " + i.Summary()
+}
+
+func (m *model) cmdConnect() tea.Cmd {
+	o := m.o
+	w := m.width
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		rows := o.Connections(ctx)
+		var b strings.Builder
+		b.WriteString(sBold.Render("Connections") + sDim.Render("  checked "+time.Now().Format("15:04")) + "\n\n")
+		for _, r := range rows {
+			dot := sOK.Render("●")
+			if !r.OK {
+				dot = sDim.Render("○")
+			}
+			fmt.Fprintf(&b, "%s %-14s %-20s %-34s %8s   %s\n", dot, r.Name, r.Kind, truncate(r.Address, 34), r.Ping, r.Account)
+			if r.Detail != "" {
+				b.WriteString("  " + sDim.Render(r.Detail) + "\n")
+			}
+		}
+		b.WriteString("\n" + sDim.Render("Add or change a server or key: /config → Servers and keys. Keys live in the system key store."))
+		return printMsg(lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(1, 2).Width(max(w-4, 40)).Render(b.String()))
+	}
+}
+
+func (m *model) contextView() string {
+	r := m.a.Context()
+	w := max(m.width-8, 40)
+	barW := w
+	seg := func(n int, c lipgloss.TerminalColor) string {
+		if r.Window == 0 || n <= 0 {
+			return ""
+		}
+		k := n * barW / r.Window
+		if k == 0 {
+			k = 1
+		}
+		return lipgloss.NewStyle().Foreground(c).Render(strings.Repeat("█", k))
+	}
+	used := seg(r.System, cLight) + seg(r.Summary, cWarn) + seg(r.Conversation, cAccent) + seg(r.ToolOutput, lipgloss.Color("#F08A5D"))
+	free := barW - lipgloss.Width(used)
+	bar := used + sDim.Render(strings.Repeat("░", max(free, 0)))
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s  %s of %s used %s\n\n", sBold.Render("Context"), kfmt(r.Used), kfmt(r.Window), sDim.Render(fmt.Sprintf("· window read from the server · compacts at %s", kfmt(r.CompactAt))))
+	b.WriteString(bar + "\n\n")
+	row := func(c lipgloss.TerminalColor, name string, n int) {
+		fmt.Fprintf(&b, "%s %-28s %8s\n", lipgloss.NewStyle().Foreground(c).Render("■"), name, sDim.Render(kfmt(n)))
+	}
+	row(cLight, "System prompt, tools, notes", r.System)
+	row(cWarn, "Summary of earlier turns", r.Summary)
+	row(cAccent, "Conversation", r.Conversation)
+	row(lipgloss.Color("#F08A5D"), "Tool output", r.ToolOutput)
+	row(cDim, "Free", r.Free)
+	if r.CachePct > 0 {
+		fmt.Fprintf(&b, "\n%s %d%% of the last prompt came from the server's cache\n", sBold.Render("Prompt cache"), r.CachePct)
+	}
+	if len(r.Largest) > 0 {
+		fmt.Fprintf(&b, "%s %s\n", sBold.Render("Largest items"), strings.Join(r.Largest, "   "))
+	}
+	b.WriteString(sDim.Render("\n/compact now · /compact keep <what to keep in full>"))
+	return lipgloss.NewStyle().Padding(0, 2).Render(b.String())
+}
+
+func (m *model) cmdResume() tea.Cmd {
+	list := session.List(m.o.SessionsDir)
+	if len(list) == 0 {
+		return m.say("No earlier sessions in this project.", "info")
+	}
+	var items []pickItem
+	for i, s := range list {
+		if i == 15 {
+			break
+		}
+		items = append(items, pickItem{Label: s.Title, Detail: fmt.Sprintf("%s · %d turns", s.Started.Format("Mon 2 Jan 15:04"), s.Turns), Value: s.Path})
+	}
+	m.pick = &picker{title: "Open an earlier session", items: items, onPick: func(it pickItem) tea.Cmd {
+		msg, err := m.o.Resume(it.Value.(string))
+		if err != nil {
+			return m.say("Cannot open it: "+err.Error(), "error")
+		}
+		return m.say(msg, "ok")
+	}}
+	return nil
+}
+
+func (m *model) cmdExport() tea.Cmd {
+	var b strings.Builder
+	b.WriteString("# Kyro session\n\n")
+	for _, msg := range m.a.Messages() {
+		switch msg.Role {
+		case "user":
+			if s, ok := msg.Content.(string); ok {
+				b.WriteString("## You\n\n" + s + "\n\n")
+			}
+		case "assistant":
+			if s, ok := msg.Content.(string); ok && strings.TrimSpace(s) != "" {
+				b.WriteString("## Kyro\n\n" + s + "\n\n")
+			}
+			for _, tc := range msg.ToolCalls {
+				b.WriteString("- `" + tc.Function.Name + "` " + tc.Function.Arguments + "\n")
+			}
+			if len(msg.ToolCalls) > 0 {
+				b.WriteString("\n")
+			}
+		}
+	}
+	f := filepath.Join(m.o.Root, fmt.Sprintf("kyro-session-%s.md", time.Now().Format("2006-01-02-1504")))
+	if err := os.WriteFile(f, []byte(b.String()), 0o644); err != nil {
+		return m.say("Cannot save: "+err.Error(), "error")
+	}
+	return m.say("Saved the conversation to "+f, "ok")
+}
+
+func (m *model) cmdMemory() tea.Cmd {
+	return m.say(fmt.Sprintf("%d memory notes for this project. Kyro saves new ones with save_memory; they live in ~/.kyro/memory.", m.o.MemoryCount), "info")
+}
+
+func (m *model) helpText() string {
+	var b strings.Builder
+	b.WriteString(sBold.Render("Keys") + "\n")
+	keys := [][2]string{{"enter", "send"}, {"alt+enter, ctrl+j", "new line"}, {"shift+tab", "switch Ask and Auto (Full only through /mode)"},
+		{"esc", "stop Kyro"}, {"ctrl+o", "show the last tool output in full"}, {"up / down", "earlier messages"}, {"ctrl+c twice", "quit"}}
+	for _, k := range keys {
+		fmt.Fprintf(&b, "  %-20s %s\n", sAccent.Render(k[0]), k[1])
+	}
+	b.WriteString("\n" + sBold.Render("Work commands") + sDim.Render("  (instruction files; add your own in .kyro/commands/)") + "\n")
+	for _, c := range sortedCmds(m) {
+		fmt.Fprintf(&b, "  %-12s %s\n", sAccent.Render("/"+c[0]), c[1])
+	}
+	b.WriteString("\n" + sBold.Render("Session") + "\n")
+	for _, s := range sessionCommands {
+		fmt.Fprintf(&b, "  %-12s %s\n", sAccent.Render("/"+s.Name), s.Desc)
+	}
+	return lipgloss.NewStyle().Padding(0, 2).Render(b.String())
+}
+
+func sortedCmds(m *model) [][2]string {
+	var out [][2]string
+	for _, c := range m.menuAll() {
+		if c.Group == "WORK" {
+			out = append(out, [2]string{c.Name, c.Desc})
+		}
+	}
+	return out
+}
+
+func (m *model) menuAll() []menuItem {
+	saved := m.ta.Value()
+	m.ta.SetValue("/")
+	items := m.menuItems()
+	m.ta.SetValue(saved)
+	return items
+}

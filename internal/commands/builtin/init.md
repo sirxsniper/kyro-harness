@@ -1,0 +1,16 @@
+---
+description: Write KYRO.md for this project
+flow: quick
+tools: [read_file, glob, grep_search, "run_shell_command:git", "run_shell_command:ls", write_file, edit]
+---
+Write or update KYRO.md at the project root so a new session can start work quickly. $ARGUMENTS
+
+Include, briefly:
+- What the project is, in two sentences.
+- How to build, run and test it (exact commands).
+- A "## Checks" list: one command per line starting with "- ", the commands verify should run.
+- The folder layout that matters, and code conventions you can see.
+- Anything surprising a newcomer would trip over.
+Do not invent anything; read the files. Keep it under 80 lines.
+
+Done when KYRO.md is written and its Checks list runs.

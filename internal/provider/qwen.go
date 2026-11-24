@@ -1,0 +1,150 @@
+package provider
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+var (
+	reToolCall  = regexp.MustCompile(`(?s)<tool_call>\s*(.*?)\s*</tool_call>`)
+	reFunction  = regexp.MustCompile(`(?s)<function=([^>\s]+)>\s*(.*?)\s*</function>`)
+	reParameter = regexp.MustCompile(`(?s)<parameter=([^>\s]+)>\n?(.*?)\n?</parameter>`)
+	reThink     = regexp.MustCompile(`(?s)^\s*<think>(.*?)</think>\s*`)
+)
+
+// SplitThink moves a leading <think>…</think> block out of content, for
+// servers that put reasoning inside the content field.
+func SplitThink(content string) (reasoning, rest string) {
+	m := reThink.FindStringSubmatchIndex(content)
+	if m == nil {
+		// A server may drop the opening tag because the template already wrote it.
+		if i := strings.Index(content, "</think>"); i >= 0 && !strings.Contains(content[:i], "<think>") && !strings.Contains(content[:i], "<tool_call>") {
+			return strings.TrimSpace(content[:i]), strings.TrimSpace(content[i+len("</think>"):])
+		}
+		return "", content
+	}
+	return strings.TrimSpace(content[m[2]:m[3]]), content[m[1]:]
+}
+
+// ParseTextToolCalls reads tool calls written as text in Qwen's XML format
+// (<tool_call><function=name><parameter=key>value</parameter></function></tool_call>)
+// or the older JSON-in-tags form. It returns the calls and the content with
+// those blocks removed. schema maps tool name to its parameter types so values
+// such as numbers and booleans are decoded to the right type.
+func ParseTextToolCalls(content string, schema map[string]map[string]string) ([]ToolCall, string) {
+	if !strings.Contains(content, "<tool_call>") && !strings.Contains(content, "<function=") {
+		return nil, content
+	}
+	var calls []ToolCall
+	add := func(name string, args map[string]any) {
+		b, _ := json.Marshal(args)
+		calls = append(calls, ToolCall{
+			ID:       fmt.Sprintf("call_text_%d", len(calls)+1),
+			Type:     "function",
+			Function: FuncCall{Name: name, Arguments: string(b)},
+		})
+	}
+	parseBody := func(body string) bool {
+		if fm := reFunction.FindStringSubmatch(body); fm != nil {
+			name := fm[1]
+			args := map[string]any{}
+			for _, pm := range reParameter.FindAllStringSubmatch(fm[2], -1) {
+				args[pm[1]] = typedValue(pm[2], schema[name][pm[1]])
+			}
+			add(name, args)
+			return true
+		}
+		var j struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimSpace(body)), &j); err == nil && j.Name != "" {
+			if j.Arguments == nil {
+				j.Arguments = map[string]any{}
+			}
+			add(j.Name, j.Arguments)
+			return true
+		}
+		return false
+	}
+	rest := reToolCall.ReplaceAllStringFunc(content, func(block string) string {
+		m := reToolCall.FindStringSubmatch(block)
+		if parseBody(m[1]) {
+			return ""
+		}
+		return block
+	})
+	// A bare <function=…> block without the outer tags.
+	if len(calls) == 0 {
+		rest = reFunction.ReplaceAllStringFunc(rest, func(block string) string {
+			if parseBody(block) {
+				return ""
+			}
+			return block
+		})
+	}
+	return calls, strings.TrimSpace(rest)
+}
+
+// typedValue decodes a parameter value using the schema type when known.
+func typedValue(raw, typ string) any {
+	v := raw
+	switch typ {
+	case "string", "":
+		if typ == "" {
+			t := strings.TrimSpace(v)
+			if t == "true" || t == "false" {
+				return t == "true"
+			}
+			if (strings.HasPrefix(t, "{") && strings.HasSuffix(t, "}")) || (strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]")) {
+				var x any
+				if json.Unmarshal([]byte(t), &x) == nil {
+					return x
+				}
+			}
+		}
+		return v
+	case "integer", "number":
+		var n json.Number
+		if json.Unmarshal([]byte(strings.TrimSpace(v)), &n) == nil {
+			if typ == "integer" {
+				if i, err := n.Int64(); err == nil {
+					return i
+				}
+			}
+			if f, err := n.Float64(); err == nil {
+				return f
+			}
+		}
+		return v
+	case "boolean":
+		return strings.EqualFold(strings.TrimSpace(v), "true")
+	default: // array, object
+		var x any
+		if json.Unmarshal([]byte(strings.TrimSpace(v)), &x) == nil {
+			return x
+		}
+		return v
+	}
+}
+
+// SchemaTypes builds the name→param→type map ParseTextToolCalls needs.
+func SchemaTypes(defs []ToolDef) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, d := range defs {
+		m := map[string]string{}
+		if props, ok := d.Function.Parameters["properties"].(map[string]any); ok {
+			for k, p := range props {
+				if pm, ok := p.(map[string]any); ok {
+					if t, ok := pm["type"].(string); ok {
+						m[k] = t
+					}
+				}
+			}
+		}
+		out[d.Function.Name] = m
+	}
+	return out
+}

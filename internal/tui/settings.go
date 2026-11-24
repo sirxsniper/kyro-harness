@@ -1,0 +1,422 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/permission"
+)
+
+// Every setting can be changed here; nobody has to open a settings file.
+
+// funcMsg runs a change on the screen state from a background result.
+type funcMsg func(m *model) tea.Cmd
+
+// inputState is a one-line text question (server address, key, number…).
+type inputState struct {
+	label, hint string
+	text        string
+	mask        bool
+	onSubmit    func(string) tea.Cmd
+}
+
+func (m *model) keyInput(msg tea.KeyMsg) tea.Cmd {
+	in := m.input
+	switch msg.Type {
+	case tea.KeyEnter:
+		m.input = nil
+		return in.onSubmit(strings.TrimSpace(in.text))
+	case tea.KeyEsc, tea.KeyCtrlC:
+		m.input = nil
+		return m.say("Cancelled.", "info")
+	case tea.KeyBackspace:
+		if r := []rune(in.text); len(r) > 0 {
+			in.text = string(r[:len(r)-1])
+		}
+	case tea.KeyRunes, tea.KeySpace:
+		in.text += string(msg.Runes)
+	}
+	return nil
+}
+
+func (m *model) viewInput() string {
+	in := m.input
+	shown := in.text
+	if in.mask {
+		shown = strings.Repeat("•", len([]rune(in.text)))
+	}
+	var b strings.Builder
+	b.WriteString(sBold.Render(in.label) + "\n")
+	if in.hint != "" {
+		b.WriteString(sDim.Render(in.hint) + "\n")
+	}
+	b.WriteString("\n" + sAccent.Render("› ") + shown + "█\n\n" + sDim.Render("enter save · esc cancel"))
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cAccent).Padding(1, 2).Width(max(m.width-4, 40)).Render(b.String())
+}
+
+func (m *model) save() tea.Cmd {
+	if err := m.o.Settings.Save(); err != nil {
+		return m.say("Could not save: "+err.Error(), "error")
+	}
+	return nil
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
+}
+
+// cmdConfig opens the settings screen.
+func (m *model) cmdConfig() tea.Cmd {
+	s := m.o.Settings
+	sub := "same as main"
+	if s.SubagentModel.Model != "" {
+		sub = s.SubagentModel.String()
+	}
+	vision := "automatic (a model on your servers that reads images)"
+	if s.VisionModel.Model != "" {
+		vision = s.VisionModel.String()
+	}
+	out := "server default"
+	if s.MaxOutputTokens > 0 {
+		out = fmt.Sprintf("%dk tokens", s.MaxOutputTokens/1000)
+	}
+	exa := "free, no key"
+	if k := config.GetKey(s.ExaKeyName, "EXA_API_KEY"); k != "" {
+		exa = "key " + config.Mask(k)
+	}
+	rules := len(s.Permissions.Allow) + len(s.Permissions.Ask) + len(s.Permissions.Deny)
+	pr := config.ProjectRules(m.o.Root)
+	prn := len(pr.Allow) + len(pr.Ask) + len(pr.Deny)
+	items := []pickItem{
+		{"Default mode", strings.Title(s.Mode), "mode"},
+		{"Model", s.Model.String(), "model"},
+		{"Vision model", vision, "vision"},
+		{"Subagents at once", fmt.Sprintf("%d (beside the main agent)", s.Subagents()), "agents"},
+		{"Subagent model", sub, "submodel"},
+		{"Reasoning effort", s.Effort, "effort"},
+		{"Longest reply", out, "output"},
+		{"Wait for a silent server", fmt.Sprintf("%d min", s.IdleTimeoutSec/60), "idle"},
+		{"Servers and keys", fmt.Sprintf("%d server%s", len(s.Providers), map[bool]string{true: "", false: "s"}[len(s.Providers) == 1]), "servers"},
+		{"Web search key (Exa)", exa, "exa"},
+		{"Permission rules", fmt.Sprintf("%d yours · %d this project", rules, prn), "rules"},
+		{"Trusted folders", fmt.Sprintf("%d", len(config.TrustedFolders())), "trusted"},
+		{"Disaster block in Full mode", map[bool]string{true: "off (dangerous)", false: "on"}[s.AllowDisasters], "disasters"},
+	}
+	m.pick = &picker{title: "Settings", items: items, onPick: func(it pickItem) tea.Cmd { return m.configItem(it.Value.(string)) }}
+	return nil
+}
+
+func (m *model) back() tea.Cmd { return m.cmdConfig() }
+
+func (m *model) configItem(key string) tea.Cmd {
+	s := m.o.Settings
+	switch key {
+	case "mode":
+		m.pick = &picker{title: "Default mode (Full is never saved; use /mode full for one session)", items: []pickItem{
+			{"Ask", "asks before every edit and command", "ask"}, {"Auto", "asks only before deleting, pushing, stopping, system changes", "auto"},
+		}, onPick: func(it pickItem) tea.Cmd {
+			s.Mode = it.Value.(string)
+			md, _ := permission.ParseMode(s.Mode)
+			m.a.SetMode(md)
+			return tea.Batch(m.save(), m.say("Default mode: "+strings.Title(s.Mode), "ok"), m.back())
+		}}
+	case "model":
+		return m.cmdModel("")
+	case "vision":
+		return m.cmdModel("vision")
+	case "agents":
+		var items []pickItem
+		for n := 0; n <= 4; n++ {
+			d := fmt.Sprintf("1 main + %d subagent%s at once", n, map[bool]string{true: "", false: "s"}[n == 1])
+			if n == 0 {
+				d = "off: the main agent does everything"
+			}
+			items = append(items, pickItem{fmt.Sprint(n), d, n})
+		}
+		items = append(items, pickItem{"8", "the most; each one is another request on the server", 8})
+		m.pick = &picker{title: "Subagents at once", items: items, sel: min(s.Subagents(), 5), onPick: func(it pickItem) tea.Cmd {
+			n := it.Value.(int)
+			s.SetSubagents(n)
+			m.a.SetSubagents(n)
+			return tea.Batch(m.save(), m.say(fmt.Sprintf("Subagents at once: %d", n), "ok"), m.back())
+		}}
+	case "submodel":
+		o := m.o
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			choices := o.ListModels(ctx)
+			return funcMsg(func(m *model) tea.Cmd {
+				items := []pickItem{{"Same as main", "subagents use the main model", nil}}
+				for _, c := range choices {
+					items = append(items, pickItem{c.Info.ID, c.Provider + " · " + c.Info.Summary(), c})
+				}
+				m.pick = &picker{title: "Subagent model", items: items, onPick: func(it pickItem) tea.Cmd {
+					if it.Value == nil {
+						s.SubagentModel = config.ModelRef{}
+					} else {
+						c := it.Value.(ModelChoice)
+						s.SubagentModel = config.ModelRef{Provider: c.Provider, Model: c.Info.ID}
+					}
+					return tea.Batch(m.save(), m.say("Subagent model saved; it applies from the next start.", "ok"), m.back())
+				}}
+				return nil
+			})
+		}
+	case "effort":
+		m.pick = &picker{title: "Reasoning effort", items: []pickItem{
+			{"xhigh", "best quality, slowest", "xhigh"}, {"medium", "balanced", "medium"}, {"low", "fastest", "low"},
+		}, onPick: func(it pickItem) tea.Cmd {
+			s.Effort = it.Value.(string)
+			m.a.SetEffort(s.Effort)
+			return tea.Batch(m.save(), m.say("Reasoning effort: "+s.Effort, "ok"), m.back())
+		}}
+	case "output":
+		m.pick = &picker{title: "Longest reply (output tokens; never more than the server allows)", items: []pickItem{
+			{"8k", "", 8192}, {"16k", "", 16384}, {"32k", "default", 32768}, {"64k", "for very long reasoning", 65536},
+		}, onPick: func(it pickItem) tea.Cmd {
+			s.MaxOutputTokens = it.Value.(int)
+			m.a.SetMaxOutput(s.MaxOutputTokens)
+			return tea.Batch(m.save(), m.say(fmt.Sprintf("Longest reply: %dk tokens", s.MaxOutputTokens/1024), "ok"), m.back())
+		}}
+	case "idle":
+		var items []pickItem
+		for _, n := range []int{2, 5, 10, 20, 30} {
+			items = append(items, pickItem{fmt.Sprintf("%d min", n), map[bool]string{true: "default", false: ""}[n == 10], n})
+		}
+		m.pick = &picker{title: "How long to wait when the server sends nothing (long reasoning keeps the line busy)", items: items, onPick: func(it pickItem) tea.Cmd {
+			s.IdleTimeoutSec = it.Value.(int) * 60
+			m.a.Model().Client.IdleTimeout = time.Duration(s.IdleTimeoutSec) * time.Second
+			return tea.Batch(m.save(), m.say(fmt.Sprintf("Waiting up to %d min for a silent server.", s.IdleTimeoutSec/60), "ok"), m.back())
+		}}
+	case "servers":
+		return m.configServers()
+	case "exa":
+		m.input = &inputState{label: "Exa API key", hint: "Leave empty to use Exa's free access with no key. The key goes to the system key store.", mask: true,
+			onSubmit: func(v string) tea.Cmd {
+				if v == "" {
+					if s.ExaKeyName != "" {
+						config.DeleteKey(s.ExaKeyName)
+					}
+					s.ExaKeyName = ""
+					return tea.Batch(m.save(), m.say("Using Exa's free access (applies from the next start).", "ok"))
+				}
+				if err := config.SetKey("exa", v); err != nil {
+					return m.say("Could not store the key: "+err.Error(), "error")
+				}
+				s.ExaKeyName = "exa"
+				return tea.Batch(m.save(), m.say("Exa key saved (applies from the next start).", "ok"))
+			}}
+	case "rules":
+		return m.configRules()
+	case "trusted":
+		var items []pickItem
+		for _, f := range config.TrustedFolders() {
+			items = append(items, pickItem{f, "enter to stop trusting it", f})
+		}
+		if len(items) == 0 {
+			return m.say("No trusted folders.", "info")
+		}
+		m.pick = &picker{title: "Trusted folders", items: items, onPick: func(it pickItem) tea.Cmd {
+			config.Untrust(it.Value.(string))
+			return tea.Batch(m.say("No longer trusted: "+it.Value.(string)+". Kyro asks again next time it starts there.", "ok"), m.back())
+		}}
+	case "disasters":
+		m.pick = &picker{title: "Block disasters (rm -rf /, wiping a disk) even in Full mode?", items: []pickItem{
+			{"On", "recommended", false}, {"Off", "Full mode can do anything, even destroy the system", true},
+		}, onPick: func(it pickItem) tea.Cmd {
+			s.AllowDisasters = it.Value.(bool)
+			return tea.Batch(m.save(), m.say("Disaster block: "+map[bool]string{true: "off", false: "on"}[s.AllowDisasters]+" (applies from the next start).", map[bool]string{true: "warn", false: "ok"}[s.AllowDisasters]), m.back())
+		}}
+	}
+	return nil
+}
+
+func (m *model) configServers() tea.Cmd {
+	s := m.o.Settings
+	items := []pickItem{}
+	for _, p := range s.Providers {
+		acct := "no key"
+		if k := config.GetKey(p.KeyName, p.KeyEnv); k != "" {
+			acct = "key " + config.Mask(k)
+		}
+		items = append(items, pickItem{p.Name, p.BaseURL + " · " + acct, p.Name})
+	}
+	items = append(items, pickItem{"Add a server", "any OpenAI-compatible server, or the Anthropic or OpenAI API", ""})
+	m.pick = &picker{title: "Servers and keys", items: items, onPick: func(it pickItem) tea.Cmd {
+		name := it.Value.(string)
+		if name == "" {
+			return m.addServer()
+		}
+		p, _ := s.Provider(name)
+		m.pick = &picker{title: p.Name + " · " + p.BaseURL, items: []pickItem{
+			{"Test the connection", "", "test"}, {"Set or change the key", "", "key"}, {"Change the address", "", "addr"}, {"Remove this server", "", "remove"},
+		}, onPick: func(act pickItem) tea.Cmd {
+			switch act.Value.(string) {
+			case "test":
+				return m.cmdConnect()
+			case "key":
+				m.input = &inputState{label: "Key for " + p.Name, hint: "Leave empty for none. Stored in the system key store.", mask: true, onSubmit: func(v string) tea.Cmd {
+					if v == "" {
+						config.DeleteKey(p.Name)
+						p.KeyName = ""
+					} else if err := config.SetKey(p.Name, v); err != nil {
+						return m.say("Could not store the key: "+err.Error(), "error")
+					} else {
+						p.KeyName = p.Name
+					}
+					s.UpsertProvider(p)
+					return tea.Batch(m.save(), m.say("Key saved for "+p.Name+" (applies from the next start).", "ok"))
+				}}
+			case "addr":
+				m.input = &inputState{label: "Address for " + p.Name, hint: "e.g. http://10.0.0.20:8888/v1", text: p.BaseURL, onSubmit: func(v string) tea.Cmd {
+					if v == "" {
+						return nil
+					}
+					p.BaseURL = normaliseBase(v)
+					s.UpsertProvider(p)
+					return tea.Batch(m.save(), m.say(p.Name+" now points at "+p.BaseURL+" (applies from the next start).", "ok"))
+				}}
+			case "remove":
+				if s.Model.Provider == p.Name {
+					return m.say("This server holds the current model; pick another model first.", "warn")
+				}
+				var keep []config.Provider
+				for _, x := range s.Providers {
+					if x.Name != p.Name {
+						keep = append(keep, x)
+					}
+				}
+				s.Providers = keep
+				if p.KeyName != "" {
+					config.DeleteKey(p.KeyName)
+				}
+				return tea.Batch(m.save(), m.say("Removed "+p.Name+".", "ok"))
+			}
+			return nil
+		}}
+		return nil
+	}}
+	return nil
+}
+
+func (m *model) addServer() tea.Cmd {
+	s := m.o.Settings
+	m.input = &inputState{label: "Server address", hint: "OpenAI-compatible, e.g. http://10.0.0.20:8888/v1 · https://api.anthropic.com/v1 · https://api.openai.com/v1", onSubmit: func(addr string) tea.Cmd {
+		if addr == "" {
+			return nil
+		}
+		base := normaliseBase(addr)
+		m.input = &inputState{label: "Key for " + base, hint: "Leave empty if the server needs none.", mask: true, onSubmit: func(key string) tea.Cmd {
+			test := m.o.TestServer
+			return func() tea.Msg {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				models, err := test(ctx, base, key)
+				return funcMsg(func(m *model) tea.Cmd {
+					if err != nil {
+						return m.say("Could not connect to "+base+": "+err.Error(), "error")
+					}
+					def := hostName(base)
+					m.input = &inputState{label: fmt.Sprintf("Connected, %d models. Name this server", len(models)), text: def, onSubmit: func(name string) tea.Cmd {
+						name = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(name), " ", "-"))
+						if name == "" {
+							name = def
+						}
+						p := config.Provider{Name: name, Kind: "openai", BaseURL: base}
+						if key != "" {
+							if err := config.SetKey(name, key); err != nil {
+								return m.say("Could not store the key: "+err.Error(), "error")
+							}
+							p.KeyName = name
+						}
+						s.UpsertProvider(p)
+						var lines []string
+						for _, mi := range models {
+							lines = append(lines, mi.ID+" · "+mi.Summary())
+						}
+						return tea.Batch(m.save(), m.say("Added "+name+". Detected: "+strings.Join(lines, "; ")+". Use /model to switch to it.", "ok"))
+					}}
+					return nil
+				})
+			}
+		}}
+		return nil
+	}}
+	return nil
+}
+
+func hostName(base string) string {
+	h := strings.TrimPrefix(strings.TrimPrefix(base, "http://"), "https://")
+	h = strings.Split(h, "/")[0]
+	h = strings.Split(h, ":")[0]
+	if parts := strings.Split(h, "."); len(parts) > 0 && parts[0] != "" {
+		if parts[0] == "api" && len(parts) > 1 {
+			return parts[1]
+		}
+		return parts[0]
+	}
+	return "server"
+}
+
+func normaliseBase(b string) string {
+	b = strings.TrimSpace(strings.TrimRight(b, "/"))
+	if !strings.Contains(b, "://") {
+		b = "http://" + b
+	}
+	rest := b[strings.Index(b, "://")+3:]
+	if !strings.Contains(rest, "/") {
+		b += "/v1"
+	}
+	return b
+}
+
+func (m *model) configRules() tea.Cmd {
+	s := m.o.Settings
+	var items []pickItem
+	add := func(kind, scope string, list []string) {
+		for _, r := range list {
+			items = append(items, pickItem{r, kind + " · " + scope + " · enter to remove", [3]string{kind, scope, r}})
+		}
+	}
+	add("allow", "yours", s.Permissions.Allow)
+	add("ask", "yours", s.Permissions.Ask)
+	add("deny", "yours", s.Permissions.Deny)
+	pr := config.ProjectRules(m.o.Root)
+	add("allow", "this project", pr.Allow)
+	add("ask", "this project", pr.Ask)
+	add("deny", "this project", pr.Deny)
+	if len(items) == 0 {
+		return m.say("No saved rules. Answering \"don't ask again\" in a permission box saves one for this project.", "info")
+	}
+	m.pick = &picker{title: "Permission rules", items: items, onPick: func(it pickItem) tea.Cmd {
+		v := it.Value.([3]string)
+		if v[1] == "yours" {
+			drop := func(l []string) []string {
+				var out []string
+				for _, x := range l {
+					if x != v[2] {
+						out = append(out, x)
+					}
+				}
+				return out
+			}
+			s.Permissions.Allow, s.Permissions.Ask, s.Permissions.Deny = drop(s.Permissions.Allow), drop(s.Permissions.Ask), drop(s.Permissions.Deny)
+			return tea.Batch(m.save(), m.say("Removed the rule "+v[2]+" (applies from the next start).", "ok"))
+		}
+		if err := config.RemoveProjectRule(m.o.Root, v[2]); err != nil {
+			return m.say("Could not remove it: "+err.Error(), "error")
+		}
+		return m.say("Removed the project rule "+v[2]+" (applies from the next start).", "ok")
+	}}
+	return nil
+}

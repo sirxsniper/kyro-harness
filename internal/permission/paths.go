@@ -1,0 +1,380 @@
+package permission
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// pathEnv resolves paths the way the shell and the file tools see them.
+type pathEnv struct {
+	root, realRoot string
+	home, realHome string
+	tmp            []string
+}
+
+func newPathEnv(root, home string) *pathEnv {
+	e := &pathEnv{}
+	if root != "" {
+		e.root = filepath.Clean(root)
+		e.realRoot = realPath(e.root)
+	}
+	if home != "" {
+		e.home = filepath.Clean(home)
+		e.realHome = realPath(e.home)
+	}
+	seen := map[string]bool{}
+	for _, t := range []string{"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp", "/dev/shm", os.TempDir()} {
+		if t == "" || !filepath.IsAbs(t) {
+			continue
+		}
+		for _, v := range []string{filepath.Clean(t), realPath(filepath.Clean(t))} {
+			// Never treat the root of the file system or the home folder as
+			// scratch space, whatever TMPDIR says.
+			if v == "/" || v == e.home || v == e.realHome || seen[v] {
+				continue
+			}
+			seen[v] = true
+			e.tmp = append(e.tmp, v)
+		}
+	}
+	return e
+}
+
+// abs expands a leading ~ and makes p absolute against cwd. A path with ".."
+// is resolved the way the kernel does it (symlinks first, then ".."), so
+// "link/../x" lands next to the link's target; other paths are only cleaned.
+func (e *pathEnv) abs(p, cwd string) string {
+	switch {
+	case p == "~":
+		p = e.home
+	case strings.HasPrefix(p, "~/"):
+		p = e.home + p[1:]
+	}
+	if p == "" {
+		p = cwd
+	}
+	if !filepath.IsAbs(p) {
+		p = cwd + "/" + p
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == ".." {
+			return realPath(p)
+		}
+	}
+	return filepath.Clean(p)
+}
+
+// realPath resolves symlinks in every part of p that exists, keeping the
+// rest as written. A dangling symlink is followed to where it points.
+func realPath(p string) string {
+	return realPathDepth(p, 0)
+}
+
+func realPathDepth(p string, depth int) string {
+	if !filepath.IsAbs(p) || depth > 16 {
+		return filepath.Clean(p)
+	}
+	parts := strings.Split(p, "/")
+	cur := "/"
+	for i, part := range parts {
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, part)
+		fi, err := os.Lstat(next)
+		if err != nil {
+			rest := append([]string{next}, parts[i+1:]...)
+			return filepath.Clean(filepath.Join(rest...))
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			cur = next
+			continue
+		}
+		if r, err := filepath.EvalSymlinks(next); err == nil {
+			cur = r
+			continue
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			cur = next
+			continue
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(cur, target)
+		}
+		cur = realPathDepth(target, depth+1)
+	}
+	return cur
+}
+
+// under reports whether p is dir or inside it.
+func under(p, dir string) bool {
+	if dir == "" || p == "" {
+		return false
+	}
+	if p == dir || dir == "/" && strings.HasPrefix(p, "/") {
+		return true
+	}
+	return strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
+}
+
+// inside reports whether abs is inside the project once symlinks are
+// followed.
+func (e *pathEnv) inside(abs string) bool {
+	if e.root == "" {
+		return false
+	}
+	return under(realPath(abs), e.realRoot)
+}
+
+func (e *pathEnv) isTemp(abs string) bool {
+	r := realPath(abs)
+	for _, t := range e.tmp {
+		if under(r, t) {
+			return true
+		}
+	}
+	return false
+}
+
+// devSink reports paths that swallow or show output without touching files.
+func devSink(p string) bool {
+	switch p {
+	case "/dev/null", "/dev/stdout", "/dev/stderr", "/dev/stdin", "/dev/tty", "/dev/zero":
+		return true
+	}
+	return strings.HasPrefix(p, "/dev/fd/") || strings.HasPrefix(p, "/proc/self/fd/")
+}
+
+// netDev reports bash's /dev/tcp and /dev/udp pseudo files, which open a
+// network connection.
+func netDev(p string) bool {
+	return strings.HasPrefix(p, "/dev/tcp/") || strings.HasPrefix(p, "/dev/udp/")
+}
+
+// blockDevice reports whole disks and partitions.
+func blockDevice(p string) bool {
+	rest, ok := strings.CutPrefix(filepath.Clean(p), "/dev/")
+	if !ok {
+		return false
+	}
+	for _, pre := range []string{"sd", "hd", "vd", "xvd", "nvme", "disk", "rdisk", "mmcblk", "md", "dm-", "mapper/", "nbd", "zd"} {
+		if strings.HasPrefix(rest, pre) {
+			return true
+		}
+	}
+	return false
+}
+
+// outsideWrite reports whether writing abs touches something outside the
+// project, other than scratch space and output sinks.
+func (e *pathEnv) outsideWrite(abs string) bool {
+	if devSink(abs) || e.inside(abs) || e.isTemp(abs) {
+		return false
+	}
+	return true
+}
+
+func (e *pathEnv) rel(abs string) (string, bool) {
+	if e.root == "" || !under(abs, e.root) {
+		return "", false
+	}
+	r, err := filepath.Rel(e.root, abs)
+	if err != nil {
+		return "", false
+	}
+	return filepath.ToSlash(r), true
+}
+
+// ruleArgs lists the spellings of a path a file rule may match: as given,
+// relative to the root, and absolute.
+func (e *pathEnv) ruleArgs(raw, abs string) []string {
+	out := []string{raw}
+	if r, ok := e.rel(abs); ok {
+		out = append(out, r)
+	} else if e.root != "" {
+		if r, err := filepath.Rel(e.root, abs); err == nil {
+			out = append(out, filepath.ToSlash(r))
+		}
+	}
+	return append(out, abs)
+}
+
+// Top-level folders whose loss breaks the machine.
+var systemDirs = []string{
+	"/usr", "/etc", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/boot",
+	"/var", "/home", "/Users", "/System", "/Library", "/Applications", "/private",
+	"/opt", "/root", "/dev", "/proc", "/sys", "/srv", "/snap", "/Volumes", "/cores",
+}
+
+func isSystemDir(p string) bool {
+	for _, d := range systemDirs {
+		if strings.EqualFold(p, d) {
+			return true
+		}
+	}
+	return false
+}
+
+// critical reports whether removing (or recursively re-owning) p would wreck
+// the machine or, with home set, the user's home: /, a top-level system
+// folder, the home folder, or a glob that reaches one of those or everything
+// inside them.
+func (e *pathEnv) critical(p string, home bool) bool {
+	for _, c := range []string{filepath.Clean(p), realPath(filepath.Clean(p))} {
+		if e.criticalLexical(c, home) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *pathEnv) criticalLexical(p string, home bool) bool {
+	if p == "/" || isSystemDir(p) {
+		return true
+	}
+	homes := []string{}
+	if home {
+		homes = []string{e.home, e.realHome}
+	}
+	for _, h := range homes {
+		if h != "" && h != "/" && strings.EqualFold(p, h) {
+			return true
+		}
+	}
+	if !hasGlob(p) {
+		return false
+	}
+	cands := []string{"/", "/x", "/.x"}
+	for _, d := range systemDirs {
+		cands = append(cands, d, d+"/x", d+"/.x")
+	}
+	for _, h := range homes {
+		if h != "" {
+			cands = append(cands, h, h+"/x", h+"/.x", h+"/Documents")
+		}
+	}
+	for _, c := range cands {
+		if ok, _ := filepath.Match(p, c); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func hasGlob(s string) bool {
+	return strings.ContainsAny(s, "*?[")
+}
+
+var envTemplates = map[string]bool{
+	".env.example": true, ".env.sample": true, ".env.template": true, ".env.dist": true,
+}
+
+// Name fragments that make a glob worth testing against secret names.
+var secretFragments = []string{".env", ".pem", ".key", ".p12", ".pfx", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"}
+var secretSamples = []string{".env", ".env.local", ".env.production", "server.pem", "server.key", "cert.p12", "cert.pfx", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"}
+
+// secretBase reports file names that are secret wherever they live.
+func secretBase(base string) bool {
+	b := strings.ToLower(base)
+	if hasGlob(b) {
+		frag := false
+		for _, f := range secretFragments {
+			if strings.Contains(b, f) {
+				frag = true
+				break
+			}
+		}
+		if !frag {
+			return false
+		}
+		for _, s := range secretSamples {
+			if ok, _ := filepath.Match(b, s); ok {
+				return true
+			}
+		}
+		return false
+	}
+	if b == ".env" || strings.HasPrefix(b, ".env.") && !envTemplates[b] {
+		return true
+	}
+	switch filepath.Ext(b) {
+	case ".pem", ".key", ".p12", ".pfx":
+		return true
+	}
+	for _, pre := range []string{"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"} {
+		if strings.HasPrefix(b, pre) && !strings.HasSuffix(b, ".pub") {
+			return true
+		}
+	}
+	return false
+}
+
+var homeSecretFiles = []string{
+	".aws/credentials", ".netrc", "_netrc", ".docker/config.json", ".kube/config",
+	".config/gh/hosts.yml", ".git-credentials", ".npmrc", ".pypirc",
+}
+
+// Folders that hold credentials: copying or searching the folder itself
+// counts as reading them.
+var homeSecretDirs = []string{".ssh", ".aws", ".kube", ".docker", ".config/gh", ".gnupg", ".kyro"}
+
+// secret reports whether abs (as written or with symlinks followed) is a
+// secret file or a folder of them.
+func (e *pathEnv) secret(abs string) bool {
+	if abs == "" {
+		return false
+	}
+	if e.secretPath(abs) {
+		return true
+	}
+	if r := realPath(abs); r != abs && e.secretPath(r) {
+		return true
+	}
+	return false
+}
+
+func (e *pathEnv) secretPath(p string) bool {
+	base := filepath.Base(p)
+	if secretBase(base) {
+		return true
+	}
+	lb := strings.ToLower(base)
+	for _, h := range []string{e.home, e.realHome} {
+		if h == "" {
+			continue
+		}
+		ssh := h + "/.ssh"
+		if under(p, ssh) && p != ssh {
+			return !strings.HasSuffix(lb, ".pub") && !strings.HasPrefix(lb, "known_hosts")
+		}
+		for _, f := range homeSecretFiles {
+			if p == h+"/"+f {
+				return true
+			}
+		}
+		for _, d := range homeSecretDirs {
+			if p == h+"/"+d {
+				return true
+			}
+		}
+		if under(p, h+"/.gnupg") {
+			return true
+		}
+		if under(p, h+"/.kyro") && strings.Contains(lb, "credentials") {
+			return true
+		}
+	}
+	if p == "/etc/shadow" || p == "/etc/gshadow" || p == "/etc/master.passwd" {
+		return true
+	}
+	if ok, _ := filepath.Match("/proc/*/environ", p); ok {
+		return true
+	}
+	return false
+}

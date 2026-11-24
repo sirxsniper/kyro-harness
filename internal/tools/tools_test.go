@@ -1,0 +1,188 @@
+package tools
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func newEnv(t *testing.T) *Env {
+	t.Helper()
+	root := t.TempDir()
+	return &Env{Root: root, State: NewState(), TmpDir: t.TempDir(), MemDir: filepath.Join(t.TempDir(), "mem")}
+}
+
+func run(t *testing.T, env *Env, tool Tool, args map[string]any) Result {
+	t.Helper()
+	return tool.Run(context.Background(), env, args)
+}
+
+func TestEditNeedsReadAndUniqueMatch(t *testing.T) {
+	env := newEnv(t)
+	p := filepath.Join(env.Root, "a.go")
+	os.WriteFile(p, []byte("package a\n\nfunc A() int { return 1 }\nfunc B() int { return 1 }\n"), 0o644)
+
+	r := run(t, env, Edit{}, map[string]any{"file_path": "a.go", "old_string": "return 1", "new_string": "return 2"})
+	if !r.IsError || !strings.Contains(r.Content, "read") {
+		t.Fatalf("edit before read should fail: %+v", r)
+	}
+	run(t, env, ReadFile{}, map[string]any{"file_path": "a.go"})
+	r = run(t, env, Edit{}, map[string]any{"file_path": "a.go", "old_string": "return 1", "new_string": "return 2"})
+	if !r.IsError || !strings.Contains(r.Content, "2 places") {
+		t.Fatalf("ambiguous edit should fail: %+v", r)
+	}
+	r = run(t, env, Edit{}, map[string]any{"file_path": "a.go", "old_string": "func A() int { return 1 }", "new_string": "func A() int { return 2 }"})
+	if r.IsError {
+		t.Fatalf("edit failed: %s", r.Content)
+	}
+	b, _ := os.ReadFile(p)
+	if !strings.Contains(string(b), "func A() int { return 2 }") || !strings.Contains(r.Diff, "-3 ") || !strings.Contains(r.Diff, "+3 ") {
+		t.Fatalf("file=%s diff=%s", b, r.Diff)
+	}
+	if !env.State.Unverified() {
+		t.Fatal("an edit must leave the work unverified")
+	}
+}
+
+func TestEditRefusesChangedFile(t *testing.T) {
+	env := newEnv(t)
+	p := filepath.Join(env.Root, "b.txt")
+	os.WriteFile(p, []byte("one\n"), 0o644)
+	run(t, env, ReadFile{}, map[string]any{"file_path": p})
+	os.WriteFile(p, []byte("one changed elsewhere\n"), 0o644)
+	r := run(t, env, Edit{}, map[string]any{"file_path": p, "old_string": "one", "new_string": "two"})
+	if !r.IsError || !strings.Contains(r.Content, "changed since") {
+		t.Fatalf("want refusal, got %+v", r)
+	}
+}
+
+func TestWriteNewAndExisting(t *testing.T) {
+	env := newEnv(t)
+	r := run(t, env, WriteFile{}, map[string]any{"file_path": "dir/new.txt", "content": "hi\n"})
+	if r.IsError {
+		t.Fatal(r.Content)
+	}
+	r = run(t, env, WriteFile{}, map[string]any{"file_path": "dir/new.txt", "content": "again\n"})
+	if r.IsError {
+		t.Fatalf("a file this session wrote counts as read: %s", r.Content)
+	}
+	os.WriteFile(filepath.Join(env.Root, "other.txt"), []byte("x"), 0o644)
+	r = run(t, env, WriteFile{}, map[string]any{"file_path": "other.txt", "content": "y"})
+	if !r.IsError {
+		t.Fatal("overwriting an unread file must fail")
+	}
+}
+
+func TestDoneGateWithVerify(t *testing.T) {
+	env := newEnv(t)
+	env.Checks = []string{"true"}
+	run(t, env, WriteFile{}, map[string]any{"file_path": "x.go", "content": "package x\n"})
+	if !env.State.Unverified() {
+		t.Fatal("write must mark unverified")
+	}
+	r := run(t, env, Verify{}, nil)
+	if r.IsError || env.State.Unverified() {
+		t.Fatalf("passing verify must clear: %+v", r)
+	}
+	env.Checks = []string{"false"}
+	run(t, env, Edit{}, map[string]any{"file_path": "x.go", "old_string": "package x", "new_string": "package y"})
+	r = run(t, env, Verify{}, nil)
+	if !r.IsError || !env.State.Unverified() {
+		t.Fatalf("failing verify must keep it unverified: %+v", r)
+	}
+}
+
+func TestDoneGateNeedsScreenshotForUI(t *testing.T) {
+	env := newEnv(t)
+	env.Checks = []string{"true"}
+	run(t, env, WriteFile{}, map[string]any{"file_path": "web/index.html", "content": "<h1>x</h1>"})
+	r := run(t, env, Verify{}, nil)
+	if !strings.Contains(r.Content, "screenshot") || !env.State.Unverified() {
+		t.Fatalf("UI change needs a screenshot: %+v", r)
+	}
+	if !env.State.RecordShot("shot") || env.State.Unverified() {
+		t.Fatal("a screenshot after passing checks must complete verification")
+	}
+}
+
+func TestOneTrackerPerTask(t *testing.T) {
+	env := newEnv(t)
+	r := run(t, env, TodoWrite{}, map[string]any{"todos": []any{map[string]any{"content": "a", "status": "pending"}}})
+	if r.IsError {
+		t.Fatal(r.Content)
+	}
+	r = run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
+	if !r.IsError {
+		t.Fatal("workflow must not start while a task list is open")
+	}
+	run(t, env, TodoWrite{}, map[string]any{"todos": []any{}})
+	r = run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
+	if r.IsError {
+		t.Fatal(r.Content)
+	}
+	r = run(t, env, TodoWrite{}, map[string]any{"todos": []any{map[string]any{"content": "a", "status": "pending"}}})
+	if !r.IsError {
+		t.Fatal("task list must be refused while a workflow runs")
+	}
+}
+
+func TestWorkflowOrderAndGates(t *testing.T) {
+	env := newEnv(t)
+	env.AutoApprove = true
+	env.Checks = []string{"true"}
+	wf := WorkflowTool{}
+	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "review", "result": "x"}); !r.IsError {
+		t.Fatal("plan cannot jump to review")
+	}
+	run(t, env, wf, map[string]any{"action": "advance", "phase": "build", "result": "plan"})
+	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
+	run(t, env, wf, map[string]any{"action": "advance", "phase": "verify", "result": "built"})
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "review", "result": "x"}); !r.IsError {
+		t.Fatal("review needs a passing verify")
+	}
+	run(t, env, Verify{}, nil)
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "review", "result": "ok"}); r.IsError {
+		t.Fatal(r.Content)
+	}
+	run(t, env, wf, map[string]any{"action": "advance", "phase": "critique", "result": "no findings"})
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "done", "result": "clean"}); r.IsError {
+		t.Fatal(r.Content)
+	}
+}
+
+func TestGlobAndGrep(t *testing.T) {
+	env := newEnv(t)
+	os.MkdirAll(filepath.Join(env.Root, "src", "deep"), 0o755)
+	os.MkdirAll(filepath.Join(env.Root, "node_modules", "x"), 0o755)
+	os.WriteFile(filepath.Join(env.Root, "src", "deep", "a.go"), []byte("package a\n// FindMe here\n"), 0o644)
+	os.WriteFile(filepath.Join(env.Root, "node_modules", "x", "b.go"), []byte("FindMe\n"), 0o644)
+	r := run(t, env, Glob{}, map[string]any{"pattern": "**/*.go"})
+	if !strings.Contains(r.Content, "src/deep/a.go") || strings.Contains(r.Content, "node_modules") {
+		t.Fatalf("glob: %s", r.Content)
+	}
+	lines, err := nativeGrep(context.Background(), "findme", env.Root, "*.go", 10)
+	if err != nil || len(lines) != 1 || !strings.Contains(lines[0], "a.go:2:") {
+		t.Fatalf("grep: %v %v", lines, err)
+	}
+}
+
+func TestShellExitCodeAndChangeDetection(t *testing.T) {
+	env := newEnv(t)
+	tree := "a"
+	env.Tree = func() string { return tree }
+	r := run(t, env, RunShell{}, map[string]any{"command": "echo out; echo err 1>&2; exit 3"})
+	if !r.IsError || !strings.Contains(r.Content, "exit_code: 3") || !strings.Contains(r.Content, "stdout:\nout") || !strings.Contains(r.Content, "stderr:\nerr") {
+		t.Fatalf("%s", r.Content)
+	}
+	if env.State.Unverified() {
+		t.Fatal("no tree change, must stay verified")
+	}
+	env.Tree = func() string { s := tree; tree = "b"; return s }
+	run(t, env, RunShell{}, map[string]any{"command": "true"})
+	if !env.State.Unverified() {
+		t.Fatal("a tree change from a command must mark unverified")
+	}
+}

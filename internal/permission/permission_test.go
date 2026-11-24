@@ -1,0 +1,482 @@
+package permission
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func checker(m Mode, r Rules) *Checker {
+	return &Checker{Root: testRoot, Home: testHome, Mode: m, Rules: r}
+}
+
+var modes = []Mode{Ask, Auto, Full}
+
+func TestParseMode(t *testing.T) {
+	cases := []struct {
+		in   string
+		want Mode
+		ok   bool
+	}{
+		{"ask", Ask, true}, {"AUTO", Auto, true}, {" Full ", Full, true}, {"yolo", Ask, false}, {"", Ask, false},
+	}
+	for _, c := range cases {
+		got, ok := ParseMode(c.in)
+		if got != c.want || ok != c.ok {
+			t.Errorf("ParseMode(%q) = %v,%v want %v,%v", c.in, got, ok, c.want, c.ok)
+		}
+	}
+	for _, m := range modes {
+		if back, ok := ParseMode(m.String()); !ok || back != m {
+			t.Errorf("round trip of %v failed", m)
+		}
+	}
+	if Ask.String() != "ask" || Auto.String() != "auto" || Full.String() != "full" {
+		t.Error("mode names")
+	}
+}
+
+type d3 [3]Decision // decisions in Ask, Auto, Full
+
+func TestToolModeTable(t *testing.T) {
+	cases := []struct {
+		tool string
+		args map[string]any
+		cat  Category
+		want d3
+	}{
+		{"read_file", map[string]any{"file_path": "main.go"}, CatRead, d3{Allow, Allow, Allow}},
+		{"read_file", map[string]any{"file_path": "/etc/hosts"}, CatRead, d3{Allow, Allow, Allow}},
+		{"glob", map[string]any{"pattern": "**/*.go"}, CatRead, d3{Allow, Allow, Allow}},
+		{"grep_search", map[string]any{"pattern": "TODO", "path": "."}, CatRead, d3{Allow, Allow, Allow}},
+		{"view_image", map[string]any{"file_path": "shot.png"}, CatRead, d3{Allow, Allow, Allow}},
+		{"read_file", map[string]any{"file_path": ".env"}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"read_file", map[string]any{"file_path": "~/.ssh/id_rsa"}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"read_file", map[string]any{"file_path": "/home/tester/.aws/credentials"}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"read_file", map[string]any{"file_path": "~/.ssh/id_rsa.pub"}, CatRead, d3{Allow, Allow, Allow}},
+		{"grep_search", map[string]any{"pattern": "x", "path": "~/.ssh"}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"glob", map[string]any{"pattern": "*", "path": "~/.aws"}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"glob", map[string]any{"pattern": "**/.env*"}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"view_image", map[string]any{"file_path": "certs/key.pem"}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"write_file", map[string]any{"file_path": "src/a.go", "content": "x"}, CatEdit, d3{AskUser, Allow, Allow}},
+		{"edit", map[string]any{"file_path": "src/a.go", "old_string": "a", "new_string": "b"}, CatEdit, d3{AskUser, Allow, Allow}},
+		{"edit", map[string]any{"file_path": "/work/proj/src/a.go"}, CatEdit, d3{AskUser, Allow, Allow}},
+		{"write_file", map[string]any{"file_path": "../x"}, CatSystem, d3{AskUser, AskUser, Allow}},
+		{"write_file", map[string]any{"file_path": "~/x"}, CatSystem, d3{AskUser, AskUser, Allow}},
+		{"edit", map[string]any{"file_path": "/etc/hosts"}, CatSystem, d3{AskUser, AskUser, Allow}},
+		{"write_file", map[string]any{"file_path": "src/../../escape.txt"}, CatSystem, d3{AskUser, AskUser, Allow}},
+		{"write_file", map[string]any{"file_path": "src/../ok.txt"}, CatEdit, d3{AskUser, Allow, Allow}},
+		{"write_file", map[string]any{"file_path": ".env"}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"edit", map[string]any{"file_path": "~/.ssh/config"}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"write_file", map[string]any{"file_path": "/tmp/scratch.txt"}, CatEdit, d3{AskUser, Allow, Allow}},
+		{"web_search", map[string]any{"query": "go generics"}, CatWeb, d3{AskUser, Allow, Allow}},
+		{"web_fetch", map[string]any{"url": "https://go.dev"}, CatWeb, d3{AskUser, Allow, Allow}},
+		{"screenshot", map[string]any{"url": "http://localhost:3000"}, CatWeb, d3{AskUser, Allow, Allow}},
+		{"web_fetch", map[string]any{"url": "file:///home/tester/.ssh/id_rsa"}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"todo_write", map[string]any{"todos": []any{}}, CatOther, d3{Allow, Allow, Allow}},
+		{"workflow", nil, CatOther, d3{Allow, Allow, Allow}},
+		{"ask_user", map[string]any{"question": "?"}, CatOther, d3{Allow, Allow, Allow}},
+		{"save_memory", map[string]any{"fact": "x"}, CatOther, d3{Allow, Allow, Allow}},
+		{"verify", nil, CatOther, d3{Allow, Allow, Allow}},
+		{"github__create_issue", map[string]any{"title": "x"}, CatOther, d3{AskUser, AskUser, Allow}},
+		{"some_new_tool", nil, CatOther, d3{AskUser, AskUser, Allow}},
+		{"run_shell_command", map[string]any{"command": "ls -la"}, CatShell, d3{Allow, Allow, Allow}},
+		{"run_shell_command", map[string]any{"command": "npm test"}, CatShell, d3{AskUser, Allow, Allow}},
+		{"run_shell_command", map[string]any{"command": "rm -rf build"}, CatDelete, d3{AskUser, AskUser, Allow}},
+		{"run_shell_command", map[string]any{"command": "rm -rf /"}, CatDisaster, d3{Deny, Deny, Deny}},
+	}
+	for _, c := range cases {
+		for i, m := range modes {
+			v := checker(m, Rules{}).Tool(c.tool, c.args)
+			if v.Decision != c.want[i] || v.Category != c.cat {
+				t.Errorf("%s %v in %v: got %v/%s, want %v/%s", c.tool, c.args, m, v.Decision, v.Category, c.want[i], c.cat)
+			}
+		}
+	}
+}
+
+func TestToolReasonAndDetail(t *testing.T) {
+	c := checker(Auto, Rules{})
+	v := c.Tool("write_file", map[string]any{"file_path": "../x"})
+	if v.Reason != "writes outside the project" || v.Detail != "../x" {
+		t.Errorf("outside write: %+v", v)
+	}
+	v = c.Tool("run_shell_command", map[string]any{"command": "cd build && rm -rf ."})
+	if v.Reason != "deletes files" || v.Detail != "rm -rf ." || v.Decision != AskUser {
+		t.Errorf("delete: %+v", v)
+	}
+	v = c.Tool("run_shell_command", map[string]any{"command": "git status && git push origin main"})
+	if v.Reason != "sends something off this machine" || v.Detail != "git push origin main" {
+		t.Errorf("push: %+v", v)
+	}
+	v = c.Tool("read_file", map[string]any{"file_path": ".env"})
+	if v.Reason != "reads a secret file" || v.Detail != ".env" {
+		t.Errorf("secret: %+v", v)
+	}
+}
+
+func TestShellModes(t *testing.T) {
+	cases := []struct {
+		cmd  string
+		want d3
+	}{
+		// read-only lines run without asking even in Ask mode
+		{`ls -la && git status`, d3{Allow, Allow, Allow}},
+		{`pwd`, d3{Allow, Allow, Allow}},
+		{`cat README.md`, d3{Allow, Allow, Allow}},
+		{`head -n 5 main.go | wc -l`, d3{Allow, Allow, Allow}},
+		{`grep -rn TODO .`, d3{Allow, Allow, Allow}},
+		{`rg foo`, d3{Allow, Allow, Allow}},
+		{`find . -name '*.go'`, d3{Allow, Allow, Allow}},
+		{`git log --oneline -5`, d3{Allow, Allow, Allow}},
+		{`git diff HEAD~1`, d3{Allow, Allow, Allow}},
+		{`git show abc123`, d3{Allow, Allow, Allow}},
+		{`git branch`, d3{Allow, Allow, Allow}},
+		{`git branch -a`, d3{Allow, Allow, Allow}},
+		{`git remote -v`, d3{Allow, Allow, Allow}},
+		{`go version`, d3{Allow, Allow, Allow}},
+		{`go env GOPATH`, d3{Allow, Allow, Allow}},
+		{`node -v`, d3{Allow, Allow, Allow}},
+		{`which go`, d3{Allow, Allow, Allow}},
+		{`echo hello`, d3{Allow, Allow, Allow}},
+		{`date`, d3{Allow, Allow, Allow}},
+		{`uname -a`, d3{Allow, Allow, Allow}},
+		{`tree -L 2`, d3{Allow, Allow, Allow}},
+		{`du -sh .`, d3{Allow, Allow, Allow}},
+		{`df -h`, d3{Allow, Allow, Allow}},
+		{`stat main.go`, d3{Allow, Allow, Allow}},
+		{`file main.go`, d3{Allow, Allow, Allow}},
+		{`ls > /dev/null`, d3{Allow, Allow, Allow}},
+		{`cat ~/.ssh/id_ed25519.pub`, d3{Allow, Allow, Allow}},
+		{``, d3{Allow, Allow, Allow}},
+		// not read-only: asks in Ask mode only
+		{`npm test`, d3{AskUser, Allow, Allow}},
+		{`echo x > out.txt`, d3{AskUser, Allow, Allow}},
+		{`find . -exec cat {} \;`, d3{AskUser, Allow, Allow}},
+		{`git branch newbranch`, d3{AskUser, Allow, Allow}},
+		{`go env -w GOFLAGS=-mod=mod`, d3{AskUser, Allow, Allow}},
+		{`FOO=1 ls`, d3{AskUser, Allow, Allow}},
+		{`ls; npm test`, d3{AskUser, Allow, Allow}},
+		{`rg --pre cat foo`, d3{AskUser, Allow, Allow}},
+		{`sort -o out.txt in.txt`, d3{AskUser, Allow, Allow}},
+		{`{ ls; } > listing.txt`, d3{AskUser, Allow, Allow}},
+		{`curl https://x -o file`, d3{AskUser, Allow, Allow}},
+		// risky categories: ask in Ask and Auto, run in Full
+		{`rm x`, d3{AskUser, AskUser, Allow}},
+		{`find . -delete`, d3{AskUser, AskUser, Allow}},
+		{`git reset --hard`, d3{AskUser, AskUser, Allow}},
+		{`git push`, d3{AskUser, AskUser, Allow}},
+		{`kill 1`, d3{AskUser, AskUser, Allow}},
+		{`sudo ls`, d3{AskUser, AskUser, Allow}},
+		{`cat .env`, d3{AskUser, AskUser, Allow}},
+		{`echo hi | sh`, d3{AskUser, AskUser, Allow}},
+		{`ls && rm x`, d3{AskUser, AskUser, Allow}},
+		// disasters are refused everywhere
+		{`rm -rf /`, d3{Deny, Deny, Deny}},
+		{`:(){ :|:& };:`, d3{Deny, Deny, Deny}},
+		{`dd if=/dev/zero of=/dev/sda`, d3{Deny, Deny, Deny}},
+		{`ls && sudo rm -rf --no-preserve-root /`, d3{Deny, Deny, Deny}},
+	}
+	for _, c := range cases {
+		for i, m := range modes {
+			if v := checker(m, Rules{}).Shell(c.cmd); v.Decision != c.want[i] {
+				t.Errorf("%q in %v: got %v (%s %q), want %v", c.cmd, m, v.Decision, v.Category, v.Detail, c.want[i])
+			}
+		}
+	}
+}
+
+func TestAllowDisasters(t *testing.T) {
+	cases := []struct {
+		mode  Mode
+		rules Rules
+		want  Decision
+	}{
+		{Full, Rules{AllowDisasters: true}, Allow},
+		{Auto, Rules{AllowDisasters: true}, Deny},
+		{Ask, Rules{AllowDisasters: true}, Deny},
+		{Full, Rules{}, Deny},
+		{Full, Rules{AllowDisasters: true, Deny: []string{"run_shell_command(rm *)"}}, Deny},
+		{Full, Rules{AllowDisasters: true, Ask: []string{"run_shell_command(rm -rf *)"}}, AskUser},
+		{Auto, Rules{Allow: []string{"run_shell_command(rm -rf /)"}}, Deny},
+		{Full, Rules{Allow: []string{"run_shell_command"}}, Deny},
+	}
+	for _, c := range cases {
+		v := checker(c.mode, c.rules).Shell("rm -rf /")
+		if v.Decision != c.want || v.Category != CatDisaster {
+			t.Errorf("%v %+v: got %v/%s, want %v", c.mode, c.rules, v.Decision, v.Category, c.want)
+		}
+	}
+}
+
+func TestRules(t *testing.T) {
+	cases := []struct {
+		name  string
+		mode  Mode
+		rules Rules
+		tool  string
+		args  map[string]any
+		want  Decision
+	}{
+		{"deny beats allow", Auto, Rules{Allow: []string{"run_shell_command(npm test)"}, Deny: []string{"run_shell_command(npm *)"}},
+			"run_shell_command", map[string]any{"command": "npm test"}, Deny},
+		{"ask beats allow", Full, Rules{Allow: []string{"run_shell_command(git *)"}, Ask: []string{"run_shell_command(git push*)"}},
+			"run_shell_command", map[string]any{"command": "git push origin main"}, AskUser},
+		{"deny beats ask", Full, Rules{Ask: []string{"run_shell_command(git *)"}, Deny: []string{"run_shell_command(git push*)"}},
+			"run_shell_command", map[string]any{"command": "git push"}, Deny},
+		{"allow rule turns leave into allow", Auto, Rules{Allow: []string{"run_shell_command(make deploy-staging)"}},
+			"run_shell_command", map[string]any{"command": "make deploy-staging"}, Allow},
+		{"without the rule leave asks", Auto, Rules{},
+			"run_shell_command", map[string]any{"command": "make deploy-staging"}, AskUser},
+		{"allow rule is exact", Auto, Rules{Allow: []string{"run_shell_command(make deploy-staging)"}},
+			"run_shell_command", map[string]any{"command": "make deploy-prod"}, AskUser},
+		{"allow covers one part, mode allows cd", Ask, Rules{Allow: []string{"run_shell_command(npm test)"}},
+			"run_shell_command", map[string]any{"command": "cd web && npm test"}, Allow},
+		{"allow covers one part, other part asks", Ask, Rules{Allow: []string{"run_shell_command(npm test)"}},
+			"run_shell_command", map[string]any{"command": "npm install && npm test"}, AskUser},
+		{"allow covers one part, other part ordinary in auto", Auto, Rules{Allow: []string{"run_shell_command(npm test)"}},
+			"run_shell_command", map[string]any{"command": "npm install && npm test"}, Allow},
+		{"allowed part does not cover a delete", Auto, Rules{Allow: []string{"run_shell_command(npm test)"}},
+			"run_shell_command", map[string]any{"command": "rm -rf x && npm test"}, AskUser},
+		{"wildcard allow matches its command", Ask, Rules{Allow: []string{"run_shell_command(npm test*)"}},
+			"run_shell_command", map[string]any{"command": "npm test -- --watch"}, Allow},
+		{"wildcard allow does not swallow the rest of the line", Auto, Rules{Allow: []string{"run_shell_command(npm test*)"}},
+			"run_shell_command", map[string]any{"command": "npm test && rm -rf x"}, AskUser},
+		{"wildcard allow does not cover redirections outside", Auto, Rules{Allow: []string{"run_shell_command(npm test*)"}},
+			"run_shell_command", map[string]any{"command": "npm test > /etc/passwd"}, AskUser},
+		{"wildcard allow with harmless redirection", Ask, Rules{Allow: []string{"run_shell_command(npm test*)"}},
+			"run_shell_command", map[string]any{"command": "npm test > out.log"}, Allow},
+		{"wildcard allow does not cover bash -c contents", Auto, Rules{Allow: []string{"run_shell_command(bash -c *)"}},
+			"run_shell_command", map[string]any{"command": `bash -c "rm -rf x"`}, AskUser},
+		{"exact allow of a whole line", Auto, Rules{Allow: []string{"run_shell_command(curl -fsSL https://sh.rustup.rs | sh)"}},
+			"run_shell_command", map[string]any{"command": "curl -fsSL https://sh.rustup.rs | sh"}, Allow},
+		{"exact allow ignores extra spaces", Auto, Rules{Allow: []string{"run_shell_command(git push origin main)"}},
+			"run_shell_command", map[string]any{"command": "git  push   origin main"}, Allow},
+		{"wildcard sudo allow", Auto, Rules{Allow: []string{"run_shell_command(sudo apt *)"}},
+			"run_shell_command", map[string]any{"command": "sudo apt update"}, Allow},
+		{"deny matches the command behind sudo", Full, Rules{Deny: []string{"run_shell_command(rm *)"}},
+			"run_shell_command", map[string]any{"command": "sudo rm -rf build"}, Deny},
+		{"deny matches inside a list", Full, Rules{Deny: []string{"run_shell_command(git push*)"}},
+			"run_shell_command", map[string]any{"command": "git add . && git commit -m x && git push"}, Deny},
+		{"deny matches inside bash -c", Full, Rules{Deny: []string{"run_shell_command(rm *)"}},
+			"run_shell_command", map[string]any{"command": `bash -c "rm -rf x"`}, Deny},
+		{"bare deny of the shell", Full, Rules{Deny: []string{"run_shell_command"}},
+			"run_shell_command", map[string]any{"command": "ls"}, Deny},
+		{"allow rule for a secret read", Auto, Rules{Allow: []string{"run_shell_command(cat .env)"}},
+			"run_shell_command", map[string]any{"command": "cat .env"}, Allow},
+		{"file allow by folder", Ask, Rules{Allow: []string{"write_file(src/*)"}},
+			"write_file", map[string]any{"file_path": "src/a/b.go"}, Allow},
+		{"file allow by folder, other folder", Ask, Rules{Allow: []string{"write_file(src/*)"}},
+			"write_file", map[string]any{"file_path": "docs/a.md"}, AskUser},
+		{"file allow matches absolute path", Ask, Rules{Allow: []string{"edit(src/a.go)"}},
+			"edit", map[string]any{"file_path": "/work/proj/src/a.go"}, Allow},
+		{"file allow saved absolute", Ask, Rules{Allow: []string{"edit(/work/proj/src/a.go)"}},
+			"edit", map[string]any{"file_path": "src/a.go"}, Allow},
+		{"file deny", Full, Rules{Deny: []string{"read_file(secrets/*)"}},
+			"read_file", map[string]any{"file_path": "secrets/prod.json"}, Deny},
+		{"file ask on reads", Full, Rules{Ask: []string{"read_file(*.md)"}},
+			"read_file", map[string]any{"file_path": "README.md"}, AskUser},
+		{"allow outside write", Auto, Rules{Allow: []string{"write_file(../shared/*)"}},
+			"write_file", map[string]any{"file_path": "../shared/x.txt"}, Allow},
+		{"allow secret read", Auto, Rules{Allow: []string{"read_file(.env)"}},
+			"read_file", map[string]any{"file_path": ".env"}, Allow},
+		{"bare web tool", Ask, Rules{Allow: []string{"web_fetch"}},
+			"web_fetch", map[string]any{"url": "https://x"}, Allow},
+		{"web by address", Ask, Rules{Allow: []string{"web_fetch(https://go.dev/*)"}},
+			"web_fetch", map[string]any{"url": "https://go.dev/doc"}, Allow},
+		{"web by address, other site", Ask, Rules{Allow: []string{"web_fetch(https://go.dev/*)"}},
+			"web_fetch", map[string]any{"url": "https://evil.example"}, AskUser},
+		{"external tool by prefix", Ask, Rules{Allow: []string{"github__*"}},
+			"github__create_issue", map[string]any{"title": "x"}, Allow},
+		{"external tool deny", Full, Rules{Deny: []string{"github__delete_repo"}},
+			"github__delete_repo", nil, Deny},
+		{"deny on a helper tool", Auto, Rules{Deny: []string{"save_memory"}},
+			"save_memory", nil, Deny},
+		{"malformed rule ignored", Ask, Rules{Allow: []string{"write_file(src/*", "(x)"}},
+			"write_file", map[string]any{"file_path": "src/a.go"}, AskUser},
+	}
+	for _, c := range cases {
+		v := checker(c.mode, c.rules).Tool(c.tool, c.args)
+		if v.Decision != c.want {
+			t.Errorf("%s: got %v (%s %q), want %v", c.name, v.Decision, v.Category, v.Detail, c.want)
+		}
+	}
+}
+
+func TestPatternRoundTrip(t *testing.T) {
+	cases := []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"run_shell_command", map[string]any{"command": "  npm test "}, "run_shell_command(npm test)"},
+		{"run_shell_command", map[string]any{"command": "rm -rf build/*"}, "run_shell_command(rm -rf build/*)"},
+		{"write_file", map[string]any{"file_path": "src/a.go"}, "write_file(src/a.go)"},
+		{"edit", map[string]any{"file_path": "/work/proj/src/a.go"}, "edit(/work/proj/src/a.go)"},
+		{"read_file", map[string]any{"file_path": ".env"}, "read_file(.env)"},
+		{"glob", map[string]any{"pattern": "*.go"}, "glob(.)"},
+		{"grep_search", map[string]any{"pattern": "x", "path": "~/.ssh"}, "grep_search(~/.ssh)"},
+		{"web_fetch", map[string]any{"url": "https://x/y"}, "web_fetch(https://x/y)"},
+		{"web_search", map[string]any{"query": "go 1.27"}, "web_search(go 1.27)"},
+		{"screenshot", map[string]any{"url": "http://localhost:3000"}, "screenshot(http://localhost:3000)"},
+		{"todo_write", nil, "todo_write"},
+		{"srv__tool", map[string]any{"a": 1}, "srv__tool"},
+	}
+	for _, c := range cases {
+		got := Pattern(c.tool, c.args)
+		if got != c.want {
+			t.Errorf("Pattern(%s, %v) = %q, want %q", c.tool, c.args, got, c.want)
+			continue
+		}
+		// Saving the pattern must allow the very same call again (unless it
+		// is a disaster), even in Ask mode.
+		v := checker(Ask, Rules{Allow: []string{got}}).Tool(c.tool, c.args)
+		if v.Decision != Allow {
+			t.Errorf("saved %q does not allow the call: %+v", got, v)
+		}
+	}
+	c := checker(Ask, Rules{})
+	if got := c.Pattern("edit", map[string]any{"file_path": "/work/proj/src/a.go"}); got != "edit(src/a.go)" {
+		t.Errorf("Checker.Pattern = %q", got)
+	}
+	if got := c.Pattern("write_file", map[string]any{"file_path": "../x"}); got != "write_file(../x)" {
+		t.Errorf("Checker.Pattern outside = %q", got)
+	}
+	if got := c.Pattern("run_shell_command", map[string]any{"command": "ls"}); got != "run_shell_command(ls)" {
+		t.Errorf("Checker.Pattern shell = %q", got)
+	}
+}
+
+func TestGlobMatch(t *testing.T) {
+	cases := []struct {
+		pat, s string
+		want   bool
+	}{
+		{"npm test", "npm test", true},
+		{"npm test", "npm test2", false},
+		{"npm *", "npm run build && x", true},
+		{"src/*", "src/a/b/c.go", true},
+		{"*.md", "docs/README.md", true},
+		{"*", "", true},
+		{"a*b*c", "aXXbYYc", true},
+		{"a*b*c", "aXXbYY", false},
+		{"git push*", "git push origin main", true},
+		{"?", "x", false},
+	}
+	for _, c := range cases {
+		if got := globMatch(c.pat, c.s); got != c.want {
+			t.Errorf("globMatch(%q, %q) = %v", c.pat, c.s, got)
+		}
+	}
+}
+
+// fsFixture builds a project and a home folder on disk, inside the package
+// folder so the tests never write elsewhere.
+func fsFixture(t *testing.T) (root, home, outside string) {
+	t.Helper()
+	base, err := os.MkdirTemp(".", ".tmp-permission-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, _ = filepath.Abs(base)
+	t.Cleanup(func() { os.RemoveAll(base) })
+	root = filepath.Join(base, "proj")
+	home = filepath.Join(base, "home")
+	outside = filepath.Join(base, "elsewhere")
+	for _, d := range []string{root + "/sub", home + "/.ssh", outside} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.WriteFile(home+"/.ssh/id_rsa", []byte("k"), 0o600))
+	must(os.WriteFile(root+"/main.go", []byte("package main"), 0o644))
+	must(os.Symlink(outside, root+"/out"))                  // points outside, exists
+	must(os.Symlink(root+"/sub", root+"/in"))               // points inside
+	must(os.Symlink(outside+"/new.txt", root+"/dangling"))  // points outside, missing
+	must(os.Symlink(home+"/.ssh/id_rsa", root+"/innocent")) // points at a key
+	must(os.Symlink("../elsewhere", root+"/sub/../relup"))  // relative, outside
+	must(os.Symlink(root, base+"/rootlink"))                // the project via a link
+	return root, home, outside
+}
+
+func TestPaths(t *testing.T) {
+	root, home, outside := fsFixture(t)
+	c := &Checker{Root: root, Home: home, Mode: Auto}
+	cases := []struct {
+		tool string
+		path string
+		cat  Category
+	}{
+		{"write_file", "main.go", CatEdit},
+		{"write_file", root + "/sub/x.go", CatEdit},
+		{"write_file", "sub/../x.go", CatEdit},
+		{"write_file", "../x", CatSystem},
+		{"write_file", "~/x", CatSystem},
+		{"write_file", outside + "/x", CatSystem},
+		{"write_file", "out/x.txt", CatSystem},                         // symlink to outside, exists
+		{"write_file", "out", CatSystem},                               // the link itself resolves outside
+		{"write_file", "in/x.txt", CatEdit},                            // symlink to inside
+		{"write_file", "dangling", CatSystem},                          // dangling link pointing outside
+		{"edit", "relup/f.txt", CatSystem},                             // relative link pointing outside
+		{"edit", "out/../main.go", CatSystem},                          // .. after a link follows the link
+		{"read_file", "innocent", CatSecrets},                          // link to a private key
+		{"read_file", "~/.ssh/id_rsa", CatSecrets},                     // home from Checker.Home
+		{"read_file", "out/anything", CatRead},                         // reading outside is fine
+		{"write_file", filepath.Dir(root) + "/rootlink/a.go", CatEdit}, // project reached through a link
+	}
+	for _, tc := range cases {
+		v := c.Tool(tc.tool, map[string]any{"file_path": tc.path})
+		if v.Category != tc.cat {
+			t.Errorf("%s %q: got %s, want %s", tc.tool, tc.path, v.Category, tc.cat)
+		}
+	}
+	shell := []struct {
+		cmd string
+		cat Category
+	}{
+		{`echo x > out/f`, CatSystem},
+		{`cd out && touch f`, CatSystem},
+		{`cd in && touch f`, CatShell},
+		{`cp main.go dangling`, CatSystem},
+		{`cat innocent`, CatSecrets},
+		{`git checkout main.go`, CatDiscard}, // an existing path: its changes are lost
+		{`git checkout feature-x`, CatShell}, // not a path: a branch
+		{`ln -s ../elsewhere/x link`, CatSystem},
+		{`ln -s sub/x link`, CatShell},
+		{`rm -rf ..`, CatDelete},
+	}
+	for _, tc := range shell {
+		if v := c.Shell(tc.cmd); v.Category != tc.cat {
+			t.Errorf("%q: got %s (%q), want %s", tc.cmd, v.Category, v.Detail, tc.cat)
+		}
+	}
+}
+
+func TestRootIsHomeOrSlash(t *testing.T) {
+	cases := []struct {
+		root, home, cmd string
+		cat             Category
+	}{
+		{"/home/tester", "/home/tester", `rm -rf .`, CatDisaster},
+		{"/", "/home/tester", `rm -rf .`, CatDisaster},
+		{"/", "/home/tester", `rm -rf ./`, CatDisaster},
+		{"/home/tester/proj", "/home/tester", `rm -rf ..`, CatDisaster},
+		{"/home/tester/proj", "/home/tester", `rm -rf .`, CatDelete},
+		{"/home/tester/proj", "/home/tester", `cd .. && rm -rf proj`, CatDelete},
+		{"/home/tester/proj", "/home/tester", `cd && rm -rf .`, CatDisaster},
+		{"/home/tester/proj", "/home/tester", `cd / && rm -rf *`, CatDisaster},
+		{"/home/tester/proj", "/home/tester", `(cd /) ; rm -rf .`, CatDelete},
+	}
+	for _, c := range cases {
+		ch := &Checker{Root: c.root, Home: c.home, Mode: Full}
+		if v := ch.Shell(c.cmd); v.Category != c.cat {
+			t.Errorf("root %s: %q got %s, want %s", c.root, c.cmd, v.Category, c.cat)
+		}
+	}
+}

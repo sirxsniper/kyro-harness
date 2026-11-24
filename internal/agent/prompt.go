@@ -1,0 +1,121 @@
+package agent
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/tools"
+)
+
+// ProjectNotes reads the project's instruction file: KYRO.md, or AGENTS.md /
+// CLAUDE.md when there is no KYRO.md. Also ~/.kyro/KYRO.md for every project.
+func ProjectNotes(root, userFile string) (name, text string, userText string) {
+	if b, err := os.ReadFile(userFile); err == nil {
+		userText = strings.TrimSpace(string(b))
+	}
+	for _, n := range []string{"KYRO.md", "AGENTS.md", "CLAUDE.md"} {
+		if b, err := os.ReadFile(filepath.Join(root, n)); err == nil {
+			t := strings.TrimSpace(string(b))
+			if len(t) > 40000 {
+				t = t[:40000] + "\n[cut]"
+			}
+			return n, t, userText
+		}
+	}
+	return "", "", userText
+}
+
+// ChecksFromNotes reads a "## Checks" list from KYRO.md.
+func ChecksFromNotes(text string) []string {
+	var out []string
+	in := false
+	for _, l := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, "#") {
+			in = strings.EqualFold(strings.TrimSpace(strings.TrimLeft(t, "#")), "checks")
+			continue
+		}
+		if in && (strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ")) {
+			c := strings.Trim(strings.TrimSpace(t[2:]), "`")
+			if c != "" {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+func isGitRepo(root string) bool {
+	_, err := os.Stat(filepath.Join(root, ".git"))
+	return err == nil
+}
+
+// SystemPrompt is built once per session and kept identical so the server's
+// prefix cache is reused on every turn.
+func SystemPrompt(root, shell string, notesName, notes, userNotes string, memory []string) string {
+	var b strings.Builder
+	osName := map[string]string{"darwin": "macOS", "linux": "Linux", "windows": "Windows"}[runtime.GOOS]
+	if osName == "" {
+		osName = runtime.GOOS
+	}
+	git := "no"
+	if isGitRepo(root) {
+		git = "yes"
+	}
+	fmt.Fprintf(&b, `You are Kyro, a coding agent in the user's terminal. You do software work in the project at %s.
+
+Environment: %s, shell %s, date %s, git repository: %s.
+
+How to work:
+- Use the tools to read, search, edit and run things. Never guess about code you have not read.
+- Read a file before editing it. Make the smallest change that does the job and match the project's style.
+- Pick one way to track a task: nothing for a question or a one-step change; todo_write for 2 to 6 steps; the workflow tool for features, more than 3 files, or when asked to build something or reach a goal. Never a task list and a workflow at the same time.
+- Done gate: work is not done until the verify tool passes after your last change, plus a screenshot when a changed file draws a screen. If nothing can be checked, end with "Not verified" and why.
+- When a tool fails, read the error and fix the cause. Do not repeat a failing call unchanged.
+- If the user declines an action, do not reach the same effect another way: ask or stop.
+- Ask the user (ask_user) only when the code and sensible defaults cannot decide it.
+- Keep replies short and plain. End with what changed, the checks that passed, and anything not done.
+`, root, osName, filepath.Base(shell), time.Now().Format("Monday 2 January 2006"), git)
+	if userNotes != "" {
+		fmt.Fprintf(&b, "\n# The user's instructions for every project\n%s\n", userNotes)
+	}
+	if notes != "" {
+		fmt.Fprintf(&b, "\n# Project instructions (%s)\n%s\n", notesName, notes)
+	}
+	if len(memory) > 0 {
+		b.WriteString("\n# Memory from earlier sessions\n")
+		for _, m := range memory {
+			b.WriteString("- " + strings.ReplaceAll(m, "\n", " ") + "\n")
+		}
+	}
+	return b.String()
+}
+
+var rolePrompts = map[string]string{
+	"reviewer": `You are a reviewer with a fresh, clean context. Review the work described below. Read the diff (git diff, git status) and the code around each change; follow calls one level out. Report each real problem once: severity (blocking, should fix, note), file:line, what goes wrong and a concrete input that shows it. No style comments unless they hide a bug. You cannot edit files. End with the list of findings, or "No findings" and what you checked.`,
+	"critic":   `You are a critic with a fresh, clean context. Try to break the work described below: empty and huge input, wrong types, missing files, failing network, concurrency, permissions, injection, edge cases. Prove problems by running commands where you can (throwaway files only under the system temp folder). You cannot edit project files. Report each problem: severity, file:line, the breaking input, what happens, and a failing test that would catch it. End with the list, or "Could not break it" and what you tried.`,
+	"explorer": `You are an explorer with a fresh, clean context. Find what is asked below in the codebase, reading as little as needed. Report the answer with file:line references. You cannot edit files.`,
+}
+
+// subagentTools are the tools a subagent may use.
+var subagentTools = map[string]bool{
+	"read_file": true, "glob": true, "grep_search": true, "run_shell_command": true,
+	"web_search": true, "web_fetch": true, "view_image": true, "screenshot": true,
+}
+
+func notVerifiedSaid(s string) bool {
+	l := strings.ToLower(s)
+	return strings.Contains(l, "not verified") || strings.Contains(l, "unverified")
+}
+
+func gateNote(st *tools.State) string {
+	n := "[Kyro] Files changed since the last passing check. Run the verify tool"
+	if st.UIChanged() {
+		n += " and take a screenshot of the changed screen"
+	}
+	return n + " before finishing. If nothing can be checked, end your message with \"Not verified\" and why."
+}

@@ -1,0 +1,425 @@
+package tools
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"fmt"
+	"io/fs"
+	"mime"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// ---- read_file --------------------------------------------------------------
+
+type ReadFile struct{}
+
+func (ReadFile) Name() string { return "read_file" }
+func (ReadFile) Description() string {
+	return "Read a file. Text comes back with line numbers; images come back as pictures. Use offset and limit for large files."
+}
+func (ReadFile) Schema() map[string]any {
+	return schema([]string{"file_path"}, map[string]any{
+		"file_path": prop("string", "Path to the file, absolute or relative to the project."),
+		"offset":    prop("integer", "0-based line to start from. Use with limit."),
+		"limit":     prop("integer", "Number of lines to read (default 2000)."),
+	})
+}
+
+var imageExt = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+
+func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
+	p := Resolve(env.Root, str(args, "file_path"))
+	fi, err := os.Stat(p)
+	if err != nil {
+		return errResult("cannot read %s: %v", Rel(env.Root, p), err)
+	}
+	if fi.IsDir() {
+		return errResult("%s is a folder; use glob to list files", Rel(env.Root, p))
+	}
+	if m, ok := imageExt[strings.ToLower(filepath.Ext(p))]; ok {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return errResult("cannot read %s: %v", Rel(env.Root, p), err)
+		}
+		if len(b) > 8<<20 {
+			return errResult("%s is %d MB; images over 8 MB are not sent", Rel(env.Root, p), len(b)>>20)
+		}
+		env.State.MarkRead(p)
+		return Result{Content: fmt.Sprintf("Image %s (%d KB) attached.", Rel(env.Root, p), len(b)>>10), Images: []Image{{MIME: m, Data: b, Note: Rel(env.Root, p)}}, Display: fmt.Sprintf("%s · image", Rel(env.Root, p))}
+	}
+	if strings.ToLower(filepath.Ext(p)) == ".pdf" {
+		return errResult("reading PDF files is not supported yet")
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return errResult("cannot read %s: %v", Rel(env.Root, p), err)
+	}
+	defer f.Close()
+	offset := num(args, "offset", 0)
+	limit := num(args, "limit", 2000)
+	if limit <= 0 {
+		limit = 2000
+	}
+	var out strings.Builder
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
+	line, shown, total := 0, 0, 0
+	binary := false
+	for sc.Scan() {
+		total++
+		t := sc.Text()
+		if line == 0 && bytes.IndexByte([]byte(t), 0) >= 0 {
+			binary = true
+			break
+		}
+		if line >= offset && shown < limit {
+			if len(t) > 2000 {
+				t = t[:2000] + " [line cut]"
+			}
+			fmt.Fprintf(&out, "%6d\t%s\n", line+1, t)
+			shown++
+		}
+		line++
+	}
+	if binary {
+		return errResult("%s looks like a binary file", Rel(env.Root, p))
+	}
+	env.State.MarkRead(p)
+	if total == 0 {
+		return Result{Content: "(empty file)", Display: Rel(env.Root, p) + " · empty"}
+	}
+	if offset+shown < total {
+		fmt.Fprintf(&out, "\n[showing lines %d-%d of %d; use offset to read more]\n", offset+1, offset+shown, total)
+	}
+	return Result{Content: out.String(), Display: fmt.Sprintf("%s · %d lines", Rel(env.Root, p), shown)}
+}
+
+// ---- write_file -------------------------------------------------------------
+
+type WriteFile struct{}
+
+func (WriteFile) Name() string { return "write_file" }
+func (WriteFile) Description() string {
+	return "Create a file or replace its whole content. An existing file must be read first. Prefer edit for changes to existing files."
+}
+func (WriteFile) Schema() map[string]any {
+	return schema([]string{"file_path", "content"}, map[string]any{
+		"file_path": prop("string", "Path to the file, absolute or relative to the project."),
+		"content":   prop("string", "The complete new content."),
+	})
+}
+
+func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
+	p := Resolve(env.Root, str(args, "file_path"))
+	content := str(args, "content")
+	old, err := os.ReadFile(p)
+	exists := err == nil
+	if exists {
+		read, unchanged := env.State.ReadUnchanged(p)
+		if !read {
+			return errResult("%s already exists; read it with read_file before replacing it", Rel(env.Root, p))
+		}
+		if !unchanged {
+			return errResult("%s changed since you read it; read it again before writing", Rel(env.Root, p))
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return errResult("cannot create folder: %v", err)
+	}
+	mode := os.FileMode(0o644)
+	if fi, err := os.Stat(p); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	if err := os.WriteFile(p, []byte(content), mode); err != nil {
+		return errResult("cannot write %s: %v", Rel(env.Root, p), err)
+	}
+	env.State.MarkRead(p)
+	env.State.MarkChanged(p)
+	lines := strings.Count(content, "\n") + 1
+	if !exists {
+		return Result{Content: fmt.Sprintf("Created %s (%d lines).", Rel(env.Root, p), lines), Display: fmt.Sprintf("%s · new, %d lines", Rel(env.Root, p), lines), Diff: lineDiff(nil, []byte(content), 1)}
+	}
+	return Result{Content: fmt.Sprintf("Replaced %s (%d lines).", Rel(env.Root, p), lines), Display: fmt.Sprintf("%s · %d lines", Rel(env.Root, p), lines), Diff: lineDiff(old, []byte(content), 1)}
+}
+
+// ---- edit -------------------------------------------------------------------
+
+type Edit struct{}
+
+func (Edit) Name() string { return "edit" }
+func (Edit) Description() string {
+	return "Replace exact text in a file. old_string must match the file exactly (including indentation) and only once, unless replace_all is true. An empty old_string creates a new file. Read the file first."
+}
+func (Edit) Schema() map[string]any {
+	return schema([]string{"file_path", "old_string", "new_string"}, map[string]any{
+		"file_path":   prop("string", "Path to the file, absolute or relative to the project."),
+		"old_string":  prop("string", "The exact text to replace."),
+		"new_string":  prop("string", "The replacement text."),
+		"replace_all": prop("boolean", "Replace every match instead of exactly one (default false)."),
+	})
+}
+
+func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
+	p := Resolve(env.Root, str(args, "file_path"))
+	oldS, newS := str(args, "old_string"), str(args, "new_string")
+	if oldS == "" {
+		if _, err := os.Stat(p); err == nil {
+			return errResult("%s already exists; give old_string to change it", Rel(env.Root, p))
+		}
+		return WriteFile{}.Run(ctx, env, map[string]any{"file_path": p, "content": newS})
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return errResult("cannot read %s: %v", Rel(env.Root, p), err)
+	}
+	read, unchanged := env.State.ReadUnchanged(p)
+	if !read {
+		return errResult("read %s with read_file before editing it", Rel(env.Root, p))
+	}
+	if !unchanged {
+		return errResult("%s changed since you read it; read it again before editing", Rel(env.Root, p))
+	}
+	if oldS == newS {
+		return errResult("old_string and new_string are the same; nothing to change")
+	}
+	s := string(b)
+	n := strings.Count(s, oldS)
+	if n == 0 {
+		hint := ""
+		if strings.Contains(s, strings.TrimSpace(oldS)) {
+			hint = " The text exists with different spacing or indentation; copy it exactly from read_file output (without the line numbers)."
+		}
+		return errResult("old_string was not found in %s.%s", Rel(env.Root, p), hint)
+	}
+	if n > 1 && !boolean(args, "replace_all") {
+		return errResult("old_string matches %d places in %s; add surrounding lines to make it unique, or set replace_all", n, Rel(env.Root, p))
+	}
+	var out string
+	if boolean(args, "replace_all") {
+		out = strings.ReplaceAll(s, oldS, newS)
+	} else {
+		out = strings.Replace(s, oldS, newS, 1)
+	}
+	fi, _ := os.Stat(p)
+	if err := os.WriteFile(p, []byte(out), fi.Mode().Perm()); err != nil {
+		return errResult("cannot write %s: %v", Rel(env.Root, p), err)
+	}
+	env.State.MarkRead(p)
+	env.State.MarkChanged(p)
+	add := strings.Count(newS, "\n") + 1
+	del := strings.Count(oldS, "\n") + 1
+	if n > 1 {
+		add, del = add*n, del*n
+	}
+	return Result{
+		Content: fmt.Sprintf("Edited %s (%d replacement%s).", Rel(env.Root, p), max(1, nIf(boolean(args, "replace_all"), n)), plural(nIf(boolean(args, "replace_all"), n))),
+		Display: fmt.Sprintf("%s  +%d -%d", Rel(env.Root, p), add, del),
+		Diff:    lineDiff(b, []byte(out), 1),
+	}
+}
+
+func nIf(all bool, n int) int {
+	if all {
+		return n
+	}
+	return 1
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+// lineDiff shows changed lines with line numbers and a little context.
+func lineDiff(a, b []byte, ctxLines int) string {
+	al := splitLines(a)
+	bl := splitLines(b)
+	// trim common prefix and suffix
+	pre := 0
+	for pre < len(al) && pre < len(bl) && al[pre] == bl[pre] {
+		pre++
+	}
+	suf := 0
+	for suf < len(al)-pre && suf < len(bl)-pre && al[len(al)-1-suf] == bl[len(bl)-1-suf] {
+		suf++
+	}
+	var out strings.Builder
+	start := max(0, pre-ctxLines)
+	for i := start; i < pre; i++ {
+		fmt.Fprintf(&out, " %d %s\n", i+1, al[i])
+	}
+	delLines := al[pre : len(al)-suf]
+	addLines := bl[pre : len(bl)-suf]
+	const maxShow = 40
+	for i, l := range delLines {
+		if i == maxShow {
+			fmt.Fprintf(&out, "-… %d more removed lines\n", len(delLines)-maxShow)
+			break
+		}
+		fmt.Fprintf(&out, "-%d %s\n", pre+i+1, l)
+	}
+	for i, l := range addLines {
+		if i == maxShow {
+			fmt.Fprintf(&out, "+… %d more added lines\n", len(addLines)-maxShow)
+			break
+		}
+		fmt.Fprintf(&out, "+%d %s\n", pre+i+1, l)
+	}
+	endA := len(al) - suf
+	for i := endA; i < min(len(al), endA+ctxLines); i++ {
+		fmt.Fprintf(&out, " %d %s\n", i+1-len(delLines)+len(addLines), al[i])
+	}
+	return strings.TrimRight(out.String(), "\n")
+}
+
+func splitLines(b []byte) []string {
+	if len(b) == 0 {
+		return nil
+	}
+	s := strings.TrimSuffix(string(b), "\n")
+	return strings.Split(s, "\n")
+}
+
+// ---- glob -------------------------------------------------------------------
+
+type Glob struct{}
+
+func (Glob) Name() string { return "glob" }
+func (Glob) Description() string {
+	return "Find files by name pattern, e.g. **/*.go or src/**/*.ts. Newest first, up to 100 results. Skips .git, node_modules and similar folders."
+}
+func (Glob) Schema() map[string]any {
+	return schema([]string{"pattern"}, map[string]any{
+		"pattern": prop("string", "Glob pattern. ** matches any number of folders."),
+		"path":    prop("string", "Folder to search in (default: the project)."),
+	})
+}
+
+// SkipDirs are folders search tools never walk into.
+var SkipDirs = map[string]bool{".git": true, "node_modules": true, ".venv": true, "venv": true, "__pycache__": true, ".next": true, ".nuxt": true, "dist": false, "target": true, ".cache": true, ".idea": true, ".vscode": false, "vendor": false, ".kyro": false, ".svn": true, ".hg": true}
+
+func (Glob) Run(ctx context.Context, env *Env, args map[string]any) Result {
+	base := Resolve(env.Root, str(args, "path"))
+	pat := str(args, "pattern")
+	if pat == "" {
+		return errResult("pattern is required")
+	}
+	re, err := globRegexp(pat)
+	if err != nil {
+		return errResult("bad pattern: %v", err)
+	}
+	type hit struct {
+		path string
+		mod  int64
+	}
+	var hits []hit
+	filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if d.IsDir() {
+			if p != base && SkipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, _ := filepath.Rel(base, p)
+		rel = filepath.ToSlash(rel)
+		if re.MatchString(rel) || (!strings.Contains(pat, "/") && re.MatchString(filepath.Base(rel))) {
+			var mod int64
+			if fi, err := d.Info(); err == nil {
+				mod = fi.ModTime().UnixNano()
+			}
+			hits = append(hits, hit{p, mod})
+		}
+		return nil
+	})
+	sort.Slice(hits, func(i, j int) bool { return hits[i].mod > hits[j].mod })
+	total := len(hits)
+	if len(hits) > 100 {
+		hits = hits[:100]
+	}
+	if total == 0 {
+		return Result{Content: "No files match " + pat, Display: "no matches"}
+	}
+	var out strings.Builder
+	for _, h := range hits {
+		out.WriteString(Rel(env.Root, h.path))
+		out.WriteByte('\n')
+	}
+	if total > 100 {
+		fmt.Fprintf(&out, "[%d more not shown; narrow the pattern]\n", total-100)
+	}
+	return Result{Content: out.String(), Display: fmt.Sprintf("%s · %d files", pat, total)}
+}
+
+func globRegexp(pat string) (*regexp.Regexp, error) {
+	var b strings.Builder
+	b.WriteString("^")
+	inBrace := false
+	for i := 0; i < len(pat); i++ {
+		c := pat[i]
+		switch c {
+		case '*':
+			if i+1 < len(pat) && pat[i+1] == '*' {
+				i++
+				if i+1 < len(pat) && pat[i+1] == '/' {
+					i++
+					b.WriteString("(?:.*/)?")
+				} else {
+					b.WriteString(".*")
+				}
+			} else {
+				b.WriteString("[^/]*")
+			}
+		case '?':
+			b.WriteString("[^/]")
+		case '{':
+			inBrace = true
+			b.WriteString("(?:")
+		case '}':
+			if inBrace {
+				inBrace = false
+				b.WriteString(")")
+			} else {
+				b.WriteString(`\}`)
+			}
+		case ',':
+			if inBrace {
+				b.WriteString("|")
+			} else {
+				b.WriteString(",")
+			}
+		case '[':
+			j := strings.IndexByte(pat[i:], ']')
+			if j < 0 {
+				b.WriteString(`\[`)
+			} else {
+				b.WriteString(pat[i : i+j+1])
+				i += j
+			}
+		default:
+			b.WriteString(regexp.QuoteMeta(string(c)))
+		}
+	}
+	b.WriteString("$")
+	return regexp.Compile(b.String())
+}
+
+// mimeOf guesses a MIME type from a file name.
+func mimeOf(p string) string {
+	if m := mime.TypeByExtension(filepath.Ext(p)); m != "" {
+		return m
+	}
+	return "application/octet-stream"
+}

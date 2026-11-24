@@ -1,0 +1,6 @@
+/dist/
+/kyro
+/kyro.exe
+*.test
+.kyro/settings.local.json
+kyro-session-*.md

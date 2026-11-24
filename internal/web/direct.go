@@ -1,0 +1,113 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"strings"
+	"unicode/utf8"
+)
+
+// directFetch GETs the page itself: http/https only, at most 5 redirects,
+// a 5 MB body cap and a 20 s timeout. HTML becomes readable text; plain
+// text, Markdown, JSON and similar formats come back as they are.
+func (c *Client) directFetch(ctx context.Context, u *url.URL, maxChars int) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, directTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return "", fmt.Errorf("fetch %s: %w", u, err)
+	}
+	req.Header.Set("User-Agent", c.ua)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/markdown;q=0.9,text/plain;q=0.9,application/json;q=0.8,*/*;q=0.5")
+	resp, err := c.directHTTP.Do(req)
+	if err != nil {
+		if ue, ok := err.(*url.Error); ok {
+			err = ue.Err
+		}
+		return "", fmt.Errorf("fetch %s: %w", u, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return "", fmt.Errorf("fetch %s: HTTP %d %s", u, resp.StatusCode, http.StatusText(resp.StatusCode))
+	}
+
+	ct := resp.Header.Get("Content-Type")
+	mediaType, params, _ := mime.ParseMediaType(ct)
+	if mediaType != "" && !isHTML(mediaType) && !isPlain(mediaType) {
+		return "", fmt.Errorf("not a text page (content-type %s)", ct)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDirectBytes))
+	if err != nil {
+		return "", fmt.Errorf("fetch %s: reading the page: %w", u, err)
+	}
+	if mediaType == "" {
+		ct = http.DetectContentType(body)
+		mediaType, params, _ = mime.ParseMediaType(ct)
+		if !isHTML(mediaType) && !isPlain(mediaType) {
+			return "", fmt.Errorf("not a text page (content-type %s)", ct)
+		}
+	}
+	body = toUTF8(body, params["charset"])
+
+	var text string
+	if isHTML(mediaType) {
+		text = htmlToText(body, resp.Request.URL)
+	} else {
+		text = strings.TrimSpace(string(body))
+	}
+	if text == "" {
+		return "", fmt.Errorf("fetch %s: the page has no readable text", u)
+	}
+	return cutText(text, maxChars, false), nil
+}
+
+func isHTML(mediaType string) bool {
+	return mediaType == "text/html" || mediaType == "application/xhtml+xml"
+}
+
+// isPlain lists the types returned as they are: text/plain, text/markdown,
+// JSON and other text formats an agent reads directly.
+func isPlain(mediaType string) bool {
+	switch {
+	case strings.HasPrefix(mediaType, "text/"):
+		return true
+	case mediaType == "application/json", strings.HasSuffix(mediaType, "+json"),
+		mediaType == "application/xml", strings.HasSuffix(mediaType, "+xml"),
+		mediaType == "application/x-ndjson", mediaType == "application/javascript",
+		mediaType == "application/yaml", mediaType == "application/x-yaml", mediaType == "application/toml":
+		return true
+	}
+	return false
+}
+
+// toUTF8 converts Latin-1 / Windows-1252 bodies; anything else that is not
+// valid UTF-8 has its bad bytes replaced.
+func toUTF8(b []byte, charset string) []byte {
+	if utf8.Valid(b) {
+		return b
+	}
+	switch strings.ToLower(strings.TrimSpace(charset)) {
+	case "", "iso-8859-1", "latin1", "latin-1", "iso8859-1", "windows-1252", "cp1252", "us-ascii", "ascii":
+		var sb strings.Builder
+		sb.Grow(len(b) + len(b)/8)
+		for _, c := range b {
+			if c >= 0x80 && c <= 0x9f && cp1252[c-0x80] != 0 {
+				sb.WriteRune(cp1252[c-0x80])
+			} else {
+				sb.WriteRune(rune(c))
+			}
+		}
+		return []byte(sb.String())
+	}
+	return []byte(strings.ToValidUTF8(string(b), "�"))
+}
+
+// cp1252 maps Windows-1252 bytes 0x80-0x9F (0 = same as Latin-1).
+var cp1252 = [32]rune{
+	'€', 0, '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', 0, 'Ž', 0,
+	0, '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', 0, 'ž', 'Ÿ',
+}

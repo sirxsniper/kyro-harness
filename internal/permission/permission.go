@@ -1,0 +1,599 @@
+// Package permission decides, for each tool call the model wants to make,
+// whether it runs straight away, needs the user's say-so, or is refused.
+package permission
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Mode is the user's chosen level of trust.
+type Mode int
+
+const (
+	Ask Mode = iota
+	Auto
+	Full
+)
+
+// ParseMode reads "ask", "auto" or "full" (any case).
+func ParseMode(s string) (Mode, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "ask":
+		return Ask, true
+	case "auto":
+		return Auto, true
+	case "full":
+		return Full, true
+	}
+	return Ask, false
+}
+
+func (m Mode) String() string {
+	switch m {
+	case Ask:
+		return "ask"
+	case Auto:
+		return "auto"
+	case Full:
+		return "full"
+	}
+	return fmt.Sprintf("mode(%d)", int(m))
+}
+
+// Decision is what happens to a tool call.
+type Decision int
+
+const (
+	Allow Decision = iota
+	AskUser
+	Deny
+)
+
+func (d Decision) String() string {
+	switch d {
+	case Allow:
+		return "allow"
+	case AskUser:
+		return "ask"
+	case Deny:
+		return "deny"
+	}
+	return fmt.Sprintf("decision(%d)", int(d))
+}
+
+// Category says what kind of effect a tool call has.
+type Category string
+
+const (
+	CatRead     Category = "read"
+	CatEdit     Category = "edit"
+	CatShell    Category = "shell"
+	CatWeb      Category = "web"
+	CatDelete   Category = "delete"
+	CatDiscard  Category = "discard"
+	CatLeave    Category = "leave"
+	CatStop     Category = "stop"
+	CatSystem   Category = "system"
+	CatSecrets  Category = "secrets"
+	CatUnclear  Category = "unclear"
+	CatDisaster Category = "disaster"
+	CatOther    Category = "other"
+)
+
+// Reason strings shown to the user.
+const (
+	reasonRead     = "reads files"
+	reasonEdit     = "edits files"
+	reasonShell    = "runs a command"
+	reasonWeb      = "uses the web"
+	reasonDelete   = "deletes files"
+	reasonDiscard  = "can throw away work"
+	reasonLeave    = "sends something off this machine"
+	reasonStop     = "stops a process or service"
+	reasonSystem   = "changes the system"
+	reasonSecrets  = "reads a secret file"
+	reasonUnclear  = "command is hard to read safely"
+	reasonDisaster = "could destroy the system"
+	reasonOutside  = "writes outside the project"
+	reasonOther    = "uses a helper tool"
+	reasonExternal = "uses an outside tool"
+)
+
+func reasonFor(c Category) string {
+	switch c {
+	case CatRead:
+		return reasonRead
+	case CatEdit:
+		return reasonEdit
+	case CatShell:
+		return reasonShell
+	case CatWeb:
+		return reasonWeb
+	case CatDelete:
+		return reasonDelete
+	case CatDiscard:
+		return reasonDiscard
+	case CatLeave:
+		return reasonLeave
+	case CatStop:
+		return reasonStop
+	case CatSystem:
+		return reasonSystem
+	case CatSecrets:
+		return reasonSecrets
+	case CatUnclear:
+		return reasonUnclear
+	case CatDisaster:
+		return reasonDisaster
+	}
+	return reasonOther
+}
+
+// rank orders categories from harmless to most dangerous. For shell lines the
+// strictest finding wins: disaster > unclear > secrets > system > leave >
+// discard > delete > stop > shell.
+func rank(c Category) int {
+	switch c {
+	case CatOther:
+		return 0
+	case CatRead:
+		return 1
+	case CatEdit:
+		return 2
+	case CatWeb:
+		return 3
+	case CatShell:
+		return 4
+	case CatStop:
+		return 5
+	case CatDelete:
+		return 6
+	case CatDiscard:
+		return 7
+	case CatLeave:
+		return 8
+	case CatSystem:
+		return 9
+	case CatSecrets:
+		return 10
+	case CatUnclear:
+		return 11
+	case CatDisaster:
+		return 12
+	}
+	return 4
+}
+
+func stricter(a, b Category) Category {
+	if rank(b) > rank(a) {
+		return b
+	}
+	return a
+}
+
+// Verdict is the answer for one tool call.
+type Verdict struct {
+	Decision Decision
+	Category Category
+	Reason   string // short, plain, lower-case phrase shown to the user
+	Detail   string // the sub-command or path that caused it
+}
+
+// Rules are the user's saved patterns, e.g. `run_shell_command(npm test)`,
+// `write_file(src/*)` or a bare tool name such as `web_fetch`.
+type Rules struct {
+	Allow, Ask, Deny []string
+	AllowDisasters   bool // only honoured in Full mode
+}
+
+// Checker holds everything needed to judge tool calls for one project.
+type Checker struct {
+	Root  string // absolute project root
+	Home  string // user home dir (for ~ and secret paths)
+	Mode  Mode
+	Rules Rules
+}
+
+// Tools that never need a question: they only touch the harness's own state
+// or run the project's own checks.
+var helperTools = map[string]bool{
+	"todo_write":  true,
+	"workflow":    true,
+	"ask_user":    true,
+	"save_memory": true,
+	"verify":      true,
+}
+
+var readTools = map[string]bool{"read_file": true, "glob": true, "grep_search": true, "view_image": true}
+var editTools = map[string]bool{"write_file": true, "edit": true}
+var webTools = map[string]bool{"web_search": true, "web_fetch": true, "screenshot": true}
+
+func (c *Checker) paths() *pathEnv {
+	root := c.Root
+	if root == "" {
+		root, _ = os.Getwd()
+	}
+	home := c.Home
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	return newPathEnv(root, home)
+}
+
+// toolCall is the judged shape of a non-shell tool call before rules apply.
+type toolCall struct {
+	cat     Category
+	reason  string
+	detail  string
+	helper  bool     // todo_write and friends: allowed in every mode
+	ruleArg []string // strings a rule's argument may match
+}
+
+// Tool judges one tool call.
+func (c *Checker) Tool(name string, args map[string]any) Verdict {
+	if name == "run_shell_command" {
+		return c.Shell(argString(args, "command"))
+	}
+	tc := c.judgeTool(name, args)
+	v := Verdict{Category: tc.cat, Reason: tc.reason, Detail: tc.detail}
+	switch {
+	case c.matchTool(c.Rules.Deny, name, tc.ruleArg):
+		v.Decision = Deny
+	case c.matchTool(c.Rules.Ask, name, tc.ruleArg):
+		v.Decision = AskUser
+	case c.matchTool(c.Rules.Allow, name, tc.ruleArg):
+		v.Decision = Allow
+	default:
+		v.Decision = c.modeDecision(tc.cat, false, tc.helper)
+	}
+	return v
+}
+
+func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
+	pe := c.paths()
+	switch {
+	case readTools[name]:
+		key := "file_path"
+		if name == "glob" || name == "grep_search" {
+			key = "path"
+		}
+		raw := argString(args, key)
+		abs := pe.abs(raw, pe.root)
+		tc := toolCall{cat: CatRead, reason: reasonRead, detail: raw, ruleArg: pe.ruleArgs(raw, abs)}
+		if tc.detail == "" {
+			tc.detail = argString(args, "pattern")
+		}
+		secret := pe.secret(abs)
+		if !secret && name == "glob" {
+			// A plain (glob-free) pattern names a file directly.
+			if p := argString(args, "pattern"); p != "" && !hasGlob(p) {
+				secret = pe.secret(pe.abs(p, abs))
+			} else if p != "" && secretBase(filepath.Base(p)) {
+				secret = true
+			}
+		}
+		if secret {
+			tc.cat, tc.reason = CatSecrets, reasonSecrets
+		}
+		return tc
+	case editTools[name]:
+		raw := argString(args, "file_path")
+		abs := pe.abs(raw, pe.root)
+		tc := toolCall{cat: CatEdit, reason: reasonEdit, detail: raw, ruleArg: pe.ruleArgs(raw, abs)}
+		switch {
+		case pe.secret(abs):
+			tc.cat, tc.reason = CatSecrets, reasonSecrets
+		case pe.outsideWrite(abs):
+			tc.cat, tc.reason = CatSystem, reasonOutside
+		}
+		return tc
+	case webTools[name]:
+		key := "url"
+		if name == "web_search" {
+			key = "query"
+		}
+		raw := argString(args, key)
+		tc := toolCall{cat: CatWeb, reason: reasonWeb, detail: raw, ruleArg: []string{raw}}
+		if p, ok := strings.CutPrefix(raw, "file://"); ok && name != "web_search" {
+			abs := pe.abs(p, pe.root)
+			tc.cat, tc.reason = CatRead, reasonRead
+			if pe.secret(abs) {
+				tc.cat, tc.reason = CatSecrets, reasonSecrets
+			}
+		}
+		return tc
+	case helperTools[name]:
+		return toolCall{cat: CatOther, reason: reasonOther, detail: name, helper: true, ruleArg: []string{""}}
+	}
+	return toolCall{cat: CatOther, reason: reasonExternal, detail: name, ruleArg: []string{""}}
+}
+
+// modeDecision is the default before any rule applies.
+func (c *Checker) modeDecision(cat Category, readOnly, helper bool) Decision {
+	switch cat {
+	case CatRead:
+		return Allow
+	case CatOther:
+		if helper || c.Mode == Full {
+			return Allow
+		}
+		return AskUser
+	case CatEdit, CatWeb:
+		if c.Mode == Ask {
+			return AskUser
+		}
+		return Allow
+	case CatShell:
+		if c.Mode == Ask && !readOnly {
+			return AskUser
+		}
+		return Allow
+	case CatDisaster:
+		if c.Mode == Full && c.Rules.AllowDisasters {
+			return Allow
+		}
+		return Deny
+	}
+	// delete, discard, leave, stop, system, secrets, unclear
+	if c.Mode == Full {
+		return Allow
+	}
+	return AskUser
+}
+
+// Shell judges one shell command line.
+func (c *Checker) Shell(command string) Verdict {
+	pe := c.paths()
+	fs := classifyWith(command, pe)
+	if len(fs) == 0 {
+		return Verdict{Decision: Allow, Category: CatShell, Reason: reasonShell, Detail: strings.TrimSpace(command)}
+	}
+	worst := strictest(fs)
+	disastersOK := c.Mode == Full && c.Rules.AllowDisasters
+	if !disastersOK {
+		for _, f := range fs {
+			if f.Category == CatDisaster {
+				return verdictOf(Deny, f)
+			}
+		}
+	}
+	line := normSpace(command)
+	if f, ok := c.matchShell(c.Rules.Deny, line, fs); ok {
+		return verdictOf(Deny, f)
+	}
+	if f, ok := c.matchShell(c.Rules.Ask, line, fs); ok {
+		return verdictOf(AskUser, f)
+	}
+	// An exact (wildcard-free) allow rule for the whole line covers all of it.
+	for _, p := range c.Rules.Allow {
+		r, ok := parseRule(p)
+		if !ok || !globMatch(r.tool, "run_shell_command") {
+			continue
+		}
+		if !r.hasArg {
+			return verdictOf(Allow, worst)
+		}
+		if !strings.Contains(r.arg, "*") && normSpace(r.arg) == line {
+			return verdictOf(Allow, worst)
+		}
+	}
+	// Otherwise every simple command must be allowed on its own.
+	decision := Allow
+	var culprit Finding
+	for _, f := range fs {
+		d := c.findingDecision(f)
+		if d == Allow {
+			continue
+		}
+		if d > decision || (d == decision && rank(f.Category) > rank(culprit.Category)) {
+			decision, culprit = d, f
+		}
+	}
+	if decision == Allow {
+		return verdictOf(Allow, worst)
+	}
+	return verdictOf(decision, culprit)
+}
+
+// findingDecision is the decision for one simple command, allow rules and
+// mode defaults considered.
+func (c *Checker) findingDecision(f Finding) Decision {
+	for _, p := range c.Rules.Allow {
+		r, ok := parseRule(p)
+		if !ok || !globMatch(r.tool, "run_shell_command") {
+			continue
+		}
+		if !r.hasArg {
+			return Allow
+		}
+		pat := normSpace(r.arg)
+		if !strings.Contains(pat, "*") {
+			if pat == normSpace(f.Detail) {
+				return Allow
+			}
+			continue
+		}
+		// A wildcard rule covers the command itself; what its redirections do
+		// is judged on its own, so `npm test*` cannot write to /etc.
+		if globMatch(pat, normSpace(f.cmdText)) || (f.cmdText == "" && globMatch(pat, normSpace(f.Detail))) {
+			if f.redirCat == "" || f.redirCat == CatShell {
+				return Allow
+			}
+			return c.modeDecision(f.redirCat, false, false)
+		}
+	}
+	return c.modeDecision(f.Category, f.readOnly, false)
+}
+
+// matchShell reports the first finding (or the whole line) a deny or ask
+// rule matches. These rules are matched generously: the whole line, each
+// simple command, the command without its redirections, and the command
+// without wrappers such as sudo or env.
+func (c *Checker) matchShell(patterns []string, line string, fs []Finding) (Finding, bool) {
+	for _, p := range patterns {
+		r, ok := parseRule(p)
+		if !ok || !globMatch(r.tool, "run_shell_command") {
+			continue
+		}
+		if !r.hasArg {
+			return strictest(fs), true
+		}
+		pat := normSpace(r.arg)
+		for _, f := range fs {
+			for _, s := range []string{f.Detail, f.cmdText, f.effText} {
+				if s != "" && globMatch(pat, normSpace(s)) {
+					return f, true
+				}
+			}
+		}
+		if globMatch(pat, line) {
+			return strictest(fs), true
+		}
+	}
+	return Finding{}, false
+}
+
+func (c *Checker) matchTool(patterns []string, tool string, args []string) bool {
+	for _, p := range patterns {
+		r, ok := parseRule(p)
+		if !ok || !globMatch(r.tool, tool) {
+			continue
+		}
+		if !r.hasArg {
+			return true
+		}
+		for _, a := range args {
+			if globMatch(r.arg, a) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func verdictOf(d Decision, f Finding) Verdict {
+	return Verdict{Decision: d, Category: f.Category, Reason: f.Reason, Detail: f.Detail}
+}
+
+func strictest(fs []Finding) Finding {
+	var w Finding
+	for i, f := range fs {
+		if i == 0 || rank(f.Category) > rank(w.Category) {
+			w = f
+		}
+	}
+	return w
+}
+
+type rule struct {
+	tool   string
+	arg    string
+	hasArg bool
+}
+
+func parseRule(p string) (rule, bool) {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return rule{}, false
+	}
+	i := strings.IndexByte(p, '(')
+	if i < 0 {
+		return rule{tool: p}, true
+	}
+	if !strings.HasSuffix(p, ")") || i == 0 {
+		return rule{}, false
+	}
+	return rule{tool: strings.TrimSpace(p[:i]), arg: strings.TrimSpace(p[i+1 : len(p)-1]), hasArg: true}, true
+}
+
+// globMatch matches s against a pattern where `*` matches anything (spaces
+// and slashes included) and every other character matches itself.
+func globMatch(pattern, s string) bool {
+	p, n := 0, 0
+	star, mark := -1, 0
+	for n < len(s) {
+		switch {
+		case p < len(pattern) && pattern[p] == '*':
+			star, mark = p, n
+			p++
+		case p < len(pattern) && pattern[p] == s[n]:
+			p++
+			n++
+		case star >= 0:
+			p = star + 1
+			mark++
+			n = mark
+		default:
+			return false
+		}
+	}
+	for p < len(pattern) && pattern[p] == '*' {
+		p++
+	}
+	return p == len(pattern)
+}
+
+func normSpace(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func argString(args map[string]any, key string) string {
+	v, ok := args[key]
+	if !ok || v == nil {
+		return ""
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return fmt.Sprint(v)
+}
+
+// Pattern is the rule an "always allow for this project" answer should save:
+// the tool and the exact command for the shell, the tool and the path for
+// file tools, the tool and the address for web tools, and the bare tool name
+// for everything else.
+func Pattern(tool string, args map[string]any) string {
+	var arg string
+	switch {
+	case tool == "run_shell_command":
+		arg = strings.TrimSpace(argString(args, "command"))
+	case tool == "glob" || tool == "grep_search":
+		arg = argString(args, "path")
+		if arg == "" {
+			arg = "."
+		}
+	case readTools[tool] || editTools[tool]:
+		arg = argString(args, "file_path")
+	case tool == "web_search":
+		arg = argString(args, "query")
+	case webTools[tool]:
+		arg = argString(args, "url")
+	default:
+		return tool
+	}
+	return tool + "(" + arg + ")"
+}
+
+// Pattern is like the package-level Pattern, but file paths inside the
+// project are saved relative to the project root.
+func (c *Checker) Pattern(tool string, args map[string]any) string {
+	key := ""
+	switch {
+	case tool == "glob" || tool == "grep_search":
+		key = "path"
+	case readTools[tool] || editTools[tool]:
+		key = "file_path"
+	default:
+		return Pattern(tool, args)
+	}
+	pe := c.paths()
+	raw := argString(args, key)
+	abs := pe.abs(raw, pe.root)
+	if rel, ok := pe.rel(abs); ok {
+		return tool + "(" + rel + ")"
+	}
+	return Pattern(tool, args)
+}
