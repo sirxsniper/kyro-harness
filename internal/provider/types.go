@@ -104,7 +104,8 @@ type ModelInfo struct {
 	Context           int
 	Vision            bool
 	ToolsNative       bool
-	EffortLevels      []string
+	EffortLevels      []string // reasoning levels the server accepts, least first
+	DefaultEffort     string   // the level the server uses when none is sent
 	ReasoningSeparate bool
 	OwnedBy           string
 	MaxOutput         int // largest reply the server allows, if it says
@@ -128,6 +129,9 @@ func (m ModelInfo) Summary() string {
 	}
 	if len(m.EffortLevels) > 0 {
 		p = append(p, "reasoning "+strings.Join(m.EffortLevels, ", "))
+		if m.DefaultEffort != "" {
+			p[len(p)-1] += " (default " + m.DefaultEffort + ")"
+		}
 	}
 	if m.ToolsNative {
 		p = append(p, "native tool calls")

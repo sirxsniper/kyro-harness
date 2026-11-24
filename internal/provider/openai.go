@@ -396,15 +396,40 @@ func parseModel(d map[string]any) ModelInfo {
 			}
 		}
 	}
-	if caps, ok := d["capabilities"].([]any); ok {
+	yes := func(v any) bool { b, _ := v.(bool); return b }
+	efforts := map[string]bool{}
+	switch caps := d["capabilities"].(type) {
+	case []any:
 		for _, x := range caps {
-			if s, _ := x.(string); s == "vision" {
+			switch s, _ := x.(string); s {
+			case "vision":
 				m.Vision = true
+			case "tools":
+				m.ToolsNative = true
+			}
+		}
+	case map[string]any:
+		if yes(caps["vision"]) {
+			m.Vision = true
+		}
+		if yes(caps["tools"]) {
+			m.ToolsNative = true
+		}
+		if e, ok := caps["effort"].(map[string]any); ok {
+			for k, v := range e {
+				if lv, ok := v.(map[string]any); ok && yes(lv["supported"]) {
+					efforts[k] = true
+				}
 			}
 		}
 	}
+	if yes(d["supports_vision"]) {
+		m.Vision = true
+	}
 	if t, ok := d["tools"].(map[string]any); ok {
 		m.ToolsNative, _ = t["available"].(bool)
+	} else if yes(d["supports_function_calling"]) || yes(d["tool_call"]) {
+		m.ToolsNative = true
 	}
 	if r, ok := d["reasoning"].(map[string]any); ok {
 		if inContent, ok := r["in_content"].(bool); ok {
@@ -412,12 +437,57 @@ func parseModel(d map[string]any) ModelInfo {
 		}
 		if em, ok := r["effort_mapping"].(map[string]any); ok {
 			for k := range em {
-				m.EffortLevels = append(m.EffortLevels, k)
+				efforts[k] = true
 			}
-			sort.Strings(m.EffortLevels)
 		}
 	}
+	// lists of levels: [{"effort": "low"}], [{"level": "off", "value": "none"}] or ["low", …]
+	for _, key := range []string{"supported_reasoning_levels", "reasoning_levels", "reasoning_efforts", "supported_reasoning_efforts"} {
+		list, _ := d[key].([]any)
+		for _, x := range list {
+			switch v := x.(type) {
+			case string:
+				efforts[v] = true
+			case map[string]any:
+				for _, f := range []string{"effort", "value", "level"} {
+					if s, _ := v[f].(string); s != "" {
+						efforts[s] = true
+						break
+					}
+				}
+			}
+		}
+	}
+	for _, key := range []string{"default_reasoning_effort", "default_reasoning_level"} {
+		if s, _ := d[key].(string); s != "" && m.DefaultEffort == "" {
+			m.DefaultEffort = s
+		}
+	}
+	delete(efforts, "off") // "off" is a label; the value sent is "none"
+	for k := range efforts {
+		m.EffortLevels = append(m.EffortLevels, k)
+	}
+	SortEfforts(m.EffortLevels)
 	return m
+}
+
+// EffortRank orders reasoning levels from none to the most.
+var EffortRank = map[string]int{"none": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4, "xhigh": 5, "max": 6}
+
+// SortEfforts puts reasoning levels in order, least thinking first; levels
+// Kyro does not know go last, by name.
+func SortEfforts(l []string) {
+	sort.Slice(l, func(i, j int) bool {
+		ri, iok := EffortRank[l[i]]
+		rj, jok := EffortRank[l[j]]
+		switch {
+		case iok && jok:
+			return ri < rj
+		case iok != jok:
+			return iok
+		}
+		return l[i] < l[j]
+	})
 }
 
 func (c *Client) llamaCtx(ctx context.Context) int {

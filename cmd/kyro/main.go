@@ -139,19 +139,18 @@ func run() error {
 	if *modelFlag != "" {
 		ref = parseModelFlag(*modelFlag, s)
 	}
+	// The screen opens at once and connects in the background; headless
+	// runs connect first.
 	needsModel := len(s.Providers) == 0
 	var main agent.Model
-	startNotice := ""
 	if needsModel {
 		if headless {
 			return errors.New("no model server is set up yet: run kyro once and connect one")
 		}
-	} else if main, err = connectModel(s, ref); err != nil {
-		if headless {
+	} else if headless {
+		if main, err = connectModel(s, ref); err != nil {
 			return err
 		}
-		startNotice = err.Error() + " Send a message to try again, or /config → Servers and keys."
-		main = agent.Model{}
 	}
 
 	permMode := permission.Ask
@@ -237,18 +236,22 @@ func run() error {
 	if *agents >= 0 {
 		cfg.MaxSubagents = min(*agents, 8)
 	}
-	if main.Client != nil {
-		if v := pickVision(s, main); v != nil {
-			cfg.Vision = v
+	// helpers connects the vision model (for a main model that cannot see)
+	// and the subagent model.
+	helpers := func(main agent.Model) (vision, sub *agent.Model) {
+		if main.Client != nil {
+			vision = pickVision(s, main)
 		}
-	}
-	if s.SubagentModel.Model != "" {
-		if sm, err := connectModel(s, s.SubagentModel); err == nil {
-			cfg.Subagent = &sm
+		if s.SubagentModel.Model != "" {
+			if sm, err := connectModel(s, s.SubagentModel); err == nil {
+				sub = &sm
+			}
 		}
+		return vision, sub
 	}
 
 	if headless {
+		cfg.Vision, cfg.Subagent = helpers(main)
 		return runHeadless(cfg, *prompt, resumed, *output == "json")
 	}
 
@@ -267,7 +270,7 @@ func run() error {
 	return tui.Run(bridge, tui.Options{
 		Agent: a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
 		NotesName: notesName, MemoryCount: len(memory), MCPCount: 1, Ext: ex,
-		Untrusted: !trusted, NeedsModel: needsModel, StartNotice: startNotice, Locals: locals, Resumed: resumed != nil,
+		Untrusted: !trusted, NeedsModel: needsModel, Locals: locals, Resumed: resumed != nil,
 		OpenResume: *resume, UpdateNotice: updateNotice(s),
 		OnTrust: func() (tui.TrustResult, error) {
 			if err := config.Trust(root); err != nil {
@@ -277,7 +280,13 @@ func run() error {
 			a.UpdateProject(sys, permission.Rules{Allow: rl.Allow, Ask: rl.Ask, Deny: rl.Deny}, agent.ChecksFromNotes(nt))
 			return tui.TrustResult{Commands: cm, NotesName: nn, MemoryCount: len(memory)}, nil
 		},
-		Reconnect:  func() (agent.Model, error) { return connectModel(s, s.Model) },
+		Reconnect:   func() (agent.Model, error) { return connectModel(s, ref) },
+		Connect:     connectOrNil(needsModel, func() (agent.Model, error) { return connectModel(s, ref) }),
+		ConnectName: ref.Provider,
+		Helpers: func(m agent.Model) {
+			v, sub := helpers(m)
+			a.SetHelpers(v, sub)
+		},
 		ListModels: func(ctx context.Context) []tui.ModelChoice { return listModels(ctx, s) },
 		UseModel: func(c tui.ModelChoice) (agent.Model, error) {
 			m, err := connectModel(s, config.ModelRef{Provider: c.Provider, Model: c.Info.ID})
@@ -465,4 +474,12 @@ func askTrust(root string) error {
 		return tui.ErrCancelled
 	}
 	return config.Trust(root)
+}
+
+// connectOrNil gives the background connection only when a server is set up.
+func connectOrNil(needsModel bool, f func() (agent.Model, error)) func() (agent.Model, error) {
+	if needsModel {
+		return nil
+	}
+	return f
 }

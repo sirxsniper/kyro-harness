@@ -137,8 +137,8 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 		Messages:  append(append([]provider.Message{{Role: "system", Content: a.cfg.System}}, flatten(old)...), provider.Message{Role: "user", Content: ask}),
 		MaxTokens: 4096,
 	}
-	if e := a.cfg.Effort; e != "" && contains(a.cfg.Main.Info.EffortLevels, "low") {
-		req.Effort = "low"
+	if a.cfg.Effort != "" {
+		req.Effort = effortFor("low", a.cfg.Main.Info) // a summary needs little thinking
 	}
 	a.ui.Event(Event{Kind: EvNotice, Text: "Compacting the context…", Level: "info"})
 	res, err := a.cfg.Main.Client.Complete(ctx, req)

@@ -65,6 +65,9 @@ type Options struct {
 	StartNotice  string                      // e.g. why the saved server could not be reached
 	Locals       []LocalServer               // servers found on this computer
 	Reconnect    func() (agent.Model, error) // try the saved model again
+	Connect      func() (agent.Model, error) // connect the saved model in the background at start
+	ConnectName  string                      // the server being connected, for the header
+	Helpers      func(agent.Model)           // connect the vision and subagent models, after the main one
 	Resumed      bool                        // the last session was reopened
 	OpenResume   bool                        // open the session picker at start (--resume)
 	UpdateNotice func() string               // background check for a newer version
@@ -127,50 +130,52 @@ type picker struct {
 }
 
 type model struct {
-	o          Options
-	a          *agent.Agent
-	width      int
-	ta         textarea.Model
-	running    bool
-	cancel     context.CancelFunc
-	started    time.Time
-	frame      int
-	live       strings.Builder
-	thinking   bool
-	activeTool *agent.Event
-	stats      agent.Stats
-	perm       *permState
-	ask        *askState
-	pick       *picker
-	menuSel    int
-	history    []string
-	histIdx    int
-	lastTool   *agent.Event
-	quitArmed  time.Time
-	queued     []string
-	toolCount  int
-	turnStart  time.Time
-	waiting    []tea.Msg // questions from parallel subagents, shown one at a time
-	input      *inputState
-	printMu    sync.Mutex
-	pending    []string // lines emitted but not yet printed
-	turnID     int
-	stopping   bool
-	printed    []block // everything printed, kept so a resize can redraw it
-	bridge     *Bridge // the agent's ordered queue to the screen
-	stream     streamState
-	reason     reasonState
-	toolStart  time.Time
-	sized      bool
-	resizeSeq  int
-	tabBase    string // what was typed before Tab started cycling
-	tabLast    string // what the last Tab filled in
-	tabIdx     int
-	mention    mentionState // the @ file list
-	turnAt     map[int]int  // agent turn → where its user line starts in printed (counting dropped blocks)
-	dropped    int          // blocks dropped from the front of printed
-	drawnWidth int          // the width everything on screen was drawn at
-	escAt      time.Time    // the last Esc while idle, for Esc Esc → /rewind
+	o            Options
+	a            *agent.Agent
+	width        int
+	ta           textarea.Model
+	running      bool
+	cancel       context.CancelFunc
+	started      time.Time
+	frame        int
+	live         strings.Builder
+	thinking     bool
+	activeTool   *agent.Event
+	stats        agent.Stats
+	perm         *permState
+	ask          *askState
+	pick         *picker
+	menuSel      int
+	history      []string
+	histIdx      int
+	lastTool     *agent.Event
+	quitArmed    time.Time
+	queued       []string
+	connecting   bool   // the saved model is being connected in the background
+	afterConnect string // a message sent while connecting, sent once connected
+	toolCount    int
+	turnStart    time.Time
+	waiting      []tea.Msg // questions from parallel subagents, shown one at a time
+	input        *inputState
+	printMu      sync.Mutex
+	pending      []string // lines emitted but not yet printed
+	turnID       int
+	stopping     bool
+	printed      []block // everything printed, kept so a resize can redraw it
+	bridge       *Bridge // the agent's ordered queue to the screen
+	stream       streamState
+	reason       reasonState
+	toolStart    time.Time
+	sized        bool
+	resizeSeq    int
+	tabBase      string // what was typed before Tab started cycling
+	tabLast      string // what the last Tab filled in
+	tabIdx       int
+	mention      mentionState // the @ file list
+	turnAt       map[int]int  // agent turn → where its user line starts in printed (counting dropped blocks)
+	dropped      int          // blocks dropped from the front of printed
+	drawnWidth   int          // the width everything on screen was drawn at
+	escAt        time.Time    // the last Esc while idle, for Esc Esc → /rewind
 }
 
 // nextQuestion shows the next waiting permission or ask question.
@@ -280,6 +285,9 @@ func (m *model) header(w int) string {
 	}
 	modeName := map[permission.Mode]string{permission.Ask: "Ask", permission.Auto: "Auto", permission.Full: "Full"}[m.a.Mode()]
 	modelLine := sWarn.Render("no model connected")
+	if m.connecting {
+		modelLine = sDim.Render("connecting to " + m.o.ConnectName + "…")
+	}
 	if m.a.HasModel() {
 		mm := m.a.Model()
 		modelLine = mm.Info.ID
@@ -300,6 +308,8 @@ func (m *model) header(w int) string {
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case connectedMsg:
+		return m, m.connected(msg)
 	case tea.WindowSizeMsg:
 		widthChanged := msg.Width != m.width
 		m.width = msg.Width
@@ -327,7 +337,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return nil
 				})
 			}
-			return m, tea.Batch(tea.Sequence(cmds...), m.extWatch())
+			batch := []tea.Cmd{tea.Sequence(cmds...), m.extWatch()}
+			if connect := m.o.Connect; connect != nil && !m.a.HasModel() {
+				m.connecting = true
+				batch = append(batch, func() tea.Msg {
+					mm, err := connect()
+					return connectedMsg{mm, err}
+				})
+			}
+			return m, tea.Batch(batch...)
 		}
 		if !widthChanged {
 			return m, nil // only the height changed: nothing printed needs redrawing
@@ -684,6 +702,10 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.running {
 			m.queued = append(m.queued, text)
 			return m, m.emit(static(sDim.Render("  Queued for when this step finishes: " + truncate(text, m.width-40))))
+		}
+		if m.connecting {
+			m.afterConnect = text
+			return m, m.emit(static(sDim.Render("  Connecting to the model server; your message goes as soon as it answers.")))
 		}
 		if !m.a.HasModel() {
 			if m.o.Reconnect != nil && len(m.o.Settings.Providers) > 0 {
@@ -1237,7 +1259,9 @@ func (m *model) statusBar() string {
 	}
 	dot := sDim.Render(" · ")
 	modelName := s.Model
-	if !m.a.HasModel() {
+	if m.connecting {
+		modelName = sDim.Render("connecting…")
+	} else if !m.a.HasModel() {
 		modelName = sWarn.Render("no model connected")
 	}
 	left := []string{pill, modelName}
@@ -1280,6 +1304,8 @@ func (m *model) statusBar() string {
 	}
 	if e := m.a.EffortActive(); e != "" {
 		l2 = append(l2, sDim.Render("reasoning "+e))
+	} else if d := m.a.DefaultEffort(); m.a.HasModel() && d != "" {
+		l2 = append(l2, sDim.Render("reasoning "+d+" (server default)"))
 	} else if m.a.HasModel() {
 		l2 = append(l2, sDim.Render("reasoning: server default"))
 	}

@@ -187,3 +187,19 @@ func TestSummarise(t *testing.T) {
 		t.Fatalf("%q", s)
 	}
 }
+
+func TestEffortForPicksWhatTheServerTakes(t *testing.T) {
+	info := provider.ModelInfo{EffortLevels: []string{"none", "low", "xhigh"}}
+	cases := map[string]string{"xhigh": "xhigh", "off": "none", "medium": "low", "high": "xhigh", "max": "xhigh", "": "", "weird": ""}
+	for want, sent := range cases {
+		if got := effortFor(want, info); got != sent {
+			t.Errorf("effortFor(%q) = %q, want %q", want, got, sent)
+		}
+	}
+	if effortFor("low", provider.ModelInfo{EffortLevels: []string{"none"}}) != "" {
+		t.Error("rounding must never turn thinking off")
+	}
+	if effortFor("xhigh", provider.ModelInfo{}) != "" {
+		t.Error("no levels reported: send nothing")
+	}
+}

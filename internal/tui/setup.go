@@ -77,6 +77,7 @@ func (c *chooseModel) View() string {
 
 // Choose shows a list and returns the chosen index.
 func Choose(title, detail string, options, details []string) (int, error) {
+	prepareTerminal()
 	m := &chooseModel{title: title, detail: detail, options: options, details: details}
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		return -1, err
@@ -92,6 +93,7 @@ var stdin = bufio.NewReader(os.Stdin)
 
 // Input reads one line, showing def as the default.
 func Input(labelText, def string) (string, error) {
+	prepareTerminal()
 	hint := ""
 	if def != "" {
 		hint = sDim.Render(" (" + def + ")")
@@ -110,6 +112,7 @@ func Input(labelText, def string) (string, error) {
 
 // Say prints a styled line during setup.
 func Say(kind, text string) {
+	prepareTerminal()
 	switch kind {
 	case "title":
 		fmt.Println("\n  " + sAccent.Render(glyphAgent) + " " + sBold.Render(text))
@@ -128,6 +131,7 @@ func Say(kind, text string) {
 
 // Header clears the terminal and prints the start screen.
 func Header(info []string, tips string, width int) {
+	prepareTerminal()
 	fmt.Print("\x1b[H\x1b[2J\x1b[3J")
 	fmt.Println()
 	fmt.Println(Banner(info, width))
@@ -139,7 +143,7 @@ func Header(info []string, tips string, width int) {
 }
 
 // Styles exposed for the main program's start screen.
-func Bold(s string) string   { return sBold.Render(s) }
-func Dim(s string) string    { return sDim.Render(s) }
-func Accent(s string) string { return sAccent.Render(s) }
-func Warn(s string) string   { return sWarn.Render(s) }
+func Bold(s string) string   { prepareTerminal(); return sBold.Render(s) }
+func Dim(s string) string    { prepareTerminal(); return sDim.Render(s) }
+func Accent(s string) string { prepareTerminal(); return sAccent.Render(s) }
+func Warn(s string) string   { prepareTerminal(); return sWarn.Render(s) }

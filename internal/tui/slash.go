@@ -39,12 +39,16 @@ func (m *model) slash(text string) tea.Cmd {
 	case "mode":
 		return m.cmdMode(args)
 	case "effort":
-		switch args {
-		case "low", "medium", "high", "xhigh", "max", "off":
-			m.a.SetEffort(args)
-			return m.say("Reasoning effort: "+args, "ok")
+		if args == "" {
+			return m.effortPicker(false)
 		}
-		return m.say("Reasoning effort is "+m.a.Effort()+". Use /effort low, medium or xhigh.", "info")
+		for _, it := range m.effortItems() {
+			if it.Value == args || (args == "off" && it.Value == "none") {
+				m.a.SetEffort(it.Value.(string))
+				return m.say(m.effortNote(), "ok")
+			}
+		}
+		return m.say("Unknown level "+args+". This model takes: "+strings.Join(m.effortNames(), ", ")+".", "warn")
 	case "config", "settings":
 		return m.cmdConfig()
 	case "agents":

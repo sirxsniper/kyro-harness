@@ -179,13 +179,7 @@ func (m *model) configItem(key string) tea.Cmd {
 			})
 		}
 	case "effort":
-		m.pick = &picker{title: "Reasoning effort", items: []pickItem{
-			{"xhigh", "best quality, slowest", "xhigh"}, {"medium", "balanced", "medium"}, {"low", "fastest", "low"},
-		}, onPick: func(it pickItem) tea.Cmd {
-			s.Effort = it.Value.(string)
-			m.a.SetEffort(s.Effort)
-			return tea.Batch(m.save(), m.say("Reasoning effort: "+s.Effort, "ok"), m.back())
-		}}
+		return m.effortPicker(true)
 	case "thinking":
 		m.pick = &picker{title: "How to show the model's thinking", items: []pickItem{
 			{"Collapsed", "the latest line live, then one line; ctrl+t prints it all", "collapsed"},

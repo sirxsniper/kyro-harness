@@ -128,3 +128,17 @@ func TestParseModelDGPP(t *testing.T) {
 		t.Fatalf("%+v", m)
 	}
 }
+
+func TestParseModelGatewayEffort(t *testing.T) {
+	var d map[string]any
+	json.Unmarshal([]byte(`{"id":"m","context_length":524288,"max_output_tokens":65536,"reasoning":true,"tool_call":true,
+		"capabilities":{"vision":true,"tools":true,"effort":{"supported":true,"low":{"supported":true},"high":{"supported":true},"max":{"supported":true}}},
+		"reasoning_levels":[{"level":"off","value":"none"},{"level":"medium","value":"medium"}],
+		"supported_reasoning_levels":[{"effort":"xhigh","description":"x"}],
+		"default_reasoning_effort":"xhigh"}`), &d)
+	m := parseModel(d)
+	want := "none,low,medium,high,xhigh,max"
+	if got := strings.Join(m.EffortLevels, ","); got != want || m.DefaultEffort != "xhigh" || !m.Vision || !m.ToolsNative || m.Context != 524288 || m.MaxOutput != 65536 {
+		t.Fatalf("levels %q, %+v", got, m)
+	}
+}

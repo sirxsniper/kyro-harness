@@ -55,11 +55,50 @@ func (a *Agent) UpdateProject(system string, rules permission.Rules, checks []st
 // EffortActive reports the effort sent to the model, or "" when the server
 // does not report effort levels (its own default applies).
 func (a *Agent) EffortActive() string {
-	if contains(a.cfg.Main.Info.EffortLevels, a.cfg.Effort) {
-		return a.cfg.Effort
-	}
-	return ""
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return effortFor(a.cfg.Effort, a.cfg.Main.Info)
 }
+
+// effortFor is the level sent for the wanted one: the same level when the
+// server lists it, else the nearest one it lists ("off" means "none"), and ""
+// when the server reports no levels at all.
+func effortFor(want string, info provider.ModelInfo) string {
+	if want == "off" {
+		want = "none"
+	}
+	if want == "" || len(info.EffortLevels) == 0 {
+		return ""
+	}
+	if contains(info.EffortLevels, want) {
+		return want
+	}
+	w, ok := provider.EffortRank[want]
+	if !ok {
+		return ""
+	}
+	best, gap := "", 99
+	for _, l := range info.EffortLevels {
+		r, ok := provider.EffortRank[l]
+		if !ok || (r == 0) != (w == 0) { // never turn thinking on or off by rounding
+			continue
+		}
+		d := r - w
+		if d < 0 {
+			d = -d
+		}
+		if d < gap || (d == gap && r > w) {
+			best, gap = l, d
+		}
+	}
+	return best
+}
+
+// EffortLevels lists the reasoning levels the main model accepts.
+func (a *Agent) EffortLevels() []string { return a.Model().Info.EffortLevels }
+
+// DefaultEffort is the level the server uses when none is sent.
+func (a *Agent) DefaultEffort() string { return a.Model().Info.DefaultEffort }
 
 // Config sets up an agent.
 type Config struct {
@@ -220,16 +259,28 @@ func (a *Agent) SetModel(m Model) {
 }
 
 // Model returns the main model.
-func (a *Agent) Model() Model { return a.cfg.Main }
+func (a *Agent) Model() Model {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg.Main
+}
 
 // SetEffort changes the reasoning effort.
-func (a *Agent) SetEffort(e string) { a.cfg.Effort = e }
+func (a *Agent) SetEffort(e string) {
+	a.mu.Lock()
+	a.cfg.Effort = e
+	a.mu.Unlock()
+}
 
 // SetMaxOutput changes the longest reply asked for.
 func (a *Agent) SetMaxOutput(n int) { a.cfg.MaxOutput = n }
 
 // Effort returns the reasoning effort.
-func (a *Agent) Effort() string { return a.cfg.Effort }
+func (a *Agent) Effort() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg.Effort
+}
 
 // Messages returns a copy of the conversation.
 func (a *Agent) Messages() []provider.Message {
@@ -454,9 +505,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		Model: m.Info.ID, Messages: msgs, Tools: a.toolDefs(),
 		MaxTokens: a.maxTokens(),
 	}
-	if e := a.cfg.Effort; e != "" && contains(m.Info.EffortLevels, e) {
-		req.Effort = e
-	}
+	req.Effort = effortFor(a.Effort(), m.Info)
 	st := a.stats()
 	st.Working = true
 	st.LiveTPS = 0
@@ -667,7 +716,7 @@ func (a *Agent) attachImages(ctx context.Context, imgs []tools.Image) {
 		a.add(provider.Message{Role: "user", Content: parts})
 		return
 	}
-	if a.cfg.Vision == nil {
+	if a.vision() == nil {
 		a.add(provider.Message{Role: "user", Content: "[Kyro] The images above were not shown to you: this model cannot see images and no vision model is set (/model to set one)."})
 		return
 	}
@@ -678,9 +727,24 @@ func (a *Agent) attachImages(ctx context.Context, imgs []tools.Image) {
 			fmt.Fprintf(&out, "%s: the vision model failed (%v)\n", im.Note, err)
 			continue
 		}
-		fmt.Fprintf(&out, "%s, as seen by %s:\n%s\n\n", im.Note, a.cfg.Vision.Info.ID, desc)
+		fmt.Fprintf(&out, "%s, as seen by %s:\n%s\n\n", im.Note, a.vision().Info.ID, desc)
 	}
 	a.add(provider.Message{Role: "user", Content: "[Kyro] " + strings.TrimSpace(out.String())})
+}
+
+// vision is the model that describes pictures for a main model that cannot see.
+func (a *Agent) vision() *Model {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg.Vision
+}
+
+// SetHelpers sets the vision model and the subagent model (nil for none);
+// they are connected in the background after the main model.
+func (a *Agent) SetHelpers(vision, sub *Model) {
+	a.mu.Lock()
+	a.cfg.Vision, a.cfg.Subagent = vision, sub
+	a.mu.Unlock()
 }
 
 func (a *Agent) mainSees() bool {
@@ -692,7 +756,11 @@ func (a *Agent) mainSees() bool {
 // describe asks the vision model to put a picture into words.
 func (a *Agent) describe(ctx context.Context, im tools.Image) (string, error) {
 	parts := []provider.Part{{Type: "text", Text: "Describe this image precisely for a developer who cannot see it: layout, every visible text, alignment, colours, anything broken, cut off, overlapping or misaligned. (" + im.Note + ")"}, {Type: "image_url", ImageURL: &provider.ImageURL{URL: dataURL(im)}}}
-	res, err := a.cfg.Vision.Client.Complete(ctx, provider.Request{Model: a.cfg.Vision.Info.ID, Messages: []provider.Message{{Role: "user", Content: parts}}, MaxTokens: 4096})
+	v := a.vision()
+	if v == nil {
+		return "", fmt.Errorf("no vision model is set")
+	}
+	res, err := v.Client.Complete(ctx, provider.Request{Model: v.Info.ID, Messages: []provider.Message{{Role: "user", Content: parts}}, MaxTokens: 4096})
 	if err != nil {
 		return "", err
 	}
@@ -718,24 +786,24 @@ func (a *Agent) userMessage(ctx context.Context, text string, imgs []tools.Image
 	for _, im := range imgs {
 		var head, body string
 		switch {
-		case a.cfg.Vision == nil:
+		case a.vision() == nil:
 			head = "[Attached image: " + im.Note + "]"
 			body = "Not shown: this model cannot see images and no vision model is set."
 		default:
-			a.ui.Event(Event{Kind: EvNotice, Text: "Asking " + a.cfg.Vision.Info.ID + " to describe " + im.Note + ".", Level: "info"})
+			a.ui.Event(Event{Kind: EvNotice, Text: "Asking " + a.vision().Info.ID + " to describe " + im.Note + ".", Level: "info"})
 			desc, err := a.describe(ctx, im)
 			if err != nil {
 				head = "[Attached image: " + im.Note + "]"
 				body = "Not shown: the vision model failed (" + err.Error() + ")."
 			} else {
-				head = "[Attached image: " + im.Note + ", as seen by " + a.cfg.Vision.Info.ID + "]"
+				head = "[Attached image: " + im.Note + ", as seen by " + a.vision().Info.ID + "]"
 				body = desc
 			}
 		}
 		fence := Fence(body)
 		b.WriteString(head + "\n" + fence + "\n" + body + "\n" + fence + "\n\n")
 	}
-	if a.cfg.Vision == nil {
+	if a.vision() == nil {
 		a.ui.Event(Event{Kind: EvNotice, Text: "This model cannot see images and no vision model is set, so the picture was not shown. /model vision sets one.", Level: "warn"})
 	}
 	return provider.Message{Role: "user", Content: b.String() + text}
@@ -780,13 +848,13 @@ func (a *Agent) spawn(ctx context.Context, role, task string) (string, error) {
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	m := a.cfg.Main
-	if a.cfg.Subagent != nil {
-		m = *a.cfg.Subagent
-	}
+	a.mu.Lock()
 	cfg := a.cfg
-	cfg.Main = m
-	cfg.System = a.cfg.System + "\n# Your role\n" + rp
+	a.mu.Unlock()
+	if cfg.Subagent != nil {
+		cfg.Main = *cfg.Subagent
+	}
+	cfg.System = cfg.System + "\n# Your role\n" + rp
 	cfg.MaxSteps = 60
 	cfg.Snap = nil
 	child := &Agent{

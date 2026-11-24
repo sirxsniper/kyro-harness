@@ -68,6 +68,7 @@ func (b *Bridge) Ask(ctx context.Context, q tools.Question) (string, error) {
 func Run(b *Bridge, o Options) error {
 	m := newModel(o)
 	m.bridge = b
+	prepareTerminal()
 	p := tea.NewProgram(m)
 	b.p = p
 	done := make(chan struct{})
@@ -81,6 +82,13 @@ func Run(b *Bridge, o Options) error {
 			}
 		}
 	}()
+	if keys := typedKeys(typed); len(keys) > 0 {
+		go func() { // keys typed while the terminal was asked
+			for _, k := range keys {
+				p.Send(k)
+			}
+		}()
+	}
 	_, err := p.Run()
 	close(done)
 	return err
