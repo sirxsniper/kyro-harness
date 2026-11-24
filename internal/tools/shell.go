@@ -135,8 +135,8 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	case code != 0:
 		out.WriteString("The command failed. Read the error above and fix its cause before running it again; do not repeat it unchanged.\n")
 	}
-	summary := firstLine(command, 70)
-	disp := fmt.Sprintf("%s · exit %d · %s", summary, code, took.Round(100*time.Millisecond))
+	// The screen already shows the command; the result line adds only the outcome.
+	disp := fmt.Sprintf("exit %d · %s", code, took.Round(100*time.Millisecond))
 	return Result{Content: out.String(), Display: disp, IsError: code != 0}
 }
 
@@ -247,7 +247,7 @@ func startJob(env *Env, shell, dir, command string) Result {
 	default:
 	}
 	content := fmt.Sprintf("Started background job %d (%s), pid %d.\nOutput goes to %s; read it with read_file.\nFirst output:\n%s", id, state, cmd.Process.Pid, logPath, strings.TrimSpace(head))
-	return Result{Content: content, Display: fmt.Sprintf("%s · background job %d · %s", firstLine(command, 60), id, state)}
+	return Result{Content: content, Display: fmt.Sprintf("background job %d · %s", id, state)}
 }
 
 // Jobs lists background jobs.
