@@ -208,3 +208,20 @@ func TestLineDiffRemovedBeforeAdded(t *testing.T) {
 		t.Fatalf("removed lines must come first:\n%s", d)
 	}
 }
+
+func TestWriteCountsLines(t *testing.T) {
+	env := newEnv(t)
+	for _, c := range []struct{ content, want string }{
+		{"one line\n", "(1 line)"},
+		{"no newline", "(1 line)"},
+		{"a\nb\n", "(2 lines)"},
+		{"a\nb", "(2 lines)"},
+		{"", "(0 lines)"},
+	} {
+		os.Remove(filepath.Join(env.Root, "n.txt"))
+		r := run(t, env, WriteFile{}, map[string]any{"file_path": "n.txt", "content": c.content})
+		if r.IsError || !strings.Contains(r.Content, c.want) {
+			t.Fatalf("%q: got %q, want %s", c.content, r.Content, c.want)
+		}
+	}
+}
