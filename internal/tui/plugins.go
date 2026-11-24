@@ -31,7 +31,7 @@ func hidesScreenCommand(c *commands.Command) bool {
 		return false
 	}
 	switch c.Name {
-	case "?", "config", "clear":
+	case "?", "config", "clear", "quit":
 		return true
 	}
 	for _, s := range sessionCommands {

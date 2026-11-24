@@ -148,6 +148,7 @@ type model struct {
 	ask          *askState
 	pick         *picker
 	menuSel      int
+	menuFor      string // what was typed when menuSel was chosen
 	history      []string
 	histIdx      int
 	lastTool     *agent.Event
@@ -966,7 +967,7 @@ var sessionCommands = []menuItem{
 	{"guides", "Guidance Kyro gives the model", "PROJECT"},
 	{"plugins", "Plugins and what each adds", "PROJECT"},
 	{"accept", "Accept unverified work for now", "PROJECT"}, {"help", "Keys and commands", "PROJECT"},
-	{"exit", "Quit Kyro", "PROJECT"}, {"quit", "Quit Kyro", "PROJECT"},
+	{"exit", "Quit Kyro (or /quit)", "PROJECT"},
 }
 
 func (m *model) menuItems() []menuItem {
@@ -975,6 +976,9 @@ func (m *model) menuItems() []menuItem {
 		return nil
 	}
 	q := strings.TrimPrefix(v, "/")
+	if q != m.menuFor {
+		m.menuFor, m.menuSel = q, 0 // the text changed: start from the top
+	}
 	var out []menuItem
 	for _, c := range commands.Sorted(m.o.Commands) {
 		if strings.HasPrefix(c.Name, q) && !hidesScreenCommand(c) {
@@ -984,6 +988,14 @@ func (m *model) menuItems() []menuItem {
 	for _, s := range sessionCommands {
 		if strings.HasPrefix(s.Name, q) {
 			out = append(out, s)
+		}
+	}
+	// The name typed in full comes first, so Enter runs it: /mode is not
+	// /model.
+	for i, it := range out {
+		if it.Name == q && i > 0 {
+			out = append([]menuItem{it}, append(out[:i:i], out[i+1:]...)...)
+			break
 		}
 	}
 	return out
@@ -1372,6 +1384,9 @@ func (m *model) viewMenu(items []menuItem) string {
 		start = sel - 11
 	}
 	var b strings.Builder
+	if start > 0 {
+		b.WriteString(sDim.Render(fmt.Sprintf(" ↑ %d more", start)) + "\n")
+	}
 	for i := start; i < len(items) && i < start+12; i++ {
 		it := items[i]
 		line := fmt.Sprintf("/%-9s %s", it.Name, sDim.Render(it.Desc))
@@ -1382,16 +1397,18 @@ func (m *model) viewMenu(items []menuItem) string {
 		}
 		b.WriteString("\n")
 	}
+	if rest := len(items) - (start + 12); rest > 0 {
+		b.WriteString(sDim.Render(fmt.Sprintf(" ↓ %d more", rest)) + "\n")
+	}
 	if c, ok := m.o.Commands[items[sel].Name]; ok {
-		desc := strings.Split(c.Body, "\n")
-		first := ""
-		for _, l := range desc {
-			if t := strings.TrimSpace(l); t != "" && !strings.HasPrefix(t, "#") {
-				first = t
-				break
-			}
+		hint := "enter runs it"
+		if strings.Contains(c.Body, "$ARGUMENTS") || strings.Contains(c.Body, "$TARGET") {
+			hint = "/" + c.Name + " [what for] · empty: the conversation so far"
 		}
-		b.WriteString(sDim.Render(" " + truncate(first, m.width-4)))
+		if c.Agent != "" {
+			hint += " · a " + c.Agent + " with a fresh context"
+		}
+		b.WriteString(sDim.Render(" " + truncate(hint, m.width-4)))
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

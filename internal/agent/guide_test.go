@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
@@ -372,3 +374,59 @@ func TestToolsGlobMatch(t *testing.T) {
 }
 
 func last(msgs []provider.Message) provider.Message { return msgs[len(msgs)-1] }
+
+// Two edits of one file that miss their text, and a user's files guide on
+// an edit (the edit tool is named "edit").
+func TestGuideEditMissesAndFilesGuideOnEdit(t *testing.T) {
+	user := t.TempDir()
+	os.WriteFile(filepath.Join(user, "cfg.md"), []byte("---\nwhen: files\npaths: [\"*.cfg\"]\n---\nKeep keys sorted."), 0o644)
+	_, ui, seen := runScript(t, "change the port", []string{
+		call("read_file", map[string]string{"file_path": "notes.txt"}),
+		call("edit", map[string]string{"file_path": "notes.txt", "old_string": "port = 8000", "new_string": "port = 9000"}),
+		call("edit", map[string]string{"file_path": "notes.txt", "old_string": "port=8000", "new_string": "port=9000"}),
+		call("read_file", map[string]string{"file_path": "app.cfg"}),
+		call("edit", map[string]string{"file_path": "app.cfg", "old_string": "b = 2", "new_string": "b = 3"}),
+		call("verify", map[string]string{}),
+		"Done.",
+	}, func(a *Agent, root string) {
+		os.WriteFile(filepath.Join(root, "notes.txt"), []byte("listen on 8000\n"), 0o644)
+		os.WriteFile(filepath.Join(root, "app.cfg"), []byte("a = 1\nb = 2\n"), 0o644)
+		a.cfg.Ext = ext.New(root, t.TempDir(), "sh")
+		a.cfg.Ext.Guides.Load(user, "")
+	})
+	if n := noteIn(last(seen[3])); !strings.Contains(n, "Two edits of notes.txt could not find their text") {
+		t.Fatalf("edit misses: %q", n)
+	}
+	if n := noteIn(last(seen[4])); !strings.Contains(n, `The user's guide "cfg" (for app.cfg)`) {
+		t.Fatalf("files guide on read: %q", n)
+	}
+	if got := guidesFired(ui); strings.Join(got, ",") != "edit-misses,user:cfg" {
+		t.Fatalf("guides: %v", got)
+	}
+}
+
+// A command that runs as a subagent keeps its own tool list: /review may run
+// git, nothing else.
+func TestAgentCommandKeepsItsToolList(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{
+		call("run_shell_command", map[string]string{"command": "rm -f t.db; sqlite3 t.db .schema"}),
+		call("run_shell_command", map[string]string{"command": "git status"}),
+		"No findings.",
+	}, &seen)
+	defer srv.Close()
+	ui := &recUI{}
+	a, root := newTestAgent(t, srv.URL, permission.Full, ui, true)
+	a.SetSubagents(1)
+	exec.Command("git", "-C", root, "init", "-q").Run()
+	cmds := commands.Load("", "")
+	if err := a.RunCommand(context.Background(), cmds["review"], ""); err != nil {
+		t.Fatal(err)
+	}
+	if r := fmt.Sprint(last(seen[1]).Content); !strings.Contains(r, "only allows shell commands starting with: git") {
+		t.Fatalf("the reviewer may not run other commands: %q", r)
+	}
+	if r := fmt.Sprint(last(seen[2]).Content); !strings.Contains(r, "exit_code: 0") {
+		t.Fatalf("git is allowed: %q", r)
+	}
+}

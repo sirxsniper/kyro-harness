@@ -142,7 +142,7 @@ func (m *model) configItem(key string) tea.Cmd {
 	s := m.o.Settings
 	switch key {
 	case "mode":
-		m.pick = &picker{title: "Default mode", items: []pickItem{
+		m.pick = &picker{title: "Default mode", sel: map[string]int{"auto": 1, "bypass": 2, "full": 2}[strings.ToLower(s.Mode)], items: []pickItem{
 			{"Ask", "asks before every edit and command", "ask"}, {"Auto", "asks only before deleting, pushing, stopping, system changes", "auto"},
 			{"Bypass", "never asks you anything; disasters stay blocked", "bypass"},
 		}, onPick: func(it pickItem) tea.Cmd {

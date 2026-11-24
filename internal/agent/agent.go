@@ -428,7 +428,10 @@ func (a *Agent) RunCommand(ctx context.Context, c *commands.Command, args string
 	if c.Agent != "" {
 		defer a.stopHooks()
 		a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("Running /%s in a %s subagent with a clean context.", c.Name, c.Agent), Level: "info"})
-		rep, err := a.spawn(ctx, c.Agent, text)
+		// The command's own tool list holds for the subagent too: /review
+		// reads and runs git, nothing else.
+		names, shell := c.ToolNames()
+		rep, err := a.spawnLimited(ctx, c.Agent, text, names, shell)
 		if err != nil {
 			return err
 		}
@@ -1001,6 +1004,12 @@ func dataURL(im tools.Image) string {
 
 // spawn runs a subagent with a clean context and returns its final report.
 func (a *Agent) spawn(ctx context.Context, role, task string) (string, error) {
+	return a.spawnLimited(ctx, role, task, nil, nil)
+}
+
+// spawnLimited runs a subagent that may use only these tools (nil: its
+// role's tools) and these shell command prefixes (empty: any).
+func (a *Agent) spawnLimited(ctx context.Context, role, task string, toolNames map[string]bool, shell []string) (string, error) {
 	if a.weekClosed() {
 		return "", errWeekClosed
 	}
@@ -1016,6 +1025,7 @@ func (a *Agent) spawn(ctx context.Context, role, task string) (string, error) {
 	}
 	run := a.newRun(role, task, false)
 	child := a.child(role, &subUI{parent: a.ui, role: role, run: run, owner: a})
+	child.turnTools, child.turnShell = toolNames, shell
 	a.runChild(run, child)
 	a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("%s started with a clean context", strings.Title(role)), Level: "info", Sub: role})
 	rep, err := child.report(ctx, task)

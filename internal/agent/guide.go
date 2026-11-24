@@ -205,7 +205,7 @@ func (a *Agent) guideAfterTool(name string, args map[string]any, res tools.Resul
 		g.mu.Lock()
 		g.sinceTodo = 0
 		g.mu.Unlock()
-	case "edit_file":
+	case "edit":
 		if res.IsError && strings.Contains(res.Content, "was not found in") {
 			g.mu.Lock()
 			g.editMisses[path]++
@@ -261,7 +261,7 @@ func (a *Agent) guideAfterTool(name string, args map[string]any, res tools.Resul
 			oldLines := len(strings.Split(strings.TrimSuffix(string(ch.Old), "\n"), "\n"))
 			if _, del := tools.DiffCounts(ch.Old, ch.New); del >= 30 && del*10 >= oldLines*4 {
 				a.fire(guideNote{id: "large-removal:" + ch.Path, label: "a write removed much of " + crel,
-					text: fmt.Sprintf("This write removed %d of the %d lines of %s. If that was not meant (for example the file was cut short), read it and put back what is missing. For a small change to a large file, edit_file is safer.", del, oldLines, crel)})
+					text: fmt.Sprintf("This write removed %d of the %d lines of %s. If that was not meant (for example the file was cut short), read it and put back what is missing. For a small change to a large file, the edit tool is safer.", del, oldLines, crel)})
 			}
 		}
 		// A test that was there before the task, changed right after the
@@ -275,7 +275,7 @@ func (a *Agent) guideAfterTool(name string, args map[string]any, res tools.Resul
 	// The user's guides.
 	for _, ug := range a.userGuides() {
 		switch {
-		case ug.When == "files" && rel != "" && (name == "read_file" || name == "edit_file" || name == "write_file") && pathMatches(ug.Paths, rel):
+		case ug.When == "files" && rel != "" && (name == "read_file" || name == "edit" || name == "write_file") && pathMatches(ug.Paths, rel):
 			a.fireUser(ug, rel)
 		case ug.When == "command" && name == "run_shell_command" && ug.Matches(fmt.Sprint(args["command"])):
 			a.fireUser(ug, "")

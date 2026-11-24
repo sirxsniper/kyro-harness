@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 )
 
@@ -25,7 +26,49 @@ func wrap(s string, width int) string {
 	if width < 20 {
 		width = 20
 	}
-	return lipgloss.NewStyle().Width(width).Render(s)
+	var out []string
+	for _, para := range strings.Split(s, "\n") {
+		out = append(out, wrapLine(para, width)...)
+	}
+	return strings.Join(out, "\n")
+}
+
+// wrapLine breaks a line at spaces only (a path such as ~/kyro-harness stays
+// whole); a word longer than the width is cut where it must be.
+func wrapLine(s string, width int) []string {
+	indent := s[:len(s)-len(strings.TrimLeft(s, " "))]
+	words := strings.Fields(s)
+	if len(words) == 0 {
+		return []string{""}
+	}
+	var lines []string
+	cur, curW := indent, ansi.StringWidth(indent)
+	for _, w := range words {
+		ww := ansi.StringWidth(w)
+		if ww > width-len(indent) {
+			if curW > len(indent) {
+				lines = append(lines, cur)
+				cur, curW = indent, len(indent)
+			}
+			for _, piece := range strings.Split(ansi.Hardwrap(w, width-len(indent), false), "\n") {
+				lines = append(lines, indent+piece)
+			}
+			continue
+		}
+		switch {
+		case curW == len(indent):
+			cur, curW = indent+w, len(indent)+ww
+		case curW+1+ww <= width:
+			cur, curW = cur+" "+w, curW+1+ww
+		default:
+			lines = append(lines, cur)
+			cur, curW = indent+w, len(indent)+ww
+		}
+	}
+	if curW > len(indent) {
+		lines = append(lines, cur)
+	}
+	return lines
 }
 
 func inline(s string) string {

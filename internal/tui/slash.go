@@ -83,6 +83,9 @@ func (m *model) slash(text string) tea.Cmd {
 		if m.running {
 			return m.say("Wait for Kyro to finish first.", "warn")
 		}
+		if len(m.a.Messages()) < 4 {
+			return m.say("Nothing to compact yet: the conversation is still short.", "info")
+		}
 		a := m.a
 		m.running = true
 		m.compacting = true
@@ -100,6 +103,9 @@ func (m *model) slash(text string) tea.Cmd {
 		}
 		msg, err := m.a.Undo()
 		if err != nil {
+			if strings.Contains(err.Error(), "nothing to undo") {
+				return m.say("Nothing to undo yet.", "info")
+			}
 			return m.say("Cannot undo: "+err.Error(), "error")
 		}
 		return m.say(msg, "ok")
@@ -124,6 +130,9 @@ func (m *model) slash(text string) tea.Cmd {
 	case "jobs":
 		return m.cmdJobs(args)
 	case "accept":
+		if !m.a.State().Unverified() {
+			return m.say("Nothing to accept: there are no unverified changes.", "info")
+		}
 		m.a.State().Accepted = true
 		m.stats = m.a.Stats()
 		return m.say("Accepted the current work as unverified. The next change makes it unverified again.", "warn")
@@ -179,7 +188,8 @@ func (m *model) cmdMode(args string) tea.Cmd {
 	if md, ok := permission.ParseMode(args); ok {
 		return set(md)
 	}
-	m.pick = &picker{title: "Permission mode", items: []pickItem{
+	sel := map[permission.Mode]int{permission.Ask: 0, permission.Auto: 1, permission.Full: 2}[m.a.Mode()]
+	m.pick = &picker{title: "Permission mode", sel: sel, items: []pickItem{
 		{"Ask", "asks before every edit and command", permission.Ask},
 		{"Auto", "free hand; asks before deleting, pushing, stopping, system changes", permission.Auto},
 		{"Bypass", "never asks you anything; disasters stay blocked", permission.Full},
@@ -383,9 +393,13 @@ func (m *model) helpText() string {
 	for _, c := range sortedCmds(m) {
 		fmt.Fprintf(&b, "  %s %s\n", sAccent.Render(fmt.Sprintf("%-12s", "/"+c[0])), c[1])
 	}
-	b.WriteString("\n" + sBold.Render("Session") + "\n")
-	for _, s := range sessionCommands {
-		fmt.Fprintf(&b, "  %s %s\n", sAccent.Render(fmt.Sprintf("%-12s", "/"+s.Name)), s.Desc)
+	for _, group := range []struct{ key, title string }{{"SESSION", "Session"}, {"PROJECT", "Project"}} {
+		b.WriteString("\n" + sBold.Render(group.title) + "\n")
+		for _, s := range sessionCommands {
+			if s.Group == group.key {
+				fmt.Fprintf(&b, "  %s %s\n", sAccent.Render(fmt.Sprintf("%-12s", "/"+s.Name)), s.Desc)
+			}
+		}
 	}
 	return lipgloss.NewStyle().Padding(0, 2).Render(b.String())
 }
