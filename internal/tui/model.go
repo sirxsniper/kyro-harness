@@ -158,6 +158,11 @@ type model struct {
 	tabBase    string // what was typed before Tab started cycling
 	tabLast    string // what the last Tab filled in
 	tabIdx     int
+	mention    mentionState // the @ file list
+	turnAt     map[int]int  // agent turn → where its user line starts in printed (counting dropped blocks)
+	dropped    int          // blocks dropped from the front of printed
+	drawnWidth int          // the width everything on screen was drawn at
+	escAt      time.Time    // the last Esc while idle, for Esc Esc → /rewind
 }
 
 // nextQuestion shows the next waiting permission or ask question.
@@ -177,7 +182,7 @@ func (m *model) nextQuestion() {
 
 func newModel(o Options) *model {
 	ta := textarea.New()
-	ta.Placeholder = "Ask Kyro to do something · / for commands"
+	ta.Placeholder = "Ask Kyro to do something · / commands · @ files · ! shell"
 	ta.ShowLineNumbers = false
 	ta.Prompt = ""
 	ta.CharLimit = 0
@@ -213,14 +218,16 @@ func (m *model) Init() tea.Cmd { return textarea.Blink }
 // emit prints an item and keeps it for redrawing.
 func (m *model) emit(b block) tea.Cmd {
 	m.printed = append(m.printed, b)
-	if len(m.printed) > 4000 {
-		m.printed = m.printed[len(m.printed)-4000:]
+	if n := len(m.printed) - 4000; n > 0 {
+		m.printed = m.printed[n:]
+		m.dropped += n
 	}
 	return tea.Println(b(m.width))
 }
 
 // reflow clears the terminal and redraws everything at the current width.
 func (m *model) reflow() tea.Cmd {
+	m.drawnWidth = m.width
 	parts := make([]string, 0, len(m.printed))
 	for _, b := range m.printed {
 		parts = append(parts, b(m.width))
@@ -250,7 +257,7 @@ func (m *model) header(w int) string {
 		}
 	}
 	info := []string{sBold.Render("Kyro Harness") + "  " + sDim.Render(m.o.Version), modelLine, shown + sDim.Render(" · "+modeName)}
-	tips := sDim.Render("/ commands · /config settings · shift+tab mode · esc stop")
+	tips := sDim.Render("/ commands · @ files · ! shell · shift+tab mode · esc stop · esc esc rewind")
 	if m.o.Resumed {
 		tips = sDim.Render("Reopened the last session · ") + tips
 	}
@@ -260,10 +267,12 @@ func (m *model) header(w int) string {
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
+		widthChanged := msg.Width != m.width
 		m.width = msg.Width
 		m.ta.SetWidth(max(msg.Width-6, 20))
 		if !m.sized {
 			m.sized = true
+			m.drawnWidth = msg.Width
 			cmds := []tea.Cmd{m.emit(m.header)}
 			if m.a.Mode() == permission.Full {
 				cmds = append(cmds, m.emit(func(w int) string { return fullBanner(w) }))
@@ -273,14 +282,19 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, tea.Sequence(cmds...)
 		}
+		if !widthChanged {
+			return m, nil // only the height changed: nothing printed needs redrawing
+		}
 		m.resizeSeq++
 		seq := m.resizeSeq
 		return m, tea.Tick(250*time.Millisecond, func(time.Time) tea.Msg { return resizeDoneMsg{seq: seq} })
 	case resizeDoneMsg:
-		if msg.seq != m.resizeSeq {
+		if msg.seq != m.resizeSeq || m.width == m.drawnWidth {
 			return m, nil
 		}
 		return m, m.reflow()
+	case shellDoneMsg:
+		return m, m.shellDone(msg)
 	case tickMsg:
 		m.frame++
 		if m.running {
@@ -329,9 +343,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if msg.err != nil {
 			cmds = append(cmds, m.say(msg.err.Error(), "error"))
 		}
-		if len(m.queued) > 0 {
-			next := strings.Join(m.queued, "\n\n")
-			m.queued = nil
+		if next := m.takeQueued(); next != "" {
 			cmds = append(cmds, m.startTurn(next))
 		}
 		return m, tea.Sequence(cmds...)
@@ -423,7 +435,18 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 	return nil
 }
 
+// takeQueued returns the messages typed while Kyro worked, joined.
+func (m *model) takeQueued() string {
+	if len(m.queued) == 0 {
+		return ""
+	}
+	next := strings.Join(m.queued, "\n\n")
+	m.queued = nil
+	return next
+}
+
 func (m *model) startTurn(text string) tea.Cmd {
+	in, atts, warns := buildInput(m.o.Root, text)
 	m.running = true
 	m.started = time.Now()
 	m.turnStart = time.Now()
@@ -435,11 +458,18 @@ func (m *model) startTurn(text string) tea.Cmd {
 	id := m.turnID
 	a := m.a
 	b := m.bridge
-	return tea.Sequence(m.emit(func(w int) string { return renderUser(text, w) }), tea.Batch(tick(), func() tea.Msg {
+	m.markTurn()
+	extra := attachSummary(atts)
+	cmds := []tea.Cmd{m.emit(func(w int) string { return renderUserWith(text, extra, w) })}
+	for _, w := range warns {
+		cmds = append(cmds, m.say(w, "warn"))
+	}
+	cmds = append(cmds, tea.Batch(tick(), func() tea.Msg {
 		// "Done" goes through the same queue as the reply so it never overtakes it.
-		b.done(turnDoneMsg{err: a.Run(ctx, text), id: id})
+		b.done(turnDoneMsg{err: a.RunInput(ctx, in), id: id})
 		return nil
 	}))
+	return tea.Sequence(cmds...)
 }
 
 func (m *model) startCommand(c *commands.Command, args string) tea.Cmd {
@@ -458,6 +488,7 @@ func (m *model) startCommand(c *commands.Command, args string) tea.Cmd {
 	if args != "" {
 		shown += " " + args
 	}
+	m.markTurn()
 	return tea.Sequence(m.emit(func(w int) string { return renderUser(shown, w) }), tea.Batch(tick(), func() tea.Msg {
 		b.done(turnDoneMsg{err: a.RunCommand(ctx, c, args), id: id})
 		return nil
@@ -465,6 +496,15 @@ func (m *model) startCommand(c *commands.Command, args string) tea.Cmd {
 }
 
 func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if handled, cmd := m.keyMention(msg); handled {
+		return m, cmd
+	}
+	if msg.Paste {
+		// A file dropped on the terminal arrives as its path: attach it.
+		if imgs := pastedImages(m.o.Root, string(msg.Runes)); len(imgs) > 0 {
+			return m, m.insertMentions(imgs)
+		}
+	}
 	switch msg.String() {
 	case "ctrl+c":
 		if m.running {
@@ -474,7 +514,7 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.stop()
 		}
 		if m.ta.Value() != "" {
-			m.ta.Reset()
+			m.clearInput()
 			return m, nil
 		}
 		if time.Since(m.quitArmed) < 2*time.Second {
@@ -494,9 +534,20 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.stop()
 		}
 		if strings.HasPrefix(m.ta.Value(), "/") {
-			m.ta.Reset()
+			m.clearInput()
+			m.escAt = time.Time{}
+			return m, nil
 		}
+		if time.Since(m.escAt) < escRewindGap {
+			m.escAt = time.Time{}
+			return m, m.cmdRewind()
+		}
+		m.escAt = time.Now()
 		return m, nil
+	case "ctrl+v":
+		if strings.TrimSpace(m.ta.Value()) == "" {
+			return m, m.pasteImage()
+		}
 	case "shift+tab":
 		next := permission.Auto
 		if m.a.Mode() != permission.Ask {
@@ -533,6 +584,8 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.histIdx = max(m.histIdx-1, 0)
 			m.ta.SetValue(m.history[m.histIdx])
 			m.ta.CursorEnd()
+			m.fitInput()
+			m.mention.on = false
 			return m, nil
 		}
 	case "down":
@@ -549,6 +602,8 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.ta.SetValue(m.history[m.histIdx])
 				m.ta.CursorEnd()
 			}
+			m.fitInput()
+			m.mention.on = false
 			return m, nil
 		}
 	case "enter":
@@ -559,8 +614,7 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if text == "" {
 			return m, nil
 		}
-		m.ta.Reset()
-		m.ta.SetHeight(1)
+		m.clearInput()
 		m.menuSel = 0
 		m.histIdx = -1
 		if len(m.history) == 0 || m.history[len(m.history)-1] != text {
@@ -568,6 +622,17 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if strings.HasPrefix(text, "/") {
 			return m, m.slash(text)
+		}
+		if strings.HasPrefix(text, "!") {
+			command := strings.TrimSpace(text[1:])
+			switch {
+			case command == "":
+				return m, m.say("Type a command after !, for example !git status", "info")
+			case m.running:
+				m.setInput([]rune(text), len([]rune(text)))
+				return m, m.say("Kyro is working; your command is kept in the input box. Send it when this step finishes, or press Esc first.", "warn")
+			}
+			return m, m.startShell(command)
 		}
 		if m.running {
 			m.queued = append(m.queued, text)
@@ -593,11 +658,18 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.tabBase = ""
 	var cmd tea.Cmd
 	m.ta, cmd = m.ta.Update(msg)
-	m.ta.SetHeight(min(max(m.ta.LineCount(), 1), 10))
+	m.fitInput()
 	if !strings.HasPrefix(m.ta.Value(), "/") {
 		m.menuSel = 0
 	}
-	return m, cmd
+	return m, tea.Batch(cmd, m.refreshMention())
+}
+
+// clearInput empties the input box.
+func (m *model) clearInput() {
+	m.ta.Reset()
+	m.ta.SetHeight(1)
+	m.mention.on = false
 }
 
 // stop cancels the running turn; it is let go after 3 seconds whatever happens.
@@ -685,7 +757,8 @@ var sessionCommands = []menuItem{
 	{"effort", "Reasoning effort: low, medium, xhigh", "SESSION"}, {"agents", "How many subagents may run at once", "SESSION"},
 	{"connect", "Servers, tools, keys", "SESSION"},
 	{"context", "What fills the context", "SESSION"}, {"compact", "Summarise older turns now", "SESSION"},
-	{"undo", "Restore the last turn's files", "SESSION"}, {"resume", "Open an earlier session", "SESSION"},
+	{"undo", "Restore the last turn's files", "SESSION"}, {"rewind", "Go back to before an earlier message", "SESSION"},
+	{"resume", "Open an earlier session", "SESSION"},
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},
 	{"memory", "Memory notes", "PROJECT"}, {"jobs", "Background jobs", "PROJECT"},
 	{"accept", "Accept unverified work for now", "PROJECT"}, {"help", "Keys and commands", "PROJECT"},
@@ -1009,7 +1082,9 @@ func (m *model) View() string {
 		}
 		box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).Padding(0, 1).Width(max(m.width-2, 22))
 		b.WriteString(box.Render(sAccent.Bold(true).Render("› ")+m.ta.View()) + "\n")
-		if items := m.menuItems(); len(items) > 0 {
+		if m.mentionShown() {
+			b.WriteString(m.viewMention() + "\n")
+		} else if items := m.menuItems(); len(items) > 0 {
 			b.WriteString(m.viewMenu(items) + "\n")
 		}
 	}

@@ -100,20 +100,36 @@ func renderReply(text string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-func renderUser(text string, width int) string {
+func renderUser(text string, width int) string { return renderUserWith(text, "", width) }
+
+// renderUserWith draws the user's message on its band; extra (the attached
+// files) follows in a fainter colour, on the last line when it fits.
+func renderUserWith(text, extra string, width int) string {
+	mark := lipgloss.NewStyle().Background(cUserBG).Foreground(cAccent).Bold(true)
+	faint := lipgloss.NewStyle().Background(cUserBG).Foreground(cDim)
 	lines := strings.Split(wrap(text, width-4), "\n")
+	var out []string
 	for i, l := range lines {
-		prefix := "  "
-		if i == 0 {
-			prefix = sAccent.Bold(true).Render("›") + " "
+		l = strings.TrimRight(l, " ")
+		line := sUser.Render(" ") + mark.Render("›") + sUser.Render(" "+l)
+		if i > 0 {
+			line = sUser.Render("   " + l)
 		}
-		pad := width - lipgloss.Width(l) - 3
-		if pad < 0 {
-			pad = 0
+		used := 3 + lipgloss.Width(l)
+		if i == len(lines)-1 && extra != "" && used+2+lipgloss.Width(extra) <= width {
+			line += faint.Render("  " + extra)
+			used += 2 + lipgloss.Width(extra)
+			extra = ""
 		}
-		lines[i] = sUser.Render(" " + prefix + l + strings.Repeat(" ", pad))
+		out = append(out, line+sUser.Render(strings.Repeat(" ", max(width-used, 0))))
 	}
-	return strings.Join(lines, "\n")
+	if extra != "" {
+		for _, l := range strings.Split(wrap(extra, width-4), "\n") {
+			l = strings.TrimRight(l, " ")
+			out = append(out, faint.Render("   "+l+strings.Repeat(" ", max(width-3-lipgloss.Width(l), 0))))
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 var toolLabel = map[string]string{
