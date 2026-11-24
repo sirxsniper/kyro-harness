@@ -145,7 +145,13 @@ func installRelease(ctx context.Context, rel *release, say func(string)) error {
 		return err
 	}
 	if runtime.GOOS == "windows" {
-		os.Rename(self, self+".old")
+		// The running program cannot be replaced, only moved aside; the copy
+		// moved aside by the previous update is no longer running.
+		os.Remove(self + ".old")
+		if err := os.Rename(self, self+".old"); err != nil {
+			os.Remove(tmp)
+			return err
+		}
 	}
 	return os.Rename(tmp, self)
 }

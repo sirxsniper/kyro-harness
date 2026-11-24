@@ -3,6 +3,7 @@
 # While the repository is private this needs a GitHub sign-in: the GitHub CLI
 # (gh auth login) or a token in KYRO_GITHUB_TOKEN.
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $Repo = "sirxsniper/kyro-harness"
 $KyroDir = if ($env:KYRO_HOME) { $env:KYRO_HOME } else { Join-Path $HOME ".kyro" }
 $BinDir = Join-Path $KyroDir "bin"
