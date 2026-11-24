@@ -221,28 +221,33 @@ func (s *Store) Restore(id string) (restored int, removed int, err error) {
 	now := s.Tree()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	thenFiles, err := s.git("ls-tree", "-r", "--name-only", id)
+	// -z gives the names exactly; otherwise git quotes names with accents,
+	// other scripts or quote marks, and those files are never found.
+	thenFiles, err := s.git("ls-tree", "-r", "-z", "--name-only", id)
 	if err != nil {
 		return 0, 0, err
 	}
-	nowFiles, _ := s.git("ls-tree", "-r", "--name-only", now)
+	nowFiles, _ := s.git("ls-tree", "-r", "-z", "--name-only", now)
 	keep := map[string]bool{}
-	for _, f := range strings.Split(thenFiles, "\n") {
+	for _, f := range strings.Split(thenFiles, "\x00") {
 		if f != "" {
 			keep[f] = true
 		}
 	}
-	for _, f := range strings.Split(nowFiles, "\n") {
+	for _, f := range strings.Split(nowFiles, "\x00") {
 		if f != "" && !keep[f] {
 			if os.Remove(filepath.Join(s.root, filepath.FromSlash(f))) == nil {
 				removed++
 			}
 		}
 	}
-	diff, _ := s.git("diff", "--name-only", now, id)
-	if diff != "" {
-		restored = len(strings.Split(diff, "\n")) - removed
+	diff, _ := s.git("diff", "-z", "--name-only", now, id)
+	for _, f := range strings.Split(diff, "\x00") {
+		if f != "" {
+			restored++
+		}
 	}
+	restored -= removed
 	if _, err := s.git("checkout", id, "--", "."); err != nil {
 		return restored, removed, err
 	}
