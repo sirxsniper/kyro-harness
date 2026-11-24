@@ -282,7 +282,10 @@ func (m *model) header(w int) string {
 	modelLine := sWarn.Render("no model connected")
 	if m.a.HasModel() {
 		mm := m.a.Model()
-		modelLine = mm.Info.ID + sDim.Render(" · "+mm.Provider)
+		modelLine = mm.Info.ID
+		if mm.Provider != "" && !strings.EqualFold(mm.Provider, mm.Info.ID) {
+			modelLine += sDim.Render(" · " + mm.Provider)
+		}
 		if mm.Info.Context > 0 {
 			modelLine += sDim.Render(fmt.Sprintf(" · %dk context", mm.Info.Context/1000))
 		}
@@ -305,6 +308,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.sized = true
 			m.drawnWidth = msg.Width
 			cmds := []tea.Cmd{m.emit(m.header)}
+			if m.o.Resumed {
+				if h := historyBlock(m.a.Messages()); h != nil {
+					cmds = append(cmds, m.emit(h))
+				}
+			}
 			if m.a.Mode() == permission.Full {
 				cmds = append(cmds, m.emit(func(w int) string { return fullBanner(w) }))
 			}

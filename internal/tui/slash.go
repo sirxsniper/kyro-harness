@@ -317,6 +317,9 @@ func (m *model) cmdResume() tea.Cmd {
 			return m.say("Cannot open it: "+err.Error(), "error")
 		}
 		m.turnAt = nil
+		if h := historyBlock(m.a.Messages()); h != nil {
+			return tea.Sequence(m.emit(h), m.say(msg, "ok"))
+		}
 		return m.say(msg, "ok")
 	}}
 	return nil
