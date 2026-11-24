@@ -160,3 +160,26 @@ func TestAskedCompactionIsNotCalledAutomatic(t *testing.T) {
 		t.Fatal("the end of a run must clear the /compact flag")
 	}
 }
+
+func TestLongPickerFitsTheScreen(t *testing.T) {
+	srv := fakeServer()
+	defer srv.Close()
+	a := agent.New(agent.Config{
+		Root: t.TempDir(), Main: agent.Model{Provider: "fake", Client: provider.New(srv.URL, ""), Info: provider.ModelInfo{ID: "m", Context: 100000}},
+		Mode: permission.Full, Headless: true, TmpDir: t.TempDir(), MemDir: t.TempDir(),
+	}, NewBridge())
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
+	m.width, m.height = 100, 24
+	var items []pickItem
+	for i := 0; i < 30; i++ {
+		items = append(items, pickItem{fmt.Sprintf("item %d", i), "", i})
+	}
+	m.pick = &picker{title: "Many", items: items, sel: 20}
+	v := ansi.Strip(m.viewPicker())
+	if n := len(strings.Split(v, "\n")); n > m.height-4 {
+		t.Fatalf("picker is %d lines on a %d-line screen:\n%s", n, m.height, v)
+	}
+	if !strings.Contains(v, "item 20") || !strings.Contains(v, "more") {
+		t.Fatalf("the choice and the hidden count must show:\n%s", v)
+	}
+}

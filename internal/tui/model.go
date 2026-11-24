@@ -1186,7 +1186,19 @@ func (m *model) viewPicker() string {
 		labelMax = p.labelMax
 	}
 	labelW = min(labelW, labelMax)
-	for i, it := range p.items {
+	// A list taller than the screen would push its top into the scrollback,
+	// where it cannot be cleared: show a window around the choice instead.
+	from, to := 0, len(p.items)
+	if room := m.height - 14; m.height > 0 && len(p.items) > max(room, 5) {
+		room = max(room, 5)
+		from = min(max(p.sel-room/2, 0), len(p.items)-room)
+		to = from + room
+	}
+	if from > 0 {
+		b.WriteString(sFaint.Render(fmt.Sprintf("  ↑ %d more", from)) + "\n")
+	}
+	for i := from; i < to; i++ {
+		it := p.items[i]
 		line := it.Label
 		if it.Detail != "" {
 			pad := max(labelW-lipgloss.Width(it.Label), 0)
@@ -1197,6 +1209,9 @@ func (m *model) viewPicker() string {
 		} else {
 			b.WriteString("  " + line + "\n")
 		}
+	}
+	if to < len(p.items) {
+		b.WriteString(sFaint.Render(fmt.Sprintf("  ↓ %d more", len(p.items)-to)) + "\n")
 	}
 	b.WriteString("\n" + sDim.Render("↑↓ choose · enter select · esc close"))
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(1, 2).Width(w).Render(b.String())
