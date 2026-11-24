@@ -250,7 +250,8 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 		}
 	}
 	old := msgs[:cut]
-	budget := w - 4096 - estTokens(len(a.cfg.System)) - 1024
+	out := min(4096, a.maxTokens()) // a quarter of the window at most, like every call
+	budget := w - out - estTokens(len(a.cfg.System)) - 1024
 	a.mu.Lock()
 	if a.charsPer > 0 { // fitTokens counts 3.5 characters a token; this text may differ
 		budget = int(float64(budget) * a.charsPer / 3.5)
@@ -264,7 +265,7 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	req := provider.Request{
 		Model:     a.cfg.Main.Info.ID,
 		Messages:  append(append([]provider.Message{{Role: "system", Content: a.cfg.System}}, flat...), provider.Message{Role: "user", Content: ask}),
-		MaxTokens: 4096,
+		MaxTokens: out,
 	}
 	if a.cfg.Effort != "" {
 		req.Effort = effortFor("low", a.cfg.Main.Info) // a summary needs little thinking
