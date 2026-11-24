@@ -186,3 +186,25 @@ func TestShellExitCodeAndChangeDetection(t *testing.T) {
 		t.Fatal("a tree change from a command must mark unverified")
 	}
 }
+
+func TestLineDiffShowsOnlyRealChanges(t *testing.T) {
+	a := []byte("package x\n\nfunc main() {\n\tprintln(total(1))\n}\n\n// total adds.\nfunc total(n int) int {\n\treturn n\n}\n")
+	b := []byte("package x\n\nfunc main() {\n\tprintln(sum(1))\n}\n\n// sum adds.\nfunc sum(n int) int {\n\treturn n\n}\n")
+	d := lineDiff(a, b, 1)
+	if strings.Contains(d, "-5 }") || strings.Contains(d, "+5 }") {
+		t.Fatalf("unchanged lines marked as changed:\n%s", d)
+	}
+	if add, del := diffCounts(a, b); add != 3 || del != 3 {
+		t.Fatalf("counts %d %d\n%s", add, del, d)
+	}
+	if !strings.Contains(d, "-4 \tprintln(total(1))") || !strings.Contains(d, "+8 func sum(n int) int {") {
+		t.Fatalf("missing changes:\n%s", d)
+	}
+}
+
+func TestLineDiffRemovedBeforeAdded(t *testing.T) {
+	d := lineDiff([]byte("a\nold\nz\n"), []byte("a\nnew\nz\n"), 1)
+	if strings.Index(d, "-2 old") > strings.Index(d, "+2 new") {
+		t.Fatalf("removed lines must come first:\n%s", d)
+	}
+}

@@ -245,7 +245,28 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 
 // diffCounts counts the lines really added and removed between two versions.
 func diffCounts(a, b []byte) (add, del int) {
-	al, bl := splitLines(a), splitLines(b)
+	for _, o := range diffOps(splitLines(a), splitLines(b)) {
+		switch o.kind {
+		case '+':
+			add++
+		case '-':
+			del++
+		}
+	}
+	return add, del
+}
+
+// diffOp is one line of a diff: ' ' kept, '-' removed, '+' added, with its
+// index in the old (a) or new (b) version.
+type diffOp struct {
+	kind byte
+	a, b int
+}
+
+// diffOps finds the smallest set of added and removed lines (longest common
+// subsequence on the part that differs; very large changes fall back to
+// "all removed, all added").
+func diffOps(al, bl []string) []diffOp {
 	pre := 0
 	for pre < len(al) && pre < len(bl) && al[pre] == bl[pre] {
 		pre++
@@ -254,7 +275,55 @@ func diffCounts(a, b []byte) (add, del int) {
 	for suf < len(al)-pre && suf < len(bl)-pre && al[len(al)-1-suf] == bl[len(bl)-1-suf] {
 		suf++
 	}
-	return len(bl) - pre - suf, len(al) - pre - suf
+	var ops []diffOp
+	for i := 0; i < pre; i++ {
+		ops = append(ops, diffOp{' ', i, i})
+	}
+	A, B := al[pre:len(al)-suf], bl[pre:len(bl)-suf]
+	if len(A)*len(B) <= 400000 {
+		n, m := len(A), len(B)
+		lcs := make([][]int32, n+1)
+		for i := range lcs {
+			lcs[i] = make([]int32, m+1)
+		}
+		for i := n - 1; i >= 0; i-- {
+			for j := m - 1; j >= 0; j-- {
+				if A[i] == B[j] {
+					lcs[i][j] = lcs[i+1][j+1] + 1
+				} else if lcs[i+1][j] >= lcs[i][j+1] {
+					lcs[i][j] = lcs[i+1][j]
+				} else {
+					lcs[i][j] = lcs[i][j+1]
+				}
+			}
+		}
+		i, j := 0, 0
+		for i < n || j < m {
+			switch {
+			case i < n && j < m && A[i] == B[j]:
+				ops = append(ops, diffOp{' ', pre + i, pre + j})
+				i++
+				j++
+			case i < n && (j == m || lcs[i+1][j] >= lcs[i][j+1]):
+				ops = append(ops, diffOp{'-', pre + i, pre + j})
+				i++
+			default:
+				ops = append(ops, diffOp{'+', pre + i, pre + j})
+				j++
+			}
+		}
+	} else {
+		for i := range A {
+			ops = append(ops, diffOp{'-', pre + i, pre})
+		}
+		for j := range B {
+			ops = append(ops, diffOp{'+', pre + len(A), pre + j})
+		}
+	}
+	for k := 0; k < suf; k++ {
+		ops = append(ops, diffOp{' ', len(al) - suf + k, len(bl) - suf + k})
+	}
+	return ops
 }
 
 func nIf(all bool, n int) int {
@@ -271,44 +340,47 @@ func plural(n int) string {
 	return "s"
 }
 
-// lineDiff shows changed lines with line numbers and a little context.
+// lineDiff shows changed lines with line numbers and a little context around
+// each change; far-apart changes are separated by "…".
 func lineDiff(a, b []byte, ctxLines int) string {
-	al := splitLines(a)
-	bl := splitLines(b)
-	// trim common prefix and suffix
-	pre := 0
-	for pre < len(al) && pre < len(bl) && al[pre] == bl[pre] {
-		pre++
-	}
-	suf := 0
-	for suf < len(al)-pre && suf < len(bl)-pre && al[len(al)-1-suf] == bl[len(bl)-1-suf] {
-		suf++
+	al, bl := splitLines(a), splitLines(b)
+	ops := diffOps(al, bl)
+	show := make([]bool, len(ops))
+	for k, o := range ops {
+		if o.kind != ' ' {
+			for d := max(0, k-ctxLines); d <= min(len(ops)-1, k+ctxLines); d++ {
+				show[d] = true
+			}
+		}
 	}
 	var out strings.Builder
-	start := max(0, pre-ctxLines)
-	for i := start; i < pre; i++ {
-		fmt.Fprintf(&out, " %d %s\n", i+1, al[i])
-	}
-	delLines := al[pre : len(al)-suf]
-	addLines := bl[pre : len(bl)-suf]
-	const maxShow = 40
-	for i, l := range delLines {
-		if i == maxShow {
-			fmt.Fprintf(&out, "-… %d more removed lines\n", len(delLines)-maxShow)
-			break
+	const maxChanged = 80
+	changed, last := 0, -2
+	for k, o := range ops {
+		if !show[k] {
+			continue
 		}
-		fmt.Fprintf(&out, "-%d %s\n", pre+i+1, l)
-	}
-	for i, l := range addLines {
-		if i == maxShow {
-			fmt.Fprintf(&out, "+… %d more added lines\n", len(addLines)-maxShow)
-			break
+		if last >= 0 && k != last+1 {
+			out.WriteString(" … \n")
 		}
-		fmt.Fprintf(&out, "+%d %s\n", pre+i+1, l)
+		last = k
+		switch o.kind {
+		case ' ':
+			fmt.Fprintf(&out, " %d %s\n", o.b+1, bl[o.b])
+		case '-':
+			changed++
+			if changed <= maxChanged {
+				fmt.Fprintf(&out, "-%d %s\n", o.a+1, al[o.a])
+			}
+		case '+':
+			changed++
+			if changed <= maxChanged {
+				fmt.Fprintf(&out, "+%d %s\n", o.b+1, bl[o.b])
+			}
+		}
 	}
-	endA := len(al) - suf
-	for i := endA; i < min(len(al), endA+ctxLines); i++ {
-		fmt.Fprintf(&out, " %d %s\n", i+1-len(delLines)+len(addLines), al[i])
+	if changed > maxChanged {
+		fmt.Fprintf(&out, " … %d more changed lines\n", changed-maxChanged)
 	}
 	return strings.TrimRight(out.String(), "\n")
 }

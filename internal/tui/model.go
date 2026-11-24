@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -151,6 +152,8 @@ type model struct {
 	turnStart  time.Time
 	waiting    []tea.Msg // questions from parallel subagents, shown one at a time
 	input      *inputState
+	printMu    sync.Mutex
+	pending    []string // lines emitted but not yet printed
 	turnID     int
 	stopping   bool
 	printed    []block // everything printed, kept so a resize can redraw it
@@ -229,12 +232,33 @@ func (m *model) emit(b block) tea.Cmd {
 		m.printed = m.printed[n:]
 		m.dropped += n
 	}
-	return tea.Println(b(m.width))
+	m.printMu.Lock()
+	m.pending = append(m.pending, b(m.width))
+	m.printMu.Unlock()
+	return m.flushPrints
+}
+
+// flushPrints prints every line waiting, in the order they were emitted.
+// Commands run in the background and may finish in any order, so each one
+// takes whatever is waiting when it runs: the first prints all of it, later
+// ones find nothing. Lines can never overtake each other.
+func (m *model) flushPrints() tea.Msg {
+	m.printMu.Lock()
+	lines := m.pending
+	m.pending = nil
+	m.printMu.Unlock()
+	if len(lines) == 0 {
+		return nil
+	}
+	return tea.Println(strings.Join(lines, "\n"))()
 }
 
 // reflow clears the terminal and redraws everything at the current width.
 func (m *model) reflow() tea.Cmd {
 	m.drawnWidth = m.width
+	m.printMu.Lock()
+	m.pending = nil // everything waiting is in the full redraw below
+	m.printMu.Unlock()
 	parts := make([]string, 0, len(m.printed))
 	for _, b := range m.printed {
 		parts = append(parts, b(m.width))
