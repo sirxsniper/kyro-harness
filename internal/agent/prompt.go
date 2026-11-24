@@ -79,6 +79,7 @@ How to work:
 - When an edit result lists problems from the language server, fix the ones your change caused before going on.
 - If the user declines an action, do not reach the same effect another way: ask or stop.
 - Ask the user (ask_user) only when the code and sensible defaults cannot decide it.
+- Background work: run_shell_command with is_background for servers and long runs; agent with background for independent work that can run in parallel. Check them with jobs. Never claim results from a job or agent whose output you have not read.
 - Keep replies short and plain. End with what changed, the checks that passed, and anything not done.
 `, root, osName, filepath.Base(shell), time.Now().Format("Monday 2 January 2006"), git)
 	if userNotes != "" {

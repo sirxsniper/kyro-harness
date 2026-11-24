@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/lsp"
@@ -16,6 +17,7 @@ import (
 
 // headlessUI prints the reply and tool lines to the terminal.
 type headlessUI struct {
+	mu    sync.Mutex // subagents and background work send events from their own goroutines
 	text  strings.Builder
 	last  string
 	quiet bool
@@ -30,6 +32,8 @@ type toolRecord struct {
 }
 
 func (h *headlessUI) Event(e agent.Event) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	switch e.Kind {
 	case agent.EvText:
 		if e.Sub == "" {
@@ -54,6 +58,10 @@ func (h *headlessUI) Event(e agent.Event) {
 		fmt.Fprintf(os.Stderr, "  %s %s %s %s\n", mark, e.Tool, e.Summary, dimText(e.Display))
 	case agent.EvNotice, agent.EvCompacted:
 		if !h.quiet {
+			fmt.Fprintf(os.Stderr, "  · %s\n", e.Text)
+		}
+	case agent.EvBackground:
+		if !h.quiet && e.Text != "" {
 			fmt.Fprintf(os.Stderr, "  · %s\n", e.Text)
 		}
 	}
@@ -124,6 +132,7 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		b, _ := json.MarshalIndent(out, "", "  ")
 		fmt.Println(string(b))
 		if err != nil {
+			tools.StopAllJobs() // os.Exit skips the deferred stop
 			os.Exit(1)
 		}
 		return nil
@@ -136,8 +145,9 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	}
 	if a.State().Unverified() {
 		fmt.Fprintln(os.Stderr, "  ! Not verified: files changed since the last passing check")
-		lsp.StopAll()   // os.Exit skips the deferred stop
-		cfg.Ext.Close() // os.Exit skips the deferred close
+		lsp.StopAll()       // os.Exit skips the deferred stop
+		tools.StopAllJobs() // and this one
+		cfg.Ext.Close()     // os.Exit skips the deferred close
 		os.Exit(2)
 	}
 	return nil

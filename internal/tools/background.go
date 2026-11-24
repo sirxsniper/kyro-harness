@@ -1,0 +1,770 @@
+package tools
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Kinds of background work.
+const (
+	KindShell = "shell" // a command started with is_background
+	KindAgent = "agent" // a subagent started with background
+)
+
+// BackgroundItem is one piece of work running beside the conversation, as it
+// is at the moment it was read. Shell jobs and background agents share one
+// numbering: job 1, agent 2, job 3.
+type BackgroundItem struct {
+	ID      int
+	Kind    string // KindShell or KindAgent
+	Label   string // the command's first line, or "reviewer: <first line of the task>"
+	Owner   string // "" when the main agent started it, else the subagent's role
+	Started time.Time
+	Ended   time.Time // zero while it runs
+	Running bool
+	State   string // running, exited N, finished, failed, stopped
+	// StoppedBy says who stopped it: "the user", "you" (the model) or "Kyro".
+	StoppedBy string
+
+	// Agents
+	Role     string
+	Activity string   // the tool call it is running now ("" between calls)
+	Tools    int      // tool calls made so far
+	Recent   []string // its latest tool calls, oldest first (at most 8)
+	Report   string   // the final report, or why it failed
+
+	// Shell jobs
+	Command string
+	PID     int
+	Log     string   // the file its output goes to
+	Exit    int      // exit code once it has ended
+	Tail    []string // its last output lines (at most 5)
+}
+
+// Name is how the item is called on screen and to the model: "job 3", "agent 4".
+func (it BackgroundItem) Name() string {
+	if it.Kind == KindAgent {
+		return fmt.Sprintf("agent %d", it.ID)
+	}
+	return fmt.Sprintf("job %d", it.ID)
+}
+
+// Age is how long it ran, or has been running.
+func (it BackgroundItem) Age() time.Duration {
+	if it.Ended.IsZero() {
+		return time.Since(it.Started)
+	}
+	return it.Ended.Sub(it.Started)
+}
+
+// Line describes the item in one line: name, state and age, label, and
+// what an agent is doing.
+func (it BackgroundItem) Line() string {
+	st := "running " + Took(it.Age())
+	if !it.Running {
+		st = it.State + " after " + Took(it.Age())
+	}
+	s := it.Name() + " · " + st
+	if it.Kind == KindAgent {
+		s += fmt.Sprintf(" · %d tool calls", it.Tools)
+	}
+	s += " · " + it.Label
+	if it.Kind == KindAgent && it.Running && it.Activity != "" {
+		s += " · now: " + it.Activity
+	}
+	if it.Owner != "" {
+		s += " · started by the " + it.Owner
+	}
+	return s
+}
+
+// Took writes a duration the way people say it: "41 s", "1 m 12 s", "2 h 3 m".
+func Took(d time.Duration) string {
+	d = d.Round(time.Second)
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%d s", int(d.Seconds()))
+	case d < time.Hour:
+		m, s := int(d.Minutes()), int(d.Seconds())%60
+		if s == 0 {
+			return fmt.Sprintf("%d m", m)
+		}
+		return fmt.Sprintf("%d m %d s", m, s)
+	}
+	h, m := int(d.Hours()), int(d.Minutes())%60
+	if m == 0 {
+		return fmt.Sprintf("%d h", h)
+	}
+	return fmt.Sprintf("%d h %d m", h, m)
+}
+
+// Background is the registry of one conversation's background work. It is
+// safe for use from several goroutines.
+type Background struct {
+	mu     sync.Mutex
+	items  []*bgItem // in id order
+	next   int
+	ended  []*bgItem // in the order they ended
+	notify func(BackgroundItem, string)
+	listed bool // registered for StopAllJobs
+}
+
+type bgItem struct {
+	BackgroundItem
+	cmd      *exec.Cmd
+	cancel   context.CancelFunc
+	done     chan struct{}
+	stopping string // who asked it to stop ("" = nobody)
+	seen     bool   // the model has read how it ended: no note needed
+	noted    bool   // a note about its end was taken
+	tailSize int64  // log size the tail was read at
+}
+
+var (
+	allMu sync.Mutex
+	all   []*Background
+	// fallback serves tools run without a registry of their own (tests).
+	fallback = NewBackground()
+)
+
+// NewBackground makes an empty registry.
+func NewBackground() *Background { return &Background{next: 1} }
+
+// SetNotify sets the function told about every start, change of activity
+// and end, with a line worth showing for starts and ends ("" otherwise).
+// It is called without the registry's lock held.
+func (b *Background) SetNotify(f func(it BackgroundItem, line string)) {
+	b.mu.Lock()
+	b.notify = f
+	b.mu.Unlock()
+}
+
+// reserve takes the next id for an item about to start.
+func (b *Background) reserve() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.next++
+	return b.next - 1
+}
+
+// add registers a new item, giving it the next id unless it has one.
+func (b *Background) add(it *bgItem) {
+	b.mu.Lock()
+	if it.ID == 0 {
+		it.ID = b.next
+		b.next++
+	}
+	it.Started = time.Now()
+	it.Running = true
+	it.State = "running"
+	it.done = make(chan struct{})
+	b.items = append(b.items, it)
+	listed := b.listed
+	b.listed = true
+	b.mu.Unlock()
+	if !listed {
+		allMu.Lock()
+		all = append(all, b)
+		allMu.Unlock()
+	}
+}
+
+func (b *Background) tell(it BackgroundItem, line string) {
+	b.mu.Lock()
+	f := b.notify
+	b.mu.Unlock()
+	if f != nil {
+		f(it, line)
+	}
+}
+
+// snapshot copies an item; the caller holds b.mu.
+func (b *Background) snapshot(it *bgItem) BackgroundItem {
+	if it.Kind == KindShell {
+		if fi, err := os.Stat(it.Log); err == nil && fi.Size() != it.tailSize {
+			it.tailSize = fi.Size()
+			it.Tail = lastLines(it.Log, 5, 4096)
+		}
+	}
+	c := it.BackgroundItem
+	c.Recent = append([]string(nil), it.Recent...)
+	c.Tail = append([]string(nil), it.Tail...)
+	return c
+}
+
+func (b *Background) find(id int) *bgItem {
+	for _, it := range b.items {
+		if it.ID == id {
+			return it
+		}
+	}
+	return nil
+}
+
+// List returns every item of this session, oldest first.
+func (b *Background) List() []BackgroundItem {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]BackgroundItem, 0, len(b.items))
+	for _, it := range b.items {
+		out = append(out, b.snapshot(it))
+	}
+	return out
+}
+
+// Get returns one item.
+func (b *Background) Get(id int) (BackgroundItem, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	it := b.find(id)
+	if it == nil {
+		return BackgroundItem{}, false
+	}
+	return b.snapshot(it), true
+}
+
+// finish records the end of an item and tells the screen.
+func (b *Background) finish(it *bgItem, state, report string, exit int) {
+	b.mu.Lock()
+	it.Running = false
+	it.Ended = time.Now()
+	it.Exit = exit
+	it.Activity = ""
+	if it.stopping != "" {
+		state = "stopped"
+		it.StoppedBy = it.stopping
+	}
+	it.State = state
+	if report != "" {
+		it.Report = report
+	}
+	b.ended = append(b.ended, it)
+	snap := b.snapshot(it)
+	b.mu.Unlock()
+	close(it.done)
+	b.tell(snap, EndLine(snap))
+}
+
+// EndLine is the short line for the screen when an item ends.
+func EndLine(it BackgroundItem) string {
+	switch it.Kind {
+	case KindAgent:
+		return fmt.Sprintf("Agent %d (%s) %s after %s", it.ID, it.Role, it.State, Took(it.Age()))
+	}
+	return fmt.Sprintf("Background job %d (%s) %s after %s", it.ID, firstLine(it.Label, 60), it.State, Took(it.Age()))
+}
+
+// Wait waits until the item ends, the timeout passes or ctx is done, and
+// reports whether it ended.
+func (b *Background) Wait(ctx context.Context, id int, timeout time.Duration) (BackgroundItem, bool, error) {
+	b.mu.Lock()
+	it := b.find(id)
+	b.mu.Unlock()
+	if it == nil {
+		return BackgroundItem{}, false, fmt.Errorf("there is no job or agent %d", id)
+	}
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case <-it.done:
+	case <-t.C:
+	case <-ctx.Done():
+		return BackgroundItem{}, false, ctx.Err()
+	}
+	got, _ := b.Get(id)
+	return got, !got.Running, nil
+}
+
+// Stop stops one item; by says who asked ("the user", "you"). It returns at
+// once; the item ends shortly after.
+func (b *Background) Stop(id int, by string) (BackgroundItem, error) {
+	b.mu.Lock()
+	it := b.find(id)
+	if it == nil {
+		b.mu.Unlock()
+		return BackgroundItem{}, fmt.Errorf("there is no job or agent %d", id)
+	}
+	if !it.Running {
+		snap := b.snapshot(it)
+		b.mu.Unlock()
+		return snap, nil
+	}
+	if it.stopping == "" {
+		it.stopping = by
+	}
+	cmd, cancel := it.cmd, it.cancel
+	snap := b.snapshot(it)
+	b.mu.Unlock()
+	if cmd != nil {
+		killGroup(cmd)
+	}
+	if cancel != nil {
+		cancel()
+	}
+	return snap, nil
+}
+
+// StopAll stops everything still running.
+func (b *Background) StopAll() {
+	for _, it := range b.List() {
+		if it.Running {
+			b.Stop(it.ID, "Kyro")
+		}
+	}
+}
+
+// MarkSeen notes that the model has read how an item ended, so no note
+// about it is needed.
+func (b *Background) MarkSeen(id int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if it := b.find(id); it != nil && !it.Running {
+		it.seen = true
+	}
+}
+
+// Forget silences every item started so far: a new conversation is not told
+// about work the old one started.
+func (b *Background) Forget() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, it := range b.items {
+		it.seen = true
+		it.noted = true
+	}
+}
+
+// HasEnded reports whether work the main agent started has ended without
+// the model having been told.
+func (b *Background) HasEnded() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, it := range b.ended {
+		if it.Owner == "" && !it.seen && !it.noted {
+			return true
+		}
+	}
+	return false
+}
+
+// TakeEnded returns the work the main agent started that has ended since
+// the last call, without what the model has already read, in the order it
+// ended.
+func (b *Background) TakeEnded() []BackgroundItem {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []BackgroundItem
+	for _, it := range b.ended {
+		if it.Owner == "" && !it.seen && !it.noted {
+			it.noted = true
+			out = append(out, b.snapshot(it))
+		}
+	}
+	b.ended = nil
+	return out
+}
+
+// RunningAgents lists the background agents the main agent started that
+// are still running.
+func (b *Background) RunningAgents() []BackgroundItem {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []BackgroundItem
+	for _, it := range b.items {
+		if it.Kind == KindAgent && it.Owner == "" && it.Running {
+			out = append(out, b.snapshot(it))
+		}
+	}
+	return out
+}
+
+// StopAllJobs stops all background work of every conversation (called when
+// Kyro exits).
+func StopAllJobs() {
+	allMu.Lock()
+	list := append([]*Background(nil), all...)
+	allMu.Unlock()
+	for _, b := range list {
+		b.StopAll()
+	}
+}
+
+// ---- shell jobs ---------------------------------------------------------------
+
+// StartShell starts a command in the background, its output going to a log
+// file in tmp; owner is "" for the main agent or the subagent's role.
+func (b *Background) StartShell(shell, dir, command, tmp, owner string) (BackgroundItem, error) {
+	if tmp == "" {
+		tmp = os.TempDir()
+	}
+	os.MkdirAll(tmp, 0o700)
+	id := b.reserve()
+	lf, err := os.CreateTemp(tmp, fmt.Sprintf("job-%d-*.log", id))
+	if err != nil {
+		return BackgroundItem{}, fmt.Errorf("cannot create the job log: %v", err)
+	}
+	cmd := shellCmd(context.Background(), shell, command)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "KYRO=1", "NO_COLOR=1", "TERM=dumb")
+	// The file itself, not a pipe: a server the command leaves behind keeps
+	// writing to the log after the shell has gone.
+	cmd.Stdout, cmd.Stderr = lf, lf
+	setProcGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		lf.Close()
+		os.Remove(lf.Name())
+		return BackgroundItem{}, fmt.Errorf("cannot start the job: %v", err)
+	}
+	it := &bgItem{BackgroundItem: BackgroundItem{ID: id, Kind: KindShell, Label: firstLine(command, 100), Owner: owner,
+		Command: command, PID: cmd.Process.Pid, Log: lf.Name()}, cmd: cmd}
+	b.add(it)
+	b.mu.Lock()
+	snap := b.snapshot(it)
+	b.mu.Unlock()
+	// Told before the waiter starts, so a quick command's end never comes first.
+	b.tell(snap, fmt.Sprintf("Started background job %d (%s)", snap.ID, firstLine(snap.Label, 60)))
+	go func() {
+		err := cmd.Wait()
+		lf.Close()
+		exit := -1
+		if cmd.ProcessState != nil {
+			exit = cmd.ProcessState.ExitCode()
+		}
+		state := fmt.Sprintf("exited %d", exit)
+		if exit < 0 && err != nil {
+			state = "failed"
+		}
+		b.finish(it, state, "", exit)
+	}()
+	return snap, nil
+}
+
+// lastLines returns up to n lines from the end of a file, reading at most
+// max bytes of it.
+func lastLines(path string, n, max int) []string {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	off := fi.Size() - int64(max)
+	cut := off > 0
+	if off < 0 {
+		off = 0
+	}
+	f.Seek(off, io.SeekStart)
+	data, _ := io.ReadAll(io.LimitReader(f, int64(max)))
+	s := strings.ReplaceAll(string(data), "\r\n", "\n")
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if cut && len(lines) > 1 {
+		lines = lines[1:] // the first line is probably a part
+	}
+	if len(lines) == 1 && lines[0] == "" {
+		return nil
+	}
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return lines
+}
+
+// ShellTail returns the last n lines of a shell job's log as one text.
+func ShellTail(it BackgroundItem, n int) string {
+	if it.Log == "" {
+		return ""
+	}
+	lines := lastLines(it.Log, n, 256<<10)
+	s := strings.Join(lines, "\n")
+	out, _ := Cap(s, 16000)
+	return out
+}
+
+// ---- agents -------------------------------------------------------------------
+
+// Progress lets a background agent say what it is doing.
+type Progress struct {
+	b  *Background
+	it *bgItem
+}
+
+// Doing records that a tool call started; summary is its one-line description.
+func (p Progress) Doing(summary string) {
+	p.b.mu.Lock()
+	p.it.Activity = summary
+	if summary != "" {
+		p.it.Recent = append(p.it.Recent, summary)
+		if len(p.it.Recent) > 8 {
+			p.it.Recent = append([]string(nil), p.it.Recent[len(p.it.Recent)-8:]...)
+		}
+	}
+	snap := p.b.snapshot(p.it)
+	p.b.mu.Unlock()
+	p.b.tell(snap, "")
+}
+
+// Done records that a tool call ended.
+func (p Progress) Done() {
+	p.b.mu.Lock()
+	p.it.Activity = ""
+	p.it.Tools++
+	snap := p.b.snapshot(p.it)
+	p.b.mu.Unlock()
+	p.b.tell(snap, "")
+}
+
+// Waiting records that the agent waits for something before it can start.
+func (p Progress) Waiting(what string) {
+	p.b.mu.Lock()
+	p.it.Activity = what
+	snap := p.b.snapshot(p.it)
+	p.b.mu.Unlock()
+	p.b.tell(snap, "")
+}
+
+// StartAgent registers a background agent and runs it in its own goroutine
+// with a context of its own, so it outlives the turn that started it. run
+// returns the agent's report.
+func (b *Background) StartAgent(role, task string, run func(ctx context.Context, p Progress) (string, error)) BackgroundItem {
+	ctx, cancel := context.WithCancel(context.Background())
+	it := &bgItem{BackgroundItem: BackgroundItem{Kind: KindAgent, Role: role, Label: role + ": " + firstLine(strings.TrimSpace(task), 70)}, cancel: cancel}
+	b.add(it)
+	b.mu.Lock()
+	snap := b.snapshot(it)
+	b.mu.Unlock()
+	b.tell(snap, fmt.Sprintf("Started %s as agent %d", role, snap.ID))
+	go func() {
+		defer cancel()
+		var rep string
+		var err error
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					err = fmt.Errorf("it crashed: %v", r)
+				}
+			}()
+			rep, err = run(ctx, Progress{b: b, it: it})
+		}()
+		switch {
+		case err != nil && ctx.Err() != nil:
+			b.finish(it, "stopped", "", 0)
+		case err != nil:
+			b.finish(it, "failed", err.Error(), 0)
+		default:
+			b.finish(it, "finished", rep, 0)
+		}
+	}()
+	return snap
+}
+
+// ---- the jobs tool ------------------------------------------------------------
+
+// JobsTool lets the model see, read, wait for and stop background work.
+type JobsTool struct{}
+
+func (JobsTool) Name() string { return "jobs" }
+func (JobsTool) Description() string {
+	return "Background jobs and agents: list; output (latest lines or report); wait until done; stop."
+}
+func (JobsTool) Schema() map[string]any {
+	return schema([]string{"action"}, map[string]any{
+		"action":  map[string]any{"type": "string", "enum": []string{"list", "output", "wait", "stop"}},
+		"id":      map[string]any{"type": "integer"},
+		"lines":   map[string]any{"type": "integer"},
+		"timeout": prop("integer", "wait: seconds (default 60)."),
+	})
+}
+
+// itemID reads an id given as 3, "3", "job 3" or "agent 3".
+func itemID(args map[string]any) (int, bool) {
+	switch v := args["id"].(type) {
+	case float64:
+		return int(v), v > 0
+	case int:
+		return v, v > 0
+	case string:
+		d := strings.TrimLeft(strings.TrimSpace(v), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ #")
+		n, err := strconv.Atoi(strings.TrimSpace(d))
+		return n, err == nil && n > 0
+	}
+	return 0, false
+}
+
+func (JobsTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
+	b := env.bg()
+	action := strings.TrimSpace(str(args, "action"))
+	if action == "" || action == "list" {
+		items := b.List()
+		if len(items) == 0 {
+			return Result{Content: "No background jobs or agents this session.", Display: "none"}
+		}
+		var out strings.Builder
+		running := 0
+		for _, it := range items {
+			out.WriteString(it.Line() + "\n")
+			if it.Running {
+				running++
+			}
+		}
+		return Result{Content: strings.TrimRight(out.String(), "\n"), Display: fmt.Sprintf("%d running, %d ended", running, len(items)-running)}
+	}
+	id, ok := itemID(args)
+	if !ok {
+		return errResult("id is required for %s: the number from jobs list", action)
+	}
+	it, ok := b.Get(id)
+	if !ok {
+		return errResult("there is no job or agent %d; jobs list shows them", id)
+	}
+	switch action {
+	case "output":
+		lines := clamp(num(args, "lines", 40), 1, 400)
+		if !it.Running {
+			b.MarkSeen(id)
+		}
+		return Result{Content: describe(it, lines), Display: it.Name() + " · " + stateText(it)}
+	case "wait":
+		timeout := time.Duration(clamp(num(args, "timeout", 60), 1, 600)) * time.Second
+		got, ended, err := b.Wait(ctx, id, timeout)
+		if err != nil {
+			return errResult("stopped waiting for %s: you were interrupted", it.Name())
+		}
+		if !ended {
+			msg := fmt.Sprintf("%s (%s) is still running after %s of waiting.", capital(got.Name()), got.Label, Took(timeout))
+			if got.Kind == KindAgent && got.Activity != "" {
+				msg += " Now: " + got.Activity + "."
+			}
+			msg += " Wait again, or go on with other work: you will be told when it ends."
+			return Result{Content: msg, Display: got.Name() + " still running"}
+		}
+		b.MarkSeen(id)
+		return Result{Content: describe(got, 40), Display: got.Name() + " · " + stateText(got), IsError: got.State == "failed"}
+	case "stop":
+		if !it.Running {
+			b.MarkSeen(id)
+			return Result{Content: fmt.Sprintf("%s had already ended (%s).\n%s", capital(it.Name()), it.State, describe(it, 20)), Display: it.Name() + " had ended"}
+		}
+		b.Stop(id, "you")
+		got, _, _ := b.Wait(context.Background(), id, 5*time.Second)
+		if !got.Running {
+			b.MarkSeen(id)
+		}
+		return Result{Content: describe(got, 20), Display: "stopped " + it.Name()}
+	}
+	return errResult("unknown action %q: use list, output, wait or stop", action)
+}
+
+// describe reports an item's state with the latest output or the report.
+func describe(it BackgroundItem, lines int) string {
+	var b strings.Builder
+	name := capital(it.Name())
+	switch {
+	case it.Running:
+		fmt.Fprintf(&b, "%s (%s) is running (%s", name, it.Label, Took(it.Age()))
+	default:
+		fmt.Fprintf(&b, "%s (%s) %s after %s", name, it.Label, it.State, Took(it.Age()))
+	}
+	if it.Kind == KindAgent {
+		if it.Running {
+			fmt.Fprintf(&b, ", %d tool calls).", it.Tools)
+			if it.Activity != "" {
+				b.WriteString(" Now: " + it.Activity + ".")
+			}
+		} else {
+			fmt.Fprintf(&b, ", %d tool calls.", it.Tools)
+		}
+		if len(it.Recent) > 0 {
+			b.WriteString("\nLatest tool calls:\n- " + strings.Join(it.Recent, "\n- "))
+		}
+		if !it.Running {
+			switch {
+			case it.State == "failed":
+				b.WriteString("\nIt failed: " + it.Report)
+			case it.Report != "":
+				b.WriteString("\nIts report:\n" + it.Report)
+			default:
+				b.WriteString("\nIt gave no report.")
+			}
+		}
+		return b.String()
+	}
+	if it.Running {
+		fmt.Fprintf(&b, ", pid %d).", it.PID)
+	} else {
+		b.WriteString(".")
+	}
+	b.WriteString(" Log: " + it.Log)
+	if t := ShellTail(it, lines); strings.TrimSpace(t) != "" {
+		fmt.Fprintf(&b, "\nLast lines:\n%s", t)
+	} else {
+		b.WriteString("\nNo output yet.")
+	}
+	return b.String()
+}
+
+// EndNote is the note that tells the model how a background item ended.
+func EndNote(it BackgroundItem) string {
+	name := capital(it.Name())
+	if it.Kind == KindAgent {
+		head := fmt.Sprintf("[Kyro] %s (%s) %s after %s", name, it.Role, stoppedBy(it), Took(it.Age()))
+		switch {
+		case it.State == "failed":
+			return head + ": " + it.Report
+		case it.Report == "":
+			return head + " and gave no report."
+		}
+		rep, cut := Cap(it.Report, 6000)
+		if cut {
+			rep += fmt.Sprintf("\n(The report was cut; jobs output %d gives it in full.)", it.ID)
+		}
+		return head + ". Its report:\n" + rep
+	}
+	head := fmt.Sprintf("[Kyro] Background job %d (%s) %s after %s", it.ID, firstLine(it.Label, 80), strings.Replace(stoppedBy(it), "exited ", "finished: exit ", 1), Took(it.Age()))
+	tail := strings.TrimSpace(ShellTail(it, 40))
+	if tail == "" {
+		return head + ", with no output."
+	}
+	tail, _ = Cap(tail, 4000)
+	return head + ". Last lines:\n" + tail
+}
+
+// stoppedBy is the state with who stopped it, when someone other than the
+// model did.
+func stoppedBy(it BackgroundItem) string {
+	if it.State == "stopped" && it.StoppedBy != "" && it.StoppedBy != "you" {
+		return "was stopped by " + it.StoppedBy
+	}
+	return it.State
+}
+
+func stateText(it BackgroundItem) string {
+	if it.Running {
+		return "running " + Took(it.Age())
+	}
+	return it.State
+}
+
+func capital(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// bg is the registry the tools use.
+func (env *Env) bg() *Background {
+	if env.BG != nil {
+		return env.BG
+	}
+	return fallback
+}

@@ -22,10 +22,12 @@ func (a *Agent) prepareExtensions(ctx context.Context) {
 	for _, t := range ex.Tools(ctx) {
 		a.reg.Add(t)
 		if c, ok := t.(interface{ Category() permission.Category }); ok && c.Category() != "" {
+			a.perm.Lock()
 			if a.checker.ToolCategories == nil {
 				a.checker.ToolCategories = map[string]permission.Category{}
 			}
 			a.checker.ToolCategories[t.Name()] = c.Category()
+			a.perm.Unlock()
 		}
 	}
 	if a.sessionStarted {

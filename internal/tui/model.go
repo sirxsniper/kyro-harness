@@ -477,6 +477,11 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		m.stats = e.Stats
 	case agent.EvNotice:
 		return m.emit(func(w int) string { return renderNotice(e, w) })
+	case agent.EvBackground:
+		// Ends are worth a line; the list itself is /jobs.
+		if e.Text != "" && e.Background != nil && !e.Background.Running {
+			return m.emit(func(w int) string { return renderNotice(e, w) })
+		}
 	case agent.EvCompacted:
 		text := e.Text
 		return m.emit(func(w int) string {
@@ -831,7 +836,7 @@ var sessionCommands = []menuItem{
 	{"undo", "Restore the last turn's files", "SESSION"}, {"rewind", "Go back to before an earlier message", "SESSION"},
 	{"resume", "Open an earlier session", "SESSION"},
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},
-	{"memory", "Memory notes", "PROJECT"}, {"jobs", "Background jobs", "PROJECT"},
+	{"memory", "Memory notes", "PROJECT"}, {"jobs", "Background jobs and agents", "PROJECT"},
 	{"mcp", "MCP servers and their tools", "PROJECT"}, {"skills", "Skills", "PROJECT"}, {"hooks", "Hooks", "PROJECT"},
 	{"accept", "Accept unverified work for now", "PROJECT"}, {"help", "Keys and commands", "PROJECT"},
 	{"exit", "Quit Kyro", "PROJECT"}, {"quit", "Quit Kyro", "PROJECT"},
