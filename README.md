@@ -379,7 +379,7 @@ changelog/
 | `kyro sessions` | Lists the sessions in this folder. |
 | `kyro -p "task"` | Runs one task without the screen. Add `--output json` for scripts. Exits with 2 when the work ended unverified, 3 when the server refused it for a weekly limit. |
 | `kyro --trust` | Trusts the folder without asking, for `-p` in a new folder. |
-| `kyro --mode auto` | Starts in another mode (`full` lasts one session). |
+| `kyro --mode ask\|auto\|bypass` | Starts this session in a mode; `/mode` or /settings changes the default. |
 | `kyro --model <name>` | Uses another model, as `provider/model` or `model`. |
 | `kyro --effort <level>` | The reasoning level for this session. |
 | `kyro --agents <n>` | Subagents for this session; `0` turns them off. |
