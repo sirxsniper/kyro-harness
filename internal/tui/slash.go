@@ -279,7 +279,7 @@ func (m *model) cmdConnect() tea.Cmd {
 				b.WriteString("  " + sDim.Render(r.Detail) + "\n")
 			}
 		}
-		b.WriteString("\n" + sDim.Render("Add or change a server or key: /config → Servers and keys. Keys live in the system key store."))
+		b.WriteString("\n" + sDim.Render("Add or change a server or key: /settings → Servers and keys. Keys live in the system key store."))
 		return printMsg(lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(1, 2).Width(max(w-4, 40)).Render(b.String()))
 	}
 }

@@ -7,7 +7,7 @@
 #   scripts/shots/make.sh fix config      only these
 #   scripts/shots/make.sh --render fix    render again from the last recording
 #
-# Scenes: start fix context permission workflow work config, and model (not in
+# Scenes: start fix context permission workflow work settings, and model (not in
 # the default set: with one model on the server the picker is nearly empty).
 #
 # Needs chromium (or CHROME), Go, and:
@@ -44,7 +44,7 @@ if [ "${1:-}" = "--render" ]; then
   shift
 fi
 scenes=("$@")
-[ ${#scenes[@]} -gt 0 ] || scenes=(start fix context permission workflow work config)
+[ ${#scenes[@]} -gt 0 ] || scenes=(start fix context permission workflow work settings)
 
 mkdir -p "$work/rec" "$work/page" "$out"
 home=$work/home
@@ -331,22 +331,22 @@ scene_work() {
   shot work work 44
 }
 
-play_config() {
+play_settings() {
   wait_for "Kyro to do something" 15
   pause 1
-  send "/config"
+  send "/settings"
   enter
   wait_for "Disaster block" 10
   pause 0.4
   send '\033[B'
   pause 1
 }
-scene_config() {
+scene_settings() {
   if [ $render_only = 0 ]; then
     fresh_project auto
-    record config 50 play_config
+    record config 50 play_settings
   fi
-  shot config config 50 -top 6
+  shot settings config 50 -top 6
 }
 
 play_model() {

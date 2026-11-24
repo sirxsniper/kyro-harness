@@ -27,7 +27,7 @@ func TestSettingsKeepExtensionsOnSave(t *testing.T) {
 	if s.Hooks.Count() != 2 || s.Hooks.PreTool[0].Match != "run_shell_command" {
 		t.Fatalf("hooks = %+v", s.Hooks)
 	}
-	s.Effort = "low" // any change made in /config
+	s.Effort = "low" // any change made in /settings
 	if err := s.Save(); err != nil {
 		t.Fatal(err)
 	}

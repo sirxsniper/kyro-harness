@@ -10,7 +10,7 @@ import (
 
 // The model's reasoning: shown live while it thinks, then collapsed to one
 // line (ctrl+t prints it in full), or streamed in full, or hidden, as set in
-// /config → Thinking.
+// /settings → Thinking.
 
 func (m *model) thinkingMode() string {
 	switch m.o.Settings.ShowThinking {

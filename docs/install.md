@@ -95,7 +95,7 @@ A ten-minute tour of the main features. Use a project in git so you can see ever
 | `!git status` | You run a command yourself, and Kyro sees the output. |
 | `search the web for the latest Go release` | Kyro searches the web and reads the pages. No key needed. |
 | `/plan`, then `/build` | A plan first, then a workflow: plan, build, verify, review, critique, fix, done. |
-| `/config` | Every setting, changed right there. |
+| `/settings` | Every setting, changed right there. |
 | `/model`, `/effort`, `/context` | Switch the model, set the reasoning level, see what fills the context. |
 | Quit, then `kyro --continue` | The last session comes back with its conversation on screen. |
 | `kyro -p "list the TODO comments" --output json` | One task without the screen, as JSON. |
@@ -108,7 +108,7 @@ The status bar shows the live writing speed while Kyro answers, then the prefill
 kyro update
 ```
 
-Kyro also checks once a day and tells you when a new version is out. Set **Updates** to automatic in `/config` to have it install new versions by itself.
+Kyro also checks once a day and tells you when a new version is out. Set **Updates** to automatic in `/settings` to have it install new versions by itself.
 
 ## Remove
 
@@ -158,6 +158,6 @@ Then open a new terminal. `which -a kyro` (or `where.exe kyro` on Windows) shoul
 | --- | --- |
 | `cannot read the latest release` | GitHub sign-in is missing: run `gh auth status`, then `gh auth login`. |
 | `kyro: command not found` | Open a new terminal so the new PATH applies. |
-| `cannot reach … at …` | The model server is down or the address is wrong. `/connect` shows each server and whether it answers; `/config` → Servers and keys changes it. |
+| `cannot reach … at …` | The model server is down or the address is wrong. `/connect` shows each server and whether it answers; `/settings` → Servers and keys changes it. |
 | Colours look flat | Use a terminal with full colour (see macOS above). |
 | Anything else | `kyro doctor` checks the install, the servers, the tools and the keys, and says what to fix. |

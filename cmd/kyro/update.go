@@ -240,7 +240,7 @@ func updateNotice(s *config.Settings) func() string {
 				return "Kyro " + c.Latest + " was installed in the background. Start kyro again to use it."
 			}
 		}
-		return "Kyro " + c.Latest + " is out. Run kyro update, or set Updates to automatic in /config."
+		return "Kyro " + c.Latest + " is out. Run kyro update, or set Updates to automatic in /settings."
 	}
 }
 

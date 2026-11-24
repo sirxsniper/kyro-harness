@@ -14,7 +14,7 @@ import (
 )
 
 // The user's MCP servers, skills and hooks on the screen: the counts on the
-// status bar, /mcp, /skills and /hooks, and the same views in /config.
+// status bar, /mcp, /skills and /hooks, and the same views in /settings.
 
 // mcpCount is the built-in servers (Exa) plus the connected ones.
 func (m *model) mcpCount() int {

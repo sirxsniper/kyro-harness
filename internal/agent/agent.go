@@ -801,7 +801,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 					break
 				}
 			}
-			a.ui.Event(Event{Kind: EvNotice, Level: "ok", Sub: a.sub, Text: "Kyro will not ask again for " + rememberLabel + " in this project. /config → Permission rules to undo it."})
+			a.ui.Event(Event{Kind: EvNotice, Level: "ok", Sub: a.sub, Text: "Kyro will not ask again for " + rememberLabel + " in this project. /settings → Permission rules to undo it."})
 		}
 	}
 

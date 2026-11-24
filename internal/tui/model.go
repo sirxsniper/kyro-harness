@@ -756,7 +756,7 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					return m, tea.Batch(m.say("Connected to "+mm.Provider+" · "+mm.Info.ID+".", "ok"), m.startTurn(text))
 				} else {
 					m.ta.SetValue(text)
-					return m, m.say("Still cannot reach the model server: "+err.Error()+". /config → Servers and keys to change it.", "error")
+					return m, m.say("Still cannot reach the model server: "+err.Error()+". /settings → Servers and keys to change it.", "error")
 				}
 			}
 			m.ta.SetValue(text)
@@ -862,7 +862,7 @@ func clampSel(i, n int) int {
 type menuItem struct{ Name, Desc, Group string }
 
 var sessionCommands = []menuItem{
-	{"config", "All settings, changed right here", "SESSION"},
+	{"settings", "All settings, changed right here", "SESSION"},
 	{"model", "Switch model or set the vision model", "SESSION"}, {"mode", "Ask, Auto or Full", "SESSION"},
 	{"effort", "Reasoning level, from the model's own list", "SESSION"}, {"agents", "How many subagents may run at once", "SESSION"},
 	{"connect", "Servers, tools, keys", "SESSION"},

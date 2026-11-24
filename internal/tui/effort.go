@@ -57,7 +57,7 @@ func (m *model) effortNote() string {
 }
 
 // effortPicker opens the level picker; save keeps the choice for later
-// sessions (from /config), otherwise it applies to this session only.
+// sessions (from /settings), otherwise it applies to this session only.
 func (m *model) effortPicker(save bool) tea.Cmd {
 	title := "Reasoning effort for this session"
 	if save {

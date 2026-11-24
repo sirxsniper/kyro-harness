@@ -121,7 +121,7 @@ func run() error {
 		return err
 	}
 	if *effort != "" {
-		s.Effort = *effort // this session only; nothing is saved unless changed in /config
+		s.Effort = *effort // this session only; nothing is saved unless changed in /settings
 	}
 
 	// Folder trust: headless needs it settled up front; the screen asks inside.

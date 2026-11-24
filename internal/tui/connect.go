@@ -21,7 +21,7 @@ func (m *model) connected(msg connectedMsg) tea.Cmd {
 		if text != "" {
 			m.setInput([]rune(text), len([]rune(text)))
 		}
-		return m.say(msg.err.Error()+" Send a message to try again, or /config → Servers and keys.", "warn")
+		return m.say(msg.err.Error()+" Send a message to try again, or /settings → Servers and keys.", "warn")
 	}
 	m.a.SetModel(msg.m)
 	m.stats = m.a.Stats()

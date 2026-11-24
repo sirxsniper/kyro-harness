@@ -115,11 +115,11 @@ The [install guide](docs/install.md) has each system step by step, a ten-minute 
 <td align="center"><sub><code>Tab</code> opens the work view: every phase, agent and job, and what each is doing.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/config.png" alt="The settings panel"></td>
+<td><img src="docs/screenshots/settings.png" alt="The settings panel"></td>
 <td><img src="docs/screenshots/context.png" alt="What fills the context window"></td>
 </tr>
 <tr>
-<td align="center"><sub>Every setting is changed inside Kyro with <code>/config</code>. No files to edit.</sub></td>
+<td align="center"><sub>Every setting is changed inside Kyro with <code>/settings</code>. No files to edit.</sub></td>
 <td align="center"><sub><code>/context</code> shows what fills the window, and when it compacts.</sub></td>
 </tr>
 </table>
@@ -172,7 +172,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 
 | Command | What it does |
 | --- | --- |
-| `/config` | Every setting, changed right there. |
+| `/settings` | Every setting, changed right there. |
 | `/model` | Switches the model, or sets the vision and subagent models. |
 | `/mode` | Ask, Auto or Full. |
 | `/effort` | The reasoning level, from the model's own list. |
@@ -216,7 +216,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | **Auto** | A free hand inside the project. Asks only before deleting, discarding work, pushing or sending anything off the machine, stopping processes, system changes, reading secrets, or a command it cannot read clearly. |
 | **Full** | Never asks. Chosen for one session with `--mode full` or `/mode full`, and never saved. |
 
-"Yes, and don't ask again" remembers the kind of action for this project, and says so: deleting files inside the project, `git push`, `kill`, editing files. A delete outside the project, a secret or anything worse still asks. `/config` → Permission rules lists them in words and removes them.
+"Yes, and don't ask again" remembers the kind of action for this project, and says so: deleting files inside the project, `git push`, `kill`, editing files. A delete outside the project, a secret or anything worse still asks. `/settings` → Permission rules lists them in words and removes them.
 
 Disasters such as `rm -rf /` or wiping a disk are blocked in every mode. Shell commands are parsed, not pattern-matched, so a risky command cannot hide inside a pipe, a subshell or a `bash -c`. Every turn is snapshotted: `/undo` restores the last turn's files and `/rewind` goes back to before any earlier message.
 
@@ -255,9 +255,9 @@ Any OpenAI-compatible server works: dgpp, llama.cpp, vLLM, SGLang, Ollama and LM
 - the reasoning levels it accepts and its default,
 - whether it calls tools natively.
 
-Kyro uses up to three models: the **main** model, a **vision** model that describes pictures for a main model that cannot see, and a **subagent** model for reviewers, critics and explorers. `/model` switches the main and vision models, and `/config` sets all three. `/connect` shows each server, its address, its key and whether it answers.
+Kyro uses up to three models: the **main** model, a **vision** model that describes pictures for a main model that cannot see, and a **subagent** model for reviewers, critics and explorers. `/model` switches the main and vision models, and `/settings` sets all three. `/connect` shows each server, its address, its key and whether it answers.
 
-Before the context window fills, Kyro trims old tool output, then summarises older turns and keeps the latest ones word for word, even in the middle of one long task, carrying the request over exactly. Sizes are measured against the server's own token counts, and if a server still refuses a prompt as too long, Kyro learns its real limit, compacts and carries on. `/config` → Context window caps the window below what the server reports; `/context` shows what fills it and `/compact` does it on demand.
+Before the context window fills, Kyro trims old tool output, then summarises older turns and keeps the latest ones word for word, even in the middle of one long task, carrying the request over exactly. Sizes are measured against the server's own token counts, and if a server still refuses a prompt as too long, Kyro learns its real limit, compacts and carries on. `/settings` → Context window caps the window below what the server reports; `/context` shows what fills it and `/compact` does it on demand.
 
 API keys live in the system key store (macOS Keychain, Linux Secret Service) or in environment variables, never in settings files. Nothing leaves your machine except calls to the model you chose and, for web search, Exa.
 
@@ -333,7 +333,7 @@ description: Cut a release: version bump, changelog, tag.
 
 ## Files
 
-You never need to open these: `/config` changes everything. They are listed for reference.
+You never need to open these: `/settings` changes everything. They are listed for reference.
 
 | Where | What |
 | --- | --- |
