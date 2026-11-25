@@ -37,6 +37,7 @@ var shellSet = map[string]bool{"PWD": true, "OLDPWD": true, "REPLY": true, "OPTA
 type setScan struct {
 	sets     map[string]int
 	iters    map[string]int // for loops over the name (each counted 2 in sets)
+	unsets   map[string]int // plain `unset name`: empties it, not counted in sets
 	kept     map[string]int // bare `export d` / `readonly d`: counted in sets, but the value stays
 	cands    []*syntax.Assign
 	poisoned bool
@@ -48,6 +49,7 @@ func scanSets(f *syntax.File) setScan {
 	poisoned := false
 	kept := map[string]int{}
 	iters := map[string]int{}
+	unsets := map[string]int{}
 	setter := map[string]bool{"read": true, "mapfile": true, "readarray": true, "getopts": true,
 		"unset": true, "declare": true, "typeset": true, "export": true, "local": true, "readonly": true, "let": true, "wait": true}
 	everything := map[string]bool{"eval": true, "source": true, ".": true, "trap": true, "alias": true, "enable": true}
@@ -122,6 +124,14 @@ func scanSets(f *syntax.File) setScan {
 						}
 					}
 				}
+			case name == "unset" && plainUnset(x.Args[1:]):
+				// unset only empties the names: "a throwaway path or nothing"
+				// still holds, a certain value does not.
+				for _, w := range x.Args[1:] {
+					if v := w.Lit(); v != "-v" {
+						unsets[v]++
+					}
+				}
 			case setter[name]:
 				for _, w := range x.Args[1:] {
 					v := w.Lit()
@@ -137,7 +147,7 @@ func scanSets(f *syntax.File) setScan {
 		}
 		return true
 	})
-	return setScan{sets: sets, iters: iters, kept: kept, cands: cands, poisoned: poisoned}
+	return setScan{sets: sets, iters: iters, unsets: unsets, kept: kept, cands: cands, poisoned: poisoned}
 }
 
 func (cl *classifier) tempVars(sc setScan) map[string]bool {
@@ -157,7 +167,8 @@ func (cl *classifier) tempVars(sc setScan) map[string]bool {
 		if a.Append || a.Naked || a.Index != nil || a.Array != nil {
 			continue
 		}
-		ok, plain := mktempSubst(a.Value)
+		cl.pos = int(a.Pos().Offset())
+		ok, plain := cl.mktempSubst(a.Value)
 		if !ok {
 			cl.pos = int(a.Pos().Offset())
 			ok, plain = cl.scratchWord(a.Value)
@@ -225,7 +236,7 @@ func (cl *classifier) definiteVars(f *syntax.File, sc setScan) map[string]defini
 				continue
 			}
 			name := a.Name.Value
-			if sc.sets[name]-sc.kept[name] != 1 || shellSet[name] || kyroEnv[name] || strings.HasPrefix(name, "BASH") || strings.HasPrefix(name, "COMP") {
+			if sc.sets[name]-sc.kept[name]+sc.unsets[name] != 1 || shellSet[name] || kyroEnv[name] || strings.HasPrefix(name, "BASH") || strings.HasPrefix(name, "COMP") {
 				continue
 			}
 			v := wordArg(cl.cfg(&scope{}), a.Value)
@@ -287,7 +298,24 @@ func plainPath(s string) bool { return !strings.ContainsAny(s, " \t\n*?[") }
 // folder that nothing had (whatever is there later, the line put there),
 // and whether the path it prints is plain: its folder (-p, --tmpdir or
 // $TMPDIR) and template hold no space or wildcard.
-func mktempSubst(w *syntax.Word) (ok, plain bool) {
+// plainUnset reports `unset [-v] name…` with every name written out.
+func plainUnset(args []*syntax.Word) bool {
+	if len(args) == 0 {
+		return false
+	}
+	for _, w := range args {
+		v := w.Lit()
+		if v == "-v" {
+			continue
+		}
+		if v == "" || strings.HasPrefix(v, "-") {
+			return false
+		}
+	}
+	return true
+}
+
+func (cl *classifier) mktempSubst(w *syntax.Word) (ok, plain bool) {
 	if w == nil || len(w.Parts) != 1 {
 		return false, false
 	}
@@ -311,6 +339,13 @@ func mktempSubst(w *syntax.Word) (ok, plain bool) {
 	args := ce.Args[1:]
 	for i, a := range args {
 		v, lit := staticText(a)
+		if !lit {
+			// A word Kyro can expand with nothing run ("$KYRO_TMP/x-XXXXXX",
+			// "$T/x-XXXXXX" for a T set once before) is as good as written.
+			if e := wordArg(cl.cfg(&scope{}), a); e.known && e.val != "" && !strings.HasPrefix(e.val, "-") {
+				v, lit = e.val, true
+			}
+		}
 		if !lit && i > 0 {
 			// The folder after -p may be anything ("$PWD"): the new file is
 			// still new and unique. Its path may hold spaces, so it is
@@ -321,6 +356,11 @@ func mktempSubst(w *syntax.Word) (ok, plain bool) {
 			}
 		}
 		switch {
+		case !lit && i == len(args)-1:
+			// The template, made at run time ("$T/x-XXXXXX"): mktemp still
+			// prints a new, unique path or fails and prints nothing. Trusted
+			// quoted only.
+			plain = false
 		case !lit || v == "": // made at run time
 			return false, false
 		case v == "--directory" || v == "--quiet" || v == "--dry-run":

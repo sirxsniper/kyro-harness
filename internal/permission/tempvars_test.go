@@ -28,24 +28,28 @@ func TestMktempCleanup(t *testing.T) {
 		`d=$(mktemp -d -p '/tmp/a b'); rm -rf "$d"`,                          // quoted, any folder
 		`t=$(mktemp -u); NOTES_FILE=$t python3 -m notes.cli add x; rm -f $t`, // a new name nothing had
 		"t=$(mktemp -u); rm -f $t\nt=$(mktemp -u); rm -f $t",                 // set twice, both times by mktemp
+		`d=$(mktemp -d); unset d; rm -rf "$d"`,                               // unset only empties it
+		`F=$(mktemp -u "$KYRO_TMP/x-XXXXXX.json"); rm -f "$F"`,               // a template Kyro can expand
+		`T=${KYRO_TMP:-/tmp}; F=$(mktemp -u "$T/x-XXXXXX"); rm -f "$F"`,      // a template made at run time, quoted
 	} {
 		if v := c.Shell(cmd); v.Decision != Allow {
 			t.Errorf("should allow %q: %+v", cmd, v)
 		}
 	}
 	for _, cmd := range []string{
-		`rm -rf "$d"`,                                   // never set here: the environment's value
-		`d=$(mktemp -d); d=/home; rm -rf "$d"`,          // set twice
-		`d=$(mktemp -d); d+=x; rm -rf "$d"`,             // changed
-		`d=$(mktemp -d); read d; rm -rf "$d"`,           // read into it
-		`d=$(mktemp -d); read -r "$n"; rm -rf "$d"`,     // read into a name chosen at run time
-		`d=$(mktemp -d); unset d; rm -rf "$d"`,          // unset
-		`d=$(mktemp -d); eval "$X"; rm -rf "$d"`,        // eval can set anything
-		`d=$(mktemp -d); source ./x.sh; rm -rf "$d"`,    // so can a sourced file
-		`d=$(mktemp -d); trap 'd=/' DEBUG; rm -rf "$d"`, // and a trap
-		`d=$(mktemp -d); : ${d:=/}; rm -rf "$d"`,        // set by an expansion
-		`d=$(mktemp -d); ((d=1)); rm -rf "$d"`,          // arithmetic
-		`d=$(mktemp -d); printf -v d /; rm -rf "$d"`,    // printf -v
+		`rm -rf "$d"`,                                                     // never set here: the environment's value
+		`d=$(mktemp -d); d=/home; rm -rf "$d"`,                            // set twice
+		`d=$(mktemp -d); d+=x; rm -rf "$d"`,                               // changed
+		`d=$(mktemp -d); read d; rm -rf "$d"`,                             // read into it
+		`d=$(mktemp -d); read -r "$n"; rm -rf "$d"`,                       // read into a name chosen at run time
+		`f() { local d=/home; d=$(mktemp -d); unset d; rm -rf "$d"; }; f`, // unset on a local can reveal an outer value
+		`F=$(mktemp -u "$T/x-XXXXXX"); rm -f $F`,                          // a run-time template, unquoted
+		`d=$(mktemp -d); eval "$X"; rm -rf "$d"`,                          // eval can set anything
+		`d=$(mktemp -d); source ./x.sh; rm -rf "$d"`,                      // so can a sourced file
+		`d=$(mktemp -d); trap 'd=/' DEBUG; rm -rf "$d"`,                   // and a trap
+		`d=$(mktemp -d); : ${d:=/}; rm -rf "$d"`,                          // set by an expansion
+		`d=$(mktemp -d); ((d=1)); rm -rf "$d"`,                            // arithmetic
+		`d=$(mktemp -d); printf -v d /; rm -rf "$d"`,                      // printf -v
 		`d=$(mktemp -d); for d in /; do :; done; rm -rf "$d"`,
 		`declare -n r=d; d=$(mktemp -d); r=/; rm -rf "$d"`, // a nameref
 		`f() { d=/; }; d=$(mktemp -d); f; rm -rf "$d"`,     // a function sets it too

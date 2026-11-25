@@ -28,6 +28,23 @@ func alertModel(t *testing.T, alerts string) (*model, *[]alertRec) {
 	return m, &got
 }
 
+// You pressed a key a moment ago: no alert, however late the question.
+func TestNoAlertWhileYouType(t *testing.T) {
+	m, _ := alertModel(t, "")
+	m.running, m.started = true, time.Now().Add(-5*time.Minute)
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	m.Update(askMsg{q: tools.Question{Text: "Approve?"}, reply: make(chan string, 1)})
+	if m.lastAlertText != "" {
+		t.Fatalf("you are here: %q", m.lastAlertText)
+	}
+	m.lastInput = time.Now().Add(-2 * time.Minute)
+	m.ask = nil
+	m.Update(askMsg{q: tools.Question{Text: "Approve?"}, reply: make(chan string, 1)})
+	if m.lastAlertText != "Kyro needs you: Approve?" {
+		t.Fatalf("away for two minutes: %q", m.lastAlertText)
+	}
+}
+
 // A question well into a turn calls you; one right after you wrote does not.
 func TestAlertForALateQuestion(t *testing.T) {
 	m, got := alertModel(t, "")

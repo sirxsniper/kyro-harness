@@ -64,6 +64,9 @@ func (m *model) alert(title, body string) tea.Cmd {
 	if mode == "off" || m.focusKnown && m.focused {
 		return nil
 	}
+	if !m.lastInput.IsZero() && time.Since(m.lastInput) < askAfter {
+		return nil // you pressed a key a moment ago: you are here
+	}
 	if !m.lastAlert.IsZero() && time.Since(m.lastAlert) < alertsMute {
 		return nil
 	}

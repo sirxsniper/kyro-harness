@@ -197,6 +197,7 @@ type model struct {
 	focused       bool      // and the user is looking at it
 	lastAlert     time.Time // the last bell or notification
 	lastAlertText string    // and what it said
+	lastInput     time.Time // the last key or click: whether you are here
 	compacting    bool      // /compact is running: its notice is not an automatic one
 	printed       []block   // everything printed, kept so a resize can redraw it
 	bridge        *Bridge   // the agent's ordered queue to the screen
@@ -401,6 +402,10 @@ func (m *model) header(w int) string {
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg.(type) {
+	case tea.KeyMsg, tea.MouseMsg:
+		m.lastInput = time.Now()
+	}
 	_, cmd := m.update(msg)
 	since := time.Since(m.lastReflow)
 	// While Kyro works, only a large gap is filled (a subagent's rows or a

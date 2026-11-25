@@ -282,7 +282,7 @@ func (cl *classifier) loopValues(l *syntax.WordIter, body []*syntax.Stmt) (strin
 	name := l.Name.Value
 	// Only for loops set it (in this line, the loop's own value holds in
 	// its body), and none inside this one sets it again.
-	if cl.scan.sets[name] != 2*cl.scan.iters[name] || shellSet[name] || kyroEnv[name] {
+	if cl.scan.sets[name]+cl.scan.unsets[name] != 2*cl.scan.iters[name] || shellSet[name] || kyroEnv[name] {
 		return "", nil, false
 	}
 	if _, bound := cl.loop[name]; bound {
