@@ -1,5 +1,6 @@
 ---
 description: Work until a goal is met, the success criteria agreed first
+usage: [what must be true when done] · empty: Kyro asks
 ---
 Goal: $ARGUMENTS
 

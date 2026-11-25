@@ -1,5 +1,6 @@
 ---
 description: Build an approved plan from .kyro/plans/
+usage: [plan name] · empty: the latest plan in .kyro/plans/
 ---
 Build: $ARGUMENTS
 

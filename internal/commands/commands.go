@@ -20,6 +20,7 @@ var builtin embed.FS
 type Command struct {
 	Name        string
 	Description string
+	Usage       string   // what to type after it, for the menu ("[plan name] · empty: the latest plan")
 	Flow        string   // quick, tasks or workflow
 	Tools       []string // allowed tools; empty = all. "run_shell_command:git" limits commands to that prefix
 	Agent       string   // run as a subagent with this role
@@ -109,6 +110,8 @@ func Parse(name, text string) *Command {
 				switch k {
 				case "description":
 					c.Description = v
+				case "usage":
+					c.Usage = v
 				case "flow":
 					c.Flow = v
 				case "agent":

@@ -1,5 +1,6 @@
 ---
 description: Fresh-eyes review: verdict, findings by severity, fixes
+usage: [what to review] · empty: the current changes
 agent: reviewer
 tools: [read_file, glob, grep_search, verify, "run_shell_command:git"]
 ---

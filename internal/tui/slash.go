@@ -175,22 +175,25 @@ func (m *model) cmdJobs(args string) tea.Cmd {
 	return m.emit(static(b.String()))
 }
 
-func (m *model) cmdMode(args string) tea.Cmd {
-	set := func(md permission.Mode) tea.Cmd {
-		m.a.SetMode(md)
-		if m.o.SaveMode != nil {
-			m.o.SaveMode(md)
-		}
-		switch md {
-		case permission.Full:
-			return m.emit(func(w int) string { return fullBanner(w) })
-		case permission.Auto:
-			return m.say("Auto: free hand in the project; asks before deleting, pushing, stopping or system changes.", "ok")
-		}
-		return m.say("Ask: asks before every edit and command.", "ok")
+// setMode switches the permission mode, saves it, and says what it means,
+// so the latest line on screen never describes a mode that is gone.
+func (m *model) setMode(md permission.Mode) tea.Cmd {
+	m.a.SetMode(md)
+	if m.o.SaveMode != nil {
+		m.o.SaveMode(md)
 	}
+	switch md {
+	case permission.Full:
+		return m.emit(func(w int) string { return fullBanner(w) })
+	case permission.Auto:
+		return m.say("Auto: free hand in the project; asks before deleting, pushing, stopping or system changes.", "ok")
+	}
+	return m.say("Ask: asks before every edit and command.", "ok")
+}
+
+func (m *model) cmdMode(args string) tea.Cmd {
 	if md, ok := permission.ParseMode(args); ok {
-		return set(md)
+		return m.setMode(md)
 	}
 	return m.modePicker("Permission mode")
 }
@@ -210,7 +213,7 @@ func (m *model) modePicker(title string) tea.Cmd {
 }
 
 func fullBanner(width int) string {
-	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cBad).Padding(0, 1).Width(max(width-4, 40))
+	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cBad).Padding(0, 1).Width(max(width-2, 40))
 	return box.Render(sBad.Bold(true).Render("▲ BYPASS PERMISSIONS") + "  Kyro will not ask you anything: not before deleting, pushing or stopping, and no questions.\n" +
 		sDim.Render("Disasters stay blocked (/settings). Snapshots keep /undo working. Shift+Tab or /mode ask to leave."))
 }

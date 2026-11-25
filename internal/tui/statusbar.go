@@ -120,6 +120,11 @@ func spread(left, right string, w int) string {
 
 func (m *model) statusBar() string {
 	s := m.stats
+	if s.CtxUsed == 0 && m.a != nil && m.a.HasModel() {
+		// Nothing measured yet: show what /context estimates (the system
+		// prompt and tools), so the two never disagree.
+		s.CtxUsed = m.a.Context().Used
+	}
 	w := max(m.width-1, 20)
 	var pill string
 	switch m.a.Mode() {

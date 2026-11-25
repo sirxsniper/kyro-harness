@@ -149,6 +149,9 @@ func (m *model) viewMention() string {
 		start = sel - rows + 1
 	}
 	var b strings.Builder
+	if start > 0 {
+		b.WriteString(sDim.Render(fmt.Sprintf(" ↑ %d more", start)) + "\n")
+	}
 	for i := start; i < len(mt.hits) && i < start+rows; i++ {
 		p := mt.hits[i]
 		kind := ""
@@ -162,11 +165,10 @@ func (m *model) viewMention() string {
 			b.WriteString(" " + shown + sDim.Render(kind) + "\n")
 		}
 	}
-	more := ""
-	if n := len(mt.hits); n > rows {
-		more = " · " + plural(n, "match")
+	if rest := len(mt.hits) - (start + rows); rest > 0 {
+		b.WriteString(sDim.Render(fmt.Sprintf(" ↓ %d more", rest)) + "\n")
 	}
-	b.WriteString(sDim.Render(" tab or enter attaches · esc closes" + more))
+	b.WriteString(sDim.Render(" ↑↓ choose · tab or enter attaches · esc closes"))
 	return b.String()
 }
 

@@ -886,14 +886,7 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "shift+tab": // Ask → Auto → Bypass → Ask
 		next := map[permission.Mode]permission.Mode{permission.Ask: permission.Auto, permission.Auto: permission.Full, permission.Full: permission.Ask}[m.a.Mode()]
-		m.a.SetMode(next)
-		if m.o.SaveMode != nil {
-			m.o.SaveMode(next)
-		}
-		if next == permission.Full {
-			return m, m.emit(func(w int) string { return fullBanner(w) })
-		}
-		return m, nil
+		return m, m.setMode(next)
 	case "ctrl+t":
 		return m, m.reasonToggle()
 	case "ctrl+l":
@@ -1640,7 +1633,10 @@ func (m *model) viewMenu(items []menuItem) string {
 	}
 	if c, ok := m.o.Commands[items[sel].Name]; ok {
 		hint := "enter runs it"
-		if strings.Contains(c.Body, "$ARGUMENTS") || strings.Contains(c.Body, "$TARGET") {
+		switch {
+		case c.Usage != "":
+			hint = "/" + c.Name + " " + c.Usage
+		case strings.Contains(c.Body, "$ARGUMENTS") || strings.Contains(c.Body, "$TARGET"):
 			hint = "/" + c.Name + " [what for] · empty: the conversation so far"
 		}
 		if c.Agent != "" {

@@ -45,7 +45,7 @@ func TestSlashMenuShowsMoreAndUsage(t *testing.T) {
 	if !strings.Contains(v, "↓ ") || !strings.Contains(v, " more") {
 		t.Fatalf("the menu says there are more: %q", v)
 	}
-	if strings.Contains(v, "$ARGUMENTS") || !strings.Contains(v, "/build [what for] · empty: the conversation so far") {
+	if strings.Contains(v, "$ARGUMENTS") || !strings.Contains(v, "/build [plan name] · empty: the latest plan in .kyro/plans/") {
 		t.Fatalf("usage, not the template: %q", v)
 	}
 	m.ta.SetValue("/re")
