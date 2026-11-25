@@ -480,8 +480,14 @@ func (m *model) agentDetail(r agent.Run, w, h int) []string {
 	if r.BgID != 0 {
 		who = fmt.Sprintf("agent %d · %s", r.BgID, who)
 	}
-	out := []string{"", spread(sAccent.Bold(true).Render("AGENT")+"  "+sWhite.Bold(true).Render(r.Role)+sDim.Render(fmt.Sprintf("  · %s", who)),
-		sDim.Render(fmt.Sprintf("%s · %s tokens · %s", toolCount(len(r.Steps)), kfmt(int(r.Tokens)), runTime(r))), w)}
+	head := sAccent.Bold(true).Render("AGENT") + "  " + sWhite.Bold(true).Render(r.Role) + sDim.Render(fmt.Sprintf("  · %s", who))
+	stats := sDim.Render(fmt.Sprintf("%s · %s tokens · %s", toolCount(len(r.Steps)), kfmt(int(r.Tokens)), runTime(r)))
+	out := []string{""}
+	if lipgloss.Width(head)+2+lipgloss.Width(stats) <= w {
+		out = append(out, spread(head, stats, w))
+	} else { // too narrow for both on one line: the figures go under the title
+		out = append(out, fit(head, w), stats)
+	}
 	out = append(out, "", caps("its task"))
 	for i, l := range strings.Split(wrap(strings.TrimSpace(r.Task), w-2), "\n") {
 		if i == 4 {
@@ -513,7 +519,7 @@ func (m *model) agentDetail(r agent.Run, w, h int) []string {
 		out = append(out, fit(line, w))
 	}
 	if len(r.Steps) == 0 && r.Activity == "" && r.State == "running" {
-		out = append(out, sDim.Render("starting…"))
+		out = append(out, sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])+" "+sLight.Render("thinking…"))
 	}
 	if r.Activity != "" {
 		out = append(out, sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])+" "+sLight.Render(truncate(r.Activity, w-4)))

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -181,5 +182,30 @@ func TestLongPickerFitsTheScreen(t *testing.T) {
 	}
 	if !strings.Contains(v, "item 20") || !strings.Contains(v, "more") {
 		t.Fatalf("the choice and the hidden count must show:\n%s", v)
+	}
+}
+
+func TestAgentDetailKeepsItsFiguresAndSaysItIsThinking(t *testing.T) {
+	srv := fakeServer()
+	defer srv.Close()
+	a := agent.New(agent.Config{
+		Root: t.TempDir(), Main: agent.Model{Provider: "fake", Client: provider.New(srv.URL, ""), Info: provider.ModelInfo{ID: "m", Context: 100000}},
+		Mode: permission.Full, Headless: true, TmpDir: t.TempDir(), MemDir: t.TempDir(),
+	}, NewBridge())
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
+	r := agent.Run{Role: "critic", Task: "Try to break the change.", Phase: "verify", BgID: 6, State: "running", Started: time.Now().Add(-6 * time.Second), Tokens: 1200}
+	for _, w := range []int{120, 70, 50} {
+		out := ansi.Strip(strings.Join(m.agentDetail(r, w, 30), "\n"))
+		if !strings.Contains(out, "agent 6") || !strings.Contains(out, "1k tokens") || !strings.Contains(out, "0 tools · ") {
+			t.Errorf("width %d: the title or its figures are missing:\n%s", w, out)
+		}
+		if strings.Contains(out, "starting…") || !strings.Contains(out, "thinking…") {
+			t.Errorf("width %d: a running agent with no step yet is thinking:\n%s", w, out)
+		}
+		for i, l := range strings.Split(out, "\n") {
+			if lipgloss.Width(l) > w {
+				t.Errorf("width %d: line %d is %d wide: %q", w, i, lipgloss.Width(l), l)
+			}
+		}
 	}
 }
