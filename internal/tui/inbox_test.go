@@ -191,3 +191,24 @@ func TestStoppedTurnEndsInOrder(t *testing.T) {
 		t.Fatalf("said once:\n%s", out)
 	}
 }
+
+// Esc: the half line goes up before "Stopping…", and words still on their
+// way are not drawn after it, so no word is split across lines.
+func TestEscPrintsTheHalfLineFirst(t *testing.T) {
+	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
+	m.Update(teaSize(100, 30))
+	m.running, m.agentTurn = true, true
+	m.Update(evMsg(agent.Event{Kind: agent.EvText, Text: "one hundred and fif"}))
+	m.stop()
+	m.Update(evMsg(agent.Event{Kind: agent.EvText, Text: "ty\none hundred"}))
+	var all []string
+	for _, b := range m.printed {
+		all = append(all, ansi.Strip(b(100)))
+	}
+	out := strings.Join(all, "\n")
+	half, stopping := strings.Index(out, "one hundred and fif"), strings.Index(out, "Stopping…")
+	if half < 0 || stopping < half || strings.Contains(out, "ty\n") {
+		t.Fatalf("order:\n%s", out)
+	}
+}

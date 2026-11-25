@@ -601,15 +601,15 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *model) onEvent(e agent.Event) tea.Cmd {
 	switch e.Kind {
 	case agent.EvText:
-		if e.Sub != "" {
-			return nil
+		if e.Sub != "" || m.stopping {
+			return nil // after Esc: what was on its way is not drawn
 		}
 		done := m.reasonDone()
 		m.thinking = false
 		m.live.WriteString(e.Text)
 		return tea.Sequence(done, m.streamFeed(e.Text))
 	case agent.EvReasoning:
-		if e.Sub != "" {
+		if e.Sub != "" || m.stopping {
 			return nil
 		}
 		if m.live.Len() == 0 {
@@ -1073,7 +1073,10 @@ func (m *model) stop() tea.Cmd {
 		m.cancel()
 	}
 	id := m.turnID
-	return tea.Batch(m.say("Stopping…", "warn"), tea.Tick(3*time.Second, func(time.Time) tea.Msg { return forceStopMsg{id: id} }))
+	// What was streamed so far is printed first, so "Stopping…" never sits
+	// above words the model wrote before it.
+	flush := m.streamFlush()
+	return tea.Batch(flush, m.say("Stopping…", "warn"), tea.Tick(3*time.Second, func(time.Time) tea.Msg { return forceStopMsg{id: id} }))
 }
 
 func (m *model) endRun() {
