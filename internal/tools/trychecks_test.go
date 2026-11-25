@@ -29,7 +29,7 @@ func TestTryChecks(t *testing.T) {
 	os.WriteFile(filepath.Join(env.Root, "a.txt"), []byte("changed\n"), 0o644)
 
 	r := run(t, env, TryChecks{}, map[string]any{"checks": []any{"grep -q changed a.txt", "grep -q committed a.txt"}})
-	if r.IsError || !strings.Contains(r.Content, "In the project: 1 of 2 checks exited 0") || !strings.Contains(r.Content, "exit 1  grep -q committed a.txt") || r.Display != "1 of 2 exited 0 · the project" {
+	if r.IsError || !strings.Contains(r.Content, "In the project: 1 of 2 checks exited 0") || !strings.Contains(r.Content, "exit 1  grep -q committed a.txt") || r.Display != "1 of 2 exited 0" {
 		t.Fatalf("project: %+v", r)
 	}
 	r = run(t, env, TryChecks{}, map[string]any{"checks": []any{"grep -q committed a.txt"}, "where": "head"})

@@ -118,7 +118,7 @@ func (TryChecks) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		place = Rel(env.Root, dir)
 	}
 	head := fmt.Sprintf("In %s: %d of %s exited 0. This verifies nothing; verify does.\n\n", place, zero, countText(len(checks), "check", "checks"))
-	return Result{Content: head + strings.TrimRight(out.String(), "\n"), Display: fmt.Sprintf("%d of %d exited 0 · %s", zero, len(checks), place)}
+	return Result{Content: head + strings.TrimRight(out.String(), "\n"), Display: fmt.Sprintf("%d of %d exited 0", zero, len(checks))} // the line names the place
 }
 
 func indent(s string) string {
