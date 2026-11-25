@@ -412,7 +412,11 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 			said = said[:40]
 		}
 		if !strings.Contains(e.Display, said) { // not when the line above says it
-			b.WriteString("\n" + pipe + sBad.Render(truncate(first, width-6)))
+			st := sBad
+			if notFailure(e.Display) {
+				st = sDim // work to do, not a failure
+			}
+			b.WriteString("\n" + pipe + st.Render(truncate(first, width-6)))
 		}
 	case e.Tool == "todo_write" || (e.Tool == "workflow" && expanded):
 		for _, l := range strings.Split(strings.TrimSpace(e.Output), "\n")[1:] {
@@ -442,7 +446,10 @@ func toolSummaryLine(e agent.Event, width int) string {
 		}
 		if d != "" {
 			col := sDim
-			if e.IsError {
+			switch {
+			case e.IsError && notFailure(e.Display):
+				col = sWarn
+			case e.IsError:
 				col = sBad
 			}
 			if s == "" {
