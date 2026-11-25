@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -244,7 +245,7 @@ func (m *model) statusBar() string {
 	if ls := m.a.LanguageServers(); len(ls) > 0 {
 		l2 = append(l2, sDim.Render(strings.Join(ls, " ")))
 	}
-	if n := m.a.Subagents(); n != 1 {
+	if n := m.a.Subagents(); n != config.DefaultSubagents {
 		l2 = append(l2, sDim.Render(fmt.Sprintf("subagents %d", n)))
 	}
 	hint := sFaint.Render("shift+tab mode · / commands")

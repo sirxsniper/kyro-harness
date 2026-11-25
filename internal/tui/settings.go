@@ -116,6 +116,7 @@ func (m *model) cmdConfig() tea.Cmd {
 		{"Subagent model", sub, "submodel"},
 		{"Reasoning effort", s.Effort, "effort"},
 		{"Thinking", map[string]string{"": "collapsed", "collapsed": "collapsed", "full": "full", "hidden": "hidden"}[s.ShowThinking], "thinking"},
+		{"Alerts", map[string]string{"": "bell and notification", "on": "bell and notification", "bell": "bell only", "off": "off"}[s.Alerts], "alerts"},
 		{"Theme", activeTheme, "theme"},
 		{"Status line", statusLine, "statusline"},
 		{"Longest reply", out, "output"},
@@ -211,6 +212,16 @@ func (m *model) configItem(key string) tea.Cmd {
 		}, onPick: func(it pickItem) tea.Cmd {
 			s.ShowThinking = it.Value.(string)
 			return tea.Batch(m.save(), m.say("Thinking: "+s.ShowThinking, "ok"), m.back())
+		}}
+	case "alerts":
+		sel := map[string]int{"": 0, "on": 0, "bell": 1, "off": 2}[s.Alerts]
+		m.pick = &picker{title: "When Kyro needs you or long work ends", sel: sel, items: []pickItem{
+			{"Bell and notification", "the terminal bell and a desktop notification, when you are not looking", "on"},
+			{"Bell only", "the terminal bell", "bell"},
+			{"Off", "nothing", "off"},
+		}, onPick: func(it pickItem) tea.Cmd {
+			s.Alerts = it.Value.(string)
+			return tea.Batch(m.save(), m.say("Alerts: "+map[string]string{"on": "bell and notification", "bell": "bell only", "off": "off"}[s.Alerts], "ok"), m.back())
 		}}
 	case "theme":
 		return m.themePicker()

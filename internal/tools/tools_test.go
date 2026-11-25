@@ -616,3 +616,32 @@ func TestNoOwnPlanReviewers(t *testing.T) {
 		t.Fatal("nothing was started")
 	}
 }
+
+// The user writes while a long check runs: verify stops it after a short
+// grace, says so, and nothing counts as verified.
+func TestVerifyStopsForTheUser(t *testing.T) {
+	old := VerifyGrace
+	VerifyGrace = 100 * time.Millisecond
+	defer func() { VerifyGrace = old }()
+	env := newEnv(t)
+	env.Checks = []string{"true"}
+	wrote := make(chan struct{})
+	close(wrote)
+	env.UserSignal = func() <-chan struct{} { return wrote }
+	start := time.Now()
+	r := run(t, env, Verify{}, map[string]any{"checks": []any{"sleep 30", "true"}})
+	if time.Since(start) > 10*time.Second {
+		t.Fatalf("verify did not stop for the user: %s", time.Since(start))
+	}
+	if !r.IsError || r.Display != "verify paused for your message" || !strings.Contains(r.Content, "STOPPED  sleep 30") || !strings.Contains(r.Content, "nothing counts as verified") {
+		t.Fatalf("%+v", r)
+	}
+	if env.State.PassedSince(time.Time{}) {
+		t.Fatal("a stopped verify proves nothing")
+	}
+	// Checks that end within the grace finish as usual.
+	r = run(t, env, Verify{}, map[string]any{"checks": []any{"true"}})
+	if r.IsError {
+		t.Fatalf("quick checks finish: %+v", r)
+	}
+}

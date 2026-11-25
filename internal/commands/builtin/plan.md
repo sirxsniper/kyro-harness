@@ -1,14 +1,14 @@
 ---
 description: Plan the work into a plan file, your questions answered first
 usage: [what to plan] · empty: what you were discussing, or Kyro asks
-tools: [read_file, glob, grep_search, "run_shell_command:git", "run_shell_command:ls", web_search, web_fetch, ask_user, agent, jobs, write_file, edit, approve_plan]
+tools: [read_file, glob, grep_search, "run_shell_command:git", "run_shell_command:ls", verify, web_search, web_fetch, ask_user, agent, jobs, write_file, edit, approve_plan]
 write: [".kyro/plans/*.md"]
 ---
 Plan this work: $ARGUMENTS
 
 You write a plan and nothing else. The only file you may write is the plan, .kyro/plans/<name>.md, where <name> is a short kebab-case name for the work. Change no code.
 
-1. Understand the project: read KYRO.md or the README, the layout, and the code, tests and recent commits (git log -n 20 --oneline) the work touches. In a large codebase an explorer subagent (agent tool, role explorer) can find things for you.
+1. Understand the project: read KYRO.md or the README, the layout, and the code, tests and recent commits (git log -n 20 --oneline) the work touches. To see where the tests stand, run verify with no checks (the project's own). In a large codebase an explorer subagent (agent tool, role explorer) can find things for you.
 2. Understand what the user wants. If nothing was given above, ask what to plan (ask_user, no options). Put it to yourself in one sentence.
 3. List everything the code and sensible defaults cannot decide: behaviour, scope, names, data, compatibility, what done looks like. Ask the user about each one, one question at a time (ask_user), with 2 to 4 options, a short description for each and the one you recommend marked; they can always answer in their own words. Ask the most important first and use each answer before the next question. Never ask what the code already answers.
 4. When nothing is left open, write the plan file with these sections:

@@ -152,74 +152,78 @@ type picker struct {
 }
 
 type model struct {
-	o            Options
-	a            *agent.Agent
-	width        int
-	ta           textarea.Model
-	running      bool
-	agentTurn    bool // the running work is the agent's turn: what is typed goes to it at its next step
-	noWake       bool // the user stopped Kyro: background work that ends waits for their next message
-	cancel       context.CancelFunc
-	started      time.Time
-	frame        int
-	live         strings.Builder
-	thinking     bool
-	activeTool   *agent.Event
-	stats        agent.Stats
-	perm         *permState
-	ask          *askState
-	pick         *picker
-	menuSel      int
-	menuFor      string // what was typed when menuSel was chosen
-	history      []string
-	histIdx      int
-	lastTool     *agent.Event
-	quitArmed    time.Time
-	queued       []string
-	connecting   bool   // the saved model is being connected in the background
-	afterConnect string // a message sent while connecting, sent once connected
-	toolCount    int
-	turnStart    time.Time
-	waiting      []tea.Msg // questions from parallel subagents, shown one at a time
-	input        *inputState
-	work         *workView   // the full-screen work view, when open
-	ticking      bool        // the screen timer is running
-	fromSettings bool        // a model picker opened from /settings returns there
-	altOn        atomic.Bool // the work view is on the alternate screen: hold prints
-	height       int
-	printMu      sync.Mutex
-	pending      []string // lines emitted but not yet printed
-	reflowing    int      // full redraws on their way: new lines wait for the last (guarded by printMu)
-	turnID       int
-	stopping     bool
-	stopSaid     bool    // "Stopped." is on screen for this turn already
-	compacting   bool    // /compact is running: its notice is not an automatic one
-	printed      []block // everything printed, kept so a resize can redraw it
-	bridge       *Bridge // the agent's ordered queue to the screen
-	stream       streamState
-	reason       reasonState
-	toolStart    time.Time
-	sized        bool
-	resizeSeq    int
-	tabBase      string // what was typed before Tab started cycling
-	tabLast      string // what the last Tab filled in
-	tabIdx       int
-	mention      mentionState   // the @ file list
-	turnAt       map[int]int    // agent turn → where its user line starts in printed (counting dropped blocks)
-	dropped      int            // blocks dropped from the front of printed
-	drawnWidth   int            // the width everything on screen was drawn at
-	drawnHeight  int            // the height the last full redraw filled
-	guidesGiven  map[string]int // guidance notes given this session, by guide
-	lastActive   time.Time      // the last key, message or turn, for compacting when idle
-	idleGen      int            // the idle wait that is current
-	idleCompact  bool           // the compaction running is the idle one
-	onScreen     int            // rows printed since the screen was last cleared
-	viewTop      int            // rows of the window above the input area, as the renderer lays them out
-	viewSeen     int            // onScreen when viewTop was last worked out
-	lastReflow   time.Time      // the last full redraw
-	escAt        time.Time      // the last Esc while idle, for Esc Esc → /rewind
-	statusGen    int            // the status command loop that is current
-	statusText   string         // the status command's last line
+	o             Options
+	a             *agent.Agent
+	width         int
+	ta            textarea.Model
+	running       bool
+	agentTurn     bool // the running work is the agent's turn: what is typed goes to it at its next step
+	noWake        bool // the user stopped Kyro: background work that ends waits for their next message
+	cancel        context.CancelFunc
+	started       time.Time
+	frame         int
+	live          strings.Builder
+	thinking      bool
+	activeTool    *agent.Event
+	stats         agent.Stats
+	perm          *permState
+	ask           *askState
+	pick          *picker
+	menuSel       int
+	menuFor       string // what was typed when menuSel was chosen
+	history       []string
+	histIdx       int
+	lastTool      *agent.Event
+	quitArmed     time.Time
+	queued        []string
+	connecting    bool   // the saved model is being connected in the background
+	afterConnect  string // a message sent while connecting, sent once connected
+	toolCount     int
+	turnStart     time.Time
+	waiting       []tea.Msg // questions from parallel subagents, shown one at a time
+	input         *inputState
+	work          *workView   // the full-screen work view, when open
+	ticking       bool        // the screen timer is running
+	fromSettings  bool        // a model picker opened from /settings returns there
+	altOn         atomic.Bool // the work view is on the alternate screen: hold prints
+	height        int
+	printMu       sync.Mutex
+	pending       []string // lines emitted but not yet printed
+	reflowing     int      // full redraws on their way: new lines wait for the last (guarded by printMu)
+	turnID        int
+	stopping      bool
+	stopSaid      bool      // "Stopped." is on screen for this turn already
+	focusKnown    bool      // the terminal reports focus
+	focused       bool      // and the user is looking at it
+	lastAlert     time.Time // the last bell or notification
+	lastAlertText string    // and what it said
+	compacting    bool      // /compact is running: its notice is not an automatic one
+	printed       []block   // everything printed, kept so a resize can redraw it
+	bridge        *Bridge   // the agent's ordered queue to the screen
+	stream        streamState
+	reason        reasonState
+	toolStart     time.Time
+	sized         bool
+	resizeSeq     int
+	tabBase       string // what was typed before Tab started cycling
+	tabLast       string // what the last Tab filled in
+	tabIdx        int
+	mention       mentionState   // the @ file list
+	turnAt        map[int]int    // agent turn → where its user line starts in printed (counting dropped blocks)
+	dropped       int            // blocks dropped from the front of printed
+	drawnWidth    int            // the width everything on screen was drawn at
+	drawnHeight   int            // the height the last full redraw filled
+	guidesGiven   map[string]int // guidance notes given this session, by guide
+	lastActive    time.Time      // the last key, message or turn, for compacting when idle
+	idleGen       int            // the idle wait that is current
+	idleCompact   bool           // the compaction running is the idle one
+	onScreen      int            // rows printed since the screen was last cleared
+	viewTop       int            // rows of the window above the input area, as the renderer lays them out
+	viewSeen      int            // onScreen when viewTop was last worked out
+	lastReflow    time.Time      // the last full redraw
+	escAt         time.Time      // the last Esc while idle, for Esc Esc → /rewind
+	statusGen     int            // the status command loop that is current
+	statusText    string         // the status command's last line
 }
 
 // nextQuestion shows the next waiting permission or ask question.
@@ -507,9 +511,16 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.perm = &permState{req: msg.req, reply: msg.reply}
+		call := m.alertAsk("Allow it? " + truncate(msg.req.Summary, 80))
 		if m.work != nil {
-			return m, m.closeWork() // the question needs the conversation screen
+			return m, tea.Batch(call, m.closeWork()) // the question needs the conversation screen
 		}
+		return m, call
+	case tea.FocusMsg:
+		m.focusKnown, m.focused = true, true
+		return m, nil
+	case tea.BlurMsg:
+		m.focusKnown, m.focused = true, false
 		return m, nil
 	case askMsg:
 		var show tea.Cmd
@@ -521,16 +532,17 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, show
 		}
 		m.ask = newAsk(msg.q, msg.reply)
+		call := m.alertAsk(truncate(msg.q.Text, 120))
 		if show != nil {
 			if m.work != nil {
-				return m, tea.Batch(show, m.closeWork())
+				return m, tea.Batch(show, call, m.closeWork())
 			}
-			return m, show
+			return m, tea.Batch(show, call)
 		}
 		if m.work != nil {
-			return m, m.closeWork()
+			return m, tea.Batch(call, m.closeWork())
 		}
-		return m, nil
+		return m, call
 	case forceStopMsg:
 		if m.running && msg.id == m.turnID {
 			flush := m.streamFlush()
@@ -543,7 +555,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil // a stopped turn finishing late
 		}
 		wasStopping := m.stopping && !m.stopSaid
-		cmds := []tea.Cmd{m.streamFlush()}
+		cmds := []tea.Cmd{m.streamFlush(), m.alertDone(time.Since(m.turnStart), m.stopping)}
 		m.endRun()
 		if wasStopping {
 			cmds = append(cmds, m.say("Stopped. Tell Kyro what to do differently.", "warn"))

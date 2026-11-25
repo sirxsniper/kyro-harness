@@ -242,3 +242,38 @@ func TestRestoringBytecode(t *testing.T) {
 		}
 	}
 }
+
+// try_checks is judged as its commands run in its folder.
+func TestTryChecksJudgedInItsFolder(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "code", "app")
+	scratch := filepath.Join(home, ".kyro", "tmp", "app", "scratch")
+	os.MkdirAll(filepath.Join(root, "build"), 0o755)
+	os.MkdirAll(filepath.Join(scratch, "copy", "build"), 0o700)
+	auto := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch}
+	tool := func(where string, checks ...string) Decision {
+		var list []any
+		for _, c := range checks {
+			list = append(list, c)
+		}
+		return auto.Tool("try_checks", map[string]any{"where": where, "checks": list}).Decision
+	}
+	if d := tool("", "python3 -m unittest -q", "grep -q x README.md"); d != Allow {
+		t.Errorf("plain checks in the project: %v", d)
+	}
+	if d := tool("$KYRO_TMP/copy", "rm -rf build && make"); d != Allow {
+		t.Errorf("a delete inside the scratch copy: %v", d)
+	}
+	if d := tool("head", "rm -rf build"); d != Allow {
+		t.Errorf("a delete inside the clean copy: %v", d)
+	}
+	if d := tool("", "rm -rf build"); d == Allow {
+		t.Error("a delete in the project still asks")
+	}
+	if d := tool("$KYRO_TMP/copy", `eval "$X"`); d == Allow {
+		t.Error("code built at run time still asks")
+	}
+	if d := tool(root, "true"); d == Allow {
+		t.Error("a folder outside the scratch folder is not trusted")
+	}
+}

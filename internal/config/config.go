@@ -57,11 +57,14 @@ type Settings struct {
 	ExaKeyName      string     `json:"exa_key_name,omitempty"`
 	AllowDisasters  bool       `json:"allow_disasters_in_full,omitempty"`
 	// MaxSubagents is how many subagents may run at once beside the main
-	// agent (default 1; 0 turns subagents off).
+	// agent (default 2; 0 turns subagents off).
 	MaxSubagents *int `json:"max_subagents,omitempty"`
 	// ShowThinking is how the model's reasoning is shown: collapsed
 	// (default), full or hidden.
 	ShowThinking string `json:"show_thinking,omitempty"`
+	// Alerts is how Kyro calls you when it needs you or long work ends:
+	// on (default: the terminal bell and a desktop notification), bell or off.
+	Alerts string `json:"alerts,omitempty"`
 	// Updates is what to do when a new version is out: notify (default),
 	// auto (install it in the background) or off.
 	Updates string `json:"updates,omitempty"`
@@ -98,10 +101,14 @@ func (s *Settings) IdleCompact() (minutes, percent int) {
 	return minutes, percent
 }
 
-// Subagents returns the subagent limit (default 1).
+// DefaultSubagents is how many subagents run at once unless set: two, so a
+// plan's reviewer and critic work side by side.
+const DefaultSubagents = 2
+
+// Subagents returns the subagent limit (default DefaultSubagents).
 func (s *Settings) Subagents() int {
 	if s.MaxSubagents == nil {
-		return 1
+		return DefaultSubagents
 	}
 	return max(*s.MaxSubagents, 0)
 }

@@ -27,6 +27,10 @@ func limitsNote(command string, allowed map[string]bool, shell, write, all []str
 					can = append(can, n+" ("+orList(shell)+" only)")
 					continue
 				}
+				if n == "verify" && command == "plan" {
+					can = append(can, n+" (the project's own checks only, with no checks given)")
+					continue
+				}
 				can = append(can, n)
 			} else {
 				cannot = append(cannot, n)

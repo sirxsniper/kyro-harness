@@ -295,7 +295,7 @@ var toolLabel = map[string]string{
 	"read_file": "Read", "write_file": "Write", "edit": "Edit", "glob": "Find", "grep_search": "Search",
 	"run_shell_command": "Shell", "todo_write": "Tasks", "workflow": "Workflow", "ask_user": "Ask", "approve_plan": "Approve",
 	"web_search": "Web", "web_fetch": "Fetch", "screenshot": "Screenshot",
-	"verify": "Verify", "save_memory": "Memory", "agent": "Agent", "lsp": "Code", "skill": "Skill", "jobs": "Jobs",
+	"verify": "Verify", "try_checks": "Try", "save_memory": "Memory", "agent": "Agent", "lsp": "Code", "skill": "Skill", "jobs": "Jobs",
 }
 
 func label(tool string) string {
@@ -323,6 +323,8 @@ func toolLook(tool string) (string, lipgloss.TerminalColor) {
 		return "▣", cPurple
 	case "verify":
 		return "✓", cOK
+	case "try_checks":
+		return "▷", cLight
 	case "agent":
 		return "◈", cPurple
 	case "todo_write", "workflow":
@@ -349,7 +351,7 @@ func untab(s string) string { return strings.ReplaceAll(s, "\t", "    ") }
 // plan review's findings or a review still running, and the user's own
 // choice to keep the checks or the workflow.
 func notFailure(display string) bool {
-	return strings.HasPrefix(display, "plan review") || display == "checks kept" || display == "workflow kept"
+	return strings.HasPrefix(display, "plan review") || display == "checks kept" || display == "workflow kept" || display == "verify paused for your message"
 }
 
 // renderToolEnd prints a finished tool call with a short preview.

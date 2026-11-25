@@ -208,7 +208,7 @@ const planChecklist = `- the goal says exactly what will be true when it is done
 - every change names real files and functions that exist and work as the plan says (check them);
 - nothing the change needs is missing: callers, tests, docs, configuration, data migration, error handling;
 - the tests it names would fail without the change and pass with it, and cover the edge cases;
-- each check under Checks is an exact command that exits 0 only when the work is done;
+- each check under Checks is an exact command that exits 0 only when the work is done (run them with try_checks: they should fail now, where: project or head);
 - the steps are in a workable order, and the risks are real.`
 
 func planReviewerTask(plan, text, where, last string, round int) string {

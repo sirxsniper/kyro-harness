@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -123,8 +124,34 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	var out strings.Builder
 	allOK := true
 	var passed []string
+	// A message from the user ends a long verify: the checks get a little
+	// longer to finish, then stop, and the model answers before it runs
+	// them again.
+	vctx, stopChecks := context.WithCancel(ctx)
+	defer stopChecks()
+	var forUser atomic.Bool
+	if env.UserSignal != nil {
+		signal := env.UserSignal()
+		go func() {
+			select {
+			case <-signal:
+				select {
+				case <-time.After(VerifyGrace):
+					forUser.Store(true)
+					stopChecks()
+				case <-vctx.Done():
+				}
+			case <-vctx.Done():
+			}
+		}()
+	}
+	ran := 0
 	for _, c := range checks {
-		cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		if vctx.Err() != nil {
+			break
+		}
+		ran++
+		cctx, cancel := context.WithTimeout(vctx, 10*time.Minute)
 		cmd := shellCmd(cctx, shell, c)
 		cmd.Dir = env.Root
 		cmd.Env = append(os.Environ(), "KYRO=1", "NO_COLOR=1", "CI=1", "TERM=dumb", "KYRO_TMP="+ScratchDir(env))
@@ -136,17 +163,25 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		err := cmd.Run()
 		cancel()
 		took := time.Since(start).Round(100 * time.Millisecond)
+		if err != nil && forUser.Load() {
+			fmt.Fprintf(&out, "STOPPED  %s  (%s)\n", c, took)
+			break
+		}
 		if err != nil {
 			allOK = false
 			tail, _ := Cap(buf.String(), 6000)
 			fmt.Fprintf(&out, "FAIL  %s  (%s)\n%s\n\n", c, took, strings.TrimSpace(tail))
-			if ctx.Err() != nil {
+			if vctx.Err() != nil {
 				break
 			}
 			continue
 		}
 		passed = append(passed, c)
 		fmt.Fprintf(&out, "PASS  %s  (%s)\n", c, took)
+	}
+	if forUser.Load() {
+		out.WriteString(fmt.Sprintf("\nVerify stopped to read the user's message: %d of %s ran (above); nothing counts as verified. Answer them first, in a short reply, then run verify again.", ran, countText(len(checks), "check", "checks")))
+		return Result{Content: out.String(), Display: "verify paused for your message", IsError: true}
 	}
 	tree := ""
 	if env.Tree != nil {
@@ -165,6 +200,10 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	return Result{Content: out.String(), Display: countText(len(passed), "check", "checks") + " passed"}
 }
+
+// VerifyGrace is how long running checks may go on after the user writes,
+// before verify stops them to let the model answer.
+var VerifyGrace = 10 * time.Second
 
 // ---- screenshot ---------------------------------------------------------------
 
@@ -403,7 +442,7 @@ func All() []Tool {
 	return []Tool{
 		ReadFile{}, WriteFile{}, Edit{}, Glob{}, GrepSearch{}, RunShell{},
 		TodoWrite{}, WorkflowTool{}, ApprovePlan{}, AskUser{}, WebSearch{}, WebFetch{},
-		Screenshot{}, Verify{}, SaveMemory{}, AgentTool{}, JobsTool{}, LSP{},
+		Screenshot{}, Verify{}, TryChecks{}, SaveMemory{}, AgentTool{}, JobsTool{}, LSP{},
 	}
 }
 

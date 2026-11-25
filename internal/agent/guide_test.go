@@ -532,3 +532,27 @@ func TestGitWorkIsTheVerbAskedFor(t *testing.T) {
 		}
 	}
 }
+
+// /plan may look at where the project's own checks stand, nothing more.
+func TestPlanRunsOnlyTheProjectsChecks(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{
+		call("verify", map[string]string{}),
+		call("verify", map[string]string{"checks": `["rm -rf build && make"]`}),
+		"Looked.",
+	}, &seen)
+	defer srv.Close()
+	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	if err := a.RunCommand(context.Background(), commands.Load("", "")["plan"], "x"); err != nil {
+		t.Fatal(err)
+	}
+	if first := fmt.Sprint(seen[0][len(seen[0])-1].Content); !strings.Contains(first, "verify (the project's own checks only, with no checks given)") {
+		t.Fatalf("told up front: %q", first)
+	}
+	if r := fmt.Sprint(last(seen[1]).Content); strings.Contains(r, "Refused") {
+		t.Fatalf("the project's checks run: %q", r)
+	}
+	if r := fmt.Sprint(last(seen[2]).Content); !strings.Contains(r, "Refused: in /plan, verify runs the project's own checks only") {
+		t.Fatalf("custom checks are refused: %q", r)
+	}
+}

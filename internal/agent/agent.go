@@ -933,6 +933,12 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
 		return nil
 	}
+	if name == "verify" && a.turnCmd == "plan" && args["checks"] != nil {
+		// Planning only looks: the project's own checks show where things stand.
+		reply("Refused: in /plan, verify runs the project's own checks only; call it with no checks. The plan's checks run in the build.")
+		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
+		return nil
+	}
 	if (name == "write_file" || name == "edit") && len(a.turnWrite) > 0 {
 		rel := relPath(a.cfg.Root, tools.Resolve(a.cfg.Root, fmt.Sprint(args["file_path"])))
 		if !pathMatches(a.turnWrite, rel) {
@@ -1415,6 +1421,13 @@ func Summarise(name string, args map[string]any) string {
 			return "1 check given"
 		}
 		return fmt.Sprintf("%d checks given", len(checks))
+	case "try_checks":
+		n := len(tools.TryChecksList(args))
+		where := g("where")
+		if where == "" {
+			where = "project"
+		}
+		return fmt.Sprintf("%s in %s", plural(n, "check"), where)
 	case "agent":
 		s := g("role") + ": " + firstLine(g("task"), 70)
 		if g("background") == "true" {

@@ -3,6 +3,7 @@
 package permission
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -250,6 +251,9 @@ type toolCall struct {
 func (c *Checker) Tool(name string, args map[string]any) Verdict {
 	if name == "run_shell_command" {
 		return c.Shell(argString(args, "command"))
+	}
+	if name == "try_checks" {
+		return c.tryChecks(args)
 	}
 	tc := c.judgeTool(name, args)
 	v := Verdict{Category: tc.cat, Reason: tc.reason, Detail: tc.detail}
@@ -622,4 +626,61 @@ func (c *Checker) Pattern(tool string, args map[string]any) string {
 		return tool + "(" + rel + ")"
 	}
 	return Pattern(tool, args)
+}
+
+// tryChecks judges try_checks as its commands run in its folder: each one
+// as "cd <folder> && <command>", the strictest verdict for all. A folder
+// other than the project, the clean copy of the last commit or one inside
+// the scratch folder is the tool's own refusal; here it is unclear.
+func (c *Checker) tryChecks(args map[string]any) Verdict {
+	pe := c.paths()
+	dir := pe.root
+	switch where := strings.TrimSpace(argString(args, "where")); where {
+	case "", "project", ".":
+	case "head":
+		if pe.scratch == "" {
+			return Verdict{Decision: AskUser, Category: CatUnclear, Reason: reasonUnclear, Detail: where}
+		}
+		dir = filepath.Join(pe.scratch, "head")
+	default:
+		p := strings.ReplaceAll(strings.ReplaceAll(where, "${KYRO_TMP}", pe.scratch), "$KYRO_TMP", pe.scratch)
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(pe.scratch, p)
+		}
+		if pe.scratch == "" || !pe.inScratch(pe.abs(p, "/")) {
+			return Verdict{Decision: AskUser, Category: CatUnclear, Reason: reasonUnclear, Detail: where}
+		}
+		dir = p
+	}
+	var checks []string
+	switch v := args["checks"].(type) {
+	case []any:
+		for _, x := range v {
+			if s, ok := x.(string); ok {
+				checks = append(checks, s)
+			}
+		}
+	case []string:
+		checks = v
+	case string:
+		json.Unmarshal([]byte(v), &checks)
+	}
+	worst := Verdict{Decision: Allow, Category: CatShell, Reason: "runs a command"}
+	for _, ch := range checks {
+		v := c.Shell("cd " + shellQuote(dir) + " && " + ch)
+		if rankDecision(v.Decision) > rankDecision(worst.Decision) {
+			worst = v
+		}
+	}
+	return worst
+}
+
+func rankDecision(d Decision) int {
+	switch d {
+	case Deny:
+		return 2
+	case AskUser:
+		return 1
+	}
+	return 0
 }

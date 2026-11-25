@@ -69,7 +69,7 @@ func Run(b *Bridge, o Options) error {
 	prepareTerminal() // before any style is built: some ask the terminal themselves
 	m := newModel(o)
 	m.bridge = b
-	p := tea.NewProgram(m)
+	p := tea.NewProgram(m, tea.WithReportFocus()) // alerts stay quiet while you look
 	b.p = p
 	done := make(chan struct{})
 	go func() {
