@@ -155,7 +155,11 @@ func (m *model) statusBar() string {
 	case m.perm != nil || m.ask != nil:
 		speed = sWarn.Render("waiting for your answer")
 	case m.running && s.LiveTPS > 0:
-		speed = sDim.Render("writing ") + sAccent.Bold(true).Render(fmt.Sprintf("%.1f tok/s", s.LiveTPS))
+		word := "writing "
+		if m.thinking {
+			word = "thinking " // the tokens coming are its reasoning
+		}
+		speed = sDim.Render(word) + sAccent.Bold(true).Render(fmt.Sprintf("%.1f tok/s", s.LiveTPS))
 	case m.running:
 		speed = sDim.Render("working")
 	case s.LastTPS > 0:

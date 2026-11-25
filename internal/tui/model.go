@@ -1619,7 +1619,7 @@ func (m *model) view() string {
 		case m.activeTool != nil:
 			state = "Running " + label(m.activeTool.Tool)
 		}
-		b.WriteString(spin + " " + state + sDim.Render(fmt.Sprintf(" · %s%s · esc to stop", time.Since(m.started).Round(time.Second), hint)) + "\n")
+		b.WriteString(spin + " " + state + sDim.Render(fmt.Sprintf(" · turn %s%s · esc to stop", time.Since(m.started).Round(time.Second), hint)) + "\n")
 	}
 	switch {
 	case m.perm != nil:
