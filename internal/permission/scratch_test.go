@@ -213,3 +213,32 @@ func TestEnvAssignmentsAndMktempFolders(t *testing.T) {
 		}
 	}
 }
+
+// Putting back Python's compiled caches asks nothing; anything else among
+// the paths, a wildcard or a branch switch still asks.
+func TestRestoringBytecode(t *testing.T) {
+	root := t.TempDir()
+	auto := &Checker{Mode: Auto, Root: root, Home: t.TempDir()}
+	for _, cmd := range []string{
+		`git checkout -- __pycache__ notes/__pycache__`,
+		`git restore notes/__pycache__/cli.cpython-313.pyc`,
+		`git -C ` + root + ` restore notes/__pycache__`,
+	} {
+		if v := auto.Shell(cmd); v.Decision != Allow {
+			t.Errorf("Auto should allow %q: %+v", cmd, v)
+		}
+	}
+	for _, cmd := range []string{
+		`git checkout -- __pycache__ notes/cli.py`,
+		`git checkout -- .`,
+		`git restore '*.pyc'`,
+		`git checkout -f main -- __pycache__`,
+		`git restore --source HEAD~3 __pycache__`,
+		`git checkout -- __pycache__/../notes/cli.py`,
+		`git reset --hard`,
+	} {
+		if v := auto.Shell(cmd); v.Decision == Allow {
+			t.Errorf("Auto should not allow %q: %+v", cmd, v)
+		}
+	}
+}

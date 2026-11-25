@@ -1478,6 +1478,57 @@ func assignName(w *syntax.Word) (string, bool) {
 	return name, true
 }
 
+// onlyBytecode reports a checkout -- <paths> or restore whose every path
+// is Python's compiled cache (a __pycache__ folder, a .pyc or .pyo file):
+// the next run writes those again, so putting them back loses nothing.
+func onlyBytecode(sub string, rest []arg) bool {
+	var paths []arg
+	switch sub {
+	case "checkout":
+		if anyFlag(rest, "fbBm", "--force", "--orphan", "--detach", "--merge") {
+			return false
+		}
+		for i, a := range rest {
+			if a.known && a.val == "--" {
+				paths = rest[i+1:]
+			}
+		}
+	case "restore":
+		if anyFlag(rest, "S", "--staged", "--source") {
+			return false
+		}
+		for _, a := range rest {
+			if !a.known || !strings.HasPrefix(a.val, "-") {
+				paths = append(paths, a)
+			}
+		}
+	default:
+		return false
+	}
+	if len(paths) == 0 {
+		return false
+	}
+	for _, a := range paths {
+		if !a.known || strings.ContainsAny(a.val, "*?[") || strings.HasPrefix(a.val, ":") {
+			return false
+		}
+		clean := filepath.ToSlash(filepath.Clean(a.val))
+		cache := false
+		for _, part := range strings.Split(clean, "/") {
+			if part == "__pycache__" {
+				cache = true
+			}
+			if part == ".." {
+				return false
+			}
+		}
+		if !cache && !strings.HasSuffix(clean, ".pyc") && !strings.HasSuffix(clean, ".pyo") {
+			return false
+		}
+	}
+	return true
+}
+
 // scratchGit reports a git command that only puts back or removes files in
 // a working copy inside Kyro's scratch folder: checkout -- <paths>, restore
 // of the files, clean. Nothing that moves a branch or rewrites history is
@@ -1724,6 +1775,9 @@ func (cl *classifier) git(args []arg, cx *cmdCtx) result {
 	}
 	if (r.cat == CatDiscard || r.cat == CatDelete) && !redirected && cl.scratchGit(sub, rest, &sc) {
 		r.cat = CatShell // a throwaway copy in Kyro's scratch folder
+	}
+	if r.cat == CatDiscard && !redirected && onlyBytecode(sub, rest) {
+		r.cat = CatShell // compiled caches the next run writes again
 	}
 	return r
 }
