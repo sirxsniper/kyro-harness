@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // opt is one parsed command-line option.
@@ -697,6 +699,14 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 		for i < len(args) {
 			a := args[i]
 			if !a.known {
+				// NAME=$value: an assignment whose value is not known, like
+				// NAME=$value before a command; one that changes what runs
+				// (PATH, LD_PRELOAD…) stays unclear.
+				if name, ok := assignName(a.word); ok && !riskyVars[name] {
+					ro = false
+					i++
+					continue
+				}
 				break
 			}
 			v := a.val
@@ -1444,6 +1454,28 @@ func (cl *classifier) chperm(args []arg, sc *scope) result {
 		}
 	}
 	return r
+}
+
+// assignName is the variable a word assigns, when it starts with a literal
+// NAME= (the value may be anything).
+func assignName(w *syntax.Word) (string, bool) {
+	if w == nil || len(w.Parts) == 0 {
+		return "", false
+	}
+	l, ok := w.Parts[0].(*syntax.Lit)
+	if !ok {
+		return "", false
+	}
+	name, _, found := strings.Cut(l.Value, "=")
+	if !found || name == "" {
+		return "", false
+	}
+	for i, r := range name {
+		if !(r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || i > 0 && r >= '0' && r <= '9') {
+			return "", false
+		}
+	}
+	return name, true
 }
 
 // scratchGit reports a git command that only puts back or removes files in

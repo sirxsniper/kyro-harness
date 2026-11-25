@@ -182,3 +182,34 @@ func TestScratchCopyGit(t *testing.T) {
 		}
 	}
 }
+
+// env NAME=$value runs like NAME=$value before the command; a mktemp file in
+// a folder named at run time is still new, so deleting exactly "$F" asks
+// nothing, but not unquoted.
+func TestEnvAssignmentsAndMktempFolders(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "code", "app")
+	scratch := filepath.Join(home, ".kyro", "tmp", "app", "scratch")
+	os.MkdirAll(root, 0o755)
+	os.MkdirAll(filepath.Join(scratch, "x"), 0o700)
+	auto := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch}
+	for _, cmd := range []string{
+		`H=$(mktemp -u); env NOTES_FILE=$H python3 -m notes.cli list`,
+		`/usr/bin/time -f "%e s" env NOTES_FILE=$H python3 -m notes.cli export > "$KYRO_TMP/x/out"`,
+		`cd "$KYRO_TMP/x" && F=$(mktemp -p "$PWD"); echo a > "$F"; rm -f "$F" err.txt`,
+	} {
+		if v := auto.Shell(cmd); v.Decision != Allow {
+			t.Errorf("Auto should allow %q: %+v", cmd, v)
+		}
+	}
+	for _, cmd := range []string{
+		`env PATH=$P ls`,
+		`env LD_PRELOAD=$L python3 -c 1`,
+		`cd "$KYRO_TMP/x" && F=$(mktemp -p "$PWD"); rm -f $F`, // unquoted: the folder may hold spaces
+		`F=$(mktemp -p "$PWD"); rm -f "$F" main.go`,           // another target in the project
+	} {
+		if v := auto.Shell(cmd); v.Decision == Allow {
+			t.Errorf("Auto should not allow %q: %+v", cmd, v)
+		}
+	}
+}

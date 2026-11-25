@@ -311,6 +311,15 @@ func mktempSubst(w *syntax.Word) (ok, plain bool) {
 	args := ce.Args[1:]
 	for i, a := range args {
 		v, lit := staticText(a)
+		if !lit && i > 0 {
+			// The folder after -p may be anything ("$PWD"): the new file is
+			// still new and unique. Its path may hold spaces, so it is
+			// trusted quoted only.
+			if p, _ := staticText(args[i-1]); p == "-p" || strings.HasSuffix(p, "p") && strings.HasPrefix(p, "-") && !strings.HasPrefix(p, "--") || p == "--tmpdir" {
+				plain, dir = false, true
+				continue
+			}
+		}
 		switch {
 		case !lit || v == "": // made at run time
 			return false, false
