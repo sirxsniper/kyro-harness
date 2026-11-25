@@ -108,6 +108,9 @@ type Env struct {
 	// UserWords is what the user wrote in this turn, for actions taken only
 	// at their request (stopping a workflow).
 	UserWords func() string
+	// Command is the work command running this turn ("plan", "build"…),
+	// "" for a plain message.
+	Command string
 	// Sub is the subagent's role when the tools run for one ("" = main agent).
 	Sub string
 }

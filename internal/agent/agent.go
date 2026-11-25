@@ -465,7 +465,8 @@ func (a *Agent) RunCommand(ctx context.Context, c *commands.Command, args string
 	a.turnTools, a.turnShell = c.ToolNames()
 	a.turnWrite = c.Write
 	a.turnCmd = c.Name
-	defer func() { a.turnTools, a.turnShell, a.turnWrite, a.turnCmd = nil, nil, nil, "" }()
+	a.env.Command = c.Name
+	defer func() { a.turnTools, a.turnShell, a.turnWrite, a.turnCmd, a.env.Command = nil, nil, nil, "", "" }()
 	readOnly := a.turnTools != nil && !a.turnTools["write_file"] && !a.turnTools["edit"]
 	prompt := fmt.Sprintf("[/%s] %s", c.Name, text)
 	if note := limitsNote(c.Name, a.turnTools, a.turnShell, a.turnWrite, a.toolNames()); note != "" {

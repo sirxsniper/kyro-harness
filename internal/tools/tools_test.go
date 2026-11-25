@@ -592,3 +592,27 @@ func TestAdvanceNamingTheCurrentPhase(t *testing.T) {
 		t.Fatalf("a choice is named: %s", r.Content)
 	}
 }
+
+// While a plan is being written, Kyro reviews it itself: the model's own
+// reviewer or critic for it is refused, an explorer is not.
+func TestNoOwnPlanReviewers(t *testing.T) {
+	env := newEnv(t)
+	started := 0
+	env.Spawn = func(ctx context.Context, role, task string) (string, error) { started++; return "done", nil }
+	env.Command = "plan"
+	for _, role := range []string{"reviewer", "critic"} {
+		r := run(t, env, AgentTool{}, map[string]any{"role": role, "task": "review the plan"})
+		if !r.IsError || !strings.Contains(r.Content, "Kyro reviews the plan itself") || !strings.Contains(r.Content, "call approve_plan") {
+			t.Fatalf("%s in /plan: %+v", role, r)
+		}
+	}
+	env.Command = ""
+	env.AutoApprove = true
+	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
+	if r := run(t, env, AgentTool{}, map[string]any{"role": "critic", "task": "break the plan"}); !r.IsError || !strings.Contains(r.Content, "advance to build") {
+		t.Fatalf("critic in the plan phase: %+v", r)
+	}
+	if started != 0 {
+		t.Fatal("nothing was started")
+	}
+}
