@@ -191,7 +191,7 @@ func (m *model) statusBar() string {
 		if branch != "" {
 			segs = append(segs, branch)
 		}
-		return m.fullBar(joinFit(segs, sep, w))
+		return joinFit(segs, sep, w)
 	}
 
 	// line 1: mode, model, context, cache, background work, branch
@@ -256,7 +256,7 @@ func (m *model) statusBar() string {
 		hint = sDim.Render(ansi.Truncate(m.statusText, max(w/2, 12), "…"))
 	}
 	line2 := spread(" "+joinFit(l2, sep, w-lipgloss.Width(hint)-3), hint, w)
-	return m.fullBar(line1 + "\n" + line2)
+	return line1 + "\n" + line2
 }
 
 // workOpen reports whether a task list or workflow is open.
@@ -271,19 +271,6 @@ func (m *model) workOpen() bool {
 		}
 	}
 	return false
-}
-
-// fullBar gives the status bar Bypass mode's red band.
-func (m *model) fullBar(s string) string {
-	if m.a.Mode() != permission.Full {
-		return s
-	}
-	bar := lipgloss.NewStyle().Background(cFullBG).Width(max(m.width, 20))
-	var out []string
-	for _, l := range strings.Split(s, "\n") {
-		out = append(out, bar.Render(l))
-	}
-	return strings.Join(out, "\n")
 }
 
 // weekText is the weekly allowance for the status bar: "Kyro 42% · resets
