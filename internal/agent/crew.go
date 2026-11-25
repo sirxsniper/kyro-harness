@@ -88,12 +88,23 @@ func (a *Agent) endRun(r *runRec, report string, err error) {
 		r.State, r.Report = "finished", report
 	case errors.Is(err, context.Canceled):
 		r.State, r.Report = "stopped", "stopped before it finished"
+		if strings.TrimSpace(report) != "" {
+			r.Report = report
+		}
 	default:
 		r.State, r.Report = "failed", err.Error()
 	}
 	if r.child != nil {
 		r.Tokens = r.child.Tokens()
 	}
+}
+
+// runActivity sets what a subagent is doing when it is not a step of its
+// own, such as waiting for a free slot.
+func (a *Agent) runActivity(r *runRec, what string) {
+	a.crewMu.Lock()
+	r.Activity = what
+	a.crewMu.Unlock()
 }
 
 // Runs lists the subagents of this session, oldest first.

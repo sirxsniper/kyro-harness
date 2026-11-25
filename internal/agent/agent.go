@@ -1236,6 +1236,9 @@ func (a *Agent) report(ctx context.Context, task string) (string, error) {
 			}
 		}
 	}
+	if ctx.Err() != nil {
+		return "", ctx.Err() // stopped before it wrote one: not a failure
+	}
 	return "", errors.New("the subagent gave no report")
 }
 

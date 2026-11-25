@@ -164,6 +164,8 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `/review` | A fresh-eyes review in a reviewer subagent: a verdict, then findings by severity and kind, each with file:line, what goes wrong, a fix and a confidence. It changes nothing. |
 | `/init` | Writes a `KYRO.md` for the project. |
 
+A command that limits what the model may use (/plan reads, runs only `git` and `ls`, and writes only its plan file; /review reads and runs `git`) tells the model those limits before it starts, and a refused call says which tool to use instead (`read_file` for `cat`, `glob` for `find`, `grep_search` for `grep`). The command menu shows what to type after each one and what it does with nothing.
+
 Commits, pushes and pull requests need no command: ask in your own words, and Kyro follows its built-in git skill (status and diff first, secrets and build output left out, files staged by name, a message in the project's style, never a force-push or a push you did not ask for).
 
 **Session commands**
@@ -183,7 +185,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/resume` | Opens an earlier session. |
 | `/new` | Starts a clean session. |
 | `/export` | Saves the conversation as Markdown. |
-| `/memory`, `/jobs`, `/mcp`, `/skills`, `/guides`, `/hooks`, `/plugins` | What is loaded and running. |
+| `/memory`, `/jobs`, `/mcp`, `/skills`, `/guides`, `/hooks`, `/plugins` | What is loaded and running. `/jobs stop 3` stops one job or agent, `/jobs stop all` every one running. |
 | `/help` | Keys and commands. |
 
 ## Keys
@@ -245,7 +247,9 @@ While a task list or a workflow runs, it stays pinned above the input: each step
 
 Click, arrow keys or Tab choose, Enter folds the phases, `s` twice stops the chosen agent or job (the first asks), Esc goes back. What happened meanwhile follows in the conversation, in order.
 
-**Talk to Kyro while it works.** A message you send during a turn reaches the model at its next step: it answers a question and carries on, or follows a change. When it is waiting for a subagent, it stops waiting to answer you, and the subagent goes on in the background.
+**Talk to Kyro while it works.** A message you send during a turn reaches the model at its next step: it answers a question and carries on, or follows a change. When it is waiting for a subagent or for the plan's review, it stops waiting to answer you, and the agents go on in the background; the review is picked up where it was, not started again.
+
+**Stop what you name.** Ask it to stop the workflow and it ends there: the agents and jobs the workflow started stop with it, the files stay as they are, and the workflow shows as stopped in its phase. Ask it to stop an agent, a job, or everything, and it does, saying what it stopped. The model cannot stop a workflow on its own: without your words asking for it, you are asked first. You can also stop work yourself: `s` twice in the work view, `/jobs stop 3`, or `/jobs stop all`.
 
 **Every agent is tracked.** Each subagent, waited for or in the background, gets an id (agent 3) in the work view, where you can watch it and stop it, and the model checks or stops it with `jobs`. A task is not finished while an agent it needs is still working: if the turn ends first, the last line says what is still working, and Kyro carries on by itself when it ends (not after you stop it with Esc, until you write again).
 

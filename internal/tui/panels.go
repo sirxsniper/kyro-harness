@@ -131,7 +131,11 @@ func (m *model) runningPanel(inWorkflow bool) string {
 	if agents > 0 {
 		sum = append(sum, plural1(agents, "agent", "agents"))
 	}
-	head := spread(sAccent.Bold(true).Render("RUNNING")+"  "+sDim.Render(strings.Join(sum, " · ")), sFaint.Render("tab: the work"), inner)
+	title := sAccent.Bold(true).Render("RUNNING")
+	if jobs+agents == 0 {
+		title = sDim.Bold(true).Render("JUST ENDED") // shown a few seconds, then gone
+	}
+	head := spread(title+"  "+sDim.Render(strings.Join(sum, " · ")), sFaint.Render("tab: the work"), inner)
 	return panel(append([]string{head}, rows...), m.width)
 }
 

@@ -193,3 +193,99 @@ func TestPlanFileApprovedDuringThePlanPhase(t *testing.T) {
 		t.Fatalf("%+v", wf)
 	}
 }
+
+// The user writes while the plan is reviewed: the wait ends so the model can
+// answer, the review goes on, and the next call waits for the same agents
+// instead of starting the round again. A plan changed meanwhile voids that
+// round and starts it afresh.
+func TestPlanReviewWaitEndsWhenTheUserWrites(t *testing.T) {
+	env, asked := planEnv(t)
+	env.BG = NewBackground()
+	release := make(chan struct{})
+	var mu sync.Mutex
+	started := 0
+	env.StartAgent = func(role, task string) (BackgroundItem, error) {
+		mu.Lock()
+		started++
+		mu.Unlock()
+		rep := "Verdict: Ready\nNo findings."
+		if role == "critic" {
+			rep = "Could not break it: tried empty input."
+		}
+		return env.BG.StartAgentWith(AgentStart{Role: role, Task: task, Inline: true}, func(ctx context.Context, p Progress) (string, error) {
+			select {
+			case <-release:
+				return rep, nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}), nil
+	}
+	wrote := make(chan struct{})
+	env.UserSignal = func() <-chan struct{} { return wrote }
+	plan := filepath.Join(env.Root, PlansDir, "x.md")
+	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes.\n"), 0o644)
+
+	close(wrote) // the user has written
+	r := approve(env)
+	if !r.IsError || r.Display != "plan review round 1 still running · the user wrote" || !strings.Contains(r.Content, "reviewer (agent 1), critic (agent 2)") || !strings.Contains(r.Content, "answer them first") {
+		t.Fatalf("the wait ends for the user: %s / %s", r.Display, r.Content)
+	}
+	for _, id := range []int{1, 2} {
+		if it, _ := env.BG.Get(id); !it.Running || it.Inline {
+			t.Fatalf("agent %d goes on in the background: %+v", id, it)
+		}
+	}
+	// Answered; the plan is unchanged: the same agents are waited for.
+	env.UserSignal = func() <-chan struct{} { return make(chan struct{}) }
+	close(release)
+	r = approve(env)
+	if started != 2 || r.IsError || len(*asked) != 1 || !strings.Contains((*asked)[0].Text, "a fresh reviewer and a critic found nothing to fix") {
+		t.Fatalf("waited for the same review (%d agents started): %s / %+v", started, r.Content, *asked)
+	}
+}
+
+func TestPlanChangedDuringAnInterruptedReviewStartsItAgain(t *testing.T) {
+	env, _ := planEnv(t)
+	env.BG = NewBackground()
+	var mu sync.Mutex
+	var tasks []string
+	env.StartAgent = func(role, task string) (BackgroundItem, error) {
+		mu.Lock()
+		tasks = append(tasks, role)
+		n := len(tasks)
+		mu.Unlock()
+		return env.BG.StartAgentWith(AgentStart{Role: role, Task: task, Inline: true}, func(ctx context.Context, p Progress) (string, error) {
+			if n <= 2 { // the first round never finishes on its own
+				<-ctx.Done()
+				return "", ctx.Err()
+			}
+			if role == "critic" {
+				return "Could not break it.", nil
+			}
+			return "Verdict: Ready\nNo findings.", nil
+		}), nil
+	}
+	wrote := make(chan struct{})
+	close(wrote)
+	env.UserSignal = func() <-chan struct{} { return wrote }
+	plan := filepath.Join(env.Root, PlansDir, "x.md")
+	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes.\n"), 0o644)
+	if r := approve(env); !strings.Contains(r.Display, "still running") {
+		t.Fatalf("interrupted: %s", r.Content)
+	}
+	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes, and say so.\n"), 0o644)
+	env.UserSignal = func() <-chan struct{} { return make(chan struct{}) }
+	r := approve(env)
+	if r.IsError || len(tasks) != 4 {
+		t.Fatalf("a new round 1 for the changed plan (%v): %s", tasks, r.Content)
+	}
+	for _, id := range []int{1, 2} {
+		if it, _ := env.BG.Get(id); it.Running {
+			t.Fatalf("the void round's agent %d was stopped", id)
+		}
+	}
+	if rv := env.State.planReview(".kyro/plans/x.md"); rv.round != 1 {
+		t.Fatalf("still round 1, not 2: %d", rv.round)
+	}
+}

@@ -589,8 +589,18 @@ func (m *model) jobDetail(j tools.BackgroundItem, w, h int) []string {
 		out = append(out, sWhite.Render(l))
 	}
 	out = append(out, "", caps("latest output")+sFaint.Render("  "+j.Log))
-	tail := strings.Split(strings.TrimRight(tools.ShellTail(j, max(h-len(out)-1, 3)), "\n"), "\n")
-	for _, l := range tail {
+	text := strings.TrimRight(tools.ShellTail(j, max(h-len(out)-1, 3)), "\n")
+	if strings.TrimSpace(text) == "" {
+		word := "no output yet"
+		if !j.Running {
+			word = "it printed nothing"
+		}
+		out = append(out, sFaint.Render(word))
+	}
+	for _, l := range strings.Split(text, "\n") {
+		if text == "" {
+			break
+		}
 		out = append(out, sDim.Render(truncate(untab(l), w)))
 	}
 	if len(out) > h {

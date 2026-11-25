@@ -294,6 +294,13 @@ func toolLook(tool string) (string, lipgloss.TerminalColor) {
 // which the screen cannot measure, so tabs would break the layout.
 func untab(s string) string { return strings.ReplaceAll(s, "\t", "    ") }
 
+// notFailure is a result the model must act on that is not a failure: a
+// plan review's findings or a review still running, and the user's own
+// choice to keep the checks or the workflow.
+func notFailure(display string) bool {
+	return strings.HasPrefix(display, "plan review") || display == "checks kept" || display == "workflow kept"
+}
+
 // renderToolEnd prints a finished tool call with a short preview.
 func renderToolEnd(e agent.Event, width int, expanded bool) string {
 	e.Diff, e.Output, e.Display, e.Summary = untab(e.Diff), untab(e.Output), untab(e.Display), untab(e.Summary)
@@ -302,7 +309,10 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 		indent = "  " + sDim.Render(glyphPipe+" "+e.Sub) + " "
 	}
 	icon, col := toolLook(e.Tool)
-	if e.IsError {
+	switch {
+	case e.IsError && notFailure(e.Display):
+		icon, col = "?", cWarn
+	case e.IsError:
 		icon, col = glyphFail, cBad
 	}
 	st := lipgloss.NewStyle().Foreground(col)

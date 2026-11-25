@@ -115,7 +115,19 @@ func (a *Agent) startAgent(role, task string, inline bool) (tools.BackgroundItem
 		phase = wf.Phase
 	}
 	run := a.newRun(role, task, !inline)
-	it := a.bg.StartAgentWith(tools.AgentStart{Role: role, Task: task, Phase: phase, Inline: inline}, func(ctx context.Context, p tools.Progress) (string, error) {
+	it := a.bg.StartAgentWith(tools.AgentStart{Role: role, Task: task, Phase: phase, Inline: inline}, func(ctx context.Context, p tools.Progress) (rep string, err error) {
+		// Every way out ends its record, so the work view never shows a
+		// stopped agent as running or as failed.
+		defer func() {
+			recErr := err
+			if ctx.Err() != nil { // stopped, whatever it managed to write
+				recErr = ctx.Err()
+				if err != nil {
+					err = ctx.Err()
+				}
+			}
+			a.endRun(run, rep, recErr)
+		}()
 		slots, err := a.subagentSlots(role)
 		if err != nil {
 			return "", err
@@ -123,20 +135,21 @@ func (a *Agent) startAgent(role, task string, inline bool) (tools.BackgroundItem
 		select {
 		case slots <- struct{}{}:
 		default:
-			p.Waiting("waiting for a free subagent slot")
+			const wait = "waiting for a free subagent slot"
+			p.Waiting(wait)
+			a.runActivity(run, wait)
 			select {
 			case slots <- struct{}{}:
 			case <-ctx.Done():
 				return "", ctx.Err()
 			}
 			p.Waiting("")
+			a.runActivity(run, "")
 		}
 		defer func() { <-slots }()
 		c := a.child(role, &trackedUI{bgUI: bgUI{parent: a.ui, role: role, p: p, run: run, owner: a}})
 		a.runChild(run, c)
-		rep, err := c.report(ctx, task)
-		a.endRun(run, rep, err)
-		return rep, err
+		return c.report(ctx, task)
 	})
 	a.crewMu.Lock()
 	run.BgID = it.ID

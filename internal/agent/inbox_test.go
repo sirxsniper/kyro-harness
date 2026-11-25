@@ -304,3 +304,51 @@ func TestUserWordsTakeTheInbox(t *testing.T) {
 		t.Fatalf("words = %q", got)
 	}
 }
+
+// With one subagent slot, the second agent waits for it and says so; when
+// both are stopped, the records the work view shows say stopped, never
+// running or failed.
+func TestStoppedAgentsReadAsStopped(t *testing.T) {
+	s := newCrewServer()
+	a, _ := newTestAgent(t, s.serve(t), permission.Full, &recUI{}, true)
+	a.SetSubagents(1)
+	first, err := a.startAgent("critic", "break it", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-s.started
+	second, err := a.startAgent("reviewer", "review it", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		runs := a.Runs()
+		if len(runs) == 2 && runs[1].Activity == "waiting for a free subagent slot" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the second agent says it waits for a slot: %+v", runs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	a.StopBackground(second.ID)
+	a.StopBackground(first.ID)
+	waitEnded(t, a, first.ID)
+	waitEnded(t, a, second.ID)
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		runs := a.Runs()
+		ok := len(runs) == 2
+		for _, r := range runs {
+			ok = ok && r.State == "stopped" && !r.Ended.IsZero() && r.Activity == ""
+		}
+		if ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("both read as stopped: %+v", runs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

@@ -417,7 +417,9 @@ func stopWorkflow(ctx context.Context, env *Env, args map[string]any) Result {
 	s.Workflow.Phase = "done"
 	s.mu.Unlock()
 	for _, it := range running {
-		env.bg().Wait(context.Background(), it.ID, 5*time.Second)
+		if got, _, _ := env.bg().Wait(context.Background(), it.ID, 5*time.Second); !got.Running {
+			env.bg().MarkSeen(it.ID) // told in this result: no wake, no second note
+		}
 	}
 	msg := fmt.Sprintf("The workflow is stopped in the %s phase (%s).", in, reason)
 	display := "stopped · " + in

@@ -25,6 +25,12 @@ type planReview struct {
 	round int    // rounds run
 	sum   string // the plan's content when it passed ("" until it does)
 	last  string // the latest findings, for the next round to check
+
+	// A round still running when the user wrote: its agents, their roles,
+	// and the plan they review. The next call waits for them again.
+	pending      []BackgroundItem
+	pendingRoles []string
+	pendingSum   string
 }
 
 var planReviewsMu sync.Mutex
@@ -56,58 +62,91 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 	if rv.sum == sum {
 		return true, "Reviewed before you see it: the last review found it ready.", Result{}
 	}
-	if rv.round >= maxPlanRounds {
+	resuming := len(rv.pending) > 0 && rv.pendingSum == sum
+	if !resuming && rv.round >= maxPlanRounds {
 		if rv.last != "" {
 			return true, "Reviewed " + fmt.Sprint(rv.round) + " times; the last review still notes:\n" + firstLines(rv.last, 6), Result{}
 		}
 		return true, "", Result{}
 	}
-	rv.round++
+	var started []BackgroundItem
+	var roles []string
 	round := rv.round
-	if env.StartAgent == nil {
-		return selfReview(rv, round, where, again, sum)
+	if resuming {
+		// The round the user interrupted: wait for the same agents again.
+		started, roles = rv.pending, rv.pendingRoles
+	} else {
+		if len(rv.pending) > 0 { // the plan changed while it was reviewed: that round is void
+			for _, it := range rv.pending {
+				env.bg().Stop(it.ID, "Kyro")
+				env.bg().MarkSeen(it.ID)
+			}
+			rv.round--
+		}
+		rv.pending, rv.pendingRoles, rv.pendingSum = nil, nil, ""
+		rv.round++
+		round = rv.round
+		if env.StartAgent == nil {
+			return selfReview(rv, round, where, again, sum)
+		}
+		plan := where
+		if strings.HasPrefix(where, "the plan below") {
+			plan = "the plan below"
+		}
+		roles = []string{"reviewer"}
+		tasks := []string{planReviewerTask(plan, text, where, rv.last, round)}
+		if round == 1 {
+			roles = append(roles, "critic")
+			tasks = append(tasks, planCriticTask(plan, text, where))
+		}
+		for i, role := range roles {
+			it, err := env.StartAgent(role, tasks[i])
+			if err != nil {
+				for _, s := range started {
+					env.bg().Stop(s.ID, "Kyro")
+				}
+				if strings.Contains(err.Error(), "turned off") {
+					return selfReview(rv, round, where, again, sum)
+				}
+				rv.round--
+				return false, "", errResult("could not start the plan's %s: %v", role, err)
+			}
+			started = append(started, it)
+		}
 	}
-	plan := where
-	if strings.HasPrefix(where, "the plan below") {
-		plan = "the plan below"
-	}
-	reviewTask := planReviewerTask(plan, text, where, rv.last, round)
 	type out struct {
 		role, report string
 		id           int
-		err          error
 	}
-	roles := []string{"reviewer"}
-	tasks := []string{reviewTask}
-	if round == 1 {
-		roles = append(roles, "critic")
-		tasks = append(tasks, planCriticTask(plan, text, where))
-	}
-	var started []BackgroundItem
-	for i, role := range roles {
-		it, err := env.StartAgent(role, tasks[i])
-		if err != nil {
-			for _, s := range started {
-				env.bg().Stop(s.ID, "Kyro")
-			}
-			if strings.Contains(err.Error(), "turned off") {
-				return selfReview(rv, round, where, again, sum)
-			}
-			rv.round--
-			return false, "", errResult("could not start the plan's %s: %v", role, err)
-		}
-		started = append(started, it)
+	var signal <-chan struct{}
+	if env.UserSignal != nil {
+		signal = env.UserSignal()
 	}
 	results := make([]out, len(started))
 	for i, it := range started {
-		got, _, err := env.bg().WaitFor(ctx, it.ID, 0, nil)
+		got, why, err := env.bg().WaitFor(ctx, it.ID, 0, signal)
 		if err != nil { // the turn was stopped: so is the review
 			for _, s := range started {
 				env.bg().Stop(s.ID, "the user")
 				env.bg().MarkSeen(s.ID)
 			}
+			rv.pending, rv.pendingRoles, rv.pendingSum = nil, nil, ""
 			rv.round--
 			return false, "", errResult("the plan review was stopped")
+		}
+		if why == "signal" {
+			// The user wrote: the review goes on in the background while
+			// the model answers them.
+			rv.pending, rv.pendingRoles, rv.pendingSum = started, roles, sum
+			for _, s := range started {
+				env.bg().Detach(s.ID)
+			}
+			var who []string
+			for j, s := range started {
+				who = append(who, fmt.Sprintf("%s (agent %d)", roles[j], s.ID))
+			}
+			msg := fmt.Sprintf("The plan review (round %d of %d) is still running: %s. The user wrote while you waited: answer them first, in a short reply. Then, if the plan is unchanged, %s to go on waiting for this review (it is not started again). If they asked to stop, stop: workflow action stop for a workflow, or jobs stop with these agents' numbers.", round, maxPlanRounds, strings.Join(who, ", "), again)
+			return false, "", Result{Content: msg, Display: fmt.Sprintf("plan review round %d still running · the user wrote", round), IsError: true}
 		}
 		env.bg().MarkSeen(it.ID)
 		results[i] = out{role: roles[i], id: it.ID, report: strings.TrimSpace(got.Report)}
@@ -115,6 +154,7 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 			results[i].report = fmt.Sprintf("(%s: %s)", got.State, strings.TrimSpace(got.Report))
 		}
 	}
+	rv.pending, rv.pendingRoles, rv.pendingSum = nil, nil, ""
 	clean := reviewerReady(results[0].report)
 	if round == 1 && len(results) > 1 {
 		clean = clean && criticClean(results[1].report)

@@ -254,3 +254,15 @@ func TestStoppedWorkflowReadsAsStopped(t *testing.T) {
 		}
 	}
 }
+
+// A plan review's findings are work to do, not a failure: no red cross.
+func TestPlanReviewResultIsNotDrawnAsAFailure(t *testing.T) {
+	out := ansi.Strip(renderToolEnd(agent.Event{Tool: "approve_plan", Summary: ".kyro/plans/x.md", Display: "plan review round 1 · 3 findings", IsError: true}, 100, false))
+	if strings.Contains(out, "✗") || !strings.Contains(out, "? Approve") {
+		t.Fatalf("findings: %q", out)
+	}
+	out = ansi.Strip(renderToolEnd(agent.Event{Tool: "run_shell_command", Summary: "false", Display: "exit 1", IsError: true}, 100, false))
+	if !strings.Contains(out, "✗") {
+		t.Fatalf("a failed command still shows as failed: %q", out)
+	}
+}
