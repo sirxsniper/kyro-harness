@@ -556,3 +556,50 @@ func TestPlanRunsOnlyTheProjectsChecks(t *testing.T) {
 		t.Fatalf("custom checks are refused: %q", r)
 	}
 }
+
+// A reply that ends by announcing work it does not do is caught; closing
+// words, questions and offers that wait for the user are not.
+func TestAnnouncedWork(t *testing.T) {
+	for _, s := range []string{
+		"I'll start by exploring the project structure to understand what we're working with. Let me check the files",
+		"Let me check the tests.",
+		"Now I'll run the suite:",
+		"OK, let me look at store.py",
+		"Found the bug. I'm going to fix it in cli.py.",
+	} {
+		if !announcesWork(s) {
+			t.Errorf("announces work: %q", s)
+		}
+	}
+	for _, s := range []string{
+		"Added the command; all 12 tests pass.",
+		"Let me know if you want anything else.",
+		"Not done: the commit. Say the word and I'll commit it.",
+		"If you like, I'll add tests for the empty store.",
+		"Should I run the full suite now?",
+		"Done. I'll leave the README as it is, since nothing in it changes.",
+		"Let me check the files? No: they are fine.",
+	} {
+		if announcesWork(s) {
+			t.Errorf("does not announce work: %q", s)
+		}
+	}
+}
+
+// Told once, the model carries on; it is not told twice in a turn.
+func TestAnnouncedWorkIsToldOnce(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{
+		"I'll start by exploring the project. Let me check the files",
+		call("glob", map[string]string{"pattern": "*"}),
+		"Let me check the files",
+	}, &seen)
+	defer srv.Close()
+	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	if err := a.Run(context.Background(), "add a done command"); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 3 || !strings.Contains(fmt.Sprint(seen[1]), "you called no tool, so nothing happened") {
+		t.Fatalf("told once, then it carried on (%d requests)", len(seen))
+	}
+}

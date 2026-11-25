@@ -52,6 +52,7 @@ var builtinGuides = []struct{ ID, What string }{
 	{"verify-fails", "verify failed 3 times in one task"},
 	{"task-list-update", "the task list not updated for a while"},
 	{"task-list-open", "about to finish with items of the task list not done"},
+	{"announced", "about to finish right after saying what it would do next"},
 	{"request", "the user's request repeated, word for word, in a long task"},
 	{"correction", "the user says an earlier change did not work"},
 	{"git-skill", "git work asked for, or done, without the git skill"},
@@ -377,6 +378,37 @@ func (a *Agent) guideAfterStep(readOnly bool) string {
 	return noteBlock(texts)
 }
 
+// announced is a last sentence that starts work it then does not do: "Let
+// me check the files", "I'll start by exploring the project".
+var announced = regexp.MustCompile(`(?i)^(?:ok(?:ay)?[,.]?\s+|now[,]?\s+|first[,]?\s+|next[,]?\s+|so[,]?\s+)?(?:let me|let's|i'll|i will|i'm going to|i am going to)\s+(?:now\s+|first\s+|quickly\s+)?(?:start|begin|check|look|read|explore|examine|inspect|run|open|search|find|see|take a look|investigate|review|test|try|fix|update|edit|write|create|add|implement|make|build|analy[sz]e|verify|go through|dig)\b`)
+
+var sentenceEnd = regexp.MustCompile(`[.!?…:]+\s+|\n+`)
+
+// announcesWork reports a reply whose last sentence announces work it does
+// not do: never a question, "let me know", or an offer that waits for the
+// user ("say the word and I'll commit", "if you like, I'll …").
+func announcesWork(reply string) bool {
+	text := strings.TrimSpace(reply)
+	if text == "" || strings.HasSuffix(text, "?") {
+		return false
+	}
+	// The last sentence: split where a stop is followed by a space or a
+	// line ends, never inside a name such as cli.py.
+	parts := sentenceEnd.Split(text, -1)
+	last := ""
+	for i := len(parts) - 1; i >= 0 && last == ""; i-- {
+		last = strings.TrimSpace(parts[i])
+	}
+	last = strings.TrimSpace(strings.TrimLeft(last, "-*•> "))
+	low := strings.ToLower(last)
+	for _, cond := range []string{"let me know", " if ", "if you", "when you", "once you", "say the word", "should you", "would you", "unless", "after you"} {
+		if strings.Contains(" "+low, cond) {
+			return false
+		}
+	}
+	return announced.MatchString(last)
+}
+
 // guideFinish is said when the model is about to finish its turn: the task
 // list items not done and the user's finish guides ("" when nothing).
 func (a *Agent) guideFinish(reply string) string {
@@ -390,6 +422,10 @@ func (a *Agent) guideFinish(reply string) string {
 	a.guide.mu.Unlock()
 	if strings.HasSuffix(strings.TrimSpace(reply), "?") {
 		return "" // it stopped to ask the user something
+	}
+	if announcesWork(reply) {
+		a.fire(guideNote{id: "announced", label: "said what it would do, then stopped",
+			text: "Your reply ends by saying what you will do next, but you called no tool, so nothing happened and the turn would end here. Do it now with your tools; if the task is in fact done, end with what was done instead."})
 	}
 	todos, _ := a.state.Snapshot()
 	var open []string
