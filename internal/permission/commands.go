@@ -1446,6 +1446,42 @@ func (cl *classifier) chperm(args []arg, sc *scope) result {
 	return r
 }
 
+// scratchGit reports a git command that only puts back or removes files in
+// a working copy inside Kyro's scratch folder: checkout -- <paths>, restore
+// of the files, clean. Nothing that moves a branch or rewrites history is
+// counted (a copy of a project with linked worktrees shares the real
+// repository's history), nor a repository named some other way (GIT_DIR and
+// friends in the line or the environment).
+func (cl *classifier) scratchGit(sub string, rest []arg, sc *scope) bool {
+	if !sc.known || !cl.pe.inScratch(sc.cwd) || cl.scan == nil || cl.scan.poisoned {
+		return false
+	}
+	for name := range cl.scan.sets {
+		if strings.HasPrefix(name, "GIT_") {
+			return false
+		}
+	}
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"} {
+		if _, set := os.LookupEnv(name); set {
+			return false
+		}
+	}
+	for _, a := range rest {
+		if !a.known {
+			return false
+		}
+	}
+	switch sub {
+	case "clean":
+		return true
+	case "restore":
+		return !anyFlag(rest, "S", "--staged")
+	case "checkout":
+		return anyArg(rest, "--") && !anyFlag(rest, "fbBm", "--force", "--orphan", "--detach", "--merge")
+	}
+	return false
+}
+
 // Git configuration keys that make git run other programs.
 var riskyGitKeys = []string{
 	"alias.", "pager", "editor", "sshcommand", "fsmonitor", "hookspath", "askpass", "gitproxy",
@@ -1476,6 +1512,7 @@ func riskyGitConfig(a arg) bool {
 
 func (cl *classifier) git(args []arg, cx *cmdCtx) result {
 	sc := *cx.sc
+	redirected := false // --git-dir and the like: the repository is elsewhere
 	i := 0
 	for i < len(args) {
 		a := args[i]
@@ -1512,7 +1549,12 @@ func (cl *classifier) git(args []arg, cx *cmdCtx) result {
 			i++
 			continue
 		case v == "--git-dir" || v == "--work-tree" || v == "--namespace" || v == "--super-prefix":
+			redirected = true
 			i += 2
+			continue
+		case strings.HasPrefix(v, "--git-dir=") || strings.HasPrefix(v, "--work-tree=") || strings.HasPrefix(v, "--namespace="):
+			redirected = true
+			i++
 			continue
 		case strings.HasPrefix(v, "-"):
 			i++
@@ -1647,6 +1689,9 @@ func (cl *classifier) git(args []arg, cx *cmdCtx) result {
 		if contains(restVals, "fill") || contains(restVals, "get") {
 			r.cat = CatSecrets
 		}
+	}
+	if (r.cat == CatDiscard || r.cat == CatDelete) && !redirected && cl.scratchGit(sub, rest, &sc) {
+		r.cat = CatShell // a throwaway copy in Kyro's scratch folder
 	}
 	return r
 }

@@ -147,3 +147,38 @@ func TestScratchVariableSetByTheLineIsNotTrusted(t *testing.T) {
 		t.Errorf("plain use: %+v", v)
 	}
 }
+
+// A throwaway copy of the project in the scratch folder: putting its files
+// back or cleaning it asks nothing; moving its branches or reaching the real
+// repository still does.
+func TestScratchCopyGit(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "code", "app")
+	scratch := filepath.Join(home, ".kyro", "tmp", "app", "scratch")
+	os.MkdirAll(root, 0o755)
+	os.MkdirAll(filepath.Join(scratch, "copy"), 0o700)
+	os.Symlink(root, filepath.Join(scratch, "proj"))
+	auto := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch}
+	for _, cmd := range []string{
+		`git -C "$KYRO_TMP/copy" checkout -- notes/store.py`,
+		`cd "$KYRO_TMP/copy" && git checkout HEAD -- . && git clean -fd`,
+		`git -C $KYRO_TMP/copy restore notes/cli.py`,
+	} {
+		if v := auto.Shell(cmd); v.Decision != Allow {
+			t.Errorf("Auto should allow %q: %+v", cmd, v)
+		}
+	}
+	for _, cmd := range []string{
+		`git checkout -- notes/store.py`,                                       // the project itself
+		`git -C "$KYRO_TMP/proj" checkout -- .`,                                // a link into the project
+		`git -C "$KYRO_TMP/copy" reset --hard`,                                 // moves a branch
+		`git -C "$KYRO_TMP/copy" checkout -B main -- .`,                        // makes a branch
+		`git -C "$KYRO_TMP/copy" --work-tree=` + root + ` checkout -- .`,       // the project's files
+		`GIT_DIR=` + root + `/.git git -C "$KYRO_TMP/copy" checkout -- .`,      // the project's repository
+		`export GIT_WORK_TREE=` + root + `; git -C "$KYRO_TMP/copy" clean -fd`, // set earlier in the line
+	} {
+		if v := auto.Shell(cmd); v.Decision == Allow {
+			t.Errorf("Auto should not allow %q: %+v", cmd, v)
+		}
+	}
+}
