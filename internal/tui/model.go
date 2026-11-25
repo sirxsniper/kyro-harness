@@ -109,10 +109,17 @@ type permState struct {
 	sel    int
 	typing bool
 	text   string
+	shown  time.Time // keys sooner than boxSettle after this were typed before it showed
 }
+
+// boxSettle is how long a question or permission box ignores keys after it
+// appears: they were typed before anyone could read it (a message being
+// written), so they go on into that message instead of answering the box.
+var boxSettle = 600 * time.Millisecond
 
 type askState struct {
 	q      tools.Question
+	shown  time.Time
 	reply  chan string
 	sel    int
 	typing bool
@@ -123,7 +130,7 @@ type askState struct {
 // newAsk opens a question: on the recommended option, or straight in the
 // text field when there are no options.
 func newAsk(q tools.Question, reply chan string) *askState {
-	a := &askState{q: q, reply: reply, field: textinput.New()}
+	a := &askState{q: q, reply: reply, field: textinput.New(), shown: time.Now()}
 	a.field.Placeholder = "Type your answer"
 	a.field.Prompt = ""
 	a.field.CharLimit = 4000
@@ -236,7 +243,7 @@ func (m *model) nextQuestion() {
 	m.waiting = m.waiting[1:]
 	switch q := next.(type) {
 	case permMsg:
-		m.perm = &permState{req: q.req, reply: q.reply}
+		m.perm = &permState{req: q.req, reply: q.reply, shown: time.Now()}
 	case askMsg:
 		m.ask = newAsk(q.q, q.reply)
 	}
@@ -515,7 +522,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.waiting = append(m.waiting, msg)
 			return m, nil
 		}
-		m.perm = &permState{req: msg.req, reply: msg.reply}
+		m.perm = &permState{req: msg.req, reply: msg.reply, shown: time.Now()}
 		call := m.alertAsk("Allow it? " + truncate(msg.req.Summary, 80))
 		if m.work != nil {
 			return m, tea.Batch(call, m.closeWork()) // the question needs the conversation screen
@@ -595,6 +602,12 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.lastActive = time.Now()
 		if m.work != nil && m.perm == nil && m.ask == nil {
 			return m, m.keyWork(msg)
+		}
+		if m.perm != nil && time.Since(m.perm.shown) < boxSettle || m.ask != nil && time.Since(m.ask.shown) < boxSettle {
+			if msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace || msg.Type == tea.KeyBackspace {
+				m.ta, _ = m.ta.Update(msg) // into the message being written, kept for after
+			}
+			return m, nil
 		}
 		if m.perm != nil {
 			return m, m.keyPermission(msg)

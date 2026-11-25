@@ -134,3 +134,41 @@ func TestDesktopNotificationOnLinux(t *testing.T) {
 		t.Fatalf("notify-send got %q (%v)", b, err)
 	}
 }
+
+// Keys typed as a box opens go into the message being written; they never
+// answer a box nobody has read. After the settle time they answer it.
+func TestBoxIgnoresKeysTypedAsItOpens(t *testing.T) {
+	old := boxSettle
+	boxSettle = 600 * time.Millisecond
+	defer func() { boxSettle = old }()
+	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
+	m.Update(teaSize(100, 30))
+	reply := make(chan agent.PermissionAnswer, 1)
+	m.Update(permMsg{req: agent.PermissionRequest{Summary: "rm -rf build"}, reply: reply})
+	for _, r := range "1n y" {
+		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	select {
+	case ans := <-reply:
+		t.Fatalf("a box answered by keys typed before it showed: %+v", ans)
+	default:
+	}
+	if m.perm == nil || m.perm.typing || m.perm.sel != 0 {
+		t.Fatalf("the box is untouched: %+v", m.perm)
+	}
+	if got := m.ta.Value(); got != "1n y" {
+		t.Fatalf("the typing went on into the message: %q", got)
+	}
+	m.perm.shown = time.Now().Add(-time.Second)
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("1")})
+	select {
+	case ans := <-reply:
+		if !ans.Allow {
+			t.Fatalf("1 is yes: %+v", ans)
+		}
+	default:
+		t.Fatal("after the settle time keys answer the box")
+	}
+}
