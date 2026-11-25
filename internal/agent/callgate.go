@@ -45,10 +45,10 @@ func (g *callGate) feed(s string) string {
 }
 
 // end is what is still to show when the reply ends: the held text, and what
-// followed a tag if no tool call was read from it.
-func (g *callGate) end(calls int) string {
+// followed a tag unless a call was read from it or it was cut off.
+func (g *callGate) end(hide bool) string {
 	out := g.held
-	if g.cut && calls == 0 {
+	if g.cut && !hide {
 		out += g.rest
 	}
 	g.held, g.rest, g.cut = "", "", false

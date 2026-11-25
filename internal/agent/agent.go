@@ -127,7 +127,6 @@ type Config struct {
 	Subagent       *Model // used for reviewer, critic and explorer; defaults to Main
 	Effort         string
 	ContextLimit   int // use at most this much of the window (0: all of it)
-	MaxOutput      int
 	Mode           permission.Mode
 	Rules          permission.Rules
 	AllowDisasters bool
@@ -229,9 +228,6 @@ func (a *Agent) Subagents() int {
 func New(cfg Config, ui UI) *Agent {
 	if cfg.MaxSteps == 0 {
 		cfg.MaxSteps = 200
-	}
-	if cfg.MaxOutput == 0 {
-		cfg.MaxOutput = 32768
 	}
 	if cfg.Shell == "" {
 		cfg.Shell = tools.DefaultShell()
@@ -339,9 +335,6 @@ func (a *Agent) SetEffort(e string) {
 	a.cfg.Effort = e
 	a.mu.Unlock()
 }
-
-// SetMaxOutput changes the longest reply asked for.
-func (a *Agent) SetMaxOutput(n int) { a.cfg.MaxOutput = n }
 
 // Effort returns the reasoning effort.
 func (a *Agent) Effort() string {
@@ -570,6 +563,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		a.add(msg)
 	}
 	gates := 0
+	cuts := 0         // replies in a row cut off at the output limit
 	reminded := false // the model was told about background work as it tried to finish
 	for step := 0; step < a.cfg.MaxSteps; step++ {
 		if err := a.maybeCompact(ctx); err != nil && ctx.Err() == nil {
@@ -626,7 +620,26 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			a.ui.Event(a.endEvent(true))
 			return nil
 		}
+		cutNoteText := ""
+		if res.FinishReason == "length" {
+			cut := cutCalls(res)
+			cuts++
+			cutNoteText = cutNote(cut)
+			a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: cutNotice(cut)})
+			a.cfg.Log.Event("cut_off", map[string]any{"calls": cut})
+		} else {
+			cuts = 0
+		}
 		a.add(provider.Message{Role: "assistant", Content: res.Content, ReasoningContent: res.Reasoning, ToolCalls: res.ToolCalls})
+		if cutNoteText != "" && len(res.ToolCalls) == 0 {
+			if cuts >= 3 {
+				a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: "Three replies in a row reached the server's output limit; stopped here. Say \"continue\" to go on."})
+				a.ui.Event(a.endEvent(false))
+				return nil
+			}
+			a.add(provider.Message{Role: "user", Content: cutNoteText})
+			continue
+		}
 		if len(res.ToolCalls) == 0 {
 			if a.sub == "" && !readOnly && a.state.Unverified() && !notVerifiedSaid(res.Content) && gates < 2 {
 				gates++
@@ -674,6 +687,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		wg.Wait()
 		if block := a.guideAfterStep(readOnly); block != "" && len(outs) > 0 {
 			appendNote(&outs[len(outs)-1], block)
+		}
+		if cutNoteText != "" && len(outs) > 0 {
+			appendNote(&outs[len(outs)-1], "\n\n"+cutNoteText)
 		}
 		var images []tools.Image
 		for i := range outs {
@@ -812,7 +828,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		a.ui.Event(Event{Kind: EvStats, Stats: st})
 		return nil, err
 	}
-	if t := gate.end(len(res.ToolCalls)); t != "" {
+	if t := gate.end(len(res.ToolCalls) > 0 || res.FinishReason == "length"); t != "" {
 		a.ui.Event(Event{Kind: EvText, Text: t, Sub: a.sub})
 	}
 	a.ui.Event(Event{Kind: EvReplyDone, Sub: a.sub})
@@ -909,16 +925,10 @@ func waitText(d time.Duration) string {
 	return fmt.Sprintf("%d min %d s", s/60, s%60)
 }
 
-func (a *Agent) maxTokens() int {
-	n := a.cfg.MaxOutput
-	if mo := a.cfg.Main.Info.MaxOutput; mo > 0 && n > mo {
-		n = mo
-	}
-	if c := a.window(); n > c/4 {
-		n = c / 4
-	}
-	return n
-}
+// maxTokens is the max_tokens sent: the largest reply the server reports in
+// /models, or none (0), and the server applies its own. Kyro never sets a
+// smaller cap of its own: a reply cut short stops in the middle of its work.
+func (a *Agent) maxTokens() int { return a.cfg.Main.Info.MaxOutput }
 
 // SetContextLimit caps the context window Kyro uses (0: all the server reports).
 func (a *Agent) SetContextLimit(n int) {
@@ -1124,7 +1134,7 @@ func (a *Agent) describe(ctx context.Context, im tools.Image) (string, error) {
 	if v == nil {
 		return "", fmt.Errorf("no vision model is set")
 	}
-	res, err := v.Client.Complete(ctx, provider.Request{Model: v.Info.ID, Messages: []provider.Message{{Role: "user", Content: parts}}, MaxTokens: 4096})
+	res, err := v.Client.Complete(ctx, provider.Request{Model: v.Info.ID, Messages: []provider.Message{{Role: "user", Content: parts}}, MaxTokens: v.Info.MaxOutput})
 	if err != nil {
 		return "", err
 	}

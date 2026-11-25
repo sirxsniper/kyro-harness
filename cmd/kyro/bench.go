@@ -150,7 +150,7 @@ func benchRun(args []string) error {
 	defer stop()
 	fmt.Fprintf(os.Stderr, "Running %d tasks on %s, %d at once.\n", len(tasks), main.Info.ID, max(*par, 1))
 	res, err := bench.Run(ctx, tasks, bench.Options{
-		Model: main, Subagent: sub, Effort: sent, MaxOutput: s.MaxOutputTokens, Subagents: s.Subagents(),
+		Model: main, Subagent: sub, Effort: sent, Subagents: s.Subagents(),
 		WorkDir: benchWorkDir(*work), Parallel: *par, Keep: *keep, Progress: os.Stderr,
 		Redact:    []string{main.Client.BaseURL, main.Client.APIKey},
 		GuidesOff: strings.EqualFold(*guides, "off"),

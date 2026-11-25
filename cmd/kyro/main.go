@@ -292,7 +292,7 @@ func run() error {
 
 	webClient := web.New(web.Options{ExaKey: config.GetKey(s.ExaKeyName, "EXA_API_KEY")})
 	cfg := agent.Config{
-		Root: root, Main: main, Effort: s.Effort, MaxOutput: s.MaxOutputTokens, ContextLimit: s.ContextLimit,
+		Root: root, Main: main, Effort: s.Effort, ContextLimit: s.ContextLimit,
 		Mode: permMode, Rules: permission.Rules{Allow: rules.Allow, Ask: rules.Ask, Deny: rules.Deny},
 		AllowDisasters: s.AllowDisasters, Web: webClient,
 		Snap: snapshot.Open(root, config.Path("snapshots", slug)), Log: log, Commands: cmds,

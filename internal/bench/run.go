@@ -32,7 +32,6 @@ type Options struct {
 	Model     agent.Model
 	Subagent  *agent.Model // nil uses Model
 	Effort    string
-	MaxOutput int
 	Subagents int // subagents allowed at once (0 = off)
 
 	WorkDir  string // run folders are made here
@@ -150,7 +149,7 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 	notesName, notes, _ := agent.ProjectNotes(work, "")
 	rules := config.ProjectRules(work)
 	cfg := agent.Config{
-		Root: work, Main: o.Model, Subagent: o.Subagent, Effort: o.Effort, MaxOutput: o.MaxOutput,
+		Root: work, Main: o.Model, Subagent: o.Subagent, Effort: o.Effort,
 		Mode:     t.Mode(),
 		Rules:    permission.Rules{Allow: rules.Allow, Ask: rules.Ask, Deny: rules.Deny},
 		Web:      offlineWeb{},

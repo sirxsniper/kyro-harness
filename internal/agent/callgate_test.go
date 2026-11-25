@@ -8,15 +8,15 @@ func TestCallGateHidesTextToolCalls(t *testing.T) {
 	if shown != "Let me read it.\n" {
 		t.Fatalf("shown %q", shown)
 	}
-	if rest := g.end(1); rest != "" {
+	if rest := g.end(true); rest != "" {
 		t.Fatalf("a call was read: nothing more to show, got %q", rest)
 	}
 	shown = g.feed("a < b and x <") + g.feed(" y")
-	if shown+g.end(0) != "a < b and x < y" {
+	if shown+g.end(false) != "a < b and x < y" {
 		t.Fatalf("plain text is shown whole: %q", shown)
 	}
 	shown = g.feed("Write <function=x> like this")
-	if shown != "Write " || g.end(0) != "<function=x> like this" {
+	if shown != "Write " || g.end(false) != "<function=x> like this" {
 		t.Fatal("no call read from it: the rest is shown at the end")
 	}
 }

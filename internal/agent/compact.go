@@ -155,8 +155,16 @@ func (a *Agent) compactAt() int {
 	if w < 65536 {
 		reserve = w / 4
 	}
-	return w - reserve - a.maxTokens()/4
+	return w - reserve - min(replyRoom, w/16)
 }
+
+// replyRoom is room kept in the window for the next reply when deciding to
+// compact (not a cap: the reply may be as long as the server allows).
+const replyRoom = 8192
+
+// summaryRoom is room kept in the window for the summary a compaction asks
+// for (asked to be brief, never capped).
+const summaryRoom = 4096
 
 func (a *Agent) maybeCompact(ctx context.Context) error {
 	if a.weekClosed() {
@@ -260,8 +268,7 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 		}
 	}
 	old := msgs[:cut]
-	out := min(4096, a.maxTokens()) // a quarter of the window at most, like every call
-	budget := w - out - estTokens(len(a.cfg.System)) - 1024
+	budget := w - summaryRoom - estTokens(len(a.cfg.System)) - 1024 // room for the summary itself
 	a.mu.Lock()
 	if a.charsPer > 0 { // fitTokens counts 3.5 characters a token; this text may differ
 		budget = int(float64(budget) * a.charsPer / 3.5)
@@ -275,7 +282,7 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	req := provider.Request{
 		Model:     a.cfg.Main.Info.ID,
 		Messages:  append(append([]provider.Message{{Role: "system", Content: a.cfg.System}}, flat...), provider.Message{Role: "user", Content: ask}),
-		MaxTokens: out,
+		MaxTokens: a.maxTokens(),
 	}
 	if a.cfg.Effort != "" {
 		req.Effort = effortFor("low", a.cfg.Main.Info) // a summary needs little thinking

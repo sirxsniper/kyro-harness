@@ -89,10 +89,6 @@ func (m *model) cmdConfig() tea.Cmd {
 	if s.VisionModel.Model != "" {
 		vision = s.VisionModel.String()
 	}
-	out := "server default"
-	if s.MaxOutputTokens > 0 {
-		out = fmt.Sprintf("%dk tokens", s.MaxOutputTokens/1000)
-	}
 	ctxLimit := "all the server reports"
 	if s.ContextLimit > 0 {
 		ctxLimit = fmt.Sprintf("at most %dk tokens", s.ContextLimit/1000)
@@ -119,7 +115,6 @@ func (m *model) cmdConfig() tea.Cmd {
 		{"Alerts", map[string]string{"": "bell and notification", "on": "bell and notification", "bell": "bell only", "off": "off"}[s.Alerts], "alerts"},
 		{"Theme", activeTheme, "theme"},
 		{"Status line", statusLine, "statusline"},
-		{"Longest reply", out, "output"},
 		{"Context window", ctxLimit, "ctxlimit"},
 		{"Compact when idle", idleCompactText(s), "idlecompact"},
 		{"Wait for a silent server", fmt.Sprintf("%d min", s.IdleTimeoutSec/60), "idle"},
@@ -237,14 +232,6 @@ func (m *model) configItem(key string) tea.Cmd {
 				}
 				return tea.Batch(m.save(), m.say(msg, "ok"), m.statusStart(), m.back())
 			}}
-	case "output":
-		m.pick = &picker{title: "Longest reply (output tokens; never more than the server allows)", items: []pickItem{
-			{"8k", "", 8192}, {"16k", "", 16384}, {"32k", "default", 32768}, {"64k", "for very long reasoning", 65536},
-		}, onPick: func(it pickItem) tea.Cmd {
-			s.MaxOutputTokens = it.Value.(int)
-			m.a.SetMaxOutput(s.MaxOutputTokens)
-			return tea.Batch(m.save(), m.say(fmt.Sprintf("Longest reply: %dk tokens", s.MaxOutputTokens/1024), "ok"), m.back())
-		}}
 	case "ctxlimit":
 		reported := 0
 		if m.a.HasModel() {

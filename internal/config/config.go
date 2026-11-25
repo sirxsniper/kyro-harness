@@ -44,18 +44,17 @@ type Rules struct {
 
 // Settings is the user's ~/.kyro/settings.json.
 type Settings struct {
-	Providers       []Provider `json:"providers"`
-	Model           ModelRef   `json:"model"`
-	VisionModel     ModelRef   `json:"vision_model,omitempty"`
-	SubagentModel   ModelRef   `json:"subagent_model,omitempty"`
-	Mode            string     `json:"mode,omitempty"`   // ask (default), auto or bypass
-	Effort          string     `json:"effort,omitempty"` // xhigh by default where the server supports it
-	MaxOutputTokens int        `json:"max_output_tokens,omitempty"`
-	ContextLimit    int        `json:"context_limit,omitempty"` // use at most this much of the window; 0 = all the server reports
-	IdleTimeoutSec  int        `json:"idle_timeout_sec,omitempty"`
-	Permissions     Rules      `json:"permissions,omitempty"`
-	ExaKeyName      string     `json:"exa_key_name,omitempty"`
-	AllowDisasters  bool       `json:"allow_disasters_in_full,omitempty"`
+	Providers      []Provider `json:"providers"`
+	Model          ModelRef   `json:"model"`
+	VisionModel    ModelRef   `json:"vision_model,omitempty"`
+	SubagentModel  ModelRef   `json:"subagent_model,omitempty"`
+	Mode           string     `json:"mode,omitempty"`          // ask (default), auto or bypass
+	Effort         string     `json:"effort,omitempty"`        // xhigh by default where the server supports it
+	ContextLimit   int        `json:"context_limit,omitempty"` // use at most this much of the window; 0 = all the server reports
+	IdleTimeoutSec int        `json:"idle_timeout_sec,omitempty"`
+	Permissions    Rules      `json:"permissions,omitempty"`
+	ExaKeyName     string     `json:"exa_key_name,omitempty"`
+	AllowDisasters bool       `json:"allow_disasters_in_full,omitempty"`
 	// MaxSubagents is how many subagents may run at once beside the main
 	// agent (default 2; 0 turns subagents off).
 	MaxSubagents *int `json:"max_subagents,omitempty"`
@@ -165,9 +164,6 @@ func (s *Settings) defaults() {
 	}
 	if s.Effort == "" {
 		s.Effort = "xhigh"
-	}
-	if s.MaxOutputTokens == 0 {
-		s.MaxOutputTokens = 32768
 	}
 	if s.IdleTimeoutSec == 0 {
 		s.IdleTimeoutSec = 180 // silence, keep-alive lines aside; a long prompt read still sends those
