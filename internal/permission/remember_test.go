@@ -98,3 +98,15 @@ func TestMovingAFileOutOfTheProjectAsks(t *testing.T) {
 		}
 	}
 }
+
+// Two parts of one line that each need an exact rule are said once.
+func TestRememberLabelSaysEachKindOnce(t *testing.T) {
+	c := &Checker{Mode: Auto, Root: t.TempDir(), Home: "/home/u"}
+	_, label := c.Remember("run_shell_command", map[string]any{"command": `rm -f /tmp/a; eval "$X"`})
+	if label != "these exact commands" {
+		t.Fatalf("label %q", label)
+	}
+	if got := joinLabels([]string{"deleting files", "`git push`", "deleting files"}); got != "deleting files and `git push`" {
+		t.Fatalf("joined %q", got)
+	}
+}

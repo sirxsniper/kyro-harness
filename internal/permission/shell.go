@@ -53,6 +53,8 @@ type classifier struct {
 	downloads map[string]bool // files fetched from the network earlier in the line
 	depth     int
 	temps     map[string]bool     // variables that hold only a throwaway path or nothing (see tempVars)
+	scan      *setScan            // where the outer line sets each variable
+	loop      map[string]string   // a for loop's variable while one of its values is judged
 	defs      map[string]definite // variables with a certain value from a point on (see definiteVars)
 	pos       int                 // offset of the statement being judged
 }
@@ -129,16 +131,20 @@ func (cl *classifier) parse(src string, sc *scope) {
 	}
 	// Offsets belong to one source: the outer line's temp variables mean
 	// nothing inside a nested `bash -c` string.
-	savedTemps, savedDefs, savedPos := cl.temps, cl.defs, cl.pos
-	cl.temps, cl.defs = nil, nil
+	savedTemps, savedDefs, savedPos, savedScan, savedLoop := cl.temps, cl.defs, cl.pos, cl.scan, cl.loop
+	cl.temps, cl.defs, cl.scan, cl.loop = nil, nil, nil, nil
 	if cl.depth == 0 {
 		sc := scanSets(f)
 		defs := cl.definiteVars(f, sc)
 		cl.defs = defs // a throwaway value may be built from a certain one
 		cl.temps = cl.tempVars(sc)
+		cl.scan = &sc
 	}
 	cl.depth++
-	defer func() { cl.depth--; cl.temps, cl.defs, cl.pos = savedTemps, savedDefs, savedPos }()
+	defer func() {
+		cl.depth--
+		cl.temps, cl.defs, cl.pos, cl.scan, cl.loop = savedTemps, savedDefs, savedPos, savedScan, savedLoop
+	}()
 	cl.stmts(src, f.Stmts, sc, false)
 }
 
@@ -191,10 +197,17 @@ func (cl *classifier) stmt(src string, s *syntax.Stmt, sc *scope, piped bool) {
 			for _, w := range l.Items {
 				cl.subsWord(src, w, sc)
 			}
+			if name, vals, ok := cl.loopValues(l, x.Do); ok {
+				cl.eachValue(src, name, vals, x.Do, sc, piped)
+				break
+			}
+			cl.stmts(src, x.Do, sc, piped)
 		case *syntax.CStyleLoop:
 			cl.subsNode(src, l, sc)
+			cl.stmts(src, x.Do, sc, piped)
+		default:
+			cl.stmts(src, x.Do, sc, piped)
 		}
-		cl.stmts(src, x.Do, sc, piped)
 	case *syntax.CaseClause:
 		cl.subsWord(src, x.Word, sc)
 		for _, it := range x.Items {
@@ -240,6 +253,75 @@ func (cl *classifier) stmt(src string, s *syntax.Stmt, sc *scope, piped bool) {
 			}
 			cl.add(Finding{Category: cat, Detail: d, cmdText: d, redirCat: cat})
 		}
+	}
+}
+
+// loopValues reports a for loop over fixed words whose variable nothing
+// else in the line sets: each value is then known, and the body is judged
+// once for each, so "rm -rf m_$m" deletes exactly the paths it names.
+func (cl *classifier) loopValues(l *syntax.WordIter, body []*syntax.Stmt) (string, []string, bool) {
+	if cl.scan == nil || cl.scan.poisoned || cl.scan.sets["IFS"] > 0 || l.Name == nil || len(l.Items) == 0 || len(l.Items) > 32 {
+		return "", nil, false
+	}
+	name := l.Name.Value
+	// Only for loops set it (in this line, the loop's own value holds in
+	// its body), and none inside this one sets it again.
+	if cl.scan.sets[name] != 2*cl.scan.iters[name] || shellSet[name] || kyroEnv[name] {
+		return "", nil, false
+	}
+	if _, bound := cl.loop[name]; bound {
+		return "", nil, false
+	}
+	inner := false
+	for _, s := range body {
+		syntax.Walk(s, func(n syntax.Node) bool {
+			if w, ok := n.(*syntax.WordIter); ok && w.Name != nil && w.Name.Value == name {
+				inner = true
+			}
+			return !inner
+		})
+	}
+	if inner {
+		return "", nil, false
+	}
+	var vals []string
+	for _, w := range l.Items {
+		v, ok := staticText(w)
+		if !ok || v == "" || !plainPath(v) || strings.ContainsAny(v, "{}~$`\\") {
+			return "", nil, false
+		}
+		vals = append(vals, v)
+	}
+	return name, vals, true
+}
+
+// eachValue judges a loop body once for each of its variable's values.
+// After the loop the folder is known only if every pass ends in the same.
+func (cl *classifier) eachValue(src, name string, vals []string, body []*syntax.Stmt, sc *scope, piped bool) {
+	saved := cl.loop
+	defer func() { cl.loop = saved }()
+	var end *scope
+	same := true
+	for _, v := range vals {
+		next := map[string]string{}
+		for k, x := range saved {
+			next[k] = x
+		}
+		next[name] = v
+		cl.loop = next
+		c := *sc
+		cl.stmts(src, body, &c, piped)
+		if end == nil {
+			e := c
+			end = &e
+		} else if *end != c {
+			same = false
+		}
+	}
+	if end != nil && same {
+		*sc = *end
+	} else {
+		sc.known = false
 	}
 }
 
@@ -327,6 +409,9 @@ func (cl *classifier) cfg(sc *scope) *expand.Config {
 					return sc.cwd
 				}
 				return ""
+			}
+			if v, ok := cl.loop[name]; ok {
+				return v
 			}
 			if d, ok := cl.defs[name]; ok && cl.pos > d.after && cl.pos < d.until {
 				return d.value

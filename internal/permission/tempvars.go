@@ -36,6 +36,7 @@ var shellSet = map[string]bool{"PWD": true, "OLDPWD": true, "REPLY": true, "OPTA
 // could set any variable at all.
 type setScan struct {
 	sets     map[string]int
+	iters    map[string]int // for loops over the name (each counted 2 in sets)
 	kept     map[string]int // bare `export d` / `readonly d`: counted in sets, but the value stays
 	cands    []*syntax.Assign
 	poisoned bool
@@ -46,6 +47,7 @@ func scanSets(f *syntax.File) setScan {
 	var cands []*syntax.Assign
 	poisoned := false
 	kept := map[string]int{}
+	iters := map[string]int{}
 	setter := map[string]bool{"read": true, "mapfile": true, "readarray": true, "getopts": true,
 		"unset": true, "declare": true, "typeset": true, "export": true, "local": true, "readonly": true, "let": true, "wait": true}
 	everything := map[string]bool{"eval": true, "source": true, ".": true, "trap": true, "alias": true, "enable": true}
@@ -77,6 +79,7 @@ func scanSets(f *syntax.File) setScan {
 		case *syntax.WordIter:
 			if x.Name != nil {
 				sets[x.Name.Value] += 2
+				iters[x.Name.Value]++
 			}
 		case *syntax.CoprocClause:
 			if x.Name != nil {
@@ -134,7 +137,7 @@ func scanSets(f *syntax.File) setScan {
 		}
 		return true
 	})
-	return setScan{sets: sets, kept: kept, cands: cands, poisoned: poisoned}
+	return setScan{sets: sets, iters: iters, kept: kept, cands: cands, poisoned: poisoned}
 }
 
 func (cl *classifier) tempVars(sc setScan) map[string]bool {
@@ -362,6 +365,69 @@ func staticText(w *syntax.Word) (string, bool) {
 		}
 	}
 	return b.String(), true
+}
+
+// tempSuffixUse reports a word that is a throwaway variable followed by a
+// plain file-name suffix: $F.out, "$F".err, "$F.log", $F*. The suffix holds
+// no slash, so the word names files beside the throwaway path, starting with
+// its unique name. Should the variable be empty, the word names files in the
+// current folder: the caller allows it only while that is Kyro's scratch
+// folder, where they are throwaway too.
+func (cl *classifier) tempSuffixUse(w *syntax.Word) bool {
+	if w == nil || cl.temps == nil || len(w.Parts) == 0 {
+		return false
+	}
+	base := func(part syntax.WordPart, quoted bool) bool {
+		pe, ok := part.(*syntax.ParamExp)
+		if !ok || pe.Param == nil || pe.Flags != nil || pe.Excl || pe.Length || pe.Width || pe.IsSet || pe.NestedParam != nil ||
+			pe.Index != nil || len(pe.Modifiers) > 0 || pe.Slice != nil || pe.Repl != nil || pe.Names != 0 || pe.Exp != nil {
+			return false
+		}
+		unquoted, found := cl.temps[pe.Param.Value]
+		return found && (quoted || unquoted)
+	}
+	suffix := func(s string, glob bool) bool {
+		if s == "" {
+			return false
+		}
+		for _, r := range s {
+			ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-' || glob && r == '*'
+			if !ok {
+				return false
+			}
+		}
+		return true
+	}
+	parts := w.Parts
+	switch first := parts[0].(type) {
+	case *syntax.DblQuoted:
+		if len(first.Parts) == 0 || !base(first.Parts[0], true) {
+			return false
+		}
+		in := ""
+		for _, q := range first.Parts[1:] {
+			l, ok := q.(*syntax.Lit)
+			if !ok {
+				return false
+			}
+			in += l.Value
+		}
+		out := ""
+		for _, q := range parts[1:] {
+			l, ok := q.(*syntax.Lit)
+			if !ok {
+				return false
+			}
+			out += l.Value
+		}
+		return (in != "" || out != "") && (in == "" || suffix(in, false)) && (out == "" || suffix(out, true))
+	default:
+		if !base(parts[0], false) || len(parts) != 2 {
+			return false
+		}
+		l, ok := parts[1].(*syntax.Lit)
+		return ok && suffix(l.Value, true)
+	}
 }
 
 // tempUse reports a word that is exactly "$d", or $d when tempVars found

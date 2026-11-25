@@ -160,7 +160,32 @@ func (c *Checker) Remember(tool string, args map[string]any) (rules []string, la
 	if len(rules) == 0 {
 		add(c.Pattern(tool, args), "this exact action")
 	}
-	return rules, strings.Join(labels, ", ")
+	return rules, joinLabels(labels)
+}
+
+// joinLabels says what the rules cover once each: "deleting files and
+// these exact commands", never "this exact command, this exact command".
+func joinLabels(labels []string) string {
+	count := map[string]int{}
+	var order []string
+	for _, l := range labels {
+		if count[l] == 0 {
+			order = append(order, l)
+		}
+		count[l]++
+	}
+	for i, l := range order {
+		if l == "this exact command" && count[l] > 1 {
+			order[i] = "these exact commands"
+		}
+	}
+	switch len(order) {
+	case 0:
+		return ""
+	case 1:
+		return order[0]
+	}
+	return strings.Join(order[:len(order)-1], ", ") + " and " + order[len(order)-1]
 }
 
 // Describe says in words what a saved rule allows, asks or denies.

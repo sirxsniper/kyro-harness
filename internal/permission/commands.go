@@ -1115,8 +1115,9 @@ func (cl *classifier) allScratch(targets []arg, sc *scope) bool {
 	if len(targets) == 0 {
 		return false
 	}
+	inScratch := sc.known && cl.pe.inScratch(sc.cwd)
 	for _, t := range targets {
-		if !t.known && cl.tempUse(t.word) {
+		if !t.known && (cl.tempUse(t.word) || inScratch && cl.tempSuffixUse(t.word)) {
 			continue
 		}
 		abs, ok := cl.resolve(t, sc)
@@ -1452,11 +1453,19 @@ var riskyGitKeys = []string{
 	"exec", "receivepack", "uploadpack",
 }
 
+// safePagers are pager settings that run nothing but a pager: models pass
+// -c core.pager=cat to keep git's output in the reply.
+var safePagers = map[string]bool{"": true, "cat": true, "less": true, "less -R": true, "less -FRX": true, "less -FX": true, "more": true, "false": true, "true": true}
+
 func riskyGitConfig(a arg) bool {
 	if !a.known {
 		return true
 	}
-	key, _, _ := strings.Cut(strings.ToLower(a.val), "=")
+	rawKey, rawVal, _ := strings.Cut(a.val, "=")
+	key := strings.ToLower(rawKey)
+	if (key == "core.pager" || strings.HasPrefix(key, "pager.") && !strings.Contains(key[len("pager."):], ".")) && safePagers[strings.TrimSpace(rawVal)] {
+		return false
+	}
 	for _, k := range riskyGitKeys {
 		if strings.Contains(key, k) {
 			return true

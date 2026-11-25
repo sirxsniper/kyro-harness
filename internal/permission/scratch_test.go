@@ -72,3 +72,47 @@ bash "$KYRO_TMP/c/t.sh"`,
 		}
 	}
 }
+
+// What reviewers and critics really run in the scratch folder: loops over
+// fixed names, a mktemp file with its .out beside it, git with its pager
+// turned off. Each is allowed only where every path it can name is
+// throwaway; the look-alikes that could reach anything else still ask.
+func TestScratchLoopsTempSuffixesAndPagers(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "code", "app")
+	scratch := filepath.Join(home, ".kyro", "tmp", "app", "scratch")
+	os.MkdirAll(root, 0o755)
+	os.MkdirAll(scratch, 0o700)
+	auto := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch}
+	for _, cmd := range []string{
+		`cd $KYRO_TMP && for m in lower renumber fields; do rm -rf m_$m; cp -r c m_$m; done`,
+		`for m in regex lower; do rm -rf "$KYRO_TMP/mut_$m"; done; ls "$KYRO_TMP"`,
+		`for m in a b; do rm -rf "$KYRO_TMP/$m"; done; for m in c d; do echo "$m"; done`,
+		`cd $KYRO_TMP/c && F=$(mktemp); echo x > $F.out; rm -f $F* "$F".err "$F.log"`,
+		`git -c core.pager=cat diff --stat`,
+		`git -c core.pager= log -n 3`,
+		`git -c pager.log=false log -n 3`,
+	} {
+		if v := auto.Shell(cmd); v.Decision != Allow {
+			t.Errorf("Auto should allow %q: %+v", cmd, v)
+		}
+	}
+	for _, cmd := range []string{
+		`for m in main.go util.go; do rm -f $m; done`,                                 // project files
+		`for m in a ..; do rm -rf "$KYRO_TMP/$m"; done`,                               // climbs out of the scratch folder
+		`for m in a b; do m=/etc; rm -rf "$KYRO_TMP/$m"; done`,                        // set again in the body
+		`for m in a b; do for m in c d; do :; done; rm -rf "$KYRO_TMP/$m"; done`,      // an inner loop rebinds it
+		`for m in a b; do rm -rf "$KYRO_TMP/$m"; done; read m; rm -rf "$KYRO_TMP/$m"`, // read sets it from outside
+		`for m in "a b" c; do rm -rf $KYRO_TMP/$m; done`,                              // a value that splits
+		`for m in $(ls); do rm -rf "$KYRO_TMP/$m"; done`,                              // values made at run time
+		`F=$(mktemp); rm -f $F*`,                                                      // empty F would delete * in the project
+		`cd $KYRO_TMP && F=$(mktemp) && rm -f $F/../x`,                                // a slash in the suffix
+		`cd $KYRO_TMP && F=$(mktemp) && rm -f $F$G`,                                   // a second variable
+		`git -c core.pager='rm -rf ~' log`,
+		`git -c core.sshCommand=cat fetch`,
+	} {
+		if v := auto.Shell(cmd); v.Decision == Allow {
+			t.Errorf("Auto should not allow %q: %+v", cmd, v)
+		}
+	}
+}
