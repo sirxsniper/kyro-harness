@@ -157,17 +157,30 @@ func (m *model) viewWork() string {
 	if m.work.sel >= len(items) {
 		m.work.sel = max(len(items)-1, 0)
 	}
-	running, finished := 0, 0
+	running, finished, stopped, failed := 0, 0, 0, 0
 	for _, it := range items {
 		switch {
 		case it.kind == "agent" && it.run.Ended.IsZero(), it.kind == "job" && it.job.Running:
 			running++
+		case it.kind == "agent" && it.run.State == "stopped", it.kind == "job" && it.job.State == "stopped":
+			stopped++
+		case it.kind == "agent" && it.run.State == "failed", it.kind == "job" && strings.HasPrefix(it.job.State, "exited") && it.job.Exit != 0:
+			failed++
 		case it.kind == "agent", it.kind == "job":
 			finished++
 		}
 	}
+	counts := []string{fmt.Sprintf("%d running", running)}
+	for _, c := range []struct {
+		n    int
+		word string
+	}{{finished, "finished"}, {stopped, "stopped"}, {failed, "failed"}} {
+		if c.n > 0 {
+			counts = append(counts, fmt.Sprintf("%d %s", c.n, c.word))
+		}
+	}
 	head := " " + sAccent.Bold(true).Render("[K]") + sWhite.Bold(true).Render("yro") + "  " + sDim.Render("WORK") + sFaint.Render("  ·  ") +
-		sDim.Render(fmt.Sprintf("%d running · %d finished", running, finished))
+		sDim.Render(strings.Join(counts, " · "))
 	lines := []string{spread(head, sFaint.Render("esc back to the conversation "), W), sFaint.Render(strings.Repeat("─", W))}
 
 	bodyH := H - 4
@@ -261,7 +274,7 @@ func (m *model) workSidebar(items []workItem, w, h int) []string {
 		switch it.kind {
 		case "workflow":
 			_, wf := m.a.State().Snapshot()
-			rows = append(rows, spread(sWhite.Bold(true).Render(truncate(plainText(wf.Goal), w-12)), sDim.Render(span(time.Since(wf.Started))), w-3))
+			rows = append(rows, spread(sWhite.Bold(true).Render(truncate(plainText(wf.Goal), w-12)), sDim.Render(span(wfElapsed(wf))), w-3))
 			rows = append(rows, phaseMarks(wf))
 		case "tasks":
 			todos, _ := m.a.State().Snapshot()
@@ -304,6 +317,14 @@ func (m *model) workSidebar(items []workItem, w, h int) []string {
 		out = out[:h]
 	}
 	return out
+}
+
+// wfElapsed is how long a workflow has run, or ran when it is over.
+func wfElapsed(wf *tools.Workflow) time.Duration {
+	if end, ok := wf.PhaseEnd["done"]; ok && wf.Phase == "done" {
+		return end.Sub(wf.Started)
+	}
+	return time.Since(wf.Started)
 }
 
 // wfPos is where a workflow is: the index of its phase (the one it was
@@ -372,10 +393,7 @@ func (m *model) workflowDetail(w, h int) []string {
 			runs = append(runs, r)
 		}
 	}
-	elapsed := time.Since(wf.Started)
-	if end, ok := wf.PhaseEnd["done"]; ok {
-		elapsed = end.Sub(wf.Started)
-	}
+	elapsed := wfElapsed(wf)
 	cur, finished, stopped := wfPos(wf)
 	mark := sAccent.Render("●")
 	switch {

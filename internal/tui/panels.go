@@ -264,7 +264,7 @@ func phaseChips(wf *tools.Workflow, width int) string {
 
 func (m *model) workflowPanel(wf *tools.Workflow) string {
 	inner := max(m.width-6, 30)
-	stats := sWhite.Render("Workflow ") + sDim.Render(span(time.Since(wf.Started)))
+	stats := sWhite.Render("Workflow ") + sDim.Render(span(wfElapsed(wf)))
 	if t := m.a.WorkflowTokens(); t > 0 {
 		stats += "   " + sWhite.Bold(true).Render(kfmt(int(t))) + sDim.Render(" tokens")
 	}

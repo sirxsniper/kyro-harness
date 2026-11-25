@@ -217,6 +217,11 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		return errResult("the workflow is already done; nothing comes after done")
 	}
 	allowed := nextPhase[wf.Phase]
+	if to == wf.Phase && len(allowed) == 1 {
+		// "advance, build" in build: the phase it finished. Only one phase
+		// comes next, so that is the one meant.
+		to = allowed[0]
+	}
 	ok := false
 	for _, p := range allowed {
 		if p == to {
@@ -224,6 +229,9 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		}
 	}
 	if !ok {
+		if to == wf.Phase {
+			return errResult("you are in %s already: name the phase to go to next, %s", wf.Phase, strings.Join(allowed, " or "))
+		}
 		return errResult("from %s you can go to %s, not %q", wf.Phase, strings.Join(allowed, " or "), to)
 	}
 	if result == "" {

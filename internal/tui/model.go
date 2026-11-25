@@ -334,6 +334,11 @@ func (m *model) reflow() tea.Cmd {
 	}
 	all := strings.Join(parts, "\n")
 	clear := func() tea.Msg {
+		// Lines handed to the renderer before this redraw are written on its
+		// next frame (60 a second); new ones wait (reflowing). Let those
+		// frames pass first, so none lands after the clear, where it would
+		// show twice, or above everything.
+		time.Sleep(50 * time.Millisecond)
 		os.Stdout.WriteString("\x1b[H\x1b[2J\x1b[3J")
 		return nil
 	}

@@ -571,3 +571,24 @@ func TestStopWordsAreTheUsersRequest(t *testing.T) {
 		}
 	}
 }
+
+// Naming the phase it is in when only one comes next moves to that one;
+// where there is a choice, it is asked to name it.
+func TestAdvanceNamingTheCurrentPhase(t *testing.T) {
+	env := newEnv(t)
+	env.AutoApprove = true
+	env.Checks = []string{"true"}
+	wf := WorkflowTool{}
+	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
+	toBuild(t, env)
+	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "build", "result": "built"}); r.IsError {
+		t.Fatalf("build named in build moves to verify: %s", r.Content)
+	}
+	if _, w := env.State.Snapshot(); w.Phase != "verify" {
+		t.Fatalf("phase %s", w.Phase)
+	}
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "verify", "result": "x"}); !r.IsError || !strings.Contains(r.Content, "you are in verify already: name the phase to go to next, review or build") {
+		t.Fatalf("a choice is named: %s", r.Content)
+	}
+}
