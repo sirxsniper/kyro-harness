@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
@@ -86,5 +87,47 @@ func TestWrapKeepsPathsWhole(t *testing.T) {
 	}
 	if wrap("  indented line that goes on and on past the edge of the box", 30) == "" {
 		t.Fatal("empty")
+	}
+}
+
+// Tab fills in the command the menu has selected: the top one, or the one
+// chosen with the arrows; the menu then closes.
+func TestTabFillsTheSelectedCommand(t *testing.T) {
+	typed := func(m *model, s string) {
+		m.ta.SetValue("")
+		for _, r := range s {
+			m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		}
+	}
+	m := menuModel(t)
+	typed(m, "/c")
+	top := m.menuItems()[0].Name
+	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	if got := m.ta.Value(); got != "/"+top+" " {
+		t.Fatalf("Tab on /c: %q, want the top item /%s", got, top)
+	}
+	if len(m.menuItems()) != 0 {
+		t.Fatal("the menu closes once a command is filled in")
+	}
+	typed(m, "/c")
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	chosen := m.menuItems()[m.menuSel].Name
+	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	if got := m.ta.Value(); got != "/"+chosen+" " || chosen == top {
+		t.Fatalf("Tab after two downs: %q, want /%s", got, chosen)
+	}
+	typed(m, "/e")
+	if m.menuItems()[0].Name != "exit" {
+		t.Fatalf("/e shows /exit on top: %v", m.menuItems()[0].Name)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	if got := m.ta.Value(); got != "/exit " {
+		t.Fatalf("Tab on /e: %q", got)
+	}
+	typed(m, "/mode")
+	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	if got := m.ta.Value(); got != "/mode " {
+		t.Fatalf("the name typed in full: %q", got)
 	}
 }

@@ -213,9 +213,6 @@ type model struct {
 	toolStart     time.Time
 	sized         bool
 	resizeSeq     int
-	tabBase       string // what was typed before Tab started cycling
-	tabLast       string // what the last Tab filled in
-	tabIdx        int
 	mention       mentionState   // the @ file list
 	turnAt        map[int]int    // agent turn → where its user line starts in printed (counting dropped blocks)
 	dropped       int            // blocks dropped from the front of printed
@@ -1078,7 +1075,6 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.startTurn(text)
 	}
-	m.tabBase = ""
 	var cmd tea.Cmd
 	m.ta, cmd = m.ta.Update(msg)
 	m.fitInput()
@@ -1127,60 +1123,14 @@ func (m *model) endRun() {
 // completeCommand fills in a command after "/": one match completes it, several
 // complete their common start, and each further Tab moves to the next match.
 func (m *model) completeCommand() bool {
-	v := m.ta.Value()
-	if !strings.HasPrefix(v, "/") || strings.Contains(strings.TrimSpace(v), " ") {
+	// Tab fills in the command the menu has selected: the top one, or the
+	// one chosen with the arrows.
+	items := m.menuItems()
+	if len(items) == 0 {
 		return false
 	}
-	cycling := m.tabBase != "" && v == m.tabLast
-	base := v
-	if cycling {
-		base = m.tabBase
-	}
-	q := strings.TrimPrefix(strings.TrimSpace(base), "/")
-	var names []string
-	seen := map[string]bool{}
-	for _, it := range m.menuAll() {
-		if strings.HasPrefix(it.Name, q) && !seen[it.Name] {
-			seen[it.Name] = true
-			names = append(names, it.Name)
-		}
-	}
-	if len(names) == 0 {
-		return false
-	}
-	// The commands people reach for most come first: /e Tab is /exit, /q
-	// Tab is /quit, /s Tab is /settings.
-	first := map[string]int{"exit": 1, "quit": 1, "settings": 2, "help": 3, "model": 4}
-	sort.SliceStable(names, func(i, j int) bool {
-		pi, pj := first[names[i]], first[names[j]]
-		if pi == 0 {
-			pi = 99
-		}
-		if pj == 0 {
-			pj = 99
-		}
-		return pi < pj
-	})
-	idx := 0
-	if cycling {
-		idx = (m.tabIdx + 1) % len(names)
-	} else if len(names) > 1 {
-		cp := names[0]
-		for _, n := range names[1:] {
-			for !strings.HasPrefix(n, cp) {
-				cp = cp[:len(cp)-1]
-			}
-		}
-		if len(cp) > len(q) {
-			m.ta.SetValue("/" + cp)
-			m.ta.CursorEnd()
-			m.tabBase = ""
-			return true
-		}
-	}
-	m.tabBase, m.tabIdx = base, idx
-	m.tabLast = "/" + names[idx] + " "
-	m.ta.SetValue(m.tabLast)
+	it := items[clampSel(m.menuSel, len(items))]
+	m.ta.SetValue("/" + it.Name + " ")
 	m.ta.CursorEnd()
 	return true
 }
@@ -1246,6 +1196,23 @@ func (m *model) menuItems() []menuItem {
 			out = append(out, s)
 		}
 	}
+	// The commands people reach for most come first among the matches:
+	// /e shows /exit on top, /q /quit, /s /settings. Tab and Enter take the
+	// one on top.
+	first := map[string]int{"exit": 1, "quit": 1, "settings": 2, "help": 3, "model": 4}
+	sort.SliceStable(out, func(i, j int) bool {
+		if q == "" {
+			return false // the whole menu keeps its own order
+		}
+		pi, pj := first[out[i].Name], first[out[j].Name]
+		if pi == 0 {
+			pi = 99
+		}
+		if pj == 0 {
+			pj = 99
+		}
+		return pi < pj
+	})
 	// The name typed in full comes first, so Enter runs it: /mode is not
 	// /model.
 	for i, it := range out {
