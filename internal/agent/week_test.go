@@ -182,7 +182,7 @@ func TestWeekLastTurnThenRefused(t *testing.T) {
 		t.Fatalf("the server's message: %q", got)
 	}
 	for _, n := range notices(ui, "") {
-		if strings.Contains(n, "server answered") || strings.Contains(n, "Not done yet") {
+		if strings.Contains(n, "HTTP 429") || strings.Contains(n, "Not done yet") {
 			t.Fatalf("no error line and no gate: %q", n)
 		}
 	}
@@ -237,7 +237,7 @@ func TestWeekNotAKyroServer(t *testing.T) {
 		t.Fatalf("no /usage here: %+v %v", a.Week(), err)
 	}
 	err := a.Run(context.Background(), "again")
-	if err == nil || !strings.HasPrefix(err.Error(), "server answered 429: Too many requests") {
+	if err == nil || !strings.HasPrefix(err.Error(), "HTTP 429: Too many requests") {
 		t.Fatalf("an ordinary 429 stays an error: %v", err)
 	}
 	if len(notices(ui, "limit")) != 0 {

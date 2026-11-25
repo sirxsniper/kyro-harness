@@ -163,7 +163,7 @@ func (s *Settings) defaults() {
 		s.MaxOutputTokens = 32768
 	}
 	if s.IdleTimeoutSec == 0 {
-		s.IdleTimeoutSec = 600
+		s.IdleTimeoutSec = 180 // silence, keep-alive lines aside; a long prompt read still sends those
 	}
 	for i := range s.Providers {
 		if s.Providers[i].Kind == "" {

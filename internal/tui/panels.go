@@ -83,8 +83,8 @@ func (m *model) runningPanel(inWorkflow bool) string {
 	jobs, agents := 0, 0
 	for _, it := range m.a.Background() {
 		recent := !it.Running && !it.Ended.IsZero() && time.Since(it.Ended) < 8*time.Second
-		if !it.Running && !recent {
-			continue
+		if !it.Running && !recent || it.Inline {
+			continue // an agent the main agent waits for shows in the conversation
 		}
 		var mark, what, now string
 		if it.Kind == tools.KindShell {

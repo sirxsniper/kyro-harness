@@ -464,6 +464,9 @@ func TestHelpers(t *testing.T) {
 	if s := stat([]float64{3, 1, 2}); s.Median != 2 {
 		t.Fatalf("odd median: %+v", s)
 	}
+	if got := redact("cannot reach 10.0.0.1:8888: refused; stream from 10.0.0.1 broke", []string{"http://10.0.0.1:8888/v1", ""}); got != "cannot reach [server]: refused; stream from [server] broke" {
+		t.Fatal(got)
+	}
 	if got := redact("cannot reach http://10.0.0.1:8888/v1: refused", []string{"http://10.0.0.1:8888/v1", ""}); got != "cannot reach [server]: refused" {
 		t.Fatalf("redact: %q", got)
 	}

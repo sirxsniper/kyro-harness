@@ -265,3 +265,55 @@ func itoa(n int) string {
 	}
 	return string(b)
 }
+
+// Change is one file that differs from a snapshot.
+type Change struct {
+	Path           string // relative to the project
+	Added, Removed int    // lines; both 0 for a binary file
+	Binary         bool
+}
+
+// Changes lists the files that differ now from snapshot id, with their
+// line counts, in path order. Changes made by any means count: edits,
+// commands, generated files.
+func (s *Store) Changes(ctx context.Context, id string) ([]Change, error) {
+	if !s.Available() || id == "" {
+		return nil, errors.New("no snapshot")
+	}
+	tree := s.TreeCtx(ctx)
+	if tree == "" {
+		return nil, errors.New("could not read the project files")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out, err := s.gitCtx(ctx, "diff", "--numstat", "--no-renames", id, tree)
+	if err != nil {
+		return nil, err
+	}
+	var cs []Change
+	for _, l := range strings.Split(out, "\n") {
+		p := strings.SplitN(l, "\t", 3)
+		if len(p) != 3 {
+			continue
+		}
+		c := Change{Path: p[2]}
+		if p[0] == "-" && p[1] == "-" {
+			c.Binary = true
+		} else {
+			c.Added, c.Removed = atoi(p[0]), atoi(p[1])
+		}
+		cs = append(cs, c)
+	}
+	return cs, nil
+}
+
+func atoi(s string) int {
+	n := 0
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return n
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
+}

@@ -158,7 +158,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 
 | Command | What it does |
 | --- | --- |
-| `/plan` | Learns the project, asks you what it cannot decide (one question at a time), writes the plan to `.kyro/plans/<name>.md` and asks you to approve it. Writes no code. |
+| `/plan` | Learns the project, asks you what it cannot decide (one question at a time), writes the plan to `.kyro/plans/<name>.md`, has it reviewed and critiqued by fresh subagents and fixed, then asks you to approve it. Writes no code. |
 | `/build` | Builds an approved plan (the one you name, or the latest). Checks the plan for gaps and asks you about each, then runs the workflow: build, verify, review, critique, fix, a final test, done, and adds the result to the plan. |
 | `/goal` | Asks what should be true when it is done, agrees exact success criteria with you, then works until every one passes. Kyro runs the criteria on every check, and shortcuts (a weakened test, a hard-coded answer) are ruled out. |
 | `/review` | A fresh-eyes review in a reviewer subagent: a verdict, then findings by severity and kind, each with file:line, what goes wrong, a fix and a confidence. It changes nothing. |
@@ -227,7 +227,9 @@ Every task runs in one flow, never two at once:
 
 - **Quick:** a question or a one-step change.
 - **Task list:** 2 to 6 steps, shown and ticked off as they finish.
-- **Workflow:** for big or risky work. Plan, build (with the tests that prove it), verify, review by a fresh-eyes reviewer, critique by a critic that tries to break it, fix what they found, then a final test: the whole suite, the project's checks and the new tests. A failing final test goes back to fix and is tested again, at most three fix rounds, then done. Each phase must finish before the next one starts; review needs a passing verify, and done needs a final test that passed after the last change. The plan needs your approval (recorded by Kyro, so an approved plan file is not asked again), and checks given at the start, such as a goal's success criteria, run on every verify.
+- **Workflow:** for big or risky work. Plan, build (with the tests that prove it), verify, review by a fresh-eyes reviewer, critique by a critic that tries to break it, fix what they found, then a final test: the whole suite, the project's checks and the new tests. A failing final test goes back to fix and is tested again, at most three fix rounds, then done. Each phase must finish before the next one starts; review needs a passing verify, and done needs a final test that passed after the last change. The plan needs your approval (recorded by Kyro, so an approved plan file is not asked again), and checks given at the start, such as a goal's success criteria, run on every verify. While a workflow runs, files change only in build and fix, and it moves on only once the agents it started in a phase have reported.
+
+**Plans are reviewed before you see them.** Whether it comes from `/plan` or from a workflow's own plan phase, Kyro first has the plan read against the code by a fresh reviewer and a critic. The model deals with each finding (fixed in the plan, or rejected there with a reason, and anything only you can decide is asked), then a final review checks the fixes. You are asked to approve it once it passes, or after three rounds, told what the review still notes.
 
 **The done gate.** Every change marks the work unverified. Only a passing `verify` after the last change clears it, plus a screenshot when a changed file draws a screen. Kyro reminds the model before it can stop, and the screen always shows where the work stands: verified, or not verified and why.
 
@@ -241,13 +243,19 @@ While a task list or a workflow runs, it stays pinned above the input: each step
 - **An agent:** what it was asked to do, every step it has taken, and its report.
 - **A job:** its command and its latest output.
 
-Arrow keys or Tab choose, Enter folds the phases, `s` stops a background agent or job, Esc goes back. What happened meanwhile follows in the conversation, in order.
+Click, arrow keys or Tab choose, Enter folds the phases, `s` twice stops the chosen agent or job (the first asks), Esc goes back. What happened meanwhile follows in the conversation, in order.
+
+**Talk to Kyro while it works.** A message you send during a turn reaches the model at its next step: it answers a question and carries on, or follows a change. When it is waiting for a subagent, it stops waiting to answer you, and the subagent goes on in the background.
+
+**Every agent is tracked.** Each subagent, waited for or in the background, gets an id (agent 3) in the work view, where you can watch it and stop it, and the model checks or stops it with `jobs`. A task is not finished while an agent it needs is still working: if the turn ends first, the last line says what is still working, and Kyro carries on by itself when it ends (not after you stop it with Esc, until you write again).
+
+**What changed, every turn.** Each turn ends with the files it changed and their lines, taken from the files themselves, edits and commands alike: `Changed 3 files · notes/cli.py +12 −3 · test_notes.py +20 · README.md +1`.
 
 **Guidance at the right moment.** Instructions in a system prompt are read once and forgotten fifty messages later. Kyro watches the work instead and, when it sees one of the pitfalls that cost an agent the most (repeating what failed, a placeholder instead of code, a test changed to pass, the request drifting out of sight), gives the model one short note: what it saw and one thing to do. It fires once, at the end of the latest tool result, so Qwen keeps its reasoning and the prompt cache stays valid. A quiet `✦ guidance` line shows each one. Your own rules work the same way: a guide in `.kyro/guides/` fires when certain files are touched, a command runs, a tool fails, a workflow phase starts or the task is about to finish. Details in [docs/guides.md](docs/guides.md).
 
 **Compacting when idle.** After 10 quiet minutes, once the conversation fills 15% of the context, Kyro summarises the older turns so your next message starts lean. The latest turns stay word for word; Esc stops it.
 
-**The model knows its background work too.** It starts servers and long builds in the background, and agents that work in parallel. The `jobs` tool lets it check on them, and the moment one ends, Kyro tells it what happened, with the exit code and last lines, or the agent's report. If it tries to finish while agents it started are still running, it is reminded once.
+**The model knows its background work too.** It starts servers and long builds in the background, and agents that work in parallel. The `jobs` tool lets it check on them, and the moment one ends, Kyro tells it what happened, with the exit code and last lines, or the agent's report. If it tries to finish while agents it started are still running, it is reminded once; if it ends the turn anyway, Kyro wakes it when they end.
 
 ## Models and servers
 
@@ -268,6 +276,8 @@ Servers already running on this computer are found at the first start. On connec
 Kyro uses up to three models: the **main** model, a **vision** model that describes pictures for a main model that cannot see, and a **subagent** model for reviewers, critics and explorers. `/model` switches the main and vision models, and `/settings` sets all three. `/connect` shows each server, its address, its key and whether it answers.
 
 Before the context window fills, Kyro trims old tool output, then summarises older turns and keeps the latest ones word for word, even in the middle of one long task, carrying the request over exactly. Sizes are measured against the server's own token counts, and if a server still refuses a prompt as too long, Kyro learns its real limit, compacts and carries on. `/settings` → Context window caps the window below what the server reports; `/context` shows what fills it and `/compact` does it on demand.
+
+**Drops and restarts.** A connection that drops, a stream cut before its end, a server that goes silent past three minutes (keep-alive lines count), or an answer that it is briefly unable (502, 503, 504, 520 to 524, a 429 that says when) is tried again after 1, 3, 8 and 15 seconds, or the wait the server asks for, with a notice that says why. A Kyro console keeps a dropped answer running: Kyro picks it up where it stopped, nothing lost or doubled. Elsewhere the reply starts again, and nothing from a broken reply has run. A stopped model, a used-up week, a refused request and your own Esc are never retried.
 
 **Weekly limits.** A server that gives an account a weekly allowance, as the Kyro console does, shows on the status bar: `Kyro 42% · resets Mon 09:00`, red from 90%. The request that reaches 100% is the week's last turn: Kyro shows its reply and ends the turn there, with no checks, reminders, compaction or new agents after it, stops any background agents, and says `Weekly limit reached · resets Mon 09:00`. Until the reset, a message gets the server's own answer as a calm line, never an error. Servers without a weekly limit show nothing and behave as before.
 

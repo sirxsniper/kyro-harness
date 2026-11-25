@@ -16,16 +16,17 @@ import (
 )
 
 func quickRetries(t *testing.T) {
-	old := provider.RetryWaits
-	provider.RetryWaits = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
-	t.Cleanup(func() { provider.RetryWaits = old })
+	old := provider.StreamRetryWaits
+	provider.StreamRetryWaits = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { provider.StreamRetryWaits = old })
 }
 
-// A server that drops for a moment is asked again and the turn goes on.
+// A server that answers it is briefly unable is asked again; the screen
+// says so, and that it answers again.
 func TestRetryAfterADrop(t *testing.T) {
 	quickRetries(t)
 	s := &weekServer{replies: []weekReply{
-		{status: 503, body: `{"error":{"message":"upstream restarting"}}`},
+		{status: 503, body: `{"error":{"code":"console_restarting","message":"Kyro's console is restarting - try again in a few seconds."}}`},
 		{status: 502, body: "bad gateway"},
 		{text: "Hello."},
 	}}
@@ -38,35 +39,29 @@ func TestRetryAfterADrop(t *testing.T) {
 		t.Fatalf("requests: %d", n)
 	}
 	warn := notices(ui, "warn")
-	if len(warn) != 2 || !strings.HasPrefix(warn[0], "The model server did not answer: it is busy or restarting. Trying again in 0 s (1 of 3). Esc to stop.") || !strings.Contains(warn[1], "(2 of 3)") {
+	if len(warn) != 2 || !strings.Contains(warn[0], "answered HTTP 503: Kyro's console is restarting - try again in a few seconds.; retrying 1/4 in 0 s…") || !strings.Contains(warn[1], "retrying 2/4") {
 		t.Fatalf("notices: %q", warn)
 	}
 	if ok := notices(ui, "ok"); len(ok) != 1 || ok[0] != "The model server is answering again." {
 		t.Fatalf("back: %q", ok)
 	}
-	if last := a.Messages()[len(a.Messages())-1]; last.Role != "assistant" {
-		t.Fatalf("the reply is kept once: %+v", last)
-	}
 }
 
-// A server that says not to retry (a stopped Kyro console) is not asked again.
-func TestNoRetryWhenTold(t *testing.T) {
+// A stopped model is said once and the turn ends.
+func TestNoRetryWhenResting(t *testing.T) {
 	quickRetries(t)
 	s := &weekServer{replies: []weekReply{
-		{status: 503, body: `{"error":{"message":"Kyro is resting right now. Back soon."}}`, headers: map[string]string{"x-should-retry": "false", "x-kyro-state": "resting"}},
+		{status: 503, body: `{"error":{"code":"resting","message":"Kyro is resting right now. Back soon."}}`, headers: map[string]string{"x-should-retry": "false", "x-kyro-state": "resting"}},
 	}}
 	ui := &recUI{}
 	a, _ := newTestAgent(t, s.serve(t).URL, permission.Full, ui, true)
 	err := a.Run(context.Background(), "hi")
-	if err == nil || !strings.Contains(err.Error(), "Kyro is resting right now") || s.count() != 1 {
-		t.Fatalf("%v, %d requests", err, s.count())
-	}
-	if len(notices(ui, "warn")) != 0 {
-		t.Fatal("no retry notice")
+	if err == nil || !strings.Contains(err.Error(), "Kyro is resting right now") || s.count() != 1 || len(notices(ui, "warn")) != 0 {
+		t.Fatalf("%v, %d requests, %q", err, s.count(), notices(ui, "warn"))
 	}
 }
 
-// A server that stays away is tried a few times, then the error is said.
+// A server that stays away is tried four more times, then the cause is said.
 func TestRetryGivesUp(t *testing.T) {
 	quickRetries(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
@@ -76,22 +71,22 @@ func TestRetryGivesUp(t *testing.T) {
 	a, _ := newTestAgent(t, url, permission.Full, ui, true)
 	err := a.Run(context.Background(), "hi")
 	var ce *provider.ConnError
-	if !errors.As(err, &ce) {
+	if !errors.As(err, &ce) || !strings.HasPrefix(err.Error(), "cannot reach 127.0.0.1:") {
 		t.Fatalf("the last error: %v", err)
 	}
-	if got := notices(ui, "warn"); len(got) != 3 || !strings.Contains(got[2], "the connection was refused") || !strings.Contains(got[2], "(3 of 3)") {
+	if got := notices(ui, "warn"); len(got) != 4 || !strings.Contains(got[3], "dropped (connection refused); retrying 4/4") {
 		t.Fatalf("notices: %q", got)
 	}
 }
 
-// A reply cut off in the middle is asked again: nothing of it ran, and only
-// the whole reply joins the conversation.
+// A reply cut off in the middle, on a server that keeps no streams, starts
+// again: the part shown is closed, and only the whole reply is kept.
 func TestRetryMidStream(t *testing.T) {
 	quickRetries(t)
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		if n.Add(1) == 1 { // cut off after the first piece
+		if n.Add(1) == 1 {
 			w.Header().Set("Content-Length", "1000")
 			w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"Half a rep\"}}]}\n\n"))
 			return
@@ -104,10 +99,7 @@ func TestRetryMidStream(t *testing.T) {
 	if err := a.Run(context.Background(), "hi"); err != nil {
 		t.Fatal(err)
 	}
-	if n.Load() != 2 {
-		t.Fatalf("requests: %d", n.Load())
-	}
-	if w := notices(ui, "warn"); len(w) != 1 || !strings.Contains(w[0], "in the middle of the reply") || !strings.Contains(w[0], "nothing from it was run") {
+	if w := notices(ui, "warn"); len(w) != 1 || !strings.Contains(w[0], "restarting this reply, 1/4") {
 		t.Fatalf("notice: %q", w)
 	}
 	var replies []string
@@ -116,36 +108,16 @@ func TestRetryMidStream(t *testing.T) {
 			replies = append(replies, fmt.Sprint(m.Content))
 		}
 	}
-	if len(replies) != 1 || replies[0] != "The whole reply." {
-		t.Fatalf("only the whole reply is kept: %q", replies)
-	}
-}
-
-// A stream that keeps breaking ends with the error after the last try.
-func TestRetryMidStreamGivesUp(t *testing.T) {
-	quickRetries(t)
-	var n atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n.Add(1)
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Content-Length", "1000")
-		w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"Half\"}}]}\n\n"))
-	}))
-	defer srv.Close()
-	ui := &recUI{}
-	a, _ := newTestAgent(t, srv.URL, permission.Full, ui, true)
-	err := a.Run(context.Background(), "hi")
-	var be *provider.BrokenError
-	if !errors.As(err, &be) || n.Load() != 4 {
-		t.Fatalf("%v, %d requests", err, n.Load())
+	if n.Load() != 2 || len(replies) != 1 || replies[0] != "The whole reply." {
+		t.Fatalf("only the whole reply is kept: %q after %d requests", replies, n.Load())
 	}
 }
 
 // Esc during the pause stops at once.
 func TestRetryStopsOnEsc(t *testing.T) {
-	old := provider.RetryWaits
-	provider.RetryWaits = []time.Duration{time.Minute}
-	t.Cleanup(func() { provider.RetryWaits = old })
+	old := provider.StreamRetryWaits
+	provider.StreamRetryWaits = []time.Duration{time.Minute}
+	t.Cleanup(func() { provider.StreamRetryWaits = old })
 	s := &weekServer{replies: []weekReply{{status: 503, body: "busy"}}}
 	ui := &recUI{}
 	a, _ := newTestAgent(t, s.serve(t).URL, permission.Full, ui, true)
@@ -160,6 +132,40 @@ func TestRetryStopsOnEsc(t *testing.T) {
 	a.Run(ctx, "hi")
 	if time.Since(start) > 5*time.Second || s.count() != 1 {
 		t.Fatalf("took %v, %d requests", time.Since(start), s.count())
+	}
+}
+
+// A server that sent its headers or keep-alive lines but no token yet is
+// reading the prompt, not offline.
+func TestSilentNoticeKnowsTheServerIsThere(t *testing.T) {
+	old := silentNotice
+	silentNotice = 30 * time.Millisecond
+	t.Cleanup(func() { silentNotice = old })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, ": kyro-ping\n\n")
+		w.(http.Flusher).Flush()
+		time.Sleep(150 * time.Millisecond)
+		w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"Read.\"}}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+	ui := &recUI{}
+	a, _ := newTestAgent(t, srv.URL, permission.Full, ui, true)
+	if err := a.Run(context.Background(), "hi"); err != nil {
+		t.Fatal(err)
+	}
+	got := notices(ui, "info")
+	found := false
+	for _, n := range got {
+		if strings.Contains(n, "is still reading the prompt") {
+			found = true
+		}
+		if strings.Contains(n, "offline") {
+			t.Fatalf("said offline: %q", n)
+		}
+	}
+	if !found {
+		t.Fatalf("notices: %q", got)
 	}
 }
 

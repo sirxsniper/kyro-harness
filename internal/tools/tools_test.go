@@ -2,10 +2,12 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newEnv(t *testing.T) *Env {
@@ -137,7 +139,7 @@ func TestWorkflowOrderAndGates(t *testing.T) {
 	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "review", "result": "x"}); !r.IsError {
 		t.Fatal("plan cannot jump to review")
 	}
-	run(t, env, wf, map[string]any{"action": "advance", "phase": "build", "result": "plan"})
+	toBuild(t, env)
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
 	run(t, env, wf, map[string]any{"action": "advance", "phase": "verify", "result": "built"})
 	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "review", "result": "x"}); !r.IsError {
@@ -175,7 +177,7 @@ func TestWorkflowTestFixLoop(t *testing.T) {
 		return run(t, env, wf, map[string]any{"action": "advance", "phase": phase, "result": phase + " result"})
 	}
 	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
-	adv("build")
+	toBuild(t, env)
 	run(t, env, WriteFile{}, map[string]any{"file_path": "ok", "content": "a"})
 	adv("verify")
 	run(t, env, Verify{}, nil)
@@ -380,7 +382,7 @@ func TestWorkflowHoldsChangesToBuildAndFix(t *testing.T) {
 	if r := write(".kyro/plans/g.md"); r.IsError {
 		t.Fatalf("a plan file is the plan's record: %s", r.Content)
 	}
-	adv("build")
+	toBuild(t, env)
 	if r := write("a.txt"); r.IsError {
 		t.Fatal(r.Content)
 	}
@@ -421,5 +423,51 @@ func TestWorkflowHoldsChangesToBuildAndFix(t *testing.T) {
 	}
 	if r := write("d.txt"); r.IsError {
 		t.Fatalf("after done, work goes on: %s", r.Content)
+	}
+}
+
+// The workflow does not move on while an agent it started in the phase it
+// leaves is still working.
+func TestWorkflowWaitsForItsAgents(t *testing.T) {
+	env := newEnv(t)
+	env.AutoApprove = true
+	env.Checks = []string{"true"}
+	env.BG = NewBackground()
+	wf := WorkflowTool{}
+	adv := func(phase string) Result {
+		return run(t, env, wf, map[string]any{"action": "advance", "phase": phase, "result": phase + " result"})
+	}
+	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
+	toBuild(t, env)
+	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
+	adv("verify")
+	run(t, env, Verify{}, nil)
+	adv("review")
+	release := make(chan struct{})
+	it := env.BG.StartAgentWith(AgentStart{Role: "reviewer", Task: "review", Phase: "review"}, func(ctx context.Context, p Progress) (string, error) {
+		<-release
+		return "Ready.", nil
+	})
+	if r := adv("critique"); !r.IsError || !strings.Contains(r.Content, fmt.Sprintf("agent %d (reviewer) is still working", it.ID)) {
+		t.Fatalf("leaving review with its reviewer at work: %s", r.Content)
+	}
+	close(release)
+	env.BG.Wait(context.Background(), it.ID, 5*time.Second)
+	if r := adv("critique"); r.IsError {
+		t.Fatal(r.Content)
+	}
+}
+
+// toBuild moves a new workflow from plan to build, through the review the
+// plan gets first (by the model itself here: no subagent can start).
+func toBuild(t *testing.T, env *Env) {
+	t.Helper()
+	advance := map[string]any{"action": "advance", "phase": "build", "result": "the plan"}
+	r := run(t, env, WorkflowTool{}, advance)
+	if !r.IsError || !strings.Contains(r.Content, "Before the user sees the plan, review the plan below") {
+		t.Fatalf("the plan is reviewed first: %s", r.Content)
+	}
+	if r := run(t, env, WorkflowTool{}, advance); r.IsError {
+		t.Fatal(r.Content)
 	}
 }

@@ -197,6 +197,12 @@ type Agent struct {
 
 	bg *tools.Background // shell jobs and agents running beside the conversation
 
+	turnSnap string // the snapshot taken before this turn, for what it changed
+
+	inboxMu sync.Mutex
+	inbox   []string      // what the user wrote during the turn, unread
+	inboxCh chan struct{} // closed when something is written
+
 	guide   guidance // notes for the model (guide.go)
 	sentLen int      // messages the model has been sent (the rest are new)
 	week    *weekBox // the weekly allowance, shared with subagents (week.go)
@@ -256,6 +262,8 @@ func New(cfg Config, ui UI) *Agent {
 	a.bg.SetNotify(a.backgroundEvent)
 	a.env.BG = a.bg
 	a.env.SpawnBackground = a.spawnBackground
+	a.env.StartAgent = a.startTracked
+	a.env.UserSignal = a.inboxSignal
 	if cfg.LSP != nil {
 		a.env.Diagnose, a.env.Warm, a.env.Code = cfg.LSP.Diagnose, cfg.LSP.Warm, cfg.LSP.Query
 	}
@@ -430,6 +438,7 @@ func (a *Agent) RunInput(ctx context.Context, in Input) error {
 func (a *Agent) RunCommand(ctx context.Context, c *commands.Command, args string) error {
 	text := c.Expand(args)
 	if c.Agent != "" {
+		a.turnSnap = "" // a subagent's command changes no files
 		defer a.stopHooks()
 		a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("Running /%s in a %s subagent with a clean context.", c.Name, c.Agent), Level: "info"})
 		// The command's own tool list holds for the subagent too: /review
@@ -443,7 +452,7 @@ func (a *Agent) RunCommand(ctx context.Context, c *commands.Command, args string
 		a.add(provider.Message{Role: "assistant", Content: rep})
 		a.ui.Event(Event{Kind: EvText, Text: rep})
 		a.ui.Event(Event{Kind: EvReplyDone})
-		a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
+		a.ui.Event(a.endEvent(false))
 		return nil
 	}
 	a.turnTools, a.turnShell = c.ToolNames()
@@ -466,6 +475,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		input = in.Text
 	}
 	snap := ""
+	if a.sub == "" {
+		a.turnSnap = ""
+	}
 	if a.cfg.Snap != nil && a.sub == "" {
 		if a.cfg.Snap.Available() {
 			st := a.stats()
@@ -473,9 +485,10 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			a.ui.Event(Event{Kind: EvStats, Stats: st})
 			if id, err := a.cfg.Snap.Take(ctx, "before: "+firstLine(in.Text, 60)); err == nil {
 				snap = id
+				a.turnSnap = id
 			}
 			if ctx.Err() != nil {
-				a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
+				a.ui.Event(a.endEvent(false))
 				return nil
 			}
 		}
@@ -520,6 +533,10 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			if note := a.endedNote(); note != "" {
 				a.addNote(note)
 			}
+			if msgs := a.takeInbox(); len(msgs) > 0 {
+				a.addNote(inboxNote(msgs))
+				a.cfg.Log.Event("user_during_turn", map[string]any{"messages": len(msgs)})
+			}
 		}
 		res, err := a.call(ctx)
 		if err != nil && ctx.Err() == nil && isOverflow(err) {
@@ -536,7 +553,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		if err != nil {
 			if ctx.Err() != nil {
 				a.add(provider.Message{Role: "user", Content: "[Kyro] The user stopped you here."})
-				a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
+				a.ui.Event(a.endEvent(false))
 				return nil
 			}
 			if ae := quotaError(err); ae != nil {
@@ -545,10 +562,10 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 				if a.sub != "" {
 					a.add(provider.Message{Role: "assistant", Content: "Stopped: weekly limit reached."})
 				}
-				a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
+				a.ui.Event(a.endEvent(false))
 				return nil
 			}
-			a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
+			a.ui.Event(a.endEvent(false))
 			return err
 		}
 		if res.TextToolCall {
@@ -560,7 +577,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			// no reminder, no compaction.
 			a.add(provider.Message{Role: "assistant", Content: res.Content, ReasoningContent: res.Reasoning})
 			a.lastTurn()
-			a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), Evidence: append([]string(nil), a.state.Evidence...)})
+			a.ui.Event(a.endEvent(true))
 			return nil
 		}
 		a.add(provider.Message{Role: "assistant", Content: res.Content, ReasoningContent: res.Reasoning, ToolCalls: res.ToolCalls})
@@ -584,7 +601,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 					continue
 				}
 			}
-			a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), Evidence: append([]string(nil), a.state.Evidence...)})
+			a.ui.Event(a.endEvent(true))
 			return nil
 		}
 		// Tool calls run in order; several agent calls in one reply run side
@@ -622,12 +639,12 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		}
 		if ctx.Err() != nil {
 			a.add(provider.Message{Role: "user", Content: "[Kyro] The user stopped you here."})
-			a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
+			a.ui.Event(a.endEvent(false))
 			return nil
 		}
 	}
 	a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("Stopped after %d steps. Say \"continue\" to go on.", a.cfg.MaxSteps), Level: "warn"})
-	a.ui.Event(Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()})
+	a.ui.Event(a.endEvent(false))
 	return nil
 }
 
@@ -658,15 +675,33 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	st.Stage = "waiting"
 	a.ui.Event(Event{Kind: EvStats, Stats: st})
 
-	// Say so if the server stays silent for a long time.
+	// Say so if the server stays silent for a long time. Headers or a
+	// keep-alive line mean it is there and still reading the prompt.
 	var gotFirst sync.Once
 	firstCh := make(chan struct{})
+	var heard atomic.Bool
+	asked := time.Now()
 	go func() {
 		select {
 		case <-firstCh:
+			return
 		case <-ctx.Done():
-		case <-time.After(45 * time.Second):
-			a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("No reply from %s yet after 45 seconds. It may be busy, loading the model, or offline. Esc to stop.", m.Info.ID), Level: "warn", Sub: a.sub})
+			return
+		case <-time.After(silentNotice):
+		}
+		for {
+			text := fmt.Sprintf("No reply from %s yet after %s. It may be busy, loading the model, or offline. Esc to stop.", m.Info.ID, waitText(time.Since(asked)))
+			if heard.Load() {
+				text = fmt.Sprintf("%s is still reading the prompt (%s). Esc to stop.", m.Info.ID, waitText(time.Since(asked)))
+			}
+			a.ui.Event(Event{Kind: EvNotice, Text: text, Level: "info", Sub: a.sub})
+			select { // and again each minute while nothing comes
+			case <-firstCh:
+				return
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Minute):
+			}
 		}
 	}()
 	defer gotFirst.Do(func() { close(firstCh) })
@@ -674,6 +709,33 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	var first time.Time
 	chunks := 0
 	lastEmit := time.Now()
+	req.OnAlive = func(string) { heard.Store(true) }
+	// A drop is tried again by the client, which says so here first: a
+	// stream the server keeps is picked up where it stopped; otherwise it
+	// is sent again, and a reply already on screen is closed and starts
+	// over. Nothing of a dropped reply has run (tool calls run only once a
+	// reply is whole), and none of it joins the conversation.
+	req.OnRetry = func(r provider.Retry) {
+		var text string
+		switch {
+		case r.Mode == "restart" && r.Wait == 0:
+			text = fmt.Sprintf("The dropped reply could not be picked up from %s; restarting this reply.", r.Host)
+		case r.Status != 0:
+			text = fmt.Sprintf("%s answered %s; retrying %d/%d in %s…", r.Host, r.Cause, r.Try, r.Of, waitText(r.Wait))
+		case r.Mode == "resume":
+			text = fmt.Sprintf("Connection to %s dropped (%s); picking the reply up where it stopped, %d/%d in %s…", r.Host, r.Cause, r.Try, r.Of, waitText(r.Wait))
+		case r.Mode == "restart":
+			text = fmt.Sprintf("Connection to %s dropped (%s); restarting this reply, %d/%d in %s…", r.Host, r.Cause, r.Try, r.Of, waitText(r.Wait))
+		default:
+			text = fmt.Sprintf("Connection to %s dropped (%s); retrying %d/%d in %s…", r.Host, r.Cause, r.Try, r.Of, waitText(r.Wait))
+		}
+		if r.Mode == "restart" && !first.IsZero() {
+			a.ui.Event(Event{Kind: EvReplyDone, Sub: a.sub}) // what was shown stays, closed, above the notice
+			first, chunks = time.Time{}, 0
+		}
+		a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: text})
+		a.cfg.Log.Event("retry", map[string]any{"try": r.Try, "mode": r.Mode, "wait_ms": r.Wait.Milliseconds(), "cause": r.Cause})
+	}
 	onDelta := func(d provider.Delta) {
 		now := time.Now()
 		if first.IsZero() {
@@ -696,41 +758,19 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		}
 	}
 	res, err := m.Client.Stream(ctx, req, onDelta)
-	// A drop is asked again, calmly: before anything came back, or when the
-	// stream broke in the middle of the reply. Nothing of a broken reply has
-	// run (tool calls run only once a reply is whole) and none of it joins
-	// the conversation; what was already on screen stays, closed, above the
-	// notice.
-	var broken *provider.BrokenError
-	for try := 1; err != nil && (first.IsZero() || errors.As(err, &broken)) && try <= len(provider.RetryWaits) && ctx.Err() == nil && provider.Transient(err); try++ {
-		wait := provider.RetryWait(err, try)
-		text := fmt.Sprintf("The model server did not answer: %s. Trying again in %s (%d of %d). Esc to stop.", provider.Reason(err), waitText(wait), try, len(provider.RetryWaits))
-		if !first.IsZero() {
-			a.ui.Event(Event{Kind: EvReplyDone, Sub: a.sub})
-			text = fmt.Sprintf("The connection dropped in the middle of the reply. Asking again in %s (%d of %d); nothing from it was run. Esc to stop.", waitText(wait), try, len(provider.RetryWaits))
-			first, chunks = time.Time{}, 0
-		}
-		a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: text})
-		a.cfg.Log.Event("retry", map[string]any{"try": try, "wait_ms": wait.Milliseconds(), "error": err.Error()})
-		select {
-		case <-time.After(wait):
-		case <-ctx.Done():
-		}
-		if ctx.Err() != nil {
-			err = ctx.Err()
-			break
-		}
-		res, err = m.Client.Stream(ctx, req, onDelta)
-		if err == nil {
-			a.ui.Event(Event{Kind: EvNotice, Level: "ok", Sub: a.sub, Text: "The model server is answering again."})
-		}
-	}
 	if err != nil {
 		st.Working = false
 		a.ui.Event(Event{Kind: EvStats, Stats: st})
 		return nil, err
 	}
 	a.ui.Event(Event{Kind: EvReplyDone, Sub: a.sub})
+	if res.Retries > 0 { // said after the reply, so it never splits it
+		text := "The model server is answering again."
+		if res.Resumed {
+			text = "Picked the reply up where it stopped: nothing lost or doubled."
+		}
+		a.ui.Event(Event{Kind: EvNotice, Level: "ok", Sub: a.sub, Text: text})
+	}
 	a.mu.Lock()
 	if res.Usage.PromptTokens > 0 {
 		a.lastPrompt = res.Usage.PromptTokens + res.Usage.CompletionTokens
@@ -784,6 +824,26 @@ func logArgs(args map[string]any) map[string]any {
 	}
 	return out
 }
+
+// endEvent is the end of a turn as the screen shows it: whether the work is
+// verified, the proof, and the files the turn changed by any means.
+func (a *Agent) endEvent(evidence bool) Event {
+	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()}
+	if evidence {
+		e.Evidence = append([]string(nil), a.state.Evidence...)
+	}
+	if a.sub == "" && a.turnSnap != "" && a.cfg.Snap != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if cs, err := a.cfg.Snap.Changes(ctx, a.turnSnap); err == nil {
+			e.Changed = cs
+		}
+		cancel()
+	}
+	return e
+}
+
+// silentNotice is how long a reply may be awaited before the screen says so.
+var silentNotice = 45 * time.Second
 
 // waitText is a pause as people say it: 8 s, 1 min, 1 min 30 s.
 func waitText(d time.Duration) string {

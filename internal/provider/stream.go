@@ -1,0 +1,465 @@
+package provider
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"time"
+)
+
+// ErrStreamCut is a stream that ended with neither its end marker nor a
+// finish reason: the answer was not finished, so it is never a reply.
+var ErrStreamCut = errors.New("the stream ended before the answer finished")
+
+// IdleError is a stream that sent nothing at all, not even a keep-alive
+// line, for the idle time.
+type IdleError struct{ After time.Duration }
+
+func (e *IdleError) Error() string {
+	return "no data from the model server for " + durationWords(e.After)
+}
+
+// FirstLineIdle is how long a stream may stay silent before its first line
+// (a keep-alive or the first token): a server that sends no keep-alives
+// says nothing while it reads a long prompt.
+var FirstLineIdle = 10 * time.Minute
+
+// errResumeGone is the server's answer that a dropped stream cannot be
+// picked up again (404 not_found or 409 resume_gap): the request is sent
+// again from the start.
+var errResumeGone = errors.New("the dropped reply cannot be resumed")
+
+// streamState is one reply as it builds up, kept across reconnects so a
+// resumed stream continues the same reply.
+type streamState struct {
+	res                *Result
+	content, reasoning strings.Builder
+	calls              map[int]*partialCall
+	start, first, last time.Time
+	sid                string // X-Kyro-Stream-Id: where a dropped stream can be picked up
+	lastID             string // the id of the last event fully applied
+	pendingID          string
+	done               bool // the end marker came
+	finished           bool // a finish reason came
+	shown              bool // something was passed to onDelta
+}
+
+type partialCall struct {
+	id, name string
+	args     strings.Builder
+}
+
+func newStreamState() *streamState {
+	return &streamState{res: &Result{}, calls: map[int]*partialCall{}, start: time.Now()}
+}
+
+// reset drops what was built so the reply can start again; the week the
+// server reported is kept.
+func (st *streamState) reset() {
+	week, last := st.res.Week, st.res.LastTurn
+	retries := st.res.Retries
+	*st = streamState{res: &Result{Week: week, LastTurn: last, Retries: retries}, calls: map[int]*partialCall{}, start: time.Now()}
+}
+
+// Stream sends a request and streams the reply into onDelta. It returns the
+// whole reply once the stream ends. A drop is tried again (StreamRetryWaits):
+// a stream the server keeps (X-Kyro-Stream-Id) is picked up where it
+// stopped; otherwise the request is sent again, and when part of the reply
+// was already shown, r.OnRetry is told it restarts. Only a whole reply is
+// ever returned.
+func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*Result, error) {
+	msgs := r.Messages
+	if !c.SendReasoning && !c.reasoningField.Load() {
+		msgs = make([]Message, len(r.Messages))
+		copy(msgs, r.Messages)
+		for i := range msgs {
+			msgs[i].ReasoningContent = ""
+		}
+	}
+	body := wireReq{
+		Model: r.Model, Messages: msgs, Tools: r.Tools, Stream: true,
+		StreamOptions: map[string]any{"include_usage": true},
+		MaxTokens:     r.MaxTokens, Effort: r.Effort,
+		Temperature: r.Temperature, TopP: r.TopP, TopK: r.TopK, MinP: r.MinP,
+	}
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	st := newStreamState()
+	waits := StreamRetryWaits
+	resume := false
+	for try := 0; ; try++ {
+		if resume {
+			err = c.resume(ctx, st, onDelta, r.OnAlive)
+			if errors.Is(err, errResumeGone) {
+				if st.shown && r.OnRetry != nil {
+					r.OnRetry(Retry{Try: try, Of: len(waits), Host: c.host(), Cause: "the dropped reply could not be picked up", Mode: "restart"})
+				}
+				st.reset()
+				err = c.send(ctx, buf, st, onDelta, r.OnAlive)
+			}
+		} else {
+			err = c.send(ctx, buf, st, onDelta, r.OnAlive)
+		}
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if try >= len(waits) || !Transient(err) {
+			return nil, err
+		}
+		wait := RetryWait(err, try+1)
+		mode := "resend"
+		switch {
+		case st.sid != "":
+			mode, resume = "resume", true
+		case st.shown:
+			mode, resume = "restart", false
+		default:
+			resume = false
+		}
+		if r.OnRetry != nil {
+			ri := Retry{Try: try + 1, Of: len(waits), Wait: wait, Host: c.host(), Cause: Cause(err), Mode: mode}
+			var ae *APIError
+			if errors.As(err, &ae) {
+				ri.Status = ae.Status
+			}
+			r.OnRetry(ri)
+		}
+		if mode == "restart" {
+			st.reset()
+		}
+		st.res.Retries++
+		if mode == "resume" {
+			st.res.Resumed = true
+		}
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return c.finish(st, r), nil
+}
+
+// send posts the request and reads its stream into st.
+func (c *Client) send(ctx context.Context, buf []byte, st *streamState, onDelta func(Delta), alive func(string)) error {
+	rctx, cancel := context.WithCancelCause(ctx)
+	req, err := c.newReq(rctx, http.MethodPost, "/chat/completions", bytes.NewReader(buf))
+	if err != nil {
+		cancel(nil)
+		return err
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("X-Kyro-Resume", "1") // a server that keeps streams says where to pick one up
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		cancel(nil)
+		return &ConnError{URL: c.BaseURL, Err: err}
+	}
+	if resp.StatusCode/100 != 2 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		cancel(nil)
+		return &APIError{Status: resp.StatusCode, Body: string(b), Header: resp.Header}
+	}
+	if alive != nil {
+		alive("headers")
+	}
+	st.res.Week = WeekFromHeaders(resp.Header, time.Now())
+	st.res.LastTurn = resp.Header.Get("x-kyro-last-turn") == "1"
+	if sid := strings.TrimSpace(resp.Header.Get("X-Kyro-Stream-Id")); sid != "" {
+		st.sid = sid
+	}
+	return c.consume(rctx, cancel, resp, st, onDelta, alive)
+}
+
+// resume picks a dropped stream up from the last event it applied.
+func (c *Client) resume(ctx context.Context, st *streamState, onDelta func(Delta), alive func(string)) error {
+	rctx, cancel := context.WithCancelCause(ctx)
+	req, err := c.newReq(rctx, http.MethodGet, "/kyro/streams/"+url.PathEscape(st.sid), nil)
+	if err != nil {
+		cancel(nil)
+		return err
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	last := st.lastID
+	if last == "" {
+		last = "0"
+	}
+	req.Header.Set("Last-Event-ID", last)
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		cancel(nil)
+		return &ConnError{URL: c.BaseURL, Err: err}
+	}
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusConflict {
+		resp.Body.Close()
+		cancel(nil)
+		return errResumeGone
+	}
+	if resp.StatusCode/100 != 2 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		cancel(nil)
+		return &APIError{Status: resp.StatusCode, Body: string(b), Header: resp.Header}
+	}
+	if alive != nil {
+		alive("headers")
+	}
+	return c.consume(rctx, cancel, resp, st, onDelta, alive)
+}
+
+// consume reads a stream to its end. After the end marker the rest of the
+// body is read in the background (2 s, 64 KiB at most) before the request
+// closes, so the server sees a finished answer, not a connection the app
+// closed.
+func (c *Client) consume(ctx context.Context, cancel context.CancelCauseFunc, resp *http.Response, st *streamState, onDelta func(Delta), alive func(string)) error {
+	err := c.read(ctx, cancel, resp.Body, st, onDelta, alive)
+	if err == nil && st.done {
+		go func(body io.ReadCloser) {
+			t := time.AfterFunc(2*time.Second, func() { body.Close() })
+			io.Copy(io.Discard, io.LimitReader(body, 64<<10))
+			t.Stop()
+			body.Close()
+			cancel(nil)
+		}(resp.Body)
+		return nil
+	}
+	resp.Body.Close()
+	cancel(nil)
+	return err
+}
+
+// read applies the stream's events to st until the end marker (nil), a
+// cut, a break, the idle watchdog, or an error from the model server.
+func (c *Client) read(ctx context.Context, cancel context.CancelCauseFunc, body io.Reader, st *streamState, onDelta func(Delta), alive func(string)) error {
+	idle := c.IdleTimeout
+	if idle <= 0 {
+		idle = DefaultIdle
+	}
+	// Long reasoning is fine as long as something arrives, keep-alive lines
+	// included. Before the first line a server without keep-alives may be
+	// reading a long prompt, so the wait is longer then.
+	wait := max(idle, FirstLineIdle)
+	waited := wait
+	timer := time.AfterFunc(wait, func() { cancel(&IdleError{After: wait}) })
+	defer func() { timer.Stop() }() // the timer in use when it returns
+	sc := bufio.NewScanner(body)
+	sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
+	for sc.Scan() {
+		if waited != idle {
+			timer.Stop()
+			waited = idle
+			timer = time.AfterFunc(idle, func() { cancel(&IdleError{After: idle}) })
+		}
+		timer.Reset(idle)
+		line := sc.Text()
+		switch {
+		case strings.HasPrefix(line, ":"): // a keep-alive such as ": kyro-ping"
+			if alive != nil && !st.shown {
+				alive("ping")
+			}
+			continue
+		case strings.HasPrefix(line, "id:"):
+			st.pendingID = strings.TrimSpace(strings.TrimPrefix(line, "id:"))
+			continue
+		case !strings.HasPrefix(line, "data:"):
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "[DONE]" {
+			st.done = true
+			return nil
+		}
+		if data == "" {
+			continue
+		}
+		var ch wireChunk
+		if err := json.Unmarshal([]byte(data), &ch); err != nil {
+			continue
+		}
+		if ch.Error != nil && ch.Error.Message != "" {
+			return errors.New("model server error: " + ch.Error.Message)
+		}
+		c.apply(st, &ch, onDelta)
+		if st.pendingID != "" {
+			st.lastID, st.pendingID = st.pendingID, ""
+		}
+	}
+	if err := sc.Err(); err != nil {
+		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+			return cause // the idle watchdog
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &BrokenError{Err: err}
+	}
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	if !st.finished {
+		return ErrStreamCut
+	}
+	return nil
+}
+
+// apply adds one chunk to the reply.
+func (c *Client) apply(st *streamState, ch *wireChunk, onDelta func(Delta)) {
+	res := st.res
+	if ch.Usage != nil {
+		res.Usage.PromptTokens = ch.Usage.PromptTokens
+		res.Usage.CompletionTokens = ch.Usage.CompletionTokens
+		if ch.Usage.PromptTokensDetails != nil {
+			res.Usage.CachedTokens = ch.Usage.PromptTokensDetails.CachedTokens
+		} else if ch.Usage.CachedTokens > 0 {
+			res.Usage.CachedTokens = ch.Usage.CachedTokens
+		}
+	}
+	for _, choice := range ch.Choices {
+		d := choice.Delta
+		var out Delta
+		if d.ReasoningContent != nil && *d.ReasoningContent != "" {
+			out.Reasoning = *d.ReasoningContent
+			c.reasoningField.Store(true)
+		} else if d.Reasoning != nil && *d.Reasoning != "" {
+			out.Reasoning = *d.Reasoning
+		}
+		if d.Content != nil && *d.Content != "" {
+			out.Content = *d.Content
+		}
+		for _, tc := range d.ToolCalls {
+			p := st.calls[tc.Index]
+			if p == nil {
+				p = &partialCall{}
+				st.calls[tc.Index] = p
+			}
+			if tc.ID != "" {
+				p.id = tc.ID
+			}
+			if tc.Function.Name != "" {
+				if p.name == "" {
+					out.ToolName = tc.Function.Name
+				}
+				p.name += tc.Function.Name
+			}
+			p.args.WriteString(tc.Function.Arguments)
+		}
+		if out.Content != "" || out.Reasoning != "" || out.ToolName != "" || len(d.ToolCalls) > 0 {
+			now := time.Now()
+			if st.first.IsZero() {
+				st.first = now
+				res.TTFT = now.Sub(st.start)
+			}
+			st.last = now
+			res.Chunks++
+		}
+		st.content.WriteString(out.Content)
+		st.reasoning.WriteString(out.Reasoning)
+		if onDelta != nil && (out.Content != "" || out.Reasoning != "" || out.ToolName != "") {
+			st.shown = true
+			onDelta(out)
+		}
+		if choice.FinishReason != nil && *choice.FinishReason != "" {
+			res.FinishReason = *choice.FinishReason
+			st.finished = true
+		}
+	}
+}
+
+// finish turns what was streamed into the reply.
+func (c *Client) finish(st *streamState, r Request) *Result {
+	res := st.res
+	if !st.first.IsZero() {
+		res.GenTime = st.last.Sub(st.first)
+	}
+	res.Content = st.content.String()
+	res.Reasoning = st.reasoning.String()
+	if res.Reasoning == "" {
+		if th, rest := SplitThink(res.Content); th != "" {
+			res.Reasoning, res.Content = th, rest
+		}
+	} else if tail, rest, ok := leakedThink(res.Content); ok {
+		// The server split the reasoning off but missed its end: the last of
+		// it and the closing tag came in the reply. They belong to the
+		// reasoning, not the answer the history keeps.
+		res.Reasoning = strings.TrimSpace(res.Reasoning + "\n" + tail)
+		res.Content = rest
+	}
+	// Calls the model wrote at the end of its reasoning come first: it
+	// meant them before anything it sent after.
+	var thought []ToolCall
+	if len(r.Tools) > 0 {
+		if tc, rest := trailingCalls(res.Reasoning, SchemaTypes(r.Tools)); len(tc) > 0 {
+			thought, res.Reasoning = tc, rest
+		}
+	}
+	idx := make([]int, 0, len(st.calls))
+	for i := range st.calls {
+		idx = append(idx, i)
+	}
+	sort.Ints(idx)
+	for n, i := range idx {
+		p := st.calls[i]
+		id := p.id
+		if id == "" {
+			id = fmt.Sprintf("call_%d_%d", time.Now().UnixNano()%1e6, n)
+		}
+		args := strings.TrimSpace(p.args.String())
+		if args == "" {
+			args = "{}"
+		}
+		res.ToolCalls = append(res.ToolCalls, ToolCall{ID: id, Type: "function", Function: FuncCall{Name: p.name, Arguments: args}})
+	}
+	if len(res.ToolCalls) == 0 {
+		if tc, rest := ParseTextToolCalls(res.Content, SchemaTypes(r.Tools)); len(tc) > 0 {
+			res.ToolCalls, res.Content, res.TextToolCall = tc, rest, true
+		}
+	}
+	if len(thought) > 0 {
+		seen := map[string]bool{}
+		for _, c := range thought {
+			seen[c.Function.Name+"\x00"+canonJSON(c.Function.Arguments)] = true
+		}
+		all := thought
+		for _, c := range res.ToolCalls { // the same call sent both ways runs once
+			if !seen[c.Function.Name+"\x00"+canonJSON(c.Function.Arguments)] {
+				all = append(all, c)
+			}
+		}
+		res.ToolCalls, res.ThoughtCalls = all, len(thought)
+	}
+	return res
+}
+
+// host is the server's host name, for notices.
+func (c *Client) host() string {
+	if u, err := url.Parse(c.BaseURL); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return c.BaseURL
+}
+
+// durationWords is a duration as people say it: 45 s, 3 min, 1 min 30 s.
+func durationWords(d time.Duration) string {
+	s := int(d.Round(time.Second) / time.Second)
+	switch {
+	case s < 60:
+		return fmt.Sprintf("%d s", s)
+	case s%60 == 0:
+		return fmt.Sprintf("%d min", s/60)
+	}
+	return fmt.Sprintf("%d min %d s", s/60, s%60)
+}

@@ -91,7 +91,7 @@ func (a *Approvals) Record(path string) error {
 
 // askApproval shows the plan file and asks the user to approve it. It
 // returns "" when approved, else the user's answer.
-func askApproval(ctx context.Context, env *Env, path string) (string, error) {
+func askApproval(ctx context.Context, env *Env, path, note string) (string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
@@ -100,9 +100,13 @@ func askApproval(ctx context.Context, env *Env, path string) (string, error) {
 		env.Approvals.Record(path) // Bypass and headless: no questions
 		return "", nil
 	}
+	text := "Approve this plan (" + Rel(env.Root, path) + ")?"
+	if note != "" {
+		text += "\n" + note
+	}
 	ans, err := env.Ask(ctx, Question{
 		Header: "Plan", Show: string(b), Recommended: -1,
-		Text:    "Approve this plan (" + Rel(env.Root, path) + ")?",
+		Text:    text,
 		Options: []string{"Approve"}, Details: []string{"build from it as it is"},
 		Other: "Change it", OtherDetail: "say what to change",
 	})
@@ -140,12 +144,40 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 		// record, not a new plan to approve.
 		return Result{Content: "This plan is built: the workflow is done. What you add to it now is its record and needs no approval.", Display: "built; no approval needed"}
 	}
-	ans, err := askApproval(ctx, env, p)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return errResult("cannot read the plan: %v", err)
+	}
+	rel := Rel(env.Root, p)
+	ready, note, res := reviewPlan(ctx, env, rel, "the plan file "+rel, string(b), "call approve_plan again")
+	if !ready {
+		return res
+	}
+	ans, err := askApproval(ctx, env, p, note)
 	if err != nil {
 		return errResult("could not ask for approval: %v", err)
 	}
 	if ans != "" {
 		return Result{Content: "The user did not approve the plan. Their answer: " + ans + "\nChange the plan file as they say, then ask for approval again.", Display: "changes asked", IsError: true}
 	}
-	return Result{Content: fmt.Sprintf("The user approved %s (%s).", Rel(env.Root, p), time.Now().Format("2 Jan 15:04")), Display: "approved"}
+	msg := fmt.Sprintf("The user approved %s (%s).", rel, time.Now().Format("2 Jan 15:04"))
+	// A workflow still planning takes this approved plan file as its plan.
+	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase == "plan" && wf.PlanFile == "" {
+		env.State.mu.Lock()
+		env.State.Workflow.PlanFile = rel
+		env.State.mu.Unlock()
+		msg += " It is the workflow's plan: advance to build with it as result; it is not reviewed or asked again."
+	}
+	// A running workflow built from this plan now follows the checks the
+	// user approved with it.
+	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase != "done" && wf.PlanFile == rel {
+		if checks := planChecks(string(b)); len(checks) > 0 && strings.Join(checks, "\n") != strings.Join(wf.Checks, "\n") {
+			env.State.mu.Lock()
+			env.State.Workflow.Checks = checks
+			env.State.mu.Unlock()
+			env.State.ResetProof()
+			msg += fmt.Sprintf(" The workflow's checks now follow the plan: every verify runs its %s. Verify again.", countText(len(checks), "check", "checks"))
+		}
+	}
+	return Result{Content: msg, Display: "approved"}
 }

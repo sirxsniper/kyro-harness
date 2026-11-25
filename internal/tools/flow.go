@@ -100,10 +100,11 @@ func (WorkflowTool) Description() string {
 }
 func (WorkflowTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
-		"action":    map[string]any{"type": "string", "enum": []string{"start", "advance", "status"}},
+		"action":    map[string]any{"type": "string", "enum": []string{"start", "advance", "status", "checks"}},
 		"goal":      prop("string", "For start: what the work must achieve."),
 		"plan_file": prop("string", "For start: an approved plan under .kyro/plans/ to build."),
-		"checks":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For start: commands that prove the goal is met; every verify runs them."},
+		"checks":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For start: commands that prove the goal is met; every verify runs them. For checks: the whole new list, which the user must approve."},
+		"reason":    prop("string", "For checks: why a check is wrong (a typo, a command that cannot work), never to make failing work pass."),
 		"phase":     map[string]any{"type": "string", "enum": Phases, "description": "For advance: the next phase."},
 		"result":    prop("string", "For advance: what the phase produced (plan, changes, findings…)."),
 	})
@@ -150,7 +151,12 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 				return errResult("cannot read the plan: %v", err)
 			}
 			if !env.Approvals.Approved(p) {
-				ans, err := askApproval(ctx, env, p)
+				rel := Rel(env.Root, p)
+				ready, note, res := reviewPlan(ctx, env, rel, "the plan file "+rel, string(b), "start the workflow again")
+				if !ready {
+					return res
+				}
+				ans, err := askApproval(ctx, env, p, note)
 				if err != nil {
 					return errResult("could not ask for approval: %v", err)
 				}
@@ -185,6 +191,8 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 			return Result{Content: "Workflow started at build from the approved plan " + planFile + "." + note + " " + phaseHint["build"], Display: "build · " + planFile}
 		}
 		return Result{Content: "Workflow started at the plan phase." + note + " " + phaseHint["plan"], Display: "plan · " + firstLine(goal, 60)}
+	case "checks":
+		return changeChecks(ctx, env, args)
 	case "status":
 		_, wf := s.Snapshot()
 		if wf == nil {
@@ -219,9 +227,25 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		return errResult("give the result of the %s phase", wf.Phase)
 	}
 
+	if busy := workingAgents(env, wf, to); busy != "" {
+		return errResult("%s still working: wait for its report (jobs wait) before you leave the %s phase; the user can be answered meanwhile", busy, wf.Phase)
+	}
+	note := ""
+	approvedFile := wf.PlanFile != "" && env.Approvals.Approved(Resolve(env.Root, wf.PlanFile))
+	if wf.Phase == "plan" && to == "build" && !approvedFile {
+		ready, n, res := reviewPlan(ctx, env, "workflow "+wf.Started.Format(time.RFC3339Nano), "the plan below (for: "+firstLine(wf.Goal, 200)+")", result, "advance to build again with the revised plan as result")
+		if !ready {
+			return res
+		}
+		note = n
+	}
 	switch {
-	case wf.Phase == "plan" && to == "build" && !env.AutoApprove && env.Ask != nil:
-		ans, err := env.Ask(ctx, Question{Header: "Plan", Show: result, Text: "Approve this plan?", Recommended: -1,
+	case wf.Phase == "plan" && to == "build" && !env.AutoApprove && env.Ask != nil && !approvedFile:
+		text := "Approve this plan?"
+		if note != "" {
+			text += "\n" + note
+		}
+		ans, err := env.Ask(ctx, Question{Header: "Plan", Show: result, Text: text, Recommended: -1,
 			Options: []string{"Approve"}, Details: []string{"build it as planned"}, Other: "Change it", OtherDetail: "say what to change"})
 		if err != nil {
 			return errResult("could not ask for approval: %v", err)
@@ -259,6 +283,100 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	return Result{Content: fmt.Sprintf("Now in %s. %s", to, phaseHint[to]), Display: wf.Phase + " → " + to}
 }
 
+// workingAgents names the agents the workflow must wait for before it moves
+// on: those started in the phase it leaves, or any started during it on the
+// way to done ("" when none).
+func workingAgents(env *Env, wf *Workflow, to string) string {
+	var names []string
+	for _, it := range env.bg().List() {
+		if it.Kind != KindAgent || !it.Running || it.Owner != "" {
+			continue
+		}
+		if it.Phase == wf.Phase || to == "done" && !it.Started.Before(wf.Started) {
+			names = append(names, fmt.Sprintf("agent %d (%s)", it.ID, it.Role))
+		}
+	}
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0] + " is"
+	}
+	return strings.Join(names, ", ") + " are"
+}
+
+// changeChecks replaces a running workflow's checks, only with the user's
+// approval: a check can be wrong (a typo, a command that cannot work), and
+// changing one is also how a test is weakened, so the user decides.
+func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
+	s := env.State
+	_, wf := s.Snapshot()
+	if wf == nil || wf.Phase == "done" {
+		return errResult("no workflow is running")
+	}
+	var next []string
+	if list, ok := args["checks"].([]any); ok {
+		for _, c := range list {
+			if t := strings.TrimSpace(fmt.Sprint(c)); t != "" {
+				next = append(next, t)
+			}
+		}
+	}
+	reason := strings.TrimSpace(str(args, "reason"))
+	if len(next) == 0 || reason == "" {
+		return errResult("give the whole new list of checks and the reason a check is wrong")
+	}
+	if env.AutoApprove || env.Ask == nil {
+		return errResult("the checks were agreed at the start and change only with the user's approval, which cannot be asked here: stop, and tell the user which check is wrong and why")
+	}
+	var show strings.Builder
+	show.WriteString("## Now\n")
+	for _, c := range wf.Checks {
+		show.WriteString("- `" + c + "`\n")
+	}
+	show.WriteString("\n## Proposed\n")
+	for _, c := range next {
+		show.WriteString("- `" + c + "`\n")
+	}
+	ans, err := env.Ask(ctx, Question{Header: "Checks", Show: show.String(), Recommended: -1,
+		Text:    "Change the workflow's checks? Reason given: " + reason,
+		Options: []string{"Change them"}, Details: []string{"verify runs the proposed list from now on"},
+		Other: "Keep them", OtherDetail: "say why"})
+	if err != nil {
+		return errResult("could not ask: %v", err)
+	}
+	if !strings.EqualFold(strings.TrimSpace(ans), "Change them") {
+		return Result{Content: "The user kept the checks. Their answer: " + ans, Display: "checks kept", IsError: true}
+	}
+	s.mu.Lock()
+	s.Workflow.Checks = next
+	s.mu.Unlock()
+	s.ResetProof() // what passed before does not prove the new list
+	return Result{Content: fmt.Sprintf("The user approved the new checks; every verify runs these %s from now on. Verify again.", countText(len(next), "check", "checks")), Display: "checks changed"}
+}
+
+// planChecks reads the commands under a plan's ## Checks heading, written
+// one per line as - `command`.
+func planChecks(plan string) []string {
+	var out []string
+	in := false
+	for _, l := range strings.Split(plan, "\n") {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, "## ") {
+			in = strings.EqualFold(strings.TrimSpace(t[3:]), "checks")
+			continue
+		}
+		if !in || !strings.HasPrefix(t, "- `") {
+			continue
+		}
+		body := t[3:]
+		if i := strings.LastIndex(body, "`"); i > 0 {
+			out = append(out, strings.TrimSpace(body[:i]))
+		}
+	}
+	return out
+}
+
 // changePhases are the phases of a running workflow in which files change.
 var changePhases = map[string]bool{"build": true, "fix": true, "done": true}
 
@@ -283,9 +401,9 @@ func heldByPhase(env *Env, path string) (Result, bool) {
 
 // phaseHint is what the model is told as each phase begins.
 var phaseHint = map[string]string{
-	"plan":     "Read what you need (read-only): the code involved, how it is called, its tests. Ask the user (ask_user, one question at a time) what the code and sensible defaults cannot decide. Then advance to build with the plan as result: the goal, each file to change and how, the tests to add or update, and the checks that will prove it works.",
+	"plan":     "Read what you need (read-only): the code involved, how it is called, its tests. Ask the user (ask_user, one question at a time) what the code and sensible defaults cannot decide. Then advance to build with the plan as result: the goal, each file to change and how, the tests to add or update, and the checks that will prove it works. When you advance, Kyro itself has the plan reviewed by a fresh reviewer and a critic before the user approves it (do not start reviewers or critics for the plan yourself): deal with what they find and advance again; a final review checks the fixes.",
 	"build":    "Make the changes in the plan, nothing more: the smallest change that does the job, in the project's style. Read each file before changing it. Write or update the tests that prove the change. Run the code as you go.",
-	"verify":   "Run the verify tool with the checks that prove this change (the project's own checks and the workflow's run too); take a screenshot if a changed file draws a screen. When it passes, advance to review; when it fails, advance to build and fix what failed.",
+	"verify":   "Run the verify tool with the checks that prove this change (the project's own checks and the workflow's run too); take a screenshot if a changed file draws a screen. When it passes, advance to review; when it fails, advance to build and fix what failed. A check that cannot work as written (a typo in the command) changes only with the user's approval: fix it in the plan file and call approve_plan, or use action checks with the reason; never to make failing work pass.",
 	"review":   "Get a fresh-eyes review: use the agent tool with role reviewer and give it the goal, the plan and the changed files. Without subagents, review the diff yourself against the plan, hunk by hunk. Change nothing in this phase: findings are fixed in fix. Then advance to critique.",
 	"critique": "Try to break it: use the agent tool with role critic and give it the same. Without subagents, try it yourself: bad and huge input, edge cases, failure paths, security, speed. Change nothing in this phase. Then advance to fix with the findings to fix, or to test if there are none.",
 	"fix":      "Take each finding from the review and the critique in turn: fix it, or reject it and say why. Fix the cause, not the symptom. Never weaken, skip or delete a test or a check to make it pass, and never special-case what a check looks for. Then advance to test.",

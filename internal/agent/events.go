@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"github.com/sirxsniper/kyro-harness/internal/snapshot"
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -48,6 +49,7 @@ type Event struct {
 	// TurnEnd details
 	Unverified bool
 	Evidence   []string
+	Changed    []snapshot.Change // the files this turn changed, by any means (nil when unknown)
 	// Background is the item an EvBackground event is about.
 	Background *BackgroundItem
 }

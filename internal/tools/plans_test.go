@@ -35,6 +35,10 @@ func TestApprovePlan(t *testing.T) {
 		t.Fatal("only a plan under .kyro/plans/ is approved")
 	}
 	r := (ApprovePlan{}).Run(context.Background(), env, map[string]any{"plan_file": ".kyro/plans/units.md"})
+	if !r.IsError || !strings.Contains(r.Content, "review the plan file .kyro/plans/units.md yourself") || len(*asked) != 0 {
+		t.Fatalf("the plan is reviewed before the user sees it: %+v", r)
+	}
+	r = (ApprovePlan{}).Run(context.Background(), env, map[string]any{"plan_file": ".kyro/plans/units.md"})
 	if !r.IsError || !strings.Contains(r.Content, "Their answer: Change it") {
 		t.Fatalf("changes asked: %+v", r)
 	}
@@ -64,7 +68,11 @@ func TestWorkflowFromApprovedPlanWithChecks(t *testing.T) {
 	env, asked := planEnv(t, "Approve")
 	plan := filepath.Join(env.Root, PlansDir, "units.md")
 	os.WriteFile(plan, []byte("# Units\n"), 0o644)
-	r := (WorkflowTool{}).Run(context.Background(), env, map[string]any{"action": "start", "plan_file": ".kyro/plans/units.md", "checks": []any{"echo criterion-one"}})
+	start := map[string]any{"action": "start", "plan_file": ".kyro/plans/units.md", "checks": []any{"echo criterion-one"}}
+	if r := (WorkflowTool{}).Run(context.Background(), env, start); !r.IsError || !strings.Contains(r.Content, "Before the user sees the plan") {
+		t.Fatalf("an unapproved plan is reviewed first: %+v", r)
+	}
+	r := (WorkflowTool{}).Run(context.Background(), env, start)
 	if r.IsError || len(*asked) != 1 || !strings.Contains(r.Content, "started at build from the approved plan .kyro/plans/units.md") || !strings.Contains(r.Content, "Every verify runs its 1 check") {
 		t.Fatalf("start: %+v (asked %d)", r, len(*asked))
 	}

@@ -23,6 +23,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/snapshot"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -156,6 +157,8 @@ type model struct {
 	width        int
 	ta           textarea.Model
 	running      bool
+	agentTurn    bool // the running work is the agent's turn: what is typed goes to it at its next step
+	noWake       bool // the user stopped Kyro: background work that ends waits for their next message
 	cancel       context.CancelFunc
 	started      time.Time
 	frame        int
@@ -518,16 +521,29 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.say(msg.err.Error(), "error"))
 		}
 		m.lastActive = time.Now()
-		if next := m.takeQueued(); next != "" {
+		unread := m.a.TakeInbox() // written during the turn, after its last step
+		switch next := m.takeQueued(); {
+		case unread != "" && next != "":
+			cmds = append(cmds, m.startTurnShown(unread+"\n\n"+next, false))
+		case unread != "":
+			cmds = append(cmds, m.startTurnShown(unread, true))
+		case next != "":
 			cmds = append(cmds, m.startTurn(next))
-		} else {
-			cmds = append(cmds, m.armIdle())
+		default:
+			cmds = append(cmds, m.armIdle(), m.wakeSoon())
 		}
 		return m, tea.Sequence(cmds...)
+	case wakeMsg:
+		return m, m.wake()
 	case idleCheckMsg:
 		return m, m.idleCheck(msg)
 	case weekMsg:
 		return m, nil // the status bar reads the week when it draws
+	case tea.MouseMsg:
+		if m.work != nil && m.perm == nil && m.ask == nil {
+			return m, m.mouseWork(msg)
+		}
+		return m, nil
 	case tea.KeyMsg:
 		m.lastActive = time.Now()
 		if m.work != nil && m.perm == nil && m.ask == nil {
@@ -599,9 +615,10 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		m.guidesGiven[e.Summary]++
 		return m.emit(func(w int) string { return renderGuide(e, w) })
 	case agent.EvBackground:
-		// Ends are worth a line; the running list shows the rest.
-		if e.Text != "" && e.Background != nil && !e.Background.Running {
-			return m.emit(func(w int) string { return renderNotice(e, w) })
+		// Ends are worth a line; the running list shows the rest. An agent
+		// the main agent was waiting for ends as its tool result instead.
+		if e.Text != "" && e.Background != nil && !e.Background.Running && !e.Background.Inline {
+			return tea.Batch(m.emit(func(w int) string { return renderNotice(e, w) }), m.wakeSoon())
 		}
 		return m.startTick()
 	case agent.EvCompacted:
@@ -624,12 +641,117 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 			foot = sOK.Render(glyphOK+" Verified") + sDim.Render(" · "+truncate(strings.Join(e.Evidence, " · "), m.width-20))
 		}
 		meta := sDim.Render(turnMeta(m.toolCount, took))
-		if foot != "" {
-			return m.emit(static("  " + foot + "\n  " + meta + "\n"))
+		var lines []string
+		if ch := changedLine(e.Changed, m.width-4); ch != "" {
+			lines = append(lines, ch)
 		}
-		return m.emit(static("  " + meta + "\n"))
+		if foot != "" {
+			lines = append(lines, foot)
+		}
+		if w := m.stillWorking(); w != "" {
+			lines = append(lines, w)
+		}
+		lines = append(lines, meta)
+		return m.emit(static("  " + strings.Join(lines, "\n  ") + "\n"))
 	}
 	return nil
+}
+
+// changedLine lists the files a turn changed with their line counts:
+// "Changed 3 files · notes/cli.py +12 −3 · test_notes.py +20 · README.md +1".
+func changedLine(cs []snapshot.Change, width int) string {
+	if len(cs) == 0 {
+		return ""
+	}
+	head := sWhite.Render("Changed") + sDim.Render(" "+countWord(len(cs), "file", "files"))
+	used := lipgloss.Width(head)
+	out := head
+	for i, c := range cs {
+		item := sLight.Render(c.Path)
+		switch {
+		case c.Binary:
+			item += sDim.Render(" binary")
+		default:
+			if c.Added > 0 {
+				item += " " + sOK.Render(fmt.Sprintf("+%d", c.Added))
+			}
+			if c.Removed > 0 {
+				item += " " + sBad.Render(fmt.Sprintf("−%d", c.Removed))
+			}
+		}
+		sep := sFaint.Render(" · ")
+		rest := ""
+		if left := len(cs) - i - 1; left > 0 {
+			rest = sDim.Render(fmt.Sprintf(" · and %d more", left))
+		}
+		if used+lipgloss.Width(sep+item)+lipgloss.Width(rest) > width && i > 0 {
+			return out + sDim.Render(fmt.Sprintf(" · and %d more", len(cs)-i))
+		}
+		out += sep + item
+		used += lipgloss.Width(sep + item)
+	}
+	return out
+}
+
+func countWord(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// stillWorking says which background work the main agent started is still
+// running as the turn ends: Kyro carries on when it ends.
+func (m *model) stillWorking() string {
+	var names []string
+	for _, it := range m.a.Background() {
+		if it.Running && it.Owner == "" {
+			if it.Kind == "agent" {
+				names = append(names, fmt.Sprintf("agent %d (%s)", it.ID, it.Role))
+			} else {
+				names = append(names, it.Name())
+			}
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return sAccent.Render("◈ Still working: ") + sLight.Render(strings.Join(names, ", ")) + sDim.Render(" · Kyro carries on when it ends · tab to watch")
+}
+
+// wakeMsg asks whether Kyro should carry on with background work that ended.
+type wakeMsg struct{}
+
+// wakeSoon checks shortly whether background work the main agent started has
+// ended while no turn runs; several ends at once wake Kyro once.
+func (m *model) wakeSoon() tea.Cmd {
+	return tea.Tick(400*time.Millisecond, func(time.Time) tea.Msg { return wakeMsg{} })
+}
+
+// wake starts a turn of Kyro's own so the main agent reads how its
+// background work ended and carries on with the task it was part of: not
+// while a turn, a question or a menu is open, not after the user stopped
+// Kyro (until they write again), and only for work it was not told about.
+func (m *model) wake() tea.Cmd {
+	if m.running || m.noWake || m.connecting || m.ask != nil || m.perm != nil || m.work != nil || !m.a.HasModel() || !m.a.BackgroundEnded() {
+		return nil
+	}
+	m.running = true
+	m.agentTurn = true
+	m.started = time.Now()
+	m.turnStart = time.Now()
+	m.toolCount = 0
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
+	m.turnID++
+	m.stopping = false
+	id := m.turnID
+	a, b := m.a, m.bridge
+	m.markTurn()
+	return tea.Sequence(m.emit(static(sDim.Render("  Kyro carries on with what that work was part of."))), tea.Batch(m.startTick(), func() tea.Msg {
+		b.done(turnDoneMsg{err: a.Continue(ctx), id: id})
+		return nil
+	}))
 }
 
 // takeQueued returns the messages typed while Kyro worked, joined.
@@ -642,9 +764,14 @@ func (m *model) takeQueued() string {
 	return next
 }
 
-func (m *model) startTurn(text string) tea.Cmd {
+func (m *model) startTurn(text string) tea.Cmd { return m.startTurnShown(text, false) }
+
+// startTurnShown starts a turn; shown says the message is on screen already
+// (it was written during the last turn).
+func (m *model) startTurnShown(text string, shown bool) tea.Cmd {
 	in, atts, warns := buildInput(m.o.Root, text)
 	m.running = true
+	m.agentTurn = true
 	m.started = time.Now()
 	m.turnStart = time.Now()
 	m.toolCount = 0
@@ -657,7 +784,10 @@ func (m *model) startTurn(text string) tea.Cmd {
 	b := m.bridge
 	m.markTurn()
 	extra := attachSummary(atts)
-	cmds := []tea.Cmd{m.emit(func(w int) string { return renderUserWith(text, extra, w) })}
+	var cmds []tea.Cmd
+	if !shown {
+		cmds = append(cmds, m.emit(func(w int) string { return renderUserWith(text, extra, w) }))
+	}
 	for _, w := range warns {
 		cmds = append(cmds, m.say(w, "warn"))
 	}
@@ -671,6 +801,7 @@ func (m *model) startTurn(text string) tea.Cmd {
 
 func (m *model) startCommand(c *commands.Command, args string) tea.Cmd {
 	m.running = true
+	m.agentTurn = true
 	m.started = time.Now()
 	m.turnStart = time.Now()
 	m.toolCount = 0
@@ -849,6 +980,15 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, m.startShell(command)
 		}
+		m.noWake = false
+		if m.running && m.agentTurn {
+			// Kyro reads it at its next step, and stops waiting for a
+			// subagent or a job to answer it.
+			m.a.Tell(text)
+			return m, m.emit(func(w int) string {
+				return renderUserWith(text, "· Kyro reads it at its next step", w)
+			})
+		}
 		if m.running {
 			m.queued = append(m.queued, text)
 			return m, m.emit(static(sDim.Render("  Queued for when this step finishes: " + truncate(text, m.width-40))))
@@ -894,6 +1034,7 @@ func (m *model) clearInput() {
 // stop cancels the running turn; it is let go after 3 seconds whatever happens.
 func (m *model) stop() tea.Cmd {
 	m.stopping = true
+	m.noWake = true
 	if m.cancel != nil {
 		m.cancel()
 	}
@@ -903,6 +1044,7 @@ func (m *model) stop() tea.Cmd {
 
 func (m *model) endRun() {
 	m.running = false
+	m.agentTurn = false
 	m.stopping = false
 	m.compacting = false
 	m.idleCompact = false

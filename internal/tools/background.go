@@ -35,7 +35,12 @@ type BackgroundItem struct {
 	StoppedBy string
 
 	// Agents
-	Role     string
+	Role  string
+	Phase string // the workflow phase it was started in ("" outside a workflow)
+	// Inline: the main agent waits for it and its steps show in the
+	// conversation; its report comes back as the agent tool's result, so
+	// its end needs no line or note of its own.
+	Inline   bool
 	Activity string   // the tool call it is running now ("" between calls)
 	Tools    int      // tool calls made so far
 	Recent   []string // its latest tool calls, oldest first (at most 8)
@@ -321,6 +326,48 @@ func (b *Background) StopAll() {
 	}
 }
 
+// Detach marks an agent the main agent stopped waiting for: it goes on in
+// the background, and its end is shown and told like any background work.
+func (b *Background) Detach(id int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if it := b.find(id); it != nil {
+		it.Inline = false
+	}
+}
+
+// WaitFor waits until the item ends ("ended"), timeout passes ("timeout",
+// never when timeout is 0), or signal is closed ("signal": the user wrote).
+func (b *Background) WaitFor(ctx context.Context, id int, timeout time.Duration, signal <-chan struct{}) (BackgroundItem, string, error) {
+	b.mu.Lock()
+	it := b.find(id)
+	b.mu.Unlock()
+	if it == nil {
+		return BackgroundItem{}, "", fmt.Errorf("there is no job or agent %d", id)
+	}
+	var tc <-chan time.Time
+	if timeout > 0 {
+		t := time.NewTimer(timeout)
+		defer t.Stop()
+		tc = t.C
+	}
+	why := "ended"
+	select {
+	case <-it.done:
+	case <-tc:
+		why = "timeout"
+	case <-signal:
+		why = "signal"
+	case <-ctx.Done():
+		return BackgroundItem{}, "", ctx.Err()
+	}
+	got, _ := b.Get(id)
+	if why != "ended" && !got.Running {
+		why = "ended" // it ended at the same moment
+	}
+	return got, why, nil
+}
+
 // MarkSeen notes that the model has read how an item ended, so no note
 // about it is needed.
 func (b *Background) MarkSeen(id int) {
@@ -349,6 +396,19 @@ func (b *Background) HasEnded() bool {
 	defer b.mu.Unlock()
 	for _, it := range b.ended {
 		if it.Owner == "" && !it.seen && !it.noted {
+			return true
+		}
+	}
+	return false
+}
+
+// HasEndedOnItsOwn is HasEnded without what the user stopped: work worth
+// waking the main agent for.
+func (b *Background) HasEndedOnItsOwn() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, it := range b.ended {
+		if it.Owner == "" && !it.seen && !it.noted && it.StoppedBy != "the user" {
 			return true
 		}
 	}
@@ -516,6 +576,13 @@ func (p Progress) Doing(summary string) {
 	p.b.tell(snap, "")
 }
 
+// Inline reports whether the main agent is still waiting for this agent.
+func (p Progress) Inline() bool {
+	p.b.mu.Lock()
+	defer p.b.mu.Unlock()
+	return p.it.Inline
+}
+
 // Done records that a tool call ended.
 func (p Progress) Done() {
 	p.b.mu.Lock()
@@ -539,8 +606,21 @@ func (p Progress) Waiting(what string) {
 // with a context of its own, so it outlives the turn that started it. run
 // returns the agent's report.
 func (b *Background) StartAgent(role, task string, run func(ctx context.Context, p Progress) (string, error)) BackgroundItem {
+	return b.StartAgentWith(AgentStart{Role: role, Task: task}, run)
+}
+
+// AgentStart describes an agent about to start.
+type AgentStart struct {
+	Role, Task string
+	Phase      string // the workflow phase it starts in
+	Inline     bool   // the main agent waits for it (see BackgroundItem.Inline)
+}
+
+// StartAgentWith is StartAgent with the phase and whether it is inline.
+func (b *Background) StartAgentWith(s AgentStart, run func(ctx context.Context, p Progress) (string, error)) BackgroundItem {
+	role, task := s.Role, s.Task
 	ctx, cancel := context.WithCancel(context.Background())
-	it := &bgItem{BackgroundItem: BackgroundItem{Kind: KindAgent, Role: role, Label: role + ": " + firstLine(strings.TrimSpace(task), 70)}, cancel: cancel}
+	it := &bgItem{BackgroundItem: BackgroundItem{Kind: KindAgent, Role: role, Phase: s.Phase, Inline: s.Inline, Label: role + ": " + firstLine(strings.TrimSpace(task), 70)}, cancel: cancel}
 	b.add(it)
 	b.mu.Lock()
 	snap := b.snapshot(it)
@@ -560,7 +640,7 @@ func (b *Background) StartAgent(role, task string, run func(ctx context.Context,
 		}()
 		switch {
 		case err != nil && ctx.Err() != nil:
-			b.finish(it, "stopped", "", 0)
+			b.finish(it, "stopped", rep, 0)
 		case err != nil:
 			b.finish(it, "failed", err.Error(), 0)
 		default:
@@ -638,11 +718,23 @@ func (JobsTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return Result{Content: describe(it, lines), Display: it.Name() + " · " + stateText(it)}
 	case "wait":
 		timeout := time.Duration(clamp(num(args, "timeout", 60), 1, 600)) * time.Second
-		got, ended, err := b.Wait(ctx, id, timeout)
+		var signal <-chan struct{}
+		if env.UserSignal != nil {
+			signal = env.UserSignal()
+		}
+		got, why, err := b.WaitFor(ctx, id, timeout, signal)
 		if err != nil {
 			return errResult("stopped waiting for %s: you were interrupted", it.Name())
 		}
-		if !ended {
+		if why == "signal" {
+			msg := fmt.Sprintf("%s (%s) is still running", capital(got.Name()), got.Label)
+			if got.Kind == KindAgent {
+				msg += ": " + progressText(got)
+			}
+			msg += ". The user wrote while you waited: read their message and answer it, then wait again if you still need it."
+			return Result{Content: msg, Display: got.Name() + " still running"}
+		}
+		if why != "ended" {
 			msg := fmt.Sprintf("%s (%s) is still running after %s of waiting.", capital(got.Name()), got.Label, Took(timeout))
 			if got.Kind == KindAgent && got.Activity != "" {
 				msg += " Now: " + got.Activity + "."

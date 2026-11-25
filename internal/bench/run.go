@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -547,10 +548,19 @@ func (offlineWeb) Fetch(ctx context.Context, url string, maxChars int) (string, 
 
 // ---- small helpers ------------------------------------------------------------------
 
+// redact takes the secrets out of s: each one, and for an address its host
+// alone too, since errors name the host ("cannot reach host:port").
 func redact(s string, secrets []string) string {
 	for _, x := range secrets {
-		if strings.TrimSpace(x) != "" {
-			s = strings.ReplaceAll(s, x, "[server]")
+		if strings.TrimSpace(x) == "" {
+			continue
+		}
+		s = strings.ReplaceAll(s, x, "[server]")
+		if u, err := url.Parse(x); err == nil && u.Host != "" {
+			s = strings.ReplaceAll(s, u.Host, "[server]")
+			if h := u.Hostname(); h != "" && h != u.Host {
+				s = strings.ReplaceAll(s, h, "[server]")
+			}
 		}
 	}
 	return s

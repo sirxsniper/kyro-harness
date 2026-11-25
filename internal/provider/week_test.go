@@ -87,7 +87,7 @@ func TestAPIErrorQuota(t *testing.T) {
 		t.Fatal("x-should-retry: false on a 429 is the weekly limit")
 	}
 	plain := &APIError{Status: 429, Body: `{"error":{"type":"rate_limit","message":"Too many requests, slow down"}}`}
-	if plain.Quota() || !strings.HasPrefix(plain.Error(), "server answered 429: Too many requests") {
+	if plain.Quota() || !strings.HasPrefix(plain.Error(), "HTTP 429: Too many requests") {
 		t.Fatalf("an ordinary 429 stays an error: %v %q", plain.Quota(), plain.Error())
 	}
 	if (&APIError{Status: 400, Body: `{"error":{"code":"insufficient_quota","message":"x"}}`}).Quota() {

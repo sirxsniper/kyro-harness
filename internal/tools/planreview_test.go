@@ -1,0 +1,195 @@
+package tools
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// reviewEnv starts tracked agents whose reports come from replies, keyed by
+// role, in order; it keeps the tasks they were given.
+func reviewEnv(t *testing.T, replies map[string][]string, answers ...string) (*Env, *[]Question, *[]string) {
+	env, asked := planEnv(t, answers...)
+	env.BG = NewBackground()
+	var mu sync.Mutex
+	var tasks []string
+	next := map[string]int{}
+	env.StartAgent = func(role, task string) (BackgroundItem, error) {
+		mu.Lock()
+		tasks = append(tasks, role+": "+task)
+		i := next[role]
+		next[role]++
+		rep := "Verdict: Ready\nNo findings."
+		if i < len(replies[role]) {
+			rep = replies[role][i]
+		}
+		mu.Unlock()
+		return env.BG.StartAgentWith(AgentStart{Role: role, Task: task, Inline: true}, func(ctx context.Context, p Progress) (string, error) { return rep, nil }), nil
+	}
+	return env, asked, &tasks
+}
+
+func approve(env *Env) Result {
+	return (ApprovePlan{}).Run(context.Background(), env, map[string]any{"plan_file": ".kyro/plans/x.md"})
+}
+
+// Round 1 (a reviewer and a critic) finds things: the model gets them to
+// deal with; round 2 (a final reviewer, given the earlier findings) finds it
+// ready; then the user is asked, told how it was reviewed.
+func TestPlanReviewRounds(t *testing.T) {
+	env, asked, tasks := reviewEnv(t, map[string][]string{
+		"reviewer": {"Verdict: Ready after fixes\n- Should fix, Tests: nothing covers an empty store.", "Verdict: Ready\nNo findings: the empty store test is in."},
+		"critic":   {"1. High, Changes: delete 0 deletes the newest note.\nThat is the list."},
+	})
+	plan := filepath.Join(env.Root, PlansDir, "x.md")
+	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes.\n"), 0o644)
+	r := approve(env)
+	if !r.IsError || len(*asked) != 0 || !strings.Contains(r.Content, "round 1 of 3: a fresh reviewer and a critic") ||
+		!strings.Contains(r.Content, "Reviewer (agent 1):\nVerdict: Ready after fixes") || !strings.Contains(r.Content, "Critic (agent 2):\n1. High, Changes: delete 0") ||
+		!strings.Contains(r.Content, "call approve_plan again") {
+		t.Fatalf("round 1: %s", r.Content)
+	}
+	if !strings.Contains((*tasks)[0], "the plan file .kyro/plans/x.md") || !strings.Contains((*tasks)[1], "Try to break the plan file .kyro/plans/x.md") {
+		t.Fatalf("tasks: %q", *tasks)
+	}
+	// The model deals with it and puts it up again: one final reviewer.
+	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes.\n## Tests\nEmpty store; delete 0 refused.\n"), 0o644)
+	r = approve(env)
+	if r.IsError || len(*asked) != 1 || len(*tasks) != 3 || !strings.HasPrefix((*tasks)[2], "reviewer: ") || !strings.Contains((*tasks)[2], "nothing covers an empty store") || !strings.Contains((*tasks)[2], "delete 0 deletes the newest note") {
+		t.Fatalf("round 2: %+v tasks %q", r, *tasks)
+	}
+	if q := (*asked)[0]; !strings.Contains(q.Text, "Reviewed before you see it: 2 rounds; the final review found it ready.") {
+		t.Fatalf("the user is told: %q", q.Text)
+	}
+	if !env.Approvals.Approved(plan) {
+		t.Fatal("approved")
+	}
+}
+
+// A first round that finds nothing goes straight to the user.
+func TestPlanReviewCleanFirstRound(t *testing.T) {
+	env, asked, tasks := reviewEnv(t, map[string][]string{
+		"reviewer": {"**Verdict: Ready**\nNo findings."},
+		"critic":   {"I tried empty and huge input and a missing file. Could not break it."},
+	})
+	os.WriteFile(filepath.Join(env.Root, PlansDir, "x.md"), []byte("# X\n"), 0o644)
+	if r := approve(env); r.IsError || len(*asked) != 1 || len(*tasks) != 2 || !strings.Contains((*asked)[0].Text, "a fresh reviewer and a critic found nothing to fix") {
+		t.Fatalf("%+v asked %d", r, len(*asked))
+	}
+}
+
+// After three rounds the user is asked whatever the review says, and told
+// what it still notes.
+func TestPlanReviewStopsAfterThreeRounds(t *testing.T) {
+	env, asked, _ := reviewEnv(t, map[string][]string{
+		"reviewer": {"Verdict: Not ready\n- Blocking: a.", "Verdict: Not ready\n- Blocking: b.", "Verdict: Not ready\n- Blocking: c."},
+		"critic":   {"- Blocking: x."},
+	})
+	plan := filepath.Join(env.Root, PlansDir, "x.md")
+	for i := 1; i <= 3; i++ {
+		os.WriteFile(plan, []byte("# X\nversion "+string(rune('0'+i))+"\n"), 0o644)
+		if r := approve(env); !r.IsError || len(*asked) != 0 {
+			t.Fatalf("round %d: %+v", i, r)
+		}
+	}
+	os.WriteFile(plan, []byte("# X\nversion 4\n"), 0o644)
+	if r := approve(env); r.IsError || len(*asked) != 1 || !strings.Contains((*asked)[0].Text, "Reviewed 3 times; the last review still notes:") || !strings.Contains((*asked)[0].Text, "Blocking: c.") {
+		t.Fatalf("%+v %q", r, (*asked)[0].Text)
+	}
+}
+
+func TestVerdicts(t *testing.T) {
+	for rep, want := range map[string]bool{
+		"Verdict: Ready\nNo findings.":    true,
+		"**Verdict: Ready** — matches.":   true,
+		"## Verdict: ready":               true,
+		"Verdict: Ready after fixes\n- x": false,
+		"Verdict: Not ready\n- x":         false,
+		"Looks fine to me.":               false,
+		"Verdict — Ready, with one nit":   true,
+	} {
+		if got := reviewerReady(rep); got != want {
+			t.Errorf("%q: %v", rep, got)
+		}
+	}
+	if !criticClean("... Could not break it: tried a, b.") || criticClean("1. High: crash") {
+		t.Fatal("critic")
+	}
+}
+
+// A running workflow's checks change only with the user's approval, and a
+// verify against the new list is needed after.
+func TestChangeChecksNeedsTheUser(t *testing.T) {
+	env, asked := planEnv(t, "Keep them", "Change them")
+	wf := WorkflowTool{}
+	run(t, env, wf, map[string]any{"action": "start", "goal": "g", "checks": []any{"test 1 = 2"}})
+	change := map[string]any{"action": "checks", "checks": []any{"test 1 = 1"}, "reason": "the check had a typo"}
+	if r := run(t, env, wf, change); !r.IsError || !strings.Contains(r.Content, "kept the checks") || len(*asked) != 1 || !strings.Contains((*asked)[0].Show, "test 1 = 2") || !strings.Contains((*asked)[0].Show, "test 1 = 1") {
+		t.Fatalf("kept: %+v", r)
+	}
+	run(t, env, Verify{}, nil)
+	if r := run(t, env, wf, change); r.IsError {
+		t.Fatal(r.Content)
+	}
+	_, w := env.State.Snapshot()
+	if strings.Join(w.Checks, "|") != "test 1 = 1" || !env.State.Unverified() {
+		t.Fatalf("checks %q, unverified %v", w.Checks, env.State.Unverified())
+	}
+	// Where no one can be asked, they do not change.
+	env.Ask = nil
+	if r := run(t, env, wf, map[string]any{"action": "checks", "checks": []any{"true"}, "reason": "x"}); !r.IsError || !strings.Contains(r.Content, "cannot be asked here") {
+		t.Fatalf("headless: %s", r.Content)
+	}
+	env.Ask, env.AutoApprove = func(context.Context, Question) (string, error) { return "Change them", nil }, true
+	if r := run(t, env, wf, map[string]any{"action": "checks", "checks": []any{"true"}, "reason": "x"}); !r.IsError {
+		t.Fatal("Bypass asks nothing, so the checks stay")
+	}
+}
+
+// Approving the plan again while its workflow runs brings the plan's checks
+// into the workflow.
+func TestReapprovedPlanRefreshesChecks(t *testing.T) {
+	env, _, _ := reviewEnv(t, map[string][]string{"critic": {"Could not break it."}})
+	plan := filepath.Join(env.Root, PlansDir, "x.md")
+	os.WriteFile(plan, []byte("# X\n## Checks\n- `test \"$(echo a)\" = \"b\"`\n## Risks\n- none\n"), 0o644)
+	start := map[string]any{"action": "start", "plan_file": ".kyro/plans/x.md", "checks": []any{`test "$(echo a)" = "b"`}}
+	if r := run(t, env, WorkflowTool{}, start); r.IsError {
+		t.Fatal(r.Content)
+	}
+	os.WriteFile(plan, []byte("# X\n## Checks\n- `test \"$(echo a)\" = \"a\"`\n- `true`\n## Risks\n- none\n"), 0o644)
+	r := approve(env)
+	_, wf := env.State.Snapshot()
+	if r.IsError || !strings.Contains(r.Content, "every verify runs its 2 checks") || strings.Join(wf.Checks, "|") != `test "$(echo a)" = "a"|true` {
+		t.Fatalf("%s %q", r.Content, wf.Checks)
+	}
+}
+
+func TestPlanChecks(t *testing.T) {
+	got := planChecks("# P\n## Tests\n- `not a check`\n## Checks\n- `go test ./...`\n- `test \"$(x)\" = \"y\"`\nNo screenshot.\n## Risks\n- `nope`\n")
+	if strings.Join(got, "|") != "go test ./...|test \"$(x)\" = \"y\"" {
+		t.Fatalf("%q", got)
+	}
+}
+
+// A plan file approved while a workflow plans is that workflow's plan: the
+// advance to build neither reviews nor asks again.
+func TestPlanFileApprovedDuringThePlanPhase(t *testing.T) {
+	env, asked, tasks := reviewEnv(t, map[string][]string{"critic": {"Could not break it."}})
+	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
+	os.WriteFile(filepath.Join(env.Root, PlansDir, "x.md"), []byte("# X\n## Checks\n- `true`\n"), 0o644)
+	if r := approve(env); r.IsError || !strings.Contains(r.Content, "It is the workflow's plan") {
+		t.Fatalf("%s", r.Content)
+	}
+	before, questions := len(*tasks), len(*asked)
+	r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "build", "result": "the plan in .kyro/plans/x.md"})
+	if r.IsError || len(*tasks) != before || len(*asked) != questions {
+		t.Fatalf("reviewed or asked again: %s (tasks %d→%d, questions %d→%d)", r.Content, before, len(*tasks), questions, len(*asked))
+	}
+	_, wf := env.State.Snapshot()
+	if wf.PlanFile != ".kyro/plans/x.md" || strings.Join(wf.Checks, "|") != "true" {
+		t.Fatalf("%+v", wf)
+	}
+}

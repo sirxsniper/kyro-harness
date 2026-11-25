@@ -39,40 +39,7 @@ func (a *Agent) backgroundEvent(it tools.BackgroundItem, line string) {
 // once. It has its own context, so Esc on the turn does not stop it, and it
 // waits for a free subagent slot like any other.
 func (a *Agent) spawnBackground(role, task string) (tools.BackgroundItem, error) {
-	if a.weekClosed() {
-		return tools.BackgroundItem{}, errWeekClosed
-	}
-	if _, err := a.subagentSlots(role); err != nil {
-		return tools.BackgroundItem{}, err
-	}
-	run := a.newRun(role, task, true)
-	it := a.bg.StartAgent(role, task, func(ctx context.Context, p tools.Progress) (string, error) {
-		slots, err := a.subagentSlots(role)
-		if err != nil {
-			return "", err
-		}
-		select {
-		case slots <- struct{}{}:
-		default:
-			p.Waiting("waiting for a free subagent slot")
-			select {
-			case slots <- struct{}{}:
-			case <-ctx.Done():
-				return "", ctx.Err()
-			}
-			p.Waiting("")
-		}
-		defer func() { <-slots }()
-		c := a.child(role, &bgUI{parent: a.ui, role: role, p: p, run: run, owner: a})
-		a.runChild(run, c)
-		rep, err := c.report(ctx, task)
-		a.endRun(run, rep, err)
-		return rep, err
-	})
-	a.crewMu.Lock()
-	run.BgID = it.ID
-	a.crewMu.Unlock()
-	return it, nil
+	return a.startAgent(role, task, false)
 }
 
 // endedNote takes the background work that ended since the last note and

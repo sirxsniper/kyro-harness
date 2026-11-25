@@ -288,7 +288,7 @@ type AgentTool struct{}
 
 func (AgentTool) Name() string { return "agent" }
 func (AgentTool) Description() string {
-	return "Give a task to a subagent with a clean context; it returns only its report. reviewer: fresh-eyes review of the changes; critic: tries to break them; explorer: finds things in a large codebase. Subagents read and run commands, never edit."
+	return "Give a task to a subagent with a clean context; it returns only its report. reviewer: fresh-eyes review of the changes; critic: tries to break them; explorer: finds things in a large codebase. Subagents read and run commands, never edit. Each gets an id (agent N). If the user writes while you wait, you get their message at once and the subagent goes on in the background; its report comes later."
 }
 func (AgentTool) Schema() map[string]any {
 	return schema([]string{"role", "task"}, map[string]any{
@@ -319,11 +319,69 @@ func (AgentTool) Run(ctx context.Context, env *Env, args map[string]any) Result 
 			Display: fmt.Sprintf("agent %d · background", it.ID),
 		}
 	}
+	if env.StartAgent != nil {
+		it, err := env.StartAgent(role, task)
+		if err != nil {
+			return errResult("the %s subagent could not start: %v", role, err)
+		}
+		return waitAgent(ctx, env, it)
+	}
 	rep, err := env.Spawn(ctx, role, task)
 	if err != nil {
 		return errResult("the %s subagent failed: %v", role, err)
 	}
 	return Result{Content: rep, Display: role + " · " + fmt.Sprintf("%d lines", strings.Count(rep, "\n")+1)}
+}
+
+// waitAgent waits for a subagent the main agent started. If the user writes
+// meanwhile, the wait ends so the main agent can answer them, and the
+// subagent goes on in the background. If the turn is stopped, so is the
+// subagent it was waiting for.
+func waitAgent(ctx context.Context, env *Env, it BackgroundItem) Result {
+	b := env.bg()
+	var signal <-chan struct{}
+	if env.UserSignal != nil {
+		signal = env.UserSignal()
+	}
+	got, why, err := b.WaitFor(ctx, it.ID, 0, signal)
+	if err != nil {
+		b.Stop(it.ID, "the user")
+		b.Wait(context.Background(), it.ID, 5*time.Second)
+		b.MarkSeen(it.ID)
+		return errResult("agent %d (%s) was stopped with the turn", it.ID, it.Role)
+	}
+	if why == "signal" {
+		b.Detach(it.ID)
+		return Result{
+			Content: fmt.Sprintf("Agent %d (%s) is still working: %s. It goes on in the background: its report comes to you when it ends, or wait for it with jobs wait %d. The task is not finished until it has reported. The user wrote while you waited: read their message and answer it, then carry on.", got.ID, got.Role, progressText(got), got.ID),
+			Display: fmt.Sprintf("agent %d · still working", got.ID),
+		}
+	}
+	b.MarkSeen(it.ID)
+	switch got.State {
+	case "failed":
+		return errResult("agent %d (%s) failed: %s", got.ID, got.Role, got.Report)
+	case "stopped":
+		by := got.StoppedBy
+		if by == "" {
+			by = "Kyro"
+		}
+		msg := fmt.Sprintf("Agent %d (%s) was stopped by %s before it finished. Do not count on its work; say so if it matters to the task.", got.ID, got.Role, by)
+		if strings.TrimSpace(got.Report) != "" {
+			msg = got.Report + "\n\n" + msg
+		}
+		return Result{Content: msg, Display: fmt.Sprintf("agent %d · stopped", got.ID), IsError: true}
+	}
+	return Result{Content: got.Report, Display: fmt.Sprintf("%s · agent %d · %d lines", got.Role, got.ID, strings.Count(got.Report, "\n")+1)}
+}
+
+// progressText says how far an agent has got: time, tool calls, what now.
+func progressText(it BackgroundItem) string {
+	s := fmt.Sprintf("%s so far, %s", Took(it.Age()), countText(it.Tools, "tool call", "tool calls"))
+	if it.Activity != "" {
+		s += ", now " + it.Activity
+	}
+	return s
 }
 
 // All returns every built-in tool in the order they are shown to the model.

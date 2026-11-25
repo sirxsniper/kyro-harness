@@ -1,0 +1,145 @@
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/snapshot"
+)
+
+// What is typed while Kyro works goes to it at its next step, not to a
+// queue for the end of the turn; a shell run or compaction still queues.
+func TestTypingDuringATurnReachesKyro(t *testing.T) {
+	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
+	m.Update(teaSize(100, 30))
+	m.running, m.agentTurn = true, true
+	m.ta.SetValue("also add a README line")
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if got := a.TakeInbox(); got != "also add a README line" || len(m.queued) != 0 {
+		t.Fatalf("inbox %q, queued %q", got, m.queued)
+	}
+	m.agentTurn = false // a shell command runs
+	m.ta.SetValue("next")
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if len(m.queued) != 1 || a.TakeInbox() != "" {
+		t.Fatalf("queued %q", m.queued)
+	}
+}
+
+// Kyro does not wake by itself after the user stopped it, nor while a turn,
+// a question or the work view is open.
+func TestWakeHoldsBack(t *testing.T) {
+	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
+	m.Update(teaSize(100, 30))
+	m.noWake = true
+	if m.wake() != nil || m.running {
+		t.Fatal("after Esc it waits for the user")
+	}
+	m.noWake = false
+	if m.wake() != nil {
+		t.Fatal("nothing ended, no model: no turn")
+	}
+	// Sending a message clears the hold.
+	m.noWake = true
+	m.ta.SetValue("hi")
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.noWake {
+		t.Fatal("the user's message lets Kyro carry on again")
+	}
+}
+
+// A background job is chosen with a click and stopped with s pressed twice;
+// a single s only asks.
+func TestWorkViewClickAndStop(t *testing.T) {
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		text := `Started the job.`
+		if n == 0 {
+			b, _ := json.Marshal(map[string]any{"command": "sleep 30", "is_background": true})
+			text = `<tool_call>{"name": "run_shell_command", "arguments": ` + string(b) + `}</tool_call>`
+		}
+		n++
+		q, _ := json.Marshal(text)
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s}}]}\n\ndata: [DONE]\n\n", q)
+	}))
+	defer srv.Close()
+	a := agent.New(agent.Config{
+		Root: t.TempDir(), Main: agent.Model{Provider: "fake", Client: provider.New(srv.URL, ""), Info: provider.ModelInfo{ID: "m", Context: 100000}},
+		Mode: permission.Full, Headless: true, TmpDir: t.TempDir(), MemDir: t.TempDir(), System: "s",
+	}, NewBridge())
+	if err := a.Run(context.Background(), "run it in the background"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		for _, it := range a.Background() {
+			a.StopBackground(it.ID)
+		}
+	}()
+	if bg := a.Background(); len(bg) != 1 || !bg[0].Running {
+		t.Fatalf("a running job: %+v", bg)
+	}
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
+	m.Update(teaSize(120, 30))
+	m.openWork()
+	m.View()
+	// Click the job's row in the sidebar.
+	row := -1
+	for i, it := range m.work.rows {
+		if it == 0 {
+			row = i
+		}
+	}
+	if row < 0 {
+		t.Fatalf("rows: %v", m.work.rows)
+	}
+	m.Update(tea.MouseMsg{X: 5, Y: row + 2, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	if m.work.sel != 0 {
+		t.Fatal("the click chose it")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "Stop job 1?") || !a.Background()[0].Running {
+		t.Fatalf("one s only asks:\n%s", v)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	if m.work.confirm != 0 {
+		t.Fatal("another key keeps it running")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	deadline := time.Now().Add(5 * time.Second)
+	for a.Background()[0].Running && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if it := a.Background()[0]; it.Running || it.StoppedBy != "the user" {
+		t.Fatalf("s twice stops it: %+v", it)
+	}
+}
+
+func TestChangedLine(t *testing.T) {
+	cs := []snapshot.Change{{Path: "notes/cli.py", Added: 12, Removed: 3}, {Path: "test_notes.py", Added: 20}, {Path: "logo.png", Binary: true}}
+	if got := ansi.Strip(changedLine(cs, 120)); got != "Changed 3 files · notes/cli.py +12 −3 · test_notes.py +20 · logo.png binary" {
+		t.Fatal(got)
+	}
+	if got := ansi.Strip(changedLine(cs, 50)); got != "Changed 3 files · notes/cli.py +12 −3 · and 2 more" {
+		t.Fatal(got)
+	}
+	if changedLine(nil, 80) != "" {
+		t.Fatal("nothing changed: no line")
+	}
+}

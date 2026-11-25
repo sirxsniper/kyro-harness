@@ -69,6 +69,25 @@ type Request struct {
 	TopP        *float64
 	TopK        *int
 	MinP        *float64
+	// OnRetry is told before each new try after a drop (may be nil).
+	OnRetry func(Retry)
+	// OnAlive is told when the server shows it is there before the first
+	// token: "headers" when the answer's headers arrive, "ping" for each
+	// keep-alive line (may be nil).
+	OnAlive func(kind string)
+}
+
+// Retry is a new try the client is about to make after a drop.
+type Retry struct {
+	Try, Of int           // this is try Try of Of retries
+	Wait    time.Duration // the pause before it
+	Host    string        // the server's host
+	Cause   string        // why, in a few words ("stream cut before the end")
+	Status  int           // the HTTP status when the server answered with one
+	// Mode: "resend" when nothing of the reply was shown, "resume" when the
+	// same reply continues where it dropped, "restart" when what was shown
+	// is dropped and the reply starts again.
+	Mode string
 }
 
 // Delta is a streamed piece of the reply.
@@ -102,6 +121,8 @@ type Result struct {
 	// until it resets.
 	Week     *Week
 	LastTurn bool
+	Retries  int  // new tries after drops
+	Resumed  bool // the reply was picked up again after a drop
 }
 
 // ModelInfo is what a server reports about a model.

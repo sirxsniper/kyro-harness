@@ -1,0 +1,227 @@
+package tools
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"regexp"
+	"strings"
+	"sync"
+)
+
+// Before the user sees a plan, Kyro has it reviewed: a fresh reviewer and a
+// critic go through it against the code (round 1); the model deals with
+// what they found and puts it up again; a final review checks each finding
+// was dealt with and nothing is still missing (round 2, and 3 if needed).
+// Then the user is asked, with anything still open said.
+
+// maxPlanRounds is how many review rounds a plan gets before the user sees
+// it whatever the last review says.
+const maxPlanRounds = 3
+
+// planReview is where one plan is in its review.
+type planReview struct {
+	round int    // rounds run
+	sum   string // the plan's content when it passed ("" until it does)
+	last  string // the latest findings, for the next round to check
+}
+
+var planReviewsMu sync.Mutex
+
+func (s *State) planReview(key string) *planReview {
+	planReviewsMu.Lock()
+	defer planReviewsMu.Unlock()
+	if s.planReviews == nil {
+		s.planReviews = map[string]*planReview{}
+	}
+	if s.planReviews[key] == nil {
+		s.planReviews[key] = &planReview{}
+	}
+	return s.planReviews[key]
+}
+
+func textSum(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
+// reviewPlan reviews a plan before the user is asked to approve it. where
+// names it for the subagents ("the plan file .kyro/plans/x.md", or "the plan
+// below" with text). It returns ready with a line for the approval question,
+// or not ready with the result to give the model: the findings to deal with.
+func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (ready bool, note string, res Result) {
+	rv := env.State.planReview(key)
+	sum := textSum(text)
+	if rv.sum == sum {
+		return true, "Reviewed before you see it: the last review found it ready.", Result{}
+	}
+	if rv.round >= maxPlanRounds {
+		if rv.last != "" {
+			return true, "Reviewed " + fmt.Sprint(rv.round) + " times; the last review still notes:\n" + firstLines(rv.last, 6), Result{}
+		}
+		return true, "", Result{}
+	}
+	rv.round++
+	round := rv.round
+	if env.StartAgent == nil {
+		return selfReview(rv, round, where, again, sum)
+	}
+	plan := where
+	if strings.HasPrefix(where, "the plan below") {
+		plan = "the plan below"
+	}
+	reviewTask := planReviewerTask(plan, text, where, rv.last, round)
+	type out struct {
+		role, report string
+		id           int
+		err          error
+	}
+	roles := []string{"reviewer"}
+	tasks := []string{reviewTask}
+	if round == 1 {
+		roles = append(roles, "critic")
+		tasks = append(tasks, planCriticTask(plan, text, where))
+	}
+	var started []BackgroundItem
+	for i, role := range roles {
+		it, err := env.StartAgent(role, tasks[i])
+		if err != nil {
+			for _, s := range started {
+				env.bg().Stop(s.ID, "Kyro")
+			}
+			if strings.Contains(err.Error(), "turned off") {
+				return selfReview(rv, round, where, again, sum)
+			}
+			rv.round--
+			return false, "", errResult("could not start the plan's %s: %v", role, err)
+		}
+		started = append(started, it)
+	}
+	results := make([]out, len(started))
+	for i, it := range started {
+		got, _, err := env.bg().WaitFor(ctx, it.ID, 0, nil)
+		if err != nil { // the turn was stopped: so is the review
+			for _, s := range started {
+				env.bg().Stop(s.ID, "the user")
+				env.bg().MarkSeen(s.ID)
+			}
+			rv.round--
+			return false, "", errResult("the plan review was stopped")
+		}
+		env.bg().MarkSeen(it.ID)
+		results[i] = out{role: roles[i], id: it.ID, report: strings.TrimSpace(got.Report)}
+		if got.State != "finished" {
+			results[i].report = fmt.Sprintf("(%s: %s)", got.State, strings.TrimSpace(got.Report))
+		}
+	}
+	clean := reviewerReady(results[0].report)
+	if round == 1 && len(results) > 1 {
+		clean = clean && criticClean(results[1].report)
+	}
+	var b strings.Builder
+	for _, r := range results {
+		fmt.Fprintf(&b, "%s (agent %d):\n%s\n\n", capital(r.role), r.id, r.report)
+	}
+	findings := strings.TrimSpace(b.String())
+	if clean {
+		rv.sum, rv.last = sum, ""
+		if round == 1 {
+			return true, "Reviewed before you see it: a fresh reviewer and a critic found nothing to fix.", Result{}
+		}
+		return true, fmt.Sprintf("Reviewed before you see it: %d rounds; the final review found it ready.", round), Result{}
+	}
+	rv.last = findings
+	who := "a fresh reviewer and a critic"
+	if round > 1 {
+		who = "a final reviewer, checking the earlier findings"
+	}
+	next := "Kyro reviews it once more before it asks the user."
+	if round >= maxPlanRounds {
+		next = "This was the last review round: the user is asked next, and told what the review still notes."
+	}
+	msg := fmt.Sprintf("Before the user sees the plan, Kyro had it reviewed (round %d of %d: %s).\n\n%s\n\nDeal with every finding in the plan: fix it, or write in the plan why it is rejected. Ask the user (ask_user) about anything only they can decide. Then %s %s", round, maxPlanRounds, who, findings, again, next)
+	return false, "", Result{Content: msg, Display: fmt.Sprintf("plan review round %d · %s", round, findingWord(findings)), IsError: true}
+}
+
+// selfReview stands in when no subagent can start: the model reviews the
+// plan itself against the reviewer's checklist, once.
+func selfReview(rv *planReview, round int, where, again, sum string) (bool, string, Result) {
+	if round > 1 {
+		rv.sum = sum // the model reviewed it itself
+		return true, "Reviewed before you see it by Kyro's own checklist (no subagent could start).", Result{}
+	}
+	msg := "Before the user sees the plan, review " + where + " yourself (no subagent can start here), as a fresh reviewer would:\n" + planChecklist + "\nThen try to break it: edge cases with no test, failure paths, wrong assumptions about the code, data loss, security, checks that would pass while the work is wrong. Fix what you find in the plan, then " + again + "."
+	return false, "", Result{Content: msg, Display: "plan review: by the model itself", IsError: true}
+}
+
+const planChecklist = `- the goal says exactly what will be true when it is done, and matches what the user asked;
+- every decision is made: nothing marked TBD, open or to decide;
+- every change names real files and functions that exist and work as the plan says (check them);
+- nothing the change needs is missing: callers, tests, docs, configuration, data migration, error handling;
+- the tests it names would fail without the change and pass with it, and cover the edge cases;
+- each check under Checks is an exact command that exits 0 only when the work is done;
+- the steps are in a workable order, and the risks are real.`
+
+func planReviewerTask(plan, text, where, last string, round int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Review %s before it is built. Read it in full, then the code, tests and docs it touches. Change nothing.\nCheck that:\n%s\n", where, planChecklist)
+	if round > 1 && last != "" {
+		fmt.Fprintf(&b, "\nThe plan was revised after an earlier review, which found:\n%s\n\nCheck that each finding was dealt with (fixed in the plan, or rejected there with a reason), and look for anything still missing.\n", last)
+	}
+	b.WriteString("\nStart with one line: \"Verdict: Ready\", \"Verdict: Ready after fixes\" or \"Verdict: Not ready\". Then each finding: severity (blocking, should fix, minor), the plan section, what is wrong, and what the plan should say instead. With no findings, say \"No findings\" and what you checked.")
+	if plan == "the plan below" {
+		b.WriteString("\n\nThe plan:\n" + text)
+	}
+	return b.String()
+}
+
+func planCriticTask(plan, text, where string) string {
+	s := "Try to break " + where + " before it is built: read it, then the code it touches, and find what it misses or gets wrong. Look for edge cases and failure paths with no test, wrong assumptions about the code (check them by reading or running it), data loss, security, compatibility, performance, steps that conflict, and checks that would pass while the work is wrong. Change nothing. Report each problem: severity, the plan section, what goes wrong, and what the plan should say instead. End with the list, or \"Could not break it\" and what you tried."
+	if plan == "the plan below" {
+		s += "\n\nThe plan:\n" + text
+	}
+	return s
+}
+
+var verdictLine = regexp.MustCompile(`(?im)^[\s*#_>-]*verdict\W*\s*(.*)$`)
+
+// reviewerReady reports a review whose verdict is plainly Ready (not "Ready
+// after fixes", not "Not ready").
+func reviewerReady(report string) bool {
+	m := verdictLine.FindStringSubmatch(report)
+	if m == nil {
+		return false
+	}
+	v := strings.ToLower(strings.Trim(m[1], " *_`.:"))
+	return strings.HasPrefix(v, "ready") && !strings.Contains(v, "after") && !strings.Contains(v, "not ready")
+}
+
+// criticClean reports a critique that found nothing.
+func criticClean(report string) bool {
+	return strings.Contains(strings.ToLower(report), "could not break it")
+}
+
+func findingWord(findings string) string {
+	n := 0
+	for _, l := range strings.Split(findings, "\n") {
+		t := strings.ToLower(strings.TrimLeft(strings.TrimSpace(l), "-*0123456789. "))
+		if strings.HasPrefix(t, "blocking") || strings.HasPrefix(t, "should fix") || strings.HasPrefix(t, "minor") ||
+			strings.HasPrefix(t, "**blocking") || strings.HasPrefix(t, "**should fix") || strings.HasPrefix(t, "**minor") ||
+			strings.HasPrefix(t, "high") || strings.HasPrefix(t, "medium") || strings.HasPrefix(t, "low") {
+			n++
+		}
+	}
+	if n == 0 {
+		return "findings to deal with"
+	}
+	return countText(n, "finding", "findings")
+}
+
+func firstLines(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = append(lines[:n], "…")
+	}
+	return strings.Join(lines, "\n")
+}

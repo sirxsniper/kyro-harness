@@ -1,11 +1,8 @@
 package provider
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,9 +32,27 @@ func New(baseURL, apiKey string) *Client {
 	return &Client{
 		BaseURL:     strings.TrimRight(baseURL, "/"),
 		APIKey:      apiKey,
-		HTTP:        &http.Client{},
-		IdleTimeout: 10 * time.Minute,
+		HTTP:        &http.Client{Transport: Transport()},
+		IdleTimeout: DefaultIdle,
 	}
+}
+
+// DefaultIdle is how long a stream may send nothing at all (not even a
+// keep-alive line) before the call counts as dropped.
+const DefaultIdle = 3 * time.Minute
+
+// Transport is the HTTP transport for model servers: HTTP/2 where offered,
+// with health pings so a connection that died silently fails in about 45
+// seconds instead of hanging, no limit on how long the first answer may
+// take (reading a long prompt can take minutes), and a bounded TLS setup.
+func Transport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ForceAttemptHTTP2 = true
+	t.IdleConnTimeout = 90 * time.Second
+	t.TLSHandshakeTimeout = 15 * time.Second
+	t.ResponseHeaderTimeout = 0
+	t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second}
+	return t
 }
 
 // APIError is a non-2xx answer from the server.
@@ -63,7 +78,7 @@ func (e *APIError) Error() string {
 	if len(b) > 300 {
 		b = b[:300] + "…"
 	}
-	return fmt.Sprintf("server answered %d: %s", e.Status, b)
+	return fmt.Sprintf("HTTP %d: %s", e.Status, b)
 }
 
 func (c *Client) newReq(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
@@ -124,218 +139,6 @@ type wireChunk struct {
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
-}
-
-// Stream sends a request and streams the reply into onDelta. It returns the
-// whole reply once the stream ends.
-func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*Result, error) {
-	msgs := r.Messages
-	if !c.SendReasoning && !c.reasoningField.Load() {
-		msgs = make([]Message, len(r.Messages))
-		copy(msgs, r.Messages)
-		for i := range msgs {
-			msgs[i].ReasoningContent = ""
-		}
-	}
-	body := wireReq{
-		Model: r.Model, Messages: msgs, Tools: r.Tools, Stream: true,
-		StreamOptions: map[string]any{"include_usage": true},
-		MaxTokens:     r.MaxTokens, Effort: r.Effort,
-		Temperature: r.Temperature, TopP: r.TopP, TopK: r.TopK, MinP: r.MinP,
-	}
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	req, err := c.newReq(ctx, http.MethodPost, "/chat/completions", bytes.NewReader(buf))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "text/event-stream")
-
-	start := time.Now()
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return nil, &ConnError{URL: c.BaseURL, Err: err}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return nil, &APIError{Status: resp.StatusCode, Body: string(b), Header: resp.Header}
-	}
-
-	// Idle watchdog: long reasoning is fine as long as bytes keep arriving.
-	idle := c.IdleTimeout
-	if idle <= 0 {
-		idle = 10 * time.Minute
-	}
-	timer := time.AfterFunc(idle, func() {
-		cancel(fmt.Errorf("no data from the model server for %s", idle))
-	})
-	defer timer.Stop()
-
-	res := &Result{Week: WeekFromHeaders(resp.Header, time.Now()), LastTurn: resp.Header.Get("x-kyro-last-turn") == "1"}
-	var content, reasoning strings.Builder
-	type partial struct {
-		id, name string
-		args     strings.Builder
-	}
-	calls := map[int]*partial{}
-	var first time.Time
-	var last time.Time
-
-	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
-	for sc.Scan() {
-		timer.Reset(idle)
-		line := sc.Text()
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "[DONE]" {
-			break
-		}
-		if data == "" {
-			continue
-		}
-		var ch wireChunk
-		if err := json.Unmarshal([]byte(data), &ch); err != nil {
-			continue
-		}
-		if ch.Error != nil && ch.Error.Message != "" {
-			return nil, errors.New("model server error: " + ch.Error.Message)
-		}
-		if ch.Usage != nil {
-			res.Usage.PromptTokens = ch.Usage.PromptTokens
-			res.Usage.CompletionTokens = ch.Usage.CompletionTokens
-			if ch.Usage.PromptTokensDetails != nil {
-				res.Usage.CachedTokens = ch.Usage.PromptTokensDetails.CachedTokens
-			} else if ch.Usage.CachedTokens > 0 {
-				res.Usage.CachedTokens = ch.Usage.CachedTokens
-			}
-		}
-		for _, choice := range ch.Choices {
-			d := choice.Delta
-			var out Delta
-			if d.ReasoningContent != nil && *d.ReasoningContent != "" {
-				out.Reasoning = *d.ReasoningContent
-				c.reasoningField.Store(true)
-			} else if d.Reasoning != nil && *d.Reasoning != "" {
-				out.Reasoning = *d.Reasoning
-			}
-			if d.Content != nil && *d.Content != "" {
-				out.Content = *d.Content
-			}
-			for _, tc := range d.ToolCalls {
-				p := calls[tc.Index]
-				if p == nil {
-					p = &partial{}
-					calls[tc.Index] = p
-				}
-				if tc.ID != "" {
-					p.id = tc.ID
-				}
-				if tc.Function.Name != "" {
-					if p.name == "" {
-						out.ToolName = tc.Function.Name
-					}
-					p.name += tc.Function.Name
-				}
-				p.args.WriteString(tc.Function.Arguments)
-			}
-			if out.Content != "" || out.Reasoning != "" || out.ToolName != "" || len(d.ToolCalls) > 0 {
-				now := time.Now()
-				if first.IsZero() {
-					first = now
-					res.TTFT = now.Sub(start)
-				}
-				last = now
-				res.Chunks++
-			}
-			content.WriteString(out.Content)
-			reasoning.WriteString(out.Reasoning)
-			if onDelta != nil && (out.Content != "" || out.Reasoning != "" || out.ToolName != "") {
-				onDelta(out)
-			}
-			if choice.FinishReason != nil {
-				res.FinishReason = *choice.FinishReason
-			}
-		}
-	}
-	if err := sc.Err(); err != nil {
-		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-			return nil, cause
-		}
-		return nil, &BrokenError{Err: err}
-	}
-	if cause := context.Cause(ctx); cause != nil {
-		return nil, cause
-	}
-	if !first.IsZero() {
-		res.GenTime = last.Sub(first)
-	}
-
-	res.Content = content.String()
-	res.Reasoning = reasoning.String()
-	if res.Reasoning == "" {
-		if th, rest := SplitThink(res.Content); th != "" {
-			res.Reasoning, res.Content = th, rest
-		}
-	} else if tail, rest, ok := leakedThink(res.Content); ok {
-		// The server split the reasoning off but missed its end: the last of
-		// it and the closing tag came in the reply. They belong to the
-		// reasoning, not the answer the history keeps.
-		res.Reasoning = strings.TrimSpace(res.Reasoning + "\n" + tail)
-		res.Content = rest
-	}
-	// Calls the model wrote at the end of its reasoning come first: it
-	// meant them before anything it sent after.
-	var thought []ToolCall
-	if len(r.Tools) > 0 {
-		if tc, rest := trailingCalls(res.Reasoning, SchemaTypes(r.Tools)); len(tc) > 0 {
-			thought, res.Reasoning = tc, rest
-		}
-	}
-	idx := make([]int, 0, len(calls))
-	for i := range calls {
-		idx = append(idx, i)
-	}
-	sort.Ints(idx)
-	for n, i := range idx {
-		p := calls[i]
-		id := p.id
-		if id == "" {
-			id = fmt.Sprintf("call_%d_%d", time.Now().UnixNano()%1e6, n)
-		}
-		args := strings.TrimSpace(p.args.String())
-		if args == "" {
-			args = "{}"
-		}
-		res.ToolCalls = append(res.ToolCalls, ToolCall{ID: id, Type: "function", Function: FuncCall{Name: p.name, Arguments: args}})
-	}
-	if len(res.ToolCalls) == 0 {
-		if tc, rest := ParseTextToolCalls(res.Content, SchemaTypes(r.Tools)); len(tc) > 0 {
-			res.ToolCalls, res.Content, res.TextToolCall = tc, rest, true
-		}
-	}
-	if len(thought) > 0 {
-		seen := map[string]bool{}
-		for _, c := range thought {
-			seen[c.Function.Name+"\x00"+canonJSON(c.Function.Arguments)] = true
-		}
-		all := thought
-		for _, c := range res.ToolCalls { // the same call sent both ways runs once
-			if !seen[c.Function.Name+"\x00"+canonJSON(c.Function.Arguments)] {
-				all = append(all, c)
-			}
-		}
-		res.ToolCalls, res.ThoughtCalls = all, len(thought)
-	}
-	return res, nil
 }
 
 // Complete is a non-streaming convenience wrapper (used for summaries).

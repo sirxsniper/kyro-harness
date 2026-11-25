@@ -17,7 +17,9 @@ import (
 // and the chosen one's detail beside it. Tab opens it, Esc goes back.
 type workView struct {
 	sel     int
-	allOpen bool // every workflow phase unfolded
+	allOpen bool  // every workflow phase unfolded
+	confirm int   // the background id waiting for a second s to stop (0: none)
+	rows    []int // the item each sidebar line belongs to (-1: none), for clicks
 }
 
 type workItem struct {
@@ -56,13 +58,15 @@ func (m *model) workItems() []workItem {
 func (m *model) openWork() tea.Cmd {
 	m.work = &workView{}
 	m.altOn.Store(true)
-	return tea.Batch(tea.EnterAltScreen, m.startTick())
+	// The mouse only in this view: in the conversation the terminal keeps
+	// its own selection and scrolling.
+	return tea.Batch(tea.EnterAltScreen, tea.EnableMouseCellMotion, m.startTick())
 }
 
 func (m *model) closeWork() tea.Cmd {
 	m.work = nil
 	m.altOn.Store(false)
-	cmds := []tea.Cmd{tea.ExitAltScreen}
+	cmds := []tea.Cmd{tea.DisableMouse, tea.ExitAltScreen}
 	if m.drawnWidth != m.width {
 		cmds = append(cmds, m.reflow())
 	} else {
@@ -71,9 +75,52 @@ func (m *model) closeWork() tea.Cmd {
 	return tea.Sequence(cmds...)
 }
 
+// stoppable is the background id of the chosen item if it can be stopped
+// now (a running agent or job), with its name.
+func stoppable(it workItem) (int, string) {
+	switch {
+	case it.kind == "agent" && it.run.BgID != 0 && it.run.Ended.IsZero():
+		return it.run.BgID, fmt.Sprintf("agent %d (%s)", it.run.BgID, it.run.Role)
+	case it.kind == "job" && it.job.Running:
+		return it.job.ID, it.job.Name()
+	}
+	return 0, ""
+}
+
+// mouseWork picks an item with a click in the sidebar; a click on the chosen
+// one acts like enter, and the wheel moves the choice.
+func (m *model) mouseWork(msg tea.MouseMsg) tea.Cmd {
+	items := m.workItems()
+	if len(items) == 0 {
+		return nil
+	}
+	switch {
+	case msg.Button == tea.MouseButtonWheelUp:
+		m.work.sel = (m.work.sel - 1 + len(items)) % len(items)
+	case msg.Button == tea.MouseButtonWheelDown:
+		m.work.sel = (m.work.sel + 1) % len(items)
+	case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
+		line := msg.Y - 2 // the header and its rule
+		lw := min(44, max(m.width-1, 60)/3)
+		if msg.X > lw+1 || line < 0 || line >= len(m.work.rows) || m.work.rows[line] < 0 {
+			return nil
+		}
+		i := m.work.rows[line]
+		if i == m.work.sel && items[i].kind == "workflow" {
+			m.work.allOpen = !m.work.allOpen
+		}
+		m.work.sel, m.work.confirm = i, 0
+	}
+	return nil
+}
+
 func (m *model) keyWork(msg tea.KeyMsg) tea.Cmd {
 	items := m.workItems()
-	switch msg.String() {
+	key := msg.String()
+	if key != "s" {
+		m.work.confirm = 0 // any other key keeps it running
+	}
+	switch key {
 	case "esc", "q", "ctrl+c", "left":
 		return m.closeWork()
 	case "up", "k", "shift+tab":
@@ -86,12 +133,15 @@ func (m *model) keyWork(msg tea.KeyMsg) tea.Cmd {
 		}
 	case "s":
 		if m.work.sel < len(items) {
-			it := items[m.work.sel]
+			id, _ := stoppable(items[m.work.sel])
 			switch {
-			case it.kind == "agent" && it.run.Background && it.run.Ended.IsZero():
-				m.a.StopBackground(it.run.BgID)
-			case it.kind == "job" && it.job.Running:
-				m.a.StopBackground(it.job.ID)
+			case id == 0:
+				m.work.confirm = 0
+			case m.work.confirm == id: // the second s: stop it
+				m.a.StopBackground(id)
+				m.work.confirm = 0
+			default:
+				m.work.confirm = id
 			}
 		}
 	}
@@ -150,8 +200,17 @@ func (m *model) viewWork() string {
 		lines = append(lines, padTo(oneLine.Replace(l), lw)+sFaint.Render(" │ ")+fit(oneLine.Replace(r), rw))
 	}
 	lines = append(lines, sFaint.Render(strings.Repeat("─", W)))
-	keys := "↑↓ or tab choose · enter folds the phases · s stops a background agent or job · esc back"
-	lines = append(lines, " "+sFaint.Render(truncate(keys, W-2)))
+	keys := sFaint.Render(truncate("click, ↑↓ or tab choose · enter folds the phases · s stops the chosen agent or job · esc back", W-2))
+	if m.work.confirm != 0 {
+		name := fmt.Sprintf("%d", m.work.confirm)
+		for _, it := range items {
+			if id, n := stoppable(it); id == m.work.confirm {
+				name = n
+			}
+		}
+		keys = sWarn.Bold(true).Render("Stop "+name+"?") + sDim.Render("  s again to stop it · any other key keeps it running")
+	}
+	lines = append(lines, " "+keys)
 	return strings.Join(lines, "\n")
 }
 
@@ -184,14 +243,17 @@ func runTime(r agent.Run) string {
 
 func (m *model) workSidebar(items []workItem, w, h int) []string {
 	var out []string
+	m.work.rows = m.work.rows[:0]
 	section := ""
 	for i, it := range items {
 		sec := map[string]string{"workflow": "workflow", "tasks": "tasks", "agent": "agents", "job": "jobs"}[it.kind]
 		if sec != section {
 			if section != "" {
 				out = append(out, "")
+				m.work.rows = append(m.work.rows, -1)
 			}
 			out = append(out, " "+caps(sec))
+			m.work.rows = append(m.work.rows, -1)
 			section = sec
 		}
 		var rows []string
@@ -234,6 +296,7 @@ func (m *model) workSidebar(items []workItem, w, h int) []string {
 			} else {
 				out = append(out, "  "+r)
 			}
+			m.work.rows = append(m.work.rows, i)
 		}
 	}
 	if len(out) > h {
@@ -413,6 +476,9 @@ func (m *model) agentDetail(r agent.Run, w, h int) []string {
 	}
 	if r.Background {
 		who += " · in the background"
+	}
+	if r.BgID != 0 {
+		who = fmt.Sprintf("agent %d · %s", r.BgID, who)
 	}
 	out := []string{"", spread(sAccent.Bold(true).Render("AGENT")+"  "+sWhite.Bold(true).Render(r.Role)+sDim.Render(fmt.Sprintf("  · %s", who)),
 		sDim.Render(fmt.Sprintf("%s · %s tokens · %s", toolCount(len(r.Steps)), kfmt(int(r.Tokens)), runTime(r))), w)}

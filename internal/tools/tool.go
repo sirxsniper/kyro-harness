@@ -98,6 +98,13 @@ type Env struct {
 	// SpawnBackground starts a subagent beside the conversation and returns
 	// at once; nil where background agents cannot start.
 	SpawnBackground func(role, task string) (BackgroundItem, error)
+	// StartAgent starts a subagent the main agent waits for: it is tracked
+	// like background work (an id, stoppable), and its steps show in the
+	// conversation while the main agent waits; nil where it cannot.
+	StartAgent func(role, task string) (BackgroundItem, error)
+	// UserSignal is closed when the user writes while the main agent works,
+	// so a wait can end early to answer them; nil for subagents.
+	UserSignal func() <-chan struct{}
 	// Sub is the subagent's role when the tools run for one ("" = main agent).
 	Sub string
 }
@@ -215,6 +222,7 @@ type State struct {
 	changed      map[string]bool
 	verifiedTree string
 	Evidence     []string // what proves the work as it is: the latest checks, the latest screenshot
+	planReviews  map[string]*planReview
 	checkProof   string
 	shotProof    string
 	Goal         string
@@ -241,6 +249,16 @@ func (s *State) RecordChecks(ok bool, tree, evidence string) (verified bool, nee
 	s.unverified = false
 	s.verifiedTree = tree
 	return true, false
+}
+
+// ResetProof forgets what passed: the checks changed, so the work must be
+// verified again against them.
+func (s *State) ResetProof() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unverified = true
+	s.testsOK = time.Time{}
+	s.Evidence, s.checkProof, s.shotProof = nil, "", ""
 }
 
 // ChangedSince reports whether files changed after t.
