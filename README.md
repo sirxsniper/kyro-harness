@@ -211,7 +211,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 
 | Mode | What it does |
 | --- | --- |
-| **Ask** | Reads freely and asks before every edit and command. The default. |
+| **Ask** | Reads freely (files, and commands that only read, such as `git status`) and asks before every edit, web search and any command that can change something. The default. |
 | **Auto** | A free hand inside the project. Asks only before deleting, discarding work, pushing or sending anything off the machine, stopping processes, system changes, reading secrets, or a command it cannot read clearly. |
 | **Bypass** | Never asks you anything: no permission prompts and no questions; the model picks sensible defaults and says what it chose. Shift+Tab cycles Ask → Auto → Bypass, and /settings can make it the default. `--mode bypass` (or `full`) starts in it. |
 

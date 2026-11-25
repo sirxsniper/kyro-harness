@@ -188,7 +188,7 @@ func (m *model) setMode(md permission.Mode) tea.Cmd {
 	case permission.Auto:
 		return m.say("Auto: free hand in the project; asks before deleting, pushing, stopping or system changes.", "ok")
 	}
-	return m.say("Ask: asks before every edit and command.", "ok")
+	return m.say("Ask: reads freely; asks before every edit and any command that can change something.", "ok")
 }
 
 func (m *model) cmdMode(args string) tea.Cmd {
@@ -203,7 +203,7 @@ func (m *model) cmdMode(args string) tea.Cmd {
 func (m *model) modePicker(title string) tea.Cmd {
 	sel := map[permission.Mode]int{permission.Ask: 0, permission.Auto: 1, permission.Full: 2}[m.a.Mode()]
 	m.pick = &picker{title: title, sel: sel, items: []pickItem{
-		{"Ask", "asks before every edit and command", permission.Ask},
+		{"Ask", "reads freely; asks before every edit and any command that can change something", permission.Ask},
 		{"Auto", "free hand; asks before deleting, pushing, stopping, system changes", permission.Auto},
 		{"Bypass", "never asks you anything; disasters stay blocked", permission.Full},
 	}, onPick: func(it pickItem) tea.Cmd {

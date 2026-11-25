@@ -188,7 +188,7 @@ func runSetup() error {
 
 	fmt.Println()
 	k, err := tui.Choose("2/2  How much should Kyro ask you?", "", []string{"Ask", "Auto", "Bypass"}, []string{
-		"asks before every edit and command",
+		"reads freely; asks before every edit and any command that can change something",
 		"free hand in the project; asks before deleting, pushing, stopping or system changes",
 		"never asks you anything; disasters stay blocked",
 	})
