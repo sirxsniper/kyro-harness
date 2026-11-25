@@ -198,3 +198,28 @@ func TestCommandWaitsForTheConnection(t *testing.T) {
 		t.Fatal("the command starts once connected")
 	}
 }
+
+// Code in a question is drawn as in replies: chips, no backticks, inside
+// the box at any width.
+func TestQuestionBoxDrawsCode(t *testing.T) {
+	for _, w := range []int{110, 80} {
+		m, _ := connectModel(t)
+		m.Update(teaSize(w, 30))
+		m.Update(askMsg{q: tools.Question{Header: "No matches", Text: "What should `search WORD` do and return when no note's text contains WORD, as `list` does on an empty store?", Recommended: 0,
+			Options: []string{"Print nothing, exit 0", "Use `exit 1`"}, Details: []string{"Like `list` on an empty store: zero results is a normal, successful outcome for any script that calls it.", ""}}, reply: make(chan string, 1)})
+		v := ansi.Strip(m.viewAsk())
+		if strings.Contains(v, "`") {
+			t.Fatalf("width %d: backticks shown:\n%s", w, v)
+		}
+		for _, want := range []string{" search WORD ", "2  Use exit 1", "Like  list  on an empty store"} {
+			if !strings.Contains(strings.Join(strings.Fields(v), " "), strings.Join(strings.Fields(want), " ")) {
+				t.Errorf("width %d: %q missing:\n%s", w, want, v)
+			}
+		}
+		for i, l := range strings.Split(v, "\n") {
+			if ansi.StringWidth(l) > w {
+				t.Fatalf("width %d: line %d is %d wide: %q", w, i, ansi.StringWidth(l), l)
+			}
+		}
+	}
+}

@@ -143,3 +143,26 @@ func TestChangedLine(t *testing.T) {
 		t.Fatal("nothing changed: no line")
 	}
 }
+
+// A line emitted while the screen is being redrawn waits for the redraw and
+// comes after everything before it, never above it.
+func TestLineDuringRedrawComesAfterIt(t *testing.T) {
+	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
+	m.width, m.height = 80, 24
+	m.emit(static("first"))
+	m.flushPrints()
+	m.reflow()
+	m.emit(static("answered"))
+	if msg := m.flushPrints(); msg != nil {
+		t.Fatal("nothing is printed on its own while the redraw is on its way")
+	}
+	msg := m.reprint("first")()
+	if got := fmt.Sprint(msg); !strings.Contains(got, "first\nanswered") {
+		t.Fatalf("the redraw then the new line: %q", got)
+	}
+	m.emit(static("after"))
+	if m.flushPrints() == nil {
+		t.Fatal("after the redraw lines print again")
+	}
+}

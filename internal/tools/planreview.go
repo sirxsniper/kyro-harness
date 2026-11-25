@@ -22,9 +22,10 @@ const maxPlanRounds = 3
 
 // planReview is where one plan is in its review.
 type planReview struct {
-	round int    // rounds run
-	sum   string // the plan's content when it passed ("" until it does)
-	last  string // the latest findings, for the next round to check
+	round   int    // rounds run
+	sum     string // the plan's content when it passed ("" until it does)
+	last    string // the latest findings, for the next round to check
+	lastSum string // the plan's content those findings are about
 
 	// A round still running when the user wrote: its agents, their roles,
 	// and the plan they review. The next call waits for them again.
@@ -64,10 +65,17 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 	}
 	resuming := len(rv.pending) > 0 && rv.pendingSum == sum
 	if !resuming && rv.round >= maxPlanRounds {
-		if rv.last != "" {
-			return true, "Reviewed " + fmt.Sprint(rv.round) + " times; the last review still notes:\n" + firstLines(rv.last, 6), Result{}
+		if rv.last == "" {
+			return true, "", Result{}
 		}
-		return true, "", Result{}
+		said := findingWord(rv.last)
+		if v := lastVerdict(rv.last); v != "" {
+			said = v + ", " + said
+		}
+		if sum != rv.lastSum {
+			return true, fmt.Sprintf("Reviewed %d times. The last review (%s) was dealt with in the plan after it; no review has checked those changes.", rv.round, said), Result{}
+		}
+		return true, fmt.Sprintf("Reviewed %d times. The plan has not changed since the last review (%s), which still notes:\n%s", rv.round, said, findingLines(rv.last, 4)), Result{}
 	}
 	var started []BackgroundItem
 	var roles []string
@@ -171,7 +179,7 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 		}
 		return true, fmt.Sprintf("Reviewed before you see it: %d rounds; the final review found it ready.", round), Result{}
 	}
-	rv.last = findings
+	rv.last, rv.lastSum = findings, sum
 	who := "a fresh reviewer and a critic"
 	if round > 1 {
 		who = "a final reviewer, checking the earlier findings"
@@ -256,6 +264,49 @@ func findingWord(findings string) string {
 		return "findings to deal with"
 	}
 	return countText(n, "finding", "findings")
+}
+
+// lastVerdict is the reviewer's verdict in a report, in a few words:
+// "Ready after fixes", "Not ready".
+func lastVerdict(report string) string {
+	m := verdictLine.FindStringSubmatch(report)
+	if m == nil {
+		return ""
+	}
+	v := strings.Trim(m[1], " *_`.:")
+	for _, cut := range []string{" — ", " – ", " - ", ": ", ". ", "; ", " ("} {
+		if i := strings.Index(v, cut); i > 0 {
+			v = v[:i]
+		}
+	}
+	return strings.TrimSpace(strings.Trim(v, " *_`.:"))
+}
+
+// findingLines are a report's findings as short plain lines: the first
+// line of each, without Markdown marks, at most n.
+func findingLines(report string, n int) string {
+	var out []string
+	for _, l := range strings.Split(report, "\n") {
+		t := strings.TrimSpace(l)
+		low := strings.ToLower(strings.TrimLeft(t, "-*0123456789. "))
+		low = strings.TrimLeft(low, "*")
+		if !(strings.HasPrefix(low, "blocking") || strings.HasPrefix(low, "should fix") || strings.HasPrefix(low, "minor") ||
+			strings.HasPrefix(low, "high") || strings.HasPrefix(low, "medium") || strings.HasPrefix(low, "low")) {
+			continue
+		}
+		t = strings.NewReplacer("**", "", "__", "").Replace(strings.TrimLeft(t, "-*0123456789. "))
+		if len([]rune(t)) > 110 {
+			t = string([]rune(t)[:109]) + "…"
+		}
+		out = append(out, "- "+t)
+		if len(out) == n {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return firstLines(strings.NewReplacer("**", "", "__", "").Replace(report), 4)
+	}
+	return strings.Join(out, "\n")
 }
 
 func firstLines(s string, n int) string {

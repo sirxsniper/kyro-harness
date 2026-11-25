@@ -116,3 +116,34 @@ func TestScratchLoopsTempSuffixesAndPagers(t *testing.T) {
 		}
 	}
 }
+
+// A line that sets $KYRO_TMP (or HOME, TMPDIR, PWD) itself cannot pass a
+// project path off as the scratch folder: the value is unknown from then on,
+// in shells it starts too.
+func TestScratchVariableSetByTheLineIsNotTrusted(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "code", "app")
+	scratch := filepath.Join(home, ".kyro", "tmp", "app", "scratch")
+	os.MkdirAll(filepath.Join(root, "src"), 0o755)
+	os.MkdirAll(scratch, 0o700)
+	auto := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch}
+	for _, cmd := range []string{
+		`KYRO_TMP=` + root + `; rm -rf "$KYRO_TMP/src"`,
+		`export KYRO_TMP=` + root + ` && rm -rf "$KYRO_TMP/src"`,
+		`for KYRO_TMP in ` + root + `; do rm -rf "$KYRO_TMP/src"; done`,
+		`read KYRO_TMP; rm -rf "$KYRO_TMP/src"`,
+		`bash -c 'KYRO_TMP=` + root + `; rm -rf "$KYRO_TMP/src"'`,
+		`KYRO_TMP=` + root + `; bash -c 'rm -rf "$KYRO_TMP/src"'`,
+		`HOME=` + root + `/..; rm -rf "$HOME/.kyro/tmp/app/scratch/x"`,
+		`PWD=/; rm -rf "$PWD/etc"`,
+		`eval "KYRO_TMP=$P"; rm -rf "$KYRO_TMP/src"`,
+	} {
+		if v := auto.Shell(cmd); v.Decision == Allow {
+			t.Errorf("Auto should not allow %q: %+v", cmd, v)
+		}
+	}
+	// Using it as Kyro set it stays allowed.
+	if v := auto.Shell(`rm -rf "$KYRO_TMP/crit" && mkdir -p "$KYRO_TMP/crit"`); v.Decision != Allow {
+		t.Errorf("plain use: %+v", v)
+	}
+}

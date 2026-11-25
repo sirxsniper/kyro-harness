@@ -151,7 +151,13 @@ func TestPassedLine(t *testing.T) {
 	if got := passedLine([]string{"python3 -m unittest -q", long, "true"}); got != "3 checks passed (python3 -m unittest -q and 2 more)" {
 		t.Fatal(got)
 	}
-	if got := passedLine([]string{long}); got != "export F=$(mktemp -u); NOTES_FILE=$F python3 -m … passed" {
+	if got := passedLine([]string{long}); got != "1 check passed" {
+		t.Fatal(got)
+	}
+	if got := passedLine([]string{long, long + " x", "go vet ./..."}); got != "3 checks passed (go vet ./... and 2 more)" {
+		t.Fatal(got)
+	}
+	if got := passedLine([]string{long, long + " x"}); got != "2 checks passed" {
 		t.Fatal(got)
 	}
 }

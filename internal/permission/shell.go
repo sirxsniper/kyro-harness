@@ -52,11 +52,16 @@ type classifier struct {
 	out       []Finding
 	downloads map[string]bool // files fetched from the network earlier in the line
 	depth     int
-	temps     map[string]bool     // variables that hold only a throwaway path or nothing (see tempVars)
-	scan      *setScan            // where the outer line sets each variable
-	loop      map[string]string   // a for loop's variable while one of its values is judged
-	defs      map[string]definite // variables with a certain value from a point on (see definiteVars)
-	pos       int                 // offset of the statement being judged
+	temps     map[string]bool   // variables that hold only a throwaway path or nothing (see tempVars)
+	scan      *setScan          // where the outer line sets each variable
+	loop      map[string]string // a for loop's variable while one of its values is judged
+	// changed are the variables Kyro knows the value of (KYRO_TMP, HOME,
+	// TMPDIR, PWD) that this line, or a shell it starts, sets itself: from
+	// then on their value is unknown, so "$KYRO_TMP" after KYRO_TMP=. is not
+	// taken for the scratch folder. Kept across nested `bash -c` strings.
+	changed map[string]bool
+	defs    map[string]definite // variables with a certain value from a point on (see definiteVars)
+	pos     int                 // offset of the statement being judged
 }
 
 // scope is the shell state that matters for paths: the working directory.
@@ -133,6 +138,17 @@ func (cl *classifier) parse(src string, sc *scope) {
 	// nothing inside a nested `bash -c` string.
 	savedTemps, savedDefs, savedPos, savedScan, savedLoop := cl.temps, cl.defs, cl.pos, cl.scan, cl.loop
 	cl.temps, cl.defs, cl.scan, cl.loop = nil, nil, nil, nil
+	if cl.changed == nil {
+		cl.changed = map[string]bool{}
+	}
+	{
+		sc := scanSets(f)
+		for _, name := range []string{"KYRO_TMP", "HOME", "TMPDIR", "PWD"} {
+			if sc.poisoned || sc.sets[name] > 0 {
+				cl.changed[name] = true
+			}
+		}
+	}
 	if cl.depth == 0 {
 		sc := scanSets(f)
 		defs := cl.definiteVars(f, sc)
@@ -397,6 +413,9 @@ func (cl *classifier) cfg(sc *scope) *expand.Config {
 	pe := cl.pe
 	return &expand.Config{
 		Env: expand.FuncEnviron(func(name string) string {
+			if cl.changed[name] {
+				return "" // the line sets it itself: its value is not known
+			}
 			switch name {
 			case "HOME":
 				return pe.home

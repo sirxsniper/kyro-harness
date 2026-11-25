@@ -95,9 +95,32 @@ func TestPlanReviewStopsAfterThreeRounds(t *testing.T) {
 			t.Fatalf("round %d: %+v", i, r)
 		}
 	}
+	// The model dealt with round 3's findings: the user is told so, and that
+	// no review has checked those changes.
 	os.WriteFile(plan, []byte("# X\nversion 4\n"), 0o644)
-	if r := approve(env); r.IsError || len(*asked) != 1 || !strings.Contains((*asked)[0].Text, "Reviewed 3 times; the last review still notes:") || !strings.Contains((*asked)[0].Text, "Blocking: c.") {
+	if r := approve(env); r.IsError || len(*asked) != 1 || (*asked)[0].Text != "Approve this plan (.kyro/plans/x.md)?\nReviewed 3 times. The last review (Not ready, 1 finding) was dealt with in the plan after it; no review has checked those changes." {
 		t.Fatalf("%+v %q", r, (*asked)[0].Text)
+	}
+}
+
+// Put up again unchanged after the last round, its findings are still open
+// and are listed, plainly.
+func TestPlanReviewUnchangedAfterThreeRoundsListsWhatIsOpen(t *testing.T) {
+	env, asked, _ := reviewEnv(t, map[string][]string{
+		"reviewer": {"Verdict: Not ready\n- Blocking: a.", "Verdict: Not ready\n- Blocking: b.", "**Verdict:** Ready after fixes — mostly fine\n1. **Should fix**, Tests: `c` is untested.\n2. Minor, Risks: d."},
+		"critic":   {"- Blocking: x."},
+	})
+	plan := filepath.Join(env.Root, PlansDir, "x.md")
+	for i := 1; i <= 3; i++ {
+		os.WriteFile(plan, []byte("# X\nversion "+string(rune('0'+i))+"\n"), 0o644)
+		approve(env)
+	}
+	if r := approve(env); r.IsError || len(*asked) != 1 {
+		t.Fatalf("%+v", r)
+	}
+	want := "Reviewed 3 times. The plan has not changed since the last review (Ready after fixes, 2 findings), which still notes:\n- Should fix, Tests: `c` is untested.\n- Minor, Risks: d."
+	if !strings.Contains((*asked)[0].Text, want) {
+		t.Fatalf("%q", (*asked)[0].Text)
 	}
 }
 

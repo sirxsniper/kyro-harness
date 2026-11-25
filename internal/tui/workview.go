@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -398,7 +399,7 @@ func (m *model) workflowDetail(w, h int) []string {
 			if i == 2 {
 				break
 			}
-			out = append(out, sDim.Render(l))
+			out = append(out, sDim.Render(strings.TrimLeft(l, "# ")))
 		}
 	}
 	out = append(out, "", sWhite.Bold(true).Render("Phases"))
@@ -450,6 +451,7 @@ func (m *model) workflowDetail(w, h int) []string {
 		if open {
 			chev = "⌄"
 		}
+		fromPlan := p == "plan" && wf.PlanFile != "" && len(in) == 0
 		took := ""
 		if s, ok := wf.PhaseStart[p]; ok {
 			if e, ok := wf.PhaseEnd[p]; ok {
@@ -458,8 +460,11 @@ func (m *model) workflowDetail(w, h int) []string {
 				took = span(time.Since(s))
 			}
 		}
+		if fromPlan && (took == "" || took == "0s") {
+			took, count = "", "approved plan "+filepath.Base(wf.PlanFile) // planned before the workflow began
+		}
 		out = append(out, sFaint.Render(strings.Repeat("─", w)))
-		out = append(out, spread(nameS, sDim.Render(strings.TrimSpace(took+"   "+count))+"  "+sDim.Render(chev), w))
+		out = append(out, spread(nameS, sDim.Render(truncate(strings.TrimSpace(took+"   "+count), w-14))+"  "+sDim.Render(chev), w))
 		if !open {
 			continue
 		}

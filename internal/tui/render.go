@@ -150,6 +150,57 @@ func inline(s string) string {
 	return marker + s
 }
 
+// styledWrap wraps text in one style with its `code` drawn as chips, as
+// replies draw it, without splitting a chip across lines.
+func styledWrap(text string, st lipgloss.Style, width, hang int) string {
+	var out []string
+	for _, para := range strings.Split(text, "\n") {
+		var b strings.Builder
+		rest := para
+		for {
+			loc := reCode.FindStringIndex(rest)
+			if loc == nil {
+				break
+			}
+			if loc[0] > 0 {
+				b.WriteString(styleWords(rest[:loc[0]], st))
+			}
+			b.WriteString(sCode.Render(" " + strings.Trim(rest[loc[0]:loc[1]], "`") + " "))
+			rest = rest[loc[1]:]
+		}
+		b.WriteString(styleWords(rest, st))
+		out = append(out, wrapHang(b.String(), width, hang)...)
+	}
+	return strings.Join(out, "\n")
+}
+
+// styleWords styles each word on its own, so wrapping between them never
+// cuts a style in half; the spaces stay plain.
+func styleWords(s string, st lipgloss.Style) string {
+	var b, word strings.Builder
+	flush := func() {
+		if word.Len() > 0 {
+			b.WriteString(st.Render(word.String()))
+			word.Reset()
+		}
+	}
+	for _, r := range s {
+		if r == ' ' {
+			flush()
+			b.WriteRune(r)
+			continue
+		}
+		word.WriteRune(r)
+	}
+	flush()
+	return b.String()
+}
+
+// plainCode drops the backticks of `code` in a short label.
+func plainCode(s string) string {
+	return reCode.ReplaceAllStringFunc(s, func(m string) string { return strings.Trim(m, "`") })
+}
+
 // renderReply turns the model's Markdown into terminal text.
 func renderReply(text string, width int) string {
 	text = strings.TrimSpace(text)
@@ -377,7 +428,13 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 
 func toolSummaryLine(e agent.Event, width int) string {
 	s := e.Summary
-	d := colourCounts(e.Display)
+	d := e.Display
+	switch e.Tool {
+	case "ask_user", "approve_plan", "web_search", "web_fetch", "save_memory":
+		// words from a person or a page: "exit 0" there is not an exit code
+	default:
+		d = colourCounts(d)
+	}
 	if d != "" && d != s {
 		if s != "" && strings.HasPrefix(d, s) {
 			d = strings.TrimPrefix(d, s)

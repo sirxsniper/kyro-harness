@@ -189,6 +189,7 @@ type model struct {
 	height       int
 	printMu      sync.Mutex
 	pending      []string // lines emitted but not yet printed
+	reflowing    int      // full redraws on their way: new lines wait for the last (guarded by printMu)
 	turnID       int
 	stopping     bool
 	compacting   bool    // /compact is running: its notice is not an automatic one
@@ -304,6 +305,10 @@ func (m *model) flushPrints() tea.Msg {
 		return nil // printed once the work view closes
 	}
 	m.printMu.Lock()
+	if m.reflowing > 0 {
+		m.printMu.Unlock()
+		return nil // the redraw prints them after everything before them
+	}
 	lines := m.pending
 	m.pending = nil
 	m.printMu.Unlock()
@@ -318,6 +323,7 @@ func (m *model) reflow() tea.Cmd {
 	m.drawnWidth, m.drawnHeight = m.width, m.height
 	m.printMu.Lock()
 	m.pending = nil // everything waiting is in the full redraw below
+	m.reflowing++
 	m.printMu.Unlock()
 	parts := make([]string, 0, len(m.printed))
 	m.onScreen, m.viewTop, m.viewSeen, m.lastReflow = 0, 0, 0, time.Now()
@@ -331,7 +337,25 @@ func (m *model) reflow() tea.Cmd {
 		os.Stdout.WriteString("\x1b[H\x1b[2J\x1b[3J")
 		return nil
 	}
-	return tea.Sequence(clear, tea.ClearScreen, tea.Println(all))
+	return tea.Sequence(clear, tea.ClearScreen, m.reprint(all))
+}
+
+// reprint prints the redrawn conversation, then whatever was emitted while
+// the screen was being cleared, so a line can never land above the rest.
+func (m *model) reprint(all string) tea.Cmd {
+	return func() tea.Msg {
+		m.printMu.Lock()
+		text := all
+		if m.reflowing > 0 {
+			m.reflowing--
+		}
+		if m.reflowing == 0 && len(m.pending) > 0 {
+			text += "\n" + strings.Join(m.pending, "\n")
+			m.pending = nil
+		}
+		m.printMu.Unlock()
+		return tea.Println(text)()
+	}
 }
 
 // header is the start screen: logo, model, folder and mode.
@@ -1393,7 +1417,7 @@ func (m *model) viewAsk() string {
 		head += " · " + strings.ToUpper(a.q.Header)
 	}
 	b.WriteString(sAccent.Bold(true).Render(head) + "\n\n")
-	b.WriteString(sBold.Render(wrap(a.q.Text, inner)) + "\n\n")
+	b.WriteString(styledWrap(a.q.Text, sBold, inner, 0) + "\n\n")
 	other, otherDetail := "Something else", "type your own answer"
 	if a.q.Other != "" {
 		other, otherDetail = a.q.Other, a.q.OtherDetail
@@ -1412,14 +1436,14 @@ func (m *model) viewAsk() string {
 		if i == a.q.Recommended {
 			mark = "  " + sOK.Render("recommended")
 		}
-		line := fmt.Sprintf("%d  %s", i+1, o)
+		line := fmt.Sprintf("%d  %s", i+1, plainCode(o))
 		if i == a.sel && !(a.typing && i < len(a.q.Options)) {
 			b.WriteString(withBG(sAccent.Render(glyphSel)+" "+sBold.Render(line)+mark, cSelBG, inner) + "\n")
 		} else {
 			b.WriteString("  " + line + mark + "\n")
 		}
 		if d := details[i]; d != "" {
-			b.WriteString(sDim.Render(wrap("     "+d, inner)) + "\n")
+			b.WriteString(styledWrap("     "+d, sDim, inner, 0) + "\n")
 		}
 	}
 	if a.typing {

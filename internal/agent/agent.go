@@ -1331,6 +1331,11 @@ func keys(m map[string]bool) []string {
 	return out
 }
 
+// readableCheck is a check short and plain enough to show as it is.
+func readableCheck(c string) bool {
+	return len(c) <= 50 && !strings.ContainsAny(c, "\n;|$`'\"")
+}
+
 func firstLine(s string, n int) string {
 	s = strings.TrimSpace(s)
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
@@ -1390,13 +1395,15 @@ func Summarise(name string, args map[string]any) string {
 				}
 			}
 		}
-		switch len(checks) {
-		case 0:
+		switch {
+		case len(checks) == 0:
 			return "the project's checks"
-		case 1:
-			return firstLine(checks[0], 70)
+		case len(checks) == 1 && readableCheck(checks[0]):
+			return checks[0]
+		case len(checks) == 1:
+			return "1 check given"
 		}
-		return fmt.Sprintf("%s and %d more", firstLine(checks[0], 50), len(checks)-1)
+		return fmt.Sprintf("%d checks given", len(checks))
 	case "agent":
 		s := g("role") + ": " + firstLine(g("task"), 70)
 		if g("background") == "true" {

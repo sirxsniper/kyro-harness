@@ -404,17 +404,25 @@ func countText(n int, one, many string) string {
 // passedLine is the short proof a passing verify leaves: the check itself
 // when there is one, else how many passed and the first of them.
 func passedLine(passed []string) string {
-	first := strings.TrimSpace(passed[0])
-	if i := strings.IndexByte(first, '\n'); i >= 0 {
-		first = first[:i] + " …"
+	// Name the plainest one, a command a person reads at a glance; a long
+	// script is counted, not quoted.
+	example := ""
+	for _, p := range passed {
+		p = strings.TrimSpace(p)
+		if len(p) <= 48 && !strings.ContainsAny(p, "\n;|$`'\"") {
+			example = p
+			break
+		}
 	}
-	if r := []rune(first); len(r) > 48 {
-		first = string(r[:48]) + "…"
+	switch {
+	case len(passed) == 1 && example != "":
+		return example + " passed"
+	case len(passed) == 1:
+		return "1 check passed"
+	case example == "":
+		return fmt.Sprintf("%d checks passed", len(passed))
 	}
-	if len(passed) == 1 {
-		return first + " passed"
-	}
-	return fmt.Sprintf("%d checks passed (%s and %d more)", len(passed), first, len(passed)-1)
+	return fmt.Sprintf("%d checks passed (%s and %d more)", len(passed), example, len(passed)-1)
 }
 
 func containsString(list []string, s string) bool {

@@ -20,7 +20,7 @@ Work from what git tells you, never from memory or a guess: run each step and re
 3. Stage by name: `git add <files>`. Use `git add -A` only when every file in `git status` belongs in the commit.
 4. One commit, one purpose. If the changes do unrelated things, ask the user whether to split them.
 5. Write the message in the repository's style (`git log -n 10 --format=%s`): a first line of about 72 characters at most saying what changed and why it matters, a blank line, then the why if it is not obvious.
-6. Commit with `git commit -m "…"`, or `-F <file>` for several lines. Never `--no-verify`: when a hook fails, fix what it found and commit again. Never `--amend` a commit that is already pushed.
+6. Commit with `git commit -m "…"`, or `-F <file>` for several lines. Never `--no-verify`: when a hook fails, fix what it found and commit again. Never `--amend` a commit that is already pushed. If git has no name or email set, ask the user what to commit as (ask_user); never copy another author's name or email from the history, and never change the global git settings.
 7. Show it: `git log -1 --stat --format="%h %s"`.
 
 ## Pushing
