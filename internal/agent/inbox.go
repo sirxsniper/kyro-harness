@@ -182,9 +182,6 @@ func (s *trackedUI) Event(e Event) {
 	switch e.Kind {
 	case EvText, EvReasoning, EvReplyDone, EvTurnEnd:
 		return // only the report is shown, as the agent tool's result
-	case EvStats:
-		s.parent.Event(e)
-		return
 	}
 	e.Sub = s.role
 	s.parent.Event(e)

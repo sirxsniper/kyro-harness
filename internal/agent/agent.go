@@ -1310,9 +1310,6 @@ func (s *subUI) Event(e Event) {
 	switch e.Kind {
 	case EvText, EvReasoning, EvReplyDone, EvTurnEnd:
 		return // only the final report is shown, by the caller
-	case EvStats:
-		s.parent.Event(e)
-		return
 	}
 	e.Sub = s.role
 	s.parent.Event(e)

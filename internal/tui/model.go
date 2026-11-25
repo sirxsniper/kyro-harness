@@ -672,6 +672,12 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		m.toolCount++
 		return m.emit(func(w int) string { return renderToolEnd(ev, w, false) })
 	case agent.EvStats:
+		if e.Sub != "" {
+			// A subagent's figures are its own context's, which never fills
+			// the conversation's: only how fast it writes is shown.
+			m.stats.LiveTPS = e.Stats.LiveTPS
+			return nil
+		}
 		m.stats = e.Stats
 	case agent.EvNotice:
 		return m.emit(func(w int) string { return renderNotice(e, w) })

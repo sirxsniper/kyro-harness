@@ -19,7 +19,7 @@ const (
 	EvReplyDone             // the reply text of this step is complete
 	EvToolStart             // a tool call begins
 	EvToolEnd               // a tool call ended
-	EvStats                 // speed, context, cache
+	EvStats                 // speed, context, cache; with Sub set, a subagent's (its own context, not the conversation's)
 	EvNotice                // a line from Kyro itself
 	EvTurnEnd               // the turn is over
 	EvCompacted             // the context was compacted
