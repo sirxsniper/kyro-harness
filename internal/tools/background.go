@@ -657,11 +657,11 @@ type JobsTool struct{}
 
 func (JobsTool) Name() string { return "jobs" }
 func (JobsTool) Description() string {
-	return "Background jobs and agents: list; output (latest lines or report); wait until done; stop."
+	return "Background jobs and agents: list; output (latest lines or report); wait until done; stop; stop_all."
 }
 func (JobsTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
-		"action":  map[string]any{"type": "string", "enum": []string{"list", "output", "wait", "stop"}},
+		"action":  map[string]any{"type": "string", "enum": []string{"list", "output", "wait", "stop", "stop_all"}},
 		"id":      map[string]any{"type": "integer"},
 		"lines":   map[string]any{"type": "integer"},
 		"timeout": prop("integer", "wait: seconds (default 60)."),
@@ -700,6 +700,9 @@ func (JobsTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			}
 		}
 		return Result{Content: strings.TrimRight(out.String(), "\n"), Display: fmt.Sprintf("%d running, %d ended", running, len(items)-running)}
+	}
+	if action == "stop_all" || (action == "stop" && strings.EqualFold(strings.TrimSpace(fmt.Sprint(args["id"])), "all")) {
+		return stopAll(b)
 	}
 	id, ok := itemID(args)
 	if !ok {
@@ -756,7 +759,30 @@ func (JobsTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		return Result{Content: describe(got, 20), Display: "stopped " + it.Name()}
 	}
-	return errResult("unknown action %q: use list, output, wait or stop", action)
+	return errResult("unknown action %q: use list, output, wait, stop or stop_all", action)
+}
+
+// stopAll stops every job and agent still running.
+func stopAll(b *Background) Result {
+	var stopped []BackgroundItem
+	for _, it := range b.List() {
+		if it.Running {
+			b.Stop(it.ID, "you")
+			stopped = append(stopped, it)
+		}
+	}
+	if len(stopped) == 0 {
+		return Result{Content: "Nothing was running: no job or agent to stop.", Display: "nothing running"}
+	}
+	var out strings.Builder
+	for _, it := range stopped {
+		got, _, _ := b.Wait(context.Background(), it.ID, 5*time.Second)
+		if !got.Running {
+			b.MarkSeen(it.ID)
+		}
+		out.WriteString(describe(got, 5) + "\n\n")
+	}
+	return Result{Content: "Stopped " + workWord(stopped) + ".\n\n" + strings.TrimSpace(out.String()), Display: "stopped " + workWord(stopped)}
 }
 
 // describe reports an item's state with the latest output or the report.

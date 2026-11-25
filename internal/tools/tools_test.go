@@ -471,3 +471,103 @@ func toBuild(t *testing.T, env *Env) {
 		t.Fatal(r.Content)
 	}
 }
+
+// A workflow stops when the user asks: the agents and jobs it started stop
+// with it, the files stay, and it is kept as stopped in its phase.
+func TestWorkflowStopsWhenTheUserAsks(t *testing.T) {
+	env := newEnv(t)
+	env.AutoApprove = true
+	env.Checks = []string{"true"}
+	env.BG = NewBackground()
+	before := env.BG.StartAgentWith(AgentStart{Role: "explorer", Task: "older"}, func(ctx context.Context, p Progress) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	})
+	time.Sleep(5 * time.Millisecond)
+	wf := WorkflowTool{}
+	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
+	toBuild(t, env)
+	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
+	it := env.BG.StartAgentWith(AgentStart{Role: "reviewer", Task: "review", Phase: "build"}, func(ctx context.Context, p Progress) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	})
+	stop := map[string]any{"action": "stop", "reason": "the user asked to stop it"}
+
+	words := "carry on, looks good"
+	env.UserWords = func() string { return words }
+	if r := run(t, env, wf, stop); !r.IsError || !strings.Contains(r.Content, "stops only when the user asks") {
+		t.Fatalf("without the user asking, where no one can be asked, it is refused: %s", r.Content)
+	}
+	if _, w := env.State.Snapshot(); w.Phase != "build" {
+		t.Fatal("the refused stop changed the workflow")
+	}
+
+	words = "please stop the workflow"
+	r := run(t, env, wf, stop)
+	if r.IsError || r.Display != "stopped · build · 1 agent stopped" || !strings.Contains(r.Content, fmt.Sprintf("agent %d", it.ID)) || !strings.Contains(r.Content, "nothing was undone") {
+		t.Fatalf("stop: %s / %s", r.Display, r.Content)
+	}
+	if got, _ := env.BG.Get(it.ID); got.Running {
+		t.Fatal("the workflow's agent is still running")
+	}
+	if got, _ := env.BG.Get(before.ID); !got.Running {
+		t.Fatal("an agent started before the workflow is not its to stop")
+	}
+	env.BG.Stop(before.ID, "test")
+	_, w := env.State.Snapshot()
+	if w.Phase != "done" || w.Stopped != "the user asked to stop it" || w.StoppedIn != "build" {
+		t.Fatalf("kept as stopped in build: %+v", w)
+	}
+	if b, _ := os.ReadFile(filepath.Join(env.Root, "a.txt")); string(b) != "a" {
+		t.Fatal("files stay as they are")
+	}
+	if r := run(t, env, wf, stop); !r.IsError || !strings.Contains(r.Content, "no workflow is running") {
+		t.Fatalf("stopping twice: %s", r.Content)
+	}
+	if r := run(t, env, wf, map[string]any{"action": "start", "goal": "next"}); r.IsError {
+		t.Fatalf("a new workflow can start after a stop: %s", r.Content)
+	}
+}
+
+// Without the user's own words, the user is asked; their answer decides.
+func TestWorkflowStopAsksTheUserFirst(t *testing.T) {
+	env := newEnv(t)
+	env.Checks = []string{"true"}
+	env.BG = NewBackground()
+	env.UserWords = func() string { return "how is it going?" }
+	var asked []Question
+	answer := "Keep going"
+	env.Ask = func(ctx context.Context, q Question) (string, error) {
+		asked = append(asked, q)
+		return answer, nil
+	}
+	wf := WorkflowTool{}
+	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
+	stop := map[string]any{"action": "stop", "reason": "it is taking long"}
+	if r := run(t, env, wf, stop); !r.IsError || r.Display != "workflow kept" {
+		t.Fatalf("kept: %s", r.Content)
+	}
+	if len(asked) != 1 || asked[0].Header != "Workflow" || !strings.Contains(asked[0].Text, "Stop the workflow in the Plan phase? Reason given: it is taking long") || asked[0].Options[0] != "Stop it" || asked[0].Other != "Keep going" {
+		t.Fatalf("question: %+v", asked)
+	}
+	answer = "Stop it"
+	if r := run(t, env, wf, stop); r.IsError || r.Display != "stopped · plan" {
+		t.Fatalf("stopped after the yes: %s / %s", r.Display, r.Content)
+	}
+}
+
+func TestStopWordsAreTheUsersRequest(t *testing.T) {
+	for _, s := range []string{"stop", "Stop the workflow", "cancel it please", "abort", "ok enough", "leave it", "don't build that", "kill the agents", "forget it", "scrap this plan"} {
+		if !stopWords.MatchString(s) {
+			t.Errorf("%q asks to stop", s)
+		}
+	}
+	// The words only let the model stop without asking; it still has to
+	// choose to stop, so "add a stop button" matching is harmless.
+	for _, s := range []string{"how is it going?", "carry on", "fix the stopwatch test", "what's the endpoint", "the end date is wrong"} {
+		if stopWords.MatchString(s) {
+			t.Errorf("%q does not ask to stop", s)
+		}
+	}
+}

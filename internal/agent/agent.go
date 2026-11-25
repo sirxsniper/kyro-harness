@@ -186,6 +186,7 @@ type Agent struct {
 	turnTools map[string]bool
 	turnShell []string
 	turnWrite []string // the files the command may write (globs); nil = any
+	turnCmd   string   // the command whose limits hold this turn ("" for none)
 	sub       string   // role, for subagents
 
 	subMu    sync.Mutex
@@ -200,6 +201,7 @@ type Agent struct {
 	turnSnap string // the snapshot taken before this turn, for what it changed
 
 	inboxMu sync.Mutex
+	words   []string      // what the user wrote this turn (guarded by inboxMu)
 	inbox   []string      // what the user wrote during the turn, unread
 	inboxCh chan struct{} // closed when something is written
 
@@ -264,6 +266,7 @@ func New(cfg Config, ui UI) *Agent {
 	a.env.SpawnBackground = a.spawnBackground
 	a.env.StartAgent = a.startTracked
 	a.env.UserSignal = a.inboxSignal
+	a.env.UserWords = a.userWords
 	if cfg.LSP != nil {
 		a.env.Diagnose, a.env.Warm, a.env.Code = cfg.LSP.Diagnose, cfg.LSP.Warm, cfg.LSP.Query
 	}
@@ -430,7 +433,7 @@ func (a *Agent) RunWith(ctx context.Context, text string, images []tools.Image) 
 
 // RunInput handles one user message with its attachments.
 func (a *Agent) RunInput(ctx context.Context, in Input) error {
-	a.turnTools, a.turnShell, a.turnWrite = nil, nil, nil
+	a.turnTools, a.turnShell, a.turnWrite, a.turnCmd = nil, nil, nil, ""
 	return a.turn(ctx, in, false)
 }
 
@@ -444,7 +447,11 @@ func (a *Agent) RunCommand(ctx context.Context, c *commands.Command, args string
 		// The command's own tool list holds for the subagent too: /review
 		// reads and runs git, nothing else.
 		names, shell := c.ToolNames()
-		rep, err := a.spawnLimited(ctx, c.Agent, text, names, shell)
+		task := text
+		if note := limitsNote(c.Name, names, shell, nil, a.subagentToolNames()); note != "" {
+			task += "\n\n" + note
+		}
+		rep, err := a.spawnLimited(ctx, c.Agent, c.Name, task, names, shell)
 		if err != nil {
 			return err
 		}
@@ -457,9 +464,14 @@ func (a *Agent) RunCommand(ctx context.Context, c *commands.Command, args string
 	}
 	a.turnTools, a.turnShell = c.ToolNames()
 	a.turnWrite = c.Write
-	defer func() { a.turnTools, a.turnShell, a.turnWrite = nil, nil, nil }()
+	a.turnCmd = c.Name
+	defer func() { a.turnTools, a.turnShell, a.turnWrite, a.turnCmd = nil, nil, nil, "" }()
 	readOnly := a.turnTools != nil && !a.turnTools["write_file"] && !a.turnTools["edit"]
-	return a.turn(ctx, Input{Text: shownCommand(c.Name, args), Prompt: fmt.Sprintf("[/%s] %s", c.Name, text)}, readOnly)
+	prompt := fmt.Sprintf("[/%s] %s", c.Name, text)
+	if note := limitsNote(c.Name, a.turnTools, a.turnShell, a.turnWrite, a.toolNames()); note != "" {
+		prompt += "\n\n" + note
+	}
+	return a.turn(ctx, Input{Text: shownCommand(c.Name, args), Prompt: prompt}, readOnly)
 }
 
 func shownCommand(name, args string) string {
@@ -477,6 +489,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 	snap := ""
 	if a.sub == "" {
 		a.turnSnap = ""
+		a.inboxMu.Lock()
+		a.words = []string{in.Text}
+		a.inboxMu.Unlock()
 	}
 	if a.cfg.Snap != nil && a.sub == "" {
 		if a.cfg.Snap.Available() {
@@ -913,14 +928,14 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	// Paths inside the project read better relative to it.
 	summary = strings.ReplaceAll(summary, a.cfg.Root+string(os.PathSeparator), "")
 	if a.turnTools != nil && !a.turnTools[name] {
-		reply(fmt.Sprintf("This command does not allow %s. Allowed: %s.", name, strings.Join(keys(a.turnTools), ", ")))
+		reply(toolRefusal(a.turnCmd, name, a.turnTools))
 		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
 		return nil
 	}
 	if (name == "write_file" || name == "edit") && len(a.turnWrite) > 0 {
 		rel := relPath(a.cfg.Root, tools.Resolve(a.cfg.Root, fmt.Sprint(args["file_path"])))
 		if !pathMatches(a.turnWrite, rel) {
-			reply(fmt.Sprintf("This command may only write %s; %s is not one of them.", strings.Join(a.turnWrite, ", "), rel))
+			reply(fmt.Sprintf("Refused: /%s may write only %s; %s is not one of them. Change no other file here.", a.turnCmd, orList(a.turnWrite), rel))
 			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
 			return nil
 		}
@@ -929,7 +944,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		// Every command in the line must be one the command allows, not
 		// only the first: "git status; python3 x.py" is not git.
 		if ok, bad := permission.OnlyPrograms(fmt.Sprint(args["command"]), a.turnShell); !ok {
-			reply(fmt.Sprintf("This command only allows shell commands starting with: %s. Not allowed here: %s. Run each allowed command on its own; nothing else can run in this command.", strings.Join(a.turnShell, ", "), firstLine(bad, 120)))
+			reply(shellRefusal(a.turnShell, bad))
 			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
 			return nil
 		}
@@ -1135,12 +1150,12 @@ func dataURL(im tools.Image) string {
 
 // spawn runs a subagent with a clean context and returns its final report.
 func (a *Agent) spawn(ctx context.Context, role, task string) (string, error) {
-	return a.spawnLimited(ctx, role, task, nil, nil)
+	return a.spawnLimited(ctx, role, "", task, nil, nil)
 }
 
 // spawnLimited runs a subagent that may use only these tools (nil: its
 // role's tools) and these shell command prefixes (empty: any).
-func (a *Agent) spawnLimited(ctx context.Context, role, task string, toolNames map[string]bool, shell []string) (string, error) {
+func (a *Agent) spawnLimited(ctx context.Context, role, command, task string, toolNames map[string]bool, shell []string) (string, error) {
 	if a.weekClosed() {
 		return "", errWeekClosed
 	}
@@ -1156,7 +1171,7 @@ func (a *Agent) spawnLimited(ctx context.Context, role, task string, toolNames m
 	}
 	run := a.newRun(role, task, false)
 	child := a.child(role, &subUI{parent: a.ui, role: role, run: run, owner: a})
-	child.turnTools, child.turnShell = toolNames, shell
+	child.turnTools, child.turnShell, child.turnCmd = toolNames, shell, command
 	a.runChild(run, child)
 	a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("%s started with a clean context", strings.Title(role)), Level: "info", Sub: role})
 	rep, err := child.report(ctx, task)

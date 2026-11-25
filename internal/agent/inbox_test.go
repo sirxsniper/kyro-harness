@@ -13,6 +13,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // crewServer scripts the main agent's replies and holds every subagent until
@@ -262,5 +263,44 @@ func TestStoppedByTheUserDoesNotWake(t *testing.T) {
 	waitEnded(t, a, 1)
 	if a.BackgroundEnded() || !a.bg.HasEnded() {
 		t.Fatal("no wake, but still told")
+	}
+}
+
+// "Stop the workflow" from the user stops it at once; the model cannot stop
+// it on its own where no one can be asked.
+func TestUserStopsTheWorkflow(t *testing.T) {
+	for _, tc := range []struct {
+		said    string
+		stopped bool
+	}{{"how is it going?", false}, {"stop the workflow, I'll do it myself", true}} {
+		var seen [][]provider.Message
+		srv := fakeQwen(t, []string{
+			call("workflow", map[string]string{"action": "stop", "reason": "the user asked"}),
+			"Done.",
+		}, &seen)
+		a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+		a.State().Workflow = &tools.Workflow{Goal: "g", Phase: "build", Started: time.Now(), PhaseStart: map[string]time.Time{}, PhaseEnd: map[string]time.Time{}}
+		if err := a.RunInput(context.Background(), Input{Text: tc.said}); err != nil {
+			t.Fatal(err)
+		}
+		srv.Close()
+		_, wf := a.State().Snapshot()
+		if got := wf.Stopped != ""; got != tc.stopped {
+			t.Fatalf("%q: stopped = %v; result %q", tc.said, got, fmt.Sprint(last(seen[1]).Content))
+		}
+	}
+}
+
+// What the user writes during the turn counts as their words once read.
+func TestUserWordsTakeTheInbox(t *testing.T) {
+	a := &Agent{}
+	a.words = []string{"build it"}
+	a.Tell("actually, cancel that")
+	if strings.Contains(a.userWords(), "cancel") {
+		t.Fatal("unread messages are not yet the turn's words")
+	}
+	a.takeInbox()
+	if got := a.userWords(); got != "build it\nactually, cancel that" {
+		t.Fatalf("words = %q", got)
 	}
 }

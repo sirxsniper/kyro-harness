@@ -1,6 +1,6 @@
 ---
 description: Plan the work into a plan file, your questions answered first
-tools: [read_file, glob, grep_search, "run_shell_command:git", "run_shell_command:ls", web_search, web_fetch, ask_user, agent, write_file, edit, approve_plan]
+tools: [read_file, glob, grep_search, "run_shell_command:git", "run_shell_command:ls", web_search, web_fetch, ask_user, agent, jobs, write_file, edit, approve_plan]
 write: [".kyro/plans/*.md"]
 ---
 Plan this work: $ARGUMENTS

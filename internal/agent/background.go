@@ -20,6 +20,20 @@ func (a *Agent) StopBackground(id int) (BackgroundItem, error) {
 	return a.bg.Stop(id, "the user")
 }
 
+// StopAllBackground stops every running job and agent for the user and
+// returns the ones it stopped.
+func (a *Agent) StopAllBackground() []BackgroundItem {
+	var out []BackgroundItem
+	for _, it := range a.bg.List() {
+		if it.Running {
+			if got, err := a.bg.Stop(it.ID, "the user"); err == nil {
+				out = append(out, got)
+			}
+		}
+	}
+	return out
+}
+
 // backgroundEvent tells the screen that an item started, changed or ended.
 func (a *Agent) backgroundEvent(it tools.BackgroundItem, line string) {
 	level := ""

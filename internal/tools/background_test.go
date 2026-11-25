@@ -256,3 +256,32 @@ func TestJobsToolDefinitionIsSmall(t *testing.T) {
 		t.Fatalf("the jobs tool definition is %d bytes: %s", len(b), b)
 	}
 }
+
+// stop_all stops every job and agent still running, and says which.
+func TestJobsStopAll(t *testing.T) {
+	env := newEnv(t)
+	env.BG = NewBackground()
+	if r := run(t, env, JobsTool{}, map[string]any{"action": "stop_all"}); r.IsError || r.Display != "nothing running" {
+		t.Fatalf("nothing running: %+v", r)
+	}
+	var ids []int
+	for _, role := range []string{"reviewer", "critic"} {
+		it := env.BG.StartAgentWith(AgentStart{Role: role, Task: "t"}, func(ctx context.Context, p Progress) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		})
+		ids = append(ids, it.ID)
+	}
+	r := run(t, env, JobsTool{}, map[string]any{"action": "stop", "id": "all"})
+	if r.IsError || r.Display != "stopped 2 agents" || !strings.Contains(r.Content, "Stopped 2 agents.") {
+		t.Fatalf("stop all: %+v", r)
+	}
+	for _, id := range ids {
+		if got, _ := env.BG.Get(id); got.Running {
+			t.Fatalf("agent %d still running", id)
+		}
+	}
+	if env.BG.HasEndedOnItsOwn() {
+		t.Fatal("work the model stopped does not wake Kyro")
+	}
+}

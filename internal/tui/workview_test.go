@@ -209,3 +209,48 @@ func TestAgentDetailKeepsItsFiguresAndSaysItIsThinking(t *testing.T) {
 		}
 	}
 }
+
+// A stopped workflow shows where it stopped, never as done.
+func TestStoppedWorkflowReadsAsStopped(t *testing.T) {
+	now := time.Now()
+	wf := &tools.Workflow{Goal: "Add pin", Phase: "done", Stopped: "the user asked", StoppedIn: "verify", Started: now.Add(-time.Minute),
+		PhaseStart: map[string]time.Time{"plan": now.Add(-time.Minute), "build": now.Add(-50 * time.Second), "verify": now.Add(-10 * time.Second)},
+		PhaseEnd:   map[string]time.Time{"plan": now.Add(-50 * time.Second), "build": now.Add(-10 * time.Second), "verify": now, "done": now}}
+	marks := ansi.Strip(phaseMarks(wf))
+	if marks != "✓ ✓ ■ ○ ○ ○ ○ ○  Stopped in Verify" {
+		t.Fatalf("marks: %q", marks)
+	}
+	if d := ansi.Strip(phaseDivider("stopped · verify · 2 agents stopped", 80)); !strings.HasPrefix(d, "── ■ Workflow stopped in Verify ── 2 agents stopped ─") || lipgloss.Width(d) > 80 {
+		t.Fatalf("divider: %q", d)
+	}
+	srv := fakeServer()
+	defer srv.Close()
+	a := agent.New(agent.Config{
+		Root: t.TempDir(), Main: agent.Model{Provider: "fake", Client: provider.New(srv.URL, ""), Info: provider.ModelInfo{ID: "m", Context: 100000}},
+		Mode: permission.Full, Headless: true, TmpDir: t.TempDir(), MemDir: t.TempDir(),
+	}, NewBridge())
+	a.State().Workflow = wf
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
+	m.work = &workView{}
+	for _, w := range []int{100, 60} {
+		out := ansi.Strip(strings.Join(m.workflowDetail(w, 60), "\n"))
+		for _, want := range []string{"■ Add pin", "Stopped in Verify · the user asked", "stopped", "main · stopped here"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("width %d: missing %q:\n%s", w, want, out)
+			}
+		}
+		if strings.Contains(out, "working on it") {
+			t.Fatalf("width %d: a stopped workflow is not working:\n%s", w, out)
+		}
+		for _, l := range strings.Split(out, "\n") {
+			if (strings.HasPrefix(l, "Review") || strings.HasPrefix(l, "Done")) && strings.Contains(l, "✓") {
+				t.Fatalf("width %d: phases after the stop are not done: %q", w, l)
+			}
+		}
+		for i, l := range strings.Split(out, "\n") {
+			if lipgloss.Width(l) > w {
+				t.Fatalf("width %d: line %d too wide: %q", w, i, l)
+			}
+		}
+	}
+}

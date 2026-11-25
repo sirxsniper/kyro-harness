@@ -136,9 +136,20 @@ func (m *model) slash(text string) tea.Cmd {
 // cmdJobs lists the background jobs and agents, or stops one.
 func (m *model) cmdJobs(args string) tea.Cmd {
 	if rest, ok := strings.CutPrefix(args, "stop"); ok {
+		if strings.TrimSpace(rest) == "all" {
+			stopped := m.a.StopAllBackground()
+			if len(stopped) == 0 {
+				return m.say("Nothing is running: no job or agent to stop.", "info")
+			}
+			var names []string
+			for _, it := range stopped {
+				names = append(names, it.Name())
+			}
+			return m.say("Stopping "+strings.Join(names, ", ")+".", "ok")
+		}
 		var id int
 		if _, err := fmt.Sscan(strings.TrimLeft(strings.TrimSpace(rest), "jobagent #"), &id); err != nil {
-			return m.say("Give the number to stop, as /jobs shows it: /jobs stop 3.", "warn")
+			return m.say("Give the number to stop, as /jobs shows it: /jobs stop 3, or /jobs stop all.", "warn")
 		}
 		it, err := m.a.StopBackground(id)
 		if err != nil {
@@ -160,7 +171,7 @@ func (m *model) cmdJobs(args string) tea.Cmd {
 			b.WriteString("  " + sDim.Render(it.Log) + "\n")
 		}
 	}
-	b.WriteString(sDim.Render("  /jobs stop <number> stops one.") + "\n")
+	b.WriteString(sDim.Render("  /jobs stop <number> stops one · /jobs stop all stops every one running") + "\n")
 	return m.emit(static(b.String()))
 }
 

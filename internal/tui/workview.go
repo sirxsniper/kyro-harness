@@ -305,26 +305,45 @@ func (m *model) workSidebar(items []workItem, w, h int) []string {
 	return out
 }
 
-// phaseMarks is a workflow's phases as marks: ✓ ✓ ● ○ …
-func phaseMarks(wf *tools.Workflow) string {
-	cur := -1
+// wfPos is where a workflow is: the index of its phase (the one it was
+// stopped in, for a stopped one), whether it finished, and whether it was
+// stopped.
+func wfPos(wf *tools.Workflow) (cur int, finished, stopped bool) {
+	stopped = wf.Stopped != ""
+	at := wf.Phase
+	if stopped {
+		at = wf.StoppedIn
+	}
+	cur = -1
 	for i, p := range tools.Phases {
-		if p == wf.Phase {
+		if p == at {
 			cur = i
 		}
 	}
+	return cur, wf.Phase == "done" && !stopped, stopped
+}
+
+// phaseMarks is a workflow's phases as marks: ✓ ✓ ● ○ …, with ■ where a
+// stopped one stopped.
+func phaseMarks(wf *tools.Workflow) string {
+	cur, finished, stopped := wfPos(wf)
 	var b strings.Builder
 	for i, p := range tools.Phases {
 		switch {
-		case (i < cur || wf.Phase == "done") && skipped(wf, p):
+		case (i < cur || finished) && skipped(wf, p):
 			b.WriteString(sFaint.Render("– "))
-		case i < cur || wf.Phase == "done":
+		case i < cur || finished:
 			b.WriteString(sOK.Render("✓ "))
+		case i == cur && stopped:
+			b.WriteString(sWarn.Bold(true).Render("■ "))
 		case i == cur:
 			b.WriteString(sAccent.Bold(true).Render("● "))
 		default:
 			b.WriteString(sFaint.Render("○ "))
 		}
+	}
+	if stopped {
+		return b.String() + " " + sWarn.Render("Stopped in "+phaseName[wf.StoppedIn])
 	}
 	return b.String() + " " + sLight.Render(phaseName[wf.Phase]) + sDim.Render(fmt.Sprintf(" · %d of %d", cur+1, len(tools.Phases)))
 }
@@ -356,13 +375,24 @@ func (m *model) workflowDetail(w, h int) []string {
 	if end, ok := wf.PhaseEnd["done"]; ok {
 		elapsed = end.Sub(wf.Started)
 	}
-	out := []string{"", sAccent.Render("●") + " " + sWhite.Bold(true).Render(truncate(plainText(wf.Goal), w-4))}
+	cur, finished, stopped := wfPos(wf)
+	mark := sAccent.Render("●")
+	switch {
+	case stopped:
+		mark = sWarn.Render("■")
+	case finished:
+		mark = sOK.Render(glyphOK)
+	}
+	out := []string{"", mark + " " + sWhite.Bold(true).Render(truncate(plainText(wf.Goal), w-4))}
 	stats := sWhite.Render("Workflow") + "  " + sDim.Render(span(elapsed)) + "     " + sWhite.Bold(true).Render(fmt.Sprint(len(runs))) + sDim.Render(map[bool]string{true: " agent", false: " agents"}[len(runs) == 1]) +
 		"     " + sWhite.Bold(true).Render(kfmt(int(m.a.WorkflowTokens()))) + sDim.Render(" tokens")
 	if wf.Round > 0 {
 		stats += sDim.Render(fmt.Sprintf("     fix round %d of 3", wf.Round))
 	}
 	out = append(out, stats)
+	if stopped {
+		out = append(out, sWarn.Render("Stopped in "+phaseName[wf.StoppedIn])+sDim.Render(" · "+truncate(plainText(wf.Stopped), w-24)))
+	}
 	if plan := strings.TrimSpace(wf.Results["plan"]); plan != "" {
 		for i, l := range strings.Split(wrap(plan, w-2), "\n") {
 			if i == 2 {
@@ -372,12 +402,7 @@ func (m *model) workflowDetail(w, h int) []string {
 		}
 	}
 	out = append(out, "", sWhite.Bold(true).Render("Phases"))
-	cur := -1
-	for i, p := range tools.Phases {
-		if p == wf.Phase {
-			cur = i
-		}
-	}
+	live := !finished && !stopped
 	for i, p := range tools.Phases {
 		var in []agent.Run
 		for _, r := range runs {
@@ -393,24 +418,32 @@ func (m *model) workflowDetail(w, h int) []string {
 		}
 		name := phaseName[p]
 		var nameS string
-		skip := (i < cur || wf.Phase == "done") && skipped(wf, p)
+		skip := (i < cur || finished) && skipped(wf, p)
 		switch {
 		case skip:
 			nameS = sDim.Render(name)
-		case i == cur && wf.Phase != "done":
+		case i == cur && stopped:
+			nameS = sWarn.Bold(true).Render(name)
+		case i == cur && live:
 			nameS = sLight.Bold(true).Render(name)
-		case i < cur || wf.Phase == "done":
+		case i < cur || finished:
 			nameS = sWhite.Render(name)
 		default:
 			nameS = sDim.Render(name)
 		}
-		open := m.work.allOpen || (i == cur && wf.Phase != "done") || (len(in) > 0 && in[len(in)-1].State == "running")
+		open := m.work.allOpen || (i == cur && !finished) || (len(in) > 0 && in[len(in)-1].State == "running")
 		count := ""
-		if len(in) > 0 {
+		switch {
+		case i == cur && stopped:
+			count = "stopped"
+			if len(in) > 0 {
+				count = fmt.Sprintf("%d/%d · stopped", done, len(in))
+			}
+		case len(in) > 0:
 			count = fmt.Sprintf("%d/%d", done, len(in))
-		} else if skip {
+		case skip:
 			count = "nothing to fix"
-		} else if i < cur || wf.Phase == "done" {
+		case i < cur || finished:
 			count = "✓"
 		}
 		chev := "›"
@@ -421,7 +454,7 @@ func (m *model) workflowDetail(w, h int) []string {
 		if s, ok := wf.PhaseStart[p]; ok {
 			if e, ok := wf.PhaseEnd[p]; ok {
 				took = span(e.Sub(s))
-			} else if i == cur {
+			} else if i == cur && live {
 				took = span(time.Since(s))
 			}
 		}
@@ -434,7 +467,7 @@ func (m *model) workflowDetail(w, h int) []string {
 		for _, r := range in {
 			sq.WriteString(square(r.State) + " ")
 		}
-		if len(in) == 0 && (i < cur || wf.Phase == "done") && !skip {
+		if len(in) == 0 && (i < cur || finished) && !skip {
 			sq.WriteString(square("finished"))
 		}
 		if sq.Len() > 0 {
@@ -443,8 +476,10 @@ func (m *model) workflowDetail(w, h int) []string {
 		if len(in) == 0 {
 			if res := strings.TrimSpace(wf.Results[p]); res != "" {
 				out = append(out, sDim.Render("main · ")+truncate(headLine(res), w-10))
-			} else if i == cur {
+			} else if i == cur && live {
 				out = append(out, sDim.Render("main · working on it"))
+			} else if i == cur && stopped {
+				out = append(out, sDim.Render("main · stopped here"))
 			}
 			continue
 		}

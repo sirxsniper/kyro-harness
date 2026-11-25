@@ -38,7 +38,16 @@ func (a *Agent) takeInbox() []string {
 	defer a.inboxMu.Unlock()
 	out := a.inbox
 	a.inbox = nil
+	a.words = append(a.words, out...)
 	return out
+}
+
+// userWords is what the user wrote in this turn: the message that started
+// it and what they wrote while it ran, as far as the model has read it.
+func (a *Agent) userWords() string {
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	return strings.Join(a.words, "\n")
 }
 
 // BackgroundEnded reports background work the main agent started that has
@@ -82,7 +91,7 @@ func inboxNote(msgs []string) string {
 	for _, m := range msgs {
 		b.WriteString("\n«" + m + "»")
 	}
-	b.WriteString("\nRead it now. A question: answer it first, in a short text reply in your next message, before you start anything long (a subagent you wait for, a long command); then carry on with the task. A change to the task: follow it. A request to stop: stop and say where things stand.")
+	b.WriteString("\nRead it now. A question: answer it first, in a short text reply in your next message, before you start anything long (a subagent you wait for, a long command); then carry on with the task. A change to the task: follow it. A request to stop: stop what they named (the workflow with workflow action stop, an agent or job with jobs stop and its number, everything with jobs stop_all), say what you stopped and where things stand, and end your turn.")
 	return b.String()
 }
 

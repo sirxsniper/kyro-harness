@@ -423,8 +423,11 @@ func TestAgentCommandKeepsItsToolList(t *testing.T) {
 	if err := a.RunCommand(context.Background(), cmds["review"], ""); err != nil {
 		t.Fatal(err)
 	}
-	if r := fmt.Sprint(last(seen[1]).Content); !strings.Contains(r, "only allows shell commands starting with: git") {
+	if r := fmt.Sprint(last(seen[1]).Content); !strings.Contains(r, "the shell runs only commands that start with git") {
 		t.Fatalf("the reviewer may not run other commands: %q", r)
+	}
+	if first := fmt.Sprint(seen[0][len(seen[0])-1].Content); !strings.Contains(first, "What /review lets you use") || !strings.Contains(first, "run_shell_command (git only)") {
+		t.Fatalf("the reviewer is told its limits before it starts: %q", first)
 	}
 	if r := fmt.Sprint(last(seen[2]).Content); !strings.Contains(r, "exit_code: 0") {
 		t.Fatalf("git is allowed: %q", r)
@@ -437,6 +440,7 @@ func TestPlanCommandWritesOnlyPlans(t *testing.T) {
 	srv := fakeQwen(t, []string{
 		call("write_file", map[string]string{"file_path": "main.go", "content": "package main\n"}),
 		call("write_file", map[string]string{"file_path": ".kyro/plans/units.md", "content": "# Units\n"}),
+		call("run_shell_command", map[string]string{"command": "cat README.md"}),
 		"Plan written.",
 	}, &seen)
 	defer srv.Close()
@@ -444,8 +448,17 @@ func TestPlanCommandWritesOnlyPlans(t *testing.T) {
 	if err := a.RunCommand(context.Background(), commands.Load("", "")["plan"], "add --units"); err != nil {
 		t.Fatal(err)
 	}
-	if r := fmt.Sprint(last(seen[1]).Content); !strings.Contains(r, "This command may only write .kyro/plans/*.md; main.go is not one of them.") {
+	first := fmt.Sprint(seen[0][len(seen[0])-1].Content)
+	for _, want := range []string{"What /plan lets you use", "run_shell_command (git or ls only)", "Read a file with read_file (not cat", "you may write only .kyro/plans/*.md", "Not in /plan: "} {
+		if !strings.Contains(first, want) {
+			t.Fatalf("the limits are told before the work starts: missing %q in %q", want, first)
+		}
+	}
+	if r := fmt.Sprint(last(seen[1]).Content); !strings.Contains(r, "Refused: /plan may write only .kyro/plans/*.md; main.go is not one of them.") {
 		t.Fatalf("code is refused: %q", r)
+	}
+	if r := fmt.Sprint(last(seen[3]).Content); !strings.Contains(r, "Not allowed: cat README.md. Instead, read a file with read_file") {
+		t.Fatalf("a refused cat names the tool to use: %q", r)
 	}
 	if _, err := os.Stat(filepath.Join(root, "main.go")); err == nil {
 		t.Fatal("main.go was written")

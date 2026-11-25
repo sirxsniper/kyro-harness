@@ -105,6 +105,9 @@ type Env struct {
 	// UserSignal is closed when the user writes while the main agent works,
 	// so a wait can end early to answer them; nil for subagents.
 	UserSignal func() <-chan struct{}
+	// UserWords is what the user wrote in this turn, for actions taken only
+	// at their request (stopping a workflow).
+	UserWords func() string
 	// Sub is the subagent's role when the tools run for one ("" = main agent).
 	Sub string
 }
@@ -205,6 +208,8 @@ type Workflow struct {
 	Started    time.Time
 	PhaseStart map[string]time.Time // when each phase last began
 	PhaseEnd   map[string]time.Time // when each phase last ended
+	Stopped    string               // why the user stopped it ("" unless stopped)
+	StoppedIn  string               // the phase it was stopped in
 }
 
 type stamp struct {

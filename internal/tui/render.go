@@ -641,6 +641,17 @@ func phaseDivider(display string, width int) string {
 		}
 		return rule(left + sAccent.Bold(true).Render("● "+phaseName[to]))
 	}
+	if rest, ok := strings.CutPrefix(display, "stopped · "); ok {
+		phase, extra, _ := strings.Cut(rest, " · ")
+		if phaseName[phase] == "" {
+			return ""
+		}
+		left := sFaint.Render("──") + " " + sWarn.Bold(true).Render("■ Workflow stopped in "+phaseName[phase])
+		if extra != "" {
+			left += " " + sFaint.Render("──") + " " + sDim.Render(extra)
+		}
+		return rule(left)
+	}
 	if goal, ok := strings.CutPrefix(display, "plan · "); ok {
 		left := sFaint.Render("──") + " " + sAccent.Bold(true).Render("● Plan") + " " + sFaint.Render("──") + " " + sWhite.Render(truncate(goal, width/2))
 		return rule(left)
