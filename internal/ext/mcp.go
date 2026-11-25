@@ -3,6 +3,7 @@ package ext
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -49,11 +50,14 @@ type ServerStatus struct {
 }
 
 type server struct {
-	status ServerStatus
-	client *mcp.Client
-	tools  []tools.Tool
-	log    *os.File
-	done   chan struct{} // closed when the connection attempt has finished
+	status  ServerStatus
+	key     string // its settings, to see on a reload whether they changed
+	wanted  bool   // named again by the reload going on
+	dropped bool   // stopped by a reload while still connecting
+	client  *mcp.Client
+	tools   []tools.Tool
+	log     *os.File
+	done    chan struct{} // closed when the connection attempt has finished
 }
 
 // MCP connects the user's MCP servers and offers their tools.
@@ -69,6 +73,16 @@ type MCP struct {
 	handed  map[string]bool // tool names already given to the agent
 	notices []string        // failures not yet reported
 	closed  bool
+
+	reloading bool
+	report    ReloadReport
+	clashSaid map[string]bool // same-name clashes already reported
+}
+
+// ReloadReport is what a reload changed among the servers.
+type ReloadReport struct {
+	Started, Restarted, Stopped []string
+	ToolsGone                   []string // tool names to take out of the model's list
 }
 
 // NewMCP makes a manager; stdio servers run in root and log their stderr to
@@ -97,14 +111,39 @@ func (m *MCP) Start(servers map[string]config.MCPServer, source string) {
 			m.mu.Unlock()
 			return
 		}
+		key := settingsKey(cfg)
+		restarted := false
 		if prev, ok := m.byName[name]; ok {
-			if prev.status.Source != source {
-				m.notices = append(m.notices, fmt.Sprintf("The MCP server %q from %s has the same name as the one from %s, which is used.", name, sourceName(source), sourceName(prev.status.Source)))
+			if m.reloading && !prev.wanted {
+				// Not named yet in this reload: kept if nothing changed,
+				// else started again with its new settings.
+				if prev.status.Source == source && prev.key == key && prev.status.State != StateFailed {
+					prev.wanted = true
+					m.mu.Unlock()
+					continue
+				}
+				m.stopLocked(prev)
+				restarted = true
+			} else {
+				if prev.status.Source != source && (m.clashSaid == nil || !m.clashSaid[name+"\x00"+source]) {
+					if m.clashSaid == nil {
+						m.clashSaid = map[string]bool{}
+					}
+					m.clashSaid[name+"\x00"+source] = true
+					m.notices = append(m.notices, fmt.Sprintf("The MCP server %q from %s has the same name as the one from %s, which is used.", name, sourceName(source), sourceName(prev.status.Source)))
+				}
+				m.mu.Unlock()
+				continue
 			}
-			m.mu.Unlock()
-			continue
 		}
-		s := &server{status: ServerStatus{Name: name, Source: source, State: StateConnecting}, done: make(chan struct{})}
+		if m.reloading {
+			if restarted {
+				m.report.Restarted = append(m.report.Restarted, name)
+			} else {
+				m.report.Started = append(m.report.Started, name)
+			}
+		}
+		s := &server{status: ServerStatus{Name: name, Source: source, State: StateConnecting}, key: key, wanted: true, done: make(chan struct{})}
 		describe(s, cfg)
 		m.servers = append(m.servers, s)
 		m.byName[name] = s
@@ -119,6 +158,78 @@ func (m *MCP) Start(servers map[string]config.MCPServer, source string) {
 			go m.connect(s, cfg)
 		}
 	}
+}
+
+// BeginReload starts a reload: the Start calls that follow name the servers
+// wanted now, and EndReload stops the rest.
+func (m *MCP) BeginReload() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reloading, m.report = true, ReloadReport{}
+	for _, s := range m.servers {
+		s.wanted = false
+	}
+}
+
+// EndReload stops the servers no Start named since BeginReload and reports
+// what changed.
+func (m *MCP) EndReload() ReloadReport {
+	if m == nil {
+		return ReloadReport{}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range append([]*server(nil), m.servers...) {
+		if !s.wanted {
+			m.stopLocked(s)
+			m.report.Stopped = append(m.report.Stopped, s.status.Name)
+		}
+	}
+	m.reloading = false
+	return m.report
+}
+
+// stopLocked takes a server out and closes it (m.mu held). Its tool names
+// are freed and reported, so the model's list loses them and a restarted
+// server gets the same names again.
+func (m *MCP) stopLocked(s *server) {
+	for i, x := range m.servers {
+		if x == s {
+			m.servers = append(m.servers[:i:i], m.servers[i+1:]...)
+			break
+		}
+	}
+	delete(m.byName, s.status.Name)
+	for _, n := range s.status.Tools {
+		delete(m.taken, n)
+		delete(m.handed, n)
+		m.report.ToolsGone = append(m.report.ToolsGone, n)
+	}
+	select {
+	case <-s.done:
+	default:
+		s.dropped = true // still connecting: finish closes it
+		return
+	}
+	go func() {
+		if s.client != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			s.client.Close(ctx)
+			cancel()
+		}
+		if s.log != nil {
+			s.log.Close()
+		}
+	}()
+}
+
+// settingsKey is a server's settings as one string, to compare.
+func settingsKey(cfg config.MCPServer) string {
+	b, _ := json.Marshal(cfg)
+	return string(b)
 }
 
 // sourceName says where a server's settings came from.
@@ -208,10 +319,15 @@ func (m *MCP) finish(s *server, state, errText string, ts []tools.Tool) {
 	for _, t := range ts {
 		s.status.Tools = append(s.status.Tools, t.Name())
 	}
-	if state == StateFailed {
+	if state == StateFailed && !s.dropped {
 		m.notices = append(m.notices, fmt.Sprintf("MCP server %q is not available: %s", s.status.Name, errText))
 	}
-	closed := m.closed
+	if s.dropped { // a reload stopped it while it connected: its names are free
+		for _, n := range s.status.Tools {
+			delete(m.taken, n)
+		}
+	}
+	closed := m.closed || s.dropped
 	m.mu.Unlock()
 	close(s.done)
 	if closed { // Close ran while this server was still connecting

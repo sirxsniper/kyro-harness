@@ -96,7 +96,7 @@ Done when <what proves it is finished>.
 ## Test it
 
 1. Validate: `kyro plugin add ./<name>` shows what it adds and any problem with `plugin.json`, then asks before installing. Run from your shell tool it has no terminal to ask on, so it shows everything and stops without installing: that is the way to check a plugin. Install it (`-y`) only when the user asked you to, and say what it runs; otherwise give them the command. Add `--project` for a project plugin.
-2. Plugins load when Kyro starts, so start a new session: `/plugins` shows each part, warnings and each server's state; `/skills`, `/hooks` and `/mcp` show them among the rest.
+2. Plugins load when Kyro starts, or when the user types `/reload`: `/plugins` then shows each part, warnings and each server's state; `/skills`, `/hooks` and `/mcp` show them among the rest.
 3. Try every part: type the command (or `kyro --trust -p "/<command> …"`), ask for a task the skill should catch, make a tool call the hook matches, call a server's tool.
 4. After changing the folder, `kyro plugin update <name>` copies the change in; it asks again when the hooks, the servers or the files they run changed.
 

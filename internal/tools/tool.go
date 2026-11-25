@@ -161,6 +161,29 @@ func (r *Registry) Add(t Tool) {
 	r.byName[t.Name()] = t
 }
 
+// Remove takes tools out by name (an MCP server stopped or restarted).
+func (r *Registry) Remove(names ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	gone := map[string]bool{}
+	for _, n := range names {
+		if _, ok := r.byName[n]; ok {
+			gone[n] = true
+			delete(r.byName, n)
+		}
+	}
+	if len(gone) == 0 {
+		return
+	}
+	kept := r.list[:0:0]
+	for _, t := range r.list {
+		if !gone[t.Name()] {
+			kept = append(kept, t)
+		}
+	}
+	r.list = kept
+}
+
 // Get finds a tool.
 func (r *Registry) Get(name string) (Tool, bool) {
 	r.mu.RLock()

@@ -38,7 +38,8 @@ func (a *Agent) prepareExtensions(ctx context.Context) {
 	a.hookNotices(out.Notices)
 	if s := strings.TrimSpace(out.Output); s != "" {
 		a.mu.Lock()
-		a.cfg.System += "\n# Session start\n" + s + "\n"
+		a.hookSystem = "\n# Session start\n" + s + "\n"
+		a.cfg.System += a.hookSystem
 		a.mu.Unlock()
 	}
 }

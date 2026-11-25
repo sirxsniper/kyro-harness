@@ -58,7 +58,8 @@ type Options struct {
 	Connections func(ctx context.Context) []ConnRow
 	SessionsDir string
 	Resume      func(path string) (string, error)
-	NewSession  func() error // start writing to a new session log
+	NewSession  func() error             // start writing to a new session log
+	Reload      func() (Reloaded, error) // load skills, plugins, commands, servers and notes again
 	SaveMode    func(m permission.Mode)
 	SaveAgents  func(n int)
 	TestServer  func(ctx context.Context, baseURL, key string) ([]provider.ModelInfo, error)
@@ -1178,6 +1179,7 @@ var sessionCommands = []menuItem{
 	{"effort", "Reasoning level, from the model's own list", "SESSION"}, {"agents", "How many subagents may run at once", "SESSION"},
 	{"connect", "Servers, tools, keys", "SESSION"},
 	{"context", "What fills the context", "SESSION"}, {"compact", "Summarise older turns now", "SESSION"},
+	{"reload", "Load skills, plugins, commands, MCP servers and notes again", "SESSION"},
 	{"undo", "Restore the last turn's files", "SESSION"}, {"rewind", "Go back to before an earlier message", "SESSION"},
 	{"resume", "Open an earlier session", "SESSION"},
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},

@@ -232,7 +232,7 @@ func run() error {
 
 	slug := config.ProjectSlug(root)
 	memDir := config.Path("memory", slug)
-	memory := tools.LoadMemory(memDir, 6000)
+	var memory []string // read again by every load, /reload too
 	shell := tools.DefaultShell()
 	// MCP servers, skills, hooks and plugins: the user's always, the
 	// project's once the folder is trusted. Servers connect in the background.
@@ -241,6 +241,7 @@ func run() error {
 	// The folder's own files count only once it is trusted.
 	project := func() (notesName, notes, system string, rules config.Rules, cmds map[string]*commands.Command) {
 		var userNotes string
+		memory = tools.LoadMemory(memDir, 6000)
 		var projServers map[string]config.MCPServer
 		var projHooks config.Hooks
 		projSkills, projCommands, projPlugins, projGuides := "", "", "", ""
@@ -348,6 +349,21 @@ func run() error {
 			nn, nt, sys, rl, cm := project()
 			a.UpdateProject(sys, permission.Rules{Allow: rl.Allow, Ask: rl.Ask, Deny: rl.Deny}, agent.ChecksFromNotes(nt))
 			return tui.TrustResult{Commands: cm, NotesName: nn, MemoryCount: len(memory)}, nil
+		},
+		Reload: func() (tui.Reloaded, error) {
+			// What a fresh start would load: settings.json's servers, hooks,
+			// rules and plugin choices, then every folder again.
+			fresh, err := config.Load()
+			if err != nil {
+				return tui.Reloaded{}, err
+			}
+			s.MCPServers, s.Hooks, s.Permissions, s.PluginsDisabled = fresh.MCPServers, fresh.Hooks, fresh.Permissions, fresh.PluginsDisabled
+			ex.MCP.BeginReload()
+			nn, nt, sys, rl, cm := project()
+			rep := ex.MCP.EndReload()
+			a.DropTools(rep.ToolsGone)
+			a.UpdateProject(sys, permission.Rules{Allow: rl.Allow, Ask: rl.Ask, Deny: rl.Deny}, agent.ChecksFromNotes(nt))
+			return tui.Reloaded{Commands: cm, NotesName: nn, MemoryCount: len(memory), MCP: rep}, nil
 		},
 		Reconnect:   func() (agent.Model, error) { return connectModel(s, ref) },
 		Connect:     connectOrNil(needsModel, func() (agent.Model, error) { return connectModel(s, ref) }),

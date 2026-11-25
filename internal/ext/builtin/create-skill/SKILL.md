@@ -71,4 +71,4 @@ What they share: a description that names its triggers, the reason behind each r
 
 - Read it again as the model that will load it. Is anything vague, generic, or true only for the case in front of you?
 - Load it with the `skill` tool to check it is found and reads well. For a skill that changes files, try it on a small real case when that is cheap and safe.
-- Tell the user where it is, what will bring it in, and that `/skills` lists it.
+- Tell the user where it is and what will bring it in. Your list of skills was read when Kyro started: until the user types `/reload` (or starts Kyro again) it is not in that list, though the `skill` tool finds it by name. Say so, so they know to type `/reload`.

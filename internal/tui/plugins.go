@@ -14,7 +14,7 @@ import (
 )
 
 // Plugins on the screen: /plugins lists them and what each adds, and
-// /settings → Plugins turns one on or off from the next start.
+// /settings → Plugins turns one on or off, applied by /reload or the next start.
 
 func (m *model) pluginList() []ext.Plugin {
 	if m.o.Ext == nil {
@@ -63,7 +63,7 @@ func pluginAdds(p ext.Plugin) string {
 	return strings.Join(parts, ", ")
 }
 
-// pluginState is a plugin's state now, and what changes at the next start.
+// pluginState is a plugin's state now, and what /reload or the next start changes.
 func (m *model) pluginState(p ext.Plugin) string {
 	switch {
 	case p.Problem != "":
@@ -76,7 +76,7 @@ func (m *model) pluginState(p ext.Plugin) string {
 		state = sDim.Render("off")
 	}
 	if s := m.o.Settings; s != nil && s.PluginDisabled(p.Name) != p.Disabled {
-		state += sWarn.Render(" · " + map[bool]string{true: "off", false: "on"}[s.PluginDisabled(p.Name)] + " from the next start")
+		state += sWarn.Render(" · " + map[bool]string{true: "off", false: "on"}[s.PluginDisabled(p.Name)] + " after /reload")
 	}
 	return state
 }
@@ -185,7 +185,7 @@ func (m *model) pluginsView(w int) string {
 	if len(list) == 0 {
 		b.WriteString(sDim.Render("No plugins yet.") + "\n\n")
 	}
-	b.WriteString(sDim.Render(wrap("kyro plugin add <git URL or folder> installs one (--project for this project) and kyro plugin help lists the rest. /settings → Plugins turns one on or off from the next start. Yours live in "+tildify(config.PluginsDir())+", the project's in .kyro/plugins.", w)))
+	b.WriteString(sDim.Render(wrap("kyro plugin add <git URL or folder> installs one (--project for this project) and kyro plugin help lists the rest. /settings → Plugins turns one on or off after /reload or the next start. Yours live in "+tildify(config.PluginsDir())+", the project's in .kyro/plugins.", w)))
 	return b.String()
 }
 
@@ -259,7 +259,7 @@ func (m *model) configPlugins() tea.Cmd {
 	if m.pick != nil {
 		sel = m.pick.sel
 	}
-	m.pick = &picker{title: "Plugins · enter turns one on or off, from the next start", items: items, sel: min(sel, len(items)-1), onPick: func(it pickItem) tea.Cmd {
+	m.pick = &picker{title: "Plugins · enter turns one on or off; /reload applies it", items: items, sel: min(sel, len(items)-1), onPick: func(it pickItem) tea.Cmd {
 		p := it.Value.(ext.Plugin)
 		if p.Problem != "" {
 			return m.say("The plugin "+p.Name+" cannot be loaded: "+p.Problem, "warn")
@@ -275,7 +275,7 @@ func (m *model) configPlugins() tea.Cmd {
 		save := m.save()
 		m.pick = &picker{sel: at}
 		reopen := m.configPlugins()
-		return tea.Batch(save, m.say(fmt.Sprintf("Plugin %s turned %s; this applies from the next start.", p.Name, onOff(on)), "ok"), reopen)
+		return tea.Batch(save, m.say(fmt.Sprintf("Plugin %s turned %s; /reload applies it now.", p.Name, onOff(on)), "ok"), reopen)
 	}}
 	return nil
 }

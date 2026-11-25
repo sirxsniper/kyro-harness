@@ -185,6 +185,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/rewind` | Goes back to before an earlier message: files, conversation, or both. |
 | `/resume` | Opens an earlier session. |
 | `/new` | Starts a clean session. |
+| `/reload` | Loads skills, plugins, commands, guides, hooks, MCP servers, the project's notes, memory and permission rules again, and says what changed. The conversation goes on. |
 | `/export` | Saves the conversation as Markdown. |
 | `/memory`, `/jobs`, `/mcp`, `/skills`, `/guides`, `/hooks`, `/plugins` | What is loaded and running. `/jobs stop 3` stops one job or agent, `/jobs stop all` every one running. |
 | `/help` | Keys and commands. |

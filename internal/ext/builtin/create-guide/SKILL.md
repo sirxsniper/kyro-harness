@@ -82,5 +82,5 @@ An API change needs docs/api.md updated in the same change: check the endpoints 
 
 ## After writing it
 
-- Check it loads: `/guides` lists it, with a warning if something in it is wrong.
+- Guides are read when Kyro starts: `/reload` loads a new or changed one. Then `/guides` lists it, with a warning if something in it is wrong.
 - Tell the user where it is and what makes it fire.

@@ -12,7 +12,7 @@ kyro plugin disable changelog                             # off without removing
 kyro plugin remove changelog
 ```
 
-Plugins load when Kyro starts. Inside, `/plugins` lists them with everything each adds, and `/settings` → Plugins turns one on or off (from the next start).
+Plugins load when Kyro starts and again on `/reload`. Inside, `/plugins` lists them with everything each adds, and `/settings` → Plugins turns one on or off (applied by `/reload` or the next start).
 
 ## Where they live
 

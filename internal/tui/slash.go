@@ -111,6 +111,8 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.say(msg, "ok")
 	case "rewind":
 		return m.cmdRewind()
+	case "reload":
+		return m.cmdReload()
 	case "new", "clear":
 		if m.running {
 			return m.say("Wait for Kyro to finish first.", "warn")

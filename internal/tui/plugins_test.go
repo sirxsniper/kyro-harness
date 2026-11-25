@@ -80,7 +80,7 @@ func TestPluginsScreen(t *testing.T) {
 		}
 	}
 
-	// /settings → Plugins turns one off; it applies from the next start.
+	// /settings → Plugins turns one off; /reload or the next start applies it.
 	m.configPlugins()
 	if m.pick == nil || len(m.pick.items) != 3 || !strings.Contains(m.pick.items[1].Detail, "on · user · 2 skills, 3 commands, 1 hook, 1 MCP server, 1 theme") {
 		t.Fatalf("picker = %+v", m.pick)
@@ -98,8 +98,8 @@ func TestPluginsScreen(t *testing.T) {
 	if b, _ := os.ReadFile(config.SettingsPath()); !strings.Contains(string(b), `"kit"`) {
 		t.Fatalf("not saved: %s", b)
 	}
-	if view := ansi.Strip(m.pluginsView(120)); !strings.Contains(view, "kit 2.0.0 · user · on · off from the next start") {
-		t.Fatalf("the screen says the change waits for the next start:\n%s", view)
+	if view := ansi.Strip(m.pluginsView(120)); !strings.Contains(view, "kit 2.0.0 · user · on · off after /reload") {
+		t.Fatalf("the screen says /reload applies the change:\n%s", view)
 	}
 
 	empty := &model{o: Options{Settings: &config.Settings{}}}

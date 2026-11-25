@@ -44,7 +44,7 @@ func (a *Agent) HasModel() bool {
 // UpdateProject applies the project's files after the folder is trusted.
 func (a *Agent) UpdateProject(system string, rules permission.Rules, checks []string) {
 	a.mu.Lock()
-	a.cfg.System = system
+	a.cfg.System = system + a.hookSystem
 	a.cfg.Checks = checks
 	a.mu.Unlock()
 	a.env.Checks = checks
@@ -52,6 +52,20 @@ func (a *Agent) UpdateProject(system string, rules permission.Rules, checks []st
 	a.checker.Rules.Allow = rules.Allow
 	a.checker.Rules.Ask = rules.Ask
 	a.checker.Rules.Deny = rules.Deny
+	a.perm.Unlock()
+}
+
+// DropTools takes tools out of the model's list (MCP servers a reload
+// stopped or restarted; a restarted server's come back before the next turn).
+func (a *Agent) DropTools(names []string) {
+	if len(names) == 0 {
+		return
+	}
+	a.reg.Remove(names...)
+	a.perm.Lock()
+	for _, n := range names {
+		delete(a.checker.ToolCategories, n)
+	}
 	a.perm.Unlock()
 }
 
@@ -193,7 +207,8 @@ type Agent struct {
 	subLimit int
 
 	snapWarned     bool
-	sessionStarted bool // session_start hooks have run
+	sessionStarted bool   // session_start hooks have run
+	hookSystem     string // what they added to the system prompt, kept when it is rebuilt
 
 	bg *tools.Background // shell jobs and agents running beside the conversation
 
