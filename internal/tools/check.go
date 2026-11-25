@@ -314,7 +314,7 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 	if verified {
 		msg += " Verified: checks had already passed and the screen is now checked."
 	}
-	return Result{Content: msg, Images: []Image{{MIME: "image/png", Data: b, Note: note}}, Display: fmt.Sprintf("%s · %d×%d", firstLine(str(args, "url"), 60), w, h)}
+	return Result{Content: msg, Images: []Image{{MIME: "image/png", Data: b, Note: note}}, Display: fmt.Sprintf("%d×%d", w, h)} // the line above names the page
 }
 
 func fileExists(p string) bool { fi, err := os.Stat(p); return err == nil && fi.Size() > 0 }

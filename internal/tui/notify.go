@@ -17,7 +17,7 @@ import (
 // the setting says off.
 
 const (
-	askAfter   = 20 * time.Second // a question this far into a turn: you may have left
+	askAfter   = time.Minute      // a question this far into a turn: you may have left
 	doneAfter  = time.Minute      // a turn this long: worth saying it ended
 	alertsMute = 15 * time.Second // at most one alert in this time
 )

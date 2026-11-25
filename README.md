@@ -138,7 +138,8 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `edit` | Replaces exact text in a file it has read. Shows a red and green diff, then the language server's report. | edit |
 | `write_file` | Creates a file or replaces all of it. | edit |
 | `run_shell_command` | Runs a command with exit code, output and errors; servers, watchers and long builds run in the background. | run |
-| `verify` | Runs the project's build, tests, lint and type checks. The done gate listens to it. | helper |
+| `verify` | Runs the project's build, tests, lint and type checks. The done gate listens to it. A message from you during a long run pauses it so you are answered first. | helper |
+| `try_checks` | Runs commands as checks in the project, a clean copy of the last commit or a copy under the scratch folder, and reports each exit code; it verifies nothing. Reviewers use it to see a plan's checks fail before the change. Each command is judged as it runs in that folder. | run |
 | `screenshot` | Opens a page in a headless browser and looks at it, at desktop and phone widths. | web |
 | `web_search` | Searches the web through Exa. No key needed. | web |
 | `web_fetch` | Reads a web page as clean text. | web |
@@ -176,7 +177,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/model` | Switches the model, or sets the vision and subagent models. |
 | `/mode` | Ask, Auto or Bypass. |
 | `/effort` | The reasoning level, from the model's own list. |
-| `/agents` | How many subagents may run at once. |
+| `/agents` | How many subagents may run at once (two by default, so a reviewer and a critic work side by side). |
 | `/connect` | Servers, keys and tools, with their state. |
 | `/context` | What fills the context window. |
 | `/compact` | Summarises older turns now. |
@@ -247,7 +248,9 @@ While a task list or a workflow runs, it stays pinned above the input: each step
 
 Click, arrow keys or Tab choose, Enter folds the phases, `s` twice stops the chosen agent or job (the first asks), Esc goes back. What happened meanwhile follows in the conversation, in order.
 
-**Talk to Kyro while it works.** A message you send during a turn reaches the model at its next step: it answers a question and carries on, or follows a change. When it is waiting for a subagent or for the plan's review, it stops waiting to answer you, and the agents go on in the background; the review is picked up where it was, not started again.
+**Talk to Kyro while it works.** A message you send during a turn reaches the model at its next step: it answers a question and carries on, or follows a change. When it is waiting for a subagent or for the plan's review, it stops waiting to answer you, and the agents go on in the background; the review is picked up where it was, not started again. A long verify gets ten seconds to finish, then pauses so you are answered, and runs again after.
+
+**Kyro calls you when it needs you.** When a question or a permission box comes more than a minute into a turn, or work that took more than a minute ends, Kyro rings the terminal bell and shows a desktop notification (macOS, and Linux desktops with `notify-send`): not while the terminal says you are looking at it, and at most once in fifteen seconds. /settings → Alerts: bell and notification, bell only, or off.
 
 **Stop what you name.** Ask it to stop the workflow and it ends there: the agents and jobs the workflow started stop with it, the files stay as they are, and the workflow shows as stopped in its phase. Ask it to stop an agent, a job, or everything, and it does, saying what it stopped. The model cannot stop a workflow on its own: without your words asking for it, you are asked first. You can also stop work yourself: `s` twice in the work view, `/jobs stop 3`, or `/jobs stop all`.
 
