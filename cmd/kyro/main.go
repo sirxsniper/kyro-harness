@@ -428,7 +428,7 @@ func connectModel(s *config.Settings, ref config.ModelRef) (agent.Model, error) 
 	defer cancel()
 	models, err := c.Models(ctx)
 	if err != nil {
-		return agent.Model{}, fmt.Errorf("%s does not answer: %v (check the server, or /settings → Servers and keys)", p.Name, err)
+		return agent.Model{}, fmt.Errorf("%s does not answer (%v).", p.Name, err)
 	}
 	info := provider.ModelInfo{ID: ref.Model}
 	found := false

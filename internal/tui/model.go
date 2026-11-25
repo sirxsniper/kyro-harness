@@ -192,6 +192,7 @@ type model struct {
 	reflowing    int      // full redraws on their way: new lines wait for the last (guarded by printMu)
 	turnID       int
 	stopping     bool
+	stopSaid     bool    // "Stopped." is on screen for this turn already
 	compacting   bool    // /compact is running: its notice is not an automatic one
 	printed      []block // everything printed, kept so a resize can redraw it
 	bridge       *Bridge // the agent's ordered queue to the screen
@@ -541,7 +542,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.id != m.turnID {
 			return m, nil // a stopped turn finishing late
 		}
-		wasStopping := m.stopping
+		wasStopping := m.stopping && !m.stopSaid
 		cmds := []tea.Cmd{m.streamFlush()}
 		m.endRun()
 		if wasStopping {
@@ -661,6 +662,16 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		})
 	case agent.EvTurnEnd:
 		m.stats = m.a.Stats()
+		// What was streamed comes first, then why it stopped, then the
+		// turn's closing lines.
+		var first []tea.Cmd
+		if f := m.streamFlush(); f != nil {
+			first = append(first, f)
+		}
+		if m.stopping && !m.stopSaid {
+			m.stopSaid = true
+			first = append(first, m.say("Stopped. Tell Kyro what to do differently.", "warn"))
+		}
 		took := time.Since(m.turnStart).Round(time.Second)
 		var foot string
 		switch {
@@ -681,7 +692,7 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 			lines = append(lines, w)
 		}
 		lines = append(lines, meta)
-		return m.emit(static("  " + strings.Join(lines, "\n  ") + "\n"))
+		return tea.Batch(append(first, m.emit(static("  "+strings.Join(lines, "\n  ")+"\n")))...)
 	}
 	return nil
 }
@@ -1027,7 +1038,8 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					return m, tea.Batch(m.say("Connected to "+mm.Provider+" · "+mm.Info.ID+".", "ok"), m.startTurn(text), m.weekRefresh(true))
 				} else {
 					m.ta.SetValue(text)
-					return m, m.say("Still cannot reach the model server: "+err.Error()+". /settings → Servers and keys to change it.", "error")
+					still := strings.Replace(strings.TrimSuffix(err.Error(), "."), " does not answer", " still does not answer", 1)
+					return m, m.say(still+". Your message is kept in the input box; change the server in /settings → Servers and keys.", "error")
 				}
 			}
 			m.ta.SetValue(text)
@@ -1068,6 +1080,7 @@ func (m *model) endRun() {
 	m.running = false
 	m.agentTurn = false
 	m.stopping = false
+	m.stopSaid = false
 	m.compacting = false
 	m.idleCompact = false
 	m.cancel = nil

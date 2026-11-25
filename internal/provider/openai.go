@@ -154,7 +154,7 @@ func (c *Client) Models(ctx context.Context) ([]ModelInfo, error) {
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("cannot reach %s: %w", c.BaseURL, err)
+		return nil, &ConnError{URL: c.BaseURL, Err: err}
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))

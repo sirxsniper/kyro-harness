@@ -1302,12 +1302,22 @@ func (a *Agent) Undo() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	a.add(provider.Message{Role: "user", Content: "[Kyro] The user undid the file changes of the last turn; the files are back as they were before it."})
+	if restored > 0 || removed > 0 {
+		a.add(provider.Message{Role: "user", Content: "[Kyro] The user undid the file changes of the last turn; the files are back as they were before it."})
+	}
 	return undoNote(restored, removed), nil
 }
 
 // undoNote says what an undo put back.
 func undoNote(restored, removed int) string {
+	switch {
+	case restored == 0 && removed == 0:
+		return "The last turn changed no files: nothing to undo."
+	case removed == 0:
+		return "Restored " + plural(restored, "file") + " from the last turn."
+	case restored == 0:
+		return "Removed " + plural(removed, "new file") + " from the last turn."
+	}
 	return "Restored " + plural(restored, "file") + " and removed " + plural(removed, "new file") + " from the last turn."
 }
 

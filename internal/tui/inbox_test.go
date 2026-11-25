@@ -166,3 +166,28 @@ func TestLineDuringRedrawComesAfterIt(t *testing.T) {
 		t.Fatal("after the redraw lines print again")
 	}
 }
+
+// Esc mid-reply: the half line streamed so far, then why it stopped, then
+// the turn's closing line, in that order and once each.
+func TestStoppedTurnEndsInOrder(t *testing.T) {
+	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
+	m.Update(teaSize(100, 30))
+	m.running, m.agentTurn, m.stopping = true, true, true
+	m.turnID = 7
+	m.streamFeed("two hundred forty-one\ntwo hundred")
+	m.Update(evMsg(agent.Event{Kind: agent.EvTurnEnd}))
+	m.Update(turnDoneMsg{id: 7})
+	var all []string
+	for _, b := range m.printed {
+		all = append(all, ansi.Strip(b(100)))
+	}
+	out := strings.Join(all, "\n")
+	half, stopped, meta := strings.LastIndex(out, "two hundred"), strings.Index(out, "Stopped. Tell Kyro"), strings.Index(out, "tool calls")
+	if half < 0 || stopped < 0 || meta < 0 || !(half < stopped && stopped < meta) {
+		t.Fatalf("order (half %d, stopped %d, meta %d):\n%s", half, stopped, meta, out)
+	}
+	if strings.Count(out, "Stopped. Tell Kyro") != 1 {
+		t.Fatalf("said once:\n%s", out)
+	}
+}
