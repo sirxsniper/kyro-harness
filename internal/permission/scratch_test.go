@@ -277,3 +277,36 @@ func TestTryChecksJudgedInItsFolder(t *testing.T) {
 		t.Error("a folder outside the scratch folder is not trusted")
 	}
 }
+
+// find that deletes only under the scratch folder asks nothing; following
+// links, a start outside it, or the project still asks.
+func TestFindDeletesInScratch(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "code", "app")
+	scratch := filepath.Join(home, ".kyro", "tmp", "app", "scratch")
+	os.MkdirAll(root, 0o755)
+	os.MkdirAll(filepath.Join(scratch, "mv"), 0o700)
+	os.Symlink(root, filepath.Join(scratch, "proj"))
+	auto := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch}
+	for _, cmd := range []string{
+		`find "$KYRO_TMP/mv" -name __pycache__ -type d -exec rm -rf {} +`,
+		`find "$KYRO_TMP/mv" -name '*.pyc' -delete`,
+		`cd "$KYRO_TMP/mv" && find . -name '*.tmp' -delete`,
+	} {
+		if v := auto.Shell(cmd); v.Decision != Allow {
+			t.Errorf("Auto should allow %q: %+v", cmd, v)
+		}
+	}
+	for _, cmd := range []string{
+		`find -L "$KYRO_TMP/mv" -name '*.pyc' -delete`,
+		`find "$KYRO_TMP/mv" -follow -name x -delete`,
+		`find "$KYRO_TMP/proj" -name '*.go' -delete`,
+		`find "$KYRO_TMP/mv" . -name '*.pyc' -delete`,
+		`find /tmp -name 'tmp*' -exec rm -rf {} +`,
+		`find . -name '*.pyc' -delete`,
+	} {
+		if v := auto.Shell(cmd); v.Decision == Allow {
+			t.Errorf("Auto should not allow %q: %+v", cmd, v)
+		}
+	}
+}

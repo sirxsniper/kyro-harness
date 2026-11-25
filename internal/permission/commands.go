@@ -1142,7 +1142,9 @@ func (cl *classifier) find(args []arg, cx *cmdCtx) result {
 	sc := cx.sc
 	r := result{cat: CatShell, ro: true, secrets: true}
 	i := 0
+	follows := false // -L or -H: links are followed out of the start folders
 	for i < len(args) && args[i].known && (args[i].val == "-H" || args[i].val == "-L" || args[i].val == "-P" || strings.HasPrefix(args[i].val, "-O")) {
+		follows = follows || args[i].val == "-L" || args[i].val == "-H"
 		i++
 	}
 	if i < len(args) && args[i].known && args[i].val == "-D" {
@@ -1166,6 +1168,8 @@ func (cl *classifier) find(args []arg, cx *cmdCtx) result {
 			continue
 		}
 		switch a.val {
+		case "-follow":
+			follows = true
 		case "-delete":
 			deletes = true
 			r.ro = false
@@ -1198,6 +1202,20 @@ func (cl *classifier) find(args []arg, cx *cmdCtx) result {
 		for _, s := range starts {
 			if abs, ok := cl.resolve(s, sc); ok && cl.pe.critical(abs, true) {
 				r.cat = CatDisaster
+			}
+		}
+		// Every start folder inside Kyro's scratch folder, and no link
+		// followed: whatever find meets there is throwaway.
+		if r.cat == CatDelete && !follows {
+			inside := true
+			for _, s := range starts {
+				abs, ok := cl.resolve(s, sc)
+				if !ok || !cl.pe.inScratch(abs) {
+					inside = false
+				}
+			}
+			if inside {
+				r.cat = CatShell
 			}
 		}
 	}
