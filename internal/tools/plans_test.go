@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func planEnv(t *testing.T, answers ...string) (*Env, *[]Question) {
@@ -114,5 +115,61 @@ func TestAskUserOptions(t *testing.T) {
 	}
 	if r := (AskUser{}).Run(context.Background(), env, map[string]any{"question": " "}); !r.IsError {
 		t.Fatal("a question is needed")
+	}
+	// A choice that is the same as the last, answer-in-words row is that row.
+	(AskUser{}).Run(context.Background(), env, map[string]any{
+		"question": "Are these right?", "other": "Change them",
+		"options": []any{
+			map[string]any{"label": "Yes, these are right", "recommended": true},
+			map[string]any{"label": "Change them", "description": "say what to change"},
+		},
+	})
+	q = (*asked)[len(*asked)-1]
+	if strings.Join(q.Options, "|") != "Yes, these are right" || q.Other != "Change them" || q.OtherDetail != "say what to change" {
+		t.Fatalf("merged: %+v", q)
+	}
+	(AskUser{}).Run(context.Background(), env, map[string]any{"question": "Which?", "options": []any{"A", "B", "Other"}})
+	q = (*asked)[len(*asked)-1]
+	if strings.Join(q.Options, "|") != "A|B" || q.Other != "Other" {
+		t.Fatalf("other: %+v", q)
+	}
+}
+
+func TestPassedLine(t *testing.T) {
+	if got := passedLine([]string{"go test ./..."}); got != "go test ./... passed" {
+		t.Fatal(got)
+	}
+	long := "export F=$(mktemp -u); NOTES_FILE=$F python3 -m notes.cli add one >/dev/null"
+	if got := passedLine([]string{"python3 -m unittest -q", long, "true"}); got != "3 checks passed (python3 -m unittest -q and 2 more)" {
+		t.Fatal(got)
+	}
+	if got := passedLine([]string{long}); got != "export F=$(mktemp -u); NOTES_FILE=$F python3 -m … passed" {
+		t.Fatal(got)
+	}
+}
+
+// The proof shown at the end of a turn is only what passed after the last change.
+func TestEvidenceIsAfterTheLastChange(t *testing.T) {
+	s := NewState()
+	s.MarkChanged("a.go")
+	s.RecordChecks(true, "t1", "4 checks passed (go test and 3 more)")
+	s.MarkChanged("b.go")
+	s.RecordChecks(true, "t2", "go vet passed")
+	if strings.Join(s.Evidence, " · ") != "go vet passed" {
+		t.Fatalf("evidence: %q", s.Evidence)
+	}
+}
+
+// A built plan is not put to the user again for what is written into it.
+func TestApproveBuiltPlan(t *testing.T) {
+	env, asked := planEnv(t, "Approve")
+	os.MkdirAll(filepath.Join(env.Root, ".kyro", "plans"), 0o755)
+	plan := filepath.Join(env.Root, ".kyro", "plans", "x.md")
+	os.WriteFile(plan, []byte("# x\n"), 0o644)
+	env.State.Workflow = &Workflow{Goal: "g", Phase: "done", PlanFile: ".kyro/plans/x.md", Results: map[string]string{}, PhaseStart: map[string]time.Time{}, PhaseEnd: map[string]time.Time{}}
+	os.WriteFile(plan, []byte("# x\n\n## Result\nbuilt\n"), 0o644)
+	r := (ApprovePlan{}).Run(context.Background(), env, map[string]any{"plan_file": ".kyro/plans/x.md"})
+	if r.IsError || !strings.Contains(r.Content, "needs no approval") || len(*asked) != 0 {
+		t.Fatalf("%s, asked %d", r.Content, len(*asked))
 	}
 }

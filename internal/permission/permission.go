@@ -197,6 +197,9 @@ type Checker struct {
 	Home  string // user home dir (for ~ and secret paths)
 	Mode  Mode
 	Rules Rules
+	// Scratch is Kyro's own scratch folder, given to commands as $KYRO_TMP:
+	// what is made there is throwaway, so deleting it asks nothing in Auto.
+	Scratch string
 	// ToolCategories judges outside tools (MCP servers) by what they say
 	// about themselves: CatRead for read-only tools, CatDelete for
 	// destructive ones. Tools not listed are CatOther.
@@ -207,14 +210,15 @@ type Checker struct {
 // run the project's own checks, or start a subagent (whose every step is
 // judged by the same checker).
 var helperTools = map[string]bool{
-	"agent":       true,
-	"todo_write":  true,
-	"workflow":    true,
-	"ask_user":    true,
-	"save_memory": true,
-	"verify":      true,
-	"skill":       true,
-	"jobs":        true, // reads, waits for and stops only work Kyro itself started
+	"agent":        true,
+	"todo_write":   true,
+	"workflow":     true,
+	"ask_user":     true,
+	"approve_plan": true, // asks the user itself and records the answer in Kyro's own store
+	"save_memory":  true,
+	"verify":       true,
+	"skill":        true,
+	"jobs":         true, // reads, waits for and stops only work Kyro itself started
 }
 
 var readTools = map[string]bool{"read_file": true, "glob": true, "grep_search": true, "lsp": true}
@@ -230,7 +234,7 @@ func (c *Checker) paths() *pathEnv {
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
-	return newPathEnv(root, home)
+	return newPathEnv(root, home, c.Scratch)
 }
 
 // toolCall is the judged shape of a non-shell tool call before rules apply.

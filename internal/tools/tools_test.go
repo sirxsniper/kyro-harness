@@ -148,8 +148,80 @@ func TestWorkflowOrderAndGates(t *testing.T) {
 		t.Fatal(r.Content)
 	}
 	run(t, env, wf, map[string]any{"action": "advance", "phase": "critique", "result": "no findings"})
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "done", "result": "clean"}); !r.IsError {
+		t.Fatal("critique cannot skip the final test")
+	}
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "test", "result": "nothing to fix"}); r.IsError {
+		t.Fatal(r.Content)
+	}
+	// The verify that passed before the test phase does not count.
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "done", "result": "clean"}); !r.IsError || !strings.Contains(r.Content, "final test") {
+		t.Fatalf("done needs a passing verify in the test phase: %s", r.Content)
+	}
+	run(t, env, Verify{}, nil)
 	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "done", "result": "clean"}); r.IsError {
 		t.Fatal(r.Content)
+	}
+}
+
+// A failing final test goes back to fix and is tested again, at most three
+// fix rounds in all; a change after the test passed needs the test again.
+func TestWorkflowTestFixLoop(t *testing.T) {
+	env := newEnv(t)
+	env.AutoApprove = true
+	env.Checks = []string{"test -f ok"}
+	wf := WorkflowTool{}
+	adv := func(phase string) Result {
+		return run(t, env, wf, map[string]any{"action": "advance", "phase": phase, "result": phase + " result"})
+	}
+	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
+	adv("build")
+	run(t, env, WriteFile{}, map[string]any{"file_path": "ok", "content": "a"})
+	adv("verify")
+	run(t, env, Verify{}, nil)
+	adv("review")
+	adv("critique")
+	if r := adv("fix"); r.IsError {
+		t.Fatal(r.Content)
+	}
+	if r := adv("done"); !r.IsError {
+		t.Fatal("fix goes to test, never straight to done")
+	}
+	adv("test")
+	os.Remove(filepath.Join(env.Root, "ok"))
+	if r := run(t, env, Verify{}, nil); !r.IsError {
+		t.Fatalf("the check should fail: %s", r.Content)
+	}
+	if r := adv("done"); !r.IsError {
+		t.Fatal("a failing test cannot finish")
+	}
+	if r := adv("fix"); r.IsError {
+		t.Fatal(r.Content)
+	}
+	run(t, env, WriteFile{}, map[string]any{"file_path": "ok", "content": "b"})
+	adv("test")
+	run(t, env, Verify{}, nil)
+	if r := run(t, env, WriteFile{}, map[string]any{"file_path": "extra.txt", "content": "late"}); !r.IsError || !strings.Contains(r.Content, "the test phase, which changes no files") {
+		t.Fatalf("no edits in the test phase: %s", r.Content)
+	}
+	env.State.MarkChanged("extra.txt") // a change a shell command made
+	run(t, env, Verify{}, nil)         // passes again, but the change was made in the test phase
+	if r := adv("done"); !r.IsError || !strings.Contains(r.Content, "files changed in the test phase") {
+		t.Fatalf("a change in the test phase goes back to fix: %s", r.Content)
+	}
+	if r := adv("fix"); r.IsError {
+		t.Fatal(r.Content) // the third round
+	}
+	adv("test")
+	if r := adv("fix"); !r.IsError || !strings.Contains(r.Content, "three fix rounds") {
+		t.Fatalf("a fourth round is refused: %s", r.Content)
+	}
+	run(t, env, Verify{}, nil)
+	if r := adv("done"); r.IsError {
+		t.Fatal(r.Content)
+	}
+	if got := env.State.Workflow.Round; got != 3 {
+		t.Fatalf("rounds: %d", got)
 	}
 }
 
@@ -239,15 +311,16 @@ func TestVerifyAlwaysRunsTheProjectChecks(t *testing.T) {
 	}
 }
 
-func TestEvidenceListsEachCheckOnce(t *testing.T) {
+func TestEvidenceIsTheLatestProofOfEachKind(t *testing.T) {
 	s := NewState()
 	s.MarkChanged("a.go")
 	s.RecordChecks(true, "t1", "go vet ./..., go test ./... passed")
 	s.MarkChanged("a.go")
 	s.RecordChecks(true, "t2", "go vet ./..., go test ./... passed")
-	s.MarkVerified("t3", "go vet ./..., go test ./... passed")
 	s.RecordShot("screenshot at 1280")
-	want := []string{"go vet ./..., go test ./... passed", "screenshot at 1280"}
+	s.MarkVerified("t3", "3 checks passed (go vet and 2 more)")
+	s.RecordChecks(true, "t3", "go test ./... passed")
+	want := []string{"go test ./... passed", "screenshot at 1280"}
 	if strings.Join(s.Evidence, " | ") != strings.Join(want, " | ") {
 		t.Errorf("Evidence = %q, want %q", s.Evidence, want)
 	}
@@ -285,5 +358,68 @@ func TestBypassAsksNoQuestions(t *testing.T) {
 	r := run(t, env, AskUser{}, map[string]any{"question": "Which colour?", "options": []any{"red", "blue"}})
 	if asked || r.IsError || !strings.Contains(r.Content, "Bypass") {
 		t.Fatalf("Bypass must not ask the user: asked=%v %+v", asked, r)
+	}
+}
+
+// Files change only in build and fix while a workflow runs.
+func TestWorkflowHoldsChangesToBuildAndFix(t *testing.T) {
+	env := newEnv(t)
+	env.AutoApprove = true
+	env.Checks = []string{"true"}
+	wf := WorkflowTool{}
+	adv := func(phase string) Result {
+		return run(t, env, wf, map[string]any{"action": "advance", "phase": phase, "result": phase + " result"})
+	}
+	write := func(name string) Result {
+		return run(t, env, WriteFile{}, map[string]any{"file_path": name, "content": "x"})
+	}
+	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
+	if r := write("a.txt"); !r.IsError || !strings.Contains(r.Content, "advance to build") {
+		t.Fatalf("plan changes nothing: %s", r.Content)
+	}
+	if r := write(".kyro/plans/g.md"); r.IsError {
+		t.Fatalf("a plan file is the plan's record: %s", r.Content)
+	}
+	adv("build")
+	if r := write("a.txt"); r.IsError {
+		t.Fatal(r.Content)
+	}
+	adv("verify")
+	run(t, env, Verify{}, nil)
+	if r := write("b.txt"); !r.IsError || !strings.Contains(r.Content, "advance to build") {
+		t.Fatalf("verify changes nothing: %s", r.Content)
+	}
+	env.State.MarkChanged("b.txt") // made by a shell command
+	run(t, env, Verify{}, nil)
+	if r := adv("review"); !r.IsError || !strings.Contains(r.Content, "files changed in the verify phase") {
+		t.Fatalf("a change in verify goes back to build: %s", r.Content)
+	}
+	adv("build")
+	adv("verify")
+	run(t, env, Verify{}, nil)
+	adv("review")
+	adv("critique")
+	if r := write("c.txt"); !r.IsError || !strings.Contains(r.Content, "advance to fix") {
+		t.Fatalf("critique changes nothing: %s", r.Content)
+	}
+	env.State.MarkChanged("c.txt")
+	run(t, env, Verify{}, nil)
+	if r := adv("test"); !r.IsError || !strings.Contains(r.Content, "the review or the critique") {
+		t.Fatalf("a change in critique goes to fix: %s", r.Content)
+	}
+	adv("fix")
+	if r := write("c.txt"); r.IsError {
+		t.Fatal(r.Content)
+	}
+	adv("test")
+	run(t, env, Verify{}, nil)
+	if r := adv("done"); r.IsError {
+		t.Fatal(r.Content)
+	}
+	if r := adv("done"); !r.IsError || !strings.Contains(r.Content, "already done") {
+		t.Fatalf("after done: %s", r.Content)
+	}
+	if r := write("d.txt"); r.IsError {
+		t.Fatalf("after done, work goes on: %s", r.Content)
 	}
 }

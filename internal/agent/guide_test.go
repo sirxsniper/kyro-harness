@@ -489,3 +489,33 @@ func TestGuideGitSkill(t *testing.T) {
 		t.Fatal("ordinary words are not git work")
 	}
 }
+
+// Only the user's own words choose a turn-start note: /plan's built-in steps
+// mention commits, which is not a request for git work.
+func TestTurnStartNotesReadTheUsersWords(t *testing.T) {
+	s := &weekServer{}
+	a, root := newTestAgent(t, s.serve(t).URL, permission.Auto, &recUI{}, true)
+	a.cfg.Ext = ext.New(root, t.TempDir(), "sh")
+	a.cfg.Ext.Skills.Load(t.TempDir(), "") // the built-in git skill
+	if got := a.guideTurnStart(nil, "[/plan] Plan this work: add a delete command\n\n1. Read the recent commits (git log -n 20 --oneline).", "/plan add a delete command", 0); strings.Contains(got, "git skill") {
+		t.Fatalf("the command's own text chose a note: %q", got)
+	}
+	if got := a.guideTurnStart(nil, "commit this work", "commit this work", 0); !strings.Contains(got, "Load the git skill") {
+		t.Fatalf("the user's words: %q", got)
+	}
+}
+
+func TestGitWorkIsTheVerbAskedFor(t *testing.T) {
+	for _, yes := range []string{"commit this work", "Commit and push.", "fix the typo and commit", "please push", "can you rebase on main",
+		"run git push", "make a commit for it", "open a pull request", "open a PR for this", "then push it", "push it to github"} {
+		if !gitWork.MatchString(yes) {
+			t.Errorf("should match %q", yes)
+		}
+	}
+	for _, no := range []string{"review the last commit (git show HEAD)", "what did the previous commit change?", "explain this commit message",
+		"the push notification is broken", "fix the pull-up menu", "summarise the latest commits"} {
+		if gitWork.MatchString(no) {
+			t.Errorf("should not match %q", no)
+		}
+	}
+}

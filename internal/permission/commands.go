@@ -333,7 +333,12 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 
 		case "rm":
 			r = cl.rm(args, sc)
-		case "rmdir", "unlink", "srm":
+		case "rmdir", "unlink":
+			r.cat = CatDelete
+			if pos, _ := positionals(args, ""); cl.allScratch(pos, sc) {
+				r.cat = CatShell
+			}
+		case "srm":
 			r.cat = CatDelete
 		case "shred", "truncate":
 			r.cat = CatDelete
@@ -555,6 +560,8 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 			}
 		case leaveAny[base]:
 			r.cat = CatLeave
+		case base == "mount" && len(args) == 0: // lists what is mounted
+			r.ro = true
 		case systemAny[base]:
 			r.cat = CatSystem
 		case pkgVerbs[base] != nil:
@@ -1090,6 +1097,9 @@ func (cl *classifier) rm(args []arg, sc *scope) result {
 			}
 		}
 	}
+	if cl.allScratch(targets, sc) {
+		return result{cat: CatShell} // Kyro's own throwaway files
+	}
 	inside := len(targets) > 0
 	for _, t := range targets {
 		if abs, ok := cl.resolve(t, sc); !ok || !cl.pe.inside(abs) || strings.ContainsAny(t.val, "*?[") && !cl.pe.inside(filepath.Dir(abs)) {
@@ -1097,6 +1107,24 @@ func (cl *classifier) rm(args []arg, sc *scope) result {
 		}
 	}
 	return result{cat: CatDelete, inside: inside}
+}
+
+// allScratch reports whether every target is in Kyro's scratch folder or is
+// exactly a temporary file or folder mktemp made earlier in the same line.
+func (cl *classifier) allScratch(targets []arg, sc *scope) bool {
+	if len(targets) == 0 {
+		return false
+	}
+	for _, t := range targets {
+		if !t.known && cl.tempUse(t.word) {
+			continue
+		}
+		abs, ok := cl.resolve(t, sc)
+		if !ok || !cl.pe.inScratch(abs) {
+			return false
+		}
+	}
+	return true
 }
 
 func (cl *classifier) find(args []arg, cx *cmdCtx) result {

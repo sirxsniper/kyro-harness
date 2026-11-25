@@ -29,7 +29,7 @@ type Finding struct {
 // substitutions, compound commands, functions and `bash -c` strings. A line
 // that cannot be parsed yields a single unclear finding.
 func Classify(command string, root, home string) []Finding {
-	return classifyWith(command, newPathEnv(root, home))
+	return classifyWith(command, newPathEnv(root, home, ""))
 }
 
 const maxDepth = 8
@@ -52,6 +52,9 @@ type classifier struct {
 	out       []Finding
 	downloads map[string]bool // files fetched from the network earlier in the line
 	depth     int
+	temps     map[string]bool     // variables that hold only a throwaway path or nothing (see tempVars)
+	defs      map[string]definite // variables with a certain value from a point on (see definiteVars)
+	pos       int                 // offset of the statement being judged
 }
 
 // scope is the shell state that matters for paths: the working directory.
@@ -124,8 +127,18 @@ func (cl *classifier) parse(src string, sc *scope) {
 		cl.add(unclearFinding(src))
 		return
 	}
+	// Offsets belong to one source: the outer line's temp variables mean
+	// nothing inside a nested `bash -c` string.
+	savedTemps, savedDefs, savedPos := cl.temps, cl.defs, cl.pos
+	cl.temps, cl.defs = nil, nil
+	if cl.depth == 0 {
+		sc := scanSets(f)
+		defs := cl.definiteVars(f, sc)
+		cl.defs = defs // a throwaway value may be built from a certain one
+		cl.temps = cl.tempVars(sc)
+	}
 	cl.depth++
-	defer func() { cl.depth-- }()
+	defer func() { cl.depth--; cl.temps, cl.defs, cl.pos = savedTemps, savedDefs, savedPos }()
 	cl.stmts(src, f.Stmts, sc, false)
 }
 
@@ -139,6 +152,7 @@ func (cl *classifier) stmt(src string, s *syntax.Stmt, sc *scope, piped bool) {
 	if s == nil {
 		return
 	}
+	cl.pos = int(s.Pos().Offset())
 	switch x := s.Cmd.(type) {
 	case nil:
 		cl.call(src, s, nil, sc, piped)
@@ -306,10 +320,16 @@ func (cl *classifier) cfg(sc *scope) *expand.Config {
 				return pe.home
 			case "TMPDIR":
 				return os.TempDir()
+			case "KYRO_TMP": // set by Kyro itself for every command
+				return pe.scratch
 			case "PWD":
 				if sc.known {
 					return sc.cwd
 				}
+				return ""
+			}
+			if d, ok := cl.defs[name]; ok && cl.pos > d.after && cl.pos < d.until {
+				return d.value
 			}
 			return ""
 		}),

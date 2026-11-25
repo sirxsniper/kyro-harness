@@ -213,11 +213,15 @@ func startJob(env *Env, shell, dir, command string) Result {
 // command as $KYRO_TMP: throwaway copies and experiments go there instead of
 // the system temp folder, where nothing would clear them.
 func ScratchDir(env *Env) string {
-	base := env.TmpDir
-	if base == "" {
-		base = os.TempDir()
-	}
-	d := filepath.Join(base, "scratch")
+	d := ScratchPath(env.TmpDir)
 	os.MkdirAll(d, 0o700)
 	return d
+}
+
+// ScratchPath is where ScratchDir is for Kyro's temporary folder tmpDir.
+func ScratchPath(tmpDir string) string {
+	if tmpDir == "" {
+		tmpDir = os.TempDir()
+	}
+	return filepath.Join(tmpDir, "scratch")
 }

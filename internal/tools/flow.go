@@ -96,7 +96,7 @@ type WorkflowTool struct{}
 
 func (WorkflowTool) Name() string { return "workflow" }
 func (WorkflowTool) Description() string {
-	return "Run a big task through plan, build, verify, review, critique, fix, done. start (with goal) begins at plan; start with plan_file begins at build from an approved plan; checks given at start run on every verify. advance (with phase and result) moves on when a phase is finished; status shows where you are. Not while a task list is open."
+	return "Run a big task through plan, build, verify, review, critique, fix, test, done. start (with goal) begins at plan; start with plan_file begins at build from an approved plan; checks given at start run on every verify. advance (with phase and result) moves on when a phase is finished; status shows where you are. Not while a task list is open."
 }
 func (WorkflowTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
@@ -109,13 +109,17 @@ func (WorkflowTool) Schema() map[string]any {
 	})
 }
 
+// nextPhase is the order: verify after the build (back to build when it
+// fails), a review and a critique, the fixes, and a final test before done
+// (back to fix when it fails, at most 3 fix rounds).
 var nextPhase = map[string][]string{
 	"plan":     {"build"},
 	"build":    {"verify"},
-	"verify":   {"review", "fix"},
-	"review":   {"critique", "fix"},
-	"critique": {"fix", "done"},
-	"fix":      {"verify"},
+	"verify":   {"review", "build"},
+	"review":   {"critique"},
+	"critique": {"fix", "test"},
+	"fix":      {"test"},
+	"test":     {"done", "fix"},
 }
 
 func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
@@ -198,6 +202,9 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	}
 	to := str(args, "phase")
 	result := strings.TrimSpace(str(args, "result"))
+	if wf.Phase == "done" {
+		return errResult("the workflow is already done; nothing comes after done")
+	}
 	allowed := nextPhase[wf.Phase]
 	ok := false
 	for _, p := range allowed {
@@ -222,16 +229,22 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		if !strings.EqualFold(ans, "Approve") {
 			return Result{Content: "The user did not approve the plan. Their answer: " + ans + "\nRevise the plan and advance again.", Display: "plan sent back", IsError: true}
 		}
+	case wf.Phase == "verify" && to == "review" && s.ChangedSince(wf.PhaseStart["verify"]):
+		return errResult("files changed in the verify phase, which only checks: advance to build with what you changed and why, then verify again")
+	case wf.Phase == "critique" && to == "test" && s.ChangedSince(wf.PhaseStart["review"]):
+		return errResult("files changed in the review or the critique, which change nothing: advance to fix with what you changed and why, then test")
 	case to == "review" && s.Unverified():
 		return errResult("verify has not passed since the last change; run the verify tool (and a screenshot for screen changes) first")
-	case to == "done" && s.Unverified():
-		return errResult("files changed since the last passing check; go to fix or run verify before done")
-	case wf.Phase == "fix" && wf.Round >= 3:
+	case to == "done" && s.ChangedSince(wf.PhaseStart["test"]):
+		return errResult("files changed in the test phase, which only tests: advance to fix with what you changed and why, then test again")
+	case to == "done" && (s.Unverified() || !s.PassedSince(wf.PhaseStart["test"])):
+		return errResult("the final test has not passed: run verify in the test phase, after the last change; if it fails, go to fix")
+	case to == "fix" && wf.Round >= 3:
 		return errResult("three fix rounds are used up; stop and tell the user what is still failing and why")
 	}
 	s.mu.Lock()
 	s.Workflow.Results[wf.Phase] = result
-	if wf.Phase == "fix" {
+	if to == "fix" {
 		s.Workflow.Round++
 	}
 	now := time.Now()
@@ -246,14 +259,37 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	return Result{Content: fmt.Sprintf("Now in %s. %s", to, phaseHint[to]), Display: wf.Phase + " → " + to}
 }
 
+// changePhases are the phases of a running workflow in which files change.
+var changePhases = map[string]bool{"build": true, "fix": true, "done": true}
+
+// heldByPhase refuses a change to a file while the workflow is in a phase
+// that changes nothing (plan, verify, review, critique, test), and says
+// which phase to go to. Plan files are the plan's own record and are not
+// held.
+func heldByPhase(env *Env, path string) (Result, bool) {
+	_, wf := env.State.Snapshot()
+	if wf == nil || changePhases[wf.Phase] || IsPlanFile(env.Root, path) {
+		return Result{}, false
+	}
+	next := "fix"
+	switch wf.Phase {
+	case "plan":
+		next = "build (with the plan as result)"
+	case "verify":
+		next = "build"
+	}
+	return errResult("the workflow is in the %s phase, which changes no files. Note what to change, advance to %s, then change it.", wf.Phase, next), true
+}
+
 // phaseHint is what the model is told as each phase begins.
 var phaseHint = map[string]string{
 	"plan":     "Read what you need (read-only): the code involved, how it is called, its tests. Ask the user (ask_user, one question at a time) what the code and sensible defaults cannot decide. Then advance to build with the plan as result: the goal, each file to change and how, the tests to add or update, and the checks that will prove it works.",
 	"build":    "Make the changes in the plan, nothing more: the smallest change that does the job, in the project's style. Read each file before changing it. Write or update the tests that prove the change. Run the code as you go.",
-	"verify":   "Run the verify tool with the checks that prove this change (the project's own checks and the workflow's run too); take a screenshot if a changed file draws a screen. If anything fails, advance to fix.",
-	"review":   "Get a fresh-eyes review: use the agent tool with role reviewer and give it the goal, the plan and the changed files. Without subagents, review the diff yourself against the plan, hunk by hunk.",
-	"critique": "Try to break it: use the agent tool with role critic and give it the same. Without subagents, try it yourself: bad and huge input, edge cases, failure paths, security, speed.",
-	"fix":      "Take each finding in turn: fix it, or reject it and say why. Fix the cause, not the symptom. Never weaken, skip or delete a test or a check to make it pass, and never special-case what a check looks for. Then advance to verify.",
+	"verify":   "Run the verify tool with the checks that prove this change (the project's own checks and the workflow's run too); take a screenshot if a changed file draws a screen. When it passes, advance to review; when it fails, advance to build and fix what failed.",
+	"review":   "Get a fresh-eyes review: use the agent tool with role reviewer and give it the goal, the plan and the changed files. Without subagents, review the diff yourself against the plan, hunk by hunk. Change nothing in this phase: findings are fixed in fix. Then advance to critique.",
+	"critique": "Try to break it: use the agent tool with role critic and give it the same. Without subagents, try it yourself: bad and huge input, edge cases, failure paths, security, speed. Change nothing in this phase. Then advance to fix with the findings to fix, or to test if there are none.",
+	"fix":      "Take each finding from the review and the critique in turn: fix it, or reject it and say why. Fix the cause, not the symptom. Never weaken, skip or delete a test or a check to make it pass, and never special-case what a check looks for. Then advance to test.",
+	"test":     "Run the final test with verify: the whole suite, the project's checks, the workflow's checks and the tests added for this change, and a screenshot for a screen change. Change nothing in this phase. When everything passes, advance to done; when anything fails or is missing, advance to fix (at most 3 fix rounds in all).",
 	"done":     "Write the closing summary: what was done, the checks that passed, the findings fixed and the ones rejected with why, and anything not done.",
 }
 
@@ -274,9 +310,12 @@ func (AskUser) Schema() map[string]any {
 			"description": prop("string", "What choosing it means, in one short sentence."),
 			"recommended": prop("boolean", "True for the one you recommend (at most one)."),
 		})},
-		"other": prop("string", "Optional: the label of the last choice, which lets the user type their own answer (default Something else), such as Change them."),
+		"other": prop("string", "Optional: the label of the last choice, where the user types their own answer (default Something else), such as Change them. It is added for you: do not list it in options too."),
 	})
 }
+
+// freeText are choices that mean "let me say it myself".
+var freeText = map[string]bool{"other": true, "something else": true, "other (specify)": true, "none of these": true, "custom": true}
 
 func (AskUser) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if env.AutoApprove { // Bypass: the user wants no questions
@@ -300,6 +339,17 @@ func (AskUser) Run(ctx context.Context, env *Env, args map[string]any) Result {
 				rec, _ = v["recommended"].(bool)
 			}
 			if label = strings.TrimSpace(label); label == "" || len(q.Options) == 6 {
+				continue
+			}
+			// The box always ends with a choice to answer in words: a choice
+			// that is the same thing becomes that last row, not a second one.
+			if strings.EqualFold(label, q.Other) || q.Other == "" && freeText[strings.ToLower(label)] {
+				q.Other = label
+				if d := strings.TrimSpace(detail); d != "" {
+					q.OtherDetail = d
+				} else if q.OtherDetail == "" {
+					q.OtherDetail = "type your own answer"
+				}
 				continue
 			}
 			if rec && q.Recommended < 0 {

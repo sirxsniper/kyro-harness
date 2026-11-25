@@ -154,16 +154,16 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	if !allOK {
 		out.WriteString("\nVerify failed. Fix the failures above, then run verify again.")
-		return Result{Content: out.String(), Display: fmt.Sprintf("%d of %d checks passed", len(passed), len(checks)), IsError: true}
+		return Result{Content: out.String(), Display: fmt.Sprintf("%d of %s passed", len(passed), countText(len(checks), "check", "checks")), IsError: true}
 	}
-	ok, needShot := env.State.RecordChecks(true, tree, strings.Join(passed, ", ")+" passed")
+	ok, needShot := env.State.RecordChecks(true, tree, passedLine(passed))
 	switch {
 	case needShot:
 		out.WriteString("\nAll checks passed, but a changed file draws a screen: take a screenshot of it to finish verifying.")
 	case ok:
 		out.WriteString("\nVerified: all checks passed.")
 	}
-	return Result{Content: out.String(), Display: fmt.Sprintf("%d checks passed", len(passed))}
+	return Result{Content: out.String(), Display: countText(len(passed), "check", "checks") + " passed"}
 }
 
 // ---- screenshot ---------------------------------------------------------------
@@ -333,6 +333,30 @@ func All() []Tool {
 		TodoWrite{}, WorkflowTool{}, ApprovePlan{}, AskUser{}, WebSearch{}, WebFetch{},
 		Screenshot{}, Verify{}, SaveMemory{}, AgentTool{}, JobsTool{}, LSP{},
 	}
+}
+
+// countText is a count with its noun: 1 check, 3 checks.
+func countText(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// passedLine is the short proof a passing verify leaves: the check itself
+// when there is one, else how many passed and the first of them.
+func passedLine(passed []string) string {
+	first := strings.TrimSpace(passed[0])
+	if i := strings.IndexByte(first, '\n'); i >= 0 {
+		first = first[:i] + " …"
+	}
+	if r := []rune(first); len(r) > 48 {
+		first = string(r[:48]) + "…"
+	}
+	if len(passed) == 1 {
+		return first + " passed"
+	}
+	return fmt.Sprintf("%d checks passed (%s and %d more)", len(passed), first, len(passed)-1)
 }
 
 func containsString(list []string, s string) bool {

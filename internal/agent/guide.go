@@ -110,8 +110,14 @@ func (a *Agent) userGuides() []ext.Guide {
 
 // guideTurnStart begins a turn's guidance and returns what goes with the
 // user's message: the user's guides for it, the correction note and the
-// user_prompt hooks' output ("" when nothing).
-func (a *Agent) guideTurnStart(ctxHook func() string, text string, earlierTurns int) string {
+// user_prompt hooks' output ("" when nothing). text is what the model is
+// sent; typed is what the user typed (for a command, "/plan add …"), and
+// only the user's own words choose a note: a command's built-in steps that
+// mention commits are not a request for git work.
+func (a *Agent) guideTurnStart(ctxHook func() string, text, typed string, earlierTurns int) string {
+	if typed == "" {
+		typed = text
+	}
 	g := &a.guide
 	g.mu.Lock()
 	g.request = strings.TrimSpace(text)
@@ -126,16 +132,16 @@ func (a *Agent) guideTurnStart(ctxHook func() string, text string, earlierTurns 
 	g.mu.Unlock()
 
 	var notes []string
-	if a.sub == "" && earlierTurns > 0 && correction.MatchString(text) && a.guidesOn("correction") {
+	if a.sub == "" && earlierTurns > 0 && correction.MatchString(typed) && a.guidesOn("correction") {
 		a.fire(guideNote{id: "correction", label: "the user says it did not work",
 			text: "If the user is saying an earlier change did not work, reproduce the problem and find out why before changing more code."})
 	}
-	if a.sub == "" && gitWork.MatchString(text) && !a.gitSkillLoaded() && a.hasSkill("git") {
+	if a.sub == "" && gitWork.MatchString(typed) && !a.gitSkillLoaded() && a.hasSkill("git") {
 		a.fire(guideNote{id: "git-skill", label: "git work: the git skill",
 			text: "This asks for git work. Load the git skill (skill tool, name git) before you commit, push or open a pull request, and follow it."})
 	}
 	for _, ug := range a.userGuides() {
-		if ug.When == "prompt" && ug.Matches(text) {
+		if ug.When == "prompt" && ug.Matches(typed) {
 			a.fireUser(ug, "")
 		}
 	}
@@ -640,8 +646,10 @@ func pathMatches(globs []string, rel string) bool {
 	return false
 }
 
-// gitWork matches a request for commits, pushes or pull requests.
-var gitWork = regexp.MustCompile(`(?i)\b(commit|commits|committing|push|pushing|pull request|PR|rebase)\b|\b(to|on) github\b`)
+// gitWork matches a request to commit, push, rebase or open a pull request:
+// the verb asked for ("commit this", "fix it and push", "can you rebase",
+// "git push"), not a commit only talked about ("review the last commit").
+var gitWork = regexp.MustCompile(`(?i)(^|[.!?;:]\s*|\b(please|then|and|now|also|to|can you|could you|would you|just)\s+)(commit|push|rebase)\b|\bgit\s+(commit|push|rebase|tag)\b|\b(make|create|write|do)\s+a\s+commit\b|\bpull request\b|\bopen a PR\b|\b(push|publish) (it |this |them )?(to|on) github\b`)
 
 // gitCommand matches a command that commits, pushes or opens a pull request.
 var gitCommand = regexp.MustCompile(`(?i)(^|[\s;&|(])(git\s+(commit|push|tag|merge|rebase)|gh\s+(pr|release)\s+create)\b`)

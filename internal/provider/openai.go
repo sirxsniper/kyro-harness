@@ -159,7 +159,7 @@ func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 	start := time.Now()
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("cannot reach the model server at %s: %w", c.BaseURL, err)
+		return nil, &ConnError{URL: c.BaseURL, Err: err}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
@@ -270,7 +270,7 @@ func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 			return nil, cause
 		}
-		return nil, fmt.Errorf("stream broke: %w", err)
+		return nil, &BrokenError{Err: err}
 	}
 	if cause := context.Cause(ctx); cause != nil {
 		return nil, cause
@@ -291,6 +291,14 @@ func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 		// reasoning, not the answer the history keeps.
 		res.Reasoning = strings.TrimSpace(res.Reasoning + "\n" + tail)
 		res.Content = rest
+	}
+	// Calls the model wrote at the end of its reasoning come first: it
+	// meant them before anything it sent after.
+	var thought []ToolCall
+	if len(r.Tools) > 0 {
+		if tc, rest := trailingCalls(res.Reasoning, SchemaTypes(r.Tools)); len(tc) > 0 {
+			thought, res.Reasoning = tc, rest
+		}
 	}
 	idx := make([]int, 0, len(calls))
 	for i := range calls {
@@ -313,6 +321,19 @@ func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 		if tc, rest := ParseTextToolCalls(res.Content, SchemaTypes(r.Tools)); len(tc) > 0 {
 			res.ToolCalls, res.Content, res.TextToolCall = tc, rest, true
 		}
+	}
+	if len(thought) > 0 {
+		seen := map[string]bool{}
+		for _, c := range thought {
+			seen[c.Function.Name+"\x00"+canonJSON(c.Function.Arguments)] = true
+		}
+		all := thought
+		for _, c := range res.ToolCalls { // the same call sent both ways runs once
+			if !seen[c.Function.Name+"\x00"+canonJSON(c.Function.Arguments)] {
+				all = append(all, c)
+			}
+		}
+		res.ToolCalls, res.ThoughtCalls = all, len(thought)
 	}
 	return res, nil
 }

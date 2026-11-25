@@ -143,7 +143,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `web_search` | Searches the web through Exa. No key needed. | web |
 | `web_fetch` | Reads a web page as clean text. | web |
 | `todo_write` | Keeps the task list for a small job of 2 to 6 steps. | helper |
-| `workflow` | Moves a big job through plan, build, verify, review, critique, fix and done. It can start from an approved plan file, and carry checks that every verify runs. | helper |
+| `workflow` | Moves a big job through plan, build, verify, review, critique, fix, a final test and done. It can start from an approved plan file, and carry checks that every verify runs. | helper |
 | `approve_plan` | Shows you a plan file and asks you to approve it. Kyro records the approval itself; a plan changed afterwards needs approving again. | helper |
 | `agent` | Hands a task to a subagent with a clean context: a reviewer, a critic or an explorer. It can work in the background while Kyro carries on. | helper |
 | `jobs` | Lists the background jobs and agents, reads a job's latest output or an agent's report, waits for one, or stops it. | helper |
@@ -159,7 +159,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | Command | What it does |
 | --- | --- |
 | `/plan` | Learns the project, asks you what it cannot decide (one question at a time), writes the plan to `.kyro/plans/<name>.md` and asks you to approve it. Writes no code. |
-| `/build` | Builds an approved plan (the one you name, or the latest). Checks the plan for gaps and asks you about each, then runs the workflow: build, verify, review, critique, fix, done, and adds the result to the plan. |
+| `/build` | Builds an approved plan (the one you name, or the latest). Checks the plan for gaps and asks you about each, then runs the workflow: build, verify, review, critique, fix, a final test, done, and adds the result to the plan. |
 | `/goal` | Asks what should be true when it is done, agrees exact success criteria with you, then works until every one passes. Kyro runs the criteria on every check, and shortcuts (a weakened test, a hard-coded answer) are ruled out. |
 | `/review` | A fresh-eyes review in a reviewer subagent: a verdict, then findings by severity and kind, each with file:line, what goes wrong, a fix and a confidence. It changes nothing. |
 | `/init` | Writes a `KYRO.md` for the project. |
@@ -213,6 +213,8 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | **Auto** | A free hand inside the project. Asks only before deleting, discarding work, pushing or sending anything off the machine, stopping processes, system changes, reading secrets, or a command it cannot read clearly. |
 | **Bypass** | Never asks you anything: no permission prompts and no questions; the model picks sensible defaults and says what it chose. Shift+Tab cycles Ask → Auto → Bypass, and /settings can make it the default. `--mode bypass` (or `full`) starts in it. |
 
+Kyro's own scratch folder (`$KYRO_TMP`, given to every command) is throwaway space: in Auto, what the model makes there, or in a temporary folder it just made with `mktemp`, can be removed without a question. Nothing else gains from that.
+
 "Yes, and don't ask again" remembers the kind of action for this project, and says so: deleting files inside the project, `git push`, `kill`, editing files. A delete outside the project, a secret or anything worse still asks. `/settings` → Permission rules lists them in words and removes them.
 
 Disasters such as `rm -rf /` or wiping a disk are blocked in every mode. Shell commands are parsed, not pattern-matched, so a risky command cannot hide inside a pipe, a subshell or a `bash -c`. Every turn is snapshotted: `/undo` restores the last turn's files and `/rewind` goes back to before any earlier message.
@@ -225,7 +227,7 @@ Every task runs in one flow, never two at once:
 
 - **Quick:** a question or a one-step change.
 - **Task list:** 2 to 6 steps, shown and ticked off as they finish.
-- **Workflow:** for big or risky work. Plan, build (with the tests that prove it), verify, review by a fresh-eyes reviewer, critique by a critic that tries to break it, fix, then verify again, at most three rounds, and done. Each phase must finish before the next one starts; review and done need a passing verify. The plan needs your approval (recorded by Kyro, so an approved plan file is not asked again), and checks given at the start, such as a goal's success criteria, run on every verify.
+- **Workflow:** for big or risky work. Plan, build (with the tests that prove it), verify, review by a fresh-eyes reviewer, critique by a critic that tries to break it, fix what they found, then a final test: the whole suite, the project's checks and the new tests. A failing final test goes back to fix and is tested again, at most three fix rounds, then done. Each phase must finish before the next one starts; review needs a passing verify, and done needs a final test that passed after the last change. The plan needs your approval (recorded by Kyro, so an approved plan file is not asked again), and checks given at the start, such as a goal's success criteria, run on every verify.
 
 **The done gate.** Every change marks the work unverified. Only a passing `verify` after the last change clears it, plus a screenshot when a changed file draws a screen. Kyro reminds the model before it can stop, and the screen always shows where the work stands: verified, or not verified and why.
 

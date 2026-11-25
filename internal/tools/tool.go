@@ -185,7 +185,7 @@ type Todo struct {
 }
 
 // Phase names of a workflow, in order.
-var Phases = []string{"plan", "build", "verify", "review", "critique", "fix", "done"}
+var Phases = []string{"plan", "build", "verify", "review", "critique", "fix", "test", "done"}
 
 // Workflow is a running workflow.
 type Workflow struct {
@@ -214,7 +214,9 @@ type State struct {
 	unverified   bool
 	changed      map[string]bool
 	verifiedTree string
-	Evidence     []string // checks that passed, shown in the closing summary
+	Evidence     []string // what proves the work as it is: the latest checks, the latest screenshot
+	checkProof   string
+	shotProof    string
 	Goal         string
 	lastChange   time.Time
 	testsOK      time.Time
@@ -232,7 +234,7 @@ func (s *State) RecordChecks(ok bool, tree, evidence string) (verified bool, nee
 		return false, false
 	}
 	s.testsOK = time.Now()
-	s.addEvidence(evidence)
+	s.addProof(evidence, false)
 	if ui && s.shotAt.Before(s.lastChange) {
 		return false, true
 	}
@@ -241,13 +243,27 @@ func (s *State) RecordChecks(ok bool, tree, evidence string) (verified bool, nee
 	return true, false
 }
 
+// ChangedSince reports whether files changed after t.
+func (s *State) ChangedSince(t time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastChange.After(t)
+}
+
+// PassedSince reports whether checks passed at or after t.
+func (s *State) PassedSince(t time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.testsOK.IsZero() && !s.testsOK.Before(t)
+}
+
 // RecordShot notes a screenshot; it completes verification when checks
 // already passed after the last change.
 func (s *State) RecordShot(evidence string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.shotAt = time.Now()
-	s.addEvidence(evidence)
+	s.addProof(evidence, true)
 	if s.unverified && s.testsOK.After(s.lastChange) {
 		s.unverified = false
 		return true
@@ -255,18 +271,24 @@ func (s *State) RecordShot(evidence string) bool {
 	return false
 }
 
-// addEvidence records a passing check once; the same checks passing again
-// later add nothing new to the closing summary. The caller holds s.mu.
-func (s *State) addEvidence(evidence string) {
+// addProof keeps what proves the work as it is now: the latest passing
+// checks and the latest screenshot, one of each, checks first. The caller
+// holds s.mu.
+func (s *State) addProof(evidence string, shot bool) {
 	if evidence == "" {
 		return
 	}
-	for _, e := range s.Evidence {
-		if e == evidence {
-			return
+	if shot {
+		s.shotProof = evidence
+	} else {
+		s.checkProof = evidence
+	}
+	s.Evidence = s.Evidence[:0]
+	for _, e := range []string{s.checkProof, s.shotProof} {
+		if e != "" {
+			s.Evidence = append(s.Evidence, e)
 		}
 	}
-	s.Evidence = append(s.Evidence, evidence)
 }
 
 // NewState makes an empty state.
@@ -298,12 +320,14 @@ func (s *State) ReadUnchanged(path string) (read bool, unchanged bool) {
 	return true, fi.ModTime().Equal(st.mod) && fi.Size() == st.size
 }
 
-// MarkChanged records a file change: the work becomes unverified.
+// MarkChanged records a file change: the work becomes unverified, and the
+// checks that passed before it no longer prove anything.
 func (s *State) MarkChanged(path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.unverified = true
 	s.lastChange = time.Now()
+	s.Evidence, s.checkProof, s.shotProof = nil, "", ""
 	if path != "" {
 		s.changed[path] = true
 	}
@@ -315,7 +339,7 @@ func (s *State) MarkVerified(tree, evidence string) {
 	defer s.mu.Unlock()
 	s.unverified = false
 	s.verifiedTree = tree
-	s.addEvidence(evidence)
+	s.addProof(evidence, false)
 }
 
 // Unverified reports whether files changed since the last passing check.

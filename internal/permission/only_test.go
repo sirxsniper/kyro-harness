@@ -19,7 +19,8 @@ func TestOnlyPrograms(t *testing.T) {
 		"git diff > review.txt":                         false,
 		"git -c alias.x='!rm -rf /' x":                  false,
 		"if git diff --quiet; then git log -1; fi":      true,
-		"git status; echo done":                         false,
+		"git status; echo done":                         true, // echo runs nothing
+		"git status; echo $(rm -rf x)":                  false,
 		"":                                              true,
 		"git log --format='%h %s' -n 10":                true,
 		"unterminated 'quote":                           false,
@@ -33,5 +34,29 @@ func TestOnlyPrograms(t *testing.T) {
 	}
 	if ok, _ := OnlyPrograms("npm install left-pad", []string{"npm test"}); ok {
 		t.Error("npm install is not npm test")
+	}
+}
+
+// Changing folder and printing run nothing, so a command limited to git may
+// use them; what they lead to is still checked.
+func TestOnlyProgramsHarmlessBuiltins(t *testing.T) {
+	git := []string{"git", "ls"}
+	for _, s := range []string{
+		`cd /home/sam/code/notes && git log -n 20 --oneline; git status --short`,
+		`echo "--- log"; git log -n 3`,
+		`pwd; ls`,
+	} {
+		if ok, bad := OnlyPrograms(s, git); !ok {
+			t.Errorf("%q refused at %q", s, bad)
+		}
+	}
+	for _, s := range []string{
+		`cd /tmp && python3 x.py`,
+		`echo x > notes.json`,
+		`cd "$(python3 -c 'print(1)')" && git status`,
+	} {
+		if ok, _ := OnlyPrograms(s, git); ok {
+			t.Errorf("%q allowed", s)
+		}
 	}
 }

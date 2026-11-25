@@ -94,7 +94,7 @@ A ten-minute tour of the main features. Use a project in git so you can see ever
 | `@` and part of a file name | The file is attached to your message. |
 | `!git status` | You run a command yourself, and Kyro sees the output. |
 | `search the web for the latest Go release` | Kyro searches the web and reads the pages. No key needed. |
-| `/plan`, then `/build` | A plan first, then a workflow: plan, build, verify, review, critique, fix, done. |
+| `/plan`, then `/build` | A plan first, then a workflow: plan, build, verify, review, critique, fix, a final test, done. |
 | `/settings` | Every setting, changed right there. |
 | `/model`, `/effort`, `/context` | Switch the model, set the reasoning level, see what fills the context. |
 | Quit, then `kyro --continue` | The last session comes back with its conversation on screen. |

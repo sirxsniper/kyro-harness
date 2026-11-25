@@ -365,11 +365,21 @@ func (m *model) header(w int) string {
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	_, cmd := m.update(msg)
-	if m.sized && m.work == nil && !m.running && time.Since(m.lastReflow) > 300*time.Millisecond &&
-		m.hiddenGap(viewRows(m.view())) {
-		// A menu or panel that pushed the conversation into the scrollback
-		// has closed: redraw so the conversation fills the window again.
-		cmd = tea.Batch(cmd, m.reflow())
+	since := time.Since(m.lastReflow)
+	// While Kyro works, only a large gap is filled (a subagent's rows or a
+	// panel that went away), never in the middle of streamed text and at
+	// most every two seconds, so the screen never flickers.
+	working := m.running && (m.live.Len() > 0 || since < 2*time.Second)
+	if m.sized && m.work == nil && since > 300*time.Millisecond && !working {
+		need := 3
+		if m.running {
+			need = 5
+		}
+		if m.gapRows(viewRows(m.view())) > need {
+			// A menu or panel that pushed the conversation into the
+			// scrollback has closed: redraw so it fills the window again.
+			cmd = tea.Batch(cmd, m.reflow())
+		}
 	}
 	return m, cmd
 }
@@ -1551,10 +1561,18 @@ func (m *model) topAfter(view int) int {
 // blank rows above it while printed rows that would fit there are in the
 // scrollback. A row or two, as when the working line goes at the end of a
 // reply, is only space between the conversation and the input.
-func (m *model) hiddenGap(view int) bool {
+func (m *model) hiddenGap(view int) bool { return m.gapRows(view) > 3 }
+
+// gapRows is how many blank rows an input area this tall would leave above
+// it while printed rows that would fit there are in the scrollback (0 when
+// nothing is hidden).
+func (m *model) gapRows(view int) int {
 	if m.height <= 0 {
-		return false
+		return 0
 	}
 	top := m.topAfter(view)
-	return m.height-top-min(view, m.height) > 3 && m.onScreen > top
+	if m.onScreen <= top {
+		return 0
+	}
+	return max(m.height-top-min(view, m.height), 0)
 }

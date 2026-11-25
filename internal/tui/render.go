@@ -35,40 +35,88 @@ func wrap(s string, width int) string {
 
 // wrapLine breaks a line at spaces only (a path such as ~/kyro-harness stays
 // whole); a word longer than the width is cut where it must be.
-func wrapLine(s string, width int) []string {
+func wrapLine(s string, width int) []string { return wrapHang(s, width, 0) }
+
+// wrapHang is wrapLine with the lines after the first indented hang more
+// columns, so a list item's text lines up under its first word. A style
+// (an inline code chip, bold) that runs over a line break is closed at the
+// end of the line and opened again on the next, so it never bleeds into
+// what is drawn around the line and never goes missing on the next one.
+func wrapHang(s string, width, hang int) []string {
 	indent := s[:len(s)-len(strings.TrimLeft(s, " "))]
+	cont := indent + strings.Repeat(" ", hang)
 	words := strings.Fields(s)
 	if len(words) == 0 {
 		return []string{""}
 	}
 	var lines []string
-	cur, curW := indent, ansi.StringWidth(indent)
+	active := "" // the styles in force at the end of cur
+	push := func(line string) {
+		if active != "" {
+			line += "\x1b[0m"
+		}
+		lines = append(lines, line)
+	}
+	lead := indent // what the line being filled starts with
+	cur, curW := lead, len(lead)
+	empty := func() bool { return curW == len(lead) }
 	for _, w := range words {
 		ww := ansi.StringWidth(w)
-		if ww > width-len(indent) {
-			if curW > len(indent) {
-				lines = append(lines, cur)
-				cur, curW = indent, len(indent)
+		if ww > width-len(cont) {
+			if !empty() {
+				push(cur)
 			}
-			for _, piece := range strings.Split(ansi.Hardwrap(w, width-len(indent), false), "\n") {
-				lines = append(lines, indent+piece)
+			for _, piece := range strings.Split(ansi.Hardwrap(w, width-len(cont), false), "\n") {
+				line := cont + active + piece
+				active = sgrAfter(active, piece)
+				push(line)
 			}
+			lead = cont
+			cur, curW = lead+active, len(lead)
 			continue
 		}
 		switch {
-		case curW == len(indent):
-			cur, curW = indent+w, len(indent)+ww
+		case empty():
+			cur, curW = cur+w, curW+ww
 		case curW+1+ww <= width:
 			cur, curW = cur+" "+w, curW+1+ww
 		default:
-			lines = append(lines, cur)
-			cur, curW = indent+w, len(indent)+ww
+			push(cur)
+			lead = cont
+			cur, curW = lead+active+w, len(lead)+ww
 		}
+		active = sgrAfter(active, w)
 	}
-	if curW > len(indent) {
-		lines = append(lines, cur)
+	if !empty() {
+		push(cur)
 	}
 	return lines
+}
+
+// sgrAfter is the styles still in force after s, given those in force
+// before it: each SGR sequence adds to them and a reset clears them.
+func sgrAfter(active, s string) string {
+	for {
+		i := strings.Index(s, "\x1b[")
+		if i < 0 {
+			return active
+		}
+		j := i + 2
+		for j < len(s) && (s[j] >= '0' && s[j] <= '9' || s[j] == ';' || s[j] == ':') {
+			j++
+		}
+		if j >= len(s) {
+			return active
+		}
+		if s[j] == 'm' {
+			if p := s[i+2 : j]; p == "" || p == "0" {
+				active = ""
+			} else {
+				active += s[i : j+1]
+			}
+		}
+		s = s[j+1:]
+	}
 }
 
 func inline(s string) string {
@@ -139,7 +187,13 @@ func renderReply(text string, width int) string {
 		case t == "---" || t == "***":
 			out = append(out, sDim.Render(strings.Repeat("─", min(width-4, 40))))
 		default:
-			out = append(out, wrap(inline(line), width-2))
+			hang := 0 // a list item's text lines up under its first word
+			if m := reBullet.FindStringSubmatch(line); m != nil {
+				hang = 2
+			} else if m := reNum.FindStringSubmatch(line); m != nil {
+				hang = len(m[2]) + 2
+			}
+			out = append(out, strings.Join(wrapHang(inline(line), width-2, hang), "\n"))
 		}
 	}
 	body := strings.Join(out, "\n")

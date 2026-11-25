@@ -401,3 +401,39 @@ func TestClosingATallMenuRedrawsTheConversation(t *testing.T) {
 		t.Fatal("one redraw is enough")
 	}
 }
+
+// While Kyro works, a large gap left by a closed panel (a subagent that
+// finished) is filled too, but never mid-stream and at most every two
+// seconds; a small one waits for the end of the turn.
+func TestGapFilledWhileWorking(t *testing.T) {
+	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
+	m.Update(teaSize(100, 30))
+	m.View()
+	for range 40 {
+		m.emit(func(int) string { return "a line of the conversation" })
+	}
+	m.View()
+	items := make([]pickItem, 30)
+	for i := range items {
+		items[i] = pickItem{Label: fmt.Sprintf("item %d", i)}
+	}
+	m.pick = &picker{title: "Settings", items: items}
+	m.View()
+	m.pick = nil
+	m.running = true
+
+	m.lastReflow = time.Now().Add(-time.Second)
+	if m.Update(tickMsg(time.Now())); time.Since(m.lastReflow) < 500*time.Millisecond {
+		t.Fatal("at most one redraw every two seconds while working")
+	}
+	m.lastReflow = time.Time{}
+	m.live.WriteString("streaming")
+	if m.Update(tickMsg(time.Now())); !m.lastReflow.IsZero() {
+		t.Fatal("never in the middle of streamed text")
+	}
+	m.live.Reset()
+	if m.Update(tickMsg(time.Now())); m.lastReflow.IsZero() {
+		t.Fatal("a large gap is filled while working")
+	}
+}

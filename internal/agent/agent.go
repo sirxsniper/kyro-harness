@@ -235,7 +235,7 @@ func New(cfg Config, ui UI) *Agent {
 		ui:      ui,
 		reg:     tools.NewRegistry(builtinTools(cfg)...),
 		state:   tools.NewState(),
-		checker: &permission.Checker{Root: cfg.Root, Home: home, Mode: cfg.Mode,
+		checker: &permission.Checker{Root: cfg.Root, Home: home, Mode: cfg.Mode, Scratch: tools.ScratchPath(cfg.TmpDir),
 			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}},
 		perm: &sync.RWMutex{},
 	}
@@ -498,7 +498,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			return out.Output
 		}
 	}
-	if block := a.guideTurnStart(hook, input, len(a.Turns())); block != "" {
+	if block := a.guideTurnStart(hook, input, in.Text, len(a.Turns())); block != "" {
 		appendNote(&msg, block)
 	}
 	if a.sub == "" {
@@ -674,7 +674,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	var first time.Time
 	chunks := 0
 	lastEmit := time.Now()
-	res, err := m.Client.Stream(ctx, req, func(d provider.Delta) {
+	onDelta := func(d provider.Delta) {
 		now := time.Now()
 		if first.IsZero() {
 			first = now
@@ -694,7 +694,37 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			st.LiveTPS = float64(chunks) / now.Sub(first).Seconds()
 			a.ui.Event(Event{Kind: EvStats, Stats: st})
 		}
-	})
+	}
+	res, err := m.Client.Stream(ctx, req, onDelta)
+	// A drop is asked again, calmly: before anything came back, or when the
+	// stream broke in the middle of the reply. Nothing of a broken reply has
+	// run (tool calls run only once a reply is whole) and none of it joins
+	// the conversation; what was already on screen stays, closed, above the
+	// notice.
+	var broken *provider.BrokenError
+	for try := 1; err != nil && (first.IsZero() || errors.As(err, &broken)) && try <= len(provider.RetryWaits) && ctx.Err() == nil && provider.Transient(err); try++ {
+		wait := provider.RetryWait(err, try)
+		text := fmt.Sprintf("The model server did not answer: %s. Trying again in %s (%d of %d). Esc to stop.", provider.Reason(err), waitText(wait), try, len(provider.RetryWaits))
+		if !first.IsZero() {
+			a.ui.Event(Event{Kind: EvReplyDone, Sub: a.sub})
+			text = fmt.Sprintf("The connection dropped in the middle of the reply. Asking again in %s (%d of %d); nothing from it was run. Esc to stop.", waitText(wait), try, len(provider.RetryWaits))
+			first, chunks = time.Time{}, 0
+		}
+		a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: text})
+		a.cfg.Log.Event("retry", map[string]any{"try": try, "wait_ms": wait.Milliseconds(), "error": err.Error()})
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			err = ctx.Err()
+			break
+		}
+		res, err = m.Client.Stream(ctx, req, onDelta)
+		if err == nil {
+			a.ui.Event(Event{Kind: EvNotice, Level: "ok", Sub: a.sub, Text: "The model server is answering again."})
+		}
+	}
 	if err != nil {
 		st.Working = false
 		a.ui.Event(Event{Kind: EvStats, Stats: st})
@@ -735,9 +765,36 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	}
 	a.mu.Unlock()
 	a.cfg.Log.Event("usage", map[string]any{"prompt": res.Usage.PromptTokens, "completion": res.Usage.CompletionTokens, "cached": res.Usage.CachedTokens, "ttft_ms": res.TTFT.Milliseconds(), "gen_ms": res.GenTime.Milliseconds()})
+	if res.ThoughtCalls > 0 {
+		a.cfg.Log.Event("thought_calls", map[string]any{"calls": res.ThoughtCalls})
+	}
 	a.noteWeek(res.Week)
 	a.ui.Event(Event{Kind: EvStats, Stats: a.stats()})
 	return res, nil
+}
+
+// logArgs is a tool call's arguments for the session record, long text cut.
+func logArgs(args map[string]any) map[string]any {
+	out := make(map[string]any, len(args))
+	for k, v := range args {
+		if s, ok := v.(string); ok && len(s) > 4000 {
+			v = s[:4000] + "…"
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// waitText is a pause as people say it: 8 s, 1 min, 1 min 30 s.
+func waitText(d time.Duration) string {
+	s := int(d.Round(time.Second) / time.Second)
+	switch {
+	case s < 60:
+		return fmt.Sprintf("%d s", s)
+	case s%60 == 0:
+		return fmt.Sprintf("%d min", s/60)
+	}
+	return fmt.Sprintf("%d min %d s", s/60, s%60)
 }
 
 func (a *Agent) maxTokens() int {
@@ -884,7 +941,13 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		disp = firstLine(res.Content, 80)
 	}
 	a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: disp, Diff: res.Diff, Output: res.Content, IsError: res.IsError, Sub: a.sub})
-	a.cfg.Log.Event("tool", map[string]any{"tool": name, "ms": time.Since(start).Milliseconds(), "error": res.IsError})
+	ev := map[string]any{"tool": name, "ms": time.Since(start).Milliseconds(), "error": res.IsError}
+	if a.sub != "" {
+		// A subagent's calls are not in the conversation: keep what each one
+		// did, so its work can be checked afterwards.
+		ev["sub"], ev["args"] = a.sub, logArgs(args)
+	}
+	a.cfg.Log.Event("tool", ev)
 	return res.Images
 }
 
@@ -1241,7 +1304,21 @@ func Summarise(name string, args map[string]any) string {
 	case "save_memory":
 		return firstLine(g("fact"), 80)
 	case "verify":
-		return "build, tests, lint"
+		var checks []string
+		if list, ok := args["checks"].([]any); ok {
+			for _, c := range list {
+				if t := strings.TrimSpace(fmt.Sprint(c)); t != "" {
+					checks = append(checks, t)
+				}
+			}
+		}
+		switch len(checks) {
+		case 0:
+			return "the project's checks"
+		case 1:
+			return firstLine(checks[0], 70)
+		}
+		return fmt.Sprintf("%s and %d more", firstLine(checks[0], 50), len(checks)-1)
 	case "agent":
 		s := g("role") + ": " + firstLine(g("task"), 70)
 		if g("background") == "true" {

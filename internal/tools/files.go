@@ -135,6 +135,9 @@ func (WriteFile) Schema() map[string]any {
 
 func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	p := Resolve(env.Root, str(args, "file_path"))
+	if r, held := heldByPhase(env, p); held {
+		return r
+	}
 	content := str(args, "content")
 	old, err := os.ReadFile(p)
 	exists := err == nil
@@ -213,6 +216,9 @@ func (Edit) Schema() map[string]any {
 
 func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	p := Resolve(env.Root, str(args, "file_path"))
+	if r, held := heldByPhase(env, p); held {
+		return r
+	}
 	oldS, newS := str(args, "old_string"), str(args, "new_string")
 	if oldS == "" {
 		if _, err := os.Stat(p); err == nil {

@@ -200,7 +200,20 @@ func (m *model) tasksPanelLines(todos []tools.Todo, inner int) []string {
 	return lines
 }
 
-var phaseName = map[string]string{"plan": "Plan", "build": "Build", "verify": "Verify", "review": "Review", "critique": "Critique", "fix": "Fix", "done": "Done"}
+var phaseName = map[string]string{"plan": "Plan", "build": "Build", "verify": "Verify", "review": "Review", "critique": "Critique", "fix": "Fix", "test": "Test", "done": "Done"}
+
+// plainText is a line of the model's Markdown without its code marks, for a
+// title drawn in one style.
+func plainText(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(s, "`", "")), " ")
+}
+
+// skipped reports a phase the workflow passed without running: fix, when the
+// review and the critique found nothing.
+func skipped(wf *tools.Workflow, p string) bool {
+	_, ran := wf.PhaseStart[p]
+	return !ran && p != wf.Phase
+}
 
 // phaseChips draws the phases in order: done, current, still to come. It
 // folds to marks only when the full names do not fit.
@@ -215,6 +228,8 @@ func phaseChips(wf *tools.Workflow, width int) string {
 	for i, p := range tools.Phases {
 		name := phaseName[p]
 		switch {
+		case i < cur && skipped(wf, p):
+			parts = append(parts, sFaint.Render("– "+name))
 		case i < cur:
 			parts = append(parts, sOK.Render(glyphOK+" "+name))
 		case i == cur:
@@ -228,8 +243,10 @@ func phaseChips(wf *tools.Workflow, width int) string {
 		return full
 	}
 	var marks strings.Builder
-	for i := range tools.Phases {
+	for i, p := range tools.Phases {
 		switch {
+		case i < cur && skipped(wf, p):
+			marks.WriteString(sFaint.Render("–"))
 		case i < cur:
 			marks.WriteString(sOK.Render("✓"))
 		case i == cur:
@@ -248,9 +265,9 @@ func (m *model) workflowPanel(wf *tools.Workflow) string {
 		stats += "   " + sWhite.Bold(true).Render(kfmt(int(t))) + sDim.Render(" tokens")
 	}
 	if wf.Round > 0 {
-		stats += sDim.Render(fmt.Sprintf("   round %d of 3", wf.Round+1))
+		stats += sDim.Render(fmt.Sprintf("   fix round %d of 3", wf.Round))
 	}
-	title := sAccent.Render("●") + " " + sWhite.Bold(true).Render(truncate(wf.Goal, max(inner-lipgloss.Width(stats)-24, 20))) + "   " + stats
+	title := sAccent.Render("●") + " " + sWhite.Bold(true).Render(truncate(plainText(wf.Goal), max(inner-lipgloss.Width(stats)-24, 20))) + "   " + stats
 	lines := []string{spread(title, sFaint.Render("tab: the work"), inner), phaseChips(wf, inner)}
 	// the agents of this phase, with their tokens and time
 	var rows []string

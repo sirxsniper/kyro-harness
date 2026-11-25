@@ -96,6 +96,7 @@ type Result struct {
 	GenTime      time.Duration // first token to last token
 	Chunks       int           // streamed pieces, used when usage is missing
 	TextToolCall bool          // tool calls were read from text, not from the API field
+	ThoughtCalls int           // calls found at the end of the reasoning (see trailingCalls)
 	// Week is the weekly allowance the answer reported (nil when none);
 	// LastTurn marks the week's last turn: the server allows nothing more
 	// until it resets.

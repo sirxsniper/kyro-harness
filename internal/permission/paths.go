@@ -8,12 +8,13 @@ import (
 
 // pathEnv resolves paths the way the shell and the file tools see them.
 type pathEnv struct {
-	root, realRoot string
-	home, realHome string
-	tmp            []string
+	root, realRoot       string
+	home, realHome       string
+	scratch, realScratch string // Kyro's own scratch folder ($KYRO_TMP), if known
+	tmp                  []string
 }
 
-func newPathEnv(root, home string) *pathEnv {
+func newPathEnv(root, home, scratch string) *pathEnv {
 	e := &pathEnv{}
 	if root != "" {
 		e.root = filepath.Clean(root)
@@ -38,7 +39,26 @@ func newPathEnv(root, home string) *pathEnv {
 			e.tmp = append(e.tmp, v)
 		}
 	}
+	// Kyro's scratch folder is scratch space too, and its own: nothing in it
+	// is the user's. Never the root, the home folder or the project.
+	if scratch != "" && filepath.IsAbs(scratch) {
+		s := filepath.Clean(scratch)
+		r := realPath(s)
+		if s != "/" && s != e.home && r != e.realHome && !under(r, e.realRoot) && !under(e.realRoot, r) && !under(e.realHome, r) {
+			e.scratch, e.realScratch = s, r
+			e.tmp = append(e.tmp, s)
+			if r != s {
+				e.tmp = append(e.tmp, r)
+			}
+		}
+	}
 	return e
+}
+
+// inScratch reports whether abs is Kyro's scratch folder or inside it, once
+// symlinks are followed.
+func (e *pathEnv) inScratch(abs string) bool {
+	return e.realScratch != "" && under(realPath(abs), e.realScratch)
 }
 
 // abs expands a leading ~ and makes p absolute against cwd. A path with ".."
@@ -145,7 +165,7 @@ func (e *pathEnv) isTemp(abs string) bool {
 // devSink reports paths that swallow or show output without touching files.
 func devSink(p string) bool {
 	switch p {
-	case "/dev/null", "/dev/stdout", "/dev/stderr", "/dev/stdin", "/dev/tty", "/dev/zero":
+	case "/dev/null", "/dev/stdout", "/dev/stderr", "/dev/stdin", "/dev/tty", "/dev/zero", "/dev/full":
 		return true
 	}
 	return strings.HasPrefix(p, "/dev/fd/") || strings.HasPrefix(p, "/proc/self/fd/")

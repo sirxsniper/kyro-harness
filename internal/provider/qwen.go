@@ -149,6 +149,56 @@ func SchemaTypes(defs []ToolDef) map[string]map[string]string {
 	return out
 }
 
+// canonJSON is a JSON object written in one canonical way, to compare calls.
+func canonJSON(s string) string {
+	var v any
+	if json.Unmarshal([]byte(s), &v) != nil {
+		return s
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// trailingCalls finds tool calls that end the reasoning: the model wrote
+// them in its tool-call format as the last thing before it stopped
+// thinking, meaning to run them, but the server left them in the reasoning
+// instead of returning them as calls. Only complete calls to known tools
+// with nothing after them count; a call drafted in the middle of the
+// thinking, followed by more thought, is left alone. It returns the calls
+// and the reasoning without them.
+func trailingCalls(reasoning string, schema map[string]map[string]string) ([]ToolCall, string) {
+	r := strings.TrimRight(reasoning, " \t\r\n")
+	start := len(r)
+	for {
+		end := strings.TrimRight(r[:start], " \t\r\n")
+		if !strings.HasSuffix(end, "</tool_call>") {
+			break
+		}
+		open := strings.LastIndex(end, "<tool_call>")
+		if open < 0 {
+			break
+		}
+		if body := end[open+len("<tool_call>") : len(end)-len("</tool_call>")]; strings.Contains(body, "</tool_call>") {
+			break
+		}
+		start = open
+	}
+	if start == len(r) || strings.Count(r[:start], "```")%2 == 1 {
+		return nil, reasoning
+	}
+	calls, rest := ParseTextToolCalls(r[start:], schema)
+	if len(calls) == 0 || strings.TrimSpace(rest) != "" {
+		return nil, reasoning
+	}
+	for i := range calls {
+		if _, ok := schema[calls[i].Function.Name]; !ok {
+			return nil, reasoning
+		}
+		calls[i].ID = fmt.Sprintf("call_think_%d", i+1)
+	}
+	return calls, strings.TrimSpace(r[:start])
+}
+
 // leakedThink finds a closing think tag on its own line in a reply whose
 // reasoning came separately, outside any code block: what comes before it is
 // the end of the reasoning, what follows is the answer.

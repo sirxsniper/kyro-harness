@@ -198,7 +198,7 @@ func (m *model) workSidebar(items []workItem, w, h int) []string {
 		switch it.kind {
 		case "workflow":
 			_, wf := m.a.State().Snapshot()
-			rows = append(rows, spread(sWhite.Bold(true).Render(truncate(wf.Goal, w-12)), sDim.Render(span(time.Since(wf.Started))), w-3))
+			rows = append(rows, spread(sWhite.Bold(true).Render(truncate(plainText(wf.Goal), w-12)), sDim.Render(span(time.Since(wf.Started))), w-3))
 			rows = append(rows, phaseMarks(wf))
 		case "tasks":
 			todos, _ := m.a.State().Snapshot()
@@ -251,8 +251,10 @@ func phaseMarks(wf *tools.Workflow) string {
 		}
 	}
 	var b strings.Builder
-	for i := range tools.Phases {
+	for i, p := range tools.Phases {
 		switch {
+		case (i < cur || wf.Phase == "done") && skipped(wf, p):
+			b.WriteString(sFaint.Render("– "))
 		case i < cur || wf.Phase == "done":
 			b.WriteString(sOK.Render("✓ "))
 		case i == cur:
@@ -291,11 +293,11 @@ func (m *model) workflowDetail(w, h int) []string {
 	if end, ok := wf.PhaseEnd["done"]; ok {
 		elapsed = end.Sub(wf.Started)
 	}
-	out := []string{"", sAccent.Render("●") + " " + sWhite.Bold(true).Render(truncate(wf.Goal, w-4))}
+	out := []string{"", sAccent.Render("●") + " " + sWhite.Bold(true).Render(truncate(plainText(wf.Goal), w-4))}
 	stats := sWhite.Render("Workflow") + "  " + sDim.Render(span(elapsed)) + "     " + sWhite.Bold(true).Render(fmt.Sprint(len(runs))) + sDim.Render(map[bool]string{true: " agent", false: " agents"}[len(runs) == 1]) +
 		"     " + sWhite.Bold(true).Render(kfmt(int(m.a.WorkflowTokens()))) + sDim.Render(" tokens")
 	if wf.Round > 0 {
-		stats += sDim.Render(fmt.Sprintf("     round %d of 3", wf.Round+1))
+		stats += sDim.Render(fmt.Sprintf("     fix round %d of 3", wf.Round))
 	}
 	out = append(out, stats)
 	if plan := strings.TrimSpace(wf.Results["plan"]); plan != "" {
@@ -328,7 +330,10 @@ func (m *model) workflowDetail(w, h int) []string {
 		}
 		name := phaseName[p]
 		var nameS string
+		skip := (i < cur || wf.Phase == "done") && skipped(wf, p)
 		switch {
+		case skip:
+			nameS = sDim.Render(name)
 		case i == cur && wf.Phase != "done":
 			nameS = sLight.Bold(true).Render(name)
 		case i < cur || wf.Phase == "done":
@@ -340,6 +345,8 @@ func (m *model) workflowDetail(w, h int) []string {
 		count := ""
 		if len(in) > 0 {
 			count = fmt.Sprintf("%d/%d", done, len(in))
+		} else if skip {
+			count = "nothing to fix"
 		} else if i < cur || wf.Phase == "done" {
 			count = "✓"
 		}
@@ -364,7 +371,7 @@ func (m *model) workflowDetail(w, h int) []string {
 		for _, r := range in {
 			sq.WriteString(square(r.State) + " ")
 		}
-		if len(in) == 0 && (i < cur || wf.Phase == "done") {
+		if len(in) == 0 && (i < cur || wf.Phase == "done") && !skip {
 			sq.WriteString(square("finished"))
 		}
 		if sq.Len() > 0 {

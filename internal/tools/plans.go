@@ -135,6 +135,11 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	if env.Approvals.Approved(p) {
 		return Result{Content: "The user already approved this plan as it is.", Display: "already approved"}
 	}
+	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase == "done" && wf.PlanFile == Rel(env.Root, p) {
+		// What is written into a built plan (its Result, corrections) is its
+		// record, not a new plan to approve.
+		return Result{Content: "This plan is built: the workflow is done. What you add to it now is its record and needs no approval.", Display: "built; no approval needed"}
+	}
 	ans, err := askApproval(ctx, env, p)
 	if err != nil {
 		return errResult("could not ask for approval: %v", err)

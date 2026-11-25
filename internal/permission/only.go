@@ -50,6 +50,9 @@ func OnlyPrograms(script string, allowed []string) (bool, string) {
 				}
 				words = append(words, text)
 			}
+			if harmless[words[0]] {
+				return true // moves or prints; whatever runs next is checked on its own
+			}
 			if !matchesPrefix(words, allowed) {
 				return refuse(strings.Join(words, " "))
 			}
@@ -65,6 +68,10 @@ func OnlyPrograms(script string, allowed []string) (bool, string) {
 	})
 	return ok, bad
 }
+
+// harmless are builtins that run nothing: changing folder, printing, and
+// doing nothing. Writing their output to a file is refused like any other.
+var harmless = map[string]bool{"cd": true, "pwd": true, "echo": true, "true": true, ":": true}
 
 func matchesPrefix(words []string, allowed []string) bool {
 	for _, p := range allowed {
