@@ -115,10 +115,7 @@ func (m *model) slash(text string) tea.Cmd {
 		if m.running {
 			return m.say("Wait for Kyro to finish first.", "warn")
 		}
-		m.a.Reset()
-		m.turnAt = nil
-		m.stats = m.a.Stats()
-		return m.say("Started a clean session.", "ok")
+		return m.newConversation()
 	case "resume":
 		return m.cmdResume()
 	case "export":
@@ -340,15 +337,21 @@ func (m *model) cmdResume() tea.Cmd {
 		items = append(items, pickItem{Label: s.Title, Detail: s.Started.Format("Mon 2 Jan 15:04") + " · " + plural(s.Turns, "turn"), Value: s.Path})
 	}
 	m.pick = &picker{title: "Open an earlier session", items: items, onPick: func(it pickItem) tea.Cmd {
+		if m.running {
+			return m.say("Wait for Kyro to finish first.", "warn")
+		}
+		agents := runningAgents(m.a.Background())
 		msg, err := m.o.Resume(it.Value.(string))
 		if err != nil {
 			return m.say("Cannot open it: "+err.Error(), "error")
 		}
-		m.turnAt = nil
+		// Only the reopened conversation stays on screen.
+		m.clearConversation()
 		if h := historyBlock(m.a.Messages()); h != nil {
-			return tea.Sequence(m.emit(h), m.say(msg, "ok"))
+			m.printed = append(m.printed, h)
 		}
-		return m.say(msg, "ok")
+		m.printed = append(m.printed, notice(msg+stoppedNote(agents), "ok"))
+		return m.reflow()
 	}}
 	return nil
 }
@@ -398,7 +401,7 @@ func (m *model) helpText() string {
 		{"@", "attach a file: type part of its name, tab or enter picks it"}, {"!command", "run a shell command yourself; Kyro sees the output"},
 		{"ctrl+v", "attach a picture from the clipboard (input empty)"}, {"drop a picture", "its path becomes an attachment"},
 		{"esc", "stop Kyro"}, {"esc esc", "go back to before an earlier message (/rewind)"},
-		{"ctrl+o", "show the last tool output in full"}, {"ctrl+t", "show the last thinking in full"}, {"ctrl+l", "redraw the screen"}, {"up / down", "earlier messages"}, {"ctrl+c twice", "quit"}}
+		{"ctrl+o", "show the last tool output in full"}, {"ctrl+t", "show or hide the thinking"}, {"ctrl+l", "redraw the screen"}, {"up / down", "earlier messages"}, {"ctrl+c twice", "quit"}}
 	for _, k := range keys {
 		fmt.Fprintf(&b, "  %s %s\n", sAccent.Render(fmt.Sprintf("%-18s", k[0])), k[1])
 	}
@@ -433,4 +436,84 @@ func (m *model) menuAll() []menuItem {
 	items := m.menuItems()
 	m.ta.SetValue(saved)
 	return items
+}
+
+// newConversation starts again from nothing: the model is sent none of the
+// last conversation, which stays saved for /resume, and the screen and its
+// scrollback show only the start screen. The project's notes, rules and
+// memory still apply; jobs keep running, agents stop.
+func (m *model) newConversation() tea.Cmd {
+	stopped := m.a.Reset()
+	text := "New conversation. The last one is saved: /resume opens it."
+	if m.o.NewSession != nil {
+		if err := m.o.NewSession(); err != nil {
+			text = "New conversation. It cannot be saved: " + err.Error()
+		}
+	}
+	m.clearConversation()
+	m.printed = append(m.printed, notice(text+stoppedNote(stopped)+jobsNote(m.a.Background()), "ok"))
+	return m.reflow()
+}
+
+// jobsNote says which jobs go on after the conversation that started them.
+func jobsNote(items []tools.BackgroundItem) string {
+	n := 0
+	for _, it := range items {
+		if it.Running && it.Kind != tools.KindAgent {
+			n++
+		}
+	}
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return " 1 job keeps running: /jobs shows it."
+	}
+	return fmt.Sprintf(" %d jobs keep running: /jobs shows them.", n)
+}
+
+// clearConversation forgets what the screen kept of the conversation, down
+// to the start screen.
+func (m *model) clearConversation() {
+	m.o.Resumed = false
+	m.printed, m.dropped, m.turnAt = []block{m.header}, 0, nil
+	if m.a.Mode() == permission.Full {
+		m.printed = append(m.printed, func(w int) string { return fullBanner(w) })
+	}
+	m.lastTool, m.activeTool, m.toolCount = nil, nil, 0
+	m.queued, m.waiting, m.noWake, m.stopSaid = nil, nil, false, false
+	m.guidesGiven = map[string]int{}
+	m.reason.last, m.reason.blocks = "", 0
+	m.idleGen++ // an idle compaction waiting was for the last one
+	m.stats = m.a.Stats()
+}
+
+func notice(text, level string) block {
+	return func(w int) string { return renderNotice(agent.Event{Text: text, Level: level}, w) }
+}
+
+func runningAgents(items []tools.BackgroundItem) []tools.BackgroundItem {
+	var out []tools.BackgroundItem
+	for _, it := range items {
+		if it.Running && it.Kind == tools.KindAgent {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// stoppedNote says which agents stopped with the last conversation.
+func stoppedNote(stopped []tools.BackgroundItem) string {
+	if len(stopped) == 0 {
+		return ""
+	}
+	var names []string
+	for _, it := range stopped {
+		name := it.Label
+		if r := []rune(name); len(r) > 48 {
+			name = string(r[:47]) + "…"
+		}
+		names = append(names, name)
+	}
+	return " Stopped " + plural(len(stopped), "agent") + " that worked for it: " + strings.Join(names, ", ") + "."
 }

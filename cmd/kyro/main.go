@@ -285,7 +285,8 @@ func run() error {
 			return err
 		}
 	}
-	defer log.Close()
+	cur := log // the conversation's log: /new and /resume change it
+	defer func() { cur.Close() }()
 	defer tools.StopAllJobs()
 	defer lsp.StopAll()
 
@@ -370,11 +371,28 @@ func run() error {
 		},
 		Connections: func(ctx context.Context) []tui.ConnRow { return connections(ctx, s, webClient) },
 		SessionsDir: sessDir,
+		NewSession: func() error {
+			l, err := session.New(sessDir)
+			if err != nil {
+				return err
+			}
+			a.SetLog(l)
+			cur = l
+			return nil
+		},
 		Resume: func(path string) (string, error) {
 			msgs, err := session.Load(path)
 			if err != nil {
 				return "", err
 			}
+			// The reopened conversation goes on in its own file.
+			l, err := session.Append(path)
+			if err != nil {
+				return "", err
+			}
+			a.Reset()
+			a.SetLog(l)
+			cur = l
 			a.LoadMessages(msgs)
 			title := "the session"
 			for _, m := range msgs {

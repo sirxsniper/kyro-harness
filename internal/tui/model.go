@@ -58,6 +58,7 @@ type Options struct {
 	Connections func(ctx context.Context) []ConnRow
 	SessionsDir string
 	Resume      func(path string) (string, error)
+	NewSession  func() error // start writing to a new session log
 	SaveMode    func(m permission.Mode)
 	SaveAgents  func(n int)
 	TestServer  func(ctx context.Context, baseURL, key string) ([]provider.ModelInfo, error)
@@ -299,6 +300,9 @@ func (m *model) emit(b block) tea.Cmd {
 		m.dropped += n
 	}
 	p := b(m.width)
+	if p == "" {
+		return nil // nothing to show now (a hidden moment's thought); a redraw may show it
+	}
 	m.onScreen += lipgloss.Height(p)
 	m.printMu.Lock()
 	m.pending = append(m.pending, p)
@@ -339,6 +343,9 @@ func (m *model) reflow() tea.Cmd {
 	m.onScreen, m.viewTop, m.viewSeen, m.lastReflow = 0, 0, 0, time.Now()
 	for _, b := range m.printed {
 		p := b(m.width)
+		if p == "" {
+			continue
+		}
 		m.onScreen += lipgloss.Height(p)
 		parts = append(parts, p)
 	}

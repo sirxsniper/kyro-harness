@@ -9,10 +9,10 @@ import (
 )
 
 // The model's reasoning. Collapsed by default: one line while it thinks and
-// one line after. Ctrl+T while it thinks opens it live, growing as the model
-// writes, up to the room the terminal has; Ctrl+T again closes it. Ctrl+T
-// afterwards prints the last reasoning in full. /settings → Thinking can
-// instead stream it in full, or hide it.
+// one line after. Ctrl+T shows it: live while the model thinks, growing up to
+// the room the terminal has, and every finished thought in full where it was
+// printed. Ctrl+T again hides it all again, the thoughts already on screen
+// too. /settings → Thinking can instead stream it in full, or hide it.
 
 func (m *model) thinkingMode() string {
 	switch m.o.Settings.ShowThinking {
@@ -23,11 +23,12 @@ func (m *model) thinkingMode() string {
 }
 
 type reasonState struct {
-	text  strings.Builder
-	buf   strings.Builder // unfinished line, full mode
-	start time.Time
-	last  string // the last finished reasoning, for ctrl+t
-	open  bool   // shown live (ctrl+t while thinking); stays open until ctrl+t again
+	text   strings.Builder
+	buf    strings.Builder // unfinished line, full mode
+	start  time.Time
+	last   string // the last finished reasoning
+	open   bool   // shown (ctrl+t): live while thinking, and every thought in full, until ctrl+t again
+	blocks int    // thoughts printed as blocks that follow open
 }
 
 // reasonFeed collects reasoning; in full mode it prints finished lines.
@@ -80,26 +81,37 @@ func (m *model) reasonDone() tea.Cmd {
 	case "hidden":
 		return nil
 	}
-	if r.open { // it was being watched: keep it on screen to read back
-		text := r.last
-		return m.emit(func(w int) string {
-			return "  " + sDim.Render(fmt.Sprintf("✻ Thought for %s", took)) + "\n" + thinkBlock(text, w)
-		})
-	}
-	if took < time.Second {
-		return nil // a moment's thought needs no line; ctrl+t still shows it
-	}
-	return m.emit(static("  " + sDim.Render(fmt.Sprintf("✻ Thought for %s · ctrl+t to read it", took))))
+	r.blocks++
+	return m.emit(m.thoughtBlock(r.last, took))
 }
 
-// reasonToggle is ctrl+t: while the model thinks it opens or closes the live
-// reasoning; otherwise it prints the last reasoning in full.
-func (m *model) reasonToggle() tea.Cmd {
-	if m.thinking && m.reason.text.Len() > 0 && m.thinkingMode() == "collapsed" {
-		m.reason.open = !m.reason.open
-		return nil
+// thoughtBlock is a finished thought where it was printed: in full while
+// thinking is shown, else one line (none for a moment's thought). Shown or
+// hidden later, the screen is redrawn and it follows.
+func (m *model) thoughtBlock(text string, took time.Duration) block {
+	return func(w int) string {
+		if m.reason.open {
+			return "  " + sDim.Render(fmt.Sprintf("✻ Thought for %s · ctrl+t to hide", took)) + "\n" + thinkBlock(text, w)
+		}
+		if took < time.Second {
+			return ""
+		}
+		return "  " + sDim.Render(fmt.Sprintf("✻ Thought for %s · ctrl+t to read it", took))
 	}
-	return m.reasonShow()
+}
+
+// reasonToggle is ctrl+t: it shows or hides the reasoning, live and every
+// thought on screen. With thinking streamed in full or hidden, it prints the
+// last reasoning in full.
+func (m *model) reasonToggle() tea.Cmd {
+	if m.thinkingMode() != "collapsed" || (m.reason.blocks == 0 && !(m.thinking && m.reason.text.Len() > 0)) {
+		return m.reasonShow()
+	}
+	m.reason.open = !m.reason.open
+	if m.reason.blocks > 0 {
+		return m.reflow() // the thoughts already printed open or close where they are
+	}
+	return nil
 }
 
 func thinkBlock(text string, w int) string {

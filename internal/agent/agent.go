@@ -368,15 +368,45 @@ func (a *Agent) LoadMessages(m []provider.Message) {
 }
 
 // Reset starts a clean conversation.
-func (a *Agent) Reset() {
+func (a *Agent) Reset() []tools.BackgroundItem {
 	a.mu.Lock()
 	a.msgs = nil
 	a.lastPrompt = 0
 	a.turns = nil
+	a.sentLen = 0
+	a.pruned = false
+	ls := a.lastStats
+	a.lastStats = Stats{Model: ls.Model, Provider: ls.Provider, CtxMax: ls.CtxMax}
 	a.mu.Unlock()
 	a.state = tools.NewState()
 	a.env.State = a.state
+	// Agents work for the conversation that started them: they stop with
+	// it. Jobs (a server, a watcher) keep running; the new conversation is
+	// not told when they end.
+	var stopped []tools.BackgroundItem
+	for _, it := range a.bg.List() {
+		if it.Running && it.Kind == tools.KindAgent {
+			a.bg.Stop(it.ID, "the user")
+			stopped = append(stopped, it)
+		}
+	}
 	a.bg.Forget()
+	a.crewMu.Lock()
+	a.crew = nil
+	a.crewMu.Unlock()
+	a.inboxMu.Lock()
+	a.inbox, a.words = nil, nil
+	a.inboxMu.Unlock()
+	a.guide = guidance{}
+	a.turnSnap = ""
+	atomic.StoreInt64(&a.wfBase, a.session.Load())
+	return stopped
+}
+
+// SetLog starts writing the conversation to another session log.
+func (a *Agent) SetLog(l *session.Log) {
+	a.cfg.Log.Close()
+	a.cfg.Log = l
 }
 
 func (a *Agent) add(m provider.Message) {
@@ -752,6 +782,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: text})
 		a.cfg.Log.Event("retry", map[string]any{"try": r.Try, "mode": r.Mode, "wait_ms": r.Wait.Milliseconds(), "cause": r.Cause})
 	}
+	var gate callGate
 	onDelta := func(d provider.Delta) {
 		now := time.Now()
 		if first.IsZero() {
@@ -765,7 +796,9 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			a.ui.Event(Event{Kind: EvReasoning, Text: d.Reasoning, Sub: a.sub})
 		}
 		if d.Content != "" {
-			a.ui.Event(Event{Kind: EvText, Text: d.Content, Sub: a.sub})
+			if t := gate.feed(d.Content); t != "" {
+				a.ui.Event(Event{Kind: EvText, Text: t, Sub: a.sub})
+			}
 		}
 		if now.Sub(lastEmit) > 250*time.Millisecond && now.Sub(first) > 300*time.Millisecond {
 			lastEmit = now
@@ -778,6 +811,9 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		st.Working = false
 		a.ui.Event(Event{Kind: EvStats, Stats: st})
 		return nil, err
+	}
+	if t := gate.end(len(res.ToolCalls)); t != "" {
+		a.ui.Event(Event{Kind: EvText, Text: t, Sub: a.sub})
 	}
 	a.ui.Event(Event{Kind: EvReplyDone, Sub: a.sub})
 	if res.Retries > 0 { // said after the reply, so it never splits it

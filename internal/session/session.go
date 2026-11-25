@@ -4,6 +4,8 @@ package session
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -33,12 +35,20 @@ func New(dir string) (*Log, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	p := filepath.Join(dir, time.Now().Format("2006-01-02T15-04-05")+".jsonl")
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil, err
+	// Each conversation gets a file of its own, even two started in the
+	// same second: the name moves on a second (it is when it started).
+	t := time.Now()
+	for i := 0; ; i++ {
+		p := filepath.Join(dir, t.Add(time.Duration(i)*time.Second).Format("2006-01-02T15-04-05")+".jsonl")
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_APPEND|os.O_WRONLY, 0o600)
+		if errors.Is(err, fs.ErrExist) && i < 60 {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &Log{f: f, Path: p}, nil
 	}
-	return &Log{f: f, Path: p}, nil
 }
 
 // Append continues an existing session log.
