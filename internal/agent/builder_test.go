@@ -28,3 +28,18 @@ func TestBuilderEditsOnTheMainRecord(t *testing.T) {
 		t.Fatal("the main agent uses every tool")
 	}
 }
+
+func TestAgentWaitingForTheModelShows(t *testing.T) {
+	a, _ := newTestAgent(t, "http://127.0.0.1:1", permission.Auto, &recUI{}, true)
+	r := a.newRun("critic", "break it", true)
+	a.runEvent(r, Event{Kind: EvToolStart, Tool: "run_shell_command", Summary: "python3 -m unittest"})
+	a.runEvent(r, Event{Kind: EvToolEnd, Tool: "run_shell_command"})
+	a.runEvent(r, Event{Kind: EvStats, Stats: Stats{Stage: "waiting"}})
+	if got := a.Runs()[0].Activity; got != "waiting for the model" {
+		t.Fatalf("a request to the model shows as such, not as the last step: %q", got)
+	}
+	a.runEvent(r, Event{Kind: EvStats, Stats: Stats{LiveTPS: 40}})
+	if got := a.Runs()[0].Activity; got != "" {
+		t.Fatalf("cleared at the first token: %q", got)
+	}
+}

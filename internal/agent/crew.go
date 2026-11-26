@@ -67,6 +67,15 @@ func (a *Agent) runEvent(r *runRec, e Event) {
 	a.crewMu.Lock()
 	defer a.crewMu.Unlock()
 	switch e.Kind {
+	case EvStats:
+		// Its request to the model: "waiting" until the first token, so a
+		// slow or stalled server never reads as its last step still running.
+		switch {
+		case e.Stats.Stage == "waiting":
+			r.Activity = "waiting for the model"
+		case r.Activity == "waiting for the model":
+			r.Activity = ""
+		}
 	case EvToolStart:
 		r.Activity = strings.TrimSpace(label(e.Tool) + " " + e.Summary)
 		r.stepStart = time.Now()

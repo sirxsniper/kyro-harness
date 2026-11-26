@@ -637,19 +637,24 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			return nil
 		}
 		cutNoteText := ""
-		if res.FinishReason == "length" {
+		switch res.FinishReason {
+		case "length":
 			cut := cutCalls(res)
 			cuts++
 			cutNoteText = cutNote(cut)
 			a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: cutNotice(cut)})
 			a.cfg.Log.Event("cut_off", map[string]any{"calls": cut})
-		} else {
+		case "loop":
+			cuts++
+			cutNoteText = "[Kyro] Your reply started writing the same thing over and over, so Kyro stopped it. Do not repeat yourself: carry on with the task from where you were, or finish if it is done."
+			a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: "The reply kept repeating itself; Kyro stopped it and asked the model to carry on."})
+		default:
 			cuts = 0
 		}
 		a.add(provider.Message{Role: "assistant", Content: res.Content, ReasoningContent: res.Reasoning, ToolCalls: res.ToolCalls})
 		if cutNoteText != "" && len(res.ToolCalls) == 0 {
 			if cuts >= 3 {
-				a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: "Three replies in a row reached the server's output limit; stopped here. Say \"continue\" to go on."})
+				a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: "Three replies in a row were cut off (the output limit, or the same text repeated); stopped here. Say \"continue\" to go on."})
 				a.ui.Event(a.endEvent(false))
 				return nil
 			}
@@ -821,7 +826,21 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		a.cfg.Log.Event("retry", map[string]any{"try": r.Try, "mode": r.Mode, "wait_ms": r.Wait.Milliseconds(), "cause": r.Cause})
 	}
 	var gate callGate
+	var loopR, loopC loopGuard
+	var looped strings.Builder // what streamed before the loop was seen, for the history
+	var loopedR strings.Builder
+	sctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
 	onDelta := func(d provider.Delta) {
+		if context.Cause(sctx) == errLooping {
+			return
+		}
+		looped.WriteString(d.Content)
+		loopedR.WriteString(d.Reasoning)
+		if loopR.feed(d.Reasoning) || loopC.feed(d.Content) {
+			stop(errLooping) // the server stops writing it when the request closes
+			return
+		}
 		now := time.Now()
 		if first.IsZero() {
 			first = now
@@ -844,7 +863,15 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			a.ui.Event(Event{Kind: EvStats, Stats: st})
 		}
 	}
-	res, err := m.Client.Stream(ctx, req, onDelta)
+	res, err := m.Client.Stream(sctx, req, onDelta)
+	if context.Cause(sctx) == errLooping && ctx.Err() == nil {
+		// The reply kept writing the same thing: it is ended, its tool
+		// calls (if any) never run, and the model is told (finish "loop").
+		gate.end(true)
+		a.ui.Event(Event{Kind: EvReplyDone, Sub: a.sub})
+		a.cfg.Log.Event("loop", map[string]any{"content": looped.Len(), "reasoning": loopedR.Len()})
+		res, err = &provider.Result{Content: trimLoop(looped.String()), Reasoning: trimLoop(loopedR.String()), FinishReason: "loop"}, nil
+	}
 	if err != nil {
 		st.Working = false
 		a.ui.Event(Event{Kind: EvStats, Stats: st})
