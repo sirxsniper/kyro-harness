@@ -530,6 +530,7 @@ func shownCommand(name, args string) string {
 }
 
 func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
+	defer a.turnDone()
 	input := in.Prompt
 	if input == "" {
 		input = in.Text
@@ -783,8 +784,22 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	var gotFirst sync.Once
 	firstCh := make(chan struct{})
 	var heard atomic.Bool
-	asked := time.Now()
+	var askedAt atomic.Int64 // when the request went out (its turn on the server came)
+	askedAt.Store(time.Now().UnixNano())
+	var behind atomic.Value // who has the server while this call waits its turn
+	behind.Store("")
 	base := st // the goroutine's own copy: the stream's handler changes st
+	req.Conv, req.ConvLabel, req.Priority = a.convID(), a.convLabel(), a.sub == ""
+	req.OnQueue = func(holder string) {
+		behind.Store(holder)
+		if holder == "" {
+			askedAt.Store(time.Now().UnixNano())
+			return
+		}
+		w := base
+		w.Waiting = waitTurnText(holder)
+		a.ui.Event(Event{Kind: EvStats, Stats: w, Sub: a.sub})
+	}
 	go func() {
 		select {
 		case <-firstCh:
@@ -799,7 +814,10 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		warned := false
 		for {
 			w := base
-			if heard.Load() {
+			asked := time.Unix(0, askedAt.Load())
+			if h, _ := behind.Load().(string); h != "" {
+				w.Waiting = waitTurnText(h)
+			} else if heard.Load() {
 				w.Waiting = fmt.Sprintf("%s has not started writing yet · %s (reading the prompt, or busy with another request)", m.Info.ID, waitText(time.Since(asked)))
 			} else {
 				w.Waiting = fmt.Sprintf("No reply from %s yet · %s", m.Info.ID, waitText(time.Since(asked)))
@@ -1196,6 +1214,9 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	}
 
 	a.ui.Event(Event{Kind: EvToolStart, Tool: name, Summary: summary, Sub: a.sub})
+	if waitsOnOthers[name] {
+		a.turnDone() // the agents or the person it waits for need the server now
+	}
 	start := time.Now()
 	res := tool.Run(ctx, a.env, args)
 	if name == "workflow" && !res.IsError && fmt.Sprint(args["action"]) == "start" {
@@ -1284,7 +1305,8 @@ func (a *Agent) describe(ctx context.Context, im tools.Image) (string, error) {
 	if v == nil {
 		return "", fmt.Errorf("no vision model is set")
 	}
-	res, err := v.Client.Complete(ctx, provider.Request{Model: v.Info.ID, Messages: []provider.Message{{Role: "user", Content: parts}}, MaxTokens: v.Info.MaxOutput})
+	res, err := v.Client.Complete(ctx, provider.Request{Model: v.Info.ID, Messages: []provider.Message{{Role: "user", Content: parts}}, MaxTokens: v.Info.MaxOutput,
+		Conv: "vision", ConvLabel: "the picture description", Priority: a.sub == ""})
 	if err != nil {
 		return "", err
 	}
@@ -1439,6 +1461,11 @@ func (a *Agent) child(role string, ui UI) *Agent {
 
 // report runs a subagent's task and returns its last reply.
 func (a *Agent) report(ctx context.Context, task string) (string, error) {
+	defer func() {
+		if c := a.cfg.Main.Client; c != nil {
+			c.Forget(a.convID())
+		}
+	}()
 	if err := a.turn(ctx, Input{Text: task}, true); err != nil {
 		return "", err
 	}
@@ -1667,10 +1694,50 @@ func (a *Agent) logUsage(what string, res *provider.Result) {
 	}
 	d := map[string]any{"prompt": res.Usage.PromptTokens, "completion": res.Usage.CompletionTokens, "cached": res.Usage.CachedTokens, "ttft_ms": res.TTFT.Milliseconds(), "gen_ms": res.GenTime.Milliseconds()}
 	if a.sub != "" {
-		d["agent"] = a.sub
+		d["agent"], d["conv"] = a.sub, a.convID()
 	}
 	if what != "" {
 		d["for"] = what
 	}
 	a.cfg.Log.Event("usage", d)
 }
+
+// convID names this agent's conversation for the server's turn order.
+func (a *Agent) convID() string {
+	if a.sub == "" {
+		return "main"
+	}
+	return fmt.Sprintf("%s-%p", a.sub, a)
+}
+
+// convLabel says what this agent is, for "waiting for its turn" lines.
+func (a *Agent) convLabel() string {
+	if a.sub == "" {
+		return "the main conversation"
+	}
+	return "the " + a.sub
+}
+
+// waitTurnText is the working line while a call waits its turn on a server
+// that keeps one conversation's cache at a time.
+func waitTurnText(holder string) string {
+	if holder == "" {
+		holder = "another agent"
+	}
+	return "Waiting for its turn on the server: " + holder + " is using it (the server keeps one conversation in its cache at a time)"
+}
+
+// turnDone tells the server's turn order that this conversation will not
+// call again soon, so others need not wait out its lease.
+func (a *Agent) turnDone() {
+	a.mu.Lock()
+	c := a.cfg.Main.Client
+	a.mu.Unlock()
+	if c != nil {
+		c.TurnDone(a.convID())
+	}
+}
+
+// waitsOnOthers are tools that wait for other agents or for the person:
+// the agent calling them gives up its turn on the server at once.
+var waitsOnOthers = map[string]bool{"agent": true, "jobs": true, "workflow": true, "ask_user": true, "approve_plan": true}

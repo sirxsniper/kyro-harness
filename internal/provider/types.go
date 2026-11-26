@@ -75,6 +75,15 @@ type Request struct {
 	// token: "headers" when the answer's headers arrive, "ping" for each
 	// keep-alive line (may be nil).
 	OnAlive func(kind string)
+	// Conv names the conversation the call belongs to, so calls to a server
+	// that caches one conversation at a time take turns (see gate.go); ""
+	// waits for nothing. ConvLabel says what it is ("main", "reviewer").
+	Conv, ConvLabel string
+	// Priority goes before other conversations' calls (the main one).
+	Priority bool
+	// OnQueue is told who has the server while this call waits its turn,
+	// and "" when its turn comes (may be nil).
+	OnQueue func(holder string)
 }
 
 // Retry is a new try the client is about to make after a drop.

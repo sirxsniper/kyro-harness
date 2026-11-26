@@ -342,6 +342,8 @@ func summaryRun(t *testing.T, summaryReply string) ([]map[string]json.RawMessage
 	t.Cleanup(srv.Close)
 	ui := &recUI{}
 	a, root := newTestAgent(t, srv.URL, permission.Auto, ui, true)
+	a.cfg.Main.Info.EffortLevels = []string{"low", "medium", "xhigh"}
+	a.SetEffort("xhigh")
 	a.SetContextLimit(16000) // the tool list alone is about 5k
 	for _, f := range []string{"a", "b", "c"} {
 		os.WriteFile(filepath.Join(root, f+".txt"), []byte("MARKER-"+f+"\n"+strings.Repeat(strings.Repeat(f+"-row ", 12)+"\n", 110)), 0o644)
@@ -394,6 +396,10 @@ func TestSummaryRequestReusesTheConversation(t *testing.T) {
 	}
 	if string(bodies[at]["tools"]) != string(bodies[at-1]["tools"]) {
 		t.Fatal("the summary request must send the same tools, or the server reads everything again")
+	}
+	if string(bodies[at]["reasoning_effort"]) != string(bodies[at-1]["reasoning_effort"]) {
+		t.Fatalf("the summary request must ask at the conversation's reasoning level (%s), not %s: the level is part of the cache",
+			bodies[at-1]["reasoning_effort"], bodies[at]["reasoning_effort"])
 	}
 	// Every request before the summary grows the one before it.
 	for i := 1; i < at; i++ {

@@ -566,9 +566,14 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 	m, system, effort := a.cfg.Main, a.cfg.System, a.cfg.Effort
 	a.mu.Unlock()
 	ask := summaryAsk(focus, keptStart(msgs[cut]))
+	// The reasoning level is part of what the server caches: the summary
+	// asked at the conversation's own level is read from the cache, at
+	// another level the whole conversation is read again. The plain-text
+	// fallback is read afresh anyway, so it thinks little.
+	same := effortFor(a.Effort(), m.Info)
 	low := ""
 	if effort != "" {
-		low = effortFor("low", m.Info) // a summary needs little thinking
+		low = effortFor("low", m.Info)
 	}
 	if a.estimate()+estTokens(len(ask))+min(summaryRoom, w/8)+512 <= w {
 		req := provider.Request{
@@ -576,7 +581,8 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 			Messages:  append(append([]provider.Message{{Role: "system", Content: system}}, msgs...), provider.Message{Role: "user", Content: ask}),
 			Tools:     a.toolDefs(),
 			MaxTokens: a.maxTokens(),
-			Effort:    low,
+			Effort:    same,
+			Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.sub == "",
 		}
 		res, err := m.Client.Complete(ctx, req)
 		a.logUsage("compact", res)
@@ -600,6 +606,7 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 		Messages:  append(append([]provider.Message{{Role: "system", Content: system}}, flat...), provider.Message{Role: "user", Content: summaryAsk(focus, "")}),
 		MaxTokens: a.maxTokens(),
 		Effort:    low,
+		Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.sub == "",
 	}
 	res, err := m.Client.Complete(ctx, req)
 	a.logUsage("compact", res)
