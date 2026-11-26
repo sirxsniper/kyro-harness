@@ -8,6 +8,14 @@ tag="${1:?give a version tag, e.g. v0.1.0}"
 dry="${2:-}"
 cd "$(dirname "$0")/.."
 
+# A release is built from the working folder, so it must match the commit the
+# tag will name: refuse when tracked files have changes not committed.
+if [ "$dry" != "--dry" ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "Commit or stash these changes first; the release would not match its tag:" >&2
+  git status --short --untracked-files=no >&2
+  exit 1
+fi
+
 echo "Running the test suite…"
 go vet ./...
 go test ./...
