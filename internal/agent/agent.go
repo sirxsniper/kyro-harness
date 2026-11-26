@@ -214,12 +214,15 @@ type Agent struct {
 	subLimit int
 
 	snapWarned     bool
-	sessionStarted bool            // session_start hooks have run
-	hookSystem     string          // what they added to the system prompt, kept when it is rebuilt
-	pendingSys     string          // the system prompt from the next fresh start; until then changes go as notes
-	sysSeen        string          // the system prompt as the model knows it, notes included
-	sysNote        string          // changes to the system prompt not told yet
-	sysDate        string          // the date the model was last told
+	sessionStarted bool         // session_start hooks have run
+	hookSystem     string       // what they added to the system prompt, kept when it is rebuilt
+	pendingSys     string       // the system prompt from the next fresh start; until then changes go as notes
+	sysSeen        string       // the system prompt as the model knows it, notes included
+	sysNote        string       // changes to the system prompt not told yet
+	sysDate        string       // the date the model was last told
+	noChecksSaid   bool         // the user was told this folder has no checks to run
+	checksKnown    atomic.Int64 // when hasChecks last looked (unix ns), and what it found
+	checksFound    atomic.Bool
 	notes          notesWatch      // when the instruction files last changed
 	nestedSeen     map[string]bool // folders inside the project whose instructions were looked for
 	offered        *tools.Question // choices to show when this turn ends (Bypass)
@@ -467,6 +470,7 @@ func (a *Agent) stats() Stats {
 		s.Phase = ""
 	}
 	s.Unverified = a.state.Unverified()
+	s.NoChecks = s.Unverified && !a.hasChecks()
 	s.CompactAt = a.compactAt()
 	return s
 }
@@ -613,8 +617,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		a.add(msg)
 	}
 	gates := 0
-	cuts := 0         // replies in a row cut off at the output limit
-	reminded := false // the model was told about background work as it tried to finish
+	shotAsked := false // the model was asked once for a screenshot of a changed screen
+	cuts := 0          // replies in a row cut off at the output limit
+	reminded := false  // the model was told about background work as it tried to finish
 	for step := 0; step < a.cfg.MaxSteps; step++ {
 		if err := a.maybeCompact(ctx); err != nil && ctx.Err() == nil {
 			a.ui.Event(Event{Kind: EvNotice, Text: "Could not compact the context: " + err.Error(), Level: "warn"})
@@ -703,11 +708,25 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		if len(res.ToolCalls) == 0 {
 			// While an agent works on a step, its work is not finished: it is
 			// checked when its report comes.
-			if a.sub == "" && !readOnly && a.state.Unverified() && !notVerifiedSaid(res.Content) && gates < 2 && len(a.bg.RunningAgents()) == 0 {
-				gates++
-				a.ui.Event(Event{Kind: EvNotice, Text: "Not done yet: no passing check since the last change. Asking for verify.", Level: "warn"})
-				a.add(provider.Message{Role: "user", Content: gateNote(a.state)})
-				continue
+			// Kyro checks the work itself: the project's own checks run when
+			// the model finishes a change, and a failure goes back to it.
+			if a.sub == "" && !readOnly && a.state.Unverified() && len(a.bg.RunningAgents()) == 0 && ctx.Err() == nil {
+				switch out, note := a.autoCheck(ctx); out {
+				case checkFailed:
+					if gates < 3 {
+						gates++
+						a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: "Checks failed after the change; the model is fixing it."})
+						a.add(provider.Message{Role: "user", Content: note})
+						continue
+					}
+					a.ui.Event(Event{Kind: EvNotice, Level: "warn", Text: "The project's checks still fail after three tries. Tell Kyro how to go on, or look at the failure above."})
+				case checkNeedsShot:
+					if !shotAsked {
+						shotAsked = true
+						a.add(provider.Message{Role: "user", Content: note})
+						continue
+					}
+				}
 			}
 			if a.sub == "" && !readOnly {
 				if note := a.guideFinish(res.Content); note != "" {
@@ -1046,7 +1065,7 @@ func logArgs(args map[string]any) map[string]any {
 // endEvent is the end of a turn as the screen shows it: whether the work is
 // verified, the proof, and the files the turn changed by any means.
 func (a *Agent) endEvent(evidence bool) Event {
-	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), Offer: a.offered, Suggest: a.suggest}
+	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), NoChecks: !a.hasChecks(), Offer: a.offered, Suggest: a.suggest}
 	a.offered, a.suggest = nil, ""
 	if evidence {
 		e.Evidence = append([]string(nil), a.state.Evidence...)

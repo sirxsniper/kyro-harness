@@ -273,7 +273,7 @@ func runPrompt(ctx context.Context, a *agent.Agent, cmds map[string]*commands.Co
 
 // Texts Kyro uses for events the bench counts; the runner test keeps them in step.
 const (
-	noteGate     = "Not done yet:"
+	noteGate     = "Checks failed after the change"
 	noteStepCap  = "Stopped after"
 	dispBadJSON  = "arguments were not valid JSON"
 	dispUnknown  = "unknown tool"
@@ -306,6 +306,12 @@ func (c *collector) Event(e agent.Event) {
 			c.text.Reset()
 		}
 	case agent.EvToolEnd:
+		if e.Auto { // Kyro's own check, not a call of the model's
+			if e.Tool == "verify" && !e.IsError {
+				c.r.VerifyPasses++
+			}
+			return
+		}
 		c.r.ToolCalls++
 		if e.IsError {
 			c.r.ToolErrors++

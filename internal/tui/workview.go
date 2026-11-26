@@ -298,9 +298,9 @@ func (m *model) workSidebar(items []workItem, w, h int) []string {
 			rows = append(rows, spread(runMark(r, m.frame)+" "+sWhite.Render(name)+"  "+sDim.Render(truncate(what, w-24)), sDim.Render(runTime(r)), w-3))
 		case "job":
 			j := it.job
-			mark := sWarn.Render("⚙")
+			mark := sWarn.Render("↻")
 			if !j.Running {
-				mark = sFaint.Render("⚙")
+				mark = sFaint.Render("↻")
 			}
 			rows = append(rows, spread(mark+" "+sWhite.Render(j.Name())+"  "+sDim.Render(truncate(headLine(j.Command), w-22)), sDim.Render(span(j.Age())), w-3))
 		}

@@ -20,7 +20,7 @@ func TestWorkflowPanelShowsSixSteps(t *testing.T) {
 	m.running = true
 	m.activeTool = &agent.Event{Tool: "verify", Summary: "go test ./..."}
 	out := ansi.Strip(m.workflowPanel(wf))
-	for _, want := range []string{"Add pin and unpin", "✓ Plan", "✓ Build", "✓ Review", "✓ Critique", "– Fix", "nothing to fix", "Final checks", "Verify go test ./...", "1m 00s"} {
+	for _, want := range []string{"Add pin and unpin", "✓ Plan", "✓ Build", "✓ Review", "✓ Critique", "– Fix", "nothing to fix", "Final checks", "Checks go test ./...", "1m 00s"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("%q missing:\n%s", want, out)
 		}

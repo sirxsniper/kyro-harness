@@ -49,10 +49,12 @@ type Event struct {
 	Output  string // the tool output (for expanding)
 	IsError bool
 	Sub     string // subagent role when the event comes from a subagent
+	Auto    bool   // a tool Kyro ran by itself (the project's checks), not the model
 	Level   string // notice level: info, warn, error, ok
 	Stats   Stats
 	// TurnEnd details
 	Unverified bool
+	NoChecks   bool // the project has no checks Kyro can run: not checked, not failing
 	Evidence   []string
 	Changed    []snapshot.Change // the files this turn changed, by any means (nil when unknown)
 	// Background is the item an EvBackground event is about.
@@ -77,6 +79,7 @@ type Stats struct {
 	CachePct   int
 	Phase      string // workflow phase, if any
 	Unverified bool
+	NoChecks   bool    // the project has no checks Kyro can run
 	Stage      string  // what is happening before tokens arrive: "snapshot", "waiting"
 	Waiting    string  // while a reply is long in coming: what the server is doing, for the working line
 	TTFT       float64 // seconds to the first token of the last reply

@@ -138,7 +138,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `edit` | Replaces exact text in a file it has read, one change or several in one call (all or none). Typographic quotes and dashes, unusual spaces, spaces at line ends and Windows line ends do not stop a match. Shows a red and green diff, then the language server's report. | edit |
 | `write_file` | Creates a file or replaces all of it. | edit |
 | `run_shell_command` | Runs a command with exit code, output and errors; servers, watchers and long builds run in the background. | run |
-| `verify` | Runs the project's build, tests, lint and type checks. The done gate listens to it. A message from you during a long run pauses it so you are answered first. | helper |
+| `verify` | Runs the project's build, tests, lint and type checks, plus any commands that prove a change. Kyro also runs the project's checks by itself when the model finishes a change. A message from you during a long run pauses it so you are answered first. | helper |
 | `try_checks` | Runs commands as checks in the project, a clean copy of the last commit or a copy under the scratch folder, and reports each exit code; it verifies nothing. Reviewers use it to see a plan's checks fail before the change. Each command is judged as it runs in that folder. | run |
 | `screenshot` | Opens a page in a headless browser and looks at it, at desktop and phone widths. | web |
 | `web_search` | Searches the web through Exa. No key needed. | web |
@@ -188,6 +188,8 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/fork` | Starts a new session from an earlier message (or a copy of all of this one) to try another way; this session stays as it is. |
 | `/name` | Names this session, for `/resume`. |
 | `/copy` | Copies the last reply to the clipboard (over SSH too). |
+| `/btw` | A side question about the conversation, answered apart and kept out of it; it can be asked while Kyro works. |
+| `/skill:<name>` | Sends the message with that skill's instructions, so the model follows it without being asked to look it up. |
 | `/new` | Starts a clean session. |
 | `/reload` | Loads skills, plugins, commands, guides, hooks, MCP servers, the project's notes, memory and permission rules again, and says what changed. The conversation goes on. |
 | `/export` | Saves the conversation as Markdown. |
@@ -232,7 +234,7 @@ Disasters such as `rm -rf /` or wiping a disk are blocked in every mode. Shell c
 
 The first time Kyro opens a folder it asks whether you trust it. Until you do, the folder's own instructions, commands, MCP servers and hooks are left alone.
 
-## Flows and the done gate
+## Flows, and Kyro checking its work
 
 Every task runs in one flow, never two at once:
 
@@ -244,7 +246,7 @@ Every task runs in one flow, never two at once:
 
 **Plans are reviewed before you see them.** Whether it comes from `/plan` or from a workflow's own plan phase, Kyro first has the plan read against the code by a fresh reviewer. The model deals with each finding (fixed in the plan, or rejected there with a reason, and anything only you can decide is asked), then the reviewer checks the fixes. A plan is reviewed and fixed, not critiqued: the critic comes after the build, when there is something to break. You are asked to approve it once it passes, or after three rounds, told what the review still notes.
 
-**The done gate.** Every change marks the work unverified. Only a passing `verify` after the last change clears it, plus a screenshot when a changed file draws a screen. Kyro reminds the model before it can stop, and the screen always shows where the work stands: verified, or not verified and why.
+**Kyro checks its own work.** When the model finishes a change, Kyro runs the project's checks by itself: its build, tests and linter, as a `## Checks` list in KYRO.md names them or as found from the project's files (`go vet` and `go test` for a `go.mod`, the `test`, `lint` and `build` scripts of a `package.json`, `pytest` and so on). They show as one **Checks** line. When they pass, the turn ends with **✓ Checked**; when one fails, the failure goes back to the model to fix and Kyro runs them again, up to three times, and the screen says plainly if they still fail. Nobody has to ask for it. A folder with nothing to run is said once ("no build or tests Kyro can run"), and its turns end with "Not checked"; a changed file that draws a screen also needs a screenshot of it. The model can still run `verify` itself mid-work, with commands that prove a change on top of the project's own.
 
 ## See the work
 

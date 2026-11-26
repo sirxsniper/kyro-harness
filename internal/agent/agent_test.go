@@ -96,9 +96,7 @@ func TestLoopDoneGateAndReasoningKept(t *testing.T) {
 	var seen [][]provider.Message
 	srv := fakeQwen(t, []string{
 		"I'll create it.\n" + call("write_file", map[string]string{"file_path": "hello.txt", "content": "hi"}),
-		"Created hello.txt.", // tries to finish without checking
-		call("verify", map[string]string{}),
-		"Done: hello.txt created, verify passed.",
+		"Created hello.txt.", // finishes: Kyro runs the project's checks itself
 	}, &seen)
 	defer srv.Close()
 	ui := &recUI{}
@@ -109,13 +107,17 @@ func TestLoopDoneGateAndReasoningKept(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(root, "hello.txt")); string(b) != "hi" {
 		t.Fatalf("file not written: %q", b)
 	}
-	if len(seen) != 4 {
-		t.Fatalf("want 4 model calls, got %d", len(seen))
+	if len(seen) != 2 {
+		t.Fatalf("want 2 model calls (the checks pass without asking the model), got %d", len(seen))
 	}
-	// the gate note must be in the third request
-	last := seen[2][len(seen[2])-1]
-	if !strings.Contains(fmt.Sprint(last.Content), "verify") {
-		t.Fatalf("gate note missing: %v", last.Content)
+	ran := false
+	for _, e := range ui.events {
+		if e.Kind == EvToolEnd && e.Tool == "verify" && !e.IsError && strings.Contains(e.Summary, "the project's checks") {
+			ran = true
+		}
+	}
+	if !ran {
+		t.Fatal("Kyro must run the project's checks itself when the model finishes a change")
 	}
 	// reasoning is sent back on assistant turns
 	foundReasoning := false

@@ -181,7 +181,7 @@ func (m *model) statusBar() string {
 		if jobs+agents > 0 {
 			bg := ""
 			if jobs > 0 {
-				bg += sWarn.Render(fmt.Sprintf("⚙ %d", jobs))
+				bg += sWarn.Render(fmt.Sprintf("↻ %d", jobs))
 			}
 			if agents > 0 {
 				bg += " " + sLight.Render(fmt.Sprintf("◇ %d", agents))
@@ -212,13 +212,13 @@ func (m *model) statusBar() string {
 	}
 	var chips []string
 	if jobs > 0 {
-		chips = append(chips, chip("⚙ "+plural1(jobs, "job", "jobs"), cWarn, cWarnBG))
+		chips = append(chips, chip("↻ "+plural1(jobs, "job", "jobs"), cWarn, cWarnBG))
 	}
 	if agents > 0 {
 		chips = append(chips, chip("◇ "+plural1(agents, "agent", "agents"), cLight, cInfoBG))
 	}
-	if s.Unverified {
-		chips = append(chips, chip("unverified", cWarn, cWarnBG))
+	if s.Unverified && !s.NoChecks {
+		chips = append(chips, chip("checks failing", cWarn, cWarnBG))
 	}
 	if len(chips) > 0 {
 		l1 = append(l1, strings.Join(chips, " "))

@@ -11,7 +11,7 @@ kyro bench run --guides off                    # the same without guidance notes
 scripts/measure.sh                             # start-up, memory and prompt size against the targets
 ```
 
-Run it from the repository folder. Each task runs headless inside a fresh git copy (in the system temp folder, or `--work` / `KYRO_BENCH_WORK`), in Bypass mode (full) unless its `meta.json` says otherwise, using the model from your settings. A run records pass or fail, steps, tool calls and tool errors, tool calls read from text, arguments that were not valid JSON, done-gate prompts, the guidance notes given (and which), whether it ended verified, tokens and time. It writes `bench/results/<time>.json` and a Markdown report beside it, compared with the previous result on the tasks both share, and exits with 1 when that pass rate dropped. Results name the model only, never the server.
+Run it from the repository folder. Each task runs headless inside a fresh git copy (in the system temp folder, or `--work` / `KYRO_BENCH_WORK`), in Bypass mode (full) unless its `meta.json` says otherwise, using the model from your settings. A run records pass or fail, steps, tool calls and tool errors, tool calls read from text, arguments that were not valid JSON, how often the project's checks failed and went back to the model, the guidance notes given (and which), whether it ended verified, tokens and time. It writes `bench/results/<time>.json` and a Markdown report beside it, compared with the previous result on the tasks both share, and exits with 1 when that pass rate dropped. Results name the model only, never the server.
 
 To add a task, make a folder `bench/tasks/<name>/`:
 

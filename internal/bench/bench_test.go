@@ -200,21 +200,21 @@ func TestRunTaskCollectsMetrics(t *testing.T) {
 		"write a.txt": {
 			{text: "Writing it.", calls: []provider.ToolCall{native("write_file", `{"file_path": "a.txt", "content": `)}}, // cut-off JSON
 			{text: "Again.\n" + xmlCall("write_file", "file_path", "a.txt", "content", "hello")},                          // read from text
-			{text: "All done."}, // the done gate asks for verify
-			{calls: []provider.ToolCall{native("verify", `{"checks":["test -f a.txt"]}`)}},
-			{text: "Wrote a.txt; verify passed."},
+			{text: "All done."}, // Kyro runs the project's checks: the first fails
+			{text: "Fixed.\n" + xmlCall("write_file", "file_path", "ready", "content", "y")},
+			{text: "Wrote a.txt; checks passed."},
 		},
 	})
 	root := t.TempDir()
 	dir := writeTask(t, root, "metrics", "Please write a.txt with hello.", `{"category":"feature","max_steps":12,"timeout_sec":60}`,
 		`set -e
 [ "$(cat a.txt)" = hello ]
-grep -q "verify passed" "$ANSWER"
+grep -q "checks passed" "$ANSWER"
 [ "$BENCH_VERIFIED" = 1 ] && [ "$BENCH_GATES" = 1 ] && [ "$BENCH_CHANGED" = 1 ]
 [ -f "$TASK_DIR/task.md" ]
 git cat-file -e "$BENCH_BASE"
 echo checked
-`, map[string]string{"README": "start\n"})
+`, map[string]string{"README": "start\n", "KYRO.md": "## Checks\n- test -f a.txt\n- test -f ready\n"})
 	task := loadOne(t, dir)
 	runDir := filepath.Join(t.TempDir(), "metrics")
 	r := RunTask(context.Background(), task, Options{Model: testModel(srv.URL), Keep: true}, runDir)
@@ -225,7 +225,7 @@ echo checked
 	}
 	want := TaskResult{
 		Name: "metrics", Category: "feature", Mode: "full", Pass: true,
-		Steps: 5, ModelCalls: 5, ToolCalls: 3, ToolErrors: 1, TextToolSteps: 1, TextToolCalls: 1, BadJSON: 1,
+		Steps: 5, ModelCalls: 5, ToolCalls: 3, ToolErrors: 1, TextToolSteps: 2, TextToolCalls: 2, BadJSON: 1,
 		GatePrompts: 1, VerifyPasses: 1, Verified: true, Changed: true,
 		PromptTokens: 1000 + 1100 + 1200 + 1300 + 1400, CompletionTokens: 250, CachedTokens: 4500, PeakPrompt: 1400,
 	}
@@ -238,7 +238,7 @@ echo checked
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("metrics\n got %+v\nwant %+v", got, want)
 	}
-	if b, _ := os.ReadFile(filepath.Join(runDir, "answer.txt")); strings.TrimSpace(string(b)) != "Wrote a.txt; verify passed." {
+	if b, _ := os.ReadFile(filepath.Join(runDir, "answer.txt")); strings.TrimSpace(string(b)) != "Wrote a.txt; checks passed." {
 		t.Fatalf("answer.txt: %q", b)
 	}
 	if b, _ := os.ReadFile(filepath.Join(runDir, "check.log")); !strings.Contains(string(b), "checked") {

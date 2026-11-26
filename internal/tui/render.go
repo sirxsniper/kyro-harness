@@ -298,7 +298,7 @@ var toolLabel = map[string]string{
 	"read_file": "Read", "write_file": "Write", "edit": "Edit", "glob": "Find", "grep_search": "Search",
 	"run_shell_command": "Shell", "todo_write": "Tasks", "workflow": "Workflow", "ask_user": "Ask", "approve_plan": "Approve",
 	"web_search": "Web", "web_fetch": "Fetch", "screenshot": "Screenshot",
-	"verify": "Verify", "try_checks": "Try", "save_memory": "Memory", "agent": "Agent", "lsp": "Code", "skill": "Skill", "jobs": "Jobs",
+	"verify": "Checks", "try_checks": "Try", "save_memory": "Memory", "agent": "Agent", "lsp": "Code", "skill": "Skill", "jobs": "Jobs",
 	"session_search": "Recall",
 }
 
@@ -334,7 +334,7 @@ func toolLook(tool string) (string, lipgloss.TerminalColor) {
 	case "todo_write", "workflow":
 		return "☰", cAccent
 	case "jobs":
-		return "⚙", cWarn
+		return "↻", cWarn
 	case "ask_user", "approve_plan":
 		return "?", cWarn
 	case "save_memory":
@@ -497,9 +497,9 @@ func taskLine(l string) string {
 	case strings.HasPrefix(l, "[x] "):
 		return sOK.Render(glyphOK) + " " + sDim.Strikethrough(true).Render(l[4:])
 	case strings.HasPrefix(l, "[>] "):
-		return sAccent.Render("◼") + " " + sBold.Render(l[4:])
+		return sAccent.Render("■") + " " + sBold.Render(l[4:])
 	case strings.HasPrefix(l, "[ ] "):
-		return sDim.Render("☐ " + l[4:])
+		return sDim.Render("□ " + l[4:])
 	}
 	return l
 }

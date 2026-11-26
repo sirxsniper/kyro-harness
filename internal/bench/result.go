@@ -33,7 +33,7 @@ type TaskResult struct {
 	UnknownTools  int      `json:"unknown_tools"`       // calls to tools that do not exist
 	Refused       int      `json:"refused"`             // calls refused because they needed approval
 	Blocked       int      `json:"blocked"`             // calls blocked outright
-	GatePrompts   int      `json:"gate_prompts"`        // times the done gate asked for verify
+	GatePrompts   int      `json:"gate_prompts"`        // times the project's checks failed and went back to the model
 	Guides        int      `json:"guides"`              // guidance notes given
 	GuideIDs      []string `json:"guide_ids,omitempty"` // which guides, in order
 	VerifyPasses  int      `json:"verify_passes"`       // verify calls that passed

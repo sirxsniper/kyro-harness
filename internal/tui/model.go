@@ -218,8 +218,10 @@ type model struct {
 	lastTool      *agent.Event
 	quitArmed     time.Time
 	queued        []string
-	connecting    bool   // the saved model is being connected in the background
-	afterConnect  string // a message sent while connecting, sent once connected
+	turnPrefix    string      // put before the next message for the model (a skill's instructions)
+	sentInput     agent.Input // the last message as it went to the model
+	connecting    bool        // the saved model is being connected in the background
+	afterConnect  string      // a message sent while connecting, sent once connected
 	toolCount     int
 	turnStart     time.Time
 	waiting       []tea.Msg // questions from parallel subagents, shown one at a time
@@ -754,6 +756,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Sequence(cmds...)
 	case editorDoneMsg:
 		return m, m.editorDone(msg)
+	case asideDoneMsg:
+		return m, m.asideDone(msg)
 	case wakeMsg:
 		return m, m.wake()
 	case idleCheckMsg:
@@ -851,7 +855,9 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 			gap := m.spaceFor(kindWork)
 			full := e
 			m.lastTool = &full // ctrl+o shows it whole
-			m.toolCount++
+			if !e.Auto {
+				m.toolCount++ // the model's calls; Kyro's own checks are not counted
+			}
 			ev := slimTool(e) // the printed line keeps only what it draws
 			m.dirty()
 			return tea.Sequence(gap, m.emit(func(w int) string { return renderToolEnd(ev, w, false) }))
@@ -914,10 +920,12 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		switch {
 		case e.Unverified && m.agentAtWork():
 			// an agent is still on the work: it is checked when its report comes
+		case e.Unverified && e.NoChecks:
+			foot = sDim.Render("Not checked · this folder has no build or tests to run")
 		case e.Unverified:
-			foot = sWarn.Render("! Not verified") + sDim.Render(" · files changed since the last passing check · ask Kyro to check it")
+			foot = sWarn.Render("! Checks failing") + sDim.Render(" · the project's checks did not pass after the last change")
 		case len(e.Evidence) > 0:
-			foot = sOK.Render(glyphOK+" Verified") + sDim.Render(" · "+truncate(strings.Join(e.Evidence, " · "), m.width-20))
+			foot = sOK.Render(glyphOK+" Checked") + sDim.Render(" · "+truncate(strings.Join(e.Evidence, " · "), m.width-20))
 		}
 		meta := sDim.Render(turnMeta(m.toolCount, took))
 		var lines []string
@@ -1066,6 +1074,14 @@ func (m *model) startTurn(text string) tea.Cmd { return m.startTurnShown(text, f
 func (m *model) startTurnShown(text string, shown bool) tea.Cmd {
 	m.setSuggest("")
 	in, atts, warns := buildInput(m.o.Root, text)
+	if m.turnPrefix != "" { // a skill chosen with /skill:name
+		body := in.Prompt
+		if body == "" {
+			body = in.Text
+		}
+		in.Prompt, m.turnPrefix = m.turnPrefix+body, ""
+	}
+	m.sentInput = in
 	m.running = true
 	m.agentTurn = true
 	m.started = time.Now()
@@ -1463,6 +1479,7 @@ var sessionCommands = []menuItem{
 	{"fork", "A new session from an earlier message; this one is kept", "SESSION"},
 	{"name", "Name this session, for /resume", "SESSION"},
 	{"copy", "Copy the last reply to the clipboard", "SESSION"},
+	{"btw", "A side question about the conversation; not kept in it", "SESSION"},
 	{"resume", "Open an earlier session", "SESSION"},
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},
 	{"memory", "What Kyro remembers: add, change, delete", "PROJECT"}, {"jobs", "Background jobs and agents", "PROJECT"},
@@ -1490,6 +1507,15 @@ func (m *model) menuItems() []menuItem {
 	for _, s := range sessionCommands {
 		if strings.HasPrefix(s.Name, q) {
 			out = append(out, s)
+		}
+	}
+	if len(q) >= 2 && strings.HasPrefix("skill:", q) || strings.HasPrefix(q, "skill:") {
+		if m.o.Ext != nil {
+			for _, sk := range m.o.Ext.Skills.List() {
+				if name := "skill:" + sk.Name; strings.HasPrefix(name, q) {
+					out = append(out, menuItem{name, sk.Description, "SKILL"})
+				}
+			}
 		}
 	}
 	// The commands people reach for most come first among the matches:

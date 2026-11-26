@@ -22,6 +22,7 @@ func TestResetStartsFromNothing(t *testing.T) {
 	}, &seen)
 	defer srv.Close()
 	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	a.cfg.Checks, a.env.Checks = []string{"false"}, []string{"false"} // a check that fails: the change stays unchecked
 	first, err := session.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,9 @@ func (m *model) slash(text string) tea.Cmd {
 			return m.say("Kyro is working; wait for it to finish or press Esc first.", "warn")
 		}
 		return m.startCommand(c, args)
+	}
+	if strings.HasPrefix(name, "skill:") {
+		return m.startSkill(strings.TrimPrefix(name, "skill:"), args, text)
 	}
 	switch name {
 	case "help", "?":
@@ -133,6 +137,8 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.cmdResume()
 	case "copy":
 		return m.cmdCopy()
+	case "btw":
+		return m.cmdAside(args)
 	case "name", "rename":
 		name := strings.TrimSpace(args)
 		if name == "" {
@@ -681,4 +687,34 @@ func (m *model) deleteSession(path, title string) tea.Cmd {
 		return tea.Sequence(m.say("Deleted “"+truncate(title, 60)+"”.", "ok"), m.cmdResume())
 	}}
 	return nil
+}
+
+// startSkill sends a message with a skill the user chose: its instructions
+// go before the message, so the model follows them without being asked to
+// look the skill up.
+func (m *model) startSkill(name, args, typed string) tea.Cmd {
+	if m.o.Ext == nil {
+		return m.say("No skills are loaded.", "warn")
+	}
+	sk, ok := m.o.Ext.Skills.Find(name)
+	if !ok {
+		var names []string
+		for _, s := range m.o.Ext.Skills.List() {
+			names = append(names, s.Name)
+		}
+		return m.say(fmt.Sprintf("There is no skill named %q. Skills: %s.", name, strings.Join(names, ", ")), "warn")
+	}
+	if m.running {
+		return m.say("Kyro is working; wait for it to finish or press Esc first.", "warn")
+	}
+	res := ext.SkillTool{Skills: m.o.Ext.Skills}.Run(context.Background(), nil, map[string]any{"name": sk.Name})
+	if res.IsError {
+		return m.say(res.Content, "error")
+	}
+	if args == "" {
+		args = "Use this skill as its instructions say."
+	}
+	m.turnPrefix = "[Kyro] The user chose the skill «" + sk.Name + "» for this message; follow it. Its instructions:\n\n" + res.Content + "\n\n"
+	_ = typed
+	return m.startTurn("/skill:" + sk.Name + " " + args)
 }

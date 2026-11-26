@@ -93,7 +93,7 @@ func (m *model) runningPanel(inWorkflow bool) string {
 			if it.Running {
 				jobs++
 			}
-			mark, what = sWarn.Render("⚙"), headLine(it.Command)
+			mark, what = sWarn.Render("↻"), headLine(it.Command)
 			now = "running"
 			if len(it.Tail) > 0 {
 				now = it.Tail[len(it.Tail)-1]

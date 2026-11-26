@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"os"
@@ -163,4 +164,49 @@ func pickLines(body string, from, to int) (string, int) {
 		to = n
 	}
 	return strings.Join(lines[from-1:to], "\n") + "\n", n
+}
+
+// ---- /btw: a side question --------------------------------------------------
+
+type asideDoneMsg struct {
+	question, answer string
+	err              error
+}
+
+// cmdAside asks a side question about the conversation; its answer shows
+// apart and joins neither the conversation nor the model's context. It can
+// be asked while Kyro works.
+func (m *model) cmdAside(q string) tea.Cmd {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return m.say("Ask it after /btw: /btw what was the file with the retry loop?", "info")
+	}
+	a := m.a
+	return tea.Sequence(m.emit(func(w int) string { return renderUserWith(q, "· a side question, not kept", w) }), func() tea.Msg {
+		ans, err := a.Aside(context.Background(), q)
+		return asideDoneMsg{question: q, answer: ans, err: err}
+	})
+}
+
+func (m *model) asideDone(msg asideDoneMsg) tea.Cmd {
+	if msg.err != nil {
+		return m.say("No answer to the side question: "+msg.err.Error(), "warn")
+	}
+	ans := msg.answer
+	return m.emit(func(w int) string {
+		return renderAside(ans, w)
+	})
+}
+
+// renderAside draws a side answer: set apart, so it is not taken for the
+// conversation.
+func renderAside(text string, w int) string {
+	body := renderDoc(text, max(w-6, 20))
+	var b strings.Builder
+	b.WriteString(sDim.Render("  ┌ side answer · not in the conversation") + "\n")
+	for _, l := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
+		b.WriteString(sDim.Render("  │ ") + l + "\n")
+	}
+	b.WriteString(sDim.Render("  └"))
+	return b.String()
 }

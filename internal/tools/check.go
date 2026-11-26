@@ -80,10 +80,10 @@ func DetectChecks(root string) []string {
 	return cs
 }
 
-func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
-	// The project's own checks always run; checks the model names come on
-	// top, never instead: a narrow test of its choosing must not pass the
-	// done gate while the full suite fails.
+// ProjectChecks are the checks every verify runs: the project's own (its
+// KYRO.md list, or found from its files: go.mod, package.json...) and a
+// running workflow's.
+func ProjectChecks(env *Env) []string {
 	checks := append([]string(nil), env.Checks...)
 	if len(checks) == 0 {
 		checks = DetectChecks(env.Root)
@@ -97,6 +97,14 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			}
 		}
 	}
+	return checks
+}
+
+func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
+	// The project's own checks always run; checks the model names come on
+	// top, never instead: a narrow test of its choosing must not pass the
+	// done gate while the full suite fails.
+	checks := ProjectChecks(env)
 	if raw, ok := args["checks"].([]any); ok {
 		for _, c := range raw {
 			s, ok := c.(string)
@@ -204,7 +212,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	case needShot:
 		out.WriteString("\nAll checks passed, but a changed file draws a screen: take a screenshot of it to finish verifying.")
 	case ok:
-		out.WriteString("\nVerified: all checks passed.")
+		out.WriteString("\nAll checks passed.")
 	}
 	return Result{Content: out.String(), Display: countText(len(passed), "check", "checks") + " passed"}
 }
