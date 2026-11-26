@@ -336,13 +336,17 @@ func wfPos(wf *tools.Workflow) (cur int, finished, stopped bool) {
 	if stopped {
 		at = wf.StoppedIn
 	}
+	finished = wf.Phase == "done" && !stopped
 	cur = -1
-	for i, p := range tools.Phases {
+	if finished {
+		cur = len(wfSteps) // past the last step
+	}
+	for i, p := range wfSteps {
 		if p == at {
 			cur = i
 		}
 	}
-	return cur, wf.Phase == "done" && !stopped, stopped
+	return cur, finished, stopped
 }
 
 // phaseMarks is a workflow's phases as marks: ✓ ✓ ● ○ …, with ■ where a
@@ -350,7 +354,7 @@ func wfPos(wf *tools.Workflow) (cur int, finished, stopped bool) {
 func phaseMarks(wf *tools.Workflow) string {
 	cur, finished, stopped := wfPos(wf)
 	var b strings.Builder
-	for i, p := range tools.Phases {
+	for i, p := range wfSteps {
 		switch {
 		case (i < cur || finished) && skipped(wf, p):
 			b.WriteString(sFaint.Render("– "))
@@ -367,7 +371,10 @@ func phaseMarks(wf *tools.Workflow) string {
 	if stopped {
 		return b.String() + " " + sWarn.Render("Stopped in "+phaseName[wf.StoppedIn])
 	}
-	return b.String() + " " + sLight.Render(phaseName[wf.Phase]) + sDim.Render(fmt.Sprintf(" · %d of %d", cur+1, len(tools.Phases)))
+	if finished {
+		return b.String() + " " + sOK.Render("Done")
+	}
+	return b.String() + " " + sLight.Render(phaseName[wf.Phase]) + sDim.Render(fmt.Sprintf(" · %d of %d", cur+1, len(wfSteps)))
 }
 
 func square(state string) string {
@@ -420,9 +427,9 @@ func (m *model) workflowDetail(w, h int) []string {
 			out = append(out, sDim.Render(strings.TrimLeft(l, "# ")))
 		}
 	}
-	out = append(out, "", sWhite.Bold(true).Render("Phases"))
+	out = append(out, "", sWhite.Bold(true).Render("Steps"))
 	live := !finished && !stopped
-	for i, p := range tools.Phases {
+	for i, p := range wfSteps {
 		var in []agent.Run
 		for _, r := range runs {
 			if r.Phase == p {

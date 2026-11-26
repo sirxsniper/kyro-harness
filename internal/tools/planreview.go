@@ -10,11 +10,12 @@ import (
 	"sync"
 )
 
-// Before the user sees a plan, Kyro has it reviewed: a fresh reviewer and a
-// critic go through it against the code (round 1); the model deals with
-// what they found and puts it up again; a final review checks each finding
-// was dealt with and nothing is still missing (round 2, and 3 if needed).
-// Then the user is asked, with anything still open said.
+// Before the user sees a plan, Kyro has it reviewed: a fresh reviewer goes
+// through it against the code; the model fixes what it found and puts it up
+// again; the reviewer checks each finding was dealt with and nothing is
+// still missing (up to 3 rounds). Then the user is asked, with anything
+// still open said. A plan is reviewed and fixed, not critiqued: the critic
+// tries to break the built work, once there is something to break.
 
 // maxPlanRounds is how many review rounds a plan gets before the user sees
 // it whatever the last review says.
@@ -103,10 +104,6 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 		}
 		roles = []string{"reviewer"}
 		tasks := []string{planReviewerTask(plan, text, where, rv.last, round)}
-		if round == 1 {
-			roles = append(roles, "critic")
-			tasks = append(tasks, planCriticTask(plan, text, where))
-		}
 		for i, role := range roles {
 			it, err := env.StartAgent(role, tasks[i])
 			if err != nil {
@@ -164,9 +161,6 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 	}
 	rv.pending, rv.pendingRoles, rv.pendingSum = nil, nil, ""
 	clean := reviewerReady(results[0].report)
-	if round == 1 && len(results) > 1 {
-		clean = clean && criticClean(results[1].report)
-	}
 	var b strings.Builder
 	for _, r := range results {
 		fmt.Fprintf(&b, "%s (agent %d):\n%s\n\n", capital(r.role), r.id, r.report)
@@ -175,14 +169,14 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 	if clean {
 		rv.sum, rv.last = sum, ""
 		if round == 1 {
-			return true, "Reviewed before you see it: a fresh reviewer and a critic found nothing to fix.", Result{}
+			return true, "Reviewed before you see it: a fresh reviewer found nothing to fix.", Result{}
 		}
 		return true, fmt.Sprintf("Reviewed before you see it: %d rounds; the final review found it ready.", round), Result{}
 	}
 	rv.last, rv.lastSum = findings, sum
-	who := "a fresh reviewer and a critic"
+	who := "a fresh reviewer"
 	if round > 1 {
-		who = "a final reviewer, checking the earlier findings"
+		who = "the reviewer again, checking your fixes"
 	}
 	next := "Kyro reviews it once more before it asks the user."
 	if round >= maxPlanRounds {
@@ -199,7 +193,7 @@ func selfReview(rv *planReview, round int, where, again, sum string) (bool, stri
 		rv.sum = sum // the model reviewed it itself
 		return true, "Reviewed before you see it by Kyro's own checklist (no subagent could start).", Result{}
 	}
-	msg := "Before the user sees the plan, review " + where + " yourself (no subagent can start here), as a fresh reviewer would:\n" + planChecklist + "\nThen try to break it: edge cases with no test, failure paths, wrong assumptions about the code, data loss, security, checks that would pass while the work is wrong. Fix what you find in the plan, then " + again + "."
+	msg := "Before the user sees the plan, review " + where + " yourself (no subagent can start here), as a fresh reviewer would:\n" + planChecklist + "\nFix what you find in the plan, then " + again + "."
 	return false, "", Result{Content: msg, Display: "plan review: by the model itself", IsError: true}
 }
 
@@ -224,14 +218,6 @@ func planReviewerTask(plan, text, where, last string, round int) string {
 	return b.String()
 }
 
-func planCriticTask(plan, text, where string) string {
-	s := "Try to break " + where + " before it is built: read it, then the code it touches, and find what it misses or gets wrong. Look for edge cases and failure paths with no test, wrong assumptions about the code (check them by reading or running it), data loss, security, compatibility, performance, steps that conflict, and checks that would pass while the work is wrong. Change nothing. Report each problem: severity, the plan section, what goes wrong, and what the plan should say instead. End with the list, or \"Could not break it\" and what you tried."
-	if plan == "the plan below" {
-		s += "\n\nThe plan:\n" + text
-	}
-	return s
-}
-
 var verdictLine = regexp.MustCompile(`(?im)^[\s*#_>-]*verdict\W*\s*(.*)$`)
 
 // reviewerReady reports a review whose verdict is plainly Ready (not "Ready
@@ -243,11 +229,6 @@ func reviewerReady(report string) bool {
 	}
 	v := strings.ToLower(strings.Trim(m[1], " *_`.:"))
 	return strings.HasPrefix(v, "ready") && !strings.Contains(v, "after") && !strings.Contains(v, "not ready")
-}
-
-// criticClean reports a critique that found nothing.
-func criticClean(report string) bool {
-	return strings.Contains(strings.ToLower(report), "could not break it")
 }
 
 func findingWord(findings string) string {

@@ -356,7 +356,7 @@ func (AgentTool) Run(ctx context.Context, env *Env, args map[string]any) Result 
 			if env.Command != "plan" {
 				again = "advance to build with the plan as result"
 			}
-			return Result{Content: "Not started: Kyro reviews the plan itself. When the plan is written, " + again + ": a fresh reviewer and a critic go through it then, and you get their findings to deal with. Do not start reviewers or critics for the plan yourself.", Display: "Kyro reviews the plan itself", IsError: true}
+			return Result{Content: "Not started: Kyro reviews the plan itself. When the plan is written, " + again + ": a fresh reviewer goes through it then, and you get its findings to fix. A plan is not critiqued: the critic comes after the build. Do not start reviewers or critics for the plan yourself.", Display: "Kyro reviews the plan itself", IsError: true}
 		}
 	}
 	if boolean(args, "background") {

@@ -144,7 +144,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `web_search` | Searches the web through Exa. No key needed. | web |
 | `web_fetch` | Reads a web page as clean text. | web |
 | `todo_write` | Keeps the task list for a small job of 2 to 6 steps. | helper |
-| `workflow` | Moves a big job through plan, build, verify, review, critique, fix, a final test and done. It can start from an approved plan file, and carry checks that every verify runs. | helper |
+| `workflow` | Moves a big job through plan, build (with its tests, until they pass), review, critique, fix and final checks. It can start from an approved plan file, and carry checks that every verify runs. | helper |
 | `approve_plan` | Shows you a plan file and asks you to approve it. Kyro records the approval itself; a plan changed afterwards needs approving again. | helper |
 | `agent` | Hands a task to a subagent with a clean context: a reviewer, a critic or an explorer. It can work in the background while Kyro carries on. | helper |
 | `jobs` | Lists the background jobs and agents, reads a job's latest output or an agent's report, waits for one, or stops it. | helper |
@@ -160,7 +160,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | Command | What it does |
 | --- | --- |
 | `/plan` | Learns the project, asks you what it cannot decide (one question at a time), writes the plan to `.kyro/plans/<name>.md`, has it reviewed and critiqued by fresh subagents and fixed, then asks you to approve it. Writes no code. |
-| `/build` | Builds an approved plan (the one you name, or the latest). Checks the plan for gaps and asks you about each, then runs the workflow: build, verify, review, critique, fix, a final test, done, and adds the result to the plan. |
+| `/build` | Builds an approved plan (the one you name, or the latest). Checks the plan for gaps and asks you about each, then runs the workflow: build, review, critique, fix and final checks, and adds the result to the plan. |
 | `/goal` | Asks what should be true when it is done, agrees exact success criteria with you, then works until every one passes. Kyro runs the criteria on every check, and shortcuts (a weakened test, a hard-coded answer) are ruled out. |
 | `/review` | A fresh-eyes review in a reviewer subagent: a verdict, then findings by severity and kind, each with file:line, what goes wrong, a fix and a confidence. It changes nothing. |
 | `/init` | Writes a `KYRO.md` for the project. |
@@ -177,7 +177,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/model` | Switches the model, or sets the vision and subagent models. |
 | `/mode` | Ask, Auto or Bypass. |
 | `/effort` | The reasoning level, from the model's own list. |
-| `/agents` | How many subagents may run at once (two by default, so a reviewer and a critic work side by side). |
+| `/agents` | How many subagents may run at once (two by default). |
 | `/connect` | Servers, keys and tools, with their state. |
 | `/context` | What fills the context window. |
 | `/compact` | Summarises older turns now. |
@@ -231,9 +231,9 @@ Every task runs in one flow, never two at once:
 
 - **Quick:** a question or a one-step change.
 - **Task list:** 2 to 6 steps, shown and ticked off as they finish.
-- **Workflow:** for big or risky work. Plan, build (with the tests that prove it), verify, review by a fresh-eyes reviewer, critique by a critic that tries to break it, fix what they found, then a final test: the whole suite, the project's checks and the new tests. A failing final test goes back to fix and is tested again, at most three fix rounds, then done. Each phase must finish before the next one starts; review needs a passing verify, and done needs a final test that passed after the last change. The plan needs your approval (recorded by Kyro, so an approved plan file is not asked again), and checks given at the start, such as a goal's success criteria, run on every verify. While a workflow runs, files change only in build and fix, and it moves on only once the agents it started in a phase have reported.
+- **Workflow:** for big or risky work, in six steps: **Plan**, **Build** (the change and the tests that prove it, finished when they pass), **Review** by a fresh-eyes reviewer, **Critique** by a critic that tries to break it, **Fix** what they found, then **Final checks**: the whole suite, the project's checks and the new tests. Failing final checks go back to fix and run again, at most three fix rounds. Each step must finish before the next one starts; review needs a passing verify after the last change, and the end needs final checks that passed after the last change. The panel above the input shows the six steps, what each one is doing and how long it took; what the subagents do stays there and in the work view (Tab), out of the conversation. The plan needs your approval (recorded by Kyro, so an approved plan file is not asked again), and checks given at the start, such as a goal's success criteria, run on every verify. While a workflow runs, files change only in build and fix, and it moves on only once the agents it started in a phase have reported.
 
-**Plans are reviewed before you see them.** Whether it comes from `/plan` or from a workflow's own plan phase, Kyro first has the plan read against the code by a fresh reviewer and a critic. The model deals with each finding (fixed in the plan, or rejected there with a reason, and anything only you can decide is asked), then a final review checks the fixes. You are asked to approve it once it passes, or after three rounds, told what the review still notes.
+**Plans are reviewed before you see them.** Whether it comes from `/plan` or from a workflow's own plan phase, Kyro first has the plan read against the code by a fresh reviewer. The model deals with each finding (fixed in the plan, or rejected there with a reason, and anything only you can decide is asked), then the reviewer checks the fixes. A plan is reviewed and fixed, not critiqued: the critic comes after the build, when there is something to break. You are asked to approve it once it passes, or after three rounds, told what the review still notes.
 
 **The done gate.** Every change marks the work unverified. Only a passing `verify` after the last change clears it, plus a screenshot when a changed file draws a screen. Kyro reminds the model before it can stop, and the screen always shows where the work stands: verified, or not verified and why.
 

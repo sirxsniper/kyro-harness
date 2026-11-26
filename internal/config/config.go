@@ -100,8 +100,8 @@ func (s *Settings) IdleCompact() (minutes, percent int) {
 	return minutes, percent
 }
 
-// DefaultSubagents is how many subagents run at once unless set: two, so a
-// plan's reviewer and critic work side by side.
+// DefaultSubagents is how many subagents run at once unless set: two, so the
+// agents the model starts can work side by side.
 const DefaultSubagents = 2
 
 // Subagents returns the subagent limit (default DefaultSubagents).

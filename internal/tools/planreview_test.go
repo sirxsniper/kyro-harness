@@ -36,29 +36,28 @@ func approve(env *Env) Result {
 	return (ApprovePlan{}).Run(context.Background(), env, map[string]any{"plan_file": ".kyro/plans/x.md"})
 }
 
-// Round 1 (a reviewer and a critic) finds things: the model gets them to
-// deal with; round 2 (a final reviewer, given the earlier findings) finds it
-// ready; then the user is asked, told how it was reviewed.
+// Round 1 (a fresh reviewer, no critic) finds things: the model gets them to
+// deal with; round 2 (the reviewer again, given the earlier findings) finds
+// it ready; then the user is asked, told how it was reviewed.
 func TestPlanReviewRounds(t *testing.T) {
 	env, asked, tasks := reviewEnv(t, map[string][]string{
 		"reviewer": {"Verdict: Ready after fixes\n- Should fix, Tests: nothing covers an empty store.", "Verdict: Ready\nNo findings: the empty store test is in."},
-		"critic":   {"1. High, Changes: delete 0 deletes the newest note.\nThat is the list."},
 	})
 	plan := filepath.Join(env.Root, PlansDir, "x.md")
 	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes.\n"), 0o644)
 	r := approve(env)
-	if !r.IsError || len(*asked) != 0 || !strings.Contains(r.Content, "round 1 of 3: a fresh reviewer and a critic") ||
-		!strings.Contains(r.Content, "Reviewer (agent 1):\nVerdict: Ready after fixes") || !strings.Contains(r.Content, "Critic (agent 2):\n1. High, Changes: delete 0") ||
+	if !r.IsError || len(*asked) != 0 || !strings.Contains(r.Content, "round 1 of 3: a fresh reviewer)") ||
+		!strings.Contains(r.Content, "Reviewer (agent 1):\nVerdict: Ready after fixes") || strings.Contains(r.Content, "Critic") ||
 		!strings.Contains(r.Content, "call approve_plan again") {
 		t.Fatalf("round 1: %s", r.Content)
 	}
-	if !strings.Contains((*tasks)[0], "the plan file .kyro/plans/x.md") || !strings.Contains((*tasks)[1], "Try to break the plan file .kyro/plans/x.md") {
-		t.Fatalf("tasks: %q", *tasks)
+	if len(*tasks) != 1 || !strings.HasPrefix((*tasks)[0], "reviewer: ") || !strings.Contains((*tasks)[0], "the plan file .kyro/plans/x.md") {
+		t.Fatalf("a plan gets a reviewer, no critic: %q", *tasks)
 	}
 	// The model deals with it and puts it up again: one final reviewer.
 	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes.\n## Tests\nEmpty store; delete 0 refused.\n"), 0o644)
 	r = approve(env)
-	if r.IsError || len(*asked) != 1 || len(*tasks) != 3 || !strings.HasPrefix((*tasks)[2], "reviewer: ") || !strings.Contains((*tasks)[2], "nothing covers an empty store") || !strings.Contains((*tasks)[2], "delete 0 deletes the newest note") {
+	if r.IsError || len(*asked) != 1 || len(*tasks) != 2 || !strings.HasPrefix((*tasks)[1], "reviewer: ") || !strings.Contains((*tasks)[1], "nothing covers an empty store") {
 		t.Fatalf("round 2: %+v tasks %q", r, *tasks)
 	}
 	if q := (*asked)[0]; !strings.Contains(q.Text, "Reviewed before you see it: 2 rounds; the final review found it ready.") {
@@ -73,10 +72,9 @@ func TestPlanReviewRounds(t *testing.T) {
 func TestPlanReviewCleanFirstRound(t *testing.T) {
 	env, asked, tasks := reviewEnv(t, map[string][]string{
 		"reviewer": {"**Verdict: Ready**\nNo findings."},
-		"critic":   {"I tried empty and huge input and a missing file. Could not break it."},
 	})
 	os.WriteFile(filepath.Join(env.Root, PlansDir, "x.md"), []byte("# X\n"), 0o644)
-	if r := approve(env); r.IsError || len(*asked) != 1 || len(*tasks) != 2 || !strings.Contains((*asked)[0].Text, "a fresh reviewer and a critic found nothing to fix") {
+	if r := approve(env); r.IsError || len(*asked) != 1 || len(*tasks) != 1 || !strings.Contains((*asked)[0].Text, "a fresh reviewer found nothing to fix") {
 		t.Fatalf("%+v asked %d", r, len(*asked))
 	}
 }
@@ -86,7 +84,6 @@ func TestPlanReviewCleanFirstRound(t *testing.T) {
 func TestPlanReviewStopsAfterThreeRounds(t *testing.T) {
 	env, asked, _ := reviewEnv(t, map[string][]string{
 		"reviewer": {"Verdict: Not ready\n- Blocking: a.", "Verdict: Not ready\n- Blocking: b.", "Verdict: Not ready\n- Blocking: c."},
-		"critic":   {"- Blocking: x."},
 	})
 	plan := filepath.Join(env.Root, PlansDir, "x.md")
 	for i := 1; i <= 3; i++ {
@@ -108,7 +105,6 @@ func TestPlanReviewStopsAfterThreeRounds(t *testing.T) {
 func TestPlanReviewUnchangedAfterThreeRoundsListsWhatIsOpen(t *testing.T) {
 	env, asked, _ := reviewEnv(t, map[string][]string{
 		"reviewer": {"Verdict: Not ready\n- Blocking: a.", "Verdict: Not ready\n- Blocking: b.", "**Verdict:** Ready after fixes — mostly fine\n1. **Should fix**, Tests: `c` is untested.\n2. Minor, Risks: d."},
-		"critic":   {"- Blocking: x."},
 	})
 	plan := filepath.Join(env.Root, PlansDir, "x.md")
 	for i := 1; i <= 3; i++ {
@@ -137,9 +133,6 @@ func TestVerdicts(t *testing.T) {
 		if got := reviewerReady(rep); got != want {
 			t.Errorf("%q: %v", rep, got)
 		}
-	}
-	if !criticClean("... Could not break it: tried a, b.") || criticClean("1. High: crash") {
-		t.Fatal("critic")
 	}
 }
 
@@ -175,7 +168,7 @@ func TestChangeChecksNeedsTheUser(t *testing.T) {
 // Approving the plan again while its workflow runs brings the plan's checks
 // into the workflow.
 func TestReapprovedPlanRefreshesChecks(t *testing.T) {
-	env, _, _ := reviewEnv(t, map[string][]string{"critic": {"Could not break it."}})
+	env, _, _ := reviewEnv(t, nil)
 	plan := filepath.Join(env.Root, PlansDir, "x.md")
 	os.WriteFile(plan, []byte("# X\n## Checks\n- `test \"$(echo a)\" = \"b\"`\n## Risks\n- none\n"), 0o644)
 	start := map[string]any{"action": "start", "plan_file": ".kyro/plans/x.md", "checks": []any{`test "$(echo a)" = "b"`}}
@@ -200,7 +193,7 @@ func TestPlanChecks(t *testing.T) {
 // A plan file approved while a workflow plans is that workflow's plan: the
 // advance to build neither reviews nor asks again.
 func TestPlanFileApprovedDuringThePlanPhase(t *testing.T) {
-	env, asked, tasks := reviewEnv(t, map[string][]string{"critic": {"Could not break it."}})
+	env, asked, tasks := reviewEnv(t, nil)
 	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
 	os.WriteFile(filepath.Join(env.Root, PlansDir, "x.md"), []byte("# X\n## Checks\n- `true`\n"), 0o644)
 	if r := approve(env); r.IsError || !strings.Contains(r.Content, "It is the workflow's plan") {
@@ -232,9 +225,6 @@ func TestPlanReviewWaitEndsWhenTheUserWrites(t *testing.T) {
 		started++
 		mu.Unlock()
 		rep := "Verdict: Ready\nNo findings."
-		if role == "critic" {
-			rep = "Could not break it: tried empty input."
-		}
 		return env.BG.StartAgentWith(AgentStart{Role: role, Task: task, Inline: true}, func(ctx context.Context, p Progress) (string, error) {
 			select {
 			case <-release:
@@ -251,10 +241,10 @@ func TestPlanReviewWaitEndsWhenTheUserWrites(t *testing.T) {
 
 	close(wrote) // the user has written
 	r := approve(env)
-	if !r.IsError || r.Display != "plan review round 1 still running · the user wrote" || !strings.Contains(r.Content, "reviewer (agent 1), critic (agent 2)") || !strings.Contains(r.Content, "answer them first") {
+	if !r.IsError || r.Display != "plan review round 1 still running · the user wrote" || !strings.Contains(r.Content, ": reviewer (agent 1).") || !strings.Contains(r.Content, "answer them first") {
 		t.Fatalf("the wait ends for the user: %s / %s", r.Display, r.Content)
 	}
-	for _, id := range []int{1, 2} {
+	for _, id := range []int{1} {
 		if it, _ := env.BG.Get(id); !it.Running || it.Inline {
 			t.Fatalf("agent %d goes on in the background: %+v", id, it)
 		}
@@ -263,7 +253,7 @@ func TestPlanReviewWaitEndsWhenTheUserWrites(t *testing.T) {
 	env.UserSignal = func() <-chan struct{} { return make(chan struct{}) }
 	close(release)
 	r = approve(env)
-	if started != 2 || r.IsError || len(*asked) != 1 || !strings.Contains((*asked)[0].Text, "a fresh reviewer and a critic found nothing to fix") {
+	if started != 1 || r.IsError || len(*asked) != 1 || !strings.Contains((*asked)[0].Text, "a fresh reviewer found nothing to fix") {
 		t.Fatalf("waited for the same review (%d agents started): %s / %+v", started, r.Content, *asked)
 	}
 }
@@ -279,12 +269,9 @@ func TestPlanChangedDuringAnInterruptedReviewStartsItAgain(t *testing.T) {
 		n := len(tasks)
 		mu.Unlock()
 		return env.BG.StartAgentWith(AgentStart{Role: role, Task: task, Inline: true}, func(ctx context.Context, p Progress) (string, error) {
-			if n <= 2 { // the first round never finishes on its own
+			if n <= 1 { // the first round never finishes on its own
 				<-ctx.Done()
 				return "", ctx.Err()
-			}
-			if role == "critic" {
-				return "Could not break it.", nil
 			}
 			return "Verdict: Ready\nNo findings.", nil
 		}), nil
@@ -300,10 +287,10 @@ func TestPlanChangedDuringAnInterruptedReviewStartsItAgain(t *testing.T) {
 	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes, and say so.\n"), 0o644)
 	env.UserSignal = func() <-chan struct{} { return make(chan struct{}) }
 	r := approve(env)
-	if r.IsError || len(tasks) != 4 {
+	if r.IsError || len(tasks) != 2 {
 		t.Fatalf("a new round 1 for the changed plan (%v): %s", tasks, r.Content)
 	}
-	for _, id := range []int{1, 2} {
+	for _, id := range []int{1} {
 		if it, _ := env.BG.Get(id); it.Running {
 			t.Fatalf("the void round's agent %d was stopped", id)
 		}

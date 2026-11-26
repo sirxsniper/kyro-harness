@@ -97,7 +97,7 @@ type WorkflowTool struct{}
 
 func (WorkflowTool) Name() string { return "workflow" }
 func (WorkflowTool) Description() string {
-	return "Run a big task through plan, build, verify, review, critique, fix, test, done. start (with goal) begins at plan; start with plan_file begins at build from an approved plan; checks given at start run on every verify. advance (with phase and result) moves on when a phase is finished; status shows where you are; stop (with reason) ends it when the user asks, and stops the agents and jobs it started. Not while a task list is open."
+	return "Run a big task through plan, build (with its tests, until verify passes), review, critique, fix and final_checks, then done. start (with goal) begins at plan; start with plan_file begins at build from an approved plan; checks given at start run on every verify. advance (with phase and result) moves on when a phase is finished; status shows where you are; stop (with reason) ends it when the user asks, and stops the agents and jobs it started. Not while a task list is open."
 }
 func (WorkflowTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
@@ -111,17 +111,16 @@ func (WorkflowTool) Schema() map[string]any {
 	})
 }
 
-// nextPhase is the order: verify after the build (back to build when it
-// fails), a review and a critique, the fixes, and a final test before done
-// (back to fix when it fails, at most 3 fix rounds).
+// nextPhase is the order: the build ends when its checks pass; a review and
+// a critique, the fixes (none when they found nothing), and the final checks
+// before done (back to fix when they fail, at most 3 fix rounds).
 var nextPhase = map[string][]string{
-	"plan":     {"build"},
-	"build":    {"verify"},
-	"verify":   {"review", "build"},
-	"review":   {"critique"},
-	"critique": {"fix", "test"},
-	"fix":      {"test"},
-	"test":     {"done", "fix"},
+	"plan":         {"build"},
+	"build":        {"review"},
+	"review":       {"critique"},
+	"critique":     {"fix", "final_checks"},
+	"fix":          {"final_checks"},
+	"final_checks": {"done", "fix"},
 }
 
 func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
@@ -234,6 +233,9 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		}
 		return errResult("from %s you can go to %s, not %q", wf.Phase, strings.Join(allowed, " or "), to)
 	}
+	if result == "" && to == "done" {
+		result = "The final checks passed." // what done needs is checked below
+	}
 	if result == "" {
 		return errResult("give the result of the %s phase", wf.Phase)
 	}
@@ -264,16 +266,14 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		if !strings.EqualFold(ans, "Approve") {
 			return Result{Content: "The user did not approve the plan. Their answer: " + ans + "\nRevise the plan and advance again.", Display: "plan sent back", IsError: true}
 		}
-	case wf.Phase == "verify" && to == "review" && s.ChangedSince(wf.PhaseStart["verify"]):
-		return errResult("files changed in the verify phase, which only checks: advance to build with what you changed and why, then verify again")
-	case wf.Phase == "critique" && to == "test" && s.ChangedSince(wf.PhaseStart["review"]):
-		return errResult("files changed in the review or the critique, which change nothing: advance to fix with what you changed and why, then test")
 	case to == "review" && s.Unverified():
-		return errResult("verify has not passed since the last change; run the verify tool (and a screenshot for screen changes) first")
-	case to == "done" && s.ChangedSince(wf.PhaseStart["test"]):
-		return errResult("files changed in the test phase, which only tests: advance to fix with what you changed and why, then test again")
-	case to == "done" && (s.Unverified() || !s.PassedSince(wf.PhaseStart["test"])):
-		return errResult("the final test has not passed: run verify in the test phase, after the last change; if it fails, go to fix")
+		return errResult("the build is not finished: the verify tool has not passed since the last change. Run it (the plan's checks, the project's and the tests you added; a screenshot for a screen change), fix what fails, then advance")
+	case wf.Phase == "critique" && to == "final_checks" && s.ChangedSince(wf.PhaseStart["review"]):
+		return errResult("files changed in the review or the critique, which change nothing: advance to fix with what you changed and why, then run the final checks")
+	case to == "done" && s.ChangedSince(wf.PhaseStart["final_checks"]):
+		return errResult("files changed in the final checks, which only check: advance to fix with what you changed and why, then run the final checks again")
+	case to == "done" && (s.Unverified() || !s.PassedSince(wf.PhaseStart["final_checks"])):
+		return errResult("the final checks have not passed: run verify in final_checks, after the last change; if it fails, go to fix")
 	case to == "fix" && wf.Round >= 3:
 		return errResult("three fix rounds are used up; stop and tell the user what is still failing and why")
 	}
@@ -492,7 +492,7 @@ func planChecks(plan string) []string {
 var changePhases = map[string]bool{"build": true, "fix": true, "done": true}
 
 // heldByPhase refuses a change to a file while the workflow is in a phase
-// that changes nothing (plan, verify, review, critique, test), and says
+// that changes nothing (plan, review, critique, final_checks), and says
 // which phase to go to. Plan files are the plan's own record and are not
 // held.
 func heldByPhase(env *Env, path string) (Result, bool) {
@@ -501,25 +501,21 @@ func heldByPhase(env *Env, path string) (Result, bool) {
 		return Result{}, false
 	}
 	next := "fix"
-	switch wf.Phase {
-	case "plan":
+	if wf.Phase == "plan" {
 		next = "build (with the plan as result)"
-	case "verify":
-		next = "build"
 	}
 	return errResult("the workflow is in the %s phase, which changes no files. Note what to change, advance to %s, then change it.", wf.Phase, next), true
 }
 
 // phaseHint is what the model is told as each phase begins.
 var phaseHint = map[string]string{
-	"plan":     "Read what you need (read-only): the code involved, how it is called, its tests. Ask the user (ask_user, one question at a time) what the code and sensible defaults cannot decide. Then advance to build with the plan as result: the goal, each file to change and how, the tests to add or update, and the checks that will prove it works. When you advance, Kyro itself has the plan reviewed by a fresh reviewer and a critic before the user approves it (do not start reviewers or critics for the plan yourself): deal with what they find and advance again; a final review checks the fixes.",
-	"build":    "Make the changes in the plan, nothing more: the smallest change that does the job, in the project's style. Read each file before changing it. Write or update the tests that prove the change. Run the code as you go.",
-	"verify":   "Change no files in this phase. Run the verify tool with the checks that prove this change (the project's own checks and the workflow's run too); take a screenshot if a changed file draws a screen. When it passes, advance to review; when it fails, advance to build and fix what failed. A check that cannot work as written (a typo in the command) changes only with the user's approval: fix it in the plan file and call approve_plan, or use action checks with the reason; never to make failing work pass.",
-	"review":   "Get a fresh-eyes review: use the agent tool with role reviewer and give it the goal, the plan and the changed files. Without subagents, review the diff yourself against the plan, hunk by hunk. Change nothing in this phase: findings are fixed in fix. Then advance to critique.",
-	"critique": "Try to break it: use the agent tool with role critic and give it the same. Without subagents, try it yourself: bad and huge input, edge cases, failure paths, security, speed. Change nothing in this phase. Then advance to fix with the findings to fix, or to test if there are none.",
-	"fix":      "Take each finding from the review and the critique in turn: fix it, or reject it and say why. Fix the cause, not the symptom. Never weaken, skip or delete a test or a check to make it pass, and never special-case what a check looks for. Then advance to test.",
-	"test":     "Run the final test with verify: the whole suite, the project's checks, the workflow's checks and the tests added for this change, and a screenshot for a screen change. Change nothing in this phase. When everything passes, advance to done; when anything fails or is missing, advance to fix (at most 3 fix rounds in all).",
-	"done":     "Write the closing summary: what was done, the checks that passed, the findings fixed and the ones rejected with why, and anything not done.",
+	"plan":         "Read what you need (read-only): the code involved, how it is called, its tests. Ask the user (ask_user, one question at a time) what the code and sensible defaults cannot decide. Then advance to build with the plan as result: the goal, each file to change and how, the tests to add or update, and the checks that will prove it works. When you advance, Kyro itself has the plan reviewed by a fresh reviewer before the user approves it (do not start reviewers for the plan yourself): fix what it finds and advance again; it checks your fixes.",
+	"build":        "Make the changes in the plan, nothing more: the smallest change that does the job, in the project's style. Read each file before changing it. Write or update the tests that prove the change and run them as you go. The build is finished when the verify tool passes after your last change (the plan's checks, the project's own and the tests you added), with a screenshot when a changed file draws a screen; then advance to review. A check that cannot work as written (a typo in the command) changes only with the user's approval: fix it in the plan file and call approve_plan, or use action checks with the reason; never to make failing work pass.",
+	"review":       "Get a fresh-eyes review: use the agent tool with role reviewer and give it the goal, the plan and the changed files. Without subagents, review the diff yourself against the plan, hunk by hunk. Change nothing in this phase: findings are fixed in fix. Then advance to critique with the findings.",
+	"critique":     "Try to break it: use the agent tool with role critic and give it the same. Without subagents, try it yourself: bad and huge input, edge cases, failure paths, security, speed. Change nothing in this phase. Then advance to fix with the findings of the review and the critique to fix, or to final_checks if there are none.",
+	"fix":          "Take each finding from the review and the critique in turn: fix it, or reject it and say why. Fix the cause, not the symptom. Never weaken, skip or delete a test or a check to make it pass, and never special-case what a check looks for. Then advance to final_checks.",
+	"final_checks": "Run the final checks with verify: the whole suite, the project's checks, the workflow's checks and the tests added for this change, and a screenshot for a screen change. Change nothing in this phase. When everything passes, advance to done; when anything fails or is missing, advance to fix (at most 3 fix rounds in all).",
+	"done":         "Write the closing summary: what was done, the checks that passed, the findings fixed and the ones rejected with why, and anything not done.",
 }
 
 // ---- ask_user -----------------------------------------------------------------

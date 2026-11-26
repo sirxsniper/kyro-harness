@@ -668,6 +668,12 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		}
 	case agent.EvToolEnd:
 		m.activeTool = nil
+		if e.Sub != "" {
+			// A subagent's steps stay with it: the workflow panel shows what
+			// it is on, the work view (Tab) every step. The conversation
+			// gets its report, as the agent tool's result.
+			return nil
+		}
 		ev := e
 		m.lastTool = &ev
 		m.toolCount++
@@ -681,6 +687,9 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		}
 		m.stats = e.Stats
 	case agent.EvNotice:
+		if e.Sub != "" && (e.Level == "info" || e.Level == "ok" || e.Level == "") {
+			return nil // a subagent's own news ("started with a clean context") is in the work view
+		}
 		return m.emit(func(w int) string { return renderNotice(e, w) })
 	case agent.EvGuide:
 		m.guidesGiven[e.Summary]++

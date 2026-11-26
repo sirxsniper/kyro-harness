@@ -2,10 +2,12 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -204,7 +206,19 @@ func (m *model) tasksPanelLines(todos []tools.Todo, inner int) []string {
 	return lines
 }
 
-var phaseName = map[string]string{"plan": "Plan", "build": "Build", "verify": "Verify", "review": "Review", "critique": "Critique", "fix": "Fix", "test": "Test", "done": "Done"}
+var phaseName = map[string]string{"plan": "Plan", "build": "Build", "review": "Review", "critique": "Critique", "fix": "Fix", "final_checks": "Final checks", "done": "Done"}
+
+// wfSteps are the steps a workflow shows: its phases but done, which is
+// where it ends.
+var wfSteps = func() []string {
+	var out []string
+	for _, p := range tools.Phases {
+		if p != "done" {
+			out = append(out, p)
+		}
+	}
+	return out
+}()
 
 // plainText is a line of the model's Markdown without its code marks, for a
 // title drawn in one style.
@@ -222,14 +236,9 @@ func skipped(wf *tools.Workflow, p string) bool {
 // phaseChips draws the phases in order: done, current, still to come. It
 // folds to marks only when the full names do not fit.
 func phaseChips(wf *tools.Workflow, width int) string {
-	cur := -1
-	for i, p := range tools.Phases {
-		if p == wf.Phase {
-			cur = i
-		}
-	}
+	cur, _, _ := wfPos(wf)
 	var parts []string
-	for i, p := range tools.Phases {
+	for i, p := range wfSteps {
 		name := phaseName[p]
 		switch {
 		case i < cur && skipped(wf, p):
@@ -247,7 +256,7 @@ func phaseChips(wf *tools.Workflow, width int) string {
 		return full
 	}
 	var marks strings.Builder
-	for i, p := range tools.Phases {
+	for i, p := range wfSteps {
 		switch {
 		case i < cur && skipped(wf, p):
 			marks.WriteString(sFaint.Render("–"))
@@ -259,56 +268,107 @@ func phaseChips(wf *tools.Workflow, width int) string {
 			marks.WriteString(sFaint.Render("○"))
 		}
 	}
-	return marks.String() + "  " + sLight.Bold(true).Render(phaseName[wf.Phase]) + sDim.Render(fmt.Sprintf(" · %d of %d", cur+1, len(tools.Phases)))
+	return marks.String() + "  " + sLight.Bold(true).Render(phaseName[wf.Phase]) + sDim.Render(fmt.Sprintf(" · %d of %d", cur+1, len(wfSteps)))
 }
 
 func (m *model) workflowPanel(wf *tools.Workflow) string {
 	inner := max(m.width-6, 30)
-	stats := sWhite.Render("Workflow ") + sDim.Render(span(wfElapsed(wf)))
+	stats := sDim.Render(span(wfElapsed(wf)))
 	if t := m.a.WorkflowTokens(); t > 0 {
-		stats += "   " + sWhite.Bold(true).Render(kfmt(int(t))) + sDim.Render(" tokens")
+		stats += sDim.Render(" · ") + sWhite.Render(kfmt(int(t))) + sDim.Render(" tokens")
 	}
-	if wf.Round > 0 {
-		stats += sDim.Render(fmt.Sprintf("   fix round %d of 3", wf.Round))
+	hint := sFaint.Render("tab: the work")
+	title := sWhite.Bold(true).Render(truncate(plainText(wf.Goal), max(inner-lipgloss.Width(stats)-lipgloss.Width(hint)-6, 20))) + "   " + stats
+	lines := []string{spread(title, hint, inner)}
+	if m.height > 0 && m.height < 26 { // a short window: the steps on one line
+		return panel(append(lines, phaseChips(wf, inner)), m.width)
 	}
-	title := sAccent.Render("●") + " " + sWhite.Bold(true).Render(truncate(plainText(wf.Goal), max(inner-lipgloss.Width(stats)-24, 20))) + "   " + stats
-	lines := []string{spread(title, sFaint.Render("tab: the work"), inner), phaseChips(wf, inner)}
-	// the agents of this phase, with their tokens and time
-	var rows []string
-	for _, r := range m.a.Runs() {
-		if r.Phase != wf.Phase || r.Started.Before(wf.Started) {
-			continue
+	cur, _, _ := wfPos(wf)
+	for i, p := range wfSteps {
+		var mark, name, detail, took string
+		start, ran := wf.PhaseStart[p]
+		switch {
+		case i < cur && skipped(wf, p):
+			mark, name, detail = sFaint.Render("–"), sFaint.Render(phaseName[p]), sFaint.Render("nothing to fix")
+		case i < cur:
+			mark, name = sOK.Render(glyphOK), sWhite.Render(phaseName[p])
+			detail = sDim.Render(truncate(stepResult(wf, p), inner/2))
+			if end, ok := wf.PhaseEnd[p]; ok && ran && end.Sub(start) >= time.Second {
+				took = sDim.Render(span(end.Sub(start))) // an approved plan file took no time here
+			}
+		case i == cur:
+			mark, name = sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)]), sLight.Bold(true).Render(phaseName[p])
+			detail = m.stepNow(wf, p, inner/2+inner/6)
+			if ran {
+				took = sLight.Render(span(time.Since(start)))
+			}
+		default:
+			mark, name = sFaint.Render("○"), sFaint.Render(phaseName[p])
 		}
-		what := headLine(r.Task)
-		if r.Activity != "" {
-			what = r.Activity
-		}
-		name := sWhite.Render(r.Role)
-		if r.State == "running" {
-			name = sLight.Render(r.Role)
-		}
-		left := runMark(r, m.frame) + " " + name + sDim.Render(" · "+truncate(what, inner/2))
-		rows = append(rows, spread(left, sWhite.Render(fmt.Sprintf("%7s  %7s", kfmt(int(r.Tokens)), runTime(r))), inner))
-	}
-	if len(rows) > 3 {
-		rows = rows[len(rows)-3:]
-	}
-	if len(rows) > 0 {
-		lines = append(lines, sFaint.Render(strings.Repeat("─", inner)))
-		lines = append(lines, rows...)
-	} else if at := m.activeTool; at != nil && m.running {
-		who := "main"
-		if at.Sub != "" {
-			who = at.Sub
-		}
-		d := ""
-		if !m.toolStart.IsZero() {
-			d = span(time.Since(m.toolStart))
-		}
-		row := spread(sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])+" "+sLight.Render(who)+sDim.Render(" · "+label(at.Tool)+" ")+truncate(at.Summary, inner/2), sLight.Render(d), inner)
-		lines = append(lines, row)
+		row := mark + " " + name + strings.Repeat(" ", max(14-lipgloss.Width(name), 1)) + detail
+		lines = append(lines, spread(row, took, inner))
 	}
 	return panel(lines, m.width)
+}
+
+// stepResult is a finished step's result in a few words: the approved plan,
+// else the first line of what the step reported.
+func stepResult(wf *tools.Workflow, p string) string {
+	if p == "plan" {
+		if wf.PlanFile != "" {
+			return "approved · " + filepath.Base(wf.PlanFile)
+		}
+		return "approved"
+	}
+	return strings.TrimLeft(plainText(headLine(wf.Results[p])), "#*- ")
+}
+
+// stepNow says what the current step is doing: its agents (what each one
+// is on, and its tokens), else the main agent's tool, its thinking or its
+// writing.
+func (m *model) stepNow(wf *tools.Workflow, p string, width int) string {
+	var running []agent.Run
+	for _, r := range m.a.Runs() {
+		if r.Phase == p && r.State == "running" && !r.Started.Before(wf.PhaseStart[p]) {
+			running = append(running, r)
+		}
+	}
+	round := ""
+	if wf.Round > 1 && (p == "fix" || p == "final_checks") {
+		round = fmt.Sprintf("round %d of 3 · ", wf.Round)
+	}
+	if len(running) > 0 {
+		r := running[len(running)-1]
+		what := r.Activity
+		if what == "" {
+			what = "starting"
+		}
+		who := r.Role
+		if len(running) > 1 {
+			who = fmt.Sprintf("%d agents · %s", len(running), r.Role)
+		}
+		toks := ""
+		if r.Tokens > 0 {
+			toks = sDim.Render(" · " + kfmt(int(r.Tokens)) + " tokens")
+		}
+		return sDim.Render(round) + sLight.Render(who) + sDim.Render(" · "+truncate(untab(what), max(width-lipgloss.Width(who)-12, 10))) + toks
+	}
+	switch {
+	case m.ask != nil:
+		return sDim.Render(round) + sWarn.Render("waiting for your answer")
+	case m.perm != nil:
+		return sDim.Render(round) + sWarn.Render("waiting for your permission")
+	case m.activeTool != nil && m.running:
+		t := m.activeTool
+		return sDim.Render(round+label(t.Tool)+" ") + sLight.Render(truncate(t.Summary, max(width-14, 10)))
+	case m.thinking:
+		return sDim.Render(round + "thinking")
+	case m.live.Len() > 0:
+		return sDim.Render(round + "writing")
+	case m.running:
+		return sDim.Render(round + "working")
+	}
+	return sDim.Render(strings.TrimSuffix(round, " · "))
 }
 
 // changePreview shows what an edit or write would change, for the

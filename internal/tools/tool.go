@@ -220,8 +220,8 @@ type Todo struct {
 	Ended   time.Time `json:"-"`      // when it was completed
 }
 
-// Phase names of a workflow, in order.
-var Phases = []string{"plan", "build", "verify", "review", "critique", "fix", "test", "done"}
+// Phase names of a workflow, in order. done is where it ends, not a step.
+var Phases = []string{"plan", "build", "review", "critique", "fix", "final_checks", "done"}
 
 // Workflow is a running workflow.
 type Workflow struct {

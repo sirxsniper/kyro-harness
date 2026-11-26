@@ -193,7 +193,7 @@ func TestAgentDetailKeepsItsFiguresAndSaysItIsThinking(t *testing.T) {
 		Mode: permission.Full, Headless: true, TmpDir: t.TempDir(), MemDir: t.TempDir(),
 	}, NewBridge())
 	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
-	r := agent.Run{Role: "critic", Task: "Try to break the change.", Phase: "verify", BgID: 6, State: "running", Started: time.Now().Add(-6 * time.Second), Tokens: 1200}
+	r := agent.Run{Role: "critic", Task: "Try to break the change.", Phase: "review", BgID: 6, State: "running", Started: time.Now().Add(-6 * time.Second), Tokens: 1200}
 	for _, w := range []int{120, 70, 50} {
 		out := ansi.Strip(strings.Join(m.agentDetail(r, w, 30), "\n"))
 		if !strings.Contains(out, "agent 6") || !strings.Contains(out, "1k tokens") || !strings.Contains(out, "0 tools · ") {
@@ -213,14 +213,14 @@ func TestAgentDetailKeepsItsFiguresAndSaysItIsThinking(t *testing.T) {
 // A stopped workflow shows where it stopped, never as done.
 func TestStoppedWorkflowReadsAsStopped(t *testing.T) {
 	now := time.Now()
-	wf := &tools.Workflow{Goal: "Add pin", Phase: "done", Stopped: "the user asked", StoppedIn: "verify", Started: now.Add(-time.Minute),
-		PhaseStart: map[string]time.Time{"plan": now.Add(-time.Minute), "build": now.Add(-50 * time.Second), "verify": now.Add(-10 * time.Second)},
-		PhaseEnd:   map[string]time.Time{"plan": now.Add(-50 * time.Second), "build": now.Add(-10 * time.Second), "verify": now, "done": now}}
+	wf := &tools.Workflow{Goal: "Add pin", Phase: "done", Stopped: "the user asked", StoppedIn: "review", Started: now.Add(-time.Minute),
+		PhaseStart: map[string]time.Time{"plan": now.Add(-time.Minute), "build": now.Add(-50 * time.Second), "review": now.Add(-10 * time.Second)},
+		PhaseEnd:   map[string]time.Time{"plan": now.Add(-50 * time.Second), "build": now.Add(-10 * time.Second), "review": now, "done": now}}
 	marks := ansi.Strip(phaseMarks(wf))
-	if marks != "✓ ✓ ■ ○ ○ ○ ○ ○  Stopped in Verify" {
+	if marks != "✓ ✓ ■ ○ ○ ○  Stopped in Review" {
 		t.Fatalf("marks: %q", marks)
 	}
-	if d := ansi.Strip(phaseDivider("stopped · verify · 2 agents stopped", 80)); !strings.HasPrefix(d, "── ■ Workflow stopped in Verify ── 2 agents stopped ─") || lipgloss.Width(d) > 80 {
+	if d := ansi.Strip(phaseDivider("stopped · review · 2 agents stopped", 80)); !strings.HasPrefix(d, "── ■ Workflow stopped in Review ── 2 agents stopped ─") || lipgloss.Width(d) > 80 {
 		t.Fatalf("divider: %q", d)
 	}
 	srv := fakeServer()
@@ -234,7 +234,7 @@ func TestStoppedWorkflowReadsAsStopped(t *testing.T) {
 	m.work = &workView{}
 	for _, w := range []int{100, 60} {
 		out := ansi.Strip(strings.Join(m.workflowDetail(w, 60), "\n"))
-		for _, want := range []string{"■ Add pin", "Stopped in Verify · the user asked", "stopped", "main · stopped here"} {
+		for _, want := range []string{"■ Add pin", "Stopped in Review · the user asked", "stopped", "main · stopped here"} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("width %d: missing %q:\n%s", w, want, out)
 			}
