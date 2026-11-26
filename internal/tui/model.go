@@ -123,6 +123,7 @@ type askState struct {
 	q      tools.Question
 	shown  time.Time
 	reply  chan string
+	offer  bool // choices shown after a turn: the pick is sent as the user's message
 	sel    int
 	typing bool
 	text   string // kept for tests; the field holds the typed answer
@@ -215,23 +216,24 @@ type model struct {
 	toolStart     time.Time
 	sized         bool
 	resizeSeq     int
-	mention       mentionState   // the @ file list
-	turnAt        map[int]int    // agent turn → where its user line starts in printed (counting dropped blocks)
-	dropped       int            // blocks dropped from the front of printed
-	drawnWidth    int            // the width everything on screen was drawn at
-	drawnHeight   int            // the height the last full redraw filled
-	guidesGiven   map[string]int // guidance notes given this session, by guide
-	lastActive    time.Time      // the last key, message or turn, for compacting when idle
-	idleGen       int            // the idle wait that is current
-	idleCompact   bool           // the compaction running is the idle one
-	onScreen      int            // rows printed since the screen was last cleared
-	viewTop       int            // rows of the window above the input area, as the renderer lays them out
-	viewSeen      int            // onScreen when viewTop was last worked out
-	lastReflow    time.Time      // the last full redraw
-	escAt         time.Time      // the last Esc while idle, for Esc Esc → /rewind
-	statusGen     int            // the status command loop that is current
-	statusText    string         // the status command's last line
-	lastKind      spaceKind      // the model's words or its work, last printed: a turn between them gets a blank line
+	mention       mentionState    // the @ file list
+	turnAt        map[int]int     // agent turn → where its user line starts in printed (counting dropped blocks)
+	dropped       int             // blocks dropped from the front of printed
+	drawnWidth    int             // the width everything on screen was drawn at
+	drawnHeight   int             // the height the last full redraw filled
+	guidesGiven   map[string]int  // guidance notes given this session, by guide
+	lastActive    time.Time       // the last key, message or turn, for compacting when idle
+	idleGen       int             // the idle wait that is current
+	idleCompact   bool            // the compaction running is the idle one
+	onScreen      int             // rows printed since the screen was last cleared
+	viewTop       int             // rows of the window above the input area, as the renderer lays them out
+	viewSeen      int             // onScreen when viewTop was last worked out
+	lastReflow    time.Time       // the last full redraw
+	escAt         time.Time       // the last Esc while idle, for Esc Esc → /rewind
+	statusGen     int             // the status command loop that is current
+	statusText    string          // the status command's last line
+	lastKind      spaceKind       // the model's words or its work, last printed: a turn between them gets a blank line
+	offer         *tools.Question // choices the turn left, shown once it is over
 }
 
 // spaceKind is what was last printed, for the space between the model's
@@ -612,8 +614,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case next != "":
 			cmds = append(cmds, m.startTurn(next))
 		default:
-			cmds = append(cmds, m.armIdle(), m.wakeSoon())
+			cmds = append(cmds, m.armIdle(), m.wakeSoon(), m.openOffer())
 		}
+		m.offer = nil // a message already on its way is the answer
 		return m, tea.Sequence(cmds...)
 	case wakeMsg:
 		return m, m.wake()
@@ -736,6 +739,9 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		})
 	case agent.EvTurnEnd:
 		m.stats = m.a.Stats()
+		if e.Offer != nil {
+			m.offer = e.Offer
+		}
 		// What was streamed comes first, then why it stopped, then the
 		// turn's closing lines.
 		var first []tea.Cmd
@@ -1419,13 +1425,12 @@ func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 		switch msg.Type {
 		case tea.KeyEnter:
 			if t := strings.TrimSpace(a.field.Value()); t != "" {
-				m.answerAsk(t)
+				return m.answerAsk(t)
 			}
 			return nil
 		case tea.KeyEsc:
-			if len(a.q.Options) == 0 {
-				m.answerAsk("(the user did not answer; use a sensible default and say which)")
-				return nil
+			if len(a.q.Options) == 0 || a.offer {
+				return m.answerAsk(noAnswer)
 			}
 			a.typing = false
 			a.field.Blur()
@@ -1442,10 +1447,10 @@ func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 	case "down", "j":
 		a.sel = clampSel(a.sel+1, n)
 	case "esc":
-		m.answerAsk("(the user did not answer; use a sensible default and say which)")
+		return m.answerAsk(noAnswer)
 	case "enter":
 		if a.sel < len(a.q.Options) {
-			m.answerAsk(a.q.Options[a.sel])
+			return m.answerAsk(a.q.Options[a.sel])
 		} else {
 			a.typing = true
 			return a.field.Focus()
@@ -1454,7 +1459,7 @@ func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 		if len(s) == 1 && s[0] >= '1' && s[0] <= '9' {
 			i := int(s[0] - '1')
 			if i < len(a.q.Options) {
-				m.answerAsk(a.q.Options[i])
+				return m.answerAsk(a.q.Options[i])
 			} else if i == len(a.q.Options) {
 				a.sel, a.typing = i, true
 				return a.field.Focus()
@@ -1464,13 +1469,39 @@ func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
-func (m *model) answerAsk(s string) {
+// noAnswer is what a question closed with Esc answers.
+const noAnswer = "(the user did not answer; use a sensible default and say which)"
+
+// answerAsk answers the open question. Choices shown after a turn are no
+// question anyone waits on: a pick is sent as the user's message, Esc only
+// closes them.
+func (m *model) answerAsk(s string) tea.Cmd {
 	if m.ask == nil {
-		return
+		return nil
+	}
+	if m.ask.offer {
+		m.ask = nil
+		if s == noAnswer {
+			return nil
+		}
+		return m.startTurn(s)
 	}
 	m.ask.reply <- s
 	m.ask = nil
 	m.nextQuestion()
+	return nil
+}
+
+// openOffer shows the choices the last turn left, when nothing else is open.
+func (m *model) openOffer() tea.Cmd {
+	q := m.offer
+	m.offer = nil
+	if q == nil || m.ask != nil || m.perm != nil || m.running {
+		return nil
+	}
+	m.ask = newAsk(*q, nil)
+	m.ask.offer = true
+	return m.alertAsk(truncate(q.Text, 120))
 }
 
 // viewAsk is the question box: a label, the question, the choices with
@@ -1519,10 +1550,15 @@ func (m *model) viewAsk() string {
 		a.field.Width = max(inner-4, 10)
 		b.WriteString("\n" + sAccent.Render("› ") + a.field.View() + "\n")
 		hint := "enter send · esc back to the choices"
-		if len(a.q.Options) == 0 {
+		switch {
+		case a.offer:
+			hint = "enter sends it as your message · esc closes"
+		case len(a.q.Options) == 0:
 			hint = "enter send · esc skip"
 		}
 		b.WriteString(sDim.Render(hint))
+	} else if a.offer {
+		b.WriteString("\n" + sDim.Render(fmt.Sprintf("↑↓ choose · 1-%d pick · enter sends it as your message · esc closes", len(labels))))
 	} else {
 		b.WriteString("\n" + sDim.Render(fmt.Sprintf("↑↓ choose · 1-%d pick · enter confirm · esc skip", len(labels))))
 	}

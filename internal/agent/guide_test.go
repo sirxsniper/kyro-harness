@@ -449,12 +449,12 @@ func TestPlanCommandWritesOnlyPlans(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := fmt.Sprint(seen[0][len(seen[0])-1].Content)
-	for _, want := range []string{"What /plan lets you use", "run_shell_command (git or ls only)", "Read a file with read_file (not cat", "you may write only .kyro/plans/*.md", "Not in /plan: "} {
+	for _, want := range []string{"What /plan lets you use", "run_shell_command (git or ls only)", "Read a file with read_file (not cat", "you may write only .kyro/plans/*.md or .kyro/checks/*", "Not in /plan: "} {
 		if !strings.Contains(first, want) {
 			t.Fatalf("the limits are told before the work starts: missing %q in %q", want, first)
 		}
 	}
-	if r := fmt.Sprint(last(seen[1]).Content); !strings.Contains(r, "Refused: /plan may write only .kyro/plans/*.md; main.go is not one of them.") {
+	if r := fmt.Sprint(last(seen[1]).Content); !strings.Contains(r, "Refused: /plan may write only .kyro/plans/*.md or .kyro/checks/*; main.go is not one of them.") {
 		t.Fatalf("code is refused: %q", r)
 	}
 	if r := fmt.Sprint(last(seen[3]).Content); !strings.Contains(r, "Not allowed: cat README.md. Instead, read a file with read_file") {

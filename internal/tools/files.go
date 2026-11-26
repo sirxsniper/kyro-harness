@@ -161,7 +161,7 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		return errResult("cannot write %s: %v", Rel(env.Root, p), err)
 	}
 	env.State.MarkRead(p)
-	if !IsPlanFile(env.Root, p) { // a plan is not code to check
+	if !IsPlanFile(env.Root, p) && !IsCheckFile(env.Root, p) { // a plan or a check script is not code to check
 		env.State.MarkChanged(p)
 	}
 	lines := strings.Count(content, "\n")
@@ -263,7 +263,7 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return errResult("cannot write %s: %v", Rel(env.Root, p), err)
 	}
 	env.State.MarkRead(p)
-	if !IsPlanFile(env.Root, p) {
+	if !IsPlanFile(env.Root, p) && !IsCheckFile(env.Root, p) {
 		env.State.MarkChanged(p)
 	}
 	add, del := diffCounts(b, []byte(out))

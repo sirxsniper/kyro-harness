@@ -101,6 +101,10 @@ type Env struct {
 	// Agents is how many subagents may run at once (0: none, the main agent
 	// works alone); nil where no subagent can start.
 	Agents func() int
+	// Offer shows a question with its choices after the turn ends, without
+	// waiting for it: what the user picks is their next message (Bypass,
+	// where nothing waits for an answer). nil where it cannot be shown.
+	Offer func(Question)
 	// StartAgent starts a subagent the main agent waits for: it is tracked
 	// like background work (an id, stoppable), and its steps show in the
 	// conversation while the main agent waits; nil where it cannot.
@@ -241,7 +245,11 @@ type Workflow struct {
 	// CheckChanges are the changes made to Checks without the user being
 	// asked (Bypass): each "reason: old → new", for the closing summary.
 	CheckChanges []string
-	StoppedIn    string // the phase it was stopped in
+	// CheckLabels says what each check proves (from the plan); CheckFiles
+	// are the scripts the checks run, with their content as agreed.
+	CheckLabels map[string]string
+	CheckFiles  map[string]string
+	StoppedIn   string // the phase it was stopped in
 }
 
 type stamp struct {

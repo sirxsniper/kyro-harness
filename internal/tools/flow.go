@@ -179,8 +179,12 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		if plan != "" { // the plan is approved: it is the plan phase's result
 			wf.Results["plan"], wf.PhaseEnd["plan"], wf.Phase = plan, now, "build"
 			wf.PhaseStart["build"] = now
+			wf.CheckLabels = planCheckLabels(plan)
 		}
 		s.Workflow = wf
+		if plan != "" {
+			s.lockCheckFilesLocked(env.Root)
+		}
 		s.Todos = nil
 		s.mu.Unlock()
 		note := ""
@@ -278,6 +282,18 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		return errResult("three fix rounds are used up; stop and tell the user what is still failing and why")
 	}
 	s.mu.Lock()
+	if wf.Phase == "plan" && to == "build" {
+		labels := planCheckLabels(result)
+		if wf.PlanFile != "" {
+			if b, err := os.ReadFile(Resolve(env.Root, wf.PlanFile)); err == nil {
+				for k, v := range planCheckLabels(string(b)) {
+					labels[k] = v
+				}
+			}
+		}
+		s.Workflow.CheckLabels = labels
+		s.lockCheckFilesLocked(env.Root) // the plan is approved: its check scripts are now agreed
+	}
 	s.Workflow.Results[wf.Phase] = result
 	if to == "fix" {
 		s.Workflow.Round++
@@ -361,6 +377,7 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 		s.mu.Lock()
 		s.Workflow.Checks = next
 		s.Workflow.CheckChanges = append(s.Workflow.CheckChanges, reason+": "+strings.Join(old, " | ")+" → "+strings.Join(next, " | "))
+		s.lockCheckFilesLocked(env.Root)
 		s.mu.Unlock()
 		s.ResetProof()
 		return Result{
@@ -390,6 +407,7 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	s.mu.Lock()
 	s.Workflow.Checks = next
+	s.lockCheckFilesLocked(env.Root) // the user approved these: their scripts are what is agreed now
 	s.mu.Unlock()
 	s.ResetProof() // what passed before does not prove the new list
 	return Result{Content: fmt.Sprintf("The user approved the new checks; every verify runs these %s from now on. Verify again.", countText(len(next), "check", "checks")), Display: "checks changed"}
@@ -539,7 +557,10 @@ var changePhases = map[string]bool{"build": true, "fix": true, "done": true}
 // held.
 func heldByPhase(env *Env, path string) (Result, bool) {
 	_, wf := env.State.Snapshot()
-	if wf == nil || changePhases[wf.Phase] || IsPlanFile(env.Root, path) {
+	if lockedCheckFile(env, path) {
+		return errResult("%s is a check script the approved plan's checks run: it changes only with the checks. Write the corrected check as a new script and change the checks with workflow action checks (the user approves it), with the reason.", Rel(env.Root, path)), true
+	}
+	if wf == nil || changePhases[wf.Phase] || IsPlanFile(env.Root, path) || IsCheckFile(env.Root, path) && wf.Phase == "plan" {
 		return Result{}, false
 	}
 	next := "fix"
@@ -589,7 +610,7 @@ var soloHint = map[string]string{
 
 // phaseHint is what the model is told as each phase begins.
 var phaseHint = map[string]string{
-	"plan":         "Read what you need (read-only): the code involved, how it is called, its tests. Ask the user (ask_user, one question at a time) what the code and sensible defaults cannot decide. Then advance to build with the plan as result: the goal, each file to change and how, the tests to add or update, and the checks that will prove it works. When you advance, Kyro itself has the plan reviewed by a fresh reviewer before the user approves it (do not start reviewers for the plan yourself): fix what it finds and advance again; it checks your fixes.",
+	"plan":         "Read what you need (read-only): the code involved, how it is called, its tests. Ask the user (ask_user, one question at a time) what the code and sensible defaults cannot decide. Then advance to build with the plan as result: the goal, each file to change and how, the tests to add or update, and the checks that will prove it works (each as - `command` — what it proves; anything longer than a short command as a script under .kyro/checks/ that you write now, with the plan, never a long one-line command with nested quotes). When you advance, Kyro itself has the plan reviewed by a fresh reviewer before the user approves it (do not start reviewers for the plan yourself): fix what it finds and advance again; it checks your fixes.",
 	"build":        "Make the changes in the plan, nothing more: the smallest change that does the job, in the project's style. Read each file before changing it. Write or update the tests that prove the change and run them as you go. The build is finished when the verify tool passes after your last change (the plan's checks, the project's own and the tests you added), with a screenshot when a changed file draws a screen; then advance to review. A check that cannot work as written (a typo in the command) changes only with the user's approval: fix it in the plan file and call approve_plan, or use action checks with the reason; never to make failing work pass.",
 	"review":       "Get a fresh-eyes review: use the agent tool with role reviewer and give it the goal, the plan and the changed files. Without subagents, review the diff yourself against the plan, hunk by hunk. Change nothing in this phase: findings are fixed in fix. Then advance to critique with the findings.",
 	"critique":     "Try to break it: use the agent tool with role critic and give it the same. Without subagents, try it yourself: bad and huge input, edge cases, failure paths, security, speed. Change nothing in this phase. Then advance to fix with the findings of the review and the critique to fix, or to final_checks if there are none.",
@@ -604,7 +625,7 @@ type AskUser struct{}
 
 func (AskUser) Name() string { return "ask_user" }
 func (AskUser) Description() string {
-	return "Ask the user one question when the code and sensible defaults cannot decide. Give 2 to 4 options, each with a short description, and mark the one you recommend; the user can always type their own answer instead. With no options the user types the answer."
+	return "Ask the user one question when the code and sensible defaults cannot decide. Give 2 to 4 options, each with a short description, and mark the one you recommend; the user can always type their own answer instead. With no options the user types the answer. Whenever you stop for the user to choose, ask with this tool and the choices; never ask them to type a phrase such as \"say stop\". In Bypass nothing waits: decide what you can yourself; for what only the user can decide, the choices show after your reply and their pick is their next message."
 }
 func (AskUser) Schema() map[string]any {
 	return schema([]string{"question"}, map[string]any{
@@ -623,7 +644,8 @@ func (AskUser) Schema() map[string]any {
 var freeText = map[string]bool{"other": true, "something else": true, "other (specify)": true, "none of these": true, "custom": true}
 
 func (AskUser) Run(ctx context.Context, env *Env, args map[string]any) Result {
-	if env.AutoApprove { // Bypass: the user wants no questions
+	offer := env.AutoApprove && env.Offer != nil
+	if env.AutoApprove && !offer { // Bypass: the user wants no questions
 		return Result{Content: "The user is in Bypass mode and wants no questions. Choose the sensible option yourself, carry on, and say what you chose in your reply.", Display: "no questions in Bypass; deciding"}
 	}
 	if env.Ask == nil {
@@ -666,6 +688,15 @@ func (AskUser) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	if strings.TrimSpace(q.Text) == "" {
 		return errResult("question is required")
+	}
+	if offer {
+		if len(q.Options) == 0 {
+			return Result{Content: "The user is in Bypass mode and wants no questions. Choose the sensible option yourself, carry on, and say what you chose in your reply.", Display: "no questions in Bypass; deciding"}
+		}
+		// Bypass: nothing waits. The choices show once the turn is over and
+		// the pick comes as the user's next message.
+		env.Offer(q)
+		return Result{Content: "The user is in Bypass mode, so nothing waits for an answer: your question is shown with its choices after your reply, and what they pick comes as their next message. Only a decision only they can make belongs there; anything you can decide, decide yourself and carry on. If you are waiting for this answer, end your turn now with a short reply, without repeating the choices in it.", Display: "choices shown after the reply"}
 	}
 	ans, err := env.Ask(ctx, q)
 	if err != nil {

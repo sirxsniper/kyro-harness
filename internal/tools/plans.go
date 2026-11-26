@@ -177,6 +177,8 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 				env.State.Workflow.CheckChanges = append(env.State.Workflow.CheckChanges, "plan "+rel+" re-approved: "+strings.Join(wf.Checks, " | ")+" → "+strings.Join(checks, " | "))
 			}
 			env.State.Workflow.Checks = checks
+			env.State.Workflow.CheckLabels = planCheckLabels(string(b))
+			env.State.lockCheckFilesLocked(env.Root)
 			env.State.mu.Unlock()
 			env.State.ResetProof()
 			msg += fmt.Sprintf(" The workflow's checks now follow the plan: every verify runs its %s. Verify again.", countText(len(checks), "check", "checks"))

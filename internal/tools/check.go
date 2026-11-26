@@ -145,6 +145,14 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			}
 		}()
 	}
+	_, wfNow := env.State.Snapshot()
+	if wfNow != nil && wfNow.Phase != "done" {
+		// A check script changed since the checks were agreed proves nothing.
+		for _, p := range changedCheckFiles(env.Root, wfNow) {
+			allOK = false
+			fmt.Fprintf(&out, "FAIL  %s changed since the checks were agreed with the plan: put it back as it was (git checkout -- %s), or change the checks with workflow action checks (a new script name and the user's approval)\n\n", p, p)
+		}
+	}
 	ran := 0
 	for _, c := range checks {
 		if vctx.Err() != nil {
@@ -170,14 +178,14 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		if err != nil {
 			allOK = false
 			tail, _ := Cap(buf.String(), 6000)
-			fmt.Fprintf(&out, "FAIL  %s  (%s)\n%s\n\n", c, took, strings.TrimSpace(tail))
+			fmt.Fprintf(&out, "FAIL  %s  (%s)\n%s\n\n", checkLine(wfNow, c), took, strings.TrimSpace(tail))
 			if vctx.Err() != nil {
 				break
 			}
 			continue
 		}
 		passed = append(passed, c)
-		fmt.Fprintf(&out, "PASS  %s  (%s)\n", c, took)
+		fmt.Fprintf(&out, "PASS  %s  (%s)\n", checkLine(wfNow, c), took)
 	}
 	if forUser.Load() {
 		out.WriteString(fmt.Sprintf("\nVerify stopped to read the user's message: %d of %s ran (above); nothing counts as verified. Answer them first, in a short reply, then run verify again.", ran, countText(len(checks), "check", "checks")))

@@ -21,7 +21,7 @@ const (
 	EvToolEnd               // a tool call ended
 	EvStats                 // speed, context, cache; with Sub set, a subagent's (its own context, not the conversation's)
 	EvNotice                // a line from Kyro itself
-	EvTurnEnd               // the turn is over
+	EvTurnEnd               // the turn is over; Offer holds choices to show after it
 	EvCompacted             // the context was compacted
 	// EvBackground: a background job or agent started, changed what it is
 	// doing, or ended. Background holds the item as it is now; Text is a
@@ -52,6 +52,7 @@ type Event struct {
 	Changed    []snapshot.Change // the files this turn changed, by any means (nil when unknown)
 	// Background is the item an EvBackground event is about.
 	Background *BackgroundItem
+	Offer      *tools.Question // EvTurnEnd: choices to show now the turn is over (Bypass)
 }
 
 // Stats are the numbers on the status bar.

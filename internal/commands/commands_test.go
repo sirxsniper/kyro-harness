@@ -21,8 +21,8 @@ func TestBuiltinsLoad(t *testing.T) {
 			t.Fatalf("/%s is a step of the workflow, not a command", n)
 		}
 	}
-	if p := m["plan"]; len(p.Write) != 1 || p.Write[0] != ".kyro/plans/*.md" {
-		t.Fatalf("/plan writes only plans: %v", p.Write)
+	if p := m["plan"]; len(p.Write) != 2 || p.Write[0] != ".kyro/plans/*.md" || p.Write[1] != ".kyro/checks/*" {
+		t.Fatalf("/plan writes only plans and their check scripts: %v", p.Write)
 	}
 	if len(m) != 5 {
 		t.Fatalf("built-in commands: %d", len(m))

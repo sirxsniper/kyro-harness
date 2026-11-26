@@ -124,3 +124,21 @@ func TestDoneSaysChecksChangedWithoutAsking(t *testing.T) {
 		t.Fatalf("the summary is told: %s", r.Content)
 	}
 }
+
+func TestBypassQuestionIsOfferedAfterTheReply(t *testing.T) {
+	env := newEnv(t)
+	env.AutoApprove = true
+	var offered *Question
+	env.Offer = func(q Question) { offered = &q }
+	env.Ask = func(context.Context, Question) (string, error) { t.Fatal("nothing waits in Bypass"); return "", nil }
+	r := run(t, env, AskUser{}, map[string]any{"question": "Stop the workflow or fix the check?", "options": []any{
+		map[string]any{"label": "Fix the check", "recommended": true}, map[string]any{"label": "Stop the workflow"}}})
+	if r.IsError || offered == nil || len(offered.Options) != 2 || offered.Recommended != 0 || !strings.Contains(r.Content, "end your turn now") {
+		t.Fatalf("offered after the reply: %+v / %+v", r, offered)
+	}
+	offered = nil
+	r = run(t, env, AskUser{}, map[string]any{"question": "What name?"})
+	if offered != nil || !strings.Contains(r.Content, "Choose the sensible option yourself") {
+		t.Fatal("a question with no choices is decided by the model in Bypass")
+	}
+}

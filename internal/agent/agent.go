@@ -207,8 +207,9 @@ type Agent struct {
 	subLimit int
 
 	snapWarned     bool
-	sessionStarted bool   // session_start hooks have run
-	hookSystem     string // what they added to the system prompt, kept when it is rebuilt
+	sessionStarted bool            // session_start hooks have run
+	hookSystem     string          // what they added to the system prompt, kept when it is rebuilt
+	offered        *tools.Question // choices to show when this turn ends (Bypass)
 
 	bg *tools.Background // shell jobs and agents running beside the conversation
 
@@ -277,6 +278,7 @@ func New(cfg Config, ui UI) *Agent {
 	a.env.SpawnBackground = a.spawnBackground
 	a.env.StartAgent = a.startTracked
 	a.env.Agents = a.Subagents
+	a.env.Offer = func(q tools.Question) { a.offered = &q }
 	a.env.UserSignal = a.inboxSignal
 	a.env.UserWords = a.userWords
 	if cfg.LSP != nil {
@@ -960,7 +962,8 @@ func logArgs(args map[string]any) map[string]any {
 // endEvent is the end of a turn as the screen shows it: whether the work is
 // verified, the proof, and the files the turn changed by any means.
 func (a *Agent) endEvent(evidence bool) Event {
-	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified()}
+	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), Offer: a.offered}
+	a.offered = nil
 	if evidence {
 		e.Evidence = append([]string(nil), a.state.Evidence...)
 	}
