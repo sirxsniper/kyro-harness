@@ -155,6 +155,8 @@ type Config struct {
 	MemDir         string
 	SessionsDir    string            // this project's saved sessions
 	Format         bool              // format each file written, with the project's formatter
+	MCPTools       string            // MCP tools in the model's list: "auto" (default), "direct" or "on_demand"
+	MCPConfigured  bool              // MCP servers are set up: mcp_search and mcp_call are listed from the start
 	Formatters     map[string]string // the user's own formatters by extension
 	// InstructionFiles lists the instruction files to watch; when one
 	// changes, Rebuild gives the system prompt again (nil: no watching).
@@ -210,7 +212,9 @@ type Agent struct {
 	sub       string   // role, for subagents
 
 	subMu    sync.Mutex
-	subSlots chan struct{} // one token per subagent allowed to run
+	subSlots chan struct{}          // one token per subagent allowed to run
+	custom   map[string]CustomAgent // agents from Markdown files, by name
+	subTools map[string]bool        // a custom agent's own tools (nil: the usual ones)
 	subLimit int
 
 	snapWarned     bool
@@ -289,6 +293,11 @@ func New(cfg Config, ui UI) *Agent {
 	}
 	if cfg.InstructionFiles != nil {
 		a.notes.changed(cfg.InstructionFiles()) // as they were when the prompt was made
+	}
+	if cfg.MCPConfigured && cfg.MCPTools != "direct" {
+		// Listed from the start, so the list stays the same as servers connect.
+		a.reg.Add(mcpSearch{reg: a.reg})
+		a.reg.Add(mcpCall{})
 	}
 	if cfg.Snap != nil && cfg.Snap.Available() {
 		a.env.Tree = cfg.Snap.Tree
@@ -1134,6 +1143,9 @@ func (a *Agent) SetContextLimit(n int) {
 // mayUse reports whether this agent may call a tool: the main agent any;
 // a subagent its role's.
 func (a *Agent) mayUse(name string) bool {
+	if a.sub != "" && a.subTools != nil { // a custom agent: its own list
+		return a.subTools[name]
+	}
 	return a.sub == "" || subagentTools[name] || a.sub == "builder" && builderTools[name]
 }
 
@@ -1167,6 +1179,15 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	}
 	if args == nil {
 		args = map[string]any{}
+	}
+	if name == "mcp_call" { // the MCP tool it names, with its own checks
+		real, inner, err := unwrapMCPCall(args)
+		if err != nil {
+			reply(err.Error())
+			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "no tool named", IsError: true, Sub: a.sub})
+			return nil
+		}
+		name, args = real, inner
 	}
 	tool, ok := a.reg.Get(name)
 	if !ok {
@@ -1466,7 +1487,9 @@ func (a *Agent) subagentSlots(role string) (chan struct{}, error) {
 		return nil, errors.New("a subagent cannot start another subagent")
 	}
 	if _, ok := rolePrompts[role]; !ok {
-		return nil, fmt.Errorf("unknown role %q (reviewer, critic, explorer)", role)
+		if _, custom := a.customAgent(role); !custom {
+			return nil, fmt.Errorf("unknown role %q: reviewer, critic, explorer, or one listed under More agents", role)
+		}
 	}
 	a.subMu.Lock()
 	limit, slots := a.subLimit, a.subSlots
@@ -1487,10 +1510,18 @@ func (a *Agent) child(role string, ui UI) *Agent {
 	if cfg.Subagent != nil {
 		cfg.Main = *cfg.Subagent
 	}
+	custom, isCustom := a.customAgent(role)
+	prompt := rolePrompts[role]
+	if isCustom {
+		prompt = custom.Prompt
+	}
 	a.mu.Lock()
-	cfg.System = a.systemNowLocked() + "\n# Your role\n" + rolePrompts[role]
+	cfg.System = a.systemNowLocked() + "\n# Your role\n" + prompt
 	a.mu.Unlock()
-	if role != "builder" { // a builder makes a whole step: the main agent's budget
+	switch {
+	case isCustom:
+		cfg.MaxSteps = custom.MaxSteps
+	case role != "builder": // a builder makes a whole step: the main agent's budget
 		cfg.MaxSteps = 60
 	}
 	cfg.Snap = nil
@@ -1498,11 +1529,11 @@ func (a *Agent) child(role string, ui UI) *Agent {
 	// workflow: what it changes is unverified until checked, and it may
 	// change files only in the steps that change them.
 	state := tools.NewState()
-	if role == "builder" {
-		state = a.state
+	if role == "builder" || isCustom && custom.Edits() {
+		state = a.state // what it changes is the main agent's work to check
 	}
 	child := &Agent{
-		cfg: cfg, ui: ui, reg: a.reg, state: state,
+		cfg: cfg, ui: ui, reg: a.reg, state: state, subTools: custom.Tools,
 		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, week: a.box(),
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,

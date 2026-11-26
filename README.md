@@ -192,10 +192,12 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/skill:<name>` | Sends the message with that skill's instructions, so the model follows it without being asked to look it up. |
 | `/new` | Starts a clean session. |
 | `/reload` | Loads skills, plugins, commands, guides, hooks, MCP servers, the project's notes, memory and permission rules again, and says what changed. The conversation goes on. |
-| `/export` | Saves the conversation as Markdown. |
+| `/export` | Saves the conversation as Markdown; `/export html` as a page that opens in any browser, tool calls folded, dark and light. |
+| `/search` | Finds words in this conversation and shows the message again. Each of your messages also carries a prompt mark, so Windows Terminal, iTerm2, WezTerm and kitty jump between them with their own keys. |
 | `/memory` | What Kyro remembers about this project and you: add a memory, change one or delete one. The model sees the change at once. |
 | `/jobs`, `/mcp`, `/skills`, `/hooks`, `/plugins` | What is loaded and running. `/jobs stop 3` stops one job or agent, `/jobs stop all` every one running. |
 | `/help` | Keys and commands. |
+| `/hotkeys` | Every key and what it does. Change them in `~/.kyro/keybindings.json`, for example `{"editor": "ctrl+e", "copy_reply": "ctrl+y"}`; `/reload` applies them. |
 
 ## Keys
 
@@ -369,6 +371,25 @@ Never edit a committed migration: production has run it. Add a new one.
 }
 ```
 
+## Your own agents
+
+Besides the reviewer, critic, explorer and builder, Kyro hands tasks to agents you write: a Markdown file each in `~/.kyro/agents/` (yours) or `.kyro/agents/` (the project's, once the folder is trusted).
+
+```markdown
+---
+description: Writes and fixes the documentation pages
+tools: read, glob, grep, edit, write
+max_steps: 40
+---
+You write documentation for this project: short pages, British English, an example in each.
+```
+
+The file name is its name (or `name:` in the front matter). The body is its role. Without `tools` it has the read-only tools every subagent has; `edit` and `write` let it change files, and what it changes is checked like the main agent's work. The main agent sees each agent's description and uses it when a task fits; you can also ask for it by name. `/reload` loads new ones.
+
+## MCP tools on demand
+
+Every tool in the model's list is part of every request. When the MCP servers bring many tools (more than 12, or a lot of description), or a server connects after the conversation started, their tools stay out of the list: the model finds them with `mcp_search` and runs them with `mcp_call`, with the same permission questions as a direct call. The list then never changes during a conversation, so the server's cache is kept. `"mcp_tools": "direct"` in settings lists them all as before; `"on_demand"` always keeps them out.
+
 ## Formatting after edits
 
 /settings → Format after edits runs the project's own formatter on each file Kyro writes, when it is installed (in the project's `node_modules/.bin` or `.venv`, or on the PATH): gofmt, ruff or black, prettier, or biome with a `biome.json`, rustfmt, clang-format with a `.clang-format`, shfmt, terraform fmt, zig fmt, dart format and mix format. Off by default. Your own for an extension go in `~/.kyro/settings.json`: `"formatters": {".py": "black -q {file}"}`, run in your shell. The model is told when a formatter changed the file's layout.
@@ -419,7 +440,8 @@ changelog/
 | `kyro --continue`, `-c` | Reopens the last session here, with its conversation on screen. |
 | `kyro --resume` | Picks an earlier session. |
 | `kyro sessions` | Lists the sessions in this folder. |
-| `kyro -p "task"` | Runs one task without the screen. Add `--output json` for scripts. Exits with 2 when the work ended unverified, 3 when the server refused it for a weekly limit. |
+| `kyro -p "task"` | Runs one task without the screen. Add `--output json` for a result to read, or `--output stream-json` for its events as JSON lines while it runs. Exits with 2 when the project's checks fail, 3 when the server refused it for a weekly limit. |
+| `kyro --rpc` | For editors and programs: JSON commands on stdin (`prompt`, `steer`, `abort`, `compact`, `new`, `get_messages`, `get_state`, and answers to `ask` and `permission` events), events on stdout. |
 | `kyro --trust` | Trusts the folder without asking, for `-p` in a new folder. |
 | `kyro --mode ask\|auto\|bypass` | Starts this session in a mode; `/mode` or /settings changes the default. |
 | `kyro --model <name>` | Uses another model, as `provider/model` or `model`. |

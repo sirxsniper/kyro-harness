@@ -218,6 +218,7 @@ var helperTools = map[string]bool{
 	"approve_plan":   true, // asks the user itself and records the answer in Kyro's own store
 	"save_memory":    true,
 	"session_search": true,
+	"mcp_search":     true, // lists the connected servers' tools
 	"verify":         true,
 	"skill":          true,
 	"jobs":           true, // reads, waits for and stops only work Kyro itself started

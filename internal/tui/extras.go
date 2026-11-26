@@ -210,3 +210,47 @@ func renderAside(text string, w int) string {
 	b.WriteString(sDim.Render("  └"))
 	return b.String()
 }
+
+// ---- /search: find words in this conversation --------------------------------
+
+// cmdSearch lists the messages of this conversation that hold every word;
+// the one picked is shown again, whole.
+func (m *model) cmdSearch(q string) tea.Cmd {
+	words := strings.Fields(strings.ToLower(q))
+	if len(words) == 0 {
+		return m.say("Give the words: /search retry loop", "info")
+	}
+	turns := exportTurns(m.a.Messages())
+	var items []pickItem
+	for i := len(turns) - 1; i >= 0; i-- {
+		t := turns[i]
+		low := strings.ToLower(t.text)
+		ok := t.text != ""
+		for _, w := range words {
+			ok = ok && strings.Contains(low, w)
+		}
+		if !ok {
+			continue
+		}
+		who := "Kyro"
+		if t.role == "user" {
+			who = "You"
+		}
+		snippet := t.text
+		if at := strings.Index(low, words[0]); at > 40 {
+			snippet = "…" + t.text[at-30:]
+		}
+		items = append(items, pickItem{Label: who + ": " + truncate(strings.Join(strings.Fields(snippet), " "), 80), Value: i})
+	}
+	if len(items) == 0 {
+		return m.say("No message in this conversation has all of: "+strings.Join(words, " ")+". (/resume searches earlier sessions.)", "info")
+	}
+	m.pick = &picker{title: fmt.Sprintf("“%s” · %d found, newest first · enter shows it again", strings.Join(words, " "), len(items)), items: items, labelMax: 90, onPick: func(it pickItem) tea.Cmd {
+		t := turns[it.Value.(int)]
+		if t.role == "user" {
+			return m.emit(func(w int) string { return renderUser(t.text, w) })
+		}
+		return m.emit(func(w int) string { return renderDoc(t.text, w-2) })
+	}}
+	return nil
+}

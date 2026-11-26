@@ -7,6 +7,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // prepareExtensions registers the tools that became ready since the last
@@ -19,8 +20,20 @@ func (a *Agent) prepareExtensions(ctx context.Context) {
 	if ex == nil {
 		return
 	}
-	for _, t := range ex.Tools(ctx) {
+	ready := ex.Tools(ctx)
+	var mcp []tools.Tool
+	for _, t := range ready {
+		if isMCPTool(t.Name()) {
+			mcp = append(mcp, t)
+		}
+	}
+	hide := len(mcp) > 0 && a.hideMCP(mcp)
+	for _, t := range ready {
+		_, known := a.reg.Get(t.Name())
 		a.reg.Add(t)
+		if hide && isMCPTool(t.Name()) && !known {
+			a.reg.Hide(t.Name())
+		}
 		if c, ok := t.(interface{ Category() permission.Category }); ok && c.Category() != "" {
 			a.perm.Lock()
 			if a.checker.ToolCategories == nil {

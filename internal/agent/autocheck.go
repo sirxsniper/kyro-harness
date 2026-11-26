@@ -63,3 +63,6 @@ func (a *Agent) hasChecks() bool {
 	a.checksKnown.Store(time.Now().UnixNano())
 	return found
 }
+
+// HasChecks reports whether the project has checks Kyro can run.
+func (a *Agent) HasChecks() bool { return a.hasChecks() }

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -139,6 +138,10 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.cmdCopy()
 	case "btw":
 		return m.cmdAside(args)
+	case "hotkeys", "keys":
+		return m.cmdHotkeys()
+	case "search", "find":
+		return m.cmdSearch(args)
 	case "name", "rename":
 		name := strings.TrimSpace(args)
 		if name == "" {
@@ -147,7 +150,7 @@ func (m *model) slash(text string) tea.Cmd {
 		m.a.NameSession(name)
 		return m.say("This session is called “"+name+"”: /resume finds it by that name.", "ok")
 	case "export":
-		return m.cmdExport()
+		return m.cmdExport(args)
 	case "memory":
 		return m.cmdMemory()
 	case "mcp", "skills", "hooks", "plugins":
@@ -395,34 +398,6 @@ func (m *model) cmdResume() tea.Cmd {
 			return m.reflow()
 		}}
 	return nil
-}
-
-func (m *model) cmdExport() tea.Cmd {
-	var b strings.Builder
-	b.WriteString("# Kyro session\n\n")
-	for _, msg := range m.a.Messages() {
-		switch msg.Role {
-		case "user":
-			if s, ok := msg.Content.(string); ok {
-				b.WriteString("## You\n\n" + s + "\n\n")
-			}
-		case "assistant":
-			if s, ok := msg.Content.(string); ok && strings.TrimSpace(s) != "" {
-				b.WriteString("## Kyro\n\n" + s + "\n\n")
-			}
-			for _, tc := range msg.ToolCalls {
-				b.WriteString("- `" + tc.Function.Name + "` " + tc.Function.Arguments + "\n")
-			}
-			if len(msg.ToolCalls) > 0 {
-				b.WriteString("\n")
-			}
-		}
-	}
-	f := filepath.Join(m.o.Root, fmt.Sprintf("kyro-session-%s.md", time.Now().Format("2006-01-02-1504")))
-	if err := os.WriteFile(f, []byte(b.String()), 0o644); err != nil {
-		return m.say("Cannot save: "+err.Error(), "error")
-	}
-	return m.say("Saved the conversation to "+f, "ok")
 }
 
 // cmdMemory is /memory: what Kyro remembers about this project and its

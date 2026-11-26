@@ -58,8 +58,11 @@ type Settings struct {
 	// FormatAfterEdit runs the project's formatter on each file Kyro writes
 	// (gofmt, ruff, prettier...; off by default). Formatters sets the user's
 	// own for an extension: {".py": "black -q {file}"}.
-	FormatAfterEdit bool              `json:"format_after_edit,omitempty"`
-	Formatters      map[string]string `json:"formatters,omitempty"`
+	FormatAfterEdit bool `json:"format_after_edit,omitempty"`
+	// MCPTools: whether MCP tools are in the model's list: "auto" (default:
+	// listed while few, else found on demand), "direct" or "on_demand".
+	MCPTools   string            `json:"mcp_tools,omitempty"`
+	Formatters map[string]string `json:"formatters,omitempty"`
 	// MaxSubagents is how many subagents may run at once beside the main
 	// agent (default 2; 0 turns subagents off).
 	MaxSubagents *int `json:"max_subagents,omitempty"`

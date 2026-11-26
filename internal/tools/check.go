@@ -347,7 +347,7 @@ func (AgentTool) Description() string {
 }
 func (AgentTool) Schema() map[string]any {
 	return schema([]string{"role", "task"}, map[string]any{
-		"role":       map[string]any{"type": "string", "enum": []string{"reviewer", "critic", "explorer", "builder"}},
+		"role":       prop("string", "reviewer, critic, explorer, builder, or an agent listed under More agents in your instructions"),
 		"task":       prop("string", "The complete task: what to look at, what to report. The subagent sees nothing else."),
 		"background": prop("boolean", "Return at once; the report comes later."),
 	})

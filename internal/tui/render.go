@@ -291,8 +291,13 @@ func renderUserWith(text, extra string, width int) string {
 			out = append(out, faint.Render("   "+l+strings.Repeat(" ", max(width-3-lipgloss.Width(l), 0))))
 		}
 	}
-	return strings.Join(out, "\n")
+	return promptMark + strings.Join(out, "\n")
 }
+
+// promptMark marks where each of the user's messages starts (OSC 133, the
+// terminals' shell integration): Windows Terminal, iTerm2, WezTerm, kitty
+// and others jump between them with their own keys. It takes no room.
+const promptMark = "\x1b]133;A\x07"
 
 var toolLabel = map[string]string{
 	"read_file": "Read", "write_file": "Write", "edit": "Edit", "glob": "Find", "grep_search": "Search",

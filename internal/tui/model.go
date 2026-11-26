@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -218,10 +217,12 @@ type model struct {
 	lastTool      *agent.Event
 	quitArmed     time.Time
 	queued        []string
-	turnPrefix    string      // put before the next message for the model (a skill's instructions)
-	sentInput     agent.Input // the last message as it went to the model
-	connecting    bool        // the saved model is being connected in the background
-	afterConnect  string      // a message sent while connecting, sent once connected
+	keys          keyMap            // the user's own keys (keybindings.json)
+	userKeys      map[string]string // action → key, as the user set them
+	turnPrefix    string            // put before the next message for the model (a skill's instructions)
+	sentInput     agent.Input       // the last message as it went to the model
+	connecting    bool              // the saved model is being connected in the background
+	afterConnect  string            // a message sent while connecting, sent once connected
 	toolCount     int
 	turnStart     time.Time
 	waiting       []tea.Msg // questions from parallel subagents, shown one at a time
@@ -418,9 +419,13 @@ func newModel(o Options) *model {
 		Prompt:      lipgloss.NewStyle(),
 	}
 	ta.FocusedStyle, ta.BlurredStyle = st, st
-	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("alt+enter", "ctrl+j"))
+	km, userKeys, keyProblems := loadKeys()
+	if len(keyProblems) > 0 {
+		o.StartNotice = strings.TrimSpace(o.StartNotice + " " + strings.Join(keyProblems, "; ") + ".")
+	}
+	ta.KeyMap.InsertNewline = newlineBinding(userKeys)
 	ta.Focus()
-	m := &model{o: o, a: o.Agent, ta: ta, width: 100, stats: o.Agent.Stats(), histIdx: -1, guidesGiven: map[string]int{}}
+	m := &model{o: o, a: o.Agent, ta: ta, width: 100, stats: o.Agent.Stats(), histIdx: -1, guidesGiven: map[string]int{}, keys: km, userKeys: userKeys}
 	switch {
 	case o.Untrusted:
 		m.pick = m.trustPicker()
@@ -1153,7 +1158,9 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.fitInput()
 		return m, m.refreshMention()
 	}
-	switch msg.String() {
+	switch m.keys.resolve(msg.String()) {
+	case "action:copy_reply":
+		return m, m.cmdCopy()
 	case "ctrl+c":
 		if m.running {
 			if m.stopping {
@@ -1480,6 +1487,8 @@ var sessionCommands = []menuItem{
 	{"name", "Name this session, for /resume", "SESSION"},
 	{"copy", "Copy the last reply to the clipboard", "SESSION"},
 	{"btw", "A side question about the conversation; not kept in it", "SESSION"},
+	{"hotkeys", "Every key, and how to change it", "SETTINGS"},
+	{"search", "Find words in this conversation", "SESSION"},
 	{"resume", "Open an earlier session", "SESSION"},
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},
 	{"memory", "What Kyro remembers: add, change, delete", "PROJECT"}, {"jobs", "Background jobs and agents", "PROJECT"},

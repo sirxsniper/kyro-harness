@@ -145,6 +145,25 @@ type Registry struct {
 	mu     sync.RWMutex
 	list   []Tool
 	byName map[string]Tool
+	hidden map[string]bool // registered, callable, but not in the list the model sees
+}
+
+// Hide keeps a tool out of the list the model sees; it can still be run
+// (an MCP tool reached through mcp_search and mcp_call).
+func (r *Registry) Hide(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.hidden == nil {
+		r.hidden = map[string]bool{}
+	}
+	r.hidden[name] = true
+}
+
+// IsHidden reports whether a tool is kept out of the model's list.
+func (r *Registry) IsHidden(name string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.hidden[name]
 }
 
 // NewRegistry makes a registry from tools.
@@ -214,6 +233,9 @@ func (r *Registry) All() []Tool {
 func (r *Registry) Defs(keep func(string) bool) []provider.ToolDef {
 	var out []provider.ToolDef
 	for _, t := range r.All() {
+		if r.IsHidden(t.Name()) {
+			continue
+		}
 		if keep == nil || keep(t.Name()) {
 			out = append(out, Def(t))
 		}

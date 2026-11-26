@@ -66,7 +66,7 @@ func subcommand(name string, args []string) (func() error, bool) {
 // startFlags are the flags kyro starts with.
 type startFlags struct {
 	mode, model, prompt, dir, effort, output string
-	cont, trust, resume                      bool
+	cont, trust, resume, rpc                 bool
 	agents                                   int
 	// command is a kyro command written after the flags, as in
 	// `kyro -C ~/proj sessions`; it runs in that folder instead of a task.
@@ -87,7 +87,8 @@ func parseFlags(args []string) (*startFlags, error) {
 	fs.StringVar(&f.dir, "C", "", "start in this folder")
 	fs.StringVar(&f.effort, "effort", "", "reasoning level for this session, as the model offers")
 	fs.IntVar(&f.agents, "agents", -1, "subagents for this session (0 turns them off)")
-	fs.StringVar(&f.output, "output", "text", "with -p: text or json")
+	fs.StringVar(&f.output, "output", "text", "with -p: text, json, or stream-json (events as JSON lines)")
+	fs.BoolVar(&f.rpc, "rpc", false, "serve JSON commands on stdin, events on stdout")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			f.command = func() error { usage(); return nil }
@@ -141,6 +142,8 @@ Usage:
   kyro --effort <level>   reasoning level for this session (low … max, as the model offers)
   kyro --agents <n>       subagents for this session (0 turns them off)
   kyro -p "task" --output json   one task, result as JSON for scripts
+  kyro -p "task" --output stream-json   its events as JSON lines while it runs
+  kyro --rpc                     JSON commands on stdin, events on stdout (for editors)
   kyro sessions           list the sessions in this folder
   kyro --mode auto|bypass start in another permission mode (bypass never asks)
   kyro --model name       use another model (provider/model or model)
@@ -164,7 +167,8 @@ func run() error {
 	}
 	mode, modelFlag, prompt, cont, trust, resume, dir, effort, agents, output :=
 		&f.mode, &f.model, &f.prompt, &f.cont, &f.trust, &f.resume, &f.dir, &f.effort, &f.agents, &f.output
-	headless := *prompt != ""
+	rpcMode := &f.rpc
+	headless := *prompt != "" || *rpcMode // no screen: trust settled up front, the model connected first
 	if *dir != "" {
 		if err := os.Chdir(*dir); err != nil {
 			return fmt.Errorf("cannot start in %s: %v", *dir, err)
@@ -239,6 +243,8 @@ func run() error {
 	ex := ext.New(root, config.Path("logs", slug), shell)
 	defer ex.Close()
 	// The folder's own files count only once it is trusted.
+	var customAgents []agent.CustomAgent
+	agentsPrompt := func() string { return agent.AgentsPrompt(customAgents) }
 	project := func() (notesName, notes, system string, rules config.Rules, cmds map[string]*commands.Command) {
 		var userNotes string
 		memory = tools.LoadMemory(memDir, 6000)
@@ -269,7 +275,12 @@ func run() error {
 		ex.MCP.Start(s.MCPServers, "user")
 		ex.MCP.Start(projServers, "project")
 		ex.Plugins.StartServers(ex.MCP)
-		system = systemFor(root, shell, notesName, notes, parents, userNotes, memory) + ex.Skills.Prompt()
+		projAgents := ""
+		if config.IsTrusted(root) {
+			projAgents = filepath.Join(root, ".kyro", "agents")
+		}
+		customAgents, _ = agent.LoadAgents(config.Path("agents"), projAgents)
+		system = systemFor(root, shell, notesName, notes, parents, userNotes, memory) + ex.Skills.Prompt() + agentsPrompt()
 		return
 	}
 	// The system prompt again, when an instruction file changed: the notes
@@ -282,7 +293,7 @@ func run() error {
 		} else if b, err := os.ReadFile(config.Path("KYRO.md")); err == nil {
 			un = strings.TrimSpace(string(b))
 		}
-		return systemFor(root, shell, nn, nt, parents, un, tools.LoadMemory(memDir, 6000)) + ex.Skills.Prompt()
+		return systemFor(root, shell, nn, nt, parents, un, tools.LoadMemory(memDir, 6000)) + ex.Skills.Prompt() + agentsPrompt()
 	}
 	notesName, notes, system, rules, cmds := project()
 
@@ -311,10 +322,11 @@ func run() error {
 		Mode: permMode, Rules: permission.Rules{Allow: rules.Allow, Ask: rules.Ask, Deny: rules.Deny},
 		AllowDisasters: s.AllowDisasters, Web: webClient,
 		Snap: snapshot.Open(root, config.Path("snapshots", slug)), Log: log, Commands: cmds,
-		Headless: headless, System: system, Checks: agent.ChecksFromNotes(notes),
+		Headless: headless && !*rpcMode, System: system, Checks: agent.ChecksFromNotes(notes), // RPC asks the program
 		MemDir: memDir, SessionsDir: sessDir, TmpDir: config.Path("tmp", slug), Shell: shell,
 		InstructionFiles: func() []string { return agent.InstructionFiles(root, config.Path("KYRO.md")) },
 		Format:           s.FormatAfterEdit, Formatters: s.Formatters,
+		MCPTools: s.MCPTools, MCPConfigured: len(ex.MCP.Status()) > 0,
 		Rebuild:      rebuild,
 		MaxSubagents: s.Subagents(), Ext: ex,
 		ApprovalsFile: config.Path("approvals", slug+".json"),
@@ -338,13 +350,21 @@ func run() error {
 		return vision, sub
 	}
 
+	if *rpcMode {
+		cfg.Vision, cfg.Subagent = helpers(main)
+		return runRPC(cfg, customAgents, func() (*session.Log, error) { return session.New(sessDir) }, os.Stdin, os.Stdout)
+	}
 	if headless {
 		cfg.Vision, cfg.Subagent = helpers(main)
-		return runHeadless(cfg, *prompt, resumed, *output == "json")
+		if *output == "stream-json" {
+			return runStreamJSON(cfg, *prompt, resumed, customAgents)
+		}
+		return runHeadless(cfg, *prompt, resumed, *output == "json", customAgents)
 	}
 
 	bridge := tui.NewBridge()
 	a := agent.New(cfg, bridge)
+	a.SetAgents(customAgents)
 	if resumed != nil {
 		a.LoadMessages(resumed)
 	}
@@ -364,6 +384,7 @@ func run() error {
 				return tui.TrustResult{}, err
 			}
 			nn, nt, sys, rl, cm := project()
+			a.SetAgents(customAgents)
 			a.UpdateProject(sys, permission.Rules{Allow: rl.Allow, Ask: rl.Ask, Deny: rl.Deny}, agent.ChecksFromNotes(nt))
 			return tui.TrustResult{Commands: cm, NotesName: nn, MemoryCount: len(memory)}, nil
 		},
@@ -379,6 +400,7 @@ func run() error {
 			nn, nt, sys, rl, cm := project()
 			rep := ex.MCP.EndReload()
 			a.DropTools(rep.ToolsGone)
+			a.SetAgents(customAgents)
 			a.UpdateProject(sys, permission.Rules{Allow: rl.Allow, Ask: rl.Ask, Deny: rl.Deny}, agent.ChecksFromNotes(nt))
 			return tui.Reloaded{Commands: cm, NotesName: nn, MemoryCount: len(memory), MCP: rep}, nil
 		},

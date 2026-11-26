@@ -86,9 +86,10 @@ func (h *headlessUI) Ask(ctx context.Context, q tools.Question) (string, error) 
 	return "", fmt.Errorf("no one to ask in headless mode")
 }
 
-func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, asJSON bool) error {
+func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, asJSON bool, agents []agent.CustomAgent) error {
 	ui := &headlessUI{quiet: asJSON}
 	a := agent.New(cfg, ui)
+	a.SetAgents(agents)
 	if resumed != nil {
 		a.LoadMessages(resumed)
 	}
@@ -137,7 +138,7 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 			}
 		}
 		out := map[string]any{
-			"reply": reply, "tools": ui.tools, "verified": !a.State().Unverified(),
+			"reply": reply, "tools": ui.tools, "verified": !a.State().Unverified(), "checks": checksWord(a.State().Unverified(), !a.HasChecks()),
 			"evidence": nonNil(a.State().Evidence), "changed_files": nonNil(a.State().ChangedFiles()),
 			"model": st.Model, "context_used": st.CtxUsed, "cache_percent": st.CachePct,
 		}
@@ -171,8 +172,12 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		cfg.Ext.Close()
 		os.Exit(3)
 	}
+	if a.State().Unverified() && !a.HasChecks() {
+		fmt.Fprintln(os.Stderr, "  · Not checked: this folder has no build or tests to run")
+		return nil
+	}
 	if a.State().Unverified() {
-		fmt.Fprintln(os.Stderr, "  ! Not verified: files changed since the last passing check")
+		fmt.Fprintln(os.Stderr, "  ! Checks failing: the project's checks did not pass after the last change")
 		lsp.StopAll()       // os.Exit skips the deferred stop
 		tools.StopAllJobs() // and this one
 		cfg.Ext.Close()     // os.Exit skips the deferred close

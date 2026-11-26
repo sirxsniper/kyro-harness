@@ -60,7 +60,14 @@ func (m *model) cmdReload() tea.Cmd {
 	}
 	m.o.Commands, m.o.NotesName, m.o.MemoryCount = res.Commands, res.NotesName, res.MemoryCount
 	m.stats = m.a.Stats()
-	return tea.Sequence(m.say(reloadText(before, m.extNow(), res.MCP), "ok"), m.extWatch())
+	var keyProblems []string
+	m.keys, m.userKeys, keyProblems = loadKeys()
+	m.ta.KeyMap.InsertNewline = newlineBinding(m.userKeys)
+	cmds := []tea.Cmd{m.say(reloadText(before, m.extNow(), res.MCP), "ok")}
+	for _, p := range keyProblems {
+		cmds = append(cmds, m.say(p, "warn"))
+	}
+	return tea.Sequence(append(cmds, m.extWatch())...)
 }
 
 // reloadText says what changed, then what is loaded.
