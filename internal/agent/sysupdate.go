@@ -1,0 +1,140 @@
+package agent
+
+import (
+	"regexp"
+	"strings"
+	"time"
+)
+
+// The system prompt is the start of every request: changing it makes the
+// server read the whole conversation again. So a change mid-conversation
+// (a memory edited in /memory, /reload, a new day) reaches the model as a
+// note at the end, and the new prompt takes over at the next compaction or
+// new conversation, which start afresh anyway.
+
+const dateLayout = "Monday 2 January 2006"
+
+var reDate = regexp.MustCompile(`date [A-Z][a-z]+day \d{1,2} [A-Z][a-z]+ \d{4}`)
+
+// section is one "# Heading" part of a system prompt; the part before the
+// first heading has none.
+type section struct{ head, text string }
+
+func sections(s string) []section {
+	var out []section
+	cur := section{}
+	var b strings.Builder
+	flush := func() {
+		cur.text = strings.TrimRight(b.String(), "\n")
+		if cur.head != "" || strings.TrimSpace(cur.text) != "" {
+			out = append(out, cur)
+		}
+		b.Reset()
+	}
+	for _, line := range strings.SplitAfter(s, "\n") {
+		if strings.HasPrefix(line, "# ") {
+			flush()
+			cur = section{head: strings.TrimSpace(line)}
+		}
+		b.WriteString(line)
+	}
+	flush()
+	return out
+}
+
+// systemChanges says how next differs from cur, section by section, for a
+// note to the model; "" when nothing it follows changed (a new date alone
+// is said apart).
+func systemChanges(cur, next string) string {
+	norm := func(s string) string { return reDate.ReplaceAllString(s, "date") }
+	old := map[string]string{}
+	for _, s := range sections(cur) {
+		old[s.head] = norm(s.text)
+	}
+	var changed []string
+	seen := map[string]bool{}
+	for _, s := range sections(next) {
+		seen[s.head] = true
+		if o, ok := old[s.head]; ok && o == norm(s.text) {
+			continue
+		}
+		changed = append(changed, s.text)
+	}
+	var gone []string
+	for _, s := range sections(cur) {
+		if !seen[s.head] && s.head != "" {
+			gone = append(gone, strings.TrimPrefix(s.head, "# "))
+		}
+	}
+	if len(changed) == 0 && len(gone) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("[Kyro] Your instructions changed during this conversation. Each part below replaces the part with the same heading in your system prompt; follow it from now on.")
+	for _, c := range changed {
+		b.WriteString("\n\n" + c)
+	}
+	if len(gone) > 0 {
+		b.WriteString("\n\nThese parts no longer apply: " + strings.Join(gone, "; ") + ".")
+	}
+	return b.String()
+}
+
+// setSystem takes a new system prompt. Before the conversation starts it
+// simply replaces the old one; after, the model is told what changed at its
+// next step and the prompt itself is kept until the next fresh start.
+// Call with a.mu held.
+func (a *Agent) setSystemLocked(next string) {
+	if len(a.msgs) == 0 {
+		a.cfg.System, a.pendingSys, a.sysSeen, a.sysNote = next, "", "", ""
+		return
+	}
+	seen := a.sysSeen
+	if seen == "" {
+		seen = a.cfg.System
+	}
+	a.pendingSys = next
+	a.sysNote = systemChanges(seen, next)
+}
+
+// takeSystemNote is what the model has not been told yet: changes to its
+// instructions, and a new date when the day changed since it was told one.
+func (a *Agent) takeSystemNote() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	note := a.sysNote
+	if a.pendingSys != "" {
+		a.sysSeen = a.pendingSys
+	}
+	a.sysNote = ""
+	today := time.Now().Format(dateLayout)
+	if a.sysDate == "" {
+		a.sysDate = today
+	} else if today != a.sysDate {
+		a.sysDate = today
+		if note != "" {
+			note += "\n\n"
+		}
+		note += "[Kyro] Today's date is now " + today + "."
+	}
+	return note
+}
+
+// freshSystem lets the newest system prompt take over: the conversation is
+// starting again (a compaction or a new conversation), so nothing cached is
+// lost. Call with a.mu held.
+func (a *Agent) freshSystemLocked() {
+	if a.pendingSys != "" {
+		a.cfg.System = a.pendingSys
+	}
+	a.pendingSys, a.sysSeen, a.sysNote = "", "", ""
+	a.sysDate = time.Now().Format(dateLayout)
+}
+
+// systemNow is the system prompt a fresh conversation would start with.
+func (a *Agent) systemNowLocked() string {
+	if a.pendingSys != "" {
+		return a.pendingSys
+	}
+	return a.cfg.System
+}

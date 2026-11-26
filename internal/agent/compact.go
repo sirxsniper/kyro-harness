@@ -170,36 +170,13 @@ func (a *Agent) maybeCompact(ctx context.Context) error {
 	if a.weekClosed() {
 		return nil // the summary would be refused too
 	}
-	w := a.window()
-	est := a.estimate()
-	if est > w*6/10 && !a.pruned {
-		a.pruneToolOutput()
-	}
-	if est < a.compactAt() {
+	// Nothing earlier in the conversation is ever rewritten to save room
+	// (it would make the server read all of it again); long tool output is
+	// cut when it arrives, and compaction does the rest.
+	if a.estimate() < a.compactAt() {
 		return nil
 	}
 	return a.Compact(ctx, "")
-}
-
-// pruneToolOutput trims long, old tool results (the cheapest way to free room).
-func (a *Agent) pruneToolOutput() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	seen := 0
-	for i := len(a.msgs) - 1; i >= 0; i-- {
-		m := &a.msgs[i]
-		if m.Role != "tool" {
-			continue
-		}
-		seen++
-		if seen <= 8 {
-			continue
-		}
-		if s, ok := m.Content.(string); ok && len(s) > 1500 {
-			m.Content = s[:600] + "\n[… older output trimmed to save context …]\n" + s[len(s)-300:]
-		}
-	}
-	a.pruned = true
 }
 
 // Compact summarises older turns and keeps the latest ones word for word.
@@ -268,27 +245,8 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 		}
 	}
 	old := msgs[:cut]
-	budget := w - summaryRoom - estTokens(len(a.cfg.System)) - 1024 // room for the summary itself
-	a.mu.Lock()
-	if a.charsPer > 0 { // fitTokens counts 3.5 characters a token; this text may differ
-		budget = int(float64(budget) * a.charsPer / 3.5)
-	}
-	a.mu.Unlock()
-	flat := fitTokens(flatten(old), budget)
-	ask := "Summarise the conversation so far so you can continue the work without it. Include: the goal; decisions made and why; files changed (paths) and what changed; commands that work and their results; checks run and whether they passed; open tasks and the exact current step; anything the user asked for that is not done yet. Be specific and brief. Do not call tools."
-	if focus != "" {
-		ask += " Keep in full: " + focus
-	}
-	req := provider.Request{
-		Model:     a.cfg.Main.Info.ID,
-		Messages:  append(append([]provider.Message{{Role: "system", Content: a.cfg.System}}, flat...), provider.Message{Role: "user", Content: ask}),
-		MaxTokens: a.maxTokens(),
-	}
-	if a.cfg.Effort != "" {
-		req.Effort = effortFor("low", a.cfg.Main.Info) // a summary needs little thinking
-	}
 	a.ui.Event(Event{Kind: EvNotice, Text: "Compacting the context…", Level: "info"})
-	res, err := a.cfg.Main.Client.Complete(ctx, req)
+	res, err := a.summarise(ctx, msgs, cut, focus)
 	if err != nil {
 		if ae := quotaError(err); ae != nil {
 			a.refused(ae)
@@ -301,7 +259,8 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 		// The summary was the week's last turn: use it, and say so.
 		defer a.lastTurn()
 	}
-	summary := strings.TrimSpace(res.Content)
+	_, summary := takeNext(res.Content)
+	summary = strings.TrimSpace(summary)
 	if summary == "" {
 		return fmt.Errorf("the summary came back empty")
 	}
@@ -316,7 +275,7 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	a.msgs = newMsgs
 	shiftTurns(a.turns, cut)
 	a.lastPrompt = 0
-	a.pruned = false
+	a.freshSystemLocked() // the server reads everything afresh anyway
 	a.mu.Unlock()
 	if a.sub == "" { // a subagent's conversation is not the session's
 		a.cfg.Log.Reset(newMsgs)
@@ -558,4 +517,91 @@ func (a *Agent) IdleCompactWorth(pct int) bool {
 	est := a.estimate()
 	keep := min(keepTokens, w/4)
 	return est*100 >= w*pct && est > keep+keep/2
+}
+
+// summaryAsk asks for a summary of the conversation before the part kept
+// word for word, which starts with kept.
+func summaryAsk(focus, kept string) string {
+	ask := "Summarise the conversation so far so you can continue the work without it"
+	if kept != "" {
+		ask += ", up to where the part kept word for word begins (it starts with: " + kept + ")"
+	}
+	ask += ". Use these headings: Goal; What the user asked for and how they want it; Done; In progress (the exact current step); Blocked or open; Decisions and why; Files read; Files changed (paths, and what changed); Commands and checks that work, with their results; Next steps. Be specific and brief. Do not call tools: reply with the summary only."
+	if focus != "" {
+		ask += " Keep in full: " + focus
+	}
+	return ask
+}
+
+// keptStart quotes the start of the first message kept word for word.
+func keptStart(m provider.Message) string {
+	t := ""
+	if s, ok := session.TypedText(m.Content); ok {
+		t = s
+	} else if s, ok := m.Content.(string); ok {
+		t = s
+	}
+	t = strings.Join(strings.Fields(t), " ")
+	if t == "" && len(m.ToolCalls) > 0 {
+		return "your call to " + m.ToolCalls[0].Function.Name
+	}
+	if r := []rune(t); len(r) > 100 {
+		t = string(r[:100]) + "…"
+	}
+	if t == "" {
+		return ""
+	}
+	return "\"" + t + "\""
+}
+
+// summarise asks the model for a summary of msgs[:cut]. It sends the
+// conversation exactly as it was last sent, with the request after it: the
+// server has all of it cached and reads only the request, where a rewritten
+// copy would make it read the whole conversation again. Only when that does
+// not fit, or the model calls a tool instead, is the old part sent as plain
+// text.
+func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int, focus string) (*provider.Result, error) {
+	w := a.window()
+	a.mu.Lock()
+	m, system, effort := a.cfg.Main, a.cfg.System, a.cfg.Effort
+	a.mu.Unlock()
+	ask := summaryAsk(focus, keptStart(msgs[cut]))
+	low := ""
+	if effort != "" {
+		low = effortFor("low", m.Info) // a summary needs little thinking
+	}
+	if a.estimate()+estTokens(len(ask))+min(summaryRoom, w/8)+512 <= w {
+		req := provider.Request{
+			Model:     m.Info.ID,
+			Messages:  append(append([]provider.Message{{Role: "system", Content: system}}, msgs...), provider.Message{Role: "user", Content: ask}),
+			Tools:     a.toolDefs(),
+			MaxTokens: a.maxTokens(),
+			Effort:    low,
+		}
+		res, err := m.Client.Complete(ctx, req)
+		a.logUsage("compact", res)
+		switch {
+		case err == nil && len(res.ToolCalls) == 0 && strings.TrimSpace(res.Content) != "":
+			return res, nil
+		case err != nil && (ctx.Err() != nil || quotaError(err) != nil):
+			return nil, err
+		}
+		a.cfg.Log.Event("compact_fallback", map[string]any{"error": fmt.Sprint(err)})
+	}
+	budget := w - summaryRoom - estTokens(len(system)) - 1024 // room for the summary itself
+	a.mu.Lock()
+	if a.charsPer > 0 { // fitTokens counts 3.5 characters a token; this text may differ
+		budget = int(float64(budget) * a.charsPer / 3.5)
+	}
+	a.mu.Unlock()
+	flat := fitTokens(flatten(msgs[:cut]), budget)
+	req := provider.Request{
+		Model:     m.Info.ID,
+		Messages:  append(append([]provider.Message{{Role: "system", Content: system}}, flat...), provider.Message{Role: "user", Content: summaryAsk(focus, "")}),
+		MaxTokens: a.maxTokens(),
+		Effort:    low,
+	}
+	res, err := m.Client.Complete(ctx, req)
+	a.logUsage("compact", res)
+	return res, err
 }

@@ -1,0 +1,173 @@
+package agent
+
+import (
+	"encoding/json"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// A local model's tool calls are mostly right but not always well formed.
+// These fix the common slips instead of failing the call: arguments in
+// a code fence or sent as a JSON string, raw line breaks inside strings,
+// trailing commas, values of the wrong type, a familiar name for a tool or
+// an argument.
+
+var reTrailingComma = regexp.MustCompile(`,(\s*[}\]])`)
+
+// repairArgs parses arguments that are not valid JSON as they stand.
+func repairArgs(s string) (map[string]any, bool) {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "```") {
+		s = strings.TrimPrefix(strings.TrimPrefix(s, "```json"), "```")
+		s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "```"))
+	}
+	try := func(x string) (map[string]any, bool) {
+		var m map[string]any
+		if json.Unmarshal([]byte(x), &m) == nil && m != nil {
+			return m, true
+		}
+		return nil, false
+	}
+	if m, ok := try(s); ok {
+		return m, true
+	}
+	if strings.HasPrefix(s, `"`) { // the object sent as a JSON string
+		var inner string
+		if json.Unmarshal([]byte(s), &inner) == nil {
+			if m, ok := repairArgs(inner); ok {
+				return m, true
+			}
+		}
+	}
+	fixed := reTrailingComma.ReplaceAllString(escapeRaw(s), "$1")
+	return try(fixed)
+}
+
+// escapeRaw escapes raw control characters inside JSON strings.
+func escapeRaw(s string) string {
+	var b strings.Builder
+	in, esc := false, false
+	for _, r := range s {
+		switch {
+		case esc:
+			esc = false
+		case r == '\\' && in:
+			esc = true
+		case r == '"':
+			in = !in
+		case in && r == '\n':
+			b.WriteString(`\n`)
+			continue
+		case in && r == '\r':
+			b.WriteString(`\r`)
+			continue
+		case in && r == '\t':
+			b.WriteString(`\t`)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// toolAliases are names models know from other tools, for the tool here
+// that does the same.
+var toolAliases = map[string]string{
+	"bash": "run_shell_command", "shell": "run_shell_command", "sh": "run_shell_command", "terminal": "run_shell_command",
+	"run_command": "run_shell_command", "execute_command": "run_shell_command", "exec": "run_shell_command",
+	"read": "read_file", "cat": "read_file", "view": "read_file", "open_file": "read_file",
+	"write": "write_file", "create_file": "write_file", "write_to_file": "write_file",
+	"edit_file": "edit", "str_replace": "edit", "str_replace_editor": "edit", "replace": "edit", "multiedit": "edit", "multi_edit": "edit",
+	"grep": "grep_search", "search": "grep_search", "rg": "grep_search", "search_files": "grep_search",
+	"find": "glob", "find_files": "glob",
+	"fetch": "web_fetch", "webfetch": "web_fetch", "websearch": "web_search", "search_web": "web_search",
+	"todowrite": "todo_write", "todo": "todo_write",
+	"task": "agent", "subagent": "agent",
+}
+
+// toolAlias finds the tool a familiar name means, if it is here.
+func toolAlias(name string, has func(string) bool) (string, bool) {
+	k := strings.ToLower(strings.TrimSpace(name))
+	if has(k) {
+		return k, true
+	}
+	if t, ok := toolAliases[k]; ok && has(t) {
+		return t, true
+	}
+	return "", false
+}
+
+// argAliases are argument names models use for the ones here.
+var argAliases = map[string][]string{
+	"file_path":  {"path", "filePath", "file", "filename", "file_name"},
+	"old_string": {"old_str", "oldString", "old_text"},
+	"new_string": {"new_str", "newString", "new_text"},
+	"command":    {"cmd"},
+	"content":    {"contents", "file_text"},
+}
+
+// fitArgs renames familiar argument names to the declared ones and turns
+// values of the wrong type into the declared type: "3" for a number, "true"
+// for a boolean, a list or an object sent as JSON text. It says whether it
+// changed anything.
+func fitArgs(args map[string]any, schema map[string]any) bool {
+	props, _ := schema["properties"].(map[string]any)
+	if props == nil {
+		return false
+	}
+	changed := false
+	for want, alts := range argAliases {
+		if _, declared := props[want]; !declared {
+			continue
+		}
+		if _, has := args[want]; has {
+			continue
+		}
+		for _, alt := range alts {
+			if _, declared := props[alt]; declared {
+				continue
+			}
+			if v, ok := args[alt]; ok {
+				args[want] = v
+				delete(args, alt)
+				changed = true
+				break
+			}
+		}
+	}
+	for k, v := range args {
+		p, _ := props[k].(map[string]any)
+		typ, _ := p["type"].(string)
+		s, isStr := v.(string)
+		if !isStr {
+			continue
+		}
+		t := strings.TrimSpace(s)
+		switch typ {
+		case "integer", "number":
+			if f, err := strconv.ParseFloat(t, 64); err == nil {
+				args[k] = f
+				changed = true
+			}
+		case "boolean":
+			if b, err := strconv.ParseBool(t); err == nil {
+				args[k] = b
+				changed = true
+			}
+		case "array":
+			var a []any
+			if strings.HasPrefix(t, "[") && json.Unmarshal([]byte(t), &a) == nil {
+				args[k] = a
+				changed = true
+			}
+		case "object":
+			var o map[string]any
+			if strings.HasPrefix(t, "{") && json.Unmarshal([]byte(t), &o) == nil {
+				args[k] = o
+				changed = true
+			}
+		}
+	}
+	return changed
+}

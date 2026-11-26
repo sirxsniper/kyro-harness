@@ -45,7 +45,7 @@ func (a *Agent) HasModel() bool {
 // UpdateProject applies the project's files after the folder is trusted.
 func (a *Agent) UpdateProject(system string, rules permission.Rules, checks []string) {
 	a.mu.Lock()
-	a.cfg.System = system + a.hookSystem
+	a.setSystemLocked(system + a.hookSystem)
 	a.cfg.Checks = checks
 	a.mu.Unlock()
 	a.env.Checks = checks
@@ -194,7 +194,6 @@ type Agent struct {
 	crewNext  int
 	lastStats Stats
 	turns     []Turn // what the user sent, for /rewind and /undo
-	pruned    bool
 
 	// per-turn limits set by a command
 	turnTools map[string]bool
@@ -210,6 +209,10 @@ type Agent struct {
 	snapWarned     bool
 	sessionStarted bool            // session_start hooks have run
 	hookSystem     string          // what they added to the system prompt, kept when it is rebuilt
+	pendingSys     string          // the system prompt from the next fresh start; until then changes go as notes
+	sysSeen        string          // the system prompt as the model knows it, notes included
+	sysNote        string          // changes to the system prompt not told yet
+	sysDate        string          // the date the model was last told
 	offered        *tools.Question // choices to show when this turn ends (Bypass)
 	suggest        string          // the user's likely next message, from the last reply
 
@@ -376,6 +379,7 @@ func (a *Agent) LoadMessages(m []provider.Message) {
 	a.mu.Lock()
 	a.msgs = m
 	a.turns = turnsFrom(m)
+	a.freshSystemLocked()
 	a.mu.Unlock()
 	a.bg.Forget()
 }
@@ -387,7 +391,7 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.lastPrompt = 0
 	a.turns = nil
 	a.sentLen = 0
-	a.pruned = false
+	a.freshSystemLocked()
 	ls := a.lastStats
 	a.lastStats = Stats{Model: ls.Model, Provider: ls.Provider, CtxMax: ls.CtxMax}
 	a.mu.Unlock()
@@ -589,6 +593,11 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		if err := a.maybeCompact(ctx); err != nil && ctx.Err() == nil {
 			a.ui.Event(Event{Kind: EvNotice, Text: "Could not compact the context: " + err.Error(), Level: "warn"})
 		}
+		if a.sub == "" {
+			if note := a.takeSystemNote(); note != "" {
+				a.addNote(note)
+			}
+		}
 		if a.sub == "" && step > 0 {
 			if note := a.endedNote(); note != "" {
 				a.addNote(note)
@@ -751,8 +760,9 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	}
 	a.mu.Lock()
 	a.sentLen = len(a.msgs)
+	system := a.cfg.System
 	a.mu.Unlock()
-	msgs := append([]provider.Message{{Role: "system", Content: a.cfg.System}}, a.Messages()...)
+	msgs := append([]provider.Message{{Role: "system", Content: system}}, a.Messages()...)
 	sentChars := 6000 // the tool definitions, roughly
 	for _, mm := range msgs {
 		sentChars += msgChars(mm)
@@ -969,7 +979,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		ls.CachePct = res.Usage.CachedTokens * 100 / res.Usage.PromptTokens
 	}
 	a.mu.Unlock()
-	a.cfg.Log.Event("usage", map[string]any{"prompt": res.Usage.PromptTokens, "completion": res.Usage.CompletionTokens, "cached": res.Usage.CachedTokens, "ttft_ms": res.TTFT.Milliseconds(), "gen_ms": res.GenTime.Milliseconds()})
+	a.logUsage("", res)
 	if res.ThoughtCalls > 0 {
 		a.cfg.Log.Event("thought_calls", map[string]any{"calls": res.ThoughtCalls})
 	}
@@ -1073,17 +1083,34 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		*out = provider.Message{Role: "tool", ToolCallID: tc.ID, Name: name, Content: content}
 	}
 	var args map[string]any
+	repaired := false
 	if strings.TrimSpace(tc.Function.Arguments) != "" {
 		if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
-			reply(fmt.Sprintf("The arguments were not valid JSON (%v). Send the call again with a JSON object.", err))
-			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "arguments were not valid JSON", IsError: true, Sub: a.sub})
-			return nil
+			fixed, ok := repairArgs(tc.Function.Arguments)
+			if !ok {
+				reply(fmt.Sprintf("The arguments were not valid JSON (%v). Send the call again with a JSON object.", err))
+				a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "arguments were not valid JSON", IsError: true, Sub: a.sub})
+				return nil
+			}
+			args, repaired = fixed, true
 		}
 	}
 	if args == nil {
 		args = map[string]any{}
 	}
 	tool, ok := a.reg.Get(name)
+	if !ok {
+		if real, found := toolAlias(name, func(n string) bool { _, ok := a.reg.Get(n); return ok }); found {
+			name, repaired = real, true
+			tool, ok = a.reg.Get(name)
+		}
+	}
+	if ok && fitArgs(args, tool.Schema()) {
+		repaired = true
+	}
+	if repaired {
+		a.cfg.Log.Event("args_repaired", map[string]any{"tool": name, "asked": tc.Function.Name})
+	}
 	if !ok || !a.mayUse(name) {
 		reply(fmt.Sprintf("There is no tool named %q here. Use one of the tools listed.", name))
 		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "unknown tool", IsError: true, Sub: a.sub})
@@ -1178,8 +1205,13 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	a.guideAfterTool(name, args, res)
 	content := res.Content
 	// One result may fill at most a quarter of the window.
+	// It is cut once, here, and never trimmed later: the rest is kept whole
+	// in a file the model can read in parts.
 	if limit := min(32000, a.window()/4*35/10); len(content) > limit {
 		content, _ = tools.Cap(content, limit)
+		if !strings.Contains(content, "[output was long; the full text is in ") {
+			content += "\n[output was long; the full text is in " + tools.SaveOutput(a.env, res.Content) + "]"
+		}
 	}
 	reply(content)
 	disp := res.Display
@@ -1378,7 +1410,9 @@ func (a *Agent) child(role string, ui UI) *Agent {
 	if cfg.Subagent != nil {
 		cfg.Main = *cfg.Subagent
 	}
-	cfg.System = cfg.System + "\n# Your role\n" + rolePrompts[role]
+	a.mu.Lock()
+	cfg.System = a.systemNowLocked() + "\n# Your role\n" + rolePrompts[role]
+	a.mu.Unlock()
 	if role != "builder" { // a builder makes a whole step: the main agent's budget
 		cfg.MaxSteps = 60
 	}
@@ -1623,4 +1657,20 @@ func Summarise(name string, args map[string]any) string {
 	}
 	b, _ := json.Marshal(args)
 	return firstLine(string(b), 80)
+}
+
+// logUsage records what a call cost and how much of its prompt the server
+// had cached, with which agent made it and what for.
+func (a *Agent) logUsage(what string, res *provider.Result) {
+	if res == nil {
+		return
+	}
+	d := map[string]any{"prompt": res.Usage.PromptTokens, "completion": res.Usage.CompletionTokens, "cached": res.Usage.CachedTokens, "ttft_ms": res.TTFT.Milliseconds(), "gen_ms": res.GenTime.Milliseconds()}
+	if a.sub != "" {
+		d["agent"] = a.sub
+	}
+	if what != "" {
+		d["for"] = what
+	}
+	a.cfg.Log.Event("usage", d)
 }

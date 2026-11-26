@@ -393,10 +393,14 @@ func changePreview(tool string, args map[string]any, width int) string {
 	var old, nw []string
 	switch tool {
 	case "edit":
-		if o := str("old_string"); o != "" {
-			old = strings.Split(strings.TrimRight(o, "\n"), "\n")
+		for _, e := range tools.EditList(args) {
+			if o := untab(e.Old); o != "" {
+				old = append(old, strings.Split(strings.TrimRight(o, "\n"), "\n")...)
+			}
+			if w := untab(e.New); w != "" {
+				nw = append(nw, strings.Split(strings.TrimRight(w, "\n"), "\n")...)
+			}
 		}
-		nw = strings.Split(strings.TrimRight(str("new_string"), "\n"), "\n")
 	case "write_file":
 		nw = strings.Split(strings.TrimRight(str("content"), "\n"), "\n")
 	default:

@@ -203,14 +203,23 @@ type Edit struct{}
 
 func (Edit) Name() string { return "edit" }
 func (Edit) Description() string {
-	return "Replace exact text in a file you have read. old_string must match exactly, indentation included, and only once unless replace_all. An empty old_string creates a new file."
+	return "Replace exact text in a file you have read. old_string must match exactly, indentation included, and only once unless replace_all. For several changes to one file, give edits instead: a list of {old_string, new_string, replace_all}, applied in order, all or none. An empty old_string creates a new file."
 }
 func (Edit) Schema() map[string]any {
-	return schema([]string{"file_path", "old_string", "new_string"}, map[string]any{
+	return schema([]string{"file_path"}, map[string]any{
 		"file_path":   prop("string", "Absolute, or relative to the project."),
 		"old_string":  prop("string", "The exact text to replace."),
 		"new_string":  prop("string", "The replacement text."),
 		"replace_all": prop("boolean", "Replace every match."),
+		"edits": map[string]any{
+			"type":        "array",
+			"description": "Several changes to this file, applied in order; all or none. Instead of old_string and new_string.",
+			"items": map[string]any{"type": "object", "properties": map[string]any{
+				"old_string":  prop("string", "The exact text to replace."),
+				"new_string":  prop("string", "The replacement text."),
+				"replace_all": prop("boolean", "Replace every match."),
+			}, "required": []string{"old_string", "new_string"}},
+		},
 	})
 }
 
@@ -219,12 +228,15 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if r, held := heldByPhase(env, p); held {
 		return r
 	}
-	oldS, newS := str(args, "old_string"), str(args, "new_string")
-	if oldS == "" {
+	list := EditList(args)
+	if len(list) == 0 {
+		return errResult("give old_string and new_string, or edits: a list of them")
+	}
+	if len(list) == 1 && list[0].Old == "" {
 		if _, err := os.Stat(p); err == nil {
 			return errResult("%s already exists; give old_string to change it", Rel(env.Root, p))
 		}
-		return WriteFile{}.Run(ctx, env, map[string]any{"file_path": p, "content": newS})
+		return WriteFile{}.Run(ctx, env, map[string]any{"file_path": p, "content": list[0].New})
 	}
 	b, err := os.ReadFile(p)
 	if err != nil {
@@ -237,39 +249,52 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if !unchanged {
 		return errResult("%s changed since you read it; read it again before editing", Rel(env.Root, p))
 	}
-	if oldS == newS {
-		return errResult("old_string and new_string are the same; nothing to change")
-	}
+	rel := Rel(env.Root, p)
 	s := string(b)
-	n := strings.Count(s, oldS)
-	if n == 0 {
-		hint := ""
-		if strings.Contains(s, strings.TrimSpace(oldS)) {
-			hint = " The text exists with different spacing or indentation; copy it exactly from read_file output (without the line numbers)."
+	total := 0
+	var hows []string
+	for i, e := range list {
+		which := ""
+		if len(list) > 1 {
+			which = fmt.Sprintf("edit %d of %d: ", i+1, len(list))
 		}
-		return errResult("old_string was not found in %s.%s", Rel(env.Root, p), hint)
+		nothing := ""
+		if len(list) > 1 {
+			nothing = " Nothing was changed."
+		}
+		if e.Old == "" {
+			return errResult("%sold_string is empty; only a single edit may create a file.%s", which, nothing)
+		}
+		if e.Old == e.New {
+			return errResult("%sold_string and new_string are the same; nothing to change.%s", which, nothing)
+		}
+		out, n, how, err := applyEdit(s, e.Old, e.New, e.All, rel)
+		if err != nil {
+			return errResult("%s%v%s", which, err, nothing)
+		}
+		s = out
+		total += n
+		if how != "" {
+			hows = append(hows, strings.TrimSuffix(which, ": ")+how)
+		}
 	}
-	if n > 1 && !boolean(args, "replace_all") {
-		return errResult("old_string matches %d places in %s; add surrounding lines to make it unique, or set replace_all", n, Rel(env.Root, p))
-	}
-	var out string
-	if boolean(args, "replace_all") {
-		out = strings.ReplaceAll(s, oldS, newS)
-	} else {
-		out = strings.Replace(s, oldS, newS, 1)
-	}
+	out := s
 	fi, _ := os.Stat(p)
 	if err := os.WriteFile(p, []byte(out), fi.Mode().Perm()); err != nil {
-		return errResult("cannot write %s: %v", Rel(env.Root, p), err)
+		return errResult("cannot write %s: %v", rel, err)
 	}
 	env.State.MarkRead(p)
 	if !IsPlanFile(env.Root, p) && !IsCheckFile(env.Root, p) {
 		env.State.MarkChanged(p)
 	}
 	add, del := diffCounts(b, []byte(out))
+	content := fmt.Sprintf("Edited %s (%d replacement%s).", rel, total, plural(total))
+	if len(hows) > 0 {
+		content += " Note: " + strings.Join(hows, "; ") + "."
+	}
 	return withProblems(ctx, env, p, Result{
-		Content: fmt.Sprintf("Edited %s (%d replacement%s).", Rel(env.Root, p), max(1, nIf(boolean(args, "replace_all"), n)), plural(nIf(boolean(args, "replace_all"), n))),
-		Display: fmt.Sprintf("%s  +%d -%d", Rel(env.Root, p), add, del),
+		Content: content,
+		Display: fmt.Sprintf("%s  +%d -%d", rel, add, del),
 		Diff:    lineDiff(b, []byte(out), 1),
 		Change:  &FileChange{Path: p, Old: b, New: []byte(out)},
 	})

@@ -296,3 +296,135 @@ func TestCompactUpdatesContextAndKeepsTaskList(t *testing.T) {
 		t.Fatalf("summary head: %q", head)
 	}
 }
+
+// fakeBodies answers like fakeSized and keeps every request whole; the
+// summary request gets summaryReply.
+func fakeBodies(replies []string, summaryReply string, bodies *[]map[string]json.RawMessage) *httptest.Server {
+	var mu sync.Mutex
+	n := 0
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]json.RawMessage
+		json.Unmarshal(raw, &body)
+		var msgs []provider.Message
+		json.Unmarshal(body["messages"], &msgs)
+		mu.Lock()
+		*bodies = append(*bodies, body)
+		reply := "Done."
+		if strings.Contains(fmt.Sprint(msgs[len(msgs)-1].Content), "Summarise the conversation") {
+			reply = summaryReply
+			if _, hasTools := body["tools"]; !hasTools {
+				reply = "SUMMARY-TEXT: plain"
+			}
+		} else {
+			if n < len(replies) {
+				reply = replies[n]
+			}
+			n++
+		}
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		b, _ := json.Marshal(reply)
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s}}]}\n\n", b)
+		fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":20}}\n\n", len(raw)*10/35)
+		fmt.Fprintf(w, "data: [DONE]\n\n")
+	}))
+}
+
+func summaryRun(t *testing.T, summaryReply string) ([]map[string]json.RawMessage, *recUI) {
+	var bodies []map[string]json.RawMessage
+	srv := fakeBodies([]string{
+		call("read_file", map[string]string{"file_path": "a.txt"}),
+		call("read_file", map[string]string{"file_path": "b.txt"}),
+		call("read_file", map[string]string{"file_path": "c.txt"}),
+		"Both tables are read.",
+	}, summaryReply, &bodies)
+	t.Cleanup(srv.Close)
+	ui := &recUI{}
+	a, root := newTestAgent(t, srv.URL, permission.Auto, ui, true)
+	a.SetContextLimit(16000) // the tool list alone is about 5k
+	for _, f := range []string{"a", "b", "c"} {
+		os.WriteFile(filepath.Join(root, f+".txt"), []byte("MARKER-"+f+"\n"+strings.Repeat(strings.Repeat(f+"-row ", 12)+"\n", 110)), 0o644)
+	}
+	if err := a.Run(t.Context(), "Read a.txt, b.txt and c.txt and tell me what the tables hold."); err != nil {
+		t.Fatal(err)
+	}
+	compacted := false
+	for _, e := range ui.events {
+		compacted = compacted || e.Kind == EvCompacted
+	}
+	if !compacted {
+		t.Fatal("no compaction: make the files bigger")
+	}
+	return bodies, ui
+}
+
+func isSummary(b map[string]json.RawMessage) bool {
+	var msgs []provider.Message
+	json.Unmarshal(b["messages"], &msgs)
+	return strings.Contains(fmt.Sprint(msgs[len(msgs)-1].Content), "Summarise the conversation")
+}
+
+// The summary request is the conversation exactly as last sent (the same
+// system prompt, tools and messages, in the same order) with the request
+// after it, so the server reads only the request; nothing earlier is
+// rewritten.
+func TestSummaryRequestReusesTheConversation(t *testing.T) {
+	bodies, _ := summaryRun(t, "SUMMARY-TEXT: cached")
+	at := -1
+	for i, b := range bodies {
+		if isSummary(b) {
+			at = i
+			break
+		}
+	}
+	if at < 1 {
+		t.Fatal("no summary request")
+	}
+	var prev, sum []json.RawMessage
+	json.Unmarshal(bodies[at-1]["messages"], &prev)
+	json.Unmarshal(bodies[at]["messages"], &sum)
+	if len(sum) <= len(prev) {
+		t.Fatalf("summary request has %d messages, the one before %d", len(sum), len(prev))
+	}
+	for i := range prev {
+		if string(prev[i]) != string(sum[i]) {
+			t.Fatalf("message %d differs from what was last sent:\n%s\n%s", i, prev[i], sum[i])
+		}
+	}
+	if string(bodies[at]["tools"]) != string(bodies[at-1]["tools"]) {
+		t.Fatal("the summary request must send the same tools, or the server reads everything again")
+	}
+	// Every request before the summary grows the one before it.
+	for i := 1; i < at; i++ {
+		var a, b []json.RawMessage
+		json.Unmarshal(bodies[i-1]["messages"], &a)
+		json.Unmarshal(bodies[i]["messages"], &b)
+		for j := range a {
+			if j >= len(b) || string(a[j]) != string(b[j]) {
+				t.Fatalf("request %d rewrote message %d of the conversation", i, j)
+			}
+		}
+	}
+}
+
+// A model that calls a tool instead of summarising: the old part is sent as
+// plain text without tools, and the compaction still happens.
+func TestSummaryFallsBackToPlainText(t *testing.T) {
+	bodies, ui := summaryRun(t, call("read_file", map[string]string{"file_path": "a.txt"}))
+	plain := false
+	for _, b := range bodies {
+		if _, hasTools := b["tools"]; isSummary(b) && !hasTools {
+			plain = true
+		}
+	}
+	if !plain {
+		t.Fatal("no plain-text summary request after the tool call")
+	}
+	for _, e := range ui.events {
+		if e.Kind == EvCompacted && strings.Contains(e.Output, "SUMMARY-TEXT: plain") {
+			return
+		}
+	}
+	t.Fatal("the plain-text summary must be used")
+}

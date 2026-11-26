@@ -130,7 +130,7 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		fmt.Fprintf(&out, "stderr:\n%s\n", strings.TrimRight(se, "\n"))
 	}
 	if sCut || eCut {
-		f := saveOutput(env, stdout.String()+"\n--- stderr ---\n"+stderr.String())
+		f := SaveOutput(env, stdout.String()+"\n--- stderr ---\n"+stderr.String())
 		fmt.Fprintf(&out, "[output was long; the full text is in %s]\n", f)
 	}
 	switch {
@@ -163,7 +163,9 @@ func (c *capped) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func saveOutput(env *Env, s string) string {
+// SaveOutput keeps a long output whole in the scratch folder and returns
+// its path, so a cut result can say where the rest is.
+func SaveOutput(env *Env, s string) string {
 	dir := env.TmpDir
 	if dir == "" {
 		dir = os.TempDir()
