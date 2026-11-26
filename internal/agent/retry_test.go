@@ -154,18 +154,46 @@ func TestSilentNoticeKnowsTheServerIsThere(t *testing.T) {
 	if err := a.Run(context.Background(), "hi"); err != nil {
 		t.Fatal(err)
 	}
-	got := notices(ui, "info")
+	// It shows on the working line, kept up to date, and is not printed.
+	if got := notices(ui, "info"); len(got) != 0 {
+		t.Fatalf("nothing printed while the server reads: %q", got)
+	}
 	found := false
-	for _, n := range got {
-		if strings.Contains(n, "is still reading the prompt") {
+	ui.mu.Lock()
+	for _, e := range ui.events {
+		if e.Kind == EvStats && strings.Contains(e.Stats.Waiting, "is still reading the prompt") {
 			found = true
 		}
-		if strings.Contains(n, "offline") {
-			t.Fatalf("said offline: %q", n)
+	}
+	ui.mu.Unlock()
+	if !found {
+		t.Fatal("the working line says the server is reading the prompt")
+	}
+}
+
+// A server that answers nothing at all gets one line in the conversation,
+// once, and the wait on the working line.
+func TestSilentServerIsSaidOnce(t *testing.T) {
+	old := silentNotice
+	silentNotice = 30 * time.Millisecond
+	t.Cleanup(func() { silentNotice = old })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(200 * time.Millisecond) // not even its headers
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"Here.\"}}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+	ui := &recUI{}
+	a, _ := newTestAgent(t, srv.URL, permission.Full, ui, true)
+	a.Run(context.Background(), "hi")
+	said := 0
+	for _, n := range notices(ui, "info") {
+		if strings.Contains(n, "No reply from") {
+			said++
 		}
 	}
-	if !found {
-		t.Fatalf("notices: %q", got)
+	if said != 1 {
+		t.Fatalf("said once: %d", said)
 	}
 }
 

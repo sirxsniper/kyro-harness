@@ -231,6 +231,29 @@ type model struct {
 	escAt         time.Time      // the last Esc while idle, for Esc Esc → /rewind
 	statusGen     int            // the status command loop that is current
 	statusText    string         // the status command's last line
+	lastKind      spaceKind      // the model's words or its work, last printed: a turn between them gets a blank line
+}
+
+// spaceKind is what was last printed, for the space between the model's
+// words and its work.
+type spaceKind int
+
+const (
+	kindOther spaceKind = iota
+	kindText
+	kindWork
+)
+
+// spaceFor gives a blank line where the conversation turns from the model's
+// words to its tool calls or back, and records what comes next: the words
+// read as paragraphs and the work as one group of lines.
+func (m *model) spaceFor(k spaceKind) tea.Cmd {
+	prev := m.lastKind
+	m.lastKind = k
+	if prev != kindOther && prev != k {
+		return m.emit(static(""))
+	}
+	return nil
 }
 
 // nextQuestion shows the next waiting permission or ask question.
@@ -301,8 +324,8 @@ func (m *model) emit(b block) tea.Cmd {
 		m.dropped += n
 	}
 	p := b(m.width)
-	if p == "" {
-		return nil // nothing to show now (a hidden moment's thought); a redraw may show it
+	if p == hiddenBlock {
+		return nil // nothing to show now (a short thought); a redraw may show it
 	}
 	m.onScreen += lipgloss.Height(p)
 	m.printMu.Lock()
@@ -344,7 +367,7 @@ func (m *model) reflow() tea.Cmd {
 	m.onScreen, m.viewTop, m.viewSeen, m.lastReflow = 0, 0, 0, time.Now()
 	for _, b := range m.printed {
 		p := b(m.width)
-		if p == "" {
+		if p == hiddenBlock {
 			continue
 		}
 		m.onScreen += lipgloss.Height(p)
@@ -668,16 +691,17 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		}
 	case agent.EvToolEnd:
 		m.activeTool = nil
-		if e.Sub != "" {
-			// A subagent's steps stay with it: the workflow panel shows what
-			// it is on, the work view (Tab) every step. The conversation
-			// gets its report, as the agent tool's result.
-			return nil
+		if e.Sub == "" {
+			gap := m.spaceFor(kindWork)
+			ev := e
+			m.lastTool = &ev
+			m.toolCount++
+			return tea.Sequence(gap, m.emit(func(w int) string { return renderToolEnd(ev, w, false) }))
 		}
-		ev := e
-		m.lastTool = &ev
-		m.toolCount++
-		return m.emit(func(w int) string { return renderToolEnd(ev, w, false) })
+		// A subagent's steps stay with it: the workflow panel shows what it
+		// is on, the work view (Tab) every step. The conversation gets its
+		// report, as the agent tool's result.
+		return nil
 	case agent.EvStats:
 		if e.Sub != "" {
 			// A subagent's figures are its own context's, which never fills
@@ -744,7 +768,8 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 			lines = append(lines, w)
 		}
 		lines = append(lines, meta)
-		return tea.Batch(append(first, m.emit(static("  "+strings.Join(lines, "\n  ")+"\n")))...)
+		gap := m.spaceFor(kindOther) // the closing lines stand apart from the reply
+		return tea.Batch(append(first, gap, m.emit(static("  "+strings.Join(lines, "\n  ")+"\n")))...)
 	}
 	return nil
 }
@@ -1631,6 +1656,8 @@ func (m *model) view() string {
 		switch {
 		case m.compacting:
 			state = "Compacting the conversation"
+		case m.stats.Waiting != "":
+			state = m.stats.Waiting
 		case m.stats.Stage == "snapshot":
 			state = "Saving a snapshot"
 		case m.stats.Stage == "waiting":

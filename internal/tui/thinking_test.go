@@ -26,7 +26,7 @@ func think(m *model, text string, took time.Duration) {
 
 func TestHidingThinkingHidesThoughtsAlreadyPrinted(t *testing.T) {
 	m := thinkingModel(t)
-	think(m, "first thought line\n", 3*time.Second)
+	think(m, "first thought line\n", 13*time.Second)
 	if m.reasonToggle() != nil || !m.reason.open {
 		t.Fatal("ctrl+t while thinking shows it live; nothing printed yet to redraw")
 	}
@@ -34,10 +34,10 @@ func TestHidingThinkingHidesThoughtsAlreadyPrinted(t *testing.T) {
 		t.Fatal("shown live")
 	}
 	m.reasonDone() // a tool call starts
-	if out := screenText(m); !strings.Contains(out, "first thought line") || !strings.Contains(out, "Thought for 3s · ctrl+t to hide") {
+	if out := screenText(m); !strings.Contains(out, "first thought line") || !strings.Contains(out, "Thought for 13s · ctrl+t to hide") {
 		t.Fatalf("a thought that ends while shown is printed in full:\n%s", out)
 	}
-	think(m, "second thought line\n", 2*time.Second)
+	think(m, "second thought line\n", 12*time.Second)
 	if !strings.Contains(m.reasonLive(), "second thought line") {
 		t.Fatal("the next thought is shown live too")
 	}
@@ -48,12 +48,12 @@ func TestHidingThinkingHidesThoughtsAlreadyPrinted(t *testing.T) {
 		t.Fatal("the live thought is hidden")
 	}
 	out := screenText(m)
-	if strings.Contains(out, "first thought line") || !strings.Contains(out, "Thought for 3s · ctrl+t to read it") {
+	if strings.Contains(out, "first thought line") || !strings.Contains(out, "Thought for 13s · ctrl+t to read it") {
 		t.Fatalf("the printed thought folds to one line:\n%s", out)
 	}
 	m.reasonDone()
 	m.thinking = false
-	if out := screenText(m); strings.Contains(out, "second thought line") || !strings.Contains(out, "Thought for 2s · ctrl+t to read it") {
+	if out := screenText(m); strings.Contains(out, "second thought line") || !strings.Contains(out, "Thought for 12s · ctrl+t to read it") {
 		t.Fatalf("a thought that ends hidden is one line:\n%s", out)
 	}
 	if cmd := m.reasonToggle(); cmd == nil || !m.reason.open {

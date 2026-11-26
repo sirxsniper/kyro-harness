@@ -18,6 +18,47 @@ type streamState struct {
 	lastBlank bool
 	buf       strings.Builder
 	table     []string // the rows of a table being written, drawn once it ends
+	prev      string   // the kind of the last line printed: para, list, head, code, table
+	prevTall  bool     // and whether it took more than one row
+	prevTop   bool     // a list item at the top level, not nested
+}
+
+// lineKind is what a line of a reply is, for the space around it.
+func lineKind(t string) string {
+	switch {
+	case strings.HasPrefix(t, "#") || reBoldLine.MatchString(t):
+		return "head"
+	case reBullet.MatchString(t) || reNum.MatchString(t):
+		return "list"
+	case strings.HasPrefix(t, ">"):
+		return "quote"
+	}
+	return "para"
+}
+
+// gapBefore says whether a reply line of this kind needs a blank line above
+// it, for paragraphs that read apart: a heading; text after a list and a list
+// after text; a paragraph after one that ran over several rows; a long top
+// level list item after another. The model's own blank lines count too.
+func (st *streamState) gapBefore(kind string, top bool) bool {
+	if !st.started || st.lastBlank {
+		return false
+	}
+	switch {
+	case kind == "head":
+		return true
+	case st.prev == "head":
+		return false
+	case st.prev == "code" || st.prev == "table":
+		return true
+	case kind == "list" && st.prev == "list":
+		return st.prevTall && top && st.prevTop
+	case kind == "list" || st.prev == "list":
+		return true
+	case kind == "para" && st.prev == "para":
+		return st.prevTall
+	}
+	return false
 }
 
 // streamFeed adds text and prints every line that is now complete.
@@ -54,7 +95,8 @@ func (m *model) streamFlush() tea.Cmd {
 	return tea.Sequence(cmds...)
 }
 
-// tableFlush draws a table that has been written in full.
+// tableFlush draws a table that has been written in full, apart from the
+// text above it.
 func (m *model) tableFlush() tea.Cmd {
 	st := &m.stream
 	rows := st.table
@@ -62,10 +104,18 @@ func (m *model) tableFlush() tea.Cmd {
 	if len(rows) == 0 {
 		return nil
 	}
+	var pre tea.Cmd
+	if st.started && !st.lastBlank {
+		pre = m.emit(static(""))
+	}
 	first := !st.started
 	st.started, st.lastBlank = true, false
+	st.prev, st.prevTall = "table", true
+	if first {
+		pre = m.spaceFor(kindText)
+	}
 	if len(rows) >= 2 && isTableRule(rows[1]) {
-		return m.emit(func(w int) string {
+		return tea.Sequence(pre, m.emit(func(w int) string {
 			mark := "  "
 			if first {
 				mark = sAccent.Render(glyphAgent) + " "
@@ -86,9 +136,9 @@ func (m *model) tableFlush() tea.Cmd {
 				out = append(out, renderLine(r, first && i == 0, false, w))
 			}
 			return strings.Join(out, "\n")
-		})
+		}))
 	}
-	var cmds []tea.Cmd
+	cmds := []tea.Cmd{pre}
 	for i, r := range rows {
 		f := first && i == 0
 		r := r
@@ -123,6 +173,13 @@ func (m *model) streamLineAfterTable(line, t string) tea.Cmd {
 	st := &m.stream
 	if strings.HasPrefix(t, "```") {
 		st.inCode = !st.inCode
+		if st.inCode && st.started && !st.lastBlank { // a code block stands apart from the text above it
+			st.lastBlank = true
+			return m.emit(static(""))
+		}
+		if !st.inCode {
+			st.prev, st.prevTall = "code", true
+		}
 		return nil
 	}
 	if t == "" && !st.inCode {
@@ -132,11 +189,27 @@ func (m *model) streamLineAfterTable(line, t string) tea.Cmd {
 		st.lastBlank = true
 		return m.emit(static(""))
 	}
+	var gap tea.Cmd
+	if !st.inCode {
+		kind, top := lineKind(t), line == strings.TrimLeft(line, " \t")
+		if st.gapBefore(kind, top) {
+			gap = m.emit(static(""))
+		}
+		st.prev, st.prevTop = kind, top
+		st.prevTall = lipgloss.Height(renderLine(line, false, false, m.width)) > 1
+	}
 	st.lastBlank = false
 	first := !st.started
 	st.started = true
+	if first {
+		gap = m.spaceFor(kindText)
+	}
 	inCode := st.inCode
-	return m.emit(func(w int) string { return renderLine(line, first, inCode, w) })
+	c := m.emit(func(w int) string { return renderLine(line, first, inCode, w) })
+	if gap != nil {
+		return tea.Sequence(gap, c)
+	}
+	return c
 }
 
 // renderLine draws one line of a reply: the first gets the ◆ mark, the rest
@@ -155,7 +228,15 @@ func renderLine(line string, first, inCode bool, width int) string {
 	case t == "---" || t == "***":
 		body = sDim.Render(strings.Repeat("─", min(max(width-6, 10), 40)))
 	default:
-		body = wrap(inline(line), max(width-3, 20))
+		// A list item's lines after the first start under its text, not
+		// under its marker, so each item reads as one.
+		hang := 0
+		if reBullet.MatchString(line) {
+			hang = 2 // "• "
+		} else if m := reNum.FindStringSubmatch(line); m != nil {
+			hang = len(m[2]) + 2 // "12. "
+		}
+		body = strings.Join(wrapHang(inline(line), max(width-3, 20), hang), "\n")
 	}
 	parts := strings.Split(body, "\n")
 	for i := range parts {

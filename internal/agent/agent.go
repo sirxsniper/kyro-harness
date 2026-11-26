@@ -770,6 +770,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	firstCh := make(chan struct{})
 	var heard atomic.Bool
 	asked := time.Now()
+	base := st // the goroutine's own copy: the stream's handler changes st
 	go func() {
 		select {
 		case <-firstCh:
@@ -778,18 +779,28 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			return
 		case <-time.After(silentNotice):
 		}
+		// How long it has waited shows on the working line, kept up to
+		// date; the conversation gets one line only if nothing at all has
+		// answered (busy, loading the model, or offline).
+		warned := false
 		for {
-			text := fmt.Sprintf("No reply from %s yet after %s. It may be busy, loading the model, or offline. Esc to stop.", m.Info.ID, waitText(time.Since(asked)))
+			w := base
 			if heard.Load() {
-				text = fmt.Sprintf("%s is still reading the prompt (%s). Esc to stop.", m.Info.ID, waitText(time.Since(asked)))
+				w.Waiting = fmt.Sprintf("%s is still reading the prompt · %s", m.Info.ID, waitText(time.Since(asked)))
+			} else {
+				w.Waiting = fmt.Sprintf("No reply from %s yet · %s", m.Info.ID, waitText(time.Since(asked)))
+				if !warned {
+					warned = true
+					a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("No reply from %s yet after %s. It may be busy, loading the model, or offline. Esc to stop.", m.Info.ID, waitText(time.Since(asked))), Level: "info", Sub: a.sub})
+				}
 			}
-			a.ui.Event(Event{Kind: EvNotice, Text: text, Level: "info", Sub: a.sub})
-			select { // and again each minute while nothing comes
+			a.ui.Event(Event{Kind: EvStats, Stats: w, Sub: a.sub})
+			select {
 			case <-firstCh:
 				return
 			case <-ctx.Done():
 				return
-			case <-time.After(time.Minute):
+			case <-time.After(15 * time.Second):
 			}
 		}
 	}()

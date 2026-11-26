@@ -27,7 +27,7 @@ func TestStreamPrintsEachLineOnceInOrder(t *testing.T) {
 	}
 	m.streamFlush()
 	got := printedText(m)
-	want := []string{"◆ Hello world!", "  Second line", "", "  ▎ x := 1", "  Third"}
+	want := []string{"◆ Hello world!", "  Second line", "", "  ▎ x := 1", "", "  Third"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("printed:\n%q\nwant:\n%q", got, want)
 	}

@@ -68,6 +68,7 @@ type Stats struct {
 	Phase      string // workflow phase, if any
 	Unverified bool
 	Stage      string  // what is happening before tokens arrive: "snapshot", "waiting"
+	Waiting    string  // while a reply is long in coming: what the server is doing, for the working line
 	TTFT       float64 // seconds to the first token of the last reply
 	CompactAt  int     // the context size at which Kyro compacts
 }

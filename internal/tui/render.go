@@ -19,6 +19,8 @@ var (
 	reLink   = regexp.MustCompile(`\[([^\]]+)\]\((https?://[^)\s]+)\)`)
 	reNum    = regexp.MustCompile(`^(\s*)(\d+)\.\s+`)
 	reBullet = regexp.MustCompile(`^(\s*)[-*+]\s+`)
+	// a line that is only bold text, maybe ending in a colon: a heading
+	reBoldLine = regexp.MustCompile(`^\*\*[^*]+\*\*:?$`)
 )
 
 // wrap folds text to width, keeping existing line breaks.

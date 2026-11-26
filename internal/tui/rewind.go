@@ -103,6 +103,7 @@ func (m *model) doRewind(i int, text string, files, conversation bool) tea.Cmd {
 // markTurn remembers where on screen the next user message starts, so a
 // rewind can take what follows off the screen.
 func (m *model) markTurn() {
+	m.lastKind = kindOther // a new turn starts on its own line
 	if m.turnAt == nil {
 		m.turnAt = map[int]int{}
 	}

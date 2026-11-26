@@ -82,7 +82,11 @@ func (m *model) reasonDone() tea.Cmd {
 		return nil
 	}
 	r.blocks++
-	return m.emit(m.thoughtBlock(r.last, took))
+	var gap tea.Cmd
+	if r.open || took >= thoughtShown { // a thought shown goes with the work that follows it
+		gap = m.spaceFor(kindWork)
+	}
+	return tea.Sequence(gap, m.emit(m.thoughtBlock(r.last, took)))
 }
 
 // thoughtBlock is a finished thought where it was printed: in full while
@@ -93,12 +97,21 @@ func (m *model) thoughtBlock(text string, took time.Duration) block {
 		if m.reason.open {
 			return "  " + sDim.Render(fmt.Sprintf("✻ Thought for %s · ctrl+t to hide", took)) + "\n" + thinkBlock(text, w)
 		}
-		if took < time.Second {
-			return ""
+		if took < thoughtShown {
+			return hiddenBlock
 		}
 		return "  " + sDim.Render(fmt.Sprintf("✻ Thought for %s · ctrl+t to read it", took))
 	}
 }
+
+// hiddenBlock is what a block draws when it shows nothing for now: it takes
+// no line (a blank line is "", and does).
+const hiddenBlock = "\x00"
+
+// thoughtShown is how long a thought must have taken to get its line while
+// thinking is hidden: the short ones between two steps would only break up
+// the work; ctrl+t shows them all.
+const thoughtShown = 10 * time.Second
 
 // reasonToggle is ctrl+t: it shows or hides the reasoning, live and every
 // thought on screen. With thinking streamed in full or hidden, it prints the
