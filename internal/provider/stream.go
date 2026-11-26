@@ -356,6 +356,7 @@ func (c *Client) apply(st *streamState, ch *wireChunk, onDelta func(Delta)) {
 				p.name += tc.Function.Name
 			}
 			p.args.WriteString(tc.Function.Arguments)
+			out.Args += tc.Function.Arguments
 		}
 		if out.Content != "" || out.Reasoning != "" || out.ToolName != "" || len(d.ToolCalls) > 0 {
 			now := time.Now()
@@ -368,7 +369,7 @@ func (c *Client) apply(st *streamState, ch *wireChunk, onDelta func(Delta)) {
 		}
 		st.content.WriteString(out.Content)
 		st.reasoning.WriteString(out.Reasoning)
-		if onDelta != nil && (out.Content != "" || out.Reasoning != "" || out.ToolName != "") {
+		if onDelta != nil && (out.Content != "" || out.Reasoning != "" || out.ToolName != "" || out.Args != "") {
 			st.shown = true
 			onDelta(out)
 		}

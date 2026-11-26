@@ -95,6 +95,7 @@ type Delta struct {
 	Content   string
 	Reasoning string
 	ToolName  string // set when a tool call starts streaming
+	Args      string // a piece of a tool call's arguments as it streams
 }
 
 // Usage is the token accounting the server reported.

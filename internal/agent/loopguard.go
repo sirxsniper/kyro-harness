@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"errors"
+	"strings"
 )
 
 // A model can fall into a loop, writing the same block over and over. With
@@ -25,7 +26,19 @@ const (
 type loopGuard struct {
 	buf   []byte
 	since int
+	// minRun is how long the repetition must have gone on before it counts
+	// (0: as soon as it is seen). The model's own words loop at once; a
+	// tool call's arguments (a file's content) may repeat a line hundreds
+	// of times on purpose, so for them only a run far past any real file
+	// counts.
+	minRun int
+	run    int
 }
+
+// loopArgsRun is how long everything a reply streams, tool calls' arguments
+// included, must repeat one block before it counts as a loop: 256 KB, far
+// past a file of repeated rows (a 500-line fixture is 5 KB).
+const loopArgsRun = 256 << 10
 
 // feed adds streamed text and reports whether it has become a loop.
 func (g *loopGuard) feed(s string) bool {
@@ -37,8 +50,14 @@ func (g *loopGuard) feed(s string) bool {
 	if g.since < loopEvery {
 		return false
 	}
+	grew := g.since
 	g.since = 0
-	return repeating(g.buf)
+	if !repeating(g.buf) {
+		g.run = 0
+		return false
+	}
+	g.run += grew
+	return g.run >= g.minRun
 }
 
 // repeating reports whether b ends in one block written over and over: the
@@ -82,4 +101,62 @@ func trimLoop(s string) string {
 		start -= p
 	}
 	return string(b[:min(start+p, n)]) + "\n[… the same, repeated, was cut]"
+}
+
+// callFilter passes on streamed text without the tool calls written out in
+// it (<tool_call> … </tool_call>, <function=…> … </function>), which carry a
+// file's content or a command: those are the work, not words that can loop.
+// A tag split across chunks is held until the next one.
+type callFilter struct {
+	held string
+	in   bool
+}
+
+var (
+	callOpen  = []string{"<tool_call>", "<function="}
+	callClose = []string{"</tool_call>", "</function>"}
+)
+
+func (f *callFilter) feed(s string) string {
+	s = f.held + s
+	f.held = ""
+	var out strings.Builder
+	for s != "" {
+		tags := callOpen
+		if f.in {
+			tags = callClose
+		}
+		at, size := -1, 0
+		for _, t := range tags {
+			if i := strings.Index(s, t); i >= 0 && (at < 0 || i < at) {
+				at, size = i, len(t)
+			}
+		}
+		if at >= 0 {
+			if !f.in {
+				out.WriteString(s[:at])
+			}
+			s, f.in = s[at+size:], !f.in
+			continue
+		}
+		keep := partialTag(s, tags)
+		if !f.in {
+			out.WriteString(s[:len(s)-keep])
+		}
+		f.held = s[len(s)-keep:]
+		break
+	}
+	return out.String()
+}
+
+// partialTag is how many bytes at the end of s could start one of tags.
+func partialTag(s string, tags []string) int {
+	for k := min(len(s), 12); k > 0; k-- {
+		for _, t := range tags {
+			if strings.HasPrefix(t, s[len(s)-k:]) {
+				return k
+			}
+		}
+	}
+	return 0
 }

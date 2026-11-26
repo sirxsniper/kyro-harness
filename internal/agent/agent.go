@@ -827,7 +827,9 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	}
 	var gate callGate
 	var loopR, loopC loopGuard
-	var looped strings.Builder // what streamed before the loop was seen, for the history
+	var wordsR, wordsC callFilter             // the model's own words, without calls written out as text
+	loopAll := loopGuard{minRun: loopArgsRun} // everything, tool calls' arguments too, at a far higher bar
+	var looped strings.Builder                // what streamed before the loop was seen, for the history
 	var loopedR strings.Builder
 	sctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
@@ -837,7 +839,9 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		}
 		looped.WriteString(d.Content)
 		loopedR.WriteString(d.Reasoning)
-		if loopR.feed(d.Reasoning) || loopC.feed(d.Content) {
+		// Only the model's words are watched: a tool call's arguments (a
+		// file's content, a command) are the work itself, never a loop.
+		if loopR.feed(wordsR.feed(d.Reasoning)) || loopC.feed(wordsC.feed(d.Content)) || loopAll.feed(d.Reasoning+d.Content+d.Args) {
 			stop(errLooping) // the server stops writing it when the request closes
 			return
 		}
