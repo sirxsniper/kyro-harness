@@ -61,6 +61,7 @@ type Event struct {
 	Size       int             // EvToolArgs: characters of the call written so far
 	DiffMore   int             // diff lines left out of Diff (a printed line keeps the first ones)
 	OutMore    int             // output lines left out of Output
+	Suggest    string          // EvTurnEnd: the message the user is most likely to send next ("" for none)
 }
 
 // Stats are the numbers on the status bar.

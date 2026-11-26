@@ -211,6 +211,7 @@ type Agent struct {
 	sessionStarted bool            // session_start hooks have run
 	hookSystem     string          // what they added to the system prompt, kept when it is rebuilt
 	offered        *tools.Question // choices to show when this turn ends (Bypass)
+	suggest        string          // the user's likely next message, from the last reply
 
 	bg *tools.Background // shell jobs and agents running beside the conversation
 
@@ -840,6 +841,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		a.cfg.Log.Event("retry", map[string]any{"try": r.Try, "mode": r.Mode, "wait_ms": r.Wait.Milliseconds(), "cause": r.Cause})
 	}
 	var gate callGate
+	var next nextGate            // the suggested next message stays off the screen
 	var argsTool string          // the tool call being written, for EvToolArgs
 	var argsHead strings.Builder // the start of its arguments, where its file is named
 	var argsLen int
@@ -889,7 +891,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			a.ui.Event(Event{Kind: EvReasoning, Text: d.Reasoning, Sub: a.sub})
 		}
 		if d.Content != "" {
-			if t := gate.feed(d.Content); t != "" {
+			if t := next.feed(gate.feed(d.Content)); t != "" {
 				a.ui.Event(Event{Kind: EvText, Text: t, Sub: a.sub})
 			}
 		}
@@ -913,8 +915,18 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		a.ui.Event(Event{Kind: EvStats, Stats: st})
 		return nil, err
 	}
-	if t := gate.end(len(res.ToolCalls) > 0 || res.FinishReason == "length"); t != "" {
+	if t := next.feed(gate.end(len(res.ToolCalls) > 0 || res.FinishReason == "length")) + next.end(); t != "" {
 		a.ui.Event(Event{Kind: EvText, Text: t, Sub: a.sub})
+	}
+	// The suggestion is not part of the reply the conversation keeps; a
+	// reply that ends the turn (no tool call) leaves it for the input box.
+	sug, rest := takeNext(res.Content)
+	res.Content = rest
+	if a.sub == "" && len(res.ToolCalls) == 0 {
+		a.suggest = sug // the last reply's, or none: never one left from earlier
+		if sug != "" {
+			a.cfg.Log.Event("suggest", sug)
+		}
 	}
 	a.ui.Event(Event{Kind: EvReplyDone, Sub: a.sub})
 	if res.Retries > 0 { // said after the reply, so it never splits it
@@ -981,8 +993,8 @@ func logArgs(args map[string]any) map[string]any {
 // endEvent is the end of a turn as the screen shows it: whether the work is
 // verified, the proof, and the files the turn changed by any means.
 func (a *Agent) endEvent(evidence bool) Event {
-	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), Offer: a.offered}
-	a.offered = nil
+	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), Offer: a.offered, Suggest: a.suggest}
+	a.offered, a.suggest = nil, ""
 	if evidence {
 		e.Evidence = append([]string(nil), a.state.Evidence...)
 	}
@@ -1560,7 +1572,7 @@ func Summarise(name string, args map[string]any) string {
 	case "approve_plan":
 		return g("plan_file")
 	case "save_memory":
-		return firstLine(g("fact"), 80)
+		return "" // its line says it: saved, updated or deleted, with the text
 	case "verify":
 		var checks []string
 		if list, ok := args["checks"].([]any); ok {

@@ -75,8 +75,6 @@ func (m *model) extView(name string) tea.Cmd {
 		body = m.hooksView
 	case "plugins":
 		body = m.pluginsView
-	case "guides":
-		body = m.guidesView
 	default:
 		return nil
 	}

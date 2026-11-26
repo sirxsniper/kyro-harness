@@ -20,8 +20,8 @@ type Reloaded struct {
 
 // extSet is what is loaded, by name, to say what a reload changed.
 type extSet struct {
-	skills, commands, plugins, guides []string
-	hooks                             int
+	skills, commands, plugins []string
+	hooks                     int
 }
 
 func (m *model) extNow() extSet {
@@ -38,16 +38,13 @@ func (m *model) extNow() extSet {
 		for _, p := range ex.Plugins.Active() {
 			s.plugins = append(s.plugins, p.Name)
 		}
-		for _, g := range ex.Guides.List() {
-			s.guides = append(s.guides, g.Name)
-		}
 		s.hooks = ex.Hooks.List().Count()
 	}
 	return s
 }
 
 // cmdReload loads everything a start loads again: skills, plugins,
-// commands, guides, hooks, MCP servers, the project's notes, memory and
+// commands, hooks, MCP servers, the project's notes, memory and
 // permission rules. The conversation goes on; the next reply sees them.
 func (m *model) cmdReload() tea.Cmd {
 	if m.running {
@@ -81,7 +78,6 @@ func reloadText(before, after extSet, mcp ext.ReloadReport) string {
 	diff("skill", "skills", before.skills, after.skills)
 	diff("command", "commands", before.commands, after.commands)
 	diff("plugin", "plugins", before.plugins, after.plugins)
-	diff("guide", "guides", before.guides, after.guides)
 	if before.hooks != after.hooks {
 		changes = append(changes, fmt.Sprintf("hooks %d → %d", before.hooks, after.hooks))
 	}
@@ -101,7 +97,7 @@ func reloadText(before, after extSet, mcp ext.ReloadReport) string {
 	for _, c := range []struct {
 		n    int
 		word string
-	}{{len(after.plugins), "plugin"}, {len(after.guides), "guide"}, {after.hooks, "hook"}} {
+	}{{len(after.plugins), "plugin"}, {after.hooks, "hook"}} {
 		if c.n > 0 {
 			now = append(now, plural(c.n, c.word))
 		}

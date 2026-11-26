@@ -106,25 +106,30 @@ func trimLoop(s string) string {
 // callFilter passes on streamed text without the tool calls written out in
 // it (<tool_call> … </tool_call>, <function=…> … </function>), which carry a
 // file's content or a command: those are the work, not words that can loop.
-// A tag split across chunks is held until the next one.
-type callFilter struct {
-	held string
-	in   bool
-}
+type callFilter struct{ f tagFilter }
 
 var (
 	callOpen  = []string{"<tool_call>", "<function="}
 	callClose = []string{"</tool_call>", "</function>"}
 )
 
-func (f *callFilter) feed(s string) string {
+func (c *callFilter) feed(s string) string { return c.f.feed(s, callOpen, callClose) }
+
+// tagFilter passes on streamed text without what stands between an opening
+// and a closing tag; a tag split across chunks is held until the next one.
+type tagFilter struct {
+	held string
+	in   bool
+}
+
+func (f *tagFilter) feed(s string, open, close []string) string {
 	s = f.held + s
 	f.held = ""
 	var out strings.Builder
 	for s != "" {
-		tags := callOpen
+		tags := open
 		if f.in {
-			tags = callClose
+			tags = close
 		}
 		at, size := -1, 0
 		for _, t := range tags {

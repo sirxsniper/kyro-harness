@@ -95,13 +95,19 @@ How to work:
 		fmt.Fprintf(&b, "\n# Project instructions (%s)\n%s\n", notesName, notes)
 	}
 	if len(memory) > 0 {
-		b.WriteString("\n# Memory from earlier sessions\n")
+		b.WriteString("\n# Memory from earlier sessions\nEach note has its id in brackets: when one is wrong or out of date, change it (save_memory with its id and the new fact) or forget it (its id and delete), rather than saving a second one.\n")
 		for _, m := range memory {
 			b.WriteString("- " + strings.ReplaceAll(m, "\n", " ") + "\n")
 		}
 	}
+	b.WriteString(nextRule) // last, where it is not lost among the rest
 	return b.String()
 }
+
+// nextRule asks for the user's likely next message at the end of a reply
+// that ends the turn; Kyro takes it out of the reply and offers it in the
+// input box.
+const nextRule = "\n# The end of your turn\nWhen a reply ends your turn (no tool call in it), its last line is <next>…</next>: the message the user is most likely to send next, a few words written as they would type it, for example <next>commit the changes</next> or <next>run it on the real data</next>. Leave it out only when there is no sensible next step. It is never shown with your reply: the user's input box offers it.\n"
 
 var rolePrompts = map[string]string{
 	"reviewer": `You are a reviewer with a fresh, clean context. Review the work described below. Read the diff (git diff, git status) and the code around each change; follow calls one level out. Start with a verdict: Ready, Ready after fixes, or Not ready, and one line on why. Then report each real problem once, at its root, the most severe first: severity (blocking, should fix, minor), kind (bug, security, data, performance, tests, design, docs), file:line, what goes wrong with a concrete input, how to fix it, and your confidence (certain, likely, possible). No style comments unless they hide a bug. You cannot edit files. If you run commands that make files, make them only under $KYRO_TMP (Kyro's scratch folder), never in /tmp or the project folder, and remove them when you are done. Write each command out in full: a command built at run time (bash -c "$cmd", eval, "$@", commands read from a file and run) cannot be checked, so Kyro stops to ask the user; to try several checks, run each as written. To run checks somewhere (a plan's checks against the project or a clean copy of the last commit, or against a changed copy under $KYRO_TMP), use try_checks with the commands as written, not a script around them. End with what you checked, or "No findings" and what you checked.`,

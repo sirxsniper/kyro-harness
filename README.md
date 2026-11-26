@@ -149,7 +149,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `agent` | Hands a task to a subagent with a clean context: a reviewer, a critic, an explorer, or a builder that makes a workflow's build or fix step. It can work in the background while Kyro carries on. | helper |
 | `jobs` | Lists the background jobs and agents, reads a job's latest output or an agent's report, waits for one, or stops it. | helper |
 | `ask_user` | Asks you one question when the code cannot decide: up to four choices, each with what it means and the recommended one marked, or your own answer in words. | helper |
-| `save_memory` | Remembers one fact about the project or you for later sessions. | helper |
+| `save_memory` | Remembers one fact about the project or you for later sessions, or changes or forgets one by its id. Every save, change and deletion shows in the conversation. | helper |
 | `skill` | Loads a skill's instructions when a task needs them (when skills are installed). | helper |
 | `server__tool` | Every tool of every connected MCP server. Tools the server marks read-only never ask; the others ask, in Auto too. | MCP |
 
@@ -187,7 +187,8 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/new` | Starts a clean session. |
 | `/reload` | Loads skills, plugins, commands, guides, hooks, MCP servers, the project's notes, memory and permission rules again, and says what changed. The conversation goes on. |
 | `/export` | Saves the conversation as Markdown. |
-| `/memory`, `/jobs`, `/mcp`, `/skills`, `/guides`, `/hooks`, `/plugins` | What is loaded and running. `/jobs stop 3` stops one job or agent, `/jobs stop all` every one running. |
+| `/memory` | What Kyro remembers about this project and you: add a memory, change one or delete one. The model sees the change at once. |
+| `/jobs`, `/mcp`, `/skills`, `/hooks`, `/plugins` | What is loaded and running. `/jobs stop 3` stops one job or agent, `/jobs stop all` every one running. |
 | `/help` | Keys and commands. |
 
 ## Keys
@@ -261,6 +262,8 @@ Click, arrow keys or Tab choose, Enter folds the phases, `s` twice stops the cho
 
 **What changed, every turn.** Each turn ends with the files it changed and their lines, taken from the files themselves, edits and commands alike: `Changed 3 files · notes/cli.py +12 −3 · test_notes.py +20 · README.md +1`.
 
+**A suggestion for your next message.** When a turn ends, the empty input box shows, greyed, what you are most likely to send next (`commit the changes`, `fix the typo it found too`): Tab writes it in, to send or change; while a workflow's agents work, Tab opens the work and → writes it in. Typing anything else just replaces it.
+
 **Guidance at the right moment.** Instructions in a system prompt are read once and forgotten fifty messages later. Kyro watches the work instead and, when it sees one of the pitfalls that cost an agent the most (repeating what failed, a placeholder instead of code, a test changed to pass, the request drifting out of sight), gives the model one short note: what it saw and one thing to do. It fires once, at the end of the latest tool result, so Qwen keeps its reasoning and the prompt cache stays valid. A quiet `✦ guidance` line shows each one. Your own rules work the same way: a guide in `.kyro/guides/` fires when certain files are touched, a command runs, a tool fails, a workflow phase starts or the task is about to finish. Details in [docs/guides.md](docs/guides.md).
 
 **Compacting when idle.** After 10 quiet minutes, once the conversation fills 15% of the context, Kyro summarises the older turns so your next message starts lean. The latest turns stay word for word; Esc stops it.
@@ -310,7 +313,7 @@ A server starts the first time a file of its language is read or edited, only in
 
 ## Extend it
 
-Extensions go in `~/.kyro/settings.json` (yours) or the project's `.kyro/settings.json` (used once the folder is trusted). `/mcp`, `/skills`, `/guides` and `/hooks` show what is loaded.
+Extensions go in `~/.kyro/settings.json` (yours) or the project's `.kyro/settings.json` (used once the folder is trusted). `/mcp`, `/skills` and `/hooks` show what is loaded.
 
 **MCP servers.** A command Kyro starts (stdio) or the address of a Streamable HTTP server. They connect in the background; tools a server marks read-only run without asking, and the others ask first, in Auto too. `${NAME}` reads a value from the environment, so keys stay out of the file.
 

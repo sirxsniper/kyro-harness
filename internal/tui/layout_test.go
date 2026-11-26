@@ -179,3 +179,15 @@ func TestWritingAToolCallEndsThinking(t *testing.T) {
 		t.Fatal("the thought before it is closed")
 	}
 }
+
+func TestNeverTwoBlankLinesBeforeTheClosingLines(t *testing.T) {
+	m := thinkingModel(t)
+	m.markTurn()
+	m.onEvent(agent.Event{Kind: agent.EvText, Text: "Done, the tests pass.\n\n"})
+	m.onEvent(agent.Event{Kind: agent.EvReplyDone})
+	m.onEvent(agent.Event{Kind: agent.EvTurnEnd})
+	got := strings.Join(printedText(m), "\n")
+	if strings.Contains(got, "pass.\n\n\n") {
+		t.Fatalf("two blank lines:\n%q", got)
+	}
+}

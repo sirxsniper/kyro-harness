@@ -49,6 +49,7 @@ type Options struct {
 	Version     string
 	NotesName   string
 	MemoryCount int
+	MemDir      string          // the project's memory notes, for /memory
 	MCPCount    int             // built-in servers; connected ones are added from Ext
 	SkillCount  int             // used when there is no Ext
 	Ext         *ext.Extensions // the user's MCP servers, skills and hooks
@@ -235,12 +236,40 @@ type model struct {
 	lastKind      spaceKind       // the model's words or its work, last printed: a turn between them gets a blank line
 	offer         *tools.Question // choices the turn left, shown once it is over
 	argsTool      *agent.Event    // a tool call the model is still writing, with its size so far
+	suggest       string          // the user's likely next message, shown in the empty input box
+	lastBlank     bool            // the last line printed was a blank one
 	panelAt       time.Time       // when the pinned panel was last drawn
 	panelText     string
 	panelW        int
 	statusAt      time.Time // and the status bar
 	statusTextBar string
 	statusW       int
+}
+
+// placeholder is what the empty input box says when there is no suggestion.
+const placeholder = "Ask Kyro to do something · / commands · @ files · ! shell"
+
+// setSuggest offers the user's likely next message in the empty input box
+// ("" takes it away): greyed, with the key that writes it in.
+func (m *model) setSuggest(s string) {
+	m.suggest = strings.TrimSpace(s)
+	if m.suggest == "" {
+		m.ta.Placeholder = placeholder
+		return
+	}
+	key := "tab"
+	if len(m.workItems()) > 0 {
+		key = "→" // tab opens the work while it runs
+	}
+	m.ta.Placeholder = m.suggest + "   · " + key + " to use it"
+}
+
+// takeSuggest writes the suggestion into the input box, to send or change.
+func (m *model) takeSuggest() {
+	m.ta.SetValue(m.suggest)
+	m.ta.CursorEnd()
+	m.setSuggest("")
+	m.fitInput()
 }
 
 // cachedPanel is the pinned panel above the input, drawn again at most ten
@@ -310,7 +339,7 @@ const (
 func (m *model) spaceFor(k spaceKind) tea.Cmd {
 	prev := m.lastKind
 	m.lastKind = k
-	if prev != kindOther && prev != k {
+	if prev != kindOther && prev != k && !m.lastBlank { // never two blank lines in a row
 		return m.emit(static(""))
 	}
 	return nil
@@ -341,7 +370,7 @@ func newModel(o Options) *model {
 		}
 	}
 	ta := textarea.New()
-	ta.Placeholder = "Ask Kyro to do something · / commands · @ files · ! shell"
+	ta.Placeholder = placeholder
 	ta.ShowLineNumbers = false
 	ta.Prompt = ""
 	ta.CharLimit = 0
@@ -387,6 +416,7 @@ func (m *model) emit(b block) tea.Cmd {
 	if p == hiddenBlock {
 		return nil // nothing to show now (a short thought); a redraw may show it
 	}
+	m.lastBlank = p == ""
 	m.onScreen += lipgloss.Height(p)
 	m.printMu.Lock()
 	m.pending = append(m.pending, p)
@@ -819,6 +849,7 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		return m.clearScreenTo(compactedBlock(title, e.Text, e.Output, e.Summary))
 	case agent.EvTurnEnd:
 		m.argsTool = nil
+		m.setSuggest(e.Suggest)
 		m.stats = m.a.Stats()
 		if e.Offer != nil {
 			m.offer = e.Offer
@@ -973,6 +1004,7 @@ func (m *model) startTurn(text string) tea.Cmd { return m.startTurnShown(text, f
 // startTurnShown starts a turn; shown says the message is on screen already
 // (it was written during the last turn).
 func (m *model) startTurnShown(text string, shown bool) tea.Cmd {
+	m.setSuggest("")
 	in, atts, warns := buildInput(m.o.Root, text)
 	m.running = true
 	m.agentTurn = true
@@ -1105,8 +1137,17 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.completeCommand() {
 			return m, nil
 		}
+		if m.ta.Value() == "" && m.suggest != "" && len(m.workItems()) == 0 {
+			m.takeSuggest()
+			return m, nil
+		}
 		if m.ta.Value() == "" && len(m.workItems()) > 0 {
 			return m, m.openWork()
+		}
+	case "right":
+		if m.ta.Value() == "" && m.suggest != "" {
+			m.takeSuggest()
+			return m, nil
 		}
 	case "up":
 		if items := m.menuItems(); len(items) > 0 {
@@ -1340,9 +1381,8 @@ var sessionCommands = []menuItem{
 	{"undo", "Restore the last turn's files", "SESSION"}, {"rewind", "Go back to before an earlier message", "SESSION"},
 	{"resume", "Open an earlier session", "SESSION"},
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},
-	{"memory", "Memory notes", "PROJECT"}, {"jobs", "Background jobs and agents", "PROJECT"},
+	{"memory", "What Kyro remembers: add, change, delete", "PROJECT"}, {"jobs", "Background jobs and agents", "PROJECT"},
 	{"mcp", "MCP servers and their tools", "PROJECT"}, {"skills", "Skills", "PROJECT"}, {"hooks", "Hooks", "PROJECT"},
-	{"guides", "Guidance Kyro gives the model", "PROJECT"},
 	{"plugins", "Plugins and what each adds", "PROJECT"},
 	{"help", "Keys and commands", "PROJECT"},
 	{"exit", "Quit Kyro (or /quit)", "PROJECT"},

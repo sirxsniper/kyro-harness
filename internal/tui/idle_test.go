@@ -64,18 +64,3 @@ func TestIdleCompactSettings(t *testing.T) {
 		t.Fatal(idleCompactText(s))
 	}
 }
-
-func TestGuidesViewSummarisesBuiltIns(t *testing.T) {
-	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
-	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
-	m.guidesGiven["repeat-failure"] = 2
-	v := m.guidesView(300)
-	if strings.Contains(v, "repeat-failure") {
-		t.Error("the built-in guides are not listed one by one")
-	}
-	for _, want := range []string{"known pitfalls", "2 this session", "Your guides (0)", "create-guide"} {
-		if !strings.Contains(v, want) {
-			t.Errorf("%q missing", want)
-		}
-	}
-}

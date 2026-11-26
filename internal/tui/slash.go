@@ -124,7 +124,7 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.cmdExport()
 	case "memory":
 		return m.cmdMemory()
-	case "mcp", "skills", "hooks", "plugins", "guides":
+	case "mcp", "skills", "hooks", "plugins":
 		return m.extView(name)
 	case "jobs":
 		return m.cmdJobs(args)
@@ -386,8 +386,103 @@ func (m *model) cmdExport() tea.Cmd {
 	return m.say("Saved the conversation to "+f, "ok")
 }
 
+// cmdMemory is /memory: what Kyro remembers about this project and its
+// user, newest first, to add to, change or delete from.
 func (m *model) cmdMemory() tea.Cmd {
-	return m.say(memoryNote(m.o.MemoryCount), "info")
+	if m.o.MemDir == "" {
+		return m.say(memoryNote(m.o.MemoryCount), "info")
+	}
+	notes := tools.MemoryNotes(m.o.MemDir)
+	items := []pickItem{{Label: "+ Add a memory", Detail: "something Kyro should keep in mind here", Value: ""}}
+	for i := len(notes) - 1; i >= 0; i-- {
+		n := notes[i]
+		items = append(items, pickItem{Label: truncate(firstLineOf(n.Text), 70), Detail: n.Saved.Format("2 Jan 15:04"), Value: n.ID})
+	}
+	title := fmt.Sprintf("Memory · %s for this project · enter to add, change or delete", plural(len(notes), "note"))
+	m.pick = &picker{title: title, items: items, labelMax: 72, onPick: func(it pickItem) tea.Cmd {
+		id := it.Value.(string)
+		if id == "" {
+			return m.memoryEdit("", "")
+		}
+		for _, n := range notes {
+			if n.ID == id {
+				return m.memoryActions(n)
+			}
+		}
+		return nil
+	}}
+	return nil
+}
+
+// memoryActions asks what to do with one note.
+func (m *model) memoryActions(n tools.MemoryNote) tea.Cmd {
+	m.pick = &picker{title: "Memory · " + truncate(n.Text, max(m.width-20, 30)), items: []pickItem{
+		{Label: "Change it", Detail: "edit the text", Value: "edit"},
+		{Label: "Delete it", Detail: "Kyro forgets it", Value: "delete"},
+		{Label: "Back", Detail: "to the list", Value: "back"},
+	}, onPick: func(it pickItem) tea.Cmd {
+		switch it.Value.(string) {
+		case "edit":
+			return m.memoryEdit(n.ID, n.Text)
+		case "delete":
+			m.pick = &picker{title: "Delete this memory? " + truncate(n.Text, max(m.width-30, 30)), items: []pickItem{
+				{Label: "Delete it", Value: true}, {Label: "Keep it", Value: false},
+			}, onPick: func(it pickItem) tea.Cmd {
+				if !it.Value.(bool) {
+					return m.cmdMemory()
+				}
+				if _, err := tools.DeleteMemoryNote(m.o.MemDir, n.ID); err != nil {
+					return m.say("Cannot delete it: "+err.Error(), "error")
+				}
+				return m.memoryChanged("Memory deleted: " + truncate(n.Text, 80))
+			}}
+			return nil
+		}
+		return m.cmdMemory()
+	}}
+	return nil
+}
+
+// memoryEdit asks for a note's text: a new one, or a change to one.
+func (m *model) memoryEdit(id, text string) tea.Cmd {
+	label := "New memory"
+	if id != "" {
+		label = "Change this memory"
+	}
+	m.input = &inputState{label: label, hint: "one or two sentences · enter saves · esc cancels", text: text, onSubmit: func(v string) tea.Cmd {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return m.cmdMemory()
+		}
+		var err error
+		if id == "" {
+			_, err = tools.SaveMemoryNote(m.o.MemDir, v)
+		} else {
+			_, err = tools.UpdateMemoryNote(m.o.MemDir, id, v)
+		}
+		if err != nil {
+			return m.say("Cannot save it: "+err.Error(), "error")
+		}
+		what := "Memory saved: "
+		if id != "" {
+			what = "Memory changed: "
+		}
+		return m.memoryChanged(what + truncate(v, 80))
+	}}
+	return nil
+}
+
+// memoryChanged says what changed and has the model see the notes as they
+// are now, from its next reply.
+func (m *model) memoryChanged(text string) tea.Cmd {
+	m.o.MemoryCount = len(tools.MemoryNotes(m.o.MemDir))
+	if m.o.Reload != nil && !m.running {
+		if res, err := m.o.Reload(); err == nil {
+			m.o.Commands, m.o.NotesName, m.o.MemoryCount = res.Commands, res.NotesName, res.MemoryCount
+		}
+	}
+	m.stats = m.a.Stats()
+	return m.say(text, "ok")
 }
 
 // memoryNote says how many notes there are and where they live, under

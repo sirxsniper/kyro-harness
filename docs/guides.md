@@ -10,7 +10,7 @@ Kyro's own guidance is built in. It covers the pitfalls that cost a coding agent
 
 - **At the right moment, in the right place.** A note comes at the end of the latest tool result, so the model reads it with what it is working on, and its reasoning and the server's prompt cache are kept.
 - **Rare.** Each note fires once, and only a few can come in a task. When the model is finishing, only work it left open can hold it back.
-- **Visible.** Each one shows as a quiet line in the conversation (`✦ guidance · the same command failed twice`), and `/guides` counts them for the session.
+- **Visible.** Each one shows as a quiet line in the conversation (`✦ guidance · the same command failed twice`).
 - **Measured.** A note stays only if the bench shows it helps: one that cost steps on tasks the model was finishing anyway was taken out. Compaction keeps the task list and the workflow's phase, so the plan survives it.
 
 It is part of Kyro, not a setting: it cannot be changed or turned off.
@@ -41,7 +41,7 @@ Never edit a migration that is already committed: the production database has ru
 - `once: session` gives it once a session instead of once a task. `name:` is optional (default: the file name).
 - Keep a guide to a few sentences: the first 1,200 characters are given. Say what to do and why, as a fact about the project.
 
-`/guides` lists the built-in guides and yours, with any problem found in a file. The easiest way to write one is to ask: Kyro's built-in `create-guide` skill knows when a guide beats a line in KYRO.md, a skill or a hook, and how to word one.
+Guides are not listed on screen: they work in the background. The easiest way to write one is to ask: Kyro's built-in `create-guide` skill knows when a guide beats a line in KYRO.md, a skill or a hook, and how to word one.
 
 ## The `user_prompt` hook
 

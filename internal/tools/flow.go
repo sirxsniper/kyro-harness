@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -703,59 +702,4 @@ func (AskUser) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return errResult("no answer: %v", err)
 	}
 	return Result{Content: "The user answered: " + ans, Display: "→ " + ans}
-}
-
-// ---- save_memory --------------------------------------------------------------
-
-type SaveMemory struct{}
-
-func (SaveMemory) Name() string { return "save_memory" }
-func (SaveMemory) Description() string {
-	return "Remember one fact about this project or the user for later sessions (a preference, a decision, a command that works)."
-}
-func (SaveMemory) Schema() map[string]any {
-	return schema([]string{"fact"}, map[string]any{"fact": prop("string", "The fact, in one or two sentences.")})
-}
-
-func (SaveMemory) Run(ctx context.Context, env *Env, args map[string]any) Result {
-	fact := strings.TrimSpace(str(args, "fact"))
-	if fact == "" {
-		return errResult("fact is required")
-	}
-	if env.MemDir == "" {
-		return errResult("memory is not available")
-	}
-	os.MkdirAll(env.MemDir, 0o700)
-	f := filepath.Join(env.MemDir, time.Now().Format("20060102-150405")+".md")
-	if err := os.WriteFile(f, []byte(fact+"\n"), 0o600); err != nil {
-		return errResult("cannot save: %v", err)
-	}
-	return Result{Content: "Saved to memory.", Display: firstLine(fact, 70)}
-}
-
-// LoadMemory returns saved notes, newest last, within maxChars.
-func LoadMemory(dir string, maxChars int) []string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var notes []string
-	total := 0
-	for i := len(entries) - 1; i >= 0; i-- {
-		e := entries[i]
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			continue
-		}
-		n := strings.TrimSpace(string(b))
-		if total+len(n) > maxChars {
-			break
-		}
-		total += len(n)
-		notes = append([]string{n}, notes...)
-	}
-	return notes
 }
