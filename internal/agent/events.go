@@ -31,6 +31,11 @@ const (
 	// EvGuide: Kyro gave the model a guidance note. Text is a short label,
 	// Summary the guide's id, Output the note itself.
 	EvGuide
+	// EvToolArgs: a tool call is still being written by the model: Tool,
+	// Summary (its file, when the arguments name one so far) and Size (the
+	// characters written so far). Nothing shows of a call until it is
+	// whole, so without it fast writing reads as nothing happening.
+	EvToolArgs
 )
 
 // Event is something the screen should show.
@@ -53,6 +58,9 @@ type Event struct {
 	// Background is the item an EvBackground event is about.
 	Background *BackgroundItem
 	Offer      *tools.Question // EvTurnEnd: choices to show now the turn is over (Bypass)
+	Size       int             // EvToolArgs: characters of the call written so far
+	DiffMore   int             // diff lines left out of Diff (a printed line keeps the first ones)
+	OutMore    int             // output lines left out of Output
 }
 
 // Stats are the numbers on the status bar.

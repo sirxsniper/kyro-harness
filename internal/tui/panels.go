@@ -352,8 +352,8 @@ func (m *model) stepNow(wf *tools.Workflow, p string, width int) string {
 		what := r.Activity
 		switch {
 		case what != "":
-		case len(r.Steps) > 0: // between steps: the last one it took
-			last := r.Steps[len(r.Steps)-1]
+		case r.StepCount > 0: // between steps: the last one it took
+			last := r.Last
 			what = strings.TrimSpace(label(last.Tool) + " " + last.Summary)
 		default:
 			what = "thinking"

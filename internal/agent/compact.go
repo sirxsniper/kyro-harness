@@ -337,8 +337,9 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	case n > 1:
 		what = fmt.Sprintf("%d earlier turns", n)
 	}
-	a.ui.Event(Event{Kind: EvCompacted, Text: fmt.Sprintf("Context compacted at %s of %s: %s summarised into %s; the last %s kept word for word.",
-		kTok(before), kTok(w), what, kTok(estTokens(len(summary))), kTok(max(after-estTokens(len(summary)), 0)))})
+	a.ui.Event(Event{Kind: EvCompacted, Text: fmt.Sprintf("At %s of %s context: %s summarised into %s tokens; the last %s tokens kept word for word.",
+		kTok(before), kTok(w), what, kTok(estTokens(len(summary))), kTok(max(after-estTokens(len(summary)), 0))),
+		Output: summary, Summary: request})
 	return nil
 }
 
@@ -444,7 +445,10 @@ func countUser(msgs []provider.Message) int {
 }
 
 func kTok(n int) string {
-	if n >= 1000 {
+	switch {
+	case n >= 1000000:
+		return fmt.Sprintf("%.1fM", float64(n)/1000000)
+	case n >= 1000:
 		return fmt.Sprintf("%.1fk", float64(n)/1000)
 	}
 	return fmt.Sprint(n)

@@ -257,3 +257,39 @@ func (m *model) streamLive() string {
 	}
 	return renderLine(rest, !m.stream.started, m.stream.inCode, m.width)
 }
+
+// renderDoc lays out a whole Markdown text as a finished reply is: its
+// paragraphs, lists, headings and code apart, indented under the reply mark.
+func renderDoc(text string, width int) string {
+	st := streamState{started: true, lastBlank: true}
+	var out []string
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "```") {
+			st.inCode = !st.inCode
+			if !st.inCode {
+				st.prev, st.prevTall = "code", true
+			} else if !st.lastBlank {
+				out, st.lastBlank = append(out, ""), true
+			}
+			continue
+		}
+		if t == "" && !st.inCode {
+			if !st.lastBlank {
+				out, st.lastBlank = append(out, ""), true
+			}
+			continue
+		}
+		if !st.inCode {
+			kind, top := lineKind(t), line == strings.TrimLeft(line, " \t")
+			if st.gapBefore(kind, top) {
+				out = append(out, "")
+			}
+			st.prev, st.prevTop = kind, top
+			st.prevTall = lipgloss.Height(renderLine(line, false, false, width)) > 1
+		}
+		st.lastBlank = false
+		out = append(out, renderLine(line, false, st.inCode, width))
+	}
+	return strings.Join(out, "\n")
+}

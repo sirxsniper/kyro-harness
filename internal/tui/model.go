@@ -234,6 +234,64 @@ type model struct {
 	statusText    string          // the status command's last line
 	lastKind      spaceKind       // the model's words or its work, last printed: a turn between them gets a blank line
 	offer         *tools.Question // choices the turn left, shown once it is over
+	argsTool      *agent.Event    // a tool call the model is still writing, with its size so far
+	panelAt       time.Time       // when the pinned panel was last drawn
+	panelText     string
+	panelW        int
+	statusAt      time.Time // and the status bar
+	statusTextBar string
+	statusW       int
+}
+
+// cachedPanel is the pinned panel above the input, drawn again at most ten
+// times a second (and at once after a tool call or a size change): the
+// screen is drawn after every event, hundreds a second while the model
+// writes, and the panel reads the whole session's agents and jobs.
+func (m *model) cachedPanel() string {
+	if m.panelW != m.width*1000+m.height || time.Since(m.panelAt) > 100*time.Millisecond {
+		m.panelText, m.panelAt, m.panelW = m.flowPanel(), time.Now(), m.width*1000+m.height
+	}
+	return m.panelText
+}
+
+// cachedStatus is the status bar, drawn the same way.
+func (m *model) cachedStatus() string {
+	if m.statusW != m.width || time.Since(m.statusAt) > 100*time.Millisecond {
+		m.statusTextBar, m.statusAt, m.statusW = m.statusBar(), time.Now(), m.width
+	}
+	return m.statusTextBar
+}
+
+// dirty has the panel and the status bar drawn afresh at the next frame.
+func (m *model) dirty() { m.panelAt, m.statusAt = time.Time{}, time.Time{} }
+
+// charsSoFar is how much of a tool call is written: "14.2k characters so far".
+func charsSoFar(n int) string {
+	if n < 1000 {
+		return fmt.Sprintf("%d characters so far", n)
+	}
+	return fmt.Sprintf("%.1fk characters so far", float64(n)/1000)
+}
+
+// slimTool is a tool's event as its printed line needs it: the first lines of
+// its diff and output and how many more there were, not a whole file read or
+// written, kept for the session in every line on screen.
+func slimTool(e agent.Event) agent.Event {
+	const keepLines = 20
+	if lines := strings.Split(e.Diff, "\n"); len(lines) > keepLines {
+		e.Diff, e.DiffMore = strings.Join(lines[:keepLines], "\n"), len(lines)-keepLines
+	}
+	switch {
+	case e.Tool == "run_shell_command" || e.Tool == "verify" || e.Tool == "todo_write" || e.IsError:
+		if lines := strings.Split(e.Output, "\n"); len(lines) > 2*keepLines {
+			head, tail := lines[:keepLines], lines[len(lines)-keepLines:]
+			e.Output = strings.Join(append(append(append([]string(nil), head...), ""), tail...), "\n")
+			e.OutMore = len(lines) - 2*keepLines
+		}
+	default:
+		e.Output = "" // its line shows the summary only
+	}
+	return e
 }
 
 // spaceKind is what was last printed, for the space between the model's
@@ -449,7 +507,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// panel that went away), never in the middle of streamed text and at
 	// most every two seconds, so the screen never flickers.
 	working := m.running && (m.live.Len() > 0 || since < 2*time.Second)
-	if m.sized && m.work == nil && since > 300*time.Millisecond && !working {
+	// Not on the model's own events: hundreds a second while it writes, and
+	// each would draw the whole screen once more; the timer (ten a second)
+	// and keys look for a gap just as well.
+	_, event := msg.(evMsg)
+	if m.sized && m.work == nil && since > 300*time.Millisecond && !working && !event {
 		need := 3
 		if m.running {
 			need = 5
@@ -681,11 +743,26 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		if e.Sub != "" {
 			return nil
 		}
+		m.argsTool = nil
 		done := m.reasonDone()
 		m.live.Reset()
 		m.thinking = false
 		return tea.Sequence(done, m.streamFlush())
+	case agent.EvToolArgs:
+		if e.Sub != "" {
+			return nil
+		}
+		ev := e
+		first := m.argsTool == nil
+		m.argsTool = &ev
+		if first { // its reasoning, if any, is over: the model is writing the call
+			done := m.reasonDone()
+			m.thinking = false
+			return done
+		}
+		return nil
 	case agent.EvToolStart:
+		m.argsTool = nil
 		ev := e
 		m.activeTool = &ev
 		m.toolStart = time.Now()
@@ -695,10 +772,13 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 	case agent.EvToolEnd:
 		m.activeTool = nil
 		if e.Sub == "" {
+			m.argsTool = nil
 			gap := m.spaceFor(kindWork)
-			ev := e
-			m.lastTool = &ev
+			full := e
+			m.lastTool = &full // ctrl+o shows it whole
 			m.toolCount++
+			ev := slimTool(e) // the printed line keeps only what it draws
+			m.dirty()
 			return tea.Sequence(gap, m.emit(func(w int) string { return renderToolEnd(ev, w, false) }))
 		}
 		// A subagent's steps stay with it: the workflow panel shows what it
@@ -729,15 +809,16 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		}
 		return m.startTick()
 	case agent.EvCompacted:
-		text, title := e.Text, compactTitle(m.compacting)
+		title := compactTitle(m.compacting)
 		if m.idleCompact {
-			title = "Context compacted while nothing was happening"
+			title = "Conversation compacted while nothing was happening"
 		}
-		return m.emit(func(w int) string {
-			box := lipgloss.NewStyle().Border(lipgloss.ThickBorder(), false, false, false, true).BorderForeground(cWarn).PaddingLeft(1)
-			return box.Render(sWarn.Bold(true).Render(title) + "\n" + sDim.Render(wrap(text, w-6)))
-		})
+		// The screen starts again from the summary: everything before it is
+		// in it, and the scrollback no longer holds what the model no longer
+		// sees.
+		return m.clearScreenTo(compactedBlock(title, e.Text, e.Output, e.Summary))
 	case agent.EvTurnEnd:
+		m.argsTool = nil
 		m.stats = m.a.Stats()
 		if e.Offer != nil {
 			m.offer = e.Offer
@@ -1195,9 +1276,43 @@ func (m *model) completeCommand() bool {
 // own says so.
 func compactTitle(asked bool) string {
 	if asked {
-		return "Context compacted"
+		return "Conversation compacted"
 	}
-	return "Context compacted automatically"
+	return "Conversation compacted automatically"
+}
+
+// compactedBlock is what the screen shows after a compaction: what happened,
+// the summary the model goes on from, laid out as a reply is, and the
+// request being worked on.
+func compactedBlock(title, figures, summary, request string) block {
+	return func(w int) string {
+		head := sFaint.Render("──") + " " + sAccent.Bold(true).Render("✻ "+title) + " "
+		rule := head + sFaint.Render(strings.Repeat("─", max(w-lipgloss.Width(head)-2, 3)))
+		out := []string{"", rule, "  " + sDim.Render(wrap(figures, w-6))}
+		if s := strings.TrimSpace(summary); s != "" {
+			out = append(out, "", "  "+sBold.Render("Summary"), renderDoc(s, w))
+		}
+		if r := strings.TrimSpace(request); r != "" {
+			first := strings.SplitN(r, "\n", 2)[0]
+			out = append(out, "", "  "+sDim.Render("Working on: ")+truncate(first, w-16))
+		}
+		end := sFaint.Render("── ") + sDim.Render("Kyro goes on from this summary") + " "
+		out = append(out, "", end+sFaint.Render(strings.Repeat("─", max(w-lipgloss.Width(end)-2, 3))))
+		return strings.Join(out, "\n") + "\n"
+	}
+}
+
+// clearScreenTo clears the screen and its scrollback down to the start
+// screen and the given blocks, in the middle of a turn too: what is running
+// goes on below them.
+func (m *model) clearScreenTo(blocks ...block) tea.Cmd {
+	m.printed, m.dropped, m.turnAt = append([]block{m.header}, blocks...), 0, nil
+	if m.a.Mode() == permission.Full {
+		m.printed = append(m.printed[:1], append([]block{func(w int) string { return fullBanner(w) }}, blocks...)...)
+	}
+	m.lastKind = kindOther
+	m.reason.blocks = 0
+	return m.reflow()
 }
 
 // turnMeta is the line under a finished turn: its tool calls and time.
@@ -1670,6 +1785,13 @@ func (m *model) view() string {
 		if live := m.streamLive(); live != "" {
 			b.WriteString(live + "\n")
 		}
+		if t := m.argsTool; t != nil && m.activeTool == nil && m.live.Len() == 0 {
+			// Nothing of a tool call shows until it is whole: say what is
+			// being written and how much, so fast writing never reads as
+			// nothing happening.
+			_, col := toolLook(t.Tool)
+			b.WriteString("  " + spin + " " + lipgloss.NewStyle().Foreground(col).Bold(true).Render(label(t.Tool)) + "  " + truncate(t.Summary, m.width-40) + sDim.Render(" · "+charsSoFar(t.Size)) + "\n")
+		}
 		if _, wf := m.a.State().Snapshot(); wf != nil && wf.Phase != "done" {
 			// the workflow panel shows the running step
 		} else if t := m.activeTool; t != nil {
@@ -1684,7 +1806,7 @@ func (m *model) view() string {
 	// The reply being written sits under the conversation, where it will be
 	// printed; the blank rows go below it and the rest stays at the bottom.
 	b.WriteString(tea.FillPoint + "\n")
-	if panel := m.flowPanel(); panel != "" {
+	if panel := m.cachedPanel(); panel != "" {
 		b.WriteString(panel + "\n")
 	}
 	if m.running && m.perm == nil && m.ask == nil {
@@ -1698,6 +1820,8 @@ func (m *model) view() string {
 			state = "Saving a snapshot"
 		case m.stats.Stage == "waiting":
 			state = "Waiting for " + m.stats.Model
+		case m.argsTool != nil && m.activeTool == nil:
+			state = "Writing"
 		case m.thinking:
 			state = "Thinking"
 			if m.thinkingMode() == "collapsed" && !m.reason.open {
@@ -1735,7 +1859,7 @@ func (m *model) view() string {
 			b.WriteString(m.viewMenu(items) + "\n")
 		}
 	}
-	b.WriteString(m.statusBar())
+	b.WriteString(m.cachedStatus())
 	return b.String()
 }
 

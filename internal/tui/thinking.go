@@ -82,6 +82,7 @@ func (m *model) reasonDone() tea.Cmd {
 		return nil
 	}
 	r.blocks++
+	r.last = capThought(r.last)
 	var gap tea.Cmd
 	if r.open || took >= thoughtShown { // a thought shown goes with the work that follows it
 		gap = m.spaceFor(kindWork)
@@ -102,6 +103,19 @@ func (m *model) thoughtBlock(text string, took time.Duration) block {
 		}
 		return "  " + sDim.Render(fmt.Sprintf("✻ Thought for %s · ctrl+t to read it", took))
 	}
+}
+
+// capThought keeps a long thought to its first 12 KB and last 4 KB for
+// reading back with ctrl+t: every thought of a session stays on screen, and
+// the model's reasoning can run to tens of thousands of words.
+func capThought(s string) string {
+	const head, tail = 12 << 10, 4 << 10
+	if len(s) <= head+tail {
+		return s
+	}
+	// a character cut in two at either end is dropped
+	h, t := strings.ToValidUTF8(s[:head], ""), strings.ToValidUTF8(s[len(s)-tail:], "")
+	return h + "\n\n[… the middle of this thought is left out …]\n\n" + t
 }
 
 // hiddenBlock is what a block draws when it shows nothing for now: it takes

@@ -148,13 +148,15 @@ func TestStepDetailDropsTheRepeatedSummary(t *testing.T) {
 }
 
 func TestAskedCompactionIsNotCalledAutomatic(t *testing.T) {
-	m := &model{width: 80}
-	m.onEvent(agent.Event{Kind: agent.EvCompacted, Text: "Context compacted at 5k of 524k."})
+	m := thinkingModel(t)
+	m.onEvent(agent.Event{Kind: agent.EvCompacted, Text: "At 5k of 524k context."})
+	if got := strings.Join(printedText(m), "\n"); !strings.Contains(got, "Conversation compacted automatically") {
+		t.Fatalf("one Kyro started itself is automatic:\n%s", got)
+	}
 	m.compacting = true
-	m.onEvent(agent.Event{Kind: agent.EvCompacted, Text: "Context compacted at 5k of 524k."})
-	got := strings.Join(printedText(m), "\n")
-	if strings.Count(got, "Context compacted automatically") != 1 {
-		t.Fatalf("only the compaction Kyro started itself is automatic, got:\n%s", got)
+	m.onEvent(agent.Event{Kind: agent.EvCompacted, Text: "At 5k of 524k context."})
+	if got := strings.Join(printedText(m), "\n"); !strings.Contains(got, "Conversation compacted") || strings.Contains(got, "automatically") {
+		t.Fatalf("one the user asked for is not, and the screen starts again from it:\n%s", got)
 	}
 	m.endRun()
 	if m.compacting {

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -27,8 +28,13 @@ type Run struct {
 	State      string    // running, finished, failed, stopped
 	Tokens     int64
 	Activity   string // the step it is on now ("" between steps)
-	Steps      []Step
-	Report     string
+	// Steps are every step it took; Runs leaves them out (RunSteps has
+	// them) and gives StepCount and the Last one: the screen reads the runs
+	// many times a second, and a long session holds thousands of steps.
+	Steps     []Step
+	StepCount int
+	Last      Step
+	Report    string
 }
 
 type runRec struct {
@@ -76,6 +82,8 @@ func (a *Agent) runEvent(r *runRec, e Event) {
 		case r.Activity == "waiting for the model":
 			r.Activity = ""
 		}
+	case EvToolArgs:
+		r.Activity = strings.TrimSpace(label(e.Tool)+" "+e.Summary) + fmt.Sprintf(" · writing, %s so far", charCount(e.Size))
 	case EvToolStart:
 		r.Activity = strings.TrimSpace(label(e.Tool) + " " + e.Summary)
 		r.stepStart = time.Now()
@@ -105,6 +113,7 @@ func (a *Agent) endRun(r *runRec, report string, err error) {
 	}
 	if r.child != nil {
 		r.Tokens = r.child.Tokens()
+		r.child = nil // its conversation (files read, command output) is not kept for the session
 	}
 }
 
@@ -123,13 +132,36 @@ func (a *Agent) Runs() []Run {
 	out := make([]Run, 0, len(a.crew))
 	for _, r := range a.crew {
 		c := r.Run
-		c.Steps = append([]Step(nil), r.Steps...)
+		c.Steps, c.StepCount = nil, len(r.Steps)
+		if n := len(r.Steps); n > 0 {
+			c.Last = r.Steps[n-1]
+		}
 		if r.child != nil && r.Ended.IsZero() {
 			c.Tokens = r.child.Tokens()
 		}
 		out = append(out, c)
 	}
 	return out
+}
+
+// RunSteps is every step one run took (for the work view's detail).
+func (a *Agent) RunSteps(id int) []Step {
+	a.crewMu.Lock()
+	defer a.crewMu.Unlock()
+	for _, r := range a.crew {
+		if r.ID == id {
+			return append([]Step(nil), r.Steps...)
+		}
+	}
+	return nil
+}
+
+// charCount is a size in characters, short: "840 characters", "14.2k characters".
+func charCount(n int) string {
+	if n < 1000 {
+		return fmt.Sprintf("%d characters", n)
+	}
+	return fmt.Sprintf("%.1fk characters", float64(n)/1000)
 }
 
 // label names a tool the way the screen does, for activity lines.

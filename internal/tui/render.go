@@ -393,16 +393,19 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 		}
 		for i, l := range lines {
 			if i == max {
-				b.WriteString("\n" + pipe + sDim.Render(fmt.Sprintf("… %d more lines · ctrl+o", len(lines)-max)))
+				b.WriteString("\n" + pipe + sDim.Render(fmt.Sprintf("… %d more lines · ctrl+o", len(lines)-max+e.DiffMore)))
 				break
 			}
 			b.WriteString("\n" + diffLine(l, width))
+		}
+		if len(lines) <= max && e.DiffMore > 0 {
+			b.WriteString("\n" + pipe + sDim.Render(fmt.Sprintf("… %d more lines · ctrl+o", e.DiffMore)))
 		}
 		b.WriteString("\n")
 	case e.Tool == "run_shell_command" && strings.HasPrefix(e.Output, "Started background job"):
 		// the line says it all; the running list shows the rest
 	case e.Tool == "run_shell_command" || e.Tool == "verify":
-		prev := outputPreview(e.Output, e.IsError, expanded)
+		prev := outputPreview(e.Output, e.IsError, expanded, e.OutMore)
 		if e.IsError && len(prev) > 0 && len(e.Display) > 20 && strings.Contains(e.Display, strings.TrimSpace(prev[0])[:min(40, len(strings.TrimSpace(prev[0])))]) {
 			prev = prev[1:] // the line above already says it
 		}
@@ -529,7 +532,7 @@ func splitNum(s string) (string, string) {
 }
 
 // outputPreview picks a few lines of command output to show.
-func outputPreview(out string, isErr bool, expanded bool) []string {
+func outputPreview(out string, isErr bool, expanded bool, more int) []string {
 	var lines []string
 	section := ""
 	for _, l := range strings.Split(out, "\n") {
@@ -550,13 +553,13 @@ func outputPreview(out string, isErr bool, expanded bool) []string {
 		}
 		lines = append(lines, l)
 	}
-	if expanded || len(lines) <= 4 {
+	if expanded || len(lines)+more <= 4 {
 		return lines
 	}
 	if isErr {
-		return append(lines[len(lines)-3:], sDim.Render(fmt.Sprintf("… %d more lines · ctrl+o", len(lines)-3)))
+		return append(lines[len(lines)-3:], sDim.Render(fmt.Sprintf("… %d more lines · ctrl+o", len(lines)-3+more)))
 	}
-	return append(lines[:3], sDim.Render(fmt.Sprintf("… %d more lines · ctrl+o", len(lines)-3)))
+	return append(lines[:3], sDim.Render(fmt.Sprintf("… %d more lines · ctrl+o", len(lines)-3+more)))
 }
 
 func truncate(s string, w int) string {

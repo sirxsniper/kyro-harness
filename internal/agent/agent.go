@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -788,7 +789,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		for {
 			w := base
 			if heard.Load() {
-				w.Waiting = fmt.Sprintf("%s is still reading the prompt · %s", m.Info.ID, waitText(time.Since(asked)))
+				w.Waiting = fmt.Sprintf("%s has not started writing yet · %s (reading the prompt, or busy with another request)", m.Info.ID, waitText(time.Since(asked)))
 			} else {
 				w.Waiting = fmt.Sprintf("No reply from %s yet · %s", m.Info.ID, waitText(time.Since(asked)))
 				if !warned {
@@ -839,6 +840,10 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		a.cfg.Log.Event("retry", map[string]any{"try": r.Try, "mode": r.Mode, "wait_ms": r.Wait.Milliseconds(), "cause": r.Cause})
 	}
 	var gate callGate
+	var argsTool string          // the tool call being written, for EvToolArgs
+	var argsHead strings.Builder // the start of its arguments, where its file is named
+	var argsLen int
+	var argsSaid time.Time
 	var loopR, loopC loopGuard
 	var wordsR, wordsC callFilter             // the model's own words, without calls written out as text
 	loopAll := loopGuard{minRun: loopArgsRun} // everything, tool calls' arguments too, at a far higher bar
@@ -866,6 +871,20 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			a.ui.Event(Event{Kind: EvStats, Stats: st})
 		}
 		chunks++
+		if d.ToolName != "" {
+			argsTool, argsLen = d.ToolName, 0
+			argsHead.Reset()
+		}
+		if d.Args != "" && argsTool != "" {
+			argsLen += len(d.Args)
+			if argsHead.Len() < 600 {
+				argsHead.WriteString(d.Args)
+			}
+			if now.Sub(argsSaid) > 150*time.Millisecond {
+				argsSaid = now
+				a.ui.Event(Event{Kind: EvToolArgs, Tool: argsTool, Summary: argsFile(argsHead.String()), Size: argsLen, Sub: a.sub})
+			}
+		}
 		if d.Reasoning != "" {
 			a.ui.Event(Event{Kind: EvReasoning, Text: d.Reasoning, Sub: a.sub})
 		}
@@ -975,6 +994,20 @@ func (a *Agent) endEvent(evidence bool) Event {
 		cancel()
 	}
 	return e
+}
+
+var reArgsFile = regexp.MustCompile(`"(?:file_path|path)"\s*:\s*"((?:[^"\\]|\\.){1,300})"`)
+
+// argsFile is the file a tool call's arguments name, from the part written
+// so far ("" until it is there).
+func argsFile(head string) string {
+	if m := reArgsFile.FindStringSubmatch(head); m != nil {
+		var s string
+		if json.Unmarshal([]byte(`"`+m[1]+`"`), &s) == nil {
+			return s
+		}
+	}
+	return ""
 }
 
 // silentNotice is how long a reply may be awaited before the screen says so.

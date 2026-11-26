@@ -1,8 +1,10 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sirxsniper/kyro-harness/internal/agent"
@@ -99,5 +101,81 @@ func TestBypassCheckChangeShowsAsADiff(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("%q missing:\n%s", want, out)
 		}
+	}
+}
+
+func TestToolCallBeingWrittenShows(t *testing.T) {
+	m := thinkingModel(t)
+	m.running = true
+	m.onEvent(agent.Event{Kind: agent.EvToolArgs, Tool: "write_file", Summary: "kyro-landing/index.html", Size: 14200})
+	v := ansi.Strip(m.View())
+	if !strings.Contains(v, "Write  kyro-landing/index.html · 14.2k characters so far") || !strings.Contains(v, "Writing Write") && !strings.Contains(v, "Writing") {
+		t.Fatalf("what is being written shows:\n%s", v)
+	}
+	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "write_file", Summary: "kyro-landing/index.html", Display: "330 lines"})
+	if strings.Contains(ansi.Strip(m.View()), "so far") {
+		t.Fatal("gone once the call is whole")
+	}
+}
+
+func TestPrintedToolLinesKeepOnlyWhatTheyDraw(t *testing.T) {
+	var diff []string
+	for i := 1; i <= 300; i++ {
+		diff = append(diff, fmt.Sprintf("+%d line %d", i, i))
+	}
+	e := agent.Event{Kind: agent.EvToolEnd, Tool: "write_file", Summary: "big.html", Diff: strings.Join(diff, "\n"), Output: strings.Repeat("x", 50000)}
+	s := slimTool(e)
+	if s.Output != "" || strings.Count(s.Diff, "\n") > 20 || s.DiffMore != 280 {
+		t.Fatalf("slim: %d output, %d diff lines, %d more", len(s.Output), strings.Count(s.Diff, "\n")+1, s.DiffMore)
+	}
+	if out := ansi.Strip(renderToolEnd(s, 100, false)); !strings.Contains(out, "… 286 more lines") {
+		t.Fatalf("the count still covers the whole diff:\n%s", out)
+	}
+	if thought := capThought(strings.Repeat("é", 20000)); len(thought) > 17<<10 || !strings.Contains(thought, "left out") {
+		t.Fatalf("a long thought is kept to its start and end: %d bytes", len(thought))
+	}
+}
+
+// After a compaction the screen and its scrollback start again: the start
+// screen, a clear line saying what happened, the summary laid out as a reply,
+// and the request being worked on; the work goes on below.
+func TestCompactionStartsTheScreenAgainFromTheSummary(t *testing.T) {
+	m := thinkingModel(t)
+	m.Update(teaSize(100, 40))
+	m.running = true
+	m.say("an old line of the conversation", "info")
+	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "read_file", Summary: "old.py", Display: "10 lines"})
+	summary := "## Goal\nRebuild the landing page around an ember accent.\n- Done: palette, type, motion.\n- Left: the final checks.\nThe last verify passed after the motion change, and the plan file holds the agreed checks."
+	cmd := m.onEvent(agent.Event{Kind: agent.EvCompacted, Text: "At 246k of 262k context: 12 earlier turns summarised into 2.1k; the last 31k kept word for word.",
+		Output: summary, Summary: "Rebuild kyro-landing/index.html as a motion-first page"})
+	if cmd == nil {
+		t.Fatal("the screen is redrawn")
+	}
+	got := strings.Join(printedText(m), "\n")
+	for _, old := range []string{"an old line of the conversation", "old.py"} {
+		if strings.Contains(got, old) {
+			t.Fatalf("%q is still on screen:\n%s", old, got)
+		}
+	}
+	for _, want := range []string{"Kyro Harness", "✻ Conversation compacted automatically", "12 earlier turns summarised", "Summary", "Goal", "• Done: palette, type, motion.", "Working on: Rebuild kyro-landing/index.html"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("%q missing:\n%s", want, got)
+		}
+	}
+	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "verify", Summary: "the checks", Display: "6 checks passed"})
+	if !strings.Contains(strings.Join(printedText(m), "\n"), "6 checks passed") {
+		t.Fatal("the work goes on below it")
+	}
+}
+
+func TestWritingAToolCallEndsThinking(t *testing.T) {
+	m := thinkingModel(t)
+	think(m, "plan the page\n", 12*time.Second)
+	m.onEvent(agent.Event{Kind: agent.EvToolArgs, Tool: "write_file", Summary: "index.html", Size: 300})
+	if m.thinking {
+		t.Fatal("writing a call is not thinking")
+	}
+	if !strings.Contains(strings.Join(printedText(m), "\n"), "Thought for 12s") {
+		t.Fatal("the thought before it is closed")
 	}
 }

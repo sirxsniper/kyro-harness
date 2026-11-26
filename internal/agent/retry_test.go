@@ -161,7 +161,7 @@ func TestSilentNoticeKnowsTheServerIsThere(t *testing.T) {
 	found := false
 	ui.mu.Lock()
 	for _, e := range ui.events {
-		if e.Kind == EvStats && strings.Contains(e.Stats.Waiting, "is still reading the prompt") {
+		if e.Kind == EvStats && strings.Contains(e.Stats.Waiting, "has not started writing yet") {
 			found = true
 		}
 	}

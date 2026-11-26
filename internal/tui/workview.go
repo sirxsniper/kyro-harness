@@ -546,7 +546,7 @@ func (m *model) agentDetail(r agent.Run, w, h int) []string {
 		who = fmt.Sprintf("agent %d · %s", r.BgID, who)
 	}
 	head := sAccent.Bold(true).Render("AGENT") + "  " + sWhite.Bold(true).Render(r.Role) + sDim.Render(fmt.Sprintf("  · %s", who))
-	stats := sDim.Render(fmt.Sprintf("%s · %s tokens · %s", toolCount(len(r.Steps)), kfmt(int(r.Tokens)), runTime(r)))
+	stats := sDim.Render(fmt.Sprintf("%s · %s tokens · %s", toolCount(r.StepCount), kfmt(int(r.Tokens)), runTime(r)))
 	out := []string{""}
 	if lipgloss.Width(head)+2+lipgloss.Width(stats) <= w {
 		out = append(out, spread(head, stats, w))
@@ -566,7 +566,7 @@ func (m *model) agentDetail(r agent.Run, w, h int) []string {
 	if r.Report != "" {
 		room = min(room, (h-len(out))/2)
 	}
-	steps := r.Steps
+	steps := m.a.RunSteps(r.ID)
 	if room > 0 && len(steps) > room {
 		out = append(out, sFaint.Render(fmt.Sprintf("… %d earlier steps", len(steps)-room+1)))
 		steps = steps[len(steps)-room+1:]
@@ -583,7 +583,7 @@ func (m *model) agentDetail(r agent.Run, w, h int) []string {
 		}
 		out = append(out, fit(line, w))
 	}
-	if len(r.Steps) == 0 && r.Activity == "" && r.State == "running" {
+	if r.StepCount == 0 && r.Activity == "" && r.State == "running" {
 		out = append(out, sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])+" "+sLight.Render("thinking…"))
 	}
 	if r.Activity != "" {

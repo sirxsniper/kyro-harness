@@ -127,10 +127,11 @@ type bgItem struct {
 	cmd      *exec.Cmd
 	cancel   context.CancelFunc
 	done     chan struct{}
-	stopping string // who asked it to stop ("" = nobody)
-	seen     bool   // the model has read how it ended: no note needed
-	noted    bool   // a note about its end was taken
-	tailSize int64  // log size the tail was read at
+	stopping string    // who asked it to stop ("" = nobody)
+	seen     bool      // the model has read how it ended: no note needed
+	noted    bool      // a note about its end was taken
+	tailSize int64     // log size the tail was read at
+	tailAt   time.Time // when it was read
 }
 
 var (
@@ -193,7 +194,11 @@ func (b *Background) tell(it BackgroundItem, line string) {
 
 // snapshot copies an item; the caller holds b.mu.
 func (b *Background) snapshot(it *bgItem) BackgroundItem {
-	if it.Kind == KindShell {
+	// A job's last lines are read again at most once a second: the screen
+	// asks many times a second, for every job of the session.
+	stale := it.tailAt.IsZero() || it.Running && time.Since(it.tailAt) > time.Second || !it.Running && it.tailAt.Before(it.Ended)
+	if it.Kind == KindShell && stale {
+		it.tailAt = time.Now()
 		if fi, err := os.Stat(it.Log); err == nil && fi.Size() != it.tailSize {
 			it.tailSize = fi.Size()
 			it.Tail = lastLines(it.Log, 5, 4096)
