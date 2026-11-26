@@ -114,6 +114,7 @@ func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 			break
 		}
 		if ctx.Err() != nil {
+			c.cancelKept(st.sid)
 			return nil, ctx.Err()
 		}
 		if try >= len(waits) || !Transient(err) {
@@ -147,6 +148,7 @@ func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
+			c.cancelKept(st.sid)
 			return nil, ctx.Err()
 		}
 	}
@@ -463,4 +465,27 @@ func durationWords(d time.Duration) string {
 		return fmt.Sprintf("%d min", s/60)
 	}
 	return fmt.Sprintf("%d min %d s", s/60, s%60)
+}
+
+// cancelKept tells a server that keeps dropped streams (for them to be
+// picked up) that this one was ended on purpose: Esc, a stopped agent or
+// workflow, a reply that looped. Without it the server goes on writing a
+// reply no one will read, and a server with one slot is busy with it until
+// it ends. It asks DELETE /kyro/streams/{id}; a server that cannot answers
+// 404 or 405 and nothing changes. It never holds up the caller.
+func (c *Client) cancelKept(sid string) {
+	if sid == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		req, err := c.newReq(ctx, http.MethodDelete, "/kyro/streams/"+url.PathEscape(sid), nil)
+		if err != nil {
+			return
+		}
+		if resp, err := c.HTTP.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
 }
