@@ -327,11 +327,11 @@ type AgentTool struct{}
 
 func (AgentTool) Name() string { return "agent" }
 func (AgentTool) Description() string {
-	return "Give a task to a subagent with a clean context; it returns only its report. reviewer: fresh-eyes review of the changes; critic: tries to break them; explorer: finds things in a large codebase. Subagents read and run commands, never edit. Each gets an id (agent N). If the user writes while you wait, you get their message at once and the subagent goes on in the background; its report comes later."
+	return "Give a task to a subagent with a clean context; it returns only its report. reviewer: fresh-eyes review of the changes; critic: tries to break them; explorer: finds things in a large codebase; builder: makes a workflow's build or fix step (edits files, writes and runs the tests), only in those steps. Other subagents read and run commands, never edit. Each gets an id (agent N). If the user writes while you wait, you get their message at once and the subagent goes on in the background; its report comes later."
 }
 func (AgentTool) Schema() map[string]any {
 	return schema([]string{"role", "task"}, map[string]any{
-		"role":       map[string]any{"type": "string", "enum": []string{"reviewer", "critic", "explorer"}},
+		"role":       map[string]any{"type": "string", "enum": []string{"reviewer", "critic", "explorer", "builder"}},
 		"task":       prop("string", "The complete task: what to look at, what to report. The subagent sees nothing else."),
 		"background": prop("boolean", "Return at once; the report comes later."),
 	})
@@ -344,6 +344,19 @@ func (AgentTool) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	role, task := str(args, "role"), str(args, "task")
 	if strings.TrimSpace(task) == "" {
 		return errResult("task is required")
+	}
+	if role == "builder" {
+		// A builder changes files: only for a workflow's build or fix step,
+		// where files may change, and one at a time.
+		_, wf := env.State.Snapshot()
+		if wf == nil || (wf.Phase != "build" && wf.Phase != "fix") {
+			return errResult("a builder makes a workflow's build or fix step and nothing else; outside them, make the change yourself")
+		}
+		for _, it := range env.bg().List() {
+			if it.Running && it.Kind == KindAgent && it.Role == "builder" {
+				return errResult("agent %d (builder) is still working on this step: wait for its report, or stop it (jobs stop) and start one with the change", it.ID)
+			}
+		}
 	}
 	if role == "reviewer" || role == "critic" {
 		// Kyro has the plan reviewed itself, before the user sees it.
@@ -359,7 +372,12 @@ func (AgentTool) Run(ctx context.Context, env *Env, args map[string]any) Result 
 			return Result{Content: "Not started: Kyro reviews the plan itself. When the plan is written, " + again + ": a fresh reviewer goes through it then, and you get its findings to fix. A plan is not critiqued: the critic comes after the build. Do not start reviewers or critics for the plan yourself.", Display: "Kyro reviews the plan itself", IsError: true}
 		}
 	}
-	if boolean(args, "background") {
+	background := boolean(args, "background")
+	stepAgent := delegated(env) && env.State.WorkflowActive() && (role == "builder" || role == "reviewer" || role == "critic")
+	if stepAgent {
+		background = true // a workflow step's agent works beside the main agent, which stays free for the user
+	}
+	if background {
 		if env.SpawnBackground == nil {
 			return errResult("background agents are not available here; leave background out")
 		}
@@ -367,10 +385,11 @@ func (AgentTool) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		if err != nil {
 			return errResult("the %s subagent could not start: %v", role, err)
 		}
-		return Result{
-			Content: fmt.Sprintf("Started %s as agent %d; its report comes to you when it finishes. Check it with jobs.", role, it.ID),
-			Display: fmt.Sprintf("agent %d · background", it.ID),
+		msg := fmt.Sprintf("Started %s as agent %d; its report comes to you when it finishes. Check it with jobs.", role, it.ID)
+		if stepAgent {
+			msg = fmt.Sprintf("Started %s as agent %d in the background, as a workflow step's agent always is. Tell the user in a line, then end your turn: its report wakes you.", role, it.ID)
 		}
+		return Result{Content: msg, Display: fmt.Sprintf("agent %d · background", it.ID)}
 	}
 	if env.StartAgent != nil {
 		it, err := env.StartAgent(role, task)

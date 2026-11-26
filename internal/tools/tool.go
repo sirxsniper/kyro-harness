@@ -98,6 +98,9 @@ type Env struct {
 	// SpawnBackground starts a subagent beside the conversation and returns
 	// at once; nil where background agents cannot start.
 	SpawnBackground func(role, task string) (BackgroundItem, error)
+	// Agents is how many subagents may run at once (0: none, the main agent
+	// works alone); nil where no subagent can start.
+	Agents func() int
 	// StartAgent starts a subagent the main agent waits for: it is tracked
 	// like background work (an id, stoppable), and its steps show in the
 	// conversation while the main agent waits; nil where it cannot.

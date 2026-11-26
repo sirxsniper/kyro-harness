@@ -146,7 +146,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `todo_write` | Keeps the task list for a small job of 2 to 6 steps. | helper |
 | `workflow` | Moves a big job through plan, build (with its tests, until they pass), review, critique, fix and final checks. It can start from an approved plan file, and carry checks that every verify runs. | helper |
 | `approve_plan` | Shows you a plan file and asks you to approve it. Kyro records the approval itself; a plan changed afterwards needs approving again. | helper |
-| `agent` | Hands a task to a subagent with a clean context: a reviewer, a critic or an explorer. It can work in the background while Kyro carries on. | helper |
+| `agent` | Hands a task to a subagent with a clean context: a reviewer, a critic, an explorer, or a builder that makes a workflow's build or fix step. It can work in the background while Kyro carries on. | helper |
 | `jobs` | Lists the background jobs and agents, reads a job's latest output or an agent's report, waits for one, or stops it. | helper |
 | `ask_user` | Asks you one question when the code cannot decide: up to four choices, each with what it means and the recommended one marked, or your own answer in words. | helper |
 | `save_memory` | Remembers one fact about the project or you for later sessions. | helper |
@@ -177,7 +177,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/model` | Switches the model, or sets the vision and subagent models. |
 | `/mode` | Ask, Auto or Bypass. |
 | `/effort` | The reasoning level, from the model's own list. |
-| `/agents` | How many subagents may run at once (two by default). |
+| `/agents` | How many subagents may run at once (two by default; 0 and the main agent does every workflow step itself). |
 | `/connect` | Servers, keys and tools, with their state. |
 | `/context` | What fills the context window. |
 | `/compact` | Summarises older turns now. |
@@ -231,7 +231,9 @@ Every task runs in one flow, never two at once:
 
 - **Quick:** a question or a one-step change.
 - **Task list:** 2 to 6 steps, shown and ticked off as they finish.
-- **Workflow:** for big or risky work, in six steps: **Plan**, **Build** (the change and the tests that prove it, finished when they pass), **Review** by a fresh-eyes reviewer, **Critique** by a critic that tries to break it, **Fix** what they found, then **Final checks**: the whole suite, the project's checks and the new tests. Failing final checks go back to fix and run again, at most three fix rounds. Each step must finish before the next one starts; review needs a passing verify after the last change, and the end needs final checks that passed after the last change. The panel above the input shows the six steps, what each one is doing and how long it took; what the subagents do stays there and in the work view (Tab), out of the conversation. The plan needs your approval (recorded by Kyro, so an approved plan file is not asked again), and checks given at the start, such as a goal's success criteria, run on every verify. While a workflow runs, files change only in build and fix, and it moves on only once the agents it started in a phase have reported.
+- **Workflow:** for big or risky work, in six steps: **Plan**, **Build** (the change and the tests that prove it, finished when they pass), **Review** by a fresh-eyes reviewer, **Critique** by a critic that tries to break it, **Fix** what they found, then **Final checks**: the whole suite, the project's checks and the new tests. Failing final checks go back to fix and run again, at most three fix rounds. Each step must finish before the next one starts; review needs a passing verify after the last change, and the end needs final checks that passed after the last change. The panel above the input shows the six steps, what each one is doing and how long it took; what the subagents do stays there and in the work view (Tab), out of the conversation.
+  - **With subagents** (`/agents`, two by default), the main agent plans with you, then hands each step to an agent in the background: a builder for the build and the fixes, a reviewer, a critic. You can talk to it the whole time. When a step's agent reports, Kyro wakes the main agent: it checks the work (it runs verify itself after a builder, and the final checks), tells you where things stand and starts the next step. Only the reports come into the conversation, so its context stays small.
+  - **Without subagents** (`/agents 0`), the main agent does every step itself, the review and the critique included, and the panel shows what it is doing at each one. The plan needs your approval (recorded by Kyro, so an approved plan file is not asked again), and checks given at the start, such as a goal's success criteria, run on every verify. While a workflow runs, files change only in build and fix, and it moves on only once the agents it started in a phase have reported.
 
 **Plans are reviewed before you see them.** Whether it comes from `/plan` or from a workflow's own plan phase, Kyro first has the plan read against the code by a fresh reviewer. The model deals with each finding (fixed in the plan, or rejected there with a reason, and anything only you can decide is asked), then the reviewer checks the fixes. A plan is reviewed and fixed, not critiqued: the critic comes after the build, when there is something to break. You are asked to approve it once it passes, or after three rounds, told what the review still notes.
 

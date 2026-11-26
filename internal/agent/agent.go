@@ -276,6 +276,7 @@ func New(cfg Config, ui UI) *Agent {
 	a.env.BG = a.bg
 	a.env.SpawnBackground = a.spawnBackground
 	a.env.StartAgent = a.startTracked
+	a.env.Agents = a.Subagents
 	a.env.UserSignal = a.inboxSignal
 	a.env.UserWords = a.userWords
 	if cfg.LSP != nil {
@@ -656,7 +657,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			continue
 		}
 		if len(res.ToolCalls) == 0 {
-			if a.sub == "" && !readOnly && a.state.Unverified() && !notVerifiedSaid(res.Content) && gates < 2 {
+			// While an agent works on a step, its work is not finished: it is
+			// checked when its report comes.
+			if a.sub == "" && !readOnly && a.state.Unverified() && !notVerifiedSaid(res.Content) && gates < 2 && len(a.bg.RunningAgents()) == 0 {
 				gates++
 				a.ui.Event(Event{Kind: EvNotice, Text: "Not done yet: no passing check since the last change. Asking for verify.", Level: "warn"})
 				a.add(provider.Message{Role: "user", Content: gateNote(a.state)})
@@ -720,7 +723,11 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			return nil
 		}
 	}
-	a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("Stopped after %d steps. Say \"continue\" to go on.", a.cfg.MaxSteps), Level: "warn"})
+	if a.sub != "" { // the main agent reads its report, which says how far it got
+		a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("Stopped after %d steps, before it finished.", a.cfg.MaxSteps), Level: "warn", Sub: a.sub})
+	} else {
+		a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("Stopped after %d steps. Say \"continue\" to go on.", a.cfg.MaxSteps), Level: "warn"})
+	}
 	a.ui.Event(a.endEvent(false))
 	return nil
 }
@@ -954,9 +961,15 @@ func (a *Agent) SetContextLimit(n int) {
 	a.ui.Event(Event{Kind: EvStats, Stats: a.stats()})
 }
 
+// mayUse reports whether this agent may call a tool: the main agent any;
+// a subagent its role's.
+func (a *Agent) mayUse(name string) bool {
+	return a.sub == "" || subagentTools[name] || a.sub == "builder" && builderTools[name]
+}
+
 func (a *Agent) toolDefs() []provider.ToolDef {
 	if a.sub != "" {
-		return a.reg.Defs(func(n string) bool { return subagentTools[n] })
+		return a.reg.Defs(a.mayUse)
 	}
 	// The same list every turn keeps the server's prompt cache warm; limits
 	// are enforced when a call arrives.
@@ -981,7 +994,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		args = map[string]any{}
 	}
 	tool, ok := a.reg.Get(name)
-	if !ok || (a.sub != "" && !subagentTools[name]) {
+	if !ok || !a.mayUse(name) {
 		reply(fmt.Sprintf("There is no tool named %q here. Use one of the tools listed.", name))
 		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "unknown tool", IsError: true, Sub: a.sub})
 		return nil
@@ -1276,10 +1289,19 @@ func (a *Agent) child(role string, ui UI) *Agent {
 		cfg.Main = *cfg.Subagent
 	}
 	cfg.System = cfg.System + "\n# Your role\n" + rolePrompts[role]
-	cfg.MaxSteps = 60
+	if role != "builder" { // a builder makes a whole step: the main agent's budget
+		cfg.MaxSteps = 60
+	}
 	cfg.Snap = nil
+	// A builder works on the main agent's own record of changes and of the
+	// workflow: what it changes is unverified until checked, and it may
+	// change files only in the steps that change them.
+	state := tools.NewState()
+	if role == "builder" {
+		state = a.state
+	}
 	child := &Agent{
-		cfg: cfg, ui: ui, reg: a.reg, state: tools.NewState(),
+		cfg: cfg, ui: ui, reg: a.reg, state: state,
 		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, week: a.box(),
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,

@@ -142,6 +142,7 @@ func TestChangeChecksNeedsTheUser(t *testing.T) {
 	env, asked := planEnv(t, "Keep them", "Change them")
 	wf := WorkflowTool{}
 	run(t, env, wf, map[string]any{"action": "start", "goal": "g", "checks": []any{"test 1 = 2"}})
+	env.State.Workflow.Phase = "build" // approved with the plan: from here they change only with the user's approval
 	change := map[string]any{"action": "checks", "checks": []any{"test 1 = 1"}, "reason": "the check had a typo"}
 	if r := run(t, env, wf, change); !r.IsError || !strings.Contains(r.Content, "kept the checks") || len(*asked) != 1 || !strings.Contains((*asked)[0].Show, "test 1 = 2") || !strings.Contains((*asked)[0].Show, "test 1 = 1") {
 		t.Fatalf("kept: %+v", r)

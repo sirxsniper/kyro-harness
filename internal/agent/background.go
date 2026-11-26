@@ -71,6 +71,9 @@ func (a *Agent) endedNote() string {
 func (a *Agent) finishNote() string {
 	ended := a.endedNote()
 	running := a.bg.RunningAgents()
+	if _, wf := a.state.Snapshot(); wf != nil && wf.Phase != "done" && !a.cfg.Headless {
+		running = nil // a workflow's agents were handed their steps: their reports wake it
+	}
 	if len(running) == 0 {
 		return ended
 	}

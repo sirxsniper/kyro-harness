@@ -62,10 +62,11 @@ func (a *Agent) Continue(ctx context.Context) error {
 	if !a.bg.HasEnded() {
 		return nil
 	}
-	return a.RunInput(ctx, Input{
-		Text:   "(background work ended)",
-		Prompt: "[Kyro] Background work you started has ended; how it ended is above. Carry on with the task it was part of. When the whole task is done, finish and tell the user exactly what was done.",
-	})
+	prompt := "[Kyro] Background work you started has ended; how it ended is above. Carry on with the task it was part of. When the whole task is done, finish and tell the user exactly what was done."
+	if _, wf := a.state.Snapshot(); wf != nil && wf.Phase != "done" {
+		prompt = fmt.Sprintf("[Kyro] An agent of the workflow has ended; its report is above. The workflow is in the %s step: check the work as that step says (run the verify tool yourself after a builder), tell the user in a line or two where it stands, and move the workflow on. When it is done, tell the user exactly what was done.", strings.ReplaceAll(wf.Phase, "_", " "))
+	}
+	return a.RunInput(ctx, Input{Text: "(background work ended)", Prompt: prompt})
 }
 
 // inboxSignal is closed as soon as the user has written something unread.

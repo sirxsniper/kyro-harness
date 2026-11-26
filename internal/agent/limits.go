@@ -54,7 +54,7 @@ func limitsNote(command string, allowed map[string]bool, shell, write, all []str
 func (a *Agent) toolNames() []string {
 	var names []string
 	for _, t := range a.reg.All() {
-		if a.sub != "" && !subagentTools[t.Name()] {
+		if !a.mayUse(t.Name()) {
 			continue
 		}
 		names = append(names, t.Name())

@@ -188,9 +188,9 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 			note = fmt.Sprintf(" Every verify runs its %d check%s.", len(checks), map[bool]string{true: "", false: "s"}[len(checks) == 1])
 		}
 		if plan != "" {
-			return Result{Content: "Workflow started at build from the approved plan " + planFile + "." + note + " " + phaseHint["build"], Display: "build · " + planFile}
+			return Result{Content: "Workflow started at build from the approved plan " + planFile + "." + note + " " + hintFor(env, "build"), Display: "build · " + planFile}
 		}
-		return Result{Content: "Workflow started at the plan phase." + note + " " + phaseHint["plan"], Display: "plan · " + firstLine(goal, 60)}
+		return Result{Content: "Workflow started at the plan phase." + note + " " + hintFor(env, "plan"), Display: "plan · " + firstLine(goal, 60)}
 	case "stop":
 		return stopWorkflow(ctx, env, args)
 	case "checks":
@@ -291,7 +291,7 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	}
 	s.Workflow.Phase = to
 	s.mu.Unlock()
-	return Result{Content: fmt.Sprintf("Now in %s. %s", to, phaseHint[to]), Display: wf.Phase + " → " + to}
+	return Result{Content: fmt.Sprintf("Now in %s. %s", to, hintFor(env, to)), Display: wf.Phase + " → " + to}
 }
 
 // workingAgents names the agents the workflow must wait for before it moves
@@ -336,6 +336,14 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	reason := strings.TrimSpace(str(args, "reason"))
 	if len(next) == 0 || reason == "" {
 		return errResult("give the whole new list of checks and the reason a check is wrong")
+	}
+	if wf.Phase == "plan" {
+		// The plan is not approved yet: the user approves its checks with it.
+		s.mu.Lock()
+		s.Workflow.Checks = next
+		s.mu.Unlock()
+		s.ResetProof()
+		return Result{Content: fmt.Sprintf("Checks changed (%s now). The user approves them with the plan: put them in the plan as well.", countText(len(next), "check", "checks")), Display: "checks changed · approved with the plan"}
 	}
 	if env.AutoApprove || env.Ask == nil {
 		return errResult("the checks were agreed at the start and change only with the user's approval, which cannot be asked here: stop, and tell the user which check is wrong and why")
@@ -505,6 +513,44 @@ func heldByPhase(env *Env, path string) (Result, bool) {
 		next = "build (with the plan as result)"
 	}
 	return errResult("the workflow is in the %s phase, which changes no files. Note what to change, advance to %s, then change it.", wf.Phase, next), true
+}
+
+// delegated reports whether a workflow's steps go to subagents: the main
+// agent plans with the user, hands each step after that to an agent in the
+// background, checks its report and stays free for the user meanwhile.
+// Without subagents the main agent does every step itself.
+func delegated(env *Env) bool {
+	return env.Sub == "" && env.SpawnBackground != nil && env.Agents != nil && env.Agents() > 0
+}
+
+// hintFor is what the model is told as a phase begins, for who does it.
+func hintFor(env *Env, phase string) string {
+	if delegated(env) {
+		if h, ok := delegatedHint[phase]; ok {
+			return h
+		}
+	} else if h, ok := soloHint[phase]; ok {
+		return h
+	}
+	return phaseHint[phase]
+}
+
+// handOff is how a delegated step is handed over and taken back.
+const handOff = " Tell the user in one short line who is on it, then end your turn: you stay free to answer them, and Kyro wakes you with the report. While an agent works on a step, change no files yourself; a change the user asks for goes to it (stop it with jobs stop and start it again with the change) or to the fix step. Asked how it is going, look with jobs and say what the agent is on."
+
+// delegatedHint replaces phaseHint where the steps go to subagents.
+var delegatedHint = map[string]string{
+	"build":    "Hand the build to a builder: the agent tool with role builder and background true, giving it the plan (or its file), the checks and what must be true when it is done." + handOff + " When it reports, check its work: read the report and run the verify tool yourself (the plan's checks, the project's and the new tests; a screenshot for a screen change). When verify passes, advance to review; when it fails, start the builder again with what failed.",
+	"review":   "Start the reviewer in the background: the agent tool with role reviewer and background true, giving it the goal, the plan and the changed files." + handOff + " When its report comes, advance to critique with its findings.",
+	"critique": "Start the critic in the background: the agent tool with role critic and background true, giving it the same." + handOff + " When its report comes, advance to fix with the findings of the review and the critique, or to final_checks if there are none.",
+	"fix":      "Hand the fixes to a builder: the agent tool with role builder and background true, giving it each finding of the review and the critique to fix, or to reject with a reason; never weakening, skipping or deleting a test or a check." + handOff + " When it reports, run the verify tool yourself, then advance to final_checks with what was fixed and what was rejected and why.",
+}
+
+// soloHint replaces phaseHint where no subagent can run: the main agent
+// does the review and the critique itself.
+var soloHint = map[string]string{
+	"review":   "Review the change yourself, as a fresh reviewer would (no subagent runs here): read the whole diff against the plan, hunk by hunk, and the code around each change. Change nothing in this phase: write down each finding (severity, file:line, what goes wrong, how to fix it). Then advance to critique with the findings.",
+	"critique": "Try to break it yourself (no subagent runs here): empty and huge input, wrong types, missing files, failure paths, concurrency, permissions, injection, edge cases; prove each problem by running it where you can, with throwaway files under $KYRO_TMP. Change nothing in this phase. Then advance to fix with the findings of the review and the critique to fix, or to final_checks if there are none.",
 }
 
 // phaseHint is what the model is told as each phase begins.

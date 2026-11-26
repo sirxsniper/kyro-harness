@@ -725,6 +725,8 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		took := time.Since(m.turnStart).Round(time.Second)
 		var foot string
 		switch {
+		case e.Unverified && m.agentAtWork():
+			// an agent is still on the work: it is checked when its report comes
 		case e.Unverified:
 			foot = sWarn.Render("! Not verified") + sDim.Render(" · files changed since the last passing check · ask Kyro to check it")
 		case len(e.Evidence) > 0:

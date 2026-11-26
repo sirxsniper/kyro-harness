@@ -423,7 +423,7 @@ func (a *Agent) guideFinish(reply string) string {
 	if strings.HasSuffix(strings.TrimSpace(reply), "?") {
 		return "" // it stopped to ask the user something
 	}
-	if announcesWork(reply) {
+	if announcesWork(reply) && len(a.bg.RunningAgents()) == 0 { // with an agent at work, what comes next waits for its report
 		a.fire(guideNote{id: "announced", label: "said what it would do, then stopped",
 			text: "Your reply ends by saying what you will do next, but you called no tool, so nothing happened and the turn would end here. Do it now with your tools; if the task is in fact done, end with what was done instead."})
 	}

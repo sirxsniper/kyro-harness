@@ -311,6 +311,16 @@ func (m *model) workflowPanel(wf *tools.Workflow) string {
 	return panel(lines, m.width)
 }
 
+// agentAtWork reports whether a background agent is still working.
+func (m *model) agentAtWork() bool {
+	for _, it := range m.a.Background() {
+		if it.Running && it.Kind == tools.KindAgent && !it.Inline {
+			return true
+		}
+	}
+	return false
+}
+
 // stepResult is a finished step's result in a few words: the approved plan,
 // else the first line of what the step reported.
 func stepResult(wf *tools.Workflow, p string) string {
@@ -340,8 +350,13 @@ func (m *model) stepNow(wf *tools.Workflow, p string, width int) string {
 	if len(running) > 0 {
 		r := running[len(running)-1]
 		what := r.Activity
-		if what == "" {
-			what = "starting"
+		switch {
+		case what != "":
+		case len(r.Steps) > 0: // between steps: the last one it took
+			last := r.Steps[len(r.Steps)-1]
+			what = strings.TrimSpace(label(last.Tool) + " " + last.Summary)
+		default:
+			what = "thinking"
 		}
 		who := r.Role
 		if len(running) > 1 {
