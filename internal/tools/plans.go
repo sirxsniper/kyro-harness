@@ -173,6 +173,9 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase != "done" && wf.PlanFile == rel {
 		if checks := planChecks(string(b)); len(checks) > 0 && strings.Join(checks, "\n") != strings.Join(wf.Checks, "\n") {
 			env.State.mu.Lock()
+			if env.AutoApprove { // approved without asking: for the closing summary
+				env.State.Workflow.CheckChanges = append(env.State.Workflow.CheckChanges, "plan "+rel+" re-approved: "+strings.Join(wf.Checks, " | ")+" → "+strings.Join(checks, " | "))
+			}
 			env.State.Workflow.Checks = checks
 			env.State.mu.Unlock()
 			env.State.ResetProof()

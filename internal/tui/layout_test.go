@@ -91,3 +91,13 @@ func TestWaitingShowsOnTheWorkingLine(t *testing.T) {
 		t.Fatalf("the working line shows the wait:\n%s", v)
 	}
 }
+
+func TestBypassCheckChangeShowsAsADiff(t *testing.T) {
+	out := ansi.Strip(renderToolEnd(agent.Event{Kind: agent.EvToolEnd, Tool: "workflow", Summary: "checks",
+		Display: "checks changed without asking (Bypass) · a typo in the pattern", Diff: "-1 grep -q nothere x\n+1 grep -q there x"}, 100, false))
+	for _, want := range []string{"changed without asking (Bypass) · a typo in the pattern", "1 − grep -q nothere x", "1 + grep -q there x"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("%q missing:\n%s", want, out)
+		}
+	}
+}

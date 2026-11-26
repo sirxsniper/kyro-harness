@@ -291,7 +291,11 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	}
 	s.Workflow.Phase = to
 	s.mu.Unlock()
-	return Result{Content: fmt.Sprintf("Now in %s. %s", to, hintFor(env, to)), Display: wf.Phase + " → " + to}
+	content := fmt.Sprintf("Now in %s. %s", to, hintFor(env, to))
+	if to == "done" && len(wf.CheckChanges) > 0 {
+		content += " The checks were changed during the workflow without asking the user: " + strings.Join(wf.CheckChanges, "; ") + ". Say so, with why, in the summary."
+	}
+	return Result{Content: content, Display: wf.Phase + " → " + to}
 }
 
 // workingAgents names the agents the workflow must wait for before it moves
@@ -345,8 +349,25 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 		s.ResetProof()
 		return Result{Content: fmt.Sprintf("Checks changed (%s now). The user approves them with the plan: put them in the plan as well.", countText(len(next), "check", "checks")), Display: "checks changed · approved with the plan"}
 	}
-	if env.AutoApprove || env.Ask == nil {
+	if env.Ask == nil {
 		return errResult("the checks were agreed at the start and change only with the user's approval, which cannot be asked here: stop, and tell the user which check is wrong and why")
+	}
+	if env.AutoApprove {
+		// Bypass: the user asked for no questions, so a check that cannot
+		// work as written is put right without one (as re-approving the plan
+		// would do), never silently: the change shows as a diff with its
+		// reason and goes into the closing summary.
+		old := append([]string(nil), wf.Checks...)
+		s.mu.Lock()
+		s.Workflow.Checks = next
+		s.Workflow.CheckChanges = append(s.Workflow.CheckChanges, reason+": "+strings.Join(old, " | ")+" → "+strings.Join(next, " | "))
+		s.mu.Unlock()
+		s.ResetProof()
+		return Result{
+			Content: fmt.Sprintf("Bypass: the checks are changed without asking (%s now), and the user sees the change and your reason. Change a check only when it cannot work as written, never to make failing work pass. Say so in your closing summary. Verify again.", countText(len(next), "check", "checks")),
+			Display: "checks changed without asking (Bypass) · " + firstLine(reason, 80),
+			Diff:    checksDiff(old, next),
+		}
 	}
 	var show strings.Builder
 	show.WriteString("## Now\n")
@@ -372,6 +393,19 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	s.mu.Unlock()
 	s.ResetProof() // what passed before does not prove the new list
 	return Result{Content: fmt.Sprintf("The user approved the new checks; every verify runs these %s from now on. Verify again.", countText(len(next), "check", "checks")), Display: "checks changed"}
+}
+
+// checksDiff shows a change of checks the way an edit shows: the old ones
+// taken out, the new ones put in.
+func checksDiff(old, next []string) string {
+	var b strings.Builder
+	for i, c := range old {
+		fmt.Fprintf(&b, "-%d %s\n", i+1, c)
+	}
+	for i, c := range next {
+		fmt.Fprintf(&b, "+%d %s\n", i+1, c)
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // stopWords is a request to stop, in the user's own words.

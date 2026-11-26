@@ -100,3 +100,27 @@ func TestStepAgentsAlwaysWorkInTheBackground(t *testing.T) {
 		t.Fatal("an explorer the main agent waits for is not a step")
 	}
 }
+
+// The closing step is told about checks changed without asking.
+func TestDoneSaysChecksChangedWithoutAsking(t *testing.T) {
+	env := newEnv(t)
+	env.AutoApprove = true
+	env.Ask = func(context.Context, Question) (string, error) { return "", nil }
+	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g", "checks": []any{"grep -q nothere x"}})
+	toBuild(t, env)
+	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "checks", "checks": []any{"true"}, "reason": "typo in the pattern"}); r.IsError {
+		t.Fatal(r.Content)
+	}
+	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
+	run(t, env, Verify{}, nil)
+	for _, p := range []string{"review", "critique", "final_checks"} {
+		if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": p, "result": p + " done"}); r.IsError {
+			t.Fatalf("%s: %s", p, r.Content)
+		}
+	}
+	run(t, env, Verify{}, nil)
+	r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "done"})
+	if r.IsError || !strings.Contains(r.Content, "changed during the workflow without asking the user: typo in the pattern") {
+		t.Fatalf("the summary is told: %s", r.Content)
+	}
+}

@@ -238,7 +238,10 @@ type Workflow struct {
 	PhaseStart map[string]time.Time // when each phase last began
 	PhaseEnd   map[string]time.Time // when each phase last ended
 	Stopped    string               // why the user stopped it ("" unless stopped)
-	StoppedIn  string               // the phase it was stopped in
+	// CheckChanges are the changes made to Checks without the user being
+	// asked (Bypass): each "reason: old → new", for the closing summary.
+	CheckChanges []string
+	StoppedIn    string // the phase it was stopped in
 }
 
 type stamp struct {
