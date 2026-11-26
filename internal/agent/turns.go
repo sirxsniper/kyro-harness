@@ -195,3 +195,48 @@ func ShellOutput(content string) string {
 	}
 	return strings.Join(keep, "\n")
 }
+
+// ForkPoint is the conversation before turn i (i == len(turns): all of
+// it), with its turns, for a new session to go on from.
+func (a *Agent) ForkPoint(i int) ([]provider.Message, []Turn, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if i < 0 || i > len(a.turns) {
+		return nil, nil, errors.New("that message is no longer in this session")
+	}
+	if i == len(a.turns) {
+		return append([]provider.Message(nil), a.msgs...), append([]Turn(nil), a.turns...), nil
+	}
+	t := a.turns[i]
+	if !t.HasConversation() {
+		return nil, nil, errors.New("that part of the conversation has been summarised and cannot be forked from")
+	}
+	return cutAt(append([]provider.Message(nil), a.msgs...), t.Msg), append([]Turn(nil), a.turns[:i]...), nil
+}
+
+// Fork goes on from msgs and turns in the session log already set: a new
+// conversation, the old one kept in its own file. Agents of the old
+// conversation stop, as with /new; the files stay as they are.
+func (a *Agent) Fork(msgs []provider.Message, turns []Turn) []tools.BackgroundItem {
+	stopped := a.Reset()
+	a.mu.Lock()
+	a.msgs = msgs
+	a.turns = turns
+	a.mu.Unlock()
+	a.cfg.Log.Reset(msgs)
+	a.cfg.Log.Event("fork", map[string]any{"messages": len(msgs)})
+	return stopped
+}
+
+// NameSession gives this session a name, shown in /resume.
+func (a *Agent) NameSession(name string) {
+	a.cfg.Log.Event("name", map[string]any{"name": name})
+}
+
+// LogPath is this session's file ("" when it is not saved).
+func (a *Agent) LogPath() string {
+	if a.cfg.Log == nil {
+		return ""
+	}
+	return a.cfg.Log.Path
+}

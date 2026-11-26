@@ -117,6 +117,7 @@ func (m *model) cmdConfig() tea.Cmd {
 		{"Status line", statusLine, "statusline"},
 		{"Context window", ctxLimit, "ctxlimit"},
 		{"Compact when idle", idleCompactText(s), "idlecompact"},
+		{"Format after edits", map[bool]string{true: "on: the project's formatter after each edit", false: "off"}[s.FormatAfterEdit], "format"},
 		{"Wait for a silent server", fmt.Sprintf("%d min", s.IdleTimeoutSec/60), "idle"},
 		{"Servers and keys", fmt.Sprintf("%d server%s", len(s.Providers), map[bool]string{true: "", false: "s"}[len(s.Providers) == 1]), "servers"},
 		{"Web search key (Exa)", exa, "exa"},
@@ -268,6 +269,19 @@ func (m *model) configItem(key string) tea.Cmd {
 		}}
 	case "idlecompact":
 		return m.configIdleCompact()
+	case "format":
+		sel := 1
+		if s.FormatAfterEdit {
+			sel = 0
+		}
+		m.pick = &picker{title: "Format each file Kyro writes with the project's formatter", sel: sel, items: []pickItem{
+			{"On", "gofmt, ruff or black, prettier or biome, rustfmt, clang-format, shfmt and more, when installed", true},
+			{"Off", "files stay exactly as the model wrote them", false},
+		}, onPick: func(it pickItem) tea.Cmd {
+			s.FormatAfterEdit = it.Value.(bool)
+			m.a.SetFormat(s.FormatAfterEdit, s.Formatters)
+			return tea.Batch(m.save(), m.say("Format after edits: "+map[bool]string{true: "on", false: "off"}[s.FormatAfterEdit], "ok"), m.back())
+		}}
 	case "servers":
 		return m.configServers()
 	case "mcp", "skills", "hooks":

@@ -127,3 +127,59 @@ func firstLineOf(s string) string {
 	}
 	return s
 }
+
+// /fork starts a new session from an earlier message (or a copy of all of
+// this one), so another way can be tried while this session stays as it
+// is: /resume opens it again. The files are not touched.
+func (m *model) cmdFork() tea.Cmd {
+	if m.running {
+		return m.say("Wait for Kyro to finish first, or press Esc to stop it.", "warn")
+	}
+	turns := m.a.Turns()
+	if len(turns) == 0 {
+		return m.say("Nothing to fork yet: send a message first.", "info")
+	}
+	labelMax := min(max(m.width-50, 20), 56)
+	items := []pickItem{{Label: "All of it", Detail: "a copy of the whole conversation", Value: len(turns)}}
+	for i := len(turns) - 1; i >= 0 && len(items) < 31; i-- {
+		t := turns[i]
+		if !t.HasConversation() {
+			continue
+		}
+		items = append(items, pickItem{Label: "Before " + truncate(firstLineOf(t.Text), labelMax), Detail: whenText(t.When), Value: i})
+	}
+	m.pick = &picker{title: "Fork a new session from where? (from before a message, it comes back to change)", items: items, labelMax: labelMax + 7, onPick: func(it pickItem) tea.Cmd {
+		return m.doFork(it.Value.(int))
+	}}
+	return nil
+}
+
+func (m *model) doFork(i int) tea.Cmd {
+	if m.running {
+		return m.say("Wait for Kyro to finish first.", "warn")
+	}
+	turns := m.a.Turns()
+	msgs, keep, err := m.a.ForkPoint(i)
+	if err != nil {
+		return m.say("Cannot fork: "+err.Error(), "error")
+	}
+	if m.o.NewSession == nil {
+		return m.say("Cannot fork: sessions are not saved here.", "error")
+	}
+	if err := m.o.NewSession(); err != nil {
+		return m.say("Cannot fork: "+err.Error(), "error")
+	}
+	stopped := m.a.Fork(msgs, keep)
+	m.clearConversation()
+	if h := historyBlock(m.a.Messages()); h != nil {
+		m.printed = append(m.printed, h)
+	}
+	text := "Forked into a new session with the whole conversation. The original is kept: /resume opens it."
+	if i < len(turns) {
+		t := turns[i].Text
+		text = "Forked into a new session from before “" + truncate(firstLineOf(t), 60) + "”; the message is in the input box to change and send. The original is kept: /resume opens it. The files are as they are now."
+		m.setInput([]rune(t), len([]rune(t)))
+	}
+	m.printed = append(m.printed, notice(text+stoppedNote(stopped), "ok"))
+	return m.reflow()
+}

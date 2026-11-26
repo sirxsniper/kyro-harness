@@ -149,6 +149,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `agent` | Hands a task to a subagent with a clean context: a reviewer, a critic, an explorer, or a builder that makes a workflow's build or fix step. It can work in the background while Kyro carries on. | helper |
 | `jobs` | Lists the background jobs and agents, reads a job's latest output or an agent's report, waits for one, or stops it. | helper |
 | `ask_user` | Asks you one question when the code cannot decide: up to four choices, each with what it means and the recommended one marked, or your own answer in words. | helper |
+| `session_search` | Finds words in this project's earlier sessions, when you refer to earlier work. | helper |
 | `save_memory` | Remembers one fact about the project or you for later sessions, or changes or forgets one by its id. Every save, change and deletion shows in the conversation. | helper |
 | `skill` | Loads a skill's instructions when a task needs them (when skills are installed). | helper |
 | `server__tool` | Every tool of every connected MCP server. Tools the server marks read-only never ask; the others ask, in Auto too. | MCP |
@@ -181,9 +182,12 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/connect` | Servers, keys and tools, with their state. |
 | `/context` | What fills the context window. |
 | `/compact` | Summarises older turns now. |
-| `/undo` | Restores the files of the last turn. |
+| `/undo`, `/redo` | Restores the files of the last turn; `/redo` takes the undo back, until the next turn. |
 | `/rewind` | Goes back to before an earlier message: files, conversation, or both. |
-| `/resume` | Opens an earlier session. |
+| `/resume` | Opens an earlier session. Type to search sessions by name and by what was said; `ctrl+r` renames one, `ctrl+d` deletes one. |
+| `/fork` | Starts a new session from an earlier message (or a copy of all of this one) to try another way; this session stays as it is. |
+| `/name` | Names this session, for `/resume`. |
+| `/copy` | Copies the last reply to the clipboard (over SSH too). |
 | `/new` | Starts a clean session. |
 | `/reload` | Loads skills, plugins, commands, guides, hooks, MCP servers, the project's notes, memory and permission rules again, and says what changed. The conversation goes on. |
 | `/export` | Saves the conversation as Markdown. |
@@ -195,18 +199,20 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 
 | Key | Does |
 | --- | --- |
-| `enter` | Sends the message. |
+| `enter` | Sends the message. While Kyro works, it reads it at its next step. |
 | `alt+enter`, `ctrl+j` | A new line. |
-| `tab` | Completes a command or a file name. On an empty input, opens the work view. |
+| `tab` | Completes a command or a file name. On an empty input, opens the work view. While Kyro works, keeps what you typed for after this turn. |
 | `shift+tab` | Cycles Ask → Auto → Bypass. |
-| `@` | Attaches a file: text up to 200 KB, pictures as images. |
-| `!command` | Runs a shell command yourself; Kyro sees the command and its output. |
+| `@` | Attaches a file: text up to 200 KB, pictures as images. `@main.go#20-45` attaches only those lines. |
+| `!command` | Runs a shell command yourself; Kyro sees the command and its output. `!!command` keeps the output from Kyro. |
 | `ctrl+v` | Attaches a picture from the clipboard. Dropping a picture on the terminal works too. |
 | `esc` | Stops Kyro. |
 | `esc esc` | Goes back to before an earlier message. |
 | `ctrl+t` | Shows the last thinking in full. |
 | `ctrl+o` | Shows the last tool output in full. |
 | `ctrl+l` | Redraws the screen. |
+| `ctrl+g` | Writes the message in your own editor (`$VISUAL`, `$EDITOR`, or Notepad on Windows). |
+| `alt+↑` | Takes back what you sent while Kyro works and it has not read yet. |
 | `up`, `down` | Earlier messages. |
 | `ctrl+c` twice | Quits. |
 
@@ -361,6 +367,10 @@ Never edit a committed migration: production has run it. Add a new one.
 }
 ```
 
+## Formatting after edits
+
+/settings → Format after edits runs the project's own formatter on each file Kyro writes, when it is installed (in the project's `node_modules/.bin` or `.venv`, or on the PATH): gofmt, ruff or black, prettier, or biome with a `biome.json`, rustfmt, clang-format with a `.clang-format`, shfmt, terraform fmt, zig fmt, dart format and mix format. Off by default. Your own for an extension go in `~/.kyro/settings.json`: `"formatters": {".py": "black -q {file}"}`, run in your shell. The model is told when a formatter changed the file's layout.
+
 ## Themes and the status line
 
 **Themes.** `/settings` → Theme switches at once and remembers the choice. Three come built in: `kyro` (the default), `mono` (quiet greys with one blue accent) and `ember` (warm amber on deep brown-black). Every colour has a shade for light terminals and one for dark, and text in `mono` and `ember` keeps at least 4.5:1 contrast on both.
@@ -429,7 +439,7 @@ You never need to open these: `/settings` changes everything. They are listed fo
 | `~/.kyro/settings.json` | Servers, model, default mode, rules, MCP servers, hooks, theme, status line. |
 | `~/.kyro/themes/` | Your own colour themes. |
 | `~/.kyro/KYRO.md` | Your instructions for every project. |
-| `KYRO.md` (or `AGENTS.md`, `CLAUDE.md`) | The project's instructions. A `## Checks` list sets what verify runs. |
+| `KYRO.md` (or `AGENTS.md`, `CLAUDE.md`) | The project's instructions. A `## Checks` list sets what verify runs. Those of the folders above it, up to the top of its repository, count too; a folder inside the project with its own reaches the model when work first reaches that folder. An edited one is read again at your next message. |
 | `.kyro/settings.json`, `.kyro/settings.local.json` | The project's rules, MCP servers and hooks. |
 | `.kyro/commands/`, `.kyro/skills/`, `.kyro/guides/` | The project's commands, skills and guides. |
 | `~/.kyro/guides/` | Your guides for every project. |

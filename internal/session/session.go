@@ -3,6 +3,7 @@ package session
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -119,8 +120,49 @@ func (l *Log) Close() {
 type Info struct {
 	Path    string
 	Started time.Time
-	Title   string
+	Title   string // its name, or its first message
+	Named   bool   // the title is a name the user gave it
 	Turns   int
+	Text    string // what was said, for searching (the start of it, for a long session)
+}
+
+// searchMax is how much of a session's text is kept for searching.
+const searchMax = 200_000
+
+// AddEvent writes an event to a saved session (a name given to it later).
+func AddEvent(path, kind string, data any) error {
+	l, err := Append(path)
+	if err != nil {
+		return err
+	}
+	l.Event(kind, data)
+	l.Close()
+	return nil
+}
+
+// meta reads a session's name (the latest given, "" if none) and whether
+// it is a fork of another.
+func meta(path string) (name string, fork bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	for _, line := range bytes.Split(b, []byte("\n")) {
+		switch {
+		case bytes.Contains(line, []byte(`"kind":"fork"`)):
+			fork = true
+		case bytes.Contains(line, []byte(`"kind":"name"`)):
+			var r struct {
+				Data struct {
+					Name string `json:"name"`
+				} `json:"data"`
+			}
+			if json.Unmarshal(line, &r) == nil {
+				name = strings.TrimSpace(r.Data.Name)
+			}
+		}
+	}
+	return name, fork
 }
 
 // List returns saved sessions in dir, newest first.
@@ -141,7 +183,14 @@ func List(dir string) []Info {
 		// kept message is counted once.
 		msgs, _ := load(p, false)
 		typed := map[string]bool{}
+		var text strings.Builder
 		for _, m := range msgs {
+			if text.Len() < searchMax && (m.Role == "user" || m.Role == "assistant") {
+				t := StripNotes(FlatText(m.Content))
+				if !strings.HasPrefix(t, "[Kyro]") && !strings.HasPrefix(t, "[Summary of") {
+					text.WriteString(t + "\n")
+				}
+			}
 			if m.Role == "user" {
 				if s, ok := TypedText(m.Content); ok && !typed[s] {
 					typed[s] = true
@@ -151,6 +200,12 @@ func List(dir string) []Info {
 					info.Turns++
 				}
 			}
+		}
+		info.Text = text.String()
+		if name, fork := meta(p); name != "" {
+			info.Title, info.Named = name, true
+		} else if fork && info.Title != "" {
+			info.Title += " (fork)"
 		}
 		if info.Turns > 0 {
 			out = append(out, info)

@@ -252,6 +252,11 @@ func (m *model) statusBar() string {
 	if jobs+agents > 0 || m.workOpen() {
 		hint = sFaint.Render("tab: the work · / commands")
 	}
+	if v := strings.TrimSpace(m.ta.Value()); m.running && v != "" && !strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "!") {
+		hint = sFaint.Render("enter: at its next step · tab: after this turn")
+	} else if m.running && (len(m.queued) > 0 || m.a.InboxLen() > 0) {
+		hint = sFaint.Render("alt+↑ takes back what it has not read")
+	}
 	if m.statusText != "" {
 		hint = sDim.Render(ansi.Truncate(m.statusText, max(w/2, 12), "…"))
 	}

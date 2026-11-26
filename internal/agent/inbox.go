@@ -187,3 +187,10 @@ func (s *trackedUI) Event(e Event) {
 	e.Sub = s.role
 	s.parent.Event(e)
 }
+
+// InboxLen is how many messages the user wrote that Kyro has not read yet.
+func (a *Agent) InboxLen() int {
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	return len(a.inbox)
+}

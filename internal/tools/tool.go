@@ -68,17 +68,21 @@ type Question struct {
 
 // Env is what tools get to work with.
 type Env struct {
-	Root     string
-	State    *State
-	Web      Web
-	Ask      func(ctx context.Context, q Question) (string, error) // nil in headless mode
-	Tree     func() string                                         // content id of the work tree, "" if unknown
-	TmpDir   string                                                // for long outputs and screenshots
-	MemDir   string                                                // project memory notes
-	Shell    string                                                // shell to run commands with
-	Checks   []string                                              // verify commands from KYRO.md, if any
-	Spawn    func(ctx context.Context, role, task string) (string, error)
-	Headless bool
+	Root        string
+	State       *State
+	Web         Web
+	Ask         func(ctx context.Context, q Question) (string, error) // nil in headless mode
+	Tree        func() string                                         // content id of the work tree, "" if unknown
+	TmpDir      string                                                // for long outputs and screenshots
+	MemDir      string                                                // project memory notes
+	SessionsDir string                                                // this project's saved sessions, for session_search
+	SessionPath string                                                // this session's own file
+	Format      bool                                                  // format a file after writing it, with the project's formatter
+	Formatters  map[string]string                                     // the user's own formatter for an extension: ".ext": "command {file}"
+	Shell       string                                                // shell to run commands with
+	Checks      []string                                              // verify commands from KYRO.md, if any
+	Spawn       func(ctx context.Context, role, task string) (string, error)
+	Headless    bool
 	// AutoApprove skips the plan approval question (Full mode).
 	AutoApprove bool
 	// Approvals records which plan files the user approved (nil: none kept).

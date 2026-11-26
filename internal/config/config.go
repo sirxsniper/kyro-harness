@@ -55,6 +55,11 @@ type Settings struct {
 	Permissions    Rules      `json:"permissions,omitempty"`
 	ExaKeyName     string     `json:"exa_key_name,omitempty"`
 	AllowDisasters bool       `json:"allow_disasters_in_full,omitempty"`
+	// FormatAfterEdit runs the project's formatter on each file Kyro writes
+	// (gofmt, ruff, prettier...; off by default). Formatters sets the user's
+	// own for an extension: {".py": "black -q {file}"}.
+	FormatAfterEdit bool              `json:"format_after_edit,omitempty"`
+	Formatters      map[string]string `json:"formatters,omitempty"`
 	// MaxSubagents is how many subagents may run at once beside the main
 	// agent (default 2; 0 turns subagents off).
 	MaxSubagents *int `json:"max_subagents,omitempty"`

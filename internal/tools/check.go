@@ -470,6 +470,7 @@ func All() []Tool {
 		ReadFile{}, WriteFile{}, Edit{}, Glob{}, GrepSearch{}, RunShell{},
 		TodoWrite{}, WorkflowTool{}, ApprovePlan{}, AskUser{}, WebSearch{}, WebFetch{},
 		Screenshot{}, Verify{}, TryChecks{}, SaveMemory{}, AgentTool{}, JobsTool{}, LSP{},
+		SessionSearch{},
 	}
 }
 

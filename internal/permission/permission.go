@@ -211,15 +211,16 @@ type Checker struct {
 // run the project's own checks, or start a subagent (whose every step is
 // judged by the same checker).
 var helperTools = map[string]bool{
-	"agent":        true,
-	"todo_write":   true,
-	"workflow":     true,
-	"ask_user":     true,
-	"approve_plan": true, // asks the user itself and records the answer in Kyro's own store
-	"save_memory":  true,
-	"verify":       true,
-	"skill":        true,
-	"jobs":         true, // reads, waits for and stops only work Kyro itself started
+	"agent":          true,
+	"todo_write":     true,
+	"workflow":       true,
+	"ask_user":       true,
+	"approve_plan":   true, // asks the user itself and records the answer in Kyro's own store
+	"save_memory":    true,
+	"session_search": true,
+	"verify":         true,
+	"skill":          true,
+	"jobs":           true, // reads, waits for and stops only work Kyro itself started
 }
 
 var readTools = map[string]bool{"read_file": true, "glob": true, "grep_search": true, "lsp": true}

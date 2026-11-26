@@ -109,8 +109,19 @@ func (m *model) slash(text string) tea.Cmd {
 			return m.say("Cannot undo: "+err.Error(), "error")
 		}
 		return m.say(msg, "ok")
+	case "redo":
+		if m.running {
+			return m.say("Wait for Kyro to finish first.", "warn")
+		}
+		msg, err := m.a.Redo()
+		if err != nil {
+			return m.say("Cannot redo: "+err.Error(), "info")
+		}
+		return m.say(msg, "ok")
 	case "rewind":
 		return m.cmdRewind()
+	case "fork":
+		return m.cmdFork()
 	case "reload":
 		return m.cmdReload()
 	case "new", "clear":
@@ -120,6 +131,15 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.newConversation()
 	case "resume":
 		return m.cmdResume()
+	case "copy":
+		return m.cmdCopy()
+	case "name", "rename":
+		name := strings.TrimSpace(args)
+		if name == "" {
+			return m.say("Give it a name: /name fix the login bug", "info")
+		}
+		m.a.NameSession(name)
+		return m.say("This session is called “"+name+"”: /resume finds it by that name.", "ok")
 	case "export":
 		return m.cmdExport()
 	case "memory":
@@ -331,30 +351,43 @@ func (m *model) cmdResume() tea.Cmd {
 	if len(list) == 0 {
 		return m.say("No earlier sessions in this project.", "info")
 	}
+	texts := map[string]string{}
 	var items []pickItem
-	for i, s := range list {
-		if i == 15 {
-			break
-		}
+	for _, s := range list {
+		texts[s.Path] = strings.ToLower(s.Title + "\n" + s.Text)
 		items = append(items, pickItem{Label: s.Title, Detail: s.Started.Format("Mon 2 Jan 15:04") + " · " + plural(s.Turns, "turn"), Value: s.Path})
 	}
-	m.pick = &picker{title: "Open an earlier session", items: items, onPick: func(it pickItem) tea.Cmd {
-		if m.running {
-			return m.say("Wait for Kyro to finish first.", "warn")
+	match := func(it pickItem, q string) bool {
+		t := texts[it.Value.(string)]
+		for _, w := range strings.Fields(strings.ToLower(q)) {
+			if !strings.Contains(t, w) {
+				return false
+			}
 		}
-		agents := runningAgents(m.a.Background())
-		msg, err := m.o.Resume(it.Value.(string))
-		if err != nil {
-			return m.say("Cannot open it: "+err.Error(), "error")
-		}
-		// Only the reopened conversation stays on screen.
-		m.clearConversation()
-		if h := historyBlock(m.a.Messages()); h != nil {
-			m.printed = append(m.printed, h)
-		}
-		m.printed = append(m.printed, notice(msg+stoppedNote(agents), "ok"))
-		return m.reflow()
-	}}
+		return true
+	}
+	m.pick = &picker{title: "Open an earlier session", items: items, filter: true, match: match, labelMax: 60,
+		keys: []pickKey{
+			{key: "ctrl+r", label: "rename", do: func(it pickItem) tea.Cmd { return m.renameSession(it.Value.(string), it.Label) }},
+			{key: "ctrl+d", label: "delete", do: func(it pickItem) tea.Cmd { return m.deleteSession(it.Value.(string), it.Label) }},
+		},
+		onPick: func(it pickItem) tea.Cmd {
+			if m.running {
+				return m.say("Wait for Kyro to finish first.", "warn")
+			}
+			agents := runningAgents(m.a.Background())
+			msg, err := m.o.Resume(it.Value.(string))
+			if err != nil {
+				return m.say("Cannot open it: "+err.Error(), "error")
+			}
+			// Only the reopened conversation stays on screen.
+			m.clearConversation()
+			if h := historyBlock(m.a.Messages()); h != nil {
+				m.printed = append(m.printed, h)
+			}
+			m.printed = append(m.printed, notice(msg+stoppedNote(agents), "ok"))
+			return m.reflow()
+		}}
 	return nil
 }
 
@@ -613,4 +646,39 @@ func stoppedNote(stopped []tools.BackgroundItem) string {
 		names = append(names, name)
 	}
 	return " Stopped " + plural(len(stopped), "agent") + " that worked for it: " + strings.Join(names, ", ") + "."
+}
+
+// renameSession gives a saved session a name, shown in /resume.
+func (m *model) renameSession(path, current string) tea.Cmd {
+	m.input = &inputState{label: "Name for this session", hint: "enter saves · esc cancels", text: current, onSubmit: func(v string) tea.Cmd {
+		if v == "" {
+			return m.cmdResume()
+		}
+		if path == m.a.LogPath() {
+			m.a.NameSession(v)
+		} else if err := session.AddEvent(path, "name", map[string]any{"name": v}); err != nil {
+			return m.say("Cannot rename it: "+err.Error(), "error")
+		}
+		return tea.Sequence(m.say("Renamed to “"+v+"”.", "ok"), m.cmdResume())
+	}}
+	return nil
+}
+
+// deleteSession removes a saved session after asking; never the one open.
+func (m *model) deleteSession(path, title string) tea.Cmd {
+	if path == m.a.LogPath() {
+		return m.say("That is this session; /new first, then delete it from /resume.", "info")
+	}
+	m.pick = &picker{title: "Delete “" + truncate(title, 50) + "”? It cannot be opened again.", items: []pickItem{
+		{Label: "Keep it", Value: false}, {Label: "Delete it", Detail: "the session file is removed", Value: true},
+	}, onPick: func(it pickItem) tea.Cmd {
+		if !it.Value.(bool) {
+			return m.cmdResume()
+		}
+		if err := os.Remove(path); err != nil {
+			return m.say("Cannot delete it: "+err.Error(), "error")
+		}
+		return tea.Sequence(m.say("Deleted “"+truncate(title, 60)+"”.", "ok"), m.cmdResume())
+	}}
+	return nil
 }

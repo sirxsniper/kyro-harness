@@ -160,6 +160,37 @@ type picker struct {
 	onPick   func(it pickItem) tea.Cmd
 	required bool // esc quits instead of closing (folder trust)
 	labelMax int  // widest label column (default 34)
+	// filter: typing narrows the list to items match accepts (search).
+	filter bool
+	match  func(it pickItem, q string) bool
+	query  string
+	all    []pickItem
+	keys   []pickKey // more keys, shown in the hint (ctrl+r rename)
+}
+
+// pickKey is a key a picker answers besides enter, for the chosen item.
+type pickKey struct {
+	key, label string
+	do         func(it pickItem) tea.Cmd
+}
+
+// refilter narrows a filtering picker's list to what matches its query.
+func (p *picker) refilter() {
+	if p.all == nil {
+		p.all = p.items
+	}
+	if p.query == "" {
+		p.items = p.all
+	} else {
+		var out []pickItem
+		for _, it := range p.all {
+			if p.match != nil && p.match(it, p.query) || p.match == nil && strings.Contains(strings.ToLower(it.Label), strings.ToLower(p.query)) {
+				out = append(out, it)
+			}
+		}
+		p.items = out
+	}
+	p.sel = clampSel(p.sel, len(p.items))
 }
 
 type model struct {
@@ -681,6 +712,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.running && msg.id == m.turnID {
 			flush := m.streamFlush()
 			m.endRun()
+			back := m.takeBack()
+			if back != "" {
+				m.setInput([]rune(back), len([]rune(back)))
+			}
 			return m, tea.Sequence(flush, m.say("Stopped. Tell Kyro what to do differently.", "warn"))
 		}
 		return m, nil
@@ -697,6 +732,13 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.say(msg.err.Error(), "error"))
 		}
 		m.lastActive = time.Now()
+		if wasStopping {
+			// Stopped: what was waiting goes back to the input box, not on.
+			if back := m.takeBack(); back != "" {
+				m.setInput([]rune(back), len([]rune(back)))
+				cmds = append(cmds, m.emit(static(sDim.Render("  Your messages Kyro had not read are back in the input box."))))
+			}
+		}
 		unread := m.a.TakeInbox() // written during the turn, after its last step
 		switch next := m.takeQueued(); {
 		case unread != "" && next != "":
@@ -710,6 +752,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.offer = nil // a message already on its way is the answer
 		return m, tea.Sequence(cmds...)
+	case editorDoneMsg:
+		return m, m.editorDone(msg)
 	case wakeMsg:
 		return m, m.wake()
 	case idleCheckMsg:
@@ -723,6 +767,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.KeyMsg:
 		m.lastActive = time.Now()
+		m.statusAt = time.Time{} // key hints follow what is typed at once
 		if m.work != nil && m.perm == nil && m.ask == nil {
 			return m, m.keyWork(msg)
 		}
@@ -989,6 +1034,21 @@ func (m *model) wake() tea.Cmd {
 	}))
 }
 
+// takeBack takes every message Kyro has not read yet (told for its next
+// step, or kept for after the turn), joined, so it can be changed or kept.
+func (m *model) takeBack() string {
+	var parts []string
+	if m.a != nil {
+		if unread := strings.TrimSpace(m.a.TakeInbox()); unread != "" {
+			parts = append(parts, unread)
+		}
+	}
+	if q := m.takeQueued(); q != "" {
+		parts = append(parts, q)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
 // takeQueued returns the messages typed while Kyro worked, joined.
 func (m *model) takeQueued() string {
 	if len(m.queued) == 0 {
@@ -1125,6 +1185,8 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.setMode(next)
 	case "ctrl+t":
 		return m, m.reasonToggle()
+	case "ctrl+g":
+		return m, m.openEditor()
 	case "ctrl+l":
 		return m, m.reflow()
 	case "ctrl+o":
@@ -1137,12 +1199,29 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.completeCommand() {
 			return m, nil
 		}
+		if v := strings.TrimSpace(m.ta.Value()); v != "" && m.running && !strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "!") {
+			// Enter tells Kyro at its next step; Tab keeps it for after this turn.
+			m.queued = append(m.queued, v)
+			m.clearInput()
+			return m, m.emit(func(w int) string {
+				return renderUserWith(v, "· after this turn", w)
+			})
+		}
 		if m.ta.Value() == "" && m.suggest != "" && len(m.workItems()) == 0 {
 			m.takeSuggest()
 			return m, nil
 		}
 		if m.ta.Value() == "" && len(m.workItems()) > 0 {
 			return m, m.openWork()
+		}
+	case "alt+up":
+		if back := m.takeBack(); back != "" {
+			cur := strings.TrimSpace(m.ta.Value())
+			if cur != "" {
+				back += "\n\n" + cur
+			}
+			m.setInput([]rune(back), len([]rune(back)))
+			return m, m.emit(static(sDim.Render("  Taken back into the input box: what Kyro had not read yet.")))
 		}
 	case "right":
 		if m.ta.Value() == "" && m.suggest != "" {
@@ -1208,15 +1287,17 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.slash(text)
 		}
 		if strings.HasPrefix(text, "!") {
-			command := strings.TrimSpace(text[1:])
+			// !! runs it for you alone: Kyro is not told.
+			private := strings.HasPrefix(text, "!!")
+			command := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(text, "!"), "!"))
 			switch {
 			case command == "":
-				return m, m.say("Type a command after !, for example !git status", "info")
+				return m, m.say("Type a command after !, for example !git status (!! keeps its output from Kyro)", "info")
 			case m.running:
 				m.setInput([]rune(text), len([]rune(text)))
 				return m, m.say("Kyro is working; your command is kept in the input box. Send it when this step finishes, or press Esc first.", "warn")
 			}
-			return m, m.startShell(command)
+			return m, m.startShellAs(command, private)
 		}
 		m.noWake = false
 		if m.running && m.agentTurn {
@@ -1378,7 +1459,10 @@ var sessionCommands = []menuItem{
 	{"connect", "Servers, tools, keys", "SESSION"},
 	{"context", "What fills the context", "SESSION"}, {"compact", "Summarise older turns now", "SESSION"},
 	{"reload", "Load skills, plugins, commands, MCP servers and notes again", "SESSION"},
-	{"undo", "Restore the last turn's files", "SESSION"}, {"rewind", "Go back to before an earlier message", "SESSION"},
+	{"undo", "Restore the last turn's files", "SESSION"}, {"redo", "Take back the last undo", "SESSION"}, {"rewind", "Go back to before an earlier message", "SESSION"},
+	{"fork", "A new session from an earlier message; this one is kept", "SESSION"},
+	{"name", "Name this session, for /resume", "SESSION"},
+	{"copy", "Copy the last reply to the clipboard", "SESSION"},
 	{"resume", "Open an earlier session", "SESSION"},
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},
 	{"memory", "What Kyro remembers: add, change, delete", "PROJECT"}, {"jobs", "Background jobs and agents", "PROJECT"},
@@ -1733,6 +1817,38 @@ func renderShown(title, text string, w int) string {
 
 func (m *model) keyPicker(msg tea.KeyMsg) tea.Cmd {
 	p := m.pick
+	for _, k := range p.keys {
+		if msg.String() == k.key {
+			if len(p.items) == 0 {
+				return nil
+			}
+			it := p.items[p.sel]
+			m.pick = nil
+			return k.do(it)
+		}
+	}
+	if p.filter {
+		switch {
+		case msg.Type == tea.KeyRunes && !msg.Alt:
+			p.query += string(msg.Runes)
+			p.refilter()
+			return nil
+		case msg.Type == tea.KeySpace:
+			p.query += " "
+			p.refilter()
+			return nil
+		case msg.Type == tea.KeyBackspace:
+			if r := []rune(p.query); len(r) > 0 {
+				p.query = string(r[:len(r)-1])
+				p.refilter()
+			}
+			return nil
+		}
+		switch msg.String() {
+		case "k", "j", "q":
+			return nil // letters are the search here
+		}
+	}
 	switch msg.String() {
 	case "up", "k":
 		p.sel = clampSel(p.sel-1, len(p.items))
@@ -1757,6 +1873,14 @@ func (m *model) viewPicker() string {
 	w := max(m.width-4, 40)
 	var b strings.Builder
 	b.WriteString(sBold.Render(p.title) + "\n\n")
+	if p.filter {
+		q := p.query
+		if q == "" {
+			b.WriteString(sFaint.Render("  type to search") + "\n\n")
+		} else {
+			b.WriteString("  " + sAccent.Render("search: ") + q + sFaint.Render(fmt.Sprintf("  · %d found", len(p.items))) + "\n\n")
+		}
+	}
 	labelW := 0
 	for _, it := range p.items {
 		labelW = max(labelW, lipgloss.Width(it.Label))
@@ -1793,7 +1917,11 @@ func (m *model) viewPicker() string {
 	if to < len(p.items) {
 		b.WriteString(sFaint.Render(fmt.Sprintf("  ↓ %d more", len(p.items)-to)) + "\n")
 	}
-	b.WriteString("\n" + sDim.Render("↑↓ choose · enter select · esc close"))
+	hint := "↑↓ choose · enter select"
+	for _, k := range p.keys {
+		hint += " · " + k.key + " " + k.label
+	}
+	b.WriteString("\n" + sDim.Render(hint+" · esc close"))
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(1, 2).Width(w).Render(b.String())
 }
 

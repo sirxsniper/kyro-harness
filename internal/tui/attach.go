@@ -273,6 +273,7 @@ func buildInput(root, text string) (agent.Input, []attachment, []string) {
 	var blocks strings.Builder
 	seen := map[string]bool{}
 	for _, p := range mentionPaths(text) {
+		p, from, to := splitRange(p)
 		full, ok := resolveMention(root, p)
 		if !ok {
 			if fi, err := os.Stat(tools.Resolve(root, p)); err == nil && fi.IsDir() {
@@ -280,10 +281,11 @@ func buildInput(root, text string) (agent.Input, []attachment, []string) {
 			}
 			continue
 		}
-		if seen[full] {
+		key := fmt.Sprintf("%s#%d-%d", full, from, to)
+		if seen[key] {
 			continue
 		}
-		seen[full] = true
+		seen[key] = true
 		name := shownPath(root, full)
 		fi, err := os.Stat(full)
 		if err != nil {
@@ -303,13 +305,33 @@ func buildInput(root, text string) (agent.Input, []attachment, []string) {
 			atts = append(atts, attachment{name: name, size: fi.Size(), image: true})
 			continue
 		}
-		body, cut, err := readText(full, maxTextAttach)
+		limit := maxTextAttach
+		if from > 0 {
+			limit = 50 << 20 // the lines asked for, wherever they are
+		}
+		body, cut, err := readText(full, limit)
 		if err != nil {
 			warns = append(warns, "@"+name+" "+err.Error())
 			continue
 		}
 		head := "[Attached file: " + name + "]"
-		if cut {
+		if from > 0 {
+			part, total := pickLines(body, from, to)
+			if part == "" {
+				warns = append(warns, fmt.Sprintf("@%s has %d lines; there is no line %d.", name, total, from))
+				continue
+			}
+			body, cut = part, false
+			last := min(to, total)
+			head = fmt.Sprintf("[Attached file: %s, lines %d to %d of %d]", name, from, last, total)
+			if from == last {
+				head = fmt.Sprintf("[Attached file: %s, line %d of %d]", name, from, total)
+			}
+			if len(body) > maxTextAttach {
+				body, cut = body[:maxTextAttach], true
+			}
+		}
+		if cut && from == 0 {
 			head = fmt.Sprintf("[Attached file: %s, the first %s of %s; read_file reads the rest]", name, sizeText(int64(len(body))), sizeText(fi.Size()))
 		}
 		fence := agent.Fence(body)

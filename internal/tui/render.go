@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -298,6 +299,7 @@ var toolLabel = map[string]string{
 	"run_shell_command": "Shell", "todo_write": "Tasks", "workflow": "Workflow", "ask_user": "Ask", "approve_plan": "Approve",
 	"web_search": "Web", "web_fetch": "Fetch", "screenshot": "Screenshot",
 	"verify": "Verify", "try_checks": "Try", "save_memory": "Memory", "agent": "Agent", "lsp": "Code", "skill": "Skill", "jobs": "Jobs",
+	"session_search": "Recall",
 }
 
 func label(tool string) string {
@@ -358,7 +360,8 @@ func notFailure(display string) bool {
 
 // renderToolEnd prints a finished tool call with a short preview.
 func renderToolEnd(e agent.Event, width int, expanded bool) string {
-	e.Diff, e.Output, e.Display, e.Summary = untab(e.Diff), untab(e.Output), untab(e.Display), untab(e.Summary)
+	clean := func(s string) string { return untab(tools.TerminalText(s)) }
+	e.Diff, e.Output, e.Display, e.Summary = clean(e.Diff), clean(e.Output), clean(e.Display), clean(e.Summary)
 	indent := "  "
 	if e.Sub != "" {
 		indent = "  " + sDim.Render(glyphPipe+" "+e.Sub) + " "
@@ -386,7 +389,7 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 	}
 	switch {
 	case e.Diff != "":
-		lines := strings.Split(e.Diff, "\n")
+		lines := strings.Split(tools.TerminalText(e.Diff), "\n")
 		max := 14
 		if expanded {
 			max = 400
@@ -535,7 +538,7 @@ func splitNum(s string) (string, string) {
 func outputPreview(out string, isErr bool, expanded bool, more int) []string {
 	var lines []string
 	section := ""
-	for _, l := range strings.Split(out, "\n") {
+	for _, l := range strings.Split(tools.TerminalText(out), "\n") {
 		switch {
 		case strings.HasPrefix(l, "exit_code:"):
 			continue

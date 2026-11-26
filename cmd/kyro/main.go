@@ -245,8 +245,10 @@ func run() error {
 		var projServers map[string]config.MCPServer
 		var projHooks config.Hooks
 		projSkills, projCommands, projPlugins, projGuides := "", "", "", ""
+		parents := ""
 		if config.IsTrusted(root) {
 			notesName, notes, userNotes = agent.ProjectNotes(root, config.Path("KYRO.md"))
+			parents = agent.ParentNotes(root)
 			rules = config.ProjectRules(root)
 			projServers, projHooks = config.ProjectExtensions(root)
 			projSkills = filepath.Join(root, ".kyro", "skills")
@@ -267,8 +269,20 @@ func run() error {
 		ex.MCP.Start(s.MCPServers, "user")
 		ex.MCP.Start(projServers, "project")
 		ex.Plugins.StartServers(ex.MCP)
-		system = agent.SystemPrompt(root, shell, notesName, notes, userNotes, memory) + ex.Skills.Prompt()
+		system = systemFor(root, shell, notesName, notes, parents, userNotes, memory) + ex.Skills.Prompt()
 		return
+	}
+	// The system prompt again, when an instruction file changed: the notes
+	// and memory read afresh, nothing else restarted.
+	rebuild := func() string {
+		var nn, nt, un, parents string
+		if config.IsTrusted(root) {
+			nn, nt, un = agent.ProjectNotes(root, config.Path("KYRO.md"))
+			parents = agent.ParentNotes(root)
+		} else if b, err := os.ReadFile(config.Path("KYRO.md")); err == nil {
+			un = strings.TrimSpace(string(b))
+		}
+		return systemFor(root, shell, nn, nt, parents, un, tools.LoadMemory(memDir, 6000)) + ex.Skills.Prompt()
 	}
 	notesName, notes, system, rules, cmds := project()
 
@@ -298,7 +312,10 @@ func run() error {
 		AllowDisasters: s.AllowDisasters, Web: webClient,
 		Snap: snapshot.Open(root, config.Path("snapshots", slug)), Log: log, Commands: cmds,
 		Headless: headless, System: system, Checks: agent.ChecksFromNotes(notes),
-		MemDir: memDir, TmpDir: config.Path("tmp", slug), Shell: shell,
+		MemDir: memDir, SessionsDir: sessDir, TmpDir: config.Path("tmp", slug), Shell: shell,
+		InstructionFiles: func() []string { return agent.InstructionFiles(root, config.Path("KYRO.md")) },
+		Format:           s.FormatAfterEdit, Formatters: s.Formatters,
+		Rebuild:      rebuild,
 		MaxSubagents: s.Subagents(), Ext: ex,
 		ApprovalsFile: config.Path("approvals", slug+".json"),
 		// Language servers start on first use, and only in a trusted folder.
@@ -597,4 +614,17 @@ func connectOrNil(needsModel bool, f func() (agent.Model, error)) func() (agent.
 		return nil
 	}
 	return f
+}
+
+// systemFor is the system prompt with the project's instructions and those
+// of the folders above it.
+func systemFor(root, shell, notesName, notes, parents, userNotes string, memory []string) string {
+	if parents != "" {
+		if notes == "" {
+			notesName, notes = "the folders above", parents
+		} else {
+			notes = parents + "\n\n## This project's own (" + notesName + ")\n" + notes
+		}
+	}
+	return agent.SystemPrompt(root, shell, notesName, notes, userNotes, memory)
 }

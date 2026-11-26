@@ -18,9 +18,14 @@ type shellDoneMsg struct {
 	command string
 	res     tools.Result
 	stopped bool
+	private bool // !!: its output is not given to Kyro
 }
 
-func (m *model) startShell(command string) tea.Cmd {
+func (m *model) startShell(command string) tea.Cmd { return m.startShellAs(command, false) }
+
+// startShellAs runs a command the user typed; private keeps its output
+// from Kyro (!!).
+func (m *model) startShellAs(command string, private bool) tea.Cmd {
 	m.running = true
 	m.started = time.Now()
 	m.turnStart = time.Now()
@@ -34,11 +39,16 @@ func (m *model) startShell(command string) tea.Cmd {
 	m.toolStart = time.Now()
 	a := m.a
 	shown := "!" + command
-	return tea.Sequence(m.emit(func(w int) string { return renderUser(shown, w) }), tea.Batch(m.startTick(), func() tea.Msg {
+	render := func(w int) string { return renderUser(shown, w) }
+	if private {
+		shown = "!!" + command
+		render = func(w int) string { return renderUserWith(shown, "· not shown to Kyro", w) }
+	}
+	return tea.Sequence(m.emit(render), tea.Batch(m.startTick(), func() tea.Msg {
 		res := a.Shell(ctx, command)
 		stopped := ctx.Err() != nil
 		cancel()
-		return shellDoneMsg{id: id, command: command, res: res, stopped: stopped}
+		return shellDoneMsg{id: id, command: command, res: res, stopped: stopped, private: private}
 	}))
 }
 
@@ -52,7 +62,9 @@ func (m *model) shellDone(msg shellDoneMsg) tea.Cmd {
 	ev := agent.Event{Kind: agent.EvToolEnd, Tool: "run_shell_command", Summary: msg.command,
 		Display: msg.res.Display, Output: agent.ShellOutput(msg.res.Content), IsError: msg.res.IsError}
 	m.lastTool = &ev
-	m.a.AddNote(agent.ShellNote(msg.command, msg.res, msg.stopped))
+	if !msg.private {
+		m.a.AddNote(agent.ShellNote(msg.command, msg.res, msg.stopped))
+	}
 	cmds := []tea.Cmd{m.emit(func(w int) string { return renderToolEnd(ev, w, false) })}
 	if msg.stopped {
 		cmds = append(cmds, m.say("Stopped the command.", "warn"))

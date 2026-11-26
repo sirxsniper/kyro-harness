@@ -153,9 +153,16 @@ type Config struct {
 	System         string
 	Checks         []string
 	MemDir         string
-	TmpDir         string
-	Shell          string
-	MaxSteps       int
+	SessionsDir    string            // this project's saved sessions
+	Format         bool              // format each file written, with the project's formatter
+	Formatters     map[string]string // the user's own formatters by extension
+	// InstructionFiles lists the instruction files to watch; when one
+	// changes, Rebuild gives the system prompt again (nil: no watching).
+	InstructionFiles func() []string
+	Rebuild          func() string
+	TmpDir           string
+	Shell            string
+	MaxSteps         int
 	// MaxSubagents is how many subagents may run at once (0 = off).
 	MaxSubagents int
 	// LSP gives code intelligence from language servers (nil = none).
@@ -213,12 +220,15 @@ type Agent struct {
 	sysSeen        string          // the system prompt as the model knows it, notes included
 	sysNote        string          // changes to the system prompt not told yet
 	sysDate        string          // the date the model was last told
+	notes          notesWatch      // when the instruction files last changed
+	nestedSeen     map[string]bool // folders inside the project whose instructions were looked for
 	offered        *tools.Question // choices to show when this turn ends (Bypass)
 	suggest        string          // the user's likely next message, from the last reply
 
 	bg *tools.Background // shell jobs and agents running beside the conversation
 
-	turnSnap string // the snapshot taken before this turn, for what it changed
+	turnSnap string     // the snapshot taken before this turn, for what it changed
+	redo     []redoStep // undos that /redo can take back, newest last
 
 	inboxMu sync.Mutex
 	words   []string      // what the user wrote this turn (guarded by inboxMu)
@@ -265,10 +275,17 @@ func New(cfg Config, ui UI) *Agent {
 		perm: &sync.RWMutex{},
 	}
 	a.env = &tools.Env{
-		Root: cfg.Root, State: a.state, Web: cfg.Web, TmpDir: cfg.TmpDir, MemDir: cfg.MemDir,
+		Root: cfg.Root, State: a.state, Web: cfg.Web, TmpDir: cfg.TmpDir, MemDir: cfg.MemDir, SessionsDir: cfg.SessionsDir,
+		Format: cfg.Format, Formatters: cfg.Formatters,
 		Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
 		AutoApprove: cfg.Mode == permission.Full,
 		Approvals:   tools.NewApprovals(cfg.ApprovalsFile),
+	}
+	if cfg.Log != nil {
+		a.env.SessionPath = cfg.Log.Path
+	}
+	if cfg.InstructionFiles != nil {
+		a.notes.changed(cfg.InstructionFiles()) // as they were when the prompt was made
 	}
 	if cfg.Snap != nil && cfg.Snap.Available() {
 		a.env.Tree = cfg.Snap.Tree
@@ -392,6 +409,7 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.turns = nil
 	a.sentLen = 0
 	a.freshSystemLocked()
+	a.nestedSeen = nil
 	ls := a.lastStats
 	a.lastStats = Stats{Model: ls.Model, Provider: ls.Provider, CtxMax: ls.CtxMax}
 	a.mu.Unlock()
@@ -424,6 +442,9 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 func (a *Agent) SetLog(l *session.Log) {
 	a.cfg.Log.Close()
 	a.cfg.Log = l
+	if a.env != nil && l != nil {
+		a.env.SessionPath = l.Path
+	}
 }
 
 func (a *Agent) add(m provider.Message) {
@@ -547,6 +568,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			st := a.stats()
 			st.Working, st.Stage = true, "snapshot"
 			a.ui.Event(Event{Kind: EvStats, Stats: st})
+			a.mu.Lock()
+			a.redo = nil // a new turn: what was undone stays undone
+			a.mu.Unlock()
 			if id, err := a.cfg.Snap.Take(ctx, "before: "+firstLine(in.Text, 60)); err == nil {
 				snap = id
 				a.turnSnap = id
@@ -566,6 +590,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		a.prepareExtensions(ctx)
 		defer a.stopHooks()
 	}
+	a.refreshInstructions()
 	msg := a.userMessage(ctx, input, in.Images)
 	var hook func() string
 	if a.sub == "" && a.cfg.Ext != nil {
@@ -1071,6 +1096,14 @@ func waitText(d time.Duration) string {
 func (a *Agent) maxTokens() int { return a.cfg.Main.Info.MaxOutput }
 
 // SetContextLimit caps the context window Kyro uses (0: all the server reports).
+// SetFormat turns formatting after each edit on or off.
+func (a *Agent) SetFormat(on bool, custom map[string]string) {
+	a.mu.Lock()
+	a.cfg.Format, a.cfg.Formatters = on, custom
+	a.mu.Unlock()
+	a.env.Format, a.env.Formatters = on, custom
+}
+
 func (a *Agent) SetContextLimit(n int) {
 	a.mu.Lock()
 	a.cfg.ContextLimit = n
@@ -1223,6 +1256,9 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		atomic.StoreInt64(&a.wfBase, a.session.Load())
 	}
 	res.Content += a.postToolNote(ctx, name, args, res.Content)
+	if !res.IsError {
+		res.Content += a.nestedNotes(name, args)
+	}
 	a.guideAfterTool(name, args, res)
 	content := res.Content
 	// One result may fill at most a quarter of the window.
@@ -1451,7 +1487,7 @@ func (a *Agent) child(role string, ui UI) *Agent {
 		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, week: a.box(),
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
-		Warm: a.env.Warm, Code: a.env.Code, BG: a.bg, Sub: role}
+		Warm: a.env.Warm, Code: a.env.Code, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters}
 	if !cfg.Headless {
 		child.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
 	}
@@ -1533,13 +1569,21 @@ func (a *Agent) Undo() (string, error) {
 		a.mu.Unlock()
 		return "", errors.New("nothing to undo yet")
 	}
-	a.turns[i].undone = true
 	id := a.turns[i].Snap
 	a.mu.Unlock()
+	// What the files are now, so /redo can put them back.
+	now, err := a.cfg.Snap.Take(context.Background(), "before undo")
+	if err != nil {
+		return "", err
+	}
 	restored, removed, err := a.cfg.Snap.Restore(id)
 	if err != nil {
 		return "", err
 	}
+	a.mu.Lock()
+	a.turns[i].undone = true
+	a.redo = append(a.redo, redoStep{turn: i, snap: now})
+	a.mu.Unlock()
 	if restored > 0 || removed > 0 {
 		a.add(provider.Message{Role: "user", Content: "[Kyro] The user undid the file changes of the last turn; the files are back as they were before it."})
 	}
@@ -1634,6 +1678,8 @@ func Summarise(name string, args map[string]any) string {
 		return g("plan_file")
 	case "save_memory":
 		return "" // its line says it: saved, updated or deleted, with the text
+	case "session_search":
+		return "“" + firstLine(g("query"), 60) + "” in earlier sessions"
 	case "verify":
 		var checks []string
 		if list, ok := args["checks"].([]any); ok {
@@ -1741,3 +1787,46 @@ func (a *Agent) turnDone() {
 // waitsOnOthers are tools that wait for other agents or for the person:
 // the agent calling them gives up its turn on the server at once.
 var waitsOnOthers = map[string]bool{"agent": true, "jobs": true, "workflow": true, "ask_user": true, "approve_plan": true}
+
+// redoStep is an undo that /redo can take back: the turn it undid and the
+// files as they were just before it.
+type redoStep struct {
+	turn int
+	snap string
+}
+
+// Redo takes back the last undo: the files go back to how that turn left
+// them. Only until a new turn starts.
+func (a *Agent) Redo() (string, error) {
+	if a.cfg.Snap == nil || !a.cfg.Snap.Available() {
+		return "", errors.New("undo is off here, so there is nothing to redo")
+	}
+	a.mu.Lock()
+	if len(a.redo) == 0 {
+		a.mu.Unlock()
+		return "", errors.New("nothing to redo: only an undo since the last turn can be taken back")
+	}
+	st := a.redo[len(a.redo)-1]
+	a.mu.Unlock()
+	restored, removed, err := a.cfg.Snap.Restore(st.snap)
+	if err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	a.redo = a.redo[:len(a.redo)-1]
+	if st.turn < len(a.turns) {
+		a.turns[st.turn].undone = false
+	}
+	a.mu.Unlock()
+	a.add(provider.Message{Role: "user", Content: "[Kyro] The user took back their undo: the files are again as the last turn left them."})
+	what := "Put back the changes the undo removed"
+	switch {
+	case restored > 0 && removed > 0:
+		what += fmt.Sprintf(" (%s restored, %s removed)", plural(restored, "file"), plural(removed, "file"))
+	case restored > 0:
+		what += " (" + plural(restored, "file") + ")"
+	case removed > 0:
+		what += " (" + plural(removed, "file") + " removed again)"
+	}
+	return what + ".", nil
+}

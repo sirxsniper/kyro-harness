@@ -119,8 +119,9 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 	}
 
-	so, sCut := Cap(stdout.String(), 20000)
-	se, eCut := Cap(stderr.String(), 10000)
+	outText, errText := TerminalText(stdout.String()), TerminalText(stderr.String())
+	so, sCut := Cap(outText, 20000)
+	se, eCut := Cap(errText, 10000)
 	var out strings.Builder
 	fmt.Fprintf(&out, "exit_code: %d\n", code)
 	if strings.TrimSpace(so) != "" {
@@ -130,7 +131,7 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		fmt.Fprintf(&out, "stderr:\n%s\n", strings.TrimRight(se, "\n"))
 	}
 	if sCut || eCut {
-		f := SaveOutput(env, stdout.String()+"\n--- stderr ---\n"+stderr.String())
+		f := SaveOutput(env, outText+"\n--- stderr ---\n"+errText)
 		fmt.Fprintf(&out, "[output was long; the full text is in %s]\n", f)
 	}
 	switch {
@@ -226,4 +227,30 @@ func ScratchPath(tmpDir string) string {
 		tmpDir = os.TempDir()
 	}
 	return filepath.Join(tmpDir, "scratch")
+}
+
+// TerminalText is output as a terminal would leave it: Windows line ends
+// (\r\n) as plain ones, and a line rewritten in place with \r (a progress
+// bar) as its last state. A stray \r would send the cursor back to the
+// start of the line, and the rest of the screen line would be wiped.
+func TerminalText(s string) string {
+	if !strings.Contains(s, "\r") {
+		return s
+	}
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if !strings.Contains(l, "\r") {
+			continue
+		}
+		parts := strings.Split(l, "\r")
+		last := ""
+		for _, p := range parts {
+			if p != "" {
+				last = p
+			}
+		}
+		lines[i] = last
+	}
+	return strings.Join(lines, "\n")
 }

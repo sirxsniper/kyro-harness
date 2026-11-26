@@ -179,6 +179,22 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 // withProblems adds what the file's language server reports after a change:
 // the problem lines for the model and their number on screen.
 func withProblems(ctx context.Context, env *Env, path string, r Result) Result {
+	if env.Format && !r.IsError && !IsPlanFile(env.Root, path) && !IsCheckFile(env.Root, path) {
+		name, changed, err := formatFile(ctx, env, path)
+		switch {
+		case err != nil:
+			r.Content += "\n\n" + err.Error()
+		case changed:
+			now, _ := os.ReadFile(path)
+			env.State.MarkRead(path)
+			if r.Change != nil {
+				r.Change.New = now
+				r.Diff = lineDiff(r.Change.Old, now, 1)
+			}
+			r.Content += "\n\nFormatted with " + name + ", which changed its layout: read the lines again before editing them."
+			r.Display += " · " + name
+		}
+	}
 	if env.Diagnose == nil || r.IsError {
 		return r
 	}

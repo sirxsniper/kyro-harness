@@ -1,0 +1,92 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/provider"
+)
+
+func TestParentNotesUpToTheRepositoryTop(t *testing.T) {
+	top := t.TempDir()
+	os.Mkdir(filepath.Join(top, ".git"), 0o755)
+	os.WriteFile(filepath.Join(top, "AGENTS.md"), []byte("Use pnpm, never npm."), 0o644)
+	proj := filepath.Join(top, "apps", "web")
+	os.MkdirAll(proj, 0o755)
+	os.WriteFile(filepath.Join(top, "apps", "CLAUDE.md"), []byte("Apps share one tsconfig."), 0o644)
+	got := ParentNotes(proj)
+	if !strings.Contains(got, "From ../../AGENTS.md") || !strings.Contains(got, "Use pnpm") || !strings.Contains(got, "From ../CLAUDE.md") {
+		t.Fatalf("%q", got)
+	}
+	if strings.Index(got, "pnpm") > strings.Index(got, "tsconfig") {
+		t.Fatal("outermost first")
+	}
+	if ParentNotes(top) != "" {
+		t.Fatal("the top has no folders above it in the repository")
+	}
+	outside := t.TempDir()
+	if ParentNotes(filepath.Join(outside)) != "" {
+		t.Fatal("outside a repository, nothing above is read")
+	}
+}
+
+func TestFolderInstructionsWhenWorkReachesThem(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{
+		call("read_file", map[string]string{"file_path": "pkg/db/conn.go"}),
+		call("read_file", map[string]string{"file_path": "pkg/db/pool.go"}),
+		"Read both.",
+	}, &seen)
+	defer srv.Close()
+	a, root := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	os.MkdirAll(filepath.Join(root, "pkg", "db"), 0o755)
+	os.WriteFile(filepath.Join(root, "pkg", "AGENTS.md"), []byte("Every exported func has a doc comment."), 0o644)
+	os.WriteFile(filepath.Join(root, "pkg", "db", "conn.go"), []byte("package db\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "pkg", "db", "pool.go"), []byte("package db\n"), 0o644)
+	if err := a.Run(context.Background(), "read the db package"); err != nil {
+		t.Fatal(err)
+	}
+	first := fmt.Sprint(seen[1][len(seen[1])-1].Content)
+	if !strings.Contains(first, "pkg/AGENTS.md has instructions for work in pkg/") || !strings.Contains(first, "doc comment") {
+		t.Fatalf("the first file in pkg/ brings its instructions: %q", first)
+	}
+	if second := fmt.Sprint(seen[2][len(seen[2])-1].Content); strings.Contains(second, "doc comment") {
+		t.Fatal("given once")
+	}
+}
+
+func TestEditedInstructionsReachTheModel(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{"One.", "Two."}, &seen)
+	defer srv.Close()
+	a, root := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	notes := filepath.Join(root, "KYRO.md")
+	os.WriteFile(notes, []byte("Answer briefly."), 0o644)
+	build := func() string {
+		b, _ := os.ReadFile(notes)
+		return "test system\n\n# Project instructions (KYRO.md)\n" + string(b) + "\n"
+	}
+	a.cfg.InstructionFiles = func() []string { return InstructionFiles(root, "") }
+	a.cfg.Rebuild = build
+	a.UpdateProject(build(), permission.Rules{}, nil)
+	a.notes.changed(a.cfg.InstructionFiles())
+	if err := a.Run(context.Background(), "hello"); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(notes, []byte("Answer briefly. Use British spelling."), 0o644)
+	future := time.Now().Add(2 * time.Second)
+	os.Chtimes(notes, future, future)
+	if err := a.Run(context.Background(), "colour or color?"); err != nil {
+		t.Fatal(err)
+	}
+	last := fmt.Sprint(seen[1][len(seen[1])-1].Content)
+	if !strings.Contains(last, "British spelling") || fmt.Sprint(seen[1][0].Content) != fmt.Sprint(seen[0][0].Content) {
+		t.Fatalf("the change is a note, the prompt's start unchanged: %q", last)
+	}
+}
