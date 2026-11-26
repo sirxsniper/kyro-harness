@@ -33,6 +33,10 @@ type Result struct {
 	// Change is the file a write or edit changed, before and after, so Kyro
 	// can look at what was written (guidance); nil for other tools.
 	Change *FileChange
+	// Missing (verify) names the checks that could not run because their
+	// command is not installed here; Failed counts every failing check.
+	Missing []string
+	Failed  int
 }
 
 // FileChange is one file as it was before a tool changed it and after.

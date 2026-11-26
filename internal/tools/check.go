@@ -162,6 +162,8 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 	}
 	ran := 0
+	var missing []string
+	failed := 0
 	for _, c := range checks {
 		if vctx.Err() != nil {
 			break
@@ -185,6 +187,10 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		if err != nil {
 			allOK = false
+			failed++
+			if commandMissing(err, buf.String()) {
+				missing = append(missing, c)
+			}
 			tail, _ := Cap(buf.String(), 6000)
 			fmt.Fprintf(&out, "FAIL  %s  (%s)\n%s\n\n", checkLine(wfNow, c), took, strings.TrimSpace(tail))
 			if vctx.Err() != nil {
@@ -204,8 +210,12 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		tree = env.Tree()
 	}
 	if !allOK {
+		if len(missing) > 0 {
+			fmt.Fprintf(&out, "\n%s could not run: the command is not installed here. Do not try to install it; fix only the other failures, if any.", countText(len(missing), "check", "checks"))
+		}
 		out.WriteString("\nVerify failed. Fix the failures above, then run verify again.")
-		return Result{Content: out.String(), Display: fmt.Sprintf("%d of %s passed", len(passed), countText(len(checks), "check", "checks")), IsError: true}
+		return Result{Content: out.String(), Display: fmt.Sprintf("%d of %s passed", len(passed), countText(len(checks), "check", "checks")), IsError: true,
+			Missing: missing, Failed: failed}
 	}
 	ok, needShot := env.State.RecordChecks(true, tree, passedLine(passed))
 	switch {
@@ -517,6 +527,23 @@ func passedLine(passed []string) string {
 func containsString(list []string, s string) bool {
 	for _, x := range list {
 		if strings.TrimSpace(x) == strings.TrimSpace(s) {
+			return true
+		}
+	}
+	return false
+}
+
+// commandMissing tells a check that could not start because its command is
+// not installed (exit 127 from sh, 9009 from cmd.exe, or the shell's words
+// for it) from a check that ran and failed.
+func commandMissing(err error, out string) bool {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && (ee.ExitCode() == 127 || ee.ExitCode() == 9009) {
+		return true
+	}
+	low := strings.ToLower(out)
+	for _, w := range []string{"command not found", "is not recognized as an internal or external command", "is not recognized as the name of a cmdlet", "no such file or directory: '", "executable file not found"} {
+		if strings.Contains(low, w) {
 			return true
 		}
 	}

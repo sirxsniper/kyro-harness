@@ -78,3 +78,35 @@ func TestNoChecksNoNagging(t *testing.T) {
 		t.Fatalf("told once: %d", said)
 	}
 }
+
+// Checks whose command is not installed are not the model's to fix: said
+// once, and the turn ends without sending the model round in circles.
+func TestChecksThatCannotRunAreNotTheModelsToFix(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{
+		call("write_file", map[string]string{"file_path": "a.txt", "content": "x"}), "Wrote a.txt.",
+		call("write_file", map[string]string{"file_path": "b.txt", "content": "y"}), "Wrote b.txt.",
+	}, &seen)
+	defer srv.Close()
+	ui := &recUI{}
+	a, _ := newTestAgent(t, srv.URL, permission.Full, ui, true)
+	check := "kyro-no-such-tool --check ."
+	a.cfg.Checks, a.env.Checks = []string{check}, []string{check}
+	a.Run(context.Background(), "write a.txt")
+	a.Run(context.Background(), "write b.txt")
+	if len(seen) != 4 {
+		t.Fatalf("no rounds of fixing: %d calls", len(seen))
+	}
+	said := 0
+	for _, e := range ui.events {
+		if e.Kind == EvNotice && strings.Contains(e.Text, "cannot run this project's checks here: `kyro-no-such-tool` is not installed") {
+			said++
+		}
+	}
+	if said != 1 {
+		t.Fatalf("said once: %d", said)
+	}
+	if a.HasChecks() {
+		t.Fatal("the session then counts as having no checks it can run")
+	}
+}

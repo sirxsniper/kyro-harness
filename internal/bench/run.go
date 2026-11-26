@@ -163,6 +163,10 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 		TmpDir:   filepath.Join(dir, "tmp"),
 		Shell:    shell, MaxSteps: t.Meta.MaxSteps, MaxSubagents: o.Subagents,
 		GuidesOff: o.GuidesOff,
+		// Tasks run side by side are conversations of their own: they take
+		// turns on a server that caches one conversation at a time, and none
+		// goes first, as no one is waiting to read it.
+		Conv: "bench-" + t.Name, Unattended: true,
 	}
 	col := &collector{r: &r}
 	a := agent.New(cfg, col)

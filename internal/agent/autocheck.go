@@ -27,6 +27,12 @@ const (
 // is what the model is told.
 func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 	checks := tools.ProjectChecks(a.env)
+	a.mu.Lock()
+	cannot := a.checksCannotRun
+	a.mu.Unlock()
+	if cannot {
+		return checkNone, "" // said once already
+	}
 	if len(checks) == 0 {
 		a.mu.Lock()
 		said := a.noChecksSaid
@@ -44,6 +50,14 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 	a.ui.Event(Event{Kind: EvToolEnd, Tool: "verify", Summary: summary, Display: res.Display, Output: res.Content, IsError: res.IsError, Auto: true})
 	a.cfg.Log.Event("auto_check", map[string]any{"checks": checks, "ok": !res.IsError, "ms": time.Since(start).Milliseconds()})
 	switch {
+	case res.IsError && res.Failed > 0 && len(res.Missing) == res.Failed:
+		// Nothing the model can fix: the checks' commands are not here.
+		a.mu.Lock()
+		a.checksCannotRun = true
+		a.mu.Unlock()
+		a.checksKnown.Store(0)
+		a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: "Kyro cannot run this project's checks here: " + missingTools(res.Missing) + " not installed, so changes are not checked. Install it, or set the checks in KYRO.md's \"## Checks\"."})
+		return checkNone, ""
 	case res.IsError:
 		return checkFailed, "[Kyro] Kyro ran the project's checks after your change, and they failed:\n\n" + res.Content + "\n\nFix the cause, then finish: Kyro runs them again."
 	case a.state.Unverified() && a.state.UIChanged():
@@ -58,7 +72,10 @@ func (a *Agent) hasChecks() bool {
 	if t := a.checksKnown.Load(); t != 0 && time.Since(time.Unix(0, t)) < 5*time.Second {
 		return a.checksFound.Load()
 	}
-	found := len(tools.ProjectChecks(a.env)) > 0
+	a.mu.Lock()
+	cannot := a.checksCannotRun
+	a.mu.Unlock()
+	found := !cannot && len(tools.ProjectChecks(a.env)) > 0
 	a.checksFound.Store(found)
 	a.checksKnown.Store(time.Now().UnixNano())
 	return found
@@ -66,3 +83,25 @@ func (a *Agent) hasChecks() bool {
 
 // HasChecks reports whether the project has checks Kyro can run.
 func (a *Agent) HasChecks() bool { return a.hasChecks() }
+
+// missingTools names the commands of checks that could not run: "go is",
+// "go and pytest are".
+func missingTools(checks []string) string {
+	var names []string
+	seen := map[string]bool{}
+	for _, c := range checks {
+		f := strings.Fields(c)
+		if len(f) == 0 || seen[f[0]] {
+			continue
+		}
+		seen[f[0]] = true
+		names = append(names, "`"+f[0]+"`")
+	}
+	switch len(names) {
+	case 0:
+		return "their command is"
+	case 1:
+		return names[0] + " is"
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] + " are"
+}

@@ -926,7 +926,7 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		case e.Unverified && m.agentAtWork():
 			// an agent is still on the work: it is checked when its report comes
 		case e.Unverified && e.NoChecks:
-			foot = sDim.Render("Not checked · this folder has no build or tests to run")
+			foot = sDim.Render("Not checked · Kyro has no checks it can run here")
 		case e.Unverified:
 			foot = sWarn.Render("! Checks failing") + sDim.Render(" · the project's checks did not pass after the last change")
 		case len(e.Evidence) > 0:

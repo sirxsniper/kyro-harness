@@ -583,7 +583,7 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 			Tools:     a.toolDefs(),
 			MaxTokens: a.maxTokens(),
 			Effort:    same,
-			Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.sub == "",
+			Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.priority(),
 		}
 		res, err := m.Client.Complete(ctx, req)
 		a.logUsage("compact", res)
@@ -607,7 +607,7 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 		Messages:  append(append([]provider.Message{{Role: "system", Content: system}}, flat...), provider.Message{Role: "user", Content: summaryAsk(focus, "")}),
 		MaxTokens: a.maxTokens(),
 		Effort:    low,
-		Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.sub == "",
+		Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.priority(),
 	}
 	res, err := m.Client.Complete(ctx, req)
 	a.logUsage("compact", res)

@@ -153,11 +153,16 @@ type Config struct {
 	System         string
 	Checks         []string
 	MemDir         string
-	SessionsDir    string            // this project's saved sessions
-	Format         bool              // format each file written, with the project's formatter
-	MCPTools       string            // MCP tools in the model's list: "auto" (default), "direct" or "on_demand"
-	MCPConfigured  bool              // MCP servers are set up: mcp_search and mcp_call are listed from the start
-	Formatters     map[string]string // the user's own formatters by extension
+	SessionsDir    string // this project's saved sessions
+	Format         bool   // format each file written, with the project's formatter
+	MCPTools       string // MCP tools in the model's list: "auto" (default), "direct" or "on_demand"
+	// Conv names this conversation for the server's turn order ("main" when
+	// empty); Unattended makes it take its turn like a subagent, as no one
+	// waits to read it (a benchmark task among others).
+	Conv          string
+	Unattended    bool
+	MCPConfigured bool              // MCP servers are set up: mcp_search and mcp_call are listed from the start
+	Formatters    map[string]string // the user's own formatters by extension
 	// InstructionFiles lists the instruction files to watch; when one
 	// changes, Rebuild gives the system prompt again (nil: no watching).
 	InstructionFiles func() []string
@@ -217,20 +222,21 @@ type Agent struct {
 	subTools map[string]bool        // a custom agent's own tools (nil: the usual ones)
 	subLimit int
 
-	snapWarned     bool
-	sessionStarted bool         // session_start hooks have run
-	hookSystem     string       // what they added to the system prompt, kept when it is rebuilt
-	pendingSys     string       // the system prompt from the next fresh start; until then changes go as notes
-	sysSeen        string       // the system prompt as the model knows it, notes included
-	sysNote        string       // changes to the system prompt not told yet
-	sysDate        string       // the date the model was last told
-	noChecksSaid   bool         // the user was told this folder has no checks to run
-	checksKnown    atomic.Int64 // when hasChecks last looked (unix ns), and what it found
-	checksFound    atomic.Bool
-	notes          notesWatch      // when the instruction files last changed
-	nestedSeen     map[string]bool // folders inside the project whose instructions were looked for
-	offered        *tools.Question // choices to show when this turn ends (Bypass)
-	suggest        string          // the user's likely next message, from the last reply
+	snapWarned      bool
+	sessionStarted  bool         // session_start hooks have run
+	hookSystem      string       // what they added to the system prompt, kept when it is rebuilt
+	pendingSys      string       // the system prompt from the next fresh start; until then changes go as notes
+	sysSeen         string       // the system prompt as the model knows it, notes included
+	sysNote         string       // changes to the system prompt not told yet
+	sysDate         string       // the date the model was last told
+	noChecksSaid    bool         // the user was told this folder has no checks to run
+	checksCannotRun bool         // the project's checks need a command not installed here
+	checksKnown     atomic.Int64 // when hasChecks last looked (unix ns), and what it found
+	checksFound     atomic.Bool
+	notes           notesWatch      // when the instruction files last changed
+	nestedSeen      map[string]bool // folders inside the project whose instructions were looked for
+	offered         *tools.Question // choices to show when this turn ends (Bypass)
+	suggest         string          // the user's likely next message, from the last reply
 
 	bg *tools.Background // shell jobs and agents running beside the conversation
 
@@ -842,7 +848,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	var behind atomic.Value // who has the server while this call waits its turn
 	behind.Store("")
 	base := st // the goroutine's own copy: the stream's handler changes st
-	req.Conv, req.ConvLabel, req.Priority = a.convID(), a.convLabel(), a.sub == ""
+	req.Conv, req.ConvLabel, req.Priority = a.convID(), a.convLabel(), a.priority()
 	req.OnQueue = func(holder string) {
 		behind.Store(holder)
 		if holder == "" {
@@ -1382,7 +1388,7 @@ func (a *Agent) describe(ctx context.Context, im tools.Image) (string, error) {
 		return "", fmt.Errorf("no vision model is set")
 	}
 	res, err := v.Client.Complete(ctx, provider.Request{Model: v.Info.ID, Messages: []provider.Message{{Role: "user", Content: parts}}, MaxTokens: v.Info.MaxOutput,
-		Conv: "vision", ConvLabel: "the picture description", Priority: a.sub == ""})
+		Conv: "vision", ConvLabel: "the picture description", Priority: a.priority()})
 	if err != nil {
 		return "", err
 	}
@@ -1801,10 +1807,17 @@ func (a *Agent) logUsage(what string, res *provider.Result) {
 // convID names this agent's conversation for the server's turn order.
 func (a *Agent) convID() string {
 	if a.sub == "" {
+		if a.cfg.Conv != "" {
+			return a.cfg.Conv
+		}
 		return "main"
 	}
 	return fmt.Sprintf("%s-%p", a.sub, a)
 }
+
+// priority says whether this conversation's calls go first: the main one,
+// which the person is reading, unless it runs unattended.
+func (a *Agent) priority() bool { return a.sub == "" && !a.cfg.Unattended }
 
 // convLabel says what this agent is, for "waiting for its turn" lines.
 func (a *Agent) convLabel() string {

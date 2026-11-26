@@ -36,3 +36,14 @@ func TestAsideAnswersAndLeavesTheConversation(t *testing.T) {
 		t.Fatal("the question is last")
 	}
 }
+
+func TestUnattendedConversationsTakeTurns(t *testing.T) {
+	a := New(Config{Root: t.TempDir(), Conv: "bench-a", Unattended: true}, &recUI{})
+	if a.convID() != "bench-a" || a.priority() {
+		t.Fatalf("an unattended conversation has its own name and no priority: %q %v", a.convID(), a.priority())
+	}
+	b := New(Config{Root: t.TempDir()}, &recUI{})
+	if b.convID() != "main" || !b.priority() {
+		t.Fatal("the main conversation goes first")
+	}
+}
