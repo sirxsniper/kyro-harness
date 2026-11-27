@@ -661,3 +661,35 @@ func TestScreenshotAddresses(t *testing.T) {
 		t.Errorf("allow rule let an option through: %+v", v)
 	}
 }
+
+// A search over a folder that holds secret folders, or with a filter that
+// lets secret files through, reads secrets.
+func TestSearchFoldersAndGlobs(t *testing.T) {
+	cases := []struct {
+		args map[string]any
+		cat  Category
+	}{
+		{map[string]any{"pattern": "PRIVATE KEY", "path": "~"}, CatSecrets},
+		{map[string]any{"pattern": "x", "path": "/home/tester", "glob": "id_*"}, CatSecrets},
+		{map[string]any{"pattern": "aws_secret", "path": "/home/tester", "glob": ".aws/*"}, CatSecrets},
+		{map[string]any{"pattern": "x", "path": "/home"}, CatSecrets},
+		{map[string]any{"pattern": "x", "path": "/"}, CatSecrets},
+		{map[string]any{"pattern": "token", "path": "~/.config"}, CatSecrets},
+		{map[string]any{"pattern": "x", "path": "~/.ssh"}, CatSecrets},
+		{map[string]any{"pattern": "x", "path": ".", "glob": "*.pem"}, CatSecrets},
+		{map[string]any{"pattern": "x", "path": ".", "glob": "**/.env"}, CatSecrets},
+		{map[string]any{"pattern": "x", "path": ".", "glob": "id_*"}, CatSecrets},
+		{map[string]any{"pattern": "x", "path": "~/.aws", "glob": "cred*"}, CatSecrets},
+		{map[string]any{"pattern": "x", "path": ".", "glob": "*.go"}, CatRead},
+		{map[string]any{"pattern": "x", "path": ".", "glob": "!*.pem"}, CatRead},
+		{map[string]any{"pattern": "x", "path": "src", "glob": "*"}, CatRead},
+		{map[string]any{"pattern": "x", "path": "~/code/app"}, CatRead},
+		{map[string]any{"pattern": "x"}, CatRead},
+	}
+	for _, c := range cases {
+		v := checker(Auto, Rules{}).Tool("grep_search", c.args)
+		if v.Category != c.cat {
+			t.Errorf("grep_search %v: got %s, want %s", c.args, v.Category, c.cat)
+		}
+	}
+}

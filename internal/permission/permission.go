@@ -293,6 +293,12 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 			tc.detail = argString(args, "pattern")
 		}
 		secret := pe.secret(abs)
+		if !secret && name == "grep_search" {
+			// A search reads every file under its folder that its glob lets
+			// through: a folder holding a secret folder (home, ~/.config...)
+			// reads that too, and a glob naming secret files reads them.
+			secret = pe.holdsSecret(abs) || pe.secretGlob(toolPath(args, "glob"), abs)
+		}
 		if !secret && name == "glob" {
 			// A plain (glob-free) pattern names a file directly.
 			if p := argString(args, "pattern"); p != "" && !hasGlob(p) {

@@ -329,8 +329,15 @@ var envTemplates = map[string]bool{
 }
 
 // Name fragments that make a glob worth testing against secret names.
-var secretFragments = []string{".env", ".pem", ".key", ".p12", ".pfx", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"}
-var secretSamples = []string{".env", ".env.local", ".env.production", "server.pem", "server.key", "cert.p12", "cert.pfx", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"}
+var secretFragments = []string{".env", ".pem", ".key", ".p12", ".pfx", "id_", "netrc", "pgpass", "credentials", "vault", "hist", ".my.cnf"}
+var secretSamples = []string{".env", ".env.local", ".env.production", "server.pem", "server.key", "cert.p12", "cert.pfx", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+	".netrc", "_netrc", ".pgpass", ".git-credentials", ".vault-token", ".my.cnf", ".bash_history", ".zsh_history", ".history", ".zhistory", ".histfile", ".lesshst"}
+
+// Secret file names, wherever they live.
+var secretNames = map[string]bool{
+	".netrc": true, "_netrc": true, ".pgpass": true, ".git-credentials": true, ".vault-token": true, ".my.cnf": true,
+	".history": true, ".zhistory": true, ".histfile": true, ".lesshst": true,
+}
 
 // secretBase reports file names that are secret wherever they live.
 func secretBase(base string) bool {
@@ -356,6 +363,9 @@ func secretBase(base string) bool {
 	if b == ".env" || strings.HasPrefix(b, ".env.") && !envTemplates[b] {
 		return true
 	}
+	if secretNames[b] || strings.HasSuffix(b, "_history") {
+		return true // shell, database and language prompt histories hold typed passwords
+	}
 	switch filepath.Ext(b) {
 	case ".pem", ".key", ".p12", ".pfx":
 		return true
@@ -373,9 +383,54 @@ var homeSecretFiles = []string{
 	".config/gh/hosts.yml", ".git-credentials", ".npmrc", ".pypirc",
 }
 
+// Secret files a folder search can meet under home, beside homeSecretFiles.
+var homeSecretSamples = []string{".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa", ".ssh/config", ".gnupg/private-keys-v1.d", ".kyro/credentials.json"}
+
 // Folders that hold credentials: copying or searching the folder itself
 // counts as reading them.
 var homeSecretDirs = []string{".ssh", ".aws", ".kube", ".docker", ".config/gh", ".gnupg", ".kyro"}
+
+// secretGlob reports whether a search filter (grep_search's glob, as
+// ripgrep reads it: "*.pem", "id_*", "**/.env", ".aws/*") lets secret files
+// through in the folder dir.
+func (e *pathEnv) secretGlob(g, dir string) bool {
+	if g == "" || strings.HasPrefix(g, "!") {
+		return false
+	}
+	g = strings.TrimPrefix(g, "/")
+	for strings.HasPrefix(g, "**/") {
+		g = strings.TrimPrefix(g, "**/")
+	}
+	if secretBase(filepath.Base(g)) {
+		return true
+	}
+	if !hasGlob(g) {
+		return e.secret(e.abs(g, dir))
+	}
+	// A pattern with a folder in it: test it against the secret files that
+	// live under dir.
+	for _, h := range []string{e.home, e.realHome} {
+		if h == "" {
+			continue
+		}
+		for _, list := range [][]string{homeSecretFiles, homeSecretSamples} {
+			for _, f := range list {
+				p := h + "/" + f
+				if !e.underFold(p, dir) || p == dir {
+					continue
+				}
+				rel := strings.TrimPrefix(p[len(dir):], "/")
+				if ok, _ := filepath.Match(g, rel); ok {
+					return true
+				}
+				if ok, _ := filepath.Match(strings.ToLower(g), strings.ToLower(rel)); ok && e.fold {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
 
 // holdsSecret reports whether abs is a folder that holds one of the home
 // folder's secret folders or files (the home folder, ~/.config, a folder
