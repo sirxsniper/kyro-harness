@@ -54,7 +54,11 @@ type Client struct {
 	protocol    string // negotiated version, sent as MCP-Protocol-Version
 	nextID      int64
 	initialized bool
+	closed      bool // Close ran: no request is sent and no process started again
 }
+
+// ErrClosed is returned by every call made after Close.
+var ErrClosed = errors.New("mcp: the server was stopped")
 
 // Tool is one entry of tools/list.
 type Tool struct {
@@ -159,6 +163,10 @@ func (c *Client) Initialize(ctx context.Context) error {
 	defer c.initMu.Unlock()
 
 	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return ErrClosed
+	}
 	if c.initialized {
 		c.mu.Unlock()
 		return nil
@@ -259,12 +267,13 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]any)
 }
 
 // Close ends the session with a DELETE when the server gave a session id,
-// or stops the child process of a stdio server. Errors are ignored; the next
-// call starts a new session.
+// or stops the child process of a stdio server. Errors are ignored. The
+// client cannot be used again: later calls return ErrClosed and never start
+// a new session or process.
 func (c *Client) Close(ctx context.Context) error {
 	c.mu.Lock()
 	sid, proto := c.sessionID, c.protocol
-	c.sessionID, c.protocol, c.initialized = "", "", false
+	c.sessionID, c.protocol, c.initialized, c.closed = "", "", false, true
 	c.mu.Unlock()
 	if c.stdio != nil {
 		c.stdio.close()

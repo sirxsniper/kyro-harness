@@ -333,6 +333,16 @@ func TestSessionAndHeaders(t *testing.T) {
 	if len(deleted) != 1 || deleted[0] != "sess-1" {
 		t.Fatalf("DELETE sessions = %q", deleted)
 	}
+	// A closed client opens no new session.
+	if _, err := c.CallTool(ctx(t), "echo", nil); !errors.Is(err, ErrClosed) {
+		t.Fatalf("a call after Close: %v, want ErrClosed", err)
+	}
+	f.mu.Lock()
+	sessions = f.sessions
+	f.mu.Unlock()
+	if sessions != 1 {
+		t.Fatalf("a call after Close started session %d", sessions)
+	}
 }
 
 func TestExpiredSessionStartsAgain(t *testing.T) {

@@ -250,8 +250,16 @@ func TestStdioCloseStopsProcess(t *testing.T) {
 	if !strings.Contains(logBuf.String(), "stdin closed") {
 		t.Fatalf("server did not see stdin close: %q", logBuf.String())
 	}
-	if _, err := c.ListTools(ctx(t)); err != nil {
-		t.Fatalf("a closed client starts again on use: %v", err)
+	// A closed client stays closed: a later call fails at once and starts
+	// no process that nothing would stop.
+	if _, err := c.CallTool(ctx(t), "echo", map[string]any{"text": "hi"}); !errors.Is(err, ErrClosed) {
+		t.Fatalf("a call after Close: %v, want ErrClosed", err)
+	}
+	if _, err := c.ListTools(ctx(t)); !errors.Is(err, ErrClosed) {
+		t.Fatalf("a list after Close: %v, want ErrClosed", err)
+	}
+	if c.stdio.running() != nil {
+		t.Fatal("a call after Close started the server again")
 	}
 }
 

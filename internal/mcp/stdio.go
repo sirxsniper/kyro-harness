@@ -60,8 +60,9 @@ type stdioTransport struct {
 	opts   StdioOptions
 	nextID atomic.Int64
 
-	mu   sync.Mutex
-	proc *stdioProc
+	mu     sync.Mutex
+	proc   *stdioProc
+	closed bool // close ran: no process is started again
 }
 
 type rpcReply struct {
@@ -87,6 +88,10 @@ type stdioProc struct {
 // start launches a fresh process, stopping any earlier one.
 func (t *stdioTransport) start() (*stdioProc, error) {
 	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return nil, ErrClosed
+	}
 	old := t.proc
 	t.proc = nil
 	t.mu.Unlock()
@@ -129,6 +134,11 @@ func (t *stdioTransport) start() (*stdioProc, error) {
 	go p.readLoop(stdout)
 
 	t.mu.Lock()
+	if t.closed { // close ran while the process started
+		t.mu.Unlock()
+		p.stop()
+		return nil, ErrClosed
+	}
 	t.proc = p
 	t.mu.Unlock()
 	return p, nil
@@ -223,7 +233,7 @@ func (t *stdioTransport) notify(method string, params any) error {
 func (t *stdioTransport) close() {
 	t.mu.Lock()
 	p := t.proc
-	t.proc = nil
+	t.proc, t.closed = nil, true
 	t.mu.Unlock()
 	if p != nil {
 		p.stop()

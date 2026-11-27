@@ -48,6 +48,12 @@ func TestMain(m *testing.M) {
 
 func off() *bool { f := false; return &f }
 
+// serverProcs counts the running test servers (0 where pgrep is missing).
+func serverProcs() int {
+	out, _ := exec.Command("pgrep", "-f", serverBin).Output()
+	return len(strings.Fields(string(out)))
+}
+
 func toolMap(ts []tools.Tool) map[string]tools.Tool {
 	m := map[string]tools.Tool{}
 	for _, t := range ts {
@@ -192,11 +198,15 @@ func TestMCPCloseStopsServers(t *testing.T) {
 	if time.Since(start) > 3*time.Second {
 		t.Fatalf("close took %s", time.Since(start))
 	}
+	before := serverProcs()
 	r := toolMap(ts)["a__echo"].Run(ctx, &tools.Env{}, map[string]any{"text": "x"})
-	// After Close the client may start the server again on use; that is
-	// fine, but it must still give an answer, not hang.
-	if r.Content == "" {
-		t.Fatal("no answer after close")
+	// A tool of a stopped server answers with an error at once and does not
+	// start a server process that nothing would stop.
+	if !r.IsError || !strings.Contains(r.Content, "stopped") {
+		t.Fatalf("a tool call after Close: %+v", r)
+	}
+	if after := serverProcs(); after > before {
+		t.Fatalf("a tool call after Close started the server again: %d -> %d processes", before, after)
 	}
 	m.Start(map[string]config.MCPServer{"b": {Command: serverBin}}, "user")
 	if len(m.Status()) != 1 {
