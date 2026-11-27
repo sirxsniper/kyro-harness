@@ -3,12 +3,13 @@
 package permission
 
 import (
-	"path/filepath"
 	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -88,32 +89,36 @@ const (
 	// one: refused in every mode.
 	CatKyro       Category = "kyro"
 	CatKyroDelete Category = "kyro-delete"
-	CatOther    Category = "other"
+	// CatSecretUse is a command that uses a password or key the user typed
+	// into the chat ($KYRO_SECRET_1): asked every time, but in Bypass.
+	CatSecretUse Category = "secret-use"
+	CatOther     Category = "other"
 )
 
 // Reason strings shown to the user.
 const (
-	reasonRead     = "reads files"
-	reasonEdit     = "edits files"
-	reasonShell    = "runs a command"
-	reasonWeb      = "uses the web"
-	reasonDelete   = "deletes files"
-	reasonDiscard  = "can throw away work"
-	reasonLeave    = "sends something off this machine"
-	reasonStop     = "stops a process or service"
-	reasonSystem   = "changes the system"
-	reasonSecrets  = "reads a secret file"
-	reasonUnclear  = "command is hard to read safely"
-	reasonDisaster = "could destroy the system"
-	reasonOutside  = "writes outside the project"
-	reasonOther    = "uses a helper tool"
-	reasonExternal = "uses an outside tool"
-	reasonExtRead  = "uses an outside tool that only reads"
-	reasonExtWipe  = "uses an outside tool that can delete or overwrite"
-	reasonAddress  = "address is not a web page or a file"
-	reasonConfig   = "changes Kyro's or git's settings"
-	reasonKyro     = "changes one of Kyro's own files: asked every time"
-	reasonKyroGone = "would delete one of Kyro's own files: Kyro never deletes them"
+	reasonRead      = "reads files"
+	reasonEdit      = "edits files"
+	reasonShell     = "runs a command"
+	reasonWeb       = "uses the web"
+	reasonDelete    = "deletes files"
+	reasonDiscard   = "can throw away work"
+	reasonLeave     = "sends something off this machine"
+	reasonStop      = "stops a process or service"
+	reasonSystem    = "changes the system"
+	reasonSecrets   = "reads a secret file"
+	reasonUnclear   = "command is hard to read safely"
+	reasonDisaster  = "could destroy the system"
+	reasonOutside   = "writes outside the project"
+	reasonOther     = "uses a helper tool"
+	reasonExternal  = "uses an outside tool"
+	reasonExtRead   = "uses an outside tool that only reads"
+	reasonExtWipe   = "uses an outside tool that can delete or overwrite"
+	reasonAddress   = "address is not a web page or a file"
+	reasonConfig    = "changes Kyro's or git's settings"
+	reasonKyro      = "changes one of Kyro's own files: asked every time"
+	reasonKyroGone  = "would delete one of Kyro's own files: Kyro never deletes them"
+	reasonSecretUse = "uses a password or key you typed into the chat: asked every time"
 )
 
 func reasonFor(c Category) string {
@@ -140,6 +145,8 @@ func reasonFor(c Category) string {
 		return reasonKyro
 	case CatKyroDelete:
 		return reasonKyroGone
+	case CatSecretUse:
+		return reasonSecretUse
 	case CatSecrets:
 		return reasonSecrets
 	case CatUnclear:
@@ -183,6 +190,8 @@ func rank(c Category) int {
 		return 12
 	case CatKyroDelete:
 		return 13
+	case CatSecretUse:
+		return 12
 	case CatDisaster:
 		return 14
 	}
@@ -451,6 +460,11 @@ func (c *Checker) modeDecision(cat Category, readOnly, helper bool) Decision {
 		return AskUser
 	case CatKyroDelete:
 		return Deny
+	case CatSecretUse:
+		if c.Mode == Full {
+			return Allow
+		}
+		return AskUser
 	}
 	// delete, discard, leave, stop, system, secrets, unclear
 	if c.Mode == Full {
@@ -477,11 +491,19 @@ func (c *Checker) shellLine(args map[string]any) string {
 	return "cd " + shellQuote(dir) + " && " + strings.TrimSpace(cmd)
 }
 
+// reKeptSecret finds a password or key the user typed into the chat, which
+// Kyro hands to the commands that name it.
+var reKeptSecret = regexp.MustCompile(`\bKYRO_SECRET_[0-9]+\b`)
+
 // Shell judges one shell command line.
 func (c *Checker) Shell(command string) Verdict {
 	pe := c.paths()
 	fs := classifyWith(command, pe)
+	secretUse := c.Mode != Full && reKeptSecret.MatchString(command)
 	if len(fs) == 0 {
+		if secretUse {
+			return Verdict{Decision: AskUser, Category: CatSecretUse, Reason: reasonSecretUse, Detail: strings.TrimSpace(command)}
+		}
 		return Verdict{Decision: Allow, Category: CatShell, Reason: reasonShell, Detail: strings.TrimSpace(command)}
 	}
 	worst := strictest(fs)
@@ -506,6 +528,9 @@ func (c *Checker) Shell(command string) Verdict {
 		if f.Category == CatKyro { // a change to Kyro's own files: asked every time
 			return verdictOf(AskUser, f)
 		}
+	}
+	if secretUse { // no saved rule lets a typed password go out unasked
+		return Verdict{Decision: AskUser, Category: CatSecretUse, Reason: reasonSecretUse, Detail: strings.TrimSpace(command)}
 	}
 	if f, ok := c.matchShell(c.Rules.Ask, line, fs); ok {
 		return verdictOf(AskUser, f)

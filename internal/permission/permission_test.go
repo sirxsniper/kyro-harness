@@ -1,9 +1,9 @@
 package permission
 
 import (
-	"strings"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -804,5 +804,23 @@ func TestKyroOwnFiles(t *testing.T) {
 	// Plans and check scripts are written by workflows.
 	if v := checker(Auto, Rules{}).Tool("write_file", map[string]any{"file_path": ".kyro/plans/p.md"}); v.Decision != Allow {
 		t.Errorf("plans: %+v", v)
+	}
+}
+
+func TestCommandsUsingATypedPasswordAsk(t *testing.T) {
+	allow := Rules{Allow: []string{"run_shell_command", "run_shell_command(ssh *)"}}
+	for _, mode := range []Mode{Ask, Auto} {
+		c := checker(mode, allow)
+		for _, cmd := range []string{"KYRO_ASKPASS=KYRO_SECRET_1 ssh-copy-id -o StrictHostKeyChecking=accept-new root@10.0.0.5", `echo "$KYRO_SECRET_2"`} {
+			if v := c.Shell(cmd); v.Decision != AskUser || v.Category != CatSecretUse {
+				t.Errorf("mode %v, %q: %+v", mode, cmd, v)
+			}
+		}
+	}
+	if v := checker(Full, Rules{}).Shell("KYRO_ASKPASS=KYRO_SECRET_1 ssh root@h true"); v.Decision != Allow {
+		t.Errorf("Bypass asks nothing: %+v", v)
+	}
+	if v := checker(Auto, Rules{Deny: []string{"run_shell_command(ssh *)"}}).Shell("KYRO_ASKPASS=KYRO_SECRET_1 ssh root@h true"); v.Decision != Deny {
+		t.Errorf("a deny rule still holds: %+v", v)
 	}
 }

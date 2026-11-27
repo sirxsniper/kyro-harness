@@ -44,7 +44,12 @@ func (m *model) startShellAs(command string, private bool) tea.Cmd {
 		shown = "!!" + command
 		render = func(w int) string { return renderUserWith(shown, "· not shown to Kyro", w) }
 	}
-	return tea.Sequence(m.emit(render), tea.Batch(m.startTick(), func() tea.Msg {
+	said := m.emit(render)
+	if m.keptNote != "" {
+		said = tea.Sequence(said, m.say(m.keptNote, "info"))
+		m.keptNote = ""
+	}
+	return tea.Sequence(said, tea.Batch(m.startTick(), func() tea.Msg {
 		res := a.Shell(ctx, command)
 		stopped := ctx.Err() != nil
 		cancel()

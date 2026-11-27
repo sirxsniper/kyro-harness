@@ -13,7 +13,7 @@ import (
 // the end of the conversation as last sent, with the same tools and
 // reasoning level, so the server reads only the question from its cache.
 func (a *Agent) Aside(ctx context.Context, question string) (string, error) {
-	question = strings.TrimSpace(question)
+	question, _ = a.KeepSecrets(strings.TrimSpace(question))
 	if question == "" {
 		return "", errors.New("ask a question after /btw")
 	}

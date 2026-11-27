@@ -1,11 +1,14 @@
 package tui
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 func TestSentMessagesAreKeptAndSearchable(t *testing.T) {
@@ -69,5 +72,31 @@ func TestMenuFindsByWordsAndFamiliarNames(t *testing.T) {
 	}
 	if got := names("/mod"); !strings.HasPrefix(got, "mode") && !strings.HasPrefix(got, "model") {
 		t.Fatalf("names that start with it come first: %q", got)
+	}
+}
+
+// A password typed into the box is kept out of the history file and of
+// what Kyro reads: both have its name.
+func TestATypedPasswordIsNotKept(t *testing.T) {
+	m := memoryModel(t)
+	m.histPath = filepath.Join(t.TempDir(), "h.jsonl")
+	m.running, m.agentTurn = true, true // Kyro is working: the message goes to its inbox
+	typeIn(m, "it's root@10.0.0.5, password: Hunter2!x")
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("the message must be shown")
+	}
+	b, _ := os.ReadFile(m.histPath)
+	if strings.Contains(string(b), "Hunter2") || !strings.Contains(string(b), "$KYRO_SECRET_1") {
+		t.Fatalf("history: %s", b)
+	}
+	if got := m.a.TakeInbox(); got != "it's root@10.0.0.5, password: $KYRO_SECRET_1" {
+		t.Fatalf("Kyro reads %q", got)
+	}
+	if m.keptNote != "" {
+		t.Fatal("the notice is said once")
+	}
+	if n := keptNotice([]tools.Kept{{Name: "KYRO_SECRET_1", Kind: "password"}}); !strings.HasPrefix(n, "1 password kept out of the chat as $KYRO_SECRET_1") {
+		t.Fatal(n)
 	}
 }

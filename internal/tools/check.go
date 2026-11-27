@@ -172,7 +172,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		cctx, cancel := context.WithTimeout(vctx, 10*time.Minute)
 		cmd := shellCmd(cctx, shell, c)
 		cmd.Dir = env.Root
-		cmd.Env = append(os.Environ(), "KYRO=1", "NO_COLOR=1", "CI=1", "TERM=dumb", "KYRO_TMP="+ScratchDir(env))
+		cmd.Env = commandEnv(ScratchDir(env), nil, c, "CI=1")
 		setProcGroup(cmd)
 		var buf bytes.Buffer
 		cmd.Stdout = &capped{w: &buf, max: 2 << 20}
@@ -381,7 +381,7 @@ type AgentTool struct{}
 
 func (AgentTool) Name() string { return "agent" }
 func (AgentTool) Description() string {
-	return "Give a task to a subagent with a clean context; it returns only its report. reviewer: fresh-eyes review of the changes; critic: tries to break them; explorer: finds things in a large codebase; builder: makes a workflow's build or fix step (edits files, writes and runs the tests), only in those steps. Other subagents read and run commands, never edit. Each gets an id (agent N)."
+	return "Give a task to a subagent with a clean context; it returns only its report. reviewer: fresh-eyes review of the changes; critic: tries to break them (each takes minutes: for big or risky changes, not small ones); explorer: finds things in a large codebase; builder: makes a workflow's build or fix step (edits files, writes and runs the tests), only in those steps. Other subagents read and run commands, never edit. Each gets an id (agent N)."
 }
 func (AgentTool) Schema() map[string]any {
 	return schema([]string{"role", "task"}, map[string]any{

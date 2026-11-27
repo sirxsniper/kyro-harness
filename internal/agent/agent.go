@@ -300,6 +300,7 @@ func New(cfg Config, ui UI) *Agent {
 		Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
 		AutoApprove: cfg.Mode == permission.Full,
 		Approvals:   tools.NewApprovals(cfg.ApprovalsFile),
+		Secrets:     tools.NewSecrets(),
 	}
 	if cfg.Log != nil {
 		a.env.SessionPath = cfg.Log.Path
@@ -530,6 +531,8 @@ func (a *Agent) RunWith(ctx context.Context, text string, images []tools.Image) 
 
 // RunInput handles one user message with its attachments.
 func (a *Agent) RunInput(ctx context.Context, in Input) error {
+	in.Text, _ = a.KeepSecrets(in.Text)
+	in.Prompt, _ = a.KeepSecrets(in.Prompt)
 	a.turnTools, a.turnShell, a.turnWrite, a.turnCmd = nil, nil, nil, ""
 	return a.turn(ctx, in, false)
 }
@@ -635,6 +638,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 	if block := a.guideTurnStart(hook, input, in.Text, len(a.Turns())); block != "" {
 		appendNote(&msg, block)
 	}
+	if note := a.secretsNote(input); note != "" {
+		appendNote(&msg, noteBlock([]string{note}))
+	}
 	if a.sub == "" {
 		// Background work that ended while no turn ran is told first.
 		if note := a.endedNote(); note != "" {
@@ -663,6 +669,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			}
 			if msgs := a.takeInbox(); len(msgs) > 0 {
 				a.addNote(inboxNote(msgs))
+				if note := a.secretsNote(strings.Join(msgs, "\n")); note != "" {
+					a.addNote(note)
+				}
 				a.cfg.Log.Event("user_during_turn", map[string]any{"messages": len(msgs)})
 			}
 		}
@@ -1342,6 +1351,9 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	}
 	start := time.Now()
 	res := tool.Run(ctx, a.env, args)
+	// A command may print a kept password (a config file it shows, a
+	// server that echoes it): the model sees its name, never the value.
+	res.Content, res.Display, res.Diff = a.env.Secrets.Scrub(res.Content), a.env.Secrets.Scrub(res.Display), a.env.Secrets.Scrub(res.Diff)
 	if name == "workflow" && !res.IsError && fmt.Sprint(args["action"]) == "start" {
 		atomic.StoreInt64(&a.wfBase, a.session.Load())
 	}
@@ -1611,7 +1623,7 @@ func (a *Agent) child(role string, ui UI) *Agent {
 		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, week: a.box(),
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
-		Warm: a.env.Warm, Code: a.env.Code, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters}
+		Warm: a.env.Warm, Code: a.env.Code, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets}
 	if !cfg.Headless {
 		child.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
 	}

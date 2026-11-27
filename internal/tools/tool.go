@@ -129,6 +129,9 @@ type Env struct {
 	Command string
 	// Sub is the subagent's role when the tools run for one ("" = main agent).
 	Sub string
+	// Secrets are the passwords and keys taken out of the user's messages
+	// (nil: none kept).
+	Secrets *Secrets
 }
 
 // Tool is one callable tool.

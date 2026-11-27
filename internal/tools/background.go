@@ -466,7 +466,7 @@ func StopAllJobs() {
 
 // StartShell starts a command in the background, its output going to a log
 // file in tmp; owner is "" for the main agent or the subagent's role.
-func (b *Background) StartShell(shell, dir, command, tmp, owner string) (BackgroundItem, error) {
+func (b *Background) StartShell(shell, dir, command, tmp, owner string, secrets ...*Secrets) (BackgroundItem, error) {
 	if tmp == "" {
 		tmp = os.TempDir()
 	}
@@ -480,7 +480,11 @@ func (b *Background) StartShell(shell, dir, command, tmp, owner string) (Backgro
 	cmd.Dir = dir
 	scratch := filepath.Join(tmp, "scratch")
 	os.MkdirAll(scratch, 0o700)
-	cmd.Env = append(os.Environ(), "KYRO=1", "NO_COLOR=1", "TERM=dumb", "KYRO_TMP="+scratch)
+	var kept *Secrets
+	if len(secrets) > 0 {
+		kept = secrets[0]
+	}
+	cmd.Env = commandEnv(scratch, kept, command)
 	// The file itself, not a pipe: a server the command leaves behind keeps
 	// writing to the log after the shell has gone.
 	cmd.Stdout, cmd.Stderr = lf, lf

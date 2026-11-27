@@ -12,7 +12,7 @@ import (
 // model reads it at its next step, and a wait for a subagent or a job ends
 // early so it can answer.
 func (a *Agent) Tell(text string) {
-	text = strings.TrimSpace(text)
+	text, _ = a.KeepSecrets(strings.TrimSpace(text))
 	if text == "" {
 		return
 	}

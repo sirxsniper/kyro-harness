@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -196,6 +197,7 @@ func (p *picker) refilter() {
 }
 
 type model struct {
+	keptNote      string // what was kept out of the message being sent, said after it
 	o             Options
 	a             *agent.Agent
 	width         int
@@ -1151,6 +1153,10 @@ func (m *model) startTurnShown(text string, shown bool) tea.Cmd {
 	if !shown {
 		cmds = append(cmds, m.emit(func(w int) string { return renderUserWith(text, extra, w) }))
 	}
+	if m.keptNote != "" {
+		cmds = append(cmds, m.say(m.keptNote, "info"))
+		m.keptNote = ""
+	}
 	for _, w := range warns {
 		cmds = append(cmds, m.say(w, "warn"))
 	}
@@ -1349,73 +1355,19 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if text == "" {
 			return m, nil
 		}
-		m.clearInput()
-		m.menuSel = 0
-		m.histIdx = -1
-		if len(m.history) == 0 || m.history[len(m.history)-1] != text {
-			m.history = append(m.history, text)
-			if len(m.history) > historyKeep {
-				m.history = m.history[len(m.history)-historyKeep:]
-			}
-			saveHistory(m.histPath, text, m.history)
+		// A password or key typed in goes no further than this: the model,
+		// the session file and the history see only its name.
+		text, kept := m.a.KeepSecrets(text)
+		if len(kept) == 0 {
+			return m.sendText(text)
 		}
-		if strings.HasPrefix(text, "/") {
-			// A work command needs the model: while it connects, the
-			// command waits for it, as a message does.
-			name, _, _ := strings.Cut(strings.TrimPrefix(text, "/"), " ")
-			if _, work := m.o.Commands[name]; work && m.connecting {
-				m.afterConnect = text
-				return m, m.emit(static(sDim.Render("  Connecting to the model server; /" + name + " starts as soon as it answers.")))
-			}
-			return m, m.slash(text)
+		m.keptNote = keptNotice(kept)
+		mm, cmd := m.sendText(text)
+		if note := m.keptNote; note != "" { // not shown with the message
+			m.keptNote = ""
+			cmd = tea.Sequence(cmd, m.say(note, "info"))
 		}
-		if strings.HasPrefix(text, "!") {
-			// !! runs it for you alone: Kyro is not told.
-			private := strings.HasPrefix(text, "!!")
-			command := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(text, "!"), "!"))
-			switch {
-			case command == "":
-				return m, m.say("Type a command after !, for example !git status (!! keeps its output from Kyro)", "info")
-			case m.running:
-				m.setInput([]rune(text), len([]rune(text)))
-				return m, m.say("Kyro is working; your command is kept in the input box. Send it when this step finishes, or press Esc first.", "warn")
-			}
-			return m, m.startShellAs(command, private)
-		}
-		m.noWake = false
-		if m.running && m.agentTurn {
-			// Kyro reads it at its next step, and stops waiting for a
-			// subagent or a job to answer it.
-			m.a.Tell(text)
-			return m, m.emit(func(w int) string {
-				return renderUserWith(text, "· Kyro reads it at its next step", w)
-			})
-		}
-		if m.running {
-			m.queued = append(m.queued, text)
-			return m, m.emit(static(sDim.Render("  Queued for when this step finishes: " + truncate(text, m.width-40))))
-		}
-		if m.connecting {
-			m.afterConnect = text
-			return m, m.emit(static(sDim.Render("  Connecting to the model server; your message goes as soon as it answers.")))
-		}
-		if !m.a.HasModel() {
-			if m.o.Reconnect != nil && len(m.o.Settings.Providers) > 0 {
-				if mm, err := m.o.Reconnect(); err == nil {
-					m.a.SetModel(mm)
-					m.stats = m.a.Stats()
-					return m, tea.Batch(m.say("Connected to "+mm.Provider+" · "+mm.Info.ID+".", "ok"), m.startTurn(text), m.weekRefresh(true))
-				} else {
-					m.ta.SetValue(text)
-					still := strings.Replace(strings.TrimSuffix(err.Error(), "."), " does not answer", " still does not answer", 1)
-					return m, m.say(still+". Your message is kept in the input box; change the server in /settings → Servers and keys.", "error")
-				}
-			}
-			m.ta.SetValue(text)
-			m.pick = m.connectPicker()
-			return m, m.say("No model connected yet. Pick a server first; your message is kept.", "warn")
-		}
-		return m, m.startTurn(text)
+		return mm, cmd
 	}
 	var cmd tea.Cmd
 	m.ta, cmd = m.ta.Update(msg)
@@ -1424,6 +1376,102 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.menuSel = 0
 	}
 	return m, tea.Batch(cmd, m.refreshMention())
+}
+
+// keptNotice says what was kept out of a message.
+func keptNotice(kept []tools.Kept) string {
+	var names []string
+	kinds := map[string]bool{}
+	for _, k := range kept {
+		if !slices.Contains(names, "$"+k.Name) {
+			names = append(names, "$"+k.Name)
+			kinds[k.Kind] = true
+		}
+	}
+	what := "password"
+	if !kinds["password"] || len(kinds) > 1 {
+		what = "secret"
+	}
+	if len(names) > 1 {
+		what += "s"
+	}
+	n := "1 "
+	if len(names) > 1 {
+		n = fmt.Sprint(len(names), " ")
+	}
+	return n + what + " kept out of the chat as " + strings.Join(names, ", ") + ": the commands that need it get it, the model never sees it, and Kyro forgets it when you close this session."
+}
+
+// sendText sends what the user typed: a command, a shell command, or a
+// message for Kyro.
+func (m *model) sendText(text string) (tea.Model, tea.Cmd) {
+	m.clearInput()
+	m.menuSel = 0
+	m.histIdx = -1
+	if len(m.history) == 0 || m.history[len(m.history)-1] != text {
+		m.history = append(m.history, text)
+		if len(m.history) > historyKeep {
+			m.history = m.history[len(m.history)-historyKeep:]
+		}
+		saveHistory(m.histPath, text, m.history)
+	}
+	if strings.HasPrefix(text, "/") {
+		// A work command needs the model: while it connects, the
+		// command waits for it, as a message does.
+		name, _, _ := strings.Cut(strings.TrimPrefix(text, "/"), " ")
+		if _, work := m.o.Commands[name]; work && m.connecting {
+			m.afterConnect = text
+			return m, m.emit(static(sDim.Render("  Connecting to the model server; /" + name + " starts as soon as it answers.")))
+		}
+		return m, m.slash(text)
+	}
+	if strings.HasPrefix(text, "!") {
+		// !! runs it for you alone: Kyro is not told.
+		private := strings.HasPrefix(text, "!!")
+		command := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(text, "!"), "!"))
+		switch {
+		case command == "":
+			return m, m.say("Type a command after !, for example !git status (!! keeps its output from Kyro)", "info")
+		case m.running:
+			m.setInput([]rune(text), len([]rune(text)))
+			return m, m.say("Kyro is working; your command is kept in the input box. Send it when this step finishes, or press Esc first.", "warn")
+		}
+		return m, m.startShellAs(command, private)
+	}
+	m.noWake = false
+	if m.running && m.agentTurn {
+		// Kyro reads it at its next step, and stops waiting for a
+		// subagent or a job to answer it.
+		m.a.Tell(text)
+		return m, m.emit(func(w int) string {
+			return renderUserWith(text, "· Kyro reads it at its next step", w)
+		})
+	}
+	if m.running {
+		m.queued = append(m.queued, text)
+		return m, m.emit(static(sDim.Render("  Queued for when this step finishes: " + truncate(text, m.width-40))))
+	}
+	if m.connecting {
+		m.afterConnect = text
+		return m, m.emit(static(sDim.Render("  Connecting to the model server; your message goes as soon as it answers.")))
+	}
+	if !m.a.HasModel() {
+		if m.o.Reconnect != nil && len(m.o.Settings.Providers) > 0 {
+			if mm, err := m.o.Reconnect(); err == nil {
+				m.a.SetModel(mm)
+				m.stats = m.a.Stats()
+				return m, tea.Batch(m.say("Connected to "+mm.Provider+" · "+mm.Info.ID+".", "ok"), m.startTurn(text), m.weekRefresh(true))
+			} else {
+				m.ta.SetValue(text)
+				still := strings.Replace(strings.TrimSuffix(err.Error(), "."), " does not answer", " still does not answer", 1)
+				return m, m.say(still+". Your message is kept in the input box; change the server in /settings → Servers and keys.", "error")
+			}
+		}
+		m.ta.SetValue(text)
+		m.pick = m.connectPicker()
+		return m, m.say("No model connected yet. Pick a server first; your message is kept.", "warn")
+	}
+	return m, m.startTurn(text)
 }
 
 // clearInput empties the input box.
@@ -1685,7 +1733,7 @@ func permOptions(r agent.PermissionRequest) []string {
 	default:
 		yes = "Yes"
 	}
-	if r.Verdict.Category == permission.CatKyro { // asked every time: no "don't ask again"
+	if r.Verdict.Category == permission.CatKyro || r.Verdict.Category == permission.CatSecretUse { // asked every time: no "don't ask again"
 		return []string{yes, "No, and tell Kyro what to do instead"}
 	}
 	return []string{yes, "Yes, and don't ask again for " + what + " in this project", "No, and tell Kyro what to do instead"}

@@ -17,13 +17,14 @@ type RunShell struct{}
 
 func (RunShell) Name() string { return "run_shell_command" }
 func (RunShell) Description() string {
-	return "Run a shell command in the project; returns exit code, stdout and stderr. 2-minute limit: use is_background (not &) for servers and other long runs."
+	return "Run a shell command in the project; returns exit code, stdout and stderr. 2-minute limit: use is_background (not &) for servers and other long runs. No keyboard: a command that waits for a password or a yes fails at once (a new ssh host needs -o StrictHostKeyChecking=accept-new)."
 }
 func (RunShell) Schema() map[string]any {
 	return schema([]string{"command"}, map[string]any{
 		"command":       prop("string", "The command to run."),
 		"directory":     prop("string", "Folder relative to the project (default: its root)."),
 		"is_background": prop("boolean", "Return at once and leave it running."),
+		"timeout":       prop("integer", "Seconds before it is stopped: 120 unless given, at most 600."),
 	})
 }
 
@@ -90,7 +91,7 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	defer cancel()
 	cmd := shellCmd(cctx, shell, command)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "KYRO=1", "GIT_PAGER=cat", "PAGER=cat", "NO_COLOR=1", "TERM=dumb", "CI=1", "KYRO_TMP="+ScratchDir(env))
+	cmd.Env = commandEnv(ScratchDir(env), env.Secrets, command, "CI=1")
 	cmd.Stdin = nil
 	setProcGroup(cmd)
 	var stdout, stderr bytes.Buffer
@@ -118,7 +119,7 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 	}
 
-	outText, errText := TerminalText(stdout.String()), TerminalText(stderr.String())
+	outText, errText := env.Secrets.Scrub(TerminalText(stdout.String())), env.Secrets.Scrub(TerminalText(stderr.String()))
 	so, sCut := Cap(outText, 20000)
 	se, eCut := Cap(errText, 10000)
 	var out strings.Builder
@@ -137,9 +138,16 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	case ctx.Err() != nil:
 		out.WriteString("The command was stopped because you were interrupted.\n")
 	case timedOut:
-		fmt.Fprintf(&out, "The command timed out after %s. If it is meant to keep running, use is_background.\n", timeout)
+		if timeout < 10*time.Minute {
+			fmt.Fprintf(&out, "The command timed out after %s. If it needs longer, run it again with a longer timeout (at most 600); if it is meant to keep running, use is_background.\n", timeout)
+		} else {
+			fmt.Fprintf(&out, "The command timed out after %s. If it is meant to keep running, use is_background.\n", timeout)
+		}
 	case code != 0:
 		out.WriteString("The command failed. Read the error above and fix its cause before running it again; do not repeat it unchanged.\n")
+	}
+	if gone := env.Secrets.Missing(command); len(gone) > 0 {
+		fmt.Fprintf(&out, "%s is not held any more: Kyro forgets the passwords and keys typed into the chat when a session closes. Ask the user to give it again.\n", strings.Join(gone, ", "))
 	}
 	// The screen already shows the command; the result line adds only the outcome.
 	disp := fmt.Sprintf("exit %d · %s", code, took.Round(100*time.Millisecond))
@@ -190,7 +198,7 @@ func firstLine(s string, n int) string {
 
 func startJob(env *Env, shell, dir, command string) Result {
 	b := env.bg()
-	it, err := b.StartShell(shell, dir, command, env.TmpDir, env.Sub)
+	it, err := b.StartShell(shell, dir, command, env.TmpDir, env.Sub, env.Secrets)
 	if err != nil {
 		return errResult("%v", err)
 	}

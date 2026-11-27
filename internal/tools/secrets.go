@@ -1,0 +1,388 @@
+package tools
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"unicode"
+)
+
+// Secrets keeps the passwords, keys and tokens the user typed into the
+// chat out of it. Each one is taken out of the message before the model or
+// any file sees it and stands there as $KYRO_SECRET_1, $KYRO_SECRET_2…; a
+// command that names one gets its value in its environment, and every tool
+// result has the values written back as their names. Kyro holds them in
+// memory only: they are gone when the session closes.
+type Secrets struct {
+	mu    sync.Mutex
+	items []*secret
+}
+
+type secret struct {
+	name, kind, value string
+	told              bool // the model was told what it is and how to use it
+}
+
+// Kept is one secret taken out of a message.
+type Kept struct{ Name, Kind string }
+
+// SecretPrefix starts the name of every kept secret.
+const SecretPrefix = "KYRO_SECRET_"
+
+func NewSecrets() *Secrets { return &Secrets{} }
+
+var (
+	reSecretName = regexp.MustCompile(`\b` + SecretPrefix + `[0-9]+\b`)
+	rePrivateKey = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	reToken      = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,})`)
+	reURLLogin   = regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:([^\s@/]+)@`)
+	reFlag       = regexp.MustCompile(`\bsshpass\s+-p\s*(\S+)|\bcurl\b[^\n]*?\s(?:-u|--user)\s+[^\s:]+:(\S+)`)
+	reEnvLike    = regexp.MustCompile(`\b[A-Za-z0-9_]*(?:PASSWORD|PASSWD|PASS|SECRET|TOKEN|API_KEY|APIKEY)\s*[:=]\s*("[^"\n]+"|'[^'\n]+'|\S+)`)
+	rePassword   = regexp.MustCompile(`(?i)\b(?:password|passwd|passphrase|passcode|pass|pwd|parola|parolă)(\s*[:=]\s*|\s+(?:is|was|=|:|-)\s+|\s+)("[^"\n]+"|'[^'\n]+'|\S+)`)
+	reKeyWord    = regexp.MustCompile(`(?i)\b(?:api[ _-]?key|access[ _-]?key|secret[ _-]?key|token|secret)(\s*[:=]\s*|\s+is\s+)("[^"\n]+"|'[^'\n]+'|\S+)`)
+)
+
+// Words that follow "password is" or "password:" without being one.
+var notSecret = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`a an the is it its this that these those there here and or but not no none nil null undefined
+		true false yes ok okay fine same empty blank missing required optional invalid wrong incorrect correct right
+		expired changed reset set unset stored saved hashed encrypted protected visible hidden shown below above
+		in on at for of to from with by as into via too very still also now again later soon please field fields
+		box prompt prompts manager policy rule rules length strength string str text varchar char bool boolean int
+		number any type value values hash salt same different weak strong short long ready done needed wanted
+		was will would should must can could may might has have had be been being do does did`) {
+		notSecret[w] = true
+	}
+}
+
+type secretSpan struct {
+	start, end int
+	kind       string
+	quoted     bool // in single quotes, which are part of the span: the name goes in double ones, so a shell still reads it
+}
+
+// findSecrets returns where the secrets in text are, in order, apart.
+func findSecrets(text string) []secretSpan {
+	var spans []secretSpan
+	add := func(s, e int, kind string) {
+		v := text[s:e]
+		for strings.HasSuffix(v, ".") || strings.HasSuffix(v, ",") || strings.HasSuffix(v, ";") || strings.HasSuffix(v, ")") {
+			v = v[:len(v)-1]
+		}
+		quoted := false
+		if len(v) >= 2 && v[0] == '\'' && v[len(v)-1] == '\'' {
+			quoted = true
+		} else if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+			s, v = s+1, v[1:len(v)-1]
+		}
+		if quoted {
+			if inner := v[1 : len(v)-1]; inner == "" || strings.HasPrefix(inner, "$") {
+				return
+			}
+			spans = append(spans, secretSpan{s, s + len(v), kind, true})
+			return
+		}
+		if v == "" || strings.HasPrefix(v, "$") || strings.Trim(v, "*•x.") == "" ||
+			strings.HasPrefix(v, "<") || strings.HasPrefix(v, "{") || strings.HasPrefix(v, "[") {
+			return
+		}
+		spans = append(spans, secretSpan{s, s + len(v), kind, false})
+	}
+	for _, m := range rePrivateKey.FindAllStringIndex(text, -1) {
+		spans = append(spans, secretSpan{m[0], m[1], "private key", false})
+	}
+	for _, m := range reToken.FindAllStringIndex(text, -1) {
+		add(m[0], m[1], "token")
+	}
+	for _, m := range reURLLogin.FindAllStringSubmatchIndex(text, -1) {
+		add(m[2], m[3], "password")
+	}
+	for _, m := range reFlag.FindAllStringSubmatchIndex(text, -1) {
+		for g := 2; g+1 < len(m); g += 2 {
+			if m[g] >= 0 {
+				add(m[g], m[g+1], "password")
+			}
+		}
+	}
+	for _, m := range reEnvLike.FindAllStringSubmatchIndex(text, -1) {
+		if v := text[m[2]:m[3]]; plausibleSecret(v, true) {
+			add(m[2], m[3], kindOf(text[m[0]:m[2]]))
+		}
+	}
+	for _, re := range []*regexp.Regexp{rePassword, reKeyWord} {
+		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
+			if m[0] > 0 && !strings.ContainsRune(" \t\n\"'(,;[{", rune(text[m[0]-1])) {
+				continue // "pass" inside a word, or inside a password
+			}
+			sep, v := text[m[2]:m[3]], text[m[4]:m[5]]
+			strong := strings.ContainsAny(sep, ":=")
+			bare := strings.TrimSpace(sep) == ""
+			if re == reKeyWord && !strong && len(v) < 16 {
+				continue
+			}
+			if bare && !passwordLike(v) || !plausibleSecret(v, strong) {
+				continue
+			}
+			add(m[4], m[5], kindOf(text[m[0]:m[2]]))
+		}
+	}
+	// In order, without overlaps: the first (widest) found wins.
+	sort.SliceStable(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
+	var out []secretSpan
+	for _, s := range spans {
+		if len(out) > 0 && s.start < out[len(out)-1].end {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func kindOf(label string) string {
+	l := strings.ToLower(label)
+	switch {
+	case strings.Contains(l, "pass") || strings.Contains(l, "pwd") || strings.Contains(l, "parol"):
+		return "password"
+	case strings.Contains(l, "token"):
+		return "token"
+	default:
+		return "key"
+	}
+}
+
+// plausibleSecret reports whether v, written after "password" (or a key
+// word), can be one: not an ordinary word, not code reading it from
+// somewhere.
+func plausibleSecret(v string, strong bool) bool {
+	t := strings.Trim(v, `"'.,;)`)
+	low := strings.ToLower(t)
+	if t == "" || notSecret[low] || strings.ContainsAny(t, "(){}[]") {
+		return false
+	}
+	if strings.Contains(low, "password") || strings.Contains(low, "secret") || strings.Contains(low, "token") || strings.Contains(v, SecretPrefix) {
+		return false
+	}
+	if quoted := len(v) > 1 && (v[0] == '"' || v[0] == '\''); quoted {
+		return true
+	}
+	letters := strings.IndexFunc(t, func(r rune) bool { return !unicode.IsLower(r) }) < 0
+	if !strong && letters && (strings.HasSuffix(t, "ed") || strings.HasSuffix(t, "ing") || len(t) < 3) {
+		return false
+	}
+	// "user.password" or "os.environ": a field, not a value.
+	if letters || strings.Count(t, ".") == 1 && strings.IndexFunc(t, func(r rune) bool { return !unicode.IsLetter(r) && r != '.' && r != '_' }) < 0 {
+		return !strings.Contains(t, ".")
+	}
+	return true
+}
+
+// passwordLike: a word written straight after "password", with no colon
+// or "is", is taken as one only when it looks like one.
+func passwordLike(v string) bool {
+	var lower, upper, other bool
+	for _, r := range v {
+		switch {
+		case unicode.IsLower(r):
+			lower = true
+		case unicode.IsUpper(r):
+			upper = true
+		default:
+			other = true
+		}
+	}
+	return len(v) >= 6 && (other || lower && upper)
+}
+
+// Keep takes the secrets out of text: each stands there as its name, the
+// same name for the same value. It returns the text the model may see and
+// what was taken out of it.
+func (s *Secrets) Keep(text string) (string, []Kept) {
+	if s == nil {
+		return text, nil
+	}
+	spans := findSecrets(text)
+	if len(spans) == 0 {
+		return text, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var b strings.Builder
+	var kept []Kept
+	last := 0
+	for _, sp := range spans {
+		v := text[sp.start:sp.end]
+		if sp.quoted {
+			v = v[1 : len(v)-1]
+		}
+		it := s.find(v)
+		if it == nil {
+			it = &secret{name: fmt.Sprintf("%s%d", SecretPrefix, len(s.items)+1), kind: sp.kind, value: v}
+			s.items = append(s.items, it)
+		}
+		b.WriteString(text[last:sp.start])
+		if sp.quoted {
+			b.WriteString(`"$` + it.name + `"`)
+		} else {
+			b.WriteString("$" + it.name)
+		}
+		last = sp.end
+		kept = append(kept, Kept{it.name, it.kind})
+	}
+	b.WriteString(text[last:])
+	return b.String(), kept
+}
+
+func (s *Secrets) find(v string) *secret {
+	for _, it := range s.items {
+		if it.value == v {
+			return it
+		}
+	}
+	return nil
+}
+
+// Scrub writes every kept secret in text back as its name: what a command
+// prints never shows the model a value.
+func (s *Secrets) Scrub(text string) string {
+	if s == nil {
+		return text
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.items) == 0 {
+		return text
+	}
+	items := append([]*secret(nil), s.items...)
+	sort.Slice(items, func(i, j int) bool { return len(items[i].value) > len(items[j].value) })
+	for _, it := range items {
+		if len(it.value) >= 4 {
+			text = strings.ReplaceAll(text, it.value, "$"+it.name)
+		}
+	}
+	return text
+}
+
+// EnvFor is the environment a command gets for the kept secrets it names.
+func (s *Secrets) EnvFor(command string) []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var env []string
+	for _, name := range reSecretName.FindAllString(command, -1) {
+		for _, it := range s.items {
+			if it.name == name {
+				env = append(env, name+"="+it.value)
+			}
+		}
+	}
+	return env
+}
+
+// Missing lists the secrets a command names that Kyro does not hold (a
+// session reopened after Kyro forgot them).
+func (s *Secrets) Missing(command string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, name := range reSecretName.FindAllString(command, -1) {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		held := false
+		if s != nil {
+			s.mu.Lock()
+			for _, it := range s.items {
+				held = held || it.name == name
+			}
+			s.mu.Unlock()
+		}
+		if !held {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// Untold returns the secrets text names that the model has not been told
+// about yet, and marks them told.
+func (s *Secrets) Untold(text string) []Kept {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Kept
+	for _, name := range reSecretName.FindAllString(text, -1) {
+		for _, it := range s.items {
+			if it.name == name && !it.told {
+				it.told = true
+				out = append(out, Kept{it.name, it.kind})
+			}
+		}
+	}
+	return out
+}
+
+// NamesSecret reports whether a command uses a kept secret.
+func NamesSecret(command string) bool { return reSecretName.MatchString(command) }
+
+// The askpass program ssh, sudo -A and git run instead of asking the
+// keyboard: it answers a password or passphrase question with the kept
+// secret the command names in KYRO_ASKPASS, and any other question (a new
+// host's fingerprint, a user name) with nothing, so it fails at once.
+const askpassBody = `#!/bin/sh
+case "$1" in
+*assword*|*assphrase*|*PIN*) ;;
+*) exit 1 ;;
+esac
+case "$KYRO_ASKPASS" in
+` + SecretPrefix + `[0-9]|` + SecretPrefix + `[0-9][0-9]) ;;
+*) exit 1 ;;
+esac
+v=$(printenv "$KYRO_ASKPASS") || exit 1
+[ -n "$v" ] || exit 1
+printf '%s\n' "$v"
+`
+
+var askpassMu sync.Mutex
+
+// askpassScript writes the askpass program into the scratch folder once and
+// returns its path ("" when it cannot be written).
+func askpassScript(scratch string) string {
+	if scratch == "" {
+		return ""
+	}
+	p := filepath.Join(scratch, "kyro-askpass")
+	askpassMu.Lock()
+	defer askpassMu.Unlock()
+	if b, err := os.ReadFile(p); err == nil && string(b) == askpassBody {
+		return p
+	}
+	os.MkdirAll(scratch, 0o700)
+	if err := os.WriteFile(p, []byte(askpassBody), 0o700); err != nil {
+		return ""
+	}
+	os.Chmod(p, 0o700)
+	return p
+}
+
+// commandEnv is what every command Kyro runs gets on top of the user's own
+// environment: no pager, no colours, no keyboard (a question for a password
+// or a yes fails at once, and only Kyro's askpass answers it, with a kept
+// secret the command names), and the kept secrets the command names.
+func commandEnv(scratch string, s *Secrets, command string, extra ...string) []string {
+	e := append(os.Environ(), "KYRO=1", "NO_COLOR=1", "TERM=dumb", "GIT_PAGER=cat", "PAGER=cat", "GIT_TERMINAL_PROMPT=0", "KYRO_TMP="+scratch)
+	if p := askpassScript(scratch); p != "" {
+		e = append(e, "SSH_ASKPASS="+p, "SSH_ASKPASS_REQUIRE=force", "SUDO_ASKPASS="+p)
+	}
+	e = append(e, extra...)
+	return append(e, s.EnvFor(command)...)
+}

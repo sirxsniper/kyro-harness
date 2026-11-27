@@ -100,11 +100,13 @@ func toolAlias(name string, has func(string) bool) (string, bool) {
 
 // argAliases are argument names models use for the ones here.
 var argAliases = map[string][]string{
-	"file_path":  {"path", "filePath", "file", "filename", "file_name"},
-	"old_string": {"old_str", "oldString", "old_text"},
-	"new_string": {"new_str", "newString", "new_text"},
-	"command":    {"cmd"},
-	"content":    {"contents", "file_text"},
+	"file_path":     {"path", "filePath", "file", "filename", "file_name"},
+	"old_string":    {"old_str", "oldString", "old_text"},
+	"new_string":    {"new_str", "newString", "new_text"},
+	"command":       {"cmd"},
+	"directory":     {"cwd", "workdir", "working_directory", "dir"},
+	"is_background": {"run_in_background", "background"},
+	"content":       {"contents", "file_text"},
 }
 
 // fitArgs renames familiar argument names to the declared ones and turns

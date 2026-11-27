@@ -8,6 +8,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 func TestRepairArgs(t *testing.T) {
@@ -62,5 +63,14 @@ func TestFamiliarToolNameRuns(t *testing.T) {
 	res := fmt.Sprint(seen[1][len(seen[1])-1].Content)
 	if !strings.Contains(res, "kyro-42") {
 		t.Fatalf("bash with cmd must run as run_shell_command: %q", res)
+	}
+}
+
+// Other agents' names for the shell's folder and background flag.
+func TestShellArgumentsFromOtherAgents(t *testing.T) {
+	schema := tools.RunShell{}.Schema()
+	args := map[string]any{"command": "make", "cwd": "sub", "run_in_background": true, "timeout": "300"}
+	if !fitArgs(args, schema) || args["directory"] != "sub" || args["is_background"] != true || args["timeout"] != 300.0 {
+		t.Fatalf("%#v", args)
 	}
 }
