@@ -1,8 +1,7 @@
 package config
 
 import (
-	"encoding/json"
-	"os"
+	"errors"
 	"path/filepath"
 	"strings"
 )
@@ -59,21 +58,23 @@ func (h Hooks) Append(o Hooks) Hooks {
 
 // ProjectExtensions reads the MCP servers and hooks of a project from
 // .kyro/settings.json and .kyro/settings.local.json; the local file wins for
-// a server of the same name and its hooks run after the others. Only call it
-// for a trusted folder.
-func ProjectExtensions(root string) (map[string]MCPServer, Hooks) {
+// a server of the same name and its hooks run after the others. A file that
+// cannot be read is left out and named in the error, for the caller to show.
+// Only call it for a trusted folder.
+func ProjectExtensions(root string) (map[string]MCPServer, Hooks, error) {
 	servers := map[string]MCPServer{}
 	var hooks Hooks
-	for _, f := range []string{"settings.json", "settings.local.json"} {
-		b, err := os.ReadFile(filepath.Join(root, ".kyro", f))
-		if err != nil {
-			continue
-		}
+	var errs []error
+	for _, f := range projectFiles {
 		var p struct {
 			MCPServers map[string]MCPServer `json:"mcp_servers"`
 			Hooks      Hooks                `json:"hooks"`
 		}
-		if json.Unmarshal(b, &p) != nil {
+		ok, err := readProjectFile(root, f, &p)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if !ok {
 			continue
 		}
 		for k, v := range p.MCPServers {
@@ -81,7 +82,7 @@ func ProjectExtensions(root string) (map[string]MCPServer, Hooks) {
 		}
 		hooks = hooks.Append(p.Hooks)
 	}
-	return servers, hooks
+	return servers, hooks, errors.Join(errs...)
 }
 
 // SkillsDir is the folder of the user's own skills.

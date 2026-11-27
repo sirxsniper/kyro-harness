@@ -214,6 +214,21 @@ func TestMCPCloseStopsServers(t *testing.T) {
 	}
 }
 
+// A problem found outside the manager (a project settings file that cannot
+// be read) is reported once with the servers' own notices.
+func TestMCPAddNotice(t *testing.T) {
+	m := NewMCP(t.TempDir(), "")
+	m.AddNotice("Not used until fixed: .kyro/settings.local.json")
+	if n := m.TakeNotices(); len(n) != 1 || !strings.Contains(n[0], "settings.local.json") {
+		t.Fatalf("notices = %q", n)
+	}
+	if n := m.TakeNotices(); len(n) != 0 {
+		t.Fatalf("reported twice: %q", n)
+	}
+	var none *MCP
+	none.AddNotice("ignored") // a session without extensions
+}
+
 func TestMCPHangingServerTimesOut(t *testing.T) {
 	m := NewMCP(t.TempDir(), "")
 	defer m.Close()

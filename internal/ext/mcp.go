@@ -381,6 +381,17 @@ func (m *MCP) Wait(ctx context.Context) []tools.Tool {
 	return out
 }
 
+// AddNotice queues a problem to report with the servers' own, such as a
+// project settings file (which may hold servers) that cannot be read.
+func (m *MCP) AddNotice(text string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.notices = append(m.notices, text)
+}
+
 // TakeNotices returns the failures not reported yet.
 func (m *MCP) TakeNotices() []string {
 	if m == nil {

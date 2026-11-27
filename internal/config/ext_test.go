@@ -56,14 +56,17 @@ func TestProjectExtensions(t *testing.T) {
 	os.MkdirAll(filepath.Join(root, ".kyro"), 0o755)
 	os.WriteFile(filepath.Join(root, ".kyro", "settings.json"), []byte(`{"mcp_servers": {"db": {"command": "db-mcp"}, "web": {"url": "https://a"}}, "hooks": {"post_tool": [{"command": "lint"}]}, "permissions": {"allow": ["glob"]}}`), 0o644)
 	os.WriteFile(filepath.Join(root, ".kyro", "settings.local.json"), []byte(`{"mcp_servers": {"db": {"command": "db-mcp", "args": ["--local"]}}, "hooks": {"post_tool": [{"command": "local-lint"}]}}`), 0o644)
-	servers, hooks := ProjectExtensions(root)
+	servers, hooks, err := ProjectExtensions(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(servers) != 2 || len(servers["db"].Args) != 1 || servers["web"].URL != "https://a" {
 		t.Fatalf("servers = %+v", servers)
 	}
 	if len(hooks.PostTool) != 2 || hooks.PostTool[0].Command != "lint" || hooks.PostTool[1].Command != "local-lint" {
 		t.Fatalf("hooks = %+v", hooks)
 	}
-	if s, h := ProjectExtensions(t.TempDir()); len(s) != 0 || h.Count() != 0 {
+	if s, h, err := ProjectExtensions(t.TempDir()); len(s) != 0 || h.Count() != 0 || err != nil {
 		t.Fatal("a folder without settings has no extensions")
 	}
 	user := Hooks{Stop: []Hook{{Command: "a"}}}

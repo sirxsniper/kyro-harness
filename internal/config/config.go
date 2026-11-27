@@ -344,44 +344,84 @@ func (s *Settings) UpsertProvider(p Provider) {
 	s.Providers = append(s.Providers, p)
 }
 
-// ProjectRules merges .kyro/settings.json and .kyro/settings.local.json of a project.
-func ProjectRules(root string) Rules {
-	var out Rules
-	for _, f := range []string{"settings.json", "settings.local.json"} {
-		b, err := os.ReadFile(filepath.Join(root, ".kyro", f))
-		if err != nil {
-			continue
+// projectFiles are a project's settings files, in the order they apply.
+var projectFiles = []string{"settings.json", "settings.local.json"}
+
+// readProjectFile reads .kyro/<name> of a project into v. A missing or empty
+// file gives false and no error; one that cannot be read or is not valid
+// JSON gives an error that names it.
+func readProjectFile(root, name string, v any) (bool, error) {
+	b, err := os.ReadFile(filepath.Join(root, ".kyro", name))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf(".kyro/%s cannot be read: %v", name, err)
+	}
+	if len(bytes.TrimSpace(b)) == 0 {
+		return false, nil
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		var se *json.SyntaxError
+		if errors.As(err, &se) {
+			line := 1 + bytes.Count(b[:min(int(se.Offset), len(b))], []byte("\n"))
+			return false, fmt.Errorf(".kyro/%s is not valid JSON (line %d: %v)", name, line, err)
 		}
+		return false, fmt.Errorf(".kyro/%s cannot be read as settings (%v)", name, err)
+	}
+	return true, nil
+}
+
+// ProjectRules merges .kyro/settings.json and .kyro/settings.local.json of a
+// project; a file that cannot be read is left out (ReadProjectRules says so).
+func ProjectRules(root string) Rules {
+	r, _ := ReadProjectRules(root)
+	return r
+}
+
+// ReadProjectRules is ProjectRules that also reports the files left out
+// because they cannot be read.
+func ReadProjectRules(root string) (Rules, error) {
+	var out Rules
+	var errs []error
+	for _, f := range projectFiles {
 		var p struct {
 			Permissions Rules `json:"permissions"`
 		}
-		if json.Unmarshal(b, &p) == nil {
+		ok, err := readProjectFile(root, f, &p)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if ok {
 			out.Allow = append(out.Allow, p.Permissions.Allow...)
 			out.Ask = append(out.Ask, p.Permissions.Ask...)
 			out.Deny = append(out.Deny, p.Permissions.Deny...)
 		}
 	}
-	return out
+	return out, errors.Join(errs...)
 }
 
-// AddProjectAllow saves an "always allow in this project" answer.
+// AddProjectAllow saves an "always allow in this project" answer. A
+// settings.local.json that cannot be read is left as it is, with an error:
+// rewriting it would lose its servers, hooks and rules.
 func AddProjectAllow(root, pattern string) error {
 	dir := filepath.Join(root, ".kyro")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	f := filepath.Join(dir, "settings.local.json")
 	m := map[string]any{}
-	if b, err := os.ReadFile(f); err == nil {
-		json.Unmarshal(b, &m)
+	if _, err := readProjectFile(root, "settings.local.json", &m); err != nil {
+		return fmt.Errorf("%v; fix the file to save rules there", err)
 	}
-	perms, _ := m["permissions"].(map[string]any)
+	perms, ok := m["permissions"].(map[string]any)
+	if !ok && m["permissions"] != nil {
+		return errors.New(`.kyro/settings.local.json has "permissions" that is not an object; the rule was not saved`)
+	}
 	if perms == nil {
 		perms = map[string]any{}
 	}
 	var allow []any
 	if a, ok := perms["allow"].([]any); ok {
 		allow = a
+	} else if perms["allow"] != nil {
+		return errors.New(`.kyro/settings.local.json has "allow" that is not a list; the rule was not saved`)
 	}
 	for _, x := range allow {
 		if x == pattern {
@@ -390,8 +430,11 @@ func AddProjectAllow(root, pattern string) error {
 	}
 	perms["allow"] = append(allow, pattern)
 	m["permissions"] = perms
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
 	b, _ := json.MarshalIndent(m, "", "  ")
-	if err := os.WriteFile(f, append(b, '\n'), 0o644); err != nil {
+	if err := writeAtomic(filepath.Join(dir, "settings.local.json"), append(b, '\n'), 0o644); err != nil {
 		return err
 	}
 	ensureGitignored(root, ".kyro/settings.local.json")

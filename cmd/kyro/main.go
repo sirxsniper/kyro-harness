@@ -256,7 +256,11 @@ func run() error {
 			notesName, notes, userNotes = agent.ProjectNotes(root, config.Path("KYRO.md"))
 			parents = agent.ParentNotes(root)
 			rules = config.ProjectRules(root)
-			projServers, projHooks = config.ProjectExtensions(root)
+			var perr error
+			projServers, projHooks, perr = config.ProjectExtensions(root)
+			if perr != nil { // the same files hold the rules: one notice says it
+				ex.MCP.AddNotice(projectFileNotice(perr))
+			}
 			projSkills = filepath.Join(root, ".kyro", "skills")
 			projGuides = filepath.Join(root, ".kyro", "guides")
 			projCommands = filepath.Join(root, ".kyro", "commands")
@@ -628,6 +632,11 @@ func askTrust(root string) error {
 		return tui.ErrCancelled
 	}
 	return config.Trust(root)
+}
+
+// projectFileNotice says that a project settings file is not used.
+func projectFileNotice(err error) string {
+	return "Not used until fixed: " + strings.ReplaceAll(err.Error(), "\n", "; ") + ". Its rules, MCP servers and hooks are left out"
 }
 
 // connectOrNil gives the background connection only when a server is set up.
