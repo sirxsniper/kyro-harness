@@ -2,14 +2,17 @@
 package config
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // Provider is one model server connection.
@@ -93,6 +96,10 @@ type Settings struct {
 	// of the context. Default 10 minutes and 15%; 0 minutes turns it off.
 	IdleCompactMinutes *int `json:"idle_compact_minutes,omitempty"`
 	IdleCompactPercent int  `json:"idle_compact_percent,omitempty"`
+
+	// synced is each setting as this process last read or wrote it, to
+	// tell on Save what it changed itself (nil: never loaded or saved).
+	synced map[string]json.RawMessage
 }
 
 // IdleCompact returns when to compact a quiet conversation: after minutes
@@ -163,11 +170,12 @@ func Load() (*Settings, error) {
 		}
 	}
 	s.defaults()
+	s.synced = s.fields()
 	return s, nil
 }
 
 func (s *Settings) defaults() {
-	if s.Mode == "" || s.Mode == "full" {
+	if s.Mode == "" || IsBypass(s.Mode) { // a session never starts in Bypass by default
 		s.Mode = "ask"
 	}
 	if s.Effort == "" {
@@ -183,20 +191,136 @@ func (s *Settings) defaults() {
 	}
 }
 
-// Save writes the user settings (Full mode is never saved).
+// IsBypass reports whether mode is Bypass (once called Full), which is
+// never kept as the default mode: it is chosen for one session only.
+func IsBypass(mode string) bool {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	return m == "bypass" || m == "full"
+}
+
+// fields is each setting as JSON, by its name in settings.json.
+func (s *Settings) fields() map[string]json.RawMessage {
+	b, _ := json.Marshal(s)
+	m := map[string]json.RawMessage{}
+	json.Unmarshal(b, &m)
+	return m
+}
+
+// saveMu keeps the saves of one process in turn.
+var saveMu sync.Mutex
+
+// Save writes the user settings. Only what this process changed since it
+// loaded (or last saved) them is written; whatever else is in settings.json,
+// such as a server added by kyro setup in another terminal, is kept. Bypass
+// is never saved as the default mode.
 func (s *Settings) Save() error {
-	if s.Mode == "full" {
-		s.Mode = "ask"
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	cur := s.fields()
+	if IsBypass(s.Mode) { // the mode on file stays what it was
+		if v, ok := s.synced["mode"]; ok {
+			cur["mode"] = v
+		} else {
+			delete(cur, "mode")
+		}
 	}
+	out := cur
+	if s.synced != nil {
+		disk, err := readFields(SettingsPath())
+		if err != nil {
+			return err
+		}
+		out = disk
+		for k, v := range cur {
+			if !bytes.Equal(v, s.synced[k]) {
+				out[k] = v
+			}
+		}
+		for k := range s.synced {
+			if _, ok := cur[k]; !ok { // emptied here, so left out on save
+				delete(out, k)
+			}
+		}
+	}
+	// Through the struct, so settings.json keeps its order and its keys.
+	merged, _ := json.Marshal(out)
+	var file Settings
+	if err := json.Unmarshal(merged, &file); err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(&file, "", "  ")
 	if err := os.MkdirAll(Dir(), 0o700); err != nil {
 		return err
 	}
-	b, _ := json.MarshalIndent(s, "", "  ")
-	tmp := SettingsPath() + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+	if err := writeAtomic(SettingsPath(), append(b, '\n'), 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, SettingsPath())
+	s.synced = cur
+	return nil
+}
+
+// TakeExtensions sets the MCP servers, hooks, rules and plugin choices from
+// a fresh Load, as /reload does. They count as read from the file, not as
+// changed here, so a later save does not write them back over newer ones.
+func (s *Settings) TakeExtensions(fresh *Settings) {
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	s.MCPServers, s.Hooks, s.Permissions, s.PluginsDisabled = fresh.MCPServers, fresh.Hooks, fresh.Permissions, fresh.PluginsDisabled
+	if s.synced == nil {
+		return
+	}
+	now := fresh.fields()
+	for _, k := range []string{"mcp_servers", "hooks", "permissions", "plugins_disabled"} {
+		if v, ok := now[k]; ok {
+			s.synced[k] = v
+		} else {
+			delete(s.synced, k)
+		}
+	}
+}
+
+// readFields reads settings.json setting by setting; a missing file has none.
+func readFields(path string) (map[string]json.RawMessage, error) {
+	m := map[string]json.RawMessage{}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return m, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(bytes.TrimSpace(b)) == 0 {
+		return m, nil
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("cannot read %s, so nothing was saved: %v", path, err)
+	}
+	return m, nil
+}
+
+// writeAtomic replaces path with data through a temporary file of its own in
+// the same folder, so a reader never sees half a file and saves that overlap
+// do not share one temporary file.
+func writeAtomic(path string, data []byte, perm os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp, perm)
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }
 
 // Provider finds a provider by name.

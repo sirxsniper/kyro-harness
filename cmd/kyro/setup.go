@@ -187,15 +187,14 @@ func runSetup() error {
 	s.Model = config.ModelRef{Provider: name, Model: model.ID}
 
 	fmt.Println()
-	k, err := tui.Choose("2/2  How much should Kyro ask you?", "", []string{"Ask", "Auto", "Bypass"}, []string{
+	k, err := tui.Choose("2/2  How much should Kyro ask you?", "Bypass, which never asks, is for one session at a time: shift+tab or kyro --mode bypass.", []string{"Ask", "Auto"}, []string{
 		"reads freely; asks before every edit and any command that can change something",
 		"free hand in the project; asks before deleting, pushing, stopping or system changes",
-		"never asks you anything; disasters stay blocked",
 	})
 	if err != nil {
 		return err
 	}
-	s.Mode = []string{"ask", "auto", "bypass"}[k]
+	s.Mode = []string{"ask", "auto"}[k]
 	if err := s.Save(); err != nil {
 		return err
 	}

@@ -395,7 +395,7 @@ func run() error {
 			if err != nil {
 				return tui.Reloaded{}, err
 			}
-			s.MCPServers, s.Hooks, s.Permissions, s.PluginsDisabled = fresh.MCPServers, fresh.Hooks, fresh.Permissions, fresh.PluginsDisabled
+			s.TakeExtensions(fresh)
 			ex.MCP.BeginReload()
 			nn, nt, sys, rl, cm := project()
 			rep := ex.MCP.EndReload()
