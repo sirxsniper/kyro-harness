@@ -229,7 +229,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | --- | --- |
 | **Ask** | Reads freely (files, and commands that only read, such as `git status`) and asks before every edit, web search and any command that can change something. The default. |
 | **Auto** | A free hand inside the project. Asks only before deleting, discarding work, pushing or sending anything off the machine, stopping processes, system changes, reading secrets, or a command it cannot read clearly. |
-| **Bypass** | Never asks you anything: no permission prompts and no questions; the model picks sensible defaults and says what it chose. Shift+Tab cycles Ask → Auto → Bypass, and /settings can make it the default. `--mode bypass` (or `full`) starts in it. |
+| **Bypass** | Never asks you anything: no permission prompts and no questions; the model picks sensible defaults and says what it chose. Shift+Tab cycles Ask → Auto → Bypass. Bypass is for this session only: it is never saved as the default, so a new session never starts without questions. `--mode bypass` (or `full`) starts in it. |
 
 Kyro's own scratch folder (`$KYRO_TMP`, given to every command) is throwaway space: in Auto, what the model makes there, or in a temporary folder it just made with `mktemp`, can be removed without a question. Nothing else gains from that.
 
@@ -444,9 +444,9 @@ changelog/
 | `kyro --resume` | Picks an earlier session from a list. |
 | `kyro sessions` | Lists the sessions in this folder. |
 | `kyro -p "task"` | Runs one task without the screen. Add `--output json` for a result to read, or `--output stream-json` for its events as JSON lines while it runs. Exits with 2 when the project's checks fail, 3 when the server refused it for a weekly limit. |
-| `kyro --rpc` | For editors and programs: JSON commands on stdin (`prompt`, `steer`, `abort`, `compact`, `new`, `get_messages`, `get_state`, and answers to `ask` and `permission` events), events on stdout. |
+| `kyro --rpc` | For editors and programs: JSON commands on stdin (`prompt`, `steer`, `abort`, `compact`, `new`, `get_messages`, `get_state`, and answers to `ask` and `permission` events), events on stdout. | With `-c` it goes on with the last session (a session open in another Kyro is not written to by both: it goes on in a copy). Errors come as JSON lines.
 | `kyro --trust` | Trusts the folder without asking, for `-p` in a new folder. |
-| `kyro --mode ask\|auto\|bypass` | Starts this session in a mode; `/mode` or /settings changes the default. |
+| `kyro --mode ask\|auto\|bypass` | Starts this session in a mode. `/mode`, Shift+Tab and /settings save Ask or Auto as the default, never Bypass. |
 | `kyro --model <name>` | Uses another model, as `provider/model` or `model`. |
 | `kyro --effort <level>` | The reasoning level for this session. |
 | `kyro --agents <n>` | Subagents for this session; `0` turns them off. |
