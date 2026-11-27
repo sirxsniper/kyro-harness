@@ -1,9 +1,14 @@
 package agent
 
 import (
+	"context"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 func TestBuilderEditsOnTheMainRecord(t *testing.T) {
@@ -41,5 +46,39 @@ func TestAgentWaitingForTheModelShows(t *testing.T) {
 	a.runEvent(r, Event{Kind: EvStats, Stats: Stats{LiveTPS: 40}})
 	if got := a.Runs()[0].Activity; got != "" {
 		t.Fatalf("cleared at the first token: %q", got)
+	}
+}
+
+// Two builder calls in one reply: the first starts, the second is refused,
+// as one builder at a time works on a step. They are run one after the
+// other, so the check sees the first.
+func TestOneBuilderAtATimeInOneReply(t *testing.T) {
+	two := call("agent", map[string]string{"role": "builder", "task": "build part one"}) + "\n" +
+		call("agent", map[string]string{"role": "builder", "task": "build part two"})
+	for try := 0; try < 5; try++ {
+		s := newCrewServer(two, "Started.")
+		a, _ := newTestAgent(t, s.serve(t), permission.Full, &recUI{}, false)
+		a.SetSubagents(2)
+		a.State().Workflow = &tools.Workflow{Goal: "g", Phase: "build", Started: time.Now(), PhaseStart: map[string]time.Time{}, PhaseEnd: map[string]time.Time{}}
+		if err := a.Run(context.Background(), "build it"); err != nil {
+			t.Fatal(err)
+		}
+		builders := 0
+		for _, it := range a.Background() {
+			if it.Kind == tools.KindAgent && it.Role == "builder" {
+				builders++
+			}
+		}
+		refused := false
+		for _, m := range a.Messages() {
+			if m.Role == "tool" && strings.Contains(fmt.Sprint(m.Content), "(builder) is still working on this step") {
+				refused = true
+			}
+		}
+		a.StopAllBackground()
+		close(s.release)
+		if builders != 1 || !refused {
+			t.Fatalf("try %d: %d builders started, second refused %v", try, builders, refused)
+		}
 	}
 }

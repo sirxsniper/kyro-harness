@@ -778,8 +778,10 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			return nil
 		}
 		// Tool calls run in order; several agent calls in one reply run side
-		// by side, up to the subagent limit. Results keep the call order,
-		// which Qwen's template relies on.
+		// by side, up to the subagent limit, but builders one after another:
+		// one builder at a time works on a step, and the check for that is
+		// made before each starts. Results keep the call order, which Qwen's
+		// template relies on.
 		outs := make([]provider.Message, len(res.ToolCalls))
 		imgs := make([][]tools.Image, len(res.ToolCalls))
 		var wg sync.WaitGroup
@@ -788,7 +790,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 				outs[i] = provider.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: "Not run: the user stopped you."}
 				continue
 			}
-			if tc.Function.Name == "agent" && a.sub == "" && a.Subagents() > 1 {
+			if tc.Function.Name == "agent" && a.sub == "" && a.Subagents() > 1 && callRole(tc) != "builder" {
 				wg.Add(1)
 				go func(i int, tc provider.ToolCall) {
 					defer wg.Done()
@@ -1361,6 +1363,16 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	}
 	a.cfg.Log.Event("tool", ev)
 	return res.Images
+}
+
+// callRole is the role an agent call asks for ("" when it names none).
+func callRole(tc provider.ToolCall) string {
+	var args map[string]any
+	if json.Unmarshal([]byte(tc.Function.Arguments), &args) != nil {
+		args, _ = repairArgs(tc.Function.Arguments)
+	}
+	role, _ := args["role"].(string)
+	return strings.TrimSpace(role)
 }
 
 // attachImages shows pictures to the model, or to the vision model when the
