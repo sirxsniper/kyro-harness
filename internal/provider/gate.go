@@ -156,8 +156,12 @@ func (g *gate) release(conv, label string, prompt, cached int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	// Learn: a conversation that kept its cache although another one ran
-	// since its last call means the server keeps several.
-	if g.between[conv] && g.prompt[conv] >= 2000 && cached >= g.prompt[conv]/2 {
+	// since its last call means the server keeps several. Nearly all of its
+	// last prompt must have been read from cache: a subagent's system prompt
+	// starts with the main one, so on a server with one cache the main
+	// conversation still finds that shared start there, which early in a
+	// session is half its prompt or more.
+	if g.between[conv] && g.prompt[conv] >= 2000 && cached*10 >= g.prompt[conv]*9 {
 		g.multi = true
 	}
 	if g.last != conv {

@@ -133,3 +133,23 @@ func TestAWaitingCallCanBeStopped(t *testing.T) {
 		t.Fatalf("nothing left behind: %d waiters, %d running", len(g.waiters), g.inflight)
 	}
 }
+
+// A subagent's system prompt starts with the main one, so on a server with
+// one cache the main conversation's next call is read from cache up to the
+// end of that shared start. Early in a session that is half its prompt or
+// more, and it must not be taken for a server that keeps several caches.
+func TestASharedSystemPromptStartIsNotSeveralCaches(t *testing.T) {
+	g := newGate(t)
+	// main: a 2500-token system prompt, the tools and a message
+	rel, _ := g.acquire(context.Background(), "main", "main", true, nil)
+	rel(4200, 0)
+	// a reviewer whose prompt begins with the same 2500 tokens
+	rel, _ = g.acquire(context.Background(), "reviewer-1", "reviewer", false, nil)
+	rel(6000, 2500)
+	// main again: the one cache holds the reviewer; only the shared start matches
+	rel, _ = g.acquire(context.Background(), "main", "main", true, nil)
+	rel(4600, 2500)
+	if g.multi {
+		t.Fatal("a shared system-prompt start was taken for the server keeping several conversations")
+	}
+}
