@@ -232,8 +232,51 @@ func firstLine(s string) string {
 	return s
 }
 
-// Load reads the conversation from a session log.
-func Load(path string) ([]provider.Message, error) { return load(path, true) }
+// Load reads the conversation from a session log. A tool call left without
+// a result (Kyro stopped while it ran) is given one saying it did not run,
+// so servers that check the order of messages accept the conversation.
+func Load(path string) ([]provider.Message, error) {
+	msgs, err := load(path, true)
+	return closeToolCalls(msgs), err
+}
+
+// NotRun is the result given to a tool call that never finished.
+const NotRun = "Not run: Kyro stopped before this ran."
+
+// closeToolCalls adds a result after the results of each assistant message
+// for every one of its tool calls that has none.
+func closeToolCalls(msgs []provider.Message) []provider.Message {
+	var out []provider.Message
+	for i := 0; i < len(msgs); i++ {
+		m := msgs[i]
+		out = append(out, m)
+		if m.Role != "assistant" || len(m.ToolCalls) == 0 {
+			continue
+		}
+		answered := map[string]bool{}
+		unnamed := 0 // results without a call id answer the calls in order
+		j := i + 1
+		for ; j < len(msgs) && msgs[j].Role == "tool"; j++ {
+			out = append(out, msgs[j])
+			if id := msgs[j].ToolCallID; id != "" {
+				answered[id] = true
+			} else {
+				unnamed++
+			}
+		}
+		for _, tc := range m.ToolCalls {
+			switch {
+			case tc.ID != "" && answered[tc.ID]:
+			case unnamed > 0:
+				unnamed--
+			default:
+				out = append(out, provider.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: NotRun})
+			}
+		}
+		i = j - 1
+	}
+	return out
+}
 
 // load reads a session's messages; with resets false it keeps the messages a
 // compaction replaced, which is what the list of sessions describes.

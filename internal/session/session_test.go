@@ -101,3 +101,49 @@ func TestTitleCutsWholeCharacters(t *testing.T) {
 		t.Fatalf("title = %q", got)
 	}
 }
+
+// A session reopened after Kyro was stopped while tools ran gets a result
+// for every tool call that has none, right after the results it has.
+func TestLoadClosesUnfinishedToolCalls(t *testing.T) {
+	dir := t.TempDir()
+	l, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(id, name string) provider.ToolCall {
+		return provider.ToolCall{ID: id, Type: "function", Function: provider.FuncCall{Name: name, Arguments: "{}"}}
+	}
+	l.Message(provider.Message{Role: "user", Content: "run the tests"})
+	l.Message(provider.Message{Role: "assistant", ToolCalls: []provider.ToolCall{call("c1", "read_file"), call("c2", "run_shell_command")}})
+	l.Message(provider.Message{Role: "tool", ToolCallID: "c1", Name: "read_file", Content: "package a"})
+	// Kyro stopped here; the user reopened the session and typed on.
+	l.Message(provider.Message{Role: "user", Content: "go on"})
+	l.Message(provider.Message{Role: "assistant", ToolCalls: []provider.ToolCall{call("c3", "glob")}})
+	l.Close()
+	msgs, err := Load(l.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range msgs {
+		got = append(got, m.Role+":"+m.ToolCallID)
+	}
+	want := "user: assistant: tool:c1 tool:c2 user: assistant: tool:c3"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("messages: %s\nwant:     %s", strings.Join(got, " "), want)
+	}
+	if msgs[3].Content != NotRun || msgs[3].Name != "run_shell_command" || msgs[6].Content != NotRun {
+		t.Fatalf("added results: %+v %+v", msgs[3], msgs[6])
+	}
+	// A finished conversation is read as it was written.
+	dir = t.TempDir()
+	l, _ = New(dir)
+	l.Message(provider.Message{Role: "user", Content: "look"})
+	l.Message(provider.Message{Role: "assistant", ToolCalls: []provider.ToolCall{call("c1", "glob")}})
+	l.Message(provider.Message{Role: "tool", ToolCallID: "c1", Content: "a.go"})
+	l.Message(provider.Message{Role: "assistant", Content: "Found a.go."})
+	l.Close()
+	if msgs, _ := Load(l.Path); len(msgs) != 4 {
+		t.Fatalf("a finished conversation changed: %+v", msgs)
+	}
+}
