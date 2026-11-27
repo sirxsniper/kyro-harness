@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -283,5 +286,25 @@ func TestJobsStopAll(t *testing.T) {
 	}
 	if env.BG.HasEndedOnItsOwn() {
 		t.Fatal("work the model stopped does not wake Kyro")
+	}
+}
+
+// A job's progress bar rewrites its line with \r: the lines the screen and
+// the model get show it as it is now, never a bare \r, which would send the
+// cursor back and wipe the screen row it is drawn on.
+func TestJobTailShowsAProgressBarAsItIsNow(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "job.log")
+	os.WriteFile(p, []byte("Downloading model\r\n 10% |##        |\r 50% |#####     |\r 90% |######### |"), 0o644)
+	want := []string{"Downloading model", " 90% |######### |"}
+	if got := lastLines(p, 5, 4096); !slices.Equal(got, want) {
+		t.Fatalf("lines %q, want %q", got, want)
+	}
+	if got := ShellTail(BackgroundItem{Log: p}, 5); got != strings.Join(want, "\n") {
+		t.Fatalf("tail %q", got)
+	}
+	// A bar that ends its line keeps its last state too.
+	os.WriteFile(p, []byte("step 1\n 50%\r100%\r\ndone\n"), 0o644)
+	if got := lastLines(p, 5, 4096); !slices.Equal(got, []string{"step 1", "100%", "done"}) {
+		t.Fatalf("lines %q", got)
 	}
 }

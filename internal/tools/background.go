@@ -515,7 +515,8 @@ func (b *Background) StartShell(shell, dir, command, tmp, owner string) (Backgro
 }
 
 // lastLines returns up to n lines from the end of a file, reading at most
-// max bytes of it.
+// max bytes of it, as a terminal would leave them (TerminalText): a line a
+// progress bar rewrote with \r is its last state.
 func lastLines(path string, n, max int) []string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -533,7 +534,7 @@ func lastLines(path string, n, max int) []string {
 	}
 	f.Seek(off, io.SeekStart)
 	data, _ := io.ReadAll(io.LimitReader(f, int64(max)))
-	s := strings.ReplaceAll(string(data), "\r\n", "\n")
+	s := TerminalText(string(data))
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
 	if cut && len(lines) > 1 {
 		lines = lines[1:] // the first line is probably a part
