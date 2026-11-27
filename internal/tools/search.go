@@ -95,19 +95,54 @@ func ripgrep(ctx context.Context, rg, pat, base, glob string, limit int) ([]stri
 	return lines, nil
 }
 
+// nativeGrep searches without ripgrep, the way ripgrep does by default:
+// hidden files and folders are left out (unless the glob names them),
+// files ignored by .gitignore (in a git repository), .ignore or .rgignore
+// too, and links are not followed. A path the search is given is searched
+// whatever it is.
 func nativeGrep(ctx context.Context, pat, base, glob string, limit int) ([]string, error) {
 	re, err := regexp.Compile("(?i)" + pat)
 	if err != nil {
 		return nil, fmt.Errorf("bad pattern: %v", err)
 	}
 	var gre *regexp.Regexp
+	var hiddenParts []*regexp.Regexp // the parts of the glob that name hidden files or folders
 	if glob != "" {
 		if gre, err = globRegexp(glob); err != nil {
 			return nil, err
 		}
+		for _, part := range strings.Split(glob, "/") {
+			if strings.HasPrefix(part, ".") || strings.Contains(part, "{.") || strings.Contains(part, ",.") {
+				if r, err := globRegexp(part); err == nil {
+					hiddenParts = append(hiddenParts, r)
+				}
+			}
+		}
 	}
+	hidden := func(name string) bool {
+		if !strings.HasPrefix(name, ".") {
+			return false
+		}
+		for _, r := range hiddenParts {
+			if r.MatchString(name) {
+				return false
+			}
+		}
+		return true
+	}
+	// A folder the search is given as a link is searched where it leads;
+	// the lines still name it as given.
+	root := base
+	if fi, err := os.Lstat(base); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		if st, err := os.Stat(base); err == nil && st.IsDir() {
+			if real, err := filepath.EvalSymlinks(base); err == nil {
+				root = real
+			}
+		}
+	}
+	var ig *ignorer
 	var lines []string
-	walkErr := filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+	walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
@@ -115,13 +150,23 @@ func nativeGrep(ctx context.Context, pat, base, glob string, limit int) ([]strin
 			return ctx.Err()
 		}
 		if d.IsDir() {
-			if p != base && SkipDirs[d.Name()] {
+			if p == root {
+				ig = newIgnorer(root)
+				return nil
+			}
+			if SkipDirs[d.Name()] || hidden(d.Name()) || ig.ignored(p, true) {
 				return filepath.SkipDir
 			}
+			ig.enter(p)
 			return nil
 		}
+		if p != root {
+			if !d.Type().IsRegular() || hidden(d.Name()) || ig.ignored(p, false) {
+				return nil // links, devices and pipes too
+			}
+		}
 		if gre != nil {
-			rel, _ := filepath.Rel(base, p)
+			rel, _ := filepath.Rel(root, p)
 			rel = filepath.ToSlash(rel)
 			if !gre.MatchString(rel) && !gre.MatchString(filepath.Base(rel)) {
 				return nil
@@ -135,6 +180,10 @@ func nativeGrep(ctx context.Context, pat, base, glob string, limit int) ([]strin
 			return nil
 		}
 		defer f.Close()
+		shown := p
+		if root != base {
+			shown = base + strings.TrimPrefix(p, root)
+		}
 		sc := bufio.NewScanner(f)
 		sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
 		n := 0
@@ -148,7 +197,7 @@ func nativeGrep(ctx context.Context, pat, base, glob string, limit int) ([]strin
 				if len(t) > 400 {
 					t = t[:400] + "…"
 				}
-				lines = append(lines, fmt.Sprintf("%s:%d:%s", p, n, t))
+				lines = append(lines, fmt.Sprintf("%s:%d:%s", shown, n, t))
 				if len(lines) >= limit {
 					return fs.SkipAll
 				}
@@ -160,4 +209,212 @@ func nativeGrep(ctx context.Context, pat, base, glob string, limit int) ([]strin
 		return lines, walkErr
 	}
 	return lines, nil
+}
+
+// ---- ignore files ---------------------------------------------------------------
+
+// ignoreRule is one line of an ignore file, matched against a path
+// relative to the folder that holds the file.
+type ignoreRule struct {
+	re      *regexp.Regexp
+	negate  bool // "!": the path is searched after all
+	dirOnly bool // a trailing "/": folders only
+}
+
+// ignoreList is the rules of one folder's ignore files.
+type ignoreList struct {
+	dir   string
+	rules []ignoreRule
+}
+
+// ignorer says which paths a search leaves out by the ignore files of the
+// folders on the way: .gitignore (only in a git repository, from its top
+// down, with .git/info/exclude), .ignore and .rgignore, the deeper ones
+// last. A nil ignorer leaves nothing out.
+type ignorer struct {
+	git    bool
+	chains map[string][]ignoreList // a folder's lists and those of the folders above it
+}
+
+func newIgnorer(root string) *ignorer {
+	ig := &ignorer{chains: map[string][]ignoreList{}}
+	top := root
+	for d := root; ; d = filepath.Dir(d) {
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			ig.git, top = true, d
+			break
+		}
+		if filepath.Dir(d) == d {
+			break
+		}
+	}
+	var dirs []string
+	for d := root; ; d = filepath.Dir(d) {
+		dirs = append([]string{d}, dirs...)
+		if d == top || filepath.Dir(d) == d {
+			break
+		}
+	}
+	var chain []ignoreList
+	for i, d := range dirs {
+		if l := ig.load(d, i == 0 && ig.git); len(l.rules) > 0 {
+			chain = append(chain, l)
+		}
+	}
+	ig.chains[root] = chain
+	return ig
+}
+
+// load reads a folder's ignore files; top is the git repository's own
+// folder, whose .git/info/exclude counts too.
+func (ig *ignorer) load(dir string, top bool) ignoreList {
+	var names []string
+	if top {
+		names = append(names, filepath.Join(".git", "info", "exclude"))
+	}
+	if ig.git {
+		names = append(names, ".gitignore")
+	}
+	names = append(names, ".ignore", ".rgignore")
+	l := ignoreList{dir: dir}
+	for _, n := range names {
+		if b, err := os.ReadFile(filepath.Join(dir, n)); err == nil {
+			l.rules = append(l.rules, parseIgnore(string(b))...)
+		}
+	}
+	return l
+}
+
+// enter notes a folder the search walks into, with its own ignore files.
+func (ig *ignorer) enter(dir string) {
+	if ig == nil {
+		return
+	}
+	chain := ig.chains[filepath.Dir(dir)]
+	if l := ig.load(dir, false); len(l.rules) > 0 {
+		chain = append(chain[:len(chain):len(chain)], l)
+	}
+	ig.chains[dir] = chain
+}
+
+// ignored reports whether the ignore files leave p out; the last rule that
+// matches decides.
+func (ig *ignorer) ignored(p string, isDir bool) bool {
+	if ig == nil {
+		return false
+	}
+	out := false
+	for _, l := range ig.chains[filepath.Dir(p)] {
+		rel, err := filepath.Rel(l.dir, p)
+		if err != nil {
+			continue
+		}
+		rel = filepath.ToSlash(rel)
+		for _, r := range l.rules {
+			if (!r.dirOnly || isDir) && r.re.MatchString(rel) {
+				out = !r.negate
+			}
+		}
+	}
+	return out
+}
+
+// parseIgnore reads the lines of an ignore file in the .gitignore format.
+func parseIgnore(text string) []ignoreRule {
+	var rules []ignoreRule
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		for strings.HasSuffix(line, " ") && !strings.HasSuffix(line, `\ `) {
+			line = line[:len(line)-1]
+		}
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		var r ignoreRule
+		switch {
+		case line[0] == '!':
+			r.negate, line = true, line[1:]
+		case strings.HasPrefix(line, `\!`), strings.HasPrefix(line, `\#`):
+			line = line[1:]
+		}
+		if strings.HasSuffix(line, "/") {
+			r.dirOnly, line = true, strings.TrimRight(line, "/")
+		}
+		if line == "" {
+			continue
+		}
+		// A pattern with a slash before its end is from the file's folder;
+		// one without matches at any depth.
+		if strings.Contains(line, "/") {
+			line = strings.TrimPrefix(line, "/")
+		} else {
+			line = "**/" + line
+		}
+		re, err := ignoreRegexp(line)
+		if err != nil {
+			continue
+		}
+		r.re = re
+		rules = append(rules, r)
+	}
+	return rules
+}
+
+// ignoreRegexp turns a .gitignore pattern into a regexp for a slash
+// separated path: * and ? never match a slash, ** matches any folders.
+func ignoreRegexp(pat string) (*regexp.Regexp, error) {
+	var b strings.Builder
+	b.WriteString("^")
+	for i := 0; i < len(pat); i++ {
+		c := pat[i]
+		atStart := i == 0 || pat[i-1] == '/'
+		switch {
+		case c == '*' && atStart && strings.HasPrefix(pat[i:], "**/"):
+			b.WriteString("(?:.*/)?")
+			i += 2
+		case c == '*' && atStart && pat[i:] == "**":
+			b.WriteString(".*")
+			i++
+		case c == '*':
+			b.WriteString("[^/]*")
+		case c == '?':
+			b.WriteString("[^/]")
+		case c == '\\' && i+1 < len(pat):
+			i++
+			b.WriteString(regexp.QuoteMeta(pat[i : i+1]))
+		case c == '[':
+			j := i + 1
+			if j < len(pat) && (pat[j] == '!' || pat[j] == '^') {
+				j++
+			}
+			if j < len(pat) && pat[j] == ']' {
+				j++
+			}
+			for j < len(pat) && pat[j] != ']' {
+				j++
+			}
+			if j >= len(pat) {
+				b.WriteString(`\[`)
+				continue
+			}
+			body := pat[i+1 : j]
+			b.WriteString("[")
+			if body[0] == '!' || body[0] == '^' {
+				b.WriteString("^/")
+				body = body[1:]
+			}
+			for k := 0; k < len(body); k++ {
+				if strings.IndexByte(`\[]^`, body[k]) >= 0 {
+					b.WriteByte('\\')
+				}
+				b.WriteByte(body[k])
+			}
+			b.WriteString("]")
+			i = j
+		default:
+			b.WriteString(regexp.QuoteMeta(pat[i : i+1]))
+		}
+	}
+	b.WriteString("$")
+	return regexp.Compile(b.String())
 }
