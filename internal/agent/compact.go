@@ -212,13 +212,14 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 		}
 	}
 	// One long request (many steps on one task) has no later user message
-	// to cut at: cut before one of its steps instead, so a tool call is never
-	// parted from its result, and carry the request over word for word.
-	if cut <= 0 {
-		keep = 0
-		for i := len(msgs) - 1; i > 0; i-- {
-			keep += tok(msgChars(msgs[i]))
-			if keep > keepMax && msgs[i].Role == "assistant" {
+	// to cut at, or only its own, which would keep the whole long turn and
+	// free nothing: cut before one of its steps instead, so a tool call is
+	// never parted from its result, and carry the request over word for word.
+	if cut <= 0 || keep > 2*keepMax {
+		k := 0
+		for i := len(msgs) - 1; i > max(cut, 0); i-- {
+			k += tok(msgChars(msgs[i]))
+			if k > keepMax && msgs[i].Role == "assistant" {
 				cut = i
 				break
 			}

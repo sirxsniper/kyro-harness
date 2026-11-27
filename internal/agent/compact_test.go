@@ -434,3 +434,54 @@ func TestSummaryFallsBackToPlainText(t *testing.T) {
 	}
 	t.Fatal("the plain-text summary must be used")
 }
+
+// The same long request as TestCompactionInsideOneLongRequest, but as the
+// second message of the session: cutting at the request's own message would
+// keep the whole long turn and free nothing, so the cut falls inside it.
+func TestCompactionInsideALongRequestAfterTheFirst(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeSized(t, []string{
+		"Hello.",
+		call("read_file", map[string]string{"file_path": "a.txt"}),
+		call("read_file", map[string]string{"file_path": "b.txt"}),
+		call("read_file", map[string]string{"file_path": "c.txt"}),
+		call("read_file", map[string]string{"file_path": "d.txt"}),
+		"The tables are read.",
+	}, &seen)
+	defer srv.Close()
+	ui := &recUI{}
+	a, root := newTestAgent(t, srv.URL, permission.Auto, ui, true)
+	a.SetContextLimit(9000)
+	for _, f := range []string{"a", "b", "c", "d"} {
+		line := strings.Repeat(f+"-row ", 12) + "\n"
+		os.WriteFile(filepath.Join(root, f+".txt"), []byte("MARKER-"+f+"\n"+strings.Repeat(line, 110)), 0o644)
+	}
+	if err := a.Run(t.Context(), "hi"); err != nil {
+		t.Fatal(err)
+	}
+	task := "Read a.txt, b.txt, c.txt and d.txt and tell me what the tables hold."
+	if err := a.Run(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
+	last := seen[len(seen)-1]
+	all := ""
+	for _, m := range last {
+		all += fmt.Sprint(m.Content)
+	}
+	if strings.Contains(all, "MARKER-a") {
+		t.Fatalf("compaction freed nothing: the last of %d requests still holds a.txt", len(seen))
+	}
+	var after []provider.Message // the first request after a summary
+	for i, msgs := range seen {
+		if strings.Contains(fmt.Sprint(msgs[len(msgs)-1].Content), "Summarise the conversation") && i+1 < len(seen) {
+			after = seen[i+1]
+			break
+		}
+	}
+	if after == nil || !strings.Contains(fmt.Sprint(after[1].Content), "[The request being worked on, word for word]\n"+task) {
+		t.Fatalf("the request must be carried over word for word: %v", after)
+	}
+	if !strings.Contains(all, "MARKER-d") && !strings.Contains(all, "d-row") {
+		t.Fatal("the work must carry on after compacting")
+	}
+}
