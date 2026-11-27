@@ -352,3 +352,18 @@ func TestStoppedAgentsReadAsStopped(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// A message the screen takes back (Alt+Up, or when the turn stops) was
+// never read by the model, so it is not what the user said in this turn:
+// stop_workflow reads that as the user's permission.
+func TestTakenBackIsNotTheUsersWords(t *testing.T) {
+	a := New(Config{Root: t.TempDir()}, &recUI{})
+	a.inboxMu.Lock()
+	a.words = []string{"build the login page"}
+	a.inboxMu.Unlock()
+	a.Tell("stop the workflow")
+	_ = a.TakeInbox()
+	if strings.Contains(a.userWords(), "stop") {
+		t.Fatalf("a message taken back counts as the user's words: %q", a.userWords())
+	}
+}
