@@ -45,3 +45,30 @@ func TestKeyState(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// --effort is for the session only: a later save (a mode change, a model
+// picked) must not make it the default.
+func TestEffortFlagIsNotSaved(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	s, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := effortFor(s, "low")
+	if err != nil || got != "low" || s.Effort != "xhigh" {
+		t.Fatalf("effort %q (%v); settings now say %q", got, err, s.Effort)
+	}
+	s.Mode = "auto"
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := config.Load(); again.Effort != "xhigh" {
+		t.Fatalf("the flag was saved: %q", again.Effort)
+	}
+	if got, _ := effortFor(s, ""); got != "xhigh" {
+		t.Fatalf("without the flag: %q", got)
+	}
+	if _, err := effortFor(s, "huge"); err == nil {
+		t.Fatal("an unknown level is refused")
+	}
+}

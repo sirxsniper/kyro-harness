@@ -186,11 +186,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if *effort != "" {
-		if _, ok := provider.EffortRank[*effort]; !ok && *effort != "off" {
-			return fmt.Errorf("unknown reasoning level %q (none, low, medium, high, xhigh, max; the model may offer fewer)", *effort)
-		}
-		s.Effort = *effort // this session only; nothing is saved unless changed in /settings
+	// --effort is for this session only: it goes to the agent, never into
+	// the settings a later save writes.
+	sessionEffort, err := effortFor(s, *effort)
+	if err != nil {
+		return err
 	}
 
 	// Folder trust: headless needs it settled up front; the screen asks inside.
@@ -323,7 +323,7 @@ func run() error {
 
 	webClient := web.New(web.Options{ExaKey: config.GetKey(s.ExaKeyName, "EXA_API_KEY")})
 	cfg := agent.Config{
-		Root: root, Main: main, Effort: s.Effort, ContextLimit: s.ContextLimit,
+		Root: root, Main: main, Effort: sessionEffort, ContextLimit: s.ContextLimit,
 		Mode: permMode, Rules: permission.Rules{Allow: rules.Allow, Ask: rules.Ask, Deny: rules.Deny},
 		AllowDisasters: s.AllowDisasters, Web: webClient,
 		Snap: snapshot.Open(root, config.Path("snapshots", slug)), Log: log, Commands: cmds,
@@ -478,6 +478,18 @@ func run() error {
 			s.Save()
 		},
 	})
+}
+
+// effortFor is the session's reasoning level: the --effort flag, else the
+// saved one. The settings are not changed.
+func effortFor(s *config.Settings, flagValue string) (string, error) {
+	if flagValue == "" {
+		return s.Effort, nil
+	}
+	if _, ok := provider.EffortRank[flagValue]; !ok && flagValue != "off" {
+		return "", fmt.Errorf("unknown reasoning level %q (none, low, medium, high, xhigh, max; the model may offer fewer)", flagValue)
+	}
+	return flagValue, nil
 }
 
 func parseModelFlag(v string, s *config.Settings) config.ModelRef {
