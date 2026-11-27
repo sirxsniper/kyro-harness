@@ -257,6 +257,9 @@ func (c *Checker) Tool(name string, args map[string]any) Verdict {
 	if name == "try_checks" {
 		return c.tryChecks(args)
 	}
+	if lines := checkLines(name, args); len(lines) > 0 {
+		return c.judgeChecks(name, lines)
+	}
 	tc := c.judgeTool(name, args)
 	v := Verdict{Category: tc.cat, Reason: tc.reason, Detail: tc.detail}
 	switch {
@@ -655,18 +658,102 @@ func (c *Checker) Pattern(tool string, args map[string]any) string {
 	return Pattern(tool, args)
 }
 
+// checkLines are the shell lines a verify or workflow call gives to run:
+// verify's checks, and the checks a workflow start or a change of checks
+// sets (every later verify runs those). verify with no checks of its own
+// runs the project's checks only and stays a helper.
+func checkLines(name string, args map[string]any) []string {
+	switch name {
+	case "verify":
+	case "workflow":
+		switch strings.TrimSpace(argString(args, "action")) {
+		case "start", "checks":
+		default:
+			return nil
+		}
+	default:
+		return nil
+	}
+	return listArg(args["checks"])
+}
+
+// listArg reads a list of commands the way the tools may get it: an array
+// (items that are not strings as the tools print them), or a string holding
+// a JSON array or one command. Blank items run nothing and are left out.
+func listArg(v any) []string {
+	var raw []string
+	switch v := v.(type) {
+	case []any:
+		for _, x := range v {
+			if x == nil {
+				continue
+			}
+			if s, ok := x.(string); ok {
+				raw = append(raw, s)
+			} else {
+				raw = append(raw, fmt.Sprint(x))
+			}
+		}
+	case []string:
+		raw = v
+	case string:
+		if err := json.Unmarshal([]byte(v), &raw); err != nil {
+			raw = []string{v}
+		}
+	}
+	var out []string
+	for _, s := range raw {
+		if strings.TrimSpace(s) != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// judgeChecks judges commands a tool runs as shell lines: each exactly as
+// run_shell_command would be, the strictest verdict for all. Deny and ask
+// rules for the tool itself still apply; an allow rule for the tool does
+// not cover the commands, which have rules of their own.
+func (c *Checker) judgeChecks(name string, lines []string) Verdict {
+	worst := Verdict{Decision: Allow, Category: CatShell, Reason: reasonShell}
+	for _, l := range lines {
+		v := c.Shell(l)
+		if rankDecision(v.Decision) > rankDecision(worst.Decision) ||
+			v.Decision == worst.Decision && rank(v.Category) > rank(worst.Category) {
+			worst = v
+		}
+	}
+	switch {
+	case c.matchTool(c.Rules.Deny, name, []string{""}):
+		worst.Decision = Deny
+	case c.matchTool(c.Rules.Ask, name, []string{""}) && worst.Decision == Allow:
+		worst.Decision = AskUser
+	}
+	return worst
+}
+
 // tryChecks judges try_checks as its commands run in its folder: each one
 // as "cd <folder> && <command>", the strictest verdict for all. A folder
 // other than the project, the clean copy of the last commit or one inside
 // the scratch folder is the tool's own refusal; here it is unclear.
 func (c *Checker) tryChecks(args map[string]any) Verdict {
+	lines, refused := c.tryCheckLines(args)
+	if refused != nil {
+		return *refused
+	}
+	return c.judgeChecks("try_checks", lines)
+}
+
+// tryCheckLines are try_checks' commands as the lines it runs, or the
+// verdict when its folder is not one it may use.
+func (c *Checker) tryCheckLines(args map[string]any) ([]string, *Verdict) {
 	pe := c.paths()
 	dir := pe.root
 	switch where := strings.TrimSpace(argString(args, "where")); where {
 	case "", "project", ".":
 	case "head":
 		if pe.scratch == "" {
-			return Verdict{Decision: AskUser, Category: CatUnclear, Reason: reasonUnclear, Detail: where}
+			return nil, &Verdict{Decision: AskUser, Category: CatUnclear, Reason: reasonUnclear, Detail: where}
 		}
 		dir = filepath.Join(pe.scratch, "head")
 	default:
@@ -675,31 +762,15 @@ func (c *Checker) tryChecks(args map[string]any) Verdict {
 			p = filepath.Join(pe.scratch, p)
 		}
 		if pe.scratch == "" || !pe.inScratch(pe.abs(p, "/")) {
-			return Verdict{Decision: AskUser, Category: CatUnclear, Reason: reasonUnclear, Detail: where}
+			return nil, &Verdict{Decision: AskUser, Category: CatUnclear, Reason: reasonUnclear, Detail: where}
 		}
 		dir = p
 	}
-	var checks []string
-	switch v := args["checks"].(type) {
-	case []any:
-		for _, x := range v {
-			if s, ok := x.(string); ok {
-				checks = append(checks, s)
-			}
-		}
-	case []string:
-		checks = v
-	case string:
-		json.Unmarshal([]byte(v), &checks)
+	var lines []string
+	for _, ch := range listArg(args["checks"]) {
+		lines = append(lines, "cd "+shellQuote(dir)+" && "+ch)
 	}
-	worst := Verdict{Decision: Allow, Category: CatShell, Reason: "runs a command"}
-	for _, ch := range checks {
-		v := c.Shell("cd " + shellQuote(dir) + " && " + ch)
-		if rankDecision(v.Decision) > rankDecision(worst.Decision) {
-			worst = v
-		}
-	}
-	return worst
+	return lines, nil
 }
 
 func rankDecision(d Decision) int {

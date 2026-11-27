@@ -123,35 +123,23 @@ func (c *Checker) Remember(tool string, args map[string]any) (rules []string, la
 		rules = append(rules, rule)
 		labels = append(labels, l)
 	}
+	var lines []string
 	switch {
 	case tool == "run_shell_command":
-		line := c.shellLine(args)
-		pe := c.paths()
-		for _, f := range classifyWith(line, pe) {
-			if c.findingDecision(f) == Allow || f.Category == CatDisaster {
-				continue
-			}
-			// An exact command is remembered with the folder it ran in: the
-			// same words run from another folder touch other files, so a
-			// command judged anywhere but the project's root is remembered
-			// as the whole line, its cd included.
-			exact := "run_shell_command(" + normSpace(f.Detail) + ")"
-			if f.cwd != pe.root {
-				exact = "run_shell_command(" + normSpace(line) + ")"
-			}
-			switch f.Category {
-			case CatDelete:
-				if f.inside {
-					add("Kind(delete project)", "deleting files")
-					continue
-				}
-				add(exact, "this exact command")
-			case CatSecrets, CatSystem, CatUnclear:
-				add(exact, "this exact command")
-			default:
-				if k := kindOf(f); k != "" {
-					add("Kind("+string(f.Category)+" "+k+")", "`"+k+"`")
-				}
+		lines = []string{c.shellLine(args)}
+	case tool == "try_checks":
+		lines, _ = c.tryCheckLines(args)
+	default:
+		lines = checkLines(tool, args)
+	}
+	switch {
+	case len(lines) > 0:
+		// Commands a tool runs are remembered as the shell commands they are.
+		for _, l := range lines {
+			n := len(rules)
+			c.rememberLine(l, add)
+			if len(rules) == n {
+				add("run_shell_command("+strings.TrimSpace(l)+")", "this exact action")
 			}
 		}
 	case editTools[tool]:
@@ -168,13 +156,41 @@ func (c *Checker) Remember(tool string, args map[string]any) (rules []string, la
 		}
 	}
 	if len(rules) == 0 {
-		if tool == "run_shell_command" {
-			add("run_shell_command("+strings.TrimSpace(c.shellLine(args))+")", "this exact action")
-		} else {
-			add(c.Pattern(tool, args), "this exact action")
-		}
+		add(c.Pattern(tool, args), "this exact action")
 	}
 	return rules, joinLabels(labels)
+}
+
+// rememberLine adds the rules that cover one shell line's findings.
+func (c *Checker) rememberLine(line string, add func(rule, label string)) {
+	pe := c.paths()
+	for _, f := range classifyWith(line, pe) {
+		if c.findingDecision(f) == Allow || f.Category == CatDisaster {
+			continue
+		}
+		// An exact command is remembered with the folder it ran in: the
+		// same words run from another folder touch other files, so a
+		// command judged anywhere but the project's root is remembered as
+		// the whole line, its cd included.
+		exact := "run_shell_command(" + normSpace(f.Detail) + ")"
+		if f.cwd != pe.root {
+			exact = "run_shell_command(" + normSpace(line) + ")"
+		}
+		switch f.Category {
+		case CatDelete:
+			if f.inside {
+				add("Kind(delete project)", "deleting files")
+				continue
+			}
+			add(exact, "this exact command")
+		case CatSecrets, CatSystem, CatUnclear:
+			add(exact, "this exact command")
+		default:
+			if k := kindOf(f); k != "" {
+				add("Kind("+string(f.Category)+" "+k+")", "`"+k+"`")
+			}
+		}
+	}
 }
 
 // joinLabels says what the rules cover once each: "deleting files and
