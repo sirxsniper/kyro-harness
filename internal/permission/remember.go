@@ -138,7 +138,7 @@ func (c *Checker) Remember(tool string, args map[string]any) (rules []string, la
 		for _, l := range lines {
 			n := len(rules)
 			c.rememberLine(l, add)
-			if len(rules) == n {
+			if len(rules) == n && c.Shell(l).Decision != Allow {
 				add("run_shell_command("+strings.TrimSpace(l)+")", "this exact action")
 			}
 		}

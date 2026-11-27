@@ -1520,7 +1520,7 @@ func (cl *classifier) cd(args []arg, sc *scope, verb string) {
 		}
 		return
 	}
-	if !target.known && cl.tempUse(target.word) {
+	if !target.known && (cl.tempUse(target.word) || cl.quotedMktemp(target.word)) {
 		// A throwaway folder, or nothing (cd "" stays put): whatever is
 		// then written relative lands there or where the shell already is,
 		// so paths go on resolving from here.
@@ -1540,6 +1540,20 @@ func (cl *classifier) cd(args []arg, sc *scope, verb string) {
 		return
 	}
 	sc.cwd, sc.known = abs, true
+}
+
+// quotedMktemp reports a word that is exactly "$(mktemp …)": a new folder,
+// or nothing when mktemp fails (cd "" stays put). Not when the line could
+// make mktemp something else.
+func (cl *classifier) quotedMktemp(w *syntax.Word) bool {
+	if w == nil || len(w.Parts) != 1 || cl.scan == nil || cl.scan.poisoned || cl.scan.sets["PATH"] > 0 {
+		return false
+	}
+	if _, ok := w.Parts[0].(*syntax.DblQuoted); !ok {
+		return false
+	}
+	ok, _ := cl.mktempSubst(w)
+	return ok
 }
 
 // baseName is the command name used for matching: the last path element,

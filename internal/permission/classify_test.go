@@ -571,6 +571,7 @@ func TestWritesTheCheckerCannotRead(t *testing.T) {
 		`echo ~ | xargs -I{} touch {}/.bashrc`,
 		`ls | xargs -I{} sh -c 'echo x > {}'`,
 		`d=$(mktemp -p /nonexistent); echo x >> "$d/home/tester/.bashrc"`,
+		`cd $(mktemp -d) && git init`,
 	}
 	for _, cmd := range ask {
 		if v := checker(Auto, Rules{}).Shell(cmd); v.Decision != AskUser {
@@ -591,6 +592,7 @@ func TestWritesTheCheckerCannotRead(t *testing.T) {
 		`f=$(mktemp); echo x > "$f"`,
 		`d=$(mktemp -d); echo x > "$d/a.txt"`,
 		`d=$(mktemp -d); cd "$d" && echo x > a.txt`,
+		`cd "$(mktemp -d)" && git init && echo x > a.txt`,
 		`pushd build && echo x > out.txt && popd && echo y > top.txt`,
 		`sort -o out.txt in.txt`,
 		`grep -rl foo src | xargs sed -i s/foo/bar/`,
