@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -11,22 +12,40 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
-// ProjectNotes reads the project's instruction file: KYRO.md, or AGENTS.md /
-// CLAUDE.md when there is no KYRO.md. Also ~/.kyro/KYRO.md for every project.
+// ProjectNotes reads the project's instructions: KYRO.md (Kyro's own) and
+// AGENTS.md (the shared one), both when both are there, KYRO.md first; and
+// ~/.kyro/KYRO.md for every project. Comments (<!-- -->) are left out.
 func ProjectNotes(root, userFile string) (name, text string, userText string) {
 	if b, err := os.ReadFile(userFile); err == nil {
-		userText = strings.TrimSpace(string(b))
+		userText = StripNoteComments(string(b))
 	}
-	for _, n := range []string{"KYRO.md", "AGENTS.md", "CLAUDE.md"} {
-		if b, err := os.ReadFile(filepath.Join(root, n)); err == nil {
-			t := strings.TrimSpace(string(b))
-			if len(t) > 40000 {
-				t = t[:40000] + "\n[cut]"
-			}
-			return n, t, userText
+	var names, parts []string
+	for _, n := range []string{"KYRO.md", "AGENTS.md"} {
+		b, err := os.ReadFile(filepath.Join(root, n))
+		if err != nil {
+			continue
 		}
+		t := StripNoteComments(string(b))
+		if t == "" {
+			continue
+		}
+		if len(t) > 40000 {
+			t = t[:40000] + "\n[cut]"
+		}
+		if len(parts) > 0 {
+			t = "## From " + n + "\n" + t
+		}
+		names, parts = append(names, n), append(parts, t)
 	}
-	return "", "", userText
+	return strings.Join(names, " + "), strings.Join(parts, "\n\n"), userText
+}
+
+var reNoteComment = regexp.MustCompile(`(?s)<!--.*?-->`)
+
+// StripNoteComments leaves out an instruction file's comments (the hints
+// Kyro writes into a new one), and trims it.
+func StripNoteComments(s string) string {
+	return strings.TrimSpace(reNoteComment.ReplaceAllString(s, ""))
 }
 
 // ChecksFromNotes reads a "## Checks" list from KYRO.md.

@@ -161,6 +161,8 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.cmdExport(args)
 	case "memory":
 		return m.cmdMemory()
+	case "instructions":
+		return m.cmdInstructions()
 	case "mcp", "skills", "hooks", "plugins":
 		return m.extView(name)
 	case "jobs":

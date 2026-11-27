@@ -789,6 +789,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Sequence(cmds...)
 	case firstMsg:
 		return m, m.sendFirst(msg.text)
+	case instrEditedMsg:
+		return m, m.instrEdited(msg)
 	case editorDoneMsg:
 		return m, m.editorDone(msg)
 	case asideDoneMsg:
@@ -1576,7 +1578,8 @@ var sessionCommands = []menuItem{
 	{"search", "Find words in this conversation", "SESSION"},
 	{"resume", "Open an earlier session", "SESSION"},
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},
-	{"memory", "What Kyro remembers: add, change, delete", "PROJECT"}, {"jobs", "Background jobs and agents", "PROJECT"},
+	{"memory", "What Kyro remembers: add, change, delete", "PROJECT"},
+	{"instructions", "Your instructions and the project's (KYRO.md): add, edit, show", "PROJECT"}, {"jobs", "Background jobs and agents", "PROJECT"},
 	{"mcp", "MCP servers and their tools", "PROJECT"}, {"skills", "Skills", "PROJECT"}, {"hooks", "Hooks", "PROJECT"},
 	{"plugins", "Plugins and what each adds", "PROJECT"},
 	{"help", "Keys and commands", "PROJECT"},

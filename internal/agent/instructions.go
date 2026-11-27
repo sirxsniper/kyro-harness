@@ -9,14 +9,14 @@ import (
 	"time"
 )
 
-// Instruction files: the project's own (KYRO.md, or AGENTS.md / CLAUDE.md),
+// Instruction files: the project's own (KYRO.md and AGENTS.md),
 // those of the folders above it up to the top of its repository (a project
 // inside a larger repository follows the repository's rules too), and those
 // of folders inside it, given to the model when its work first reaches one.
 // An edited instruction file is read again at the next message.
 
 // notesNames are the instruction files a folder may have, the first found used.
-var notesNames = []string{"KYRO.md", "AGENTS.md", "CLAUDE.md"}
+var notesNames = []string{"KYRO.md", "AGENTS.md"}
 
 const notesMax = 40000
 
@@ -24,7 +24,10 @@ const notesMax = 40000
 func folderNotes(dir string) (string, string) {
 	for _, n := range notesNames {
 		if b, err := os.ReadFile(filepath.Join(dir, n)); err == nil {
-			t := strings.TrimSpace(string(b))
+			t := StripNoteComments(string(b))
+			if t == "" {
+				continue
+			}
 			if len(t) > notesMax {
 				t = t[:notesMax] + "\n[cut]"
 			}

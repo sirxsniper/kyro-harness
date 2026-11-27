@@ -548,3 +548,38 @@ func MoveProjectData(root string) {
 	}
 	move(Path("approvals", old+".json"), Path("approvals", now+".json"))
 }
+
+// userNotesHint is what a new ~/.kyro/KYRO.md holds: a comment only, so the
+// model reads nothing until something is written.
+const userNotesHint = `<!--
+Your instructions to Kyro for every project: how you like to work, your
+languages and tools, what Kyro should always or never do. Kyro reads
+everything outside comments like this one. Add to it here, with
+/instructions, or by asking Kyro (it asks you before it changes this file).
+-->
+`
+
+// ProjectNotesHint is what a project's new KYRO.md starts with.
+const ProjectNotesHint = `# Project instructions
+
+<!--
+What Kyro should know about this project: how to build and run it, its
+conventions, what to leave alone. A "## Checks" list sets the commands Kyro
+runs to check its changes. Kyro reads everything outside comments like
+this one, and asks you before it changes this file.
+-->
+`
+
+// EnsureFiles makes Kyro's own files and folders when they are missing:
+// your instructions for every project (~/.kyro/KYRO.md) and the folders for
+// your own agents, commands and skills. Nothing there is ever replaced.
+func EnsureFiles() {
+	os.MkdirAll(Dir(), 0o700)
+	for _, d := range []string{"agents", "commands", "skills"} {
+		os.MkdirAll(Path(d), 0o700)
+	}
+	p := Path("KYRO.md")
+	if _, err := os.Stat(p); os.IsNotExist(err) {
+		os.WriteFile(p, []byte(userNotesHint), 0o600)
+	}
+}

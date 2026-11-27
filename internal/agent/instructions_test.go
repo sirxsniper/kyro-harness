@@ -19,9 +19,9 @@ func TestParentNotesUpToTheRepositoryTop(t *testing.T) {
 	os.WriteFile(filepath.Join(top, "AGENTS.md"), []byte("Use pnpm, never npm."), 0o644)
 	proj := filepath.Join(top, "apps", "web")
 	os.MkdirAll(proj, 0o755)
-	os.WriteFile(filepath.Join(top, "apps", "CLAUDE.md"), []byte("Apps share one tsconfig."), 0o644)
+	os.WriteFile(filepath.Join(top, "apps", "KYRO.md"), []byte("Apps share one tsconfig."), 0o644)
 	got := ParentNotes(proj)
-	if !strings.Contains(got, "From ../../AGENTS.md") || !strings.Contains(got, "Use pnpm") || !strings.Contains(got, "From ../CLAUDE.md") {
+	if !strings.Contains(got, "From ../../AGENTS.md") || !strings.Contains(got, "Use pnpm") || !strings.Contains(got, "From ../KYRO.md") {
 		t.Fatalf("%q", got)
 	}
 	if strings.Index(got, "pnpm") > strings.Index(got, "tsconfig") {
@@ -140,5 +140,23 @@ func TestFolderInstructionsAreNotCutWithALongResult(t *testing.T) {
 	}
 	if strings.Contains(got, "characters cut") {
 		t.Fatal("nothing of the file or the instructions is cut")
+	}
+}
+
+// KYRO.md and AGENTS.md both count, KYRO.md first; CLAUDE.md is not
+// Kyro's and is not read; comments (the hints in a new file) are left out.
+func TestProjectInstructionFiles(t *testing.T) {
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "KYRO.md"), []byte("# Project instructions\n<!-- hint for people -->\nUse tabs."), 0o644)
+	os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("Run make test."), 0o644)
+	os.WriteFile(filepath.Join(root, "CLAUDE.md"), []byte("CLAUDE-ONLY"), 0o644)
+	user := filepath.Join(t.TempDir(), "KYRO.md")
+	os.WriteFile(user, []byte("<!-- only a hint -->\n"), 0o644)
+	name, text, userText := ProjectNotes(root, user)
+	if name != "KYRO.md + AGENTS.md" || !strings.Contains(text, "Use tabs.") || !strings.Contains(text, "## From AGENTS.md\nRun make test.") {
+		t.Fatalf("%q %q", name, text)
+	}
+	if strings.Contains(text, "hint for people") || strings.Contains(text, "CLAUDE-ONLY") || userText != "" {
+		t.Fatalf("comments and CLAUDE.md are left out: %q / %q", text, userText)
 	}
 }

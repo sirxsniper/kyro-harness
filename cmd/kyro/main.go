@@ -305,6 +305,7 @@ func run() error {
 	}
 
 	config.MoveProjectData(root) // Windows: from the slug of the case it was first typed in
+	config.EnsureFiles()         // Kyro's own files, made once
 	slug := config.ProjectSlug(root)
 	memDir := config.Path("memory", slug)
 	var memory []string // read again by every load, /reload too

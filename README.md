@@ -196,6 +196,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/export` | Saves the conversation as Markdown; `/export html` as a page that opens in any browser, tool calls folded, dark and light. |
 | `/search` | Finds words in this conversation and shows the message again. Each of your messages also carries a prompt mark, so Windows Terminal, iTerm2, WezTerm and kitty jump between them with their own keys. |
 | `/memory` | What Kyro remembers about this project and you: add a memory, change one or delete one. The model sees the change at once. |
+| `/instructions` | Your instructions for every project (`~/.kyro/KYRO.md`) and this project's (`KYRO.md`): add a line, open the file in your editor, or show what Kyro reads. A project's KYRO.md is made the first time you add to it. |
 | `/jobs`, `/mcp`, `/skills`, `/hooks`, `/plugins` | What is loaded and running. `/jobs stop 3` stops one job or agent, `/jobs stop all` every one running. |
 | `/help` | Keys and commands. |
 | `/exit` | Quits (also `/quit`). |
@@ -466,8 +467,8 @@ changelog/
 | --- | --- |
 | `~/.kyro/settings.json` | Servers, model, default mode, rules, MCP servers, hooks, theme, status line. |
 | `~/.kyro/themes/` | Your own colour themes. |
-| `~/.kyro/KYRO.md` | Your instructions for every project. |
-| `KYRO.md` (or `AGENTS.md`, `CLAUDE.md`) | The project's instructions. A `## Checks` list sets what verify runs. Those of the folders above it, up to the top of its repository, count too; a folder inside the project with its own reaches the model when work first reaches that folder. An edited one is read again at your next message. |
+| `~/.kyro/KYRO.md` | Your instructions for every project, made on the first run. |
+| `KYRO.md`, and `AGENTS.md` beside it | The project's instructions (both are read when both are there, KYRO.md first; comments are not). A `## Checks` list sets what verify runs. Those of the folders above it, up to the top of its repository, count too; a folder inside the project with its own reaches the model when work first reaches that folder. An edited one is read again at your next message. |
 | `.kyro/settings.json`, `.kyro/settings.local.json` | The project's rules, MCP servers and hooks. |
 | `.kyro/commands/`, `.kyro/skills/`, `.kyro/guides/` | The project's commands, skills and guides. |
 | `.agents/skills/` | Skills in the shared `.agents` folder, read too in a trusted folder (Kyro's own win when names clash). |
