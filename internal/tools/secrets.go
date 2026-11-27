@@ -395,9 +395,36 @@ printf '%s\n' "$v"
 
 var askpassMu sync.Mutex
 
+// AskpassExe, when set, is the program ssh, sudo and git run instead of
+// the script: Kyro itself, which answers as the script does when it is
+// started with AskpassEnv set (see Askpass). Windows needs it: its own ssh
+// runs programs, not shell scripts.
+var AskpassExe string
+
+// AskpassEnv marks a Kyro started to answer a password question.
+const AskpassEnv = "KYRO_ASKPASS_ANSWER"
+
+// Askpass is the answer to an askpass question (the prompt is the program's
+// one argument): the kept secret KYRO_ASKPASS names, for a password or
+// passphrase question only; false gives no answer.
+func Askpass(prompt string, getenv func(string) string) (string, bool) {
+	if !strings.Contains(prompt, "assword") && !strings.Contains(prompt, "assphrase") && !strings.Contains(prompt, "PIN") {
+		return "", false
+	}
+	name := getenv("KYRO_ASKPASS")
+	if !regexp.MustCompile(`^` + SecretPrefix + `[0-9]{1,2}$`).MatchString(name) {
+		return "", false
+	}
+	v := getenv(name)
+	return v, v != ""
+}
+
 // askpassScript writes the askpass program into the scratch folder once and
-// returns its path ("" when it cannot be written).
+// returns its path ("" when it cannot be written), or AskpassExe.
 func askpassScript(scratch string) string {
+	if AskpassExe != "" {
+		return AskpassExe
+	}
 	if scratch == "" {
 		return ""
 	}
@@ -423,6 +450,9 @@ func commandEnv(scratch string, s *Secrets, command string, extra ...string) []s
 	e := append(os.Environ(), "KYRO=1", "NO_COLOR=1", "TERM=dumb", "GIT_PAGER=cat", "PAGER=cat", "GIT_TERMINAL_PROMPT=0", "KYRO_TMP="+scratch)
 	if p := askpassScript(scratch); p != "" {
 		e = append(e, "SSH_ASKPASS="+p, "SSH_ASKPASS_REQUIRE=force", "SUDO_ASKPASS="+p)
+		if p == AskpassExe {
+			e = append(e, AskpassEnv+"=1")
+		}
 	}
 	e = append(e, extra...)
 	return append(e, s.EnvFor(command)...)

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -29,6 +30,19 @@ import (
 )
 
 func main() {
+	if os.Getenv(tools.AskpassEnv) == "1" && len(os.Args) == 2 {
+		// Started by ssh, sudo or git to answer a password question.
+		if v, ok := tools.Askpass(os.Args[1], os.Getenv); ok {
+			fmt.Println(v)
+			os.Exit(0)
+		}
+		os.Exit(1)
+	}
+	if runtime.GOOS == "windows" {
+		if exe, err := os.Executable(); err == nil {
+			tools.AskpassExe = exe
+		}
+	}
 	if len(os.Args) > 1 {
 		if cmd, ok := subcommand(os.Args[1], os.Args[2:]); ok {
 			exit(cmd())

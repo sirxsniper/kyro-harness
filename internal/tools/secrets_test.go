@@ -176,3 +176,24 @@ func TestExpandPutsValuesWhereNamesAre(t *testing.T) {
 		t.Fatalf("%#v", args)
 	}
 }
+
+func TestAskpassAnswer(t *testing.T) {
+	env := map[string]string{"KYRO_ASKPASS": "KYRO_SECRET_1", "KYRO_SECRET_1": "Hunter2!x", "HOME": "/home/x"}
+	get := func(k string) string { return env[k] }
+	if v, ok := Askpass("dc@10.0.0.5's password: ", get); !ok || v != "Hunter2!x" {
+		t.Fatalf("%q %v", v, ok)
+	}
+	if _, ok := Askpass("Are you sure you want to continue connecting (yes/no/[fingerprint])? ", get); ok {
+		t.Fatal("a fingerprint question gets no answer")
+	}
+	env["KYRO_ASKPASS"] = "HOME"
+	if _, ok := Askpass("Password: ", get); ok {
+		t.Fatal("only a kept secret is given")
+	}
+	defer func(old string) { AskpassExe = old }(AskpassExe)
+	AskpassExe = `C:\Users\dc\.kyro\bin\kyro.exe`
+	e := strings.Join(commandEnv(t.TempDir(), nil, "ssh h"), "\n")
+	if !strings.Contains(e, "SSH_ASKPASS="+AskpassExe) || !strings.Contains(e, AskpassEnv+"=1") {
+		t.Fatalf("Kyro itself answers where it is set:\n%s", e)
+	}
+}
