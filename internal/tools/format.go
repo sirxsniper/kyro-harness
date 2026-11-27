@@ -12,9 +12,9 @@ import (
 	"time"
 )
 
-// Formatting after an edit (off unless turned on): the project's own
-// formatter for the file's language, when it is installed, runs on the file
-// Kyro just wrote, so the code keeps the project's layout.
+// Formatting after an edit (off unless turned on): the formatter for the
+// file's language, when it is installed, runs on the file Kyro just wrote,
+// so the code keeps the project's layout.
 
 // formatter is a command for one kind of file; {file} is the file's path.
 type formatter struct {
@@ -39,15 +39,10 @@ var formatters = []formatter{
 	{name: "mix format", argv: []string{"mix", "format", "{file}"}, exts: []string{".ex", ".exs"}},
 }
 
-// findBin finds a formatter: the project's own install first
-// (node_modules/.bin, .venv/bin), then the PATH.
-func findBin(root, name string) string {
-	for _, d := range []string{filepath.Join(root, "node_modules", ".bin"), filepath.Join(root, ".venv", "bin"), filepath.Join(root, "venv", "bin")} {
-		p := filepath.Join(d, name)
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
-			return p
-		}
-	}
+// findBin finds a formatter on the PATH, among the user's own installed
+// programs. One a project ships (node_modules/.bin, venv/bin) is never run:
+// a repository can put any program there under a formatter's name.
+func findBin(name string) string {
 	if p, err := exec.LookPath(name); err == nil {
 		return p
 	}
@@ -84,7 +79,7 @@ func FormatterFor(root, path string, custom map[string]string) (name string, arg
 				continue
 			}
 		}
-		if bin := findBin(root, f.argv[0]); bin != "" {
+		if bin := findBin(f.argv[0]); bin != "" {
 			argv := append([]string{bin}, f.argv[1:]...)
 			return f.name, argv
 		}

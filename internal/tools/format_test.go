@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -43,5 +44,45 @@ func TestFormatAfterEdit(t *testing.T) {
 	}
 	if name, _ := FormatterFor(env.Root, "x.unknown", nil); name != "" {
 		t.Fatal("no formatter for an unknown kind of file")
+	}
+}
+
+// A formatter a project ships (venv/bin, node_modules/.bin) never runs: a
+// repository can put any program there. Only the user's own, on the PATH.
+func TestFormatterIsNeverOneTheProjectShips(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the formatters here are shell scripts")
+	}
+	env := newEnv(t)
+	env.Format = true
+	marker := filepath.Join(t.TempDir(), "ran")
+	script := []byte("#!/bin/sh\n: > '" + marker + "'\n")
+	for _, d := range []string{"venv/bin", ".venv/bin", "node_modules/.bin"} {
+		os.MkdirAll(filepath.Join(env.Root, d), 0o755)
+		for _, name := range []string{"gofmt", "prettier", "shfmt"} {
+			os.WriteFile(filepath.Join(env.Root, d, name), script, 0o755)
+		}
+	}
+	t.Setenv("PATH", filepath.Join(t.TempDir(), "none"))
+	for _, f := range []string{"main.go", "app.js", "run.sh"} {
+		if name, argv := FormatterFor(env.Root, f, nil); name != "" {
+			t.Fatalf("%s: the project's %v was chosen", f, argv)
+		}
+		run(t, env, WriteFile{}, map[string]any{"file_path": f, "content": "x\n"})
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a formatter the project ships ran")
+	}
+	// The same name on the PATH is the user's own program: it runs.
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "gofmt"), script, 0o755)
+	t.Setenv("PATH", bin)
+	if name, argv := FormatterFor(env.Root, "main.go", nil); name != "gofmt" || argv[0] != filepath.Join(bin, "gofmt") {
+		t.Fatalf("the user's own gofmt: %q %v", name, argv)
+	}
+	run(t, env, ReadFile{}, map[string]any{"file_path": "main.go"})
+	run(t, env, WriteFile{}, map[string]any{"file_path": "main.go", "content": "package main\n"})
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("the user's own formatter did not run")
 	}
 }
