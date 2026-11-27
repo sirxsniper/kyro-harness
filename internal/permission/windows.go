@@ -671,6 +671,9 @@ func (cl *classifier) winDelete(base string, raws []string, sc *scope) result {
 		case !ok:
 			r.inside, scratch = false, false
 		default:
+			if cl.pe.kyroDeleteHit(c) {
+				return result{cat: CatKyroDelete}
+			}
 			if cl.winCriticalTarget(c) {
 				return result{cat: CatDisaster}
 			}

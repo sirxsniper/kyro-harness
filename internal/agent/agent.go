@@ -153,6 +153,7 @@ type Config struct {
 	Checks         []string
 	MemDir         string
 	SessionsDir    string // this project's saved sessions
+	KyroHome       string // Kyro's own folder (~/.kyro): its files are asked about every time
 	Format         bool   // format each file written, with the project's formatter
 	MCPTools       string // MCP tools in the model's list: "auto" (default), "direct" or "on_demand"
 	// Conv names this conversation for the server's turn order ("main" when
@@ -289,7 +290,7 @@ func New(cfg Config, ui UI) *Agent {
 		ui:      ui,
 		reg:     tools.NewRegistry(builtinTools(cfg)...),
 		state:   tools.NewState(),
-		checker: &permission.Checker{Root: cfg.Root, Home: home, Mode: cfg.Mode, Scratch: tools.ScratchPath(cfg.TmpDir),
+		checker: &permission.Checker{Root: cfg.Root, Home: home, Mode: cfg.Mode, Scratch: tools.ScratchPath(cfg.TmpDir), KyroHome: cfg.KyroHome,
 			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}},
 		perm: &sync.RWMutex{},
 	}

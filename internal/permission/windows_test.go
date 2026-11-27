@@ -196,7 +196,7 @@ func TestWindowsPathForms(t *testing.T) {
 		{"write_file", `c:\users\tester\PROJ\src\a.go`, CatEdit},
 		{"write_file", `src\a.go`, CatEdit},
 		{"write_file", `C:\Users\tester\.bashrc`, CatSystem},
-		{"write_file", `C:\Users\tester\proj\.KYRO\settings.json`, CatSystem},
+		{"write_file", `C:\Users\tester\proj\.KYRO\settings.json`, CatKyro},
 	} {
 		if v := auto.Tool(c.tool, map[string]any{"file_path": c.path}); v.Category != c.cat {
 			t.Errorf("%s %s: got %s, want %s", c.tool, c.path, v.Category, c.cat)

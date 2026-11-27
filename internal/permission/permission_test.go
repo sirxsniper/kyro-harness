@@ -1,6 +1,7 @@
 package permission
 
 import (
+	"strings"
 	"os"
 	"path/filepath"
 	"testing"
@@ -704,7 +705,13 @@ func TestKyroAndGitSettingsAsk(t *testing.T) {
 	} {
 		for _, tool := range []string{"write_file", "edit"} {
 			v := checker(Auto, Rules{}).Tool(tool, map[string]any{"file_path": p})
-			if v.Decision != AskUser || v.Category != CatSystem || v.Reason != "changes Kyro's or git's settings" {
+			// Kyro's own files ask every time (CatKyro); the shared
+			// instruction files and git's ask in Auto (CatSystem).
+			want := CatSystem
+			if strings.HasPrefix(p, ".kyro/") || strings.HasPrefix(p, "/work/proj/.kyro/") || p == "KYRO.md" {
+				want = CatKyro
+			}
+			if v.Decision != AskUser || v.Category != want {
 				t.Errorf("%s %s: %+v", tool, p, v)
 			}
 		}
@@ -736,7 +743,7 @@ func TestKyroAndGitSettingsAsk(t *testing.T) {
 			t.Errorf("Auto should ask for %q: %+v", cmd, v)
 		}
 	}
-	if v := checker(Auto, Rules{}).Shell(`echo x > .kyro/settings.json`); v.Reason != "changes Kyro's or git's settings" {
+	if v := checker(Auto, Rules{}).Shell(`echo x > .kyro/settings.json`); v.Reason != "changes one of Kyro's own files: asked every time" {
 		t.Errorf("reason: %+v", v)
 	}
 	for _, cmd := range []string{`git config user.name x`, `git config core.pager cat`, `echo x > .kyro/plans/p.md`, `git config --get core.hooksPath`} {
@@ -749,5 +756,53 @@ func TestKyroAndGitSettingsAsk(t *testing.T) {
 	hostOS = "darwin"
 	if v := checker(Auto, Rules{}).Tool("write_file", map[string]any{"file_path": ".KYRO/Settings.json"}); v.Decision != AskUser {
 		t.Errorf("macOS ignores case: %+v", v)
+	}
+}
+
+// Kyro's own files: a change asks every time, in every mode and whatever
+// rules were saved; deleting one is refused in every mode.
+func TestKyroOwnFiles(t *testing.T) {
+	allowAll := Rules{Allow: []string{"write_file", "edit", "run_shell_command"}, AllowDisasters: true}
+	for _, mode := range []Mode{Ask, Auto, Full} {
+		c := checker(mode, allowAll)
+		for _, p := range []string{"KYRO.md", ".kyro/settings.json", ".kyro/agents/docs.md"} {
+			if v := c.Tool("edit", map[string]any{"file_path": p}); v.Decision != AskUser || v.Category != CatKyro {
+				t.Errorf("mode %v, edit %s: %+v", mode, p, v)
+			}
+		}
+		for _, cmd := range []string{"echo '- use tabs' >> KYRO.md", "sed -i s/a/b/ .kyro/settings.local.json"} {
+			if v := c.Shell(cmd); v.Decision != AskUser || v.Category != CatKyro {
+				t.Errorf("mode %v, %q: %+v", mode, cmd, v)
+			}
+		}
+	}
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "KYRO.md"), []byte("x"), 0o644)
+	os.MkdirAll(filepath.Join(root, ".kyro"), 0o755)
+	os.WriteFile(filepath.Join(root, ".kyro", "settings.json"), []byte("{}"), 0o644)
+	os.MkdirAll(filepath.Join(root, "build"), 0o755)
+	for _, mode := range []Mode{Ask, Auto, Full} {
+		c := &Checker{Root: root, Home: t.TempDir(), Mode: mode, Rules: allowAll}
+		for _, cmd := range []string{"rm KYRO.md", "rm -rf .kyro", "rm -f .kyro/settings.json", "rm -rf ./*", "rm -rf " + root} {
+			if v := c.Shell(cmd); v.Decision != Deny || v.Category != CatKyroDelete {
+				t.Errorf("mode %v, %q must be refused: %+v", mode, cmd, v)
+			}
+		}
+		if v := c.Shell("rm -rf build"); v.Category == CatKyroDelete {
+			t.Errorf("mode %v: deleting another folder is not Kyro's: %+v", mode, v)
+		}
+	}
+	// Kyro's own folder: its files, but not the scratch folders in it.
+	home := t.TempDir()
+	c := &Checker{Root: root, Home: home, Mode: Auto, KyroHome: filepath.Join(home, ".kyro")}
+	if v := c.Tool("edit", map[string]any{"file_path": filepath.Join(home, ".kyro", "KYRO.md")}); v.Category != CatKyro {
+		t.Errorf("~/.kyro/KYRO.md: %+v", v)
+	}
+	if v := c.Tool("write_file", map[string]any{"file_path": filepath.Join(home, ".kyro", "tmp", "proj", "x.txt")}); v.Category == CatKyro {
+		t.Errorf("the scratch folder is not Kyro's own files: %+v", v)
+	}
+	// Plans and check scripts are written by workflows.
+	if v := checker(Auto, Rules{}).Tool("write_file", map[string]any{"file_path": ".kyro/plans/p.md"}); v.Decision != Allow {
+		t.Errorf("plans: %+v", v)
 	}
 }

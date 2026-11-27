@@ -13,6 +13,7 @@ type pathEnv struct {
 	root, realRoot       string
 	home, realHome       string
 	scratch, realScratch string // Kyro's own scratch folder ($KYRO_TMP), if known
+	kyroHome             string // Kyro's own folder (~/.kyro), if known
 	tmp                  []string
 	fold                 bool // file names ignore case (macOS, Windows)
 	win                  bool // Windows: paths are compared in Kyro's one form (see winCanon)
@@ -617,6 +618,66 @@ func rawSecretHint(raw string) bool {
 		".gnupg", "gcloud", ".pem", ".p12", ".pfx", "/etc/shadow", "/environ", ".password-store", ".my.cnf"} {
 		if strings.Contains(l, f) {
 			return true
+		}
+	}
+	return false
+}
+
+// kyroFile reports one of Kyro's own files, which the user is asked about
+// every time before a change: the project's KYRO.md and what is under its
+// .kyro folder (but the plans and check scripts workflows write there), and
+// what is under Kyro's own folder (but the scratch folders in it).
+func (e *pathEnv) kyroFile(abs string) bool {
+	for _, p := range []string{abs, realPath(abs)} {
+		for _, root := range []string{e.root, e.realRoot} {
+			if root == "" || !e.underFold(p, root) || len(p) <= len(root) {
+				continue
+			}
+			parts := strings.Split(strings.TrimPrefix(p[len(root):], "/"), "/")
+			for i := range parts {
+				parts[i] = strings.ToLower(parts[i])
+			}
+			if len(parts) == 1 && parts[0] == "kyro.md" {
+				return true
+			}
+			if parts[0] == ".kyro" && (len(parts) == 1 || parts[1] != "plans" && parts[1] != "checks") {
+				return true
+			}
+		}
+		if h := e.kyroHome; h != "" && (p == h || e.underFold(p, h)) {
+			rest := strings.TrimPrefix(strings.TrimPrefix(p, h), "/")
+			if !strings.HasPrefix(strings.ToLower(rest)+"/", "tmp/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// kyroDeleteHit reports a delete that takes one of Kyro's own files with
+// it: the file itself, or a folder holding one (the project folder holds
+// its KYRO.md; Kyro's own folder holds its settings).
+func (e *pathEnv) kyroDeleteHit(abs string) bool {
+	if e.kyroFile(abs) {
+		return true
+	}
+	held := []string{}
+	for _, root := range []string{e.root, e.realRoot} {
+		if root != "" {
+			held = append(held, filepath.Join(root, "KYRO.md"), filepath.Join(root, ".kyro", "settings.json"), filepath.Join(root, ".kyro", "settings.local.json"))
+		}
+	}
+	if e.kyroHome != "" {
+		held = append(held, filepath.Join(e.kyroHome, "KYRO.md"), filepath.Join(e.kyroHome, "settings.json"))
+	}
+	for _, p := range []string{abs, realPath(abs)} {
+		for _, f := range held {
+			if _, err := os.Stat(f); err != nil {
+				continue
+			}
+			if e.underFold(f, p) {
+				return true
+			}
 		}
 	}
 	return false

@@ -424,7 +424,7 @@ func run() error {
 		AllowDisasters: s.AllowDisasters, Web: webClient,
 		Snap: snapshot.Open(root, config.Path("snapshots", slug)), Log: log, Commands: cmds,
 		Headless: headless && !*rpcMode, System: system, Checks: agent.ChecksFromNotes(notes), // RPC asks the program
-		MemDir: memDir, SessionsDir: sessDir, TmpDir: config.Path("tmp", slug), Shell: shell,
+		MemDir: memDir, SessionsDir: sessDir, TmpDir: config.Path("tmp", slug), Shell: shell, KyroHome: config.Dir(),
 		InstructionFiles: func() []string { return agent.InstructionFiles(root, config.Path("KYRO.md")) },
 		Format:           s.FormatAfterEdit, Formatters: s.Formatters,
 		MCPTools: s.MCPTools, MCPConfigured: len(ex.MCP.Status()) > 0,

@@ -1685,6 +1685,9 @@ func permOptions(r agent.PermissionRequest) []string {
 	default:
 		yes = "Yes"
 	}
+	if r.Verdict.Category == permission.CatKyro { // asked every time: no "don't ask again"
+		return []string{yes, "No, and tell Kyro what to do instead"}
+	}
 	return []string{yes, "Yes, and don't ask again for " + what + " in this project", "No, and tell Kyro what to do instead"}
 }
 
@@ -1706,17 +1709,24 @@ func (m *model) keyPermission(msg tea.KeyMsg) tea.Cmd {
 		}
 		return nil
 	}
+	n := len(permOptions(p.req)) // 2 for Kyro's own files: no "don't ask again"
 	switch msg.String() {
 	case "up", "k":
-		p.sel = clampSel(p.sel-1, 3)
+		p.sel = clampSel(p.sel-1, n)
 	case "down", "j":
-		p.sel = clampSel(p.sel+1, 3)
+		p.sel = clampSel(p.sel+1, n)
 	case "1":
 		m.answerPerm(agent.PermissionAnswer{Allow: true})
 	case "2":
+		if n == 2 {
+			p.sel, p.typing = 1, true
+			return nil
+		}
 		m.answerPerm(agent.PermissionAnswer{Allow: true, Always: true})
 	case "3":
-		p.sel, p.typing = 2, true
+		if n == 3 {
+			p.sel, p.typing = 2, true
+		}
 	case "esc":
 		m.answerPerm(agent.PermissionAnswer{Allow: false})
 	case "ctrl+c": // a stop, as Esc on the turn: questions behind it go too
@@ -1725,12 +1735,12 @@ func (m *model) keyPermission(msg tea.KeyMsg) tea.Cmd {
 			return m.stop()
 		}
 	case "enter":
-		switch p.sel {
-		case 0:
+		switch {
+		case p.sel == 0:
 			m.answerPerm(agent.PermissionAnswer{Allow: true})
-		case 1:
+		case p.sel == 1 && n == 3:
 			m.answerPerm(agent.PermissionAnswer{Allow: true, Always: true})
-		case 2:
+		default:
 			p.typing = true
 		}
 	}

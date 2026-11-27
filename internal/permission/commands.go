@@ -1566,6 +1566,16 @@ func (cl *classifier) rm(args []arg, sc *scope) result {
 			}
 		}
 	}
+	for _, t := range targets {
+		if abs, ok := cl.resolve(t, sc); ok && cl.pe.kyroDeleteHit(abs) {
+			return result{cat: CatKyroDelete}
+		}
+	}
+	for _, p := range reach {
+		if cl.pe.kyroDeleteHit(p) {
+			return result{cat: CatKyroDelete}
+		}
+	}
 	if cl.allScratch(targets, sc) && cl.allIn(reach, cl.pe.inScratchReal) {
 		return result{cat: CatShell} // Kyro's own throwaway files
 	}
@@ -1902,6 +1912,9 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 			r.cat = stricter(r.cat, CatUnclear)
 			continue
 		}
+		if cl.pe.kyroFile(abs) {
+			r.cat = stricter(r.cat, CatKyro)
+		}
 		if !cl.pe.inside(abs) && !cl.pe.isTemp(abs) && !devSink(abs) || cl.pe.configFile(abs) {
 			r.cat = stricter(r.cat, CatSystem)
 		}
@@ -2027,8 +2040,10 @@ func (cl *classifier) chperm(args []arg, sc *scope) result {
 		if recursive && cl.pe.critical(abs, false) {
 			return result{cat: CatDisaster}
 		}
-		if cl.pe.outsideWrite(abs) || cl.pe.configFile(abs) {
-			r.cat = CatSystem
+		if cl.pe.kyroFile(abs) {
+			r.cat = stricter(r.cat, CatKyro)
+		} else if cl.pe.outsideWrite(abs) || cl.pe.configFile(abs) {
+			r.cat = stricter(r.cat, CatSystem)
 		}
 	}
 	return r

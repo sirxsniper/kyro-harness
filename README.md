@@ -232,6 +232,8 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | **Auto** | A free hand inside the project. Asks only before deleting, discarding work, pushing or sending anything off the machine, stopping processes, system changes, reading secrets, or a command it cannot read clearly. |
 | **Bypass** | Never asks you anything: no permission prompts and no questions; the model picks sensible defaults and says what it chose. Shift+Tab cycles Ask → Auto → Bypass. Bypass is for this session only: it is never saved as the default, so a new session never starts without questions. `--mode bypass` (or `full`) starts in it. |
 
+**Kyro's own files are yours.** `KYRO.md`, what is under `.kyro/` (but the plans and check scripts workflows write) and what is under `~/.kyro/` (but its scratch folders): the model asks you every time before it changes one, in every mode, Bypass included, with no "don't ask again"; and it never deletes one (a delete that would take one with it, such as `rm -rf .kyro` or `rm -rf ./*` in the project, is refused in every mode). You change them yourself with `/instructions`, `/memory`, `/settings` or your editor.
+
 Kyro's own scratch folder (`$KYRO_TMP`, given to every command) is throwaway space: in Auto, what the model makes there, or in a temporary folder it just made with `mktemp`, can be removed without a question. Nothing else gains from that.
 
 "Yes, and don't ask again" remembers the kind of action for this project, and says so: deleting files inside the project, `git push`, `kill`, editing files. A delete outside the project, a secret or anything worse still asks. `/settings` → Permission rules lists them in words and removes them.

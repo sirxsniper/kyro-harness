@@ -1226,6 +1226,8 @@ func (cl *classifier) writeCat(a arg, sc *scope) Category {
 		return CatLeave
 	case devSink(abs):
 		return CatShell
+	case cl.pe.kyroFile(abs):
+		return CatKyro
 	case cl.pe.outsideWrite(abs):
 		return CatSystem
 	case cl.pe.configFile(abs):

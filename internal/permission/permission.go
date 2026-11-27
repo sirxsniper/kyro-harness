@@ -3,6 +3,7 @@
 package permission
 
 import (
+	"path/filepath"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -82,6 +83,11 @@ const (
 	CatSecrets  Category = "secrets"
 	CatUnclear  Category = "unclear"
 	CatDisaster Category = "disaster"
+	// CatKyro is a change to Kyro's own files (KYRO.md, .kyro, ~/.kyro): the
+	// user is asked every time, in every mode. CatKyroDelete is deleting
+	// one: refused in every mode.
+	CatKyro       Category = "kyro"
+	CatKyroDelete Category = "kyro-delete"
 	CatOther    Category = "other"
 )
 
@@ -106,6 +112,8 @@ const (
 	reasonExtWipe  = "uses an outside tool that can delete or overwrite"
 	reasonAddress  = "address is not a web page or a file"
 	reasonConfig   = "changes Kyro's or git's settings"
+	reasonKyro     = "changes one of Kyro's own files: asked every time"
+	reasonKyroGone = "would delete one of Kyro's own files: Kyro never deletes them"
 )
 
 func reasonFor(c Category) string {
@@ -128,6 +136,10 @@ func reasonFor(c Category) string {
 		return reasonStop
 	case CatSystem:
 		return reasonSystem
+	case CatKyro:
+		return reasonKyro
+	case CatKyroDelete:
+		return reasonKyroGone
 	case CatSecrets:
 		return reasonSecrets
 	case CatUnclear:
@@ -167,8 +179,12 @@ func rank(c Category) int {
 		return 10
 	case CatUnclear:
 		return 11
-	case CatDisaster:
+	case CatKyro:
 		return 12
+	case CatKyroDelete:
+		return 13
+	case CatDisaster:
+		return 14
 	}
 	return 4
 }
@@ -204,6 +220,9 @@ type Checker struct {
 	// Scratch is Kyro's own scratch folder, given to commands as $KYRO_TMP:
 	// what is made there is throwaway, so deleting it asks nothing in Auto.
 	Scratch string
+	// KyroHome is Kyro's own folder (~/.kyro, or KYRO_HOME); its files, but
+	// the scratch folders in it, are Kyro's own (see CatKyro).
+	KyroHome string
 	// ToolCategories judges outside tools (MCP servers) by what they say
 	// about themselves: CatRead for read-only tools, CatDelete for
 	// destructive ones. Tools not listed are CatOther.
@@ -240,7 +259,12 @@ func (c *Checker) paths() *pathEnv {
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
-	return newPathEnv(root, home, c.Scratch)
+	pe := newPathEnv(root, home, c.Scratch)
+	pe.kyroHome = c.KyroHome
+	if pe.kyroHome == "" && home != "" {
+		pe.kyroHome = filepath.Join(home, ".kyro")
+	}
+	return pe
 }
 
 // toolCall is the judged shape of a non-shell tool call before rules apply.
@@ -269,6 +293,8 @@ func (c *Checker) Tool(name string, args map[string]any) Verdict {
 	switch {
 	case tc.refuse, c.matchTool(c.Rules.Deny, name, tc.ruleArg):
 		v.Decision = Deny
+	case tc.cat == CatKyro || tc.cat == CatKyroDelete: // no rule or mode lets a change through unasked
+		v.Decision = c.modeDecision(tc.cat, false, false)
 	case c.matchTool(c.Rules.Ask, name, tc.ruleArg):
 		v.Decision = AskUser
 	case c.matchTool(c.Rules.Allow, name, tc.ruleArg), c.kindAllowsTool(tc.cat, name):
@@ -317,6 +343,8 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 		abs := pe.abs(raw, pe.root)
 		tc := toolCall{cat: CatEdit, reason: reasonEdit, detail: raw, ruleArg: pe.ruleArgs(raw, abs)}
 		switch {
+		case pe.kyroFile(abs):
+			tc.cat, tc.reason = CatKyro, reasonKyro
 		case pe.secret(abs):
 			tc.cat, tc.reason = CatSecrets, reasonSecrets
 		case pe.outsideWrite(abs):
@@ -419,6 +447,10 @@ func (c *Checker) modeDecision(cat Category, readOnly, helper bool) Decision {
 			return Allow
 		}
 		return Deny
+	case CatKyro:
+		return AskUser
+	case CatKyroDelete:
+		return Deny
 	}
 	// delete, discard, leave, stop, system, secrets, unclear
 	if c.Mode == Full {
@@ -461,9 +493,19 @@ func (c *Checker) Shell(command string) Verdict {
 			}
 		}
 	}
+	for _, f := range fs {
+		if f.Category == CatKyroDelete { // Kyro's own files are never deleted, in any mode
+			return verdictOf(Deny, f)
+		}
+	}
 	line := normSpace(command)
 	if f, ok := c.matchShell(c.Rules.Deny, line, fs); ok {
 		return verdictOf(Deny, f)
+	}
+	for _, f := range fs {
+		if f.Category == CatKyro { // a change to Kyro's own files: asked every time
+			return verdictOf(AskUser, f)
+		}
 	}
 	if f, ok := c.matchShell(c.Rules.Ask, line, fs); ok {
 		return verdictOf(AskUser, f)
