@@ -920,6 +920,17 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	var first time.Time
 	chunks := 0
 	lastEmit := time.Now()
+	var gate callGate
+	var next nextGate            // the suggested next message stays off the screen
+	var argsTool string          // the tool call being written, for EvToolArgs
+	var argsHead strings.Builder // the start of its arguments, where its file is named
+	var argsLen int
+	var argsSaid time.Time
+	var loopR, loopC loopGuard
+	var wordsR, wordsC callFilter             // the model's own words, without calls written out as text
+	loopAll := loopGuard{minRun: loopArgsRun} // everything, tool calls' arguments too, at a far higher bar
+	var looped strings.Builder                // what streamed before the loop was seen, for the history
+	var loopedR strings.Builder
 	req.OnAlive = func(string) { heard.Store(true) }
 	// A drop is tried again by the client, which says so here first: a
 	// stream the server keeps is picked up where it stopped; otherwise it
@@ -940,24 +951,24 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		default:
 			text = fmt.Sprintf("Connection to %s dropped (%s); retrying %d/%d in %s…", r.Host, r.Cause, r.Try, r.Of, waitText(r.Wait))
 		}
-		if r.Mode == "restart" && !first.IsZero() {
-			a.ui.Event(Event{Kind: EvReplyDone, Sub: a.sub}) // what was shown stays, closed, above the notice
+		if r.Mode == "restart" {
+			if !first.IsZero() {
+				a.ui.Event(Event{Kind: EvReplyDone, Sub: a.sub}) // what was shown stays, closed, above the notice
+			}
+			// The reply starts over: nothing the dropped one streamed counts,
+			// for what is held back, the loop guards or the word filters.
 			first, chunks = time.Time{}, 0
+			gate, next = callGate{}, nextGate{}
+			argsTool, argsLen, argsSaid = "", 0, time.Time{}
+			argsHead.Reset()
+			loopR, loopC, loopAll = loopGuard{}, loopGuard{}, loopGuard{minRun: loopArgsRun}
+			wordsR, wordsC = callFilter{}, callFilter{}
+			looped.Reset()
+			loopedR.Reset()
 		}
 		a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: text})
 		a.cfg.Log.Event("retry", map[string]any{"try": r.Try, "mode": r.Mode, "wait_ms": r.Wait.Milliseconds(), "cause": r.Cause})
 	}
-	var gate callGate
-	var next nextGate            // the suggested next message stays off the screen
-	var argsTool string          // the tool call being written, for EvToolArgs
-	var argsHead strings.Builder // the start of its arguments, where its file is named
-	var argsLen int
-	var argsSaid time.Time
-	var loopR, loopC loopGuard
-	var wordsR, wordsC callFilter             // the model's own words, without calls written out as text
-	loopAll := loopGuard{minRun: loopArgsRun} // everything, tool calls' arguments too, at a far higher bar
-	var looped strings.Builder                // what streamed before the loop was seen, for the history
-	var loopedR strings.Builder
 	sctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	onDelta := func(d provider.Delta) {

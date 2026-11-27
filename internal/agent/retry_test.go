@@ -113,6 +113,42 @@ func TestRetryMidStream(t *testing.T) {
 	}
 }
 
+// A reply that restarts starts with nothing of the dropped one: a tool call
+// it had begun to write as text no longer holds back the new reply, nor
+// comes out with it.
+func TestRestartedReplyForgetsTheDroppedOne(t *testing.T) {
+	quickRetries(t)
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n.Add(1) == 1 {
+			w.Header().Set("Content-Length", "1000")
+			w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"Let me look. <tool_call>\\n<function=read_file>\"}}]}\n\n"))
+			return
+		}
+		w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"The whole reply.\"}}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+	ui := &recUI{}
+	a, _ := newTestAgent(t, srv.URL, permission.Full, ui, true)
+	if err := a.Run(context.Background(), "hi"); err != nil {
+		t.Fatal(err)
+	}
+	var after strings.Builder
+	restarted := false
+	for _, e := range ui.events {
+		switch {
+		case e.Kind == EvNotice && strings.Contains(e.Text, "restarting this reply"):
+			restarted = true
+		case e.Kind == EvText && restarted:
+			after.WriteString(e.Text)
+		}
+	}
+	if !restarted || after.String() != "The whole reply." {
+		t.Fatalf("shown after the restart: %q (restarted %v)", after.String(), restarted)
+	}
+}
+
 // Esc during the pause stops at once.
 func TestRetryStopsOnEsc(t *testing.T) {
 	old := provider.StreamRetryWaits
