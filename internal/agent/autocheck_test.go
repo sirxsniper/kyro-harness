@@ -285,3 +285,24 @@ func TestChecksPausedForTheUserAreNotAFailure(t *testing.T) {
 		t.Fatal("the checks ran again and passed")
 	}
 }
+
+// A missing command does not hide a workflow's check script changed since
+// the checks were agreed: that goes to the model, and nothing is verified.
+func TestAMissingCheckDoesNotHideAChangedCheckScript(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{call("write_file", map[string]string{"file_path": "a.txt", "content": "x"}), "Wrote a.txt."}, &seen)
+	defer srv.Close()
+	a, root := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	os.WriteFile(filepath.Join(root, "check.sh"), []byte("exit 0\n"), 0o644)
+	a.State().Workflow = &tools.Workflow{Goal: "g", Phase: "build", Started: time.Now(), PhaseStart: map[string]time.Time{}, PhaseEnd: map[string]time.Time{},
+		CheckFiles: map[string]string{"check.sh": "the sum agreed with the plan"}}
+	checks := []string{"true", "kyro-no-such-tool --check ."}
+	a.cfg.Checks, a.env.Checks = checks, checks
+	a.Run(context.Background(), "write a.txt")
+	if len(seen) < 3 || !strings.Contains(fmt.Sprint(seen[2][len(seen[2])-1].Content), "check.sh changed since the checks were agreed") {
+		t.Fatalf("the changed check script goes to the model: %d calls", len(seen))
+	}
+	if !a.State().Unverified() {
+		t.Fatal("nothing is verified while a check script is changed")
+	}
+}

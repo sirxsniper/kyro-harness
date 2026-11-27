@@ -26,9 +26,12 @@ const (
 	checkStopped   // the checks did not finish (Esc, or paused for the user's message): no verdict
 )
 
-// verifyPaused is how verify says it stopped its checks to let the model
-// read the user's message.
-const verifyPaused = "verify paused for your message"
+// What verify says when it stopped its checks to let the model read the
+// user's message, and when a workflow's check script was changed.
+const (
+	verifyPaused       = "verify paused for your message"
+	checkScriptChanged = " changed since the checks were agreed with the plan"
+)
 
 // autoCheck runs the project's checks after a change; when they fail, note
 // is what the model is told. A check whose command is not installed here is
@@ -84,8 +87,10 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 		return checkStopped, ""
 	}
 	// Checks that could not run because their command is not here are not
-	// the model's to fix: the verdict is the others'.
-	onlyMissing := res.IsError && res.Failed > 0 && len(res.Missing) == res.Failed
+	// the model's to fix: the verdict is the others'. A check script changed
+	// since a workflow's checks were agreed is a failure of its own.
+	onlyMissing := res.IsError && res.Failed > 0 && len(res.Missing) == res.Failed &&
+		!strings.Contains(res.Content, checkScriptChanged)
 	var passed []string
 	if onlyMissing {
 		gone := map[string]bool{}
