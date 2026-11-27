@@ -24,7 +24,8 @@ import (
 //	kyro --rpc                            commands on stdin, events on stdout
 //
 // RPC commands: {"type":"prompt","text":"..."}, {"type":"steer","text":"..."}
-// (read at the next step), {"type":"abort"}, {"type":"compact"}, {"type":"new"},
+// (read at the next step), {"type":"abort"} (stops a turn or a compaction),
+// {"type":"compact"} (runs like a turn; "compacted" when done), {"type":"new"},
 // {"type":"get_messages"}, {"type":"get_state"}, and answers:
 // {"type":"answer","id":"q1","text":"..."} to an "ask" event,
 // {"type":"permission_answer","id":"p1","allow":true} to a "permission" one.
@@ -43,6 +44,22 @@ type jsonUI struct {
 
 func newJSONUI(w io.Writer, rpc bool) *jsonUI {
 	return &jsonUI{w: w, rpc: rpc, waiting: map[string]chan string{}}
+}
+
+// begin forgets the reply of the turn before, finished or cut off, so a new
+// prompt's reply holds only its own text.
+func (u *jsonUI) begin() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.text.Reset()
+	u.last = ""
+}
+
+// reply is the last finished reply of the turn.
+func (u *jsonUI) reply() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.last
 }
 
 func (u *jsonUI) send(v map[string]any) {
@@ -173,7 +190,7 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 		cfg.Ext.MCP.WaitAll(ctx)
 	}
 	err := a.Run(ctx, prompt)
-	res := map[string]any{"type": "result", "reply": ui.last, "checks": checksWord(a.State().Unverified(), !a.HasChecks()),
+	res := map[string]any{"type": "result", "reply": ui.reply(), "checks": checksWord(a.State().Unverified(), !a.HasChecks()),
 		"changed_files": nonEmpty(a.State().ChangedFiles())}
 	if err != nil {
 		res["error"] = err.Error()
@@ -189,11 +206,15 @@ func nonEmpty(l []string) []string {
 	return l
 }
 
-// runRPC serves commands from stdin until it closes.
-func runRPC(cfg agent.Config, agents []agent.CustomAgent, newSession func() (*session.Log, error), stdin io.Reader, stdout io.Writer) error {
+// runRPC serves commands from stdin until it closes; resumed is the
+// conversation to go on with (kyro --rpc -c), nil for a new one.
+func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Message, newSession func() (*session.Log, error), stdin io.Reader, stdout io.Writer) error {
 	ui := newJSONUI(stdout, true)
 	a := agent.New(cfg, ui)
 	a.SetAgents(agents)
+	if resumed != nil {
+		a.LoadMessages(resumed)
+	}
 	var (
 		mu     sync.Mutex
 		cancel context.CancelFunc
@@ -204,10 +225,29 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, newSession func() (*se
 		defer mu.Unlock()
 		return cancel != nil
 	}
+	// start runs work (a turn, a compaction) beside the command loop, so
+	// abort, get_state and answers are read meanwhile; its event is sent
+	// when it ends.
+	start := func(work func(ctx context.Context) map[string]any) {
+		ctx, cf := context.WithCancel(context.Background())
+		mu.Lock()
+		cancel, done = cf, make(chan struct{})
+		d := done
+		mu.Unlock()
+		go func() {
+			ev := work(ctx)
+			mu.Lock()
+			cancel = nil
+			mu.Unlock()
+			cf()
+			ui.send(ev)
+			close(d)
+		}()
+	}
 	if cfg.Ext != nil {
 		cfg.Ext.MCP.WaitAll(context.Background())
 	}
-	ui.send(map[string]any{"type": "ready", "model": a.Stats().Model})
+	ui.send(map[string]any{"type": "ready", "model": a.Stats().Model, "messages": len(resumed)})
 	in := bufio.NewScanner(stdin)
 	in.Buffer(make([]byte, 1<<20), 16<<20)
 	for in.Scan() {
@@ -225,23 +265,16 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, newSession func() (*se
 				ui.send(map[string]any{"type": "error", "error": "a turn is running: steer it, or abort it first"})
 				continue
 			}
-			ctx, cf := context.WithCancel(context.Background())
-			mu.Lock()
-			cancel, done = cf, make(chan struct{})
-			d := done
-			mu.Unlock()
-			go func(text string) {
+			ui.begin()
+			text := c.Text
+			start(func(ctx context.Context) map[string]any {
 				err := a.Run(ctx, text)
-				ev := map[string]any{"type": "done", "reply": ui.last}
+				ev := map[string]any{"type": "done", "reply": ui.reply()}
 				if err != nil {
 					ev["error"] = err.Error()
 				}
-				mu.Lock()
-				cancel = nil
-				mu.Unlock()
-				ui.send(ev)
-				close(d)
-			}(c.Text)
+				return ev
+			})
 		case "steer":
 			a.Tell(c.Text)
 		case "abort":
@@ -267,12 +300,14 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, newSession func() (*se
 				ui.send(map[string]any{"type": "error", "error": "a turn is running"})
 				continue
 			}
-			err := a.Compact(context.Background(), c.Focus)
-			ev := map[string]any{"type": "compacted"}
-			if err != nil {
-				ev["error"] = err.Error()
-			}
-			ui.send(ev)
+			focus := c.Focus
+			start(func(ctx context.Context) map[string]any {
+				ev := map[string]any{"type": "compacted"}
+				if err := a.Compact(ctx, focus); err != nil {
+					ev["error"] = err.Error()
+				}
+				return ev
+			})
 		case "new":
 			if running() {
 				ui.send(map[string]any{"type": "error", "error": "a turn is running"})

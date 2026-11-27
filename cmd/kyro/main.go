@@ -357,7 +357,7 @@ func run() error {
 
 	if *rpcMode {
 		cfg.Vision, cfg.Subagent = helpers(main)
-		return runRPC(cfg, customAgents, func() (*session.Log, error) { return session.New(sessDir) }, os.Stdin, os.Stdout)
+		return runRPC(cfg, customAgents, resumed, func() (*session.Log, error) { return session.New(sessDir) }, os.Stdin, os.Stdout)
 	}
 	if headless {
 		cfg.Vision, cfg.Subagent = helpers(main)
