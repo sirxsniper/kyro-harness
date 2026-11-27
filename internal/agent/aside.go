@@ -23,7 +23,10 @@ func (a *Agent) Aside(ctx context.Context, question string) (string, error) {
 	if m.Client == nil {
 		return "", ErrNoModel
 	}
-	msgs := a.Messages()
+	// While tools run, the last reply's calls have no results yet: the side
+	// question goes after the last whole exchange, which is also what the
+	// server last read.
+	msgs := wholeExchanges(a.Messages())
 	ask := question + "\n\n[Kyro] This is a side question: answer it briefly from what you already know of this conversation and project. Do not call tools. The question and your answer are not kept in the conversation."
 	req := provider.Request{
 		Model:     m.Info.ID,
@@ -47,4 +50,21 @@ func (a *Agent) Aside(ctx context.Context, question string) (string, error) {
 		return "", errors.New("the model wanted to look something up; ask it in the conversation instead")
 	}
 	return answer, nil
+}
+
+// wholeExchanges leaves out a last assistant message whose tool calls do
+// not all have their results yet, with the results already in: a request
+// must never hold a call without its result.
+func wholeExchanges(msgs []provider.Message) []provider.Message {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role == "tool" {
+			continue
+		}
+		if m.Role == "assistant" && len(m.ToolCalls) > len(msgs)-1-i {
+			return msgs[:i]
+		}
+		break
+	}
+	return msgs
 }

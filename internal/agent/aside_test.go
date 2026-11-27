@@ -2,9 +2,14 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
@@ -45,5 +50,78 @@ func TestUnattendedConversationsTakeTurns(t *testing.T) {
 	b := New(Config{Root: t.TempDir()}, &recUI{})
 	if b.convID() != "main" || !b.priority() {
 		t.Fatal("the main conversation goes first")
+	}
+}
+
+// /btw while a tool runs: the reply's call has no result yet, so the side
+// question goes after the last whole exchange, never after a lone call.
+func TestAsideWhileToolsRun(t *testing.T) {
+	var mu sync.Mutex
+	var reqs [][]provider.Message
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []provider.Message `json:"messages"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		reqs = append(reqs, body.Messages)
+		i := n
+		n++
+		mu.Unlock()
+		reply := "Done."
+		if i == 0 {
+			reply = call("run_shell_command", map[string]string{"command": "sleep 1"})
+		}
+		b, _ := json.Marshal(reply)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s}}]}\n\n", b)
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprintf(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	done := make(chan error, 1)
+	go func() { done <- a.Run(context.Background(), "run it") }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m := a.Messages()
+		if len(m) > 0 && m[len(m)-1].Role == "assistant" && len(m[len(m)-1].ToolCalls) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the tool never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := a.Aside(context.Background(), "what are you doing?"); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	for _, msgs := range reqs {
+		for i := 0; i+1 < len(msgs); i++ {
+			if msgs[i].Role == "assistant" && len(msgs[i].ToolCalls) > 0 && msgs[i+1].Role != "tool" {
+				t.Fatalf("a request has a tool call followed by a %q message, not its result", msgs[i+1].Role)
+			}
+		}
+	}
+}
+
+// Of a reply with two calls, one result in: the reply is left out too.
+func TestWholeExchanges(t *testing.T) {
+	calls := []provider.ToolCall{{ID: "1"}, {ID: "2"}}
+	msgs := []provider.Message{{Role: "user", Content: "go"}, {Role: "assistant", ToolCalls: calls}, {Role: "tool", ToolCallID: "1"}}
+	if got := wholeExchanges(msgs); len(got) != 1 {
+		t.Fatalf("kept %d messages", len(got))
+	}
+	msgs = append(msgs, provider.Message{Role: "tool", ToolCallID: "2"})
+	if got := wholeExchanges(msgs); len(got) != 4 {
+		t.Fatalf("a whole exchange is kept: %d messages", len(got))
+	}
+	plain := []provider.Message{{Role: "user", Content: "hi"}, {Role: "assistant", Content: "Hello."}}
+	if got := wholeExchanges(plain); len(got) != 2 {
+		t.Fatalf("a plain reply is kept: %d messages", len(got))
 	}
 }
