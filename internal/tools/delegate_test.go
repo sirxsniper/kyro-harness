@@ -142,3 +142,24 @@ func TestBypassQuestionIsOfferedAfterTheReply(t *testing.T) {
 		t.Fatal("a question with no choices is decided by the model in Bypass")
 	}
 }
+
+// Every workflow step agent gets the goal, the plan and the checks from
+// Kyro, however short the model's own brief is.
+func TestStepAgentsGetTheWorkflowBrief(t *testing.T) {
+	env := newEnv(t)
+	env.AutoApprove = true
+	env.Agents = func() int { return 2 }
+	var got string
+	env.Spawn = func(ctx context.Context, role, task string) (string, error) { return "", nil }
+	env.SpawnBackground = func(role, task string) (BackgroundItem, error) { got = task; return BackgroundItem{ID: 1}, nil }
+	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "Add tags to notes", "checks": []any{"python3 -m unittest -q"}})
+	toBuild(t, env)
+	if r := run(t, env, AgentTool{}, map[string]any{"role": "builder", "task": "build it"}); r.IsError {
+		t.Fatalf("the builder did not start: %s", r.Content)
+	}
+	for _, want := range []string{"build it", "[Kyro] The workflow this step belongs to", "Goal: Add tags to notes", "python3 -m unittest -q", "git status and git diff"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
+		}
+	}
+}

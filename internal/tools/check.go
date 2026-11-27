@@ -375,6 +375,31 @@ func fileExists(p string) bool { fi, err := os.Stat(p); return err == nil && fi.
 
 func clamp(v, lo, hi int) int { return max(lo, min(hi, v)) }
 
+// workflowBrief is what Kyro adds to a workflow step agent's task, whatever
+// the model wrote: the goal, the approved plan, the checks and where to see
+// the change. A brief that leaves one out is then never a reason to stop the
+// agent and start it again.
+func workflowBrief(env *Env) string {
+	_, wf := env.State.Snapshot()
+	if wf == nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n[Kyro] The workflow this step belongs to:\n- Goal: " + oneLine(wf.Goal) + "\n")
+	if wf.PlanFile != "" {
+		b.WriteString("- The approved plan: " + wf.PlanFile + " (read it)\n")
+	} else if p := wf.Results["plan"]; p != "" {
+		b.WriteString("- The plan, as approved: " + firstLine(p, 300) + "\n")
+	}
+	if len(wf.Checks) > 0 {
+		b.WriteString("- The checks every verify runs: " + strings.Join(wf.Checks, " ; ") + "\n")
+	}
+	b.WriteString("- The change so far: git status and git diff in the project.\n")
+	return b.String()
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
 // ---- agent (subagent) -----------------------------------------------------------
 
 type AgentTool struct{}
@@ -430,6 +455,7 @@ func (AgentTool) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	stepAgent := delegated(env) && env.State.WorkflowActive() && (role == "builder" || role == "reviewer" || role == "critic")
 	if stepAgent {
 		background = true // a workflow step's agent works beside the main agent, which stays free for the user
+		task += workflowBrief(env)
 	}
 	if background {
 		if env.SpawnBackground == nil {

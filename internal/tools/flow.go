@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -356,6 +359,9 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	if len(next) == 0 || reason == "" {
 		return errResult("give the whole new list of checks and the reason a check is wrong")
 	}
+	if slices.Equal(next, wf.Checks) {
+		return errResult("that is the list the workflow already runs: nothing to approve. A check script stays as agreed; to correct one, write it under a new name and give the list naming that file")
+	}
 	if wf.Phase == "plan" {
 		// The plan is not approved yet: the user approves its checks with it.
 		s.mu.Lock()
@@ -547,6 +553,24 @@ func planChecks(plan string) []string {
 	return out
 }
 
+// nextCheckName is a free name for a corrected check script: x.sh is x-2.sh,
+// x-2.sh is x-3.sh.
+func nextCheckName(root, rel string) string {
+	ext := filepath.Ext(rel)
+	base := strings.TrimSuffix(rel, ext)
+	if i := strings.LastIndex(base, "-"); i > 0 {
+		if _, err := strconv.Atoi(base[i+1:]); err == nil {
+			base = base[:i]
+		}
+	}
+	for n := 2; ; n++ {
+		cand := fmt.Sprintf("%s-%d%s", base, n, ext)
+		if _, err := os.Stat(filepath.Join(root, cand)); err != nil {
+			return filepath.ToSlash(cand)
+		}
+	}
+}
+
 // changePhases are the phases of a running workflow in which files change.
 var changePhases = map[string]bool{"build": true, "fix": true, "done": true}
 
@@ -557,7 +581,8 @@ var changePhases = map[string]bool{"build": true, "fix": true, "done": true}
 func heldByPhase(env *Env, path string) (Result, bool) {
 	_, wf := env.State.Snapshot()
 	if lockedCheckFile(env, path) {
-		return errResult("%s is a check script the approved plan's checks run: it changes only with the checks. Write the corrected check as a new script and change the checks with workflow action checks (the user approves it), with the reason.", Rel(env.Root, path)), true
+		rel := Rel(env.Root, path)
+		return errResult("%s is a check script the approved plan's checks run, and it stays as agreed. Change a check only when it tests the wrong thing, never for a comment or its wording. If it does: write the corrected check as %s, then workflow action checks with the list naming it in place of this one, and the reason (the user approves it).", rel, nextCheckName(env.Root, rel)), true
 	}
 	if wf == nil || changePhases[wf.Phase] || IsPlanFile(env.Root, path) || IsCheckFile(env.Root, path) && wf.Phase == "plan" {
 		return Result{}, false
@@ -615,7 +640,7 @@ var phaseHint = map[string]string{
 	"critique":     "Try to break it: use the agent tool with role critic and give it the same. Without subagents, try it yourself: bad and huge input, edge cases, failure paths, security, speed. Change nothing in this phase. Then advance to fix with the findings of the review and the critique to fix, or to final_checks if there are none.",
 	"fix":          "Take each finding from the review and the critique in turn: fix it, or reject it and say why. Fix the cause, not the symptom. Never weaken, skip or delete a test or a check to make it pass, and never special-case what a check looks for. Then advance to final_checks.",
 	"final_checks": "Run the final checks with verify: the whole suite, the project's checks, the workflow's checks and the tests added for this change, and a screenshot for a screen change. Change nothing in this phase. When everything passes, advance to done; when anything fails or is missing, advance to fix (at most 3 fix rounds in all).",
-	"done":         "Write the closing summary: what was done, the checks that passed, the findings fixed and the ones rejected with why, and anything not done.",
+	"done":         "The workflow is finished: no more workflow calls. Write the closing summary as your reply to the user: what was done, the checks that passed, the findings fixed and the ones rejected with why, and anything not done.",
 }
 
 // ---- ask_user -----------------------------------------------------------------

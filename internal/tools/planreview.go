@@ -24,6 +24,7 @@ const maxPlanRounds = 3
 // planReview is where one plan is in its review.
 type planReview struct {
 	round   int    // rounds run
+	final   bool   // no more rounds: the last one found nothing blocking
 	sum     string // the plan's content when it passed ("" until it does)
 	last    string // the latest findings, for the next round to check
 	lastSum string // the plan's content those findings are about
@@ -65,7 +66,7 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 		return true, "Reviewed before you see it: the last review found it ready.", Result{}
 	}
 	resuming := len(rv.pending) > 0 && rv.pendingSum == sum
-	if !resuming && rv.round >= maxPlanRounds {
+	if !resuming && (rv.round >= maxPlanRounds || rv.final) {
 		if rv.last == "" {
 			return true, "", Result{}
 		}
@@ -73,10 +74,11 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 		if v := lastVerdict(rv.last); v != "" {
 			said = v + ", " + said
 		}
+		times := map[bool]string{true: "Reviewed once", false: fmt.Sprintf("Reviewed %d times", rv.round)}[rv.round == 1]
 		if sum != rv.lastSum {
-			return true, fmt.Sprintf("Reviewed %d times. The last review (%s) was dealt with in the plan after it; no review has checked those changes.", rv.round, said), Result{}
+			return true, fmt.Sprintf("%s. The last review (%s) was dealt with in the plan after it; no review has checked those changes.", times, said), Result{}
 		}
-		return true, fmt.Sprintf("Reviewed %d times. The plan has not changed since the last review (%s), which still notes:\n%s", rv.round, said, findingLines(rv.last, 4)), Result{}
+		return true, fmt.Sprintf("%s. The plan has not changed since the last review (%s), which still notes:\n%s", times, said, findingLines(rv.last, 4)), Result{}
 	}
 	var started []BackgroundItem
 	var roles []string
@@ -179,8 +181,14 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 		who = "the reviewer again, checking your fixes"
 	}
 	next := "Kyro reviews it once more before it asks the user."
-	if round >= maxPlanRounds {
+	switch {
+	case round >= maxPlanRounds:
 		next = "This was the last review round: the user is asked next, and told what the review still notes."
+	case !blockingFindings(findings):
+		// Nothing blocking: the fixes are the model's to make, and the user
+		// sees the plan next, without another round to confirm small points.
+		rv.final = true
+		next = "Nothing in it was blocking, so the user is asked next, without another review round."
 	}
 	msg := fmt.Sprintf("Before the user sees the plan, Kyro had it reviewed (round %d of %d: %s).\n\n%s\n\nDeal with every finding in the plan: fix it, or write in the plan why it is rejected. Ask the user (ask_user) about anything only they can decide. Then %s %s", round, maxPlanRounds, who, findings, again, next)
 	return false, "", Result{Content: msg, Display: fmt.Sprintf("plan review round %d · %s", round, findingWord(findings)), IsError: true}
@@ -201,21 +209,37 @@ const planChecklist = `- the goal says exactly what will be true when it is done
 - every decision is made: nothing marked TBD, open or to decide;
 - every change names real files and functions that exist and work as the plan says (check them);
 - nothing the change needs is missing: callers, tests, docs, configuration, data migration, error handling;
-- the tests it names would fail without the change and pass with it, and cover the edge cases;
+- the tests it names would fail without the change and cover the edge cases (judge by reading them: the build writes and runs them);
 - each check under Checks is an exact command that exits 0 only when the work is done (run them with try_checks: they should fail now, where: project or head), says after it what it proves, and anything longer than a short command is a script under .kyro/checks/ that its line runs (read it: it must check what it claims);
 - the steps are in a workable order, and the risks are real.`
 
 func planReviewerTask(plan, text, where, last string, round int) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Review %s before it is built. Read it in full, then the code, tests and docs it touches. Change nothing.\nCheck that:\n%s\n", where, planChecklist)
+	fmt.Fprintf(&b, "Review %s before it is built. Read it in full, then the code, tests and docs it touches. Change nothing, and judge the plan by reading: never write the change or a copy of it to try it out (the build does that, with its tests). Run only the plan's checks, with try_checks, and short commands that read.\nCheck that:\n%s\n", where, planChecklist)
 	if round > 1 && last != "" {
-		fmt.Fprintf(&b, "\nThe plan was revised after an earlier review, which found:\n%s\n\nCheck that each finding was dealt with (fixed in the plan, or rejected there with a reason), and look for anything still missing.\n", last)
+		fmt.Fprintf(&b, "\nThe plan was revised after an earlier review, which found:\n%s\n\nCheck only that each of those findings was dealt with (fixed in the plan, or rejected there with a reason) and that the fixes broke nothing else in the plan. Do not raise new minor points: this round confirms the fixes.\n", last)
 	}
 	b.WriteString("\nStart with one line: \"Verdict: Ready\", \"Verdict: Ready after fixes\" or \"Verdict: Not ready\". Then each finding: severity (blocking, should fix, minor), the plan section, what is wrong, and what the plan should say instead. With no findings, say \"No findings\" and what you checked.")
 	if plan == "the plan below" {
 		b.WriteString("\n\nThe plan:\n" + text)
 	}
 	return b.String()
+}
+
+// blockingFindings reports a review that found the plan not ready, or a
+// finding marked blocking: worth another round once fixed.
+func blockingFindings(report string) bool {
+	if strings.Contains(strings.ToLower(lastVerdict(report)), "not ready") {
+		return true
+	}
+	for _, l := range strings.Split(report, "\n") {
+		t := strings.ToLower(strings.TrimLeft(strings.TrimSpace(l), "-*0123456789.#> "))
+		t = strings.TrimLeft(t, "*_`[(")
+		if strings.HasPrefix(t, "blocking") || strings.HasPrefix(t, "severity: blocking") || strings.HasPrefix(t, "high") {
+			return true
+		}
+	}
+	return false
 }
 
 var verdictLine = regexp.MustCompile(`(?im)^[\s*#_>-]*verdict\W*\s*(.*)$`)

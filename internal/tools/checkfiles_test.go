@@ -30,8 +30,13 @@ func TestCheckScriptsAreAgreedWithThePlan(t *testing.T) {
 	}
 	plan := "# Greeting\n## Checks\n- `" + check + "` — the greeting says hello\n"
 	toBuildWith(t, env, plan)
-	if r := run(t, env, WriteFile{}, map[string]any{"file_path": script, "content": "true\n"}); !r.IsError || !strings.Contains(r.Content, "changes only with the checks") {
-		t.Fatalf("locked once the plan is approved: %s", r.Content)
+	if r := run(t, env, WriteFile{}, map[string]any{"file_path": script, "content": "true\n"}); !r.IsError || !strings.Contains(r.Content, "stays as agreed") ||
+		!strings.Contains(r.Content, "write the corrected check as .kyro/checks/greeting-2.sh") || !strings.Contains(r.Content, "never for a comment") {
+		t.Fatalf("locked once the plan is approved, with the name to write a correction under: %s", r.Content)
+	}
+	// The same list again is nothing to approve.
+	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "checks", "checks": []any{check}, "reason": "fix a comment"}); !r.IsError || !strings.Contains(r.Content, "already runs: nothing to approve") {
+		t.Fatalf("an unchanged list: %s", r.Content)
 	}
 	run(t, env, WriteFile{}, map[string]any{"file_path": "greeting.txt", "content": "hello\n"})
 	r := run(t, env, Verify{}, nil)

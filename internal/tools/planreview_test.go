@@ -36,18 +36,19 @@ func approve(env *Env) Result {
 	return (ApprovePlan{}).Run(context.Background(), env, map[string]any{"plan_file": ".kyro/plans/x.md"})
 }
 
-// Round 1 (a fresh reviewer, no critic) finds things: the model gets them to
-// deal with; round 2 (the reviewer again, given the earlier findings) finds
-// it ready; then the user is asked, told how it was reviewed.
+// Round 1 (a fresh reviewer, no critic) finds something blocking: the model
+// gets it to deal with; round 2 (the reviewer again, given the earlier
+// findings, confirming the fixes) finds it ready; then the user is asked,
+// told how it was reviewed.
 func TestPlanReviewRounds(t *testing.T) {
 	env, asked, tasks := reviewEnv(t, map[string][]string{
-		"reviewer": {"Verdict: Ready after fixes\n- Should fix, Tests: nothing covers an empty store.", "Verdict: Ready\nNo findings: the empty store test is in."},
+		"reviewer": {"Verdict: Not ready\n- Blocking, Tests: nothing covers an empty store.", "Verdict: Ready\nNo findings: the empty store test is in."},
 	})
 	plan := filepath.Join(env.Root, PlansDir, "x.md")
 	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes.\n"), 0o644)
 	r := approve(env)
 	if !r.IsError || len(*asked) != 0 || !strings.Contains(r.Content, "round 1 of 3: a fresh reviewer)") ||
-		!strings.Contains(r.Content, "Reviewer (agent 1):\nVerdict: Ready after fixes") || strings.Contains(r.Content, "Critic") ||
+		!strings.Contains(r.Content, "Reviewer (agent 1):\nVerdict: Not ready") || strings.Contains(r.Content, "Critic") ||
 		!strings.Contains(r.Content, "call approve_plan again") {
 		t.Fatalf("round 1: %s", r.Content)
 	}
@@ -65,6 +66,36 @@ func TestPlanReviewRounds(t *testing.T) {
 	}
 	if !env.Approvals.Approved(plan) {
 		t.Fatal("approved")
+	}
+}
+
+// A round that finds nothing blocking costs no second round: the model deals
+// with the points and the user is asked next, told the fixes were not
+// reviewed again. A second round is told to confirm fixes, not to look for
+// new points, and reviewers judge a plan by reading it.
+func TestPlanReviewMinorFindingsNeedNoSecondRound(t *testing.T) {
+	env, asked, tasks := reviewEnv(t, map[string][]string{
+		"reviewer": {"Verdict: Ready after fixes\n- Should fix, Tests: nothing covers an empty store.\n- Minor, Goal: say what list prints."},
+	})
+	plan := filepath.Join(env.Root, PlansDir, "x.md")
+	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes.\n"), 0o644)
+	r := approve(env)
+	if !r.IsError || !strings.Contains(r.Content, "Nothing in it was blocking, so the user is asked next") {
+		t.Fatalf("round 1: %s", r.Content)
+	}
+	if !strings.Contains((*tasks)[0], "never write the change or a copy of it to try it out") {
+		t.Fatalf("the reviewer judges by reading: %q", (*tasks)[0])
+	}
+	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes; list prints the rest.\n## Tests\nEmpty store.\n"), 0o644)
+	r = approve(env)
+	if r.IsError || len(*tasks) != 1 || len(*asked) != 1 {
+		t.Fatalf("no second round, the user is asked: %+v tasks %d", r, len(*tasks))
+	}
+	if q := (*asked)[0].Text; !strings.Contains(q, "Reviewed once. The last review (Ready after fixes") {
+		t.Fatalf("the user is told: %q", q)
+	}
+	if !blockingFindings("**Verdict: Not ready** — x") || !blockingFindings("Verdict: Ready after fixes\n1. **Blocking** — Checks: y") || blockingFindings("Verdict: Ready after fixes\n- Should fix: z\n- Minor: w") {
+		t.Fatal("blocking findings")
 	}
 }
 
