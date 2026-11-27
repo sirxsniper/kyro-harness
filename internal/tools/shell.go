@@ -22,7 +22,6 @@ func (RunShell) Description() string {
 func (RunShell) Schema() map[string]any {
 	return schema([]string{"command"}, map[string]any{
 		"command":       prop("string", "The command to run."),
-		"description":   prop("string", "A few words on what it does."),
 		"directory":     prop("string", "Folder relative to the project (default: its root)."),
 		"is_background": prop("boolean", "Return at once and leave it running."),
 	})
