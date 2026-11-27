@@ -28,7 +28,7 @@ func runSetup() error {
 	if err != nil {
 		return err
 	}
-	tui.Say("title", "Welcome to Kyro Harness. Two questions and you are ready.")
+	tui.Say("title", "Welcome to Kyro Harness. A few questions and you are ready.")
 	fmt.Println()
 
 	local := provider.DetectLocal(800 * time.Millisecond)
@@ -42,7 +42,7 @@ func runSetup() error {
 		"OpenAI, Anthropic, Google Gemini, xAI, DeepSeek, Mistral, Qwen, OpenRouter, Groq and more",
 		"llama.cpp, Ollama, LM Studio, vLLM, SGLang, LocalAI, Jan and more, here or on another machine",
 		provider.CustomPreset.Detail)
-	i, err := tui.Choose("1/2  Which model server?", "", opts, details)
+	i, err := tui.Choose("Which model server?", "", opts, details)
 	if err != nil {
 		return err
 	}
@@ -110,7 +110,7 @@ func runSetup() error {
 		key, keyEnv = os.Getenv(pre.KeyEnv), pre.KeyEnv
 		tui.Say("ok", "Using the key from $"+pre.KeyEnv)
 	case pre.NeedsKey():
-		key, err = tui.Input("API key (kept in the system key store)", "")
+		key, err = tui.Input("API key (kept in "+config.KeyStore()+")", "")
 		if err != nil {
 			return err
 		}
@@ -175,8 +175,9 @@ func runSetup() error {
 	if key != "" {
 		if keyEnv != "" {
 			p.KeyEnv = keyEnv
-		} else if err := config.SetKey(name, key); err == nil {
+		} else if where, err := config.StoreKey(name, key); err == nil {
 			p.KeyName = name
+			tui.Say("ok", "Key kept in "+where)
 		} else {
 			tui.Say("warn", "No key store here: "+err.Error())
 			tui.Say("dim", fmt.Sprintf("Set KYRO_%s_KEY in your shell instead.", strings.ToUpper(name)))
@@ -187,7 +188,7 @@ func runSetup() error {
 	s.Model = config.ModelRef{Provider: name, Model: model.ID}
 
 	fmt.Println()
-	k, err := tui.Choose("2/2  How much should Kyro ask you?", "Bypass, which never asks, is for one session at a time: shift+tab or kyro --mode bypass.", []string{"Ask", "Auto"}, []string{
+	k, err := tui.Choose("How much should Kyro ask you?", "Bypass, which never asks, is for one session at a time: shift+tab or kyro --mode bypass.", []string{"Ask", "Auto"}, []string{
 		"reads freely; asks before every edit and any command that can change something",
 		"free hand in the project; asks before deleting, pushing, stopping or system changes",
 	})
