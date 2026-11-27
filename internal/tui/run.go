@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -91,5 +92,10 @@ func Run(b *Bridge, o Options) error {
 	}
 	_, err := p.Run()
 	close(done)
+	if m.full && err == nil {
+		// The full window is gone with Kyro; the terminal gets a line to
+		// find the session again.
+		fmt.Println(goodbye(m))
+	}
 	return err
 }

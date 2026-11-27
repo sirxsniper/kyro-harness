@@ -224,6 +224,12 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `ctrl+c` | Clears what you typed; twice on an empty box quits. `ctrl+d` on an empty box quits too. |
 | `→` | On an empty box, writes in the suggested next message. |
 
+## The screen
+
+Kyro fills the window in three parts. The **header** stays at the top: the logo, Kyro's version, the model and how much context it has, the folder, the mode and the session's name on the left; the machine on the right, live: the processor with its load, the memory in use, and the GPU with its memory and load when there is an NVIDIA one (`nvidia-smi`), or the machine's name and system. The **conversation** scrolls in the middle, with a scrollbar and a marker when there is more below: the mouse wheel, PgUp and PgDn, Shift+↑ and Shift+↓, Ctrl+Home and Ctrl+End. Sending a message goes back to the end. The **input** and the status bar stay at the bottom, with what Kyro is doing just above them. Short or narrow windows get a one-line header. In the full window the mouse is Kyro's: hold Shift to select text (or `/copy` the last reply). `/settings` → Screen layout switches to **Classic**, where the conversation goes into the terminal's own scrollback, at once.
+
+`/compact` (and compacting when the context fills up or the session is idle) shows a progress bar that follows the work: reading the conversation (the server's cache answers most of it), thinking, then writing the summary, its tokens counted as they arrive. It reaches 100% only when the compacted conversation is in place; Esc stops it and changes nothing.
+
 ## Permission modes
 
 | Mode | What it does |

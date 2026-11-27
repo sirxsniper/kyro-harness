@@ -58,6 +58,9 @@ func (m *model) workItems() []workItem {
 
 func (m *model) openWork() tea.Cmd {
 	m.work = &workView{}
+	if m.full { // the window is Kyro's already, and the mouse with it
+		return m.startTick()
+	}
 	m.altOn.Store(true)
 	// The mouse only in this view: in the conversation the terminal keeps
 	// its own selection and scrolling.
@@ -66,6 +69,9 @@ func (m *model) openWork() tea.Cmd {
 
 func (m *model) closeWork() tea.Cmd {
 	m.work = nil
+	if m.full {
+		return nil
+	}
 	m.altOn.Store(false)
 	cmds := []tea.Cmd{tea.DisableMouse, tea.ExitAltScreen}
 	if m.drawnWidth != m.width {

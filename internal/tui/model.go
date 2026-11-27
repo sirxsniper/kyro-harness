@@ -42,6 +42,9 @@ type ConnRow struct {
 
 // Options wire the screen to the rest of Kyro.
 type Options struct {
+	// FullWindow lays the screen out in three parts that fill the window;
+	// false prints the conversation into the terminal's own scrollback.
+	FullWindow  bool
 	Agent       *agent.Agent
 	Root        string
 	Settings    *config.Settings
@@ -197,7 +200,12 @@ func (p *picker) refilter() {
 }
 
 type model struct {
-	keptNote      string // what was kept out of the message being sent, said after it
+	keptNote      string        // what was kept out of the message being sent, said after it
+	compact       *compactState // a compaction under way, for its progress bar
+	full          bool          // the window is Kyro's: header, conversation, input (see fullscreen.go)
+	fv            fullView      // the full window's conversation view
+	hw            hwInfo        // the machine, as last sampled
+	sessName      string        // the name /name gave this session
 	o             Options
 	a             *agent.Agent
 	width         int
@@ -431,7 +439,7 @@ func newModel(o Options) *model {
 	}
 	ta.KeyMap.InsertNewline = newlineBinding(userKeys)
 	ta.Focus()
-	m := &model{o: o, a: o.Agent, ta: ta, width: 100, stats: o.Agent.Stats(), histIdx: -1, guidesGiven: map[string]int{}, keys: km, userKeys: userKeys}
+	m := &model{o: o, a: o.Agent, ta: ta, width: 100, stats: o.Agent.Stats(), histIdx: -1, guidesGiven: map[string]int{}, keys: km, userKeys: userKeys, full: o.FullWindow}
 	m.histPath = historyPath(o.SessionsDir)
 	m.history = loadHistory(m.histPath)
 	switch {
@@ -488,6 +496,9 @@ func (m *model) emit(b block) tea.Cmd {
 		return nil // nothing to show now (a short thought); a redraw may show it
 	}
 	m.lastBlank = p == ""
+	if m.full {
+		return nil // drawn in the middle part from m.printed
+	}
 	m.onScreen += lipgloss.Height(p)
 	m.printMu.Lock()
 	m.pending = append(m.pending, p)
@@ -500,7 +511,7 @@ func (m *model) emit(b block) tea.Cmd {
 // takes whatever is waiting when it runs: the first prints all of it, later
 // ones find nothing. Lines can never overtake each other.
 func (m *model) flushPrints() tea.Msg {
-	if m.altOn.Load() {
+	if m.full || m.altOn.Load() {
 		return nil // printed once the work view closes
 	}
 	m.printMu.Lock()
@@ -520,6 +531,10 @@ func (m *model) flushPrints() tea.Msg {
 // reflow clears the terminal and redraws everything at the current width.
 func (m *model) reflow() tea.Cmd {
 	m.drawnWidth, m.drawnHeight = m.width, m.height
+	if m.full {
+		m.fullRedraw()
+		return nil
+	}
 	m.printMu.Lock()
 	m.pending = nil // everything waiting is in the full redraw below
 	m.reflowing++
@@ -567,6 +582,9 @@ func (m *model) reprint(all string) tea.Cmd {
 
 // header is the start screen: logo, model, folder and mode.
 func (m *model) header(w int) string {
+	if m.full {
+		return hiddenBlock // the header is the window's top part
+	}
 	home, _ := os.UserHomeDir()
 	shown := m.o.Root
 	if home != "" && strings.HasPrefix(shown, home) {
@@ -612,7 +630,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// each would draw the whole screen once more; the timer (ten a second)
 	// and keys look for a gap just as well.
 	_, event := msg.(evMsg)
-	if m.sized && m.work == nil && since > 300*time.Millisecond && !working && !event {
+	if !m.full && m.sized && m.work == nil && since > 300*time.Millisecond && !working && !event {
 		need := 3
 		if m.running {
 			need = 5
@@ -648,6 +666,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// The screen fills the window: the logo on the top row, the
 			// input on the bottom row.
 			cmds := []tea.Cmd{tea.FillWindow, m.emit(m.header)}
+			if m.full {
+				cmds = append(m.fullStart(), m.emit(m.header))
+			}
 			if m.o.Resumed {
 				if h := historyBlock(m.a.Messages()); h != nil {
 					cmds = append(cmds, m.emit(h))
@@ -678,6 +699,12 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				})
 			}
 			return m, tea.Batch(batch...)
+		}
+		if m.full {
+			if widthChanged {
+				m.fullRedraw()
+			}
+			return m, nil
 		}
 		if !widthChanged && !m.shortConversation() {
 			return m, nil // only the height changed and the screen is full: nothing to redraw
@@ -803,9 +830,15 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.idleCheck(msg)
 	case weekMsg:
 		return m, nil // the status bar reads the week when it draws
+	case hwMsg:
+		m.hw = hwInfo(msg)
+		return m, hwTick(2 * time.Second)
 	case tea.MouseMsg:
 		if m.work != nil && m.perm == nil && m.ask == nil {
 			return m, m.mouseWork(msg)
+		}
+		if m.full {
+			m.fullMouse(msg)
 		}
 		return m, nil
 	case tea.KeyMsg:
@@ -831,6 +864,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.pick != nil {
 			return m, m.keyPicker(msg)
+		}
+		if m.full && m.fullKey(msg.String()) {
+			return m, nil
 		}
 		return m.keyMain(msg)
 	}
@@ -928,7 +964,11 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 			return tea.Batch(m.emit(func(w int) string { return renderNotice(e, w) }), m.wakeSoon())
 		}
 		return m.startTick()
+	case agent.EvCompactProgress:
+		m.onCompactProgress(e.Compact)
+		return m.startTick()
 	case agent.EvCompacted:
+		m.compact = nil
 		title := compactTitle(m.compacting)
 		if m.idleCompact {
 			title = "Conversation compacted while nothing was happening"
@@ -1405,6 +1445,7 @@ func keptNotice(kept []tools.Kept) string {
 // sendText sends what the user typed: a command, a shell command, or a
 // message for Kyro.
 func (m *model) sendText(text string) (tea.Model, tea.Cmd) {
+	m.scrollEnd() // what is sent, and what comes of it, is read at the end
 	m.clearInput()
 	m.menuSel = 0
 	m.histIdx = -1
@@ -1519,6 +1560,7 @@ func (m *model) endRun() {
 	m.stopSaid = false
 	m.compacting = false
 	m.idleCompact = false
+	m.compact = nil
 	m.cancel = nil
 	m.activeTool = nil
 	m.thinking = false
@@ -2163,6 +2205,18 @@ func (m *model) view() string {
 	if m.work != nil && m.perm == nil && m.ask == nil {
 		return m.viewWork()
 	}
+	if m.full {
+		return m.viewFull()
+	}
+	// The reply being written sits under the conversation, where it will be
+	// printed; the blank rows go below it and the rest stays at the bottom.
+	return m.liveArea() + tea.FillPoint + "\n" + m.bottomArea()
+}
+
+// liveArea is what is being written now, under the conversation: the
+// thinking and the reply as they stream, the tool call being written or run.
+// Each line ends with a newline.
+func (m *model) liveArea() string {
 	var b strings.Builder
 	spin := sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])
 	if m.running {
@@ -2190,13 +2244,20 @@ func (m *model) view() string {
 			b.WriteString("  " + spin + " " + who + lipgloss.NewStyle().Foreground(col).Bold(true).Render(label(t.Tool)) + "  " + truncate(t.Summary, m.width-24) + sDim.Render(fmt.Sprintf("  %ds", int(time.Since(m.toolStart).Seconds()))) + "\n")
 		}
 	}
-	// The reply being written sits under the conversation, where it will be
-	// printed; the blank rows go below it and the rest stays at the bottom.
-	b.WriteString(tea.FillPoint + "\n")
+	return b.String()
+}
+
+// bottomArea is what stays at the bottom: the pinned panel, what Kyro is
+// doing, the input or the question in its place, and the status bar.
+func (m *model) bottomArea() string {
+	var b strings.Builder
+	spin := sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])
 	if panel := m.cachedPanel(); panel != "" {
 		b.WriteString(panel + "\n")
 	}
-	if m.running && m.perm == nil && m.ask == nil {
+	if m.compact != nil && m.perm == nil && m.ask == nil {
+		b.WriteString(m.compactBar(m.width) + "\n")
+	} else if m.running && m.perm == nil && m.ask == nil {
 		state, hint := "Working", ""
 		switch {
 		case m.compacting:

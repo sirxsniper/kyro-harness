@@ -84,6 +84,10 @@ type Settings struct {
 	PluginsDisabled []string `json:"plugins_disabled,omitempty"`
 	// Hooks are commands run around tool calls and turns (see ext.go).
 	Hooks Hooks `json:"hooks,omitzero"`
+	// Screen is how the screen is laid out: "full" (the default) fills the
+	// window in three parts, the conversation scrolling in the middle;
+	// "classic" prints the conversation into the terminal's own scrollback.
+	Screen string `json:"screen,omitempty"`
 	// Theme is the screen's colour theme: kyro (default), mono, ember or
 	// the name of a file in ~/.kyro/themes.
 	Theme string `json:"theme,omitempty"`

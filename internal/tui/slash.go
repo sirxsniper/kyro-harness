@@ -156,6 +156,7 @@ func (m *model) slash(text string) tea.Cmd {
 			return m.say("Give it a name: /name fix the login bug", "info")
 		}
 		m.a.NameSession(name)
+		m.sessName = name
 		return m.say("This session is called “"+name+"”: /resume finds it by that name.", "ok")
 	case "export":
 		return m.cmdExport(args)
@@ -524,6 +525,10 @@ func (m *model) helpText() string {
 		{"ctrl+g", "write the message in your own editor"}, {"ctrl+v", "attach a picture from the clipboard (input empty)"}, {"drop a picture", "its path becomes an attachment"},
 		{"esc", "stop Kyro"}, {"esc esc", "go back to before an earlier message (/rewind)"},
 		{"ctrl+o", "show the last tool output in full"}, {"ctrl+t", "show or hide the thinking"}, {"ctrl+l", "redraw the screen"}, {"up / down", "earlier messages"}, {"ctrl+c twice, ctrl+d", "quit"}}
+	if m.full {
+		keys = append(keys, [2]string{"pgup / pgdn", "scroll the conversation a page"}, [2]string{"shift+↑ / shift+↓", "scroll it a line (the mouse wheel: three)"},
+			[2]string{"ctrl+home / ctrl+end", "its start / back to its end"}, [2]string{"shift+drag", "select text to copy (the mouse is Kyro's in the full window)"})
+	}
 	for _, k := range keys {
 		fmt.Fprintf(&b, "  %s %s\n", sAccent.Render(fmt.Sprintf("%-20s", k[0])), k[1])
 	}

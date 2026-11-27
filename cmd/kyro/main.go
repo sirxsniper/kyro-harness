@@ -490,7 +490,8 @@ func run() error {
 		}
 	}
 	return tui.Run(bridge, tui.Options{
-		Agent: a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
+		FullWindow: s.Screen != "classic",
+		Agent:      a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
 		NotesName: notesName, MemoryCount: len(memory), MemDir: memDir, MCPCount: 1, Ext: ex, FirstMessage: f.first,
 		Untrusted: !trusted, NeedsModel: needsModel, Locals: locals, Resumed: resumed != nil, StartNotice: startNotice,
 		OpenResume: *resume, UpdateNotice: updateNotice(s),

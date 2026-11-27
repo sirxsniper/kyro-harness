@@ -113,6 +113,7 @@ func (m *model) cmdConfig() tea.Cmd {
 		{"Reasoning effort", s.Effort, "effort"},
 		{"Thinking", map[string]string{"": "collapsed", "collapsed": "collapsed", "full": "full", "hidden": "hidden"}[s.ShowThinking], "thinking"},
 		{"Alerts", map[string]string{"": "bell and notification", "on": "bell and notification", "bell": "bell only", "off": "off"}[s.Alerts], "alerts"},
+		{"Screen layout", map[bool]string{true: "full window: header, conversation, input", false: "classic: the terminal's own scrollback"}[s.Screen != "classic"], "screen"},
 		{"Theme", activeTheme, "theme"},
 		{"Status line", statusLine, "statusline"},
 		{"Context window", ctxLimit, "ctxlimit"},
@@ -218,6 +219,20 @@ func (m *model) configItem(key string) tea.Cmd {
 		}, onPick: func(it pickItem) tea.Cmd {
 			s.Alerts = it.Value.(string)
 			return tea.Batch(m.save(), m.say("Alerts: "+map[string]string{"on": "bell and notification", "bell": "bell only", "off": "off"}[s.Alerts], "ok"), m.back())
+		}}
+	case "screen":
+		sel := map[bool]int{true: 1, false: 0}[s.Screen == "classic"]
+		m.pick = &picker{title: "Screen layout", sel: sel, items: []pickItem{
+			{"Full window", "Kyro fills the window: the header stays at the top, the conversation scrolls in the middle (wheel, PgUp, PgDn), the input stays at the bottom", "full"},
+			{"Classic", "the conversation goes into the terminal's own scrollback; select and scroll it as any other output", "classic"},
+		}, onPick: func(it pickItem) tea.Cmd {
+			v := it.Value.(string)
+			if v == "full" {
+				s.Screen = ""
+			} else {
+				s.Screen = v
+			}
+			return tea.Batch(m.save(), m.setLayout(v == "full"), m.say("Screen layout: "+map[bool]string{true: "full window", false: "classic"}[v == "full"], "ok"), m.back())
 		}}
 	case "theme":
 		return m.themePicker()
