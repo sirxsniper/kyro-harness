@@ -89,7 +89,7 @@ func (p Plugin) TaggedHooks() config.Hooks {
 		}
 		return out
 	}
-	return config.Hooks{PreTool: tag(p.Hooks.PreTool), PostTool: tag(p.Hooks.PostTool), SessionStart: tag(p.Hooks.SessionStart), Stop: tag(p.Hooks.Stop)}
+	return config.Hooks{PreTool: tag(p.Hooks.PreTool), PostTool: tag(p.Hooks.PostTool), SessionStart: tag(p.Hooks.SessionStart), UserPrompt: tag(p.Hooks.UserPrompt), Stop: tag(p.Hooks.Stop)}
 }
 
 // Servers are the plugin's MCP servers, with ${KYRO_PLUGIN_DIR} replaced by

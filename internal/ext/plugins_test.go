@@ -313,6 +313,27 @@ func TestPluginHookGetsItsFolder(t *testing.T) {
 	}
 }
 
+// Every kind of hook a plugin declares reaches the hooks that run, user_prompt
+// hooks too.
+func TestPluginHooksKeepEveryKind(t *testing.T) {
+	user := t.TempDir()
+	makePlugin(t, filepath.Join(user, "p"), `{"name":"p","hooks":{
+		"pre_tool":[{"command":"a"}],"post_tool":[{"command":"b"}],"session_start":[{"command":"c"}],
+		"user_prompt":[{"command":"echo context"}],"stop":[{"command":"e"}]}}`, nil)
+	var ps Plugins
+	ps.Load(user, "", nil)
+	if len(ps.Active()) != 1 {
+		t.Fatalf("plugin not active: %+v", ps.List())
+	}
+	got := ps.Hooks()
+	if got.Count() != 5 || len(got.UserPrompt) != 1 {
+		t.Fatalf("hooks of the plugin: %+v", got)
+	}
+	if h := got.UserPrompt[0]; h.Command != "echo context" || h.Plugin != "p" || h.Dir == "" {
+		t.Fatalf("the user_prompt hook is not marked with its plugin: %+v", h)
+	}
+}
+
 func TestBuiltInCreatePlugin(t *testing.T) {
 	var s Skills
 	s.Load(t.TempDir(), t.TempDir())
