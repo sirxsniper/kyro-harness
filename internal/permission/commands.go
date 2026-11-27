@@ -1767,7 +1767,7 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 			r.cat = stricter(r.cat, CatUnclear)
 			continue
 		}
-		if !cl.pe.inside(abs) && !cl.pe.isTemp(abs) && !devSink(abs) {
+		if !cl.pe.inside(abs) && !cl.pe.isTemp(abs) && !devSink(abs) || cl.pe.configFile(abs) {
 			r.cat = stricter(r.cat, CatSystem)
 		}
 	}
@@ -1782,7 +1782,7 @@ func (cl *classifier) linkTarget(t arg, sc *scope) Category {
 	if !ok {
 		return CatUnclear
 	}
-	if !cl.pe.inside(abs) && !cl.pe.isTemp(abs) && !devSink(abs) {
+	if !cl.pe.inside(abs) && !cl.pe.isTemp(abs) && !devSink(abs) || cl.pe.configFile(abs) {
 		return CatSystem
 	}
 	return CatShell
@@ -1892,7 +1892,7 @@ func (cl *classifier) chperm(args []arg, sc *scope) result {
 		if recursive && cl.pe.critical(abs, false) {
 			return result{cat: CatDisaster}
 		}
-		if cl.pe.outsideWrite(abs) {
+		if cl.pe.outsideWrite(abs) || cl.pe.configFile(abs) {
 			r.cat = CatSystem
 		}
 	}
@@ -2012,7 +2012,7 @@ func (cl *classifier) scratchGit(sub string, rest []arg, sc *scope) bool {
 var riskyGitKeys = []string{
 	"alias.", "pager", "editor", "sshcommand", "fsmonitor", "hookspath", "askpass", "gitproxy",
 	"helper", "external", "program", "textconv", "command", "driver", "cmd", "filter.", "proxy",
-	"exec", "receivepack", "uploadpack",
+	"exec", "receivepack", "uploadpack", "include", "difffilter", "smtpserver", "browser", "httpd",
 }
 
 // safePagers are pager settings that run nothing but a pager: models pass
@@ -2154,8 +2154,24 @@ func (cl *classifier) git(args []arg, cx *cmdCtx) result {
 					r.cat, r.ro = CatSecrets, false
 				}
 			}
-		case anyFlag(rest, "", "--global", "--system", "--file"):
+		case anyFlag(rest, "", "--global", "--system", "--file", "--worktree", "--blob") || anyFlag(rest, "fe", "--edit"):
 			r.cat = CatSystem
+		default:
+			// A key that makes git run a program (core.fsmonitor,
+			// core.hooksPath, alias.*...) changes what git does from then on.
+			pos, _ := positionals(rest, "t", "--type", "--default", "--comment", "--value")
+			if len(pos) > 0 && pos[0].known && contains([]string{"set", "add", "replace-all", "unset", "unset-all", "rename-section", "remove-section"}, pos[0].val) {
+				pos = pos[1:]
+			}
+			if len(pos) > 0 {
+				val := ""
+				if len(pos) > 1 && pos[1].known {
+					val = pos[1].val
+				}
+				if !pos[0].known || riskyGitConfig(arg{val: pos[0].val + "=" + val, known: true}) {
+					r.cat = CatSystem
+				}
+			}
 		}
 	case "push":
 		r.cat = gitPush(rest)

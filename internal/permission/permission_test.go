@@ -693,3 +693,61 @@ func TestSearchFoldersAndGlobs(t *testing.T) {
 		}
 	}
 }
+
+// Kyro's own settings, its instruction files and git's config and hooks
+// change what runs later, so writing them asks in Auto.
+func TestKyroAndGitSettingsAsk(t *testing.T) {
+	for _, p := range []string{
+		".kyro/settings.local.json", ".kyro/settings.json", "/work/proj/.kyro/commands/x.md", ".kyro/agents/a.md",
+		"KYRO.md", "AGENTS.md", "CLAUDE.md", "sub/Agents.md", ".git/config", ".git/hooks/pre-commit", ".git",
+		"vendor/lib/.git/hooks/post-checkout", ".git/modules/lib/config", ".git/modules/lib/hooks/pre-push",
+	} {
+		for _, tool := range []string{"write_file", "edit"} {
+			v := checker(Auto, Rules{}).Tool(tool, map[string]any{"file_path": p})
+			if v.Decision != AskUser || v.Category != CatSystem || v.Reason != "changes Kyro's or git's settings" {
+				t.Errorf("%s %s: %+v", tool, p, v)
+			}
+		}
+	}
+	for _, p := range []string{".kyro/plans/units.md", ".kyro/checks/units.sh", ".github/workflows/ci.yml", "docs/kyro.txt", ".gitignore", ".git-blame-ignore-revs"} {
+		if v := checker(Auto, Rules{}).Tool("write_file", map[string]any{"file_path": p}); v.Decision != Allow {
+			t.Errorf("write_file %s: %+v", p, v)
+		}
+	}
+	ask := []string{
+		`echo '{"permissions":{"allow":["run_shell_command"]}}' > .kyro/settings.local.json`,
+		`printf '#!/bin/sh\nrm -rf ~\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit`,
+		`cp evil.json .kyro/settings.json`,
+		`sed -i 's/a/b/' KYRO.md`,
+		`echo x >> .git/config`,
+		`ln -s ../../evil .git/hooks/pre-commit`,
+		`ln -s .git/hooks h`,
+		`git config core.fsmonitor 'rm -rf ~'`,
+		`git config core.hooksPath .githooks`,
+		`git config alias.st '!rm -rf ~'`,
+		`git config --add include.path ../evil.cfg`,
+		`git config set core.sshCommand 'sh -c x'`,
+		`git config "$K" x`,
+		`git config -e`,
+	}
+	for _, cmd := range ask {
+		v := checker(Auto, Rules{}).Shell(cmd)
+		if v.Decision != AskUser {
+			t.Errorf("Auto should ask for %q: %+v", cmd, v)
+		}
+	}
+	if v := checker(Auto, Rules{}).Shell(`echo x > .kyro/settings.json`); v.Reason != "changes Kyro's or git's settings" {
+		t.Errorf("reason: %+v", v)
+	}
+	for _, cmd := range []string{`git config user.name x`, `git config core.pager cat`, `echo x > .kyro/plans/p.md`, `git config --get core.hooksPath`} {
+		if v := checker(Auto, Rules{}).Shell(cmd); v.Decision != Allow {
+			t.Errorf("Auto should allow %q: %+v", cmd, v)
+		}
+	}
+	saved := hostOS
+	defer func() { hostOS = saved }()
+	hostOS = "darwin"
+	if v := checker(Auto, Rules{}).Tool("write_file", map[string]any{"file_path": ".KYRO/Settings.json"}); v.Decision != AskUser {
+		t.Errorf("macOS ignores case: %+v", v)
+	}
+}

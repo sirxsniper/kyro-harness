@@ -224,6 +224,56 @@ func blockDevice(p string) bool {
 	return false
 }
 
+// configFile reports a path in the project that changes what Kyro or git
+// do from then on: Kyro's settings, commands, agents, skills and plugins
+// under .kyro (but its plans and check scripts, which workflows write),
+// the instruction files Kyro reads (KYRO.md, AGENTS.md, CLAUDE.md), and a
+// repository's .git file or folder, its config and its hooks.
+func (e *pathEnv) configFile(abs string) bool {
+	for _, p := range []string{abs, realPath(abs)} {
+		for _, root := range []string{e.root, e.realRoot} {
+			if root == "" || !e.underFold(p, root) || len(p) <= len(root) {
+				continue
+			}
+			if e.configRel(strings.Split(strings.TrimPrefix(p[len(root):], "/"), "/")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (e *pathEnv) configRel(parts []string) bool {
+	for i := range parts {
+		parts[i] = strings.ToLower(parts[i]) // names Kyro and git look for, in any case
+	}
+	if len(parts) == 0 {
+		return false
+	}
+	if parts[0] == ".kyro" {
+		return len(parts) == 1 || parts[1] != "plans" && parts[1] != "checks"
+	}
+	switch parts[len(parts)-1] {
+	case "kyro.md", "agents.md", "claude.md":
+		return true
+	}
+	for i, p := range parts {
+		if p != ".git" {
+			continue
+		}
+		rest := parts[i+1:]
+		if len(rest) == 0 {
+			return true // the .git file or folder itself: which repository it is
+		}
+		for j, q := range rest {
+			if q == "hooks" || q == "config" && j == len(rest)-1 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // outsideWrite reports whether writing abs touches something outside the
 // project, other than scratch space and output sinks.
 func (e *pathEnv) outsideWrite(abs string) bool {

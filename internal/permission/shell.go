@@ -80,6 +80,9 @@ type classifier struct {
 	// where it is.
 	distrust bool
 	cdpath   bool // CDPATH is set: cd to a plain name may go elsewhere
+	// configHits counts writes to Kyro's or git's settings (see configFile),
+	// so the finding can say so.
+	configHits int
 }
 
 // input is what a command reads on standard input, when the line shows it.
@@ -616,6 +619,14 @@ func (cl *classifier) call(src string, st *syntax.Stmt, ce *syntax.CallExpr, sc 
 		cl.subsWord(src, r.Hdoc, sc)
 	}
 	f := Finding{Detail: stmtText(src, st, ce), cwd: knownCwd(sc)}
+	hits := cl.configHits
+	defer func() {
+		if cl.configHits > hits && len(cl.out) > 0 {
+			if last := &cl.out[len(cl.out)-1]; last.Category == CatSystem && last.Detail == f.Detail {
+				last.Reason = reasonConfig
+			}
+		}
+	}()
 	if ce != nil && (len(ce.Args) > 0 || len(ce.Assigns) > 0) {
 		f.cmdText = text(src, ce.Pos(), ce.End())
 	}
@@ -1011,6 +1022,9 @@ func (cl *classifier) writeCat(a arg, sc *scope) Category {
 	case devSink(abs):
 		return CatShell
 	case cl.pe.outsideWrite(abs):
+		return CatSystem
+	case cl.pe.configFile(abs):
+		cl.configHits++
 		return CatSystem
 	}
 	return CatShell

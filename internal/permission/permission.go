@@ -105,6 +105,7 @@ const (
 	reasonExtRead  = "uses an outside tool that only reads"
 	reasonExtWipe  = "uses an outside tool that can delete or overwrite"
 	reasonAddress  = "address is not a web page or a file"
+	reasonConfig   = "changes Kyro's or git's settings"
 )
 
 func reasonFor(c Category) string {
@@ -320,6 +321,8 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 			tc.cat, tc.reason = CatSecrets, reasonSecrets
 		case pe.outsideWrite(abs):
 			tc.cat, tc.reason = CatSystem, reasonOutside
+		case pe.configFile(abs):
+			tc.cat, tc.reason = CatSystem, reasonConfig
 		}
 		return tc
 	case name == "web_search":
