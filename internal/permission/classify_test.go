@@ -398,6 +398,32 @@ func TestClassify(t *testing.T) {
 	t.Logf("%d classification cases", len(cases))
 }
 
+// A subcommand is found after a leading +toolchain and after an option
+// the model does not list, which may take the word before it as its value:
+// a publish or deploy there is still one, and an ordinary subcommand stays
+// ordinary.
+func TestSubcommandAfterGlobalOptions(t *testing.T) {
+	c := notesChecker()
+	for _, l := range []string{
+		`helm -n prod install x ./c`, `helm -n prod uninstall x`, `helm --namespace prod upgrade x ./c`,
+		`helm --kubeconfig ~/.kube/prod upgrade --install x ./c`, `cargo +nightly publish`, `cargo --color never publish`,
+		`cargo --config 'x=1' publish`, `cargo -Z unstable-options publish`, `cargo -C sub publish`, `poetry -C sub publish`,
+		`poetry --directory sub publish`, `uv --directory sub publish`, `uv --project sub publish`, `pnpm -F pkg publish`,
+		`hatch -e x publish`, `cargo +nightly watch -x publish`, `cargo watch -x '+nightly publish'`,
+		`kubectl --as admin delete pod x`, `kubectl -v 6 apply -f k8s/`,
+	} {
+		if v := c.Shell(l); v.Decision != AskUser || v.Category != CatLeave {
+			t.Errorf("%q should ask as sending off the machine: %+v", l, v)
+		}
+	}
+	if v := c.Shell(`pip --timeout 60 install requests`); v.Decision != AskUser || v.Category != CatSystem {
+		t.Errorf("pip install after an option with a value should ask as a system change: %+v", v)
+	}
+	allowed(t, c, `helm -n prod list`, `cargo +nightly build`, `cargo --color never test`, `poetry -C sub install`,
+		`uv --directory sub run pytest`, `pnpm -F pkg test`, `hatch -e x run test`, `cargo run -- publish`,
+		`kubectl --as admin get pods`, `pip --timeout 60 list`)
+}
+
 func TestClassifyFindingsPerSimpleCommand(t *testing.T) {
 	cases := []struct {
 		cmd    string

@@ -312,12 +312,12 @@ func TestStoppedAgentsReadAsStopped(t *testing.T) {
 	s := newCrewServer()
 	a, _ := newTestAgent(t, s.serve(t), permission.Full, &recUI{}, true)
 	a.SetSubagents(1)
-	first, err := a.startAgent("critic", "break it", false)
+	first, err := a.startAgent("critic", "break it", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	<-s.started
-	second, err := a.startAgent("reviewer", "review it", false)
+	second, err := a.startAgent("reviewer", "review it", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

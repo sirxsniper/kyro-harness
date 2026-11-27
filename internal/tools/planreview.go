@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Before the user sees a plan, Kyro has it reviewed: a fresh reviewer goes
@@ -28,6 +29,9 @@ type planReview struct {
 	sum     string // the plan's content when it passed ("" until it does)
 	last    string // the latest findings, for the next round to check
 	lastSum string // the plan's content those findings are about
+	// shown is the plan's content when the user last saw it and did not
+	// approve it: a change they asked for comes back to them as it is.
+	shown string
 
 	// A round still running when the user wrote: its agents, their roles,
 	// and the plan they review. The next call waits for them again.
@@ -65,6 +69,10 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 	if rv.sum == sum {
 		return true, "Reviewed before you see it: the last review found it ready.", Result{}
 	}
+	if rv.shown != "" && rv.shown != sum && len(rv.pending) == 0 {
+		rv.sum = sum
+		return true, "Changed since you last saw it, as you asked; not reviewed again.", Result{}
+	}
 	resuming := len(rv.pending) > 0 && rv.pendingSum == sum
 	if !resuming && (rv.round >= maxPlanRounds || rv.final) {
 		if rv.last == "" {
@@ -83,6 +91,7 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 	var started []BackgroundItem
 	var roles []string
 	round := rv.round
+	checking := rv.last != "" // this round checks the fixes made for the last one
 	if resuming {
 		// The round the user interrupted: wait for the same agents again.
 		started, roles = rv.pending, rv.pendingRoles
@@ -90,6 +99,11 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 		if len(rv.pending) > 0 { // the plan changed while it was reviewed: that round is void
 			for _, it := range rv.pending {
 				env.bg().Stop(it.ID, "Kyro")
+			}
+			for _, it := range rv.pending {
+				// Its agents end before the new round starts, and bring no
+				// report: the plan they read is gone.
+				env.bg().Wait(context.Background(), it.ID, 5*time.Second)
 				env.bg().MarkSeen(it.ID)
 			}
 			rv.round--
@@ -107,7 +121,7 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 		roles = []string{"reviewer"}
 		tasks := []string{planReviewerTask(plan, text, where, rv.last, round)}
 		for i, role := range roles {
-			it, err := env.StartAgent(role, tasks[i])
+			it, err := env.StartAgent(role, tasks[i], "")
 			if err != nil {
 				for _, s := range started {
 					env.bg().Stop(s.ID, "Kyro")
@@ -177,7 +191,7 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 	}
 	rv.last, rv.lastSum = findings, sum
 	who := "a fresh reviewer"
-	if round > 1 {
+	if round > 1 && checking {
 		who = "the reviewer again, checking your fixes"
 	}
 	next := "Kyro reviews it once more before it asks the user."
@@ -190,9 +204,36 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 		rv.final = true
 		next = "Nothing in it was blocking, so the user is asked next, without another review round."
 	}
-	msg := fmt.Sprintf("Before the user sees the plan, Kyro had it reviewed (round %d of %d: %s).\n\n%s\n\nDeal with every finding in the plan: fix it, or write in the plan why it is rejected. Ask the user (ask_user) about anything only they can decide. Then %s %s", round, maxPlanRounds, who, findings, again, next)
+	msg := fmt.Sprintf("Before the user sees the plan, Kyro had it reviewed (round %d of %d: %s).\n\n%s\n\nDeal with every finding in the plan: fix it, or write in the plan why it is rejected. Ask the user (ask_user) about anything only they can decide. Then %s. %s", round, maxPlanRounds, who, findings, again, next)
 	return false, "", Result{Content: msg, Display: fmt.Sprintf("plan review round %d · %s", round, findingWord(findings)), IsError: true}
 }
+
+// askShown asks the user about a plan with ask, which reports whether they
+// approved it, and else their answer ("(no answer)" when they gave none).
+// Until they approve, Kyro notes the plan as they saw it, so the change they
+// ask for comes straight back to them, not through another review; a change
+// made after they approved is reviewed again.
+func askShown(env *Env, key, text string, ask func() (bool, string, error)) (bool, string, error) {
+	rv := env.State.planReview(key)
+	if !env.AutoApprove && env.Ask != nil {
+		rv.shown = textSum(text)
+	}
+	approved, ans, err := ask()
+	if err != nil {
+		return false, "", err
+	}
+	if approved {
+		rv.shown = ""
+		return true, "", nil
+	}
+	if strings.TrimSpace(ans) == "" {
+		ans = "(no answer)"
+	}
+	return false, ans, nil
+}
+
+// isApprove reports an answer that approves a plan.
+func isApprove(ans string) bool { return strings.EqualFold(strings.TrimSpace(ans), "Approve") }
 
 // selfReview stands in when no subagent can start: the model reviews the
 // plan itself against the reviewer's checklist, once.
@@ -210,7 +251,7 @@ const planChecklist = `- the goal says exactly what will be true when it is done
 - every change names real files and functions that exist and work as the plan says (check them);
 - nothing the change needs is missing: callers, tests, docs, configuration, data migration, error handling;
 - the tests it names would fail without the change and cover the edge cases (judge by reading them: the build writes and runs them);
-- each check under Checks is an exact command that exits 0 only when the work is done (run them with try_checks: they should fail now, where: project or head), says after it what it proves, and anything longer than a short command is a script under .kyro/checks/ that its line runs (read it: it must check what it claims);
+- each check under Checks is an exact command that exits 0 only when the work is done (run them with try_checks: they should fail now, where: project or head), says after it what it proves, and anything longer than a short command is a script under .kyro/checks/ that its line names: the builder writes it first in build, so judge what the line says it proves (read the script when it already exists);
 - the steps are in a workable order, and the risks are real.`
 
 func planReviewerTask(plan, text, where, last string, round int) string {

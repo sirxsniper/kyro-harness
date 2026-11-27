@@ -126,7 +126,7 @@ func TestPluginThemes(t *testing.T) {
 
 	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
 	newModel(Options{Agent: a, Root: t.TempDir(), Ext: ex, Settings: &config.Settings{Theme: "dusk"}})
-	if activeTheme != "dusk" || cAccent.Dark != "#654321" {
+	if activeTheme != "dusk" || cAccent.Dark.TrueColor != "#654321" {
 		t.Fatalf("a plugin's theme chosen in the settings applies at start: %s %v", activeTheme, cAccent)
 	}
 	by := map[string]Theme{}

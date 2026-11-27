@@ -27,10 +27,10 @@ func TestBypassStatusBarRedOnlyInItsBadge(t *testing.T) {
 	m.Update(teaSize(140, 30))
 	a.SetMode(permission.Full)
 	bar := m.statusBar()
-	if !strings.Contains(bar, "BYPASS") || !hasRGB(bar, cPillFullBG.Dark) {
+	if !strings.Contains(bar, "BYPASS") || !hasRGB(bar, cPillFullBG.Dark.TrueColor) {
 		t.Fatal("the BYPASS badge is red")
 	}
-	if hasRGB(bar, cFullBG.Dark) {
+	if hasRGB(bar, cFullBG.Dark.TrueColor) {
 		t.Fatalf("no red band behind the status bar: %q", bar)
 	}
 }

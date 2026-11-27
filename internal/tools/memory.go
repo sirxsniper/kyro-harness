@@ -130,9 +130,9 @@ func (SaveMemory) Description() string {
 }
 func (SaveMemory) Schema() map[string]any {
 	return schema(nil, map[string]any{
-		"fact":   prop("string", "The fact, in one or two sentences (new, or the new text of the memory with this id)."),
-		"id":     prop("string", "To change or forget a memory: its id, as shown in brackets under Memory."),
-		"delete": prop("boolean", "With id: forget that memory."),
+		"fact":   prop("string", "The fact, in one or two sentences."),
+		"id":     prop("string", "The id in brackets of a memory to change or forget."),
+		"delete": map[string]any{"type": "boolean"},
 	})
 }
 

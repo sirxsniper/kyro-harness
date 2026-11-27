@@ -66,13 +66,13 @@ func TestBurstTextKeepsWordsThatAreKeyNames(t *testing.T) {
 }
 
 func TestRepliesDrawMarkdownTables(t *testing.T) {
-	out := ansiStrip(renderReply("Here:\n\n| Name | Where |\n|---|---|\n| main | main.go:5 |\n| total | main.go:10 |\n\nDone.", 100))
+	out := ansiStrip(renderMarkdown("Here:\n\n| Name | Where |\n|---|---|\n| main | main.go:5 |\n| total | main.go:10 |\n\nDone.", 100, true))
 	if strings.Contains(out, "|---|") || !strings.Contains(out, "─┼─") || !strings.Contains(out, "total │ main.go:10") {
 		t.Fatalf("table not drawn:\n%s", out)
 	}
 	wide := "| a | b |\n|---|---|\n| " + strings.Repeat("x", 200) + " | y |"
-	if !strings.Contains(ansiStrip(renderReply(wide, 80)), "| a | b |") {
-		t.Fatal("a table too wide for the screen must stay as it was written")
+	if out := ansiStrip(renderMarkdown(wide, 80, true)); strings.Contains(out, "| a | b |") || !strings.Contains(out, "─┼─") {
+		t.Fatalf("a table too wide for the screen is fitted to it:\n%s", out)
 	}
 }
 
@@ -115,11 +115,11 @@ func TestThinkingIsCollapsedUntilAsked(t *testing.T) {
 		long = append(long, fmt.Sprintf("step %d of the reasoning", i))
 	}
 	m.reasonFeed(strings.Join(long, "\n"))
-	if m.reasonLive() != "" {
+	if m.reasonLive(m.width) != "" {
 		t.Fatal("collapsed by default: no reasoning text until asked")
 	}
 	m.reasonToggle() // ctrl+t while thinking
-	live := ansi.Strip(m.reasonLive())
+	live := ansi.Strip(m.reasonLive(m.width))
 	lines := strings.Split(live, "\n")
 	if len(lines) < 20 || !strings.Contains(live, "step 59") || !strings.Contains(live, "earlier lines above") {
 		t.Fatalf("open: it must grow to the room the screen has and keep the newest lines (%d lines):\n%s", len(lines), live)
@@ -128,7 +128,7 @@ func TestThinkingIsCollapsedUntilAsked(t *testing.T) {
 		t.Fatalf("never taller than the screen: %d lines", len(lines))
 	}
 	m.reasonToggle()
-	if m.reasonLive() != "" {
+	if m.reasonLive(m.width) != "" {
 		t.Fatal("ctrl+t again closes it")
 	}
 }
@@ -197,8 +197,8 @@ func TestAgentDetailKeepsItsFiguresAndSaysItIsThinking(t *testing.T) {
 	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
 	r := agent.Run{Role: "critic", Task: "Try to break the change.", Phase: "review", BgID: 6, State: "running", Started: time.Now().Add(-6 * time.Second), Tokens: 1200}
 	for _, w := range []int{120, 70, 50} {
-		out := ansi.Strip(strings.Join(m.agentDetail(r, w, 30), "\n"))
-		if !strings.Contains(out, "agent 6") || !strings.Contains(out, "1k tokens") || !strings.Contains(out, "0 tools · ") {
+		out := ansi.Strip(strings.Join(m.agentDetail(r, w), "\n"))
+		if !strings.Contains(out, "agent 6") || !strings.Contains(out, "1.2k tokens") || !strings.Contains(out, "0 tools · ") {
 			t.Errorf("width %d: the title or its figures are missing:\n%s", w, out)
 		}
 		if strings.Contains(out, "starting…") || !strings.Contains(out, "thinking…") {
@@ -235,7 +235,7 @@ func TestStoppedWorkflowReadsAsStopped(t *testing.T) {
 	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
 	m.work = &workView{}
 	for _, w := range []int{100, 60} {
-		out := ansi.Strip(strings.Join(m.workflowDetail(w, 60), "\n"))
+		out := ansi.Strip(strings.Join(m.workflowDetail(w), "\n"))
 		for _, want := range []string{"■ Add pin", "Stopped in Review · the user asked", "stopped", "main · stopped here"} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("width %d: missing %q:\n%s", w, want, out)

@@ -14,7 +14,7 @@ func planEnv(t *testing.T, answers ...string) (*Env, *[]Question) {
 	os.MkdirAll(filepath.Join(root, PlansDir), 0o755)
 	var asked []Question
 	i := 0
-	env := &Env{Root: root, State: NewState(), Approvals: NewApprovals(filepath.Join(t.TempDir(), "approvals.json")), Checks: []string{"true"},
+	env := &Env{Root: root, State: NewState(), TmpDir: t.TempDir(), Approvals: NewApprovals(filepath.Join(t.TempDir(), "approvals.json")), Checks: []string{"true"},
 		Ask: func(ctx context.Context, q Question) (string, error) {
 			asked = append(asked, q)
 			a := "Approve"

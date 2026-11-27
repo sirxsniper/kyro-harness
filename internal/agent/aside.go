@@ -40,7 +40,7 @@ func (a *Agent) Aside(ctx context.Context, question string) (string, error) {
 	if !a.inTurn.Load() {
 		m.Client.TurnDone(req.Conv) // a one-off call: others need not wait out its lease
 	}
-	a.logUsage("aside", res)
+	a.logUsage("aside", req.Effort, res)
 	if err != nil {
 		if ae := quotaError(err); ae != nil {
 			return "", errors.New(WeekLine(a.Week()))

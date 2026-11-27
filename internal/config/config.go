@@ -91,6 +91,14 @@ type Settings struct {
 	// Theme is the screen's colour theme: kyro (default), mono, ember or
 	// the name of a file in ~/.kyro/themes.
 	Theme string `json:"theme,omitempty"`
+	// Colours is how many colours the screen uses: "auto" (the default:
+	// what the terminal says it shows), "truecolor" or "256". The
+	// KYRO_COLOURS environment variable, with the same values, wins.
+	Colours string `json:"colours,omitempty"`
+	// Background is whether the terminal's background is dark: "auto" (the
+	// default: Kyro asks the terminal), "dark" or "light". The
+	// KYRO_BACKGROUND environment variable, dark or light, wins.
+	Background string `json:"background,omitempty"`
 	// StatusCommand is a shell command run in the project folder every
 	// 10 s; the first line it prints shows on the status line. It is only
 	// ever read from the user's own settings, never from a project's.

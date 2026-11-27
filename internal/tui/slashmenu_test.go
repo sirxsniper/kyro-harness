@@ -53,13 +53,13 @@ func TestSlashMenuShowsMoreAndUsage(t *testing.T) {
 	if v := ansi.Strip(m.viewMenu(m.menuItems())); !strings.Contains(v, "a reviewer with a fresh context") {
 		t.Fatalf("/review says it runs as a reviewer: %q", v)
 	}
-	if strings.Count(ansi.Strip(m.helpText()), "Quit Kyro") != 1 {
+	if strings.Count(ansi.Strip(m.helpBlock()(160)), "Quit Kyro") != 1 {
 		t.Fatal("quitting is listed once")
 	}
 }
 
 func TestHelpGroupsSessionAndProject(t *testing.T) {
-	h := ansi.Strip(menuModel(t).helpText())
+	h := ansi.Strip(menuModel(t).helpBlock()(160))
 	s, p := strings.Index(h, "\n  Session"), strings.Index(h, "\n  Project")
 	if s < 0 || p < s || strings.Index(h, "/memory") < p || strings.Index(h, "/undo") > p {
 		t.Fatalf("groups:\n%s", h)

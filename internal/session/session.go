@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -157,6 +158,62 @@ func AddEvent(path, kind string, data any) error {
 	l.Event(kind, data)
 	l.Close()
 	return nil
+}
+
+// Event is one record of a session log that is not a message.
+type Event struct {
+	T    time.Time
+	Data json.RawMessage
+}
+
+// LastEvent returns the data of the last record of a kind in a session log.
+func LastEvent(path, kind string) (json.RawMessage, bool) {
+	e, ok := LastEvents(path, kind)[kind]
+	return e.Data, ok
+}
+
+// LastEvents returns the last record of each kind in a session log, with
+// when it was written; kinds with none are left out.
+func LastEvents(path string, kinds ...string) map[string]Event {
+	out := map[string]Event{}
+	f, err := os.Open(path)
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	var marks [][]byte
+	for _, k := range kinds {
+		marks = append(marks, []byte(`"kind":`+strconv.Quote(k)))
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
+	for sc.Scan() {
+		line := sc.Bytes()
+		hit := false
+		for _, m := range marks {
+			if bytes.Contains(line, m) {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			continue // most lines are messages: only the few that may match are decoded
+		}
+		var r struct {
+			T    time.Time       `json:"t"`
+			Kind string          `json:"kind"`
+			Data json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(line, &r) != nil {
+			continue
+		}
+		for _, k := range kinds {
+			if r.Kind == k {
+				out[k] = Event{T: r.T, Data: r.Data}
+			}
+		}
+	}
+	return out
 }
 
 // meta reads a session's name (the latest given, "" if none) and whether

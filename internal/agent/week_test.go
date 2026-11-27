@@ -32,6 +32,18 @@ type weekServer struct {
 	hangRole string // a subagent with this role waits until it is stopped
 }
 
+// fromRole reports whether a request comes from a subagent of this role.
+// The role is told in the conversation's first messages, not only in the
+// system prompt, so each message is looked at.
+func fromRole(msgs []provider.Message, role string) bool {
+	for _, m := range msgs {
+		if strings.Contains(fmt.Sprint(m.Content), "You are a "+role) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *weekServer) serve(t *testing.T) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
@@ -45,7 +57,7 @@ func (s *weekServer) serve(t *testing.T) *httptest.Server {
 			Messages []provider.Message `json:"messages"`
 		}
 		json.NewDecoder(r.Body).Decode(&body)
-		if s.hangRole != "" && len(body.Messages) > 0 && strings.Contains(fmt.Sprint(body.Messages[0].Content), "You are a "+s.hangRole) {
+		if s.hangRole != "" && fromRole(body.Messages, s.hangRole) {
 			s.mu.Unlock()
 			<-r.Context().Done() // a background agent at work, until stopped
 			return
@@ -133,7 +145,7 @@ func TestWeekLastTurnThenRefused(t *testing.T) {
 	a.SetSubagents(1)
 
 	// A background agent is running when the week ends.
-	if _, err := a.spawnBackground("critic", "try to break a.txt"); err != nil {
+	if _, err := a.spawnBackground("critic", "try to break a.txt", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Run(context.Background(), "write a.txt"); err != nil {

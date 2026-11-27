@@ -258,5 +258,8 @@ func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, 
 		items = append(items, pickItem{mi.ID, mi.Summary(), mi})
 	}
 	m.pick = &picker{title: "Which model?", items: items, onPick: func(it pickItem) tea.Cmd { return use(it.Value.(provider.ModelInfo)) }}
+	m.pick.markCurrent(func(it pickItem) bool {
+		return s.Model.Provider == name && it.Value.(provider.ModelInfo).ID == s.Model.Model
+	})
 	return nil
 }

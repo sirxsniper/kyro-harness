@@ -17,7 +17,7 @@ func reviewEnv(t *testing.T, replies map[string][]string, answers ...string) (*E
 	var mu sync.Mutex
 	var tasks []string
 	next := map[string]int{}
-	env.StartAgent = func(role, task string) (BackgroundItem, error) {
+	env.StartAgent = func(role, task, title string) (BackgroundItem, error) {
 		mu.Lock()
 		tasks = append(tasks, role+": "+task)
 		i := next[role]
@@ -261,7 +261,7 @@ func TestPlanReviewWaitEndsWhenTheUserWrites(t *testing.T) {
 	release := make(chan struct{})
 	var mu sync.Mutex
 	started := 0
-	env.StartAgent = func(role, task string) (BackgroundItem, error) {
+	env.StartAgent = func(role, task, title string) (BackgroundItem, error) {
 		mu.Lock()
 		started++
 		mu.Unlock()
@@ -304,7 +304,7 @@ func TestPlanChangedDuringAnInterruptedReviewStartsItAgain(t *testing.T) {
 	env.BG = NewBackground()
 	var mu sync.Mutex
 	var tasks []string
-	env.StartAgent = func(role, task string) (BackgroundItem, error) {
+	env.StartAgent = func(role, task, title string) (BackgroundItem, error) {
 		mu.Lock()
 		tasks = append(tasks, role)
 		n := len(tasks)

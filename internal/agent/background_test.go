@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -142,11 +143,11 @@ func TestBackgroundReviewerReportAndReminder(t *testing.T) {
 	if r := lastText(f.mainSeen[1]); !strings.Contains(r, "Started reviewer as agent 1; its report comes to you when it finishes") {
 		t.Fatalf("agent tool result: %s", r)
 	}
-	if r := lastText(f.mainSeen[2]); !strings.HasPrefix(r, "[Kyro] Still running in the background: agent 1 (reviewer: Review the change).") ||
+	if r := lastText(f.mainSeen[2]); !strings.HasPrefix(r, "[Kyro] Still running in the background: agent 1 (reviewer · Review the change).") ||
 		!strings.Contains(r, "This run ends with your reply") {
 		t.Fatalf("reminder: %s", r)
 	}
-	if r := lastText(f.mainSeen[3]); !strings.Contains(r, "Agent 1 (reviewer: Review the change) finished after") ||
+	if r := lastText(f.mainSeen[3]); !strings.Contains(r, "Agent 1 (reviewer · Review the change) finished after") ||
 		!strings.Contains(r, "Its report:\nNo findings.") || !strings.Contains(r, "- glob *.go") {
 		t.Fatalf("jobs wait result: %s", r)
 	}
@@ -207,7 +208,7 @@ func TestBackgroundEndNoteGoesWithNextMessage(t *testing.T) {
 	if len(f.mainSeen) != 3 {
 		t.Fatalf("want 3 main calls in the first turn, got %d", len(f.mainSeen))
 	}
-	if r := lastText(f.mainSeen[2]); !strings.Contains(r, "agent 1 (critic: Break the parser)") || !strings.Contains(r, "you will be told when each ends") {
+	if r := lastText(f.mainSeen[2]); !strings.Contains(r, "agent 1 (critic · Break the parser)") || !strings.Contains(r, "you will be told when each ends") {
 		t.Fatalf("reminder: %s", r)
 	}
 	if it := a.Background(); len(it) != 1 || !it[0].Running {
@@ -256,7 +257,8 @@ func TestBackgroundShellNoteBeforeNextCall(t *testing.T) {
 		t.Fatalf("start: %s", r)
 	}
 	last := f.mainSeen[2][len(f.mainSeen[2])-1]
-	if r := fmt.Sprint(last.Content); last.Role != "tool" || !strings.Contains(r, "\n\n<system-reminder>\n[Kyro] Background job 1 (sleep 2; echo built) finished: exit 0 after 2 s. Last lines:\nbuilt\n</system-reminder>") {
+	endNote := regexp.MustCompile(`\n\n<system-reminder>\n\[Kyro\] Background job 1 \(sleep 2; echo built\) finished: exit 0 after \d+(\.\d)?s\. Last lines:\nbuilt\n</system-reminder>`)
+	if r := fmt.Sprint(last.Content); last.Role != "tool" || !endNote.MatchString(r) {
 		t.Fatalf("note at the end of the tool result: %s %q", last.Role, r)
 	}
 	if n := countMsgs(a.Messages(), "[Kyro] Background job 1"); n != 1 {

@@ -100,8 +100,7 @@ func (m *model) cmdHistorySearch() tea.Cmd {
 	}
 	m.pick = &picker{title: "Messages you sent here · type to search · enter puts it in the box", items: items, filter: true, match: match, labelMax: 90,
 		onPick: func(it pickItem) tea.Cmd {
-			t := it.Value.(string)
-			m.setInput([]rune(t), len([]rune(t)))
+			m.recall(it.Value.(string))
 			return nil
 		}}
 	return nil

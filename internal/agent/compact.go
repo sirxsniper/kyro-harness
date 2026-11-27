@@ -628,18 +628,14 @@ func keptStart(m provider.Message) string {
 func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int, focus string) (*provider.Result, error) {
 	w := a.window()
 	a.mu.Lock()
-	m, system, effort := a.cfg.Main, a.cfg.System, a.cfg.Effort
+	m, system := a.cfg.Main, a.cfg.System
 	a.mu.Unlock()
 	ask := summaryAsk(focus, keptStart(msgs[cut]))
 	// The reasoning level is part of what the server caches: the summary
-	// asked at the conversation's own level is read from the cache, at
-	// another level the whole conversation is read again. The plain-text
-	// fallback is read afresh anyway, so it thinks little.
+	// asked at the conversation's own level is read from the cache. The
+	// plain-text fallback asks at the same level, with room for its
+	// thinking, as it becomes the only record of the older work.
 	same := effortFor(a.Effort(), m.Info)
-	low := ""
-	if effort != "" {
-		low = effortFor("low", m.Info)
-	}
 	prog := a.compactProgress(a.estimate())
 	if a.estimate()+estTokens(len(ask))+min(summaryRoom, w/8)+512 <= w {
 		req := provider.Request{
@@ -651,7 +647,7 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 			Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.priority(),
 		}
 		res, err := m.Client.Stream(ctx, req, prog)
-		a.logUsage("compact", res)
+		a.logUsage("compact", req.Effort, res)
 		switch {
 		case err == nil && len(res.ToolCalls) == 0 && strings.TrimSpace(res.Content) != "":
 			return res, nil
@@ -662,7 +658,11 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 	}
 	// Room for the summary itself. A small window or a long system prompt
 	// leaves little or none: the conversation still gets a part of it.
-	budget := max(w-summaryRoom-estTokens(len(system))-1024, w/8)
+	room := summaryRoom
+	if same != "" && same != "none" {
+		room += min(reserveTokens, w/8) // thinking at the session's level comes before the summary
+	}
+	budget := max(w-room-estTokens(len(system))-1024, w/8)
 	a.mu.Lock()
 	if a.charsPer > 0 { // fitTokens counts 3.5 characters a token; this text may differ
 		budget = int(float64(budget) * a.charsPer / 3.5)
@@ -673,11 +673,11 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 		Model:     m.Info.ID,
 		Messages:  append(append([]provider.Message{{Role: "system", Content: system}}, flat...), provider.Message{Role: "user", Content: summaryAsk(focus, "")}),
 		MaxTokens: a.maxTokens(),
-		Effort:    low,
+		Effort:    same,
 		Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.priority(),
 	}
 	res, err := m.Client.Stream(ctx, req, a.compactProgress(estTokens(len(system))+budget))
-	a.logUsage("compact", res)
+	a.logUsage("compact", req.Effort, res)
 	return res, err
 }
 

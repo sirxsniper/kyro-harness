@@ -281,9 +281,17 @@ func (p *Program) handleSignals() chan struct{} {
 	// caught here.
 	//
 	// SIGTERM is sent by unix utilities (like kill) to terminate a process.
+	//
+	// SIGHUP is sent when the terminal goes away (a closed window, a
+	// dropped SSH connection). Without it the program dies before its
+	// caller can clean up; with it, the program quits as for SIGTERM.
 	go func() {
 		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+		sigs := []os.Signal{syscall.SIGINT, syscall.SIGTERM}
+		if runtime.GOOS != "windows" {
+			sigs = append(sigs, syscall.SIGHUP)
+		}
+		signal.Notify(sig, sigs...)
 		defer func() {
 			signal.Stop(sig)
 			close(ch)

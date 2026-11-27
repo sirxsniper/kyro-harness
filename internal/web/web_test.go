@@ -283,11 +283,16 @@ func site(t *testing.T) *httptest.Server {
 	return srv
 }
 
+// newWithExa is a client of the fake Exa that takes every host for a
+// public one: the test pages are served on this machine, and a public name
+// is never looked up.
 func newWithExa(t *testing.T, f *fakeExa, key string) *Client {
 	t.Helper()
 	exa := httptest.NewServer(f)
 	t.Cleanup(exa.Close)
-	return New(Options{ExaURL: exa.URL, ExaKey: key})
+	c := New(Options{ExaURL: exa.URL, ExaKey: key})
+	c.local = func(context.Context, string) bool { return false }
+	return c
 }
 
 func tctx(t *testing.T) context.Context {

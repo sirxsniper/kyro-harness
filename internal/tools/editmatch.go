@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
 )
 
 // EditSpec is one replacement of an edit call.
@@ -167,8 +168,10 @@ func findLines(s, old string) []span {
 // applyEdit replaces old with nw in s: exactly when it can; else with the
 // file's own line endings; else comparing quotes, dashes and spaces loosely;
 // else as whole lines ignoring spaces at their ends. A loose match must be
-// the only one. how says which, for the model, when it was not exact.
-func applyEdit(s, old, nw string, all bool, rel string) (out string, n int, how string, err error) {
+// the only one. how says which, for the model, when it was not exact. orig
+// is the file as read, which s differs from once earlier edits of the call
+// have changed it; a miss numbers its lines as the file has them.
+func applyEdit(s, old, nw string, all bool, rel, orig string) (out string, n int, how string, err error) {
 	if n = strings.Count(s, old); n > 0 {
 		if n > 1 && !all {
 			return "", 0, "", fmt.Errorf("old_string matches %d places in %s; add surrounding lines to make it unique, or set replace_all", n, rel)
@@ -213,5 +216,132 @@ func applyEdit(s, old, nw string, all bool, rel string) (out string, n int, how 
 	if strings.Contains(s, strings.TrimSpace(old)) {
 		hint = " The text exists with different spacing or indentation; copy it exactly from read_file output (without the line numbers)."
 	}
-	return "", 0, "", fmt.Errorf("old_string was not found in %s.%s", rel, hint)
+	return "", 0, "", fmt.Errorf("old_string was not found in %s.%s%s", rel, hint, missHint(s, old, orig))
+}
+
+// missWindow is the most lines a miss shows of the file.
+const missWindow = 12
+
+// missHint says where old_string's text is after a miss: one of its lines
+// (with at least 8 characters besides spaces) found in exactly one line of
+// s, with the lines of s where old_string would be, to copy it from. It
+// tries old's first such line, then its last. When none of old's lines is
+// in s at all, it says so. s is the text the edit was tried on and orig the
+// file as read: when earlier edits of the call made them differ, lines
+// those edits left alone are numbered as in the file, as read_file numbers
+// them, and lines they changed are named as what those edits left.
+func missHint(s, old, orig string) string {
+	norm := func(l string) string {
+		r := []rune(strings.TrimSpace(strings.TrimSuffix(l, "\r")))
+		for i := range r {
+			r[i] = normRune(r[i])
+		}
+		return string(r)
+	}
+	lines := splitLines([]byte(s))
+	normed := make([]string, len(lines))
+	for i, l := range lines {
+		normed[i] = norm(l)
+	}
+	holding := func(c string) []int {
+		var at []int
+		for i, l := range normed {
+			if strings.Contains(l, c) {
+				at = append(at, i)
+			}
+		}
+		return at
+	}
+	oldLines := strings.Split(strings.TrimRight(old, "\r\n"), "\n")
+	var cands []int // the lines of old long enough to say where it is
+	for k, l := range oldLines {
+		if solid(l) >= 8 {
+			cands = append(cands, k)
+		}
+	}
+	if len(cands) > 0 {
+		for _, k := range []int{cands[0], cands[len(cands)-1]} {
+			at := holding(norm(oldLines[k]))
+			if len(at) != 1 {
+				continue
+			}
+			n := at[0]
+			lo := max(0, n-k, n-(missWindow-1))
+			hi := min(len(lines)-1, n-k+len(oldLines)-1, lo+missWindow-1)
+			shift, inFile := 0, true
+			if orig != s {
+				shift, inFile = fileShift(orig, s, lo, hi)
+			}
+			line := strings.TrimSpace(strings.TrimSuffix(oldLines[k], "\r"))
+			var b strings.Builder
+			if inFile {
+				fmt.Fprintf(&b, " Its line %q is at line %d; the file there reads:\n", line, n+shift+1)
+			} else {
+				fmt.Fprintf(&b, " After the earlier edits of this call, its line %q is at line %d; the text there reads:\n", line, n+1)
+			}
+			for i := lo; i <= hi; i++ {
+				t := strings.TrimSuffix(lines[i], "\r")
+				if len(t) > 2000 {
+					t = cutBytes(t, 2000) + " [line cut]"
+				}
+				fmt.Fprintf(&b, "%d\t%s\n", i+shift+1, t)
+			}
+			b.WriteString("\nCopy old_string from these lines.")
+			return b.String()
+		}
+	}
+	// No line of old says where it is: say whether any of them is there at
+	// all (the long ones, or every line that is not blank when none is long).
+	look := cands
+	if len(look) == 0 {
+		for k, l := range oldLines {
+			if solid(l) > 0 {
+				look = append(look, k)
+			}
+		}
+	}
+	if len(look) == 0 {
+		return ""
+	}
+	for _, k := range look {
+		if len(holding(norm(oldLines[k]))) > 0 {
+			return ""
+		}
+	}
+	if orig != s {
+		return " None of its lines is in the text the earlier edits of this call left: read the part you are changing again."
+	}
+	return " None of its lines is in the file as written: read the part you are changing again."
+}
+
+// fileShift says where lines lo to hi of s (from 0), the text as earlier
+// edits of a call left it, are in orig, the file as read: shift is what to
+// add to their numbers. ok is false when those edits changed or moved
+// apart any of them.
+func fileShift(orig, s string, lo, hi int) (shift int, ok bool) {
+	kept := map[int]int{} // a line of s that is in orig unchanged: its index there
+	for _, o := range diffOps(splitLines([]byte(orig)), splitLines([]byte(s))) {
+		if o.kind == ' ' && o.b >= lo && o.b <= hi {
+			kept[o.b] = o.a
+		}
+	}
+	for i := lo; i <= hi; i++ {
+		a, in := kept[i]
+		if !in || i > lo && a-i != shift {
+			return 0, false
+		}
+		shift = a - i
+	}
+	return shift, true
+}
+
+// solid counts the characters of s that are not spaces.
+func solid(s string) int {
+	n := 0
+	for _, r := range s {
+		if !unicode.IsSpace(r) {
+			n++
+		}
+	}
+	return n
 }

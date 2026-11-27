@@ -7,8 +7,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -267,12 +269,23 @@ func shownPath(root, full string) string {
 // buildInput reads the files a message mentions: text files go in front of
 // the message, pictures go with it as images.
 func buildInput(root, text string) (agent.Input, []attachment, []string) {
+	return buildInputWith(root, text, nil, nil)
+}
+
+// buildInputWith is buildInput for a message that may hold pasted-text
+// tokens: each goes to the model as the text that was pasted. Mentions are
+// looked for in what was typed only, never inside a paste. A token in
+// recalled stands for a message brought back from the history: that was
+// typed, so its mentions attach.
+func buildInputWith(root, text string, pastes map[int]string, recalled map[int]bool) (agent.Input, []attachment, []string) {
+	typed := expandWhere(text, pastes, func(n int) bool { return recalled[n] })
+	text = expandPastes(text, pastes)
 	in := agent.Input{Text: text}
 	var atts []attachment
 	var warns []string
 	var blocks strings.Builder
 	seen := map[string]bool{}
-	for _, p := range mentionPaths(text) {
+	for _, p := range mentionPaths(typed) {
 		p, from, to := splitRange(p)
 		full, ok := resolveMention(root, p)
 		if !ok {
@@ -420,6 +433,151 @@ func attachSummary(atts []attachment) string {
 		}
 	}
 	return strings.Join(parts, " · ")
+}
+
+// ---- pasted text -------------------------------------------------------------
+
+// A long paste goes into the input box as one token, "[pasted text 2 · 3,000
+// lines · 260 KB]", and the text itself is kept aside, exactly as it came:
+// tabs and all. The model, the session and the history get the text.
+
+// pasteLines and pasteChars are where a paste stops being typed out in the
+// box: more lines or characters than these, or any tab, make a token.
+const (
+	pasteLines = 12
+	pasteChars = 1000
+)
+
+var pasteTokenRe = regexp.MustCompile(`\[pasted text (\d+) · [\d,]+ lines? · [\d.]+ (?:B|KB|MB)\]`)
+
+// normalPaste turns a paste's line ends into new lines.
+func normalPaste(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+}
+
+// pasteLineCount is how many lines a paste holds; a last new line ends the
+// last one.
+func pasteLineCount(s string) int { return strings.Count(strings.TrimSuffix(s, "\n"), "\n") + 1 }
+
+// longPaste reports whether a paste goes into the box as a token.
+func longPaste(s string) bool {
+	return strings.ContainsRune(s, '\t') || pasteLineCount(s) > pasteLines || utf8.RuneCountInString(s) > pasteChars
+}
+
+// recallChars is how long a message from an earlier session may be and
+// still come back from the history as text to change: typing in the box
+// stays quick up to about this length.
+const recallChars = 5000
+
+// recallFolds reports whether a message from an earlier session comes back
+// from the history as a token: the box would turn a tab into spaces, many
+// lines would fill it, and a very long text makes typing in it slow.
+func recallFolds(s string) bool {
+	return strings.ContainsRune(s, '\t') || pasteLineCount(s) > pasteLines || utf8.RuneCountInString(s) > recallChars
+}
+
+// commandHead is the start of a message that says what runs it: "!" or "!!"
+// before a shell command, "/name " before a command's words, and "" for a
+// message to Kyro.
+func commandHead(s string) string {
+	switch {
+	case strings.HasPrefix(s, "!!"):
+		return "!!"
+	case strings.HasPrefix(s, "!"):
+		return "!"
+	case strings.HasPrefix(s, "/"):
+		i := strings.IndexAny(s, " \t\n")
+		switch {
+		case i < 0:
+			return s
+		case s[i] == ' ':
+			return s[:i+1]
+		}
+		return s[:i]
+	}
+	return ""
+}
+
+// pasteToken is the token that stands for paste n in the input box.
+func pasteToken(n int, s string) string {
+	lines := pasteLineCount(s)
+	word := "lines"
+	if lines == 1 {
+		word = "line"
+	}
+	return fmt.Sprintf("[pasted text %d · %s %s · %s]", n, commas(lines), word, sizeText(int64(len(s))))
+}
+
+// expandPastes writes every token in text back as the text it stands for.
+func expandPastes(text string, pastes map[int]string) string {
+	return expandWhere(text, pastes, func(int) bool { return true })
+}
+
+// expandWhere writes back the tokens in text whose paste number pick
+// chooses, in one pass, and leaves the others as tokens.
+func expandWhere(text string, pastes map[int]string, pick func(n int) bool) string {
+	if len(pastes) == 0 || !strings.Contains(text, "[pasted text ") {
+		return text
+	}
+	return pasteTokenRe.ReplaceAllStringFunc(text, func(tok string) string {
+		n, _ := strconv.Atoi(pasteTokenRe.FindStringSubmatch(tok)[1])
+		if p, ok := pastes[n]; ok && pick(n) {
+			return p
+		}
+		return tok
+	})
+}
+
+// saysSomething reports whether text holds more than spaces, tabs and line
+// ends once its pastes are written out, without writing them out.
+func saysSomething(text string, pastes map[int]string) bool {
+	if len(pastes) == 0 || !strings.Contains(text, "[pasted text ") {
+		return strings.TrimSpace(text) != ""
+	}
+	said := false
+	rest := pasteTokenRe.ReplaceAllStringFunc(text, func(tok string) string {
+		n, _ := strconv.Atoi(pasteTokenRe.FindStringSubmatch(tok)[1])
+		p, ok := pastes[n]
+		if !ok {
+			return tok
+		}
+		said = said || strings.TrimSpace(p) != ""
+		return ""
+	})
+	return said || strings.TrimSpace(rest) != ""
+}
+
+// pasteNumbers lists the pastes a text's tokens stand for, in order.
+func pasteNumbers(text string, pastes map[int]string) []int {
+	var out []int
+	for _, sm := range pasteTokenRe.FindAllStringSubmatch(text, -1) {
+		if n, _ := strconv.Atoi(sm[1]); pastes[n] != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// tokenBefore finds a paste token that ends right at rune offset cur, and
+// returns where it starts.
+func tokenBefore(rs []rune, cur int, pastes map[int]string) (int, bool) {
+	if cur <= 0 || cur > len(rs) || rs[cur-1] != ']' {
+		return 0, false
+	}
+	head := string(rs[:cur])
+	start := strings.LastIndex(head, "[pasted text ")
+	if start < 0 {
+		return 0, false
+	}
+	tok := head[start:]
+	sm := pasteTokenRe.FindStringSubmatch(tok)
+	if sm == nil || sm[0] != tok {
+		return 0, false
+	}
+	if n, _ := strconv.Atoi(sm[1]); pastes[n] == "" {
+		return 0, false
+	}
+	return utf8.RuneCountInString(head[:start]), true
 }
 
 // ---- pasted paths ------------------------------------------------------------

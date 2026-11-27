@@ -1,0 +1,76 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestDoctorPlatformLines(t *testing.T) {
+	none := func() string { t.Error("Python looked for off Windows"); return "" }
+	got := platformLines("linux", "256 colours (TERM=xterm-256color, no COLORTERM)", false, "/usr/bin/bash", none)
+	want := [][2]string{
+		{"ok", "terminal: 256 colours (TERM=xterm-256color, no COLORTERM)"},
+		{"dim", "if your terminal shows true colour, use /settings → Colours or COLORTERM=truecolor (over SSH: SendEnv COLORTERM in ssh_config and AcceptEnv COLORTERM on the server)"},
+		{"ok", "shell: /usr/bin/bash"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %q", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("line %d: %q, want %q", i, got[i], want[i])
+		}
+	}
+	got = platformLines("windows", "true colour (Windows console)", true, `C:\Program Files\Git\bin\bash.exe`, func() string { return "py -3" })
+	text := ""
+	for _, l := range got {
+		text += l[0] + " " + l[1] + "\n"
+	}
+	if strings.Contains(text, "if your terminal") || !strings.Contains(text, "ok terminal: true colour") || !strings.Contains(text, "ok Python: py -3") {
+		t.Errorf("windows lines: %s", text)
+	}
+	if got := platformLines("windows", "16 colours (TERM=xterm)", false, "powershell", func() string { return "" }); got[0][0] != "warn" || !strings.Contains(got[len(got)-1][1], "Python not found") {
+		t.Errorf("16 colours and no Python: %q", got)
+	}
+}
+
+func TestDoctorColourHintFitsWhatChoseTheColours(t *testing.T) {
+	none := func() string { return "" }
+	hint := func(colours string) string {
+		for _, l := range platformLines("linux", colours, false, "bash", none) {
+			if strings.HasPrefix(l[1], "if your terminal") {
+				return l[1]
+			}
+		}
+		return ""
+	}
+	cases := []struct{ colours, want string }{
+		{"256 colours (KYRO_COLOURS=256)", "if your terminal shows true colour, unset KYRO_COLOURS or set it to truecolor"},
+		{"256 colours (/settings → Colours)", "if your terminal shows true colour, set /settings → Colours to true colour"},
+		{"no colour (NO_COLOR is set)", ""},
+		{"no colour (not a terminal)", ""},
+		{"16 colours (CLICOLOR_FORCE, not a terminal)", ""},
+		{"256 colours (TERM=screen, COLORTERM=truecolor)", "if your terminal shows true colour, use /settings → Colours"},
+		{"256 colours (inside tmux, which does not report RGB)", "if your terminal shows true colour, use /settings → Colours or COLORTERM=truecolor (over SSH: SendEnv COLORTERM in ssh_config and AcceptEnv COLORTERM on the server)"},
+	}
+	for _, c := range cases {
+		if got := hint(c.colours); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.colours, got, c.want)
+		}
+	}
+}
+
+func TestFindPython(t *testing.T) {
+	works := map[string]bool{"python -c 0": true, "py -3 -c 0": true}
+	runs := func(name string, args ...string) bool { return works[name+" "+strings.Join(args, " ")] }
+	if got := findPython(runs); got != "python" {
+		t.Errorf("python3 is the Store stub: got %q", got)
+	}
+	delete(works, "python -c 0")
+	if got := findPython(runs); got != "py -3" {
+		t.Errorf("only the launcher: got %q", got)
+	}
+	if got := findPython(func(string, ...string) bool { return false }); got != "" {
+		t.Errorf("none: got %q", got)
+	}
+}

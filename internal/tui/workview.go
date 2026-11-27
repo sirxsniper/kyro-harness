@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -21,6 +24,28 @@ type workView struct {
 	allOpen bool  // every workflow phase unfolded
 	confirm int   // the background id waiting for a second s to stop (0: none)
 	rows    []int // the item each sidebar line belongs to (-1: none), for clicks
+	// The detail pane scrolls: scroll is its first line in view, atEnd
+	// keeps it at the end (a job's log, as it grows); paneKey is the item
+	// it was set for, paneH and paneLen its rows and lines as last drawn.
+	scroll, paneH, paneLen int
+	atEnd                  bool
+	paneKey                string
+	note                   string // what the last key did ("Copied …")
+	noteOK                 bool   // the note says a copy was made
+	// jobText is a job's log as last read, for jobID: the view is drawn
+	// ten times a second, and the log file is looked at, at most twice a
+	// second (last at jobAt), and read again only when its size or time
+	// (jobSize, jobMod) has changed. jobCut says its start was left out,
+	// and jobRows is it drawn at width jobRowsW, once per change.
+	jobText  string
+	jobCut   bool
+	jobID    int
+	jobAt    time.Time
+	jobSize  int64
+	jobMod   time.Time
+	jobRows  []string
+	jobRowsW int
+	out      *outView // the output viewer (ctrl+o), when it is open instead
 }
 
 type workItem struct {
@@ -67,10 +92,13 @@ func (m *model) openWork() tea.Cmd {
 	return tea.Batch(tea.EnterAltScreen, tea.EnableMouseCellMotion, m.startTick())
 }
 
+// closeWork goes back to the conversation. Work that ended while the view
+// was open did not wake Kyro (wake waits for the view to close), so closing
+// it checks again.
 func (m *model) closeWork() tea.Cmd {
 	m.work = nil
 	if m.full {
-		return nil
+		return m.wakeSoon()
 	}
 	m.altOn.Store(false)
 	cmds := []tea.Cmd{tea.DisableMouse, tea.ExitAltScreen}
@@ -79,7 +107,7 @@ func (m *model) closeWork() tea.Cmd {
 	} else {
 		cmds = append(cmds, m.flushPrints)
 	}
-	return tea.Sequence(cmds...)
+	return tea.Batch(tea.Sequence(cmds...), m.wakeSoon())
 }
 
 // stoppable is the background id of the chosen item if it can be stopped
@@ -97,18 +125,25 @@ func stoppable(it workItem) (int, string) {
 // mouseWork picks an item with a click in the sidebar; a click on the chosen
 // one acts like enter, and the wheel moves the choice.
 func (m *model) mouseWork(msg tea.MouseMsg) tea.Cmd {
+	if m.work.out != nil {
+		return m.mouseOutput(msg)
+	}
 	items := m.workItems()
 	if len(items) == 0 {
 		return nil
 	}
+	lw := min(44, max(m.width-1, 60)/3)
 	switch {
+	case msg.Button == tea.MouseButtonWheelUp && msg.X > lw:
+		m.scrollPane(-3)
+	case msg.Button == tea.MouseButtonWheelDown && msg.X > lw:
+		m.scrollPane(3)
 	case msg.Button == tea.MouseButtonWheelUp:
 		m.work.sel = (m.work.sel - 1 + len(items)) % len(items)
 	case msg.Button == tea.MouseButtonWheelDown:
 		m.work.sel = (m.work.sel + 1) % len(items)
 	case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
 		line := msg.Y - 2 // the header and its rule
-		lw := min(44, max(m.width-1, 60)/3)
 		if msg.X > lw+1 || line < 0 || line >= len(m.work.rows) || m.work.rows[line] < 0 {
 			return nil
 		}
@@ -121,13 +156,111 @@ func (m *model) mouseWork(msg tea.MouseMsg) tea.Cmd {
 	return nil
 }
 
+// scrollPane moves the detail pane n lines; at its end it follows the end.
+func (m *model) scrollPane(n int) {
+	w := m.work
+	end := max(w.paneLen-w.paneH, 0)
+	if w.atEnd {
+		w.scroll = end
+	}
+	w.scroll = max(0, min(w.scroll+n, end))
+	w.atEnd = w.scroll >= end && end > 0
+}
+
+// copyWork copies the chosen agent's report or job's output.
+func (m *model) copyWork(it workItem) {
+	var text, what, none string
+	m.work.noteOK = false
+	switch it.kind {
+	case "agent":
+		text, what = strings.TrimSpace(it.run.Report), "the report"
+		none = "Nothing to copy: this agent ended without a report."
+		if it.run.Ended.IsZero() {
+			none = "Nothing to copy yet: this agent has not reported."
+		}
+	case "job":
+		log, cut := jobLog(it.job.Log)
+		text, what = strings.TrimRight(log, "\n"), "the output"
+		if cut {
+			what = "the end of the output"
+		}
+		none = "Nothing to copy: this job printed nothing."
+		if it.job.Running {
+			none = "Nothing to copy yet: this job has printed nothing so far."
+		}
+	default:
+		m.work.note = "c copies an agent's report or a job's output: choose one in the list."
+		return
+	}
+	if strings.TrimSpace(text) == "" {
+		m.work.note = none
+		return
+	}
+	m.work.note, m.work.noteOK = copiedNote(what, text, copyText(text))
+}
+
+// copyable says whether c has something to copy for it: an agent's report
+// or a job's output.
+func copyable(it workItem) bool { return it.kind == "agent" || it.kind == "job" }
+
+// jobLines is how much of a job's log the work view reads.
+const jobLines = 5000
+
+// jobLog is the end of a job's log as the work view shows it and c copies
+// it: the last jobLines lines of its last wholeMax bytes, as a terminal
+// would leave them, and whether its start was left out.
+func jobLog(path string) (string, bool) {
+	if path == "" {
+		return "", false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	var from int64
+	if fi, err := f.Stat(); err == nil && fi.Size() > wholeMax {
+		from = fi.Size() - wholeMax
+		if _, err := f.Seek(from, io.SeekStart); err != nil {
+			return "", false
+		}
+	}
+	b, _ := io.ReadAll(io.LimitReader(f, wholeMax))
+	lines := strings.Split(strings.TrimRight(tools.TerminalText(string(b)), "\n"), "\n")
+	cut := from > 0
+	if cut && len(lines) > 1 {
+		lines = lines[1:] // the first line starts before the part read
+	}
+	if len(lines) > jobLines {
+		lines, cut = lines[len(lines)-jobLines:], true
+	}
+	return strings.Join(lines, "\n"), cut
+}
+
 func (m *model) keyWork(msg tea.KeyMsg) tea.Cmd {
+	if m.work.out != nil {
+		return m.keyOutput(msg)
+	}
 	items := m.workItems()
 	key := msg.String()
 	if key != "s" {
 		m.work.confirm = 0 // any other key keeps it running
 	}
+	m.work.note, m.work.noteOK = "", false
+	page := max(m.work.paneH-2, 1)
 	switch key {
+	case "pgup":
+		m.scrollPane(-page)
+	case "pgdown":
+		m.scrollPane(page)
+	case "home":
+		m.work.scroll, m.work.atEnd = 0, false
+	case "end":
+		m.work.atEnd = true
+	case "c":
+		if m.work.sel < len(items) {
+			m.copyWork(items[m.work.sel])
+		}
 	case "esc", "q", "ctrl+c", "left":
 		return m.closeWork()
 	case "up", "k", "shift+tab":
@@ -157,7 +290,22 @@ func (m *model) keyWork(msg tea.KeyMsg) tea.Cmd {
 
 // ---- drawing ------------------------------------------------------------------
 
+// paneKeyOf names an item, so the pane scrolls back to its top when the
+// choice changes.
+func paneKeyOf(it workItem) string {
+	switch it.kind {
+	case "agent":
+		return fmt.Sprintf("agent %d", it.run.ID)
+	case "job":
+		return fmt.Sprintf("job %d", it.job.ID)
+	}
+	return it.kind
+}
+
 func (m *model) viewWork() string {
+	if m.work.out != nil {
+		return m.viewOutput()
+	}
 	W, H := max(m.width-1, 60), max(m.height, 16) // never the last column: terminals wrap there
 	items := m.workItems()
 	if m.work.sel >= len(items) {
@@ -192,35 +340,52 @@ func (m *model) viewWork() string {
 	bodyH := H - 4
 	lw := min(44, W/3)
 	rw := W - lw - 3
+	pw := rw - 1 // the pane's text, then its scrollbar
 	left := m.workSidebar(items, lw, bodyH)
 	var right []string
 	if len(items) == 0 {
 		right = []string{"", sDim.Render("Nothing is running. A workflow, a task list, agents and background jobs show here.")}
+		m.work.paneKey = ""
 	} else {
-		switch it := items[m.work.sel]; it.kind {
+		it := items[m.work.sel]
+		if k := paneKeyOf(it); k != m.work.paneKey {
+			// A new choice starts at its top; a job's log at its end.
+			m.work.paneKey, m.work.scroll, m.work.atEnd = k, 0, it.kind == "job"
+		}
+		switch it.kind {
 		case "workflow":
-			right = m.workflowDetail(rw, bodyH)
+			right = m.workflowDetail(pw)
 		case "tasks":
-			right = m.tasksDetail(rw)
+			right = m.tasksDetail(pw)
 		case "agent":
-			right = m.agentDetail(it.run, rw, bodyH)
+			right = m.agentDetail(it.run, pw)
 		case "job":
-			right = m.jobDetail(it.job, rw, bodyH)
+			right = m.jobDetail(it.job, pw)
 		}
 	}
+	oneLine := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ") // a step's summary can hold a whole script
+	for i := range right {
+		right[i] = oneLine.Replace(right[i])
+	}
+	end := max(len(right)-bodyH, 0)
+	if m.work.atEnd {
+		m.work.scroll = end
+	}
+	m.work.scroll = max(0, min(m.work.scroll, end))
+	m.work.paneH, m.work.paneLen = bodyH, len(right)
+	pane := scrollRows(right, m.work.scroll, bodyH, pw+2)
 	for i := 0; i < bodyH; i++ {
-		l, r := "", ""
+		l := ""
 		if i < len(left) {
 			l = left[i]
 		}
-		if i < len(right) {
-			r = right[i]
-		}
-		oneLine := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ") // a step's summary can hold a whole script
-		lines = append(lines, padTo(oneLine.Replace(l), lw)+sFaint.Render(" │ ")+fit(oneLine.Replace(r), rw))
+		lines = append(lines, padTo(oneLine.Replace(l), lw)+sFaint.Render(" │")+pane[i])
 	}
 	lines = append(lines, sFaint.Render(strings.Repeat("─", W)))
-	keys := sFaint.Render(truncate("click, ↑↓ or tab choose · enter folds the phases · s stops the chosen agent or job · esc back", W-2))
+	keys := sFaint.Render(m.workKeys(items, len(right) > bodyH, W-2))
+	if m.work.note != "" {
+		keys = noteStyle(m.work.noteOK).Render(truncate(m.work.note, W-2))
+	}
 	if m.work.confirm != 0 {
 		name := fmt.Sprintf("%d", m.work.confirm)
 		for _, it := range items {
@@ -232,6 +397,49 @@ func (m *model) viewWork() string {
 	}
 	lines = append(lines, " "+keys)
 	return strings.Join(lines, "\n")
+}
+
+// workKeys is the work view's row of keys in width cells: enter only on
+// the workflow, whose phases it folds, and c only where it has something to
+// copy. The short wording is used when the pane scrolls or the long one
+// does not fit; then the keys least needed go, and what Esc does stays
+// whole.
+func (m *model) workKeys(items []workItem, scrolls bool, width int) string {
+	var sel *workItem
+	if m.work.sel < len(items) {
+		sel = &items[m.work.sel]
+	}
+	fold := sel != nil && sel.kind == "workflow"
+	copies := sel != nil && copyable(*sel)
+	keys := []string{"click, ↑↓ or tab choose"}
+	if fold {
+		keys = append(keys, "enter folds the phases")
+	}
+	keys = append(keys, "s stops the chosen agent or job")
+	if copies {
+		keys = append(keys, "c copies")
+	}
+	keys = append(keys, "esc back")
+	if scrolls || lipgloss.Width(strings.Join(keys, " · ")) > width {
+		keys = []string{"↑↓ choose"}
+		if scrolls {
+			keys = append(keys, "pgup/pgdn scroll")
+		}
+		if copies {
+			keys = append(keys, "c copies")
+		}
+		keys = append(keys, "s stops")
+		if fold {
+			keys = append(keys, "enter folds")
+		}
+		keys = append(keys, "esc back")
+	}
+	return keepLast(dropHints(keys, width, "pgup/pgdn scroll", "enter folds", "s stops"), width)
+}
+
+// padLeft right-aligns s in w cells.
+func padLeft(s string, w int) string {
+	return strings.Repeat(" ", max(w-lipgloss.Width(s), 0)) + s
 }
 
 func padTo(s string, w int) string {
@@ -395,13 +603,13 @@ func square(state string) string {
 	return sFaint.Render("□")
 }
 
-func (m *model) workflowDetail(w, h int) []string {
+func (m *model) workflowDetail(w int) []string {
 	_, wf := m.a.State().Snapshot()
 	if wf == nil {
 		return nil
 	}
 	var runs []agent.Run
-	for _, r := range m.a.Runs() {
+	for _, r := range m.runs() {
 		if r.Phase != "" && !r.Started.Before(wf.Started) {
 			runs = append(runs, r)
 		}
@@ -417,7 +625,7 @@ func (m *model) workflowDetail(w, h int) []string {
 	}
 	out := []string{"", mark + " " + sWhite.Bold(true).Render(truncate(plainText(wf.Goal), w-4))}
 	stats := sWhite.Render("Workflow") + "  " + sDim.Render(span(elapsed)) + "     " + sWhite.Bold(true).Render(fmt.Sprint(len(runs))) + sDim.Render(map[bool]string{true: " agent", false: " agents"}[len(runs) == 1]) +
-		"     " + sWhite.Bold(true).Render(kfmt(int(m.a.WorkflowTokens()))) + sDim.Render(" tokens")
+		"     " + sWhite.Bold(true).Render(kTokens(int(m.a.WorkflowTokens()))) + sDim.Render(" tokens")
 	if wf.Round > 0 {
 		stats += sDim.Render(fmt.Sprintf("     fix round %d of 3", wf.Round))
 	}
@@ -435,13 +643,26 @@ func (m *model) workflowDetail(w, h int) []string {
 	}
 	out = append(out, "", sWhite.Bold(true).Render("Steps"))
 	live := !finished && !stopped
+	// Each step's heading first, so its time and its count each have a
+	// column of their own: the times line up whatever the counts say. A
+	// count too long for its column goes after the step's name.
+	type stepHead struct {
+		in          []agent.Run
+		name, note  string // note: what the step came to, after its name
+		took, count string // count: in its column, styled
+		open, skip  bool
+		before      bool // the step is behind the current one, or the workflow ended
+	}
+	heads := make([]stepHead, len(wfSteps))
+	tookW, countW := 0, 0
 	for i, p := range wfSteps {
-		var in []agent.Run
+		h := &heads[i]
 		for _, r := range runs {
 			if r.Phase == p {
-				in = append(in, r)
+				h.in = append(h.in, r)
 			}
 		}
+		in := h.in
 		done := 0
 		for _, r := range in {
 			if r.State != "running" {
@@ -449,53 +670,72 @@ func (m *model) workflowDetail(w, h int) []string {
 			}
 		}
 		name := phaseName[p]
-		var nameS string
-		skip := (i < cur || finished) && skipped(wf, p)
+		h.before = i < cur || finished
+		h.skip = h.before && skipped(wf, p)
 		switch {
-		case skip:
-			nameS = sDim.Render(name)
+		case h.skip:
+			h.name = sDim.Render(name)
 		case i == cur && stopped:
-			nameS = sWarn.Bold(true).Render(name)
+			h.name = sWarn.Bold(true).Render(name)
 		case i == cur && live:
-			nameS = sLight.Bold(true).Render(name)
-		case i < cur || finished:
-			nameS = sWhite.Render(name)
+			h.name = sLight.Bold(true).Render(name)
+		case h.before:
+			h.name = sWhite.Render(name)
 		default:
-			nameS = sDim.Render(name)
+			h.name = sDim.Render(name)
 		}
-		open := m.work.allOpen || (i == cur && !finished) || (len(in) > 0 && in[len(in)-1].State == "running")
-		count := ""
+		h.open = m.work.allOpen || (i == cur && !finished) || (len(in) > 0 && in[len(in)-1].State == "running")
 		switch {
 		case i == cur && stopped:
-			count = "stopped"
+			h.note = "stopped"
 			if len(in) > 0 {
-				count = fmt.Sprintf("%d/%d · stopped", done, len(in))
+				h.count = sDim.Render(fmt.Sprintf("%d/%d", done, len(in)))
 			}
 		case len(in) > 0:
-			count = fmt.Sprintf("%d/%d", done, len(in))
-		case skip:
-			count = "nothing to fix"
-		case i < cur || finished:
-			count = "✓"
+			h.count = sDim.Render(fmt.Sprintf("%d/%d", done, len(in)))
+		case h.skip:
+			h.note = "nothing to fix"
+		case h.before:
+			h.count = sDim.Render("✓")
+		case i == cur && live: // the main agent is on it
+			h.count = sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])
 		}
+		if st, ok := wf.PhaseStart[p]; ok {
+			if e, ok := wf.PhaseEnd[p]; ok {
+				h.took = span(e.Sub(st))
+			} else if i == cur && live {
+				h.took = span(time.Since(st))
+			}
+		}
+		if p == "plan" && wf.PlanFile != "" && len(in) == 0 && (h.took == "" || h.took == "0s") {
+			h.took, h.note = "", "approved plan "+filepath.Base(wf.PlanFile) // planned before the workflow began
+		}
+		tookW, countW = max(tookW, lipgloss.Width(h.took)), max(countW, lipgloss.Width(h.count))
+	}
+	for i, p := range wfSteps {
+		h := heads[i]
+		in, open, skip := h.in, h.open, h.skip
 		chev := "›"
 		if open {
 			chev = "⌄"
 		}
-		fromPlan := p == "plan" && wf.PlanFile != "" && len(in) == 0
-		took := ""
-		if s, ok := wf.PhaseStart[p]; ok {
-			if e, ok := wf.PhaseEnd[p]; ok {
-				took = span(e.Sub(s))
-			} else if i == cur && live {
-				took = span(time.Since(s))
-			}
+		right := ""
+		if tookW > 0 {
+			right = sDim.Render(padLeft(h.took, tookW))
 		}
-		if fromPlan && (took == "" || took == "0s") {
-			took, count = "", "approved plan "+filepath.Base(wf.PlanFile) // planned before the workflow began
+		if countW > 0 {
+			if right != "" {
+				right += "   "
+			}
+			right += padLeft(h.count, countW)
+		}
+		right += "  " + sDim.Render(chev)
+		left := h.name
+		if room := w - lipgloss.Width(left+right) - 5; h.note != "" && room >= 8 {
+			left += sDim.Render(" · " + truncate(h.note, room))
 		}
 		out = append(out, sFaint.Render(strings.Repeat("─", w)))
-		out = append(out, spread(nameS, sDim.Render(truncate(strings.TrimSpace(took+"   "+count), w-14))+"  "+sDim.Render(chev), w))
+		out = append(out, spread(left, right, w))
 		if !open {
 			continue
 		}
@@ -525,11 +765,8 @@ func (m *model) workflowDetail(w, h int) []string {
 			if r.Activity != "" {
 				label = runMark(r, m.frame) + " " + sLight.Render(r.Role) + sDim.Render(" · "+truncate(r.Activity, w-40))
 			}
-			out = append(out, spread(label, sWhite.Render(fmt.Sprintf("%8s  %8s", kfmt(int(r.Tokens)), runTime(r))), w))
+			out = append(out, spread(label, sWhite.Render(fmt.Sprintf("%8s  %8s", kTokens(int(r.Tokens)), runTime(r))), w))
 		}
-	}
-	if len(out) > h {
-		out = out[:h]
 	}
 	return out
 }
@@ -540,7 +777,7 @@ func (m *model) tasksDetail(w int) []string {
 	return append([]string{""}, box...)
 }
 
-func (m *model) agentDetail(r agent.Run, w, h int) []string {
+func (m *model) agentDetail(r agent.Run, w int) []string {
 	who := "started by the main agent"
 	if r.Phase != "" {
 		who = "started in the " + phaseName[r.Phase] + " phase"
@@ -552,7 +789,7 @@ func (m *model) agentDetail(r agent.Run, w, h int) []string {
 		who = fmt.Sprintf("agent %d · %s", r.BgID, who)
 	}
 	head := sAccent.Bold(true).Render("AGENT") + "  " + sWhite.Bold(true).Render(r.Role) + sDim.Render(fmt.Sprintf("  · %s", who))
-	stats := sDim.Render(fmt.Sprintf("%s · %s tokens · %s", toolCount(r.StepCount), kfmt(int(r.Tokens)), runTime(r)))
+	stats := sDim.Render(fmt.Sprintf("%s · %s tokens · %s", toolCount(r.StepCount), kTokens(int(r.Tokens)), runTime(r)))
 	out := []string{""}
 	if lipgloss.Width(head)+2+lipgloss.Width(stats) <= w {
 		out = append(out, spread(head, stats, w))
@@ -567,15 +804,13 @@ func (m *model) agentDetail(r agent.Run, w, h int) []string {
 		}
 		out = append(out, sDim.Render(l))
 	}
-	out = append(out, "", caps("what it has done"))
-	room := h - len(out) - 6
-	if r.Report != "" {
-		room = min(room, (h-len(out))/2)
-	}
+	// What it has done, when there is something to show: an agent that made
+	// no tool call has its report, or what it is doing, and no heading
+	// over nothing.
 	steps := m.a.RunSteps(r.ID)
-	if room > 0 && len(steps) > room {
-		out = append(out, sFaint.Render(fmt.Sprintf("… %d earlier steps", len(steps)-room+1)))
-		steps = steps[len(steps)-room+1:]
+	waiting := r.StepCount == 0 && r.Activity == "" && r.State == "running"
+	if len(steps) > 0 || waiting || r.Activity != "" {
+		out = append(out, "", caps("what it has done"))
 	}
 	for _, s := range steps {
 		icon, col := toolLook(s.Tool)
@@ -589,7 +824,7 @@ func (m *model) agentDetail(r agent.Run, w, h int) []string {
 		}
 		out = append(out, fit(line, w))
 	}
-	if r.StepCount == 0 && r.Activity == "" && r.State == "running" {
+	if waiting {
 		out = append(out, sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])+" "+sLight.Render("thinking…"))
 	}
 	if r.Activity != "" {
@@ -601,17 +836,16 @@ func (m *model) agentDetail(r agent.Run, w, h int) []string {
 			title = r.State
 		}
 		out = append(out, "", caps(title))
-		for _, l := range strings.Split(renderReply(r.Report, w), "\n") {
-			out = append(out, l)
+		// Flush under its heading, as the task is: drawn as a document,
+		// two cells wider, less the document's margin.
+		for _, l := range strings.Split(renderDoc(r.Report, w+2), "\n") {
+			out = append(out, strings.TrimPrefix(l, "  "))
 		}
-	}
-	if len(out) > h {
-		out = out[:h]
 	}
 	return out
 }
 
-func (m *model) jobDetail(j tools.BackgroundItem, w, h int) []string {
+func (m *model) jobDetail(j tools.BackgroundItem, w int) []string {
 	state := sWarn.Render(j.State)
 	switch {
 	case j.Running:
@@ -624,25 +858,54 @@ func (m *model) jobDetail(j tools.BackgroundItem, w, h int) []string {
 	for _, l := range strings.Split(wrap(j.Command, w-2), "\n") {
 		out = append(out, sWhite.Render(l))
 	}
-	out = append(out, "", caps("latest output")+sFaint.Render("  "+j.Log))
-	text := strings.TrimRight(tools.ShellTail(j, max(h-len(out)-1, 3)), "\n")
+	// The log's file name is shown whole, on rows of its own, at any width:
+	// a cut log sends the reader to it for the lines left out.
+	out = append(out, "", caps("output"))
+	for _, l := range cutCells(untab(tildify(j.Log)), max(w-2, 8), max(w-2, 8), false) {
+		out = append(out, sFaint.Render(l))
+	}
+	wv := m.work
+	fresh := wv.jobID != j.ID || wv.jobAt.IsZero()
+	if fresh || time.Since(wv.jobAt) > 500*time.Millisecond {
+		// The file says whether the log changed, not the job's state: a
+		// server the command left behind writes on after the job has
+		// ended. It is looked at before it is read, so a line written
+		// in between is read on the next look.
+		size, mod := int64(-1), time.Time{}
+		if fi, err := os.Stat(j.Log); err == nil {
+			size, mod = fi.Size(), fi.ModTime()
+		}
+		if fresh || size != wv.jobSize || !mod.Equal(wv.jobMod) {
+			text, cut := jobLog(j.Log)
+			if fresh || text != wv.jobText || cut != wv.jobCut {
+				wv.jobText, wv.jobCut, wv.jobRows = text, cut, nil
+			}
+			wv.jobSize, wv.jobMod = size, mod
+		}
+		wv.jobID, wv.jobAt = j.ID, time.Now()
+	}
+	text := wv.jobText
 	if strings.TrimSpace(text) == "" {
 		word := "no output yet"
 		if !j.Running {
 			word = "it printed nothing"
 		}
-		out = append(out, sFaint.Render(word))
+		return append(out, sFaint.Render(word))
 	}
-	for _, l := range strings.Split(text, "\n") {
-		if text == "" {
-			break
+	if wv.jobCut {
+		for _, l := range strings.Split(wrap("… the earlier lines are in the file above", w-2), "\n") {
+			out = append(out, sFaint.Render(l))
 		}
-		out = append(out, sDim.Render(truncate(untab(l), w)))
 	}
-	if len(out) > h {
-		out = out[:h]
+	// A long log is wrapped once per read and width, not on every frame.
+	if wv.jobRows == nil || wv.jobRowsW != w {
+		rows := make([]string, 0, strings.Count(text, "\n")+1)
+		for _, l := range strings.Split(text, "\n") {
+			rows = append(rows, wrapRowIn(untab(ansi.Strip(l)), w, sDim.Render)...)
+		}
+		wv.jobRows, wv.jobRowsW = rows, w
 	}
-	return out
+	return append(out, wv.jobRows...)
 }
 
 // headLine is the first line of s, without a continuation mark.

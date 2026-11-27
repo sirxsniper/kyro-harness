@@ -22,6 +22,46 @@ import (
 // session: how full the context is, the turns, the files this session
 // changed, the git branch with what is not committed yet, and a tip.
 
+// frameExtra is more state for the frame: the header, the sidebar and the
+// status bar.
+type frameExtra struct {
+	branch   string    // the branch for the status bar where gitTick does not run
+	branchAt time.Time // when it was read
+	// runs and bgItems stand in for the agent's runs and background work
+	// when set, so a test can draw agents at work.
+	runs    func() []agent.Run
+	bgItems func() []tools.BackgroundItem
+}
+
+// runs is the session's subagent runs, oldest first.
+func (m *model) runs() []agent.Run {
+	if m.fr.runs != nil {
+		return m.fr.runs()
+	}
+	return m.a.Runs()
+}
+
+// background is the jobs and agents running beside the conversation.
+func (m *model) background() []tools.BackgroundItem {
+	if m.fr.bgItems != nil {
+		return m.fr.bgItems()
+	}
+	return m.a.Background()
+}
+
+// statusBranch is the git branch for the status bar: what gitTick last
+// read, else (in the Classic layout, where it does not run, or before its
+// first answer) read here at most every five seconds.
+func (m *model) statusBranch() string {
+	if m.git.read {
+		return m.git.branch
+	}
+	if m.fr.branchAt.IsZero() || time.Since(m.fr.branchAt) > 5*time.Second {
+		m.fr.branch, m.fr.branchAt = gitBranch(m.o.Root), time.Now()
+	}
+	return m.fr.branch
+}
+
 // sideW is the sidebar's width, its border included; 0 when there is none.
 func (m *model) sideW() int {
 	if !m.full || m.width < 118 {
@@ -36,6 +76,7 @@ type gitState struct {
 	dirty   int               // files not committed, -1 when unknown
 	changes []snapshot.Change // the files this conversation changed, by anyone
 	known   bool              // changes is known (snapshots are on)
+	read    bool              // gitTick has answered at least once
 }
 
 type gitMsg gitState
@@ -44,7 +85,7 @@ type gitMsg gitState
 // conversation changed, off the screen's loop.
 func gitTick(root string, a *agent.Agent, after time.Duration) tea.Cmd {
 	return tea.Tick(after, func(time.Time) tea.Msg {
-		g := gitState{branch: gitBranch(root), dirty: -1}
+		g := gitState{branch: gitBranch(root), dirty: -1, read: true}
 		if a != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			g.changes = a.SessionChanges(ctx)
@@ -56,7 +97,8 @@ func gitTick(root string, a *agent.Agent, after time.Duration) tea.Cmd {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "git", "-C", root, "status", "--porcelain")
+		// Untracked files count whatever status.showUntrackedFiles says.
+		cmd := exec.CommandContext(ctx, "git", "-C", root, "status", "--porcelain", "--untracked-files=normal")
 		cmd.Env = append(cmd.Environ(), "GIT_OPTIONAL_LOCKS=0") // never take the index lock from the user
 		hideWindow(cmd)
 		if out, err := cmd.Output(); err == nil {
@@ -117,18 +159,27 @@ func (m *model) cachedSidebar(sw, rows int) []string {
 func (m *model) viewSidebar(sw, rows int) []string {
 	inner := sw - 2 // a space either side; the rule is drawn by viewMiddle
 	var body []string
+	// A section goes in only when its title and its first row fit: a short
+	// window never ends on a bare title.
 	add := func(sec []string) {
 		if len(sec) == 0 {
 			return
 		}
+		gap := 0
 		if len(body) > 0 {
+			gap = 1
+		}
+		if len(body)+gap+min(len(sec), 2) > rows {
+			return
+		}
+		if gap > 0 {
 			body = append(body, "")
 		}
 		body = append(body, sec...)
 	}
 	todos, wf := m.a.State().Snapshot()
 	working := wf != nil && wf.Phase != "done"
-	if working {
+	if working || m.doneKept(wf) {
 		add(m.sideWorkflow(wf, inner))
 	}
 	add(m.sideTasks(todos, inner))
@@ -160,10 +211,20 @@ func sideTitle(title, right string, inner int) string {
 	return spread(sAccent.Bold(true).Render(title), sDim.Render(right), inner)
 }
 
+// doneKept reports a finished workflow whose panel stays in the sidebar:
+// until the user sends the next message.
+func (m *model) doneKept(wf *tools.Workflow) bool {
+	if wf == nil || wf.Phase != "done" {
+		return false
+	}
+	end, ok := wf.PhaseEnd["done"]
+	return ok && end.After(m.sentAt)
+}
+
 func (m *model) sideWorkflow(wf *tools.Workflow, inner int) []string {
 	right := span(wfElapsed(wf))
 	if t := m.a.WorkflowTokens(); t > 0 {
-		right += " · " + kfmt(int(t))
+		right += " · " + kTokens(int(t))
 	}
 	lines := []string{sideTitle("WORKFLOW", right, inner)}
 	goal := wrapHang(sWhite.Bold(true).Render(plainText(wf.Goal)), inner, 0)
@@ -171,19 +232,26 @@ func (m *model) sideWorkflow(wf *tools.Workflow, inner int) []string {
 		goal = append(goal[:1], ansi.Truncate(goal[1], inner-1, "…"))
 	}
 	lines = append(lines, goal...)
-	cur, _, _ := wfPos(wf)
+	cur, _, stopped := wfPos(wf)
+	ended := wf.Phase == "done"
 	for i, p := range wfSteps {
 		var mark, name, took string
 		start, ran := wf.PhaseStart[p]
+		end, closed := wf.PhaseEnd[p]
 		switch {
 		case i < cur && skipped(wf, p):
 			mark, name = sFaint.Render("–"), sFaint.Render(phaseName[p])
 		case i < cur:
 			mark, name = sOK.Render(glyphOK), sWhite.Render(phaseName[p])
-			if end, ok := wf.PhaseEnd[p]; ok && ran && end.Sub(start) >= time.Second {
+			if closed && ran && end.Sub(start) >= time.Second {
 				took = sDim.Render(span(end.Sub(start)))
 			}
-		case i == cur:
+		case i == cur && stopped:
+			mark, name = sWarn.Render("■"), sWhite.Render(phaseName[p])
+			if closed && ran && end.Sub(start) >= time.Second {
+				took = sDim.Render(span(end.Sub(start)))
+			}
+		case i == cur && !ended:
 			mark, name = sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)]), sLight.Bold(true).Render(phaseName[p])
 			if ran {
 				took = sLight.Render(span(time.Since(start)))
@@ -192,11 +260,15 @@ func (m *model) sideWorkflow(wf *tools.Workflow, inner int) []string {
 			mark, name = sFaint.Render("○"), sFaint.Render(phaseName[p])
 		}
 		lines = append(lines, spread(mark+" "+name, took, inner))
-		if i == cur {
-			if now := m.stepNow(wf, p, inner-2); strings.TrimSpace(ansi.Strip(now)) != "" {
-				lines = append(lines, "  "+now)
-			}
+		if i == cur && !ended {
+			lines = append(lines, m.stepNowLines(wf, p, inner)...)
 		}
+	}
+	switch {
+	case stopped:
+		lines = append(lines, sWarn.Render("■ Stopped in "+phaseName[wf.StoppedIn]))
+	case ended:
+		lines = append(lines, sOK.Render(glyphOK)+" "+sWhite.Render("Done")+sDim.Render(" · "+span(wfElapsed(wf))))
 	}
 	return lines
 }
@@ -232,7 +304,7 @@ func (m *model) sideTasks(todos []tools.Todo, inner int) []string {
 func (m *model) sideRunning(inWorkflow bool, inner int) []string {
 	var rows []string
 	jobs, agents := 0, 0
-	for _, it := range m.a.Background() {
+	for _, it := range m.background() {
 		recent := !it.Running && !it.Ended.IsZero() && time.Since(it.Ended) < 8*time.Second
 		if !it.Running && !recent || it.Inline || inWorkflow && it.Running && it.Kind != tools.KindShell {
 			continue
@@ -276,35 +348,67 @@ func (m *model) sideRunning(inWorkflow bool, inner int) []string {
 
 func (m *model) sideSession(inner int) []string {
 	st := m.stats
+	used := m.ctxUsed()
 	lines := []string{sideTitle("SESSION", span(time.Since(m.sessStart)), inner)}
 	label := func(s string) string { return sDim.Render(fmt.Sprintf("%-9s", s)) }
 	if st.CtxMax > 0 {
-		pct := 100 * float64(st.CtxUsed) / float64(st.CtxMax)
-		figure := kTokens(st.CtxUsed) + " / " + kTokens(st.CtxMax)
+		pct := 100 * float64(used) / float64(st.CtxMax)
+		figure := kTokens(used) + " / " + kTokens(st.CtxMax)
 		cells := max(inner-9-lipgloss.Width(figure)-2, 6)
 		on := min(int(pct/100*float64(cells)+0.5), cells)
-		if st.CtxUsed > 0 && on == 0 {
+		if used > 0 && on == 0 {
 			on = 1
 		}
-		bar := loadColour(pct).Render(strings.Repeat("━", on)) + sTrack.Render(strings.Repeat("━", cells-on))
+		bar := lipgloss.NewStyle().Foreground(ctxColour(pct/100)).Render(strings.Repeat("━", on)) + sTrack.Render(strings.Repeat("━", cells-on))
 		lines = append(lines, label("Context")+bar+"  "+sWhite.Render(figure))
 	}
 	turns := len(m.a.Turns())
 	lines = append(lines, label("Turns")+sWhite.Render(fmt.Sprint(turns))+sDim.Render(" · "+kTokens(int(m.a.Tokens()))+" tokens"))
-	speed := ""
+	// Speed: writing and reading, and how much the server's cache gave,
+	// on a row of its own when the three do not fit on one.
+	var speed []string
 	if st.LastTPS > 0 {
-		speed = fmt.Sprintf("%.0f tok/s", st.LastTPS)
+		speed = append(speed, fmt.Sprintf("%.0f tok/s", st.LastTPS))
 	}
+	if st.PrefillTPS > 0 {
+		speed = append(speed, "read "+kTokens(int(st.PrefillTPS))+"/s")
+	}
+	cache := ""
 	if st.CachePct > 0 {
-		if speed != "" {
-			speed += " · "
-		}
-		speed += fmt.Sprintf("cache %d%%", st.CachePct)
+		cache = fmt.Sprintf("cache %d%%", st.CachePct)
 	}
-	if speed != "" {
-		lines = append(lines, label("Speed")+sWhite.Render(speed))
+	if cache != "" && (len(speed) == 0 || 9+lipgloss.Width(strings.Join(append(speed, cache), " · ")) <= inner) {
+		speed, cache = append(speed, cache), ""
+	}
+	if len(speed) > 0 {
+		lines = append(lines, label("Speed")+sWhite.Render(strings.Join(speed, " · ")))
+	}
+	if cache != "" {
+		lines = append(lines, label("Cache")+sWhite.Render(strings.TrimPrefix(cache, "cache ")+" of the last prompt"))
+	}
+	if loaded := m.loaded(); len(loaded) > 0 {
+		lines = append(lines, label("Loaded")+sWhite.Render(strings.Join(loaded, " · ")))
 	}
 	return lines
+}
+
+// loaded is what the session has loaded, only what there is: "MCP 1",
+// "skills 3", "memory 2", the notes file and the language servers.
+func (m *model) loaded() []string {
+	var out []string
+	if n := m.mcpCount(); n > 0 {
+		out = append(out, fmt.Sprintf("MCP %d", n))
+	}
+	if n := m.skillCount(); n > 0 {
+		out = append(out, fmt.Sprintf("skills %d", n))
+	}
+	if n := m.o.MemoryCount; n > 0 {
+		out = append(out, fmt.Sprintf("memory %d", n))
+	}
+	if m.o.NotesName != "" {
+		out = append(out, m.o.NotesName)
+	}
+	return append(out, m.a.LanguageServers()...)
 }
 
 func (m *model) sideChanges(inner int) []string {

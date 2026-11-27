@@ -29,7 +29,7 @@ func (m *model) connected(msg connectedMsg) tea.Cmd {
 	draw := []tea.Cmd{m.reflow(), m.weekRefresh(true)}
 	switch {
 	case strings.HasPrefix(text, "/"):
-		draw = append(draw, m.slash(text))
+		draw = append(draw, m.slashTyped(text))
 	case text != "":
 		draw = append(draw, m.startTurn(text))
 	}

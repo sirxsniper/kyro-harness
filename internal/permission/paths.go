@@ -18,6 +18,10 @@ type pathEnv struct {
 	tmp                  []string
 	fold                 bool // file names ignore case (macOS, Windows)
 	win                  bool // Windows: paths are compared in Kyro's one form (see winCanon)
+	// steps counts the lookups on disk realPath makes while a line is
+	// judged (see classifier.spend), and reals keeps what it found.
+	steps func(int)
+	reals map[string]string
 }
 
 // hostOS is the system the commands run on; tests set it to judge commands
@@ -29,11 +33,11 @@ func newPathEnv(root, home, scratch string) *pathEnv {
 	root, home, scratch = e.canon(root), e.canon(home), e.canon(scratch)
 	if root != "" {
 		e.root = path.Clean(root)
-		e.realRoot = realPath(e.root)
+		e.realRoot = e.realPath(e.root)
 	}
 	if home != "" {
 		e.home = path.Clean(home)
-		e.realHome = realPath(e.home)
+		e.realHome = e.realPath(e.home)
 	}
 	seen := map[string]bool{}
 	for _, t := range []string{"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp", "/dev/shm", os.TempDir()} {
@@ -41,7 +45,7 @@ func newPathEnv(root, home, scratch string) *pathEnv {
 		if t == "" || !path.IsAbs(t) {
 			continue
 		}
-		for _, v := range []string{path.Clean(t), realPath(path.Clean(t))} {
+		for _, v := range []string{path.Clean(t), e.realPath(path.Clean(t))} {
 			// Never treat the root of the file system or the home folder as
 			// scratch space, whatever TMPDIR says.
 			if v == "/" || v == e.home || v == e.realHome || seen[v] {
@@ -55,7 +59,7 @@ func newPathEnv(root, home, scratch string) *pathEnv {
 	// is the user's. Never the root, the home folder or the project.
 	if scratch != "" && path.IsAbs(scratch) {
 		s := path.Clean(scratch)
-		r := realPath(s)
+		r := e.realPath(s)
 		if s != "/" && s != e.home && r != e.realHome && !under(r, e.realRoot) && !under(e.realRoot, r) && !under(e.realHome, r) {
 			e.scratch, e.realScratch = s, r
 			e.tmp = append(e.tmp, s)
@@ -76,12 +80,12 @@ func (e *pathEnv) setKyroHome(kh, scratch string) {
 		return
 	}
 	e.kyroHome = path.Clean(kh)
-	e.realKyroHome = realPath(e.kyroHome)
+	e.realKyroHome = e.realPath(e.kyroHome)
 	s := path.Clean(e.canon(scratch))
 	if e.scratch != "" || scratch == "" || !path.IsAbs(s) {
 		return
 	}
-	r := realPath(s)
+	r := e.realPath(s)
 	if !e.inKyroTmp(s) || !e.inKyroTmp(r) || s == e.home || r == e.realHome {
 		return
 	}
@@ -106,7 +110,7 @@ func (e *pathEnv) inKyroTmp(p string) bool {
 // inScratch reports whether abs is Kyro's scratch folder or inside it, once
 // symlinks are followed.
 func (e *pathEnv) inScratch(abs string) bool {
-	return e.realScratch != "" && under(realPath(abs), e.realScratch)
+	return e.realScratch != "" && under(e.realPath(abs), e.realScratch)
 }
 
 // abs expands a leading ~ and makes p absolute against cwd. A path with ".."
@@ -128,7 +132,7 @@ func (e *pathEnv) abs(p, cwd string) string {
 	}
 	for _, part := range strings.Split(p, "/") {
 		if part == ".." {
-			return realPath(p)
+			return e.realPath(p)
 		}
 	}
 	return path.Clean(p)
@@ -137,6 +141,12 @@ func (e *pathEnv) abs(p, cwd string) string {
 // lexicalAbs is p made absolute against cwd the way the tools do it
 // (tools.Resolve): ~ expanded, then cleaned without following links.
 func (e *pathEnv) lexicalAbs(p, cwd string) string {
+	return path.Clean(e.joined(p, cwd))
+}
+
+// joined is p with ~ expanded, joined to cwd when relative, and not
+// cleaned: "link/.." is still there for the kernel to resolve.
+func (e *pathEnv) joined(p, cwd string) string {
 	p = e.canon(p)
 	switch {
 	case p == "~":
@@ -150,22 +160,38 @@ func (e *pathEnv) lexicalAbs(p, cwd string) string {
 	if !path.IsAbs(p) {
 		p = cwd + "/" + p
 	}
-	return path.Clean(p)
+	return p
 }
+
+// maxLinks is the most links realPath follows for one path, as many as
+// Go's own filepath.EvalSymlinks does; the kernel follows fewer.
+const maxLinks = 255
 
 // realPath resolves symlinks in every part of p that exists, keeping the
-// rest as written. A dangling symlink is followed to where it points.
-func realPath(p string) string {
-	return realPathDepth(p, 0)
-}
-
-func realPathDepth(p string, depth int) string {
-	if !path.IsAbs(p) || depth > 16 {
+// rest as written. A dangling symlink is followed to where it points. Links
+// are followed one by one, at most maxLinks of them, and none that names
+// the process looking (see selfPath), which is Kyro and not the command
+// (/dev/stdin stays /dev/stdin); one in /dev/shm, a folder like /tmp, is
+// followed as any other. While a line is judged (see steps), each lookup
+// counts as a step and a path that leads through more links stops the
+// walk; otherwise it is kept as written, as no program can open it.
+func (e *pathEnv) realPath(p string) string {
+	if !path.IsAbs(p) {
 		return path.Clean(p)
 	}
-	parts := strings.Split(p, "/")
-	cur := "/"
-	for i, part := range parts {
+	if r, ok := e.reals[p]; ok {
+		return r
+	}
+	step := func() {
+		if e.steps != nil {
+			e.steps(1)
+		}
+	}
+	todo := strings.Split(p, "/")
+	cur, links := "/", 0
+	for len(todo) > 0 {
+		part := todo[0]
+		todo = todo[1:]
 		switch part {
 		case "", ".":
 			continue
@@ -174,30 +200,53 @@ func realPathDepth(p string, depth int) string {
 			continue
 		}
 		next := path.Join(cur, part)
+		if selfPath(next) {
+			cur = path.Join(append([]string{next}, todo...)...)
+			break
+		}
+		step()
 		fi, err := lstatPath(next)
 		if err != nil {
-			rest := append([]string{next}, parts[i+1:]...)
-			return path.Clean(path.Join(rest...))
+			cur = path.Join(append([]string{next}, todo...)...)
+			break
 		}
 		if fi.Mode()&os.ModeSymlink == 0 {
 			cur = next
 			continue
 		}
-		if r, err := evalLinks(next); err == nil {
-			cur = r
-			continue
-		}
+		step()
 		target, err := readLink(next)
 		if err != nil {
 			cur = next
 			continue
 		}
-		if !path.IsAbs(target) {
-			target = path.Join(cur, target)
+		if links++; links > maxLinks {
+			if e.steps != nil {
+				panic(errTooDeep)
+			}
+			return path.Clean(p)
 		}
-		cur = realPathDepth(target, depth+1)
+		if path.IsAbs(target) {
+			cur = "/"
+		}
+		todo = append(strings.Split(target, "/"), todo...)
+	}
+	cur = path.Clean(cur)
+	if e.reals != nil {
+		e.reals[p] = cur
 	}
 	return cur
+}
+
+// selfPath reports a path whose meaning depends on the process that opens
+// it: standard input, output and error, the open files in /dev/fd, and
+// anything in /proc (/proc/self, /proc/<pid>, /proc/mounts).
+func selfPath(p string) bool {
+	switch p {
+	case "/dev/stdin", "/dev/stdout", "/dev/stderr":
+		return true
+	}
+	return under(p, "/dev/fd") || under(p, "/proc")
 }
 
 // underFold is under, ignoring case where the file system does (macOS,
@@ -223,9 +272,9 @@ func (e *pathEnv) insideReal(p string) bool {
 // it is in followed through links, or, with follow, m followed too.
 func (e *pathEnv) reached(m string, follow bool) string {
 	if follow {
-		return realPath(m)
+		return e.realPath(m)
 	}
-	return path.Join(realPath(path.Dir(m)), path.Base(m))
+	return path.Join(e.realPath(path.Dir(m)), path.Base(m))
 }
 
 // under reports whether p is dir or inside it.
@@ -245,11 +294,11 @@ func (e *pathEnv) inside(abs string) bool {
 	if e.root == "" {
 		return false
 	}
-	return under(realPath(abs), e.realRoot)
+	return under(e.realPath(abs), e.realRoot)
 }
 
 func (e *pathEnv) isTemp(abs string) bool {
-	r := realPath(abs)
+	r := e.realPath(abs)
 	for _, t := range e.tmp {
 		if under(r, t) {
 			return true
@@ -296,7 +345,7 @@ func blockDevice(p string) bool {
 // the instruction files Kyro reads (KYRO.md, AGENTS.md, CLAUDE.md), and a
 // repository's .git file or folder, its config and its hooks.
 func (e *pathEnv) configFile(abs string) bool {
-	for _, p := range []string{abs, realPath(abs)} {
+	for _, p := range []string{abs, e.realPath(abs)} {
 		for _, root := range []string{e.root, e.realRoot} {
 			if root == "" || !e.underFold(p, root) || len(p) <= len(root) {
 				continue
@@ -307,6 +356,30 @@ func (e *pathEnv) configFile(abs string) bool {
 		}
 	}
 	return false
+}
+
+// planFile reports a path that is a plan file, .kyro/plans/*.md in the
+// project, the way the write tools tell one, or with dir the plans folder
+// or a folder in it, which the write tools make for a plan; both as named
+// and with its links followed: a plan name that is a symlink or a hard
+// link to another file writes that file.
+func (e *pathEnv) planFile(abs string, dir bool) bool {
+	plan := func(p, root string) bool {
+		if root == "" || p == root || !under(p, root) {
+			return false
+		}
+		rel := strings.TrimPrefix(p[len(root):], "/")
+		if dir {
+			return under(rel, ".kyro/plans")
+		}
+		return strings.HasPrefix(rel, ".kyro/plans/") && strings.HasSuffix(strings.ToLower(rel), ".md")
+	}
+	rp := e.realPath(abs)
+	if !(plan(abs, e.root) || plan(abs, e.realRoot)) || !plan(rp, e.realRoot) {
+		return false
+	}
+	fi, err := statPath(rp)
+	return err != nil || !fi.Mode().IsRegular() || linkCount(nativePath(rp), fi) <= 1
 }
 
 func (e *pathEnv) configRel(parts []string) bool {
@@ -395,7 +468,7 @@ func isSystemDir(p string) bool {
 // folder, the home folder, or a glob that reaches one of those or everything
 // inside them.
 func (e *pathEnv) critical(p string, home bool) bool {
-	for _, c := range []string{path.Clean(p), realPath(path.Clean(p))} {
+	for _, c := range []string{path.Clean(p), e.realPath(path.Clean(p))} {
 		if e.criticalLexical(c, home) {
 			return true
 		}
@@ -571,7 +644,7 @@ func (e *pathEnv) holdsSecret(abs string) bool {
 	if abs == "" {
 		return false
 	}
-	for _, p := range []string{abs, realPath(abs)} {
+	for _, p := range []string{abs, e.realPath(abs)} {
 		for _, h := range []string{e.home, e.realHome} {
 			if h == "" {
 				continue
@@ -597,7 +670,7 @@ func (e *pathEnv) secret(abs string) bool {
 	if e.secretPath(abs) {
 		return true
 	}
-	if r := realPath(abs); r != abs && e.secretPath(r) {
+	if r := e.realPath(abs); r != abs && e.secretPath(r) {
 		return true
 	}
 	return false
@@ -665,7 +738,7 @@ func rawSecretHint(raw string) bool {
 // .kyro folder (but the plans and check scripts workflows write there), and
 // what is under Kyro's own folder (but the scratch folders in it).
 func (e *pathEnv) kyroFile(abs string) bool {
-	for _, p := range []string{abs, realPath(abs)} {
+	for _, p := range []string{abs, e.realPath(abs)} {
 		if e.inKyroTmp(p) {
 			continue // the scratch folders, also when the project holds Kyro's own folder
 		}
@@ -711,7 +784,7 @@ func (e *pathEnv) kyroDeleteHit(abs string) bool {
 			held = append(held, path.Join(h, "KYRO.md"), path.Join(h, "settings.json"))
 		}
 	}
-	for _, p := range []string{abs, realPath(abs)} {
+	for _, p := range []string{abs, e.realPath(abs)} {
 		for _, f := range held {
 			if _, err := statPath(f); err != nil {
 				continue

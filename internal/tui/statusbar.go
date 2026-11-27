@@ -14,8 +14,21 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
-// ctxBar draws the context bar: blue, amber from 60 %, red from 85 %, with a
-// mark where Kyro compacts.
+// ctxColour is the colour of a context gauge filled to pct (0 to 1): the
+// accent, amber from 60 %, red from 85 %. Every context gauge has it, so
+// the sidebar's and the status bar's read as the one measure they are.
+func ctxColour(pct float64) lipgloss.TerminalColor {
+	switch {
+	case pct >= 0.85:
+		return cBad
+	case pct >= 0.60:
+		return cWarn
+	}
+	return cAccent
+}
+
+// ctxBar draws the context bar in its colour (ctxColour), with a mark where
+// Kyro compacts.
 func ctxBar(used, max, compactAt, cells int) string {
 	if max <= 0 || cells <= 0 {
 		return ""
@@ -26,13 +39,7 @@ func ctxBar(used, max, compactAt, cells int) string {
 		fill = 1
 	}
 	fill = min(fill, cells)
-	col := cAccent
-	switch {
-	case pct >= 0.85:
-		col = cBad
-	case pct >= 0.60:
-		col = cWarn
-	}
+	col := ctxColour(pct)
 	mark := -1
 	if compactAt > 0 && compactAt < max && pct >= 0.5 {
 		mark = int(math.Round(float64(compactAt) / float64(max) * float64(cells)))
@@ -69,7 +76,7 @@ func chip(text string, fg, bg lipgloss.TerminalColor) string {
 
 // backgroundCounts is how many shell jobs and agents run in the background.
 func (m *model) backgroundCounts() (jobs, agents int) {
-	for _, it := range m.a.Background() {
+	for _, it := range m.background() {
 		if !it.Running {
 			continue
 		}
@@ -122,13 +129,61 @@ func spread(left, right string, w int) string {
 	return left + strings.Repeat(" ", gap) + right
 }
 
+// ctxUsed is how much of the context the conversation fills: the last
+// measure, else what /context estimates (the system prompt and tools) once
+// a model is connected. The sidebar and the status bar both show it, so
+// they never disagree.
+func (m *model) ctxUsed() int {
+	if m.stats.CtxUsed > 0 {
+		return m.stats.CtxUsed
+	}
+	if m.a != nil && m.a.HasModel() {
+		return m.a.Context().Used
+	}
+	return 0
+}
+
+// checksChip says how the project's checks stand on the files as they are
+// now: failing only after a failed run, "not checked yet" after a change
+// with no run (once nothing is at work, and not while a plan is written),
+// and "screenshot due" when they passed but a changed screen was never
+// pictured.
+func (m *model) checksChip(s agent.Stats) string {
+	switch s.Checks {
+	case "failing":
+		if !s.NoChecks {
+			return chip("checks failing", cWarn, cWarnBG)
+		}
+	case "shot":
+		return sDim.Render("screenshot due")
+	case "unchecked":
+		if !s.NoChecks && !m.running && !m.agentAtWork() && s.Phase != "plan" {
+			return sDim.Render("not checked yet")
+		}
+	}
+	return ""
+}
+
+// statusHint is the hint at the right of the status bar.
+func (m *model) statusHint(w int) string {
+	hint := sFaint.Render("shift+tab mode · / commands")
+	if jobs, agents := m.backgroundCounts(); jobs+agents > 0 || len(m.workItems()) > 0 {
+		hint = sFaint.Render("tab: the work · / commands")
+	}
+	if m.boxTells() != "" {
+		hint = sFaint.Render("enter: at its next step · tab: after this turn")
+	} else if m.running && (len(m.queued) > 0 || m.a.InboxLen() > 0) {
+		hint = sFaint.Render("alt+↑ takes back what it has not read")
+	}
+	if m.statusText != "" {
+		hint = sDim.Render(ansi.Truncate(m.statusText, max(w/2, 12), "…"))
+	}
+	return hint
+}
+
 func (m *model) statusBar() string {
 	s := m.stats
-	if s.CtxUsed == 0 && m.a != nil && m.a.HasModel() {
-		// Nothing measured yet: show what /context estimates (the system
-		// prompt and tools), so the two never disagree.
-		s.CtxUsed = m.a.Context().Used
-	}
+	s.CtxUsed = m.ctxUsed()
 	w := max(m.width-1, 20)
 	var pill string
 	switch m.a.Mode() {
@@ -139,25 +194,47 @@ func (m *model) statusBar() string {
 	default:
 		pill = pillAsk.Render("ASK")
 	}
-	model := sWhite.Bold(true).Render(s.Model)
+	// The pill, then the model, unless the header above shows it whole; it
+	// says when there is none.
+	says := m.barSays()
+	lead := pill + " " + sWhite.Bold(true).Render(s.Model)
 	switch {
 	case m.connecting:
-		model = sDim.Render("connecting…")
+		lead = pill + " " + sDim.Render("connecting…")
 	case !m.a.HasModel():
-		model = sWarn.Render("no model connected")
+		lead = pill + " " + sWarn.Render("no model connected")
+	case says.model:
+		lead = pill
+	}
+	gap := "  " // between the model and the gauge; the pill has its own space
+	if lead == pill {
+		gap = " "
 	}
 	jobs, agents := m.backgroundCounts()
 	sep := sFaint.Render("  ·  ")
 	branch := ""
-	if br := gitBranch(m.o.Root); br != "" {
+	if br := m.statusBranch(); br != "" {
 		branch = sDim.Render("⎇ " + br)
 	}
+	checks := m.checksChip(s)
+	pct := func() string {
+		return usedColour(s.CtxUsed, s.CtxMax).Render(fmt.Sprintf("%d%%", s.CtxUsed*100/s.CtxMax))
+	}
 
-	// speed: live while writing, else the last reply
+	// speed: live while writing, else the last reply. Never ready while no
+	// model is there: the bar beside the sidebar names no model, so it says
+	// so here; the two-line bar says it on its first line.
+	side := m.sideW() > 0
 	speed := sDim.Render("ready")
 	switch {
 	case m.perm != nil || m.ask != nil:
 		speed = sWarn.Render("waiting for your answer")
+	case m.connecting && side:
+		speed = sDim.Render("connecting…")
+	case !m.a.HasModel() && side:
+		speed = sWarn.Render("no model connected")
+	case m.connecting || !m.a.HasModel():
+		speed = ""
 	case m.running && s.LiveTPS > 0:
 		word := "writing "
 		if m.thinking {
@@ -166,14 +243,47 @@ func (m *model) statusBar() string {
 		speed = sDim.Render(word) + sAccent.Bold(true).Render(fmt.Sprintf("%.1f tok/s", s.LiveTPS))
 	case m.running:
 		speed = sDim.Render("working")
-	case s.LastTPS > 0:
+	case s.LastTPS > 0 && !side: // the sidebar has it otherwise
 		speed = sDim.Render("last reply ") + sWhite.Render(fmt.Sprintf("%.1f tok/s", s.LastTPS))
 	}
 
-	if m.width < 100 { // one line on a narrow terminal
-		segs := []string{pill + " " + model}
+	var chips []string
+	if jobs > 0 {
+		chips = append(chips, chip("↻ "+plural1(jobs, "job", "jobs"), cWarn, cWarnBG))
+	}
+	if agents > 0 {
+		chips = append(chips, chip("◇ "+plural1(agents, "agent", "agents"), cLight, cInfoBG))
+	}
+	if checks != "" {
+		chips = append(chips, checks)
+	}
+
+	if side {
+		// One line beside the sidebar: the model, the cache, the branch, the
+		// reasoning and what is loaded are in the header and the sidebar.
+		left := pill + " " + speed
 		if s.CtxMax > 0 {
-			segs[0] += "  " + ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 12) + " " + usedColour(s.CtxUsed, s.CtxMax).Render(fmt.Sprintf("%d%%", s.CtxUsed*100/s.CtxMax))
+			// The gauge and its percent (in a field as wide as "100%") come
+			// before the state, so neither moves as the state and the speed
+			// change.
+			p := pct()
+			left = pill + " " + ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 12) + " " + p + strings.Repeat(" ", max(4-lipgloss.Width(p), 0)) + "  " + speed
+		}
+		segs := []string{left}
+		if len(chips) > 0 {
+			segs = append(segs, strings.Join(chips, " "))
+		}
+		if wk := m.weekText(); wk != "" {
+			segs = append(segs, wk)
+		}
+		hint := m.statusHint(w)
+		return spread(" "+joinFit(segs, sep, w-lipgloss.Width(hint)-3), hint, w)
+	}
+
+	if m.width < 100 { // one line on a narrow terminal
+		segs := []string{lead}
+		if s.CtxMax > 0 {
+			segs[0] += gap + ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 12) + " " + pct()
 		}
 		if wk := m.weekText(); wk != "" {
 			segs = append(segs, wk)
@@ -191,21 +301,26 @@ func (m *model) statusBar() string {
 			}
 			segs = append(segs, strings.TrimSpace(bg))
 		}
+		if checks != "" {
+			segs = append(segs, checks)
+		}
 		if branch != "" {
 			segs = append(segs, branch)
 		}
-		return joinFit(segs, sep, w)
+		// A plain space first, as on the wider bars, so the pill starts at
+		// the frame's left edge.
+		return " " + joinFit(segs, sep, w-1)
 	}
 
 	// line 1: mode, model, context, cache, background work, branch
-	l1 := []string{pill + " " + model}
+	l1 := []string{lead}
 	if s.CtxMax > 0 {
-		c := ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 24) + " " + usedColour(s.CtxUsed, s.CtxMax).Render(kfmt(s.CtxUsed)) +
-			sDim.Render(fmt.Sprintf(" / %s  %d%%", kfmt(s.CtxMax), s.CtxUsed*100/s.CtxMax))
+		c := ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 24) + " " + usedColour(s.CtxUsed, s.CtxMax).Render(kTokens(s.CtxUsed)) +
+			sDim.Render(fmt.Sprintf(" / %s  %d%%", kTokens(s.CtxMax), s.CtxUsed*100/s.CtxMax))
 		if s.CompactAt > 0 && s.CtxUsed*10 >= s.CtxMax*6 {
-			c += sDim.Render("  · compacts at " + kfmt(s.CompactAt))
+			c += sDim.Render("  · compacts at " + kTokens(s.CompactAt))
 		}
-		l1[0] += "  " + c
+		l1[0] += gap + c
 	}
 	if s.CachePct > 0 {
 		l1 = append(l1, sDim.Render("cache ")+sWhite.Render(fmt.Sprintf("%d%%", s.CachePct)))
@@ -213,72 +328,42 @@ func (m *model) statusBar() string {
 	if wk := m.weekText(); wk != "" {
 		l1 = append(l1, wk)
 	}
-	var chips []string
-	if jobs > 0 {
-		chips = append(chips, chip("↻ "+plural1(jobs, "job", "jobs"), cWarn, cWarnBG))
-	}
-	if agents > 0 {
-		chips = append(chips, chip("◇ "+plural1(agents, "agent", "agents"), cLight, cInfoBG))
-	}
-	if s.Unverified && !s.NoChecks {
-		chips = append(chips, chip("checks failing", cWarn, cWarnBG))
-	}
 	if len(chips) > 0 {
 		l1 = append(l1, strings.Join(chips, " "))
 	}
 	line1 := spread(" "+joinFit(l1, sep, w-lipgloss.Width(branch)-3), branch, w)
 
-	// line 2: speeds, reasoning, what is loaded
-	l2 := []string{speed}
+	// line 2: speeds, reasoning, what is loaded (only what there is)
+	var l2 []string
+	if speed != "" {
+		l2 = append(l2, speed)
+	}
 	if s.PrefillTPS > 0 {
 		l2 = append(l2, sDim.Render("prefill ")+sWhite.Render(commas(int(s.PrefillTPS))+" tok/s"))
 	}
 	if s.TTFT > 0 {
 		l2 = append(l2, sDim.Render("first token ")+sWhite.Render(fmt.Sprintf("%.1f s", s.TTFT)))
 	}
-	if e := m.a.EffortActive(); e != "" {
+	switch e, d := m.a.EffortActive(), m.a.DefaultEffort(); {
+	case says.effort: // the header shows it
+	case e != "":
 		l2 = append(l2, sDim.Render("reasoning "+e))
-	} else if d := m.a.DefaultEffort(); m.a.HasModel() && d != "" {
+	case m.a.HasModel() && d != "":
 		l2 = append(l2, sDim.Render("reasoning "+d))
 	}
-	l2 = append(l2, sDim.Render(fmt.Sprintf("MCP %d", m.mcpCount())), sDim.Render(fmt.Sprintf("skills %d", m.skillCount())), sDim.Render(fmt.Sprintf("memory %d", m.o.MemoryCount)))
-	if m.o.NotesName != "" {
-		l2 = append(l2, sDim.Render(m.o.NotesName))
-	}
-	if ls := m.a.LanguageServers(); len(ls) > 0 {
-		l2 = append(l2, sDim.Render(strings.Join(ls, " ")))
+	for _, l := range m.loaded() {
+		l2 = append(l2, sDim.Render(l))
 	}
 	if n := m.a.Subagents(); n != config.DefaultSubagents {
-		l2 = append(l2, sDim.Render(fmt.Sprintf("subagents %d", n)))
-	}
-	hint := sFaint.Render("shift+tab mode · / commands")
-	if jobs+agents > 0 || m.workOpen() {
-		hint = sFaint.Render("tab: the work · / commands")
-	}
-	if v := strings.TrimSpace(m.ta.Value()); m.running && v != "" && !strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "!") {
-		hint = sFaint.Render("enter: at its next step · tab: after this turn")
-	} else if m.running && (len(m.queued) > 0 || m.a.InboxLen() > 0) {
-		hint = sFaint.Render("alt+↑ takes back what it has not read")
-	}
-	if m.statusText != "" {
-		hint = sDim.Render(ansi.Truncate(m.statusText, max(w/2, 12), "…"))
-	}
-	line2 := spread(" "+joinFit(l2, sep, w-lipgloss.Width(hint)-3), hint, w)
-	return line1 + "\n" + line2
-}
-
-// workOpen reports whether a task list or workflow is open.
-func (m *model) workOpen() bool {
-	todos, wf := m.a.State().Snapshot()
-	if wf != nil && wf.Phase != "done" {
-		return true
-	}
-	for _, t := range todos {
-		if t.Status != "completed" {
-			return true
+		if n == 0 {
+			l2 = append(l2, sDim.Render("subagents off"))
+		} else {
+			l2 = append(l2, sDim.Render(fmt.Sprintf("subagents %d", n)))
 		}
 	}
-	return false
+	hint := m.statusHint(w)
+	line2 := spread(" "+joinFit(l2, sep, w-lipgloss.Width(hint)-3), hint, w)
+	return line1 + "\n" + line2
 }
 
 // weekText is the weekly allowance for the status bar: "Kyro 42% · resets

@@ -40,24 +40,19 @@ func TestNoAlertWhileYouType(t *testing.T) {
 	m.lastInput = time.Now().Add(-2 * time.Minute)
 	m.ask = nil
 	m.Update(askMsg{q: tools.Question{Text: "Approve?"}, reply: make(chan string, 1)})
-	if m.lastAlertText != "Kyro needs you: Approve?" {
-		t.Fatalf("away for two minutes: %q", m.lastAlertText)
+	if want := "Kyro needs you · " + m.folderName() + ": Approve?"; m.lastAlertText != want {
+		t.Fatalf("away for two minutes: %q, want %q", m.lastAlertText, want)
 	}
 }
 
-// A question well into a turn calls you; one right after you wrote does not.
-func TestAlertForALateQuestion(t *testing.T) {
+// A question calls you however early in a turn it comes, and between turns
+// too; another one at once does not call again.
+func TestAlertForAQuestionWheneverItComes(t *testing.T) {
 	m, got := alertModel(t, "")
 	m.running, m.started = true, time.Now().Add(-5*time.Second)
 	m.Update(askMsg{q: tools.Question{Text: "Which database?"}, reply: make(chan string, 1)})
-	if m.lastAlertText != "" {
+	if want := "Kyro needs you · " + m.folderName() + ": Which database?"; m.lastAlertText != want {
 		t.Fatalf("a question 5 s in: %q", m.lastAlertText)
-	}
-	m.ask = nil
-	m.started = time.Now().Add(-3 * time.Minute)
-	m.Update(askMsg{q: tools.Question{Text: "Approve this plan?"}, reply: make(chan string, 1)})
-	if m.lastAlertText != "Kyro needs you: Approve this plan?" {
-		t.Fatalf("a question 3 min in: %q", m.lastAlertText)
 	}
 	// Another one at once is not called again.
 	m.ask = nil
@@ -65,6 +60,13 @@ func TestAlertForALateQuestion(t *testing.T) {
 	m.Update(permMsg{req: agent.PermissionRequest{Summary: "rm -rf build"}, reply: make(chan agent.PermissionAnswer, 1)})
 	if m.lastAlert != first {
 		t.Fatal("at most one alert in a while")
+	}
+	// Between turns, from an agent at work.
+	m.perm, m.running = nil, false
+	m.lastAlert, m.lastAlertText = time.Time{}, ""
+	m.Update(askMsg{q: tools.Question{Text: "Approve this plan?"}, reply: make(chan string, 1)})
+	if !strings.HasSuffix(m.lastAlertText, ": Approve this plan?") {
+		t.Fatalf("a question between turns: %q", m.lastAlertText)
 	}
 	// The alert itself: the bell and notification, as the setting says.
 	m.lastAlert = time.Time{}
@@ -76,7 +78,7 @@ func TestAlertForALateQuestion(t *testing.T) {
 	}
 }
 
-// Long work ending calls you; a short turn, a stopped one, a focused
+// Long work ending calls you; short work, a stopped turn, a focused
 // terminal or the setting off do not.
 func TestAlertForLongWorkAndWhenNot(t *testing.T) {
 	m, got := alertModel(t, "bell")
@@ -84,7 +86,7 @@ func TestAlertForLongWorkAndWhenNot(t *testing.T) {
 		m.lastAlert, m.lastAlertText = time.Time{}, ""
 		m.running, m.agentTurn, m.stopping = true, true, stopping
 		m.turnID++
-		m.turnStart = time.Now().Add(-took)
+		m.workStart = time.Now().Add(-took)
 		m.Update(turnDoneMsg{id: m.turnID})
 		return m.lastAlertText
 	}
@@ -94,16 +96,16 @@ func TestAlertForLongWorkAndWhenNot(t *testing.T) {
 	if a := end(5*time.Minute, true); a != "" {
 		t.Fatalf("stopped: %q", a)
 	}
-	if a := end(5*time.Minute, false); a != "Kyro is done: Finished after 5m0s." {
+	if a := end(5*time.Minute, false); !strings.HasPrefix(a, "Kyro finished · "+m.folderName()+": 5m") {
 		t.Fatalf("long work: %q", a)
 	}
 	m.lastAlert = time.Time{}
-	if c := m.alertDone(5*time.Minute, false); c == nil {
+	if c := m.alertDone(nil, false); c == nil {
 		t.Fatal("an alert for long work")
 	} else {
 		c()
 	}
-	if len(*got) == 0 || (*got)[0].mode != "bell" || !strings.Contains((*got)[0].body, "5m0s") {
+	if len(*got) == 0 || (*got)[0].mode != "bell" || !strings.Contains((*got)[0].body, "5m") {
 		t.Fatalf("bell only, as set: %+v", *got)
 	}
 	m.Update(tea.FocusMsg{})
@@ -128,10 +130,20 @@ func TestDesktopNotificationOnLinux(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "notify-send"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > "+out+"\n"), 0o755)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("DISPLAY", ":0")
+	t.Setenv("SSH_CONNECTION", "") // over SSH the far desktop is not told
+	// What the terminal is told is caught here, not sent to the terminal
+	// the tests run in.
+	var told []string
+	old := termWrite
+	termWrite = func(s string) { told = append(told, s) }
+	t.Cleanup(func() { termWrite = old })
 	sendAlert("on", "Kyro needs you", `Approve "x"; $(rm -rf /)?`)
 	b, err := os.ReadFile(out)
 	if err != nil || string(b) != "--app-name=Kyro\nKyro needs you\nApprove \"x\"; $(rm -rf /)?\n" {
 		t.Fatalf("notify-send got %q (%v)", b, err)
+	}
+	if len(told) != 1 || told[0] != "\a" {
+		t.Fatalf("the terminal was told %q, want the bell", told)
 	}
 }
 

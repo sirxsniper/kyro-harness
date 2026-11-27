@@ -419,6 +419,9 @@ func Askpass(prompt string, getenv func(string) string) (string, bool) {
 	return v, v != ""
 }
 
+// askpassName is the askpass program's name in the scratch folder.
+const askpassName = "kyro-askpass"
+
 // askpassScript writes the askpass program into the scratch folder once and
 // returns its path ("" when it cannot be written), or AskpassExe.
 func askpassScript(scratch string) string {
@@ -428,7 +431,7 @@ func askpassScript(scratch string) string {
 	if scratch == "" {
 		return ""
 	}
-	p := filepath.Join(scratch, "kyro-askpass")
+	p := filepath.Join(scratch, askpassName)
 	askpassMu.Lock()
 	defer askpassMu.Unlock()
 	if b, err := os.ReadFile(p); err == nil && string(b) == askpassBody {
@@ -445,7 +448,10 @@ func askpassScript(scratch string) string {
 // commandEnv is what every command Kyro runs gets on top of the user's own
 // environment: no pager, no colours, no keyboard (a question for a password
 // or a yes fails at once, and only Kyro's askpass answers it, with a kept
-// secret the command names), and the kept secrets the command names.
+// secret the command names), and the kept secrets the command names. On
+// Windows, Python writes UTF-8 to a pipe, where it would write the console's
+// code page and fail on a character such as ✓; open() in the code under
+// test is left as it is.
 func commandEnv(scratch string, s *Secrets, command string, extra ...string) []string {
 	e := append(os.Environ(), "KYRO=1", "NO_COLOR=1", "TERM=dumb", "GIT_PAGER=cat", "PAGER=cat", "GIT_TERMINAL_PROMPT=0", "KYRO_TMP="+scratch)
 	if p := askpassScript(scratch); p != "" {
@@ -455,5 +461,19 @@ func commandEnv(scratch string, s *Secrets, command string, extra ...string) []s
 		}
 	}
 	e = append(e, extra...)
+	if hostOS == "windows" && !hasEnvName(e, "PYTHONIOENCODING") {
+		e = append(e, "PYTHONIOENCODING=utf-8")
+	}
 	return append(e, s.EnvFor(command)...)
+}
+
+// hasEnvName reports whether env sets name, in any case, as Windows reads
+// names.
+func hasEnvName(env []string, name string) bool {
+	for _, kv := range env {
+		if k, _, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
 }

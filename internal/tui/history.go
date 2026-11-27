@@ -78,7 +78,7 @@ func pastBlock(msgs []provider.Message, kept bool) block {
 				out = append(out, renderUser(t.user, w))
 			}
 			for _, r := range t.replies {
-				out = append(out, renderReply(r, w))
+				out = append(out, renderMarkdown(r, w, true))
 			}
 			if t.tools > 0 {
 				out = append(out, sDim.Render("  "+plural(t.tools, "tool call")))

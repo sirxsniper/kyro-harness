@@ -352,6 +352,14 @@ func runDoctor() error {
 	tui.Say("title", "Kyro doctor")
 	self, _ := os.Executable()
 	tui.Say("ok", "kyro "+version.Version+" at "+self)
+	colours, full := tui.TerminalColours()
+	python := func() string { return "" }
+	if runtime.GOOS == "windows" {
+		python = func() string { return findPython(pythonRuns) }
+	}
+	for _, l := range platformLines(runtime.GOOS, colours, full, tools.DefaultShell(), python) {
+		tui.Say(l[0], l[1])
+	}
 	if !config.Exists() {
 		tui.Say("warn", "Not set up yet: run kyro setup")
 		return nil
@@ -396,6 +404,72 @@ func runDoctor() error {
 		tui.Say("warn", "kyro is not on your PATH: open a new terminal, or add "+filepath.Dir(self))
 	}
 	return nil
+}
+
+// platformLines are the doctor's lines about this terminal and system, each
+// a Say kind and its text: how many colours the terminal shows, the shell
+// commands run in and, on Windows, which Python command works.
+func platformLines(goos, colours string, trueColour bool, shell string, python func() string) [][2]string {
+	var out [][2]string
+	switch {
+	case trueColour:
+		out = append(out, [2]string{"ok", "terminal: " + colours})
+	case strings.HasPrefix(colours, "256"):
+		out = append(out, [2]string{"ok", "terminal: " + colours})
+	default:
+		out = append(out, [2]string{"warn", "terminal: " + colours})
+	}
+	if h := colourHint(colours); !trueColour && h != "" {
+		out = append(out, [2]string{"dim", "if your terminal shows true colour, " + h})
+	}
+	out = append(out, [2]string{"ok", "shell: " + shell})
+	if goos == "windows" {
+		if p := python(); p != "" {
+			out = append(out, [2]string{"ok", "Python: " + p})
+		} else {
+			out = append(out, [2]string{"dim", "Python not found (python3, python or py -3)"})
+		}
+	}
+	return out
+}
+
+// colourHint is how to have true colour when the terminal shows it but Kyro
+// draws with fewer, for what settled the colours (the reason in brackets
+// that TerminalColours gives): KYRO_COLOURS and the Colours setting are
+// changed where they are set, and nothing helps with NO_COLOR or output
+// that is not a terminal. COLORTERM is named only when it is not already
+// set to true colour.
+func colourHint(colours string) string {
+	switch {
+	case strings.Contains(colours, "(KYRO_COLOURS="):
+		return "unset KYRO_COLOURS or set it to truecolor"
+	case strings.Contains(colours, "(/settings"):
+		return "set /settings → Colours to true colour"
+	case strings.Contains(colours, "NO_COLOR"), strings.Contains(colours, "not a terminal"):
+		return ""
+	case strings.Contains(colours, "COLORTERM=truecolor"), strings.Contains(colours, "COLORTERM=24bit"):
+		return "use /settings → Colours"
+	}
+	return "use /settings → Colours or COLORTERM=truecolor (over SSH: SendEnv COLORTERM in ssh_config and AcceptEnv COLORTERM on the server)"
+}
+
+// findPython is the first Python command that runs: python3, python, then
+// the py launcher.
+func findPython(runs func(name string, args ...string) bool) string {
+	for _, c := range [][]string{{"python3"}, {"python"}, {"py", "-3"}} {
+		if runs(c[0], append(c[1:], "-c", "0")...) {
+			return strings.Join(c, " ")
+		}
+	}
+	return ""
+}
+
+// pythonRuns reports whether a command exits 0 within 2 s. The Microsoft
+// Store's python3 stub exits 9009.
+func pythonRuns(name string, args ...string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).Run() == nil
 }
 
 // runUninstall removes Kyro: the program, the PATH line the installer added

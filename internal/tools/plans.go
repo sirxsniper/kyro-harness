@@ -90,15 +90,16 @@ func (a *Approvals) Record(path string) error {
 }
 
 // askApproval shows the plan file and asks the user to approve it. It
-// returns "" when approved, else the user's answer.
-func askApproval(ctx context.Context, env *Env, path, note string) (string, error) {
+// reports whether they approved it, which is then recorded, and else their
+// answer.
+func askApproval(ctx context.Context, env *Env, path, note string) (bool, string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return "", err
+		return false, "", err
 	}
 	if env.AutoApprove || env.Ask == nil {
 		env.Approvals.Record(path) // Bypass and headless: no questions
-		return "", nil
+		return true, "", nil
 	}
 	text := "Approve this plan (" + Rel(env.Root, path) + ")?"
 	if note != "" {
@@ -111,12 +112,15 @@ func askApproval(ctx context.Context, env *Env, path, note string) (string, erro
 		Other: "Change it", OtherDetail: "say what to change",
 	})
 	if err != nil {
-		return "", err
+		return false, "", err
 	}
-	if strings.EqualFold(strings.TrimSpace(ans), "Approve") {
-		return "", env.Approvals.Record(path)
+	if isApprove(ans) {
+		if err := env.Approvals.Record(path); err != nil {
+			return false, "", err
+		}
+		return true, "", nil
 	}
-	return ans, nil
+	return false, ans, nil
 }
 
 // ---- approve_plan -------------------------------------------------------------
@@ -148,16 +152,23 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	if err != nil {
 		return errResult("cannot read the plan: %v", err)
 	}
+	if unreadableChecks(string(b)) {
+		return errResult(noCheckLine)
+	}
 	rel := Rel(env.Root, p)
 	ready, note, res := reviewPlan(ctx, env, rel, "the plan file "+rel, string(b), "call approve_plan again")
 	if !ready {
 		return res
 	}
-	ans, err := askApproval(ctx, env, p, note)
+	// The workflow this plan is for runs the checks given at its start too.
+	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase != "done" && (wf.PlanFile == rel || wf.Phase == "plan" && wf.PlanFile == "") {
+		note = startChecksNote(note, wf.StartChecks, planChecks(string(b)))
+	}
+	approved, ans, err := askShown(env, rel, string(b), func() (bool, string, error) { return askApproval(ctx, env, p, note) })
 	if err != nil {
 		return errResult("could not ask for approval: %v", err)
 	}
-	if ans != "" {
+	if !approved {
 		return Result{Content: "The user did not approve the plan. Their answer: " + ans + "\nChange the plan file as they say, then ask for approval again.", Display: "changes asked", IsError: true}
 	}
 	msg := fmt.Sprintf("The user approved %s (%s).", rel, time.Now().Format("2 Jan 15:04"))
@@ -166,22 +177,22 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 		env.State.mu.Lock()
 		env.State.Workflow.PlanFile = rel
 		env.State.mu.Unlock()
-		msg += " It is the workflow's plan: advance to build with it as result; it is not reviewed or asked again."
+		msg += " It is the workflow's plan: advance to build with plan_file set to it; it is not reviewed or asked again."
 	}
 	// A running workflow built from this plan now follows the checks the
-	// user approved with it.
-	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase != "done" && wf.PlanFile == rel {
-		if checks := planChecks(string(b)); len(checks) > 0 && strings.Join(checks, "\n") != strings.Join(wf.Checks, "\n") {
-			env.State.mu.Lock()
-			if env.AutoApprove { // approved without asking: for the closing summary
-				env.State.Workflow.CheckChanges = append(env.State.Workflow.CheckChanges, "plan "+rel+" re-approved: "+strings.Join(wf.Checks, " | ")+" → "+strings.Join(checks, " | "))
-			}
-			env.State.Workflow.Checks = checks
-			env.State.Workflow.CheckLabels = planCheckLabels(string(b))
-			env.State.lockCheckFilesLocked(env.Root)
-			env.State.mu.Unlock()
+	// user approved with it, beside those given at its start.
+	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase != "done" && wf.PlanFile == rel && len(planCheckItems(string(b))) > 0 {
+		old := append([]string(nil), wf.Checks...)
+		env.State.mu.Lock()
+		changed := env.State.adoptPlanChecksLocked(env.Root, string(b))
+		if changed && env.AutoApprove { // approved without asking: for the closing summary
+			env.State.Workflow.CheckChanges = append(env.State.Workflow.CheckChanges, "plan "+rel+" re-approved: "+strings.Join(old, " | ")+" → "+strings.Join(env.State.Workflow.Checks, " | "))
+		}
+		n := len(env.State.Workflow.Checks)
+		env.State.mu.Unlock()
+		if changed {
 			env.State.ResetProof()
-			msg += fmt.Sprintf(" The workflow's checks now follow the plan: every verify runs its %s. Verify again.", countText(len(checks), "check", "checks"))
+			msg += fmt.Sprintf(" The workflow's checks now follow the plan: every verify runs its %s. Verify again.", countText(n, "check", "checks"))
 		}
 	}
 	return Result{Content: msg, Display: "approved"}

@@ -26,33 +26,16 @@ func withBG(line string, bg lipgloss.TerminalColor, width int) string {
 	return on + strings.ReplaceAll(line, "\x1b[0m", "\x1b[0m"+on) + strings.Repeat(" ", pad) + "\x1b[0m"
 }
 
-// panel draws a pinned box: a rounded border around the lines.
+// panel draws a pinned box: a rounded border around the lines, from the
+// frame's left edge (column 1) to its right edge (width-2). The lines are
+// width-6 wide.
 func panel(lines []string, width int) string {
-	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(0, 1).Width(max(width-2, 20))
+	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(0, 1).Width(max(width-4, 20)).MarginLeft(1)
 	return box.Render(strings.Join(lines, "\n"))
 }
 
-// clock formats a duration as 0:41, 12:05 or 1:02:03.
-func clock(d time.Duration) string {
-	d = d.Round(time.Second)
-	h, m, s := int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60
-	if h > 0 {
-		return fmt.Sprintf("%d:%02d:%02d", h, m, s)
-	}
-	return fmt.Sprintf("%d:%02d", m, s)
-}
-
-// span formats a duration as 41s, 3m 12s or 1h 4m.
-func span(d time.Duration) string {
-	d = d.Round(time.Second)
-	switch {
-	case d < time.Minute:
-		return fmt.Sprintf("%ds", int(d.Seconds()))
-	case d < time.Hour:
-		return fmt.Sprintf("%dm %02ds", int(d.Minutes()), int(d.Seconds())%60)
-	}
-	return fmt.Sprintf("%dh %dm", int(d.Hours()), int(d.Minutes())%60)
-}
+// span formats a duration the way every time on the screen is written.
+func span(d time.Duration) string { return tools.Took(d) }
 
 // progress draws a thin bar, done parts in green.
 func progress(done, total, cells int) string {
@@ -84,7 +67,7 @@ func (m *model) runningPanel(inWorkflow bool) string {
 	inner := max(m.width-6, 30)
 	var rows []string
 	jobs, agents := 0, 0
-	for _, it := range m.a.Background() {
+	for _, it := range m.background() {
 		recent := !it.Running && !it.Ended.IsZero() && time.Since(it.Ended) < 8*time.Second
 		if !it.Running && !recent || it.Inline {
 			continue // an agent the main agent waits for shows in the conversation
@@ -184,7 +167,7 @@ func (m *model) tasksPanelLines(todos []tools.Todo, inner int) []string {
 		case "completed":
 			right := ""
 			if !t.Started.IsZero() && !t.Ended.IsZero() {
-				right = sFaint.Render(clock(t.Ended.Sub(t.Started)))
+				right = sFaint.Render(span(t.Ended.Sub(t.Started)))
 			}
 			lines = append(lines, spread(sOK.Render(glyphOK)+"  "+sDim.Render(truncate(t.Content, inner-12)), right, inner))
 		case "in_progress":
@@ -276,7 +259,7 @@ func (m *model) workflowPanel(wf *tools.Workflow) string {
 	inner := max(m.width-6, 30)
 	stats := sDim.Render(span(wfElapsed(wf)))
 	if t := m.a.WorkflowTokens(); t > 0 {
-		stats += sDim.Render(" · ") + sWhite.Render(kfmt(int(t))) + sDim.Render(" tokens")
+		stats += sDim.Render(" · ") + sWhite.Render(kTokens(int(t))) + sDim.Render(" tokens")
 	}
 	hint := sFaint.Render("tab: the work")
 	title := sWhite.Bold(true).Render(truncate(plainText(wf.Goal), max(inner-lipgloss.Width(stats)-lipgloss.Width(hint)-6, 20))) + "   " + stats
@@ -314,7 +297,7 @@ func (m *model) workflowPanel(wf *tools.Workflow) string {
 
 // agentAtWork reports whether a background agent is still working.
 func (m *model) agentAtWork() bool {
-	for _, it := range m.a.Background() {
+	for _, it := range m.background() {
 		if it.Running && it.Kind == tools.KindAgent && !it.Inline {
 			return true
 		}
@@ -334,38 +317,83 @@ func stepResult(wf *tools.Workflow, p string) string {
 	return strings.TrimLeft(plainText(headLine(wf.Results[p])), "#*- ")
 }
 
-// stepNow says what the current step is doing: its agents (what each one
-// is on, and its tokens), else the main agent's tool, its thinking or its
-// writing.
-func (m *model) stepNow(wf *tools.Workflow, p string, width int) string {
+// stepRuns are the agents at work in a workflow's step p.
+func (m *model) stepRuns(wf *tools.Workflow, p string) []agent.Run {
 	var running []agent.Run
-	for _, r := range m.a.Runs() {
+	for _, r := range m.runs() {
 		if r.Phase == p && r.State == "running" && !r.Started.Before(wf.PhaseStart[p]) {
 			running = append(running, r)
 		}
 	}
-	round := ""
+	return running
+}
+
+// stepRound is "round 2 of 3 · " in a fix or final checks step after the
+// first round.
+func stepRound(wf *tools.Workflow, p string) string {
 	if wf.Round > 1 && (p == "fix" || p == "final_checks") {
-		round = fmt.Sprintf("round %d of 3 · ", wf.Round)
+		return fmt.Sprintf("round %d of 3 · ", wf.Round)
 	}
+	return ""
+}
+
+// runDoing is what a run is on: its step, else the last step it took, else
+// its thinking.
+func runDoing(r agent.Run) string {
+	switch {
+	case r.Activity != "":
+		return r.Activity
+	case r.StepCount > 0: // between steps: the last one it took
+		return strings.TrimSpace(label(r.Last.Tool) + " " + r.Last.Summary)
+	}
+	return "thinking"
+}
+
+// stepNowLines is what the current step is doing, for the sidebar, inner
+// wide: its agent on one row (its role, tokens and time) and what it is on
+// under it, each cut once at most; else the main agent's work on one row.
+func (m *model) stepNowLines(wf *tools.Workflow, p string, inner int) []string {
+	running := m.stepRuns(wf, p)
+	if len(running) == 0 {
+		now := m.stepNow(wf, p, inner-2)
+		if strings.TrimSpace(ansi.Strip(now)) == "" {
+			return nil
+		}
+		return []string{"  " + now}
+	}
+	r := running[len(running)-1]
+	who := r.Role
+	if len(running) > 1 {
+		who = fmt.Sprintf("%d agents · %s", len(running), r.Role)
+	}
+	head := []string{sLight.Render(who)}
+	if r.Tokens > 0 {
+		head = append(head, sDim.Render(kTokens(int(r.Tokens))+" tokens"))
+	}
+	head = append(head, sDim.Render(span(time.Since(r.Started))))
+	doing := sDim.Render(truncate(stepRound(wf, p)+untab(runDoing(r)), inner-2))
+	if m.perm != nil && m.perm.req.Sub == r.Role {
+		doing = sWarn.Render("waiting for your permission")
+	}
+	return []string{"  " + joinFit(head, sDim.Render(" · "), inner-2), "  " + doing}
+}
+
+// stepNow says what the current step is doing: its agents (what each one
+// is on, and its tokens), else the main agent's tool, its thinking or its
+// writing.
+func (m *model) stepNow(wf *tools.Workflow, p string, width int) string {
+	running := m.stepRuns(wf, p)
+	round := stepRound(wf, p)
 	if len(running) > 0 {
 		r := running[len(running)-1]
-		what := r.Activity
-		switch {
-		case what != "":
-		case r.StepCount > 0: // between steps: the last one it took
-			last := r.Last
-			what = strings.TrimSpace(label(last.Tool) + " " + last.Summary)
-		default:
-			what = "thinking"
-		}
+		what := runDoing(r)
 		who := r.Role
 		if len(running) > 1 {
 			who = fmt.Sprintf("%d agents · %s", len(running), r.Role)
 		}
 		toks := ""
 		if r.Tokens > 0 {
-			toks = sDim.Render(" · " + kfmt(int(r.Tokens)) + " tokens")
+			toks = sDim.Render(" · " + kTokens(int(r.Tokens)) + " tokens")
 		}
 		return sDim.Render(round) + sLight.Render(who) + sDim.Render(" · "+truncate(untab(what), max(width-lipgloss.Width(who)-12, 10))) + toks
 	}
@@ -385,43 +413,4 @@ func (m *model) stepNow(wf *tools.Workflow, p string, width int) string {
 		return sDim.Render(round + "working")
 	}
 	return sDim.Render(strings.TrimSuffix(round, " · "))
-}
-
-// changePreview shows what an edit or write would change, for the
-// permission box: removed lines on red, added lines on green.
-func changePreview(tool string, args map[string]any, width int) string {
-	str := func(k string) string { s, _ := args[k].(string); return untab(s) }
-	var old, nw []string
-	switch tool {
-	case "edit":
-		for _, e := range tools.EditList(args) {
-			if o := untab(e.Old); o != "" {
-				old = append(old, strings.Split(strings.TrimRight(o, "\n"), "\n")...)
-			}
-			if w := untab(e.New); w != "" {
-				nw = append(nw, strings.Split(strings.TrimRight(w, "\n"), "\n")...)
-			}
-		}
-	case "write_file":
-		nw = strings.Split(strings.TrimRight(str("content"), "\n"), "\n")
-	default:
-		return ""
-	}
-	const most = 10
-	var out []string
-	add := func(lines []string, mark string, st lipgloss.Style, bg lipgloss.TerminalColor) {
-		for i, l := range lines {
-			if i == most {
-				out = append(out, sFaint.Render(fmt.Sprintf("  … %d more lines", len(lines)-most)))
-				return
-			}
-			out = append(out, withBG(st.Render(" "+mark+" "+truncate(l, width-4)), bg, width))
-		}
-	}
-	add(old, "−", sBad, cDelBG)
-	add(nw, "+", sOK, cAddBG)
-	if len(out) == 0 {
-		return ""
-	}
-	return strings.Join(out, "\n")
 }

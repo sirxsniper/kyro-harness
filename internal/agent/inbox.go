@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -12,7 +14,7 @@ import (
 // model reads it at its next step, and a wait for a subagent or a job ends
 // early so it can answer.
 func (a *Agent) Tell(text string) {
-	text, _ = a.KeepSecrets(strings.TrimSpace(text))
+	text, _ = a.KeepSecrets(ToldText(text))
 	if text == "" {
 		return
 	}
@@ -24,6 +26,19 @@ func (a *Agent) Tell(text string) {
 	if ch != nil {
 		close(ch)
 	}
+}
+
+// ToldText is what the inbox keeps of a message told while Kyro works: the
+// message without the blank lines before it or the spaces and line ends
+// after it, so a pasted line keeps its indent, tab and all. A message of
+// only spaces and line ends is "".
+func ToldText(text string) string {
+	i := strings.IndexFunc(text, func(r rune) bool { return !unicode.IsSpace(r) })
+	if i < 0 {
+		return ""
+	}
+	start := strings.LastIndexAny(text[:i], "\r\n") + 1
+	return strings.TrimRightFunc(text[start:], unicode.IsSpace)
 }
 
 // TakeInbox returns what the user wrote that the model has not read yet,
@@ -72,14 +87,116 @@ func (a *Agent) BackgroundEnded() bool { return a.bg.HasEndedOnItsOwn() }
 // started has ended while no turn ran: the model reads how it ended and
 // carries on with the task it was part of.
 func (a *Agent) Continue(ctx context.Context) error {
-	if !a.bg.HasEnded() {
+	// What ended is taken here, to word the prompt after it, and held for
+	// the turn: its notes still come first in that turn, as before.
+	a.inboxMu.Lock()
+	a.held = append(a.held, a.bg.TakeEnded()...)
+	ended := append([]tools.BackgroundItem(nil), a.held...)
+	a.inboxMu.Unlock()
+	if len(ended) == 0 {
 		return nil
 	}
-	prompt := "[Kyro] Background work you started has ended; how it ended is above. Carry on with the task it was part of. When the whole task is done, finish and tell the user exactly what was done."
-	if _, wf := a.state.Snapshot(); wf != nil && wf.Phase != "done" {
-		prompt = fmt.Sprintf("[Kyro] An agent of the workflow has ended; its report is above. The workflow is in the %s step: check the work as that step says (run the verify tool yourself after a builder), tell the user in a line or two where it stands, and move the workflow on. When it is done, tell the user exactly what was done.", strings.ReplaceAll(wf.Phase, "_", " "))
+	return a.RunInput(ctx, Input{Text: "(background work ended)", Prompt: a.wakePrompt(ended)})
+}
+
+// takeHeld returns the ended work Continue took for its turn, and empties it.
+func (a *Agent) takeHeld() []tools.BackgroundItem {
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	out := a.held
+	a.held = nil
+	return out
+}
+
+// wakePrompt is what the model is told when it wakes for work that ended.
+// After a builder of the build or fix step, Kyro itself tells whether the
+// step is verified, so a verify the builder already passed is not run again.
+func (a *Agent) wakePrompt(ended []tools.BackgroundItem) string {
+	_, wf := a.state.Snapshot()
+	if wf == nil || wf.Phase == "done" {
+		return "[Kyro] Background work you started has ended; how it ended is above. Carry on with the task it was part of. When the whole task is done, finish and tell the user in a few lines what was done."
 	}
-	return a.RunInput(ctx, Input{Text: "(background work ended)", Prompt: prompt})
+	step := strings.ReplaceAll(wf.Phase, "_", " ")
+	if b, ok := lastBuilder(ended); ok && (wf.Phase == "build" || wf.Phase == "fix") {
+		// A corrected check the builder wrote comes first: switching to it
+		// decides what the verdict after it means.
+		head := fmt.Sprintf("[Kyro] The builder of the %s step has ended; its report is above.", step) + correctedCheckNote(a.env.Root, wf, b)
+		tail := " Tell the user in a line or two where it stands, and move the workflow on. When it is done, tell the user in a few lines what was done."
+		switch a.builderVerified(b.Started) {
+		case verifiedYes:
+			return head + " Its verify passed after its last change and the files are as they were then (Kyro checked): the step is verified, so advance without running verify again. Tell the user in a line or two where it stands. When the workflow is done, tell the user in a few lines what was done."
+		case verifiedNeedsShot:
+			return head + " Its checks passed after its last change, on the files as they still are (Kyro checked), but a changed file draws a screen and no screenshot was taken since: take a screenshot of it (screenshot tool), which completes the verify; do not run verify again." + tail
+		case verifiedUnknown:
+			return head + " Kyro cannot compare the files here: run the verify tool yourself; if it fails, start the builder again with what failed." + tail
+		}
+		return head + " It changed files after its last passing verify, or none passed: run the verify tool yourself; if it fails, start the builder again with what failed." + tail
+	}
+	return fmt.Sprintf("[Kyro] An agent of the workflow has ended; its report is above. The workflow is in the %s step: check the work as that step says, tell the user in a line or two where it stands, and move the workflow on. When it is done, tell the user in a few lines what was done.", step)
+}
+
+// correctedCheckNote tells the main agent of the check scripts the builder
+// wrote while it ran that no check runs: a corrected check it could not
+// switch to itself, which the main agent deals with before anything else.
+// "" when it wrote none.
+func correctedCheckNote(root string, wf *tools.Workflow, b tools.BackgroundItem) string {
+	end := b.Ended
+	if end.IsZero() {
+		end = time.Now()
+	}
+	// A file's time can lag the clock a little, so a script written as the
+	// builder began still counts.
+	files := tools.UnusedCheckFiles(root, wf, b.Started.Add(-time.Second), end)
+	if len(files) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" The builder wrote a corrected check (%s). First read its reason in the report. If the reason holds, change the checks to it with workflow action checks (the user approves), then run the verify tool yourself, and if it fails, start the builder again with what failed. If it does not hold, go on as follows.", strings.Join(files, ", "))
+}
+
+// lastBuilder is the builder that ended last among ended, if one did.
+func lastBuilder(ended []tools.BackgroundItem) (tools.BackgroundItem, bool) {
+	for i := len(ended) - 1; i >= 0; i-- {
+		if it := ended[i]; it.Kind == tools.KindAgent && it.Role == "builder" {
+			return it, true
+		}
+	}
+	return tools.BackgroundItem{}, false
+}
+
+// What Kyro knows of a builder's verify.
+type builderProof int
+
+const (
+	verifiedNo        builderProof = iota // a change after its last pass, no pass, or other files now
+	verifiedYes                           // passed after its last change, on the files as they are now
+	verifiedUnknown                       // passed after the last change Kyro saw, but the files cannot be compared
+	verifiedNeedsShot                     // its checks passed as for verifiedYes, but a changed screen has no screenshot yet
+)
+
+// builderVerified tells whether a verify passed after the builder that
+// started at start began, after the last change it knows of, and on the
+// files exactly as they are now. Without snapshots the files cannot be
+// compared, so a pass is only as far as Kyro can tell. Checks that passed
+// with only the screenshot of a changed screen to come are told apart
+// from a change after the pass: a screenshot finishes them.
+func (a *Agent) builderVerified(start time.Time) builderProof {
+	shot := a.state.ShotDue()
+	if a.state.Unverified() && !shot || !a.state.PassedSince(start) {
+		return verifiedNo
+	}
+	if a.env.Tree == nil {
+		return verifiedUnknown
+	}
+	tree, passed := a.env.Tree(), a.state.VerifiedTree()
+	switch {
+	case tree == "" || passed == "":
+		return verifiedUnknown // git could not say, now or at the verify
+	case tree != passed:
+		return verifiedNo
+	case shot:
+		return verifiedNeedsShot
+	}
+	return verifiedYes
 }
 
 // inboxSignal is closed as soon as the user has written something unread.
@@ -113,11 +230,11 @@ func inboxNote(msgs []string) string {
 // like background work (an id in the work view, stoppable there or with
 // jobs stop) and its steps show in the conversation while the main agent
 // waits; if the main agent stops waiting, it goes on in the background.
-func (a *Agent) startTracked(role, task string) (tools.BackgroundItem, error) {
-	return a.startAgent(role, task, true)
+func (a *Agent) startTracked(role, task, title string) (tools.BackgroundItem, error) {
+	return a.startAgent(role, task, title, true)
 }
 
-func (a *Agent) startAgent(role, task string, inline bool) (tools.BackgroundItem, error) {
+func (a *Agent) startAgent(role, task, title string, inline bool) (tools.BackgroundItem, error) {
 	if a.weekClosed() {
 		return tools.BackgroundItem{}, errWeekClosed
 	}
@@ -129,7 +246,7 @@ func (a *Agent) startAgent(role, task string, inline bool) (tools.BackgroundItem
 		phase = wf.Phase
 	}
 	run := a.newRun(role, task, !inline)
-	it := a.bg.StartAgentWith(tools.AgentStart{Role: role, Task: task, Phase: phase, Inline: inline}, func(ctx context.Context, p tools.Progress) (rep string, err error) {
+	it := a.bg.StartAgentWith(tools.AgentStart{Role: role, Task: task, Title: title, Phase: phase, Inline: inline}, func(ctx context.Context, p tools.Progress) (rep string, err error) {
 		// Every way out ends its record, so the work view never shows a
 		// stopped agent as running or as failed.
 		defer func() {

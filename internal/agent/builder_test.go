@@ -23,8 +23,10 @@ func TestBuilderEditsOnTheMainRecord(t *testing.T) {
 			t.Errorf("a builder uses %s", name)
 		}
 	}
-	if r.mayUse("write_file") || r.mayUse("edit") || !r.mayUse("read_file") {
-		t.Fatal("a reviewer reads, never edits")
+	// A reviewer writes and fixes throwaway scripts; the tools keep its
+	// writes out of the project.
+	if !r.mayUse("write_file") || !r.mayUse("edit") || !r.mayUse("read_file") || r.mayUse("workflow") {
+		t.Fatal("a reviewer reads, and writes only its own scratch files")
 	}
 	if b.mayUse("workflow") || b.mayUse("agent") || b.mayUse("todo_write") {
 		t.Fatal("a builder neither moves the workflow nor starts agents")

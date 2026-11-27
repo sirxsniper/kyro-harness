@@ -211,6 +211,13 @@ type Verdict struct {
 	Category Category
 	Reason   string // short, plain, lower-case phrase shown to the user
 	Detail   string // the sub-command or path that caused it
+	// WritesProject is set for shell lines that write a file in the project
+	// where Kyro can see it (a redirection, cp, sed -i, git stash...): the
+	// roles that change nothing are refused them.
+	WritesProject bool
+	// PlansOnly is set with WritesProject when every such file is a plan
+	// file (.kyro/plans/*.md), which the review phases may still write.
+	PlansOnly bool
 }
 
 // Rules are the user's saved patterns, e.g. `run_shell_command(npm test)`,
@@ -507,9 +514,17 @@ func argsNameSecret(args map[string]any) bool {
 }
 
 // Shell judges one shell command line.
-func (c *Checker) Shell(command string) Verdict {
+func (c *Checker) Shell(command string) (v Verdict) {
 	pe := c.paths()
 	fs := classifyWith(command, pe)
+	defer func() {
+		other := false
+		for _, f := range fs {
+			v.WritesProject = v.WritesProject || f.projWrite
+			other = other || f.otherWrite
+		}
+		v.PlansOnly = v.WritesProject && !other
+	}()
 	secretUse := c.Mode != Full && reKeptSecret.MatchString(command)
 	if len(fs) == 0 {
 		if secretUse {
@@ -585,12 +600,23 @@ func (c *Checker) Shell(command string) Verdict {
 		if d == Allow {
 			continue
 		}
-		if d > decision || (d == decision && rank(f.Category) > rank(culprit.Category)) {
+		if d > decision || (d == decision && rank(f.Category) > rank(culprit.Category)) ||
+			d == decision && f.Category == CatUnclear && culprit.Category == CatUnclear && rereads(f) && !rereads(culprit) {
 			decision, culprit = d, f
 		}
 	}
 	if decision == Allow {
 		return verdictOf(Allow, worst)
+	}
+	if culprit.Category == CatUnclear && !rereads(culprit) {
+		// An eval or source in the line leaves every variable after it
+		// unknown: that is the part to name, even when it is allowed itself.
+		for _, f := range fs {
+			if rereads(f) {
+				culprit.Detail = f.Detail
+				break
+			}
+		}
 	}
 	return verdictOf(decision, culprit)
 }
@@ -699,11 +725,28 @@ func verdictOf(d Decision, f Finding) Verdict {
 func strictest(fs []Finding) Finding {
 	var w Finding
 	for i, f := range fs {
-		if i == 0 || rank(f.Category) > rank(w.Category) {
+		if i == 0 || rank(f.Category) > rank(w.Category) ||
+			f.Category == CatUnclear && w.Category == CatUnclear && rereads(f) && !rereads(w) {
 			w = f
 		}
 	}
 	return w
+}
+
+// rereads reports a command such as eval or source, which can change every
+// variable after it: when several parts of a line are unclear, it is the
+// reason to name, not a later command whose variable it left unknown.
+func rereads(f Finding) bool {
+	t := strings.TrimSpace(f.effText)
+	if t == "" {
+		t = strings.TrimSpace(f.cmdText)
+	}
+	w, _, _ := strings.Cut(t, " ")
+	switch w {
+	case "eval", "source", ".", "trap", "alias", "enable", "hash":
+		return true
+	}
+	return false
 }
 
 type rule struct {
@@ -881,13 +924,17 @@ func listArg(v any) []string {
 // not cover the commands, which have rules of their own.
 func (c *Checker) judgeChecks(name string, lines []string) Verdict {
 	worst := Verdict{Decision: Allow, Category: CatShell, Reason: reasonShell}
+	writes, other := false, false
 	for _, l := range lines {
 		v := c.Shell(l)
+		writes = writes || v.WritesProject
+		other = other || v.WritesProject && !v.PlansOnly
 		if rankDecision(v.Decision) > rankDecision(worst.Decision) ||
 			v.Decision == worst.Decision && rank(v.Category) > rank(worst.Category) {
 			worst = v
 		}
 	}
+	worst.WritesProject, worst.PlansOnly = writes, writes && !other
 	switch {
 	case c.matchTool(c.Rules.Deny, name, []string{""}):
 		worst.Decision = Deny
@@ -910,17 +957,24 @@ func (c *Checker) tryChecks(args map[string]any) Verdict {
 }
 
 // tryCheckLines are try_checks' commands as the lines it runs, or the
-// verdict when its folder is not one it may use.
+// verdict when its folder is not one it may use. Planted bugs (variants)
+// are made in fresh copies of the project under the scratch folder, as
+// where copy is, so the checks are judged as run there and the project is
+// not written.
 func (c *Checker) tryCheckLines(args map[string]any) ([]string, *Verdict) {
 	pe := c.paths()
 	dir := pe.root
-	switch where := strings.TrimSpace(argString(args, "where")); where {
+	where := strings.TrimSpace(argString(args, "where"))
+	if hasVariants(args) {
+		where = "copy"
+	}
+	switch where {
 	case "", "project", ".":
-	case "head":
+	case "head", "copy":
 		if pe.scratch == "" {
 			return nil, &Verdict{Decision: AskUser, Category: CatUnclear, Reason: reasonUnclear, Detail: where}
 		}
-		dir = path.Join(pe.scratch, "head")
+		dir = path.Join(pe.scratch, where)
 	default:
 		p := strings.ReplaceAll(strings.ReplaceAll(where, "${KYRO_TMP}", pe.scratch), "$KYRO_TMP", pe.scratch)
 		if !isAbsPath(p) {
@@ -936,6 +990,32 @@ func (c *Checker) tryCheckLines(args map[string]any) ([]string, *Verdict) {
 		lines = append(lines, "cd "+shellQuote(dir)+" && "+ch)
 	}
 	return lines, nil
+}
+
+// hasVariants reports whether a try_checks call plants bugs, read the way
+// the tool reads them: a list that is not empty, or one given as text. A
+// list with nothing in it ("[ ]", "null") plants nothing, and the checks
+// run in the project, so they are judged there. Anything the tool cannot
+// read makes it refuse the call, and nothing runs.
+func hasVariants(args map[string]any) bool {
+	switch v := args["variants"].(type) {
+	case nil:
+		return false
+	case []any:
+		return len(v) > 0
+	case []map[string]any:
+		return len(v) > 0
+	case string:
+		if strings.TrimSpace(v) == "" {
+			return false
+		}
+		var list []any
+		if json.Unmarshal([]byte(v), &list) != nil {
+			return true
+		}
+		return len(list) > 0
+	}
+	return true
 }
 
 func rankDecision(d Decision) int {

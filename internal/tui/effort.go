@@ -14,7 +14,7 @@ var effortWords = map[string]string{
 // effortItems lists the levels the connected model accepts, least first; with
 // no model, or one that reports none, the common levels.
 func (m *model) effortItems() []pickItem {
-	levels := []string{"low", "medium", "high", "xhigh"}
+	levels := []string{"none", "low", "medium", "high", "xhigh", "max"}
 	if m.a.HasModel() && len(m.a.EffortLevels()) > 0 {
 		levels = m.a.EffortLevels()
 	}
@@ -72,5 +72,11 @@ func (m *model) effortPicker(save bool) tea.Cmd {
 		m.o.Settings.Effort = e
 		return tea.Batch(m.save(), m.say(m.effortNote(), "ok"), m.back())
 	}}
+	// Open on the level in use, so a reflex Enter keeps it: the level set,
+	// or the one the model gets when it has no such level.
+	m.pick.markCurrent(func(it pickItem) bool { return it.Value == m.a.Effort() })
+	if m.pick.cur == 0 {
+		m.pick.markCurrent(func(it pickItem) bool { return it.Value == m.a.EffortActive() })
+	}
 	return nil
 }

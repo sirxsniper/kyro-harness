@@ -7,7 +7,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/erikgeiser/coninput"
 	localereader "github.com/mattn/go-localereader"
@@ -23,73 +26,316 @@ func readInputs(ctx context.Context, msgs chan<- Msg, input io.Reader) error {
 }
 
 func readConInputs(ctx context.Context, msgsch chan<- Msg, con *conInputReader) error {
-	var ps coninput.ButtonState                 // keep track of previous mouse state
-	var ws coninput.WindowBufferSizeEventRecord // keep track of the last window size event
+	var st conState
+	more := func(wait time.Duration) []coninput.InputRecord { return moreConsInput(con, wait) }
 	for {
 		events, err := peekAndReadConsInput(con)
 		if err != nil {
 			return err
 		}
-		for _, event := range events {
-			var msgs []Msg
-			switch e := event.Unwrap().(type) {
-			case coninput.KeyEventRecord:
-				if !e.KeyDown || e.VirtualKeyCode == coninput.VK_SHIFT {
-					continue
-				}
+		msgs := st.batchMsgs(events, more)
 
-				for i := 0; i < int(e.RepeatCount); i++ {
-					eventKeyType := keyType(e)
-					var runes []rune
-
-					// Add the character only if the key type is an actual character and not a control sequence.
-					// This mimics the behavior in readAnsiInputs where the character is also removed.
-					// We don't need to handle KeySpace here. See the comment in keyType().
-					if eventKeyType == KeyRunes {
-						runes = []rune{e.Char}
-					}
-
-					msgs = append(msgs, KeyMsg{
-						Type:  eventKeyType,
-						Runes: runes,
-						Alt:   e.ControlKeyState.Contains(coninput.LEFT_ALT_PRESSED | coninput.RIGHT_ALT_PRESSED),
-					})
+		// Send all messages to the channel
+		for _, msg := range msgs {
+			select {
+			case msgsch <- msg:
+			case <-ctx.Done():
+				err := ctx.Err()
+				if err != nil {
+					return fmt.Errorf("coninput context error: %w", err)
 				}
-			case coninput.WindowBufferSizeEventRecord:
-				if e != ws {
-					ws = e
-					msgs = append(msgs, WindowSizeMsg{
-						Width:  int(e.Size.X),
-						Height: int(e.Size.Y),
-					})
-				}
-			case coninput.MouseEventRecord:
-				event := mouseEvent(ps, e)
-				if event.Type != MouseUnknown {
-					msgs = append(msgs, event)
-				}
-				ps = e.ButtonState
-			case coninput.FocusEventRecord, coninput.MenuEventRecord:
-				// ignore
-			default: // unknown event
-				continue
-			}
-
-			// Send all messages to the channel
-			for _, msg := range msgs {
-				select {
-				case msgsch <- msg:
-				case <-ctx.Done():
-					err := ctx.Err()
-					if err != nil {
-						return fmt.Errorf("coninput context error: %w", err)
-					}
-					return nil
-				}
+				return nil
 			}
 		}
 	}
 }
+
+// conState is what reading console records keeps from one record to the
+// next: the mouse buttons held and the last window size, which mouse and
+// window records are read against.
+type conState struct {
+	ps coninput.ButtonState
+	ws coninput.WindowBufferSizeEventRecord
+}
+
+// recordMsgs is the messages of one console record: a key press (repeated
+// as often as it repeats), a mouse event or a new window size.
+func recordMsgs(event coninput.InputRecord, ps *coninput.ButtonState, ws *coninput.WindowBufferSizeEventRecord) []Msg {
+	var msgs []Msg
+	switch e := event.Unwrap().(type) {
+	case coninput.KeyEventRecord:
+		msgs = keyMsgs(e)
+	case coninput.WindowBufferSizeEventRecord:
+		if e != *ws {
+			*ws = e
+			msgs = append(msgs, WindowSizeMsg{
+				Width:  int(e.Size.X),
+				Height: int(e.Size.Y),
+			})
+		}
+	case coninput.MouseEventRecord:
+		event := mouseEvent(*ps, e)
+		if event.Type != MouseUnknown {
+			msgs = append(msgs, event)
+		}
+		*ps = e.ButtonState
+	case coninput.FocusEventRecord, coninput.MenuEventRecord:
+		// ignore
+	}
+	return msgs
+}
+
+// keyMsgs is the messages of one key record. Key releases and the
+// modifier keys pressed on their own give none. Shift+Enter and Ctrl+Enter
+// are alt+enter, which a terminal sends as ESC CR. AltGr (Ctrl and right
+// Alt together) types a character, so the character is not alt+ it.
+func keyMsgs(e coninput.KeyEventRecord) []Msg {
+	if !e.KeyDown || modifierOnly(e.VirtualKeyCode) {
+		return nil
+	}
+	cks := e.ControlKeyState
+	alt := cks.Contains(coninput.LEFT_ALT_PRESSED|coninput.RIGHT_ALT_PRESSED) && !altGr(cks)
+	if e.VirtualKeyCode == coninput.VK_RETURN && cks.Contains(coninput.SHIFT_PRESSED|coninput.LEFT_CTRL_PRESSED|coninput.RIGHT_CTRL_PRESSED) {
+		alt = true
+	}
+	var msgs []Msg
+	for i := 0; i < int(e.RepeatCount); i++ {
+		eventKeyType := keyType(e)
+		var runes []rune
+
+		// Add the character only if the key type is an actual character and not a control sequence.
+		// This mimics the behavior in readAnsiInputs where the character is also removed.
+		// We don't need to handle KeySpace here. See the comment in keyType().
+		if eventKeyType == KeyRunes {
+			runes = []rune{e.Char}
+		}
+
+		msgs = append(msgs, KeyMsg{
+			Type:  eventKeyType,
+			Runes: runes,
+			Alt:   alt,
+		})
+	}
+	return msgs
+}
+
+func modifierOnly(vk coninput.VirtualKeyCode) bool {
+	switch vk { //nolint:exhaustive
+	case coninput.VK_SHIFT, coninput.VK_CONTROL, coninput.VK_MENU, coninput.VK_LWIN, coninput.VK_RWIN, coninput.VK_CAPITAL:
+		return true
+	}
+	return false
+}
+
+func altGr(cks coninput.ControlKeyState) bool {
+	return cks.Contains(coninput.LEFT_CTRL_PRESSED) && cks.Contains(coninput.RIGHT_ALT_PRESSED)
+}
+
+// textRune is the character a key record types as text: a printable
+// character (AltGr ones too), Enter as a new line or Tab as a tab, with no
+// Ctrl or Alt held. Anything else is a key, not text.
+func textRune(e coninput.KeyEventRecord) (rune, bool) {
+	cks := e.ControlKeyState
+	held := cks.Contains(coninput.LEFT_CTRL_PRESSED | coninput.RIGHT_CTRL_PRESSED | coninput.LEFT_ALT_PRESSED | coninput.RIGHT_ALT_PRESSED)
+	switch e.VirtualKeyCode { //nolint:exhaustive
+	case coninput.VK_RETURN:
+		return '\n', !held && !cks.Contains(coninput.SHIFT_PRESSED)
+	case coninput.VK_TAB:
+		return '\t', !held && !cks.Contains(coninput.SHIFT_PRESSED)
+	}
+	r := e.Char
+	if r < ' ' || r == 0x7f || (r >= 0x80 && r < 0xa0) || (held && !altGr(cks)) {
+		return 0, false
+	}
+	return r, true
+}
+
+// textPrefix is the text that console records type, each key repeated as
+// often as it repeats, up to the first record that is not text, and where
+// that record is (len(recs) when every record is text). Key releases,
+// modifier keys, focus and menu records are passed over, and so are mouse
+// moves with no button held: the console reports every move of the pointer
+// over the window, so a paste or a drop while it moves is still text. The
+// moves are returned so they are still sent.
+func textPrefix(recs []coninput.InputRecord) (text []rune, moves []coninput.InputRecord, n int) {
+	for i, rec := range recs {
+		switch e := rec.Unwrap().(type) {
+		case coninput.KeyEventRecord:
+			if !e.KeyDown || modifierOnly(e.VirtualKeyCode) {
+				continue
+			}
+			r, isText := textRune(e)
+			if !isText {
+				return text, moves, i
+			}
+			for j := 0; j < int(e.RepeatCount); j++ {
+				text = append(text, r)
+			}
+		case coninput.MouseEventRecord:
+			if e.EventFlags != coninput.MOUSE_MOVED || e.ButtonState != 0 {
+				return text, moves, i
+			}
+			moves = append(moves, rec)
+		case coninput.FocusEventRecord, coninput.MenuEventRecord:
+		default:
+			return text, moves, i
+		}
+	}
+	return text, moves, len(recs)
+}
+
+// joinSurrogates joins the halves of characters outside the Basic
+// Multilingual Plane, which Windows sends as two records; a half on its
+// own is dropped.
+func joinSurrogates(rs []rune) []rune {
+	out := rs[:0:0]
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		if !utf16.IsSurrogate(r) {
+			out = append(out, r)
+			continue
+		}
+		if i+1 < len(rs) {
+			if j := utf16.DecodeRune(r, rs[i+1]); j != utf8.RuneError {
+				out = append(out, j)
+				i++
+			}
+		}
+	}
+	return out
+}
+
+// batchMsgs turns one read of console records into messages. Windows
+// sends pasted or dropped text as key presses, one record a character,
+// and never marks a paste, so text that arrives together is taken as one:
+//   - text that may be part of a paste (an Enter or a Tab inside, three
+//     characters or more, a last Enter, or a read as long as a read can
+//     be) waits up to 30 ms (more) for the rest, and again after every
+//     piece that comes, whatever the piece ends with; the whole is then
+//     decided on once, so a paste longer than one read and the Enter it
+//     ends with are one paste;
+//   - text with an Enter or a Tab inside, or with anything that came after
+//     it, is one paste, so it is neither sent line by line nor taken as
+//     Tab presses;
+//   - text ending with an Enter that nothing follows is typed and the
+//     Enter pressed, so typing ahead still sends;
+//   - three characters or more are one paste, so a dropped path arrives
+//     whole, and one or two are typed one by one, as they always were.
+//
+// A read with any other key, a click, a wheel turn or a window record
+// keeps one message a record. When a piece that came while waiting holds
+// one, the text before it joins the paste and the records from it on are
+// read after the paste. Mouse moves with no button held do not end the
+// text; they are sent after it.
+func (s *conState) batchMsgs(recs []coninput.InputRecord, more func(time.Duration) []coninput.InputRecord) []Msg {
+	rs, moves, n := textPrefix(recs)
+	if n < len(recs) {
+		return s.perRecord(recs)
+	}
+	came := false
+	var rest []coninput.InputRecord // a piece's records from its first that is not text
+	enter := len(rs) > 0 && rs[len(rs)-1] == '\n'
+	if len(rs) > 0 && (enter || len(recs) >= conInputBatch || pasteLike(joinSurrogates(rs))) {
+		for idle := 0; idle < 4; {
+			next := more(30 * time.Millisecond)
+			if len(next) == 0 {
+				break
+			}
+			nt, nm, n := textPrefix(next)
+			moves = append(moves, nm...)
+			if len(nt) > 0 {
+				rs, came, idle = append(rs, nt...), true, 0
+			} else if n == len(next) { // only key releases or moves
+				idle++
+			}
+			if n < len(next) {
+				rest = next[n:]
+				break
+			}
+		}
+	}
+	msgs := textMsgs(joinSurrogates(rs), came)
+	msgs = append(msgs, s.perRecord(moves)...)
+	if len(rest) > 0 {
+		msgs = append(msgs, s.batchMsgs(rest, more)...)
+	}
+	return msgs
+}
+
+// textMsgs is the messages of text read together; came is whether some of
+// it came while waiting for more.
+func textMsgs(rs []rune, came bool) []Msg {
+	if len(rs) == 0 {
+		return nil
+	}
+	last := rs[len(rs)-1]
+	switch {
+	case came || strings.ContainsAny(string(rs[:len(rs)-1]), "\n\t"):
+		return []Msg{KeyMsg{Type: KeyRunes, Runes: rs, Paste: true}}
+	case last == '\n':
+		return append(typedRunes(rs[:len(rs)-1]), KeyMsg{Type: KeyEnter})
+	case last == '\t':
+		return append(typedRunes(rs[:len(rs)-1]), KeyMsg{Type: KeyTab})
+	}
+	return typedRunes(rs)
+}
+
+// pasteLike reports text that is a paste on its own: three characters or
+// more, or an Enter or a Tab before its last character.
+func pasteLike(rs []rune) bool {
+	return len(rs) >= 3 || (len(rs) > 1 && strings.ContainsAny(string(rs[:len(rs)-1]), "\n\t"))
+}
+
+// typedRunes is text as typed: three characters or more are one paste,
+// fewer one message each.
+func typedRunes(rs []rune) []Msg {
+	if len(rs) >= 3 {
+		return []Msg{KeyMsg{Type: KeyRunes, Runes: rs, Paste: true}}
+	}
+	var msgs []Msg
+	for _, r := range rs {
+		msgs = append(msgs, KeyMsg{Type: KeyRunes, Runes: []rune{r}})
+	}
+	return msgs
+}
+
+// perRecord is one message a record, as the records always were read.
+func (s *conState) perRecord(recs []coninput.InputRecord) []Msg {
+	var msgs []Msg
+	for _, r := range recs {
+		msgs = append(msgs, recordMsgs(r, &s.ps, &s.ws)...)
+	}
+	return msgs
+}
+
+// moreConsInput waits up to wait for more console records and reads them.
+func moreConsInput(con *conInputReader, wait time.Duration) []coninput.InputRecord {
+	deadline := time.Now().Add(wait)
+	for {
+		if con.isCanceled() {
+			return nil
+		}
+		events, err := coninput.PeekNConsoleInputs(con.conin, conInputBatch)
+		if err != nil {
+			return nil
+		}
+		if len(events) > 0 {
+			events, err = coninput.ReadNConsoleInputs(con.conin, intToUint32OrDie(len(events)))
+			if err != nil || con.isCanceled() {
+				return nil
+			}
+			return events
+		}
+		if !time.Now().Before(deadline) {
+			return nil
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// conInputBatch is how many console records one read takes: enough for a
+// long paste to arrive in few reads.
+const conInputBatch = 512
 
 // Peek for new input in a tight loop and then read the input.
 // windows.CancelIo* does not work reliably so peek first and only use the data if
@@ -120,7 +366,7 @@ func intToUint32OrDie(i int) uint32 {
 // Keeps peeking until there is data or the input is cancelled.
 func peekConsInput(con *conInputReader) ([]coninput.InputRecord, error) {
 	for {
-		events, err := coninput.PeekNConsoleInputs(con.conin, 16)
+		events, err := coninput.PeekNConsoleInputs(con.conin, conInputBatch)
 		if con.isCanceled() {
 			return events, cancelreader.ErrCanceled
 		}

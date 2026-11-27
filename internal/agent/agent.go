@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
@@ -92,6 +94,10 @@ func (a *Agent) EffortActive() string {
 	defer a.mu.Unlock()
 	return effortFor(a.cfg.Effort, a.cfg.Main.Info)
 }
+
+// EffortFor is the level sent to a model for the wanted one ("" = left to
+// the server).
+func EffortFor(want string, info provider.ModelInfo) string { return effortFor(want, info) }
 
 // effortFor is the level sent for the wanted one: the same level when the
 // server lists it, else the nearest one it lists ("off" means "none"), and ""
@@ -181,6 +187,10 @@ type Config struct {
 	GuidesOff bool
 	// ApprovalsFile keeps the plans the user approved ("" = memory only).
 	ApprovalsFile string
+	// CopyOf is the log of a session another Kyro has open with its
+	// workflow, when Log goes on from it in a copy, or in a copy of that
+	// copy ("" when Log is the session's own).
+	CopyOf string
 }
 
 // Agent runs one conversation.
@@ -251,14 +261,18 @@ type Agent struct {
 	redo       []redoStep  // undos that /redo can take back, newest last
 
 	inboxMu sync.Mutex
-	words   []string      // what the user wrote this turn (guarded by inboxMu)
-	inbox   []string      // what the user wrote during the turn, unread
-	inboxCh chan struct{} // closed when something is written
+	words   []string               // what the user wrote this turn (guarded by inboxMu)
+	inbox   []string               // what the user wrote during the turn, unread
+	inboxCh chan struct{}          // closed when something is written
+	held    []tools.BackgroundItem // ended work Continue took, told as its turn starts (guarded by inboxMu)
 
 	guide    guidance // notes for the model (guide.go)
 	sentLen  int      // messages the model has been sent (the rest are new)
 	week     *weekBox // the weekly allowance, shared with subagents (week.go)
 	weekOnce sync.Once
+
+	lastState  string // the state record last written to the session log (guarded by mu)
+	resumeNote string // told to the model at the next turn after a reopened workflow (guarded by mu)
 }
 
 // SetSubagents changes how many subagents may run at once (0 = off).
@@ -316,6 +330,7 @@ func New(cfg Config, ui UI) *Agent {
 	}
 	if cfg.Snap != nil && cfg.Snap.Available() {
 		a.env.Tree = cfg.Snap.Tree
+		a.env.Diff = cfg.Snap.Diff
 	}
 	if !cfg.Headless {
 		a.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
@@ -326,6 +341,7 @@ func New(cfg Config, ui UI) *Agent {
 	a.env.BG = a.bg
 	a.env.SpawnBackground = a.spawnBackground
 	a.env.StartAgent = a.startTracked
+	a.env.TellAgent = a.tellAgent
 	a.env.Agents = a.Subagents
 	a.env.Offer = func(q tools.Question) { a.offered = &q }
 	a.env.UserSignal = a.inboxSignal
@@ -339,12 +355,15 @@ func New(cfg Config, ui UI) *Agent {
 }
 
 // builtinTools lists the tools for the model; lsp only when a language
-// server is installed.
+// server is installed, and named for the languages it serves.
 func builtinTools(cfg Config) []tools.Tool {
 	var out []tools.Tool
 	for _, t := range tools.All() {
-		if t.Name() == "lsp" && (cfg.LSP == nil || !cfg.LSP.Available()) {
-			continue
+		if t.Name() == "lsp" {
+			if cfg.LSP == nil || !cfg.LSP.Available() {
+				continue
+			}
+			t = tools.LSP{Langs: cfg.LSP.Installed()}
 		}
 		out = append(out, t)
 	}
@@ -442,6 +461,201 @@ func (a *Agent) LoadMessages(m []provider.Message) {
 	a.freshSystemLocked()
 	a.mu.Unlock()
 	a.bg.Forget()
+	a.takeHeld() // what ended belongs to the conversation left
+}
+
+// stateTools are the tools whose calls change the state a session log
+// keeps (see logState).
+var stateTools = map[string]bool{"workflow": true, "todo_write": true, "approve_plan": true}
+
+// logState writes the workflow, the task list and the goal to the session
+// log when they changed, so a session reopened later goes on with them.
+func (a *Agent) logState() {
+	b, err := json.Marshal(a.state.Record())
+	if err != nil {
+		return
+	}
+	a.mu.Lock()
+	same := string(b) == a.lastState
+	a.lastState = string(b)
+	log := a.cfg.Log
+	a.mu.Unlock()
+	if !same {
+		log.Event("state", json.RawMessage(b))
+	}
+}
+
+// ClosedAgent is an agent that was at work when Kyro closed.
+type ClosedAgent struct {
+	ID   int    `json:"id"`
+	Role string `json:"role"`
+}
+
+// Closed is what was at work when Kyro closed, as the session log keeps it.
+type Closed struct {
+	Phase  string        `json:"phase,omitempty"`
+	Agents []ClosedAgent `json:"agents,omitempty"`
+	Jobs   []string      `json:"jobs,omitempty"`
+}
+
+// AtClose says what is still at work as Kyro closes: the workflow's phase
+// and the agents and jobs running. It is false when nothing is.
+func (a *Agent) AtClose() (Closed, bool) {
+	var c Closed
+	if _, wf := a.state.Snapshot(); wf != nil && wf.Phase != "done" {
+		c.Phase = wf.Phase
+	}
+	for _, it := range a.bg.List() {
+		switch {
+		case !it.Running:
+		case it.Kind == tools.KindAgent:
+			c.Agents = append(c.Agents, ClosedAgent{ID: it.ID, Role: it.Role})
+		default:
+			c.Jobs = append(c.Jobs, it.Label)
+		}
+	}
+	return c, c.Phase != "" || len(c.Agents) > 0 || len(c.Jobs) > 0 || a.inTurn.Load()
+}
+
+// Resumed is where a reopened session's workflow stood when Kyro closed.
+type Resumed struct {
+	Phase   string        // the phase it was in ("" when no workflow was running)
+	Stopped []ClosedAgent // the agents still at work when Kyro closed
+	// Elsewhere: the workflow is still open in another Kyro window, and
+	// this conversation goes on in a copy of its session, without it.
+	Elsewhere bool
+}
+
+// Notice says it for the screen: "The workflow was in Review when Kyro
+// closed; agent 3 (reviewer) had not reported" ("" when no workflow ran).
+func (r Resumed) Notice() string {
+	if r.Phase == "" {
+		return ""
+	}
+	if r.Elsewhere {
+		return "The workflow is still open in the other Kyro window, in " + phaseName(r.Phase) + ": it does not run in this copy"
+	}
+	n := "The workflow was in " + phaseName(r.Phase) + " when Kyro closed"
+	if who := agentList(r.Stopped); who != "" {
+		n += "; " + strings.ToLower(who[:1]) + who[1:] + " had not reported"
+	}
+	return n
+}
+
+// modelNote says it for the model, at the next turn.
+func (r Resumed) modelNote() string {
+	if r.Phase == "" {
+		return ""
+	}
+	if r.Elsewhere {
+		return fmt.Sprintf("[Kyro] This conversation goes on in a copy of a session that is still open in another Kyro window, where its workflow is in its %s phase. The workflow does not run here: do not carry on with its phase or start its agents again, since the other window may be at work on the same files. Start a new workflow only if the user asks for one.", strings.ReplaceAll(r.Phase, "_", " "))
+	}
+	n := fmt.Sprintf("[Kyro] This session was reopened during a workflow, in its %s phase. Agents it had running stopped when Kyro closed: look at the files (git status), then carry on with the phase, starting its agent again if it had one.", strings.ReplaceAll(r.Phase, "_", " "))
+	if who := agentList(r.Stopped); who != "" {
+		n += " " + who + " stopped before reporting."
+	}
+	return n
+}
+
+// phaseName is a workflow phase as the screen names it: "Review", "Final checks".
+func phaseName(p string) string {
+	p = strings.ReplaceAll(p, "_", " ")
+	if p == "" {
+		return p
+	}
+	return strings.ToUpper(p[:1]) + p[1:]
+}
+
+// agentList names agents: "Agent 3 (reviewer)", "Agents 3 (reviewer) and 4 (critic)".
+func agentList(list []ClosedAgent) string {
+	var names []string
+	for _, c := range list {
+		names = append(names, fmt.Sprintf("%d (%s)", c.ID, c.Role))
+	}
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return "Agent " + names[0]
+	}
+	return "Agents " + strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// ResumeFrom takes back the workflow, the task list and the goal the
+// session log at path kept, once LoadMessages has loaded its conversation.
+// When a workflow was running, the model is told at the next turn where it
+// stood. A log from before Kyro kept its state loads as it is.
+func (a *Agent) ResumeFrom(path string) Resumed {
+	evs := session.LastEvents(path, "state", "closed")
+	st, ok := evs["state"]
+	var rec tools.StateRecord
+	if !ok || json.Unmarshal(st.Data, &rec) != nil {
+		return Resumed{}
+	}
+	a.state.Restore(rec)
+	var r Resumed
+	if wf := rec.Workflow; wf != nil && wf.Phase != "done" {
+		// The plan's approval is not restored from the log: the record
+		// outside the project keeps it, and a plan changed since needs
+		// approving again.
+		r.Phase = wf.Phase
+		// What was at work when Kyro closed, if it closed after the
+		// state was kept: an older close belongs to an earlier run.
+		if c, ok := evs["closed"]; ok && !c.T.Before(st.T) {
+			var cl Closed
+			if json.Unmarshal(c.Data, &cl) == nil {
+				r.Stopped = cl.Agents
+			}
+		}
+	}
+	a.mu.Lock()
+	a.resumeNote = r.modelNote()
+	a.mu.Unlock()
+	a.logState() // this log keeps it from now on
+	return r
+}
+
+// ResumeCopyOf is ResumeFrom for a conversation that goes on in a copy of
+// the session log at path, which another Kyro has open. Its workflow, task
+// list and goal stay with that Kyro, where agents may be at work on the
+// same files, so none of them is taken. When its workflow is running, the
+// model is told at the next turn not to carry it on here.
+func (a *Agent) ResumeCopyOf(path string) Resumed {
+	st, ok := session.LastEvent(path, "state")
+	var rec tools.StateRecord
+	if !ok || json.Unmarshal(st, &rec) != nil || rec.Workflow == nil || rec.Workflow.Phase == "done" {
+		return Resumed{}
+	}
+	r := Resumed{Phase: rec.Workflow.Phase, Elsewhere: true}
+	a.mu.Lock()
+	a.resumeNote = r.modelNote()
+	a.mu.Unlock()
+	return r
+}
+
+// Resume takes back what the session kept, once LoadMessages has loaded
+// its conversation: ResumeFrom on the log, and ResumeCopyOf too when the
+// log is a copy of a session another Kyro has open. A copy reopened keeps
+// the task list it kept itself; the workflow of the session it copied
+// stays with the other Kyro.
+func (a *Agent) Resume() Resumed {
+	var own Resumed
+	if a.cfg.Log != nil {
+		own = a.ResumeFrom(a.cfg.Log.Path)
+	}
+	if a.cfg.CopyOf == "" || own.Phase != "" {
+		return own // a workflow the copy runs itself goes on here
+	}
+	return a.ResumeCopyOf(a.cfg.CopyOf)
+}
+
+// takeResumeNote returns the note for a reopened workflow, once.
+func (a *Agent) takeResumeNote() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := a.resumeNote
+	a.resumeNote = ""
+	return n
 }
 
 // Reset starts a clean conversation.
@@ -474,10 +688,13 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.crew = nil
 	a.crewMu.Unlock()
 	a.inboxMu.Lock()
-	a.inbox, a.words = nil, nil
+	a.inbox, a.words, a.held = nil, nil, nil
 	a.inboxMu.Unlock()
 	a.guide = guidance{}
 	a.turnSnap, a.firstSnap = "", ""
+	a.mu.Lock()
+	a.lastState, a.resumeNote = "", ""
+	a.mu.Unlock()
 	atomic.StoreInt64(&a.wfBase, a.session.Load())
 	return stopped
 }
@@ -486,6 +703,7 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 func (a *Agent) SetLog(l *session.Log) {
 	a.cfg.Log.Close()
 	a.cfg.Log = l
+	a.cfg.CopyOf = "" // a log set later is its session's own
 	if a.env != nil && l != nil {
 		a.env.SessionPath = l.Path
 	}
@@ -512,6 +730,8 @@ func (a *Agent) stats() Stats {
 	}
 	s.Unverified = a.state.Unverified()
 	s.NoChecks = s.Unverified && !a.hasChecks()
+	s.ChecksFailed = a.state.ChecksFailed()
+	s.Checks = a.state.ChecksState()
 	s.CompactAt = a.compactAt()
 	return s
 }
@@ -635,7 +855,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		}
 		if !a.cfg.Snap.Available() && !a.snapWarned {
 			a.snapWarned = true
-			a.env.Tree = nil
+			a.env.Tree, a.env.Diff = nil, nil
 			a.ui.Event(Event{Kind: EvNotice, Text: "Snapshots are off here (" + a.cfg.Snap.Reason + "), so /undo cannot restore files in this folder.", Level: "warn"})
 		}
 	}
@@ -660,6 +880,11 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		appendNote(&msg, noteBlock([]string{note}))
 	}
 	if a.sub == "" {
+		if note := a.takeResumeNote(); note != "" {
+			appendNote(&msg, noteBlock([]string{note}))
+		}
+	}
+	if a.sub == "" {
 		// Background work that ended while no turn ran is told first.
 		if note := a.endedNote(); note != "" {
 			a.add(provider.Message{Role: "user", Content: note})
@@ -672,6 +897,8 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 	shotAsked := false // the model was asked once for a screenshot of a changed screen
 	cuts := 0          // replies in a row cut off at the output limit
 	reminded := false  // the model was told about background work as it tried to finish
+	toldTools := false // the model was told once that it has tools
+	usedTools := false // the model called a tool in this turn
 	for step := 0; step < a.cfg.MaxSteps; step++ {
 		if err := a.maybeCompact(ctx); err != nil && ctx.Err() == nil {
 			a.ui.Event(Event{Kind: EvNotice, Text: "Could not compact the context: " + err.Error(), Level: "warn"})
@@ -679,6 +906,12 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		if a.sub == "" {
 			if note := a.takeSystemNote(); note != "" {
 				a.addNote(note)
+			}
+		}
+		if a.sub != "" {
+			// What the agent that started it passes on from the user.
+			if msgs := a.takeInbox(); len(msgs) > 0 {
+				a.addNote(passedOnNote(msgs))
 			}
 		}
 		if a.sub == "" && step > 0 {
@@ -761,12 +994,28 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			a.add(provider.Message{Role: "user", Content: cutNoteText})
 			continue
 		}
+		if len(res.ToolCalls) > 0 {
+			usedTools = true
+		}
+		if len(res.ToolCalls) == 0 && !toldTools && !usedTools && claimsNoTools(res.Content, res.Reasoning) {
+			// The model sometimes answers as if it were a plain chat with no
+			// tools, though the tools were sent with the request: tell it once.
+			if own := a.ownTools(); len(own) > 0 {
+				toldTools = true
+				a.cfg.Log.Event("no_tools_claim", map[string]any{"sub": a.sub})
+				a.add(provider.Message{Role: "user", Content: "[Kyro] You do have tools in this conversation, and the files are on this machine: " + strings.Join(own, ", ") + ". Do the task with them now (read the files, make the change, check it); do not ask for the code to be pasted."})
+				continue
+			}
+		}
 		if len(res.ToolCalls) == 0 {
 			// While an agent works on a step, its work is not finished: it is
 			// checked when its report comes.
 			// Kyro checks the work itself: the project's own checks run when
 			// the model finishes a change, and a failure goes back to it.
-			if a.sub == "" && !readOnly && a.state.Unverified() && len(a.bg.RunningAgents()) == 0 && ctx.Err() == nil {
+			// Checks that failed on the files as they are now are not run
+			// again until a file changes: a question after a failure is
+			// answered, not met with the same failure.
+			if a.sub == "" && !readOnly && a.state.Unverified() && !a.state.ChecksFailed() && len(a.bg.RunningAgents()) == 0 && ctx.Err() == nil {
 				switch out, note := a.autoCheck(ctx); out {
 				case checkFailed:
 					if gates < 3 {
@@ -874,6 +1123,17 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	a.mu.Unlock()
 	if m.Client == nil {
 		return nil, ErrNoModel
+	}
+	if a.sub == "" && m.Client.Displaced(a.convID()) {
+		// Another conversation ran on a server that keeps one cache: this
+		// prompt is read in full again, so the reasoning of the replies
+		// before the last user message is left out, now and in later calls,
+		// which then share the shorter start. Only while the workflow builds,
+		// reviews and fixes: in the plan phase the prompt stays as it was,
+		// which is how the gate learns that a server keeps several caches.
+		if _, wf := a.state.Snapshot(); wf != nil && wf.Phase != "plan" && wf.Phase != "done" {
+			a.dropOldReasoning()
+		}
 	}
 	a.mu.Lock()
 	a.sentLen = len(a.msgs)
@@ -1124,7 +1384,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		ls.CachePct = res.Usage.CachedTokens * 100 / res.Usage.PromptTokens
 	}
 	a.mu.Unlock()
-	a.logUsage("", res)
+	a.logUsage("", req.Effort, res)
 	if res.ThoughtCalls > 0 {
 		a.cfg.Log.Event("thought_calls", map[string]any{"calls": res.ThoughtCalls})
 	}
@@ -1148,7 +1408,7 @@ func logArgs(args map[string]any) map[string]any {
 // endEvent is the end of a turn as the screen shows it: whether the work is
 // verified, the proof, and the files the turn changed by any means.
 func (a *Agent) endEvent(evidence bool) Event {
-	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), NoChecks: !a.hasChecks(), Offer: a.offered, Suggest: a.suggest}
+	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), NoChecks: !a.hasChecks(), ChecksFailed: a.state.ChecksFailed(), Offer: a.offered, Suggest: a.suggest}
 	a.offered, a.suggest = nil, ""
 	if evidence {
 		e.Evidence = append([]string(nil), a.state.Evidence...)
@@ -1220,8 +1480,15 @@ func (a *Agent) mayUse(name string) bool {
 	if a.sub != "" && a.subTools != nil { // a custom agent: its own list
 		return a.subTools[name]
 	}
+	if scratchWriters[a.sub] && builderTools[name] {
+		return true // throwaway scripts under $KYRO_TMP; the tools refuse project files
+	}
 	return a.sub == "" || subagentTools[name] || a.sub == "builder" && builderTools[name]
 }
+
+// scratchWriters are the roles that change nothing in the project but
+// write and fix their own throwaway scripts with write_file and edit.
+var scratchWriters = map[string]bool{"reviewer": true, "critic": true, "explorer": true}
 
 func (a *Agent) toolDefs() []provider.ToolDef {
 	// The same list every turn, and for subagents the main agent's own,
@@ -1319,6 +1586,11 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	a.perm.RLock()
 	v := a.checker.Tool(name, args)
 	a.perm.RUnlock()
+	if msg, why := a.projectWriteRefusal(name, v); msg != "" {
+		reply(msg)
+		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: why, IsError: true, Sub: a.sub})
+		return nil
+	}
 	if v.Decision != permission.Deny && a.hookBlocked(ctx, name, summary, args, reply) {
 		return nil
 	}
@@ -1337,8 +1609,10 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		a.perm.RLock()
 		remember, rememberLabel := a.checker.Remember(name, args)
 		a.perm.RUnlock()
+		asked := time.Now()
 		ans := a.ui.Permission(ctx, PermissionRequest{Tool: name, Summary: summary, Args: args, Verdict: v, Sub: a.sub, Remember: rememberLabel})
-		a.cfg.Log.Event("permission", map[string]any{"tool": name, "args": args, "allow": ans.Allow, "always": ans.Always, "reason": v.Reason})
+		a.cfg.Log.Event("permission", map[string]any{"tool": name, "args": args, "allow": ans.Allow, "always": ans.Always, "reason": v.Reason,
+			"category": string(v.Category), "detail": v.Detail, "sub": a.sub, "wait_ms": time.Since(asked).Milliseconds()})
 		if !ans.Allow {
 			msg := "The user declined this action."
 			if ans.Reason != "" {
@@ -1373,10 +1647,21 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		// it writes back gets the password, never the name.
 		a.secrets().ExpandArgs(args)
 	}
-	res := tool.Run(ctx, a.env, args)
+	env := a.env
+	if a.sub == "" {
+		// A long command or verify shows its latest output lines meanwhile.
+		e := *a.env
+		e.Progress = func(line string) { a.ui.Event(Event{Kind: EvToolProgress, Tool: name, Text: line}) }
+		env = &e
+	}
+	res := tool.Run(ctx, env, args)
+	if a.sub == "" && !res.IsError && stateTools[name] {
+		a.logState()
+	}
 	// A command may print a kept password (a config file it shows, a
 	// server that echoes it): the model sees its name, never the value.
 	res.Content, res.Display, res.Diff = a.env.Secrets.Scrub(res.Content), a.env.Secrets.Scrub(res.Display), a.env.Secrets.Scrub(res.Diff)
+	raw := res.Content // the tool's own output, before Kyro's notes
 	if name == "workflow" && !res.IsError && fmt.Sprint(args["action"]) == "start" {
 		atomic.StoreInt64(&a.wfBase, a.session.Load())
 	}
@@ -1410,9 +1695,54 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		// A subagent's calls are not in the conversation: keep what each one
 		// did, so its work can be checked afterwards.
 		ev["sub"], ev["args"] = a.sub, logArgs(args)
+		if res.IsError {
+			// What went wrong: a command's error is at the end of its
+			// output, another tool's at the start.
+			if name == "run_shell_command" {
+				ev["result"] = lastBytes(raw, 400)
+			} else {
+				ev["result"] = firstBytes(raw, 400)
+			}
+		}
 	}
 	a.cfg.Log.Event("tool", ev)
 	return res.Images
+}
+
+// projectWriteRefusal answers a shell command or a try_checks call that
+// writes a file in the project where Kyro can see it, from an agent whose
+// work changes nothing there: a reviewer, critic or explorer, or the main
+// agent in the review or critique phase, which may still write plan files
+// as write_file does there. A stray output file there would mix with the
+// work and cost a question when it is removed. It returns what the model
+// is told and the short reason the screen shows, or "" when the call goes
+// on to be judged as usual.
+func (a *Agent) projectWriteRefusal(name string, v permission.Verdict) (msg, why string) {
+	if !v.WritesProject || v.Decision == permission.Deny || name != "run_shell_command" && name != "try_checks" {
+		return "", ""
+	}
+	var who, in, after string
+	switch {
+	case a.subTools == nil && (a.sub == "reviewer" || a.sub == "critic" || a.sub == "explorer"):
+		who, in, why = "the "+a.sub+" changes nothing in the project", "in it", "not allowed for the "+a.sub
+	case a.sub == "":
+		_, wf := a.state.Snapshot()
+		if wf == nil || wf.Phase != "review" && wf.Phase != "critique" || v.PlansOnly {
+			return "", ""
+		}
+		who, in, why = "the "+wf.Phase+" phase changes no project files (plan files are fine)", "in the project", "not allowed in the "+wf.Phase+" phase"
+		after = "; to change the project, advance to fix first"
+	default:
+		return "", ""
+	}
+	if name == "try_checks" {
+		return "Refused: " + who + ", and these checks write a file " + in + ". Run them with where: copy (a fresh copy of the project as it is now) or where: head (the last commit), and write any output under $KYRO_TMP" + after + ".", why
+	}
+	instead := "Write output and copies under $KYRO_TMP (cd \"$KYRO_TMP\" first, or write to \"$KYRO_TMP/out.txt\")"
+	if after == "" {
+		instead += ", or keep short output in a variable"
+	}
+	return "Refused: " + who + ", and this command writes a file " + in + ". " + instead + after + ".", why
 }
 
 // callRole is the role an agent call asks for ("" when it names none).
@@ -1481,7 +1811,8 @@ func (a *Agent) describe(ctx context.Context, im tools.Image) (string, error) {
 		return "", fmt.Errorf("no vision model is set")
 	}
 	res, err := v.Client.Complete(ctx, provider.Request{Model: v.Info.ID, Messages: []provider.Message{{Role: "user", Content: parts}}, MaxTokens: v.Info.MaxOutput,
-		Conv: "vision", ConvLabel: "the picture description", Priority: a.priority()})
+		Effort: effortFor(a.Effort(), v.Info), // the session's level, as that server takes it
+		Conv:   "vision", ConvLabel: "the picture description", Priority: a.priority()})
 	v.Client.TurnDone("vision") // a one-off call: others need not wait out its lease
 	if err != nil {
 		return "", err
@@ -1633,6 +1964,7 @@ func (a *Agent) child(role string, ui UI) *Agent {
 	case role != "builder": // a builder makes a whole step: the main agent's budget
 		cfg.MaxSteps = 60
 	}
+	snap := cfg.Snap
 	cfg.Snap = nil
 	// A builder works on the main agent's own record of changes and of the
 	// workflow: what it changes is unverified until checked, and it may
@@ -1646,12 +1978,43 @@ func (a *Agent) child(role string, ui UI) *Agent {
 		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, week: a.box(),
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
-		Warm: a.env.Warm, Code: a.env.Code, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets}
+		Warm: a.env.Warm, Code: a.env.Code, Diagnose: a.env.Diagnose, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets,
+		Owner: fmt.Sprintf("%s#%d", role, childSeq.Add(1))}
+	if state == a.state && snap != nil && snap.Available() {
+		// It changes the main agent's files: a command of its that changes
+		// them makes the work unverified, and its verify records the files
+		// it passed on, as the main agent's do.
+		child.env.Tree = snap.Tree
+		child.env.Diff = snap.Diff
+	}
 	if !cfg.Headless {
 		child.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
 	}
 	child.lastStats = stats
 	return child
+}
+
+// childSeq numbers the subagents of this run, so each owns its own jobs.
+var childSeq atomic.Int64
+
+// endNotes stops the shell jobs a subagent leaves running as it ends and
+// says so for its report, with anything passed on to it that it ended
+// before reading.
+func (a *Agent) endNotes() string {
+	var notes []string
+	for _, it := range a.bg.StopOwned(a.env.Owner, "its "+a.sub+" ended") {
+		notes = append(notes, fmt.Sprintf("[Kyro] Stopped job %d (%s), which the %s left running.", it.ID, firstLine(it.Label, 80), a.sub))
+	}
+	if msgs := a.takeInbox(); len(msgs) > 0 {
+		notes = append(notes, "[Kyro] It ended before reading what was passed on to it: «"+strings.Join(msgs, "» «")+"».")
+	}
+	return strings.Join(notes, "\n")
+}
+
+// passedOnNote tells a subagent what the agent that started it passes on
+// from the user.
+func passedOnNote(msgs []string) string {
+	return "[Kyro] The agent that started you passes on a change from the user: «" + strings.Join(msgs, "» «") + "». Take it into account from now on, and say in your report what you did about it."
 }
 
 // report runs a subagent's task and returns its last reply.
@@ -1671,7 +2034,9 @@ func (a *Agent) report(ctx context.Context, task string) (string, error) {
 		b.WriteString("\n# Your task\n" + task)
 		in.Prompt = b.String()
 	}
-	if err := a.turn(ctx, in, true); err != nil {
+	err := a.turn(ctx, in, true)
+	left := a.endNotes()
+	if err != nil {
 		return "", err
 	}
 	// Stopped before it finished, what it wrote last is no report: the main
@@ -1687,6 +2052,9 @@ func (a *Agent) report(ctx context.Context, task string) (string, error) {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == "assistant" {
 			if s, ok := msgs[i].Content.(string); ok && strings.TrimSpace(s) != "" {
+				if left != "" {
+					s += "\n\n" + left
+				}
 				if why != "" {
 					return why + "; what it had so far:\n\n" + s, nil
 				}
@@ -1807,11 +2175,6 @@ func keys(m map[string]bool) []string {
 	return out
 }
 
-// readableCheck is a check short and plain enough to show as it is.
-func readableCheck(c string) bool {
-	return len(c) <= 50 && !strings.ContainsAny(c, "\n;|$`'\"")
-}
-
 func firstLine(s string, n int) string {
 	s = strings.TrimSpace(s)
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
@@ -1823,106 +2186,14 @@ func firstLine(s string, n int) string {
 	return s
 }
 
-// Summarise makes the one-line description of a tool call shown on screen.
-func Summarise(name string, args map[string]any) string {
-	g := func(k string) string {
-		v, ok := args[k]
-		if !ok || v == nil {
-			return ""
-		}
-		return fmt.Sprint(v)
-	}
-	switch name {
-	case "read_file", "write_file", "edit":
-		return g("file_path")
-	case "glob":
-		return g("pattern")
-	case "grep_search":
-		s := fmt.Sprintf("%q", g("pattern"))
-		if p := g("path"); p != "" {
-			s += " in " + p
-		}
-		return s
-	case "run_shell_command":
-		return firstLine(g("command"), 100)
-	case "web_search":
-		return fmt.Sprintf("search %q", g("query"))
-	case "web_fetch", "screenshot":
-		return g("url")
-	case "todo_write":
-		return "task list"
-	case "workflow":
-		if g("action") == "advance" {
-			return "→ " + g("phase")
-		}
-		return g("action") + " " + firstLine(g("goal"), 60)
-	case "ask_user":
-		return firstLine(g("question"), 80)
-	case "approve_plan":
-		return g("plan_file")
-	case "save_memory":
-		return "" // its line says it: saved, updated or deleted, with the text
-	case "session_search":
-		return "“" + firstLine(g("query"), 60) + "” in earlier sessions"
-	case "verify":
-		var checks []string
-		if list, ok := args["checks"].([]any); ok {
-			for _, c := range list {
-				if t := strings.TrimSpace(fmt.Sprint(c)); t != "" {
-					checks = append(checks, t)
-				}
-			}
-		}
-		switch {
-		case len(checks) == 0:
-			return "the project's checks"
-		case len(checks) == 1 && readableCheck(checks[0]):
-			return checks[0]
-		case len(checks) == 1:
-			return "1 check given"
-		}
-		return fmt.Sprintf("%d checks given", len(checks))
-	case "try_checks":
-		n := len(tools.TryChecksList(args))
-		where := g("where")
-		if where == "" {
-			where = "project"
-		}
-		return fmt.Sprintf("%s in %s", plural(n, "check"), where)
-	case "agent":
-		s := g("role") + ": " + firstLine(g("task"), 70)
-		if g("background") == "true" {
-			s += " (background)"
-		}
-		return s
-	case "jobs":
-		return strings.TrimSpace(g("action") + " " + g("id"))
-	case "lsp":
-		s := g("action") + " " + g("file_path")
-		if sym := g("symbol"); sym != "" {
-			return s + " " + sym
-		}
-		if l := g("line"); l != "" {
-			s += ":" + l
-			if c := g("column"); c != "" {
-				s += ":" + c
-			}
-		}
-		return s
-	case "skill":
-		return g("name")
-	}
-	b, _ := json.Marshal(args)
-	return firstLine(string(b), 80)
-}
-
 // logUsage records what a call cost and how much of its prompt the server
 // had cached, with which agent made it and what for.
-func (a *Agent) logUsage(what string, res *provider.Result) {
+func (a *Agent) logUsage(what, effort string, res *provider.Result) {
 	if res == nil {
 		return
 	}
-	d := map[string]any{"prompt": res.Usage.PromptTokens, "completion": res.Usage.CompletionTokens, "cached": res.Usage.CachedTokens, "ttft_ms": res.TTFT.Milliseconds(), "gen_ms": res.GenTime.Milliseconds()}
+	d := map[string]any{"prompt": res.Usage.PromptTokens, "completion": res.Usage.CompletionTokens, "cached": res.Usage.CachedTokens, "ttft_ms": res.TTFT.Milliseconds(), "gen_ms": res.GenTime.Milliseconds(),
+		"effort": cmp.Or(effort, "default")} // the level sent; "default" leaves it to the server
 	if a.sub != "" {
 		d["agent"], d["conv"] = a.sub, a.convID()
 	}
@@ -1930,6 +2201,56 @@ func (a *Agent) logUsage(what string, res *provider.Result) {
 		d["for"] = what
 	}
 	a.cfg.Log.Event("usage", d)
+}
+
+// dropOldReasoning clears the reasoning of the assistant messages before
+// the last user message. It changes the conversation in memory only: the
+// session log keeps the reasoning as it was written.
+func (a *Agent) dropOldReasoning() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	last := -1
+	for i := len(a.msgs) - 1; i >= 0; i-- {
+		if a.msgs[i].Role == "user" {
+			last = i
+			break
+		}
+	}
+	var out []provider.Message // a new slice: others may hold the old one
+	for i := 0; i < last; i++ {
+		if a.msgs[i].Role == "assistant" && a.msgs[i].ReasoningContent != "" {
+			if out == nil {
+				out = append([]provider.Message(nil), a.msgs...)
+			}
+			out[i].ReasoningContent = ""
+		}
+	}
+	if out != nil {
+		a.msgs = out
+	}
+}
+
+// firstBytes is the start of s, at most n bytes, cut between characters.
+func firstBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// lastBytes is the end of s, at most n bytes, cut between characters.
+func lastBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	i := len(s) - n
+	for i < len(s) && !utf8.RuneStart(s[i]) {
+		i++
+	}
+	return s[i:]
 }
 
 // convID names this agent's conversation for the server's turn order.
@@ -2020,6 +2341,16 @@ func (a *Agent) Redo() (string, error) {
 		what += " (" + plural(removed, "file") + " removed again)"
 	}
 	return what + ".", nil
+}
+
+// reNoTools finds a reply that says the model has no tools or cannot reach
+// the files, the way a plain chat model answers.
+var reNoTools = regexp.MustCompile(`(?i)\b(don't|do not)\s+have\b[^.\n]{0,40}\btools?\b|\b(can't|cannot|can not|unable to)\s+(access|open|read|see)\s+(your|the|any)\s+(files?|code|project|repository|file system|filesystem)\b|\btext[- ]only (conversation|chat)\b|\b(without|no) (any )?(tool|file) access\b`)
+
+// claimsNoTools reports a reply (or its reasoning) that says there are no
+// tools or no access to the files.
+func claimsNoTools(content, reasoning string) bool {
+	return reNoTools.MatchString(content) || reNoTools.MatchString(reasoning)
 }
 
 // ownTools are the tools this agent may call, by name.

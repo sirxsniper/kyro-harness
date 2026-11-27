@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -190,6 +191,7 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	a.SetAgents(agents)
 	if resumed != nil {
 		a.LoadMessages(resumed)
+		a.Resume()
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -230,6 +232,7 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 	a.SetAgents(agents)
 	if resumed != nil {
 		a.LoadMessages(resumed)
+		a.Resume()
 	}
 	var (
 		mu     sync.Mutex
@@ -346,7 +349,8 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 		case "get_state":
 			st := a.Stats()
 			ui.send(map[string]any{"type": "state", "model": st.Model, "context_used": st.CtxUsed, "context_max": st.CtxMax,
-				"running": running(), "mode": a.Mode().String(), "checks": checksWord(a.State().Unverified(), !a.HasChecks())})
+				"running": running(), "mode": a.Mode().String(), "checks": checksWord(a.State().Unverified(), !a.HasChecks()),
+				"effort": cmp.Or(a.EffortActive(), "default")})
 		default:
 			ui.send(map[string]any{"type": "error", "error": "unknown command " + c.Type})
 		}

@@ -106,7 +106,7 @@ type Env struct {
 	BG *Background
 	// SpawnBackground starts a subagent beside the conversation and returns
 	// at once; nil where background agents cannot start.
-	SpawnBackground func(role, task string) (BackgroundItem, error)
+	SpawnBackground func(role, task, title string) (BackgroundItem, error)
 	// Agents is how many subagents may run at once (0: none, the main agent
 	// works alone); nil where no subagent can start.
 	Agents func() int
@@ -117,7 +117,7 @@ type Env struct {
 	// StartAgent starts a subagent the main agent waits for: it is tracked
 	// like background work (an id, stoppable), and its steps show in the
 	// conversation while the main agent waits; nil where it cannot.
-	StartAgent func(role, task string) (BackgroundItem, error)
+	StartAgent func(role, task, title string) (BackgroundItem, error)
 	// UserSignal is closed when the user writes while the main agent works,
 	// so a wait can end early to answer them; nil for subagents.
 	UserSignal func() <-chan struct{}
@@ -132,6 +132,18 @@ type Env struct {
 	// Secrets are the passwords and keys taken out of the user's messages
 	// (nil: none kept).
 	Secrets *Secrets
+	// Owner names the agent these tools run for, so the jobs it starts are
+	// its own ("" for the main agent).
+	Owner string
+	// TellAgent passes a message to a running subagent by its id; nil where
+	// it cannot.
+	TellAgent func(id int, text string) error
+	// Diff is the change from a snapshot to the files as they are now; nil
+	// where there are no snapshots.
+	Diff func(ctx context.Context, from string) (string, error)
+	// Progress takes a line of output from the tool now running, for the
+	// screen; nil where nothing shows it.
+	Progress func(line string)
 }
 
 // Tool is one callable tool.
@@ -284,6 +296,13 @@ type Workflow struct {
 	CheckLabels map[string]string
 	CheckFiles  map[string]string
 	StoppedIn   string // the phase it was stopped in
+	// Base is the snapshot of the files when it began ("" when unknown);
+	// Dirty lists the files that already had uncommitted changes then.
+	Base  string
+	Dirty []string
+	// StartChecks are the checks given when it started, kept apart from
+	// those a plan adds.
+	StartChecks []string
 }
 
 type stamp struct {
@@ -308,25 +327,29 @@ type State struct {
 	lastChange   time.Time
 	testsOK      time.Time
 	shotAt       time.Time
+	failedAt     time.Time // when the checks last failed
 }
 
 // RecordChecks notes a verify run; it clears the unverified flag when the
 // checks passed after the last change and, for screen changes, a screenshot
-// was also taken after it.
+// was also taken after it. Where no browser is installed no screenshot can
+// be taken, so the checks decide alone (verify says the screen was not
+// seen).
 func (s *State) RecordChecks(ok bool, tree, evidence string) (verified bool, needShot bool) {
-	ui := s.UIChanged()
+	canShoot := s.UIChanged() && browserReady()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !ok {
 		return false, false
 	}
+	s.failedAt = time.Time{}
 	s.testsOK = time.Now()
+	s.verifiedTree = tree // also while a screenshot is due: it completes these files' verify
 	s.addProof(evidence, false)
-	if ui && s.shotAt.Before(s.lastChange) {
+	if canShoot && s.shotAt.Before(s.lastChange) {
 		return false, true
 	}
 	s.unverified = false
-	s.verifiedTree = tree
 	return true, false
 }
 
@@ -337,7 +360,48 @@ func (s *State) ResetProof() {
 	defer s.mu.Unlock()
 	s.unverified = true
 	s.testsOK = time.Time{}
+	s.failedAt = time.Time{}
 	s.Evidence, s.checkProof, s.shotProof = nil, "", ""
+}
+
+// MarkChecksFailed notes that the project's checks failed on the files as
+// they are now.
+func (s *State) MarkChecksFailed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failedAt = time.Now()
+}
+
+// ChecksFailed reports whether the checks failed and no file changed since.
+func (s *State) ChecksFailed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checksFailed()
+}
+
+// checksFailed is ChecksFailed for a caller that holds s.mu.
+func (s *State) checksFailed() bool {
+	return !s.failedAt.IsZero() && !s.lastChange.After(s.failedAt)
+}
+
+// ChecksState says where the checks stand on the files as they are now:
+// "failing" when they failed after the last change, "shot" when they
+// passed but a changed screen has no screenshot since, "unchecked" when
+// files changed with no passing run, and "" when the work is checked.
+func (s *State) ChecksState() string {
+	s.mu.Lock()
+	failed, unverified := s.checksFailed(), s.unverified
+	shotDue := s.unverified && s.testsOK.After(s.lastChange) && s.shotAt.Before(s.lastChange)
+	s.mu.Unlock()
+	switch {
+	case failed:
+		return "failing"
+	case shotDue && s.UIChanged() && browserReady():
+		return "shot"
+	case unverified:
+		return "unchecked"
+	}
+	return ""
 }
 
 // ChangedSince reports whether files changed after t.
@@ -439,6 +503,23 @@ func (s *State) MarkVerified(tree, evidence string) {
 	s.addProof(evidence, false)
 }
 
+// VerifiedTree is the content id of the files the last passing verify ran
+// on ("" when unknown).
+func (s *State) VerifiedTree() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.verifiedTree
+}
+
+// ShotDue reports whether only a screenshot keeps the work unverified: the
+// checks passed after the last change, but a changed file draws a screen
+// and none was taken since.
+func (s *State) ShotDue() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.unverified && !s.testsOK.IsZero() && !s.testsOK.Before(s.lastChange)
+}
+
 // Unverified reports whether files changed since the last passing check.
 func (s *State) Unverified() bool {
 	s.mu.Lock()
@@ -458,18 +539,36 @@ func (s *State) ChangedFiles() []string {
 	return out
 }
 
-// UIChanged reports whether a changed file draws a screen.
+// UIChanged reports whether a changed file draws a screen a browser can
+// picture: a web page, its styles or its components. A native screen
+// (Swift, Kotlin, XAML) cannot be pictured, so it needs no screenshot.
 func (s *State) UIChanged() bool {
 	for _, f := range s.ChangedFiles() {
 		switch strings.ToLower(filepath.Ext(f)) {
-		case ".html", ".htm", ".css", ".scss", ".sass", ".less", ".jsx", ".tsx", ".vue", ".svelte", ".astro", ".twig", ".blade", ".erb", ".hbs", ".ejs", ".swift", ".kt", ".xaml":
+		case ".html", ".htm", ".css", ".scss", ".sass", ".less", ".jsx", ".tsx", ".vue", ".svelte", ".astro", ".twig", ".blade", ".erb", ".hbs", ".ejs":
 			return true
+		case ".go", ".rs", ".java", ".kt", ".swift", ".c", ".cc", ".cpp", ".h", ".hpp", ".cs", ".xaml", ".sh", ".json", ".yaml", ".yml", ".toml", ".md", ".txt":
+			// Code, native screens, scripts, settings and text: no browser
+			// pictures them, even in a folder of screens. A template
+			// language (.jinja, .pug...) is not one of them.
+			continue
 		}
 		if strings.Contains(f, "/templates/") || strings.Contains(f, "/views/") || strings.Contains(f, "/components/") {
 			return true
 		}
 	}
 	return false
+}
+
+// browserReady reports whether a browser that can picture a page is
+// installed; a KYRO_BROWSER that points nowhere counts as none.
+func browserReady() bool {
+	p := FindBrowser()
+	if p == "" {
+		return false
+	}
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 // TodosOpen reports whether a task list is in use.
@@ -571,12 +670,14 @@ func Resolve(root, p string) string {
 	return filepath.Clean(p)
 }
 
-// Rel shows a path relative to root when it is inside it.
+// Rel shows a path relative to root when it is inside it, with forward
+// slashes: the model copies it into shell commands, and the Git Bash of
+// Windows drops the backslashes of an unquoted path.
 func Rel(root, p string) string {
 	if r, err := filepath.Rel(root, p); err == nil && !strings.HasPrefix(r, "..") {
-		return r
+		return filepath.ToSlash(r)
 	}
-	return p
+	return filepath.ToSlash(p)
 }
 
 func errResult(format string, a ...any) Result {

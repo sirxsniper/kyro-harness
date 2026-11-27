@@ -61,7 +61,7 @@ func (m *model) viewInput() string {
 		b.WriteString(sDim.Render(in.hint) + "\n")
 	}
 	b.WriteString("\n" + sAccent.Render("› ") + shown + "█\n\n" + sDim.Render("enter save · esc cancel"))
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cAccent).Padding(1, 2).Width(max(m.width-4, 40)).Render(b.String())
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cAccent).Padding(1, 2).Width(max(m.width-4, 36)).MarginLeft(1).Render(b.String())
 }
 
 func (m *model) save() tea.Cmd {
@@ -101,38 +101,120 @@ func (m *model) cmdConfig() tea.Cmd {
 	if c := strings.TrimSpace(s.StatusCommand); c != "" {
 		statusLine = ansi.Truncate(c, 40, "…")
 	}
+	// An empty field says what applies: the model in use, or the effort
+	// this session sends, else the one the server picks.
+	mainModel := s.Model.String()
+	if mainModel == "" {
+		mainModel = "none chosen"
+		if m.a != nil && m.a.HasModel() {
+			mm := m.a.Model()
+			mainModel = mm.Info.ID + " (not saved)"
+			if mm.Provider != "" {
+				mainModel = mm.Provider + "/" + mainModel
+			}
+		}
+	}
+	// The level this session sends (--effort, /effort) when none is saved,
+	// else the model's own.
+	effort := s.Effort
+	if effort == "" {
+		effort = "the model's default"
+		if m.a != nil {
+			if e := m.a.EffortActive(); e != "" {
+				effort = e + " (not saved)"
+			} else if d := m.a.DefaultEffort(); d != "" {
+				effort += " (" + d + ")"
+			}
+		}
+	}
 	rules := len(s.Permissions.Allow) + len(s.Permissions.Ask) + len(s.Permissions.Deny)
 	pr := config.ProjectRules(m.o.Root)
 	prn := len(pr.Allow) + len(pr.Ask) + len(pr.Deny)
-	items := []pickItem{
-		{"Default mode", modeLabel(s.Mode), "mode"},
-		{"Model", s.Model.String(), "model"},
-		{"Vision model", vision, "vision"},
-		{"Subagents at once", fmt.Sprintf("%d (beside the main agent)", s.Subagents()), "agents"},
-		{"Subagent model", sub, "submodel"},
-		{"Reasoning effort", s.Effort, "effort"},
-		{"Thinking", map[string]string{"": "collapsed", "collapsed": "collapsed", "full": "full", "hidden": "hidden"}[s.ShowThinking], "thinking"},
-		{"Alerts", map[string]string{"": "bell and notification", "on": "bell and notification", "bell": "bell only", "off": "off"}[s.Alerts], "alerts"},
-		{"Screen layout", map[bool]string{true: "full window: header, conversation, input", false: "classic: the terminal's own scrollback"}[s.Screen != "classic"], "screen"},
-		{"Theme", activeTheme, "theme"},
-		{"Status line", statusLine, "statusline"},
-		{"Context window", ctxLimit, "ctxlimit"},
-		{"Compact when idle", idleCompactText(s), "idlecompact"},
-		{"Format after edits", map[bool]string{true: "on: the project's formatter after each edit", false: "off"}[s.FormatAfterEdit], "format"},
-		{"Wait for a silent server", fmt.Sprintf("%d min", s.IdleTimeoutSec/60), "idle"},
-		{"Servers and keys", fmt.Sprintf("%d server%s", len(s.Providers), map[bool]string{true: "", false: "s"}[len(s.Providers) == 1]), "servers"},
-		{"Web search key (Exa)", exa, "exa"},
-		{"Permission rules", fmt.Sprintf("%d yours · %d this project", rules, prn), "rules"},
-		{"Trusted folders", fmt.Sprintf("%d", len(config.TrustedFolders())), "trusted"},
-		{"Updates", map[string]string{"": "tell me", "notify": "tell me", "auto": "install automatically", "off": "off"}[s.Updates], "updates"},
-		{"MCP servers", fmt.Sprintf("%d connected · view only", m.mcpCount()), "mcp"},
-		{"Skills", fmt.Sprintf("%d · view only", m.skillCount()), "skills"},
-		{"Hooks", fmt.Sprintf("%d · view only", m.hookCount()), "hooks"},
-		{"Plugins", fmt.Sprintf("%d · turn on or off", len(m.pluginList())), "plugins"},
-		{"Disaster block in Bypass mode", map[bool]string{true: "off (dangerous)", false: "on"}[s.AllowDisasters], "disasters"},
+	sections := []struct {
+		name  string
+		items []pickItem
+	}{
+		{"Model", []pickItem{
+			{"Model", mainModel, "model"},
+			{"Vision model", vision, "vision"},
+			{"Subagent model", sub, "submodel"},
+			{"Subagents at once", fmt.Sprintf("%d (beside the main agent)", s.Subagents()), "agents"},
+			{"Reasoning effort", effort, "effort"},
+			{"Context window", ctxLimit, "ctxlimit"},
+		}},
+		{"Behaviour", []pickItem{
+			{"Default mode", modeLabel(s.Mode), "mode"},
+			{"Thinking", map[string]string{"": "collapsed", "collapsed": "collapsed", "full": "full", "hidden": "hidden"}[s.ShowThinking], "thinking"},
+			{"Alerts", map[string]string{"": "bell and notification", "on": "bell and notification", "bell": "bell only", "off": "off"}[s.Alerts], "alerts"},
+			{"Compact when idle", idleCompactText(s), "idlecompact"},
+			{"Format after edits", map[bool]string{true: "on: the project's formatter after each edit", false: "off"}[s.FormatAfterEdit], "format"},
+			{"Wait for a silent server", fmt.Sprintf("%d min", s.IdleTimeoutSec/60), "idle"},
+			{"Updates", map[string]string{"": "tell me", "notify": "tell me", "auto": "install automatically", "off": "off"}[s.Updates], "updates"},
+		}},
+		{"Screen", []pickItem{
+			{"Screen layout", map[bool]string{true: "full window: header, conversation, input", false: "classic: the terminal's own scrollback"}[s.Screen != "classic"], "screen"},
+			{"Theme", activeTheme, "theme"},
+			{"Colours", colourWords[m.colourChoice()], "colours"},
+			{"Status line", statusLine, "statusline"},
+		}},
+		{"Connections", []pickItem{
+			{"Servers and keys", fmt.Sprintf("%d server%s", len(s.Providers), map[bool]string{true: "", false: "s"}[len(s.Providers) == 1]), "servers"},
+			{"Web search key (Exa)", exa, "exa"},
+			{"MCP servers", fmt.Sprintf("%d connected · view only", m.mcpCount()), "mcp"},
+			{"Skills", fmt.Sprintf("%d · view only", m.skillCount()), "skills"},
+			{"Hooks", fmt.Sprintf("%d · view only", m.hookCount()), "hooks"},
+			{"Plugins", fmt.Sprintf("%d · turn on or off", len(m.pluginList())), "plugins"},
+		}},
+		{"Safety", []pickItem{
+			{"Permission rules", fmt.Sprintf("%d yours · %d this project", rules, prn), "rules"},
+			{"Trusted folders", fmt.Sprintf("%d", len(config.TrustedFolders())), "trusted"},
+			{"Disaster block in Bypass mode", map[bool]string{true: "off (dangerous)", false: "on"}[s.AllowDisasters], "disasters"},
+		}},
 	}
-	m.pick = &picker{title: "Settings", items: items, onPick: func(it pickItem) tea.Cmd { return m.configItem(it.Value.(string)) }}
+	var items []pickItem
+	groups := map[int]string{}
+	for _, sec := range sections {
+		groups[len(items)] = sec.name
+		items = append(items, sec.items...)
+	}
+	m.pick = &picker{title: "Settings", items: items, groups: groups, onPick: func(it pickItem) tea.Cmd {
+		m.bx.settingsKey = it.Value.(string) // back() opens Settings on this row again
+		return m.configItem(it.Value.(string))
+	}}
+	for i, it := range items {
+		if it.Value == m.bx.settingsKey {
+			m.pick.sel = i
+		}
+	}
 	return nil
+}
+
+// colourWords names each Colours choice.
+var colourWords = map[string]string{"auto": "auto: as the terminal reports it", "truecolor": "true colour", "256": "256 colours"}
+
+// colourChoice and backgroundChoice are the saved Colours and Background
+// choices: "auto" until one is made.
+func (m *model) colourChoice() string {
+	if m.o.Settings == nil || m.o.Settings.Colours == "" {
+		return "auto"
+	}
+	return m.o.Settings.Colours
+}
+
+func (m *model) backgroundChoice() string {
+	if m.o.Settings == nil || m.o.Settings.Background == "" {
+		return "auto"
+	}
+	return m.o.Settings.Background
+}
+
+// savedChoice is a choice as the settings file keeps it: auto, the
+// default, as nothing.
+func savedChoice(v string) string {
+	if v == "auto" {
+		return ""
+	}
+	return v
 }
 
 func (m *model) back() tea.Cmd { return m.cmdConfig() }
@@ -141,7 +223,7 @@ func (m *model) configItem(key string) tea.Cmd {
 	s := m.o.Settings
 	switch key {
 	case "mode":
-		m.pick = &picker{title: "Default mode", sel: map[string]int{"auto": 1, "bypass": 2, "full": 2}[strings.ToLower(s.Mode)], items: []pickItem{
+		m.pick = &picker{title: "Default mode", items: []pickItem{
 			{"Ask", "reads freely; asks before every edit and any command that can change something", "ask"}, {"Auto", "asks only before deleting, pushing, stopping, system changes", "auto"},
 			{"Bypass", "this session only, never the default: never asks you anything; disasters stay blocked", "bypass"},
 		}, onPick: func(it pickItem) tea.Cmd {
@@ -154,6 +236,7 @@ func (m *model) configItem(key string) tea.Cmd {
 			}
 			return tea.Batch(cmds...)
 		}}
+		m.pick.markCurrent(func(it pickItem) bool { return it.Label == modeLabel(s.Mode) })
 	case "model":
 		m.fromSettings = true
 		return m.cmdModel("")
@@ -176,6 +259,7 @@ func (m *model) configItem(key string) tea.Cmd {
 			m.a.SetSubagents(n)
 			return tea.Batch(m.save(), m.say(fmt.Sprintf("Subagents at once: %d", n), "ok"), m.back())
 		}}
+		m.pick.markCurrent(func(it pickItem) bool { return it.Value == s.Subagents() })
 	case "submodel":
 		o := m.o
 		return func() tea.Msg {
@@ -196,6 +280,13 @@ func (m *model) configItem(key string) tea.Cmd {
 					}
 					return tea.Batch(m.save(), m.say("Subagent model saved; it applies from the next start.", "ok"), m.back())
 				}}
+				m.pick.markCurrent(func(it pickItem) bool {
+					if s.SubagentModel.Model == "" {
+						return it.Value == nil
+					}
+					c, ok := it.Value.(ModelChoice)
+					return ok && c.Provider == s.SubagentModel.Provider && c.Info.ID == s.SubagentModel.Model
+				})
 				return nil
 			})
 		}
@@ -210,9 +301,11 @@ func (m *model) configItem(key string) tea.Cmd {
 			s.ShowThinking = it.Value.(string)
 			return tea.Batch(m.save(), m.say("Thinking: "+s.ShowThinking, "ok"), m.back())
 		}}
+		m.pick.markCurrent(func(it pickItem) bool {
+			return it.Value == s.ShowThinking || s.ShowThinking == "" && it.Value == "collapsed"
+		})
 	case "alerts":
-		sel := map[string]int{"": 0, "on": 0, "bell": 1, "off": 2}[s.Alerts]
-		m.pick = &picker{title: "When Kyro needs you or long work ends", sel: sel, items: []pickItem{
+		m.pick = &picker{title: "When Kyro needs you or long work ends", items: []pickItem{
 			{"Bell and notification", "the terminal bell and a desktop notification, when you are not looking", "on"},
 			{"Bell only", "the terminal bell", "bell"},
 			{"Off", "nothing", "off"},
@@ -220,9 +313,9 @@ func (m *model) configItem(key string) tea.Cmd {
 			s.Alerts = it.Value.(string)
 			return tea.Batch(m.save(), m.say("Alerts: "+map[string]string{"on": "bell and notification", "bell": "bell only", "off": "off"}[s.Alerts], "ok"), m.back())
 		}}
+		m.pick.markCurrent(func(it pickItem) bool { return it.Value == s.Alerts || s.Alerts == "" && it.Value == "on" })
 	case "screen":
-		sel := map[bool]int{true: 1, false: 0}[s.Screen == "classic"]
-		m.pick = &picker{title: "Screen layout", sel: sel, items: []pickItem{
+		m.pick = &picker{title: "Screen layout", items: []pickItem{
 			{"Full window", "Kyro fills the window: the header stays at the top, the conversation scrolls in the middle (wheel, PgUp, PgDn), the input stays at the bottom", "full"},
 			{"Classic", "the conversation goes into the terminal's own scrollback; select and scroll it as any other output", "classic"},
 		}, onPick: func(it pickItem) tea.Cmd {
@@ -234,8 +327,24 @@ func (m *model) configItem(key string) tea.Cmd {
 			}
 			return tea.Batch(m.save(), m.setLayout(v == "full"), m.say("Screen layout: "+map[bool]string{true: "full window", false: "classic"}[v == "full"], "ok"), m.back())
 		}}
+		m.pick.markCurrent(func(it pickItem) bool {
+			return it.Value == map[bool]string{true: "classic", false: "full"}[s.Screen == "classic"]
+		})
 	case "theme":
 		return m.themePicker()
+	case "colours":
+		m.pick = &picker{title: "Colours Kyro draws with", items: []pickItem{
+			{"Auto", "as the terminal reports it", "auto"},
+			{"True colour", "every colour exactly; most terminals show it", "truecolor"},
+			{"256 colours", "the nearest of 256, for terminals that show no more (Terminal.app, many SSH sessions)", "256"},
+		}, onPick: func(it pickItem) tea.Cmd {
+			v := it.Value.(string)
+			s.Colours = savedChoice(v)
+			setColourMode(v)
+			m.restyle()
+			return tea.Batch(m.save(), m.say("Colours: "+colourWords[v], "ok"), m.reflow(), m.back())
+		}}
+		m.pick.markCurrent(func(it pickItem) bool { return it.Value == m.colourChoice() })
 	case "statusline":
 		m.input = &inputState{label: "Status line command",
 			hint: "A shell command run in this folder every 10 s; the first line it prints shows on the right of the status line. Leave empty to turn it off.",
@@ -272,6 +381,7 @@ func (m *model) configItem(key string) tea.Cmd {
 			}
 			return tea.Batch(m.save(), m.say(msg, "ok"), m.back())
 		}}
+		m.pick.markCurrent(func(it pickItem) bool { return it.Value == s.ContextLimit })
 	case "idle":
 		var items []pickItem
 		for _, n := range []int{2, 3, 5, 10, 20, 30} {
@@ -282,14 +392,15 @@ func (m *model) configItem(key string) tea.Cmd {
 			m.a.Model().Client.IdleTimeout = time.Duration(s.IdleTimeoutSec) * time.Second
 			return tea.Batch(m.save(), m.say(fmt.Sprintf("Waiting up to %d min for a silent server.", s.IdleTimeoutSec/60), "ok"), m.back())
 		}}
+		waitMin := s.IdleTimeoutSec / 60
+		if s.IdleTimeoutSec == 0 {
+			waitMin = 3 // not set: the default
+		}
+		m.pick.markCurrent(func(it pickItem) bool { return it.Value == waitMin })
 	case "idlecompact":
 		return m.configIdleCompact()
 	case "format":
-		sel := 1
-		if s.FormatAfterEdit {
-			sel = 0
-		}
-		m.pick = &picker{title: "Format each file Kyro writes with the project's formatter", sel: sel, items: []pickItem{
+		m.pick = &picker{title: "Format each file Kyro writes with the project's formatter", items: []pickItem{
 			{"On", "gofmt, ruff or black, prettier or biome, rustfmt, clang-format, shfmt and more, when installed", true},
 			{"Off", "files stay exactly as the model wrote them", false},
 		}, onPick: func(it pickItem) tea.Cmd {
@@ -297,6 +408,7 @@ func (m *model) configItem(key string) tea.Cmd {
 			m.a.SetFormat(s.FormatAfterEdit, s.Formatters)
 			return tea.Batch(m.save(), m.say("Format after edits: "+map[bool]string{true: "on", false: "off"}[s.FormatAfterEdit], "ok"), m.back())
 		}}
+		m.pick.markCurrent(func(it pickItem) bool { return it.Value == s.FormatAfterEdit })
 	case "servers":
 		return m.configServers()
 	case "mcp", "skills", "hooks":
@@ -342,6 +454,7 @@ func (m *model) configItem(key string) tea.Cmd {
 			s.Updates = it.Value.(string)
 			return tea.Batch(m.save(), m.say("Updates: "+it.Label, "ok"), m.back())
 		}}
+		m.pick.markCurrent(func(it pickItem) bool { return it.Value == s.Updates || s.Updates == "" && it.Value == "notify" })
 	case "disasters":
 		m.pick = &picker{title: "Block disasters (rm -rf /, wiping a disk) even in Bypass mode?", items: []pickItem{
 			{"On", "recommended", false}, {"Off", "Bypass can do anything, even destroy the system", true},
@@ -349,6 +462,7 @@ func (m *model) configItem(key string) tea.Cmd {
 			s.AllowDisasters = it.Value.(bool)
 			return tea.Batch(m.save(), m.say("Disaster block: "+map[bool]string{true: "off", false: "on"}[s.AllowDisasters]+" (applies from the next start).", map[bool]string{true: "warn", false: "ok"}[s.AllowDisasters]), m.back())
 		}}
+		m.pick.markCurrent(func(it pickItem) bool { return it.Value == s.AllowDisasters })
 	}
 	return nil
 }
@@ -358,19 +472,19 @@ func (m *model) configItem(key string) tea.Cmd {
 func (m *model) themePicker() tea.Cmd {
 	s := m.o.Settings
 	themes := listThemes()
-	items := make([]pickItem, 0, len(themes))
-	sel := 0
-	for i, t := range themes {
+	items := make([]pickItem, 0, len(themes)+1)
+	for _, t := range themes {
 		items = append(items, pickItem{t.Name, t.Description, t.Name})
-		if t.Name == activeTheme {
-			sel = i
-		}
 	}
+	items = append(items, pickItem{"Background", m.backgroundChoice() + ": " + backgroundWords[m.backgroundChoice()], backgroundRow{}})
 	dir := themesDir()
 	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(dir, home+string(os.PathSeparator)) {
 		dir = "~" + dir[len(home):]
 	}
-	m.pick = &picker{title: "Theme (your own: " + dir + "/<name>.json)", items: items, sel: sel, onPick: func(it pickItem) tea.Cmd {
+	m.pick = &picker{title: "Theme (your own: " + dir + "/<name>.json)", items: items, groups: map[int]string{0: "Themes", len(themes): "Terminal"}, onPick: func(it pickItem) tea.Cmd {
+		if _, ok := it.Value.(backgroundRow); ok {
+			return m.backgroundPicker()
+		}
 		name := it.Value.(string)
 		if err := setTheme(name); err != nil {
 			return m.say(err.Error(), "error")
@@ -379,6 +493,35 @@ func (m *model) themePicker() tea.Cmd {
 		s.Theme = name
 		return tea.Batch(m.save(), m.say("Theme: "+name, "ok"), m.reflow(), m.back())
 	}}
+	m.pick.markCurrent(func(it pickItem) bool { return it.Value == activeTheme })
+	return nil
+}
+
+// backgroundRow is the theme picker's row for the terminal's background.
+type backgroundRow struct{}
+
+// backgroundWords says what each Background choice does.
+var backgroundWords = map[string]string{
+	"auto":  "as the terminal reports it; dark when it does not answer (always on Windows)",
+	"dark":  "light text on a dark background",
+	"light": "dark text on a light background",
+}
+
+// backgroundPicker sets whether the terminal's background is dark or light,
+// for terminals that do not say (Windows, slow SSH, some tmux builds).
+func (m *model) backgroundPicker() tea.Cmd {
+	m.pick = &picker{title: "The terminal's background", items: []pickItem{
+		{"Auto", backgroundWords["auto"], "auto"},
+		{"Dark", backgroundWords["dark"], "dark"},
+		{"Light", backgroundWords["light"], "light"},
+	}, onPick: func(it pickItem) tea.Cmd {
+		v := it.Value.(string)
+		m.o.Settings.Background = savedChoice(v)
+		setBackground(v)
+		m.restyle()
+		return tea.Batch(m.save(), m.say("Background: "+v, "ok"), m.reflow(), m.back())
+	}}
+	m.pick.markCurrent(func(it pickItem) bool { return it.Value == m.backgroundChoice() })
 	return nil
 }
 

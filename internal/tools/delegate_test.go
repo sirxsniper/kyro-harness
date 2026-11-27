@@ -12,7 +12,7 @@ func TestWorkflowStepsFollowWhoDoesThem(t *testing.T) {
 	env.Checks = []string{"true"}
 	n := 0
 	env.Agents = func() int { return n }
-	env.SpawnBackground = func(role, task string) (BackgroundItem, error) { return BackgroundItem{ID: 1}, nil }
+	env.SpawnBackground = func(role, task, title string) (BackgroundItem, error) { return BackgroundItem{ID: 1}, nil }
 	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
 	toBuild(t, env)
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
@@ -47,7 +47,7 @@ func TestBuilderOnlyForBuildAndFix(t *testing.T) {
 	env.BG = NewBackground()
 	env.Spawn = func(ctx context.Context, role, task string) (string, error) { return "done", nil }
 	started := 0
-	env.SpawnBackground = func(role, task string) (BackgroundItem, error) {
+	env.SpawnBackground = func(role, task, title string) (BackgroundItem, error) {
 		started++
 		return env.BG.StartAgentWith(AgentStart{Role: role, Task: task}, func(ctx context.Context, p Progress) (string, error) {
 			<-ctx.Done()
@@ -89,7 +89,10 @@ func TestStepAgentsAlwaysWorkInTheBackground(t *testing.T) {
 	env.Agents = func() int { return 1 }
 	inline, background := 0, 0
 	env.Spawn = func(ctx context.Context, role, task string) (string, error) { inline++; return "report", nil }
-	env.SpawnBackground = func(role, task string) (BackgroundItem, error) { background++; return BackgroundItem{ID: 3}, nil }
+	env.SpawnBackground = func(role, task, title string) (BackgroundItem, error) {
+		background++
+		return BackgroundItem{ID: 3}, nil
+	}
 	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
 	toBuild(t, env)
 	r := run(t, env, AgentTool{}, map[string]any{"role": "builder", "task": "build it"})
@@ -151,7 +154,7 @@ func TestStepAgentsGetTheWorkflowBrief(t *testing.T) {
 	env.Agents = func() int { return 2 }
 	var got string
 	env.Spawn = func(ctx context.Context, role, task string) (string, error) { return "", nil }
-	env.SpawnBackground = func(role, task string) (BackgroundItem, error) { got = task; return BackgroundItem{ID: 1}, nil }
+	env.SpawnBackground = func(role, task, title string) (BackgroundItem, error) { got = task; return BackgroundItem{ID: 1}, nil }
 	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "Add tags to notes", "checks": []any{"python3 -m unittest -q"}})
 	toBuild(t, env)
 	if r := run(t, env, AgentTool{}, map[string]any{"role": "builder", "task": "build it"}); r.IsError {

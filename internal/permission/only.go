@@ -14,7 +14,7 @@ import (
 // definition, a file written by a redirection, or a git alias given on the
 // command line is refused. It returns the first command that does not match.
 func OnlyPrograms(script string, allowed []string) (bool, string) {
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(script), "")
+	f, err := parseShell(script)
 	if err != nil {
 		return false, strings.TrimSpace(script)
 	}

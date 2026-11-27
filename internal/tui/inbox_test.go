@@ -175,6 +175,7 @@ func TestStoppedTurnEndsInOrder(t *testing.T) {
 	m.Update(teaSize(100, 30))
 	m.running, m.agentTurn, m.stopping = true, true, true
 	m.turnID = 7
+	m.toolCount = 2 // the closing line names them
 	m.streamFeed("two hundred forty-one\ntwo hundred")
 	m.Update(evMsg(agent.Event{Kind: agent.EvTurnEnd}))
 	m.Update(turnDoneMsg{id: 7})

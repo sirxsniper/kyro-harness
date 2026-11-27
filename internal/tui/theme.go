@@ -3,21 +3,28 @@ package tui
 import (
 	"encoding/json"
 	"errors"
+	"image/color"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 )
 
-// Shade is one colour role's value on a light and on a dark terminal.
+// Shade is one colour role's value on a light and on a dark terminal. A
+// terminal with 256 colours gets Light256 and Dark256 (an index, 0 to 255),
+// or the nearest of its colours when they are not given.
 type Shade struct {
-	Light string `json:"light"`
-	Dark  string `json:"dark"`
+	Light    string `json:"light"`
+	Dark     string `json:"dark"`
+	Light256 string `json:"light_256,omitempty"`
+	Dark256  string `json:"dark_256,omitempty"`
 }
 
 // Theme names a colour for every role the screen uses. A user theme is a
@@ -33,7 +40,7 @@ type Theme struct {
 // themeRoles ties each role name to the colour variable it fills.
 var themeRoles = []struct {
 	name string
-	c    *lipgloss.AdaptiveColor
+	c    *lipgloss.CompleteAdaptiveColor
 }{
 	{"accent", &cAccent}, {"brand", &cBrand}, {"light", &cLight}, {"text", &cText},
 	{"dim", &cDim}, {"faint", &cFaint}, {"ok", &cOK}, {"bad", &cBad}, {"warn", &cWarn},
@@ -48,11 +55,11 @@ var themeRoles = []struct {
 // activeTheme is the name of the theme in use.
 var activeTheme = "kyro"
 
-func sh(light, dark string) Shade { return Shade{light, dark} }
+func sh(light, dark string) Shade { return Shade{Light: light, Dark: dark} }
 
 // builtinThemes come with Kyro; the first is the default.
 var builtinThemes = []Theme{
-	{Name: "kyro", Description: "Kyro blue, sky and navy (default)", Colours: map[string]Shade{
+	{Name: "kyro", Description: "Kyro blue, sky and navy (default)", Colours: with256(map[string]Shade{
 		"accent": sh("#1E56F0", "#7FA5FF"), "brand": sh("#1E56F0", "#1E56F0"),
 		"light": sh("#0B2E8A", "#BFD2FF"), "text": sh("#0B1530", "#E3E8F2"),
 		"dim": sh("#5B6B8C", "#8B9AB8"), "faint": sh("#8A97B0", "#5D6B8A"),
@@ -65,8 +72,15 @@ var builtinThemes = []Theme{
 		"full_bg": sh("#FDF1F0", "#2A1013"), "auto_bg": sh("#E7F6EF", "#0F3A28"), "ask_bg": sh("#E3E8F2", "#1E2A47"),
 		"full_pill_bg": sh("#FF6B5E", "#FF6B5E"), "full_pill_fg": sh("#1A0A0B", "#1A0A0B"),
 		"cyan": sh("#0E7490", "#5ED3E0"), "purple": sh("#6D28D9", "#B48CFF"), "orange": sh("#C2410C", "#F08A5D"),
-	}},
-	{Name: "mono", Description: "quiet greys with one blue accent", Colours: map[string]Shade{
+	}, map[string][2]string{
+		"accent": {"", "111"}, "light": {"19", ""}, "text": {"234", "254"}, "dim": {"", "103"}, "faint": {"", "60"},
+		"ok": {"", "78"}, "bad": {"", "203"}, "warn": {"", "215"}, "line": {"252", "237"}, "track": {"253", "236"},
+		"user_bg": {"254", "236"}, "selection_bg": {"253", "237"}, "info_bg": {"189", "17"}, "warn_bg": {"230", "58"},
+		"panel_bg": {"255", "234"}, "code_bg": {"254", "235"}, "diff_add_bg": {"194", "22"}, "diff_remove_bg": {"224", "52"},
+		"full_bg": {"224", "52"}, "auto_bg": {"194", "22"}, "ask_bg": {"253", "236"},
+		"cyan": {"31", "80"}, "purple": {"", "141"}, "orange": {"166", "209"},
+	})},
+	{Name: "mono", Description: "quiet greys with one blue accent", Colours: with256(map[string]Shade{
 		"accent": sh("#0969DA", "#6CB6FF"), "brand": sh("#0969DA", "#0969DA"),
 		"light": sh("#1F2937", "#E5E7EB"), "text": sh("#111827", "#F3F4F6"),
 		"dim": sh("#454D59", "#A3AAB5"), "faint": sh("#5F6670", "#8A919C"),
@@ -79,8 +93,13 @@ var builtinThemes = []Theme{
 		"full_bg": sh("#F8ECEB", "#261716"), "auto_bg": sh("#EBF4EE", "#1A2A20"), "ask_bg": sh("#E6E8EC", "#272A30"),
 		"full_pill_bg": sh("#A93A32", "#EE9389"), "full_pill_fg": sh("#FFFFFF", "#1A0E0D"),
 		"cyan": sh("#35657E", "#93BBCF"), "purple": sh("#57598C", "#ABADD9"), "orange": sh("#8A5530", "#D6A784"),
-	}},
-	{Name: "ember", Description: "warm amber on deep brown-black", Colours: map[string]Shade{
+	}, map[string][2]string{
+		"light": {"236", "254"}, "faint": {"", "245"}, "line": {"252", "237"}, "track": {"253", "236"},
+		"user_bg": {"254", "235"}, "selection_bg": {"253", "236"}, "info_bg": {"", "17"}, "warn_bg": {"230", "58"},
+		"panel_bg": {"255", "233"}, "code_bg": {"254", "234"}, "diff_add_bg": {"194", "22"}, "diff_remove_bg": {"224", "52"},
+		"full_bg": {"224", "52"}, "auto_bg": {"194", "22"}, "ask_bg": {"253", "236"}, "cyan": {"24", ""},
+	})},
+	{Name: "ember", Description: "warm amber on deep brown-black", Colours: with256(map[string]Shade{
 		"accent": sh("#A34A06", "#F5A524"), "brand": sh("#C2570C", "#C2570C"),
 		"light": sh("#4A1D0A", "#FBE3C4"), "text": sh("#1E110A", "#F6EADD"),
 		"dim": sh("#62463A", "#C2A794"), "faint": sh("#76584C", "#A08572"),
@@ -93,10 +112,40 @@ var builtinThemes = []Theme{
 		"full_bg": sh("#FBEBE7", "#33150E"), "auto_bg": sh("#EEF5E6", "#1E3316"), "ask_bg": sh("#F3E2D0", "#301F15"),
 		"full_pill_bg": sh("#B1301C", "#FF8A73"), "full_pill_fg": sh("#FFFFFF", "#1E0B07"),
 		"cyan": sh("#2F6F66", "#72C9BB"), "purple": sh("#8A2E7C", "#DDA3E3"), "orange": sh("#B8400E", "#FFA470"),
-	}},
+	}, map[string][2]string{
+		"accent": {"130", ""}, "brand": {"172", ""}, "light": {"", "223"}, "text": {"", "230"}, "ok": {"64", ""},
+		"bad": {"124", ""}, "line": {"", "238"},
+		"user_bg": {"230", "235"}, "selection_bg": {"223", "236"}, "info_bg": {"187", "237"}, "warn_bg": {"229", "58"},
+		"panel_bg": {"255", "233"}, "code_bg": {"230", "234"}, "diff_add_bg": {"194", "22"}, "diff_remove_bg": {"224", "52"},
+		"full_bg": {"224", "52"}, "auto_bg": {"194", "22"}, "ask_bg": {"223", "236"},
+		"full_pill_bg": {"124", ""}, "orange": {"166", ""},
+	})},
 }
 
-var reColour = regexp.MustCompile(`^(#[0-9A-Fa-f]{6}|#[0-9A-Fa-f]{3}|[0-9]{1,3})$`)
+// with256 adds a theme's hand-picked 256-colour indices, light then dark;
+// a side left "" gets the nearest colour.
+func with256(c map[string]Shade, idx map[string][2]string) map[string]Shade {
+	for name, i := range idx {
+		s := c[name]
+		s.Light256, s.Dark256 = i[0], i[1]
+		c[name] = s
+	}
+	return c
+}
+
+// colours16 are the roles on a 16-colour terminal, light then dark: its own
+// colours (the bright ones on a dark background, the plain ones, which read
+// better on white, on a light one), and its own text colour ("") for the
+// text and every background.
+var colours16 = map[string][2]string{
+	"accent": {"4", "12"}, "brand": {"4", "12"}, "dim": {"8", "8"}, "faint": {"8", "8"}, "line": {"8", "8"}, "track": {"8", "8"},
+	"ok": {"2", "10"}, "bad": {"1", "9"}, "warn": {"3", "11"}, "cyan": {"6", "14"}, "purple": {"5", "13"}, "orange": {"3", "3"},
+}
+
+var (
+	reColour = regexp.MustCompile(`^(#[0-9A-Fa-f]{6}|#[0-9A-Fa-f]{3}|[0-9]{1,3})$`)
+	reIndex  = regexp.MustCompile(`^[0-9]{1,3}$`)
+)
 
 // applyTheme sets every colour from t (roles it lacks, or gives badly, come
 // from the kyro theme) and rebuilds every style.
@@ -106,19 +155,49 @@ func applyTheme(t Theme) {
 		v := base[r.name]
 		if s, ok := t.role(r.name); ok {
 			if reColour.MatchString(s.Light) {
-				v.Light = s.Light
+				v.Light, v.Light256 = s.Light, s.Light256
 			}
 			if reColour.MatchString(s.Dark) {
-				v.Dark = s.Dark
+				v.Dark, v.Dark256 = s.Dark, s.Dark256
 			}
 		}
-		*r.c = lipgloss.AdaptiveColor{Light: v.Light, Dark: v.Dark}
+		*r.c = lipgloss.CompleteAdaptiveColor{
+			Light: lipgloss.CompleteColor{TrueColor: v.Light, ANSI256: index256(v.Light256, v.Light), ANSI: colours16[r.name][0]},
+			Dark:  lipgloss.CompleteColor{TrueColor: v.Dark, ANSI256: index256(v.Dark256, v.Dark), ANSI: colours16[r.name][1]},
+		}
 	}
 	activeTheme = t.Name
 	if activeTheme == "" {
 		activeTheme = "kyro"
 	}
 	buildStyles()
+}
+
+// index256 is a colour's index on a 256-colour terminal: given, when it is
+// one, else the nearest of the terminal's colours to the colour itself.
+func index256(given, colour string) string {
+	if n, err := strconv.Atoi(given); err == nil && reIndex.MatchString(given) && n <= 255 {
+		return strconv.Itoa(n)
+	}
+	if reIndex.MatchString(colour) {
+		if n, _ := strconv.Atoi(colour); n <= 255 {
+			return strconv.Itoa(n)
+		}
+		return ""
+	}
+	p, ok := rgb(longHex(colour))
+	if !ok {
+		return ""
+	}
+	return strconv.Itoa(int(ansi.Convert256(color.RGBA{R: uint8(p[0]), G: uint8(p[1]), B: uint8(p[2]), A: 0xff})))
+}
+
+// longHex writes a #rgb colour as #rrggbb; anything else comes back as it is.
+func longHex(s string) string {
+	if len(s) == 4 && s[0] == '#' {
+		return "#" + strings.Repeat(s[1:2], 2) + strings.Repeat(s[2:3], 2) + strings.Repeat(s[3:4], 2)
+	}
+	return s
 }
 
 func (t Theme) role(name string) (Shade, bool) {

@@ -101,7 +101,7 @@ func TestRPCPromptStateAndMessages(t *testing.T) {
 		t.Fatalf("%v", msgs)
 	}
 	r.send(`{"type":"get_state"}`)
-	if st := r.waitFor("state"); st["model"] != "m" || st["running"] != false || st["mode"] == "" {
+	if st := r.waitFor("state"); st["model"] != "m" || st["running"] != false || st["mode"] == "" || st["effort"] != "default" {
 		t.Fatalf("%v", st)
 	}
 	r.send(`{"type":"nonsense"}`)

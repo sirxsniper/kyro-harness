@@ -226,3 +226,13 @@ func (c *Client) SideBySide() bool {
 	defer g.mu.Unlock()
 	return g.multi
 }
+
+// Displaced reports whether another conversation called the server since
+// conv's last call, on a server not seen keeping several caches: conv's
+// cache is gone, and its next prompt is read in full.
+func (c *Client) Displaced(conv string) bool {
+	g := gateFor(c.BaseURL)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return !g.multi && g.between[conv]
+}

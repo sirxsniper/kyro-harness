@@ -2,9 +2,14 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
+	"unicode/utf8"
 )
 
 type WebSearch struct{}
@@ -15,7 +20,7 @@ func (WebSearch) Description() string {
 }
 func (WebSearch) Schema() map[string]any {
 	return schema([]string{"query"}, map[string]any{
-		"query": prop("string", "What to search for."),
+		"query": map[string]any{"type": "string"},
 	})
 }
 
@@ -39,11 +44,11 @@ type WebFetch struct{}
 
 func (WebFetch) Name() string { return "web_fetch" }
 func (WebFetch) Description() string {
-	return "Read a web page as text. Give the url, and in prompt say what you are looking for."
+	return "Read a web page as text (http or https; local and private addresses are read directly, never through the search service). Long pages are cut at 20,000 characters and kept whole in a file named in the result."
 }
 func (WebFetch) Schema() map[string]any {
 	return schema([]string{"url"}, map[string]any{
-		"url":    prop("string", "The page to read (http or https)."),
+		"url":    map[string]any{"type": "string"},
 		"prompt": prop("string", "What to look for on the page."),
 	})
 }
@@ -61,15 +66,71 @@ func (WebFetch) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if u == "" {
 		return errResult("url is required")
 	}
-	text, source, err := env.Web.Fetch(ctx, u, 20000)
+	text, source, err := env.Web.Fetch(ctx, u, webFetchMax)
 	if err != nil {
+		// A page that answered with an error often says why: an API's
+		// error names the cause.
+		var page interface {
+			PageStatus() string
+			PageBody() string
+		}
+		if errors.As(err, &page) && strings.TrimSpace(page.PageBody()) != "" {
+			return Result{Content: page.PageStatus() + "\n\n" + cutChars(strings.TrimSpace(page.PageBody()), webErrorShow),
+				Display: firstLine(u, 70) + " · " + page.PageStatus(), IsError: true}
+		}
 		return errResult("cannot read %s: %v", u, err)
 	}
+	size := len(text)
+	text = keepWholePage(env, text)
 	head := ""
 	if p := strings.TrimSpace(str(args, "prompt")); p != "" {
 		head = "Looking for: " + p + "\n\n"
 	}
-	return Result{Content: head + text, Display: fmt.Sprintf("%s · %d KB · %s", firstLine(u, 70), len(text)>>10, sourceName(source))}
+	return Result{Content: head + text, Display: fmt.Sprintf("%s · %d KB · %s", firstLine(u, 70), size>>10, sourceName(source))}
+}
+
+const (
+	webFetchMax  = 200000 // characters asked of the web service
+	webShow      = 20000  // characters of a page the model is given
+	webErrorShow = 4000   // characters of an error page the model is given
+)
+
+// keepWholePage cuts a long page to webShow characters and keeps the whole
+// of it in a file, named at the end of the cut text, which the model can
+// read on in.
+func keepWholePage(env *Env, text string) string {
+	n := utf8.RuneCountInString(text)
+	if n <= webShow {
+		return text
+	}
+	cut := cutChars(text, webShow)
+	rest := n - utf8.RuneCountInString(cut)
+	dir := env.TmpDir
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	f := filepath.Join(dir, fmt.Sprintf("web-%d.md", time.Now().UnixNano()))
+	if os.MkdirAll(dir, 0o700) != nil || os.WriteFile(f, []byte(text), 0o600) != nil {
+		return fmt.Sprintf("%s\n\n[cut: %d more characters]", cut, rest)
+	}
+	return fmt.Sprintf("%s\n\n[cut: %d more characters; the whole page is in %s: read_file it with offset, or grep_search it]", cut, rest, f)
+}
+
+// cutChars is at most n characters of s, ending at a line or a word where
+// one is near.
+func cutChars(s string, n int) string {
+	i := 0
+	for pos := range s {
+		if i == n {
+			cut := s[:pos]
+			if j := strings.LastIndexAny(cut, "\n "); j > len(cut)-200 && j > 0 {
+				cut = cut[:j]
+			}
+			return strings.TrimRight(cut, " \t\n")
+		}
+		i++
+	}
+	return s
 }
 
 func sourceName(s string) string {

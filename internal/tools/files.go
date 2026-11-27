@@ -1,9 +1,9 @@
 package tools
 
 import (
-	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -12,6 +12,8 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -22,7 +24,7 @@ type ReadFile struct{}
 
 func (ReadFile) Name() string { return "read_file" }
 func (ReadFile) Description() string {
-	return "Read a file: text with line numbers, or an image. Use offset and limit for large files."
+	return "Read a file: text with line numbers, or an image; PDFs as text when pdftotext is installed (offset and limit count pages). Use offset and limit for large files. edit and write_file need the file read with this tool first; what cat, sed or grep printed in the shell does not count."
 }
 func (ReadFile) Schema() map[string]any {
 	return schema([]string{"file_path"}, map[string]any{
@@ -41,7 +43,7 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return errResult("cannot read %s: %v", Rel(env.Root, p), err)
 	}
 	if fi.IsDir() {
-		return errResult("%s is a folder; use glob to list files", Rel(env.Root, p))
+		return listFolder(env, p)
 	}
 	if m, ok := imageExt[strings.ToLower(filepath.Ext(p))]; ok {
 		b, err := os.ReadFile(p)
@@ -55,7 +57,7 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return Result{Content: fmt.Sprintf("Image %s (%d KB) attached.", Rel(env.Root, p), len(b)>>10), Images: []Image{{MIME: m, Data: b, Note: Rel(env.Root, p)}}, Display: fmt.Sprintf("%s · image", Rel(env.Root, p))}
 	}
 	if strings.ToLower(filepath.Ext(p)) == ".pdf" {
-		return errResult("reading PDF files is not supported yet")
+		return readPDF(ctx, env, p, args)
 	}
 	f, err := os.Open(p)
 	if err != nil {
@@ -78,28 +80,37 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return errResult("cannot read %s: %v", Rel(env.Root, p), err)
 	}
 	var out strings.Builder
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
 	line, shown, total := 0, 0, 0
 	binary := false
-	for sc.Scan() {
+	var nb *notebookScan
+	if strings.ToLower(filepath.Ext(p)) == ".ipynb" {
+		nb = &notebookScan{}
+	}
+	lr := newLineReader(f, 64<<10, nb)
+	for lr.Scan() {
 		total++
-		t := sc.Text()
-		if line == 0 && bytes.IndexByte([]byte(t), 0) >= 0 {
+		if line == 0 && lr.nul {
 			binary = true
 			break
 		}
 		if line >= offset && shown < limit && out.Len() < readMaxChars {
-			if len(t) > 2000 {
-				t = cutBytes(t, 2000) + " [line cut]"
+			t := string(lr.line)
+			if len(t) > lineShow {
+				t = cutBytes(t, lineShow) + " [line cut]"
 			}
 			fmt.Fprintf(&out, "%d\t%s\n", line+1, t)
 			shown++
 		}
 		line++
 	}
+	if err := lr.Err(); err != nil {
+		return errResult("cannot read %s: %v", Rel(env.Root, p), err)
+	}
 	if binary {
 		return errResult("%s looks like a binary file", Rel(env.Root, p))
+	}
+	if total > 0 && offset >= total {
+		return errResult("offset %d is past the end: %s has %d lines (offset is 0-based)", offset, Rel(env.Root, p), total)
 	}
 	env.State.MarkRead(p)
 	if env.Warm != nil {
@@ -111,7 +122,15 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if offset+shown < total {
 		fmt.Fprintf(&out, "\n[showing lines %d-%d of %d; use offset to read more]\n", offset+1, offset+shown, total)
 	}
-	return Result{Content: out.String(), Display: fmt.Sprintf("%s · %d line%s", Rel(env.Root, p), shown, plural(shown))}
+	content := out.String()
+	if nb != nil && nb.omitted > 0 {
+		content = notebookNote + "\n\n" + content
+	}
+	display := fmt.Sprintf("%s · %d line%s", Rel(env.Root, p), shown, plural(shown))
+	if offset > 0 || offset+shown < total {
+		display = fmt.Sprintf("%s · lines %d-%d of %d", Rel(env.Root, p), offset+1, offset+shown, total)
+	}
+	return Result{Content: content, Display: display}
 }
 
 // readMaxChars is about where read_file stops; the note at the end says
@@ -124,7 +143,7 @@ type WriteFile struct{}
 
 func (WriteFile) Name() string { return "write_file" }
 func (WriteFile) Description() string {
-	return "Create a file or replace all of it. Read an existing file first; prefer edit for changes."
+	return "Create a file or replace all of it. Read an existing file with read_file first (a shell cat does not count); prefer edit for changes."
 }
 func (WriteFile) Schema() map[string]any {
 	return schema([]string{"file_path", "content"}, map[string]any{
@@ -135,7 +154,11 @@ func (WriteFile) Schema() map[string]any {
 
 func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	p := Resolve(env.Root, str(args, "file_path"))
-	if r, held := heldByPhase(env, p); held {
+	real, scratch, linked := scratchPath(env, p)
+	if r, refused := scratchOnly(env, scratch); refused {
+		return r
+	}
+	if r, held := heldByPhase(env, p, real, scratch, linked); held {
 		return r
 	}
 	content := str(args, "content")
@@ -144,11 +167,15 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	if exists {
 		read, unchanged := env.State.ReadUnchanged(p)
 		if !read {
-			return errResult("%s already exists; read it with read_file before replacing it", Rel(env.Root, p))
+			return errResult("%s already exists; read it with read_file before replacing it (cat in the shell does not count); to change part of it, use edit", Rel(env.Root, p))
 		}
 		if !unchanged {
 			return errResult("%s changed since you read it; read it again before writing", Rel(env.Root, p))
 		}
+		if strings.ToLower(filepath.Ext(p)) == ".ipynb" && writesOmitted(old, content) {
+			return errResult("%s: the content holds the markers read_file shows in place of long outputs, so writing it would delete those outputs; change cells with edit instead", Rel(env.Root, p))
+		}
+		content = keepLineEnds(old, content)
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return errResult("cannot create folder: %v", err)
@@ -161,7 +188,7 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		return errResult("cannot write %s: %v", Rel(env.Root, p), err)
 	}
 	env.State.MarkRead(p)
-	if !IsPlanFile(env.Root, p) && !IsCheckFile(env.Root, p) { // a plan or a check script is not code to check
+	if !scratch && !readOnlyRole(env) && !IsPlanFile(env.Root, p) && !IsCheckFile(env.Root, p) { // a throwaway file, a plan or a check script is not code to check
 		env.State.MarkChanged(p)
 	}
 	lines := strings.Count(content, "\n")
@@ -176,25 +203,110 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		Change: &FileChange{Path: p, Old: old, New: []byte(content)}})
 }
 
-// withProblems adds what the file's language server reports after a change:
-// the problem lines for the model and their number on screen.
+// keepLineEnds is the content write_file writes over old. read_file shows
+// no Windows line ends (git's autocrlf, an editor on Windows), so the
+// content comes without them: a file that has them keeps them, and only
+// the lines that changed differ.
+func keepLineEnds(old []byte, content string) string {
+	if !strings.Contains(content, "\r") && bytes.Count(old, []byte("\r\n"))*2 > bytes.Count(old, []byte("\n")) {
+		return strings.ReplaceAll(content, "\n", "\r\n")
+	}
+	return content
+}
+
+// withProblems adds what the formatter did and what the file's language
+// server reports after a change: the problem lines for the model and their
+// number on screen.
 func withProblems(ctx context.Context, env *Env, path string, r Result) Result {
-	if env.Format && !r.IsError && !IsPlanFile(env.Root, path) && !IsCheckFile(env.Root, path) {
-		name, changed, err := formatFile(ctx, env, path)
-		switch {
-		case err != nil:
-			r.Content += "\n\n" + err.Error()
-		case changed:
-			now, _ := os.ReadFile(path)
-			env.State.MarkRead(path)
-			if r.Change != nil {
-				r.Change.New = now
-				r.Diff = lineDiff(r.Change.Old, now, 1)
-			}
-			r.Content += "\n\nFormatted with " + name + ", which changed its layout: read the lines again before editing them."
-			r.Display += " · " + name
+	f := formatAfterChange(ctx, env, path, &r)
+	r.Content += f.note(nil)
+	return withDiagnostics(ctx, env, path, r)
+}
+
+// formatChange is what the formatter did to a file after a change.
+type formatChange struct {
+	name string   // the formatter, when it changed the file's layout
+	runs [][2]int // the lines it changed, first and last from 1, as the file is now
+	err  error    // why it could not run
+}
+
+// formatAfterChange runs the formatter on path after the change r made,
+// where formatting after edits is on, and brings r's change and diff up to
+// the file as the formatter left it.
+func formatAfterChange(ctx context.Context, env *Env, path string, r *Result) formatChange {
+	if !env.Format || r.IsError || IsPlanFile(env.Root, path) || IsCheckFile(env.Root, path) {
+		return formatChange{}
+	}
+	// The formatted file counts as read only if the file did before:
+	// an edit of a file never read with read_file leaves it unread.
+	_, fresh := env.State.ReadUnchanged(path)
+	name, changed, err := formatFile(ctx, env, path)
+	if err != nil {
+		return formatChange{err: err}
+	}
+	if !changed {
+		return formatChange{}
+	}
+	now, _ := os.ReadFile(path)
+	if fresh {
+		env.State.MarkRead(path)
+	}
+	f := formatChange{name: name}
+	if r.Change != nil {
+		f.runs = changedLines(r.Change.New, now)
+		r.Change.New = now
+		r.Diff = lineDiff(r.Change.Old, now, 1)
+	}
+	r.Display += " · " + name
+	return f
+}
+
+// note tells the model what the formatter did. The lines it changed are to
+// be read again before the next edit, unless the result shows them all as
+// the formatter left them: shown is the lines it shows, each range [lo, hi)
+// counted from 0.
+func (f formatChange) note(shown [][2]int) string {
+	switch {
+	case f.err != nil:
+		return "\n\n" + f.err.Error()
+	case f.name == "":
+		return ""
+	case len(f.runs) > 0 && allShown(f.runs, shown):
+		return "\n\nFormatted with " + f.name + ", which changed its layout; the lines above are as it left them."
+	}
+	where := "the lines again before editing them"
+	if len(f.runs) > 0 {
+		a, b := f.runs[0][0], f.runs[len(f.runs)-1][1]
+		if a == b {
+			where = fmt.Sprintf("line %d again before editing it", a)
+		} else {
+			where = fmt.Sprintf("lines %d-%d again before editing them", a, b)
 		}
 	}
+	return "\n\nFormatted with " + f.name + ", which changed its layout: read " + where + "."
+}
+
+// allShown reports whether every line of runs (first and last, from 1) is
+// in one of the ranges shown ([lo, hi), from 0).
+func allShown(runs, shown [][2]int) bool {
+	for _, r := range runs {
+		in := false
+		for _, s := range shown {
+			if s[0] < r[0] && r[1] <= s[1] {
+				in = true
+				break
+			}
+		}
+		if !in {
+			return false
+		}
+	}
+	return true
+}
+
+// withDiagnostics adds what the file's language server reports after a
+// change: the problem lines for the model and their number on screen.
+func withDiagnostics(ctx context.Context, env *Env, path string, r Result) Result {
 	if env.Diagnose == nil || r.IsError {
 		return r
 	}
@@ -219,17 +331,17 @@ type Edit struct{}
 
 func (Edit) Name() string { return "edit" }
 func (Edit) Description() string {
-	return "Replace exact text in a file you have read. old_string must match exactly, indentation included, and only once unless replace_all. For several changes to one file, give edits instead: a list of {old_string, new_string, replace_all}, applied in order, all or none. An empty old_string creates a new file."
+	return "Replace exact text in a file you have read with read_file (a cat in the shell does not count). old_string must match exactly, indentation included (copy it from read_file output, without the line numbers), and only once unless replace_all. For several changes to one file, give edits instead: a list of {old_string, new_string, replace_all}, applied in order, all or none. An empty old_string creates a new file."
 }
 func (Edit) Schema() map[string]any {
 	return schema([]string{"file_path"}, map[string]any{
 		"file_path":   prop("string", "Absolute, or relative to the project."),
-		"old_string":  prop("string", "The exact text to replace."),
-		"new_string":  prop("string", "The replacement text."),
+		"old_string":  map[string]any{"type": "string"},
+		"new_string":  map[string]any{"type": "string"},
 		"replace_all": prop("boolean", "Replace every match."),
 		"edits": map[string]any{
 			"type":        "array",
-			"description": "Several changes to this file, applied in order; all or none. Instead of old_string and new_string.",
+			"description": "Changes to the one file named by file_path, instead of old_string and new_string (leave those out).",
 			"items": map[string]any{"type": "object", "properties": map[string]any{
 				"old_string":  map[string]any{"type": "string"},
 				"new_string":  map[string]any{"type": "string"},
@@ -241,14 +353,25 @@ func (Edit) Schema() map[string]any {
 
 func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	p := Resolve(env.Root, str(args, "file_path"))
-	if r, held := heldByPhase(env, p); held {
-		return r
-	}
 	list := EditList(args)
 	if len(list) == 0 {
 		return errResult("give old_string and new_string, or edits: a list of them")
 	}
-	if len(list) == 1 && list[0].Old == "" {
+	create := len(list) == 1 && list[0].Old == ""
+	if !create {
+		// A file that is not there is a wrong path, whatever the phase.
+		if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
+			return errResult("%s does not exist: give the path of the file to change.", Rel(env.Root, p))
+		}
+	}
+	real, scratch, linked := scratchPath(env, p)
+	if r, refused := scratchOnly(env, scratch); refused {
+		return r
+	}
+	if r, held := heldByPhase(env, p, real, scratch, linked); held {
+		return r
+	}
+	if create {
 		if _, err := os.Stat(p); err == nil {
 			return errResult("%s already exists; give old_string to change it", Rel(env.Root, p))
 		}
@@ -258,15 +381,27 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if err != nil {
 		return errResult("cannot read %s: %v", Rel(env.Root, p), err)
 	}
-	read, unchanged := env.State.ReadUnchanged(p)
-	if !read {
-		return errResult("read %s with read_file before editing it", Rel(env.Root, p))
-	}
-	if !unchanged {
-		return errResult("%s changed since you read it; read it again before editing", Rel(env.Root, p))
-	}
 	rel := Rel(env.Root, p)
+	// A file not read with read_file, or changed since, may still be edited
+	// where each old_string is in it exactly, once: such an edit changes only
+	// the text the model quoted. Anything looser needs the file read first.
+	read, unchanged := env.State.ReadUnchanged(p)
+	stale := ""
+	switch {
+	case !read:
+		stale = fmt.Sprintf("read %s with read_file before editing it: Kyro tracks reads only through read_file (what cat, sed or grep printed in the shell does not count), and old_string does not match the file exactly", rel)
+	case !unchanged:
+		stale = fmt.Sprintf("%s changed since you read it; read it again before editing", rel)
+	}
 	s := string(b)
+	// earlier says whether edit i missed because an earlier edit of this
+	// call changed its text: it is in the file, but no longer in s.
+	earlier := func(i int, old string) bool {
+		return i > 0 && !strings.Contains(s, old) && strings.Contains(string(b), old)
+	}
+	earlierErr := func(i int) Result {
+		return errResult("edit %d of %d: its text was changed by an earlier edit of this call. Nothing was changed.", i+1, len(list))
+	}
 	total := 0
 	var hows []string
 	for i, e := range list {
@@ -284,8 +419,17 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		if e.Old == e.New {
 			return errResult("%sold_string and new_string are the same; nothing to change.%s", which, nothing)
 		}
-		out, n, how, err := applyEdit(s, e.Old, e.New, e.All, rel)
+		if stale != "" && (e.All || strings.Count(s, e.Old) != 1) {
+			if earlier(i, e.Old) {
+				return earlierErr(i)
+			}
+			return errResult("%s", stale)
+		}
+		out, n, how, err := applyEdit(s, e.Old, e.New, e.All, rel, string(b))
 		if err != nil {
+			if earlier(i, e.Old) {
+				return earlierErr(i)
+			}
 			return errResult("%s%v%s", which, err, nothing)
 		}
 		s = out
@@ -299,8 +443,10 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if err := os.WriteFile(p, []byte(out), fi.Mode().Perm()); err != nil {
 		return errResult("cannot write %s: %v", rel, err)
 	}
-	env.State.MarkRead(p)
-	if !IsPlanFile(env.Root, p) && !IsCheckFile(env.Root, p) {
+	if stale == "" {
+		env.State.MarkRead(p)
+	}
+	if !scratch && !readOnlyRole(env) && !IsPlanFile(env.Root, p) && !IsCheckFile(env.Root, p) {
 		env.State.MarkChanged(p)
 	}
 	add, del := diffCounts(b, []byte(out))
@@ -308,12 +454,264 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if len(hows) > 0 {
 		content += " Note: " + strings.Join(hows, "; ") + "."
 	}
-	return withProblems(ctx, env, p, Result{
+	res := Result{
 		Content: content,
 		Display: fmt.Sprintf("%s  +%d -%d", rel, add, del),
 		Diff:    lineDiff(b, []byte(out), 1),
 		Change:  &FileChange{Path: p, Old: b, New: []byte(out)},
-	})
+	}
+	// The lines shown are the file as it is now, after the formatter, so
+	// its note asks for a read only of changed lines that are not shown.
+	f := formatAfterChange(ctx, env, p, &res)
+	lines, shown := editedLines(b, res.Change.New)
+	res.Content += lines + f.note(shown)
+	return withDiagnostics(ctx, env, p, res)
+}
+
+// editedShow is the most lines an edit result shows of the file as it is
+// now; a larger change gives only its line range.
+const editedShow = 15
+
+// editedLines shows the lines an edit changed as they are now, each run
+// with a line around it, numbered as read_file numbers them, so the next
+// edit needs no read; shown is those lines, each range [lo, hi) counted
+// from 0. A large change gives where it is instead, and shows none.
+func editedLines(old, now []byte) (text string, shown [][2]int) {
+	runs, add, del := changedRuns(old, now)
+	nl := splitLines(now)
+	if len(runs) == 0 || len(nl) == 0 {
+		return "", nil
+	}
+	// Each run with its context, runs that touch merged into one.
+	for _, r := range runs {
+		lo, hi := max(0, r[0]-1), min(len(nl), r[1]+1)
+		if k := len(shown) - 1; k >= 0 && lo <= shown[k][1] {
+			shown[k][1] = max(shown[k][1], hi)
+			continue
+		}
+		shown = append(shown, [2]int{lo, hi})
+	}
+	count := 0
+	for _, r := range shown {
+		count += r[1] - r[0]
+	}
+	first, last := shown[0][0]+1, shown[len(shown)-1][1]
+	var b strings.Builder
+	for _, r := range shown {
+		if r[1] <= r[0] {
+			continue
+		}
+		if r[1]-r[0] == 1 {
+			fmt.Fprintf(&b, "\n\nLine %d now:", r[0]+1)
+		} else {
+			fmt.Fprintf(&b, "\n\nLines %d-%d now:", r[0]+1, r[1])
+		}
+		for i := r[0]; i < r[1]; i++ {
+			t := strings.TrimSuffix(nl[i], "\r")
+			if len(t) > 2000 {
+				t = cutBytes(t, 2000) + " [line cut]"
+			}
+			fmt.Fprintf(&b, "\n%d\t%s", i+1, t)
+		}
+	}
+	if count <= editedShow && b.Len() <= 3000 {
+		return b.String(), shown
+	}
+	n := max(add, del)
+	return fmt.Sprintf(" (%d line%s changed, lines %d-%d; read_file them to see them)", n, plural(n), first, last), nil
+}
+
+// changedRuns lists where now differs from old: each run of changed lines
+// as a range [lo, hi) of the lines of now (empty where lines were only
+// removed), and how many lines were added and removed in all.
+func changedRuns(old, now []byte) (runs [][2]int, add, del int) {
+	ops := diffOps(splitLines(old), splitLines(now))
+	for k := 0; k < len(ops); {
+		if ops[k].kind == ' ' {
+			k++
+			continue
+		}
+		lo := ops[k].b
+		hi := lo
+		for ; k < len(ops) && ops[k].kind != ' '; k++ {
+			if ops[k].kind == '+' {
+				hi = max(hi, ops[k].b+1)
+				add++
+			} else {
+				del++
+			}
+		}
+		runs = append(runs, [2]int{lo, hi})
+	}
+	return runs, add, del
+}
+
+// changedLines is each run of lines of now that differ from old, as its
+// first and last line from 1. Where lines were only removed, the run is the
+// line after the gap, or the last line.
+func changedLines(old, now []byte) [][2]int {
+	runs, _, _ := changedRuns(old, now)
+	n := len(splitLines(now))
+	if n == 0 {
+		return nil
+	}
+	out := make([][2]int, 0, len(runs))
+	for _, r := range runs {
+		out = append(out, [2]int{min(r[0]+1, n), min(max(r[1], r[0]+1), n)})
+	}
+	return out
+}
+
+// readOnlyRole reports whether the tools run for a subagent whose work
+// changes nothing in the project: a reviewer, a critic or an explorer.
+func readOnlyRole(env *Env) bool {
+	switch env.Sub {
+	case "reviewer", "critic", "explorer":
+		return true
+	}
+	return false
+}
+
+// scratchOnly refuses a write or an edit by a reviewer, critic or explorer
+// anywhere but the scratch folder, judged where the path really leads:
+// they write throwaway scripts there, and change nothing in the project.
+func scratchOnly(env *Env, scratch bool) (Result, bool) {
+	if !readOnlyRole(env) || scratch {
+		return Result{}, false
+	}
+	return errResult("the %s changes nothing in the project; write throwaway files under $KYRO_TMP", env.Sub), true
+}
+
+// scratchPath says whether p is a throwaway file in Kyro's scratch folder
+// ($KYRO_TMP), judged on real: p with every link on its way followed, as
+// far as it exists. A link in the scratch folder can lead into the
+// project, so the path as written proves nothing. Nor does a file with
+// other names (a hard link, made by ln, cp -l or uv): a write to it
+// changes the file under each name, and one of them may be in the
+// project. linked says that is why a file in the scratch folder is not
+// scratch.
+func scratchPath(env *Env, p string) (real string, ok, linked bool) {
+	real, known := realFilePath(p)
+	if !known {
+		return p, false, false
+	}
+	scratch, err := filepath.EvalSymlinks(ScratchDir(env))
+	if err != nil || !within(scratch, real) {
+		return real, false, false
+	}
+	if fi, err := os.Stat(real); err == nil && fi.Mode().IsRegular() && linkCount(real, fi) > 1 {
+		return real, false, true
+	}
+	return real, true, false
+}
+
+// within reports whether p is dir or inside it; both are clean paths.
+func within(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// realFilePath is p with every link on its way followed, one part at a
+// time as the system follows them when the file is opened: a ".." in a
+// link's target goes up from where the link leads, not from where the link
+// is, so the target is never tidied as text. A link that leads nowhere is
+// followed to where it points, since a write through it lands there, and
+// the parts not there yet are joined on as written. known is false when p
+// cannot be followed (a loop of links, a folder that cannot be read, a ".."
+// past a part that is not there, a Windows target with a "..", or with a
+// drive but no folder or a folder but no drive).
+func realFilePath(p string) (real string, known bool) {
+	p = filepath.Clean(p)
+	if !filepath.IsAbs(p) {
+		return p, false
+	}
+	vol := filepath.VolumeName(p)
+	dest := vol + string(filepath.Separator) // no links in it, ever
+	todo := pathParts(p[len(vol):])
+	for links := 0; len(todo) > 0; {
+		part := todo[0]
+		todo = todo[1:]
+		switch part {
+		case ".":
+			continue
+		case "..":
+			dest = filepath.Dir(dest) // dest has no links, so this is where ".." leads
+			continue
+		}
+		next := filepath.Join(dest, part)
+		fi, err := os.Lstat(next)
+		if errors.Is(err, fs.ErrNotExist) {
+			// Not there yet: a write makes it as written, and nothing can
+			// be opened through a ".." under a folder that is not there.
+			for _, r := range todo {
+				if r == ".." {
+					return p, false
+				}
+			}
+			return filepath.Join(append([]string{longPath(dest), part}, todo...)...), true
+		}
+		if err != nil {
+			return p, false
+		}
+		if fi.Mode()&fs.ModeSymlink == 0 {
+			if !fi.IsDir() && len(todo) > 0 {
+				return p, false // a file on the way: nothing is opened under it
+			}
+			dest = next
+			continue
+		}
+		if links++; links > 255 {
+			return p, false
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return p, false
+		}
+		switch {
+		case runtime.GOOS == "windows" && slices.Contains(pathParts(target), ".."):
+			// Windows may take a ".." in a target as text, from the
+			// link's path as opened, rather than from where it leads.
+			return p, false
+		case filepath.IsAbs(target):
+			v := filepath.VolumeName(target)
+			dest, target = v+string(filepath.Separator), target[len(v):]
+		case filepath.VolumeName(target) != "" || target != "" && os.IsPathSeparator(target[0]):
+			// Windows: where `C:x` or `\x` leads depends on the current
+			// drive or folder.
+			return p, false
+		}
+		// A relative target goes on from the link's folder, which is dest.
+		todo = append(pathParts(target), todo...)
+	}
+	return longPath(dest), true
+}
+
+// pathParts splits p at its separators, leaving out empty parts.
+func pathParts(p string) []string {
+	return strings.FieldsFunc(p, func(r rune) bool { return r < 0x80 && os.IsPathSeparator(uint8(r)) })
+}
+
+// longPath is dest, a path that is there with no links in it, spelt as
+// filepath.EvalSymlinks spells it: on Windows, with each name's own case
+// and its long form for a short one (RUNNER~1), as the scratch folder is
+// compared.
+func longPath(dest string) string {
+	if r, err := filepath.EvalSymlinks(dest); err == nil {
+		return r
+	}
+	return dest
+}
+
+// inRoot is real, a path with its links followed, spelt from the project
+// root as Kyro has it when it is inside the project: the plan and check
+// file tests compare paths with that spelling.
+func inRoot(env *Env, real string) string {
+	root, err := filepath.EvalSymlinks(env.Root)
+	if err != nil || !within(root, real) {
+		return real
+	}
+	rel, _ := filepath.Rel(root, real)
+	return filepath.Join(env.Root, rel)
 }
 
 // diffCounts counts the lines really added and removed between two versions.
@@ -472,7 +870,7 @@ type Glob struct{}
 
 func (Glob) Name() string { return "glob" }
 func (Glob) Description() string {
-	return "Find files by pattern, e.g. **/*.go. Newest first, at most 100. Skips .git, node_modules and the like."
+	return "Find files by pattern, e.g. **/*.go. Newest first, at most 100. Skips .git, node_modules and the like, and git-ignored files (they are listed only when nothing else matches)."
 }
 func (Glob) Schema() map[string]any {
 	return schema([]string{"pattern"}, map[string]any{
@@ -482,13 +880,17 @@ func (Glob) Schema() map[string]any {
 }
 
 // SkipDirs are folders search tools never walk into.
-var SkipDirs = map[string]bool{".git": true, "node_modules": true, ".venv": true, "venv": true, "__pycache__": true, ".next": true, ".nuxt": true, "dist": false, "target": true, ".cache": true, ".idea": true, ".vscode": false, "vendor": false, ".kyro": false, ".svn": true, ".hg": true}
+var SkipDirs = map[string]bool{".git": true, "node_modules": true, ".venv": true, "venv": true, "__pycache__": true, ".next": true, ".nuxt": true, "dist": false, "target": true, ".cache": true, ".idea": true, ".vscode": false, "vendor": false, ".kyro": false, ".svn": true, ".hg": true,
+	".tox": true, ".mypy_cache": true, ".pytest_cache": true, ".ruff_cache": true, ".gradle": true}
 
 func (Glob) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	base := Resolve(env.Root, str(args, "path"))
 	pat := str(args, "pattern")
 	if pat == "" {
 		return errResult("pattern is required")
+	}
+	if r, bad := missingPath(env, args, base); bad {
+		return r
 	}
 	re, err := globRegexp(pat)
 	if err != nil {
@@ -498,31 +900,52 @@ func (Glob) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		path string
 		mod  int64
 	}
-	var hits []hit
-	filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if d.IsDir() {
-			if p != base && SkipDirs[d.Name()] {
-				return filepath.SkipDir
+	// walk lists the files that match, leaving out the folders search
+	// tools skip and, with an ignorer, what the ignore files leave out.
+	// Hidden files and folders are kept: .github/workflows must match.
+	walk := func(ig *ignorer) []hit {
+		var hits []hit
+		filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if d.IsDir() {
+				if p == base {
+					return nil
+				}
+				if SkipDirs[d.Name()] || ig.ignored(p, true) {
+					return filepath.SkipDir
+				}
+				ig.enter(p)
+				return nil
+			}
+			if ig.ignored(p, false) {
+				return nil
+			}
+			rel, _ := filepath.Rel(base, p)
+			rel = filepath.ToSlash(rel)
+			if re.MatchString(rel) || (!strings.Contains(pat, "/") && re.MatchString(filepath.Base(rel))) {
+				var mod int64
+				if fi, err := d.Info(); err == nil {
+					mod = fi.ModTime().UnixNano()
+				}
+				hits = append(hits, hit{p, mod})
 			}
 			return nil
-		}
-		rel, _ := filepath.Rel(base, p)
-		rel = filepath.ToSlash(rel)
-		if re.MatchString(rel) || (!strings.Contains(pat, "/") && re.MatchString(filepath.Base(rel))) {
-			var mod int64
-			if fi, err := d.Info(); err == nil {
-				mod = fi.ModTime().UnixNano()
-			}
-			hits = append(hits, hit{p, mod})
-		}
-		return nil
-	})
+		})
+		return hits
+	}
+	hits := walk(newIgnorer(base))
+	ignored := false
+	if len(hits) == 0 {
+		// Build output and caches are git-ignored; when nothing else
+		// matches they are what was asked for.
+		hits = walk(nil)
+		ignored = len(hits) > 0
+	}
 	sort.Slice(hits, func(i, j int) bool { return hits[i].mod > hits[j].mod })
 	total := len(hits)
 	if len(hits) > 100 {
@@ -532,6 +955,9 @@ func (Glob) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return Result{Content: "No files match " + pat, Display: "no matches"}
 	}
 	var out strings.Builder
+	if ignored {
+		out.WriteString("No tracked files match; these git-ignored ones do:\n")
+	}
 	for _, h := range hits {
 		out.WriteString(Rel(env.Root, h.path))
 		out.WriteByte('\n')
@@ -539,7 +965,97 @@ func (Glob) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if total > 100 {
 		fmt.Fprintf(&out, "[%d more not shown; narrow the pattern]\n", total-100)
 	}
-	return Result{Content: out.String(), Display: fmt.Sprintf("%s · %d files", pat, total)}
+	display := pat + " · " + countText(total, "file", "files")
+	if ignored {
+		display = pat + " · " + countText(total, "git-ignored file", "git-ignored files")
+	}
+	return Result{Content: out.String(), Display: display}
+}
+
+// folderShow is the most entries read_file lists of a folder.
+const folderShow = 200
+
+// listFolder is read_file's answer for a folder: its folders first, then
+// its files with their sizes, leaving out what glob skips. Nothing in it
+// counts as read.
+func listFolder(env *Env, dir string) Result {
+	rel := Rel(env.Root, dir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return errResult("cannot list %s: %v", rel, err)
+	}
+	ig := newIgnorer(dir)
+	type entry struct {
+		name string
+		dir  bool
+		size int64
+		link bool
+	}
+	var list []entry
+	left := 0
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		fi, err := os.Stat(p) // a link is listed as what it leads to
+		if err != nil {
+			fi, err = os.Lstat(p)
+			if err != nil {
+				continue
+			}
+		}
+		isDir := fi.IsDir()
+		if isDir && SkipDirs[e.Name()] || ig.ignored(p, isDir) {
+			left++
+			continue
+		}
+		list = append(list, entry{e.Name(), isDir, fi.Size(), e.Type()&fs.ModeSymlink != 0})
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].dir != list[j].dir {
+			return list[i].dir
+		}
+		return list[i].name < list[j].name
+	})
+	name := strings.TrimSuffix(filepath.ToSlash(rel), "/") + "/"
+	count := countText(len(list), "entry", "entries")
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s is a folder holding %s:\n", name, count)
+	for i, e := range list {
+		if i == folderShow {
+			fmt.Fprintf(&b, "[%d more not shown; use glob]\n", len(list)-folderShow)
+			break
+		}
+		line := e.name
+		if e.dir {
+			line += "/"
+		}
+		if e.link {
+			line += " (link)"
+		}
+		if !e.dir {
+			line += "  " + sizeText(e.size)
+		}
+		b.WriteString(line + "\n")
+	}
+	if len(list) == 0 {
+		b.WriteString("(nothing)\n")
+	}
+	if left > 0 {
+		fmt.Fprintf(&b, "[%d left out: folders search tools skip, and git-ignored files]\n", left)
+	}
+	return Result{Content: b.String(), Display: filepath.ToSlash(rel) + " · folder · " + count}
+}
+
+// sizeText writes a file size the short way: 812 B, 4.2 KB, 1.3 MB.
+func sizeText(n int64) string {
+	switch {
+	case n < 1000:
+		return fmt.Sprintf("%d B", n)
+	case n < 1000*1000:
+		return fmt.Sprintf("%.1f KB", float64(n)/1000)
+	case n < 1000*1000*1000:
+		return fmt.Sprintf("%.1f MB", float64(n)/1e6)
+	}
+	return fmt.Sprintf("%.1f GB", float64(n)/1e9)
 }
 
 // GlobMatch reports whether a slash-separated path relative to the project

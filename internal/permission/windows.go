@@ -61,14 +61,6 @@ func isAbsPath(p string) bool {
 func lstatPath(p string) (os.FileInfo, error) { return os.Lstat(nativePath(p)) }
 func statPath(p string) (os.FileInfo, error)  { return os.Stat(nativePath(p)) }
 
-func evalLinks(p string) (string, error) {
-	r, err := filepath.EvalSymlinks(nativePath(p))
-	if err != nil || hostOS != "windows" {
-		return r, err
-	}
-	return winCanon(r), nil
-}
-
 func readLink(p string) (string, error) {
 	r, err := os.Readlink(nativePath(p))
 	if err != nil || hostOS != "windows" {
@@ -77,15 +69,34 @@ func readLink(p string) (string, error) {
 	return winCanon(r), nil
 }
 
-// globPaths lists what a glob matches now, as paths are compared here.
-func globPaths(pattern string) []string {
-	m, _ := filepath.Glob(nativePath(pattern))
-	if hostOS == "windows" {
-		for i := range m {
-			m[i] = winCanon(m[i])
+// globPaths lists what an absolute glob matches now, as paths are compared
+// here. It matches a part at a time, each folder it reads and each match
+// counting as a step (see spend): through links to folders, a pattern of
+// a few parts may reach millions of paths.
+func (cl *classifier) globPaths(pattern string) []string {
+	parts := strings.Split(pattern, "/")
+	found := []string{parts[0]}
+	for i, part := range parts[1:] {
+		if !hasGlob(part) && i < len(parts)-2 {
+			for j := range found {
+				found[j] += "/" + part
+			}
+			continue
 		}
+		var next []string
+		for _, f := range found {
+			m, _ := filepath.Glob(nativePath(f + "/" + part))
+			cl.spend(len(m) + 1)
+			for _, p := range m {
+				if hostOS == "windows" {
+					p = winCanon(p)
+				}
+				next = append(next, p)
+			}
+		}
+		found = next
 	}
-	return m
+	return found
 }
 
 // Folders whose loss breaks Windows, under any drive.
@@ -314,8 +325,8 @@ func (cl *classifier) winCriticalTarget(c string) bool {
 	if winCritical(c, cl.winHomes()...) || cl.pe.critical(c, true) {
 		return true
 	}
-	for _, m := range globPaths(c) {
-		if winCritical(winCanon(realPath(m)), cl.winHomes()...) {
+	for _, m := range cl.globPaths(c) {
+		if winCritical(winCanon(cl.pe.realPath(m)), cl.winHomes()...) {
 			return true
 		}
 	}
@@ -895,7 +906,7 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 		}
 		if !strings.HasPrefix(v, "-") && !strings.HasPrefix(v, "/") {
 			if strings.HasSuffix(strings.ToLower(v), ".ps1") {
-				return cl.scriptRun(arg{val: v, known: true}, cx)
+				return cl.scriptRun(arg{val: v, known: true}, cx, false)
 			}
 			cl.psScript(strings.Join(raws[i:], " "), cx)
 			return result{cat: CatShell}
@@ -924,10 +935,10 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 			return result{cat: CatUnclear}
 		case name == "f" || len(name) >= 2 && strings.HasPrefix("file", name):
 			if hasVal {
-				return cl.scriptRun(arg{val: v[strings.IndexByte(v, ':')+1:], known: true}, cx)
+				return cl.scriptRun(arg{val: v[strings.IndexByte(v, ':')+1:], known: true}, cx, false)
 			}
 			if i+1 < len(raws) {
-				return cl.scriptRun(arg{val: raws[i+1], known: true}, cx)
+				return cl.scriptRun(arg{val: raws[i+1], known: true}, cx, false)
 			}
 			return result{cat: CatShell}
 		case name == "wd" || len(name) >= 2 && strings.HasPrefix("workingdirectory", name):

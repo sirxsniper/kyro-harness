@@ -154,22 +154,16 @@ func benchRun(args []string) error {
 			sub = &sm
 		}
 	}
-	eff := s.Effort
-	if *effort != "" {
-		eff = *effort
-	}
-	sent := "" // the effort is only sent when the server offers it
-	for _, l := range main.Info.EffortLevels {
-		if l == eff {
-			sent = eff
-		}
+	eff, err := effortFor(s, *effort) // the flag, else the setting; checked like kyro --effort
+	if err != nil {
+		return err
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	fmt.Fprintf(os.Stderr, "Running %d tasks on %s, %d at once.\n", len(tasks), main.Info.ID, max(*par, 1))
 	res, err := bench.Run(ctx, tasks, bench.Options{
-		Model: main, Subagent: sub, Effort: sent, Subagents: s.Subagents(),
+		Model: main, Subagent: sub, Effort: eff, Subagents: s.Subagents(),
 		WorkDir: benchWorkDir(*work), Parallel: *par, Keep: *keep, Progress: os.Stderr,
 		Redact:    []string{main.Client.BaseURL, main.Client.APIKey},
 		GuidesOff: strings.EqualFold(*guides, "off"),
@@ -292,7 +286,7 @@ func benchSpeed(args []string) error {
 		Exe: exe, Runs: *runs, WorkDir: wd,
 		Tools: tools.NewRegistry(tools.All()...).Defs(nil),
 	}
-	o.System = agent.SystemPrompt(filepath.Join(os.TempDir(), "project"), tools.DefaultShell(), "", "", "", nil)
+	o.System = agent.SystemPrompt(filepath.Join(os.TempDir(), "project"), tools.DefaultShell(), "", "", "", nil, "")
 	s, err := config.Load()
 	if err == nil && len(s.Providers) > 0 {
 		o.Settings = config.SettingsPath()

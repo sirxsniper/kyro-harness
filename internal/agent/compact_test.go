@@ -333,6 +333,12 @@ func fakeBodies(replies []string, summaryReply string, bodies *[]map[string]json
 }
 
 func summaryRun(t *testing.T, summaryReply string) ([]map[string]json.RawMessage, *recUI) {
+	return summaryRunAt(t, summaryReply, []string{"low", "medium", "xhigh"}, "xhigh")
+}
+
+// summaryRunAt is summaryRun on a server listing levels, with the session
+// at effort.
+func summaryRunAt(t *testing.T, summaryReply string, levels []string, effort string) ([]map[string]json.RawMessage, *recUI) {
 	var bodies []map[string]json.RawMessage
 	srv := fakeBodies([]string{
 		call("read_file", map[string]string{"file_path": "a.txt"}),
@@ -343,8 +349,8 @@ func summaryRun(t *testing.T, summaryReply string) ([]map[string]json.RawMessage
 	t.Cleanup(srv.Close)
 	ui := &recUI{}
 	a, root := newTestAgent(t, srv.URL, permission.Auto, ui, true)
-	a.cfg.Main.Info.EffortLevels = []string{"low", "medium", "xhigh"}
-	a.SetEffort("xhigh")
+	a.cfg.Main.Info.EffortLevels = levels
+	a.SetEffort(effort)
 	a.SetContextLimit(16000) // the tool list alone is about 4k
 	for _, f := range []string{"a", "b", "c"} {
 		os.WriteFile(filepath.Join(root, f+".txt"), []byte("MARKER-"+f+"\n"+strings.Repeat(strings.Repeat(f+"-row ", 12)+"\n", 130)), 0o644)
@@ -423,6 +429,11 @@ func TestSummaryFallsBackToPlainText(t *testing.T) {
 	for _, b := range bodies {
 		if _, hasTools := b["tools"]; isSummary(b) && !hasTools {
 			plain = true
+			// It becomes the only record of the older work: it thinks at
+			// the session's level, not less.
+			if string(b["reasoning_effort"]) != `"xhigh"` {
+				t.Fatalf("the plain-text summary was asked at %s, not the session's xhigh", b["reasoning_effort"])
+			}
 		}
 	}
 	if !plain {
@@ -434,6 +445,23 @@ func TestSummaryFallsBackToPlainText(t *testing.T) {
 		}
 	}
 	t.Fatal("the plain-text summary must be used")
+}
+
+// A session that thinks not at all is never made to think by the fallback.
+func TestPlainTextSummaryKeepsThinkingOff(t *testing.T) {
+	bodies, _ := summaryRunAt(t, call("read_file", map[string]string{"file_path": "a.txt"}), []string{"none", "low", "medium", "xhigh"}, "none")
+	plain := false
+	for _, b := range bodies {
+		if _, hasTools := b["tools"]; isSummary(b) && !hasTools {
+			plain = true
+			if string(b["reasoning_effort"]) != `"none"` {
+				t.Fatalf("the plain-text summary was asked at %s, not the session's none", b["reasoning_effort"])
+			}
+		}
+	}
+	if !plain {
+		t.Fatal("no plain-text summary request after the tool call")
+	}
 }
 
 // The same long request as TestCompactionInsideOneLongRequest, but as the

@@ -118,6 +118,12 @@ func (s *Store) git(args ...string) (string, error) {
 
 // gitCtx runs git, stopping when ctx ends (Esc) or after gitTimeout.
 func (s *Store) gitCtx(parent context.Context, args ...string) (string, error) {
+	out, err := s.gitRaw(parent, args...)
+	return strings.TrimSpace(out), err
+}
+
+// gitRaw is gitCtx with the output exactly as git wrote it.
+func (s *Store) gitRaw(parent context.Context, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, gitTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir=" + s.dir, "--work-tree=" + s.root}, args...)...)
@@ -137,7 +143,7 @@ func (s *Store) gitCtx(parent context.Context, args ...string) (string, error) {
 		}
 		return "", errors.New(strings.TrimSpace(errb.String()))
 	}
-	return strings.TrimSpace(out.String()), nil
+	return out.String(), nil
 }
 
 // Tree returns an id for the current content of the project ("" if unknown).
@@ -305,6 +311,28 @@ func (s *Store) Changes(ctx context.Context, id string) ([]Change, error) {
 		cs = append(cs, c)
 	}
 	return cs, nil
+}
+
+// Diff is the patch from from (a snapshot or a tree id) to the files as
+// they are now: every change made since, by any means, and nothing that was
+// already there. Kyro's plans and check scripts (.kyro/plans/ and
+// .kyro/checks/) are left out: they describe the change and are not part of
+// it. So is .kyro/settings.local.json, the user's own rules for this
+// machine, which Kyro writes when the user always allows something. The
+// rest of .kyro/, such as the project's commands, skills and shared
+// settings, is the project's own and stays in. Every file is named a/X and
+// b/X whatever prefixes the user's own git settings ask for.
+func (s *Store) Diff(ctx context.Context, from string) (string, error) {
+	if !s.Available() || from == "" {
+		return "", errors.New("no snapshot")
+	}
+	tree := s.TreeCtx(ctx)
+	if tree == "" {
+		return "", errors.New("could not read the project files")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gitRaw(ctx, "diff", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", from, tree, "--", ".", ":(exclude).kyro/plans", ":(exclude).kyro/checks", ":(exclude).kyro/settings.local.json")
 }
 
 func atoi(s string) int {

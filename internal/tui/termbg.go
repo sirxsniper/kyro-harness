@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -12,25 +14,225 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/cancelreader"
+	"github.com/muesli/termenv"
 	"golang.org/x/term"
+
+	"github.com/sirxsniper/kyro-harness/internal/config"
 )
 
 var (
 	bgOnce sync.Once
 	typed  []byte // keys typed while the terminal was asked; handed to the screen
+
+	termMu     sync.Mutex
+	asked      bool   // the terminal was asked for its background at start
+	askedDark  bool   // and this is what it said
+	coloursAre string // how many colours are in use and why, for kyro doctor
 )
 
-// prepareTerminal settles whether the terminal is dark before anything is
-// drawn. Left to itself the style library asks the terminal and waits up to
-// five seconds for an answer, reading (and losing) whatever is typed
-// meanwhile; Kyro asks once and waits a fraction of a second at most.
-func prepareTerminal() {
-	bgOnce.Do(func() {
-		dark, rest := detectDark(400 * time.Millisecond)
-		lipgloss.SetHasDarkBackground(dark)
-		typed = rest
-	})
+// terminalPrefs gives the user's Colours and Background settings.
+var terminalPrefs = func() (colours, background string) {
+	s, err := config.Load()
+	if err != nil {
+		return "", ""
+	}
+	return s.Colours, s.Background
 }
+
+// prepareTerminal settles how many colours the terminal shows and whether
+// it is dark before anything is drawn. Left to itself the style library
+// asks the terminal and waits up to five seconds for an answer, reading
+// (and losing) whatever is typed meanwhile; Kyro asks once and waits a
+// fraction of a second at most.
+func prepareTerminal() { bgOnce.Do(startTerminal) }
+
+// askDark asks the terminal whether its background is dark, waiting up to
+// wait for the answer.
+var askDark = detectDark
+
+// startTerminal is prepareTerminal's work, done once. When the Background
+// setting chooses the shade the terminal is still asked, so that auto
+// chosen later in /settings has its answer; only KYRO_BACKGROUND, which
+// wins over the setting at any time, spares the question.
+func startTerminal() {
+	colours, background := terminalPrefs()
+	p, why := colourProfile(colours, os.Getenv, stdoutIsTerminal(), autoColours)
+	ran := false
+	ask := func() (bool, []byte) {
+		d, rest := askDark(400 * time.Millisecond)
+		ran, asked, askedDark = true, true, d
+		return d, rest
+	}
+	dark, rest := darkFor(background, os.Getenv, ask)
+	if _, env := chosenShade(os.Getenv("KYRO_BACKGROUND")); !ran && !env {
+		_, rest = ask()
+	}
+	termMu.Lock()
+	coloursAre = why
+	termMu.Unlock()
+	lipgloss.SetColorProfile(p)
+	lipgloss.SetHasDarkBackground(dark)
+	typed = rest
+	buildStyles()
+}
+
+// setColourMode sets how many colours Kyro draws with: "auto", "truecolor"
+// or "256" (KYRO_COLOURS still wins). The caller redraws the screen.
+func setColourMode(v string) {
+	prepareTerminal()
+	p, why := colourProfile(v, os.Getenv, stdoutIsTerminal(), autoColours)
+	termMu.Lock()
+	coloursAre = why
+	termMu.Unlock()
+	lipgloss.SetColorProfile(p)
+	buildStyles()
+}
+
+// setBackground sets whether the terminal's background is dark: "auto",
+// "dark" or "light" (KYRO_BACKGROUND still wins). The caller redraws the
+// screen.
+func setBackground(v string) {
+	prepareTerminal()
+	dark, _ := darkFor(v, os.Getenv, func() (bool, []byte) {
+		if asked {
+			return askedDark, nil
+		}
+		return darkFromColorFGBG(os.Getenv("COLORFGBG")), nil
+	})
+	lipgloss.SetHasDarkBackground(dark)
+	buildStyles()
+}
+
+// TerminalColours says how many colours Kyro draws with here and why, as
+// in "256 colours (TERM=xterm-256color, no COLORTERM)", and whether that is
+// true colour.
+func TerminalColours() (string, bool) {
+	prepareTerminal()
+	termMu.Lock()
+	defer termMu.Unlock()
+	return coloursAre, lipgloss.ColorProfile() == termenv.TrueColor
+}
+
+// darkFor settles whether the background is dark: KYRO_BACKGROUND first,
+// then the Background setting, then detect.
+func darkFor(setting string, getenv func(string) string, detect func() (bool, []byte)) (bool, []byte) {
+	for _, v := range []string{getenv("KYRO_BACKGROUND"), setting} {
+		if dark, ok := chosenShade(v); ok {
+			return dark, nil
+		}
+	}
+	return detect()
+}
+
+// chosenShade reads a Background value: whether it says dark, and whether
+// it says dark or light at all (auto and anything else do not).
+func chosenShade(v string) (dark, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "dark":
+		return true, true
+	case "light":
+		return false, true
+	}
+	return false, false
+}
+
+// colourProfile is how many colours to draw with for the Colours setting v,
+// and why: KYRO_COLOURS first, then the setting, then what the terminal
+// is found to show (auto). Output that is not a terminal gets what its
+// environment says unless a number of colours is chosen: no colour, or 16
+// with CLICOLOR_FORCE.
+func colourProfile(v string, getenv func(string) string, tty bool, auto func() (termenv.Profile, string)) (termenv.Profile, string) {
+	for _, c := range []struct{ v, from string }{{getenv("KYRO_COLOURS"), "KYRO_COLOURS=" + getenv("KYRO_COLOURS")}, {v, "/settings → Colours"}} {
+		switch strings.ToLower(strings.TrimSpace(c.v)) {
+		case "truecolor", "truecolour", "24bit":
+			return termenv.TrueColor, "true colour (" + c.from + ")"
+		case "256":
+			return termenv.ANSI256, "256 colours (" + c.from + ")"
+		}
+	}
+	if !tty {
+		if p := termenv.EnvColorProfile(); p != termenv.Ascii {
+			return p, "16 colours (CLICOLOR_FORCE, not a terminal)"
+		}
+		return termenv.Ascii, "no colour (not a terminal)"
+	}
+	return auto()
+}
+
+var autoOnce struct {
+	sync.Once
+	p   termenv.Profile
+	why string
+}
+
+// autoColours is what this terminal is found to show, worked out once.
+func autoColours() (termenv.Profile, string) {
+	autoOnce.Do(func() {
+		autoOnce.p, autoOnce.why = detectProfile(os.Getenv, termenv.EnvColorProfile(), tmuxFeatures)
+	})
+	return autoOnce.p, autoOnce.why
+}
+
+// detectProfile works out how many colours a terminal shows, starting from
+// what its environment says (env, which keeps NO_COLOR) and correcting what
+// that misses: ssh forwards TERM but not COLORTERM, iTerm2 names itself in
+// LC_TERMINAL, tmux can be asked, and a plain xterm or screen shows 256.
+func detectProfile(getenv func(string) string, env termenv.Profile, tmux func() string) (termenv.Profile, string) {
+	if getenv("NO_COLOR") != "" {
+		return termenv.Ascii, "no colour (NO_COLOR is set)"
+	}
+	t, ct := getenv("TERM"), getenv("COLORTERM")
+	termIs := "TERM=" + t
+	switch {
+	case t == "" && runtime.GOOS == "windows":
+		termIs = "Windows console"
+	case t == "":
+		termIs = "TERM is not set"
+	}
+	if env == termenv.TrueColor {
+		if ct != "" {
+			termIs = "COLORTERM=" + ct
+		}
+		return termenv.TrueColor, "true colour (" + termIs + ")"
+	}
+	because := termIs + ", no COLORTERM"
+	if ct != "" {
+		because = termIs + ", COLORTERM=" + ct
+	}
+	if getenv("LC_TERMINAL") == "iTerm2" {
+		return termenv.TrueColor, "true colour (LC_TERMINAL=iTerm2)"
+	}
+	if getenv("TMUX") != "" {
+		if strings.Contains(","+tmux()+",", ",RGB,") {
+			return termenv.TrueColor, "true colour (tmux reports RGB)"
+		}
+		return termenv.ANSI256, "256 colours (inside tmux, which does not report RGB)"
+	}
+	if (env == termenv.ANSI || env == termenv.Ascii) && (t == "xterm" || strings.HasPrefix(t, "screen")) {
+		return termenv.ANSI256, "256 colours (" + because + ")"
+	}
+	switch env {
+	case termenv.ANSI256:
+		return env, "256 colours (" + because + ")"
+	case termenv.ANSI:
+		return env, "16 colours (" + because + ")"
+	}
+	return env, "no colour (" + because + ")"
+}
+
+// tmuxFeatures asks the tmux Kyro runs in what the terminal outside it can
+// do, as a list like "RGB,title,256", waiting 300 ms at most.
+func tmuxFeatures() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "#{client_termfeatures}").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func stdoutIsTerminal() bool { return term.IsTerminal(int(os.Stdout.Fd())) }
 
 var (
 	cursorReply = regexp.MustCompile(`\x1b\[\d+;\d+R`)
@@ -44,11 +246,8 @@ var (
 // the first question still ends the wait at once). Unknown means dark. It
 // also returns whatever else was typed during the wait.
 func detectDark(wait time.Duration) (dark bool, rest []byte) {
-	if v := os.Getenv("COLORFGBG"); v != "" { // "foreground;background", ANSI colour numbers
-		f := strings.Split(v, ";")
-		if n, err := strconv.Atoi(f[len(f)-1]); err == nil {
-			return n < 7 || n == 8, nil
-		}
+	if v := os.Getenv("COLORFGBG"); v != "" && colorFGBGKnown(v) {
+		return darkFromColorFGBG(v), nil
 	}
 	in, out := int(os.Stdin.Fd()), int(os.Stdout.Fd())
 	if runtime.GOOS == "windows" || os.Getenv("TERM") == "dumb" || !term.IsTerminal(in) || !term.IsTerminal(out) {
@@ -89,6 +288,20 @@ func detectDark(wait time.Duration) (dark bool, rest []byte) {
 	}
 	rest = cursorReply.ReplaceAll(bgReplyFull.ReplaceAll(reply, nil), nil)
 	return darkFromReply(reply), rest
+}
+
+// COLORFGBG is "foreground;background" in ANSI colour numbers; an unknown
+// or missing value means dark.
+func colorFGBGKnown(v string) bool {
+	f := strings.Split(v, ";")
+	_, err := strconv.Atoi(f[len(f)-1])
+	return err == nil
+}
+
+func darkFromColorFGBG(v string) bool {
+	f := strings.Split(v, ";")
+	n, err := strconv.Atoi(f[len(f)-1])
+	return err != nil || n < 7 || n == 8
 }
 
 // darkFromReply reads the background colour from a terminal's answer.

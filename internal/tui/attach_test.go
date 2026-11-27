@@ -257,11 +257,11 @@ func TestParseOSAPNG(t *testing.T) {
 }
 
 func TestUserLineShowsAttachments(t *testing.T) {
-	line := ansi.Strip(renderUserWith("explain this", "@main.go 2 KB · @shot.png image", 80))
+	line := strings.TrimSuffix(ansi.Strip(renderUserWith("explain this", "@main.go 2 KB · @shot.png image", 80)), "\n")
 	if !strings.HasPrefix(line, " › explain this  @main.go 2 KB · @shot.png image") || len([]rune(line)) != 80 {
 		t.Fatalf("got %q", line)
 	}
-	narrow := strings.Split(ansi.Strip(renderUserWith("explain this please", "@internal/tui/model.go 40 KB", 40)), "\n")
+	narrow := strings.Split(strings.TrimSuffix(ansi.Strip(renderUserWith("explain this please", "@internal/tui/model.go 40 KB", 40)), "\n"), "\n")
 	if len(narrow) != 2 || strings.TrimSpace(narrow[1]) != "@internal/tui/model.go 40 KB" {
 		t.Fatalf("attachments go on their own line when they do not fit: %q", narrow)
 	}
@@ -346,12 +346,14 @@ func TestResizeRedraws(t *testing.T) {
 
 func teaSize(w, h int) tea.WindowSizeMsg { return tea.WindowSizeMsg{Width: w, Height: h} }
 
+// The count and then the turn's time, written as every other time is
+// (turnMeta(0, d) is the time alone).
 func TestTurnMetaCountsOneToolCall(t *testing.T) {
-	if got := turnMeta(1, 32*time.Second); got != "1 tool call · 32s" {
-		t.Errorf("turnMeta(1) = %q, want %q", got, "1 tool call · 32s")
+	if got, want := turnMeta(1, 32*time.Second), "1 tool call · "+turnMeta(0, 32*time.Second); got != want {
+		t.Errorf("turnMeta(1) = %q, want %q", got, want)
 	}
-	if got := turnMeta(5, 29*time.Second); got != "5 tool calls · 29s" {
-		t.Errorf("turnMeta(5) = %q, want %q", got, "5 tool calls · 29s")
+	if got, want := turnMeta(5, 29*time.Second), "5 tool calls · "+turnMeta(0, 29*time.Second); got != want {
+		t.Errorf("turnMeta(5) = %q, want %q", got, want)
 	}
 }
 

@@ -65,6 +65,12 @@ type Client struct {
 
 	exaFetchTimeout time.Duration
 
+	// local reports whether a host is this machine or the local network:
+	// such pages are fetched directly, never through Exa, which cannot
+	// reach them and must not be told of them. A field so tests can serve
+	// pages on this machine through Exa.
+	local func(ctx context.Context, host string) bool
+
 	mu           sync.Mutex
 	mc           *mcp.Client         // created on first use
 	tools        map[string]mcp.Tool // tools/list, cached per mcp client
@@ -79,6 +85,9 @@ func New(o Options) *Client {
 		exaKey:          strings.TrimSpace(o.ExaKey),
 		ua:              strings.TrimSpace(o.UserAgent),
 		exaFetchTimeout: exaFetchTimeout,
+		local: func(ctx context.Context, host string) bool {
+			return localHost(ctx, host, net.DefaultResolver.LookupIPAddr)
+		},
 	}
 	if c.exaURL == "" {
 		c.exaURL = DefaultExaURL
@@ -222,7 +231,9 @@ func (c *Client) searchRaw(ctx context.Context, query string, num int) (string, 
 // (default 20,000) with a "[cut: N more characters]" note, and the source
 // that served it: "exa" or "direct". Exa is tried first; on 401/403, 429, a
 // network error, a timeout (8 s), an error result or empty content the page
-// is fetched directly.
+// is fetched directly. A page on this machine or the local network is
+// always fetched directly. A page that answers with an error status gives
+// a *StatusError holding its text.
 func (c *Client) Fetch(ctx context.Context, rawURL string, maxChars int) (text string, source string, err error) {
 	u, err := checkURL(rawURL)
 	if err != nil {
@@ -232,7 +243,7 @@ func (c *Client) Fetch(ctx context.Context, rawURL string, maxChars int) (text s
 		maxChars = defaultMaxChars
 	}
 	var exaErr error
-	if c.exaFetchAllowed() {
+	if c.exaFetchAllowed() && (c.local == nil || !c.local(ctx, u.Hostname())) {
 		text, err := c.exaFetch(ctx, u.String(), maxChars)
 		if err == nil {
 			return text, "exa", nil
@@ -253,6 +264,56 @@ func (c *Client) Fetch(ctx context.Context, rawURL string, maxChars int) (text s
 }
 
 var errEmptyPage = errors.New("Exa returned no content for the page")
+
+// localHost reports whether host is this machine or the local network:
+// localhost and *.localhost; a loopback, private, link-local or unspecified
+// address; a name of one label, or one ending in .local, .internal, .lan or
+// .home.arpa; or a name whose addresses, looked up within 500 ms, are all
+// such. A name that cannot be looked up is not taken as local.
+func localHost(ctx context.Context, host string, lookup func(context.Context, string) ([]net.IPAddr, error)) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if h == "" {
+		return false
+	}
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	if i := strings.IndexByte(h, '%'); i >= 0 {
+		h = h[:i] // an IPv6 zone: fe80::1%eth0
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return localIP(ip)
+	}
+	if !strings.Contains(h, ".") {
+		return true
+	}
+	for _, suffix := range []string{".local", ".internal", ".lan", ".home.arpa"} {
+		if strings.HasSuffix(h, suffix) {
+			return true
+		}
+	}
+	if lookup == nil {
+		return false
+	}
+	lctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	addrs, err := lookup(lctx, h)
+	if err != nil || len(addrs) == 0 {
+		return false
+	}
+	for _, a := range addrs {
+		if !localIP(a.IP) {
+			return false
+		}
+	}
+	return true
+}
+
+// localIP reports whether an address is on this machine or a private or
+// link-local network.
+func localIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
+}
 
 func (c *Client) exaFetch(ctx context.Context, pageURL string, maxChars int) (string, error) {
 	setupCtx, cancel := context.WithTimeout(ctx, exaSetupTimeout)

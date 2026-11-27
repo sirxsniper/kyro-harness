@@ -38,6 +38,9 @@ const (
 	EvToolArgs
 	// EvCompactProgress: compaction is under way; Compact says how far.
 	EvCompactProgress
+	// EvToolProgress: a line of output from the tool now running: Tool and
+	// Text.
+	EvToolProgress
 )
 
 // CompactProgress is how far a compaction has come: the conversation is
@@ -66,10 +69,11 @@ type Event struct {
 	Level   string // notice level: info, warn, error, ok
 	Stats   Stats
 	// TurnEnd details
-	Unverified bool
-	NoChecks   bool // the project has no checks Kyro can run: not checked, not failing
-	Evidence   []string
-	Changed    []snapshot.Change // the files this turn changed, by any means (nil when unknown)
+	Unverified   bool
+	NoChecks     bool // the project has no checks Kyro can run: not checked, not failing
+	ChecksFailed bool // the checks failed on the files as they are now
+	Evidence     []string
+	Changed      []snapshot.Change // the files this turn changed, by any means (nil when unknown)
 	// Background is the item an EvBackground event is about.
 	Background *BackgroundItem
 	Offer      *tools.Question  // EvTurnEnd: choices to show now the turn is over (Bypass)
@@ -98,6 +102,11 @@ type Stats struct {
 	Waiting    string  // while a reply is long in coming: what the server is doing, for the working line
 	TTFT       float64 // seconds to the first token of the last reply
 	CompactAt  int     // the context size at which Kyro compacts
+	// ChecksFailed: the checks failed on the files as they are now. Checks
+	// says where they stand: "failing", "shot", "unchecked" or "" (see
+	// tools.State.ChecksState).
+	ChecksFailed bool
+	Checks       string
 }
 
 // PermissionRequest asks the user to allow a tool call.

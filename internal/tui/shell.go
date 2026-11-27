@@ -66,11 +66,19 @@ func (m *model) shellDone(msg shellDoneMsg) tea.Cmd {
 	}
 	ev := agent.Event{Kind: agent.EvToolEnd, Tool: "run_shell_command", Summary: msg.command,
 		Display: msg.res.Display, Output: agent.ShellOutput(msg.res.Content), IsError: msg.res.IsError}
+	if m.lastTool == nil {
+		m.cv.toolHist = nil // the conversation was cleared, and its outputs with it
+	}
+	ent := m.cv.addTool(&ev) // ctrl+o shows it whole
 	m.lastTool = &ev
 	if !msg.private {
 		m.a.AddNote(agent.ShellNote(msg.command, msg.res, msg.stopped))
 	}
-	cmds := []tea.Cmd{m.emit(func(w int) string { return renderToolEnd(ev, w, false) })}
+	cmds := []tea.Cmd{m.emit(func(w int) string {
+		s := renderToolEnd(ev, w, false)
+		m.cv.drew(ent, s)
+		return s
+	})}
 	if msg.stopped {
 		cmds = append(cmds, m.say("Stopped the command.", "warn"))
 	}

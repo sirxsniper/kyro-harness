@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -9,11 +10,14 @@ import (
 
 // A reply is written to the screen line by line as it streams: every finished
 // line is printed for good, and only the line still being written stays in
-// the live area. Nothing jumps, overlaps or is printed twice.
+// the live area. Nothing jumps, overlaps or is printed twice. A whole
+// Markdown text (a plan, an agent's report, a reply from history) goes
+// through the same steps, so it draws exactly as a live reply does.
 
 type streamState struct {
 	active    bool
 	started   bool // the first visible line (with ◆) has been printed
+	plain     bool // a document drawn on its own: no ◆ at all
 	inCode    bool
 	lastBlank bool
 	buf       strings.Builder
@@ -21,6 +25,10 @@ type streamState struct {
 	prev      string   // the kind of the last line printed: para, list, head, code, table
 	prevTall  bool     // and whether it took more than one row
 	prevTop   bool     // a list item at the top level, not nested
+	width     int      // the width lines are drawn at, to measure them for spacing
+	lang      string   // the open code block's language
+	hl        hlState  // what the code so far leaves open for the next line
+	blocks    int      // code blocks opened so far
 }
 
 // lineKind is what a line of a reply is, for the space around it.
@@ -61,6 +69,139 @@ func (st *streamState) gapBefore(kind string, top bool) bool {
 	return false
 }
 
+// open records a visible line: opened says it is the reply's first, and
+// mark that it carries the ◆.
+func (st *streamState) open() (opened, mark bool) {
+	opened = !st.started
+	st.started, st.lastBlank = true, false
+	return opened, opened && !st.plain
+}
+
+// feed takes one finished line and returns what to print for it, in order;
+// opened says it holds the reply's first visible line.
+func (st *streamState) feed(line string) ([]block, bool) {
+	t := strings.TrimSpace(line)
+	if !st.inCode && (t == "<think>" || t == "</think>") {
+		return nil, false // a reasoning marker the server left in the reply
+	}
+	if !st.inCode && strings.HasPrefix(t, "|") {
+		st.table = append(st.table, line)
+		return nil, false
+	}
+	var out []block
+	opened := false
+	if len(st.table) > 0 {
+		out, opened = st.flushTable()
+	}
+	more, o := st.feedLine(line, t)
+	return append(out, more...), opened || o
+}
+
+func (st *streamState) feedLine(line, t string) ([]block, bool) {
+	if strings.HasPrefix(t, "```") {
+		if st.inCode {
+			st.inCode, st.lang, st.hl = false, "", hlState{}
+			st.prev, st.prevTall = "code", true
+			return nil, false
+		}
+		st.inCode, st.lang, st.hl = true, fenceName(t), hlState{}
+		st.blocks++
+		var out []block
+		if st.started && !st.lastBlank { // a code block stands apart from the text above it
+			out = append(out, static(""))
+		}
+		opened, mark := st.open()
+		lang, n := st.lang, st.blocks
+		return append(out, func(int) string { return codeLabel(lang, n, mark) }), opened
+	}
+	if st.inCode {
+		before, lang := st.hl, st.lang
+		_, st.hl = highlight(untab(line), lang, before)
+		opened, _ := st.open()
+		return []block{func(w int) string { return renderCode(line, lang, before, w) }}, opened
+	}
+	if t == "" {
+		if !st.started || st.lastBlank {
+			return nil, false // no blank lines before the reply or twice in a row
+		}
+		st.lastBlank = true
+		return []block{static("")}, false
+	}
+	var out []block
+	kind, top := lineKind(t), line == strings.TrimLeft(line, " \t")
+	if st.gapBefore(kind, top) {
+		out = append(out, static(""))
+	}
+	st.prev, st.prevTop = kind, top
+	st.prevTall = lipgloss.Height(renderLine(line, false, false, st.width)) > 1
+	opened, mark := st.open()
+	return append(out, func(w int) string { return renderLine(line, mark, false, w) }), opened
+}
+
+// flushTable draws a table that has been written in full, apart from the
+// text above it.
+func (st *streamState) flushTable() ([]block, bool) {
+	rows := st.table
+	st.table = nil
+	if len(rows) == 0 {
+		return nil, false
+	}
+	var out []block
+	if st.started && !st.lastBlank {
+		out = append(out, static(""))
+	}
+	opened, mark := st.open()
+	st.prev, st.prevTall = "table", true
+	if len(rows) >= 2 && isTableRule(rows[1]) {
+		return append(out, func(w int) string {
+			if t := renderTable(rows, w-4); t != "" {
+				return markRows(t, mark)
+			}
+			return rawRows(rows, mark, w)
+		}), opened
+	}
+	return append(out, func(w int) string { return rawRows(rows, mark, w) }), opened
+}
+
+// markRows indents a drawn block under the reply mark, the first row
+// carrying the ◆ when mark is set.
+func markRows(s string, mark bool) string {
+	lines := strings.Split(s, "\n")
+	for i := range lines {
+		if i == 0 && mark {
+			lines[i] = sAccent.Render(glyphAgent) + " " + lines[i]
+		} else {
+			lines[i] = "  " + lines[i]
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func rawRows(rows []string, mark bool, w int) string {
+	var out []string
+	for i, r := range rows {
+		out = append(out, renderLine(r, mark && i == 0, false, w))
+	}
+	return strings.Join(out, "\n")
+}
+
+// fenceName is the language named on a code fence: ```go gives go.
+func fenceName(t string) string {
+	if f := strings.Fields(strings.TrimPrefix(t, "```")); len(f) > 0 {
+		return strings.Trim(f[0], "{}.")
+	}
+	return ""
+}
+
+// convoWidth is the width the conversation is drawn at: the column beside
+// the sidebar in the full window, the terminal's width otherwise.
+func (m *model) convoWidth() int {
+	if m.full {
+		return m.contentWidth()
+	}
+	return m.width
+}
+
 // streamFeed adds text and prints every line that is now complete.
 func (m *model) streamFeed(text string) tea.Cmd {
 	st := &m.stream
@@ -86,145 +227,65 @@ func (m *model) streamFeed(text string) tea.Cmd {
 // streamFlush prints whatever is left when the reply ends.
 func (m *model) streamFlush() tea.Cmd {
 	st := &m.stream
-	var cmds []tea.Cmd
+	st.width = m.convoWidth()
+	var out []block
+	opened := false
 	if rest := st.buf.String(); strings.TrimSpace(rest) != "" {
-		cmds = append(cmds, m.streamLine(rest))
+		out, opened = st.feed(rest)
 	}
-	cmds = append(cmds, m.tableFlush())
+	more, o := st.flushTable()
+	c := m.emitReply(append(out, more...), opened || o)
 	m.stream = streamState{}
-	return tea.Sequence(cmds...)
-}
-
-// tableFlush draws a table that has been written in full, apart from the
-// text above it.
-func (m *model) tableFlush() tea.Cmd {
-	st := &m.stream
-	rows := st.table
-	st.table = nil
-	if len(rows) == 0 {
-		return nil
-	}
-	var pre tea.Cmd
-	if st.started && !st.lastBlank {
-		pre = m.emit(static(""))
-	}
-	first := !st.started
-	st.started, st.lastBlank = true, false
-	st.prev, st.prevTall = "table", true
-	if first {
-		pre = m.spaceFor(kindText)
-	}
-	if len(rows) >= 2 && isTableRule(rows[1]) {
-		return tea.Sequence(pre, m.emit(func(w int) string {
-			mark := "  "
-			if first {
-				mark = sAccent.Render(glyphAgent) + " "
-			}
-			if t := renderTable(rows, w-4); t != "" {
-				lines := strings.Split(t, "\n")
-				for i := range lines {
-					if i == 0 {
-						lines[i] = mark + lines[i]
-					} else {
-						lines[i] = "  " + lines[i]
-					}
-				}
-				return strings.Join(lines, "\n")
-			}
-			var out []string
-			for i, r := range rows {
-				out = append(out, renderLine(r, first && i == 0, false, w))
-			}
-			return strings.Join(out, "\n")
-		}))
-	}
-	cmds := []tea.Cmd{pre}
-	for i, r := range rows {
-		f := first && i == 0
-		r := r
-		cmds = append(cmds, m.emit(func(w int) string { return renderLine(r, f, false, w) }))
-	}
-	return tea.Sequence(cmds...)
+	return c
 }
 
 // streamLine prints one finished line of the reply.
 func (m *model) streamLine(line string) tea.Cmd {
-	st := &m.stream
-	t := strings.TrimSpace(line)
-	if !st.inCode && (t == "<think>" || t == "</think>") {
-		return nil // a reasoning marker the server left in the reply
-	}
-	if !st.inCode && strings.HasPrefix(t, "|") {
-		st.table = append(st.table, line)
-		return nil
-	}
-	var pre tea.Cmd
-	if len(st.table) > 0 {
-		pre = m.tableFlush()
-	}
-	c := m.streamLineAfterTable(line, t)
-	if pre != nil {
-		return tea.Sequence(pre, c)
-	}
-	return c
+	m.stream.width = m.convoWidth()
+	return m.emitReply(m.stream.feed(line))
 }
 
-func (m *model) streamLineAfterTable(line, t string) tea.Cmd {
-	st := &m.stream
-	if strings.HasPrefix(t, "```") {
-		st.inCode = !st.inCode
-		if st.inCode && st.started && !st.lastBlank { // a code block stands apart from the text above it
-			st.lastBlank = true
-			return m.emit(static(""))
+// emitReply prints the blocks of a reply; the first visible line gets the
+// space a turn from work to words needs.
+func (m *model) emitReply(out []block, opened bool) tea.Cmd {
+	var cmds []tea.Cmd
+	if opened {
+		if c := m.spaceFor(kindText); c != nil {
+			cmds = append(cmds, c)
 		}
-		if !st.inCode {
-			st.prev, st.prevTall = "code", true
+	}
+	for _, b := range out {
+		if c := m.emit(b); c != nil {
+			cmds = append(cmds, c)
 		}
+	}
+	if len(cmds) == 0 {
 		return nil
 	}
-	if t == "" && !st.inCode {
-		if !st.started || st.lastBlank {
-			return nil // no blank lines before the reply or twice in a row
-		}
-		st.lastBlank = true
-		return m.emit(static(""))
-	}
-	var gap tea.Cmd
-	if !st.inCode {
-		kind, top := lineKind(t), line == strings.TrimLeft(line, " \t")
-		if st.gapBefore(kind, top) {
-			gap = m.emit(static(""))
-		}
-		st.prev, st.prevTop = kind, top
-		st.prevTall = lipgloss.Height(renderLine(line, false, false, m.width)) > 1
-	}
-	st.lastBlank = false
-	first := !st.started
-	st.started = true
-	if first {
-		gap = m.spaceFor(kindText)
-	}
-	inCode := st.inCode
-	c := m.emit(func(w int) string { return renderLine(line, first, inCode, w) })
-	if gap != nil {
-		return tea.Sequence(gap, c)
-	}
-	return c
+	return tea.Sequence(cmds...)
 }
 
 // renderLine draws one line of a reply: the first gets the ◆ mark, the rest
-// are indented to match; long lines wrap inside that indent.
+// are indented to match; long lines wrap inside that indent. Prose wraps at
+// 110 columns at most, so it reads well on a very wide terminal.
 func renderLine(line string, first, inCode bool, width int) string {
 	line = untab(line)
+	if inCode {
+		return renderCode(line, "", hlState{}, width)
+	}
 	t := strings.TrimSpace(line)
+	prose := min(width-3, 110)
 	var body string
 	switch {
-	case inCode:
-		return "  " + sAccent.Faint(true).Render("▎") + " " + sLight.Render(line)
 	case strings.HasPrefix(t, "#"):
-		body = sAccent.Bold(true).Render(strings.TrimSpace(strings.TrimLeft(t, "#")))
+		body = heading(t, width)
 	case strings.HasPrefix(t, ">"):
-		body = sDim.Render("│ ") + lipgloss.NewStyle().Italic(true).Render(strings.TrimSpace(strings.TrimPrefix(t, ">")))
+		q := strings.TrimSpace(strings.TrimLeft(t, "> "))
+		rows := wrapHang(inline(q), max(prose-2, 18), 0)
+		for i, r := range rows {
+			rows[i] = sDim.Render("│ ") + restyle(r, lipgloss.NewStyle().Italic(true))
+		}
+		body = strings.Join(rows, "\n")
 	case t == "---" || t == "***":
 		body = sDim.Render(strings.Repeat("─", min(max(width-6, 10), 40)))
 	default:
@@ -236,61 +297,108 @@ func renderLine(line string, first, inCode bool, width int) string {
 		} else if m := reNum.FindStringSubmatch(line); m != nil {
 			hang = len(m[2]) + 2 // "12. "
 		}
-		body = strings.Join(wrapHang(inline(line), max(width-3, 20), hang), "\n")
+		body = strings.Join(wrapHang(inline(line), max(prose, 20), hang), "\n")
 	}
-	parts := strings.Split(body, "\n")
-	for i := range parts {
-		if i == 0 && first {
-			parts[i] = sAccent.Render(glyphAgent) + " " + parts[i]
+	return markRows(body, first)
+}
+
+// heading draws a Markdown heading by its level: the first in the accent,
+// bold, over a heavy rule as wide as its text; the second in the accent,
+// bold; the rest bold in the text colour.
+func heading(t string, width int) string {
+	level := len(t) - len(strings.TrimLeft(t, "#"))
+	st := lipgloss.NewStyle().Foreground(cText).Bold(true)
+	if level <= 2 {
+		st = sAccent.Bold(true)
+	}
+	room := max(width-3, 20)
+	rows := wrapHang(restyle(inline(strings.TrimSpace(t[level:])), st), room, 0)
+	if level == 1 {
+		w := 0
+		for _, r := range rows {
+			w = max(w, lipgloss.Width(r))
+		}
+		rows = append(rows, sFaint.Render(strings.Repeat("━", min(max(w, 1), room))))
+	}
+	return strings.Join(rows, "\n")
+}
+
+// codeBar is the bar down the left of a code block.
+func codeBar() string { return sFaint.Render("▎") }
+
+// codeLabel is the row that opens a code block: its language and, from the
+// second block of a reply, its number (what /copy code takes).
+func codeLabel(lang string, n int, mark bool) string {
+	lead := "  "
+	if mark {
+		lead = sAccent.Render(glyphAgent) + " "
+	}
+	if lang == "" {
+		lang = "code"
+	}
+	s := lead + codeBar() + " " + sDim.Render(lang)
+	if n > 1 {
+		s += sDim.Render(fmt.Sprintf(" · %d", n))
+	}
+	return s
+}
+
+// renderCode draws one line of a code block, coloured for its language;
+// a line too long for the width goes on over rows that start with ↳.
+func renderCode(line, lang string, st hlState, width int) string {
+	rows := codeRows(line, lang, st, max(width-6, 10), max(width-8, 8))
+	for i := range rows {
+		if i == 0 {
+			rows[i] = "  " + codeBar() + " " + rows[i]
 		} else {
-			parts[i] = "  " + parts[i]
+			rows[i] = "  " + codeBar() + " " + sFaint.Render("↳ ") + rows[i]
 		}
 	}
-	return strings.Join(parts, "\n")
+	return strings.Join(rows, "\n")
 }
 
 // streamLive is the line still being written, for the live area.
-func (m *model) streamLive() string {
-	rest := m.stream.buf.String()
-	if strings.TrimSpace(rest) == "" {
+func (m *model) streamLive(width int) string {
+	st := &m.stream
+	rest := st.buf.String()
+	t := strings.TrimSpace(rest)
+	switch {
+	case t == "":
 		return ""
+	case st.inCode:
+		return renderCode(rest, st.lang, st.hl, width)
+	case strings.HasPrefix(t, "```"):
+		return "" // the block's label is drawn once its fence line ends
 	}
-	return renderLine(rest, !m.stream.started, m.stream.inCode, m.width)
+	return renderLine(rest, !st.started && !st.plain, false, width)
 }
 
-// renderDoc lays out a whole Markdown text as a finished reply is: its
-// paragraphs, lists, headings and code apart, indented under the reply mark.
-func renderDoc(text string, width int) string {
-	st := streamState{started: true, lastBlank: true}
-	var out []string
-	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "```") {
-			st.inCode = !st.inCode
-			if !st.inCode {
-				st.prev, st.prevTall = "code", true
-			} else if !st.lastBlank {
-				out, st.lastBlank = append(out, ""), true
-			}
-			continue
-		}
-		if t == "" && !st.inCode {
-			if !st.lastBlank {
-				out, st.lastBlank = append(out, ""), true
-			}
-			continue
-		}
-		r := renderLine(line, false, st.inCode, width)
-		if !st.inCode {
-			kind, top := lineKind(t), line == strings.TrimLeft(line, " \t")
-			if st.gapBefore(kind, top) {
-				out = append(out, "")
-			}
-			st.prev, st.prevTop = kind, top
-			st.prevTall = strings.Contains(r, "\n")
-		}
-		st.lastBlank = false
-		out = append(out, r)
+// renderMarkdown draws a whole Markdown text as a finished reply is drawn:
+// paragraphs, lists, headings, quotes, tables and code apart, indented under
+// the reply mark. With mark the first visible line carries the ◆; without
+// it every line has the two-column indent of a reply's later lines.
+func renderMarkdown(text string, width int, mark bool) string {
+	text = strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), " \t\n")
+	st := streamState{plain: !mark, width: width}
+	var blocks []block
+	for _, line := range strings.Split(text, "\n") {
+		out, _ := st.feed(line)
+		blocks = append(blocks, out...)
 	}
-	return strings.Join(out, "\n")
+	out, _ := st.flushTable()
+	blocks = append(blocks, out...)
+	var rows []string
+	for _, b := range blocks {
+		if p := b(width); p != hiddenBlock {
+			rows = append(rows, p)
+		}
+	}
+	return strings.Join(rows, "\n")
 }
+
+// renderReply draws a reply of the model's, with its ◆.
+func renderReply(text string, width int) string { return renderMarkdown(text, width, true) }
+
+// renderDoc lays out a document, such as a plan or a report, as a reply is
+// laid out, indented under where the reply mark would be.
+func renderDoc(text string, width int) string { return renderMarkdown(text, width, false) }

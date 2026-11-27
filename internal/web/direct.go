@@ -32,7 +32,7 @@ func (c *Client) directFetch(ctx context.Context, u *url.URL, maxChars int) (str
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return "", fmt.Errorf("fetch %s: HTTP %d %s", u, resp.StatusCode, http.StatusText(resp.StatusCode))
+		return "", statusError(u, resp)
 	}
 
 	ct := resp.Header.Get("Content-Type")
@@ -63,6 +63,48 @@ func (c *Client) directFetch(ctx context.Context, u *url.URL, maxChars int) (str
 		return "", fmt.Errorf("fetch %s: the page has no readable text", u)
 	}
 	return cutText(text, maxChars, false), nil
+}
+
+// StatusError is a page that answered with an error status. Text is what
+// it said, as readable text, when it was a text page: an API's error
+// often names the cause.
+type StatusError struct {
+	URL  string
+	Code int
+	Text string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("fetch %s: HTTP %d %s", e.URL, e.Code, http.StatusText(e.Code))
+}
+
+// PageStatus is the status line: "HTTP 500 Internal Server Error".
+func (e *StatusError) PageStatus() string {
+	return strings.TrimSpace(fmt.Sprintf("HTTP %d %s", e.Code, http.StatusText(e.Code)))
+}
+
+// PageBody is what the page said.
+func (e *StatusError) PageBody() string { return e.Text }
+
+// statusError reads the text of a page that answered with an error status,
+// when it is a text page.
+func statusError(u *url.URL, resp *http.Response) error {
+	e := &StatusError{URL: u.String(), Code: resp.StatusCode}
+	mediaType, params, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDirectBytes))
+	if err != nil || len(body) == 0 {
+		return e
+	}
+	if mediaType == "" {
+		mediaType, params, _ = mime.ParseMediaType(http.DetectContentType(body))
+	}
+	switch {
+	case isHTML(mediaType):
+		e.Text = htmlToText(toUTF8(body, params["charset"]), resp.Request.URL)
+	case isPlain(mediaType):
+		e.Text = strings.TrimSpace(string(toUTF8(body, params["charset"])))
+	}
+	return e
 }
 
 func isHTML(mediaType string) bool {

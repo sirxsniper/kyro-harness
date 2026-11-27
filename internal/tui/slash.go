@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -37,9 +38,9 @@ func (m *model) slash(text string) tea.Cmd {
 	}
 	switch name {
 	case "help", "?":
-		return m.emit(static(m.helpText()))
+		return m.emit(m.helpBlock())
 	case "exit", "quit":
-		return tea.Quit
+		return m.quitOrWarn("/exit")
 	case "mode":
 		return m.cmdMode(args)
 	case "effort":
@@ -143,11 +144,13 @@ func (m *model) slash(text string) tea.Cmd {
 	case "resume":
 		return m.cmdResume()
 	case "copy":
-		return m.cmdCopy()
+		return m.cmdCopy(args)
 	case "btw":
 		return m.cmdAside(args)
 	case "hotkeys", "keys":
 		return m.cmdHotkeys()
+	case "terminal-setup":
+		return m.say(terminalSetup(), "info")
 	case "search", "find":
 		return m.cmdSearch(args)
 	case "name", "rename":
@@ -271,17 +274,20 @@ func (m *model) cmdModel(args string) tea.Cmd {
 		var items []pickItem
 		for _, c := range choices {
 			d := []string{c.Provider, c.Info.Summary()}
-			lbl := c.Info.ID
-			if !vision && c.Provider == cur.Provider && c.Info.ID == cur.Info.ID {
-				lbl += sAccent.Render("  current")
-			}
-			items = append(items, pickItem{Label: lbl, Detail: strings.Join(d, " · "), Value: c})
+			items = append(items, pickItem{Label: c.Info.ID, Detail: strings.Join(d, " · "), Value: c})
 		}
 		title := "Choose a model"
 		if vision {
 			title = "Choose the vision model (looks at screenshots when the main model cannot)"
 		}
-		return pickerMsg(&picker{title: title, items: items, onPick: func(it pickItem) tea.Cmd {
+		p := &picker{title: title, items: items}
+		if !vision {
+			p.markCurrent(func(it pickItem) bool {
+				c := it.Value.(ModelChoice)
+				return c.Provider == cur.Provider && c.Info.ID == cur.Info.ID
+			})
+		}
+		p.onPick = func(it pickItem) tea.Cmd {
 			c := it.Value.(ModelChoice)
 			if vision {
 				if err := o.SetVision(c); err != nil {
@@ -296,8 +302,17 @@ func (m *model) cmdModel(args string) tea.Cmd {
 			m.a.SetModel(mm)
 			m.stats = m.a.Stats()
 			return tea.Batch(m.afterSettingsPick(m.say("Model: "+c.Provider+"/"+c.Info.ID+contextNote(c.Info), "ok")), m.weekRefresh(true))
-		}})
+		}
+		return pickerMsg(p)
 	}
+}
+
+// terminalSetup is how to make Shift+Enter a new line in this terminal.
+func terminalSetup() string {
+	if t := TerminalSetupText(); t != "" {
+		return t
+	}
+	return "Kyro does not know this terminal: ctrl+j, or \\ then Enter, make a new line everywhere."
 }
 
 func contextNote(i provider.ModelInfo) string {
@@ -346,10 +361,10 @@ func (m *model) contextView() string {
 	free := barW - lipgloss.Width(used)
 	bar := used + sDim.Render(strings.Repeat("░", max(free, 0)))
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s  %s of %s used %s\n\n", sBold.Render("Context"), kfmt(r.Used), kfmt(r.Window), sDim.Render(fmt.Sprintf("· %s · compacts at %s", map[bool]string{true: "window read from the server", false: "window capped in /settings"}[m.o.Settings.ContextLimit == 0], kfmt(r.CompactAt))))
+	fmt.Fprintf(&b, "%s  %s of %s used %s\n\n", sBold.Render("Context"), kTokens(r.Used), kTokens(r.Window), sDim.Render(fmt.Sprintf("· %s · compacts at %s", map[bool]string{true: "window read from the server", false: "window capped in /settings"}[m.o.Settings.ContextLimit == 0], kTokens(r.CompactAt))))
 	b.WriteString(bar + "\n\n")
 	row := func(c lipgloss.TerminalColor, name string, n int) {
-		fmt.Fprintf(&b, "%s %-28s %8s\n", lipgloss.NewStyle().Foreground(c).Render("■"), name, sDim.Render(kfmt(n)))
+		fmt.Fprintf(&b, "%s %-28s %8s\n", lipgloss.NewStyle().Foreground(c).Render("■"), name, sDim.Render(kTokens(n)))
 	}
 	row(cLight, "System prompt, tools, notes", r.System)
 	row(cWarn, "Summary of earlier turns", r.Summary)
@@ -516,45 +531,121 @@ func memoryNote(n int) string {
 	return fmt.Sprintf("%s for this project. Kyro saves new ones with save_memory; they live in %s.", plural(n, "memory note"), tildify(config.Path("memory")))
 }
 
-func (m *model) helpText() string {
-	var b strings.Builder
-	b.WriteString(sBold.Render("Keys") + "\n")
-	keys := [][2]string{{"enter", "send; while Kyro works, it reads it at its next step"}, {"tab", "while Kyro works: keep the message for after this turn; empty input: the suggestion, or the work"},
-		{"alt+↑", "take back what Kyro has not read yet"}, {"ctrl+j, alt+enter", "new line"}, {"shift+tab", "cycle the mode: Ask, Auto, Bypass"},
-		{"@", "attach a file: type part of its name, tab or enter picks it; @file#20-45 for some lines"}, {"!command", "run a shell command yourself; Kyro sees the output (!! keeps it from Kyro)"},
-		{"ctrl+g", "write the message in your own editor"}, {"ctrl+v", "attach a picture from the clipboard (input empty)"}, {"drop a picture", "its path becomes an attachment"},
-		{"esc", "stop Kyro"}, {"esc esc", "go back to before an earlier message (/rewind)"},
-		{"ctrl+o", "show the last tool output in full"}, {"ctrl+t", "show or hide the thinking"}, {"ctrl+l", "redraw the screen"}, {"up / down", "earlier messages"}, {"ctrl+c twice, ctrl+d", "quit"}}
-	if m.full {
-		keys = append(keys, [2]string{"pgup / pgdn", "scroll the conversation a page"}, [2]string{"shift+↑ / shift+↓", "scroll it a line (the mouse wheel: three)"},
-			[2]string{"ctrl+home / ctrl+end", "its start / back to its end"}, [2]string{"shift+drag", "select text to copy (the mouse is Kyro's in the full window)"})
+// newlineKeys are the keys that make a new line in the message here, how
+// to say it, and a condition to say on a row of its own under that: Windows
+// tells Shift+Enter apart, a Mac's Option is Meta only when the terminal is
+// set so.
+func newlineKeys(goos string) (keys, what, note string) {
+	switch goos {
+	case "windows":
+		return "shift+enter, ctrl+j", "new line (or \\ then enter)", ""
+	case "darwin":
+		return "ctrl+j", "new line (or \\ then enter)", "option+enter only with Option as Meta"
 	}
-	for _, k := range keys {
-		fmt.Fprintf(&b, "  %s %s\n", sAccent.Render(fmt.Sprintf("%-20s", k[0])), k[1])
-	}
-	b.WriteString("\n" + sBold.Render("Work commands") + sDim.Render("  (instruction files; add your own in .kyro/commands/)") + "\n")
-	for _, c := range sortedCmds(m) {
-		fmt.Fprintf(&b, "  %s %s\n", sAccent.Render(fmt.Sprintf("%-12s", "/"+c[0])), c[1])
-	}
-	for _, group := range []struct{ key, title string }{{"SESSION", "Session"}, {"PROJECT", "Project"}, {"SETTINGS", "Settings"}} {
-		b.WriteString("\n" + sBold.Render(group.title) + "\n")
-		for _, s := range sessionCommands {
-			if s.Group == group.key {
-				fmt.Fprintf(&b, "  %s %s\n", sAccent.Render(fmt.Sprintf("%-12s", "/"+s.Name)), s.Desc)
-			}
-		}
-	}
-	return lipgloss.NewStyle().Padding(0, 2).Render(b.String())
+	return "ctrl+j, alt+enter", "new line (or \\ then enter)", ""
 }
 
-func sortedCmds(m *model) [][2]string {
-	var out [][2]string
-	for _, c := range m.menuAll() {
-		if c.Group == "WORK" {
-			out = append(out, [2]string{c.Name, c.Desc})
+// newlineOS is the system /help and /hotkeys name the new-line keys of.
+var newlineOS = runtime.GOOS
+
+// newlineHere is the keys that make a new line on this system and what to
+// say of them, for /help and /hotkeys.
+func newlineHere() (keys, what, note string) { return newlineKeys(newlineOS) }
+
+// pasteKeys is the key that attaches a picture: on Windows also alt+v, as
+// the terminals there keep ctrl+v for their own paste.
+func pasteKeys(goos string) string {
+	if goos == "windows" {
+		return "ctrl+v, alt+v"
+	}
+	return "ctrl+v"
+}
+
+// helpBlock is /help: the keys and the commands, each meaning at its
+// column. A meaning too long for the window goes on under itself there, so
+// every row fits beside the sidebar and on a narrow window.
+func (m *model) helpBlock() block {
+	nl, nlWhat, nlNote := newlineHere()
+	keys := [][2]string{{"enter", "send; while Kyro works, it reads it at its next step"}, {"tab", "while Kyro works: keep the message for after this turn; empty input: the suggestion, or the work"},
+		{"alt+↑", "take back what Kyro has not read yet"}, {nl, nlWhat}}
+	if nlNote != "" {
+		keys = append(keys, [2]string{"", nlNote})
+	}
+	keys = append(keys, [][2]string{{"shift+tab", "cycle the mode: Ask, Auto, Bypass"},
+		{"@", "attach a file: type part of its name, tab or enter picks it; @file#20-45 for some lines"}, {"!command", "run a shell command yourself; Kyro sees the output (!! keeps it from Kyro)"},
+		{"ctrl+g", "write the message in your own editor"}, {pasteKeys(runtime.GOOS), "attach a picture from the clipboard"}, {"drop a picture", "its path becomes an attachment"},
+		{"esc", "stop Kyro"}, {"esc esc", "go back to before an earlier message (/rewind)"},
+		{"ctrl+o", "tool outputs in full (newest first; ← → for others)"}, {"ctrl+t", "show or hide the thinking"}, {"ctrl+l", "redraw the screen"},
+		{"up / down", "earlier messages"}, {"ctrl+r", "search earlier messages"}, {"ctrl+c twice, ctrl+d", "quit"}}...)
+	if m.full {
+		keys = append(keys, [2]string{"pgup / pgdn", "scroll the conversation a page"}, [2]string{"shift+↑ / shift+↓", "scroll it a line (the mouse wheel: three)"},
+			[2]string{"ctrl+home / ctrl+end", "its start / back to its end"}, [2]string{"ctrl+↑ ctrl+↓", "your earlier / later messages (bind your own in keybindings.json)"},
+			[2]string{selectHint(), "select text to copy (the mouse is Kyro's in the full window)"})
+	}
+	all := m.menuAll() // the work commands and the screen's own, read now and not while drawing
+	nameW := menuNameWidth(all)
+	type section struct {
+		title, note string
+		rows        [][2]string
+	}
+	sections := []section{{title: "Work commands", note: "(instruction files; add your own in .kyro/commands/)"}}
+	for _, c := range all {
+		if c.Group == "WORK" || c.Group == "YOURS" {
+			sections[0].rows = append(sections[0].rows, [2]string{c.Name, c.Desc})
 		}
 	}
-	return out
+	for _, group := range []struct{ key, title string }{{"SESSION", "Session"}, {"PROJECT", "Project"}, {"SETTINGS", "Settings"}} {
+		sec := section{title: group.title}
+		for _, s := range sessionCommands {
+			if s.Group == group.key {
+				sec.rows = append(sec.rows, [2]string{s.Name, s.Desc})
+			}
+		}
+		sections = append(sections, sec)
+	}
+	return func(w int) string {
+		var b strings.Builder
+		row := func(lead string, col int, what string) { hangRows(&b, lead, col, what, w, nil) }
+		b.WriteString("  " + sBold.Render("Keys") + "\n")
+		const keyW = 21 // the longest key and a space: two before its meaning
+		for _, k := range keys {
+			lead := "    " + sAccent.Render(fmt.Sprintf("%-*s", keyW, k[0])) + " "
+			switch {
+			case k[0] == "": // more of the meaning above
+				lead = strings.Repeat(" ", 4+keyW+1)
+			case lipgloss.Width(k[0]) >= keyW: // a long key: its meaning under it
+				b.WriteString("    " + sAccent.Render(k[0]) + "\n")
+				lead = strings.Repeat(" ", 4+keyW+1)
+			}
+			row(lead, 4+keyW+1, k[1])
+		}
+		dim := func(s string) string { return sDim.Render(s) }
+		for _, sec := range sections {
+			b.WriteString("\n")
+			hangRows(&b, "  "+sBold.Render(sec.title)+"  ", 2+lipgloss.Width(sec.title)+2, sec.note, w, dim)
+			for _, c := range sec.rows {
+				name := menuName(c[0], nameW)
+				row("    "+sAccent.Render(name), 4+lipgloss.Width(name), c[1])
+			}
+		}
+		return b.String()
+	}
+}
+
+// hangRows writes lead, then what at col (where lead ends), what going on
+// under itself at col when it is too long for w. paint, when set, draws
+// each row's part of what. The rows stop a cell short of w, so their text
+// never meets the scrollbar beside the conversation.
+func hangRows(b *strings.Builder, lead string, col int, what string, w int, paint func(string) string) {
+	for i, l := range wrapLine(what, max(w-col-1, 10)) {
+		if i > 0 {
+			lead = strings.Repeat(" ", col)
+		}
+		if paint != nil && l != "" {
+			l = paint(l)
+		}
+		b.WriteString(strings.TrimRight(lead+l, " ") + "\n")
+	}
 }
 
 func (m *model) menuAll() []menuItem {

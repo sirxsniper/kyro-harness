@@ -47,7 +47,7 @@ func TestEditAndWriteShowProblems(t *testing.T) {
 	// No answer from the server: the result stays as it was.
 	answer = func(string) (string, int) { return "", -1 }
 	r = run(t, env, Edit{}, map[string]any{"file_path": "a.go", "old_string": "var y = 2", "new_string": "var y = 3"})
-	if r.Content != "Edited a.go (1 replacement)." || r.Display != "a.go  +1 -1" {
+	if r.Content != "Edited a.go (1 replacement).\n\nLines 2-3 now:\n2\t\n3\tvar y = 3" || r.Display != "a.go  +1 -1" {
 		t.Fatalf("no answer: %+v", r)
 	}
 
@@ -61,7 +61,7 @@ func TestEditAndWriteShowProblems(t *testing.T) {
 	// Without a language server nothing changes.
 	env.Diagnose = nil
 	r = run(t, env, Edit{}, map[string]any{"file_path": "a.go", "old_string": "var y = 3", "new_string": "var y = 4"})
-	if r.Content != "Edited a.go (1 replacement)." || r.Display != "a.go  +1 -1" {
+	if r.Content != "Edited a.go (1 replacement).\n\nLines 2-3 now:\n2\t\n3\tvar y = 4" || r.Display != "a.go  +1 -1" {
 		t.Fatalf("no server: %+v", r)
 	}
 }

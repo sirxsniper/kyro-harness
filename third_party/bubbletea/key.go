@@ -403,6 +403,14 @@ var sequences = map[string]Key{
 	// Miscellaneous keys
 	"\x1b[Z": {Type: KeyShiftTab},
 
+	// Shift+Enter and Ctrl+Enter from terminals that tell them apart from
+	// Enter (CSI u and xterm's modifyOtherKeys forms): both read as
+	// alt+enter, a new line.
+	"\x1b[13;2u":    {Type: KeyEnter, Alt: true},
+	"\x1b[27;2;13~": {Type: KeyEnter, Alt: true},
+	"\x1b[13;5u":    {Type: KeyEnter, Alt: true},
+	"\x1b[27;5;13~": {Type: KeyEnter, Alt: true},
+
 	"\x1b[2~":   {Type: KeyInsert},
 	"\x1b[3;2~": {Type: KeyInsert, Alt: true},
 

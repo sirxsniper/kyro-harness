@@ -101,10 +101,10 @@ func (m *model) instrActions(label, path string) tea.Cmd {
 
 func (m *model) instrEdited(msg instrEditedMsg) tea.Cmd {
 	if msg.err != nil {
-		return m.say("The editor ended with an error: "+msg.err.Error(), "warn")
+		return m.mouseBack(m.say("The editor ended with an error: "+msg.err.Error(), "warn"))
 	}
 	m.noteInstrFile(msg.path)
-	return m.say("Saved "+msg.path+". Kyro follows it from your next message.", "ok")
+	return m.mouseBack(m.say("Saved "+msg.path+". Kyro follows it from your next message.", "ok"))
 }
 
 // noteInstrFile updates the status bar's instruction file name once a

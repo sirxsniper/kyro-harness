@@ -109,7 +109,7 @@ func TestToolCallBeingWrittenShows(t *testing.T) {
 	m.running = true
 	m.onEvent(agent.Event{Kind: agent.EvToolArgs, Tool: "write_file", Summary: "kyro-landing/index.html", Size: 14200})
 	v := ansi.Strip(m.View())
-	if !strings.Contains(v, "Write  kyro-landing/index.html · 14.2k characters so far") || !strings.Contains(v, "Writing Write") && !strings.Contains(v, "Writing") {
+	if !strings.Contains(v, "Write       kyro-landing/index.html · 14.2k characters so far") || !strings.Contains(v, "Writing Write") && !strings.Contains(v, "Writing") {
 		t.Fatalf("what is being written shows:\n%s", v)
 	}
 	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "write_file", Summary: "kyro-landing/index.html", Display: "330 lines"})

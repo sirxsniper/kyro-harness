@@ -69,7 +69,7 @@ func TestDefaultThemeKeepsTheKyroColours(t *testing.T) {
 	useKyro(t)
 	applyTheme(builtinThemes[2])
 	applyTheme(builtinThemes[0])
-	want := map[*lipgloss.AdaptiveColor]lipgloss.AdaptiveColor{
+	want := map[*lipgloss.CompleteAdaptiveColor]lipgloss.AdaptiveColor{
 		&cAccent: {Light: "#1E56F0", Dark: "#7FA5FF"},
 		&cFaint:  {Light: "#8A97B0", Dark: "#5D6B8A"},
 		&cInfoBG: {Light: "#E3EBFF", Dark: "#13265A"},
@@ -77,7 +77,7 @@ func TestDefaultThemeKeepsTheKyroColours(t *testing.T) {
 		&cText:   {Light: "#0B1530", Dark: "#E3E8F2"},
 	}
 	for c, w := range want {
-		if *c != w {
+		if trueColours(*c) != w {
 			t.Errorf("got %v, want %v", *c, w)
 		}
 	}
@@ -101,16 +101,16 @@ func TestUserThemeFallsBackToKyro(t *testing.T) {
 	if err := setTheme("sea"); err != nil {
 		t.Fatal(err)
 	}
-	if activeTheme != "sea" || cAccent != (lipgloss.AdaptiveColor{Light: "#005F73", Dark: "#94D2BD"}) {
+	if activeTheme != "sea" || trueColours(cAccent) != (lipgloss.AdaptiveColor{Light: "#005F73", Dark: "#94D2BD"}) {
 		t.Errorf("accent not from the file: %s %v", activeTheme, cAccent)
 	}
-	if cOK != (lipgloss.AdaptiveColor{Light: "#0F7B55", Dark: "#0A9396"}) {
+	if trueColours(cOK) != (lipgloss.AdaptiveColor{Light: "#0F7B55", Dark: "#0A9396"}) {
 		t.Errorf("a bad shade should fall back on its own: %v", cOK)
 	}
-	if cWarn != (lipgloss.AdaptiveColor{Light: "#A15C00", Dark: "#F5B547"}) || cInfoBG != (lipgloss.AdaptiveColor{Light: "#E3EBFF", Dark: "#13265A"}) {
+	if trueColours(cWarn) != (lipgloss.AdaptiveColor{Light: "#A15C00", Dark: "#F5B547"}) || trueColours(cInfoBG) != (lipgloss.AdaptiveColor{Light: "#E3EBFF", Dark: "#13265A"}) {
 		t.Errorf("missing roles should come from kyro: %v %v", cWarn, cInfoBG)
 	}
-	if err := setTheme("us"); err != nil || cAccent.Light != "#123456" {
+	if err := setTheme("us"); err != nil || cAccent.Light.TrueColor != "#123456" {
 		t.Errorf("American spelling: %v %v", err, cAccent)
 	}
 	if err := setTheme("broken"); err == nil || !strings.Contains(err.Error(), "cannot read theme broken") {
@@ -220,6 +220,11 @@ func TestNoPackageValueReadsTheTheme(t *testing.T) {
 			}
 		})
 	}
+}
+
+// trueColours is a colour's true-colour values on light and dark terminals.
+func trueColours(c lipgloss.CompleteAdaptiveColor) lipgloss.AdaptiveColor {
+	return lipgloss.AdaptiveColor{Light: c.Light.TrueColor, Dark: c.Dark.TrueColor}
 }
 
 var reRGB = regexp.MustCompile(`[34]8;2;(\d+);(\d+);(\d+)`)

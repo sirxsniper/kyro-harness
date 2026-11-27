@@ -23,7 +23,26 @@ func termWidth() int {
 	return 100
 }
 
+// setupTopic is the word after "setup" on the command line, as in
+// `kyro setup terminal`, which prints how to make Shift+Enter a new line in
+// this terminal instead of asking the setup questions.
+func setupTopic(args []string) string {
+	for i, a := range args {
+		if a == "setup" {
+			if i+1 < len(args) {
+				return args[i+1]
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
 func runSetup() error {
+	if setupTopic(os.Args[1:]) == "terminal" {
+		fmt.Println(tui.TerminalSetupText())
+		return nil
+	}
 	s, err := config.Load()
 	if err != nil {
 		return err

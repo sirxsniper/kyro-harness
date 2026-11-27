@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/muesli/termenv"
+
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
@@ -29,6 +31,10 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/web"
 )
 
+// restoreVT puts the console back as it was before kyro started (Windows;
+// nil elsewhere and when nothing was changed).
+var restoreVT func() error
+
 func main() {
 	if os.Getenv(tools.AskpassEnv) == "1" && len(os.Args) == 2 {
 		// Started by ssh, sudo or git to answer a password question.
@@ -37,6 +43,12 @@ func main() {
 			os.Exit(0)
 		}
 		os.Exit(1)
+	}
+	// The old Windows console shows escape codes raw unless asked not to;
+	// the screen does that only while it runs, and output before and after
+	// it (the goodbye line, setup, update) has colours too.
+	if restore, err := termenv.EnableVirtualTerminalProcessing(termenv.DefaultOutput()); err == nil {
+		restoreVT = restore
 	}
 	if runtime.GOOS == "windows" {
 		if exe, err := os.Executable(); err == nil {
@@ -137,6 +149,9 @@ func exit(err error) {
 	code, show := exitStatus(err)
 	if show {
 		reportError(os.Stdout, errorFormat(os.Args[1:]), err)
+	}
+	if restoreVT != nil {
+		restoreVT()
 	}
 	os.Exit(code)
 }
@@ -324,6 +339,7 @@ func run() error {
 	memDir := config.Path("memory", slug)
 	var memory []string // read again by every load, /reload too
 	shell := tools.DefaultShell()
+	tools.ProbePlatform(shell) // found while the rest loads; the first prompt waits for it
 	// MCP servers, skills, hooks and plugins: the user's always, the
 	// project's once the folder is trusted. Servers connect in the background.
 	ex := ext.New(root, config.Path("logs", slug), shell)
@@ -402,23 +418,15 @@ func run() error {
 	sessDir := config.Path("sessions", slug)
 	var log *session.Log
 	var resumed []provider.Message
-	startNotice := ""
+	startNotice, copyOf := "", ""
 	if *cont {
-		if list := session.List(sessDir); len(list) > 0 {
-			resumed, _ = session.Load(list[0].Path)
-			if log, err = session.Append(list[0].Path); errors.Is(err, session.ErrInUse) {
-				// Another Kyro writes to it: go on in a copy, so the two
-				// conversations do not mix in one file.
-				if log, err = session.New(sessDir); err != nil {
-					return err
-				}
-				log.Reset(resumed)
-				log.Event("fork", map[string]any{"messages": len(resumed)})
-				startNotice = "The last session is open in another Kyro window, so this one goes on in a copy of it."
-				if headless {
-					fmt.Fprintln(os.Stderr, "  · "+startNotice)
-				}
-			}
+		o, err := openLast(sessDir)
+		if err != nil {
+			return err
+		}
+		log, resumed, copyOf, startNotice = o.log, o.resumed, o.copyOf, o.notice
+		if startNotice != "" && headless {
+			fmt.Fprintln(os.Stderr, "  · "+startNotice)
 		}
 	}
 	if log == nil {
@@ -444,10 +452,11 @@ func run() error {
 		MCPTools: s.MCPTools, MCPConfigured: len(ex.MCP.Status()) > 0,
 		Rebuild:      rebuild,
 		MaxSubagents: s.Subagents(), Ext: ex,
-		ApprovalsFile: config.Path("approvals", slug+".json"),
+		ApprovalsFile: config.Path("approvals", slug+".json"), CopyOf: copyOf,
 		// Language servers start on first use, and only in a trusted folder.
 		LSP: lsp.NewManager(root, lsp.Options{Allow: func() bool { return config.IsTrusted(root) }}),
 	}
+	go tools.SweepScratch(cfg.TmpDir)
 	if *agents >= 0 {
 		cfg.MaxSubagents = min(*agents, 8)
 	}
@@ -480,8 +489,15 @@ func run() error {
 	bridge := tui.NewBridge()
 	a := agent.New(cfg, bridge)
 	a.SetAgents(customAgents)
+	resumeNote, resumeSuggest := "", ""
 	if resumed != nil {
 		a.LoadMessages(resumed)
+		r := a.Resume()
+		resumeNote = r.Notice()
+		if r.Phase != "" && !r.Elsewhere {
+			// The suggestion under it shows the key that takes it.
+			resumeSuggest = "carry on with the workflow"
+		}
 	}
 	var locals []tui.LocalServer
 	if needsModel {
@@ -489,7 +505,18 @@ func run() error {
 			locals = append(locals, tui.LocalServer{Name: f.Preset.Name, URL: f.Preset.BaseURL, ID: f.Preset.ID, Models: len(f.Models)})
 		}
 	}
+	// What was at work when the screen closed is kept in the log, before
+	// the deferred calls stop it: a reopened workflow says what stopped.
+	defer func() {
+		if c, busy := a.AtClose(); busy {
+			cur.Event("closed", c)
+		}
+	}()
+	// The screen quits on a hang-up; the ones after it must not stop the
+	// calls above.
+	catchHangups()
 	return tui.Run(bridge, tui.Options{
+		ResumeNote: resumeNote, ResumeSuggest: resumeSuggest,
 		FullWindow: s.Screen != "classic",
 		Agent:      a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
 		NotesName: notesName, MemoryCount: len(memory), MemDir: memDir, MCPCount: 1, Ext: ex, FirstMessage: f.first,
@@ -565,6 +592,7 @@ func run() error {
 			a.SetLog(l)
 			cur = l
 			a.LoadMessages(msgs)
+			wf := a.ResumeFrom(path).Notice()
 			title := "the session"
 			for _, m := range msgs {
 				if t, ok := m.Content.(string); ok && m.Role == "user" && !strings.HasPrefix(t, "[") {
@@ -574,6 +602,9 @@ func run() error {
 			}
 			if r := []rune(title); len(r) > 70 {
 				title = string(r[:69]) + "…”"
+			}
+			if wf != "" {
+				return fmt.Sprintf("Reopened %s · %d messages. %s: say \"carry on with the workflow\" to go on.", title, len(msgs), wf), nil
 			}
 			return fmt.Sprintf("Reopened %s · %d messages. Carry on where you left off.", title, len(msgs)), nil
 		},
@@ -781,5 +812,5 @@ func systemFor(root, shell, notesName, notes, parents, userNotes string, memory 
 			notes = parents + "\n\n## This project's own (" + notesName + ")\n" + notes
 		}
 	}
-	return agent.SystemPrompt(root, shell, notesName, notes, userNotes, memory)
+	return agent.SystemPrompt(root, shell, notesName, notes, userNotes, memory, tools.PlatformNote(shell))
 }

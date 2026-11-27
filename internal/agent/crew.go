@@ -117,6 +117,24 @@ func (a *Agent) endRun(r *runRec, report string, err error) {
 	}
 }
 
+// tellAgent passes a message to a running subagent by its number in the
+// background list; it reads it at its next step.
+func (a *Agent) tellAgent(id int, text string) error {
+	a.crewMu.Lock()
+	var c *Agent
+	for _, r := range a.crew {
+		if r.BgID == id && r.child != nil && r.State == "running" {
+			c = r.child
+		}
+	}
+	a.crewMu.Unlock()
+	if c == nil {
+		return fmt.Errorf("agent %d is not running", id)
+	}
+	c.Tell(text)
+	return nil
+}
+
 // runActivity sets what a subagent is doing when it is not a step of its
 // own, such as waiting for a free slot.
 func (a *Agent) runActivity(r *runRec, what string) {

@@ -27,6 +27,7 @@ type BackgroundItem struct {
 	Kind    string // KindShell or KindAgent
 	Label   string // the command's first line, or "reviewer: <first line of the task>"
 	Owner   string // "" when the main agent started it, else the subagent's role
+	OwnerID string // the one subagent that started it ("builder#3"): its own to manage, stopped when it ends
 	Started time.Time
 	Ended   time.Time // zero while it runs
 	Running bool
@@ -91,24 +92,31 @@ func (it BackgroundItem) Line() string {
 	return s
 }
 
-// Took writes a duration the way people say it: "41 s", "1 m 12 s", "2 h 3 m".
+// Took writes a duration short, the same everywhere: "0.4s" under ten
+// seconds, then "41s", "2m 58s" (or "2m"), "1h 4m" (or "1h").
 func Took(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	if r := d.Round(100 * time.Millisecond); r < 10*time.Second {
+		return fmt.Sprintf("%.1fs", r.Seconds())
+	}
 	d = d.Round(time.Second)
 	switch {
 	case d < time.Minute:
-		return fmt.Sprintf("%d s", int(d.Seconds()))
+		return fmt.Sprintf("%ds", int(d.Seconds()))
 	case d < time.Hour:
 		m, s := int(d.Minutes()), int(d.Seconds())%60
 		if s == 0 {
-			return fmt.Sprintf("%d m", m)
+			return fmt.Sprintf("%dm", m)
 		}
-		return fmt.Sprintf("%d m %d s", m, s)
+		return fmt.Sprintf("%dm %ds", m, s)
 	}
 	h, m := int(d.Hours()), int(d.Minutes())%60
 	if m == 0 {
-		return fmt.Sprintf("%d h", h)
+		return fmt.Sprintf("%dh", h)
 	}
-	return fmt.Sprintf("%d h %d m", h, m)
+	return fmt.Sprintf("%dh %dm", h, m)
 }
 
 // Background is the registry of one conversation's background work. It is
@@ -331,6 +339,24 @@ func (b *Background) StopAll() {
 	}
 }
 
+// StopOwned stops the shell jobs the subagent ownerID started that still
+// run, with by as the reason, and returns them as they ended (each is
+// waited for a few seconds at most).
+func (b *Background) StopOwned(ownerID, by string) []BackgroundItem {
+	if ownerID == "" {
+		return nil
+	}
+	var out []BackgroundItem
+	for _, it := range b.List() {
+		if it.Kind == KindShell && it.OwnerID == ownerID && it.Running {
+			b.Stop(it.ID, by)
+			got, _, _ := b.Wait(context.Background(), it.ID, 5*time.Second)
+			out = append(out, got)
+		}
+	}
+	return out
+}
+
 // Detach marks an agent the main agent stopped waiting for: it goes on in
 // the background, and its end is shown and told like any background work.
 func (b *Background) Detach(id int) {
@@ -467,6 +493,25 @@ func StopAllJobs() {
 // StartShell starts a command in the background, its output going to a log
 // file in tmp; owner is "" for the main agent or the subagent's role.
 func (b *Background) StartShell(shell, dir, command, tmp, owner string, secrets ...*Secrets) (BackgroundItem, error) {
+	var kept *Secrets
+	if len(secrets) > 0 {
+		kept = secrets[0]
+	}
+	return b.StartJob(JobStart{Shell: shell, Dir: dir, Command: command, Tmp: tmp, Owner: owner, Secrets: kept})
+}
+
+// JobStart describes a shell job about to start.
+type JobStart struct {
+	Shell, Dir, Command string
+	Tmp                 string // Kyro's temporary folder: the log goes there
+	Owner               string // "" for the main agent, else the subagent's role
+	OwnerID             string // the one subagent that starts it ("" for the main agent)
+	Secrets             *Secrets
+}
+
+// StartJob is StartShell for a job described in full.
+func (b *Background) StartJob(j JobStart) (BackgroundItem, error) {
+	shell, dir, command, tmp, owner := j.Shell, j.Dir, j.Command, j.Tmp, j.Owner
 	if tmp == "" {
 		tmp = os.TempDir()
 	}
@@ -480,11 +525,7 @@ func (b *Background) StartShell(shell, dir, command, tmp, owner string, secrets 
 	cmd.Dir = dir
 	scratch := filepath.Join(tmp, "scratch")
 	os.MkdirAll(scratch, 0o700)
-	var kept *Secrets
-	if len(secrets) > 0 {
-		kept = secrets[0]
-	}
-	cmd.Env = commandEnv(scratch, kept, command)
+	cmd.Env = commandEnv(scratch, j.Secrets, command)
 	// The file itself, not a pipe: a server the command leaves behind keeps
 	// writing to the log after the shell has gone.
 	cmd.Stdout, cmd.Stderr = lf, lf
@@ -494,7 +535,7 @@ func (b *Background) StartShell(shell, dir, command, tmp, owner string, secrets 
 		os.Remove(lf.Name())
 		return BackgroundItem{}, fmt.Errorf("cannot start the job: %v", err)
 	}
-	it := &bgItem{BackgroundItem: BackgroundItem{ID: id, Kind: KindShell, Label: firstLine(command, 100), Owner: owner,
+	it := &bgItem{BackgroundItem: BackgroundItem{ID: id, Kind: KindShell, Label: firstLine(command, 100), Owner: owner, OwnerID: j.OwnerID,
 		Command: command, PID: cmd.Process.Pid, Log: lf.Name()}, cmd: cmd}
 	b.add(it)
 	b.mu.Lock()
@@ -622,6 +663,7 @@ func (b *Background) StartAgent(role, task string, run func(ctx context.Context,
 // AgentStart describes an agent about to start.
 type AgentStart struct {
 	Role, Task string
+	Title      string // a few words for the screen, from the model ("" for none)
 	Phase      string // the workflow phase it starts in
 	Inline     bool   // the main agent waits for it (see BackgroundItem.Inline)
 }
@@ -630,7 +672,7 @@ type AgentStart struct {
 func (b *Background) StartAgentWith(s AgentStart, run func(ctx context.Context, p Progress) (string, error)) BackgroundItem {
 	role, task := s.Role, s.Task
 	ctx, cancel := context.WithCancel(context.Background())
-	it := &bgItem{BackgroundItem: BackgroundItem{Kind: KindAgent, Role: role, Phase: s.Phase, Inline: s.Inline, Label: role + ": " + firstLine(strings.TrimSpace(task), 70)}, cancel: cancel}
+	it := &bgItem{BackgroundItem: BackgroundItem{Kind: KindAgent, Role: role, Phase: s.Phase, Inline: s.Inline, Label: AgentLabel(role, task, s.Title, s.Phase)}, cancel: cancel}
 	b.add(it)
 	b.mu.Lock()
 	snap := b.snapshot(it)
@@ -662,19 +704,22 @@ func (b *Background) StartAgentWith(s AgentStart, run func(ctx context.Context, 
 
 // ---- the jobs tool ------------------------------------------------------------
 
-// JobsTool lets the model see, read, wait for and stop background work.
+// JobsTool lets the model see, read, wait for and stop background work, and
+// pass a running agent a change. A subagent manages only the shell jobs it
+// started itself.
 type JobsTool struct{}
 
 func (JobsTool) Name() string { return "jobs" }
 func (JobsTool) Description() string {
-	return "Background jobs and agents: list; output (latest lines or report); wait until done; stop; stop_all."
+	return "Background work: list; output; wait; tell (pass a running agent a change); stop; stop_all."
 }
 func (JobsTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
-		"action":  map[string]any{"type": "string", "enum": []string{"list", "output", "wait", "stop", "stop_all"}},
+		"action":  map[string]any{"type": "string", "enum": []string{"list", "output", "wait", "tell", "stop", "stop_all"}},
 		"id":      map[string]any{"type": "integer"},
 		"lines":   map[string]any{"type": "integer"},
 		"timeout": prop("integer", "wait: seconds (default 60)."),
+		"message": prop("string", "tell: what to pass on to a running agent; it reads it at its next step"),
 	})
 }
 
@@ -693,12 +738,29 @@ func itemID(args map[string]any) (int, bool) {
 	return 0, false
 }
 
+// ownJob reports whether a subagent's tools may act on it: a shell job it
+// started itself. The main agent may act on everything.
+func ownJob(env *Env, it BackgroundItem) bool {
+	if env.Sub == "" {
+		return true
+	}
+	return it.Kind == KindShell && env.Owner != "" && it.OwnerID == env.Owner
+}
+
 func (JobsTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	b := env.bg()
 	action := strings.TrimSpace(str(args, "action"))
 	if action == "" || action == "list" {
-		items := b.List()
+		var items []BackgroundItem
+		for _, it := range b.List() {
+			if ownJob(env, it) {
+				items = append(items, it)
+			}
+		}
 		if len(items) == 0 {
+			if env.Sub != "" {
+				return Result{Content: "No background jobs of yours. Only the main agent manages agents.", Display: "none"}
+			}
 			return Result{Content: "No background jobs or agents this session.", Display: "none"}
 		}
 		var out strings.Builder
@@ -711,16 +773,31 @@ func (JobsTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		return Result{Content: strings.TrimRight(out.String(), "\n"), Display: fmt.Sprintf("%d running, %d ended", running, len(items)-running)}
 	}
+	if action == "tell" && env.Sub != "" {
+		return errResult("only the main agent passes messages to agents")
+	}
 	if action == "stop_all" || (action == "stop" && strings.EqualFold(strings.TrimSpace(fmt.Sprint(args["id"])), "all")) {
-		return stopAll(b)
+		return stopAll(b, env)
 	}
 	id, ok := itemID(args)
 	if !ok {
 		return errResult("id is required for %s: the number from jobs list", action)
 	}
 	it, ok := b.Get(id)
+	if action == "tell" {
+		return tellAgent(env, it, ok, id, strings.TrimSpace(str(args, "message")))
+	}
 	if !ok {
+		if env.Sub != "" {
+			return errResult("there is no job %d; jobs list shows yours", id)
+		}
 		return errResult("there is no job or agent %d; jobs list shows them", id)
+	}
+	if !ownJob(env, it) {
+		if it.Kind == KindAgent {
+			return errResult("only the main agent manages agents")
+		}
+		return errResult("job %d is not one you started", id)
 	}
 	switch action {
 	case "output":
@@ -769,14 +846,33 @@ func (JobsTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		return Result{Content: describe(got, 20), Display: "stopped " + it.Name()}
 	}
-	return errResult("unknown action %q: use list, output, wait, stop or stop_all", action)
+	return errResult("unknown action %q: use list, output, wait, tell, stop or stop_all", action)
 }
 
-// stopAll stops every job and agent still running.
-func stopAll(b *Background) Result {
+// tellAgent passes a change to a running agent, which reads it at its
+// next step.
+func tellAgent(env *Env, it BackgroundItem, found bool, id int, message string) Result {
+	if message == "" {
+		return errResult("message is required for tell: what to pass on to agent %d", id)
+	}
+	if !found || it.Kind != KindAgent || !it.Running {
+		return errResult("agent %d is not running", id)
+	}
+	if env.TellAgent == nil {
+		return errResult("agent %d cannot be given messages here", id)
+	}
+	if err := env.TellAgent(id, message); err != nil {
+		return errResult("%v", err)
+	}
+	return Result{Content: fmt.Sprintf("Passed to agent %d (%s); it reads it at its next step.", id, it.Role), Display: "passed to agent " + strconv.Itoa(id)}
+}
+
+// stopAll stops every job and agent still running that env's agent may
+// stop.
+func stopAll(b *Background, env *Env) Result {
 	var stopped []BackgroundItem
 	for _, it := range b.List() {
-		if it.Running {
+		if it.Running && ownJob(env, it) {
 			b.Stop(it.ID, "you")
 			stopped = append(stopped, it)
 		}
@@ -854,7 +950,10 @@ func EndNote(it BackgroundItem) string {
 		case it.Report == "":
 			return head + " and gave no report."
 		}
-		rep, cut := Cap(it.Report, 6000)
+		// Reports up to 24,000 characters come whole, so the main agent does
+		// not fetch them again with jobs output; that stays under the cap on
+		// one tool result.
+		rep, cut := Cap(it.Report, 24000)
 		if cut {
 			rep += fmt.Sprintf("\n(The report was cut; jobs output %d gives it in full.)", it.ID)
 		}
@@ -870,9 +969,12 @@ func EndNote(it BackgroundItem) string {
 }
 
 // stoppedBy is the state with who stopped it, when someone other than the
-// model did.
+// model did, or why ("its builder ended").
 func stoppedBy(it BackgroundItem) string {
 	if it.State == "stopped" && it.StoppedBy != "" && it.StoppedBy != "you" {
+		if strings.HasPrefix(it.StoppedBy, "its ") {
+			return "was stopped when " + it.StoppedBy
+		}
 		return "was stopped by " + it.StoppedBy
 	}
 	return it.State

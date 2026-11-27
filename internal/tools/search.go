@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -18,11 +19,11 @@ type GrepSearch struct{}
 
 func (GrepSearch) Name() string { return "grep_search" }
 func (GrepSearch) Description() string {
-	return "Search file contents with a case-insensitive regex. Returns path:line: text."
+	return "Search file contents with a case-insensitive regex (RE2: no lookaround or backreferences). Hidden folders such as .kyro, and git-ignored files, are skipped unless path names them. Results are grouped by file, with line numbers."
 }
 func (GrepSearch) Schema() map[string]any {
 	return schema([]string{"pattern"}, map[string]any{
-		"pattern": prop("string", "The regex."),
+		"pattern": map[string]any{"type": "string"},
 		"path":    prop("string", "File or folder (default: the project)."),
 		"glob":    prop("string", "Only files matching this glob, e.g. *.go."),
 		"limit":   prop("integer", "Most lines returned (default 100)."),
@@ -35,6 +36,9 @@ func (GrepSearch) Run(ctx context.Context, env *Env, args map[string]any) Result
 		return errResult("pattern is required")
 	}
 	base := Resolve(env.Root, str(args, "path"))
+	if r, bad := missingPath(env, args, base); bad {
+		return r
+	}
 	limit := num(args, "limit", 100)
 	if limit <= 0 || limit > 1000 {
 		limit = 100
@@ -51,7 +55,7 @@ func (GrepSearch) Run(ctx context.Context, env *Env, args map[string]any) Result
 		return errResult("search failed: %v", err)
 	}
 	if len(lines) == 0 {
-		return Result{Content: "No matches for " + pat, Display: fmt.Sprintf("%q · no matches", pat)}
+		return Result{Content: noMatches(env.Root, base, pat), Display: "no matches"}
 	}
 	for i, l := range lines {
 		if strings.HasPrefix(l, env.Root+string(filepath.Separator)) {
@@ -63,7 +67,65 @@ func (GrepSearch) Run(ctx context.Context, env *Env, args map[string]any) Result
 		out += fmt.Sprintf("\n[stopped at %d matches; narrow the search]", limit)
 	}
 	out, _ = Cap(out, 30000)
-	return Result{Content: out, Display: fmt.Sprintf("%q · %d matches", pat, len(lines))}
+	return Result{Content: out, Display: countText(len(lines), "match", "matches")}
+}
+
+// missingPath refuses a search of a path that is not there: an empty answer
+// would read as "no match".
+func missingPath(env *Env, args map[string]any, base string) (Result, bool) {
+	if strings.TrimSpace(str(args, "path")) == "" {
+		return Result{}, false
+	}
+	if _, err := os.Stat(base); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return errResult("%s does not exist; give a folder or file in the project, or leave path out", Rel(env.Root, base)), true
+		}
+		return errResult("cannot search %s: %v", Rel(env.Root, base), err), true
+	}
+	return Result{}, false
+}
+
+// noMatches says a search found nothing, and where it looked: a search of
+// a folder of the project skips its hidden and git-ignored files, which
+// it says, while a path that names one of those, or a file, was searched
+// as given.
+func noMatches(root, base, pat string) string {
+	where := ""
+	if base != root {
+		where = " in " + Rel(root, base)
+	}
+	if fi, err := os.Stat(base); err == nil && !fi.IsDir() || leftOut(root, base) {
+		return "No matches for " + pat + where + "."
+	}
+	return "No matches for " + pat + where + " (hidden and git-ignored files were not searched)."
+}
+
+// leftOut reports whether a search of the project leaves path out: it, or
+// a folder it is in, is hidden, one search never walks into, or ignored.
+func leftOut(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return false
+	}
+	ig := newIgnorer(root)
+	p := root
+	parts := strings.Split(rel, string(filepath.Separator))
+	for i, part := range parts {
+		p = filepath.Join(p, part)
+		dir := i < len(parts)-1
+		if !dir {
+			if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+				dir = true
+			}
+		}
+		if strings.HasPrefix(part, ".") || dir && SkipDirs[part] || ig.ignored(p, dir) {
+			return true
+		}
+		if dir {
+			ig.enter(p)
+		}
+	}
+	return false
 }
 
 func ripgrep(ctx context.Context, rg, pat, base, glob string, limit int) ([]string, error) {

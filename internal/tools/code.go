@@ -12,11 +12,20 @@ import (
 // ---- lsp ------------------------------------------------------------------------
 
 // LSP asks the project's language server about code.
-type LSP struct{}
+type LSP struct {
+	// Langs names the languages whose server is installed, e.g.
+	// "Go (.go, gopls)". It is fixed for the session, so the tool list
+	// stays the same from call to call.
+	Langs string
+}
 
 func (LSP) Name() string { return "lsp" }
-func (LSP) Description() string {
-	return "Ask the language server: diagnostics (a file's errors and warnings), definition, references, hover (type and docs) or symbols (a file's outline). Point at code by line and column, or by symbol."
+func (l LSP) Description() string {
+	about := "Ask the language server"
+	if l.Langs != "" {
+		about = fmt.Sprintf("Ask the language server about %s files only", l.Langs)
+	}
+	return about + ": diagnostics (a file's errors and warnings), definition, references, hover (type and docs) or symbols (a file's outline). Point at code by line and column, or by symbol. edit and write_file already list a changed file's problems."
 }
 func (LSP) Schema() map[string]any {
 	return schema([]string{"action", "file_path"}, map[string]any{

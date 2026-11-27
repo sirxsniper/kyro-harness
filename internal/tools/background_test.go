@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -36,6 +38,18 @@ func TestJobsToolShellJob(t *testing.T) {
 			lines = append(lines, line)
 		}
 	})
+	// An end line is told just after waiters wake, so it can reach the
+	// screen a moment after wait or stop has returned.
+	screen := func(n int) []string {
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			mu.Lock()
+			got := slices.Clone(lines)
+			mu.Unlock()
+			if len(got) >= n || time.Now().After(deadline) {
+				return got
+			}
+		}
+	}
 	r := run(t, env, RunShell{}, map[string]any{"command": "sleep 2; echo done", "is_background": true})
 	if r.IsError || !strings.Contains(r.Content, "Started background job 1 (running)") || !strings.Contains(r.Content, "jobs tool") {
 		t.Fatalf("start: %+v", r)
@@ -55,6 +69,9 @@ func TestJobsToolShellJob(t *testing.T) {
 	if got := env.BG.TakeEnded(); len(got) != 0 {
 		t.Fatalf("the model read the result with wait, so no note is due: %+v", got)
 	}
+	if got := screen(2); len(got) != 2 {
+		t.Fatalf("screen lines after the first job: %q", got)
+	}
 
 	// stop a long job
 	r = run(t, env, RunShell{}, map[string]any{"command": "sleep 60", "is_background": true})
@@ -70,15 +87,14 @@ func TestJobsToolShellJob(t *testing.T) {
 	if it.Running || it.State != "stopped" || it.StoppedBy != "you" {
 		t.Fatalf("after stop: %+v", it)
 	}
-	mu.Lock()
-	defer mu.Unlock()
 	want := []string{"Started background job 1", "Background job 1 (sleep 2; echo done) exited 0 after", "Started background job 2", "Background job 2 (sleep 60) stopped after"}
-	if len(lines) != len(want) {
-		t.Fatalf("screen lines: %q", lines)
+	got := screen(len(want))
+	if len(got) != len(want) {
+		t.Fatalf("screen lines: %q", got)
 	}
 	for i, w := range want {
-		if !strings.HasPrefix(lines[i], w) {
-			t.Fatalf("line %d: %q, want %q…", i, lines[i], w)
+		if !strings.HasPrefix(got[i], w) {
+			t.Fatalf("line %d: %q, want %q…", i, got[i], w)
 		}
 	}
 }
@@ -99,7 +115,7 @@ func TestJobsToolErrorsAndTimeout(t *testing.T) {
 	}
 	run(t, env, RunShell{}, map[string]any{"command": "sleep 30", "is_background": true})
 	r := run(t, env, JobsTool{}, map[string]any{"action": "wait", "id": float64(1), "timeout": float64(1)})
-	if r.IsError || !strings.Contains(r.Content, "still running after 1 s") {
+	if r.IsError || !strings.Contains(r.Content, "still running after 1.0s") {
 		t.Fatalf("wait timeout: %+v", r)
 	}
 	// Esc while waiting
@@ -139,7 +155,7 @@ func TestEndNotesOnlyForTheMainAgent(t *testing.T) {
 		t.Fatalf("want only the main agent's job, got %+v", got)
 	}
 	note := EndNote(got[0])
-	if !strings.HasPrefix(note, "[Kyro] Background job 1 (echo built) finished: exit 0 after 0 s. Last lines:\nbuilt") {
+	if !regexp.MustCompile(`^\[Kyro\] Background job 1 \(echo built\) finished: exit 0 after \d+\.\ds\. Last lines:\nbuilt`).MatchString(note) {
 		t.Fatalf("note: %q", note)
 	}
 	if len(b.TakeEnded()) != 0 || b.HasEnded() {
@@ -163,7 +179,7 @@ func TestBackgroundAgentStates(t *testing.T) {
 		p.Done()
 		return "No findings.", nil
 	})
-	if ok.Name() != "agent 1" || ok.Label != "reviewer: Review the diff …" || !ok.Running {
+	if ok.Name() != "agent 1" || ok.Label != "reviewer · Review the diff" || !ok.Running {
 		t.Fatalf("start: %+v", ok)
 	}
 	it, ended, _ := b.Wait(context.Background(), ok.ID, 5*time.Second)
@@ -171,7 +187,7 @@ func TestBackgroundAgentStates(t *testing.T) {
 		t.Fatalf("finished: %+v", it)
 	}
 	note := EndNote(it)
-	if !strings.HasPrefix(note, "[Kyro] Agent 1 (reviewer) finished after 0 s. Its report:\nNo findings.") {
+	if !regexp.MustCompile(`^\[Kyro\] Agent 1 \(reviewer\) finished after \d+\.\ds\. Its report:\nNo findings\.`).MatchString(note) {
 		t.Fatalf("note: %q", note)
 	}
 
@@ -179,7 +195,7 @@ func TestBackgroundAgentStates(t *testing.T) {
 		return "", errors.New("the model server is down")
 	})
 	it, _, _ = b.Wait(context.Background(), bad.ID, 5*time.Second)
-	if it.State != "failed" || !strings.Contains(EndNote(it), "failed after 0 s: the model server is down") {
+	if it.State != "failed" || !regexp.MustCompile(`failed after \d+\.\ds: the model server is down`).MatchString(EndNote(it)) {
 		t.Fatalf("failed: %+v / %q", it, EndNote(it))
 	}
 
@@ -206,12 +222,20 @@ func TestBackgroundAgentStates(t *testing.T) {
 
 func TestBackgroundAgentLongReportIsCut(t *testing.T) {
 	b := NewBackground()
-	it := b.StartAgent("reviewer", "x", func(ctx context.Context, p Progress) (string, error) {
-		return strings.Repeat("finding\n", 2000), nil
-	})
-	it, _, _ = b.Wait(context.Background(), it.ID, 5*time.Second)
-	note := EndNote(it)
-	if len(note) > 6500 || !strings.Contains(note, "jobs output 1 gives it in full") {
+	report := func(n int) BackgroundItem {
+		it := b.StartAgent("reviewer", "x", func(ctx context.Context, p Progress) (string, error) {
+			return strings.Repeat("finding\n", n/8), nil
+		})
+		it, _, _ = b.Wait(context.Background(), it.ID, 5*time.Second)
+		return it
+	}
+	whole := report(9000)
+	if note := EndNote(whole); !strings.Contains(note, whole.Report) || strings.Contains(note, "was cut") {
+		t.Fatalf("a 9,000-character report comes whole: %d chars", len(note))
+	}
+	long := report(30000)
+	note := EndNote(long)
+	if len(note) > 24500 || !strings.Contains(note, fmt.Sprintf("jobs output %d gives it in full", long.ID)) {
 		t.Fatalf("note of %d chars: %q", len(note), note[len(note)-200:])
 	}
 }
@@ -242,8 +266,8 @@ func TestItemIDForms(t *testing.T) {
 
 func TestTook(t *testing.T) {
 	cases := map[time.Duration]string{
-		0: "0 s", 41 * time.Second: "41 s", 72 * time.Second: "1 m 12 s", 5 * time.Minute: "5 m",
-		2*time.Hour + 3*time.Minute: "2 h 3 m", 3 * time.Hour: "3 h",
+		0: "0.0s", 41 * time.Second: "41s", 72 * time.Second: "1m 12s", 5 * time.Minute: "5m",
+		2*time.Hour + 3*time.Minute: "2h 3m", 3 * time.Hour: "3h",
 	}
 	for d, want := range cases {
 		if got := Took(d); got != want {
@@ -255,7 +279,7 @@ func TestTook(t *testing.T) {
 // The jobs tool is in every request: keep its definition small.
 func TestJobsToolDefinitionIsSmall(t *testing.T) {
 	b, _ := json.Marshal(Def(JobsTool{}))
-	if len(b) > 440 { // about 110 tokens
+	if len(b) > 560 { // about 140 tokens
 		t.Fatalf("the jobs tool definition is %d bytes: %s", len(b), b)
 	}
 }

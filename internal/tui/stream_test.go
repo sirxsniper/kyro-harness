@@ -22,16 +22,16 @@ func TestStreamPrintsEachLineOnceInOrder(t *testing.T) {
 	for _, c := range []string{"\n\nHel", "lo wor", "ld!\nSecond", " line\n\n\n", "```go\nx := 1\n```\nThird"} {
 		m.streamFeed(c)
 	}
-	if live := ansi.Strip(m.streamLive()); !strings.Contains(live, "Third") {
+	if live := ansi.Strip(m.streamLive(m.width)); !strings.Contains(live, "Third") {
 		t.Fatalf("unfinished line should be live, got %q", live)
 	}
 	m.streamFlush()
 	got := printedText(m)
-	want := []string{"◆ Hello world!", "  Second line", "", "  ▎ x := 1", "", "  Third"}
+	want := []string{"◆ Hello world!", "  Second line", "", "  ▎ go", "  ▎ x := 1", "", "  Third"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("printed:\n%q\nwant:\n%q", got, want)
 	}
-	if m.streamLive() != "" || m.stream.active {
+	if m.streamLive(m.width) != "" || m.stream.active {
 		t.Fatal("stream state should reset after flush")
 	}
 }

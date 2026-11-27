@@ -310,7 +310,14 @@ func (a *Agent) guideAfterTool(name string, args map[string]any, res tools.Resul
 			case "start":
 				phase = "plan"
 			case "advance":
-				phase = fmt.Sprint(args["phase"])
+				// The phase reached: advance may leave it out when only
+				// one phase can come next.
+				if p, ok := args["phase"].(string); ok {
+					phase = p
+				}
+				if _, wf := a.state.Snapshot(); wf != nil {
+					phase = wf.Phase
+				}
 			}
 			if phase != "" && ug.Matches(phase) {
 				a.fireUser(ug, "")

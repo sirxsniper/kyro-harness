@@ -2,26 +2,33 @@ package tui
 
 import (
 	"fmt"
-	"github.com/sirxsniper/kyro-harness/internal/tools"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 var (
-	reBold   = regexp.MustCompile(`\*\*([^*]+)\*\*`)
-	reItalic = regexp.MustCompile(`(^|[^*\w])\*([^*\s][^*]*)\*`)
+	// Bold text may hold italic text, never more bold: "**a** and **b**"
+	// stays two spans. Italic text neither starts nor ends with a space, so
+	// the stars of a glob such as "*.go and *.py" are not taken for it.
+	reBold   = regexp.MustCompile(`\*\*((?:[^*]|\*[^*\s](?:[^*]*[^*\s])?\*)+)\*\*`)
+	reItalic = regexp.MustCompile(`(^|[^*\w])\*([^*\s](?:[^*]*[^*\s])?)\*`)
 	reCode   = regexp.MustCompile("`([^`]+)`")
 	reLink   = regexp.MustCompile(`\[([^\]]+)\]\((https?://[^)\s]+)\)`)
 	reNum    = regexp.MustCompile(`^(\s*)(\d+)\.\s+`)
 	reBullet = regexp.MustCompile(`^(\s*)[-*+]\s+`)
-	// a line that is only bold text, maybe ending in a colon: a heading
-	reBoldLine = regexp.MustCompile(`^\*\*[^*]+\*\*:?$`)
+	// a line that is only bold text, maybe ending in a colon: a heading.
+	// Its bold text may hold italic text, as reBold's does.
+	reBoldLine = regexp.MustCompile(`^\*\*(?:[^*]|\*[^*\s](?:[^*]*[^*\s])?\*)+\*\*:?$`)
+	reStrike   = regexp.MustCompile(`~~([^~\s][^~]*)~~`)
+	reTask     = regexp.MustCompile(`^\[([ xX])\]\s+`)
+	reURL      = regexp.MustCompile("https?://[^\\s<>\"'`\\x00]+")
 )
 
 // wrap folds text to width, keeping existing line breaks.
@@ -122,40 +129,135 @@ func sgrAfter(active, s string) string {
 	}
 }
 
+// inline draws a line's Markdown spans: code, links and bare addresses,
+// bold, italic and struck text, and a list item's marker (a task item's box
+// in place of its bullet). No __bold__ or _italic_: those would break
+// names such as __init__ written outside backticks.
 func inline(s string) string {
 	// The list marker is taken off first and put back last, so nothing below
 	// ever sees its colour codes.
 	marker := ""
 	if m := reBullet.FindStringSubmatch(s); m != nil {
-		marker = m[1] + sAccent.Render("•") + " "
 		s = s[len(m[0]):]
+		if t := reTask.FindStringSubmatch(s); t != nil {
+			box := sDim.Render("□")
+			if t[1] != " " {
+				box = sOK.Render("✓")
+			}
+			marker = m[1] + box + " "
+			s = s[len(t[0]):]
+		} else {
+			marker = m[1] + sAccent.Render("•") + " "
+		}
 	} else if m := reNum.FindStringSubmatch(s); m != nil {
 		marker = m[1] + sAccent.Bold(true).Render(m[2]+".") + " "
 		s = s[len(m[0]):]
 	}
-	var codes []string
-	s = reCode.ReplaceAllStringFunc(s, func(m string) string {
-		codes = append(codes, sCode.Render(strings.Trim(m, "`")))
-		return fmt.Sprintf("\x00%d\x00", len(codes)-1)
-	})
+	// Code, links and addresses are held aside while the rest is styled, so
+	// a * or ~ inside them is never read as Markdown. lipgloss draws
+	// underlined and struck text rune by rune, which would break the mark of
+	// what is held inside them, so a link's text and struck text put it back
+	// before they are styled. What is put back ends in a reset, so the
+	// styles around it are turned on again after it.
+	var held []string
+	hold := func(x string) string {
+		held = append(held, x)
+		return fmt.Sprintf("\x00%d\x00", len(held)-1)
+	}
+	unhold := func(x string) string {
+		for i := len(held) - 1; i >= 0; i-- { // a link's text may hold code
+			ph := fmt.Sprintf("\x00%d\x00", i)
+			if j := strings.Index(x, ph); j >= 0 {
+				x = x[:j] + keepAround(held[i], sgrAfter("", x[:j])) + x[j+len(ph):]
+			}
+		}
+		return x
+	}
+	s = reCode.ReplaceAllStringFunc(s, func(m string) string { return hold(sCode.Render(strings.Trim(m, "`"))) })
 	s = reLink.ReplaceAllStringFunc(s, func(m string) string {
 		p := reLink.FindStringSubmatch(m)
-		return sLinkTxt.Render(p[1]) + sDim.Render(" ("+p[2]+")")
+		return hold(restyle(unhold(p[1]), sLinkTxt) + sDim.Render(" ("+p[2]+")"))
 	})
-	s = reBold.ReplaceAllStringFunc(s, func(m string) string { return sBold.Render(strings.Trim(m, "*")) })
-	s = reItalic.ReplaceAllStringFunc(s, func(m string) string {
+	s = reURL.ReplaceAllStringFunc(s, func(m string) string {
+		// The closing marks of bold, italic or struck text around an
+		// address stay outside it, so the text around it is still drawn.
+		u := strings.TrimRight(m, ".,;:!?)*~")
+		return hold(restyle(u, sLinkTxt)) + m[len(u):] // in one run, so bold or italic around it holds
+	})
+	// Bold, struck and italic text may sit inside one another in any order:
+	// each holds over the styles already drawn inside it, and the styles
+	// already drawn around it are turned on again after it.
+	italic := func(m string) string {
 		sub := reItalic.FindStringSubmatch(m)
-		return sub[1] + lipgloss.NewStyle().Italic(true).Render(sub[2])
-	})
-	for i, c := range codes {
-		s = strings.Replace(s, fmt.Sprintf("\x00%d\x00", i), c, 1)
+		return sub[1] + restyle(sub[2], lipgloss.NewStyle().Italic(true))
 	}
-	return marker + s
+	// Italic text inside bold is drawn before the bold around it, so its
+	// stars are read where they stand and not after a colour code.
+	s = replaceKeeping(s, reBold, func(m string) string {
+		return restyle(replaceKeeping(m[2:len(m)-2], reItalic, italic), sBold)
+	})
+	s = replaceKeeping(s, reStrike, func(m string) string {
+		return restyle(unhold(strings.Trim(m, "~")), sDim.Strikethrough(true))
+	})
+	s = replaceKeeping(s, reItalic, italic)
+	return marker + unhold(s)
+}
+
+// keepAround is styled text r put where the styles on are in force: they
+// are turned on again after each of its resets, so the text after it is
+// still drawn in them.
+func keepAround(r, on string) string {
+	if on == "" {
+		return r
+	}
+	return strings.ReplaceAll(r, "\x1b[0m", "\x1b[0m"+on)
+}
+
+// replaceKeeping is re.ReplaceAllStringFunc for styled text: the styles in
+// force where a match starts stay in force after what replaces it.
+func replaceKeeping(s string, re *regexp.Regexp, f func(string) string) string {
+	var b strings.Builder
+	active, last := "", 0
+	for _, loc := range re.FindAllStringIndex(s, -1) {
+		active = sgrAfter(active, s[last:loc[0]])
+		b.WriteString(s[last:loc[0]])
+		r := keepAround(f(s[loc[0]:loc[1]]), active)
+		active = sgrAfter(active, r)
+		b.WriteString(r)
+		last = loc[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// sgrOf is the escape sequence that turns a style on; "" on a terminal
+// without colours.
+func sgrOf(st lipgloss.Style) string {
+	probe := st.Render("\x00")
+	if i := strings.Index(probe, "\x00"); i > 0 {
+		return probe[:i]
+	}
+	return ""
+}
+
+// restyle puts s in a style that stays in force over the styles inside it:
+// it is turned on again after each of their resets.
+func restyle(s string, st lipgloss.Style) string {
+	on := sgrOf(st)
+	if on == "" || s == "" {
+		return s
+	}
+	return on + strings.ReplaceAll(s, "\x1b[0m", "\x1b[0m"+on) + "\x1b[0m"
 }
 
 // styledWrap wraps text in one style with its `code` drawn as chips, as
 // replies draw it, without splitting a chip across lines.
 func styledWrap(text string, st lipgloss.Style, width, hang int) string {
+	return styledWrapWith(text, st, sCode, width, hang)
+}
+
+// styledWrapWith is styledWrap with the chips drawn in chip.
+func styledWrapWith(text string, st, chip lipgloss.Style, width, hang int) string {
 	var out []string
 	for _, para := range strings.Split(text, "\n") {
 		var b strings.Builder
@@ -168,7 +270,7 @@ func styledWrap(text string, st lipgloss.Style, width, hang int) string {
 			if loc[0] > 0 {
 				b.WriteString(styleWords(rest[:loc[0]], st))
 			}
-			b.WriteString(sCode.Render(strings.Trim(rest[loc[0]:loc[1]], "`")))
+			b.WriteString(chip.Render(strings.Trim(rest[loc[0]:loc[1]], "`")))
 			rest = rest[loc[1]:]
 		}
 		b.WriteString(styleWords(rest, st))
@@ -204,86 +306,70 @@ func plainCode(s string) string {
 	return reCode.ReplaceAllStringFunc(s, func(m string) string { return strings.Trim(m, "`") })
 }
 
-// renderReply turns the model's Markdown into terminal text.
-func renderReply(text string, width int) string {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return ""
-	}
-	var out []string
-	inCode := false
-	all := strings.Split(text, "\n")
-	for i := 0; i < len(all); i++ {
-		line := all[i]
-		t := strings.TrimSpace(line)
-		if !inCode && strings.HasPrefix(t, "|") && i+1 < len(all) && isTableRule(all[i+1]) {
-			j := i + 2
-			for j < len(all) && strings.HasPrefix(strings.TrimSpace(all[j]), "|") {
-				j++
-			}
-			if tbl := renderTable(all[i:j], width-4); tbl != "" {
-				out = append(out, tbl)
-				i = j - 1
-				continue
-			}
-		}
-		if strings.HasPrefix(t, "```") {
-			inCode = !inCode
-			continue
-		}
-		if inCode {
-			out = append(out, sLight.Render("  "+line))
-			continue
-		}
-		switch {
-		case strings.HasPrefix(t, "#"):
-			out = append(out, sBold.Render(strings.TrimSpace(strings.TrimLeft(t, "#"))))
-		case t == "---" || t == "***":
-			out = append(out, sDim.Render(strings.Repeat("─", max(min(width-4, 40), 0))))
-		default:
-			hang := 0 // a list item's text lines up under its first word
-			if m := reBullet.FindStringSubmatch(line); m != nil {
-				hang = 2
-			} else if m := reNum.FindStringSubmatch(line); m != nil {
-				hang = len(m[2]) + 2
-			}
-			out = append(out, strings.Join(wrapHang(inline(line), width-2, hang), "\n"))
-		}
-	}
-	body := strings.Join(out, "\n")
-	lines := strings.Split(body, "\n")
-	for i := range lines {
-		if i == 0 {
-			lines[i] = sAccent.Render(glyphAgent) + " " + lines[i]
-		} else {
-			lines[i] = "  " + lines[i]
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
 func renderUser(text string, width int) string { return renderUserWith(text, "", width) }
 
-// renderUserWith draws the user's message on its band; extra (the attached
-// files) follows in a fainter colour, on the last line when it fits.
+// rePasteToken is the token a long paste leaves in the input box; the band
+// draws it as a chip, and the model gets the pasted text in its place.
+var rePasteToken = regexp.MustCompile(`\[pasted text \d+ · ([\d,]+ lines?) · ([\d.]+ (?:B|KB|MB))\]`)
+
+// userFold is how many wrapped rows a message may take before the band
+// shows only its start and its end.
+const userFold = 12
+
+// renderUserWith draws the user's message on its band, its `code` as chips
+// and a long paste as one chip; extra (the attached files) follows in a
+// fainter colour, on the last line when it fits. A long message shows its
+// first rows and its last, with how many lines are left out between them.
+// One empty row follows, so what comes next does not touch the band.
 func renderUserWith(text, extra string, width int) string {
 	mark := lipgloss.NewStyle().Background(cUserBG).Foreground(cAccent).Bold(true)
 	faint := lipgloss.NewStyle().Background(cUserBG).Foreground(cDim)
-	lines := strings.Split(wrap(text, width-4), "\n")
-	var out []string
-	for i, l := range lines {
-		l = strings.TrimRight(l, " ")
-		line := sUser.Render(" ") + mark.Render("›") + sUser.Render(" "+l)
-		if i > 0 {
-			line = sUser.Render("   " + l)
+	chip := lipgloss.NewStyle().Background(cUserBG).Foreground(cCyan)
+	fold := lipgloss.NewStyle().Background(cUserBG).Foreground(cFaint)
+	room := max(width-4, 16)
+	// Each source line is wrapped on its own, so a row knows which line it
+	// came from and the fold can count the lines it leaves out.
+	type row struct {
+		text string
+		src  int
+	}
+	var rows []row
+	for i, para := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		para, chips := pasteChips(untab(para))
+		for _, r := range strings.Split(styledWrapWith(para, sUser, chip, room, 0), "\n") {
+			rows = append(rows, row{fillChips(strings.TrimRight(r, " "), &chips), i})
 		}
-		used := 3 + lipgloss.Width(l)
-		if i == len(lines)-1 && extra != "" && used+2+lipgloss.Width(extra) <= width {
+	}
+	if len(rows) > userFold {
+		head, tail := rows[:8], rows[len(rows)-2:]
+		shown := map[int]bool{}
+		for _, r := range append(append([]row(nil), head...), tail...) {
+			shown[r.src] = true
+		}
+		left := map[int]bool{}
+		for _, r := range rows[8 : len(rows)-2] {
+			if !shown[r.src] {
+				left[r.src] = true
+			}
+		}
+		note := row{text: fold.Render("… " + plural1(len(left), "more line", "more lines")), src: -1}
+		if len(left) == 0 { // one long line: its middle rows are left out
+			note.text = fold.Render("… " + plural1(len(rows)-10, "more row", "more rows"))
+		}
+		rows = append(append(append([]row(nil), head...), note), tail...)
+	}
+	var out []string
+	for i, r := range rows {
+		line := sUser.Render(" ") + mark.Render("›") + sUser.Render(" ") + r.text
+		if i > 0 {
+			line = sUser.Render("   ") + r.text
+		}
+		if i == len(rows)-1 && extra != "" && lipgloss.Width(line)+2+lipgloss.Width(extra) <= width {
 			line += faint.Render("  " + extra)
-			used += 2 + lipgloss.Width(extra)
 			extra = ""
 		}
-		out = append(out, line+sUser.Render(strings.Repeat(" ", max(width-used, 0))))
+		line += sUser.Render(strings.Repeat(" ", max(width-lipgloss.Width(line), 0)))
+		out = append(out, withBG(line, cUserBG, width))
 	}
 	if extra != "" {
 		for _, l := range strings.Split(wrap(extra, width-4), "\n") {
@@ -291,7 +377,59 @@ func renderUserWith(text, extra string, width int) string {
 			out = append(out, faint.Render("   "+l+strings.Repeat(" ", max(width-3-lipgloss.Width(l), 0))))
 		}
 	}
-	return promptMark + strings.Join(out, "\n")
+	return promptMark + strings.Join(out, "\n") + "\n"
+}
+
+// pasteChips puts a stand-in of the chip's own width in place of each
+// paste token, so wrapping counts the chip's cells and never breaks it.
+func pasteChips(s string) (string, []string) {
+	var chips []string
+	s = rePasteToken.ReplaceAllStringFunc(s, func(m string) string {
+		p := rePasteToken.FindStringSubmatch(m)
+		c := "▸ pasted text · " + p[1] + " · " + p[2]
+		chips = append(chips, c)
+		return strings.Repeat("\ue000", ansi.StringWidth(c))
+	})
+	return s, chips
+}
+
+// fillChips draws the chips back over their stand-ins, in order, taking
+// what it uses from chips; a chip that had to be cut across rows is drawn
+// in its pieces.
+func fillChips(s string, chips *[]string) string {
+	if len(*chips) == 0 || !strings.ContainsRune(s, '\ue000') {
+		return s
+	}
+	st := lipgloss.NewStyle().Background(cUserBG).Foreground(cDim)
+	var b strings.Builder
+	rs := []rune(s)
+	for i := 0; i < len(rs); {
+		if rs[i] != '\ue000' {
+			b.WriteRune(rs[i])
+			i++
+			continue
+		}
+		j := i
+		for j < len(rs) && rs[j] == '\ue000' {
+			j++
+		}
+		n := j - i
+		var piece []rune
+		for n > 0 && len(*chips) > 0 {
+			c := []rune((*chips)[0])
+			take := min(n, len(c))
+			piece = append(piece, c[:take]...)
+			if take == len(c) {
+				*chips = (*chips)[1:]
+			} else {
+				(*chips)[0] = string(c[take:])
+			}
+			n -= take
+		}
+		b.WriteString(st.Render(string(piece)))
+		i = j
+	}
+	return b.String()
 }
 
 // promptMark marks where each of the user's messages starts (OSC 133, the
@@ -337,7 +475,7 @@ func toolLook(tool string) (string, lipgloss.TerminalColor) {
 	case "agent":
 		return "◈", cPurple
 	case "todo_write", "workflow":
-		return "☰", cAccent
+		return "≣", cAccent
 	case "jobs":
 		return "↻", cWarn
 	case "ask_user", "approve_plan":
@@ -385,12 +523,19 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 			return d
 		}
 	}
-	head := fit(indent+st.Render(icon)+" "+lbl+" "+toolSummaryLine(e, width-lipgloss.Width(indent)-16), width-1)
+	headFor := func(e agent.Event) string {
+		return fit(indent+st.Render(icon)+" "+lbl+" "+toolSummaryLine(e, width-lipgloss.Width(indent)-16), width-1)
+	}
+	head := headFor(e)
 	var b strings.Builder
 	b.WriteString(head)
 	pipe := sDim.Render("  " + glyphPipe + " ")
 	if e.Sub != "" {
 		return b.String()
+	}
+	var checkRows []string
+	if e.Tool == "verify" && !expanded {
+		checkRows = verifyRows(e.Output, width, e.OutMore)
 	}
 	switch {
 	case e.Diff != "":
@@ -399,39 +544,66 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 		if expanded {
 			max = 400
 		}
+		look := diffLookFor(e.Summary, lines)
 		for i, l := range lines {
 			if i == max {
-				b.WriteString("\n" + pipe + sDim.Render(fmt.Sprintf("… %d more lines · ctrl+o", len(lines)-max+e.DiffMore)))
+				b.WriteString("\n" + pipe + sDim.Render(moreLines(len(lines)-max+e.DiffMore)))
 				break
 			}
-			b.WriteString("\n" + diffLine(l, width))
+			b.WriteString("\n" + look.line(l, width))
 		}
 		if len(lines) <= max && e.DiffMore > 0 {
-			b.WriteString("\n" + pipe + sDim.Render(fmt.Sprintf("… %d more lines · ctrl+o", e.DiffMore)))
+			b.WriteString("\n" + pipe + sDim.Render(moreLines(e.DiffMore)))
 		}
 		b.WriteString("\n")
 	case e.Tool == "run_shell_command" && strings.HasPrefix(e.Output, "Started background job"):
 		// the line says it all; the running list shows the rest
+	case e.Tool == "verify" && !expanded && len(checkRows) > 0:
+		for _, l := range checkRows {
+			b.WriteString("\n" + pipe + l)
+		}
 	case e.Tool == "run_shell_command" || e.Tool == "verify":
-		prev := outputPreview(e.Output, e.IsError, expanded, e.OutMore)
+		out := e.Output
+		if e.Tool == "verify" {
+			out = verifyBody(out)
+		}
+		prev := outputPreview(out, e.IsError, expanded, e.OutMore)
 		if e.IsError && len(prev) > 0 && len(e.Display) > 20 && strings.Contains(e.Display, strings.TrimSpace(prev[0])[:min(40, len(strings.TrimSpace(prev[0])))]) {
 			prev = prev[1:] // the line above already says it
 		}
 		for _, l := range prev {
 			b.WriteString("\n" + pipe + truncate(l, width-6))
 		}
-	case e.IsError && e.Output != "":
-		first := strings.SplitN(strings.TrimSpace(e.Output), "\n", 2)[0]
-		said := strings.TrimSpace(first)
+	case e.IsError && (e.Output != "" || headCut(head)):
+		first := strings.TrimSpace(strings.SplitN(strings.TrimSpace(e.Output), "\n", 2)[0])
+		if first == "" {
+			first = e.Display
+		}
+		said := first
 		if len(said) > 40 {
 			said = said[:40]
 		}
-		if !strings.Contains(e.Display, said) { // not when the line above says it
+		// Shown when the line above does not say it, or was cut before it
+		// could: the whole reason, over two rows at most. A line above that
+		// only starts it then leaves it out, so it is read once, in full.
+		if first != "" && (headCut(head) || !strings.Contains(e.Display, said)) {
+			if repeatsReason(e.Display, first) {
+				shown := e
+				shown.Display = ""
+				b.Reset()
+				b.WriteString(headFor(shown))
+			}
 			st := sBad
 			if notFailure(e.Display) {
 				st = sDim // work to do, not a failure
 			}
-			b.WriteString("\n" + pipe + st.Render(truncate(first, width-6)))
+			rows := wrapHang(first, max(width-6, 20), 0)
+			if len(rows) > 2 {
+				rows = []string{rows[0], truncate(strings.Join(rows[1:], " "), width-6)}
+			}
+			for _, r := range rows {
+				b.WriteString("\n" + pipe + st.Render(r))
+			}
 		}
 	case e.Tool == "todo_write" || (e.Tool == "workflow" && expanded):
 		for _, l := range strings.Split(strings.TrimSpace(e.Output), "\n")[1:] {
@@ -445,12 +617,29 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 	return b.String()
 }
 
+// repeatsReason reports whether a tool's display is the start of the reason
+// it failed (the agent shows the reason's first line, cut, when the tool
+// gives no display of its own), or all of it.
+func repeatsReason(display, reason string) bool {
+	d := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(display), "…"))
+	return d != "" && strings.HasPrefix(reason, d)
+}
+
+// headCut says the tool's line was cut at the edge of the screen.
+func headCut(head string) bool {
+	return strings.HasSuffix(strings.TrimSpace(ansi.Strip(head)), "…")
+}
+
 func toolSummaryLine(e agent.Event, width int) string {
 	s := e.Summary
 	d := e.Display
 	switch e.Tool {
-	case "ask_user", "approve_plan", "web_search", "web_fetch", "save_memory":
-		// words from a person or a page: "exit 0" there is not an exit code
+	case "ask_user", "approve_plan":
+		// a person's words: "exit 0" there is not an exit code, and their
+		// `code` reads as code
+		s = codeSpans(s)
+	case "web_search", "web_fetch", "save_memory":
+		// words from a page: "exit 0" there is not an exit code
 	default:
 		d = colourCounts(d)
 	}
@@ -467,13 +656,57 @@ func toolSummaryLine(e agent.Event, width int) string {
 			case e.IsError:
 				col = sBad
 			}
+			// restyle, not Render: the display's own colours (an exit code,
+			// the counts) end with a reset, and the rest of it keeps col.
 			if s == "" {
-				return truncate(col.Render(d), width)
+				return truncate(restyle(d, col), width)
 			}
-			return truncate(s, width*2/3) + " " + col.Render("· "+d)
+			// The summary takes the room the display leaves, and two thirds
+			// of the line when the display is longer than a third of it, so
+			// a short display is never cut to give the summary a few cells.
+			room := width - lipgloss.Width(d) - 3
+			if lipgloss.Width(d) > width/3 {
+				room = width * 2 / 3
+			}
+			return cutSummary(s, room) + " " + restyle("· "+d, col)
 		}
 	}
 	return truncate(s, width)
+}
+
+// cutSummary is truncate for a summary beside its display: a cut that
+// lands after a space leaves no gap before the "…".
+func cutSummary(s string, w int) string {
+	t := truncate(s, w)
+	if t == s {
+		return s
+	}
+	return strings.TrimRight(strings.TrimSuffix(t, "…"), " ") + "…"
+}
+
+// codeSpans draws the `code` in a line of words as code, without its
+// backticks.
+func codeSpans(s string) string {
+	return reCode.ReplaceAllStringFunc(s, func(m string) string { return sCode.Render(strings.Trim(m, "`")) })
+}
+
+// codeSpansIn is codeSpans for a line drawn in a style of its own: the
+// words in text, the code in code, each part styled apart, so the line's
+// style holds after the code as well as before it.
+func codeSpansIn(s string, text, code lipgloss.Style) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range reCode.FindAllStringIndex(s, -1) {
+		if loc[0] > last {
+			b.WriteString(text.Render(s[last:loc[0]]))
+		}
+		b.WriteString(code.Render(s[loc[0]+1 : loc[1]-1]))
+		last = loc[1]
+	}
+	if last < len(s) {
+		b.WriteString(text.Render(s[last:]))
+	}
+	return b.String()
 }
 
 var (
@@ -481,7 +714,8 @@ var (
 	reExit   = regexp.MustCompile(`exit (-?\d+)`)
 )
 
-// colourCounts colours "+3 -1" green and red, and "exit 0" green or red.
+// colourCounts colours "+3 -1" green and red, and "exit 0" green or red;
+// the line's own mark says whether it worked.
 func colourCounts(d string) string {
 	d = reCounts.ReplaceAllStringFunc(d, func(m string) string {
 		p := reCounts.FindStringSubmatch(m)
@@ -490,9 +724,9 @@ func colourCounts(d string) string {
 	d = reExit.ReplaceAllStringFunc(d, func(m string) string {
 		code := reExit.FindStringSubmatch(m)[1]
 		if code == "0" {
-			return sOK.Render("✓ exit 0")
+			return sOK.Render("exit 0")
 		}
-		return sBad.Render("✗ exit " + code)
+		return sBad.Render("exit " + code)
 	})
 	return d
 }
@@ -509,23 +743,100 @@ func taskLine(l string) string {
 	return l
 }
 
-func diffLine(l string, width int) string {
+// diffLook is how a diff's lines are drawn: changed lines on green and red
+// bands; a new file as its code, numbered, with no band; prose files with a
+// long changed line going on to a second row.
+type diffLook struct {
+	newFile bool
+	lang    string
+	prose   bool
+	hl      *hlState // what the new file's code so far leaves open
+}
+
+// diffLookFor picks the look for the diff of path: a new file when every
+// line that is not empty adds one. The diff's own " … " marks, between
+// parts and for the changed lines left out, are not lines of the file.
+func diffLookFor(path string, lines []string) diffLook {
+	d := diffLook{lang: extLang(path), hl: &hlState{}}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".md", ".txt", ".markdown":
+		d.prose = true
+	}
+	d.newFile = true
+	any := false
+	for _, l := range lines {
+		if l == "" || strings.HasPrefix(strings.TrimSpace(l), "…") {
+			continue
+		}
+		any = true
+		if l[0] != '+' {
+			d.newFile = false
+			break
+		}
+	}
+	d.newFile = d.newFile && any
+	return d
+}
+
+func diffLine(l string, width int) string { return diffLook{}.line(l, width) }
+
+// line draws one line of a diff: "+12 text" added, "-12 text" removed,
+// " 12 text" unchanged.
+func (d diffLook) line(l string, width int) string {
 	pipe := sDim.Render("  " + glyphPipe + " ")
 	if l == "" {
 		return pipe
 	}
-	band := func(st lipgloss.Style, text string) string {
-		text = truncate(text, width-6)
-		pad := max(width-6-lipgloss.Width(text), 0)
-		return pipe + st.Render(text+strings.Repeat(" ", pad))
+	if d.newFile && l[0] == '+' {
+		n, rest := splitNum(l[1:])
+		lead := pipe + sDim.Render(fmt.Sprintf("%4s", n)) + " " + sOK.Render("▎") + " "
+		room := max(width-2-lipgloss.Width(lead), 8)
+		if d.prose {
+			rows := wrapHang(rest, room, 0)
+			if len(rows) > 1 {
+				return lead + sLight.Render(rows[0]) + "\n" + pipe + "    " + " " + sOK.Render("▎") + " " +
+					sLight.Render(truncate(strings.Join(rows[1:], " "), room))
+			}
+		}
+		st := hlState{}
+		if d.hl != nil {
+			st = *d.hl
+		}
+		spans, next := highlight(rest, d.lang, st)
+		if d.hl != nil {
+			*d.hl = next
+		}
+		rows := spanRows(spans, room, room)
+		row := rows[0]
+		if len(rows) > 1 {
+			row = ansi.Truncate(row, room-1, "") + sDim.Render("…")
+		}
+		return lead + row
+	}
+	band := func(bg lipgloss.TerminalColor, mark lipgloss.TerminalColor, sign, n, text string) string {
+		num := lipgloss.NewStyle().Background(bg).Foreground(mark)
+		body := lipgloss.NewStyle().Background(bg).Foreground(cText)
+		head := fmt.Sprintf("%4s %s ", n, sign)
+		room := max(width-6-lipgloss.Width(head), 8)
+		row := func(lead, t string) string {
+			t = truncate(t, room)
+			return pipe + lead + body.Render(t+strings.Repeat(" ", max(room-lipgloss.Width(t), 0)))
+		}
+		if d.prose && lipgloss.Width(text) > room {
+			rows := wrapHang(text, room, 0)
+			if len(rows) > 1 {
+				return row(num.Render(head), rows[0]) + "\n" + row(body.Render(strings.Repeat(" ", lipgloss.Width(head))), strings.Join(rows[1:], " "))
+			}
+		}
+		return row(num.Render(head), text)
 	}
 	switch l[0] {
 	case '-':
 		n, rest := splitNum(l[1:])
-		return band(sDel, fmt.Sprintf("%4s − %s", n, rest))
+		return band(cDelBG, cBad, "−", n, rest)
 	case '+':
 		n, rest := splitNum(l[1:])
-		return band(sAdd, fmt.Sprintf("%4s + %s", n, rest))
+		return band(cAddBG, cOK, "+", n, rest)
 	default:
 		n, rest := splitNum(strings.TrimPrefix(l, " "))
 		return pipe + sDim.Render(fmt.Sprintf("%4s   ", n)) + truncate(rest, width-14)
@@ -539,9 +850,38 @@ func splitNum(s string) (string, string) {
 	return s, ""
 }
 
-// outputPreview picks a few lines of command output to show.
-func outputPreview(out string, isErr bool, expanded bool, more int) []string {
-	var lines []string
+var (
+	// a line that is only a rule: ===, ---, ___
+	reRuleOnly = regexp.MustCompile(`^\s*[=\-_*~#]{5,}\s*$`)
+	// lines that say what failed: a test's name, an error, a file:line
+	reFailName = regexp.MustCompile(`^(--- FAIL|FAIL:|ERROR:|FAILED |panic:)`)
+	reFailErr  = regexp.MustCompile(`^\s*[\w.]*(Error|Exception)\b|(?i:\berror\b)[:\[]`)
+	reFailAt   = regexp.MustCompile(`\.\w+:\d+(:\d+)?:\s`)
+)
+
+// kyroLine is a line Kyro adds to a result for the model, not the
+// command's own output. A command that worked may print words like Kyro's
+// own ("All checks passed!"), so only the two notes that never come from
+// a command are dropped there; failed is the longer list, for a failure.
+func kyroLine(l string, failed bool) bool {
+	if strings.HasPrefix(l, "The command failed.") || strings.HasPrefix(l, "[output was long") {
+		return true
+	}
+	if !failed {
+		return false
+	}
+	for _, p := range []string{"The command timed out", "The command was stopped because", "Verify failed.", "All checks passed", "Verify stopped to read"} {
+		if strings.HasPrefix(l, p) {
+			return true
+		}
+	}
+	return strings.Contains(l, "is not held any more")
+}
+
+// outputLines is a command's output as the lines worth reading: no blank
+// lines, no section markers, nothing Kyro added for the model. stderr
+// tells which came from the error stream; failed says the command failed.
+func outputLines(out string, failed bool) (lines []string, stderr []bool) {
 	section := ""
 	for _, l := range strings.Split(tools.TerminalText(out), "\n") {
 		switch {
@@ -550,24 +890,278 @@ func outputPreview(out string, isErr bool, expanded bool, more int) []string {
 		case l == "stdout:" || l == "stderr:":
 			section = l
 			continue
-		case strings.HasPrefix(l, "The command failed.") || strings.HasPrefix(l, "[output was long"):
+		case kyroLine(l, failed):
 			continue
 		}
 		if strings.TrimSpace(l) == "" {
 			continue
 		}
-		if section == "stderr:" && isErr {
-			l = sBad.Render(l)
-		}
 		lines = append(lines, l)
+		stderr = append(stderr, section == "stderr:")
+	}
+	return lines, stderr
+}
+
+// failLines picks, from a failed command's output, the lines that say what
+// failed, in their order: the failing test, the first error and the first
+// file:line, then the last line. nil when none says it.
+func failLines(lines []string) (pick []int) {
+	var keep []int
+	name, errLine, at := -1, -1, -1
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		if reRuleOnly.MatchString(l) || strings.HasPrefix(t, "Traceback (most recent call last):") || strings.HasPrefix(t, "File \"") && l != t {
+			continue
+		}
+		keep = append(keep, i)
+		if strings.HasPrefix(l, "PASS  ") {
+			continue
+		}
+		switch {
+		case reFailName.MatchString(l):
+			if name < 0 {
+				name = i
+			}
+		case reFailErr.MatchString(l):
+			if errLine < 0 {
+				errLine = i
+			}
+		case reFailAt.MatchString(l):
+			if at < 0 {
+				at = i
+			}
+		}
+	}
+	if name < 0 && errLine < 0 && at < 0 {
+		return nil
+	}
+	for _, i := range keep {
+		if i == name || i == errLine || i == at {
+			pick = append(pick, i)
+		}
+	}
+	if last := keep[len(keep)-1]; pick[len(pick)-1] != last {
+		pick = append(pick, last)
+	}
+	return pick
+}
+
+// outputPreview picks a few lines of command output to show: the start of
+// what worked, and of what failed the lines that say why.
+func outputPreview(out string, isErr bool, expanded bool, more int) []string {
+	lines, stderr := outputLines(out, isErr)
+	if isErr {
+		for i := range lines {
+			if stderr[i] {
+				lines[i] = sBad.Render(lines[i])
+			}
+		}
 	}
 	if expanded || len(lines)+more <= 4 {
 		return lines
 	}
 	if isErr {
-		return append(lines[len(lines)-3:], sDim.Render(fmt.Sprintf("… %d more lines · ctrl+o", len(lines)-3+more)))
+		plain, _ := outputLines(out, true)
+		if pick := failLines(plain); pick != nil {
+			if more == 0 && len(lines)-len(pick) <= 1 {
+				return lines // the row that says one is left out would take its place
+			}
+			var shown []string
+			for _, i := range pick {
+				shown = append(shown, lines[i])
+			}
+			return append(shown, sFaint.Render(moreLines(len(lines)-len(pick)+more)))
+		}
+		k := min(3, len(lines))
+		return append(lines[len(lines)-k:], sDim.Render(moreLines(len(lines)-k+more)))
 	}
-	return append(lines[:3], sDim.Render(fmt.Sprintf("… %d more lines · ctrl+o", len(lines)-3+more)))
+	k := min(3, len(lines))
+	return append(lines[:k], sDim.Render(moreLines(len(lines)-k+more)))
+}
+
+// moreLines is the row under cut output: how many of its lines are not
+// shown, and the key that shows them.
+func moreLines(n int) string {
+	return "… " + plural1(n, "more line", "more lines") + " · ctrl+o"
+}
+
+// reCheck reads one check's line in verify's result: PASS, FAIL or STOPPED,
+// the check, its time (or, for one that ran out of time, when it was
+// stopped) and, for a pass, what it printed last; reCheckBare the line
+// with no time for a check script changed since it was agreed.
+var (
+	reCheck     = regexp.MustCompile(`^(PASS|FAIL|STOPPED)  (.*)  (\((?:[0-9][0-9a-zµ. ]*|stopped after [^)]*)\))(?: · (.*))?$`)
+	reCheckBare = regexp.MustCompile(`^(FAIL)  (.+? changed since the checks were agreed with the plan)()()`)
+)
+
+// verifyEnd is where verify's own closing words start. They are matched
+// whole, so a check's own output ("All checks passed!") is not taken for
+// them.
+var verifyEnd = regexp.MustCompile(`^(Verify failed\. Fix the failures|Verify stopped to read the user's message|All checks passed(?:\.$|, but a changed file draws)|A changed file draws a screen|\d+ checks? could not run: )`)
+
+// verifyCheck reads one check's line in verify's result; nil for any other.
+func verifyCheck(l string) []string {
+	if m := reCheck.FindStringSubmatch(l); m != nil {
+		return m
+	}
+	return reCheckBare.FindStringSubmatch(l)
+}
+
+// failKeep is how many lines of a failed check's output the conversation
+// keeps, besides the lines that say why it failed.
+const failKeep = 10
+
+// slimVerify is verify's result as its printed rows need it: every check's
+// line, the first lines of each failure's output with the lines that say
+// why it failed, and the closing words. A long result cut anywhere else
+// would lose the line of a failed check, or put one check's output under
+// another. more counts the lines left out; ok is false when the result is
+// not in verify's form.
+func slimVerify(out string) (slim string, more int, ok bool) {
+	var kept, block []string
+	inFail := false
+	flush := func() {
+		var lines []string
+		for _, l := range block {
+			if strings.TrimSpace(l) != "" {
+				lines = append(lines, l)
+			}
+		}
+		keep := map[int]bool{}
+		for i := 0; i < len(lines) && i < failKeep; i++ {
+			keep[i] = true
+		}
+		for _, i := range failLines(lines) {
+			keep[i] = true
+		}
+		for i, l := range lines {
+			if keep[i] {
+				kept = append(kept, l)
+			}
+		}
+		if len(lines) > 0 {
+			kept = append(kept, "")
+		}
+		more += len(lines) - len(keep)
+		block = nil
+	}
+	lines := strings.Split(tools.TerminalText(out), "\n")
+	for i, l := range lines {
+		if m := verifyCheck(l); m != nil {
+			flush()
+			kept = append(kept, l)
+			inFail, ok = m[1] == "FAIL", true
+			continue
+		}
+		if verifyEnd.MatchString(l) {
+			flush()
+			kept = append(kept, lines[i:]...)
+			inFail = false
+			break
+		}
+		if inFail {
+			block = append(block, l)
+			continue
+		}
+		kept = append(kept, l)
+	}
+	flush()
+	return strings.Join(kept, "\n"), more, ok
+}
+
+// verifyBody is verify's result without its closing words, which are for
+// the model.
+func verifyBody(out string) string {
+	lines := strings.Split(out, "\n")
+	for i, l := range lines {
+		if verifyEnd.MatchString(l) {
+			return strings.Join(lines[:i], "\n")
+		}
+	}
+	return out
+}
+
+type checkRun struct {
+	state, check, took, tail string
+	out                      []string
+}
+
+// verifyRows draws verify's result check by check: when all pass, the first
+// three and how many more; when any fails, each failure with the lines of
+// its output that say why, then how many passed and how many lines of the
+// failures are not drawn. more is how many lines of output the
+// conversation does not hold. nil when the result is not in verify's form.
+func verifyRows(out string, width, more int) []string {
+	var runs []checkRun
+	for _, l := range strings.Split(tools.TerminalText(out), "\n") {
+		if m := verifyCheck(l); m != nil {
+			runs = append(runs, checkRun{state: m[1], check: m[2], took: m[3], tail: m[4]})
+			continue
+		}
+		if verifyEnd.MatchString(l) {
+			break
+		}
+		if n := len(runs); n > 0 && runs[n-1].state == "FAIL" && strings.TrimSpace(l) != "" {
+			runs[n-1].out = append(runs[n-1].out, l)
+		}
+	}
+	if len(runs) == 0 {
+		return nil
+	}
+	room := max(width-6, 20)
+	took := func(r checkRun) string {
+		if r.took == "" {
+			return ""
+		}
+		return sDim.Render(" " + r.took)
+	}
+	var rows, failed []string
+	passed, hidden := 0, more // hidden: the lines of failures not drawn
+	for _, r := range runs {
+		switch r.state {
+		case "PASS":
+			passed++
+		case "STOPPED":
+			failed = append(failed, truncate(sWarn.Render("■")+" "+r.check+took(r)+sDim.Render(" · stopped"), room))
+		case "FAIL":
+			failed = append(failed, truncate(sBad.Render(glyphFail)+" "+r.check+took(r), room))
+			var why []string
+			if pick := failLines(r.out); pick != nil {
+				for _, i := range pick {
+					why = append(why, r.out[i])
+				}
+			} else if len(r.out) > 0 {
+				why = []string{r.out[0]}
+			}
+			why = why[:min(len(why), 2)]
+			for _, l := range why {
+				failed = append(failed, "    "+truncate(strings.TrimSpace(l), room-4))
+			}
+			hidden += len(r.out) - len(why)
+		}
+	}
+	if len(failed) > 0 {
+		rows = failed
+		if passed > 0 {
+			rows = append(rows, sDim.Render(fmt.Sprintf("%s %d passed", glyphOK, passed)))
+		}
+		if hidden > 0 {
+			rows = append(rows, sDim.Render(moreLines(hidden)))
+		}
+		return rows
+	}
+	for i, r := range runs {
+		if i == 3 {
+			rows = append(rows, sDim.Render(fmt.Sprintf("… and %d more passed", len(runs)-3)))
+			break
+		}
+		tail := ""
+		if r.tail != "" {
+			tail = sDim.Render(" · " + r.tail)
+		}
+		rows = append(rows, truncate(sOK.Render(glyphOK)+" "+r.check+took(r)+tail, room))
+	}
+	return rows
 }
 
 func truncate(s string, w int) string {
@@ -619,32 +1213,6 @@ func renderNotice(e agent.Event, width int) string {
 		}
 	}
 	return strings.Join(lines, "\n")
-}
-
-// gitBranch reads the current branch without running git.
-func gitBranch(root string) string {
-	b, err := os.ReadFile(filepath.Join(root, ".git", "HEAD"))
-	if err != nil {
-		return ""
-	}
-	s := strings.TrimSpace(string(b))
-	if strings.HasPrefix(s, "ref: refs/heads/") {
-		return strings.TrimPrefix(s, "ref: refs/heads/")
-	}
-	if len(s) >= 7 {
-		return s[:7]
-	}
-	return s
-}
-
-func kfmt(n int) string {
-	switch {
-	case n >= 1000000:
-		return fmt.Sprintf("%.1fM", float64(n)/1e6)
-	case n >= 1000:
-		return fmt.Sprintf("%dk", (n+500)/1000)
-	}
-	return fmt.Sprint(n)
 }
 
 // glyphs draw [K]YRO in a 6-pixel-high block font. Two pixel rows share one
@@ -718,15 +1286,19 @@ func phaseDivider(display string, width int) string {
 		return left + " " + sFaint.Render(strings.Repeat("─", max(width-lipgloss.Width(left)-3, 3)))
 	}
 	if from, to, ok := strings.Cut(display, " → "); ok {
+		to, tail, _ := strings.Cut(to, " · ") // the whole run's time, at done
 		from, to = strings.TrimSpace(from), strings.TrimSpace(to)
 		if phaseName[from] == "" || phaseName[to] == "" {
 			return ""
 		}
 		left := sFaint.Render("──") + " " + sOK.Render(glyphOK+" "+phaseName[from]) + " " + sFaint.Render("──") + " "
-		if to == "done" {
-			return rule(left + sOK.Bold(true).Render(glyphOK+" Done"))
+		if tail = strings.TrimSpace(tail); tail != "" {
+			tail = sDim.Render(" · " + tail)
 		}
-		return rule(left + sAccent.Bold(true).Render("● "+phaseName[to]))
+		if to == "done" {
+			return rule(left + sOK.Bold(true).Render(glyphOK+" Done") + tail)
+		}
+		return rule(left + sAccent.Bold(true).Render("● "+phaseName[to]) + tail)
 	}
 	if rest, ok := strings.CutPrefix(display, "stopped · "); ok {
 		phase, extra, _ := strings.Cut(rest, " · ")
@@ -760,54 +1332,185 @@ func tableCells(l string) []string {
 	return out
 }
 
+// tableAlign reads a table's rule row: "---:" right-aligns its column,
+// ":---:" centres it, anything else keeps it to the left.
+func tableAlign(rule string, n int) []byte {
+	al := make([]byte, n)
+	rule = strings.TrimSpace(rule)
+	rule = strings.TrimPrefix(strings.TrimSuffix(rule, "|"), "|")
+	for i, c := range strings.Split(rule, "|") {
+		if i >= n {
+			break
+		}
+		c = strings.TrimSpace(c)
+		switch {
+		case strings.HasPrefix(c, ":") && strings.HasSuffix(c, ":"):
+			al[i] = 'c'
+		case strings.HasSuffix(c, ":"):
+			al[i] = 'r'
+		default:
+			al[i] = 'l'
+		}
+	}
+	return al
+}
+
 // renderTable draws a Markdown table with aligned columns, the header in
-// bold; "" when it would not fit in width, so the raw lines are shown.
+// bold, in at most width cells. A table too wide gives up cells from its
+// widest column, one at a time, down to each column's floor (its longest
+// word, between 8 and 20 cells), and wraps the cells; when even the floors
+// do not fit, each row is drawn as "Header: value · Header: value".
 func renderTable(lines []string, width int) string {
 	head := tableCells(lines[0])
-	var rows [][]string
-	for _, l := range lines[2:] {
-		rows = append(rows, tableCells(l))
-	}
 	n := len(head)
-	w := make([]int, n)
-	for i, c := range head {
-		w[i] = lipgloss.Width(c)
-	}
-	for _, r := range rows {
-		for i := 0; i < n && i < len(r); i++ {
-			w[i] = max(w[i], lipgloss.Width(r[i]))
-		}
-	}
-	total := 0
-	for _, x := range w {
-		total += x + 3
-	}
-	if total > width || n == 0 {
+	if n == 0 {
 		return ""
 	}
-	cell := func(s string, i int) string { return s + strings.Repeat(" ", max(w[i]-lipgloss.Width(s), 0)) }
-	sep := sFaint.Render(" │ ")
-	var b strings.Builder
-	var hs []string
-	for i, c := range head {
-		hs = append(hs, sBold.Render(cell(c, i)))
-	}
-	b.WriteString(strings.Join(hs, sep))
-	var rule []string
-	for _, x := range w {
-		rule = append(rule, strings.Repeat("─", x))
-	}
-	b.WriteString("\n" + sFaint.Render(strings.Join(rule, "─┼─")))
-	for _, r := range rows {
-		var cs []string
-		for i := 0; i < n; i++ {
-			c := ""
-			if i < len(r) {
-				c = r[i]
-			}
-			cs = append(cs, cell(c, i))
+	al := tableAlign(lines[1], n)
+	var rows [][]string
+	for _, l := range lines[2:] {
+		r := tableCells(l)
+		for len(r) < n {
+			r = append(r, "")
 		}
-		b.WriteString("\n" + strings.Join(cs, sep))
+		rows = append(rows, r[:n])
 	}
-	return b.String()
+	w := make([]int, n)
+	floor := make([]int, n)
+	for i := 0; i < n; i++ {
+		long := 0
+		for j := -1; j < len(rows); j++ {
+			c := head[i]
+			if j >= 0 {
+				c = rows[j][i]
+			}
+			w[i] = max(w[i], lipgloss.Width(c))
+			for _, word := range strings.Fields(ansi.Strip(c)) {
+				long = max(long, ansi.StringWidth(word))
+			}
+		}
+		floor[i] = min(max(8, min(long, 20)), w[i])
+	}
+	total := func() int {
+		t := 3 * (n - 1)
+		for _, x := range w {
+			t += x
+		}
+		return t
+	}
+	for total() > width {
+		j := -1
+		for i := range w {
+			if w[i] > floor[i] && (j < 0 || w[i] > w[j]) {
+				j = i
+			}
+		}
+		if j < 0 {
+			return stackedTable(head, rows, width)
+		}
+		w[j]--
+	}
+	cell := func(s string, i int) string {
+		pad := max(w[i]-lipgloss.Width(s), 0)
+		switch al[i] {
+		case 'r':
+			return strings.Repeat(" ", pad) + s
+		case 'c':
+			return strings.Repeat(" ", pad/2) + s + strings.Repeat(" ", pad-pad/2)
+		}
+		return s + strings.Repeat(" ", pad)
+	}
+	sep := sFaint.Render(" │ ")
+	// draw lays out one row of cells, each wrapped in its column, as many
+	// lines as its tallest cell.
+	draw := func(r []string, st *lipgloss.Style) []string {
+		wrapped := make([][]string, n)
+		tall := 1
+		for i := range r {
+			wrapped[i] = wrapHang(r[i], max(w[i], 1), 0)
+			tall = max(tall, len(wrapped[i]))
+		}
+		var out []string
+		for k := 0; k < tall; k++ {
+			cs := make([]string, n)
+			for i := range r {
+				c := ""
+				if k < len(wrapped[i]) {
+					c = wrapped[i][k]
+				}
+				c = cell(c, i)
+				if st != nil {
+					c = restyle(c, *st)
+				}
+				cs[i] = c
+			}
+			out = append(out, strings.Join(cs, sep))
+		}
+		return out
+	}
+	rule := make([]string, n)
+	for i, x := range w {
+		rule[i] = strings.Repeat("─", x)
+	}
+	ruleRow := sFaint.Render(strings.Join(rule, "─┼─"))
+	out := draw(head, &sBold)
+	out = append(out, ruleRow)
+	var body [][]string
+	tall := false
+	for _, r := range rows {
+		d := draw(r, nil)
+		tall = tall || len(d) > 1
+		body = append(body, d)
+	}
+	for i, d := range body {
+		if i > 0 && tall { // rows over several lines read apart
+			out = append(out, ruleRow)
+		}
+		out = append(out, d...)
+	}
+	return strings.Join(out, "\n")
+}
+
+// stackedTable draws each row of a table too wide for any columns as its
+// cells one after another, each named by its header.
+func stackedTable(head []string, rows [][]string, width int) string {
+	var out []string
+	for i, r := range rows {
+		if i > 0 {
+			out = append(out, sFaint.Render(strings.Repeat("─", max(width, 8))))
+		}
+		// Each "Header: value" stays on one line when it fits there.
+		line := ""
+		for j, c := range r {
+			if strings.TrimSpace(ansi.Strip(c)) == "" {
+				continue
+			}
+			part := restyle(head[j]+":", sBold) + " " + c
+			switch {
+			case line == "":
+				line = part
+			case lipgloss.Width(line)+3+lipgloss.Width(part) <= width:
+				line += sDim.Render(" · ") + part
+			default:
+				out = append(out, wrapHang(line, max(width, 20), 0)...)
+				line = part
+			}
+		}
+		if line != "" {
+			out = append(out, wrapHang(line, max(width, 20), 0)...)
+		}
+	}
+	if len(rows) == 0 {
+		out = wrapHang(restyle(strings.Join(head, " · "), sBold), max(width, 20), 0)
+	}
+	return strings.Join(out, "\n")
+}
+
+// renderShown is a document printed before a question, such as a plan.
+func renderShown(title, text string, w int) string {
+	if title == "" {
+		title = "Plan"
+	}
+	box := lipgloss.NewStyle().Border(lipgloss.ThickBorder(), false, false, false, true).BorderForeground(cAccent).PaddingLeft(1)
+	return box.Render(sAccent.Bold(true).Render(strings.ToUpper(title)) + "\n" + renderDoc(text, max(w-4, 30)))
 }

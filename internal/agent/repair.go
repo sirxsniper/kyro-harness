@@ -109,6 +109,27 @@ var argAliases = map[string][]string{
 	"content":       {"contents", "file_text"},
 }
 
+// repeatedList reads a list sent as the same parameter written several
+// times over, which arrives as one string: its lists joined by
+// "</parameter><parameter=key>" lines. Each part must be a JSON list; the
+// lists are joined in order.
+func repeatedList(s, key string) ([]any, bool) {
+	sep := "\n</parameter>\n<parameter=" + key + ">\n"
+	if !strings.Contains(s, sep) {
+		return nil, false
+	}
+	out := []any{}
+	for _, part := range strings.Split(s, sep) {
+		var a []any
+		part = strings.TrimSpace(part)
+		if !strings.HasPrefix(part, "[") || json.Unmarshal([]byte(part), &a) != nil {
+			return nil, false
+		}
+		out = append(out, a...)
+	}
+	return out, true
+}
+
 // fitArgs renames familiar argument names to the declared ones and turns
 // values of the wrong type into the declared type: "3" for a number, "true"
 // for a boolean, a list or an object sent as JSON text. It says whether it
@@ -160,6 +181,9 @@ func fitArgs(args map[string]any, schema map[string]any) bool {
 		case "array":
 			var a []any
 			if strings.HasPrefix(t, "[") && json.Unmarshal([]byte(t), &a) == nil {
+				args[k] = a
+				changed = true
+			} else if a, ok := repeatedList(t, k); ok {
 				args[k] = a
 				changed = true
 			}

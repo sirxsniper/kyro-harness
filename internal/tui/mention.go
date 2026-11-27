@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
+	rw "github.com/mattn/go-runewidth"
+	"github.com/rivo/uniseg"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 )
@@ -45,22 +48,101 @@ func (m *model) cursorOffset() int {
 	return off + li.StartColumn + li.ColumnOffset
 }
 
-// setInput replaces the input and puts the cursor at rune offset cur.
+// setInput replaces the input and puts the cursor at rune offset cur. The
+// box is sized to the text and shows it from its first row, or down to the
+// cursor when the message is taller than the box.
 func (m *model) setInput(rs []rune, cur int) {
-	m.ta.SetValue(string(rs))
+	w := max(m.ta.Width(), 1)
+	rows := textRows(string(rs), w)
+	m.fitRows, m.fitWidth = rows, w
+	m.ta.SetHeight(min(max(rows, 1), inputRows))
+	m.ta.SetValue(string(rs)) // from the top
 	cur = min(max(cur, 0), len(rs))
 	before := string(rs[:cur])
 	row := strings.Count(before, "\n")
 	col := len([]rune(before[strings.LastIndexByte(before, '\n')+1:]))
-	for i := 0; m.ta.Line() > row && i < 1000; i++ {
+	// Each step goes up one wrapped row, so the text's rows bound the walk.
+	for i := 0; m.ta.Line() > row && i <= rows; i++ {
 		m.ta.CursorUp()
 	}
 	m.ta.SetCursor(col)
-	m.fitInput()
+	// The textarea scrolls only to keep the cursor in view, and only over
+	// the rows it last drew: draw them first.
+	_ = m.ta.View()
+	m.ta, _ = m.ta.Update(nil)
 }
 
+// inputRows is the most rows the input box grows to; a longer message
+// scrolls inside it.
+const inputRows = 10
+
+// fitInput sizes the input box to the rows its text takes once wrapped, up
+// to inputRows. A key that changes the text scrolls the textarea for the
+// size it had before, so a box that grew would keep its first row out of
+// sight and a blank row at the bottom: whenever the rows change, the text
+// is seated again at the new size.
 func (m *model) fitInput() {
-	m.ta.SetHeight(min(max(m.ta.LineCount(), 1), 10))
+	w := max(m.ta.Width(), 1)
+	rows := textRows(m.ta.Value(), w)
+	if rows == m.fitRows && w == m.fitWidth && m.ta.Height() == min(max(rows, 1), inputRows) {
+		return
+	}
+	m.setInput([]rune(m.ta.Value()), m.cursorOffset())
+}
+
+// textRows is how many rows the input box gives text at width, each of its
+// lines wrapped.
+func textRows(text string, width int) int {
+	rows := 0
+	for _, l := range strings.Split(text, "\n") {
+		rows += taRows(l, width)
+	}
+	return rows
+}
+
+// taRows is how many rows the input box gives one line of text at width:
+// the textarea's own word wrap, step for step, so the box is exactly as tall
+// as what it shows.
+func taRows(line string, width int) int {
+	var (
+		lines  = [][]rune{{}}
+		word   []rune
+		row    int
+		spaces int
+	)
+	for _, r := range []rune(line) {
+		if unicode.IsSpace(r) {
+			spaces++
+		} else {
+			word = append(word, r)
+		}
+		if spaces > 0 {
+			if uniseg.StringWidth(string(lines[row]))+uniseg.StringWidth(string(word))+spaces > width {
+				row++
+				lines = append(lines, []rune{})
+			}
+			lines[row] = append(lines[row], word...)
+			lines[row] = append(lines[row], []rune(strings.Repeat(" ", spaces))...)
+			spaces, word = 0, nil
+			continue
+		}
+		// A word whose last character is double width may not fit the row
+		// it is on.
+		last := rw.RuneWidth(word[len(word)-1])
+		if uniseg.StringWidth(string(word))+last > width {
+			if len(lines[row]) > 0 {
+				row++
+				lines = append(lines, []rune{})
+			}
+			lines[row] = append(lines[row], word...)
+			word = nil
+		}
+	}
+	// The last row keeps room for the cursor after it.
+	if uniseg.StringWidth(string(lines[row]))+uniseg.StringWidth(string(word))+spaces >= width {
+		return len(lines) + 1
+	}
+	return len(lines)
 }
 
 // refreshMention updates the @ list after the input changed.
@@ -199,16 +281,22 @@ func (m *model) insertMentions(paths []string) tea.Cmd {
 	return m.refreshMention()
 }
 
-// pasteImage attaches a picture from the clipboard (Ctrl+V on an empty
-// input); without one it pastes the clipboard's text.
+// The clipboard, as Ctrl+V reads it. Variables so tests can stand in for it.
+var (
+	clipImage = clipboardImage
+	clipText  = clipboard.ReadAll
+)
+
+// pasteImage attaches a picture from the clipboard at the cursor (Ctrl+V);
+// without one it pastes the clipboard's text there.
 func (m *model) pasteImage() tea.Cmd {
 	dir := config.Path("tmp")
 	root := m.o.Root
 	return func() tea.Msg {
-		p, err := clipboardImage(dir)
+		p, err := clipImage(dir)
 		var text string
 		if err != nil {
-			text, _ = clipboard.ReadAll()
+			text, _ = clipText()
 		}
 		return funcMsg(func(m *model) tea.Cmd {
 			if err == nil {
@@ -218,9 +306,7 @@ func (m *model) pasteImage() tea.Cmd {
 				if imgs := pastedImages(root, text); len(imgs) > 0 {
 					return m.insertMentions(imgs)
 				}
-				m.ta.InsertString(text)
-				m.fitInput()
-				return m.refreshMention()
+				return m.pasteText(text)
 			}
 			if errors.Is(err, errNoImage) {
 				return m.say("No image found on the clipboard.", "info")

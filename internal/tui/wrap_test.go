@@ -39,8 +39,8 @@ func TestWrapKeepsStylesAndHangs(t *testing.T) {
 	if got := wrapLine("aaa bbb ccc ddd", 20+0); strings.Join(got, "|") != "aaa bbb ccc ddd" {
 		t.Fatalf("%q", got)
 	}
-	// renderReply hangs numbered and bulleted items under their text.
-	out := ansi.Strip(renderReply("1. "+strings.Repeat("word ", 20)+"\n- "+strings.Repeat("item ", 20), 40))
+	// renderMarkdown hangs numbered and bulleted items under their text.
+	out := ansi.Strip(renderMarkdown("1. "+strings.Repeat("word ", 20)+"\n- "+strings.Repeat("item ", 20), 40, true))
 	lines := strings.Split(out, "\n")
 	if !strings.HasPrefix(lines[1], "     word") {
 		t.Errorf("numbered item: %q", lines[1])

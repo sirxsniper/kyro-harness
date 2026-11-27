@@ -26,6 +26,10 @@ const (
 	checkStopped   // the checks did not finish (Esc, or paused for the user's message): no verdict
 )
 
+// checksFailedNote is what the model is told when the checks Kyro ran
+// after its change failed; %s is verify's output.
+const checksFailedNote = "[Kyro] Kyro ran the project's checks after your change, and they failed:\n\n%s\n\nIf your change caused this, fix the cause: Kyro runs them again after your next change. If it did not (the failing check fails the same on the last commit: try_checks with that command and where head), leave it unless the user asked you to fix it, and say in your reply that it was already failing."
+
 // What verify says when it stopped its checks to let the model read the
 // user's message, and when a workflow's check script was changed.
 const (
@@ -59,7 +63,7 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 		}
 		return checkNone, ""
 	}
-	env := a.env
+	e := *a.env
 	if len(skip) > 0 {
 		var run []string
 		for _, c := range all {
@@ -67,10 +71,11 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 				run = append(run, c)
 			}
 		}
-		e := *a.env
 		e.Checks = run
-		env = &e
 	}
+	// The screen shows how far the checks are while they run.
+	e.Progress = func(line string) { a.ui.Event(Event{Kind: EvToolProgress, Tool: "verify", Text: line}) }
+	env := &e
 	checks := tools.ProjectChecks(env)
 	summary := strings.Join(checks, " · ")
 	a.ui.Event(Event{Kind: EvToolStart, Tool: "verify", Summary: summary, Auto: true})
@@ -153,7 +158,9 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 	}
 	switch {
 	case failed:
-		return checkFailed, "[Kyro] Kyro ran the project's checks after your change, and they failed:\n\n" + res.Content + "\n\nFix the cause, then finish: Kyro runs them again."
+		// Not run again until a file changes (see turn).
+		a.state.MarkChecksFailed()
+		return checkFailed, fmt.Sprintf(checksFailedNote, res.Content)
 	case a.state.Unverified() && a.state.UIChanged():
 		return checkNeedsShot, "[Kyro] The project's checks pass. A file you changed draws a screen: take a screenshot of it (screenshot tool) and look at it before finishing."
 	}

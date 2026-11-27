@@ -3,7 +3,6 @@ package tui
 import (
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 	"time"
 
@@ -69,7 +68,7 @@ func (m *model) compactBar(w int) string {
 		c.shown = min(c.shown, t)
 	}
 	pct := int(c.shown * 100)
-	inner := max(w-4, 20)
+	inner := max(w-3, 20) // to the frame's right edge, w-2
 
 	title := "Compacting the conversation"
 	if m.idleCompact {
@@ -103,92 +102,11 @@ func (m *model) compactBar(w int) string {
 		}
 	}
 	line := strings.Join(parts, sFaint.Render("   "))
-	tail := sDim.Render(time.Since(c.started).Round(time.Second).String() + " · esc to stop")
+	tail := sDim.Render(span(time.Since(c.started)) + " · esc to stop")
 	if lipgloss.Width(line)+lipgloss.Width(tail)+4 > inner {
 		// Narrow: the step under way only.
 		line = parts[at]
 	}
 	stepsLine := "  " + line + strings.Repeat(" ", max(inner-lipgloss.Width(line)-lipgloss.Width(tail), 2)) + tail
 	return head + "\n" + bar + "\n" + fit(stepsLine, w)
-}
-
-// gradientBar is a bar width cells wide, filled to fill (0 to 1) with a
-// gradient from the accent colour to cyan, a bright head at its end, and a
-// light band running along the filled part while it works.
-func gradientBar(width int, fill float64, frame int) string {
-	from, to, track := shade(cAccent), shade(cCyan), shade(cTrack)
-	n := fill * float64(width)
-	full := int(n)
-	band := -100
-	if full > 4 {
-		band = (frame * 2) % (full + 16)
-	}
-	var b strings.Builder
-	for i := 0; i < width; i++ {
-		switch {
-		case i < full:
-			col := blend(from, to, float64(i)/float64(max(width-1, 1)))
-			if d := i - band; d >= 0 && d < 6 {
-				col = blend(col, "#FFFFFF", 0.45-0.06*float64(d))
-			}
-			b.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color(col)).Render("━"))
-		case i == full && n-float64(full) >= 0.5:
-			b.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color(blend(from, to, float64(i)/float64(max(width-1, 1))))).Render("╸"))
-		default:
-			b.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color(track)).Render("━"))
-		}
-	}
-	return b.String()
-}
-
-// shade is a theme colour's value on this terminal's background.
-func shade(c lipgloss.AdaptiveColor) string {
-	if lipgloss.HasDarkBackground() {
-		return c.Dark
-	}
-	return c.Light
-}
-
-// blend mixes two #rrggbb colours: t=0 is a, t=1 is b. A colour that is not
-// #rrggbb comes back as a.
-func blend(a, b string, t float64) string {
-	pa, oka := rgb(a)
-	pb, okb := rgb(b)
-	if !oka || !okb {
-		return a
-	}
-	t = max(0, min(1, t))
-	var out [3]int
-	for i := range out {
-		out[i] = int(math.Round(float64(pa[i]) + (float64(pb[i])-float64(pa[i]))*t))
-	}
-	return fmt.Sprintf("#%02X%02X%02X", out[0], out[1], out[2])
-}
-
-func rgb(s string) ([3]int, bool) {
-	var c [3]int
-	if len(s) != 7 || s[0] != '#' {
-		return c, false
-	}
-	for i := range c {
-		v, err := strconv.ParseUint(s[1+2*i:3+2*i], 16, 8)
-		if err != nil {
-			return c, false
-		}
-		c[i] = int(v)
-	}
-	return c, true
-}
-
-// kTokens writes a token count briefly: 950, 12.4k, 1.2M.
-func kTokens(n int) string {
-	switch {
-	case n >= 1_000_000:
-		return strconv.FormatFloat(float64(n)/1e6, 'f', 1, 64) + "M"
-	case n >= 10_000:
-		return strconv.Itoa(n/1000) + "k"
-	case n >= 1000:
-		return strconv.FormatFloat(float64(n)/1000, 'f', 1, 64) + "k"
-	}
-	return strconv.Itoa(n)
 }

@@ -78,6 +78,7 @@ bash "$KYRO_TMP/c/t.sh"`,
 // turned off. Each is allowed only where every path it can name is
 // throwaway; the look-alikes that could reach anything else still ask.
 func TestScratchLoopsTempSuffixesAndPagers(t *testing.T) {
+	t.Setenv("TMPDIR", "/tmp") // what mktemp makes has no space in it, whatever this machine's TMPDIR
 	home := t.TempDir()
 	root := filepath.Join(home, "code", "app")
 	scratch := filepath.Join(home, ".kyro", "tmp", "app", "scratch")

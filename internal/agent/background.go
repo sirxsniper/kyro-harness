@@ -52,15 +52,15 @@ func (a *Agent) backgroundEvent(it tools.BackgroundItem, line string) {
 // spawnBackground starts a subagent beside the conversation and returns at
 // once. It has its own context, so Esc on the turn does not stop it, and it
 // waits for a free subagent slot like any other.
-func (a *Agent) spawnBackground(role, task string) (tools.BackgroundItem, error) {
-	return a.startAgent(role, task, false)
+func (a *Agent) spawnBackground(role, task, title string) (tools.BackgroundItem, error) {
+	return a.startAgent(role, task, title, false)
 }
 
 // endedNote takes the background work that ended since the last note and
 // turns it into a note for the model ("" when nothing ended).
 func (a *Agent) endedNote() string {
 	var notes []string
-	for _, it := range a.bg.TakeEnded() {
+	for _, it := range append(a.takeHeld(), a.bg.TakeEnded()...) {
 		notes = append(notes, tools.EndNote(it))
 	}
 	return strings.Join(notes, "\n\n")

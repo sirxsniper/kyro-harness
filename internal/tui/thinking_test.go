@@ -30,7 +30,7 @@ func TestHidingThinkingHidesThoughtsAlreadyPrinted(t *testing.T) {
 	if m.reasonToggle() != nil || !m.reason.open {
 		t.Fatal("ctrl+t while thinking shows it live; nothing printed yet to redraw")
 	}
-	if !strings.Contains(m.reasonLive(), "first thought line") {
+	if !strings.Contains(m.reasonLive(m.width), "first thought line") {
 		t.Fatal("shown live")
 	}
 	m.reasonDone() // a tool call starts
@@ -38,13 +38,13 @@ func TestHidingThinkingHidesThoughtsAlreadyPrinted(t *testing.T) {
 		t.Fatalf("a thought that ends while shown is printed in full:\n%s", out)
 	}
 	think(m, "second thought line\n", 12*time.Second)
-	if !strings.Contains(m.reasonLive(), "second thought line") {
+	if !strings.Contains(m.reasonLive(m.width), "second thought line") {
 		t.Fatal("the next thought is shown live too")
 	}
 	if cmd := m.reasonToggle(); cmd == nil || m.reason.open {
 		t.Fatal("hiding redraws the screen")
 	}
-	if m.reasonLive() != "" {
+	if m.reasonLive(m.width) != "" {
 		t.Fatal("the live thought is hidden")
 	}
 	out := screenText(m)

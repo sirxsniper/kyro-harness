@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -25,13 +26,15 @@ var keyActions = []keyAction{
 	{"newline", "alt+enter", "a new line in the message"},
 	{"editor", "ctrl+g", "write the message in your own editor"},
 	{"thinking", "ctrl+t", "show or hide the last thinking in full"},
-	{"output", "ctrl+o", "the last tool output in full"},
+	{"output", "ctrl+o", "tool outputs in full (newest first; ← → for others)"},
 	{"redraw", "ctrl+l", "redraw the screen"},
 	{"mode", "shift+tab", "cycle Ask, Auto and Bypass"},
 	{"paste_image", "ctrl+v", "attach a picture from the clipboard"},
 	{"take_back", "alt+up", "take back what Kyro has not read yet"},
 	{"stop", "esc", "stop Kyro"},
 	{"history_search", "ctrl+r", "search the messages you sent"},
+	{"prev_message", "ctrl+up", "your earlier message (full window)"},
+	{"next_message", "ctrl+down", "your later message (full window)"},
 	{"copy_reply", "", "copy the last reply"},
 }
 
@@ -80,10 +83,17 @@ func loadKeys() (keyMap, map[string]string, []string) {
 	return km, user, problems
 }
 
+// pasteKeyOS is the system the keys are for. On Windows alt+v attaches a
+// picture too: Windows Terminal and VS Code keep ctrl+v for their own paste.
+var pasteKeyOS = runtime.GOOS
+
 // resolve is the key the handlers see for a key pressed.
 func (km keyMap) resolve(k string) string {
 	if to, ok := km[k]; ok {
 		return to
+	}
+	if k == "alt+v" && pasteKeyOS == "windows" {
+		return "ctrl+v"
 	}
 	return k
 }
@@ -97,23 +107,65 @@ func newlineBinding(user map[string]string) key.Binding {
 	return key.NewBinding(key.WithKeys(keys...))
 }
 
-// cmdHotkeys lists every action, its key and what it does.
+// cmdHotkeys lists every action, its key and what it does, each in one
+// column for every row. A key too wide for its column has what it does on
+// the row under it, as /help does, and what it does goes on under itself at
+// its column when it is too long for the window.
 func (m *model) cmdHotkeys() tea.Cmd {
-	var b strings.Builder
-	b.WriteString("  " + sBold.Render("Keys") + sDim.Render("  · change them in "+keysFile()+`, for example {"editor": "ctrl+e"}`) + "\n")
+	where, example := "  · change them in "+keysFile()+",", ` for example {"editor": "ctrl+e"}`
+	// The keys start after the longest name; the meanings 24 columns on,
+	// so on an 80-column window they keep 38 columns and the Mac note fits
+	// whole.
+	const keyW = 24
+	nameW := 0
 	for _, a := range keyActions {
-		k := a.def
+		nameW = max(nameW, len(a.name))
+	}
+	col := 2 + nameW + 1 + keyW
+	type row struct{ above, lead, what, note string } // above: a wide key's own row
+	var rows []row
+	for _, a := range keyActions {
+		k, what, note := a.def, a.what, ""
+		if a.name == "newline" {
+			k, what, note = newlineHere()
+		}
 		if u := m.userKeys[a.name]; u != "" {
-			k = u
-			if a.def != "" {
-				k += sDim.Render(" (and " + a.def + ")")
+			if k != "" {
+				u += sDim.Render(" (and " + k + ")")
 			}
+			k = u
+		}
+		if a.name == "paste_image" && m.keys.resolve("alt+v") == "ctrl+v" && m.userKeys[a.name] == "" {
+			k += ", alt+v"
 		}
 		if k == "" {
 			k = sDim.Render("none")
 		}
-		pad := strings.Repeat(" ", max(26-lipgloss.Width(k), 1)) // by what shows, colours aside
-		fmt.Fprintf(&b, "  %-12s %s%s%s\n", a.name, k, pad, sDim.Render(a.what))
+		r := row{lead: fmt.Sprintf("  %-*s %s", nameW, a.name, k), what: what, note: note}
+		if kw := lipgloss.Width(k); kw+2 <= keyW { // by what shows, colours aside
+			r.lead += strings.Repeat(" ", keyW-kw)
+		} else {
+			r.above, r.lead = r.lead, strings.Repeat(" ", col)
+		}
+		rows = append(rows, r)
 	}
-	return m.emit(static(b.String()))
+	dim := func(s string) string { return sDim.Render(s) }
+	return m.emit(func(w int) string {
+		var b strings.Builder
+		b.WriteString("  " + sBold.Render("Keys") + sDim.Render(where))
+		if 6+lipgloss.Width(where+example) > w { // the example whole on a row of its own, under "change"
+			b.WriteString("\n         ")
+		}
+		b.WriteString(sDim.Render(example) + "\n")
+		for _, r := range rows {
+			if r.above != "" {
+				b.WriteString(r.above + "\n")
+			}
+			hangRows(&b, r.lead, col, r.what, w, dim)
+			if r.note != "" { // a row of its own under what, never left to the end of a long one
+				hangRows(&b, strings.Repeat(" ", col), col, r.note, w, dim)
+			}
+		}
+		return b.String()
+	})
 }

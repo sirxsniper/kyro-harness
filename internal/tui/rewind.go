@@ -94,7 +94,7 @@ func (m *model) doRewind(i int, text string, files, conversation bool) tea.Cmd {
 			}
 		}
 	}
-	m.setInput([]rune(text), len([]rune(text)))
+	m.recall(text)
 	m.histIdx = -1
 	note := m.say(msg+" Your message is back in the input box to edit and send.", "ok")
 	return tea.Sequence(redraw, note)
@@ -178,7 +178,7 @@ func (m *model) doFork(i int) tea.Cmd {
 	if i < len(turns) {
 		t := turns[i].Text
 		text = "Forked into a new session from before “" + truncate(firstLineOf(t), 60) + "”; the message is in the input box to change and send. The original is kept: /resume opens it. The files are as they are now."
-		m.setInput([]rune(t), len([]rune(t)))
+		m.recall(t)
 	}
 	m.printed = append(m.printed, notice(text+stoppedNote(stopped), "ok"))
 	return m.reflow()

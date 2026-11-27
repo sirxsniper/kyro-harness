@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 // The model's reasoning. Collapsed by default: one line while it thinks and
@@ -51,7 +52,7 @@ func (m *model) reasonFeed(text string) tea.Cmd {
 	r.buf.WriteString(s[i+1:])
 	var cmds []tea.Cmd
 	for _, line := range strings.Split(s[:i], "\n") {
-		if strings.TrimSpace(line) == "" {
+		if t := strings.TrimSpace(line); t == "" || strings.HasPrefix(t, "```") {
 			continue
 		}
 		l := line
@@ -74,7 +75,7 @@ func (m *model) reasonDone() tea.Cmd {
 	m.thinking = false
 	switch m.thinkingMode() {
 	case "full":
-		if strings.TrimSpace(rest) != "" {
+		if t := strings.TrimSpace(rest); t != "" && !strings.HasPrefix(t, "```") {
 			return m.emit(func(w int) string { return thinkLine(rest, w) })
 		}
 		return nil
@@ -141,24 +142,40 @@ func (m *model) reasonToggle() tea.Cmd {
 	return nil
 }
 
+// thinkBlock draws a whole thought: its paragraphs apart, each blank line
+// between them one ┊ row, its code fences left out.
 func thinkBlock(text string, w int) string {
 	var out []string
+	gap := false
 	for _, l := range strings.Split(text, "\n") {
-		if strings.TrimSpace(l) != "" {
-			out = append(out, thinkLine(l, w))
+		t := strings.TrimSpace(l)
+		switch {
+		case strings.HasPrefix(t, "```"):
+			continue
+		case t == "":
+			gap = len(out) > 0
+			continue
 		}
+		if gap {
+			out = append(out, thinkGap())
+			gap = false
+		}
+		out = append(out, thinkLine(l, w))
 	}
 	return strings.Join(out, "\n")
 }
 
+// thinkGap is the row a blank line of a thought becomes.
+func thinkGap() string { return "  " + sDim.Render("┊") }
+
 // reasonLive is the latest line of reasoning, for the live area.
-func (m *model) reasonLive() string {
+func (m *model) reasonLive(width int) string {
 	if m.thinkingMode() == "hidden" || m.reason.text.Len() == 0 {
 		return ""
 	}
 	if m.thinkingMode() == "full" {
-		if rest := m.reason.buf.String(); strings.TrimSpace(rest) != "" {
-			return thinkLine(rest, m.width)
+		if rest := m.reason.buf.String(); strings.TrimSpace(rest) != "" && !strings.HasPrefix(strings.TrimSpace(rest), "```") {
+			return thinkLine(rest, width)
 		}
 		return ""
 	}
@@ -173,17 +190,26 @@ func (m *model) reasonLive() string {
 	room := max(m.height-14, 4)
 	var all []string
 	end := len(text)
+	blank := false // a blank line seen below the lines taken so far
 	for end > 0 && len(all) < room {
 		start := strings.LastIndexByte(text[:end], '\n') + 1
-		if l := text[start:end]; strings.TrimSpace(l) != "" {
-			all = append(strings.Split(thinkLine(l, m.width), "\n"), all...)
+		switch l := text[start:end]; {
+		case strings.TrimSpace(l) == "":
+			blank = len(all) > 0
+		case strings.HasPrefix(strings.TrimSpace(l), "```"):
+		default:
+			if blank {
+				all = append([]string{thinkGap()}, all...)
+				blank = false
+			}
+			all = append(strings.Split(thinkLine(l, width), "\n"), all...)
 		}
 		end = max(start-1, 0)
 	}
 	earlier := len(all) - min(len(all), room)
 	if end > 0 {
 		for _, l := range strings.Split(text[:end], "\n") {
-			if strings.TrimSpace(l) != "" {
+			if t := strings.TrimSpace(l); t != "" && !strings.HasPrefix(t, "```") {
 				earlier++ // at least one row each
 			}
 		}
@@ -207,11 +233,148 @@ func (m *model) reasonShow() tea.Cmd {
 	return m.emit(func(w int) string { return thinkBlock(text, w) })
 }
 
+// thinkLine draws one line of a thought, dim and italic, with its inline
+// Markdown drawn: `code` in faint cyan, **bold** dim and bold, *italic*
+// dim and upright, a list marker as a dim bullet.
 func thinkLine(line string, width int) string {
-	body := wrap(untab(strings.TrimRight(line, " ")), max(width-6, 20))
-	parts := strings.Split(body, "\n")
+	body, hang := inlineDim(untab(strings.TrimRight(line, " ")))
+	parts := wrapHang(body, max(width-6, 20), hang)
 	for i := range parts {
-		parts[i] = "  " + sDim.Render("┊ ") + sDim.Italic(true).Render(parts[i])
+		parts[i] = "  " + sDim.Render("┊ ") + parts[i]
 	}
 	return strings.Join(parts, "\n")
+}
+
+// inlineDim is inline() for a thought: its spans styled inside the dim,
+// italic body, each word on its own so a wrap never cuts a style. hang is
+// how far a list item's later rows are indented.
+func inlineDim(s string) (string, int) {
+	body := sDim.Italic(true)
+	marker, hang := "", 0
+	if m := reBullet.FindStringSubmatch(s); m != nil {
+		marker, hang = m[1]+sDim.Render("•")+" ", 2
+		s = s[len(m[0]):]
+	} else if m := reNum.FindStringSubmatch(s); m != nil {
+		marker, hang = m[1]+sDim.Render(m[2]+".")+" ", len(m[2])+2
+		s = s[len(m[0]):]
+	}
+	indent := s[:len(s)-len(strings.TrimLeft(s, " "))]
+	if marker == "" {
+		marker, s = indent, s[len(indent):]
+	}
+	code := lipgloss.NewStyle().Foreground(cCyan).Faint(true)
+	bold := sDim.Bold(true)
+	// Bold and italic text are found on a copy with the inside of each code
+	// span blanked, so a star in code (a pointer, a glob, **kwargs) never
+	// starts or ends them. The copy keeps every byte where it is, so its
+	// indices hold for s, and the code is drawn from s.
+	plain := reCode.ReplaceAllStringFunc(s, func(m string) string {
+		return "`" + strings.Repeat("x", len(m)-2) + "`"
+	})
+	// at is where a span starts; the end of the line for none.
+	at := func(loc []int, i int) int {
+		if loc == nil {
+			return len(s)
+		}
+		return loc[i]
+	}
+	var b strings.Builder
+	for s != "" {
+		c, k := reCode.FindStringIndex(s), reBold.FindStringIndex(plain)
+		// Italic text is found on a copy with the stars of each bold span
+		// blanked, so italic text that holds bold text is still read as
+		// italic. An italic match takes the character before its opening
+		// star; it[3] is the star.
+		it := reItalic.FindStringSubmatchIndex(unbold(plain))
+		switch first := min(at(c, 0), at(k, 0), at(it, 3)); {
+		case c != nil && first == c[0]:
+			b.WriteString(styleWords(s[:c[0]], body))
+			b.WriteString(styleWords(strings.Trim(s[c[0]:c[1]], "`"), code))
+			s, plain = s[c[1]:], plain[c[1]:]
+		case k != nil && first == k[0]:
+			b.WriteString(styleWords(s[:k[0]], body))
+			b.WriteString(boldDim(s[k[0]+2:k[1]-2], bold, code))
+			s, plain = s[k[1]:], plain[k[1]:]
+		case it != nil:
+			// Italic text in the italic body is drawn upright, so it stands
+			// out, without its stars.
+			b.WriteString(styleWords(s[:it[3]], body))
+			b.WriteString(italicDim(s[it[4]:it[5]], plain[it[4]:it[5]], bold, code))
+			s, plain = s[it[1]:], plain[it[1]:]
+		default:
+			b.WriteString(styleWords(s, body))
+			s = ""
+		}
+	}
+	return marker + b.String(), hang
+}
+
+// unbold puts a byte that is not a star in place of each star of the bold
+// spans in s, theirs and those of italic text inside them, so the spans
+// keep their length and indices hold for s.
+func unbold(s string) string {
+	return reBold.ReplaceAllStringFunc(s, func(m string) string {
+		return strings.ReplaceAll(m, "*", "\x01")
+	})
+}
+
+// italicDim draws the text of a thought's italic span upright: its bold
+// text bold and its `code` as code, each without its marks. plain is s with
+// the inside of its code blanked, byte for byte.
+func italicDim(s, plain string, bold, code lipgloss.Style) string {
+	var b strings.Builder
+	for {
+		loc := reBold.FindStringIndex(plain)
+		if loc == nil {
+			break
+		}
+		b.WriteString(codeDim(s[:loc[0]], sDim, code))
+		b.WriteString(boldDim(s[loc[0]+2:loc[1]-2], bold, code))
+		s, plain = s[loc[1]:], plain[loc[1]:]
+	}
+	b.WriteString(codeDim(s, sDim, code))
+	return b.String()
+}
+
+// codeDim draws text in st with its `code` drawn as code, without its
+// backticks.
+func codeDim(s string, st, code lipgloss.Style) string {
+	var b strings.Builder
+	for {
+		loc := reCode.FindStringIndex(s)
+		if loc == nil {
+			break
+		}
+		b.WriteString(styleWords(s[:loc[0]], st))
+		b.WriteString(styleWords(strings.Trim(s[loc[0]:loc[1]], "`"), code))
+		s = s[loc[1]:]
+	}
+	b.WriteString(styleWords(s, st))
+	return b.String()
+}
+
+// boldDim draws the text of a thought's bold span: its `code` as code and
+// its italic text bold and italic, each without its marks.
+func boldDim(s string, bold, code lipgloss.Style) string {
+	var b strings.Builder
+	words := func(x string) {
+		last := 0
+		for _, m := range reItalic.FindAllStringSubmatchIndex(x, -1) {
+			b.WriteString(styleWords(x[last:m[3]], bold))
+			b.WriteString(styleWords(x[m[4]:m[5]], bold.Italic(true)))
+			last = m[1]
+		}
+		b.WriteString(styleWords(x[last:], bold))
+	}
+	for {
+		loc := reCode.FindStringIndex(s)
+		if loc == nil {
+			break
+		}
+		words(s[:loc[0]])
+		b.WriteString(styleWords(strings.Trim(s[loc[0]:loc[1]], "`"), code))
+		s = s[loc[1]:]
+	}
+	words(s)
+	return b.String()
 }

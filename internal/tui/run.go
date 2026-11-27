@@ -90,11 +90,26 @@ func Run(b *Bridge, o Options) error {
 			}
 		}()
 	}
+	// The terminal's own title comes back when Kyro ends, however it ends.
+	// Only terminals sure to read escape codes outside the screen are told
+	// anything at all (signalCaps).
+	caps := signalCaps()
+	if caps.title {
+		termWrite(titlePush)
+	}
+	defer func() {
+		if caps.progress {
+			termWrite(progressNone)
+		}
+		if caps.title {
+			termWrite(titleRestore)
+		}
+	}()
 	_, err := p.Run()
 	close(done)
-	if m.full && err == nil {
-		// The full window is gone with Kyro; the terminal gets a line to
-		// find the session again.
+	if err == nil {
+		// The terminal gets a line to find the session again, in both
+		// layouts.
 		fmt.Println(goodbye(m))
 	}
 	return err

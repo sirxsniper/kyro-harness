@@ -48,15 +48,24 @@ func TestEditNeedsReadAndUniqueMatch(t *testing.T) {
 	}
 }
 
+// A file changed since it was read takes only an edit whose text is in it
+// exactly, once; anything looser is refused until it is read again.
 func TestEditRefusesChangedFile(t *testing.T) {
 	env := newEnv(t)
 	p := filepath.Join(env.Root, "b.txt")
 	os.WriteFile(p, []byte("one\n"), 0o644)
 	run(t, env, ReadFile{}, map[string]any{"file_path": p})
-	os.WriteFile(p, []byte("one changed elsewhere\n"), 0o644)
+	os.WriteFile(p, []byte("one changed elsewhere, one more\n"), 0o644)
 	r := run(t, env, Edit{}, map[string]any{"file_path": p, "old_string": "one", "new_string": "two"})
 	if !r.IsError || !strings.Contains(r.Content, "changed since") {
 		t.Fatalf("want refusal, got %+v", r)
+	}
+	r = run(t, env, Edit{}, map[string]any{"file_path": p, "old_string": "one more", "new_string": "two more"})
+	if b, _ := os.ReadFile(p); r.IsError || string(b) != "one changed elsewhere, two more\n" {
+		t.Fatalf("an exact edit applies: %+v %q", r, b)
+	}
+	if r := run(t, env, WriteFile{}, map[string]any{"file_path": p, "content": "x\n"}); !r.IsError || !strings.Contains(r.Content, "changed since") {
+		t.Fatalf("the file still counts as changed since it was read: %+v", r)
 	}
 }
 
@@ -97,6 +106,8 @@ func TestDoneGateWithVerify(t *testing.T) {
 }
 
 func TestDoneGateNeedsScreenshotForUI(t *testing.T) {
+	t.Setenv("KYRO_BROWSER", "/bin/true") // a browser is installed
+	t.Setenv("PATH", "/nonexistent")
 	env := newEnv(t)
 	env.Checks = []string{"true"}
 	run(t, env, WriteFile{}, map[string]any{"file_path": "web/index.html", "content": "<h1>x</h1>"})
@@ -201,7 +212,7 @@ func TestWorkflowTestFixLoop(t *testing.T) {
 	run(t, env, WriteFile{}, map[string]any{"file_path": "ok", "content": "b"})
 	adv("final_checks")
 	run(t, env, Verify{}, nil)
-	if r := run(t, env, WriteFile{}, map[string]any{"file_path": "extra.txt", "content": "late"}); !r.IsError || !strings.Contains(r.Content, "the final_checks phase, which changes no files") {
+	if r := run(t, env, WriteFile{}, map[string]any{"file_path": "extra.txt", "content": "late"}); !r.IsError || !strings.Contains(r.Content, "the final_checks phase, which changes no project files") {
 		t.Fatalf("no edits in the final checks: %s", r.Content)
 	}
 	env.State.MarkChanged("extra.txt") // a change a shell command made
@@ -213,12 +224,8 @@ func TestWorkflowTestFixLoop(t *testing.T) {
 		t.Fatal(r.Content) // the third round
 	}
 	adv("final_checks")
-	if r := adv("fix"); !r.IsError || !strings.Contains(r.Content, "three fix rounds") {
-		t.Fatalf("a fourth round is refused: %s", r.Content)
-	}
-	run(t, env, Verify{}, nil)
-	if r := adv("done"); r.IsError {
-		t.Fatal(r.Content)
+	if r := adv("fix"); r.IsError || !strings.Contains(r.Content, "Three fix rounds are used up") || env.State.Workflow.Phase != "done" {
+		t.Fatalf("a fourth round ends the workflow: %s", r.Content)
 	}
 	if got := env.State.Workflow.Round; got != 3 {
 		t.Fatalf("rounds: %d", got)
@@ -374,7 +381,7 @@ func TestWorkflowHoldsChangesToBuildAndFix(t *testing.T) {
 		return run(t, env, WriteFile{}, map[string]any{"file_path": name, "content": "x"})
 	}
 	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
-	if r := write("a.txt"); !r.IsError || !strings.Contains(r.Content, "advance to build") {
+	if r := write("a.txt"); !r.IsError || !strings.Contains(r.Content, "a.txt is none of them") || !strings.Contains(r.Content, "it is made in build") {
 		t.Fatalf("plan changes nothing: %s", r.Content)
 	}
 	if r := write(".kyro/plans/g.md"); r.IsError {

@@ -15,18 +15,19 @@ import (
 // Server is a language server Kyro uses when it is installed.
 type Server struct {
 	Name string     // shown when it is missing, e.g. "gopls"
+	Lang string     // the languages it serves, as the model is told, e.g. "Go"
 	Exts []string   // file extensions it handles, with the dot
 	Cmds [][]string // commands to try in order; the first one on PATH is used
 }
 
 // Builtin lists the language servers Kyro knows.
 var Builtin = []Server{
-	{Name: "gopls", Exts: []string{".go"}, Cmds: [][]string{{"gopls"}}},
-	{Name: "typescript-language-server", Exts: []string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}, Cmds: [][]string{{"typescript-language-server", "--stdio"}}},
-	{Name: "pyright", Exts: []string{".py"}, Cmds: [][]string{{"pyright-langserver", "--stdio"}, {"pylsp"}}},
-	{Name: "rust-analyzer", Exts: []string{".rs"}, Cmds: [][]string{{"rust-analyzer"}}},
-	{Name: "clangd", Exts: []string{".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh"}, Cmds: [][]string{{"clangd"}}},
-	{Name: "intelephense", Exts: []string{".php"}, Cmds: [][]string{{"intelephense", "--stdio"}, {"phpactor", "language-server"}}},
+	{Name: "gopls", Lang: "Go", Exts: []string{".go"}, Cmds: [][]string{{"gopls"}}},
+	{Name: "typescript-language-server", Lang: "TypeScript and JavaScript", Exts: []string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}, Cmds: [][]string{{"typescript-language-server", "--stdio"}}},
+	{Name: "pyright", Lang: "Python", Exts: []string{".py"}, Cmds: [][]string{{"pyright-langserver", "--stdio"}, {"pylsp"}}},
+	{Name: "rust-analyzer", Lang: "Rust", Exts: []string{".rs"}, Cmds: [][]string{{"rust-analyzer"}}},
+	{Name: "clangd", Lang: "C and C++", Exts: []string{".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh"}, Cmds: [][]string{{"clangd"}}},
+	{Name: "intelephense", Lang: "PHP", Exts: []string{".php"}, Cmds: [][]string{{"intelephense", "--stdio"}, {"phpactor", "language-server"}}},
 }
 
 var languageIDs = map[string]string{
@@ -209,6 +210,33 @@ func (m *Manager) Available() bool {
 	return false
 }
 
+// Installed names the languages whose server is installed, each with its
+// file extensions and the server, e.g. "Go (.go, gopls)"; "" when none is.
+func (m *Manager) Installed() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var langs []string
+	for i := range m.servers {
+		spec := &m.servers[i]
+		ls := m.state(spec)
+		if ls.argv == nil {
+			continue
+		}
+		lang := spec.Lang
+		if lang == "" {
+			lang = spec.Name
+		}
+		langs = append(langs, fmt.Sprintf("%s (%s, %s)", lang, strings.Join(spec.Exts, ", "), ls.name()))
+	}
+	switch len(langs) {
+	case 0:
+		return ""
+	case 1:
+		return langs[0]
+	}
+	return strings.Join(langs[:len(langs)-1], ", ") + " and " + langs[len(langs)-1]
+}
+
 // Handles reports, without starting anything, whether a server could work
 // on path now.
 func (m *Manager) Handles(path string) bool {
@@ -263,7 +291,7 @@ func (m *Manager) lookup(path string) (*langServer, error) {
 	}
 	ls := m.state(spec)
 	if ls.argv == nil {
-		return nil, fmt.Errorf("no language server for %s files is installed (Kyro uses %s when it is on PATH)", strings.ToLower(filepath.Ext(path)), spec.Name)
+		return nil, fmt.Errorf("no language server for %s files is installed (Kyro uses %s when it is on PATH); use grep_search and read_file instead, and do not install one", strings.ToLower(filepath.Ext(path)), spec.Name)
 	}
 	if ls.starting || (ls.client != nil && ls.client.Alive()) {
 		return ls, nil

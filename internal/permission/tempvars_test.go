@@ -8,6 +8,7 @@ import (
 // A temporary folder made with mktemp in the same command can be removed in
 // Auto without a question; nothing else that looks like it can.
 func TestMktempCleanup(t *testing.T) {
+	t.Setenv("TMPDIR", "/tmp") // what mktemp makes has no space in it, whatever this machine's TMPDIR
 	home := t.TempDir()
 	root := filepath.Join(home, "code", "app")
 	c := &Checker{Mode: Auto, Root: root, Home: home}

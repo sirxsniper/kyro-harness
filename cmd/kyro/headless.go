@@ -91,6 +91,7 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	a.SetAgents(agents)
 	if resumed != nil {
 		a.LoadMessages(resumed)
+		a.Resume()
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()

@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -17,11 +19,11 @@ type RunShell struct{}
 
 func (RunShell) Name() string { return "run_shell_command" }
 func (RunShell) Description() string {
-	return "Run a shell command in the project; returns exit code, stdout and stderr. 2-minute limit: use is_background (not &) for servers and other long runs. No keyboard: a command that waits for a password or a yes fails at once (a new ssh host needs -o StrictHostKeyChecking=accept-new)."
+	return "Run a shell command in the project; returns exit code, stdout and stderr. $KYRO_TMP is Kyro's scratch folder, already set for every command and the programs it starts: put throwaway files there and never set it yourself. For a scratch folder write d=\"$KYRO_TMP/name\"; mkdir -p \"$d\" (a bare mktemp writes to /tmp). 2-minute limit: use is_background (not &) for servers and other long runs. No keyboard: a command that waits for a password or a yes fails at once (a new ssh host needs -o StrictHostKeyChecking=accept-new)."
 }
 func (RunShell) Schema() map[string]any {
 	return schema([]string{"command"}, map[string]any{
-		"command":       prop("string", "The command to run."),
+		"command":       map[string]any{"type": "string"},
 		"directory":     prop("string", "Folder relative to the project (default: its root)."),
 		"is_background": prop("boolean", "Return at once and leave it running."),
 		"timeout":       prop("integer", "Seconds before it is stopped: 120 unless given, at most 600."),
@@ -39,6 +41,11 @@ func DefaultShell() string {
 			}
 		}
 		if p, err := exec.LookPath("bash"); err == nil && !strings.Contains(strings.ToLower(p), `\system32\`) {
+			return p
+		}
+		// PowerShell 7 takes && and || as bash does; Windows PowerShell 5.1
+		// does not.
+		if p, err := exec.LookPath("pwsh"); err == nil {
 			return p
 		}
 		return "powershell"
@@ -97,9 +104,17 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &capped{w: &stdout, max: 4 << 20}
 	cmd.Stderr = &capped{w: &stderr, max: 4 << 20}
+	var feed *lineFeed
+	if env.Progress != nil {
+		// The screen shows the latest lines while the command runs.
+		feed = newLineFeed(env.Progress, env.Secrets.Scrub, realClock{})
+		cmd.Stdout = io.MultiWriter(cmd.Stdout, feed.stream())
+		cmd.Stderr = io.MultiWriter(cmd.Stderr, feed.stream())
+	}
 	start := time.Now()
 	err := cmd.Run()
 	took := time.Since(start)
+	feed.flush()
 
 	code := 0
 	timedOut := errors.Is(cctx.Err(), context.DeadlineExceeded)
@@ -150,7 +165,13 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		fmt.Fprintf(&out, "%s is not held any more: Kyro forgets the passwords and keys typed into the chat when a session closes. Ask the user to give it again.\n", strings.Join(gone, ", "))
 	}
 	// The screen already shows the command; the result line adds only the outcome.
-	disp := fmt.Sprintf("exit %d · %s", code, took.Round(100*time.Millisecond))
+	disp := fmt.Sprintf("exit %d · %s", code, Took(took))
+	switch {
+	case ctx.Err() != nil:
+		disp = "stopped · " + Took(took)
+	case timedOut:
+		disp = "timed out · " + Took(timeout)
+	}
 	return Result{Content: out.String(), Display: disp, IsError: code != 0}
 }
 
@@ -169,6 +190,166 @@ func (c *capped) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), nil
+}
+
+// lineFeed passes each finished line of a command's output to show while
+// it runs: as a terminal would leave it, with kept passwords hidden, and at
+// most ten a second. A line that comes too soon after the last one shown
+// waits until the tenth of a second is up, and only the latest waiting line
+// is shown then, so a command that prints two lines and goes quiet shows
+// the second. When the command ends, the line still waiting is shown, and
+// nothing comes after it.
+type lineFeed struct {
+	mu      sync.Mutex
+	show    func(string)
+	scrub   func(string) string
+	clock   feedClock
+	last    time.Time // when a line was last shown
+	pending string    // the latest line the limit held back ("" for none)
+	timer   feedTimer // set to show pending; nil when none is
+	done    bool      // the command ended: no line is shown after it
+	streams []*lineStream
+}
+
+// feedClock tells the time and runs a function later: the real clock, or a
+// test's own.
+type feedClock interface {
+	Now() time.Time
+	AfterFunc(d time.Duration, fn func()) feedTimer
+}
+
+type feedTimer interface{ Stop() bool }
+
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+func (realClock) AfterFunc(d time.Duration, fn func()) feedTimer {
+	return time.AfterFunc(d, fn)
+}
+
+// feedEvery is the shortest time between two lines shown.
+const feedEvery = 100 * time.Millisecond
+
+// feedLineMax is how much of one line is kept: a screen row shows far less.
+const (
+	feedLineMax  = 16 << 10
+	feedShownMax = 400
+)
+
+func newLineFeed(show func(string), scrub func(string) string, clock feedClock) *lineFeed {
+	return &lineFeed{show: show, scrub: scrub, clock: clock}
+}
+
+// stream is a writer for one of the command's outputs: stdout and stderr
+// each keep their own unfinished line.
+func (f *lineFeed) stream() io.Writer {
+	s := &lineStream{f: f}
+	f.mu.Lock()
+	f.streams = append(f.streams, s)
+	f.mu.Unlock()
+	return s
+}
+
+type lineStream struct {
+	f   *lineFeed
+	buf []byte
+}
+
+func (s *lineStream) Write(p []byte) (int, error) {
+	n := len(p)
+	s.f.mu.Lock()
+	defer s.f.mu.Unlock()
+	for len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
+		part := p
+		if i >= 0 {
+			part = p[:i]
+		}
+		if room := feedLineMax - len(s.buf); room > 0 {
+			s.buf = append(s.buf, part[:min(len(part), room)]...)
+		}
+		if i < 0 {
+			break
+		}
+		s.f.lineLocked(string(s.buf))
+		s.buf = s.buf[:0]
+		p = p[i+1:]
+	}
+	return n, nil
+}
+
+// lineLocked takes one finished line; the caller holds f.mu.
+func (f *lineFeed) lineLocked(raw string) {
+	if f.done {
+		return
+	}
+	l := strings.TrimRight(TerminalText(raw), " \t\r")
+	if f.scrub != nil {
+		l = f.scrub(l)
+	}
+	if strings.TrimSpace(l) == "" {
+		return
+	}
+	if len(l) > feedShownMax {
+		l = cutBytes(l, feedShownMax) + "…"
+	}
+	t := f.clock.Now()
+	if f.last.IsZero() || t.Sub(f.last) >= feedEvery {
+		f.showLocked(l, t)
+		return
+	}
+	f.pending = l
+	if f.timer == nil {
+		f.timer = f.clock.AfterFunc(feedEvery-t.Sub(f.last), f.due)
+	}
+}
+
+// showLocked shows a line now; the caller holds f.mu.
+func (f *lineFeed) showLocked(l string, t time.Time) {
+	f.last, f.pending = t, ""
+	f.show(l)
+}
+
+// due shows the line held back, once the limit lets it.
+func (f *lineFeed) due() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.timer = nil
+	if f.done || f.pending == "" {
+		return
+	}
+	t := f.clock.Now()
+	if wait := feedEvery - t.Sub(f.last); wait > 0 {
+		// A line was shown while this waited for the lock.
+		f.timer = f.clock.AfterFunc(wait, f.due)
+		return
+	}
+	f.showLocked(f.pending, t)
+}
+
+// flush takes the lines left unfinished when the command ended, and shows
+// the last line if the limit held it back. No line is shown after it. A nil
+// feed does nothing.
+func (f *lineFeed) flush() {
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.streams {
+		if len(s.buf) > 0 {
+			f.lineLocked(string(s.buf))
+			s.buf = nil
+		}
+	}
+	f.done = true
+	if f.timer != nil {
+		f.timer.Stop()
+		f.timer = nil
+	}
+	if f.pending != "" {
+		f.showLocked(f.pending, f.clock.Now())
+	}
 }
 
 // SaveOutput keeps a long output whole in the scratch folder and returns
@@ -198,7 +379,7 @@ func firstLine(s string, n int) string {
 
 func startJob(env *Env, shell, dir, command string) Result {
 	b := env.bg()
-	it, err := b.StartShell(shell, dir, command, env.TmpDir, env.Sub, env.Secrets)
+	it, err := b.StartJob(JobStart{Shell: shell, Dir: dir, Command: command, Tmp: env.TmpDir, Owner: env.Sub, OwnerID: env.Owner, Secrets: env.Secrets})
 	if err != nil {
 		return errResult("%v", err)
 	}
@@ -213,7 +394,7 @@ func startJob(env *Env, shell, dir, command string) Result {
 	}
 	how := "Check it with the jobs tool (output, wait, stop); you will be told when it ends."
 	if env.Sub != "" {
-		how = "Read it with read_file."
+		how = "Check it with the jobs tool (output, wait, stop); Kyro stops it when you end."
 	}
 	content := fmt.Sprintf("Started background job %d (%s), pid %d.\nOutput goes to %s. %s\nFirst output:\n%s", it.ID, state, it.PID, it.Log, how, strings.TrimSpace(head))
 	return Result{Content: content, Display: fmt.Sprintf("background job %d · %s", it.ID, state)}
