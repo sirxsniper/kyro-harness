@@ -69,7 +69,7 @@ func TestCustomAgentGetsItsRoleAndTools(t *testing.T) {
 	}
 }
 
-// Agent files written for other tools (.claude/agents) read the same way:
+// Agent files that name tools the way other tools do read the same way:
 // their tool names map to the tools here.
 func TestAgentFileFromAnotherTool(t *testing.T) {
 	d := t.TempDir()

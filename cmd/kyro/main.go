@@ -343,18 +343,13 @@ func run() error {
 		rules.Ask = append(rules.Ask, s.Permissions.Ask...)
 		rules.Deny = append(rules.Deny, s.Permissions.Deny...)
 		ex.Plugins.Load(config.PluginsDir(), projPlugins, s.PluginsDisabled)
-		// What people already have for other agents, in a trusted folder:
-		// .claude/ and .agents/ skills, commands and agents, below Kyro's own.
+		// Skills in the shared .agents/ folder of a trusted project load
+		// too, below Kyro's own.
 		cmdDirs := ex.Plugins.CommandDirs()
 		skillSrcs := ex.Plugins.SkillSources()
 		var otherAgents []string
 		if config.IsTrusted(root) {
-			cmdDirs = append([]commands.Dir{{Path: filepath.Join(root, ".claude", "commands"), Source: "project (.claude)"}}, cmdDirs...)
-			skillSrcs = append([]ext.SkillSource{
-				{Dir: filepath.Join(root, ".claude", "skills"), Source: "project (.claude)"},
-				{Dir: filepath.Join(root, ".agents", "skills"), Source: "project (.agents)"},
-			}, skillSrcs...)
-			otherAgents = []string{filepath.Join(root, ".claude", "agents")}
+			skillSrcs = append([]ext.SkillSource{{Dir: filepath.Join(root, ".agents", "skills"), Source: "project (.agents)"}}, skillSrcs...)
 		}
 		cmds = commands.Load(config.Path("commands"), projCommands, cmdDirs...)
 		ex.Skills.Load(config.SkillsDir(), projSkills, skillSrcs...)
