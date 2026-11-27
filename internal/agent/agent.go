@@ -415,6 +415,8 @@ func (a *Agent) LoadMessages(m []provider.Message) {
 	a.mu.Lock()
 	a.msgs = m
 	a.turns = turnsFrom(m)
+	a.redo = nil // undos of the conversation left are not this one's
+	a.nestedSeen = nil
 	a.freshSystemLocked()
 	a.mu.Unlock()
 	a.bg.Forget()
@@ -426,6 +428,7 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.msgs = nil
 	a.lastPrompt = 0
 	a.turns = nil
+	a.redo = nil // undos of the conversation left are not this one's
 	a.sentLen = 0
 	a.freshSystemLocked()
 	a.nestedSeen = nil

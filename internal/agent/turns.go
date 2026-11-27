@@ -110,6 +110,8 @@ func (a *Agent) Rewind(i int, files, conversation bool) (string, error) {
 		a.mu.Lock()
 		a.msgs = cutAt(a.msgs, t.Msg)
 		a.turns = a.turns[:i]
+		a.redo = nil       // the undos it could take back were of turns now gone
+		a.nestedSeen = nil // folder instructions given in the cut part are given again
 		a.lastPrompt = 0
 		a.lastStats.CtxUsed = 0
 		msgs := append([]provider.Message(nil), a.msgs...)
@@ -218,7 +220,7 @@ func (a *Agent) ForkPoint(i int) ([]provider.Message, []Turn, error) {
 // conversation, the old one kept in its own file. Agents of the old
 // conversation stop, as with /new; the files stay as they are.
 func (a *Agent) Fork(msgs []provider.Message, turns []Turn) []tools.BackgroundItem {
-	stopped := a.Reset()
+	stopped := a.Reset() // the redo list and folder instructions given go with it
 	a.mu.Lock()
 	a.msgs = msgs
 	a.turns = turns

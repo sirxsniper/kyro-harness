@@ -90,3 +90,30 @@ func TestEditedInstructionsReachTheModel(t *testing.T) {
 		t.Fatalf("the change is a note, the prompt's start unchanged: %q", last)
 	}
 }
+
+// Going back in the conversation to before a folder's instructions were
+// given: they are given again when the work reaches that folder.
+func TestFolderInstructionsAfterARewind(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{
+		call("read_file", map[string]string{"file_path": "pkg/db/conn.go"}), "Read it.",
+		call("read_file", map[string]string{"file_path": "pkg/db/conn.go"}), "Read it again.",
+	}, &seen)
+	defer srv.Close()
+	a, root := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	os.MkdirAll(filepath.Join(root, "pkg", "db"), 0o755)
+	os.WriteFile(filepath.Join(root, "pkg", "AGENTS.md"), []byte("Every exported func has a doc comment."), 0o644)
+	os.WriteFile(filepath.Join(root, "pkg", "db", "conn.go"), []byte("package db\n"), 0o644)
+	if err := a.Run(context.Background(), "read conn.go"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Rewind(0, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Run(context.Background(), "read conn.go once more"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(seen[3][len(seen[3])-1].Content); !strings.Contains(got, "doc comment") {
+		t.Fatalf("the folder's instructions are given again: %q", got)
+	}
+}

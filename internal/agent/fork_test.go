@@ -95,3 +95,53 @@ func TestForkGoesOnInANewSessionAndKeepsTheOld(t *testing.T) {
 		t.Fatalf("the fork's own file: %+v", forkMsgs)
 	}
 }
+
+// An undo belongs to the conversation it was made in: after /new, /resume,
+// a fork or going back in the conversation, /redo has nothing to take back.
+func TestNoRedoInAnotherConversation(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	for _, how := range []string{"new", "resume", "fork", "rewind"} {
+		t.Run(how, func(t *testing.T) {
+			var seen [][]provider.Message
+			srv := fakeQwen(t, nil, &seen)
+			defer srv.Close()
+			root := t.TempDir()
+			a := New(Config{
+				Root: root, Main: Model{Provider: "fake", Client: provider.New(srv.URL, ""), Info: provider.ModelInfo{ID: "m", Context: 262144}},
+				Mode: permission.Full, Headless: true, System: "s", TmpDir: t.TempDir(), MemDir: t.TempDir(),
+				Snap: snapshot.Open(root, filepath.Join(t.TempDir(), "snap")),
+			}, &recUI{})
+			f := filepath.Join(root, "a.txt")
+			os.WriteFile(f, []byte("before"), 0o644)
+			if err := a.Run(context.Background(), "change a.txt"); err != nil {
+				t.Fatal(err)
+			}
+			os.WriteFile(f, []byte("after"), 0o644)
+			if _, err := a.Undo(); err != nil {
+				t.Fatal(err)
+			}
+			switch how {
+			case "new":
+				a.Reset()
+			case "resume":
+				a.LoadMessages([]provider.Message{{Role: "user", Content: "an old conversation"}})
+			case "fork":
+				a.Fork([]provider.Message{{Role: "user", Content: "from here"}}, nil)
+			case "rewind":
+				if _, err := a.Rewind(0, false, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			n := len(a.Messages())
+			if _, err := a.Redo(); err == nil {
+				b, _ := os.ReadFile(f)
+				t.Fatalf("redo changed the file to %q", b)
+			}
+			if b, _ := os.ReadFile(f); string(b) != "before" || len(a.Messages()) != n {
+				t.Fatalf("nothing changes: file %q, %d messages (was %d)", b, len(a.Messages()), n)
+			}
+		})
+	}
+}
