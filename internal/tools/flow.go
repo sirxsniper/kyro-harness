@@ -673,7 +673,7 @@ func (AskUser) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return Result{Content: "The user is in Bypass mode and wants no questions. Choose the sensible option yourself, carry on, and say what you chose in your reply.", Display: "no questions in Bypass; deciding"}
 	}
 	if env.Ask == nil {
-		return errResult("no one can answer in headless mode; pick the sensible default and say what you assumed")
+		return errResult("no one can answer in headless mode; pick the sensible default and say what you assumed. Anything that deletes, overwrites or cannot be undone is not a default: leave it undone and say it needs the user's approval")
 	}
 	q := Question{Text: str(args, "question"), Header: strings.TrimSpace(str(args, "header")), Recommended: -1, Other: strings.TrimSpace(str(args, "other"))}
 	if q.Other != "" {
