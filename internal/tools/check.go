@@ -22,7 +22,7 @@ type Verify struct{}
 
 func (Verify) Name() string { return "verify" }
 func (Verify) Description() string {
-	return "Run the project's checks (build, tests, lint, types) and report pass or fail. Work is not done until verify passes after the last change; a screen change also needs a screenshot."
+	return "Run the project's checks (build, tests, lint, types) and any you give; report pass or fail. Kyro runs them itself when you finish a change: call it only to check something specific."
 }
 func (Verify) Schema() map[string]any {
 	return schema(nil, map[string]any{
@@ -381,7 +381,7 @@ type AgentTool struct{}
 
 func (AgentTool) Name() string { return "agent" }
 func (AgentTool) Description() string {
-	return "Give a task to a subagent with a clean context; it returns only its report. reviewer: fresh-eyes review of the changes; critic: tries to break them; explorer: finds things in a large codebase; builder: makes a workflow's build or fix step (edits files, writes and runs the tests), only in those steps. Other subagents read and run commands, never edit. Each gets an id (agent N). If the user writes while you wait, you get their message at once and the subagent goes on in the background; its report comes later."
+	return "Give a task to a subagent with a clean context; it returns only its report. reviewer: fresh-eyes review of the changes; critic: tries to break them; explorer: finds things in a large codebase; builder: makes a workflow's build or fix step (edits files, writes and runs the tests), only in those steps. Other subagents read and run commands, never edit. Each gets an id (agent N)."
 }
 func (AgentTool) Schema() map[string]any {
 	return schema([]string{"role", "task"}, map[string]any{

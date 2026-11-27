@@ -15,7 +15,7 @@ type TodoWrite struct{}
 
 func (TodoWrite) Name() string { return "todo_write" }
 func (TodoWrite) Description() string {
-	return "Task list for a small task (2 to 6 steps). Send the whole list each time. Not while a workflow runs."
+	return "Task list for a small task (2 to 6 steps). Send the whole list each time."
 }
 func (TodoWrite) Schema() map[string]any {
 	return schema([]string{"todos"}, map[string]any{
@@ -96,7 +96,7 @@ type WorkflowTool struct{}
 
 func (WorkflowTool) Name() string { return "workflow" }
 func (WorkflowTool) Description() string {
-	return "Run a big task through plan, build (with its tests, until verify passes), review, critique, fix and final_checks, then done. start (with goal) begins at plan; start with plan_file begins at build from an approved plan; checks given at start run on every verify. advance (with phase and result) moves on when a phase is finished; status shows where you are; stop (with reason) ends it when the user asks, and stops the agents and jobs it started. Not while a task list is open."
+	return "Run a big task through its phases. start (with goal) begins at plan; start with plan_file begins at build from an approved plan; checks given at start run on every verify. advance (with phase and result) moves on when a phase is finished; status shows where you are; stop (with reason) ends it when the user asks, and stops the agents and jobs it started."
 }
 func (WorkflowTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
@@ -624,7 +624,7 @@ type AskUser struct{}
 
 func (AskUser) Name() string { return "ask_user" }
 func (AskUser) Description() string {
-	return "Ask the user one question when the code and sensible defaults cannot decide. Give 2 to 4 options, each with a short description, and mark the one you recommend; the user can always type their own answer instead. With no options the user types the answer. Whenever you stop for the user to choose, ask with this tool and the choices; never ask them to type a phrase such as \"say stop\". In Bypass nothing waits: decide what you can yourself; for what only the user can decide, the choices show after your reply and their pick is their next message."
+	return "Ask the user one question when the code and sensible defaults cannot decide. Give 2 to 4 options, each with a short description, and mark the one you recommend; the user can always type their own answer instead. With no options the user types the answer."
 }
 func (AskUser) Schema() map[string]any {
 	return schema([]string{"question"}, map[string]any{
@@ -635,7 +635,7 @@ func (AskUser) Schema() map[string]any {
 			"description": prop("string", "What choosing it means, in one short sentence."),
 			"recommended": prop("boolean", "True for the one you recommend (at most one)."),
 		})},
-		"other": prop("string", "Optional: the label of the last choice, where the user types their own answer (default Something else), such as Change them. It is added for you: do not list it in options too."),
+		"other": prop("string", "Label of the added last choice where the user types their own answer (default Something else); not in options."),
 	})
 }
 

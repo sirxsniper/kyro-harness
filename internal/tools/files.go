@@ -93,7 +93,7 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			if len(t) > 2000 {
 				t = cutBytes(t, 2000) + " [line cut]"
 			}
-			fmt.Fprintf(&out, "%6d\t%s\n", line+1, t)
+			fmt.Fprintf(&out, "%d\t%s\n", line+1, t)
 			shown++
 		}
 		line++
@@ -231,9 +231,9 @@ func (Edit) Schema() map[string]any {
 			"type":        "array",
 			"description": "Several changes to this file, applied in order; all or none. Instead of old_string and new_string.",
 			"items": map[string]any{"type": "object", "properties": map[string]any{
-				"old_string":  prop("string", "The exact text to replace."),
-				"new_string":  prop("string", "The replacement text."),
-				"replace_all": prop("boolean", "Replace every match."),
+				"old_string":  map[string]any{"type": "string"},
+				"new_string":  map[string]any{"type": "string"},
+				"replace_all": map[string]any{"type": "boolean"},
 			}, "required": []string{"old_string", "new_string"}},
 		},
 	})

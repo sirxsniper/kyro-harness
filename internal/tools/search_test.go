@@ -161,3 +161,11 @@ func TestIgnorePatterns(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchResultsGroupedByFile(t *testing.T) {
+	got := groupByFile([]string{"a/b.go:3:func A() {}", "a/b.go:9:// A again", `C:\x\y.go:2:z`, "c.txt:1:one"})
+	want := "a/b.go\n  3: func A() {}\n  9: // A again\nC:\\x\\y.go\n  2: z\nc.txt\n  1: one"
+	if got != want {
+		t.Fatalf("%q\nwant %q", got, want)
+	}
+}

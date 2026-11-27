@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -57,7 +58,7 @@ func (GrepSearch) Run(ctx context.Context, env *Env, args map[string]any) Result
 			lines[i] = strings.TrimPrefix(l, env.Root+string(filepath.Separator))
 		}
 	}
-	out := strings.Join(lines, "\n")
+	out := groupByFile(lines)
 	if len(lines) >= limit {
 		out += fmt.Sprintf("\n[stopped at %d matches; narrow the search]", limit)
 	}
@@ -71,28 +72,67 @@ func ripgrep(ctx context.Context, rg, pat, base, glob string, limit int) ([]stri
 		args = append(args, "-g", glob)
 	}
 	args = append(args, "-e", pat, base)
-	cmd := exec.CommandContext(ctx, rg, args...)
-	var out bytes.Buffer
-	cmd.Stdout = &out
+	// Read as it comes and stop ripgrep once there are enough: a search
+	// with millions of matches must not be held whole in memory first.
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(rctx, rg, args...)
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	err := cmd.Run()
-	if err != nil {
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	var lines []string
+	sc := bufio.NewScanner(pipe)
+	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	for len(lines) < limit && sc.Scan() {
+		lines = append(lines, sc.Text())
+	}
+	stopped := len(lines) >= limit
+	if stopped {
+		cancel()
+	}
+	io.Copy(io.Discard, pipe)
+	err = cmd.Wait()
+	if err != nil && !stopped {
 		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
 			return nil, nil // no matches
 		}
 		if stderr.Len() > 0 {
 			return nil, fmt.Errorf("%s", strings.TrimSpace(stderr.String()))
 		}
-		return nil, err
-	}
-	var lines []string
-	sc := bufio.NewScanner(&out)
-	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
-	for sc.Scan() && len(lines) < limit {
-		lines = append(lines, sc.Text())
+		if len(lines) == 0 {
+			return nil, err
+		}
 	}
 	return lines, nil
+}
+
+var reMatchLine = regexp.MustCompile(`^(.*?):(\d+):(.*)$`)
+
+// groupByFile writes "path:line:text" matches under one heading per file,
+// so a path is not repeated on every line of it.
+func groupByFile(lines []string) string {
+	var b strings.Builder
+	cur := ""
+	for _, l := range lines {
+		m := reMatchLine.FindStringSubmatch(l)
+		if m == nil {
+			b.WriteString(l + "\n")
+			cur = ""
+			continue
+		}
+		if m[1] != cur {
+			cur = m[1]
+			b.WriteString(cur + "\n")
+		}
+		b.WriteString("  " + m[2] + ": " + m[3] + "\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // nativeGrep searches without ripgrep, the way ripgrep does by default:

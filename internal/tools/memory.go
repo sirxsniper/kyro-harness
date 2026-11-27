@@ -126,7 +126,7 @@ type SaveMemory struct{}
 
 func (SaveMemory) Name() string { return "save_memory" }
 func (SaveMemory) Description() string {
-	return "Remember one fact about this project or the user for later sessions (a preference, a decision, a command that works). To change a memory listed under Memory, give its id and the new fact; to forget one that is wrong or out of date, give its id and delete: true. The user sees every save, change and deletion."
+	return "Remember one fact about this project or the user for later sessions (a preference, a decision, a command that works). To change or forget a memory listed under Memory, give its id with the new fact, or with delete: true."
 }
 func (SaveMemory) Schema() map[string]any {
 	return schema(nil, map[string]any{
