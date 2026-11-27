@@ -485,3 +485,49 @@ func TestCompactionInsideALongRequestAfterTheFirst(t *testing.T) {
 		t.Fatal("the work must carry on after compacting")
 	}
 }
+
+// The request carried over word for word is the one the turn started with,
+// a command's prompt ("[/goal] …") included, and it stays carried when the
+// same long turn is compacted again.
+func TestCompactionCarriesACommandsRequestEveryTime(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeSized(t, []string{
+		"Hello.",
+		call("read_file", map[string]string{"file_path": "a.txt"}),
+		call("read_file", map[string]string{"file_path": "b.txt"}),
+		call("read_file", map[string]string{"file_path": "c.txt"}),
+		call("read_file", map[string]string{"file_path": "d.txt"}),
+		"The tables are read.",
+	}, &seen)
+	defer srv.Close()
+	a, root := newTestAgent(t, srv.URL, permission.Auto, &recUI{}, true)
+	a.SetContextLimit(9000)
+	for _, f := range []string{"a", "b", "c", "d"} {
+		line := strings.Repeat(f+"-row ", 12) + "\n"
+		os.WriteFile(filepath.Join(root, f+".txt"), []byte("MARKER-"+f+"\n"+strings.Repeat(line, 110)), 0o644)
+	}
+	if err := a.Run(t.Context(), "hi there"); err != nil {
+		t.Fatal(err)
+	}
+	prompt := "[/goal] Read a.txt, b.txt, c.txt and d.txt and tell me what the tables hold."
+	if err := a.RunInput(t.Context(), Input{Text: "/goal read the tables", Prompt: prompt}); err != nil {
+		t.Fatal(err)
+	}
+	heads := 0
+	for _, msgs := range seen {
+		head := fmt.Sprint(msgs[1].Content)
+		if !strings.HasPrefix(head, "[Summary of the earlier conversation]") {
+			continue
+		}
+		heads++
+		if !strings.Contains(head, "[The request being worked on, word for word]\n"+prompt) {
+			t.Fatalf("request %d lost the request being worked on: %q", heads, head)
+		}
+		if strings.Contains(head, "hi there") {
+			t.Fatalf("an earlier message was carried as the request: %q", head)
+		}
+	}
+	if heads < 2 {
+		t.Fatalf("the long turn must be compacted more than once here: %d", heads)
+	}
+}

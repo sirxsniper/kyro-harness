@@ -238,12 +238,7 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	}
 	request := ""
 	if msgs[cut].Role == "assistant" {
-		for i := cut - 1; i >= 0; i-- {
-			if s, ok := session.TypedText(msgs[i].Content); ok && msgs[i].Role == "user" {
-				request = s
-				break
-			}
-		}
+		request = a.requestBefore(msgs, cut)
 	}
 	old := msgs[:cut]
 	a.ui.Event(Event{Kind: EvNotice, Text: "Compacting the context…", Level: "info"})
@@ -266,9 +261,9 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 		return fmt.Errorf("the summary came back empty")
 	}
 	before := a.estimate()
-	head := "[Summary of the earlier conversation]\n" + summary
+	head := summaryHead + summary
 	if request != "" {
-		head += "\n\n[The request being worked on, word for word]\n" + request
+		head += requestHead + request
 	}
 	head += a.trackingNow()
 	newMsgs := append([]provider.Message{{Role: "user", Content: head}}, msgs[cut:]...)
@@ -302,6 +297,62 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 		kTok(before), kTok(w), what, kTok(estTokens(len(summary))), kTok(max(after-estTokens(len(summary)), 0))),
 		Output: summary, Summary: request})
 	return nil
+}
+
+const (
+	summaryHead = "[Summary of the earlier conversation]\n"
+	requestHead = "\n\n[The request being worked on, word for word]\n"
+)
+
+// requestBefore is the request whose turn msgs[cut] is part of, as the
+// model read it (Kyro's notes left out), for a cut inside that turn. It is
+// the user's message the turn started with (a command's prompt such as
+// "[/goal] …" included); when an earlier compaction already cut inside the
+// same turn, it is the request that compaction carried over.
+func (a *Agent) requestBefore(msgs []provider.Message, cut int) string {
+	a.mu.Lock()
+	turns := append([]Turn(nil), a.turns...)
+	a.mu.Unlock()
+	for i := len(turns) - 1; i >= 0; i-- {
+		t := turns[i]
+		if t.Msg >= cut || t.Msg >= len(msgs) {
+			continue
+		}
+		if t.Msg >= 0 {
+			return requestText(msgs[t.Msg])
+		}
+		break // summarised already: its request is in the summary, if anywhere
+	}
+	if s, ok := msgs[0].Content.(string); ok && strings.HasPrefix(s, summaryHead) {
+		if _, req, found := strings.Cut(s, requestHead); found {
+			for _, tail := range []string{"\n\n[The task list now]", "\n\n[The workflow now]"} {
+				if i := strings.LastIndex(req, tail); i >= 0 {
+					req = req[:i]
+				}
+			}
+			return req
+		}
+	}
+	if len(turns) > 0 {
+		return ""
+	}
+	// No turns are kept (a subagent's conversation): its task is the last
+	// message it was given before the cut.
+	for i := cut - 1; i >= 0; i-- {
+		if s, ok := session.TypedText(msgs[i].Content); ok && msgs[i].Role == "user" {
+			return s
+		}
+	}
+	return ""
+}
+
+// requestText is a user's message as the model read it, without the notes
+// Kyro added at its end and without attachments in front of it.
+func requestText(m provider.Message) string {
+	if s, ok := session.TypedText(m.Content); ok {
+		return s
+	}
+	return strings.TrimSpace(session.StripNotes(session.FlatText(m.Content)))
 }
 
 // fitTokens keeps the latest messages that fit in budget tokens; what is
