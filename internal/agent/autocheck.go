@@ -43,11 +43,15 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 		}
 		return checkNone, ""
 	}
-	summary := "the project's checks: " + strings.Join(checks, " · ")
+	summary := strings.Join(checks, " · ")
 	a.ui.Event(Event{Kind: EvToolStart, Tool: "verify", Summary: summary, Auto: true})
 	start := time.Now()
 	res := tools.Verify{}.Run(ctx, a.env, map[string]any{})
-	a.ui.Event(Event{Kind: EvToolEnd, Tool: "verify", Summary: summary, Display: res.Display, Output: res.Content, IsError: res.IsError, Auto: true})
+	out := res.Content
+	if !res.IsError {
+		out = "" // passing: the line says it; the detail is for failures
+	}
+	a.ui.Event(Event{Kind: EvToolEnd, Tool: "verify", Summary: summary, Display: res.Display, Output: out, IsError: res.IsError, Auto: true})
 	a.cfg.Log.Event("auto_check", map[string]any{"checks": checks, "ok": !res.IsError, "ms": time.Since(start).Milliseconds()})
 	switch {
 	case res.IsError && res.Failed > 0 && len(res.Missing) == res.Failed:

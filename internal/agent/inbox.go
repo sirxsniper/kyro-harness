@@ -30,7 +30,13 @@ func (a *Agent) Tell(text string) {
 // joined, and empties it: the screen sends it as the next message when the
 // turn ends before the model read it.
 func (a *Agent) TakeInbox() string {
-	return strings.Join(a.takeInbox(), "\n\n")
+	// Taken back or sent on as the next message: the model has not read it,
+	// so it is not yet what the user said in this turn.
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	out := a.inbox
+	a.inbox = nil
+	return strings.Join(out, "\n\n")
 }
 
 func (a *Agent) takeInbox() []string {

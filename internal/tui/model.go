@@ -719,10 +719,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.running && msg.id == m.turnID {
 			flush := m.streamFlush()
 			m.endRun()
-			back := m.takeBack()
-			if back != "" {
-				m.setInput([]rune(back), len([]rune(back)))
-			}
+			m.giveBack()
 			return m, tea.Sequence(flush, m.say("Stopped. Tell Kyro what to do differently.", "warn"))
 		}
 		return m, nil
@@ -730,19 +727,19 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.id != m.turnID {
 			return m, nil // a stopped turn finishing late
 		}
-		wasStopping := m.stopping && !m.stopSaid
+		stopped := m.stopping // the turn's end may have said "Stopped." already
+		sayStopped := m.stopping && !m.stopSaid
 		cmds := []tea.Cmd{m.streamFlush(), m.alertDone(time.Since(m.turnStart), m.stopping)}
 		m.endRun()
-		if wasStopping {
+		if sayStopped {
 			cmds = append(cmds, m.say("Stopped. Tell Kyro what to do differently.", "warn"))
-		} else if msg.err != nil {
+		} else if msg.err != nil && !stopped {
 			cmds = append(cmds, m.say(msg.err.Error(), "error"))
 		}
 		m.lastActive = time.Now()
-		if wasStopping {
+		if stopped {
 			// Stopped: what was waiting goes back to the input box, not on.
-			if back := m.takeBack(); back != "" {
-				m.setInput([]rune(back), len([]rune(back)))
+			if m.giveBack() {
 				cmds = append(cmds, m.emit(static(sDim.Render("  Your messages Kyro had not read are back in the input box."))))
 			}
 		}
@@ -1045,6 +1042,20 @@ func (m *model) wake() tea.Cmd {
 		b.done(turnDoneMsg{err: a.Continue(ctx), id: id})
 		return nil
 	}))
+}
+
+// giveBack puts what Kyro has not read back in the input box, before what
+// is being typed there; it says whether there was anything.
+func (m *model) giveBack() bool {
+	back := m.takeBack()
+	if back == "" {
+		return false
+	}
+	if cur := strings.TrimSpace(m.ta.Value()); cur != "" {
+		back += "\n\n" + cur
+	}
+	m.setInput([]rune(back), len([]rune(back)))
+	return true
 }
 
 // takeBack takes every message Kyro has not read yet (told for its next

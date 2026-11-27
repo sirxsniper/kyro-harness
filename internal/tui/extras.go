@@ -193,6 +193,9 @@ func (m *model) asideDone(msg asideDoneMsg) tea.Cmd {
 		return m.say("No answer to the side question: "+msg.err.Error(), "warn")
 	}
 	ans := msg.answer
+	if strings.TrimSpace(ans) == "" {
+		return m.say("No answer came back to the side question; ask it again, or in the conversation.", "warn")
+	}
 	return m.emit(func(w int) string {
 		return renderAside(ans, w)
 	})

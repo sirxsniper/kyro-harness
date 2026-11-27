@@ -112,7 +112,7 @@ func TestLoopDoneGateAndReasoningKept(t *testing.T) {
 	}
 	ran := false
 	for _, e := range ui.events {
-		if e.Kind == EvToolEnd && e.Tool == "verify" && !e.IsError && strings.Contains(e.Summary, "the project's checks") {
+		if e.Kind == EvToolEnd && e.Tool == "verify" && !e.IsError && e.Auto {
 			ran = true
 		}
 	}

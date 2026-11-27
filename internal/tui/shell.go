@@ -70,8 +70,13 @@ func (m *model) shellDone(msg shellDoneMsg) tea.Cmd {
 		cmds = append(cmds, m.say("Stopped the command.", "warn"))
 	}
 	cmds = append(cmds, m.emit(static("")))
-	if next := m.takeQueued(); next != "" {
-		cmds = append(cmds, m.startTurn(next))
+	switch {
+	case msg.stopped:
+		m.giveBack() // stopped: what was waiting goes back, not on
+	default:
+		if next := m.takeQueued(); next != "" {
+			cmds = append(cmds, m.startTurn(next))
+		}
 	}
 	return tea.Sequence(cmds...)
 }
