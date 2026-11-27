@@ -125,9 +125,19 @@ func (c *Checker) Remember(tool string, args map[string]any) (rules []string, la
 	}
 	switch {
 	case tool == "run_shell_command":
-		for _, f := range classifyWith(argString(args, "command"), c.paths()) {
+		line := c.shellLine(args)
+		pe := c.paths()
+		for _, f := range classifyWith(line, pe) {
 			if c.findingDecision(f) == Allow || f.Category == CatDisaster {
 				continue
+			}
+			// An exact command is remembered with the folder it ran in: the
+			// same words run from another folder touch other files, so a
+			// command judged anywhere but the project's root is remembered
+			// as the whole line, its cd included.
+			exact := "run_shell_command(" + normSpace(f.Detail) + ")"
+			if f.cwd != pe.root {
+				exact = "run_shell_command(" + normSpace(line) + ")"
 			}
 			switch f.Category {
 			case CatDelete:
@@ -135,9 +145,9 @@ func (c *Checker) Remember(tool string, args map[string]any) (rules []string, la
 					add("Kind(delete project)", "deleting files")
 					continue
 				}
-				add("run_shell_command("+normSpace(f.Detail)+")", "this exact command")
+				add(exact, "this exact command")
 			case CatSecrets, CatSystem, CatUnclear:
-				add("run_shell_command("+normSpace(f.Detail)+")", "this exact command")
+				add(exact, "this exact command")
 			default:
 				if k := kindOf(f); k != "" {
 					add("Kind("+string(f.Category)+" "+k+")", "`"+k+"`")
@@ -158,7 +168,11 @@ func (c *Checker) Remember(tool string, args map[string]any) (rules []string, la
 		}
 	}
 	if len(rules) == 0 {
-		add(c.Pattern(tool, args), "this exact action")
+		if tool == "run_shell_command" {
+			add("run_shell_command("+strings.TrimSpace(c.shellLine(args))+")", "this exact action")
+		} else {
+			add(c.Pattern(tool, args), "this exact action")
+		}
 	}
 	return rules, joinLabels(labels)
 }

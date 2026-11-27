@@ -85,6 +85,24 @@ func (e *pathEnv) abs(p, cwd string) string {
 	return filepath.Clean(p)
 }
 
+// lexicalAbs is p made absolute against cwd the way the tools do it
+// (tools.Resolve): ~ expanded, then cleaned without following links.
+func (e *pathEnv) lexicalAbs(p, cwd string) string {
+	switch {
+	case p == "~":
+		p = e.home
+	case strings.HasPrefix(p, "~/"):
+		p = e.home + p[1:]
+	}
+	if p == "" {
+		p = cwd
+	}
+	if !filepath.IsAbs(p) {
+		p = cwd + "/" + p
+	}
+	return filepath.Clean(p)
+}
+
 // realPath resolves symlinks in every part of p that exists, keeping the
 // rest as written. A dangling symlink is followed to where it points.
 func realPath(p string) string {

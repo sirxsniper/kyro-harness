@@ -22,6 +22,7 @@ type Finding struct {
 	cmdText  string   // the command without its redirections
 	effText  string   // the command from its real command word on (after sudo, env, ...)
 	redirCat Category // what the redirections alone do
+	cwd      string   // the folder it runs in ("" when not known)
 }
 
 // Classify parses a shell line and judges every simple command in it,
@@ -68,6 +69,14 @@ type classifier struct {
 type scope struct {
 	cwd   string
 	known bool
+}
+
+// knownCwd is the scope's folder, or "" when it is not known.
+func knownCwd(sc *scope) string {
+	if sc == nil || !sc.known {
+		return ""
+	}
+	return sc.cwd
 }
 
 // cmdCtx is the context one simple command runs in.
@@ -267,7 +276,7 @@ func (cl *classifier) stmt(src string, s *syntax.Stmt, sc *scope, piped bool) {
 			if cat == "" {
 				cat = CatShell
 			}
-			cl.add(Finding{Category: cat, Detail: d, cmdText: d, redirCat: cat})
+			cl.add(Finding{Category: cat, Detail: d, cmdText: d, redirCat: cat, cwd: knownCwd(sc)})
 		}
 	}
 }
@@ -509,7 +518,7 @@ func (cl *classifier) call(src string, st *syntax.Stmt, ce *syntax.CallExpr, sc 
 		cl.subsWord(src, r.Word, sc)
 		cl.subsWord(src, r.Hdoc, sc)
 	}
-	f := Finding{Detail: stmtText(src, st, ce)}
+	f := Finding{Detail: stmtText(src, st, ce), cwd: knownCwd(sc)}
 	if ce != nil && (len(ce.Args) > 0 || len(ce.Assigns) > 0) {
 		f.cmdText = text(src, ce.Pos(), ce.End())
 	}
@@ -603,6 +612,7 @@ func (cl *classifier) decl(src string, st *syntax.Stmt, d *syntax.DeclClause, sc
 		Detail:   t,
 		cmdText:  text(src, d.Pos(), d.End()),
 		redirCat: redirCat,
+		cwd:      knownCwd(sc),
 	})
 }
 

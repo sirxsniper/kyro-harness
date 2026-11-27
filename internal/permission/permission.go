@@ -252,7 +252,7 @@ type toolCall struct {
 // Tool judges one tool call.
 func (c *Checker) Tool(name string, args map[string]any) Verdict {
 	if name == "run_shell_command" {
-		return c.Shell(argString(args, "command"))
+		return c.Shell(c.shellLine(args))
 	}
 	if name == "try_checks" {
 		return c.tryChecks(args)
@@ -368,6 +368,24 @@ func (c *Checker) modeDecision(cat Category, readOnly, helper bool) Decision {
 		return Allow
 	}
 	return AskUser
+}
+
+// shellLine is the line a run_shell_command call really runs: its command,
+// as "cd <folder> && <command>" when it names a folder other than the
+// project's root, so paths resolve against that folder and a folder outside
+// the project is seen. The folder is resolved as the tool does it.
+func (c *Checker) shellLine(args map[string]any) string {
+	cmd := argString(args, "command")
+	d := toolPath(args, "directory")
+	if d == "" {
+		return cmd
+	}
+	pe := c.paths()
+	dir := pe.lexicalAbs(d, pe.root)
+	if dir == pe.root {
+		return cmd
+	}
+	return "cd " + shellQuote(dir) + " && " + strings.TrimSpace(cmd)
 }
 
 // Shell judges one shell command line.

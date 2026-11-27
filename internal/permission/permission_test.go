@@ -520,3 +520,42 @@ func TestToolPathsAreJudgedTrimmed(t *testing.T) {
 		t.Errorf("Pattern of a padded path = %q", got)
 	}
 }
+
+// run_shell_command's directory is where the command runs: its paths are
+// judged from there, as "cd <folder> && <command>".
+func TestShellDirectoryIsJudged(t *testing.T) {
+	cases := []struct {
+		args map[string]any
+		cat  Category
+		want d3
+	}{
+		{map[string]any{"command": "echo x >> .bashrc", "directory": "~"}, CatSystem, d3{AskUser, AskUser, Allow}},
+		{map[string]any{"command": "echo evil >> .bashrc", "directory": "/home/tester"}, CatSystem, d3{AskUser, AskUser, Allow}},
+		{map[string]any{"command": "sed -i 1d .profile", "directory": ".."}, CatSystem, d3{AskUser, AskUser, Allow}},
+		{map[string]any{"command": "cat .aws/credentials", "directory": " ~ "}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{map[string]any{"command": "rm -rf .", "directory": "~"}, CatDisaster, d3{Deny, Deny, Deny}},
+		{map[string]any{"command": "echo x > out.txt", "directory": "src"}, CatShell, d3{AskUser, Allow, Allow}},
+		{map[string]any{"command": "echo x > out.txt", "directory": "."}, CatShell, d3{AskUser, Allow, Allow}},
+		{map[string]any{"command": "ls", "directory": "/work/proj"}, CatShell, d3{Allow, Allow, Allow}},
+	}
+	for _, c := range cases {
+		for i, m := range modes {
+			v := checker(m, Rules{}).Tool("run_shell_command", c.args)
+			if v.Decision != c.want[i] || v.Category != c.cat {
+				t.Errorf("%q in %v: got %v/%s (%q), want %v/%s", c.args, m, v.Decision, v.Category, v.Detail, c.want[i], c.cat)
+			}
+		}
+	}
+	// "Don't ask again" for a command run in another folder covers that
+	// folder only, not the same words anywhere.
+	c := checker(Auto, Rules{})
+	args := map[string]any{"command": "echo x >> .bashrc", "directory": "~"}
+	rules, _ := c.Remember("run_shell_command", args)
+	c.Rules.Allow = append(c.Rules.Allow, rules...)
+	if v := c.Tool("run_shell_command", args); v.Decision != Allow {
+		t.Errorf("remembered command asks again: %+v (rules %q)", v, rules)
+	}
+	if v := c.Tool("run_shell_command", map[string]any{"command": "cd /etc && echo x >> .bashrc"}); v.Decision == Allow {
+		t.Errorf("rule %q also allows the command in another folder", rules)
+	}
+}
