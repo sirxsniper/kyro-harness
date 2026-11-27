@@ -618,3 +618,46 @@ func TestVerifyAndWorkflowChecksAreJudged(t *testing.T) {
 		t.Errorf("rules %q allow another command", rules)
 	}
 }
+
+// The screenshot tool hands its address to a browser on the command line:
+// options and odd schemes are refused, local files are reads of that file.
+func TestScreenshotAddresses(t *testing.T) {
+	cases := []struct {
+		tool, url string
+		cat       Category
+		want      d3
+	}{
+		{"screenshot", "http://localhost:3000", CatWeb, d3{AskUser, Allow, Allow}},
+		{"screenshot", "HTTPS://example.com/x", CatWeb, d3{AskUser, Allow, Allow}},
+		{"screenshot", "--renderer-cmd-prefix=touch /tmp/x", CatUnclear, d3{Deny, Deny, Deny}},
+		{"screenshot", " -x", CatUnclear, d3{Deny, Deny, Deny}},
+		{"screenshot", "chrome://settings", CatUnclear, d3{Deny, Deny, Deny}},
+		{"screenshot", "javascript://x%0Aalert(1)", CatUnclear, d3{Deny, Deny, Deny}},
+		{"screenshot", "ftp://example.com/x", CatUnclear, d3{Deny, Deny, Deny}},
+		{"screenshot", "file:///home/tester/.ssh/id_rsa", CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"screenshot", "FILE:///home/tester/.aws/credentials", CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"screenshot", "file://localhost/home/tester/.ssh/id_rsa", CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"screenshot", "file:///home/tester/.ssh/id%5Frsa", CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"screenshot", "file:///home/tester/", CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"screenshot", "file://evil.example/share/x", CatUnclear, d3{AskUser, AskUser, Allow}},
+		{"screenshot", "file:///work/proj/index.html", CatRead, d3{Allow, Allow, Allow}},
+		{"screenshot", "index.html", CatRead, d3{Allow, Allow, Allow}},
+		{"screenshot", " ~/.ssh/id_rsa", CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"screenshot", ".env", CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"web_fetch", "FILE:///home/tester/.ssh/id_rsa", CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"web_fetch", "https://go.dev", CatWeb, d3{AskUser, Allow, Allow}},
+	}
+	for _, c := range cases {
+		for i, m := range modes {
+			v := checker(m, Rules{}).Tool(c.tool, map[string]any{"url": c.url})
+			if v.Decision != c.want[i] || v.Category != c.cat {
+				t.Errorf("%s %q in %v: got %v/%s, want %v/%s", c.tool, c.url, m, v.Decision, v.Category, c.want[i], c.cat)
+			}
+		}
+	}
+	// A refused address stays refused, whatever the rules say.
+	v := checker(Full, Rules{Allow: []string{"screenshot"}}).Tool("screenshot", map[string]any{"url": "--no-sandbox"})
+	if v.Decision != Deny {
+		t.Errorf("allow rule let an option through: %+v", v)
+	}
+}

@@ -3,6 +3,7 @@ package permission
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -12,10 +13,15 @@ type pathEnv struct {
 	home, realHome       string
 	scratch, realScratch string // Kyro's own scratch folder ($KYRO_TMP), if known
 	tmp                  []string
+	fold                 bool // file names ignore case (macOS, Windows)
 }
 
+// hostOS is the system the commands run on; tests set it to judge commands
+// the way another system runs them.
+var hostOS = runtime.GOOS
+
 func newPathEnv(root, home, scratch string) *pathEnv {
-	e := &pathEnv{}
+	e := &pathEnv{fold: hostOS == "darwin" || hostOS == "windows"}
 	if root != "" {
 		e.root = filepath.Clean(root)
 		e.realRoot = realPath(e.root)
@@ -148,6 +154,15 @@ func realPathDepth(p string, depth int) string {
 		cur = realPathDepth(target, depth+1)
 	}
 	return cur
+}
+
+// underFold is under, ignoring case where the file system does (macOS,
+// Windows): used to find what must not be missed, never to grant.
+func (e *pathEnv) underFold(p, dir string) bool {
+	if e.fold {
+		return under(strings.ToLower(p), strings.ToLower(dir))
+	}
+	return under(p, dir)
 }
 
 // under reports whether p is dir or inside it.
@@ -361,6 +376,30 @@ var homeSecretFiles = []string{
 // Folders that hold credentials: copying or searching the folder itself
 // counts as reading them.
 var homeSecretDirs = []string{".ssh", ".aws", ".kube", ".docker", ".config/gh", ".gnupg", ".kyro"}
+
+// holdsSecret reports whether abs is a folder that holds one of the home
+// folder's secret folders or files (the home folder, ~/.config, a folder
+// above home...): searching or copying all of it reads them.
+func (e *pathEnv) holdsSecret(abs string) bool {
+	if abs == "" {
+		return false
+	}
+	for _, p := range []string{abs, realPath(abs)} {
+		for _, h := range []string{e.home, e.realHome} {
+			if h == "" {
+				continue
+			}
+			for _, list := range [][]string{homeSecretDirs, homeSecretFiles} {
+				for _, d := range list {
+					if e.underFold(h+"/"+d, p) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
 
 // secret reports whether abs (as written or with symlinks followed) is a
 // secret file or a folder of them.

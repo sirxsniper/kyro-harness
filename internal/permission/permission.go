@@ -5,6 +5,7 @@ package permission
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,6 +104,7 @@ const (
 	reasonExternal = "uses an outside tool"
 	reasonExtRead  = "uses an outside tool that only reads"
 	reasonExtWipe  = "uses an outside tool that can delete or overwrite"
+	reasonAddress  = "address is not a web page or a file"
 )
 
 func reasonFor(c Category) string {
@@ -246,6 +248,7 @@ type toolCall struct {
 	reason  string
 	detail  string
 	helper  bool     // todo_write and friends: allowed in every mode
+	refuse  bool     // never allowed, whatever the mode or the rules
 	ruleArg []string // strings a rule's argument may match
 }
 
@@ -263,7 +266,7 @@ func (c *Checker) Tool(name string, args map[string]any) Verdict {
 	tc := c.judgeTool(name, args)
 	v := Verdict{Category: tc.cat, Reason: tc.reason, Detail: tc.detail}
 	switch {
-	case c.matchTool(c.Rules.Deny, name, tc.ruleArg):
+	case tc.refuse, c.matchTool(c.Rules.Deny, name, tc.ruleArg):
 		v.Decision = Deny
 	case c.matchTool(c.Rules.Ask, name, tc.ruleArg):
 		v.Decision = AskUser
@@ -313,21 +316,11 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 			tc.cat, tc.reason = CatSystem, reasonOutside
 		}
 		return tc
+	case name == "web_search":
+		raw := argString(args, "query")
+		return toolCall{cat: CatWeb, reason: reasonWeb, detail: raw, ruleArg: []string{raw}}
 	case webTools[name]:
-		key := "url"
-		if name == "web_search" {
-			key = "query"
-		}
-		raw := argString(args, key)
-		tc := toolCall{cat: CatWeb, reason: reasonWeb, detail: raw, ruleArg: []string{raw}}
-		if p, ok := strings.CutPrefix(raw, "file://"); ok && name != "web_search" {
-			abs := pe.abs(p, pe.root)
-			tc.cat, tc.reason = CatRead, reasonRead
-			if pe.secret(abs) {
-				tc.cat, tc.reason = CatSecrets, reasonSecrets
-			}
-		}
-		return tc
+		return c.judgeAddress(pe, name, argString(args, "url"))
 	case helperTools[name]:
 		return toolCall{cat: CatOther, reason: reasonOther, detail: name, helper: true, ruleArg: []string{""}}
 	}
@@ -338,6 +331,58 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 		return toolCall{cat: CatDelete, reason: reasonExtWipe, detail: name, ruleArg: []string{""}}
 	}
 	return toolCall{cat: CatOther, reason: reasonExternal, detail: name, ruleArg: []string{""}}
+}
+
+// judgeAddress judges the address web_fetch reads or screenshot opens. A
+// file:// address is a read of that file. The screenshot tool hands its
+// address to a browser on the command line and opens anything without
+// "://" as a local file, so for it an address starting with "-" (a browser
+// option) or with any scheme but http, https and file is refused, and a
+// plain path is a read of that file.
+func (c *Checker) judgeAddress(pe *pathEnv, name, raw string) toolCall {
+	u := strings.TrimSpace(raw)
+	tc := toolCall{cat: CatWeb, reason: reasonWeb, detail: raw, ruleArg: []string{u}}
+	refuse := func() toolCall {
+		tc.cat, tc.reason, tc.refuse = CatUnclear, reasonAddress, true
+		return tc
+	}
+	read := func(p string) toolCall {
+		tc.cat, tc.reason = CatRead, reasonRead
+		if abs := pe.abs(p, pe.root); pe.secret(abs) || pe.holdsSecret(abs) {
+			tc.cat, tc.reason = CatSecrets, reasonSecrets
+		}
+		return tc
+	}
+	shot := name == "screenshot"
+	if shot && strings.HasPrefix(u, "-") {
+		return refuse()
+	}
+	scheme, _, hasScheme := strings.Cut(u, "://")
+	if !hasScheme {
+		if shot && u != "" {
+			return read(u)
+		}
+		return tc
+	}
+	switch strings.ToLower(scheme) {
+	case "http", "https":
+		return tc
+	case "file":
+		pu, err := url.Parse(u)
+		if err != nil || pu.Host != "" && !strings.EqualFold(pu.Host, "localhost") {
+			tc.cat, tc.reason = CatUnclear, reasonUnclear
+			return tc
+		}
+		p := pu.Path
+		if len(p) >= 3 && p[0] == '/' && p[2] == ':' { // file:///C:/x on Windows
+			p = p[1:]
+		}
+		return read(p)
+	}
+	if shot {
+		return refuse()
+	}
+	return tc
 }
 
 // modeDecision is the default before any rule applies.
