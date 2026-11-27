@@ -141,25 +141,31 @@ func AddEvent(path, kind string, data any) error {
 }
 
 // meta reads a session's name (the latest given, "" if none) and whether
-// it is a fork of another.
+// it is a fork of another. Only a record's own kind counts: the same words
+// inside a message or a tool's arguments do not.
 func meta(path string) (name string, fork bool) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return "", false
 	}
 	for _, line := range bytes.Split(b, []byte("\n")) {
-		switch {
-		case bytes.Contains(line, []byte(`"kind":"fork"`)):
+		if !bytes.Contains(line, []byte(`"kind":"fork"`)) && !bytes.Contains(line, []byte(`"kind":"name"`)) {
+			continue // most lines are neither; only these few are decoded
+		}
+		var r struct {
+			Kind string `json:"kind"`
+			Data struct {
+				Name string `json:"name"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(line, &r) != nil {
+			continue
+		}
+		switch r.Kind {
+		case "fork":
 			fork = true
-		case bytes.Contains(line, []byte(`"kind":"name"`)):
-			var r struct {
-				Data struct {
-					Name string `json:"name"`
-				} `json:"data"`
-			}
-			if json.Unmarshal(line, &r) == nil {
-				name = strings.TrimSpace(r.Data.Name)
-			}
+		case "name":
+			name = strings.TrimSpace(r.Data.Name)
 		}
 	}
 	return name, fork
@@ -220,8 +226,8 @@ func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
 	}
-	if len(s) > 60 {
-		s = s[:60] + "…"
+	if r := []rune(s); len(r) > 60 {
+		s = string(r[:60]) + "…"
 	}
 	return s
 }

@@ -1,7 +1,9 @@
 package session
 
 import (
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
@@ -53,5 +55,49 @@ func TestCompactedSessionStaysInTheList(t *testing.T) {
 	msgs, _ := Load(list[0].Path)
 	if len(msgs) != 3 {
 		t.Fatalf("Load gives %d messages, want the 3 the compaction kept", len(msgs))
+	}
+}
+
+// A session's name and fork mark come from its own records, never from the
+// same words inside a tool's arguments.
+func TestSessionNameIgnoresToolArguments(t *testing.T) {
+	dir := t.TempDir()
+	l, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Message(provider.Message{Role: "user", Content: "list the deployments"})
+	l.Event("name", map[string]any{"name": "k8s work"})
+	l.Event("permission", map[string]any{"tool": "k8s__get", "args": map[string]any{"kind": "name"}, "allow": true})
+	l.Event("tool", map[string]any{"tool": "gh__list", "args": map[string]any{"kind": "fork"}})
+	l.Message(provider.Message{Role: "assistant", Content: `I sent {"kind":"name"} as you asked.`})
+	l.Close()
+	list := List(dir)
+	if len(list) != 1 || !list[0].Named || list[0].Title != "k8s work" {
+		t.Fatalf("the session's name is lost: %+v", list)
+	}
+
+	// A real fork record still marks a fork.
+	dir = t.TempDir()
+	l, _ = New(dir)
+	l.Message(provider.Message{Role: "user", Content: "try the other way"})
+	l.Event("fork", map[string]any{"messages": 3})
+	l.Close()
+	if list := List(dir); len(list) != 1 || list[0].Title != "try the other way (fork)" {
+		t.Fatalf("fork: %+v", list)
+	}
+}
+
+// A long title is cut on a character, never inside one.
+func TestTitleCutsWholeCharacters(t *testing.T) {
+	got := firstLine(strings.Repeat("a", 59) + "é and more")
+	if !utf8.ValidString(got) || got != strings.Repeat("a", 59)+"é…" {
+		t.Fatalf("title = %q", got)
+	}
+	if got := firstLine(strings.Repeat("é", 70)); got != strings.Repeat("é", 60)+"…" {
+		t.Fatalf("title = %q", got)
+	}
+	if got := firstLine("short\nsecond line"); got != "short" {
+		t.Fatalf("title = %q", got)
 	}
 }
