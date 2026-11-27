@@ -489,3 +489,34 @@ func TestRootIsHomeOrSlash(t *testing.T) {
 		}
 	}
 }
+
+// File tools trim their path before use (tools.Resolve), so a path with
+// spaces around it is judged as the file the tool really opens.
+func TestToolPathsAreJudgedTrimmed(t *testing.T) {
+	cases := []struct {
+		tool string
+		args map[string]any
+		cat  Category
+		want d3
+	}{
+		{"write_file", map[string]any{"file_path": " ~/.bashrc", "content": "x"}, CatSystem, d3{AskUser, AskUser, Allow}},
+		{"write_file", map[string]any{"file_path": "\t/home/tester/.ssh/authorized_keys", "content": "x"}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"edit", map[string]any{"file_path": " /etc/hosts\n", "old_string": "a", "new_string": "b"}, CatSystem, d3{AskUser, AskUser, Allow}},
+		{"read_file", map[string]any{"file_path": " ~/.aws/credentials"}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"read_file", map[string]any{"file_path": " /home/tester/.netrc "}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"lsp", map[string]any{"action": "hover", "file_path": " ~/.ssh/id_rsa"}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"grep_search", map[string]any{"pattern": "x", "path": " ~/.ssh"}, CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"write_file", map[string]any{"file_path": " src/a.go ", "content": "x"}, CatEdit, d3{AskUser, Allow, Allow}},
+	}
+	for _, c := range cases {
+		for i, m := range modes {
+			v := checker(m, Rules{}).Tool(c.tool, c.args)
+			if v.Decision != c.want[i] || v.Category != c.cat {
+				t.Errorf("%s %q in %v: got %v/%s, want %v/%s", c.tool, c.args, m, v.Decision, v.Category, c.want[i], c.cat)
+			}
+		}
+	}
+	if got := checker(Ask, Rules{}).Pattern("edit", map[string]any{"file_path": " /work/proj/src/a.go "}); got != "edit(src/a.go)" {
+		t.Errorf("Pattern of a padded path = %q", got)
+	}
+}

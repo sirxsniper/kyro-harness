@@ -280,7 +280,7 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 		if name == "glob" || name == "grep_search" {
 			key = "path"
 		}
-		raw := argString(args, key)
+		raw := toolPath(args, key)
 		abs := pe.abs(raw, pe.root)
 		tc := toolCall{cat: CatRead, reason: reasonRead, detail: raw, ruleArg: pe.ruleArgs(raw, abs)}
 		if tc.detail == "" {
@@ -300,7 +300,7 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 		}
 		return tc
 	case editTools[name]:
-		raw := argString(args, "file_path")
+		raw := toolPath(args, "file_path")
 		abs := pe.abs(raw, pe.root)
 		tc := toolCall{cat: CatEdit, reason: reasonEdit, detail: raw, ruleArg: pe.ruleArgs(raw, abs)}
 		switch {
@@ -572,6 +572,13 @@ func normSpace(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
+// toolPath is a file tool's path argument as the tools read it: with the
+// spaces around it removed (tools.Resolve trims it before use), so " ~/x"
+// is judged as the file the tool really opens.
+func toolPath(args map[string]any, key string) string {
+	return strings.TrimSpace(argString(args, key))
+}
+
 func argString(args map[string]any, key string) string {
 	v, ok := args[key]
 	if !ok || v == nil {
@@ -593,12 +600,12 @@ func Pattern(tool string, args map[string]any) string {
 	case tool == "run_shell_command":
 		arg = strings.TrimSpace(argString(args, "command"))
 	case tool == "glob" || tool == "grep_search":
-		arg = argString(args, "path")
+		arg = toolPath(args, "path")
 		if arg == "" {
 			arg = "."
 		}
 	case readTools[tool] || editTools[tool]:
-		arg = argString(args, "file_path")
+		arg = toolPath(args, "file_path")
 	case tool == "web_search":
 		arg = argString(args, "query")
 	case webTools[tool]:
@@ -622,7 +629,7 @@ func (c *Checker) Pattern(tool string, args map[string]any) string {
 		return Pattern(tool, args)
 	}
 	pe := c.paths()
-	raw := argString(args, key)
+	raw := toolPath(args, key)
 	abs := pe.abs(raw, pe.root)
 	if rel, ok := pe.rel(abs); ok {
 		return tool + "(" + rel + ")"
