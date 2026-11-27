@@ -70,7 +70,7 @@ func historyBlock(msgs []provider.Message) block {
 				out = append(out, sDim.Render("  "+plural(t.tools, "tool call")))
 			}
 		}
-		out = append(out, sDim.Render("  "+strings.Repeat("─", min(w-4, 40))+" earlier conversation above"))
+		out = append(out, sDim.Render("  "+strings.Repeat("─", max(min(w-4, 40), 0))+" earlier conversation above"))
 		return strings.Join(out, "\n")
 	}
 }

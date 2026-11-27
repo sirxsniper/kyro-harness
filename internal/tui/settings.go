@@ -259,8 +259,8 @@ func (m *model) configItem(key string) tea.Cmd {
 		}}
 	case "idle":
 		var items []pickItem
-		for _, n := range []int{2, 5, 10, 20, 30} {
-			items = append(items, pickItem{fmt.Sprintf("%d min", n), map[bool]string{true: "default", false: ""}[n == 10], n})
+		for _, n := range []int{2, 3, 5, 10, 20, 30} {
+			items = append(items, pickItem{fmt.Sprintf("%d min", n), map[bool]string{true: "default", false: ""}[n == 3], n})
 		}
 		m.pick = &picker{title: "How long to wait when the server sends nothing (long reasoning keeps the line busy)", items: items, onPick: func(it pickItem) tea.Cmd {
 			s.IdleTimeoutSec = it.Value.(int) * 60
@@ -289,7 +289,7 @@ func (m *model) configItem(key string) tea.Cmd {
 	case "plugins":
 		return m.configPlugins()
 	case "exa":
-		m.input = &inputState{label: "Exa API key", hint: "Leave empty to use Exa's free access with no key. The key goes to the system key store.", mask: true,
+		m.input = &inputState{label: "Exa API key", hint: "Leave empty to use Exa's free access with no key. The key goes to " + config.KeyStore() + ".", mask: true,
 			onSubmit: func(v string) tea.Cmd {
 				if v == "" {
 					if s.ExaKeyName != "" {
@@ -398,7 +398,7 @@ func (m *model) configServers() tea.Cmd {
 			case "test":
 				return m.cmdConnect()
 			case "key":
-				m.input = &inputState{label: "Key for " + p.Name, hint: "Leave empty for none. Stored in the system key store.", mask: true, onSubmit: func(v string) tea.Cmd {
+				m.input = &inputState{label: "Key for " + p.Name, hint: "Leave empty for none. Stored in " + config.KeyStore() + ".", mask: true, onSubmit: func(v string) tea.Cmd {
 					if v == "" {
 						config.DeleteKey(p.Name)
 						p.KeyName = ""

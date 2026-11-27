@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"path/filepath"
 	"strings"
 	"time"
@@ -120,7 +121,7 @@ func (m *model) runningPanel(inWorkflow bool) string {
 				mark = sWarn.Render("■")
 			}
 		}
-		left := mark + " " + sWhite.Render(fmt.Sprintf("%-8s", it.Name())) + " " + sWhite.Render(truncate(what, inner/3)) + "  " + sDim.Render(truncate(untab(now), inner/3))
+		left := mark + " " + sWhite.Render(fmt.Sprintf("%-8s", it.Name())) + " " + sWhite.Render(truncate(what, inner/3)) + "  " + sDim.Render(truncate(untab(ansi.Strip(tools.TerminalText(now))), inner/3))
 		rows = append(rows, spread(left, sDim.Render(span(it.Age())), inner))
 	}
 	if len(rows) == 0 {

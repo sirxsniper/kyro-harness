@@ -102,6 +102,9 @@ func joinFit(segs []string, sep string, w int) string {
 			next = out + sep + s
 		}
 		if lipgloss.Width(next) > w {
+			if out == "" { // the first part always shows, cut to fit
+				return ansi.Truncate(s, max(w, 1), "…")
+			}
 			break
 		}
 		out = next

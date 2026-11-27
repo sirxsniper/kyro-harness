@@ -92,12 +92,20 @@ func (m *model) slash(text string) tea.Cmd {
 		a := m.a
 		m.running = true
 		m.compacting = true
+		m.stopping = false
 		m.started = time.Now()
+		m.turnStart = time.Now()
 		m.turnID++
 		id := m.turnID
+		ctx, cancel := context.WithCancel(context.Background())
+		m.cancel = cancel // Esc stops it; nothing changes then
 		b := m.bridge
 		return tea.Batch(m.startTick(), func() tea.Msg {
-			b.done(turnDoneMsg{err: a.Compact(context.Background(), args), id: id})
+			err := a.Compact(ctx, args)
+			if ctx.Err() != nil {
+				err = nil
+			}
+			b.done(turnDoneMsg{err: err, id: id})
 			return nil
 		})
 	case "undo":
@@ -312,7 +320,7 @@ func (m *model) cmdConnect() tea.Cmd {
 				b.WriteString("  " + sDim.Render(r.Detail) + "\n")
 			}
 		}
-		b.WriteString("\n" + sDim.Render("Add or change a server or key: /settings → Servers and keys. Keys live in the system key store."))
+		b.WriteString("\n" + sDim.Render("Add or change a server or key: /settings → Servers and keys. Keys live in "+config.KeyStore()+"."))
 		return printMsg(lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(1, 2).Width(max(w-4, 40)).Render(b.String()))
 	}
 }
@@ -508,19 +516,20 @@ func memoryNote(n int) string {
 func (m *model) helpText() string {
 	var b strings.Builder
 	b.WriteString(sBold.Render("Keys") + "\n")
-	keys := [][2]string{{"enter", "send"}, {"alt+enter, ctrl+j", "new line"}, {"shift+tab", "cycle the mode: Ask, Auto, Bypass"},
-		{"@", "attach a file: type part of its name, tab or enter picks it"}, {"!command", "run a shell command yourself; Kyro sees the output"},
-		{"ctrl+v", "attach a picture from the clipboard (input empty)"}, {"drop a picture", "its path becomes an attachment"},
+	keys := [][2]string{{"enter", "send; while Kyro works, it reads it at its next step"}, {"tab", "while Kyro works: keep the message for after this turn; empty input: the suggestion, or the work"},
+		{"alt+↑", "take back what Kyro has not read yet"}, {"ctrl+j, alt+enter", "new line"}, {"shift+tab", "cycle the mode: Ask, Auto, Bypass"},
+		{"@", "attach a file: type part of its name, tab or enter picks it; @file#20-45 for some lines"}, {"!command", "run a shell command yourself; Kyro sees the output (!! keeps it from Kyro)"},
+		{"ctrl+g", "write the message in your own editor"}, {"ctrl+v", "attach a picture from the clipboard (input empty)"}, {"drop a picture", "its path becomes an attachment"},
 		{"esc", "stop Kyro"}, {"esc esc", "go back to before an earlier message (/rewind)"},
-		{"ctrl+o", "show the last tool output in full"}, {"ctrl+t", "show or hide the thinking"}, {"ctrl+l", "redraw the screen"}, {"up / down", "earlier messages"}, {"ctrl+c twice", "quit"}}
+		{"ctrl+o", "show the last tool output in full"}, {"ctrl+t", "show or hide the thinking"}, {"ctrl+l", "redraw the screen"}, {"up / down", "earlier messages"}, {"ctrl+c twice, ctrl+d", "quit"}}
 	for _, k := range keys {
-		fmt.Fprintf(&b, "  %s %s\n", sAccent.Render(fmt.Sprintf("%-18s", k[0])), k[1])
+		fmt.Fprintf(&b, "  %s %s\n", sAccent.Render(fmt.Sprintf("%-20s", k[0])), k[1])
 	}
 	b.WriteString("\n" + sBold.Render("Work commands") + sDim.Render("  (instruction files; add your own in .kyro/commands/)") + "\n")
 	for _, c := range sortedCmds(m) {
 		fmt.Fprintf(&b, "  %s %s\n", sAccent.Render(fmt.Sprintf("%-12s", "/"+c[0])), c[1])
 	}
-	for _, group := range []struct{ key, title string }{{"SESSION", "Session"}, {"PROJECT", "Project"}} {
+	for _, group := range []struct{ key, title string }{{"SESSION", "Session"}, {"PROJECT", "Project"}, {"SETTINGS", "Settings"}} {
 		b.WriteString("\n" + sBold.Render(group.title) + "\n")
 		for _, s := range sessionCommands {
 			if s.Group == group.key {
@@ -593,6 +602,8 @@ func (m *model) clearConversation() {
 	}
 	m.lastTool, m.activeTool, m.toolCount = nil, nil, 0
 	m.queued, m.waiting, m.noWake, m.stopSaid = nil, nil, false, false
+	m.setSuggest("") // the last conversation's next message is not this one's
+	m.offer = nil
 	m.guidesGiven = map[string]int{}
 	m.reason.last, m.reason.blocks = "", 0
 	m.idleGen++ // an idle compaction waiting was for the last one

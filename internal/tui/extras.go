@@ -44,6 +44,10 @@ func editorCommand() []string {
 // openEditor opens the message being written in the user's editor; what is
 // saved there comes back to the input box when the editor closes.
 func (m *model) openEditor() tea.Cmd {
+	if m.running {
+		// The editor holds the screen; Kyro's events would pile up unread.
+		return m.say("Kyro is working; open the editor when it finishes, or press Esc first.", "info")
+	}
 	ed := editorCommand()
 	if ed == nil {
 		return m.say("No editor found: set EDITOR (for example EDITOR=nano).", "warn")
@@ -67,7 +71,7 @@ func (m *model) editorDone(msg editorDoneMsg) tea.Cmd {
 	if err != nil {
 		return m.say("Cannot read what the editor saved: "+err.Error(), "error")
 	}
-	text := strings.TrimRight(string(b), "\n")
+	text := strings.TrimRight(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") // Notepad writes \r\n
 	m.setInput([]rune(text), len([]rune(text)))
 	return nil
 }
@@ -240,8 +244,12 @@ func (m *model) cmdSearch(q string) tea.Cmd {
 			who = "You"
 		}
 		snippet := t.text
-		if at := strings.Index(low, words[0]); at > 40 {
-			snippet = "…" + t.text[at-30:]
+		// Where the first word is, counted in runes of the text itself:
+		// lower-casing can change byte lengths.
+		rs := []rune(t.text)
+		lowRs := []rune(strings.ToLower(t.text))
+		if at := runeIndex(lowRs, []rune(words[0])); at > 40 && len(lowRs) == len(rs) {
+			snippet = "…" + string(rs[at-30:])
 		}
 		items = append(items, pickItem{Label: who + ": " + truncate(strings.Join(strings.Fields(snippet), " "), 80), Value: i})
 	}
@@ -256,4 +264,21 @@ func (m *model) cmdSearch(q string) tea.Cmd {
 		return m.emit(func(w int) string { return renderDoc(t.text, w-2) })
 	}}
 	return nil
+}
+
+// runeIndex finds sub in s, both as runes; -1 when it is not there.
+func runeIndex(s, sub []rune) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		match := true
+		for j := range sub {
+			if s[i+j] != sub[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
 }

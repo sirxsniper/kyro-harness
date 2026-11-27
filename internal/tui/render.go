@@ -239,7 +239,7 @@ func renderReply(text string, width int) string {
 		case strings.HasPrefix(t, "#"):
 			out = append(out, sBold.Render(strings.TrimSpace(strings.TrimLeft(t, "#"))))
 		case t == "---" || t == "***":
-			out = append(out, sDim.Render(strings.Repeat("─", min(width-4, 40))))
+			out = append(out, sDim.Render(strings.Repeat("─", max(min(width-4, 40), 0))))
 		default:
 			hang := 0 // a list item's text lines up under its first word
 			if m := reBullet.FindStringSubmatch(line); m != nil {
@@ -577,11 +577,9 @@ func truncate(s string, w int) string {
 	if lipgloss.Width(s) <= w {
 		return s
 	}
-	r := []rune(s)
-	for len(r) > 0 && lipgloss.Width(string(r)) > w-1 {
-		r = r[:len(r)-1]
-	}
-	return string(r) + "…"
+	// Linear in the length of s, whatever it holds: a long line (minified
+	// output, a big tool argument) must not take seconds to cut.
+	return ansi.Truncate(s, w-1, "") + "…"
 }
 
 // renderGuide is the quiet line for a guidance note the model was given.

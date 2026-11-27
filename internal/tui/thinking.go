@@ -167,12 +167,33 @@ func (m *model) reasonLive() string {
 	}
 	// Open: all of it, wrapped, growing up to the room the screen has; the
 	// newest lines stay in view.
-	all := strings.Split(thinkBlock(strings.TrimSpace(m.reason.text.String()), m.width), "\n")
+	// Only the newest lines can show: wrap from the end until the room is
+	// full, so a frame costs the same however long the thought has grown.
+	text := strings.TrimSpace(m.reason.text.String())
 	room := max(m.height-14, 4)
+	var all []string
+	end := len(text)
+	for end > 0 && len(all) < room {
+		start := strings.LastIndexByte(text[:end], '\n') + 1
+		if l := text[start:end]; strings.TrimSpace(l) != "" {
+			all = append(strings.Split(thinkLine(l, m.width), "\n"), all...)
+		}
+		end = max(start-1, 0)
+	}
+	earlier := len(all) - min(len(all), room)
+	if end > 0 {
+		for _, l := range strings.Split(text[:end], "\n") {
+			if strings.TrimSpace(l) != "" {
+				earlier++ // at least one row each
+			}
+		}
+	}
 	head := "  " + sDim.Render("✻ Thinking · ctrl+t to hide")
 	if len(all) > room {
-		head += sFaint.Render(fmt.Sprintf(" · %d earlier lines above", len(all)-room))
 		all = all[len(all)-room:]
+	}
+	if earlier > 0 {
+		head += sFaint.Render(fmt.Sprintf(" · %d earlier lines above", earlier))
 	}
 	return head + "\n" + strings.Join(all, "\n")
 }

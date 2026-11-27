@@ -280,16 +280,17 @@ func renderDoc(text string, width int) string {
 			}
 			continue
 		}
+		r := renderLine(line, false, st.inCode, width)
 		if !st.inCode {
 			kind, top := lineKind(t), line == strings.TrimLeft(line, " \t")
 			if st.gapBefore(kind, top) {
 				out = append(out, "")
 			}
 			st.prev, st.prevTop = kind, top
-			st.prevTall = lipgloss.Height(renderLine(line, false, false, width)) > 1
+			st.prevTall = strings.Contains(r, "\n")
 		}
 		st.lastBlank = false
-		out = append(out, renderLine(line, false, st.inCode, width))
+		out = append(out, r)
 	}
 	return strings.Join(out, "\n")
 }

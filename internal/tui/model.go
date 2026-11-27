@@ -1391,6 +1391,23 @@ func (m *model) stop() tea.Cmd {
 	if m.cancel != nil {
 		m.cancel()
 	}
+	// Questions that waited behind the one on screen are answered "no":
+	// the work that asked them is stopping.
+	for _, w := range m.waiting {
+		switch q := w.(type) {
+		case permMsg:
+			select {
+			case q.reply <- agent.PermissionAnswer{Allow: false, Reason: "the user stopped Kyro"}:
+			default:
+			}
+		case askMsg:
+			select {
+			case q.reply <- "":
+			default:
+			}
+		}
+	}
+	m.waiting = nil
 	id := m.turnID
 	// What was streamed so far is printed first, so "Stopping…" never sits
 	// above words the model wrote before it.
@@ -1411,6 +1428,10 @@ func (m *model) endRun() {
 	m.live.Reset()
 	m.stats.Working = false
 	m.stats.Stage = ""
+	// What a stopped turn left half-way does not carry into the next one.
+	m.reason.text.Reset()
+	m.reason.buf.Reset()
+	m.argsTool = nil
 }
 
 // completeCommand fills in a command after "/": one match completes it, several
@@ -1617,10 +1638,10 @@ func (m *model) keyPermission(msg tea.KeyMsg) tea.Cmd {
 		p.sel, p.typing = 2, true
 	case "esc":
 		m.answerPerm(agent.PermissionAnswer{Allow: false})
-	case "ctrl+c":
+	case "ctrl+c": // a stop, as Esc on the turn: questions behind it go too
 		m.answerPerm(agent.PermissionAnswer{Allow: false})
-		if m.cancel != nil {
-			m.cancel()
+		if m.running && !m.stopping {
+			return m.stop()
 		}
 	case "enter":
 		switch p.sel {
@@ -1667,6 +1688,9 @@ func (m *model) viewPermission() string {
 		if c, ok := r.Args["command"].(string); ok {
 			what = c
 		}
+	}
+	if dir, ok := r.Args["directory"].(string); ok && strings.TrimSpace(dir) != "" && r.Tool == "run_shell_command" {
+		what = "in " + strings.TrimSpace(dir) + ":\n" + what // where it runs matters as much as what
 	}
 	shown := strings.Split(wrap(untab(what), w-10), "\n")
 	if len(shown) > 16 { // a long script: its start and end, so the choices stay on screen
@@ -1725,6 +1749,16 @@ func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 		a.field, cmd = a.field.Update(msg)
 		a.text = a.field.Value()
 		return cmd
+	}
+	digitPick := len(msg.Runes) == 1 && msg.Runes[0] >= '1' && msg.Runes[0] <= '9' && int(msg.Runes[0]-'1') < len(a.q.Options)
+	if a.offer && msg.Type == tea.KeyRunes && !msg.Alt && !(digitPick && m.ta.Value() == "") {
+		// Choices offered after a turn are a suggestion, not a question:
+		// typing writes a message of your own (a digit first, the arrows
+		// and Enter still pick).
+		m.ask = nil
+		m.ta.InsertString(string(msg.Runes))
+		m.fitInput()
+		return nil
 	}
 	switch s := msg.String(); s {
 	case "up", "k":
