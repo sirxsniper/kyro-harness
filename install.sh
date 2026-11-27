@@ -28,6 +28,14 @@ token="${KYRO_GITHUB_TOKEN:-${GITHUB_TOKEN:-${GH_TOKEN:-}}}"
 if [ -z "$token" ] && command -v gh >/dev/null 2>&1; then
   token=$(gh auth token 2>/dev/null || true)
 fi
+if [ -z "$token" ]; then
+  # While the repository is private GitHub answers "not found" without one.
+  if command -v gh >/dev/null 2>&1; then
+    printf '  \033[33m!\033[0m No GitHub sign-in: the GitHub CLI is not signed in. Run gh auth login, or set KYRO_GITHUB_TOKEN.\n'
+  else
+    printf '  \033[33m!\033[0m No GitHub sign-in: install the GitHub CLI and run gh auth login, or set KYRO_GITHUB_TOKEN.\n'
+  fi
+fi
 
 api() {
   if [ -n "$token" ]; then
@@ -48,28 +56,42 @@ asset_id() {
     /"name":/ { if (index($0, n)) { print id; exit } }'
 }
 
+# asset_size is the size in bytes the release gives for an asset.
+asset_size() {
+  printf '%s' "$rel" | tr ',' '\n' | awk -v n="\"$1\"" '
+    /"name":/ { found = index($0, n) > 0 }
+    found && /"size":/ { line=$0; gsub(/[^0-9]/, "", line); print line; exit }'
+}
+
 bin_id=$(asset_id "$asset")
 sum_id=$(asset_id "checksums.txt")
 [ -n "$bin_id" ] || fail "release $tag has no build for $os $arch"
+[ -n "$sum_id" ] || fail "release $tag has no checksums.txt, so the download cannot be checked; nothing was installed"
+if command -v shasum >/dev/null 2>&1; then
+  sha() { shasum -a 256 "$1" | awk '{print $1}'; }
+elif command -v sha256sum >/dev/null 2>&1; then
+  sha() { sha256sum "$1" | awk '{print $1}'; }
+else
+  fail "shasum or sha256sum is needed to check the download"
+fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 api "https://api.github.com/repos/$REPO/releases/assets/$bin_id" "application/octet-stream" > "$tmp/kyro" ||
   fail "download failed"
 size=$(wc -c < "$tmp/kyro" | tr -d ' ')
+expected=$(asset_size "$asset")
+if [ -n "$expected" ] && [ "$size" != "$expected" ]; then
+  fail "the download is incomplete ($size of $expected bytes); nothing was installed"
+fi
 ok "Download" "kyro $tag · $((size / 1048576)).$(( (size % 1048576) * 10 / 1048576 )) MB"
 
-if [ -n "$sum_id" ]; then
-  api "https://api.github.com/repos/$REPO/releases/assets/$sum_id" "application/octet-stream" > "$tmp/sums" || fail "checksum download failed"
-  want=$(awk -v n="$asset" '$2 == n || $2 == "*"n { print $1 }' "$tmp/sums")
-  if command -v shasum >/dev/null 2>&1; then
-    got=$(shasum -a 256 "$tmp/kyro" | awk '{print $1}')
-  else
-    got=$(sha256sum "$tmp/kyro" | awk '{print $1}')
-  fi
-  [ -n "$want" ] && [ "$want" = "$got" ] || fail "checksum does not match; nothing was installed"
-  ok "Verified" "checksum"
-fi
+api "https://api.github.com/repos/$REPO/releases/assets/$sum_id" "application/octet-stream" > "$tmp/sums" || fail "checksum download failed"
+want=$(awk -v n="$asset" '$2 == n || $2 == "*"n { print tolower($1) }' "$tmp/sums" | tail -n 1)
+[ -n "$want" ] || fail "checksums.txt has no checksum for $asset; nothing was installed"
+got=$(sha "$tmp/kyro")
+[ "$want" = "$got" ] || fail "checksum does not match; nothing was installed"
+ok "Verified" "checksum"
 
 mkdir -p "$BIN_DIR"
 chmod +x "$tmp/kyro"
