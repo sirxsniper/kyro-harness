@@ -155,7 +155,9 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 			}
 			r.OnRetry(ri)
 		}
-		if mode == "restart" {
+		if mode != "resume" {
+			// Sent again from the start: nothing of the dropped try is kept,
+			// whether it was shown or not.
 			st.reset()
 		}
 		st.res.Retries++

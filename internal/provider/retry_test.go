@@ -436,3 +436,89 @@ func TestFirstLineWaitsLonger(t *testing.T) {
 		t.Fatalf("%v %v", res, err)
 	}
 }
+
+// A reply that drops mid-stream on a server that does not keep streams is
+// sent again. With no onDelta (Complete: summaries, /btw, picture
+// descriptions) nothing was shown, and the second answer must not be added
+// to the first one's partial text.
+func TestResendStartsTheReplyAfresh(t *testing.T) {
+	quickWaits(t)
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fl := w.(http.Flusher)
+		if n.Add(1) == 1 {
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":\"PARTIAL \"}}]}\n\n")
+			fl.Flush()
+			return // cut without a finish reason or [DONE]
+		}
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":\"WHOLE\"}}]}\n\n")
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprintf(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "")
+	res, err := c.Complete(context.Background(), Request{Model: "m", Messages: []Message{{Role: "user", Content: "hi"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Content != "WHOLE" {
+		t.Fatalf("content after a resend: %q, want %q", res.Content, "WHOLE")
+	}
+}
+
+// The same with a tool call: the name and arguments of the dropped try are
+// not joined to the next one's.
+func TestResendStartsToolCallsAfresh(t *testing.T) {
+	quickWaits(t)
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n.Add(1) == 1 {
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"file_\"}}]}}]}\n\n")
+			return
+		}
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"b\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"file_path\\\":\\\"x\\\"}\"}}]}}]}\n\n")
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n")
+		fmt.Fprintf(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "")
+	res, err := c.Complete(context.Background(), Request{Model: "m", Messages: []Message{{Role: "user", Content: "hi"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.ToolCalls) != 1 || res.ToolCalls[0].Function.Name != "read_file" || res.ToolCalls[0].Function.Arguments != `{"file_path":"x"}` {
+		t.Fatalf("calls after a resend: %+v", res.ToolCalls)
+	}
+}
+
+// A first try that got its finish reason but broke before [DONE], then a
+// second try cut short with neither: the cut reply is never whole.
+func TestResendForgetsTheFinishOfTheDroppedTry(t *testing.T) {
+	quickWaits(t)
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fl := w.(http.Flusher)
+		switch n.Add(1) {
+		case 1:
+			// only a finish reason, then the connection breaks
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+			fl.Flush()
+			hj, _ := w.(http.Hijacker)
+			conn, _, _ := hj.Hijack()
+			time.Sleep(10 * time.Millisecond)
+			conn.Close()
+		default:
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":\"half of the\"}}]}\n\n")
+			// cut: no finish reason, no [DONE]
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "")
+	res, err := c.Complete(context.Background(), Request{Model: "m", Messages: []Message{{Role: "user", Content: "hi"}}})
+	if err == nil {
+		t.Fatalf("a cut reply came back as whole: %q (tries %d)", res.Content, n.Load())
+	}
+}
