@@ -112,7 +112,9 @@ func findLoose(s, old string) []span {
 }
 
 // findLines finds old as whole lines of s, ignoring spaces at line ends
-// (and loose quotes, dashes and spaces), and returns every match.
+// (and loose quotes, dashes and spaces), and returns every match. When old
+// ends in a line end, the match takes the line end of its last line too
+// (and the blank lines old ends with), as an exact match would.
 func findLines(s, old string) []span {
 	norm := func(l string) string {
 		r := []rune(strings.TrimRight(l, " \t\r"))
@@ -121,7 +123,9 @@ func findLines(s, old string) []span {
 		}
 		return string(r)
 	}
-	want := strings.Split(strings.TrimRight(old, "\n"), "\n")
+	body := strings.TrimRight(old, "\r\n")
+	ends := strings.Count(old[len(body):], "\n")
+	want := strings.Split(body, "\n")
 	for i := range want {
 		want[i] = norm(want[i])
 	}
@@ -143,10 +147,18 @@ func findLines(s, old string) []span {
 			}
 		}
 		if ok {
-			last := lines[i+len(want)-1]
-			end := starts[i+len(want)] - len(last) + len(strings.TrimRight(last, "\r\n"))
+			next := i + len(want) // the line after the match
+			last := lines[next-1]
+			end := starts[next] - len(last) + len(strings.TrimRight(last, "\r\n"))
+			if ends > 0 {
+				end = starts[next]
+				for e := 1; e < ends && next < len(lines) && strings.TrimRight(lines[next], " \t\r\n") == ""; e++ {
+					next++
+					end = starts[next]
+				}
+			}
 			out = append(out, span{starts[i], end})
-			i += len(want) - 1
+			i = next - 1
 		}
 	}
 	return out

@@ -91,3 +91,24 @@ func TestLooseMatchInAFileThatIsNotUTF8(t *testing.T) {
 		})
 	}
 }
+
+// A whole-line match of an old_string that ends in a line end replaces that
+// line end too, as an exact match would: no blank line is added.
+func TestWholeLineMatchKeepsTheLines(t *testing.T) {
+	cases := []struct{ name, file, old, nw, want string }{
+		{"old ends in a line end", "a := 1   \nb := 2\nc := 3\n", "a := 1\nb := 2\n", "a := 10\nb := 20\n", "a := 10\nb := 20\nc := 3\n"},
+		{"Windows line ends", "a := 1   \r\nb := 2\r\nc := 3\r\n", "a := 1\nb := 2\n", "a := 10\nb := 20\n", "a := 10\r\nb := 20\r\nc := 3\r\n"},
+		{"old without a line end", "a := 1   \nb := 2\nc := 3\n", "a := 1\nb := 2", "a := 10\nb := 20", "a := 10\nb := 20\nc := 3\n"},
+		{"old ends in a blank line", "a := 1   \nb := 2\n\nc := 3\n", "a := 1\nb := 2\n\n", "a := 10\nb := 20\n\n", "a := 10\nb := 20\n\nc := 3\n"},
+		{"a blank line the file has not", "a := 1   \nb := 2\nc := 3\n", "a := 1\nb := 2\n\n", "a := 10\n", "a := 10\nc := 3\n"},
+		{"the last line of the file", "a := 1   \nb := 2", "a := 1\nb := 2\n", "a := 10\nb := 20\n", "a := 10\nb := 20\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res, got := editFile(t, c.file, map[string]any{"old_string": c.old, "new_string": c.nw})
+			if res.IsError || got != c.want || !strings.Contains(res.Content, "whole lines") {
+				t.Fatalf("error=%v %q\nfile %q, want %q", res.IsError, res.Content, got, c.want)
+			}
+		})
+	}
+}
