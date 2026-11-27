@@ -290,12 +290,9 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 	if target == "" {
 		return errResult("url is required")
 	}
-	if !strings.Contains(target, "://") {
-		p := Resolve(env.Root, target)
-		if _, err := os.Stat(p); err != nil {
-			return errResult("%s is neither a URL nor an existing file", target)
-		}
-		target = (&url.URL{Scheme: "file", Path: p}).String()
+	target, err := pageAddress(env.Root, target)
+	if err != nil {
+		return errResult("%v", err)
 	}
 	w, h := num(args, "width", 1280), num(args, "height", 800)
 	w, h = clamp(w, 320, 3840), clamp(h, 320, 4000)
@@ -317,7 +314,7 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 	cmd := exec.CommandContext(cctx, browser, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
 		"--no-default-browser-check", "--user-data-dir="+profile,
 		fmt.Sprintf("--window-size=%d,%d", w, h), fmt.Sprintf("--virtual-time-budget=%d", wait),
-		"--screenshot="+out, target)
+		"--screenshot="+out, "--", target)
 	if runtime.GOOS == "linux" {
 		cmd.Args = append(cmd.Args[:1], append([]string{"--no-sandbox"}, cmd.Args[1:]...)...)
 	}
@@ -341,6 +338,37 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 		msg += " Verified: checks had already passed and the screen is now checked."
 	}
 	return Result{Content: msg, Images: []Image{{MIME: "image/png", Data: b, Note: note}}, Display: fmt.Sprintf("%d×%d", w, h)} // the line above names the page
+}
+
+// pageAddress is the address the browser is given for a screenshot: an
+// http, https or file address, or a local file (as a file address). The
+// browser reads an argument that starts with "-" as one of its options, so
+// nothing else gets through.
+func pageAddress(root, target string) (string, error) {
+	if strings.HasPrefix(target, "-") {
+		return "", fmt.Errorf("%s is not a web address or a file; give an http, https or file address", target)
+	}
+	if !strings.Contains(target, "://") {
+		p := Resolve(root, target)
+		if _, err := os.Stat(p); err != nil {
+			return "", fmt.Errorf("%s is neither a URL nor an existing file", target)
+		}
+		return (&url.URL{Scheme: "file", Path: p}).String(), nil
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		return "", fmt.Errorf("%s is not a valid address", target)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		if u.Host == "" {
+			return "", fmt.Errorf("%s has no host", target)
+		}
+	case "file":
+	default:
+		return "", fmt.Errorf("only http, https and file addresses can be pictured, not %s", target)
+	}
+	return target, nil
 }
 
 func fileExists(p string) bool { fi, err := os.Stat(p); return err == nil && fi.Size() > 0 }
