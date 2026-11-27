@@ -120,7 +120,7 @@ func (a *Agent) estimate() int {
 		}
 		return a.lastPrompt + a.tailTokens(extra)
 	}
-	total := len(a.cfg.System) + 6000 // tools
+	total := len(a.cfg.System) + a.toolChars()
 	for _, m := range a.msgs {
 		total += msgChars(m)
 	}
@@ -495,7 +495,7 @@ func (a *Agent) Context() ContextReport {
 		reserve = r.Window / 4
 	}
 	r.CompactAt = r.Window - reserve
-	r.System = estTokens(len(a.cfg.System) + 6000)
+	r.System = estTokens(len(a.cfg.System) + a.toolChars())
 	type item struct {
 		name string
 		n    int

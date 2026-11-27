@@ -215,13 +215,14 @@ type Agent struct {
 	turnCmd   string   // the command whose limits hold this turn ("" for none)
 	sub       string   // role, for subagents
 
-	subMu       sync.Mutex
-	subSlots    chan struct{}          // one token per subagent allowed to run
-	custom      map[string]CustomAgent // agents from Markdown files, by name
-	role        string                 // a subagent's role, sent with its task
-	rolePending string                 // instruction changes the main agent was told as notes, for a subagent's first message
-	subTools    map[string]bool        // a custom agent's own tools (nil: the usual ones)
-	subLimit    int
+	subMu                    sync.Mutex
+	subSlots                 chan struct{}          // one token per subagent allowed to run
+	custom                   map[string]CustomAgent // agents from Markdown files, by name
+	role                     string                 // a subagent's role, sent with its task
+	toolCharsFor, toolCharsN atomic.Int64           // the tool list's size, and for how many tools it was measured
+	rolePending              string                 // instruction changes the main agent was told as notes, for a subagent's first message
+	subTools                 map[string]bool        // a custom agent's own tools (nil: the usual ones)
+	subLimit                 int
 
 	snapWarned      bool
 	sessionStarted  bool            // session_start hooks have run
@@ -851,7 +852,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	system := a.cfg.System
 	a.mu.Unlock()
 	msgs := append([]provider.Message{{Role: "system", Content: system}}, a.Messages()...)
-	sentChars := 6000 // the tool definitions, roughly
+	sentChars := a.toolChars() // the tool definitions as sent
 	for _, mm := range msgs {
 		sentChars += msgChars(mm)
 	}
@@ -1994,4 +1995,20 @@ func (a *Agent) ownTools() []string {
 		}
 	}
 	return out
+}
+
+// toolChars is the size of the tool definitions as they are sent, measured
+// again only when the list changes. It takes no lock of the agent's: the
+// size estimate calls it with one held.
+func (a *Agent) toolChars() int {
+	n := int64(len(a.reg.All()))
+	if a.toolCharsFor.Load() == n {
+		if c := a.toolCharsN.Load(); c > 0 {
+			return int(c)
+		}
+	}
+	b, _ := json.Marshal(a.reg.Defs(nil))
+	a.toolCharsN.Store(int64(len(b)))
+	a.toolCharsFor.Store(n)
+	return len(b)
 }

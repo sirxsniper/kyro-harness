@@ -345,9 +345,9 @@ func summaryRun(t *testing.T, summaryReply string) ([]map[string]json.RawMessage
 	a, root := newTestAgent(t, srv.URL, permission.Auto, ui, true)
 	a.cfg.Main.Info.EffortLevels = []string{"low", "medium", "xhigh"}
 	a.SetEffort("xhigh")
-	a.SetContextLimit(16000) // the tool list alone is about 5k
+	a.SetContextLimit(16000) // the tool list alone is about 4k
 	for _, f := range []string{"a", "b", "c"} {
-		os.WriteFile(filepath.Join(root, f+".txt"), []byte("MARKER-"+f+"\n"+strings.Repeat(strings.Repeat(f+"-row ", 12)+"\n", 110)), 0o644)
+		os.WriteFile(filepath.Join(root, f+".txt"), []byte("MARKER-"+f+"\n"+strings.Repeat(strings.Repeat(f+"-row ", 12)+"\n", 130)), 0o644)
 	}
 	if err := a.Run(t.Context(), "Read a.txt, b.txt and c.txt and tell me what the tables hold."); err != nil {
 		t.Fatal(err)
