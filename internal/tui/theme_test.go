@@ -151,7 +151,7 @@ func TestSwitchingThemeRebuildsStyles(t *testing.T) {
 		"accent": sAccent.Render("x"), "faint": sFaint.Render("x"), "code": sCode.Render("x"),
 		"link": sLinkTxt.Render("x"), "full pill": pillFull.Render("x"), "logo": Logo()[0],
 	} {
-		want := map[string]string{"accent": "#F5A524", "faint": "#A08572", "code": "#FBE3C4", "link": "#F5A524", "full pill": "#FF8A73", "logo": "#F5A524"}[name]
+		want := map[string]string{"accent": "#F5A524", "faint": "#A08572", "code": "#71C9BB", "link": "#F5A524", "full pill": "#FF8A73", "logo": "#F5A524"}[name]
 		if !hasRGB(got, want) {
 			t.Errorf("%s after the switch: %q, want %s", name, got, want)
 		}

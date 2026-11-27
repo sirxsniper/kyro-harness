@@ -135,7 +135,7 @@ func inline(s string) string {
 	}
 	var codes []string
 	s = reCode.ReplaceAllStringFunc(s, func(m string) string {
-		codes = append(codes, sCode.Render(" "+strings.Trim(m, "`")+" "))
+		codes = append(codes, sCode.Render(strings.Trim(m, "`")))
 		return fmt.Sprintf("\x00%d\x00", len(codes)-1)
 	})
 	s = reLink.ReplaceAllStringFunc(s, func(m string) string {
@@ -168,7 +168,7 @@ func styledWrap(text string, st lipgloss.Style, width, hang int) string {
 			if loc[0] > 0 {
 				b.WriteString(styleWords(rest[:loc[0]], st))
 			}
-			b.WriteString(sCode.Render(" " + strings.Trim(rest[loc[0]:loc[1]], "`") + " "))
+			b.WriteString(sCode.Render(strings.Trim(rest[loc[0]:loc[1]], "`")))
 			rest = rest[loc[1]:]
 		}
 		b.WriteString(styleWords(rest, st))

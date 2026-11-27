@@ -200,12 +200,19 @@ func (p *picker) refilter() {
 }
 
 type model struct {
-	keptNote      string        // what was kept out of the message being sent, said after it
-	compact       *compactState // a compaction under way, for its progress bar
-	full          bool          // the window is Kyro's: header, conversation, input (see fullscreen.go)
-	fv            fullView      // the full window's conversation view
-	hw            hwInfo        // the machine, as last sampled
-	sessName      string        // the name /name gave this session
+	keptNote      string                      // what was kept out of the message being sent, said after it
+	compact       *compactState               // a compaction under way, for its progress bar
+	full          bool                        // the window is Kyro's: header, conversation, input (see fullscreen.go)
+	fv            fullView                    // the full window's conversation view
+	hw            hwInfo                      // the machine, as last sampled
+	sessName      string                      // the name /name gave this session
+	sessStart     time.Time                   // when this conversation began, for the sidebar
+	sessChanges   map[string]*snapshot.Change // the files this session changed, by path
+	sessOrder     []string                    // their paths, in the order they first changed
+	git           gitState                    // the project's branch and what is not committed
+	sideRows      []string                    // the sidebar as last drawn, when, and at what size
+	sideAt        time.Time
+	sideKey       int
 	o             Options
 	a             *agent.Agent
 	width         int
@@ -439,7 +446,7 @@ func newModel(o Options) *model {
 	}
 	ta.KeyMap.InsertNewline = newlineBinding(userKeys)
 	ta.Focus()
-	m := &model{o: o, a: o.Agent, ta: ta, width: 100, stats: o.Agent.Stats(), histIdx: -1, guidesGiven: map[string]int{}, keys: km, userKeys: userKeys, full: o.FullWindow}
+	m := &model{o: o, a: o.Agent, ta: ta, width: 100, stats: o.Agent.Stats(), histIdx: -1, guidesGiven: map[string]int{}, keys: km, userKeys: userKeys, full: o.FullWindow, sessStart: time.Now()}
 	m.histPath = historyPath(o.SessionsDir)
 	m.history = loadHistory(m.histPath)
 	switch {
@@ -833,6 +840,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case hwMsg:
 		m.hw = hwInfo(msg)
 		return m, hwTick(2 * time.Second)
+	case gitMsg:
+		m.git = gitState(msg)
+		return m, gitTick(m.o.Root, 5*time.Second)
 	case tea.MouseMsg:
 		if m.work != nil && m.perm == nil && m.ask == nil {
 			return m, m.mouseWork(msg)
@@ -1006,6 +1016,7 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		case len(e.Evidence) > 0:
 			foot = sOK.Render(glyphOK+" Checked") + sDim.Render(" · "+truncate(strings.Join(e.Evidence, " · "), m.width-20))
 		}
+		m.addChanges(e.Changed)
 		meta := sDim.Render(turnMeta(m.toolCount, took))
 		var lines []string
 		if ch := changedLine(e.Changed, m.width-4); ch != "" {
@@ -2252,7 +2263,7 @@ func (m *model) liveArea() string {
 func (m *model) bottomArea() string {
 	var b strings.Builder
 	spin := sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])
-	if panel := m.cachedPanel(); panel != "" {
+	if panel := m.cachedPanel(); panel != "" && m.sideW() == 0 { // in the sidebar when there is one
 		b.WriteString(panel + "\n")
 	}
 	if m.compact != nil && m.perm == nil && m.ask == nil {

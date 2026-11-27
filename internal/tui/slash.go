@@ -571,6 +571,7 @@ func (m *model) menuAll() []menuItem {
 // memory still apply; jobs keep running, agents stop.
 func (m *model) newConversation() tea.Cmd {
 	stopped := m.a.Reset()
+	m.sessStart, m.sessChanges, m.sessOrder, m.sessName = time.Now(), nil, nil, "" // the sidebar's session starts again
 	text := "New conversation. The last one is saved: /resume opens it."
 	if m.o.NewSession != nil {
 		if err := m.o.NewSession(); err != nil {

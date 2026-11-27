@@ -4,9 +4,13 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/sirxsniper/kyro-harness/internal/snapshot"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 func fullModel(t *testing.T, w, h int) *model {
@@ -20,7 +24,7 @@ func fullModel(t *testing.T, w, h int) *model {
 
 // Every frame fills the window exactly, no line wider than it, at any size.
 func TestFullWindowFillsTheWindowExactly(t *testing.T) {
-	for _, sz := range [][2]int{{120, 40}, {80, 24}, {60, 15}, {40, 10}, {200, 60}, {100, 8}} {
+	for _, sz := range [][2]int{{120, 40}, {80, 24}, {60, 15}, {40, 10}, {200, 60}, {100, 8}, {160, 45}, {118, 30}, {300, 80}} {
 		m := fullModel(t, sz[0], sz[1])
 		check := func(what string) {
 			v := m.View()
@@ -99,5 +103,62 @@ func TestFullWindowHeader(t *testing.T) {
 	// Printing the conversation must not reach the terminal itself.
 	if cmd := m.emit(func(int) string { return "x" }); cmd != nil {
 		t.Fatal("the full window prints nothing into the scrollback")
+	}
+}
+
+// A wide window has the sidebar: the work in progress, or the session when
+// there is none; a narrow one has none, and its panel stays above the input.
+func TestFullWindowSidebar(t *testing.T) {
+	m := fullModel(t, 160, 45)
+	v := ansi.Strip(m.View())
+	for _, want := range []string{"SESSION", "Context", "Turns", "TIP", "Ready when you are"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("empty sidebar misses %q:\n%s", want, v)
+		}
+	}
+	st := m.a.State()
+	st.Todos = []tools.Todo{{Content: "Read the parser", Status: "completed"}, {Content: "Reject bad ports", Status: "in_progress"}, {Content: "Add tests", Status: "pending"}}
+	m.addChanges([]snapshot.Change{{Path: "internal/settings/settings.go", Added: 3}, {Path: "internal/settings/settings_test.go", Added: 9, Removed: 1}})
+	m.git = gitState{branch: "main", dirty: 2}
+	m.sideAt = time.Time{}
+	for i := 0; i < 60; i++ {
+		n := i
+		m.emit(func(w int) string { return fmt.Sprintf("  conversation row %02d %s", n, strings.Repeat("x", w-30)) })
+	}
+	v = m.View()
+	lines := strings.Split(v, "\n")
+	if len(lines) != 45 {
+		t.Fatalf("%d rows", len(lines))
+	}
+	for i, l := range lines {
+		if ansi.StringWidth(l) > 160 {
+			t.Fatalf("row %d is %d wide", i, ansi.StringWidth(l))
+		}
+	}
+	for i, l := range lines[5:40] {
+		if ansi.StringWidth(l) != 160 {
+			t.Fatalf("middle row %d is %d wide, not the window's 160", i, ansi.StringWidth(l))
+		}
+	}
+	plain := ansi.Strip(v)
+	for _, want := range []string{"TASKS", "1 of 3", "Reject bad ports", "CHANGED", "settings_test.go", "+9", "GIT", "⎇ main", "2 files not committed", "conversation row 59"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("sidebar misses %q:\n%s", want, plain)
+		}
+	}
+	// The conversation is drawn beside the sidebar, never under it.
+	for _, l := range strings.Split(plain, "\n") {
+		if i := strings.Index(l, "conversation row"); i >= 0 && strings.Contains(l, "TASKS") && strings.Index(l, "TASKS") < i {
+			t.Fatalf("overlap: %q", l)
+		}
+	}
+	if strings.Count(plain, "Reject bad ports") != 1 {
+		t.Fatal("the task list shows once: in the sidebar, not above the input too")
+	}
+	narrow := fullModel(t, 100, 40)
+	narrow.a.State().Todos = st.Todos
+	narrow.dirty()
+	if nv := ansi.Strip(narrow.View()); strings.Contains(nv, "SESSION") || !strings.Contains(nv, "Reject bad ports") {
+		t.Fatalf("narrow: no sidebar, the tasks above the input:\n%s", nv)
 	}
 }

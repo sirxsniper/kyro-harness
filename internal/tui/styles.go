@@ -37,7 +37,7 @@ func buildStyles() {
 	sFaint = lipgloss.NewStyle().Foreground(cFaint)
 	sTrack = lipgloss.NewStyle().Foreground(cTrack)
 	sWhite = lipgloss.NewStyle().Foreground(cText)
-	sCode = lipgloss.NewStyle().Foreground(cLight).Background(cCodeBG)
+	sCode = lipgloss.NewStyle().Foreground(cCyan) // code in the text: Kyro's cyan, no box
 	sLinkTxt = lipgloss.NewStyle().Foreground(cAccent).Underline(true)
 
 	pillAsk = lipgloss.NewStyle().Background(cAskBG).Bold(true).Padding(0, 1)

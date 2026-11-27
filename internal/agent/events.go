@@ -72,11 +72,11 @@ type Event struct {
 	Changed    []snapshot.Change // the files this turn changed, by any means (nil when unknown)
 	// Background is the item an EvBackground event is about.
 	Background *BackgroundItem
-	Offer      *tools.Question // EvTurnEnd: choices to show now the turn is over (Bypass)
-	Size       int             // EvToolArgs: characters of the call written so far
-	DiffMore   int             // diff lines left out of Diff (a printed line keeps the first ones)
-	OutMore    int             // output lines left out of Output
-	Suggest    string          // EvTurnEnd: the message the user is most likely to send next ("" for none)
+	Offer      *tools.Question  // EvTurnEnd: choices to show now the turn is over (Bypass)
+	Size       int              // EvToolArgs: characters of the call written so far
+	DiffMore   int              // diff lines left out of Diff (a printed line keeps the first ones)
+	OutMore    int              // output lines left out of Output
+	Suggest    string           // EvTurnEnd: the message the user is most likely to send next ("" for none)
 	Compact    *CompactProgress // EvCompactProgress
 }
 

@@ -59,7 +59,7 @@ func (m *model) sessionName() string { return m.sessName }
 // fullStart is what the full window does when the screen first has a size.
 func (m *model) fullStart() []tea.Cmd {
 	m.fv.follow = true
-	return []tea.Cmd{tea.EnterAltScreen, tea.EnableMouseCellMotion, hwTick(0)}
+	return []tea.Cmd{tea.EnterAltScreen, tea.EnableMouseCellMotion, hwTick(0), gitTick(m.o.Root, 0)}
 }
 
 // setLayout switches between the full window and the classic screen.
@@ -77,7 +77,12 @@ func (m *model) setLayout(full bool) tea.Cmd {
 
 // contentWidth is the width the conversation is drawn at: one column is
 // the scrollbar's.
-func (m *model) contentWidth() int { return max(m.width-1, 20) }
+func (m *model) contentWidth() int {
+	if sw := m.sideW(); sw > 0 {
+		return max(m.width-sw-2, 20) // a space, then the rule, then the sidebar
+	}
+	return max(m.width-1, 20)
+}
 
 // fullLines is the conversation rendered at width w, kept between frames:
 // a new block adds its lines, a change of width or a redraw renders all
@@ -191,6 +196,18 @@ func (m *model) viewMiddle(w, rows int) string {
 	fv := &m.fv
 	fv.total, fv.shown = len(lines), rows
 	if len(lines) == 0 || len(lines) == 1 && strings.TrimSpace(ansi.Strip(lines[0])) == "" {
+		if sw := m.sideW(); sw > 0 {
+			wel := strings.Split(m.welcome(cw, rows), "\n")
+			side := m.cachedSidebar(sw, rows)
+			rule := lipgloss.NewStyle().Foreground(cLine).Render("│")
+			for i := range wel {
+				if lw := ansi.StringWidth(wel[i]); lw < cw {
+					wel[i] += strings.Repeat(" ", cw-lw)
+				}
+				wel[i] += " " + rule + side[i]
+			}
+			return strings.Join(wel, "\n")
+		}
 		return m.welcome(w, rows)
 	}
 	end := max(len(lines)-rows, 0)
@@ -208,6 +225,11 @@ func (m *model) viewMiddle(w, rows int) string {
 	}
 	track := lipgloss.NewStyle().Foreground(cTrack).Render("│")
 	knob := lipgloss.NewStyle().Foreground(cAccent).Render("┃")
+	sideRule := lipgloss.NewStyle().Foreground(cLine).Render("│")
+	var side []string
+	if sw := m.sideW(); sw > 0 {
+		side = m.cachedSidebar(sw, rows)
+	}
 	var b strings.Builder
 	for i := 0; i < rows; i++ {
 		line := ""
@@ -229,7 +251,16 @@ func (m *model) viewMiddle(w, rows int) string {
 				bar = knob
 			}
 		}
-		b.WriteString(line + bar)
+		if side != nil {
+			// One column between the conversation and the sidebar: the
+			// rule, with the scrollbar's thumb on it.
+			if bar == " " || bar == track {
+				bar = sideRule
+			}
+			b.WriteString(line + " " + bar + side[i])
+		} else {
+			b.WriteString(line + bar)
+		}
 		if i < rows-1 {
 			b.WriteString("\n")
 		}
