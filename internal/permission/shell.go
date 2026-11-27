@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 
 	"mvdan.cc/sh/v3/expand"
@@ -88,11 +87,12 @@ type classifier struct {
 	// second time from the start, trusting no path checked now to stay
 	// where it is.
 	distrust bool
-	cdpath   bool // CDPATH is set: cd to a plain name may go elsewhere
-	funcs    map[string]funcDef   // functions the line defines
-	aliases  map[string]string    // aliases the line defines, and the text each stands for
+	cdpath   bool                  // CDPATH is set: cd to a plain name may go elsewhere
+	slashed  bool                  // judging a line again with / for \ (see parse)
+	funcs    map[string]funcDef    // functions the line defines
+	aliases  map[string]string     // aliases the line defines, and the text each stands for
 	top      map[*syntax.Stmt]bool // the outer line's own statements
-	calling  map[string]bool      // functions being judged at a call, against recursion
+	calling  map[string]bool       // functions being judged at a call, against recursion
 	// configHits counts writes to Kyro's or git's settings (see configFile),
 	// so the finding can say so.
 	configHits int
@@ -171,6 +171,7 @@ var modelledNames = set(
 	"xargs", "export", "declare", "typeset", "local", "readonly", "unset", "read", "mapfile", "readarray", "alias",
 	"unalias", "shopt", "hash", "enable", "exit", "return", "wait", "true", "false", "printf", "echo", "test", "[",
 )
+
 type input struct {
 	text  string   // the text itself, when known
 	known bool     // text is all of it
@@ -266,6 +267,14 @@ func (cl *classifier) parse(src string, sc *scope) {
 	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
 	if err != nil {
 		cl.add(unclearFinding(src))
+		if !cl.slashed && strings.Contains(src, `\`) && looksWindows(src) {
+			// Written for cmd or PowerShell, where \ escapes nothing (cmd /c
+			// "rd /s /q C:\"): judged once more with / for \, so what it
+			// would destroy is still seen.
+			cl.slashed = true
+			cl.parse(strings.ReplaceAll(src, `\`, "/"), sc)
+			cl.slashed = false
+		}
 		return
 	}
 	// Offsets belong to one source: the outer line's temp variables mean
@@ -505,15 +514,18 @@ func (cl *classifier) unquotedGlob(w *syntax.Word) bool {
 // would write each match (relative when the glob is). Not once the line
 // has made a link, after which a match may lead anywhere.
 func (cl *classifier) globNow(pat string, sc *scope) ([]string, bool) {
-	if cl.linked || cl.distrust || !sc.known && !filepath.IsAbs(pat) {
+	if cl.linked || cl.distrust || !sc.known && !isAbsPath(pat) {
 		return nil, false
 	}
-	abs := pat
-	if !filepath.IsAbs(pat) {
-		abs = sc.cwd + "/" + pat
+	abs := cl.pe.canon(pat)
+	if !isAbsPath(pat) {
+		abs = sc.cwd + "/" + abs
 	}
-	matches, err := filepath.Glob(abs)
-	if err != nil || len(matches) > 32 {
+	if _, err := pathMatch(abs, ""); err != nil {
+		return nil, false
+	}
+	matches := globPaths(abs)
+	if len(matches) > 32 {
 		return nil, false
 	}
 	if len(matches) == 0 {
@@ -521,7 +533,7 @@ func (cl *classifier) globNow(pat string, sc *scope) ([]string, bool) {
 	}
 	out := make([]string, 0, len(matches))
 	for _, m := range matches {
-		if !filepath.IsAbs(pat) {
+		if !isAbsPath(pat) {
 			m = strings.TrimPrefix(m, strings.TrimSuffix(sc.cwd, "/")+"/")
 		}
 		if strings.ContainsAny(m, "{}~$`\\\n") {
@@ -1194,7 +1206,7 @@ func (cl *classifier) resolve(a arg, sc *scope) (string, bool) {
 		return "", false
 	}
 	v := a.val
-	if !sc.known && !filepath.IsAbs(v) && !strings.HasPrefix(v, "~") {
+	if !sc.known && !isAbsPath(v) && !strings.HasPrefix(v, "~") {
 		return "", false
 	}
 	return cl.pe.abs(v, sc.cwd), true
@@ -1245,7 +1257,7 @@ func (cl *classifier) writeUnknown(a arg, sc *scope) Category {
 	case strings.HasPrefix(v.val, "/") && !strings.Contains(v.val[1:], "/") && !strings.ContainsAny(v.val, "*?["):
 		// A new name at the top of the file system: refused to a user, a
 		// stray file at most. One that exists is judged as written.
-		if _, err := os.Lstat(v.val); err != nil {
+		if _, err := lstatPath(v.val); err != nil {
 			return CatShell
 		}
 	}
@@ -1286,6 +1298,9 @@ func (cl *classifier) withoutTemp(w *syntax.Word) (*syntax.Word, bool) {
 func remoteSpec(v string) bool {
 	if v == "" || strings.HasPrefix(v, "/") || strings.HasPrefix(v, ".") || strings.HasPrefix(v, "~") {
 		return false
+	}
+	if len(v) >= 2 && v[1] == ':' && isDriveLetter(v[0]) && (len(v) == 2 || v[2] == '\\' || v[2] == '/') {
+		return false // a Windows drive: C:\x
 	}
 	i := strings.IndexByte(v, ':')
 	if i <= 0 {
@@ -1336,11 +1351,11 @@ func (cl *classifier) secretArg(a arg, sc *scope) bool {
 		if c == "" || strings.HasPrefix(c, "-") || strings.Contains(c, "://") || remoteSpec(c) {
 			continue
 		}
-		if sc.known || filepath.IsAbs(c) || strings.HasPrefix(c, "~") {
+		if sc.known || isAbsPath(c) || strings.HasPrefix(c, "~") {
 			if cl.pe.secret(cl.pe.abs(c, sc.cwd)) {
 				return true
 			}
-		} else if secretBase(filepath.Base(c)) {
+		} else if secretBase(path.Base(c)) {
 			return true
 		}
 	}

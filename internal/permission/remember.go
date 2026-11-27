@@ -1,7 +1,7 @@
 package permission
 
 import (
-	"path/filepath"
+	"path"
 	"strings"
 )
 
@@ -31,7 +31,7 @@ func cmdKey(text string) (prog, sub string) {
 	if len(w) == 0 {
 		return "", ""
 	}
-	prog = filepath.Base(w[0])
+	prog = path.Base(strings.ReplaceAll(w[0], `\`, "/"))
 	if !withSub[prog] {
 		return prog, ""
 	}

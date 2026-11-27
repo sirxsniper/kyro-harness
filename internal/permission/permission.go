@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 )
 
@@ -304,7 +304,7 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 			// A plain (glob-free) pattern names a file directly.
 			if p := argString(args, "pattern"); p != "" && !hasGlob(p) {
 				secret = pe.secret(pe.abs(p, abs))
-			} else if p != "" && secretBase(filepath.Base(p)) {
+			} else if p != "" && secretBase(path.Base(p)) {
 				secret = true
 			}
 		}
@@ -842,11 +842,11 @@ func (c *Checker) tryCheckLines(args map[string]any) ([]string, *Verdict) {
 		if pe.scratch == "" {
 			return nil, &Verdict{Decision: AskUser, Category: CatUnclear, Reason: reasonUnclear, Detail: where}
 		}
-		dir = filepath.Join(pe.scratch, "head")
+		dir = path.Join(pe.scratch, "head")
 	default:
 		p := strings.ReplaceAll(strings.ReplaceAll(where, "${KYRO_TMP}", pe.scratch), "$KYRO_TMP", pe.scratch)
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(pe.scratch, p)
+		if !isAbsPath(p) {
+			p = path.Join(pe.scratch, pe.canon(p))
 		}
 		if pe.scratch == "" || !pe.inScratch(pe.abs(p, "/")) {
 			return nil, &Verdict{Decision: AskUser, Category: CatUnclear, Reason: reasonUnclear, Detail: where}

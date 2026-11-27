@@ -2,6 +2,7 @@ package permission
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -14,6 +15,7 @@ type pathEnv struct {
 	scratch, realScratch string // Kyro's own scratch folder ($KYRO_TMP), if known
 	tmp                  []string
 	fold                 bool // file names ignore case (macOS, Windows)
+	win                  bool // Windows: paths are compared in Kyro's one form (see winCanon)
 }
 
 // hostOS is the system the commands run on; tests set it to judge commands
@@ -21,21 +23,23 @@ type pathEnv struct {
 var hostOS = runtime.GOOS
 
 func newPathEnv(root, home, scratch string) *pathEnv {
-	e := &pathEnv{fold: hostOS == "darwin" || hostOS == "windows"}
+	e := &pathEnv{fold: hostOS == "darwin" || hostOS == "windows", win: hostOS == "windows"}
+	root, home, scratch = e.canon(root), e.canon(home), e.canon(scratch)
 	if root != "" {
-		e.root = filepath.Clean(root)
+		e.root = path.Clean(root)
 		e.realRoot = realPath(e.root)
 	}
 	if home != "" {
-		e.home = filepath.Clean(home)
+		e.home = path.Clean(home)
 		e.realHome = realPath(e.home)
 	}
 	seen := map[string]bool{}
 	for _, t := range []string{"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp", "/dev/shm", os.TempDir()} {
-		if t == "" || !filepath.IsAbs(t) {
+		t = e.canon(t)
+		if t == "" || !path.IsAbs(t) {
 			continue
 		}
-		for _, v := range []string{filepath.Clean(t), realPath(filepath.Clean(t))} {
+		for _, v := range []string{path.Clean(t), realPath(path.Clean(t))} {
 			// Never treat the root of the file system or the home folder as
 			// scratch space, whatever TMPDIR says.
 			if v == "/" || v == e.home || v == e.realHome || seen[v] {
@@ -47,8 +51,8 @@ func newPathEnv(root, home, scratch string) *pathEnv {
 	}
 	// Kyro's scratch folder is scratch space too, and its own: nothing in it
 	// is the user's. Never the root, the home folder or the project.
-	if scratch != "" && filepath.IsAbs(scratch) {
-		s := filepath.Clean(scratch)
+	if scratch != "" && path.IsAbs(scratch) {
+		s := path.Clean(scratch)
 		r := realPath(s)
 		if s != "/" && s != e.home && r != e.realHome && !under(r, e.realRoot) && !under(e.realRoot, r) && !under(e.realHome, r) {
 			e.scratch, e.realScratch = s, r
@@ -71,6 +75,7 @@ func (e *pathEnv) inScratch(abs string) bool {
 // is resolved the way the kernel does it (symlinks first, then ".."), so
 // "link/../x" lands next to the link's target; other paths are only cleaned.
 func (e *pathEnv) abs(p, cwd string) string {
+	p = e.canon(p)
 	switch {
 	case p == "~":
 		p = e.home
@@ -80,7 +85,7 @@ func (e *pathEnv) abs(p, cwd string) string {
 	if p == "" {
 		p = cwd
 	}
-	if !filepath.IsAbs(p) {
+	if !path.IsAbs(p) {
 		p = cwd + "/" + p
 	}
 	for _, part := range strings.Split(p, "/") {
@@ -88,12 +93,13 @@ func (e *pathEnv) abs(p, cwd string) string {
 			return realPath(p)
 		}
 	}
-	return filepath.Clean(p)
+	return path.Clean(p)
 }
 
 // lexicalAbs is p made absolute against cwd the way the tools do it
 // (tools.Resolve): ~ expanded, then cleaned without following links.
 func (e *pathEnv) lexicalAbs(p, cwd string) string {
+	p = e.canon(p)
 	switch {
 	case p == "~":
 		p = e.home
@@ -103,10 +109,10 @@ func (e *pathEnv) lexicalAbs(p, cwd string) string {
 	if p == "" {
 		p = cwd
 	}
-	if !filepath.IsAbs(p) {
+	if !path.IsAbs(p) {
 		p = cwd + "/" + p
 	}
-	return filepath.Clean(p)
+	return path.Clean(p)
 }
 
 // realPath resolves symlinks in every part of p that exists, keeping the
@@ -116,8 +122,8 @@ func realPath(p string) string {
 }
 
 func realPathDepth(p string, depth int) string {
-	if !filepath.IsAbs(p) || depth > 16 {
-		return filepath.Clean(p)
+	if !path.IsAbs(p) || depth > 16 {
+		return path.Clean(p)
 	}
 	parts := strings.Split(p, "/")
 	cur := "/"
@@ -126,30 +132,30 @@ func realPathDepth(p string, depth int) string {
 		case "", ".":
 			continue
 		case "..":
-			cur = filepath.Dir(cur)
+			cur = path.Dir(cur)
 			continue
 		}
-		next := filepath.Join(cur, part)
-		fi, err := os.Lstat(next)
+		next := path.Join(cur, part)
+		fi, err := lstatPath(next)
 		if err != nil {
 			rest := append([]string{next}, parts[i+1:]...)
-			return filepath.Clean(filepath.Join(rest...))
+			return path.Clean(path.Join(rest...))
 		}
 		if fi.Mode()&os.ModeSymlink == 0 {
 			cur = next
 			continue
 		}
-		if r, err := filepath.EvalSymlinks(next); err == nil {
+		if r, err := evalLinks(next); err == nil {
 			cur = r
 			continue
 		}
-		target, err := os.Readlink(next)
+		target, err := readLink(next)
 		if err != nil {
 			cur = next
 			continue
 		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(cur, target)
+		if !path.IsAbs(target) {
+			target = path.Join(cur, target)
 		}
 		cur = realPathDepth(target, depth+1)
 	}
@@ -181,7 +187,7 @@ func (e *pathEnv) reached(m string, follow bool) string {
 	if follow {
 		return realPath(m)
 	}
-	return filepath.Join(realPath(filepath.Dir(m)), filepath.Base(m))
+	return path.Join(realPath(path.Dir(m)), path.Base(m))
 }
 
 // under reports whether p is dir or inside it.
@@ -231,7 +237,10 @@ func netDev(p string) bool {
 
 // blockDevice reports whole disks and partitions.
 func blockDevice(p string) bool {
-	rest, ok := strings.CutPrefix(filepath.Clean(p), "/dev/")
+	if l := strings.ToLower(strings.ReplaceAll(p, `\`, "/")); strings.HasPrefix(l, "//./physicaldrive") || strings.HasPrefix(l, "//./harddisk") || strings.HasPrefix(l, "//?/volume") || strings.HasPrefix(l, "//./volume") {
+		return true // Windows' raw disks and volumes
+	}
+	rest, ok := strings.CutPrefix(path.Clean(p), "/dev/")
 	if !ok {
 		return false
 	}
@@ -348,7 +357,7 @@ func isSystemDir(p string) bool {
 // folder, the home folder, or a glob that reaches one of those or everything
 // inside them.
 func (e *pathEnv) critical(p string, home bool) bool {
-	for _, c := range []string{filepath.Clean(p), realPath(filepath.Clean(p))} {
+	for _, c := range []string{path.Clean(p), realPath(path.Clean(p))} {
 		if e.criticalLexical(c, home) {
 			return true
 		}
@@ -363,6 +372,9 @@ func (e *pathEnv) criticalLexical(p string, home bool) bool {
 	homes := []string{}
 	if home {
 		homes = []string{e.home, e.realHome}
+	}
+	if e.win && winCritical(p, homes...) {
+		return true
 	}
 	for _, h := range homes {
 		if h != "" && h != "/" && strings.EqualFold(p, h) {
@@ -382,12 +394,15 @@ func (e *pathEnv) criticalLexical(p string, home bool) bool {
 		}
 	}
 	for _, c := range cands {
-		if ok, _ := filepath.Match(p, c); ok {
+		if ok, _ := pathMatch(p, c); ok {
 			return true
 		}
 	}
 	return false
 }
+
+// pathMatch is path.Match: "/" separates, whatever the system.
+func pathMatch(pattern, name string) (bool, error) { return path.Match(pattern, name) }
 
 func hasGlob(s string) bool {
 	return strings.ContainsAny(s, "*?[")
@@ -423,7 +438,7 @@ func secretBase(base string) bool {
 			return false
 		}
 		for _, s := range secretSamples {
-			if ok, _ := filepath.Match(b, s); ok {
+			if ok, _ := pathMatch(b, s); ok {
 				return true
 			}
 		}
@@ -435,7 +450,7 @@ func secretBase(base string) bool {
 	if secretNames[b] || strings.HasSuffix(b, "_history") {
 		return true // shell, database and language prompt histories hold typed passwords
 	}
-	switch filepath.Ext(b) {
+	switch path.Ext(b) {
 	case ".pem", ".key", ".p12", ".pfx":
 		return true
 	}
@@ -480,7 +495,7 @@ func (e *pathEnv) secretGlob(g, dir string) bool {
 	for strings.HasPrefix(g, "**/") {
 		g = strings.TrimPrefix(g, "**/")
 	}
-	if secretBase(filepath.Base(g)) {
+	if secretBase(path.Base(g)) {
 		return true
 	}
 	if !hasGlob(g) {
@@ -499,10 +514,10 @@ func (e *pathEnv) secretGlob(g, dir string) bool {
 					continue
 				}
 				rel := strings.TrimPrefix(p[len(dir):], "/")
-				if ok, _ := filepath.Match(g, rel); ok {
+				if ok, _ := pathMatch(g, rel); ok {
 					return true
 				}
-				if ok, _ := filepath.Match(strings.ToLower(g), strings.ToLower(rel)); ok && e.fold {
+				if ok, _ := pathMatch(strings.ToLower(g), strings.ToLower(rel)); ok && e.fold {
 					return true
 				}
 			}
@@ -551,7 +566,7 @@ func (e *pathEnv) secret(abs string) bool {
 }
 
 func (e *pathEnv) secretPath(p string) bool {
-	base := filepath.Base(p)
+	base := path.Base(p)
 	if secretBase(base) {
 		return true
 	}
@@ -587,7 +602,7 @@ func (e *pathEnv) secretPath(p string) bool {
 	if p == "/etc/shadow" || p == "/etc/gshadow" || p == "/etc/master.passwd" {
 		return true
 	}
-	if ok, _ := filepath.Match("/proc/*/environ", p); ok {
+	if ok, _ := pathMatch("/proc/*/environ", p); ok {
 		return true
 	}
 	return false

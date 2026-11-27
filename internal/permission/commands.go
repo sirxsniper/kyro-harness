@@ -2,7 +2,7 @@ package permission
 
 import (
 	"os"
-	"path/filepath"
+	"path"
 	"regexp"
 	"strings"
 
@@ -294,7 +294,7 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 	if hasGlob(name) && name != "[" && name != "[[" {
 		return result{cat: CatUnclear, eff: a0.word, argv: av}
 	}
-	base := baseName(name)
+	base := strings.TrimSuffix(strings.TrimSuffix(baseName(name), ".exe"), ".com")
 	args := av[1:]
 	if w, ok := cl.wrapper(base, args, cx); ok {
 		if w.eff == nil {
@@ -315,6 +315,9 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 		r.eff = a0.word
 	} else if shellNames[base] {
 		r = cl.shellCmd(args, cx)
+		r.eff = a0.word
+	} else if wr, ok := cl.windows(base, args, cx); ok {
+		r = wr
 		r.eff = a0.word
 	} else {
 		switch base {
@@ -1379,8 +1382,8 @@ func (cl *classifier) interp(name, base string, args []arg, cx *cmdCtx) result {
 	if name == "node" && len(args) == 1 && anyArg(args, "-v", "--version") {
 		return result{cat: CatShell, ro: true}
 	}
-	if name == "pwsh" && anyArg(args, "-EncodedCommand", "-encodedcommand", "-enc", "-ec", "-e") {
-		return result{cat: CatUnclear}
+	if name == "pwsh" {
+		return cl.pwsh(args, cx)
 	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -1539,6 +1542,17 @@ func (cl *classifier) rm(args []arg, sc *scope) result {
 	if recursive && noPreserve {
 		return result{cat: CatDisaster}
 	}
+	if recursive {
+		// A path written the Windows way (C:\, %USERPROFILE%), as Windows
+		// and Git Bash read it.
+		for _, t := range targets {
+			if raw := cl.rawWord(t); looksWindows(raw) {
+				if c, ok, _ := cl.winTarget(raw, sc); ok && cl.winCriticalTarget(c) {
+					return result{cat: CatDisaster}
+				}
+			}
+		}
+	}
 	reach := cl.deleteReach(targets, sc)
 	if recursive {
 		for _, t := range targets {
@@ -1557,7 +1571,7 @@ func (cl *classifier) rm(args []arg, sc *scope) result {
 	}
 	inside := len(targets) > 0 && !cl.distrust && cl.allIn(reach, cl.pe.insideReal)
 	for _, t := range targets {
-		if abs, ok := cl.resolve(t, sc); !ok || !cl.pe.inside(abs) || strings.ContainsAny(t.val, "*?[") && !cl.pe.inside(filepath.Dir(abs)) {
+		if abs, ok := cl.resolve(t, sc); !ok || !cl.pe.inside(abs) || strings.ContainsAny(t.val, "*?[") && !cl.pe.inside(path.Dir(abs)) {
 			inside = false
 		}
 	}
@@ -1579,25 +1593,25 @@ func (cl *classifier) deleteReach(targets []arg, sc *scope) []string {
 		v := t.val
 		follow := strings.HasSuffix(v, "/") || strings.HasSuffix(v, "/.")
 		if hasGlob(v) {
-			matches, _ := filepath.Glob(abs)
+			matches := globPaths(abs)
 			parents := map[string]bool{}
 			for i, m := range matches {
 				if i >= 256 {
 					break
 				}
-				deep := follow || hasGlob(filepath.Dir(abs))
+				deep := follow || hasGlob(path.Dir(abs))
 				out = append(out, cl.pe.reached(m, deep))
-				parents[realPath(filepath.Dir(m))] = true
+				parents[realPath(path.Dir(m))] = true
 			}
 			// The last part's wildcard applied where its folder really is:
 			// "$KYRO_TMP"/*/* through a link to home is rm -rf ~/*.
 			for p := range parents {
-				out = append(out, p+"/"+filepath.Base(abs))
+				out = append(out, p+"/"+path.Base(abs))
 			}
 		}
 		for link, target := range cl.links {
 			if under(abs, link) && (abs != link || follow || hasGlob(v)) {
-				out = append(out, filepath.Clean(target+strings.TrimPrefix(abs, link)))
+				out = append(out, path.Clean(target+strings.TrimPrefix(abs, link)))
 			}
 		}
 	}
@@ -1845,10 +1859,10 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 		link := pos[len(pos)-1]
 		r.cat = stricter(r.cat, cl.writeCat(link, sc))
 		if abs, ok := cl.resolve(link, sc); ok {
-			if fi, err := os.Stat(abs); err == nil && fi.IsDir() {
+			if fi, err := statPath(abs); err == nil && fi.IsDir() {
 				linkDir = abs
 			} else {
-				linkDir = filepath.Dir(abs)
+				linkDir = path.Dir(abs)
 			}
 		}
 	}
@@ -1857,11 +1871,11 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 		// ln -s TARGET LINK: later paths through LINK lead to TARGET.
 		link, t := pos[len(pos)-1], targets[0]
 		if la, ok := cl.resolve(link, sc); ok && linkDir != "" {
-			if fi, err := os.Stat(la); err == nil && fi.IsDir() {
-				la = filepath.Join(la, filepath.Base(t.val))
+			if fi, err := statPath(la); err == nil && fi.IsDir() {
+				la = path.Join(la, path.Base(cl.pe.canon(t.val)))
 			}
 			ta := cl.pe.abs(t.val, linkDir)
-			if filepath.IsAbs(t.val) || strings.HasPrefix(t.val, "~") {
+			if isAbsPath(t.val) || strings.HasPrefix(t.val, "~") {
 				ta, _ = cl.resolve(t, sc)
 			}
 			if cl.links == nil {
@@ -1876,7 +1890,7 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 			continue
 		}
 		var abs string
-		if symbolic && !filepath.IsAbs(t.val) && !strings.HasPrefix(t.val, "~") {
+		if symbolic && !isAbsPath(t.val) && !strings.HasPrefix(t.val, "~") {
 			if linkDir == "" {
 				r.cat = stricter(r.cat, CatUnclear)
 				continue
@@ -2076,7 +2090,7 @@ func onlyBytecode(sub string, rest []arg) bool {
 		if !a.known || strings.ContainsAny(a.val, "*?[") || strings.HasPrefix(a.val, ":") {
 			return false
 		}
-		clean := filepath.ToSlash(filepath.Clean(a.val))
+		clean := path.Clean(strings.ReplaceAll(a.val, `\`, "/"))
 		cache := false
 		for _, part := range strings.Split(clean, "/") {
 			if part == "__pycache__" {
@@ -2606,7 +2620,7 @@ func (cl *classifier) gitCheckout(rest []arg, sc *scope) Category {
 	pos, _ := positionals(rest, "bB", "--orphan", "--conflict")
 	for _, p := range pos {
 		if abs, ok := cl.resolve(p, sc); ok && p.val != "" && !strings.Contains(p.val, "~") {
-			if _, err := os.Lstat(abs); err == nil {
+			if _, err := lstatPath(abs); err == nil {
 				return CatDiscard // a path: its changes are overwritten
 			}
 		}
@@ -2646,7 +2660,7 @@ func urlBase(u string) string {
 	if i := strings.IndexByte(u, '/'); i < 0 {
 		return ""
 	}
-	return filepath.Base(u)
+	return path.Base(u)
 }
 
 func (cl *classifier) curl(args []arg, cx *cmdCtx) result {
@@ -2698,7 +2712,7 @@ func (cl *classifier) curl(args []arg, cx *cmdCtx) result {
 			if b := urlBase(u.val); u.known && b != "" && b != "." && b != "/" {
 				p := b
 				if outDir != "" {
-					p = filepath.Join(outDir, b)
+					p = path.Join(outDir, b)
 				}
 				cl.recordDownload(arg{val: p, known: true}, sc)
 			}
@@ -2754,7 +2768,7 @@ func (cl *classifier) wget(args []arg, cx *cmdCtx) result {
 			if b := urlBase(u.val); u.known && b != "" && b != "." && b != "/" {
 				p := b
 				if dir != "" {
-					p = filepath.Join(dir, b)
+					p = path.Join(dir, b)
 				}
 				cl.recordDownload(arg{val: p, known: true}, sc)
 			}
