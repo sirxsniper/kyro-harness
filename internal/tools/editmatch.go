@@ -84,10 +84,13 @@ func findLoose(s, old string) []span {
 	for i, r := range ro {
 		no[i] = normRune(r)
 	}
-	off := make([]int, len(rs)+1) // byte offset of each rune
-	for i, r := range rs {
-		off[i+1] = off[i] + len(string(r))
+	// The byte offset of each rune: a byte that is not valid UTF-8 is one
+	// rune (U+FFFD in rs) and one byte wide.
+	off := make([]int, 0, len(rs)+1)
+	for i := range s {
+		off = append(off, i)
 	}
+	off = append(off, len(s))
 	var out []span
 	for i := 0; i+len(no) <= len(ns); i++ {
 		if ns[i] != no[0] {

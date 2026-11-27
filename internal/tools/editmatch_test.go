@@ -72,3 +72,22 @@ func TestSeveralEditsAllOrNone(t *testing.T) {
 		t.Fatalf("%v %q -> %q", res.IsError, res.Content, got)
 	}
 }
+
+// In a file that is not UTF-8 (Latin-1 here), the replacement character the
+// model sees stands for one byte: a loose match replaces just its text.
+func TestLooseMatchInAFileThatIsNotUTF8(t *testing.T) {
+	cases := []struct{ name, file, old, nw, want string }{
+		{"a replacement character", "name = \"caf\xe9\"\nnext_line = 1\n", "name = \"caf�\"", "name = \"cafe\"", "name = \"cafe\"\nnext_line = 1\n"},
+		{"at the end of the file", "x = \"\xe9\xe9\"", "x = \"��\"", "x = 1", "x = 1"},
+		{"typographic quotes after a Latin-1 byte", "caf\xe9 ‘q’ = 1\nkeep_this_line()\n", "'q' = 1", "'q' = 2", "caf\xe9 'q' = 2\nkeep_this_line()\n"},
+		{"typographic quotes at the end", "caf\xe9\xe9 x = “a”", `x = "a"`, `x = "b"`, "caf\xe9\xe9 x = \"b\""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res, got := editFile(t, c.file, map[string]any{"old_string": c.old, "new_string": c.nw})
+			if res.IsError || got != c.want {
+				t.Fatalf("error=%v %q\nfile %q, want %q", res.IsError, res.Content, got, c.want)
+			}
+		})
+	}
+}
