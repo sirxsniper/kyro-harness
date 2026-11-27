@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
@@ -529,5 +530,49 @@ func TestCompactionCarriesACommandsRequestEveryTime(t *testing.T) {
 	}
 	if heads < 2 {
 		t.Fatalf("the long turn must be compacted more than once here: %d", heads)
+	}
+}
+
+// A small window and a long system prompt (project instructions) leave the
+// plain-text summary no room by the sum; it still gets a part of the window
+// and never fails.
+func TestCompactSmallWindowLongSystemPrompt(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeSized(t, nil, &seen)
+	defer srv.Close()
+	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	a.SetContextLimit(8192)
+	a.cfg.System = strings.Repeat("Project rule: keep it tidy. ", 450) // 12.6k characters
+	big := strings.Repeat("row of data ", 900)                        // 10.8k characters
+	a.msgs = []provider.Message{
+		{Role: "user", Content: "first"},
+		{Role: "assistant", Content: big},
+		{Role: "user", Content: "second"},
+		{Role: "assistant", Content: big},
+		{Role: "user", Content: "third"},
+		{Role: "assistant", Content: "ok"},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("Compact panicked: %v", r)
+		}
+	}()
+	if err := a.Compact(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) == 0 {
+		t.Fatal("no summary was asked for")
+	}
+}
+
+// fitTokens given no budget at all keeps the end of the last message.
+func TestFitTokensWithNoBudget(t *testing.T) {
+	msgs := []provider.Message{{Role: "user", Content: "start " + strings.Repeat("é", 4000) + " end"}}
+	for _, b := range []int{-500, 0, 1} {
+		out := fitTokens(msgs, b)
+		s := fmt.Sprint(out[0].Content)
+		if len(out) != 1 || !strings.HasSuffix(s, " end") || strings.Contains(s, "start") || !utf8.ValidString(s) {
+			t.Fatalf("budget %d: %d messages, %.40q", b, len(out), s)
+		}
 	}
 }

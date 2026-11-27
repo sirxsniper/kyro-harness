@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
@@ -355,10 +356,14 @@ func requestText(m provider.Message) string {
 	return strings.TrimSpace(session.StripNotes(session.FlatText(m.Content)))
 }
 
+// minFitTokens is the least fitTokens keeps, whatever budget it is given.
+const minFitTokens = 256
+
 // fitTokens keeps the latest messages that fit in budget tokens; what is
 // left out at the start is replaced by a note. A summary request must never
 // be larger than the window it is meant to free.
 func fitTokens(msgs []provider.Message, budget int) []provider.Message {
+	budget = max(budget, minFitTokens)
 	total := 0
 	for _, m := range msgs {
 		total += estTokens(msgChars(m))
@@ -380,7 +385,11 @@ func fitTokens(msgs []provider.Message, budget int) []provider.Message {
 		last := msgs[len(msgs)-1]
 		s := fmt.Sprint(last.Content)
 		if keep := budget * 35 / 10; keep < len(s) {
-			last.Content = "[…]\n" + s[len(s)-keep:]
+			from := len(s) - keep
+			for from < len(s) && !utf8.RuneStart(s[from]) {
+				from++ // never start inside a character
+			}
+			last.Content = "[…]\n" + s[from:]
 		}
 		return []provider.Message{last}
 	}
@@ -647,7 +656,9 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 		}
 		a.cfg.Log.Event("compact_fallback", map[string]any{"error": fmt.Sprint(err)})
 	}
-	budget := w - summaryRoom - estTokens(len(system)) - 1024 // room for the summary itself
+	// Room for the summary itself. A small window or a long system prompt
+	// leaves little or none: the conversation still gets a part of it.
+	budget := max(w-summaryRoom-estTokens(len(system))-1024, w/8)
 	a.mu.Lock()
 	if a.charsPer > 0 { // fitTokens counts 3.5 characters a token; this text may differ
 		budget = int(float64(budget) * a.charsPer / 3.5)
