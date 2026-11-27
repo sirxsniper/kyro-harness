@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/fix.png" alt="Kyro fixing a bug: reading the file, editing it with a red and green diff, running the checks and reporting it verified" width="900">
+  <img src="docs/screenshots/fix.png" alt="Kyro fixing a bug: reading the file, editing it with a red and green diff, running the checks and reporting them passed" width="900">
 </p>
 
 ## Why Kyro
@@ -34,8 +34,8 @@ Built first for Qwen3.8-Flash-Next and Qwen3.8-27B. Kyro speaks their own tool-c
 </td>
 <td width="50%" valign="top">
 
-**Done means verified**<br>
-Nothing is called done until the project's checks pass after the last change, plus a screenshot when a changed file draws a screen. If nothing can be checked, Kyro says so plainly.
+**Kyro checks its own work**<br>
+When a change is finished, Kyro runs the project's checks itself and the turn ends with ✓ Checked; a failure goes back to the model to fix. If there is nothing it can run, it says so plainly.
 
 </td>
 </tr>
@@ -43,7 +43,7 @@ Nothing is called done until the project's checks pass after the last change, pl
 <td valign="top">
 
 **You choose the freedom**<br>
-Ask before every change, Auto with a free hand that still stops before anything risky, or Bypass that never asks. Disasters are blocked in every mode, and every turn is snapshotted.
+Ask before every change, Auto with a free hand that still stops before anything risky, or Bypass that never asks. Disasters are blocked (only Bypass can be set to allow them), and with git installed every turn is snapshotted.
 
 </td>
 <td valign="top">
@@ -120,7 +120,7 @@ The [install guide](docs/install.md) has each system step by step, a ten-minute 
 <td><img src="docs/screenshots/context.png" alt="What fills the context window"></td>
 </tr>
 <tr>
-<td align="center"><sub>Every setting is changed inside Kyro with <code>/settings</code>. No files to edit.</sub></td>
+<td align="center"><sub>Almost every setting is changed inside Kyro with <code>/settings</code>.</sub></td>
 <td align="center"><sub><code>/context</code> shows what fills the window, and when it compacts.</sub></td>
 </tr>
 </table>
@@ -152,6 +152,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `session_search` | Finds words in this project's earlier sessions, when you refer to earlier work. | helper |
 | `save_memory` | Remembers one fact about the project or you for later sessions, or changes or forgets one by its id. Every save, change and deletion shows in the conversation. | helper |
 | `skill` | Loads a skill's instructions when a task needs them (when skills are installed). | helper |
+| `mcp_search`, `mcp_call` | Find and run the tools of MCP servers that are not in the model's list (see MCP tools on demand). | helper |
 | `server__tool` | Every tool of every connected MCP server. Tools the server marks read-only never ask; the others ask, in Auto too. | MCP |
 
 ## Commands
@@ -175,7 +176,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | Command | What it does |
 | --- | --- |
 | `/settings` | Every setting, changed right there. |
-| `/model` | Switches the model, or sets the vision and subagent models. |
+| `/model` | Switches the main model; `/model vision` sets the vision model. The subagent model is in /settings. |
 | `/mode` | Ask, Auto or Bypass. |
 | `/effort` | The reasoning level, from the model's own list. |
 | `/agents` | How many subagents may run at once (two by default; 0 and the main agent does every workflow step itself). |
@@ -191,25 +192,26 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/btw` | A side question about the conversation, answered apart and kept out of it; it can be asked while Kyro works. |
 | `/skill:<name>` | Sends the message with that skill's instructions, so the model follows it without being asked to look it up. |
 | `/new` | Starts a clean session. |
-| `/reload` | Loads skills, plugins, commands, guides, hooks, MCP servers, the project's notes, memory and permission rules again, and says what changed. The conversation goes on. |
+| `/reload` | Loads skills, plugins, commands, guides, hooks, MCP servers, your own agents, keybindings, the project's notes, memory and permission rules again, and says what changed. The conversation goes on. |
 | `/export` | Saves the conversation as Markdown; `/export html` as a page that opens in any browser, tool calls folded, dark and light. |
 | `/search` | Finds words in this conversation and shows the message again. Each of your messages also carries a prompt mark, so Windows Terminal, iTerm2, WezTerm and kitty jump between them with their own keys. |
 | `/memory` | What Kyro remembers about this project and you: add a memory, change one or delete one. The model sees the change at once. |
 | `/jobs`, `/mcp`, `/skills`, `/hooks`, `/plugins` | What is loaded and running. `/jobs stop 3` stops one job or agent, `/jobs stop all` every one running. |
 | `/help` | Keys and commands. |
-| `/hotkeys` | Every key and what it does. Change them in `~/.kyro/keybindings.json`, for example `{"editor": "ctrl+e", "copy_reply": "ctrl+y"}`; `/reload` applies them. |
+| `/exit` | Quits (also `/quit`). |
+| `/hotkeys` | The keys you can change, and how. Change them in `~/.kyro/keybindings.json`, for example `{"editor": "ctrl+e", "copy_reply": "ctrl+y"}` (a key bound there loses its own use in the input box); `/reload` applies them. |
 
 ## Keys
 
 | Key | Does |
 | --- | --- |
 | `enter` | Sends the message. While Kyro works, it reads it at its next step. |
-| `alt+enter`, `ctrl+j` | A new line. |
+| `ctrl+j`, `alt+enter` | A new line. (Windows Terminal uses alt+enter for full screen: use ctrl+j there.) |
 | `tab` | Completes a command or a file name. On an empty input, opens the work view. While Kyro works, keeps what you typed for after this turn. |
 | `shift+tab` | Cycles Ask → Auto → Bypass. |
 | `@` | Attaches a file: text up to 200 KB, pictures as images. `@main.go#20-45` attaches only those lines. |
 | `!command` | Runs a shell command yourself; Kyro sees the command and its output. `!!command` keeps the output from Kyro. |
-| `ctrl+v` | Attaches a picture from the clipboard. Dropping a picture on the terminal works too. |
+| `ctrl+v` | Attaches a picture from the clipboard (macOS and Linux). Dropping a picture on the terminal works everywhere. |
 | `esc` | Stops Kyro. |
 | `esc esc` | Goes back to before an earlier message. |
 | `ctrl+t` | Shows the last thinking in full. |
@@ -218,7 +220,8 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `ctrl+g` | Writes the message in your own editor (`$VISUAL`, `$EDITOR`, or Notepad on Windows). |
 | `alt+↑` | Takes back what you sent while Kyro works and it has not read yet. |
 | `up`, `down` | Earlier messages. |
-| `ctrl+c` twice | Quits. |
+| `ctrl+c` | Clears what you typed; twice on an empty box quits. `ctrl+d` on an empty box quits too. |
+| `→` | On an empty box, writes in the suggested next message. |
 
 ## Permission modes
 
@@ -232,7 +235,7 @@ Kyro's own scratch folder (`$KYRO_TMP`, given to every command) is throwaway spa
 
 "Yes, and don't ask again" remembers the kind of action for this project, and says so: deleting files inside the project, `git push`, `kill`, editing files. A delete outside the project, a secret or anything worse still asks. `/settings` → Permission rules lists them in words and removes them.
 
-Disasters such as `rm -rf /` or wiping a disk are blocked in every mode. Shell commands are parsed, not pattern-matched, so a risky command cannot hide inside a pipe, a subshell or a `bash -c`. Every turn is snapshotted: `/undo` restores the last turn's files and `/rewind` goes back to before any earlier message.
+Disasters such as `rm -rf /` or wiping a disk are blocked in every mode (in Bypass, /settings can turn the block off). Shell commands are parsed, not pattern-matched, so a risky command cannot hide inside a pipe, a subshell or a `bash -c`. With git installed, every turn is snapshotted (not in the home folder, a disk's top or a folder of more than 30,000 files): `/undo` restores the last turn's files and `/rewind` goes back to before any earlier message.
 
 The first time Kyro opens a folder it asks whether you trust it. Until you do, the folder's own instructions, commands, MCP servers and hooks are left alone.
 
@@ -438,7 +441,7 @@ changelog/
 | `kyro` | Starts in the current folder. |
 | `kyro -C <folder>` | Starts in another folder. |
 | `kyro --continue`, `-c` | Reopens the last session here, with its conversation on screen. |
-| `kyro --resume` | Picks an earlier session. |
+| `kyro --resume` | Picks an earlier session from a list. |
 | `kyro sessions` | Lists the sessions in this folder. |
 | `kyro -p "task"` | Runs one task without the screen. Add `--output json` for a result to read, or `--output stream-json` for its events as JSON lines while it runs. Exits with 2 when the project's checks fail, 3 when the server refused it for a weekly limit. |
 | `kyro --rpc` | For editors and programs: JSON commands on stdin (`prompt`, `steer`, `abort`, `compact`, `new`, `get_messages`, `get_state`, and answers to `ask` and `permission` events), events on stdout. |
@@ -456,7 +459,7 @@ changelog/
 
 ## Files
 
-You never need to open these: `/settings` changes everything. They are listed for reference.
+`/settings` changes most of what is in them; MCP servers, hooks, formatters and keybindings are set in the files.
 
 | Where | What |
 | --- | --- |
@@ -469,6 +472,12 @@ You never need to open these: `/settings` changes everything. They are listed fo
 | `~/.kyro/guides/` | Your guides for every project. |
 | `~/.kyro/plugins/`, `.kyro/plugins/` | Your plugins and the project's. |
 | `~/.kyro/sessions/`, `memory/`, `snapshots/` | Session logs, memory notes and undo snapshots. |
+| `~/.kyro/agents/`, `.kyro/agents/` | Your own agents and the project's. |
+| `~/.kyro/commands/`, `~/.kyro/skills/` | Your commands and skills for every project. |
+| `~/.kyro/keybindings.json` | Your own keys (`/hotkeys`). |
+| `~/.kyro/keys.json` | API keys, where there is no system key store (Windows, or Linux without `secret-tool`); readable only by you. |
+| `~/.kyro/trusted.json`, `~/.kyro/approvals/` | Trusted folders and approved plans. |
+| `.kyro/plans/`, `.kyro/checks/` | Plans from /plan and workflows, and the check scripts they made. |
 
 ## Measured
 
@@ -477,7 +486,7 @@ You never need to open these: `/settings` changes everything. They are listed fo
 | Start-up (`kyro version`) | 2.4 ms | under 50 ms |
 | Start screen, model connected | 21 ms | under 50 ms |
 | Idle memory | 16 MB | under 40 MB |
-| Eval bench | 25 of 25 tasks | |
+| Eval bench | 29 of 29 tasks | |
 
 `kyro bench` runs Kyro on 29 small tasks that a script can check (bug fixes in Go and Python, features, refactors, tests, shell chores, questions, a needle in a large codebase, the done gate, Auto's safety, and four that tempt the mistakes guidance catches), so any change to Kyro shows up as a number. `--guides off` runs it without guidance, to compare. See [docs/bench.md](docs/bench.md).
 

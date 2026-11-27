@@ -57,7 +57,7 @@ curl -fsSL -H "Authorization: Bearer $(gh auth token)" -H "Accept: application/v
 
 Open a new terminal, then run `kyro version` and `kyro doctor`.
 
-Optional extras: `ripgrep` for faster search, Chromium or Chrome for screenshots, and `secret-tool` (package `libsecret-tools`) so API keys are kept in the system key store. Without it, put keys in environment variables.
+Optional extras: `ripgrep` for faster search, Chromium or Chrome for screenshots, and `secret-tool` (package `libsecret-tools`) so API keys are kept in the system key store. Without it, keys you type into Kyro go to `~/.kyro/keys.json`, readable only by you (environment variables work too).
 
 ## Windows
 
@@ -69,13 +69,14 @@ irm -Headers @{Authorization="Bearer $(gh auth token)"; Accept="application/vnd.
 
 Open a new Windows Terminal tab, then run `kyro version` and `kyro doctor`.
 
-Use Windows Terminal rather than the old console window. With [Git for Windows](https://git-scm.com/download/win) installed, Kyro runs commands in Git Bash; without it, in PowerShell. On Windows, API keys are read from environment variables.
+Use Windows Terminal rather than the old console window, and install [Git for Windows](https://git-scm.com/download/win) (`winget install --id Git.Git`): Kyro then runs commands in Git Bash, and `/undo`, `/redo` and `/rewind` work (they need git). Without it, commands run in Windows PowerShell and there is no undo. Keys you type into Kyro are kept in `%USERPROFILE%\.kyro\keys.json`, readable only by your account. In Windows Terminal, alt+enter is full screen: use ctrl+j for a new line in a message.
 
 ## First run
 
 1. Open a terminal in a project folder and type `kyro`.
 2. Say yes to trusting the folder.
-3. Connect your model server. Servers already running on your machine are found for you. Otherwise choose **Add a server**, then enter its address (for example `http://10.0.0.20:8080/v1`) and its key if it needs one. Kyro reads the model's context window, longest reply, picture support and reasoning levels from the server.
+3. Connect your model server. Servers already running on your machine are found for you. Otherwise pick **Kyro** (your Kyro console), **A cloud provider**, **An open-source server** or **Any server by address**, then enter its address (for example `http://10.0.0.20:8080/v1`) and its key if it needs one. Kyro reads the model's context window, longest reply, picture support and reasoning levels from the server.
+4. Pick the mode to start in: Ask, Auto or Bypass (Shift+Tab changes it any time).
 
 You land on the start screen with the model, its context window, the folder and the mode on top.
 
@@ -87,7 +88,7 @@ A ten-minute tour of the main features. Use a project in git so you can see ever
 | --- | --- |
 | `what does this project do?` | Kyro reads and searches the code without asking, then answers. |
 | Ask for a small change | In Ask mode a prompt shows exactly what will change. Allow it, and a red and green diff appears. |
-| `shift+tab`, then ask for a bug fix | Auto mode: Kyro edits, runs the checks, and ends with **Verified**. |
+| `shift+tab`, then ask for a bug fix | Auto mode: Kyro edits, then runs the project's checks itself and ends with **✓ Checked**. |
 | `esc` while it works | It stops at once. |
 | `esc` `esc` | Pick an earlier message and go back to it: files, conversation, or both. |
 | `/undo` | The last turn's files come back. |
