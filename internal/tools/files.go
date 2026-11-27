@@ -91,7 +91,7 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		if line >= offset && shown < limit && out.Len() < readMaxChars {
 			if len(t) > 2000 {
-				t = t[:2000] + " [line cut]"
+				t = cutBytes(t, 2000) + " [line cut]"
 			}
 			fmt.Fprintf(&out, "%6d\t%s\n", line+1, t)
 			shown++

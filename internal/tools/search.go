@@ -195,7 +195,7 @@ func nativeGrep(ctx context.Context, pat, base, glob string, limit int) ([]strin
 			}
 			if re.MatchString(t) {
 				if len(t) > 400 {
-					t = t[:400] + "…"
+					t = cutBytes(t, 400) + "…"
 				}
 				lines = append(lines, fmt.Sprintf("%s:%d:%s", shown, n, t))
 				if len(lines) >= limit {

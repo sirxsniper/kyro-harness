@@ -182,7 +182,7 @@ func firstLine(s string, n int) string {
 		s = s[:i] + " …"
 	}
 	if len(s) > n {
-		s = s[:n] + "…"
+		s = cutBytes(s, n) + "…"
 	}
 	return s
 }

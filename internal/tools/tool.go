@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sirxsniper/kyro-harness/internal/lsp"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
@@ -589,13 +590,36 @@ func schema(required []string, props map[string]any) map[string]any {
 
 func prop(typ, desc string) map[string]any { return map[string]any{"type": typ, "description": desc} }
 
-// Cap keeps the head and tail of long text and says how much was cut.
+// Cap keeps the head and tail of long text and says how much was cut. It
+// never cuts a character in two.
 func Cap(s string, max int) (string, bool) {
 	if len(s) <= max {
 		return s, false
 	}
-	head := max * 2 / 3
-	tail := max - head
-	cut := len(s) - head - tail
-	return s[:head] + fmt.Sprintf("\n\n[… %d characters cut …]\n\n", cut) + s[len(s)-tail:], true
+	head := runeStart(s, max*2/3)
+	tail := len(s) - (max - max*2/3)
+	for k := 1; k < utf8.UTFMax && tail < len(s) && !utf8.RuneStart(s[tail]); k++ {
+		tail++
+	}
+	return s[:head] + fmt.Sprintf("\n\n[… %d characters cut …]\n\n", tail-head) + s[tail:], true
+}
+
+// cutBytes is the start of s at most n bytes long, without cutting a
+// character in two.
+func cutBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:runeStart(s, n)]
+}
+
+// runeStart is i, or where the character that s[i] is part of starts.
+// Bytes that are not valid UTF-8 are cut anywhere.
+func runeStart(s string, i int) int {
+	for j := i; j >= 0 && j > i-utf8.UTFMax; j-- {
+		if utf8.RuneStart(s[j]) {
+			return j
+		}
+	}
+	return i
 }
