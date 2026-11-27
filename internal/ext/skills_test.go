@@ -39,7 +39,7 @@ func TestFindSkills(t *testing.T) {
 		names = append(names, s.Name)
 		byName[s.Name] = s
 	}
-	if strings.Join(names, ",") != "badname,create-guide,create-plugin,create-skill,deploy,folded,git,nofront,quoted,release,shared" {
+	if strings.Join(names, ",") != "badname,create-agent,create-command,create-guide,create-plugin,create-skill,deploy,folded,git,nofront,quoted,release,shared" {
 		t.Fatalf("skills = %v", names)
 	}
 	if s := byName["shared"]; s.Source != "project" || s.Description != "The project's version." {
@@ -59,10 +59,10 @@ func TestFindSkills(t *testing.T) {
 	}
 
 	// Untrusted folder: no project directory, only the user's skills.
-	if n := len(FindSkills(user, "")); n != 10 { // the user's six and the four built-in ones
+	if n := len(FindSkills(user, "")); n != 12 { // the user's six and the six built-in ones
 		t.Fatalf("user only: %d skills", n)
 	}
-	if got := FindSkills(filepath.Join(user, "missing"), ""); len(got) != 4 || got[0].Source != "built-in" || got[3].Source != "built-in" {
+	if got := FindSkills(filepath.Join(user, "missing"), ""); len(got) != 6 || got[0].Source != "built-in" || got[5].Source != "built-in" {
 		t.Fatal("a missing folder adds no skills to the built-in ones")
 	}
 }

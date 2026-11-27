@@ -9,11 +9,11 @@ A skill teaches you how to do one kind of task the way this user or project want
 
 ## Where it goes
 
-- `.kyro/skills/<name>/SKILL.md` in the project: this repository's conventions. Used once the folder is trusted.
+- `.kyro/skills/<name>/SKILL.md` in the project: this repository's conventions. Used once the folder is trusted. (Skills in a project's shared `.agents/skills` load too.)
 - `~/.kyro/skills/<name>/SKILL.md`: the user's own habits, in every project.
 - `<plugin>/skills/<name>/SKILL.md`: inside a plugin, when the skill belongs with commands, hooks or servers that are installed and shared together (load `create-plugin` for the rest of it).
 
-Pick the one the request implies and ask only when it is really unclear. `<name>` is short kebab-case and matches the `name` field. A project skill replaces a user skill of the same name, and either replaces a built-in one.
+Pick the one the request implies and ask only when it is really unclear. The user is asked before you write the file. `<name>` is short kebab-case and matches the `name` field. A project skill replaces a user skill of the same name, and either replaces a built-in one.
 
 ## The file
 
@@ -33,7 +33,7 @@ description: <what it does, and when to use it>
 - Start from how the user really works: read the code, configs, recent commits and docs that show it, and what they said; ask about what is missing. A skill that captures real conventions beats a generic one.
 - Give the goal and the reason behind each rule, so the model can handle cases the skill did not foresee. "Keep the changelog newest first so a release reads from the top" carries further than a bare "ALWAYS".
 - Give the decisions and the order that matters, not keystrokes. Say how to prove it worked: the commands `verify` should run, what to look for in a screenshot.
-- Fit Kyro's way of working: `todo_write` for a few steps or `workflow` for bigger work, `run_shell_command` for builds and scripts (background for servers), `verify` before anything is called done, `ask_user` for choices only the user can make.
+- Fit Kyro's way of working: `todo_write` for a few steps or `workflow` for bigger work, `run_shell_command` for builds and scripts (background for servers), the project's checks (Kyro runs them when a change is finished; say which commands prove the work), `ask_user` for choices only the user can make.
 - Examples show the shape of good results. Present them as examples to adapt, never as text to copy.
 - Leave out what any model already knows (how to write Go, what git is). Put in what only this user or project knows.
 - Never put secrets, keys or private hosts in a skill; name the environment variable instead.
