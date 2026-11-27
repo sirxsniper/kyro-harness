@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -55,10 +56,28 @@ func runBench(args []string) error {
 }
 
 func benchFlags(name string) (*flag.FlagSet, *string) {
-	fs := flag.NewFlagSet("kyro bench "+name, flag.ContinueOnError)
-	fs.Usage = func() { fmt.Fprint(fs.Output(), benchUsage) }
+	fs := newBenchFlagSet(name)
 	dir := fs.String("dir", "bench", "folder holding tasks/ and results/")
 	return fs, dir
+}
+
+// newBenchFlagSet is a flag set that reports nothing itself: benchFlagError
+// says what went wrong, once.
+func newBenchFlagSet(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet("kyro bench "+name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+	return fs
+}
+
+// benchFlagError turns a flag error into the command's result: -h shows the
+// usage and ends well, anything else is an error (a non-zero exit).
+func benchFlagError(err error) error {
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Print(benchUsage)
+		return nil
+	}
+	return fmt.Errorf("%v (kyro bench help lists the options)", err)
 }
 
 // parseInterspersed lets options come before or after the plain arguments.
@@ -96,7 +115,7 @@ func benchRun(args []string) error {
 	effort := fs.String("effort", "", "reasoning effort (default: the setting)")
 	guides := fs.String("guides", "on", "guidance notes: on, or off to compare runs without them")
 	if _, err := parseInterspersed(fs, args); err != nil {
-		return nil
+		return benchFlagError(err)
 	}
 	all, err := bench.LoadTasks(filepath.Join(*dir, "tasks"))
 	if err != nil {
@@ -192,7 +211,7 @@ func benchRun(args []string) error {
 func benchList(args []string) error {
 	fs, dir := benchFlags("list")
 	if _, err := parseInterspersed(fs, args); err != nil {
-		return nil
+		return benchFlagError(err)
 	}
 	tasks, err := bench.LoadTasks(filepath.Join(*dir, "tasks"))
 	if err != nil {
@@ -217,7 +236,7 @@ func benchReport(args []string) error {
 	fs, dir := benchFlags("report")
 	rest, err := parseInterspersed(fs, args)
 	if err != nil {
-		return nil
+		return benchFlagError(err)
 	}
 	resultsDir := filepath.Join(*dir, "results")
 	var path string
@@ -246,14 +265,14 @@ func benchReport(args []string) error {
 }
 
 func benchSpeed(args []string) error {
-	fs := flag.NewFlagSet("kyro bench speed", flag.ContinueOnError)
+	fs := newBenchFlagSet("speed")
 	runs := fs.Int("runs", 20, "start-up runs")
 	asJSON := fs.Bool("json", false, "print the measurements as JSON")
 	noModel := fs.Bool("no-model", false, "do not ask the model for the prompt size")
 	modelFlag := fs.String("model", "", "model to count the prompt with")
 	work := fs.String("work", "", "folder for temporary files")
 	if err := fs.Parse(args); err != nil {
-		return nil
+		return benchFlagError(err)
 	}
 	exe, err := os.Executable()
 	if err != nil {

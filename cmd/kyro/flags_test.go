@@ -30,6 +30,29 @@ func TestParseFlags(t *testing.T) {
 	if f, err := parseFlags([]string{"-C", "x", "-h"}); err != nil || f.command == nil {
 		t.Fatalf("-h after a flag shows the help: %v", err)
 	}
+	// Without quotes, every word after -p is the task.
+	f, err = parseFlags([]string{"--mode", "auto", "-p", "fix", "the", "bug"})
+	if err != nil || f.prompt != "fix the bug" || f.mode != "auto" {
+		t.Fatalf("-p without quotes: %+v %v", f, err)
+	}
+	// An option after such words is refused, not taken as part of the task.
+	_, err = parseFlags([]string{"-p", "fix", "the", "bug", "--output", "json"})
+	if err == nil || !strings.Contains(err.Error(), `kyro -p "fix the bug" --output json`) {
+		t.Fatalf("an option after the words: %v", err)
+	}
+}
+
+// A mistyped bench option ends with an error (a non-zero exit), not
+// silently; -h shows the usage.
+func TestBenchFlagErrors(t *testing.T) {
+	for _, args := range [][]string{{"run", "--tsks", "a"}, {"list", "--bogus"}, {"report", "--nope"}, {"speed", "--runz", "3"}} {
+		if err := runBench(args); err == nil || !strings.Contains(err.Error(), "kyro bench help") {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+	if err := runBench([]string{"list", "-h"}); err != nil {
+		t.Fatalf("-h: %v", err)
+	}
 }
 
 func TestKeyState(t *testing.T) {

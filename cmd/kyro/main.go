@@ -96,12 +96,22 @@ func parseFlags(args []string) (*startFlags, error) {
 		}
 		return nil, fmt.Errorf("%v (kyro help lists the options)", err)
 	}
-	if f.prompt == "" && fs.NArg() > 0 {
+	switch {
+	case f.prompt == "" && fs.NArg() > 0:
 		if cmd, ok := subcommand(fs.Arg(0), fs.Args()[1:]); ok {
 			f.command = cmd
 		} else {
 			f.prompt = strings.Join(fs.Args(), " ")
 		}
+	case fs.NArg() > 0: // kyro -p fix the bug: the words after the first are the task too
+		words := fs.Args()
+		for i, w := range words {
+			if strings.HasPrefix(w, "-") { // an option after the words: the task's end is unclear
+				task := strings.Join(append([]string{f.prompt}, words[:i]...), " ")
+				return nil, fmt.Errorf("put the task in quotes when options follow it: kyro -p %q %s", task, strings.Join(words[i:], " "))
+			}
+		}
+		f.prompt += " " + strings.Join(words, " ")
 	}
 	return f, nil
 }
