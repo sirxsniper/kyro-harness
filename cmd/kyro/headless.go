@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
-	"github.com/sirxsniper/kyro-harness/internal/lsp"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -151,14 +150,9 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		b, _ := json.MarshalIndent(out, "", "  ")
 		fmt.Println(string(b))
 		if err != nil {
-			tools.StopAllJobs() // os.Exit skips the deferred stop
-			os.Exit(1)
+			return &exitCode{code: 1, err: err, reported: true}
 		}
-		if refusedByWeek(a, ui) {
-			tools.StopAllJobs()
-			os.Exit(3)
-		}
-		return nil
+		return runEnd(a, ui.limit)
 	}
 	if ui.last != "" {
 		fmt.Println(ui.last)
@@ -166,29 +160,26 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	if err != nil {
 		return err
 	}
-	if refusedByWeek(a, ui) {
-		lsp.StopAll()
-		tools.StopAllJobs()
-		cfg.Ext.Close()
-		os.Exit(3)
-	}
-	if a.State().Unverified() && !a.HasChecks() {
-		fmt.Fprintln(os.Stderr, "  · Not checked: this folder has no build or tests to run")
-		return nil
-	}
-	if a.State().Unverified() {
+	end := runEnd(a, ui.limit)
+	switch {
+	case end != nil && end.(*exitCode).code == 2:
 		fmt.Fprintln(os.Stderr, "  ! Checks failing: the project's checks did not pass after the last change")
-		lsp.StopAll()       // os.Exit skips the deferred stop
-		tools.StopAllJobs() // and this one
-		cfg.Ext.Close()     // os.Exit skips the deferred close
-		os.Exit(2)
+	case end == nil && a.State().Unverified():
+		fmt.Fprintln(os.Stderr, "  · Not checked: this folder has no build or tests to run")
 	}
-	return nil
+	return end
 }
 
-// refusedByWeek reports a run the server refused for the weekly limit (exit
-// code 3). The week's last turn is not one: its reply is the run's answer.
-func refusedByWeek(a *agent.Agent, ui *headlessUI) bool {
-	w := a.Week()
-	return ui.limit != "" && w != nil && w.State == "closed"
+// runEnd is how a finished one-task run ends, the same for text, json and
+// stream-json: exit code 3 when the server refused it for the weekly limit,
+// 2 when the project's checks fail after the last change, else nil. kyro
+// exits with the code after everything is stopped.
+func runEnd(a *agent.Agent, limit string) error {
+	if w := a.Week(); limit != "" && w != nil && w.State == "closed" {
+		return &exitCode{code: 3, reported: true}
+	}
+	if a.State().Unverified() && a.HasChecks() {
+		return &exitCode{code: 2, reported: true}
+	}
+	return nil
 }

@@ -40,6 +40,7 @@ type jsonUI struct {
 	waiting map[string]chan string
 	text    strings.Builder
 	last    string
+	limit   string // the weekly limit notice, when the week ended or refused
 }
 
 func newJSONUI(w io.Writer, rpc bool) *jsonUI {
@@ -99,6 +100,11 @@ func (u *jsonUI) Event(e agent.Event) {
 			ev["by_kyro"] = true
 		}
 	case agent.EvNotice, agent.EvCompacted:
+		if e.Level == "limit" && e.Sub == "" {
+			u.mu.Lock()
+			u.limit = e.Text
+			u.mu.Unlock()
+		}
 		ev = map[string]any{"type": "notice", "level": e.Level, "text": e.Text}
 	case agent.EvTurnEnd:
 		ev = map[string]any{"type": "turn_end", "checks": checksWord(e.Unverified, e.NoChecks)}
@@ -176,9 +182,10 @@ func (u *jsonUI) Ask(ctx context.Context, q tools.Question) (string, error) {
 	return u.wait(ctx, "ask", map[string]any{"question": q.Text, "choices": q.Options})
 }
 
-// runStreamJSON runs one task and writes its events, then a result line.
-func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, agents []agent.CustomAgent) error {
-	ui := newJSONUI(os.Stdout, false)
+// runStreamJSON runs one task and writes its events to out, then a result
+// line. It ends with the same codes as the other outputs (see runEnd).
+func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, agents []agent.CustomAgent, out io.Writer) error {
+	ui := newJSONUI(out, false)
 	a := agent.New(cfg, ui)
 	a.SetAgents(agents)
 	if resumed != nil {
@@ -195,8 +202,17 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	if err != nil {
 		res["error"] = err.Error()
 	}
+	ui.mu.Lock()
+	limit := ui.limit
+	ui.mu.Unlock()
+	if limit != "" {
+		res["weekly_limit"] = limit
+	}
 	ui.send(res)
-	return err
+	if err != nil {
+		return &exitCode{code: 1, err: err, reported: true}
+	}
+	return runEnd(a, limit)
 }
 
 func nonEmpty(l []string) []string {

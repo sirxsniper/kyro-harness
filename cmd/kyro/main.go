@@ -107,26 +107,82 @@ func parseFlags(args []string) (*startFlags, error) {
 }
 
 func exit(err error) {
-	if err != nil && !errors.Is(err, tui.ErrCancelled) {
-		if wantJSON() { // a script asked for JSON: errors come as JSON too
-			b, _ := json.Marshal(map[string]any{"error": err.Error()})
-			fmt.Println(string(b))
-		} else {
-			tui.Say("error", err.Error())
-		}
-		os.Exit(1)
+	code, show := exitStatus(err)
+	if show {
+		reportError(os.Stdout, errorFormat(os.Args[1:]), err)
 	}
-	os.Exit(0)
+	os.Exit(code)
 }
 
-// wantJSON reports whether the command line asked for --output json.
-func wantJSON() bool {
-	for i, a := range os.Args {
-		if a == "--output=json" || a == "-output=json" || (a == "--output" || a == "-output") && i+1 < len(os.Args) && os.Args[i+1] == "json" {
-			return true
+// exitCode ends kyro with a code of its own once everything is cleaned up:
+// 2 when the project's checks fail, 3 when the server refused the run for
+// the weekly limit. reported is set when the error is already in the output
+// (the JSON result says it).
+type exitCode struct {
+	code     int
+	err      error
+	reported bool
+}
+
+func (e *exitCode) Error() string {
+	if e.err != nil {
+		return e.err.Error()
+	}
+	return fmt.Sprintf("exit code %d", e.code)
+}
+
+func (e *exitCode) Unwrap() error { return e.err }
+
+// exitStatus is the code an error ends kyro with and whether it still needs
+// to be shown.
+func exitStatus(err error) (code int, show bool) {
+	if err == nil || errors.Is(err, tui.ErrCancelled) {
+		return 0, false
+	}
+	var ec *exitCode
+	if errors.As(err, &ec) {
+		return ec.code, !ec.reported && ec.err != nil
+	}
+	return 1, true
+}
+
+// errorFormat is how the command line wants errors: "json" (--output json),
+// "events" (--output stream-json or --rpc: a line like the other events)
+// or "text".
+func errorFormat(args []string) string {
+	for i, a := range args {
+		v := ""
+		switch {
+		case a == "--rpc" || a == "-rpc" || a == "--rpc=true" || a == "-rpc=true":
+			return "events"
+		case strings.HasPrefix(a, "--output=") || strings.HasPrefix(a, "-output="):
+			_, v, _ = strings.Cut(a, "=")
+		case (a == "--output" || a == "-output") && i+1 < len(args):
+			v = args[i+1]
+		}
+		switch v {
+		case "json":
+			return "json"
+		case "stream-json":
+			return "events"
 		}
 	}
-	return false
+	return "text"
+}
+
+// reportError writes an error the way the command line asked: for a script,
+// one JSON object on one line.
+func reportError(w io.Writer, format string, err error) {
+	switch format {
+	case "json":
+		b, _ := json.Marshal(map[string]any{"error": err.Error()})
+		fmt.Fprintln(w, string(b))
+	case "events":
+		b, _ := json.Marshal(map[string]any{"type": "error", "error": err.Error()})
+		fmt.Fprintln(w, string(b))
+	default:
+		tui.Say("error", err.Error())
+	}
 }
 
 func usage() {
@@ -375,7 +431,7 @@ func run() error {
 	if headless {
 		cfg.Vision, cfg.Subagent = helpers(main)
 		if *output == "stream-json" {
-			return runStreamJSON(cfg, *prompt, resumed, customAgents)
+			return runStreamJSON(cfg, *prompt, resumed, customAgents, os.Stdout)
 		}
 		return runHeadless(cfg, *prompt, resumed, *output == "json", customAgents)
 	}
