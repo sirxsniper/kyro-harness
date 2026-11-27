@@ -28,9 +28,13 @@ type weekBox struct {
 }
 
 func (a *Agent) box() *weekBox {
-	if a.week == nil {
-		a.week = &weekBox{}
-	}
+	// Made on first use, which may come from several goroutines at once
+	// (the screen, the turn, background agents).
+	a.weekOnce.Do(func() {
+		if a.week == nil {
+			a.week = &weekBox{}
+		}
+	})
 	return a.week
 }
 

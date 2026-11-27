@@ -249,9 +249,10 @@ type Agent struct {
 	inbox   []string      // what the user wrote during the turn, unread
 	inboxCh chan struct{} // closed when something is written
 
-	guide   guidance // notes for the model (guide.go)
-	sentLen int      // messages the model has been sent (the rest are new)
-	week    *weekBox // the weekly allowance, shared with subagents (week.go)
+	guide    guidance // notes for the model (guide.go)
+	sentLen  int      // messages the model has been sent (the rest are new)
+	week     *weekBox // the weekly allowance, shared with subagents (week.go)
+	weekOnce sync.Once
 }
 
 // SetSubagents changes how many subagents may run at once (0 = off).

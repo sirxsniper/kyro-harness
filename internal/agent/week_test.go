@@ -271,3 +271,33 @@ func TestQuotaFromAnotherServer(t *testing.T) {
 		t.Fatalf("notice %q, week %+v", got, a.Week())
 	}
 }
+
+// The week is made on first use, which may come from several goroutines at
+// once: they all get the same one.
+func TestWeekBoxIsOneForEveryCaller(t *testing.T) {
+	for try := 0; try < 200; try++ {
+		a := &Agent{}
+		got := make([]*weekBox, 8)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := range got {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				<-start
+				got[i] = a.box()
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		for i, b := range got {
+			if b == nil || b != got[0] {
+				t.Fatalf("try %d: caller %d got another week", try, i)
+			}
+		}
+	}
+	a, _ := newTestAgent(t, "http://127.0.0.1:1", permission.Full, &recUI{}, true)
+	if c := a.child("explorer", &recUI{}); c.box() != a.box() {
+		t.Fatal("a subagent shares its parent's week")
+	}
+}
