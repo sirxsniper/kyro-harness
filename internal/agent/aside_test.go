@@ -13,6 +13,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 func TestAsideAnswersAndLeavesTheConversation(t *testing.T) {
@@ -123,5 +124,47 @@ func TestWholeExchanges(t *testing.T) {
 	plain := []provider.Message{{Role: "user", Content: "hi"}, {Role: "assistant", Content: "Hello."}}
 	if got := wholeExchanges(plain); len(got) != 2 {
 		t.Fatalf("a plain reply is kept: %d messages", len(got))
+	}
+}
+
+// A side question, a picture description or a compaction between turns is
+// one call: it ends its lease on the server at once, so an agent waiting
+// for its turn goes straight away.
+func TestOneOffCallsEndTheirLease(t *testing.T) {
+	old := provider.Lease
+	provider.Lease = time.Hour
+	t.Cleanup(func() { provider.Lease = old })
+	for _, what := range []string{"aside", "picture", "compact"} {
+		t.Run(what, func(t *testing.T) {
+			var seen [][]provider.Message
+			srv := fakeSized(t, nil, &seen)
+			defer srv.Close()
+			a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+			a.msgs = []provider.Message{
+				{Role: "user", Content: "first"}, {Role: "assistant", Content: strings.Repeat("a long answer ", 3000)},
+				{Role: "user", Content: "second"}, {Role: "assistant", Content: strings.Repeat("another one ", 3000)},
+				{Role: "user", Content: "third"}, {Role: "assistant", Content: "ok"},
+			}
+			var err error
+			switch what {
+			case "aside":
+				_, err = a.Aside(context.Background(), "which file?")
+			case "picture":
+				a.cfg.Vision = &Model{Provider: "fake", Client: provider.New(srv.URL, ""), Info: provider.ModelInfo{ID: "v"}}
+				_, err = a.describe(context.Background(), tools.Image{MIME: "image/png", Data: []byte{1}, Note: "shot.png"})
+			case "compact":
+				err = a.Compact(context.Background(), "")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_, err = provider.New(srv.URL, "").Complete(ctx, provider.Request{Model: "m", Messages: []provider.Message{{Role: "user", Content: "hi"}},
+				Conv: "reviewer-1", ConvLabel: "the reviewer"})
+			if err != nil {
+				t.Fatalf("the waiting agent did not go: %v", err)
+			}
+		})
 	}
 }

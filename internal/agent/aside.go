@@ -37,6 +37,9 @@ func (a *Agent) Aside(ctx context.Context, question string) (string, error) {
 		Conv:      a.convID(), ConvLabel: "a side question", Priority: true,
 	}
 	res, err := m.Client.Complete(ctx, req)
+	if !a.inTurn.Load() {
+		m.Client.TurnDone(req.Conv) // a one-off call: others need not wait out its lease
+	}
 	a.logUsage("aside", res)
 	if err != nil {
 		if ae := quotaError(err); ae != nil {

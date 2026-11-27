@@ -240,9 +240,10 @@ type Agent struct {
 
 	bg *tools.Background // shell jobs and agents running beside the conversation
 
-	turnSnap   string     // the snapshot taken before this turn, for what it changed
-	unfinished string     // why the last turn ended before the model finished: "steps", "user" or ""
-	redo       []redoStep // undos that /redo can take back, newest last
+	turnSnap   string      // the snapshot taken before this turn, for what it changed
+	unfinished string      // why the last turn ended before the model finished: "steps", "user" or ""
+	inTurn     atomic.Bool // a turn is running: it ends its lease on the server itself
+	redo       []redoStep  // undos that /redo can take back, newest last
 
 	inboxMu sync.Mutex
 	words   []string      // what the user wrote this turn (guarded by inboxMu)
@@ -575,7 +576,9 @@ func shownCommand(name, args string) string {
 }
 
 func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
+	a.inTurn.Store(true)
 	defer a.turnDone()
+	defer a.inTurn.Store(false)
 	a.unfinished = ""
 	input := in.Prompt
 	if input == "" {
@@ -1437,6 +1440,7 @@ func (a *Agent) describe(ctx context.Context, im tools.Image) (string, error) {
 	}
 	res, err := v.Client.Complete(ctx, provider.Request{Model: v.Info.ID, Messages: []provider.Message{{Role: "user", Content: parts}}, MaxTokens: v.Info.MaxOutput,
 		Conv: "vision", ConvLabel: "the picture description", Priority: a.priority()})
+	v.Client.TurnDone("vision") // a one-off call: others need not wait out its lease
 	if err != nil {
 		return "", err
 	}

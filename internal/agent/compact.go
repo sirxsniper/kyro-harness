@@ -244,6 +244,9 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	old := msgs[:cut]
 	a.ui.Event(Event{Kind: EvNotice, Text: "Compacting the context…", Level: "info"})
 	res, err := a.summarise(ctx, msgs, cut, focus)
+	if !a.inTurn.Load() {
+		a.turnDone() // asked between turns (when idle, /compact): others need not wait out its lease
+	}
 	if err != nil {
 		if ae := quotaError(err); ae != nil {
 			a.refused(ae)
