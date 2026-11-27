@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
@@ -81,5 +83,52 @@ func TestSubagentCallsAreRecorded(t *testing.T) {
 	b, _ := os.ReadFile(log.Path)
 	if !strings.Contains(string(b), `"args":{"command":"git diff --stat"}`) || !strings.Contains(string(b), `"sub":"reviewer`) {
 		t.Fatalf("the reviewer's call is not recorded:\n%s", b)
+	}
+}
+
+// A subagent that runs out of steps hands back what it had, clearly marked:
+// the main agent must know it stopped unfinished.
+func TestSubagentOutOfStepsSaysSo(t *testing.T) {
+	var seen [][]provider.Message
+	step := "Let me read a.txt next.\n" + call("read_file", map[string]string{"file_path": "a.txt"})
+	srv := fakeQwen(t, []string{step, step, step, step, step}, &seen)
+	defer srv.Close()
+	a, root := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("alpha"), 0o644)
+	a.SetSubagents(1)
+	a.SetAgents([]CustomAgent{{Name: "checker", Description: "checks", Prompt: "You check.", MaxSteps: 2}})
+	rep, err := a.spawn(context.Background(), "checker", "check a.txt and report")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(rep, "Stopped after 2 steps before finishing; what it had so far:") || !strings.Contains(rep, "Let me read a.txt next.") {
+		t.Fatalf("report of a subagent stopped at its step limit: %q", rep)
+	}
+}
+
+// One stopped by the user says so too; one that finished is passed on as
+// it wrote it.
+func TestSubagentStoppedByTheUserSaysSo(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{"Looking at it.\n" + call("run_shell_command", map[string]string{"command": "sleep 5"})}, &seen)
+	defer srv.Close()
+	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	a.SetSubagents(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	rep, err := a.spawn(ctx, "explorer", "look around")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(rep, "Stopped by the user before finishing; what it had so far:") {
+		t.Fatalf("report of a stopped subagent: %q", rep)
+	}
+	seen = nil
+	srv2 := fakeQwen(t, []string{"All good."}, &seen)
+	defer srv2.Close()
+	b, _ := newTestAgent(t, srv2.URL, permission.Full, &recUI{}, true)
+	b.SetSubagents(1)
+	if rep, err := b.spawn(context.Background(), "explorer", "look around"); err != nil || rep != "All good." {
+		t.Fatalf("a finished report: %q %v", rep, err)
 	}
 }

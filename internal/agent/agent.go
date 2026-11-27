@@ -222,16 +222,16 @@ type Agent struct {
 	subLimit int
 
 	snapWarned      bool
-	sessionStarted  bool         // session_start hooks have run
-	hookSystem      string       // what they added to the system prompt, kept when it is rebuilt
-	pendingSys      string       // the system prompt from the next fresh start; until then changes go as notes
-	sysSeen         string       // the system prompt as the model knows it, notes included
-	sysNote         string       // changes to the system prompt not told yet
-	sysDate         string       // the date the model was last told
-	noChecksSaid    bool         // the user was told this folder has no checks to run
+	sessionStarted  bool            // session_start hooks have run
+	hookSystem      string          // what they added to the system prompt, kept when it is rebuilt
+	pendingSys      string          // the system prompt from the next fresh start; until then changes go as notes
+	sysSeen         string          // the system prompt as the model knows it, notes included
+	sysNote         string          // changes to the system prompt not told yet
+	sysDate         string          // the date the model was last told
+	noChecksSaid    bool            // the user was told this folder has no checks to run
 	checksCannotRun bool            // every one of the project's checks needs a command not installed here
 	checksMissing   map[string]bool // checks whose command is not installed here: said once, then left out
-	checksKnown     atomic.Int64 // when hasChecks last looked (unix ns), and what it found
+	checksKnown     atomic.Int64    // when hasChecks last looked (unix ns), and what it found
 	checksFound     atomic.Bool
 	notes           notesWatch      // when the instruction files last changed
 	nestedSeen      map[string]bool // folders inside the project whose instructions were looked for
@@ -240,8 +240,9 @@ type Agent struct {
 
 	bg *tools.Background // shell jobs and agents running beside the conversation
 
-	turnSnap string     // the snapshot taken before this turn, for what it changed
-	redo     []redoStep // undos that /redo can take back, newest last
+	turnSnap   string     // the snapshot taken before this turn, for what it changed
+	unfinished string     // why the last turn ended before the model finished: "steps", "user" or ""
+	redo       []redoStep // undos that /redo can take back, newest last
 
 	inboxMu sync.Mutex
 	words   []string      // what the user wrote this turn (guarded by inboxMu)
@@ -571,6 +572,7 @@ func shownCommand(name, args string) string {
 
 func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 	defer a.turnDone()
+	a.unfinished = ""
 	input := in.Prompt
 	if input == "" {
 		input = in.Text
@@ -667,6 +669,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		}
 		if err != nil {
 			if ctx.Err() != nil {
+				a.unfinished = "user"
 				a.add(provider.Message{Role: "user", Content: "[Kyro] The user stopped you here."})
 				a.ui.Event(a.endEvent(false))
 				return nil
@@ -808,11 +811,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			a.attachImages(ctx, images)
 		}
 		if ctx.Err() != nil {
+			a.unfinished = "user"
 			a.add(provider.Message{Role: "user", Content: "[Kyro] The user stopped you here."})
 			a.ui.Event(a.endEvent(false))
 			return nil
 		}
 	}
+	a.unfinished = "steps"
 	if a.sub != "" { // the main agent reads its report, which says how far it got
 		a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("Stopped after %d steps, before it finished.", a.cfg.MaxSteps), Level: "warn", Sub: a.sub})
 	} else {
@@ -1573,16 +1578,31 @@ func (a *Agent) report(ctx context.Context, task string) (string, error) {
 	if err := a.turn(ctx, Input{Text: task}, true); err != nil {
 		return "", err
 	}
+	// Stopped before it finished, what it wrote last is no report: the main
+	// agent is told so.
+	why := ""
+	switch a.unfinished {
+	case "steps":
+		why = fmt.Sprintf("Stopped after %d steps before finishing", a.cfg.MaxSteps)
+	case "user":
+		why = "Stopped by the user before finishing"
+	}
 	msgs := a.Messages()
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == "assistant" {
 			if s, ok := msgs[i].Content.(string); ok && strings.TrimSpace(s) != "" {
+				if why != "" {
+					return why + "; what it had so far:\n\n" + s, nil
+				}
 				return s, nil
 			}
 		}
 	}
-	if ctx.Err() != nil {
+	switch {
+	case ctx.Err() != nil:
 		return "", ctx.Err() // stopped before it wrote one: not a failure
+	case why != "":
+		return "", errors.New(strings.ToLower(why[:1]) + why[1:] + ", with nothing written yet")
 	}
 	return "", errors.New("the subagent gave no report")
 }

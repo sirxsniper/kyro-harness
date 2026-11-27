@@ -543,7 +543,7 @@ func TestCompactSmallWindowLongSystemPrompt(t *testing.T) {
 	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
 	a.SetContextLimit(8192)
 	a.cfg.System = strings.Repeat("Project rule: keep it tidy. ", 450) // 12.6k characters
-	big := strings.Repeat("row of data ", 900)                        // 10.8k characters
+	big := strings.Repeat("row of data ", 900)                         // 10.8k characters
 	a.msgs = []provider.Message{
 		{Role: "user", Content: "first"},
 		{Role: "assistant", Content: big},
