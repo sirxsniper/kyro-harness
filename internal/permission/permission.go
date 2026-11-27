@@ -298,11 +298,15 @@ func (c *Checker) Tool(name string, args map[string]any) Verdict {
 		return c.judgeChecks(name, lines)
 	}
 	tc := c.judgeTool(name, args)
+	if (name == "write_file" || name == "edit") && tc.cat != CatKyro && tc.cat != CatKyroDelete && argsNameSecret(args) {
+		// Kyro writes the typed password itself where the model wrote its name.
+		tc.cat, tc.reason = CatSecretUse, reasonSecretUse
+	}
 	v := Verdict{Category: tc.cat, Reason: tc.reason, Detail: tc.detail}
 	switch {
 	case tc.refuse, c.matchTool(c.Rules.Deny, name, tc.ruleArg):
 		v.Decision = Deny
-	case tc.cat == CatKyro || tc.cat == CatKyroDelete: // no rule or mode lets a change through unasked
+	case tc.cat == CatKyro || tc.cat == CatKyroDelete || tc.cat == CatSecretUse: // no rule lets a change through unasked
 		v.Decision = c.modeDecision(tc.cat, false, false)
 	case c.matchTool(c.Rules.Ask, name, tc.ruleArg):
 		v.Decision = AskUser
@@ -494,6 +498,12 @@ func (c *Checker) shellLine(args map[string]any) string {
 // reKeptSecret finds a password or key the user typed into the chat, which
 // Kyro hands to the commands that name it.
 var reKeptSecret = regexp.MustCompile(`\bKYRO_SECRET_[0-9]+\b`)
+
+// argsNameSecret reports whether a tool call's arguments name a kept secret.
+func argsNameSecret(args map[string]any) bool {
+	b, _ := json.Marshal(args)
+	return reKeptSecret.Match(b)
+}
 
 // Shell judges one shell command line.
 func (c *Checker) Shell(command string) Verdict {

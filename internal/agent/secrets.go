@@ -52,7 +52,7 @@ func (a *Agent) secretsNote(text string) string {
 	if password != "" {
 		fmt.Fprintf(&b, " For a password prompt (ssh, scp, ssh-copy-id, sudo -A), put KYRO_ASKPASS=%s before the command and Kyro answers it; a new host needs -o StrictHostKeyChecking=accept-new.", password)
 	}
-	b.WriteString(" Use it only for what the user asked, and never write it into a file.")
+	b.WriteString(" Use it only for what the user asked. Put it in a file only when they ask: write its name and Kyro writes the value; a file that holds it shows the name, so keep the name when you edit there.")
 	if password != "" {
 		b.WriteString(" If it opens a machine, set up key login first: ssh-keygen -t ed25519 if there is no key in ~/.ssh, ssh-copy-id with KYRO_ASKPASS, then check that ssh -o BatchMode=yes gets in. Then tell the user it works with the key and that they should change that password, since it was typed into the chat.")
 	}

@@ -166,3 +166,13 @@ func TestAskpassAnswersOnlyPasswordQuestions(t *testing.T) {
 		t.Fatalf("only a kept secret may be given: %q", out)
 	}
 }
+
+func TestExpandPutsValuesWhereNamesAre(t *testing.T) {
+	s := NewSecrets()
+	s.Keep("password: Hunter2!x")
+	args := map[string]any{"content": "a=$KYRO_SECRET_1 b=${KYRO_SECRET_1} c=$KYRO_SECRET_9 d=$KYRO_SECRET_10", "edits": []any{map[string]any{"new_string": "$KYRO_SECRET_1"}}}
+	s.ExpandArgs(args)
+	if args["content"] != "a=Hunter2!x b=Hunter2!x c=$KYRO_SECRET_9 d=$KYRO_SECRET_10" || args["edits"].([]any)[0].(map[string]any)["new_string"] != "Hunter2!x" {
+		t.Fatalf("%#v", args)
+	}
+}

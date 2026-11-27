@@ -1350,6 +1350,11 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		a.turnDone() // the agents or the person it waits for need the server now
 	}
 	start := time.Now()
+	if name == "write_file" || name == "edit" {
+		// The model read a file holding a typed password as its name: what
+		// it writes back gets the password, never the name.
+		a.secrets().ExpandArgs(args)
+	}
 	res := tool.Run(ctx, a.env, args)
 	// A command may print a kept password (a config file it shows, a
 	// server that echoes it): the model sees its name, never the value.

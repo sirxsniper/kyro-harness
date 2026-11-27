@@ -268,6 +268,47 @@ func (s *Secrets) Scrub(text string) string {
 	return text
 }
 
+var reSecretRef = regexp.MustCompile(`\$\{?(` + SecretPrefix + `[0-9]+)\}?`)
+
+// Expand writes each kept secret's value where text names it ($NAME or
+// ${NAME}): a file the model writes or edits gets the password itself,
+// which the model saw only as its name.
+func (s *Secrets) Expand(text string) string {
+	if s == nil || !strings.Contains(text, SecretPrefix) {
+		return text
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return reSecretRef.ReplaceAllStringFunc(text, func(m string) string {
+		name := reSecretRef.FindStringSubmatch(m)[1]
+		for _, it := range s.items {
+			if it.name == name && (m == "$"+name || m == "${"+name+"}") {
+				return it.value
+			}
+		}
+		return m
+	})
+}
+
+// ExpandArgs does Expand on every text in a tool call's arguments.
+func (s *Secrets) ExpandArgs(v any) any {
+	switch x := v.(type) {
+	case string:
+		return s.Expand(x)
+	case map[string]any:
+		for k, e := range x {
+			x[k] = s.ExpandArgs(e)
+		}
+		return x
+	case []any:
+		for i, e := range x {
+			x[i] = s.ExpandArgs(e)
+		}
+		return x
+	}
+	return v
+}
+
 // EnvFor is the environment a command gets for the kept secrets it names.
 func (s *Secrets) EnvFor(command string) []string {
 	if s == nil {

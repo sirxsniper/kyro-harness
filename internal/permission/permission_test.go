@@ -817,6 +817,12 @@ func TestCommandsUsingATypedPasswordAsk(t *testing.T) {
 			}
 		}
 	}
+	if v := checker(Auto, allow).Tool("write_file", map[string]any{"file_path": ".env", "content": "DB_PASSWORD=$KYRO_SECRET_1"}); v.Decision != AskUser || v.Category != CatSecretUse {
+		t.Errorf("a file that gets a typed password asks: %+v", v)
+	}
+	if v := checker(Full, Rules{}).Tool("edit", map[string]any{"file_path": ".env", "old_string": "x", "new_string": "$KYRO_SECRET_1"}); v.Decision != Allow {
+		t.Errorf("Bypass asks nothing: %+v", v)
+	}
 	if v := checker(Full, Rules{}).Shell("KYRO_ASKPASS=KYRO_SECRET_1 ssh root@h true"); v.Decision != Allow {
 		t.Errorf("Bypass asks nothing: %+v", v)
 	}

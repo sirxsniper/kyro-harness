@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -45,5 +47,32 @@ func TestATypedPasswordNeverReachesTheModel(t *testing.T) {
 	a.Run(context.Background(), "again with $KYRO_SECRET_1")
 	if strings.Count(messagesText(bodies[len(bodies)-1]), "Kyro took 1 secret") != 1 {
 		t.Fatal("the note must be given once")
+	}
+}
+
+// A file holding the typed password reads as its name; what the model
+// writes back gets the password itself, never the name.
+func TestAFileKeepsThePasswordTheModelSawAsItsName(t *testing.T) {
+	var bodies []map[string]any
+	srv := scripted(t, [][]string{
+		{toolDelta("c1", "read_file", `{"file_path":"config.yml"}`), `{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`},
+		{toolDelta("c2", "write_file", `{"file_path":"config.yml","content":"db_password: $KYRO_SECRET_1\nhost: db2\n"}`), `{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`},
+	}, &bodies)
+	defer srv.Close()
+	a, root := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	os.WriteFile(filepath.Join(root, "config.yml"), []byte("db_password: Hunter2!x\nhost: db1\n"), 0o644)
+	if err := a.Run(context.Background(), "the db password is Hunter2!x; point config.yml at db2"); err != nil {
+		t.Fatal(err)
+	}
+	for i, b := range bodies {
+		if strings.Contains(messagesText(b), "Hunter2") {
+			t.Fatalf("call %d sent the password:\n%s", i, messagesText(b))
+		}
+	}
+	if !strings.Contains(messagesText(bodies[1]), "db_password: $KYRO_SECRET_1") {
+		t.Fatalf("the file must read with the name:\n%s", messagesText(bodies[1]))
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "config.yml")); string(b) != "db_password: Hunter2!x\nhost: db2\n" {
+		t.Fatalf("the file must keep the password: %q", b)
 	}
 }
