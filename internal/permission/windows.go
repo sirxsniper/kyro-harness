@@ -429,11 +429,21 @@ var (
 	winReads = set("get-content", "gc", "select-string", "sls")
 )
 
+// PowerShell's short aliases that are also common programs elsewhere (ri
+// is Ruby's documentation, iex Elixir's shell, gc and net other tools):
+// read as PowerShell's only on Windows, in a PowerShell or cmd script, or
+// with arguments written the Windows way.
+var winShortAliases = set("ri", "gc", "ac", "sc", "sp", "si", "ni", "mi", "rp", "cli", "clc", "iex", "icm", "sls", "spps",
+	"sasv", "spsv", "saps", "sajb", "cpi", "rni", "iwr", "irm", "start", "net", "label")
+
 // windows judges Windows commands: PowerShell's, cmd's and Windows'
 // programs. Their paths are read the Windows way (see winTarget).
 func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool) {
 	sc := cx.sc
 	raws := cl.rawArgs(args)
+	if winShortAliases[base] && hostOS != "windows" && !cl.ps && !looksWindows(strings.Join(raws, " ")) {
+		return result{}, false
+	}
 	verbIs := func(vs ...string) bool {
 		for _, r := range raws {
 			if strings.HasPrefix(r, "-") || strings.HasPrefix(r, "/") {
@@ -852,7 +862,7 @@ func (cl *classifier) cmdShell(raws []string, cx *cmdCtx) result {
 			if line == "" {
 				return result{cat: CatShell}
 			}
-			cl.parseIn(line, cx.sc)
+			cl.psScript(line, cx)
 			return result{cat: CatShell}
 		}
 		if !strings.HasPrefix(r, "/") {
@@ -860,6 +870,14 @@ func (cl *classifier) cmdShell(raws []string, cx *cmdCtx) result {
 		}
 	}
 	return cl.stdinCode(cx, true)
+}
+
+// psScript judges a PowerShell or cmd script, its names read as theirs.
+func (cl *classifier) psScript(script string, cx *cmdCtx) {
+	saved := cl.ps
+	cl.ps = true
+	cl.parseIn(script, cx.sc)
+	cl.ps = saved
 }
 
 // pwsh judges powershell and pwsh: the text after -Command (or a plain
@@ -876,7 +894,7 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 			if strings.HasSuffix(strings.ToLower(v), ".ps1") {
 				return cl.scriptRun(arg{val: v, known: true}, cx)
 			}
-			cl.parseIn(strings.Join(raws[i:], " "), cx.sc)
+			cl.psScript(strings.Join(raws[i:], " "), cx)
 			return result{cat: CatShell}
 		}
 		name := strings.ToLower(strings.TrimLeft(v, "-/"))
@@ -893,7 +911,7 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 			if rest[0] == "-" {
 				return cl.stdinCode(cx, true)
 			}
-			cl.parseIn(strings.Join(rest, " "), cx.sc)
+			cl.psScript(strings.Join(rest, " "), cx)
 			return result{cat: CatShell}
 		case name == "ex" || name == "ep" || len(name) >= 3 && strings.HasPrefix("executionpolicy", name):
 			if !hasVal {

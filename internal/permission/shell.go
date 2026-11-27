@@ -89,6 +89,7 @@ type classifier struct {
 	distrust bool
 	cdpath   bool                  // CDPATH is set: cd to a plain name may go elsewhere
 	slashed  bool                  // judging a line again with / for \ (see parse)
+	ps       bool                  // judging a PowerShell or cmd script
 	funcs    map[string]funcDef    // functions the line defines
 	aliases  map[string]string     // aliases the line defines, and the text each stands for
 	top      map[*syntax.Stmt]bool // the outer line's own statements

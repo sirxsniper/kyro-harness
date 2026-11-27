@@ -67,8 +67,6 @@ func TestWindowsCommands(t *testing.T) {
 		{`Stop-Service spooler`, CatStop},
 		{`Stop-Computer -Force`, CatStop},
 		{`Restart-Computer`, CatStop},
-		{`sc stop wuauserv`, CatStop},
-		{`net stop spooler`, CatStop},
 		{`reg delete HKCU\Software\X /f`, CatSystem},
 		{`reg add HKCU\Software\X /v y /d z`, CatSystem},
 		{`Remove-ItemProperty -Path HKCU:\Software\X -Name y`, CatSystem},
@@ -76,8 +74,6 @@ func TestWindowsCommands(t *testing.T) {
 		{`Remove-Item HKCU:\Software\X -Recurse`, CatSystem},
 		{`Set-ExecutionPolicy Unrestricted -Scope CurrentUser`, CatSystem},
 		{`Start-Process powershell -Verb RunAs`, CatSystem},
-		{`sc delete svc`, CatSystem},
-		{`net user bob secret /add`, CatSystem},
 		{`winget install foo`, CatSystem},
 		{`icacls C:\data /grant Everyone:F /T`, CatSystem},
 		{`schtasks /create /tn x /tr evil.exe /sc onlogon`, CatSystem},
@@ -108,11 +104,25 @@ func TestWindowsCommands(t *testing.T) {
 			t.Errorf("%q in Bypass: got %v %s", c.cmd, v.Decision, v.Category)
 		}
 	}
+	// sc and net are Windows' service and user tools on Windows.
+	func() {
+		saved := hostOS
+		hostOS = "windows"
+		defer func() { hostOS = saved }()
+		c := &Checker{Root: `C:\proj`, Home: `C:\Users\tester`, Mode: Auto}
+		for cmd, cat := range map[string]Category{`sc stop wuauserv`: CatStop, `net stop spooler`: CatStop, `sc delete svc`: CatSystem, `net user bob secret /add`: CatSystem} {
+			if v := c.Shell(cmd); v.Decision != AskUser || v.Category != cat {
+				t.Errorf("%q on Windows: %+v", cmd, v)
+			}
+		}
+		if v := c.Shell(`sc query`); v.Decision != Allow {
+			t.Errorf("sc query: %+v", v)
+		}
+	}()
 	for _, cmd := range []string{
 		`Get-ChildItem -Recurse`,
 		`Remove-Item build -Recurse -WhatIf`,
 		`reg query HKCU\Software\X`,
-		`sc query`,
 		`Get-Content README.md`,
 		`powershell -NoProfile -Command "Get-ChildItem"`,
 		`cmd /c dir`,
@@ -191,5 +201,25 @@ func TestWindowsPathForms(t *testing.T) {
 		if v := auto.Tool(c.tool, map[string]any{"file_path": c.path}); v.Category != c.cat {
 			t.Errorf("%s %s: got %s, want %s", c.tool, c.path, v.Category, c.cat)
 		}
+	}
+}
+
+// Short PowerShell aliases that are other programs elsewhere keep their
+// own meaning off Windows.
+func TestWindowsAliasesOffWindows(t *testing.T) {
+	onHost(t, "linux")
+	for _, cmd := range []string{`ri Array`, `iex -S mix`, `gc graph.dot`, `net ads info`} {
+		if v := checker(Auto, Rules{}).Shell(cmd); v.Decision != Allow {
+			t.Errorf("%q off Windows: %+v", cmd, v)
+		}
+	}
+	for _, cmd := range []string{`pwsh -c 'ri -r -fo build'`, `ri -r -fo $env:USERPROFILE\x`} {
+		if v := checker(Auto, Rules{}).Shell(cmd); v.Decision != AskUser {
+			t.Errorf("%q: %+v", cmd, v)
+		}
+	}
+	onHost(t, "windows")
+	if v := (&Checker{Root: `C:\proj`, Home: `C:\Users\tester`, Mode: Full}).Shell(`ri -r -fo ~`); v.Decision != Deny {
+		t.Errorf("on Windows ri is Remove-Item: %+v", v)
 	}
 }
