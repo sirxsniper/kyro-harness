@@ -17,11 +17,12 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
-// Log is one session's log file.
+// Log is one session's log file, locked while it is open (see lock.go).
 type Log struct {
 	mu   sync.Mutex
 	f    *os.File
 	Path string
+	lock *fileLock
 }
 
 type record struct {
@@ -48,17 +49,24 @@ func New(dir string) (*Log, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &Log{f: f, Path: p}, nil
+		lock, _ := takeLock(p) // a file just made is no other Kyro's
+		return &Log{f: f, Path: p, lock: lock}, nil
 	}
 }
 
-// Append continues an existing session log.
+// Append continues an existing session log. It gives ErrInUse when another
+// Kyro has the session open.
 func Append(path string) (*Log, error) {
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	lock, err := takeLock(path)
 	if err != nil {
 		return nil, err
 	}
-	return &Log{f: f, Path: path}, nil
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		lock.release()
+		return nil, err
+	}
+	return &Log{f: f, Path: path, lock: lock}, nil
 }
 
 // Message records a chat message (images are not stored).
@@ -103,17 +111,26 @@ func (l *Log) write(r record) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	b, err := json.Marshal(r)
-	if err != nil {
+	if err != nil || l.f == nil {
 		return
 	}
 	l.f.Write(append(b, '\n'))
 }
 
-// Close closes the log.
+// Close closes the log and gives back its lock; closing again does nothing.
 func (l *Log) Close() {
-	if l != nil {
-		l.f.Close()
+	if l == nil {
+		return
 	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f == nil {
+		return
+	}
+	l.f.Close()
+	l.f = nil
+	l.lock.release()
+	l.lock = nil
 }
 
 // Info describes a saved session.
@@ -129,12 +146,14 @@ type Info struct {
 // searchMax is how much of a session's text is kept for searching.
 const searchMax = 200_000
 
-// AddEvent writes an event to a saved session (a name given to it later).
+// AddEvent writes an event to a saved session (a name given to it later),
+// also one open in another Kyro: one line appended does not mix with its own.
 func AddEvent(path, kind string, data any) error {
-	l, err := Append(path)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
+	l := &Log{f: f, Path: path}
 	l.Event(kind, data)
 	l.Close()
 	return nil

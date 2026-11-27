@@ -305,10 +305,23 @@ func run() error {
 	sessDir := config.Path("sessions", slug)
 	var log *session.Log
 	var resumed []provider.Message
+	startNotice := ""
 	if *cont {
 		if list := session.List(sessDir); len(list) > 0 {
 			resumed, _ = session.Load(list[0].Path)
-			log, _ = session.Append(list[0].Path)
+			if log, err = session.Append(list[0].Path); errors.Is(err, session.ErrInUse) {
+				// Another Kyro writes to it: go on in a copy, so the two
+				// conversations do not mix in one file.
+				if log, err = session.New(sessDir); err != nil {
+					return err
+				}
+				log.Reset(resumed)
+				log.Event("fork", map[string]any{"messages": len(resumed)})
+				startNotice = "The last session is open in another Kyro window, so this one goes on in a copy of it."
+				if headless {
+					fmt.Fprintln(os.Stderr, "  · "+startNotice)
+				}
+			}
 		}
 	}
 	if log == nil {
@@ -382,7 +395,7 @@ func run() error {
 	return tui.Run(bridge, tui.Options{
 		Agent: a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
 		NotesName: notesName, MemoryCount: len(memory), MemDir: memDir, MCPCount: 1, Ext: ex,
-		Untrusted: !trusted, NeedsModel: needsModel, Locals: locals, Resumed: resumed != nil,
+		Untrusted: !trusted, NeedsModel: needsModel, Locals: locals, Resumed: resumed != nil, StartNotice: startNotice,
 		OpenResume: *resume, UpdateNotice: updateNotice(s),
 		OnTrust: func() (tui.TrustResult, error) {
 			if err := config.Trust(root); err != nil {
