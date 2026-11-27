@@ -37,7 +37,7 @@ func (s *crewServer) serve(t *testing.T) string {
 		}
 		json.NewDecoder(r.Body).Decode(&body)
 		text := "Done."
-		if len(body.Messages) > 0 && strings.Contains(fmt.Sprint(body.Messages[0].Content), "with a fresh, clean context") {
+		if len(body.Messages) > 1 && strings.Contains(fmt.Sprint(body.Messages[1].Content), "with a fresh, clean context") {
 			s.started <- struct{}{}
 			select {
 			case <-s.release:

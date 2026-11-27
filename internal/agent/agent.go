@@ -215,11 +215,13 @@ type Agent struct {
 	turnCmd   string   // the command whose limits hold this turn ("" for none)
 	sub       string   // role, for subagents
 
-	subMu    sync.Mutex
-	subSlots chan struct{}          // one token per subagent allowed to run
-	custom   map[string]CustomAgent // agents from Markdown files, by name
-	subTools map[string]bool        // a custom agent's own tools (nil: the usual ones)
-	subLimit int
+	subMu       sync.Mutex
+	subSlots    chan struct{}          // one token per subagent allowed to run
+	custom      map[string]CustomAgent // agents from Markdown files, by name
+	role        string                 // a subagent's role, sent with its task
+	rolePending string                 // instruction changes the main agent was told as notes, for a subagent's first message
+	subTools    map[string]bool        // a custom agent's own tools (nil: the usual ones)
+	subLimit    int
 
 	snapWarned      bool
 	sessionStarted  bool            // session_start hooks have run
@@ -1193,11 +1195,9 @@ func (a *Agent) mayUse(name string) bool {
 }
 
 func (a *Agent) toolDefs() []provider.ToolDef {
-	if a.sub != "" {
-		return a.reg.Defs(a.mayUse)
-	}
-	// The same list every turn keeps the server's prompt cache warm; limits
-	// are enforced when a call arrives.
+	// The same list every turn, and for subagents the main agent's own,
+	// keeps the server's prompt cache warm; limits are enforced when a call
+	// arrives.
 	return a.reg.Defs(nil)
 }
 
@@ -1244,6 +1244,11 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	}
 	if repaired {
 		a.cfg.Log.Event("args_repaired", map[string]any{"tool": name, "asked": tc.Function.Name})
+	}
+	if ok && !a.mayUse(name) && a.sub != "" {
+		reply(fmt.Sprintf("%s is not one of your tools as the %s. Yours: %s.", name, a.sub, strings.Join(a.ownTools(), ", ")))
+		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "not one of its tools", IsError: true, Sub: a.sub})
+		return nil
 	}
 	if !ok || !a.mayUse(name) {
 		reply(fmt.Sprintf("There is no tool named %q here. Use one of the tools listed.", name))
@@ -1573,8 +1578,17 @@ func (a *Agent) child(role string, ui UI) *Agent {
 	if isCustom {
 		prompt = custom.Prompt
 	}
+	// The subagent starts with the main agent's own system prompt and tool
+	// list, word for word, and gets its role in its first message: on a
+	// server that caches one conversation, the main conversation's start
+	// (instructions and tools, thousands of tokens) is then shared, and
+	// neither side reads it again when they take turns.
 	a.mu.Lock()
-	cfg.System = a.systemNowLocked() + "\n# Your role\n" + prompt
+	cfg.System = a.cfg.System
+	pending := ""
+	if a.pendingSys != "" {
+		pending = systemChanges(a.cfg.System, a.pendingSys)
+	}
 	a.mu.Unlock()
 	switch {
 	case isCustom:
@@ -1591,7 +1605,7 @@ func (a *Agent) child(role string, ui UI) *Agent {
 		state = a.state // what it changes is the main agent's work to check
 	}
 	child := &Agent{
-		cfg: cfg, ui: ui, reg: a.reg, state: state, subTools: custom.Tools,
+		cfg: cfg, ui: ui, reg: a.reg, state: state, subTools: custom.Tools, role: prompt, rolePending: pending,
 		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, week: a.box(),
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
@@ -1610,7 +1624,17 @@ func (a *Agent) report(ctx context.Context, task string) (string, error) {
 			c.Forget(a.convID())
 		}
 	}()
-	if err := a.turn(ctx, Input{Text: task}, true); err != nil {
+	in := Input{Text: task}
+	if a.role != "" {
+		var b strings.Builder
+		b.WriteString("# Your role\n" + a.role + "\n\nYour tools: " + strings.Join(a.ownTools(), ", ") + ". The others listed are not yours.\n")
+		if a.rolePending != "" {
+			b.WriteString("\n" + a.rolePending + "\n")
+		}
+		b.WriteString("\n# Your task\n" + task)
+		in.Prompt = b.String()
+	}
+	if err := a.turn(ctx, in, true); err != nil {
 		return "", err
 	}
 	// Stopped before it finished, what it wrote last is no report: the main
@@ -1959,4 +1983,15 @@ func (a *Agent) Redo() (string, error) {
 		what += " (" + plural(removed, "file") + " removed again)"
 	}
 	return what + ".", nil
+}
+
+// ownTools are the tools this agent may call, by name.
+func (a *Agent) ownTools() []string {
+	var out []string
+	for _, t := range a.reg.All() {
+		if a.mayUse(t.Name()) {
+			out = append(out, t.Name())
+		}
+	}
+	return out
 }

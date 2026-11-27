@@ -34,7 +34,7 @@ func (f *twoFaced) serve(t *testing.T) *httptest.Server {
 			Messages []provider.Message `json:"messages"`
 		}
 		json.NewDecoder(r.Body).Decode(&body)
-		isSub := strings.Contains(fmt.Sprint(body.Messages[0].Content), "# Your role")
+		isSub := len(body.Messages) > 1 && strings.Contains(fmt.Sprint(body.Messages[1].Content), "# Your role")
 		f.mu.Lock()
 		var reply string
 		var hook func(int)
@@ -180,8 +180,8 @@ func TestBackgroundReviewerReportAndReminder(t *testing.T) {
 			t.Fatalf("a background agent's own events reached the screen: %+v", e)
 		}
 	}
-	if fmt.Sprint(f.subSeen[0][1].Content) != "Review the change" {
-		t.Fatalf("the reviewer got %v", f.subSeen[0][1].Content)
+	if got := fmt.Sprint(f.subSeen[0][1].Content); !strings.HasSuffix(got, "# Your task\nReview the change") || !strings.HasPrefix(got, "# Your role\n") {
+		t.Fatalf("the reviewer got its role, then the task: %v", got)
 	}
 }
 

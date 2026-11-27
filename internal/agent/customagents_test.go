@@ -60,11 +60,11 @@ func TestCustomAgentGetsItsRoleAndTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	sub := seen[1] // the subagent's first request
-	if !strings.Contains(fmt.Sprint(sub[0].Content), "DOCS-ROLE-MARK") {
-		t.Fatalf("its role is in its system prompt: %q", sub[0].Content)
+	if fmt.Sprint(sub[0].Content) != fmt.Sprint(seen[0][0].Content) || !strings.Contains(fmt.Sprint(sub[1].Content), "DOCS-ROLE-MARK") {
+		t.Fatalf("it starts with the main system prompt and gets its role in its first message: %q", sub[1].Content)
 	}
 	refused := fmt.Sprint(seen[2][len(seen[2])-1].Content)
-	if !strings.Contains(refused, "no tool named") {
+	if !strings.Contains(refused, "not one of your tools as the docs") {
 		t.Fatalf("a tool not in its list is refused: %q", refused)
 	}
 }
