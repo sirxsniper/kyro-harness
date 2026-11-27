@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,19 +23,30 @@ const (
 	checkFailed
 	checkNone      // the project has no checks to run
 	checkNeedsShot // the checks passed; a changed screen still needs a screenshot
+	checkStopped   // the checks did not finish (Esc, or paused for the user's message): no verdict
 )
 
+// verifyPaused is how verify says it stopped its checks to let the model
+// read the user's message.
+const verifyPaused = "verify paused for your message"
+
 // autoCheck runs the project's checks after a change; when they fail, note
-// is what the model is told.
+// is what the model is told. A check whose command is not installed here is
+// said once and left out from then on; the others still run, and the
+// verdict is theirs.
 func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
-	checks := tools.ProjectChecks(a.env)
+	all := tools.ProjectChecks(a.env)
 	a.mu.Lock()
 	cannot := a.checksCannotRun
+	skip := make(map[string]bool, len(a.checksMissing))
+	for c := range a.checksMissing {
+		skip[c] = true
+	}
 	a.mu.Unlock()
 	if cannot {
 		return checkNone, "" // said once already
 	}
-	if len(checks) == 0 {
+	if len(all) == 0 {
 		a.mu.Lock()
 		said := a.noChecksSaid
 		a.noChecksSaid = true
@@ -43,31 +56,138 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 		}
 		return checkNone, ""
 	}
+	env := a.env
+	if len(skip) > 0 {
+		var run []string
+		for _, c := range all {
+			if !skip[c] {
+				run = append(run, c)
+			}
+		}
+		e := *a.env
+		e.Checks = run
+		env = &e
+	}
+	checks := tools.ProjectChecks(env)
 	summary := strings.Join(checks, " · ")
 	a.ui.Event(Event{Kind: EvToolStart, Tool: "verify", Summary: summary, Auto: true})
 	start := time.Now()
-	res := tools.Verify{}.Run(ctx, a.env, map[string]any{})
-	out := res.Content
-	if !res.IsError {
+	res := tools.Verify{}.Run(ctx, env, map[string]any{})
+	if ctx.Err() != nil || res.IsError && res.Display == verifyPaused {
+		// Stopped, not failed: nothing for the model to fix.
+		disp := res.Display
+		if ctx.Err() != nil {
+			disp = "stopped"
+		}
+		a.ui.Event(Event{Kind: EvToolEnd, Tool: "verify", Summary: summary, Display: disp, IsError: true, Auto: true})
+		a.cfg.Log.Event("auto_check", map[string]any{"checks": checks, "stopped": true, "ms": time.Since(start).Milliseconds()})
+		return checkStopped, ""
+	}
+	// Checks that could not run because their command is not here are not
+	// the model's to fix: the verdict is the others'.
+	onlyMissing := res.IsError && res.Failed > 0 && len(res.Missing) == res.Failed
+	var passed []string
+	if onlyMissing {
+		gone := map[string]bool{}
+		for _, c := range res.Missing {
+			gone[c] = true
+		}
+		for _, c := range checks {
+			if !gone[c] {
+				passed = append(passed, c)
+			}
+		}
+	}
+	out, disp, failed := res.Content, res.Display, res.IsError
+	if onlyMissing && len(passed) > 0 {
+		out, disp, failed = "", plural(len(passed), "check")+" passed", false
+	}
+	if !failed {
 		out = "" // passing: the line says it; the detail is for failures
 	}
-	a.ui.Event(Event{Kind: EvToolEnd, Tool: "verify", Summary: summary, Display: res.Display, Output: out, IsError: res.IsError, Auto: true})
-	a.cfg.Log.Event("auto_check", map[string]any{"checks": checks, "ok": !res.IsError, "ms": time.Since(start).Milliseconds()})
-	switch {
-	case res.IsError && res.Failed > 0 && len(res.Missing) == res.Failed:
-		// Nothing the model can fix: the checks' commands are not here.
+	a.ui.Event(Event{Kind: EvToolEnd, Tool: "verify", Summary: summary, Display: disp, Output: out, IsError: failed, Auto: true})
+	a.cfg.Log.Event("auto_check", map[string]any{"checks": checks, "ok": !failed, "ms": time.Since(start).Milliseconds()})
+	if res.IsError && len(res.Missing) > 0 {
+		var fresh []string // not said yet
 		a.mu.Lock()
-		a.checksCannotRun = true
+		if a.checksMissing == nil {
+			a.checksMissing = map[string]bool{}
+		}
+		for _, c := range res.Missing {
+			if !a.checksMissing[c] {
+				a.checksMissing[c] = true
+				fresh = append(fresh, c)
+			}
+		}
+		none := onlyMissing && len(passed) == 0
+		if none {
+			a.checksCannotRun = true
+		}
 		a.mu.Unlock()
-		a.checksKnown.Store(0)
-		a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: "Kyro cannot run this project's checks here: " + missingTools(res.Missing) + " not installed, so changes are not checked. Install it, or set the checks in KYRO.md's \"## Checks\"."})
-		return checkNone, ""
-	case res.IsError:
+		if none {
+			// Nothing the model can fix: the checks' commands are not here.
+			a.checksKnown.Store(0)
+			a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: "Kyro cannot run this project's checks here: " + missingTools(res.Missing) + " not installed, so changes are not checked. Install it, or set the checks in KYRO.md's \"## Checks\"."})
+			return checkNone, ""
+		}
+		if len(fresh) > 0 {
+			what, left := "one of this project's checks", "it is"
+			if len(fresh) > 1 {
+				what, left = fmt.Sprintf("%d of this project's checks", len(fresh)), "they are"
+			}
+			a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: "Kyro cannot run " + what + " here: " + missingTools(fresh) + " not installed, so " + left + " left out and the others decide. Install it, or set the checks in KYRO.md's \"## Checks\"."})
+		}
+	}
+	if onlyMissing {
+		// The checks that ran all passed: that is the verdict.
+		tree := ""
+		if a.env.Tree != nil {
+			tree = a.env.Tree()
+		}
+		a.state.RecordChecks(true, tree, passedProof(passed))
+	}
+	switch {
+	case failed:
 		return checkFailed, "[Kyro] Kyro ran the project's checks after your change, and they failed:\n\n" + res.Content + "\n\nFix the cause, then finish: Kyro runs them again."
 	case a.state.Unverified() && a.state.UIChanged():
 		return checkNeedsShot, "[Kyro] The project's checks pass. A file you changed draws a screen: take a screenshot of it (screenshot tool) and look at it before finishing."
 	}
 	return checkPassed, ""
+}
+
+// passedProof is the short proof that checks passed, as verify leaves it:
+// the check itself when it reads at a glance, else how many passed.
+func passedProof(passed []string) string {
+	example := ""
+	for _, p := range passed {
+		if p = strings.TrimSpace(p); len(p) <= 48 && !strings.ContainsAny(p, "\n;|$`'\"") {
+			example = p
+			break
+		}
+	}
+	switch {
+	case len(passed) == 1 && example != "":
+		return example + " passed"
+	case len(passed) == 1:
+		return "1 check passed"
+	case example == "":
+		return fmt.Sprintf("%d checks passed", len(passed))
+	}
+	return fmt.Sprintf("%d checks passed (%s and %d more)", len(passed), example, len(passed)-1)
+}
+
+// setChecksLocked takes the project's checks as KYRO.md now lists them.
+// What was learnt about the old ones (a command not installed) is
+// forgotten. Call with a.mu held.
+func (a *Agent) setChecksLocked(checks []string) {
+	if slices.Equal(checks, a.cfg.Checks) {
+		return
+	}
+	a.cfg.Checks = checks
+	a.env.Checks = checks
+	a.checksCannotRun = false
+	a.checksMissing = nil
+	a.checksKnown.Store(0)
 }
 
 // hasChecks reports whether the project has checks to run, looked up at

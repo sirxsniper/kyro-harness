@@ -46,9 +46,8 @@ func (a *Agent) HasModel() bool {
 func (a *Agent) UpdateProject(system string, rules permission.Rules, checks []string) {
 	a.mu.Lock()
 	a.setSystemLocked(system + a.hookSystem)
-	a.cfg.Checks = checks
+	a.setChecksLocked(checks)
 	a.mu.Unlock()
-	a.env.Checks = checks
 	a.perm.Lock()
 	a.checker.Rules.Allow = rules.Allow
 	a.checker.Rules.Ask = rules.Ask
@@ -230,7 +229,8 @@ type Agent struct {
 	sysNote         string       // changes to the system prompt not told yet
 	sysDate         string       // the date the model was last told
 	noChecksSaid    bool         // the user was told this folder has no checks to run
-	checksCannotRun bool         // the project's checks need a command not installed here
+	checksCannotRun bool            // every one of the project's checks needs a command not installed here
+	checksMissing   map[string]bool // checks whose command is not installed here: said once, then left out
 	checksKnown     atomic.Int64 // when hasChecks last looked (unix ns), and what it found
 	checksFound     atomic.Bool
 	notes           notesWatch      // when the instruction files last changed
@@ -739,6 +739,18 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 					if !shotAsked {
 						shotAsked = true
 						a.add(provider.Message{Role: "user", Content: note})
+						continue
+					}
+				case checkStopped:
+					// Stopped, not failed: the model is told nothing and no
+					// try is used. Esc ends the turn; a message from the user
+					// is read at the next step, and the checks run again
+					// when the model finishes.
+					if ctx.Err() != nil {
+						a.ui.Event(a.endEvent(false))
+						return nil
+					}
+					if a.hasUnread() {
 						continue
 					}
 				}

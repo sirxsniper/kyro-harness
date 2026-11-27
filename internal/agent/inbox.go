@@ -48,6 +48,13 @@ func (a *Agent) takeInbox() []string {
 	return out
 }
 
+// hasUnread reports whether the user wrote something the model has not read.
+func (a *Agent) hasUnread() bool {
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	return len(a.inbox) > 0
+}
+
 // userWords is what the user wrote in this turn: the message that started
 // it and what they wrote while it ran, as far as the model has read it.
 func (a *Agent) userWords() string {

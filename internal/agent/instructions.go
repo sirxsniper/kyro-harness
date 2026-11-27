@@ -137,8 +137,22 @@ func (a *Agent) refreshInstructions() {
 	sys := a.cfg.Rebuild()
 	a.mu.Lock()
 	a.setSystemLocked(sys + a.hookSystem)
+	if checks, ok := projectChecks(a.cfg.Root, sys); ok {
+		a.setChecksLocked(checks)
+	}
 	a.mu.Unlock()
 	a.cfg.Log.Event("instructions_changed", nil)
+}
+
+// projectChecks are the checks the project's instruction file lists now,
+// when that file is the one sys was built with. A folder that is not
+// trusted has its file left out of the prompt, and so of the checks too.
+func projectChecks(root, sys string) ([]string, bool) {
+	_, notes, _ := ProjectNotes(root, "")
+	if notes != "" && !strings.Contains(sys, notes) {
+		return nil, false
+	}
+	return ChecksFromNotes(notes), true
 }
 
 // nestedNotes gives the instructions of the folders inside the project
