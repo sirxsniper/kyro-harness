@@ -8,10 +8,12 @@ import (
 	"time"
 )
 
-// setProcGroup runs the command in its own process group so a timeout or
-// Esc stops everything it started.
+// setProcGroup runs the command in a session of its own: its own process
+// group, so a timeout or Esc stops everything it started, and no terminal,
+// so a program asking for a password or a yes (ssh, sudo, git) fails at once
+// instead of drawing over Kyro's screen and waiting for the time limit.
 func setProcGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // its own group, and no terminal to ask questions on
 	cmd.Cancel = func() error {
 		killGroup(cmd)
 		return nil

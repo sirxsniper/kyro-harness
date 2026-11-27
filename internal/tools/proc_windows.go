@@ -5,10 +5,17 @@ package tools
 import (
 	"os/exec"
 	"strconv"
+	"syscall"
 	"time"
 )
 
+// createNoWindow gives a console program a console of its own that is never
+// shown: a question it asks cannot draw over Kyro's screen or read the keys
+// typed into it.
+const createNoWindow = 0x08000000
+
 func setProcGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
 	cmd.Cancel = func() error {
 		killGroup(cmd)
 		return nil
