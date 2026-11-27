@@ -479,8 +479,31 @@ func TestCompactionInsideALongRequestAfterTheFirst(t *testing.T) {
 			break
 		}
 	}
-	if after == nil || !strings.Contains(fmt.Sprint(after[1].Content), "[The request being worked on, word for word]\n"+task) {
-		t.Fatalf("the request must be carried over word for word: %v", after)
+	if after == nil {
+		t.Fatal("no request followed a summary")
+	}
+	// After every summary the request is there: kept as the user wrote it
+	// while the cut was before it, carried over word for word once the cut
+	// is inside its turn; it is carried at least once here.
+	carried := false
+	summarised := false
+	for _, msgs := range seen {
+		head := fmt.Sprint(msgs[1].Content)
+		if !strings.HasPrefix(head, "[Summary of the earlier conversation]") {
+			continue
+		}
+		summarised = true
+		text := ""
+		for _, m := range msgs {
+			text += fmt.Sprint(m.Content) + "\n"
+		}
+		if !strings.Contains(text, task) {
+			t.Fatalf("a request after a summary lost the task: %q", head)
+		}
+		carried = carried || strings.Contains(head, "[The request being worked on, word for word]\n"+task)
+	}
+	if !summarised || !carried {
+		t.Fatalf("the task must be carried over word for word once the cut is inside its turn (summarised %v, carried %v)", summarised, carried)
 	}
 	if !strings.Contains(all, "MARKER-d") && !strings.Contains(all, "d-row") {
 		t.Fatal("the work must carry on after compacting")
@@ -514,22 +537,31 @@ func TestCompactionCarriesACommandsRequestEveryTime(t *testing.T) {
 	if err := a.RunInput(t.Context(), Input{Text: "/goal read the tables", Prompt: prompt}); err != nil {
 		t.Fatal(err)
 	}
-	heads := 0
+	heads := 0 // summaries cut inside the command's turn
 	for _, msgs := range seen {
 		head := fmt.Sprint(msgs[1].Content)
 		if !strings.HasPrefix(head, "[Summary of the earlier conversation]") {
 			continue
 		}
-		heads++
-		if !strings.Contains(head, "[The request being worked on, word for word]\n"+prompt) {
-			t.Fatalf("request %d lost the request being worked on: %q", heads, head)
+		text := ""
+		for _, m := range msgs {
+			text += fmt.Sprint(m.Content) + "\n"
 		}
-		if strings.Contains(head, "hi there") {
-			t.Fatalf("an earlier message was carried as the request: %q", head)
+		if !strings.Contains(text, prompt) {
+			t.Fatalf("a request after a summary lost the command's request: %q", head)
+		}
+		if strings.Contains(head, "[The request being worked on, word for word]") {
+			heads++
+			if !strings.Contains(head, "[The request being worked on, word for word]\n"+prompt) {
+				t.Fatalf("summary %d carried the wrong request: %q", heads, head)
+			}
+			if strings.Contains(head, "hi there") {
+				t.Fatalf("an earlier message was carried as the request: %q", head)
+			}
 		}
 	}
 	if heads < 2 {
-		t.Fatalf("the long turn must be compacted more than once here: %d", heads)
+		t.Fatalf("the long turn must be compacted inside itself more than once here: %d", heads)
 	}
 }
 
