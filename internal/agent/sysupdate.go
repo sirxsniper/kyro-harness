@@ -127,8 +127,15 @@ func (a *Agent) freshSystemLocked() {
 	if a.pendingSys != "" {
 		a.cfg.System = a.pendingSys
 	}
+	today := time.Now().Format(dateLayout)
+	// The prompt may have been written on an earlier day: it starts again
+	// with today's date (the Environment line's, the first), which is what
+	// the model is taken to know.
+	if loc := reDate.FindStringIndex(a.cfg.System); loc != nil {
+		a.cfg.System = a.cfg.System[:loc[0]] + "date " + today + a.cfg.System[loc[1]:]
+	}
 	a.pendingSys, a.sysSeen, a.sysNote = "", "", ""
-	a.sysDate = time.Now().Format(dateLayout)
+	a.sysDate = today
 }
 
 // systemNow is the system prompt a fresh conversation would start with.

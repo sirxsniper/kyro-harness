@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
@@ -72,5 +73,33 @@ func TestSystemChangeMidConversationIsANote(t *testing.T) {
 	}
 	if got := a.cfg.System; !strings.Contains(got, "likes spaces") {
 		t.Fatalf("after compacting, the system prompt is the new one: %q", got)
+	}
+}
+
+// After midnight, a compaction or /new starts afresh: the system prompt
+// written the day before starts again with today's date.
+func TestAFreshStartHasTodaysDate(t *testing.T) {
+	yesterday := time.Now().Add(-24 * time.Hour).Format(dateLayout)
+	today := time.Now().Format(dateLayout)
+	a := &Agent{}
+	a.cfg.System = "Environment: Linux, date " + yesterday + ", git repository: no."
+	a.msgs = []provider.Message{{Role: "user", Content: "hi"}}
+	a.sysDate = yesterday // the model was last told yesterday's date
+	a.mu.Lock()
+	a.freshSystemLocked() // compaction, /new or /resume
+	a.mu.Unlock()
+	if want := "Environment: Linux, date " + today + ", git repository: no."; a.cfg.System != want {
+		t.Fatalf("system prompt %q, want %q", a.cfg.System, want)
+	}
+	if note := a.takeSystemNote(); note != "" {
+		t.Fatalf("the prompt says the date: no note needed, got %q", note)
+	}
+	// A prompt rebuilt yesterday and waiting for the fresh start, too.
+	a.mu.Lock()
+	a.setSystemLocked("Environment: Linux, date " + yesterday + ". # Memory")
+	a.freshSystemLocked()
+	a.mu.Unlock()
+	if !strings.Contains(a.cfg.System, "date "+today+".") {
+		t.Fatalf("system prompt %q", a.cfg.System)
 	}
 }
