@@ -317,6 +317,16 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 		switch base {
 		case "eval":
 			r.cat = CatUnclear
+		case "alias":
+			r = cl.alias(args, cx)
+		case "hash":
+			if anyFlag(args, "p") {
+				r.cat = CatUnclear // runs another program under a command's name
+			}
+		case "enable":
+			if len(args) > 0 && !(len(args) == 1 && anyArg(args, "-p", "-a", "-s")) {
+				r.cat = CatUnclear // turns builtins off, or loads new ones
+			}
 		case "source", ".":
 			r = cl.source(args, cx)
 		case "trap":
@@ -1416,6 +1426,32 @@ func (cl *classifier) source(args []arg, cx *cmdCtx) result {
 	}
 	r := cl.scriptRun(args[0], cx)
 	r.secrets = true
+	return r
+}
+
+// alias judges alias definitions: one named like a command Kyro reads
+// changes what that command does later; the text it stands for is shell
+// code, judged as such.
+func (cl *classifier) alias(args []arg, cx *cmdCtx) result {
+	r := result{cat: CatShell, ro: true}
+	for _, a := range args {
+		if !a.known {
+			return result{cat: CatUnclear}
+		}
+		name, code, ok := strings.Cut(a.val, "=")
+		if !ok || strings.HasPrefix(a.val, "-") {
+			continue // prints an alias
+		}
+		r.ro = false
+		if modelled(name) {
+			r.cat = CatUnclear
+		}
+		cl.parseIn(code, cx.sc)
+		if cl.aliases == nil {
+			cl.aliases = map[string]string{}
+		}
+		cl.aliases[name] = code
+	}
 	return r
 }
 

@@ -81,12 +81,88 @@ type classifier struct {
 	// where it is.
 	distrust bool
 	cdpath   bool // CDPATH is set: cd to a plain name may go elsewhere
+	funcs    map[string]funcDef   // functions the line defines
+	aliases  map[string]string    // aliases the line defines, and the text each stands for
+	top      map[*syntax.Stmt]bool // the outer line's own statements
+	calling  map[string]bool      // functions being judged at a call, against recursion
 	// configHits counts writes to Kyro's or git's settings (see configFile),
 	// so the finding can say so.
 	configHits int
 }
 
-// input is what a command reads on standard input, when the line shows it.
+// funcDef is a function the line defines: its body runs, in the shell that
+// calls it, wherever its name is called.
+type funcDef struct {
+	src  string
+	body *syntax.Stmt
+	pos  int  // where it is defined
+	top  bool // defined by a statement of the outer line itself, which always runs
+}
+
+// callFunc judges a call of a function the line defines: its body runs
+// here, in this folder, and a cd in it moves this shell. A function defined
+// by a statement of the line before the call is the one that runs; one
+// defined elsewhere (in a branch, later) may or may not be, so a folder it
+// changes to is not known after it.
+func (cl *classifier) callFunc(name string, st *syntax.Stmt, sc *scope, piped bool) {
+	def, ok := cl.funcs[name]
+	if !ok || cl.calling[name] || cl.depth >= maxDepth {
+		return
+	}
+	if cl.calling == nil {
+		cl.calling = map[string]bool{}
+	}
+	cl.calling[name] = true
+	savedSrc, savedTemps, savedDefs, savedScan, savedLoop, savedPos := cl.src, cl.temps, cl.defs, cl.scan, cl.loop, cl.pos
+	same := def.src == cl.src
+	if !same {
+		cl.temps, cl.defs, cl.scan, cl.loop = nil, nil, nil, nil
+	}
+	cl.src = def.src
+	runs := same && def.top && def.pos < int(st.Pos().Offset())
+	c := *sc
+	cl.stmt(def.src, def.body, &c, piped)
+	cl.src, cl.temps, cl.defs, cl.scan, cl.loop, cl.pos = savedSrc, savedTemps, savedDefs, savedScan, savedLoop, savedPos
+	delete(cl.calling, name)
+	switch {
+	case runs:
+		*sc = c
+	case c != *sc:
+		sc.known = false
+	}
+}
+
+// modelled reports a command name whose meaning Kyro reads into a line: a
+// function or alias of that name changes what the line does.
+func modelled(name string) bool {
+	b := strings.ToLower(name)
+	if modelledNames[b] || roUtils[b] || nonReading[b] || leaveAny[b] || systemAny[b] || taskRunners[b] || shellNames[b] || pkgVerbs[b] != nil {
+		return true
+	}
+	if _, ok := interpreterName(b); ok {
+		return true
+	}
+	return strings.HasPrefix(b, "mkfs") || strings.HasPrefix(b, "newfs")
+}
+
+var modelledNames = set(
+	"cd", "pushd", "popd", "mktemp", "eval", "source", ".", "trap", "watch", "parallel", "script", "rm", "rmdir", "unlink",
+	"srm", "shred", "truncate", "wipefs", "find", "mv", "cp", "install", "ginstall", "touch", "mkdir", "tee", "mkfifo",
+	"ln", "dd", "sort", "uniq", "tar", "bsdtar", "gtar", "unzip", "7z", "7za", "7zr", "unrar", "cpio", "jar", "ar",
+	"gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "zstd", "unzstd", "lz4", "uncompress", "sed", "mkdosfs",
+	"mkntfs", "mkexfatfs", "diskutil", "chmod", "chown", "chgrp", "git", "curl", "wget", "scp", "rsync", "http",
+	"https", "xh", "xhs", "httpie", "gh", "docker", "podman", "nerdctl", "docker-compose", "podman-compose", "kubectl",
+	"oc", "helm", "terraform", "tofu", "terragrunt", "npm", "pnpm", "yarn", "bun", "npx", "bunx", "pip", "pip3", "uv",
+	"cargo", "twine", "flit", "hatch", "poetry", "gem", "dotnet", "go", "brew", "pacman", "yay", "paru", "pamac",
+	"dpkg", "rpm", "nix-env", "nix-channel", "nix-collect-garbage", "nix", "softwareupdate", "pipx", "crontab",
+	"defaults", "sysctl", "security", "printenv", "set", "kill", "pkill", "killall", "xkill", "skill", "fuser",
+	"shutdown", "reboot", "halt", "poweroff", "init", "telinit", "systemctl", "service", "launchctl", "pm2",
+	"supervisorctl", "tmux", "screen", "psql", "mysql", "mariadb", "sqlite3", "sqlite", "duckdb", "redis-cli",
+	"mongosh", "mongo", "sudo", "doas", "pkexec", "run0", "su", "runuser", "env", "nice", "nohup", "time", "timeout",
+	"stdbuf", "ionice", "command", "builtin", "busybox", "setsid", "chronic", "unbuffer", "exec", "caffeinate",
+	"xargs", "export", "declare", "typeset", "local", "readonly", "unset", "read", "mapfile", "readarray", "alias",
+	"unalias", "shopt", "hash", "enable", "exit", "return", "wait", "true", "false", "printf", "echo", "test", "[",
+)
 type input struct {
 	text  string   // the text itself, when known
 	known bool     // text is all of it
@@ -209,6 +285,10 @@ func (cl *classifier) parse(src string, sc *scope) {
 		}
 	}
 	if cl.depth == 0 {
+		cl.top = map[*syntax.Stmt]bool{}
+		for _, s := range f.Stmts {
+			cl.top[s] = true
+		}
 		sc := scanSets(f)
 		defs := cl.definiteVars(f, sc)
 		cl.defs = defs // a throwaway value may be built from a certain one
@@ -299,9 +379,22 @@ func (cl *classifier) stmt(src string, s *syntax.Stmt, sc *scope, piped bool) {
 			cl.stmts(src, it.Stmts, sc, piped)
 		}
 	case *syntax.FuncDecl:
+		d := text(src, s.Pos(), stmtEnd(s))
 		if forkBomb(x) {
-			d := text(src, s.Pos(), stmtEnd(s))
 			cl.add(Finding{Category: CatDisaster, Detail: d, cmdText: d})
+		}
+		if x.Name != nil {
+			name := x.Name.Value
+			if modelled(name) {
+				// A function named like a command Kyro reads (cd, mktemp,
+				// rm...) changes what that command does in the rest of the
+				// line, which Kyro judged as the real one.
+				cl.add(Finding{Category: CatUnclear, Detail: d, cmdText: d, cwd: knownCwd(sc)})
+			}
+			if cl.funcs == nil {
+				cl.funcs = map[string]funcDef{}
+			}
+			cl.funcs[name] = funcDef{src: src, body: x.Body, pos: int(s.Pos().Offset()), top: cl.top[s]}
 		}
 		c := *sc
 		cl.stmt(src, x.Body, &c, false)
@@ -658,7 +751,21 @@ func (cl *classifier) call(src string, st *syntax.Stmt, ce *syntax.CallExpr, sc 
 	if in, ok := cl.redirInput(st, sc); ok {
 		cx.in = &in
 	}
-	res := cl.command(argv(cl.cfg(sc), ce.Args), cx)
+	av := argv(cl.cfg(sc), ce.Args)
+	res := cl.command(av, cx)
+	if len(av) > 0 && av[0].known {
+		cl.callFunc(av[0].val, st, sc, piped)
+		if code, ok := cl.aliases[av[0].val]; ok && !cl.calling["alias "+av[0].val] {
+			// An alias defined earlier in the line runs its text in this
+			// shell, in place of the command.
+			if cl.calling == nil {
+				cl.calling = map[string]bool{}
+			}
+			cl.calling["alias "+av[0].val] = true
+			cl.parse(code, sc)
+			delete(cl.calling, "alias "+av[0].val)
+		}
+	}
 	if res.eff != nil {
 		f.effText = text(src, res.eff.Pos(), ce.End())
 	}

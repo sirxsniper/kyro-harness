@@ -52,7 +52,7 @@ func scanSets(f *syntax.File) setScan {
 	unsets := map[string]int{}
 	setter := map[string]bool{"read": true, "mapfile": true, "readarray": true, "getopts": true,
 		"unset": true, "declare": true, "typeset": true, "export": true, "local": true, "readonly": true, "let": true, "wait": true}
-	everything := map[string]bool{"eval": true, "source": true, ".": true, "trap": true, "alias": true, "enable": true}
+	everything := map[string]bool{"eval": true, "source": true, ".": true, "trap": true, "alias": true, "enable": true, "hash": true}
 	syntax.Walk(f, func(n syntax.Node) bool {
 		switch x := n.(type) {
 		case *syntax.Assign:
@@ -77,6 +77,11 @@ func scanSets(f *syntax.File) setScan {
 				if a.Naked && a.Value != nil && strings.HasPrefix(a.Value.Lit(), "-") && strings.ContainsAny(a.Value.Lit(), "nI") {
 					poisoned = true // a nameref, or attributes inherited from elsewhere
 				}
+			}
+		case *syntax.FuncDecl:
+			// A function named mktemp prints whatever it likes.
+			if x.Name != nil && (x.Name.Value == "mktemp" || x.Name.Value == "command" || x.Name.Value == "builtin") {
+				poisoned = true
 			}
 		case *syntax.WordIter:
 			if x.Name != nil {
@@ -152,8 +157,8 @@ func scanSets(f *syntax.File) setScan {
 
 func (cl *classifier) tempVars(sc setScan) map[string]bool {
 	sets, cands, poisoned := sc.sets, sc.cands, sc.poisoned
-	if poisoned {
-		return nil
+	if poisoned || sets["PATH"] > 0 {
+		return nil // PATH set in the line: mktemp may be any program
 	}
 	// Every place that sets the variable must set a throwaway path; then,
 	// however the line runs, it holds one of those paths or nothing.

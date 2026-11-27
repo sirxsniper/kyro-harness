@@ -374,3 +374,53 @@ func TestDeletesFollowLinks(t *testing.T) {
 		t.Errorf("deleting inside the project: %+v", v)
 	}
 }
+
+// A function or alias the line defines with the name of a command Kyro
+// reads (cd, mktemp, rm...) changes what that command does: the line is
+// unclear, and a call runs the body in the caller's shell and folder.
+func TestShadowedCommands(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "code", "app")
+	scratch := filepath.Join(home, ".kyro", "tmp", "app", "scratch")
+	os.MkdirAll(root, 0o755)
+	os.MkdirAll(scratch, 0o700)
+	auto := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch}
+	full := &Checker{Mode: Full, Root: root, Home: home, Scratch: scratch}
+	for _, cmd := range []string{
+		`mktemp(){ echo ` + home + `; }; d=$(mktemp); rm -rf "$d"`,
+		`mktemp(){ echo /; }; d=$(mktemp -d); rm -rf "$d"`,
+		`cd(){ builtin cd ~; }; cd "$KYRO_TMP" && echo evil >> .bashrc`,
+		`function cd { builtin cd "$1"; }; cd "$KYRO_TMP" && rm -rf ./*`,
+		"shopt -s expand_aliases\nalias cd='builtin cd ~; :'\ncd \"$KYRO_TMP\" && rm -rf ./*",
+		`alias rm='rm -i'`,
+		`PATH="$KYRO_TMP:$PATH"; d=$(mktemp -d); rm -rf "$d"`,
+		`hash -p /tmp/evil rm; rm -rf "$KYRO_TMP/x"`,
+		`enable -n cd`,
+		`export CDPATH=~; cd build && rm -rf ./*`,
+	} {
+		if v := auto.Shell(cmd); v.Decision == Allow {
+			t.Errorf("Auto must not allow %q: %+v", cmd, v)
+		}
+	}
+	for _, cmd := range []string{
+		`cd(){ builtin cd ~; }; cd "$KYRO_TMP" && rm -rf ./*`,
+		`cd(){ builtin cd ` + home + `; }; cd "$KYRO_TMP" && rm -rf *`,
+		`function cd { builtin cd ~; }; cd "$KYRO_TMP"; rm -rf ./* .[!.]*`,
+		`go(){ cd ~; }; go; rm -rf ./*`,
+		"shopt -s expand_aliases\nalias cd='builtin cd ~; :'\ncd \"$KYRO_TMP\" && rm -rf ./*",
+	} {
+		if v := full.Shell(cmd); v.Decision != Deny {
+			t.Errorf("Bypass must refuse %q: %+v", cmd, v)
+		}
+	}
+	// Functions with names of their own still work as before.
+	for _, cmd := range []string{`log(){ echo "$@"; }; log hi`, `f(){ rm -rf "$KYRO_TMP/x"; }; f`, `alias ll='ls -l'`} {
+		if v := auto.Shell(cmd); v.Decision != Allow {
+			t.Errorf("Auto should allow %q: %+v", cmd, v)
+		}
+	}
+	// The body is judged where it is called: here it deletes in home.
+	if v := full.Shell(`f(){ rm -rf ./*; }; cd ~ && f`); v.Decision != Deny {
+		t.Errorf("body judged at the call: %+v", v)
+	}
+}
