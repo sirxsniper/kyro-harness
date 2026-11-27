@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"encoding/base64"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -54,7 +55,18 @@ func readClipboardPNG() ([]byte, error) {
 		}
 		return parseOSAPNG(string(out))
 	case "windows":
-		return nil, errNoImage
+		// Windows PowerShell reads the clipboard's picture (a Win+Shift+S
+		// screenshot) and writes it as base64 PNG.
+		script := "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $i=[System.Windows.Forms.Clipboard]::GetImage(); if($i){$m=New-Object System.IO.MemoryStream; $i.Save($m,[System.Drawing.Imaging.ImageFormat]::Png); [Convert]::ToBase64String($m.ToArray())}"
+		out, err := run("powershell", "-NoProfile", "-STA", "-NonInteractive", "-Command", script)
+		if err != nil {
+			return nil, errNoImage
+		}
+		data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(out)))
+		if err != nil || !bytes.HasPrefix(data, pngMagic) {
+			return nil, errNoImage
+		}
+		return data, nil
 	}
 	if os.Getenv("WAYLAND_DISPLAY") != "" {
 		if _, err := exec.LookPath("wl-paste"); err == nil {

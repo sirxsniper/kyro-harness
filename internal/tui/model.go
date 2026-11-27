@@ -213,6 +213,7 @@ type model struct {
 	menuSel       int
 	menuFor       string // what was typed when menuSel was chosen
 	history       []string
+	histPath      string // where the sent messages are kept between sessions
 	histIdx       int
 	lastTool      *agent.Event
 	quitArmed     time.Time
@@ -426,6 +427,8 @@ func newModel(o Options) *model {
 	ta.KeyMap.InsertNewline = newlineBinding(userKeys)
 	ta.Focus()
 	m := &model{o: o, a: o.Agent, ta: ta, width: 100, stats: o.Agent.Stats(), histIdx: -1, guidesGiven: map[string]int{}, keys: km, userKeys: userKeys}
+	m.histPath = historyPath(o.SessionsDir)
+	m.history = loadHistory(m.histPath)
 	switch {
 	case o.Untrusted:
 		m.pick = m.trustPicker()
@@ -1172,6 +1175,10 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch m.keys.resolve(msg.String()) {
 	case "action:copy_reply":
 		return m, m.cmdCopy()
+	case "ctrl+r":
+		if !m.running || m.ta.Value() == "" {
+			return m, m.cmdHistorySearch()
+		}
 	case "ctrl+c":
 		if m.running {
 			if m.stopping {
@@ -1297,6 +1304,12 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	case "enter":
+		if v := m.ta.Value(); strings.HasSuffix(v, "\\") && !strings.HasSuffix(v, "\\\\") {
+			// A backslash before Enter is a new line, in every terminal.
+			r := []rune(strings.TrimSuffix(v, "\\") + "\n")
+			m.setInput(r, len(r))
+			return m, nil
+		}
 		text := strings.TrimSpace(m.ta.Value())
 		if items := m.menuItems(); len(items) > 0 && !strings.Contains(text, " ") {
 			text = "/" + items[clampSel(m.menuSel, len(items))].Name
@@ -1309,6 +1322,10 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.histIdx = -1
 		if len(m.history) == 0 || m.history[len(m.history)-1] != text {
 			m.history = append(m.history, text)
+			if len(m.history) > historyKeep {
+				m.history = m.history[len(m.history)-historyKeep:]
+			}
+			saveHistory(m.histPath, text, m.history)
 		}
 		if strings.HasPrefix(text, "/") {
 			// A work command needs the model: while it connects, the
@@ -1504,6 +1521,12 @@ func clampSel(i, n int) int {
 	return (i%n + n) % n
 }
 
+// menuAliases are names from other tools for commands here.
+var menuAliases = [][2]string{
+	{"clear", "new"}, {"quit", "exit"}, {"config", "settings"}, {"permissions", "settings"}, {"sessions", "resume"},
+	{"status", "context"}, {"cost", "context"}, {"keys", "hotkeys"}, {"history", "resume"},
+}
+
 // menuItems lists commands matching what is typed after "/".
 type menuItem struct{ Name, Desc, Group string }
 
@@ -1582,6 +1605,31 @@ func (m *model) menuItems() []menuItem {
 		if it.Name == q && i > 0 {
 			out = append([]menuItem{it}, append(out[:i:i], out[i+1:]...)...)
 			break
+		}
+	}
+	// After those, commands whose name or description holds what was typed, and
+	// the names people know from other tools.
+	if len(q) >= 2 {
+		have := map[string]bool{}
+		for _, it := range out {
+			have[it.Name] = true
+		}
+		lq := strings.ToLower(q)
+		for _, alias := range menuAliases {
+			if strings.HasPrefix(alias[0], lq) && !have[alias[1]] {
+				for _, s := range sessionCommands {
+					if s.Name == alias[1] {
+						out = append(out, s)
+						have[s.Name] = true
+					}
+				}
+			}
+		}
+		for _, s := range sessionCommands {
+			if !have[s.Name] && (strings.Contains(s.Name, lq) || strings.Contains(strings.ToLower(s.Desc), lq)) {
+				out = append(out, s)
+				have[s.Name] = true
+			}
 		}
 	}
 	return out
