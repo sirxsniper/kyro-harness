@@ -986,7 +986,13 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		// The screen starts again from the summary: everything before it is
 		// in it, and the scrollback no longer holds what the model no longer
 		// sees.
-		return m.clearScreenTo(compactedBlock(title, e.Text, e.Output, e.Summary))
+		blocks := []block{compactedBlock(title, e.Text, e.Output, e.Summary)}
+		if kb := keptBlock(m.a.Messages()); kb != nil {
+			// What the model still reads word for word stays on screen too:
+			// after a finished turn, its last reply.
+			blocks = append(blocks, func(int) string { return "" }, kb)
+		}
+		return m.clearScreenTo(blocks...)
 	case agent.EvTurnEnd:
 		m.argsTool = nil
 		m.setSuggest(e.Suggest)

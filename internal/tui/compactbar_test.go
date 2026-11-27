@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
 // The bar follows the work: reading, thinking, writing; it never reaches
@@ -50,5 +51,24 @@ func TestCompactBarFollowsTheWork(t *testing.T) {
 	m.compact.started = time.Now().Add(-90 * time.Second)
 	if narrow := ansi.Strip(m.compactBar(50)); ansi.StringWidth(strings.Split(narrow, "\n")[2]) > 50 {
 		t.Fatalf("narrow: %q", narrow)
+	}
+}
+
+// After a compaction the screen starts again from the summary, and what
+// the model still reads word for word (the last request and its reply)
+// stays under it.
+func TestCompactionKeepsTheLastReplyOnScreen(t *testing.T) {
+	m := fullModel(t, 140, 40)
+	m.a.LoadMessages([]provider.Message{
+		{Role: "user", Content: "[Summary of the earlier conversation]\nGoal: tags."},
+		{Role: "user", Content: "finish the tags workflow"},
+		{Role: "assistant", Content: "Tags are done: 119 tests pass."},
+	})
+	m.Update(evMsg(agent.Event{Kind: agent.EvCompacted, Text: "At 159k of 1.0M context: summarised.", Output: "Goal: tags.\nDone: everything."}))
+	v := ansi.Strip(m.View())
+	for _, want := range []string{"Done: everything.", "finish the tags workflow", "Tags are done: 119 tests pass."} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("missing %q after compaction:\n%s", want, v)
+		}
 	}
 }
