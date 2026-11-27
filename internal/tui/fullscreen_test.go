@@ -135,7 +135,7 @@ func TestFullWindowSidebar(t *testing.T) {
 			t.Fatalf("row %d is %d wide", i, ansi.StringWidth(l))
 		}
 	}
-	for i, l := range lines[5:40] {
+	for i, l := range lines[6:40] { // under the header: a blank row, three, a blank row, the rule
 		if ansi.StringWidth(l) != 160 {
 			t.Fatalf("middle row %d is %d wide, not the window's 160", i, ansi.StringWidth(l))
 		}

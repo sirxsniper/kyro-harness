@@ -327,6 +327,7 @@ func (m *model) cachedHeader(w, room int) string {
 // the left, the machine on the right, and a rule under them. Short windows
 // get one line of it.
 func (m *model) viewHeader(w int, tall bool) string {
+	roomy := tall && m.height >= 30
 	home, _ := os.UserHomeDir()
 	folder := m.o.Root
 	if home != "" && strings.HasPrefix(folder, home) {
@@ -399,6 +400,11 @@ func (m *model) viewHeader(w int, tall bool) string {
 		}
 		space := w - lipgloss.Width(left) - rightW - 2
 		rows = append(rows, left+strings.Repeat(" ", max(space, 1))+right+strings.Repeat(" ", max(rightW-lipgloss.Width(right), 0)))
+	}
+	if roomy {
+		// A blank row above the logo and one before the rule, when the
+		// window has rows to spare.
+		return "\n" + strings.Join(rows, "\n") + "\n\n" + headerRule(w, label)
 	}
 	return strings.Join(rows, "\n") + "\n" + headerRule(w, label)
 }
@@ -488,7 +494,7 @@ func hwBrief(h hwInfo) string {
 // meter is a load as eight cells and a number, coloured by how high it is.
 func meter(pct float64) string {
 	if pct < 0 {
-		return sFaint.Render("▱▱▱▱▱▱▱▱   …")
+		return sFaint.Render("▱▱▱▱▱▱▱▱    …") // as wide as a meter with its number
 	}
 	on := int(pct/12.5 + 0.5)
 	st := loadColour(pct)

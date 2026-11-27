@@ -87,10 +87,7 @@ func (s *hwSampler) readGPU() {
 		}
 	}
 	if s.gpuTool == "" {
-		if s.info.GPU == "" && runtime.GOOS == "darwin" && strings.HasPrefix(s.info.CPU, "Apple ") {
-			s.info.GPU = s.info.CPU + " GPU" // the chip's own, sharing its memory
-		}
-		return
+		return // an Apple chip's GPU reports neither load nor memory of its own: the header shows the machine instead
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
