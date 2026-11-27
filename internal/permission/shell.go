@@ -63,6 +63,22 @@ type classifier struct {
 	changed map[string]bool
 	defs    map[string]definite // variables with a certain value from a point on (see definiteVars)
 	pos     int                 // offset of the statement being judged
+	src     string              // the source being walked: word positions point into it
+	sets    map[string]int      // how often this source sets each variable (see scanSets)
+	// stdin is what a statement reads on standard input when the line shows
+	// it: a pipe from echo or printf, or a folder whose paths a pipe from
+	// find, git ls-files or grep -l prints.
+	stdin map[*syntax.Stmt]input
+	// xargsRepl is xargs -I's replace string while its command is judged
+	// with input nobody can see: an argument holding it is not known.
+	xargsRepl string
+}
+
+// input is what a command reads on standard input, when the line shows it.
+type input struct {
+	text  string   // the text itself, when known
+	known bool     // text is all of it
+	under []string // otherwise: the folders whose paths it lists, if known
 }
 
 // scope is the shell state that matters for paths: the working directory.
@@ -84,8 +100,9 @@ type cmdCtx struct {
 	src   string
 	st    *syntax.Stmt // may be nil for commands run by find -exec and the like
 	sc    *scope
-	piped bool // standard input comes from a pipe
-	xargs bool // more arguments arrive on standard input
+	piped bool   // standard input comes from a pipe
+	xargs bool   // more arguments arrive on standard input
+	in    *input // what standard input holds, when the line shows it
 }
 
 // result is the judgement on one command before redirections.
@@ -95,6 +112,7 @@ type result struct {
 	eff     *syntax.Word // the real command word, after wrappers
 	secrets bool         // the handler already checked its arguments for secrets
 	inside  bool         // a delete whose every target is inside the project
+	argv    []arg        // the real command and its arguments, after wrappers
 }
 
 // arg is one argument after expansion. known is false when its value depends
@@ -146,7 +164,9 @@ func (cl *classifier) parse(src string, sc *scope) {
 	// Offsets belong to one source: the outer line's temp variables mean
 	// nothing inside a nested `bash -c` string.
 	savedTemps, savedDefs, savedPos, savedScan, savedLoop := cl.temps, cl.defs, cl.pos, cl.scan, cl.loop
+	savedSrc, savedSets := cl.src, cl.sets
 	cl.temps, cl.defs, cl.scan, cl.loop = nil, nil, nil, nil
+	cl.src = src
 	if cl.changed == nil {
 		cl.changed = map[string]bool{}
 	}
@@ -156,6 +176,10 @@ func (cl *classifier) parse(src string, sc *scope) {
 			if sc.poisoned || sc.sets[name] > 0 {
 				cl.changed[name] = true
 			}
+		}
+		cl.sets = map[string]int{}
+		for k, v := range sc.sets {
+			cl.sets[k] = v - sc.kept[k]
 		}
 	}
 	if cl.depth == 0 {
@@ -169,6 +193,7 @@ func (cl *classifier) parse(src string, sc *scope) {
 	defer func() {
 		cl.depth--
 		cl.temps, cl.defs, cl.pos, cl.scan, cl.loop = savedTemps, savedDefs, savedPos, savedScan, savedLoop
+		cl.src, cl.sets = savedSrc, savedSets
 	}()
 	cl.stmts(src, f.Stmts, sc, false)
 }
@@ -197,6 +222,12 @@ func (cl *classifier) stmt(src string, s *syntax.Stmt, sc *scope, piped bool) {
 	case *syntax.BinaryCmd:
 		if x.Op == syntax.Pipe || x.Op == syntax.PipeAll {
 			l, r := *sc, *sc
+			if in, ok := cl.output(x.X, &l); ok {
+				if cl.stdin == nil {
+					cl.stdin = map[*syntax.Stmt]input{}
+				}
+				cl.stdin[x.Y] = in
+			}
 			cl.stmt(src, x.X, &l, piped)
 			cl.stmt(src, x.Y, &r, true)
 		} else {
@@ -533,6 +564,12 @@ func (cl *classifier) call(src string, st *syntax.Stmt, ce *syntax.CallExpr, sc 
 		return
 	}
 	cx := &cmdCtx{src: src, st: st, sc: sc, piped: piped}
+	if in, ok := cl.stdin[st]; ok && piped {
+		cx.in = &in
+	}
+	if in, ok := cl.redirInput(st, sc); ok {
+		cx.in = &in
+	}
 	res := cl.command(argv(cl.cfg(sc), ce.Args), cx)
 	if res.eff != nil {
 		f.effText = text(src, res.eff.Pos(), ce.End())
@@ -541,9 +578,81 @@ func (cl *classifier) call(src string, st *syntax.Stmt, ce *syntax.CallExpr, sc 
 		res.cat = CatShell
 	}
 	f.Category = stricter(res.cat, redirCat)
+	if cl.keyVar(st, ce) {
+		f.Category = stricter(f.Category, CatSecrets)
+	}
 	f.readOnly = res.ro && !writes && len(ce.Assigns) == 0 && f.Category == CatShell
 	f.inside = res.inside && f.Category == CatDelete
 	cl.add(f)
+}
+
+// keyNames are fragments of variable names that hold keys, tokens,
+// secrets or passwords.
+var keyNames = []string{"KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "CREDENTIAL", "PRIVATE", "AUTH"}
+
+func keyName(name string) bool {
+	u := strings.ToUpper(name)
+	if u == "SSH_AUTH_SOCK" || strings.Contains(u, "AUTHOR") {
+		return false
+	}
+	if u == "PASS" || strings.HasSuffix(u, "_PASS") || strings.HasSuffix(u, "_PW") || strings.HasSuffix(u, "_PWD") && u != "OLDPWD" {
+		return true
+	}
+	for _, k := range keyNames {
+		if strings.Contains(u, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// keyVar reports a statement that expands a variable named like a key,
+// token, secret or password ("$GITHUB_TOKEN") that the line does not set
+// itself, or a variable named at run time (${!name}): its value is shown or
+// sent wherever the command puts it. A test of whether it is set (${X:+x},
+// ${#X}) shows nothing. Command substitutions are judged on their own.
+func (cl *classifier) keyVar(st *syntax.Stmt, ce *syntax.CallExpr) bool {
+	found := false
+	visit := func(n syntax.Node) {
+		if n == nil || found {
+			return
+		}
+		syntax.Walk(n, func(x syntax.Node) bool {
+			switch p := x.(type) {
+			case *syntax.CmdSubst, *syntax.ProcSubst:
+				return false
+			case *syntax.ParamExp:
+				if p.Param == nil || p.Length || p.Exp != nil && (p.Exp.Op == syntax.AlternateUnset || p.Exp.Op == syntax.AlternateUnsetOrNull) {
+					return true
+				}
+				if p.Excl && p.Index == nil && p.Names == 0 {
+					found = true
+				} else if !p.Excl && keyName(p.Param.Value) && cl.sets[p.Param.Value] == 0 {
+					found = true
+				}
+			}
+			return !found
+		})
+	}
+	if ce != nil {
+		for _, a := range ce.Assigns {
+			visit(a)
+		}
+		for _, w := range ce.Args {
+			visit(w)
+		}
+	}
+	if st != nil {
+		for _, r := range st.Redirs {
+			if r.Word != nil {
+				visit(r.Word)
+			}
+			if r.Hdoc != nil {
+				visit(r.Hdoc)
+			}
+		}
+	}
+	return found
 }
 
 // Variables whose value changes what later commands run.
@@ -606,6 +715,11 @@ func (cl *classifier) decl(src string, st *syntax.Stmt, d *syntax.DeclClause, sc
 		}
 	}
 	redirCat, _ := cl.redirects(st.Redirs, sc)
+	for _, a := range d.Args {
+		if cl.keyVar(st, &syntax.CallExpr{Assigns: []*syntax.Assign{a}}) {
+			cat = stricter(cat, CatSecrets)
+		}
+	}
 	t := text(src, st.Pos(), stmtEnd(st))
 	cl.add(Finding{
 		Category: stricter(cat, redirCat),
@@ -614,6 +728,135 @@ func (cl *classifier) decl(src string, st *syntax.Stmt, d *syntax.DeclClause, sc
 		redirCat: redirCat,
 		cwd:      knownCwd(sc),
 	})
+}
+
+// output is what a pipeline's left side prints, when the line shows it:
+// echo or printf of known words, or the paths find, git ls-files, grep -l
+// or rg -l / --files list under known folders.
+func (cl *classifier) output(st *syntax.Stmt, sc *scope) (input, bool) {
+	if st == nil || len(st.Redirs) > 0 || st.Negated || st.Background {
+		return input{}, false
+	}
+	ce, ok := st.Cmd.(*syntax.CallExpr)
+	if !ok || len(ce.Args) == 0 || len(ce.Assigns) > 0 {
+		return input{}, false
+	}
+	av := argv(cl.cfg(sc), ce.Args)
+	for _, a := range av {
+		if !a.known {
+			return input{}, false
+		}
+	}
+	args := vals(av[1:])
+	dirs := func(starts []string) (input, bool) {
+		if len(starts) == 0 {
+			starts = []string{"."}
+		}
+		var under []string
+		for _, s := range starts {
+			abs, ok := cl.resolve(arg{val: s, known: true}, sc)
+			if !ok {
+				return input{}, false
+			}
+			under = append(under, abs)
+		}
+		return input{under: under}, true
+	}
+	switch baseName(av[0].val) {
+	case "echo":
+		i := 0
+		for i < len(args) && (args[i] == "-n" || args[i] == "-e" || args[i] == "-E" || args[i] == "-ne" || args[i] == "-en") {
+			i++
+		}
+		return input{text: strings.Join(args[i:], " ") + "\n", known: true}, true
+	case "printf":
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+			return input{}, false
+		}
+		if strings.Contains(args[0], "%") {
+			return input{text: strings.Join(args[1:], "\n") + "\n", known: true}, true
+		}
+		return input{text: strings.NewReplacer(`\n`, "\n", `\t`, "\t").Replace(args[0]), known: true}, true
+	case "find":
+		var starts []string
+		for _, a := range args {
+			if a == "-L" || a == "-H" || a == "-follow" {
+				return input{}, false
+			}
+			if strings.HasPrefix(a, "-") || a == "(" || a == "!" {
+				break
+			}
+			starts = append(starts, a)
+		}
+		for _, a := range args {
+			if a == "-follow" || a == "-L" || a == "-H" {
+				return input{}, false
+			}
+		}
+		return dirs(starts)
+	case "git":
+		if len(args) > 0 && args[0] == "ls-files" {
+			return dirs(nil)
+		}
+	case "grep", "egrep", "fgrep", "rg":
+		list, recursive := false, baseName(av[0].val) == "rg"
+		var pos []string
+		for _, a := range args {
+			switch {
+			case a == "-l" || a == "--files-with-matches" || a == "-L" || a == "--files-without-match" || a == "--files":
+				list = true
+			case a == "-r" || a == "-R" || a == "--recursive":
+				recursive = true
+			case strings.HasPrefix(a, "--"):
+			case strings.HasPrefix(a, "-"):
+				if strings.ContainsAny(a[1:], "lL") {
+					list = true
+				}
+				if strings.ContainsAny(a[1:], "rR") {
+					recursive = true
+				}
+				if strings.ContainsAny(a[1:], "efm") {
+					return input{}, false // a value Kyro would have to skip
+				}
+			default:
+				pos = append(pos, a)
+			}
+		}
+		if !list || !recursive {
+			return input{}, false
+		}
+		if baseName(av[0].val) != "rg" || !contains(args, "--files") {
+			if len(pos) == 0 {
+				return input{}, false
+			}
+			pos = pos[1:] // the pattern
+		}
+		return dirs(pos)
+	}
+	return input{}, false
+}
+
+// redirInput is what a statement's own redirections give it to read: a
+// here-string or a heredoc.
+func (cl *classifier) redirInput(st *syntax.Stmt, sc *scope) (input, bool) {
+	cfg := cl.cfg(sc)
+	for _, r := range st.Redirs {
+		switch r.Op {
+		case wordHdocOp:
+			if a := wordArg(cfg, r.Word); a.known {
+				return input{text: a.val + "\n", known: true}, true
+			}
+			return input{}, true
+		case hdocOp, dashHdocOp:
+			if body, ok := document(cfg, r.Hdoc); ok {
+				return input{text: body, known: true}, true
+			}
+			return input{}, true
+		case rdrInOp:
+			return input{}, true
+		}
+	}
+	return input{}, false
 }
 
 // redirects judges a statement's redirections: what they write, what they
@@ -679,7 +922,7 @@ func isDigits(s string) bool {
 
 // resolve turns an argument into an absolute path, if it can be known.
 func (cl *classifier) resolve(a arg, sc *scope) (string, bool) {
-	if !a.known || a.val == "" {
+	if !a.known || a.val == "" || cl.xargsRepl != "" && strings.Contains(a.val, cl.xargsRepl) {
 		return "", false
 	}
 	v := a.val
@@ -756,7 +999,7 @@ func isWord(s string) bool {
 // secretArg reports whether an argument names a secret file.
 func (cl *classifier) secretArg(a arg, sc *scope) bool {
 	if !a.known {
-		return false
+		return a.word != nil && rawSecretHint(text(cl.src, a.word.Pos(), a.word.End()))
 	}
 	for _, c := range secretCandidates(a.val) {
 		if c == "" || strings.HasPrefix(c, "-") || strings.Contains(c, "://") || remoteSpec(c) {
@@ -788,6 +1031,7 @@ var secretSkipOpts = map[string][]string{
 // secret file.
 func (cl *classifier) anySecret(base string, args []arg, sc *scope) bool {
 	skip := secretSkipOpts[base]
+	deep := recursiveRead(base, args)
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a.known {
@@ -799,9 +1043,34 @@ func (cl *classifier) anySecret(base string, args []arg, sc *scope) bool {
 				continue
 			}
 		}
-		if cl.secretArg(a, sc) {
+		if cl.secretArg(a, sc) || deep && cl.holdsSecretArg(a, sc) {
 			return true
 		}
+	}
+	return false
+}
+
+// holdsSecretArg reports an argument naming a folder that holds secret
+// folders or files (home, ~/.config...): reading all of it reads them.
+func (cl *classifier) holdsSecretArg(a arg, sc *scope) bool {
+	abs, ok := cl.resolve(a, sc)
+	return ok && cl.pe.holdsSecret(abs)
+}
+
+// recursiveRead reports a command that reads whole folders it is given.
+func recursiveRead(base string, args []arg) bool {
+	switch base {
+	case "grep", "egrep", "fgrep", "zgrep":
+		return anyFlag(args, "rR", "--recursive", "--dereference-recursive") || anyArg(args, "--directories=recurse") ||
+			contains(vals(args), "recurse") && anyArg(args, "-d")
+	case "rg", "ag", "ack", "ugrep", "tar", "bsdtar", "gtar", "7z", "7za", "7zr":
+		return true
+	case "zip":
+		return anyFlag(args, "rR", "--recurse-paths")
+	case "cp", "rsync":
+		return anyFlag(args, "rRa", "--recursive", "--archive")
+	case "scp", "sftp":
+		return anyFlag(args, "r")
 	}
 	return false
 }

@@ -381,14 +381,24 @@ func secretBase(base string) bool {
 var homeSecretFiles = []string{
 	".aws/credentials", ".netrc", "_netrc", ".docker/config.json", ".kube/config",
 	".config/gh/hosts.yml", ".git-credentials", ".npmrc", ".pypirc",
+	".pgpass", ".vault-token", ".cargo/credentials.toml", ".cargo/credentials", ".my.cnf", ".s3cfg", ".boto",
+	".config/gcloud/application_default_credentials.json", ".config/gcloud/credentials.db", ".config/gcloud/access_tokens.db",
+	".config/rclone/rclone.conf", ".terraform.d/credentials.tfrc.json", ".config/hub", ".config/glab-cli/config.yml",
+	".config/doctl/config.yaml", ".gem/credentials", ".composer/auth.json", ".config/composer/auth.json",
+	".m2/settings.xml", ".m2/settings-security.xml", ".gradle/gradle.properties", ".config/git/credentials",
+	".config/containers/auth.json", ".claude/.credentials.json", ".codex/auth.json", ".config/configstore/firebase-tools.json",
 }
+
+// Folders whose every file is secret.
+var homeSecretTrees = []string{".gnupg", ".config/gcloud", ".azure", ".oci", ".password-store", ".local/share/keyrings", "Library/Keychains", ".config/op"}
 
 // Secret files a folder search can meet under home, beside homeSecretFiles.
 var homeSecretSamples = []string{".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa", ".ssh/config", ".gnupg/private-keys-v1.d", ".kyro/credentials.json"}
 
 // Folders that hold credentials: copying or searching the folder itself
 // counts as reading them.
-var homeSecretDirs = []string{".ssh", ".aws", ".kube", ".docker", ".config/gh", ".gnupg", ".kyro"}
+var homeSecretDirs = []string{".ssh", ".aws", ".kube", ".docker", ".config/gh", ".gnupg", ".kyro",
+	".config/gcloud", ".azure", ".oci", ".password-store", ".local/share/keyrings", "Library/Keychains", ".config/op"}
 
 // secretGlob reports whether a search filter (grep_search's glob, as
 // ripgrep reads it: "*.pem", "id_*", "**/.env", ".aws/*") lets secret files
@@ -477,28 +487,31 @@ func (e *pathEnv) secretPath(p string) bool {
 		return true
 	}
 	lb := strings.ToLower(base)
+	same := func(a, b string) bool { return a == b || e.fold && strings.EqualFold(a, b) }
 	for _, h := range []string{e.home, e.realHome} {
 		if h == "" {
 			continue
 		}
 		ssh := h + "/.ssh"
-		if under(p, ssh) && p != ssh {
+		if e.underFold(p, ssh) && !same(p, ssh) {
 			return !strings.HasSuffix(lb, ".pub") && !strings.HasPrefix(lb, "known_hosts")
 		}
 		for _, f := range homeSecretFiles {
-			if p == h+"/"+f {
+			if same(p, h+"/"+f) {
 				return true
 			}
 		}
 		for _, d := range homeSecretDirs {
-			if p == h+"/"+d {
+			if same(p, h+"/"+d) {
 				return true
 			}
 		}
-		if under(p, h+"/.gnupg") {
-			return true
+		for _, d := range homeSecretTrees {
+			if e.underFold(p, h+"/"+d) {
+				return true
+			}
 		}
-		if under(p, h+"/.kyro") && strings.Contains(lb, "credentials") {
+		if e.underFold(p, h+"/.kyro") && strings.Contains(lb, "credentials") {
 			return true
 		}
 	}
@@ -507,6 +520,20 @@ func (e *pathEnv) secretPath(p string) bool {
 	}
 	if ok, _ := filepath.Match("/proc/*/environ", p); ok {
 		return true
+	}
+	return false
+}
+
+// rawSecretHint reports a word that cannot be expanded but whose text
+// names a secret file: cat $(echo ~/.ssh/id_rsa), "$(echo ~/.aws)/credentials".
+func rawSecretHint(raw string) bool {
+	l := strings.ToLower(raw)
+	for _, f := range []string{"/.ssh", ".ssh/", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".aws", ".env", ".netrc", ".pgpass",
+		"credentials", ".git-credentials", ".npmrc", ".pypirc", ".kube", ".docker/config", ".vault-token", "_history",
+		".gnupg", "gcloud", ".pem", ".p12", ".pfx", "/etc/shadow", "/environ", ".password-store", ".my.cnf"} {
+		if strings.Contains(l, f) {
+			return true
+		}
 	}
 	return false
 }

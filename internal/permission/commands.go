@@ -109,6 +109,15 @@ func vals(args []arg) []string {
 	return out
 }
 
+func allKnown(args []arg) bool {
+	for _, a := range args {
+		if !a.known {
+			return false
+		}
+	}
+	return true
+}
+
 func first(args []arg) string {
 	if len(args) == 0 || !args[0].known {
 		return ""
@@ -552,7 +561,9 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 		switch {
 		case r.cat != CatShell:
 		case roUtils[base]:
-			r.ro = roUtilOK(base, args)
+			// A reader whose files cannot be seen (a $(...) argument, names
+			// arriving through xargs) may read anything.
+			r.ro = roUtilOK(base, args) && (nonReading[base] || !cx.xargs && allKnown(args))
 		case taskRunners[base]:
 			for _, v := range vals(args) {
 				lv := strings.ToLower(v)
@@ -817,15 +828,143 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 		_, rest := leading(args, "tw")
 		return cl.inner(rest, 0, cx, true)
 	case "xargs":
-		_, rest := leading(args, "ILnPsEda", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var")
-		if len(rest) == 0 {
-			return result{cat: CatShell, ro: true}, true
-		}
-		c := *cx
-		c.xargs = true
-		return cl.command(rest, &c), true
+		return cl.xargs(args, cx), true
 	}
 	return result{}, false
+}
+
+// xargs judges the command xargs runs with the arguments it reads: the
+// words of its input when the line shows them (echo ~/x | xargs rm is rm
+// ~/x), paths under the folders a find or grep -l before it lists, or else
+// arguments nobody can know, which no write, delete or read can be sure of.
+func (cl *classifier) xargs(args []arg, cx *cmdCtx) result {
+	repl, null, delim := "", false, ""
+	var argFile *arg
+	i := 0
+loop:
+	for i < len(args) && args[i].known && strings.HasPrefix(args[i].val, "-") && args[i].val != "-" {
+		v := args[i].val
+		next := func() arg {
+			if i+1 < len(args) {
+				i++
+				return args[i]
+			}
+			return arg{}
+		}
+		switch {
+		case v == "--":
+			i++
+			break loop
+		case v == "-I":
+			repl = next().val
+		case strings.HasPrefix(v, "-I"):
+			repl = v[2:]
+		case v == "-i" || v == "--replace":
+			repl = "{}"
+		case strings.HasPrefix(v, "--replace="):
+			repl = strings.TrimPrefix(v, "--replace=")
+		case strings.HasPrefix(v, "-i"):
+			repl = v[2:]
+		case v == "-a" || v == "--arg-file":
+			a := next()
+			argFile = &a
+		case strings.HasPrefix(v, "--arg-file="):
+			a := arg{val: strings.TrimPrefix(v, "--arg-file="), known: true}
+			argFile = &a
+		case v == "-0" || v == "--null":
+			null = true
+		case v == "-d" || v == "--delimiter":
+			delim = next().val
+		case strings.HasPrefix(v, "--delimiter="):
+			delim = strings.TrimPrefix(v, "--delimiter=")
+		case len(v) == 2 && strings.ContainsRune("LnPsE", rune(v[1])):
+			next()
+		case contains([]string{"--max-args", "--max-procs", "--max-chars", "--process-slot-var", "--eof", "--max-lines"}, v):
+			next()
+		}
+		i++
+	}
+	rest := args[min(i, len(args)):]
+	r := result{cat: CatShell, ro: true}
+	if argFile != nil && cl.secretArg(*argFile, cx.sc) {
+		r.cat, r.ro = CatSecrets, false
+	}
+	if len(rest) == 0 {
+		return r // echo of its input
+	}
+	c := *cx
+	c.xargs, c.in, c.piped = true, nil, false
+	var items []arg
+	switch in := cx.in; {
+	case argFile == nil && in != nil && in.known:
+		var words []string
+		switch {
+		case null:
+			words = strings.Split(in.text, "\x00")
+		case delim != "":
+			words = strings.Split(in.text, delim)
+		case repl != "":
+			words = strings.Split(in.text, "\n")
+		default:
+			words = strings.Fields(in.text)
+		}
+		for _, w := range words {
+			if w = strings.TrimSpace(w); w != "" && len(items) < 32 {
+				items = append(items, arg{val: w, known: true})
+			}
+		}
+	case argFile == nil && in != nil && len(in.under) > 0 && !runsCode(rest):
+		// Paths under known folders: each is judged as "<folder>/*", what
+		// is in it now.
+		for _, d := range in.under {
+			items = append(items, arg{val: d + "/*", known: true})
+		}
+	default:
+		items = []arg{{}}
+	}
+	merge := func(x result) {
+		if r.eff == nil {
+			r.eff, r.argv = x.eff, x.argv
+		}
+		r.cat = stricter(r.cat, x.cat)
+		r.ro = r.ro && x.ro
+	}
+	if repl != "" {
+		if len(items) == 1 && !items[0].known {
+			saved := cl.xargsRepl
+			cl.xargsRepl = repl
+			merge(cl.command(rest, &c))
+			cl.xargsRepl = saved
+		} else {
+			for _, it := range items {
+				sub := make([]arg, len(rest))
+				for j, a := range rest {
+					sub[j] = a
+					if a.known && strings.Contains(a.val, repl) {
+						sub[j] = arg{val: strings.ReplaceAll(a.val, repl, it.val), known: true, word: a.word}
+					}
+				}
+				merge(cl.command(sub, &c))
+			}
+		}
+	} else {
+		merge(cl.command(append(append([]arg(nil), rest...), items...), &c))
+	}
+	if r.cat != CatShell {
+		r.ro = false
+	}
+	return r
+}
+
+// runsCode reports a command that runs its arguments as code: a shell or
+// an interpreter.
+func runsCode(av []arg) bool {
+	if len(av) == 0 || !av[0].known {
+		return true
+	}
+	b := baseName(av[0].val)
+	_, interp := interpreterName(b)
+	return shellNames[b] || interp
 }
 
 // inner judges args[skip:] as a command; an empty remainder is an ordinary
@@ -1221,7 +1360,7 @@ func (cl *classifier) find(args []arg, cx *cmdCtx) result {
 	}
 	if reads {
 		for _, s := range starts {
-			if cl.secretArg(s, sc) {
+			if cl.secretArg(s, sc) || cl.holdsSecretArg(s, sc) {
 				r.cat = stricter(r.cat, CatSecrets)
 			}
 		}
@@ -1284,8 +1423,9 @@ func (cl *classifier) cp(args []arg, sc *scope) result {
 	for _, d := range dest {
 		r.cat = stricter(r.cat, cl.writeCat(d, sc))
 	}
+	deep := recursiveRead("cp", args)
 	for _, s := range srcs {
-		if cl.secretArg(s, sc) {
+		if cl.secretArg(s, sc) || deep && cl.holdsSecretArg(s, sc) {
 			r.cat = stricter(r.cat, CatSecrets)
 		}
 	}
@@ -1714,6 +1854,14 @@ func (cl *classifier) git(args []arg, cx *cmdCtx) result {
 		switch {
 		case anyFlag(rest, "l", "--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "--get-color", "--get-colorbool") || contains([]string{"get", "list"}, first(skipOpts(rest))):
 			r.ro = true
+			for _, v := range restVals {
+				// Keys that hold passwords and tokens: credential helpers'
+				// settings, http.extraHeader...
+				l := strings.ToLower(v)
+				if !strings.HasPrefix(l, "-") && (strings.Contains(l, "credential") || strings.Contains(l, "extraheader") || strings.Contains(l, "token") || strings.Contains(l, "password")) {
+					r.cat, r.ro = CatSecrets, false
+				}
+			}
 		case anyFlag(rest, "", "--global", "--system", "--file"):
 			r.cat = CatSystem
 		}
