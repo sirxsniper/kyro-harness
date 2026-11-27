@@ -1335,21 +1335,25 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		atomic.StoreInt64(&a.wfBase, a.session.Load())
 	}
 	res.Content += a.postToolNote(ctx, name, args, res.Content)
+	own := res.Content // the tool's output, before the folders' instructions
+	nested := ""
 	if !res.IsError {
-		res.Content += a.nestedNotes(name, args)
+		nested = a.nestedNotes(name, args)
+		res.Content += nested
 	}
 	a.guideAfterTool(name, args, res)
-	content := res.Content
+	content := own
 	// One result may fill at most a quarter of the window.
 	// It is cut once, here, and never trimmed later: the rest is kept whole
-	// in a file the model can read in parts.
+	// in a file the model can read in parts. The folders' instructions come
+	// after it, whole.
 	if limit := min(32000, a.window()/4*35/10); len(content) > limit {
 		content, _ = tools.Cap(content, limit)
 		if !strings.Contains(content, "[output was long; the full text is in ") {
-			content += "\n[output was long; the full text is in " + tools.SaveOutput(a.env, res.Content) + "]"
+			content += "\n[output was long; the full text is in " + tools.SaveOutput(a.env, own) + "]"
 		}
 	}
-	reply(content)
+	reply(content + nested)
 	disp := res.Display
 	if disp == "" {
 		disp = firstLine(res.Content, 80)

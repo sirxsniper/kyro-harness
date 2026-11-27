@@ -117,3 +117,28 @@ func TestFolderInstructionsAfterARewind(t *testing.T) {
 		t.Fatalf("the folder's instructions are given again: %q", got)
 	}
 }
+
+// A folder's instructions come whole after the tool's result: the cap on a
+// long result applies to the tool's own output only.
+func TestFolderInstructionsAreNotCutWithALongResult(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{call("read_file", map[string]string{"file_path": "pkg/data.txt"}), "Read it."}, &seen)
+	defer srv.Close()
+	a, root := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	os.MkdirAll(filepath.Join(root, "pkg"), 0o755)
+	rules := "RULE-START " + strings.Repeat("Keep every row sorted by its key. ", 750) + "RULE-END" // 25k characters
+	os.WriteFile(filepath.Join(root, "pkg", "AGENTS.md"), []byte(rules), 0o644)
+	os.WriteFile(filepath.Join(root, "pkg", "data.txt"), []byte(strings.Repeat(strings.Repeat("d", 99)+"\n", 150)), 0o644)
+	if err := a.Run(context.Background(), "read pkg/data.txt"); err != nil {
+		t.Fatal(err)
+	}
+	got := fmt.Sprint(seen[1][len(seen[1])-1].Content)
+	for _, want := range []string{"pkg/AGENTS.md has instructions for work in pkg/", "RULE-START", "RULE-END"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("%q missing from the result (%d characters)", want, len(got))
+		}
+	}
+	if strings.Contains(got, "characters cut") {
+		t.Fatal("nothing of the file or the instructions is cut")
+	}
+}
