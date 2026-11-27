@@ -312,6 +312,20 @@ func (cl *classifier) parse(src string, sc *scope) {
 		cl.defs = defs // a throwaway value may be built from a certain one
 		cl.temps = cl.tempVars(sc)
 		cl.scan = &sc
+	} else if cl.depth == 1 && savedScan != nil && !savedScan.poisoned {
+		// A `sh -c` string run by the line: its own throwaway variables, but
+		// only names the outer line never sets (it could export one into
+		// the new shell, where a branch not taken would leave its value).
+		sc := scanSets(f)
+		for name, plain := range cl.tempVars(sc) {
+			if savedSets[name] > 0 {
+				continue
+			}
+			if cl.temps == nil {
+				cl.temps = map[string]bool{}
+			}
+			cl.temps[name] = plain
+		}
 	}
 	cl.depth++
 	defer func() {

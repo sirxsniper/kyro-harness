@@ -337,10 +337,20 @@ func (cl *classifier) mktempSubst(w *syntax.Word) (ok, plain bool) {
 	}
 	st := cs.Stmts[0]
 	ce, ok := st.Cmd.(*syntax.CallExpr)
-	if !ok || st.Background || len(ce.Assigns) > 0 || len(ce.Args) == 0 || ce.Args[0].Lit() != "mktemp" {
+	if !ok || st.Background || len(ce.Args) == 0 || ce.Args[0].Lit() != "mktemp" {
 		return false, false
 	}
 	plain, dir := true, false
+	// TMPDIR=... mktemp: the new file is made in that folder, new and
+	// unique wherever it is. Nothing else may be set for it (PATH could make
+	// mktemp another program).
+	for _, a := range ce.Assigns {
+		if a.Name == nil || a.Name.Value != "TMPDIR" || a.Append || a.Index != nil || a.Array != nil || a.Value == nil {
+			return false, false
+		}
+		v := wordArg(cl.cfg(&scope{}), a.Value)
+		dir, plain = true, plain && v.known && plainPath(v.val)
+	}
 	args := ce.Args[1:]
 	for i, a := range args {
 		v, lit := staticText(a)

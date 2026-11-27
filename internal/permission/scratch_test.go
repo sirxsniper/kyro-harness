@@ -424,3 +424,38 @@ func TestShadowedCommands(t *testing.T) {
 		t.Errorf("body judged at the call: %+v", v)
 	}
 }
+
+// Throwaway files made with TMPDIR=… mktemp, and inside a `sh -c` string,
+// are deleted without a question in Auto; a name the outer line also sets,
+// or a line that could set any variable, still asks.
+func TestTempFilesFromTMPDIRAndNestedShells(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "code", "notes")
+	scratch := filepath.Join(home, ".kyro", "tmp", "n", "scratch")
+	os.MkdirAll(root, 0o755)
+	os.MkdirAll(scratch, 0o700)
+	c := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch}
+	for _, cmd := range []string{
+		`F=$(TMPDIR=$KYRO_TMP mktemp) && export NOTES_FILE=$F && python3 -m notes.cli list && rm -f $F`,
+		`export NOTES_FILE=$(TMPDIR=$KYRO_TMP mktemp -u) && python3 -m notes.cli list; rm -f "$NOTES_FILE"`,
+		`D=$(TMPDIR=/var/tmp mktemp -d) && rm -rf "$D"`,
+		`sh -c 'export NOTES_FILE="$KYRO_TMP/tags_check.json"; rm -f "$NOTES_FILE"; python3 -m notes.cli list'`,
+		`bash -c 'D=$(mktemp -d); rm -rf "$D"'`,
+	} {
+		if v := c.Shell(cmd); v.Decision != Allow {
+			t.Errorf("%q: %v %s", cmd, v.Decision, v.Reason)
+		}
+	}
+	for _, cmd := range []string{
+		`export D=/ ; sh -c 'if false; then D=$(mktemp -d); fi; rm -rf "$D"'`,
+		`D=/ sh -c 'if false; then D=$(mktemp -d); fi; rm -rf "$D"'`,
+		`D=$HOME; bash -c 'if false; then D=$(mktemp -d); fi; rm -rf "$D"'`,
+		`eval "$X"; sh -c 'D=$(mktemp -d); rm -rf "$D"'`,
+		`F=$(PATH=/tmp/x mktemp) && rm -rf "$F"`,
+		`F=$(TMPDIR=$KYRO_TMP LD_PRELOAD=/tmp/x.so mktemp) && rm -rf "$F"`,
+	} {
+		if v := c.Shell(cmd); v.Decision == Allow {
+			t.Errorf("%q must not pass unasked: %v %s", cmd, v.Decision, v.Reason)
+		}
+	}
+}
