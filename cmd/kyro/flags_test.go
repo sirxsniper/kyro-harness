@@ -17,8 +17,8 @@ func TestParseFlags(t *testing.T) {
 		t.Fatalf("uninstall after a flag: %+v %v", f, err)
 	}
 	f, err = parseFlags([]string{"-C", "x", "fix", "the", "tests"})
-	if err != nil || f.command != nil || f.prompt != "fix the tests" {
-		t.Fatalf("plain words are a task: %+v %v", f, err)
+	if err != nil || f.command != nil || f.prompt != "" || f.first != "fix the tests" {
+		t.Fatalf("plain words open the screen with them as the first message: %+v %v", f, err)
 	}
 	f, err = parseFlags([]string{"-p", "sessions", "--output", "json"})
 	if err != nil || f.command != nil || f.prompt != "sessions" || f.output != "json" {

@@ -48,21 +48,24 @@ type Options struct {
 	Version     string
 	NotesName   string
 	MemoryCount int
-	MemDir      string          // the project's memory notes, for /memory
-	MCPCount    int             // built-in servers; connected ones are added from Ext
-	SkillCount  int             // used when there is no Ext
-	Ext         *ext.Extensions // the user's MCP servers, skills and hooks
-	ListModels  func(ctx context.Context) []ModelChoice
-	UseModel    func(c ModelChoice) (agent.Model, error)
-	SetVision   func(c ModelChoice) error
-	Connections func(ctx context.Context) []ConnRow
-	SessionsDir string
-	Resume      func(path string) (string, error)
-	NewSession  func() error             // start writing to a new session log
-	Reload      func() (Reloaded, error) // load skills, plugins, commands, servers and notes again
-	SaveMode    func(m permission.Mode)
-	SaveAgents  func(n int)
-	TestServer  func(ctx context.Context, baseURL, key string) ([]provider.ModelInfo, error)
+	MemDir      string // the project's memory notes, for /memory
+	// FirstMessage is written after kyro on the command line: sent once
+	// the screen is up.
+	FirstMessage string
+	MCPCount     int             // built-in servers; connected ones are added from Ext
+	SkillCount   int             // used when there is no Ext
+	Ext          *ext.Extensions // the user's MCP servers, skills and hooks
+	ListModels   func(ctx context.Context) []ModelChoice
+	UseModel     func(c ModelChoice) (agent.Model, error)
+	SetVision    func(c ModelChoice) error
+	Connections  func(ctx context.Context) []ConnRow
+	SessionsDir  string
+	Resume       func(path string) (string, error)
+	NewSession   func() error             // start writing to a new session log
+	Reload       func() (Reloaded, error) // load skills, plugins, commands, servers and notes again
+	SaveMode     func(m permission.Mode)
+	SaveAgents   func(n int)
+	TestServer   func(ctx context.Context, baseURL, key string) ([]provider.ModelInfo, error)
 
 	// Start-up inside the screen
 	Untrusted    bool                        // ask to trust the folder first
@@ -444,7 +447,32 @@ func tick() tea.Cmd {
 	return tea.Tick(100*time.Millisecond, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
-func (m *model) Init() tea.Cmd { return textarea.Blink }
+func (m *model) Init() tea.Cmd {
+	if t := strings.TrimSpace(m.o.FirstMessage); t != "" {
+		return tea.Batch(textarea.Blink, func() tea.Msg { return firstMsg{text: t} })
+	}
+	return textarea.Blink
+}
+
+// firstMsg is the message written after kyro on the command line.
+type firstMsg struct{ text string }
+
+// sendFirst sends the command line's message once the screen is up: after
+// connecting, and never past the folder-trust question (it then waits in
+// the input box).
+func (m *model) sendFirst(text string) tea.Cmd {
+	switch {
+	case m.connecting:
+		m.afterConnect = text
+		return nil
+	case m.pick != nil || m.o.Untrusted || !m.a.HasModel() || m.running:
+		m.setInput([]rune(text), len([]rune(text)))
+		return nil
+	case strings.HasPrefix(text, "/"):
+		return m.slash(text)
+	}
+	return m.startTurn(text)
+}
 
 // emit prints an item and keeps it for redrawing.
 func (m *model) emit(b block) tea.Cmd {
@@ -759,6 +787,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.offer = nil // a message already on its way is the answer
 		return m, tea.Sequence(cmds...)
+	case firstMsg:
+		return m, m.sendFirst(msg.text)
 	case editorDoneMsg:
 		return m, m.editorDone(msg)
 	case asideDoneMsg:

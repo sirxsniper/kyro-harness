@@ -223,3 +223,17 @@ func TestQuestionBoxDrawsCode(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstMessageFromTheCommandLine(t *testing.T) {
+	m := memoryModel(t)
+	m.sendFirst("explain the retry loop")
+	if !m.running || m.sentInput.Text != "explain the retry loop" {
+		t.Fatalf("sent once the screen is up: running=%v %q", m.running, m.sentInput.Text)
+	}
+	m2 := memoryModel(t)
+	m2.o.Untrusted = true
+	m2.sendFirst("explain the retry loop")
+	if m2.running || m2.ta.Value() != "explain the retry loop" {
+		t.Fatal("never past the folder-trust question: it waits in the input box")
+	}
+}

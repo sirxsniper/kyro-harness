@@ -439,6 +439,7 @@ changelog/
 | Command | What it does |
 | --- | --- |
 | `kyro` | Starts in the current folder. |
+| `kyro "task"` | Starts with that as the first message. |
 | `kyro -C <folder>` | Starts in another folder. |
 | `kyro --continue`, `-c` | Reopens the last session here, with its conversation on screen. |
 | `kyro --resume` | Picks an earlier session from a list. |
@@ -469,6 +470,7 @@ changelog/
 | `KYRO.md` (or `AGENTS.md`, `CLAUDE.md`) | The project's instructions. A `## Checks` list sets what verify runs. Those of the folders above it, up to the top of its repository, count too; a folder inside the project with its own reaches the model when work first reaches that folder. An edited one is read again at your next message. |
 | `.kyro/settings.json`, `.kyro/settings.local.json` | The project's rules, MCP servers and hooks. |
 | `.kyro/commands/`, `.kyro/skills/`, `.kyro/guides/` | The project's commands, skills and guides. |
+| `.claude/skills/`, `.claude/commands/`, `.claude/agents/`, `.agents/skills/` | Skills, commands and agents written for other agents, read too in a trusted folder (Kyro's own win when names clash). |
 | `~/.kyro/guides/` | Your guides for every project. |
 | `~/.kyro/plugins/`, `.kyro/plugins/` | Your plugins and the project's. |
 | `~/.kyro/sessions/`, `memory/`, `snapshots/` | Session logs, memory notes and undo snapshots. |

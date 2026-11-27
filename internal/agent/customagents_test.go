@@ -68,3 +68,22 @@ func TestCustomAgentGetsItsRoleAndTools(t *testing.T) {
 		t.Fatalf("a tool not in its list is refused: %q", refused)
 	}
 }
+
+// Agent files written for other tools (.claude/agents) read the same way:
+// their tool names map to the tools here.
+func TestAgentFileFromAnotherTool(t *testing.T) {
+	d := t.TempDir()
+	writeAgent(t, d, "code-reviewer.md", "---\nname: code-reviewer\ndescription: Reviews code for bugs\ntools: Read, Grep, Glob, Bash\n---\nYou review code.\n")
+	list, problems := LoadAgents(d)
+	if len(problems) != 0 || len(list) != 1 {
+		t.Fatalf("%v %v", list, problems)
+	}
+	for _, want := range []string{"read_file", "grep_search", "glob", "run_shell_command"} {
+		if !list[0].Tools[want] {
+			t.Fatalf("%s missing from %v", want, list[0].Tools)
+		}
+	}
+	if list[0].Edits() {
+		t.Fatal("no edit tools named: read-only")
+	}
+}

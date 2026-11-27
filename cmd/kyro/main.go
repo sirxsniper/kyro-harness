@@ -66,6 +66,7 @@ func subcommand(name string, args []string) (func() error, bool) {
 // startFlags are the flags kyro starts with.
 type startFlags struct {
 	mode, model, prompt, dir, effort, output string
+	first                                    string // words after the flags: the screen's first message
 	cont, trust, resume, rpc                 bool
 	agents                                   int
 	// command is a kyro command written after the flags, as in
@@ -101,7 +102,9 @@ func parseFlags(args []string) (*startFlags, error) {
 		if cmd, ok := subcommand(fs.Arg(0), fs.Args()[1:]); ok {
 			f.command = cmd
 		} else {
-			f.prompt = strings.Join(fs.Args(), " ")
+			// kyro "fix the tests": the screen opens with it as the first
+			// message (-p runs a task without the screen).
+			f.first = strings.Join(fs.Args(), " ")
 		}
 	case fs.NArg() > 0: // kyro -p fix the bug: the words after the first are the task too
 		words := fs.Args()
@@ -207,6 +210,7 @@ Usage:
   kyro --trust            trust this folder without asking (for -p in a new folder)
   kyro --effort <level>   reasoning level for this session (low … max, as the model offers)
   kyro --agents <n>       subagents for this session (0 turns them off)
+  kyro "task"                    opens the screen with that as the first message
   kyro -p "task" --output json   one task, result as JSON for scripts
   kyro -p "task" --output stream-json   its events as JSON lines while it runs
   kyro --rpc                     JSON commands on stdin, events on stdout (for editors)
@@ -339,8 +343,21 @@ func run() error {
 		rules.Ask = append(rules.Ask, s.Permissions.Ask...)
 		rules.Deny = append(rules.Deny, s.Permissions.Deny...)
 		ex.Plugins.Load(config.PluginsDir(), projPlugins, s.PluginsDisabled)
-		cmds = commands.Load(config.Path("commands"), projCommands, ex.Plugins.CommandDirs()...)
-		ex.Skills.Load(config.SkillsDir(), projSkills, ex.Plugins.SkillSources()...)
+		// What people already have for other agents, in a trusted folder:
+		// .claude/ and .agents/ skills, commands and agents, below Kyro's own.
+		cmdDirs := ex.Plugins.CommandDirs()
+		skillSrcs := ex.Plugins.SkillSources()
+		var otherAgents []string
+		if config.IsTrusted(root) {
+			cmdDirs = append([]commands.Dir{{Path: filepath.Join(root, ".claude", "commands"), Source: "project (.claude)"}}, cmdDirs...)
+			skillSrcs = append([]ext.SkillSource{
+				{Dir: filepath.Join(root, ".claude", "skills"), Source: "project (.claude)"},
+				{Dir: filepath.Join(root, ".agents", "skills"), Source: "project (.agents)"},
+			}, skillSrcs...)
+			otherAgents = []string{filepath.Join(root, ".claude", "agents")}
+		}
+		cmds = commands.Load(config.Path("commands"), projCommands, cmdDirs...)
+		ex.Skills.Load(config.SkillsDir(), projSkills, skillSrcs...)
 		ex.Guides.Load(config.GuidesDir(), projGuides, ex.Plugins.GuideSources()...)
 		ex.Hooks.Set(s.Hooks.Append(projHooks).Append(ex.Plugins.Hooks()))
 		ex.MCP.Start(s.MCPServers, "user")
@@ -350,7 +367,11 @@ func run() error {
 		if config.IsTrusted(root) {
 			projAgents = filepath.Join(root, ".kyro", "agents")
 		}
-		customAgents, _ = agent.LoadAgents(config.Path("agents"), projAgents)
+		var agentProblems []string
+		customAgents, agentProblems = agent.LoadAgents(append(otherAgents, config.Path("agents"), projAgents)...)
+		for _, p := range agentProblems {
+			ex.MCP.AddNotice("Agent file not loaded: " + p)
+		}
 		system = systemFor(root, shell, notesName, notes, parents, userNotes, memory) + ex.Skills.Prompt() + agentsPrompt()
 		return
 	}
@@ -460,7 +481,7 @@ func run() error {
 	}
 	return tui.Run(bridge, tui.Options{
 		Agent: a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
-		NotesName: notesName, MemoryCount: len(memory), MemDir: memDir, MCPCount: 1, Ext: ex,
+		NotesName: notesName, MemoryCount: len(memory), MemDir: memDir, MCPCount: 1, Ext: ex, FirstMessage: f.first,
 		Untrusted: !trusted, NeedsModel: needsModel, Locals: locals, Resumed: resumed != nil, StartNotice: startNotice,
 		OpenResume: *resume, UpdateNotice: updateNotice(s),
 		OnTrust: func() (tui.TrustResult, error) {
