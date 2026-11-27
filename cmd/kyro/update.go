@@ -42,11 +42,14 @@ func githubToken() string {
 }
 
 type release struct {
-	Tag    string `json:"tag_name"`
-	Assets []struct {
-		ID   int64  `json:"id"`
-		Name string `json:"name"`
-	} `json:"assets"`
+	Tag    string  `json:"tag_name"`
+	Assets []asset `json:"assets"`
+}
+
+type asset struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Size int64  `json:"size"`
 }
 
 func ghGet(ctx context.Context, url, accept string) (*http.Response, error) {
@@ -92,70 +95,149 @@ func latestRelease(ctx context.Context) (*release, error) {
 	return &rel, nil
 }
 
+// maxDownload is the largest build Kyro downloads.
+const maxDownload = 200 << 20
+
 // installRelease downloads this system's build, checks it and replaces the
-// running program.
+// running program. Nothing is installed unless the release's checksums.txt
+// has the build's checksum and the download matches it.
 func installRelease(ctx context.Context, rel *release, say func(string)) error {
-	var binID, sumID int64
-	for _, a := range rel.Assets {
+	var bin, sums *asset
+	for i, a := range rel.Assets {
 		switch a.Name {
 		case assetName():
-			binID = a.ID
+			bin = &rel.Assets[i]
 		case "checksums.txt":
-			sumID = a.ID
+			sums = &rel.Assets[i]
 		}
 	}
-	if binID == 0 {
+	if bin == nil {
 		return fmt.Errorf("release %s has no build for %s/%s", rel.Tag, runtime.GOOS, runtime.GOARCH)
 	}
-	get := func(id int64) ([]byte, error) {
-		r, err := ghGet(ctx, fmt.Sprintf("https://api.github.com/repos/%s/releases/assets/%d", version.Repo, id), "application/octet-stream")
+	if sums == nil {
+		return fmt.Errorf("release %s has no checksums.txt, so the download cannot be checked; nothing was installed", rel.Tag)
+	}
+	get := func(a *asset) ([]byte, error) {
+		r, err := ghGet(ctx, fmt.Sprintf("https://api.github.com/repos/%s/releases/assets/%d", version.Repo, a.ID), "application/octet-stream")
 		if err != nil {
 			return nil, err
 		}
 		defer r.Body.Close()
-		return io.ReadAll(io.LimitReader(r.Body, 200<<20))
+		return readDownload(r.Body, a.Name, a.Size, r.ContentLength)
 	}
 	say("Downloading Kyro " + rel.Tag + "…")
-	bin, err := get(binID)
+	data, err := get(bin)
 	if err != nil {
 		return err
 	}
-	if sumID != 0 {
-		sums, err := get(sumID)
-		if err != nil {
-			return err
-		}
-		h := sha256.Sum256(bin)
-		want := ""
-		for _, l := range strings.Split(string(sums), "\n") {
-			f := strings.Fields(l)
-			if len(f) == 2 && strings.TrimPrefix(f[1], "*") == assetName() {
-				want = f[0]
-			}
-		}
-		if want == "" || want != hex.EncodeToString(h[:]) {
-			return errors.New("checksum does not match; the download was not installed")
-		}
+	list, err := get(sums)
+	if err != nil {
+		return err
+	}
+	if err := verifyDownload(data, list, assetName()); err != nil {
+		return err
 	}
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	self, _ = filepath.EvalSymlinks(self)
-	tmp := self + ".new"
-	if err := os.WriteFile(tmp, bin, 0o755); err != nil {
-		return err
+	return replaceProgram(self, data, runtime.GOOS == "windows")
+}
+
+// readDownload reads a whole download, refusing one cut short or longer
+// than it should be: size is what the release says, length what the server
+// sent (each -1 or 0 when not known).
+func readDownload(r io.Reader, name string, size, length int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxDownload+1))
+	if err != nil {
+		return nil, fmt.Errorf("the download of %s broke off (%v); nothing was installed", name, err)
 	}
-	if runtime.GOOS == "windows" {
-		// The running program cannot be replaced, only moved aside; the copy
-		// moved aside by the previous update is no longer running.
-		os.Remove(self + ".old")
-		if err := os.Rename(self, self+".old"); err != nil {
-			os.Remove(tmp)
-			return err
+	n := int64(len(b))
+	switch {
+	case n > maxDownload:
+		return nil, fmt.Errorf("%s is larger than %d MB; nothing was installed", name, maxDownload>>20)
+	case size > 0 && n != size, length > 0 && n != length:
+		return nil, fmt.Errorf("the download of %s is incomplete (%d bytes); nothing was installed", name, n)
+	}
+	return b, nil
+}
+
+// verifyDownload checks data against its line in checksums.txt.
+func verifyDownload(data, sums []byte, name string) error {
+	want := ""
+	for _, l := range strings.Split(string(sums), "\n") {
+		f := strings.Fields(l)
+		if len(f) == 2 && strings.TrimPrefix(f[1], "*") == name {
+			want = strings.ToLower(f[0])
 		}
 	}
-	return os.Rename(tmp, self)
+	if want == "" {
+		return fmt.Errorf("checksums.txt has no checksum for %s; nothing was installed", name)
+	}
+	h := sha256.Sum256(data)
+	if want != hex.EncodeToString(h[:]) {
+		return errors.New("checksum does not match; the download was not installed")
+	}
+	return nil
+}
+
+// replaceProgram puts data in place of the program at self, through a file of
+// its own in the same folder. With moveAside (Windows) the running program
+// cannot be replaced, only moved aside: it goes to self.old-<pid> and comes
+// back if the new one cannot be put in place. Copies moved aside before are
+// removed where they no longer run.
+func replaceProgram(self string, data []byte, moveAside bool) error {
+	f, err := os.CreateTemp(filepath.Dir(self), filepath.Base(self)+".new-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp, 0o755)
+	}
+	if err == nil {
+		err = swapProgram(self, tmp, moveAside)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
+}
+
+func swapProgram(self, tmp string, moveAside bool) error {
+	if !moveAside {
+		return os.Rename(tmp, self)
+	}
+	dir, base := filepath.Dir(self), filepath.Base(self)
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), base+".old") {
+				os.Remove(filepath.Join(dir, e.Name())) // one still running stays, for next time
+			}
+		}
+	}
+	aside := fmt.Sprintf("%s.old-%d", self, os.Getpid())
+	for n := 2; ; n++ {
+		if _, err := os.Lstat(aside); err != nil {
+			break
+		}
+		aside = fmt.Sprintf("%s.old-%d-%d", self, os.Getpid(), n)
+	}
+	if err := os.Rename(self, aside); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, self); err != nil {
+		if rerr := os.Rename(aside, self); rerr != nil {
+			return fmt.Errorf("%v; the program before the update could not be put back either: it is %s", err, aside)
+		}
+		return err
+	}
+	return nil
 }
 
 // newer reports whether version a is newer than b (v1.2.3 style).
