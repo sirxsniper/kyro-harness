@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/sirxsniper/kyro-harness/internal/provider"
@@ -242,7 +243,6 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 		request = a.requestBefore(msgs, cut)
 	}
 	old := msgs[:cut]
-	a.ui.Event(Event{Kind: EvNotice, Text: "Compacting the context…", Level: "info"})
 	res, err := a.summarise(ctx, msgs, cut, focus)
 	if !a.inTurn.Load() {
 		a.turnDone() // asked between turns (when idle, /compact): others need not wait out its lease
@@ -640,6 +640,7 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 	if effort != "" {
 		low = effortFor("low", m.Info)
 	}
+	prog := a.compactProgress(a.estimate())
 	if a.estimate()+estTokens(len(ask))+min(summaryRoom, w/8)+512 <= w {
 		req := provider.Request{
 			Model:     m.Info.ID,
@@ -649,7 +650,7 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 			Effort:    same,
 			Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.priority(),
 		}
-		res, err := m.Client.Complete(ctx, req)
+		res, err := m.Client.Stream(ctx, req, prog)
 		a.logUsage("compact", res)
 		switch {
 		case err == nil && len(res.ToolCalls) == 0 && strings.TrimSpace(res.Content) != "":
@@ -675,7 +676,37 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 		Effort:    low,
 		Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.priority(),
 	}
-	res, err := m.Client.Complete(ctx, req)
+	res, err := m.Client.Stream(ctx, req, a.compactProgress(estTokens(len(system))+budget))
 	a.logUsage("compact", res)
 	return res, err
+}
+
+// compactProgress tells the screen how far the summary of a conversation
+// of tokens has come, as it streams; it returns what follows the stream.
+// A subagent's compaction is its own: the screen is not told.
+func (a *Agent) compactProgress(tokens int) func(provider.Delta) {
+	if a.sub != "" {
+		return func(provider.Delta) {}
+	}
+	p := CompactProgress{Phase: "reading", Tokens: tokens, Expected: min(max(tokens/12, 600), 3000)}
+	send := func() {
+		c := p
+		a.ui.Event(Event{Kind: EvCompactProgress, Compact: &c})
+	}
+	send()
+	var thought, wrote int // characters
+	last := time.Now()
+	return func(d provider.Delta) {
+		thought += len(d.Reasoning)
+		wrote += len(d.Content)
+		phase := "thinking"
+		if wrote > 0 {
+			phase = "writing"
+		}
+		p.Written, p.Summary = estTokens(thought+wrote), estTokens(wrote)
+		if phase != p.Phase || time.Since(last) >= 100*time.Millisecond {
+			p.Phase, last = phase, time.Now()
+			send()
+		}
+	}
 }

@@ -36,7 +36,20 @@ const (
 	// characters written so far). Nothing shows of a call until it is
 	// whole, so without it fast writing reads as nothing happening.
 	EvToolArgs
+	// EvCompactProgress: compaction is under way; Compact says how far.
+	EvCompactProgress
 )
+
+// CompactProgress is how far a compaction has come: the conversation is
+// read (from the server's cache, mostly), the model thinks, then writes
+// the summary.
+type CompactProgress struct {
+	Phase    string // "reading", "thinking" or "writing"
+	Tokens   int    // the size of the conversation being read
+	Written  int    // tokens written so far, thinking and summary
+	Summary  int    // of them, the summary's own
+	Expected int    // tokens the summary is expected to take
+}
 
 // Event is something the screen should show.
 type Event struct {
@@ -64,6 +77,7 @@ type Event struct {
 	DiffMore   int             // diff lines left out of Diff (a printed line keeps the first ones)
 	OutMore    int             // output lines left out of Output
 	Suggest    string          // EvTurnEnd: the message the user is most likely to send next ("" for none)
+	Compact    *CompactProgress // EvCompactProgress
 }
 
 // Stats are the numbers on the status bar.
