@@ -395,7 +395,7 @@ Every tool in the model's list is part of every request. When the MCP servers br
 
 ## Formatting after edits
 
-/settings → Format after edits runs the formatter for each file Kyro writes, when it is installed on your PATH (a formatter a project ships in `node_modules/.bin` or a venv is never run): gofmt, ruff or black, prettier, or biome with a `biome.json`, rustfmt, clang-format with a `.clang-format`, shfmt, terraform fmt, zig fmt, dart format and mix format. Off by default. Your own for an extension go in `~/.kyro/settings.json`: `"formatters": {".py": "black -q {file}"}`, run in your shell. The model is told when a formatter changed the file's layout.
+/settings → Format after edits runs the formatter for each file Kyro writes, when it is installed on your PATH (a formatter a project ships in `node_modules/.bin` or a venv is never run): gofmt, ruff or black, prettier, or biome with a `biome.json`, rustfmt, clang-format with a `.clang-format`, shfmt, terraform fmt, zig fmt, dart format and mix format. Off by default, and for projects you trust: some formatters read the project's own configuration (a `prettier.config.js`, a `mix.exs`), which can run its code. Your own for an extension go in `~/.kyro/settings.json`: `"formatters": {".py": "black -q {file}"}`, run in your shell. The model is told when a formatter changed the file's layout.
 
 ## Themes and the status line
 
