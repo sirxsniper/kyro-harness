@@ -223,3 +223,29 @@ func TestWindowsAliasesOffWindows(t *testing.T) {
 		t.Errorf("on Windows ri is Remove-Item: %+v", v)
 	}
 }
+
+// Kyro's scratch folder under ~/.kyro/tmp is throwaway, also when the
+// project is the home folder (its .kyro is then Kyro's own folder); the
+// rest of ~/.kyro is Kyro's own, written in any form Windows takes.
+func TestWindowsKyroHomeAndScratch(t *testing.T) {
+	onHost(t, "windows")
+	c := &Checker{Root: `C:\Users\dc`, Home: `C:\Users\dc`, Mode: Auto, KyroHome: `C:\Users\dc\.kyro`, Scratch: `C:\Users\dc\.kyro\tmp\dc-d8ea1a1c\scratch`}
+	for _, cmd := range []string{
+		`rm -rf /c/Users/dc/.kyro/tmp/dc-d8ea1a1c/scratch/px && echo "askpass script removed"`,
+		`rm -f /c/Users/dc/.kyro/tmp/dc-d8ea1a1c/scratch/px/ap.sh`,
+		`rm -rf "$KYRO_TMP/px"`,
+	} {
+		if v := c.Shell(cmd); v.Decision != Allow {
+			t.Errorf("%q: got %v %s (%s), want allow", cmd, v.Decision, v.Category, v.Reason)
+		}
+	}
+	other := &Checker{Root: `C:\Users\tester\proj`, Home: `C:\Users\tester`, Mode: Auto, KyroHome: `C:\Users\tester\.kyro`}
+	for _, p := range []string{`C:\Users\tester\.kyro\settings.json`, `c:/users/TESTER/.KYRO/KYRO.md`, `/c/Users/tester/.kyro/agents/a.md`} {
+		if v := other.Tool("write_file", map[string]any{"file_path": p}); v.Category != CatKyro {
+			t.Errorf("write %s: got %s, want %s", p, v.Category, CatKyro)
+		}
+	}
+	if v := other.Tool("write_file", map[string]any{"file_path": `C:\Users\tester\.kyro\tmp\s\scratch\a.txt`}); v.Category == CatKyro {
+		t.Errorf("scratch is not Kyro's own: %+v", v)
+	}
+}

@@ -269,10 +269,11 @@ func (c *Checker) paths() *pathEnv {
 		home, _ = os.UserHomeDir()
 	}
 	pe := newPathEnv(root, home, c.Scratch)
-	pe.kyroHome = c.KyroHome
-	if pe.kyroHome == "" && home != "" {
-		pe.kyroHome = filepath.Join(home, ".kyro")
+	kh := c.KyroHome
+	if kh == "" && home != "" {
+		kh = filepath.Join(home, ".kyro")
 	}
+	pe.setKyroHome(kh, c.Scratch)
 	return pe
 }
 

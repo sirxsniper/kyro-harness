@@ -830,3 +830,31 @@ func TestCommandsUsingATypedPasswordAsk(t *testing.T) {
 		t.Errorf("a deny rule still holds: %+v", v)
 	}
 }
+
+// The project is the home folder: its .kyro is Kyro's own folder, whose tmp
+// holds the scratch folders, throwaway like anywhere else.
+func TestHomeAsProjectKeepsScratchThrowaway(t *testing.T) {
+	home := t.TempDir()
+	kh := filepath.Join(home, ".kyro")
+	scratch := filepath.Join(kh, "tmp", "s1", "scratch")
+	os.MkdirAll(filepath.Join(scratch, "px"), 0o755)
+	os.WriteFile(filepath.Join(kh, "settings.json"), []byte("{}"), 0o644)
+	os.WriteFile(filepath.Join(kh, "KYRO.md"), []byte("x"), 0o644)
+	c := &Checker{Root: home, Home: home, Mode: Auto, KyroHome: kh, Scratch: scratch}
+	for _, cmd := range []string{"rm -rf " + filepath.Join(scratch, "px"), "rm -f " + filepath.Join(scratch, "px", "ap.sh"), `rm -rf "$KYRO_TMP/px"`} {
+		if v := c.Shell(cmd); v.Decision != Allow {
+			t.Errorf("%q: got %v %s (%s), want allow", cmd, v.Decision, v.Category, v.Reason)
+		}
+	}
+	for _, cmd := range []string{"rm -rf " + kh, "rm -f " + filepath.Join(kh, "settings.json"), "rm -rf " + filepath.Join(kh, "tmp", "..")} {
+		if v := c.Shell(cmd); v.Decision != Deny || v.Category != CatKyroDelete {
+			t.Errorf("%q: got %v %s, want refused", cmd, v.Decision, v.Category)
+		}
+	}
+	if v := c.Tool("write_file", map[string]any{"file_path": filepath.Join(scratch, "a.txt")}); v.Category == CatKyro {
+		t.Errorf("scratch is not Kyro's own: %+v", v)
+	}
+	if v := c.Tool("edit", map[string]any{"file_path": filepath.Join(kh, "settings.json")}); v.Category != CatKyro {
+		t.Errorf("settings are Kyro's own: %+v", v)
+	}
+}

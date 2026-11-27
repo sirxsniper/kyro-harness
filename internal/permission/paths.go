@@ -14,6 +14,7 @@ type pathEnv struct {
 	home, realHome       string
 	scratch, realScratch string // Kyro's own scratch folder ($KYRO_TMP), if known
 	kyroHome             string // Kyro's own folder (~/.kyro), if known
+	realKyroHome         string
 	tmp                  []string
 	fold                 bool // file names ignore case (macOS, Windows)
 	win                  bool // Windows: paths are compared in Kyro's one form (see winCanon)
@@ -64,6 +65,42 @@ func newPathEnv(root, home, scratch string) *pathEnv {
 		}
 	}
 	return e
+}
+
+// setKyroHome records Kyro's own folder, written the way paths are compared
+// here. Its tmp folder holds the scratch folders: when the project is the
+// home folder, Kyro's own folder is inside the project, and the scratch
+// folder in its tmp is still Kyro's, never the user's.
+func (e *pathEnv) setKyroHome(kh, scratch string) {
+	if kh = e.canon(kh); kh == "" || !path.IsAbs(kh) {
+		return
+	}
+	e.kyroHome = path.Clean(kh)
+	e.realKyroHome = realPath(e.kyroHome)
+	s := path.Clean(e.canon(scratch))
+	if e.scratch != "" || scratch == "" || !path.IsAbs(s) {
+		return
+	}
+	r := realPath(s)
+	if !e.inKyroTmp(s) || !e.inKyroTmp(r) || s == e.home || r == e.realHome {
+		return
+	}
+	e.scratch, e.realScratch = s, r
+	e.tmp = append(e.tmp, s)
+	if r != s {
+		e.tmp = append(e.tmp, r)
+	}
+}
+
+// inKyroTmp reports a path strictly inside the tmp folder of Kyro's own
+// folder, where its scratch folders are.
+func (e *pathEnv) inKyroTmp(p string) bool {
+	for _, h := range []string{e.kyroHome, e.realKyroHome} {
+		if h != "" && e.underFold(p, h+"/tmp") {
+			return true
+		}
+	}
+	return false
 }
 
 // inScratch reports whether abs is Kyro's scratch folder or inside it, once
@@ -629,6 +666,9 @@ func rawSecretHint(raw string) bool {
 // what is under Kyro's own folder (but the scratch folders in it).
 func (e *pathEnv) kyroFile(abs string) bool {
 	for _, p := range []string{abs, realPath(abs)} {
+		if e.inKyroTmp(p) {
+			continue // the scratch folders, also when the project holds Kyro's own folder
+		}
 		for _, root := range []string{e.root, e.realRoot} {
 			if root == "" || !e.underFold(p, root) || len(p) <= len(root) {
 				continue
@@ -644,9 +684,8 @@ func (e *pathEnv) kyroFile(abs string) bool {
 				return true
 			}
 		}
-		if h := e.kyroHome; h != "" && (p == h || e.underFold(p, h)) {
-			rest := strings.TrimPrefix(strings.TrimPrefix(p, h), "/")
-			if !strings.HasPrefix(strings.ToLower(rest)+"/", "tmp/") {
+		for _, h := range []string{e.kyroHome, e.realKyroHome} {
+			if h != "" && e.underFold(p, h) {
 				return true
 			}
 		}
@@ -664,15 +703,17 @@ func (e *pathEnv) kyroDeleteHit(abs string) bool {
 	held := []string{}
 	for _, root := range []string{e.root, e.realRoot} {
 		if root != "" {
-			held = append(held, filepath.Join(root, "KYRO.md"), filepath.Join(root, ".kyro", "settings.json"), filepath.Join(root, ".kyro", "settings.local.json"))
+			held = append(held, path.Join(root, "KYRO.md"), path.Join(root, ".kyro", "settings.json"), path.Join(root, ".kyro", "settings.local.json"))
 		}
 	}
-	if e.kyroHome != "" {
-		held = append(held, filepath.Join(e.kyroHome, "KYRO.md"), filepath.Join(e.kyroHome, "settings.json"))
+	for _, h := range []string{e.kyroHome, e.realKyroHome} {
+		if h != "" {
+			held = append(held, path.Join(h, "KYRO.md"), path.Join(h, "settings.json"))
+		}
 	}
 	for _, p := range []string{abs, realPath(abs)} {
 		for _, f := range held {
-			if _, err := os.Stat(f); err != nil {
+			if _, err := statPath(f); err != nil {
 				continue
 			}
 			if e.underFold(f, p) {
