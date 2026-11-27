@@ -842,7 +842,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, hwTick(2 * time.Second)
 	case gitMsg:
 		m.git = gitState(msg)
-		return m, gitTick(m.o.Root, 5*time.Second)
+		if m.git.known {
+			m.setChanges(m.git.changes)
+		}
+		return m, gitTick(m.o.Root, m.a, 5*time.Second)
 	case tea.MouseMsg:
 		if m.work != nil && m.perm == nil && m.ask == nil {
 			return m, m.mouseWork(msg)
@@ -1022,7 +1025,9 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		case len(e.Evidence) > 0:
 			foot = sOK.Render(glyphOK+" Checked") + sDim.Render(" · "+truncate(strings.Join(e.Evidence, " · "), m.width-20))
 		}
-		m.addChanges(e.Changed)
+		if !m.git.known {
+			m.addChanges(e.Changed)
+		}
 		meta := sDim.Render(turnMeta(m.toolCount, took))
 		var lines []string
 		if ch := changedLine(e.Changed, m.width-4); ch != "" {

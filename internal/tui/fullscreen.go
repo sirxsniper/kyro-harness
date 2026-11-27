@@ -59,7 +59,7 @@ func (m *model) sessionName() string { return m.sessName }
 // fullStart is what the full window does when the screen first has a size.
 func (m *model) fullStart() []tea.Cmd {
 	m.fv.follow = true
-	return []tea.Cmd{tea.EnterAltScreen, tea.EnableMouseCellMotion, hwTick(0), gitTick(m.o.Root, 0)}
+	return []tea.Cmd{tea.EnterAltScreen, tea.EnableMouseCellMotion, hwTick(0), gitTick(m.o.Root, m.a, 0)}
 }
 
 // setLayout switches between the full window and the classic screen.

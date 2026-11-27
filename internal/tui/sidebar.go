@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -31,16 +32,25 @@ func (m *model) sideW() int {
 
 // gitState is what git says about the project, sampled every few seconds.
 type gitState struct {
-	branch string
-	dirty  int // files not committed, -1 when unknown
+	branch  string
+	dirty   int               // files not committed, -1 when unknown
+	changes []snapshot.Change // the files this conversation changed, by anyone
+	known   bool              // changes is known (snapshots are on)
 }
 
 type gitMsg gitState
 
-// gitTick asks git about the project, off the screen's loop.
-func gitTick(root string, after time.Duration) tea.Cmd {
+// gitTick asks git about the project, and the snapshots what this
+// conversation changed, off the screen's loop.
+func gitTick(root string, a *agent.Agent, after time.Duration) tea.Cmd {
 	return tea.Tick(after, func(time.Time) tea.Msg {
 		g := gitState{branch: gitBranch(root), dirty: -1}
+		if a != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			g.changes = a.SessionChanges(ctx)
+			g.known = g.changes != nil
+			cancel()
+		}
 		if g.branch == "" {
 			return gitMsg(g)
 		}
@@ -61,7 +71,20 @@ func gitTick(root string, after time.Duration) tea.Cmd {
 	})
 }
 
-// addChanges keeps a turn's changed files for the session's list.
+// setChanges takes the conversation's changed files as the snapshots see
+// them: every change, whoever made it (a subagent's included).
+func (m *model) setChanges(ch []snapshot.Change) {
+	m.sessChanges, m.sessOrder = map[string]*snapshot.Change{}, nil
+	for _, c := range ch {
+		cc := c
+		m.sessChanges[c.Path] = &cc
+		m.sessOrder = append(m.sessOrder, c.Path)
+	}
+	m.sideAt = time.Time{}
+}
+
+// addChanges keeps a turn's changed files for the session's list, where
+// there are no snapshots to ask.
 func (m *model) addChanges(ch []snapshot.Change) {
 	if m.sessChanges == nil {
 		m.sessChanges = map[string]*snapshot.Change{}

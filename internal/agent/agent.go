@@ -245,6 +245,7 @@ type Agent struct {
 	bg *tools.Background // shell jobs and agents running beside the conversation
 
 	turnSnap   string      // the snapshot taken before this turn, for what it changed
+	firstSnap  string      // the first snapshot of this conversation, for what it changed in all
 	unfinished string      // why the last turn ended before the model finished: "steps", "user" or ""
 	inTurn     atomic.Bool // a turn is running: it ends its lease on the server itself
 	redo       []redoStep  // undos that /redo can take back, newest last
@@ -348,6 +349,20 @@ func builtinTools(cfg Config) []tools.Tool {
 		out = append(out, t)
 	}
 	return out
+}
+
+// SessionChanges are the files this conversation changed so far, by any
+// means (the main agent, its subagents, commands), against the snapshot
+// taken before its first turn; nil when there is none.
+func (a *Agent) SessionChanges(ctx context.Context) []snapshot.Change {
+	if a.cfg.Snap == nil || a.firstSnap == "" {
+		return nil
+	}
+	cs, err := a.cfg.Snap.Changes(ctx, a.firstSnap)
+	if err != nil {
+		return nil
+	}
+	return cs
 }
 
 // LanguageServers lists the language servers running now, for the screen.
@@ -462,7 +477,7 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.inbox, a.words = nil, nil
 	a.inboxMu.Unlock()
 	a.guide = guidance{}
-	a.turnSnap = ""
+	a.turnSnap, a.firstSnap = "", ""
 	atomic.StoreInt64(&a.wfBase, a.session.Load())
 	return stopped
 }
@@ -609,6 +624,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			if id, err := a.cfg.Snap.Take(ctx, "before: "+firstLine(in.Text, 60)); err == nil {
 				snap = id
 				a.turnSnap = id
+				if a.firstSnap == "" {
+					a.firstSnap = id
+				}
 			}
 			if ctx.Err() != nil {
 				a.ui.Event(a.endEvent(false))

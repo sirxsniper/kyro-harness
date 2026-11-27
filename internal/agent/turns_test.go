@@ -245,3 +245,35 @@ func TestUndoNoteCountsInTheRightNumber(t *testing.T) {
 		}
 	}
 }
+
+// What the conversation changed counts every change since its first turn,
+// made in a turn or between turns (by a subagent, a command, the user).
+func TestSessionChangesCountEveryChange(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	var seen [][]provider.Message
+	srv := fakeQwen(t, nil, &seen)
+	defer srv.Close()
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("one\n"), 0o644)
+	a := New(Config{
+		Root: root, Main: Model{Provider: "fake", Client: provider.New(srv.URL, ""), Info: provider.ModelInfo{ID: "m", Context: 262144}},
+		Mode: permission.Full, Headless: true, System: "s", TmpDir: t.TempDir(), MemDir: t.TempDir(),
+		Snap: snapshot.Open(root, filepath.Join(t.TempDir(), "snap")),
+	}, &recUI{})
+	if a.SessionChanges(context.Background()) != nil {
+		t.Fatal("nothing before the first turn")
+	}
+	a.Run(context.Background(), "hello")
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("one\ntwo\n"), 0o644) // between turns
+	os.WriteFile(filepath.Join(root, "b.txt"), []byte("new\n"), 0o644)
+	cs := a.SessionChanges(context.Background())
+	if len(cs) != 2 || cs[0].Path != "a.txt" || cs[0].Added != 1 || cs[1].Path != "b.txt" {
+		t.Fatalf("%+v", cs)
+	}
+	a.Reset()
+	if a.SessionChanges(context.Background()) != nil {
+		t.Fatal("a new conversation starts again")
+	}
+}
