@@ -193,12 +193,22 @@ func headCopy(ctx context.Context, env *Env) (string, error) {
 }
 
 // extractTar writes a tar stream under dir; no entry may land outside it.
+// Links are made after the files, never inside a linked folder, and each
+// is kept only if it leads inside the copy with every link on its way
+// followed: links can chain (a -> ., b -> a/..) where each looks inside by
+// itself.
 func extractTar(r io.Reader, dir string) error {
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	type link struct{ path, to string }
+	var links []link
 	tr := tar.NewReader(r)
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
-			return nil
+			break
 		}
 		if err != nil {
 			return err
@@ -207,7 +217,7 @@ func extractTar(r io.Reader, dir string) error {
 		if filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("unsafe path %q", h.Name)
 		}
-		target := filepath.Join(dir, name)
+		target := filepath.Join(root, name)
 		switch h.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(target, 0o755); err != nil {
@@ -227,13 +237,101 @@ func extractTar(r io.Reader, dir string) error {
 				return err
 			}
 		case tar.TypeSymlink:
-			// Only links that stay inside the copy.
-			dest := filepath.Clean(filepath.Join(filepath.Dir(target), h.Linkname))
-			if filepath.IsAbs(h.Linkname) || (dest != dir && !strings.HasPrefix(dest, dir+string(filepath.Separator))) {
-				continue
+			if !rootedPath(h.Linkname) {
+				links = append(links, link{target, h.Linkname})
 			}
-			os.MkdirAll(filepath.Dir(target), 0o755)
-			os.Symlink(h.Linkname, target)
 		}
 	}
+	var made []string
+	for _, l := range links {
+		if !plainFolders(root, filepath.Dir(l.path)) {
+			continue
+		}
+		os.MkdirAll(filepath.Dir(l.path), 0o755)
+		if os.Symlink(l.to, l.path) == nil {
+			made = append(made, l.path)
+		}
+	}
+	// Taking a link away can change where another leads: again until all
+	// that are left lead inside.
+	for again := true; again; {
+		again = false
+		kept := made[:0]
+		for _, p := range made {
+			if leadsInside(root, p) {
+				kept = append(kept, p)
+				continue
+			}
+			os.Remove(p)
+			again = true
+		}
+		made = kept
+	}
+	return nil
+}
+
+// rootedPath reports whether a link target starts from a root or a drive,
+// not from the link's folder.
+func rootedPath(p string) bool {
+	return filepath.IsAbs(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) || filepath.VolumeName(p) != ""
+}
+
+// plainFolders reports whether no folder from root down to dir is a link.
+func plainFolders(root, dir string) bool {
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	p := root
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if part == "." || part == "" {
+			continue
+		}
+		p = filepath.Join(p, part)
+		if fi, err := os.Lstat(p); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// leadsInside reports whether p, a path in the copy at root, leads to a
+// place inside root with every link on the way followed. A part that does
+// not exist is taken as written.
+func leadsInside(root, p string) bool {
+	rel, err := filepath.Rel(root, p)
+	if err != nil {
+		return false
+	}
+	todo := strings.Split(filepath.ToSlash(rel), "/")
+	var at []string // where the path has led so far, below root
+	for hops := 0; len(todo) > 0; {
+		part := todo[0]
+		todo = todo[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if len(at) == 0 {
+				return false
+			}
+			at = at[:len(at)-1]
+			continue
+		}
+		next := filepath.Join(append([]string{root}, append(at, part)...)...)
+		fi, err := os.Lstat(next)
+		if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			at = append(at, part)
+			continue
+		}
+		if hops++; hops > 40 {
+			return false // a loop
+		}
+		to, err := os.Readlink(next)
+		if err != nil || rootedPath(to) {
+			return false
+		}
+		todo = append(strings.Split(filepath.ToSlash(to), "/"), todo...)
+	}
+	return true
 }

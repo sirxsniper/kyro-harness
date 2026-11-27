@@ -1,9 +1,13 @@
 package tools
 
 import (
+	"archive/tar"
+	"bytes"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -48,5 +52,68 @@ func TestTryChecks(t *testing.T) {
 	}
 	if env.State.PassedSince(time.Time{}) {
 		t.Fatal("try_checks proves nothing")
+	}
+}
+
+// The clean copy of the last commit keeps the links that lead inside it and
+// none that lead out, however they get there: a chain a -> ., b -> a/..,
+// c -> b/.. where each looks inside by itself climbs one folder per link.
+func TestHeadCopyLinksStayInside(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need rights on Windows")
+	}
+	dir := filepath.Join(t.TempDir(), "scratch", "head")
+	os.MkdirAll(dir, 0o755)
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	file := func(name, text string) {
+		tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(text))})
+		tw.Write([]byte(text))
+	}
+	link := func(name, to string) {
+		tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeSymlink, Linkname: to})
+	}
+	file("README.md", "readme\n")
+	file("pkg/a/main.go", "package a\n")
+	link("pkg/a/README.md", "../../README.md")
+	link("docs", "pkg/a")
+	link("etc", "/etc")
+	link("up", "../..")
+	link("a", ".")
+	prev := "a"
+	for _, n := range []string{"b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"} {
+		link(n, prev+"/..")
+		prev = n
+	}
+	link("x", "y/..") // y comes later
+	link("y", ".")
+	link("docs/inner", "main.go") // inside a linked folder
+	tw.Close()
+	if err := extractTar(&buf, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	real, _ := filepath.EvalSymlinks(dir)
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.Type()&fs.ModeSymlink == 0 {
+			return nil
+		}
+		if to, err := filepath.EvalSymlinks(p); err == nil && to != real && !strings.HasPrefix(to, real+string(filepath.Separator)) {
+			t.Errorf("%s leads out of the copy, to %s", Rel(dir, p), to)
+		}
+		return nil
+	})
+	for _, n := range []string{"pkg/a/README.md", "docs", "a", "y"} {
+		if fi, err := os.Lstat(filepath.Join(dir, n)); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+			t.Errorf("%s leads inside the copy and must be kept", n)
+		}
+	}
+	for _, n := range []string{"etc", "up", "b", "x", "docs/inner"} {
+		if _, err := os.Lstat(filepath.Join(dir, n)); err == nil {
+			t.Errorf("%s must not be made", n)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "docs", "README.md")); err != nil || string(b) != "readme\n" {
+		t.Errorf("links through links inside the copy work: %q %v", b, err)
 	}
 }
