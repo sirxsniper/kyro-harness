@@ -165,6 +165,25 @@ func (e *pathEnv) underFold(p, dir string) bool {
 	return under(p, dir)
 }
 
+// inScratchReal and insideReal test a path whose links are already
+// followed as far as a delete goes (see reached).
+func (e *pathEnv) inScratchReal(p string) bool {
+	return e.realScratch != "" && under(p, e.realScratch)
+}
+
+func (e *pathEnv) insideReal(p string) bool {
+	return e.realRoot != "" && under(p, e.realRoot)
+}
+
+// reached is the real path a delete of m reaches: m itself with the folder
+// it is in followed through links, or, with follow, m followed too.
+func (e *pathEnv) reached(m string, follow bool) string {
+	if follow {
+		return realPath(m)
+	}
+	return filepath.Join(realPath(filepath.Dir(m)), filepath.Base(m))
+}
+
 // under reports whether p is dir or inside it.
 func under(p, dir string) bool {
 	if dir == "" || p == "" {

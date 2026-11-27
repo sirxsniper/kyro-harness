@@ -75,6 +75,7 @@ type classifier struct {
 	// linked is set once the line makes a link (ln, cp -s, cp -l): a path
 	// checked now may lead elsewhere when the line runs.
 	linked bool
+	links  map[string]string // links the line makes whose target is known: link -> target
 	// distrust is set when the line makes a link anywhere: it is judged a
 	// second time from the start, trusting no path checked now to stay
 	// where it is.
@@ -136,14 +137,24 @@ type arg struct {
 }
 
 func classifyWith(command string, pe *pathEnv) (out []Finding) {
-	cl := &classifier{pe: pe, downloads: map[string]bool{}}
 	defer func() {
 		if recover() != nil {
 			out = []Finding{unclearFinding(command)}
 		}
 	}()
-	sc := &scope{cwd: pe.root, known: pe.root != ""}
-	cl.parse(command, sc)
+	run := func(distrust bool) *classifier {
+		cl := &classifier{pe: pe, downloads: map[string]bool{}, distrust: distrust, linked: distrust}
+		sc := &scope{cwd: pe.root, known: pe.root != ""}
+		cl.parse(command, sc)
+		return cl
+	}
+	cl := run(false)
+	if cl.linked {
+		// The line makes a link: what a path leads to may change while it
+		// runs, so the line is judged again trusting no path to stay where
+		// it is now.
+		cl = run(true)
+	}
 	return cl.out
 }
 

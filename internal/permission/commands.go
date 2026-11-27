@@ -343,7 +343,7 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 			r = cl.rm(args, sc)
 		case "rmdir", "unlink":
 			r.cat = CatDelete
-			if pos, _ := positionals(args, ""); cl.allScratch(pos, sc) {
+			if pos, _ := positionals(args, ""); cl.allScratch(pos, sc) && cl.allIn(cl.deleteReach(pos, sc), cl.pe.inScratchReal) {
 				r.cat = CatShell
 			}
 		case "srm":
@@ -1497,17 +1497,23 @@ func (cl *classifier) rm(args []arg, sc *scope) result {
 	if recursive && noPreserve {
 		return result{cat: CatDisaster}
 	}
+	reach := cl.deleteReach(targets, sc)
 	if recursive {
 		for _, t := range targets {
 			if abs, ok := cl.resolve(t, sc); ok && cl.pe.critical(abs, true) {
 				return result{cat: CatDisaster}
 			}
 		}
+		for _, p := range reach {
+			if cl.pe.criticalLexical(p, true) {
+				return result{cat: CatDisaster}
+			}
+		}
 	}
-	if cl.allScratch(targets, sc) {
+	if cl.allScratch(targets, sc) && cl.allIn(reach, cl.pe.inScratchReal) {
 		return result{cat: CatShell} // Kyro's own throwaway files
 	}
-	inside := len(targets) > 0
+	inside := len(targets) > 0 && !cl.distrust && cl.allIn(reach, cl.pe.insideReal)
 	for _, t := range targets {
 		if abs, ok := cl.resolve(t, sc); !ok || !cl.pe.inside(abs) || strings.ContainsAny(t.val, "*?[") && !cl.pe.inside(filepath.Dir(abs)) {
 			inside = false
@@ -1516,11 +1522,61 @@ func (cl *classifier) rm(args []arg, sc *scope) result {
 	return result{cat: CatDelete, inside: inside}
 }
 
+// deleteReach lists the real paths a delete reaches besides its targets
+// as written: every match of a glob now (rm -rf "$KYRO_TMP"/*/ is rm of
+// each folder there), followed through a link where a trailing / or a
+// later part of the path follows it; and through a link the line made
+// itself, the path it leads to.
+func (cl *classifier) deleteReach(targets []arg, sc *scope) []string {
+	var out []string
+	for _, t := range targets {
+		abs, ok := cl.resolve(t, sc)
+		if !ok {
+			continue
+		}
+		v := t.val
+		follow := strings.HasSuffix(v, "/") || strings.HasSuffix(v, "/.")
+		if hasGlob(v) {
+			matches, _ := filepath.Glob(abs)
+			parents := map[string]bool{}
+			for i, m := range matches {
+				if i >= 256 {
+					break
+				}
+				deep := follow || hasGlob(filepath.Dir(abs))
+				out = append(out, cl.pe.reached(m, deep))
+				parents[realPath(filepath.Dir(m))] = true
+			}
+			// The last part's wildcard applied where its folder really is:
+			// "$KYRO_TMP"/*/* through a link to home is rm -rf ~/*.
+			for p := range parents {
+				out = append(out, p+"/"+filepath.Base(abs))
+			}
+		}
+		for link, target := range cl.links {
+			if under(abs, link) && (abs != link || follow || hasGlob(v)) {
+				out = append(out, filepath.Clean(target+strings.TrimPrefix(abs, link)))
+			}
+		}
+	}
+	return out
+}
+
+// allIn reports whether every path passes test.
+func (cl *classifier) allIn(paths []string, test func(string) bool) bool {
+	for _, p := range paths {
+		if !test(p) {
+			return false
+		}
+	}
+	return true
+}
+
 // allScratch reports whether every target is in Kyro's scratch folder or is
 // exactly a temporary file or folder mktemp made earlier in the same line.
 func (cl *classifier) allScratch(targets []arg, sc *scope) bool {
-	if len(targets) == 0 {
-		return false
+	if len(targets) == 0 || cl.distrust {
+		return false // after a link made in the line, a path may lead anywhere
 	}
 	inScratch := sc.known && cl.pe.inScratch(sc.cwd)
 	for _, t := range targets {
@@ -1601,10 +1657,16 @@ func (cl *classifier) find(args []arg, cx *cmdCtx) result {
 				r.cat = CatDisaster
 			}
 		}
+		reach := cl.deleteReach(starts, sc)
+		for _, p := range reach {
+			if cl.pe.criticalLexical(p, true) {
+				r.cat = CatDisaster
+			}
+		}
 		// Every start folder inside Kyro's scratch folder, and no link
 		// followed: whatever find meets there is throwaway.
-		if r.cat == CatDelete && !follows {
-			inside := true
+		if r.cat == CatDelete && !follows && !cl.distrust {
+			inside := cl.allIn(reach, cl.pe.inScratchReal)
 			for _, s := range starts {
 				abs, ok := cl.resolve(s, sc)
 				if !ok || !cl.pe.inScratch(abs) {
@@ -1749,6 +1811,23 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 		}
 	}
 	cl.linked = true
+	if symbolic && len(targets) == 1 && len(pos) >= 2 && targets[0].known {
+		// ln -s TARGET LINK: later paths through LINK lead to TARGET.
+		link, t := pos[len(pos)-1], targets[0]
+		if la, ok := cl.resolve(link, sc); ok && linkDir != "" {
+			if fi, err := os.Stat(la); err == nil && fi.IsDir() {
+				la = filepath.Join(la, filepath.Base(t.val))
+			}
+			ta := cl.pe.abs(t.val, linkDir)
+			if filepath.IsAbs(t.val) || strings.HasPrefix(t.val, "~") {
+				ta, _ = cl.resolve(t, sc)
+			}
+			if cl.links == nil {
+				cl.links = map[string]string{}
+			}
+			cl.links[la] = ta
+		}
+	}
 	for _, t := range targets {
 		if !t.known {
 			r.cat = stricter(r.cat, CatUnclear) // a link to somewhere nobody can read

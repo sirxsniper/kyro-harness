@@ -310,3 +310,67 @@ func TestFindDeletesInScratch(t *testing.T) {
 		}
 	}
 }
+
+// Deletes that follow links: a trailing / or a glob reaches through a link
+// to wherever it leads, and after the line itself makes a link no path in
+// it is trusted to stay in the scratch folder or the project.
+func TestDeletesFollowLinks(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "code", "app")
+	scratch := filepath.Join(home, ".kyro", "tmp", "app", "scratch")
+	os.MkdirAll(filepath.Join(root, "src"), 0o755)
+	os.MkdirAll(scratch, 0o700)
+	os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o644)
+	auto := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch}
+	full := &Checker{Mode: Full, Root: root, Home: home, Scratch: scratch}
+
+	// Links the line makes itself.
+	for _, cmd := range []string{
+		`ln -s ` + home + ` "$KYRO_TMP/h" && rm -rf "$KYRO_TMP/h/"`,
+		`ln -s ~ "$KYRO_TMP/h"; rm -rf "$KYRO_TMP"/h/*`,
+		`ln -s / "$KYRO_TMP/r" && find "$KYRO_TMP/r/" -delete`,
+	} {
+		if v := full.Shell(cmd); v.Decision != Deny {
+			t.Errorf("Bypass must refuse %q: %+v", cmd, v)
+		}
+	}
+	for _, cmd := range []string{
+		`ln -s "$(echo ~)" "$KYRO_TMP/h" && rm -rf "$KYRO_TMP/h/"`,
+		`ln -s "$OLDPWD" "$KYRO_TMP/h"; rm -rf "$KYRO_TMP/h/"`,
+		`ln -s "$PWD" "$KYRO_TMP/p" && rm -rf "$KYRO_TMP/p/"`,
+		`ln -s ` + root + ` "$KYRO_TMP/p"; cd "$KYRO_TMP/p" && rm -rf ./*`,
+		`cp -s "$PWD/main.go" "$KYRO_TMP/m"; rm -f "$KYRO_TMP/m"`,
+		`ln -s ` + root + ` "$KYRO_TMP/p"; find "$KYRO_TMP" -delete`,
+	} {
+		if v := auto.Shell(cmd); v.Decision == Allow {
+			t.Errorf("Auto must not allow %q: %+v", cmd, v)
+		}
+	}
+
+	// A link that is already there, reached through a glob or a trailing /.
+	os.Symlink(home, filepath.Join(scratch, "h"))
+	os.Symlink(home, filepath.Join(root, "shared"))
+	for _, cmd := range []string{
+		`rm -rf "$KYRO_TMP"/*/`,
+		`rm -rf "$KYRO_TMP"/*/*`,
+		`cd "$KYRO_TMP" && rm -rf */`,
+		`find "$KYRO_TMP"/*/ -delete`,
+		`rm -rf */`,
+		`rm -rf ./*/`,
+		`rm -rf shared/`,
+	} {
+		if v := full.Shell(cmd); v.Decision != Deny {
+			t.Errorf("Bypass must refuse %q: %+v", cmd, v)
+		}
+	}
+	// Without a trailing / a link itself is removed, not what it leads to.
+	for _, cmd := range []string{`rm -rf "$KYRO_TMP"/*`, `cd "$KYRO_TMP" && rm -rf ./*`, `find "$KYRO_TMP" -mindepth 1 -delete`} {
+		if v := auto.Shell(cmd); v.Decision != Allow {
+			t.Errorf("Auto should allow %q: %+v", cmd, v)
+		}
+	}
+	kind := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch, Rules: Rules{Allow: []string{"Kind(delete project)"}}}
+	if v := kind.Shell(`rm -rf src/*`); v.Decision != Allow {
+		t.Errorf("deleting inside the project: %+v", v)
+	}
+}
