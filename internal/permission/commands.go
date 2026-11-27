@@ -335,11 +335,8 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 					}
 				}
 			}
-		case "cd", "pushd":
-			cl.cd(args, sc, false)
-			r.ro = true
-		case "popd":
-			cl.cd(args, sc, true)
+		case "cd", "pushd", "popd":
+			cl.cd(args, sc, base)
 			r.ro = true
 
 		case "rm":
@@ -384,8 +381,25 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 			for _, a := range args {
 				if k, v, ok := strings.Cut(a.val, "="); a.known && ok && k == "of" {
 					r.cat = stricter(r.cat, cl.writeCat(arg{val: v, known: true}, sc))
+				} else if !a.known && a.word != nil && strings.HasPrefix(text(cl.src, a.word.Pos(), a.word.End()), "of=") {
+					r.cat = stricter(r.cat, CatUnclear)
 				}
 			}
+		case "sort":
+			_, opts := positionals(args, "ostTkS", "--output", "--temporary-directory", "--key", "--field-separator", "--buffer-size")
+			for _, o := range optVals(opts, "-o", "--output") {
+				r.cat = stricter(r.cat, cl.writeCat(o, sc))
+			}
+		case "uniq":
+			if pos, _ := positionals(args, "fsw", "--skip-fields", "--skip-chars", "--check-chars"); len(pos) >= 2 {
+				r.cat = stricter(r.cat, cl.writeCat(pos[1], sc))
+			}
+		case "tar", "bsdtar", "gtar":
+			r = cl.tar(args, sc)
+		case "unzip":
+			r = cl.unzip(args, sc)
+		case "7z", "7za", "7zr", "unrar", "cpio", "jar", "ar", "gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "zstd", "unzstd", "lz4", "uncompress":
+			r = cl.unpack(base, args, sc)
 		case "sed":
 			r = cl.sed(args, sc)
 		case "mkdosfs", "mkntfs", "mkexfatfs":
@@ -662,13 +676,19 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 		if optHas(opts, "-e", "--edit") || len(inner) == 0 {
 			return result{cat: CatSystem, secrets: true}, true
 		}
+		for _, d := range optVals(opts, "-D", "--chdir") {
+			cx = cl.inFolder(cx, d)
+		}
 		ir := cl.command(inner, cx)
 		return result{cat: stricter(CatSystem, ir.cat), eff: ir.eff, secrets: true}, true
 	case "doas", "pkexec", "run0":
-		_, rest := leading(args, "uCgD", "--user", "--group", "--chdir", "--setenv", "--unit", "--description", "--slice", "--property", "--nice", "--machine")
+		opts, rest := leading(args, "uCgD", "--user", "--group", "--chdir", "--setenv", "--unit", "--description", "--slice", "--property", "--nice", "--machine")
 		inner := skipAssigns(rest)
 		if len(inner) == 0 {
 			return result{cat: CatSystem, secrets: true}, true
+		}
+		for _, d := range optVals(opts, "-D", "--chdir") {
+			cx = cl.inFolder(cx, d)
 		}
 		ir := cl.command(inner, cx)
 		return result{cat: stricter(CatSystem, ir.cat), eff: ir.eff, secrets: true}, true
@@ -705,6 +725,7 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 	case "env":
 		ro, split := true, ""
 		hasSplit := false
+		var chdir *arg // env -C DIR: the command runs there
 		i := 0
 	loop:
 		for i < len(args) {
@@ -742,7 +763,18 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 				split, hasSplit = v[2:], true
 				i++
 				break loop
-			case v == "-u" || v == "--unset" || v == "-C" || v == "--chdir" || v == "-P":
+			case v == "-C" || v == "--chdir":
+				if i+1 < len(args) {
+					chdir = &args[i+1]
+				}
+				i += 2
+			case strings.HasPrefix(v, "--chdir="):
+				chdir = &arg{val: strings.TrimPrefix(v, "--chdir="), known: true, word: a.word}
+				i++
+			case strings.HasPrefix(v, "-C") && len(v) > 2 && !strings.HasPrefix(v, "--"):
+				chdir = &arg{val: v[2:], known: true, word: a.word}
+				i++
+			case v == "-u" || v == "--unset" || v == "-P":
 				i += 2
 			case strings.HasPrefix(v, "-"):
 				i++
@@ -752,6 +784,9 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 			default:
 				break loop
 			}
+		}
+		if chdir != nil {
+			cx = cl.inFolder(cx, *chdir)
 		}
 		if hasSplit {
 			line := split
@@ -965,6 +1000,229 @@ func runsCode(av []arg) bool {
 	b := baseName(av[0].val)
 	_, interp := interpreterName(b)
 	return shellNames[b] || interp
+}
+
+// inFolder is the context of a command a wrapper runs in another folder
+// (env -C, sudo -D): relative paths resolve from there.
+func (cl *classifier) inFolder(cx *cmdCtx, dir arg) *cmdCtx {
+	c := *cx
+	s := *cx.sc
+	if abs, ok := cl.resolve(dir, cx.sc); ok {
+		s.cwd, s.known = abs, true
+	} else {
+		s.known = false
+	}
+	c.sc = &s
+	return &c
+}
+
+// tar judges an archive's writes: extracting writes into -C's folder or
+// the current one; creating or appending writes the -f archive.
+func (cl *classifier) tar(args []arg, sc *scope) result {
+	r := result{cat: CatShell}
+	var file, dir []arg
+	extract, write, absolute := false, false, false
+	mode := func(c byte) {
+		switch c {
+		case 'x':
+			extract = true
+		case 'c', 'r', 'u':
+			write = true
+		case 'P':
+			absolute = true
+		case 'I', 'F':
+			r.cat = stricter(r.cat, CatUnclear) // runs a program of its choosing
+		}
+	}
+	take := func(c byte, x arg) {
+		switch c {
+		case 'f':
+			file = append(file, x)
+		case 'C':
+			dir = append(dir, x)
+		}
+	}
+	const valued = "fCbTXgKNVLHIF"
+	// Old style: the first word is a cluster of letters without a dash
+	// ("xzf a.tgz"), values taken in order from the words after it.
+	i := 0
+	if len(args) > 0 && args[0].known && args[0].val != "" && !strings.HasPrefix(args[0].val, "-") && isLetters(args[0].val) {
+		j := 1
+		for _, c := range []byte(args[0].val) {
+			mode(c)
+			if strings.IndexByte(valued, c) >= 0 && j < len(args) {
+				take(c, args[j])
+				j++
+			}
+		}
+		i = j
+	}
+	for ; i < len(args); i++ {
+		a := args[i]
+		if !a.known {
+			continue
+		}
+		v := a.val
+		next := func() arg {
+			if i+1 < len(args) {
+				i++
+				return args[i]
+			}
+			return arg{}
+		}
+		switch {
+		case v == "--extract" || v == "--get":
+			extract = true
+		case v == "--create" || v == "--append" || v == "--update" || v == "--delete" || v == "--concatenate":
+			write = true
+		case v == "--absolute-names":
+			absolute = true
+		case v == "--file":
+			file = append(file, next())
+		case v == "--directory":
+			dir = append(dir, next())
+		case strings.HasPrefix(v, "--file="):
+			file = append(file, arg{val: strings.TrimPrefix(v, "--file="), known: true, word: a.word})
+		case strings.HasPrefix(v, "--directory="):
+			dir = append(dir, arg{val: strings.TrimPrefix(v, "--directory="), known: true, word: a.word})
+		case strings.HasPrefix(v, "--to-command") || strings.HasPrefix(v, "--use-compress-program") || strings.HasPrefix(v, "--rsh-command") ||
+			strings.HasPrefix(v, "--info-script") || strings.HasPrefix(v, "--new-volume-script") || strings.HasPrefix(v, "--checkpoint-action"):
+			r.cat = stricter(r.cat, CatUnclear) // runs a program of its choosing
+		case strings.HasPrefix(v, "--"):
+		case strings.HasPrefix(v, "-") && len(v) > 1:
+			c := v[1:]
+			for k := 0; k < len(c); k++ {
+				mode(c[k])
+				if strings.IndexByte(valued, c[k]) >= 0 {
+					if k+1 < len(c) {
+						take(c[k], arg{val: c[k+1:], known: true, word: a.word})
+					} else {
+						take(c[k], next())
+					}
+					break
+				}
+			}
+		}
+	}
+	if extract {
+		if absolute {
+			r.cat = stricter(r.cat, CatUnclear) // members may name any path
+		}
+		if len(dir) == 0 {
+			dir = []arg{{val: ".", known: true}}
+		}
+		for _, d := range dir {
+			r.cat = stricter(r.cat, cl.writeCat(d, sc))
+		}
+	}
+	if write {
+		for _, f := range file {
+			if !f.known || f.val != "-" {
+				r.cat = stricter(r.cat, cl.writeCat(f, sc))
+			}
+		}
+	}
+	return r
+}
+
+func isLetters(s string) bool {
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
+// unzip writes into -d's folder or the current one, unless it only lists,
+// tests or prints.
+func (cl *classifier) unzip(args []arg, sc *scope) result {
+	r := result{cat: CatShell}
+	var dir []arg
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !a.known {
+			continue
+		}
+		switch v := a.val; {
+		case v == "-d" && i+1 < len(args):
+			i++
+			dir = append(dir, args[i])
+		case strings.HasPrefix(v, "-d") && len(v) > 2:
+			dir = append(dir, arg{val: v[2:], known: true, word: a.word})
+		case v == "-x":
+			i = len(args) // the rest are names to leave out
+		case len(v) > 1 && v[0] == '-' && strings.Trim(v[1:], "lptvzZ") == "":
+			return r // only lists, tests or prints
+		}
+	}
+	if len(dir) == 0 {
+		dir = []arg{{val: ".", known: true}}
+	}
+	for _, d := range dir {
+		r.cat = stricter(r.cat, cl.writeCat(d, sc))
+	}
+	return r
+}
+
+// unpack judges other archivers and compressors: what they extract goes
+// into their output folder or the current one; a compressor writes beside
+// each file it is given.
+func (cl *classifier) unpack(base string, args []arg, sc *scope) result {
+	r := result{cat: CatShell}
+	pos, _ := positionals(args, "")
+	switch base {
+	case "7z", "7za", "7zr":
+		verb := first(pos)
+		switch verb {
+		case "x", "e":
+			dir := arg{val: ".", known: true}
+			for _, a := range args {
+				if a.known && strings.HasPrefix(a.val, "-o") {
+					dir = arg{val: a.val[2:], known: true, word: a.word}
+				}
+			}
+			r.cat = stricter(r.cat, cl.writeCat(dir, sc))
+		case "a", "u", "d":
+			if len(pos) > 1 {
+				r.cat = stricter(r.cat, cl.writeCat(pos[1], sc))
+			}
+		}
+	case "unrar":
+		if verb := first(pos); verb == "x" || verb == "e" {
+			dest := arg{val: ".", known: true}
+			if len(pos) >= 3 {
+				dest = pos[len(pos)-1]
+			}
+			r.cat = stricter(r.cat, cl.writeCat(dest, sc))
+		}
+	case "cpio":
+		if anyFlag(args, "i", "--extract") {
+			dir := []arg{{val: ".", known: true}}
+			_, opts := positionals(args, "DEFHIMORs", "--directory")
+			if d := optVals(opts, "-D", "--directory"); len(d) > 0 {
+				dir = d
+			}
+			for _, d := range dir {
+				r.cat = stricter(r.cat, cl.writeCat(d, sc))
+			}
+			if anyFlag(args, "", "--absolute-filenames") {
+				r.cat = stricter(r.cat, CatUnclear)
+			}
+		}
+	case "jar", "ar":
+		if len(args) > 0 && args[0].known && strings.Contains(strings.TrimPrefix(args[0].val, "-"), "x") {
+			r.cat = stricter(r.cat, cl.writeCat(arg{val: ".", known: true}, sc))
+		}
+	default: // gzip and friends write beside each file
+		if anyFlag(args, "cltL", "--stdout", "--to-stdout", "--list", "--test", "--help", "--version") {
+			return r
+		}
+		for _, p := range pos {
+			r.cat = stricter(r.cat, cl.writeCat(p, sc))
+		}
+	}
+	return r
 }
 
 // inner judges args[skip:] as a command; an empty remainder is an ordinary
@@ -1423,6 +1681,14 @@ func (cl *classifier) cp(args []arg, sc *scope) result {
 	for _, d := range dest {
 		r.cat = stricter(r.cat, cl.writeCat(d, sc))
 	}
+	if optHas(opts, "-s", "--symbolic-link", "-l", "--link") {
+		// Links, not copies: what is written through them later lands where
+		// the sources are.
+		cl.linked = true
+		for _, s := range srcs {
+			r.cat = stricter(r.cat, cl.linkTarget(s, sc))
+		}
+	}
 	deep := recursiveRead("cp", args)
 	for _, s := range srcs {
 		if cl.secretArg(s, sc) || deep && cl.holdsSecretArg(s, sc) {
@@ -1482,19 +1748,23 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 			}
 		}
 	}
+	cl.linked = true
 	for _, t := range targets {
 		if !t.known {
+			r.cat = stricter(r.cat, CatUnclear) // a link to somewhere nobody can read
 			continue
 		}
 		var abs string
 		if symbolic && !filepath.IsAbs(t.val) && !strings.HasPrefix(t.val, "~") {
 			if linkDir == "" {
+				r.cat = stricter(r.cat, CatUnclear)
 				continue
 			}
 			abs = cl.pe.abs(t.val, linkDir)
 		} else if a, ok := cl.resolve(t, sc); ok {
 			abs = a
 		} else {
+			r.cat = stricter(r.cat, CatUnclear)
 			continue
 		}
 		if !cl.pe.inside(abs) && !cl.pe.isTemp(abs) && !devSink(abs) {
@@ -1502,6 +1772,20 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 		}
 	}
 	return r
+}
+
+// linkTarget judges what a new link points at: outside the project and
+// the temp folders it lets later writes and deletes reach there; a target
+// nobody can read could be anywhere.
+func (cl *classifier) linkTarget(t arg, sc *scope) Category {
+	abs, ok := cl.resolve(t, sc)
+	if !ok {
+		return CatUnclear
+	}
+	if !cl.pe.inside(abs) && !cl.pe.isTemp(abs) && !devSink(abs) {
+		return CatSystem
+	}
+	return CatShell
 }
 
 func (cl *classifier) sed(args []arg, sc *scope) result {
@@ -1602,6 +1886,7 @@ func (cl *classifier) chperm(args []arg, sc *scope) result {
 	for _, t := range targets {
 		abs, ok := cl.resolve(t, sc)
 		if !ok {
+			r.cat = stricter(r.cat, cl.writeUnknown(t, sc))
 			continue
 		}
 		if recursive && cl.pe.critical(abs, false) {
@@ -1754,6 +2039,7 @@ func riskyGitConfig(a arg) bool {
 func (cl *classifier) git(args []arg, cx *cmdCtx) result {
 	sc := *cx.sc
 	redirected := false // --git-dir and the like: the repository is elsewhere
+	var elsewhere []arg // the folders --git-dir and --work-tree name
 	i := 0
 	for i < len(args) {
 		a := args[i]
@@ -1791,10 +2077,16 @@ func (cl *classifier) git(args []arg, cx *cmdCtx) result {
 			continue
 		case v == "--git-dir" || v == "--work-tree" || v == "--namespace" || v == "--super-prefix":
 			redirected = true
+			if (v == "--git-dir" || v == "--work-tree") && i+1 < len(args) {
+				elsewhere = append(elsewhere, args[i+1])
+			}
 			i += 2
 			continue
 		case strings.HasPrefix(v, "--git-dir=") || strings.HasPrefix(v, "--work-tree=") || strings.HasPrefix(v, "--namespace="):
 			redirected = true
+			if name, val, _ := strings.Cut(v, "="); name != "--namespace" {
+				elsewhere = append(elsewhere, arg{val: val, known: true, word: a.word})
+			}
 			i++
 			continue
 		case strings.HasPrefix(v, "-"):
@@ -1939,6 +2231,28 @@ func (cl *classifier) git(args []arg, cx *cmdCtx) result {
 			r.cat = CatSecrets
 		}
 	}
+	if !r.ro && gitWrites(sub) {
+		// It writes the repository it runs in (-C, --git-dir, --work-tree):
+		// one outside the project is someone else's.
+		r.cat = stricter(r.cat, cl.writeCat(arg{val: ".", known: true}, &sc))
+		for _, e := range elsewhere {
+			r.cat = stricter(r.cat, cl.writeCat(e, &sc))
+		}
+	}
+	for _, d := range cl.gitDests(sub, rest) {
+		r.cat = stricter(r.cat, cl.writeCat(d, &sc))
+	}
+	if sub == "clone" || sub == "submodule" || sub == "fetch" || sub == "pull" {
+		_, opts := positionals(rest, "uc", "--upload-pack", "--config")
+		for _, o := range opts {
+			if o.name == "-u" || o.name == "--upload-pack" {
+				r.cat = stricter(r.cat, CatUnclear) // runs a program of its choosing
+			}
+			if (o.name == "-c" || o.name == "--config") && riskyGitConfig(o.val) {
+				r.cat = stricter(r.cat, CatUnclear)
+			}
+		}
+	}
 	if (r.cat == CatDiscard || r.cat == CatDelete) && !redirected && cl.scratchGit(sub, rest, &sc) {
 		r.cat = CatShell // a throwaway copy in Kyro's scratch folder
 	}
@@ -1946,6 +2260,90 @@ func (cl *classifier) git(args []arg, cx *cmdCtx) result {
 		r.cat = CatShell // compiled caches the next run writes again
 	}
 	return r
+}
+
+// gitWrites reports a git command that changes the repository it runs in
+// (its work tree or .git), unless it is read-only.
+func gitWrites(sub string) bool {
+	switch sub {
+	case "push", "ls-remote", "send-email", "request-pull", "help", "version", "credential", "archive", "bundle", "format-patch",
+		"clone", "init":
+		return false // these write elsewhere, or nowhere here (see gitDests)
+	}
+	return true
+}
+
+// gitDests are the paths a git command writes besides its repository:
+// clone's and init's new folder, a new worktree, archive's and bundle's
+// file, format-patch's folder, --output.
+func (cl *classifier) gitDests(sub string, rest []arg) []arg {
+	var out []arg
+	for _, a := range rest {
+		if a.known && strings.HasPrefix(a.val, "--output=") {
+			out = append(out, arg{val: strings.TrimPrefix(a.val, "--output="), known: true, word: a.word})
+		}
+		if a.known && strings.HasPrefix(a.val, "--separate-git-dir=") {
+			out = append(out, arg{val: strings.TrimPrefix(a.val, "--separate-git-dir="), known: true, word: a.word})
+		}
+	}
+	switch sub {
+	case "clone":
+		pos, opts := positionals(rest, "bocju", "--branch", "--origin", "--config", "--depth", "--reference", "--reference-if-able",
+			"--separate-git-dir", "--upload-pack", "--template", "--jobs", "--filter", "--server-option", "--shallow-since",
+			"--shallow-exclude", "--bundle-uri", "--ref-format")
+		out = append(out, optVals(opts, "--separate-git-dir")...)
+		switch {
+		case len(pos) >= 2:
+			out = append(out, pos[1])
+		case len(pos) == 1 && pos[0].known:
+			name := strings.TrimSuffix(strings.TrimRight(pos[0].val, "/"), ".git")
+			if i := strings.LastIndexAny(name, "/:"); i >= 0 {
+				name = name[i+1:]
+			}
+			if name == "" || name == "." || name == ".." {
+				name = "."
+			}
+			out = append(out, arg{val: name, known: true})
+		case len(pos) == 1:
+			out = append(out, arg{}) // a folder named after an address nobody can read
+		}
+	case "init":
+		pos, opts := positionals(rest, "b", "--template", "--separate-git-dir", "--initial-branch", "--object-format", "--ref-format", "--shared")
+		out = append(out, optVals(opts, "--separate-git-dir")...)
+		if len(pos) > 0 {
+			out = append(out, pos[0])
+		} else {
+			out = append(out, arg{val: ".", known: true})
+		}
+	case "worktree":
+		if first(rest) == "add" {
+			if pos, _ := positionals(rest[1:], "bB", "--reason"); len(pos) > 0 {
+				out = append(out, pos[0])
+			}
+		}
+	case "submodule":
+		if first(skipOpts(rest)) == "add" {
+			pos, _ := positionals(skipOpts(rest)[1:], "b", "--branch", "--name", "--reference", "--depth")
+			if len(pos) >= 2 {
+				out = append(out, pos[1])
+			}
+		}
+	case "archive":
+		_, opts := positionals(rest, "o", "--output", "--format", "--prefix", "--remote", "--exec")
+		out = append(out, optVals(opts, "-o", "--output")...)
+	case "bundle":
+		if pos, _ := positionals(rest, ""); len(pos) >= 2 && first(pos) == "create" {
+			out = append(out, pos[1])
+		}
+	case "format-patch":
+		_, opts := positionals(rest, "ov", "--output-directory", "--reroll-count", "--subject-prefix", "--in-reply-to", "--to", "--cc", "--from")
+		if d := optVals(opts, "-o", "--output-directory"); len(d) > 0 {
+			out = append(out, d...)
+		} else if !anyFlag(rest, "", "--stdout") {
+			out = append(out, arg{val: ".", known: true})
+		}
+	}
+	return out
 }
 
 func gitBranch(rest []arg) result {
@@ -2236,7 +2634,7 @@ func (cl *classifier) scp(args []arg, sc *scope) result {
 	pos, _ := positionals(args, "cFiJloPSDX")
 	if len(pos) >= 2 {
 		dest := pos[len(pos)-1]
-		if dest.known && !remoteSpec(dest.val) {
+		if !dest.known || !remoteSpec(dest.val) {
 			r.cat = stricter(r.cat, cl.writeCat(dest, sc))
 		}
 	}
@@ -2267,7 +2665,7 @@ func (cl *classifier) rsync(args []arg, sc *scope) result {
 	}
 	if len(pos) >= 2 {
 		dest := pos[len(pos)-1]
-		if dest.known && !remoteSpec(dest.val) && !strings.HasPrefix(dest.val, "rsync://") {
+		if !dest.known || !remoteSpec(dest.val) && !strings.HasPrefix(dest.val, "rsync://") {
 			r.cat = stricter(r.cat, cl.writeCat(dest, sc))
 			if abs, ok := cl.resolve(dest, sc); ok && deletes && cl.pe.critical(abs, true) {
 				r.cat = CatDisaster

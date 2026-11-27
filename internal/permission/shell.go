@@ -72,6 +72,14 @@ type classifier struct {
 	// xargsRepl is xargs -I's replace string while its command is judged
 	// with input nobody can see: an argument holding it is not known.
 	xargsRepl string
+	// linked is set once the line makes a link (ln, cp -s, cp -l): a path
+	// checked now may lead elsewhere when the line runs.
+	linked bool
+	// distrust is set when the line makes a link anywhere: it is judged a
+	// second time from the start, trusting no path checked now to stay
+	// where it is.
+	distrust bool
+	cdpath   bool // CDPATH is set: cd to a plain name may go elsewhere
 }
 
 // input is what a command reads on standard input, when the line shows it.
@@ -85,6 +93,7 @@ type input struct {
 type scope struct {
 	cwd   string
 	known bool
+	stack string // pushd's folders, newest last, each after a NUL ("\x01" for one not known)
 }
 
 // knownCwd is the scope's folder, or "" when it is not known.
@@ -181,6 +190,9 @@ func (cl *classifier) parse(src string, sc *scope) {
 		for k, v := range sc.sets {
 			cl.sets[k] = v - sc.kept[k]
 		}
+		if sc.sets["CDPATH"] > 0 || sc.poisoned || os.Getenv("CDPATH") != "" {
+			cl.cdpath = true
+		}
 	}
 	if cl.depth == 0 {
 		sc := scanSets(f)
@@ -253,7 +265,7 @@ func (cl *classifier) stmt(src string, s *syntax.Stmt, sc *scope, piped bool) {
 			for _, w := range l.Items {
 				cl.subsWord(src, w, sc)
 			}
-			if name, vals, ok := cl.loopValues(l, x.Do); ok {
+			if name, vals, ok := cl.loopValues(l, x.Do, sc); ok {
 				cl.eachValue(src, name, vals, x.Do, sc, piped)
 				break
 			}
@@ -315,7 +327,7 @@ func (cl *classifier) stmt(src string, s *syntax.Stmt, sc *scope, piped bool) {
 // loopValues reports a for loop over fixed words whose variable nothing
 // else in the line sets: each value is then known, and the body is judged
 // once for each, so "rm -rf m_$m" deletes exactly the paths it names.
-func (cl *classifier) loopValues(l *syntax.WordIter, body []*syntax.Stmt) (string, []string, bool) {
+func (cl *classifier) loopValues(l *syntax.WordIter, body []*syntax.Stmt, sc *scope) (string, []string, bool) {
 	if cl.scan == nil || cl.scan.poisoned || cl.scan.sets["IFS"] > 0 || l.Name == nil || len(l.Items) == 0 || len(l.Items) > 32 {
 		return "", nil, false
 	}
@@ -343,12 +355,66 @@ func (cl *classifier) loopValues(l *syntax.WordIter, body []*syntax.Stmt) (strin
 	var vals []string
 	for _, w := range l.Items {
 		v, ok := staticText(w)
+		if ok && v != "" && cl.unquotedGlob(w) && !strings.ContainsAny(v, "{}~$`\\ \t\n") {
+			// A glob: the names it matches now, or itself when it matches
+			// none (bash then keeps the word as it is).
+			m, ok := cl.globNow(v, sc)
+			if !ok {
+				return "", nil, false
+			}
+			vals = append(vals, m...)
+			continue
+		}
 		if !ok || v == "" || !plainPath(v) || strings.ContainsAny(v, "{}~$`\\") {
 			return "", nil, false
 		}
 		vals = append(vals, v)
 	}
+	if len(vals) > 32 {
+		return "", nil, false
+	}
 	return name, vals, true
+}
+
+// unquotedGlob reports a word whose wildcards are not quoted.
+func (cl *classifier) unquotedGlob(w *syntax.Word) bool {
+	for _, p := range w.Parts {
+		if l, ok := p.(*syntax.Lit); ok && hasGlob(l.Value) {
+			return true
+		}
+	}
+	return false
+}
+
+// globNow lists what a glob matches in the folder the line is in, as bash
+// would write each match (relative when the glob is). Not once the line
+// has made a link, after which a match may lead anywhere.
+func (cl *classifier) globNow(pat string, sc *scope) ([]string, bool) {
+	if cl.linked || cl.distrust || !sc.known && !filepath.IsAbs(pat) {
+		return nil, false
+	}
+	abs := pat
+	if !filepath.IsAbs(pat) {
+		abs = sc.cwd + "/" + pat
+	}
+	matches, err := filepath.Glob(abs)
+	if err != nil || len(matches) > 32 {
+		return nil, false
+	}
+	if len(matches) == 0 {
+		return []string{pat}, true
+	}
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if !filepath.IsAbs(pat) {
+			m = strings.TrimPrefix(m, strings.TrimSuffix(sc.cwd, "/")+"/")
+		}
+		if strings.ContainsAny(m, "{}~$`\\\n") {
+			return nil, false
+		}
+		out = append(out, m)
+	}
+	return out, true
 }
 
 // eachValue judges a loop body once for each of its variable's values.
@@ -873,6 +939,7 @@ func (cl *classifier) redirects(rs []*syntax.Redirect, sc *scope) (cat Category,
 			a := wordArg(cfg, r.Word)
 			if !a.known {
 				writes = true
+				cat = stricter(cat, cl.writeUnknown(a, sc))
 				continue
 			}
 			if abs, ok := cl.resolve(a, sc); ok && devSink(abs) {
@@ -889,9 +956,7 @@ func (cl *classifier) redirects(rs []*syntax.Redirect, sc *scope) (cat Category,
 				continue
 			}
 			writes = true
-			if a.known {
-				cat = stricter(cat, cl.writeCat(a, sc))
-			}
+			cat = stricter(cat, cl.writeCat(a, sc))
 		case syntax.RdrIn:
 			a := wordArg(cfg, r.Word)
 			if !a.known {
@@ -936,7 +1001,7 @@ func (cl *classifier) resolve(a arg, sc *scope) (string, bool) {
 func (cl *classifier) writeCat(a arg, sc *scope) Category {
 	abs, ok := cl.resolve(a, sc)
 	if !ok {
-		return CatShell
+		return cl.writeUnknown(a, sc)
 	}
 	switch {
 	case blockDevice(abs):
@@ -949,6 +1014,66 @@ func (cl *classifier) writeCat(a arg, sc *scope) Category {
 		return CatSystem
 	}
 	return CatShell
+}
+
+// writeUnknown judges a write to a path Kyro cannot read: a $(...) or a
+// variable it does not know, or a relative path from a folder it does not
+// know. That could be anywhere, so it is unclear; except a throwaway
+// variable (see tempVars) and what follows it: "$d", "$d.out", "$d/x". The
+// variable holds a throwaway path or nothing, and when it holds nothing the
+// rest is judged as the path it then is ("$d/x" is /x).
+func (cl *classifier) writeUnknown(a arg, sc *scope) Category {
+	if a.word == nil {
+		return CatUnclear
+	}
+	rest, ok := cl.withoutTemp(a.word)
+	if !ok {
+		return CatUnclear
+	}
+	v := wordArg(cl.cfg(sc), rest)
+	switch {
+	case !v.known:
+		return CatUnclear
+	case v.val == "":
+		return CatShell
+	case strings.HasPrefix(v.val, "/") && !strings.Contains(v.val[1:], "/") && !strings.ContainsAny(v.val, "*?["):
+		// A new name at the top of the file system: refused to a user, a
+		// stray file at most. One that exists is judged as written.
+		if _, err := os.Lstat(v.val); err != nil {
+			return CatShell
+		}
+	}
+	return cl.writeCat(v, sc)
+}
+
+// withoutTemp is a word that starts with a throwaway variable ("$d/x",
+// "$d".out, "${d}") with that variable taken out, and whether it was one.
+func (cl *classifier) withoutTemp(w *syntax.Word) (*syntax.Word, bool) {
+	if w == nil || cl.temps == nil || len(w.Parts) == 0 {
+		return nil, false
+	}
+	isTemp := func(part syntax.WordPart, quoted bool) bool {
+		pe, ok := part.(*syntax.ParamExp)
+		if !ok || pe.Param == nil || pe.Flags != nil || pe.Excl || pe.Length || pe.Width || pe.IsSet || pe.NestedParam != nil ||
+			pe.Index != nil || len(pe.Modifiers) > 0 || pe.Slice != nil || pe.Repl != nil || pe.Names != 0 || pe.Exp != nil {
+			return false
+		}
+		unquoted, found := cl.temps[pe.Param.Value]
+		return found && (quoted || unquoted)
+	}
+	switch first := w.Parts[0].(type) {
+	case *syntax.DblQuoted:
+		if len(first.Parts) == 0 || !isTemp(first.Parts[0], true) {
+			return nil, false
+		}
+		dq := &syntax.DblQuoted{Left: first.Left, Right: first.Right, Parts: first.Parts[1:]}
+		return &syntax.Word{Parts: append([]syntax.WordPart{dq}, w.Parts[1:]...)}, true
+	default:
+		if !isTemp(first, false) {
+			return nil, false
+		}
+		return &syntax.Word{Parts: w.Parts[1:]}, true
+	}
 }
 
 // remoteSpec reports host:path style arguments (scp, rsync).
@@ -1132,19 +1257,38 @@ func callsName(n syntax.Node, name string) bool {
 }
 
 // cd follows the working directory so later relative paths resolve right.
-func (cl *classifier) cd(args []arg, sc *scope, pop bool) {
-	if pop {
-		sc.known = false
+// pushd keeps the folder it leaves for popd to come back to.
+func (cl *classifier) cd(args []arg, sc *scope, verb string) {
+	if verb == "popd" {
+		i := strings.LastIndexByte(sc.stack, 0)
+		if len(args) > 0 || i < 0 {
+			sc.known = false
+			return
+		}
+		top := sc.stack[i+1:]
+		sc.stack = sc.stack[:i]
+		sc.cwd, sc.known = top, top != "\x01"
 		return
 	}
 	var target *arg
 	for i := range args {
 		a := args[i]
-		if a.known && (a.val == "-L" || a.val == "-P" || a.val == "-e" || a.val == "-@" || a.val == "--") {
+		if a.known && (a.val == "-L" || a.val == "-P" || a.val == "-e" || a.val == "-@" || a.val == "--" || verb == "pushd" && a.val == "-n") {
 			continue
 		}
 		target = &args[i]
 		break
+	}
+	if verb == "pushd" {
+		if target == nil {
+			sc.known = false // swaps the top two folders
+			return
+		}
+		prev := "\x01"
+		if sc.known {
+			prev = sc.cwd
+		}
+		sc.stack += "\x00" + prev
 	}
 	if target == nil {
 		if cl.pe.home != "" {
@@ -1154,8 +1298,18 @@ func (cl *classifier) cd(args []arg, sc *scope, pop bool) {
 		}
 		return
 	}
+	if !target.known && cl.tempUse(target.word) {
+		// A throwaway folder, or nothing (cd "" stays put): whatever is
+		// then written relative lands there or where the shell already is,
+		// so paths go on resolving from here.
+		return
+	}
 	if !target.known || target.val == "-" || strings.HasPrefix(target.val, "+") || target.val == "" {
 		sc.known = false
+		return
+	}
+	if cl.cdpath && !strings.HasPrefix(target.val, "/") && !strings.HasPrefix(target.val, ".") && !strings.HasPrefix(target.val, "~") {
+		sc.known = false // CDPATH may send it elsewhere
 		return
 	}
 	abs, ok := cl.resolve(*target, sc)

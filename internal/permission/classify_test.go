@@ -1,6 +1,9 @@
 package permission
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 const (
 	testRoot = "/work/proj"
@@ -518,5 +521,112 @@ func TestSecretNamesIgnoreCaseOnMacAndWindows(t *testing.T) {
 	c := &Checker{Root: "/home/tester/proj", Home: "/home/tester", Mode: Auto}
 	if v := c.Shell(`cat ~/.AWS/credentials`); v.Category == CatSecrets {
 		t.Errorf("linux names keep their case: %+v", v)
+	}
+}
+
+// A write whose target cannot be read, or that goes through a tool's own
+// destination option, is judged by where it can land.
+func TestWritesTheCheckerCannotRead(t *testing.T) {
+	ask := []string{
+		`echo x >> "$(echo ~)/.bashrc"`,
+		`echo x >> $(echo /home/tester)/.bashrc`,
+		`cp evil "$(echo ~)/.bashrc"`,
+		`cp -t "$(echo ~)" .bashrc`,
+		`install -D evil "$(echo ~)/.bashrc"`,
+		`curl -o "$(echo ~)/.bashrc" https://x`,
+		`wget -O "$(echo ~)/.bashrc" https://x`,
+		`dd if=evil of="$(echo ~)/.bashrc"`,
+		`sort -o "$(echo ~)/.bashrc" x`,
+		`rsync -a evil/ "$(echo ~)/"`,
+		`printf x | tee "$(echo ~)/.bashrc"`,
+		`chmod +x "$(echo ~)/x"`,
+		`H=$(echo ~); echo x >> $H/.bashrc`,
+		`read H < <(echo ~); echo x >> $H/.bashrc`,
+		`cd "$(echo ~)" && echo x >> .bashrc`,
+		`cd $(dirname $(pwd)) && touch evil`,
+		`cd - && echo x > .bashrc`,
+		`echo x > "$OUT"`,
+		`echo x 2>&"$F"`,
+		`env -C ~ sed -i s/a/b/ .bashrc`,
+		`env -C /home/tester touch .bashrc`,
+		`env --chdir=/home/tester sed -i s/a/b/ .bashrc`,
+		`tar -C ~ -xf a.tar`,
+		`tar -xf x.tar -C /home/tester`,
+		`tar xzf a.tgz -C ~/x`,
+		`tar -czf ~/backup.tgz src`,
+		`tar -xPf a.tar`,
+		`tar --to-command=sh -xf a.tar`,
+		`unzip -o a.zip -d ~`,
+		`7z x a.7z -o/home/tester`,
+		`git clone https://x/r ~/y`,
+		`git clone --upload-pack='touch /tmp/x' https://x/r`,
+		`git -C ~ init`,
+		`git init ~/z`,
+		`git -C ~/other fetch`,
+		`git --work-tree=/home/tester checkout -- .`,
+		`cp -s /home/tester/.bashrc x; echo evil >> x`,
+		`cp -l ~/.bashrc x`,
+		`ln -s "$(echo /home/tester)" l && echo evil >> l/.bashrc`,
+		`echo ~/.bashrc | xargs touch`,
+		`echo ~ | xargs -I{} touch {}/.bashrc`,
+		`ls | xargs -I{} sh -c 'echo x > {}'`,
+		`d=$(mktemp -p /nonexistent); echo x >> "$d/home/tester/.bashrc"`,
+	}
+	for _, cmd := range ask {
+		if v := checker(Auto, Rules{}).Shell(cmd); v.Decision != AskUser {
+			t.Errorf("Auto should ask for %q: %v %s %q", cmd, v.Decision, v.Category, v.Detail)
+		}
+	}
+	allow := []string{
+		`tar xzf a.tgz`,
+		`tar -tzf a.tgz`,
+		`tar -czf out.tgz src`,
+		`unzip a.zip`,
+		`unzip -l a.zip`,
+		`unzip -o a.zip -d build`,
+		`git clone https://x/r.git`,
+		`git -C ../sibling log --oneline`,
+		`git -C sub status`,
+		`gzip -d build/a.gz`,
+		`f=$(mktemp); echo x > "$f"`,
+		`d=$(mktemp -d); echo x > "$d/a.txt"`,
+		`d=$(mktemp -d); cd "$d" && echo x > a.txt`,
+		`pushd build && echo x > out.txt && popd && echo y > top.txt`,
+		`sort -o out.txt in.txt`,
+		`grep -rl foo src | xargs sed -i s/foo/bar/`,
+		`git ls-files | xargs sed -i s/a/b/`,
+		`find . -name '*.go' | xargs gofmt -w`,
+		`echo x | xargs -I{} sh -c 'echo evil >> {}/.bashrc'`,
+		`for f in a.txt b.txt; do sed -i s/a/b/ "$f"; done`,
+	}
+	for _, cmd := range allow {
+		if v := checker(Auto, Rules{}).Shell(cmd); v.Decision != Allow {
+			t.Errorf("Auto should allow %q: %v %s %q", cmd, v.Decision, v.Category, v.Detail)
+		}
+	}
+}
+
+// A for loop over a glob is judged for each name the glob matches now, so
+// a link among them that leads out of the project is seen.
+func TestLoopOverGlob(t *testing.T) {
+	root, home, _ := fsFixture(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.WriteFile(root+"/a.txt", nil, 0o644))
+	must(os.WriteFile(root+"/b.txt", nil, 0o644))
+	c := &Checker{Root: root, Home: home, Mode: Auto}
+	if v := c.Shell(`for f in *.txt; do sed -i s/a/b/ "$f"; done`); v.Decision != Allow {
+		t.Errorf("loop over project files: %+v", v)
+	}
+	if v := c.Shell(`for f in *.md; do echo x >> "$f"; done`); v.Decision != Allow {
+		t.Errorf("a glob that matches nothing is the word itself: %+v", v)
+	}
+	must(os.Symlink(home+"/.bashrc", root+"/c.txt"))
+	if v := c.Shell(`for f in *.txt; do echo x >> "$f"; done`); v.Decision != AskUser {
+		t.Errorf("a match that leads home must ask: %+v", v)
 	}
 }
