@@ -468,7 +468,22 @@ func (c *Checker) Shell(command string) Verdict {
 	if f, ok := c.matchShell(c.Rules.Ask, line, fs); ok {
 		return verdictOf(AskUser, f)
 	}
-	// An exact (wildcard-free) allow rule for the whole line covers all of it.
+	// A command word nobody can read may be the very program a deny or ask
+	// rule names, and no allow rule can say what it is.
+	unknown, hdoc := false, false
+	for _, f := range fs {
+		if f.unknownCmd {
+			if c.hasShellArgRule(c.Rules.Deny) || c.hasShellArgRule(c.Rules.Ask) {
+				v := verdictOf(AskUser, f)
+				v.Category, v.Reason = CatUnclear, reasonUnclear
+				return v
+			}
+			unknown = true
+		}
+		hdoc = hdoc || f.hdoc
+	}
+	// An exact (wildcard-free) allow rule for the whole line covers all of
+	// it; a line with a heredoc only with its body exactly as saved.
 	for _, p := range c.Rules.Allow {
 		r, ok := parseRule(p)
 		if !ok || !globMatch(r.tool, "run_shell_command") {
@@ -477,7 +492,10 @@ func (c *Checker) Shell(command string) Verdict {
 		if !r.hasArg {
 			return verdictOf(Allow, worst)
 		}
-		if !strings.Contains(r.arg, "*") && normSpace(r.arg) == line {
+		if unknown || strings.Contains(r.arg, "*") {
+			continue
+		}
+		if hdoc && strings.TrimSpace(r.arg) == strings.TrimSpace(command) || !hdoc && normSpace(r.arg) == line {
 			return verdictOf(Allow, worst)
 		}
 	}
@@ -516,16 +534,21 @@ func (c *Checker) findingDecision(f Finding) Decision {
 		if !r.hasArg {
 			return Allow
 		}
+		if f.unknownCmd {
+			continue // nobody can say which program it is
+		}
 		pat := normSpace(r.arg)
 		if !strings.Contains(pat, "*") {
-			if pat == normSpace(f.Detail) {
+			// An exact command, its redirections included; one that reads a
+			// heredoc only as a whole line, its body with it.
+			if !f.hdoc && (pat == normSpace(f.Detail) || f.Detail == f.cmdText && len(f.words) > 0 && pat == normSpace(f.words[0])) {
 				return Allow
 			}
 			continue
 		}
 		// A wildcard rule covers the command itself; what its redirections do
 		// is judged on its own, so `npm test*` cannot write to /etc.
-		if globMatch(pat, normSpace(f.cmdText)) || (f.cmdText == "" && globMatch(pat, normSpace(f.Detail))) {
+		if globMatch(pat, normSpace(f.cmdText)) || (f.cmdText == "" && globMatch(pat, normSpace(f.Detail))) || len(f.words) > 0 && globMatch(pat, normSpace(f.words[0])) {
 			if f.redirCat == "" || f.redirCat == CatShell {
 				return Allow
 			}
@@ -550,7 +573,7 @@ func (c *Checker) matchShell(patterns []string, line string, fs []Finding) (Find
 		}
 		pat := normSpace(r.arg)
 		for _, f := range fs {
-			for _, s := range []string{f.Detail, f.cmdText, f.effText} {
+			for _, s := range append([]string{f.Detail, f.cmdText, f.effText}, f.words...) {
 				if s != "" && globMatch(pat, normSpace(s)) {
 					return f, true
 				}
@@ -561,6 +584,16 @@ func (c *Checker) matchShell(patterns []string, line string, fs []Finding) (Find
 		}
 	}
 	return Finding{}, false
+}
+
+// hasShellArgRule reports a shell rule that names a command.
+func (c *Checker) hasShellArgRule(patterns []string) bool {
+	for _, p := range patterns {
+		if r, ok := parseRule(p); ok && r.hasArg && globMatch(r.tool, "run_shell_command") {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Checker) matchTool(patterns []string, tool string, args []string) bool {

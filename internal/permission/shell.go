@@ -23,6 +23,14 @@ type Finding struct {
 	effText  string   // the command from its real command word on (after sudo, env, ...)
 	redirCat Category // what the redirections alone do
 	cwd      string   // the folder it runs in ("" when not known)
+	// words are the command as it runs, its words expanded: rules match
+	// these as well as the text, so "docker" run and /usr/bin/docker run
+	// are docker run. The first is the line as run, then the real command
+	// (after sudo, env...), then forms with the program's base name and
+	// without the options before its subcommand, for deny and ask rules.
+	words      []string
+	unknownCmd bool // the command word cannot be read: no allow rule covers it
+	hdoc       bool // it reads a heredoc, whose body is not in Detail
 }
 
 // Classify parses a shell line and judges every simple command in it,
@@ -776,9 +784,75 @@ func (cl *classifier) call(src string, st *syntax.Stmt, ce *syntax.CallExpr, sc 
 	if cl.keyVar(st, ce) {
 		f.Category = stricter(f.Category, CatSecrets)
 	}
+	f.words = cl.ruleWords(av, res.argv)
+	f.unknownCmd = len(av) > 0 && !av[0].known || len(res.argv) > 0 && !res.argv[0].known
+	f.hdoc = hasHdoc(st)
 	f.readOnly = res.ro && !writes && len(ce.Assigns) == 0 && f.Category == CatShell
 	f.inside = res.inside && f.Category == CatDelete
 	cl.add(f)
+}
+
+// hasHdoc reports a statement that reads a heredoc.
+func hasHdoc(st *syntax.Stmt) bool {
+	if st == nil {
+		return false
+	}
+	for _, r := range st.Redirs {
+		if r.Op == hdocOp || r.Op == dashHdocOp {
+			return true
+		}
+	}
+	return false
+}
+
+// ruleWords are the spellings of a command saved rules are matched with
+// (see Finding.words): the expanded command as written, the expanded real
+// command, then for deny and ask rules each with the program's base name
+// and without the options before its subcommand.
+func (cl *classifier) ruleWords(av, eff []arg) []string {
+	join := func(as []arg, base bool) string {
+		parts := make([]string, 0, len(as))
+		for i, a := range as {
+			v := a.val
+			switch {
+			case !a.known && a.word != nil:
+				v = text(cl.src, a.word.Pos(), a.word.End())
+			case !a.known:
+				v = "?"
+			case i == 0 && base:
+				v = path.Base(v)
+			case v == "" || strings.ContainsAny(v, " \t\n"):
+				v = shellQuote(v)
+			}
+			parts = append(parts, v)
+		}
+		return strings.Join(parts, " ")
+	}
+	if len(av) == 0 {
+		return nil
+	}
+	out := []string{join(av, false)}
+	if len(eff) == 0 {
+		eff = av
+	}
+	out = append(out, join(eff, false), join(eff, true), strings.ToLower(join(eff[:1], true))+strings.TrimPrefix(join(eff, true), join(eff[:1], true)))
+	// The subcommand after the options before it: docker --context x run
+	// is matched as docker run too. A word after an option may be its value.
+	for k := 2; k < len(eff) && k <= 8; k++ {
+		ok := true
+		for j := 1; j < k && ok; j++ {
+			opt := eff[j].known && strings.HasPrefix(eff[j].val, "-")
+			value := j > 1 && eff[j-1].known && strings.HasPrefix(eff[j-1].val, "-") && !strings.Contains(eff[j-1].val, "=")
+			ok = opt || value
+		}
+		if !ok {
+			break
+		}
+		if a := eff[k]; a.known && !strings.HasPrefix(a.val, "-") {
+			out = append(out, join(append([]arg{eff[0]}, eff[k:]...), true))
+		}
+	}
+	return out
 }
 
 // keyNames are fragments of variable names that hold keys, tokens,

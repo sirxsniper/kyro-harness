@@ -288,17 +288,20 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 	}
 	a0 := av[0]
 	if !a0.known || a0.val == "" {
-		return result{cat: CatUnclear, eff: a0.word}
+		return result{cat: CatUnclear, eff: a0.word, argv: av}
 	}
 	name := a0.val
 	if hasGlob(name) && name != "[" && name != "[[" {
-		return result{cat: CatUnclear, eff: a0.word}
+		return result{cat: CatUnclear, eff: a0.word, argv: av}
 	}
 	base := baseName(name)
 	args := av[1:]
 	if w, ok := cl.wrapper(base, args, cx); ok {
 		if w.eff == nil {
 			w.eff = a0.word
+		}
+		if w.argv == nil {
+			w.argv = av
 		}
 		return w
 	}
@@ -621,6 +624,9 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 	if r.eff == nil {
 		r.eff = a0.word
 	}
+	if r.argv == nil {
+		r.argv = av
+	}
 	if !r.secrets && !nonReading[base] && cl.anySecret(base, args, sc) {
 		r.cat = stricter(r.cat, CatSecrets)
 	}
@@ -690,7 +696,7 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 			cx = cl.inFolder(cx, d)
 		}
 		ir := cl.command(inner, cx)
-		return result{cat: stricter(CatSystem, ir.cat), eff: ir.eff, secrets: true}, true
+		return result{cat: stricter(CatSystem, ir.cat), eff: ir.eff, secrets: true, argv: ir.argv}, true
 	case "doas", "pkexec", "run0":
 		opts, rest := leading(args, "uCgD", "--user", "--group", "--chdir", "--setenv", "--unit", "--description", "--slice", "--property", "--nice", "--machine")
 		inner := skipAssigns(rest)
@@ -701,7 +707,7 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 			cx = cl.inFolder(cx, d)
 		}
 		ir := cl.command(inner, cx)
-		return result{cat: stricter(CatSystem, ir.cat), eff: ir.eff, secrets: true}, true
+		return result{cat: stricter(CatSystem, ir.cat), eff: ir.eff, secrets: true, argv: ir.argv}, true
 	case "su", "runuser":
 		r := result{cat: CatSystem, secrets: true}
 		for i := 0; i < len(args); i++ {

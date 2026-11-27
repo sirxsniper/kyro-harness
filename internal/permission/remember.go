@@ -173,7 +173,12 @@ func (c *Checker) rememberLine(line string, add func(rule, label string)) {
 		// command judged anywhere but the project's root is remembered as
 		// the whole line, its cd included.
 		exact := "run_shell_command(" + normSpace(f.Detail) + ")"
-		if f.cwd != pe.root {
+		switch {
+		case f.hdoc:
+			// A heredoc's body is part of what was allowed: the whole line,
+			// exactly as it was.
+			exact = "run_shell_command(" + strings.TrimSpace(line) + ")"
+		case f.cwd != pe.root:
 			exact = "run_shell_command(" + normSpace(line) + ")"
 		}
 		switch f.Category {
