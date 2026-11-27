@@ -133,3 +133,13 @@ func TestReplaceProgram(t *testing.T) {
 		}
 	}
 }
+
+// kyro uninstall on Windows: the line goes to cmd.exe as written, each path
+// in plain double quotes.
+func TestDeleteLaterCommand(t *testing.T) {
+	got := deleteLaterCommand(`C:\Users\Ann Lee\.kyro\bin\kyro.exe`, []string{`C:\Users\Ann Lee\.kyro\bin`})
+	want := `cmd.exe /d /c ping -n 3 127.0.0.1 >nul & del /f /q "C:\Users\Ann Lee\.kyro\bin\kyro.exe" & rmdir "C:\Users\Ann Lee\.kyro\bin" 2>nul`
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}

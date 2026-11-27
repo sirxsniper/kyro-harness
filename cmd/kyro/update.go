@@ -436,6 +436,7 @@ func runUninstall(args []string) error {
 	if runtime.GOOS == "windows" {
 		// A running program cannot be deleted on Windows, but it can be moved
 		// out of the way and deleted once it has exited.
+		// Moving fails across drives: the program is then deleted where it is.
 		old := filepath.Join(os.TempDir(), fmt.Sprintf("kyro-removed-%d.exe", os.Getpid()))
 		if os.Rename(self, old) == nil {
 			self = old
@@ -456,20 +457,31 @@ func runUninstall(args []string) error {
 		os.RemoveAll(config.Dir())
 	}
 	cleaned := removePathEntry(binDir)
-	if runtime.GOOS == "windows" {
-		exec.Command("cmd", "/c", "ping -n 3 127.0.0.1 >nul & del /f /q \""+self+"\"").Start()
-	} else {
-		os.Remove(self)
+	// The program goes (on Windows once Kyro has exited), then the folders
+	// left empty: the bin folder, and with everything Kyro's own.
+	empty := []string{binDir}
+	if all {
+		empty = append(empty, config.Dir())
 	}
-	if !all {
-		os.Remove(binDir) // only when empty
-	}
+	removeProgram(self, empty)
 	msg := "Kyro removed."
 	if len(cleaned) > 0 {
 		msg += " Its PATH line is gone from " + strings.Join(cleaned, ", ") + "."
 	}
 	tui.Say("ok", msg+" Open a new terminal to finish.")
 	return nil
+}
+
+// deleteLaterCommand is the cmd.exe command line that deletes the program
+// once Kyro has exited (a running program cannot be deleted on Windows),
+// then removes the folders in dirs that are left empty. It is passed to
+// cmd.exe as it is: Go's quoting of arguments does not suit cmd.exe.
+func deleteLaterCommand(program string, dirs []string) string {
+	line := `cmd.exe /d /c ping -n 3 127.0.0.1 >nul & del /f /q "` + program + `"`
+	for _, d := range dirs {
+		line += ` & rmdir "` + d + `" 2>nul`
+	}
+	return line
 }
 
 // removePathEntry undoes what the installer added to PATH: the "# Kyro
