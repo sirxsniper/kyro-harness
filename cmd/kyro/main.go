@@ -234,6 +234,7 @@ func run() error {
 		permMode = m
 	}
 
+	config.MoveProjectData(root) // Windows: from the slug of the case it was first typed in
 	slug := config.ProjectSlug(root)
 	memDir := config.Path("memory", slug)
 	var memory []string // read again by every load, /reload too

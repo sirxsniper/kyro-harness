@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -21,12 +23,29 @@ func loadTrust() map[string]string {
 	return m
 }
 
+// caseless is whether a path names the same file whatever its case, as on
+// Windows; a variable so tests can try it on any system.
+var caseless = runtime.GOOS == "windows"
+
+// pathKey is a folder path to compare by: cleaned and, where case does not
+// matter (Windows), in lower case, so C:\Code\app and c:\code\app match.
+func pathKey(p string) string {
+	p = filepath.Clean(p)
+	if caseless {
+		p = strings.ToLower(p)
+	}
+	return p
+}
+
 // IsTrusted reports whether root, or a folder above it, is trusted.
 func IsTrusted(root string) bool {
-	m := loadTrust()
+	keys := map[string]bool{}
+	for k := range loadTrust() {
+		keys[pathKey(k)] = true
+	}
 	p := filepath.Clean(root)
 	for {
-		if _, ok := m[p]; ok {
+		if keys[pathKey(p)] {
 			return true
 		}
 		parent := filepath.Dir(p)
@@ -37,23 +56,34 @@ func IsTrusted(root string) bool {
 	}
 }
 
+// dropPath removes every entry for the folder p, in whatever case.
+func dropPath(m map[string]string, p string) {
+	key := pathKey(p)
+	for k := range m {
+		if pathKey(k) == key {
+			delete(m, k)
+		}
+	}
+}
+
 // Trust records root as trusted.
 func Trust(root string) error {
 	m := loadTrust()
+	dropPath(m, root)
 	m[filepath.Clean(root)] = time.Now().Format(time.RFC3339)
 	if err := os.MkdirAll(Dir(), 0o700); err != nil {
 		return err
 	}
 	b, _ := json.MarshalIndent(m, "", "  ")
-	return os.WriteFile(trustPath(), append(b, '\n'), 0o600)
+	return writeAtomic(trustPath(), append(b, '\n'), 0o600)
 }
 
 // Untrust removes root.
 func Untrust(root string) error {
 	m := loadTrust()
-	delete(m, filepath.Clean(root))
+	dropPath(m, root)
 	b, _ := json.MarshalIndent(m, "", "  ")
-	return os.WriteFile(trustPath(), append(b, '\n'), 0o600)
+	return writeAtomic(trustPath(), append(b, '\n'), 0o600)
 }
 
 // TrustedFolders lists trusted folders.
@@ -72,7 +102,7 @@ func RiskyRoot(root string) string {
 	if root == "/" || root == filepath.VolumeName(root)+`\` {
 		return "This is the top of the disk. Kyro could work on every file on this computer."
 	}
-	if h, err := os.UserHomeDir(); err == nil && filepath.Clean(h) == root {
+	if h, err := os.UserHomeDir(); err == nil && pathKey(h) == pathKey(root) {
 		return "This is your home folder. Kyro could work on everything in it."
 	}
 	return ""

@@ -498,8 +498,17 @@ func ensureGitignored(root, entry string) {
 
 var reSlug = regexp.MustCompile(`[^a-zA-Z0-9]+`)
 
-// ProjectSlug is a stable folder name for a project root.
+// ProjectSlug is a stable folder name for a project root. On Windows the
+// same folder written in another case (c:\code\app, C:\Code\App) has the
+// same slug; elsewhere the slug is made from the path as it is.
 func ProjectSlug(root string) string {
+	if caseless {
+		return slugOf(pathKey(root))
+	}
+	return slugOf(root)
+}
+
+func slugOf(root string) string {
 	h := sha256.Sum256([]byte(root))
 	base := strings.Trim(reSlug.ReplaceAllString(filepath.Base(root), "-"), "-")
 	if base == "" {
@@ -509,4 +518,33 @@ func ProjectSlug(root string) string {
 		base = base[:40]
 	}
 	return base + "-" + hex.EncodeToString(h[:4])
+}
+
+// projectData are the folders under Kyro's own that are kept per project,
+// each in a folder named by its slug (approvals: a file <slug>.json).
+var projectData = []string{"sessions", "memory", "snapshots", "logs", "tmp"}
+
+// MoveProjectData moves a project's sessions, memory and the rest from the
+// folder named by the slug of earlier versions (made from the path in the
+// case it was typed) to the one ProjectSlug gives, where the two differ
+// (Windows). A folder already in the new place is left as it is.
+func MoveProjectData(root string) {
+	old, now := slugOf(root), ProjectSlug(root)
+	if old == now {
+		return
+	}
+	move := func(from, to string) {
+		if _, err := os.Stat(from); err != nil {
+			return
+		}
+		if _, err := os.Stat(to); err == nil {
+			return
+		}
+		os.MkdirAll(filepath.Dir(to), 0o700)
+		os.Rename(from, to)
+	}
+	for _, d := range projectData {
+		move(Path(d, old), Path(d, now))
+	}
+	move(Path("approvals", old+".json"), Path("approvals", now+".json"))
 }

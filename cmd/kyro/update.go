@@ -252,6 +252,7 @@ func runSessions() error {
 	if err != nil {
 		return err
 	}
+	config.MoveProjectData(root)
 	list := session.List(config.Path("sessions", config.ProjectSlug(root)))
 	if len(list) == 0 {
 		tui.Say("", "No sessions in this folder yet.")
