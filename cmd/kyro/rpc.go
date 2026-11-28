@@ -96,7 +96,8 @@ func (u *jsonUI) Event(e agent.Event) {
 	case agent.EvToolStart:
 		ev = map[string]any{"type": "tool_start", "tool": e.Tool, "summary": e.Summary}
 	case agent.EvToolEnd:
-		ev = map[string]any{"type": "tool_end", "tool": e.Tool, "summary": e.Summary, "result": e.Display, "error": e.IsError}
+		// the result goes on from the summary, so a file is named once
+		ev = map[string]any{"type": "tool_end", "tool": e.Tool, "summary": e.Summary, "result": agent.AfterPath(e.Tool, e.Summary, e.Display), "error": e.IsError}
 		if e.Auto {
 			ev["by_kyro"] = true
 		}

@@ -158,13 +158,13 @@ func readPDF(ctx context.Context, env *Env, p string, args map[string]any) Resul
 	cmd.Stderr = &capped{w: &stderr, max: 64 << 10}
 	if err := cmd.Run(); err != nil {
 		if errors.Is(cctx.Err(), context.DeadlineExceeded) {
-			return errResult("pdftotext took more than 30 seconds on %s; read fewer pages with offset and limit", rel)
+			return errResult("%s: pdftotext took more than 30 seconds; read fewer pages with offset and limit", rel)
 		}
 		why := strings.TrimSpace(stderr.String())
 		if why == "" {
 			why = err.Error()
 		}
-		return errResult("pdftotext could not read %s: %s", rel, firstLine(why, 300))
+		return errResult("%s: pdftotext could not read it: %s", rel, firstLine(why, 300))
 	}
 	pages := strings.Split(strings.ReplaceAll(stdout.String(), "\r\n", "\n"), "\f")
 	if len(pages) > 1 && strings.TrimSpace(pages[len(pages)-1]) == "" {
@@ -191,7 +191,7 @@ func readPDF(ctx context.Context, env *Env, p string, args map[string]any) Resul
 		shown++
 	}
 	if empty {
-		return Result{Content: fmt.Sprintf("%s has no text on pages %d-%d: they may be scanned pictures, or past its last page.", rel, first, first+len(pages)-1), Display: rel + " · PDF, no text"}
+		return Result{Content: fmt.Sprintf("%s has no text on pages %d-%d: they may be scanned pictures, or past its last page.", rel, first, first+len(pages)-1), Display: ShowPath(env.Root, p) + " · PDF, no text"}
 	}
-	return Result{Content: strings.TrimRight(b.String(), "\n"), Display: fmt.Sprintf("%s · PDF pages %d-%d", rel, first, first+shown-1)}
+	return Result{Content: strings.TrimRight(b.String(), "\n"), Display: fmt.Sprintf("%s · PDF pages %d-%d", ShowPath(env.Root, p), first, first+shown-1)}
 }

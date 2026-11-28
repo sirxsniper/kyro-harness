@@ -189,12 +189,15 @@ func (l *lineCache) get(path string, line int) string {
 	return strings.TrimRight(ls[line], "\r")
 }
 
-// relPath shows a path relative to root when it is inside it.
+// relPath shows a path relative to root when it is inside it, with
+// forward slashes, as the file tools give it: the model copies it into
+// shell commands, and the Git Bash of Windows drops the backslashes of an
+// unquoted path.
 func relPath(root, p string) string {
 	if r, err := filepath.Rel(root, p); err == nil && !strings.HasPrefix(r, "..") {
-		return r
+		return filepath.ToSlash(r)
 	}
-	return p
+	return filepath.ToSlash(p)
 }
 
 // oneLine collapses whitespace and cuts long text.

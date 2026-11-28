@@ -54,9 +54,9 @@ func PreviewChange(root, tool string, args map[string]any) (diff string, added, 
 			if e.Old == "" || e.Old == e.New {
 				return "", 0, 0, false, errors.New("an edit with nothing to change")
 			}
-			out, _, _, aerr := applyEdit(s, e.Old, e.New, e.All, rel, string(b))
+			out, _, _, aerr := applyEdit(s, e.Old, e.New, e.All, string(b))
 			if aerr != nil {
-				return "", 0, 0, false, aerr
+				return "", 0, 0, false, fmt.Errorf("%s: %w", rel, aerr)
 			}
 			s = out
 		}

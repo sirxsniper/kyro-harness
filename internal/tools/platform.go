@@ -80,7 +80,7 @@ func platformNote(ctx context.Context, goos, shell string, exit func(context.Con
 		base := strings.ToLower(shell[strings.LastIndexAny(shell, `\/`)+1:])
 		switch {
 		case base == "bash.exe" || base == "bash":
-			notes = append(notes, "The shell is Git Bash: write Windows paths with forward slashes (C:/Users/... or /c/Users/...), never backslashes, and quote them.")
+			notes = append(notes, "The shell is bash (Git Bash): write Windows paths with forward slashes (C:/Users/... or /c/Users/...), never backslashes, and quote them; discard output with /dev/null, never nul.")
 		case strings.HasPrefix(base, "pwsh"):
 			notes = append(notes, "The shell is PowerShell 7; variables are $env:NAME.")
 		case strings.HasPrefix(base, "powershell"):

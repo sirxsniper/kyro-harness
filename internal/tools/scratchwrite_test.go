@@ -75,6 +75,7 @@ func TestScratchLinkIntoTheProjectIsTheProject(t *testing.T) {
 	os.MkdirAll(filepath.Join(env.Root, ".kyro/checks"), 0o755)
 	os.WriteFile(filepath.Join(env.Root, script), []byte("true\n"), 0o644)
 	env.State.Workflow = &Workflow{Phase: "build", Checks: []string{"sh " + script}}
+	env.State.LockCheckFiles(env.Root) // there at approval, so agreed as it is
 	if r := run(t, env, WriteFile{}, map[string]any{"file_path": through, "content": "x\n"}); r.IsError {
 		t.Fatal(r.Content)
 	}
@@ -298,7 +299,7 @@ func TestPlanPhaseNamesWrongPaths(t *testing.T) {
 	os.WriteFile(filepath.Join(env.Root, "main.go"), []byte("package main\n"), 0o644)
 	run(t, env, ReadFile{}, map[string]any{"file_path": "main.go"})
 	r := run(t, env, Edit{}, map[string]any{"file_path": "main.go", "old_string": "main", "new_string": "app"})
-	if !r.IsError || !strings.Contains(r.Content, "In the plan phase only plan files (.kyro/plans/*.md), check scripts (.kyro/checks/) and throwaway files under $KYRO_TMP can change, and main.go is none of them") {
+	if !r.IsError || !strings.HasPrefix(r.Content, "main.go is not a plan file (.kyro/plans/*.md), a check script (.kyro/checks/) or a throwaway file under $KYRO_TMP, and only those change in the plan phase") {
 		t.Fatalf("a project file in plan: %s", r.Content)
 	}
 }

@@ -11,7 +11,7 @@ type AskUser struct{}
 func (AskUser) Name() string { return "ask_user" }
 
 func (AskUser) Description() string {
-	return "Ask the user one question, complete on its own, with 2 to 4 options or none for a typed answer; they can always type their own."
+	return "Ask the user one question, complete on its own, with 2 to 4 options or none for a typed answer; they can always type their own. First check the request, plan and code: once a plan is approved, decide from it and ask only when the work cannot go on without the user."
 }
 
 func (AskUser) Schema() map[string]any {

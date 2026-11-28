@@ -317,11 +317,18 @@ var rePasteToken = regexp.MustCompile(`\[pasted text \d+ · ([\d,]+ lines?) · (
 const userFold = 12
 
 // renderUserWith draws the user's message on its band, its `code` as chips
-// and a long paste as one chip; extra (the attached files) follows in a
-// fainter colour, on the last line when it fits. A long message shows its
-// first rows and its last, with how many lines are left out between them.
-// One empty row follows, so what comes next does not touch the band.
+// and a long paste as one chip; extra (the attached files, or a note such
+// as the question it answers) follows in a fainter colour, on the last line
+// when it fits. A long message shows its first rows and its last, with how
+// many lines are left out between them. One empty row follows, so what
+// comes next does not touch the band.
 func renderUserWith(text, extra string, width int) string {
+	// The attached files stand apart from the message; a note that starts
+	// "· " reads on from it.
+	gap := "  "
+	if strings.HasPrefix(extra, "· ") {
+		gap = " "
+	}
 	mark := lipgloss.NewStyle().Background(cUserBG).Foreground(cAccent).Bold(true)
 	faint := lipgloss.NewStyle().Background(cUserBG).Foreground(cDim)
 	chip := lipgloss.NewStyle().Background(cUserBG).Foreground(cCyan)
@@ -364,8 +371,8 @@ func renderUserWith(text, extra string, width int) string {
 		if i > 0 {
 			line = sUser.Render("   ") + r.text
 		}
-		if i == len(rows)-1 && extra != "" && lipgloss.Width(line)+2+lipgloss.Width(extra) <= width {
-			line += faint.Render("  " + extra)
+		if i == len(rows)-1 && extra != "" && lipgloss.Width(line)+len(gap)+lipgloss.Width(extra) <= width {
+			line += faint.Render(gap + extra)
 			extra = ""
 		}
 		line += sUser.Render(strings.Repeat(" ", max(width-lipgloss.Width(line), 0)))
@@ -593,6 +600,18 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 				b.Reset()
 				b.WriteString(headFor(shown))
 			}
+			// A reason that starts with the file the line above names goes
+			// on from it, so the path is read once. So does one the line
+			// above starts to name, when the path is too long for the rows
+			// under it to hold it and the reason as well.
+			above := ansi.Strip(b.String())
+			if p, rest, ok := agent.LeadPath(e.Tool, e.Summary, first); ok && (strings.Contains(above, p) || headCut(above) && len(wrapHang(first, max(width-6, 20), 0)) > 2) {
+				first = rest
+			} else if s := strings.TrimSpace(e.Summary); s != "" && strings.Contains(ansi.Strip(b.String()), s) {
+				if rest, ok := strings.CutPrefix(first, s); ok && (strings.HasPrefix(rest, " ") || strings.HasPrefix(rest, ": ")) {
+					first = strings.TrimLeft(rest, ": ")
+				}
+			}
 			st := sBad
 			if notFailure(e.Display) {
 				st = sDim // work to do, not a failure
@@ -633,6 +652,9 @@ func headCut(head string) bool {
 func toolSummaryLine(e agent.Event, width int) string {
 	s := e.Summary
 	d := e.Display
+	if _, rest, ok := agent.LeadPath(e.Tool, s, d); ok {
+		d = rest // the summary names the path already
+	}
 	switch e.Tool {
 	case "ask_user", "approve_plan":
 		// a person's words: "exit 0" there is not an exit code, and their

@@ -57,7 +57,7 @@ func (LSP) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	p := Resolve(env.Root, str(args, "file_path"))
 	fi, err := os.Stat(p)
 	if err != nil {
-		return errResult("cannot read %s: %v", Rel(env.Root, p), err)
+		return cannotRead(env.Root, p, err)
 	}
 	if fi.IsDir() {
 		return errResult("%s is a folder; give a file", Rel(env.Root, p))
@@ -75,7 +75,8 @@ func (LSP) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return errResult("%v", err)
 	}
 	text, _ := Cap(ans.Text, 20000)
-	return Result{Content: text, Display: Rel(env.Root, p) + " · " + codeCount(action, ans.Count)}
+	// The tool line names the file, with its line and column, already.
+	return Result{Content: text, Display: codeCount(action, ans.Count)}
 }
 
 func codeCount(action string, n int) string {
@@ -89,7 +90,7 @@ func codeCount(action string, n int) string {
 		if n == 0 {
 			return "nothing to show"
 		}
-		return "hover"
+		return "shown"
 	case "symbols":
 		return fmt.Sprintf("%d symbol%s", n, plural(n))
 	}

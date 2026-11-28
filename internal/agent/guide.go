@@ -224,7 +224,7 @@ func (a *Agent) guideAfterTool(name string, args map[string]any, res tools.Resul
 		g.sinceTodo = 0
 		g.mu.Unlock()
 	case "edit":
-		if res.IsError && strings.Contains(res.Content, "was not found in") {
+		if res.IsError && strings.Contains(res.Content, "old_string was not found") {
 			g.mu.Lock()
 			g.editMisses[path]++
 			n := g.editMisses[path]

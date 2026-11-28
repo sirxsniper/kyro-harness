@@ -306,7 +306,7 @@ func (s *trackedUI) Event(e Event) {
 	}
 	switch e.Kind {
 	case EvToolStart:
-		s.p.Doing(strings.TrimSpace(e.Tool + " " + e.Summary))
+		s.p.DoingShown(e.toldStep(), e.shownStep())
 	case EvToolEnd:
 		s.p.Done()
 	}

@@ -141,6 +141,23 @@ func TestOneTrackerPerTask(t *testing.T) {
 	}
 }
 
+// A list too long for the main agent points to a workflow; a subagent,
+// which cannot start one, is told to keep its list short.
+func TestTooLongATaskList(t *testing.T) {
+	var todos []any
+	for i := range 13 {
+		todos = append(todos, map[string]any{"content": fmt.Sprintf("step %d", i), "status": "pending"})
+	}
+	env := newEnv(t)
+	if r := run(t, env, TodoWrite{}, map[string]any{"todos": todos}); !r.IsError || !strings.Contains(r.Content, "start a workflow instead") {
+		t.Fatalf("main: %q", r.Content)
+	}
+	env.Sub = "builder"
+	if r := run(t, env, TodoWrite{}, map[string]any{"todos": todos}); !r.IsError || strings.Contains(r.Content, "workflow") || !strings.Contains(r.Content, "keep it to 12 or fewer") {
+		t.Fatalf("subagent: %q", r.Content)
+	}
+}
+
 func TestWorkflowOrderAndGates(t *testing.T) {
 	env := newEnv(t)
 	env.AutoApprove = true
@@ -381,7 +398,7 @@ func TestWorkflowHoldsChangesToBuildAndFix(t *testing.T) {
 		return run(t, env, WriteFile{}, map[string]any{"file_path": name, "content": "x"})
 	}
 	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
-	if r := write("a.txt"); !r.IsError || !strings.Contains(r.Content, "a.txt is none of them") || !strings.Contains(r.Content, "it is made in build") {
+	if r := write("a.txt"); !r.IsError || !strings.HasPrefix(r.Content, "a.txt is not a plan file") || !strings.Contains(r.Content, "it is made in build") {
 		t.Fatalf("plan changes nothing: %s", r.Content)
 	}
 	if r := write(".kyro/plans/g.md"); r.IsError {

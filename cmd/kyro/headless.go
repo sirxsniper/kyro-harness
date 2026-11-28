@@ -47,7 +47,10 @@ func (h *headlessUI) Event(e agent.Event) {
 			h.text.Reset()
 		}
 	case agent.EvToolEnd:
-		h.tools = append(h.tools, toolRecord{Tool: e.Tool, Summary: e.Summary, Result: e.Display, Error: e.IsError})
+		// The result is what the display adds to the summary, so a file
+		// the summary names is named once.
+		result := agent.AfterPath(e.Tool, e.Summary, e.Display)
+		h.tools = append(h.tools, toolRecord{Tool: e.Tool, Summary: e.Summary, Result: result, Error: e.IsError})
 		if h.quiet {
 			return
 		}
@@ -55,7 +58,7 @@ func (h *headlessUI) Event(e agent.Event) {
 		if e.IsError {
 			mark = "✗"
 		}
-		fmt.Fprintf(os.Stderr, "  %s %s %s %s\n", mark, e.Tool, e.Summary, dimText(e.Display))
+		fmt.Fprintln(os.Stderr, toolLine(mark, e.Tool, e.Summary, result))
 	case agent.EvNotice, agent.EvCompacted:
 		if e.Level == "limit" {
 			h.limit = e.Text
@@ -70,11 +73,17 @@ func (h *headlessUI) Event(e agent.Event) {
 	}
 }
 
-func dimText(s string) string {
-	if s == "" {
-		return ""
+// toolLine is a tool's progress line: its mark, its name, its summary and
+// what its result adds to it.
+func toolLine(mark, tool, summary, result string) string {
+	line := "  " + mark + " " + tool
+	if summary != "" {
+		line += " " + summary
 	}
-	return "· " + s
+	if result != "" {
+		line += " · " + result
+	}
+	return line
 }
 
 func (h *headlessUI) Permission(ctx context.Context, r agent.PermissionRequest) agent.PermissionAnswer {

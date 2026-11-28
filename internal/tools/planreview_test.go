@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,65 +38,124 @@ func approve(env *Env) Result {
 }
 
 // Round 1 (a fresh reviewer, no critic) finds something blocking: the model
-// gets it to deal with; round 2 (the reviewer again, given the earlier
-// findings, confirming the fixes) finds it ready; then the user is asked,
-// told how it was reviewed.
-func TestPlanReviewRounds(t *testing.T) {
+// gets it to deal with, and once it has, the user is asked at once, with no
+// second round to confirm the fixes, told the plan was reviewed once and
+// changed after it.
+func TestPlanReviewedOnceThenTheUserIsAsked(t *testing.T) {
 	env, asked, tasks := reviewEnv(t, map[string][]string{
-		"reviewer": {"Verdict: Not ready\n- Blocking, Tests: nothing covers an empty store.", "Verdict: Ready\nNo findings: the empty store test is in."},
+		"reviewer": {"Verdict: Not ready\n- Blocking, Tests: nothing covers an empty store."},
 	})
 	plan := filepath.Join(env.Root, PlansDir, "x.md")
 	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes.\n"), 0o644)
 	r := approve(env)
-	if !r.IsError || len(*asked) != 0 || !strings.Contains(r.Content, "round 1 of 3: a fresh reviewer)") ||
-		!strings.Contains(r.Content, "Reviewer (agent 1):\nVerdict: Not ready") || strings.Contains(r.Content, "Critic") ||
-		!strings.Contains(r.Content, "call approve_plan again") {
-		t.Fatalf("round 1: %s", r.Content)
+	if !r.IsError || len(*asked) != 0 || r.Display != "plan review round 1 · 1 finding" ||
+		!strings.HasPrefix(r.Content, "Before the user sees the plan, Kyro had it reviewed (round 1: a fresh reviewer).\n\nReviewer (agent 1):\nVerdict: Not ready") ||
+		strings.Contains(r.Content, "Critic") || strings.Contains(r.Content, " of 3") ||
+		!strings.HasSuffix(r.Content, "Then call approve_plan again. The user sees the plan next, without another review round.") {
+		t.Fatalf("round 1: %+v", r)
 	}
-	if len(*tasks) != 1 || !strings.HasPrefix((*tasks)[0], "reviewer: ") || !strings.Contains((*tasks)[0], "the plan file .kyro/plans/x.md") {
-		t.Fatalf("a plan gets a reviewer, no critic: %q", *tasks)
+	if len(*tasks) != 1 || !strings.HasPrefix((*tasks)[0], "reviewer: ") || !strings.Contains((*tasks)[0], "the plan file .kyro/plans/x.md") ||
+		!strings.Contains((*tasks)[0], "never write the change or a copy of it to try it out") || strings.Contains((*tasks)[0], "an earlier review") {
+		t.Fatalf("a plan gets a reviewer, no critic, who judges it by reading: %q", *tasks)
 	}
-	// The model deals with it and puts it up again: one final reviewer.
+	// The model deals with it and puts it up again: the user is asked.
 	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes.\n## Tests\nEmpty store; delete 0 refused.\n"), 0o644)
 	r = approve(env)
-	if r.IsError || len(*asked) != 1 || len(*tasks) != 2 || !strings.HasPrefix((*tasks)[1], "reviewer: ") || !strings.Contains((*tasks)[1], "nothing covers an empty store") {
-		t.Fatalf("round 2: %+v tasks %q", r, *tasks)
+	if r.IsError || len(*tasks) != 1 || len(*asked) != 1 {
+		t.Fatalf("no second round: %+v tasks %q", r, *tasks)
 	}
-	if q := (*asked)[0]; !strings.Contains(q.Text, "Reviewed before you see it: 2 rounds; the final review found it ready.") {
-		t.Fatalf("the user is told: %q", q.Text)
+	if q := (*asked)[0].Text; q != "Approve this plan (.kyro/plans/x.md)?\nReviewed once. The review (Not ready, 1 finding) was dealt with in the plan after it; no review has checked those changes." {
+		t.Fatalf("the user is told: %q", q)
 	}
 	if !env.Approvals.Approved(plan) {
 		t.Fatal("approved")
 	}
 }
 
-// A round that finds nothing blocking costs no second round: the model deals
-// with the points and the user is asked next, told the fixes were not
-// reviewed again. A second round is told to confirm fixes, not to look for
-// new points, and reviewers judge a plan by reading it.
-func TestPlanReviewMinorFindingsNeedNoSecondRound(t *testing.T) {
+// Blocking or minor, what a round finds goes to the model once: the plan it
+// fixes goes to the user next, told the fixes were not reviewed again.
+func TestPlanReviewFindingsOfAnyWeightNeedNoSecondRound(t *testing.T) {
+	for report, told := range map[string]string{
+		"Verdict: Not ready\n- Blocking, Tests: nothing covers an empty store.":                                                 "Reviewed once. The review (Not ready, 1 finding) was dealt with",
+		"Verdict: Ready after fixes\n- Should fix, Tests: nothing covers an empty store.\n- Minor, Goal: say what list prints.": "Reviewed once. The review (Ready after fixes, 2 findings) was dealt with",
+	} {
+		env, asked, tasks := reviewEnv(t, map[string][]string{"reviewer": {report}})
+		plan := filepath.Join(env.Root, PlansDir, "x.md")
+		os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes.\n"), 0o644)
+		if r := approve(env); !r.IsError || len(*asked) != 0 || !strings.HasSuffix(r.Content, "The user sees the plan next, without another review round.") {
+			t.Fatalf("%q, round 1: %s", report, r.Content)
+		}
+		os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes; list prints the rest.\n## Tests\nEmpty store.\n"), 0o644)
+		r := approve(env)
+		if r.IsError || len(*tasks) != 1 || len(*asked) != 1 {
+			t.Fatalf("%q: no second round, the user is asked: %+v tasks %d", report, r, len(*tasks))
+		}
+		if q := (*asked)[0].Text; !strings.Contains(q, told) {
+			t.Fatalf("%q: the user is told: %q", report, q)
+		}
+	}
+}
+
+// One review for each version the user approves: a plan reviewed once and
+// then edited goes to the user unreviewed; once they approved it, an edit
+// is reviewed again before they see it, by a fresh reviewer who is not
+// given the earlier findings, and the fixes for that review go to them
+// unreviewed in turn, told the plan changed since they approved it.
+func TestOneReviewForEachVersionTheUserApproves(t *testing.T) {
 	env, asked, tasks := reviewEnv(t, map[string][]string{
-		"reviewer": {"Verdict: Ready after fixes\n- Should fix, Tests: nothing covers an empty store.\n- Minor, Goal: say what list prints."},
+		"reviewer": {"Verdict: Not ready\n- Blocking, Tests: nothing covers an empty store.", "Verdict: Ready after fixes\n- Should fix, Changes: the new step skips list."},
 	})
 	plan := filepath.Join(env.Root, PlansDir, "x.md")
 	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes.\n"), 0o644)
+	if r := approve(env); !r.IsError || len(*tasks) != 1 || len(*asked) != 0 {
+		t.Fatalf("reviewed: %+v", r)
+	}
+	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes.\n## Tests\nEmpty store.\n"), 0o644)
+	if r := approve(env); r.IsError || len(*tasks) != 1 || len(*asked) != 1 || !env.Approvals.Approved(plan) {
+		t.Fatalf("edited after its review, it goes to the user unreviewed: %+v tasks %d", r, len(*tasks))
+	}
+	// Approved, then edited: a new round before the user sees it.
+	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes.\n## Tests\nEmpty store.\n## Changes\n- a new step\n"), 0o644)
 	r := approve(env)
-	if !r.IsError || !strings.Contains(r.Content, "Nothing in it was blocking, so the user is asked next") {
-		t.Fatalf("round 1: %s", r.Content)
+	if !r.IsError || len(*tasks) != 2 || len(*asked) != 1 || env.Approvals.Approved(plan) ||
+		!strings.HasPrefix(r.Content, "Before the user sees the plan, Kyro had it reviewed (round 2: a fresh reviewer).") || !strings.Contains(r.Content, "the new step skips list") {
+		t.Fatalf("an edit after approval is reviewed again: %+v", r)
 	}
-	if !strings.Contains((*tasks)[0], "never write the change or a copy of it to try it out") {
-		t.Fatalf("the reviewer judges by reading: %q", (*tasks)[0])
+	if task := (*tasks)[1]; strings.Contains(task, "an earlier review") || strings.Contains(task, "nothing covers an empty store") {
+		t.Fatalf("the edit is reviewed afresh, not as a check of the earlier findings: %q", task)
 	}
-	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes; list prints the rest.\n## Tests\nEmpty store.\n"), 0o644)
+	// Dealt with: the user is asked, without a third round.
+	os.WriteFile(plan, []byte("# X\n## Goal\nDelete notes.\n## Tests\nEmpty store.\n## Changes\n- a new step, list too\n"), 0o644)
 	r = approve(env)
-	if r.IsError || len(*tasks) != 1 || len(*asked) != 1 {
-		t.Fatalf("no second round, the user is asked: %+v tasks %d", r, len(*tasks))
+	if r.IsError || len(*tasks) != 2 || len(*asked) != 2 || !env.Approvals.Approved(plan) {
+		t.Fatalf("the fixes go to the user: %+v tasks %d", r, len(*tasks))
 	}
-	if q := (*asked)[0].Text; !strings.Contains(q, "Reviewed once. The last review (Ready after fixes") {
+	if q := (*asked)[1].Text; q != "Approve this plan (.kyro/plans/x.md)?\nChanged since you approved it and reviewed again. The review (Ready after fixes, 1 finding) was dealt with in the plan after it; no review has checked those changes." {
 		t.Fatalf("the user is told: %q", q)
 	}
-	if !blockingFindings("**Verdict: Not ready** — x") || !blockingFindings("Verdict: Ready after fixes\n1. **Blocking** — Checks: y") || blockingFindings("Verdict: Ready after fixes\n- Should fix: z\n- Minor: w") {
-		t.Fatal("blocking findings")
+}
+
+// Where no subagent can start, the model reviews each version itself, once:
+// the plan it puts up next goes to the user, and a change after they
+// approved it gets its own review by the model before they see it.
+func TestSelfReviewForEachVersionTheUserApproves(t *testing.T) {
+	env, asked := planEnv(t)
+	plan := filepath.Join(env.Root, PlansDir, "x.md")
+	os.WriteFile(plan, []byte("# X\n"), 0o644)
+	if r := approve(env); !r.IsError || r.Display != "plan review: by the model itself" || !strings.Contains(r.Content, "review the plan file .kyro/plans/x.md yourself") || len(*asked) != 0 {
+		t.Fatalf("reviewed by the model: %+v", r)
+	}
+	os.WriteFile(plan, []byte("# X\n## Tests\n- an empty store\n"), 0o644)
+	if r := approve(env); r.IsError || len(*asked) != 1 || (*asked)[0].Text != "Approve this plan (.kyro/plans/x.md)?\nReviewed before you see it by Kyro's own checklist (no subagent could start)." {
+		t.Fatalf("then the user: %+v / %+v", r, *asked)
+	}
+	// Approved, then changed: the model reviews the change first.
+	os.WriteFile(plan, []byte("# X\n## Tests\n- an empty store\n## Changes\n- a new step\n"), 0o644)
+	if r := approve(env); !r.IsError || r.Display != "plan review: by the model itself" || len(*asked) != 1 || env.Approvals.Approved(plan) {
+		t.Fatalf("a change after approval is reviewed before the user sees it: %+v", r)
+	}
+	if r := approve(env); r.IsError || len(*asked) != 2 || (*asked)[1].Text != "Approve this plan (.kyro/plans/x.md)?\nChanged since you approved it and reviewed again by Kyro's own checklist (no subagent could start)." {
+		t.Fatalf("then the user: %+v / %+v", r, *asked)
 	}
 }
 
@@ -110,42 +170,56 @@ func TestPlanReviewCleanFirstRound(t *testing.T) {
 	}
 }
 
-// After three rounds the user is asked whatever the review says, and told
-// what it still notes.
+// Three reviews is the limit over the whole plan: the first version and
+// each change after an approval get one, and after the third a change goes
+// to the user unreviewed, told why.
 func TestPlanReviewStopsAfterThreeRounds(t *testing.T) {
-	env, asked, _ := reviewEnv(t, map[string][]string{
+	env, asked, tasks := reviewEnv(t, map[string][]string{
 		"reviewer": {"Verdict: Not ready\n- Blocking: a.", "Verdict: Not ready\n- Blocking: b.", "Verdict: Not ready\n- Blocking: c."},
 	})
 	plan := filepath.Join(env.Root, PlansDir, "x.md")
+	version := 0
+	putUp := func() Result {
+		version++
+		os.WriteFile(plan, []byte(fmt.Sprintf("# X\nversion %d\n", version)), 0o644)
+		return approve(env)
+	}
 	for i := 1; i <= 3; i++ {
-		os.WriteFile(plan, []byte("# X\nversion "+string(rune('0'+i))+"\n"), 0o644)
-		if r := approve(env); !r.IsError || len(*asked) != 0 {
+		if r := putUp(); !r.IsError || len(*tasks) != i || !strings.Contains(r.Content, fmt.Sprintf("(round %d: ", i)) {
 			t.Fatalf("round %d: %+v", i, r)
 		}
+		// The model deals with the findings: the user is asked and approves.
+		if r := putUp(); r.IsError || len(*asked) != i || !env.Approvals.Approved(plan) {
+			t.Fatalf("asked after round %d: %+v", i, r)
+		}
+		lead := map[bool]string{true: "Reviewed once.", false: "Changed since you approved it and reviewed again."}[i == 1]
+		if q := (*asked)[i-1].Text; !strings.HasPrefix(q, "Approve this plan (.kyro/plans/x.md)?\n"+lead+" The review (Not ready, 1 finding) was dealt with") {
+			t.Fatalf("asked after round %d: %q", i, q)
+		}
 	}
-	// The model dealt with round 3's findings: the user is told so, and that
-	// no review has checked those changes.
-	os.WriteFile(plan, []byte("# X\nversion 4\n"), 0o644)
-	if r := approve(env); r.IsError || len(*asked) != 1 || (*asked)[0].Text != "Approve this plan (.kyro/plans/x.md)?\nReviewed 3 times. The last review (Not ready, 1 finding) was dealt with in the plan after it; no review has checked those changes." {
-		t.Fatalf("%+v %q", r, (*asked)[0].Text)
+	r := putUp()
+	if r.IsError || len(*tasks) != 3 || len(*asked) != 4 {
+		t.Fatalf("no fourth round: %+v tasks %d", r, len(*tasks))
+	}
+	if q := (*asked)[3].Text; q != "Approve this plan (.kyro/plans/x.md)?\nChanged since you approved it; not reviewed again: a plan gets at most 3 reviews." {
+		t.Fatalf("the user is told: %q", q)
 	}
 }
 
-// Put up again unchanged after the last round, its findings are still open
-// and are listed, plainly.
-func TestPlanReviewUnchangedAfterThreeRoundsListsWhatIsOpen(t *testing.T) {
-	env, asked, _ := reviewEnv(t, map[string][]string{
-		"reviewer": {"Verdict: Not ready\n- Blocking: a.", "Verdict: Not ready\n- Blocking: b.", "**Verdict:** Ready after fixes — mostly fine\n1. **Should fix**, Tests: `c` is untested.\n2. Minor, Risks: d."},
+// Put up again unchanged after its review, the plan goes to the user with
+// the findings still open, listed plainly.
+func TestPlanPutUpUnchangedAfterItsReviewListsWhatIsOpen(t *testing.T) {
+	env, asked, tasks := reviewEnv(t, map[string][]string{
+		"reviewer": {"**Verdict:** Ready after fixes — mostly fine\n1. **Should fix**, Tests: `c` is untested.\n2. Minor, Risks: d."},
 	})
-	plan := filepath.Join(env.Root, PlansDir, "x.md")
-	for i := 1; i <= 3; i++ {
-		os.WriteFile(plan, []byte("# X\nversion "+string(rune('0'+i))+"\n"), 0o644)
-		approve(env)
+	os.WriteFile(filepath.Join(env.Root, PlansDir, "x.md"), []byte("# X\n"), 0o644)
+	if r := approve(env); !r.IsError {
+		t.Fatalf("reviewed: %+v", r)
 	}
-	if r := approve(env); r.IsError || len(*asked) != 1 {
+	if r := approve(env); r.IsError || len(*asked) != 1 || len(*tasks) != 1 {
 		t.Fatalf("%+v", r)
 	}
-	want := "Reviewed 3 times. The plan has not changed since the last review (Ready after fixes, 2 findings), which still notes:\n- Should fix, Tests: `c` is untested.\n- Minor, Risks: d."
+	want := "Reviewed once. The plan has not changed since the review (Ready after fixes, 2 findings), which still notes:\n- Should fix, Tests: `c` is untested.\n- Minor, Risks: d."
 	if !strings.Contains((*asked)[0].Text, want) {
 		t.Fatalf("%q", (*asked)[0].Text)
 	}
@@ -282,7 +356,7 @@ func TestPlanReviewWaitEndsWhenTheUserWrites(t *testing.T) {
 
 	close(wrote) // the user has written
 	r := approve(env)
-	if !r.IsError || r.Display != "plan review round 1 still running · the user wrote" || !strings.Contains(r.Content, ": reviewer (agent 1).") || !strings.Contains(r.Content, "answer them first") {
+	if !r.IsError || r.Display != "plan review round 1 still running · the user wrote" || !strings.HasPrefix(r.Content, "The plan review (round 1) is still running: reviewer (agent 1).") || !strings.Contains(r.Content, "answer them first") {
 		t.Fatalf("the wait ends for the user: %s / %s", r.Display, r.Content)
 	}
 	for _, id := range []int{1} {

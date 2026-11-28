@@ -56,9 +56,18 @@ func DefaultShell() string {
 	return "/bin/sh"
 }
 
+// powerShell reports whether shell is PowerShell (Windows PowerShell or 7).
+func powerShell(shell string) bool {
+	base := strings.ToLower(filepath.Base(shell))
+	return strings.Contains(base, "powershell") || strings.Contains(base, "pwsh")
+}
+
 func shellCmd(ctx context.Context, shell, command string) *exec.Cmd {
-	if strings.Contains(strings.ToLower(filepath.Base(shell)), "powershell") || strings.Contains(strings.ToLower(filepath.Base(shell)), "pwsh") {
+	if powerShell(shell) {
 		return exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-Command", command)
+	}
+	if windowsBash(shell) {
+		command = nulRedirects(command)
 	}
 	return exec.CommandContext(ctx, shell, "-c", command)
 }
@@ -89,6 +98,10 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	var before string
 	if env.Tree != nil {
 		before = env.Tree()
+	}
+	var nulBefore map[string]bool
+	if windowsBash(shell) {
+		nulBefore = nulFiles(dir, env.Root)
 	}
 	timeout := 2 * time.Minute
 	if t := num(args, "timeout", 0); t > 0 {
@@ -128,6 +141,10 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			code = -1
 		}
 	}
+	var nulGone []string
+	if nulBefore != nil {
+		nulGone = removeNewNulFiles(env.Root, nulBefore, dir, env.Root)
+	}
 	if env.Tree != nil && before != "" {
 		if after := env.Tree(); after != before {
 			env.State.MarkChanged("")
@@ -149,6 +166,7 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		f := SaveOutput(env, outText+"\n--- stderr ---\n"+errText)
 		fmt.Fprintf(&out, "[output was long; the full text is in %s]\n", f)
 	}
+	out.WriteString(nulNote(nulGone))
 	switch {
 	case ctx.Err() != nil:
 		out.WriteString("The command was stopped because you were interrupted.\n")
@@ -379,7 +397,7 @@ func firstLine(s string, n int) string {
 
 func startJob(env *Env, shell, dir, command string) Result {
 	b := env.bg()
-	it, err := b.StartJob(JobStart{Shell: shell, Dir: dir, Command: command, Tmp: env.TmpDir, Owner: env.Sub, OwnerID: env.Owner, Secrets: env.Secrets})
+	it, err := b.StartJob(JobStart{Shell: shell, Dir: dir, Root: env.Root, Command: command, Tmp: env.TmpDir, Owner: env.Sub, OwnerID: env.Owner, Secrets: env.Secrets})
 	if err != nil {
 		return errResult("%v", err)
 	}

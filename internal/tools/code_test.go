@@ -104,7 +104,7 @@ func TestLSPToolArguments(t *testing.T) {
 	}{
 		{map[string]any{"action": "rename", "file_path": "a.go"}, "action must be one of"},
 		{map[string]any{"action": "symbols"}, "file_path is required"},
-		{map[string]any{"action": "symbols", "file_path": "nope.go"}, "cannot read nope.go"},
+		{map[string]any{"action": "symbols", "file_path": "nope.go"}, "nope.go does not exist"},
 		{map[string]any{"action": "symbols", "file_path": "dir"}, "is a folder"},
 		{map[string]any{"action": "definition", "file_path": "a.go"}, "needs line and column"},
 		{map[string]any{"action": "hover", "file_path": "a.go", "line": -2}, "1-based"},
@@ -121,7 +121,7 @@ func TestLSPToolArguments(t *testing.T) {
 	if r.IsError || got.Action != "definition" || got.Line != 1 || got.Column != 9 || got.Path != filepath.Join(env.Root, "a.go") {
 		t.Fatalf("definition: %+v %+v", r, got)
 	}
-	if r.Content != reply.Text || r.Display != "a.go · 1 location" {
+	if r.Content != reply.Text || r.Display != "1 location" {
 		t.Fatalf("result: %+v", r)
 	}
 
@@ -130,12 +130,22 @@ func TestLSPToolArguments(t *testing.T) {
 		t.Fatalf("symbol: %+v %+v", r, got)
 	}
 	reply = lsp.Answer{Text: "a.go has no problems", Count: 0}
-	if r = run(t, env, LSP{}, map[string]any{"action": "diagnostics", "file_path": "a.go"}); r.Display != "a.go · no problems" {
+	if r = run(t, env, LSP{}, map[string]any{"action": "diagnostics", "file_path": "a.go"}); r.Display != "no problems" {
 		t.Fatalf("diagnostics: %+v", r)
 	}
 	reply = lsp.Answer{Text: "list", Count: 12}
-	if r = run(t, env, LSP{}, map[string]any{"action": "symbols", "file_path": "a.go"}); r.Display != "a.go · 12 symbols" {
+	if r = run(t, env, LSP{}, map[string]any{"action": "symbols", "file_path": "a.go"}); r.Display != "12 symbols" {
 		t.Fatalf("symbols: %+v", r)
+	}
+	// The tool line says "hover a.go:1" already; the result only says it
+	// found something.
+	reply = lsp.Answer{Text: "func main()", Count: 1}
+	if r = run(t, env, LSP{}, map[string]any{"action": "hover", "file_path": "a.go", "line": 1}); r.Display != "shown" {
+		t.Fatalf("hover: %+v", r)
+	}
+	reply = lsp.Answer{Text: "", Count: 0}
+	if r = run(t, env, LSP{}, map[string]any{"action": "hover", "file_path": "a.go", "line": 1}); r.Display != "nothing to show" {
+		t.Fatalf("hover with nothing: %+v", r)
 	}
 	replyErr = errors.New("gopls is still starting; try again in a moment")
 	if r = run(t, env, LSP{}, map[string]any{"action": "symbols", "file_path": "a.go"}); !r.IsError || r.Content != replyErr.Error() {

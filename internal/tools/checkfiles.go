@@ -76,7 +76,8 @@ func (s *State) lockCheckFilesLocked(root string) {
 
 // lockNewCheckFilesLocked locks the scripts the checks run that were not
 // there when the plan was approved and are there now: the builder wrote
-// them in build, and from review on they stay as written (s.mu held).
+// them in build (or in a fix), and from review on they stay as written
+// (s.mu held).
 func (s *State) lockNewCheckFilesLocked(root string) {
 	if s.Workflow == nil {
 		return
@@ -169,19 +170,22 @@ func UnusedCheckFiles(root string, wf *Workflow, from, to time.Time) []string {
 }
 
 // lockedCheckFile says whether a check script may not be changed now: the
-// plan is approved and one of the workflow's checks runs it.
+// plan is approved and the script is locked as agreed, because it was there
+// at approval or the builder wrote it in build. A script the checks name
+// that is not written yet is the builder's to write.
 func lockedCheckFile(env *Env, path string) bool {
-	_, wf := env.State.Snapshot()
-	if wf == nil || wf.Phase == "plan" || wf.Phase == "done" || !IsCheckFile(env.Root, path) {
+	if !IsCheckFile(env.Root, path) {
 		return false
 	}
-	rel := filepath.ToSlash(Rel(env.Root, path))
-	for _, p := range checkFilesIn(wf.Checks) {
-		if p == rel {
-			return true
-		}
+	s := env.State
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	wf := s.Workflow
+	if wf == nil || wf.Phase == "plan" || wf.Phase == "done" {
+		return false
 	}
-	return false
+	_, ok := wf.CheckFiles[filepath.ToSlash(Rel(env.Root, path))]
+	return ok
 }
 
 // reCheckItem is one check under a plan's Checks heading: a list item whose

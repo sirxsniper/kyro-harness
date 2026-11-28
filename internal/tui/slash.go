@@ -202,13 +202,13 @@ func (m *model) cmdJobs(args string) tea.Cmd {
 		}
 		return m.say("Stopping "+it.Name()+" ("+it.Label+").", "ok")
 	}
-	items := m.a.Background()
+	items := m.background()
 	if len(items) == 0 {
 		return m.say("No background jobs or agents.", "info")
 	}
 	var b strings.Builder
 	for _, it := range items {
-		b.WriteString("  " + truncate(it.Line(), m.width-4) + "\n")
+		b.WriteString("  " + truncate(it.ScreenLine(), m.width-4) + "\n")
 		if it.Kind == tools.KindShell {
 			b.WriteString("  " + sDim.Render(it.Log) + "\n")
 		}

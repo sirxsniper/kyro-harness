@@ -47,6 +47,10 @@ type BackgroundItem struct {
 	Recent   []string // its latest tool calls, oldest first (at most 8)
 	Report   string   // the final report, or why it failed
 
+	// ActivityShown is Activity as the screen draws it, where that differs:
+	// a path outside the project with the home folder as ~.
+	ActivityShown string
+
 	// Shell jobs
 	Command string
 	PID     int
@@ -71,9 +75,22 @@ func (it BackgroundItem) Age() time.Duration {
 	return it.Ended.Sub(it.Started)
 }
 
+// ScreenActivity is what an agent is doing as the screen draws it.
+func (it BackgroundItem) ScreenActivity() string {
+	if it.ActivityShown != "" {
+		return it.ActivityShown
+	}
+	return it.Activity
+}
+
 // Line describes the item in one line: name, state and age, label, and
 // what an agent is doing.
-func (it BackgroundItem) Line() string {
+func (it BackgroundItem) Line() string { return it.line(it.Activity) }
+
+// ScreenLine is Line as the screen draws it.
+func (it BackgroundItem) ScreenLine() string { return it.line(it.ScreenActivity()) }
+
+func (it BackgroundItem) line(activity string) string {
 	st := "running " + Took(it.Age())
 	if !it.Running {
 		st = it.State + " after " + Took(it.Age())
@@ -83,8 +100,8 @@ func (it BackgroundItem) Line() string {
 		s += fmt.Sprintf(" · %d tool calls", it.Tools)
 	}
 	s += " · " + it.Label
-	if it.Kind == KindAgent && it.Running && it.Activity != "" {
-		s += " · now: " + it.Activity
+	if it.Kind == KindAgent && it.Running && activity != "" {
+		s += " · now: " + activity
 	}
 	if it.Owner != "" {
 		s += " · started by the " + it.Owner
@@ -255,7 +272,7 @@ func (b *Background) finish(it *bgItem, state, report string, exit int) {
 	it.Running = false
 	it.Ended = time.Now()
 	it.Exit = exit
-	it.Activity = ""
+	it.Activity, it.ActivityShown = "", ""
 	if it.stopping != "" {
 		state = "stopped"
 		it.StoppedBy = it.stopping
@@ -503,6 +520,7 @@ func (b *Background) StartShell(shell, dir, command, tmp, owner string, secrets 
 // JobStart describes a shell job about to start.
 type JobStart struct {
 	Shell, Dir, Command string
+	Root                string // the project root, where a stray nul file is looked for too
 	Tmp                 string // Kyro's temporary folder: the log goes there
 	Owner               string // "" for the main agent, else the subagent's role
 	OwnerID             string // the one subagent that starts it ("" for the main agent)
@@ -530,6 +548,10 @@ func (b *Background) StartJob(j JobStart) (BackgroundItem, error) {
 	// writing to the log after the shell has gone.
 	cmd.Stdout, cmd.Stderr = lf, lf
 	setProcGroup(cmd)
+	var nulBefore map[string]bool
+	if windowsBash(shell) {
+		nulBefore = nulFiles(dir, j.Root)
+	}
 	if err := cmd.Start(); err != nil {
 		lf.Close()
 		os.Remove(lf.Name())
@@ -546,6 +568,9 @@ func (b *Background) StartJob(j JobStart) (BackgroundItem, error) {
 	go func() {
 		err := cmd.Wait()
 		lf.Close()
+		if nulBefore != nil {
+			removeNewNulFiles(dir, nulBefore, dir, j.Root)
+		}
 		exit := -1
 		if cmd.ProcessState != nil {
 			exit = cmd.ProcessState.ExitCode()
@@ -613,11 +638,19 @@ type Progress struct {
 }
 
 // Doing records that a tool call started; summary is its one-line description.
-func (p Progress) Doing(summary string) {
+func (p Progress) Doing(summary string) { p.DoingShown(summary, summary) }
+
+// DoingShown is Doing for a call the model and the screen name apart: told
+// as the model reads it in the agent's activity, shown as the screen draws
+// it.
+func (p Progress) DoingShown(told, shown string) {
 	p.b.mu.Lock()
-	p.it.Activity = summary
-	if summary != "" {
-		p.it.Recent = append(p.it.Recent, summary)
+	p.it.Activity, p.it.ActivityShown = told, ""
+	if shown != told {
+		p.it.ActivityShown = shown
+	}
+	if told != "" {
+		p.it.Recent = append(p.it.Recent, told)
 		if len(p.it.Recent) > 8 {
 			p.it.Recent = append([]string(nil), p.it.Recent[len(p.it.Recent)-8:]...)
 		}
@@ -637,7 +670,7 @@ func (p Progress) Inline() bool {
 // Done records that a tool call ended.
 func (p Progress) Done() {
 	p.b.mu.Lock()
-	p.it.Activity = ""
+	p.it.Activity, p.it.ActivityShown = "", ""
 	p.it.Tools++
 	snap := p.b.snapshot(p.it)
 	p.b.mu.Unlock()
@@ -647,7 +680,7 @@ func (p Progress) Done() {
 // Waiting records that the agent waits for something before it can start.
 func (p Progress) Waiting(what string) {
 	p.b.mu.Lock()
-	p.it.Activity = what
+	p.it.Activity, p.it.ActivityShown = what, ""
 	snap := p.b.snapshot(p.it)
 	p.b.mu.Unlock()
 	p.b.tell(snap, "")

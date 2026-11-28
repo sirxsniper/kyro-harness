@@ -44,7 +44,7 @@ func TestPromptRules(t *testing.T) {
 	}
 	builder := rolePrompts["builder"]
 	for _, want := range []string{
-		"Make all the changes first, then run verify: it runs every check and the tests, so do not run them in the shell after each edit",
+		"Write the plan's tests first, or update the tests that prove the change; use a throwaway script only to understand a failure. Make all the changes first, then run verify: it runs every check and the tests, so do not run them in the shell after each edit",
 		"Do not run a round of planted bugs (changing the code to see whether the tests fail) unless the task asks for one: the critic runs that round after you.",
 		"The verify tool shows each check's last output lines; once it passes, do not run the same commands again in the shell.",
 		"a for loop over commands written out in full is fine",

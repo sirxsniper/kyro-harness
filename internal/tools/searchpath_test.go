@@ -40,7 +40,7 @@ func TestReadPastTheEnd(t *testing.T) {
 	env := newEnv(t)
 	os.WriteFile(filepath.Join(env.Root, "a.txt"), []byte("one\ntwo\nthree\n"), 0o644)
 	r := run(t, env, ReadFile{}, map[string]any{"file_path": "a.txt", "offset": 3})
-	if !r.IsError || r.Content != "offset 3 is past the end: a.txt has 3 lines (offset is 0-based)" {
+	if !r.IsError || r.Content != "a.txt has 3 lines; offset 3 is past the end (offset is 0-based)" {
 		t.Fatalf("%+v", r)
 	}
 	if read, _ := env.State.ReadUnchanged(filepath.Join(env.Root, "a.txt")); read {
@@ -48,5 +48,9 @@ func TestReadPastTheEnd(t *testing.T) {
 	}
 	if r := run(t, env, ReadFile{}, map[string]any{"file_path": "a.txt", "offset": 2}); r.IsError || r.Content != "3\tthree\n" {
 		t.Fatalf("the last line: %+v", r)
+	}
+	os.WriteFile(filepath.Join(env.Root, "a.txt"), []byte("one\n"), 0o644)
+	if r := run(t, env, ReadFile{}, map[string]any{"file_path": "a.txt", "offset": 1}); !r.IsError || r.Content != "a.txt has 1 line; offset 1 is past the end (offset is 0-based)" {
+		t.Fatalf("a file of one line: %+v", r)
 	}
 }

@@ -332,3 +332,36 @@ func TestJobTailShowsAProgressBarAsItIsNow(t *testing.T) {
 		t.Fatalf("lines %q", got)
 	}
 }
+
+// An agent's call is kept as the model reads it and as the screen draws
+// it: the model's form in its activity, its latest calls and its line, the
+// screen's in its screen line, and neither once the call ends.
+func TestBackgroundActivityInBothForms(t *testing.T) {
+	b := NewBackground()
+	told, shown := "write_file C:/Users/sam/.kyro/tmp/probe-sim.js", "write_file ~/.kyro/tmp/probe-sim.js"
+	doing, done := make(chan struct{}), make(chan struct{})
+	it := b.StartAgent("builder", "Build the city", func(ctx context.Context, p Progress) (string, error) {
+		p.DoingShown(told, shown)
+		close(doing)
+		<-done
+		p.Done()
+		p.Waiting("waiting for agent 2")
+		return "Built.", nil
+	})
+	<-doing
+	got, _ := b.Get(it.ID)
+	if got.Activity != told || got.ScreenActivity() != shown || len(got.Recent) != 1 || got.Recent[0] != told {
+		t.Errorf("while it runs: %+v", got)
+	}
+	if !strings.Contains(got.Line(), "now: "+told) || !strings.Contains(got.ScreenLine(), "now: "+shown) {
+		t.Errorf("lines: %q / %q", got.Line(), got.ScreenLine())
+	}
+	if d := describe(got, 5); !strings.Contains(d, "Now: "+told+".") || !strings.Contains(d, "- "+told) || strings.Contains(d, "~/") {
+		t.Errorf("the model's view: %s", d)
+	}
+	close(done)
+	got, ended, _ := b.Wait(context.Background(), it.ID, 5*time.Second)
+	if !ended || got.Activity != "" || got.ScreenActivity() != "" {
+		t.Errorf("after it ends: %+v", got)
+	}
+}

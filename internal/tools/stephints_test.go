@@ -50,3 +50,21 @@ func TestWorkflowTextsHaveNoLongDashes(t *testing.T) {
 		}
 	}
 }
+
+// Once a plan is approved, the model decides from it: ask_user says to check
+// the request, the plan and the code first, and build and fix say to ask
+// only if the work cannot go on.
+func TestApprovedPlanDecidesBeforeAsking(t *testing.T) {
+	d := AskUser{}.Description()
+	if !strings.HasSuffix(d, " First check the request, plan and code: once a plan is approved, decide from it and ask only when the work cannot go on without the user.") {
+		t.Fatalf("ask_user: %s", d)
+	}
+	for name, h := range map[string]string{"build": phaseHint["build"], "delegated build": delegatedHint["build"], "fix": phaseHint["fix"], "delegated fix": delegatedHint["fix"]} {
+		if strings.Count(h, "Decide from the approved plan; ask only if the work cannot go on.") != 1 || strings.Contains(h, "  ") {
+			t.Errorf("%s: %s", name, h)
+		}
+	}
+	if strings.Contains(phaseHint["plan"], fromPlan) {
+		t.Error("the plan phase is where the user is asked")
+	}
+}

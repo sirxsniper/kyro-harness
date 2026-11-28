@@ -29,7 +29,7 @@ func (f *fakeExits) exit(ctx context.Context, name string, args ...string) int {
 }
 
 const (
-	gitBashNote = "The shell is Git Bash: write Windows paths with forward slashes (C:/Users/... or /c/Users/...), never backslashes, and quote them."
+	gitBashNote = "The shell is bash (Git Bash): write Windows paths with forward slashes (C:/Users/... or /c/Users/...), never backslashes, and quote them; discard output with /dev/null, never nul."
 	ps51Note    = "The shell is Windows PowerShell 5.1: no && or ||; use ; and if ($?) { ... }; variables are $env:NAME."
 	ps7Note     = "The shell is PowerShell 7; variables are $env:NAME."
 	pythonNote  = "Python is `python` here; `python3` is not installed."

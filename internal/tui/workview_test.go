@@ -133,20 +133,6 @@ func TestThinkingIsCollapsedUntilAsked(t *testing.T) {
 	}
 }
 
-func TestStepDetailDropsTheRepeatedSummary(t *testing.T) {
-	cases := []struct{ summary, display, want string }{
-		{"calc.go", "calc.go · 16 lines", "16 lines"},
-		{"go test ./...", "exit 0 · 200ms", "exit 0 · 200ms"},
-		{"calc.go", "calc.go", ""},
-		{"calc.go", "", ""},
-	}
-	for _, c := range cases {
-		if got := stepDetail(c.summary, c.display); got != c.want {
-			t.Errorf("stepDetail(%q, %q) = %q, want %q", c.summary, c.display, got, c.want)
-		}
-	}
-}
-
 func TestAskedCompactionIsNotCalledAutomatic(t *testing.T) {
 	m := thinkingModel(t)
 	m.onEvent(agent.Event{Kind: agent.EvCompacted, Text: "At 5k of 524k context."})

@@ -4,7 +4,9 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -327,8 +329,13 @@ type State struct {
 	lastChange   time.Time
 	testsOK      time.Time
 	shotAt       time.Time
-	failedAt     time.Time // when the checks last failed
+	failedAt     time.Time           // when the checks last failed
+	last         map[string]lastFile // by agent (Env.Owner, "" for the main agent)
 }
+
+// lastFile is the file an agent read or changed most recently, and which of
+// the two: "read" or "changed".
+type lastFile struct{ path, how string }
 
 // RecordChecks notes a verify run; it clears the unverified flag when the
 // checks passed after the last change and, for screen changes, a screenshot
@@ -464,6 +471,32 @@ func (s *State) MarkRead(path string) {
 	if fi, err := os.Stat(path); err == nil {
 		s.read[path] = stamp{fi.ModTime(), fi.Size()}
 	}
+}
+
+// MarkLast records the file the agent owner ("" for the main agent) has
+// just read or changed (how): the one it worked on most recently. Reading
+// the file it changed last leaves it changed. A builder shares the main
+// agent's state, so each agent has its own.
+func (s *State) MarkLast(owner, path, how string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.last == nil {
+		s.last = map[string]lastFile{}
+	}
+	if how == "read" && s.last[owner].path == path {
+		return
+	}
+	s.last[owner] = lastFile{path, how}
+}
+
+// LastFile is the file the agent owner read or changed most recently in
+// this session, and which of the two ("read" or "changed"); "" when there
+// is none.
+func (s *State) LastFile(owner string) (path, how string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.last[owner]
+	return l.path, l.how
 }
 
 // ReadUnchanged reports whether a file was read and has not changed since.
@@ -680,12 +713,78 @@ func Rel(root, p string) string {
 	return filepath.ToSlash(p)
 }
 
+// ShowPath is a path as the screen shows it, in one form wherever it
+// appears: relative to root inside the project, and elsewhere with forward
+// slashes and the home folder as ~. The model is given Rel's form, which
+// the shell reads as it is.
+func ShowPath(root, p string) string {
+	if strings.TrimSpace(p) == "" {
+		return ""
+	}
+	abs := Resolve(root, p)
+	if r, ok := under(root, abs); ok {
+		return r
+	}
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		if r, ok := under(h, abs); ok {
+			if r == "." {
+				return "~"
+			}
+			return "~/" + r
+		}
+	}
+	return filepath.ToSlash(abs)
+}
+
+// under is p relative to dir, with forward slashes, when p is dir or
+// inside it.
+func under(dir, p string) (string, bool) {
+	if dir == "" {
+		return "", false
+	}
+	r, err := filepath.Rel(dir, p)
+	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) || filepath.IsAbs(r) {
+		return "", false
+	}
+	return filepath.ToSlash(r), true
+}
+
 // NoWayAround follows each answer where the user turns down an action Kyro
 // asked about, so the rule stands next to the refusal.
 const NoWayAround = "Do not try to reach the same effect another way; ask or stop."
 
 func errResult(format string, a ...any) Result {
 	return Result{Content: fmt.Sprintf(format, a...), IsError: true}
+}
+
+// sysReason is why a file operation failed, without the path the system
+// gives with it: the message around it names the file already, in the
+// form the model was given it, so the path is read once, and never in a
+// second form (the system's is the native one, with backslashes on
+// Windows).
+func sysReason(err error) string {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return le.Err.Error()
+	}
+	return err.Error()
+}
+
+// cannotRead is the failure of a read of p, starting with its path.
+func cannotRead(root, p string, err error) Result {
+	if errors.Is(err, fs.ErrNotExist) {
+		return errResult("%s does not exist", Rel(root, p))
+	}
+	return errResult("%s cannot be read: %s", Rel(root, p), sysReason(err))
+}
+
+// cannotWrite is the failure of a write of p, starting with its path.
+func cannotWrite(root, p string, err error) Result {
+	return errResult("%s cannot be written: %s", Rel(root, p), sysReason(err))
 }
 
 func schema(required []string, props map[string]any) map[string]any {

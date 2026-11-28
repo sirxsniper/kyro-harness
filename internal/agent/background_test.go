@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -280,5 +282,62 @@ func TestBackgroundAgentNeedsSubagents(t *testing.T) {
 	}
 	if len(a.Background()) != 0 {
 		t.Fatal("nothing may start")
+	}
+}
+
+// A background agent's activity tells the model the path it was given, as
+// the shell reads it, while the screen draws the same call with the home
+// folder as ~.
+func TestBackgroundActivityTellsTheModelThePath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	plan := filepath.Join(home, "notes", "plan.md")
+	os.MkdirAll(filepath.Dir(plan), 0o755)
+	os.WriteFile(plan, []byte("# Plan\n"), 0o644)
+	f := &twoFaced{
+		main: []string{
+			call("agent", map[string]string{"role": "reviewer", "task": "Review the plan", "background": "true"}),
+			"The review runs in the background.",
+			call("jobs", map[string]string{"action": "wait", "id": "1", "timeout": "30"}),
+			"Review done.",
+		},
+		sub:     []string{call("read_file", map[string]string{"file_path": plan}), "No findings."},
+		subGate: make(chan struct{}),
+	}
+	f.onMain = func(i int) {
+		if i == 2 {
+			close(f.subGate)
+		}
+	}
+	ui := &recUI{}
+	a, _ := newTestAgent(t, f.serve(t).URL, permission.Full, ui, true)
+	a.SetSubagents(2)
+	if err := a.Run(context.Background(), "have the plan reviewed"); err != nil {
+		t.Fatal(err)
+	}
+	told, shown := "read_file "+filepath.ToSlash(plan), "read_file ~/notes/plan.md"
+	if len(f.mainSeen) != 4 {
+		t.Fatalf("want 4 main calls, got %d", len(f.mainSeen))
+	}
+	if r := lastText(f.mainSeen[3]); !strings.Contains(r, "Latest tool calls:\n- "+told) || strings.Contains(r, "~/") {
+		t.Fatalf("jobs wait result: %s", r)
+	}
+	saw := false
+	_, items := ui.background()
+	for _, it := range items {
+		if it.Activity == "" {
+			continue
+		}
+		saw = true
+		if it.Activity != told || it.ScreenActivity() != shown {
+			t.Errorf("activity %q, on screen %q; want %q and %q", it.Activity, it.ScreenActivity(), told, shown)
+		}
+		if !strings.Contains(it.Line(), "now: "+told) || !strings.Contains(it.ScreenLine(), "now: "+shown) {
+			t.Errorf("lines: %q / %q", it.Line(), it.ScreenLine())
+		}
+	}
+	if !saw {
+		t.Fatal("the reviewer's tool call was not its activity")
 	}
 }

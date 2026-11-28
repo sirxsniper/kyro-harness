@@ -10,7 +10,7 @@ import (
 func TestPromptPlatformWindows(t *testing.T) {
 	defer func(old string) { promptOS = old }(promptOS)
 	promptOS = "windows"
-	note := "The shell is Git Bash: write Windows paths with forward slashes (C:/Users/... or /c/Users/...), never backslashes, and quote them."
+	note := "The shell is bash (Git Bash): write Windows paths with forward slashes (C:/Users/... or /c/Users/...), never backslashes, and quote them; discard output with /dev/null, never nul."
 	p := SystemPrompt(`C:\Users\dan\code\notes`, `C:\Program Files\Git\bin\bash.exe`, "", "", "", nil, note)
 	head, _, _ := strings.Cut(p, "How to work:")
 	if strings.Contains(head, `\`) {

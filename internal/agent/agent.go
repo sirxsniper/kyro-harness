@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -235,6 +236,7 @@ type Agent struct {
 	rolePending              string                 // instruction changes the main agent was told as notes, for a subagent's first message
 	subTools                 map[string]bool        // a custom agent's own tools (nil: the usual ones)
 	subLimit                 int
+	todos                    *tools.State // a subagent's own task list, never the main agent's
 
 	snapWarned      bool
 	sessionStarted  bool            // session_start hooks have run
@@ -1192,7 +1194,8 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	askedAt.Store(time.Now().UnixNano())
 	var behind atomic.Value // who has the server while this call waits its turn
 	behind.Store("")
-	base := st // the goroutine's own copy: the stream's handler changes st
+	var ahead atomic.Pointer[provider.Ahead] // Kyro's own calls the server answers before this one
+	base := st                               // the goroutine's own copy: the stream's handler changes st
 	req.Conv, req.ConvLabel, req.Priority = a.convID(), a.convLabel(), a.priority()
 	req.OnQueue = func(holder string) {
 		behind.Store(holder)
@@ -1203,6 +1206,11 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		w := base
 		w.Waiting = waitTurnText(holder)
 		a.ui.Event(Event{Kind: EvStats, Stats: w, Sub: a.sub})
+	}
+	req.OnStart = func(s provider.Start) {
+		if s.Ahead != nil {
+			ahead.Store(s.Ahead)
+		}
 	}
 	go func() {
 		select {
@@ -1221,6 +1229,16 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			asked := time.Unix(0, askedAt.Load())
 			if h, _ := behind.Load().(string); h != "" {
 				w.Waiting = waitTurnText(h)
+			} else if ah := ahead.Load(); ah != nil && len(ah.Labels) > 0 {
+				// Kyro's own calls went out first: the line says so, with
+				// no guess, and the server is known to be there.
+				waited := time.Since(asked)
+				at, done := ah.DoneAt()
+				reading := waited
+				if done && !at.IsZero() {
+					reading = time.Since(at)
+				}
+				w.Waiting = aheadText(m.Info.ID, ah.Labels, ah.Own, done, waited, reading)
 			} else if heard.Load() {
 				w.Waiting = fmt.Sprintf("%s has not started writing yet · %s (reading the prompt, or busy with another request)", m.Info.ID, waitText(time.Since(asked)))
 			} else {
@@ -1236,7 +1254,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 				return
 			case <-ctx.Done():
 				return
-			case <-time.After(15 * time.Second):
+			case <-time.After(waitTick):
 			}
 		}
 	}()
@@ -1327,7 +1345,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			}
 			if now.Sub(argsSaid) > 150*time.Millisecond {
 				argsSaid = now
-				a.ui.Event(Event{Kind: EvToolArgs, Tool: argsTool, Summary: argsFile(argsHead.String()), Size: argsLen, Sub: a.sub})
+				a.ui.Event(Event{Kind: EvToolArgs, Tool: argsTool, Summary: tools.ShowPath(a.cfg.Root, argsFile(argsHead.String())), Size: argsLen, Sub: a.sub})
 			}
 		}
 		if d.Reasoning != "" {
@@ -1424,7 +1442,11 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		}
 		ls.LastTPS = float64(toks) / res.GenTime.Seconds()
 	}
-	if res.TTFT > 0 && res.Usage.PromptTokens > 0 {
+	// A call that went out while another of Kyro's own ran on the server
+	// waited behind it or shared the server with it: its time to the first
+	// token says little of how fast a prompt is read, so the last figure
+	// stays.
+	if res.TTFT > 0 && res.Usage.PromptTokens > 0 && !res.Behind {
 		fresh := res.Usage.PromptTokens - res.Usage.CachedTokens
 		if fresh >= 256 { // too few new tokens give a meaningless speed
 			ls.PrefillTPS = float64(fresh) / res.TTFT.Seconds()
@@ -1498,6 +1520,9 @@ func argsFile(head string) string {
 // silentNotice is how long a reply may be awaited before the screen says so.
 var silentNotice = 45 * time.Second
 
+// waitTick is how often the wait for the first token is shown again.
+var waitTick = 15 * time.Second
+
 // waitText is a pause as people say it: 8 s, 1 min, 1 min 30 s.
 func waitText(d time.Duration) string {
 	s := int(d.Round(time.Second) / time.Second)
@@ -1533,8 +1558,11 @@ func (a *Agent) SetContextLimit(n int) {
 }
 
 // mayUse reports whether this agent may call a tool: the main agent any;
-// a subagent its role's.
+// a subagent its role's, and todo_write for a list of its own.
 func (a *Agent) mayUse(name string) bool {
+	if name == "todo_write" {
+		return true // a subagent's list is its own, a custom agent's too (see execTool)
+	}
 	if a.sub != "" && a.subTools != nil { // a custom agent: its own list
 		return a.subTools[name]
 	}
@@ -1615,9 +1643,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "unknown tool", IsError: true, Sub: a.sub})
 		return nil
 	}
-	summary := Summarise(name, args)
-	// Paths inside the project read better relative to it.
-	summary = strings.ReplaceAll(summary, a.cfg.Root+string(os.PathSeparator), "")
+	summary := SummariseIn(a.cfg.Root, name, args)
 	if a.turnTools != nil && !a.turnTools[name] {
 		reply(toolRefusal(a.turnCmd, name, a.turnTools))
 		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
@@ -1701,7 +1727,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		}
 	}
 
-	a.ui.Event(Event{Kind: EvToolStart, Tool: name, Summary: summary, Sub: a.sub})
+	a.ui.Event(Event{Kind: EvToolStart, Tool: name, Summary: summary, ModelSummary: summariseTold(a.cfg.Root, name, args), Sub: a.sub})
 	if waitsOnOthers[name] {
 		a.turnDone() // the agents or the person it waits for need the server now
 	}
@@ -1716,6 +1742,14 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		// A long command or verify shows its latest output lines meanwhile.
 		e := *a.env
 		e.Progress = func(line string) { a.ui.Event(Event{Kind: EvToolProgress, Tool: name, Text: line}) }
+		env = &e
+	}
+	if a.sub != "" && name == "todo_write" {
+		// A subagent keeps a list of its own steps: never the main agent's
+		// task list, even when it works on the main agent's record, and the
+		// screen's task list never shows it.
+		e := *env
+		e.State = a.todos
 		env = &e
 	}
 	res := tool.Run(ctx, env, args)
@@ -1749,11 +1783,25 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		}
 	}
 	reply(content + nested)
-	disp := res.Display
-	if disp == "" {
-		disp = firstLine(res.Content, 80)
+	// The screen's copy names the call's own path as its tool line does, so
+	// a failure that starts with the path shows it once; the model keeps
+	// the form it was given. A file's own text, read or found, is left as
+	// it is.
+	shown := func(s string) string { return showArgPath(a.cfg.Root, name, args, s) }
+	disp, output := shown(res.Display), res.Content
+	if res.IsError {
+		output = shown(output)
 	}
-	a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: disp, Diff: res.Diff, Output: res.Content, IsError: res.IsError, Sub: a.sub})
+	if disp == "" {
+		// A reason that starts with the call's own path is cut after it:
+		// a long path is never cut short of what is said about it.
+		said, n := shown(res.Content), 80
+		if p := shownPath(a.cfg.Root, name, args); p != "" && strings.HasPrefix(strings.TrimSpace(said), p) {
+			n += len(p)
+		}
+		disp = firstLine(said, n)
+	}
+	a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: disp, Diff: res.Diff, Output: output, IsError: res.IsError, Sub: a.sub})
 	ev := map[string]any{"tool": name, "ms": time.Since(start).Milliseconds(), "error": res.IsError}
 	if a.sub != "" {
 		// A subagent's calls are not in the conversation: keep what each one
@@ -2054,6 +2102,7 @@ func (a *Agent) child(role string, ui UI) *Agent {
 	if !cfg.Headless {
 		child.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
 	}
+	child.todos = tools.NewState()
 	child.lastStats = stats
 	return child
 }
@@ -2245,6 +2294,9 @@ func firstLine(s string, n int) string {
 		s = s[:i]
 	}
 	if len(s) > n {
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n-- // never inside a letter
+		}
 		s = s[:n] + "…"
 	}
 	return s
@@ -2338,6 +2390,70 @@ func (a *Agent) convLabel() string {
 		return "the main conversation"
 	}
 	return "the " + a.sub
+}
+
+// aheadText is the working line while a server that runs one conversation
+// at a time answers calls of Kyro's own (labels) that went out before this
+// one. own: all of them are of this conversation (a side question), so the
+// server's cache still holds it and it is not read again in full. waited
+// is the time since this call went out. Once those calls are done, reading
+// is the time since the last of them ended: how long this prompt has been
+// read, which the line shows, with the whole wait after it when that is
+// longer.
+func aheadText(model string, labels []string, own, done bool, waited, reading time.Duration) string {
+	replies := repliesOf(labels)
+	if done {
+		if reading < 0 || reading > waited {
+			reading = waited
+		}
+		what := "this conversation again"
+		if own {
+			what = "the prompt"
+		}
+		text := fmt.Sprintf("%s is reading %s · %s (after %s", model, what, waitText(reading), replies)
+		if all := waitText(waited); all != waitText(reading) {
+			text += "; waited " + all + " in all"
+		}
+		return text + ")"
+	}
+	verb := "comes"
+	if len(labels) > 1 {
+		verb = "come"
+	}
+	then := ", then this conversation is read again"
+	if own {
+		then = ""
+	}
+	return fmt.Sprintf("%s %s first · %s (the server runs one request at a time%s)", strings.ToUpper(replies[:1])+replies[1:], verb, waitText(waited), then)
+}
+
+// repliesOf names the replies of these calls: "the builder's reply", "the
+// builder's and the reviewer's replies", "the docs' reply".
+func repliesOf(labels []string) string {
+	var names []string
+	for _, l := range labels {
+		if l == "" {
+			l = "another agent"
+		}
+		if !slices.Contains(names, l) {
+			names = append(names, l)
+		}
+	}
+	for i, n := range names {
+		if strings.HasSuffix(n, "s") {
+			names[i] = n + "'"
+		} else {
+			names[i] = n + "'s"
+		}
+	}
+	text := names[0]
+	if len(names) > 1 {
+		text = strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+	}
+	if len(labels) > 1 {
+		return text + " replies"
+	}
+	return text + " reply"
 }
 
 // waitTurnText is the working line while a call waits its turn on a server

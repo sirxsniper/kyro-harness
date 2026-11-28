@@ -819,7 +819,7 @@ func (m *model) agentDetail(r agent.Run, w int) []string {
 		}
 		st := lipgloss.NewStyle().Foreground(col)
 		line := st.Render(icon) + " " + st.Bold(true).Render(fmt.Sprintf("%-8s", label(s.Tool))) + " " + truncate(untab(s.Summary), w/2)
-		if d := stepDetail(untab(s.Summary), untab(s.Display)); d != "" {
+		if d := agent.AfterPath(s.Tool, untab(s.Summary), untab(s.Display)); d != "" {
 			line += sDim.Render(" · " + d)
 		}
 		out = append(out, fit(line, w))
@@ -934,13 +934,4 @@ func (m *model) bgRunning() bool {
 		}
 	}
 	return false
-}
-
-// stepDetail is what a step's display adds to its summary: a display that
-// repeats the summary ("calc.go · 16 lines") gives only the rest.
-func stepDetail(summary, display string) string {
-	if display == "" || display == summary {
-		return ""
-	}
-	return strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(display, summary), " · "))
 }

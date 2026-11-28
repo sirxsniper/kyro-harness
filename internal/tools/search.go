@@ -80,7 +80,7 @@ func missingPath(env *Env, args map[string]any, base string) (Result, bool) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return errResult("%s does not exist; give a folder or file in the project, or leave path out", Rel(env.Root, base)), true
 		}
-		return errResult("cannot search %s: %v", Rel(env.Root, base), err), true
+		return errResult("%s cannot be searched: %s", Rel(env.Root, base), sysReason(err)), true
 	}
 	return Result{}, false
 }

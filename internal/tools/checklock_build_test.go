@@ -53,3 +53,47 @@ func TestBuildBriefAsksForMissingCheckScripts(t *testing.T) {
 		t.Fatalf("not once it exists: %s", b)
 	}
 }
+
+// A script the approved plan's checks name but that is not written yet is
+// the builder's to write in build, with write_file; once the build ends it
+// is locked as written, and write_file and edit are refused.
+func TestNamedCheckScriptIsWrittenInBuildThenRefused(t *testing.T) {
+	env := newEnv(t)
+	env.AutoApprove = true
+	script := ".kyro/checks/tests.sh"
+	check := "sh " + script
+	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g", "checks": []any{check}})
+	toBuildWith(t, env, "# City\n## Checks\n- `"+check+"`: the tests pass\n")
+	if lockedCheckFile(env, filepath.Join(env.Root, script)) {
+		t.Fatal("not locked before it is written")
+	}
+	builder := *env
+	builder.Sub = "builder"
+	if r := run(t, &builder, WriteFile{}, map[string]any{"file_path": script, "content": "grep -q city city.txt\n"}); r.IsError {
+		t.Fatalf("the builder writes the script the plan named: %s", r.Content)
+	}
+	if r := run(t, &builder, Edit{}, map[string]any{"file_path": script, "old_string": "city city.txt", "new_string": "-i city city.txt"}); r.IsError {
+		t.Fatalf("and changes it while the build runs: %s", r.Content)
+	}
+	run(t, env, WriteFile{}, map[string]any{"file_path": "city.txt", "content": "city\n"})
+	run(t, env, Verify{}, nil)
+	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "review", "result": "built"}); r.IsError {
+		t.Fatal(r.Content)
+	}
+	if _, wf := env.State.Snapshot(); wf.Phase != "review" || wf.CheckFiles[script] == "" {
+		t.Fatalf("locked once the build ends: %+v", wf)
+	}
+	env.State.mu.Lock()
+	env.State.Workflow.Phase = "fix"
+	env.State.mu.Unlock()
+	if r := run(t, &builder, WriteFile{}, map[string]any{"file_path": script, "content": "true\n"}); !r.IsError || r.Content != strings.Replace(stepCheckText, "greeting", "tests", 2) {
+		t.Fatalf("write_file once it is locked: %s", r.Content)
+	}
+	run(t, &builder, ReadFile{}, map[string]any{"file_path": script})
+	if r := run(t, &builder, Edit{}, map[string]any{"file_path": script, "old_string": "-i", "new_string": "-v"}); !r.IsError || !strings.Contains(r.Content, "is a check script the approved plan's checks run") {
+		t.Fatalf("edit once it is locked: %s", r.Content)
+	}
+	if b, _ := os.ReadFile(filepath.Join(env.Root, script)); string(b) != "grep -q -i city city.txt\n" {
+		t.Fatalf("the script stays as written: %q", b)
+	}
+}

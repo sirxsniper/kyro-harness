@@ -184,6 +184,10 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	ran := 0
 	var missing []string
 	failed := 0
+	var nulBefore map[string]bool
+	if windowsBash(shell) {
+		nulBefore = nulFiles(env.Root)
+	}
 	for i, c := range checks {
 		if vctx.Err() != nil {
 			break
@@ -232,6 +236,9 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		passed = append(passed, c)
 		fmt.Fprintf(&out, "PASS  %s  %s%s\n", checkLine(wfNow, c), took, passTail(env, buf.String()))
+	}
+	if nulBefore != nil {
+		out.WriteString(nulNote(removeNewNulFiles(env.Root, nulBefore, env.Root)))
 	}
 	if forUser.Load() {
 		out.WriteString(fmt.Sprintf("\nVerify stopped to read the user's message: %d of %s ran (above); nothing counts as verified. Answer them first, in a short reply, then run verify again.", ran, countText(len(checks), "check", "checks")))

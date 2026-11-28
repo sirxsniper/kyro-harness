@@ -516,10 +516,14 @@ func (m *Manager) position(ctx context.Context, c *Client, path string, q Query)
 		if l, u16, ok := findWord(lines, sym); ok {
 			return Position{Line: l, Character: u16}, fmt.Sprintf("%s:%d (%s)", rel, l+1, sym), nil
 		}
-		return Position{}, "", fmt.Errorf("%s does not appear in %s", sym, rel)
+		return Position{}, "", fmt.Errorf("%s: %s does not appear in it", rel, sym)
 	}
 	if q.Line < 1 || q.Line > len(lines) {
-		return Position{}, "", fmt.Errorf("line %d is outside %s (%d lines)", q.Line, rel, len(lines))
+		n := len(lines)
+		if strings.HasSuffix(text, "\n") {
+			n-- // the end of the last line is no line of its own
+		}
+		return Position{}, "", fmt.Errorf("%s has %d line%s; line %d is outside it", rel, n, plural(n), q.Line)
 	}
 	line := lines[q.Line-1]
 	col := q.Column

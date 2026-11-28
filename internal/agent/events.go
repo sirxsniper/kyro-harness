@@ -82,6 +82,11 @@ type Event struct {
 	OutMore    int              // output lines left out of Output
 	Suggest    string           // EvTurnEnd: the message the user is most likely to send next ("" for none)
 	Compact    *CompactProgress // EvCompactProgress
+
+	// ModelSummary is Summary with the call's path as the model is told
+	// it (see tools.Rel), where the screen shows it in its own form
+	// (EvToolStart).
+	ModelSummary string
 }
 
 // Stats are the numbers on the status bar.

@@ -171,7 +171,7 @@ func TestReadPDF(t *testing.T) {
 		t.Fatal("a PDF cannot be edited, so it is never marked read")
 	}
 	os.WriteFile(filepath.Join(bin, "pdftotext"), []byte("#!/bin/sh\necho 'Wrong page range given' >&2\nexit 99\n"), 0o755)
-	if r := run(t, env, ReadFile{}, map[string]any{"file_path": "spec.pdf", "offset": 90}); !r.IsError || !strings.Contains(r.Content, "Wrong page range given") {
+	if r := run(t, env, ReadFile{}, map[string]any{"file_path": "spec.pdf", "offset": 90}); !r.IsError || r.Content != "spec.pdf: pdftotext could not read it: Wrong page range given" {
 		t.Fatalf("a page past the end: %+v", r)
 	}
 }

@@ -84,6 +84,9 @@ type Request struct {
 	// OnQueue is told who has the server while this call waits its turn,
 	// and "" when its turn comes (may be nil).
 	OnQueue func(holder string)
+	// OnStart is told, as the call goes out, what of Kyro's own was already
+	// running on the server (may be nil).
+	OnStart func(Start)
 }
 
 // Retry is a new try the client is about to make after a drop.
@@ -122,6 +125,7 @@ type Result struct {
 	Usage        Usage
 	FinishReason string
 	TTFT         time.Duration // time to first token
+	Behind       bool          // other calls were running on the server as it went out (see Start.Busy)
 	GenTime      time.Duration // first token to last token
 	Chunks       int           // streamed pieces, used when usage is missing
 	TextToolCall bool          // tool calls were read from text, not from the API field

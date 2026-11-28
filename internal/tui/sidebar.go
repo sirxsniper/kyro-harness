@@ -309,7 +309,7 @@ func (m *model) sideRunning(inWorkflow bool, inner int) []string {
 		if !it.Running && !recent || it.Inline || inWorkflow && it.Running && it.Kind != tools.KindShell {
 			continue
 		}
-		mark, what, now := sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)]), it.Label, it.Activity
+		mark, what, now := sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)]), it.Label, it.ScreenActivity()
 		if it.Kind == tools.KindShell {
 			mark, what, now = sWarn.Render("↻"), headLine(it.Command), "running"
 			if len(it.Tail) > 0 {

@@ -459,7 +459,7 @@ func (m *model) permLook(width int) *permLook {
 		head += sWarn.Bold(true).Render(" (for the " + r.Sub + ")")
 	}
 	l.title = wrapHang(head, width, 0)
-	if d := normSpace(r.Verdict.Detail); d != "" && d != normSpace(whole) && !samePath(m.o.Root, r.Tool, d, whole) {
+	if d := whyDetail(m.o.Root, r); d != "" && d != normSpace(whole) {
 		l.detail = d
 		if l.mark = markRow(plain, d); l.mark < 0 {
 			for i, c := range checks {
@@ -491,7 +491,7 @@ func (m *model) changeLook(r agent.PermissionRequest, width int) (string, []stri
 	path, _ := r.Args["file_path"].(string)
 	rel := r.Summary
 	if strings.TrimSpace(path) != "" {
-		rel = tools.Rel(m.o.Root, tools.Resolve(m.o.Root, path))
+		rel = tools.ShowPath(m.o.Root, path)
 	}
 	bold := sWarn.Bold(true)
 	diff, added, removed, isNew, err := tools.PreviewChange(m.o.Root, r.Tool, r.Args)
@@ -539,12 +539,33 @@ func checksWhere(args map[string]any) string {
 	return " in " + where
 }
 
-// samePath reports whether a file tool's detail is only its own path.
-func samePath(root, tool, detail, path string) bool {
-	if tool != "write_file" && tool != "edit" || strings.TrimSpace(path) == "" {
+// fileArg names the argument holding the path a file tool works on.
+var fileArg = map[string]string{"write_file": "file_path", "edit": "file_path", "read_file": "file_path", "lsp": "file_path", "grep_search": "path", "glob": "path"}
+
+// whyDetail is what the "Why it asks" row adds to the reason: the part of
+// the call that makes it ask. When that is a file tool's own path, the box
+// shows it once, in the screen's form (see tools.ShowPath): it is left out
+// where the box names the path already, and a glob, whose box shows only
+// the pattern, gives it in that form.
+func whyDetail(root string, r agent.PermissionRequest) string {
+	d := normSpace(r.Verdict.Detail)
+	own, _ := r.Args[fileArg[r.Tool]].(string)
+	if d == "" || !samePath(root, r.Verdict.Detail, own) {
+		return d
+	}
+	if r.Tool == "glob" {
+		return tools.ShowPath(root, own)
+	}
+	return ""
+}
+
+// samePath reports whether two paths, in any of the forms a call or the
+// screen gives them, name the same file.
+func samePath(root, a, b string) bool {
+	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
 		return false
 	}
-	return tools.Resolve(root, detail) == tools.Resolve(root, path)
+	return tools.Resolve(root, a) == tools.Resolve(root, b)
 }
 
 // normSpace puts single spaces between the words of s.
@@ -1089,24 +1110,47 @@ func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 const noAnswer = "(the user did not answer; use a sensible default and say which)"
 
 // answerAsk answers the open question. Choices shown after a turn are no
-// question anyone waits on: a pick is sent as the user's message, Esc only
-// closes them. Work that ended while the box was open did not wake Kyro
-// (wake waits for the box), so closing it checks again.
+// question anyone waits on: a pick is sent as the user's message, drawn as
+// the answer it is, and Esc only closes them. Work that ended while the box
+// was open did not wake Kyro (wake waits for the box), so closing it checks
+// again.
 func (m *model) answerAsk(s string) tea.Cmd {
 	if m.ask == nil {
 		return nil
 	}
 	if m.ask.offer {
+		q := m.ask.q
 		m.ask = nil
 		if s == noAnswer {
 			return m.wakeSoon()
 		}
-		return m.startTurn(s)
+		return m.startTurnAs(s, false, answerNote(q))
 	}
 	m.ask.reply <- s
 	m.ask = nil
 	m.nextQuestion()
 	return m.wakeSoon()
+}
+
+// answerWords is how many of a question's first words name it when it has
+// no header.
+const answerWords = 6
+
+// answerNote follows a pick from the choices offered after a turn on its
+// band: what it answers, by the question's header or its first words.
+func answerNote(q tools.Question) string {
+	about := strings.Join(strings.Fields(q.Header), " ")
+	if about == "" {
+		words := strings.Fields(q.Text)
+		about = strings.Join(words[:min(len(words), answerWords)], " ")
+		if len(words) > answerWords {
+			about = strings.TrimRight(about, ",;:.") + "…"
+		}
+	}
+	if about == "" {
+		return ""
+	}
+	return "· your answer to: " + about
 }
 
 // openOffer shows the choices the last turn left, when nothing else is open.

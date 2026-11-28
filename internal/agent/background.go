@@ -109,7 +109,7 @@ func (s *bgUI) Event(e Event) {
 	}
 	switch e.Kind {
 	case EvToolStart:
-		s.p.Doing(strings.TrimSpace(e.Tool + " " + e.Summary))
+		s.p.DoingShown(e.toldStep(), e.shownStep())
 	case EvToolEnd:
 		s.p.Done()
 	case EvNotice:
@@ -119,6 +119,19 @@ func (s *bgUI) Event(e Event) {
 		}
 	}
 }
+
+// toldStep is a tool call as a background agent's activity tells the
+// model of it: with its path as the model was told it.
+func (e Event) toldStep() string {
+	sum := e.ModelSummary
+	if sum == "" {
+		sum = e.Summary
+	}
+	return strings.TrimSpace(e.Tool + " " + sum)
+}
+
+// shownStep is the same call as the screen shows it.
+func (e Event) shownStep() string { return strings.TrimSpace(e.Tool + " " + e.Summary) }
 
 func (s *bgUI) Permission(ctx context.Context, r PermissionRequest) PermissionAnswer {
 	r.Sub = s.role

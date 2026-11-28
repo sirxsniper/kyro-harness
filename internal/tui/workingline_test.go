@@ -59,3 +59,25 @@ func TestWorkingLineKeepsWholeParts(t *testing.T) {
 		t.Errorf("thinking: %q", row)
 	}
 }
+
+// While the server answers the builder's call first, the working line
+// names it and how long this call has waited; a narrow window cuts the
+// reason in brackets, never what comes first or the time.
+func TestWorkingLineNamesWhatIsAhead(t *testing.T) {
+	const waiting = "The builder's reply comes first · 1 min 45 s (the server runs one request at a time, then this conversation is read again)"
+	for _, w := range []int{60, 80, 120, 160} {
+		m := buildScene(t, w, 24)
+		m.running, m.started = true, time.Now().Add(-3*time.Minute)
+		m.onEvent(agent.Event{Kind: agent.EvStats, Stats: agent.Stats{Model: "kyro", Stage: "waiting", Waiting: waiting}})
+		row := workingRow(m)
+		if !strings.Contains(row, "The builder's reply comes first · 1 min 45 s") {
+			t.Errorf("%d: what comes first and the wait show: %q", w, row)
+		}
+		if _, last := edges(row); last > w-2 {
+			t.Errorf("%d: the line ends at %d: %q", w, last, row)
+		}
+		if w == 160 && !strings.Contains(row, waiting) {
+			t.Errorf("%d: the whole line fits: %q", w, row)
+		}
+	}
+}

@@ -551,6 +551,12 @@ func (a *Agent) Context() ContextReport {
 // the calls that set them up may be among the turns summarised away.
 func (a *Agent) trackingNow() string {
 	todos, wf := a.state.Snapshot()
+	if a.sub != "" { // a subagent's own list, never the main agent's
+		todos = nil
+		if a.todos != nil {
+			todos, _ = a.todos.Snapshot()
+		}
+	}
 	var b strings.Builder
 	if len(todos) > 0 {
 		b.WriteString("\n\n[The task list now]")

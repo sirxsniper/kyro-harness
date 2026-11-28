@@ -18,7 +18,8 @@ import (
 // server, and its cache. The lease ends early when the agent's turn ends,
 // and when it runs a long tool others go meanwhile. The main conversation
 // never waits: the person is talking to it (a server with one slot queues
-// it behind a call already running, as it would anyway). A server seen
+// it behind a call already running, as it would anyway, and the call is
+// told what runs ahead of it, so the screen can say so). A server seen
 // keeping a conversation's cache while another ran is left to run calls
 // side by side.
 
@@ -26,14 +27,14 @@ import (
 var Lease = 10 * time.Second
 
 type gate struct {
-	mu       sync.Mutex
-	inflight int    // calls running
-	holder   string // the conversation that called last
-	label    string // what has the server (or had it last), for "waiting" lines
-	until    time.Time
-	timer    *time.Timer
-	waiters  []*waiter
-	multi    bool // the server keeps several conversations' caches
+	mu      sync.Mutex
+	holder  string // the conversation that called last
+	label   string // what has the server (or had it last), for "waiting" lines
+	until   time.Time
+	timer   *time.Timer
+	waiters []*waiter
+	multi   bool    // the server keeps several conversations' caches
+	running []*call // the calls running now, oldest first
 
 	last    string         // the conversation of the last finished call
 	prompt  map[string]int // each conversation's last prompt size
@@ -43,6 +44,91 @@ type gate struct {
 type waiter struct {
 	conv, label string
 	ch          chan struct{}
+	c           *call // its call, once its turn came
+	start       Start // what was running then
+}
+
+// call is one call running on the server.
+type call struct {
+	conv, label string
+	done        chan struct{} // closed when it ends
+	ended       time.Time     // when it ended, set before done is closed
+}
+
+// Start is what of Kyro's own was already running on the server as a call
+// went out.
+type Start struct {
+	// Busy: other calls were running, so the time to the first token
+	// includes time spent behind them or sharing the server with them.
+	Busy bool
+	// Ahead: on a server that runs one conversation at a time, the calls
+	// it answers before this one, of its own conversation too (nil: none).
+	Ahead *Ahead
+}
+
+// Ahead is the calls a server answers before this one; it reads this
+// call's prompt once they are done.
+type Ahead struct {
+	Labels []string // what each one is ("the builder"), oldest first
+	// Own: every one of them is of this call's own conversation (a side
+	// question), so the server's cache still holds it after them and this
+	// prompt is not read in full again.
+	Own   bool
+	calls []*call
+}
+
+// Done reports whether all of them have finished.
+func (a *Ahead) Done() bool {
+	_, ok := a.DoneAt()
+	return ok
+}
+
+// DoneAt is when the last of them finished; ok is false while one still
+// runs. With none to wait for, it is the zero time.
+func (a *Ahead) DoneAt() (at time.Time, ok bool) {
+	for _, c := range a.calls {
+		select {
+		case <-c.done: // ended is set before done is closed
+			if c.ended.After(at) {
+				at = c.ended
+			}
+		default:
+			return time.Time{}, false
+		}
+	}
+	return at, true
+}
+
+// begin records a call of conv as running and says what was running
+// before it. Call with g.mu held.
+func (g *gate) begin(conv, label string) (*call, Start) {
+	var st Start
+	if len(g.running) > 0 {
+		st.Busy = true
+		if !g.multi {
+			st.Ahead = &Ahead{Own: true}
+			for _, r := range g.running {
+				st.Ahead.Labels = append(st.Ahead.Labels, r.label)
+				st.Ahead.calls = append(st.Ahead.calls, r)
+				st.Ahead.Own = st.Ahead.Own && r.conv == conv
+			}
+		}
+	}
+	c := &call{conv: conv, label: label, done: make(chan struct{})}
+	g.running = append(g.running, c)
+	return c, st
+}
+
+// end records that a call stopped running. Call with g.mu held.
+func (g *gate) end(c *call) {
+	for i, r := range g.running {
+		if r == c {
+			g.running = append(g.running[:i], g.running[i+1:]...)
+			break
+		}
+	}
+	c.ended = time.Now()
+	close(c.done)
 }
 
 var (
@@ -67,7 +153,7 @@ func (g *gate) free(conv string, prio bool) bool {
 	if g.multi || prio {
 		return true
 	}
-	if g.inflight > 0 {
+	if len(g.running) > 0 {
 		return false
 	}
 	return conv == g.holder || g.holder == "" || time.Now().After(g.until)
@@ -75,7 +161,7 @@ func (g *gate) free(conv string, prio bool) bool {
 
 // next wakes the waiter that goes next, if one may. Call with g.mu held.
 func (g *gate) next() {
-	if len(g.waiters) == 0 || (g.inflight > 0 && !g.multi) {
+	if len(g.waiters) == 0 || (len(g.running) > 0 && !g.multi) {
 		return
 	}
 	pick := -1
@@ -93,7 +179,7 @@ func (g *gate) next() {
 	}
 	w := g.waiters[pick]
 	g.waiters = append(g.waiters[:pick], g.waiters[pick+1:]...)
-	g.inflight++
+	w.c, w.start = g.begin(w.conv, w.label)
 	if !g.multi {
 		g.label = w.label
 	}
@@ -106,12 +192,21 @@ func (g *gate) next() {
 // acquire waits for conv's turn. onWait is told who has the server while
 // conv waits. The returned release must be called with the call's usage.
 func (g *gate) acquire(ctx context.Context, conv, label string, prio bool, onWait func(holder string)) (func(prompt, cached int), error) {
+	release, _, err := g.enter(ctx, conv, label, prio, onWait)
+	return release, err
+}
+
+// enter is acquire that also says what was running on the server as the
+// call went out.
+func (g *gate) enter(ctx context.Context, conv, label string, prio bool, onWait func(holder string)) (func(prompt, cached int), Start, error) {
 	if conv == "" {
-		return func(int, int) {}, nil
+		return func(int, int) {}, Start{}, nil
 	}
+	var c *call
+	var st Start
 	g.mu.Lock()
 	if g.free(conv, prio) && (g.multi || prio || conv == g.holder || len(g.waiters) == 0) {
-		g.inflight++
+		c, st = g.begin(conv, label)
 		if !g.multi {
 			g.label = label
 		}
@@ -141,18 +236,22 @@ func (g *gate) acquire(ctx context.Context, conv, label string, prio bool, onWai
 			}
 			select {
 			case <-w.ch: // granted just now: give it back
-				g.inflight--
+				g.end(w.c)
 				g.next()
 			default:
 			}
 			g.mu.Unlock()
-			return nil, ctx.Err()
+			return nil, Start{}, ctx.Err()
 		}
+		g.mu.Lock()
+		c, st = w.c, w.start
+		g.mu.Unlock()
 	}
-	return func(prompt, cached int) { g.release(conv, label, prompt, cached) }, nil
+	return func(prompt, cached int) { g.release(c, prompt, cached) }, st, nil
 }
 
-func (g *gate) release(conv, label string, prompt, cached int) {
+func (g *gate) release(c *call, prompt, cached int) {
+	conv, label := c.conv, c.label
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	// Learn: a conversation that kept its cache although another one ran
@@ -176,7 +275,7 @@ func (g *gate) release(conv, label string, prompt, cached int) {
 		g.prompt[conv] = prompt
 	}
 	g.last = conv
-	g.inflight--
+	g.end(c)
 	g.holder, g.label = conv, label
 	g.until = time.Now().Add(Lease)
 	if g.timer != nil {

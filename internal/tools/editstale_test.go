@@ -20,7 +20,7 @@ func unreadFile(t *testing.T, content string) (*Env, string) {
 	return env, p
 }
 
-const staleText = "read f.txt with read_file before editing it: Kyro tracks reads only through read_file (what cat, sed or grep printed in the shell does not count), and old_string does not match the file exactly"
+const staleText = "f.txt was not read with read_file, and old_string does not match it exactly: read it with read_file before editing it. Kyro tracks reads only through read_file (what cat, sed or grep printed in the shell does not count)"
 
 // An edit of a file never read with read_file goes ahead when its text is in
 // the file exactly, once; it changes only what the model quoted.
@@ -134,5 +134,90 @@ func TestFileToolDescriptionsSayCatDoesNotCount(t *testing.T) {
 	edits := Edit{}.Schema()["properties"].(map[string]any)["edits"].(map[string]any)["description"].(string)
 	if !strings.Contains(edits, "the one file named by file_path") || !strings.Contains(edits, "leave those out") {
 		t.Errorf("%q", edits)
+	}
+}
+
+// An edit whose path names no file, and no folder of the project, is told
+// which file was read or changed last: the path it most likely meant.
+func TestEditOfAMissingFileNamesTheLastFile(t *testing.T) {
+	env := newEnv(t)
+	edit := func(path string) string {
+		t.Helper()
+		r := run(t, env, Edit{}, map[string]any{"file_path": path, "edits": []any{
+			map[string]any{"old_string": "a", "new_string": "b"},
+			map[string]any{"old_string": "c", "new_string": "d"},
+		}})
+		if !r.IsError {
+			t.Fatalf("%s: %s", path, r.Content)
+		}
+		return r.Content
+	}
+	if got := edit("unused"); got != "unused does not exist: give the path of the file to change." {
+		t.Fatalf("nothing read yet: %s", got)
+	}
+	os.MkdirAll(filepath.Join(env.Root, "notes"), 0o755)
+	os.WriteFile(filepath.Join(env.Root, "notes", "cli.py"), []byte("a = 1\n"), 0o644)
+	os.WriteFile(filepath.Join(env.Root, "README.md"), []byte("c\n"), 0o644)
+	run(t, env, ReadFile{}, map[string]any{"file_path": "README.md"})
+	run(t, env, ReadFile{}, map[string]any{"file_path": "notes/cli.py"})
+	if got := edit("unused"); got != "unused does not exist: give the path of the file to change (the file you read last is notes/cli.py)." {
+		t.Fatalf("after a read: %s", got)
+	}
+	if got := edit(filepath.ToSlash(env.Root) + "/unused"); got != "unused does not exist: give the path of the file to change (the file you read last is notes/cli.py)." {
+		t.Fatalf("a full path into the root: %s", got)
+	}
+	if got := edit("gone/x.py"); got != "gone/x.py does not exist: give the path of the file to change (the file you read last is notes/cli.py)." {
+		t.Fatalf("a folder that is not there: %s", got)
+	}
+	if got := edit("notes/cl.py"); got != "notes/cl.py does not exist: give the path of the file to change." {
+		t.Fatalf("a wrong name in a real folder: %s", got)
+	}
+	if r := run(t, env, Edit{}, map[string]any{"file_path": "README.md", "old_string": "c", "new_string": "e"}); r.IsError {
+		t.Fatal(r.Content)
+	}
+	if got := edit("unused"); got != "unused does not exist: give the path of the file to change (the file you changed last is README.md)." {
+		t.Fatalf("after an edit: %s", got)
+	}
+	os.Remove(filepath.Join(env.Root, "README.md"))
+	if got := edit("unused"); got != "unused does not exist: give the path of the file to change." {
+		t.Fatalf("the last file is gone: %s", got)
+	}
+}
+
+// A builder shares the main agent's state, but each is told only of the
+// file it read or changed itself.
+func TestLastFileHintIsEachAgentsOwn(t *testing.T) {
+	env := newEnv(t)
+	builder := *env
+	builder.Sub, builder.Owner = "builder", "builder#1"
+	os.WriteFile(filepath.Join(env.Root, "main.go"), []byte("a\n"), 0o644)
+	os.WriteFile(filepath.Join(env.Root, "city.js"), []byte("c\n"), 0o644)
+	run(t, env, ReadFile{}, map[string]any{"file_path": "main.go"})
+	run(t, &builder, ReadFile{}, map[string]any{"file_path": "city.js"})
+	edit := func(env *Env) string {
+		t.Helper()
+		return run(t, env, Edit{}, map[string]any{"file_path": "unused", "old_string": "a", "new_string": "b"}).Content
+	}
+	if got := edit(env); got != "unused does not exist: give the path of the file to change (the file you read last is main.go)." {
+		t.Fatalf("the main agent: %s", got)
+	}
+	if got := edit(&builder); got != "unused does not exist: give the path of the file to change (the file you read last is city.js)." {
+		t.Fatalf("the builder: %s", got)
+	}
+	second := *env
+	second.Sub, second.Owner = "builder", "builder#2"
+	if got := edit(&second); got != "unused does not exist: give the path of the file to change." {
+		t.Fatalf("another builder that read nothing: %s", got)
+	}
+}
+
+// A folder is the same folder whatever way its path is written.
+func TestSameDir(t *testing.T) {
+	root := t.TempDir()
+	if !sameDir(root, root+string(filepath.Separator)) || !sameDir(root, filepath.Join(root, "web", "..")) {
+		t.Fatal("the root written another way")
+	}
+	if sameDir(root, filepath.Join(root, "web")) || sameDir(filepath.Join(root, "web"), root) {
+		t.Fatal("a folder and the one above it")
 	}
 }

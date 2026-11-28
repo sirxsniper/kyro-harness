@@ -854,11 +854,17 @@ func (m *model) takeQueued() string {
 	return next
 }
 
-func (m *model) startTurn(text string) tea.Cmd { return m.startTurnShown(text, false) }
+func (m *model) startTurn(text string) tea.Cmd { return m.startTurnAs(text, false, "") }
 
 // startTurnShown starts a turn; shown says the message is on screen already
 // (it was written during the last turn).
 func (m *model) startTurnShown(text string, shown bool) tea.Cmd {
+	return m.startTurnAs(text, shown, "")
+}
+
+// startTurnAs is startTurnShown with a note drawn faintly after the
+// message on its band, such as which question it answers.
+func (m *model) startTurnAs(text string, shown bool, note string) tea.Cmd {
 	m.setSuggest("")
 	m.startWork()
 	in, atts, warns := buildInputWith(m.o.Root, text, m.pastes, m.recalled)
@@ -884,6 +890,9 @@ func (m *model) startTurnShown(text string, shown bool) tea.Cmd {
 	b := m.bridge
 	m.markTurn()
 	extra := attachSummary(atts)
+	if note != "" {
+		extra = strings.TrimSpace(extra + " " + note)
+	}
 	var cmds []tea.Cmd
 	if !shown {
 		cmds = append(cmds, m.emit(func(w int) string { return renderUserWith(text, extra, w) }))

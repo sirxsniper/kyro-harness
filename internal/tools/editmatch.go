@@ -170,11 +170,13 @@ func findLines(s, old string) []span {
 // else as whole lines ignoring spaces at their ends. A loose match must be
 // the only one. how says which, for the model, when it was not exact. orig
 // is the file as read, which s differs from once earlier edits of the call
-// have changed it; a miss numbers its lines as the file has them.
-func applyEdit(s, old, nw string, all bool, rel, orig string) (out string, n int, how string, err error) {
+// have changed it; a miss numbers its lines as the file has them. An error
+// does not name the file: the caller starts it with the path, so a screen
+// that names the path already can leave it out.
+func applyEdit(s, old, nw string, all bool, orig string) (out string, n int, how string, err error) {
 	if n = strings.Count(s, old); n > 0 {
 		if n > 1 && !all {
-			return "", 0, "", fmt.Errorf("old_string matches %d places in %s; add surrounding lines to make it unique, or set replace_all", n, rel)
+			return "", 0, "", fmt.Errorf("old_string matches %d places; add surrounding lines to make it unique, or set replace_all", n)
 		}
 		if all {
 			return strings.ReplaceAll(s, old, nw), n, "", nil
@@ -186,7 +188,7 @@ func applyEdit(s, old, nw string, all bool, rel, orig string) (out string, n int
 		o, w := strings.ReplaceAll(old, "\n", "\r\n"), strings.ReplaceAll(strings.ReplaceAll(nw, "\r\n", "\n"), "\n", "\r\n")
 		if n = strings.Count(s, o); n > 0 {
 			if n > 1 && !all {
-				return "", 0, "", fmt.Errorf("old_string matches %d places in %s; add surrounding lines to make it unique, or set replace_all", n, rel)
+				return "", 0, "", fmt.Errorf("old_string matches %d places; add surrounding lines to make it unique, or set replace_all", n)
 			}
 			if all {
 				return strings.ReplaceAll(s, o, w), n, "", nil
@@ -209,14 +211,14 @@ func applyEdit(s, old, nw string, all bool, rel, orig string) (out string, n int
 			return s[:m[0].start] + nw + s[m[0].end:], 1, try.how, nil
 		}
 		if len(m) > 1 {
-			return "", 0, "", fmt.Errorf("old_string does not match exactly, and loosely it matches %d places in %s; copy it exactly from read_file output (without the line numbers), with more surrounding lines", len(m), rel)
+			return "", 0, "", fmt.Errorf("old_string does not match exactly, and loosely it matches %d places; copy it exactly from read_file output (without the line numbers), with more surrounding lines", len(m))
 		}
 	}
 	hint := ""
 	if strings.Contains(s, strings.TrimSpace(old)) {
 		hint = " The text exists with different spacing or indentation; copy it exactly from read_file output (without the line numbers)."
 	}
-	return "", 0, "", fmt.Errorf("old_string was not found in %s.%s%s", rel, hint, missHint(s, old, orig))
+	return "", 0, "", fmt.Errorf("old_string was not found.%s%s", hint, missHint(s, old, orig))
 }
 
 // missWindow is the most lines a miss shows of the file.

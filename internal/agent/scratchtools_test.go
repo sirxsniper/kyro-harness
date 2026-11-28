@@ -17,8 +17,11 @@ func TestCheckingRolesWriteScratchFiles(t *testing.T) {
 		if !c.mayUse("write_file") || !c.mayUse("edit") {
 			t.Errorf("a %s writes its own scratch scripts", role)
 		}
-		if c.mayUse("workflow") || c.mayUse("agent") || c.mayUse("todo_write") {
+		if c.mayUse("workflow") || c.mayUse("agent") {
 			t.Errorf("a %s does not move the work on", role)
+		}
+		if !c.mayUse("todo_write") {
+			t.Errorf("a %s keeps a task list of its own", role)
 		}
 		if own := c.ownTools(); !slices.Contains(own, "write_file") || !slices.Contains(own, "edit") {
 			t.Errorf("a %s is told it has them: %v", role, own)

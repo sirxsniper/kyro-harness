@@ -299,6 +299,39 @@ func TestDiagnoseReportsNewErrorsInOtherFiles(t *testing.T) {
 	}
 }
 
+// A lookup that fails names the file first, relative to the project with
+// forward slashes, and says what is wrong with it.
+func TestAFailedQueryStartsWithTheFile(t *testing.T) {
+	m, root := fakeManager(t)
+	p := filepath.Join(root, "src", "a.fk")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	writeFile(t, p, "func helper\nfunc main\n  helper()\n")
+	ctx := context.Background()
+	if _, err := m.Query(ctx, Query{Action: "hover", Path: p, Line: 99, Column: 1}); err == nil || err.Error() != "src/a.fk has 3 lines; line 99 is outside it" {
+		t.Fatalf("line out of range: %v", err)
+	}
+	if _, err := m.Query(ctx, Query{Action: "hover", Path: p, Symbol: "nowhere"}); err == nil || err.Error() != "src/a.fk: nowhere does not appear in it" {
+		t.Fatalf("missing symbol: %v", err)
+	}
+	one := filepath.Join(root, "one.fk")
+	writeFile(t, one, "func helper")
+	if _, err := m.Query(ctx, Query{Action: "hover", Path: one, Line: 5, Column: 1}); err == nil || err.Error() != "one.fk has 1 line; line 5 is outside it" {
+		t.Fatalf("a file of one line: %v", err)
+	}
+}
+
+// A path is given with forward slashes, inside the project or outside it.
+func TestRelPathHasForwardSlashes(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "city")
+	if got := relPath(root, filepath.Join(root, "src", "sim", "a.go")); got != "src/sim/a.go" {
+		t.Errorf("inside: %q", got)
+	}
+	out := filepath.Join(filepath.Dir(root), "notes", "b.go")
+	if got := relPath(root, out); got != filepath.ToSlash(out) || strings.Contains(got, `\`) {
+		t.Errorf("outside: %q", got)
+	}
+}
+
 func TestQueriesWithFakeServer(t *testing.T) {
 	m, root := fakeManager(t)
 	p := filepath.Join(root, "a.fk")

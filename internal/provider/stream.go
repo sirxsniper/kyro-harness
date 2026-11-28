@@ -76,15 +76,19 @@ func (st *streamState) reset() {
 // was already shown, r.OnRetry is told it restarts. Only a whole reply is
 // ever returned.
 func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*Result, error) {
-	release, err := gateFor(c.BaseURL).acquire(ctx, r.Conv, r.ConvLabel, r.Priority, r.OnQueue)
+	release, start, err := gateFor(c.BaseURL).enter(ctx, r.Conv, r.ConvLabel, r.Priority, r.OnQueue)
 	if err != nil {
 		return nil, err
 	}
 	if r.OnQueue != nil {
 		r.OnQueue("")
 	}
+	if r.OnStart != nil {
+		r.OnStart(start)
+	}
 	res, err := c.stream(ctx, r, onDelta)
 	if res != nil {
+		res.Behind = start.Busy
 		release(res.Usage.PromptTokens, res.Usage.CachedTokens)
 	} else {
 		release(0, 0)

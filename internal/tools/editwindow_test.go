@@ -15,7 +15,7 @@ import (
 func TestEditMissShowsWhereTheTextIs(t *testing.T) {
 	file := "package a\n\nfunc total(price, qty int) int {\n\tsum := price * qty // before tax\n\treturn sum\n}\n"
 	res, got := editFile(t, file, map[string]any{"old_string": "sum := price * qty\n\treturn sum", "new_string": "return price * qty"})
-	want := "old_string was not found in f.txt. Its line \"sum := price * qty\" is at line 4; the file there reads:\n4\t\tsum := price * qty // before tax\n5\t\treturn sum\n\nCopy old_string from these lines."
+	want := "f.txt: old_string was not found. Its line \"sum := price * qty\" is at line 4; the file there reads:\n4\t\tsum := price * qty // before tax\n5\t\treturn sum\n\nCopy old_string from these lines."
 	if !res.IsError || res.Content != want || got != file {
 		t.Fatalf("%q\nwant %q", res.Content, want)
 	}
@@ -50,12 +50,12 @@ func TestEditMissWindowIsShort(t *testing.T) {
 
 func TestEditMissWithNothingOfIt(t *testing.T) {
 	res, _ := editFile(t, "alpha\nbeta\n", map[string]any{"old_string": "something else entirely", "new_string": "x"})
-	if !res.IsError || res.Content != "old_string was not found in f.txt. None of its lines is in the file as written: read the part you are changing again." {
+	if !res.IsError || res.Content != "f.txt: old_string was not found. None of its lines is in the file as written: read the part you are changing again." {
 		t.Fatalf("%q", res.Content)
 	}
 	// A line that is in several places says nothing about where.
 	res, _ = editFile(t, "return nil\nreturn nil\n", map[string]any{"old_string": "return nil\nreturn errors.New(\"x\")", "new_string": "x"})
-	if !res.IsError || res.Content != "old_string was not found in f.txt." {
+	if !res.IsError || res.Content != "f.txt: old_string was not found." {
 		t.Fatalf("%q", res.Content)
 	}
 }
@@ -203,7 +203,7 @@ func TestEditMissAfterEarlierEditsNumbersTheFile(t *testing.T) {
 	header := map[string]any{"old_string": "package a", "new_string": "package a\n\n// Totals."}
 	miss := map[string]any{"old_string": "sum := price * qty\n\treturn sum", "new_string": "return price * qty"}
 	res, got := editFile(t, file, map[string]any{"edits": []any{header, miss}})
-	want := "edit 2 of 2: old_string was not found in f.txt. Its line \"sum := price * qty\" is at line 4; the file there reads:\n4\t\tsum := price * qty // before tax\n5\t\treturn sum\n\nCopy old_string from these lines. Nothing was changed."
+	want := "f.txt: edit 2 of 2: old_string was not found. Its line \"sum := price * qty\" is at line 4; the file there reads:\n4\t\tsum := price * qty // before tax\n5\t\treturn sum\n\nCopy old_string from these lines. Nothing was changed."
 	if !res.IsError || res.Content != want || got != file {
 		t.Fatalf("%q\nwant %q", res.Content, want)
 	}
@@ -219,7 +219,7 @@ func TestEditMissAfterEarlierEditsNumbersTheFile(t *testing.T) {
 		map[string]any{"old_string": "return sum\n}", "new_string": "return sum * 2\n}"},
 		miss,
 	}})
-	want = "edit 3 of 3: old_string was not found in f.txt. After the earlier edits of this call, its line \"sum := price * qty\" is at line 6; the text there reads:\n6\t\tsum := price * qty // before tax\n7\t\treturn sum * 2\n\nCopy old_string from these lines. Nothing was changed."
+	want = "f.txt: edit 3 of 3: old_string was not found. After the earlier edits of this call, its line \"sum := price * qty\" is at line 6; the text there reads:\n6\t\tsum := price * qty // before tax\n7\t\treturn sum * 2\n\nCopy old_string from these lines. Nothing was changed."
 	if !res.IsError || res.Content != want {
 		t.Fatalf("%q\nwant %q", res.Content, want)
 	}
@@ -228,7 +228,7 @@ func TestEditMissAfterEarlierEditsNumbersTheFile(t *testing.T) {
 		map[string]any{"old_string": "alpha line one", "new_string": "first line"},
 		map[string]any{"old_string": "alpha line one\nzeta", "new_string": "x"},
 	}})
-	want = "edit 2 of 2: old_string was not found in f.txt. None of its lines is in the text the earlier edits of this call left: read the part you are changing again. Nothing was changed."
+	want = "f.txt: edit 2 of 2: old_string was not found. None of its lines is in the text the earlier edits of this call left: read the part you are changing again. Nothing was changed."
 	if !res.IsError || res.Content != want {
 		t.Fatalf("%q\nwant %q", res.Content, want)
 	}

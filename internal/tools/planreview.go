@@ -12,23 +12,27 @@ import (
 )
 
 // Before the user sees a plan, Kyro has it reviewed: a fresh reviewer goes
-// through it against the code; the model fixes what it found and puts it up
-// again; the reviewer checks each finding was dealt with and nothing is
-// still missing (up to 3 rounds). Then the user is asked, with anything
-// still open said. A plan is reviewed and fixed, not critiqued: the critic
-// tries to break the built work, once there is something to break.
+// through it against the code, and the model deals with what it found.
+// That one review is all a version of the plan gets before the user is
+// asked, told what the review noted and whether the plan changed after it.
+// A change made once the user approved it is reviewed again, afresh. A
+// plan is reviewed and fixed, not critiqued: the critic tries to break the
+// built work, once there is something to break.
 
-// maxPlanRounds is how many review rounds a plan gets before the user sees
-// it whatever the last review says.
+// maxPlanRounds is how many reviews a plan gets in all: one before the user
+// first sees it, and one for each change made after they approved it; a
+// change after the last goes to the user without a review.
 const maxPlanRounds = 3
 
 // planReview is where one plan is in its review.
 type planReview struct {
-	round   int    // rounds run
-	final   bool   // no more rounds: the last one found nothing blocking
-	sum     string // the plan's content when it passed ("" until it does)
-	last    string // the latest findings, for the next round to check
-	lastSum string // the plan's content those findings are about
+	round    int    // reviews run
+	final    bool   // this version had its review: the user is asked next
+	self     bool   // the model made that review itself (no subagent could start)
+	approved bool   // the user approved an earlier version: this one changes it
+	sum      string // the plan's content when a review found it ready ("" until one does)
+	last     string // this version's findings
+	lastSum  string // the plan's content those findings are about
 	// shown is the plan's content when the user last saw it and did not
 	// approve it: a change they asked for comes back to them as it is.
 	shown string
@@ -75,23 +79,11 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 	}
 	resuming := len(rv.pending) > 0 && rv.pendingSum == sum
 	if !resuming && (rv.round >= maxPlanRounds || rv.final) {
-		if rv.last == "" {
-			return true, "", Result{}
-		}
-		said := findingWord(rv.last)
-		if v := lastVerdict(rv.last); v != "" {
-			said = v + ", " + said
-		}
-		times := map[bool]string{true: "Reviewed once", false: fmt.Sprintf("Reviewed %d times", rv.round)}[rv.round == 1]
-		if sum != rv.lastSum {
-			return true, fmt.Sprintf("%s. The last review (%s) was dealt with in the plan after it; no review has checked those changes.", times, said), Result{}
-		}
-		return true, fmt.Sprintf("%s. The plan has not changed since the last review (%s), which still notes:\n%s", times, said, findingLines(rv.last, 4)), Result{}
+		return true, reviewedNote(rv, sum), Result{}
 	}
 	var started []BackgroundItem
 	var roles []string
 	round := rv.round
-	checking := rv.last != "" // this round checks the fixes made for the last one
 	if resuming {
 		// The round the user interrupted: wait for the same agents again.
 		started, roles = rv.pending, rv.pendingRoles
@@ -112,14 +104,14 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 		rv.round++
 		round = rv.round
 		if env.StartAgent == nil {
-			return selfReview(rv, round, where, again, sum)
+			return selfReview(rv, where, again)
 		}
 		plan := where
 		if strings.HasPrefix(where, "the plan below") {
 			plan = "the plan below"
 		}
 		roles = []string{"reviewer"}
-		tasks := []string{planReviewerTask(plan, text, where, rv.last, round)}
+		tasks := []string{planReviewerTask(plan, text, where)}
 		for i, role := range roles {
 			it, err := env.StartAgent(role, tasks[i], "")
 			if err != nil {
@@ -127,7 +119,7 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 					env.bg().Stop(s.ID, "Kyro")
 				}
 				if strings.Contains(err.Error(), "turned off") {
-					return selfReview(rv, round, where, again, sum)
+					return selfReview(rv, where, again)
 				}
 				rv.round--
 				return false, "", errResult("could not start the plan's %s: %v", role, err)
@@ -166,7 +158,7 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 			for j, s := range started {
 				who = append(who, fmt.Sprintf("%s (agent %d)", roles[j], s.ID))
 			}
-			msg := fmt.Sprintf("The plan review (round %d of %d) is still running: %s. The user wrote while you waited: answer them first, in a short reply. Then, if the plan is unchanged, %s to go on waiting for this review (it is not started again). If they asked to stop, stop: workflow action stop for a workflow, or jobs stop with these agents' numbers.", round, maxPlanRounds, strings.Join(who, ", "), again)
+			msg := fmt.Sprintf("The plan review (round %d) is still running: %s. The user wrote while you waited: answer them first, in a short reply. Then, if the plan is unchanged, %s to go on waiting for this review (it is not started again). If they asked to stop, stop: workflow action stop for a workflow, or jobs stop with these agents' numbers.", round, strings.Join(who, ", "), again)
 			return false, "", Result{Content: msg, Display: fmt.Sprintf("plan review round %d still running · the user wrote", round), IsError: true}
 		}
 		env.bg().MarkSeen(it.ID)
@@ -184,28 +176,48 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 	findings := strings.TrimSpace(b.String())
 	if clean {
 		rv.sum, rv.last = sum, ""
-		if round == 1 {
-			return true, "Reviewed before you see it: a fresh reviewer found nothing to fix.", Result{}
+		if rv.approved {
+			return true, "Changed since you approved it and reviewed again: a fresh reviewer found nothing to fix.", Result{}
 		}
-		return true, fmt.Sprintf("Reviewed before you see it: %d rounds; the final review found it ready.", round), Result{}
+		return true, "Reviewed before you see it: a fresh reviewer found nothing to fix.", Result{}
 	}
-	rv.last, rv.lastSum = findings, sum
-	who := "a fresh reviewer"
-	if round > 1 && checking {
-		who = "the reviewer again, checking your fixes"
-	}
-	next := "Kyro reviews it once more before it asks the user."
-	switch {
-	case round >= maxPlanRounds:
-		next = "This was the last review round: the user is asked next, and told what the review still notes."
-	case !blockingFindings(findings):
-		// Nothing blocking: the fixes are the model's to make, and the user
-		// sees the plan next, without another round to confirm small points.
-		rv.final = true
-		next = "Nothing in it was blocking, so the user is asked next, without another review round."
-	}
-	msg := fmt.Sprintf("Before the user sees the plan, Kyro had it reviewed (round %d of %d: %s).\n\n%s\n\nDeal with every finding in the plan: fix it, or write in the plan why it is rejected. Ask the user (ask_user) about anything only they can decide. Then %s. %s", round, maxPlanRounds, who, findings, again, next)
+	// One review for each version: the model deals with it, and the user,
+	// who approves the plan, sees the result. A change after they approved
+	// it is reviewed again (askShown).
+	rv.last, rv.lastSum, rv.final = findings, sum, true
+	msg := fmt.Sprintf("Before the user sees the plan, Kyro had it reviewed (round %d: a fresh reviewer).\n\n%s\n\nDeal with every finding in the plan: fix it, or write in the plan why it is rejected. Ask the user (ask_user) about anything only they can decide. Then %s. The user sees the plan next, without another review round.", round, findings, again)
 	return false, "", Result{Content: msg, Display: fmt.Sprintf("plan review round %d · %s", round, findingWord(findings)), IsError: true}
+}
+
+// reviewedNote is the approval question's line for a version that had its
+// review, or for a change after approval once no reviews are left.
+func reviewedNote(rv *planReview, sum string) string {
+	lead := "Reviewed once"
+	if rv.approved {
+		lead = "Changed since you approved it and reviewed again"
+	}
+	switch {
+	case !rv.final:
+		if !rv.approved {
+			return ""
+		}
+		return fmt.Sprintf("Changed since you approved it; not reviewed again: a plan gets at most %d reviews.", maxPlanRounds)
+	case rv.self:
+		if rv.approved {
+			return "Changed since you approved it and reviewed again by Kyro's own checklist (no subagent could start)."
+		}
+		return "Reviewed before you see it by Kyro's own checklist (no subagent could start)."
+	case rv.last == "":
+		return ""
+	}
+	said := findingWord(rv.last)
+	if v := lastVerdict(rv.last); v != "" {
+		said = v + ", " + said
+	}
+	if sum != rv.lastSum {
+		return fmt.Sprintf("%s. The review (%s) was dealt with in the plan after it; no review has checked those changes.", lead, said)
+	}
+	return fmt.Sprintf("%s. The plan has not changed since the review (%s), which still notes:\n%s", lead, said, findingLines(rv.last, 4))
 }
 
 // askShown asks the user about a plan with ask, which reports whether they
@@ -223,7 +235,10 @@ func askShown(env *Env, key, text string, ask func() (bool, string, error)) (boo
 		return false, "", err
 	}
 	if approved {
-		rv.shown = ""
+		// A change from here on is a new version: reviewed afresh, with no
+		// earlier findings to check.
+		rv.shown, rv.final, rv.self, rv.last, rv.lastSum = "", false, false, "", ""
+		rv.approved = true
 		return true, "", nil
 	}
 	if strings.TrimSpace(ans) == "" {
@@ -235,13 +250,11 @@ func askShown(env *Env, key, text string, ask func() (bool, string, error)) (boo
 // isApprove reports an answer that approves a plan.
 func isApprove(ans string) bool { return strings.EqualFold(strings.TrimSpace(ans), "Approve") }
 
-// selfReview stands in when no subagent can start: the model reviews the
-// plan itself against the reviewer's checklist, once.
-func selfReview(rv *planReview, round int, where, again, sum string) (bool, string, Result) {
-	if round > 1 {
-		rv.sum = sum // the model reviewed it itself
-		return true, "Reviewed before you see it by Kyro's own checklist (no subagent could start).", Result{}
-	}
+// selfReview stands in when no subagent can start: the model reviews this
+// version of the plan itself against the reviewer's checklist, and the user
+// sees what it puts up next.
+func selfReview(rv *planReview, where, again string) (bool, string, Result) {
+	rv.final, rv.self = true, true
 	msg := "Before the user sees the plan, review " + where + " yourself (no subagent can start here), as a fresh reviewer would:\n" + planChecklist + "\nFix what you find in the plan, then " + again + "."
 	return false, "", Result{Content: msg, Display: "plan review: by the model itself", IsError: true}
 }
@@ -254,33 +267,14 @@ const planChecklist = `- the goal says exactly what will be true when it is done
 - each check under Checks is an exact command that exits 0 only when the work is done (run them with try_checks: they should fail now, where: project or head), says after it what it proves, and anything longer than a short command is a script under .kyro/checks/ that its line names: the builder writes it first in build, so judge what the line says it proves (read the script when it already exists);
 - the steps are in a workable order, and the risks are real.`
 
-func planReviewerTask(plan, text, where, last string, round int) string {
+func planReviewerTask(plan, text, where string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Review %s before it is built. Read it in full, then the code, tests and docs it touches. Change nothing, and judge the plan by reading: never write the change or a copy of it to try it out (the build does that, with its tests). Run only the plan's checks, with try_checks, and short commands that read.\nCheck that:\n%s\n", where, planChecklist)
-	if round > 1 && last != "" {
-		fmt.Fprintf(&b, "\nThe plan was revised after an earlier review, which found:\n%s\n\nCheck only that each of those findings was dealt with (fixed in the plan, or rejected there with a reason) and that the fixes broke nothing else in the plan. Do not raise new minor points: this round confirms the fixes.\n", last)
-	}
 	b.WriteString("\nStart with one line: \"Verdict: Ready\", \"Verdict: Ready after fixes\" or \"Verdict: Not ready\". Then each finding: severity (blocking, should fix, minor), the plan section, what is wrong, and what the plan should say instead. With no findings, say \"No findings\" and what you checked.")
 	if plan == "the plan below" {
 		b.WriteString("\n\nThe plan:\n" + text)
 	}
 	return b.String()
-}
-
-// blockingFindings reports a review that found the plan not ready, or a
-// finding marked blocking: worth another round once fixed.
-func blockingFindings(report string) bool {
-	if strings.Contains(strings.ToLower(lastVerdict(report)), "not ready") {
-		return true
-	}
-	for _, l := range strings.Split(report, "\n") {
-		t := strings.ToLower(strings.TrimLeft(strings.TrimSpace(l), "-*0123456789.#> "))
-		t = strings.TrimLeft(t, "*_`[(")
-		if strings.HasPrefix(t, "blocking") || strings.HasPrefix(t, "severity: blocking") || strings.HasPrefix(t, "high") {
-			return true
-		}
-	}
-	return false
 }
 
 var verdictLine = regexp.MustCompile(`(?im)^[\s*#_>-]*verdict\W*\s*(.*)$`)

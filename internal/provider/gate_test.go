@@ -129,8 +129,8 @@ func TestAWaitingCallCanBeStopped(t *testing.T) {
 	relA(1, 0)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if len(g.waiters) != 0 || g.inflight != 0 {
-		t.Fatalf("nothing left behind: %d waiters, %d running", len(g.waiters), g.inflight)
+	if len(g.waiters) != 0 || len(g.running) != 0 {
+		t.Fatalf("nothing left behind: %d waiters, %d running", len(g.waiters), len(g.running))
 	}
 }
 

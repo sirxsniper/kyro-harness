@@ -113,6 +113,10 @@ func (TryChecks) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	}
 	var out strings.Builder
 	zero := 0
+	var nulBefore map[string]bool
+	if windowsBash(shell) {
+		nulBefore = nulFiles(dir, env.Root)
+	}
 	for _, c := range checks {
 		r := runTryCheck(ctx, env, shell, dir, c, limit)
 		writeTryLine(&out, env, c, r, limit)
@@ -122,6 +126,9 @@ func (TryChecks) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		if ctx.Err() != nil {
 			break
 		}
+	}
+	if nulBefore != nil {
+		out.WriteString(withGap(nulNote(removeNewNulFiles(env.Root, nulBefore, dir, env.Root))))
 	}
 	place := "the project"
 	switch {
@@ -352,6 +359,10 @@ func runVariants(ctx context.Context, env *Env, checks []string, variants []tryV
 	}
 	var baseOut strings.Builder
 	baseOK := true
+	var nulBefore map[string]bool
+	if windowsBash(shell) {
+		nulBefore = nulFiles(base, env.Root)
+	}
 	for _, c := range checks {
 		r := runTryCheck(ctx, env, shell, base, c, limit)
 		if r.code != 0 {
@@ -362,11 +373,15 @@ func runVariants(ctx context.Context, env *Env, checks []string, variants []tryV
 			break
 		}
 	}
+	var nulGone string
+	if nulBefore != nil {
+		nulGone = nulNote(removeNewNulFiles(base, nulBefore, base, env.Root))
+	}
 	if ctx.Err() != nil {
 		return errResult("try_checks was stopped before any bug was planted. The unchanged copy is at %s.", base)
 	}
 	if !baseOK {
-		return Result{Content: fmt.Sprintf("the checks fail with no planted change: fix that first (output below). No bug was planted. The unchanged copy is at %s.\n\n%s", base, strings.TrimRight(baseOut.String(), "\n")),
+		return Result{Content: fmt.Sprintf("the checks fail with no planted change: fix that first (output below). No bug was planted. The unchanged copy is at %s.\n\n%s", base, strings.TrimRight(baseOut.String()+withGap(nulGone), "\n")),
 			Display: "the checks fail with no planted change", IsError: true}
 	}
 	var outcomes []variantOutcome
@@ -381,7 +396,20 @@ func runVariants(ctx context.Context, env *Env, checks []string, variants []tryV
 		}
 		outcomes = append(outcomes, tryVariantIn(ctx, env, shell, template, v, checks, limit))
 	}
-	return variantResult(base, len(checks), outcomes)
+	r := variantResult(base, len(checks), outcomes)
+	if nulGone != "" {
+		r.Content += "\n\n" + strings.TrimRight(nulGone, "\n")
+	}
+	return r
+}
+
+// withGap puts note after a blank line in text whose last line is ended;
+// "" when there is no note.
+func withGap(note string) string {
+	if note == "" {
+		return ""
+	}
+	return "\n" + note
 }
 
 // tryVariantIn plants one bug in a fresh copy of the template, runs the
@@ -401,6 +429,12 @@ func tryVariantIn(ctx context.Context, env *Env, shell, template string, v tryVa
 	}
 	if err := v.plant(env.Root, dir); err != nil {
 		return variantOutcome{v.Name, "not run", err.Error()}
+	}
+	if windowsBash(shell) {
+		// Before the copy goes: a nul file in it cannot be removed by the
+		// plain path, and one in the project stays for good.
+		nulBefore := nulFiles(dir, env.Root)
+		defer removeNewNulFiles(dir, nulBefore, dir, env.Root)
 	}
 	for _, c := range checks {
 		r := runTryCheck(ctx, env, shell, dir, c, limit)

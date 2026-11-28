@@ -290,7 +290,9 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		changed, evidence, still, calls := e.Changed, strings.Join(e.Evidence, " · "), m.stillWorking(), m.toolCount
 		m.cv.lastFoot = plainFoot(status, len(changed), took)
 		// The closing lines are laid out when they are drawn, so they fit
-		// the column they are drawn in, and again after a resize.
+		// the column they are drawn in, and again after a resize. The
+		// turn's own figures come before the work still going on, so they
+		// never read as that work's.
 		closing := func(w int) string {
 			var lines []string
 			if ch := changedLine(changed, w-4); ch != "" {
@@ -299,10 +301,10 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 			if foot := turnFoot(status, evidence, w); foot != "" {
 				lines = append(lines, fit(foot, w-2))
 			}
+			lines = append(lines, sDim.Render(turnMeta(calls, took)))
 			if still != "" {
 				lines = append(lines, fit(still, w-2))
 			}
-			lines = append(lines, sDim.Render(turnMeta(calls, took)))
 			return "  " + strings.Join(lines, "\n  ") + "\n"
 		}
 		gap := m.spaceFor(kindOther) // the closing lines stand apart from the reply
