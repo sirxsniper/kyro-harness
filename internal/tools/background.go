@@ -711,7 +711,7 @@ type JobsTool struct{}
 
 func (JobsTool) Name() string { return "jobs" }
 func (JobsTool) Description() string {
-	return "Background work: list; output; wait; tell (pass a running agent a change); stop; stop_all."
+	return "Background agents and jobs: list; output; wait; tell (pass a running agent a message); stop one by id; stop_all."
 }
 func (JobsTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
@@ -719,7 +719,7 @@ func (JobsTool) Schema() map[string]any {
 		"id":      map[string]any{"type": "integer"},
 		"lines":   map[string]any{"type": "integer"},
 		"timeout": prop("integer", "wait: seconds (default 60)."),
-		"message": prop("string", "tell: what to pass on to a running agent; it reads it at its next step"),
+		"message": map[string]any{"type": "string"},
 	})
 }
 

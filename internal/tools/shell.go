@@ -19,14 +19,14 @@ type RunShell struct{}
 
 func (RunShell) Name() string { return "run_shell_command" }
 func (RunShell) Description() string {
-	return "Run a shell command in the project; returns exit code, stdout and stderr. $KYRO_TMP is Kyro's scratch folder, already set for every command and the programs it starts: put throwaway files there and never set it yourself. For a scratch folder write d=\"$KYRO_TMP/name\"; mkdir -p \"$d\" (a bare mktemp writes to /tmp). 2-minute limit: use is_background (not &) for servers and other long runs. No keyboard: a command that waits for a password or a yes fails at once (a new ssh host needs -o StrictHostKeyChecking=accept-new)."
+	return "Run a shell command in the project; returns exit code, stdout and stderr. $KYRO_TMP is Kyro's scratch folder, already set for every command and the programs it starts: put throwaway files there and never set it yourself (a bare mktemp writes to /tmp). Use is_background (not &) for servers and long runs. No keyboard: a command that waits for a password or a yes fails at once (a new ssh host needs -o StrictHostKeyChecking=accept-new)."
 }
 func (RunShell) Schema() map[string]any {
 	return schema([]string{"command"}, map[string]any{
 		"command":       map[string]any{"type": "string"},
-		"directory":     prop("string", "Folder relative to the project (default: its root)."),
-		"is_background": prop("boolean", "Return at once and leave it running."),
-		"timeout":       prop("integer", "Seconds before it is stopped: 120 unless given, at most 600."),
+		"directory":     prop("string", "Relative to the project root."),
+		"is_background": map[string]any{"type": "boolean"},
+		"timeout":       prop("integer", "Seconds (default 120, at most 600)."),
 	})
 }
 

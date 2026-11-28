@@ -14,12 +14,12 @@ type SessionSearch struct{}
 
 func (SessionSearch) Name() string { return "session_search" }
 func (SessionSearch) Description() string {
-	return "Search this project's earlier sessions (what the user and you said) for words, newest first, with the lines that match. Use it when the user refers to earlier work."
+	return "Search this project's earlier sessions (what the user and you said), newest first, for lines with all the query's words. Use it when the user refers to earlier work."
 }
 func (SessionSearch) Schema() map[string]any {
 	return schema([]string{"query"}, map[string]any{
-		"query": prop("string", "Words that must all appear on a line."),
-		"limit": prop("integer", "Most sessions shown (default 5)."),
+		"query": map[string]any{"type": "string"},
+		"limit": prop("integer", "Most sessions (default 5)."),
 	})
 }
 

@@ -24,13 +24,13 @@ type ReadFile struct{}
 
 func (ReadFile) Name() string { return "read_file" }
 func (ReadFile) Description() string {
-	return "Read a file: text with line numbers, or an image; PDFs as text when pdftotext is installed (offset and limit count pages). Use offset and limit for large files. edit and write_file need the file read with this tool first; what cat, sed or grep printed in the shell does not count."
+	return "Read a file: text with line numbers, an image, or a PDF as text when pdftotext is installed (offset and limit then count pages)."
 }
 func (ReadFile) Schema() map[string]any {
 	return schema([]string{"file_path"}, map[string]any{
-		"file_path": prop("string", "Absolute, or relative to the project."),
+		"file_path": map[string]any{"type": "string"},
 		"offset":    prop("integer", "0-based first line."),
-		"limit":     prop("integer", "Lines to read (default 2000)."),
+		"limit":     prop("integer", "Default 2000 lines."),
 	})
 }
 
@@ -147,8 +147,8 @@ func (WriteFile) Description() string {
 }
 func (WriteFile) Schema() map[string]any {
 	return schema([]string{"file_path", "content"}, map[string]any{
-		"file_path": prop("string", "Absolute, or relative to the project."),
-		"content":   prop("string", "The whole content."),
+		"file_path": map[string]any{"type": "string"},
+		"content":   map[string]any{"type": "string"},
 	})
 }
 
@@ -305,7 +305,8 @@ func allShown(runs, shown [][2]int) bool {
 }
 
 // withDiagnostics adds what the file's language server reports after a
-// change: the problem lines for the model and their number on screen.
+// change: the problem lines for the model, with what to do about them, and
+// their number on screen.
 func withDiagnostics(ctx context.Context, env *Env, path string, r Result) Result {
 	if env.Diagnose == nil || r.IsError {
 		return r
@@ -317,6 +318,9 @@ func withDiagnostics(ctx context.Context, env *Env, path string, r Result) Resul
 	if summary != "" {
 		r.Content += "\n\n" + summary
 	}
+	if n > 0 {
+		r.Content += "\n" + problemsNote
+	}
 	if n == 0 {
 		r.Display += " · no problems"
 	} else {
@@ -325,23 +329,27 @@ func withDiagnostics(ctx context.Context, env *Env, path string, r Result) Resul
 	return r
 }
 
+// problemsNote follows the problems the language server lists after a
+// change.
+const problemsNote = "Fix the ones your change caused before going on."
+
 // ---- edit -------------------------------------------------------------------
 
 type Edit struct{}
 
 func (Edit) Name() string { return "edit" }
 func (Edit) Description() string {
-	return "Replace exact text in a file you have read with read_file (a cat in the shell does not count). old_string must match exactly, indentation included (copy it from read_file output, without the line numbers), and only once unless replace_all. For several changes to one file, give edits instead: a list of {old_string, new_string, replace_all}, applied in order, all or none. An empty old_string creates a new file."
+	return "Replace exact text in a file you have read with read_file (a cat in the shell does not count). old_string must match once unless replace_all, indentation included: copy it from read_file without the line numbers. An empty old_string creates a new file."
 }
 func (Edit) Schema() map[string]any {
 	return schema([]string{"file_path"}, map[string]any{
-		"file_path":   prop("string", "Absolute, or relative to the project."),
+		"file_path":   map[string]any{"type": "string"},
 		"old_string":  map[string]any{"type": "string"},
 		"new_string":  map[string]any{"type": "string"},
-		"replace_all": prop("boolean", "Replace every match."),
+		"replace_all": map[string]any{"type": "boolean"},
 		"edits": map[string]any{
 			"type":        "array",
-			"description": "Changes to the one file named by file_path, instead of old_string and new_string (leave those out).",
+			"description": "Several changes to the one file named by file_path, in order, all or none, instead of old_string and new_string (leave those out).",
 			"items": map[string]any{"type": "object", "properties": map[string]any{
 				"old_string":  map[string]any{"type": "string"},
 				"new_string":  map[string]any{"type": "string"},
@@ -870,12 +878,12 @@ type Glob struct{}
 
 func (Glob) Name() string { return "glob" }
 func (Glob) Description() string {
-	return "Find files by pattern, e.g. **/*.go. Newest first, at most 100. Skips .git, node_modules and the like, and git-ignored files (they are listed only when nothing else matches)."
+	return "Find files by pattern such as **/*.go (** matches any folders), newest first, at most 100. Skips .git, node_modules and the like, and git-ignored files unless nothing else matches."
 }
 func (Glob) Schema() map[string]any {
 	return schema([]string{"pattern"}, map[string]any{
-		"pattern": prop("string", "** matches any folders."),
-		"path":    prop("string", "Folder (default: the project)."),
+		"pattern": map[string]any{"type": "string"},
+		"path":    map[string]any{"type": "string"},
 	})
 }
 

@@ -126,7 +126,7 @@ func TestFormatterKeepsAnUnreadFileUnread(t *testing.T) {
 }
 
 func TestFileToolDescriptionsSayCatDoesNotCount(t *testing.T) {
-	for _, d := range []string{ReadFile{}.Description(), WriteFile{}.Description(), Edit{}.Description()} {
+	for _, d := range []string{WriteFile{}.Description(), Edit{}.Description()} {
 		if !strings.Contains(d, "cat") || !strings.Contains(d, "does not count") {
 			t.Errorf("%q", d)
 		}

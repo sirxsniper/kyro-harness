@@ -20,15 +20,15 @@ type Screenshot struct{}
 func (Screenshot) Name() string { return "screenshot" }
 
 func (Screenshot) Description() string {
-	return "Picture a web page in a headless browser to check how it looks; the page's console messages and script errors come back with it. For layout changes check 1280×800 and 390×844."
+	return "Picture a web page (default 1280×800 pixels) in a headless browser to check how it looks; its console messages and script errors come back too. For layout changes check 1280×800 and 390×844."
 }
 
 func (Screenshot) Schema() map[string]any {
 	return schema([]string{"url"}, map[string]any{
 		"url":     prop("string", "http(s) URL or local file."),
-		"width":   prop("integer", "Pixels (default 1280)."),
-		"height":  prop("integer", "Pixels (default 800)."),
-		"wait_ms": prop("integer", "Extra settle time in ms (default 1500)."),
+		"width":   map[string]any{"type": "integer"},
+		"height":  map[string]any{"type": "integer"},
+		"wait_ms": prop("integer", "Extra settle time (default 1500)."),
 	})
 }
 

@@ -51,11 +51,11 @@ func TestShellDisplayTimes(t *testing.T) {
 	}
 }
 
-// The shell tool tells the model how to make a scratch folder whose paths
-// Kyro can follow.
+// The shell tool says that a bare mktemp leaves the scratch folder; how to
+// name a scratch folder Kyro can follow is the main prompt's.
 func TestShellDescriptionTeachesScratchFolders(t *testing.T) {
 	d := RunShell{}.Description()
-	if !strings.Contains(d, `never set it yourself. For a scratch folder write d="$KYRO_TMP/name"; mkdir -p "$d" (a bare mktemp writes to /tmp).`) {
+	if !strings.Contains(d, `never set it yourself (a bare mktemp writes to /tmp).`) || strings.Contains(d, "For a scratch folder") {
 		t.Fatalf("description: %s", d)
 	}
 }

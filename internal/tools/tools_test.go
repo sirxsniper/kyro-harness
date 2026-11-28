@@ -541,7 +541,7 @@ func TestWorkflowStopAsksTheUserFirst(t *testing.T) {
 	wf := WorkflowTool{}
 	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
 	stop := map[string]any{"action": "stop", "reason": "it is taking long"}
-	if r := run(t, env, wf, stop); !r.IsError || r.Display != "workflow kept" {
+	if r := run(t, env, wf, stop); !r.IsError || r.Display != "workflow kept" || !strings.Contains(r.Content, "Do not try to reach the same effect another way; ask or stop.") {
 		t.Fatalf("kept: %s", r.Content)
 	}
 	if len(asked) != 1 || asked[0].Header != "Workflow" || !strings.Contains(asked[0].Text, "Stop the workflow in the Plan phase? Reason given: it is taking long") || asked[0].Options[0] != "Stop it" || asked[0].Other != "Keep going" {

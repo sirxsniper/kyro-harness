@@ -126,12 +126,12 @@ type SaveMemory struct{}
 
 func (SaveMemory) Name() string { return "save_memory" }
 func (SaveMemory) Description() string {
-	return "Remember one fact about this project or the user for later sessions (a preference, a decision, a command that works). To change or forget a memory listed under Memory, give its id with the new fact, or with delete: true."
+	return "Remember one fact about this project or the user for later sessions (a preference, a decision, a command that works), in one or two sentences. To change or forget a memory listed under Memory, give its id with the new fact, or with delete: true."
 }
 func (SaveMemory) Schema() map[string]any {
 	return schema(nil, map[string]any{
-		"fact":   prop("string", "The fact, in one or two sentences."),
-		"id":     prop("string", "The id in brackets of a memory to change or forget."),
+		"fact":   map[string]any{"type": "string"},
+		"id":     map[string]any{"type": "string"},
 		"delete": map[string]any{"type": "boolean"},
 	})
 }

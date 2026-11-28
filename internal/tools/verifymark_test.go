@@ -98,13 +98,14 @@ func TestVerifyStoppedIsNotFailing(t *testing.T) {
 	}
 }
 
-// verify asks the model to finish with it rather than with a test run in
-// the shell, and says which checks always run.
+// verify says which checks always run and that a pass after the last
+// change is not run again; that the last run is verify, not the shell, is
+// the main prompt's.
 func TestVerifyTextsSteerTheLastRun(t *testing.T) {
 	d := Verify{}.Description()
 	for _, want := range []string{
-		"Run the project's checks (build, tests, lint, types) and a running workflow's, plus any you give; report pass or fail with each check's last lines.",
-		"Use it, not the shell, for the last run before you finish: once it passes after your last change, Kyro does not run the checks again.",
+		"Run the project's checks (build, tests, lint, types), a running workflow's, and any you give; report pass or fail with each check's last lines.",
+		"Once it passes after your last change, Kyro does not run the checks again.",
 	} {
 		if !strings.Contains(d, want) {
 			t.Fatalf("%q is not in %q", want, d)
@@ -112,7 +113,7 @@ func TestVerifyTextsSteerTheLastRun(t *testing.T) {
 	}
 	props := Verify{}.Schema()["properties"].(map[string]any)
 	got := props["checks"].(map[string]any)["description"]
-	if got != "Commands beyond the project's and the workflow's checks, which always run: ones that prove this change works, such as running the script and comparing its output, or one test." {
+	if got != "More commands, to prove this change works: one test, or running the script and comparing its output." {
 		t.Fatalf("checks: %q", got)
 	}
 }

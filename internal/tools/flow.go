@@ -18,14 +18,14 @@ type TodoWrite struct{}
 
 func (TodoWrite) Name() string { return "todo_write" }
 func (TodoWrite) Description() string {
-	return "Task list for a small task (2 to 6 steps). Send the whole list each time."
+	return "The task list: send the whole list each time."
 }
 func (TodoWrite) Schema() map[string]any {
 	return schema([]string{"todos"}, map[string]any{
 		"todos": map[string]any{
 			"type": "array",
 			"items": schema([]string{"content", "status"}, map[string]any{
-				"content": prop("string", "The step."),
+				"content": map[string]any{"type": "string"},
 				"status":  map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "completed"}},
 			}),
 		},
@@ -99,17 +99,17 @@ type WorkflowTool struct{}
 
 func (WorkflowTool) Name() string { return "workflow" }
 func (WorkflowTool) Description() string {
-	return "Run a big task through its phases. start (with goal) begins at plan; start with plan_file begins at build from an approved plan; the approved plan's checks, and any short checks given at start, run on every verify. advance (with phase and result) moves on when a phase is finished; status shows where you are; checks (with checks and reason) changes the checks, with the user's approval; stop (with reason) ends it when the user asks, and stops the agents and jobs it started."
+	return "Run a big task through its phases. start with goal begins at plan, or with plan_file at build from an approved plan; advance with phase and result when a phase is finished; status shows the phase; checks with checks and reason changes the checks, with the user's approval; stop with reason when the user asks, which also stops its agents and jobs."
 }
 func (WorkflowTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
 		"action":    map[string]any{"type": "string", "enum": []string{"start", "advance", "status", "checks", "stop"}},
-		"goal":      prop("string", "For start: what the work must achieve."),
-		"plan_file": prop("string", "For start: an approved plan under .kyro/plans/ to build. For advance from plan: the plan file you wrote."),
-		"checks":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For start: only short checks the user gave (the test command, or a one-line comparison such as test \"$(cmd)\" = \"x\"; for /goal, the agreed criteria); otherwise leave it out: the plan's ## Checks become the workflow's checks when the user approves the plan, and a check that needs more is a script under .kyro/checks/ written in the plan phase. For checks: the whole new list, which the user must approve."},
-		"reason":    prop("string", "For checks: why a check is wrong (a typo, a command that cannot work), never to make failing work pass. For stop: what the user asked."),
-		"phase":     map[string]any{"type": "string", "enum": Phases, "description": "For advance: the next phase."},
-		"result":    prop("string", "For advance: what the phase produced (plan, changes, findings…)."),
+		"goal":      prop("string", "What the work must achieve."),
+		"plan_file": prop("string", "start: an approved plan under .kyro/plans/; advance from plan: the plan file you wrote."),
+		"checks":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For start: only short checks the user gave (a test command or a one-line comparison; for /goal, the agreed criteria), else none: the plan's ## Checks become the workflow's checks when the user approves the plan. For checks: the whole new list."},
+		"reason":    prop("string", "checks: why a check cannot work as written, never to make failing work pass; stop: what the user asked."),
+		"phase":     map[string]any{"type": "string", "enum": Phases},
+		"result":    prop("string", "What the phase produced (plan, changes, findings)."),
 	})
 }
 
@@ -294,7 +294,7 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		return endAfterFixRounds(env, wf, result)
 	}
 	s.mu.Lock()
-	recorded, unproved := result, false
+	recorded, unproved, checksNote := result, false, ""
 	if wf.Phase == "plan" && to == "build" {
 		// The plan is approved: its checks are the workflow's from now on,
 		// and the scripts they run are what is agreed. A verify that passed
@@ -303,6 +303,9 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		unproved = changed || len(s.Workflow.Checks) > 0 && (s.testsOK.IsZero() || s.testsOK.Before(wf.Started))
 		if s.Workflow.PlanFile != "" {
 			recorded, _ = Cap(plan, 20000)
+		}
+		if n := len(s.Workflow.Checks); n > 0 {
+			checksNote = fmt.Sprintf(" Every verify runs its %s.", countText(n, "check", "checks"))
 		}
 	}
 	s.Workflow.Results[wf.Phase] = recorded
@@ -324,7 +327,7 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	if unproved {
 		s.ResetProof() // what passed before does not prove the approved checks
 	}
-	content := fmt.Sprintf("Now in %s. %s", to, hintFor(env, to))
+	content := fmt.Sprintf("Now in %s.%s %s", to, checksNote, hintFor(env, to))
 	if to == "done" && len(wf.CheckChanges) > 0 {
 		content += " The checks were changed during the workflow without asking the user: " + strings.Join(wf.CheckChanges, "; ") + ". Say so, with why, in the summary."
 	}
@@ -584,7 +587,7 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 		return errResult("could not ask: %v", err)
 	}
 	if !strings.EqualFold(strings.TrimSpace(ans), "Change them") {
-		return Result{Content: "The user kept the checks. Their answer: " + ans, Display: "checks kept", IsError: true}
+		return Result{Content: "The user kept the checks. Their answer: " + ans + "\n" + NoWayAround, Display: "checks kept", IsError: true}
 	}
 	s.mu.Lock()
 	s.Workflow.Checks = next
@@ -654,7 +657,7 @@ func stopWorkflow(ctx context.Context, env *Env, args map[string]any) Result {
 			return errResult("could not ask: %v", err)
 		}
 		if !strings.EqualFold(strings.TrimSpace(ans), "Stop it") {
-			return Result{Content: "The user kept the workflow going. Their answer: " + ans, Display: "workflow kept", IsError: true}
+			return Result{Content: "The user kept the workflow going. Their answer: " + ans + "\n" + NoWayAround, Display: "workflow kept", IsError: true}
 		}
 	}
 	names := stopWork(env, running, "the user")
@@ -876,7 +879,7 @@ var soloHint = map[string]string{
 
 // phaseHint is what the model is told as each phase begins.
 var phaseHint = map[string]string{
-	"plan":         "Read what you need (read-only): the code involved, how it is called, its tests. Ask the user (ask_user, one question at a time) what the code and sensible defaults cannot decide; a choice the project already makes one way elsewhere (what a command prints on success, its error messages and exit codes, how items are numbered) is not open: follow it and list it under Decisions as a default. Then write the plan to .kyro/plans/<short-kebab-name>.md with: # Title; ## Goal (what will be true when it is done); ## Context (what exists today, with file:line); ## Decisions (each question asked and its answer, and each default taken from the project's own patterns); ## Changes (each file and what changes in it); ## Tests (to add or update, and what each proves); ## Checks (one per line as - `command`: what it proves: the project's test command and a few short commands; a check too long for a short command, never a long one-line command with nested quotes, is a script named here as - `sh .kyro/checks/<name>.sh`: what it proves, which the builder writes first in build); ## Risks. In this phase write only the plan file. Then advance to build with plan_file set to that file and a one-line result. Kyro has a fresh reviewer go through the file before the user sees it (do not start reviewers yourself): fix what it finds in the file and advance again. The user approves the file itself.",
+	"plan":         "Read what you need (read-only): the code involved, how it is called, its tests. Ask the user (ask_user, one question at a time) what the code and sensible defaults cannot decide; a choice the project already makes one way elsewhere (what a command prints on success, its error messages and exit codes, how items are numbered) is not open: follow it and list it under Decisions as a default. Then write the plan to .kyro/plans/<short-kebab-name>.md with: # Title; ## Goal (what will be true when it is done); ## Context (what exists today, with file:line); ## Decisions (each question asked and its answer, and each default taken from the project's own patterns); ## Changes (each file and what changes in it); ## Tests (to add or update, and what each proves: the fewest that cover each behaviour and each error once; take an expected output from running today's code on throwaway data under $KYRO_TMP, never from guessing how it orders or prints); ## Checks (one per line as - `command`: what it proves: the project's test command and a few short commands, each failing now and passing once the work is done (try_checks shows it); a check too long for a short command, never a long one-line command with nested quotes, is a script named here as - `sh .kyro/checks/<name>.sh`: what it proves, which the builder writes first in build); ## Risks. In this phase write only the plan file. Then advance to build with plan_file set to that file and a one-line result. Kyro has a fresh reviewer go through the file before the user sees it (do not start reviewers yourself): fix what it finds in the file and advance again. The user approves the file itself.",
 	"build":        "Make the changes in the plan, nothing more: the smallest change that does the job, in the project's style. Read each file before changing it. Write or update the tests that prove the change and run them as you go. The build is finished when the verify tool passes after your last change (the plan's checks, the project's own and the tests you added), with a screenshot when a changed file draws a screen; then advance to review. A check that cannot work as written (a typo in the command) changes only with the user's approval: fix it in the plan file and call approve_plan, or use action checks with the reason; never to make failing work pass. If a project check fails on the last commit too (try_checks where head), ask the user (ask_user) whether to fix it in this work: a project check cannot be left out of verify.",
 	"review":       "Get a fresh-eyes review: use the agent tool with role reviewer and give it the goal, the plan and the changed files. Without subagents, review the diff yourself against the plan, hunk by hunk. Change nothing in this phase: findings are fixed in fix. Then advance to critique with the findings.",
 	"critique":     "Try to break it: use the agent tool with role critic and give it what to attack and the review's findings (known and accepted, so it does not report them again); Kyro adds the workflow's goal, plan, checks and change itself. Without subagents, try it yourself: bad and huge input, edge cases, failure paths, security, speed. Change nothing in this phase. Then advance to fix with the findings of the review and the critique to fix, or to final_checks if there are none.",

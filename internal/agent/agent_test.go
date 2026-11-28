@@ -182,6 +182,10 @@ func TestAskModeDeclineIsPassedOn(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(toolMsg.Content), "use y.txt") {
 		t.Fatalf("reason not passed on: %v", toolMsg.Content)
 	}
+	// The main prompt leaves this rule to the decline itself.
+	if !strings.Contains(fmt.Sprint(toolMsg.Content), "Do not try to reach the same effect another way; ask or stop.") {
+		t.Fatalf("what to do after a decline: %v", toolMsg.Content)
+	}
 }
 
 func TestSummarise(t *testing.T) {

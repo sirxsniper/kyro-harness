@@ -10,12 +10,14 @@ import (
 func TestPromptGuidance(t *testing.T) {
 	p := SystemPrompt(t.TempDir(), "/bin/sh", "", "", "", nil, "")
 	for _, want := range []string{
-		"- The project's checks (its build, tests and linter) must pass after your last change. Run them with verify, not in the shell: verify runs all of them, shows each one's last lines and takes commands of your own on top. A verify that passed after your last change counts, and Kyro does not run them again; without one, Kyro runs them after your reply and gives you any failure. While you work, run single tests in the shell as you like; the last run before your reply is verify, or none. A check that already failed before your change is not yours to fix unless asked: say so. When a changed file draws a screen, take a screenshot of it before finishing.\n",
+		"- The project's checks (its build, tests and linter) must pass after your last change. Run them with verify, not in the shell; while you work, run single tests in the shell as you like, but the last run before your reply is verify, or none. A verify that passed after your last change counts; without one, Kyro runs the checks after your reply and gives you any failure. A check that already failed before your change is not yours to fix unless asked: say so. When a changed file draws a screen, take a screenshot of it before finishing.\n",
 		"- Keep replies short and plain. End with what changed, the checks verify passed (if you ran none, leave checks out: Kyro shows its own run), and anything not done.\n",
-		`For a scratch folder, name it as its own statement: d="$KYRO_TMP/<what it is for>"; mkdir -p "$d" (Kyro then knows every path under it; a random mktemp name makes it ask). Python: tempfile.mkdtemp(dir=os.environ["KYRO_TMP"]). Kyro clears old scratch files itself: you need not clean up, and if you do, remove only what you made, by its exact name, never by pattern or age (other work may be using the folder).`,
-		"- Change nothing outside the project and $KYRO_TMP unless the request needs it: no system files (/etc, /usr), no other folders, no global settings (git config --global, shell profiles, ~/.ssh/config), no installs (sudo, apt, brew, or pip and npm outside the project's own environment). When something outside blocks the task, work around it inside the project if you can, and tell the user what to change and why.\n",
+		"- Scratch work (throwaway copies, experiments) goes under $KYRO_TMP, never /tmp or elsewhere outside the project. ",
+		`For a scratch folder, name it as its own statement: d="$KYRO_TMP/<what it is for>"; mkdir -p "$d" (Kyro then knows every path under it; a random mktemp name makes it ask). Python: tempfile.mkdtemp(dir=os.environ["KYRO_TMP"]). Kyro clears old scratch files itself: you need not clean up; if you do, remove only what you made, by its exact name, never by pattern or age.`,
+		"- Change nothing outside the project and $KYRO_TMP unless the request needs it: no system files (/etc, /usr), other folders, global settings (git config --global, shell profiles, ~/.ssh/config) or installs (sudo, apt, brew, or pip and npm outside the project's own environment). When something outside blocks the task, work around it inside the project if you can, and tell the user what to change and why.\n",
 		"- Commit, push, stash, branch or change git settings only when the user asks. Work the user left uncommitted is theirs: never commit, stash or discard it on your own, and never offer to as part of other work; say it is there. To commit, push, open a pull request or tag, load the git skill (skill tool) first and follow it.\n",
-		"follow a change. To pass a change to a running agent, use jobs tell with its number; it reads it at its next step. When they ask",
+		"- Ask the user only when the code and sensible defaults cannot decide it, and then with ask_user and the choices, never by asking them to type a phrase. If the user declines an action, do not reach the same effect another way: ask or stop.\n",
+		"- To pass a change to a running agent, use jobs tell with its number; it reads it at its next step. When the user asks you to stop something, stop exactly that",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("the main prompt lacks %q", want)
@@ -26,6 +28,7 @@ func TestPromptGuidance(t *testing.T) {
 		"Run verify yourself only to check something specific",
 		"remove it when done",
 		"the checks that passed,",
+		"chain is unknown after the chain's ';'",
 	} {
 		if strings.Contains(p, gone) {
 			t.Errorf("the main prompt still says %q", gone)
@@ -37,6 +40,24 @@ func TestPromptGuidance(t *testing.T) {
 	}
 	if strings.ContainsAny(p, "—–") {
 		t.Error("no long dashes in the prompt")
+	}
+}
+
+// What to do with a message the user writes during the turn, and with
+// problems the language server lists after a change, comes with them, not
+// in the main prompt.
+func TestRulesSentInTheirSituation(t *testing.T) {
+	n := inboxNote([]string{"how is it going?"})
+	for _, want := range []string{"A question: answer it first, in a short text reply", "then carry on with the task. A change to the task: follow it."} {
+		if !strings.Contains(n, want) {
+			t.Errorf("the note lacks %q: %s", want, n)
+		}
+	}
+	p := SystemPrompt(t.TempDir(), "/bin/sh", "", "", "", nil, "")
+	for _, gone := range []string{"The user may write while you work", "problems from the language server"} {
+		if strings.Contains(p, gone) {
+			t.Errorf("the main prompt still says %q", gone)
+		}
 	}
 }
 

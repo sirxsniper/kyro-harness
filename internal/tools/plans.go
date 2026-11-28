@@ -129,10 +129,10 @@ type ApprovePlan struct{}
 
 func (ApprovePlan) Name() string { return "approve_plan" }
 func (ApprovePlan) Description() string {
-	return "Show the user a plan file (under .kyro/plans/) and ask them to approve it. Kyro records the approval; a plan changed after it needs approving again."
+	return "Ask the user to approve a plan file under .kyro/plans/; a plan changed after its approval needs approving again."
 }
 func (ApprovePlan) Schema() map[string]any {
-	return schema([]string{"plan_file"}, map[string]any{"plan_file": prop("string", "The plan file, e.g. .kyro/plans/units-flag.md.")})
+	return schema([]string{"plan_file"}, map[string]any{"plan_file": map[string]any{"type": "string"}})
 }
 
 func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Result {

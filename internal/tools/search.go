@@ -19,14 +19,14 @@ type GrepSearch struct{}
 
 func (GrepSearch) Name() string { return "grep_search" }
 func (GrepSearch) Description() string {
-	return "Search file contents with a case-insensitive regex (RE2: no lookaround or backreferences). Hidden folders such as .kyro, and git-ignored files, are skipped unless path names them. Results are grouped by file, with line numbers."
+	return "Search file contents with a case-insensitive RE2 regex (no lookaround or backreferences); results grouped by file, with line numbers. Skips hidden folders such as .kyro, and git-ignored files, unless path names them."
 }
 func (GrepSearch) Schema() map[string]any {
 	return schema([]string{"pattern"}, map[string]any{
 		"pattern": map[string]any{"type": "string"},
-		"path":    prop("string", "File or folder (default: the project)."),
-		"glob":    prop("string", "Only files matching this glob, e.g. *.go."),
-		"limit":   prop("integer", "Most lines returned (default 100)."),
+		"path":    prop("string", "A file or folder."),
+		"glob":    prop("string", "Only files matching it, such as *.go."),
+		"limit":   prop("integer", "Most lines (default 100)."),
 	})
 }
 

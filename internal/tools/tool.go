@@ -680,6 +680,10 @@ func Rel(root, p string) string {
 	return filepath.ToSlash(p)
 }
 
+// NoWayAround follows each answer where the user turns down an action Kyro
+// asked about, so the rule stands next to the refusal.
+const NoWayAround = "Do not try to reach the same effect another way; ask or stop."
+
 func errResult(format string, a ...any) Result {
 	return Result{Content: fmt.Sprintf(format, a...), IsError: true}
 }

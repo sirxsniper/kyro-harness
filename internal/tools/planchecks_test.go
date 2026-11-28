@@ -19,7 +19,7 @@ func TestApprovedPlanChecksBecomeTheWorkflows(t *testing.T) {
 		t.Fatalf("written with the plan: %s", r.Content)
 	}
 	os.WriteFile(filepath.Join(env.Root, PlansDir, "tags.md"), []byte("# Tags\n## Checks\n- `sh .kyro/checks/tags.sh`: tag and untag work\n- `test -d .`: the folder is there\n"), 0o644)
-	if r := advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/tags.md", "result": "Plan in .kyro/plans/tags.md"}); r.IsError {
+	if r := advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/tags.md", "result": "Plan in .kyro/plans/tags.md"}); r.IsError || !strings.HasPrefix(r.Content, "Now in build. Every verify runs its 3 checks. ") {
 		t.Fatal(r.Content)
 	}
 	_, wf := env.State.Snapshot()
@@ -191,7 +191,7 @@ func TestPlanPhaseChecksCallReplacesTheStartChecks(t *testing.T) {
 
 // The tool's texts say where the checks come from.
 func TestWorkflowTextsSayWhereChecksComeFrom(t *testing.T) {
-	if d := (WorkflowTool{}).Description(); !strings.Contains(d, "the approved plan's checks, and any short checks given at start, run on every verify") {
+	if d := (Verify{}).Description(); !strings.Contains(d, "Run the project's checks (build, tests, lint, types), a running workflow's, and any you give") {
 		t.Fatal(d)
 	}
 	checks := WorkflowTool{}.Schema()["properties"].(map[string]any)["checks"].(map[string]any)["description"].(string)

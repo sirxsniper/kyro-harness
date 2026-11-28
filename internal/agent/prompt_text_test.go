@@ -3,6 +3,8 @@ package agent
 import (
 	"strings"
 	"testing"
+
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // The project's instructions are already in the prompt: the header says
@@ -27,22 +29,23 @@ func TestProjectInstructionsHeader(t *testing.T) {
 	}
 }
 
-// What the model is told about reading before editing, and about setting
-// variables in a chain, in the main prompt; what each step agent is told
-// about its own checks.
+// Reading before editing is said where the model edits, in the edit and
+// write_file tools, and not again in the main prompt, which keeps the
+// smallest change; what each step agent is told about its own checks.
 func TestPromptRules(t *testing.T) {
 	p := SystemPrompt(t.TempDir(), "/bin/sh", "", "", "", nil, "")
-	for _, want := range []string{
-		"- Read a file with read_file before editing it (a cat in the shell does not count).",
-		`Set a variable as its own statement (d="$KYRO_TMP/x"; cd ... && ...) or write "$KYRO_TMP" directly: one set inside a cd ... && chain is unknown after the chain's ';', so Kyro asks.`,
-	} {
-		if !strings.Contains(p, want) {
-			t.Errorf("the main prompt lacks %q", want)
+	if !strings.Contains(p, "read, search and run it with the tools. Make the smallest change that does the job and match the project's style.\n") || strings.Contains(p, "before editing it") {
+		t.Errorf("the main prompt:\n%s", p)
+	}
+	for _, d := range []string{tools.Edit{}.Description(), tools.WriteFile{}.Description()} {
+		if !strings.Contains(d, "with read_file") || !strings.Contains(d, "cat") || !strings.Contains(d, "does not count") {
+			t.Errorf("read before editing: %q", d)
 		}
 	}
 	builder := rolePrompts["builder"]
 	for _, want := range []string{
-		"run them as you go. Do not run a round of planted bugs (changing the code to see whether the tests fail) unless the task asks for one: the critic runs that round after you.",
+		"Make all the changes first, then run verify: it runs every check and the tests, so do not run them in the shell after each edit",
+		"Do not run a round of planted bugs (changing the code to see whether the tests fail) unless the task asks for one: the critic runs that round after you.",
 		"The verify tool shows each check's last output lines; once it passes, do not run the same commands again in the shell.",
 		"a for loop over commands written out in full is fine",
 	} {

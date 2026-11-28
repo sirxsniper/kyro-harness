@@ -16,7 +16,7 @@ type WebSearch struct{}
 
 func (WebSearch) Name() string { return "web_search" }
 func (WebSearch) Description() string {
-	return "Search the web. Returns titles, links and short extracts. Use web_fetch to read a page in full."
+	return "Search the web: titles, links and short extracts. web_fetch reads a page in full."
 }
 func (WebSearch) Schema() map[string]any {
 	return schema([]string{"query"}, map[string]any{
@@ -44,12 +44,12 @@ type WebFetch struct{}
 
 func (WebFetch) Name() string { return "web_fetch" }
 func (WebFetch) Description() string {
-	return "Read a web page as text (http or https; local and private addresses are read directly, never through the search service). Long pages are cut at 20,000 characters and kept whole in a file named in the result."
+	return "Read a web page as text (http or https; local and private addresses are read directly)."
 }
 func (WebFetch) Schema() map[string]any {
 	return schema([]string{"url"}, map[string]any{
 		"url":    map[string]any{"type": "string"},
-		"prompt": prop("string", "What to look for on the page."),
+		"prompt": prop("string", "What to look for."),
 	})
 }
 

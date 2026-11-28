@@ -223,6 +223,9 @@ func TestPlanPhaseTextsNameThePlanFile(t *testing.T) {
 	for _, want := range []string{
 		"write the plan to .kyro/plans/<short-kebab-name>.md",
 		"## Checks (one per line as - `command`: what it proves:",
+		"each failing now and passing once the work is done",
+		"the fewest that cover each behaviour and each error once",
+		"take an expected output from running today's code on throwaway data under $KYRO_TMP",
 		"which the builder writes first in build); ## Risks. In this phase write only the plan file.",
 		"is not open: follow it and list it under Decisions as a default",
 		"advance to build with plan_file set to that file and a one-line result",
@@ -236,7 +239,7 @@ func TestPlanPhaseTextsNameThePlanFile(t *testing.T) {
 		t.Fatalf("no long dashes: %s", h)
 	}
 	schema := WorkflowTool{}.Schema()["properties"].(map[string]any)["plan_file"].(map[string]any)["description"]
-	if schema != "For start: an approved plan under .kyro/plans/ to build. For advance from plan: the plan file you wrote." {
+	if schema != "start: an approved plan under .kyro/plans/; advance from plan: the plan file you wrote." {
 		t.Fatalf("plan_file: %v", schema)
 	}
 	// A reviewer the model starts for its own plan is refused, and told how

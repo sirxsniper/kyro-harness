@@ -29,22 +29,21 @@ type TryChecks struct{}
 
 func (TryChecks) Name() string { return "try_checks" }
 func (TryChecks) Description() string {
-	return "Run commands as checks and report each exit code; nothing counts as verified. where: project (default); head: a clean copy of the last commit at $KYRO_TMP/head, with the project's .kyro/checks/ scripts copied in; copy: a fresh copy of the project as it is now; or a folder under $KYRO_TMP. variants: planted bugs, each in its own fresh copy, where the checks run once; the result says which the checks catch, and the project is never changed. With a slow suite plant few."
+	return "Run commands, each written out in full, as checks and report each exit code; nothing counts as verified. where: project (default); head: a clean copy of the last commit at $KYRO_TMP/head, with the project's .kyro/checks/ scripts copied in; copy: a fresh copy of the project as it is now; or a folder under $KYRO_TMP. variants: planted bugs, each in a fresh copy where the checks run once, to see which they catch; the project is never changed. With a slow suite plant few."
 }
 func (TryChecks) Schema() map[string]any {
 	text := map[string]any{"type": "string"}
 	return schema([]string{"checks"}, map[string]any{
-		"checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Commands, each written out in full; they run in the where folder."},
-		"where":  prop("string", "project, head, copy, or a folder under $KYRO_TMP."),
+		"checks": map[string]any{"type": "array", "items": text},
+		"where":  text,
 		"variants": map[string]any{
-			"type":        "array",
-			"maxItems":    maxVariants,
-			"description": "Planted bugs.",
+			"type":     "array",
+			"maxItems": maxVariants,
 			"items": map[string]any{"type": "object", "properties": map[string]any{
 				"name": text, "file_path": text, "old_string": text, "new_string": text,
 			}, "required": []string{"name", "file_path", "old_string", "new_string"}},
 		},
-		"timeout": prop("integer", "Seconds per check: 300 unless given, at most 600."),
+		"timeout": prop("integer", "Seconds per check (default 300, at most 600)."),
 	})
 }
 

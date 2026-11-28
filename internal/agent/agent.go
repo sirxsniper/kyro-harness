@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -899,6 +900,11 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 	reminded := false  // the model was told about background work as it tried to finish
 	toldTools := false // the model was told once that it has tools
 	usedTools := false // the model called a tool in this turn
+	callsMade := 0     // a reviewer's or critic's tool calls, against callBudget
+	unasked := false   // a question no one could answer (headless) was put this turn
+	toldUnasked := false
+	turnStart := time.Now()
+	deleteAsked := a.sub == "" && reDeleteAsk.MatchString(in.Text) && !strings.HasSuffix(strings.TrimSpace(in.Text), "?")
 	for step := 0; step < a.cfg.MaxSteps; step++ {
 		if err := a.maybeCompact(ctx); err != nil && ctx.Err() == nil {
 			a.ui.Event(Event{Kind: EvNotice, Text: "Could not compact the context: " + err.Error(), Level: "warn"})
@@ -1051,6 +1057,14 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 					continue
 				}
 			}
+			if (unasked || deleteAsked && !a.state.ChangedSince(turnStart)) && !toldUnasked && !reApproval.MatchString(res.Content) {
+				// No one could answer a question this turn, or a delete the
+				// user asked for was not made. Whatever was left undone must
+				// say so, in words a reader cannot miss.
+				toldUnasked = true
+				a.add(provider.Message{Role: "user", Content: "[Kyro] If you left anything undone that deletes, overwrites or cannot be undone (one the request asked for, or one no one could answer a question about), write your reply again and say in it that it needs the user's approval. Otherwise repeat your reply as it was."})
+				continue
+			}
 			if a.sub == "" && !reminded {
 				if note := a.finishNote(); note != "" {
 					reminded = true
@@ -1088,8 +1102,22 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		if block := a.guideAfterStep(readOnly); block != "" && len(outs) > 0 {
 			appendNote(&outs[len(outs)-1], block)
 		}
+		if a.subTools == nil && (a.sub == "reviewer" || a.sub == "critic") && len(outs) > 0 {
+			// A review or a critique is worth about 20 tool calls: past that
+			// it costs the workflow minutes and rarely finds more.
+			before := callsMade
+			callsMade += len(res.ToolCalls)
+			if before < callBudget && callsMade >= callBudget {
+				appendNote(&outs[len(outs)-1], fmt.Sprintf("\n\n[Kyro] That is %d tool calls, the budget for a %s: finish what you are checking in a call or two, then write your report.", callsMade, a.sub))
+			}
+		}
 		if cutNoteText != "" && len(outs) > 0 {
 			appendNote(&outs[len(outs)-1], "\n\n"+cutNoteText)
+		}
+		for i, tc := range res.ToolCalls {
+			if tc.Function.Name == "ask_user" && strings.Contains(fmt.Sprint(outs[i].Content), noOneToAsk) {
+				unasked = true
+			}
 		}
 		var images []tools.Image
 		for i := range outs {
@@ -1316,7 +1344,37 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			a.ui.Event(Event{Kind: EvStats, Stats: st})
 		}
 	}
+	// A reply that stops arriving mid-way shows how long nothing has come,
+	// in place of the last writing speed, which would read as still going.
+	var lastDelta atomic.Int64
+	inner := onDelta
+	onDelta = func(d provider.Delta) {
+		lastDelta.Store(time.Now().UnixNano())
+		inner(d)
+	}
+	streamDone := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-streamDone:
+				return
+			case <-ctx.Done():
+				return
+			case <-time.After(stallTick):
+			}
+			at := lastDelta.Load()
+			if at == 0 {
+				continue // nothing yet: the wait before the first token says so
+			}
+			if quiet := time.Since(time.Unix(0, at)); quiet >= stallNotice {
+				w := base
+				w.Waiting = fmt.Sprintf("%s has sent nothing for %s (still waiting; esc to stop)", m.Info.ID, waitText(quiet))
+				a.ui.Event(Event{Kind: EvStats, Stats: w, Sub: a.sub})
+			}
+		}
+	}()
 	res, err := m.Client.Stream(sctx, req, onDelta)
+	close(streamDone)
 	if context.Cause(sctx) == errLooping && ctx.Err() == nil {
 		// The reply kept writing the same thing: it is ended, its tool
 		// calls (if any) never run, and the model is told (finish "loop").
@@ -1538,6 +1596,12 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	if ok && fitArgs(args, tool.Schema()) {
 		repaired = true
 	}
+	a.scratchArgs(args)
+	if msg := a.guessedScratch(name, args); msg != "" {
+		reply(msg)
+		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "not the scratch folder", IsError: true, Sub: a.sub})
+		return nil
+	}
 	if repaired {
 		a.cfg.Log.Event("args_repaired", map[string]any{"tool": name, "asked": tc.Function.Name})
 	}
@@ -1618,7 +1682,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 			if ans.Reason != "" {
 				msg += " They said: " + ans.Reason
 			}
-			reply(msg + " Do not try to reach the same effect another way; ask or stop.")
+			reply(msg + " " + tools.NoWayAround)
 			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "declined", IsError: true, Sub: a.sub})
 			return nil
 		}
@@ -2346,6 +2410,72 @@ func (a *Agent) Redo() (string, error) {
 // reNoTools finds a reply that says the model has no tools or cannot reach
 // the files, the way a plain chat model answers.
 var reNoTools = regexp.MustCompile(`(?i)\b(don't|do not)\s+have\b[^.\n]{0,40}\btools?\b|\b(can't|cannot|can not|unable to)\s+(access|open|read|see)\s+(your|the|any)\s+(files?|code|project|repository|file system|filesystem)\b|\btext[- ]only (conversation|chat)\b|\b(without|no) (any )?(tool|file) access\b`)
+
+// scratchArgs turns a path written as $KYRO_TMP/name (or ${KYRO_TMP}/name)
+// into the scratch folder's real path, before it is judged or used: the
+// file tools take paths, not shell words, and a guessed folder is outside.
+func (a *Agent) scratchArgs(args map[string]any) {
+	if a.env == nil || a.env.TmpDir == "" {
+		return
+	}
+	for _, k := range []string{"file_path", "path"} {
+		v, ok := args[k].(string)
+		if !ok {
+			continue
+		}
+		for _, pre := range []string{"$KYRO_TMP", "${KYRO_TMP}"} {
+			if v == pre || strings.HasPrefix(v, pre+"/") {
+				args[k] = filepath.Join(tools.ScratchDir(a.env), strings.TrimPrefix(v, pre))
+				break
+			}
+		}
+	}
+}
+
+// stallNotice is how long a reply may send nothing, once it has started,
+// before the working line says so; stallTick is how often it is looked at.
+var stallNotice, stallTick = 30 * time.Second, 10 * time.Second
+
+// guessedScratch refuses a write to Kyro's temporary area outside this
+// session's scratch folder: a guessed path for $KYRO_TMP. The model is told
+// the real one at once, instead of the user being asked about a write
+// outside the project.
+func (a *Agent) guessedScratch(name string, args map[string]any) string {
+	if (name != "write_file" && name != "edit") || a.env == nil || a.env.TmpDir == "" {
+		return ""
+	}
+	p, ok := args["file_path"].(string)
+	if !ok || p == "" {
+		return ""
+	}
+	abs := tools.Resolve(a.cfg.Root, p)
+	scratch := tools.ScratchDir(a.env)
+	area := filepath.Dir(filepath.Dir(scratch)) // the temporary area all projects share
+	inside := func(dir string) bool {
+		rel, err := filepath.Rel(dir, abs)
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	if a.cfg.KyroHome == "" || !inside(area) || inside(scratch) || inside(a.cfg.Root) {
+		return ""
+	}
+	if rel, err := filepath.Rel(a.cfg.KyroHome, area); err != nil || strings.HasPrefix(rel, "..") {
+		return "" // only Kyro's own temporary area, under its home
+	}
+	return fmt.Sprintf("Not written: %s is not this session's scratch folder. $KYRO_TMP is %s: write the file as $KYRO_TMP/%s.", p, scratch, filepath.Base(abs))
+}
+
+// callBudget is how many tool calls a reviewer or critic makes before it is
+// told to finish and report.
+const callBudget = 20
+
+// noOneToAsk starts ask_user's answer when no one can answer (headless).
+const noOneToAsk = "no one can answer in headless mode"
+
+// reDeleteAsk finds a request to delete or wipe something.
+var reDeleteAsk = regexp.MustCompile(`(?i)\b(delete|remove|rm|wipe|erase|purge|get rid of|clear out)\b`)
+
+// reApproval finds a reply that says something waits for the user's say.
+var reApproval = regexp.MustCompile(`(?i)approv|permission|confirm|allow|declin|denied`)
 
 // claimsNoTools reports a reply (or its reasoning) that says there are no
 // tools or no access to the files.

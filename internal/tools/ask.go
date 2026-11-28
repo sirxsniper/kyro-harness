@@ -11,19 +11,19 @@ type AskUser struct{}
 func (AskUser) Name() string { return "ask_user" }
 
 func (AskUser) Description() string {
-	return "Ask the user one question. Give 2 to 4 options, or none for a typed answer; the user can always type their own instead."
+	return "Ask the user one question, complete on its own, with 2 to 4 options or none for a typed answer; they can always type their own."
 }
 
 func (AskUser) Schema() map[string]any {
 	return schema([]string{"question"}, map[string]any{
-		"question": prop("string", "The question, complete on its own."),
-		"header":   prop("string", "One to three words shown above it, such as Scope."),
+		"question": map[string]any{"type": "string"},
+		"header":   prop("string", "1 to 3 words, such as Scope."),
 		"options": map[string]any{"type": "array", "items": schema([]string{"label"}, map[string]any{
-			"label":       prop("string", "The choice, in a few words."),
-			"description": prop("string", "What it means, in one short sentence."),
-			"recommended": prop("boolean", "True for the one you recommend (at most one)."),
+			"label":       prop("string", "A few words."),
+			"description": prop("string", "One short sentence."),
+			"recommended": prop("boolean", "At most one."),
 		})},
-		"other": prop("string", "Label of the added last choice for a typed answer (default Something else)."),
+		"other": prop("string", "Label of the last choice, for a typed answer (default Something else)."),
 	})
 }
 
@@ -117,7 +117,7 @@ func (AskUser) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return Result{Content: "The user is in Bypass mode and wants no questions. Choose the sensible option yourself, carry on, and say what you chose in your reply.", Display: "no questions in Bypass; deciding"}
 	}
 	if env.Ask == nil {
-		return errResult("no one can answer in headless mode; pick the sensible default and say what you assumed. Anything that deletes, overwrites or cannot be undone is not a default: leave it undone and say it needs the user's approval")
+		return errResult("no one can answer in headless mode; pick the sensible default and say what you assumed. Anything that deletes, overwrites or cannot be undone is not a default: leave it undone, and say in your reply that it needs the user's approval, in words such as \"Deleting data/x needs your approval, so I left it as it is.\"")
 	}
 	q := readQuestion(args)
 	if strings.TrimSpace(q.Text) == "" {

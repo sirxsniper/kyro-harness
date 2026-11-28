@@ -33,7 +33,7 @@ func TestWorkflowAdvanceWithoutAPhase(t *testing.T) {
 	if r := run(t, env, wf, map[string]any{"action": "bogus"}); !r.IsError || r.Content != "action must be start, advance, status, checks or stop" {
 		t.Fatalf("every action is named: %s", r.Content)
 	}
-	if d := wf.Description(); !strings.Contains(d, "checks (with checks and reason) changes the checks, with the user's approval") {
+	if d := wf.Description(); !strings.Contains(d, "checks with checks and reason changes the checks, with the user's approval") {
 		t.Fatalf("the description names the checks action: %s", d)
 	}
 }
@@ -52,7 +52,7 @@ func TestStepHintsAvoidRepeatedVerifies(t *testing.T) {
 		t.Fatalf("final_checks: %s", h)
 	}
 	for _, c := range []struct{ desc, want string }{
-		{RunShell{}.Description(), "$KYRO_TMP is Kyro's scratch folder, already set for every command and the programs it starts: put throwaway files there and never set it yourself."},
+		{RunShell{}.Description(), "$KYRO_TMP is Kyro's scratch folder, already set for every command and the programs it starts: put throwaway files there and never set it yourself"},
 		{TryChecks{}.Description(), "head: a clean copy of the last commit at $KYRO_TMP/head, with the project's .kyro/checks/ scripts copied in"},
 	} {
 		if !strings.Contains(c.desc, c.want) {

@@ -812,5 +812,11 @@ func systemFor(root, shell, notesName, notes, parents, userNotes string, memory 
 			notes = parents + "\n\n## This project's own (" + notesName + ")\n" + notes
 		}
 	}
-	return agent.SystemPrompt(root, shell, notesName, notes, userNotes, memory, tools.PlatformNote(shell))
+	return agent.SystemPrompt(root, shell, notesName, notes, userNotes, memory, scratchNote(root)+tools.PlatformNote(shell))
+}
+
+// scratchNote names this session's scratch folder, so a file tool given a
+// throwaway path writes it there and not to a guessed folder.
+func scratchNote(root string) string {
+	return "$KYRO_TMP, the scratch folder, is " + tools.ScratchPath(config.Path("tmp", config.ProjectSlug(root))) + " here; write_file, edit and read_file take $KYRO_TMP/name as a path.\n"
 }

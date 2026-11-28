@@ -25,15 +25,15 @@ func (l LSP) Description() string {
 	if l.Langs != "" {
 		about = fmt.Sprintf("Ask the language server about %s files only", l.Langs)
 	}
-	return about + ": diagnostics (a file's errors and warnings), definition, references, hover (type and docs) or symbols (a file's outline). Point at code by line and column, or by symbol. edit and write_file already list a changed file's problems."
+	return about + ": diagnostics (errors and warnings), definition, references, hover (type and docs) or symbols (the outline). edit and write_file already list a changed file's problems."
 }
 func (LSP) Schema() map[string]any {
 	return schema([]string{"action", "file_path"}, map[string]any{
 		"action":    map[string]any{"type": "string", "enum": codeActions},
-		"file_path": prop("string", "Absolute, or relative to the project."),
-		"line":      prop("integer", "1-based, for definition, references, hover."),
+		"file_path": map[string]any{"type": "string"},
+		"line":      prop("integer", "1-based."),
 		"column":    prop("integer", "1-based (default: first non-blank)."),
-		"symbol":    prop("string", "Instead of line and column, e.g. parseConfig or Server.Run."),
+		"symbol":    prop("string", "Instead of line and column, such as Server.Run."),
 	})
 }
 

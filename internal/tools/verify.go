@@ -21,12 +21,12 @@ type Verify struct{}
 func (Verify) Name() string { return "verify" }
 
 func (Verify) Description() string {
-	return "Run the project's checks (build, tests, lint, types) and a running workflow's, plus any you give; report pass or fail with each check's last lines. Use it, not the shell, for the last run before you finish: once it passes after your last change, Kyro does not run the checks again."
+	return "Run the project's checks (build, tests, lint, types), a running workflow's, and any you give; report pass or fail with each check's last lines. Once it passes after your last change, Kyro does not run the checks again."
 }
 
 func (Verify) Schema() map[string]any {
 	return schema(nil, map[string]any{
-		"checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Commands beyond the project's and the workflow's checks, which always run: ones that prove this change works, such as running the script and comparing its output, or one test."},
+		"checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "More commands, to prove this change works: one test, or running the script and comparing its output."},
 	})
 }
 
