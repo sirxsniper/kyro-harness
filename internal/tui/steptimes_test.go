@@ -43,38 +43,48 @@ func endOf(t *testing.T, s, sub string) int {
 func TestWorkViewStepTimesLineUp(t *testing.T) {
 	m := memoryModel(t)
 	now := time.Now()
-	m.a.State().Workflow = &tools.Workflow{Goal: "Add tags", Phase: "review", Started: now.Add(-10 * time.Minute),
-		PhaseStart: map[string]time.Time{"plan": now.Add(-10 * time.Minute), "build": now.Add(-6*time.Minute - 47*time.Second), "review": now.Add(-110 * time.Second)},
-		PhaseEnd:   map[string]time.Time{"plan": now.Add(-6*time.Minute - 47*time.Second), "build": now.Add(-110 * time.Second)}}
+	m.a.State().Workflow = &tools.Workflow{Goal: "Add tags", Phase: "critique", Started: now.Add(-10 * time.Minute), PlanFile: ".kyro/plans/tags.md",
+		PhaseStart: map[string]time.Time{"build": now.Add(-10 * time.Minute), "review": now.Add(-6*time.Minute - 47*time.Second), "critique": now.Add(-110 * time.Second)},
+		PhaseEnd:   map[string]time.Time{"build": now.Add(-6*time.Minute - 47*time.Second), "review": now.Add(-110 * time.Second)}}
 	m.fr.runs = func() []agent.Run {
-		return []agent.Run{{ID: 1, Role: "builder", Phase: "build", State: "done", Started: now.Add(-6 * time.Minute)}}
+		return []agent.Run{{ID: 1, Role: "builder", Phase: "build", State: "done", Started: now.Add(-9 * time.Minute)}}
 	}
 	m.work = &workView{}
 	for _, w := range []int{80, 60, 44} {
 		rows := strings.Split(ansi.Strip(strings.Join(m.workflowDetail(w), "\n")), "\n")
-		plan, build, review := stepRow(t, rows, "Plan"), stepRow(t, rows, "Build"), stepRow(t, rows, "Review")
-		at := endOf(t, plan, span(3*time.Minute+13*time.Second))
-		if b := endOf(t, build, span(4*time.Minute+57*time.Second)); b != at {
-			t.Fatalf("%d: the Build time ends at %d, the Plan time at %d:\n%s\n%s", w, b, at, plan, build)
+		build, review, critique := stepRow(t, rows, "Build"), stepRow(t, rows, "Review"), stepRow(t, rows, "Critique")
+		at := endOf(t, build, span(3*time.Minute+13*time.Second))
+		if b := endOf(t, review, span(4*time.Minute+57*time.Second)); b != at {
+			t.Fatalf("%d: the Review time ends at %d, the Build time at %d:\n%s\n%s", w, b, at, build, review)
 		}
 		// The running step's time is read as it is drawn, so a slow run
 		// cannot move it on a second.
-		if r := endOf(t, review, reSpan.FindString(review)); r != at {
-			t.Fatalf("%d: the Review time ends at %d, the Plan time at %d:\n%s\n%s", w, r, at, plan, review)
+		if r := endOf(t, critique, reSpan.FindString(critique)); r != at {
+			t.Fatalf("%d: the Critique time ends at %d, the Build time at %d:\n%s\n%s", w, r, at, build, critique)
 		}
-		if c, d := endOf(t, plan, "✓"), endOf(t, build, "1/1"); c != d {
-			t.Fatalf("%d: the counts end at %d and %d:\n%s\n%s", w, c, d, plan, build)
+		if c, d := endOf(t, review, "✓"), endOf(t, build, "1/1"); c != d {
+			t.Fatalf("%d: the counts end at %d and %d:\n%s\n%s", w, c, d, review, build)
 		}
-		for _, r := range []string{plan, build, review} {
+		for _, r := range []string{build, review, critique} {
 			if ansi.StringWidth(r) != w {
 				t.Fatalf("%d: a row %d wide: %q", w, ansi.StringWidth(r), r)
 			}
+		}
+		plan := false
+		for _, r := range rows {
+			if strings.HasPrefix(r, "Plan ") && (strings.HasSuffix(r, "›") || strings.HasSuffix(r, "⌄")) {
+				t.Fatalf("%d: no Plan step: %q", w, r)
+			}
+			plan = plan || r == "Plan · .kyro/plans/tags.md"
+		}
+		if !plan {
+			t.Fatalf("%d: the plan it builds is named:\n%s", w, strings.Join(rows, "\n"))
 		}
 	}
 
 	// A step with nothing to fix says so after its name; the times hold.
 	m.a.State().Workflow.Phase = "final_checks"
-	m.a.State().Workflow.PhaseEnd["review"] = now.Add(-75 * time.Second)
+	m.a.State().Workflow.PhaseEnd["critique"] = now.Add(-75 * time.Second)
 	m.a.State().Workflow.PhaseStart["final_checks"] = now.Add(-75 * time.Second)
 	rows := strings.Split(ansi.Strip(strings.Join(m.workflowDetail(80), "\n")), "\n")
 	fix := stepRow(t, rows, "Fix")
@@ -82,7 +92,7 @@ func TestWorkViewStepTimesLineUp(t *testing.T) {
 		t.Fatalf("the skipped step: %q", fix)
 	}
 	final := stepRow(t, rows, "Final checks")
-	if a, b := endOf(t, stepRow(t, rows, "Plan"), span(3*time.Minute+13*time.Second)), endOf(t, final, reSpan.FindString(final)); a != b {
+	if a, b := endOf(t, stepRow(t, rows, "Build"), span(3*time.Minute+13*time.Second)), endOf(t, final, reSpan.FindString(final)); a != b {
 		t.Fatalf("the times end at %d and %d:\n%s", a, b, strings.Join(rows, "\n"))
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 func writeFile(t *testing.T, path, text string) {
@@ -161,5 +163,16 @@ func TestBuiltInCreateSkill(t *testing.T) {
 	s.Load(user, project)
 	if sk, _ := s.Find("create-skill"); sk.Source != "user" {
 		t.Fatalf("the user's skill must win: %+v", sk)
+	}
+}
+
+// create-guide names the workflow phases a phase guide can match, and only
+// those.
+func TestCreateGuideNamesThePhases(t *testing.T) {
+	var s Skills
+	s.Load(t.TempDir(), t.TempDir())
+	r := SkillTool{Skills: &s}.Run(context.Background(), nil, map[string]any{"name": "create-guide"})
+	if want := "a workflow phase named in `match` starts (" + strings.Join(tools.Phases, ", ") + ")"; r.IsError || !strings.Contains(r.Content, want) {
+		t.Fatalf("missing %q in:\n%s", want, r.Content)
 	}
 }

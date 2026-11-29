@@ -111,13 +111,13 @@ func TestRenderConversationScreens(t *testing.T) {
 		m.Update(teaSize(160, 45))
 		scene(m)
 		m.a.State().Workflow = &tools.Workflow{Goal: "Add tags to the notes CLI", Phase: "build", Started: time.Now().Add(-5 * time.Minute),
-			PhaseStart: map[string]time.Time{"plan": time.Now().Add(-5 * time.Minute), "build": time.Now().Add(-2 * time.Minute)},
-			PhaseEnd:   map[string]time.Time{"plan": time.Now().Add(-2 * time.Minute)}}
+			PhaseStart: map[string]time.Time{"build": time.Now().Add(-2 * time.Minute)},
+			PhaseEnd:   map[string]time.Time{}}
 		m.emit(func(w int) string { return renderUser("Use a workflow: add tags to notes.", w) })
 		m.emit(func(w int) string {
 			return renderShown("Plan", "Revised plan in .kyro/plans/notes-tags.md, addressing all review findings: the commit-before order, a literal \"\" tag, numbering by the real list numbers, and the smoke script's scratch folder and trap.", w)
 		})
-		m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "workflow", Summary: "advance", Display: "plan → build"})
+		m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "workflow", Summary: "start", Display: "build · .kyro/plans/notes-tags.md"})
 		m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "agent", Summary: "builder · Build step", Display: "agent 2 · background"})
 		m.streamFeed("Builder (agent 2) is on it: store and cli tags, tests, README, until unittest and the tag smoke check pass.\n")
 		m.streamFlush()

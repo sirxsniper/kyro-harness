@@ -10,174 +10,271 @@ import (
 
 const tagsPlan = "# Tags\n## Goal\nTag notes.\n## Checks\n- `true`: it runs\n"
 
-// startPlanning starts a workflow at the plan phase and writes its plan file.
-func startPlanning(t *testing.T, env *Env, body string) string {
+// writePlan writes the plan file .kyro/plans/<name> and returns its path.
+func writePlan(t *testing.T, env *Env, name, body string) string {
 	t.Helper()
-	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "Add tags"}); r.IsError {
-		t.Fatal(r.Content)
-	}
-	plan := filepath.Join(env.Root, PlansDir, "tags.md")
-	if err := os.WriteFile(plan, []byte(body), 0o644); err != nil {
+	p := filepath.Join(env.Root, PlansDir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return plan
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
-func advanceToBuild(t *testing.T, env *Env, args map[string]any) Result {
-	t.Helper()
-	a := map[string]any{"action": "advance", "phase": "build"}
-	for k, v := range args {
-		a[k] = v
+// A workflow builds an approved plan: started without one it is refused
+// with how to plan the work first, the /plan steps where they are given.
+func TestStartWithoutAnApprovedPlanIsRefusedWithTheSteps(t *testing.T) {
+	env, asked := planEnv(t)
+	r := run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "A website for a hosting company"})
+	if !r.IsError || r.Display != "plan it first" || !strings.HasPrefix(r.Content, "Not started: a workflow builds an approved plan, so plan the work first, with these steps (those of /plan), then do what approve_plan's result says (to build it with a workflow, start it with plan_file).\n\n1. Find out what the work is for and who uses it") ||
+		!strings.Contains(r.Content, "web_search and web_fetch") || !strings.Contains(r.Content, "one question at a time, with 2 to 4 options") ||
+		!strings.Contains(r.Content, "## Facts and decisions (each answer, each default, each fact looked up with its source)") || !strings.HasSuffix(r.Content, "4. Call approve_plan with plan_file and `then` set to workflow.") {
+		t.Fatalf("no plan: %+v", r)
 	}
-	return run(t, env, WorkflowTool{}, a)
-}
-
-// An advance from plan that names the plan file has the file reviewed and
-// shows the user the file itself, not the model's summary of it; the
-// approval is recorded and the workflow builds that file.
-func TestAdvanceWithPlanFileShowsAndRecordsTheFile(t *testing.T) {
-	env, asked, tasks := reviewEnv(t, nil)
-	plan := startPlanning(t, env, tagsPlan)
-	r := advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/tags.md", "result": "Plan in .kyro/plans/tags.md"})
-	if r.IsError {
-		t.Fatal(r.Content)
+	if _, wf := env.State.Snapshot(); wf != nil || len(*asked) != 0 {
+		t.Fatalf("nothing started or asked: %+v", wf)
 	}
-	if len(*tasks) != 1 || !strings.Contains((*tasks)[0], "Review the plan file .kyro/plans/tags.md before it is built") {
-		t.Fatalf("the reviewer is given the file: %q", *tasks)
+	var what string
+	env.PlanSteps = func(w string) string { what = w; return "Plan this work: " + w + "\n\n1. Find out." }
+	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "Add tags"}); !r.IsError || what != "Add tags" || !strings.HasSuffix(r.Content, "\n\nPlan this work: Add tags\n\n1. Find out.") {
+		t.Fatalf("the /plan steps: %s", r.Content)
 	}
-	if len(*asked) != 1 || (*asked)[0].Show != tagsPlan || !strings.HasPrefix((*asked)[0].Text, "Approve this plan (.kyro/plans/tags.md)?") {
-		t.Fatalf("the user sees the file: %+v", *asked)
+	// A plan that is not approved as it is now is not built either.
+	writePlan(t, env, "tags.md", tagsPlan)
+	r = run(t, env, WorkflowTool{}, map[string]any{"action": "start", "plan_file": ".kyro/plans/tags.md"})
+	if !r.IsError || r.Content != ".kyro/plans/tags.md is not approved as it is now, and a workflow builds only an approved plan: call approve_plan with plan_file .kyro/plans/tags.md and `then` set to workflow, and do what its result says." || len(*asked) != 0 {
+		t.Fatalf("not approved: %+v", r)
 	}
-	_, wf := env.State.Snapshot()
-	if wf.Phase != "build" || wf.PlanFile != ".kyro/plans/tags.md" || wf.Results["plan"] != tagsPlan || !env.Approvals.Approved(plan) {
-		t.Fatalf("recorded: %+v approved %v", wf, env.Approvals.Approved(plan))
-	}
-}
-
-// A result that names one plan file is taken as naming it; a result that
-// names two is the plan itself, as before.
-func TestAdvanceFindsThePlanFileInTheResult(t *testing.T) {
-	env, asked, tasks := reviewEnv(t, nil)
-	plan := startPlanning(t, env, tagsPlan)
-	r := advanceToBuild(t, env, map[string]any{"result": "Plan written to .kyro/plans/tags.md (reviewed .kyro/plans/missing.md too)."})
-	if r.IsError {
-		t.Fatal(r.Content)
-	}
-	_, wf := env.State.Snapshot()
-	if len(*tasks) != 1 || !strings.Contains((*tasks)[0], "the plan file .kyro/plans/tags.md") || (*asked)[0].Show != tagsPlan ||
-		wf.PlanFile != ".kyro/plans/tags.md" || !env.Approvals.Approved(plan) {
-		t.Fatalf("the one existing file is the plan: tasks %q, asked %+v, wf %+v", *tasks, *asked, wf)
-	}
-
-	env, asked, _ = reviewEnv(t, nil)
-	startPlanning(t, env, tagsPlan)
-	os.WriteFile(filepath.Join(env.Root, PlansDir, "other.md"), []byte("# Other\n"), 0o644)
-	result := "Two plans: .kyro/plans/tags.md and .kyro/plans/other.md."
-	if r := advanceToBuild(t, env, map[string]any{"result": result}); r.IsError {
-		t.Fatal(r.Content)
-	}
-	if _, wf := env.State.Snapshot(); (*asked)[0].Show != result || wf.PlanFile != "" {
-		t.Fatalf("two files: the result is the plan: %+v / %+v", (*asked)[0], wf)
-	}
-}
-
-// A plan_file that is not a plan, or is not there, is refused.
-func TestAdvanceRefusesAWrongPlanFile(t *testing.T) {
-	env, _, _ := reviewEnv(t, nil)
-	startPlanning(t, env, tagsPlan)
-	if r := advanceToBuild(t, env, map[string]any{"plan_file": "notes/cli.py", "result": "x"}); !r.IsError || !strings.Contains(r.Content, "a plan file lives under .kyro/plans/") {
+	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "start", "plan_file": "notes/cli.py"}); !r.IsError || !strings.Contains(r.Content, "a plan file lives under .kyro/plans/") {
 		t.Fatalf("not a plan: %s", r.Content)
 	}
-	if r := advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/none.md", "result": "x"}); !r.IsError || !strings.Contains(r.Content, "cannot read the plan") {
+	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "start", "plan_file": ".kyro/plans/none.md"}); !r.IsError || !strings.Contains(r.Content, "cannot read the plan") {
 		t.Fatalf("missing: %s", r.Content)
 	}
-}
-
-// The question follows the file, not the summary: a file left as it was
-// under a summary that says the findings are dealt with goes to the user
-// told it has not changed since the review, with what the review noted.
-func TestPlanFileUnchangedUnderANewSummaryIsSaidToBeUnchanged(t *testing.T) {
-	env, asked, tasks := reviewEnv(t, map[string][]string{
-		"reviewer": {"Verdict: Not ready\n- Blocking, Tests: nothing covers an empty store."},
-	})
-	startPlanning(t, env, tagsPlan)
-	if r := advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/tags.md", "result": "Plan in .kyro/plans/tags.md"}); !r.IsError || !strings.Contains(r.Content, "advance to build again with plan_file") {
-		t.Fatalf("round 1 finds something: %s", r.Content)
+	// Approved with then workflow, it starts at build, named for its title.
+	r = run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "workflow"})
+	if r.IsError || !strings.Contains(r.Content, "They chose: build it with a workflow. Start it now: workflow action start with plan_file .kyro/plans/tags.md.") {
+		t.Fatalf("approved: %+v", r)
 	}
-	r := advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/tags.md", "result": "Revised plan in .kyro/plans/tags.md, addressing all review findings."})
-	if r.IsError || len(*tasks) != 1 || len(*asked) != 1 {
-		t.Fatalf("no second round: %s / %q", r.Content, *tasks)
-	}
-	if q := (*asked)[0].Text; !strings.Contains(q, "Reviewed once. The plan has not changed since the review (Not ready, 1 finding), which still notes:\n- Blocking, Tests: nothing covers an empty store.") || strings.Contains(q, "dealt with") {
-		t.Fatalf("the user is told: %q", q)
+	r = run(t, env, WorkflowTool{}, map[string]any{"action": "start", "plan_file": ".kyro/plans/tags.md"})
+	if _, wf := env.State.Snapshot(); r.IsError || wf.Phase != "build" || wf.Goal != "Tags" || wf.PlanFile != ".kyro/plans/tags.md" || len(wf.Results) != 0 || strings.Join(wf.Checks, "|") != "true" {
+		t.Fatalf("started: %+v / %+v", r, wf)
 	}
 }
 
-// A plan reviewed once, then edited under the same summary, goes to the
-// user without a second review, said to have been changed after it.
-func TestPlanFileEditedAfterItsReviewIsSaidToHaveChanged(t *testing.T) {
-	env, asked, tasks := reviewEnv(t, map[string][]string{
-		"reviewer": {"Verdict: Ready after fixes\n- Should fix, Tests: nothing covers an empty store."},
-	})
-	plan := startPlanning(t, env, tagsPlan)
-	summary := map[string]any{"plan_file": ".kyro/plans/tags.md", "result": "Plan in .kyro/plans/tags.md"}
-	advanceToBuild(t, env, summary)
-	os.WriteFile(plan, []byte(tagsPlan+"## Tests\n- an empty store\n"), 0o644)
-	if r := advanceToBuild(t, env, summary); r.IsError || len(*tasks) != 1 {
-		t.Fatalf("no second round: %s / %q", r.Content, *tasks)
+// approve_plan shows the plan and asks what comes next: build it with a
+// workflow, build it now, keep it for later, or the user's own words to
+// change it; the one the model recommends is marked.
+func TestApprovePlanAsksWhatComesNext(t *testing.T) {
+	for answer, want := range map[string]struct{ display, next string }{
+		"Build it with a workflow": {"approved · workflow next", "They chose: build it with a workflow. Start it now: workflow action start with plan_file .kyro/plans/tags.md."},
+		"Build it now":             {"approved · build now", "They chose: build it now, without a workflow. Make the changes it lists and nothing more, with its tests; then run verify with its checks and fix what fails until it passes."},
+		"Keep it for later":        {"approved · kept for later", "They chose: keep it for later. Build nothing now, and end your reply with its path and that /build builds it."},
+	} {
+		env, asked := planEnv(t, answer)
+		plan := writePlan(t, env, "tags.md", tagsPlan)
+		r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "now"})
+		if r.IsError || r.Display != want.display || !strings.HasPrefix(r.Content, "The user approved .kyro/plans/tags.md (") || !strings.HasSuffix(r.Content, "). "+want.next) || !env.Approvals.Approved(plan) {
+			t.Fatalf("%s: %+v", answer, r)
+		}
+		q := (*asked)[0]
+		if q.Header != "Plan" || q.Show != tagsPlan || q.Text != "Approve this plan (.kyro/plans/tags.md)?" ||
+			strings.Join(q.Options, "|") != "Build it with a workflow|Build it now|Keep it for later" ||
+			strings.Join(q.Details, "|") != "build, review, critique, fix, final checks; recommended for bigger work|no workflow; recommended for small work|approved as it is; /build builds it" ||
+			q.Recommended != 1 || q.Other != "Change it" || q.OtherDetail != "say what to change" {
+			t.Fatalf("%s: the question: %+v", answer, q)
+		}
 	}
-	if q := (*asked)[0].Text; strings.Contains(q, "has not changed") || !strings.Contains(q, "was dealt with in the plan after it") {
-		t.Fatalf("%q", q)
+	// No recommendation: nothing marked. The user's own words change it.
+	env, asked := planEnv(t, "Add a status page", "")
+	plan := writePlan(t, env, "tags.md", tagsPlan)
+	r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md"})
+	if !r.IsError || r.Display != "changes asked" || r.Content != "The user did not approve the plan. Their answer: Add a status page\nChange the plan file as they say, then call approve_plan again." || env.Approvals.Approved(plan) || (*asked)[0].Recommended != -1 {
+		t.Fatalf("changes asked: %+v", r)
 	}
-}
-
-// A change the user asked for comes straight back to them: no reviewer
-// between, and the question says so.
-func TestChangeTheUserAskedForComesStraightBack(t *testing.T) {
-	env, asked, tasks := reviewEnv(t, nil, "Change it", "Approve")
-	plan := startPlanning(t, env, tagsPlan)
-	args := map[string]any{"plan_file": ".kyro/plans/tags.md", "result": "Plan in .kyro/plans/tags.md"}
-	r := advanceToBuild(t, env, args)
-	if !r.IsError || r.Display != "plan sent back" || !strings.Contains(r.Content, "Their answer: Change it\nChange the plan file as they say, then advance to build again with plan_file.") {
-		t.Fatalf("sent back: %+v", r)
+	if r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md"}); !r.IsError || !strings.Contains(r.Content, "Their answer: (no answer)\n") || env.Approvals.Approved(plan) {
+		t.Fatalf("an empty answer approves nothing: %+v", r)
 	}
-	os.WriteFile(plan, []byte(tagsPlan+"## Risks\n- none\n"), 0o644)
-	if r := advanceToBuild(t, env, args); r.IsError {
-		t.Fatal(r.Content)
-	}
-	if len(*tasks) != 1 || len(*asked) != 2 || !strings.Contains((*asked)[1].Text, "Changed since you last saw it, as you asked; not reviewed again.") {
-		t.Fatalf("asked at once: tasks %d, %+v", len(*tasks), *asked)
-	}
-	if !env.Approvals.Approved(plan) {
-		t.Fatal("approved")
+	if r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "later"}); !r.IsError || r.Content != "then is workflow, now or keep; nothing was asked" || len(*asked) != 2 {
+		t.Fatalf("a wrong then: %+v", r)
 	}
 }
 
-// Before the user has seen the plan, the model's fix of a review's findings
-// goes to them with no round to confirm it; once they approved it, a change
-// the model makes in build is reviewed again: approve_plan and the advance
-// share the file's review.
-func TestFixesBeforeTheUserSawThePlanGoStraightToThem(t *testing.T) {
-	env, asked, tasks := reviewEnv(t, map[string][]string{
-		"reviewer": {"Verdict: Not ready\n- Blocking: a.", "Verdict: Not ready\n- Blocking: b."},
-	})
-	plan := startPlanning(t, env, tagsPlan)
-	args := map[string]any{"plan_file": ".kyro/plans/tags.md", "result": "Plan in .kyro/plans/tags.md"}
-	if r := advanceToBuild(t, env, args); !r.IsError || len(*tasks) != 1 || !strings.Contains(r.Content, "(round 1: a fresh reviewer)") {
-		t.Fatalf("round 1: %s", r.Content)
+// Built now, without a workflow, a plan whose Checks name a script not
+// written yet says once which to write first and how each is written; a
+// workflow is told in its own start, and a script already there is not
+// asked for.
+func TestBuildNowWritesTheCheckScriptsFirst(t *testing.T) {
+	const scriptPlan = "# Tags\n## Goal\nTag notes.\n## Checks\n- `go test ./...`: the tests pass\n- `sh .kyro/checks/x.sh`: tags are listed\n"
+	scripts := " Write these check scripts first, as the plan's Checks say: .kyro/checks/x.sh. Each exits 0 only when what it checks holds, makes its temporary files with d=$(TMPDIR=\"${KYRO_TMP:-/tmp}\" mktemp -d) and removes them with trap 'rm -rf \"$d\"' EXIT, so a failing run leaves nothing behind."
+	for answer, want := range map[string]bool{"Build it now": true, "Build it with a workflow": false, "Keep it for later": false} {
+		env, _ := planEnv(t, answer)
+		writePlan(t, env, "tags.md", scriptPlan)
+		r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "now"})
+		if r.IsError || strings.HasSuffix(r.Content, scripts) != want || strings.Contains(r.Content, "check script") != want || strings.Count(r.Content, "check script") > 1 || strings.Contains(r.Content, "locked") {
+			t.Fatalf("%s: %+v", answer, r)
+		}
 	}
-	os.WriteFile(plan, []byte(tagsPlan+"v2\n"), 0o644)
-	r := advanceToBuild(t, env, args)
-	if _, wf := env.State.Snapshot(); r.IsError || len(*tasks) != 1 || len(*asked) != 1 || wf.Phase != "build" || !env.Approvals.Approved(plan) {
-		t.Fatalf("the fixes go to the user: %s / tasks %d", r.Content, len(*tasks))
+	// In Bypass, with the limits of /plan: the scripts come before the limits end.
+	env, asked := planEnv(t)
+	env.AutoApprove, env.Command, env.LiftLimits = true, "plan", func() {}
+	writePlan(t, env, "tags.md", scriptPlan)
+	r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "now"})
+	if r.IsError || len(*asked) != 0 || !strings.HasSuffix(r.Content, "Next: "+nextStep(".kyro/plans/tags.md", "now")+scripts+" The limits of /plan end here: every tool is yours again.") {
+		t.Fatalf("bypass: %+v", r)
 	}
-	os.WriteFile(plan, []byte(tagsPlan+"v3\n"), 0o644)
-	r = (ApprovePlan{}).Run(context.Background(), env, map[string]any{"plan_file": ".kyro/plans/tags.md"})
-	if !r.IsError || len(*tasks) != 2 || len(*asked) != 1 || !strings.Contains(r.Content, "(round 2: a fresh reviewer)") || !strings.Contains(r.Content, "Blocking: b.") {
-		t.Fatalf("a change after approval is reviewed again: %s", r.Content)
+	// Approved before, where no limits hold: the step given comes with them.
+	env.LiftLimits = nil
+	r = run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "now"})
+	if r.Display != "already approved" || r.Content != "The user already approved this plan as it is. Next: "+nextStep(".kyro/plans/tags.md", "now")+scripts {
+		t.Fatalf("approved before: %+v", r)
 	}
-	if task := (*tasks)[1]; strings.Contains(task, "an earlier review") || strings.Contains(task, "Blocking: a.") {
-		t.Fatalf("reviewed afresh: %q", task)
+	// Written already, the script is not asked for.
+	os.MkdirAll(filepath.Join(env.Root, ".kyro", "checks"), 0o755)
+	os.WriteFile(filepath.Join(env.Root, ".kyro", "checks", "x.sh"), []byte("exit 0\n"), 0o644)
+	r = run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "now"})
+	if r.Content != "The user already approved this plan as it is. Next: "+nextStep(".kyro/plans/tags.md", "now") || strings.Contains(r.Content, "script") {
+		t.Fatalf("written already: %+v", r)
+	}
+}
+
+// In Bypass and headless nothing is asked: the approval is recorded and the
+// next step is the one the model gave, else keep for /plan and a workflow
+// when the user asked for one.
+func TestApprovePlanWithoutAsking(t *testing.T) {
+	for _, c := range []struct {
+		name, then, command, words, next string
+		headless                         bool
+	}{
+		{"given", "now", "plan", "", "now", false},
+		{"plan", "", "plan", "/plan use a workflow panel", "keep", false},
+		{"build", "", "build", "", "workflow", false},
+		{"goal", "", "goal", "", "workflow", true},
+		{"asked", "", "", "Use a workflow: build a site", "workflow", false},
+		{"plain", "", "", "plan a site", "keep", true},
+	} {
+		env, asked := planEnv(t)
+		env.AutoApprove = !c.headless
+		if c.headless {
+			env.Ask = nil
+		}
+		env.Command = c.command
+		env.UserWords = func() string { return c.words }
+		plan := writePlan(t, env, "tags.md", tagsPlan)
+		r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": c.then})
+		if r.IsError || !strings.HasSuffix(r.Content, "). Next: "+nextStep(".kyro/plans/tags.md", c.next)) || !env.Approvals.Approved(plan) || len(*asked) != 0 {
+			t.Fatalf("%s: %+v", c.name, r)
+		}
+	}
+}
+
+// Approved in /plan to be built, the command's limits end; kept for later,
+// they stay.
+func TestApprovalToBuildLiftsTheCommandsLimits(t *testing.T) {
+	for answer, lifts := range map[string]bool{"Build it with a workflow": true, "Build it now": true, "Keep it for later": false} {
+		env, _ := planEnv(t, answer)
+		env.Command = "plan"
+		lifted := false
+		env.LiftLimits = func() { lifted = true }
+		writePlan(t, env, "tags.md", tagsPlan)
+		r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md"})
+		if r.IsError || lifted != lifts || strings.HasSuffix(r.Content, " The limits of /plan end here: every tool is yours again.") != lifts {
+			t.Fatalf("%s: lifted %v: %s", answer, lifted, r.Content)
+		}
+	}
+}
+
+// A plan approved before (kept for later, in this session or an earlier one)
+// is still asked about in /plan: the user chooses what comes next, unreviewed
+// since it is approved, and the limits end once they choose to build. Where
+// no command limits hold, it is not asked again and goes on to the step the
+// model gives; with no step given, the user is asked what comes next.
+func TestAnApprovedPlanInPlanModeIsAskedWhatComesNext(t *testing.T) {
+	env, asked, tasks := reviewEnv(t, nil, "Build it with a workflow", "Keep it for later", "Build it now")
+	env.Command = "plan"
+	lifted := 0
+	env.LiftLimits = func() { lifted++ }
+	plan := writePlan(t, env, "tags.md", tagsPlan)
+	if err := env.Approvals.Record(plan); err != nil {
+		t.Fatal(err)
+	}
+	r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "workflow"})
+	if r.IsError || lifted != 1 || len(*asked) != 1 || len(*tasks) != 0 || r.Display != "approved · workflow next" ||
+		!strings.HasSuffix(r.Content, "They chose: build it with a workflow. Start it now: workflow action start with plan_file .kyro/plans/tags.md. The limits of /plan end here: every tool is yours again.") {
+		t.Fatalf("asked: %+v, lifted %d, reviews %d", r, lifted, len(*tasks))
+	}
+	q := (*asked)[0]
+	if q.Show != tagsPlan || q.Text != "Approve this plan (.kyro/plans/tags.md)?\nApproved already: choose what comes next." ||
+		strings.Join(q.Options, "|") != "Build it with a workflow|Build it now|Keep it for later" || q.Recommended != 0 {
+		t.Fatalf("the question: %+v", q)
+	}
+	// Kept for later again, the limits stay and it stays approved.
+	r = run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "workflow"})
+	if r.IsError || lifted != 1 || len(*asked) != 2 || !env.Approvals.Approved(plan) || !strings.HasSuffix(r.Content, "They chose: keep it for later. Build nothing now, and end your reply with its path and that /build builds it.") {
+		t.Fatalf("kept: %+v, lifted %d", r, lifted)
+	}
+	// Once the limits end, nothing is asked: the step the model gives comes next.
+	env.LiftLimits = nil
+	r = run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "workflow"})
+	if r.Content != "The user already approved this plan as it is. Next: build it with a workflow. Start it now: workflow action start with plan_file .kyro/plans/tags.md." || r.Display != "already approved" || len(*asked) != 2 {
+		t.Fatalf("approved before, no limits: %+v", r)
+	}
+	// No step given: the user is asked once what comes next, unreviewed.
+	r = run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md"})
+	if r.IsError || len(*asked) != 3 || len(*tasks) != 0 || r.Display != "approved · build now" ||
+		!strings.HasSuffix(r.Content, "They chose: "+nextStep(".kyro/plans/tags.md", "now")) {
+		t.Fatalf("no step given: %+v", r)
+	}
+	q = (*asked)[2]
+	if q.Text != "Approve this plan (.kyro/plans/tags.md)?\nApproved already: choose what comes next." ||
+		strings.Join(q.Options, "|") != "Build it with a workflow|Build it now|Keep it for later" || q.Recommended != -1 {
+		t.Fatalf("no step given, the question: %+v", q)
+	}
+	// In Bypass and headless nothing is asked: the default comes next.
+	env.AutoApprove = true
+	if r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md"}); r.IsError || len(*asked) != 3 ||
+		!strings.HasSuffix(r.Content, "Next: "+nextStep(".kyro/plans/tags.md", "keep")) {
+		t.Fatalf("no step given, bypass: %+v", r)
+	}
+}
+
+// plan_review decides whether a fresh reviewer reads the plan before the
+// user is asked: off, the user sees it at once; on, it is reviewed first,
+// and the review is named in the question.
+func TestPlanReviewSetting(t *testing.T) {
+	env, asked, tasks := reviewEnv(t, nil)
+	env.PlanReview = false
+	plan := writePlan(t, env, "tags.md", tagsPlan)
+	if r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md"}); r.IsError || len(*tasks) != 0 || len(*asked) != 1 || (*asked)[0].Text != "Approve this plan (.kyro/plans/tags.md)?" || !env.Approvals.Approved(plan) {
+		t.Fatalf("off: %+v, tasks %d", r, len(*tasks))
+	}
+	env, asked, tasks = reviewEnv(t, nil)
+	plan = writePlan(t, env, "tags.md", tagsPlan)
+	if r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md"}); r.IsError || len(*tasks) != 1 || len(*asked) != 1 || !env.Approvals.Approved(plan) ||
+		!strings.Contains((*tasks)[0], "Review the plan file .kyro/plans/tags.md before it is built") || (*asked)[0].Show != tagsPlan ||
+		(*asked)[0].Text != "Approve this plan (.kyro/plans/tags.md)?\nReviewed before you see it: a fresh reviewer found nothing to fix." {
+		t.Fatalf("on: %+v, tasks %q", r, *tasks)
+	}
+}
+
+// In /plan a critic is never started for the plan; a reviewer is when the
+// user asks for one, unless Kyro reviews the plan itself (plan_review on).
+func TestPlanModeReviewersAndCritics(t *testing.T) {
+	env := newEnv(t)
+	env.Command = "plan"
+	started := 0
+	env.Spawn = func(ctx context.Context, role, task string) (string, error) { started++; return "Verdict: Ready", nil }
+	if r := run(t, env, AgentTool{}, map[string]any{"role": "critic", "task": "break the plan"}); !r.IsError || r.Display != "a plan is not critiqued" || started != 0 {
+		t.Fatalf("critic: %+v", r)
+	}
+	if r := run(t, env, AgentTool{}, map[string]any{"role": "reviewer", "task": "review the plan"}); r.IsError || started != 1 {
+		t.Fatalf("a reviewer the user asked for: %+v", r)
+	}
+	env.PlanReview = true
+	if r := run(t, env, AgentTool{}, map[string]any{"role": "reviewer", "task": "review the plan"}); !r.IsError || !strings.Contains(r.Content, "Kyro reviews the plan itself. When the plan is written, call approve_plan:") || started != 1 {
+		t.Fatalf("plan_review on: %+v", r)
 	}
 }
 
@@ -211,217 +308,95 @@ func TestChangeAfterApprovalIsReviewedByAFreshReviewer(t *testing.T) {
 	}
 }
 
-// An inline plan reaches the step agents whole, and the checks are listed
-// one per line.
-func TestInlinePlanReachesTheBriefWhole(t *testing.T) {
+// A change the user asked for comes straight back to them: no reviewer
+// between, and the question says so.
+func TestChangeTheUserAskedForComesStraightBack(t *testing.T) {
+	env, asked, tasks := reviewEnv(t, nil, "Change it", "Approve")
+	plan := writePlan(t, env, "tags.md", tagsPlan)
+	args := map[string]any{"plan_file": ".kyro/plans/tags.md"}
+	r := run(t, env, ApprovePlan{}, args)
+	if !r.IsError || r.Display != "changes asked" || !strings.Contains(r.Content, "Their answer: Change it\nChange the plan file as they say, then call approve_plan again.") {
+		t.Fatalf("sent back: %+v", r)
+	}
+	os.WriteFile(plan, []byte(tagsPlan+"## Risks\n- none\n"), 0o644)
+	if r := run(t, env, ApprovePlan{}, args); r.IsError {
+		t.Fatal(r.Content)
+	}
+	if len(*tasks) != 1 || len(*asked) != 2 || !strings.Contains((*asked)[1].Text, "Changed since you last saw it, as you asked; not reviewed again.") {
+		t.Fatalf("asked at once: tasks %d, %+v", len(*tasks), *asked)
+	}
+	if !env.Approvals.Approved(plan) {
+		t.Fatal("approved")
+	}
+}
+
+// Put up again unchanged after a review that found something, the plan
+// goes to the user told it has not changed since, with what the review
+// noted.
+func TestPlanUnchangedSinceItsReviewIsSaidToBeUnchanged(t *testing.T) {
+	env, asked, tasks := reviewEnv(t, map[string][]string{
+		"reviewer": {"Verdict: Not ready\n- Blocking, Tests: nothing covers an empty store."},
+	})
+	writePlan(t, env, "tags.md", tagsPlan)
+	args := map[string]any{"plan_file": ".kyro/plans/tags.md"}
+	if r := run(t, env, ApprovePlan{}, args); !r.IsError || !strings.Contains(r.Content, "Then call approve_plan again.") {
+		t.Fatalf("round 1 finds something: %s", r.Content)
+	}
+	if r := run(t, env, ApprovePlan{}, args); r.IsError || len(*tasks) != 1 || len(*asked) != 1 {
+		t.Fatalf("no second round: %s / %q", r.Content, *tasks)
+	}
+	if q := (*asked)[0].Text; !strings.Contains(q, "Reviewed once. The plan has not changed since the review (Not ready, 1 finding), which still notes:\n- Blocking, Tests: nothing covers an empty store.") || strings.Contains(q, "dealt with") {
+		t.Fatalf("the user is told: %q", q)
+	}
+}
+
+// The step agents are told where the approved plan is, and the checks one
+// per line.
+func TestBriefNamesThePlanAndItsChecks(t *testing.T) {
 	env := newEnv(t)
 	env.AutoApprove = true
 	env.Agents = func() int { return 1 }
 	var task string
 	env.Spawn = func(ctx context.Context, role, task string) (string, error) { return "", nil }
 	env.SpawnBackground = func(role, t, title string) (BackgroundItem, error) { task = t; return BackgroundItem{ID: 1}, nil }
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "Add tags", "checks": []any{"python3 -m unittest -q", "test -f README.md"}})
-	plan := "# Tags\n## Goal\nTag notes.\n## Changes\n- notes/cli.py: the tag command\n- README.md: the tag line\n## Risks\n- the last line of the plan"
-	toBuildWith(t, env, plan)
+	r := startFrom(t, env, "tags.md", "# Tags\n## Goal\nTag notes.\n## Checks\n- `test -f README.md`\n- `sh .kyro/checks/tags.sh`: tag works\n", map[string]any{"goal": "Add tags", "checks": []any{"python3 -m unittest -q"}})
+	if strings.Contains(r.Content, "Write these check scripts first") {
+		t.Fatalf("a builder is told in its brief, not the main agent: %s", r.Content)
+	}
 	if r := run(t, env, AgentTool{}, map[string]any{"role": "builder", "task": "build it"}); r.IsError {
 		t.Fatal(r.Content)
 	}
-	if !strings.Contains(task, "- The plan, as approved:\n"+plan+"\n") {
-		t.Fatalf("the whole plan:\n%s", task)
+	if !strings.Contains(task, "- Goal: Add tags\n- The approved plan: .kyro/plans/tags.md (read it)\n") || strings.Contains(task, "as approved:") {
+		t.Fatalf("the plan file:\n%s", task)
 	}
-	if !strings.Contains(task, "- The checks every verify runs:\n  - `python3 -m unittest -q`\n  - `test -f README.md`\n") {
-		t.Fatalf("one check per line:\n%s", task)
+	if !strings.Contains(task, "- The checks every verify runs:\n  - `python3 -m unittest -q`\n  - `test -f README.md`\n  - `sh .kyro/checks/tags.sh`\n") ||
+		!strings.Contains(task, "- Write these check scripts first, as the plan's Checks say: .kyro/checks/tags.sh.") {
+		t.Fatalf("one check per line, and the scripts to write:\n%s", task)
 	}
 }
 
-// The texts say how a plan file goes up for approval.
-func TestPlanPhaseTextsNameThePlanFile(t *testing.T) {
-	h := phaseHint["plan"]
-	for _, want := range []string{
-		"write the plan to .kyro/plans/<short-kebab-name>.md",
-		"## Checks (one per line as - `command`: what it proves:",
-		"each failing now and passing once the work is done",
-		"the fewest that cover each behaviour and each error once",
-		"Do not build or run prototypes, probes or measurements in this phase: decide from reading, and put what only the build can settle under Risks.",
-		"an expected output of code that already exists comes from running it on throwaway data under $KYRO_TMP, never from guessing",
-		"which the builder writes first in build); ## Risks. Keep it short, a screen or two: decisions and what changes in each file, not the code itself. In this phase write only the plan file.",
-		"is not open: follow it and list it under Decisions as a default",
-		"advance to build with plan_file set to that file and a one-line result",
-		"The user approves the file itself.",
-	} {
-		if !strings.Contains(h, want) {
-			t.Fatalf("%q is not in the plan hint: %s", want, h)
+// The texts say a workflow builds an approved plan, and how it is planned.
+func TestWorkflowTextsSayItBuildsAnApprovedPlan(t *testing.T) {
+	if d := (WorkflowTool{}).Description(); !strings.HasPrefix(d, "Build an approved plan through its phases. start with plan_file begins at build;") || strings.Contains(d, "begins at plan") {
+		t.Fatal(d)
+	}
+	props := WorkflowTool{}.Schema()["properties"].(map[string]any)
+	if d := props["plan_file"].(map[string]any)["description"]; d != "start: the approved plan file." {
+		t.Fatalf("plan_file: %v", d)
+	}
+	if p := props["phase"].(map[string]any)["enum"].([]string); strings.Join(p, "|") != "build|review|critique|fix|final_checks|done" {
+		t.Fatalf("phases: %q", p)
+	}
+	then := ApprovePlan{}.Schema()["properties"].(map[string]any)["then"].(map[string]any)
+	if strings.Join(then["enum"].([]string), "|") != "workflow|now|keep" || then["description"] != "The step you recommend: workflow for bigger work, now for small." {
+		t.Fatalf("then: %+v", then)
+	}
+	if _, ok := phaseHint["plan"]; ok {
+		t.Fatal("no plan phase")
+	}
+	for _, text := range []string{planSteps, nextStep("x", "workflow"), nextStep("x", "now"), nextStep("x", "keep"), (ApprovePlan{}).Description()} {
+		if strings.ContainsAny(text, "—–") {
+			t.Fatalf("no long dashes: %s", text)
 		}
-	}
-	if strings.ContainsAny(h, "—–") {
-		t.Fatalf("no long dashes: %s", h)
-	}
-	schema := WorkflowTool{}.Schema()["properties"].(map[string]any)["plan_file"].(map[string]any)["description"]
-	if schema != "start: an approved plan under .kyro/plans/; advance from plan: the plan file you wrote." {
-		t.Fatalf("plan_file: %v", schema)
-	}
-	// A reviewer the model starts for its own plan is refused, and told how
-	// the plan goes up instead.
-	env := newEnv(t)
-	env.AutoApprove = true
-	env.Spawn = func(ctx context.Context, role, task string) (string, error) { return "", nil }
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
-	if r := run(t, env, AgentTool{}, map[string]any{"role": "reviewer", "task": "review the plan"}); !r.IsError || !strings.Contains(r.Content, "advance to build with plan_file set to the plan you wrote:") {
-		t.Fatalf("refused: %s", r.Content)
-	}
-}
-
-// A result longer than a line, after a review that found something, says
-// what changed since the review: its first line goes with the question.
-func TestLongResultSaysWhatChangedSinceTheReview(t *testing.T) {
-	env, asked, _ := reviewEnv(t, map[string][]string{
-		"reviewer": {"Verdict: Not ready\n- Blocking, Tests: nothing covers an empty store."},
-	})
-	plan := startPlanning(t, env, tagsPlan)
-	advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/tags.md", "result": "Plan in .kyro/plans/tags.md"})
-	os.WriteFile(plan, []byte(tagsPlan+"## Tests\n- an empty store\n"), 0o644)
-	result := "Revised plan in .kyro/plans/tags.md: the empty store is covered.\n- Tests: an empty store\n- Risks: none"
-	if r := advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/tags.md", "result": result}); r.IsError {
-		t.Fatal(r.Content)
-	}
-	if q := (*asked)[0].Text; !strings.Contains(q, "\nWhat changed since the review: Revised plan in .kyro/plans/tags.md: the empty store is covered. …") {
-		t.Fatalf("%q", q)
-	}
-	env, asked, _ = reviewEnv(t, map[string][]string{
-		"reviewer": {"Verdict: Not ready\n- Blocking, Tests: nothing covers an empty store."},
-	})
-	plan = startPlanning(t, env, tagsPlan)
-	advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/tags.md", "result": "Plan in .kyro/plans/tags.md"})
-	os.WriteFile(plan, []byte(tagsPlan+"## Tests\n- an empty store\n"), 0o644)
-	advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/tags.md", "result": "Plan in .kyro/plans/tags.md"})
-	if q := (*asked)[0].Text; strings.Contains(q, "What changed") {
-		t.Fatalf("a one-line result adds nothing: %q", q)
-	}
-}
-
-// A plan the user approved while planning stays the workflow's plan: an
-// advance whose result names another plan file, or that one and another,
-// is neither reviewed nor put to the user again.
-func TestPlanApprovedWhilePlanningStaysThePlan(t *testing.T) {
-	for _, result := range []string{
-		"The approved plan replaces .kyro/plans/old.md.",
-		"Built from .kyro/plans/x.md, which replaces .kyro/plans/old.md.",
-	} {
-		env, asked, tasks := reviewEnv(t, nil)
-		if r := run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "Add tags"}); r.IsError {
-			t.Fatal(r.Content)
-		}
-		x := "# X\n## Checks\n- `true`: it runs\n"
-		os.WriteFile(filepath.Join(env.Root, PlansDir, "x.md"), []byte(x), 0o644)
-		os.WriteFile(filepath.Join(env.Root, PlansDir, "old.md"), []byte("# Old\n## Checks\n- `false`: never\n"), 0o644)
-		if r := approve(env); r.IsError || len(*asked) != 1 || len(*tasks) != 1 {
-			t.Fatalf("approved: %s", r.Content)
-		}
-		if r := advanceToBuild(t, env, map[string]any{"result": result}); r.IsError {
-			t.Fatalf("%q: %s", result, r.Content)
-		}
-		_, wf := env.State.Snapshot()
-		if len(*tasks) != 1 || len(*asked) != 1 {
-			t.Fatalf("%q: reviewed or asked again: tasks %q, asked %+v", result, *tasks, *asked)
-		}
-		if wf.Phase != "build" || wf.PlanFile != ".kyro/plans/x.md" || wf.Results["plan"] != x || strings.Join(wf.Checks, "|") != "true" {
-			t.Fatalf("%q: the approved plan is built: %+v", result, wf)
-		}
-	}
-}
-
-// The first time the user sees a plan, nothing has changed since a review:
-// a longer result adds no such line.
-func TestFirstQuestionSaysNothingChangedSinceTheReview(t *testing.T) {
-	env, asked, _ := reviewEnv(t, nil)
-	startPlanning(t, env, tagsPlan)
-	result := "Plan in .kyro/plans/tags.md.\n- Tests: an empty store\n- Risks: none"
-	if r := advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/tags.md", "result": result}); r.IsError {
-		t.Fatal(r.Content)
-	}
-	if q := (*asked)[0].Text; strings.Contains(q, "What changed") {
-		t.Fatalf("nothing was reviewed with findings or shown before: %q", q)
-	}
-}
-
-// A plan that goes back to the user after their 'Change it' says what the
-// model changed, from the first line of its result.
-func TestChangedPlanSaysWhatChangedSinceTheUserSawIt(t *testing.T) {
-	env, asked, _ := reviewEnv(t, nil, "Change it", "Approve")
-	plan := startPlanning(t, env, tagsPlan)
-	advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/tags.md", "result": "Plan in .kyro/plans/tags.md"})
-	os.WriteFile(plan, []byte(tagsPlan+"## Risks\n- none\n"), 0o644)
-	result := "Risks added to .kyro/plans/tags.md, as asked.\n- Risks: none"
-	if r := advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/tags.md", "result": result}); r.IsError {
-		t.Fatal(r.Content)
-	}
-	if q := (*asked)[1].Text; !strings.Contains(q, "\nWhat changed since the review: Risks added to .kyro/plans/tags.md, as asked. …") {
-		t.Fatalf("%q", q)
-	}
-}
-
-// An empty answer to an inline plan's question is not an approval.
-func TestEmptyAnswerDoesNotApproveAnInlinePlan(t *testing.T) {
-	env, asked, _ := reviewEnv(t, nil, "", "")
-	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "Add tags"}); r.IsError {
-		t.Fatal(r.Content)
-	}
-	r := advanceToBuild(t, env, map[string]any{"result": "# Tags\n## Changes\n- notes/cli.py: the tag command"})
-	if !r.IsError || r.Display != "plan sent back" || !strings.Contains(r.Content, "Their answer: (no answer)\n") || len(*asked) != 1 {
-		t.Fatalf("sent back: %+v", r)
-	}
-	if _, wf := env.State.Snapshot(); wf.Phase != "plan" {
-		t.Fatalf("still planning: %s", wf.Phase)
-	}
-}
-
-// An empty answer to a plan file's question is not an approval either, and
-// records nothing.
-func TestEmptyAnswerDoesNotApproveAPlanFile(t *testing.T) {
-	env, _, _ := reviewEnv(t, nil, "")
-	plan := startPlanning(t, env, tagsPlan)
-	r := advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/tags.md", "result": "Plan in .kyro/plans/tags.md"})
-	if !r.IsError || !strings.Contains(r.Content, "Their answer: (no answer)\n") || env.Approvals.Approved(plan) {
-		t.Fatalf("sent back: %+v, approved %v", r, env.Approvals.Approved(plan))
-	}
-	if _, wf := env.State.Snapshot(); wf.Phase != "plan" {
-		t.Fatalf("still planning: %s", wf.Phase)
-	}
-}
-
-// Once an advance has named the plan file, a later advance whose result
-// also mentions another plan file goes on with the same file, not with the
-// result as an inline plan.
-func TestPlanFileNamedEarlierStaysThePlan(t *testing.T) {
-	env, asked, tasks := reviewEnv(t, map[string][]string{
-		"reviewer": {"Verdict: Not ready\n- Blocking, Tests: nothing covers an empty store."},
-	})
-	plan := startPlanning(t, env, tagsPlan)
-	os.WriteFile(filepath.Join(env.Root, PlansDir, "old.md"), []byte("# Old\n## Checks\n- `false`: never\n"), 0o644)
-	advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/tags.md", "result": "Plan in .kyro/plans/tags.md"})
-	os.WriteFile(plan, []byte(tagsPlan+"## Tests\n- an empty store\n"), 0o644)
-	if r := advanceToBuild(t, env, map[string]any{"result": "Fixed .kyro/plans/tags.md; .kyro/plans/old.md is not used."}); r.IsError {
-		t.Fatal(r.Content)
-	}
-	_, wf := env.State.Snapshot()
-	if len(*tasks) != 1 || len(*asked) != 1 || !strings.HasPrefix((*asked)[0].Text, "Approve this plan (.kyro/plans/tags.md)?") || (*asked)[0].Show != tagsPlan+"## Tests\n- an empty store\n" {
-		t.Fatalf("the same file: tasks %q, asked %+v", *tasks, *asked)
-	}
-	if wf.PlanFile != ".kyro/plans/tags.md" || strings.Join(wf.Checks, "|") != "true" || !env.Approvals.Approved(plan) {
-		t.Fatalf("%+v", wf)
-	}
-}
-
-// The findings come with the round they are from, and end with what to do
-// as a sentence of its own, then what comes next.
-func TestReviewFindingsSayWhatToDoInSentences(t *testing.T) {
-	env, _, _ := reviewEnv(t, map[string][]string{
-		"reviewer": {"Verdict: Not ready\n- Blocking, Tests: nothing covers an empty store."},
-	})
-	startPlanning(t, env, tagsPlan)
-	r := advanceToBuild(t, env, map[string]any{"plan_file": ".kyro/plans/tags.md", "result": "Plan in .kyro/plans/tags.md"})
-	if !r.IsError || !strings.HasPrefix(r.Content, "Before the user sees the plan, Kyro had it reviewed (round 1: a fresh reviewer).\n\n") ||
-		!strings.HasSuffix(r.Content, "Deal with every finding in the plan: fix it, or write in the plan why it is rejected. Ask the user (ask_user) about anything only they can decide. Then advance to build again with plan_file. The user sees the plan next, without another review round.") {
-		t.Fatalf("%q", r.Content)
 	}
 }

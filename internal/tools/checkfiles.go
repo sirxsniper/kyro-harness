@@ -181,7 +181,7 @@ func lockedCheckFile(env *Env, path string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	wf := s.Workflow
-	if wf == nil || wf.Phase == "plan" || wf.Phase == "done" {
+	if wf == nil || wf.Phase == "done" {
 		return false
 	}
 	_, ok := wf.CheckFiles[filepath.ToSlash(Rel(env.Root, path))]
@@ -318,11 +318,38 @@ func startChecksNote(note string, start, plan []string) string {
 	return note + "\n" + line
 }
 
+// goalHeldLocked are the criteria of the goal whose own workflow runs,
+// which a plan approved again cannot drop: only an approved change of the
+// checks does (s.mu held).
+func (s *State) goalHeldLocked() []string {
+	g := s.Goal
+	if g.Over() || !GoalOwns(g, s.Workflow) {
+		return nil
+	}
+	var out []string
+	for _, c := range g.Criteria {
+		out = append(out, c.Check)
+	}
+	return out
+}
+
+// heldChecks are the checks the running workflow keeps whatever its plan
+// lists: those given at its start, and its goal's criteria.
+func (s *State) heldChecks() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Workflow == nil {
+		return nil
+	}
+	return withPlanChecks(s.Workflow.StartChecks, s.goalHeldLocked())
+}
+
 // adoptPlanChecksLocked makes an approved plan's checks the workflow's, beside
-// those given at the start, and locks the scripts they run as they are now
-// (s.mu held): when the plan phase ends, and when a later approval changes
-// the list; a plan approved again with the same checks keeps the scripts as
-// they were agreed. It reports whether the list changed.
+// those given at the start and the criteria of its goal, and locks the
+// scripts they run as they are now (s.mu held): when the workflow starts,
+// and when a later approval changes the list; a plan approved again with
+// the same checks keeps the scripts as they were agreed. It reports whether
+// the list changed.
 func (s *State) adoptPlanChecksLocked(root, plan string) bool {
 	items := planCheckItems(plan)
 	var cmds []string
@@ -333,14 +360,46 @@ func (s *State) adoptPlanChecksLocked(root, plan string) bool {
 			labels[c.cmd] = c.label
 		}
 	}
+	if s.Workflow.Replaced && slices.Equal(cmds, s.Workflow.ReplacedPlan) {
+		// The plan approved again as it was when the user replaced its
+		// checks: the list they approved stays.
+		return false
+	}
+	if s.Workflow.Replaced && sameChecks(withPlanChecks(s.Workflow.StartChecks, cmds), s.Workflow.Checks) {
+		// The plan brought into line with the list the user approved: it
+		// is the same agreement, so that list stays the whole list.
+		s.Workflow.ReplacedPlan = cmds
+		s.Workflow.CheckLabels = labels
+		if s.Workflow.CheckFiles == nil {
+			s.lockCheckFilesLocked(root)
+		}
+		return false
+	}
+	s.Workflow.Replaced, s.Workflow.ReplacedPlan = false, nil
 	next := withPlanChecks(s.Workflow.StartChecks, cmds)
+	for _, c := range s.goalHeldLocked() {
+		if !slices.Contains(next, c) {
+			next = append(next, c)
+		}
+	}
 	changed := !slices.Equal(next, s.Workflow.Checks)
 	s.Workflow.Checks = next
 	s.Workflow.CheckLabels = labels
-	if changed || s.Workflow.Phase == "plan" || s.Workflow.CheckFiles == nil {
+	if changed || s.Workflow.CheckFiles == nil {
 		s.lockCheckFilesLocked(root)
 	}
 	return changed
+}
+
+// sameChecks reports whether two lists hold the same commands, in any order.
+func sameChecks(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	x, y := slices.Clone(a), slices.Clone(b)
+	slices.Sort(x)
+	slices.Sort(y)
+	return slices.Equal(x, y)
 }
 
 // checkLine is how verify names a check: what it proves first, when the plan

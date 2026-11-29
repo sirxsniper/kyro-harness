@@ -35,6 +35,17 @@ type fullView struct {
 	headW    int
 	headSays headParts // what that header shows whole
 	says     headParts // what the header in the window now shows whole
+	keep     keepTop   // a block shown from its top while it is the last
+}
+
+// keepTop is a block the middle shows from its first line, not its end,
+// while it is the last thing in the conversation and taller than the
+// middle: a bench's result card as it lands. The block notes where it was
+// drawn; on goes off once the view is moved.
+type keepTop struct {
+	id               int // the block's own, counted up
+	on               bool
+	pass, line, rows int // where it was drawn, in which rendering
 }
 
 type hwMsg hwInfo
@@ -208,15 +219,34 @@ func (m *model) fullRedraw() { m.fv.width = 0 }
 func (m *model) scroll(n int) {
 	fv := &m.fv
 	end := max(fv.total-fv.shown, 0)
-	if fv.follow {
+	if fv.follow && !m.keeping() {
 		fv.top = end
 	}
+	fv.keep.on = false
 	fv.top = max(0, min(fv.top+n, end))
 	fv.follow = fv.top >= end
 }
 
 // scrollEnd goes back to the end of the conversation.
-func (m *model) scrollEnd() { m.fv.follow = true }
+func (m *model) scrollEnd() { m.fv.follow, m.fv.keep.on = true, false }
+
+// keeping reports whether the middle, as last drawn, showed a kept block
+// from its top.
+func (m *model) keeping() bool {
+	fv := &m.fv
+	return fv.follow && fv.keep.on && fv.top < max(fv.total-fv.shown, 0)
+}
+
+// keptTop is the first line of the kept block when the middle shows it
+// from there: it is on, drawn in this rendering, the last of lines, and
+// starts above end, the top that would show the end.
+func (m *model) keptTop(lines, end int) (int, bool) {
+	k := m.fv.keep
+	if !k.on || k.pass != m.cv.pass || k.line+k.rows != lines || k.line >= end {
+		return 0, false
+	}
+	return k.line, true
+}
 
 // jumpMessage scrolls the middle to the start of the user's message
 // before the top line (dir < 0) or after it (dir > 0); past the last one
@@ -226,13 +256,13 @@ func (m *model) jumpMessage(dir int) {
 	fv := &m.fv
 	end := max(fv.total-fv.shown, 0)
 	top := fv.top
-	if fv.follow {
+	if fv.follow && !m.keeping() {
 		top = end
 	}
 	if dir < 0 {
 		for i := len(fv.marks) - 1; i >= 0; i-- {
 			if fv.marks[i] < top {
-				fv.top, fv.follow = fv.marks[i], false
+				fv.top, fv.follow, fv.keep.on = fv.marks[i], false, false
 				return
 			}
 		}
@@ -240,7 +270,7 @@ func (m *model) jumpMessage(dir int) {
 	}
 	for _, l := range fv.marks {
 		if l > top && l < end {
-			fv.top, fv.follow = l, false
+			fv.top, fv.follow, fv.keep.on = l, false, false
 			return
 		}
 	}
@@ -357,8 +387,14 @@ func (m *model) viewMiddle(w, rows int) string {
 		return m.welcome(w, rows)
 	}
 	end := max(len(lines)-rows, 0)
+	if !fv.follow {
+		fv.keep.on = false // the view was moved: the end is followed again
+	}
 	if fv.follow || fv.top >= end {
 		fv.top, fv.follow = end, true
+		if top, ok := m.keptTop(len(lines), end); ok {
+			fv.top = top
+		}
 	}
 	fv.top = max(0, min(fv.top, end))
 	shown := lines[fv.top:min(fv.top+rows, len(lines))]

@@ -34,9 +34,9 @@ func TestRenderReopenedWorkflow(t *testing.T) {
 		now := time.Now()
 		m.a.State().Workflow = &tools.Workflow{Goal: "Add tags to notes: tag, untag and list --tag, stored with each note", Phase: "review",
 			Started:    now.Add(-9 * time.Minute),
-			PhaseStart: map[string]time.Time{"plan": now.Add(-9 * time.Minute), "build": now.Add(-6 * time.Minute), "review": now},
-			PhaseEnd:   map[string]time.Time{"plan": now.Add(-6*time.Minute - time.Second), "build": now.Add(-2 * time.Minute)},
-			Results:    map[string]string{"plan": "plan approved: 6 changes, 9 checks", "build": "built and verified"}}
+			PhaseStart: map[string]time.Time{"build": now.Add(-6 * time.Minute), "review": now},
+			PhaseEnd:   map[string]time.Time{"build": now.Add(-2 * time.Minute)},
+			Results:    map[string]string{"build": "built and verified"}}
 		m.emit(func(w int) string {
 			return renderUser("Use a workflow: add tags to notes (tag, untag, list --tag).", w)
 		})
@@ -110,9 +110,9 @@ func TestRenderBackFromCopy(t *testing.T) {
 		now := time.Now()
 		m.a.State().Workflow = &tools.Workflow{Goal: "Add tags to notes: tag, untag and list --tag, stored with each note", Phase: "review",
 			Started:    now.Add(-9 * time.Minute),
-			PhaseStart: map[string]time.Time{"plan": now.Add(-9 * time.Minute), "build": now.Add(-6 * time.Minute), "review": now},
-			PhaseEnd:   map[string]time.Time{"plan": now.Add(-6*time.Minute - time.Second), "build": now.Add(-2 * time.Minute)},
-			Results:    map[string]string{"plan": "plan approved: 6 changes, 9 checks", "build": "built and verified"}}
+			PhaseStart: map[string]time.Time{"build": now.Add(-6 * time.Minute), "review": now},
+			PhaseEnd:   map[string]time.Time{"build": now.Add(-2 * time.Minute)},
+			Results:    map[string]string{"build": "built and verified"}}
 		m.emit(func(w int) string {
 			return renderUser("Use a workflow: add tags to notes (tag, untag, list --tag).", w)
 		})

@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/bench"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
@@ -67,6 +68,7 @@ type Options struct {
 	SaveMode     func(m permission.Mode)
 	SaveAgents   func(n int)
 	TestServer   func(ctx context.Context, baseURL, key string) ([]provider.ModelInfo, error)
+	Web          tools.Web // the web, for the tests /bench runs (nil: none)
 
 	// Start-up inside the screen
 	Untrusted    bool                        // ask to trust the folder first
@@ -218,6 +220,9 @@ type model struct {
 	bx            boxExtra
 	cv            convoExtra
 	fr            frameExtra
+	bn            *benchState         // the bench running, or the last one (bench.go)
+	bnLast        *bench.PromptResult // the last bench that ended in this window, for /bench rate
+	bnApp         int                 // the job serving what the last bench made (0: none)
 
 	// The message being written
 	draft      string            // the message being written when Up went to the history, or cleared with Ctrl+C
@@ -669,6 +674,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case printMsg:
 		return m, m.emit(static(string(msg)))
+	case benchDoneMsg:
+		return m, m.benchDone(msg)
+	case benchAppMsg:
+		return m, m.benchAppReady(msg)
 	case pickerMsg:
 		m.pick = msg
 		return m, nil
@@ -916,6 +925,9 @@ func (m *model) startCommand(c *commands.Command, args string) tea.Cmd {
 	m.startWork()
 	m.running = true
 	m.agentTurn = true
+	// A command the user starts is them writing again, as a message is:
+	// the reports of the work it starts wake Kyro once more.
+	m.noWake = false
 	m.started = time.Now()
 	m.turnStart = time.Now()
 	m.toolCount = 0

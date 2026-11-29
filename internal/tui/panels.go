@@ -3,7 +3,6 @@ package tui
 import (
 	"fmt"
 	"github.com/charmbracelet/x/ansi"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -107,10 +106,21 @@ func (m *model) runningPanel(inWorkflow bool) string {
 		left := mark + " " + sWhite.Render(fmt.Sprintf("%-8s", it.Name())) + " " + sWhite.Render(truncate(what, inner/3)) + "  " + sDim.Render(truncate(untab(ansi.Strip(tools.TerminalText(now))), inner/3))
 		rows = append(rows, spread(left, sDim.Render(span(it.Age())), inner))
 	}
+	benches := 0
+	if s, ok := m.benchShown(); ok {
+		if s.Running() {
+			benches++
+		}
+		left := benchMark(s, m.frame) + " " + sWhite.Render(fmt.Sprintf("%-8s", "bench")) + " " + sWhite.Render(truncate(s.Test.Name, inner/3)) + "  " + sDim.Render(truncate(benchNowLine(s), inner/3))
+		rows = append(rows, spread(left, sDim.Render(span(benchAge(s))), inner))
+	}
 	if len(rows) == 0 {
 		return ""
 	}
 	var sum []string
+	if benches > 0 {
+		sum = append(sum, "bench")
+	}
 	if jobs > 0 {
 		sum = append(sum, plural1(jobs, "job", "jobs"))
 	}
@@ -118,7 +128,7 @@ func (m *model) runningPanel(inWorkflow bool) string {
 		sum = append(sum, plural1(agents, "agent", "agents"))
 	}
 	title := sAccent.Bold(true).Render("RUNNING")
-	if jobs+agents == 0 {
+	if jobs+agents+benches == 0 {
 		title = sDim.Bold(true).Render("JUST ENDED") // shown a few seconds, then gone
 	}
 	head := spread(title+"  "+sDim.Render(strings.Join(sum, " · ")), sFaint.Render("tab: the work"), inner)
@@ -190,7 +200,7 @@ func (m *model) tasksPanelLines(todos []tools.Todo, inner int) []string {
 	return lines
 }
 
-var phaseName = map[string]string{"plan": "Plan", "build": "Build", "review": "Review", "critique": "Critique", "fix": "Fix", "final_checks": "Final checks", "done": "Done"}
+var phaseName = map[string]string{"build": "Build", "review": "Review", "critique": "Critique", "fix": "Fix", "final_checks": "Final checks", "done": "Done"}
 
 // wfSteps are the steps a workflow shows: its phases but done, which is
 // where it ends.
@@ -258,7 +268,7 @@ func phaseChips(wf *tools.Workflow, width int) string {
 func (m *model) workflowPanel(wf *tools.Workflow) string {
 	inner := max(m.width-6, 30)
 	stats := sDim.Render(span(wfElapsed(wf)))
-	if t := m.a.WorkflowTokens(); t > 0 {
+	if t := m.workflowTokens(); t > 0 {
 		stats += sDim.Render(" · ") + sWhite.Render(kTokens(int(t))) + sDim.Render(" tokens")
 	}
 	hint := sFaint.Render("tab: the work")
@@ -278,7 +288,7 @@ func (m *model) workflowPanel(wf *tools.Workflow) string {
 			mark, name = sOK.Render(glyphOK), sWhite.Render(phaseName[p])
 			detail = sDim.Render(truncate(stepResult(wf, p), inner/2))
 			if end, ok := wf.PhaseEnd[p]; ok && ran && end.Sub(start) >= time.Second {
-				took = sDim.Render(span(end.Sub(start))) // an approved plan file took no time here
+				took = sDim.Render(span(end.Sub(start)))
 			}
 		case i == cur:
 			mark, name = sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)]), sLight.Bold(true).Render(phaseName[p])
@@ -305,15 +315,9 @@ func (m *model) agentAtWork() bool {
 	return false
 }
 
-// stepResult is a finished step's result in a few words: the approved plan,
-// else the first line of what the step reported.
+// stepResult is a finished step's result in a few words: the first line of
+// what the step reported.
 func stepResult(wf *tools.Workflow, p string) string {
-	if p == "plan" {
-		if wf.PlanFile != "" {
-			return "approved · " + filepath.Base(wf.PlanFile)
-		}
-		return "approved"
-	}
 	return strings.TrimLeft(plainText(headLine(wf.Results[p])), "#*- ")
 }
 

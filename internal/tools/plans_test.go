@@ -28,28 +28,24 @@ func planEnv(t *testing.T, answers ...string) (*Env, *[]Question) {
 }
 
 func TestApprovePlan(t *testing.T) {
-	env, asked := planEnv(t, "Change it", "Approve")
+	env, asked := planEnv(t, "Change it", "Keep it for later")
 	plan := filepath.Join(env.Root, PlansDir, "units.md")
 	os.WriteFile(plan, []byte("# Units\n## Goal\nAdd --units.\n"), 0o644)
 	if r := (ApprovePlan{}).Run(context.Background(), env, map[string]any{"plan_file": "main.go"}); !r.IsError {
 		t.Fatal("only a plan under .kyro/plans/ is approved")
 	}
 	r := (ApprovePlan{}).Run(context.Background(), env, map[string]any{"plan_file": ".kyro/plans/units.md"})
-	if !r.IsError || !strings.Contains(r.Content, "review the plan file .kyro/plans/units.md yourself") || len(*asked) != 0 {
-		t.Fatalf("the plan is reviewed before the user sees it: %+v", r)
-	}
-	r = (ApprovePlan{}).Run(context.Background(), env, map[string]any{"plan_file": ".kyro/plans/units.md"})
 	if !r.IsError || !strings.Contains(r.Content, "Their answer: Change it") {
 		t.Fatalf("changes asked: %+v", r)
 	}
 	q := (*asked)[0]
-	if q.Header != "Plan" || !strings.Contains(q.Show, "Add --units.") || q.Options[0] != "Approve" {
+	if q.Header != "Plan" || !strings.Contains(q.Show, "Add --units.") || q.Options[0] != "Build it with a workflow" {
 		t.Fatalf("the plan is shown with the question: %+v", q)
 	}
 	if r := (ApprovePlan{}).Run(context.Background(), env, map[string]any{"plan_file": ".kyro/plans/units.md"}); r.IsError || !strings.Contains(r.Content, "approved") {
 		t.Fatalf("approved: %+v", r)
 	}
-	if r := (ApprovePlan{}).Run(context.Background(), env, map[string]any{"plan_file": ".kyro/plans/units.md"}); !strings.Contains(r.Content, "already approved") || len(*asked) != 2 {
+	if r := (ApprovePlan{}).Run(context.Background(), env, map[string]any{"plan_file": ".kyro/plans/units.md", "then": "now"}); !strings.Contains(r.Content, "already approved") || len(*asked) != 2 {
 		t.Fatalf("approved once is approved: %+v", r)
 	}
 	os.WriteFile(plan, []byte("# Units\n## Goal\nAdd --units and --scale.\n"), 0o644)
@@ -65,19 +61,22 @@ func TestApprovePlan(t *testing.T) {
 }
 
 func TestWorkflowFromApprovedPlanWithChecks(t *testing.T) {
-	env, asked := planEnv(t, "Approve")
+	env, asked := planEnv(t, "Build it with a workflow")
 	plan := filepath.Join(env.Root, PlansDir, "units.md")
-	os.WriteFile(plan, []byte("# Units\n"), 0o644)
+	os.WriteFile(plan, []byte("Add --units.\n"), 0o644)
 	start := map[string]any{"action": "start", "plan_file": ".kyro/plans/units.md", "checks": []any{"echo criterion-one"}}
-	if r := (WorkflowTool{}).Run(context.Background(), env, start); !r.IsError || !strings.Contains(r.Content, "Before the user sees the plan") {
-		t.Fatalf("an unapproved plan is reviewed first: %+v", r)
+	if r := (WorkflowTool{}).Run(context.Background(), env, start); !r.IsError || !strings.Contains(r.Content, "is not approved as it is now") || len(*asked) != 0 {
+		t.Fatalf("an unapproved plan is not built: %+v", r)
+	}
+	if r := (ApprovePlan{}).Run(context.Background(), env, map[string]any{"plan_file": ".kyro/plans/units.md", "then": "workflow"}); r.IsError || len(*asked) != 1 {
+		t.Fatalf("approved: %+v", r)
 	}
 	r := (WorkflowTool{}).Run(context.Background(), env, start)
 	if r.IsError || len(*asked) != 1 || !strings.Contains(r.Content, "started at build from the approved plan .kyro/plans/units.md") || !strings.Contains(r.Content, "Every verify runs its 1 check") {
 		t.Fatalf("start: %+v (asked %d)", r, len(*asked))
 	}
 	_, wf := env.State.Snapshot()
-	if wf.Phase != "build" || wf.Results["plan"] != "# Units\n" || wf.PlanFile != ".kyro/plans/units.md" || wf.Goal != "Build .kyro/plans/units.md" {
+	if wf.Phase != "build" || len(wf.Results) != 0 || wf.PlanFile != ".kyro/plans/units.md" || wf.Goal != "Build .kyro/plans/units.md" {
 		t.Fatalf("workflow: %+v", wf)
 	}
 	v := (Verify{}).Run(context.Background(), env, map[string]any{})

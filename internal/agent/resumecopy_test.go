@@ -17,9 +17,9 @@ import (
 func TestCopyOfSessionOpenElsewhereLeavesItsWorkflow(t *testing.T) {
 	root := t.TempDir()
 	a := agentAt(t, root, "http://127.0.0.1:1", "", &recUI{})
-	runTool(a, "workflow", map[string]any{"action": "start", "goal": "add tags"})
+	startFromPlan(t, a, "add tags")
 	orig := a.cfg.Log.Path
-	a.cfg.Log.Event("closed", Closed{Phase: "plan", Agents: []ClosedAgent{{ID: 3, Role: "reviewer"}}})
+	a.cfg.Log.Event("closed", Closed{Phase: "build", Agents: []ClosedAgent{{ID: 3, Role: "builder"}}})
 	msgs, err := session.Load(orig)
 	if err != nil {
 		t.Fatal(err)
@@ -33,10 +33,10 @@ func TestCopyOfSessionOpenElsewhereLeavesItsWorkflow(t *testing.T) {
 	b.cfg.Log.Reset(msgs)
 	b.LoadMessages(msgs)
 	r := b.Resume()
-	if r.Phase != "plan" || !r.Elsewhere || len(r.Stopped) != 0 {
+	if r.Phase != "build" || !r.Elsewhere || len(r.Stopped) != 0 {
 		t.Fatalf("resumed: %+v", r)
 	}
-	if n := r.Notice(); n != "The workflow is still open in the other Kyro window, in Plan: it does not run in this copy" {
+	if n := r.Notice(); n != "The workflow is still open in the other Kyro window, in Build: it does not run in this copy" {
 		t.Fatalf("screen: %q", n)
 	}
 	if _, wf := b.State().Snapshot(); wf != nil || b.Stats().Phase != "" {
@@ -50,7 +50,7 @@ func TestCopyOfSessionOpenElsewhereLeavesItsWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := lastText(seen[0])
-	if !strings.Contains(first, "[Kyro] This conversation goes on in a copy of a session that is still open in another Kyro window, where its workflow is in its plan phase. The workflow does not run here: do not carry on with its phase or start its agents again, since the other window may be at work on the same files.") {
+	if !strings.Contains(first, "[Kyro] This conversation goes on in a copy of a session that is still open in another Kyro window, where its workflow is in its build phase. The workflow does not run here: do not carry on with its phase or start its agents again, since the other window may be at work on the same files.") {
 		t.Fatalf("the note: %q", first)
 	}
 	for _, word := range []string{"when Kyro closed", "starting its agent again", "stopped before reporting"} {
@@ -73,7 +73,7 @@ func TestCopyOfSessionOpenElsewhereLeavesItsWorkflow(t *testing.T) {
 	b.Reset()
 	b.SetLog(l)
 	b.LoadMessages(msgs)
-	if r := b.Resume(); r.Elsewhere || r.Phase != "plan" {
+	if r := b.Resume(); r.Elsewhere || r.Phase != "build" {
 		t.Fatalf("the session's own log: %+v", r)
 	}
 }

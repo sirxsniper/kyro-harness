@@ -309,7 +309,7 @@ scene_workflow() {
     record workflow 80 play_workflow --mode auto
   fi
   # During the review: verify passed, the reviewer at work, phases live.
-  shot workflow workflow 80 -until "Reviewer started" -wait 14 -from "● Verify"
+  shot workflow workflow 80 -until "Reviewer started" -wait 14 -from "● Build"
 }
 
 play_work() {

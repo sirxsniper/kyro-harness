@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -89,38 +90,124 @@ func (a *Approvals) Record(path string) error {
 	return os.WriteFile(a.path, b, 0o600)
 }
 
-// askApproval shows the plan file and asks the user to approve it. It
-// reports whether they approved it, which is then recorded, and else their
-// answer.
-func askApproval(ctx context.Context, env *Env, path, note string) (bool, string, error) {
+// nextSteps are what the user can choose once they approve a plan: build it
+// with a workflow, build it now without one, or keep it for later.
+var nextSteps = []struct{ then, option, detail, shown string }{
+	{"workflow", "Build it with a workflow", "build, review, critique, fix, final checks; recommended for bigger work", "workflow next"},
+	{"now", "Build it now", "no workflow; recommended for small work", "build now"},
+	{"keep", "Keep it for later", "approved as it is; /build builds it", "kept for later"},
+}
+
+// reWorkflowWord is the user asking for a workflow in their own words.
+var reWorkflowWord = regexp.MustCompile(`(?i)\bworkflows?\b`)
+
+// defaultNext is the step after an approval where the model named none and
+// nobody is asked: a workflow when the user asked for one (/build, /goal,
+// an active goal, or the word in their message), else keep the plan for
+// later, as a plain /plan does.
+func defaultNext(env *Env) string {
+	switch {
+	case env.Command == "plan":
+		return "keep"
+	case env.Command == "build" || env.Command == "goal" || env.State.GoalActive():
+		return "workflow"
+	case env.UserWords != nil && reWorkflowWord.MatchString(env.UserWords()):
+		return "workflow"
+	}
+	return "keep"
+}
+
+// askApproval shows the plan file and asks the user to approve it and what
+// comes next, rec marked as recommended. It returns their choice (workflow,
+// now or keep; "approved" for the plan of a running workflow, which goes on
+// with it), which is then recorded, or "" and their answer. In Bypass and
+// headless nothing is asked: the plan is approved and rec comes next, else
+// the default. Under an active goal no one keeps the plan for later there:
+// it is built with a workflow, and the goal goes on with it.
+func askApproval(ctx context.Context, env *Env, path, note, rec string, running bool) (string, string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return false, "", err
+		return "", "", err
 	}
 	if env.AutoApprove || env.Ask == nil {
 		env.Approvals.Record(path) // Bypass and headless: no questions
-		return true, "", nil
+		switch {
+		case running:
+			return "approved", "", nil
+		case rec == "keep" && env.State.GoalActive():
+			return "workflow", "", nil
+		case rec == "":
+			return defaultNext(env), "", nil
+		}
+		return rec, "", nil
 	}
 	text := "Approve this plan (" + Rel(env.Root, path) + ")?"
 	if note != "" {
 		text += "\n" + note
 	}
-	ans, err := env.Ask(ctx, Question{
-		Header: "Plan", Show: string(b), Recommended: -1,
-		Text:    text,
-		Options: []string{"Approve"}, Details: []string{"build from it as it is"},
-		Other: "Change it", OtherDetail: "say what to change",
-	})
-	if err != nil {
-		return false, "", err
-	}
-	if isApprove(ans) {
-		if err := env.Approvals.Record(path); err != nil {
-			return false, "", err
+	q := Question{Header: "Plan", Show: string(b), Recommended: -1, Text: text, Other: "Change it", OtherDetail: "say what to change"}
+	if running {
+		q.Options, q.Details = []string{"Approve"}, []string{"the workflow goes on with it"}
+	} else {
+		for i, n := range nextSteps {
+			q.Options, q.Details = append(q.Options, n.option), append(q.Details, n.detail)
+			if n.then == rec {
+				q.Recommended = i
+			}
 		}
-		return true, "", nil
 	}
-	return false, ans, nil
+	ans, err := env.Ask(ctx, q)
+	if err != nil {
+		return "", "", err
+	}
+	choice := ""
+	switch {
+	case isApprove(ans) && running:
+		choice = "approved"
+	case isApprove(ans): // approved in the user's own words
+		choice = rec
+		if choice == "" {
+			choice = defaultNext(env)
+		}
+	case !running:
+		for _, n := range nextSteps {
+			if strings.EqualFold(strings.TrimSpace(ans), n.option) {
+				choice = n.then
+			}
+		}
+	}
+	if choice == "" {
+		return "", ans, nil
+	}
+	if err := env.Approvals.Record(path); err != nil {
+		return "", "", err
+	}
+	return choice, "", nil
+}
+
+// nextStep says the step next for the approved plan rel and tells the
+// model how to take it.
+func nextStep(rel, next string) string {
+	switch next {
+	case "workflow":
+		return "build it with a workflow. Start it now: workflow action start with plan_file " + rel + "."
+	case "now":
+		return "build it now, without a workflow. Make the changes it lists and nothing more, with its tests; then run verify with its checks and fix what fails until it passes."
+	}
+	return "keep it for later. Build nothing now, and end your reply with its path and that /build builds it."
+}
+
+// nowScripts is what the step to build the plan now adds for the check
+// scripts the plan names that are not written yet: which they are and how
+// each is written ("" when there are none, or the step is another).
+func nowScripts(root, next, plan string) string {
+	if next != "now" {
+		return ""
+	}
+	if missing := missingCheckScripts(root, planChecks(plan)); len(missing) > 0 {
+		return " " + scriptsFirst(missing)
+	}
+	return ""
 }
 
 // ---- approve_plan -------------------------------------------------------------
@@ -129,10 +216,13 @@ type ApprovePlan struct{}
 
 func (ApprovePlan) Name() string { return "approve_plan" }
 func (ApprovePlan) Description() string {
-	return "Ask the user to approve a plan file under .kyro/plans/; a plan changed after its approval needs approving again."
+	return "Ask the user to approve a plan file under .kyro/plans/ and choose what comes next; do what the result says."
 }
 func (ApprovePlan) Schema() map[string]any {
-	return schema([]string{"plan_file"}, map[string]any{"plan_file": map[string]any{"type": "string"}})
+	return schema([]string{"plan_file"}, map[string]any{
+		"plan_file": map[string]any{"type": "string"},
+		"then":      map[string]any{"type": "string", "enum": []string{"workflow", "now", "keep"}, "description": "The step you recommend: workflow for bigger work, now for small."},
+	})
 }
 
 func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Result {
@@ -140,13 +230,35 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	if !IsPlanFile(env.Root, p) {
 		return errResult("a plan file lives under %s/ and ends in .md", PlansDir)
 	}
-	if env.Approvals.Approved(p) {
-		return Result{Content: "The user already approved this plan as it is.", Display: "already approved"}
+	then := strings.ToLower(strings.TrimSpace(str(args, "then")))
+	if then != "" && then != "workflow" && then != "now" && then != "keep" {
+		return errResult("then is workflow, now or keep; nothing was asked")
 	}
-	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase == "done" && wf.PlanFile == Rel(env.Root, p) {
+	rel := Rel(env.Root, p)
+	_, wf := env.State.Snapshot()
+	if wf != nil && wf.Phase == "done" && wf.Stopped == "" && wf.PlanFile == rel && then != "workflow" && then != "now" {
 		// What is written into a built plan (its Result, corrections) is its
-		// record, not a new plan to approve.
+		// record, not a new plan to approve. A plan to build again, or one
+		// whose workflow was stopped, is asked about as any other.
 		return Result{Content: "This plan is built: the workflow is done. What you add to it now is its record and needs no approval.", Display: "built; no approval needed"}
+	}
+	// The plan of the workflow running now: approved, the workflow goes on
+	// with it.
+	running := wf != nil && wf.Phase != "done" && wf.PlanFile == rel
+	// Approved before, in a command whose limits hold (/plan, maybe kept for
+	// later in an earlier session) or with no next step named: the user is
+	// still asked what comes next, and the limits end once they choose to
+	// build.
+	already := env.Approvals.Approved(p)
+	if already && (running || (env.LiftLimits == nil && then != "")) {
+		msg := "The user already approved this plan as it is."
+		if !running {
+			msg += " Next: " + nextStep(rel, then)
+			if b, err := os.ReadFile(p); err == nil {
+				msg += nowScripts(env.Root, then, string(b))
+			}
+		}
+		return Result{Content: msg, Display: "already approved"}
 	}
 	b, err := os.ReadFile(p)
 	if err != nil {
@@ -155,33 +267,62 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	if unreadableChecks(string(b)) {
 		return errResult(noCheckLine)
 	}
-	rel := Rel(env.Root, p)
-	ready, note, res := reviewPlan(ctx, env, rel, "the plan file "+rel, string(b), "call approve_plan again")
-	if !ready {
-		return res
+	note := ""
+	if already {
+		note = "Approved already: choose what comes next."
+	} else if env.PlanReview {
+		ready, n, res := reviewPlan(ctx, env, rel, "the plan file "+rel, string(b), "call approve_plan again")
+		if !ready {
+			return res
+		}
+		note = n
 	}
-	// The workflow this plan is for runs the checks given at its start too.
-	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase != "done" && (wf.PlanFile == rel || wf.Phase == "plan" && wf.PlanFile == "") {
-		note = startChecksNote(note, wf.StartChecks, planChecks(string(b)))
+	if running { // the workflow runs the checks given at its start too, and its goal's
+		note = startChecksNote(note, env.State.heldChecks(), planChecks(string(b)))
 	}
-	approved, ans, err := askShown(env, rel, string(b), func() (bool, string, error) { return askApproval(ctx, env, p, note) })
+	next := ""
+	approved, ans, err := askShown(env, rel, string(b), func() (bool, string, error) {
+		c, ans, err := askApproval(ctx, env, p, note, then, running)
+		next = c
+		return c != "", ans, err
+	})
 	if err != nil {
 		return errResult("could not ask for approval: %v", err)
 	}
 	if !approved {
-		return Result{Content: "The user did not approve the plan. Their answer: " + ans + "\nChange the plan file as they say, then ask for approval again.", Display: "changes asked", IsError: true}
+		return Result{Content: "The user did not approve the plan. Their answer: " + ans + "\nChange the plan file as they say, then call approve_plan again.", Display: "changes asked", IsError: true}
 	}
 	msg := fmt.Sprintf("The user approved %s (%s).", rel, time.Now().Format("2 Jan 15:04"))
-	// A workflow still planning takes this approved plan file as its plan.
-	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase == "plan" && wf.PlanFile == "" {
-		env.State.mu.Lock()
-		env.State.Workflow.PlanFile = rel
-		env.State.mu.Unlock()
-		msg += " It is the workflow's plan: advance to build with plan_file set to it; it is not reviewed or asked again."
+	if !running {
+		asked := !env.AutoApprove && env.Ask != nil
+		if !asked { // approved without asking (Bypass, headless)
+			msg += " Next: " + nextStep(rel, next)
+		} else {
+			msg += " They chose: " + nextStep(rel, next)
+		}
+		msg += nowScripts(env.Root, next, string(b))
+		if next != "keep" && env.LiftLimits != nil {
+			env.LiftLimits()
+			msg += " The limits of /" + env.Command + " end here: every tool is yours again."
+		}
+		switch {
+		case next == "keep" && asked && env.State.PauseGoal("you kept the plan for later"):
+			msg += " The goal is paused with it: /goal resume carries it on."
+		case next == "now":
+			// Built without a workflow: every verify runs the criteria.
+			env.State.UpdateGoal(func(g *Goal) { g.BuildNow = g.Status == "active" })
+		}
+		shown := "approved"
+		for _, n := range nextSteps {
+			if n.then == next {
+				shown += " · " + n.shown
+			}
+		}
+		return Result{Content: msg, Display: shown}
 	}
-	// A running workflow built from this plan now follows the checks the
-	// user approved with it, beside those given at its start.
-	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase != "done" && wf.PlanFile == rel && len(planCheckItems(string(b))) > 0 {
+	// The running workflow now follows the checks the user approved with
+	// its plan, beside those given at its start.
+	if len(planCheckItems(string(b))) > 0 {
 		old := append([]string(nil), wf.Checks...)
 		env.State.mu.Lock()
 		changed := env.State.adoptPlanChecksLocked(env.Root, string(b))

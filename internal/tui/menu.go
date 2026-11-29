@@ -35,6 +35,7 @@ var sessionCommands = []menuItem{
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},
 	{"memory", "What Kyro remembers: add, change, delete", "PROJECT"},
 	{"instructions", "Your instructions and the project's (KYRO.md): add, edit, show", "PROJECT"}, {"jobs", "Background jobs and agents", "PROJECT"},
+	{"bench", "Test Kyro on a task; /bench rate: your own score", "PROJECT"},
 	{"mcp", "MCP servers and their tools", "PROJECT"}, {"skills", "Skills", "PROJECT"}, {"hooks", "Hooks", "PROJECT"},
 	{"plugins", "Plugins and what each adds", "PROJECT"},
 	{"help", "Keys and commands", "PROJECT"},
@@ -45,6 +46,11 @@ var sessionCommands = []menuItem{
 	{"connect", "Servers, tools, keys", "SETTINGS"},
 	{"hotkeys", "Every key, and how to change it", "SETTINGS"},
 	{"terminal-setup", "How to make Shift+Enter a new line in this terminal", "SETTINGS"},
+}
+
+// screenHints say what to type after a screen command, under the menu.
+var screenHints = map[string]string{
+	"bench": "/bench [prompt] · empty: pick a test · /bench rate <1-10> [note]",
 }
 
 // menuGroups names the menu's groups, for its headings.
@@ -226,6 +232,9 @@ func (m *model) viewMenu(items []menuItem) string {
 		b.WriteString(pad + lead + sDim.Render(fmt.Sprintf("↓ %d more", n)) + "\n")
 	}
 	hint := "enter runs · tab completes · ↑↓"
+	if h, ok := screenHints[items[sel].Name]; ok {
+		hint = h
+	}
 	if c, ok := m.o.Commands[items[sel].Name]; ok {
 		hint = "enter runs it"
 		switch {

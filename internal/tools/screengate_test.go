@@ -23,8 +23,7 @@ func buildingEnv(t *testing.T) *Env {
 	env := newEnv(t)
 	env.AutoApprove = true
 	env.Checks = []string{"true"}
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
-	toBuild(t, env)
+	startBuild(t, env, map[string]any{"goal": "g"})
 	return env
 }
 

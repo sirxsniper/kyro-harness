@@ -145,9 +145,8 @@ func (m *model) ctxUsed() int {
 
 // checksChip says how the project's checks stand on the files as they are
 // now: failing only after a failed run, "not checked yet" after a change
-// with no run (once nothing is at work, and not while a plan is written),
-// and "screenshot due" when they passed but a changed screen was never
-// pictured.
+// with no run (once nothing is at work), and "screenshot due" when they
+// passed but a changed screen was never pictured.
 func (m *model) checksChip(s agent.Stats) string {
 	switch s.Checks {
 	case "failing":
@@ -157,7 +156,7 @@ func (m *model) checksChip(s agent.Stats) string {
 	case "shot":
 		return sDim.Render("screenshot due")
 	case "unchecked":
-		if !s.NoChecks && !m.running && !m.agentAtWork() && s.Phase != "plan" {
+		if !s.NoChecks && !m.running && !m.agentAtWork() {
 			return sDim.Render("not checked yet")
 		}
 	}
@@ -247,15 +246,27 @@ func (m *model) statusBar() string {
 		speed = sDim.Render("last reply ") + sWhite.Render(fmt.Sprintf("%.1f tok/s", s.LastTPS))
 	}
 
-	var chips []string
+	// The chips of the work at hand; others leaves out the goal's, which
+	// the two-line bar keeps apart.
+	var chips, others []string
 	if jobs > 0 {
 		chips = append(chips, chip("↻ "+plural1(jobs, "job", "jobs"), cWarn, cWarnBG))
 	}
 	if agents > 0 {
 		chips = append(chips, chip("◇ "+plural1(agents, "agent", "agents"), cLight, cInfoBG))
 	}
+	others = append(others, chips...)
+	goal := m.goalChip()
+	if goal != "" {
+		chips = append(chips, goal)
+	}
+	benching := m.benchRunning()
+	if benching {
+		b := chip("◷ bench", cLight, cInfoBG)
+		chips, others = append(chips, b), append(others, b)
+	}
 	if checks != "" {
-		chips = append(chips, checks)
+		chips, others = append(chips, checks), append(others, checks)
 	}
 
 	if side {
@@ -285,19 +296,27 @@ func (m *model) statusBar() string {
 		if s.CtxMax > 0 {
 			segs[0] += gap + ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 12) + " " + pct()
 		}
+		// No sidebar shows the goal at this width: its chip comes first,
+		// so it stays when the line is full.
+		if goal != "" {
+			segs = append(segs, goal)
+		}
 		if wk := m.weekText(); wk != "" {
 			segs = append(segs, wk)
 		}
 		if m.running && s.LiveTPS > 0 {
 			segs = append(segs, sAccent.Bold(true).Render(fmt.Sprintf("%.1f", s.LiveTPS))+sDim.Render(" tok/s"))
 		}
-		if jobs+agents > 0 {
+		if jobs+agents > 0 || benching {
 			bg := ""
 			if jobs > 0 {
 				bg += sWarn.Render(fmt.Sprintf("↻ %d", jobs))
 			}
 			if agents > 0 {
 				bg += " " + sLight.Render(fmt.Sprintf("◇ %d", agents))
+			}
+			if benching {
+				bg += " " + sLight.Render("◷ bench")
 			}
 			segs = append(segs, strings.TrimSpace(bg))
 		}
@@ -322,16 +341,31 @@ func (m *model) statusBar() string {
 		}
 		l1[0] += gap + c
 	}
+	// Without the sidebar the goal's chip is the only place the goal shows:
+	// it comes right after the gauge, a segment of its own, so the cache,
+	// the weekly allowance and the other chips go first when the line is
+	// full.
+	if goal != "" {
+		l1 = append(l1, goal)
+	}
 	if s.CachePct > 0 {
 		l1 = append(l1, sDim.Render("cache ")+sWhite.Render(fmt.Sprintf("%d%%", s.CachePct)))
 	}
 	if wk := m.weekText(); wk != "" {
 		l1 = append(l1, wk)
 	}
-	if len(chips) > 0 {
-		l1 = append(l1, strings.Join(chips, " "))
+	if len(others) > 0 {
+		l1 = append(l1, strings.Join(others, " "))
 	}
-	line1 := spread(" "+joinFit(l1, sep, w-lipgloss.Width(branch)-3), branch, w)
+	fitted := joinFit(l1, sep, w-lipgloss.Width(branch)-3)
+	line1 := spread(" "+fitted, branch, w)
+	if goal != "" && branch != "" && !strings.Contains(fitted, goal) {
+		// No room for the goal's chip beside the branch: the chip stays and
+		// the branch goes.
+		if all := joinFit(l1, sep, w-1); strings.Contains(all, goal) {
+			line1 = " " + all
+		}
+	}
 
 	// line 2: speeds, reasoning, what is loaded (only what there is)
 	var l2 []string

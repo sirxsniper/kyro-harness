@@ -24,16 +24,18 @@ type opened struct {
 }
 
 const (
-	copyNotice = "The last session is open in another Kyro window, so this one goes on in a copy of it."
-	backNotice = "The last session is a copy made while this one was open in another Kyro window. This one holds the workflow, so Kyro goes on here; /resume opens the copy."
+	copyNotice     = "The last session is open in another Kyro window, so this one goes on in a copy of it."
+	backNotice     = "The last session is a copy made while this one was open in another Kyro window. This one holds the workflow, so Kyro goes on here; /resume opens the copy."
+	backGoalNotice = "The last session is a copy made while this one was open in another Kyro window. This one holds the goal, so Kyro goes on here; /resume opens the copy."
 )
 
 // openLast opens the last session in sessDir for kyro -c, with its
 // conversation. When another Kyro has it open, this one goes on in a copy,
-// so the two conversations do not mix in one file. The workflow stays with
-// the other Kyro, where its agents may be at work: the copy does not take
-// it, and copyOf names the session that has it. Once that Kyro has closed,
-// kyro -c goes back from the copy to the session with the workflow. When
+// so the two conversations do not mix in one file. The workflow and the
+// goal stay with the other Kyro, where its agents may be at work: the copy
+// does not take them, and copyOf names the session that has them. Once
+// that Kyro has closed, kyro -c goes back from the copy to the session with
+// the workflow or the goal. When
 // an earlier kyro -c already went back there and another Kyro has that
 // session open now, this one goes on in a fresh copy of its latest
 // conversation, not in the older copy. The log is nil when there is no
@@ -44,16 +46,19 @@ func openLast(sessDir string) (opened, error) {
 		return opened{}, nil
 	}
 	last := list[0].Path
-	held := "" // the session with the workflow, still open in another window
-	if from, running, back := copiedFrom(last); from != "" {
+	held := "" // the session with the workflow or the goal, still open in another window
+	if from, work, back := copiedFrom(last); from != "" {
 		log, err := session.Append(from)
 		if err == nil {
 			msgs, _ := session.Load(from)
 			// A later kyro -c comes back here too, until the copy is written to.
 			log.Event("return", map[string]any{"from": filepath.Base(last)})
 			o := opened{log: log, resumed: msgs}
-			if running {
+			switch work {
+			case "workflow":
 				o.notice = backNotice
+			case "goal":
+				o.notice = backGoalNotice
 			}
 			return o, nil
 		}
@@ -67,7 +72,7 @@ func openLast(sessDir string) (opened, error) {
 				}
 				return opened{log: log, resumed: msgs, copyOf: from, notice: copyNotice}, nil
 			}
-			if running {
+			if work != "" {
 				held = from
 			}
 		}
@@ -105,12 +110,12 @@ func newCopy(sessDir, of string, msgs []provider.Message) (*session.Log, error) 
 // copiedFrom follows the last session, when it is a copy kyro -c made of a
 // session open in another window, back to the session it copied. It returns
 // that session when kyro -c goes on there instead: when it holds a running
-// workflow (running is then true), which the copy left with it, or when an
-// earlier kyro -c already went back to it from the last session, which
-// nothing has written to since (back is then true). Only a copy with no
-// workflow or goal of its own is followed, through at most a few copies of
-// copies.
-func copiedFrom(last string) (from string, running, back bool) {
+// workflow or a goal still set, which the copy left with it (work is then
+// "workflow" or "goal"), or when an earlier kyro -c already went back to it
+// from the last session, which nothing has written to since (back is then
+// true). Only a copy with no workflow or goal of its own is followed,
+// through at most a few copies of copies.
+func copiedFrom(last string) (from, work string, back bool) {
 	var changed time.Time
 	if fi, err := os.Stat(last); err == nil {
 		changed = fi.ModTime()
@@ -119,23 +124,23 @@ func copiedFrom(last string) (from string, running, back bool) {
 	evs := session.LastEvents(last, "state", "fork")
 	for range 8 {
 		if ownWork(evs["state"]) {
-			return "", false, false
+			return "", "", false
 		}
 		of := forkOf(path, evs["fork"])
 		if of == "" || seen[of] {
-			return "", false, false
+			return "", "", false
 		}
 		seen[of] = true
 		path = of
 		evs = session.LastEvents(path, "state", "fork", "return")
-		running = runningWorkflow(evs["state"])
+		work = heldWork(evs["state"])
 		r, ok := evs["return"]
 		back = ok && returnedFrom(r) == filepath.Base(last) && !changed.After(r.T)
-		if running || back {
-			return path, running, back
+		if work != "" || back {
+			return path, work, back
 		}
 	}
-	return "", false, false
+	return "", "", false
 }
 
 // forkOf is the session a copy's fork record names, in the copy's folder
@@ -164,11 +169,26 @@ func returnedFrom(e session.Event) string {
 // does not count, since the model keeps one for any work.
 func ownWork(e session.Event) bool {
 	var rec tools.StateRecord
-	return json.Unmarshal(e.Data, &rec) == nil && (rec.Workflow != nil || rec.Goal != "")
+	return json.Unmarshal(e.Data, &rec) == nil && (rec.Workflow != nil || rec.GoalState != nil)
 }
 
-// runningWorkflow says whether a state record holds a workflow that is not done.
-func runningWorkflow(e session.Event) bool {
+// heldWork says what a state record holds that a copy leaves with it:
+// "workflow" for a workflow that is not done, "goal" for a goal still set
+// (being agreed, active, paused or blocked) with no such workflow, else "".
+// A workflow an older Kyro kept in its plan phase is not reopened, so it
+// does not count.
+func heldWork(e session.Event) string {
 	var rec tools.StateRecord
-	return json.Unmarshal(e.Data, &rec) == nil && rec.Workflow != nil && rec.Workflow.Phase != "done"
+	if json.Unmarshal(e.Data, &rec) != nil {
+		return ""
+	}
+	if w := rec.Workflow; w != nil && w.Phase != "done" && w.Phase != "plan" {
+		return "workflow"
+	}
+	switch g := rec.GoalState; {
+	case g == nil:
+	case g.Status == "agreeing", g.Status == "active", g.Status == "paused", g.Status == "blocked":
+		return "goal"
+	}
+	return ""
 }

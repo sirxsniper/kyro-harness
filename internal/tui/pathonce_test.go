@@ -250,45 +250,6 @@ func TestAFailureOutsideTheProjectShowsThePathOnce(t *testing.T) {
 	}
 }
 
-// A write the plan phase holds back names the file once, inside the
-// project or outside it, on its tool line, under it and in the work view's
-// step.
-func TestAPlanPhaseRefusalShowsThePathOnce(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	root := filepath.Join(home, "city")
-	os.MkdirAll(root, 0o755)
-	call := func(tool string, args map[string]any) [2]string {
-		b, _ := json.Marshal(args)
-		return [2]string{tool, string(b)}
-	}
-	ends := runEnds(t, home, root,
-		call("workflow", map[string]any{"action": "start", "goal": "Build the city simulation"}),
-		call("write_file", map[string]any{"file_path": "src/sim.js", "content": "let x = 1\n"}),
-		call("write_file", map[string]any{"file_path": filepath.Join(home, "notes", "probe-sim.js"), "content": "let x = 1\n"}),
-	)
-	if ends[0].IsError {
-		t.Fatalf("workflow start: %s", ends[0].Output)
-	}
-	says := "is not a plan file (.kyro/plans/*.md), a check script (.kyro/checks/)"
-	for i, file := range []string{"src/sim.js", "~/notes/probe-sim.js"} {
-		e, name := ends[i+1], filepath.Base(file)
-		for _, width := range []int{80, 120, 160, 240} {
-			block := ansi.Strip(renderToolEnd(slimTool(e), width, false))
-			if !strings.Contains(block, file) || strings.Count(block, name) != 1 || !strings.Contains(strings.Join(strings.Fields(block), " "), says) {
-				t.Errorf("at %d: want %s once and %q:\n%s", width, file, says, block)
-			}
-			if strings.Contains(block, filepath.ToSlash(home)) {
-				t.Errorf("at %d: the full path is shown:\n%s", width, block)
-			}
-		}
-		if step := e.Summary + " · " + agent.AfterPath(e.Tool, e.Summary, e.Display); !strings.HasPrefix(step, file+" · "+says) || strings.Count(step, name) != 1 {
-			t.Errorf("work view step: %q", step)
-		}
-	}
-}
-
 // A read of a missing file, a read past the end of a file of one line, a
 // write the system refuses and a search of a missing folder name the path
 // once, inside the project or outside it, on the tool line, under it and in

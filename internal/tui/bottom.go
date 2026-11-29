@@ -36,6 +36,8 @@ func (m *model) bottomArea() string {
 			state = "Saving a snapshot"
 		case m.stats.Stage == "waiting":
 			state = "Waiting for " + m.stats.Model
+		case strings.HasPrefix(m.stats.Stage, "goal: "): // a wait before the goal's next try
+			state = m.stats.Stage
 		case m.argsTool != nil && m.activeTool == nil:
 			state = "Writing"
 		case m.thinking:
@@ -103,10 +105,9 @@ func fitRows(block string, w int) string {
 }
 
 // planReviewer is the reviewer going through a plan while the main agent
-// waits for it inside a workflow or approve_plan call: one started in the
-// plan phase, or outside a workflow for /plan.
+// waits for it inside an approve_plan call, outside a workflow.
 func (m *model) planReviewer() *agent.Run {
-	if m.mainTool != "workflow" && m.mainTool != "approve_plan" {
+	if m.mainTool != "approve_plan" {
 		return nil
 	}
 	_, wf := m.a.State().Snapshot()
@@ -114,7 +115,7 @@ func (m *model) planReviewer() *agent.Run {
 	runs := m.runs()
 	for i := len(runs) - 1; i >= 0; i-- {
 		r := runs[i]
-		if r.Role == "reviewer" && r.State == "running" && (r.Phase == "plan" || r.Phase == "" && !inFlow) {
+		if r.Role == "reviewer" && r.State == "running" && r.Phase == "" && !inFlow {
 			return &r
 		}
 	}

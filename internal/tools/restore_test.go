@@ -15,11 +15,11 @@ func TestStateRecordRoundTrip(t *testing.T) {
 	s.Workflow = &Workflow{Goal: "add tags", Phase: "review", Checks: []string{"go test ./...", "sh .kyro/checks/tags.sh"},
 		StartChecks: []string{"go test ./..."}, CheckFiles: map[string]string{".kyro/checks/tags.sh": "abc"},
 		CheckLabels: map[string]string{"go test ./...": "the tests pass"}, PlanFile: ".kyro/plans/tags.md",
-		Results: map[string]string{"plan": "the plan", "build": strings.Repeat("x", 30000)}, Round: 1, Started: start,
-		PhaseStart: map[string]time.Time{"plan": start, "review": start}, PhaseEnd: map[string]time.Time{"plan": start},
+		Results: map[string]string{"build": "built", "critique": strings.Repeat("x", 30000)}, Round: 1, Started: start,
+		PhaseStart: map[string]time.Time{"build": start, "review": start}, PhaseEnd: map[string]time.Time{"build": start},
 		Base: "tree1", Dirty: []string{"search.go"}}
 	s.Todos = []Todo{{Content: "write tests", Status: "pending"}}
-	s.Goal = "tags"
+	s.StartGoal("tags")
 	b, err := json.Marshal(s.Record())
 	if err != nil {
 		t.Fatal(err)
@@ -36,16 +36,16 @@ func TestStateRecordRoundTrip(t *testing.T) {
 		wf.Base != "tree1" || len(wf.Dirty) != 1 || wf.CheckLabels["go test ./..."] != "the tests pass" || len(wf.StartChecks) != 1 {
 		t.Fatalf("restored: %+v", wf)
 	}
-	if !wf.Started.Equal(start) || !wf.PhaseStart["plan"].Equal(start) || !wf.PhaseEnd["plan"].Equal(start) {
+	if !wf.Started.Equal(start) || !wf.PhaseStart["build"].Equal(start) || !wf.PhaseEnd["build"].Equal(start) {
 		t.Fatalf("times: %+v", wf)
 	}
 	if !wf.PhaseStart["review"].After(start) {
 		t.Fatal("the phase it was in starts afresh")
 	}
-	if n := len(wf.Results["build"]); n > recordResultMax+100 || wf.Results["plan"] != "the plan" {
+	if n := len(wf.Results["critique"]); n > recordResultMax+100 || wf.Results["build"] != "built" {
 		t.Fatalf("results are kept, each capped: %d", n)
 	}
-	if todos, _ := r.Snapshot(); len(todos) != 1 || todos[0].Content != "write tests" || r.Goal != "tags" {
+	if todos, _ := r.Snapshot(); len(todos) != 1 || todos[0].Content != "write tests" || r.Goal == nil || r.Goal.Text != "tags" {
 		t.Fatalf("todos: %+v", todos)
 	}
 	if !r.Unverified() || r.PassedSince(time.Time{}) {
@@ -65,5 +65,33 @@ func TestStateRecordDone(t *testing.T) {
 	r.Restore(StateRecord{})
 	if _, wf := r.Snapshot(); wf != nil {
 		t.Fatal("an empty record has no workflow")
+	}
+}
+
+// A workflow an older Kyro kept in its plan phase, or stopped in it, is
+// not taken back: a workflow builds an approved plan now. The task list
+// and the goal are; a goal an older Kyro kept as words alone is not.
+func TestStateRecordInThePlanPhaseIsDropped(t *testing.T) {
+	for name, wf := range map[string]string{
+		"planning": `{"goal":"add tags","phase":"plan","plan_file":".kyro/plans/tags.md","started":"2026-11-27T10:00:00Z"}`,
+		"stopped":  `{"goal":"add tags","phase":"done","stopped":"the user asked","stopped_in":"plan","plan_file":".kyro/plans/tags.md","started":"2026-11-27T10:00:00Z","phase_start":{"plan":"2026-11-27T10:00:00Z"},"phase_end":{"plan":"2026-11-27T10:05:00Z","done":"2026-11-27T10:05:00Z"}}`,
+	} {
+		var rec StateRecord
+		if err := json.Unmarshal([]byte(`{"workflow":`+wf+`,"todos":[{"content":"a","status":"pending"}],"goal":"tags","goal_state":{"text":"tags","status":"paused","why":"you stopped it","set":"2026-11-27T10:00:00Z"}}`), &rec); err != nil {
+			t.Fatal(err)
+		}
+		r := NewState()
+		r.Restore(rec)
+		if todos, wf := r.Snapshot(); wf != nil || r.WorkflowActive() || len(todos) != 1 || r.Goal == nil || r.Goal.Text != "tags" || r.Goal.Status != "paused" || r.Unverified() {
+			t.Fatalf("%s: dropped: %+v %+v", name, wf, todos)
+		}
+	}
+	// Stopped in a later phase, it comes back as done.
+	var rec StateRecord
+	json.Unmarshal([]byte(`{"workflow":{"goal":"add tags","phase":"done","stopped":"the user asked","stopped_in":"review","plan_file":".kyro/plans/tags.md","started":"2026-11-27T10:00:00Z"}}`), &rec)
+	r := NewState()
+	r.Restore(rec)
+	if _, wf := r.Snapshot(); wf == nil || wf.Phase != "done" || wf.StoppedIn != "review" {
+		t.Fatalf("stopped in review: %+v", wf)
 	}
 }

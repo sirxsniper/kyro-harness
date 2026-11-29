@@ -574,6 +574,7 @@ func (a *Agent) trackingNow() string {
 			fmt.Fprintf(&b, " (fix round %d of 3)", wf.Round)
 		}
 	}
+	b.WriteString(a.goalNow())
 	return b.String()
 }
 

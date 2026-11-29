@@ -15,11 +15,10 @@ func lockedGreeting(t *testing.T) (*Env, string) {
 	env.AutoApprove = true
 	script := ".kyro/checks/greeting.sh"
 	check := "sh " + script
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g", "checks": []any{check}})
 	if r := run(t, env, WriteFile{}, map[string]any{"file_path": script, "content": "grep -q hello greeting.txt\n"}); r.IsError {
-		t.Fatalf("written with the plan: %s", r.Content)
+		t.Fatalf("written before the workflow: %s", r.Content)
 	}
-	toBuildWith(t, env, "# Greeting\n## Checks\n- `"+check+"`: the greeting says hello\n")
+	startFrom(t, env, "greeting.md", "# Greeting\n## Checks\n- `"+check+"`: the greeting says hello\n", nil)
 	return env, script
 }
 

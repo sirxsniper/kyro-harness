@@ -12,7 +12,7 @@ import (
 func TestPhaseDividerHasRoomAroundIt(t *testing.T) {
 	m := memoryModel(t)
 	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "read_file", Summary: "notes/cli.py", Display: "notes/cli.py · 96 lines"})
-	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "workflow", Summary: "advance", Display: "plan → build"})
+	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "workflow", Summary: "start", Display: "build · .kyro/plans/units.md"})
 	m.streamFeed("Building it now.\n")
 	m.streamFlush()
 	got := printedText(m)

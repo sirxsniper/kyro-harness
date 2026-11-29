@@ -19,8 +19,8 @@ func BenchmarkStreamedEventLongChat(b *testing.B) {
 		m.emit(func(w int) string { return renderToolEnd(ev, w, false) })
 	}
 	now := time.Now()
-	m.a.State().Workflow = &tools.Workflow{Goal: "Rebuild the landing page", Phase: "build", Started: now.Add(-10 * time.Minute), Results: map[string]string{"plan": "p"},
-		PhaseStart: map[string]time.Time{"plan": now.Add(-10 * time.Minute), "build": now.Add(-5 * time.Minute)}, PhaseEnd: map[string]time.Time{"plan": now.Add(-5 * time.Minute)}}
+	m.a.State().Workflow = &tools.Workflow{Goal: "Rebuild the landing page", Phase: "build", Started: now.Add(-10 * time.Minute), Results: map[string]string{},
+		PhaseStart: map[string]time.Time{"build": now.Add(-5 * time.Minute)}, PhaseEnd: map[string]time.Time{}}
 	m.running = true
 	m.lastReflow = now.Add(-time.Minute)
 	b.ReportAllocs()

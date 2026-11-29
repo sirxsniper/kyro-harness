@@ -90,15 +90,6 @@ func TestDisplacedMainLeavesOutOldReasoning(t *testing.T) {
 	}
 }
 
-// In the plan phase the reasoning stays, so the gate can still learn that a
-// server keeps several caches.
-func TestReasoningKeptWhilePlanning(t *testing.T) {
-	sent, _, _ := displacedRun(t, "plan")
-	if reasoningBeforeLastUser(sent) == 0 {
-		t.Fatalf("the reasoning was left out in the plan phase: %+v", sent)
-	}
-}
-
 // Outside a workflow nothing changes.
 func TestReasoningKeptOutsideAWorkflow(t *testing.T) {
 	var seen [][]provider.Message

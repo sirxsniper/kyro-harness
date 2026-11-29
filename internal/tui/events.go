@@ -237,6 +237,8 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 	case agent.EvCompactProgress:
 		m.onCompactProgress(e.Compact)
 		return m.startTick()
+	case agent.EvGoal:
+		return m.onGoal(e)
 	case agent.EvCompacted:
 		m.compact = nil
 		title := compactTitle(m.compacting)

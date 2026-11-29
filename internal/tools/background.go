@@ -136,6 +136,20 @@ func Took(d time.Duration) string {
 	return fmt.Sprintf("%dh %dm", h, m)
 }
 
+// Tokens writes a token count briefly, the same everywhere: 950, 4.2k,
+// 22k, 1.2M.
+func Tokens(n int) string {
+	switch {
+	case n >= 999_500:
+		return strconv.FormatFloat(float64(n)/1e6, 'f', 1, 64) + "M"
+	case n >= 9_950: // 9,950 and up would read "10.0k"
+		return strconv.Itoa((n+500)/1000) + "k"
+	case n >= 1000:
+		return strconv.FormatFloat(float64(n)/1000, 'f', 1, 64) + "k"
+	}
+	return strconv.Itoa(n)
+}
+
 // Background is the registry of one conversation's background work. It is
 // safe for use from several goroutines.
 type Background struct {
@@ -525,6 +539,7 @@ type JobStart struct {
 	Owner               string // "" for the main agent, else the subagent's role
 	OwnerID             string // the one subagent that starts it ("" for the main agent)
 	Secrets             *Secrets
+	Env                 []string // more of the environment, on top of what every command gets
 }
 
 // StartJob is StartShell for a job described in full.
@@ -543,7 +558,7 @@ func (b *Background) StartJob(j JobStart) (BackgroundItem, error) {
 	cmd.Dir = dir
 	scratch := filepath.Join(tmp, "scratch")
 	os.MkdirAll(scratch, 0o700)
-	cmd.Env = commandEnv(scratch, j.Secrets, command)
+	cmd.Env = commandEnv(scratch, j.Secrets, command, j.Env...)
 	// The file itself, not a pipe: a server the command leaves behind keeps
 	// writing to the log after the shell has gone.
 	cmd.Stdout, cmd.Stderr = lf, lf

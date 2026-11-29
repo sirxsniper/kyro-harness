@@ -449,12 +449,12 @@ func TestPlanCommandWritesOnlyPlans(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := fmt.Sprint(seen[0][len(seen[0])-1].Content)
-	for _, want := range []string{"What /plan lets you use", "run_shell_command (git or ls only)", "Read a file with read_file (not cat", "you may write only .kyro/plans/*.md or .kyro/checks/*", "Not in /plan: "} {
+	for _, want := range []string{"What /plan lets you use", "run_shell_command (git or ls only)", "Read a file with read_file (not cat", "you may write only .kyro/plans/*.md;", "Not in /plan: "} {
 		if !strings.Contains(first, want) {
 			t.Fatalf("the limits are told before the work starts: missing %q in %q", want, first)
 		}
 	}
-	if r := fmt.Sprint(last(seen[1]).Content); !strings.Contains(r, "Refused: /plan may write only .kyro/plans/*.md or .kyro/checks/*; main.go is not one of them.") {
+	if r := fmt.Sprint(last(seen[1]).Content); !strings.Contains(r, "Refused: /plan may write only .kyro/plans/*.md; main.go is not one of them.") {
 		t.Fatalf("code is refused: %q", r)
 	}
 	if r := fmt.Sprint(last(seen[3]).Content); !strings.Contains(r, "Not allowed: cat README.md. Instead, read a file with read_file") {
@@ -554,6 +554,35 @@ func TestPlanRunsOnlyTheProjectsChecks(t *testing.T) {
 	}
 	if r := fmt.Sprint(last(seen[2]).Content); !strings.Contains(r, "Refused: in /plan, verify runs the project's own checks only") {
 		t.Fatalf("custom checks are refused: %q", r)
+	}
+}
+
+// Approved in /plan to be built, the command's limits end for the rest of
+// the turn; kept for later, they hold. Either way none is left after it.
+func TestApprovedPlanLiftsThePlanLimits(t *testing.T) {
+	for then, lifted := range map[string]bool{"now": true, "workflow": true, "keep": false} {
+		var seen [][]provider.Message
+		srv := fakeQwen(t, []string{
+			call("write_file", map[string]string{"file_path": ".kyro/plans/units.md", "content": "# Units\n"}),
+			call("approve_plan", map[string]string{"plan_file": ".kyro/plans/units.md", "then": then}),
+			call("write_file", map[string]string{"file_path": "main.go", "content": "package main\n"}),
+			"Done.",
+		}, &seen)
+		a, root := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+		if err := a.RunCommand(context.Background(), commands.Load("", "")["plan"], "add --units"); err != nil {
+			t.Fatal(err)
+		}
+		srv.Close()
+		if r := fmt.Sprint(last(seen[2]).Content); strings.Contains(r, "The limits of /plan end here: every tool is yours again.") != lifted || !strings.Contains(r, "The user approved .kyro/plans/units.md") {
+			t.Fatalf("%s: approve_plan: %q", then, r)
+		}
+		write := fmt.Sprint(last(seen[3]).Content)
+		if _, err := os.Stat(filepath.Join(root, "main.go")); (err == nil) != lifted || strings.Contains(write, "Refused: /plan may write only") == lifted {
+			t.Fatalf("%s: main.go after the approval: %q", then, write)
+		}
+		if a.turnCmd != "" || a.turnTools != nil || a.env.Command != "" || a.env.LiftLimits != nil || a.lifted.Load() {
+			t.Fatalf("%s: limits left after the command", then)
+		}
 	}
 }
 

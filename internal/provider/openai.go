@@ -60,11 +60,15 @@ type APIError struct {
 	Status int
 	Body   string
 	Header http.Header // the answer's headers (nil when not kept)
+	Host   string      // the server's host, as its address names it ("" when not known)
 }
 
 func (e *APIError) Error() string {
 	if e.Quota() {
 		return e.Message() // a weekly limit is news, not a failure
+	}
+	if line := e.gatewayLine(true); line != "" {
+		return line
 	}
 	b := strings.TrimSpace(e.Body)
 	var j struct {
@@ -79,6 +83,54 @@ func (e *APIError) Error() string {
 		b = b[:300] + "…"
 	}
 	return fmt.Sprintf("HTTP %d: %s", e.Status, b)
+}
+
+// gatewayWords say what a proxy's or a tunnel's error page means, by its
+// code: the server behind it, not the proxy, is what failed.
+var gatewayWords = map[int]string{
+	502: "the server behind it gave a bad answer",
+	503: "the server is unavailable",
+	504: "the server behind it did not answer in time",
+	530: "the tunnel to the server is down",
+}
+
+// gatewayMeaning is what an error page from a proxy or a tunnel (502,
+// 503, 504, 520 to 530 with an HTML body) means ("" for any other answer:
+// a short JSON or plain-text body is said as it is).
+func (e *APIError) gatewayMeaning() string {
+	words, ok := gatewayWords[e.Status]
+	if !ok && e.Status >= 520 && e.Status <= 530 {
+		words, ok = "the connection to the server behind it failed", true
+	}
+	if !ok || !htmlBody(e.Body, e.Header) {
+		return ""
+	}
+	return words
+}
+
+// gatewayLine is such a page as one plain line, with the host when withHost
+// is set and the host is known; a line that names the host already, as the
+// retry notice does, leaves it out.
+func (e *APIError) gatewayLine(withHost bool) string {
+	words := e.gatewayMeaning()
+	switch {
+	case words == "":
+		return ""
+	case !withHost || e.Host == "":
+		return fmt.Sprintf("HTTP %d: %s", e.Status, words)
+	}
+	return fmt.Sprintf("HTTP %d from %s: %s", e.Status, e.Host, words)
+}
+
+// htmlBody reports an answer that is a web page: its type says so, or it
+// starts as one.
+func htmlBody(body string, h http.Header) bool {
+	if strings.Contains(strings.ToLower(h.Get("Content-Type")), "text/html") {
+		return true
+	}
+	b := strings.ToLower(strings.TrimSpace(body))
+	return strings.HasPrefix(b, "<!doctype html") || strings.HasPrefix(b, "<html") || strings.HasPrefix(b, "<head") ||
+		strings.HasPrefix(b, "<") && strings.Contains(b, "</html>")
 }
 
 func (c *Client) newReq(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
@@ -159,7 +211,7 @@ func (c *Client) Models(ctx context.Context) ([]ModelInfo, error) {
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode/100 != 2 {
-		return nil, &APIError{Status: resp.StatusCode, Body: string(b)}
+		return nil, &APIError{Status: resp.StatusCode, Body: string(b), Header: resp.Header, Host: c.host()}
 	}
 	var list struct {
 		Data []map[string]any `json:"data"`
@@ -367,10 +419,13 @@ func (c *Client) Ping(ctx context.Context) (time.Duration, error) {
 	if err != nil {
 		return 0, err
 	}
+	if resp.StatusCode/100 != 2 {
+		// The answer is kept, so a proxy's error page reads as one line.
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		return 0, &APIError{Status: resp.StatusCode, Body: string(b), Header: resp.Header, Host: c.host()}
+	}
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return 0, &APIError{Status: resp.StatusCode}
-	}
 	return time.Since(start), nil
 }

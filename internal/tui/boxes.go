@@ -1040,7 +1040,7 @@ func dropHints(keys []string, width int, also ...string) []string {
 func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 	a := m.ask
 	if msg.String() == "ctrl+c" { // a stop, as on the permission box: the question goes unanswered
-		wake := m.answerAsk(noAnswer)
+		wake := m.answerAsk(tools.NoAnswer)
 		if m.running && !m.stopping {
 			return m.stop()
 		}
@@ -1057,7 +1057,7 @@ func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		case tea.KeyEsc:
 			if len(a.q.Options) == 0 || a.offer {
-				return m.answerAsk(noAnswer)
+				return m.answerAsk(tools.NoAnswer)
 			}
 			a.typing = false
 			a.field.Blur()
@@ -1084,7 +1084,7 @@ func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 	case "down", "j":
 		a.sel = stopAt(a.sel+1, n)
 	case "esc":
-		return m.answerAsk(noAnswer)
+		return m.answerAsk(tools.NoAnswer)
 	case "enter":
 		if a.sel < len(a.q.Options) {
 			return m.answerAsk(a.q.Options[a.sel])
@@ -1106,9 +1106,6 @@ func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
-// noAnswer is what a question closed with Esc answers.
-const noAnswer = "(the user did not answer; use a sensible default and say which)"
-
 // answerAsk answers the open question. Choices shown after a turn are no
 // question anyone waits on: a pick is sent as the user's message, drawn as
 // the answer it is, and Esc only closes them. Work that ended while the box
@@ -1121,7 +1118,7 @@ func (m *model) answerAsk(s string) tea.Cmd {
 	if m.ask.offer {
 		q := m.ask.q
 		m.ask = nil
-		if s == noAnswer {
+		if s == tools.NoAnswer {
 			return m.wakeSoon()
 		}
 		return m.startTurnAs(s, false, answerNote(q))
@@ -1234,6 +1231,8 @@ func (m *model) askBox(oneRow bool) string {
 		esc = "esc sends it back unanswered"
 	case "Checks":
 		esc = "esc keeps them"
+	case "Goal":
+		esc = "esc leaves them unagreed"
 	}
 	if a.typing {
 		a.field.Width = max(inner-4, 10)

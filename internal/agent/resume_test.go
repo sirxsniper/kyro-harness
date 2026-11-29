@@ -48,6 +48,22 @@ func runTool(a *Agent, name string, args map[string]any) provider.Message {
 	return out
 }
 
+// startFromPlan writes a plan file in a's project, records the user's
+// approval of it and starts a workflow from it, at build.
+func startFromPlan(t *testing.T, a *Agent, goal string) {
+	t.Helper()
+	plan := filepath.Join(a.cfg.Root, ".kyro", "plans", "tags.md")
+	os.MkdirAll(filepath.Dir(plan), 0o755)
+	os.WriteFile(plan, []byte("# Tags\n"), 0o644)
+	if err := a.env.Approvals.Record(plan); err != nil {
+		t.Fatal(err)
+	}
+	r := runTool(a, "workflow", map[string]any{"action": "start", "goal": goal, "plan_file": ".kyro/plans/tags.md"})
+	if _, wf := a.State().Snapshot(); wf == nil || wf.Phase != "build" {
+		t.Fatalf("start: %v", r.Content)
+	}
+}
+
 // reopen loads a session the way kyro -c does.
 func reopen(t *testing.T, a *Agent, path string) Resumed {
 	t.Helper()
@@ -137,24 +153,24 @@ func TestTodosSurviveAReopen(t *testing.T) {
 func TestReopenedWorkflowSaysWhatStopped(t *testing.T) {
 	root := t.TempDir()
 	a := agentAt(t, root, "http://127.0.0.1:1", "", &recUI{})
-	runTool(a, "workflow", map[string]any{"action": "start", "goal": "add tags"})
+	startFromPlan(t, a, "add tags")
 	path := a.cfg.Log.Path
-	a.cfg.Log.Event("closed", Closed{Phase: "plan", Agents: []ClosedAgent{{ID: 3, Role: "reviewer"}}})
+	a.cfg.Log.Event("closed", Closed{Phase: "build", Agents: []ClosedAgent{{ID: 3, Role: "builder"}}})
 	a.cfg.Log.Close()
 
 	var seen [][]provider.Message
-	srv := fakeQwen(t, []string{"The plan is still being written.", "Yes."}, &seen)
+	srv := fakeQwen(t, []string{"The build is still under way.", "Yes."}, &seen)
 	defer srv.Close()
 	b := agentAt(t, root, srv.URL, path, &recUI{})
 	r := reopen(t, b, path)
-	if r.Notice() != "The workflow was in Plan when Kyro closed; agent 3 (reviewer) had not reported" {
+	if r.Notice() != "The workflow was in Build when Kyro closed; agent 3 (builder) had not reported" {
 		t.Fatalf("screen: %q", r.Notice())
 	}
 	if err := b.Run(context.Background(), "carry on with the workflow"); err != nil {
 		t.Fatal(err)
 	}
 	first := lastText(seen[0])
-	if !strings.Contains(first, "[Kyro] This session was reopened during a workflow, in its plan phase. Agents it had running stopped when Kyro closed: look at the files (git status), then carry on with the phase, starting its agent again if it had one. Agent 3 (reviewer) stopped before reporting.") {
+	if !strings.Contains(first, "[Kyro] This session was reopened during a workflow, in its build phase. Agents it had running stopped when Kyro closed: look at the files (git status), then carry on with the phase, starting its agent again if it had one. Agent 3 (builder) stopped before reporting.") {
 		t.Fatalf("the note: %q", first)
 	}
 	if err := b.Run(context.Background(), "and then?"); err != nil {
@@ -170,8 +186,64 @@ func TestReopenedWorkflowSaysWhatStopped(t *testing.T) {
 
 	// Reopened again without a close since: the old close is not told.
 	c := agentAt(t, root, "http://127.0.0.1:1", path, &recUI{})
-	if r := reopen(t, c, path); r.Phase != "plan" || len(r.Stopped) != 0 {
+	if r := reopen(t, c, path); r.Phase != "build" || len(r.Stopped) != 0 {
 		t.Fatalf("again: %+v", r)
+	}
+}
+
+// A workflow an older Kyro kept in its plan phase is dropped on a reopen,
+// with a line on the screen and a note for the model; its plan file stays.
+func TestPlanPhaseWorkflowIsDroppedOnReopen(t *testing.T) {
+	root := t.TempDir()
+	plan := filepath.Join(root, ".kyro", "plans", "tags.md")
+	os.MkdirAll(filepath.Dir(plan), 0o755)
+	os.WriteFile(plan, []byte("# Tags\n"), 0o644)
+	a := agentAt(t, root, "http://127.0.0.1:1", "", &recUI{})
+	runTool(a, "todo_write", map[string]any{"todos": []map[string]any{{"content": "write the tag tests", "status": "in_progress"}}})
+	a.cfg.Log.Event("state", tools.StateRecord{Workflow: &tools.WorkflowRecord{Goal: "add tags", Phase: "plan", PlanFile: ".kyro/plans/tags.md", Started: time.Now()},
+		Todos: []tools.Todo{{Content: "write the tag tests", Status: "in_progress"}}})
+	path := a.cfg.Log.Path
+	a.cfg.Log.Close()
+
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{"It was dropped.", "Yes."}, &seen)
+	defer srv.Close()
+	b := agentAt(t, root, srv.URL, path, &recUI{})
+	r := reopen(t, b, path)
+	if !r.Dropped || r.Phase != "" || r.Notice() != "The workflow was still planning when Kyro closed, so it was not reopened; its plan stays in .kyro/plans/tags.md" {
+		t.Fatalf("screen: %+v %q", r, r.Notice())
+	}
+	if todos, wf := b.State().Snapshot(); wf != nil || b.Stats().Phase != "" || len(todos) != 1 {
+		t.Fatalf("no workflow, the task list kept: %+v %+v", wf, todos)
+	}
+	if b, err := os.ReadFile(plan); err != nil || string(b) != "# Tags\n" {
+		t.Fatalf("the plan file stays: %q %v", b, err)
+	}
+	if err := b.Run(context.Background(), "where were we?"); err != nil {
+		t.Fatal(err)
+	}
+	if first := lastText(seen[0]); !strings.Contains(first, "[Kyro] This session's workflow was still planning when Kyro closed, and it was dropped: a workflow now builds an approved plan. Its plan stays in .kyro/plans/tags.md. Do not carry it on unless the user asks; then plan it with the /plan steps and approve_plan first.") {
+		t.Fatalf("the note: %q", first)
+	}
+	if r := (Resumed{Dropped: true}).Notice(); r != "The workflow was still planning when Kyro closed, so it was not reopened" {
+		t.Fatalf("without a plan file: %q", r)
+	}
+
+	// A copy of a session whose own workflow is dropped says so too, on
+	// the screen and to the model, whether or not the session it copied
+	// has a workflow open.
+	other := agentAt(t, root, "http://127.0.0.1:1", "", &recUI{})
+	startFromPlan(t, other, "the colours")
+	for name, of := range map[string]string{"no workflow there": t.TempDir() + "/none.jsonl", "a workflow there": other.cfg.Log.Path} {
+		c := agentAt(t, root, "http://127.0.0.1:1", "", &recUI{})
+		c.cfg.Log.Event("state", tools.StateRecord{Workflow: &tools.WorkflowRecord{Goal: "add tags", Phase: "plan", PlanFile: ".kyro/plans/tags.md", Started: time.Now()}})
+		c.cfg.CopyOf = of
+		if r := c.Resume(); !r.Dropped || r.Elsewhere || r.Notice() != "The workflow was still planning when Kyro closed, so it was not reopened; its plan stays in .kyro/plans/tags.md" {
+			t.Fatalf("%s: the copy: %+v", name, r)
+		}
+		if n := c.takeResumeNote(); !strings.HasPrefix(n, "[Kyro] This session's workflow was still planning when Kyro closed, and it was dropped") {
+			t.Fatalf("%s: the copy's note: %q", name, n)
+		}
 	}
 }
 
@@ -210,7 +282,8 @@ func TestDoneWorkflowRestoresAsDone(t *testing.T) {
 // The state is written to the log only when it changes.
 func TestStateIsLoggedWhenItChanges(t *testing.T) {
 	a := agentAt(t, t.TempDir(), "http://127.0.0.1:1", "", &recUI{})
-	runTool(a, "workflow", map[string]any{"action": "start", "goal": "add tags"})
+	runTool(a, "workflow", map[string]any{"action": "start", "goal": "add tags"}) // refused: no plan
+	startFromPlan(t, a, "add tags")
 	runTool(a, "workflow", map[string]any{"action": "status"})
 	runTool(a, "workflow", map[string]any{"action": "advance"}) // refused: no result
 	b, _ := os.ReadFile(a.cfg.Log.Path)
@@ -225,14 +298,14 @@ func TestAtClose(t *testing.T) {
 	if _, busy := a.AtClose(); busy {
 		t.Fatal("nothing at work")
 	}
-	runTool(a, "workflow", map[string]any{"action": "start", "goal": "add tags"})
+	startFromPlan(t, a, "add tags")
 	it := a.bg.StartAgent("critic", "break it", func(ctx context.Context, p tools.Progress) (string, error) {
 		<-ctx.Done()
 		return "", ctx.Err()
 	})
 	defer a.bg.StopAll()
 	c, busy := a.AtClose()
-	if !busy || c.Phase != "plan" || len(c.Agents) != 1 || c.Agents[0] != (ClosedAgent{ID: it.ID, Role: "critic"}) {
+	if !busy || c.Phase != "build" || len(c.Agents) != 1 || c.Agents[0] != (ClosedAgent{ID: it.ID, Role: "critic"}) {
 		t.Fatalf("at close: %+v %v", c, busy)
 	}
 }

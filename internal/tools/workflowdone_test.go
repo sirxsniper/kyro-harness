@@ -12,8 +12,7 @@ func TestDoneSaysHowLongTheWorkflowTook(t *testing.T) {
 	env.AutoApprove = true
 	env.Checks = []string{"true"}
 	wf := WorkflowTool{}
-	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
-	toBuild(t, env)
+	startBuild(t, env, map[string]any{"goal": "g"})
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
 	run(t, env, Verify{}, nil)
 	for _, p := range []string{"review", "critique", "final_checks"} {

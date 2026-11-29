@@ -21,8 +21,11 @@ func TestBuiltinsLoad(t *testing.T) {
 			t.Fatalf("/%s is a step of the workflow, not a command", n)
 		}
 	}
-	if p := m["plan"]; len(p.Write) != 2 || p.Write[0] != ".kyro/plans/*.md" || p.Write[1] != ".kyro/checks/*" {
-		t.Fatalf("/plan writes only plans and their check scripts: %v", p.Write)
+	if p := m["plan"]; len(p.Write) != 1 || p.Write[0] != ".kyro/plans/*.md" {
+		t.Fatalf("/plan writes only plans: %v", p.Write)
+	}
+	if d := m["build"].Description; d != "Build a plan from .kyro/plans/ with a workflow: build, review, critique, fix, final checks" {
+		t.Fatalf("/build names the phases: %q", d)
 	}
 	if len(m) != 5 {
 		t.Fatalf("built-in commands: %d", len(m))
@@ -81,5 +84,24 @@ func TestPluginCommands(t *testing.T) {
 	}
 	if got := LoadDir(a, "plugin a"); len(got) != 5 || got[0].Name != "both" || LoadDir("", "x") != nil {
 		t.Fatalf("LoadDir = %v", got)
+	}
+}
+
+// /goal agrees its criteria through the workflow, which records the
+// user's answer, not through a question of the model's own.
+func TestGoalCommandText(t *testing.T) {
+	c := Load("", "")["goal"]
+	for _, want := range []string{
+		"3. Agree the criteria with the user: call workflow with action agree, the goal in one or two sentences and the criteria. Kyro shows them to the user and records their answer itself.",
+		"Do not ask about the criteria with ask_user.",
+		"call workflow with action blocked, the reason and what you tried",
+		"Done when Kyro has marked the goal met",
+	} {
+		if !strings.Contains(c.Body, want) {
+			t.Errorf("/goal lacks %q", want)
+		}
+	}
+	if strings.Contains(c.Body, "Show the criteria to the user with ask_user") || !strings.Contains(c.Usage, "status · pause · resume · clear") {
+		t.Fatalf("/goal: %s\n%s", c.Usage, c.Body)
 	}
 }

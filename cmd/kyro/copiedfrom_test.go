@@ -36,7 +36,7 @@ func setPhase(t *testing.T, path, phase string) {
 		session.AddEvent(path, "state", map[string]any{"todos": []map[string]any{{"content": "tidy", "status": "pending"}}})
 		return
 	case "goal":
-		session.AddEvent(path, "state", map[string]any{"goal": "tidy the notes"})
+		session.AddEvent(path, "state", map[string]any{"goal_state": map[string]any{"text": "tidy the notes", "status": "active"}})
 		return
 	}
 	session.AddEvent(path, "state", map[string]any{"workflow": map[string]any{"goal": "add tags", "phase": phase}})
@@ -118,9 +118,50 @@ func TestContinueGoesBackFromCopy(t *testing.T) {
 	}
 }
 
+// A copy leaves a goal still set with its session, workflow or not: with
+// both closed, kyro -c goes back to the goal and says so. A goal that has
+// ended holds nothing there.
+func TestContinueGoesBackToGoal(t *testing.T) {
+	dir := t.TempDir()
+	orig := savedSession(t, dir, "goal")
+	savedCopy(t, dir, orig)
+	if o := lastOpened(t, dir); o.log.Path != orig || o.copyOf != "" || o.notice != backGoalNotice {
+		t.Fatalf("not back with the goal: %+v", o)
+	}
+
+	for _, status := range []string{"agreeing", "paused", "blocked"} {
+		dir := t.TempDir()
+		orig := savedSession(t, dir, "")
+		session.AddEvent(orig, "state", map[string]any{"goal_state": map[string]any{"text": "tidy the notes", "status": status}})
+		savedCopy(t, dir, orig)
+		if o := lastOpened(t, dir); o.log.Path != orig || o.notice != backGoalNotice {
+			t.Fatalf("%s: not back with the goal: %+v", status, o)
+		}
+	}
+
+	// With its workflow, the session is said to hold the workflow.
+	dir = t.TempDir()
+	orig = savedSession(t, dir, "")
+	session.AddEvent(orig, "state", map[string]any{"workflow": map[string]any{"goal": "tidy", "phase": "fix"}, "goal_state": map[string]any{"text": "tidy the notes", "status": "active"}})
+	savedCopy(t, dir, orig)
+	if o := lastOpened(t, dir); o.log.Path != orig || o.notice != backNotice {
+		t.Fatalf("not back with the workflow: %+v", o)
+	}
+
+	dir = t.TempDir()
+	orig = savedSession(t, dir, "")
+	session.AddEvent(orig, "state", map[string]any{"goal_state": map[string]any{"text": "tidy the notes", "status": "met"}})
+	cp := savedCopy(t, dir, orig)
+	if o := lastOpened(t, dir); o.log.Path != cp || o.notice != "" {
+		t.Fatalf("a goal that is met holds the session: %+v", o)
+	}
+}
+
 // Only a copy with no workflow or goal of its own is followed back, and
 // only to a session with a running workflow: otherwise the copy is the last
-// session. A task list the model kept in the copy does not hold it there.
+// session. A task list the model kept in the copy does not hold it there,
+// and a workflow an older Kyro left in its plan phase, which is not
+// reopened, does not count as running.
 func TestContinueKeepsCopyOfItsOwn(t *testing.T) {
 	dir := t.TempDir()
 	orig := savedSession(t, dir, "review")
@@ -130,8 +171,10 @@ func TestContinueKeepsCopyOfItsOwn(t *testing.T) {
 	}
 
 	for _, c := range []struct{ name, orig, cp string }{
-		{"copy runs its own workflow", "review", "plan"},
+		{"copy runs its own workflow", "review", "build"},
+		{"copy kept an older plan phase", "review", "plan"},
 		{"copy finished its own workflow", "review", "done"},
+		{"workflow left planning by an older Kyro", "plan", ""},
 		{"copy has a goal", "review", "goal"},
 		{"workflow done", "done", ""},
 		{"no workflow", "", ""},

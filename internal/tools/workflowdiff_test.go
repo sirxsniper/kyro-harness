@@ -81,7 +81,7 @@ func TestWorkflowBriefHoldsOnlyTheWorkflowsChange(t *testing.T) {
 	os.MkdirAll(filepath.Join(root, ".kyro", "plans"), 0o755)
 	write(t, root, ".kyro/plans/x.md", "# X\n")
 	env := diffEnv(t, root)
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "Add tags"})
+	startBuild(t, env, map[string]any{"goal": "Add tags"})
 	if _, wf := env.State.Snapshot(); strings.Join(wf.Dirty, "|") != "search.py|notes.txt" || wf.Base == "" {
 		t.Fatalf("dirty %q, base %q", wf.Dirty, wf.Base)
 	}
@@ -108,7 +108,7 @@ func TestWorkflowBriefHoldsOnlyTheWorkflowsChange(t *testing.T) {
 func TestWorkflowBriefOnACleanStart(t *testing.T) {
 	root := gitProject(t, map[string]string{"a.txt": "one\n"})
 	env := diffEnv(t, root)
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
+	startBuild(t, env, map[string]any{"goal": "g"})
 	brief := workflowBrief(context.Background(), env)
 	if !strings.Contains(brief, "- This workflow has changed nothing yet.\n") || strings.Contains(brief, "already had uncommitted changes") {
 		t.Fatalf("%s", brief)
@@ -130,7 +130,7 @@ func TestWorkflowBriefWithoutSnapshots(t *testing.T) {
 	write(t, root, "a.txt", "two\n")
 	env := newEnv(t)
 	env.Root, env.AutoApprove = root, true
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
+	startBuild(t, env, map[string]any{"goal": "g"})
 	brief := workflowBrief(context.Background(), env)
 	if !strings.Contains(brief, "already had uncommitted changes that are not part of it: a.txt (1 in all)") ||
 		strings.Contains(brief, "Exactly what this workflow") || strings.Contains(brief, "git status and git diff in the project") || strings.Contains(brief, "changed nothing yet") {
@@ -156,7 +156,7 @@ func TestDirtyFilesAreTheProjectsOwn(t *testing.T) {
 	}
 	env := newEnv(t)
 	env.Root, env.AutoApprove = root, true
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
+	startBuild(t, env, map[string]any{"goal": "g"})
 	brief := workflowBrief(context.Background(), env)
 	if !strings.Contains(brief, ": a.txt, b.txt, c.txt, d.txt, e.txt, f.txt, g.txt, h.txt (10 in all).") || strings.Contains(brief, "top.txt") {
 		t.Fatalf("%s", brief)
@@ -174,7 +174,7 @@ func TestWorkflowPatchHidesSecrets(t *testing.T) {
 	if _, kept := env.Secrets.Keep("ssh root@10.0.0.5 password: Hunter2!x"); len(kept) != 1 {
 		t.Fatal("no secret kept")
 	}
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
+	startBuild(t, env, map[string]any{"goal": "g"})
 	write(t, root, "conf.txt", "user: admin\npass: Hunter2!x\n")
 	if p := patchIn(t, workflowBrief(context.Background(), env)); strings.Contains(p, "Hunter2!x") || !strings.Contains(p, "+pass: $KYRO_SECRET_1") {
 		t.Fatalf("%s", p)
@@ -189,8 +189,7 @@ func TestStepAgentStartSaysTheBriefIsAdded(t *testing.T) {
 	env.Agents = func() int { return 1 }
 	env.Spawn = func(ctx context.Context, role, task string) (string, error) { return "", nil }
 	env.SpawnBackground = func(role, task, title string) (BackgroundItem, error) { return BackgroundItem{ID: 4}, nil }
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
-	toBuild(t, env)
+	startBuild(t, env, map[string]any{"goal": "g"})
 	r := run(t, env, AgentTool{}, map[string]any{"role": "builder", "task": "build it"})
 	if r.IsError || !strings.Contains(r.Content, "Kyro added the workflow's goal, the plan, its checks and where to see the change to its task, so a short task is enough: never stop it only to start it again with more. Tell the user in a line") {
 		t.Fatalf("%s", r.Content)
@@ -217,7 +216,7 @@ func TestPatchCounts(t *testing.T) {
 func TestWorkflowPatchLeavesOutKyrosOwnFiles(t *testing.T) {
 	root := gitProject(t, map[string]string{"tags.py": "a\n", ".kyro/settings.json": "{}\n"})
 	env := diffEnv(t, root)
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "Add tags"})
+	startBuild(t, env, map[string]any{"goal": "Add tags"})
 	os.MkdirAll(filepath.Join(root, ".kyro", "plans"), 0o755)
 	os.MkdirAll(filepath.Join(root, ".kyro", "checks"), 0o755)
 	write(t, root, ".kyro/plans/tags.md", "# Tags\n## Goal\nTag notes.\n## Checks\n- `sh .kyro/checks/t.sh`: tags work\n")

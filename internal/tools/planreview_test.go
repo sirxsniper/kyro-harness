@@ -10,10 +10,12 @@ import (
 	"testing"
 )
 
-// reviewEnv starts tracked agents whose reports come from replies, keyed by
-// role, in order; it keeps the tasks they were given.
+// reviewEnv has plans reviewed (plan_review on) by tracked agents whose
+// reports come from replies, keyed by role, in order; it keeps the tasks
+// they were given.
 func reviewEnv(t *testing.T, replies map[string][]string, answers ...string) (*Env, *[]Question, *[]string) {
 	env, asked := planEnv(t, answers...)
+	env.PlanReview = true
 	env.BG = NewBackground()
 	var mu sync.Mutex
 	var tasks []string
@@ -140,6 +142,7 @@ func TestOneReviewForEachVersionTheUserApproves(t *testing.T) {
 // approved it gets its own review by the model before they see it.
 func TestSelfReviewForEachVersionTheUserApproves(t *testing.T) {
 	env, asked := planEnv(t)
+	env.PlanReview = true
 	plan := filepath.Join(env.Root, PlansDir, "x.md")
 	os.WriteFile(plan, []byte("# X\n"), 0o644)
 	if r := approve(env); !r.IsError || r.Display != "plan review: by the model itself" || !strings.Contains(r.Content, "review the plan file .kyro/plans/x.md yourself") || len(*asked) != 0 {
@@ -246,8 +249,7 @@ func TestVerdicts(t *testing.T) {
 func TestChangeChecksNeedsTheUser(t *testing.T) {
 	env, asked := planEnv(t, "Keep them", "Change them")
 	wf := WorkflowTool{}
-	run(t, env, wf, map[string]any{"action": "start", "goal": "g", "checks": []any{"test 1 = 2"}})
-	env.State.Workflow.Phase = "build" // approved with the plan: from here they change only with the user's approval
+	startBuild(t, env, map[string]any{"goal": "g", "checks": []any{"test 1 = 2"}})
 	change := map[string]any{"action": "checks", "checks": []any{"test 1 = 1"}, "reason": "the check had a typo"}
 	if r := run(t, env, wf, change); !r.IsError || !strings.Contains(r.Content, "kept the checks") || !strings.Contains(r.Content, "Do not try to reach the same effect another way; ask or stop.") || len(*asked) != 1 || !strings.Contains((*asked)[0].Show, "test 1 = 2") || !strings.Contains((*asked)[0].Show, "test 1 = 1") {
 		t.Fatalf("kept: %+v", r)
@@ -285,11 +287,7 @@ func TestChangeChecksNeedsTheUser(t *testing.T) {
 func TestReapprovedPlanRefreshesChecks(t *testing.T) {
 	env, _, _ := reviewEnv(t, nil)
 	plan := filepath.Join(env.Root, PlansDir, "x.md")
-	os.WriteFile(plan, []byte("# X\n## Checks\n- `test \"$(echo a)\" = \"b\"`\n## Risks\n- none\n"), 0o644)
-	start := map[string]any{"action": "start", "plan_file": ".kyro/plans/x.md", "checks": []any{`test "$(echo a)" = "b"`}}
-	if r := run(t, env, WorkflowTool{}, start); r.IsError {
-		t.Fatal(r.Content)
-	}
+	startFrom(t, env, "x.md", "# X\n## Checks\n- `test \"$(echo a)\" = \"b\"`\n## Risks\n- none\n", map[string]any{"checks": []any{`test "$(echo a)" = "b"`}})
 	os.WriteFile(plan, []byte("# X\n## Checks\n- `test \"$(echo a)\" = \"a\"`\n- `true`\n## Risks\n- none\n"), 0o644)
 	r := approve(env)
 	_, wf := env.State.Snapshot()
@@ -305,32 +303,13 @@ func TestPlanChecks(t *testing.T) {
 	}
 }
 
-// A plan file approved while a workflow plans is that workflow's plan: the
-// advance to build neither reviews nor asks again.
-func TestPlanFileApprovedDuringThePlanPhase(t *testing.T) {
-	env, asked, tasks := reviewEnv(t, nil)
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
-	os.WriteFile(filepath.Join(env.Root, PlansDir, "x.md"), []byte("# X\n## Checks\n- `true`\n"), 0o644)
-	if r := approve(env); r.IsError || !strings.Contains(r.Content, "It is the workflow's plan") {
-		t.Fatalf("%s", r.Content)
-	}
-	before, questions := len(*tasks), len(*asked)
-	r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "build", "result": "the plan in .kyro/plans/x.md"})
-	if r.IsError || len(*tasks) != before || len(*asked) != questions {
-		t.Fatalf("reviewed or asked again: %s (tasks %d→%d, questions %d→%d)", r.Content, before, len(*tasks), questions, len(*asked))
-	}
-	_, wf := env.State.Snapshot()
-	if wf.PlanFile != ".kyro/plans/x.md" || strings.Join(wf.Checks, "|") != "true" {
-		t.Fatalf("%+v", wf)
-	}
-}
-
 // The user writes while the plan is reviewed: the wait ends so the model can
 // answer, the review goes on, and the next call waits for the same agents
 // instead of starting the round again. A plan changed meanwhile voids that
 // round and starts it afresh.
 func TestPlanReviewWaitEndsWhenTheUserWrites(t *testing.T) {
 	env, asked := planEnv(t)
+	env.PlanReview = true
 	env.BG = NewBackground()
 	release := make(chan struct{})
 	var mu sync.Mutex
@@ -375,6 +354,7 @@ func TestPlanReviewWaitEndsWhenTheUserWrites(t *testing.T) {
 
 func TestPlanChangedDuringAnInterruptedReviewStartsItAgain(t *testing.T) {
 	env, _ := planEnv(t)
+	env.PlanReview = true
 	env.BG = NewBackground()
 	var mu sync.Mutex
 	var tasks []string

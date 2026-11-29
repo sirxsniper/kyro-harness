@@ -101,7 +101,7 @@ func parseAgent(path string) (CustomAgent, error) {
 	switch {
 	case c.Name == "" || strings.ContainsAny(c.Name, " \t/"):
 		return c, fmt.Errorf("the name must be one word")
-	case rolePrompts[c.Name] != "":
+	case rolePrompts[c.Name] != "" || c.Name == RoleJudge:
 		return c, fmt.Errorf("%q is a built-in agent", c.Name)
 	case c.Description == "":
 		return c, fmt.Errorf("it needs a description: what it is for, so the main agent knows when to use it")

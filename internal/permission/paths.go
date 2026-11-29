@@ -736,7 +736,8 @@ func rawSecretHint(raw string) bool {
 // kyroFile reports one of Kyro's own files, which the user is asked about
 // every time before a change: the project's KYRO.md and what is under its
 // .kyro folder (but the plans and check scripts workflows write there), and
-// what is under Kyro's own folder (but the scratch folders in it).
+// what is under Kyro's own folder (but the scratch folders in it, and the
+// folders /bench runs its tests in, each a project of its own).
 func (e *pathEnv) kyroFile(abs string) bool {
 	for _, p := range []string{abs, e.realPath(abs)} {
 		if e.inKyroTmp(p) {
@@ -757,10 +758,26 @@ func (e *pathEnv) kyroFile(abs string) bool {
 				return true
 			}
 		}
+		if e.inBenchRun(p) {
+			continue
+		}
 		for _, h := range []string{e.kyroHome, e.realKyroHome} {
 			if h != "" && e.underFold(p, h) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// inBenchRun reports a path inside one of the folders /bench runs its
+// tests in (bench/runs/<run> in Kyro's own folder), the folder itself
+// included: the run's project, not Kyro's.
+func (e *pathEnv) inBenchRun(p string) bool {
+	for _, h := range []string{e.kyroHome, e.realKyroHome} {
+		runs := h + "/bench/runs"
+		if h != "" && e.underFold(p, runs) && !e.underFold(runs, p) {
+			return true
 		}
 	}
 	return false

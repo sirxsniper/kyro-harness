@@ -64,7 +64,4 @@ func TestApprovedPlanDecidesBeforeAsking(t *testing.T) {
 			t.Errorf("%s: %s", name, h)
 		}
 	}
-	if strings.Contains(phaseHint["plan"], fromPlan) {
-		t.Error("the plan phase is where the user is asked")
-	}
 }

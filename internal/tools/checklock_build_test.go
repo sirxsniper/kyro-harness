@@ -62,8 +62,10 @@ func TestNamedCheckScriptIsWrittenInBuildThenRefused(t *testing.T) {
 	env.AutoApprove = true
 	script := ".kyro/checks/tests.sh"
 	check := "sh " + script
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g", "checks": []any{check}})
-	toBuildWith(t, env, "# City\n## Checks\n- `"+check+"`: the tests pass\n")
+	r := startFrom(t, env, "city.md", "# City\n## Checks\n- `"+check+"`: the tests pass\n", nil)
+	if !strings.Contains(r.Content, "Write these check scripts first, as the plan's Checks say: .kyro/checks/tests.sh.") {
+		t.Fatalf("working alone, the main agent is told to write it first: %s", r.Content)
+	}
 	if lockedCheckFile(env, filepath.Join(env.Root, script)) {
 		t.Fatal("not locked before it is written")
 	}

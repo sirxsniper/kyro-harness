@@ -102,17 +102,19 @@ type WorkflowTool struct{}
 
 func (WorkflowTool) Name() string { return "workflow" }
 func (WorkflowTool) Description() string {
-	return "Run a big task through its phases. start with goal begins at plan, or with plan_file at build from an approved plan; advance with phase and result when a phase is finished; status shows the phase; checks with checks and reason changes the checks, with the user's approval; stop with reason when the user asks, which also stops its agents and jobs."
+	return "Build an approved plan through its phases. start with plan_file begins at build; advance with phase and result when a phase is finished; status shows the phase; checks with checks and reason changes the checks, with the user's approval; stop with reason when the user asks, which also stops its agents and jobs."
 }
 func (WorkflowTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
-		"action":    map[string]any{"type": "string", "enum": []string{"start", "advance", "status", "checks", "stop"}},
+		"action":    map[string]any{"type": "string", "enum": []string{"start", "advance", "status", "checks", "stop", "agree", "blocked"}},
 		"goal":      prop("string", "What the work must achieve."),
-		"plan_file": prop("string", "start: an approved plan under .kyro/plans/; advance from plan: the plan file you wrote."),
-		"checks":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For start: only short checks the user gave (a test command or a one-line comparison; for /goal, the agreed criteria), else none: the plan's ## Checks become the workflow's checks when the user approves the plan. For checks: the whole new list."},
-		"reason":    prop("string", "checks: why a check cannot work as written, never to make failing work pass; stop: what the user asked."),
-		"phase":     map[string]any{"type": "string", "enum": Phases},
-		"result":    prop("string", "What the phase produced (plan, changes, findings)."),
+		"plan_file": prop("string", "start: the approved plan file."),
+		"checks":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For start: only short checks the user gave (for /goal, the agreed criteria), else none: the plan's ## Checks are the workflow's. For checks: the whole new list. Each the command alone."},
+		"criteria": map[string]any{"type": "array", "items": schema(nil, map[string]any{"check": map[string]any{"type": "string"}, "proves": map[string]any{"type": "string"}}),
+			"description": "agree, for /goal: each criterion's check (a command that exits 0 only when it holds) and what it proves."},
+		"reason": prop("string", "checks: why a check cannot work as written, never to make failing work pass; stop: what the user asked, in their words, or \"Blocked: <why>\" when you stop it yourself; never a name."),
+		"phase":  map[string]any{"type": "string", "enum": Phases},
+		"result": prop("string", "What the phase produced (changes, findings); blocked: what you tried."),
 	})
 }
 
@@ -120,7 +122,6 @@ func (WorkflowTool) Schema() map[string]any {
 // a critique, the fixes (none when they found nothing), and the final checks
 // before done (back to fix when they fail, at most 3 fix rounds).
 var nextPhase = map[string][]string{
-	"plan":         {"build"},
 	"build":        {"review"},
 	"review":       {"critique"},
 	"critique":     {"fix", "final_checks"},
@@ -130,6 +131,9 @@ var nextPhase = map[string][]string{
 
 func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	s := env.State
+	if msg := ChecksWithWords("workflow", args); msg != "" {
+		return errResult("%s", msg)
+	}
 	switch str(args, "action") {
 	case "start":
 		if s.TodosOpen() {
@@ -148,45 +152,39 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 			}
 		}
 		planFile := strings.TrimSpace(str(args, "plan_file"))
-		var plan string
-		startChecks := checks
-		if planFile != "" {
-			p := Resolve(env.Root, planFile)
-			if !IsPlanFile(env.Root, p) {
-				return errResult("a plan file lives under %s/ and ends in .md", PlansDir)
-			}
-			b, err := os.ReadFile(p)
-			if err != nil {
-				return errResult("cannot read the plan: %v", err)
-			}
-			if unreadableChecks(string(b)) {
-				return errResult(noCheckLine)
-			}
-			// A check given at the start that the plan lists is the plan's:
-			// it goes when an approved change of the plan drops it.
-			startChecks = notInPlan(checks, planChecks(string(b)))
-			if !env.Approvals.Approved(p) {
-				rel := Rel(env.Root, p)
-				ready, note, res := reviewPlan(ctx, env, rel, "the plan file "+rel, string(b), "start the workflow again")
-				if !ready {
-					return res
-				}
-				note = startChecksNote(note, startChecks, planChecks(string(b)))
-				approved, ans, err := askShown(env, rel, string(b), func() (bool, string, error) { return askApproval(ctx, env, p, note) })
-				if err != nil {
-					return errResult("could not ask for approval: %v", err)
-				}
-				if !approved {
-					return Result{Content: "The user did not approve the plan. Their answer: " + ans + "\nChange the plan file as they say, then start the workflow again.", Display: "plan sent back", IsError: true}
-				}
-			}
-			plan, planFile = string(b), Rel(env.Root, p)
-			if goal == "" {
-				goal = "Build " + planFile
+		if planFile == "" {
+			return planFirst(env, goal)
+		}
+		// A workflow started under an active goal is the goal's: it runs
+		// every agreed criterion, whether the plan lists it or not.
+		s.mu.Lock()
+		for _, c := range s.goalChecksLocked() {
+			if !containsString(checks, c) {
+				checks = append(checks, c)
 			}
 		}
+		s.mu.Unlock()
+		p := Resolve(env.Root, planFile)
+		if !IsPlanFile(env.Root, p) {
+			return errResult("a plan file lives under %s/ and ends in .md", PlansDir)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return errResult("cannot read the plan: %v", err)
+		}
+		plan, planFile := string(b), Rel(env.Root, p)
+		if unreadableChecks(plan) {
+			return errResult(noCheckLine)
+		}
+		if _, wf := s.Snapshot(); wf != nil && wf.Phase != "done" && wf.PlanFile == planFile {
+			// Started again from its own plan: it goes on, with what it built.
+			return Result{Content: "The workflow on " + planFile + " is running already, in its " + strings.ReplaceAll(wf.Phase, "_", " ") + " phase: go on with it, or stop it first to start it over.", Display: "running already · " + phaseTitle(wf.Phase)}
+		}
+		if !env.Approvals.Approved(p) {
+			return errResult("%s is not approved as it is now, and a workflow builds only an approved plan: call approve_plan with plan_file %s and `then` set to workflow, and do what its result says.", planFile, planFile)
+		}
 		if goal == "" {
-			return errResult("goal is required to start a workflow")
+			goal = planTitle(plan, planFile)
 		}
 		dirty := dirtyFiles(ctx, env.Root)
 		base := ""
@@ -195,29 +193,26 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		}
 		s.mu.Lock()
 		now := time.Now()
-		wf := &Workflow{Goal: goal, Checks: checks, StartChecks: startChecks, PlanFile: planFile, Phase: "plan", Results: map[string]string{}, Started: now,
-			PhaseStart: map[string]time.Time{"plan": now}, PhaseEnd: map[string]time.Time{}, Base: base, Dirty: dirty}
-		s.Workflow = wf
-		if plan != "" { // the plan is approved: it is the plan phase's result
-			wf.Results["plan"], _ = Cap(plan, 20000)
-			wf.PhaseEnd["plan"], wf.Phase = now, "build"
-			wf.PhaseStart["build"] = now
-			s.adoptPlanChecksLocked(env.Root, plan)
+		// A check given at the start that the plan lists is the plan's: it
+		// goes when an approved change of the plan drops it.
+		s.Workflow = &Workflow{Goal: goal, Checks: checks, StartChecks: notInPlan(checks, planChecks(plan)), PlanFile: planFile, Phase: "build", Results: map[string]string{}, Started: now,
+			PhaseStart: map[string]time.Time{"build": now}, PhaseEnd: map[string]time.Time{}, Base: base, Dirty: dirty}
+		if g := s.Goal; g != nil && g.Status == "active" {
+			g.Flow, g.BuildNow = now, false // the goal's own
 		}
-		n := len(wf.Checks)
+		s.adoptPlanChecksLocked(env.Root, plan)
+		all := append([]string(nil), s.Workflow.Checks...)
 		s.Todos = nil
 		s.mu.Unlock()
 		note := ""
-		if plan != "" && n > 0 {
+		if len(all) > 0 {
 			s.ResetProof() // a verify that passed before the workflow ran none of the approved checks
+			note = fmt.Sprintf(" Every verify runs its %s.", countText(len(all), "check", "checks"))
 		}
-		if n > 0 {
-			note = fmt.Sprintf(" Every verify runs its %s.", countText(n, "check", "checks"))
+		if missing := missingCheckScripts(env.Root, all); len(missing) > 0 && !delegated(env) {
+			note += " " + writeScripts(missing) // a builder is told in its brief
 		}
-		if plan != "" {
-			return Result{Content: "Workflow started at build from the approved plan " + planFile + "." + note + " " + hintFor(env, "build"), Display: "build · " + planFile}
-		}
-		return Result{Content: "Workflow started at the plan phase." + note + " " + hintFor(env, "plan"), Display: "plan · " + firstLine(goal, 60)}
+		return Result{Content: "Workflow started at build from the approved plan " + planFile + "." + note + " " + hintFor(env, "build"), Display: "build · " + planFile}
 	case "stop":
 		return stopWorkflow(ctx, env, args)
 	case "checks":
@@ -228,9 +223,13 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 			return Result{Content: "No workflow is running.", Display: "no workflow"}
 		}
 		return Result{Content: fmt.Sprintf("Goal: %s\nPhase: %s\nFix rounds used: %d of 3", wf.Goal, wf.Phase, wf.Round), Display: wf.Phase}
+	case "agree":
+		return agreeGoal(ctx, env, args)
+	case "blocked":
+		return blockGoal(env, args)
 	case "advance":
 	default:
-		return errResult("action must be start, advance, status, checks or stop")
+		return errResult("action must be start, advance, status, checks, stop, agree or blocked")
 	}
 
 	_, wf := s.Snapshot()
@@ -270,14 +269,6 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	if busy := workingAgents(env, wf, to); busy != "" {
 		return errResult("%s still working: wait for its report (jobs wait) before you leave the %s phase; the user can be answered meanwhile", busy, wf.Phase)
 	}
-	plan := ""
-	if wf.Phase == "plan" && to == "build" {
-		p, res, ok := approvePlanPhase(ctx, env, wf, args, result)
-		if !ok {
-			return res
-		}
-		plan = p
-	}
 	switch {
 	case to == "review" && s.Unverified():
 		if s.ShotDue() {
@@ -297,21 +288,7 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		return endAfterFixRounds(env, wf, result)
 	}
 	s.mu.Lock()
-	recorded, unproved, checksNote := result, false, ""
-	if wf.Phase == "plan" && to == "build" {
-		// The plan is approved: its checks are the workflow's from now on,
-		// and the scripts they run are what is agreed. A verify that passed
-		// before the workflow began ran none of them.
-		changed := s.adoptPlanChecksLocked(env.Root, plan)
-		unproved = changed || len(s.Workflow.Checks) > 0 && (s.testsOK.IsZero() || s.testsOK.Before(wf.Started))
-		if s.Workflow.PlanFile != "" {
-			recorded, _ = Cap(plan, 20000)
-		}
-		if n := len(s.Workflow.Checks); n > 0 {
-			checksNote = fmt.Sprintf(" Every verify runs its %s.", countText(n, "check", "checks"))
-		}
-	}
-	s.Workflow.Results[wf.Phase] = recorded
+	s.Workflow.Results[wf.Phase] = result
 	if to == "fix" {
 		s.Workflow.Round++
 	}
@@ -327,10 +304,10 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		s.lockNewCheckFilesLocked(env.Root) // the scripts the builder wrote for the plan's checks
 	}
 	s.mu.Unlock()
-	if unproved {
-		s.ResetProof() // what passed before does not prove the approved checks
+	if to == "done" && GoalOwns(s.GoalSnapshot(), wf) && s.GoalPassing() {
+		s.EndGoal("met", "") // every criterion passed in the final checks, after the last change
 	}
-	content := fmt.Sprintf("Now in %s.%s %s", to, checksNote, hintFor(env, to))
+	content := fmt.Sprintf("Now in %s. %s", to, hintFor(env, to))
 	if to == "done" && len(wf.CheckChanges) > 0 {
 		content += " The checks were changed during the workflow without asking the user: " + strings.Join(wf.CheckChanges, "; ") + ". Say so, with why, in the summary."
 	}
@@ -341,121 +318,34 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	return Result{Content: content, Display: display}
 }
 
-// rePlanPath is a plan file named in a phase's result.
-var rePlanPath = regexp.MustCompile(`\.kyro/plans/[A-Za-z0-9._/-]+\.md`)
+// planSteps is how to plan the work where no /plan command says it.
+const planSteps = `1. Find out what the work is for and who uses it, what it must do (pages, features, flows), how it must look and read (brand, style, content, language), its constraints (stack, where it runs or is hosted, integrations, performance, accessibility, time) and what done looks like. Look up what can be looked up instead of asking: the project's files and code, and facts about the subject with web_search and web_fetch.
+2. Ask the user only what they decide (ask_user), one question at a time, with 2 to 4 options, a short description each and the recommended one first: what and for whom before colours. Use each answer before the next question, and stop when the rest has sensible defaults. Never ask what the code, the request or an earlier answer settles.
+3. Write only the plan, .kyro/plans/<short-kebab-name>.md, a screen or two with no code: # Title; ## Goal; ## Facts and decisions (each answer, each default, each fact looked up with its source); ## Scope (in and out); ## Changes (each file, or a new project's layout, and what goes in each); ## Tests; ## Checks (one per line as - ` + "`command`" + `: what it proves); ## Risks.
+4. Call approve_plan with plan_file and ` + "`then`" + ` set to workflow.`
 
-// namedPlanFile is the plan file an advance from plan is about: plan_file,
-// else the workflow's own plan file once it has one (approved with
-// approve_plan, or named at an earlier advance), else the one plan file the
-// result names ("" when there is none, or the result names two). A result
-// that only mentions another plan file never replaces the workflow's.
-func namedPlanFile(env *Env, wf *Workflow, args map[string]any, result string) (string, Result, bool) {
-	if rel := strings.TrimSpace(str(args, "plan_file")); rel != "" {
-		p := Resolve(env.Root, rel)
-		if !IsPlanFile(env.Root, p) {
-			return "", errResult("a plan file lives under %s/ and ends in .md", PlansDir), false
-		}
-		if _, err := os.Stat(p); err != nil {
-			return "", errResult("cannot read the plan: %v", err), false
-		}
-		return Rel(env.Root, p), Result{}, true
+// planFirst refuses a workflow started before its plan, with how to plan
+// the work: the /plan command's steps where there are some.
+func planFirst(env *Env, goal string) Result {
+	steps := ""
+	if env.PlanSteps != nil {
+		steps = strings.TrimSpace(env.PlanSteps(goal))
 	}
-	if wf.PlanFile != "" {
-		return wf.PlanFile, Result{}, true
+	if steps == "" {
+		steps = planSteps
 	}
-	var found []string
-	for _, m := range rePlanPath.FindAllString(result, -1) {
-		p := Resolve(env.Root, m)
-		if _, err := os.Stat(p); err != nil || !IsPlanFile(env.Root, p) || slices.Contains(found, p) {
-			continue
-		}
-		found = append(found, p)
-	}
-	if len(found) == 1 {
-		return Rel(env.Root, found[0]), Result{}, true
-	}
-	return "", Result{}, true
+	return Result{Content: "Not started: a workflow builds an approved plan, so plan the work first, with these steps (those of /plan), then do what approve_plan's result says (to build it with a workflow, start it with plan_file).\n\n" + steps, Display: "plan it first", IsError: true}
 }
 
-// approvePlanPhase has the plan reviewed and approved by the user as the
-// plan phase ends, and returns the plan as approved. A plan written to a
-// file is shown, reviewed and recorded as that file; a plan given only as
-// the result is shown as it is.
-func approvePlanPhase(ctx context.Context, env *Env, wf *Workflow, args map[string]any, result string) (string, Result, bool) {
-	s := env.State
-	rel, res, ok := namedPlanFile(env, wf, args, result)
-	if !ok {
-		return "", res, false
-	}
-	if rel == "" {
-		if unreadableChecks(result) {
-			return "", errResult(noCheckLine), false
+// planTitle is a plan's # title, the goal of a workflow started from it
+// without one ("Build" and the file when it has none).
+func planTitle(plan, file string) string {
+	for _, l := range strings.Split(plan, "\n") {
+		if t, ok := strings.CutPrefix(strings.TrimSpace(l), "# "); ok && strings.TrimSpace(t) != "" {
+			return strings.TrimSpace(t)
 		}
-		key := "workflow " + wf.Started.Format(time.RFC3339Nano)
-		ready, note, res := reviewPlan(ctx, env, key, "the plan below (for: "+firstLine(wf.Goal, 200)+")", result, "advance to build again with the revised plan as result")
-		if !ready {
-			return "", res, false
-		}
-		if env.AutoApprove || env.Ask == nil {
-			return result, Result{}, true
-		}
-		text := "Approve this plan?"
-		if note = startChecksNote(note, wf.StartChecks, planChecks(result)); note != "" {
-			text += "\n" + note
-		}
-		approved, ans, err := askShown(env, key, result, func() (bool, string, error) {
-			ans, err := env.Ask(ctx, Question{Header: "Plan", Show: result, Text: text, Recommended: -1,
-				Options: []string{"Approve"}, Details: []string{"build it as planned"}, Other: "Change it", OtherDetail: "say what to change"})
-			return err == nil && isApprove(ans), ans, err
-		})
-		if err != nil {
-			return "", errResult("could not ask for approval: %v", err), false
-		}
-		if !approved {
-			return "", Result{Content: "The user did not approve the plan. Their answer: " + ans + "\nRevise the plan and advance again.", Display: "plan sent back", IsError: true}, false
-		}
-		return result, Result{}, true
 	}
-	abs := Resolve(env.Root, rel)
-	b, err := os.ReadFile(abs)
-	if err != nil {
-		return "", errResult("cannot read the plan: %v", err), false
-	}
-	plan := string(b)
-	if unreadableChecks(plan) {
-		return "", errResult(noCheckLine), false
-	}
-	s.mu.Lock()
-	s.Workflow.PlanFile = rel
-	s.mu.Unlock()
-	if env.Approvals.Approved(abs) {
-		return plan, Result{}, true
-	}
-	// The key is the file, as for approve_plan and start with plan_file, so
-	// the review rounds are shared and follow the file's own content.
-	// A plan a review found something in, or the user sent back, has been
-	// changed since: the result's first line says how.
-	rv := s.planReview(rel)
-	revised := rv.lastSum != "" || rv.shown != ""
-	ready, note, res := reviewPlan(ctx, env, rel, "the plan file "+rel, plan, "advance to build again with plan_file")
-	if !ready {
-		return "", res, false
-	}
-	note = startChecksNote(note, wf.StartChecks, planChecks(plan))
-	if r := strings.TrimSpace(result); revised && strings.Contains(r, "\n") {
-		if note != "" {
-			note += "\n"
-		}
-		note += "What changed since the review: " + firstLine(r, 200)
-	}
-	approved, ans, err := askShown(env, rel, plan, func() (bool, string, error) { return askApproval(ctx, env, abs, note) })
-	if err != nil {
-		return "", errResult("could not ask for approval: %v", err), false
-	}
-	if !approved {
-		return "", Result{Content: "The user did not approve the plan. Their answer: " + ans + "\nChange the plan file as they say, then advance to build again with plan_file.", Display: "plan sent back", IsError: true}, false
-	}
-	return plan, Result{}, true
+	return "Build " + file
 }
 
 // endAfterFixRounds ends a workflow whose checks still fail once its three
@@ -480,6 +370,9 @@ func endAfterFixRounds(env *Env, wf *Workflow, result string) Result {
 	s.Workflow.PhaseEnd["done"] = now
 	s.Workflow.Phase = "done"
 	s.mu.Unlock()
+	if GoalOwns(s.GoalSnapshot(), wf) {
+		s.EndGoal("not_met", "the checks still fail after 3 fix rounds")
+	}
 	settleWork(env, running)
 	msg := fmt.Sprintf("Three fix rounds are used up, so Kyro has ended the workflow in %s.", in)
 	if len(names) > 0 {
@@ -539,17 +432,12 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	if len(next) == 0 || reason == "" {
 		return errResult("give the whole new list of checks and the reason a check is wrong")
 	}
-	if slices.Equal(next, wf.Checks) {
+	// now is what verify runs: the workflow's checks with the project's own
+	// (its KYRO.md list, or those found from its files) before them, so the
+	// user sees every check that would stop running.
+	now := ProjectChecks(env)
+	if slices.Equal(next, now) {
 		return errResult("that is the list the workflow already runs: nothing to approve. A check script stays as agreed; to correct one, write it under a new name and give the list naming that file")
-	}
-	if wf.Phase == "plan" {
-		// The plan is not approved yet: the user approves its checks with it.
-		s.mu.Lock()
-		s.Workflow.Checks = next
-		s.Workflow.StartChecks = append([]string(nil), next...)
-		s.mu.Unlock()
-		s.ResetProof()
-		return Result{Content: fmt.Sprintf("Checks changed (%s now). The user approves them with the plan: put them in the plan as well. The plan's Checks become the workflow's checks when the user approves it.", countText(len(next), "check", "checks")), Display: "checks changed · approved with the plan"}
 	}
 	if env.Ask == nil {
 		return errResult("the checks were agreed at the start and change only with the user's approval, which cannot be asked here: stop, and tell the user which check is wrong and why")
@@ -559,12 +447,12 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 		// work as written is put right without one (as re-approving the plan
 		// would do), never silently: the change shows as a diff with its
 		// reason and goes into the closing summary.
-		old := append([]string(nil), wf.Checks...)
+		old := now
+		plan := planChecksIn(env.Root, wf.PlanFile)
 		s.mu.Lock()
-		s.Workflow.Checks = next
-		s.Workflow.StartChecks = keptChecks(s.Workflow.StartChecks, next)
+		s.replaceChecksLocked(env.Root, next, plan)
 		s.Workflow.CheckChanges = append(s.Workflow.CheckChanges, reason+": "+strings.Join(old, " | ")+" → "+strings.Join(next, " | "))
-		s.lockCheckFilesLocked(env.Root)
+		s.goalChecksChangedLocked(old, next, s.Workflow.CheckLabels, reason)
 		s.mu.Unlock()
 		s.ResetProof()
 		return Result{
@@ -575,7 +463,7 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	var show strings.Builder
 	show.WriteString("## Now\n")
-	for _, c := range wf.Checks {
+	for _, c := range now {
 		show.WriteString("- `" + c + "`\n")
 	}
 	show.WriteString("\n## Proposed\n")
@@ -592,13 +480,37 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	if !strings.EqualFold(strings.TrimSpace(ans), "Change them") {
 		return Result{Content: "The user kept the checks. Their answer: " + ans + "\n" + NoWayAround, Display: "checks kept", IsError: true}
 	}
+	plan := planChecksIn(env.Root, wf.PlanFile)
 	s.mu.Lock()
-	s.Workflow.Checks = next
-	s.Workflow.StartChecks = keptChecks(s.Workflow.StartChecks, next)
-	s.lockCheckFilesLocked(env.Root) // the user approved these: their scripts are what is agreed now
+	s.replaceChecksLocked(env.Root, next, plan) // the user approved these: their scripts are what is agreed now
+	s.goalChecksChangedLocked(wf.Checks, next, s.Workflow.CheckLabels, reason)
 	s.mu.Unlock()
 	s.ResetProof() // what passed before does not prove the new list
 	return Result{Content: fmt.Sprintf("The user approved the new checks; every verify runs these %s from now on. Verify again.", countText(len(next), "check", "checks")), Display: "checks changed"}
+}
+
+// replaceChecksLocked makes next the workflow's whole list of checks, in
+// place of the plan's, those given at the start and the project's own,
+// and locks the scripts it runs as they are now (s.mu held). plan is the
+// plan's list as it is now.
+func (s *State) replaceChecksLocked(root string, next, plan []string) {
+	s.Workflow.Checks = append([]string(nil), next...)
+	s.Workflow.StartChecks = keptChecks(s.Workflow.StartChecks, next)
+	s.Workflow.Replaced, s.Workflow.ReplacedPlan = true, append([]string(nil), plan...)
+	s.lockCheckFilesLocked(root)
+}
+
+// planChecksIn is the checks the plan file lists now (none when it cannot
+// be read).
+func planChecksIn(root, planFile string) []string {
+	if planFile == "" {
+		return nil
+	}
+	b, err := os.ReadFile(filepath.Join(root, planFile))
+	if err != nil {
+		return nil
+	}
+	return planChecks(string(b))
 }
 
 // keptChecks are the checks given at the start that a new list keeps: one
@@ -663,10 +575,34 @@ func stopWorkflow(ctx context.Context, env *Env, args map[string]any) Result {
 			return Result{Content: "The user kept the workflow going. Their answer: " + ans + "\n" + NoWayAround, Display: "workflow kept", IsError: true}
 		}
 	}
-	names := stopWork(env, running, "the user")
+	if GoalOwns(s.GoalSnapshot(), wf) {
+		s.EndGoal("stopped", reason)
+	}
+	names, in := EndWorkflow(env, reason)
+	msg := fmt.Sprintf("The workflow is stopped in the %s phase (%s).", in, reason)
+	display := "stopped · " + in
+	if len(names) > 0 {
+		msg += " Stopped with it: " + strings.Join(names, ", ") + "."
+		display += " · " + workWord(running) + " stopped"
+	}
+	msg += " Files stay as they are: nothing was undone. Tell the user in a few lines what was done before it stopped and what was not, and do not carry on with its work unless they ask."
+	return Result{Content: msg, Display: display}
+}
+
+// EndWorkflow stops the running workflow for the user, with why: the agents
+// and jobs it started are stopped, the files stay as they are, and it is
+// kept as stopped in its phase. It names what it stopped and the phase.
+func EndWorkflow(env *Env, reason string) (names []string, in string) {
+	s := env.State
+	_, wf := s.Snapshot()
+	if wf == nil || wf.Phase == "done" {
+		return nil, ""
+	}
+	running := workflowWork(env, wf)
+	names = stopWork(env, running, "the user")
 	now := time.Now()
 	s.mu.Lock()
-	in := s.Workflow.Phase
+	in = s.Workflow.Phase
 	s.Workflow.Stopped, s.Workflow.StoppedIn = reason, in
 	if s.Workflow.PhaseEnd == nil {
 		s.Workflow.PhaseEnd = map[string]time.Time{}
@@ -676,14 +612,7 @@ func stopWorkflow(ctx context.Context, env *Env, args map[string]any) Result {
 	s.Workflow.Phase = "done"
 	s.mu.Unlock()
 	settleWork(env, running)
-	msg := fmt.Sprintf("The workflow is stopped in the %s phase (%s).", in, reason)
-	display := "stopped · " + in
-	if len(names) > 0 {
-		msg += " Stopped with it: " + strings.Join(names, ", ") + "."
-		display += " · " + workWord(running) + " stopped"
-	}
-	msg += " Files stay as they are: nothing was undone. Tell the user in a few lines what was done before it stopped and what was not, and do not carry on with its work unless they ask."
-	return Result{Content: msg, Display: display}
+	return names, in
 }
 
 // dirtyFiles lists the files of the project that have uncommitted changes
@@ -783,7 +712,7 @@ func workWord(items []BackgroundItem) string {
 }
 
 // phaseNames are the phases as people read them.
-var phaseNames = map[string]string{"plan": "Plan", "build": "Build", "review": "Review", "critique": "Critique", "fix": "Fix", "final_checks": "Final checks", "done": "Done"}
+var phaseNames = map[string]string{"build": "Build", "review": "Review", "critique": "Critique", "fix": "Fix", "final_checks": "Final checks", "done": "Done"}
 
 func phaseTitle(p string) string {
 	if n := phaseNames[p]; n != "" {
@@ -812,9 +741,9 @@ func nextCheckName(root, rel string) string {
 var changePhases = map[string]bool{"build": true, "fix": true, "done": true}
 
 // heldByPhase refuses a change to a file while the workflow is in a phase
-// that changes nothing (plan, review, critique, final_checks), and says
-// what to do instead. Plan files are the plan's own record and are not
-// held, nor are throwaway files: scratch says that real (path with its
+// that changes nothing (review, critique, final_checks), and says what to
+// do instead. Plan files are the plan's own record and are not held, nor
+// are throwaway files: scratch says that real (path with its
 // links followed) is in the scratch folder, $KYRO_TMP. linked says it is
 // there but has other names, which a write would change too: it is held,
 // and the model is told why. A locked check script is refused by real as
@@ -830,21 +759,18 @@ func heldByPhase(env *Env, path, real string, scratch, linked bool) (Result, boo
 			return errResult("%s is a check script the approved plan's checks run, and it stays as agreed. Change a check only when it tests the wrong thing, never for a comment or its wording. If it does: write the corrected check as %s, then workflow action checks with the list naming it in place of this one, and the reason (the user approves it).", rel, nextCheckName(env.Root, rel)), true
 		}
 	}
-	if wf == nil || scratch || changePhases[wf.Phase] || IsPlanFile(env.Root, path) || IsCheckFile(env.Root, path) && wf.Phase == "plan" {
+	if wf == nil || scratch || changePhases[wf.Phase] || IsPlanFile(env.Root, path) {
 		return Result{}, false
 	}
 	if linked {
 		return errResult("%s is under $KYRO_TMP but has other names (a hard link, as ln, cp -l or uv make), so a write would change those files too; copy it with cp and change the copy.", Rel(env.Root, path)), true
 	}
-	if wf.Phase == "plan" {
-		return errResult("%s is not a plan file (.kyro/plans/*.md), a check script (.kyro/checks/) or a throwaway file under $KYRO_TMP, and only those change in the plan phase. Write the change into the plan; it is made in build.", Rel(env.Root, path)), true
-	}
 	return errResult("The workflow is in the %s phase, which changes no project files (plan files and throwaway files under $KYRO_TMP are fine). Note what to change, advance to fix, then change it.", wf.Phase), true
 }
 
 // delegated reports whether a workflow's steps go to subagents: the main
-// agent plans with the user, hands each step after that to an agent in the
-// background, checks its report and stays free for the user meanwhile.
+// agent hands each step to an agent in the background, checks its report
+// and stays free for the user meanwhile.
 // Without subagents the main agent does every step itself.
 func delegated(env *Env) bool {
 	return env.Sub == "" && env.SpawnBackground != nil && env.Agents != nil && env.Agents() > 0
@@ -886,7 +812,6 @@ var soloHint = map[string]string{
 
 // phaseHint is what the model is told as each phase begins.
 var phaseHint = map[string]string{
-	"plan":         "Read what you need (read-only): the code involved, how it is called, its tests. Do not build or run prototypes, probes or measurements in this phase: decide from reading, and put what only the build can settle under Risks. Ask the user (ask_user, one question at a time) what the code and sensible defaults cannot decide; a choice the project already makes one way elsewhere (what a command prints on success, its error messages and exit codes, how items are numbered) is not open: follow it and list it under Decisions as a default. Then write the plan to .kyro/plans/<short-kebab-name>.md with: # Title; ## Goal (what will be true when it is done); ## Context (what exists today, with file:line); ## Decisions (each question asked and its answer, and each default taken from the project's own patterns); ## Changes (each file and what changes in it); ## Tests (to add or update, and what each proves: the fewest that cover each behaviour and each error once; an expected output of code that already exists comes from running it on throwaway data under $KYRO_TMP, never from guessing how it orders or prints); ## Checks (one per line as - `command`: what it proves: the project's test command and a few short commands, each failing now and passing once the work is done (try_checks shows it); a check too long for a short command, never a long one-line command with nested quotes, is a script named here as - `sh .kyro/checks/<name>.sh`: what it proves, which the builder writes first in build); ## Risks. Keep it short, a screen or two: decisions and what changes in each file, not the code itself. In this phase write only the plan file. Then advance to build with plan_file set to that file and a one-line result. Kyro has a fresh reviewer go through the file before the user sees it (do not start reviewers yourself): fix what it finds in the file and advance again. The user approves the file itself.",
 	"build":        "Make the changes in the plan, nothing more: the smallest change that does the job, in the project's style. Read each file before changing it. Write or update the tests that prove the change and run them as you go. The build is finished when the verify tool passes after your last change (the plan's checks, the project's own and the tests you added), with a screenshot when a changed file draws a screen; then advance to review. A check that cannot work as written (a typo in the command) changes only with the user's approval: fix it in the plan file and call approve_plan, or use action checks with the reason; never to make failing work pass." + fromPlan + " If a project check fails on the last commit too (try_checks where head), ask the user (ask_user) whether to fix it in this work: a project check cannot be left out of verify.",
 	"review":       "Get a fresh-eyes review: use the agent tool with role reviewer and give it the goal, the plan and the changed files. Without subagents, review the diff yourself against the plan, hunk by hunk. Change nothing in this phase: findings are fixed in fix. Then advance to critique with the findings.",
 	"critique":     "Try to break it: use the agent tool with role critic and give it what to attack and the review's findings (known and accepted, so it does not report them again); Kyro adds the workflow's goal, plan, checks and change itself. Without subagents, try it yourself: bad and huge input, edge cases, failure paths, security, speed. Change nothing in this phase. Then advance to fix with the findings of the review and the critique to fix, or to final_checks if there are none.",

@@ -3,8 +3,9 @@ package tui
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
+
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // gitBranch reads the current branch without running git. It looks in root
@@ -79,16 +80,6 @@ func headBranch(head string) string {
 }
 
 // kTokens writes a token count briefly: 950, 4.2k, 22k, 1.2M. Every figure
-// on the screen goes through it, so the same count reads the same
-// everywhere.
-func kTokens(n int) string {
-	switch {
-	case n >= 999_500:
-		return strconv.FormatFloat(float64(n)/1e6, 'f', 1, 64) + "M"
-	case n >= 9_950: // 9,950 and up would read "10.0k"
-		return strconv.Itoa((n+500)/1000) + "k"
-	case n >= 1000:
-		return strconv.FormatFloat(float64(n)/1000, 'f', 1, 64) + "k"
-	}
-	return strconv.Itoa(n)
-}
+// on the screen goes through it, the met card of a goal too, so the same
+// count reads the same everywhere.
+func kTokens(n int) string { return tools.Tokens(n) }

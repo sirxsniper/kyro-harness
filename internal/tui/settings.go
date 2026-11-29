@@ -148,6 +148,8 @@ func (m *model) cmdConfig() tea.Cmd {
 			{"Alerts", map[string]string{"": "bell and notification", "on": "bell and notification", "bell": "bell only", "off": "off"}[s.Alerts], "alerts"},
 			{"Compact when idle", idleCompactText(s), "idlecompact"},
 			{"Format after edits", map[bool]string{true: "on: the project's formatter after each edit", false: "off"}[s.FormatAfterEdit], "format"},
+			{"Review plans before approval", map[bool]string{true: "on: a fresh reviewer reads each plan first", false: "off"}[s.PlanReview], "planreview"},
+			{"Open bench results in the browser", map[bool]string{true: "on: what a bench made, then its report", false: "off: the card gives the paths"}[s.OpenBenchResults()], "benchopen"},
 			{"Wait for a silent server", fmt.Sprintf("%d min", s.IdleTimeoutSec/60), "idle"},
 			{"Updates", map[string]string{"": "tell me", "notify": "tell me", "auto": "install automatically", "off": "off"}[s.Updates], "updates"},
 		}},
@@ -409,6 +411,26 @@ func (m *model) configItem(key string) tea.Cmd {
 			return tea.Batch(m.save(), m.say("Format after edits: "+map[bool]string{true: "on", false: "off"}[s.FormatAfterEdit], "ok"), m.back())
 		}}
 		m.pick.markCurrent(func(it pickItem) bool { return it.Value == s.FormatAfterEdit })
+	case "planreview":
+		m.pick = &picker{title: "Review each plan before you are asked to approve it", items: []pickItem{
+			{"On", "a fresh reviewer reads the plan against the code first; takes a few minutes", true},
+			{"Off", "you read the plan yourself; say \"review it\" for a second opinion", false},
+		}, onPick: func(it pickItem) tea.Cmd {
+			s.PlanReview = it.Value.(bool)
+			m.a.SetPlanReview(s.PlanReview)
+			return tea.Batch(m.save(), m.say("Review plans before approval: "+map[bool]string{true: "on", false: "off"}[s.PlanReview], "ok"), m.back())
+		}}
+		m.pick.markCurrent(func(it pickItem) bool { return it.Value == s.PlanReview })
+	case "benchopen":
+		m.pick = &picker{title: "Open bench results in the browser", items: []pickItem{
+			{"On", "once a bench is judged: what it made (a page, a server Kyro starts, or the folder), then its report in a second tab", true},
+			{"Off", "nothing opens; the result card gives the paths", false},
+		}, onPick: func(it pickItem) tea.Cmd {
+			on := it.Value.(bool)
+			s.BenchOpen = &on
+			return tea.Batch(m.save(), m.say("Open bench results in the browser: "+onOff(on), "ok"), m.back())
+		}}
+		m.pick.markCurrent(func(it pickItem) bool { return it.Value == s.OpenBenchResults() })
 	case "servers":
 		return m.configServers()
 	case "mcp", "skills", "hooks":

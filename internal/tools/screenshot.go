@@ -5,12 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -74,22 +78,153 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 	if target == "" {
 		return errResult("url is required")
 	}
-	target, err := pageAddress(env.Root, target)
-	if err != nil {
-		return errResult("%v", err)
-	}
 	w, h := num(args, "width", 1280), num(args, "height", 800)
 	w, h = clamp(w, 320, 3840), clamp(h, 320, 4000)
 	wait := clamp(num(args, "wait_ms", 1500), 0, 15000)
+	shot, err := Picture(ctx, env, target, w, h, time.Duration(wait)*time.Millisecond)
+	if err != nil {
+		return errResult("%v", err)
+	}
+	note := fmt.Sprintf("screenshot of %s at %d×%d", str(args, "url"), w, h)
+	verified := env.State.RecordShot(note)
+	msg := fmt.Sprintf("Screenshot attached (%d×%d), saved at %s. Look at it and say what is right and what is wrong.", w, h, shot.Path)
+	if verified {
+		msg += " Verified: checks had already passed and the screen is now checked."
+	}
+	display := fmt.Sprintf("%d×%d", w, h) // the line above names the page
+	if len(shot.Console) > 0 {
+		msg += "\n\nPage console:\n  " + strings.Join(shot.Console, "\n  ")
+	}
+	if shot.ScriptErrors > 0 {
+		msg += "\nA script on the page failed: fix it before judging the picture."
+		display += " · " + countText(shot.ScriptErrors, "script error", "script errors")
+	}
+	return Result{Content: msg, Images: []Image{{MIME: "image/png", Data: shot.PNG, Note: note}}, Display: display}
+}
+
+// Shot is a picture of a page, with what the page wrote to its console.
+type Shot struct {
+	PNG          []byte
+	Path         string   // where the picture was saved, in the scratch folder
+	Console      []string // the first console messages, each with where it came from
+	ScriptErrors int      // how many of all of them are script errors
+}
+
+// narrowest is the narrowest window a headless browser opens: a page
+// pictured in a narrower one is still laid out this wide, then cut.
+const narrowest = 500
+
+// Picture pictures a page, an http, https or file address or a file under
+// env.Root, w by h pixels in a headless browser, given wait to settle.
+// Under the narrowest window the page is held in a frame w by h on a page
+// of its own, so it is laid out w wide from the start; a page that cannot
+// be framed so, or refuses to be, is pictured in the window as it is.
+func Picture(ctx context.Context, env *Env, target string, w, h int, wait time.Duration) (Shot, error) {
+	target, err := pageAddress(env.Root, target)
+	if err != nil {
+		return Shot{}, err
+	}
 	browser := FindBrowser()
 	if _, err := os.Stat(browser); browser == "" || err != nil {
-		return errResult("no Chrome, Chromium, Edge or Brave is installed here, so pages cannot be pictured; do not install one: say in your reply that the screen was not checked by eye")
+		return Shot{}, errors.New("no Chrome, Chromium, Edge or Brave is installed here, so pages cannot be pictured; do not install one: say in your reply that the screen was not checked by eye")
 	}
 	dir := env.TmpDir
 	if dir == "" {
 		dir = os.TempDir()
 	}
 	os.MkdirAll(dir, 0o700)
+	if w < narrowest {
+		if frame, stop := framePage(dir, target, w, h); frame != "" {
+			shot, log, err := shoot(ctx, browser, dir, frame, w, h, wait)
+			stop()
+			if err != nil {
+				return Shot{}, err
+			}
+			if !refusedFrame(log, target) {
+				shot.Console, shot.ScriptErrors = pageConsole(env, log)
+				return shot, nil
+			}
+			os.Remove(shot.Path)
+		}
+	}
+	shot, log, err := shoot(ctx, browser, dir, target, w, h, wait)
+	if err != nil {
+		return Shot{}, err
+	}
+	shot.Console, shot.ScriptErrors = pageConsole(env, log)
+	return shot, nil
+}
+
+// framePage is the address of a page that holds target in a frame w by h,
+// and what ends it, or "" when target cannot be framed so. A frame from
+// another site is laid out and timed apart from the page around it, so the
+// page is on the target's own site: a file beside other files for a file,
+// and for a page served on this machine over http a server of its own on
+// the same host, for as long as the picture takes.
+func framePage(dir, target string, w, h int) (string, func()) {
+	page := []byte(fmt.Sprintf(`<!doctype html><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden}iframe{border:0;width:%dpx;height:%dpx;display:block}</style><iframe src="%s"></iframe>`, w, h, html.EscapeString(target)))
+	u, err := url.Parse(target)
+	if err != nil {
+		return "", nil
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "file":
+		p := filepath.Join(dir, fmt.Sprintf("frame-%d.html", time.Now().UnixNano()))
+		if os.WriteFile(p, page, 0o600) != nil {
+			return "", nil
+		}
+		return fileAddress(p), func() { os.Remove(p) }
+	case "http":
+		host := u.Hostname()
+		ips := []string{host}
+		if strings.EqualFold(host, "localhost") {
+			ips = []string{"127.0.0.1", "::1"}
+		} else if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+			return "", nil
+		}
+		first, err := net.Listen("tcp", net.JoinHostPort(ips[0], "0"))
+		if err != nil {
+			return "", nil
+		}
+		port := strconv.Itoa(first.Addr().(*net.TCPAddr).Port)
+		srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+			rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+			rw.Header().Set("Cache-Control", "no-store")
+			rw.Write(page)
+		})}
+		go srv.Serve(first)
+		for _, ip := range ips[1:] {
+			if l, err := net.Listen("tcp", net.JoinHostPort(ip, port)); err == nil {
+				go srv.Serve(l)
+			}
+		}
+		return "http://" + net.JoinHostPort(host, port) + "/", func() { srv.Close() }
+	}
+	return "", nil
+}
+
+// refusedFrame reports whether the browser's log says target refused to be
+// shown in a frame (X-Frame-Options, or a frame-ancestors policy); a frame
+// the page holds itself that refuses is the page's own matter.
+func refusedFrame(log, target string) bool {
+	u, err := url.Parse(target)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	origin := u.Scheme + "://" + u.Host
+	for _, l := range strings.Split(log, "\n") {
+		for _, says := range []string{"Refused to display '", "Refused to frame '"} {
+			if _, rest, ok := strings.Cut(l, says); ok && (strings.HasPrefix(rest, origin+"/") || strings.HasPrefix(rest, origin+"'")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// shoot runs the browser once on address with a w by h window, and gives
+// the picture and the browser's log.
+func shoot(ctx context.Context, browser, dir, address string, w, h int, wait time.Duration) (Shot, string, error) {
 	out := filepath.Join(dir, fmt.Sprintf("shot-%d.png", time.Now().UnixNano()))
 	profile, _ := os.MkdirTemp(dir, "browser-")
 	defer os.RemoveAll(profile)
@@ -97,8 +232,8 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 	defer cancel()
 	cmd := exec.CommandContext(cctx, browser, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
 		"--no-default-browser-check", "--user-data-dir="+profile,
-		fmt.Sprintf("--window-size=%d,%d", w, h), fmt.Sprintf("--virtual-time-budget=%d", wait),
-		"--enable-logging=stderr", "--v=0", "--screenshot="+out, "--", target)
+		fmt.Sprintf("--window-size=%d,%d", w, h), fmt.Sprintf("--virtual-time-budget=%d", wait.Milliseconds()),
+		"--enable-logging=stderr", "--v=0", "--screenshot="+out, "--", address)
 	if runtime.GOOS == "linux" {
 		cmd.Args = append(cmd.Args[:1], append([]string{"--no-sandbox"}, cmd.Args[1:]...)...)
 	}
@@ -122,28 +257,22 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 		if errors.Is(cctx.Err(), context.DeadlineExceeded) {
 			msg = "the page took more than 45 seconds"
 		}
-		return errResult("screenshot failed: %v %s", err, firstLine(msg, 200))
+		return Shot{}, "", fmt.Errorf("screenshot failed: %v %s", err, firstLine(msg, 200))
 	}
 	b, err := os.ReadFile(out)
 	if err != nil {
-		return errResult("screenshot failed: no picture was written")
+		return Shot{}, "", errors.New("screenshot failed: no picture was written")
 	}
-	note := fmt.Sprintf("screenshot of %s at %d×%d", str(args, "url"), w, h)
-	verified := env.State.RecordShot(note)
-	msg := fmt.Sprintf("Screenshot attached (%d×%d), saved at %s. Look at it and say what is right and what is wrong.", w, h, out)
-	if verified {
-		msg += " Verified: checks had already passed and the screen is now checked."
+	return Shot{PNG: b, Path: out}, log, nil
+}
+
+// fileAddress is the file address of a local path, on every system.
+func fileAddress(p string) string {
+	s := filepath.ToSlash(p)
+	if !strings.HasPrefix(s, "/") {
+		s = "/" + s // C:/x is /C:/x
 	}
-	display := fmt.Sprintf("%d×%d", w, h) // the line above names the page
-	lines, failed := pageConsole(env, log)
-	if len(lines) > 0 {
-		msg += "\n\nPage console:\n  " + strings.Join(lines, "\n  ")
-	}
-	if failed > 0 {
-		msg += "\nA script on the page failed: fix it before judging the picture."
-		display += " · " + countText(failed, "script error", "script errors")
-	}
-	return Result{Content: msg, Images: []Image{{MIME: "image/png", Data: b, Note: note}}, Display: display}
+	return (&url.URL{Scheme: "file", Path: s}).String()
 }
 
 // pageAddress is the address the browser is given for a screenshot: an

@@ -130,7 +130,7 @@ func TestPermissionBoxListsTheChecks(t *testing.T) {
 	m := fullModel(t, 160, 45)
 	checks := []any{"python3 -m unittest -q", "sh .kyro/checks/tags.sh", `rm -f "$NOTES_FILE" && python3 notes.py list`, "ruff check .", "python3 -m notes tag 1 work"}
 	askPerm(m, agent.PermissionRequest{Tool: "workflow", Summary: "start Add tags", Sub: "builder",
-		Args:    map[string]any{"action": "start", "goal": "Add tags to notes: tag, untag and list --tag", "checks": checks},
+		Args:    map[string]any{"action": "start", "goal": "Add tags to notes: tag, untag and list --tag", "plan_file": ".kyro/plans/notes-tags.md", "checks": checks},
 		Verdict: permission.Verdict{Decision: permission.AskUser, Category: permission.CatDelete, Reason: "deletes files", Detail: `rm -f "$NOTES_FILE"`}})
 	v := ansi.Strip(m.View())
 	for _, want := range []string{"Kyro wants to run these checks (for the builder)", "goal  Add tags to notes: tag, untag and list --tag",
@@ -341,10 +341,11 @@ func TestPgUpScrollsBehindAnOpenBox(t *testing.T) {
 }
 
 // Esc on the plan approval sends the plan back, and the hint says so; on
-// the checks it keeps them.
+// the checks it keeps them, and on a goal's criteria it leaves them
+// unagreed.
 func TestAskHintSaysWhatEscDoes(t *testing.T) {
 	m := fullModel(t, 120, 40)
-	for header, want := range map[string]string{"Plan": "esc sends it back unanswered", "Checks": "esc keeps them", "Workflow": "esc skip"} {
+	for header, want := range map[string]string{"Plan": "esc sends it back unanswered", "Checks": "esc keeps them", "Goal": "esc leaves them unagreed", "Workflow": "esc skip"} {
 		reply := make(chan string, 1)
 		m.Update(askMsg{q: tools.Question{Header: header, Text: "Approve?", Options: []string{"Approve", "Change it"}, Recommended: 0}, reply: reply})
 		if v := ansi.Strip(m.View()); !strings.Contains(v, want) {

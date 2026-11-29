@@ -73,6 +73,9 @@ type Question struct {
 	Other, OtherDetail string
 }
 
+// NoAnswer is what a question closed unanswered (Esc on the screen) answers.
+const NoAnswer = "(the user did not answer; use a sensible default and say which)"
+
 // Env is what tools get to work with.
 type Env struct {
 	Root        string
@@ -94,6 +97,15 @@ type Env struct {
 	AutoApprove bool
 	// Approvals records which plan files the user approved (nil: none kept).
 	Approvals *Approvals
+	// PlanReview has a fresh reviewer go through each plan before the user
+	// is asked to approve it (the plan_review setting).
+	PlanReview bool
+	// PlanSteps is how to plan the work what: the /plan command's steps,
+	// for a workflow asked for before its plan; nil where there are none.
+	PlanSteps func(what string) string
+	// LiftLimits ends the limits of the work command running this turn,
+	// once the user approved its plan to be built now; nil where none hold.
+	LiftLimits func()
 
 	// Code intelligence from language servers; each is nil when there is none.
 	// Diagnose sends a changed file to its server and returns the problems
@@ -275,8 +287,9 @@ type Todo struct {
 	Ended   time.Time `json:"-"`      // when it was completed
 }
 
-// Phase names of a workflow, in order. done is where it ends, not a step.
-var Phases = []string{"plan", "build", "review", "critique", "fix", "final_checks", "done"}
+// Phase names of a workflow, in order: it builds an approved plan. done
+// is where it ends, not a step.
+var Phases = []string{"build", "review", "critique", "fix", "final_checks", "done"}
 
 // Workflow is a running workflow.
 type Workflow struct {
@@ -305,6 +318,12 @@ type Workflow struct {
 	// StartChecks are the checks given when it started, kept apart from
 	// those a plan adds.
 	StartChecks []string
+	// Replaced says the user approved a new list of checks: it is the whole
+	// list from then on, the plan's and the project's own checks with it.
+	// ReplacedPlan is the plan's list when it was replaced, so approving
+	// the same plan again does not bring the old checks back.
+	Replaced     bool
+	ReplacedPlan []string
 }
 
 type stamp struct {
@@ -325,7 +344,8 @@ type State struct {
 	planReviews  map[string]*planReview
 	checkProof   string
 	shotProof    string
-	Goal         string
+	Goal         *Goal // the goal of /goal (nil: none)
+	tokens       func() int64
 	lastChange   time.Time
 	testsOK      time.Time
 	shotAt       time.Time

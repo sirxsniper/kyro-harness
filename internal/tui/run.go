@@ -107,6 +107,7 @@ func Run(b *Bridge, o Options) error {
 	}()
 	_, err := p.Run()
 	close(done)
+	m.endBench()
 	if err == nil {
 		// The terminal gets a line to find the session again, in both
 		// layouts.

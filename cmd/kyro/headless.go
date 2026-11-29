@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -10,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -70,6 +72,11 @@ func (h *headlessUI) Event(e agent.Event) {
 		if !h.quiet && e.Text != "" {
 			fmt.Fprintf(os.Stderr, "  · %s\n", e.Text)
 		}
+	case agent.EvGoal:
+		// A long goal says each turn it takes, so it never looks stuck.
+		if !h.quiet {
+			fmt.Fprintf(os.Stderr, "  · %s\n", e.Text)
+		}
 	}
 }
 
@@ -113,19 +120,17 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 			fmt.Fprintf(os.Stderr, "  ! %s\n", n)
 		}
 	}
-	var err error
-	if name, args, _ := strings.Cut(strings.TrimPrefix(prompt, "/"), " "); strings.HasPrefix(prompt, "/") && cfg.Commands[name] != nil {
-		err = a.RunCommand(ctx, cfg.Commands[name], args)
-		if ui.last == "" {
-			msgs := a.Messages()
-			if n := len(msgs); n > 0 {
-				if s, ok := msgs[n-1].Content.(string); ok {
-					ui.last = s
-				}
+	t := runTask(ctx, a, cfg.Commands, prompt)
+	err := t.err
+	if t.reply != "" {
+		ui.last = t.reply
+	} else if t.command && ui.last == "" {
+		msgs := a.Messages()
+		if n := len(msgs); n > 0 {
+			if s, ok := msgs[n-1].Content.(string); ok {
+				ui.last = s
 			}
 		}
-	} else {
-		err = a.Run(ctx, prompt)
 	}
 	if asJSON {
 		st := a.Stats()
@@ -157,12 +162,15 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		if ui.limit != "" {
 			out["weekly_limit"] = ui.limit
 		}
+		if g := goalJSON(a.State().GoalSnapshot()); g != nil {
+			out["goal"] = g
+		}
 		b, _ := json.MarshalIndent(out, "", "  ")
 		fmt.Println(string(b))
 		if err != nil {
 			return &exitCode{code: 1, err: err, reported: true}
 		}
-		return runEnd(a, ui.limit)
+		return runEnd(a, ui.limit, t.goal)
 	}
 	if ui.last != "" {
 		fmt.Println(ui.last)
@@ -170,8 +178,10 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	if err != nil {
 		return err
 	}
-	end := runEnd(a, ui.limit)
+	end := runEnd(a, ui.limit, t.goal)
 	switch {
+	case end != nil && end.(*exitCode).code == 4:
+		fmt.Fprintln(os.Stderr, "  ! Goal not met: "+goalWhy(a.State().GoalSnapshot()))
 	case end != nil && end.(*exitCode).code == 2:
 		fmt.Fprintln(os.Stderr, "  ! Checks failing: the project's checks did not pass after the last change")
 	case end == nil && a.State().Unverified():
@@ -182,14 +192,143 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 
 // runEnd is how a finished one-task run ends, the same for text, json and
 // stream-json: exit code 3 when the server refused it for the weekly limit,
-// 2 when the project's checks fail after the last change, else nil. kyro
-// exits with the code after everything is stopped.
-func runEnd(a *agent.Agent, limit string) error {
+// 4 when the run worked on a goal (goal) that is not met at its end, 2 when
+// the project's checks fail after the last change, else nil. kyro exits
+// with the code after everything is stopped.
+func runEnd(a *agent.Agent, limit string, goal bool) error {
 	if w := a.Week(); limit != "" && w != nil && w.State == "closed" {
 		return &exitCode{code: 3, reported: true}
+	}
+	if g := a.State().GoalSnapshot(); goal && g != nil && g.Status != "met" {
+		return &exitCode{code: 4, reported: true}
 	}
 	if a.State().Unverified() && a.HasChecks() {
 		return &exitCode{code: 2, reported: true}
 	}
 	return nil
+}
+
+// task is how a one-task run went: its error, a reply Kyro gave itself (a
+// /goal command of its own), whether it ran a work command, and whether it
+// worked on a goal.
+type task struct {
+	err     error
+	reply   string
+	command bool
+	goal    bool
+}
+
+// runTask runs the prompt of a one-task run: a work command, /goal's own
+// commands (kyro -c -p "/goal resume" carries a paused goal on), or a
+// message. A goal kept active from before carries on after a message, and
+// so does one the run agreed; the words that only read or hold a goal
+// (status, pause, clear) do not work on it, so they never end a run with
+// code 4. No one is asked before a new goal replaces one still set: the run
+// says it replaced it.
+func runTask(ctx context.Context, a *agent.Agent, cmds map[string]*commands.Command, prompt string) task {
+	before := a.State().GoalSnapshot()
+	t := task{goal: before != nil && before.Status == "active"}
+	worked := func() { t.goal = t.goal || goalBegan(before, a.State().GoalSnapshot()) }
+	name, args, _ := strings.Cut(strings.TrimPrefix(prompt, "/"), " ")
+	c := cmds[name]
+	if !strings.HasPrefix(prompt, "/") || c == nil {
+		t.err = a.Run(ctx, prompt)
+		worked()
+		return t
+	}
+	t.command = true
+	if name != "goal" {
+		t.err = a.RunCommand(ctx, c, args)
+		worked()
+		return t
+	}
+	word, own := agent.GoalWord(args)
+	switch {
+	case strings.TrimSpace(args) == "" && before != nil && !before.Over():
+		word, own = "status", true
+	case !own:
+		if no := tools.GoalTooLongRefusal(args); no != "" {
+			t.err = errors.New(no)
+			return t
+		}
+		if _, wf := a.State().Snapshot(); tools.OtherWork(before, wf) {
+			t.err = errors.New(tools.OtherWorkRefusal(wf, "set a goal"))
+			return t
+		}
+		if before != nil && (before.Status == "active" || before.Status == "paused" || before.Status == "blocked") {
+			a.Notice("Replaced the goal: "+tools.FullStop(before.Words()), "info")
+		}
+		t.goal = strings.TrimSpace(args) != ""
+		t.err = a.RunCommand(ctx, c, args)
+		worked()
+		return t
+	}
+	t.goal = false
+	switch word {
+	case "resume":
+		_, wf := a.State().Snapshot()
+		if no := agent.GoalResumeRefusal(before, wf, false); no != "" {
+			t.err = errors.New(no)
+			return t
+		}
+		t.goal = true
+		t.err = a.ResumeGoal(ctx)
+	case "pause":
+		if !a.PauseGoal("you paused it") {
+			t.reply = "No goal is running."
+			return t
+		}
+		t.reply = "Goal paused: you paused it. /goal resume carries it on; /goal clear ends it."
+	case "clear":
+		text, flow := a.ClearGoal()
+		switch {
+		case text == "":
+			t.reply = "No goal is set."
+		case flow:
+			a.StopWorkflow("the user cleared the goal")
+			t.reply = "Goal cleared: " + tools.FullStop(text) + " Its workflow stopped; the files stay as they are."
+		default:
+			t.reply = "Goal cleared: " + tools.FullStop(text)
+		}
+	default:
+		t.reply = agent.GoalSummary(before)
+	}
+	return t
+}
+
+// goalBegan reports whether a run set a goal working: after it, a goal is
+// agreed that was not before it (none was set, the one set was still being
+// agreed, or it is another goal).
+func goalBegan(before, after *tools.Goal) bool {
+	return after != nil && after.Status != "agreeing" && (before == nil || before.Status == "agreeing" || !after.Set.Equal(before.Set))
+}
+
+// goalWhy is why a goal is not met, for the line a run ends with.
+func goalWhy(g *tools.Goal) string {
+	switch {
+	case g == nil:
+		return "no goal is set"
+	case g.Status == "agreeing":
+		return "its criteria were not agreed"
+	case g.Why != "":
+		return g.Why
+	}
+	return strings.ReplaceAll(g.Status, "_", " ")
+}
+
+// goalJSON is a goal as the JSON output gives it (nil for none).
+func goalJSON(g *tools.Goal) map[string]any {
+	if g == nil {
+		return nil
+	}
+	crit := []map[string]any{}
+	for _, c := range g.Criteria {
+		result := "not_run"
+		if c.Now != "" {
+			result = c.Now
+		}
+		crit = append(crit, map[string]any{"check": c.Check, "proves": c.Proves, "result": result})
+	}
+	return map[string]any{"text": g.Text, "status": g.Status, "why": g.Why, "criteria": crit, "turns": g.Turns,
+		"automatic_turns": g.AutoTotal, "tokens": g.TokensSpent, "seconds": int(g.Took().Seconds())}
 }

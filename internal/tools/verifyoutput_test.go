@@ -78,7 +78,7 @@ func TestChecksMustBeAList(t *testing.T) {
 	if !r.IsError || !strings.Contains(r.Content, "checks must be a list") || env.State.WorkflowActive() {
 		t.Fatalf("start refuses checks that are not a list: %+v", r)
 	}
-	run(t, env, wf, map[string]any{"action": "start", "goal": "g", "checks": []any{"true"}})
+	startBuild(t, env, map[string]any{"goal": "g", "checks": []any{"true"}})
 	r = run(t, env, wf, map[string]any{"action": "checks", "checks": "go vet ./...", "reason": "typo"})
 	if _, w := env.State.Snapshot(); !r.IsError || !strings.Contains(r.Content, "checks must be a list") || strings.Join(w.Checks, "|") != "true" {
 		t.Fatalf("checks refuses a list that is not one: %+v", r)
@@ -107,10 +107,9 @@ func TestChangedCheckScriptGitHint(t *testing.T) {
 			}
 			gitIn(t, env.Root, "commit", "-q", "-m", "one")
 		}
-		run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g", "checks": []any{check}})
 		os.MkdirAll(filepath.Join(env.Root, ".kyro", "checks"), 0o755)
 		os.WriteFile(filepath.Join(env.Root, script), []byte("true\n"), 0o644) // as agreed with the plan
-		toBuildWith(t, env, "# P\n## Checks\n- `"+check+"`: it works\n")
+		startFrom(t, env, "p.md", "# P\n## Checks\n- `"+check+"`: it works\n", nil)
 		os.WriteFile(filepath.Join(env.Root, script), []byte("exit 0\n"), 0o644) // changed behind the plan's back
 		return env
 	}

@@ -13,7 +13,8 @@ func TestCheckListIsWhatTheCheckerJudges(t *testing.T) {
 		args map[string]any
 		want []string
 	}{
-		{"workflow", map[string]any{"action": "start", "goal": "tags", "checks": checks}, want},
+		{"workflow", map[string]any{"action": "start", "goal": "tags", "plan_file": ".kyro/plans/tags.md", "checks": checks}, want},
+		{"workflow", map[string]any{"action": "start", "goal": "tags", "checks": checks}, nil},
 		{"workflow", map[string]any{"action": "checks", "checks": checks}, want},
 		{"workflow", map[string]any{"action": "advance", "checks": checks}, nil},
 		{"verify", map[string]any{"checks": checks}, want},

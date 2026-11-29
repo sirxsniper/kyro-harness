@@ -12,14 +12,7 @@ func TestWorkflowAdvanceWithoutAPhase(t *testing.T) {
 	env.AutoApprove = true
 	env.Checks = []string{"true"}
 	wf := WorkflowTool{}
-	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
-	advance := map[string]any{"action": "advance", "result": "the plan"}
-	if r := run(t, env, wf, advance); !r.IsError || !strings.Contains(r.Content, "Before the user sees the plan, review the plan below") {
-		t.Fatalf("no phase from plan reaches the plan review: %s", r.Content)
-	}
-	if r := run(t, env, wf, advance); r.IsError || !strings.HasPrefix(r.Content, "Now in build.") {
-		t.Fatalf("and then build: %s", r.Content)
-	}
+	startBuild(t, env, map[string]any{"goal": "g"})
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
 	run(t, env, Verify{}, nil)
 	for _, next := range []string{"review", "critique"} {
@@ -30,7 +23,7 @@ func TestWorkflowAdvanceWithoutAPhase(t *testing.T) {
 	if r := run(t, env, wf, map[string]any{"action": "advance", "result": "no findings"}); !r.IsError || !strings.Contains(r.Content, "fix or final_checks") {
 		t.Fatalf("two phases can follow the critique: %s", r.Content)
 	}
-	if r := run(t, env, wf, map[string]any{"action": "bogus"}); !r.IsError || r.Content != "action must be start, advance, status, checks or stop" {
+	if r := run(t, env, wf, map[string]any{"action": "bogus"}); !r.IsError || r.Content != "action must be start, advance, status, checks, stop, agree or blocked" {
 		t.Fatalf("every action is named: %s", r.Content)
 	}
 	if d := wf.Description(); !strings.Contains(d, "checks with checks and reason changes the checks, with the user's approval") {

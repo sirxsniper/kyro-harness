@@ -869,13 +869,19 @@ func (c *Checker) Pattern(tool string, args map[string]any) string {
 // checkLines are the shell lines a verify or workflow call gives to run:
 // verify's checks, and the checks a workflow start or a change of checks
 // sets (every later verify runs those). verify with no checks of its own
-// runs the project's checks only and stays a helper.
+// runs the project's checks only and stays a helper. A workflow start with
+// no plan file runs nothing (it answers with the steps to plan first), so it
+// stays a helper too.
 func checkLines(name string, args map[string]any) []string {
 	switch name {
 	case "verify":
 	case "workflow":
 		switch strings.TrimSpace(argString(args, "action")) {
-		case "start", "checks":
+		case "start":
+			if strings.TrimSpace(argString(args, "plan_file")) == "" {
+				return nil
+			}
+		case "checks":
 		default:
 			return nil
 		}

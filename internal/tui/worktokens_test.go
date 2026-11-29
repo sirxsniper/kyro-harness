@@ -42,7 +42,7 @@ func TestWorkViewTokensReadAsEverywhere(t *testing.T) {
 	}
 	now := time.Now()
 	a.State().Workflow = &tools.Workflow{Goal: "Add tags to notes", Phase: "build", Started: now.Add(-time.Minute),
-		PhaseStart: map[string]time.Time{"plan": now.Add(-time.Minute), "build": now}, PhaseEnd: map[string]time.Time{"plan": now}}
+		PhaseStart: map[string]time.Time{"build": now}, PhaseEnd: map[string]time.Time{}}
 	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
 	m.width, m.height = 120, 40
 	m.work = &workView{}

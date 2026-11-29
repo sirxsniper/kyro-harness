@@ -307,7 +307,7 @@ func TestShotsWorkflow(t *testing.T) {
 	m.emit(func(w int) string { return renderUser("Use a workflow: add tags to notes.", w) })
 	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "write_file", Summary: ".kyro/plans/notes-tags.md", Display: ".kyro/plans/notes-tags.md · 40 lines", Diff: "+1 # Plan: tags for notes\n+2 \n+3 ## Goal\n+4 `notes tag N WORD` adds the tag WORD to the note shown as N by `list`, and `untag` takes it off again; both keep the other tags in their order."})
 	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "todo_write", Summary: "task list", Display: "0 of 3 done", Output: "Tasks:\n[>] Add tags to the store\n[ ] Add the CLI commands\n[ ] Run the tests"})
-	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "workflow", Summary: "→ build", Display: "plan → build"})
+	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "workflow", Summary: "start", Display: "build · .kyro/plans/notes-tags.md"})
 	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "edit", Summary: "notes/store.py", Display: "notes/store.py · +7 -3", Diff: shotEditDiff})
 	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "workflow", Summary: "→ done", Display: "final_checks → done · " + tools.Took(9*time.Minute+52*time.Second)})
 	shotReply(m, "Tags work: `tag`, `untag` and `list --tag`, with 31 tests.")

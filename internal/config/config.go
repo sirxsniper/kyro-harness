@@ -62,6 +62,9 @@ type Settings struct {
 	// (gofmt, ruff, prettier...; off by default). Formatters sets the user's
 	// own for an extension: {".py": "black -q {file}"}.
 	FormatAfterEdit bool `json:"format_after_edit,omitempty"`
+	// PlanReview has a fresh reviewer go through each plan before you are
+	// asked to approve it (off by default: you read the plan yourself).
+	PlanReview bool `json:"plan_review,omitempty"`
 	// MCPTools: whether MCP tools are in the model's list: "auto" (default:
 	// listed while few, else found on demand), "direct" or "on_demand".
 	MCPTools   string            `json:"mcp_tools,omitempty"`
@@ -108,11 +111,21 @@ type Settings struct {
 	// of the context. Default 10 minutes and 15%; 0 minutes turns it off.
 	IdleCompactMinutes *int `json:"idle_compact_minutes,omitempty"`
 	IdleCompactPercent int  `json:"idle_compact_percent,omitempty"`
+	// BenchOpen opens what a /bench run made, and its report, in the
+	// browser once it is judged (on by default).
+	BenchOpen *bool `json:"bench_open_browser,omitempty"`
+	// GoalTurns is how many automatic turns a goal may take before it
+	// pauses (default 20; 0: Kyro never starts one itself).
+	GoalTurns *int `json:"goal_turns,omitempty"`
 
 	// synced is each setting as this process last read or wrote it, to
 	// tell on Save what it changed itself (nil: never loaded or saved).
 	synced map[string]json.RawMessage
 }
+
+// OpenBenchResults reports whether a bench's result and report open in
+// the browser when it has been judged.
+func (s *Settings) OpenBenchResults() bool { return s == nil || s.BenchOpen == nil || *s.BenchOpen }
 
 // IdleCompact returns when to compact a quiet conversation: after minutes
 // (0: never) once it fills percent of the context.

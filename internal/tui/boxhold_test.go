@@ -157,7 +157,7 @@ func TestCtrlCReachesAHoldingBox(t *testing.T) {
 	typeAt(m, c, " the 2", gap)
 	select {
 	case got := <-ans:
-		if got != noAnswer {
+		if got != tools.NoAnswer {
 			t.Fatalf("ctrl+c leaves the question unanswered: %q", got)
 		}
 	default:
@@ -175,7 +175,7 @@ func TestCtrlCReachesAHoldingBox(t *testing.T) {
 	m.ask.shown = c.now()
 	c.add(100 * time.Millisecond)
 	m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
-	if got := <-ans; got != noAnswer || !cancelled || !m.stopping || m.ask != nil {
+	if got := <-ans; got != tools.NoAnswer || !cancelled || !m.stopping || m.ask != nil {
 		t.Fatalf("ctrl+c on a question during a turn stops it: %q cancelled=%v stopping=%v", got, cancelled, m.stopping)
 	}
 }

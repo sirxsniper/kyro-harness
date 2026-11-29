@@ -27,23 +27,14 @@ func workflowBrief(ctx context.Context, env *Env) string {
 	b.WriteString("\n\n[Kyro] The workflow this step belongs to:\n- Goal: " + oneLine(wf.Goal) + "\n")
 	if wf.PlanFile != "" {
 		b.WriteString("- The approved plan: " + wf.PlanFile + " (read it)\n")
-	} else if p := wf.Results["plan"]; p != "" {
-		p, _ = Cap(strings.TrimSpace(p), 12000)
-		b.WriteString("- The plan, as approved:\n" + p + "\n")
 	}
 	if len(wf.Checks) > 0 {
 		b.WriteString("- The checks every verify runs:\n")
 		for _, c := range wf.Checks {
 			b.WriteString("  - `" + c + "`\n")
 		}
-		var missing []string
-		for _, p := range checkFilesIn(wf.Checks) {
-			if _, err := os.Stat(filepath.Join(env.Root, p)); err != nil {
-				missing = append(missing, p)
-			}
-		}
-		if len(missing) > 0 && wf.Phase == "build" {
-			b.WriteString("- Write these check scripts first, as the plan's Checks say: " + strings.Join(missing, ", ") + ". Each exits 0 only when what it checks holds, makes its temporary files with d=$(TMPDIR=\"${KYRO_TMP:-/tmp}\" mktemp -d) and removes them with trap 'rm -rf \"$d\"' EXIT, so a failing run leaves nothing behind. Once the build ends they are locked.\n")
+		if missing := missingCheckScripts(env.Root, wf.Checks); len(missing) > 0 && wf.Phase == "build" {
+			b.WriteString("- " + writeScripts(missing) + "\n")
 		}
 	}
 	change := changeLine(ctx, env, wf)
@@ -61,6 +52,30 @@ func workflowBrief(ctx context.Context, env *Env) string {
 		b.WriteString("- The change so far: git status and git diff in the project.\n")
 	}
 	return b.String()
+}
+
+// missingCheckScripts lists the scripts the checks run that are not
+// written yet: the builder writes them first in build.
+func missingCheckScripts(root string, checks []string) []string {
+	var missing []string
+	for _, p := range checkFilesIn(checks) {
+		if _, err := os.Stat(filepath.Join(root, p)); err != nil {
+			missing = append(missing, p)
+		}
+	}
+	return missing
+}
+
+// scriptsFirst asks for the check scripts the plan names that are missing,
+// and says how each is written.
+func scriptsFirst(missing []string) string {
+	return "Write these check scripts first, as the plan's Checks say: " + strings.Join(missing, ", ") + ". Each exits 0 only when what it checks holds, makes its temporary files with d=$(TMPDIR=\"${KYRO_TMP:-/tmp}\" mktemp -d) and removes them with trap 'rm -rf \"$d\"' EXIT, so a failing run leaves nothing behind."
+}
+
+// writeScripts asks a workflow for the check scripts the plan names that
+// are missing.
+func writeScripts(missing []string) string {
+	return scriptsFirst(missing) + " Once the build ends they are locked."
 }
 
 // changeLine says where a step agent finds exactly what the workflow has
@@ -343,18 +358,14 @@ func (AgentTool) Run(ctx context.Context, env *Env, args map[string]any) Result 
 			}
 		}
 	}
-	if role == "reviewer" || role == "critic" {
-		// Kyro has the plan reviewed itself, before the user sees it.
-		planning := env.Command == "plan"
-		if _, wf := env.State.Snapshot(); wf != nil && wf.Phase == "plan" {
-			planning = true
-		}
-		if planning {
-			again := "call approve_plan"
-			if env.Command != "plan" {
-				again = "advance to build with plan_file set to the plan you wrote"
-			}
-			return Result{Content: "Not started: Kyro reviews the plan itself. When the plan is written, " + again + ": a fresh reviewer goes through it then, and you get its findings to fix. A plan is not critiqued: the critic comes after the build. Do not start reviewers or critics for the plan yourself.", Display: "Kyro reviews the plan itself", IsError: true}
+	if env.Command == "plan" {
+		// A plan is not critiqued: the critic comes after the build. With
+		// plan_review on, Kyro has the plan reviewed itself.
+		switch {
+		case role == "critic":
+			return Result{Content: "Not started: a plan is not critiqued; the critic comes after the build. Do not start a critic for the plan.", Display: "a plan is not critiqued", IsError: true}
+		case role == "reviewer" && env.PlanReview:
+			return Result{Content: "Not started: Kyro reviews the plan itself. When the plan is written, call approve_plan: a fresh reviewer goes through it then, and you get its findings to fix. Do not start reviewers for the plan yourself.", Display: "Kyro reviews the plan itself", IsError: true}
 		}
 	}
 	background := boolean(args, "background")

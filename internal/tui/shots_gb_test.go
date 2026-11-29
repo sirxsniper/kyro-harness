@@ -78,7 +78,7 @@ func TestRenderBoxScenes(t *testing.T) {
 		})
 		scene("perm-checks", w, h, func(m *model) {
 			askPerm(m, agent.PermissionRequest{Tool: "workflow", Summary: "start Add tags to notes",
-				Args: map[string]any{"action": "start", "goal": "Add tags to notes: tag, untag and list --tag, stored with each note",
+				Args: map[string]any{"action": "start", "goal": "Add tags to notes: tag, untag and list --tag, stored with each note", "plan_file": ".kyro/plans/notes-tags.md",
 					"checks": []any{"python3 -m unittest -q", "sh .kyro/checks/tags.sh", `NOTES_FILE=$(mktemp) && python3 -m notes add "buy milk" && python3 -m notes tag 1 home && python3 -m notes list --tag home | grep -q "buy milk"; rm -f "$NOTES_FILE"`, "ruff check notes"}},
 				Verdict: permission.Verdict{Decision: permission.AskUser, Category: permission.CatDelete, Reason: "deletes files", Detail: `rm -f "$NOTES_FILE"`}})
 		})

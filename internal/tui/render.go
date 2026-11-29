@@ -502,10 +502,11 @@ func toolLook(tool string) (string, lipgloss.TerminalColor) {
 func untab(s string) string { return strings.ReplaceAll(s, "\t", "    ") }
 
 // notFailure is a result the model must act on that is not a failure: a
-// plan review's findings or a review still running, and the user's own
-// choice to keep the checks or the workflow.
+// plan review's findings or a review still running, a workflow that waits
+// for its plan, and the user's own choice to keep the checks or the
+// workflow.
 func notFailure(display string) bool {
-	return strings.HasPrefix(display, "plan review") || display == "checks kept" || display == "workflow kept" || display == "verify paused for your message"
+	return strings.HasPrefix(display, "plan review") || display == "plan it first" || display == "checks kept" || display == "workflow kept" || display == "verify paused for your message"
 }
 
 // renderToolEnd prints a finished tool call with a short preview.
@@ -1301,7 +1302,7 @@ func Banner(info []string, width int) string {
 }
 
 // phaseDivider turns a workflow step into a divider across the screen:
-// "── ● Plan ── the goal ───" when it starts, "── ✓ Build ── ● Verify ───"
+// "── ● Build ── its plan ───" when it starts, "── ✓ Build ── ● Review ───"
 // as it moves on.
 func phaseDivider(display string, width int) string {
 	rule := func(left string) string {
@@ -1333,8 +1334,8 @@ func phaseDivider(display string, width int) string {
 		}
 		return rule(left)
 	}
-	if goal, ok := strings.CutPrefix(display, "plan · "); ok {
-		left := sFaint.Render("──") + " " + sAccent.Bold(true).Render("● Plan") + " " + sFaint.Render("──") + " " + sWhite.Render(truncate(goal, width/2))
+	if plan, ok := strings.CutPrefix(display, "build · "); ok {
+		left := sFaint.Render("──") + " " + sAccent.Bold(true).Render("● Build") + " " + sFaint.Render("──") + " " + sWhite.Render(truncate(plan, width/2))
 		return rule(left)
 	}
 	return ""

@@ -29,9 +29,9 @@ func TestRenderWorkflowScreen(t *testing.T) {
 	now := time.Now()
 	m.a.State().Workflow = &tools.Workflow{Goal: "Add tags to notes: tag, untag and list --tag, stored with each note", Phase: "build",
 		Started:    now.Add(-6*time.Minute - 12*time.Second),
-		PhaseStart: map[string]time.Time{"plan": now.Add(-6*time.Minute - 12*time.Second), "build": now.Add(-2*time.Minute - 40*time.Second)},
-		PhaseEnd:   map[string]time.Time{"plan": now.Add(-2*time.Minute - 41*time.Second)},
-		Results:    map[string]string{"plan": "plan approved: 6 changes, 9 checks"}}
+		PhaseStart: map[string]time.Time{"build": now.Add(-2*time.Minute - 40*time.Second)},
+		PhaseEnd:   map[string]time.Time{},
+		Results:    map[string]string{}}
 	m.addChanges([]snapshot.Change{{Path: "notes/store.py", Added: 41, Removed: 6}, {Path: "notes/cli.py", Added: 58, Removed: 3}, {Path: "test_notes.py", Added: 112}})
 	m.git = gitState{branch: "main", dirty: 3}
 	m.stats.CtxUsed, m.stats.CtxMax, m.stats.LastTPS, m.stats.CachePct = 48_300, 1_048_576, 318, 96

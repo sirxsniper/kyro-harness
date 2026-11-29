@@ -85,8 +85,20 @@ func (a *Agent) BackgroundEnded() bool { return a.bg.HasEndedOnItsOwn() }
 
 // Continue is a turn of Kyro's own after background work the main agent
 // started has ended while no turn ran: the model reads how it ended and
-// carries on with the task it was part of.
+// carries on with the task it was part of. Under an active goal, Kyro
+// carries the goal on after it; the turn does not count as one of the
+// goal's automatic turns.
 func (a *Agent) Continue(ctx context.Context) error {
+	a.lastEnd = nil
+	ran, err := a.continueTurn(ctx)
+	if !ran {
+		return nil
+	}
+	return a.goalLoop(ctx, err, false)
+}
+
+// continueTurn is Continue's turn; ran is false when nothing ended to tell.
+func (a *Agent) continueTurn(ctx context.Context) (ran bool, err error) {
 	// What ended is taken here, to word the prompt after it, and held for
 	// the turn: its notes still come first in that turn, as before.
 	a.inboxMu.Lock()
@@ -94,9 +106,9 @@ func (a *Agent) Continue(ctx context.Context) error {
 	ended := append([]tools.BackgroundItem(nil), a.held...)
 	a.inboxMu.Unlock()
 	if len(ended) == 0 {
-		return nil
+		return false, nil
 	}
-	return a.RunInput(ctx, Input{Text: "(background work ended)", Prompt: a.wakePrompt(ended)})
+	return true, a.runTurn(ctx, Input{Text: "(background work ended)", Prompt: a.wakePrompt(ended)})
 }
 
 // takeHeld returns the ended work Continue took for its turn, and empties it.

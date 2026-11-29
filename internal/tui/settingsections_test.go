@@ -45,7 +45,7 @@ func TestSettingsInSections(t *testing.T) {
 		order = append(order, it.Label)
 	}
 	if got := strings.Join(order, ", "); got != "Model, Vision model, Subagent model, Subagents at once, Reasoning effort, Context window, "+
-		"Default mode, Thinking, Alerts, Compact when idle, Format after edits, Wait for a silent server, Updates, "+
+		"Default mode, Thinking, Alerts, Compact when idle, Format after edits, Review plans before approval, Open bench results in the browser, Wait for a silent server, Updates, "+
 		"Screen layout, Theme, Colours, Status line, "+
 		"Servers and keys, Web search key (Exa), MCP servers, Skills, Hooks, Plugins, "+
 		"Permission rules, Trusted folders, Disaster block in Bypass mode" {
@@ -149,5 +149,34 @@ func TestColoursAndBackgroundRows(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if saved, err := config.Load(); err != nil || saved.Background != "" || m.backgroundChoice() != "auto" {
 		t.Fatalf("auto is saved as the default: %+v %v", saved, err)
+	}
+}
+
+// Review plans before approval is off by default; turned on, it is saved
+// as plan_review.
+func TestSettingsPlanReview(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	m := fullModel(t, 160, 45)
+	m.cmdConfig()
+	detail := ""
+	for _, it := range m.pick.items {
+		if it.Label == "Review plans before approval" {
+			detail = it.Detail
+		}
+	}
+	if detail != "off" {
+		t.Fatalf("off by default: %q", detail)
+	}
+	m.configItem("planreview")
+	if m.pick == nil || m.pick.title != "Review each plan before you are asked to approve it" || len(m.pick.items) != 2 || m.pick.items[0].Label != "On" {
+		t.Fatalf("the choice: %+v", m.pick)
+	}
+	m.pick.onPick(m.pick.items[0])
+	if !m.o.Settings.PlanReview {
+		t.Fatal("turned on")
+	}
+	s, err := config.Load()
+	if err != nil || !s.PlanReview {
+		t.Fatalf("saved: %+v %v", s, err)
 	}
 }

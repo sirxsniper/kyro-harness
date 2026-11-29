@@ -10,28 +10,34 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
-func TestWorkflowPanelShowsSixSteps(t *testing.T) {
+// A workflow builds an approved plan: the panel shows its five steps, and
+// no Plan step.
+func TestWorkflowPanelShowsFiveSteps(t *testing.T) {
 	m := thinkingModel(t)
 	m.Update(teaSize(120, 40))
 	now := time.Now()
-	wf := &tools.Workflow{Goal: "Add pin and unpin", Phase: "final_checks", Started: now.Add(-5 * time.Minute), Results: map[string]string{"plan": "Pin notes", "review": "2 findings", "critique": "no findings"},
-		PhaseStart: map[string]time.Time{"plan": now.Add(-5 * time.Minute), "build": now.Add(-4 * time.Minute), "review": now.Add(-3 * time.Minute), "critique": now.Add(-2 * time.Minute), "final_checks": now.Add(-30 * time.Second)},
-		PhaseEnd:   map[string]time.Time{"plan": now.Add(-4 * time.Minute), "build": now.Add(-3 * time.Minute), "review": now.Add(-2 * time.Minute), "critique": now.Add(-30 * time.Second)}}
+	wf := &tools.Workflow{Goal: "Add pin and unpin", Phase: "final_checks", Started: now.Add(-4 * time.Minute), Results: map[string]string{"build": "Pinned notes", "review": "2 findings", "critique": "no findings"},
+		PlanFile:   ".kyro/plans/pin.md",
+		PhaseStart: map[string]time.Time{"build": now.Add(-4 * time.Minute), "review": now.Add(-3 * time.Minute), "critique": now.Add(-2 * time.Minute), "final_checks": now.Add(-30 * time.Second)},
+		PhaseEnd:   map[string]time.Time{"build": now.Add(-3 * time.Minute), "review": now.Add(-2 * time.Minute), "critique": now.Add(-30 * time.Second)}}
 	m.running = true
 	m.activeTool = &agent.Event{Tool: "verify", Summary: "go test ./..."}
 	out := ansi.Strip(m.workflowPanel(wf))
-	for _, want := range []string{"Add pin and unpin", "✓ Plan", "✓ Build", "✓ Review", "✓ Critique", "– Fix", "nothing to fix", "Final checks", "Checks go test ./...", span(time.Minute)} {
+	for _, want := range []string{"Add pin and unpin", "✓ Build", "Pinned notes", "✓ Review", "✓ Critique", "– Fix", "nothing to fix", "Final checks", "Checks go test ./...", span(time.Minute)} {
 		if !strings.Contains(out, want) {
 			t.Errorf("%q missing:\n%s", want, out)
 		}
 	}
-	for _, old := range []string{"Verify ·", "Test", "Done", "of 8"} {
+	for _, old := range []string{"Plan", "Verify ·", "Test", "Done", "of 8"} {
 		if strings.Contains(out, old) {
 			t.Errorf("the old phase %q shows:\n%s", old, out)
 		}
 	}
-	if rows := strings.Count(out, "\n") + 1; rows != 9 {
-		t.Errorf("a title, six steps and the frame: %d rows\n%s", rows, out)
+	if rows := strings.Count(out, "\n") + 1; rows != 8 {
+		t.Errorf("a title, five steps and the frame: %d rows\n%s", rows, out)
+	}
+	if chips := ansi.Strip(phaseChips(wf, 200)); chips != "✓ Build ─ ✓ Review ─ ✓ Critique ─ – Fix ─  ● Final checks " {
+		t.Errorf("the steps on one line: %q", chips)
 	}
 	m.Update(teaSize(120, 20))
 	if short := ansi.Strip(m.workflowPanel(wf)); strings.Count(short, "\n")+1 != 4 || !strings.Contains(short, "Final checks") {
@@ -55,5 +61,20 @@ func TestSubagentStepsStayOutOfTheConversation(t *testing.T) {
 	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "read_file", Summary: "b.go", Display: "10 lines"})
 	if len(m.printed) != before+2 || m.toolCount != 1 {
 		t.Fatal("the main agent's own steps show")
+	}
+}
+
+// /help lists the workflow's phases with /build, and /plan as the plan
+// mode: no Plan step.
+func TestHelpListsTheWorkflowPhases(t *testing.T) {
+	m := frameScene(t, 160, 45, t.TempDir())
+	help := strings.Join(strings.Fields(ansi.Strip(m.helpBlock()(160))), " ")
+	for _, want := range []string{
+		"/build Build a plan from .kyro/plans/ with a workflow: build, review, critique, fix, final checks",
+		"/plan Find out what the work needs, ask you what only you decide, and write a plan to approve",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("%q missing:\n%s", want, help)
+		}
 	}
 }

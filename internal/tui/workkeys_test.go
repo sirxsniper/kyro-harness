@@ -48,8 +48,8 @@ func TestWorkViewKeysFit(t *testing.T) {
 
 	now := time.Now()
 	m.a.State().Workflow = &tools.Workflow{Goal: "Add tags", Phase: "build", Started: now.Add(-time.Minute),
-		PhaseStart: map[string]time.Time{"plan": now.Add(-time.Minute), "build": now.Add(-30 * time.Second)},
-		PhaseEnd:   map[string]time.Time{"plan": now.Add(-31 * time.Second)}}
+		PhaseStart: map[string]time.Time{"build": now.Add(-30 * time.Second)},
+		PhaseEnd:   map[string]time.Time{}}
 	m.work.sel = 0
 	for _, w := range []int{160, 80} {
 		m.Update(teaSize(w, 30))

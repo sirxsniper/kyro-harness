@@ -163,8 +163,9 @@ func (a *Agent) guideTurnStart(ctxHook func() string, text, typed string, earlie
 // correction matches a user saying an earlier attempt did not work.
 var correction = regexp.MustCompile(`(?i)\b(still (not|doesn['’]?t|isn['’]?t|broken|fails?|failing|happens?|the same|wrong)|(doesn['’]?t|does not|didn['’]?t|did not|isn['’]?t|is not|not) (work|working|fixed|fix it|solved?)|same (error|problem|issue|bug)|you (broke|missed|forgot)|not what i asked|that['’]?s (wrong|not right)|it['’]?s (wrong|broken))\b`)
 
-// guideAfterTool looks at one finished tool call.
-func (a *Agent) guideAfterTool(name string, args map[string]any, res tools.Result) {
+// guideAfterTool looks at one finished tool call; started is a workflow
+// that call started.
+func (a *Agent) guideAfterTool(name string, args map[string]any, res tools.Result, started bool) {
 	g := &a.guide
 	key := name + ":" + canonical(args)
 	h := fnv.New64a()
@@ -308,7 +309,9 @@ func (a *Agent) guideAfterTool(name string, args map[string]any, res tools.Resul
 			phase := ""
 			switch fmt.Sprint(args["action"]) {
 			case "start":
-				phase = "plan"
+				if started {
+					phase = "build" // a workflow starts at build, from its approved plan
+				}
 			case "advance":
 				// The phase reached: advance may leave it out when only
 				// one phase can come next.

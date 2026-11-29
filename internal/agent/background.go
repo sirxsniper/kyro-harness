@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -29,6 +30,24 @@ func (a *Agent) StopAllBackground() []BackgroundItem {
 			if got, err := a.bg.Stop(it.ID, "the user"); err == nil {
 				out = append(out, got)
 			}
+		}
+	}
+	return out
+}
+
+// StopAllBackgroundWait stops every running job and agent, as
+// StopAllBackground does, and waits up to timeout in all for them to end,
+// so a server one of them ran has let go of its port when it returns.
+func (a *Agent) StopAllBackgroundWait(timeout time.Duration) []BackgroundItem {
+	out := a.StopAllBackground()
+	deadline := time.Now().Add(timeout)
+	for i, it := range out {
+		left := time.Until(deadline)
+		if left <= 0 {
+			break
+		}
+		if got, _, err := a.bg.Wait(context.Background(), it.ID, left); err == nil {
+			out[i] = got
 		}
 	}
 	return out
@@ -82,9 +101,12 @@ func (a *Agent) finishNote() string {
 		names = append(names, fmt.Sprintf("agent %d (%s)", it.ID, it.Label))
 	}
 	still := "[Kyro] Still running in the background: " + strings.Join(names, ", ") + ". "
-	if a.cfg.Headless {
+	switch {
+	case a.cfg.Headless && a.state.GoalActive():
+		still += "The goal keeps this run open: finish your turn, and Kyro gives you each report as it comes."
+	case a.cfg.Headless:
 		still += "This run ends with your reply and stops them, so use jobs wait if you need their reports."
-	} else {
+	default:
 		still += "Use jobs wait to get a report now, or finish and you will be told when each ends."
 	}
 	if ended != "" {

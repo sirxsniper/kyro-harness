@@ -605,7 +605,7 @@ func (m *model) noteInBox(text string) {
 
 // workRunning says what work is still going on that quitting would stop
 // ("" for none), and how many things that is: the turn, a workflow and its
-// agents, other agents, and the jobs Kyro started.
+// agents, other agents, the jobs Kyro started and the bench.
 func (m *model) workRunning() (string, int) {
 	var agents []tools.BackgroundItem
 	var jobs []string
@@ -644,6 +644,10 @@ func (m *model) workRunning() (string, int) {
 	}
 	if len(jobs) > 0 {
 		parts = append(parts, plural1(len(jobs), "job", "jobs")+" ("+strings.Join(jobs, ", ")+")")
+	}
+	if s, ok := m.benchNow(); ok && s.Running() {
+		parts = append(parts, "the bench ("+s.Test.Name+")")
+		n++
 	}
 	return strings.Join(parts, ", "), n
 }

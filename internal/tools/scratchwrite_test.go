@@ -13,7 +13,7 @@ import (
 func TestScratchFilesChangeInEveryPhase(t *testing.T) {
 	env := newEnv(t)
 	scratch := ScratchDir(env)
-	for _, phase := range []string{"plan", "review", "critique", "final_checks"} {
+	for _, phase := range []string{"review", "critique", "final_checks"} {
 		env.State.Workflow = &Workflow{Phase: phase}
 		p := filepath.Join(scratch, phase, "x.py")
 		if r := run(t, env, WriteFile{}, map[string]any{"file_path": p, "content": "print(1)\n"}); r.IsError || !strings.HasPrefix(r.Content, "Created") {
@@ -195,7 +195,7 @@ func TestScratchHardLinkSaysWhyItIsHeld(t *testing.T) {
 		t.Fatalf("a hard linked file under $KYRO_TMP: scratch %v, linked %v", ok, linked)
 	}
 	run(t, env, ReadFile{}, map[string]any{"file_path": h})
-	for _, phase := range []string{"plan", "review", "critique", "final_checks"} {
+	for _, phase := range []string{"review", "critique", "final_checks"} {
 		env.State.Workflow = &Workflow{Phase: phase}
 		for _, r := range []Result{
 			run(t, env, Edit{}, map[string]any{"file_path": h, "old_string": "x = 1", "new_string": "x = 2"}),
@@ -285,21 +285,21 @@ func TestScratchPathFollowsLinks(t *testing.T) {
 	}
 }
 
-// In the plan phase, a wrong path is named as one, and check scripts are
-// still written with the plan.
-func TestPlanPhaseNamesWrongPaths(t *testing.T) {
+// In a phase that changes nothing, a wrong path is named as one, a plan
+// file may change, and a project file is held.
+func TestHeldPhaseNamesWrongPaths(t *testing.T) {
 	env := newEnv(t)
-	env.State.Workflow = &Workflow{Phase: "plan"}
+	env.State.Workflow = &Workflow{Phase: "review"}
 	if r := run(t, env, Edit{}, map[string]any{"file_path": "x", "old_string": "a", "new_string": "b"}); !r.IsError || r.Content != "x does not exist: give the path of the file to change." {
 		t.Fatalf("a missing file: %s", r.Content)
 	}
-	if r := run(t, env, WriteFile{}, map[string]any{"file_path": ".kyro/checks/c.sh", "content": "true\n"}); r.IsError || !strings.HasPrefix(r.Content, "Created") {
-		t.Fatalf("a check script in plan: %s", r.Content)
+	if r := run(t, env, WriteFile{}, map[string]any{"file_path": ".kyro/plans/p.md", "content": "# P\n"}); r.IsError || !strings.HasPrefix(r.Content, "Created") {
+		t.Fatalf("a plan file in review: %s", r.Content)
 	}
 	os.WriteFile(filepath.Join(env.Root, "main.go"), []byte("package main\n"), 0o644)
 	run(t, env, ReadFile{}, map[string]any{"file_path": "main.go"})
 	r := run(t, env, Edit{}, map[string]any{"file_path": "main.go", "old_string": "main", "new_string": "app"})
-	if !r.IsError || !strings.HasPrefix(r.Content, "main.go is not a plan file (.kyro/plans/*.md), a check script (.kyro/checks/) or a throwaway file under $KYRO_TMP, and only those change in the plan phase") {
-		t.Fatalf("a project file in plan: %s", r.Content)
+	if !r.IsError || !strings.HasPrefix(r.Content, "The workflow is in the review phase, which changes no project files") {
+		t.Fatalf("a project file in review: %s", r.Content)
 	}
 }

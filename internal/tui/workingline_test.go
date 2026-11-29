@@ -26,12 +26,8 @@ func workingRow(m *model) string {
 // then the turn's time, then "esc to stop", never one cut short.
 func TestWorkingLineKeepsWholeParts(t *testing.T) {
 	for _, w := range []int{60, 80, 100, 160} {
-		m := buildScene(t, w, 24)
-		wf := m.a.State().Workflow
-		wf.Phase, wf.PhaseStart, wf.PhaseEnd = "plan", map[string]time.Time{"plan": wf.Started}, map[string]time.Time{}
-		reviewer := agent.Run{ID: 1, Role: "reviewer", Phase: "plan", BgID: 12, State: "running", Started: time.Now()}
-		m.fr.runs = func() []agent.Run { return []agent.Run{reviewer} }
-		m.running, m.started = true, time.Now().Add(-(12*time.Minute + 33*time.Second))
+		m := planReviewScene(t, w, 24, 12, 12*time.Minute+33*time.Second)
+		m.running = true
 		row, took := drawnSince(m.started, func() string { return workingRow(m) })
 		if !strings.HasPrefix(row, " ") || strings.HasPrefix(row, "  ") {
 			t.Errorf("%d: the spinner is not at column 1: %q", w, row)

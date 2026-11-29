@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // rpcRun is kyro --rpc served on pipes, talking to a stand-in model server.
@@ -224,4 +226,39 @@ func TestRPCCompactRunsBesideCommands(t *testing.T) {
 	if err := r.close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// An ask event carries what the question is about, such as a goal's
+// criteria, beside the question itself.
+func TestRPCAskCarriesShown(t *testing.T) {
+	outR, outW := io.Pipe()
+	ui := newJSONUI(outW, true)
+	got := make(chan string, 1)
+	go func() {
+		a, _ := ui.Ask(context.Background(), tools.Question{Text: "Are these the success criteria for this goal?", Show: "Goal: The tests pass\n\n1. `go test ./...`: the tests pass\n", Options: []string{"Yes, these are right"}})
+		got <- a
+	}()
+	rd := bufio.NewReader(outR)
+	line, err := rd.ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e map[string]any
+	json.Unmarshal(line, &e)
+	if e["type"] != "ask" || e["question"] != "Are these the success criteria for this goal?" || e["show"] != "Goal: The tests pass\n\n1. `go test ./...`: the tests pass\n" {
+		t.Fatalf("%s", line)
+	}
+	ui.answer(e["id"].(string), "Yes, these are right")
+	if a := <-got; a != "Yes, these are right" {
+		t.Fatalf("answer %q", a)
+	}
+	// A question with nothing to show sends no show.
+	go ui.Ask(context.Background(), tools.Question{Text: "Which one?"})
+	line, _ = rd.ReadBytes('\n')
+	e = nil
+	json.Unmarshal(line, &e)
+	if _, ok := e["show"]; ok || e["question"] != "Which one?" {
+		t.Fatalf("%s", line)
+	}
+	ui.answer(e["id"].(string), "")
 }

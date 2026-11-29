@@ -160,7 +160,7 @@ func TestReviewPhasesRefuseProjectWrites(t *testing.T) {
 			t.Fatalf("%s: checks writing a plan file: %q", phase, got)
 		}
 	}
-	for _, phase := range []string{"", "plan", "build", "fix", "final_checks", "done"} {
+	for _, phase := range []string{"", "build", "fix", "final_checks", "done"} {
 		if phase == "" {
 			a.State().Workflow = nil
 		} else {

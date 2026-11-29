@@ -34,7 +34,7 @@ func (TryChecks) Description() string {
 func (TryChecks) Schema() map[string]any {
 	text := map[string]any{"type": "string"}
 	return schema([]string{"checks"}, map[string]any{
-		"checks": map[string]any{"type": "array", "items": text},
+		"checks": map[string]any{"type": "array", "items": text, "description": "Each the command alone."},
 		"where":  text,
 		"variants": map[string]any{
 			"type":     "array",
@@ -83,6 +83,9 @@ func (TryChecks) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	checks := TryChecksList(args)
 	if len(checks) == 0 {
 		return errResult("give checks: the commands to run, each written out in full")
+	}
+	if msg := ChecksWithWords("try_checks", args); msg != "" {
+		return errResult("%s", msg)
 	}
 	where := strings.TrimSpace(str(args, "where"))
 	variants, err := TryVariantsList(args)

@@ -202,10 +202,10 @@ func TestAgentDetailKeepsItsFiguresAndSaysItIsThinking(t *testing.T) {
 func TestStoppedWorkflowReadsAsStopped(t *testing.T) {
 	now := time.Now()
 	wf := &tools.Workflow{Goal: "Add pin", Phase: "done", Stopped: "the user asked", StoppedIn: "review", Started: now.Add(-time.Minute),
-		PhaseStart: map[string]time.Time{"plan": now.Add(-time.Minute), "build": now.Add(-50 * time.Second), "review": now.Add(-10 * time.Second)},
-		PhaseEnd:   map[string]time.Time{"plan": now.Add(-50 * time.Second), "build": now.Add(-10 * time.Second), "review": now, "done": now}}
+		PhaseStart: map[string]time.Time{"build": now.Add(-50 * time.Second), "review": now.Add(-10 * time.Second)},
+		PhaseEnd:   map[string]time.Time{"build": now.Add(-10 * time.Second), "review": now, "done": now}}
 	marks := ansi.Strip(phaseMarks(wf))
-	if marks != "✓ ✓ ■ ○ ○ ○  Stopped in Review" {
+	if marks != "✓ ■ ○ ○ ○  Stopped in Review" {
 		t.Fatalf("marks: %q", marks)
 	}
 	if d := ansi.Strip(phaseDivider("stopped · review · 2 agents stopped", 80)); !strings.HasPrefix(d, "── ■ Workflow stopped in Review ── 2 agents stopped ─") || lipgloss.Width(d) > 80 {

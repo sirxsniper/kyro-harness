@@ -96,8 +96,9 @@ func TestNarrowPickerKeepsEveryKey(t *testing.T) {
 }
 
 // In a narrow window the question box's keys row ends with what Esc does,
-// whole, for the plan's approval, the checks and an offer: the number key
-// goes first, then Enter's (an offer's Enter text is cut instead).
+// whole, for the plan's approval, the checks, a goal's criteria and an
+// offer: the number key goes first, then Enter's (an offer's Enter text is
+// cut instead).
 func TestNarrowQuestionBoxKeepsEveryEsc(t *testing.T) {
 	for _, sc := range []struct {
 		name, header, esc string
@@ -106,6 +107,7 @@ func TestNarrowQuestionBoxKeepsEveryEsc(t *testing.T) {
 		{"plain", "", "esc skip", false},
 		{"plan", "Plan", "esc sends it back unanswered", false},
 		{"checks", "Checks", "esc keeps them", false},
+		{"goal", "Goal", "esc leaves them unagreed", false},
 		{"offer", "", "esc closes", true},
 	} {
 		for w := 40; w <= 80; w++ {

@@ -33,11 +33,12 @@ func TestChecksChipSaysOnlyWhatIsTrue(t *testing.T) {
 	m := checksModel(t)
 	st := m.a.State()
 
-	// A plan-phase checks change forgets the proof: nothing has failed.
-	st.Workflow = &tools.Workflow{Goal: "tags", Phase: "plan", Started: time.Now(), PhaseStart: map[string]time.Time{"plan": time.Now()}}
+	// A workflow started from its plan forgets the proof: nothing has
+	// failed, and its checks have not run yet.
+	st.Workflow = &tools.Workflow{Goal: "tags", Phase: "build", Started: time.Now(), PhaseStart: map[string]time.Time{"build": time.Now()}}
 	st.ResetProof()
-	if bar := barNow(m); strings.Contains(bar, "checks failing") || strings.Contains(bar, "not checked yet") {
-		t.Fatalf("in the plan phase: %q", bar)
+	if bar := barNow(m); strings.Contains(bar, "checks failing") || !strings.Contains(bar, "not checked yet") {
+		t.Fatalf("as the workflow starts: %q", bar)
 	}
 	st.Workflow = nil
 

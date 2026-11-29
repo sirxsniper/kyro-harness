@@ -197,7 +197,7 @@ func (c *Client) send(ctx context.Context, buf []byte, st *streamState, onDelta 
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		resp.Body.Close()
 		cancel(nil)
-		return &APIError{Status: resp.StatusCode, Body: string(b), Header: resp.Header}
+		return &APIError{Status: resp.StatusCode, Body: string(b), Header: resp.Header, Host: c.host()}
 	}
 	if alive != nil {
 		alive("headers")
@@ -238,7 +238,7 @@ func (c *Client) resume(ctx context.Context, st *streamState, onDelta func(Delta
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		resp.Body.Close()
 		cancel(nil)
-		return &APIError{Status: resp.StatusCode, Body: string(b), Header: resp.Header}
+		return &APIError{Status: resp.StatusCode, Body: string(b), Header: resp.Header, Host: c.host()}
 	}
 	if alive != nil {
 		alive("headers")

@@ -41,6 +41,11 @@ const (
 	// EvToolProgress: a line of output from the tool now running: Tool and
 	// Text.
 	EvToolProgress
+	// EvGoal: the goal of /goal changed or carries on. Goal is a copy of it,
+	// Text the line that says it, Level its notice level, and Summary what
+	// happened: auto (an automatic turn starts), retry, paused, blocked,
+	// not_met, stopped or met.
+	EvGoal
 )
 
 // CompactProgress is how far a compaction has come: the conversation is
@@ -82,6 +87,8 @@ type Event struct {
 	OutMore    int              // output lines left out of Output
 	Suggest    string           // EvTurnEnd: the message the user is most likely to send next ("" for none)
 	Compact    *CompactProgress // EvCompactProgress
+	Goal       *tools.Goal      // EvGoal
+	Turn       int              // EvGoal auto: the number of the turn it starts (see Turns)
 
 	// ModelSummary is Summary with the call's path as the model is told
 	// it (see tools.Rel), where the screen shows it in its own form

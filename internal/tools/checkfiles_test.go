@@ -14,22 +14,21 @@ func TestPlanCheckLabels(t *testing.T) {
 	}
 }
 
-// A check script is written with the plan, locked once it is approved, shown
-// by what it proves, and a change made to it behind the plan's back fails.
+// A check script that is there when the workflow starts from its approved
+// plan is locked as agreed, shown by what it proves, and a change made to
+// it behind the plan's back fails.
 func TestCheckScriptsAreAgreedWithThePlan(t *testing.T) {
 	env := newEnv(t)
 	env.AutoApprove = true
 	script := ".kyro/checks/greeting.sh"
 	check := "sh " + script
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g", "checks": []any{check}})
 	if r := run(t, env, WriteFile{}, map[string]any{"file_path": script, "content": "echo 'checks the greeting'\ngrep -q hello greeting.txt\n"}); r.IsError {
-		t.Fatalf("written with the plan: %s", r.Content)
+		t.Fatalf("written before the workflow: %s", r.Content)
 	}
 	if env.State.Unverified() {
 		t.Fatal("a check script is not code to check")
 	}
-	plan := "# Greeting\n## Checks\n- `" + check + "` — the greeting says hello\n"
-	toBuildWith(t, env, plan)
+	startFrom(t, env, "greeting.md", "# Greeting\n## Checks\n- `"+check+"` — the greeting says hello\n", nil)
 	if r := run(t, env, WriteFile{}, map[string]any{"file_path": script, "content": "true\n"}); !r.IsError || !strings.Contains(r.Content, "stays as agreed") ||
 		!strings.Contains(r.Content, "write the corrected check as .kyro/checks/greeting-2.sh") || !strings.Contains(r.Content, "never for a comment") {
 		t.Fatalf("locked once the plan is approved, with the name to write a correction under: %s", r.Content)
@@ -48,16 +47,6 @@ func TestCheckScriptsAreAgreedWithThePlan(t *testing.T) {
 	r = run(t, env, Verify{}, nil)
 	if !r.IsError || !strings.Contains(r.Content, ".kyro/checks/greeting.sh changed since the checks were agreed") {
 		t.Fatalf("a changed check script fails: %s", r.Content)
-	}
-}
-
-// toBuildWith advances a workflow from plan to build with plan as its text.
-func toBuildWith(t *testing.T, env *Env, plan string) {
-	t.Helper()
-	advance := map[string]any{"action": "advance", "phase": "build", "result": plan}
-	run(t, env, WorkflowTool{}, advance) // reviewed first, by the model itself here
-	if r := run(t, env, WorkflowTool{}, advance); r.IsError {
-		t.Fatal(r.Content)
 	}
 }
 

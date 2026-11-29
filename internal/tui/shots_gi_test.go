@@ -156,8 +156,8 @@ func TestRenderInputShots(t *testing.T) {
 	m = scene(120, 40)
 	now := time.Now()
 	m.a.State().Workflow = &tools.Workflow{Goal: "Add tags to notes", Phase: "review", Started: now.Add(-9 * time.Minute),
-		PhaseStart: map[string]time.Time{"plan": now.Add(-9 * time.Minute), "build": now.Add(-6 * time.Minute), "review": now.Add(-time.Minute)},
-		PhaseEnd:   map[string]time.Time{"plan": now.Add(-6 * time.Minute), "build": now.Add(-time.Minute)}}
+		PhaseStart: map[string]time.Time{"build": now.Add(-6 * time.Minute), "review": now.Add(-time.Minute)},
+		PhaseEnd:   map[string]time.Time{"build": now.Add(-time.Minute)}}
 	old := backgroundOf
 	backgroundOf = func(*agent.Agent) []tools.BackgroundItem {
 		return []tools.BackgroundItem{

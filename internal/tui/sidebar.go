@@ -27,10 +27,13 @@ import (
 type frameExtra struct {
 	branch   string    // the branch for the status bar where gitTick does not run
 	branchAt time.Time // when it was read
-	// runs and bgItems stand in for the agent's runs and background work
-	// when set, so a test can draw agents at work.
-	runs    func() []agent.Run
-	bgItems func() []tools.BackgroundItem
+	// runs, bgItems, wfTokens and sessTokens stand in for the agent's runs,
+	// background work, workflow tokens and session tokens when set, so a
+	// test can draw agents at work.
+	runs       func() []agent.Run
+	bgItems    func() []tools.BackgroundItem
+	wfTokens   func() int64
+	sessTokens func() int64
 }
 
 // runs is the session's subagent runs, oldest first.
@@ -47,6 +50,23 @@ func (m *model) background() []tools.BackgroundItem {
 		return m.fr.bgItems()
 	}
 	return m.a.Background()
+}
+
+// workflowTokens is what the session has used since the workflow started.
+func (m *model) workflowTokens() int64 {
+	if m.fr.wfTokens != nil {
+		return m.fr.wfTokens()
+	}
+	return m.a.WorkflowTokens()
+}
+
+// sessionTokens is what the whole session has used, subagents included, so
+// it is never less than what the workflow used.
+func (m *model) sessionTokens() int64 {
+	if m.fr.sessTokens != nil {
+		return m.fr.sessTokens()
+	}
+	return m.a.SessionTokens()
 }
 
 // statusBranch is the git branch for the status bar: what gitTick last
@@ -179,6 +199,9 @@ func (m *model) viewSidebar(sw, rows int) []string {
 	}
 	todos, wf := m.a.State().Snapshot()
 	working := wf != nil && wf.Phase != "done"
+	if g := m.goalShown(); g != nil {
+		add(m.sideGoal(g, inner))
+	}
 	if working || m.doneKept(wf) {
 		add(m.sideWorkflow(wf, inner))
 	}
@@ -223,7 +246,7 @@ func (m *model) doneKept(wf *tools.Workflow) bool {
 
 func (m *model) sideWorkflow(wf *tools.Workflow, inner int) []string {
 	right := span(wfElapsed(wf))
-	if t := m.a.WorkflowTokens(); t > 0 {
+	if t := m.workflowTokens(); t > 0 {
 		right += " · " + kTokens(int(t))
 	}
 	lines := []string{sideTitle("WORKFLOW", right, inner)}
@@ -333,10 +356,21 @@ func (m *model) sideRunning(inWorkflow bool, inner int) []string {
 		rows = append(rows, spread(mark+" "+sWhite.Render(it.Name())+" "+sDim.Render(truncate(what, inner-16)), sFaint.Render(span(it.Age())), inner))
 		rows = append(rows, "  "+sDim.Render(truncate(untab(ansi.Strip(tools.TerminalText(now))), inner-2)))
 	}
+	benches := 0
+	if s, ok := m.benchShown(); ok {
+		if s.Running() {
+			benches++
+		}
+		rows = append(rows, spread(benchMark(s, m.frame)+" "+sWhite.Render("bench")+sDim.Render(" · "+truncate(s.Test.Name, inner-18)), sFaint.Render(span(benchAge(s))), inner))
+		rows = append(rows, "  "+sDim.Render(truncate(benchNowLine(s), inner-2)))
+	}
 	if len(rows) == 0 {
 		return nil
 	}
 	var sum []string
+	if benches > 0 {
+		sum = append(sum, "bench")
+	}
 	if agents > 0 {
 		sum = append(sum, plural1(agents, "agent", "agents"))
 	}
@@ -363,7 +397,7 @@ func (m *model) sideSession(inner int) []string {
 		lines = append(lines, label("Context")+bar+"  "+sWhite.Render(figure))
 	}
 	turns := len(m.a.Turns())
-	lines = append(lines, label("Turns")+sWhite.Render(fmt.Sprint(turns))+sDim.Render(" · "+kTokens(int(m.a.Tokens()))+" tokens"))
+	lines = append(lines, label("Turns")+sWhite.Render(fmt.Sprint(turns))+sDim.Render(" · "+kTokens(int(m.sessionTokens()))+" tokens"))
 	// Speed: writing and reading, and how much the server's cache gave,
 	// on a row of its own when the three do not fit on one.
 	var speed []string

@@ -99,9 +99,9 @@ func TestShotsIntegration(t *testing.T) {
 		m = qwenModel(t, w, h)
 		now := time.Now()
 		m.a.State().Workflow = &tools.Workflow{Goal: "Add tags to notes: tag, untag and list --tag, stored with each note", Phase: "review", Started: now.Add(-9 * time.Minute),
-			PhaseStart: map[string]time.Time{"plan": now.Add(-9 * time.Minute), "build": now.Add(-5*time.Minute - 47*time.Second), "review": now.Add(-110 * time.Second)},
-			PhaseEnd:   map[string]time.Time{"plan": now.Add(-5*time.Minute - 47*time.Second), "build": now.Add(-110 * time.Second)},
-			Results:    map[string]string{"plan": "plan approved: 6 changes, 9 checks"}}
+			PhaseStart: map[string]time.Time{"build": now.Add(-5*time.Minute - 47*time.Second), "review": now.Add(-110 * time.Second)},
+			PhaseEnd:   map[string]time.Time{"build": now.Add(-110 * time.Second)},
+			Results:    map[string]string{}}
 		m.fr.runs = func() []agent.Run {
 			return []agent.Run{
 				{ID: 1, Role: "builder", Task: "Build step", Phase: "build", State: "finished", Started: now.Add(-5 * time.Minute), Ended: now.Add(-2 * time.Minute), Tokens: 336_400},

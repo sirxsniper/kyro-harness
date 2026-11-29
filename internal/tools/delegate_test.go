@@ -13,8 +13,7 @@ func TestWorkflowStepsFollowWhoDoesThem(t *testing.T) {
 	n := 0
 	env.Agents = func() int { return n }
 	env.SpawnBackground = func(role, task, title string) (BackgroundItem, error) { return BackgroundItem{ID: 1}, nil }
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
-	toBuild(t, env)
+	startBuild(t, env, map[string]any{"goal": "g"})
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
 	run(t, env, Verify{}, nil)
 	// No subagents: the main agent reviews and critiques itself.
@@ -58,11 +57,7 @@ func TestBuilderOnlyForBuildAndFix(t *testing.T) {
 	if r := run(t, env, AgentTool{}, builder); !r.IsError || !strings.Contains(r.Content, "build or fix step") {
 		t.Fatalf("no workflow, no builder: %s", r.Content)
 	}
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
-	if r := run(t, env, AgentTool{}, builder); !r.IsError {
-		t.Fatal("not while planning")
-	}
-	toBuild(t, env)
+	startBuild(t, env, map[string]any{"goal": "g"})
 	if r := run(t, env, AgentTool{}, builder); r.IsError || started != 1 {
 		t.Fatalf("in build: %s", r.Content)
 	}
@@ -70,16 +65,6 @@ func TestBuilderOnlyForBuildAndFix(t *testing.T) {
 		t.Fatalf("one builder at a time: %s", r.Content)
 	}
 	env.BG.StopAll()
-}
-
-func TestChecksChangeFreelyWhilePlanning(t *testing.T) {
-	env, asked := planEnv(t)
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g", "checks": []any{"false"}})
-	r := run(t, env, WorkflowTool{}, map[string]any{"action": "checks", "checks": []any{"true"}, "reason": "typo"})
-	_, wf := env.State.Snapshot()
-	if r.IsError || len(*asked) != 0 || strings.Join(wf.Checks, "|") != "true" {
-		t.Fatalf("while planning, no question of its own: %s (asked %d)", r.Content, len(*asked))
-	}
 }
 
 func TestStepAgentsAlwaysWorkInTheBackground(t *testing.T) {
@@ -93,8 +78,7 @@ func TestStepAgentsAlwaysWorkInTheBackground(t *testing.T) {
 		background++
 		return BackgroundItem{ID: 3}, nil
 	}
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
-	toBuild(t, env)
+	startBuild(t, env, map[string]any{"goal": "g"})
 	r := run(t, env, AgentTool{}, map[string]any{"role": "builder", "task": "build it"})
 	if r.IsError || background != 1 || inline != 0 || !strings.Contains(r.Content, "end your turn") {
 		t.Fatalf("a step's builder works beside the main agent, flag or not: %s", r.Content)
@@ -109,8 +93,7 @@ func TestDoneSaysChecksChangedWithoutAsking(t *testing.T) {
 	env := newEnv(t)
 	env.AutoApprove = true
 	env.Ask = func(context.Context, Question) (string, error) { return "", nil }
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g", "checks": []any{"grep -q nothere x"}})
-	toBuild(t, env)
+	startBuild(t, env, map[string]any{"goal": "g", "checks": []any{"grep -q nothere x"}})
 	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "checks", "checks": []any{"true"}, "reason": "typo in the pattern"}); r.IsError {
 		t.Fatal(r.Content)
 	}
@@ -155,8 +138,7 @@ func TestStepAgentsGetTheWorkflowBrief(t *testing.T) {
 	var got string
 	env.Spawn = func(ctx context.Context, role, task string) (string, error) { return "", nil }
 	env.SpawnBackground = func(role, task, title string) (BackgroundItem, error) { got = task; return BackgroundItem{ID: 1}, nil }
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "Add tags to notes", "checks": []any{"python3 -m unittest -q"}})
-	toBuild(t, env)
+	startBuild(t, env, map[string]any{"goal": "Add tags to notes", "checks": []any{"python3 -m unittest -q"}})
 	if r := run(t, env, AgentTool{}, map[string]any{"role": "builder", "task": "build it"}); r.IsError {
 		t.Fatalf("the builder did not start: %s", r.Content)
 	}

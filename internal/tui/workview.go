@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/bench"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -49,9 +49,10 @@ type workView struct {
 }
 
 type workItem struct {
-	kind string // workflow, tasks, agent, job
-	run  agent.Run
-	job  tools.BackgroundItem
+	kind  string // workflow, tasks, agent, job, bench
+	run   agent.Run
+	job   tools.BackgroundItem
+	bench bench.LiveState
 }
 
 func (m *model) workItems() []workItem {
@@ -62,7 +63,7 @@ func (m *model) workItems() []workItem {
 	} else if len(todos) > 0 {
 		items = append(items, workItem{kind: "tasks"})
 	}
-	runs := m.a.Runs()
+	runs := m.runs()
 	sort.SliceStable(runs, func(i, j int) bool { // running first, then the newest
 		ri, rj := runs[i].Ended.IsZero(), runs[j].Ended.IsZero()
 		if ri != rj {
@@ -73,10 +74,13 @@ func (m *model) workItems() []workItem {
 	for _, r := range runs {
 		items = append(items, workItem{kind: "agent", run: r})
 	}
-	for _, it := range m.a.Background() {
+	for _, it := range m.background() {
 		if it.Kind == tools.KindShell {
 			items = append(items, workItem{kind: "job", job: it})
 		}
+	}
+	if s, ok := m.benchNow(); ok {
+		items = append(items, workItem{kind: "bench", bench: s})
 	}
 	return items
 }
@@ -110,10 +114,17 @@ func (m *model) closeWork() tea.Cmd {
 	return tea.Batch(tea.Sequence(cmds...), m.wakeSoon())
 }
 
+// benchStopID stands for the bench where the work view keeps the id of
+// what s stops.
+const benchStopID = -1
+
 // stoppable is the background id of the chosen item if it can be stopped
-// now (a running agent or job), with its name.
+// now (a running agent or job, or benchStopID for the bench), with its
+// name.
 func stoppable(it workItem) (int, string) {
 	switch {
+	case it.kind == "bench" && it.bench.Running():
+		return benchStopID, "the bench (" + it.bench.Test.Name + ")"
 	case it.kind == "agent" && it.run.BgID != 0 && it.run.Ended.IsZero():
 		return it.run.BgID, fmt.Sprintf("agent %d (%s)", it.run.BgID, it.run.Role)
 	case it.kind == "job" && it.job.Running:
@@ -167,7 +178,8 @@ func (m *model) scrollPane(n int) {
 	w.atEnd = w.scroll >= end && end > 0
 }
 
-// copyWork copies the chosen agent's report or job's output.
+// copyWork copies the chosen agent's report, job's output or the bench's
+// folder.
 func (m *model) copyWork(it workItem) {
 	var text, what, none string
 	m.work.noteOK = false
@@ -188,8 +200,14 @@ func (m *model) copyWork(it workItem) {
 		if it.job.Running {
 			none = "Nothing to copy yet: this job has printed nothing so far."
 		}
+	case "bench":
+		text, what = it.bench.Dir, "the folder's path"
+		none = "Nothing to copy yet: the bench has no folder so far."
 	default:
 		m.work.note = "c copies an agent's report or a job's output: choose one in the list."
+		if _, ok := m.benchNow(); ok {
+			m.work.note = "c copies an agent's report, a job's output or the bench's folder: choose one."
+		}
 		return
 	}
 	if strings.TrimSpace(text) == "" {
@@ -199,9 +217,9 @@ func (m *model) copyWork(it workItem) {
 	m.work.note, m.work.noteOK = copiedNote(what, text, copyText(text))
 }
 
-// copyable says whether c has something to copy for it: an agent's report
-// or a job's output.
-func copyable(it workItem) bool { return it.kind == "agent" || it.kind == "job" }
+// copyable says whether c has something to copy for it: an agent's
+// report, a job's output or the bench's folder.
+func copyable(it workItem) bool { return it.kind == "agent" || it.kind == "job" || it.kind == "bench" }
 
 // jobLines is how much of a job's log the work view reads.
 const jobLines = 5000
@@ -278,7 +296,11 @@ func (m *model) keyWork(msg tea.KeyMsg) tea.Cmd {
 			case id == 0:
 				m.work.confirm = 0
 			case m.work.confirm == id: // the second s: stop it
-				m.a.StopBackground(id)
+				if id == benchStopID {
+					m.stopBench()
+				} else {
+					m.a.StopBackground(id)
+				}
 				m.work.confirm = 0
 			default:
 				m.work.confirm = id
@@ -298,6 +320,8 @@ func paneKeyOf(it workItem) string {
 		return fmt.Sprintf("agent %d", it.run.ID)
 	case "job":
 		return fmt.Sprintf("job %d", it.job.ID)
+	case "bench":
+		return fmt.Sprintf("bench %d", it.bench.Started.UnixNano())
 	}
 	return it.kind
 }
@@ -313,14 +337,18 @@ func (m *model) viewWork() string {
 	}
 	running, finished, stopped, failed := 0, 0, 0, 0
 	for _, it := range items {
+		ended := ""
+		if it.kind == "bench" && it.bench.Result != nil {
+			ended = it.bench.Result.Outcome
+		}
 		switch {
-		case it.kind == "agent" && it.run.Ended.IsZero(), it.kind == "job" && it.job.Running:
+		case it.kind == "agent" && it.run.Ended.IsZero(), it.kind == "job" && it.job.Running, it.kind == "bench" && it.bench.Running():
 			running++
-		case it.kind == "agent" && it.run.State == "stopped", it.kind == "job" && it.job.State == "stopped":
+		case it.kind == "agent" && it.run.State == "stopped", it.kind == "job" && it.job.State == "stopped", ended == bench.Stopped:
 			stopped++
-		case it.kind == "agent" && it.run.State == "failed", it.kind == "job" && strings.HasPrefix(it.job.State, "exited") && it.job.Exit != 0:
+		case it.kind == "agent" && it.run.State == "failed", it.kind == "job" && strings.HasPrefix(it.job.State, "exited") && it.job.Exit != 0, ended == bench.Failed:
 			failed++
-		case it.kind == "agent", it.kind == "job":
+		case it.kind == "agent", it.kind == "job", it.kind == "bench":
 			finished++
 		}
 	}
@@ -349,8 +377,9 @@ func (m *model) viewWork() string {
 	} else {
 		it := items[m.work.sel]
 		if k := paneKeyOf(it); k != m.work.paneKey {
-			// A new choice starts at its top; a job's log at its end.
-			m.work.paneKey, m.work.scroll, m.work.atEnd = k, 0, it.kind == "job"
+			// A new choice starts at its top; a job's log, and the
+			// bench's steps, at their end.
+			m.work.paneKey, m.work.scroll, m.work.atEnd = k, 0, it.kind == "job" || it.kind == "bench"
 		}
 		switch it.kind {
 		case "workflow":
@@ -361,6 +390,8 @@ func (m *model) viewWork() string {
 			right = m.agentDetail(it.run, pw)
 		case "job":
 			right = m.jobDetail(it.job, pw)
+		case "bench":
+			right = m.benchDetail(it.bench, pw)
 		}
 	}
 	oneLine := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ") // a step's summary can hold a whole script
@@ -415,7 +446,11 @@ func (m *model) workKeys(items []workItem, scrolls bool, width int) string {
 	if fold {
 		keys = append(keys, "enter folds the phases")
 	}
-	keys = append(keys, "s stops the chosen agent or job")
+	if sel != nil && sel.kind == "bench" {
+		keys = append(keys, "s stops the bench")
+	} else {
+		keys = append(keys, "s stops the chosen agent or job")
+	}
 	if copies {
 		keys = append(keys, "c copies")
 	}
@@ -474,7 +509,7 @@ func (m *model) workSidebar(items []workItem, w, h int) []string {
 	m.work.rows = m.work.rows[:0]
 	section := ""
 	for i, it := range items {
-		sec := map[string]string{"workflow": "workflow", "tasks": "tasks", "agent": "agents", "job": "jobs"}[it.kind]
+		sec := map[string]string{"workflow": "workflow", "tasks": "tasks", "agent": "agents", "job": "jobs", "bench": "bench"}[it.kind]
 		if sec != section {
 			if section != "" {
 				out = append(out, "")
@@ -517,6 +552,15 @@ func (m *model) workSidebar(items []workItem, w, h int) []string {
 				mark = sFaint.Render("↻")
 			}
 			rows = append(rows, spread(mark+" "+sWhite.Render(j.Name())+"  "+sDim.Render(truncate(headLine(j.Command), w-22)), sDim.Render(span(j.Age())), w-3))
+		case "bench":
+			s := it.bench
+			name := truncate(s.Test.Name, max(w-22, 8))
+			room := w - 16 - lipgloss.Width(name)
+			what := ""
+			if room >= 8 {
+				what = "  " + sDim.Render(truncate(benchNowLine(s), room))
+			}
+			rows = append(rows, spread(benchMark(s, m.frame)+" "+sWhite.Render(name)+what, sDim.Render(span(benchAge(s))), w-3))
 		}
 		for _, r := range rows {
 			if i == m.work.sel {
@@ -625,7 +669,7 @@ func (m *model) workflowDetail(w int) []string {
 	}
 	out := []string{"", mark + " " + sWhite.Bold(true).Render(truncate(plainText(wf.Goal), w-4))}
 	stats := sWhite.Render("Workflow") + "  " + sDim.Render(span(elapsed)) + "     " + sWhite.Bold(true).Render(fmt.Sprint(len(runs))) + sDim.Render(map[bool]string{true: " agent", false: " agents"}[len(runs) == 1]) +
-		"     " + sWhite.Bold(true).Render(kTokens(int(m.a.WorkflowTokens()))) + sDim.Render(" tokens")
+		"     " + sWhite.Bold(true).Render(kTokens(int(m.workflowTokens()))) + sDim.Render(" tokens")
 	if wf.Round > 0 {
 		stats += sDim.Render(fmt.Sprintf("     fix round %d of 3", wf.Round))
 	}
@@ -633,13 +677,8 @@ func (m *model) workflowDetail(w int) []string {
 	if stopped {
 		out = append(out, sWarn.Render("Stopped in "+phaseName[wf.StoppedIn])+sDim.Render(" · "+truncate(plainText(wf.Stopped), w-24)))
 	}
-	if plan := strings.TrimSpace(wf.Results["plan"]); plan != "" {
-		for i, l := range strings.Split(wrap(plan, w-2), "\n") {
-			if i == 2 {
-				break
-			}
-			out = append(out, sDim.Render(strings.TrimLeft(l, "# ")))
-		}
+	if wf.PlanFile != "" {
+		out = append(out, sDim.Render("Plan · "+truncate(wf.PlanFile, w-9)))
 	}
 	out = append(out, "", sWhite.Bold(true).Render("Steps"))
 	live := !finished && !stopped
@@ -706,9 +745,6 @@ func (m *model) workflowDetail(w int) []string {
 			} else if i == cur && live {
 				h.took = span(time.Since(st))
 			}
-		}
-		if p == "plan" && wf.PlanFile != "" && len(in) == 0 && (h.took == "" || h.took == "0s") {
-			h.took, h.note = "", "approved plan "+filepath.Base(wf.PlanFile) // planned before the workflow began
 		}
 		tookW, countW = max(tookW, lipgloss.Width(h.took)), max(countW, lipgloss.Width(h.count))
 	}
@@ -928,7 +964,10 @@ func (m *model) startTick() tea.Cmd {
 
 // bgRunning reports whether background work is running.
 func (m *model) bgRunning() bool {
-	for _, it := range m.a.Background() {
+	if _, ok := m.benchShown(); ok {
+		return true
+	}
+	for _, it := range m.background() {
 		if it.Running || (!it.Ended.IsZero() && time.Since(it.Ended) < 8*time.Second) {
 			return true
 		}

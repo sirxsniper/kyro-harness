@@ -30,6 +30,8 @@ import (
 // {"type":"get_messages"}, {"type":"get_state"}, and answers:
 // {"type":"answer","id":"q1","text":"..."} to an "ask" event,
 // {"type":"permission_answer","id":"p1","allow":true} to a "permission" one.
+// An "ask" event has the question and its choices, and show when there is a
+// document to read first: a plan, the checks or a goal's criteria.
 
 // jsonUI writes the agent's events as JSON lines; in RPC mode it asks the
 // program for permissions and answers, otherwise it refuses them.
@@ -113,6 +115,11 @@ func (u *jsonUI) Event(e agent.Event) {
 		if e.Suggest != "" {
 			ev["suggestion"] = e.Suggest
 		}
+	case agent.EvGoal:
+		ev = map[string]any{"type": "goal", "event": e.Summary, "line": e.Text}
+		if g := goalJSON(e.Goal); g != nil {
+			ev["goal"] = g
+		}
 	default:
 		return
 	}
@@ -181,11 +188,16 @@ func (u *jsonUI) Ask(ctx context.Context, q tools.Question) (string, error) {
 	if !u.rpc {
 		return "", fmt.Errorf("no one to ask in headless mode")
 	}
-	return u.wait(ctx, "ask", map[string]any{"question": q.Text, "choices": q.Options})
+	ev := map[string]any{"question": q.Text, "choices": q.Options}
+	if q.Show != "" {
+		ev["show"] = q.Show
+	}
+	return u.wait(ctx, "ask", ev)
 }
 
 // runStreamJSON runs one task and writes its events to out, then a result
-// line. It ends with the same codes as the other outputs (see runEnd).
+// line. It ends with the same codes as the other outputs (see runEnd). A
+// work command runs as it does with the other outputs.
 func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, agents []agent.CustomAgent, out io.Writer) error {
 	ui := newJSONUI(out, false)
 	a := agent.New(cfg, ui)
@@ -199,11 +211,19 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	if cfg.Ext != nil {
 		cfg.Ext.MCP.WaitAll(ctx)
 	}
-	err := a.Run(ctx, prompt)
-	res := map[string]any{"type": "result", "reply": ui.reply(), "checks": checksWord(a.State().Unverified(), !a.HasChecks()),
+	t := runTask(ctx, a, cfg.Commands, prompt)
+	err := t.err
+	reply := ui.reply()
+	if t.reply != "" {
+		reply = t.reply
+	}
+	res := map[string]any{"type": "result", "reply": reply, "checks": checksWord(a.State().Unverified(), !a.HasChecks()),
 		"changed_files": nonEmpty(a.State().ChangedFiles())}
 	if err != nil {
 		res["error"] = err.Error()
+	}
+	if g := goalJSON(a.State().GoalSnapshot()); g != nil {
+		res["goal"] = g
 	}
 	ui.mu.Lock()
 	limit := ui.limit
@@ -215,7 +235,7 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	if err != nil {
 		return &exitCode{code: 1, err: err, reported: true}
 	}
-	return runEnd(a, limit)
+	return runEnd(a, limit, t.goal)
 }
 
 func nonEmpty(l []string) []string {

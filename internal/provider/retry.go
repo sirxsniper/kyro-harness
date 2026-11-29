@@ -109,6 +109,9 @@ func Cause(err error) string {
 	var ie *IdleError
 	switch {
 	case errors.As(err, &ae):
+		if line := ae.gatewayLine(false); line != "" { // the notice names the host
+			return line
+		}
 		msg := ae.Message()
 		if len(msg) > 120 {
 			msg = msg[:120] + "…"

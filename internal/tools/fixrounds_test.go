@@ -12,7 +12,7 @@ import (
 func inFinalChecks(env *Env, rounds int) {
 	now := time.Now()
 	env.State.Workflow = &Workflow{Goal: "Add tags", Phase: "final_checks", Round: rounds, Started: now.Add(-time.Minute), Results: map[string]string{},
-		PhaseStart: map[string]time.Time{"plan": now.Add(-time.Minute), "final_checks": now}, PhaseEnd: map[string]time.Time{}}
+		PhaseStart: map[string]time.Time{"build": now.Add(-time.Minute), "final_checks": now}, PhaseEnd: map[string]time.Time{}}
 }
 
 // When three fix rounds are used up and the checks still fail, advancing to
@@ -75,7 +75,7 @@ func TestStopQuestionNamesThePhase(t *testing.T) {
 	if len(asked) != 1 || !strings.HasPrefix(asked[0].Text, "Stop the workflow in the Final checks phase?") {
 		t.Fatalf("%+v", asked)
 	}
-	for p, want := range map[string]string{"plan": "Plan", "final_checks": "Final checks", "critique": "Critique", "done": "Done", "": "", "some_phase": "Some phase"} {
+	for p, want := range map[string]string{"build": "Build", "final_checks": "Final checks", "critique": "Critique", "done": "Done", "": "", "some_phase": "Some phase"} {
 		if got := phaseTitle(p); got != want {
 			t.Errorf("%q: %q", p, got)
 		}

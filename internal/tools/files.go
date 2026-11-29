@@ -577,10 +577,11 @@ func changedLines(old, now []byte) [][2]int {
 }
 
 // readOnlyRole reports whether the tools run for a subagent whose work
-// changes nothing in the project: a reviewer, a critic or an explorer.
+// changes nothing in the project: a reviewer, a critic, an explorer or a
+// bench's judge.
 func readOnlyRole(env *Env) bool {
 	switch env.Sub {
-	case "reviewer", "critic", "explorer":
+	case "reviewer", "critic", "explorer", "judge":
 		return true
 	}
 	return false

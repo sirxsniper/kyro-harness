@@ -26,7 +26,7 @@ func TestWorkflowPatchWithUserDiffPrefixes(t *testing.T) {
 			t.Setenv("GIT_CONFIG_GLOBAL", gc)
 			root := gitProject(t, map[string]string{"app.py": "import os\n"})
 			env := diffEnv(t, root)
-			run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "Take payments"})
+			startBuild(t, env, map[string]any{"goal": "Take payments"})
 			write(t, root, ".env", "STRIPE_SECRET_KEY=sk_live_51HxQabcdefSECRET\n")
 			write(t, root, "app.py", "import os\nkey = os.environ[\"STRIPE_SECRET_KEY\"]\n")
 			if err := config.AddProjectAllow(root, "Bash(npm test)"); err != nil {

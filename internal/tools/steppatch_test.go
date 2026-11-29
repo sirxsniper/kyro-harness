@@ -23,7 +23,7 @@ func TestWorkflowPatchNamesSecretsFilesOnly(t *testing.T) {
 		".env.example":           "STRIPE_SECRET_KEY=\n",
 	})
 	env := diffEnv(t, root)
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "Take payments"})
+	startBuild(t, env, map[string]any{"goal": "Take payments"})
 	write(t, root, ".env", "STRIPE_SECRET_KEY=sk_live_51HxQabcdefSECRET\n")
 	write(t, root, "app.py", "import os\nkey = os.environ[\"STRIPE_SECRET_KEY\"]\n")
 	write(t, root, "config/.env", "DB_PASSWORD=new-Pa55word\n")
@@ -68,7 +68,7 @@ func TestWorkflowPatchLeavesOutTheLocalRules(t *testing.T) {
 		root := t.TempDir()
 		write(t, root, "tags.py", "a\n")
 		env := diffEnv(t, root)
-		run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "Add tags"})
+		startBuild(t, env, map[string]any{"goal": "Add tags"})
 		if err := config.AddProjectAllow(root, "Bash(npm test)"); err != nil {
 			t.Fatal(err)
 		}
@@ -87,7 +87,7 @@ func TestWorkflowPatchLeavesOutTheLocalRules(t *testing.T) {
 	t.Run("repository", func(t *testing.T) {
 		root := gitProject(t, map[string]string{"tags.py": "a\n"})
 		env := diffEnv(t, root)
-		run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "Add tags"})
+		startBuild(t, env, map[string]any{"goal": "Add tags"})
 		write(t, root, "tags.py", "a\nb\n")
 		if err := config.AddProjectAllow(root, "Bash(npm test)"); err != nil {
 			t.Fatal(err)
@@ -115,7 +115,7 @@ func TestWorkflowPatchLeavesOutTheLocalRules(t *testing.T) {
 	t.Run("repository, .gitignore with no final newline", func(t *testing.T) {
 		root := gitProject(t, map[string]string{"tags.py": "a\n", ".gitignore": "node_modules"})
 		env := diffEnv(t, root)
-		run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "Add tags"})
+		startBuild(t, env, map[string]any{"goal": "Add tags"})
 		write(t, root, "tags.py", "a\nb\n")
 		if err := config.AddProjectAllow(root, "Bash(npm test)"); err != nil {
 			t.Fatal(err)

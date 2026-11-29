@@ -27,6 +27,11 @@ func (m *model) say(text string, level string) tea.Cmd {
 func (m *model) slash(text string) tea.Cmd {
 	name, args, _ := strings.Cut(strings.TrimPrefix(text, "/"), " ")
 	args = strings.TrimSpace(args)
+	if name == "goal" {
+		if cmd, handled := m.cmdGoal(args); handled {
+			return cmd
+		}
+	}
 	if c, ok := m.o.Commands[name]; ok && !hidesScreenCommand(c) {
 		if m.running {
 			return m.say("Kyro is working; wait for it to finish or press Esc first.", "warn")
@@ -171,27 +176,39 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.extView(name)
 	case "jobs":
 		return m.cmdJobs(args)
+	case "bench":
+		return m.cmdBench(args)
 	}
 	return m.say("Unknown command /"+name+". Type / to see them all.", "warn")
 }
 
-// cmdJobs lists the background jobs and agents, or stops one.
+// cmdJobs lists the background jobs and agents, and the bench, or stops
+// one.
 func (m *model) cmdJobs(args string) tea.Cmd {
 	if rest, ok := strings.CutPrefix(args, "stop"); ok {
-		if strings.TrimSpace(rest) == "all" {
+		switch strings.TrimSpace(rest) {
+		case "all":
 			stopped := m.a.StopAllBackground()
-			if len(stopped) == 0 {
-				return m.say("Nothing is running: no job or agent to stop.", "info")
-			}
 			var names []string
 			for _, it := range stopped {
 				names = append(names, it.Name())
 			}
+			if b := m.stopBench(); b != "" {
+				names = append(names, b)
+			}
+			if len(names) == 0 {
+				return m.say("Nothing is running: no job or agent to stop.", "info")
+			}
 			return m.say("Stopping "+strings.Join(names, ", ")+".", "ok")
+		case "bench":
+			if b := m.stopBench(); b != "" {
+				return m.say("Stopping "+b+". Its result comes here once it has stopped.", "ok")
+			}
+			return m.say("No bench is running.", "info")
 		}
 		var id int
 		if _, err := fmt.Sscan(strings.TrimLeft(strings.TrimSpace(rest), "jobagent #"), &id); err != nil {
-			return m.say("Give the number to stop, as /jobs shows it: /jobs stop 3, or /jobs stop all.", "warn")
+			return m.say("Give the number to stop, as /jobs shows it: /jobs stop 3, /jobs stop bench, or /jobs stop all.", "warn")
 		}
 		it, err := m.a.StopBackground(id)
 		if err != nil {
@@ -203,7 +220,8 @@ func (m *model) cmdJobs(args string) tea.Cmd {
 		return m.say("Stopping "+it.Name()+" ("+it.Label+").", "ok")
 	}
 	items := m.background()
-	if len(items) == 0 {
+	bs, hasBench := m.benchNow()
+	if len(items) == 0 && !hasBench {
 		return m.say("No background jobs or agents.", "info")
 	}
 	var b strings.Builder
@@ -213,7 +231,16 @@ func (m *model) cmdJobs(args string) tea.Cmd {
 			b.WriteString("  " + sDim.Render(it.Log) + "\n")
 		}
 	}
+	if hasBench {
+		b.WriteString("  " + truncate(benchLine(bs), m.width-4) + "\n")
+		if bs.Dir != "" {
+			b.WriteString("  " + sDim.Render(tildify(bs.Dir)) + "\n")
+		}
+	}
 	b.WriteString(sDim.Render("  /jobs stop <number> stops one · /jobs stop all stops every one running") + "\n")
+	if hasBench && bs.Running() {
+		b.WriteString(sDim.Render("  /jobs stop bench stops the bench") + "\n")
+	}
 	return m.emit(static(b.String()))
 }
 
@@ -591,7 +618,11 @@ func (m *model) helpBlock() block {
 	sections := []section{{title: "Work commands", note: "(instruction files; add your own in .kyro/commands/)"}}
 	for _, c := range all {
 		if c.Group == "WORK" || c.Group == "YOURS" {
-			sections[0].rows = append(sections[0].rows, [2]string{c.Name, c.Desc})
+			desc := c.Desc
+			if own := m.o.Commands[c.Name]; c.Name == "goal" && own != nil && own.Source == "built-in" {
+				desc = "Work until what you agree is true · /goal status, pause, resume, clear"
+			}
+			sections[0].rows = append(sections[0].rows, [2]string{c.Name, desc})
 		}
 	}
 	for _, group := range []struct{ key, title string }{{"SESSION", "Session"}, {"PROJECT", "Project"}, {"SETTINGS", "Settings"}} {
@@ -661,6 +692,10 @@ func (m *model) menuAll() []menuItem {
 // scrollback show only the start screen. The project's notes, rules and
 // memory still apply; jobs keep running, agents stop.
 func (m *model) newConversation() tea.Cmd {
+	went := ""
+	if g := m.a.State().GoalSnapshot(); g != nil && (g.Status == "active" || g.Status == "paused" || g.Status == "blocked") {
+		went = " The goal went with the conversation: " + tools.FullStop(g.Words())
+	}
 	stopped := m.a.Reset()
 	m.sessStart, m.sessChanges, m.sessOrder, m.sessName = time.Now(), nil, nil, "" // the sidebar's session starts again
 	text := "New conversation. The last one is saved: /resume opens it."
@@ -670,7 +705,7 @@ func (m *model) newConversation() tea.Cmd {
 		}
 	}
 	m.clearConversation()
-	m.printed = append(m.printed, notice(text+stoppedNote(stopped)+jobsNote(m.a.Background()), "ok"))
+	m.printed = append(m.printed, notice(text+went+stoppedNote(stopped)+jobsNote(m.a.Background()), "ok"))
 	return m.reflow()
 }
 
@@ -704,6 +739,9 @@ func (m *model) clearConversation() {
 	m.setSuggest("") // the last conversation's next message is not this one's
 	m.offer = nil
 	m.guidesGiven = map[string]int{}
+	if m.bn != nil && !m.benchRunning() {
+		m.bn = nil // a bench that ended was the last conversation's; one running goes on
+	}
 	m.reason.last, m.reason.blocks = "", 0
 	m.idleGen++ // an idle compaction waiting was for the last one
 	m.stats = m.a.Stats()

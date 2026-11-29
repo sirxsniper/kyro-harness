@@ -95,6 +95,7 @@ type startFlags struct {
 	first                                    string // words after the flags: the screen's first message
 	cont, trust, resume, rpc                 bool
 	agents                                   int
+	goalTurns                                int // -1: the setting
 	// command is a kyro command written after the flags, as in
 	// `kyro -C ~/proj sessions`; it runs in that folder instead of a task.
 	command func() error
@@ -114,6 +115,7 @@ func parseFlags(args []string) (*startFlags, error) {
 	fs.StringVar(&f.dir, "C", "", "start in this folder")
 	fs.StringVar(&f.effort, "effort", "", "reasoning level for this session, as the model offers")
 	fs.IntVar(&f.agents, "agents", -1, "subagents for this session (0 turns them off)")
+	fs.IntVar(&f.goalTurns, "goal-turns", -1, "with -p: automatic turns a goal may take (default 20)")
 	fs.StringVar(&f.output, "output", "text", "with -p: text, json, or stream-json (events as JSON lines)")
 	fs.BoolVar(&f.rpc, "rpc", false, "serve JSON commands on stdin, events on stdout")
 	if err := fs.Parse(args); err != nil {
@@ -158,8 +160,8 @@ func exit(err error) {
 
 // exitCode ends kyro with a code of its own once everything is cleaned up:
 // 2 when the project's checks fail, 3 when the server refused the run for
-// the weekly limit. reported is set when the error is already in the output
-// (the JSON result says it).
+// the weekly limit, 4 when a goal the run worked on is not met. reported is
+// set when the error is already in the output (the JSON result says it).
 type exitCode struct {
 	code     int
 	err      error
@@ -239,6 +241,7 @@ Usage:
   kyro --trust            trust this folder without asking (for -p in a new folder)
   kyro --effort <level>   reasoning level for this session (low … max, as the model offers)
   kyro --agents <n>       subagents for this session (0 turns them off)
+  kyro --goal-turns <n>   with -p: automatic turns a goal may take (default 20)
   kyro "task"                    opens the screen with that as the first message
   kyro -p "task" --output json   one task, result as JSON for scripts
   kyro -p "task" --output stream-json   its events as JSON lines while it runs
@@ -452,13 +455,17 @@ func run() error {
 		MCPTools: s.MCPTools, MCPConfigured: len(ex.MCP.Status()) > 0,
 		Rebuild:      rebuild,
 		MaxSubagents: s.Subagents(), Ext: ex,
-		ApprovalsFile: config.Path("approvals", slug+".json"), CopyOf: copyOf,
+		ApprovalsFile: config.Path("approvals", slug+".json"), CopyOf: copyOf, PlanReview: s.PlanReview,
+		GoalTurns: s.GoalTurns,
 		// Language servers start on first use, and only in a trusted folder.
 		LSP: lsp.NewManager(root, lsp.Options{Allow: func() bool { return config.IsTrusted(root) }}),
 	}
 	go tools.SweepScratch(cfg.TmpDir)
 	if *agents >= 0 {
 		cfg.MaxSubagents = min(*agents, 8)
+	}
+	if f.goalTurns >= 0 && headless {
+		cfg.GoalTurns = &f.goalTurns
 	}
 	// helpers connects the vision model (for a main model that cannot see)
 	// and the subagent model.
@@ -487,6 +494,7 @@ func run() error {
 	}
 
 	bridge := tui.NewBridge()
+	cfg.Wakes = true // the screen wakes Kyro when background work ends
 	a := agent.New(cfg, bridge)
 	a.SetAgents(customAgents)
 	resumeNote, resumeSuggest := "", ""
@@ -568,6 +576,7 @@ func run() error {
 			return s.Save()
 		},
 		Connections: func(ctx context.Context) []tui.ConnRow { return connections(ctx, s, webClient) },
+		Web:         webClient,
 		SessionsDir: sessDir,
 		NewSession: func() error {
 			l, err := session.New(sessDir)
@@ -592,7 +601,7 @@ func run() error {
 			a.SetLog(l)
 			cur = l
 			a.LoadMessages(msgs)
-			wf := a.ResumeFrom(path).Notice()
+			r := a.ResumeFrom(path)
 			title := "the session"
 			for _, m := range msgs {
 				if t, ok := m.Content.(string); ok && m.Role == "user" && !strings.HasPrefix(t, "[") {
@@ -603,10 +612,7 @@ func run() error {
 			if r := []rune(title); len(r) > 70 {
 				title = string(r[:69]) + "…”"
 			}
-			if wf != "" {
-				return fmt.Sprintf("Reopened %s · %d messages. %s: say \"carry on with the workflow\" to go on.", title, len(msgs), wf), nil
-			}
-			return fmt.Sprintf("Reopened %s · %d messages. Carry on where you left off.", title, len(msgs)), nil
+			return reopenedLine(title, len(msgs), r), nil
 		},
 		TestServer: func(ctx context.Context, base, key string) ([]provider.ModelInfo, error) {
 			return provider.New(base, key).Models(ctx)
@@ -819,4 +825,25 @@ func systemFor(root, shell, notesName, notes, parents, userNotes string, memory 
 // throwaway path writes it there and not to a guessed folder.
 func scratchNote(root string) string {
 	return "$KYRO_TMP, the scratch folder, is " + tools.ScratchPath(config.Path("tmp", config.ProjectSlug(root))) + " here; write_file, edit and read_file take $KYRO_TMP/name as a path.\n"
+}
+
+// reopenedLine is what the screen says when /resume reopens a session
+// titled title with n messages: where its workflow stood, how to carry it
+// on when it was running, and the goal still set.
+func reopenedLine(title string, n int, r agent.Resumed) string {
+	head := fmt.Sprintf("Reopened %s · %d messages. ", title, n)
+	var parts []string
+	switch flow := r.FlowNotice(); {
+	case r.Phase != "":
+		parts = append(parts, flow+": say \"carry on with the workflow\" to go on.")
+	case flow != "":
+		parts = append(parts, tools.FullStop(flow))
+	}
+	if g := r.GoalNotice(); g != "" {
+		parts = append(parts, tools.FullStop(g))
+	}
+	if len(parts) == 0 {
+		return head + "Carry on where you left off."
+	}
+	return head + strings.Join(parts, " ")
 }

@@ -189,10 +189,19 @@ type Config struct {
 	GuidesOff bool
 	// ApprovalsFile keeps the plans the user approved ("" = memory only).
 	ApprovalsFile string
+	// PlanReview has a fresh reviewer go through each plan before the user
+	// is asked to approve it (the plan_review setting, off by default).
+	PlanReview bool
 	// CopyOf is the log of a session another Kyro has open with its
 	// workflow, when Log goes on from it in a copy, or in a copy of that
 	// copy ("" when Log is the session's own).
 	CopyOf string
+	// GoalTurns is how many automatic turns a goal may take before it
+	// pauses (nil: DefaultGoalTurns; 0: Kyro never starts one itself).
+	GoalTurns *int
+	// Wakes: a screen wakes the main agent when its background work ends
+	// (the full screen does; headless runs and RPC wait for it instead).
+	Wakes bool
 }
 
 // Agent runs one conversation.
@@ -224,9 +233,10 @@ type Agent struct {
 	// per-turn limits set by a command
 	turnTools map[string]bool
 	turnShell []string
-	turnWrite []string // the files the command may write (globs); nil = any
-	turnCmd   string   // the command whose limits hold this turn ("" for none)
-	sub       string   // role, for subagents
+	turnWrite []string    // the files the command may write (globs); nil = any
+	turnCmd   string      // the command whose limits hold this turn ("" for none)
+	lifted    atomic.Bool // the command's limits end after this step (liftLimits)
+	sub       string      // role, for subagents
 
 	subMu                    sync.Mutex
 	subSlots                 chan struct{}          // one token per subagent allowed to run
@@ -276,6 +286,11 @@ type Agent struct {
 
 	lastState  string // the state record last written to the session log (guarded by mu)
 	resumeNote string // told to the model at the next turn after a reopened workflow (guarded by mu)
+
+	lastEnd  *turnEnd // how the main agent's last turn ended, for the goal loop (nil: none since)
+	goalMu   sync.Mutex
+	goalSaid int // the goal's change of status last said (guarded by goalMu)
+	goalCap  int // automatic turns a goal may take (guarded by goalMu)
 }
 
 // SetSubagents changes how many subagents may run at once (0 = off).
@@ -312,12 +327,18 @@ func New(cfg Config, ui UI) *Agent {
 			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}},
 		perm: &sync.RWMutex{},
 	}
+	a.goalCap = DefaultGoalTurns
+	if cfg.GoalTurns != nil {
+		a.goalCap = max(*cfg.GoalTurns, 0)
+	}
+	a.state.SetTokens(a.session.Load)
 	a.env = &tools.Env{
 		Root: cfg.Root, State: a.state, Web: cfg.Web, TmpDir: cfg.TmpDir, MemDir: cfg.MemDir, SessionsDir: cfg.SessionsDir,
 		Format: cfg.Format, Formatters: cfg.Formatters,
 		Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
 		AutoApprove: cfg.Mode == permission.Full,
 		Approvals:   tools.NewApprovals(cfg.ApprovalsFile),
+		PlanReview:  cfg.PlanReview,
 		Secrets:     tools.NewSecrets(),
 	}
 	if cfg.Log != nil {
@@ -349,6 +370,7 @@ func New(cfg Config, ui UI) *Agent {
 	a.env.Offer = func(q tools.Question) { a.offered = &q }
 	a.env.UserSignal = a.inboxSignal
 	a.env.UserWords = a.userWords
+	a.env.PlanSteps = a.planSteps
 	if cfg.LSP != nil {
 		a.env.Diagnose, a.env.Warm, a.env.Code = cfg.LSP.Diagnose, cfg.LSP.Warm, cfg.LSP.Query
 	}
@@ -527,11 +549,67 @@ type Resumed struct {
 	// Elsewhere: the workflow is still open in another Kyro window, and
 	// this conversation goes on in a copy of its session, without it.
 	Elsewhere bool
+	// Dropped: the workflow an older Kyro kept was still in its plan
+	// phase, so it was not taken back; PlanFile is the plan it had.
+	Dropped  bool
+	PlanFile string
+	// Goal is the goal it kept, as it came back (nil: none).
+	Goal *tools.Goal
+	// HeldGoal is the goal still set in the other Kyro window, for a copy
+	// (Elsewhere): its words. The copy does not take it.
+	HeldGoal string
 }
 
 // Notice says it for the screen: "The workflow was in Review when Kyro
-// closed; agent 3 (reviewer) had not reported" ("" when no workflow ran).
+// closed; agent 3 (reviewer) had not reported" ("" when no workflow ran),
+// and the goal still set.
 func (r Resumed) Notice() string {
+	n, gn := r.FlowNotice(), r.GoalNotice()
+	switch {
+	case gn == "":
+		return n
+	case n == "":
+		return gn
+	}
+	return n + ". " + gn
+}
+
+// GoalNotice is the goal still set, as sentences of their own ("" when none
+// is): "The goal is still set: ... Your next message carries it on, or
+// /goal resume."
+func (r Resumed) GoalNotice() string {
+	g := r.Goal
+	switch {
+	case r.HeldGoal != "" && r.Phase != "":
+		return "The goal stays there too: " + tools.FullStop(tools.Clause(r.HeldGoal))
+	case r.HeldGoal != "":
+		return "The goal is still set in the other Kyro window: " + tools.FullStop(tools.Clause(r.HeldGoal)) + " Kyro does not carry it on in this copy."
+	case g == nil || g.Status != "active" && g.Status != "paused" && g.Status != "blocked":
+		return ""
+	case g.Status == "active":
+		return fmt.Sprintf("The goal is still set: %s (%d of %d criteria passed before Kyro closed). Your next message carries it on, or /goal resume.", g.Words(), g.Passing(), len(g.Criteria))
+	}
+	then := "/goal resume carries it on; /goal clear ends it."
+	if g.Why == GoalTurnsOff {
+		then = "Each /goal resume gives it one turn; /goal clear ends it."
+	}
+	why := "."
+	if w := tools.Clause(g.Why); w != "" {
+		why = ": " + tools.FullStop(w)
+	}
+	return fmt.Sprintf("The goal is %s%s Goal: %s %s", g.Status, why, tools.FullStop(g.Words()), then)
+}
+
+// FlowNotice is where the workflow stood, with no closing full stop (""
+// when no workflow ran).
+func (r Resumed) FlowNotice() string {
+	if r.Dropped {
+		n := "The workflow was still planning when Kyro closed, so it was not reopened"
+		if r.PlanFile != "" {
+			n += "; its plan stays in " + r.PlanFile
+		}
+		return n
+	}
 	if r.Phase == "" {
 		return ""
 	}
@@ -547,6 +625,32 @@ func (r Resumed) Notice() string {
 
 // modelNote says it for the model, at the next turn.
 func (r Resumed) modelNote() string {
+	n := r.flowNote()
+	if r.HeldGoal != "" {
+		gn := "[Kyro] This conversation goes on in a copy of a session still open in another Kyro window, which holds its goal: " + tools.FullStop(strings.TrimSpace(r.HeldGoal)) + " Kyro does not carry the goal on here: do not work towards it unless the user asks."
+		if n == "" {
+			return gn
+		}
+		return n + " The other window also holds its goal: " + tools.FullStop(strings.TrimSpace(r.HeldGoal)) + " Kyro does not carry the goal on here either: do not work towards it unless the user asks."
+	}
+	if g := r.Goal; g != nil && g.Status == "active" {
+		gn := "[Kyro] This session was reopened with its goal still set: " + tools.FullStop(strings.TrimSpace(g.Text)) + " Kyro keeps it going at the end of each turn, as before."
+		if n == "" {
+			return gn
+		}
+		return n + " " + gn
+	}
+	return n
+}
+
+func (r Resumed) flowNote() string {
+	if r.Dropped {
+		n := "[Kyro] This session's workflow was still planning when Kyro closed, and it was dropped: a workflow now builds an approved plan."
+		if r.PlanFile != "" {
+			n += " Its plan stays in " + r.PlanFile + "."
+		}
+		return n + " Do not carry it on unless the user asks; then plan it with the /plan steps and approve_plan first."
+	}
 	if r.Phase == "" {
 		return ""
 	}
@@ -596,8 +700,15 @@ func (a *Agent) ResumeFrom(path string) Resumed {
 		return Resumed{}
 	}
 	a.state.Restore(rec)
-	var r Resumed
-	if wf := rec.Workflow; wf != nil && wf.Phase != "done" {
+	r := Resumed{Goal: a.state.GoalSnapshot()}
+	if r.Goal != nil {
+		a.goalMu.Lock()
+		a.goalSaid = r.Goal.Seq // said by the notice
+		a.goalMu.Unlock()
+	}
+	if wf := rec.Workflow; wf != nil && wf.Phase == "plan" {
+		r.Dropped, r.PlanFile = true, wf.PlanFile // Restore did not take it back
+	} else if wf != nil && wf.Phase != "done" {
 		// The plan's approval is not restored from the log: the record
 		// outside the project keeps it, and a plan changed since needs
 		// approving again.
@@ -621,15 +732,29 @@ func (a *Agent) ResumeFrom(path string) Resumed {
 // ResumeCopyOf is ResumeFrom for a conversation that goes on in a copy of
 // the session log at path, which another Kyro has open. Its workflow, task
 // list and goal stay with that Kyro, where agents may be at work on the
-// same files, so none of them is taken. When its workflow is running, the
-// model is told at the next turn not to carry it on here.
+// same files, so none of them is taken. When its workflow is running or
+// its goal is still set, the screen says so and the model is told at the
+// next turn not to carry them on here.
 func (a *Agent) ResumeCopyOf(path string) Resumed {
 	st, ok := session.LastEvent(path, "state")
 	var rec tools.StateRecord
-	if !ok || json.Unmarshal(st, &rec) != nil || rec.Workflow == nil || rec.Workflow.Phase == "done" {
+	if !ok || json.Unmarshal(st, &rec) != nil {
 		return Resumed{}
 	}
-	r := Resumed{Phase: rec.Workflow.Phase, Elsewhere: true}
+	var r Resumed
+	if wf := rec.Workflow; wf != nil && wf.Phase != "done" {
+		r.Phase = wf.Phase
+	}
+	if g := rec.GoalState; g != nil {
+		switch g.Status {
+		case "agreeing", "active", "paused", "blocked":
+			r.HeldGoal = g.Text
+		}
+	}
+	if r.Phase == "" && r.HeldGoal == "" {
+		return Resumed{}
+	}
+	r.Elsewhere = true
 	a.mu.Lock()
 	a.resumeNote = r.modelNote()
 	a.mu.Unlock()
@@ -646,8 +771,8 @@ func (a *Agent) Resume() Resumed {
 	if a.cfg.Log != nil {
 		own = a.ResumeFrom(a.cfg.Log.Path)
 	}
-	if a.cfg.CopyOf == "" || own.Phase != "" {
-		return own // a workflow the copy runs itself goes on here
+	if a.cfg.CopyOf == "" || own.Phase != "" || own.Dropped || own.Goal != nil {
+		return own // a workflow or goal the copy runs itself goes on here, or was dropped
 	}
 	return a.ResumeCopyOf(a.cfg.CopyOf)
 }
@@ -675,7 +800,12 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.lastStats = Stats{Model: ls.Model, Provider: ls.Provider, CtxMax: ls.CtxMax}
 	a.mu.Unlock()
 	a.state = tools.NewState()
+	a.state.SetTokens(a.session.Load)
 	a.env.State = a.state
+	a.goalMu.Lock()
+	a.goalSaid = 0
+	a.goalMu.Unlock()
+	a.lastEnd = nil
 	// Agents work for the conversation that started them: they stop with
 	// it. Jobs (a server, a watcher) keep running; the new conversation is
 	// not told when they end.
@@ -742,9 +872,24 @@ func (a *Agent) stats() Stats {
 // Tokens is what this agent has sent and received so far.
 func (a *Agent) Tokens() int64 { return a.own.Load() }
 
+// SessionTokens is what the whole session has sent and received so far,
+// subagents included.
+func (a *Agent) SessionTokens() int64 { return a.session.Load() }
+
 // WorkflowTokens is what the session has used since the workflow started,
 // subagents included.
 func (a *Agent) WorkflowTokens() int64 { return a.session.Load() - atomic.LoadInt64(&a.wfBase) }
+
+// workflowStart is when the workflow kept in s started, zero for none.
+func workflowStart(s *tools.State) time.Time {
+	if s == nil {
+		return time.Time{}
+	}
+	if _, wf := s.Snapshot(); wf != nil {
+		return wf.Started
+	}
+	return time.Time{}
+}
 
 // Stats returns the latest numbers for the status bar.
 func (a *Agent) Stats() Stats { return a.stats() }
@@ -754,6 +899,8 @@ type Input struct {
 	Text   string        // as typed; /rewind lists it and puts it back in the input box
 	Prompt string        // what is sent to the model, if not Text (attached files in front)
 	Images []tools.Image // pictures sent with it
+	Label  string        // the snapshot's name, if not one made from Text
+	Told   []string      // what the user wrote before it, read with it
 }
 
 // Run handles one user message.
@@ -767,16 +914,35 @@ func (a *Agent) RunWith(ctx context.Context, text string, images []tools.Image) 
 	return a.RunInput(ctx, Input{Text: text, Images: images})
 }
 
-// RunInput handles one user message with its attachments.
+// RunInput handles one user message with its attachments. Under an active
+// goal, Kyro carries the goal on after it.
 func (a *Agent) RunInput(ctx context.Context, in Input) error {
+	a.lastEnd = nil
+	a.userWrote()
+	return a.goalLoop(ctx, a.runTurn(ctx, in), false)
+}
+
+// runTurn is one turn for in, with no command's limits.
+func (a *Agent) runTurn(ctx context.Context, in Input) error {
 	in.Text, _ = a.KeepSecrets(in.Text)
 	in.Prompt, _ = a.KeepSecrets(in.Prompt)
 	a.turnTools, a.turnShell, a.turnWrite, a.turnCmd = nil, nil, nil, ""
 	return a.turn(ctx, in, false)
 }
 
-// RunCommand runs a work command such as /review.
+// RunCommand runs a work command such as /review. /goal with words after
+// it sets the goal; under an active goal, Kyro carries it on after the
+// command.
 func (a *Agent) RunCommand(ctx context.Context, c *commands.Command, args string) error {
+	a.lastEnd = nil
+	a.userWrote()
+	if _, word := GoalWord(args); c.Name == "goal" && c.Agent == "" && strings.TrimSpace(args) != "" && !word {
+		a.setGoal(args)
+	}
+	return a.goalLoop(ctx, a.runCommand(ctx, c, args), false)
+}
+
+func (a *Agent) runCommand(ctx context.Context, c *commands.Command, args string) error {
 	text := c.Expand(args)
 	if c.Agent != "" {
 		a.turnSnap = "" // a subagent's command changes no files
@@ -804,13 +970,34 @@ func (a *Agent) RunCommand(ctx context.Context, c *commands.Command, args string
 	a.turnWrite = c.Write
 	a.turnCmd = c.Name
 	a.env.Command = c.Name
-	defer func() { a.turnTools, a.turnShell, a.turnWrite, a.turnCmd, a.env.Command = nil, nil, nil, "", "" }()
+	if a.turnTools != nil || len(a.turnShell) > 0 || len(a.turnWrite) > 0 {
+		a.env.LiftLimits = a.liftLimits
+	}
+	defer func() {
+		a.turnTools, a.turnShell, a.turnWrite, a.turnCmd, a.env.Command, a.env.LiftLimits = nil, nil, nil, "", "", nil
+		a.lifted.Store(false)
+	}()
 	readOnly := a.turnTools != nil && !a.turnTools["write_file"] && !a.turnTools["edit"]
 	prompt := fmt.Sprintf("[/%s] %s", c.Name, text)
 	if note := limitsNote(c.Name, a.turnTools, a.turnShell, a.turnWrite, a.toolNames()); note != "" {
 		prompt += "\n\n" + note
 	}
 	return a.turn(ctx, Input{Text: shownCommand(c.Name, args), Prompt: prompt}, readOnly)
+}
+
+// liftLimits ends the limits of the command running this turn once this
+// step's tool calls are done: the user approved its plan to be built now,
+// with every tool.
+func (a *Agent) liftLimits() { a.lifted.Store(true) }
+
+// planSteps are the /plan command's steps for what, to plan a workflow
+// asked for before its plan ("" without a /plan command).
+func (a *Agent) planSteps(what string) string {
+	c := a.cfg.Commands["plan"]
+	if c == nil {
+		return ""
+	}
+	return c.Expand(what)
 }
 
 func shownCommand(name, args string) string {
@@ -820,7 +1007,7 @@ func shownCommand(name, args string) string {
 	return "/" + name + " " + args
 }
 
-func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
+func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	a.inTurn.Store(true)
 	defer a.turnDone()
 	defer a.inTurn.Store(false)
@@ -830,12 +1017,27 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		input = in.Text
 	}
 	snap := ""
+	// How the turn ended, for the goal loop.
+	end := turnEnd{Reason: "done"}
 	if a.sub == "" {
+		defer func() {
+			end.Err = err
+			if err != nil {
+				end.Reason = "error"
+			}
+			a.lastEnd = &end
+		}()
 		a.turnSnap = ""
 		a.inboxMu.Lock()
-		a.words = []string{in.Text}
+		a.words = append([]string{in.Text}, in.Told...)
 		a.inboxMu.Unlock()
+		a.state.UpdateGoal(func(g *tools.Goal) {
+			if g.Status == "agreeing" || g.Status == "active" {
+				g.Turns++
+			}
+		})
 	}
+	goalOn := func() bool { return a.sub == "" && a.state.GoalActive() }
 	if a.cfg.Snap != nil && a.sub == "" {
 		if a.cfg.Snap.Available() {
 			st := a.stats()
@@ -844,7 +1046,11 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			a.mu.Lock()
 			a.redo = nil // a new turn: what was undone stays undone
 			a.mu.Unlock()
-			if id, err := a.cfg.Snap.Take(ctx, "before: "+firstLine(in.Text, 60)); err == nil {
+			label := "before: " + firstLine(in.Text, 60)
+			if in.Label != "" {
+				label = in.Label
+			}
+			if id, err := a.cfg.Snap.Take(ctx, label); err == nil {
 				snap = id
 				a.turnSnap = id
 				if a.firstSnap == "" {
@@ -852,6 +1058,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 				}
 			}
 			if ctx.Err() != nil {
+				end.Reason = "user"
 				a.ui.Event(a.endEvent(false))
 				return nil
 			}
@@ -949,12 +1156,14 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		if err != nil {
 			if ctx.Err() != nil {
 				a.unfinished = "user"
+				end.Reason = "user"
 				a.add(provider.Message{Role: "user", Content: "[Kyro] The user stopped you here."})
 				a.ui.Event(a.endEvent(false))
 				return nil
 			}
 			if ae := quotaError(err); ae != nil {
 				// The weekly limit: news, not a failure. Nothing more is sent.
+				end.Reason = "quota"
 				a.refused(ae)
 				if a.sub != "" {
 					a.add(provider.Message{Role: "assistant", Content: "Stopped: weekly limit reached."})
@@ -968,7 +1177,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		if res.TextToolCall {
 			a.cfg.Log.Event("text_tool_call", len(res.ToolCalls))
 		}
+		end.Tools += len(res.ToolCalls)
 		if res.LastTurn {
+			end.Reason = "last_turn"
 			// The week's last turn: show the reply and end here. Every
 			// request after it would be refused, so no tool runs, no gate,
 			// no reminder, no compaction.
@@ -995,7 +1206,10 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		a.add(provider.Message{Role: "assistant", Content: res.Content, ReasoningContent: res.Reasoning, ToolCalls: res.ToolCalls})
 		if cutNoteText != "" && len(res.ToolCalls) == 0 {
 			if cuts >= 3 {
-				a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: "Three replies in a row were cut off (the output limit, or the same text repeated); stopped here. Say \"continue\" to go on."})
+				end.Reason = "cuts"
+				if !goalOn() { // the goal carries on instead
+					a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: "Three replies in a row were cut off (the output limit, or the same text repeated); stopped here. Say \"continue\" to go on."})
+				}
 				a.ui.Event(a.endEvent(false))
 				return nil
 			}
@@ -1032,7 +1246,10 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 						a.add(provider.Message{Role: "user", Content: note})
 						continue
 					}
-					a.ui.Event(Event{Kind: EvNotice, Level: "warn", Text: "The project's checks still fail after three tries. Tell Kyro how to go on, or look at the failure above."})
+					end.Reason = "checks"
+					if !goalOn() {
+						a.ui.Event(Event{Kind: EvNotice, Level: "warn", Text: "The project's checks still fail after three tries. Tell Kyro how to go on, or look at the failure above."})
+					}
 				case checkNeedsShot:
 					if !shotAsked {
 						shotAsked = true
@@ -1045,6 +1262,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 					// is read at the next step, and the checks run again
 					// when the model finishes.
 					if ctx.Err() != nil {
+						end.Reason = "user"
 						a.ui.Event(a.endEvent(false))
 						return nil
 					}
@@ -1074,6 +1292,12 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 					continue
 				}
 			}
+			if end.Reason == "checks" && !a.state.ChecksFailed() {
+				// The checks failed three times, but the turn went on and
+				// they no longer fail on the files as they are.
+				end.Reason = "done"
+			}
+			end.Reply = strings.TrimSpace(res.Content)
 			a.ui.Event(a.endEvent(true))
 			return nil
 		}
@@ -1101,6 +1325,10 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 			imgs[i] = a.execTool(ctx, tc, &outs[i])
 		}
 		wg.Wait()
+		if a.lifted.Swap(false) {
+			a.turnTools, a.turnShell, a.turnWrite, a.turnCmd = nil, nil, nil, ""
+			a.env.Command, a.env.LiftLimits = "", nil
+		}
 		if block := a.guideAfterStep(readOnly); block != "" && len(outs) > 0 {
 			appendNote(&outs[len(outs)-1], block)
 		}
@@ -1131,15 +1359,18 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) error {
 		}
 		if ctx.Err() != nil {
 			a.unfinished = "user"
+			end.Reason = "user"
 			a.add(provider.Message{Role: "user", Content: "[Kyro] The user stopped you here."})
 			a.ui.Event(a.endEvent(false))
 			return nil
 		}
 	}
 	a.unfinished = "steps"
-	if a.sub != "" { // the main agent reads its report, which says how far it got
+	end.Reason = "steps"
+	switch {
+	case a.sub != "": // the main agent reads its report, which says how far it got
 		a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("Stopped after %d steps, before it finished.", a.cfg.MaxSteps), Level: "warn", Sub: a.sub})
-	} else {
+	case !goalOn(): // under a goal, Kyro carries on instead
 		a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("Stopped after %d steps. Say \"continue\" to go on.", a.cfg.MaxSteps), Level: "warn"})
 	}
 	a.ui.Event(a.endEvent(false))
@@ -1158,10 +1389,10 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		// Another conversation ran on a server that keeps one cache: this
 		// prompt is read in full again, so the reasoning of the replies
 		// before the last user message is left out, now and in later calls,
-		// which then share the shorter start. Only while the workflow builds,
-		// reviews and fixes: in the plan phase the prompt stays as it was,
-		// which is how the gate learns that a server keeps several caches.
-		if _, wf := a.state.Snapshot(); wf != nil && wf.Phase != "plan" && wf.Phase != "done" {
+		// which then share the shorter start. Only while a workflow runs:
+		// while the work is planned the prompt stays as it was, which is how
+		// the gate learns that a server keeps several caches.
+		if a.state.WorkflowActive() {
 			a.dropOldReasoning()
 		}
 	}
@@ -1540,7 +1771,15 @@ func waitText(d time.Duration) string {
 // smaller cap of its own: a reply cut short stops in the middle of its work.
 func (a *Agent) maxTokens() int { return a.cfg.Main.Info.MaxOutput }
 
-// SetContextLimit caps the context window Kyro uses (0: all the server reports).
+// SetPlanReview turns on or off the review of each plan before the user is
+// asked to approve it.
+func (a *Agent) SetPlanReview(on bool) {
+	a.mu.Lock()
+	a.cfg.PlanReview = on
+	a.mu.Unlock()
+	a.env.PlanReview = on
+}
+
 // SetFormat turns formatting after each edit on or off.
 func (a *Agent) SetFormat(on bool, custom map[string]string) {
 	a.mu.Lock()
@@ -1549,6 +1788,7 @@ func (a *Agent) SetFormat(on bool, custom map[string]string) {
 	a.env.Format, a.env.Formatters = on, custom
 }
 
+// SetContextLimit caps the context window Kyro uses (0: all the server reports).
 func (a *Agent) SetContextLimit(n int) {
 	a.mu.Lock()
 	a.cfg.ContextLimit = n
@@ -1574,7 +1814,7 @@ func (a *Agent) mayUse(name string) bool {
 
 // scratchWriters are the roles that change nothing in the project but
 // write and fix their own throwaway scripts with write_file and edit.
-var scratchWriters = map[string]bool{"reviewer": true, "critic": true, "explorer": true}
+var scratchWriters = map[string]bool{"reviewer": true, "critic": true, "explorer": true, RoleJudge: true}
 
 func (a *Agent) toolDefs() []provider.ToolDef {
 	// The same list every turn, and for subagents the main agent's own,
@@ -1673,6 +1913,14 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		}
 	}
 
+	if msg := tools.ChecksWithWords(name, args); msg != "" {
+		// Before the permission check: words in front of a command make a
+		// line no one can read as one, and the model only has to send the
+		// command alone.
+		reply(msg)
+		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "a check given with words", IsError: true, Sub: a.sub})
+		return nil
+	}
 	a.perm.RLock()
 	v := a.checker.Tool(name, args)
 	a.perm.RUnlock()
@@ -1752,7 +2000,14 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		e.State = a.todos
 		env = &e
 	}
+	var wfBefore time.Time
+	if name == "workflow" {
+		wfBefore = workflowStart(env.State)
+	}
 	res := tool.Run(ctx, env, args)
+	// Only a workflow that started now: start on the plan it is building
+	// already leaves it going as it was.
+	started := name == "workflow" && !res.IsError && fmt.Sprint(args["action"]) == "start" && !workflowStart(env.State).Equal(wfBefore)
 	if a.sub == "" && !res.IsError && stateTools[name] {
 		a.logState()
 	}
@@ -1760,7 +2015,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	// server that echoes it): the model sees its name, never the value.
 	res.Content, res.Display, res.Diff = a.env.Secrets.Scrub(res.Content), a.env.Secrets.Scrub(res.Display), a.env.Secrets.Scrub(res.Diff)
 	raw := res.Content // the tool's own output, before Kyro's notes
-	if name == "workflow" && !res.IsError && fmt.Sprint(args["action"]) == "start" {
+	if started {
 		atomic.StoreInt64(&a.wfBase, a.session.Load())
 	}
 	res.Content += a.postToolNote(ctx, name, args, res.Content)
@@ -1770,7 +2025,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		nested = a.nestedNotes(name, args)
 		res.Content += nested
 	}
-	a.guideAfterTool(name, args, res)
+	a.guideAfterTool(name, args, res, started)
 	content := own
 	// One result may fill at most a quarter of the window.
 	// It is cut once, here, and never trimmed later: the rest is kept whole
@@ -1835,7 +2090,7 @@ func (a *Agent) projectWriteRefusal(name string, v permission.Verdict) (msg, why
 	}
 	var who, in, after string
 	switch {
-	case a.subTools == nil && (a.sub == "reviewer" || a.sub == "critic" || a.sub == "explorer"):
+	case a.subTools == nil && scratchWriters[a.sub]:
 		who, in, why = "the "+a.sub+" changes nothing in the project", "in it", "not allowed for the "+a.sub
 	case a.sub == "":
 		_, wf := a.state.Snapshot()
@@ -1907,6 +2162,25 @@ func (a *Agent) SetHelpers(vision, sub *Model) {
 	a.mu.Lock()
 	a.cfg.Vision, a.cfg.Subagent = vision, sub
 	a.mu.Unlock()
+}
+
+// SubagentModel is the model subagents use (nil: the main one).
+func (a *Agent) SubagentModel() *Model {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg.Subagent
+}
+
+// VisionModel is the model that puts pictures into words for a main
+// model that cannot see (nil: none).
+func (a *Agent) VisionModel() *Model { return a.vision() }
+
+// ContextLimit is the most of the window Kyro uses, as set (0: all the
+// server reports).
+func (a *Agent) ContextLimit() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg.ContextLimit
 }
 
 func (a *Agent) mainSees() bool {

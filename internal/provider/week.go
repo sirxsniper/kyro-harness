@@ -122,10 +122,14 @@ func (e *APIError) Quota() bool {
 		strings.HasPrefix(msg, "Weekly limit reached")
 }
 
-// Message is the server's own message (the body when it has none).
+// Message is the server's own message (the body when it has none, or
+// what a proxy's error page means).
 func (e *APIError) Message() string {
 	_, _, msg := e.parts()
 	if msg == "" {
+		if words := e.gatewayMeaning(); words != "" {
+			return words
+		}
 		msg = strings.TrimSpace(e.Body)
 	}
 	return msg
@@ -177,7 +181,7 @@ func (c *Client) Usage(ctx context.Context) (*Week, error) {
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return nil, &APIError{Status: resp.StatusCode, Body: string(b), Header: resp.Header}
+		return nil, &APIError{Status: resp.StatusCode, Body: string(b), Header: resp.Header, Host: c.host()}
 	case resp.StatusCode/100 != 2:
 		return nil, nil // no usage endpoint here
 	}

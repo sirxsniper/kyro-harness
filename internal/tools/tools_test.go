@@ -131,10 +131,7 @@ func TestOneTrackerPerTask(t *testing.T) {
 		t.Fatal("workflow must not start while a task list is open")
 	}
 	run(t, env, TodoWrite{}, map[string]any{"todos": []any{}})
-	r = run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
-	if r.IsError {
-		t.Fatal(r.Content)
-	}
+	startBuild(t, env, map[string]any{"goal": "g"})
 	r = run(t, env, TodoWrite{}, map[string]any{"todos": []any{map[string]any{"content": "a", "status": "pending"}}})
 	if !r.IsError {
 		t.Fatal("task list must be refused while a workflow runs")
@@ -163,11 +160,12 @@ func TestWorkflowOrderAndGates(t *testing.T) {
 	env.AutoApprove = true
 	env.Checks = []string{"true"}
 	wf := WorkflowTool{}
-	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
-	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "review", "result": "x"}); !r.IsError {
-		t.Fatal("plan cannot jump to review")
+	if r := startBuild(t, env, map[string]any{"goal": "g"}); !strings.HasPrefix(r.Content, "Workflow started at build from the approved plan .kyro/plans/plan.md.") || r.Display != "build · .kyro/plans/plan.md" {
+		t.Fatalf("a workflow starts at build: %+v", r)
 	}
-	toBuild(t, env)
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "critique", "result": "x"}); !r.IsError {
+		t.Fatal("build cannot jump to critique")
+	}
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
 	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "review", "result": "built"}); !r.IsError || !strings.Contains(r.Content, "the build is not finished") {
 		t.Fatalf("the build ends only once verify passes: %s", r.Content)
@@ -203,8 +201,7 @@ func TestWorkflowTestFixLoop(t *testing.T) {
 	adv := func(phase string) Result {
 		return run(t, env, wf, map[string]any{"action": "advance", "phase": phase, "result": phase + " result"})
 	}
-	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
-	toBuild(t, env)
+	startBuild(t, env, map[string]any{"goal": "g"})
 	run(t, env, WriteFile{}, map[string]any{"file_path": "ok", "content": "a"})
 	run(t, env, Verify{}, nil)
 	adv("review")
@@ -397,14 +394,7 @@ func TestWorkflowHoldsChangesToBuildAndFix(t *testing.T) {
 	write := func(name string) Result {
 		return run(t, env, WriteFile{}, map[string]any{"file_path": name, "content": "x"})
 	}
-	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
-	if r := write("a.txt"); !r.IsError || !strings.HasPrefix(r.Content, "a.txt is not a plan file") || !strings.Contains(r.Content, "it is made in build") {
-		t.Fatalf("plan changes nothing: %s", r.Content)
-	}
-	if r := write(".kyro/plans/g.md"); r.IsError {
-		t.Fatalf("a plan file is the plan's record: %s", r.Content)
-	}
-	toBuild(t, env)
+	startBuild(t, env, map[string]any{"goal": "g"})
 	if r := write("a.txt"); r.IsError {
 		t.Fatal(r.Content)
 	}
@@ -412,6 +402,9 @@ func TestWorkflowHoldsChangesToBuildAndFix(t *testing.T) {
 	adv("review")
 	if r := write("b.txt"); !r.IsError || !strings.Contains(r.Content, "advance to fix") {
 		t.Fatalf("review changes nothing: %s", r.Content)
+	}
+	if r := write(".kyro/plans/g.md"); r.IsError {
+		t.Fatalf("a plan file is the plan's record: %s", r.Content)
 	}
 	adv("critique")
 	if r := write("c.txt"); !r.IsError || !strings.Contains(r.Content, "advance to fix") {
@@ -450,8 +443,7 @@ func TestWorkflowWaitsForItsAgents(t *testing.T) {
 	adv := func(phase string) Result {
 		return run(t, env, wf, map[string]any{"action": "advance", "phase": phase, "result": phase + " result"})
 	}
-	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
-	toBuild(t, env)
+	startBuild(t, env, map[string]any{"goal": "g"})
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
 	adv("verify")
 	run(t, env, Verify{}, nil)
@@ -471,20 +463,6 @@ func TestWorkflowWaitsForItsAgents(t *testing.T) {
 	}
 }
 
-// toBuild moves a new workflow from plan to build, through the review the
-// plan gets first (by the model itself here: no subagent can start).
-func toBuild(t *testing.T, env *Env) {
-	t.Helper()
-	advance := map[string]any{"action": "advance", "phase": "build", "result": "the plan"}
-	r := run(t, env, WorkflowTool{}, advance)
-	if !r.IsError || !strings.Contains(r.Content, "Before the user sees the plan, review the plan below") {
-		t.Fatalf("the plan is reviewed first: %s", r.Content)
-	}
-	if r := run(t, env, WorkflowTool{}, advance); r.IsError {
-		t.Fatal(r.Content)
-	}
-}
-
 // A workflow stops when the user asks: the agents and jobs it started stop
 // with it, the files stay, and it is kept as stopped in its phase.
 func TestWorkflowStopsWhenTheUserAsks(t *testing.T) {
@@ -498,8 +476,7 @@ func TestWorkflowStopsWhenTheUserAsks(t *testing.T) {
 	})
 	time.Sleep(5 * time.Millisecond)
 	wf := WorkflowTool{}
-	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
-	toBuild(t, env)
+	startBuild(t, env, map[string]any{"goal": "g"})
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
 	it := env.BG.StartAgentWith(AgentStart{Role: "reviewer", Task: "review", Phase: "build"}, func(ctx context.Context, p Progress) (string, error) {
 		<-ctx.Done()
@@ -538,9 +515,7 @@ func TestWorkflowStopsWhenTheUserAsks(t *testing.T) {
 	if r := run(t, env, wf, stop); !r.IsError || !strings.Contains(r.Content, "no workflow is running") {
 		t.Fatalf("stopping twice: %s", r.Content)
 	}
-	if r := run(t, env, wf, map[string]any{"action": "start", "goal": "next"}); r.IsError {
-		t.Fatalf("a new workflow can start after a stop: %s", r.Content)
-	}
+	startFrom(t, env, "next.md", "# Next\n", nil) // a new workflow can start after a stop
 }
 
 // Without the user's own words, the user is asked; their answer decides.
@@ -556,16 +531,16 @@ func TestWorkflowStopAsksTheUserFirst(t *testing.T) {
 		return answer, nil
 	}
 	wf := WorkflowTool{}
-	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
+	startBuild(t, env, map[string]any{"goal": "g"})
 	stop := map[string]any{"action": "stop", "reason": "it is taking long"}
 	if r := run(t, env, wf, stop); !r.IsError || r.Display != "workflow kept" || !strings.Contains(r.Content, "Do not try to reach the same effect another way; ask or stop.") {
 		t.Fatalf("kept: %s", r.Content)
 	}
-	if len(asked) != 1 || asked[0].Header != "Workflow" || !strings.Contains(asked[0].Text, "Stop the workflow in the Plan phase? Reason given: it is taking long") || asked[0].Options[0] != "Stop it" || asked[0].Other != "Keep going" {
+	if len(asked) != 1 || asked[0].Header != "Workflow" || !strings.Contains(asked[0].Text, "Stop the workflow in the Build phase? Reason given: it is taking long") || asked[0].Options[0] != "Stop it" || asked[0].Other != "Keep going" {
 		t.Fatalf("question: %+v", asked)
 	}
 	answer = "Stop it"
-	if r := run(t, env, wf, stop); r.IsError || r.Display != "stopped · plan" {
+	if r := run(t, env, wf, stop); r.IsError || r.Display != "stopped · build" {
 		t.Fatalf("stopped after the yes: %s / %s", r.Display, r.Content)
 	}
 }
@@ -592,8 +567,7 @@ func TestAdvanceNamingTheCurrentPhase(t *testing.T) {
 	env.AutoApprove = true
 	env.Checks = []string{"true"}
 	wf := WorkflowTool{}
-	run(t, env, wf, map[string]any{"action": "start", "goal": "g"})
-	toBuild(t, env)
+	startBuild(t, env, map[string]any{"goal": "g"})
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
 	run(t, env, Verify{}, nil)
 	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "build", "result": "built"}); r.IsError {
@@ -605,30 +579,6 @@ func TestAdvanceNamingTheCurrentPhase(t *testing.T) {
 	run(t, env, wf, map[string]any{"action": "advance", "phase": "critique", "result": "no findings"})
 	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "critique", "result": "x"}); !r.IsError || !strings.Contains(r.Content, "you are in critique already: name the phase to go to next, fix or final_checks") {
 		t.Fatalf("a choice is named: %s", r.Content)
-	}
-}
-
-// While a plan is being written, Kyro reviews it itself: the model's own
-// reviewer or critic for it is refused, an explorer is not.
-func TestNoOwnPlanReviewers(t *testing.T) {
-	env := newEnv(t)
-	started := 0
-	env.Spawn = func(ctx context.Context, role, task string) (string, error) { started++; return "done", nil }
-	env.Command = "plan"
-	for _, role := range []string{"reviewer", "critic"} {
-		r := run(t, env, AgentTool{}, map[string]any{"role": role, "task": "review the plan"})
-		if !r.IsError || !strings.Contains(r.Content, "Kyro reviews the plan itself") || !strings.Contains(r.Content, "call approve_plan") {
-			t.Fatalf("%s in /plan: %+v", role, r)
-		}
-	}
-	env.Command = ""
-	env.AutoApprove = true
-	run(t, env, WorkflowTool{}, map[string]any{"action": "start", "goal": "g"})
-	if r := run(t, env, AgentTool{}, map[string]any{"role": "critic", "task": "break the plan"}); !r.IsError || !strings.Contains(r.Content, "advance to build") {
-		t.Fatalf("critic in the plan phase: %+v", r)
-	}
-	if started != 0 {
-		t.Fatal("nothing was started")
 	}
 }
 

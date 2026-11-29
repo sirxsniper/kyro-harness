@@ -11,10 +11,11 @@ import (
 	"time"
 )
 
-// Before the user sees a plan, Kyro has it reviewed: a fresh reviewer goes
-// through it against the code, and the model deals with what it found.
-// That one review is all a version of the plan gets before the user is
-// asked, told what the review noted and whether the plan changed after it.
+// With plan_review on, before the user sees a plan Kyro has it reviewed: a
+// fresh reviewer goes through it against the code, and the model deals with
+// what it found. That one review is all a version of the plan gets before
+// the user is asked, told what the review noted and whether the plan
+// changed after it.
 // A change made once the user approved it is reviewed again, afresh. A
 // plan is reviewed and fixed, not critiqued: the critic tries to break the
 // built work, once there is something to break.
@@ -64,9 +65,9 @@ func textSum(s string) string {
 }
 
 // reviewPlan reviews a plan before the user is asked to approve it. where
-// names it for the subagents ("the plan file .kyro/plans/x.md", or "the plan
-// below" with text). It returns ready with a line for the approval question,
-// or not ready with the result to give the model: the findings to deal with.
+// names it for the subagents ("the plan file .kyro/plans/x.md") and text is
+// its content. It returns ready with a line for the approval question, or
+// not ready with the result to give the model: the findings to deal with.
 func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (ready bool, note string, res Result) {
 	rv := env.State.planReview(key)
 	sum := textSum(text)
@@ -106,12 +107,8 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 		if env.StartAgent == nil {
 			return selfReview(rv, where, again)
 		}
-		plan := where
-		if strings.HasPrefix(where, "the plan below") {
-			plan = "the plan below"
-		}
 		roles = []string{"reviewer"}
-		tasks := []string{planReviewerTask(plan, text, where)}
+		tasks := []string{planReviewerTask(where)}
 		for i, role := range roles {
 			it, err := env.StartAgent(role, tasks[i], "")
 			if err != nil {
@@ -260,20 +257,17 @@ func selfReview(rv *planReview, where, again string) (bool, string, Result) {
 }
 
 const planChecklist = `- the goal says exactly what will be true when it is done, and matches what the user asked;
-- every decision is made: nothing marked TBD, open or to decide;
-- every change names real files and functions that exist and work as the plan says (check them);
+- every decision is made: nothing marked TBD, open or to decide; each fact it looked up names its source;
+- every change names real files and functions that exist and work as the plan says (check them), or for a new project the files it makes;
 - nothing the change needs is missing: callers, tests, docs, configuration, data migration, error handling;
 - the tests it names would fail without the change and cover the edge cases (judge by reading them: the build writes and runs them);
 - each check under Checks is an exact command that exits 0 only when the work is done (run them with try_checks: they should fail now, where: project or head), says after it what it proves, and anything longer than a short command is a script under .kyro/checks/ that its line names: the builder writes it first in build, so judge what the line says it proves (read the script when it already exists);
-- the steps are in a workable order, and the risks are real.`
+- the risks are real.`
 
-func planReviewerTask(plan, text, where string) string {
+func planReviewerTask(where string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Review %s before it is built. Read it in full, then the code, tests and docs it touches. Change nothing, and judge the plan by reading: never write the change or a copy of it to try it out (the build does that, with its tests). Run only the plan's checks, with try_checks, and short commands that read.\nCheck that:\n%s\n", where, planChecklist)
 	b.WriteString("\nStart with one line: \"Verdict: Ready\", \"Verdict: Ready after fixes\" or \"Verdict: Not ready\". Then each finding: severity (blocking, should fix, minor), the plan section, what is wrong, and what the plan should say instead. With no findings, say \"No findings\" and what you checked.")
-	if plan == "the plan below" {
-		b.WriteString("\n\nThe plan:\n" + text)
-	}
 	return b.String()
 }
 

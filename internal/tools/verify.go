@@ -26,7 +26,7 @@ func (Verify) Description() string {
 
 func (Verify) Schema() map[string]any {
 	return schema(nil, map[string]any{
-		"checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "More commands, to prove this change works: one test, or running the script and comparing its output."},
+		"checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "More commands, each the command alone, to prove this change works: one test, or running the script and comparing its output."},
 	})
 }
 
@@ -82,19 +82,33 @@ func DetectChecks(root string) []string {
 
 // ProjectChecks are the checks every verify runs: the project's own (its
 // KYRO.md list, or found from its files: go.mod, package.json...) and a
-// running workflow's.
+// running workflow's, or an active goal's built without one. Once the user
+// has approved a new list for the workflow, that list is all of them.
 func ProjectChecks(env *Env) []string {
+	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase != "done" && wf.Replaced {
+		return append([]string(nil), wf.Checks...)
+	}
 	checks := append([]string(nil), env.Checks...)
 	if len(checks) == 0 {
 		checks = DetectChecks(env.Root)
 	}
 	// A workflow's own checks (the success criteria of /goal, the checks of
 	// a plan) run on every verify of it, so none can be left out.
-	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase != "done" {
-		for _, c := range wf.Checks {
-			if !containsString(checks, c) {
-				checks = append(checks, c)
-			}
+	_, wf := env.State.Snapshot()
+	running := wf != nil && wf.Phase != "done"
+	more := []string(nil)
+	if running {
+		more = wf.Checks
+	} else if g := env.State.GoalSnapshot(); g != nil && g.Status == "active" && g.BuildNow {
+		// The user chose to build the goal's plan now: every verify runs
+		// its criteria.
+		for _, c := range g.Criteria {
+			more = append(more, c.Check)
+		}
+	}
+	for _, c := range more {
+		if !containsString(checks, c) {
+			checks = append(checks, c)
 		}
 	}
 	return checks
@@ -108,6 +122,9 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	always := len(checks) // the project's and the workflow's; the given ones come after
 	if !checksList(args) {
 		return errResult("checks must be a list of commands, each a string; nothing was run")
+	}
+	if msg := ChecksWithWords("verify", args); msg != "" {
+		return errResult("%s", msg)
 	}
 	if raw, ok := args["checks"].([]any); ok {
 		for _, c := range raw {
@@ -212,6 +229,9 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		if err != nil && forUser.Load() {
 			fmt.Fprintf(&out, "STOPPED  %s  %s\n", c, took)
 			break
+		}
+		if err == nil || vctx.Err() == nil { // a check stopped with the call did not fail
+			env.State.RecordCriterion(c, err == nil, time.Now())
 		}
 		if err != nil {
 			allOK = false

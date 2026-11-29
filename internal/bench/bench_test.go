@@ -155,12 +155,18 @@ func scriptServer(t *testing.T, scripts map[string][]step) *httptest.Server {
 			}
 		}
 		var script []step
+		judging := strings.Contains(first, judgeMark)
 		for k, s := range scripts {
-			if strings.Contains(first, k) {
+			if !judging && strings.Contains(first, k) {
 				script = s
 			}
 		}
 		st := step{text: "Done. Not verified."}
+		if judging {
+			// The judge's request: its own script, or a verdict of one
+			// requirement met.
+			script, st = scripts[judgeKey], step{text: defaultVerdict}
+		}
 		if n < len(script) {
 			st = script[n]
 		}
@@ -180,6 +186,15 @@ func scriptServer(t *testing.T, scripts map[string][]step) *httptest.Server {
 	t.Cleanup(srv.Close)
 	return srv
 }
+
+// judgeMark is in the judge's first message, judgeKey names its script in
+// a scriptServer's scripts, and defaultVerdict is what it answers without
+// one.
+const (
+	judgeMark      = "You are a judge with a fresh, clean context."
+	judgeKey       = "\x00judge"
+	defaultVerdict = "It does what was asked.\n```json\n{\"checklist\": [{\"requirement\": \"Do what was asked\", \"result\": \"met\", \"evidence\": \"the file is there\"}], \"works\": {\"starts\": true, \"script_errors\": false, \"tests_fail\": false, \"phone_broken\": false, \"problems\": []}, \"run\": \"\"}\n```"
+)
 
 func testModel(url string) agent.Model {
 	c := provider.New(url, "secret-key")
