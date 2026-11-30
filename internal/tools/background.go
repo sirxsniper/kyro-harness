@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -430,6 +432,93 @@ func (b *Background) WaitFor(ctx context.Context, id int, timeout time.Duration,
 	return got, why, nil
 }
 
+// WaitUntil is WaitFor that also returns ("ready") as soon as ready, when
+// given, reports true; it is asked every quarter of a second.
+func (b *Background) WaitUntil(ctx context.Context, id int, timeout time.Duration, signal <-chan struct{}, ready func() bool) (BackgroundItem, string, error) {
+	if ready == nil {
+		return b.WaitFor(ctx, id, timeout, signal)
+	}
+	wctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	readyCh := make(chan struct{})
+	go func() {
+		t := time.NewTicker(250 * time.Millisecond)
+		defer t.Stop()
+		for {
+			if ready() {
+				close(readyCh)
+				return
+			}
+			select {
+			case <-wctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
+	merged := make(chan struct{})
+	go func() {
+		select {
+		case <-readyCh:
+		case <-signal:
+		case <-wctx.Done():
+			return
+		}
+		close(merged)
+	}()
+	got, why, err := b.WaitFor(wctx, id, timeout, merged)
+	if why == "signal" {
+		select {
+		case <-readyCh:
+			why = "ready"
+		default:
+		}
+	}
+	return got, why, err
+}
+
+// readyCheck is the test jobs wait makes for until and url (nil for none).
+func readyCheck(it BackgroundItem, until, url string) func() bool {
+	if until == "" && url == "" {
+		return nil
+	}
+	return func() bool {
+		if until != "" && it.Log != "" {
+			for _, l := range lastLines(it.Log, 200, 64<<10) {
+				if strings.Contains(l, until) {
+					return true
+				}
+			}
+		}
+		return url != "" && urlAnswers(url)
+	}
+}
+
+// localURL reports an http address on this machine.
+func localURL(raw string) bool {
+	u, err := neturl.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
+}
+
+// urlAnswers reports whether a local address answers at all: any status
+// counts, since a server that says 404 is up.
+func urlAnswers(raw string) bool {
+	c := http.Client{Timeout: time.Second}
+	resp, err := c.Get(raw)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return true
+}
+
 // MarkSeen notes that the model has read how an item ended, so no note
 // about it is needed.
 func (b *Background) MarkSeen(id int) {
@@ -759,7 +848,7 @@ type JobsTool struct{}
 
 func (JobsTool) Name() string { return "jobs" }
 func (JobsTool) Description() string {
-	return "Background agents and jobs: list; output; wait; tell (pass a running agent a message); stop one by id; stop_all."
+	return "Background agents and jobs: list; output; wait (until it ends, or is ready by until or url); tell (pass a running agent a message); stop; stop_all."
 }
 func (JobsTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
@@ -767,6 +856,8 @@ func (JobsTool) Schema() map[string]any {
 		"id":      map[string]any{"type": "integer"},
 		"lines":   map[string]any{"type": "integer"},
 		"timeout": prop("integer", "wait: seconds (default 60)."),
+		"until":   prop("string", "wait: text its output shows when ready."),
+		"url":     prop("string", "wait: a local address answering when ready."),
 		"message": map[string]any{"type": "string"},
 	})
 }
@@ -860,9 +951,21 @@ func (JobsTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		if env.UserSignal != nil {
 			signal = env.UserSignal()
 		}
-		got, why, err := b.WaitFor(ctx, id, timeout, signal)
+		until, url := strings.TrimSpace(str(args, "until")), strings.TrimSpace(str(args, "url"))
+		if url != "" && !localURL(url) {
+			return errResult("url must be a local address (localhost, 127.0.0.1 or ::1), such as http://localhost:3000")
+		}
+		ready := readyCheck(it, until, url)
+		got, why, err := b.WaitUntil(ctx, id, timeout, signal, ready)
 		if err != nil {
 			return errResult("stopped waiting for %s: you were interrupted", it.Name())
+		}
+		if why == "ready" {
+			what := fmt.Sprintf("its output shows %q", until)
+			if url != "" && (until == "" || urlAnswers(url)) {
+				what = url + " answers"
+			}
+			return Result{Content: fmt.Sprintf("%s (%s) is ready: %s. It is still running.\n%s", capital(got.Name()), got.Label, what, describe(got, 20)), Display: got.Name() + " ready"}
 		}
 		if why == "signal" {
 			msg := fmt.Sprintf("%s (%s) is still running", capital(got.Name()), got.Label)

@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,6 +89,11 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	shell := env.Shell
 	if shell == "" {
 		shell = DefaultShell()
+	}
+	if !boolean(args, "is_background") {
+		if msg := sleepWait(env, command); msg != "" {
+			return errResult("%s", msg)
+		}
 	}
 	if boolean(args, "is_background") {
 		if strings.HasSuffix(command, "&") {
@@ -459,4 +466,38 @@ func TerminalText(s string) string {
 		lines[i] = last
 	}
 	return strings.Join(lines, "\n")
+}
+
+// reSleepFirst finds a command that starts by sleeping: "sleep 30",
+// "sleep 1m && cat log", "sleep 20; curl ...".
+var reSleepFirst = regexp.MustCompile(`^\s*sleep\s+(\d+(?:\.\d+)?)([smh]?)\s*($|&&|;)`)
+
+// sleepWait refuses a fixed sleep of 5 seconds or more while background
+// work runs: it waits its whole length even when the job ends at once, and
+// jobs wait returns the moment the job ends or is ready.
+func sleepWait(env *Env, command string) string {
+	m := reSleepFirst.FindStringSubmatch(command)
+	if m == nil {
+		return ""
+	}
+	secs, _ := strconv.ParseFloat(m[1], 64)
+	switch m[2] {
+	case "m":
+		secs *= 60
+	case "h":
+		secs *= 3600
+	}
+	if secs < 5 {
+		return ""
+	}
+	var running []string
+	for _, it := range env.bg().List() {
+		if it.Running {
+			running = append(running, fmt.Sprintf("%d", it.ID))
+		}
+	}
+	if len(running) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Not run: a fixed sleep waits its whole length even when the job ends at once. Use jobs wait with id %s instead: it returns the moment the job ends, or as soon as it is ready with until (text in its output) or url (a local address that answers).", strings.Join(running, " or "))
 }
