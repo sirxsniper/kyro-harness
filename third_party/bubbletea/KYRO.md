@@ -61,8 +61,13 @@ was kept read as it is, so a lone ESC is still the Esc key. A read that
 ends on a whole message waits for nothing. An OSC, DCS or APC string, such
 as a late answer to the background colour question, is one message and not
 keys; focus reports are read anywhere in a read, not only alone; the SGR
-mouse pattern matches only at the start of a report; and unknown sequences
-keep copies of their bytes, as reads now go on in the background. When the
+mouse pattern matches only at the start of a report; ESC ESC and the start
+of a sequence with no alt form in the table (a mouse, focus or cursor
+report, an OSC string, a paste) is the Esc key and then that sequence, not
+alt+esc and letters, so Esc pressed while momentum scrolling still sends
+wheel reports, or just before the window loses focus, is the Esc key; and
+unknown sequences keep copies of their bytes, as reads now go on in the
+background. When the
 input ends, what was kept is read as it is. `wheelpile_test.go` is Kyro's
 test for it. The Windows console path reads records, not bytes: Kyro never
 turns on VT input there, so the console hands the mouse over as mouse

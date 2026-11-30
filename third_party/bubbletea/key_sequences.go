@@ -64,6 +64,11 @@ func detectSequence(input []byte) (hasSeq bool, width int, msg Msg) {
 		prefix := input[:sz]
 		key, ok := seqs[string(prefix)]
 		if ok {
+			if sz == 2 && escThenSequence(input) { //nolint:mnd
+				// The Esc key, then a sequence with no alt form here,
+				// such as a mouse report: the sequence is read next.
+				return true, 1, KeyMsg{Type: KeyEscape}
+			}
 			return true, sz, KeyMsg(key)
 		}
 	}
@@ -73,6 +78,15 @@ func detectSequence(input []byte) (hasSeq bool, width int, msg Msg) {
 	}
 
 	return false, 0, nil
+}
+
+// escThenSequence reports whether input is ESC ESC and the start of a
+// CSI, OSC, DCS, APC or SS3 sequence. The bare ESC ESC (alt+esc) is then
+// the Esc key pressed just before the terminal sent the sequence, such as
+// a wheel report while the trackpad still scrolls.
+func escThenSequence(input []byte) bool {
+	return len(input) > 2 && input[0] == '\x1b' && input[1] == '\x1b' && //nolint:mnd
+		strings.IndexByte("[]P_O", input[2]) >= 0
 }
 
 // detectBracketedPaste detects an input pasted while bracketed
@@ -166,7 +180,8 @@ func seqUnfinished(b []byte) bool {
 	case 'O':
 		return len(b) == 2 //nolint:mnd
 	case '\x1b':
-		// ESC ESC and a sequence: the sequence with alt.
+		// ESC ESC and a sequence: the sequence with alt, or the Esc key
+		// and then the sequence; either way it must end first.
 		return seqUnfinished(b[1:])
 	}
 	// ESC and a character: the character with alt.

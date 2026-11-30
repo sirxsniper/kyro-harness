@@ -45,6 +45,9 @@ func TestSequencePiecesNeverTyped(t *testing.T) {
 		"11;rgb:1d1d/1d1d/1d1d",
 		"<65;5",
 		"[<65;54;25M[<65;5",
+		"[12;40R[12;4",
+		"[I",
+		"[O",
 	}
 	for _, p := range pieces {
 		m := thinkingModel(t)
@@ -59,7 +62,7 @@ func TestSequencePiecesNeverTyped(t *testing.T) {
 // Text that only looks like such a body is typed as it is.
 func TestLookalikesStillTyped(t *testing.T) {
 	m := thinkingModel(t)
-	for _, s := range []string{"<3", "[x]", "a;b", "12;40", "M", "[", "<", "]", "rgb:1d1d", "[A", "4;25M"} {
+	for _, s := range []string{"<3", "[x]", "a;b", "12;40", "M", "[", "<", "]", "rgb:1d1d", "[A", "4;25M", "[1;2]", "[1;", "[1;2}", "[2;3@"} {
 		m.clearInput()
 		m.Update(letters(s))
 		if v := m.ta.Value(); v != s {
@@ -269,5 +272,76 @@ func TestEscWithPieceKeepsInputAndBoxes(t *testing.T) {
 	pressEsc(m)
 	if m.ask != nil {
 		t.Fatal("a real Esc closes them")
+	}
+}
+
+// Text that only looks like a cut sequence, typed straight after a dropped
+// piece, still goes in once the piece has ended, and a key that does not
+// end a CSI as a report would ends nothing.
+func TestTextAfterPieceTyped(t *testing.T) {
+	m := thinkingModel(t)
+	guardClock(m)
+	m.Update(letters("[<65;54;25M[<65;5"))
+	m.Update(letters("]"))
+	if v := m.ta.Value(); v != "]" {
+		t.Fatalf("] after a cut report: %q", v)
+	}
+}
+
+// The reader gives a turn's Esc on its own, then the wheel report or focus
+// report that came straight after it. The Esc stops the turn.
+func TestEscBeforeReportStopsTurn(t *testing.T) {
+	reports := []tea.Msg{
+		tea.MouseMsg{X: 53, Y: 24, Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown},
+		tea.BlurMsg{},
+		tea.FocusMsg{},
+	}
+	for _, r := range reports {
+		m := thinkingModel(t)
+		m.running, m.agentTurn, m.turnID = true, true, 1
+		stopped := false
+		m.cancel = func() { stopped = true }
+		m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+		m.Update(r)
+		m.Update(r)
+		m.Update(heldKeyMsg{id: m.guard.heldID})
+		if !stopped || !m.stopping {
+			t.Fatalf("Esc then %T: the turn goes on", r)
+		}
+		if m.ta.Value() != "" {
+			t.Fatalf("Esc then %T typed %q", r, m.ta.Value())
+		}
+	}
+}
+
+// ESC ESC and a piece, as alt+esc and letters: the first ESC was the Esc
+// key, so it stops the turn, and the piece is dropped.
+func TestAltEscWithPiece(t *testing.T) {
+	for _, p := range []string{"[<65;54;25M", "[O", "[I", "[12;40R", "[<65;5", "]11;rgb:1d1d/1d1d/1d1d"} {
+		m := thinkingModel(t)
+		guardClock(m)
+		m.running, m.agentTurn, m.turnID = true, true, 1
+		stopped := false
+		m.cancel = func() { stopped = true }
+		m.Update(tea.KeyMsg{Type: tea.KeyEsc, Alt: true})
+		m.Update(letters(p))
+		m.Update(heldKeyMsg{id: m.guard.heldID})
+		if !stopped || !m.stopping {
+			t.Fatalf("alt+esc and %q: the turn goes on", p)
+		}
+		if v := m.ta.Value(); v != "" {
+			t.Fatalf("alt+esc and %q typed %q", p, v)
+		}
+	}
+	// alt+esc on its own waits like Esc, then acts as itself; a key after
+	// it that is not a piece is typed.
+	m := thinkingModel(t)
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc, Alt: true})
+	if m.guard.held == nil {
+		t.Fatal("alt+esc waits for what follows")
+	}
+	m.Update(letters("x"))
+	if m.guard.held != nil || m.ta.Value() != "x" {
+		t.Fatalf("alt+esc then x: held %v, input %q", m.guard.held != nil, m.ta.Value())
 	}
 }

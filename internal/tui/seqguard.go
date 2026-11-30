@@ -14,12 +14,14 @@ import (
 // reads, but one whose rest comes too late still arrives in pieces: an Esc
 // or alt+[ and then its body as letters, such as "[<65;54;25M". The guard
 // here keeps those pieces out of the input box, turns wheel reports back
-// into the scroll they were, and lets an Esc that starts one stop nothing.
-// Pasted text is never changed.
+// into the scroll they were, and lets an Esc that starts one stop nothing;
+// alt+esc before a piece is the Esc key and then the piece's ESC, so the
+// Esc acts. Pasted text is never changed.
 
 const (
-	// keyHold is how long Esc, alt+[ and alt+] wait for what follows them
-	// before they act: the body of a sequence comes straight after its ESC.
+	// keyHold is how long Esc, alt+esc, alt+[ and alt+] wait for what
+	// follows them before they act: the body of a sequence comes straight
+	// after its ESC.
 	keyHold = 20 * time.Millisecond
 	// fragTail is how long after a piece cut before its end is dropped the
 	// rest of it is dropped too.
@@ -28,7 +30,7 @@ const (
 
 // seqGuard is what the screen keeps between keys to find the pieces.
 type seqGuard struct {
-	held   *tea.KeyMsg // Esc, alt+[ or alt+] waiting to see what follows
+	held   *tea.KeyMsg // Esc, alt+esc, alt+[ or alt+] waiting to see what follows
 	heldID int
 	open   byte      // a dropped piece cut before its end: '[' (CSI) or ']' (OSC); 0 for none
 	openAt time.Time // when the last of it was dropped
@@ -68,6 +70,12 @@ func (m *model) keyIn(msg tea.KeyMsg) tea.Cmd {
 		g.held = nil
 		if wheel, open, ok := fragAfter(held, msg); ok {
 			g.open, g.openAt = open, now
+			if held.Alt {
+				// alt+esc and a piece: ESC ESC, the Esc key and then the
+				// ESC of the sequence. The Esc acts; the piece is dropped.
+				first = m.routeIn(tea.KeyMsg{Type: tea.KeyEsc})
+				return tea.Batch(first, m.scrollBy(wheel))
+			}
 			return m.scrollBy(wheel)
 		}
 		first = m.routeIn(held)
@@ -133,13 +141,14 @@ func (m *model) scrollBy(wheel []tea.MouseEvent) tea.Cmd {
 }
 
 // holdable reports whether a key may be the ESC of a cut sequence: Esc,
-// or alt+[ and alt+], which are ESC [ and ESC ] read as keys.
+// alt+esc (ESC ESC, the Esc key and the ESC of a sequence), or alt+[ and
+// alt+], which are ESC [ and ESC ] read as keys.
 func holdable(msg tea.KeyMsg) bool {
 	switch {
 	case msg.Paste:
 		return false
 	case msg.Type == tea.KeyEsc:
-		return !msg.Alt
+		return true
 	case msg.Type == tea.KeyRunes && msg.Alt && len(msg.Runes) == 1:
 		return msg.Runes[0] == '[' || msg.Runes[0] == ']'
 	}
@@ -150,16 +159,18 @@ var (
 	// a mouse report: [< button ; column ; row, then M (press) or m (release)
 	fragMouse = regexp.MustCompile(`^\[?<(\d+);(\d+);(\d+)([Mm])`)
 	// another CSI with two numbers or more, such as the cursor position a
-	// terminal answers with: [ row ; column R
-	fragCSI = regexp.MustCompile(`^\[[<=>?]?\d+(?:;\d+)+[\x20-\x2f]*[\x40-\x7e]`)
+	// terminal answers with: [ row ; column R. It ends in a letter or ~,
+	// as every report a terminal sends does.
+	fragCSI = regexp.MustCompile(`^\[[<=>?]?\d+(?:;\d+)+[\x20-\x2f]*[A-Za-z~]`)
 	// a mouse report or such a CSI cut before its end
 	fragMouseHead = regexp.MustCompile(`^\[?<[\d;]*$`)
 	fragCSIHead   = regexp.MustCompile(`^\[[<=>?]?\d+;[\d;]*$`)
 	// an OSC string, such as the background colour a terminal answers with,
 	// ]11;rgb:1d1d/1d1d/1d1d, or the same once alt+] took its ]
 	fragOSC = regexp.MustCompile(`^(?:\]\d+;|\d+(?:;\d+)?;rgba?:)[^\x00-\x1f\x7f]*$`)
-	// what follows ESC [ in a CSI: parameters, intermediates, a final byte
-	csiTail   = regexp.MustCompile(`^[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]`)
+	// what follows ESC [ in a CSI: parameters, intermediates, and a final
+	// byte a terminal sends in its reports, a letter or ~
+	csiTail   = regexp.MustCompile(`^[\x30-\x3f]*[\x20-\x2f]*[A-Za-z~]`)
 	csiParams = regexp.MustCompile(`^[\x30-\x3f]+$`)
 	// what follows ESC ] in an OSC string
 	oscRest = regexp.MustCompile(`^\d+;[^\x00-\x1f\x7f]*$`)
@@ -173,16 +184,20 @@ func fragment(msg tea.KeyMsg) ([]tea.MouseEvent, byte, bool) {
 	if msg.Type != tea.KeyRunes || msg.Alt || msg.Paste || len(msg.Runes) < 2 {
 		return nil, 0, false
 	}
-	return seqBody(string(msg.Runes))
+	return seqBody(string(msg.Runes), false)
 }
 
 // seqBody reads s as the bodies of escape sequences whose ESC went
 // missing, one after another: the wheel reports among them, whether the
 // last one is cut before its end ('[' or ']'), and whether s is nothing
-// else.
-func seqBody(s string) (wheel []tea.MouseEvent, open byte, ok bool) {
+// else. after says a whole body came just before s in the same key.
+func seqBody(s string, after bool) (wheel []tea.MouseEvent, open byte, ok bool) {
 	if fragOSC.MatchString(s) {
 		return nil, ']', true
+	}
+	if s == "[I" || s == "[O" {
+		// A focus report: Kyro asks for these.
+		return nil, 0, true
 	}
 	for n := 0; s != ""; n++ {
 		if m := fragMouse.FindStringSubmatch(s); m != nil {
@@ -196,7 +211,10 @@ func seqBody(s string) (wheel []tea.MouseEvent, open byte, ok bool) {
 			s = s[loc[1]:]
 			continue
 		}
-		if fragCSIHead.MatchString(s) || fragMouseHead.MatchString(s) && (n > 0 || strings.Contains(s, ";")) {
+		// A cut CSI only after a whole body, as [1; on its own may be
+		// typed text; a cut mouse report on its own needs its < and a ;.
+		whole := after || n > 0
+		if fragCSIHead.MatchString(s) && whole || fragMouseHead.MatchString(s) && (whole || strings.Contains(s, ";")) {
 			return wheel, '[', true
 		}
 		return nil, 0, false
@@ -236,8 +254,8 @@ func fragAfter(held, msg tea.KeyMsg) ([]tea.MouseEvent, byte, bool) {
 	if loc == nil || loc[1] == 1 && len(msg.Runes) == 1 {
 		return nil, 0, false
 	}
-	wheel, _, _ := seqBody("[" + s[:loc[1]])
-	more, open, ok := seqBody(s[loc[1]:])
+	wheel, _, _ := seqBody("["+s[:loc[1]], false)
+	more, open, ok := seqBody(s[loc[1]:], true)
 	if !ok {
 		return nil, 0, false
 	}

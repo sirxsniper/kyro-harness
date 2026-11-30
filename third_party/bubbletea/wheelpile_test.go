@@ -293,3 +293,101 @@ func TestLateAnswersAreNotKeys(t *testing.T) {
 		t.Fatalf("keys: %s", strings.Join(keys, " "))
 	}
 }
+
+// msgName names a message for the order checks below.
+func msgName(m Msg) string {
+	switch m := m.(type) {
+	case MouseMsg:
+		if m.Button == MouseButtonWheelDown && m.X == 53 && m.Y == 24 {
+			return "wheel"
+		}
+		return fmt.Sprintf("mouse%+v", m)
+	case FocusMsg:
+		return "focus"
+	case BlurMsg:
+		return "blur"
+	case unknownCSISequenceMsg:
+		return "csi"
+	case unknownStringSequenceMsg:
+		return "osc"
+	case KeyMsg:
+		if m.Paste {
+			return fmt.Sprintf("paste %q", string(m.Runes))
+		}
+		return fmt.Sprintf("key %q", m.String())
+	}
+	return fmt.Sprintf("%#v", m)
+}
+
+func msgNames(msgs []Msg) string {
+	names := make([]string, len(msgs))
+	for i, m := range msgs {
+		names[i] = msgName(m)
+	}
+	return strings.Join(names, ", ")
+}
+
+// The sequences a terminal may send just after the Esc key, and what each
+// reads as.
+var afterEsc = []struct{ seq, want string }{
+	{wheelDown, "wheel"},
+	{"\x1b[O", "blur"},
+	{"\x1b[I", "focus"},
+	{"\x1b[12;40R", "csi"},
+	{"\x1b]11;rgb:1d1d/1d1d/1d1d\a", "osc"},
+	{"\x1b[200~line one\rline two\x1b[201~", `paste "line one\rline two"`},
+}
+
+// Esc pressed while the trackpad still scrolls (momentum keeps sending
+// wheel reports for a while), or just before a focus report or a paste,
+// is the Esc key, and the sequence after it reads as itself.
+func TestEscBeforeSequence(t *testing.T) {
+	for _, c := range afterEsc {
+		want := `key "esc", ` + c.want
+		for _, pause := range []time.Duration{0, 5 * time.Millisecond, 10 * time.Millisecond, 30 * time.Millisecond} {
+			if got := msgNames(feedAll(t, pause, "\x1b", c.seq)); got != want {
+				t.Errorf("Esc, then %q %v later: %s", c.seq, pause, got)
+			}
+		}
+		// In the same read.
+		if got := msgNames(feedAll(t, 0, "\x1b"+c.seq)); got != want {
+			t.Errorf("Esc and %q in one read: %s", c.seq, got)
+		}
+		// Cut anywhere after the Esc.
+		both := "\x1b" + c.seq
+		for k := 2; k < len(both); k++ {
+			if got := msgNames(feedAll(t, 0, both[:k], both[k:])); got != want {
+				t.Errorf("Esc and %q split at %d: %s", c.seq, k, got)
+			}
+		}
+	}
+	// Alt and a key sent as ESC ESC and the key's sequence stay alt keys,
+	// and ESC ESC on its own is still alt+esc.
+	for in, want := range map[string]string{
+		"\x1b\x1b[A": `key "alt+up"`,
+		"\x1b\x1bOA": `key "alt+up"`,
+		"\x1b\x1b":   `key "alt+esc"`,
+		"\x1b\x1bx":  `key "alt+esc", key "x"`,
+	} {
+		if got := msgNames(feedAll(t, 0, in)); got != want {
+			t.Errorf("%q: %s", in, got)
+		}
+	}
+}
+
+// Esc inside a pile of wheel reports, whatever size the reads cut it into.
+func TestEscInsideWheelPile(t *testing.T) {
+	wheels := strings.TrimSuffix(strings.Repeat("wheel, ", 10), ", ")
+	for _, c := range afterEsc {
+		if strings.HasPrefix(c.want, "paste") {
+			continue // never part of a pile
+		}
+		pile := strings.Repeat(wheelDown, 10) + "\x1b" + c.seq + strings.Repeat(wheelDown, 10)
+		want := wheels + `, key "esc", ` + c.want + ", " + wheels
+		for n := 1; n <= len(pile); n++ {
+			if got := msgNames(readAll(t, &chunked{data: []byte(pile), n: n})); got != want {
+				t.Errorf("Esc and %q in a pile, %d-byte reads: %s", c.seq, n, got)
+			}
+		}
+	}
+}
