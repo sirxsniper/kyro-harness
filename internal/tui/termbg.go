@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -237,8 +239,12 @@ func stdoutIsTerminal() bool { return term.IsTerminal(int(os.Stdout.Fd())) }
 var (
 	cursorReply = regexp.MustCompile(`\x1b\[\d+;\d+R`)
 	bgReply     = regexp.MustCompile(`\x1b\]11;rgba?:([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})`)
-	bgReplyFull = regexp.MustCompile(`\x1b\]11;[^\x07\x1b]*(\x07|\x1b\\)`)
 )
+
+// answerRest is how much longer an answer that has begun but not ended
+// when the wait runs out is given to end, so that none of it is left to
+// arrive later as typing.
+const answerRest = 200 * time.Millisecond
 
 // detectDark reports whether the terminal background is dark: from
 // COLORFGBG when set, else by asking the terminal (background colour, then
@@ -266,28 +272,133 @@ func detectDark(wait time.Duration) (dark bool, rest []byte) {
 	if _, err := os.Stdout.WriteString("\x1b]11;?\x1b\\\x1b[6n"); err != nil {
 		return true, nil
 	}
-	got := make(chan []byte, 1)
+	// The reading stops by itself once the terminal has answered, so only a
+	// wait that runs out needs the read cancelled.
+	chunks := make(chan []byte, 64)
 	go func() {
-		var buf []byte
+		defer close(chunks)
+		var seen []byte
 		b := make([]byte, 256)
 		for {
 			n, err := r.Read(b)
-			buf = append(buf, b[:n]...)
-			if err != nil || cursorReply.Match(buf) || len(buf) > 4096 {
-				got <- buf
+			if n > 0 {
+				chunks <- bytes.Clone(b[:n])
+				seen = append(seen, b[:n]...)
+			}
+			if err != nil || answered(seen) {
 				return
 			}
 		}
 	}()
-	var reply []byte
-	select {
-	case reply = <-got:
-	case <-time.After(wait):
-		r.Cancel()
-		reply = <-got
+	reply := readAnswer(chunks, wait, answerRest)
+	r.Cancel()
+	for c := range chunks { // what the last read got
+		reply = append(reply, c...)
 	}
-	rest = cursorReply.ReplaceAll(bgReplyFull.ReplaceAll(reply, nil), nil)
+	rest, _ = keysOnly(reply)
 	return darkFromReply(reply), rest
+}
+
+// answered reports whether what the terminal sent holds its answer to the
+// cursor question, with nothing after it cut short, or is more than an
+// answer can be.
+func answered(b []byte) bool {
+	_, open := keysOnly(b)
+	return cursorReply.Match(b) && !open || len(b) > 4096
+}
+
+// readAnswer gathers what the terminal sends until it has answered or wait
+// runs out. An answer begun but not ended by then gets up to more to end.
+func readAnswer(chunks <-chan []byte, wait, more time.Duration) []byte {
+	var reply []byte
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	extended := false
+	for {
+		select {
+		case c, ok := <-chunks:
+			if !ok {
+				return reply
+			}
+			reply = append(reply, c...)
+			if answered(reply) {
+				return reply
+			}
+		case <-t.C:
+			if _, open := keysOnly(reply); open && !extended {
+				extended = true
+				t.Reset(more)
+				continue
+			}
+			return reply
+		}
+	}
+}
+
+// keysOnly takes every escape sequence out of what was read while the
+// terminal was asked, leaving what was typed. A sequence cut short at the
+// end goes too, and open says there was one.
+func keysOnly(b []byte) (typed []byte, open bool) {
+	for i := 0; i < len(b); {
+		if b[i] != 0x1b {
+			typed = append(typed, b[i])
+			i++
+			continue
+		}
+		n, whole := escLen(b[i:])
+		if !whole {
+			return typed, true
+		}
+		i += n
+	}
+	return typed, false
+}
+
+// escLen is the length of the escape sequence b starts with, and whether b
+// holds all of it. A CSI ends with its final byte, an OSC, DCS or APC
+// string with BEL or ESC \, and ESC with any other key, sequences too, is
+// alt and the key.
+// A sequence broken by a byte that cannot be in it ends before that byte.
+func escLen(b []byte) (int, bool) {
+	if len(b) < 2 {
+		return len(b), false
+	}
+	switch b[1] {
+	case '[':
+		for i := 2; i < len(b); i++ {
+			switch c := b[i]; {
+			case c >= 0x40 && c <= 0x7e:
+				return i + 1, true
+			case c < 0x20 || c > 0x3f:
+				return i, true
+			}
+		}
+		return len(b), false
+	case ']', 'P', '_':
+		for i := 2; i < len(b); i++ {
+			switch c := b[i]; {
+			case c == 0x07:
+				return i + 1, true
+			case c == 0x1b && i+1 == len(b):
+				return len(b), false
+			case c == 0x1b && b[i+1] == '\\':
+				return i + 2, true
+			case c < 0x20 || c == 0x7f:
+				return i, true
+			}
+		}
+		return len(b), false
+	case 'O':
+		if len(b) < 3 {
+			return len(b), false
+		}
+		return 3, true
+	case 0x1b:
+		n, whole := escLen(b[1:]) // a sequence with alt
+		return 1 + n, whole
+	}
+	_, n := utf8.DecodeRune(b[1:])
+	return 1 + n, true
 }
 
 // COLORFGBG is "foreground;background" in ANSI colour numbers; an unknown

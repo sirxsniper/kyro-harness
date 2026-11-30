@@ -250,7 +250,7 @@ func TestRenderConversationScreens(t *testing.T) {
 			m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
 			copyText = old
 			frame("zzjobcopied", m)
-			m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+			pressEsc(m)
 		}
 	}
 
@@ -265,7 +265,7 @@ func TestRenderConversationScreens(t *testing.T) {
 			m.Update(teaSize(sz[0], sz[1]))
 			m.Update(tea.KeyMsg{Type: tea.KeyTab})
 			frame("zzwrapjob", m)
-			m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+			pressEsc(m)
 		}
 	}
 
@@ -279,7 +279,7 @@ func TestRenderConversationScreens(t *testing.T) {
 			m.Update(teaSize(sz[0], sz[1]))
 			m.Update(tea.KeyMsg{Type: tea.KeyTab})
 			frame("zzwidejob", m)
-			m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+			pressEsc(m)
 		}
 	}
 
@@ -293,7 +293,7 @@ func TestRenderConversationScreens(t *testing.T) {
 			m.View()
 			m.Update(tea.KeyMsg{Type: tea.KeyHome})
 			frame("zzcutpath", m)
-			m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+			pressEsc(m)
 		}
 	}
 	for _, width := range []int{81, 80} {

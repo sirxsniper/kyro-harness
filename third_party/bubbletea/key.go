@@ -1,11 +1,14 @@
 package tea
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -559,64 +562,160 @@ func (u unknownCSISequenceMsg) String() string {
 	return fmt.Sprintf("?CSI%+v?", []byte(u)[2:])
 }
 
+// unknownStringSequenceMsg is reported by the input reader when it reads
+// an OSC, DCS or APC string, such as the terminal's answer to a question
+// asked before the program started. It is not handled further.
+type unknownStringSequenceMsg []byte
+
+func (u unknownStringSequenceMsg) String() string {
+	return fmt.Sprintf("?%q?", []byte(u)[1:])
+}
+
 var spaceRunes = []rune{' '}
+
+// seqWait is how long the reader waits for the rest of an escape sequence
+// when a read ends part way through one. A terminal writes each sequence
+// whole, so the rest is nearly always there at once; the wait runs out only
+// when nothing follows, and a lone ESC (the Esc key) is sent then.
+const seqWait = 40 * time.Millisecond
 
 // readAnsiInputs reads keypress and mouse inputs from a TTY and produces messages
 // containing information about the key or mouse events accordingly.
+//
+// An escape sequence that the data read so far starts but does not finish
+// is never parsed: it is kept and joined with the next read. The rest is
+// waited for up to seqWait (after a full buffer it is already there), and
+// only when nothing comes is what was kept parsed as it is. A bracketed
+// paste waits for its end however long that takes. A read that ends on a
+// complete message waits for nothing.
 func readAnsiInputs(ctx context.Context, msgs chan<- Msg, input io.Reader) error {
-	var buf [256]byte
-
-	var leftOverFromPrevIteration []byte
-loop:
+	r := ansiReader{in: input}
+	var kept []byte // the start of a message the last read cut
 	for {
-		// Read and block.
-		numBytes, err := input.Read(buf[:])
+		wait := time.Duration(-1)
+		if len(kept) > 0 && !bytes.HasPrefix(kept, []byte(bpStart)) {
+			wait = seqWait
+		}
+		data, timedOut, err := r.read(ctx, wait)
 		if err != nil {
-			return fmt.Errorf("error reading input: %w", err)
-		}
-		b := buf[:numBytes]
-		if leftOverFromPrevIteration != nil {
-			b = append(leftOverFromPrevIteration, b...)
-		}
-
-		// If we had a short read (numBytes < len(buf)), we're sure that
-		// the end of this read is an event boundary, so there is no doubt
-		// if we are encountering the end of the buffer while parsing a message.
-		// However, if we've succeeded in filling up the buffer, there may
-		// be more data in the OS buffer ready to be read in, to complete
-		// the last message in the input. In that case, we will retry with
-		// the left over data in the next iteration.
-		canHaveMoreData := numBytes == len(buf)
-
-		var i, w int
-		for i, w = 0, 0; i < len(b); i += w {
-			var msg Msg
-			w, msg = detectOneMsg(b[i:], canHaveMoreData)
-			if w == 0 {
-				// Expecting more bytes beyond the current buffer. Try waiting
-				// for more input.
-				leftOverFromPrevIteration = make([]byte, 0, len(b[i:])+len(buf))
-				leftOverFromPrevIteration = append(leftOverFromPrevIteration, b[i:]...)
-				continue loop
-			}
-
-			select {
-			case msgs <- msg:
-			case <-ctx.Done():
-				err := ctx.Err()
-				if err != nil {
-					err = fmt.Errorf("found context error while reading input: %w", err)
+			if errors.Is(err, io.EOF) && len(kept) > 0 {
+				// The input ended: nothing more can finish what was kept.
+				if _, serr := sendInput(ctx, msgs, kept, false, true); serr != nil {
+					return serr
 				}
-				return err
 			}
+			return err
 		}
-		leftOverFromPrevIteration = nil
+		b := data
+		switch {
+		case timedOut:
+			b = kept
+		case kept != nil:
+			b = append(kept, data...)
+		}
+		n, err := sendInput(ctx, msgs, b, r.full && !timedOut, timedOut)
+		if err != nil {
+			return err
+		}
+		kept = nil
+		if n < len(b) {
+			kept = append(make([]byte, 0, len(b)-n+len(r.buf)), b[n:]...)
+		}
 	}
+}
+
+// sendInput sends the messages in b and returns how many bytes it used.
+// Unless final, it stops at a message that b starts but does not finish,
+// as the next read may finish it; more says the read filled the buffer.
+func sendInput(ctx context.Context, msgs chan<- Msg, b []byte, more, final bool) (int, error) {
+	i := 0
+	for i < len(b) {
+		if !final && seqUnfinished(b[i:]) {
+			break
+		}
+		w, msg := detectOneMsg(b[i:], more && !final)
+		if w == 0 {
+			// Expecting more bytes beyond the current buffer.
+			break
+		}
+		select {
+		case msgs <- msg:
+		case <-ctx.Done():
+			err := ctx.Err()
+			if err != nil {
+				err = fmt.Errorf("found context error while reading input: %w", err)
+			}
+			return i, err
+		}
+		i += w
+	}
+	return i, nil
+}
+
+// ansiReader reads input for readAnsiInputs. A read that may have to give
+// up after a wait runs in the background; when the wait runs out the read
+// goes on, and the next read takes what it gets.
+type ansiReader struct {
+	in   io.Reader
+	buf  [256]byte
+	full bool            // the last read filled buf
+	late chan readResult // a read still running after its wait ran out
+}
+
+type readResult struct {
+	n   int
+	err error
+}
+
+// read reads once. With a wait of zero or more it gives up after that long
+// and reports timedOut; with a negative wait it waits as long as it takes.
+// What it returns is valid until the next call.
+func (r *ansiReader) read(ctx context.Context, wait time.Duration) (data []byte, timedOut bool, err error) {
+	if r.late == nil {
+		if wait < 0 {
+			return r.got(r.in.Read(r.buf[:]))
+		}
+		r.late = make(chan readResult, 1)
+		go func(done chan<- readResult) {
+			n, err := r.in.Read(r.buf[:])
+			done <- readResult{n, err}
+		}(r.late)
+	}
+	var expired <-chan time.Time
+	if wait >= 0 {
+		t := time.NewTimer(wait)
+		defer t.Stop()
+		expired = t.C
+	}
+	select {
+	case res := <-r.late:
+		r.late = nil
+		return r.got(res.n, res.err)
+	case <-expired:
+		// A read that ended at the same moment still counts.
+		select {
+		case res := <-r.late:
+			r.late = nil
+			return r.got(res.n, res.err)
+		default:
+		}
+		return nil, true, nil
+	case <-ctx.Done():
+		return nil, false, fmt.Errorf("found context error while reading input: %w", ctx.Err())
+	}
+}
+
+func (r *ansiReader) got(n int, err error) ([]byte, bool, error) {
+	if err != nil {
+		return nil, false, fmt.Errorf("error reading input: %w", err)
+	}
+	r.full = n == len(r.buf)
+	return r.buf[:n], false, nil
 }
 
 var (
 	unknownCSIRe  = regexp.MustCompile(`^\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]`)
-	mouseSGRRegex = regexp.MustCompile(`(\d+);(\d+);(\d+)([Mm])`)
+	mouseSGRRegex = regexp.MustCompile(`^(\d+);(\d+);(\d+)([Mm])`)
 )
 
 func detectOneMsg(b []byte, canHaveMoreData bool) (w int, msg Msg) {
@@ -631,7 +730,7 @@ func detectOneMsg(b []byte, canHaveMoreData bool) (w int, msg Msg) {
 			if matchIndices := mouseSGRRegex.FindSubmatchIndex(b[3:]); matchIndices != nil {
 				// SGR mouse events length is the length of the match plus the length of the escape sequence
 				mouseEventSGRLen := matchIndices[1] + 3 //nolint:mnd
-				return mouseEventSGRLen, MouseMsg(parseSGRMouseEvent(b))
+				return mouseEventSGRLen, MouseMsg(parseSGRMouseEvent(b[:mouseEventSGRLen]))
 			}
 		}
 	}
@@ -647,6 +746,14 @@ func detectOneMsg(b []byte, canHaveMoreData bool) (w int, msg Msg) {
 	var foundbp bool
 	foundbp, w, msg = detectBracketedPaste(b)
 	if foundbp {
+		return w, msg
+	}
+
+	// Detect OSC, DCS and APC strings, such as a late answer from the
+	// terminal: they are not keys.
+	var foundcs bool
+	foundcs, w, msg = detectControlString(b)
+	if foundcs {
 		return w, msg
 	}
 

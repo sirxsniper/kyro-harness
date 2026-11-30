@@ -82,7 +82,7 @@ func TestOutputViewerOpensOnTheCutBlockInView(t *testing.T) {
 	if got := m.work.out.list[m.work.out.at].ev.Summary; got != "go test ./..." {
 		t.Fatalf("← reaches the go test from the Read, got %q", got)
 	}
-	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	pressEsc(m)
 	if m.work != nil {
 		t.Fatal("esc closes the viewer")
 	}
@@ -300,7 +300,7 @@ func TestOutputViewerAndTheUsersCommands(t *testing.T) {
 	if m.work == nil || m.work.out == nil || len(m.work.out.list) != 1 || m.work.out.list[0].ev.Summary != "ls" {
 		t.Fatal("after /clear the viewer holds the new command alone")
 	}
-	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	pressEsc(m)
 
 	var log strings.Builder
 	log.WriteString("exit_code: 0\nstdout:\n")

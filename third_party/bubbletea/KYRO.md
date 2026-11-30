@@ -2,7 +2,8 @@
 
 A copy of github.com/charmbracelet/bubbletea v1.3.10 (MIT, see LICENSE)
 with one file removed, `tea_init.go`, and these changes: `FillWindow`, the
-hang-up signal, the Shift+Enter keys, and Windows pastes.
+hang-up signal, the Shift+Enter keys, Windows pastes, and escape sequences
+cut between reads.
 
 The removed file: That file asked the terminal
 for its background colour while the program loads, before any Kyro code runs;
@@ -46,6 +47,27 @@ before. Key releases and modifier keys on their own give no
 message, AltGr characters are typed without alt, and Shift+Enter and
 Ctrl+Enter read as alt+enter. `batch_windows_test.go` and
 `newline_keys_test.go` are Kyro's tests for these.
+
+Escape sequences cut between reads (`key.go`, `key_sequences.go`). A
+trackpad swipe sends hundreds of wheel reports; while the program is busy
+they pile up and are read 256 bytes at a time, and a report cut at the end
+of a read came out as alt+[ and letters typed into the input, such as
+`<65;54;25M`. An escape sequence (CSI, OSC, DCS, APC, SS3, a bracketed
+paste) or a UTF-8 character that the data read so far starts but does not
+finish is now kept and joined with the next read. The rest is waited for up
+to `seqWait` (40 ms), by a read in the background so the wait can end; it
+is there at once after a full buffer, and only when nothing comes is what
+was kept read as it is, so a lone ESC is still the Esc key. A read that
+ends on a whole message waits for nothing. An OSC, DCS or APC string, such
+as a late answer to the background colour question, is one message and not
+keys; focus reports are read anywhere in a read, not only alone; the SGR
+mouse pattern matches only at the start of a report; and unknown sequences
+keep copies of their bytes, as reads now go on in the background. When the
+input ends, what was kept is read as it is. `wheelpile_test.go` is Kyro's
+test for it. The Windows console path reads records, not bytes: Kyro never
+turns on VT input there, so the console hands the mouse over as mouse
+records and nothing can be cut; input that is not the console takes the
+byte path above.
 
 To update: copy the new release here, delete `tea_init.go` and the tests, put
 these changes and Kyro's tests back, and change the version in this note.

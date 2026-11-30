@@ -202,7 +202,7 @@ func TestADraftNotBeingTypedShowsNoHeldRow(t *testing.T) {
 	}
 	m.ta.SetValue("an old draft")
 	c.add(1600 * time.Millisecond)
-	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	pressEsc(m)
 	<-reply
 
 	m.bx.lastTyped = time.Time{}
@@ -281,7 +281,7 @@ func TestBoxArrowsStopAtTheEnds(t *testing.T) {
 	if m.perm.sel != 2 {
 		t.Fatalf("down stops on the last row: %d", m.perm.sel)
 	}
-	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	pressEsc(m)
 
 	ans := make(chan string, 1)
 	m.Update(askMsg{q: tools.Question{Text: "Which?", Options: []string{"A", "B"}, Recommended: 0}, reply: ans})

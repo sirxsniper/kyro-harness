@@ -218,6 +218,7 @@ type model struct {
 	mainTool      string    // the main agent's tool now running ("" for none)
 	sentAt        time.Time // when the user last sent something
 	bx            boxExtra
+	guard         seqGuard // pieces of escape sequences kept out of the input (seqguard.go)
 	cv            convoExtra
 	fr            frameExtra
 	bn            *benchState         // the bench running, or the last one (bench.go)
@@ -555,8 +556,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.boxNote = false // what the empty box said holds until the next key
 		m.setSuggest(m.suggest)
 	}
+	first := m.heldFirst(msg)
 	_, cmd := m.update(msg)
-	cmd = tea.Batch(cmd, m.signals())
+	cmd = tea.Batch(first, cmd, m.signals())
 	since := time.Since(m.lastReflow)
 	// While Kyro works, only a large gap is filled (a subagent's rows or a
 	// panel that went away), never in the middle of streamed text and at
@@ -810,11 +812,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.fullMouse(msg)
 		}
 		return m, nil
+	case heldKeyMsg:
+		return m, m.releaseHeld(msg.id)
 	case tea.KeyMsg:
-		if cmd, ok := m.pasteBehindBox(msg); ok {
-			return m, cmd
-		}
-		return m.routeKey(msg)
+		return m, m.keyIn(msg)
 	}
 	var cmd tea.Cmd
 	m.ta, cmd = m.ta.Update(msg)

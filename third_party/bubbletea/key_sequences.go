@@ -3,6 +3,7 @@ package tea
 import (
 	"bytes"
 	"sort"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -68,7 +69,7 @@ func detectSequence(input []byte) (hasSeq bool, width int, msg Msg) {
 	}
 	// Is this an unknown CSI sequence?
 	if loc := unknownCSIRe.FindIndex(input); loc != nil {
-		return true, loc[1], unknownCSISequenceMsg(input[:loc[1]])
+		return true, loc[1], unknownCSISequenceMsg(bytes.Clone(input[:loc[1]]))
 	}
 
 	return false, 0, nil
@@ -82,7 +83,6 @@ func detectSequence(input []byte) (hasSeq bool, width int, msg Msg) {
 // particular escape sequence.
 func detectBracketedPaste(input []byte) (hasBp bool, width int, msg Msg) {
 	// Detect the start sequence.
-	const bpStart = "\x1b[200~"
 	if len(input) < len(bpStart) || string(input[:len(bpStart)]) != bpStart {
 		return false, 0, nil
 	}
@@ -92,7 +92,6 @@ func detectBracketedPaste(input []byte) (hasBp bool, width int, msg Msg) {
 
 	// If we saw the start sequence, then we must have an end sequence
 	// as well. Find it.
-	const bpEnd = "\x1b[201~"
 	idx := bytes.Index(input, []byte(bpEnd))
 	inputLen := len(bpStart) + idx + len(bpEnd)
 	if idx == -1 {
@@ -120,11 +119,118 @@ func detectBracketedPaste(input []byte) (hasBp bool, width int, msg Msg) {
 
 // detectReportFocus detects a focus report sequence.
 func detectReportFocus(input []byte) (hasRF bool, width int, msg Msg) {
-	switch {
-	case bytes.Equal(input, []byte("\x1b[I")):
+	if len(input) < 3 || input[0] != '\x1b' || input[1] != '[' { //nolint:mnd
+		return false, 0, nil
+	}
+	switch input[2] {
+	case 'I':
 		return true, 3, FocusMsg{} //nolint:mnd
-	case bytes.Equal(input, []byte("\x1b[O")):
+	case 'O':
+		// ESC [ O and a letter is an arrow key on some terminals.
+		if len(input) > 3 && strings.IndexByte("ABCDabcd", input[3]) >= 0 {
+			return false, 0, nil
+		}
 		return true, 3, BlurMsg{} //nolint:mnd
+	}
+	return false, 0, nil
+}
+
+// The bracketed paste markers.
+const (
+	bpStart = "\x1b[200~"
+	bpEnd   = "\x1b[201~"
+)
+
+// maxSeqLen is the longest an escape sequence may grow while the reader
+// waits for its end; past it the bytes are read as they are.
+const maxSeqLen = 4096
+
+// seqUnfinished reports whether b starts with an escape sequence, or a
+// UTF-8 character, that b does not finish, so that the next read may.
+func seqUnfinished(b []byte) bool {
+	switch {
+	case len(b) == 0:
+		return false
+	case b[0] >= utf8.RuneSelf:
+		return !utf8.FullRune(b)
+	case b[0] != '\x1b':
+		return false
+	case len(b) == 1:
+		return true
+	}
+	switch b[1] {
+	case '[':
+		return csiUnfinished(b)
+	case ']', 'P', '_':
+		return controlStringUnfinished(b)
+	case 'O':
+		return len(b) == 2 //nolint:mnd
+	case '\x1b':
+		// ESC ESC and a sequence: the sequence with alt.
+		return seqUnfinished(b[1:])
+	}
+	// ESC and a character: the character with alt.
+	return b[1] >= utf8.RuneSelf && !utf8.FullRune(b[1:])
+}
+
+// csiUnfinished reports whether the CSI sequence (ESC [) that b starts
+// with has not ended yet: parameter and intermediate bytes run to the end
+// of b. A final byte ends it; any other byte breaks it, and it is read as
+// it is.
+func csiUnfinished(b []byte) bool {
+	switch {
+	case len(b) >= 3 && b[2] == 'M': //nolint:mnd
+		// An X10 mouse report: three bytes of any value follow ESC [ M.
+		return len(b) < 6 //nolint:mnd
+	case len(b) == 3 && b[2] == 'O': //nolint:mnd
+		// Focus lost, or the start of an arrow key on some terminals.
+		return true
+	}
+	for i := 2; i < len(b); i++ {
+		if i >= maxSeqLen || b[i] < 0x20 || b[i] > 0x3f {
+			return false
+		}
+	}
+	return true
+}
+
+// controlStringUnfinished reports whether the OSC, DCS or APC string that
+// b starts with has not ended yet. BEL or ESC \ ends it; another control
+// character breaks it, and it is read as it is.
+func controlStringUnfinished(b []byte) bool {
+	for i := 2; i < len(b); i++ {
+		switch c := b[i]; {
+		case i >= maxSeqLen, c == '\a':
+			return false
+		case c == '\x1b':
+			return i == len(b)-1
+		case c < 0x20 || c == 0x7f:
+			return false
+		}
+	}
+	return true
+}
+
+// detectControlString detects an OSC, DCS or APC string ended by BEL or
+// ESC \, such as the terminal's answer to a question about its colours.
+func detectControlString(input []byte) (found bool, width int, msg Msg) {
+	if len(input) < 4 || input[0] != '\x1b' || (input[1] != ']' && input[1] != 'P' && input[1] != '_') { //nolint:mnd
+		return false, 0, nil
+	}
+	for i := 2; i < len(input) && i < maxSeqLen; i++ {
+		switch c := input[i]; {
+		case i == 2 && (c == '\a' || c == '\x1b'): //nolint:mnd
+			return false, 0, nil // nothing in it: alt and the key
+		case c == '\a':
+			return true, i + 1, unknownStringSequenceMsg(bytes.Clone(input[:i+1]))
+		case c == '\x1b':
+			if i+1 < len(input) && input[i+1] == '\\' {
+				return true, i + 2, unknownStringSequenceMsg(bytes.Clone(input[:i+2])) //nolint:mnd
+			}
+			return false, 0, nil
+		case c < 0x20 || c == 0x7f:
+			return false, 0, nil
+		}
 	}
 	return false, 0, nil
 }

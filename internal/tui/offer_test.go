@@ -49,7 +49,7 @@ func TestEscClosesChoicesWithoutAMessage(t *testing.T) {
 	m.running, m.turnID = true, 1
 	m.onEvent(agent.Event{Kind: agent.EvTurnEnd, Offer: &tools.Question{Text: "Which?", Options: []string{"A", "B"}, Recommended: -1}})
 	m.Update(turnDoneMsg{id: 1})
-	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	pressEsc(m)
 	if m.ask != nil || m.running {
 		t.Fatal("Esc closes the choices and sends nothing")
 	}
