@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -343,5 +345,330 @@ func TestAltEscWithPiece(t *testing.T) {
 	m.Update(letters("x"))
 	if m.guard.held != nil || m.ta.Value() != "x" {
 		t.Fatalf("alt+esc then x: held %v, input %q", m.guard.held != nil, m.ta.Value())
+	}
+}
+
+// alt+[ or alt+] and a piece, as the reader gives a sequence cut just after
+// its ESC [ or ESC ]: the piece is dropped and nothing else happens. The
+// turn goes on, a box stays open, a command being written is kept, and two
+// such pieces never count as Esc Esc.
+func TestAltBracketPieceChangesNothing(t *testing.T) {
+	pieces := [][]tea.Msg{
+		{altLetter("["), letters("<65;54;25M")},
+		{altLetter("["), letters("<65;5"), letters("4;25M")},
+		{altLetter("["), letters("12;40R")},
+		{altLetter("]"), letters("11;rgb:1d1d/1d1d/1d1d"), tea.KeyMsg{Type: tea.KeyCtrlG}},
+		{altLetter("]"), letters("11;rgb:1d1d/1d1d/1d1d"), altLetter(`\`)},
+	}
+	for _, st := range guardStates {
+		for _, p := range pieces {
+			m := thinkingModel(t)
+			clock := guardClock(m)
+			check := st.setup(t, m)
+			for i := 0; i < 2; i++ { // twice, as Esc Esc would be
+				for _, msg := range p {
+					m.Update(msg)
+					*clock = clock.Add(10 * time.Millisecond)
+				}
+				m.Update(heldKeyMsg{id: m.guard.heldID})
+			}
+			if what := check(); what != "" {
+				t.Errorf("%s, %v: %s", st.name, p, what)
+			}
+		}
+	}
+}
+
+// A focus report cut after its ESC [ comes as alt+[ and then I or O.
+func TestCutFocusReportDropped(t *testing.T) {
+	for _, body := range []string{"I", "O"} {
+		m := thinkingModel(t)
+		guardClock(m)
+		typeIn(m, "fix it")
+		m.Update(altLetter("["))
+		m.Update(letters(body))
+		m.Update(heldKeyMsg{id: m.guard.heldID})
+		if v := m.ta.Value(); v != "fix it" {
+			t.Errorf("alt+[ and %s: input %q", body, v)
+		}
+	}
+	// Other letters after alt+[ are typed as they are.
+	m := thinkingModel(t)
+	m.Update(altLetter("["))
+	m.Update(letters("x"))
+	if v := m.ta.Value(); v != "[x" {
+		t.Fatalf("alt+[ and x: %q", v)
+	}
+}
+
+// The background colour answer cut inside its number: alt+], 1 or 11, and
+// the rest later. None of it is typed and the end acts as nothing.
+func TestColourAnswerCutInItsNumber(t *testing.T) {
+	for _, c := range [][2]string{{"1", "1;rgb:1d1d/1d1d/1d1d"}, {"11", ";rgb:1d1d/1d1d/1d1d"}, {"11;", "rgb:1d1d/1d1d/1d1d"}} {
+		for _, end := range []tea.KeyMsg{{Type: tea.KeyCtrlG}, altLetter(`\`)} {
+			m := thinkingModel(t)
+			clock := guardClock(m)
+			typeIn(m, "fix it")
+			m.Update(altLetter("]"))
+			m.Update(letters(c[0]))
+			*clock = clock.Add(50 * time.Millisecond)
+			m.Update(letters(c[1]))
+			m.Update(end)
+			m.Update(heldKeyMsg{id: m.guard.heldID})
+			if v := m.ta.Value(); v != "fix it" || m.guard.open != 0 {
+				t.Errorf("%q then %q then %s: input %q, open %q", c[0], c[1], end, v, m.guard.open)
+			}
+		}
+	}
+	// The rest on its own, its number gone: dropped too.
+	m := thinkingModel(t)
+	m.Update(letters(";rgb:1d1d/1d1d/1d1d"))
+	if v := m.ta.Value(); v != "" {
+		t.Fatalf("the rest on its own: %q", v)
+	}
+}
+
+// The background colour answer cut between the ESC and the \ of the ESC \
+// that ends it: the Esc waits for the \ and both go, so the turn goes on and
+// nothing is typed.
+func TestColourAnswerCutInItsEnd(t *testing.T) {
+	start := func() (*model, *time.Time, *bool) {
+		m := thinkingModel(t)
+		clock := guardClock(m)
+		typeIn(m, "fix it")
+		m.running, m.agentTurn, m.turnID = true, true, 1
+		stopped := false
+		m.cancel = func() { stopped = true }
+		m.Update(altLetter("]"))
+		m.Update(letters("11;rgb:1d1d/1d1d/1d1d"))
+		m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+		*clock = clock.Add(50 * time.Millisecond)
+		return m, clock, &stopped
+	}
+	m, _, stopped := start()
+	m.Update(heldKeyMsg{id: m.guard.heldID - 1}) // a release from before
+	m.Update(letters(`\`))
+	m.Update(heldKeyMsg{id: m.guard.heldID})
+	if v := m.ta.Value(); v != "fix it" || *stopped || m.guard.held != nil || m.guard.open != 0 {
+		t.Fatalf("the \\ after the Esc: input %q, stopped %v", v, *stopped)
+	}
+	// Letters typed straight after the \ go in.
+	m, _, _ = start()
+	m.Update(letters(`\ ok`))
+	if v := m.ta.Value(); v != "fix it ok" {
+		t.Fatalf("letters after the \\: %q", v)
+	}
+	// The turn ending while the Esc waits does not let it act.
+	m, _, stopped = start()
+	m.Update(turnDoneMsg{id: 1})
+	m.Update(letters(`\`))
+	if *stopped || m.ta.Value() != "fix it" {
+		t.Fatalf("the turn ended under the Esc: stopped %v, input %q", *stopped, m.ta.Value())
+	}
+	// No \ comes: the Esc was the Esc key and acts once it has waited, and
+	// a \ typed after that is typed.
+	m, clock, stopped := start()
+	m.Update(heldKeyMsg{id: m.guard.heldID})
+	if !*stopped {
+		t.Fatal("an Esc with no \\ after it stops the turn")
+	}
+	*clock = clock.Add(fragTail)
+	m.Update(letters(`\`))
+	if v := m.ta.Value(); v != `fix it\` {
+		t.Fatalf("a \\ typed later: %q", v)
+	}
+	// An Esc then a key that is not the \: the Esc acts, then the key.
+	m, _, stopped = start()
+	m.Update(letters("x"))
+	if !*stopped || m.ta.Value() != "fix itx" {
+		t.Fatalf("Esc then x: stopped %v, input %q", *stopped, m.ta.Value())
+	}
+}
+
+// guardStates are the screens a piece must leave as they were: a running
+// turn with text in the input, a command being written, the choices box
+// and a permission box. Each setup returns what changed, or "".
+var guardStates = []struct {
+	name  string
+	setup func(t *testing.T, m *model) func() string
+}{
+	{"a running turn", func(t *testing.T, m *model) func() string {
+		typeIn(m, "fix it")
+		m.running, m.agentTurn, m.turnID = true, true, 1
+		stopped := false
+		m.cancel = func() { stopped = true }
+		return func() string {
+			if stopped || m.stopping {
+				return "the turn stopped"
+			}
+			if v := m.ta.Value(); v != "fix it" {
+				return fmt.Sprintf("input %q", v)
+			}
+			return ""
+		}
+	}},
+	{"a command", func(t *testing.T, m *model) func() string {
+		typeIn(m, "/goa")
+		return func() string {
+			if v := m.ta.Value(); v != "/goa" {
+				return fmt.Sprintf("input %q", v)
+			}
+			if !m.escAt.IsZero() {
+				return "an Esc counted towards Esc Esc"
+			}
+			if m.pick != nil {
+				return "a list opened"
+			}
+			return ""
+		}
+	}},
+	{"the choices", func(t *testing.T, m *model) func() string {
+		m.running, m.agentTurn, m.turnID = true, true, 1
+		m.onEvent(agent.Event{Kind: agent.EvTurnEnd, Offer: &tools.Question{Text: "Which?", Options: []string{"A", "B"}, Recommended: -1}})
+		m.Update(turnDoneMsg{id: 1})
+		if m.ask == nil {
+			t.Fatal("the choices are open")
+		}
+		return func() string {
+			if m.ask == nil {
+				return "the choices closed"
+			}
+			if v := m.ta.Value(); v != "" {
+				return fmt.Sprintf("input %q", v)
+			}
+			return ""
+		}
+	}},
+	{"a permission box", func(t *testing.T, m *model) func() string {
+		m.running, m.agentTurn, m.turnID = true, true, 1
+		reply := make(chan agent.PermissionAnswer, 1)
+		m.Update(permMsg{req: agent.PermissionRequest{Tool: "run_shell_command", Summary: "git push", Args: map[string]any{"command": "git push"}}, reply: reply})
+		if m.perm == nil {
+			t.Fatal("the box is open")
+		}
+		return func() string {
+			select {
+			case ans := <-reply:
+				return fmt.Sprintf("the box was answered: %+v", ans)
+			default:
+			}
+			if m.perm == nil {
+				return "the box closed"
+			}
+			return ""
+		}
+	}},
+}
+
+// sentAlone is what the input reader sends for b read on its own, once it
+// stops waiting for more: whole reports as themselves, a sequence b starts
+// but does not end as its ESC read as a key (Esc, alt+[ or alt+]) and then
+// letters, BEL as ctrl+g and ESC \ as alt+\. Answers the screen never takes
+// as keys, a cursor position or a whole OSC string, give nothing here.
+func sentAlone(b string) []tea.Msg {
+	var out []tea.Msg
+	for b != "" {
+		if m := wholeMouse.FindStringSubmatch(b); m != nil {
+			ev, ok := wheelEvent(m)
+			if !ok {
+				x, _ := strconv.Atoi(m[2])
+				y, _ := strconv.Atoi(m[3])
+				ev = tea.MouseEvent{X: x - 1, Y: y - 1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}
+				if m[4] == "m" {
+					ev.Action = tea.MouseActionRelease
+				}
+			}
+			out = append(out, tea.MouseMsg(ev))
+			b = b[len(m[0]):]
+			continue
+		}
+		switch {
+		case b == "\x1b":
+			out = append(out, tea.KeyMsg{Type: tea.KeyEsc})
+			b = ""
+		case strings.HasPrefix(b, "\x1b\\"):
+			out = append(out, altLetter(`\`))
+			b = b[2:]
+		case strings.HasPrefix(b, "\x1b[I"):
+			out = append(out, tea.FocusMsg{})
+			b = b[3:]
+		case strings.HasPrefix(b, "\x1b[O"):
+			out = append(out, tea.BlurMsg{})
+			b = b[3:]
+		case wholeCSI.MatchString(b):
+			b = b[len(wholeCSI.FindString(b)):]
+		case wholeOSC.MatchString(b):
+			b = b[len(wholeOSC.FindString(b)):]
+		case strings.HasPrefix(b, "\x1b[") || strings.HasPrefix(b, "\x1b]"):
+			out = append(out, altLetter(b[1:2]))
+			b = b[2:]
+		case b[0] == '\a':
+			out = append(out, tea.KeyMsg{Type: tea.KeyCtrlG})
+			b = b[1:]
+		default:
+			n := strings.IndexAny(b, "\x1b\a")
+			if n < 0 {
+				n = len(b)
+			}
+			out = append(out, letters(b[:n]))
+			b = b[n:]
+		}
+	}
+	return out
+}
+
+var (
+	wholeMouse = regexp.MustCompile(`^\x1b\[<(\d+);(\d+);(\d+)([Mm])`)
+	wholeCSI   = regexp.MustCompile(`^\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]`)
+	wholeOSC   = regexp.MustCompile(`^\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+)
+
+// cutSequences are what a terminal sends Kyro: wheel reports, alone and
+// piled up, a button release, a cursor position, focus reports and the
+// background colour answer ended both ways.
+var cutSequences = map[string]string{
+	"wheel":          "\x1b[<65;54;25M",
+	"three wheels":   strings.Repeat("\x1b[<65;54;25M", 3),
+	"release":        "\x1b[<0;10;5m",
+	"cursor":         "\x1b[12;40R",
+	"focus":          "\x1b[I",
+	"blur":           "\x1b[O",
+	"colour, BEL":    "\x1b]11;rgb:1d1d/1d1d/1d1d\a",
+	"colour, ESC \\": "\x1b]11;rgb:1d1d/1d1d/1d1d\x1b\\",
+}
+
+// Every one of those cut at every point, with the rest coming after the
+// reader stopped waiting for it (it then sends what it has as it is, and
+// the rest on its own): nothing is typed, and no Esc, alt+[ or alt+]
+// stops a turn, closes a box, clears a command or counts towards Esc Esc.
+// What is typed afterwards goes in.
+func TestLateRestChangesNothing(t *testing.T) {
+	for name, seq := range cutSequences {
+		for k := 1; k < len(seq); k++ {
+			for _, st := range guardStates {
+				m := thinkingModel(t)
+				clock := guardClock(m)
+				check := st.setup(t, m)
+				for _, msg := range sentAlone(seq[:k]) {
+					m.Update(msg)
+				}
+				// The rest comes 10 ms after the reader's wait ran out.
+				*clock = clock.Add(10 * time.Millisecond)
+				for _, msg := range sentAlone(seq[k:]) {
+					m.Update(msg)
+				}
+				m.Update(heldKeyMsg{id: m.guard.heldID})
+				if what := check(); what != "" {
+					t.Errorf("%s cut at %d, %s: %s", name, k, st.name, what)
+				}
+				if st.name == "a running turn" {
+					*clock = clock.Add(time.Second)
+					typeIn(m, " now")
+					if v := m.ta.Value(); v != "fix it now" {
+						t.Errorf("%s cut at %d: typing after it: %q", name, k, v)
+					}
+				}
+			}
+		}
 	}
 }

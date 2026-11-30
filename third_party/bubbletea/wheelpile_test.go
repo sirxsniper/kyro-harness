@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -388,6 +389,64 @@ func TestEscInsideWheelPile(t *testing.T) {
 			if got := msgNames(readAll(t, &chunked{data: []byte(pile), n: n})); got != want {
 				t.Errorf("Esc and %q in a pile, %d-byte reads: %s", c.seq, n, got)
 			}
+		}
+	}
+}
+
+// A rest that comes after the wait reads as the two parts would each on
+// their own: the start as it is (Esc, or alt+[ or alt+] and letters), the
+// rest as letters. Kyro's input box takes those pieces from there, and its
+// tests build them the same way.
+func TestLateRestReadAsTwoParts(t *testing.T) {
+	seqs := []string{
+		wheelDown,
+		wheelDown + wheelDown + wheelDown,
+		"\x1b[<0;10;5m",
+		"\x1b[12;40R",
+		"\x1b[I",
+		"\x1b[O",
+		"\x1b]11;rgb:1d1d/1d1d/1d1d\a",
+		"\x1b]11;rgb:1d1d/1d1d/1d1d\x1b\\",
+	}
+	type cut struct {
+		seq       string
+		k         int
+		got, want string
+	}
+	var cuts []*cut
+	var wg sync.WaitGroup
+	for _, seq := range seqs {
+		for k := 1; k < len(seq); k++ {
+			c := &cut{seq: seq, k: k}
+			c.want = msgNames(append(readAll(t, &chunked{data: []byte(seq[:k]), n: 1 << 20}), readAll(t, &chunked{data: []byte(seq[k:]), n: 1 << 20})...))
+			cuts = append(cuts, c)
+			// All at once, as each mostly waits. The rest comes well past
+			// the wait, so a busy machine still reads the start first.
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				f := make(fed)
+				go func() {
+					f <- c.seq[:c.k]
+					time.Sleep(seqWait + 150*time.Millisecond)
+					f <- c.seq[c.k:]
+					close(f)
+				}()
+				msgs := make(chan Msg, 64)
+				_ = readAnsiInputs(context.Background(), msgs, f)
+				close(msgs)
+				var got []Msg
+				for m := range msgs {
+					got = append(got, m)
+				}
+				c.got = msgNames(got)
+			}()
+		}
+	}
+	wg.Wait()
+	for _, c := range cuts {
+		if c.got != c.want {
+			t.Errorf("%q cut at %d, the rest after the wait: %s, want %s", c.seq, c.k, c.got, c.want)
 		}
 	}
 }

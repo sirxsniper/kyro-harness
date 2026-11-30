@@ -14,9 +14,10 @@ import (
 // reads, but one whose rest comes too late still arrives in pieces: an Esc
 // or alt+[ and then its body as letters, such as "[<65;54;25M". The guard
 // here keeps those pieces out of the input box, turns wheel reports back
-// into the scroll they were, and lets an Esc that starts one stop nothing;
-// alt+esc before a piece is the Esc key and then the piece's ESC, so the
-// Esc acts. Pasted text is never changed.
+// into the scroll they were, and lets an Esc, alt+[ or alt+] that starts
+// one stop, close or clear nothing; alt+esc before a piece is the Esc key
+// and then the piece's ESC, so only that Esc acts. Pasted text is never
+// changed.
 
 const (
 	// keyHold is how long Esc, alt+esc, alt+[ and alt+] wait for what
@@ -32,7 +33,10 @@ const (
 type seqGuard struct {
 	held   *tea.KeyMsg // Esc, alt+esc, alt+[ or alt+] waiting to see what follows
 	heldID int
-	open   byte      // a dropped piece cut before its end: '[' (CSI) or ']' (OSC); 0 for none
+	// a dropped piece cut before its end: '[' (CSI) or ']' (OSC); '\\' once
+	// an OSC piece is followed by an Esc that may be the ESC of the ESC \
+	// ending it; 0 for none
+	open   byte
 	openAt time.Time // when the last of it was dropped
 	now    func() time.Time
 }
@@ -55,12 +59,31 @@ func (m *model) keyIn(msg tea.KeyMsg) tea.Cmd {
 	if open := g.open; open != 0 {
 		g.open = 0
 		if now.Sub(g.openAt) < fragTail {
-			if rest, still, ok := fragMore(open, msg); ok {
-				g.open, g.openAt = still, now
-				if rest == "" {
-					return nil
+			switch {
+			case open == ']' && msg.Type == tea.KeyEsc && !msg.Alt && !msg.Paste:
+				// ESC \ ends an OSC string, and a read may cut it after the
+				// ESC. The Esc waits for the \ as long as the rest of a piece
+				// may take, and acts only if none comes.
+				g.open, g.openAt = '\\', now
+				return m.hold(msg, fragTail)
+			case open == '\\':
+				if msg.Type == tea.KeyRunes && !msg.Alt && !msg.Paste && len(msg.Runes) > 0 && msg.Runes[0] == '\\' {
+					if g.held != nil && g.held.Type == tea.KeyEsc {
+						g.held = nil
+					}
+					if len(msg.Runes) == 1 {
+						return nil
+					}
+					return m.keyIn(tea.KeyMsg{Type: tea.KeyRunes, Runes: msg.Runes[1:]})
 				}
-				return m.keyIn(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(rest)})
+			default:
+				if rest, still, ok := fragMore(open, msg); ok {
+					g.open, g.openAt = still, now
+					if rest == "" {
+						return nil
+					}
+					return m.keyIn(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(rest)})
+				}
 			}
 		}
 	}
@@ -70,7 +93,7 @@ func (m *model) keyIn(msg tea.KeyMsg) tea.Cmd {
 		g.held = nil
 		if wheel, open, ok := fragAfter(held, msg); ok {
 			g.open, g.openAt = open, now
-			if held.Alt {
+			if held.Type == tea.KeyEsc && held.Alt {
 				// alt+esc and a piece: ESC ESC, the Esc key and then the
 				// ESC of the sequence. The Esc acts; the piece is dropped.
 				first = m.routeIn(tea.KeyMsg{Type: tea.KeyEsc})
@@ -85,12 +108,18 @@ func (m *model) keyIn(msg tea.KeyMsg) tea.Cmd {
 		return tea.Batch(first, m.scrollBy(wheel))
 	}
 	if holdable(msg) {
-		g.held = &msg
-		g.heldID++
-		id := g.heldID
-		return tea.Batch(first, tea.Tick(keyHold, func(time.Time) tea.Msg { return heldKeyMsg{id: id} }))
+		return tea.Batch(first, m.hold(msg, keyHold))
 	}
 	return tea.Batch(first, m.routeIn(msg))
+}
+
+// hold keeps a key back for up to d to see what follows it.
+func (m *model) hold(msg tea.KeyMsg, d time.Duration) tea.Cmd {
+	g := &m.guard
+	g.held = &msg
+	g.heldID++
+	id := g.heldID
+	return tea.Tick(d, func(time.Time) tea.Msg { return heldKeyMsg{id: id} })
 }
 
 // routeIn sends a key where it goes: a paste behind an open box, or the
@@ -111,15 +140,20 @@ func (m *model) releaseHeld(id int) tea.Cmd {
 	}
 	k := *g.held
 	g.held = nil
+	if g.open == '\\' {
+		g.open = 0 // no \ came: the Esc was the Esc key
+	}
 	return m.routeIn(k)
 }
 
 // heldFirst lets a held key act before a message that changes what it
 // would do (a box opening, a turn ending or starting), so it acts on what
 // was on the screen when it was pressed. Through anything else, such as
-// the model's events many times a second, it keeps waiting.
+// the model's events many times a second, it keeps waiting. An Esc after
+// an OSC piece keeps waiting through those too: it is far more likely the
+// first half of the ESC \ that ends the piece than a key.
 func (m *model) heldFirst(msg tea.Msg) tea.Cmd {
-	if m.guard.held == nil {
+	if m.guard.held == nil || m.guard.open == '\\' {
 		return nil
 	}
 	switch msg.(type) {
@@ -166,14 +200,16 @@ var (
 	fragMouseHead = regexp.MustCompile(`^\[?<[\d;]*$`)
 	fragCSIHead   = regexp.MustCompile(`^\[[<=>?]?\d+;[\d;]*$`)
 	// an OSC string, such as the background colour a terminal answers with,
-	// ]11;rgb:1d1d/1d1d/1d1d, or the same once alt+] took its ]
-	fragOSC = regexp.MustCompile(`^(?:\]\d+;|\d+(?:;\d+)?;rgba?:)[^\x00-\x1f\x7f]*$`)
+	// ]11;rgb:1d1d/1d1d/1d1d, or the same once alt+] took its ] or its
+	// number went on its own
+	fragOSC = regexp.MustCompile(`^(?:\]\d+;|\d+(?:;\d+)?;rgba?:|;rgba?:)[^\x00-\x1f\x7f]*$`)
 	// what follows ESC [ in a CSI: parameters, intermediates, and a final
 	// byte a terminal sends in its reports, a letter or ~
 	csiTail   = regexp.MustCompile(`^[\x30-\x3f]*[\x20-\x2f]*[A-Za-z~]`)
 	csiParams = regexp.MustCompile(`^[\x30-\x3f]+$`)
-	// what follows ESC ] in an OSC string
-	oscRest = regexp.MustCompile(`^\d+;[^\x00-\x1f\x7f]*$`)
+	// what follows ESC ] in an OSC string, or the start of it: its number
+	// and then the rest after a ;
+	oscRest = regexp.MustCompile(`^\d*(?:;[^\x00-\x1f\x7f]*)?$`)
 )
 
 // fragment reports whether a key on its own is the body of escape
@@ -226,7 +262,7 @@ func seqBody(s string, after bool) (wheel []tea.MouseEvent, open byte, ok bool) 
 // of a sequence the key's ESC began: after Esc, a body that starts with [
 // or ]; after alt+[ or alt+], the rest of the body.
 func fragAfter(held, msg tea.KeyMsg) ([]tea.MouseEvent, byte, bool) {
-	if msg.Type != tea.KeyRunes || msg.Alt || msg.Paste {
+	if msg.Type != tea.KeyRunes || msg.Alt || msg.Paste || len(msg.Runes) == 0 {
 		return nil, 0, false
 	}
 	s := string(msg.Runes)
@@ -240,7 +276,8 @@ func fragAfter(held, msg tea.KeyMsg) ([]tea.MouseEvent, byte, bool) {
 		return nil, 0, false
 	}
 	if intro == ']' {
-		if s == "" || oscRest.MatchString(s) {
+		// The number alone, such as 11 of 11;rgb:..., is still open.
+		if oscRest.MatchString(s) {
 			return nil, ']', true
 		}
 		return nil, 0, false
@@ -248,8 +285,12 @@ func fragAfter(held, msg tea.KeyMsg) ([]tea.MouseEvent, byte, bool) {
 	if s == "" || csiParams.MatchString(s) {
 		return nil, '[', true
 	}
-	// A whole sequence, then maybe more bodies. A single letter straight
-	// after alt+[ may have been typed, so it is let through.
+	if s == "I" || s == "O" {
+		// ESC [ I and ESC [ O: focus reports, which Kyro asks for.
+		return nil, 0, true
+	}
+	// A whole sequence, then maybe more bodies. Any other single letter
+	// straight after alt+[ may have been typed, so it is let through.
 	loc := csiTail.FindStringIndex(s)
 	if loc == nil || loc[1] == 1 && len(msg.Runes) == 1 {
 		return nil, 0, false

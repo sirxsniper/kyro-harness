@@ -69,7 +69,10 @@ wheel reports, or just before the window loses focus, is the Esc key; and
 unknown sequences keep copies of their bytes, as reads now go on in the
 background. When the
 input ends, what was kept is read as it is. `wheelpile_test.go` is Kyro's
-test for it. The Windows console path reads records, not bytes: Kyro never
+test for it; a rest that comes after the wait reads as the two parts would
+each on their own, the start as Esc, alt+[ or alt+] and letters and the rest
+as letters, and Kyro's input box guard (`internal/tui/seqguard.go`) is
+built on that. The Windows console path reads records, not bytes: Kyro never
 turns on VT input there, so the console hands the mouse over as mouse
 records and nothing can be cut; input that is not the console takes the
 byte path above.
