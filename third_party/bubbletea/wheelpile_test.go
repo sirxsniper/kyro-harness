@@ -213,7 +213,8 @@ func TestSequencesSplitAcrossReads(t *testing.T) {
 }
 
 // A lone ESC is the Esc key: it waits seqWait for a sequence to follow,
-// then comes on its own.
+// then comes on its own as soon as the wait runs out. The wait starts once
+// the ESC is read, after start, so the Esc never comes before seqWait.
 func TestLoneEscStillEsc(t *testing.T) {
 	f := make(fed)
 	msgs := make(chan Msg, 16)
@@ -227,8 +228,11 @@ func TestLoneEscStillEsc(t *testing.T) {
 		if !ok || k.Type != KeyEscape || k.Alt {
 			t.Fatalf("a lone ESC: %#v", m)
 		}
-		if waited := time.Since(start); waited > seqWait+time.Second {
-			t.Errorf("Esc took %v", waited)
+		switch waited := time.Since(start); {
+		case waited < seqWait:
+			t.Errorf("Esc came after %v, before the %v wait ran out", waited, seqWait)
+		case waited > seqWait+100*time.Millisecond:
+			t.Errorf("Esc took %v, well past the %v wait", waited, seqWait)
 		}
 	case <-time.After(seqWait + 2*time.Second):
 		t.Fatal("the Esc never came")
