@@ -30,6 +30,7 @@ type weekServer struct {
 	requests [][]provider.Message
 	paths    []string
 	hangRole string // a subagent with this role waits until it is stopped
+	cached   int    // prompt tokens each reply says came from the cache
 }
 
 // fromRole reports whether a request comes from a subagent of this role.
@@ -81,7 +82,7 @@ func (s *weekServer) serve(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "text/event-stream")
 		b, _ := json.Marshal(rep.text)
 		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s}}]}\n\n", b)
-		fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":20}}\n\n")
+		fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":20,\"prompt_tokens_details\":{\"cached_tokens\":%d}}}\n\n", s.cached)
 		fmt.Fprintf(w, "data: [DONE]\n\n")
 	}))
 	t.Cleanup(srv.Close)

@@ -869,11 +869,12 @@ func (a *Agent) stats() Stats {
 	return s
 }
 
-// Tokens is what this agent has sent and received so far.
+// Tokens is what this agent has cost so far: tokens read afresh (not from
+// the server's cache) and tokens written.
 func (a *Agent) Tokens() int64 { return a.own.Load() }
 
-// SessionTokens is what the whole session has sent and received so far,
-// subagents included.
+// SessionTokens is what the whole session has cost so far, subagents
+// included: tokens read afresh and tokens written.
 func (a *Agent) SessionTokens() int64 { return a.session.Load() }
 
 // WorkflowTokens is what the session has used since the workflow started,
@@ -1686,7 +1687,10 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	if res.TTFT > 0 {
 		ls.TTFT = res.TTFT.Seconds()
 	}
-	if n := int64(res.Usage.PromptTokens + res.Usage.CompletionTokens); n > 0 {
+	// The tokens a call costs are what the server read afresh and what it
+	// wrote: a prompt it serves again from its cache is not counted, so a
+	// long session reads as the work done, not every re-read of it.
+	if n := int64(max(res.Usage.PromptTokens-res.Usage.CachedTokens, 0) + res.Usage.CompletionTokens); n > 0 {
 		a.own.Add(n)
 		a.session.Add(n)
 	}
