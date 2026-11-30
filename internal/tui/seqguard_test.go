@@ -672,3 +672,88 @@ func TestLateRestChangesNothing(t *testing.T) {
 		}
 	}
 }
+
+// Each of those cut straight after its ESC [ or ESC ]: the reader sends
+// alt+[ or alt+] on its own once its wait runs out, and the body comes 30
+// to 150 ms later. The held key's release fires when its timer would, and
+// the bracket waits as long as the rest of any piece may take, so the body
+// still finds it: nothing is typed, and nothing stops, closes or clears.
+func TestLateBodyAfterBracket(t *testing.T) {
+	for name, seq := range cutSequences {
+		for _, late := range []time.Duration{30, 70, 120, 150} {
+			late *= time.Millisecond
+			for _, st := range guardStates {
+				m := thinkingModel(t)
+				clock := guardClock(m)
+				check := st.setup(t, m)
+				for _, msg := range sentAlone(seq[:2]) {
+					m.Update(msg)
+				}
+				held := m.guard.held
+				if held == nil || held.Type != tea.KeyRunes {
+					t.Fatalf("%s cut after %q: the bracket waits", name, seq[:2])
+				}
+				*clock = clock.Add(late)
+				if late >= holdFor(*held) {
+					m.Update(heldKeyMsg{id: m.guard.heldID})
+				}
+				for _, msg := range sentAlone(seq[2:]) {
+					m.Update(msg)
+				}
+				m.Update(heldKeyMsg{id: m.guard.heldID})
+				if what := check(); what != "" {
+					t.Errorf("%s, body %v after the bracket, %s: %s", name, late, st.name, what)
+				}
+				if st.name == "a running turn" {
+					*clock = clock.Add(time.Second)
+					typeIn(m, " now")
+					if v := m.ta.Value(); v != "fix it now" {
+						t.Errorf("%s, body %v after the bracket: typing after it: %q", name, late, v)
+					}
+				}
+			}
+		}
+	}
+}
+
+// A turn ending or a box opening while alt+[ or alt+] waits does not let
+// it act early, so a body that comes after is still dropped; a bracket
+// that was typed goes into the message once the wait is over, the box
+// that just opened sending typing there.
+func TestBracketWaitsThroughTurnEnd(t *testing.T) {
+	for _, c := range []struct{ bracket, body string }{{"[", "12;40R"}, {"[", "I"}, {"]", "11;rgb:1d1d/1d1d/1d1d"}} {
+		m := thinkingModel(t)
+		guardClock(m)
+		typeIn(m, "fix it")
+		m.running, m.agentTurn, m.turnID = true, true, 1
+		m.Update(altLetter(c.bracket))
+		m.Update(turnDoneMsg{id: 1})
+		if m.guard.held == nil {
+			t.Fatalf("alt+%s acted when the turn ended", c.bracket)
+		}
+		m.Update(letters(c.body))
+		m.Update(heldKeyMsg{id: m.guard.heldID})
+		if v := m.ta.Value(); v != "fix it" {
+			t.Errorf("alt+%s, the turn ending, then %q: input %q", c.bracket, c.body, v)
+		}
+	}
+
+	m, bc := holdModel(t)
+	guardClock(m)
+	typeIn(m, "fix it")
+	m.Update(altLetter("["))
+	reply := openPush(m, bc)
+	if m.guard.held == nil {
+		t.Fatal("alt+[ acted when the box opened")
+	}
+	bc.add(fragTail)
+	m.Update(heldKeyMsg{id: m.guard.heldID})
+	select {
+	case ans := <-reply:
+		t.Fatalf("alt+[ answered the box: %+v", ans)
+	default:
+	}
+	if m.perm == nil || m.ta.Value() != "fix it[" {
+		t.Fatalf("a real alt+[ while a box opens: box open %v, input %q", m.perm != nil, m.ta.Value())
+	}
+}

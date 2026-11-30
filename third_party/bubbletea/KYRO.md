@@ -72,10 +72,16 @@ input ends, what was kept is read as it is. `wheelpile_test.go` is Kyro's
 test for it; a rest that comes after the wait reads as the two parts would
 each on their own, the start as Esc, alt+[ or alt+] and letters and the rest
 as letters, and Kyro's input box guard (`internal/tui/seqguard.go`) is
-built on that. The Windows console path reads records, not bytes: Kyro never
-turns on VT input there, so the console hands the mouse over as mouse
-records and nothing can be cut; input that is not the console takes the
-byte path above.
+built on that. The Windows console path reads records, not bytes.
+bubbletea's `initInput` turns on VT input, but the console reader's
+`prepareConsole` then sets the input mode to the window, extended and mouse
+flags only, which drops it, so the console hands the mouse over as mouse
+records and nothing can be cut. That depends on `prepareConsole` building
+the mode from 0: a release that adds its flags to the mode already set
+would turn VT input back on, and the console would then send the mouse as
+escape sequences in key records, one character each, which this path reads
+as keys and does not join. Input that is not the console takes the byte
+path above.
 
 To update: copy the new release here, delete `tea_init.go` and the tests, put
 these changes and Kyro's tests back, and change the version in this note.

@@ -20,12 +20,14 @@ import (
 // changed.
 
 const (
-	// keyHold is how long Esc, alt+esc, alt+[ and alt+] wait for what
-	// follows them before they act: the body of a sequence comes straight
-	// after its ESC.
+	// keyHold is how long Esc and alt+esc wait for what follows them before
+	// they act: the body of a sequence comes straight after its ESC, and an
+	// Esc that stops a turn must not wait long.
 	keyHold = 20 * time.Millisecond
 	// fragTail is how long after a piece cut before its end is dropped the
-	// rest of it is dropped too.
+	// rest of it is dropped too. alt+[ and alt+] wait as long: one the
+	// reader sends on its own is a sequence cut straight after its ESC [ or
+	// ESC ], whose body may come as late as the rest of any other piece.
 	fragTail = 200 * time.Millisecond
 )
 
@@ -108,7 +110,7 @@ func (m *model) keyIn(msg tea.KeyMsg) tea.Cmd {
 		return tea.Batch(first, m.scrollBy(wheel))
 	}
 	if holdable(msg) {
-		return tea.Batch(first, m.hold(msg, keyHold))
+		return tea.Batch(first, m.hold(msg, holdFor(msg)))
 	}
 	return tea.Batch(first, m.routeIn(msg))
 }
@@ -151,9 +153,13 @@ func (m *model) releaseHeld(id int) tea.Cmd {
 // was on the screen when it was pressed. Through anything else, such as
 // the model's events many times a second, it keeps waiting. An Esc after
 // an OSC piece keeps waiting through those too: it is far more likely the
-// first half of the ESC \ that ends the piece than a key.
+// first half of the ESC \ that ends the piece than a key. So do alt+[ and
+// alt+]: letting one act early would type its bracket and then the body
+// that follows it, and a bracket typed at the end of the wait still goes
+// into the message, as a box that has just opened sends typing there for
+// longer than that (boxSettle).
 func (m *model) heldFirst(msg tea.Msg) tea.Cmd {
-	if m.guard.held == nil || m.guard.open == '\\' {
+	if g := &m.guard; g.held == nil || g.open == '\\' || g.held.Type == tea.KeyRunes {
 		return nil
 	}
 	switch msg.(type) {
@@ -172,6 +178,15 @@ func (m *model) scrollBy(wheel []tea.MouseEvent) tea.Cmd {
 		cmds = append(cmds, cmd)
 	}
 	return tea.Batch(cmds...)
+}
+
+// holdFor is how long a held key waits for what follows it: alt+[ and
+// alt+] as long as the rest of a piece may take, Esc and alt+esc keyHold.
+func holdFor(msg tea.KeyMsg) time.Duration {
+	if msg.Type == tea.KeyRunes {
+		return fragTail
+	}
+	return keyHold
 }
 
 // holdable reports whether a key may be the ESC of a cut sequence: Esc,
