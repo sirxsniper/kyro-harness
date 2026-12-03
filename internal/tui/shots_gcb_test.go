@@ -138,6 +138,7 @@ func TestRenderConversationScreens(t *testing.T) {
 		m.onEvent(readCalc())
 		m.View()
 		m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+		onAltScreen(m)
 		frame("viewer", m)
 		if sz[0] == 160 {
 			m.Update(tea.KeyMsg{Type: tea.KeyEnd})
@@ -162,6 +163,7 @@ func TestRenderConversationScreens(t *testing.T) {
 			m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "run_shell_command", Summary: "make", Display: res.Display, IsError: true, Output: res.Content})
 			m.View()
 			m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+			onAltScreen(m)
 			frame("zzfail", m)
 			m.Update(tea.KeyMsg{Type: tea.KeyEnd})
 			frame("zzfailend", m)
@@ -181,6 +183,7 @@ func TestRenderConversationScreens(t *testing.T) {
 		m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "write_file", Summary: ".kyro/plans/notes-tags.md", Display: "+6", Diff: diff, Output: "Created .kyro/plans/notes-tags.md (6 lines)."})
 		m.View()
 		m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+		onAltScreen(m)
 		frame("zzdiff", m)
 	}
 
@@ -201,6 +204,7 @@ func TestRenderConversationScreens(t *testing.T) {
 			Output: "FAIL  python3 -m unittest -q  (0.4s)\n" + strings.TrimSpace(c) + "\n[output cut; the whole output is in " + f + "]\n\nVerify failed. Fix the failures above, then run verify again."})
 		m.View()
 		m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+		onAltScreen(m)
 		m.Update(tea.KeyMsg{Type: tea.KeyEnd})
 		frame("zzcheckend", m)
 	}
@@ -211,6 +215,7 @@ func TestRenderConversationScreens(t *testing.T) {
 		m := reportedModel(t, longReport(20))
 		m.Update(teaSize(160, 45))
 		m.Update(tea.KeyMsg{Type: tea.KeyTab})
+		onAltScreen(m)
 		frame("zzworktasks", m)
 		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
 		frame("zzworktasksc", m)
@@ -223,6 +228,7 @@ func TestRenderConversationScreens(t *testing.T) {
 		m := reportedModel(t, longReport(120))
 		m.Update(teaSize(sz[0], sz[1]))
 		m.Update(tea.KeyMsg{Type: tea.KeyTab})
+		onAltScreen(m)
 		m.Update(tea.KeyMsg{Type: tea.KeyDown})
 		frame("work", m)
 		m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
@@ -237,6 +243,7 @@ func TestRenderConversationScreens(t *testing.T) {
 		for _, sz := range [][2]int{{160, 45}, {80, 24}} {
 			m.Update(teaSize(sz[0], sz[1]))
 			m.Update(tea.KeyMsg{Type: tea.KeyTab})
+			onAltScreen(m)
 			frame("zzjobend", m)
 			m.Update(tea.KeyMsg{Type: tea.KeyHome})
 			frame("zzjobtop", m)
@@ -264,6 +271,7 @@ func TestRenderConversationScreens(t *testing.T) {
 		for _, sz := range [][2]int{{160, 45}, {120, 40}, {100, 30}, {80, 24}} {
 			m.Update(teaSize(sz[0], sz[1]))
 			m.Update(tea.KeyMsg{Type: tea.KeyTab})
+			onAltScreen(m)
 			frame("zzwrapjob", m)
 			pressEsc(m)
 		}
@@ -278,6 +286,7 @@ func TestRenderConversationScreens(t *testing.T) {
 		for _, sz := range [][2]int{{160, 45}, {80, 24}} {
 			m.Update(teaSize(sz[0], sz[1]))
 			m.Update(tea.KeyMsg{Type: tea.KeyTab})
+			onAltScreen(m)
 			frame("zzwidejob", m)
 			pressEsc(m)
 		}
@@ -290,6 +299,7 @@ func TestRenderConversationScreens(t *testing.T) {
 		for _, sz := range [][2]int{{160, 45}, {120, 40}, {100, 30}, {80, 24}} {
 			m.Update(teaSize(sz[0], sz[1]))
 			m.Update(tea.KeyMsg{Type: tea.KeyTab})
+			onAltScreen(m)
 			m.View()
 			m.Update(tea.KeyMsg{Type: tea.KeyHome})
 			frame("zzcutpath", m)
@@ -303,6 +313,7 @@ func TestRenderConversationScreens(t *testing.T) {
 			Output: "exit_code: 0\nstdout:\n" + strings.Repeat("表", 80) + "END\n" + strings.Repeat("日志", 60) + "END"})
 		m.View()
 		m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+		onAltScreen(m)
 		frame("zzwideviewer", m)
 	}
 
@@ -312,6 +323,7 @@ func TestRenderConversationScreens(t *testing.T) {
 		m := reportedModel(t, longReport(20))
 		m.Update(teaSize(160, 45))
 		m.Update(tea.KeyMsg{Type: tea.KeyTab})
+		onAltScreen(m)
 		m.Update(tea.KeyMsg{Type: tea.KeyDown})
 		old := copyText
 		copyText = func(string) string { return "terminal" }
@@ -332,6 +344,7 @@ func TestRenderConversationScreens(t *testing.T) {
 		m.onEvent(e)
 		m.View()
 		m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+		onAltScreen(m)
 		frame("zzhead", m)
 	}
 
@@ -353,6 +366,7 @@ func TestRenderConversationScreens(t *testing.T) {
 			Output: "FAIL  python -m pytest -q  (0.4s)\r\n" + strings.TrimSpace(c) + "\n[output cut; the whole output is in " + f + "]\n\nVerify failed. Fix the failures above, then run verify again."})
 		m.View()
 		m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+		onAltScreen(m)
 		frame("zzcrlftop", m)
 		for m.work.out.top < m.work.out.total/2 {
 			m.Update(tea.KeyMsg{Type: tea.KeyPgDown})

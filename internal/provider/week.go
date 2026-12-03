@@ -111,9 +111,11 @@ func parseDays(s string) (time.Duration, bool) {
 // Quota reports whether the server refused the request because the weekly
 // allowance is used up: a 429 with insufficient_quota, x-should-retry:
 // false, or a message that starts with "Weekly limit reached". Other 429s
-// are ordinary errors.
+// are ordinary errors, and so is every error Kyro reads closely and says in
+// its own line (Line: Anthropic's, whose Messages API has no weekly
+// allowance).
 func (e *APIError) Quota() bool {
-	if e == nil || e.Status != http.StatusTooManyRequests {
+	if e == nil || e.Status != http.StatusTooManyRequests || e.Final || e.Line != "" {
 		return false
 	}
 	code, typ, msg := e.parts()
@@ -122,17 +124,49 @@ func (e *APIError) Quota() bool {
 		strings.HasPrefix(msg, "Weekly limit reached")
 }
 
-// Message is the server's own message (the body when it has none, or
-// what a proxy's error page means).
+// Message is the server's own message: from an error body in the OpenAI or
+// Anthropic shape or another server's (otherMessage), what a proxy's error
+// page means, the body when it is not JSON, or for a JSON body without a
+// message its type or code in words (never the JSON as it came).
 func (e *APIError) Message() string {
-	_, _, msg := e.parts()
-	if msg == "" {
-		if words := e.gatewayMeaning(); words != "" {
-			return words
-		}
-		msg = strings.TrimSpace(e.Body)
+	code, typ, msg := e.parts()
+	if msg != "" {
+		return msg
 	}
-	return msg
+	if words := e.gatewayMeaning(); words != "" {
+		return words
+	}
+	body := strings.TrimSpace(e.Body)
+	if !strings.HasPrefix(body, "{") || !json.Valid([]byte(body)) {
+		return body
+	}
+	if msg := otherMessage(body); msg != "" {
+		return msg
+	}
+	for _, s := range []string{typ, code} {
+		if s != "" && s != "error" {
+			return strings.ReplaceAll(s, "_", " ")
+		}
+	}
+	return http.StatusText(e.Status)
+}
+
+// otherMessage is the message of an error body in a shape other than
+// {"error": {"message": ...}}: an "error" that is a string (Text Generation
+// Inference, LM Studio, Ollama), or a top-level "message" (vLLM) or
+// "detail" that is one.
+func otherMessage(body string) string {
+	var j map[string]json.RawMessage
+	if json.Unmarshal([]byte(body), &j) != nil {
+		return ""
+	}
+	for _, k := range []string{"error", "message", "detail"} {
+		var s string
+		if raw, ok := j[k]; ok && json.Unmarshal(raw, &s) == nil && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
 }
 
 // RetryAfter is when the server says to try again (zero when it does not).
@@ -169,6 +203,9 @@ func (e *APIError) parts() (code, typ, msg string) {
 // It returns nil, nil when the server has no such endpoint or the account
 // has no weekly limit.
 func (c *Client) Usage(ctx context.Context) (*Week, error) {
+	if c.Kind == KindAnthropic {
+		return nil, nil // the Messages API has no weekly allowance to ask for
+	}
 	req, err := c.newReq(ctx, http.MethodGet, "/usage", nil)
 	if err != nil {
 		return nil, err

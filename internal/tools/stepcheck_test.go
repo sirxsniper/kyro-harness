@@ -12,7 +12,6 @@ import (
 func lockedGreeting(t *testing.T) (*Env, string) {
 	t.Helper()
 	env := newEnv(t)
-	env.AutoApprove = true
 	script := ".kyro/checks/greeting.sh"
 	check := "sh " + script
 	if r := run(t, env, WriteFile{}, map[string]any{"file_path": script, "content": "grep -q hello greeting.txt\n"}); r.IsError {

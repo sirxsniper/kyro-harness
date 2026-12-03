@@ -77,7 +77,7 @@ func (m *model) compactBar(w int) string {
 	pulse := []string{"◆", "◈", "◇", "◈"}[(m.frame/3)%4]
 	left := sAccent.Render(pulse) + " " + sBold.Render(title)
 	right := lipgloss.NewStyle().Foreground(cAccent).Bold(true).Render(fmt.Sprintf("%3d%%", pct))
-	head := "  " + left + strings.Repeat(" ", max(inner-lipgloss.Width(left)-lipgloss.Width(right), 1)) + right
+	head := "  " + left + strings.Repeat(" ", max(inner-cellWidth(left)-cellWidth(right), 1)) + right
 
 	bar := "  " + gradientBar(inner, c.shown, m.frame)
 
@@ -103,10 +103,10 @@ func (m *model) compactBar(w int) string {
 	}
 	line := strings.Join(parts, sFaint.Render("   "))
 	tail := sDim.Render(span(time.Since(c.started)) + " · esc to stop")
-	if lipgloss.Width(line)+lipgloss.Width(tail)+4 > inner {
+	if cellWidth(line)+cellWidth(tail)+4 > inner {
 		// Narrow: the step under way only.
 		line = parts[at]
 	}
-	stepsLine := "  " + line + strings.Repeat(" ", max(inner-lipgloss.Width(line)-lipgloss.Width(tail), 2)) + tail
+	stepsLine := "  " + line + strings.Repeat(" ", max(inner-cellWidth(line)-cellWidth(tail), 2)) + tail
 	return head + "\n" + bar + "\n" + fit(stepsLine, w)
 }

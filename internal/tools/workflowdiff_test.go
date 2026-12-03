@@ -39,7 +39,6 @@ func diffEnv(t *testing.T, root string) *Env {
 	t.Helper()
 	env := newEnv(t)
 	env.Root = root
-	env.AutoApprove = true
 	st := snapshot.Open(root, filepath.Join(t.TempDir(), "snap"))
 	if !st.Available() {
 		t.Skip("snapshots need git")
@@ -129,7 +128,7 @@ func TestWorkflowBriefWithoutSnapshots(t *testing.T) {
 	root := gitProject(t, map[string]string{"a.txt": "one\n"})
 	write(t, root, "a.txt", "two\n")
 	env := newEnv(t)
-	env.Root, env.AutoApprove = root, true
+	env.Root = root
 	startBuild(t, env, map[string]any{"goal": "g"})
 	brief := workflowBrief(context.Background(), env)
 	if !strings.Contains(brief, "already had uncommitted changes that are not part of it: a.txt (1 in all)") ||
@@ -155,7 +154,7 @@ func TestDirtyFilesAreTheProjectsOwn(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 	env := newEnv(t)
-	env.Root, env.AutoApprove = root, true
+	env.Root = root
 	startBuild(t, env, map[string]any{"goal": "g"})
 	brief := workflowBrief(context.Background(), env)
 	if !strings.Contains(brief, ": a.txt, b.txt, c.txt, d.txt, e.txt, f.txt, g.txt, h.txt (10 in all).") || strings.Contains(brief, "top.txt") {
@@ -185,7 +184,6 @@ func TestWorkflowPatchHidesSecrets(t *testing.T) {
 // brief, so a short task is enough.
 func TestStepAgentStartSaysTheBriefIsAdded(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.Agents = func() int { return 1 }
 	env.Spawn = func(ctx context.Context, role, task string) (string, error) { return "", nil }
 	env.SpawnBackground = func(role, task, title string) (BackgroundItem, error) { return BackgroundItem{ID: 4}, nil }

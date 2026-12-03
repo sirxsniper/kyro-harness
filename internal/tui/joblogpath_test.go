@@ -41,6 +41,7 @@ func TestWorkViewJobPaneNamesTheWholeLogFile(t *testing.T) {
 		w := W - min(44, W/3) - 3 - 1
 		m := memoryModel(t)
 		m.openWork()
+		onAltScreen(m)
 		rows := m.jobDetail(j, w)
 		at := -1
 		for i, r := range rows {
@@ -95,6 +96,7 @@ func TestWorkViewJobPaneNamesTheLogFileOfAShortLog(t *testing.T) {
 	}
 	m := memoryModel(t)
 	m.openWork()
+	onAltScreen(m)
 	j := tools.BackgroundItem{ID: 2, Kind: tools.KindShell, State: "exited 0", Command: "npm run dev", Log: p}
 	rows := m.jobDetail(j, 36)
 	text := paneText(rows)

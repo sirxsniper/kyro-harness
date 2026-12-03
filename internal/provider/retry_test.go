@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -76,9 +77,27 @@ func TestRetryWait(t *testing.T) {
 	if w := RetryWait(&APIError{Status: 503, Header: h}, 1); w < 19*time.Second || w > 20*time.Second {
 		t.Fatalf("the server's wait: %v", w)
 	}
+	if WaitsTooLong(&APIError{Status: 503, Header: h}) {
+		t.Fatal("20 s is waited inside the call")
+	}
+	// A longer wait is the server's in full, and is not made inside a call.
 	h.Set("retry-after", "3600")
-	if w := RetryWait(&APIError{Status: 503, Header: h}, 1); w != time.Minute {
-		t.Fatalf("capped at a minute: %v", w)
+	if w := RetryWait(&APIError{Status: 503, Header: h}, 1); w < 59*time.Minute || !WaitsTooLong(&APIError{Status: 503, Header: h}) {
+		t.Fatalf("the server's wait in full: %v", w)
+	}
+	if ServerWait(errors.New("x")) != 0 || WaitsTooLong(errors.New("x")) {
+		t.Fatal("no retry-after, no server wait")
+	}
+	// An OpenAI-compatible call waits a minute at most, as before.
+	if w := callWait(&APIError{Status: 503, Header: h}, 1); w != MaxCallWait {
+		t.Fatalf("an OpenAI-compatible call's wait: %v", w)
+	}
+	h.Set("retry-after", "20")
+	if w := callWait(&APIError{Status: 503, Header: h}, 1); w < 19*time.Second || w > 20*time.Second {
+		t.Fatalf("a short wait is the server's: %v", w)
+	}
+	if callWait(errors.New("x"), 2) != 3*time.Second {
+		t.Fatal("Kyro's own waits")
 	}
 }
 
@@ -91,6 +110,37 @@ func TestCauses(t *testing.T) {
 	} {
 		if got := Cause(err); got != want {
 			t.Errorf("%v: %q", err, got)
+		}
+	}
+	// A web page from any server is never put in the notice: its status
+	// says what it was, on one line.
+	html := http.Header{"Content-Type": {"text/html"}}
+	for _, e := range []*APIError{
+		{Status: 429, Header: http.Header{"Content-Type": {"text/html"}, "Retry-After": {"2"}}, Body: "<!DOCTYPE html>\n<html>\n<head><title>Too many</title></head></html>"},
+		{Status: 408, Header: html, Body: "<html>\n<body>timeout</body>\n</html>"},
+		{Status: 403, Body: "<!DOCTYPE html>\n<html><body>blocked</body></html>"},
+	} {
+		want := "HTTP " + strconv.Itoa(e.Status) + ": " + http.StatusText(e.Status)
+		if got := Cause(e); got != want {
+			t.Errorf("%d page: %q, want %q", e.Status, got, want)
+		}
+	}
+	if got := Cause(&APIError{Status: 500, Body: "busy\n  try\tlater"}); got != "HTTP 500: busy try later" {
+		t.Errorf("a plain body over several lines: %q", got)
+	}
+	// Other servers' error bodies keep their message: a top-level message
+	// (vLLM), a string error (Ollama, LM Studio, Text Generation Inference)
+	// or a string detail.
+	for body, want := range map[string]string{
+		`{"object":"error","message":"\"auto\" tool choice requires --enable-auto-tool-choice","type":"BadRequestError","param":null,"code":400}`: `HTTP 400: "auto" tool choice requires --enable-auto-tool-choice`,
+		`{"error":"model 'qwen3' not found, try pulling it first"}`:                                                                               "HTTP 400: model 'qwen3' not found, try pulling it first",
+		`{"error":"Input validation error: inputs tokens + max_new_tokens must be <= 4096","error_type":"validation"}`:                            "HTTP 400: Input validation error: inputs tokens + max_new_tokens must be <= 4096",
+		`{"detail":"Model not loaded"}`:                                "HTTP 400: Model not loaded",
+		`{"detail":[{"loc":["body","model"],"msg":"field required"}]}`: "HTTP 400: Bad Request",
+		`{"error":{"type":"invalid_request_error"}}`:                   "HTTP 400: invalid request error",
+	} {
+		if got := Cause(&APIError{Status: 400, Body: body}); got != want {
+			t.Errorf("%s: %q, want %q", body, got, want)
 		}
 	}
 	if got := (&ConnError{URL: "http://kyro.example:8443/v1", Err: errors.New("dial tcp: connection refused")}).Error(); got != "cannot reach kyro.example:8443: connection refused" {

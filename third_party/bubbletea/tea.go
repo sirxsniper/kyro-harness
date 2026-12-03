@@ -195,6 +195,9 @@ type Program struct {
 
 	// mouseMode is true if the program should enable mouse mode on Windows.
 	mouseMode bool
+
+	// syncOutput: every frame is drawn in synchronised output.
+	syncOutput bool
 }
 
 // Quit is a special command that tells the Bubble Tea program to exit.
@@ -651,6 +654,9 @@ func (p *Program) Run() (returnModel Model, returnErr error) {
 	// If no renderer is set use the standard one.
 	if p.renderer == nil {
 		p.renderer = newRenderer(p.output, p.startupOptions.has(withANSICompressor), p.fps)
+	}
+	if r, ok := p.renderer.(*standardRenderer); ok {
+		r.syncOutput = p.syncOutput
 	}
 
 	// Check if output is a TTY before entering raw mode, hiding the cursor and

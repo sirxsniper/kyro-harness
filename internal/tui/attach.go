@@ -423,6 +423,7 @@ func sizeText(n int64) string {
 func attachSummary(atts []attachment) string {
 	var parts []string
 	for _, a := range atts {
+		a.name = drawableLine(a.name) // a file's name may hold anything
 		switch {
 		case a.image:
 			parts = append(parts, "@"+a.name+" image")

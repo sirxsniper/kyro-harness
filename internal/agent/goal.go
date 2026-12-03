@@ -31,9 +31,10 @@ const GoalTurnsOff = "automatic turns are off (goal_turns is 0)"
 // turnEnd is how the main agent's last turn ended.
 type turnEnd struct {
 	// Reason is done, steps (the step limit), cuts (three replies cut
-	// off), checks (the project's checks still failed after three tries),
-	// user (stopped), error, quota (the weekly limit) or last_turn (the
-	// week's last turn).
+	// off), context (three replies in a row filled the context window,
+	// compacting each time), checks (the project's checks still failed
+	// after three tries), user (stopped), error, quota (the weekly limit)
+	// or last_turn (the week's last turn).
 	Reason string
 	Tools  int    // the tool calls it made
 	Reply  string // its last reply
@@ -81,6 +82,10 @@ func goalNext(g *tools.Goal, wf *tools.Workflow, end turnEnd, auto, agents bool,
 		return pause("you stopped it")
 	case "quota", "last_turn":
 		return pause("the weekly limit is reached")
+	case "refusal":
+		return pause("the model declined to answer")
+	case "context":
+		return pause("the conversation no longer fits the context, even after compacting")
 	}
 	if err := end.Err; err != nil {
 		var ae *provider.APIError
@@ -236,6 +241,9 @@ func (a *Agent) goalLoop(ctx context.Context, err error, auto bool) error {
 			continue
 		case "retry":
 			w := goalRetryWaits[min(g.Retries, len(goalRetryWaits)-1)]
+			// A server that said when to try again (retry-after) is not
+			// asked before then: a try sooner fails as well.
+			w = max(w, provider.ServerWait(end.Err))
 			w += goalJitter(w)
 			line := fmt.Sprintf("Goal still active: %s Kyro tries again in %s (try %d of 3)", tools.FullStop(tools.Clause(provider.Cause(end.Err))), waitText(w), g.Retries+1)
 			if a.cfg.Wakes { // the screen, where Esc stops Kyro

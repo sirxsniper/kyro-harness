@@ -9,8 +9,6 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
@@ -23,6 +21,9 @@ import (
 type funcMsg func(m *model) tea.Cmd
 
 // inputState is a one-line text question (server address, key, number…).
+// Its text is kept as it is drawn (drawableLine): a memory, a session's
+// title or what is pasted may hold escape sequences and control
+// characters, and what is saved is what was shown.
 type inputState struct {
 	label, hint string
 	text        string
@@ -44,24 +45,24 @@ func (m *model) keyInput(msg tea.KeyMsg) tea.Cmd {
 			in.text = string(r[:len(r)-1])
 		}
 	case tea.KeyRunes, tea.KeySpace:
-		in.text += string(msg.Runes)
+		in.text += drawableLine(string(msg.Runes))
 	}
 	return nil
 }
 
 func (m *model) viewInput() string {
 	in := m.input
-	shown := in.text
+	shown := drawableLine(in.text)
 	if in.mask {
-		shown = strings.Repeat("•", len([]rune(in.text)))
+		shown = strings.Repeat("•", len([]rune(shown)))
 	}
 	var b strings.Builder
-	b.WriteString(sBold.Render(in.label) + "\n")
+	b.WriteString(sBold.Render(drawable(in.label)) + "\n")
 	if in.hint != "" {
-		b.WriteString(sDim.Render(in.hint) + "\n")
+		b.WriteString(sDim.Render(drawable(in.hint)) + "\n")
 	}
 	b.WriteString("\n" + sAccent.Render("› ") + shown + "█\n\n" + sDim.Render("enter save · esc cancel"))
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cAccent).Padding(1, 2).Width(max(m.width-4, 36)).MarginLeft(1).Render(b.String())
+	return boxLook{border: cAccent, width: max(m.width-4, 36), padX: 2, padY: 1, margin: 1, from: 1}.draw(b.String())
 }
 
 func (m *model) save() tea.Cmd {
@@ -99,7 +100,7 @@ func (m *model) cmdConfig() tea.Cmd {
 	}
 	statusLine := "off"
 	if c := strings.TrimSpace(s.StatusCommand); c != "" {
-		statusLine = ansi.Truncate(c, 40, "…")
+		statusLine = cutTo(c, 40, "…")
 	}
 	// An empty field says what applies: the model in use, or the effort
 	// this session sends, else the one the server picks.
@@ -227,7 +228,7 @@ func (m *model) configItem(key string) tea.Cmd {
 	case "mode":
 		m.pick = &picker{title: "Default mode", items: []pickItem{
 			{"Ask", "reads freely; asks before every edit and any command that can change something", "ask"}, {"Auto", "asks only before deleting, pushing, stopping, system changes", "auto"},
-			{"Bypass", "this session only, never the default: never asks you anything; disasters stay blocked", "bypass"},
+			{"Bypass", "this session only: runs commands and changes files without asking; still asks you to decide", "bypass"},
 		}, onPick: func(it pickItem) tea.Cmd {
 			// The same as /mode: used now, saved as the default, and
 			// Bypass shows its warning.
@@ -350,7 +351,7 @@ func (m *model) configItem(key string) tea.Cmd {
 	case "statusline":
 		m.input = &inputState{label: "Status line command",
 			hint: "A shell command run in this folder every 10 s; the first line it prints shows on the right of the status line. Leave empty to turn it off.",
-			text: s.StatusCommand,
+			text: drawableLine(s.StatusCommand),
 			onSubmit: func(v string) tea.Cmd {
 				s.StatusCommand = v
 				msg := "Status line: " + v
@@ -503,7 +504,7 @@ func (m *model) themePicker() tea.Cmd {
 	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(dir, home+string(os.PathSeparator)) {
 		dir = "~" + dir[len(home):]
 	}
-	m.pick = &picker{title: "Theme (your own: " + dir + "/<name>.json)", items: items, groups: map[int]string{0: "Themes", len(themes): "Terminal"}, onPick: func(it pickItem) tea.Cmd {
+	m.pick = &picker{title: "Theme (your own: " + drawableLine(dir) + "/<name>.json)", items: items, groups: map[int]string{0: "Themes", len(themes): "Terminal"}, onPick: func(it pickItem) tea.Cmd {
 		if _, ok := it.Value.(backgroundRow); ok {
 			return m.backgroundPicker()
 		}
@@ -559,8 +560,10 @@ func (m *model) configServers() tea.Cmd {
 	items := []pickItem{}
 	for _, p := range s.Providers {
 		acct := "no key"
-		if k := config.GetKey(p.KeyName, p.KeyEnv); k != "" {
+		if k, held := p.Key(); k != "" {
 			acct = "key " + config.Mask(k)
+		} else if held != "" {
+			acct = "no key: $" + held + " is not sent in plain text here"
 		}
 		items = append(items, pickItem{p.Name, p.BaseURL + " · " + acct, p.Name})
 	}
@@ -571,7 +574,7 @@ func (m *model) configServers() tea.Cmd {
 			return m.addServer()
 		}
 		p, _ := s.Provider(name)
-		m.pick = &picker{title: p.Name + " · " + p.BaseURL, items: []pickItem{
+		m.pick = &picker{title: drawableLine(p.Name) + " · " + drawableLine(p.BaseURL), items: []pickItem{
 			{"Test the connection", "", "test"}, {"Set or change the key", "", "key"}, {"Change the address", "", "addr"}, {"Remove this server", "", "remove"},
 		}, onPick: func(act pickItem) tea.Cmd {
 			switch act.Value.(string) {
@@ -591,12 +594,17 @@ func (m *model) configServers() tea.Cmd {
 					return tea.Batch(m.save(), m.say("Key saved for "+p.Name+" (applies from the next start).", "ok"))
 				}}
 			case "addr":
-				m.input = &inputState{label: "Address for " + p.Name, hint: "An IP and port (192.168.1.20:8080) or a URL; /v1 is added when there is no path.", text: p.BaseURL, onSubmit: func(v string) tea.Cmd {
+				m.input = &inputState{label: "Address for " + p.Name, hint: "An IP and port (192.168.1.20:8080) or a URL; /v1 is added when there is no path.", text: drawableLine(p.BaseURL), onSubmit: func(v string) tea.Cmd {
 					if v == "" {
 						return nil
 					}
 					pre, _ := provider.PresetByID(p.Preset)
-					p.BaseURL = provider.NormaliseAddress(v, pre.Port)
+					p.BaseURL = provider.SecureAddress(provider.NormaliseAddress(v, pre.Port))
+					// The kind is worked out again from the new address: a
+					// server moved off api.anthropic.com is no longer reached
+					// through Anthropic's API, nor one moved onto it through
+					// the OpenAI-compatible one.
+					p.Preset, p.Kind = provider.ServerAt(p.Preset, p.BaseURL)
 					s.UpsertProvider(p)
 					return tea.Batch(m.save(), m.say(p.Name+" now points at "+p.BaseURL+" (applies from the next start).", "ok"))
 				}}

@@ -63,7 +63,7 @@ func (m *model) rewindChoose(i int) tea.Cmd {
 	if len(items) == 0 {
 		return m.say("That message can no longer be rewound: its part of the conversation was summarised and no snapshot of the files was taken before it.", "warn")
 	}
-	m.pick = &picker{title: "Rewind to before: " + truncate(firstLineOf(t.Text), max(m.width-30, 20)), items: items, onPick: func(it pickItem) tea.Cmd {
+	m.pick = &picker{title: "Rewind to before: " + truncate(drawableLine(firstLineOf(t.Text)), max(m.width-30, 20)), items: items, onPick: func(it pickItem) tea.Cmd {
 		w := it.Value.(rewindWhat)
 		return m.doRewind(i, t.Text, w.files, w.conversation)
 	}}

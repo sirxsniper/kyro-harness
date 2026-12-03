@@ -21,7 +21,7 @@ const (
 	EvToolEnd               // a tool call ended
 	EvStats                 // speed, context, cache; with Sub set, a subagent's (its own context, not the conversation's)
 	EvNotice                // a line from Kyro itself
-	EvTurnEnd               // the turn is over; Offer holds choices to show after it
+	EvTurnEnd               // the turn is over
 	EvCompacted             // the context was compacted
 	// EvBackground: a background job or agent started, changed what it is
 	// doing, or ended. Background holds the item as it is now; Text is a
@@ -81,14 +81,16 @@ type Event struct {
 	Changed      []snapshot.Change // the files this turn changed, by any means (nil when unknown)
 	// Background is the item an EvBackground event is about.
 	Background *BackgroundItem
-	Offer      *tools.Question  // EvTurnEnd: choices to show now the turn is over (Bypass)
-	Size       int              // EvToolArgs: characters of the call written so far
-	DiffMore   int              // diff lines left out of Diff (a printed line keeps the first ones)
-	OutMore    int              // output lines left out of Output
-	Suggest    string           // EvTurnEnd: the message the user is most likely to send next ("" for none)
-	Compact    *CompactProgress // EvCompactProgress
-	Goal       *tools.Goal      // EvGoal
-	Turn       int              // EvGoal auto: the number of the turn it starts (see Turns)
+	Size       int    // EvToolArgs: characters of the call written so far
+	DiffMore   int    // diff lines left out of Diff (a printed line keeps the first ones)
+	OutMore    int    // output lines left out of Output
+	Suggest    string // EvTurnEnd: the message the user is most likely to send next ("" for none)
+	// Refusal, on EvReplyDone: the model declined to answer, in one line.
+	// What the reply streamed is not a reply and is dropped.
+	Refusal string
+	Compact *CompactProgress // EvCompactProgress
+	Goal    *tools.Goal      // EvGoal
+	Turn    int              // EvGoal auto: the number of the turn it starts (see Turns)
 
 	// ModelSummary is Summary with the call's path as the model is told
 	// it (see tools.Rel), where the screen shows it in its own form

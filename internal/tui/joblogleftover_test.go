@@ -37,6 +37,7 @@ func TestWorkViewShowsWhatAJobLeftBehindWritesLater(t *testing.T) {
 
 	m := memoryModel(t)
 	m.openWork()
+	onAltScreen(m)
 	if pane := paneText(m.jobDetail(j, 100)); !strings.Contains(pane, "early-line") || strings.Contains(pane, "LATE42") {
 		t.Fatalf("the log as the job left it:\n%s", pane)
 	}

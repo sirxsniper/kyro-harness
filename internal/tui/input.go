@@ -394,29 +394,17 @@ func (m *model) pasteText(s string) tea.Cmd {
 
 // pasteBehindBox takes a paste that an open box would otherwise put in the
 // message as raw text, and says whether it did: one while the box holds
-// (just after it appeared, or while the message is being typed), which goes
-// on into the message being written while the box stays, and one while
-// choices offered after a turn are open, which closes them and writes a
-// message of one's own, as typing does. Either goes in as any paste does,
-// so a long one becomes a token and a dropped picture attaches; a paste
-// never answers the box.
+// (just after it appeared, or while the message is being typed) goes on
+// into the message being written while the box stays. It goes in as any
+// paste does, so a long one becomes a token and a dropped picture attaches;
+// a paste never answers the box.
 func (m *model) pasteBehindBox(msg tea.KeyMsg) (tea.Cmd, bool) {
-	if !msg.Paste {
-		return nil, false
-	}
-	held := (m.perm != nil || m.ask != nil) && m.holding()
-	offer := m.ask != nil && m.ask.offer && !m.ask.typing
-	if !held && !offer {
+	if !msg.Paste || !((m.perm != nil || m.ask != nil) && m.holding()) {
 		return nil, false
 	}
 	m.lastActive = time.Now()
 	m.statusAt = time.Time{}
-	if held {
-		return m.holdKey(msg), true
-	}
-	m.ask = nil
-	_, cmd := m.keyMain(msg)
-	return tea.Batch(cmd, m.wakeSoon()), true // work that ended while the choices were open
+	return m.holdKey(msg), true
 }
 
 // keepPaste keeps text aside for a token and returns the token's number.

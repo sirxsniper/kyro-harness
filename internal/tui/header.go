@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 )
@@ -27,7 +26,7 @@ func (m *model) welcome(w, rows int) string {
 		tips(key("shift+tab", "mode"), key("tab", "work view"), key("ctrl+r", "your messages")),
 	}
 	if m.a.Mode() == permission.Full {
-		body = append(body, "", sBad.Render("Bypass: nothing asks first in this session"))
+		body = append(body, "", sBad.Render("Bypass: commands and file changes go ahead without asking"))
 	}
 	var out []string
 	topPad := max((rows-len(body))/2, 0)
@@ -35,7 +34,7 @@ func (m *model) welcome(w, rows int) string {
 		out = append(out, "")
 	}
 	for _, l := range body {
-		out = append(out, fit(strings.Repeat(" ", max((w-lipgloss.Width(l))/2, 0))+l, w))
+		out = append(out, fit(strings.Repeat(" ", max((w-cellWidth(l))/2, 0))+l, w))
 	}
 	for len(out) < rows {
 		out = append(out, "")
@@ -95,7 +94,7 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 	logo := Logo()
 	rightW := 0
 	for _, l := range hw {
-		rightW = max(rightW, lipgloss.Width(l))
+		rightW = max(rightW, cellWidth(l))
 	}
 	label := ""
 	if m.hw.Host != "" && m.hw.GPU != "" {
@@ -103,7 +102,7 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 	}
 	var rows []string
 	room := w - rightW - 6 // the left side gives way to the machine: first the folder, then the logo
-	logoW := lipgloss.Width("  " + logo[0] + "    ")
+	logoW := cellWidth("  " + logo[0] + "    ")
 	withLogo := room >= logoW+24
 	if !withLogo && room < 30 {
 		return m.viewHeader(w, false)
@@ -116,13 +115,13 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 	// part. The session's name comes after them in the room still left,
 	// cut or left out, never at the folder's cost.
 	where := sDim.Render(" · ") + modeStyle.Render(modeName)
-	where = shortPath(folder, room-lead-lipgloss.Width(where)) + where
+	where = shortPath(folder, room-lead-cellWidth(where)) + where
 	if n := m.sessionName(); n != "" {
-		switch left := room - lead - lipgloss.Width(where) - 3; {
-		case lipgloss.Width(n) <= left:
+		switch left := room - lead - cellWidth(where) - 3; {
+		case cellWidth(n) <= left:
 			where += sDim.Render(" · " + n)
 		case left >= 8:
-			where += sDim.Render(" · " + ansi.Truncate(n, left, "…"))
+			where += sDim.Render(" · " + cutTo(n, left, "…"))
 		}
 	}
 	row, says := m.modelRow(room - lead)
@@ -132,7 +131,7 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 		if !withLogo {
 			left = "  " + info[i]
 		}
-		if i == 1 && lipgloss.Width(left) > room {
+		if i == 1 && cellWidth(left) > room {
 			says = headParts{} // cut: the status bar keeps them
 		}
 		left = fit(left, room)
@@ -141,8 +140,8 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 			right = hw[i]
 		}
 		// The rows end at the frame's right edge, width-2.
-		space := w - lipgloss.Width(left) - rightW - 1
-		rows = append(rows, left+strings.Repeat(" ", max(space, 1))+right+strings.Repeat(" ", max(rightW-lipgloss.Width(right), 0)))
+		space := w - cellWidth(left) - rightW - 1
+		rows = append(rows, left+strings.Repeat(" ", max(space, 1))+right+strings.Repeat(" ", max(rightW-cellWidth(right), 0)))
 	}
 	if roomy {
 		// A blank row above the logo and one before the rule, when the
@@ -171,12 +170,12 @@ func (m *model) modelRow(room int) (string, headParts) {
 	}
 	both := headParts{model: named, effort: effort != ""}
 	switch {
-	case lipgloss.Width(id+window+effort) <= room:
+	case cellWidth(id+window+effort) <= room:
 		return id + window + effort, both
-	case lipgloss.Width(id+effort) <= room:
+	case cellWidth(id+effort) <= room:
 		return id + effort, both
-	case room-lipgloss.Width(effort) >= 12:
-		return ansi.Truncate(id, room-lipgloss.Width(effort), "…") + effort, headParts{effort: effort != ""}
+	case room-cellWidth(effort) >= 12:
+		return cutTo(id, room-cellWidth(effort), "…") + effort, headParts{effort: effort != ""}
 	}
 	return id, headParts{model: named}
 }
@@ -221,7 +220,7 @@ func (m *model) headerLine(w int, folder, mode string) (string, headParts) {
 	}
 	// The folder never gets shorter than its last part to make room for
 	// the parts after it.
-	shortest := min(lipgloss.Width(folder), lipgloss.Width(pathEnd(folder)))
+	shortest := min(cellWidth(folder), cellWidth(pathEnd(folder)))
 	type layout struct {
 		line, folder string
 		room         int       // the cells the folder had
@@ -247,12 +246,12 @@ func (m *model) headerLine(w int, folder, mode string) (string, headParts) {
 				after = append(after, p)
 			}
 		}
-		used, kept := lipgloss.Width(head+dot), 0
+		used, kept := cellWidth(head+dot), 0
 		for i, p := range after {
-			if i > 0 && used+shortest+lipgloss.Width(dot+p) > room {
+			if i > 0 && used+shortest+cellWidth(dot+p) > room {
 				break
 			}
-			used += lipgloss.Width(dot + p)
+			used += cellWidth(dot + p)
 			kept++
 		}
 		f := shortPath(folder, room-used)
@@ -263,7 +262,7 @@ func (m *model) headerLine(w int, folder, mode string) (string, headParts) {
 			says.model = says.model || p == model && named
 			says.effort = says.effort || p == effort && effort != ""
 		}
-		if session != "" && lipgloss.Width(line+dot+session) <= room {
+		if session != "" && cellWidth(line+dot+session) <= room {
 			line += dot + session
 		}
 		return layout{line, f, room - used, kept == len(after), says}
@@ -279,7 +278,7 @@ func (m *model) headerLine(w int, folder, mode string) (string, headParts) {
 		return build(room, false, false)
 	}
 	right := hwBrief(m.hw)
-	rw := lipgloss.Width(right)
+	rw := cellWidth(right)
 	if right != "" && w-rw-4 >= 30 {
 		// The machine stays while the mode, the model and its reasoning fit
 		// beside it, and the folder keeps 16 columns (or all of itself) and
@@ -287,16 +286,16 @@ func (m *model) headerLine(w int, folder, mode string) (string, headParts) {
 		l := full(w - rw - 4)
 		last := strings.TrimPrefix(pathEnd(folder), "…")
 		if l.all && (l.folder == folder || l.room >= 16 && strings.HasSuffix(l.folder, last)) {
-			if lipgloss.Width(l.line) > w-rw-4 {
+			if cellWidth(l.line) > w-rw-4 {
 				l.says = headParts{} // cut: the status bar keeps them
 			}
 			left := fit(l.line, w-rw-4)
 			// It ends at the frame's right edge, width-2.
-			return left + strings.Repeat(" ", max(w-lipgloss.Width(left)-rw-1, 2)) + right, l.says
+			return left + strings.Repeat(" ", max(w-cellWidth(left)-rw-1, 2)) + right, l.says
 		}
 	}
 	l := full(w - 2)
-	if lipgloss.Width(l.line) > w {
+	if cellWidth(l.line) > w {
 		l.says = headParts{}
 	}
 	return fit(l.line, w), l.says
@@ -307,7 +306,7 @@ func (m *model) headerLine(w int, folder, mode string) (string, headParts) {
 // with "…" for the ones left out: "~/…/services/billing-api", or
 // "…/billing-api". Only when even that is too wide is the last part cut.
 func shortPath(p string, n int) string {
-	if lipgloss.Width(p) <= n {
+	if cellWidth(p) <= n {
 		return p
 	}
 	sep := pathSep(p)
@@ -325,21 +324,21 @@ func shortPath(p string, n int) string {
 	keep := last
 	for i := len(parts) - 2; i >= 0; i-- {
 		next := parts[i] + sep + keep
-		if lipgloss.Width(root+"…"+sep+next) > n {
+		if cellWidth(root+"…"+sep+next) > n {
 			break
 		}
 		keep = next
 	}
-	if s := root + "…" + sep + keep; lipgloss.Width(s) <= n {
+	if s := root + "…" + sep + keep; cellWidth(s) <= n {
 		return s
 	}
-	if s := "…" + sep + last; lipgloss.Width(s) <= n {
+	if s := "…" + sep + last; cellWidth(s) <= n {
 		return s
 	}
 	if n >= 4 {
-		return "…" + sep + ansi.Truncate(last, n-2, "…")
+		return "…" + sep + cutTo(last, n-2, "…")
 	}
-	return ansi.Truncate(last, max(n, 1), "…")
+	return cutTo(last, max(n, 1), "…")
 }
 
 // pathSep is the separator a folder's path uses.
@@ -365,7 +364,7 @@ func headerRule(w int, label string) string {
 	tail := ""
 	if label != "" {
 		tail = " " + sDim.Render(label) + " "
-		n -= lipgloss.Width(tail) + 2
+		n -= cellWidth(tail) + 2
 	}
 	var b strings.Builder
 	b.WriteString(" ")
@@ -404,7 +403,7 @@ func hwLines(h hwInfo) []string {
 	}
 	width := 0
 	for _, r := range rows {
-		width = max(width, lipgloss.Width(r.text))
+		width = max(width, cellWidth(r.text))
 	}
 	var out []string
 	for _, r := range rows {
@@ -412,7 +411,7 @@ func hwLines(h hwInfo) []string {
 			out = append(out, r.text)
 			continue
 		}
-		out = append(out, r.text+strings.Repeat(" ", width-lipgloss.Width(r.text)+2)+r.meter)
+		out = append(out, r.text+strings.Repeat(" ", width-cellWidth(r.text)+2)+r.meter)
 	}
 	return out
 }

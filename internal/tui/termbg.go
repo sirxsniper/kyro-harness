@@ -30,6 +30,7 @@ var (
 	asked      bool   // the terminal was asked for its background at start
 	askedDark  bool   // and this is what it said
 	coloursAre string // how many colours are in use and why, for kyro doctor
+	syncs      bool   // the terminal said it has synchronised output (mode 2026)
 )
 
 // terminalPrefs gives the user's Colours and Background settings.
@@ -52,10 +53,27 @@ func prepareTerminal() { bgOnce.Do(startTerminal) }
 // wait for the answer.
 var askDark = detectDark
 
+// askSync asks the terminal only whether it has synchronised output,
+// waiting up to wait, and returns what else was typed meanwhile.
+var askSync = func(wait time.Duration) []byte {
+	_, rest := askTerminal(wait, false)
+	return rest
+}
+
+// terminalSyncs reports whether the terminal said it has synchronised
+// output, so frames can be drawn in it.
+func terminalSyncs() bool {
+	termMu.Lock()
+	defer termMu.Unlock()
+	return syncs
+}
+
 // startTerminal is prepareTerminal's work, done once. When the Background
 // setting chooses the shade the terminal is still asked, so that auto
 // chosen later in /settings has its answer; only KYRO_BACKGROUND, which
-// wins over the setting at any time, spares the question.
+// wins over the setting at any time, spares the question. The same
+// question asks whether the terminal draws frames whole (synchronised
+// output); with KYRO_BACKGROUND it is asked that alone.
 func startTerminal() {
 	colours, background := terminalPrefs()
 	p, why := colourProfile(colours, os.Getenv, stdoutIsTerminal(), autoColours)
@@ -68,6 +86,8 @@ func startTerminal() {
 	dark, rest := darkFor(background, os.Getenv, ask)
 	if _, env := chosenShade(os.Getenv("KYRO_BACKGROUND")); !ran && !env {
 		_, rest = ask()
+	} else if !ran {
+		rest = askSync(400 * time.Millisecond)
 	}
 	termMu.Lock()
 	coloursAre = why
@@ -237,6 +257,7 @@ func tmuxFeatures() string {
 func stdoutIsTerminal() bool { return term.IsTerminal(int(os.Stdout.Fd())) }
 
 var (
+	syncReply   = regexp.MustCompile(`\x1b\[\?2026;([0-4])\$y`)
 	cursorReply = regexp.MustCompile(`\x1b\[\d+;\d+R`)
 	bgReply     = regexp.MustCompile(`\x1b\]11;rgba?:([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})`)
 )
@@ -250,27 +271,46 @@ const answerRest = 200 * time.Millisecond
 // COLORFGBG when set, else by asking the terminal (background colour, then
 // cursor position, which every terminal answers, so a terminal that ignores
 // the first question still ends the wait at once). Unknown means dark. It
-// also returns whatever else was typed during the wait.
+// also returns whatever else was typed during the wait. The terminal is
+// asked whether it has synchronised output as well.
 func detectDark(wait time.Duration) (dark bool, rest []byte) {
 	if v := os.Getenv("COLORFGBG"); v != "" && colorFGBGKnown(v) {
-		return darkFromColorFGBG(v), nil
+		_, rest = askTerminal(wait, false)
+		return darkFromColorFGBG(v), rest
 	}
+	reply, rest := askTerminal(wait, true)
+	if reply == nil {
+		return true, rest
+	}
+	return darkFromReply(reply), rest
+}
+
+// askTerminal asks the terminal for its background colour (with bg),
+// whether it has synchronised output (mode 2026, noted in syncs), and the
+// cursor position, which every terminal answers, so the wait ends at once
+// in a terminal that ignores the rest. It returns the reply (nil when the
+// terminal could not be asked) and whatever else was typed.
+func askTerminal(wait time.Duration, bg bool) (reply, rest []byte) {
 	in, out := int(os.Stdin.Fd()), int(os.Stdout.Fd())
 	if runtime.GOOS == "windows" || os.Getenv("TERM") == "dumb" || !term.IsTerminal(in) || !term.IsTerminal(out) {
-		return true, nil
+		return nil, nil
 	}
 	old, err := term.MakeRaw(in)
 	if err != nil {
-		return true, nil
+		return nil, nil
 	}
 	defer term.Restore(in, old)
 	r, err := cancelreader.NewReader(os.Stdin)
 	if err != nil {
-		return true, nil
+		return nil, nil
 	}
 	defer r.Close()
-	if _, err := os.Stdout.WriteString("\x1b]11;?\x1b\\\x1b[6n"); err != nil {
-		return true, nil
+	q := "\x1b[?2026$p\x1b[6n"
+	if bg {
+		q = "\x1b]11;?\x1b\\" + q
+	}
+	if _, err := os.Stdout.WriteString(q); err != nil {
+		return nil, nil
 	}
 	// The reading stops by itself once the terminal has answered, so only a
 	// wait that runs out needs the read cancelled.
@@ -290,13 +330,21 @@ func detectDark(wait time.Duration) (dark bool, rest []byte) {
 			}
 		}
 	}()
-	reply := readAnswer(chunks, wait, answerRest)
+	reply = readAnswer(chunks, wait, answerRest)
 	r.Cancel()
 	for c := range chunks { // what the last read got
 		reply = append(reply, c...)
 	}
+	if m := syncReply.FindSubmatch(reply); m != nil {
+		termMu.Lock()
+		syncs = m[1][0] >= '1' && m[1][0] <= '3' // set, reset or always set: it has the mode
+		termMu.Unlock()
+	}
 	rest, _ = keysOnly(reply)
-	return darkFromReply(reply), rest
+	if reply == nil {
+		reply = []byte{}
+	}
+	return reply, rest
 }
 
 // answered reports whether what the terminal sent holds its answer to the

@@ -208,7 +208,7 @@ var copyText = func(text string) string {
 			return ""
 		},
 		osc52: func(text string) {
-			os.Stdout.WriteString("\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text)) + "\x07")
+			termWrite("\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text)) + "\x07")
 		},
 		tmuxLoad: func(text string) bool {
 			c := exec.Command("tmux", "load-buffer", "-w", "-")
@@ -438,7 +438,7 @@ func (m *model) cmdSearch(q string) tea.Cmd {
 	if m.full {
 		enter = "enter goes to it"
 	}
-	m.pick = &picker{title: fmt.Sprintf("“%s” · %d found, newest first · %s", strings.Join(words, " "), len(items), enter), items: items, labelMax: 90, onPick: func(it pickItem) tea.Cmd {
+	m.pick = &picker{title: fmt.Sprintf("“%s” · %d found, newest first · %s", drawableLine(strings.Join(words, " ")), len(items), enter), items: items, labelMax: 90, onPick: func(it pickItem) tea.Cmd {
 		t := turns[it.Value.(int)]
 		if m.full {
 			// The full window has no scrollback: the view goes to the

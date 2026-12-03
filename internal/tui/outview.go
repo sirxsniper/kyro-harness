@@ -12,7 +12,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/ansi/parser"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/config"
@@ -355,7 +354,7 @@ func diffRows(l string, w int) []string {
 		_, text = splitNum(strings.TrimPrefix(l, " "))
 	}
 	first, rest := max(first, 8), max(w-16, 6) // ↳ takes 2 more
-	if ansi.StringWidth(text) <= first {
+	if cells(text) <= first {
 		return []string{diffLine(l, w)}
 	}
 	parts := splitCells(text, first, rest)
@@ -369,7 +368,7 @@ func diffRows(l string, w int) []string {
 				st = sDel
 			}
 			body := "       ↳ " + part
-			rows = append(rows, pipe+st.Render(body+strings.Repeat(" ", max(w-6-ansi.StringWidth(body), 0))))
+			rows = append(rows, pipe+st.Render(body+strings.Repeat(" ", max(w-6-cells(body), 0))))
 		default:
 			rows = append(rows, pipe+"       "+sFaint.Render("↳ ")+part)
 		}
@@ -415,20 +414,15 @@ func cutCells(s string, first, rest int, words bool) []string {
 }
 
 // nextChar is the length in bytes and the width in cells of the character
-// plain text starts with, a whole grapheme cluster, measured as
-// ansi.StringWidth measures it, so the widths of a line's characters add
-// up to the line's width.
+// plain text starts with, a whole grapheme cluster, measured as cells
+// measures it, so the widths of a line's characters add up to the line's
+// width.
 func nextChar(s string) (n, w int) {
-	state, action := parser.Table.Transition(parser.GroundState, s[0])
-	if state == parser.Utf8State {
-		if cl, w := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth); cl != "" {
-			return len(cl), w
-		}
+	seq, _, n, _ := ansi.DecodeSequence(s, 0, nil)
+	if n <= 0 {
+		return 1, 0
 	}
-	if action == parser.PrintAction {
-		return 1, 1
-	}
-	return 1, 0 // a control or a byte that starts no character
+	return n, cells(seq)
 }
 
 // wrapRow cuts a plain line into rows of at most w cells; each row after
@@ -443,7 +437,7 @@ func wrapRowIn(l string, w int, paint func(...string) string) []string {
 		paint = func(s ...string) string { return strings.Join(s, "") }
 	}
 	w = max(w, 8)
-	if ansi.StringWidth(l) <= w {
+	if cells(l) <= w {
 		return []string{paint(l)}
 	}
 	parts := cutCells(l, w, w-2, false)
@@ -567,29 +561,33 @@ func (m *model) viewOutput() string {
 // room left, the keys' hint gets shorter when even that is too little,
 // and only then is the summary left out and what it gave cut.
 func outputHead(e *agent.Event, at, n, W int) string {
-	name := sAccent.Bold(true).Render(label(e.Tool))
-	sum := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(e.Summary)
+	// The call is kept as it came, for c to copy; its row draws it made
+	// safe to draw.
+	d := *e
+	d.Summary, d.Display = drawableLine(e.Summary), drawableLine(e.Display)
+	name := sAccent.Bold(true).Render(label(d.Tool))
+	sum := d.Summary
 	// What the conversation's line shows after the summary, coloured as
 	// there: the line drawn with room for all of it, less its summary.
-	disp := toolSummaryLine(*e, 1<<20)
+	disp := toolSummaryLine(d, 1<<20)
 	switch {
-	case e.Summary == "":
-	case strings.HasPrefix(disp, e.Summary+" "):
-		disp = disp[len(e.Summary)+1:]
+	case sum == "":
+	case strings.HasPrefix(disp, sum+" "):
+		disp = disp[len(sum)+1:]
 	default:
 		disp = ""
 	}
 	pos := fmt.Sprintf(" · %d of %d", at+1, n)
 	hints := []string{pos + " · ← → other outputs · c copy · esc close", pos + " · ← → · c copy · esc"}
-	dispW, sumW := lipgloss.Width(disp), lipgloss.Width(sum)
+	dispW, sumW := cellWidth(disp), cellWidth(sum)
 	need := 0 // what it gave, with a space before it
 	if disp != "" {
 		need = dispW + 1
 	}
 	for _, h := range hints {
 		where := sDim.Render(h)
-		room := W - 1 - lipgloss.Width(name) - lipgloss.Width(where) // after " name", before the hint
-		left := room - need - 1                                      // the summary's, after its space
+		room := W - 1 - cellWidth(name) - cellWidth(where) // after " name", before the hint
+		left := room - need - 1                            // the summary's, after its space
 		switch {
 		case sum == "" && need <= room:
 			return " " + name + strings.Repeat(" ", min(need, 1)) + disp + where
@@ -603,7 +601,7 @@ func outputHead(e *agent.Event, at, n, W int) string {
 	}
 	where := sDim.Render(hints[len(hints)-1])
 	head := " " + name
-	if room := W - 2 - lipgloss.Width(name) - lipgloss.Width(where); disp != "" && room >= 8 {
+	if room := W - 2 - cellWidth(name) - cellWidth(where); disp != "" && room >= 8 {
 		head += " " + truncate(disp, room)
 	}
 	return fit(head+where, W)

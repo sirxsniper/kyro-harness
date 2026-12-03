@@ -383,6 +383,7 @@ func TestRenderFrameReview(t *testing.T) {
 	frameShot(t, dir, "workflow", 120, 40, m.View())
 	m = reviewScene(t, 120, 40)
 	m.openWork()
+	onAltScreen(m)
 	m.dirty()
 	frameShot(t, dir, "work", 120, 40, m.View())
 }

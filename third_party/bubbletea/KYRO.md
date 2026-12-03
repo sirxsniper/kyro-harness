@@ -2,8 +2,9 @@
 
 A copy of github.com/charmbracelet/bubbletea v1.3.10 (MIT, see LICENSE)
 with one file removed, `tea_init.go`, and these changes: `FillWindow`, the
-hang-up signal, the Shift+Enter keys, Windows pastes, and escape sequences
-cut between reads.
+hang-up signal, the Shift+Enter keys, Windows pastes, escape sequences cut
+between reads, lines measured and cut as terminals draw them, frames drawn
+in full, and `Frames`.
 
 The removed file: That file asked the terminal
 for its background colour while the program loads, before any Kyro code runs;
@@ -17,7 +18,10 @@ scrollback, output starts on the top row, and blank lines above the view keep
 its last line on the bottom row until the printed lines fill the window. The
 renderer works the blank lines out when it draws, from the lines it is about
 to print and the rows above the view, so the view never jumps or scrolls a
-printed line away. A view can mark with `FillPoint` where the blank lines
+printed line away. A printed line counts as the fewest rows terminals may
+draw it in (`CellRange`): counted too many, the view would end above the
+bottom row until the window filled; counted too few, the terminal's scroll
+puts the view's last line back on the bottom row. A view can mark with `FillPoint` where the blank lines
 go, so its live part sits under the printed lines and the rest at the bottom. `fill_test.go` is Kyro's test for it.
 
 The hang-up signal (`tea.go`, unix only). The program also quits on
@@ -82,6 +86,52 @@ would turn VT input back on, and the console would then send the mouse as
 escape sequences in key records, one character each, which this path reads
 as keys and does not join. Input that is not the console takes the byte
 path above.
+
+Lines measured and cut as terminals draw them (`cells.go`,
+`standard_renderer.go`). Terminals do not agree on every character's width:
+most count character by character (a family emoji is as wide as its parts,
+a spacing vowel sign takes a cell), some draw a cluster as one character,
+and in most VS16 makes the narrow character before it wide, wherever it
+is in a joined emoji. A line the terminal draws
+wider than it was measured wraps, and on the alternate screen that scrolls
+the window under the renderer, which then never writes the rows that did
+not change again. `CellWidth` is the widest of those measures, `CutCells`
+cuts the end off a line by it (dropping a move to a column after the cut), `LastCells` keeps the end of a line by it
+(in one pass, so a long line costs no more than reading it twice) and
+`Uneven` says when terminals disagree; `CellRange` gives both in one pass.
+The renderer measures each line once (again only when it cuts it), cuts it
+by `CellWidth`, clears the row first for an uneven line (it may end
+short of where it was measured to), and lets nothing through that moves the
+cursor off its row or back along it, erases what it drew or prints what
+was not measured: of the escape sequences only colours, a move to the
+column of the same row the line has reached by `CellWidth` (CHA), an erase
+from the cursor to the row's end (EL with no parameter or 0) and the OSC
+133 and 8 marks that end stay (one with no end would take the rest of the frame
+into it; one ended by U+009C is ended by ESC \ instead, which every
+terminal reads as its end); control characters and C1 controls go, and
+bytes that are not UTF-8 become U+FFFD, as terminals draw them. On the
+normal screen, the rows the view took are erased before lines printed above
+it are written over them, so a printed line drawn shorter than measured, or
+one that wraps, leaves nothing of the view beside or under it. On the
+alternate screen, rows left over from a taller frame are erased from the
+row under the frame, never from the cursor: after a line that fills its row
+the cursor is still on its last cell, which an erase from there would take.
+Kyro measures its screen with the same functions. `setWindowTitle` writes under the renderer's lock, and
+`Raw` (a command, and a method of the program for any goroutine) writes a
+sequence that draws nothing between two frames.
+
+Frames drawn in full (`paint.go`). A view holding `PaintAll` is drawn in
+full: the terminal's colours, character set, scrolling region and origin
+mode set back, then every row written again, whatever the renderer believes
+the screen shows; the mark is kept until the next frame. `WithSyncOutput`
+draws every frame in synchronised output (mode 2026), for a terminal that
+says it has it, so a frame drawn in full never flickers.
+
+`Frames` (`frames.go`) is the renderer without a program: tests draw views
+through it one frame at a time. `cells_test.go` is Kyro's test for
+`LastCells`, and `fill_test.go` and `paint_test.go` are Kyro's tests for the
+renderer; `internal/tui/drift_test.go` replays whole
+sessions through it into a model of a terminal.
 
 To update: copy the new release here, delete `tea_init.go` and the tests, put
 these changes and Kyro's tests back, and change the version in this note.

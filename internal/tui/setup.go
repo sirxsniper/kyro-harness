@@ -9,6 +9,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"golang.org/x/term"
+
+	"github.com/sirxsniper/kyro-harness/internal/config"
 )
 
 // ErrCancelled means the user backed out of a prompt.
@@ -108,6 +111,37 @@ func Input(labelText, def string) (string, error) {
 		return def, nil
 	}
 	return line, nil
+}
+
+// Secret reads one line that is not shown as it is typed (an API key), so
+// it stays out of the terminal and its scrollback; once typed it shows
+// masked. When the input is not a terminal it reads a line as Input does.
+func Secret(labelText string) (string, error) {
+	prepareTerminal()
+	fmt.Printf("  %s: ", labelText)
+	return readSecret(int(os.Stdin.Fd()), term.IsTerminal, term.ReadPassword)
+}
+
+// readSecret is Secret's reading, with the terminal's functions passed in.
+func readSecret(fd int, isTerminal func(int) bool, readHidden func(int) ([]byte, error)) (string, error) {
+	var line string
+	if isTerminal(fd) {
+		b, err := readHidden(fd)
+		fmt.Println() // the Enter that ended it was not shown either
+		if err != nil {
+			return "", ErrCancelled
+		}
+		line = strings.TrimSpace(string(b))
+		if line != "" {
+			fmt.Println("  " + sDim.Render(config.Mask(line)))
+		}
+		return line, nil
+	}
+	l, err := stdin.ReadString('\n')
+	if err != nil && l == "" {
+		return "", ErrCancelled
+	}
+	return strings.TrimSpace(l), nil
 }
 
 // Say prints a styled line during setup.

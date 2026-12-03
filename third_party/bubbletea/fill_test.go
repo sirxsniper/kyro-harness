@@ -58,6 +58,38 @@ func TestFillWindowKeepsTheViewOnTheBottomRow(t *testing.T) {
 	check("a shorter view keeps the bottom row", 5, 5)
 }
 
+// A printed line is counted by the fewest rows terminals may draw it in. A
+// terminal that leaves a character VS16 follows narrow, or draws a joined
+// emoji or a flag as one character, draws a line of them narrower than
+// other measures: a line that fits in one row there counts as one, so the
+// view is never padded short of the bottom row in it. In a terminal that
+// draws the line wider, the row counted too few is put right by the
+// terminal's own scroll.
+func TestPrintedRowsCountedByTheFewestCells(t *testing.T) {
+	family := "\U0001F468\u200d\U0001F469\u200d\U0001F467"
+	for _, line := range []string{
+		strings.Repeat("x", 37) + "\u2764\ufe0f\u2764\ufe0f",
+		strings.Repeat("x", 34) + family + family,
+		strings.Repeat("x", 37) + "\U0001F1EC\U0001F1E7",
+	} {
+		if lo, hi := CellRange(line); lo > 40 || hi <= 40 {
+			t.Fatalf("setup: %q is %d to %d cells", line, lo, hi)
+		}
+		if got := rowsOf(line, 40); got != 1 {
+			t.Errorf("%q counts as %d rows of 40 columns, not 1", line, got)
+		}
+		r, _ := fillRenderer(40, 10)
+		draw(r, "input\nstatus")
+		draw(r, "input\nstatus", line)
+		if r.top != 1 || r.linesRendered != 9 {
+			t.Errorf("%q: top %d, lines %d; want top 1, lines 9", line, r.top, r.linesRendered)
+		}
+	}
+	if got := rowsOf(strings.Repeat("x", 100), 40); got != 3 {
+		t.Errorf("a line of 100 cells counts as %d rows of 40, not 3", got)
+	}
+}
+
 func TestFillPointPlacesTheBlankLines(t *testing.T) {
 	r, out := fillRenderer(40, 8)
 	draw(r, "logo")

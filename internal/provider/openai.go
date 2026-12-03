@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,8 +13,10 @@ import (
 	"time"
 )
 
-// Client is an OpenAI-compatible chat completions client.
+// Client is a model server's client: an OpenAI-compatible chat completions
+// server, or Anthropic's Messages API (Kind).
 type Client struct {
+	Kind        string // KindOpenAI ("" counts as one) or KindAnthropic
 	BaseURL     string // e.g. http://host:8888/v1
 	APIKey      string
 	HTTP        *http.Client
@@ -25,16 +28,54 @@ type Client struct {
 	// own reasoning_content field: a server that writes the field reads it
 	// back, whatever the model is called.
 	reasoningField atomic.Bool
+	ant            antState // Anthropic only: the SDK services, and what they read of the models
 }
 
-// New makes a client with sensible defaults.
+// Kinds of server.
+const (
+	KindOpenAI    = "openai"    // any OpenAI-compatible server
+	KindAnthropic = "anthropic" // Anthropic's Messages API
+)
+
+// New makes a client of an OpenAI-compatible server with sensible defaults.
 func New(baseURL, apiKey string) *Client {
-	return &Client{
-		BaseURL:     strings.TrimRight(baseURL, "/"),
+	return NewKind(KindOpenAI, baseURL, apiKey)
+}
+
+// NewKind makes a client of the given kind of server.
+func NewKind(kind, baseURL, apiKey string) *Client {
+	if kind == "" {
+		kind = KindOpenAI
+	}
+	c := &Client{
+		Kind:        kind,
+		BaseURL:     strings.TrimRight(SecureAddress(baseURL), "/"),
 		APIKey:      apiKey,
-		HTTP:        &http.Client{Transport: Transport()},
+		HTTP:        &http.Client{Transport: Transport(), CheckRedirect: keepKeyHome},
 		IdleTimeout: DefaultIdle,
 	}
+	if kind == KindAnthropic {
+		// Anthropic keeps every conversation's cache: calls never take turns.
+		gateFor(c.BaseURL).sideBySide()
+	}
+	return c
+}
+
+// keepKeyHome follows a server's redirects without its key: a redirect to
+// another host, or from https to http, has the key headers taken off. Go
+// takes off Authorization itself, but not x-api-key, which Anthropic and
+// many other servers read. At most 10 redirects are followed, as by default.
+func keepKeyHome(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	first := via[0].URL
+	if !strings.EqualFold(req.URL.Host, first.Host) || first.Scheme == "https" && req.URL.Scheme != "https" {
+		for _, h := range []string{"Authorization", "X-Api-Key"} {
+			req.Header.Del(h)
+		}
+	}
+	return nil
 }
 
 // DefaultIdle is how long a stream may send nothing at all (not even a
@@ -61,11 +102,24 @@ type APIError struct {
 	Body   string
 	Header http.Header // the answer's headers (nil when not kept)
 	Host   string      // the server's host, as its address names it ("" when not known)
+	// Line is the answer as one plain line, for a server whose errors Kyro
+	// reads closely (Anthropic); "" for the usual reading of the body.
+	Line string
+	// Retryable: the server's own error type says a new try may work (an
+	// overloaded or briefly failing server, a rate limit).
+	Retryable bool
+	// Final: the server's own error code says no new try can work until
+	// something on the account changes (a monthly usage limit reached),
+	// whatever its status and headers say.
+	Final bool
 }
 
 func (e *APIError) Error() string {
 	if e.Quota() {
 		return e.Message() // a weekly limit is news, not a failure
+	}
+	if e.Line != "" {
+		return e.Line
 	}
 	if line := e.gatewayLine(true); line != "" {
 		return line
@@ -79,10 +133,7 @@ func (e *APIError) Error() string {
 	if json.Unmarshal([]byte(b), &j) == nil && j.Error.Message != "" {
 		b = j.Error.Message
 	}
-	if len(b) > 300 {
-		b = b[:300] + "…"
-	}
-	return fmt.Sprintf("HTTP %d: %s", e.Status, b)
+	return fmt.Sprintf("HTTP %d: %s", e.Status, cutRunes(b, 300))
 }
 
 // gatewayWords say what a proxy's or a tunnel's error page means, by its
@@ -200,6 +251,9 @@ func (c *Client) Complete(ctx context.Context, r Request) (*Result, error) {
 
 // Models lists the server's models with whatever details it reports.
 func (c *Client) Models(ctx context.Context) ([]ModelInfo, error) {
+	if c.Kind == KindAnthropic {
+		return c.antModels(ctx)
+	}
 	req, err := c.newReq(ctx, http.MethodGet, "/models", nil)
 	if err != nil {
 		return nil, err
@@ -410,6 +464,9 @@ func (c *Client) llamaCtx(ctx context.Context) int {
 
 // Ping measures how long /models takes to answer.
 func (c *Client) Ping(ctx context.Context) (time.Duration, error) {
+	if c.Kind == KindAnthropic {
+		return c.antPing(ctx)
+	}
 	start := time.Now()
 	req, err := c.newReq(ctx, http.MethodGet, "/models", nil)
 	if err != nil {

@@ -224,7 +224,7 @@ func reviewedNote(rv *planReview, sum string) string {
 // made after they approved is reviewed again.
 func askShown(env *Env, key, text string, ask func() (bool, string, error)) (bool, string, error) {
 	rv := env.State.planReview(key)
-	if !env.AutoApprove && env.Ask != nil {
+	if env.Ask != nil {
 		rv.shown = textSum(text)
 	}
 	approved, ans, err := ask()

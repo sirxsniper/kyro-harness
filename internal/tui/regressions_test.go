@@ -5,7 +5,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
-	"github.com/sirxsniper/kyro-harness/internal/tools"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,18 +139,6 @@ func TestBugCtrlCOnPermissionIsNoStop(t *testing.T) {
 	m.Update(turnDoneMsg{id: m.turnID})
 	if m.running || m.ta.Value() != "then commit" {
 		t.Fatalf("cancelled with ctrl+c, but the queued message started a new turn: running=%v input=%q noWake=%v", m.running, m.ta.Value(), m.noWake)
-	}
-}
-
-// Digits typed after an offer of choices opened send that choice as the
-// user's message.
-func TestBugTypingIntoOfferSendsChoice(t *testing.T) {
-	m := memoryModel(t)
-	m.offer = &tools.Question{Text: "Next?", Options: []string{"Run the tests", "Commit", "Open a PR"}, Recommended: -1}
-	m.openOffer()
-	typeIn(m, "use 3 workers")
-	if m.running {
-		t.Fatalf("typing a message sent option 3 as the message: %q", m.sentInput.Text)
 	}
 }
 

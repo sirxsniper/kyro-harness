@@ -36,7 +36,7 @@ func TestNextCharMeasuresAsTheScreenDoes(t *testing.T) {
 			}
 			i, n = i+size, n+w
 		}
-		if want := ansi.StringWidth(s); n != want {
+		if want := cells(s); n != want {
 			t.Fatalf("%q: the characters add up to %d cells, the line is %d", s, n, want)
 		}
 	}
@@ -157,6 +157,7 @@ func TestJobPaneWrapsWideCharactersWhole(t *testing.T) {
 	for _, pw := range []int{111, 49, 120, 50} {
 		m := memoryModel(t)
 		m.openWork()
+		onAltScreen(m)
 		rows := m.jobDetail(tools.BackgroundItem{ID: 5, Kind: tools.KindShell, State: "exited 0", Command: "./serve", Log: p}, pw)
 		first := -1
 		for i, r := range rows {

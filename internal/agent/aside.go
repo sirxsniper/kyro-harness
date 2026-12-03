@@ -26,7 +26,7 @@ func (a *Agent) Aside(ctx context.Context, question string) (string, error) {
 	// While tools run, the last reply's calls have no results yet: the side
 	// question goes after the last whole exchange, which is also what the
 	// server last read.
-	msgs := wholeExchanges(a.Messages())
+	msgs := shownTo(m.Info, wholeExchanges(a.Messages()))
 	ask := question + "\n\n[Kyro] This is a side question: answer it briefly from what you already know of this conversation and project. Do not call tools. The question and your answer are not kept in the conversation."
 	req := provider.Request{
 		Model:     m.Info.ID,
@@ -46,6 +46,10 @@ func (a *Agent) Aside(ctx context.Context, question string) (string, error) {
 			return "", errors.New(WeekLine(a.Week()))
 		}
 		return "", err
+	}
+	if res.FinishReason == "refusal" {
+		// Asking again gets the same answer: the screen says why instead.
+		return "", errors.New(refusalText(res))
 	}
 	_, answer := takeNext(res.Content)
 	answer = strings.TrimSpace(answer)
@@ -70,4 +74,12 @@ func wholeExchanges(msgs []provider.Message) []provider.Message {
 		break
 	}
 	return msgs
+}
+
+// refusalText is a declined answer's reason in one line, as a turn says it.
+func refusalText(res *provider.Result) string {
+	if r := strings.TrimSpace(res.Refusal); r != "" {
+		return r
+	}
+	return "The model declined to answer."
 }

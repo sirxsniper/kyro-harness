@@ -96,6 +96,7 @@ func TestWorkViewClickAndStop(t *testing.T) {
 	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
 	m.Update(teaSize(120, 30))
 	m.openWork()
+	onAltScreen(m)
 	m.View()
 	// Click the job's row in the sidebar.
 	row := -1

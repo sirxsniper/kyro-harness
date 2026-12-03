@@ -12,7 +12,6 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/bench"
@@ -67,7 +66,7 @@ type Options struct {
 	Reload       func() (Reloaded, error) // load skills, plugins, commands, servers and notes again
 	SaveMode     func(m permission.Mode)
 	SaveAgents   func(n int)
-	TestServer   func(ctx context.Context, baseURL, key string) ([]provider.ModelInfo, error)
+	TestServer   func(ctx context.Context, kind, baseURL, key string) ([]provider.ModelInfo, error)
 	Web          tools.Web // the web, for the tests /bench runs (nil: none)
 
 	// Start-up inside the screen
@@ -119,6 +118,7 @@ type model struct {
 	compact       *compactState               // a compaction under way, for its progress bar
 	full          bool                        // the window is Kyro's: header, conversation, input (see fullscreen.go)
 	fv            fullView                    // the full window's conversation view
+	paint         paintState                  // when the screen is next drawn in full
 	hw            hwInfo                      // the machine, as last sampled
 	sessName      string                      // the name /name gave this session
 	sessStart     time.Time                   // when this conversation began, for the sidebar
@@ -187,28 +187,27 @@ type model struct {
 	toolStart     time.Time
 	sized         bool
 	resizeSeq     int
-	mention       mentionState    // the @ file list
-	turnAt        map[int]int     // agent turn → where its user line starts in printed (counting dropped blocks)
-	dropped       int             // blocks dropped from the front of printed
-	drawnWidth    int             // the width everything on screen was drawn at
-	drawnHeight   int             // the height the last full redraw filled
-	guidesGiven   map[string]int  // guidance notes given this session, by guide
-	lastActive    time.Time       // the last key, message or turn, for compacting when idle
-	idleGen       int             // the idle wait that is current
-	idleCompact   bool            // the compaction running is the idle one
-	onScreen      int             // rows printed since the screen was last cleared
-	viewTop       int             // rows of the window above the input area, as the renderer lays them out
-	viewSeen      int             // onScreen when viewTop was last worked out
-	lastReflow    time.Time       // the last full redraw
-	escAt         time.Time       // the last Esc while idle, for Esc Esc → /rewind
-	statusGen     int             // the status command loop that is current
-	statusText    string          // the status command's last line
-	lastKind      spaceKind       // the model's words or its work, last printed: a turn between them gets a blank line
-	offer         *tools.Question // choices the turn left, shown once it is over
-	argsTool      *agent.Event    // a tool call the model is still writing, with its size so far
-	suggest       string          // the user's likely next message, shown in the empty input box
-	lastBlank     bool            // the last line printed was a blank one
-	panelAt       time.Time       // when the pinned panel was last drawn
+	mention       mentionState   // the @ file list
+	turnAt        map[int]int    // agent turn → where its user line starts in printed (counting dropped blocks)
+	dropped       int            // blocks dropped from the front of printed
+	drawnWidth    int            // the width everything on screen was drawn at
+	drawnHeight   int            // the height the last full redraw filled
+	guidesGiven   map[string]int // guidance notes given this session, by guide
+	lastActive    time.Time      // the last key, message or turn, for compacting when idle
+	idleGen       int            // the idle wait that is current
+	idleCompact   bool           // the compaction running is the idle one
+	onScreen      int            // rows printed since the screen was last cleared
+	viewTop       int            // rows of the window above the input area, as the renderer lays them out
+	viewSeen      int            // onScreen when viewTop was last worked out
+	lastReflow    time.Time      // the last full redraw
+	escAt         time.Time      // the last Esc while idle, for Esc Esc → /rewind
+	statusGen     int            // the status command loop that is current
+	statusText    string         // the status command's last line
+	lastKind      spaceKind      // the model's words or its work, last printed: a turn between them gets a blank line
+	argsTool      *agent.Event   // a tool call the model is still writing, with its size so far
+	suggest       string         // the user's likely next message, shown in the empty input box
+	lastBlank     bool           // the last line printed was a blank one
+	panelAt       time.Time      // when the pinned panel was last drawn
 	panelText     string
 	panelW        int
 	statusAt      time.Time // and the status bar
@@ -264,6 +263,7 @@ const placeholder = "Ask Kyro to do something · / commands · @ files · ctrl+j
 // setSuggest offers the user's likely next message in the empty input box
 // ("" takes it away): greyed, with the key that writes it in.
 func (m *model) setSuggest(s string) {
+	s = drawableLine(s)
 	m.suggest = strings.TrimSpace(s)
 	if m.suggest == "" {
 		m.ta.Placeholder = placeholder
@@ -488,7 +488,7 @@ func (m *model) reflow() tea.Cmd {
 		// frames pass first, so none lands after the clear, where it would
 		// show twice, or above everything.
 		time.Sleep(50 * time.Millisecond)
-		os.Stdout.WriteString("\x1b[H\x1b[2J\x1b[3J")
+		termWrite("\x1b[H\x1b[2J\x1b[3J")
 		return nil
 	}
 	return tea.Sequence(clear, tea.ClearScreen, m.reprint(all))
@@ -602,6 +602,11 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.fitInput()
 		if !m.sized {
 			m.sized = true
+			if m.bridge != nil && m.bridge.p != nil {
+				// The screen is up: what is written for the terminal goes
+				// between its frames from now on.
+				screenProgram.Store(m.bridge.p)
+			}
 			m.drawnWidth = msg.Width
 			// The screen fills the window: the logo on the top row, the
 			// input on the bottom row.
@@ -685,12 +690,15 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case funcMsg:
 		return m, msg(m)
+	case workAltMsg:
+		return m, m.workOnAlt(msg.w)
 	case evMsg:
 		if e := agent.Event(msg); e.Kind == agent.EvTurnEnd && e.Sub == "" {
 			m.noteWorkEnd(e)
 		}
 		return m, m.onEvent(agent.Event(msg))
 	case permMsg:
+		msg.req.Summary, msg.req.Remember = drawable(msg.req.Summary), drawableLine(msg.req.Remember)
 		if m.perm != nil || m.ask != nil {
 			m.waiting = append(m.waiting, msg)
 			return m, nil
@@ -708,6 +716,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.focusKnown, m.focused = true, false
 		return m, nil
 	case askMsg:
+		msg.q = drawableQuestion(msg.q)
 		var show tea.Cmd
 		if msg.q.Show != "" {
 			show = m.emit(func(w int) string { return renderShown(msg.q.Header, msg.q.Show, w) })
@@ -777,9 +786,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !compaction || msg.err != nil {
 				cmds = append(cmds, m.alertDone(msg.err, stopped))
 			}
-			cmds = append(cmds, m.armIdle(), m.wakeSoon(), m.openOffer())
+			cmds = append(cmds, m.armIdle(), m.wakeSoon())
 		}
-		m.offer = nil // a message already on its way is the answer
 		return m, tea.Sequence(cmds...)
 	case firstMsg:
 		return m, m.sendFirst(msg.text)
@@ -864,17 +872,11 @@ func (m *model) takeQueued() string {
 	return next
 }
 
-func (m *model) startTurn(text string) tea.Cmd { return m.startTurnAs(text, false, "") }
+func (m *model) startTurn(text string) tea.Cmd { return m.startTurnShown(text, false) }
 
 // startTurnShown starts a turn; shown says the message is on screen already
 // (it was written during the last turn).
 func (m *model) startTurnShown(text string, shown bool) tea.Cmd {
-	return m.startTurnAs(text, shown, "")
-}
-
-// startTurnAs is startTurnShown with a note drawn faintly after the
-// message on its band, such as which question it answers.
-func (m *model) startTurnAs(text string, shown bool, note string) tea.Cmd {
 	m.setSuggest("")
 	m.startWork()
 	in, atts, warns := buildInputWith(m.o.Root, text, m.pastes, m.recalled)
@@ -900,9 +902,6 @@ func (m *model) startTurnAs(text string, shown bool, note string) tea.Cmd {
 	b := m.bridge
 	m.markTurn()
 	extra := attachSummary(atts)
-	if note != "" {
-		extra = strings.TrimSpace(extra + " " + note)
-	}
 	var cmds []tea.Cmd
 	if !shown {
 		cmds = append(cmds, m.emit(func(w int) string { return renderUserWith(text, extra, w) }))
@@ -1019,7 +1018,7 @@ func compactTitle(asked bool) string {
 func compactedBlock(title, figures, summary, request string) block {
 	return func(w int) string {
 		head := sFaint.Render("──") + " " + sAccent.Bold(true).Render("✻ "+title) + " "
-		rule := head + sFaint.Render(strings.Repeat("─", max(w-lipgloss.Width(head)-2, 3)))
+		rule := head + sFaint.Render(strings.Repeat("─", max(w-cellWidth(head)-2, 3)))
 		out := []string{"", rule, "  " + sDim.Render(wrap(figures, w-6))}
 		if s := strings.TrimSpace(summary); s != "" {
 			out = append(out, "", "  "+sBold.Render("Summary"), renderDoc(s, w))
@@ -1029,7 +1028,7 @@ func compactedBlock(title, figures, summary, request string) block {
 			out = append(out, "", "  "+sDim.Render("Working on: ")+truncate(first, w-16))
 		}
 		end := sFaint.Render("── ") + sDim.Render("Kyro goes on from this summary") + " "
-		out = append(out, "", end+sFaint.Render(strings.Repeat("─", max(w-lipgloss.Width(end)-2, 3))))
+		out = append(out, "", end+sFaint.Render(strings.Repeat("─", max(w-cellWidth(end)-2, 3))))
 		return strings.Join(out, "\n") + "\n"
 	}
 }
@@ -1051,10 +1050,41 @@ func (m *model) clearScreenTo(blocks ...block) tea.Cmd {
 
 func (m *model) View() string {
 	s := m.view()
-	if m.work == nil || m.perm != nil || m.ask != nil {
+	work := m.workShown()
+	if !work {
 		m.track(viewRows(s))
 	}
+	small := m.full && (m.width < fullMinW || m.height < fullMinH)
+	if (work || small) && m.width > 0 && m.height > 0 {
+		// Every frame is exactly the window, a window smaller than the
+		// full screen's layout too.
+		s = fitFrame(s, m.width, m.height)
+	}
+	if (m.full || work) && m.paintDue() {
+		s = tea.PaintAll + s
+	}
 	return s
+}
+
+// fitFrame is a frame as exactly h rows (its last ones when it is taller,
+// blank rows under it when it is shorter), each cut at the window's edge as
+// a terminal cuts a line, with no ellipsis: a layout wider than the window
+// (the work view, the output viewer and the full screen keep a width of
+// their own) has its rules, bands and blank rows run to the last column.
+func fitFrame(s string, w, h int) string {
+	ls := strings.Split(s, "\n")
+	if len(ls) > h {
+		ls = ls[len(ls)-h:]
+	}
+	for i, l := range ls {
+		if cells(l) > w {
+			ls[i] = cutTo(l, w, "")
+		}
+	}
+	for len(ls) < h {
+		ls = append(ls, "")
+	}
+	return strings.Join(ls, "\n")
 }
 
 // viewRows is how many rows a view takes on the screen.
@@ -1063,7 +1093,7 @@ func viewRows(s string) int {
 }
 
 func (m *model) view() string {
-	if m.work != nil && m.perm == nil && m.ask == nil {
+	if m.workShown() {
 		return m.viewWork()
 	}
 	if m.full {
@@ -1076,10 +1106,10 @@ func (m *model) view() string {
 
 // fit cuts a styled line to width, keeping its colours.
 func fit(s string, w int) string {
-	if w < 10 || lipgloss.Width(s) <= w {
+	if w < 10 || cellWidth(s) <= w {
 		return s
 	}
-	return ansi.Truncate(s, w-1, "…")
+	return cutTo(s, w-1, "…")
 }
 
 func commas(n int) string {

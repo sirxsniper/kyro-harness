@@ -90,22 +90,17 @@ func TestAgreeChangeThemKeepsAgreeing(t *testing.T) {
 	}
 }
 
-// In Bypass, and where no one can answer, the criteria are recorded as they
-// are, and the model is told why.
-func TestAgreeBypassAndHeadlessRecordWithoutAsking(t *testing.T) {
-	for who, setup := range map[string]func(*Env){
-		"you are in Bypass":      func(e *Env) { e.AutoApprove = true },
-		"no one can answer here": func(e *Env) { e.Ask = nil },
-	} {
-		env, asked := goalEnv(t)
-		setup(env)
-		r := run(t, env, WorkflowTool{}, map[string]any{"action": "agree", "criteria": crit("go test ./...", "the tests pass")})
-		if r.IsError || r.Content != "No one was asked ("+who+"), so Kyro recorded the criteria as they are: the goal is active. Say them in your reply. Plan the work now (step 4 of /goal)." || len(*asked) != 0 {
-			t.Fatalf("%s: %+v", who, r)
-		}
-		if !env.State.GoalActive() {
-			t.Fatalf("%s: not active", who)
-		}
+// Where no one can answer, the criteria are recorded as they are, and the
+// model is told why.
+func TestAgreeHeadlessRecordsWithoutAsking(t *testing.T) {
+	env, _ := goalEnv(t)
+	env.Ask = nil
+	r := run(t, env, WorkflowTool{}, map[string]any{"action": "agree", "criteria": crit("go test ./...", "the tests pass")})
+	if r.IsError || r.Content != "No one was asked (no one can answer here), so Kyro recorded the criteria as they are: the goal is active. Say them in your reply. Plan the work now (step 4 of /goal)." || r.Display != "agreed · 1 criterion without asking" {
+		t.Fatalf("%+v", r)
+	}
+	if !env.State.GoalActive() {
+		t.Fatal("not active")
 	}
 }
 
@@ -193,7 +188,6 @@ func TestAdvanceDoneMarksGoalMet(t *testing.T) {
 // Three fix rounds used up end the goal as not met.
 func TestFixRoundsEndMarksGoalNotMet(t *testing.T) {
 	env := goalInFinalChecks(t, 3)
-	env.AutoApprove = true
 	run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "fix", "result": "a test still fails"})
 	if g := env.State.GoalSnapshot(); g.Status != "not_met" || g.Why != "the checks still fail after 3 fix rounds" {
 		t.Fatalf("%+v", g)
@@ -317,33 +311,27 @@ func TestKeepPausesGoal(t *testing.T) {
 	}
 }
 
-// Where no one is asked (Bypass, headless), the model's own then=keep does
-// not keep the plan for later under an active goal: it is built with a
-// workflow, and the goal stays active. A goal that is paused already stays
-// as it was.
+// Where no one can answer, the model's own then=keep does not keep the plan
+// for later under an active goal: it is built with a workflow, and the goal
+// stays active. A goal that is paused already stays as it was.
 func TestKeepWithoutAskingBuildsUnderGoal(t *testing.T) {
-	for who, setup := range map[string]func(*Env){
-		"Bypass":   func(e *Env) { e.AutoApprove = true },
-		"headless": func(e *Env) { e.Ask = nil },
-	} {
-		env := activeGoal(t, "true", "it runs")
-		setup(env)
-		writePlan(t, env, "tags.md", tagsPlan)
-		r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "keep"})
-		g := env.State.GoalSnapshot()
-		if r.IsError || g.Status != "active" || g.Why != "" || r.Display != "approved · workflow next" ||
-			!strings.Contains(r.Content, " Next: build it with a workflow. Start it now: workflow action start with plan_file .kyro/plans/tags.md.") || strings.Contains(r.Content, "paused") {
-			t.Fatalf("%s: %+v %+v", who, r, g)
-		}
+	env := activeGoal(t, "true", "it runs")
+	env.Ask = nil
+	writePlan(t, env, "tags.md", tagsPlan)
+	r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "keep"})
+	g := env.State.GoalSnapshot()
+	if r.IsError || g.Status != "active" || g.Why != "" || r.Display != "approved · workflow next" ||
+		!strings.Contains(r.Content, " Next: build it with a workflow. Start it now: workflow action start with plan_file .kyro/plans/tags.md.") || strings.Contains(r.Content, "paused") {
+		t.Fatalf("%+v %+v", r, g)
+	}
 
-		env = activeGoal(t, "true", "it runs")
-		setup(env)
-		env.State.PauseGoal("you paused it")
-		writePlan(t, env, "tags.md", tagsPlan)
-		r = run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "keep"})
-		if g := env.State.GoalSnapshot(); r.IsError || g.Status != "paused" || g.Why != "you paused it" || r.Display != "approved · kept for later" || strings.Contains(r.Content, "The goal is paused with it") {
-			t.Fatalf("%s, paused: %+v %+v", who, r, g)
-		}
+	env = activeGoal(t, "true", "it runs")
+	env.Ask = nil
+	env.State.PauseGoal("you paused it")
+	writePlan(t, env, "tags.md", tagsPlan)
+	r = run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "keep"})
+	if g := env.State.GoalSnapshot(); r.IsError || g.Status != "paused" || g.Why != "you paused it" || r.Display != "approved · kept for later" || strings.Contains(r.Content, "The goal is paused with it") {
+		t.Fatalf("paused: %+v %+v", r, g)
 	}
 }
 
@@ -593,7 +581,7 @@ func TestGoalWords(t *testing.T) {
 // approved change of the checks drops one.
 func TestReapprovalKeepsGoalCriteria(t *testing.T) {
 	env := activeGoal(t, "test -f a.txt", "a.txt is there")
-	env.AutoApprove = true
+	env.Ask = nil // approved again where no one can answer
 	startFrom(t, env, "x.md", "# X\n## Checks\n- `test -f a.txt`: a.txt is there\n", nil)
 	_, wf := env.State.Snapshot()
 	if strings.Join(wf.Checks, "|") != "test -f a.txt" || len(wf.StartChecks) != 0 {
@@ -610,7 +598,6 @@ func TestReapprovalKeepsGoalCriteria(t *testing.T) {
 		t.Fatalf("verify runs %q", checks)
 	}
 	// Asked, the user is told the criterion still runs.
-	env.AutoApprove = false
 	var asked []Question
 	env.Ask = func(ctx context.Context, q Question) (string, error) { asked = append(asked, q); return "Approve", nil }
 	os.WriteFile(filepath.Join(env.Root, PlansDir, "x.md"), []byte("# X\n## Checks\n- `true`: it still runs\n"), 0o644)

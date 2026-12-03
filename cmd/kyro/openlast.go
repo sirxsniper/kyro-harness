@@ -102,7 +102,22 @@ func newCopy(sessDir, of string, msgs []provider.Message) (*session.Log, error) 
 	if err != nil {
 		return nil, err
 	}
+	// Pictures are in a conversation read back only when its session kept
+	// them: the copy keeps them as well, so it reads back as the
+	// conversation sent from it, and the signed reasoning after a picture
+	// is not refused when it is resumed.
+	if session.HasPictures(msgs...) {
+		log.KeepImages(true)
+	}
 	log.Reset(msgs)
+	// So are the system prompt and the MCP tools it was sent with, for the
+	// same reason: the copy lists the tools the original listed.
+	if sys, ok := session.SentSystem(of); ok {
+		log.System(sys)
+	}
+	if names, ok := session.SentMCPTools(of); ok {
+		log.MCPTools(names)
+	}
 	log.Event("fork", map[string]any{"messages": len(msgs), "of": filepath.Base(of)})
 	return log, nil
 }

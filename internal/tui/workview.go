@@ -46,7 +46,15 @@ type workView struct {
 	jobRows  []string
 	jobRowsW int
 	out      *outView // the output viewer (ctrl+o), when it is open instead
+	// alt says the renderer is on the alternate screen the view was opened
+	// for, on the classic screen (workAltMsg); until then the frames are
+	// the conversation's.
+	alt bool
 }
+
+// workAltMsg comes once the renderer is on the alternate screen the work
+// view w was opened for, on the classic screen.
+type workAltMsg struct{ w *workView }
 
 type workItem struct {
 	kind  string // workflow, tasks, agent, job, bench
@@ -58,6 +66,7 @@ type workItem struct {
 func (m *model) workItems() []workItem {
 	var items []workItem
 	todos, wf := m.a.State().Snapshot()
+	todos = drawableTodos(todos)
 	if wf != nil {
 		items = append(items, workItem{kind: "workflow"})
 	} else if len(todos) > 0 {
@@ -86,14 +95,41 @@ func (m *model) workItems() []workItem {
 }
 
 func (m *model) openWork() tea.Cmd {
-	m.work = &workView{}
+	w := &workView{}
+	m.work = w
 	if m.full { // the window is Kyro's already, and the mouse with it
 		return m.startTick()
 	}
 	m.altOn.Store(true)
+	// The view is drawn once the renderer is on the alternate screen. The
+	// message that takes it there comes back behind whatever is waiting
+	// (a reply streaming in), and a frame of the view drawn before it, on
+	// the normal screen, would push the conversation into the scrollback
+	// and leave the window blank above the input box once the view closed.
 	// The mouse only in this view: in the conversation the terminal keeps
 	// its own selection and scrolling.
-	return tea.Batch(tea.EnterAltScreen, tea.EnableMouseCellMotion, m.startTick())
+	onAlt := func() tea.Msg { return workAltMsg{w} }
+	return tea.Batch(tea.Sequence(tea.EnterAltScreen, tea.EnableMouseCellMotion, onAlt), m.startTick())
+}
+
+// workOnAlt draws the work view w from the next frame on, now that the
+// renderer is on the alternate screen. A view closed before that, whose
+// alternate screen may have been left before it was entered, leaves it.
+func (m *model) workOnAlt(w *workView) tea.Cmd {
+	switch {
+	case w == m.work:
+		w.alt = true
+	case m.work == nil && !m.full:
+		return tea.Sequence(tea.DisableMouse, tea.ExitAltScreen)
+	}
+	return nil
+}
+
+// workShown reports whether the frame is the work view: it is open, no box
+// needs the conversation screen, and on the classic screen the renderer is
+// on the alternate screen already.
+func (m *model) workShown() bool {
+	return m.work != nil && m.perm == nil && m.ask == nil && (m.full || m.work.alt)
 }
 
 // closeWork goes back to the conversation. Work that ended while the view
@@ -455,7 +491,7 @@ func (m *model) workKeys(items []workItem, scrolls bool, width int) string {
 		keys = append(keys, "c copies")
 	}
 	keys = append(keys, "esc back")
-	if scrolls || lipgloss.Width(strings.Join(keys, " · ")) > width {
+	if scrolls || cellWidth(strings.Join(keys, " · ")) > width {
 		keys = []string{"↑↓ choose"}
 		if scrolls {
 			keys = append(keys, "pgup/pgdn scroll")
@@ -474,12 +510,12 @@ func (m *model) workKeys(items []workItem, scrolls bool, width int) string {
 
 // padLeft right-aligns s in w cells.
 func padLeft(s string, w int) string {
-	return strings.Repeat(" ", max(w-lipgloss.Width(s), 0)) + s
+	return strings.Repeat(" ", max(w-cellWidth(s), 0)) + s
 }
 
 func padTo(s string, w int) string {
 	s = fit(s, w)
-	return s + strings.Repeat(" ", max(w-lipgloss.Width(s), 0))
+	return s + strings.Repeat(" ", max(w-cellWidth(s), 0))
 }
 
 func caps(s string) string { return sFaint.Render(strings.ToUpper(s)) }
@@ -527,6 +563,7 @@ func (m *model) workSidebar(items []workItem, w, h int) []string {
 			rows = append(rows, phaseMarks(wf))
 		case "tasks":
 			todos, _ := m.a.State().Snapshot()
+			todos = drawableTodos(todos)
 			done := 0
 			for _, t := range todos {
 				if t.Status == "completed" {
@@ -555,7 +592,7 @@ func (m *model) workSidebar(items []workItem, w, h int) []string {
 		case "bench":
 			s := it.bench
 			name := truncate(s.Test.Name, max(w-22, 8))
-			room := w - 16 - lipgloss.Width(name)
+			room := w - 16 - cellWidth(name)
 			what := ""
 			if room >= 8 {
 				what = "  " + sDim.Render(truncate(benchNowLine(s), room))
@@ -746,7 +783,7 @@ func (m *model) workflowDetail(w int) []string {
 				h.took = span(time.Since(st))
 			}
 		}
-		tookW, countW = max(tookW, lipgloss.Width(h.took)), max(countW, lipgloss.Width(h.count))
+		tookW, countW = max(tookW, cellWidth(h.took)), max(countW, cellWidth(h.count))
 	}
 	for i, p := range wfSteps {
 		h := heads[i]
@@ -767,7 +804,7 @@ func (m *model) workflowDetail(w int) []string {
 		}
 		right += "  " + sDim.Render(chev)
 		left := h.name
-		if room := w - lipgloss.Width(left+right) - 5; h.note != "" && room >= 8 {
+		if room := w - cellWidth(left+right) - 5; h.note != "" && room >= 8 {
 			left += sDim.Render(" · " + truncate(h.note, room))
 		}
 		out = append(out, sFaint.Render(strings.Repeat("─", w)))
@@ -809,6 +846,7 @@ func (m *model) workflowDetail(w int) []string {
 
 func (m *model) tasksDetail(w int) []string {
 	todos, _ := m.a.State().Snapshot()
+	todos = drawableTodos(todos)
 	box := m.tasksPanelLines(todos, w)
 	return append([]string{""}, box...)
 }
@@ -827,7 +865,7 @@ func (m *model) agentDetail(r agent.Run, w int) []string {
 	head := sAccent.Bold(true).Render("AGENT") + "  " + sWhite.Bold(true).Render(r.Role) + sDim.Render(fmt.Sprintf("  · %s", who))
 	stats := sDim.Render(fmt.Sprintf("%s · %s tokens · %s", toolCount(r.StepCount), kTokens(int(r.Tokens)), runTime(r)))
 	out := []string{""}
-	if lipgloss.Width(head)+2+lipgloss.Width(stats) <= w {
+	if cellWidth(head)+2+cellWidth(stats) <= w {
 		out = append(out, spread(head, stats, w))
 	} else { // too narrow for both on one line: the figures go under the title
 		out = append(out, fit(head, w), stats)
@@ -854,8 +892,9 @@ func (m *model) agentDetail(r agent.Run, w int) []string {
 			icon, col = glyphFail, cBad
 		}
 		st := lipgloss.NewStyle().Foreground(col)
-		line := st.Render(icon) + " " + st.Bold(true).Render(fmt.Sprintf("%-8s", label(s.Tool))) + " " + truncate(untab(s.Summary), w/2)
-		if d := agent.AfterPath(s.Tool, untab(s.Summary), untab(s.Display)); d != "" {
+		s = drawableStep(s)
+		line := st.Render(icon) + " " + st.Bold(true).Render(fmt.Sprintf("%-8s", label(s.Tool))) + " " + truncate(drawableLine(s.Summary), w/2)
+		if d := agent.AfterPath(s.Tool, drawableLine(s.Summary), drawableLine(s.Display)); d != "" {
 			line += sDim.Render(" · " + d)
 		}
 		out = append(out, fit(line, w))

@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // Syntax colour for code blocks and new files, one line at a time. What
@@ -344,21 +343,20 @@ func spanRows(spans []hlSpan, first, rest int) []string {
 	return append(rows, b.String())
 }
 
-// takeCells is how many bytes of s fit in room cells, and their width. At
-// the start of a row at least one character is taken, so a row always
-// moves on.
+// takeCells is how many bytes of s fit in room cells, and their width,
+// a whole character at a time. At the start of a row at least one
+// character is taken, so a row always moves on.
 func takeCells(s string, room int, start bool) (int, int) {
 	n, w := 0, 0
-	for i, r := range s {
-		rw := ansi.StringWidth(string(r))
-		if w+rw > room {
+	for n < len(s) {
+		k, cw := nextChar(s[n:])
+		if w+cw > room {
 			if n == 0 && start {
-				return i + len(string(r)), rw
+				return k, cw
 			}
 			return n, w
 		}
-		w += rw
-		n = i + len(string(r))
+		w, n = w+cw, n+k
 	}
 	return n, w
 }

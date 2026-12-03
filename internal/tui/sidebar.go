@@ -36,20 +36,66 @@ type frameExtra struct {
 	sessTokens func() int64
 }
 
-// runs is the session's subagent runs, oldest first.
+// runs is the session's subagent runs, oldest first, their words ready to
+// draw (drawable).
 func (m *model) runs() []agent.Run {
+	var rs []agent.Run
 	if m.fr.runs != nil {
-		return m.fr.runs()
+		rs = m.fr.runs()
+	} else {
+		rs = m.a.Runs()
 	}
-	return m.a.Runs()
+	out := make([]agent.Run, len(rs))
+	for i, r := range rs {
+		r.Task, r.Report, r.Activity, r.State = drawable(r.Task), drawable(r.Report), drawableLine(r.Activity), drawableLine(r.State)
+		r.Last = drawableStep(r.Last)
+		if r.Steps != nil {
+			steps := make([]agent.Step, len(r.Steps))
+			for j, st := range r.Steps {
+				steps[j] = drawableStep(st)
+			}
+			r.Steps = steps
+		}
+		out[i] = r
+	}
+	return out
 }
 
-// background is the jobs and agents running beside the conversation.
+// drawableStep is a subagent's step ready to draw.
+func drawableStep(st agent.Step) agent.Step {
+	st.Summary, st.Display = drawable(st.Summary), drawable(st.Display)
+	return st
+}
+
+// background is the jobs and agents running beside the conversation, their
+// words ready to draw (drawable).
 func (m *model) background() []tools.BackgroundItem {
+	var items []tools.BackgroundItem
 	if m.fr.bgItems != nil {
-		return m.fr.bgItems()
+		items = m.fr.bgItems()
+	} else {
+		items = m.a.Background()
 	}
-	return m.a.Background()
+	out := make([]tools.BackgroundItem, len(items))
+	for i, it := range items {
+		it.Label, it.Activity, it.ActivityShown, it.State = drawableLine(it.Label), drawableLine(it.Activity), drawableLine(it.ActivityShown), drawableLine(it.State)
+		it.Command, it.Report = drawable(it.Command), drawable(it.Report)
+		it.Recent, it.Tail = drawableLines(it.Recent), drawableLines(it.Tail)
+		out[i] = it
+	}
+	return out
+}
+
+// drawableLines is each of lines ready to draw on a line of its own.
+func drawableLines(lines []string) []string {
+	if lines == nil {
+		return nil
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = drawableLine(l)
+	}
+	return out
 }
 
 // workflowTokens is what the session has used since the workflow started.
@@ -198,6 +244,7 @@ func (m *model) viewSidebar(sw, rows int) []string {
 		body = append(body, sec...)
 	}
 	todos, wf := m.a.State().Snapshot()
+	todos = drawableTodos(todos)
 	working := wf != nil && wf.Phase != "done"
 	if g := m.goalShown(); g != nil {
 		add(m.sideGoal(g, inner))
@@ -219,8 +266,11 @@ func (m *model) viewSidebar(sw, rows int) []string {
 		if i < len(body) {
 			line = body[i]
 		}
-		if lw := ansi.StringWidth(line); lw > inner {
-			line = ansi.Truncate(line, inner, "…")
+		if strings.IndexByte(line, '\n') >= 0 { // a row is one row
+			line = strings.ReplaceAll(line, "\n", " ")
+		}
+		if lw := cells(line); lw > inner {
+			line = cutTo(line, inner, "…")
 		} else {
 			line += strings.Repeat(" ", inner-lw)
 		}
@@ -252,7 +302,7 @@ func (m *model) sideWorkflow(wf *tools.Workflow, inner int) []string {
 	lines := []string{sideTitle("WORKFLOW", right, inner)}
 	goal := wrapHang(sWhite.Bold(true).Render(plainText(wf.Goal)), inner, 0)
 	if len(goal) > 2 {
-		goal = append(goal[:1], ansi.Truncate(goal[1], inner-1, "…"))
+		goal = append(goal[:1], cutTo(goal[1], inner-1, "…"))
 	}
 	lines = append(lines, goal...)
 	cur, _, stopped := wfPos(wf)
@@ -388,7 +438,7 @@ func (m *model) sideSession(inner int) []string {
 	if st.CtxMax > 0 {
 		pct := 100 * float64(used) / float64(st.CtxMax)
 		figure := kTokens(used) + " / " + kTokens(st.CtxMax)
-		cells := max(inner-9-lipgloss.Width(figure)-2, 6)
+		cells := max(inner-9-cellWidth(figure)-2, 6)
 		on := min(int(pct/100*float64(cells)+0.5), cells)
 		if used > 0 && on == 0 {
 			on = 1
@@ -411,7 +461,7 @@ func (m *model) sideSession(inner int) []string {
 	if st.CachePct > 0 {
 		cache = fmt.Sprintf("cache %d%%", st.CachePct)
 	}
-	if cache != "" && (len(speed) == 0 || 9+lipgloss.Width(strings.Join(append(speed, cache), " · ")) <= inner) {
+	if cache != "" && (len(speed) == 0 || 9+cellWidth(strings.Join(append(speed, cache), " · ")) <= inner) {
 		speed, cache = append(speed, cache), ""
 	}
 	if len(speed) > 0 {
@@ -468,10 +518,10 @@ func (m *model) sideChanges(inner int) []string {
 		if c.Binary {
 			counts = sDim.Render("binary")
 		}
-		room := inner - lipgloss.Width(counts) - 2
-		shown := p
-		if r := []rune(p); len(r) > room {
-			shown = "…" + string(r[len(r)-room+1:])
+		room := inner - cellWidth(counts) - 2
+		shown := drawableLine(p)
+		if cells(shown) > room {
+			shown = "…" + lastCells(shown, room-1)
 		}
 		lines = append(lines, spread(sWhite.Render(shown), counts, inner))
 	}

@@ -20,10 +20,11 @@ import (
 
 // Log is one session's log file, locked while it is open (see lock.go).
 type Log struct {
-	mu   sync.Mutex
-	f    *os.File
-	Path string
-	lock *fileLock
+	mu     sync.Mutex
+	f      *os.File
+	Path   string
+	lock   *fileLock
+	images bool // pictures are written as they are (see KeepImages)
 }
 
 type record struct {
@@ -70,12 +71,16 @@ func Append(path string) (*Log, error) {
 	return &Log{f: f, Path: path, lock: lock}, nil
 }
 
-// Message records a chat message (images are not stored).
+// Message records a chat message. Pictures are written as "[image]" unless
+// the log keeps them (KeepImages).
 func (l *Log) Message(m provider.Message) {
 	if l == nil {
 		return
 	}
-	if parts, ok := m.Content.([]provider.Part); ok {
+	l.mu.Lock()
+	images := l.images
+	l.mu.Unlock()
+	if parts, ok := m.Content.([]provider.Part); ok && !images {
 		var keep []provider.Part
 		for _, p := range parts {
 			if p.Type == "image_url" {
@@ -87,6 +92,124 @@ func (l *Log) Message(m provider.Message) {
 		m.Content = keep
 	}
 	l.write(record{T: time.Now(), Kind: "message", Msg: &m})
+}
+
+// KeepImages has the log write pictures as they are from now on, so a
+// resumed conversation sends them again exactly as they were sent (a server
+// that signs its reasoning refuses it after a picture that changed). They
+// make the log larger.
+func (l *Log) KeepImages(on bool) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.images = on
+	l.mu.Unlock()
+}
+
+// HasPictures reports whether any of msgs holds a picture as it is (a
+// conversation read back from a log that kept them, see KeepImages).
+func HasPictures(msgs ...provider.Message) bool {
+	for _, m := range msgs {
+		if parts, ok := m.Content.([]provider.Part); ok {
+			for _, p := range parts {
+				if p.Type == "image_url" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Amend records text added at the end of the last message written (a note
+// Kyro gave the model with it before it was sent), so the conversation read
+// back is the one the server was sent.
+func (l *Log) Amend(text string) {
+	if l == nil || text == "" {
+		return
+	}
+	l.write(record{T: time.Now(), Kind: "amend", Data: map[string]string{"text": text}})
+}
+
+// System records the system prompt the conversation is sent with, when it
+// starts and whenever it changes. A server that signs its reasoning refuses
+// that reasoning behind any other prompt, so a resumed conversation is sent
+// with the prompt recorded last (SentSystem).
+func (l *Log) System(text string) {
+	if l == nil || text == "" {
+		return
+	}
+	l.write(record{T: time.Now(), Kind: "system", Data: map[string]string{"text": text}})
+}
+
+// SentSystem is the system prompt this log's conversation was last sent
+// with; false when none is recorded.
+func (l *Log) SentSystem() (string, bool) {
+	if l == nil || l.Path == "" {
+		return "", false
+	}
+	return SentSystem(l.Path)
+}
+
+// SentSystem is the system prompt the conversation of the session at path
+// was last sent with (see Log.System); false when none is recorded.
+func SentSystem(path string) (string, bool) {
+	raw, ok := LastEvent(path, "system")
+	if !ok {
+		return "", false
+	}
+	var d struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &d) != nil || d.Text == "" {
+		return "", false
+	}
+	return d.Text, true
+}
+
+// MCPTools records the MCP tools on the list the conversation is sent with,
+// when they change. A server that signs its reasoning refuses it behind
+// another list of tools, so a resumed conversation lists the same ones
+// (SentMCPTools).
+func (l *Log) MCPTools(names []string) {
+	if l == nil {
+		return
+	}
+	if names == nil {
+		names = []string{}
+	}
+	l.write(record{T: time.Now(), Kind: "mcp_tools", Data: map[string][]string{"listed": names}})
+}
+
+// SentMCPTools is the MCP tools on the list this log's conversation was last
+// sent with (see MCPTools); nil when none is recorded.
+func (l *Log) SentMCPTools() []string {
+	if l == nil || l.Path == "" {
+		return nil
+	}
+	names, _ := SentMCPTools(l.Path)
+	return names
+}
+
+// SentMCPTools is the MCP tools on the list the conversation of the session
+// at path was last sent with (see Log.MCPTools); false when none is
+// recorded. A list recorded empty is an empty list, not nil.
+func SentMCPTools(path string) ([]string, bool) {
+	raw, ok := LastEvent(path, "mcp_tools")
+	if !ok {
+		return nil, false
+	}
+	var d struct {
+		Listed []string `json:"listed"`
+	}
+	if json.Unmarshal(raw, &d) != nil {
+		return nil, false
+	}
+	if d.Listed == nil {
+		d.Listed = []string{}
+	}
+	return d.Listed, true
 }
 
 // Event records anything else (mode changes, approvals, stats).
@@ -369,6 +492,7 @@ func load(path string, resets bool) ([]provider.Message, error) {
 		var r struct {
 			Kind string          `json:"kind"`
 			Msg  json.RawMessage `json:"msg"`
+			Data json.RawMessage `json:"data"`
 		}
 		if json.Unmarshal(sc.Bytes(), &r) != nil {
 			continue
@@ -381,23 +505,69 @@ func load(path string, resets bool) ([]provider.Message, error) {
 		case "message":
 			var m provider.Message
 			if json.Unmarshal(r.Msg, &m) == nil {
-				// content decodes as string or []any; turn parts back into text
 				if arr, ok := m.Content.([]any); ok {
-					var b strings.Builder
-					for _, x := range arr {
-						if pm, ok := x.(map[string]any); ok {
-							if t, ok := pm["text"].(string); ok {
-								b.WriteString(t)
-							}
-						}
-					}
-					m.Content = b.String()
+					m.Content = loadParts(arr)
 				}
 				msgs = append(msgs, m)
+			}
+		case "amend":
+			var d struct {
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(r.Data, &d) == nil && len(msgs) > 0 {
+				AppendText(&msgs[len(msgs)-1], d.Text)
 			}
 		}
 	}
 	return msgs, sc.Err()
+}
+
+// loadParts is a message's parts as read back: the parts themselves when a
+// picture was kept (KeepImages), else their text joined.
+func loadParts(arr []any) any {
+	var b strings.Builder
+	var parts []provider.Part
+	pictures := false
+	for _, x := range arr {
+		pm, ok := x.(map[string]any)
+		if !ok {
+			continue
+		}
+		t, _ := pm["text"].(string)
+		b.WriteString(t)
+		if pm["type"] == "image_url" {
+			if iu, ok := pm["image_url"].(map[string]any); ok {
+				if u, ok := iu["url"].(string); ok && u != "" {
+					pictures = true
+					parts = append(parts, provider.Part{Type: "image_url", ImageURL: &provider.ImageURL{URL: u}})
+					continue
+				}
+			}
+		}
+		typ, _ := pm["type"].(string)
+		if typ == "" {
+			typ = "text"
+		}
+		parts = append(parts, provider.Part{Type: typ, Text: t})
+	}
+	if pictures {
+		return parts
+	}
+	return b.String()
+}
+
+// AppendText adds text at the end of a message: to its text, or as a part
+// of its own after its parts. It reports false for content of another kind.
+func AppendText(m *provider.Message, text string) bool {
+	switch c := m.Content.(type) {
+	case string:
+		m.Content = c + text
+		return true
+	case []provider.Part:
+		m.Content = append(append([]provider.Part(nil), c...), provider.Part{Type: "text", Text: text})
+		return true
+	}
+	return false
 }
 
 // FlatText joins a message's content into one text; pictures read "[image]".
@@ -467,13 +637,13 @@ func TypedText(content any) (string, bool) {
 // NoteOpen and NoteClose wrap the notes Kyro adds to a message for the model
 // (guidance, hook context); they are not part of what the user typed.
 const (
-	NoteOpen  = "<system-reminder>"
-	NoteClose = "</system-reminder>"
+	NoteOpen  = provider.NoteOpen
+	NoteClose = provider.NoteClose
 )
 
 // StripNotes removes the notes Kyro added at the end of a message.
 func StripNotes(s string) string {
-	if i := strings.Index(s, "\n\n"+NoteOpen); i >= 0 {
+	if i := provider.NoteStart(s); i >= 0 {
 		return s[:i]
 	}
 	return s

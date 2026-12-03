@@ -2,17 +2,22 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
@@ -161,4 +166,254 @@ func TestContinueSessionOpenElsewhere(t *testing.T) {
 	if o, err := openLast(t.TempDir()); o.log != nil || o.resumed != nil || o.copyOf != "" || err != nil {
 		t.Fatal("no session to go on with")
 	}
+}
+
+// kyro -c on a session another Kyro has open, whose conversation kept its
+// pictures: the copy holds the conversation as it is sent from it, pictures
+// included, so the signed reasoning after them is sent again unchanged.
+func TestCopyKeepsPictures(t *testing.T) {
+	dir := t.TempDir()
+	msgs := []provider.Message{
+		{Role: "user", Content: []provider.Part{
+			{Type: "text", Text: "[Attached image: shot.png]\n"},
+			{Type: "image_url", ImageURL: &provider.ImageURL{URL: "data:image/png;base64,iVBORw0KGgpmYWtl"}},
+			{Type: "text", Text: "what is this?"},
+		}},
+		{Role: "assistant", Content: "A screen.", Blocks: []provider.Block{{Type: provider.BlockThinking, Text: "look", Signature: "sig-1"}, {Type: provider.BlockText, Text: "A screen."}}},
+	}
+	log, err := newCopy(dir, "orig.jsonl", msgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.Close()
+	got, err := session.Load(log.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, _ := json.Marshal(msgs)
+	copied, _ := json.Marshal(got)
+	if string(live) != string(copied) {
+		t.Errorf("the copy differs from the conversation it goes on with:\n live %s\n copy %s", live, copied)
+	}
+
+	// A conversation with no pictures in it leaves the copy as before.
+	plain := []provider.Message{{Role: "user", Content: "hi"}, {Role: "assistant", Content: "Hello."}}
+	log, err = newCopy(dir, "orig.jsonl", plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.Close()
+	if got, _ := session.Load(log.Path); len(got) != 2 || got[0].Content != "hi" {
+		t.Errorf("a plain copy: %#v", got)
+	}
+}
+
+// kyro -c on a session another Kyro has open: the copy records the system
+// prompt the conversation was sent with, so its signed reasoning goes
+// behind the same prompt when the copy goes on.
+func TestCopyKeepsTheSentSystem(t *testing.T) {
+	dir := t.TempDir()
+	orig, err := session.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := []provider.Message{
+		{Role: "user", Content: "hi"},
+		{Role: "assistant", Content: "Hello.", Blocks: []provider.Block{{Type: provider.BlockThinking, Text: "t", Signature: "sig-1"}, {Type: provider.BlockText, Text: "Hello."}}},
+	}
+	orig.System("the prompt as sent, date Sunday 29 November 2026")
+	for _, m := range msgs {
+		orig.Message(m)
+	}
+	orig.Close()
+	log, err := newCopy(dir, orig.Path, msgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.Close()
+	if got, ok := session.SentSystem(log.Path); !ok || got != "the prompt as sent, date Sunday 29 November 2026" {
+		t.Errorf("the copy's prompt: %v %q", ok, got)
+	}
+}
+
+// kyro -c on a session another Kyro has open: the copy records the MCP
+// tools the conversation was sent with, as it records the prompt, so its
+// signed reasoning goes behind the same tool list when the copy goes on. A
+// list recorded empty is copied as empty; none recorded, none copied.
+func TestCopyKeepsTheMCPToolList(t *testing.T) {
+	msgs := []provider.Message{
+		{Role: "user", Content: "hi"},
+		{Role: "assistant", Content: "Hello.", Blocks: []provider.Block{{Type: provider.BlockThinking, Text: "t", Signature: "sig-1"}, {Type: provider.BlockText, Text: "Hello."}}},
+	}
+	for _, listed := range [][]string{{"docs__search"}, {}, nil} {
+		orig, err := session.New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		orig.System("sys prompt")
+		if listed != nil {
+			orig.MCPTools(listed)
+		}
+		for _, m := range msgs {
+			orig.Message(m)
+		}
+		orig.Close()
+		cp, err := newCopy(t.TempDir(), orig.Path, msgs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cp.Close()
+		got, ok := session.SentMCPTools(cp.Path)
+		want, wantOK := session.SentMCPTools(orig.Path)
+		if ok != wantOK || strings.Join(got, " ") != strings.Join(want, " ") || (listed != nil) != ok {
+			t.Errorf("%q: the copy's MCP list %q (%v), the original's %q (%v)", listed, got, ok, want, wantOK)
+		}
+	}
+}
+
+// claudeServer answers like Anthropic's Messages API with a reply of
+// signed thinking and text, sig-1 first and sig-2 after, and keeps each
+// request's body.
+func claudeServer(t *testing.T) (*httptest.Server, func() []map[string]any) {
+	var mu sync.Mutex
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/messages" {
+			http.NotFound(w, r)
+			return
+		}
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		bodies = append(bodies, body)
+		sig := fmt.Sprintf("sig-%d", len(bodies))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, e := range []string{
+			`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],"usage":{"input_tokens":10,"output_tokens":1}}}`,
+			`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}`,
+			`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Think."}}`,
+			`{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"` + sig + `"}}`,
+			`{"type":"content_block_stop","index":0}`,
+			`{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`,
+			`{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hello."}}`,
+			`{"type":"content_block_stop","index":1}`,
+			`{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":5}}`,
+			`{"type":"message_stop"}`,
+		} {
+			var head struct {
+				Type string `json:"type"`
+			}
+			json.Unmarshal([]byte(e), &head)
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", head.Type, e)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() []map[string]any {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]map[string]any(nil), bodies...)
+	}
+}
+
+// docsMCP is an MCP server over HTTP with one tool, docs__search.
+func docsMCP(t *testing.T) string {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var msg struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		json.NewDecoder(r.Body).Decode(&msg)
+		if len(msg.ID) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		var result any
+		switch msg.Method {
+		case "initialize":
+			result = map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}}
+		case "tools/list":
+			result = map[string]any{"tools": []any{map[string]any{"name": "search", "description": "Search the docs.",
+				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"q": map[string]any{"type": "string"}}},
+				"annotations": map[string]any{"readOnlyHint": true}}}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": result})
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// sentTools are the names of the tools a request listed.
+func sentTools(body map[string]any) string {
+	var out []string
+	l, _ := body["tools"].([]any)
+	for _, x := range l {
+		m, _ := x.(map[string]any)
+		n, _ := m["name"].(string)
+		out = append(out, n)
+	}
+	return strings.Join(out, " ")
+}
+
+// kyro -c goes on in a copy of a Claude session another Kyro has open, in
+// a project whose MCP server's tools were listed directly: the resumed
+// request lists the same tools the first session did and replays its signed
+// thinking unchanged, so it is not refused and dropped.
+func TestContinuedCopyListsTheSameMCPTools(t *testing.T) {
+	mcpURL := docsMCP(t)
+	root := t.TempDir()
+	srv, bodies := claudeServer(t)
+	newAgent := func() *agent.Agent {
+		ex := ext.New(root, t.TempDir(), "/bin/sh")
+		ex.MCP.Start(map[string]config.MCPServer{"docs": {URL: mcpURL}}, "user")
+		t.Cleanup(ex.Close)
+		return agent.New(agent.Config{
+			Root: root, Mode: permission.Full, Headless: true, System: "test system", Checks: []string{"true"},
+			TmpDir: t.TempDir(), MemDir: t.TempDir(), Effort: "xhigh", Ext: ex, MCPConfigured: true,
+			Main: agent.Model{Provider: "anthropic", Client: provider.NewKind(provider.KindAnthropic, srv.URL+"/v1", "sk-ant-test"), Info: provider.ModelInfo{
+				ID: "claude-opus-5-5", Context: 1000000, MaxOutput: 128000, ToolsNative: true, ReasoningSeparate: true,
+				AdaptiveThinking: true, EffortLevels: []string{"low", "medium", "high", "xhigh", "max"},
+			}},
+		}, &headlessUI{quiet: true})
+	}
+	dir := t.TempDir()
+	a := newAgent()
+	orig, err := session.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.SetLog(orig)
+	if err := a.Run(context.Background(), "hello"); err != nil {
+		t.Fatal(err)
+	}
+	was := sentTools(bodies()[0])
+	if !strings.Contains(was, "docs__search") {
+		t.Fatalf("the first session did not list the MCP tool: %s", was)
+	}
+	msgs, err := session.Load(orig.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp, err := newCopy(dir, orig.Path, msgs) // the original stays open in the other window
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newAgent()
+	b.SetLog(cp)
+	b.LoadMessages(msgs)
+	if err := b.Run(context.Background(), "go on"); err != nil {
+		t.Fatal(err)
+	}
+	got := bodies()[1]
+	msgsSent, _ := got["messages"].([]any)
+	first, _ := json.Marshal(msgsSent[1])
+	if !strings.Contains(string(first), `"signature":"sig-1"`) {
+		t.Fatalf("the resumed request does not replay sig-1: %s", first)
+	}
+	if now := sentTools(got); now != was {
+		t.Fatalf("the resumed request's tools differ from the ones sig-1 was made behind:\n first   %s\n resumed %s", was, now)
+	}
+	cp.Close()
+	orig.Close()
 }

@@ -147,3 +147,62 @@ func TestLoadClosesUnfinishedToolCalls(t *testing.T) {
 		t.Fatalf("a finished conversation changed: %+v", msgs)
 	}
 }
+
+// A note added to the last message after it was written is read back with
+// it, on its text or as a part of its own after its parts.
+func TestAmendIsReadBack(t *testing.T) {
+	l, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := "\n\n" + NoteOpen + "\nThe user wrote while you were working:\n«also add a README»\n" + NoteClose
+	l.Message(provider.Message{Role: "user", Content: "create hello.txt"})
+	l.Message(provider.Message{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: "c1", Function: provider.FuncCall{Name: "write_file", Arguments: "{}"}}}})
+	l.Message(provider.Message{Role: "tool", ToolCallID: "c1", Name: "write_file", Content: "Created hello.txt (1 line)."})
+	l.Amend(note)
+	l.Event("user_during_turn", map[string]any{"messages": 1}) // other records between change nothing
+	l.Amend(note)
+	l.Close()
+	msgs, err := Load(l.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 3 || msgs[2].Content != "Created hello.txt (1 line)."+note+note {
+		t.Fatalf("read back: %#v", msgs)
+	}
+	if msgs[0].Content != "create hello.txt" {
+		t.Errorf("another message changed: %#v", msgs[0])
+	}
+}
+
+// Pictures are written as "[image]", unless the log keeps them: then the
+// message reads back with its parts as they were, notes added after it
+// included.
+func TestKeptPicturesAreReadBack(t *testing.T) {
+	png := "data:image/png;base64,iVBORw0KGgo="
+	m := provider.Message{Role: "user", Content: []provider.Part{
+		{Type: "text", Text: "[Attached image: shot.png]\n"}, {Type: "image_url", ImageURL: &provider.ImageURL{URL: png}}, {Type: "text", Text: "like this"},
+	}}
+	l, _ := New(t.TempDir())
+	l.Message(m)
+	l.Close()
+	msgs, _ := Load(l.Path)
+	if len(msgs) != 1 || msgs[0].Content != "[Attached image: shot.png]\n[image]like this" {
+		t.Fatalf("a log that does not keep pictures: %#v", msgs)
+	}
+
+	l, _ = New(t.TempDir())
+	l.KeepImages(true)
+	l.Message(m)
+	l.Amend("\n\n" + NoteOpen + "\nnote\n" + NoteClose)
+	l.Close()
+	msgs, _ = Load(l.Path)
+	parts, ok := msgs[0].Content.([]provider.Part)
+	if !ok || len(parts) != 4 || parts[1].ImageURL == nil || parts[1].ImageURL.URL != png || parts[0].Text != "[Attached image: shot.png]\n" ||
+		parts[2].Text != "like this" || parts[3].Text != "\n\n"+NoteOpen+"\nnote\n"+NoteClose {
+		t.Fatalf("kept pictures read back: %#v", msgs[0].Content)
+	}
+	if s, ok := TypedText(msgs[0].Content); !ok || s != "like this" {
+		t.Errorf("typed text of a message with a kept picture: %q %v", s, ok)
+	}
+}

@@ -6,16 +6,21 @@ import "strings"
 // provider after the reply) out of the reply streamed to the screen. From the
 // first tag on nothing more is shown; a chunk ending in what may start a tag
 // waits for the next. If no call is read from it after all, the rest is
-// shown then.
+// shown then. A server that never writes calls as text (off) has every word
+// shown as it comes.
 type callGate struct {
 	held string // the end of the text so far, that may start a tag
 	rest string // what came from the first tag on
 	cut  bool
+	off  bool
 }
 
 var callTags = []string{"<tool_call>", "<function="}
 
 func (g *callGate) feed(s string) string {
+	if g.off {
+		return s
+	}
 	if g.cut {
 		g.rest += s
 		return ""

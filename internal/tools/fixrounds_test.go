@@ -21,7 +21,6 @@ func inFinalChecks(env *Env, rounds int) {
 // waiting on a workflow that cannot move.
 func TestFixRoundsUsedUpEndTheWorkflow(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.BG = NewBackground()
 	inFinalChecks(env, 3)
 	job := env.BG.StartAgentWith(AgentStart{Role: "explorer", Task: "look"}, func(ctx context.Context, p Progress) (string, error) {

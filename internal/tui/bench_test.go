@@ -352,6 +352,7 @@ func TestBenchShowsInSidebarJobsAndWorkViewAndStops(t *testing.T) {
 		t.Fatalf("work items: %+v", items)
 	}
 	m.openWork()
+	onAltScreen(m)
 	wv := ansi.Strip(m.View())
 	for _, want := range []string{"BENCH  Landing page", "THE PROMPT", "Make a landing page that presents me", "WHAT IT HAS DONE", "index.html", "ls", "1 running", "s stops the bench"} {
 		if !strings.Contains(wv, want) {
@@ -458,6 +459,7 @@ func TestBenchCopyFirstRunOnAnotherProject(t *testing.T) {
 		t.Fatalf("two runs, one on each project: %+v", h)
 	}
 	mb.openWork()
+	onAltScreen(mb)
 	if wv := ansi.Strip(mb.View()); !strings.Contains(wv, "WHAT IT CAME TO") || !strings.Contains(wv, "first run of this test on this project") {
 		t.Fatalf("the work view:\n%s", wv)
 	}
@@ -671,6 +673,7 @@ func TestBenchCopyNoteFitsAt80(t *testing.T) {
 	m := benchModel(t, "http://127.0.0.1:1", 80, 24)
 	m.bn = &benchState{live: bench.NewLive(bench.Presets()[0]), cancel: func() {}, id: 1}
 	m.openWork()
+	onAltScreen(m)
 	m.copyWork(workItem{kind: "tasks"})
 	if v := ansi.Strip(m.View()); !strings.Contains(v, "c copies an agent's report, a job's output or the bench's folder: choose one.") {
 		t.Fatalf("the note at 80 columns:\n%s", v)
@@ -706,6 +709,7 @@ func TestBenchRunningLineWrapsAt80(t *testing.T) {
 		}
 	}
 	m.openWork()
+	onAltScreen(m)
 	v := ansi.Strip(m.View())
 	if strings.Contains(v, "a questi…") || !strings.Contains(v, "running · Auto, with no one to answer:") || !strings.Contains(v, "sensible default") {
 		t.Fatalf("the work view at 80 columns:\n%s", v)
@@ -988,6 +992,7 @@ func TestShotsBench(t *testing.T) {
 		m.sideAt, m.panelAt = time.Time{}, time.Time{}
 		shotWrite(t, dir, name("running"), m)
 		m.openWork()
+		onAltScreen(m)
 		shotWrite(t, dir, name("work"), m)
 		m.closeWork()
 		m.slash("/jobs")

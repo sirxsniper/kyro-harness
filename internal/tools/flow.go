@@ -320,7 +320,7 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 
 // planSteps is how to plan the work where no /plan command says it.
 const planSteps = `1. Find out what the work is for and who uses it, what it must do (pages, features, flows), how it must look and read (brand, style, content, language), its constraints (stack, where it runs or is hosted, integrations, performance, accessibility, time) and what done looks like. Look up what can be looked up instead of asking: the project's files and code, and facts about the subject with web_search and web_fetch.
-2. Ask the user only what they decide (ask_user), one question at a time, with 2 to 4 options, a short description each and the recommended one first: what and for whom before colours. Use each answer before the next question, and stop when the rest has sensible defaults. Never ask what the code, the request or an earlier answer settles.
+2. Ask the user only what they decide (ask_user), one question at a time, with 2 to 4 options, a short description each and the recommended one first: what and for whom before colours. Ask each as soon as you have it, before you write the plan: never keep one for the end or leave it open in the plan. Use each answer before the next question, and stop when the rest has sensible defaults. Never ask what the code, the request or an earlier answer settles.
 3. Write only the plan, .kyro/plans/<short-kebab-name>.md, a screen or two with no code: # Title; ## Goal; ## Facts and decisions (each answer, each default, each fact looked up with its source); ## Scope (in and out); ## Changes (each file, or a new project's layout, and what goes in each); ## Tests; ## Checks (one per line as - ` + "`command`" + `: what it proves); ## Risks.
 4. Call approve_plan with plan_file and ` + "`then`" + ` set to workflow.`
 
@@ -442,25 +442,6 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	if env.Ask == nil {
 		return errResult("the checks were agreed at the start and change only with the user's approval, which cannot be asked here: stop, and tell the user which check is wrong and why")
 	}
-	if env.AutoApprove {
-		// Bypass: the user asked for no questions, so a check that cannot
-		// work as written is put right without one (as re-approving the plan
-		// would do), never silently: the change shows as a diff with its
-		// reason and goes into the closing summary.
-		old := now
-		plan := planChecksIn(env.Root, wf.PlanFile)
-		s.mu.Lock()
-		s.replaceChecksLocked(env.Root, next, plan)
-		s.Workflow.CheckChanges = append(s.Workflow.CheckChanges, reason+": "+strings.Join(old, " | ")+" → "+strings.Join(next, " | "))
-		s.goalChecksChangedLocked(old, next, s.Workflow.CheckLabels, reason)
-		s.mu.Unlock()
-		s.ResetProof()
-		return Result{
-			Content: fmt.Sprintf("Bypass: the checks are changed without asking (%s now), and the user sees the change and your reason. Change a check only when it cannot work as written, never to make failing work pass. Say so in your closing summary. Verify again.", countText(len(next), "check", "checks")),
-			Display: "checks changed without asking (Bypass) · " + firstLine(reason, 80),
-			Diff:    checksDiff(old, next),
-		}
-	}
 	var show strings.Builder
 	show.WriteString("## Now\n")
 	for _, c := range now {
@@ -525,19 +506,6 @@ func keptChecks(start, next []string) []string {
 	return out
 }
 
-// checksDiff shows a change of checks the way an edit shows: the old ones
-// taken out, the new ones put in.
-func checksDiff(old, next []string) string {
-	var b strings.Builder
-	for i, c := range old {
-		fmt.Fprintf(&b, "-%d %s\n", i+1, c)
-	}
-	for i, c := range next {
-		fmt.Fprintf(&b, "+%d %s\n", i+1, c)
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
 // stopWords is a request to stop, in the user's own words.
 var stopWords = regexp.MustCompile(`(?i)\b(stop|cancel|abort|halt|quit|kill|scrap|abandon)\b|\b(end|drop|forget) (it|this|that|the)\b|\benough\b|\bleave it\b|\bno longer\b|\bdon'?t (do|build|continue|carry on|go on|bother)\b`)
 
@@ -557,7 +525,7 @@ func stopWorkflow(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	running := workflowWork(env, wf)
 	if env.UserWords == nil || !stopWords.MatchString(env.UserWords()) {
-		if env.AutoApprove || env.Ask == nil {
+		if env.Ask == nil {
 			return errResult("a workflow stops only when the user asks for it, and they have not: carry on with the %s phase", wf.Phase)
 		}
 		detail := "files stay as they are"

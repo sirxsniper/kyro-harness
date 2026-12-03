@@ -76,3 +76,43 @@ func TestOutputViewerHeadAtItsEdges(t *testing.T) {
 		t.Errorf("at the narrowest the summary goes first, then the result is cut: %q", got)
 	}
 }
+
+// landsOnOneRow reports whether row, written alone on the top row of a
+// terminal cols wide, stays on that row without wrapping.
+func landsOnOneRow(row string, cols int) bool {
+	vt := newVT(cols, 3)
+	vt.Write([]byte(row))
+	return vt.wraps == 0 && vt.scrolls == 0 && vt.y == 0
+}
+
+// A call's summary and result come from the model and the tool: the row
+// draws them safe to draw (a move along the row, a link with no end, tabs
+// and C1 controls among them go) and within the window, while the call the
+// viewer keeps, for c to copy, stays as it came.
+func TestOutputViewerHeadDrawsOutsideTextSafely(t *testing.T) {
+	for _, c := range []struct{ sum, disp, want string }{
+		{"python3 build.py \x1b[999Gand the rest of the command line", "exit 1 · 0.8s \x1b[999Gtail", " Shell python3 build.py and the rest of the command line"},
+		{"python3 build.py \x1b]8;;http://x and the rest of the command line", "exit 1 · 0.8s", " Shell python3 build.py "},
+		{"make\tall \x1b[2J\u0085now", "exit 2\x0c · 1.0s", " Shell make    all now"},
+	} {
+		for _, cols := range []int{203, 80, 50} {
+			m := fullModel(t, cols, 24)
+			m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "run_shell_command", Summary: c.sum, Display: c.disp, IsError: true, Output: "exit_code: 1\n"})
+			m.View()
+			m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+			row := strings.Split(m.View(), "\n")[0]
+			if kind, what := strayIn(row); kind != "" {
+				t.Errorf("%d columns, %q: the row carries %s %s", cols, c.sum, kind, what)
+			}
+			if !landsOnOneRow(row, cols) {
+				t.Errorf("%d columns, %q: the row does not fit on its row: %q", cols, c.sum, row)
+			}
+			if plain := ansi.Strip(row); cols == 203 && !strings.HasPrefix(plain, c.want) {
+				t.Errorf("%d columns: %q, want it to start %q", cols, plain, c.want)
+			}
+			if got := m.work.out.list[0].ev; got.Summary != c.sum || got.Display != c.disp {
+				t.Errorf("the call kept for copying changed: %q %q", got.Summary, got.Display)
+			}
+		}
+	}
+}

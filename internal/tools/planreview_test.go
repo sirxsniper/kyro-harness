@@ -267,18 +267,8 @@ func TestChangeChecksNeedsTheUser(t *testing.T) {
 	if r := run(t, env, wf, map[string]any{"action": "checks", "checks": []any{"true"}, "reason": "x"}); !r.IsError || !strings.Contains(r.Content, "cannot be asked here") {
 		t.Fatalf("headless: %s", r.Content)
 	}
-	// Bypass asks nothing: a check that cannot work is put right without a
-	// question, shown as a diff with the reason, and recorded for the end.
-	asked0 := len(*asked)
-	env.Ask, env.AutoApprove = func(context.Context, Question) (string, error) { t.Fatal("Bypass must not ask"); return "", nil }, true
-	r := run(t, env, wf, map[string]any{"action": "checks", "checks": []any{"true"}, "reason": "a typo: the grep pattern can never match"})
-	_, w = env.State.Snapshot()
-	if r.IsError || len(*asked) != asked0 || strings.Join(w.Checks, "|") != "true" || !strings.Contains(r.Display, "without asking (Bypass)") ||
-		r.Diff != "-1 test 1 = 1\n+1 true" || len(w.CheckChanges) != 1 || !strings.Contains(w.CheckChanges[0], "a typo") {
-		t.Fatalf("Bypass changes them visibly: %+v / %q", r, w.CheckChanges)
-	}
-	if !env.State.Unverified() {
-		t.Fatal("what passed before does not prove the new checks")
+	if _, w = env.State.Snapshot(); strings.Join(w.Checks, "|") != "test 1 = 1" || len(w.CheckChanges) != 0 {
+		t.Fatalf("headless left them: %q %q", w.Checks, w.CheckChanges)
 	}
 }
 

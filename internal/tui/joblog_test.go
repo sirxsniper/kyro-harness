@@ -37,6 +37,7 @@ func TestWorkViewShowsAndCopiesTheWholeJobLog(t *testing.T) {
 	defer func() { copyText = old }()
 	m := memoryModel(t)
 	m.openWork()
+	onAltScreen(m)
 	j := tools.BackgroundItem{ID: 3, Kind: tools.KindShell, State: "exited 0", Command: "npm run dev", Log: requestLog(t, 3000)}
 	text := paneText(m.jobDetail(j, 100))
 	for _, want := range []string{"GET /api/notes/1 200", "GET /api/notes/1500 200", "GET /api/notes/3000 200"} {
@@ -85,6 +86,7 @@ func TestWorkViewReadsTheEndOfAHugeJobLog(t *testing.T) {
 	defer func() { copyText = old }()
 	m := memoryModel(t)
 	m.openWork()
+	onAltScreen(m)
 	j := tools.BackgroundItem{ID: 5, Kind: tools.KindShell, State: "exited 0", Command: "npm run dev", Log: p}
 	if pane := paneText(m.jobDetail(j, 100)); !strings.Contains(pane, "… the earlier lines are in the file above") {
 		t.Fatalf("the pane says where the earlier lines are:\n%.300s", pane)
@@ -100,6 +102,7 @@ func TestWorkViewReadsTheEndOfAHugeJobLog(t *testing.T) {
 func TestWorkViewWrapsAJobLogOnce(t *testing.T) {
 	m := memoryModel(t)
 	m.openWork()
+	onAltScreen(m)
 	p := requestLog(t, 3000)
 	j := tools.BackgroundItem{ID: 3, Kind: tools.KindShell, Running: true, State: "running", Command: "npm run dev", Log: p, Started: time.Now().Add(-time.Hour)}
 	m.jobDetail(j, 100)

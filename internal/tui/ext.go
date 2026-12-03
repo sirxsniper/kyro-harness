@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
@@ -79,7 +78,7 @@ func (m *model) extView(name string) tea.Cmd {
 		return nil
 	}
 	return m.emit(func(w int) string {
-		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(1, 2).Width(max(w-4, 40)).Render(body(max(w-10, 30)))
+		return boxLook{border: cLine, width: max(w-4, 40), padX: 2, padY: 1}.draw(body(max(w-10, 30)))
 	})
 }
 
@@ -138,8 +137,10 @@ func (m *model) skillsView(w int) string {
 		list = m.o.Ext.Skills.List()
 	}
 	for _, s := range list {
-		fmt.Fprintf(&b, "%s %s %s\n", sAccent.Render(s.Name), sDim.Render("· "+s.Source), truncate(s.Description, max(w-len(s.Name)-12, 20)))
-		b.WriteString("  " + sDim.Render(truncate(tildify(s.Dir), w-2)) + "\n")
+		// What a skill's file and folder say is made safe to draw.
+		name := drawableLine(s.Name)
+		fmt.Fprintf(&b, "%s %s %s\n", sAccent.Render(name), sDim.Render("· "+s.Source), truncate(drawableLine(s.Description), max(w-cellWidth(name)-12, 20)))
+		b.WriteString("  " + sDim.Render(truncate(drawableLine(tildify(s.Dir)), w-2)) + "\n")
 	}
 	if len(list) == 0 {
 		b.WriteString(sDim.Render("No skills yet.") + "\n")

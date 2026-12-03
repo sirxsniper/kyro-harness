@@ -115,6 +115,9 @@ func runSetup() error {
 			base = ""
 		}
 	}
+	// An address on api.anthropic.com is Anthropic's however it was given:
+	// its key is needed, and ANTHROPIC_API_KEY is read.
+	pre = provider.PresetFor(pre, base)
 	name := pre.ID
 	if name == provider.CustomPreset.ID {
 		name = "server" // an IP or localhost says nothing
@@ -125,23 +128,26 @@ func runSetup() error {
 
 	key, keyEnv := "", ""
 	switch {
-	case pre.KeyEnv != "" && pre.Group != provider.GroupLocal && os.Getenv(pre.KeyEnv) != "":
+	case pre.KeyEnv != "" && pre.Group != provider.GroupLocal && os.Getenv(pre.KeyEnv) != "" && provider.EnvKeyAllowed(base):
+		// A key from the environment never goes in plain text to a host
+		// off the local network.
 		key, keyEnv = os.Getenv(pre.KeyEnv), pre.KeyEnv
 		tui.Say("ok", "Using the key from $"+pre.KeyEnv)
 	case pre.NeedsKey():
-		key, err = tui.Input("API key (kept in "+config.KeyStore()+")", "")
+		key, err = tui.Secret("API key (kept in " + config.KeyStore() + "; not shown as you type)")
 		if err != nil {
 			return err
 		}
 	case i >= len(local):
-		key, _ = tui.Input("API key, if the server needs one", "none")
+		key, _ = tui.Secret("API key, if the server needs one (Enter for none; not shown as you type)")
 		if key == "none" {
 			key = ""
 		}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	models, found, err := provider.Discover(ctx, base, key)
+	kind := provider.KindFor(pre.ID, base)
+	models, found, err := provider.DiscoverKind(ctx, kind, base, key)
 	cancel()
 	if err != nil {
 		tui.Say("error", "Could not connect: "+err.Error())
@@ -190,7 +196,7 @@ func runSetup() error {
 	if name == "" {
 		name = "local"
 	}
-	p := config.Provider{Name: name, Kind: "openai", BaseURL: base, Preset: pre.ID}
+	p := config.Provider{Name: name, Kind: kind, BaseURL: base, Preset: pre.ID}
 	if key != "" {
 		if keyEnv != "" {
 			p.KeyEnv = keyEnv
@@ -207,7 +213,7 @@ func runSetup() error {
 	s.Model = config.ModelRef{Provider: name, Model: model.ID}
 
 	fmt.Println()
-	k, err := tui.Choose("How much should Kyro ask you?", "Bypass, which never asks, is for one session at a time: shift+tab or kyro --mode bypass.", []string{"Ask", "Auto"}, []string{
+	k, err := tui.Choose("How much should Kyro ask you?", "Bypass, which runs commands and changes files without asking but still asks you to decide, is for one session at a time: shift+tab or kyro --mode bypass.", []string{"Ask", "Auto"}, []string{
 		"reads freely; asks before every edit and any command that can change something",
 		"free hand in the project; asks before deleting, pushing, stopping or system changes",
 	})

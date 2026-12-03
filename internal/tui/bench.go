@@ -583,9 +583,9 @@ func benchCard(r *bench.PromptResult, op *benchOpen, w int, whole bool) string {
 	// How it ended always shows: the category goes first, then the name
 	// is cut, to leave it room.
 	right := mark + " " + word
-	room := inner - lipgloss.Width(right) - 2
+	room := inner - cellWidth(right) - 2
 	title := sAccent.Bold(true).Render("BENCH") + "  " + sWhite.Bold(true).Render(name)
-	if category != "" && lipgloss.Width(title)+lipgloss.Width(" · "+category) <= room {
+	if category != "" && cellWidth(title)+cellWidth(" · "+category) <= room {
 		title += sDim.Render(" · " + category)
 	}
 	b.WriteString(spread(fit(title, room), right, inner) + "\n")
@@ -653,8 +653,7 @@ func benchCard(r *bench.PromptResult, op *benchOpen, w int, whole bool) string {
 		row("Report", op.report)
 	}
 	row("Last run", lastRunWords(r))
-	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(0, 1).Width(cw - 2).MarginLeft(1)
-	return box.Render(strings.TrimRight(b.String(), "\n"))
+	return boxLook{border: cLine, width: cw - 2, padX: 1, margin: 1}.draw(strings.TrimRight(b.String(), "\n"))
 }
 
 // lastLineOf is the last line of s that says something.
@@ -817,7 +816,7 @@ func (m *model) benchDetail(s bench.LiveState, w int) []string {
 	}
 	stats := sDim.Render(fmt.Sprintf("%s · %s tokens · %s", plural(s.ToolCalls, "tool call"), kTokens(int(s.Tokens)), span(benchAge(s))))
 	out := []string{""}
-	if lipgloss.Width(head)+2+lipgloss.Width(stats) <= w {
+	if cellWidth(head)+2+cellWidth(stats) <= w {
 		out = append(out, spread(head, stats, w))
 	} else {
 		out = append(out, fit(head, w), stats)

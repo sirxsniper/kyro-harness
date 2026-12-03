@@ -76,6 +76,7 @@ func reportedModel(t *testing.T, report string) *model {
 func TestWorkViewReportScrollsToItsEnd(t *testing.T) {
 	m := reportedModel(t, longReport(120))
 	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	onAltScreen(m)
 	if m.work == nil {
 		t.Fatal("tab opens the work view")
 	}
@@ -112,6 +113,7 @@ func TestWorkViewReportScrollsToItsEnd(t *testing.T) {
 func TestWorkViewWheelScrollsThePaneOrMovesTheChoice(t *testing.T) {
 	m := reportedModel(t, longReport(120))
 	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	onAltScreen(m)
 	m.Update(tea.KeyMsg{Type: tea.KeyDown})
 	m.View()
 	sel := m.work.sel
@@ -133,6 +135,7 @@ func TestWorkViewCopiesTheReport(t *testing.T) {
 	report := longReport(30)
 	m := reportedModel(t, report)
 	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	onAltScreen(m)
 	m.Update(tea.KeyMsg{Type: tea.KeyDown})
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
 	if !strings.HasPrefix(got, "## Findings") || !strings.HasSuffix(got, "Last line of the report.") {

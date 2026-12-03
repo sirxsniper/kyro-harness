@@ -102,6 +102,7 @@ func TestShotsPolish(t *testing.T) {
 		m.o.Version = "v0.1.47"
 		m.Update(teaSize(sz[0], sz[1]))
 		m.Update(tea.KeyMsg{Type: tea.KeyTab})
+		onAltScreen(m)
 		m.Update(tea.KeyMsg{Type: tea.KeyDown})
 		shotWrite(t, dir, fmt.Sprintf("work_%dx%d", sz[0], sz[1]), m)
 	}

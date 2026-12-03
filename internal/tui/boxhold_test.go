@@ -213,8 +213,7 @@ func TestADraftNotBeingTypedShowsNoHeldRow(t *testing.T) {
 	}
 }
 
-// A question box holds the same way; choices offered after a turn give
-// way to typing as before.
+// A question box holds the same way.
 func TestTypingIntoAnAskBoxKeepsTheMessage(t *testing.T) {
 	m, c := holdModel(t)
 	gap := 200 * time.Millisecond
@@ -248,17 +247,6 @@ func TestTypingIntoAnAskBoxKeepsTheMessage(t *testing.T) {
 		}
 	default:
 		t.Fatal("after the pause the keys answer the question")
-	}
-
-	// Choices offered after a turn: once the settle time is over, a letter
-	// writes a message of one's own, typing or not.
-	m.ta.SetValue("")
-	typeAt(m, c, "fi", gap)
-	m.ask = newAsk(tools.Question{Text: "Next?", Options: []string{"Commit", "Stop"}, Recommended: 0}, nil)
-	m.ask.offer, m.ask.shown = true, c.now()
-	typeAt(m, c, "x", 700*time.Millisecond)
-	if m.ask != nil || m.ta.Value() != "fix" {
-		t.Fatalf("a letter closes offered choices and goes into the message: %v %q", m.ask != nil, m.ta.Value())
 	}
 }
 
@@ -294,5 +282,34 @@ func TestBoxArrowsStopAtTheEnds(t *testing.T) {
 	}
 	if m.ask.sel != 2 {
 		t.Fatalf("j stops on Something else: %d", m.ask.sel)
+	}
+}
+
+// A long message held under a box costs a frame no more than a short one:
+// the held row shows its end, cut in one pass, so the screen keeps up with
+// the keys at 203x52 with 10,000 characters in the message.
+func TestALongHeldMessageDrawsQuickly(t *testing.T) {
+	m, c := holdModel(t)
+	m.Update(teaSize(203, 52))
+	typeAt(m, c, "fix", 200*time.Millisecond)
+	openPush(m, c)
+	long := strings.Repeat("abcdé 漢字 ⚠\ufe0f ", 1000)
+	m.ta.SetValue(long)
+	typeAt(m, c, "the end", 200*time.Millisecond)
+	if !m.holding() {
+		t.Fatal("the box holds while the message is typed")
+	}
+	v := ansi.Strip(m.View())
+	if !strings.Contains(v, "⚠\ufe0f the end  · kept in your message") {
+		t.Fatalf("the held row shows the end of the message:\n%s", v)
+	}
+	best := time.Hour
+	for range 3 {
+		start := time.Now()
+		m.View()
+		best = min(best, time.Since(start))
+	}
+	if best > 50*time.Millisecond {
+		t.Fatalf("a frame with a 10,000-character message held took %v", best)
 	}
 }

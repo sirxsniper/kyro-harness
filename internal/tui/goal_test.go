@@ -120,8 +120,9 @@ func TestGoalPauseWhileRunningStopsTurn(t *testing.T) {
 	}
 }
 
-// A new goal over one still set is asked about; in Bypass it replaces it
-// and says so. Words too long, and a workflow of other work, are refused.
+// A new goal over one still set is asked about, in every mode: Bypass
+// skips permission questions, not this one. Words too long, and a workflow
+// of other work, are refused.
 func TestGoalReplaceAsks(t *testing.T) {
 	m := goalModel(t, 120, 40)
 	m.slash("/goal the notes sync")
@@ -136,8 +137,13 @@ func TestGoalReplaceAsks(t *testing.T) {
 	}
 	m.a.SetMode(permission.Full)
 	m.slash("/goal the notes sync")
-	if m.pick != nil || !m.running || !strings.Contains(strings.Join(printedText(m), "\n"), "Replaced the goal: go test ./... passes") {
-		t.Fatalf("Bypass: %v %v\n%s", m.pick, m.running, strings.Join(printedText(m), "\n"))
+	if m.pick == nil || m.running || m.pick.items[0].Label != "Replace it" {
+		t.Fatalf("Bypass: %v %v", m.pick, m.running)
+	}
+	m.pick.onPick(m.pick.items[0])
+	m.pick = nil
+	if !m.running {
+		t.Fatal("replaced: the new goal starts")
 	}
 
 	m = goalModel(t, 120, 40)
@@ -275,6 +281,11 @@ func TestGoalAfterStopWakesForReports(t *testing.T) {
 		t.Fatal("the pause holds the reports")
 	}
 	m.slash("/goal notes list --tag shows only tagged notes")
+	if m.pick == nil {
+		t.Fatal("replacing the paused goal is asked")
+	}
+	m.pick.onPick(m.pick.items[0])
+	m.pick = nil
 	if !m.running || m.noWake {
 		t.Fatalf("running %v, reports held %v", m.running, m.noWake)
 	}
@@ -806,4 +817,56 @@ func TestShotsGoal(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The goal's criteria, why it is blocked and what was tried are the
+// model's words: the sidebar, /goal status, the card of a goal met and the
+// notices draw them safe to draw, each row on its own row.
+func TestGoalDrawsOutsideTextSafely(t *testing.T) {
+	m := fullModel(t, 203, 52)
+	m.o.Commands = commands.Load("", "")
+	s := m.a.State()
+	s.StartGoal("Ship the game \x1b[999Gnow")
+	s.AgreeGoal("", []tools.Criterion{
+		{Check: "go test \x1b[999Gx ./...", Proves: "it \x1b[999Gworks\u0085"},
+		{Check: "sh check.sh \x1b]8;;http://x and more", Proves: "tabs\tand\x0cfeeds"},
+	})
+	s.RecordCriterion("go test \x1b[999Gx ./...", true, time.Now())
+	s.UpdateGoal(func(g *tools.Goal) {
+		g.Status, g.Why, g.Tried = "blocked", "because \x1b[999Gx", "tried \x1b[999Gy"
+	})
+	m.sideAt = time.Time{}
+	check := func(what string, rows []string, cols int) {
+		t.Helper()
+		for i, r := range rows {
+			if kind, seq := strayIn(r); kind != "" {
+				t.Errorf("%s, row %d carries %s %s: %q", what, i, kind, seq, ansi.Strip(r))
+			}
+			if !landsOnOneRow(r, cols) {
+				t.Errorf("%s, row %d does not fit on its row: %q", what, i, ansi.Strip(r))
+			}
+		}
+	}
+	view := m.View()
+	check("the window", strings.Split(view, "\n"), 203)
+	plain := ansi.Strip(view)
+	for _, want := range []string{"✓ go test x ./...", "○ sh check.sh", "■ Blocked: because x"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("the sidebar shows %q:\n%s", want, plain)
+		}
+	}
+
+	m.cmdGoal("status")
+	block := m.printed[len(m.printed)-1](120)
+	check("/goal status", strings.Split(block, "\n"), 120)
+	if b := ansi.Strip(block); !strings.Contains(b, "blocked: because x, tried: tried y") || !strings.Contains(b, "it works") {
+		t.Errorf("/goal status:\n%s", b)
+	}
+
+	m.onEvent(agent.Event{Kind: agent.EvGoal, Summary: "met", Goal: s.GoalSnapshot()})
+	card := m.printed[len(m.printed)-1](120)
+	check("the card of a goal met", strings.Split(card, "\n"), 120)
+
+	m.cmdGoal("clear")
+	check("the notice", strings.Split(m.printed[len(m.printed)-1](120), "\n"), 120)
 }

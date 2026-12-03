@@ -2,13 +2,14 @@ package tools
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestWorkflowStepsFollowWhoDoesThem(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.Checks = []string{"true"}
 	n := 0
 	env.Agents = func() int { return n }
@@ -41,7 +42,6 @@ func TestWorkflowStepsFollowWhoDoesThem(t *testing.T) {
 
 func TestBuilderOnlyForBuildAndFix(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.Checks = []string{"true"}
 	env.BG = NewBackground()
 	env.Spawn = func(ctx context.Context, role, task string) (string, error) { return "done", nil }
@@ -69,7 +69,6 @@ func TestBuilderOnlyForBuildAndFix(t *testing.T) {
 
 func TestStepAgentsAlwaysWorkInTheBackground(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.Checks = []string{"true"}
 	env.Agents = func() int { return 1 }
 	inline, background := 0, 0
@@ -88,14 +87,14 @@ func TestStepAgentsAlwaysWorkInTheBackground(t *testing.T) {
 	}
 }
 
-// The closing step is told about checks changed without asking.
+// The closing step is told about checks changed without asking: a plan
+// approved again where no one can answer, which brings in its checks.
 func TestDoneSaysChecksChangedWithoutAsking(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
-	env.Ask = func(context.Context, Question) (string, error) { return "", nil }
-	startBuild(t, env, map[string]any{"goal": "g", "checks": []any{"grep -q nothere x"}})
-	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "checks", "checks": []any{"true"}, "reason": "typo in the pattern"}); r.IsError {
-		t.Fatal(r.Content)
+	startFrom(t, env, "x.md", "# X\n## Checks\n- `grep -q nothere x`: the word is there\n", map[string]any{"goal": "g"})
+	os.WriteFile(filepath.Join(env.Root, PlansDir, "x.md"), []byte("# X\n## Checks\n- `true`: it runs\n"), 0o644)
+	if r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/x.md"}); r.IsError || !strings.Contains(r.Content, "every verify runs its 1 check") {
+		t.Fatalf("approved again: %+v", r)
 	}
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
 	run(t, env, Verify{}, nil)
@@ -106,26 +105,8 @@ func TestDoneSaysChecksChangedWithoutAsking(t *testing.T) {
 	}
 	run(t, env, Verify{}, nil)
 	r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "done"})
-	if r.IsError || !strings.Contains(r.Content, "changed during the workflow without asking the user: typo in the pattern") {
+	if r.IsError || !strings.Contains(r.Content, "changed during the workflow without asking the user: plan .kyro/plans/x.md re-approved: grep -q nothere x \u2192 true") {
 		t.Fatalf("the summary is told: %s", r.Content)
-	}
-}
-
-func TestBypassQuestionIsOfferedAfterTheReply(t *testing.T) {
-	env := newEnv(t)
-	env.AutoApprove = true
-	var offered *Question
-	env.Offer = func(q Question) { offered = &q }
-	env.Ask = func(context.Context, Question) (string, error) { t.Fatal("nothing waits in Bypass"); return "", nil }
-	r := run(t, env, AskUser{}, map[string]any{"question": "Stop the workflow or fix the check?", "options": []any{
-		map[string]any{"label": "Fix the check", "recommended": true}, map[string]any{"label": "Stop the workflow"}}})
-	if r.IsError || offered == nil || len(offered.Options) != 2 || offered.Recommended != 0 || !strings.Contains(r.Content, "end your turn now") {
-		t.Fatalf("offered after the reply: %+v / %+v", r, offered)
-	}
-	offered = nil
-	r = run(t, env, AskUser{}, map[string]any{"question": "What name?"})
-	if offered != nil || !strings.Contains(r.Content, "Choose the sensible option yourself") {
-		t.Fatal("a question with no choices is decided by the model in Bypass")
 	}
 }
 
@@ -133,7 +114,6 @@ func TestBypassQuestionIsOfferedAfterTheReply(t *testing.T) {
 // Kyro, however short the model's own brief is.
 func TestStepAgentsGetTheWorkflowBrief(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.Agents = func() int { return 2 }
 	var got string
 	env.Spawn = func(ctx context.Context, role, task string) (string, error) { return "", nil }

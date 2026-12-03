@@ -44,6 +44,7 @@ type jsonUI struct {
 	text    strings.Builder
 	last    string
 	limit   string // the weekly limit notice, when the week ended or refused
+	refusal string // why the model declined to answer, in one line
 }
 
 func newJSONUI(w io.Writer, rpc bool) *jsonUI {
@@ -56,7 +57,7 @@ func (u *jsonUI) begin() {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.text.Reset()
-	u.last = ""
+	u.last, u.refusal = "", ""
 }
 
 // reply is the last finished reply of the turn.
@@ -64,6 +65,14 @@ func (u *jsonUI) reply() string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.last
+}
+
+// refused is why the model declined to answer in this turn ("" when it did
+// not).
+func (u *jsonUI) refused() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.refusal
 }
 
 func (u *jsonUI) send(v map[string]any) {
@@ -89,12 +98,19 @@ func (u *jsonUI) Event(e agent.Event) {
 			return
 		}
 		u.mu.Lock()
-		if t := strings.TrimSpace(u.text.String()); t != "" {
+		if e.Refusal != "" {
+			// What streamed is not a reply, nor is an earlier step's text
+			// the answer.
+			u.refusal, u.last = e.Refusal, ""
+		} else if t := strings.TrimSpace(u.text.String()); t != "" {
 			u.last = t
 		}
 		u.text.Reset()
 		u.mu.Unlock()
 		ev = map[string]any{"type": "reply_done"}
+		if e.Refusal != "" {
+			ev["refusal"] = e.Refusal
+		}
 	case agent.EvToolStart:
 		ev = map[string]any{"type": "tool_start", "tool": e.Tool, "summary": e.Summary}
 	case agent.EvToolEnd:
@@ -222,6 +238,10 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	if err != nil {
 		res["error"] = err.Error()
 	}
+	refusal := ui.refused()
+	if refusal != "" {
+		res["refusal"] = refusal
+	}
 	if g := goalJSON(a.State().GoalSnapshot()); g != nil {
 		res["goal"] = g
 	}
@@ -235,7 +255,7 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	if err != nil {
 		return &exitCode{code: 1, err: err, reported: true}
 	}
-	return runEnd(a, limit, t.goal)
+	return runEnd(a, limit, refusal, t.goal)
 }
 
 func nonEmpty(l []string) []string {
@@ -310,6 +330,9 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 			start(func(ctx context.Context) map[string]any {
 				err := a.Run(ctx, text)
 				ev := map[string]any{"type": "done", "reply": ui.reply()}
+				if r := ui.refused(); r != "" {
+					ev["refusal"] = r
+				}
 				if err != nil {
 					ev["error"] = err.Error()
 				}

@@ -61,8 +61,13 @@ func TestKeyState(t *testing.T) {
 		t.Fatalf("a missing key must be named, got %q", got)
 	}
 	t.Setenv("KYRO_SWEEP_KEY", "sk-abcdefghijklmnop")
-	if got := keyState(config.Provider{KeyEnv: "KYRO_SWEEP_KEY"}); !strings.HasPrefix(got, "key ") || strings.Contains(got, "abcdefghijklmnop") {
+	if got := keyState(config.Provider{KeyEnv: "KYRO_SWEEP_KEY", BaseURL: "https://api.example.com/v1"}); !strings.HasPrefix(got, "key ") || strings.Contains(got, "abcdefghijklmnop") {
 		t.Fatalf("a key is shown masked, got %q", got)
+	}
+	// A server saved to read its key from the environment at a plain http
+	// address off the local network is not sent it, and /connect says why.
+	if got := keyState(config.Provider{KeyEnv: "KYRO_SWEEP_KEY", BaseURL: "http://203.0.113.5:8443/v1"}); !strings.HasPrefix(got, "no key: $KYRO_SWEEP_KEY is not sent in plain text") || strings.Contains(got, "abcdefghijklmnop") {
+		t.Fatalf("a key held back must say why, got %q", got)
 	}
 	if got := keyState(config.Provider{}); got != "no key needed" {
 		t.Fatalf("got %q", got)

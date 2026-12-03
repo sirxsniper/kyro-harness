@@ -24,6 +24,9 @@ type headlessUI struct {
 	quiet bool
 	tools []toolRecord
 	limit string // the weekly limit notice, when the week ended or refused
+	// refusal says why the model declined to answer (one line); the text
+	// that reply streamed is not kept.
+	refusal string
 }
 
 type toolRecord struct {
@@ -43,7 +46,11 @@ func (h *headlessUI) Event(e agent.Event) {
 		}
 	case agent.EvReplyDone:
 		if e.Sub == "" {
-			if t := strings.TrimSpace(h.text.String()); t != "" {
+			if e.Refusal != "" {
+				// Not a reply: neither it nor an earlier step's words
+				// are the answer.
+				h.refusal, h.last = e.Refusal, ""
+			} else if t := strings.TrimSpace(h.text.String()); t != "" {
 				h.last = t
 			}
 			h.text.Reset()
@@ -124,7 +131,7 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	err := t.err
 	if t.reply != "" {
 		ui.last = t.reply
-	} else if t.command && ui.last == "" {
+	} else if t.command && ui.last == "" && ui.refusal == "" {
 		msgs := a.Messages()
 		if n := len(msgs); n > 0 {
 			if s, ok := msgs[n-1].Content.(string); ok {
@@ -145,7 +152,7 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		}
 		reply := ui.last
 		msgs := a.Messages() // the stored answer, cleaned of reasoning markers
-		for i := len(msgs) - 1; i >= 0; i-- {
+		for i := len(msgs) - 1; i >= 0 && ui.refusal == ""; i-- {
 			if s, ok := msgs[i].Content.(string); ok && msgs[i].Role == "assistant" && strings.TrimSpace(s) != "" {
 				reply = strings.TrimSpace(s)
 				break
@@ -162,6 +169,9 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		if ui.limit != "" {
 			out["weekly_limit"] = ui.limit
 		}
+		if ui.refusal != "" {
+			out["refusal"] = ui.refusal
+		}
 		if g := goalJSON(a.State().GoalSnapshot()); g != nil {
 			out["goal"] = g
 		}
@@ -170,7 +180,7 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		if err != nil {
 			return &exitCode{code: 1, err: err, reported: true}
 		}
-		return runEnd(a, ui.limit, t.goal)
+		return runEnd(a, ui.limit, ui.refusal, t.goal)
 	}
 	if ui.last != "" {
 		fmt.Println(ui.last)
@@ -178,7 +188,7 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	if err != nil {
 		return err
 	}
-	end := runEnd(a, ui.limit, t.goal)
+	end := runEnd(a, ui.limit, ui.refusal, t.goal)
 	switch {
 	case end != nil && end.(*exitCode).code == 4:
 		fmt.Fprintln(os.Stderr, "  ! Goal not met: "+goalWhy(a.State().GoalSnapshot()))
@@ -192,12 +202,16 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 
 // runEnd is how a finished one-task run ends, the same for text, json and
 // stream-json: exit code 3 when the server refused it for the weekly limit,
-// 4 when the run worked on a goal (goal) that is not met at its end, 2 when
-// the project's checks fail after the last change, else nil. kyro exits
-// with the code after everything is stopped.
-func runEnd(a *agent.Agent, limit string, goal bool) error {
+// 5 when the model declined to answer (refusal, already said), 4 when the
+// run worked on a goal (goal) that is not met at its end, 2 when the
+// project's checks fail after the last change, else nil. kyro exits with the
+// code after everything is stopped.
+func runEnd(a *agent.Agent, limit, refusal string, goal bool) error {
 	if w := a.Week(); limit != "" && w != nil && w.State == "closed" {
 		return &exitCode{code: 3, reported: true}
+	}
+	if refusal != "" {
+		return &exitCode{code: 5, reported: true}
 	}
 	if g := a.State().GoalSnapshot(); goal && g != nil && g.Status != "met" {
 		return &exitCode{code: 4, reported: true}

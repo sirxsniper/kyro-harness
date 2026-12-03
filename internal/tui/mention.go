@@ -240,7 +240,7 @@ func (m *model) viewMention() string {
 		if imageMIME(p) != "" {
 			kind = "  image"
 		}
-		shown := truncate("@"+p, m.width-12)
+		shown := truncate("@"+drawableLine(p), m.width-12) // a file's name may hold anything
 		if i == sel {
 			b.WriteString(withBG(" "+sAccent.Bold(true).Render(shown)+sDim.Render(kind)+" ", cSelBG, 0) + "\n")
 		} else {

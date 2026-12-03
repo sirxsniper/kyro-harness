@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  Bring your own model: on your own GPU, or any OpenAI-compatible server.<br>
+  Bring your own model: on your own GPU, any OpenAI-compatible server, or Anthropic's Claude.<br>
   One binary for macOS, Linux and Windows.
 </p>
 
@@ -43,7 +43,7 @@ When a change is finished, Kyro runs the project's checks itself and the turn en
 <td valign="top">
 
 **You choose the freedom**<br>
-Ask before every change, Auto with a free hand that still stops before anything risky, or Bypass that never asks. Disasters are blocked (only Bypass can be set to allow them), and with git installed every turn is snapshotted.
+Ask before every change, Auto with a free hand that still stops before anything risky, or Bypass that runs commands and changes files without asking but still puts your decisions to you. Disasters are blocked (only Bypass can be set to allow them), and with git installed every turn is snapshotted.
 
 </td>
 <td valign="top">
@@ -218,7 +218,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `esc esc` | Goes back to before an earlier message. |
 | `ctrl+t` | Shows the last thinking in full. |
 | `ctrl+o` | Shows the last tool output in full. |
-| `ctrl+l` | Redraws the screen. |
+| `ctrl+l` | Redraws the whole screen at once, if anything on it looks out of place. |
 | `ctrl+g` | Writes the message in your own editor (`$VISUAL`, `$EDITOR`, or Notepad on Windows). |
 | `alt+↑` | Takes back what you sent while Kyro works and it has not read yet. |
 | `up`, `down` | Earlier messages. |
@@ -237,7 +237,7 @@ Kyro fills the window in three parts. The **header** stays at the top: the logo,
 | --- | --- |
 | **Ask** | Reads freely (files, and commands that only read, such as `git status`) and asks before every edit, web search and any command that can change something. The default. |
 | **Auto** | A free hand inside the project. Asks only before deleting, discarding work, pushing or sending anything off the machine, stopping processes, system changes, reading secrets, or a command it cannot read clearly. |
-| **Bypass** | Never asks you anything: no permission prompts and no questions; the model picks sensible defaults and says what it chose. Shift+Tab cycles Ask → Auto → Bypass. Bypass is for this session only: it is never saved as the default, so a new session never starts without questions. `--mode bypass` (or `full`) starts in it. |
+| **Bypass** | Runs commands and changes files without asking: no permission prompts. It still puts your decisions to you, in the turn, the moment they come up: the model's questions, approving a plan and what comes next, a goal's criteria, a change to a workflow's checks, and who to commit as. Shift+Tab cycles Ask → Auto → Bypass. Bypass is for this session only: it is never saved as the default, so a new session never starts without permission prompts. `--mode bypass` (or `full`) starts in it. |
 
 **Kyro's own files are yours.** `KYRO.md`, what is under `.kyro/` (but the plans /plan writes and the check scripts their builds write) and what is under `~/.kyro/` (but its scratch folders): the model asks you every time before it changes one, in every mode, Bypass included, with no "don't ask again"; and it never deletes one (a delete that would take one with it, such as `rm -rf .kyro` or `rm -rf ./*` in the project, is refused in every mode). You change them yourself with `/instructions`, `/memory`, `/settings` or your editor.
 
@@ -301,9 +301,9 @@ Click, arrow keys or Tab choose, Enter folds the phases, `s` twice stops the cho
 `/connect` (or /settings → Servers and keys → Add a server) offers:
 
 - **Kyro:** your Kyro console, by its address and an API key.
-- **A cloud provider:** OpenAI, Anthropic, Google Gemini, xAI, DeepSeek, Mistral, Qwen (Alibaba Cloud), Moonshot (Kimi), Z.ai (GLM), MiniMax, OpenRouter, Groq, Cerebras, Together AI, Fireworks AI, DeepInfra, Hugging Face, NVIDIA NIM, SambaNova and Nebius. The address is filled in; when the provider's usual key variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …) is set, Kyro uses it and keeps no copy.
+- **A cloud provider:** OpenAI, Anthropic, Google Gemini, xAI, DeepSeek, Mistral, Qwen (Alibaba Cloud), Moonshot (Kimi), Z.ai (GLM), MiniMax, OpenRouter, Groq, Cerebras, Together AI, Fireworks AI, DeepInfra, Hugging Face, NVIDIA NIM, SambaNova and Nebius. The address is filled in; when the provider's usual key variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …) is set, Kyro uses it and keeps no copy. Anthropic is reached through its own Messages API, with adaptive thinking, prompt caching and its signed reasoning kept across calls ([docs/anthropic.md](docs/anthropic.md)); the others through the OpenAI chat completions API.
 - **An open-source server,** on this computer or another one: llama.cpp, Ollama, LM Studio, vLLM, SGLang, LocalAI, Jan, KoboldCpp, text-generation-webui, TabbyAPI, Text Generation Inference, llamafile and MLX LM. Type `localhost`, an IP or a name: the server's usual port and `/v1` are added.
-- **Any server by address:** an IP and port or a URL, with a key if it needs one.
+- **Any server by address:** an IP and port or a URL, with a key if it needs one. An address on `api.anthropic.com` is connected as Anthropic, always over https: its key is needed, and `ANTHROPIC_API_KEY` is used when set. A key from the environment is never sent in plain text to a host off your local network: for such an address Kyro asks for the key. That holds at every call, not only when you connect: a server saved by an earlier version to read its key from the environment at such an address gets the key you set for it under Servers and keys, or none, and `/connect` says why. An address written as a number (`134744072`, `0x08080808`) counts as the IP address your system reads it as. A server whose address you change under Servers and keys is reached as one added at the new address would be: moved off `api.anthropic.com`, through the OpenAI chat completions API; moved onto it, as Anthropic.
 
 Servers already running on this computer are found at the first start. On connecting, Kyro reads from the server:
 
@@ -314,13 +314,13 @@ Servers already running on this computer are found at the first start. On connec
 
 Kyro uses up to three models: the **main** model, a **vision** model that describes pictures for a main model that cannot see, and a **subagent** model for reviewers, critics and explorers. `/model` switches the main and vision models, and `/settings` sets all three. `/connect` shows each server, its address, its key and whether it answers.
 
-Before the context window fills, Kyro summarises older turns and keeps the latest ones word for word, even in the middle of one long task, carrying the request over exactly. Sizes are measured against the server's own token counts, and if a server still refuses a prompt as too long, Kyro learns its real limit, compacts and carries on. `/settings` → Context window caps the window below what the server reports; `/context` shows what fills it and `/compact` does it on demand.
+Before the context window fills, Kyro summarises older turns and keeps the latest ones word for word, even in the middle of one long task, carrying the request over exactly. Sizes are measured against the server's own token counts, and if a server still refuses a prompt as too long, Kyro learns its real limit, compacts and carries on. A request refused as too large in bytes (413) is compacted and sent again too, the window left as it is. `/settings` → Context window caps the window below what the server reports; `/context` shows what fills it and `/compact` does it on demand.
 
 **The server's cache is kept.** A server reads a conversation that goes on from its cache in a moment, but a changed start, or another conversation in between, makes it read everything again: a minute for a long chat. So nothing earlier in a conversation is ever rewritten (long tool output is cut once, when it arrives, with the full text kept in a file); the summary is asked for at the end of the conversation as it stands, at its own reasoning level; a change to Kyro's instructions mid-conversation (a memory edited, `/reload`, a new day) reaches the model as a short note at its next step, and the new instructions take over at the next summary or new conversation. A server that keeps one conversation in its cache at a time, as the Kyro console does, gets one agent at a time: the agent that called last keeps the server while it runs quick tools between its steps, and gives it up when its turn ends or it waits on something long. The main conversation never waits. A server seen keeping several conversations runs agents side by side. In one live test with two explorers, this cut what the server had to read again from 37% of all prompt tokens to 18%, and each agent's next step from 3 to 7 seconds to under one.
 
 **Forgiving tool calls.** A local model's slips are repaired instead of failing the call: arguments in a code fence or sent as a JSON string, raw line breaks or trailing commas in them, a number or a list sent as text, and familiar names (`bash`, `cmd`, `path`, `old_str`) for the tools and arguments here.
 
-**Drops and restarts.** A connection that drops, a stream cut before its end, a server that goes silent past three minutes (keep-alive lines count), or an answer that it is briefly unable (502, 503, 504, 520 to 524, a 429 that says when) is tried again after 1, 3, 8 and 15 seconds, or the wait the server asks for, with a notice that says why. A Kyro console keeps a dropped answer running: Kyro picks it up where it stopped, nothing lost or doubled. Elsewhere the reply starts again, and nothing from a broken reply has run. A stopped model, a used-up week, a refused request and your own Esc are never retried.
+**Drops and restarts.** A connection that drops, a stream cut before its end, a server that goes silent past three minutes (keep-alive lines count), or an answer that it is briefly unable (502, 503, 504, 520 to 524, 529, a 429 that says when, and from Anthropic its overloaded, internal and rate limit errors, but not its monthly usage limit, which no wait clears) is tried again after 1, 3, 8 and 15 seconds, or the wait the server asks for, with a notice that says why. Other servers that ask for a wait longer than a minute are asked again after a minute. Anthropic is not asked sooner than it says: the request ends with a line that says when to try again. Either way a goal waits at least as long as the server asked before its next try. A Kyro console keeps a dropped answer running: Kyro picks it up where it stopped, nothing lost or doubled. Elsewhere the reply starts again, and nothing from a broken reply has run. A stopped model, a used-up week, a refused request and your own Esc are never retried.
 
 **Weekly limits.** A server that gives an account a weekly allowance, as the Kyro console does, shows on the status bar: `Kyro 42% · resets Mon 09:00`, red from 90%. The request that reaches 100% is the week's last turn: Kyro shows its reply and ends the turn there, with no checks, reminders, compaction or new agents after it, stops any background agents, and says `Weekly limit reached · resets Mon 09:00`. Until the reset, a message gets the server's own answer as a calm line, never an error. Servers without a weekly limit show nothing and behave as before.
 
@@ -457,7 +457,7 @@ changelog/
 | `kyro --continue`, `-c` | Reopens the last session here, with its conversation on screen. |
 | `kyro --resume` | Picks an earlier session from a list. |
 | `kyro sessions` | Lists the sessions in this folder. |
-| `kyro -p "task"` | Runs one task without the screen. Add `--output json` for a result to read, or `--output stream-json` for its events as JSON lines while it runs. Exits with 2 when the project's checks fail, 3 when the server refused it for a weekly limit, 4 when a goal it worked on is not met. |
+| `kyro -p "task"` | Runs one task without the screen. Add `--output json` for a result to read, or `--output stream-json` for its events as JSON lines while it runs. Exits with 2 when the project's checks fail, 3 when the server refused it for a weekly limit, 4 when a goal it worked on is not met, 5 when the model declined to answer. |
 | `kyro --rpc` | For editors and programs: JSON commands on stdin (`prompt`, `steer`, `abort`, `compact`, `new`, `get_messages`, `get_state`, and answers to `ask` and `permission` events), events on stdout. | With `-c` it goes on with the last session (a session open in another Kyro is not written to by both: it goes on in a copy). Errors come as JSON lines.
 | `kyro --trust` | Trusts the folder without asking, for `-p` in a new folder. |
 | `kyro --mode ask\|auto\|bypass` | Starts this session in a mode. `/mode`, Shift+Tab and /settings save Ask or Auto as the default, never Bypass. |

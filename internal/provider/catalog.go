@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -12,11 +13,13 @@ import (
 
 // Preset is a known kind of model server: where it is, what its key is
 // usually called, and for a server you run yourself, the port it listens
-// on. Every one speaks the OpenAI chat completions API.
+// on. Every one speaks the OpenAI chat completions API but Anthropic, which
+// is reached through its own Messages API (Kind).
 type Preset struct {
 	ID      string // the name the server gets unless you choose another
 	Name    string // as shown in lists
 	Group   string // GroupKyro, GroupCloud or GroupLocal
+	Kind    string // KindAnthropic, or "" for an OpenAI-compatible server
 	BaseURL string // "" when you give the address
 	KeyEnv  string // the environment variable its key usually lives in
 	Port    int    // a server you run: the port it listens on by default
@@ -40,7 +43,7 @@ var Presets = []Preset{
 	{ID: "kyro", Name: "Kyro", Group: GroupKyro, KeyEnv: "KYRO_API_KEY", Detail: "your Kyro console: its address and an API key from its Connect page"},
 
 	{ID: "openai", Name: "OpenAI", Group: GroupCloud, BaseURL: "https://api.openai.com/v1", KeyEnv: "OPENAI_API_KEY", Detail: "GPT models · key from platform.openai.com"},
-	{ID: "anthropic", Name: "Anthropic", Group: GroupCloud, BaseURL: "https://api.anthropic.com/v1", KeyEnv: "ANTHROPIC_API_KEY", Detail: "Claude models · key from console.anthropic.com"},
+	{ID: "anthropic", Name: "Anthropic", Group: GroupCloud, Kind: KindAnthropic, BaseURL: "https://api.anthropic.com/v1", KeyEnv: "ANTHROPIC_API_KEY", Detail: "Claude models · key from console.anthropic.com"},
 	{ID: "gemini", Name: "Google Gemini", Group: GroupCloud, BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", KeyEnv: "GEMINI_API_KEY", Detail: "Gemini models · key from aistudio.google.com"},
 	{ID: "xai", Name: "xAI", Group: GroupCloud, BaseURL: "https://api.x.ai/v1", KeyEnv: "XAI_API_KEY", Detail: "Grok models · key from console.x.ai"},
 	{ID: "deepseek", Name: "DeepSeek", Group: GroupCloud, BaseURL: "https://api.deepseek.com/v1", KeyEnv: "DEEPSEEK_API_KEY", Detail: "DeepSeek models · key from platform.deepseek.com"},
@@ -75,6 +78,164 @@ var Presets = []Preset{
 	{ID: "mlx", Name: "MLX LM", Group: GroupLocal, Port: 8080, Detail: "mlx_lm.server on a Mac, on port 8080"},
 }
 
+// anthropicHost is the host of Anthropic's API.
+const anthropicHost = "api.anthropic.com"
+
+// SecureAddress is base with Anthropic's API always reached over https: an
+// address typed as http://api.anthropic.com would send the key in plain
+// text. Any other address is left as it is.
+func SecureAddress(base string) string {
+	u, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || !strings.EqualFold(u.Hostname(), anthropicHost) || !strings.EqualFold(u.Scheme, "http") {
+		return base
+	}
+	u.Scheme = "https"
+	if u.Port() == "80" {
+		u.Host = u.Hostname()
+	}
+	return u.String()
+}
+
+// EnvKeyAllowed reports whether a key read from the environment may be sent
+// to base without asking: over https, or over http to a machine on the local
+// network (a Kyro console on the LAN), never in plain text to any other
+// host. An IP address counts as local only when it is loopback, private or
+// link-local: a public one is another host however it is written. An
+// address that may not gets the key it is given, after asking.
+func EnvKeyAllowed(base string) bool {
+	u, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return true
+	case "http":
+		h := u.Hostname()
+		if ip, err := netip.ParseAddr(h); err == nil {
+			return localIP(ip)
+		}
+		return isLocalHost(h)
+	}
+	return false
+}
+
+// localIP reports whether ip is on this machine or the local network:
+// loopback, private or link-local.
+func localIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+}
+
+// numericIPv4 reads h as the C library's inet_aton does, which is how
+// getaddrinfo reads a host on Linux with glibc or musl, on macOS and on
+// Windows: one to four parts split by dots, each decimal, octal (a leading
+// 0) or hex (0x), the last one filling the bytes left, so 134744072,
+// 0x08080808 and 0x8.0x8.0x8.0x8 are all 8.8.8.8. numeric says h is written
+// as a number at all (it starts with a digit and holds only digits, hex
+// letters, x and dots); ok that it reads as an address.
+func numericIPv4(h string) (ip netip.Addr, numeric, ok bool) {
+	h = strings.ToLower(h)
+	if h == "" || h[0] < '0' || h[0] > '9' || strings.Trim(h, "0123456789abcdefx.") != "" {
+		return netip.Addr{}, false, false
+	}
+	parts := strings.Split(h, ".")
+	if len(parts) > 4 {
+		return netip.Addr{}, true, false
+	}
+	vals := make([]uint64, len(parts))
+	for i, p := range parts {
+		base, digits := uint64(10), p
+		switch {
+		case strings.HasPrefix(p, "0x"):
+			base, digits = 16, p[2:]
+		case len(p) > 1 && p[0] == '0':
+			base, digits = 8, p[1:]
+		}
+		if p == "" || strings.Contains(digits, "x") {
+			return netip.Addr{}, true, false
+		}
+		var v uint64
+		for _, c := range digits {
+			d := uint64(16)
+			switch {
+			case c >= '0' && c <= '9':
+				d = uint64(c - '0')
+			case c >= 'a' && c <= 'f':
+				d = uint64(c-'a') + 10
+			}
+			if d >= base {
+				return netip.Addr{}, true, false
+			}
+			if v = v*base + d; v > 0xffffffff {
+				return netip.Addr{}, true, false
+			}
+		}
+		vals[i] = v
+	}
+	// Every part but the last is one byte; the last fills the rest.
+	n := len(vals)
+	var addr uint64
+	for _, v := range vals[:n-1] {
+		if v > 0xff {
+			return netip.Addr{}, true, false
+		}
+		addr = addr<<8 | v
+	}
+	rest := uint(8 * (5 - n))
+	if vals[n-1] >= 1<<rest {
+		return netip.Addr{}, true, false
+	}
+	addr = addr<<rest | vals[n-1]
+	return netip.AddrFrom4([4]byte{byte(addr >> 24), byte(addr >> 16), byte(addr >> 8), byte(addr)}), true, true
+}
+
+// KindFor is the kind of server a preset and an address are: Anthropic for
+// its preset or any address on api.anthropic.com, else OpenAI-compatible.
+func KindFor(preset, base string) string {
+	if p, ok := PresetByID(preset); ok && p.Kind != "" {
+		return p.Kind
+	}
+	if u, err := url.Parse(strings.TrimSpace(base)); err == nil && strings.EqualFold(u.Hostname(), anthropicHost) {
+		return KindAnthropic
+	}
+	return KindOpenAI
+}
+
+// PresetFor is the preset a server at base is connected as: Anthropic's for
+// an address on api.anthropic.com, however it was given (any server by
+// address, a Kyro console), so its name and key rules apply (a key is
+// needed, and ANTHROPIC_API_KEY is read); else p.
+func PresetFor(p Preset, base string) Preset {
+	if p.Kind == KindAnthropic || KindFor(p.ID, base) != KindAnthropic {
+		return p
+	}
+	for _, a := range Presets {
+		if a.Kind == KindAnthropic {
+			return a
+		}
+	}
+	return p
+}
+
+// ServerAt is the preset and kind of a server saved with preset whose
+// address is now base, as a server added at base would have them:
+// Anthropic's preset holds only on api.anthropic.com (anywhere else the
+// server is one by address), an address there is Anthropic's however it was
+// given (PresetFor), and the kind follows from the two (KindFor). A preset
+// this version does not know is kept.
+func ServerAt(preset, base string) (string, string) {
+	p, ok := PresetByID(preset)
+	if !ok {
+		p = Preset{ID: preset}
+	}
+	if p.Kind == KindAnthropic && KindFor(CustomPreset.ID, base) != KindAnthropic {
+		p = CustomPreset
+	}
+	p = PresetFor(p, base)
+	return p.ID, KindFor(p.ID, base)
+}
+
 // CustomPreset is any OpenAI-compatible server, by its address.
 var CustomPreset = Preset{ID: "custom", Name: "Any server by address", Group: GroupLocal, Detail: "an IP and port or a URL, with a key if it needs one"}
 
@@ -106,7 +267,8 @@ func InGroup(group string) []Preset {
 // host alone, host:port or a full URL. A machine on the local network
 // (an IP address, localhost, a name without dots or ending .local or .lan)
 // is reached over http, with the preset's port when none is given; any other
-// host over https. An address without a path gets /v1.
+// host over https. An address without a path gets /v1. Anthropic's API is
+// always reached over https (SecureAddress).
 func NormaliseAddress(typed string, port int) string {
 	s := strings.TrimSpace(typed)
 	s = strings.TrimRight(s, "/")
@@ -138,12 +300,22 @@ func NormaliseAddress(typed string, port int) string {
 	if u.Path == "" || u.Path == "/" {
 		u.Path = "/v1"
 	}
-	return strings.TrimRight(u.String(), "/")
+	return strings.TrimRight(SecureAddress(u.String()), "/")
 }
 
 func isLocalHost(h string) bool {
 	h = strings.ToLower(h)
-	return net.ParseIP(h) != nil || h == "localhost" || !strings.Contains(h, ".") ||
+	if net.ParseIP(h) != nil {
+		return true
+	}
+	// A host written as a number is an IPv4 address to the system's
+	// resolver, not a name on the local network (one without dots): it is
+	// local only when that address is, and never when it does not read as
+	// one.
+	if ip, numeric, ok := numericIPv4(h); numeric {
+		return ok && localIP(ip)
+	}
+	return h == "localhost" || !strings.Contains(h, ".") ||
 		strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".lan") || strings.HasSuffix(h, ".home") || strings.HasSuffix(h, ".internal")
 }
 
@@ -163,13 +335,18 @@ func itoa(n int) string {
 // and base has no /v1, at base + "/v1": people type http://host:8080 for a
 // server whose API is at /v1. It returns the address that answered.
 func Discover(ctx context.Context, base, key string) ([]ModelInfo, string, error) {
-	models, err := New(base, key).Models(ctx)
+	return DiscoverKind(ctx, KindOpenAI, base, key)
+}
+
+// DiscoverKind is Discover for the given kind of server.
+func DiscoverKind(ctx context.Context, kind, base, key string) ([]ModelInfo, string, error) {
+	models, err := NewKind(kind, base, key).Models(ctx)
 	if err == nil {
 		return models, base, nil
 	}
 	var ae *APIError
 	notFound := errors.As(err, &ae) && (ae.Status == http.StatusNotFound || ae.Status == http.StatusMethodNotAllowed)
-	if notFound && !strings.HasSuffix(strings.TrimRight(base, "/"), "/v1") {
+	if notFound && kind != KindAnthropic && !strings.HasSuffix(strings.TrimRight(base, "/"), "/v1") {
 		alt := strings.TrimRight(base, "/") + "/v1"
 		if m, err2 := New(alt, key).Models(ctx); err2 == nil {
 			return m, alt, nil

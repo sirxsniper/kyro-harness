@@ -255,6 +255,11 @@ type Agent struct {
 	sysSeen         string          // the system prompt as the model knows it, notes included
 	sysNote         string          // changes to the system prompt not told yet
 	sysDate         string          // the date the model was last told
+	sysLogged       string          // the system prompt last recorded in the session log
+	sysKept         bool            // a resumed conversation goes on under the prompt it was sent with
+	mcpLogged       string          // the MCP tools on the list last recorded in the session log, one per line
+	mcpKept         map[string]bool // the MCP tools a resumed conversation was sent with on its list
+	picsKept        bool            // the session log keeps pictures as they are (see logPictures)
 	noChecksSaid    bool            // the user was told this folder has no checks to run
 	checksCannotRun bool            // every one of the project's checks needs a command not installed here
 	checksMissing   map[string]bool // checks whose command is not installed here: said once, then left out
@@ -262,7 +267,6 @@ type Agent struct {
 	checksFound     atomic.Bool
 	notes           notesWatch      // when the instruction files last changed
 	nestedSeen      map[string]bool // folders inside the project whose instructions were looked for
-	offered         *tools.Question // choices to show when this turn ends (Bypass)
 	suggest         string          // the user's likely next message, from the last reply
 
 	bg *tools.Background // shell jobs and agents running beside the conversation
@@ -336,10 +340,9 @@ func New(cfg Config, ui UI) *Agent {
 		Root: cfg.Root, State: a.state, Web: cfg.Web, TmpDir: cfg.TmpDir, MemDir: cfg.MemDir, SessionsDir: cfg.SessionsDir,
 		Format: cfg.Format, Formatters: cfg.Formatters,
 		Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
-		AutoApprove: cfg.Mode == permission.Full,
-		Approvals:   tools.NewApprovals(cfg.ApprovalsFile),
-		PlanReview:  cfg.PlanReview,
-		Secrets:     tools.NewSecrets(),
+		Approvals:  tools.NewApprovals(cfg.ApprovalsFile),
+		PlanReview: cfg.PlanReview,
+		Secrets:    tools.NewSecrets(),
 	}
 	if cfg.Log != nil {
 		a.env.SessionPath = cfg.Log.Path
@@ -367,7 +370,6 @@ func New(cfg Config, ui UI) *Agent {
 	a.env.StartAgent = a.startTracked
 	a.env.TellAgent = a.tellAgent
 	a.env.Agents = a.Subagents
-	a.env.Offer = func(q tools.Question) { a.offered = &q }
 	a.env.UserSignal = a.inboxSignal
 	a.env.UserWords = a.userWords
 	a.env.PlanSteps = a.planSteps
@@ -376,7 +378,58 @@ func New(cfg Config, ui UI) *Agent {
 	}
 	a.lastStats = Stats{Model: cfg.Main.Info.ID, Provider: cfg.Main.Provider, CtxMax: windowOf(cfg.Main.Info.Context, cfg.ContextLimit)}
 	a.SetSubagents(cfg.MaxSubagents)
+	a.logPictures()
 	return a
+}
+
+// logPictures has the session log keep pictures as they were sent once the
+// main model's server signs its reasoning: a resumed session must send the
+// same conversation, or that reasoning is refused. Once on, it stays on, so
+// pictures sent on another model in between are kept as well; when it comes
+// on, a conversation that holds pictures written as text is written again
+// with them, as the reasoning to come is made behind them.
+func (a *Agent) logPictures() {
+	if a.sub != "" {
+		return
+	}
+	a.mu.Lock()
+	c, l := a.cfg.Main.Client, a.cfg.Log
+	start := c.SignsReasoning() && !a.picsKept
+	if start {
+		a.picsKept = true
+	}
+	keep := a.picsKept
+	var msgs []provider.Message
+	if start {
+		msgs = append(msgs, a.msgs...)
+	}
+	a.mu.Unlock()
+	l.KeepImages(keep)
+	if start && session.HasPictures(msgs...) {
+		l.Reset(msgs)
+	}
+}
+
+// logMCPTools records in the session log the MCP tools on the list a
+// request is sent with, when they changed: the tools are part of what a
+// server signs reasoning behind, and a resumed session lists the same ones
+// again (LoadMessages, prepareExtensions).
+func (a *Agent) logMCPTools(defs []provider.ToolDef) {
+	var names []string
+	for _, d := range defs {
+		if isMCPTool(d.Function.Name) {
+			names = append(names, d.Function.Name)
+		}
+	}
+	sort.Strings(names)
+	listed := strings.Join(names, "\n")
+	a.mu.Lock()
+	log, changed := a.cfg.Log, listed != a.mcpLogged
+	a.mcpLogged = listed
+	a.mu.Unlock()
+	if changed {
+		log.MCPTools(names)
+	}
 }
 
 // builtinTools lists the tools for the model; lsp only when a language
@@ -432,7 +485,6 @@ func (a *Agent) SetMode(m permission.Mode) {
 	a.perm.Lock()
 	a.checker.Mode = m
 	a.perm.Unlock()
-	a.env.AutoApprove = m == permission.Full
 	a.cfg.Log.Event("mode", m.String())
 }
 
@@ -444,6 +496,7 @@ func (a *Agent) SetModel(m Model) {
 	a.lastStats.Model, a.lastStats.Provider, a.lastStats.CtxMax = m.Info.ID, m.Provider, windowOf(m.Info.Context, a.cfg.ContextLimit)
 	a.mu.Unlock()
 	a.cfg.Log.Event("model", m.Provider+"/"+m.Info.ID)
+	a.logPictures()
 	a.ui.Event(Event{Kind: EvStats, Stats: a.stats()})
 }
 
@@ -477,13 +530,38 @@ func (a *Agent) Messages() []provider.Message {
 
 // LoadMessages replaces the conversation (resume). The user's messages in
 // it can be rewound to; their files cannot, as no snapshot belongs to them.
+//
+// A conversation that holds signed reasoning goes on under the system prompt
+// it was sent with, as its session log recorded it: the server refuses that
+// reasoning behind any other. What changed since (a new day, memory,
+// instructions) is told to the model as a note, and today's prompt takes
+// over at the next compaction or new conversation.
 func (a *Agent) LoadMessages(m []provider.Message) {
+	a.mu.Lock()
+	log := a.cfg.Log
+	a.mu.Unlock()
+	sent, ok := log.SentSystem()
+	var listed []string
+	if ok && a.sub == "" && signedIn(m) {
+		listed = log.SentMCPTools()
+	}
 	a.mu.Lock()
 	a.msgs = m
 	a.turns = turnsFrom(m)
 	a.redo = nil // undos of the conversation left are not this one's
 	a.nestedSeen = nil
 	a.freshSystemLocked()
+	a.sysLogged, a.mcpLogged, a.mcpKept = "", "", nil
+	if ok && a.sub == "" && signedIn(m) {
+		a.keepSystemLocked(sent)
+		// Its tools are part of what the reasoning was signed behind too:
+		// the MCP tools it listed are listed again (prepareExtensions).
+		a.mcpLogged = strings.Join(listed, "\n")
+		a.mcpKept = map[string]bool{}
+		for _, n := range listed {
+			a.mcpKept[n] = true
+		}
+	}
 	a.mu.Unlock()
 	a.bg.Forget()
 	a.takeHeld() // what ended belongs to the conversation left
@@ -795,6 +873,7 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.redo = nil // undos of the conversation left are not this one's
 	a.sentLen = 0
 	a.freshSystemLocked()
+	a.mcpKept = nil
 	a.nestedSeen = nil
 	ls := a.lastStats
 	a.lastStats = Stats{Model: ls.Model, Provider: ls.Provider, CtxMax: ls.CtxMax}
@@ -836,10 +915,14 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 func (a *Agent) SetLog(l *session.Log) {
 	a.cfg.Log.Close()
 	a.cfg.Log = l
+	a.mu.Lock()
+	a.sysLogged, a.mcpLogged = "", "" // a new log has recorded no prompt yet
+	a.mu.Unlock()
 	a.cfg.CopyOf = "" // a log set later is its session's own
 	if a.env != nil && l != nil {
 		a.env.SessionPath = l.Path
 	}
+	a.logPictures()
 }
 
 func (a *Agent) add(m provider.Message) {
@@ -1107,6 +1190,8 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	gates := 0
 	shotAsked := false // the model was asked once for a screenshot of a changed screen
 	cuts := 0          // replies in a row cut off at the output limit
+	fulls := 0         // replies in a row that filled the context window
+	pauses := 0        // replies in a row the server paused (pause_turn)
 	reminded := false  // the model was told about background work as it tried to finish
 	toldTools := false // the model was told once that it has tools
 	usedTools := false // the model called a tool in this turn
@@ -1153,6 +1238,15 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			if cerr := a.Compact(ctx, ""); cerr == nil {
 				res, err = a.call(ctx)
 			}
+		} else if err != nil && ctx.Err() == nil && tooLarge(err) {
+			// The server refused the request for its size in bytes (a long
+			// history, many or large pictures): the window is not smaller
+			// than reported. Compact, which makes the request smaller, and
+			// try this step once more.
+			a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: "The server refused the request as too large; Kyro compacts the conversation and tries again."})
+			if cerr := a.Compact(ctx, ""); cerr == nil {
+				res, err = a.call(ctx)
+			}
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -1184,19 +1278,53 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			// The week's last turn: show the reply and end here. Every
 			// request after it would be refused, so no tool runs, no gate,
 			// no reminder, no compaction.
-			a.add(provider.Message{Role: "assistant", Content: res.Content, ReasoningContent: res.Reasoning})
+			a.add(provider.Message{Role: "assistant", Content: res.Content, ReasoningContent: res.Reasoning, Blocks: res.Blocks})
 			a.lastTurn()
 			a.ui.Event(a.endEvent(true))
 			return nil
 		}
+		if res.FinishReason == "refusal" {
+			// The model declined: what it wrote before that is not a reply
+			// (the provider dropped it), so nothing is kept and the turn
+			// ends, saying why.
+			end.Reason = "refusal"
+			a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: res.Refusal})
+			a.cfg.Log.Event("refusal", res.Refusal)
+			if a.sub != "" {
+				a.add(provider.Message{Role: "assistant", Content: "Stopped: " + res.Refusal})
+			} else {
+				// What was declined is not sent again with the next turn.
+				line, taken := a.leaveOutRefused()
+				if taken && in.Label == "" { // a goal's own turn is not the user's to rephrase
+					a.suggest = in.Text
+				}
+				a.ui.Event(Event{Kind: EvNotice, Level: "warn", Text: line})
+			}
+			a.ui.Event(a.endEvent(false))
+			return nil
+		}
 		cutNoteText := ""
+		full := false // the reply filled the context window: compacted at once
+		client := a.Model().Client
+		// A tag in the words of a server whose calls are always native
+		// (Anthropic) is not a call cut short.
+		textCalls := client.TextCalls()
 		switch res.FinishReason {
 		case "length":
-			cut := cutCalls(res)
+			cut := cutCalls(res, textCalls)
 			cuts++
 			cutNoteText = cutNote(cut)
 			a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: cutNotice(cut)})
 			a.cfg.Log.Event("cut_off", map[string]any{"calls": cut})
+		case "context":
+			// The conversation filled the context window, not the reply its
+			// own cap: the conversation is compacted, the reply is not asked
+			// for in smaller pieces, and it does not count as a cut.
+			cut := cutCalls(res, textCalls)
+			full, cuts = true, 0
+			cutNoteText = fullNote(cut)
+			a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: fullNotice(cut)})
+			a.cfg.Log.Event("context_full", map[string]any{"calls": cut})
 		case "loop":
 			cuts++
 			cutNoteText = "[Kyro] Your reply started writing the same thing over and over, so Kyro stopped it. Do not repeat yourself: carry on with the task from where you were, or finish if it is done."
@@ -1204,7 +1332,36 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		default:
 			cuts = 0
 		}
-		a.add(provider.Message{Role: "assistant", Content: res.Content, ReasoningContent: res.Reasoning, ToolCalls: res.ToolCalls})
+		if full {
+			fulls++
+		} else {
+			fulls = 0
+		}
+		if client != nil && client.Kind == provider.KindAnthropic {
+			mendInputs(res.ToolCalls) // the calls go back as they run
+		}
+		a.add(provider.Message{Role: "assistant", Content: res.Content, ReasoningContent: res.Reasoning, ToolCalls: res.ToolCalls, Blocks: res.Blocks})
+		if res.FinishReason == "pause_turn" && len(res.ToolCalls) == 0 && pauses < 5 {
+			// The server paused a long turn of its own: the reply goes back as
+			// it is, with nothing after it, and the server carries on.
+			pauses++
+			continue
+		}
+		pauses = 0
+		if full && len(res.ToolCalls) == 0 {
+			if fulls >= 3 {
+				// Compacting did not make room: another try fills it again.
+				end.Reason = "context"
+				if !goalOn() {
+					a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: "The context window filled three times in a row, even after compacting; stopped here. Say \"continue\" to go on, or /new to start afresh."})
+				}
+				a.ui.Event(a.endEvent(false))
+				return nil
+			}
+			a.makeRoom(ctx)
+			a.addNote(cutNoteText)
+			continue
+		}
 		if cutNoteText != "" && len(res.ToolCalls) == 0 {
 			if cuts >= 3 {
 				end.Reason = "cuts"
@@ -1339,11 +1496,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			before := callsMade
 			callsMade += len(res.ToolCalls)
 			if before < callBudget && callsMade >= callBudget {
-				appendNote(&outs[len(outs)-1], fmt.Sprintf("\n\n[Kyro] That is %d tool calls, the budget for a %s: finish what you are checking in a call or two, then write your report.", callsMade, a.sub))
+				appendNote(&outs[len(outs)-1], noteBlock([]string{fmt.Sprintf("[Kyro] That is %d tool calls, the budget for a %s: finish what you are checking in a call or two, then write your report.", callsMade, a.sub)}))
 			}
 		}
-		if cutNoteText != "" && len(outs) > 0 {
-			appendNote(&outs[len(outs)-1], "\n\n"+cutNoteText)
+		if cutNoteText != "" && !full && len(outs) > 0 {
+			// A note as Kyro's others are, so it goes after the results as
+			// a text block of its own, never inside the last one.
+			appendNote(&outs[len(outs)-1], noteBlock([]string{cutNoteText}))
 		}
 		for i, tc := range res.ToolCalls {
 			if tc.Function.Name == "ask_user" && strings.Contains(fmt.Sprint(outs[i].Content), noOneToAsk) {
@@ -1364,6 +1523,12 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			a.add(provider.Message{Role: "user", Content: "[Kyro] The user stopped you here."})
 			a.ui.Event(a.endEvent(false))
 			return nil
+		}
+		if full {
+			// Compacted once the calls have their results, so no call is
+			// parted from its result; the note follows what is kept.
+			a.makeRoom(ctx)
+			a.addNote(cutNoteText)
 		}
 	}
 	a.unfinished = "steps"
@@ -1400,8 +1565,17 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	a.mu.Lock()
 	a.sentLen = len(a.msgs)
 	system := a.cfg.System
+	log, record := a.cfg.Log, a.sub == "" && m.Client.SignsReasoning() && system != a.sysLogged
+	if record {
+		a.sysLogged = system
+	}
 	a.mu.Unlock()
-	msgs := append([]provider.Message{{Role: "system", Content: system}}, a.Messages()...)
+	if record {
+		// The prompt the signed reasoning of this conversation is made
+		// behind, for a resumed session to send again (LoadMessages).
+		log.System(system)
+	}
+	msgs := shownTo(m.Info, append([]provider.Message{{Role: "system", Content: system}}, a.Messages()...))
 	sentChars := a.toolChars() // the tool definitions as sent
 	for _, mm := range msgs {
 		sentChars += msgChars(mm)
@@ -1409,6 +1583,9 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	req := provider.Request{
 		Model: m.Info.ID, Messages: msgs, Tools: a.toolDefs(),
 		MaxTokens: a.maxTokens(),
+	}
+	if a.sub == "" && m.Client.SignsReasoning() {
+		a.logMCPTools(req.Tools)
 	}
 	req.Effort = effortFor(a.Effort(), m.Info)
 	st := a.stats()
@@ -1495,7 +1672,9 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	var first time.Time
 	chunks := 0
 	lastEmit := time.Now()
-	var gate callGate
+	// Calls written as text stay off the screen; a server whose calls are
+	// always native (Anthropic) has all its words shown.
+	gate := callGate{off: !m.Client.TextCalls()}
 	var next nextGate            // the suggested next message stays off the screen
 	var argsTool string          // the tool call being written, for EvToolArgs
 	var argsHead strings.Builder // the start of its arguments, where its file is named
@@ -1533,7 +1712,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			// The reply starts over: nothing the dropped one streamed counts,
 			// for what is held back, the loop guards or the word filters.
 			first, chunks = time.Time{}, 0
-			gate, next = callGate{}, nextGate{}
+			gate, next = callGate{off: gate.off}, nextGate{}
 			argsTool, argsLen, argsSaid = "", 0, time.Time{}
 			argsHead.Reset()
 			loopR, loopC, loopAll = loopGuard{}, loopGuard{}, loopGuard{minRun: loopArgsRun}
@@ -1638,20 +1817,25 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		a.ui.Event(Event{Kind: EvStats, Stats: st})
 		return nil, err
 	}
-	if t := next.feed(gate.end(len(res.ToolCalls) > 0 || res.FinishReason == "length")) + next.end(); t != "" {
+	if res.DroppedThinking {
+		a.dropThinking()
+	}
+	refused := res.FinishReason == "refusal"
+	if t := next.feed(gate.end(len(res.ToolCalls) > 0 || res.FinishReason == "length" || res.FinishReason == "context")) + next.end(); t != "" && !refused {
 		a.ui.Event(Event{Kind: EvText, Text: t, Sub: a.sub})
 	}
 	// The suggestion is not part of the reply the conversation keeps; a
 	// reply that ends the turn (no tool call) leaves it for the input box.
-	sug, rest := takeNext(res.Content)
-	res.Content = rest
+	sug := takeReplyNext(res)
 	if a.sub == "" && len(res.ToolCalls) == 0 {
 		a.suggest = sug // the last reply's, or none: never one left from earlier
 		if sug != "" {
 			a.cfg.Log.Event("suggest", sug)
 		}
 	}
-	a.ui.Event(Event{Kind: EvReplyDone, Sub: a.sub})
+	// A refused reply's text has streamed, but it is not a reply: the
+	// screens drop what they collected of it.
+	a.ui.Event(Event{Kind: EvReplyDone, Sub: a.sub, Refusal: res.Refusal})
 	if res.Retries > 0 { // said after the reply, so it never splits it
 		text := "The model server is answering again."
 		if res.Resumed {
@@ -1723,8 +1907,8 @@ func logArgs(args map[string]any) map[string]any {
 // endEvent is the end of a turn as the screen shows it: whether the work is
 // verified, the proof, and the files the turn changed by any means.
 func (a *Agent) endEvent(evidence bool) Event {
-	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), NoChecks: !a.hasChecks(), ChecksFailed: a.state.ChecksFailed(), Offer: a.offered, Suggest: a.suggest}
-	a.offered, a.suggest = nil, ""
+	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), NoChecks: !a.hasChecks(), ChecksFailed: a.state.ChecksFailed(), Suggest: a.suggest}
+	a.suggest = ""
 	if evidence {
 		e.Evidence = append([]string(nil), a.state.Evidence...)
 	}
@@ -1831,7 +2015,7 @@ func (a *Agent) toolDefs() []provider.ToolDef {
 func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provider.Message) []tools.Image {
 	name := tc.Function.Name
 	reply := func(content string) {
-		*out = provider.Message{Role: "tool", ToolCallID: tc.ID, Name: name, Content: content}
+		*out = provider.Message{Role: "tool", ToolCallID: tc.ID, Name: name, Content: ownOutput(content)}
 	}
 	var args map[string]any
 	repaired := false
@@ -1839,7 +2023,12 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
 			fixed, ok := repairArgs(tc.Function.Arguments)
 			if !ok {
-				reply(fmt.Sprintf("The arguments were not valid JSON (%v). Send the call again with a JSON object.", err))
+				text := fmt.Sprintf("The arguments were not valid JSON (%v). Send the call again with a JSON object.", err)
+				if c := a.Model().Client; c != nil && c.Kind == provider.KindAnthropic {
+					// The call goes back with no arguments: say what came.
+					text = fmt.Sprintf("The arguments were not valid JSON (%v), so the call was not run. Send it again with a JSON object. What came: %s", err, invalidInput(tc.Function.Arguments))
+				}
+				reply(text)
 				a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "arguments were not valid JSON", IsError: true, Sub: a.sub})
 				return nil
 			}
@@ -2193,6 +2382,32 @@ func (a *Agent) mainSees() bool {
 	return a.cfg.Main.Info.Vision
 }
 
+// shownTo is msgs as they are sent to a model: one that cannot see is never
+// sent a picture. A picture can be in the conversation without the model
+// seeing it when the session was resumed from a model that could (its log
+// kept the pictures) or the model was changed since: its message then reads
+// as one text with "[image]" in the picture's place, as such a log read
+// back before. msgs itself is not changed.
+func shownTo(info provider.ModelInfo, msgs []provider.Message) []provider.Message {
+	if info.Vision {
+		return msgs
+	}
+	var out []provider.Message
+	for i, m := range msgs {
+		if !session.HasPictures(m) {
+			continue
+		}
+		if out == nil {
+			out = append([]provider.Message(nil), msgs...)
+		}
+		out[i].Content = session.FlatText(m.Content)
+	}
+	if out == nil {
+		return msgs
+	}
+	return out
+}
+
 // describe asks the vision model to put a picture into words.
 func (a *Agent) describe(ctx context.Context, im tools.Image) (string, error) {
 	parts := []provider.Part{{Type: "text", Text: "Describe this image precisely for a developer who cannot see it: layout, every visible text, alignment, colours, anything broken, cut off, overlapping or misaligned. (" + im.Note + ")"}, {Type: "image_url", ImageURL: &provider.ImageURL{URL: dataURL(im)}}}
@@ -2206,6 +2421,11 @@ func (a *Agent) describe(ctx context.Context, im tools.Image) (string, error) {
 	v.Client.TurnDone("vision") // a one-off call: others need not wait out its lease
 	if err != nil {
 		return "", err
+	}
+	if res.FinishReason == "refusal" {
+		// The model declined, and what it wrote before that is dropped: an
+		// empty description would read as a picture that shows nothing.
+		return "", errors.New(refusalText(res))
 	}
 	return strings.TrimSpace(res.Content), nil
 }
@@ -2348,6 +2568,16 @@ func (a *Agent) child(role string, ui UI) *Agent {
 		pending = systemChanges(a.cfg.System, a.pendingSys)
 	}
 	a.mu.Unlock()
+	// A resumed conversation keeps the prompt it was sent with, dated the
+	// day it began: the subagent is told today's date, as the main agent is.
+	if d := reDate.FindString(cfg.System); d != "" {
+		if today := time.Now().Format(dateLayout); d != "date "+today {
+			if pending != "" {
+				pending += "\n\n"
+			}
+			pending += "[Kyro] Today's date is " + today + "."
+		}
+	}
 	switch {
 	case isCustom:
 		cfg.MaxSteps = custom.MaxSteps
@@ -2621,6 +2851,22 @@ func (a *Agent) dropOldReasoning() {
 	}
 	if out != nil {
 		a.msgs = out
+	}
+}
+
+// dropThinking takes the signed reasoning out of the conversation for good:
+// the server no longer accepted it, as the conversation before it changed (a
+// resumed session, tools a reload dropped). Later calls send the history
+// without it, as the one that just worked did, and the session log is
+// rewritten to match, so a resumed session does too.
+func (a *Agent) dropThinking() {
+	a.mu.Lock()
+	msgs := provider.DropThinking(a.msgs)
+	changed := len(msgs) > 0 && &msgs[0] != &a.msgs[0]
+	a.msgs = msgs
+	a.mu.Unlock()
+	if changed && a.sub == "" {
+		a.cfg.Log.Reset(msgs)
 	}
 }
 

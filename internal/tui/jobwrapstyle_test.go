@@ -24,6 +24,7 @@ func TestJobPaneWrapsALongLineInDim(t *testing.T) {
 	}
 	m := memoryModel(t)
 	m.openWork()
+	onAltScreen(m)
 	const w = 70
 	rows := m.jobDetail(tools.BackgroundItem{ID: 3, Kind: tools.KindShell, State: "exited 0", Command: "npm run dev", Log: p}, w)
 

@@ -13,6 +13,7 @@ import (
 func TestWorkViewReportLinesUpWithTheTask(t *testing.T) {
 	m := reportedModel(t, "Tags are parsed in notes/cli.py, in parse_tags, which splits on commas and drops the empty words before it sorts them.\n\n- notes/store.py keeps them sorted\n\nLast line of the report.")
 	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	onAltScreen(m)
 	m.Update(tea.KeyMsg{Type: tea.KeyDown}) // the tasks, then the agent
 	for _, sz := range [][2]int{{160, 45}, {120, 40}, {80, 24}} {
 		m.Update(teaSize(sz[0], sz[1]))

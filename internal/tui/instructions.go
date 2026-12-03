@@ -54,7 +54,7 @@ func (m *model) instrActions(label, path string) tea.Cmd {
 	if ed := editorCommand(); ed != nil {
 		editor = filepath.Base(ed[0])
 	}
-	m.pick = &picker{title: label + " · " + path, items: []pickItem{
+	m.pick = &picker{title: label + " · " + drawableLine(path), items: []pickItem{
 		{Label: "Add a line", Detail: "written at the end", Value: "add"},
 		{Label: "Open in " + editor, Detail: "change anything; saved when you close it", Value: "edit"},
 		{Label: "Show", Detail: "what Kyro reads", Value: "show"},

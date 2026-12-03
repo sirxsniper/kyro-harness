@@ -86,7 +86,12 @@ func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 	if r.OnStart != nil {
 		r.OnStart(start)
 	}
-	res, err := c.stream(ctx, r, onDelta)
+	var res *Result
+	if c.Kind == KindAnthropic {
+		res, err = c.antStream(ctx, r, onDelta)
+	} else {
+		res, err = c.stream(ctx, r, onDelta)
+	}
 	if res != nil {
 		res.Behind = start.Busy
 		release(res.Usage.PromptTokens, res.Usage.CachedTokens)
@@ -98,11 +103,16 @@ func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 
 func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*Result, error) {
 	msgs := r.Messages
-	if !c.SendReasoning && !c.reasoningField.Load() {
+	dropReasoning := !c.SendReasoning && !c.reasoningField.Load()
+	if dropReasoning || hasBlocks(msgs) {
+		// Signed reasoning from another kind of server never goes to this one.
 		msgs = make([]Message, len(r.Messages))
 		copy(msgs, r.Messages)
 		for i := range msgs {
-			msgs[i].ReasoningContent = ""
+			if dropReasoning {
+				msgs[i].ReasoningContent = ""
+			}
+			msgs[i].Blocks = nil
 		}
 	}
 	body := wireReq{
@@ -141,7 +151,7 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 		if try >= len(waits) || !Transient(err) {
 			return nil, err
 		}
-		wait := RetryWait(err, try+1)
+		wait := callWait(err, try+1)
 		mode := "resend"
 		switch {
 		case st.sid != "":
@@ -176,6 +186,15 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 		}
 	}
 	return c.finish(st, r), nil
+}
+
+func hasBlocks(msgs []Message) bool {
+	for _, m := range msgs {
+		if len(m.Blocks) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // send posts the request and reads its stream into st.

@@ -65,6 +65,11 @@ type standardRenderer struct {
 	fill     bool
 	top      int
 	topKnown bool
+
+	// paintAll: the next frame is drawn in full (PaintAll).
+	paintAll bool
+	// syncOutput: frames are drawn in synchronised output.
+	syncOutput bool
 }
 
 // newRenderer creates a new renderer. Normally you'll want to initialize it
@@ -169,13 +174,26 @@ func (r *standardRenderer) flush() {
 	r.mtx.Lock()
 	defer r.mtx.Unlock()
 
-	if r.buf.Len() == 0 || r.buf.String() == r.lastRender {
+	if r.buf.Len() == 0 || r.buf.String() == r.lastRender && !r.paintAll {
 		// Nothing to do.
 		return
 	}
 
 	// Output buffer.
 	buf := &bytes.Buffer{}
+	if r.syncOutput {
+		buf.WriteString(syncBegin)
+	}
+
+	// PaintAll: every line is written again, from a terminal set back to
+	// the state the frames assume.
+	if r.paintAll {
+		r.paintAll = false
+		r.lastRenderedLines = nil
+		if r.altScreenActive {
+			buf.WriteString(paintReset)
+		}
+	}
 
 	// Moving to the beginning of the section, that we rendered.
 	if r.altScreenActive {
@@ -207,6 +225,13 @@ func (r *standardRenderer) flush() {
 	}
 
 	flushQueuedMessages := len(r.queuedMessageLines) > 0 && !r.altScreenActive
+	if flushQueuedMessages {
+		// Nothing that moves the cursor off its row or prints what was not
+		// measured reaches the terminal, in printed lines too.
+		for i, line := range r.queuedMessageLines {
+			r.queuedMessageLines[i] = screenLine(line)
+		}
+	}
 
 	// FillWindow: the printed lines go where the view starts, and blank lines
 	// above the view take whatever room is left below them.
@@ -227,9 +252,19 @@ func (r *standardRenderer) flush() {
 	}
 
 	if flushQueuedMessages {
+		// The printed lines go over the rows the view took, and every row
+		// of the view is written again after them. Those rows are erased
+		// first, so nothing of the view stays beside a printed line the
+		// terminal draws shorter than it was measured to (a cluster drawn
+		// as one character, an emoji newer than the terminal's table) or
+		// after the last row of a printed line that wraps.
+		if r.linesRendered > 0 && len(r.ignoreLines) == 0 {
+			buf.WriteString("\r" + ansi.EraseScreenBelow)
+		}
+
 		// Dump the lines we've queued up for printing.
 		for _, line := range r.queuedMessageLines {
-			if ansi.StringWidth(line) < r.width {
+			if CellWidth(line) < r.width {
 				// We only erase the rest of the line when the line is shorter than
 				// the width of the terminal. When the cursor reaches the end of
 				// the line, any escape sequences that follow will only affect the
@@ -265,20 +300,34 @@ func (r *standardRenderer) flush() {
 			buf.WriteByte('\r')
 		}
 
-		line := newLines[i]
+		// Nothing that moves the cursor off its row or prints what was not
+		// measured reaches the terminal.
+		line := screenLine(newLines[i])
 
 		// Truncate lines wider than the width of the window to avoid
 		// wrapping, which will mess up rendering. If we don't have the
-		// width of the window this will be ignored.
+		// width of the window this will be ignored. The width is the
+		// widest any terminal may draw the line.
 		//
 		// Note that on Windows we only get the width of the window on
 		// program initialization, so after a resize this won't perform
 		// correctly (signal SIGWINCH is not supported on Windows).
-		if r.width > 0 {
-			line = ansi.Truncate(line, r.width, "")
+		//
+		// The line is measured once, and again only when it was cut.
+		lo, hi := CellRange(line)
+		if r.width > 0 && hi > r.width {
+			line = CutCells(line, r.width, "")
+			lo, hi = CellRange(line)
 		}
 
-		if ansi.StringWidth(line) < r.width {
+		if lo != hi {
+			// A line terminals draw at different widths may end short of
+			// where it was measured to: the row is cleared first, so
+			// nothing of the last frame stays after it.
+			line = ansi.EraseEntireLine + line
+		}
+
+		if hi < r.width {
 			// We only erase the rest of the line when the line is shorter than
 			// the width of the terminal. When the cursor reaches the end of
 			// the line, any escape sequences that follow will only affect the
@@ -297,7 +346,16 @@ func (r *standardRenderer) flush() {
 
 	// Clearing left over content from last render.
 	if r.lastLinesRendered() > len(newLines) {
-		buf.WriteString(ansi.EraseScreenBelow)
+		switch {
+		case !r.altScreenActive || r.height <= 0:
+			buf.WriteString(ansi.EraseScreenBelow)
+		case len(newLines) < r.height:
+			// From the row under the frame: after a line that fills its
+			// row the cursor is still on the line's last cell, which an
+			// erase from there would take.
+			buf.WriteString(ansi.CursorPosition(1, len(newLines)+1) + ansi.EraseScreenBelow)
+		}
+		// A frame as tall as the window leaves nothing below it.
 	}
 
 	if r.altScreenActive {
@@ -323,6 +381,9 @@ func (r *standardRenderer) flush() {
 		buf.WriteString(ansi.CursorPosition(0, len(newLines)))
 	} else {
 		buf.WriteByte('\r')
+	}
+	if r.syncOutput {
+		buf.WriteString(syncEnd)
 	}
 
 	_, _ = r.out.Write(buf.Bytes())
@@ -356,6 +417,10 @@ func (r *standardRenderer) write(s string) {
 	// solution.
 	if s == "" {
 		s = " "
+	}
+	if strings.Contains(s, PaintAll) {
+		r.paintAll = true
+		s = strings.ReplaceAll(s, PaintAll, "")
 	}
 
 	_, _ = r.buf.WriteString(s)
@@ -395,9 +460,16 @@ func (r *standardRenderer) fillWindow() {
 	r.repaint()
 }
 
-// rowsOf is how many rows of a window width wide a printed line takes.
+// rowsOf is the fewest rows of a window width wide a printed line takes
+// in any terminal, by the fewest cells terminals may draw it in (CellRange).
+// Rows counted too few pad the view below it taller than the room left,
+// and the terminal scrolls by as many rows, which puts the view's last row
+// on the bottom row again. Rows counted too many, by a measure wider than
+// the terminal's (an emoji newer than its table, a cluster it draws as one
+// character), would pad the view short of the bottom row, where it would
+// stay until the printed lines filled the window.
 func rowsOf(line string, width int) int {
-	w := ansi.StringWidth(line)
+	w, _ := CellRange(line)
 	if width <= 0 || w <= width {
 		return 1
 	}
@@ -573,8 +645,10 @@ func (r *standardRenderer) reportFocus() bool {
 	return r.reportingFocus
 }
 
-// setWindowTitle sets the terminal window title.
+// setWindowTitle sets the terminal window title, between two frames.
 func (r *standardRenderer) setWindowTitle(title string) {
+	r.mtx.Lock()
+	defer r.mtx.Unlock()
 	r.execute(ansi.SetWindowTitle(title))
 }
 
@@ -740,6 +814,9 @@ func (r *standardRenderer) handleMessages(msg Msg) {
 
 	case scrollDownMsg:
 		r.insertBottom(msg.lines, msg.topBoundary, msg.bottomBoundary)
+
+	case rawMsg:
+		r.raw(string(msg))
 
 	case printLineMessage:
 		if !r.altScreenActive {

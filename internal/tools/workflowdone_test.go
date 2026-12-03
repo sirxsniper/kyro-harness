@@ -9,7 +9,6 @@ import (
 // Reaching done says how long the whole workflow took, after the phases.
 func TestDoneSaysHowLongTheWorkflowTook(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.Checks = []string{"true"}
 	wf := WorkflowTool{}
 	startBuild(t, env, map[string]any{"goal": "g"})

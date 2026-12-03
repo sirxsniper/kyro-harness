@@ -274,7 +274,7 @@ func (m *model) modePicker(title string) tea.Cmd {
 	m.pick = &picker{title: title, sel: sel, items: []pickItem{
 		{"Ask", "reads freely; asks before every edit and any command that can change something", permission.Ask},
 		{"Auto", "free hand; asks before deleting, pushing, stopping, system changes", permission.Auto},
-		{"Bypass", "never asks you anything; disasters stay blocked", permission.Full},
+		{"Bypass", "runs commands and changes files without asking; still asks you to decide", permission.Full},
 	}, onPick: func(it pickItem) tea.Cmd {
 		return m.cmdMode(it.Value.(permission.Mode).String())
 	}}
@@ -282,8 +282,8 @@ func (m *model) modePicker(title string) tea.Cmd {
 }
 
 func fullBanner(width int) string {
-	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cBad).Padding(0, 1).Width(max(width-2, 40))
-	return box.Render(sBad.Bold(true).Render("▲ BYPASS PERMISSIONS") + "  Kyro will not ask you anything: not before deleting, pushing or stopping, and no questions.\n" +
+	box := boxLook{border: cBad, width: max(width-2, 40), padX: 1}
+	return box.draw(sBad.Bold(true).Render("▲ BYPASS PERMISSIONS") + "  Kyro runs commands and changes files without asking, even deleting, pushing or stopping. It still asks you to decide: its questions, plan approval, goal criteria and check changes.\n" +
 		sDim.Render("Disasters stay blocked (/settings). Snapshots keep /undo working. Shift+Tab or /mode ask to leave."))
 }
 
@@ -366,7 +366,7 @@ func (m *model) cmdConnect() tea.Cmd {
 			}
 		}
 		b.WriteString("\n" + sDim.Render("Add or change a server or key: /settings → Servers and keys. Keys live in "+config.KeyStore()+"."))
-		return printMsg(lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(1, 2).Width(max(w-4, 40)).Render(b.String()))
+		return printMsg(boxLook{border: cLine, width: max(w-4, 40), padX: 2, padY: 1}.draw(b.String()))
 	}
 }
 
@@ -385,7 +385,7 @@ func (m *model) contextView() string {
 		return lipgloss.NewStyle().Foreground(c).Render(strings.Repeat("█", k))
 	}
 	used := seg(r.System, cLight) + seg(r.Summary, cWarn) + seg(r.Conversation, cAccent) + seg(r.ToolOutput, cOrange)
-	free := barW - lipgloss.Width(used)
+	free := barW - cellWidth(used)
 	bar := used + sDim.Render(strings.Repeat("░", max(free, 0)))
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s  %s of %s used %s\n\n", sBold.Render("Context"), kTokens(r.Used), kTokens(r.Window), sDim.Render(fmt.Sprintf("· %s · compacts at %s", map[bool]string{true: "window read from the server", false: "window capped in /settings"}[m.o.Settings.ContextLimit == 0], kTokens(r.CompactAt))))
@@ -483,7 +483,7 @@ func (m *model) cmdMemory() tea.Cmd {
 
 // memoryActions asks what to do with one note.
 func (m *model) memoryActions(n tools.MemoryNote) tea.Cmd {
-	m.pick = &picker{title: "Memory · " + truncate(n.Text, max(m.width-20, 30)), items: []pickItem{
+	m.pick = &picker{title: "Memory · " + truncate(drawableLine(n.Text), max(m.width-20, 30)), items: []pickItem{
 		{Label: "Change it", Detail: "edit the text", Value: "edit"},
 		{Label: "Delete it", Detail: "Kyro forgets it", Value: "delete"},
 		{Label: "Back", Detail: "to the list", Value: "back"},
@@ -492,7 +492,7 @@ func (m *model) memoryActions(n tools.MemoryNote) tea.Cmd {
 		case "edit":
 			return m.memoryEdit(n.ID, n.Text)
 		case "delete":
-			m.pick = &picker{title: "Delete this memory? " + truncate(n.Text, max(m.width-30, 30)), items: []pickItem{
+			m.pick = &picker{title: "Delete this memory? " + truncate(drawableLine(n.Text), max(m.width-30, 30)), items: []pickItem{
 				{Label: "Delete it", Value: true}, {Label: "Keep it", Value: false},
 			}, onPick: func(it pickItem) tea.Cmd {
 				if !it.Value.(bool) {
@@ -516,7 +516,7 @@ func (m *model) memoryEdit(id, text string) tea.Cmd {
 	if id != "" {
 		label = "Change this memory"
 	}
-	m.input = &inputState{label: label, hint: "one or two sentences · enter saves · esc cancels", text: text, onSubmit: func(v string) tea.Cmd {
+	m.input = &inputState{label: label, hint: "one or two sentences · enter saves · esc cancels", text: drawableLine(text), onSubmit: func(v string) tea.Cmd {
 		v = strings.TrimSpace(v)
 		if v == "" {
 			return m.cmdMemory()
@@ -602,7 +602,7 @@ func (m *model) helpBlock() block {
 		{"@", "attach a file: type part of its name, tab or enter picks it; @file#20-45 for some lines"}, {"!command", "run a shell command yourself; Kyro sees the output (!! keeps it from Kyro)"},
 		{"ctrl+g", "write the message in your own editor"}, {pasteKeys(runtime.GOOS), "attach a picture from the clipboard"}, {"drop a picture", "its path becomes an attachment"},
 		{"esc", "stop Kyro"}, {"esc esc", "go back to before an earlier message (/rewind)"},
-		{"ctrl+o", "tool outputs in full (newest first; ← → for others)"}, {"ctrl+t", "show or hide the thinking"}, {"ctrl+l", "redraw the screen"},
+		{"ctrl+o", "tool outputs in full (newest first; ← → for others)"}, {"ctrl+t", "show or hide the thinking"}, {"ctrl+l", "redraw the whole screen at once"},
 		{"up / down", "earlier messages"}, {"ctrl+r", "search earlier messages"}, {"ctrl+c twice, ctrl+d", "quit"}}...)
 	if m.full {
 		keys = append(keys, [2]string{"pgup / pgdn", "scroll the conversation a page"}, [2]string{"shift+↑ / shift+↓", "scroll it a line (the mouse wheel: three)"},
@@ -644,7 +644,7 @@ func (m *model) helpBlock() block {
 			switch {
 			case k[0] == "": // more of the meaning above
 				lead = strings.Repeat(" ", 4+keyW+1)
-			case lipgloss.Width(k[0]) >= keyW: // a long key: its meaning under it
+			case cellWidth(k[0]) >= keyW: // a long key: its meaning under it
 				b.WriteString("    " + sAccent.Render(k[0]) + "\n")
 				lead = strings.Repeat(" ", 4+keyW+1)
 			}
@@ -653,10 +653,10 @@ func (m *model) helpBlock() block {
 		dim := func(s string) string { return sDim.Render(s) }
 		for _, sec := range sections {
 			b.WriteString("\n")
-			hangRows(&b, "  "+sBold.Render(sec.title)+"  ", 2+lipgloss.Width(sec.title)+2, sec.note, w, dim)
+			hangRows(&b, "  "+sBold.Render(sec.title)+"  ", 2+cellWidth(sec.title)+2, sec.note, w, dim)
 			for _, c := range sec.rows {
 				name := menuName(c[0], nameW)
-				row("    "+sAccent.Render(name), 4+lipgloss.Width(name), c[1])
+				row("    "+sAccent.Render(name), 4+cellWidth(name), c[1])
 			}
 		}
 		return b.String()
@@ -693,7 +693,7 @@ func (m *model) menuAll() []menuItem {
 // memory still apply; jobs keep running, agents stop.
 func (m *model) newConversation() tea.Cmd {
 	went := ""
-	if g := m.a.State().GoalSnapshot(); g != nil && (g.Status == "active" || g.Status == "paused" || g.Status == "blocked") {
+	if g := m.goalNow(); g != nil && (g.Status == "active" || g.Status == "paused" || g.Status == "blocked") {
 		went = " The goal went with the conversation: " + tools.FullStop(g.Words())
 	}
 	stopped := m.a.Reset()
@@ -737,7 +737,6 @@ func (m *model) clearConversation() {
 	m.lastTool, m.activeTool, m.toolCount = nil, nil, 0
 	m.queued, m.waiting, m.noWake, m.stopSaid = nil, nil, false, false
 	m.setSuggest("") // the last conversation's next message is not this one's
-	m.offer = nil
 	m.guidesGiven = map[string]int{}
 	if m.bn != nil && !m.benchRunning() {
 		m.bn = nil // a bench that ended was the last conversation's; one running goes on
@@ -779,7 +778,7 @@ func stoppedNote(stopped []tools.BackgroundItem) string {
 
 // renameSession gives a saved session a name, shown in /resume.
 func (m *model) renameSession(path, current string) tea.Cmd {
-	m.input = &inputState{label: "Name for this session", hint: "enter saves · esc cancels", text: current, onSubmit: func(v string) tea.Cmd {
+	m.input = &inputState{label: "Name for this session", hint: "enter saves · esc cancels", text: drawableLine(current), onSubmit: func(v string) tea.Cmd {
 		if v == "" {
 			return m.cmdResume()
 		}
@@ -798,7 +797,7 @@ func (m *model) deleteSession(path, title string) tea.Cmd {
 	if path == m.a.LogPath() {
 		return m.say("That is this session; /new first, then delete it from /resume.", "info")
 	}
-	m.pick = &picker{title: "Delete “" + truncate(title, 50) + "”? It cannot be opened again.", items: []pickItem{
+	m.pick = &picker{title: "Delete “" + truncate(drawableLine(title), 50) + "”? It cannot be opened again.", items: []pickItem{
 		{Label: "Keep it", Value: false}, {Label: "Delete it", Detail: "the session file is removed", Value: true},
 	}, onPick: func(it pickItem) tea.Cmd {
 		if !it.Value.(bool) {

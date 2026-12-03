@@ -1,10 +1,13 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
 // A local model's tool calls are mostly right but not always well formed.
@@ -14,6 +17,43 @@ import (
 // an argument.
 
 var reTrailingComma = regexp.MustCompile(`,(\s*[}\]])`)
+
+// mendInputs puts into each call the arguments it runs with, for a server
+// that takes a call's arguments back only as a JSON object (Anthropic). An
+// input streamed as it is written can be JSON the model got wrong, which
+// would go back as {} after the call ran with what Kyro made of it: the
+// model would see a call it never made. Arguments Kyro can mend are written
+// out as the object that runs; others stay as they came, and the call is
+// not run (execTool answers it with what came).
+func mendInputs(calls []provider.ToolCall) {
+	for i := range calls {
+		args := calls[i].Function.Arguments
+		var m map[string]any
+		if strings.TrimSpace(args) == "" || json.Unmarshal([]byte(args), &m) == nil && m != nil {
+			continue
+		}
+		fixed, ok := repairArgs(args)
+		if !ok {
+			continue
+		}
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		if enc.Encode(fixed) == nil {
+			calls[i].Function.Arguments = strings.TrimSpace(b.String())
+		}
+	}
+}
+
+// invalidInput is arguments that are not JSON as the Messages API advises
+// they go back to the model: the text that came, as a JSON string.
+func invalidInput(args string) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.Encode(map[string]string{"INVALID_JSON": args})
+	return strings.TrimSpace(b.String())
+}
 
 // repairArgs parses arguments that are not valid JSON as they stand.
 func repairArgs(s string) (map[string]any, bool) {

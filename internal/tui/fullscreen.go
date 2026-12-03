@@ -30,12 +30,38 @@ type fullView struct {
 	top      int      // the first line shown when not following
 	shown    int      // lines the middle had room for when last drawn
 	total    int      // lines there were when last drawn
+	footRows int      // rows the bottom area took when last drawn
 	header   string   // the header as last drawn, and when
 	headAt   time.Time
 	headW    int
 	headSays headParts // what that header shows whole
 	says     headParts // what the header in the window now shows whole
 	keep     keepTop   // a block shown from its top while it is the last
+	headFit  fitted    // the header's rows and the bottom area's, fitted
+	footFit  fitted
+}
+
+// fitted is rows fitted to the window by fitRow, kept from the frame
+// before: a row as it was then is not measured again. The header and most
+// of the bottom area (the input box's border, the status bar) stay the same
+// from one frame to the next.
+type fitted struct {
+	w        int
+	src, out []string
+}
+
+// rows is each of rows fitted to w cells.
+func (f *fitted) rows(rows []string, w int) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		if f.w == w && i < len(f.src) && f.src[i] == r {
+			out[i] = f.out[i]
+		} else {
+			out[i] = fitRow(r, w)
+		}
+	}
+	f.w, f.src, f.out = w, rows, out
+	return out
 }
 
 // keepTop is a block the middle shows from its first line, not its end,
@@ -103,12 +129,12 @@ func goodbye(m *model) string {
 	if m.width <= 0 {
 		return out
 	}
-	for len(stats) > 0 && lipgloss.Width(out) > m.width-1 {
+	for len(stats) > 0 && cellWidth(out) > m.width-1 {
 		stats = stats[:len(stats)-1]
 		out = line(title, stats)
 	}
-	if over := lipgloss.Width(out) - (m.width - 1); over > 0 && title != "" {
-		room := lipgloss.Width(title) - over
+	if over := cellWidth(out) - (m.width - 1); over > 0 && title != "" {
+		room := cellWidth(title) - over
 		if room < 8 { // too short to read
 			title = ""
 		} else {
@@ -143,10 +169,10 @@ func sessionTitle(m *model) string {
 // cutOnWord cuts s to w cells at most, after its last whole word that fits,
 // with "…" after it; a first word longer than that is cut where it must be.
 func cutOnWord(s string, w int) string {
-	if lipgloss.Width(s) <= w {
+	if cellWidth(s) <= w {
 		return s
 	}
-	cut := ansi.Truncate(s, max(w-1, 1), "")
+	cut := cutTo(s, max(w-1, 1), "")
 	if i := strings.LastIndexByte(cut, ' '); i > 0 && strings.TrimRight(cut[:i], " ,;:") != "" {
 		cut = cut[:i]
 	}
@@ -181,8 +207,12 @@ func (m *model) contentWidth() int {
 	if sw := m.sideW(); sw > 0 {
 		return max(m.width-sw-2, 20) // a space, then the rule, then the sidebar
 	}
-	return max(m.width-1, 20)
+	return max(m.width-1, fullMinW-1)
 }
+
+// fullMinW and fullMinH are the smallest window the full screen is laid
+// out for; a smaller one shows the end of that layout, cut to the window.
+const fullMinW, fullMinH = 20, 8
 
 // fullLines is the conversation rendered at width w, kept between frames:
 // a new block adds its lines, a change of width or a redraw renders all
@@ -320,17 +350,12 @@ func (m *model) fullMouse(msg tea.MouseMsg) {
 
 // viewFull lays out the three parts to fill the window exactly.
 func (m *model) viewFull() string {
-	w, h := max(m.width, 20), max(m.height, 8)
+	w, h := max(m.width, fullMinW), max(m.height, fullMinH)
 	bottom := func() (string, int) {
 		footer := strings.TrimRight(m.bottomArea(), "\n")
-		fl := strings.Split(footer, "\n")
-		for i, l := range fl {
-			if ansi.StringWidth(l) > w {
-				fl[i] = ansi.Truncate(l, w-1, "…")
-			}
-		}
+		fl := m.fv.footFit.rows(strings.Split(footer, "\n"), w)
 		footer = strings.Join(fl, "\n")
-		fh := lipgloss.Height(footer)
+		fh := len(fl)
 		if fh > h-1 { // a box taller than the window: its end shows
 			ls := strings.Split(footer, "\n")
 			footer, fh = strings.Join(ls[len(ls)-(h-1):], "\n"), h-1
@@ -345,20 +370,58 @@ func (m *model) viewFull() string {
 		footer, fh = bottom()
 		header = m.cachedHeader(w, h-fh)
 	}
-	hh := 0
+	m.fv.footRows = fh
+	var head []string
 	if header != "" {
-		hh = lipgloss.Height(header)
+		head = strings.Split(header, "\n")
 	}
-	mid := h - hh - fh
+	if len(head) > h-fh { // never: the header is drawn for the rows left
+		head = head[len(head)-(h-fh):]
+	}
 	var b strings.Builder
-	if header != "" {
-		b.WriteString(header + "\n")
+	for _, l := range m.fv.headFit.rows(head, w) {
+		b.WriteString(l + "\n")
 	}
-	if mid > 0 {
+	if mid := h - len(head) - fh; mid > 0 {
 		b.WriteString(m.viewMiddle(w, mid) + "\n")
 	}
 	b.WriteString(footer)
 	return b.String()
+}
+
+// rowsOf is a block as exactly n rows: cut at the end, or blank rows
+// added.
+func rowsOf(block string, n int) []string {
+	ls := strings.Split(block, "\n")
+	if len(ls) > n {
+		return ls[:n]
+	}
+	for len(ls) < n {
+		ls = append(ls, "")
+	}
+	return ls
+}
+
+// fitRow is a row of the frame cut to the window by the terminal's
+// measure, with nothing in it that starts another row.
+func fitRow(l string, w int) string {
+	if strings.IndexByte(l, '\n') >= 0 {
+		l = strings.ReplaceAll(l, "\n", " ")
+	}
+	if cells(l) > w {
+		l = cutTo(l, w-1, "…")
+	}
+	return l
+}
+
+// atColumn puts the cursor on column col (from 1) of its row when the
+// line before it is one terminals draw at different widths, so what
+// follows starts where it was measured to in all of them.
+func atColumn(line string, col int) string {
+	if !tea.Uneven(line) {
+		return line
+	}
+	return line + ansi.CursorHorizontalAbsolute(col)
 }
 
 // viewMiddle is the conversation, rows tall, with what is being written now
@@ -373,18 +436,23 @@ func (m *model) viewMiddle(w, rows int) string {
 	fv.total, fv.shown = len(lines), rows
 	if len(lines) == 0 || len(lines) == 1 && strings.TrimSpace(ansi.Strip(lines[0])) == "" {
 		if sw := m.sideW(); sw > 0 {
-			wel := strings.Split(m.welcome(cw, rows), "\n")
+			wel := rowsOf(m.welcome(cw, rows), rows)
 			side := m.cachedSidebar(sw, rows)
 			rule := lipgloss.NewStyle().Foreground(cLine).Render("│")
 			for i := range wel {
-				if lw := ansi.StringWidth(wel[i]); lw < cw {
+				wel[i] = fitRow(wel[i], cw)
+				if lw := cells(wel[i]); lw < cw {
 					wel[i] += strings.Repeat(" ", cw-lw)
 				}
-				wel[i] += " " + rule + side[i]
+				wel[i] = atColumn(wel[i], cw+1) + " " + rule + side[i]
 			}
 			return strings.Join(wel, "\n")
 		}
-		return m.welcome(w, rows)
+		wel := rowsOf(m.welcome(w, rows), rows)
+		for i := range wel {
+			wel[i] = fitRow(wel[i], w)
+		}
+		return strings.Join(wel, "\n")
 	}
 	end := max(len(lines)-rows, 0)
 	if !fv.follow {
@@ -424,12 +492,21 @@ func (m *model) viewMiddle(w, rows int) string {
 		if i == rows-1 && below > 0 {
 			line = moreBelow(below, cw)
 		}
-		if ansi.StringWidth(line) > cw {
-			line = ansi.Truncate(line, cw, "…") // the … counts in the width
+		// Each row is measured once, and again only when it is cut: every
+		// row of the conversation is read on every frame.
+		lo, hi := tea.CellRange(line)
+		if hi > cw {
+			line = cutTo(line, cw, "…") // the … counts in the width
+			lo, hi = tea.CellRange(line)
 		}
 		// A wide character cut in two leaves a cell short: every row fills
-		// the column, so the rule beside it stays straight.
-		line += strings.Repeat(" ", max(cw-ansi.StringWidth(line), 0))
+		// the column, so the rule beside it stays straight; in a terminal
+		// that draws the row narrower, the rule still starts on its column
+		// (atColumn, without measuring the row again).
+		line += strings.Repeat(" ", max(cw-hi, 0))
+		if lo != hi {
+			line += ansi.CursorHorizontalAbsolute(cw + 1)
+		}
 		bar := " "
 		if thumb > 0 {
 			bar = track
@@ -479,7 +556,7 @@ func onBand(line string, bg lipgloss.TerminalColor, w int) string {
 		return line
 	}
 	on := probe[:i]
-	pad := max(w-ansi.StringWidth(line), 0)
+	pad := max(w-cells(line), 0)
 	return on + reSGR.ReplaceAllStringFunc(line, func(seq string) string { return seq + on }) + strings.Repeat(" ", pad) + "\x1b[0m"
 }
 
@@ -488,6 +565,6 @@ func moreBelow(n, w int) string {
 	pill := lipgloss.NewStyle().Background(cSelBG).Foreground(cAccent).Bold(true).Render(fmt.Sprintf(" ↓ %s below ", plural1(n, "line", "lines")))
 	keys := sDim.Render("  PgDn or the wheel to read on · ctrl+end to follow")
 	s := pill + keys
-	pad := max((w-lipgloss.Width(s))/2, 0)
+	pad := max((w-cellWidth(s))/2, 0)
 	return strings.Repeat(" ", pad) + s
 }

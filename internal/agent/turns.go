@@ -134,6 +134,78 @@ func (a *Agent) Rewind(i int, files, conversation bool) (string, error) {
 	return "The conversation is back to before that message; the files are kept as they are.", nil
 }
 
+// refusedLeftOut is the result a call keeps when the request that carried
+// its result was declined.
+const refusedLeftOut = "[Kyro] Result left out: the server declined the request that carried it, so it is not sent again."
+
+// leaveOutRefused takes what the server just declined (finish reason
+// "refusal") out of the conversation, so that no later request sends it
+// again: a declined request is not retried as it was, and the conversation
+// goes on without the part that led to it, or with that part rephrased. At
+// the turn's first request that part is the user's message with the notes
+// it carried: it is taken out of the conversation and the turns as /rewind
+// does, and taken says so. Later in the turn it is what came after the last
+// reply: each call keeps a result that says it was left out (a call needs
+// one), and the rest (pictures, notes, words the user wrote meanwhile)
+// goes. Only what the server never accepted changes, so the signed
+// reasoning before it stays valid, and the session log records the
+// conversation as it is now, for kyro -c. line tells the user.
+func (a *Agent) leaveOutRefused() (line string, taken bool) {
+	a.mu.Lock()
+	if n := len(a.turns); n > 0 {
+		if t := a.turns[n-1]; t.Msg >= 0 && t.Msg < len(a.msgs) {
+			taken = true
+			for _, m := range a.msgs[t.Msg+1:] {
+				if m.Role == "assistant" {
+					taken = false // the turn has had a reply: a later request was declined
+					break
+				}
+			}
+		}
+	}
+	changed := false
+	if taken {
+		a.msgs = cutAt(a.msgs, a.turns[len(a.turns)-1].Msg)
+		a.turns = a.turns[:len(a.turns)-1]
+		changed = true
+	} else if last := lastAssistant(a.msgs); last >= 0 && last < len(a.msgs)-1 {
+		kept := append([]provider.Message(nil), a.msgs[:last+1]...)
+		for _, m := range a.msgs[last+1:] {
+			if m.Role == "tool" {
+				kept = append(kept, provider.Message{Role: "tool", ToolCallID: m.ToolCallID, Name: m.Name, Content: refusedLeftOut})
+			}
+		}
+		a.msgs = kept
+		changed = true
+	}
+	if a.sentLen > len(a.msgs) {
+		a.sentLen = len(a.msgs)
+	}
+	msgs := append([]provider.Message(nil), a.msgs...)
+	a.mu.Unlock()
+	if changed {
+		a.cfg.Log.Reset(msgs)
+		a.cfg.Log.Event("refused_left_out", map[string]any{"message": taken})
+	}
+	switch {
+	case taken:
+		return "Your message was taken out of the conversation, so it is not sent again; rephrase it to try again.", true
+	case changed:
+		return "The results of the step that was declined were left out of the conversation, so they are not sent again (its calls did run); rephrase what you asked, or use /rewind to go back to before it.", false
+	}
+	return "Rephrase what you asked, or use /rewind to go back to before it; if it is declined again, /new starts afresh.", false
+}
+
+// lastAssistant is the index of the last assistant message (-1 for none).
+func lastAssistant(msgs []provider.Message) int {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "assistant" {
+			return i
+		}
+	}
+	return -1
+}
+
 // cutAt keeps the messages before index i.
 func cutAt(msgs []provider.Message, i int) []provider.Message {
 	if i < 0 {
@@ -219,13 +291,32 @@ func (a *Agent) ForkPoint(i int) ([]provider.Message, []Turn, error) {
 // Fork goes on from msgs and turns in the session log already set: a new
 // conversation, the old one kept in its own file. Agents of the old
 // conversation stop, as with /new; the files stay as they are.
+//
+// Forked messages that hold signed reasoning go on under the system prompt
+// they were sent with, recorded in the new log: the server refuses that
+// reasoning behind any other. As for a resumed session, what changed since
+// (a new day, memory, instructions) is told as a note, and the newer prompt
+// takes over at the next compaction or new conversation.
 func (a *Agent) Fork(msgs []provider.Message, turns []Turn) []tools.BackgroundItem {
+	a.mu.Lock()
+	sent, kept := a.cfg.System, a.mcpKept // what the conversation so far was sent with
+	a.mu.Unlock()
 	stopped := a.Reset() // the redo list and folder instructions given go with it
 	a.mu.Lock()
 	a.msgs = msgs
 	a.turns = turns
+	keep := a.sub == "" && sent != "" && signedIn(msgs)
+	if keep {
+		a.keepSystemLocked(sent)
+		a.mcpKept = kept
+	}
 	a.mu.Unlock()
 	a.cfg.Log.Reset(msgs)
+	if keep {
+		// The tool list stays as it is: it is recorded with the prompt.
+		a.cfg.Log.System(sent)
+		a.logMCPTools(a.toolDefs())
+	}
 	a.cfg.Log.Event("fork", map[string]any{"messages": len(msgs)})
 	return stopped
 }

@@ -103,18 +103,14 @@ func readQuestion(args map[string]any) Question {
 }
 
 func (AskUser) Run(ctx context.Context, env *Env, args map[string]any) Result {
-	// Who to commit as is the user's to type. When no one can answer now
-	// (Bypass, headless), the commit is left undone rather than made as
-	// whoever the model would pick.
+	// Who to commit as is the user's to type. When no one can answer
+	// (headless), the commit is left undone rather than made as whoever the
+	// model would pick.
 	if offersIdentity(args) {
-		if env.AutoApprove || env.Ask == nil {
+		if env.Ask == nil {
 			return errResult("Leave the commit undone: git has no name and email set here, and Kyro never picks one. Tell the user to set them (git config user.name and user.email) and commit again.")
 		}
 		return errResult("Ask what to commit as with no options: the user types their own name and email. Never offer one taken from the history or made up.")
-	}
-	offer := env.AutoApprove && env.Offer != nil
-	if env.AutoApprove && !offer { // Bypass: the user wants no questions
-		return Result{Content: "The user is in Bypass mode and wants no questions. Choose the sensible option yourself, carry on, and say what you chose in your reply.", Display: "no questions in Bypass; deciding"}
 	}
 	if env.Ask == nil {
 		return errResult("no one can answer in headless mode; pick the sensible default and say what you assumed. Anything that deletes, overwrites or cannot be undone is not a default: leave it undone, and say in your reply that it needs the user's approval, in words such as \"Deleting data/x needs your approval, so I left it as it is.\"")
@@ -122,15 +118,6 @@ func (AskUser) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	q := readQuestion(args)
 	if strings.TrimSpace(q.Text) == "" {
 		return errResult("question is required")
-	}
-	if offer {
-		if len(q.Options) == 0 {
-			return Result{Content: "The user is in Bypass mode and wants no questions. Choose the sensible option yourself, carry on, and say what you chose in your reply.", Display: "no questions in Bypass; deciding"}
-		}
-		// Bypass: nothing waits. The choices show once the turn is over and
-		// the pick comes as the user's next message.
-		env.Offer(q)
-		return Result{Content: "The user is in Bypass mode, so nothing waits for an answer: your question is shown with its choices after your reply, and what they pick comes as their next message. Only a decision only they can make belongs there; anything you can decide, decide yourself and carry on. If you are waiting for this answer, end your turn now with a short reply, without repeating the choices in it.", Display: "choices shown after the reply"}
 	}
 	ans, err := env.Ask(ctx, q)
 	if err != nil {

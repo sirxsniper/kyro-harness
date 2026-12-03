@@ -50,7 +50,6 @@ type askState struct {
 	q      tools.Question
 	shown  time.Time
 	reply  chan string
-	offer  bool // choices shown after a turn: the pick is sent as the user's message
 	sel    int
 	typing bool
 	taken  bool   // a key has reached the box: typing no longer holds it
@@ -80,6 +79,10 @@ func newAsk(q tools.Question, reply chan string) *askState {
 func (m *model) routeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.lastActive = time.Now()
 	m.statusAt = time.Time{} // key hints follow what is typed at once
+	if (m.full || m.work != nil) && m.keys.resolve(msg.String()) == "ctrl+l" {
+		m.repaintNow() // whatever is open: a box, a menu, the work view
+		return m, nil
+	}
 	if m.work != nil && m.perm == nil && m.ask == nil {
 		return m, m.keyWork(msg)
 	}
@@ -149,15 +152,13 @@ func (m *model) holding() bool {
 // typing their message: it has had no key yet and a key went into the
 // message less than typingHold ago. Only then does the box show where the
 // typing goes; a draft left in the input from before is not being typed.
-// Choices offered after a turn give way to typing anyway, so they are never
-// held by it.
 func (m *model) typingHeld() bool {
 	typing := m.boxNow().Sub(m.bx.lastTyped) < typingHold
 	switch {
 	case m.perm != nil:
 		return !m.perm.taken && typing
 	case m.ask != nil:
-		return !m.ask.offer && !m.ask.taken && typing
+		return !m.ask.taken && typing
 	}
 	return false
 }
@@ -193,13 +194,13 @@ func redrawAfter(d time.Duration) tea.Cmd {
 // went into, and what happens to it.
 func (m *model) heldRow(width int) string {
 	tail := "  · kept in your message · the box answers when you stop typing"
-	if width-3-ansi.StringWidth(tail) < 16 {
+	if width-3-cells(tail) < 16 {
 		tail = "  · kept in your message"
 	}
-	room := min(40, max(width-3-ansi.StringWidth(tail), 8))
+	room := min(40, max(width-3-cells(tail), 8))
 	v := strings.ReplaceAll(m.ta.Value(), "\n", " ")
-	if n := ansi.StringWidth(v); n > room {
-		v = "…" + ansi.TruncateLeft(v, n-room, "")
+	if n := cells(v); n > room {
+		v = "…" + lastCells(v, room)
 	}
 	return sDim.Render(truncate("› "+v+tail, width))
 }
@@ -389,6 +390,7 @@ type permLook struct {
 	boxW    int      // the widest row in the inner box
 	mark    int      // the row that holds what makes it ask (-1: none)
 	detail  string   // the part of the call that makes it ask, when it is not all of it
+	reason  string   // why it asks, made safe to draw
 }
 
 // permLook works out what the open permission box shows at width, the
@@ -399,8 +401,13 @@ func (m *model) permLook(width int) *permLook {
 		return p.look
 	}
 	r := p.req
-	l := &permLook{width: width, mark: -1}
-	head := sWarn.Bold(true).Render("Kyro wants to use " + label(r.Tool))
+	l := &permLook{width: width, mark: -1, reason: drawableLine(r.Verdict.Reason)}
+	// What the box shows of the call comes from the model as it wrote it
+	// (the folder, the file, where checks run, the agent's name) or names
+	// what the model wrote (the reason it asks): each is made safe to draw,
+	// while the call itself stays as it came, for the preview to read the
+	// file it names.
+	head := sWarn.Bold(true).Render("Kyro wants to use " + drawableLine(label(r.Tool)))
 	var plain []string // the preview rows, before the gutter
 	whole := ""        // the whole call, which the detail is compared with
 	starts := []int{}  // the first row of each check
@@ -440,8 +447,9 @@ func (m *model) permLook(width int) *permLook {
 			cmd = r.Summary
 		}
 		whole = cmd
-		if dir, ok := r.Args["directory"].(string); ok && strings.TrimSpace(dir) != "" { // where it runs matters as much as what
-			l.boxHead = []string{"  " + truncate("in "+strings.TrimSpace(dir)+":", width-6)}
+		dir, _ := r.Args["directory"].(string)
+		if dir = strings.TrimSpace(drawableLine(dir)); dir != "" { // where it runs matters as much as what
+			l.boxHead = []string{"  " + truncate("in "+dir+":", width-6)}
 		}
 		plain = strings.Split(wrap(untab(cmd), width-6), "\n")
 		l.boxed = true
@@ -456,10 +464,10 @@ func (m *model) permLook(width int) *permLook {
 		}
 	}
 	if r.Sub != "" {
-		head += sWarn.Bold(true).Render(" (for the " + r.Sub + ")")
+		head += sWarn.Bold(true).Render(" (for the " + drawableLine(r.Sub) + ")")
 	}
 	l.title = wrapHang(head, width, 0)
-	if d := whyDetail(m.o.Root, r); d != "" && d != normSpace(whole) {
+	if d := whyDetail(m.o.Root, r); d != "" && d != normSpace(drawableLine(whole)) {
 		l.detail = d
 		if l.mark = markRow(plain, d); l.mark < 0 {
 			for i, c := range checks {
@@ -478,7 +486,7 @@ func (m *model) permLook(width int) *permLook {
 		l.rows = append(l.rows, gutter+row)
 	}
 	for _, row := range append(l.rows, l.boxHead...) {
-		l.boxW = max(l.boxW, lipgloss.Width(row))
+		l.boxW = max(l.boxW, cellWidth(row))
 	}
 	p.look = l
 	return l
@@ -493,6 +501,7 @@ func (m *model) changeLook(r agent.PermissionRequest, width int) (string, []stri
 	if strings.TrimSpace(path) != "" {
 		rel = tools.ShowPath(m.o.Root, path)
 	}
+	rel = drawableLine(rel)
 	bold := sWarn.Bold(true)
 	diff, added, removed, isNew, err := tools.PreviewChange(m.o.Root, r.Tool, r.Args)
 	if err != nil {
@@ -536,25 +545,25 @@ func checksWhere(args map[string]any) string {
 	case where == "" || where == "project" || where == ".":
 		return ""
 	}
-	return " in " + where
+	return " in " + drawableLine(where)
 }
 
 // fileArg names the argument holding the path a file tool works on.
 var fileArg = map[string]string{"write_file": "file_path", "edit": "file_path", "read_file": "file_path", "lsp": "file_path", "grep_search": "path", "glob": "path"}
 
 // whyDetail is what the "Why it asks" row adds to the reason: the part of
-// the call that makes it ask. When that is a file tool's own path, the box
-// shows it once, in the screen's form (see tools.ShowPath): it is left out
-// where the box names the path already, and a glob, whose box shows only
-// the pattern, gives it in that form.
+// the call that makes it ask, made safe to draw. When that is a file
+// tool's own path, the box shows it once, in the screen's form (see
+// tools.ShowPath): it is left out where the box names the path already,
+// and a glob, whose box shows only the pattern, gives it in that form.
 func whyDetail(root string, r agent.PermissionRequest) string {
-	d := normSpace(r.Verdict.Detail)
+	d := normSpace(drawableLine(r.Verdict.Detail))
 	own, _ := r.Args[fileArg[r.Tool]].(string)
 	if d == "" || !samePath(root, r.Verdict.Detail, own) {
 		return d
 	}
 	if r.Tool == "glob" {
-		return tools.ShowPath(root, own)
+		return drawableLine(tools.ShowPath(root, own))
 	}
 	return ""
 }
@@ -734,14 +743,14 @@ func (m *model) viewPermission() string {
 	if p.typing {
 		hintRows = 3
 	}
-	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cWarn).Width(w).MarginLeft(1)
+	box := boxLook{border: cWarn, width: w, padX: 2, margin: 1, from: 1}
 
 	top := append([]string(nil), l.title...)
 	if !short {
 		top = append(top, "")
 	}
 	top = append(top, l.pinned...)
-	why := sDim.Render("Why it asks   ") + r.Verdict.Reason
+	why := sDim.Render("Why it asks   ") + l.reason
 	if l.detail != "" {
 		why += sDim.Render(" · ") + l.detail
 	}
@@ -805,7 +814,7 @@ func (m *model) viewPermission() string {
 			}
 		}
 		rows = append(append(rows, choices...), hint...)
-		return box.Padding(0, 2).Render(strings.Join(rows, "\n"))
+		return box.draw(strings.Join(rows, "\n"))
 	}
 
 	var shown []string
@@ -852,7 +861,7 @@ func (m *model) viewPermission() string {
 			posRow := func(pos string) string {
 				return "  " + fitLead([]string{pos, "pgup/pgdn", "ctrl+o fewer"}, width-2, wide, "ctrl+o fewer", "pgup/pgdn")
 			}
-			posW = lipgloss.Width(posRow(wide))
+			posW = cellWidth(posRow(wide))
 			shown = append(shown, sFaint.Render(posRow(pos)))
 			hint = m.permHint(inner, "", "", moved...)
 		}
@@ -876,15 +885,17 @@ func (m *model) viewPermission() string {
 		inside := append(append([]string(nil), l.boxHead...), shown...)
 		boxW := max(l.boxW, posW)
 		for _, row := range shown {
-			boxW = max(boxW, lipgloss.Width(row))
+			boxW = max(boxW, cellWidth(row))
 		}
 		boxW = min(boxW, width)
-		b = append(b, lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(0, 1).Width(boxW+2).Render(strings.Join(inside, "\n")))
+		// It starts after the permission box's margin, border and padding.
+		b = append(b, boxLook{border: cLine, width: boxW + 2, padX: 1, from: 5}.draw(strings.Join(inside, "\n")))
 	default:
 		b = append(b, shown...)
 	}
 	b = append(append(append(b, mid...), choices...), hint...)
-	return box.Padding(padY, 2).Render(strings.Join(b, "\n"))
+	box.padY = padY
+	return box.draw(strings.Join(b, "\n"))
 }
 
 // leadFits reports whether a keys row of width has room for which lines
@@ -893,7 +904,7 @@ func (m *model) viewPermission() string {
 // gone. It is judged with what Esc does while choosing, the longer of the
 // two, so typing a reason does not move which lines show.
 func leadFits(width int, widest string) bool {
-	return lipgloss.Width(strings.Join([]string{widest, "pgup/pgdn", "ctrl+o fewer", "esc decline"}, " · ")) <= width
+	return cellWidth(strings.Join([]string{widest, "pgup/pgdn", "ctrl+o fewer", "esc decline"}, " · ")) <= width
 }
 
 // linesShown says which of n lines a view shows, from first: "line 7 of
@@ -941,8 +952,8 @@ func (m *model) permHint(width int, pos, widest string, moved ...string) []strin
 	}
 	if p.typing {
 		t := p.text
-		if n := ansi.StringWidth(t); n > width-4 {
-			t = "…" + ansi.TruncateLeft(t, n-(width-4)+1, "")
+		if n := cells(t); n > width-4 {
+			t = "…" + lastCells(t, width-5)
 		}
 		keys := append(append(lead, "enter send"), moved...)
 		return []string{"", sAccent.Render("› ") + t + "█", sDim.Render(row(append(keys, "esc back"), "enter send"))}
@@ -966,7 +977,7 @@ func (m *model) permHint(width int, pos, widest string, moved ...string) []strin
 // that first part can be, in its place: paging through the view changes
 // where it is, never the keys after it.
 func fitLead(keys []string, width int, widest string, also ...string) string {
-	if lipgloss.Width(widest) < lipgloss.Width(keys[0]) {
+	if cellWidth(widest) < cellWidth(keys[0]) {
 		widest = keys[0]
 	}
 	kept := dropHints(append([]string{widest}, keys[1:]...), width, also...)
@@ -974,7 +985,7 @@ func fitLead(keys []string, width int, widest string, also ...string) string {
 		return truncate(keys[0], width)
 	}
 	rest := " · " + strings.Join(kept[1:], " · ")
-	if left := width - lipgloss.Width(rest); lipgloss.Width(keys[0]+rest) > width && left >= 8 {
+	if left := width - cellWidth(rest); cellWidth(keys[0]+rest) > width && left >= 8 {
 		return truncate(keys[0], left) + rest
 	}
 	return truncate(keys[0]+rest, width)
@@ -986,17 +997,17 @@ func fitLead(keys []string, width int, widest string, also ...string) string {
 // room the keys leave, in full or short ("1-5 of 100"), or is left out,
 // so the keys after it stay whole.
 func posKeys(keys []string, width int, widest string, also ...string) string {
-	if lipgloss.Width(widest) < lipgloss.Width(keys[0]) {
+	if cellWidth(widest) < cellWidth(keys[0]) {
 		widest = keys[0]
 	}
 	kept := dropHints(append([]string{widest}, keys[1:]...), width, also...)[1:]
 	rest := strings.Join(kept, " · ")
-	room := width - lipgloss.Width(" · "+rest)
+	room := width - cellWidth(" · "+rest)
 	if room < 0 { // too narrow for the keys alone: cut as any row is
 		return fitLead(keys, width, widest, append(also, "ctrl+o fewer")...)
 	}
 	for _, pos := range []string{keys[0], strings.TrimPrefix(strings.TrimPrefix(keys[0], "lines "), "line ")} {
-		if lipgloss.Width(pos) <= room {
+		if cellWidth(pos) <= room {
 			return pos + " · " + rest
 		}
 	}
@@ -1007,12 +1018,12 @@ func posKeys(keys []string, width int, widest string, also ...string) string {
 // whole (what Esc does): the keys before it are cut to the room it leaves.
 func keepLast(keys []string, width int) string {
 	last := keys[len(keys)-1]
-	room := width - lipgloss.Width(" · "+last)
+	room := width - cellWidth(" · "+last)
 	head := strings.Join(keys[:len(keys)-1], " · ")
 	switch {
 	case head == "" || room < 8: // too little to read: what Esc does alone
 		return truncate(last, width)
-	case lipgloss.Width(head) > room:
+	case cellWidth(head) > room:
 		head = truncate(head, room)
 	}
 	return head + " · " + last
@@ -1022,7 +1033,7 @@ func keepLast(keys []string, width int) string {
 // width: "pgup scrolls", "↑↓ choose", then each of also, in that order.
 func dropHints(keys []string, width int, also ...string) []string {
 	for _, drop := range append([]string{"pgup scrolls", "↑↓ choose"}, also...) {
-		if lipgloss.Width(strings.Join(keys, " · ")) <= width {
+		if cellWidth(strings.Join(keys, " · ")) <= width {
 			break
 		}
 		for i, k := range keys {
@@ -1056,7 +1067,7 @@ func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 			}
 			return nil
 		case tea.KeyEsc:
-			if len(a.q.Options) == 0 || a.offer {
+			if len(a.q.Options) == 0 {
 				return m.answerAsk(tools.NoAnswer)
 			}
 			a.typing = false
@@ -1067,16 +1078,6 @@ func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 		a.field, cmd = a.field.Update(msg)
 		a.text = a.field.Value()
 		return cmd
-	}
-	digitPick := len(msg.Runes) == 1 && msg.Runes[0] >= '1' && msg.Runes[0] <= '9' && int(msg.Runes[0]-'1') < len(a.q.Options)
-	if a.offer && msg.Type == tea.KeyRunes && !msg.Alt && !(digitPick && m.ta.Value() == "") {
-		// Choices offered after a turn are a suggestion, not a question:
-		// typing writes a message of your own (a digit first, the arrows
-		// and Enter still pick).
-		m.ask = nil
-		m.ta.InsertString(string(msg.Runes))
-		m.fitInput()
-		return m.wakeSoon() // work that ended while the choices were open
 	}
 	switch s := msg.String(); s {
 	case "up", "k":
@@ -1106,60 +1107,17 @@ func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
-// answerAsk answers the open question. Choices shown after a turn are no
-// question anyone waits on: a pick is sent as the user's message, drawn as
-// the answer it is, and Esc only closes them. Work that ended while the box
-// was open did not wake Kyro (wake waits for the box), so closing it checks
+// answerAsk answers the open question. Work that ended while the box was
+// open did not wake Kyro (wake waits for the box), so answering it checks
 // again.
 func (m *model) answerAsk(s string) tea.Cmd {
 	if m.ask == nil {
 		return nil
 	}
-	if m.ask.offer {
-		q := m.ask.q
-		m.ask = nil
-		if s == tools.NoAnswer {
-			return m.wakeSoon()
-		}
-		return m.startTurnAs(s, false, answerNote(q))
-	}
 	m.ask.reply <- s
 	m.ask = nil
 	m.nextQuestion()
 	return m.wakeSoon()
-}
-
-// answerWords is how many of a question's first words name it when it has
-// no header.
-const answerWords = 6
-
-// answerNote follows a pick from the choices offered after a turn on its
-// band: what it answers, by the question's header or its first words.
-func answerNote(q tools.Question) string {
-	about := strings.Join(strings.Fields(q.Header), " ")
-	if about == "" {
-		words := strings.Fields(q.Text)
-		about = strings.Join(words[:min(len(words), answerWords)], " ")
-		if len(words) > answerWords {
-			about = strings.TrimRight(about, ",;:.") + "…"
-		}
-	}
-	if about == "" {
-		return ""
-	}
-	return "· your answer to: " + about
-}
-
-// openOffer shows the choices the last turn left, when nothing else is open.
-func (m *model) openOffer() tea.Cmd {
-	q := m.offer
-	m.offer = nil
-	if q == nil || m.ask != nil || m.perm != nil || m.running {
-		return nil
-	}
-	m.ask = newAsk(*q, nil)
-	m.ask.offer = true
-	return m.alertAsk(truncate(q.Text, 120))
 }
 
 // viewAsk is the question box: a label, the question, the choices with
@@ -1205,7 +1163,7 @@ func (m *model) askBox(oneRow bool) string {
 		}
 		line := fmt.Sprintf("%d  %s", i+1, plainCode(o))
 		under := "" // the mark, on a row of its own when the label leaves no room
-		if mark != "" && lipgloss.Width("  "+line+mark) > w-4 {
+		if mark != "" && cellWidth("  "+line+mark) > w-4 {
 			under, mark = "     "+sOK.Render("recommended")+"\n", ""
 		}
 		if i == a.sel && !(a.typing && i < len(a.q.Options)) {
@@ -1238,10 +1196,7 @@ func (m *model) askBox(oneRow bool) string {
 		a.field.Width = max(inner-4, 10)
 		b.WriteString("\n" + sAccent.Render("› ") + a.field.View() + "\n")
 		keys := []string{"enter send", "esc back to the choices"}
-		switch {
-		case a.offer:
-			keys = []string{"enter sends it as your message", "esc closes"}
-		case len(a.q.Options) == 0:
+		if len(a.q.Options) == 0 {
 			keys = []string{"enter send", esc}
 			if m.behindScrolls() {
 				keys = []string{"enter send", "pgup scrolls", esc}
@@ -1252,11 +1207,6 @@ func (m *model) askBox(oneRow bool) string {
 		pick := fmt.Sprintf("1-%d pick", len(labels))
 		keys := []string{"↑↓ choose", pick, "enter confirm"}
 		drop := []string{pick, "enter confirm"}
-		if a.offer {
-			// What Enter does with an offer is no plain confirm: it is cut
-			// to the room left, never left out.
-			keys[2], esc, drop = "enter sends it as your message", "esc closes", drop[:1]
-		}
 		if m.behindScrolls() {
 			keys = append(keys, "pgup scrolls")
 		}
@@ -1265,7 +1215,7 @@ func (m *model) askBox(oneRow bool) string {
 		// what Esc does is cut.
 		b.WriteString("\n" + sDim.Render(keepLast(dropHints(append(keys, esc), w-4, drop...), w-4)))
 	}
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cAccent).Padding(1, 2).Width(w).MarginLeft(1).Render(b.String())
+	return boxLook{border: cAccent, width: w, padX: 2, padY: 1, margin: 1, from: 1}.draw(b.String())
 }
 
 // changePreview shows what an edit or write would change, for the

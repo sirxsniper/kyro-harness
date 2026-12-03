@@ -59,7 +59,6 @@ func TestBuildBriefAsksForMissingCheckScripts(t *testing.T) {
 // is locked as written, and write_file and edit are refused.
 func TestNamedCheckScriptIsWrittenInBuildThenRefused(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	script := ".kyro/checks/tests.sh"
 	check := "sh " + script
 	r := startFrom(t, env, "city.md", "# City\n## Checks\n- `"+check+"`: the tests pass\n", nil)

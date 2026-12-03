@@ -42,6 +42,7 @@ func TestCopyNotesAreDoneOnlyWhenCopied(t *testing.T) {
 
 	m := reportedModel(t, longReport(10))
 	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	onAltScreen(m)
 	press := func() string {
 		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
 		return keyRow(m)

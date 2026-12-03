@@ -28,10 +28,13 @@ func (a *Agent) prepareExtensions(ctx context.Context) {
 		}
 	}
 	hide := len(mcp) > 0 && a.hideMCP(mcp)
+	a.mu.Lock()
+	kept := a.mcpKept // a resumed conversation lists the MCP tools it listed
+	a.mu.Unlock()
 	for _, t := range ready {
 		_, known := a.reg.Get(t.Name())
 		a.reg.Add(t)
-		if hide && isMCPTool(t.Name()) && !known {
+		if hide && isMCPTool(t.Name()) && !known && !kept[t.Name()] {
 			a.reg.Hide(t.Name())
 		}
 		if c, ok := t.(interface{ Category() permission.Category }); ok && c.Category() != "" {
@@ -52,7 +55,14 @@ func (a *Agent) prepareExtensions(ctx context.Context) {
 	if s := strings.TrimSpace(out.Output); s != "" {
 		a.mu.Lock()
 		a.hookSystem = "\n# Session start\n" + s + "\n"
-		a.cfg.System += a.hookSystem
+		if a.sysKept {
+			// A resumed conversation keeps the prompt it was sent with,
+			// which holds its own session start: this one is told as a
+			// change, and is in the prompt from the next fresh start.
+			a.setSystemLocked(a.systemNowLocked() + a.hookSystem)
+		} else {
+			a.cfg.System += a.hookSystem
+		}
 		a.mu.Unlock()
 	}
 }

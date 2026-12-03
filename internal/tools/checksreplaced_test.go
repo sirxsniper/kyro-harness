@@ -130,29 +130,6 @@ func TestChangedChecksShowTheProjectsOwn(t *testing.T) {
 	}
 }
 
-// The same holds when Bypass changes the checks without asking, and its
-// diff and the closing summary show the project's own check it drops.
-func TestBypassChangedChecksAreTheWholeList(t *testing.T) {
-	env, _ := planEnv(t)
-	env.AutoApprove = true
-	env.Checks = []string{"false"} // the project's own, from its KYRO.md
-	startFrom(t, env, "x.md", "# X\n## Checks\n- `test 1 = 2`\n", nil)
-	r := run(t, env, WorkflowTool{}, map[string]any{"action": "checks", "checks": []any{"test 1 = 1"}, "reason": "a typo"})
-	if r.IsError {
-		t.Fatal(r.Content)
-	}
-	if got := strings.Join(ProjectChecks(env), "|"); got != "test 1 = 1" {
-		t.Fatalf("%q", got)
-	}
-	if r.Diff != "-1 false\n-2 test 1 = 2\n+1 test 1 = 1" {
-		t.Fatalf("diff: %q", r.Diff)
-	}
-	_, wf := env.State.Snapshot()
-	if len(wf.CheckChanges) != 1 || wf.CheckChanges[0] != "a typo: false | test 1 = 2 \u2192 test 1 = 1" {
-		t.Fatalf("summary: %q", wf.CheckChanges)
-	}
-}
-
 func TestChecksGivenWithWordsAreRefused(t *testing.T) {
 	const want = "Give each check as the command alone, without what it proves: the site compiles with no errors \u2014 ./node_modules/.bin/astro build"
 	worded := "the site compiles with no errors \u2014 ./node_modules/.bin/astro build"

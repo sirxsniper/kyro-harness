@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -61,19 +62,17 @@ func TestAskKeepsOtherEmailChoices(t *testing.T) {
 	}
 }
 
-func TestAskIdentityInBypassLeavesTheCommitUndone(t *testing.T) {
+// Where no one can answer, the commit is left undone; the model never
+// picks who to commit as.
+func TestAskIdentityWithNoOneToAskLeavesTheCommitUndone(t *testing.T) {
 	const undone = "Leave the commit undone: git has no name and email set here, and Kyro never picks one. Tell the user to set them (git config user.name and user.email) and commit again."
-	never := func(ctx context.Context, q Question) (string, error) {
-		t.Errorf("asked in Bypass: %q", q.Text)
-		return "", nil
+	env := &Env{Root: t.TempDir(), State: NewState()}
+	if r := (AskUser{}).Run(context.Background(), env, offeredIdentity()); !r.IsError || r.Content != undone {
+		t.Errorf("offered: %+v", r)
 	}
-	for name, env := range map[string]*Env{
-		"bypass":            {Root: t.TempDir(), State: NewState(), AutoApprove: true},
-		"bypass with offer": {Root: t.TempDir(), State: NewState(), AutoApprove: true, Ask: never, Offer: func(Question) { t.Error("offered in Bypass") }},
-		"headless":          {Root: t.TempDir(), State: NewState()},
-	} {
-		if r := (AskUser{}).Run(context.Background(), env, offeredIdentity()); !r.IsError || r.Content != undone {
-			t.Errorf("%s: %+v", name, r)
-		}
+	args := offeredIdentity()
+	delete(args, "options")
+	if r := (AskUser{}).Run(context.Background(), env, args); !r.IsError || !strings.HasPrefix(r.Content, "no one can answer in headless mode") {
+		t.Errorf("with no options: %+v", r)
 	}
 }

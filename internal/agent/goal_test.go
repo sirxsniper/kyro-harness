@@ -55,6 +55,7 @@ func TestGoalNextOrder(t *testing.T) {
 	at := func(f func(g *tools.Goal)) *tools.Goal { g := *active; f(&g); return &g }
 	transient := &provider.APIError{Status: 503, Header: http.Header{}}
 	resting := &provider.APIError{Status: 503, Body: `{"error":{"code":"resting","message":"resting"}}`, Header: http.Header{}}
+	refused := &provider.APIError{Status: 422, Body: `{"error":"Input validation error: inputs tokens + max_new_tokens must be <= 4096","error_type":"validation"}`, Header: http.Header{}}
 	done := &tools.Workflow{Phase: "done"}
 	stopped := &tools.Workflow{Phase: "done", Stopped: "asked"}
 	building := &tools.Workflow{Phase: "build"}
@@ -85,6 +86,7 @@ func TestGoalNextOrder(t *testing.T) {
 		{"transient, automatic turns used up", at(func(g *tools.Goal) { g.AutoTurns = 2 }), nil, turnEnd{Reason: "error", Err: transient}, true, false, 2, false, "pause", "a request failed: HTTP 503"},
 		{"transient, one automatic turn left", at(func(g *tools.Goal) { g.AutoTurns = 1 }), nil, turnEnd{Reason: "error", Err: transient}, true, false, 2, false, "retry", "retried"},
 		{"other error", active, nil, turnEnd{Reason: "error", Err: errors.New("bad request")}, false, false, 20, false, "pause", "a request failed: bad request"},
+		{"refused by another server", active, nil, turnEnd{Reason: "error", Err: refused}, false, false, 20, false, "pause", "a request failed: HTTP 422: Input validation error: inputs tokens + max_new_tokens must be <= 4096"},
 		{"workflow done", active, done, turnEnd{Reason: "done"}, true, true, 20, true, "met", ""},
 		{"workflow done, a criterion not passing", active, done, turnEnd{Reason: "done", Tools: 1}, false, false, 20, false, "continue", "done"},
 		{"workflow running, passing", active, building, turnEnd{Reason: "done", Tools: 1}, false, false, 20, true, "continue", "done"},
@@ -108,6 +110,7 @@ func TestGoalNextOrder(t *testing.T) {
 		{"cap of one", at(func(g *tools.Goal) { g.AutoTurns = 1 }), building, turnEnd{Reason: "done", Tools: 1}, true, false, 1, false, "pause", "it used its one automatic turn"},
 		{"steps", active, building, turnEnd{Reason: "steps", Tools: 200}, true, false, 20, false, "continue", "steps"},
 		{"cuts", active, building, turnEnd{Reason: "cuts", Tools: 1}, false, false, 20, false, "continue", "cuts"},
+		{"context full three times", active, building, turnEnd{Reason: "context", Tools: 1}, true, false, 20, false, "pause", "the conversation no longer fits the context, even after compacting"},
 		{"checks", active, nil, turnEnd{Reason: "checks", Tools: 4}, false, false, 20, false, "continue", "checks"},
 	} {
 		got := goalNext(c.g, c.wf, c.end, c.auto, c.agents, c.limit, c.passing)

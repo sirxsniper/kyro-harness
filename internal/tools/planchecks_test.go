@@ -11,7 +11,6 @@ import (
 // the short ones given at the start, and locks the scripts they run.
 func TestApprovedPlanChecksBecomeTheWorkflows(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	script := filepath.Join(env.Root, ".kyro", "checks", "tags.sh")
 	os.MkdirAll(filepath.Dir(script), 0o755)
 	os.WriteFile(script, []byte("test -d .\n"), 0o644)
@@ -38,7 +37,6 @@ func TestApprovedPlanChecksBecomeTheWorkflows(t *testing.T) {
 // same way.
 func TestNumberedPlanChecksBecomeTheWorkflows(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	startFrom(t, env, "p.md", "# P\n## Checks (run on every verify)\n1. `go vet ./...`: vet is clean\n2) `go test ./...`\n", map[string]any{"checks": []any{"go test ./..."}})
 	if _, wf := env.State.Snapshot(); strings.Join(wf.Checks, "|") != "go vet ./...|go test ./..." || wf.CheckLabels["go vet ./..."] != "vet is clean" || wf.Goal != "P" {
 		t.Fatalf("%q %q %q", wf.Checks, wf.CheckLabels, wf.Goal)
@@ -232,7 +230,6 @@ func TestStartFromAPlanForgetsAnEarlierPass(t *testing.T) {
 		"# P\n## Changes\n- nothing\n":               {"test -f a.txt"},
 	} {
 		env := newEnv(t)
-		env.AutoApprove = true
 		env.Checks = []string{"true"}
 		if r := run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a\n"}); r.IsError {
 			t.Fatal(r.Content)

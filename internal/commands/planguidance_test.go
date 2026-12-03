@@ -20,6 +20,7 @@ func TestPlanGuidance(t *testing.T) {
 		"   - what it is for and who uses it;\n   - what it must do: pages, features, flows;\n   - how it must look and read: brand, style, content, language;\n   - its constraints: stack, where it runs or is hosted, integrations, performance, accessibility, how much time it may take;\n   - what done looks like.\n",
 		"Look up what can be looked up instead of asking: the project's own files and code, and for a subject you need facts about (what hosting company sites usually offer: plans and pricing, domains, support, a status page, legal pages), web_search and web_fetch. Note where each fact came from.",
 		"one question at a time (ask_user), with 2 to 4 options, a short description for each, and the one you recommend first and marked",
+		"Ask each question as soon as you have it, before you write the plan: never keep one for the end or leave it open in the plan.",
 		"Ask the most decisive first: what it is and for whom before colours. Use each answer before the next question.",
 		"Never ask what the code, the request or an earlier answer already settles",
 		"Stop when the rest has sensible defaults, and list those as defaults.",
@@ -30,7 +31,7 @@ func TestPlanGuidance(t *testing.T) {
 		"one per line as - `command`: what it proves, in a few plain words.",
 		"each failing now and passing once the work is done",
 		"named here as - `sh .kyro/checks/<name>.sh`: what it proves; the builder writes it first in the build.",
-		"Call approve_plan with plan_file and with `then` set to the next step you recommend (workflow for bigger work or when the user asked for a workflow, now for a small change, keep when they asked only for a plan).",
+		"Call approve_plan with plan_file and with `then` set to the next step you recommend (workflow for bigger work or when the user asked for a workflow, now for a small change, keep when they asked only for a plan, even one ready to build).",
 		"Start a reviewer for the plan only if the user asks for one, and never a critic",
 		"7. Do what approve_plan's result says: start the workflow, build it now, or end with the plan's path.",
 	} {

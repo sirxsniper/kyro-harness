@@ -148,6 +148,14 @@ func gateFor(base string) *gate {
 	return g
 }
 
+// sideBySide marks a server known to keep every conversation's cache, so
+// its calls never take turns.
+func (g *gate) sideBySide() {
+	g.mu.Lock()
+	g.multi = true
+	g.mu.Unlock()
+}
+
 // free reports whether conv may call now. Call with g.mu held.
 func (g *gate) free(conv string, prio bool) bool {
 	if g.multi || prio {

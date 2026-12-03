@@ -120,8 +120,8 @@ func defaultNext(env *Env) string {
 // askApproval shows the plan file and asks the user to approve it and what
 // comes next, rec marked as recommended. It returns their choice (workflow,
 // now or keep; "approved" for the plan of a running workflow, which goes on
-// with it), which is then recorded, or "" and their answer. In Bypass and
-// headless nothing is asked: the plan is approved and rec comes next, else
+// with it), which is then recorded, or "" and their answer. Where no one
+// can answer nothing is asked: the plan is approved and rec comes next, else
 // the default. Under an active goal no one keeps the plan for later there:
 // it is built with a workflow, and the goal goes on with it.
 func askApproval(ctx context.Context, env *Env, path, note, rec string, running bool) (string, string, error) {
@@ -129,8 +129,8 @@ func askApproval(ctx context.Context, env *Env, path, note, rec string, running 
 	if err != nil {
 		return "", "", err
 	}
-	if env.AutoApprove || env.Ask == nil {
-		env.Approvals.Record(path) // Bypass and headless: no questions
+	if env.Ask == nil {
+		env.Approvals.Record(path) // no one can answer
 		switch {
 		case running:
 			return "approved", "", nil
@@ -216,12 +216,12 @@ type ApprovePlan struct{}
 
 func (ApprovePlan) Name() string { return "approve_plan" }
 func (ApprovePlan) Description() string {
-	return "Ask the user to approve a plan file under .kyro/plans/ and choose what comes next; do what the result says."
+	return "Ask the user to approve a plan file under .kyro/plans/ and choose what comes next; do what the result says. Ask every question before: none stays open in the plan."
 }
 func (ApprovePlan) Schema() map[string]any {
 	return schema([]string{"plan_file"}, map[string]any{
 		"plan_file": map[string]any{"type": "string"},
-		"then":      map[string]any{"type": "string", "enum": []string{"workflow", "now", "keep"}, "description": "The step you recommend: workflow for bigger work, now for small."},
+		"then":      map[string]any{"type": "string", "enum": []string{"workflow", "now", "keep"}, "description": "The step you recommend: workflow for bigger work, now for small, keep when the user asked only for a plan."},
 	})
 }
 
@@ -294,8 +294,8 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	}
 	msg := fmt.Sprintf("The user approved %s (%s).", rel, time.Now().Format("2 Jan 15:04"))
 	if !running {
-		asked := !env.AutoApprove && env.Ask != nil
-		if !asked { // approved without asking (Bypass, headless)
+		asked := env.Ask != nil
+		if !asked { // approved without asking: no one can answer
 			msg += " Next: " + nextStep(rel, next)
 		} else {
 			msg += " They chose: " + nextStep(rel, next)
@@ -326,7 +326,7 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 		old := append([]string(nil), wf.Checks...)
 		env.State.mu.Lock()
 		changed := env.State.adoptPlanChecksLocked(env.Root, string(b))
-		if changed && env.AutoApprove { // approved without asking: for the closing summary
+		if changed && env.Ask == nil { // approved without asking: for the closing summary
 			env.State.Workflow.CheckChanges = append(env.State.Workflow.CheckChanges, "plan "+rel+" re-approved: "+strings.Join(old, " | ")+" → "+strings.Join(env.State.Workflow.Checks, " | "))
 		}
 		n := len(env.State.Workflow.Checks)

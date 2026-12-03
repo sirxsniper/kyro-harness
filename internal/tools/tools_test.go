@@ -157,7 +157,6 @@ func TestTooLongATaskList(t *testing.T) {
 
 func TestWorkflowOrderAndGates(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.Checks = []string{"true"}
 	wf := WorkflowTool{}
 	if r := startBuild(t, env, map[string]any{"goal": "g"}); !strings.HasPrefix(r.Content, "Workflow started at build from the approved plan .kyro/plans/plan.md.") || r.Display != "build · .kyro/plans/plan.md" {
@@ -195,7 +194,6 @@ func TestWorkflowOrderAndGates(t *testing.T) {
 // rounds in all; a change after they passed needs them again.
 func TestWorkflowTestFixLoop(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.Checks = []string{"test -f ok"}
 	wf := WorkflowTool{}
 	adv := func(phase string) Result {
@@ -371,21 +369,9 @@ func TestCommandsGetKyroScratchFolder(t *testing.T) {
 	}
 }
 
-func TestBypassAsksNoQuestions(t *testing.T) {
-	env := newEnv(t)
-	env.AutoApprove = true // Bypass
-	asked := false
-	env.Ask = func(ctx context.Context, q Question) (string, error) { asked = true; return "x", nil }
-	r := run(t, env, AskUser{}, map[string]any{"question": "Which colour?", "options": []any{"red", "blue"}})
-	if asked || r.IsError || !strings.Contains(r.Content, "Bypass") {
-		t.Fatalf("Bypass must not ask the user: asked=%v %+v", asked, r)
-	}
-}
-
 // Files change only in build and fix while a workflow runs.
 func TestWorkflowHoldsChangesToBuildAndFix(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.Checks = []string{"true"}
 	wf := WorkflowTool{}
 	adv := func(phase string) Result {
@@ -436,7 +422,6 @@ func TestWorkflowHoldsChangesToBuildAndFix(t *testing.T) {
 // leaves is still working.
 func TestWorkflowWaitsForItsAgents(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.Checks = []string{"true"}
 	env.BG = NewBackground()
 	wf := WorkflowTool{}
@@ -467,7 +452,6 @@ func TestWorkflowWaitsForItsAgents(t *testing.T) {
 // with it, the files stay, and it is kept as stopped in its phase.
 func TestWorkflowStopsWhenTheUserAsks(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.Checks = []string{"true"}
 	env.BG = NewBackground()
 	before := env.BG.StartAgentWith(AgentStart{Role: "explorer", Task: "older"}, func(ctx context.Context, p Progress) (string, error) {
@@ -564,7 +548,6 @@ func TestStopWordsAreTheUsersRequest(t *testing.T) {
 // where there is a choice, it is asked to name it.
 func TestAdvanceNamingTheCurrentPhase(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.Checks = []string{"true"}
 	wf := WorkflowTool{}
 	startBuild(t, env, map[string]any{"goal": "g"})

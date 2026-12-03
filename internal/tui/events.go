@@ -7,7 +7,6 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
@@ -110,6 +109,7 @@ func (m *model) spaceFor(k spaceKind) tea.Cmd {
 }
 
 func (m *model) onEvent(e agent.Event) tea.Cmd {
+	e = drawableEvent(e)
 	switch e.Kind {
 	case agent.EvText:
 		if e.Sub != "" || m.stopping {
@@ -135,6 +135,12 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		done := m.reasonDone()
 		m.live.Reset()
 		m.thinking = false
+		if e.Refusal != "" {
+			// The model declined: what is not drawn yet of the reply is
+			// dropped (the line that says why follows).
+			m.stream = streamState{}
+			return done
+		}
 		return tea.Sequence(done, m.streamFlush())
 	case agent.EvToolArgs:
 		if e.Sub != "" {
@@ -259,9 +265,6 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		m.argsTool = nil
 		m.setSuggest(e.Suggest)
 		m.stats = m.a.Stats()
-		if e.Offer != nil {
-			m.offer = e.Offer
-		}
 		// What was streamed comes first, then why it stopped, then the
 		// turn's closing lines.
 		var first []tea.Cmd
@@ -358,10 +361,10 @@ func changedLine(cs []snapshot.Change, width int) string {
 		return ""
 	}
 	head := sWhite.Render("Changed") + sDim.Render(" "+countWord(len(cs), "file", "files"))
-	used := lipgloss.Width(head)
+	used := cellWidth(head)
 	out := head
 	for i, c := range cs {
-		item := sLight.Render(c.Path)
+		item := sLight.Render(drawableLine(c.Path))
 		switch {
 		case c.Binary:
 			item += sDim.Render(" binary")
@@ -378,11 +381,11 @@ func changedLine(cs []snapshot.Change, width int) string {
 		if left := len(cs) - i - 1; left > 0 {
 			rest = sDim.Render(fmt.Sprintf(" · and %d more", left))
 		}
-		if used+lipgloss.Width(sep+item)+lipgloss.Width(rest) > width && i > 0 {
+		if used+cellWidth(sep+item)+cellWidth(rest) > width && i > 0 {
 			return out + sDim.Render(fmt.Sprintf(" · and %d more", len(cs)-i))
 		}
 		out += sep + item
-		used += lipgloss.Width(sep + item)
+		used += cellWidth(sep + item)
 	}
 	return out
 }

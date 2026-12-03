@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
@@ -108,9 +107,9 @@ func joinFit(segs []string, sep string, w int) string {
 		if i > 0 && out != "" {
 			next = out + sep + s
 		}
-		if lipgloss.Width(next) > w {
+		if cellWidth(next) > w {
 			if out == "" { // the first part always shows, cut to fit
-				return ansi.Truncate(s, max(w, 1), "…")
+				return cutTo(s, max(w, 1), "…")
 			}
 			break
 		}
@@ -122,7 +121,7 @@ func joinFit(segs []string, sep string, w int) string {
 // spread puts left and right on one line of width w; right goes when it
 // does not fit.
 func spread(left, right string, w int) string {
-	gap := w - lipgloss.Width(left) - lipgloss.Width(right)
+	gap := w - cellWidth(left) - cellWidth(right)
 	if right == "" || gap < 2 {
 		return fit(left, w)
 	}
@@ -175,7 +174,7 @@ func (m *model) statusHint(w int) string {
 		hint = sFaint.Render("alt+↑ takes back what it has not read")
 	}
 	if m.statusText != "" {
-		hint = sDim.Render(ansi.Truncate(m.statusText, max(w/2, 12), "…"))
+		hint = sDim.Render(cutTo(m.statusText, max(w/2, 12), "…"))
 	}
 	return hint
 }
@@ -278,7 +277,7 @@ func (m *model) statusBar() string {
 			// before the state, so neither moves as the state and the speed
 			// change.
 			p := pct()
-			left = pill + " " + ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 12) + " " + p + strings.Repeat(" ", max(4-lipgloss.Width(p), 0)) + "  " + speed
+			left = pill + " " + ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 12) + " " + p + strings.Repeat(" ", max(4-cellWidth(p), 0)) + "  " + speed
 		}
 		segs := []string{left}
 		if len(chips) > 0 {
@@ -288,7 +287,7 @@ func (m *model) statusBar() string {
 			segs = append(segs, wk)
 		}
 		hint := m.statusHint(w)
-		return spread(" "+joinFit(segs, sep, w-lipgloss.Width(hint)-3), hint, w)
+		return spread(" "+joinFit(segs, sep, w-cellWidth(hint)-3), hint, w)
 	}
 
 	if m.width < 100 { // one line on a narrow terminal
@@ -357,7 +356,7 @@ func (m *model) statusBar() string {
 	if len(others) > 0 {
 		l1 = append(l1, strings.Join(others, " "))
 	}
-	fitted := joinFit(l1, sep, w-lipgloss.Width(branch)-3)
+	fitted := joinFit(l1, sep, w-cellWidth(branch)-3)
 	line1 := spread(" "+fitted, branch, w)
 	if goal != "" && branch != "" && !strings.Contains(fitted, goal) {
 		// No room for the goal's chip beside the branch: the chip stays and
@@ -396,7 +395,7 @@ func (m *model) statusBar() string {
 		}
 	}
 	hint := m.statusHint(w)
-	line2 := spread(" "+joinFit(l2, sep, w-lipgloss.Width(hint)-3), hint, w)
+	line2 := spread(" "+joinFit(l2, sep, w-cellWidth(hint)-3), hint, w)
 	return line1 + "\n" + line2
 }
 

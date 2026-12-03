@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
 // The system prompt is the start of every request: changing it makes the
@@ -136,6 +138,33 @@ func (a *Agent) freshSystemLocked() {
 	}
 	a.pendingSys, a.sysSeen, a.sysNote = "", "", ""
 	a.sysDate = today
+	a.sysKept = false
+}
+
+// keepSystemLocked has a resumed conversation go on under sent, the system
+// prompt it was last sent with (from the session log), instead of today's:
+// the server signed its reasoning behind sent, and refuses it behind any
+// other. Today's prompt waits for the next fresh start, and what differs is
+// told as a note at the next step, the date as well when the day changed.
+// Call with a.mu held, after freshSystemLocked.
+func (a *Agent) keepSystemLocked(sent string) {
+	next := a.cfg.System
+	a.cfg.System, a.sysLogged, a.sysKept = sent, sent, true
+	a.pendingSys, a.sysSeen, a.sysNote = "", "", ""
+	a.sysDate = strings.TrimPrefix(reDate.FindString(sent), "date ")
+	if next != sent {
+		a.setSystemLocked(next)
+	}
+}
+
+// signedIn reports whether a conversation holds reasoning a server signed.
+func signedIn(msgs []provider.Message) bool {
+	for _, m := range msgs {
+		if provider.HasThinking(m.Blocks) {
+			return true
+		}
+	}
+	return false
 }
 
 // systemNow is the system prompt a fresh conversation would start with.

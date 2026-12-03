@@ -92,6 +92,7 @@ func TestShotsIntegration(t *testing.T) {
 		m = reportedModel(t, "Tags are parsed in notes/cli.py, in parse_tags, which splits on commas and drops the empty words before it sorts them.\n\n## Where\n\n- notes/cli.py: parse_tags\n- notes/store.py: load and save\n\nLast line of the report.")
 		m.Update(teaSize(w, h))
 		m.Update(tea.KeyMsg{Type: tea.KeyTab})
+		onAltScreen(m)
 		m.Update(tea.KeyMsg{Type: tea.KeyDown})
 		shotWrite(t, dir, name("work"), m)
 
@@ -109,6 +110,7 @@ func TestShotsIntegration(t *testing.T) {
 			}
 		}
 		m.Update(tea.KeyMsg{Type: tea.KeyTab})
+		onAltScreen(m)
 		shotWrite(t, dir, name("workwf"), m)
 
 		// /help: its top, with the keys, then its end; the menu.

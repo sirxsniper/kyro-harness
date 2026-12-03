@@ -65,10 +65,6 @@ func TestShotsFit(t *testing.T) {
 	fitShot(t, dir, "planask", append(fitSizes, [2]int{40, 45}, [2]int{46, 45}), func(m *model) {
 		m.ask = newAsk(plan, make(chan string, 1))
 	})
-	fitShot(t, dir, "offer", append(fitSizes, [2]int{40, 45}, [2]int{46, 45}), func(m *model) {
-		m.ask = newAsk(tools.Question{Text: "Which storage should tags use?", Options: []string{"A list on each note", "A separate index"}, Recommended: 0}, nil)
-		m.ask.offer = true
-	})
 	fitShot(t, dir, "header", fitSizes, func(m *model) {
 		m.o.Root = "/home/sam/work/clients/acme/services/billing-api"
 		m.sessName = "tags feature"

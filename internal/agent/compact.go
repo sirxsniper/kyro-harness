@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -64,9 +66,20 @@ func isOverflow(err error) bool {
 	return false
 }
 
+// tooLarge tells a request refused for its size (HTTP 413, Anthropic's
+// request_too_large, also when an error event names it: too long a history,
+// too many or too large pictures) from other errors. Its fix is a smaller
+// request, which a compaction makes; it says nothing about the context
+// window.
+func tooLarge(err error) bool {
+	var ae *provider.APIError
+	return errors.As(err, &ae) && ae.Status == http.StatusRequestEntityTooLarge
+}
+
 // statedLimit reads the real window from a refusal, when the server says it:
 // "maximum context length is 9000 tokens", "available context size (16384
-// tokens)", "n_ctx: 16384", "context length of 32768".
+// tokens)", "n_ctx: 16384", "context length of 32768", "prompt is too long:
+// 1000123 tokens > 1000000 maximum".
 func statedLimit(err error) int {
 	m := reStated.FindStringSubmatch(strings.ToLower(err.Error()))
 	if m == nil {
@@ -80,7 +93,7 @@ func statedLimit(err error) int {
 	return 0
 }
 
-var reStated = regexp.MustCompile(`(?:maximum context length is|context length of|context size \(|context window of|n_ctx[ :=]*|n_ctx_slot[ :=]*)\s*(\d{4,7})`)
+var reStated = regexp.MustCompile(`(?:maximum context length is|context length of|context size \(|context window of|n_ctx[ :=]*|n_ctx_slot[ :=]*)\s*(\d{4,7})|tokens > (\d{4,8}) maximum`)
 
 // learnWindow shrinks the window to a little under what the server holds:
 // the limit it stated, else a size it refused.
@@ -181,6 +194,14 @@ func (a *Agent) maybeCompact(ctx context.Context) error {
 	return a.Compact(ctx, "")
 }
 
+// makeRoom compacts the conversation at once after a reply that filled the
+// context window: the next request would not fit either.
+func (a *Agent) makeRoom(ctx context.Context) {
+	if err := a.Compact(ctx, ""); err != nil && ctx.Err() == nil {
+		a.ui.Event(Event{Kind: EvNotice, Text: "Could not compact the context: " + err.Error(), Level: "warn", Sub: a.sub})
+	}
+}
+
 // Compact summarises older turns and keeps the latest ones word for word.
 func (a *Agent) Compact(ctx context.Context, focus string) error {
 	if a.weekClosed() {
@@ -238,8 +259,16 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	if cut <= 0 {
 		return nil
 	}
+	if r := roundInFlight(msgs); r >= cut && provider.HasThinking(msgs[r].Blocks) {
+		// The reply whose calls the next request answers would be kept
+		// without its signed thinking, which is refused once the summary
+		// replaces what came before it, and must not be left out while its
+		// calls wait for their results. That round goes into the summary
+		// as well: the next request is the summary alone.
+		cut = len(msgs)
+	}
 	request := ""
-	if msgs[cut].Role == "assistant" {
+	if cut == len(msgs) || msgs[cut].Role == "assistant" {
 		request = a.requestBefore(msgs, cut)
 	}
 	old := msgs[:cut]
@@ -259,6 +288,9 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 		// The summary was the week's last turn: use it, and say so.
 		defer a.lastTurn()
 	}
+	if res.FinishReason == "refusal" {
+		return errors.New(refusalText(res))
+	}
 	_, summary := takeNext(res.Content)
 	summary = strings.TrimSpace(summary)
 	if summary == "" {
@@ -271,6 +303,10 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	}
 	head += a.trackingNow()
 	newMsgs := append([]provider.Message{{Role: "user", Content: head}}, msgs[cut:]...)
+	// The kept replies' signed thinking was written with the whole history
+	// before it, which the summary replaces: the server would refuse it.
+	// It is left out, as the log records, so every later call sends the same.
+	newMsgs = provider.DropThinking(newMsgs)
 	a.mu.Lock()
 	a.msgs = newMsgs
 	shiftTurns(a.turns, cut)
@@ -297,10 +333,30 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	case n > 1:
 		what = fmt.Sprintf("%d earlier turns", n)
 	}
-	a.ui.Event(Event{Kind: EvCompacted, Text: fmt.Sprintf("At %s of %s context: %s summarised into %s tokens; the last %s tokens kept word for word.",
-		kTok(before), kTok(w), what, kTok(estTokens(len(summary))), kTok(max(after-estTokens(len(summary)), 0))),
-		Output: summary, Summary: request})
+	text := fmt.Sprintf("At %s of %s context: %s summarised into %s tokens; the last %s tokens kept word for word.",
+		kTok(before), kTok(w), what, kTok(estTokens(len(summary))), kTok(max(after-estTokens(len(summary)), 0)))
+	if cut == len(msgs) {
+		text = fmt.Sprintf("At %s of %s context: %s summarised into %s tokens.", kTok(before), kTok(w), what, kTok(estTokens(len(summary))))
+		if request != "" {
+			text = strings.TrimSuffix(text, ".") + ", the request kept word for word."
+		}
+	}
+	a.ui.Event(Event{Kind: EvCompacted, Text: text, Output: summary, Summary: request})
 	return nil
+}
+
+// roundInFlight is the index of the reply whose tool calls the next request
+// answers: the last reply, when it called tools (-1 when there is none).
+func roundInFlight(msgs []provider.Message) int {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "assistant" {
+			if len(msgs[i].ToolCalls) > 0 {
+				return i
+			}
+			return -1
+		}
+	}
+	return -1
 }
 
 const (
@@ -637,7 +693,11 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 	a.mu.Lock()
 	m, system := a.cfg.Main, a.cfg.System
 	a.mu.Unlock()
-	ask := summaryAsk(focus, keptStart(msgs[cut]))
+	kept := ""
+	if cut < len(msgs) {
+		kept = keptStart(msgs[cut])
+	}
+	ask := summaryAsk(focus, kept)
 	// The reasoning level is part of what the server caches: the summary
 	// asked at the conversation's own level is read from the cache. The
 	// plain-text fallback asks at the same level, with room for its
@@ -647,7 +707,7 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 	if a.estimate()+estTokens(len(ask))+min(summaryRoom, w/8)+512 <= w {
 		req := provider.Request{
 			Model:     m.Info.ID,
-			Messages:  append(append([]provider.Message{{Role: "system", Content: system}}, msgs...), provider.Message{Role: "user", Content: ask}),
+			Messages:  append(append([]provider.Message{{Role: "system", Content: system}}, shownTo(m.Info, msgs)...), provider.Message{Role: "user", Content: ask}),
 			Tools:     a.toolDefs(),
 			MaxTokens: a.maxTokens(),
 			Effort:    same,
@@ -656,6 +716,10 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 		res, err := m.Client.Stream(ctx, req, prog)
 		a.logUsage("compact", req.Effort, res)
 		switch {
+		case err == nil && res.FinishReason == "refusal":
+			// The model declined: the same conversation as plain text, read
+			// in full without the cache, would be declined again.
+			return res, nil
 		case err == nil && len(res.ToolCalls) == 0 && strings.TrimSpace(res.Content) != "":
 			return res, nil
 		case err != nil && (ctx.Err() != nil || quotaError(err) != nil):

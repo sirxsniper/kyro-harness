@@ -260,20 +260,19 @@ func TestEscWithPieceKeepsInputAndBoxes(t *testing.T) {
 	}
 
 	m.running, m.agentTurn, m.turnID = true, true, 1
-	m.onEvent(agent.Event{Kind: agent.EvTurnEnd, Offer: &tools.Question{Text: "Which?", Options: []string{"A", "B"}, Recommended: -1}})
-	m.Update(turnDoneMsg{id: 1})
+	m.Update(askMsg{q: tools.Question{Text: "Which?", Options: []string{"A", "B"}, Recommended: -1}, reply: make(chan string, 1)})
 	if m.ask == nil {
-		t.Fatal("the choices are open")
+		t.Fatal("the question is open")
 	}
 	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	m.Update(letters("[<65;54;25M"))
 	m.Update(heldKeyMsg{id: m.guard.heldID})
 	if m.ask == nil {
-		t.Fatal("Esc and a piece closed the choices")
+		t.Fatal("Esc and a piece closed the question")
 	}
 	pressEsc(m)
 	if m.ask != nil {
-		t.Fatal("a real Esc closes them")
+		t.Fatal("a real Esc closes it")
 	}
 }
 
@@ -522,16 +521,15 @@ var guardStates = []struct {
 			return ""
 		}
 	}},
-	{"the choices", func(t *testing.T, m *model) func() string {
+	{"a question", func(t *testing.T, m *model) func() string {
 		m.running, m.agentTurn, m.turnID = true, true, 1
-		m.onEvent(agent.Event{Kind: agent.EvTurnEnd, Offer: &tools.Question{Text: "Which?", Options: []string{"A", "B"}, Recommended: -1}})
-		m.Update(turnDoneMsg{id: 1})
+		m.Update(askMsg{q: tools.Question{Text: "Which?", Options: []string{"A", "B"}, Recommended: -1}, reply: make(chan string, 1)})
 		if m.ask == nil {
-			t.Fatal("the choices are open")
+			t.Fatal("the question is open")
 		}
 		return func() string {
 			if m.ask == nil {
-				return "the choices closed"
+				return "the question closed"
 			}
 			if v := m.ta.Value(); v != "" {
 				return fmt.Sprintf("input %q", v)

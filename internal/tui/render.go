@@ -71,12 +71,12 @@ func wrapHang(s string, width, hang int) []string {
 	cur, curW := lead, len(lead)
 	empty := func() bool { return curW == len(lead) }
 	for _, w := range words {
-		ww := ansi.StringWidth(w)
+		ww := cells(w)
 		if ww > width-len(cont) {
 			if !empty() {
 				push(cur)
 			}
-			for _, piece := range strings.Split(ansi.Hardwrap(w, width-len(cont), false), "\n") {
+			for _, piece := range hardCells(w, width-len(cont)) {
 				line := cont + active + piece
 				active = sgrAfter(active, piece)
 				push(line)
@@ -371,17 +371,17 @@ func renderUserWith(text, extra string, width int) string {
 		if i > 0 {
 			line = sUser.Render("   ") + r.text
 		}
-		if i == len(rows)-1 && extra != "" && lipgloss.Width(line)+len(gap)+lipgloss.Width(extra) <= width {
+		if i == len(rows)-1 && extra != "" && cellWidth(line)+len(gap)+cellWidth(extra) <= width {
 			line += faint.Render(gap + extra)
 			extra = ""
 		}
-		line += sUser.Render(strings.Repeat(" ", max(width-lipgloss.Width(line), 0)))
+		line += sUser.Render(strings.Repeat(" ", max(width-cellWidth(line), 0)))
 		out = append(out, withBG(line, cUserBG, width))
 	}
 	if extra != "" {
 		for _, l := range strings.Split(wrap(extra, width-4), "\n") {
 			l = strings.TrimRight(l, " ")
-			out = append(out, faint.Render("   "+l+strings.Repeat(" ", max(width-3-lipgloss.Width(l), 0))))
+			out = append(out, faint.Render("   "+l+strings.Repeat(" ", max(width-3-cellWidth(l), 0))))
 		}
 	}
 	return promptMark + strings.Join(out, "\n") + "\n"
@@ -395,7 +395,7 @@ func pasteChips(s string) (string, []string) {
 		p := rePasteToken.FindStringSubmatch(m)
 		c := "▸ pasted text · " + p[1] + " · " + p[2]
 		chips = append(chips, c)
-		return strings.Repeat("\ue000", ansi.StringWidth(c))
+		return strings.Repeat("\ue000", cells(c))
 	})
 	return s, chips
 }
@@ -497,9 +497,11 @@ func toolLook(tool string) (string, lipgloss.TerminalColor) {
 	return "◆", cCyan // MCP and other tools
 }
 
-// untab turns tabs into spaces: terminals widen a tab to the next tab stop,
-// which the screen cannot measure, so tabs would break the layout.
-func untab(s string) string { return strings.ReplaceAll(s, "\t", "    ") }
+// untab makes text from outside Kyro safe to draw (drawable): tabs become
+// spaces, as terminals widen a tab to the next tab stop, which the screen
+// cannot measure, and nothing that moves the cursor or colours what follows
+// is left.
+func untab(s string) string { return drawable(s) }
 
 // notFailure is a result the model must act on that is not a failure: a
 // plan review's findings or a review still running, a workflow that waits
@@ -511,8 +513,7 @@ func notFailure(display string) bool {
 
 // renderToolEnd prints a finished tool call with a short preview.
 func renderToolEnd(e agent.Event, width int, expanded bool) string {
-	clean := func(s string) string { return untab(tools.TerminalText(s)) }
-	e.Diff, e.Output, e.Display, e.Summary = clean(e.Diff), clean(e.Output), clean(e.Display), clean(e.Summary)
+	e.Diff, e.Output, e.Display, e.Summary = drawable(e.Diff), drawable(e.Output), drawable(e.Display), drawable(e.Summary)
 	indent := "  "
 	if e.Sub != "" {
 		indent = "  " + sDim.Render(glyphPipe+" "+e.Sub) + " "
@@ -532,7 +533,7 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 		}
 	}
 	headFor := func(e agent.Event) string {
-		return fit(indent+st.Render(icon)+" "+lbl+" "+toolSummaryLine(e, width-lipgloss.Width(indent)-16), width-1)
+		return fit(indent+st.Render(icon)+" "+lbl+" "+toolSummaryLine(e, width-cellWidth(indent)-16), width-1)
 	}
 	head := headFor(e)
 	var b strings.Builder
@@ -687,8 +688,8 @@ func toolSummaryLine(e agent.Event, width int) string {
 			// The summary takes the room the display leaves, and two thirds
 			// of the line when the display is longer than a third of it, so
 			// a short display is never cut to give the summary a few cells.
-			room := width - lipgloss.Width(d) - 3
-			if lipgloss.Width(d) > width/3 {
+			room := width - cellWidth(d) - 3
+			if cellWidth(d) > width/3 {
 				room = width * 2 / 3
 			}
 			return cutSummary(s, room) + " " + restyle("· "+d, col)
@@ -813,7 +814,7 @@ func (d diffLook) line(l string, width int) string {
 	if d.newFile && l[0] == '+' {
 		n, rest := splitNum(l[1:])
 		lead := pipe + sDim.Render(fmt.Sprintf("%4s", n)) + " " + sOK.Render("▎") + " "
-		room := max(width-2-lipgloss.Width(lead), 8)
+		room := max(width-2-cellWidth(lead), 8)
 		if d.prose {
 			rows := wrapHang(rest, room, 0)
 			if len(rows) > 1 {
@@ -832,7 +833,7 @@ func (d diffLook) line(l string, width int) string {
 		rows := spanRows(spans, room, room)
 		row := rows[0]
 		if len(rows) > 1 {
-			row = ansi.Truncate(row, room-1, "") + sDim.Render("…")
+			row = cutTo(row, room-1, "") + sDim.Render("…")
 		}
 		return lead + row
 	}
@@ -840,15 +841,15 @@ func (d diffLook) line(l string, width int) string {
 		num := lipgloss.NewStyle().Background(bg).Foreground(mark)
 		body := lipgloss.NewStyle().Background(bg).Foreground(cText)
 		head := fmt.Sprintf("%4s %s ", n, sign)
-		room := max(width-6-lipgloss.Width(head), 8)
+		room := max(width-6-cellWidth(head), 8)
 		row := func(lead, t string) string {
 			t = truncate(t, room)
-			return pipe + lead + body.Render(t+strings.Repeat(" ", max(room-lipgloss.Width(t), 0)))
+			return pipe + lead + body.Render(t+strings.Repeat(" ", max(room-cellWidth(t), 0)))
 		}
-		if d.prose && lipgloss.Width(text) > room {
+		if d.prose && cellWidth(text) > room {
 			rows := wrapHang(text, room, 0)
 			if len(rows) > 1 {
-				return row(num.Render(head), rows[0]) + "\n" + row(body.Render(strings.Repeat(" ", lipgloss.Width(head))), strings.Join(rows[1:], " "))
+				return row(num.Render(head), rows[0]) + "\n" + row(body.Render(strings.Repeat(" ", cellWidth(head))), strings.Join(rows[1:], " "))
 			}
 		}
 		return row(num.Render(head), text)
@@ -1191,12 +1192,12 @@ func truncate(s string, w int) string {
 	if w < 8 {
 		w = 8
 	}
-	if lipgloss.Width(s) <= w {
+	if cellWidth(s) <= w {
 		return s
 	}
 	// Linear in the length of s, whatever it holds: a long line (minified
 	// output, a big tool argument) must not take seconds to cut.
-	return ansi.Truncate(s, w-1, "") + "…"
+	return cutTo(s, w-1, "") + "…"
 }
 
 // renderGuide is the quiet line for a guidance note the model was given.
@@ -1225,8 +1226,10 @@ func renderNotice(e agent.Event, width int) string {
 	if e.Sub != "" {
 		prefix = "  " + sDim.Render(glyphPipe+" "+e.Sub) + " "
 	}
-	indent := strings.Repeat(" ", lipgloss.Width(prefix)+2)
-	lines := strings.Split(wrap(e.Text, width-lipgloss.Width(indent)-1), "\n")
+	indent := strings.Repeat(" ", cellWidth(prefix)+2)
+	// A notice of Kyro's own can carry words from outside: an error, a
+	// file's name, the goal.
+	lines := strings.Split(wrap(drawable(e.Text), width-cellWidth(indent)-1), "\n")
 	for i, l := range lines {
 		l = strings.TrimRight(l, " ")
 		if i == 0 {
@@ -1306,7 +1309,7 @@ func Banner(info []string, width int) string {
 // as it moves on.
 func phaseDivider(display string, width int) string {
 	rule := func(left string) string {
-		return left + " " + sFaint.Render(strings.Repeat("─", max(width-lipgloss.Width(left)-3, 3)))
+		return left + " " + sFaint.Render(strings.Repeat("─", max(width-cellWidth(left)-3, 3)))
 	}
 	if from, to, ok := strings.Cut(display, " → "); ok {
 		to, tail, _ := strings.Cut(to, " · ") // the whole run's time, at done
@@ -1407,9 +1410,9 @@ func renderTable(lines []string, width int) string {
 			if j >= 0 {
 				c = rows[j][i]
 			}
-			w[i] = max(w[i], lipgloss.Width(c))
+			w[i] = max(w[i], cellWidth(c))
 			for _, word := range strings.Fields(ansi.Strip(c)) {
-				long = max(long, ansi.StringWidth(word))
+				long = max(long, cells(word))
 			}
 		}
 		floor[i] = min(max(8, min(long, 20)), w[i])
@@ -1434,7 +1437,7 @@ func renderTable(lines []string, width int) string {
 		w[j]--
 	}
 	cell := func(s string, i int) string {
-		pad := max(w[i]-lipgloss.Width(s), 0)
+		pad := max(w[i]-cellWidth(s), 0)
 		switch al[i] {
 		case 'r':
 			return strings.Repeat(" ", pad) + s
@@ -1512,7 +1515,7 @@ func stackedTable(head []string, rows [][]string, width int) string {
 			switch {
 			case line == "":
 				line = part
-			case lipgloss.Width(line)+3+lipgloss.Width(part) <= width:
+			case cellWidth(line)+3+cellWidth(part) <= width:
 				line += sDim.Render(" · ") + part
 			default:
 				out = append(out, wrapHang(line, max(width, 20), 0)...)
@@ -1534,6 +1537,5 @@ func renderShown(title, text string, w int) string {
 	if title == "" {
 		title = "Plan"
 	}
-	box := lipgloss.NewStyle().Border(lipgloss.ThickBorder(), false, false, false, true).BorderForeground(cAccent).PaddingLeft(1)
-	return box.Render(sAccent.Bold(true).Render(strings.ToUpper(title)) + "\n" + renderDoc(text, max(w-4, 30)))
+	return leftBar(sAccent.Bold(true).Render(strings.ToUpper(title))+"\n"+renderDoc(text, max(w-4, 30)), cAccent)
 }

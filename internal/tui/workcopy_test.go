@@ -21,6 +21,7 @@ func TestWorkViewOffersCopyOnlyWhereThereIsSomething(t *testing.T) {
 	defer func() { copyText = old }()
 	m := reportedModel(t, longReport(10))
 	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	onAltScreen(m)
 	if m.work == nil || m.workItems()[m.work.sel].kind != "tasks" {
 		t.Fatal("the work view opens on the task list")
 	}
@@ -45,6 +46,7 @@ func TestWorkViewOffersCopyOnlyWhereThereIsSomething(t *testing.T) {
 func TestWorkViewNothingToCopyYet(t *testing.T) {
 	m := memoryModel(t)
 	m.openWork()
+	onAltScreen(m)
 	cases := []struct {
 		it   workItem
 		want string

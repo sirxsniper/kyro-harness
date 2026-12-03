@@ -316,7 +316,7 @@ func heading(t string, width int) string {
 	if level == 1 {
 		w := 0
 		for _, r := range rows {
-			w = max(w, lipgloss.Width(r))
+			w = max(w, cellWidth(r))
 		}
 		rows = append(rows, sFaint.Render(strings.Repeat("━", min(max(w, 1), room))))
 	}

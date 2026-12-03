@@ -23,6 +23,7 @@ func workKeysRow(m *model) string {
 func TestWorkViewKeysFit(t *testing.T) {
 	m := reportedModel(t, longReport(4))
 	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	onAltScreen(m)
 	m.Update(tea.KeyMsg{Type: tea.KeyDown}) // the tasks, then the agent
 	for _, w := range []int{160, 120, 100, 80, 60} {
 		m.Update(teaSize(w, 30))

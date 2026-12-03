@@ -19,7 +19,6 @@ func TestPlanCheckLabels(t *testing.T) {
 // it behind the plan's back fails.
 func TestCheckScriptsAreAgreedWithThePlan(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	script := ".kyro/checks/greeting.sh"
 	check := "sh " + script
 	if r := run(t, env, WriteFile{}, map[string]any{"file_path": script, "content": "echo 'checks the greeting'\ngrep -q hello greeting.txt\n"}); r.IsError {

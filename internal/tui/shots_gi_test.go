@@ -96,16 +96,6 @@ func TestRenderInputShots(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	write("command-paste-160x45", m.View())
 
-	// A paste over the choices a turn left writes a message of one's own,
-	// the paste a token.
-	m = scene(120, 40)
-	m.offer = &tools.Question{Text: "Which next?", Options: []string{"Run the tests", "Update the README"}, Recommended: 0}
-	m.openOffer()
-	write("offer-120x40", m.View())
-	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(trace.String()), Paste: true})
-	typeIn(m, " Why does this fail?")
-	write("offer-paste-120x40", m.View())
-
 	// While Kyro works: a paste told with Enter, a line kept with Tab, then
 	// a paste of only tabs and line ends, which neither key sends, so the
 	// status line offers neither.

@@ -117,13 +117,14 @@ func TestBuildNowWritesTheCheckScriptsFirst(t *testing.T) {
 			t.Fatalf("%s: %+v", answer, r)
 		}
 	}
-	// In Bypass, with the limits of /plan: the scripts come before the limits end.
+	// Where no one can answer, with the limits of /plan: the scripts come
+	// before the limits end.
 	env, asked := planEnv(t)
-	env.AutoApprove, env.Command, env.LiftLimits = true, "plan", func() {}
+	env.Ask, env.Command, env.LiftLimits = nil, "plan", func() {}
 	writePlan(t, env, "tags.md", scriptPlan)
 	r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "now"})
 	if r.IsError || len(*asked) != 0 || !strings.HasSuffix(r.Content, "Next: "+nextStep(".kyro/plans/tags.md", "now")+scripts+" The limits of /plan end here: every tool is yours again.") {
-		t.Fatalf("bypass: %+v", r)
+		t.Fatalf("headless: %+v", r)
 	}
 	// Approved before, where no limits hold: the step given comes with them.
 	env.LiftLimits = nil
@@ -140,32 +141,33 @@ func TestBuildNowWritesTheCheckScriptsFirst(t *testing.T) {
 	}
 }
 
-// In Bypass and headless nothing is asked: the approval is recorded and the
-// next step is the one the model gave, else keep for /plan and a workflow
-// when the user asked for one.
+// Where no one can answer nothing is asked: the approval is recorded and
+// the next step is the one the model gave, else keep for /plan and a
+// workflow when the user asked for one.
 func TestApprovePlanWithoutAsking(t *testing.T) {
-	for _, c := range []struct {
-		name, then, command, words, next string
-		headless                         bool
-	}{
-		{"given", "now", "plan", "", "now", false},
-		{"plan", "", "plan", "/plan use a workflow panel", "keep", false},
-		{"build", "", "build", "", "workflow", false},
-		{"goal", "", "goal", "", "workflow", true},
-		{"asked", "", "", "Use a workflow: build a site", "workflow", false},
-		{"plain", "", "", "plan a site", "keep", true},
+	for _, c := range []struct{ name, then, command, words, next string }{
+		{"given", "now", "plan", "", "now"},
+		{"plan", "", "plan", "/plan use a workflow panel", "keep"},
+		{"build", "", "build", "", "workflow"},
+		{"goal", "", "goal", "", "workflow"},
+		{"asked", "", "", "Use a workflow: build a site", "workflow"},
+		{"plain", "", "", "plan a site", "keep"},
 	} {
 		env, asked := planEnv(t)
-		env.AutoApprove = !c.headless
-		if c.headless {
-			env.Ask = nil
-		}
+		ask := env.Ask
+		env.Ask = nil
 		env.Command = c.command
 		env.UserWords = func() string { return c.words }
 		plan := writePlan(t, env, "tags.md", tagsPlan)
 		r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": c.then})
 		if r.IsError || !strings.HasSuffix(r.Content, "). Next: "+nextStep(".kyro/plans/tags.md", c.next)) || !env.Approvals.Approved(plan) || len(*asked) != 0 {
 			t.Fatalf("%s: %+v", c.name, r)
+		}
+		// With someone to answer, the same plan changed is put to them.
+		env.Ask = ask
+		writePlan(t, env, "tags.md", tagsPlan+"\n")
+		if r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": c.then}); r.IsError || len(*asked) != 1 || !strings.Contains(r.Content, " They chose: ") {
+			t.Fatalf("%s, asked: %+v", c.name, r)
 		}
 	}
 }
@@ -232,11 +234,11 @@ func TestAnApprovedPlanInPlanModeIsAskedWhatComesNext(t *testing.T) {
 		strings.Join(q.Options, "|") != "Build it with a workflow|Build it now|Keep it for later" || q.Recommended != -1 {
 		t.Fatalf("no step given, the question: %+v", q)
 	}
-	// In Bypass and headless nothing is asked: the default comes next.
-	env.AutoApprove = true
+	// Where no one can answer nothing is asked: the default comes next.
+	env.Ask = nil
 	if r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md"}); r.IsError || len(*asked) != 3 ||
 		!strings.HasSuffix(r.Content, "Next: "+nextStep(".kyro/plans/tags.md", "keep")) {
-		t.Fatalf("no step given, bypass: %+v", r)
+		t.Fatalf("no step given, headless: %+v", r)
 	}
 }
 
@@ -354,7 +356,6 @@ func TestPlanUnchangedSinceItsReviewIsSaidToBeUnchanged(t *testing.T) {
 // per line.
 func TestBriefNamesThePlanAndItsChecks(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.Agents = func() int { return 1 }
 	var task string
 	env.Spawn = func(ctx context.Context, role, task string) (string, error) { return "", nil }
@@ -388,7 +389,7 @@ func TestWorkflowTextsSayItBuildsAnApprovedPlan(t *testing.T) {
 		t.Fatalf("phases: %q", p)
 	}
 	then := ApprovePlan{}.Schema()["properties"].(map[string]any)["then"].(map[string]any)
-	if strings.Join(then["enum"].([]string), "|") != "workflow|now|keep" || then["description"] != "The step you recommend: workflow for bigger work, now for small." {
+	if strings.Join(then["enum"].([]string), "|") != "workflow|now|keep" || then["description"] != "The step you recommend: workflow for bigger work, now for small, keep when the user asked only for a plan." {
 		t.Fatalf("then: %+v", then)
 	}
 	if _, ok := phaseHint["plan"]; ok {

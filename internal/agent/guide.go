@@ -582,12 +582,17 @@ func noteBlock(notes []string) string {
 
 // addNote gives the model a note mid-turn: at the end of the latest tool
 // result or user message when it has not been sent yet, else as a message
-// of its own.
+// of its own. That message is already in the session log: the note is
+// recorded there too, so a resumed session sends what was sent.
 func (a *Agent) addNote(text string) {
+	block := noteBlock([]string{text})
 	a.mu.Lock()
 	if n := len(a.msgs); n > a.sentLen && n > 0 && (a.msgs[n-1].Role == "tool" || a.msgs[n-1].Role == "user") {
-		if appendNote(&a.msgs[n-1], noteBlock([]string{text})) {
+		if appendNote(&a.msgs[n-1], block) {
 			a.mu.Unlock()
+			if a.sub == "" { // only the main conversation is the session's
+				a.cfg.Log.Amend(block)
+			}
 			return
 		}
 	}
@@ -596,16 +601,13 @@ func (a *Agent) addNote(text string) {
 }
 
 // appendNote adds a note block at the end of a message's text.
-func appendNote(m *provider.Message, block string) bool {
-	switch c := m.Content.(type) {
-	case string:
-		m.Content = c + block
-		return true
-	case []provider.Part:
-		m.Content = append(append([]provider.Part(nil), c...), provider.Part{Type: "text", Text: block})
-		return true
-	}
-	return false
+func appendNote(m *provider.Message, block string) bool { return session.AppendText(m, block) }
+
+// ownOutput keeps a tool's output from passing for Kyro's notes: a note
+// marker that starts a paragraph in it is moved in by a space, so only the
+// notes Kyro adds after the output start one (see provider.NoteStart).
+func ownOutput(s string) string {
+	return strings.ReplaceAll(s, "\n\n"+session.NoteOpen, "\n\n "+session.NoteOpen)
 }
 
 // repeatable are the tools whose same call with the same result is a loop.

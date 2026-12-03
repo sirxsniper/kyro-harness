@@ -98,6 +98,7 @@ func TestOutputViewerOpensOnTheNewestOtherwise(t *testing.T) {
 	m.onEvent(failingGoTest())
 	m.onEvent(readCalc())
 	m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+	onAltScreen(m)
 	if m.work == nil || m.work.out == nil || m.work.out.list[m.work.out.at].ev.Summary != "calc.go" {
 		t.Fatal("the classic layout opens on the newest output")
 	}
@@ -160,6 +161,7 @@ func TestOutputViewerCopiesTheRawOutput(t *testing.T) {
 	m := memoryModel(t)
 	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "edit", Summary: "calc.go", Display: "calc.go · +1 -1", Diff: "-3 \treturn a - b\n+3 \treturn a + b", Output: "Edited calc.go."})
 	m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+	onAltScreen(m)
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
 	if got != "-3 \treturn a - b\n+3 \treturn a + b" {
 		t.Fatalf("c copies the change as it is: %q", got)

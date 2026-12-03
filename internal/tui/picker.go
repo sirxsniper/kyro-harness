@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 type pickItem struct {
@@ -159,7 +158,10 @@ func (m *model) viewPicker() string {
 	p := m.pick
 	w := max(m.width-4, 36)
 	var b strings.Builder
-	b.WriteString(sBold.Render(p.title) + "\n\n")
+	// A title is Kyro's words and styles around parts from outside (a
+	// folder, a file, a goal, a memory, a server), which each caller makes
+	// drawable before styling them.
+	b.WriteString(sBold.Render(drawableStyled(p.title)) + "\n\n")
 	if p.filter {
 		q := p.query
 		if q == "" {
@@ -169,7 +171,7 @@ func (m *model) viewPicker() string {
 		}
 	}
 	current := sAccent.Render("  ● current")
-	markW := lipgloss.Width(current)
+	markW := cellWidth(current)
 	labelMax := 34
 	if p.labelMax > 0 {
 		labelMax = p.labelMax
@@ -177,18 +179,20 @@ func (m *model) viewPicker() string {
 	// A label never runs past its row (the row less the two columns of the
 	// selection glyph), and the item in use keeps room for its mark after
 	// the label.
+	// Labels and details come from sessions, memories, models, themes and
+	// other files, and are made safe to draw.
 	label := func(i int) string {
 		if i == p.cur-1 {
-			return truncate(p.items[i].Label, w-6-markW) + current
+			return truncate(drawableLine(p.items[i].Label), w-6-markW) + current
 		}
-		return truncate(p.items[i].Label, w-6)
+		return truncate(drawableLine(p.items[i].Label), w-6)
 	}
 	// The label column is as wide as the widest label up to labelMax, and
 	// the mark of the item in use comes on top of that: a long name in use
 	// is not cut to make room for it, and the details still line up.
 	labelW := 0
 	for i := range p.items {
-		lw := min(lipgloss.Width(p.items[i].Label), labelMax)
+		lw := min(cellWidth(drawableLine(p.items[i].Label)), labelMax)
 		if i == p.cur-1 {
 			lw += markW
 		}
@@ -255,9 +259,9 @@ func (m *model) viewPicker() string {
 		// inside, w-4, less the mark's two cells, the label and a gap of
 		// three), measured by the label as drawn (one wider than the column
 		// pushes it along), and goes when that is too little to read.
-		lw := max(labelW, lipgloss.Width(line))
+		lw := max(labelW, cellWidth(line))
 		if left := w - 9 - lw; it.Detail != "" && left >= 8 {
-			line += strings.Repeat(" ", lw-lipgloss.Width(line)+3) + sDim.Render(truncate(it.Detail, left))
+			line += strings.Repeat(" ", lw-cellWidth(line)+3) + sDim.Render(truncate(drawableLine(it.Detail), left))
 		}
 		if i == p.sel {
 			b.WriteString(withBG(sAccent.Render(glyphSel)+" "+line, cSelBG, w-4) + "\n")
@@ -269,7 +273,7 @@ func (m *model) viewPicker() string {
 		b.WriteString(sFaint.Render(fmt.Sprintf("  ↓ %d more", len(p.items)-to)) + "\n")
 	}
 	b.WriteString("\n" + sDim.Render(strings.Join(keyRows, "\n")))
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(1, 2).Width(w).MarginLeft(1).Render(b.String())
+	return boxLook{border: cLine, width: w, padX: 2, padY: 1, margin: 1, from: 1}.draw(b.String())
 }
 
 // wrapKeys lays key hints out in rows of width, joined by " · " and
@@ -278,7 +282,7 @@ func (m *model) viewPicker() string {
 func wrapKeys(keys []string, width int) []string {
 	var rows [][]string
 	for _, k := range keys {
-		if n := len(rows); n > 0 && lipgloss.Width(strings.Join(append(rows[n-1][:len(rows[n-1]):len(rows[n-1])], k), " · ")) <= width {
+		if n := len(rows); n > 0 && cellWidth(strings.Join(append(rows[n-1][:len(rows[n-1]):len(rows[n-1])], k), " · ")) <= width {
 			rows[n-1] = append(rows[n-1], k)
 			continue
 		}
@@ -286,7 +290,7 @@ func wrapKeys(keys []string, width int) []string {
 	}
 	if n := len(rows); n > 1 && len(rows[n-1]) == 1 && len(rows[n-2]) > 1 {
 		prev := rows[n-2]
-		if moved := append([]string{prev[len(prev)-1]}, rows[n-1]...); lipgloss.Width(strings.Join(moved, " · ")) <= width {
+		if moved := append([]string{prev[len(prev)-1]}, rows[n-1]...); cellWidth(strings.Join(moved, " · ")) <= width {
 			rows[n-2], rows[n-1] = prev[:len(prev)-1], moved
 		}
 	}

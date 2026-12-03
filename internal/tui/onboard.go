@@ -33,7 +33,7 @@ type TrustResult struct {
 }
 
 func (m *model) trustPicker() *picker {
-	title := "Do you trust the files in this folder?\n" + sDim.Render(m.o.Root) + "\n\n" +
+	title := "Do you trust the files in this folder?\n" + sDim.Render(drawableLine(m.o.Root)) + "\n\n" +
 		"Kyro will read files and run commands here, and edit them when you allow it.\n" +
 		"Files in this folder (KYRO.md, .kyro/settings.json, .kyro/commands) can change what Kyro does."
 	if r := config.RiskyRoot(m.o.Root); r != "" {
@@ -150,9 +150,14 @@ func (m *model) askAddress(p provider.Preset) tea.Cmd {
 }
 
 // askKeyFor asks for the server's API key, unless its usual environment
-// variable holds one: then that is used, and the key stays out of Kyro.
+// variable holds one: then that is used, and the key stays out of Kyro. An
+// address on api.anthropic.com is Anthropic's however it was given, with
+// Anthropic's key rules. A key from the environment never goes in plain
+// text to a host off the local network (provider.EnvKeyAllowed).
 func (m *model) askKeyFor(p provider.Preset, base string) tea.Cmd {
-	if p.KeyEnv != "" && p.Group != provider.GroupLocal {
+	base = provider.SecureAddress(base)
+	p = provider.PresetFor(p, base)
+	if p.KeyEnv != "" && p.Group != provider.GroupLocal && provider.EnvKeyAllowed(base) {
 		if k := os.Getenv(p.KeyEnv); k != "" {
 			return tea.Batch(m.say("Using the key in $"+p.KeyEnv+".", "info"), m.testServer(base, k, p, p.KeyEnv))
 		}
@@ -161,9 +166,17 @@ func (m *model) askKeyFor(p provider.Preset, base string) tea.Cmd {
 	hint := "Leave empty if the server needs none. Stored in " + config.KeyStore() + ", never in a settings file."
 	if required {
 		hint = "Stored in " + config.KeyStore() + ", never in a settings file."
-		if p.KeyEnv != "" {
+	}
+	// The variable is named only where Kyro would read it; one that is set
+	// but not used for this address says why.
+	switch {
+	case p.KeyEnv == "" || p.Group == provider.GroupLocal:
+	case provider.EnvKeyAllowed(base):
+		if required {
 			hint += " Or set $" + p.KeyEnv + " and Kyro reads it from there."
 		}
+	case os.Getenv(p.KeyEnv) != "":
+		hint += " $" + p.KeyEnv + " is not sent in plain text to a host off the local network; type the key to use it here."
 	}
 	m.input = &inputState{label: "API key for " + p.Name, hint: hint, mask: true, onSubmit: func(key string) tea.Cmd {
 		if required && key == "" {
@@ -179,17 +192,19 @@ func (m *model) askKeyFor(p provider.Preset, base string) tea.Cmd {
 // the address with /v1 is tried too.
 func (m *model) testServer(base, key string, p provider.Preset, keyEnv string) tea.Cmd {
 	test := m.o.TestServer
+	p = provider.PresetFor(p, base) // an address on api.anthropic.com is saved as Anthropic
 	name := p.ID
 	if name == "" || name == provider.CustomPreset.ID {
 		name = hostName(base)
 	}
+	kind := provider.KindFor(p.ID, base) // Anthropic's preset or address: its own Messages API
 	return tea.Batch(m.say("Connecting to "+base+"…", "info"), func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		models, err := test(ctx, base, key)
+		models, err := test(ctx, kind, base, key)
 		var ae *provider.APIError
-		if err != nil && errors.As(err, &ae) && (ae.Status == 404 || ae.Status == 405) && !strings.HasSuffix(base, "/v1") {
-			if ms, err2 := test(ctx, base+"/v1", key); err2 == nil {
+		if err != nil && kind != provider.KindAnthropic && errors.As(err, &ae) && (ae.Status == 404 || ae.Status == 405) && !strings.HasSuffix(base, "/v1") {
+			if ms, err2 := test(ctx, kind, base+"/v1", key); err2 == nil {
 				models, err, base = ms, nil, base+"/v1"
 			}
 		}
@@ -202,22 +217,22 @@ func (m *model) testServer(base, key string, p provider.Preset, keyEnv string) t
 			if len(models) == 0 {
 				return m.say("Connected, but the server lists no models.", "warn")
 			}
-			m.input = &inputState{label: fmt.Sprintf("Connected, %d model%s. Name this server", len(models), map[bool]string{true: "", false: "s"}[len(models) == 1]), text: name, onSubmit: func(n string) tea.Cmd {
+			m.input = &inputState{label: fmt.Sprintf("Connected, %d model%s. Name this server", len(models), map[bool]string{true: "", false: "s"}[len(models) == 1]), text: drawableLine(name), onSubmit: func(n string) tea.Cmd {
 				n = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(n), " ", "-"))
 				if n == "" {
 					n = name
 				}
-				return m.saveServer(base, key, n, models, p.ID, keyEnv)
+				return m.saveServer(base, key, n, models, p.ID, kind, keyEnv)
 			}}
 			return nil
 		})
 	})
 }
 
-func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, preset, keyEnv string) tea.Cmd {
+func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, preset, kind, keyEnv string) tea.Cmd {
 	s := m.o.Settings
 	first := len(s.Providers) == 0 // the first start: the mode is asked too
-	p := config.Provider{Name: name, Kind: "openai", BaseURL: base, Preset: preset}
+	p := config.Provider{Name: name, Kind: kind, BaseURL: base, Preset: preset}
 	keyMsg := ""
 	if keyEnv != "" {
 		p.KeyEnv = keyEnv

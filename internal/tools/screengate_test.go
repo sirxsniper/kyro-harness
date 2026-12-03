@@ -21,7 +21,6 @@ func withBrowser(t *testing.T, installed bool) {
 func buildingEnv(t *testing.T) *Env {
 	t.Helper()
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.Checks = []string{"true"}
 	startBuild(t, env, map[string]any{"goal": "g"})
 	return env

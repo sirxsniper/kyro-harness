@@ -96,24 +96,18 @@ func TestNarrowPickerKeepsEveryKey(t *testing.T) {
 }
 
 // In a narrow window the question box's keys row ends with what Esc does,
-// whole, for the plan's approval, the checks, a goal's criteria and an
-// offer: the number key goes first, then Enter's (an offer's Enter text is
-// cut instead).
+// whole, for the plan's approval, the checks and a goal's criteria: the
+// number key goes first, then Enter's.
 func TestNarrowQuestionBoxKeepsEveryEsc(t *testing.T) {
-	for _, sc := range []struct {
-		name, header, esc string
-		offer             bool
-	}{
-		{"plain", "", "esc skip", false},
-		{"plan", "Plan", "esc sends it back unanswered", false},
-		{"checks", "Checks", "esc keeps them", false},
-		{"goal", "Goal", "esc leaves them unagreed", false},
-		{"offer", "", "esc closes", true},
+	for _, sc := range []struct{ name, header, esc string }{
+		{"plain", "", "esc skip"},
+		{"plan", "Plan", "esc sends it back unanswered"},
+		{"checks", "Checks", "esc keeps them"},
+		{"goal", "Goal", "esc leaves them unagreed"},
 	} {
 		for w := 40; w <= 80; w++ {
 			m := fullModel(t, w, 45)
 			m.ask = newAsk(tools.Question{Text: "Approve the plan?", Header: sc.header, Options: []string{"Approve", "Change it"}, Recommended: 0}, make(chan string, 1))
-			m.ask.offer = sc.offer
 			v := ansi.Strip(m.viewAsk())
 			row := ""
 			for _, r := range strings.Split(v, "\n") {
@@ -124,10 +118,7 @@ func TestNarrowQuestionBoxKeepsEveryEsc(t *testing.T) {
 			if row == "" || strings.Contains(strings.TrimSuffix(row, sc.esc), "esc") || !strings.Contains(row, " · ") && row != sc.esc {
 				t.Fatalf("%s at %d: the keys row ends with %q, whole:\n%s", sc.name, w, sc.esc, v)
 			}
-			if sc.offer && !strings.Contains(row, "enter sends it") {
-				t.Fatalf("%s at %d: what Enter does stays, cut if need be: %q", sc.name, w, row)
-			}
-			if !sc.offer && strings.Contains(row, "…") {
+			if strings.Contains(row, "…") {
 				t.Fatalf("%s at %d: keys go whole or not at all: %q", sc.name, w, row)
 			}
 			// Typing an answer keeps what Esc does too.
@@ -135,7 +126,7 @@ func TestNarrowQuestionBoxKeepsEveryEsc(t *testing.T) {
 			v = ansi.Strip(m.viewAsk())
 			if !strings.Contains(v, "esc") || func() bool {
 				for _, r := range strings.Split(v, "\n") {
-					if r = strings.TrimRight(r, " │┃"); strings.Contains(r, "esc") && !strings.HasSuffix(r, "esc closes") && !strings.HasSuffix(r, "esc back to the choices") {
+					if r = strings.TrimRight(r, " │┃"); strings.Contains(r, "esc") && !strings.HasSuffix(r, "esc back to the choices") {
 						return true
 					}
 				}

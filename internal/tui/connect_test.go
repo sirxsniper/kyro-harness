@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -20,7 +22,7 @@ func connectModel(t *testing.T) (*model, *[]string) {
 	var tried []string
 	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
 	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{},
-		TestServer: func(ctx context.Context, base, key string) ([]provider.ModelInfo, error) {
+		TestServer: func(ctx context.Context, kind, base, key string) ([]provider.ModelInfo, error) {
 			tried = append(tried, base+" "+key)
 			return []provider.ModelInfo{{ID: "m1"}, {ID: "m2"}}, nil
 		},
@@ -67,7 +69,7 @@ func TestConnectOpenSourceByIP(t *testing.T) {
 	if got == nil {
 		t.Fatal("no test hook")
 	}
-	ms, _ := got(context.Background(), "http://192.168.1.20:8000/v1", "")
+	ms, _ := got(context.Background(), provider.KindOpenAI, "http://192.168.1.20:8000/v1", "")
 	if len(ms) != 2 || (*tried)[len(*tried)-1] != "http://192.168.1.20:8000/v1 " {
 		t.Fatalf("tried: %v", *tried)
 	}
@@ -82,10 +84,53 @@ func TestConnectCloudUsesKeyVariable(t *testing.T) {
 	if p.BaseURL != "https://api.groq.com/openai/v1" {
 		t.Fatal(p.BaseURL)
 	}
-	m.saveServer(p.BaseURL, "gsk-test", "groq", []provider.ModelInfo{{ID: "llama"}}, "groq", "GROQ_API_KEY")
+	m.saveServer(p.BaseURL, "gsk-test", "groq", []provider.ModelInfo{{ID: "llama"}}, "groq", provider.KindOpenAI, "GROQ_API_KEY")
 	saved, ok := m.o.Settings.Provider("groq")
 	if !ok || saved.KeyEnv != "GROQ_API_KEY" || saved.KeyName != "" || saved.Preset != "groq" || saved.BaseURL != p.BaseURL {
 		t.Fatalf("saved: %+v", saved)
+	}
+}
+
+// Anthropic: the key typed in the masked field is tested against its own
+// Messages API (kind anthropic), and the server is saved as that kind, with
+// the key in Kyro's key store.
+func TestConnectAnthropicSavesItsKind(t *testing.T) {
+	m, _ := connectModel(t)
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	// No system key store is found (security, secret-tool): the test key
+	// goes to keys.json in the test's own KYRO_HOME, never over a real key.
+	t.Setenv("PATH", t.TempDir())
+	tested := make(chan string, 2)
+	m.o.TestServer = func(ctx context.Context, kind, base, key string) ([]provider.ModelInfo, error) {
+		tested <- kind + " " + base
+		return []provider.ModelInfo{{ID: "claude-opus-5-5"}}, nil
+	}
+	p, _ := provider.PresetByID("anthropic")
+	m.askKeyFor(p, p.BaseURL)
+	if m.input == nil || !m.input.mask || !strings.Contains(m.input.hint, "ANTHROPIC_API_KEY") {
+		t.Fatalf("a masked key field: %+v", m.input)
+	}
+	var run func(c tea.Cmd)
+	run = func(c tea.Cmd) {
+		if v, ok := c().(tea.BatchMsg); ok {
+			for _, cc := range v {
+				if cc != nil {
+					run(cc)
+				}
+			}
+		}
+	}
+	run(m.input.onSubmit("sk-ant-test"))
+	if got := <-tested; got != "anthropic https://api.anthropic.com/v1" {
+		t.Fatalf("tested as %q", got)
+	}
+	m.saveServer(p.BaseURL, "sk-ant-test", "anthropic", []provider.ModelInfo{{ID: "claude-opus-5-5"}}, "anthropic", provider.KindFor("anthropic", p.BaseURL), "")
+	saved, ok := m.o.Settings.Provider("anthropic")
+	if !ok || saved.Kind != provider.KindAnthropic || saved.KeyName != "anthropic" || saved.KeyEnv != "" {
+		t.Fatalf("saved: %+v", saved)
+	}
+	if b, err := os.ReadFile(filepath.Join(config.Dir(), "keys.json")); err != nil || !strings.Contains(string(b), "sk-ant-test") {
+		t.Fatalf("the key is not in the test's own keys.json: %s %v", b, err)
 	}
 }
 
@@ -136,12 +181,12 @@ func TestModeChoicesEverywhere(t *testing.T) {
 		}
 	}
 	m.pick = nil
-	m.saveServer("http://127.0.0.1:1/v1", "", "local", []provider.ModelInfo{{ID: "m"}}, "custom", "")
+	m.saveServer("http://127.0.0.1:1/v1", "", "local", []provider.ModelInfo{{ID: "m"}}, "custom", provider.KindOpenAI, "")
 	if m.pick == nil || !strings.HasPrefix(m.pick.title, "How much should Kyro ask you?") || labels() != "Ask|Auto|Bypass" {
 		t.Fatalf("the first start asks for the mode: %+v", m.pick)
 	}
 	m.pick = nil
-	m.saveServer("http://127.0.0.1:2/v1", "", "other", []provider.ModelInfo{{ID: "m"}}, "custom", "")
+	m.saveServer("http://127.0.0.1:2/v1", "", "other", []provider.ModelInfo{{ID: "m"}}, "custom", provider.KindOpenAI, "")
 	if m.pick != nil {
 		t.Fatal("only the first server asks")
 	}

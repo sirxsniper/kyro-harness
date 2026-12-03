@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -46,10 +47,12 @@ func (e *APIError) Resting() bool {
 // reached or the connection failed, the stream broke, was cut before its
 // end or went silent past the idle time, or the server said it is briefly
 // unable (408, 502, 503, 504, 520 to 524, 529; a 429 that says when to try
-// again; any answer marked x-should-retry: true). Never: the user's stop, a
+// again; any answer marked x-should-retry: true, or whose error type says it
+// is brief, see APIError.Retryable). Never: the user's stop, a
 // used-up allowance, a stopped model ("resting"), a request the server
-// refuses as it is (400, 401, 403, 404, 413, a prompt too long) or an
-// answer marked x-should-retry: false.
+// refuses as it is (400, 401, 403, 404, 413, a prompt too long), an answer
+// marked x-should-retry: false, or one whose error code says waiting cannot
+// help (APIError.Final).
 func Transient(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
@@ -61,7 +64,7 @@ func Transient(err error) bool {
 		return true
 	}
 	var ae *APIError
-	if !errors.As(err, &ae) || ae.Quota() || ae.Resting() {
+	if !errors.As(err, &ae) || ae.Final || ae.Quota() || ae.Resting() {
 		return false
 	}
 	switch ae.Status {
@@ -72,6 +75,9 @@ func Transient(err error) bool {
 	case "false":
 		return false
 	case "true":
+		return true
+	}
+	if ae.Retryable {
 		return true
 	}
 	switch ae.Status {
@@ -86,22 +92,50 @@ func Transient(err error) bool {
 // StreamRetryWaits are the pauses before each new try after a drop.
 var StreamRetryWaits = []time.Duration{1 * time.Second, 3 * time.Second, 8 * time.Second, 15 * time.Second}
 
+// MaxCallWait is the longest pause a call makes before a new try. An
+// OpenAI-compatible server that asks for a longer wait (retry-after) is asked
+// again after MaxCallWait. Anthropic is not asked sooner than it said, as a
+// try before its time fails there as well: the call ends with the error,
+// whose line says when to try again (see WaitsTooLong). Either way a goal
+// waits at least as long as the server asked (ServerWait).
+const MaxCallWait = time.Minute
+
 // RetryWait is the pause before try n (1-based): the server's own
-// Retry-After when it asks for one, up to a minute.
+// retry-after in full when it asks for one. A call waits MaxCallWait at most
+// (callWait); a wait beyond it ends an Anthropic call (see WaitsTooLong).
 func RetryWait(err error, n int) time.Duration {
-	w := StreamRetryWaits[min(n, len(StreamRetryWaits))-1]
+	if w := ServerWait(err); w > 0 {
+		return w
+	}
+	return StreamRetryWaits[min(n, len(StreamRetryWaits))-1]
+}
+
+// ServerWait is how long the server said to wait before a new try, from its
+// retry-after (0 when it said nothing).
+func ServerWait(err error) time.Duration {
 	var ae *APIError
 	if errors.As(err, &ae) {
 		if at := ae.RetryAfter(time.Now()); !at.IsZero() {
-			w = min(time.Until(at).Round(time.Second), time.Minute)
+			return max(time.Until(at).Round(time.Second), time.Second)
 		}
 	}
-	return w
+	return 0
 }
 
-// Cause is a transient error in a few words, for the notice that a new try
-// is coming: "stream cut before the end", "no data for 3 min", "HTTP 503:
-// Kyro's console is restarting - try again in a few seconds.".
+// WaitsTooLong reports a server that asked for a longer wait than a call
+// makes. Anthropic is sent no new try before that time.
+func WaitsTooLong(err error) bool { return ServerWait(err) > MaxCallWait }
+
+// callWait is the pause an OpenAI-compatible call makes before try n: the
+// server's wait or Kyro's own (RetryWait), up to MaxCallWait.
+func callWait(err error, n int) time.Duration { return min(RetryWait(err, n), MaxCallWait) }
+
+// Cause is a transient error in a few words on one line, for the notice
+// that a new try is coming and the reason a goal pauses: "stream cut before
+// the end", "no data for 3 min", "HTTP 503: Kyro's console is restarting -
+// try again in a few seconds.". An error Kyro has put in one plain line
+// (Anthropic's) is said with that line; a web page the server answered
+// with is never shown, only what its status means.
 func Cause(err error) string {
 	var ae *APIError
 	var ce *ConnError
@@ -109,13 +143,17 @@ func Cause(err error) string {
 	var ie *IdleError
 	switch {
 	case errors.As(err, &ae):
+		if ae.Line != "" && !ae.Quota() {
+			return strings.Join(strings.Fields(ae.Line), " ")
+		}
 		if line := ae.gatewayLine(false); line != "" { // the notice names the host
 			return line
 		}
 		msg := ae.Message()
-		if len(msg) > 120 {
-			msg = msg[:120] + "…"
+		if _, _, own := ae.parts(); own == "" && htmlBody(ae.Body, ae.Header) {
+			msg = http.StatusText(ae.Status)
 		}
+		msg = cutRunes(strings.Join(strings.Fields(msg), " "), 120)
 		if msg == "" {
 			return "HTTP " + itoa(ae.Status)
 		}
@@ -153,6 +191,15 @@ func connReason(err error) string {
 		return "the connection closed"
 	case strings.Contains(s, "certificate") || strings.Contains(s, "tls"):
 		return "TLS: " + s
+	}
+	return s
+}
+
+// cutRunes is s cut to n characters, with "…" when something was left out:
+// a character is never split, so the line stays valid UTF-8.
+func cutRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
 	}
 	return s
 }

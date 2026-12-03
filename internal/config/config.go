@@ -13,16 +13,32 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
 // Provider is one model server connection.
 type Provider struct {
 	Name    string `json:"name"`               // short name shown everywhere, e.g. "spark"
-	Kind    string `json:"kind"`               // "openai" = any OpenAI-compatible server
+	Kind    string `json:"kind"`               // "openai" = any OpenAI-compatible server, "anthropic" = Anthropic's Messages API
 	BaseURL string `json:"base_url"`           // e.g. http://10.0.0.20:8888/v1
 	KeyEnv  string `json:"key_env,omitempty"`  // read the key from this environment variable
 	KeyName string `json:"key_name,omitempty"` // or from the system key store under this name
 	Preset  string `json:"preset,omitempty"`   // the kind of server it was added as (provider.Presets)
+}
+
+// Key is the key sent to p. Its environment variable is read only where a
+// key from the environment may go (provider.EnvKeyAllowed: over https, or
+// over http to a machine on the local network), however p was saved: a
+// server saved by an earlier version to read it at a plain http address off
+// the local network gets the key kept for it in the key store instead, or
+// none. held names the variable left unread for that reason ("" when none
+// was).
+func (p Provider) Key() (key, held string) {
+	if p.KeyEnv != "" && os.Getenv(p.KeyEnv) != "" && !provider.EnvKeyAllowed(p.BaseURL) {
+		return GetKey(p.KeyName, ""), p.KeyEnv
+	}
+	return GetKey(p.KeyName, p.KeyEnv), ""
 }
 
 // ModelRef points at a model on a provider.
@@ -210,9 +226,22 @@ func (s *Settings) defaults() {
 		s.IdleTimeoutSec = 180 // silence, keep-alive lines aside; a long prompt read still sends those
 	}
 	for i := range s.Providers {
-		if s.Providers[i].Kind == "" {
-			s.Providers[i].Kind = "openai"
+		p := &s.Providers[i]
+		if p.Kind == "" {
+			p.Kind = "openai"
 		}
+		// The kind follows from the preset and the address, both ways. A
+		// server added before Anthropic had its own kind (its preset, or an
+		// address on api.anthropic.com) was saved as OpenAI-compatible: it
+		// is Anthropic's Messages API now. One whose address was moved off
+		// api.anthropic.com is a server by address again, never left on
+		// Anthropic's API.
+		if p.Kind == provider.KindOpenAI || p.Kind == provider.KindAnthropic {
+			p.Preset, p.Kind = provider.ServerAt(p.Preset, p.BaseURL)
+		}
+		// Anthropic's API saved as http is reached over https: its key is
+		// never sent in plain text.
+		p.BaseURL = provider.SecureAddress(p.BaseURL)
 	}
 }
 

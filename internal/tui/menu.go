@@ -5,9 +5,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
-
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 )
 
@@ -62,19 +59,20 @@ var menuGroups = map[string]string{"WORK": "Work", "YOURS": "Your commands", "SE
 func menuNameWidth(items []menuItem) int {
 	w := 0
 	for _, it := range items {
-		w = max(w, lipgloss.Width("/"+it.Name)+2)
+		w = max(w, cellWidth("/"+drawableLine(it.Name))+2)
 	}
 	return min(w, 24)
 }
 
 // menuName is "/name" padded (or cut) to w cells, two spaces at least
-// before what comes after it.
+// before what comes after it. A name is a file's name, of a command or a
+// skill, and is made safe to draw.
 func menuName(name string, w int) string {
-	n := "/" + name
-	if lipgloss.Width(n) > w-2 {
-		n = ansi.Truncate(n, w-2, "…")
+	n := "/" + drawableLine(name)
+	if cellWidth(n) > w-2 {
+		n = cutTo(n, w-2, "…")
 	}
-	return n + strings.Repeat(" ", max(w-lipgloss.Width(n), 2))
+	return n + strings.Repeat(" ", max(w-cellWidth(n), 2))
 }
 
 func (m *model) menuItems() []menuItem {
@@ -96,7 +94,7 @@ func (m *model) menuItems() []menuItem {
 				if !own {
 					group = "YOURS"
 				}
-				out = append(out, menuItem{c.Name, c.Description, group})
+				out = append(out, menuItem{c.Name, drawableLine(c.Description), group})
 			}
 		}
 	}
@@ -109,7 +107,7 @@ func (m *model) menuItems() []menuItem {
 		if m.o.Ext != nil {
 			for _, sk := range m.o.Ext.Skills.List() {
 				if name := "skill:" + sk.Name; strings.HasPrefix(name, q) {
-					out = append(out, menuItem{name, sk.Description, "SKILL"})
+					out = append(out, menuItem{name, drawableLine(sk.Description), "SKILL"})
 				}
 			}
 		}
@@ -247,6 +245,6 @@ func (m *model) viewMenu(items []menuItem) string {
 			hint += " · a " + c.Agent + " with a fresh context"
 		}
 	}
-	b.WriteString(pad + lead + sDim.Render(truncate(hint, band-len(lead))))
+	b.WriteString(pad + lead + sDim.Render(truncate(drawableLine(hint), band-len(lead)))) // a command's usage and agent come from its file
 	return b.String()
 }

@@ -9,7 +9,6 @@ import (
 // can, it asks for one. A wrong action names every action there is.
 func TestWorkflowAdvanceWithoutAPhase(t *testing.T) {
 	env := newEnv(t)
-	env.AutoApprove = true
 	env.Checks = []string{"true"}
 	wf := WorkflowTool{}
 	startBuild(t, env, map[string]any{"goal": "g"})

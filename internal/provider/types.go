@@ -1,7 +1,8 @@
 // Package provider talks to model servers. The main path is any
 // OpenAI-compatible server (dgpp, llama.cpp, vLLM, SGLang, Ollama, LM Studio,
 // OpenAI itself). Qwen3.8 tool calls are read in their native XML form when a
-// server returns them as plain text.
+// server returns them as plain text. Anthropic is reached through its own
+// Messages API (anthropic.go).
 package provider
 
 import (
@@ -18,7 +19,81 @@ type Message struct {
 	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID       string     `json:"tool_call_id,omitempty"`
 	Name             string     `json:"name,omitempty"`
+	// Blocks is an assistant reply from a server that signs its reasoning
+	// (Anthropic), piece by piece in the order it came, so it goes back
+	// exactly as it was given. Kyro's own fields above stay the reply's text
+	// and calls; Blocks adds the signed reasoning and where it sat.
+	Blocks []Block `json:"blocks,omitempty"`
 }
+
+// Block is one piece of a reply whose reasoning is signed.
+type Block struct {
+	Type      string `json:"type"`                // BlockThinking, BlockRedacted, BlockText or BlockToolUse
+	Text      string `json:"text,omitempty"`      // the reasoning or the text, as it came (it may be empty)
+	Signature string `json:"signature,omitempty"` // a thinking block's signature
+	Data      string `json:"data,omitempty"`      // a redacted thinking block's sealed reasoning
+	ID        string `json:"id,omitempty"`        // a tool call: its id in ToolCalls
+}
+
+// Block types.
+const (
+	BlockThinking = "thinking"
+	BlockRedacted = "redacted_thinking"
+	BlockText     = "text"
+	BlockToolUse  = "tool_use"
+)
+
+// HasThinking reports whether blocks hold signed reasoning.
+func HasThinking(blocks []Block) bool {
+	for _, b := range blocks {
+		if b.Type == BlockThinking || b.Type == BlockRedacted {
+			return true
+		}
+	}
+	return false
+}
+
+// DropThinking returns msgs with the signed reasoning taken out of every
+// reply. The text and the calls stay. msgs itself is not changed.
+func DropThinking(msgs []Message) []Message {
+	var out []Message
+	for i := range msgs {
+		if !HasThinking(msgs[i].Blocks) {
+			continue
+		}
+		if out == nil {
+			out = append([]Message(nil), msgs...)
+		}
+		out[i].Blocks = nil
+	}
+	if out == nil {
+		return msgs
+	}
+	return out
+}
+
+// NoteOpen and NoteClose wrap the notes Kyro adds at the end of a message for
+// the model (guidance, what the user wrote during a turn, hook context): they
+// are not part of what the user typed or what a tool returned. A note starts
+// a paragraph of its own ("\n\n" + NoteOpen).
+const (
+	NoteOpen  = "<system-reminder>"
+	NoteClose = "</system-reminder>"
+)
+
+// NoteStart is where the notes Kyro added at the end of s begin (-1 when
+// there are none).
+func NoteStart(s string) int { return strings.Index(s, "\n\n"+NoteOpen) }
+
+// SignsReasoning reports whether the server signs its reasoning
+// (Anthropic): a conversation must then go back exactly as it was sent,
+// pictures and notes included, or the reasoning in it is refused.
+func (c *Client) SignsReasoning() bool { return c != nil && c.Kind == KindAnthropic }
+
+// TextCalls reports whether the server may write a tool call as text in its
+// reply (Qwen's XML, read after the reply). Anthropic's calls always come as
+// tool_use blocks, so a tag in its words is only words.
+func (c *Client) TextCalls() bool { return c == nil || c.Kind != KindAnthropic }
 
 // Part is one item of a multi-part message (text or image).
 type Part struct {
@@ -123,7 +198,7 @@ type Result struct {
 	Reasoning    string
 	ToolCalls    []ToolCall
 	Usage        Usage
-	FinishReason string
+	FinishReason string        // stop, tool_calls, length (the reply's cap), context (the window filled), pause_turn, refusal
 	TTFT         time.Duration // time to first token
 	Behind       bool          // other calls were running on the server as it went out (see Start.Busy)
 	GenTime      time.Duration // first token to last token
@@ -137,6 +212,16 @@ type Result struct {
 	LastTurn bool
 	Retries  int  // new tries after drops
 	Resumed  bool // the reply was picked up again after a drop
+	// Blocks is the reply piece by piece, with its signed reasoning (see
+	// Message.Blocks); nil from a server that does not sign it.
+	Blocks []Block
+	// Refusal says in one line why the server declined to answer (finish
+	// reason "refusal"); the reply was dropped.
+	Refusal string
+	// DroppedThinking: the server no longer accepted the signed reasoning
+	// of earlier replies (the conversation before them changed), so this
+	// call was sent again without any of it.
+	DroppedThinking bool
 }
 
 // ModelInfo is what a server reports about a model.
@@ -150,6 +235,11 @@ type ModelInfo struct {
 	ReasoningSeparate bool
 	OwnedBy           string
 	MaxOutput         int // largest reply the server allows, if it says
+	// AdaptiveThinking: the model decides how much to think (Anthropic's
+	// adaptive thinking). ThinkingOff is how its thinking is turned off
+	// ("disabled", "between_tools"), "" when it cannot be.
+	AdaptiveThinking bool
+	ThinkingOff      string
 }
 
 // Summary describes what the server reported, for setup and /model.

@@ -9,7 +9,6 @@ import (
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 )
 
@@ -27,7 +26,7 @@ var keyActions = []keyAction{
 	{"editor", "ctrl+g", "write the message in your own editor"},
 	{"thinking", "ctrl+t", "show or hide the last thinking in full"},
 	{"output", "ctrl+o", "tool outputs in full (newest first; ← → for others)"},
-	{"redraw", "ctrl+l", "redraw the screen"},
+	{"redraw", "ctrl+l", "redraw the whole screen at once"},
 	{"mode", "shift+tab", "cycle Ask, Auto and Bypass"},
 	{"paste_image", "ctrl+v", "attach a picture from the clipboard"},
 	{"take_back", "alt+up", "take back what Kyro has not read yet"},
@@ -142,7 +141,7 @@ func (m *model) cmdHotkeys() tea.Cmd {
 			k = sDim.Render("none")
 		}
 		r := row{lead: fmt.Sprintf("  %-*s %s", nameW, a.name, k), what: what, note: note}
-		if kw := lipgloss.Width(k); kw+2 <= keyW { // by what shows, colours aside
+		if kw := cellWidth(k); kw+2 <= keyW { // by what shows, colours aside
 			r.lead += strings.Repeat(" ", keyW-kw)
 		} else {
 			r.above, r.lead = r.lead, strings.Repeat(" ", col)
@@ -153,7 +152,7 @@ func (m *model) cmdHotkeys() tea.Cmd {
 	return m.emit(func(w int) string {
 		var b strings.Builder
 		b.WriteString("  " + sBold.Render("Keys") + sDim.Render(where))
-		if 6+lipgloss.Width(where+example) > w { // the example whole on a row of its own, under "change"
+		if 6+cellWidth(where+example) > w { // the example whole on a row of its own, under "change"
 			b.WriteString("\n         ")
 		}
 		b.WriteString(sDim.Render(example) + "\n")

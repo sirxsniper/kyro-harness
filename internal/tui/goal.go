@@ -7,11 +7,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
-	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -28,10 +25,16 @@ func goalSet(g *tools.Goal) bool {
 	return g != nil && (g.Status == "agreeing" || g.Status == "active" || g.Status == "paused" || g.Status == "blocked")
 }
 
+// goalNow is the agent's goal ready to draw (nil: none). The criteria, why
+// it stopped and what was tried are the model's words.
+func (m *model) goalNow() *tools.Goal {
+	return drawableGoal(m.a.State().GoalSnapshot())
+}
+
 // cmdGoal runs /goal's own commands. It returns handled false for a goal's
 // words, which go to the /goal command as they are.
 func (m *model) cmdGoal(args string) (tea.Cmd, bool) {
-	g := m.a.State().GoalSnapshot()
+	g := m.goalNow()
 	word, isWord := agent.GoalWord(args)
 	if strings.TrimSpace(args) == "" {
 		if !goalSet(g) {
@@ -115,10 +118,7 @@ func (m *model) newGoal(g *tools.Goal, args string) (tea.Cmd, bool) {
 	if c == nil || g == nil || g.Status != "active" && g.Status != "paused" && g.Status != "blocked" {
 		return nil, false // set, or one that is over replaced, by the command
 	}
-	if m.a.Mode() == permission.Full {
-		return tea.Sequence(m.say("Replaced the goal: "+tools.FullStop(g.Words()), "info"), m.startCommand(c, args)), true
-	}
-	m.pick = &picker{title: "A goal is set already: " + tools.FullStop(truncate(g.Words(), 80)) + " Replace it with this one?", items: []pickItem{
+	m.pick = &picker{title: "A goal is set already: " + tools.FullStop(truncate(drawableLine(g.Words()), 80)) + " Replace it with this one?", items: []pickItem{
 		{Label: "Replace it", Detail: "the current goal and its workflow stop; the files stay as they are", Value: true},
 		{Label: "Keep the current goal", Value: false},
 	}, onPick: func(it pickItem) tea.Cmd {
@@ -274,7 +274,7 @@ func (m *model) goalStatusBlock(g *tools.Goal) block {
 // goalShown is the goal the sidebar and the status bar show: one still set,
 // or one that ended since the user last wrote.
 func (m *model) goalShown() *tools.Goal {
-	g := m.a.State().GoalSnapshot()
+	g := m.goalNow()
 	switch {
 	case goalSet(g):
 		return g
@@ -302,7 +302,7 @@ func (m *model) sideGoal(g *tools.Goal, inner int) []string {
 	lines := []string{spread(sAccent.Bold(true).Render("GOAL"), right, inner)}
 	text := wrapHang(sWhite.Bold(true).Render(plainText(g.Text)), inner, 0)
 	if len(text) > 2 { // two lines, the second cut to say there is more
-		text = append(text[:1], ansi.Truncate(text[1], inner-1, "")+sWhite.Bold(true).Render("…"))
+		text = append(text[:1], cutTo(text[1], inner-1, "")+sWhite.Bold(true).Render("…"))
 	}
 	lines = append(lines, text...)
 	for i, c := range g.Criteria {
@@ -324,7 +324,7 @@ func (m *model) sideGoal(g *tools.Goal, inner int) []string {
 		// Why, on two lines at most, under its mark.
 		rows := wrapHang("■ "+why+": "+tools.Clause(g.Why), inner, 2)
 		if len(rows) > 2 {
-			rows = append(rows[:1], ansi.Truncate(rows[1], inner-1, "")+"…")
+			rows = append(rows[:1], cutTo(rows[1], inner-1, "")+"…")
 		}
 		for _, r := range rows {
 			lines = append(lines, sWarn.Render(r))
@@ -360,7 +360,7 @@ func goalRow(c tools.Criterion, gap, when string, w int) []string {
 	if when != "" {
 		tail += gap + sFaint.Render(when)
 	}
-	if row := goalMark(c) + " " + sWhite.Render(c.Check) + gap + tail; lipgloss.Width(row) <= w {
+	if row := goalMark(c) + " " + sWhite.Render(c.Check) + gap + tail; cellWidth(row) <= w {
 		return []string{row}
 	}
 	var lines []string
@@ -371,7 +371,7 @@ func goalRow(c tools.Criterion, gap, when string, w int) []string {
 		}
 		lines = append(lines, lead+sWhite.Render(l))
 	}
-	if lipgloss.Width(tail) <= w-2 {
+	if cellWidth(tail) <= w-2 {
 		return append(lines, "  "+tail)
 	}
 	for _, l := range wrapHang(c.Proves, w-2, 0) {
@@ -379,7 +379,7 @@ func goalRow(c tools.Criterion, gap, when string, w int) []string {
 	}
 	switch last := len(lines) - 1; {
 	case when == "":
-	case lipgloss.Width(lines[last]+gap+when) <= w:
+	case cellWidth(lines[last]+gap+when) <= w:
 		lines[last] += gap + sFaint.Render(when)
 	default:
 		lines = append(lines, "  "+sFaint.Render(when))

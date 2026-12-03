@@ -94,16 +94,6 @@ func TestWaitingShowsOnTheWorkingLine(t *testing.T) {
 	}
 }
 
-func TestBypassCheckChangeShowsAsADiff(t *testing.T) {
-	out := ansi.Strip(renderToolEnd(agent.Event{Kind: agent.EvToolEnd, Tool: "workflow", Summary: "checks",
-		Display: "checks changed without asking (Bypass) · a typo in the pattern", Diff: "-1 grep -q nothere x\n+1 grep -q there x"}, 100, false))
-	for _, want := range []string{"changed without asking (Bypass) · a typo in the pattern", "1 − grep -q nothere x", "1 + grep -q there x"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("%q missing:\n%s", want, out)
-		}
-	}
-}
-
 func TestToolCallBeingWrittenShows(t *testing.T) {
 	m := thinkingModel(t)
 	m.running = true
@@ -189,5 +179,25 @@ func TestNeverTwoBlankLinesBeforeTheClosingLines(t *testing.T) {
 	got := strings.Join(printedText(m), "\n")
 	if strings.Contains(got, "pass.\n\n\n") {
 		t.Fatalf("two blank lines:\n%q", got)
+	}
+}
+
+// A refused reply: what was not drawn yet of it is dropped, and the next
+// reply starts clean.
+func TestRefusedReplyRestIsDropped(t *testing.T) {
+	m := thinkingModel(t)
+	m.markTurn()
+	start := len(m.printed)
+	m.onEvent(agent.Event{Kind: agent.EvText, Text: "Here is how to build the exploit: step one"})
+	m.onEvent(agent.Event{Kind: agent.EvReplyDone, Refusal: "The model declined to answer (cyber): Declined."})
+	m.onEvent(agent.Event{Kind: agent.EvText, Text: "Something else.\n"})
+	m.onEvent(agent.Event{Kind: agent.EvReplyDone})
+	var lines []string
+	for _, b := range m.printed[start:] {
+		lines = append(lines, strings.TrimSpace(ansi.Strip(b(m.width))))
+	}
+	got := strings.Join(lines, "|")
+	if strings.Contains(got, "exploit") || !strings.Contains(got, "Something else.") {
+		t.Fatalf("printed: %q", got)
 	}
 }

@@ -160,8 +160,9 @@ func exit(err error) {
 
 // exitCode ends kyro with a code of its own once everything is cleaned up:
 // 2 when the project's checks fail, 3 when the server refused the run for
-// the weekly limit, 4 when a goal the run worked on is not met. reported is
-// set when the error is already in the output (the JSON result says it).
+// the weekly limit, 4 when a goal the run worked on is not met, 5 when the
+// model declined to answer. reported is set when the error is already in the
+// output (the JSON result says it).
 type exitCode struct {
 	code     int
 	err      error
@@ -247,7 +248,7 @@ Usage:
   kyro -p "task" --output stream-json   its events as JSON lines while it runs
   kyro --rpc                     JSON commands on stdin, events on stdout (for editors)
   kyro sessions           list the sessions in this folder
-  kyro --mode auto|bypass start in another permission mode (bypass never asks)
+  kyro --mode auto|bypass start in another permission mode (bypass runs commands and changes files without asking)
   kyro --model name       use another model (provider/model or model)
   kyro setup              connect a model server
   kyro update             install the latest version
@@ -614,8 +615,8 @@ func run() error {
 			}
 			return reopenedLine(title, len(msgs), r), nil
 		},
-		TestServer: func(ctx context.Context, base, key string) ([]provider.ModelInfo, error) {
-			return provider.New(base, key).Models(ctx)
+		TestServer: func(ctx context.Context, kind, base, key string) ([]provider.ModelInfo, error) {
+			return provider.NewKind(kind, base, key).Models(ctx)
 		},
 		SaveAgents: func(n int) {
 			s.SetSubagents(n)
@@ -650,7 +651,8 @@ func parseModelFlag(v string, s *config.Settings) config.ModelRef {
 }
 
 func clientFor(p config.Provider, s *config.Settings) *provider.Client {
-	c := provider.New(p.BaseURL, config.GetKey(p.KeyName, p.KeyEnv))
+	key, _ := p.Key()
+	c := provider.NewKind(p.Kind, p.BaseURL, key)
 	c.IdleTimeout = time.Duration(s.IdleTimeoutSec) * time.Second
 	return c
 }
@@ -686,7 +688,9 @@ func connectModel(s *config.Settings, ref config.ModelRef) (agent.Model, error) 
 			return agent.Model{}, fmt.Errorf("%s has no model %q; it has: %s", p.Name, ref.Model, strings.Join(ids, ", "))
 		}
 	}
-	c.SendReasoning = info.ReasoningSeparate || strings.Contains(strings.ToLower(info.ID), "qwen")
+	// Reasoning goes back as reasoning_content to an OpenAI-compatible server
+	// only; Anthropic's signed thinking goes back in its own blocks.
+	c.SendReasoning = c.Kind != provider.KindAnthropic && (info.ReasoningSeparate || strings.Contains(strings.ToLower(info.ID), "qwen"))
 	return agent.Model{Provider: p.Name, Client: c, Info: info}, nil
 }
 
@@ -732,6 +736,8 @@ func connections(ctx context.Context, s *config.Settings, w *web.Client) []tui.C
 		kind := "OpenAI-compatible"
 		if pre, ok := provider.PresetByID(p.Preset); ok && p.Preset != provider.CustomPreset.ID {
 			kind = pre.Name
+		} else if p.Kind == provider.KindAnthropic {
+			kind = "Anthropic"
 		}
 		row := tui.ConnRow{Name: p.Name, Kind: kind, Address: p.BaseURL, Account: keyState(p)}
 		if d, err := c.Ping(ctx); err == nil {
@@ -765,10 +771,13 @@ func connections(ctx context.Context, s *config.Settings, w *web.Client) []tui.C
 
 // keyState says which key a server uses, masked, or which one is missing.
 func keyState(p config.Provider) string {
-	if k := config.GetKey(p.KeyName, p.KeyEnv); k != "" {
+	k, held := p.Key()
+	if k != "" {
 		return "key " + config.Mask(k)
 	}
 	switch {
+	case held != "":
+		return "no key: $" + held + " is not sent in plain text to a host off the local network; set a key for this server under Servers and keys"
 	case p.KeyEnv != "":
 		return "no key: " + p.KeyEnv + " is not set"
 	case p.KeyName != "":

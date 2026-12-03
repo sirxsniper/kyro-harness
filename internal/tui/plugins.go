@@ -111,24 +111,26 @@ func (m *model) pluginsView(w int) string {
 		if p.Problem != "" {
 			dot = sBad.Render("✗")
 		}
-		head := dot + " " + sAccent.Render(p.Name)
+		// What a plugin's manifest, files and folder say is made safe to
+		// draw.
+		head := dot + " " + sAccent.Render(drawableLine(p.Name))
 		if p.Version != "" {
-			head += " " + sDim.Render(p.Version)
+			head += " " + sDim.Render(drawableLine(p.Version))
 		}
 		b.WriteString(head + sDim.Render(" · "+p.Scope+" · ") + m.pluginState(p) + "\n")
 		if p.Problem != "" {
-			b.WriteString("  " + sBad.Render(truncate(p.Problem, w-2)) + "\n")
+			b.WriteString("  " + sBad.Render(truncate(drawableLine(p.Problem), w-2)) + "\n")
 		} else if p.Description != "" {
-			b.WriteString("  " + truncate(p.Description, w-2) + "\n")
+			b.WriteString("  " + truncate(drawableLine(p.Description), w-2) + "\n")
 		}
-		b.WriteString("  " + sDim.Render(truncate(tildify(p.Dir), w-2)) + "\n")
+		b.WriteString("  " + sDim.Render(truncate(drawableLine(tildify(p.Dir)), w-2)) + "\n")
 		if p.Problem != "" {
 			b.WriteString("\n")
 			continue
 		}
 		var names []string
 		for _, sk := range p.Skills {
-			names = append(names, sk.Name+used(p, skillFrom[strings.ToLower(sk.Name)]))
+			names = append(names, drawableLine(sk.Name)+used(p, skillFrom[strings.ToLower(sk.Name)]))
 		}
 		if len(names) > 0 {
 			row("skills", strings.Join(names, ", "))
@@ -140,19 +142,19 @@ func (m *model) pluginsView(w int) string {
 				from = c2.Source
 			}
 			if hidesScreenCommand(c) {
-				names = append(names, "/"+c.Name+sDim.Render(" (Kyro's own is used)"))
+				names = append(names, "/"+drawableLine(c.Name)+sDim.Render(" (Kyro's own is used)"))
 				continue
 			}
-			names = append(names, "/"+c.Name+used(p, from))
+			names = append(names, "/"+drawableLine(c.Name)+used(p, from))
 		}
 		if len(names) > 0 {
 			row("commands", strings.Join(names, ", "))
 		}
 		for _, h := range pluginHookLines(p.Hooks) {
-			row("hook", truncate(h, max(w-12, 20)))
+			row("hook", truncate(drawableLine(h), max(w-12, 20)))
 		}
 		for _, name := range sortedNames(p.MCPServers) {
-			text := name + ": " + serverTarget(p.MCPServers[name])
+			text := drawableLine(name + ": " + serverTarget(p.MCPServers[name]))
 			for _, s := range servers {
 				if s.Name != name || !p.Active() {
 					continue
@@ -163,7 +165,7 @@ func (m *model) pluginsView(w int) string {
 				case s.State == ext.StateConnected:
 					text += sOK.Render(fmt.Sprintf(" · %d tools", len(s.Tools)))
 				case s.State == ext.StateFailed:
-					text += sBad.Render(" · failed: " + s.Err)
+					text += sBad.Render(" · failed: " + drawableLine(s.Err))
 				default:
 					text += sDim.Render(" · " + s.State)
 				}
@@ -172,13 +174,13 @@ func (m *model) pluginsView(w int) string {
 		}
 		names = nil
 		for _, t := range p.Themes {
-			names = append(names, strings.TrimSuffix(filepath.Base(t), ".json"))
+			names = append(names, drawableLine(strings.TrimSuffix(filepath.Base(t), ".json")))
 		}
 		if len(names) > 0 {
 			row("themes", strings.Join(names, ", "))
 		}
 		for _, warn := range p.Warnings {
-			b.WriteString("  " + sWarn.Render("! ") + sDim.Render(truncate(warn, w-4)) + "\n")
+			b.WriteString("  " + sWarn.Render("! ") + sDim.Render(truncate(drawableLine(warn), w-4)) + "\n")
 		}
 		b.WriteString("\n")
 	}

@@ -208,6 +208,7 @@ func TestStatedLimit(t *testing.T) {
 		"the request exceeds the available context size (16384 tokens), try increasing it": 16384,
 		"input too long: n_ctx_slot = 32768":                                               32768,
 		"prompt is too long: 210000 tokens > 200000":                                       0,
+		"prompt is too long: 1000123 tokens > 1000000 maximum":                             1000000,
 		"connection refused": 0,
 	}
 	for msg, want := range cases {

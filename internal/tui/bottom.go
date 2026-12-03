@@ -5,9 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
-
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 )
@@ -80,8 +77,8 @@ func (m *model) bottomArea() string {
 		// as every box is; the text, after the padding and "› ", is
 		// width-8 wide.
 		bw := max(m.width-4, 22)
-		box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).Padding(0, 1).Width(bw).MarginLeft(1)
-		b.WriteString(box.Render(sAccent.Bold(true).Render("› ")+fitRows(m.ta.View(), bw-4)) + "\n")
+		box := boxLook{border: border, width: bw, padX: 1, margin: 1, from: 1}
+		b.WriteString(box.draw(sAccent.Bold(true).Render("› ")+m.inputText(bw-4)) + "\n")
 		if m.mentionShown() {
 			b.WriteString(m.viewMention() + "\n")
 		} else if items := m.menuItems(); len(items) > 0 {
@@ -90,18 +87,6 @@ func (m *model) bottomArea() string {
 	}
 	b.WriteString(m.cachedStatus())
 	return b.String()
-}
-
-// fitRows cuts each row of a block to w cells, so a block a little wider
-// than its box never wraps inside it.
-func fitRows(block string, w int) string {
-	rows := strings.Split(block, "\n")
-	for i, r := range rows {
-		if ansi.StringWidth(r) > w {
-			rows[i] = ansi.Truncate(r, w, "")
-		}
-	}
-	return strings.Join(rows, "\n")
 }
 
 // planReviewer is the reviewer going through a plan while the main agent

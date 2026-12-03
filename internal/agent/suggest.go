@@ -3,6 +3,8 @@ package agent
 import (
 	"regexp"
 	"strings"
+
+	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
 // A reply that ends the turn may end with <next>…</next>: the message the
@@ -24,6 +26,45 @@ func takeNext(content string) (string, string) {
 		s = ""
 	}
 	return s, strings.TrimSpace(reNext.ReplaceAllString(content, ""))
+}
+
+// takeReplyNext takes the suggestion out of a reply, as takeNext does, and
+// returns it. With signed reasoning the text in front of a thinking block
+// goes back to the server exactly as it came, or the reasoning after it is
+// refused: the suggestion is then taken out only of the reply's last text
+// block, when no thinking follows it. One written anywhere else stays in the
+// reply (it was kept off the screen as it streamed) and is still offered.
+func takeReplyNext(res *provider.Result) string {
+	if !provider.HasThinking(res.Blocks) {
+		sug, rest := takeNext(res.Content)
+		res.Content = rest
+		return sug
+	}
+	sug, _ := takeNext(res.Content)
+	last := -1
+	for i, b := range res.Blocks {
+		switch b.Type {
+		case provider.BlockText:
+			if strings.TrimSpace(b.Text) != "" {
+				last = i
+			}
+		case provider.BlockThinking, provider.BlockRedacted:
+			last = -1
+		}
+	}
+	if last < 0 {
+		return sug
+	}
+	// The reply's text ends with its last block's.
+	body := strings.TrimRight(res.Content, " \t\r\n")
+	tail := strings.TrimRight(res.Blocks[last].Text, " \t\r\n")
+	if !strings.HasSuffix(body, tail) {
+		return sug
+	}
+	if _, kept := takeNext(tail); kept != tail {
+		res.Content = strings.TrimSpace(body[:len(body)-len(tail)] + kept)
+	}
+	return sug
 }
 
 // nextGate keeps a suggestion out of the reply as it streams to the screen.

@@ -142,7 +142,7 @@ func TestHeadlessGoalExitCodes(t *testing.T) {
 		}
 		task := runTask(context.Background(), a, cfg.Commands, c.prompt)
 		g := a.State().GoalSnapshot()
-		if code, _ := exitStatus(runEnd(a, "", task.goal)); code != 4 || task.err != nil || g == nil || g.Status != "paused" || g.Why != "it used its one automatic turn" {
+		if code, _ := exitStatus(runEnd(a, "", "", task.goal)); code != 4 || task.err != nil || g == nil || g.Status != "paused" || g.Why != "it used its one automatic turn" {
 			t.Errorf("%s: code %d, %+v, %+v", c.prompt, code, task, g)
 		}
 	}
@@ -250,7 +250,7 @@ func TestHeadlessGoalWordsDoNotEndWithFour(t *testing.T) {
 		a.State().StartGoal("a.txt exists")
 		a.State().AgreeGoal("", []tools.Criterion{{Check: "test -f a.txt", Proves: "a.txt is there"}})
 		task := runTask(context.Background(), a, cfg.Commands, prompt)
-		if code, _ := exitStatus(runEnd(a, "", task.goal)); code != 0 || task.err != nil || task.reply == "" {
+		if code, _ := exitStatus(runEnd(a, "", "", task.goal)); code != 0 || task.err != nil || task.reply == "" {
 			t.Errorf("%s: code %d, %+v", prompt, code, task)
 		}
 	}

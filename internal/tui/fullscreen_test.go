@@ -162,3 +162,30 @@ func TestFullWindowSidebar(t *testing.T) {
 		t.Fatalf("narrow: no sidebar, the tasks above the input:\n%s", nv)
 	}
 }
+
+// The header's and the bottom area's rows are fitted to the window as
+// fitRow fits them: kept from the frame before while they stay the same,
+// fitted again where they change and when the window does.
+func TestFittedRowsKeptBetweenFrames(t *testing.T) {
+	var f fitted
+	long := strings.Repeat("─", 30) + " 漢字 👍🏽"
+	check := func(rows []string, w int) {
+		t.Helper()
+		got := f.rows(rows, w)
+		if len(got) != len(rows) {
+			t.Fatalf("%d rows for %d", len(got), len(rows))
+		}
+		for i, r := range rows {
+			if want := fitRow(r, w); got[i] != want {
+				t.Fatalf("row %d at %d cells: %q, want %q", i, w, got[i], want)
+			}
+		}
+	}
+	rows := []string{"short", long, "two\nlines"}
+	check(rows, 20)
+	check(rows, 20)
+	check(rows, 40)
+	check(rows, 20)
+	check([]string{"short", "changed " + long, "two\nlines", "one more"}, 20)
+	check([]string{long}, 20)
+}

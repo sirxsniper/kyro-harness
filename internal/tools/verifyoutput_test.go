@@ -72,7 +72,6 @@ func TestChecksMustBeAList(t *testing.T) {
 	}
 
 	env = newEnv(t)
-	env.AutoApprove = true
 	wf := WorkflowTool{}
 	r := run(t, env, wf, map[string]any{"action": "start", "goal": "g", "checks": "go test ./..."})
 	if !r.IsError || !strings.Contains(r.Content, "checks must be a list") || env.State.WorkflowActive() {
@@ -94,7 +93,6 @@ func TestChangedCheckScriptGitHint(t *testing.T) {
 	setup := func(t *testing.T, repo bool, commit string) *Env {
 		t.Helper()
 		env := newEnv(t)
-		env.AutoApprove = true
 		if repo {
 			gitIn(t, env.Root, "init", "-q")
 			gitIn(t, env.Root, "config", "core.autocrlf", "false") // line ends as written, whatever the user's own git config says

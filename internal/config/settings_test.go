@@ -165,3 +165,91 @@ func TestBypassIsNeverTheSavedMode(t *testing.T) {
 		t.Fatal("Save must not change the mode the session uses")
 	}
 }
+
+// A server saved before Anthropic had its own kind (the Anthropic preset, or
+// an address on api.anthropic.com, as OpenAI-compatible) is moved to kind
+// anthropic when the settings load; the others keep theirs.
+func TestOldAnthropicServerMovesToItsKind(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	old := `{"providers":[
+ {"name":"anthropic","kind":"openai","base_url":"https://api.anthropic.com/v1","key_name":"anthropic","preset":"anthropic"},
+ {"name":"claude","kind":"openai","base_url":"https://api.anthropic.com/v1","preset":"custom"},
+ {"name":"plain","kind":"openai","base_url":"http://api.anthropic.com/v1","preset":"custom"},
+ {"name":"spark","kind":"openai","base_url":"http://10.0.0.20:8888/v1","preset":"llamacpp"},
+ {"name":"old","base_url":"http://10.0.0.21:8080/v1"}
+]}`
+	if err := os.MkdirAll(Path(""), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(SettingsPath(), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"anthropic": "anthropic", "claude": "anthropic", "plain": "anthropic", "spark": "openai", "old": "openai"}
+	for name, kind := range want {
+		if p, _ := s.Provider(name); p.Kind != kind {
+			t.Errorf("%s: kind %q, want %q", name, p.Kind, kind)
+		}
+	}
+	if p, _ := s.Provider("anthropic"); p.KeyName != "anthropic" || p.BaseURL != "https://api.anthropic.com/v1" {
+		t.Errorf("the rest of the server is kept: %+v", p)
+	}
+	// Anthropic's API saved with http is reached over https; a local
+	// server keeps its http.
+	if p, _ := s.Provider("plain"); p.BaseURL != "https://api.anthropic.com/v1" {
+		t.Errorf("Anthropic over http: %+v", p)
+	}
+	if p, _ := s.Provider("spark"); p.BaseURL != "http://10.0.0.20:8888/v1" {
+		t.Errorf("a local server: %+v", p)
+	}
+}
+
+// The kind follows the address both ways when the settings load. A server
+// moved off api.anthropic.com is a server by address on the OpenAI
+// chat completions API again, even one saved with Anthropic's preset; one
+// moved onto it is Anthropic's. A server whose address was changed the way
+// an earlier version's settings editor did it (address only) is set right
+// at the next start.
+func TestMovedServerKindFollowsItsAddress(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	old := `{"providers":[
+ {"name":"claude","kind":"anthropic","base_url":"http://192.168.1.20:8080/v1","preset":"custom"},
+ {"name":"anthropic","kind":"anthropic","base_url":"http://192.168.1.21:8080/v1","preset":"anthropic"},
+ {"name":"lan","kind":"openai","base_url":"https://api.anthropic.com/v1","preset":"llamacpp"},
+ {"name":"plain","kind":"openai","base_url":"https://api.anthropic.com/v1","preset":"custom"}
+]}`
+	if err := os.MkdirAll(Path(""), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(SettingsPath(), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"claude": "openai custom", "anthropic": "openai custom", "lan": "anthropic anthropic", "plain": "anthropic anthropic"}
+	for name, w := range want {
+		if p, _ := s.Provider(name); p.Kind+" "+p.Preset != w {
+			t.Errorf("%s: %q %q, want %s", name, p.Kind, p.Preset, w)
+		}
+	}
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The address alone changed, as the settings editor once did it.
+	p, _ := s.Provider("plain")
+	p.BaseURL = "http://192.168.1.22:8080/v1"
+	s.UpsertProvider(p)
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	s, _ = Load()
+	if p, _ := s.Provider("plain"); p.Kind != "openai" || p.Preset != "custom" || p.BaseURL != "http://192.168.1.22:8080/v1" {
+		t.Errorf("moved off Anthropic: %+v", p)
+	}
+}

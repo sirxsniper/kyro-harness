@@ -70,7 +70,11 @@ func Run(b *Bridge, o Options) error {
 	prepareTerminal() // before any style is built: some ask the terminal themselves
 	m := newModel(o)
 	m.bridge = b
-	p := tea.NewProgram(m, tea.WithReportFocus()) // alerts stay quiet while you look
+	opts := []tea.ProgramOption{tea.WithReportFocus()} // alerts stay quiet while you look
+	if terminalSyncs() {
+		opts = append(opts, tea.WithSyncOutput()) // frames drawn whole: a frame drawn in full never flickers
+	}
+	p := tea.NewProgram(m, opts...)
 	b.p = p
 	done := make(chan struct{})
 	go func() {
@@ -106,6 +110,7 @@ func Run(b *Bridge, o Options) error {
 		}
 	}()
 	_, err := p.Run()
+	screenProgram.Store(nil)
 	close(done)
 	m.endBench()
 	if err == nil {

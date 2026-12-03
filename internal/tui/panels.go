@@ -21,7 +21,7 @@ func withBG(line string, bg lipgloss.TerminalColor, width int) string {
 		return line
 	}
 	on := probe[:i]
-	pad := max(width-lipgloss.Width(line), 0)
+	pad := max(width-cellWidth(line), 0)
 	return on + strings.ReplaceAll(line, "\x1b[0m", "\x1b[0m"+on) + strings.Repeat(" ", pad) + "\x1b[0m"
 }
 
@@ -29,8 +29,7 @@ func withBG(line string, bg lipgloss.TerminalColor, width int) string {
 // frame's left edge (column 1) to its right edge (width-2). The lines are
 // width-6 wide.
 func panel(lines []string, width int) string {
-	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine).Padding(0, 1).Width(max(width-4, 20)).MarginLeft(1)
-	return box.Render(strings.Join(lines, "\n"))
+	return boxLook{border: cLine, width: max(width-4, 20), padX: 1, margin: 1, from: 1}.draw(strings.Join(lines, "\n"))
 }
 
 // span formats a duration the way every time on the screen is written.
@@ -48,6 +47,7 @@ func progress(done, total, cells int) string {
 // flowPanel is the pinned task list or workflow, above the input.
 func (m *model) flowPanel() string {
 	todos, wf := m.a.State().Snapshot()
+	todos = drawableTodos(todos)
 	var parts []string
 	if wf != nil && wf.Phase != "done" {
 		parts = append(parts, m.workflowPanel(wf))
@@ -191,7 +191,7 @@ func (m *model) tasksPanelLines(todos []tools.Todo, inner int) []string {
 				}
 				right += span(time.Since(t.Started))
 			}
-			row := spread(sAccent.Bold(true).Render("◐")+"  "+sWhite.Bold(true).Render(truncate(t.Content, inner-lipgloss.Width(right)-6)), sLight.Render(right), inner)
+			row := spread(sAccent.Bold(true).Render("◐")+"  "+sWhite.Bold(true).Render(truncate(t.Content, inner-cellWidth(right)-6)), sLight.Render(right), inner)
 			lines = append(lines, withBG(row, cInfoBG, inner))
 		default:
 			lines = append(lines, sFaint.Render("○")+"  "+sDim.Render(truncate(t.Content, inner-4)))
@@ -217,7 +217,7 @@ var wfSteps = func() []string {
 // plainText is a line of the model's Markdown without its code marks, for a
 // title drawn in one style.
 func plainText(s string) string {
-	return strings.Join(strings.Fields(strings.ReplaceAll(s, "`", "")), " ")
+	return strings.Join(strings.Fields(drawable(strings.ReplaceAll(s, "`", ""))), " ")
 }
 
 // skipped reports a phase the workflow passed without running: fix, when the
@@ -246,7 +246,7 @@ func phaseChips(wf *tools.Workflow, width int) string {
 		}
 	}
 	full := strings.Join(parts, sFaint.Render(" ─ "))
-	if lipgloss.Width(full) <= width {
+	if cellWidth(full) <= width {
 		return full
 	}
 	var marks strings.Builder
@@ -272,7 +272,7 @@ func (m *model) workflowPanel(wf *tools.Workflow) string {
 		stats += sDim.Render(" · ") + sWhite.Render(kTokens(int(t))) + sDim.Render(" tokens")
 	}
 	hint := sFaint.Render("tab: the work")
-	title := sWhite.Bold(true).Render(truncate(plainText(wf.Goal), max(inner-lipgloss.Width(stats)-lipgloss.Width(hint)-6, 20))) + "   " + stats
+	title := sWhite.Bold(true).Render(truncate(plainText(wf.Goal), max(inner-cellWidth(stats)-cellWidth(hint)-6, 20))) + "   " + stats
 	lines := []string{spread(title, hint, inner)}
 	if m.height > 0 && m.height < 26 { // a short window: the steps on one line
 		return panel(append(lines, phaseChips(wf, inner)), m.width)
@@ -299,7 +299,7 @@ func (m *model) workflowPanel(wf *tools.Workflow) string {
 		default:
 			mark, name = sFaint.Render("○"), sFaint.Render(phaseName[p])
 		}
-		row := mark + " " + name + strings.Repeat(" ", max(14-lipgloss.Width(name), 1)) + detail
+		row := mark + " " + name + strings.Repeat(" ", max(14-cellWidth(name), 1)) + detail
 		lines = append(lines, spread(row, took, inner))
 	}
 	return panel(lines, m.width)
@@ -399,7 +399,7 @@ func (m *model) stepNow(wf *tools.Workflow, p string, width int) string {
 		if r.Tokens > 0 {
 			toks = sDim.Render(" · " + kTokens(int(r.Tokens)) + " tokens")
 		}
-		return sDim.Render(round) + sLight.Render(who) + sDim.Render(" · "+truncate(untab(what), max(width-lipgloss.Width(who)-12, 10))) + toks
+		return sDim.Render(round) + sLight.Render(who) + sDim.Render(" · "+truncate(untab(what), max(width-cellWidth(who)-12, 10))) + toks
 	}
 	switch {
 	case m.ask != nil:

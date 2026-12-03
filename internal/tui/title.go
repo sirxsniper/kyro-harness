@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -64,8 +65,18 @@ func versionAtLeast(v string, major, minor int) bool {
 }
 
 // termWrite writes a sequence for the terminal itself, outside the screen
-// Kyro draws. A variable so tests can see it.
-var termWrite = func(s string) { os.Stdout.WriteString(s) }
+// Kyro draws: while the screen is up, through the renderer between two of
+// its frames, so it never lands inside one. A variable so tests can see it.
+var termWrite = func(s string) {
+	if p := screenProgram.Load(); p != nil {
+		p.Raw(s)
+		return
+	}
+	os.Stdout.WriteString(s)
+}
+
+// screenProgram is the program drawing the screen, while it is up.
+var screenProgram atomic.Pointer[tea.Program]
 
 // The progress sequences: working (no amount known), waiting for you, and
 // none.
