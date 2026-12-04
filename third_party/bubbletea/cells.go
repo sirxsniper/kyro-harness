@@ -35,6 +35,26 @@ func Uneven(s string) bool {
 	return lo != hi
 }
 
+// JoinsNext reports whether the last character of s joins whatever is
+// written straight after it into one cluster, as a prepended concatenation
+// mark does (U+0600 to U+0605, U+06DD, U+070F, U+0890, U+0891, U+08E2,
+// U+110BD). A terminal that draws a cluster as one character then draws a
+// space after it, or a border, with the mark and in no cell of its own, so
+// a row ending in one is drawn unevenly once anything follows it, although
+// it is even by itself. An escape sequence after the mark ends the cluster.
+// Rows are read for it on every frame, so it allocates nothing.
+func JoinsNext(s string) bool {
+	r, n := utf8.DecodeLastRuneInString(s)
+	if r < 0x80 || r == utf8.RuneError {
+		return false
+	}
+	var b [utf8.UTFMax + 1]byte
+	copy(b[:], s[len(s)-n:])
+	b[n] = ' '
+	_, _, used, _ := ansi.DecodeSequence(b[:n+1], 0, nil)
+	return used > n
+}
+
 // CellRange is the fewest and the most cells terminals may draw s in: hi
 // is CellWidth, and s is Uneven when lo is less. Both come from one pass
 // over s, so a line drawn on every frame is read once for both.

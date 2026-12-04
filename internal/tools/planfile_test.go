@@ -94,7 +94,7 @@ func TestApprovePlanAsksWhatComesNext(t *testing.T) {
 	if !r.IsError || r.Display != "changes asked" || r.Content != "The user did not approve the plan. Their answer: Add a status page\nChange the plan file as they say, then call approve_plan again." || env.Approvals.Approved(plan) || (*asked)[0].Recommended != -1 {
 		t.Fatalf("changes asked: %+v", r)
 	}
-	if r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md"}); !r.IsError || !strings.Contains(r.Content, "Their answer: (no answer)\n") || env.Approvals.Approved(plan) {
+	if r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md"}); !r.IsError || r.Display != "closed without a choice" || env.Approvals.Approved(plan) {
 		t.Fatalf("an empty answer approves nothing: %+v", r)
 	}
 	if r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "later"}); !r.IsError || r.Content != "then is workflow, now or keep; nothing was asked" || len(*asked) != 2 {
@@ -157,7 +157,7 @@ func TestApprovePlanWithoutAsking(t *testing.T) {
 		ask := env.Ask
 		env.Ask = nil
 		env.Command = c.command
-		env.UserWords = func() string { return c.words }
+		env.UserWords = func() []string { return []string{c.words} }
 		plan := writePlan(t, env, "tags.md", tagsPlan)
 		r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": c.then})
 		if r.IsError || !strings.HasSuffix(r.Content, "). Next: "+nextStep(".kyro/plans/tags.md", c.next)) || !env.Approvals.Approved(plan) || len(*asked) != 0 {
@@ -217,8 +217,20 @@ func TestAnApprovedPlanInPlanModeIsAskedWhatComesNext(t *testing.T) {
 	if r.IsError || lifted != 1 || len(*asked) != 2 || !env.Approvals.Approved(plan) || !strings.HasSuffix(r.Content, "They chose: keep it for later. Build nothing now, and end your reply with its path and that /build builds it.") {
 		t.Fatalf("kept: %+v, lifted %d", r, lifted)
 	}
-	// Once the limits end, nothing is asked: the step the model gives comes next.
+	// The user's answer holds until their next message: the step the model
+	// gives does not replace it, and no workflow starts for the plan.
 	env.LiftLimits = nil
+	r = run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "workflow"})
+	if r.IsError || r.Display != "already chosen · kept for later" || len(*asked) != 2 ||
+		r.Content != "The user already approved this plan as it is and chose: keep it for later. Build nothing now, and end your reply with its path and that /build builds it. Their choice holds until their next message." {
+		t.Fatalf("kept, then workflow: %+v", r)
+	}
+	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "start", "plan_file": ".kyro/plans/tags.md"}); !r.IsError || r.Display != "kept for later by the user" {
+		t.Fatalf("kept, then a start: %+v", r)
+	}
+	// Once the user writes again and the limits have ended, nothing is
+	// asked: the step the model gives comes next.
+	env.State.UserWrote()
 	r = run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md", "then": "workflow"})
 	if r.Content != "The user already approved this plan as it is. Next: build it with a workflow. Start it now: workflow action start with plan_file .kyro/plans/tags.md." || r.Display != "already approved" || len(*asked) != 2 {
 		t.Fatalf("approved before, no limits: %+v", r)
@@ -235,6 +247,7 @@ func TestAnApprovedPlanInPlanModeIsAskedWhatComesNext(t *testing.T) {
 		t.Fatalf("no step given, the question: %+v", q)
 	}
 	// Where no one can answer nothing is asked: the default comes next.
+	env.State.UserWrote()
 	env.Ask = nil
 	if r := run(t, env, ApprovePlan{}, map[string]any{"plan_file": ".kyro/plans/tags.md"}); r.IsError || len(*asked) != 3 ||
 		!strings.HasSuffix(r.Content, "Next: "+nextStep(".kyro/plans/tags.md", "keep")) {
@@ -389,7 +402,7 @@ func TestWorkflowTextsSayItBuildsAnApprovedPlan(t *testing.T) {
 		t.Fatalf("phases: %q", p)
 	}
 	then := ApprovePlan{}.Schema()["properties"].(map[string]any)["then"].(map[string]any)
-	if strings.Join(then["enum"].([]string), "|") != "workflow|now|keep" || then["description"] != "The step you recommend: workflow for bigger work, now for small, keep when the user asked only for a plan." {
+	if strings.Join(then["enum"].([]string), "|") != "workflow|now|keep" || then["description"] != "The step you recommend: keep when the user asked only for a plan, even for big work, whatever else fits; otherwise workflow for bigger work, now for small." {
 		t.Fatalf("then: %+v", then)
 	}
 	if _, ok := phaseHint["plan"]; ok {

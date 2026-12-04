@@ -87,12 +87,16 @@ func (m *model) editorRead(msg editorDoneMsg) tea.Cmd {
 
 // mouseBack turns the mouse on again after an editor had the terminal:
 // handing it back turns the mouse off, and the full window and the work
-// view turned it on themselves.
+// view turned it on themselves. The classic screen is redrawn instead: an
+// editor that wrote on the normal screen (emacsclient's "Waiting for
+// Emacs...", vim or nano in a terminal with no alternate screen) scrolled
+// the window, and the next frame would start below the old view's top
+// row, leaving it above the new one.
 func (m *model) mouseBack(c tea.Cmd) tea.Cmd {
 	if m.full || m.work != nil {
 		return tea.Batch(c, tea.EnableMouseCellMotion)
 	}
-	return c
+	return tea.Sequence(c, m.reflow())
 }
 
 // ---- /copy: a reply or its code to the clipboard -----------------------------

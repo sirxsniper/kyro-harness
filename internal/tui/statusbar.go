@@ -268,17 +268,25 @@ func (m *model) statusBar() string {
 		chips, others = append(chips, checks), append(others, checks)
 	}
 
+	// The switches that differ from normal: Ultracode on, the filter off.
+	switches := m.switchChips()
+
 	if side {
 		// One line beside the sidebar: the model, the cache, the branch, the
-		// reasoning and what is loaded are in the header and the sidebar.
-		left := pill + " " + speed
-		if s.CtxMax > 0 {
-			// The gauge and its percent (in a field as wide as "100%") come
-			// before the state, so neither moves as the state and the speed
-			// change.
+		// reasoning, what is loaded and the context are in the header and
+		// the sidebar. The switches come before the state, as wide at every
+		// frame, so the state stays in its column while the wave moves.
+		left := pill + " "
+		if s.CtxMax > 0 && m.sideNoCtx {
+			// The sidebar had no room for the context: the gauge and its
+			// percent (in a field as wide as "100%") stay here.
 			p := pct()
-			left = pill + " " + ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 12) + " " + p + strings.Repeat(" ", max(4-cellWidth(p), 0)) + "  " + speed
+			left += ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 12) + " " + p + strings.Repeat(" ", max(4-cellWidth(p), 0)) + "  "
 		}
+		if switches != "" {
+			left += switches + "   "
+		}
+		left += speed
 		segs := []string{left}
 		if len(chips) > 0 {
 			segs = append(segs, strings.Join(chips, " "))
@@ -294,6 +302,9 @@ func (m *model) statusBar() string {
 		segs := []string{lead}
 		if s.CtxMax > 0 {
 			segs[0] += gap + ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 12) + " " + pct()
+		}
+		if switches != "" {
+			segs = append(segs, switches)
 		}
 		// No sidebar shows the goal at this width: its chip comes first,
 		// so it stays when the line is full.
@@ -340,10 +351,13 @@ func (m *model) statusBar() string {
 		}
 		l1[0] += gap + c
 	}
-	// Without the sidebar the goal's chip is the only place the goal shows:
-	// it comes right after the gauge, a segment of its own, so the cache,
-	// the weekly allowance and the other chips go first when the line is
-	// full.
+	// The switches come right after the gauge, then the goal's chip, the
+	// only place the goal shows without the sidebar: each a segment of its
+	// own, so the cache, the weekly allowance and the other chips go first
+	// when the line is full.
+	if switches != "" {
+		l1 = append(l1, switches)
+	}
 	if goal != "" {
 		l1 = append(l1, goal)
 	}

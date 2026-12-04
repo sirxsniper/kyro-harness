@@ -144,6 +144,10 @@ type Request struct {
 	TopP        *float64
 	TopK        *int
 	MinP        *float64
+	// Toggles are fields of the request set to true or false, by field
+	// name: the model's toggles (Control) the user changed. An
+	// OpenAI-compatible server gets them beside reasoning_effort.
+	Toggles map[string]bool
 	// OnRetry is told before each new try after a drop (may be nil).
 	OnRetry func(Retry)
 	// OnAlive is told when the server shows it is there before the first
@@ -175,6 +179,9 @@ type Retry struct {
 	// same reply continues where it dropped, "restart" when what was shown
 	// is dropped and the reply starts again.
 	Mode string
+	// EngineDown: the server said its engine is down (a 503 with the code
+	// engine_unavailable, see APIError.EngineDown).
+	EngineDown bool
 }
 
 // Delta is a streamed piece of the reply.
@@ -240,11 +247,44 @@ type ModelInfo struct {
 	// ("disabled", "between_tools"), "" when it cannot be.
 	AdaptiveThinking bool
 	ThinkingOff      string
+	// Controls are the switches the server offers for the model, by name,
+	// from its /models row ("controls"): Kyro's console offers filters and
+	// ultracode.
+	Controls map[string]Control
+	// LoadReported: the server says whether the model is loaded (Loaded),
+	// as Kyro's console does. Naming a model that is not loaded there
+	// loads it in place of the one in use.
+	LoadReported, Loaded bool
 }
+
+// NotLoaded reports a model its server says is not loaded.
+func (m ModelInfo) NotLoaded() bool { return m.LoadReported && !m.Loaded }
+
+// Control is one switch a server offers for a model.
+type Control struct {
+	Type        string   // ControlToggle or ControlSelect
+	Field       string   // the field of the chat request it sets
+	Default     any      // what applies when the field is not sent: a bool for a toggle, a string for a select
+	Available   bool     // the model takes it now; it is shown only then
+	Description string   // the server's own words for it
+	Options     []string // a select's values
+}
+
+// Kinds of control.
+const (
+	ControlToggle = "toggle"
+	ControlSelect = "select"
+)
+
+// DefaultOn is a toggle's default.
+func (c Control) DefaultOn() bool { b, _ := c.Default.(bool); return b }
 
 // Summary describes what the server reported, for setup and /model.
 func (m ModelInfo) Summary() string {
 	var p []string
+	if m.NotLoaded() {
+		p = append(p, "not loaded")
+	}
 	if m.Context > 0 {
 		p = append(p, fmt.Sprintf("%dk context", m.Context/1000))
 	} else {

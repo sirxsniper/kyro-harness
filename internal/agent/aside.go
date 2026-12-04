@@ -34,6 +34,7 @@ func (a *Agent) Aside(ctx context.Context, question string) (string, error) {
 		Tools:     a.toolDefs(),
 		MaxTokens: a.maxTokens(),
 		Effort:    effortFor(a.Effort(), m.Info),
+		Toggles:   a.toggles(m),
 		Conv:      a.convID(), ConvLabel: "a side question", Priority: true,
 	}
 	res, err := m.Client.Complete(ctx, req)

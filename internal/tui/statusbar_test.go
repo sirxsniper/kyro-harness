@@ -7,22 +7,23 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Beside the sidebar the status bar is one line: the mode, what Kyro is
-// doing, the context bar and its percent. The model, the cache, the branch
-// and what is loaded are in the header and the sidebar.
+// Beside the sidebar the status bar is one line: the mode and what Kyro is
+// doing. The model, the cache, the branch, what is loaded and the context
+// are in the header and the sidebar.
 func TestStatusBarIsOneLineBesideTheSidebar(t *testing.T) {
 	m := frameScene(t, 160, 45, t.TempDir())
 	m.git = gitState{branch: "main", dirty: 3, read: true}
+	m.View()
 	bar := ansi.Strip(m.statusBar())
 	if strings.Contains(bar, "\n") {
 		t.Fatalf("two lines beside the sidebar:\n%s", bar)
 	}
-	for _, want := range []string{"ASK", "ready", "2%", "shift+tab mode"} {
+	for _, want := range []string{"ASK", "ready", "shift+tab mode"} {
 		if !strings.Contains(bar, want) {
 			t.Errorf("%q missing: %q", want, bar)
 		}
 	}
-	for _, gone := range []string{"kyro", "cache", "⎇", "KYRO.md", "MCP", "skills", "tok/s"} {
+	for _, gone := range []string{"kyro", "cache", "⎇", "KYRO.md", "MCP", "skills", "tok/s", "━", "2%"} {
 		if strings.Contains(bar, gone) {
 			t.Errorf("%q repeats what the header or the sidebar shows: %q", gone, bar)
 		}

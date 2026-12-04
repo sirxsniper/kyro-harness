@@ -469,7 +469,7 @@ func TestWorkflowStopsWhenTheUserAsks(t *testing.T) {
 	stop := map[string]any{"action": "stop", "reason": "the user asked to stop it"}
 
 	words := "carry on, looks good"
-	env.UserWords = func() string { return words }
+	env.UserWords = func() []string { return []string{words} }
 	if r := run(t, env, wf, stop); !r.IsError || !strings.Contains(r.Content, "stops only when the user asks") {
 		t.Fatalf("without the user asking, where no one can be asked, it is refused: %s", r.Content)
 	}
@@ -507,7 +507,7 @@ func TestWorkflowStopAsksTheUserFirst(t *testing.T) {
 	env := newEnv(t)
 	env.Checks = []string{"true"}
 	env.BG = NewBackground()
-	env.UserWords = func() string { return "how is it going?" }
+	env.UserWords = func() []string { return []string{"how is it going?"} }
 	var asked []Question
 	answer := "Keep going"
 	env.Ask = func(ctx context.Context, q Question) (string, error) {

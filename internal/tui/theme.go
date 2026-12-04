@@ -50,6 +50,7 @@ var themeRoles = []struct {
 	{"full_bg", &cFullBG}, {"auto_bg", &cAutoBG}, {"ask_bg", &cAskBG},
 	{"full_pill_bg", &cPillFullBG}, {"full_pill_fg", &cPillFullFG},
 	{"cyan", &cCyan}, {"purple", &cPurple}, {"orange", &cOrange},
+	{"pink", &cPink}, {"blue", &cBlue}, {"ultra_bg", &cUltraBG},
 }
 
 // activeTheme is the name of the theme in use.
@@ -72,6 +73,7 @@ var builtinThemes = []Theme{
 		"full_bg": sh("#FDF1F0", "#2A1013"), "auto_bg": sh("#E7F6EF", "#0F3A28"), "ask_bg": sh("#E3E8F2", "#1E2A47"),
 		"full_pill_bg": sh("#FF6B5E", "#FF6B5E"), "full_pill_fg": sh("#1A0A0B", "#1A0A0B"),
 		"cyan": sh("#0E7490", "#5ED3E0"), "purple": sh("#6D28D9", "#B48CFF"), "orange": sh("#C2410C", "#F08A5D"),
+		"pink": sh("#B8327A", "#E07BB0"), "blue": sh("#3451C7", "#8FA8FF"), "ultra_bg": sh("#EEE8FF", "#1A1438"),
 	}, map[string][2]string{
 		"accent": {"", "111"}, "light": {"19", ""}, "text": {"234", "254"}, "dim": {"", "103"}, "faint": {"", "60"},
 		"ok": {"", "78"}, "bad": {"", "203"}, "warn": {"", "215"}, "line": {"252", "237"}, "track": {"253", "236"},
@@ -93,6 +95,7 @@ var builtinThemes = []Theme{
 		"full_bg": sh("#F8ECEB", "#261716"), "auto_bg": sh("#EBF4EE", "#1A2A20"), "ask_bg": sh("#E6E8EC", "#272A30"),
 		"full_pill_bg": sh("#A93A32", "#EE9389"), "full_pill_fg": sh("#FFFFFF", "#1A0E0D"),
 		"cyan": sh("#35657E", "#93BBCF"), "purple": sh("#57598C", "#ABADD9"), "orange": sh("#8A5530", "#D6A784"),
+		"pink": sh("#8A4A6E", "#D9A3C2"), "blue": sh("#3F5694", "#A7B6E0"), "ultra_bg": sh("#EEEDF7", "#1E1D2B"),
 	}, map[string][2]string{
 		"light": {"236", "254"}, "faint": {"", "245"}, "line": {"252", "237"}, "track": {"253", "236"},
 		"user_bg": {"254", "235"}, "selection_bg": {"253", "236"}, "info_bg": {"", "17"}, "warn_bg": {"230", "58"},
@@ -112,6 +115,7 @@ var builtinThemes = []Theme{
 		"full_bg": sh("#FBEBE7", "#33150E"), "auto_bg": sh("#EEF5E6", "#1E3316"), "ask_bg": sh("#F3E2D0", "#301F15"),
 		"full_pill_bg": sh("#B1301C", "#FF8A73"), "full_pill_fg": sh("#FFFFFF", "#1E0B07"),
 		"cyan": sh("#2F6F66", "#72C9BB"), "purple": sh("#8A2E7C", "#DDA3E3"), "orange": sh("#B8400E", "#FFA470"),
+		"pink": sh("#A3346E", "#F0A0C8"), "blue": sh("#3F4FA0", "#A9B4F0"), "ultra_bg": sh("#F6E9F4", "#24131F"),
 	}, map[string][2]string{
 		"accent": {"130", ""}, "brand": {"172", ""}, "light": {"", "223"}, "text": {"", "230"}, "ok": {"64", ""},
 		"bad": {"124", ""}, "line": {"", "238"},
@@ -140,6 +144,7 @@ func with256(c map[string]Shade, idx map[string][2]string) map[string]Shade {
 var colours16 = map[string][2]string{
 	"accent": {"4", "12"}, "brand": {"4", "12"}, "dim": {"8", "8"}, "faint": {"8", "8"}, "line": {"8", "8"}, "track": {"8", "8"},
 	"ok": {"2", "10"}, "bad": {"1", "9"}, "warn": {"3", "11"}, "cyan": {"6", "14"}, "purple": {"5", "13"}, "orange": {"3", "3"},
+	"pink": {"5", "13"}, "blue": {"4", "12"},
 }
 
 var (

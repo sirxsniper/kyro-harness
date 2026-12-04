@@ -40,7 +40,7 @@ func TestOneMarkdownRenderer(t *testing.T) {
 		t.Fatalf("live:\n%s\n---\nwhole:\n%s", ansi.Strip(strings.Join(live, "\n")), ansi.Strip(reply))
 	}
 	// History draws the reply that way, and the plan box the document.
-	hist := historyBlock([]provider.Message{{Role: "user", Content: "Plan tags."}, {Role: "assistant", Content: planText}})(w)
+	hist := historyBlock([]provider.Message{{Role: "user", Content: "Plan tags."}, {Role: "assistant", Content: planText}}, true)(w)
 	if !strings.Contains(hist, reply) {
 		t.Fatalf("history:\n%s", ansi.Strip(hist))
 	}

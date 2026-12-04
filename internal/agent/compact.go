@@ -711,6 +711,7 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 			Tools:     a.toolDefs(),
 			MaxTokens: a.maxTokens(),
 			Effort:    same,
+			Toggles:   a.toggles(m),
 			Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.priority(),
 		}
 		res, err := m.Client.Stream(ctx, req, prog)
@@ -745,6 +746,7 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 		Messages:  append(append([]provider.Message{{Role: "system", Content: system}}, flat...), provider.Message{Role: "user", Content: summaryAsk(focus, "")}),
 		MaxTokens: a.maxTokens(),
 		Effort:    same,
+		Toggles:   a.toggles(m),
 		Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.priority(),
 	}
 	res, err := m.Client.Stream(ctx, req, a.compactProgress(estTokens(len(system))+budget))

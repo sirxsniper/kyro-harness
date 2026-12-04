@@ -56,10 +56,14 @@ func (a *Agent) TakeInbox() string {
 
 func (a *Agent) takeInbox() []string {
 	a.inboxMu.Lock()
-	defer a.inboxMu.Unlock()
 	out := a.inbox
 	a.inbox = nil
 	a.words = append(a.words, out...)
+	a.inboxMu.Unlock()
+	if len(out) > 0 && a.sub == "" { // the user's own messages, read now
+		a.asked.Store(false)
+		a.state.UserWrote()
+	}
 	return out
 }
 
@@ -70,12 +74,13 @@ func (a *Agent) hasUnread() bool {
 	return len(a.inbox) > 0
 }
 
-// userWords is what the user wrote in this turn: the message that started
-// it and what they wrote while it ran, as far as the model has read it.
-func (a *Agent) userWords() string {
+// userWords is what the user wrote in this turn, message by message: the
+// message that started it and what they wrote while it ran, as far as the
+// model has read it.
+func (a *Agent) userWords() []string {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
-	return strings.Join(a.words, "\n")
+	return append([]string(nil), a.words...)
 }
 
 // BackgroundEnded reports background work the main agent started that has

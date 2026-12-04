@@ -78,7 +78,8 @@ func TestPhaseGuideOnStart(t *testing.T) {
 
 // Started again on the plan it is building, a workflow goes on as it was:
 // its token count keeps counting from its own start, and no build guide
-// fires, since no phase started. Another plan does start one.
+// fires, since no phase started. Another plan, once that workflow is done,
+// does start one (while it runs, another is refused).
 func TestStartAgainOnTheRunningPlanStartsNothing(t *testing.T) {
 	for _, again := range []bool{true, false} {
 		user := t.TempDir()
@@ -100,7 +101,11 @@ func TestStartAgainOnTheRunningPlanStartsNothing(t *testing.T) {
 				os.WriteFile(plan, []byte("# "+name+"\n"), 0o644)
 				a.env.Approvals.Record(plan)
 			}
-			a.State().Workflow = &tools.Workflow{Goal: "x", PlanFile: ".kyro/plans/x.md", Phase: "review", Started: began, Results: map[string]string{},
+			phase := "review"
+			if !again {
+				phase = "done"
+			}
+			a.State().Workflow = &tools.Workflow{Goal: "x", PlanFile: ".kyro/plans/x.md", Phase: phase, Started: began, Results: map[string]string{},
 				PhaseStart: map[string]time.Time{"build": began, "review": began}, PhaseEnd: map[string]time.Time{"build": began}}
 			a.session.Store(4200)
 			a.wfBase = 1050

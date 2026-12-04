@@ -38,6 +38,11 @@ func setupTopic(args []string) string {
 	return ""
 }
 
+// bypassDetail is said under the mode question, which offers Ask and Auto:
+// two lines, each whole in 80 columns with the question's margin.
+const bypassDetail = "Bypass runs commands and changes files without asking, but still asks you\n" +
+	"to decide. It is for one session at a time: shift+tab or kyro --mode bypass."
+
 func runSetup() error {
 	if setupTopic(os.Args[1:]) == "terminal" {
 		fmt.Println(tui.TerminalSetupText())
@@ -165,6 +170,9 @@ func runSetup() error {
 		for _, m := range models {
 			mo = append(mo, m.ID)
 			var d []string
+			if m.NotLoaded() {
+				d = append(d, "not loaded")
+			}
 			if m.Context > 0 {
 				d = append(d, fmt.Sprintf("%dk context", m.Context/1000))
 			}
@@ -173,11 +181,18 @@ func runSetup() error {
 			}
 			md = append(md, strings.Join(d, " · "))
 		}
-		j, err := tui.Choose("Which model?", "", mo, md)
-		if err != nil {
-			return err
+		for {
+			j, err := tui.Choose("Which model?", "", mo, md)
+			if err != nil {
+				return err
+			}
+			if !models[j].NotLoaded() {
+				model = models[j]
+				break
+			}
+			// Sending to it would load it in place of the one in use.
+			tui.Say("warn", provider.NotLoadedLine(models[j].ID, provider.LoadedModels(models)))
 		}
-		model = models[j]
 	} else {
 		id, err := tui.Input("Model name", "")
 		if err != nil || id == "" {
@@ -213,7 +228,7 @@ func runSetup() error {
 	s.Model = config.ModelRef{Provider: name, Model: model.ID}
 
 	fmt.Println()
-	k, err := tui.Choose("How much should Kyro ask you?", "Bypass, which runs commands and changes files without asking but still asks you to decide, is for one session at a time: shift+tab or kyro --mode bypass.", []string{"Ask", "Auto"}, []string{
+	k, err := tui.Choose("How much should Kyro ask you?", bypassDetail, []string{"Ask", "Auto"}, []string{
 		"reads freely; asks before every edit and any command that can change something",
 		"free hand in the project; asks before deleting, pushing, stopping or system changes",
 	})

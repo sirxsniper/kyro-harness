@@ -197,7 +197,7 @@ func TestFixRoundsEndMarksGoalNotMet(t *testing.T) {
 // A workflow the user stops ends its goal as stopped, with their reason.
 func TestStopMarksGoalStopped(t *testing.T) {
 	env := goalInFinalChecks(t, 1)
-	env.UserWords = func() string { return "stop it, I will do it myself" }
+	env.UserWords = func() []string { return []string{"stop it, I will do it myself"} }
 	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "stop", "reason": "the user will do it"}); r.IsError {
 		t.Fatal(r.Content)
 	}
@@ -530,7 +530,7 @@ func TestWorkflowUnderPausedGoalIsNotItsOwn(t *testing.T) {
 			t.Fatalf("%s: owned, checks %q", end, wf.Checks)
 		}
 		if end == "stop" {
-			env.UserWords = func() string { return "stop the workflow" }
+			env.UserWords = func() []string { return []string{"stop the workflow"} }
 			if r := run(t, env, WorkflowTool{}, map[string]any{"action": "stop", "reason": "the user asked"}); r.IsError {
 				t.Fatal(r.Content)
 			}

@@ -29,7 +29,9 @@ type boxLook struct {
 // and the row goes past the window's edge, where its border is cut off.
 // Where the box's column is known, a row terminals draw at different
 // widths moves to the right border's column before it, so the border lines
-// up in those that draw the row narrower too.
+// up in those that draw the row narrower too. So does a row ending in a
+// mark that joins the padding after it into one cluster (tea.JoinsNext),
+// which those terminals draw a cell narrower with its padding.
 func (bx boxLook) draw(body string) string {
 	width := max(bx.width, 2*bx.padX+1)
 	room := width - 2*bx.padX
@@ -46,8 +48,9 @@ func (bx boxLook) draw(body string) string {
 		// Measured once for the padding and the move to the border's
 		// column both, as boxes are drawn on every frame.
 		lo, hi := tea.CellRange(row)
+		uneven := lo != hi || tea.JoinsNext(row)
 		row = lead + wall + side + row + strings.Repeat(" ", room-hi) + side
-		if bx.from > 0 && lo != hi {
+		if bx.from > 0 && uneven {
 			row += ansi.CursorHorizontalAbsolute(bx.from + bx.margin + width + 1)
 		}
 		b.WriteString("\n" + row + wall)

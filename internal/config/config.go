@@ -25,6 +25,10 @@ type Provider struct {
 	KeyEnv  string `json:"key_env,omitempty"`  // read the key from this environment variable
 	KeyName string `json:"key_name,omitempty"` // or from the system key store under this name
 	Preset  string `json:"preset,omitempty"`   // the kind of server it was added as (provider.Presets)
+	// Options are the values chosen for the toggles its models offer, by
+	// the control's name (Kyro's console: filters, ultracode). A toggle
+	// left out keeps the model's default.
+	Options map[string]bool `json:"options,omitempty"`
 }
 
 // Key is the key sent to p. Its environment variable is read only where a
@@ -242,6 +246,70 @@ func (s *Settings) defaults() {
 		// Anthropic's API saved as http is reached over https: its key is
 		// never sent in plain text.
 		p.BaseURL = provider.SecureAddress(p.BaseURL)
+		// A server moved off api.anthropic.com is one by address: the key
+		// variable of the Anthropic preset it was saved with is not its own.
+		if p.Preset == provider.CustomPreset.ID && p.KeyEnv == anthropicKeyEnv() && p.Kind != provider.KindAnthropic {
+			p.KeyEnv = ""
+		}
+	}
+}
+
+// anthropicKeyEnv is the key variable of Anthropic's preset.
+func anthropicKeyEnv() string {
+	for _, p := range provider.Presets {
+		if p.Kind == provider.KindAnthropic {
+			return p.KeyEnv
+		}
+	}
+	return ""
+}
+
+// provMu guards the list of servers and their Options, which the agent
+// reads as it sends while the screen changes them.
+var provMu sync.Mutex
+
+// Options are the toggles chosen for a server's models (a copy; nil when
+// none were).
+func (s *Settings) Options(server string) map[string]bool {
+	provMu.Lock()
+	defer provMu.Unlock()
+	for _, p := range s.Providers {
+		if p.Name == server && len(p.Options) > 0 {
+			out := make(map[string]bool, len(p.Options))
+			for k, v := range p.Options {
+				out[k] = v
+			}
+			return out
+		}
+	}
+	return nil
+}
+
+// SetOption keeps the value chosen for a toggle of a server's models. The
+// model's default (def) is kept as no choice at all, so nothing is sent
+// for it.
+func (s *Settings) SetOption(server, name string, v, def bool) {
+	provMu.Lock()
+	defer provMu.Unlock()
+	for i := range s.Providers {
+		p := &s.Providers[i]
+		if p.Name != server {
+			continue
+		}
+		opts := make(map[string]bool, len(p.Options)+1)
+		for k, x := range p.Options {
+			opts[k] = x
+		}
+		if v == def {
+			delete(opts, name)
+		} else {
+			opts[name] = v
+		}
+		if len(opts) == 0 {
+			opts = nil
+		}
+		p.Options = opts
+		return
 	}
 }
 
@@ -389,6 +457,8 @@ func (s *Settings) Provider(name string) (Provider, bool) {
 
 // UpsertProvider adds or replaces a provider by name.
 func (s *Settings) UpsertProvider(p Provider) {
+	provMu.Lock()
+	defer provMu.Unlock()
 	for i := range s.Providers {
 		if s.Providers[i].Name == p.Name {
 			s.Providers[i] = p
@@ -396,6 +466,19 @@ func (s *Settings) UpsertProvider(p Provider) {
 		}
 	}
 	s.Providers = append(s.Providers, p)
+}
+
+// RemoveProvider removes a provider by name.
+func (s *Settings) RemoveProvider(name string) {
+	provMu.Lock()
+	defer provMu.Unlock()
+	var keep []Provider
+	for _, p := range s.Providers {
+		if p.Name != name {
+			keep = append(keep, p)
+		}
+	}
+	s.Providers = keep
 }
 
 // projectFiles are a project's settings files, in the order they apply.

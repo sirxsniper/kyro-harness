@@ -692,7 +692,16 @@ func (r *standardRenderer) clearIgnoredLines() {
 	r.ignoreLines = nil
 }
 
+// resetLinesRendered has the next frame start on the cursor's row after a
+// command had the terminal, below whatever it printed. With FillWindow the
+// view keeps its rows instead: it fills the window's bottom rows, and an
+// editor on the alternate screen puts them and the cursor back as they
+// were when it ends. A frame started below them would scroll the window by
+// nearly its height and leave the old view above the new one.
 func (r *standardRenderer) resetLinesRendered() {
+	if r.fill {
+		return
+	}
 	r.linesRendered = 0
 }
 

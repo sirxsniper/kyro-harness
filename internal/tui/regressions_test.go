@@ -114,7 +114,7 @@ func TestBugStopOverwritesDraft(t *testing.T) {
 func TestBugTinyWidthRedrawPanics(t *testing.T) {
 	m := memoryModel(t)
 	m.a.LoadMessages([]provider.Message{{Role: "user", Content: "hello"}, {Role: "assistant", Content: "one\n\n---\n\ntwo"}})
-	h := historyBlock(m.a.Messages())
+	h := historyBlock(m.a.Messages(), true)
 	defer func() {
 		if r := recover(); r != nil {
 			t.Fatalf("drawing at width 3 panics: %v", r)

@@ -26,7 +26,7 @@ func (m *model) welcome(w, rows int) string {
 		tips(key("shift+tab", "mode"), key("tab", "work view"), key("ctrl+r", "your messages")),
 	}
 	if m.a.Mode() == permission.Full {
-		body = append(body, "", sBad.Render("Bypass: commands and file changes go ahead without asking"))
+		body = append(body, "", sBad.Render("Bypass: commands and edits run unasked"))
 	}
 	var out []string
 	topPad := max((rows-len(body))/2, 0)

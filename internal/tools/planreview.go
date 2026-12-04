@@ -221,14 +221,17 @@ func reviewedNote(rv *planReview, sum string) string {
 // approved it, and else their answer ("(no answer)" when they gave none).
 // Until they approve, Kyro notes the plan as they saw it, so the change they
 // ask for comes straight back to them, not through another review; a change
-// made after they approved is reviewed again.
+// made after they approved is reviewed again. A box closed without a choice
+// asks for no change, so the note stays as it was.
 func askShown(env *Env, key, text string, ask func() (bool, string, error)) (bool, string, error) {
 	rv := env.State.planReview(key)
+	before := rv.shown
 	if env.Ask != nil {
 		rv.shown = textSum(text)
 	}
 	approved, ans, err := ask()
 	if err != nil {
+		rv.shown = before
 		return false, "", err
 	}
 	if approved {
@@ -237,6 +240,9 @@ func askShown(env *Env, key, text string, ask func() (bool, string, error)) (boo
 		rv.shown, rv.final, rv.self, rv.last, rv.lastSum = "", false, false, "", ""
 		rv.approved = true
 		return true, "", nil
+	}
+	if a := strings.TrimSpace(ans); a == "" || a == NoAnswer {
+		rv.shown = before
 	}
 	if strings.TrimSpace(ans) == "" {
 		ans = "(no answer)"

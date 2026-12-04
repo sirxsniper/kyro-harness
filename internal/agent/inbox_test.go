@@ -296,11 +296,11 @@ func TestUserWordsTakeTheInbox(t *testing.T) {
 	a := &Agent{}
 	a.words = []string{"build it"}
 	a.Tell("actually, cancel that")
-	if strings.Contains(a.userWords(), "cancel") {
+	if strings.Contains(strings.Join(a.userWords(), "\n"), "cancel") {
 		t.Fatal("unread messages are not yet the turn's words")
 	}
 	a.takeInbox()
-	if got := a.userWords(); got != "build it\nactually, cancel that" {
+	if got := a.userWords(); strings.Join(got, "|") != "build it|actually, cancel that" {
 		t.Fatalf("words = %q", got)
 	}
 }
@@ -363,7 +363,7 @@ func TestTakenBackIsNotTheUsersWords(t *testing.T) {
 	a.inboxMu.Unlock()
 	a.Tell("stop the workflow")
 	_ = a.TakeInbox()
-	if strings.Contains(a.userWords(), "stop") {
+	if strings.Contains(strings.Join(a.userWords(), "\n"), "stop") {
 		t.Fatalf("a message taken back counts as the user's words: %q", a.userWords())
 	}
 }

@@ -41,7 +41,7 @@ func TestFinishedPlanCanBeBuiltAgain(t *testing.T) {
 func TestStoppedPlanIsAskedAboutAgain(t *testing.T) {
 	for _, then := range []string{"workflow", ""} {
 		env, asked := planEnv(t, "Build it with a workflow")
-		env.UserWords = func() string { return "stop the workflow" }
+		env.UserWords = func() []string { return []string{"stop the workflow"} }
 		startFrom(t, env, "tags.md", tagsPlan, nil)
 		if r := run(t, env, WorkflowTool{}, map[string]any{"action": "stop", "reason": "the user asked"}); r.IsError {
 			t.Fatalf("stop: %+v", r)
@@ -79,9 +79,13 @@ func TestStartAgainOnTheRunningPlanGoesOn(t *testing.T) {
 	if r.IsError || r.Display != "running already · Final checks" || !strings.Contains(r.Content, "in its final checks phase:") {
 		t.Fatalf("in final checks: %+v", r)
 	}
-	// Another plan replaces it, as before.
-	r = startFrom(t, env, "colours.md", "# Colours\n", nil)
-	if _, wf := env.State.Snapshot(); wf.PlanFile != ".kyro/plans/colours.md" || !strings.HasPrefix(r.Content, "Workflow started at build") {
+	// Another plan does not replace it: one workflow runs at a time, and
+	// the running one is stopped only with the user's say.
+	p := writePlan(t, env, "colours.md", "# Colours\n")
+	env.Approvals.Record(p)
+	r = run(t, env, WorkflowTool{}, map[string]any{"action": "start", "plan_file": ".kyro/plans/colours.md"})
+	if _, wf := env.State.Snapshot(); !r.IsError || wf.PlanFile != ".kyro/plans/tags.md" || wf.Phase != "final_checks" || r.Display != "another is running · Final checks" ||
+		r.Content != "A workflow is running (Tags, in Final checks): let it finish, or stop it first with workflow action stop (the user is asked unless their latest message asks for it), before you start another." {
 		t.Fatalf("another plan: %+v / %+v", r, wf)
 	}
 }

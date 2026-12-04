@@ -132,9 +132,10 @@ func (m *model) workShown() bool {
 	return m.work != nil && m.perm == nil && m.ask == nil && (m.full || m.work.alt)
 }
 
-// closeWork goes back to the conversation. Work that ended while the view
-// was open did not wake Kyro (wake waits for the view to close), so closing
-// it checks again.
+// closeWork goes back to the conversation, redrawn on the classic screen
+// when the window changed width or got shorter while the view was open.
+// Work that ended while the view was open did not wake Kyro (wake waits for
+// the view to close), so closing it checks again.
 func (m *model) closeWork() tea.Cmd {
 	m.work = nil
 	if m.full {
@@ -142,7 +143,7 @@ func (m *model) closeWork() tea.Cmd {
 	}
 	m.altOn.Store(false)
 	cmds := []tea.Cmd{tea.DisableMouse, tea.ExitAltScreen}
-	if m.drawnWidth != m.width {
+	if m.drawnWidth != m.width || m.drawnHeight == 0 {
 		cmds = append(cmds, m.reflow())
 	} else {
 		cmds = append(cmds, m.flushPrints)

@@ -129,9 +129,10 @@ type Env struct {
 	// UserSignal is closed when the user writes while the main agent works,
 	// so a wait can end early to answer them; nil for subagents.
 	UserSignal func() <-chan struct{}
-	// UserWords is what the user wrote in this turn, for actions taken only
-	// at their request (stopping a workflow).
-	UserWords func() string
+	// UserWords is what the user wrote in this turn, message by message,
+	// the latest last, for actions taken only at their request (stopping a
+	// workflow).
+	UserWords func() []string
 	// Command is the work command running this turn ("plan", "build"…),
 	// "" for a plain message.
 	Command string
@@ -346,6 +347,9 @@ type State struct {
 	shotAt       time.Time
 	failedAt     time.Time           // when the checks last failed
 	last         map[string]lastFile // by agent (Env.Owner, "" for the main agent)
+	// chosen is what the user chose in a plan's box, keep or now, by plan
+	// file: it holds until their next message.
+	chosen map[string]string
 }
 
 // lastFile is the file an agent read or changed most recently, and which of

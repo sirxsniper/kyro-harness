@@ -202,6 +202,9 @@ type Config struct {
 	// Wakes: a screen wakes the main agent when its background work ends
 	// (the full screen does; headless runs and RPC wait for it instead).
 	Wakes bool
+	// Options gives the toggles the user chose for a server's models, by
+	// the control's name (nil: the models' defaults, as for a bench run).
+	Options func(server string) map[string]bool
 }
 
 // Agent runs one conversation.
@@ -295,6 +298,10 @@ type Agent struct {
 	goalMu   sync.Mutex
 	goalSaid int // the goal's change of status last said (guarded by goalMu)
 	goalCap  int // automatic turns a goal may take (guarded by goalMu)
+
+	// asked is set when a turn under the goal ended on a question to the
+	// user: no automatic turn starts until they write.
+	asked atomic.Bool
 }
 
 // SetSubagents changes how many subagents may run at once (0 = off).
@@ -885,6 +892,7 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.goalSaid = 0
 	a.goalMu.Unlock()
 	a.lastEnd = nil
+	a.asked.Store(false)
 	// Agents work for the conversation that started them: they stop with
 	// it. Jobs (a server, a watcher) keep running; the new conversation is
 	// not told when they end.
@@ -1456,6 +1464,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				end.Reason = "done"
 			}
 			end.Reply = strings.TrimSpace(res.Content)
+			end.Asked = a.sub == "" && a.env.Ask != nil && asksInReply(end.Reply)
 			a.ui.Event(a.endEvent(true))
 			return nil
 		}
@@ -1466,10 +1475,17 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		// template relies on.
 		outs := make([]provider.Message, len(res.ToolCalls))
 		imgs := make([][]tools.Image, len(res.ToolCalls))
+		// A question typed in the reply is for the user to answer before
+		// anything else is done: only ask_user runs in that step.
+		asks := a.sub == "" && a.env.Ask != nil && asksInReply(res.Content)
 		var wg sync.WaitGroup
 		for i, tc := range res.ToolCalls {
 			if ctx.Err() != nil {
 				outs[i] = provider.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: "Not run: the user stopped you."}
+				continue
+			}
+			if asks && tc.Function.Name != "ask_user" {
+				outs[i] = provider.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: typedQuestion}
 				continue
 			}
 			if tc.Function.Name == "agent" && a.sub == "" && a.Subagents() > 1 && callRole(tc) != "builder" {
@@ -1582,7 +1598,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	}
 	req := provider.Request{
 		Model: m.Info.ID, Messages: msgs, Tools: a.toolDefs(),
-		MaxTokens: a.maxTokens(),
+		MaxTokens: a.maxTokens(), Toggles: a.toggles(m),
 	}
 	if a.sub == "" && m.Client.SignsReasoning() {
 		a.logMCPTools(req.Tools)
@@ -1673,8 +1689,11 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	chunks := 0
 	lastEmit := time.Now()
 	// Calls written as text stay off the screen; a server whose calls are
-	// always native (Anthropic) has all its words shown.
-	gate := callGate{off: !m.Client.TextCalls()}
+	// always native (Anthropic) has all its words shown. Such a server's
+	// replies are not watched for loops either: they end at the max_tokens
+	// sent with the request, and its words are never read for tags.
+	textCalls := m.Client.TextCalls()
+	gate := callGate{off: !textCalls}
 	var next nextGate            // the suggested next message stays off the screen
 	var argsTool string          // the tool call being written, for EvToolArgs
 	var argsHead strings.Builder // the start of its arguments, where its file is named
@@ -1694,6 +1713,8 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	req.OnRetry = func(r provider.Retry) {
 		var text string
 		switch {
+		case r.EngineDown:
+			text = fmt.Sprintf("The Kyro engine is down; trying again in %s (%d/%d)…", waitText(r.Wait), r.Try, r.Of)
 		case r.Mode == "restart" && r.Wait == 0:
 			text = fmt.Sprintf("The dropped reply could not be picked up from %s; restarting this reply.", r.Host)
 		case r.Status != 0:
@@ -1729,13 +1750,15 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		if context.Cause(sctx) == errLooping {
 			return
 		}
-		looped.WriteString(d.Content)
-		loopedR.WriteString(d.Reasoning)
-		// Only the model's words are watched: a tool call's arguments (a
-		// file's content, a command) are the work itself, never a loop.
-		if loopR.feed(wordsR.feed(d.Reasoning)) || loopC.feed(wordsC.feed(d.Content)) || loopAll.feed(d.Reasoning+d.Content+d.Args) {
-			stop(errLooping) // the server stops writing it when the request closes
-			return
+		if textCalls {
+			looped.WriteString(d.Content)
+			loopedR.WriteString(d.Reasoning)
+			// Only the model's words are watched: a tool call's arguments (a
+			// file's content, a command) are the work itself, never a loop.
+			if loopR.feed(wordsR.feed(d.Reasoning)) || loopC.feed(wordsC.feed(d.Content)) || loopAll.feed(d.Reasoning+d.Content+d.Args) {
+				stop(errLooping) // the server stops writing it when the request closes
+				return
+			}
 		}
 		now := time.Now()
 		if first.IsZero() {
@@ -2054,7 +2077,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 			tool, ok = a.reg.Get(name)
 		}
 	}
-	if ok && fitArgs(args, tool.Schema()) {
+	if ok && fitArgs(args, tool.Schema(), a.Model().Client.TextCalls()) {
 		repaired = true
 	}
 	a.scratchArgs(args)
@@ -2416,8 +2439,9 @@ func (a *Agent) describe(ctx context.Context, im tools.Image) (string, error) {
 		return "", fmt.Errorf("no vision model is set")
 	}
 	res, err := v.Client.Complete(ctx, provider.Request{Model: v.Info.ID, Messages: []provider.Message{{Role: "user", Content: parts}}, MaxTokens: v.Info.MaxOutput,
-		Effort: effortFor(a.Effort(), v.Info), // the session's level, as that server takes it
-		Conv:   "vision", ConvLabel: "the picture description", Priority: a.priority()})
+		Effort:  effortFor(a.Effort(), v.Info), // the session's level, as that server takes it
+		Toggles: a.toggles(*v),
+		Conv:    "vision", ConvLabel: "the picture description", Priority: a.priority()})
 	v.Client.TurnDone("vision") // a one-off call: others need not wait out its lease
 	if err != nil {
 		return "", err
@@ -3116,6 +3140,19 @@ var reDeleteAsk = regexp.MustCompile(`(?i)\b(delete|remove|rm|wipe|erase|purge|g
 
 // reApproval finds a reply that says something waits for the user's say.
 var reApproval = regexp.MustCompile(`(?i)approv|permission|confirm|allow|declin|denied`)
+
+// typedQuestion is the result of a call not run because the reply it came
+// with asks the user a question.
+const typedQuestion = "Not run: your reply asks the user a question, and nothing else is done before they answer. Put the question with ask_user, with its choices, or end your turn on it."
+
+// asksInReply reports a reply that ends on a question: its last line that
+// is not empty ends with "?", once markdown emphasis, quotes and brackets
+// are trimmed from its end.
+func asksInReply(text string) bool {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	last := strings.TrimRight(lines[len(lines)-1], " \t\r*_~\"'“”‘’«»()[]{}<>")
+	return strings.HasSuffix(last, "?")
+}
 
 // claimsNoTools reports a reply (or its reasoning) that says there are no
 // tools or no access to the files.

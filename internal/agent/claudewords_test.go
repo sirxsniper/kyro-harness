@@ -222,3 +222,45 @@ func TestClaudeTagWordsAreWords(t *testing.T) {
 		t.Errorf("reply with a call sent back: %s", s)
 	}
 }
+
+// Claude's replies are not watched for loops: they end at the max_tokens
+// sent with the request. Reasoning and words that repeat one block many
+// times (a table of the same rows) go through whole, in one request, with
+// no notice and nothing cut from what the conversation keeps.
+func TestClaudeRepeatedBlocksAreNotStopped(t *testing.T) {
+	thought := strings.Repeat("Check the next row of the table.\n", 600)
+	rows := "Here is the table:\n" + strings.Repeat("| row | 1 | 2 | 3 | <tool_call> |\n", 600)
+	srv, bodies := fakeAnthropic(t,
+		claudeBlocks("end_turn", antPiece{kind: "thinking", text: thought, sig: "sig-1"}, antPiece{kind: "text", text: rows}),
+	)
+	ui := &recUI{}
+	a, _ := claudeAgent(t, srv.URL, ui)
+	if err := a.Run(context.Background(), "write the table"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(bodies()); n != 1 {
+		t.Fatalf("stopped and asked again: %d requests", n)
+	}
+	shown := ""
+	for _, e := range ui.events {
+		if e.Kind == EvNotice && strings.Contains(e.Text, "repeating") {
+			t.Errorf("notice: %s", e.Text)
+		}
+		if e.Kind == EvText && e.Sub == "" {
+			shown += e.Text
+		}
+	}
+	if strings.Count(shown, "| row |") != 600 {
+		t.Errorf("rows shown: %d", strings.Count(shown, "| row |"))
+	}
+	kept := false
+	for _, m := range a.Messages() {
+		if m.Role == "assistant" {
+			s, _ := m.Content.(string)
+			kept = strings.Count(s, "| row |") == 600 && strings.Count(m.ReasoningContent, "Check the next row") == 600
+		}
+	}
+	if !kept {
+		t.Error("the reply is not kept whole")
+	}
+}

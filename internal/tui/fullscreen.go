@@ -338,14 +338,20 @@ func (m *model) fullKey(k string) bool {
 	return true
 }
 
-// fullMouse scrolls the middle with the wheel.
-func (m *model) fullMouse(msg tea.MouseMsg) {
+// fullMouse scrolls the middle with the wheel; a click on a chip of the
+// status bar turns its option off.
+func (m *model) fullMouse(msg tea.MouseMsg) tea.Cmd {
 	switch msg.Button {
 	case tea.MouseButtonWheelUp:
 		m.scroll(-3)
 	case tea.MouseButtonWheelDown:
 		m.scroll(3)
+	case tea.MouseButtonLeft:
+		if msg.Action == tea.MouseActionPress {
+			return m.clickChip(msg.X, msg.Y)
+		}
 	}
+	return nil
 }
 
 // viewFull lays out the three parts to fill the window exactly.
@@ -415,10 +421,11 @@ func fitRow(l string, w int) string {
 }
 
 // atColumn puts the cursor on column col (from 1) of its row when the
-// line before it is one terminals draw at different widths, so what
+// line before it is one terminals draw at different widths, or ends in a
+// mark that joins what follows into its cluster (tea.JoinsNext), so what
 // follows starts where it was measured to in all of them.
 func atColumn(line string, col int) string {
-	if !tea.Uneven(line) {
+	if !tea.Uneven(line) && !tea.JoinsNext(line) {
 		return line
 	}
 	return line + ansi.CursorHorizontalAbsolute(col)
@@ -502,9 +509,11 @@ func (m *model) viewMiddle(w, rows int) string {
 		// A wide character cut in two leaves a cell short: every row fills
 		// the column, so the rule beside it stays straight; in a terminal
 		// that draws the row narrower, the rule still starts on its column
-		// (atColumn, without measuring the row again).
+		// (atColumn, without measuring the row again), as it does after a
+		// row ending in a mark that joins the padding into its cluster.
+		uneven := lo != hi || tea.JoinsNext(line)
 		line += strings.Repeat(" ", max(cw-hi, 0))
-		if lo != hi {
+		if uneven {
 			line += ansi.CursorHorizontalAbsolute(cw + 1)
 		}
 		bar := " "

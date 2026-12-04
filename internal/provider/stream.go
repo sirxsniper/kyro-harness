@@ -10,7 +10,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -76,6 +78,9 @@ func (st *streamState) reset() {
 // was already shown, r.OnRetry is told it restarts. Only a whole reply is
 // ever returned.
 func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*Result, error) {
+	if err := c.checkLoaded(ctx, r.Model); err != nil {
+		return nil, err
+	}
 	release, start, err := gateFor(c.BaseURL).enter(ctx, r.Conv, r.ConvLabel, r.Priority, r.OnQueue)
 	if err != nil {
 		return nil, err
@@ -125,6 +130,7 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 	if err != nil {
 		return nil, err
 	}
+	buf = withToggles(buf, r.Toggles)
 	st := newStreamState()
 	waits := StreamRetryWaits
 	resume := false
@@ -165,7 +171,7 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 			ri := Retry{Try: try + 1, Of: len(waits), Wait: wait, Host: c.host(), Cause: Cause(err), Mode: mode}
 			var ae *APIError
 			if errors.As(err, &ae) {
-				ri.Status = ae.Status
+				ri.Status, ri.EngineDown = ae.Status, ae.EngineDown()
 			}
 			r.OnRetry(ri)
 		}
@@ -186,6 +192,39 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 		}
 	}
 	return c.finish(st, r), nil
+}
+
+// wireFields are the fields of a chat request Kyro sets itself.
+var wireFields = func() map[string]bool {
+	out := map[string]bool{}
+	t := reflect.TypeFor[wireReq]()
+	for i := range t.NumField() {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		out[name] = true
+	}
+	return out
+}()
+
+// withToggles adds the toggles to a request's JSON body, each a true or a
+// false; a field Kyro sets itself is never changed.
+func withToggles(buf []byte, toggles map[string]bool) []byte {
+	if len(toggles) == 0 || len(buf) < 2 || buf[len(buf)-1] != '}' {
+		return buf
+	}
+	fields := make([]string, 0, len(toggles))
+	for f := range toggles {
+		if f != "" && !wireFields[f] {
+			fields = append(fields, f)
+		}
+	}
+	sort.Strings(fields)
+	out := append([]byte(nil), buf[:len(buf)-1]...)
+	for _, f := range fields {
+		name, _ := json.Marshal(f)
+		out = append(append(append(out, ','), name...), ':')
+		out = strconv.AppendBool(out, toggles[f])
+	}
+	return append(out, '}')
 }
 
 func hasBlocks(msgs []Message) bool {

@@ -161,6 +161,68 @@ func TestStoppedWorkflowIsNotRedrawn(t *testing.T) {
 	}
 }
 
+// While a permission box or a question waits for the user's answer, the
+// turn or the agent that asked waits for it. The screen is not drawn in
+// full every ten seconds then, so what the user selects in the box (the
+// command, to copy it before allowing it) stays selected, with an agent at
+// work beside it too. The box closing draws it in full, and the work after
+// it every ten seconds again.
+func TestNotRedrawnWhileWaitingForAnswer(t *testing.T) {
+	builder := tools.BackgroundItem{ID: 2, Kind: tools.KindAgent, Role: "builder", Running: true}
+	perm := func(sub string) func(m *model) {
+		return func(m *model) {
+			m.Update(permMsg{req: agent.PermissionRequest{Tool: "run_shell_command", Summary: "rm -rf build", Sub: sub}, reply: make(chan agent.PermissionAnswer, 1)})
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		agents  []tools.BackgroundItem
+		running bool
+		open    func(m *model)
+	}{
+		{"the turn's permission box", nil, true, perm("")},
+		{"a question", nil, true, func(m *model) {
+			m.Update(askMsg{q: tools.Question{Text: "Which?", Options: []string{"a", "b"}, Recommended: -1}, reply: make(chan string, 1)})
+		}},
+		{"an agent's permission box", []tools.BackgroundItem{builder}, false, perm("builder")},
+		{"the turn's box with an agent at work", []tools.BackgroundItem{builder}, true, perm("")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			old := backgroundOf
+			t.Cleanup(func() { backgroundOf = old })
+			backgroundOf = func(*agent.Agent) []tools.BackgroundItem { return c.agents }
+			m := fullModel(t, 203, 52)
+			now := time.Now()
+			m.paint.clock = func() time.Time { return now }
+			m.running, m.agentTurn, m.started, m.turnStart = c.running, c.running, now, now
+			drawnInFull(m)
+			c.open(m)
+			if !drawnInFull(m) {
+				t.Fatal("not drawn in full when the box opens")
+			}
+			full := 0
+			for range 6 { // a minute waiting, a frame every ten seconds
+				now = now.Add(10 * time.Second)
+				m.Update(tickMsg{})
+				if drawnInFull(m) {
+					full++
+				}
+			}
+			if full > 0 {
+				t.Errorf("drawn in full %d times in a minute waiting for the user's answer", full)
+			}
+			m.perm, m.ask = nil, nil
+			if !drawnInFull(m) {
+				t.Fatal("not drawn in full when the box closes")
+			}
+			now = now.Add(10 * time.Second)
+			if !drawnInFull(m) {
+				t.Fatal("not drawn in full ten seconds into the work after the answer")
+			}
+		})
+	}
+}
+
 // ctrl+l works the conversation, the header and the sidebar out afresh,
 // not only the terminal's rows.
 func TestCtrlLWorksTheScreenOutAgain(t *testing.T) {

@@ -272,7 +272,13 @@ func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, 
 	for _, mi := range models {
 		items = append(items, pickItem{mi.ID, mi.Summary(), mi})
 	}
-	m.pick = &picker{title: "Which model?", items: items, onPick: func(it pickItem) tea.Cmd { return use(it.Value.(provider.ModelInfo)) }}
+	m.pick = &picker{title: "Which model?", items: items, onPick: func(it pickItem) tea.Cmd {
+		mi := it.Value.(provider.ModelInfo)
+		if mi.NotLoaded() {
+			return m.say(provider.NotLoadedLine(mi.ID, provider.LoadedModels(models)), "warn")
+		}
+		return use(mi)
+	}}
 	m.pick.markCurrent(func(it pickItem) bool {
 		return s.Model.Provider == name && it.Value.(provider.ModelInfo).ID == s.Model.Model
 	})

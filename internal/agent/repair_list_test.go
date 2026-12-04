@@ -23,7 +23,7 @@ func TestFitArgsJoinsARepeatedListParameter(t *testing.T) {
 	}
 	for _, c := range cases {
 		args := map[string]any{"checks": c.in}
-		if !fitArgs(args, schema) || !reflect.DeepEqual(args["checks"], c.want) {
+		if !fitArgs(args, schema, true) || !reflect.DeepEqual(args["checks"], c.want) {
 			t.Fatalf("%q became %#v", c.in, args["checks"])
 		}
 	}
@@ -36,12 +36,26 @@ func TestFitArgsJoinsARepeatedListParameter(t *testing.T) {
 		`["go test ./..."]` + "\n</parameter>\n<parameter=reason>\n" + `["x"]`,
 	} {
 		args := map[string]any{"checks": in}
-		if fitArgs(args, schema) || args["checks"] != in {
+		if fitArgs(args, schema, true) || args["checks"] != in {
 			t.Fatalf("%q became %#v", in, args["checks"])
 		}
 	}
 	cmd := `["a"]` + "\n</parameter>\n<parameter=command>\n" + `["b"]`
-	if args := map[string]any{"command": cmd}; fitArgs(args, schema) || args["command"] != cmd {
+	if args := map[string]any{"command": cmd}; fitArgs(args, schema, true) || args["command"] != cmd {
 		t.Fatalf("a string parameter is left as it is: %#v", args["command"])
+	}
+}
+
+// Anthropic's calls never come as text: a string that holds the marker is
+// what the model meant, and stays as it came.
+func TestRepeatedListIsNotReadForAnthropic(t *testing.T) {
+	schema := map[string]any{"properties": map[string]any{"checks": map[string]any{"type": "array"}}}
+	in := `["go test ./..."]` + "\n</parameter>\n<parameter=checks>\n" + `["go vet ./..."]`
+	if args := map[string]any{"checks": in}; fitArgs(args, schema, false) || args["checks"] != in {
+		t.Fatalf("joined for a server whose calls are never text: %#v", args["checks"])
+	}
+	// A list sent as JSON text is still read.
+	if args := map[string]any{"checks": `["go test ./..."]`}; !fitArgs(args, schema, false) || !reflect.DeepEqual(args["checks"], []any{"go test ./..."}) {
+		t.Fatalf("a JSON list: %#v", args["checks"])
 	}
 }

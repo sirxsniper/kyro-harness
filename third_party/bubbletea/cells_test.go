@@ -151,3 +151,25 @@ func TestLastCellsLongLine(t *testing.T) {
 		t.Fatalf("cutting a long line made %v allocations", n)
 	}
 }
+
+// A prepended concatenation mark joins whatever follows it into its cluster;
+// nothing else at the end of a line does, and an escape sequence after the
+// mark ends the cluster. Read for rows on every frame, it allocates nothing.
+func TestJoinsNext(t *testing.T) {
+	for _, s := range []string{"Total ؀", "؅", "ayah ۝", "܏", "࢐", "࣢", "\U000110bd"} {
+		if !JoinsNext(s) {
+			t.Errorf("JoinsNext(%q) = false", s)
+		}
+		if lo, hi := CellRange(s + " "); lo == hi {
+			t.Errorf("%q with a space after it measures %d..%d, not unevenly", s, lo, hi)
+		}
+	}
+	for _, s := range []string{"", "plain", "é", "‍", "\U0001f1ec", "ᄀ", "؀\x1b[0m", "؀x", "\xff", "\u009c"} {
+		if JoinsNext(s) {
+			t.Errorf("JoinsNext(%q) = true", s)
+		}
+	}
+	if n := testing.AllocsPerRun(100, func() { JoinsNext("Total ؀") }); n > 0 {
+		t.Errorf("JoinsNext made %v allocations", n)
+	}
+}

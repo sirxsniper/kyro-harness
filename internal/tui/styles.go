@@ -16,7 +16,7 @@ var (
 	cUserBG, cSelBG, cAddBG, cDelBG, cFullBG, cAutoBG      lipgloss.CompleteAdaptiveColor
 	cAskBG, cCyan, cPurple, cOrange, cCodeBG               lipgloss.CompleteAdaptiveColor
 	cTrack, cWarnBG, cInfoBG, cPanelBG, cFaint, cText      lipgloss.CompleteAdaptiveColor
-	cPillFullBG, cPillFullFG                               lipgloss.CompleteAdaptiveColor
+	cPillFullBG, cPillFullFG, cPink, cBlue, cUltraBG       lipgloss.CompleteAdaptiveColor
 
 	sAccent, sBold, sDim, sOK, sBad, sWarn, sLight lipgloss.Style
 	sUser, sSel, sAdd, sDel                        lipgloss.Style

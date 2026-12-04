@@ -30,8 +30,11 @@ import (
 // {"type":"get_messages"}, {"type":"get_state"}, and answers:
 // {"type":"answer","id":"q1","text":"..."} to an "ask" event,
 // {"type":"permission_answer","id":"p1","allow":true} to a "permission" one.
-// An "ask" event has the question and its choices, and show when there is a
-// document to read first: a plan, the checks or a goal's criteria.
+// An "ask" event has the question, its header, its choices with details
+// (what each means), recommended (the index of the recommended choice, -1
+// for none), other and other_detail (the last choice, answered in the
+// user's own words; empty when there are no choices), and show when there is a document to read first: a
+// plan, the checks or a goal's criteria.
 
 // jsonUI writes the agent's events as JSON lines; in RPC mode it asks the
 // program for permissions and answers, otherwise it refuses them.
@@ -204,7 +207,24 @@ func (u *jsonUI) Ask(ctx context.Context, q tools.Question) (string, error) {
 	if !u.rpc {
 		return "", fmt.Errorf("no one to ask in headless mode")
 	}
-	ev := map[string]any{"question": q.Text, "choices": q.Options}
+	// Everything the screen shows of the question: the label above it, what
+	// each choice means, the recommended one (its index in choices, -1 for
+	// none) and the last choice, which takes the user's own words (none for
+	// a question with no choices: it is answered in words only).
+	other, otherDetail := q.Other, q.OtherDetail
+	switch {
+	case len(q.Options) == 0:
+		other, otherDetail = "", ""
+	case other == "":
+		other, otherDetail = "Something else", "type your own answer"
+	}
+	details := make([]string, len(q.Options))
+	copy(details, q.Details)
+	rec := q.Recommended
+	if rec < 0 || rec >= len(q.Options) {
+		rec = -1
+	}
+	ev := map[string]any{"question": q.Text, "header": q.Header, "choices": q.Options, "details": details, "recommended": rec, "other": other, "other_detail": otherDetail}
 	if q.Show != "" {
 		ev["show"] = q.Show
 	}

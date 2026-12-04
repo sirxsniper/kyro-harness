@@ -67,13 +67,18 @@ func (m *model) layout() string {
 	return fmt.Sprintf("%d %s", m.fv.footRows, box)
 }
 
-// busy reports whether Kyro is working: a turn or an agent is running. A
-// workflow is work only while one of them runs: it keeps its step when a
-// turn is stopped or ends on an error and when a session is opened again,
-// with nothing running, and a screen drawn in full every ten seconds then
-// would only flicker and lose what the user selected.
+// busy reports whether Kyro is working: a turn or an agent is running, and
+// no permission box or question waits for the user's answer. A workflow is
+// work only while one of them runs: it keeps its step when a turn is
+// stopped or ends on an error and when a session is opened again, with
+// nothing running, and a screen drawn in full every ten seconds then would
+// only flicker and lose what the user selected. It would do the same while
+// a box waits for the answer, where the user may select the command to copy
+// it before allowing it, whatever runs beside it: the status bar says Kyro
+// is waiting for the answer then, and the screen is drawn in full as the
+// box closes.
 func (m *model) busy() bool {
-	return m.running || m.agentsStillWorking()
+	return m.perm == nil && m.ask == nil && (m.running || m.agentsStillWorking())
 }
 
 // repaintNow draws the whole screen again at the next frame, every part of

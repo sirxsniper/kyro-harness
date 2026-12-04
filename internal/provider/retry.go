@@ -43,6 +43,17 @@ func (e *APIError) Resting() bool {
 		strings.EqualFold(e.Header.Get("x-kyro-state"), "resting")
 }
 
+// EngineDown reports Kyro's console saying its engine is down: a 503
+// whose error code or type is engine_unavailable. It is tried again as
+// any 503 is.
+func (e *APIError) EngineDown() bool {
+	if e == nil || e.Status != 503 {
+		return false
+	}
+	code, typ, _ := e.parts()
+	return code == "engine_unavailable" || typ == "engine_unavailable"
+}
+
 // Transient reports an error worth trying again: the server could not be
 // reached or the connection failed, the stream broke, was cut before its
 // end or went silent past the idle time, or the server said it is briefly
@@ -143,6 +154,9 @@ func Cause(err error) string {
 	var ie *IdleError
 	switch {
 	case errors.As(err, &ae):
+		if ae.EngineDown() {
+			return "the Kyro engine is down"
+		}
 		if ae.Line != "" && !ae.Quota() {
 			return strings.Join(strings.Fields(ae.Line), " ")
 		}

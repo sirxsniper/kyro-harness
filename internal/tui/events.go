@@ -255,7 +255,7 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		// in it, and the scrollback no longer holds what the model no longer
 		// sees.
 		blocks := []block{compactedBlock(title, e.Text, e.Output, e.Summary)}
-		if kb := keptBlock(m.a.Messages()); kb != nil {
+		if kb := keptBlock(m.a.Messages(), m.textCalls()); kb != nil {
 			// What the model still reads word for word stays on screen too:
 			// after a finished turn, its last reply.
 			blocks = append(blocks, func(int) string { return "" }, kb)

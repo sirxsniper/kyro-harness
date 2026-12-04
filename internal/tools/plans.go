@@ -111,7 +111,7 @@ func defaultNext(env *Env) string {
 		return "keep"
 	case env.Command == "build" || env.Command == "goal" || env.State.GoalActive():
 		return "workflow"
-	case env.UserWords != nil && reWorkflowWord.MatchString(env.UserWords()):
+	case env.UserWords != nil && reWorkflowWord.MatchString(strings.Join(env.UserWords(), "\n")):
 		return "workflow"
 	}
 	return "keep"
@@ -185,6 +185,41 @@ func askApproval(ctx context.Context, env *Env, path, note, rec string, running 
 	return choice, "", nil
 }
 
+// choose holds the user's answer in the plan box of rel until their next
+// message: to keep it for later or build it now holds, so no workflow
+// starts for it; a workflow lets it go.
+func (s *State) choose(rel, next string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if next != "keep" && next != "now" {
+		delete(s.chosen, rel)
+		return
+	}
+	if s.chosen == nil {
+		s.chosen = map[string]string{}
+	}
+	s.chosen[rel] = next
+}
+
+// choice is what the user chose for the plan rel since their last message:
+// keep, now or "".
+func (s *State) choice(rel string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.chosen[rel]
+}
+
+// UserWrote lets the answers given in plan boxes go: the user's new message
+// can ask for something else.
+func (s *State) UserWrote() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.chosen = nil
+}
+
 // nextStep says the step next for the approved plan rel and tells the
 // model how to take it.
 func nextStep(rel, next string) string {
@@ -195,6 +230,17 @@ func nextStep(rel, next string) string {
 		return "build it now, without a workflow. Make the changes it lists and nothing more, with its tests; then run verify with its checks and fix what fails until it passes."
 	}
 	return "keep it for later. Build nothing now, and end your reply with its path and that /build builds it."
+}
+
+// shownStep is how the screen names the step next: "workflow next",
+// "build now" or "kept for later".
+func shownStep(next string) string {
+	for _, n := range nextSteps {
+		if n.then == next {
+			return n.shown
+		}
+	}
+	return ""
 }
 
 // nowScripts is what the step to build the plan now adds for the check
@@ -216,12 +262,12 @@ type ApprovePlan struct{}
 
 func (ApprovePlan) Name() string { return "approve_plan" }
 func (ApprovePlan) Description() string {
-	return "Ask the user to approve a plan file under .kyro/plans/ and choose what comes next; do what the result says. Ask every question before: none stays open in the plan."
+	return "Ask the user to approve a plan file under .kyro/plans/ and choose what comes next; do what the result says. Ask every question (ask_user) before you call it: none stays open in the plan."
 }
 func (ApprovePlan) Schema() map[string]any {
 	return schema([]string{"plan_file"}, map[string]any{
 		"plan_file": map[string]any{"type": "string"},
-		"then":      map[string]any{"type": "string", "enum": []string{"workflow", "now", "keep"}, "description": "The step you recommend: workflow for bigger work, now for small, keep when the user asked only for a plan."},
+		"then":      map[string]any{"type": "string", "enum": []string{"workflow", "now", "keep"}, "description": "The step you recommend: keep when the user asked only for a plan, even for big work, whatever else fits; otherwise workflow for bigger work, now for small."},
 	})
 }
 
@@ -250,6 +296,15 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	// still asked what comes next, and the limits end once they choose to
 	// build.
 	already := env.Approvals.Approved(p)
+	if c := env.State.choice(rel); c != "" && already && !running {
+		// The user answered for this plan since their last message: the
+		// answer holds, whatever the model recommends now.
+		msg := "The user already approved this plan as it is and chose: " + nextStep(rel, c)
+		if b, err := os.ReadFile(p); err == nil {
+			msg += nowScripts(env.Root, c, string(b))
+		}
+		return Result{Content: msg + " Their choice holds until their next message.", Display: "already chosen · " + shownStep(c)}
+	}
 	if already && (running || (env.LiftLimits == nil && then != "")) {
 		msg := "The user already approved this plan as it is."
 		if !running {
@@ -280,14 +335,18 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	if running { // the workflow runs the checks given at its start too, and its goal's
 		note = startChecksNote(note, env.State.heldChecks(), planChecks(string(b)))
 	}
-	next := ""
+	next, raw := "", ""
 	approved, ans, err := askShown(env, rel, string(b), func() (bool, string, error) {
 		c, ans, err := askApproval(ctx, env, p, note, then, running)
-		next = c
+		next, raw = c, ans
 		return c != "", ans, err
 	})
 	if err != nil {
 		return errResult("could not ask for approval: %v", err)
+	}
+	if a := strings.TrimSpace(raw); !approved && (a == "" || a == NoAnswer) {
+		// Closed without a choice (Esc): no answer, and no change asked.
+		return Result{Content: "The user closed the plan box without choosing, so the plan is not approved: build nothing from it. You may ask again later with approve_plan, or end your turn.", Display: "closed without a choice", IsError: true}
 	}
 	if !approved {
 		return Result{Content: "The user did not approve the plan. Their answer: " + ans + "\nChange the plan file as they say, then call approve_plan again.", Display: "changes asked", IsError: true}
@@ -299,6 +358,7 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 			msg += " Next: " + nextStep(rel, next)
 		} else {
 			msg += " They chose: " + nextStep(rel, next)
+			env.State.choose(rel, next)
 		}
 		msg += nowScripts(env.Root, next, string(b))
 		if next != "keep" && env.LiftLimits != nil {
@@ -312,13 +372,7 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 			// Built without a workflow: every verify runs the criteria.
 			env.State.UpdateGoal(func(g *Goal) { g.BuildNow = g.Status == "active" })
 		}
-		shown := "approved"
-		for _, n := range nextSteps {
-			if n.then == next {
-				shown += " · " + n.shown
-			}
-		}
-		return Result{Content: msg, Display: shown}
+		return Result{Content: msg, Display: "approved · " + shownStep(next)}
 	}
 	// The running workflow now follows the checks the user approved with
 	// its plan, beside those given at its start.

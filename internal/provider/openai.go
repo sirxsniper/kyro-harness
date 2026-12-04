@@ -29,6 +29,7 @@ type Client struct {
 	// back, whatever the model is called.
 	reasoningField atomic.Bool
 	ant            antState // Anthropic only: the SDK services, and what they read of the models
+	list           listed   // the models the server last listed (loaded.go)
 }
 
 // Kinds of server.
@@ -120,6 +121,9 @@ func (e *APIError) Error() string {
 	}
 	if e.Line != "" {
 		return e.Line
+	}
+	if e.EngineDown() {
+		return "The Kyro engine is down. Try again once it is back."
 	}
 	if line := e.gatewayLine(true); line != "" {
 		return line
@@ -285,6 +289,7 @@ func (c *Client) Models(ctx context.Context) ([]ModelInfo, error) {
 			}
 		}
 	}
+	c.remember(out)
 	return out, nil
 }
 
@@ -414,7 +419,60 @@ func parseModel(d map[string]any) ModelInfo {
 		m.EffortLevels = append(m.EffortLevels, k)
 	}
 	SortEfforts(m.EffortLevels)
+	if l, ok := d["loaded"].(bool); ok {
+		m.LoadReported, m.Loaded = true, l
+	}
+	m.Controls = parseControls(d["controls"])
 	return m
+}
+
+// parseControls reads a /models row's "controls": {"name": {"type":
+// "toggle", "field": "...", "default": true, "available": true,
+// "description": "...", "options": [...]}}. A control with no field, or of
+// a type Kyro does not know, is left out.
+func parseControls(v any) map[string]Control {
+	raw, _ := v.(map[string]any)
+	var out map[string]Control
+	for name, x := range raw {
+		d, _ := x.(map[string]any)
+		c := Control{}
+		c.Type, _ = d["type"].(string)
+		c.Field, _ = d["field"].(string)
+		c.Available, _ = d["available"].(bool)
+		c.Description, _ = d["description"].(string)
+		switch def := d["default"].(type) {
+		case bool:
+			if c.Type == ControlToggle {
+				c.Default = def
+			}
+		case string:
+			if c.Type == ControlSelect {
+				c.Default = def
+			}
+		}
+		opts, _ := d["options"].([]any)
+		for _, o := range opts {
+			switch v := o.(type) {
+			case string:
+				c.Options = append(c.Options, v)
+			case map[string]any:
+				for _, f := range []string{"value", "effort", "level", "id"} {
+					if s, _ := v[f].(string); s != "" {
+						c.Options = append(c.Options, s)
+						break
+					}
+				}
+			}
+		}
+		if c.Field == "" || c.Type != ControlToggle && c.Type != ControlSelect {
+			continue
+		}
+		if out == nil {
+			out = map[string]Control{}
+		}
+		out[name] = c
+	}
+	return out
 }
 
 // EffortRank orders reasoning levels from none to the most.

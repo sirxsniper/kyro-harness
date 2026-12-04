@@ -248,7 +248,7 @@ Usage:
   kyro -p "task" --output stream-json   its events as JSON lines while it runs
   kyro --rpc                     JSON commands on stdin, events on stdout (for editors)
   kyro sessions           list the sessions in this folder
-  kyro --mode auto|bypass start in another permission mode (bypass runs commands and changes files without asking)
+  kyro --mode auto|bypass start in it (bypass: commands and edits run unasked)
   kyro --model name       use another model (provider/model or model)
   kyro setup              connect a model server
   kyro update             install the latest version
@@ -457,7 +457,7 @@ func run() error {
 		Rebuild:      rebuild,
 		MaxSubagents: s.Subagents(), Ext: ex,
 		ApprovalsFile: config.Path("approvals", slug+".json"), CopyOf: copyOf, PlanReview: s.PlanReview,
-		GoalTurns: s.GoalTurns,
+		GoalTurns: s.GoalTurns, Options: s.Options,
 		// Language servers start on first use, and only in a trusted folder.
 		LSP: lsp.NewManager(root, lsp.Options{Allow: func() bool { return config.IsTrusted(root) }}),
 	}
@@ -680,6 +680,12 @@ func connectModel(s *config.Settings, ref config.ModelRef) (agent.Model, error) 
 	if !found {
 		if ref.Model == "" && len(models) > 0 {
 			info = models[0]
+			for _, m := range models { // a model loaded now, where the server says
+				if m.LoadReported && m.Loaded {
+					info = m
+					break
+				}
+			}
 		} else if len(models) > 0 {
 			var ids []string
 			for _, m := range models {
@@ -706,7 +712,7 @@ func pickVision(s *config.Settings, main agent.Model) *agent.Model {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, c := range listModels(ctx, s) {
-		if c.Info.Vision {
+		if c.Info.Vision && !c.Info.NotLoaded() {
 			if v, err := connectModel(s, config.ModelRef{Provider: c.Provider, Model: c.Info.ID}); err == nil {
 				return &v
 			}

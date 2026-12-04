@@ -26,14 +26,14 @@ func TestStatusBarBesideTheSidebarSaysWhenNoModel(t *testing.T) {
 		t.Fatal("160 columns have the sidebar")
 	}
 	words := func() string { return strings.Join(strings.Fields(ansi.Strip(m.statusBar())), " ") }
-	if bar := words(); !strings.Contains(bar, "0% no model connected") || strings.Contains(bar, "ready") {
+	if bar := words(); !strings.Contains(bar, "ASK no model connected") || strings.Contains(bar, "ready") {
 		t.Fatalf("no model: %q", bar)
 	}
 	if v := ansi.Strip(m.View()); !strings.Contains(v, "no model connected") {
 		t.Fatalf("the header says so too:\n%s", v)
 	}
 	m.connecting = true
-	if bar := words(); !strings.Contains(bar, "0% connecting…") || strings.Contains(bar, "ready") {
+	if bar := words(); !strings.Contains(bar, "ASK connecting…") || strings.Contains(bar, "ready") {
 		t.Fatalf("connecting: %q", bar)
 	}
 	// A box waiting for an answer still says so first.
@@ -43,9 +43,10 @@ func TestStatusBarBesideTheSidebarSaysWhenNoModel(t *testing.T) {
 	}
 }
 
-// The context gauge beside the sidebar, and the state after it, stay in
-// one column whatever the state says, however many digits the speed has
-// and however full the context is.
+// The state beside the sidebar stays in one column whatever it says,
+// however many digits the speed has and however full the context is. When
+// the work in progress leaves the sidebar no room for the context, the
+// gauge stays on the bar, and it too keeps its column.
 func TestStatusBarGaugeStaysInOneColumn(t *testing.T) {
 	m := frameScene(t, 160, 45, t.TempDir())
 	col := func() (int, string) {
@@ -64,34 +65,55 @@ func TestStatusBarGaugeStaysInOneColumn(t *testing.T) {
 		}
 		return ansi.StringWidth(bar[:i])
 	}
-	want, ready := col()
-	if !strings.Contains(ready, "ready") {
-		t.Fatalf("ready: %q", ready)
-	}
-	state := at("ready")
-	for _, used := range []int{0, 210_000, 1_048_576} {
-		m.stats.CtxUsed = used
-		if got, bar := col(); got != want || at("ready") != state {
-			t.Fatalf("%d used: the gauge or the state moved: %q", used, bar)
+	for _, noRoom := range []bool{false, true} {
+		m.sideNoCtx = noRoom
+		m.running, m.thinking, m.ask, m.stats.LiveTPS, m.stats.CtxUsed = false, false, nil, 0, 21_600
+		bar := ansi.Strip(m.statusBar())
+		if strings.Contains(bar, "━") != noRoom {
+			t.Fatalf("no room for the context in the sidebar %v: %q", noRoom, bar)
 		}
-	}
-	m.stats.CtxUsed = 21_600
-	for _, st := range []struct {
-		name string
-		set  func()
-	}{
-		{"working", func() { m.running = true }},
-		{"writing 9.8 tok/s", func() { m.stats.LiveTPS = 9.8 }},
-		{"writing 102.4 tok/s", func() { m.stats.LiveTPS = 102.4 }},
-		{"thinking 1024.0 tok/s", func() { m.thinking, m.stats.LiveTPS = true, 1024 }},
-		{"waiting for your answer", func() {
-			m.ask = newAsk(tools.Question{Text: "Which way?", Options: []string{"Keep it", "Change it"}}, make(chan string, 1))
-		}},
-	} {
-		st.set()
-		got, bar := col()
-		if !strings.Contains(bar, st.name) || got != want || at(st.name) != state {
-			t.Fatalf("%s: the gauge is at %d, at %d for ready: %q", st.name, got, want, bar)
+		want := 0
+		if noRoom {
+			want, _ = col()
+		}
+		if !strings.Contains(bar, "ready") {
+			t.Fatalf("ready: %q", bar)
+		}
+		state := at("ready")
+		for _, used := range []int{0, 210_000, 1_048_576} {
+			m.stats.CtxUsed = used
+			if at("ready") != state {
+				t.Fatalf("%d used: the state moved: %q", used, ansi.Strip(m.statusBar()))
+			}
+			if noRoom {
+				if got, bar := col(); got != want {
+					t.Fatalf("%d used: the gauge moved: %q", used, bar)
+				}
+			}
+		}
+		m.stats.CtxUsed = 21_600
+		for _, st := range []struct {
+			name string
+			set  func()
+		}{
+			{"working", func() { m.running = true }},
+			{"writing 9.8 tok/s", func() { m.stats.LiveTPS = 9.8 }},
+			{"writing 102.4 tok/s", func() { m.stats.LiveTPS = 102.4 }},
+			{"thinking 1024.0 tok/s", func() { m.thinking, m.stats.LiveTPS = true, 1024 }},
+			{"waiting for your answer", func() {
+				m.ask = newAsk(tools.Question{Text: "Which way?", Options: []string{"Keep it", "Change it"}}, make(chan string, 1))
+			}},
+		} {
+			st.set()
+			bar := ansi.Strip(m.statusBar())
+			if !strings.Contains(bar, st.name) || at(st.name) != state {
+				t.Fatalf("%s: the state is not at %d: %q", st.name, state, bar)
+			}
+			if noRoom {
+				if got, _ := col(); got != want {
+					t.Fatalf("%s: the gauge is at %d, at %d for ready: %q", st.name, got, want, bar)
+				}
+			}
 		}
 	}
 }

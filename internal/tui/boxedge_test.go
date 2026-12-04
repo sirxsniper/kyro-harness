@@ -253,3 +253,58 @@ func TestInputBoxWrapsWideClusters(t *testing.T) {
 		t.Errorf("%d of the 60 thumbs show:\n%s", got, ansi.Strip(strings.Join(box, "\n")))
 	}
 }
+
+// A row ending in a prepended concatenation mark is even by itself, but the
+// mark joins the space after it into one cluster, which a terminal that
+// draws a cluster as one character draws a cell narrower. Every box keeps
+// its right border, and the rule between the conversation and the sidebar
+// its column, on a row ending in one: in the input, the permission box, the
+// question and the conversation.
+func TestMarksJoiningThePaddingKeepTheBorders(t *testing.T) {
+	for _, text := range []string{"Total ؀", "See ayah ۝", "Syriac ܏", "Kaithi \U000110bd"} {
+		if lo, hi := tea.CellRange(text); lo != hi || !tea.JoinsNext(text) {
+			t.Fatalf("setup: %q measures %d..%d by itself and joins what follows %v", text, lo, hi, tea.JoinsNext(text))
+		}
+		for _, c := range []struct {
+			w, h    int
+			compose bool
+		}{{80, 30, true}, {80, 30, false}, {160, 45, true}, {203, 52, true}, {203, 52, false}} {
+			d := newDriftRun(t, c.w, c.h, c.compose, false)
+			m := d.m
+			m.setMode(permission.Ask)
+			m.ta.SetValue(text + "\nand a second row, where the cursor is")
+			m.fitInput()
+			d.step = "the input"
+			d.frame()
+			m.ta.SetValue("")
+			m.fitInput()
+
+			askPerm(m, shellReq("echo "+text))
+			d.step = "the permission box"
+			d.frame()
+			m.perm = nil
+
+			m.Update(askMsg{q: tools.Question{Text: "Which one? " + text, Options: []string{text, "the other"}, Recommended: 0}, reply: make(chan string, 1)})
+			d.step = "the question"
+			d.frame()
+			m.ask = nil
+
+			m.emit(static("  " + text))
+			d.step = "the conversation"
+			d.frame()
+			if cw := m.contentWidth(); m.sideW() > 0 {
+				for y, row := range d.vt.grid {
+					if !strings.Contains(d.vt.screen()[y], text[:5]) {
+						continue
+					}
+					if got := row[cw+1].s; got != "│" && got != "┃" {
+						d.note("the rule beside the conversation moved", fmt.Sprintf("%dx%d row %d: column %d holds %q", c.w, c.h, y, cw+1, got))
+					}
+				}
+			}
+			if len(d.found) > 0 {
+				t.Errorf("%q at %dx%d (compose %v):%s", text, c.w, c.h, c.compose, d.report())
+			}
+		}
+	}
+}

@@ -11,7 +11,9 @@ import (
 // nothing else would end such a reply, and the server is busy with it all
 // the while. The loop guard watches the reasoning and the reply as they
 // stream and stops the request once the end of either is one block repeated
-// many times: an exact repetition, never a long reply as such.
+// many times: an exact repetition, never a long reply as such. Anthropic's
+// replies are not watched: each ends at the max_tokens Kyro sends, and its
+// calls are tool_use blocks, never text.
 
 // errLooping ends a request whose reply was repeating itself.
 var errLooping = errors.New("the reply was repeating itself")

@@ -34,7 +34,7 @@ func TestFitArgs(t *testing.T) {
 		"replace_all": map[string]any{"type": "boolean"}, "checks": map[string]any{"type": "array"},
 	}}
 	args := map[string]any{"path": "a.go", "limit": "20", "replace_all": "true", "checks": `["go test ./..."]`}
-	if !fitArgs(args, schema) {
+	if !fitArgs(args, schema, true) {
 		t.Fatal("nothing fitted")
 	}
 	if args["file_path"] != "a.go" || args["limit"] != 20.0 || args["replace_all"] != true || len(args["checks"].([]any)) != 1 {
@@ -70,7 +70,7 @@ func TestFamiliarToolNameRuns(t *testing.T) {
 func TestShellArgumentsFromOtherAgents(t *testing.T) {
 	schema := tools.RunShell{}.Schema()
 	args := map[string]any{"command": "make", "cwd": "sub", "run_in_background": true, "timeout": "300"}
-	if !fitArgs(args, schema) || args["directory"] != "sub" || args["is_background"] != true || args["timeout"] != 300.0 {
+	if !fitArgs(args, schema, true) || args["directory"] != "sub" || args["is_background"] != true || args["timeout"] != 300.0 {
 		t.Fatalf("%#v", args)
 	}
 }

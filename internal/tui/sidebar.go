@@ -227,21 +227,22 @@ func (m *model) viewSidebar(sw, rows int) []string {
 	var body []string
 	// A section goes in only when its title and its first row fit: a short
 	// window never ends on a bare title.
-	add := func(sec []string) {
+	add := func(sec []string) bool {
 		if len(sec) == 0 {
-			return
+			return false
 		}
 		gap := 0
 		if len(body) > 0 {
 			gap = 1
 		}
 		if len(body)+gap+min(len(sec), 2) > rows {
-			return
+			return false
 		}
 		if gap > 0 {
 			body = append(body, "")
 		}
 		body = append(body, sec...)
+		return true
 	}
 	todos, wf := m.a.State().Snapshot()
 	todos = drawableTodos(todos)
@@ -254,7 +255,9 @@ func (m *model) viewSidebar(sw, rows int) []string {
 	}
 	add(m.sideTasks(todos, inner))
 	add(m.sideRunning(working, inner))
-	add(m.sideSession(inner))
+	// The session's first row is the context: the status bar leaves its
+	// gauge out unless the work in progress leaves the session no room.
+	m.sideNoCtx = !add(m.sideSession(inner)) && m.stats.CtxMax > 0
 	add(m.sideChanges(inner))
 	add(m.sideGit(inner))
 	if len(body)+4 <= rows {

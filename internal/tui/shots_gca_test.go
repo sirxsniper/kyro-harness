@@ -291,7 +291,7 @@ func TestShotsPlanAndHistory(t *testing.T) {
 	m := shotModel(t, 160, 80)
 	m.emit(func(w int) string { return renderShown("Plan", shotPlan, w) })
 	m.emit(static(""))
-	m.emit(historyBlock(shotHistory(shotPlan)))
+	m.emit(historyBlock(shotHistory(shotPlan), true))
 	shotWrite(t, dir, "plan_160x80", m)
 }
 

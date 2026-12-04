@@ -61,6 +61,8 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.say("Unknown level "+args+". This model takes: "+strings.Join(m.effortNames(), ", ")+".", "warn")
 	case "config", "settings":
 		return m.cmdConfig()
+	case "ultracode", "filter":
+		return m.cmdSwitch(name, args)
 	case "agents":
 		if args == "" {
 			n := m.a.Subagents()
@@ -274,7 +276,7 @@ func (m *model) modePicker(title string) tea.Cmd {
 	m.pick = &picker{title: title, sel: sel, items: []pickItem{
 		{"Ask", "reads freely; asks before every edit and any command that can change something", permission.Ask},
 		{"Auto", "free hand; asks before deleting, pushing, stopping, system changes", permission.Auto},
-		{"Bypass", "runs commands and changes files without asking; still asks you to decide", permission.Full},
+		{"Bypass", "runs commands and edits unasked; still asks you to decide", permission.Full},
 	}, onPick: func(it pickItem) tea.Cmd {
 		return m.cmdMode(it.Value.(permission.Mode).String())
 	}}
@@ -283,7 +285,7 @@ func (m *model) modePicker(title string) tea.Cmd {
 
 func fullBanner(width int) string {
 	box := boxLook{border: cBad, width: max(width-2, 40), padX: 1}
-	return box.draw(sBad.Bold(true).Render("▲ BYPASS PERMISSIONS") + "  Kyro runs commands and changes files without asking, even deleting, pushing or stopping. It still asks you to decide: its questions, plan approval, goal criteria and check changes.\n" +
+	return box.draw(sBad.Bold(true).Render("▲ BYPASS PERMISSIONS") + "  Kyro runs commands and changes files without asking, even deleting, pushing or stopping, but asks before changing its own files. It still asks you to decide: its questions, plan approval, goal criteria, check changes, replacing a goal, stopping a workflow and who to commit as.\n" +
 		sDim.Render("Disasters stay blocked (/settings). Snapshots keep /undo working. Shift+Tab or /mode ask to leave."))
 }
 
@@ -316,6 +318,10 @@ func (m *model) cmdModel(args string) tea.Cmd {
 		}
 		p.onPick = func(it pickItem) tea.Cmd {
 			c := it.Value.(ModelChoice)
+			if c.Info.NotLoaded() {
+				// Sending to it would load it in place of the one in use.
+				return m.say(notLoadedLine(c, choices), "warn")
+			}
 			if vision {
 				if err := o.SetVision(c); err != nil {
 					return m.say("Cannot use it: "+err.Error(), "error")
@@ -332,6 +338,18 @@ func (m *model) cmdModel(args string) tea.Cmd {
 		}
 		return pickerMsg(p)
 	}
+}
+
+// notLoadedLine says that a model offered is not loaded, and which models
+// of its server are.
+func notLoadedLine(c ModelChoice, choices []ModelChoice) string {
+	var same []provider.ModelInfo
+	for _, o := range choices {
+		if o.Provider == c.Provider {
+			same = append(same, o.Info)
+		}
+	}
+	return provider.NotLoadedLine(c.Info.ID, provider.LoadedModels(same))
 }
 
 // terminalSetup is how to make Shift+Enter a new line in this terminal.
@@ -444,7 +462,7 @@ func (m *model) cmdResume() tea.Cmd {
 			}
 			// Only the reopened conversation stays on screen.
 			m.clearConversation()
-			if h := historyBlock(m.a.Messages()); h != nil {
+			if h := historyBlock(m.a.Messages(), m.textCalls()); h != nil {
 				m.printed = append(m.printed, h)
 			}
 			m.printed = append(m.printed, notice(msg+stoppedNote(agents), "ok"))
@@ -627,7 +645,7 @@ func (m *model) helpBlock() block {
 	}
 	for _, group := range []struct{ key, title string }{{"SESSION", "Session"}, {"PROJECT", "Project"}, {"SETTINGS", "Settings"}} {
 		sec := section{title: group.title}
-		for _, s := range sessionCommands {
+		for _, s := range m.screenCommands() {
 			if s.Group == group.key {
 				sec.rows = append(sec.rows, [2]string{s.Name, s.Desc})
 			}

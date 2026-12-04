@@ -31,7 +31,7 @@ func TestPlanGuidance(t *testing.T) {
 		"one per line as - `command`: what it proves, in a few plain words.",
 		"each failing now and passing once the work is done",
 		"named here as - `sh .kyro/checks/<name>.sh`: what it proves; the builder writes it first in the build.",
-		"Call approve_plan with plan_file and with `then` set to the next step you recommend (workflow for bigger work or when the user asked for a workflow, now for a small change, keep when they asked only for a plan, even one ready to build).",
+		"Call approve_plan with plan_file and with `then` set to the next step you recommend: keep when the user asked only for a plan, even for big work or one ready to build, whatever else fits; otherwise workflow for bigger work or when the user asked for a workflow, now for a small change.",
 		"Start a reviewer for the plan only if the user asks for one, and never a critic",
 		"7. Do what approve_plan's result says: start the workflow, build it now, or end with the plan's path.",
 	} {

@@ -16,6 +16,8 @@ import (
 // the bottom row, the escape sequences the renderer, or anything written
 // past it, can send, and an alternate screen of its own: entering it keeps
 // what the normal screen shows and its cursor, leaving it puts them back.
+// Rows the normal screen scrolls off its top go into its scrollback, which
+// an erase of the saved lines (CSI 3 J) empties.
 // It counts what Kyro never means to happen on the full window: a
 // character that wraps onto the next row, and the screen scrolling.
 //
@@ -47,6 +49,7 @@ type vtTerm struct {
 	normal      [][]vtCell // what the normal screen shows, while on the alternate one
 	normalX     int        // the normal screen's cursor, while on the alternate one
 	normalY     int
+	history     []string // the scrollback: rows the normal screen scrolled off its top
 }
 
 type vtCell struct {
@@ -73,6 +76,20 @@ func (t *vtTerm) resize(cols, rows int) {
 	t.grid, t.cols, t.rows = g, cols, rows
 	t.top, t.bottom = 0, rows-1
 	t.x, t.y = min(t.x, cols-1), min(t.y, rows-1)
+	t.wrapNext = false
+}
+
+// shorten makes the window rows tall as terminals do on the normal screen:
+// the bottom row stays where it is, and the rows above the new top go into
+// the scrollback.
+func (t *vtTerm) shorten(rows int) {
+	k := t.rows - rows
+	for y := range k {
+		t.history = append(t.history, t.rowText(y))
+	}
+	t.grid, t.rows = t.grid[k:], rows
+	t.top, t.bottom = 0, rows-1
+	t.y = max(t.y-k, 0)
 	t.wrapNext = false
 }
 
@@ -198,6 +215,9 @@ func (t *vtTerm) reverseIndex() {
 
 func (t *vtTerm) scrollUp(n int) {
 	for ; n > 0; n-- {
+		if t.top == 0 && !t.alt {
+			t.history = append(t.history, t.rowText(0))
+		}
 		copy(t.grid[t.top:t.bottom], t.grid[t.top+1:t.bottom+1])
 		t.grid[t.bottom] = make([]vtCell, t.cols)
 	}
@@ -275,6 +295,8 @@ func (t *vtTerm) csi(params string, final byte) {
 			t.erase(t.y, t.x, t.rows-1, t.cols-1)
 		case 1:
 			t.erase(0, 0, t.y, t.x)
+		case 3:
+			t.history = nil
 		default:
 			t.erase(0, 0, t.rows-1, t.cols-1)
 		}
@@ -527,20 +549,25 @@ func vtValid(s string) string {
 // screen is what the window shows, a string a row, blanks as spaces.
 func (t *vtTerm) screen() []string {
 	out := make([]string, t.rows)
-	for y, row := range t.grid {
-		var b strings.Builder
-		for _, c := range row {
-			switch {
-			case c.cont:
-			case c.s == "":
-				b.WriteByte(' ')
-			default:
-				b.WriteString(c.s)
-			}
-		}
-		out[y] = b.String()
+	for y := range t.grid {
+		out[y] = t.rowText(y)
 	}
 	return out
+}
+
+// rowText is what row y shows, blanks as spaces.
+func (t *vtTerm) rowText(y int) string {
+	var b strings.Builder
+	for _, c := range t.grid[y] {
+		switch {
+		case c.cont:
+		case c.s == "":
+			b.WriteByte(' ')
+		default:
+			b.WriteString(c.s)
+		}
+	}
+	return b.String()
 }
 
 // boxEdgesOff checks the boxes in rows from to to: every row between a

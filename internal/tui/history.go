@@ -11,17 +11,31 @@ import (
 const historyLimit = 6
 
 // historyBlock redraws the latest exchanges of a reopened conversation: what
-// the user typed, each reply, and how many tools ran in between.
-func historyBlock(msgs []provider.Message) block { return pastBlock(msgs, false) }
+// the user typed, each reply, and how many tools ran in between. textCalls
+// says the server may write its reasoning as text (not Anthropic), so its
+// think tags are taken out of a reply.
+func historyBlock(msgs []provider.Message, textCalls bool) block {
+	return pastBlock(msgs, false, textCalls)
+}
 
 // keptBlock is the part of a compacted conversation kept word for word, as
 // it shows under the summary: the messages and replies, not the tool output.
-func keptBlock(msgs []provider.Message) block { return pastBlock(msgs, true) }
+func keptBlock(msgs []provider.Message, textCalls bool) block {
+	return pastBlock(msgs, true, textCalls)
+}
 
-func pastBlock(msgs []provider.Message, kept bool) block {
+// textCalls says the connected server may write its calls and reasoning as
+// text; Anthropic never does.
+func (m *model) textCalls() bool { return m.a == nil || m.a.Model().Client.TextCalls() }
+
+func pastBlock(msgs []provider.Message, kept, textCalls bool) block {
+	type reply struct {
+		text   string
+		native bool // from Anthropic: a think tag in it is the model's own words
+	}
 	type turn struct {
 		user    string
-		replies []string
+		replies []reply
 		tools   int
 	}
 	var turns []turn
@@ -43,12 +57,17 @@ func pastBlock(msgs []provider.Message, kept bool) block {
 			t := &turns[len(turns)-1]
 			t.tools += len(m.ToolCalls)
 			if s, _ := m.Content.(string); s != "" {
-				_, rest := provider.SplitThink(s)
-				if rest == "" && !strings.Contains(s, "<think>") {
-					rest = s
+				// A reply with signed reasoning came from Anthropic, whose
+				// reasoning is never written into the text.
+				native := !textCalls || provider.HasThinking(m.Blocks)
+				rest := s
+				if !native {
+					if _, rest = provider.SplitThink(s); rest == "" && !strings.Contains(s, "<think>") {
+						rest = s
+					}
 				}
 				if rest = strings.TrimSpace(rest); rest != "" {
-					t.replies = append(t.replies, rest)
+					t.replies = append(t.replies, reply{rest, native})
 				}
 			}
 		}
@@ -78,7 +97,7 @@ func pastBlock(msgs []provider.Message, kept bool) block {
 				out = append(out, renderUser(t.user, w))
 			}
 			for _, r := range t.replies {
-				out = append(out, renderMarkdown(r, w, true))
+				out = append(out, drawMarkdown(r.text, streamState{width: w, native: r.native}))
 			}
 			if t.tools > 0 {
 				out = append(out, sDim.Render("  "+plural(t.tools, "tool call")))

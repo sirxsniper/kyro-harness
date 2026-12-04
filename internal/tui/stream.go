@@ -29,6 +29,7 @@ type streamState struct {
 	lang      string   // the open code block's language
 	hl        hlState  // what the code so far leaves open for the next line
 	blocks    int      // code blocks opened so far
+	native    bool     // from a server that never writes its reasoning as text (Anthropic)
 }
 
 // lineKind is what a line of a reply is, for the space around it.
@@ -81,7 +82,7 @@ func (st *streamState) open() (opened, mark bool) {
 // opened says it holds the reply's first visible line.
 func (st *streamState) feed(line string) ([]block, bool) {
 	t := strings.TrimSpace(line)
-	if !st.inCode && (t == "<think>" || t == "</think>") {
+	if !st.inCode && !st.native && (t == "<think>" || t == "</think>") {
 		return nil, false // a reasoning marker the server left in the reply
 	}
 	if !st.inCode && strings.HasPrefix(t, "|") {
@@ -205,6 +206,9 @@ func (m *model) convoWidth() int {
 // streamFeed adds text and prints every line that is now complete.
 func (m *model) streamFeed(text string) tea.Cmd {
 	st := &m.stream
+	if !st.active {
+		st.native = !m.textCalls()
+	}
 	st.active = true
 	st.buf.WriteString(text)
 	s := st.buf.String()
@@ -378,8 +382,14 @@ func (m *model) streamLive(width int) string {
 // the reply mark. With mark the first visible line carries the ◆; without
 // it every line has the two-column indent of a reply's later lines.
 func renderMarkdown(text string, width int, mark bool) string {
+	return drawMarkdown(text, streamState{plain: !mark, width: width})
+}
+
+// drawMarkdown draws a whole Markdown text through st, which holds the width
+// and how the reply is marked.
+func drawMarkdown(text string, st streamState) string {
+	width := st.width
 	text = strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), " \t\n")
-	st := streamState{plain: !mark, width: width}
 	var blocks []block
 	for _, line := range strings.Split(text, "\n") {
 		out, _ := st.feed(line)

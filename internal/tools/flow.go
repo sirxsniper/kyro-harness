@@ -176,9 +176,22 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		if unreadableChecks(plan) {
 			return errResult(noCheckLine)
 		}
-		if _, wf := s.Snapshot(); wf != nil && wf.Phase != "done" && wf.PlanFile == planFile {
-			// Started again from its own plan: it goes on, with what it built.
-			return Result{Content: "The workflow on " + planFile + " is running already, in its " + strings.ReplaceAll(wf.Phase, "_", " ") + " phase: go on with it, or stop it first to start it over.", Display: "running already · " + phaseTitle(wf.Phase)}
+		if _, wf := s.Snapshot(); wf != nil && wf.Phase != "done" {
+			if wf.PlanFile == planFile {
+				// Started again from its own plan: it goes on, with what it built.
+				return Result{Content: "The workflow on " + planFile + " is running already, in its " + strings.ReplaceAll(wf.Phase, "_", " ") + " phase: go on with it, or stop it first to start it over.", Display: "running already · " + phaseTitle(wf.Phase)}
+			}
+			// One workflow at a time: another is never dropped for a new
+			// one without the user's say.
+			return Result{Content: fmt.Sprintf("A workflow is running (%s, in %s): let it finish, or stop it first with workflow action stop (the user is asked unless their latest message asks for it), before you start another.", Clause(wf.Goal), phaseTitle(wf.Phase)),
+				Display: "another is running · " + phaseTitle(wf.Phase), IsError: true}
+		}
+		// The user's answer in the plan's box holds until their next message.
+		switch s.choice(planFile) {
+		case "keep":
+			return Result{Content: "The user chose to keep " + planFile + " for later, so no workflow starts for it until their next message: build nothing now, and end your reply with its path and that /build builds it.", Display: "kept for later by the user", IsError: true}
+		case "now":
+			return Result{Content: "The user chose to build " + planFile + " now, without a workflow, so no workflow starts for it until their next message: make the changes it lists yourself, with its tests, then run verify with its checks.", Display: "build now, by the user's choice", IsError: true}
 		}
 		if !env.Approvals.Approved(p) {
 			return errResult("%s is not approved as it is now, and a workflow builds only an approved plan: call approve_plan with plan_file %s and `then` set to workflow, and do what its result says.", planFile, planFile)
@@ -509,9 +522,21 @@ func keptChecks(start, next []string) []string {
 // stopWords is a request to stop, in the user's own words.
 var stopWords = regexp.MustCompile(`(?i)\b(stop|cancel|abort|halt|quit|kill|scrap|abandon)\b|\b(end|drop|forget) (it|this|that|the)\b|\benough\b|\bleave it\b|\bno longer\b|\bdon'?t (do|build|continue|carry on|go on|bother)\b`)
 
+// notStop is a stop word the user negates anywhere earlier in the same
+// sentence: "don't stop", "do not cancel it", "never stop until the tests
+// pass", "without stopping", "I don't want the workflow to stop", "do not,
+// whatever happens, stop". It asks for no stop; a doubtful one is asked.
+var notStop = regexp.MustCompile(`(?i)\b(\w+n['’]t|dont|cannot|not|never|no need to|without)\b[^.!?;\n]*?\b(stop|cancel|abort|halt|quit|kill|scrap|abandon|end|drop|forget|leave|enough)\w*`)
+
+// askedToStop reports whether the user's message asks to stop: a stop word
+// that is not negated.
+func askedToStop(msg string) bool {
+	return stopWords.MatchString(notStop.ReplaceAllString(msg, " "))
+}
+
 // stopWorkflow ends a running workflow at the user's request: the agents and
 // jobs it started are stopped, the files stay as they are, and the workflow
-// is kept as stopped in its phase. Without the user's own words asking for
+// is kept as stopped in its phase. Unless the user's latest message asks for
 // it, the user is asked first; where no one can be asked, it is refused.
 func stopWorkflow(ctx context.Context, env *Env, args map[string]any) Result {
 	s := env.State
@@ -524,7 +549,13 @@ func stopWorkflow(ctx context.Context, env *Env, args map[string]any) Result {
 		return errResult("give the reason: what the user asked")
 	}
 	running := workflowWork(env, wf)
-	if env.UserWords == nil || !stopWords.MatchString(env.UserWords()) {
+	latest := ""
+	if env.UserWords != nil {
+		if words := env.UserWords(); len(words) > 0 {
+			latest = words[len(words)-1]
+		}
+	}
+	if !askedToStop(latest) {
 		if env.Ask == nil {
 			return errResult("a workflow stops only when the user asks for it, and they have not: carry on with the %s phase", wf.Phase)
 		}

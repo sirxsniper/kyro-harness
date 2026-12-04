@@ -328,10 +328,7 @@ func TestResizeRedraws(t *testing.T) {
 	for range 80 {
 		m.emit(func(int) string { return "a line of the conversation" })
 	}
-	if _, cmd := m.Update(teaSize(100, 40)); cmd != nil || m.resizeSeq != 1 {
-		t.Fatal("a height change once the conversation fills the window must not redraw")
-	}
-	if _, cmd := m.Update(teaSize(90, 40)); cmd == nil || m.resizeSeq != 2 {
+	if _, cmd := m.Update(teaSize(90, 50)); cmd == nil || m.resizeSeq != 2 {
 		t.Fatal("a width change schedules a redraw")
 	}
 	m.Update(teaSize(100, 50)) // back to the drawn size before the redraw ran
@@ -341,6 +338,18 @@ func TestResizeRedraws(t *testing.T) {
 	m.Update(teaSize(70, 50))
 	if _, cmd := m.Update(resizeDoneMsg{seq: m.resizeSeq}); cmd == nil || m.drawnWidth != 70 {
 		t.Fatal("the redraw runs after the settle delay")
+	}
+	seq := m.resizeSeq
+	if _, cmd := m.Update(teaSize(70, 60)); cmd != nil || m.resizeSeq != seq {
+		t.Fatal("a taller window once the conversation fills it must not redraw")
+	}
+	// A shorter one is redrawn: the terminal keeps its bottom row, and rows
+	// of the view may have gone into its scrollback.
+	if _, cmd := m.Update(teaSize(70, 40)); cmd == nil || m.resizeSeq != seq+1 {
+		t.Fatal("a shorter window does not schedule a redraw")
+	}
+	if _, cmd := m.Update(resizeDoneMsg{seq: m.resizeSeq}); cmd == nil || m.drawnHeight != 40 {
+		t.Fatal("the shorter window is not redrawn after the settle delay")
 	}
 }
 

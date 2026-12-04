@@ -128,6 +128,9 @@ type model struct {
 	sideRows      []string                    // the sidebar as last drawn, when, and at what size
 	sideAt        time.Time
 	sideKey       int
+	sideNoCtx     bool // the sidebar as last drawn had no room for the context: the status bar keeps its gauge
+	wave          int  // Ultracode's chip: its frame, ten a second while it is on
+	waving        bool // and its timer is running
 	o             Options
 	a             *agent.Agent
 	width         int
@@ -191,7 +194,7 @@ type model struct {
 	turnAt        map[int]int    // agent turn → where its user line starts in printed (counting dropped blocks)
 	dropped       int            // blocks dropped from the front of printed
 	drawnWidth    int            // the width everything on screen was drawn at
-	drawnHeight   int            // the height the last full redraw filled
+	drawnHeight   int            // the height the last full redraw filled (0 once the window got shorter since)
 	guidesGiven   map[string]int // guidance notes given this session, by guide
 	lastActive    time.Time      // the last key, message or turn, for compacting when idle
 	idleGen       int            // the idle wait that is current
@@ -588,11 +591,21 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.connected(msg)
 	case tea.WindowSizeMsg:
 		widthChanged := msg.Width != m.width
+		shorter := m.height > 0 && msg.Height < m.height
 		if m.height > 0 {
 			// the terminal keeps its bottom row where it is
 			m.viewTop = max(m.viewTop+msg.Height-m.height, 0)
 		}
 		m.width, m.height = msg.Width, msg.Height
+		if shorter && !m.full {
+			// The terminal keeps its bottom row: the rows above the new top
+			// went into its scrollback, rows of the view among them when it
+			// reached that high (the / menu or a box open in a narrow
+			// window, a frame taller than the window), where they would
+			// stay. The redraw clears the scrollback, whatever height the
+			// window settles at.
+			m.drawnHeight = 0
+		}
 		if m.work != nil {
 			m.ta.SetWidth(max(msg.Width-8, 20))
 			m.fitInput()
@@ -615,7 +628,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				cmds = append(m.fullStart(), m.emit(m.header))
 			}
 			if m.o.Resumed {
-				if h := historyBlock(m.a.Messages()); h != nil {
+				if h := historyBlock(m.a.Messages(), m.textCalls()); h != nil {
 					cmds = append(cmds, m.emit(h))
 				}
 			}
@@ -641,7 +654,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.drawnHeight = m.height
 			m.lastActive = time.Now()
-			batch := []tea.Cmd{tea.Sequence(cmds...), m.extWatch(), m.statusStart(), m.armIdle(), m.weekRefresh(true)}
+			batch := []tea.Cmd{tea.Sequence(cmds...), m.extWatch(), m.statusStart(), m.armIdle(), m.weekRefresh(true), listTick(), m.waveOn()}
 			if connect := m.o.Connect; connect != nil && !m.a.HasModel() {
 				m.connecting = true
 				batch = append(batch, func() tea.Msg {
@@ -657,14 +670,17 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if !widthChanged && !m.shortConversation() {
-			return m, nil // only the height changed and the screen is full: nothing to redraw
+		if !widthChanged && !shorter && !m.shortConversation() {
+			return m, nil // only the height grew and the screen is full: nothing to redraw
 		}
 		m.resizeSeq++
 		seq := m.resizeSeq
 		return m, tea.Tick(250*time.Millisecond, func(time.Time) tea.Msg { return resizeDoneMsg{seq: seq} })
 	case resizeDoneMsg:
-		if msg.seq != m.resizeSeq || (m.width == m.drawnWidth && m.height == m.drawnHeight) {
+		// A work view opened since waits: drawn on its alternate screen,
+		// the redraw would print nothing, and the view closing would find
+		// nothing left to redraw. closeWork redraws instead.
+		if msg.seq != m.resizeSeq || m.work != nil || (m.width == m.drawnWidth && m.height == m.drawnHeight) {
 			return m, nil
 		}
 		return m, m.reflow()
@@ -802,7 +818,17 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case idleCheckMsg:
 		return m, m.idleCheck(msg)
 	case weekMsg:
-		return m, nil // the status bar reads the week when it draws
+		// The status bar reads the week when it draws. The week is asked
+		// for after every connection and change of model, so Ultracode's
+		// wave starts here when the model has it on.
+		return m, m.waveOn()
+	case waveMsg:
+		return m, m.onWave()
+	case listMsg:
+		return m, tea.Batch(m.waveOn(), m.readList())
+	case listedMsg:
+		m.statusAt = time.Time{}
+		return m, tea.Batch(m.waveOn(), listTick())
 	case hwMsg:
 		m.hw = hwInfo(msg)
 		return m, hwTick(2 * time.Second)
@@ -817,7 +843,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.mouseWork(msg)
 		}
 		if m.full {
-			m.fullMouse(msg)
+			return m, m.fullMouse(msg)
 		}
 		return m, nil
 	case heldKeyMsg:

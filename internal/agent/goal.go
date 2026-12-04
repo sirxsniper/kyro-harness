@@ -38,7 +38,10 @@ type turnEnd struct {
 	Reason string
 	Tools  int    // the tool calls it made
 	Reply  string // its last reply
-	Err    error
+	// Asked is a reply that ends on a question to the user, with someone
+	// there to answer it.
+	Asked bool
+	Err   error
 }
 
 // goalRetryWaits are the waits before each new try when the model server
@@ -50,10 +53,11 @@ var (
 )
 
 // goalStep is what comes after a turn under a goal: next is continue,
-// retry, wait, pause, met or none; why is the reason (for a pause, the
-// words the user reads; for continue, the way the turn ended); quiet is
-// the count of automatic turns in a row that did no work, idle and same
-// how they went (as Goal.QuietIdle and Goal.QuietSame).
+// retry, wait, pause, met, asked (the turn ended on a question to the
+// user: nothing goes on until they answer) or none; why is the reason (for
+// a pause, the words the user reads; for continue, the way the turn
+// ended); quiet is the count of automatic turns in a row that did no work,
+// idle and same how they went (as Goal.QuietIdle and Goal.QuietSame).
 type goalStep struct {
 	next, why  string
 	quiet      int
@@ -107,6 +111,9 @@ func goalNext(g *tools.Goal, wf *tools.Workflow, end turnEnd, auto, agents bool,
 	}
 	if passing && (wf == nil || wf.Phase == "done" && wf.Stopped == "") {
 		return step("met", "")
+	}
+	if end.Asked {
+		return step("asked", "")
 	}
 	if agents {
 		return step("wait", "")
@@ -189,7 +196,9 @@ func (a *Agent) goalLoop(ctx context.Context, err error, auto bool) error {
 			wf = nil
 		}
 		passing := a.state.GoalPassing()
-		step := goalNext(g, wf, *end, auto, len(a.bg.RunningAgents()) > 0, a.GoalTurns(), passing)
+		e := *end
+		e.Asked = e.Asked || a.asked.Load() // a question still waits for the user's answer
+		step := goalNext(g, wf, e, auto, len(a.bg.RunningAgents()) > 0, a.GoalTurns(), passing)
 		if (step.next == "continue" || step.next == "retry") && a.weekClosed() {
 			step.next, step.why = "pause", "the weekly limit is reached"
 		}
@@ -213,6 +222,12 @@ func (a *Agent) goalLoop(ctx context.Context, err error, auto bool) error {
 		case "pause":
 			a.state.PauseGoal(step.why)
 			a.tellGoal()
+			return err
+		case "asked":
+			// The goal stays active: the user's next message answers and
+			// carries it on, and until then no turn starts for it.
+			a.asked.Store(true)
+			a.logState()
 			return err
 		case "wait":
 			if a.cfg.Wakes {
@@ -508,9 +523,12 @@ func GoalWord(args string) (string, bool) {
 }
 
 // userWrote counts a message from the user under the goal: Kyro's
-// automatic turns are counted afresh from it.
+// automatic turns are counted afresh from it, and a question Kyro put in
+// its reply has its answer. What they chose in a plan's box stops holding.
 func (a *Agent) userWrote() {
 	a.state.UpdateGoal(func(g *tools.Goal) { g.AutoTurns, g.Quiet = 0, 0 })
+	a.asked.Store(false)
+	a.state.UserWrote()
 }
 
 // setGoal sets the goal of /goal from the user's words. A goal still set

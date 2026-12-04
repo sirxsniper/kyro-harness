@@ -151,8 +151,9 @@ var argAliases = map[string][]string{
 
 // repeatedList reads a list sent as the same parameter written several
 // times over, which arrives as one string: its lists joined by
-// "</parameter><parameter=key>" lines. Each part must be a JSON list; the
-// lists are joined in order.
+// "</parameter><parameter=key>" lines (Qwen's call written as text). Each
+// part must be a JSON list; the lists are joined in order. Anthropic's
+// calls are never text: there such a string is what the model meant.
 func repeatedList(s, key string) ([]any, bool) {
 	sep := "\n</parameter>\n<parameter=" + key + ">\n"
 	if !strings.Contains(s, sep) {
@@ -172,9 +173,11 @@ func repeatedList(s, key string) ([]any, bool) {
 
 // fitArgs renames familiar argument names to the declared ones and turns
 // values of the wrong type into the declared type: "3" for a number, "true"
-// for a boolean, a list or an object sent as JSON text. It says whether it
-// changed anything.
-func fitArgs(args map[string]any, schema map[string]any) bool {
+// for a boolean, a list or an object sent as JSON text, and from a server
+// whose replies can carry calls written as text (textCalls), a list written
+// as the same parameter several times over. It says whether it changed
+// anything.
+func fitArgs(args map[string]any, schema map[string]any, textCalls bool) bool {
 	props, _ := schema["properties"].(map[string]any)
 	if props == nil {
 		return false
@@ -223,7 +226,7 @@ func fitArgs(args map[string]any, schema map[string]any) bool {
 			if strings.HasPrefix(t, "[") && json.Unmarshal([]byte(t), &a) == nil {
 				args[k] = a
 				changed = true
-			} else if a, ok := repeatedList(t, k); ok {
+			} else if a, ok := repeatedList(t, k); ok && textCalls {
 				args[k] = a
 				changed = true
 			}

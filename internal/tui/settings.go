@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -128,6 +129,21 @@ func (m *model) cmdConfig() tea.Cmd {
 			}
 		}
 	}
+	modelRows := []pickItem{
+		{"Model", mainModel, "model"},
+		{"Vision model", vision, "vision"},
+		{"Subagent model", sub, "submodel"},
+		{"Subagents at once", fmt.Sprintf("%d (beside the main agent)", s.Subagents()), "agents"},
+		{"Reasoning effort", effort, "effort"},
+	}
+	// The switches the model's server offers it now, kept for that server.
+	if _, on, ok := m.a.Toggle("ultracode"); ok {
+		modelRows = append(modelRows, pickItem{"Ultracode", map[bool]string{true: "on: extra passes, slower and smarter", false: "off"}[on], "ultracode"})
+	}
+	if _, on, ok := m.a.Toggle("filters"); ok {
+		modelRows = append(modelRows, pickItem{"Filter", map[bool]string{true: "on", false: "off: the replies are uncensored"}[on], "filters"})
+	}
+	modelRows = append(modelRows, pickItem{"Context window", ctxLimit, "ctxlimit"})
 	rules := len(s.Permissions.Allow) + len(s.Permissions.Ask) + len(s.Permissions.Deny)
 	pr := config.ProjectRules(m.o.Root)
 	prn := len(pr.Allow) + len(pr.Ask) + len(pr.Deny)
@@ -135,14 +151,7 @@ func (m *model) cmdConfig() tea.Cmd {
 		name  string
 		items []pickItem
 	}{
-		{"Model", []pickItem{
-			{"Model", mainModel, "model"},
-			{"Vision model", vision, "vision"},
-			{"Subagent model", sub, "submodel"},
-			{"Subagents at once", fmt.Sprintf("%d (beside the main agent)", s.Subagents()), "agents"},
-			{"Reasoning effort", effort, "effort"},
-			{"Context window", ctxLimit, "ctxlimit"},
-		}},
+		{"Model", modelRows},
 		{"Behaviour", []pickItem{
 			{"Default mode", modeLabel(s.Mode), "mode"},
 			{"Thinking", map[string]string{"": "collapsed", "collapsed": "collapsed", "full": "full", "hidden": "hidden"}[s.ShowThinking], "thinking"},
@@ -228,7 +237,7 @@ func (m *model) configItem(key string) tea.Cmd {
 	case "mode":
 		m.pick = &picker{title: "Default mode", items: []pickItem{
 			{"Ask", "reads freely; asks before every edit and any command that can change something", "ask"}, {"Auto", "asks only before deleting, pushing, stopping, system changes", "auto"},
-			{"Bypass", "this session only: runs commands and changes files without asking; still asks you to decide", "bypass"},
+			{"Bypass", "this session only; commands and edits run unasked", "bypass"},
 		}, onPick: func(it pickItem) tea.Cmd {
 			// The same as /mode: used now, saved as the default, and
 			// Bypass shows its warning.
@@ -279,6 +288,9 @@ func (m *model) configItem(key string) tea.Cmd {
 						s.SubagentModel = config.ModelRef{}
 					} else {
 						c := it.Value.(ModelChoice)
+						if c.Info.NotLoaded() {
+							return m.say(notLoadedLine(c, choices), "warn")
+						}
 						s.SubagentModel = config.ModelRef{Provider: c.Provider, Model: c.Info.ID}
 					}
 					return tea.Batch(m.save(), m.say("Subagent model saved; it applies from the next start.", "ok"), m.back())
@@ -295,6 +307,26 @@ func (m *model) configItem(key string) tea.Cmd {
 		}
 	case "effort":
 		return m.effortPicker(true)
+	case "ultracode", "filters":
+		c, on, ok := m.a.Toggle(key)
+		if !ok {
+			return tea.Batch(m.say(switchNames[key]+" is not available for "+m.modelName()+".", "info"), m.back())
+		}
+		title := switchNames[key] + " for " + m.modelName()
+		if d := strings.TrimSpace(drawableLine(c.Description)); d != "" {
+			title += " · " + d
+		}
+		words := map[string][2]string{"ultracode": {"extra passes, slower and smarter", "the usual passes"}, "filters": {"the model's filter applies", "the replies are uncensored"}}[key]
+		m.pick = &picker{title: title, items: []pickItem{
+			{"On", words[0], true}, {"Off", words[1], false},
+		}, onPick: func(it pickItem) tea.Cmd {
+			v := it.Value.(bool)
+			if v == on {
+				return m.back()
+			}
+			return tea.Batch(m.setSwitch(key, v), m.back())
+		}}
+		m.pick.markCurrent(func(it pickItem) bool { return it.Value == on })
 	case "thinking":
 		m.pick = &picker{title: "How to show the model's thinking", items: []pickItem{
 			{"Collapsed", "one line; ctrl+t shows it, live and in full, and hides it again", "collapsed"},
@@ -595,30 +627,42 @@ func (m *model) configServers() tea.Cmd {
 				}}
 			case "addr":
 				m.input = &inputState{label: "Address for " + p.Name, hint: "An IP and port (192.168.1.20:8080) or a URL; /v1 is added when there is no path.", text: drawableLine(p.BaseURL), onSubmit: func(v string) tea.Cmd {
-					if v == "" {
+					pre, _ := provider.PresetByID(p.Preset)
+					base := provider.NormaliseAddress(v, pre.Port)
+					if base == "" {
 						return nil
 					}
-					pre, _ := provider.PresetByID(p.Preset)
-					p.BaseURL = provider.SecureAddress(provider.NormaliseAddress(v, pre.Port))
+					was := p.BaseURL
+					p.BaseURL = provider.SecureAddress(base)
 					// The kind is worked out again from the new address: a
 					// server moved off api.anthropic.com is no longer reached
 					// through Anthropic's API, nor one moved onto it through
 					// the OpenAI-compatible one.
 					p.Preset, p.Kind = provider.ServerAt(p.Preset, p.BaseURL)
+					// What belonged to the old address goes with it: the old
+					// preset's key variable once the server is another kind,
+					// and the stored key once it is on another host. Neither
+					// is sent where it was never meant to go.
+					said := p.Name + " now points at " + p.BaseURL + " (applies from the next start)."
+					dropped := false
+					if p.Preset != pre.ID && p.KeyEnv != "" && p.KeyEnv == pre.KeyEnv {
+						p.KeyEnv, dropped = "", true
+					}
+					if p.KeyName != "" && !sameHost(was, p.BaseURL) {
+						config.DeleteKey(p.KeyName)
+						p.KeyName, dropped = "", true
+					}
+					if dropped {
+						said += " The key it had is not sent to the new address; set one under \"Set or change the key\"."
+					}
 					s.UpsertProvider(p)
-					return tea.Batch(m.save(), m.say(p.Name+" now points at "+p.BaseURL+" (applies from the next start).", "ok"))
+					return tea.Batch(m.save(), m.say(said, "ok"))
 				}}
 			case "remove":
 				if s.Model.Provider == p.Name {
 					return m.say("This server holds the current model; pick another model first.", "warn")
 				}
-				var keep []config.Provider
-				for _, x := range s.Providers {
-					if x.Name != p.Name {
-						keep = append(keep, x)
-					}
-				}
-				s.Providers = keep
+				s.RemoveProvider(p.Name)
 				if p.KeyName != "" {
 					config.DeleteKey(p.KeyName)
 				}
@@ -634,6 +678,14 @@ func (m *model) configServers() tea.Cmd {
 func (m *model) addServer() tea.Cmd {
 	m.pick = m.connectPicker()
 	return nil
+}
+
+// sameHost reports whether two addresses are on the same host, whatever
+// their scheme, port or path.
+func sameHost(a, b string) bool {
+	ua, err1 := url.Parse(strings.TrimSpace(a))
+	ub, err2 := url.Parse(strings.TrimSpace(b))
+	return err1 == nil && err2 == nil && ua.Hostname() != "" && strings.EqualFold(ua.Hostname(), ub.Hostname())
 }
 
 func hostName(base string) string {

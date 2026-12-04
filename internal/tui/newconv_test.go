@@ -27,7 +27,7 @@ func TestNewClearsTheScreenAndTheConversation(t *testing.T) {
 	news := 0
 	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}, Resumed: true, NewSession: func() error { news++; return nil }})
 	m.Update(teaSize(100, 30))
-	m.emit(historyBlock(a.Messages()))
+	m.emit(historyBlock(a.Messages(), true))
 	m.say("an old notice", "info")
 	if !strings.Contains(screenText(m), "old question") {
 		t.Fatal("the old conversation should be on screen first")
@@ -90,7 +90,7 @@ func TestResumeShowsOnlyTheReopenedConversation(t *testing.T) {
 			return "Reopened it.", err
 		}})
 	m.Update(teaSize(100, 30))
-	m.emit(historyBlock(a.Messages()))
+	m.emit(historyBlock(a.Messages(), true))
 	m.cmdResume()
 	if m.pick == nil || len(m.pick.items) != 1 {
 		t.Fatal("the saved session is offered")

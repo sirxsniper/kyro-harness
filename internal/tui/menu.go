@@ -40,9 +40,24 @@ var sessionCommands = []menuItem{
 	{"settings", "All settings, changed right here", "SETTINGS"},
 	{"model", "Switch model or set the vision model", "SETTINGS"}, {"mode", "Ask, Auto or Bypass", "SETTINGS"},
 	{"effort", "Reasoning level, from the model's own list", "SETTINGS"}, {"agents", "How many subagents may run at once", "SETTINGS"},
+	{"ultracode", "Extra passes, slower and smarter: on or off", "SETTINGS"},
+	{"filter", "The model's filter, off for uncensored: on or off", "SETTINGS"},
 	{"connect", "Servers, tools, keys", "SETTINGS"},
 	{"hotkeys", "Every key, and how to change it", "SETTINGS"},
 	{"terminal-setup", "How to make Shift+Enter a new line in this terminal", "SETTINGS"},
+}
+
+// screenCommands are the screen's own commands the model allows now:
+// /ultracode and /filter only while the model offers them.
+func (m *model) screenCommands() []menuItem {
+	out := make([]menuItem, 0, len(sessionCommands))
+	for _, c := range sessionCommands {
+		if control, ok := switchControls[c.Name]; ok && !m.offers(control) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // screenHints say what to type after a screen command, under the menu.
@@ -98,7 +113,8 @@ func (m *model) menuItems() []menuItem {
 			}
 		}
 	}
-	for _, s := range sessionCommands {
+	shown := m.screenCommands()
+	for _, s := range shown {
 		if strings.HasPrefix(s.Name, q) {
 			out = append(out, s)
 		}
@@ -147,7 +163,7 @@ func (m *model) menuItems() []menuItem {
 		lq := strings.ToLower(q)
 		for _, alias := range menuAliases {
 			if strings.HasPrefix(alias[0], lq) && !have[alias[1]] {
-				for _, s := range sessionCommands {
+				for _, s := range shown {
 					if s.Name == alias[1] {
 						out = append(out, s)
 						have[s.Name] = true
@@ -155,7 +171,7 @@ func (m *model) menuItems() []menuItem {
 				}
 			}
 		}
-		for _, s := range sessionCommands {
+		for _, s := range shown {
 			if !have[s.Name] && (strings.Contains(s.Name, lq) || strings.Contains(strings.ToLower(s.Desc), lq)) {
 				out = append(out, s)
 				have[s.Name] = true

@@ -19,7 +19,7 @@ func TestHistoryBlockShowsLatestExchanges(t *testing.T) {
 			provider.Message{Role: "assistant", Content: "<think>hmm</think>answer " + string(rune('a'+i))},
 		)
 	}
-	out := ansi.Strip(historyBlock(msgs)(80))
+	out := ansi.Strip(historyBlock(msgs, true)(80))
 	if strings.Contains(out, "question a") || !strings.Contains(out, "2 earlier exchanges") {
 		t.Fatalf("old exchanges must be folded:\n%s", out)
 	}
@@ -30,7 +30,7 @@ func TestHistoryBlockShowsLatestExchanges(t *testing.T) {
 	if strings.Contains(out, "hmm") || strings.Contains(out, "Not done yet") {
 		t.Fatalf("reasoning and Kyro's own notes must not show:\n%s", out)
 	}
-	if historyBlock(nil) != nil {
+	if historyBlock(nil, true) != nil {
 		t.Fatal("no history, no block")
 	}
 }

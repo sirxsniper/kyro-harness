@@ -57,3 +57,49 @@ func TestChangedAddressSetsTheKind(t *testing.T) {
 		t.Fatalf("moved onto Anthropic: %+v", p)
 	}
 }
+
+// A server's key goes with its old address where it no longer fits: the old
+// preset's variable once the server is another kind (Anthropic's key is
+// never read for an engine on the LAN, nor a console's for Anthropic), and
+// the stored key once the server is on another host. A new port on the same
+// host keeps the stored key, and a preset that stays keeps its variable.
+func TestChangedAddressDropsTheOldKey(t *testing.T) {
+	m, _ := connectModel(t)
+	t.Setenv("PATH", t.TempDir()) // keys go to keys.json under KYRO_HOME
+	s := m.o.Settings
+	s.UpsertProvider(config.Provider{Name: "anthropic", Kind: provider.KindAnthropic, BaseURL: "https://api.anthropic.com/v1", Preset: "anthropic", KeyEnv: "ANTHROPIC_API_KEY"})
+	s.UpsertProvider(config.Provider{Name: "spark", Kind: provider.KindOpenAI, BaseURL: "http://192.168.77.30:8080/v1", Preset: "llamacpp", KeyName: "spark"})
+	s.UpsertProvider(config.Provider{Name: "console", Kind: provider.KindOpenAI, BaseURL: "http://192.168.77.40:8099/v1", Preset: "kyro", KeyEnv: "KYRO_API_KEY"})
+	if err := config.SetKey("spark", "lan-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	p := changeAddress(t, m, "anthropic", "192.168.77.31:8080")
+	if p.Kind != provider.KindOpenAI || p.KeyEnv != "" || p.KeyName != "" {
+		t.Fatalf("Anthropic's server moved to the LAN: %+v", p)
+	}
+
+	p = changeAddress(t, m, "spark", "192.168.77.30:8888")
+	if p.KeyName != "spark" || config.GetKey("spark", "") != "lan-key" {
+		t.Fatalf("a new port on the same host: %+v, stored %q", p, config.GetKey("spark", ""))
+	}
+	p = changeAddress(t, m, "spark", "http://api.anthropic.com")
+	if p.Kind != provider.KindAnthropic || p.KeyName != "" || p.KeyEnv != "" {
+		t.Fatalf("moved onto Anthropic: %+v", p)
+	}
+	if k := config.GetKey("spark", ""); k != "" {
+		t.Fatalf("the engine's key is still stored: %q", k)
+	}
+
+	p = changeAddress(t, m, "console", "192.168.77.41:8099")
+	if p.Preset != "kyro" || p.KeyEnv != "KYRO_API_KEY" {
+		t.Fatalf("a console moved to another console: %+v", p)
+	}
+	p = changeAddress(t, m, "console", "api.anthropic.com")
+	if p.Kind != provider.KindAnthropic || p.Preset != "anthropic" || p.KeyEnv != "" {
+		t.Fatalf("a console moved onto Anthropic: %+v", p)
+	}
+}
