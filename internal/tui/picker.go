@@ -19,6 +19,9 @@ type picker struct {
 	onPick   func(it pickItem) tea.Cmd
 	required bool // esc quits instead of closing (folder trust)
 	labelMax int  // widest label column (default 34)
+	// wrap lets a detail too long for its row go on under itself, on two
+	// rows at most, instead of being cut.
+	wrap bool
 	// filter: typing narrows the list to items match accepts (search).
 	filter bool
 	match  func(it pickItem, q string) bool
@@ -207,11 +210,32 @@ func (m *model) viewPicker() string {
 		}
 		return p.groups[i]
 	}
-	rows := func(i int) int {
-		if heading(i) != "" {
-			return 2
+	// A detail too long for what the label leaves of its row is cut, or,
+	// in a picker that wraps, goes on under itself, lined up with its first
+	// row, on two rows at most.
+	details := func(i int) []string {
+		it := p.items[i]
+		lw := max(labelW, cellWidth(label(i)))
+		left := w - 9 - lw
+		if it.Detail == "" || left < 8 {
+			return nil
 		}
-		return 1
+		d := drawableLine(it.Detail)
+		if cellWidth(d) <= left || !p.wrap {
+			return []string{truncate(d, left)}
+		}
+		lines := wrapLine(d, left)
+		if len(lines) > 2 {
+			lines = []string{lines[0], truncate(strings.Join(lines[1:], " "), left)}
+		}
+		return lines
+	}
+	rows := func(i int) int {
+		n := max(len(details(i)), 1)
+		if heading(i) != "" {
+			return n + 1
+		}
+		return n
 	}
 	total := 0
 	for i := range p.items {
@@ -254,20 +278,28 @@ func (m *model) viewPicker() string {
 		if h := heading(i); h != "" {
 			b.WriteString("  " + sFaint.Render(strings.ToUpper(h)) + "\n")
 		}
-		it := p.items[i]
 		line := label(i)
 		// The detail takes what the label leaves of the row (the box's
 		// inside, w-4, less the mark's two cells, the label and a gap of
 		// three), measured by the label as drawn (one wider than the column
 		// pushes it along), and goes when that is too little to read.
 		lw := max(labelW, cellWidth(line))
-		if left := w - 9 - lw; it.Detail != "" && left >= 8 {
-			line += strings.Repeat(" ", lw-cellWidth(line)+3) + sDim.Render(truncate(drawableLine(it.Detail), left))
+		more := details(i)
+		if len(more) > 0 {
+			line += strings.Repeat(" ", lw-cellWidth(line)+3) + sDim.Render(more[0])
+			more = more[1:]
 		}
+		pad := strings.Repeat(" ", lw+3)
 		if i == p.sel {
 			b.WriteString(withBG(sAccent.Render(glyphSel)+" "+line, cSelBG, w-4) + "\n")
+			for _, d := range more {
+				b.WriteString(withBG("  "+pad+sDim.Render(d), cSelBG, w-4) + "\n")
+			}
 		} else {
 			b.WriteString("  " + line + "\n")
+			for _, d := range more {
+				b.WriteString("  " + pad + sDim.Render(d) + "\n")
+			}
 		}
 	}
 	if to < len(p.items) {

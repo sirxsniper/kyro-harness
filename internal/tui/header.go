@@ -51,9 +51,11 @@ func (m *model) cachedHeader(w, room int) string {
 	if !tall {
 		key = -w
 	}
-	if fv.headW != key || time.Since(fv.headAt) > 250*time.Millisecond {
+	// The logo's frames come every 100 ms while it moves.
+	logo := logoKeyOf(m.logoNow())
+	if fv.headW != key || fv.headLogo != logo || time.Since(fv.headAt) > 250*time.Millisecond {
 		fv.header, fv.headSays = m.viewHeader(w, tall)
-		fv.headAt, fv.headW = time.Now(), key
+		fv.headAt, fv.headW, fv.headLogo = time.Now(), key, logo
 	}
 	if room < 6 {
 		fv.says = headParts{}
@@ -94,7 +96,7 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 		line, says := m.headerLine(w, folder, modeStyle.Render(modeName))
 		return line + "\n" + headerRule(w, ""), says
 	}
-	logo := Logo()
+	logo := logoRows(m.logoNow())
 	rightW := 0
 	for _, l := range hw {
 		rightW = max(rightW, cellWidth(l))
@@ -208,13 +210,13 @@ func (m *model) modelParts() (id, window, effort string) {
 }
 
 // headerLine is the header in one line, for a short or narrow window. It
-// keeps, in this order, "Kyro", the folder's last part, the mode, the model
-// and its reasoning, then the folder's parents. The version and the context
-// size go first, then the machine on the right when the rest does not fit
-// beside it whole.
+// keeps, in this order, the logo's one-line form, the folder's last part,
+// the mode, the model and its reasoning, then the folder's parents. The
+// version and the context size go first, then the machine on the right
+// when the rest does not fit beside it whole.
 func (m *model) headerLine(w int, folder, mode string) (string, headParts) {
 	dot := sDim.Render(" · ")
-	kyro := "  " + sAccent.Bold(true).Render("Kyro")
+	kyro := "  " + logoLine(m.logoNow())
 	model, window, effort := m.modelParts()
 	named := m.a.HasModel() && !m.connecting
 	session := ""

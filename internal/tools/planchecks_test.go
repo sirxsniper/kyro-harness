@@ -222,7 +222,7 @@ func TestStartCheckTakenOutStaysOut(t *testing.T) {
 
 // A verify that passed before the workflow began ran none of the approved
 // plan's checks, nor those given at the start: started from the plan, the
-// build must verify again before it goes to review, even when the plan
+// build must verify again before it goes to critique, even when the plan
 // adds no check.
 func TestStartFromAPlanForgetsAnEarlierPass(t *testing.T) {
 	for plan, start := range map[string][]any{
@@ -241,7 +241,7 @@ func TestStartFromAPlanForgetsAnEarlierPass(t *testing.T) {
 		if !env.State.Unverified() {
 			t.Fatalf("%q: what passed before does not prove the workflow's checks", plan)
 		}
-		if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "review", "result": "built"}); !r.IsError || !strings.Contains(r.Content, "the verify tool has not passed since the last change") {
+		if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "critique", "result": "built"}); !r.IsError || !strings.Contains(r.Content, "the verify tool has not passed since the last change") {
 			t.Fatalf("refused: %s", r.Content)
 		}
 	}

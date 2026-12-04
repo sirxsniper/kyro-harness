@@ -73,6 +73,11 @@ func (m *model) workItems() []workItem {
 		items = append(items, workItem{kind: "tasks"})
 	}
 	runs := m.runs()
+	if wf != nil && (wf.Phase != "done" || m.doneKept(wf)) {
+		// While a workflow is on, its own agents only: those of earlier
+		// workflows and turns stay in /jobs and the session log.
+		runs = workflowRuns(runs, wf)
+	}
 	sort.SliceStable(runs, func(i, j int) bool { // running first, then the newest
 		ri, rj := runs[i].Ended.IsZero(), runs[j].Ended.IsZero()
 		if ri != rj {
@@ -92,6 +97,19 @@ func (m *model) workItems() []workItem {
 		items = append(items, workItem{kind: "bench", bench: s})
 	}
 	return items
+}
+
+// workflowRuns are the runs of the workflow wf: those started in one of its
+// phases at or after it began. Its agent count and its list of agents both
+// count these.
+func workflowRuns(runs []agent.Run, wf *tools.Workflow) []agent.Run {
+	var out []agent.Run
+	for _, r := range runs {
+		if r.Phase != "" && !r.Started.Before(wf.Started) {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func (m *model) openWork() tea.Cmd {
@@ -398,7 +416,7 @@ func (m *model) viewWork() string {
 			counts = append(counts, fmt.Sprintf("%d %s", c.n, c.word))
 		}
 	}
-	head := " " + sAccent.Bold(true).Render("[K]") + sWhite.Bold(true).Render("yro") + "  " + sDim.Render("WORK") + sFaint.Render("  ·  ") +
+	head := " " + logoLine(logoIdle, 0) + "  " + sDim.Render("WORK") + sFaint.Render("  ·  ") +
 		sDim.Render(strings.Join(counts, " · "))
 	lines := []string{spread(head, sFaint.Render("esc back to the conversation "), W), sFaint.Render(strings.Repeat("─", W))}
 
@@ -690,12 +708,7 @@ func (m *model) workflowDetail(w int) []string {
 	if wf == nil {
 		return nil
 	}
-	var runs []agent.Run
-	for _, r := range m.runs() {
-		if r.Phase != "" && !r.Started.Before(wf.Started) {
-			runs = append(runs, r)
-		}
-	}
+	runs := workflowRuns(m.runs(), wf)
 	elapsed := wfElapsed(wf)
 	cur, finished, stopped := wfPos(wf)
 	mark := sAccent.Render("●")
@@ -708,9 +721,6 @@ func (m *model) workflowDetail(w int) []string {
 	out := []string{"", mark + " " + sWhite.Bold(true).Render(truncate(plainText(wf.Goal), w-4))}
 	stats := sWhite.Render("Workflow") + "  " + sDim.Render(span(elapsed)) + "     " + sWhite.Bold(true).Render(fmt.Sprint(len(runs))) + sDim.Render(map[bool]string{true: " agent", false: " agents"}[len(runs) == 1]) +
 		"     " + sWhite.Bold(true).Render(kTokens(int(m.workflowTokens()))) + sDim.Render(" tokens")
-	if wf.Round > 0 {
-		stats += sDim.Render(fmt.Sprintf("     fix round %d of 3", wf.Round))
-	}
 	out = append(out, stats)
 	if stopped {
 		out = append(out, sWarn.Render("Stopped in "+phaseName[wf.StoppedIn])+sDim.Render(" · "+truncate(plainText(wf.Stopped), w-24)))

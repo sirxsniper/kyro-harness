@@ -370,9 +370,14 @@ func (AgentTool) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	}
 	background := boolean(args, "background")
 	stepAgent := delegated(env) && env.State.WorkflowActive() && (role == "builder" || role == "reviewer" || role == "critic")
+	if stepAgent || role == "builder" {
+		if _, wf := env.State.Snapshot(); kyroOnlyApproval(env, wf) != "" {
+			return errResult("Not started: %s", kyroOnlyApproval(env, wf))
+		}
+	}
 	if stepAgent {
 		background = true // a workflow step's agent works beside the main agent, which stays free for the user
-		task += workflowBrief(ctx, env)
+		task += workflowBrief(ctx, env) + stepPart(env, role)
 	}
 	if background {
 		if env.SpawnBackground == nil {
@@ -422,7 +427,8 @@ func waitAgent(ctx context.Context, env *Env, it BackgroundItem) Result {
 	if why == "signal" {
 		b.Detach(it.ID)
 		return Result{
-			Content: fmt.Sprintf("Agent %d (%s) is still working: %s. It goes on in the background: its report comes to you when it ends, or wait for it with jobs wait %d. The task is not finished until it has reported. The user wrote while you waited: read their message and answer it, then carry on.", got.ID, got.Role, progressText(got), got.ID),
+			Content: fmt.Sprintf("Agent %d (%s) is still working. It goes on in the background: its report comes to you when it ends, or wait for it with jobs wait %d. The task is not finished until it has reported. The user wrote while you waited: read their message and answer it, then carry on.", got.ID, got.Role, got.ID) +
+				"\n\n" + AgentProgress(env, got),
 			Display: fmt.Sprintf("agent %d · still working", got.ID),
 		}
 	}

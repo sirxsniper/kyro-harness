@@ -227,7 +227,7 @@ func plainText(s string) string {
 }
 
 // skipped reports a phase the workflow passed without running: fix, when the
-// review and the critique found nothing.
+// review confirmed nothing.
 func skipped(wf *tools.Workflow, p string) bool {
 	_, ran := wf.PhaseStart[p]
 	return !ran && p != wf.Phase
@@ -338,15 +338,6 @@ func (m *model) stepRuns(wf *tools.Workflow, p string) []agent.Run {
 	return running
 }
 
-// stepRound is "round 2 of 3 · " in a fix or final checks step after the
-// first round.
-func stepRound(wf *tools.Workflow, p string) string {
-	if wf.Round > 1 && (p == "fix" || p == "final_checks") {
-		return fmt.Sprintf("round %d of 3 · ", wf.Round)
-	}
-	return ""
-}
-
 // runDoing is what a run is on: its step, else the last step it took, else
 // its thinking.
 func runDoing(r agent.Run) string {
@@ -381,7 +372,7 @@ func (m *model) stepNowLines(wf *tools.Workflow, p string, inner int) []string {
 		head = append(head, sDim.Render(kTokens(int(r.Tokens))+" tokens"))
 	}
 	head = append(head, sDim.Render(span(time.Since(r.Started))))
-	doing := sDim.Render(truncate(stepRound(wf, p)+untab(runDoing(r)), inner-2))
+	doing := sDim.Render(truncate(untab(runDoing(r)), inner-2))
 	if m.perm != nil && m.perm.req.Sub == r.Role {
 		doing = sWarn.Render("waiting for your permission")
 	}
@@ -393,7 +384,6 @@ func (m *model) stepNowLines(wf *tools.Workflow, p string, inner int) []string {
 // writing.
 func (m *model) stepNow(wf *tools.Workflow, p string, width int) string {
 	running := m.stepRuns(wf, p)
-	round := stepRound(wf, p)
 	if len(running) > 0 {
 		r := running[len(running)-1]
 		what := runDoing(r)
@@ -405,22 +395,22 @@ func (m *model) stepNow(wf *tools.Workflow, p string, width int) string {
 		if r.Tokens > 0 {
 			toks = sDim.Render(" · " + kTokens(int(r.Tokens)) + " tokens")
 		}
-		return sDim.Render(round) + sLight.Render(who) + sDim.Render(" · "+truncate(untab(what), max(width-cellWidth(who)-12, 10))) + toks
+		return sLight.Render(who) + sDim.Render(" · "+truncate(untab(what), max(width-cellWidth(who)-12, 10))) + toks
 	}
 	switch {
 	case m.ask != nil:
-		return sDim.Render(round) + sWarn.Render("waiting for your answer")
+		return sWarn.Render("waiting for your answer")
 	case m.perm != nil:
-		return sDim.Render(round) + sWarn.Render("waiting for your permission")
+		return sWarn.Render("waiting for your permission")
 	case m.activeTool != nil && m.running:
 		t := m.activeTool
-		return sDim.Render(round+label(t.Tool)+" ") + sLight.Render(truncate(t.Summary, max(width-14, 10)))
+		return sDim.Render(label(t.Tool)+" ") + sLight.Render(truncate(t.Summary, max(width-14, 10)))
 	case m.thinking:
-		return sDim.Render(round + "thinking")
+		return sDim.Render("thinking")
 	case m.live.Len() > 0:
-		return sDim.Render(round + "writing")
+		return sDim.Render("writing")
 	case m.running:
-		return sDim.Render(round + "working")
+		return sDim.Render("working")
 	}
-	return sDim.Render(strings.TrimSuffix(round, " · "))
+	return ""
 }

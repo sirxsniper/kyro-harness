@@ -16,10 +16,10 @@ import (
 func TestPhaseGuideOnAdvanceWithoutAPhase(t *testing.T) {
 	for _, named := range []bool{false, true} {
 		user := t.TempDir()
-		os.WriteFile(filepath.Join(user, "rev.md"), []byte("---\nwhen: phase\nmatch: [review]\n---\nReview against the issue text."), 0o644)
+		os.WriteFile(filepath.Join(user, "crit.md"), []byte("---\nwhen: phase\nmatch: [critique]\n---\nCritique against the issue text."), 0o644)
 		advance := map[string]string{"action": "advance", "result": "built"}
 		if named {
-			advance["phase"] = "review"
+			advance["phase"] = "critique"
 		}
 		a, ui, _ := runScript(t, "build it", []string{
 			call("write_file", map[string]string{"file_path": "a.txt", "content": "a"}),
@@ -32,11 +32,11 @@ func TestPhaseGuideOnAdvanceWithoutAPhase(t *testing.T) {
 			a.State().Workflow = &tools.Workflow{Goal: "g", Phase: "build", Started: time.Now(), Results: map[string]string{},
 				PhaseStart: map[string]time.Time{}, PhaseEnd: map[string]time.Time{}}
 		})
-		if _, wf := a.State().Snapshot(); wf == nil || wf.Phase != "review" {
-			t.Fatalf("phase given %v: the workflow is in review: %+v", named, wf)
+		if _, wf := a.State().Snapshot(); wf == nil || wf.Phase != "critique" {
+			t.Fatalf("phase given %v: the workflow is in critique: %+v", named, wf)
 		}
-		if got := strings.Join(guidesFired(ui), ","); !strings.Contains(got, "user:rev") {
-			t.Fatalf("phase given %v: the review guide fired: %q", named, got)
+		if got := strings.Join(guidesFired(ui), ","); !strings.Contains(got, "user:crit") {
+			t.Fatalf("phase given %v: the critique guide fired: %q", named, got)
 		}
 	}
 }

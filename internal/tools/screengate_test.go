@@ -39,8 +39,8 @@ func TestNoBrowserScreenChangeNeedsNoScreenshot(t *testing.T) {
 	if r.IsError || env.State.Unverified() || !strings.Contains(r.Content, "All checks passed.") || !strings.Contains(r.Content, "no browser is installed here") || strings.Contains(r.Content, "take a screenshot") {
 		t.Fatalf("the checks decide alone: %+v", r)
 	}
-	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "review", "result": "built"}); r.IsError {
-		t.Fatalf("the build moves on to review: %s", r.Content)
+	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "critique", "result": "built"}); r.IsError {
+		t.Fatalf("the build moves on to critique: %s", r.Content)
 	}
 	shot := run(t, env, Screenshot{}, map[string]any{"url": "web/index.html"})
 	if !shot.IsError || !strings.Contains(shot.Content, "do not install one") || !strings.Contains(shot.Content, "not checked by eye") {
@@ -83,16 +83,16 @@ func TestTemplateNeedsScreenshotWithABrowser(t *testing.T) {
 	if !strings.Contains(r.Content, "take a screenshot") || !env.State.Unverified() || strings.Contains(r.Content, "no browser") {
 		t.Fatalf("a template needs a screenshot: %+v", r)
 	}
-	r = run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "review", "result": "built"})
+	r = run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "critique", "result": "built"})
 	if !r.IsError || !strings.Contains(r.Content, "the checks passed, but a changed file draws a screen: take a screenshot of it (screenshot tool), then advance") {
-		t.Fatalf("the review gate names the missing screenshot: %s", r.Content)
+		t.Fatalf("the critique gate names the missing screenshot: %s", r.Content)
 	}
 	env.State.RecordShot("shot")
-	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "review", "result": "built"}); r.IsError {
+	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "critique", "result": "built"}); r.IsError {
 		t.Fatal(r.Content)
 	}
-	for _, p := range []string{"critique", "fix"} {
-		if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": p, "result": p + " done"}); r.IsError {
+	for _, p := range []string{"review", "fix"} {
+		if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": p, "result": p + " done", "confirmed": []any{"show y"}}); r.IsError {
 			t.Fatalf("%s: %s", p, r.Content)
 		}
 	}

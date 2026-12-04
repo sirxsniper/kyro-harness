@@ -17,21 +17,21 @@ func TestWorkflowStepsFollowWhoDoesThem(t *testing.T) {
 	startBuild(t, env, map[string]any{"goal": "g"})
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
 	run(t, env, Verify{}, nil)
-	// No subagents: the main agent reviews and critiques itself.
-	r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "review", "result": "built"})
-	if r.IsError || !strings.Contains(r.Content, "Review the change yourself") || strings.Contains(r.Content, "agent tool") {
-		t.Fatalf("alone, the main agent reviews: %s", r.Content)
+	// No subagents: the main agent critiques and reviews itself.
+	r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "critique", "result": "built"})
+	if r.IsError || !strings.Contains(r.Content, "Critique the change yourself") || strings.Contains(r.Content, "agent tool") {
+		t.Fatalf("alone, the main agent critiques: %s", r.Content)
 	}
 	// One subagent: the step goes to an agent in the background, and the
 	// main agent stays free.
 	n = 1
-	r = run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "critique", "result": "no findings"})
-	if r.IsError || !strings.Contains(r.Content, "role critic and background true") || !strings.Contains(r.Content, "end your turn") {
-		t.Fatalf("with agents, the critique goes to a critic in the background: %s", r.Content)
+	r = run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "review", "result": "two proposals"})
+	if r.IsError || !strings.Contains(r.Content, "role reviewer and background true") || !strings.Contains(r.Content, "end your turn") {
+		t.Fatalf("with agents, the review goes to a reviewer in the background: %s", r.Content)
 	}
-	r = run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "fix", "result": "1 finding"})
+	r = run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "fix", "result": "1 confirmed", "confirmed": []any{"name the file"}})
 	if r.IsError || !strings.Contains(r.Content, "role builder") || !strings.Contains(r.Content, "run the verify tool yourself") {
-		t.Fatalf("the fixes go to a builder, checked by the main agent: %s", r.Content)
+		t.Fatalf("the fix goes to a builder, checked by the main agent: %s", r.Content)
 	}
 	// A subagent's own environment never hands steps on.
 	env.Sub = "builder"
@@ -98,8 +98,8 @@ func TestDoneSaysChecksChangedWithoutAsking(t *testing.T) {
 	}
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
 	run(t, env, Verify{}, nil)
-	for _, p := range []string{"review", "critique", "final_checks"} {
-		if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": p, "result": p + " done"}); r.IsError {
+	for _, p := range []string{"critique", "review", "final_checks"} {
+		if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": p, "result": p + " done", "confirmed": []any{}}); r.IsError {
 			t.Fatalf("%s: %s", p, r.Content)
 		}
 	}

@@ -15,7 +15,7 @@ func TestStateRecordRoundTrip(t *testing.T) {
 	s.Workflow = &Workflow{Goal: "add tags", Phase: "review", Checks: []string{"go test ./...", "sh .kyro/checks/tags.sh"},
 		StartChecks: []string{"go test ./..."}, CheckFiles: map[string]string{".kyro/checks/tags.sh": "abc"},
 		CheckLabels: map[string]string{"go test ./...": "the tests pass"}, PlanFile: ".kyro/plans/tags.md",
-		Results: map[string]string{"build": "built", "critique": strings.Repeat("x", 30000)}, Round: 1, Started: start,
+		Results: map[string]string{"build": "built", "critique": strings.Repeat("x", 30000)}, Started: start, Confirmed: []string{"name the file"},
 		PhaseStart: map[string]time.Time{"build": start, "review": start}, PhaseEnd: map[string]time.Time{"build": start},
 		Base: "tree1", Dirty: []string{"search.go"}}
 	s.Todos = []Todo{{Content: "write tests", Status: "pending"}}
@@ -32,7 +32,7 @@ func TestStateRecordRoundTrip(t *testing.T) {
 	r.Restore(rec)
 	_, wf := r.Snapshot()
 	if wf == nil || wf.Phase != "review" || wf.Goal != "add tags" || strings.Join(wf.Checks, "|") != "go test ./...|sh .kyro/checks/tags.sh" ||
-		wf.CheckFiles[".kyro/checks/tags.sh"] != "abc" || wf.PlanFile != ".kyro/plans/tags.md" || wf.Round != 1 ||
+		wf.CheckFiles[".kyro/checks/tags.sh"] != "abc" || wf.PlanFile != ".kyro/plans/tags.md" || strings.Join(wf.Confirmed, "|") != "name the file" ||
 		wf.Base != "tree1" || len(wf.Dirty) != 1 || wf.CheckLabels["go test ./..."] != "the tests pass" || len(wf.StartChecks) != 1 {
 		t.Fatalf("restored: %+v", wf)
 	}

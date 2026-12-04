@@ -340,6 +340,8 @@ func (m *model) sideWorkflow(wf *tools.Workflow, inner int) []string {
 		}
 	}
 	switch {
+	case stopped && wf.Stopped == tools.FinalChecksFailed:
+		lines = append(lines, sWarn.Render("■ Stopped in "+phaseName[wf.StoppedIn])+sDim.Render(" · checks failed"))
 	case stopped:
 		lines = append(lines, sWarn.Render("■ Stopped in "+phaseName[wf.StoppedIn]))
 	case ended:

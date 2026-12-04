@@ -15,13 +15,13 @@ func doneWorkflow(stopped bool) *tools.Workflow {
 	now := time.Now()
 	start := now.Add(-9*time.Minute - 52*time.Second)
 	wf := &tools.Workflow{Goal: "Add tags to notes", Phase: "done", Started: start,
-		PhaseStart: map[string]time.Time{"build": start, "review": start.Add(6 * time.Minute), "critique": start.Add(7 * time.Minute), "final_checks": start.Add(9 * time.Minute)},
-		PhaseEnd:   map[string]time.Time{"build": start.Add(6 * time.Minute), "review": start.Add(7 * time.Minute), "critique": start.Add(9 * time.Minute), "final_checks": now, "done": now},
+		PhaseStart: map[string]time.Time{"build": start, "critique": start.Add(6 * time.Minute), "review": start.Add(7 * time.Minute), "final_checks": start.Add(9 * time.Minute)},
+		PhaseEnd:   map[string]time.Time{"build": start.Add(6 * time.Minute), "critique": start.Add(7 * time.Minute), "review": start.Add(9 * time.Minute), "final_checks": now, "done": now},
 		Results:    map[string]string{}}
 	if stopped {
-		wf.Stopped, wf.StoppedIn = "the user asked", "review"
-		wf.PhaseEnd = map[string]time.Time{"build": start.Add(6 * time.Minute), "review": now, "done": now}
-		delete(wf.PhaseStart, "critique")
+		wf.Stopped, wf.StoppedIn = "the user asked", "critique"
+		wf.PhaseEnd = map[string]time.Time{"build": start.Add(6 * time.Minute), "critique": now, "done": now}
+		delete(wf.PhaseStart, "review")
 		delete(wf.PhaseStart, "final_checks")
 	}
 	return wf
@@ -69,7 +69,7 @@ func TestStoppedWorkflowPanelSaysWhere(t *testing.T) {
 	m.sentAt = wf.Started.Add(-time.Second)
 	m.a.State().Workflow = wf
 	side := sidebarText(m)
-	for _, want := range []string{"✓ Build", "■ Review", "○ Critique", "■ Stopped in Review"} {
+	for _, want := range []string{"✓ Build", "■ Critique", "○ Review", "■ Stopped in Critique"} {
 		if !strings.Contains(side, want) {
 			t.Errorf("%q missing:\n%s", want, side)
 		}

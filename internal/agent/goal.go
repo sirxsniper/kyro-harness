@@ -308,7 +308,7 @@ func (a *Agent) autoTurn(ctx context.Context, why string, counted bool) error {
 		line += " · you resumed it"
 	}
 	a.ui.Event(Event{Kind: EvGoal, Summary: "auto", Level: "info", Goal: g, Turn: len(a.Turns()), Text: line})
-	in := Input{Text: "(the goal continues)", Prompt: a.contPrompt(g, why, n), Label: label}
+	in := Input{Text: "(the goal continues)", Prompt: a.contPrompt(g, why, n), Label: label, Auto: true}
 	if msgs := a.takeInbox(); len(msgs) > 0 {
 		in.Prompt, in.Told = inboxNote(msgs)+"\n\n"+in.Prompt, msgs
 	}
@@ -371,11 +371,7 @@ func criteriaLines(g *tools.Goal) string {
 // without one, or not started yet.
 func (a *Agent) goalPlace(g *tools.Goal) string {
 	if _, wf := a.state.Snapshot(); tools.GoalOwns(g, wf) && wf.Phase != "done" {
-		s := fmt.Sprintf("The workflow is in its %s phase.", strings.ReplaceAll(wf.Phase, "_", " "))
-		if wf.Phase == "fix" {
-			s += fmt.Sprintf(" Fix round %d of 3.", wf.Round)
-		}
-		return s
+		return fmt.Sprintf("The workflow is in its %s phase.", strings.ReplaceAll(wf.Phase, "_", " "))
 	}
 	if g.BuildNow {
 		return "No workflow runs: build it as the user chose, and run verify after each change."

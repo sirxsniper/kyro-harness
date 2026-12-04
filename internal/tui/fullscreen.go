@@ -34,6 +34,7 @@ type fullView struct {
 	header   string   // the header as last drawn, and when
 	headAt   time.Time
 	headW    int
+	headLogo logoKey   // the logo's frame in that header
 	headSays headParts // what that header shows whole
 	says     headParts // what the header in the window now shows whole
 	keep     keepTop   // a block shown from its top while it is the last

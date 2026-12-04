@@ -82,7 +82,7 @@ func TestApprovePlanAsksWhatComesNext(t *testing.T) {
 		q := (*asked)[0]
 		if q.Header != "Plan" || q.Show != tagsPlan || q.Text != "Approve this plan (.kyro/plans/tags.md)?" ||
 			strings.Join(q.Options, "|") != "Build it with a workflow|Build it now|Keep it for later" ||
-			strings.Join(q.Details, "|") != "build, review, critique, fix, final checks; recommended for bigger work|no workflow; recommended for small work|approved as it is; /build builds it" ||
+			strings.Join(q.Details, "|") != "build, critique, review, fix, final checks; recommended for bigger work|no workflow; recommended for small work|approved as it is; /build builds it" ||
 			q.Recommended != 1 || q.Other != "Change it" || q.OtherDetail != "say what to change" {
 			t.Fatalf("%s: the question: %+v", answer, q)
 		}
@@ -391,14 +391,14 @@ func TestBriefNamesThePlanAndItsChecks(t *testing.T) {
 
 // The texts say a workflow builds an approved plan, and how it is planned.
 func TestWorkflowTextsSayItBuildsAnApprovedPlan(t *testing.T) {
-	if d := (WorkflowTool{}).Description(); !strings.HasPrefix(d, "Build an approved plan through its phases. start with plan_file begins at build;") || strings.Contains(d, "begins at plan") {
+	if d := (WorkflowTool{}).Description(); !strings.HasPrefix(d, "Build an approved plan through its phases: build, critique, review, fix, final_checks. start with plan_file begins at build;") || strings.Contains(d, "begins at plan") {
 		t.Fatal(d)
 	}
 	props := WorkflowTool{}.Schema()["properties"].(map[string]any)
 	if d := props["plan_file"].(map[string]any)["description"]; d != "start: the approved plan file." {
 		t.Fatalf("plan_file: %v", d)
 	}
-	if p := props["phase"].(map[string]any)["enum"].([]string); strings.Join(p, "|") != "build|review|critique|fix|final_checks|done" {
+	if p := props["phase"].(map[string]any)["enum"].([]string); strings.Join(p, "|") != "build|critique|review|fix|final_checks|done" {
 		t.Fatalf("phases: %q", p)
 	}
 	then := ApprovePlan{}.Schema()["properties"].(map[string]any)["then"].(map[string]any)

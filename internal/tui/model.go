@@ -133,6 +133,7 @@ type model struct {
 	sessChanges   map[string]*snapshot.Change // the files this session changed, by path
 	sessOrder     []string                    // their paths, in the order they first changed
 	git           gitState                    // the project's branch and what is not committed
+	logo          logoTimes                   // when the logo's intro and its last done wave began
 	sideRows      []string                    // the sidebar as last drawn, when, and at what size
 	sideAt        time.Time
 	sideKey       int
@@ -409,10 +410,17 @@ func tick() tea.Cmd {
 }
 
 func (m *model) Init() tea.Cmd {
-	if t := strings.TrimSpace(m.o.FirstMessage); t != "" {
-		return tea.Batch(textarea.Blink, func() tea.Msg { return firstMsg{text: t} })
+	// The logo's intro runs as Kyro opens, on the screen timer until it
+	// has settled.
+	m.logo.opened = time.Now()
+	var intro tea.Cmd
+	if m.logoMoving() {
+		intro = m.startTick()
 	}
-	return textarea.Blink
+	if t := strings.TrimSpace(m.o.FirstMessage); t != "" {
+		return tea.Batch(textarea.Blink, intro, func() tea.Msg { return firstMsg{text: t} })
+	}
+	return tea.Batch(textarea.Blink, intro)
 }
 
 // firstMsg is the message written after kyro on the command line.
@@ -711,7 +719,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.onStatus(msg)
 	case tickMsg:
 		m.frame++
-		if m.running || m.work != nil || m.bgRunning() {
+		if m.running || m.work != nil || m.bgRunning() || m.logoMoving() {
 			return m, tick()
 		}
 		m.ticking = false
@@ -732,6 +740,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case evMsg:
 		if e := agent.Event(msg); e.Kind == agent.EvTurnEnd && e.Sub == "" {
 			m.noteWorkEnd(e)
+			m.logo.done = time.Now() // the logo's done wave, on the screen timer
+			if m.logoMoving() {
+				return m, tea.Batch(m.onEvent(e), m.startTick())
+			}
 		}
 		return m, m.onEvent(agent.Event(msg))
 	case permMsg:

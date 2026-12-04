@@ -162,22 +162,25 @@ func TestWorkflowOrderAndGates(t *testing.T) {
 	if r := startBuild(t, env, map[string]any{"goal": "g"}); !strings.HasPrefix(r.Content, "Workflow started at build from the approved plan .kyro/plans/plan.md.") || r.Display != "build · .kyro/plans/plan.md" {
 		t.Fatalf("a workflow starts at build: %+v", r)
 	}
-	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "critique", "result": "x"}); !r.IsError {
-		t.Fatal("build cannot jump to critique")
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "review", "result": "x"}); !r.IsError {
+		t.Fatal("build cannot jump to review")
 	}
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
-	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "review", "result": "built"}); !r.IsError || !strings.Contains(r.Content, "the build is not finished") {
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "critique", "result": "built"}); !r.IsError || !strings.Contains(r.Content, "the build is not finished") {
 		t.Fatalf("the build ends only once verify passes: %s", r.Content)
 	}
 	run(t, env, Verify{}, nil)
-	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "review", "result": "built, tests pass"}); r.IsError {
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "critique", "result": "built, tests pass"}); r.IsError {
 		t.Fatal(r.Content)
 	}
-	run(t, env, wf, map[string]any{"action": "advance", "phase": "critique", "result": "no findings"})
-	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "done", "result": "clean"}); !r.IsError {
-		t.Fatal("critique cannot skip the final checks")
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "fix", "result": "x"}); !r.IsError || !strings.Contains(r.Content, "from critique you can go to review") {
+		t.Fatalf("the review follows the critique: %s", r.Content)
 	}
-	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "final_checks", "result": "nothing to fix"}); r.IsError {
+	run(t, env, wf, map[string]any{"action": "advance", "phase": "review", "result": "no proposals"})
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "done", "result": "clean", "confirmed": []any{}}); !r.IsError {
+		t.Fatal("the review cannot skip the final checks")
+	}
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "final_checks", "result": "nothing to fix", "confirmed": []any{}}); r.IsError {
 		t.Fatal(r.Content)
 	}
 	// The verify that passed in the build does not count.
@@ -190,57 +193,49 @@ func TestWorkflowOrderAndGates(t *testing.T) {
 	}
 }
 
-// Failing final checks go back to fix and run again, at most three fix
-// rounds in all; a change after they passed needs them again.
-func TestWorkflowTestFixLoop(t *testing.T) {
+// The fix is the workflow's one fix: it goes to the final checks, never
+// straight to done; the final checks only verify, so there is no way back
+// to fix from them, and a change made in them stops the workflow as checks
+// failed.
+func TestWorkflowOneFixThenFinalChecks(t *testing.T) {
 	env := newEnv(t)
 	env.Checks = []string{"test -f ok"}
 	wf := WorkflowTool{}
-	adv := func(phase string) Result {
-		return run(t, env, wf, map[string]any{"action": "advance", "phase": phase, "result": phase + " result"})
+	adv := func(phase string, more ...any) Result {
+		args := map[string]any{"action": "advance", "phase": phase, "result": phase + " result"}
+		if len(more) > 0 {
+			args["confirmed"] = more[0]
+		}
+		return run(t, env, wf, args)
 	}
 	startBuild(t, env, map[string]any{"goal": "g"})
 	run(t, env, WriteFile{}, map[string]any{"file_path": "ok", "content": "a"})
 	run(t, env, Verify{}, nil)
-	adv("review")
 	adv("critique")
-	if r := adv("fix"); r.IsError {
-		t.Fatal(r.Content)
+	adv("review")
+	if r := adv("fix", []any{"name the file", "count the lines"}); r.IsError || !strings.Contains(r.Content, "1. name the file\n2. count the lines") {
+		t.Fatalf("the fix is given the confirmed list: %+v", r)
 	}
 	if r := adv("done"); !r.IsError {
 		t.Fatal("fix goes to the final checks, never straight to done")
 	}
-	adv("final_checks")
-	os.Remove(filepath.Join(env.Root, "ok"))
-	if r := run(t, env, Verify{}, nil); !r.IsError {
-		t.Fatalf("the check should fail: %s", r.Content)
-	}
-	if r := adv("done"); !r.IsError {
-		t.Fatal("failing final checks cannot finish")
-	}
-	if r := adv("fix"); r.IsError {
-		t.Fatal(r.Content)
-	}
 	run(t, env, WriteFile{}, map[string]any{"file_path": "ok", "content": "b"})
 	adv("final_checks")
+	if r := adv("fix"); !r.IsError || !strings.Contains(r.Content, "the final checks only verify: there is no fix after them") {
+		t.Fatalf("no fix after the final checks: %s", r.Content)
+	}
 	run(t, env, Verify{}, nil)
 	if r := run(t, env, WriteFile{}, map[string]any{"file_path": "extra.txt", "content": "late"}); !r.IsError || !strings.Contains(r.Content, "the final_checks phase, which changes no project files") {
 		t.Fatalf("no edits in the final checks: %s", r.Content)
 	}
 	env.State.MarkChanged("extra.txt") // a change a shell command made
 	run(t, env, Verify{}, nil)         // passes again, but the change was made in the final checks
-	if r := adv("done"); !r.IsError || !strings.Contains(r.Content, "files changed in the final checks") {
-		t.Fatalf("a change in the final checks goes back to fix: %s", r.Content)
+	r := adv("done")
+	if !r.IsError || !strings.Contains(r.Content, "files changed in the final checks, which only verify") || !strings.Contains(r.Content, "Kyro has stopped the workflow as checks failed") {
+		t.Fatalf("a change in the final checks stops the workflow: %s", r.Content)
 	}
-	if r := adv("fix"); r.IsError {
-		t.Fatal(r.Content) // the third round
-	}
-	adv("final_checks")
-	if r := adv("fix"); r.IsError || !strings.Contains(r.Content, "Three fix rounds are used up") || env.State.Workflow.Phase != "done" {
-		t.Fatalf("a fourth round ends the workflow: %s", r.Content)
-	}
-	if got := env.State.Workflow.Round; got != 3 {
-		t.Fatalf("rounds: %d", got)
+	if w := env.State.Workflow; w.Phase != "done" || w.Stopped != FinalChecksFailed || w.StoppedIn != "final_checks" {
+		t.Fatalf("%+v", w)
 	}
 }
 
@@ -385,23 +380,26 @@ func TestWorkflowHoldsChangesToBuildAndFix(t *testing.T) {
 		t.Fatal(r.Content)
 	}
 	run(t, env, Verify{}, nil)
-	adv("review")
+	adv("critique")
 	if r := write("b.txt"); !r.IsError || !strings.Contains(r.Content, "advance to fix") {
-		t.Fatalf("review changes nothing: %s", r.Content)
+		t.Fatalf("critique changes nothing: %s", r.Content)
 	}
 	if r := write(".kyro/plans/g.md"); r.IsError {
 		t.Fatalf("a plan file is the plan's record: %s", r.Content)
 	}
-	adv("critique")
+	adv("review")
 	if r := write("c.txt"); !r.IsError || !strings.Contains(r.Content, "advance to fix") {
-		t.Fatalf("critique changes nothing: %s", r.Content)
+		t.Fatalf("review changes nothing: %s", r.Content)
 	}
 	env.State.MarkChanged("c.txt") // made by a shell command
 	run(t, env, Verify{}, nil)
-	if r := adv("final_checks"); !r.IsError || !strings.Contains(r.Content, "the review or the critique") {
-		t.Fatalf("a change in critique goes to fix: %s", r.Content)
+	none := []any{}
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "final_checks", "result": "nothing holds", "confirmed": none}); !r.IsError || !strings.Contains(r.Content, "the review confirmed 1 item, so the fix comes next") {
+		t.Fatalf("a change in the review goes to fix: %s", r.Content)
 	}
-	adv("fix")
+	if r := run(t, env, wf, map[string]any{"action": "advance", "result": "nothing holds", "confirmed": none}); r.IsError || !strings.Contains(r.Content, "Files changed during the critique or the review, which change nothing") {
+		t.Fatalf("the change is on the fix's list: %s", r.Content)
+	}
 	if r := write("c.txt"); r.IsError {
 		t.Fatal(r.Content)
 	}
@@ -432,18 +430,19 @@ func TestWorkflowWaitsForItsAgents(t *testing.T) {
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
 	adv("verify")
 	run(t, env, Verify{}, nil)
+	adv("critique")
 	adv("review")
 	release := make(chan struct{})
 	it := env.BG.StartAgentWith(AgentStart{Role: "reviewer", Task: "review", Phase: "review"}, func(ctx context.Context, p Progress) (string, error) {
 		<-release
-		return "Ready.", nil
+		return "Ready after fixes.\n## Confirmed\n- name the file", nil
 	})
-	if r := adv("critique"); !r.IsError || !strings.Contains(r.Content, fmt.Sprintf("agent %d (reviewer) is still working", it.ID)) {
+	if r := adv("fix"); !r.IsError || !strings.Contains(r.Content, fmt.Sprintf("agent %d (reviewer) is still working", it.ID)) {
 		t.Fatalf("leaving review with its reviewer at work: %s", r.Content)
 	}
 	close(release)
 	env.BG.Wait(context.Background(), it.ID, 5*time.Second)
-	if r := adv("critique"); r.IsError {
+	if r := adv("fix"); r.IsError || !strings.Contains(r.Content, "1. name the file") {
 		t.Fatal(r.Content)
 	}
 }
@@ -554,14 +553,22 @@ func TestAdvanceNamingTheCurrentPhase(t *testing.T) {
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
 	run(t, env, Verify{}, nil)
 	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "build", "result": "built"}); r.IsError {
-		t.Fatalf("build named in build moves to review: %s", r.Content)
+		t.Fatalf("build named in build moves to critique: %s", r.Content)
 	}
+	if _, w := env.State.Snapshot(); w.Phase != "critique" {
+		t.Fatalf("phase %s", w.Phase)
+	}
+	run(t, env, wf, map[string]any{"action": "advance", "phase": "critique", "result": "no proposals"})
 	if _, w := env.State.Snapshot(); w.Phase != "review" {
 		t.Fatalf("phase %s", w.Phase)
 	}
-	run(t, env, wf, map[string]any{"action": "advance", "phase": "critique", "result": "no findings"})
-	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "critique", "result": "x"}); !r.IsError || !strings.Contains(r.Content, "you are in critique already: name the phase to go to next, fix or final_checks") {
-		t.Fatalf("a choice is named: %s", r.Content)
+	// From the review the confirmed list chooses: it is asked for when no
+	// reviewer's report gives it.
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "review", "result": "x"}); !r.IsError || !strings.Contains(r.Content, "Give confirmed: each item with its evidence") {
+		t.Fatalf("the confirmed list is asked for: %s", r.Content)
+	}
+	if r := run(t, env, wf, map[string]any{"action": "advance", "phase": "review", "result": "x", "confirmed": []any{}}); r.IsError || !strings.HasPrefix(r.Content, "Nothing is confirmed, so there is no fix: Now in final_checks.") {
+		t.Fatalf("nothing confirmed goes to the final checks: %s", r.Content)
 	}
 }
 

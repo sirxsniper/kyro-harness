@@ -175,6 +175,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}()
 	}
 	_, wfNow := env.State.Snapshot()
+	var failedWhat []string // what failed, for a workflow's final checks
 	if wfNow != nil && wfNow.Phase != "done" {
 		// A check script changed since the checks were agreed proves nothing.
 		for _, p := range changedCheckFiles(env.Root, wfNow) {
@@ -192,10 +193,19 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 				if back != "" { // git holds it as agreed
 					undo = fmt.Sprintf("if you changed it, put it back with git checkout -- %s, else %s", p, undo)
 				}
-				fmt.Fprintf(&out, "FAIL  %s changed since the checks were agreed with the plan, so it proves nothing: %s. Only the user can change the checks: if it tests the wrong thing, write the corrected check as %s, say in your report which check is wrong and why, and finish the rest of your task: the main agent asks the user to switch to the new check.\n\n", p, undo, nextCheckName(env.Root, p))
+				who, switches := "Only the user can change the checks", "the main agent asks the user to switch to the new check"
+				if inBypass(env) {
+					who, switches = "Only the main agent can change the checks, in Bypass", "the main agent decides whether to switch to the new check"
+				}
+				fmt.Fprintf(&out, "FAIL  %s changed since the checks were agreed with the plan, so it proves nothing: %s. %s: if it tests the wrong thing, write the corrected check as %s, say in your report which check is wrong and why, and finish the rest of your task: %s.\n\n", p, undo, who, nextCheckName(env.Root, p), switches)
 				continue
 			}
-			fmt.Fprintf(&out, "FAIL  %s changed since the checks were agreed with the plan: put it back as it was%s, or change the checks with workflow action checks (a new script name and the user's approval)\n\n", p, back)
+			approval := "the user's approval"
+			if DecidesItself(env) {
+				approval = "your decision, in Bypass"
+			}
+			fmt.Fprintf(&out, "FAIL  %s changed since the checks were agreed with the plan: put it back as it was%s, or change the checks with workflow action checks (a new script name and %s)\n\n", p, back, approval)
+			failedWhat = append(failedWhat, p+" changed since it was agreed")
 		}
 	}
 	ran := 0
@@ -249,6 +259,9 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 				took = "(stopped after " + Took(VerifyLimit) + ": timeout)"
 			}
 			fmt.Fprintf(&out, "FAIL  %s  %s\n%s\n\n", checkLine(wfNow, c), took, failOutput(env, buf.String(), 6000))
+			if vctx.Err() == nil { // a check stopped with the call did not fail
+				failedWhat = append(failedWhat, "`"+firstLine(c, 120)+"` failed")
+			}
 			if vctx.Err() != nil {
 				break
 			}
@@ -271,6 +284,23 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if !allOK {
 		if len(missing) > 0 {
 			fmt.Fprintf(&out, "\n%s could not run: the command is not installed here. Do not try to install it; fix only the other failures, if any.", countText(len(missing), "check", "checks"))
+		}
+		if env.Sub == "" && wfNow != nil && wfNow.Phase == "final_checks" && vctx.Err() != nil && len(failedWhat) == 0 {
+			// Stopped (Esc, a stopped turn) before a check failed: nothing
+			// failed, so the workflow stays in its final checks.
+			out.WriteString("\nVerify was stopped before its checks finished: nothing failed and nothing counts as verified. The workflow stays in its final checks; run verify again to finish them.")
+			return Result{Content: out.String(), Display: "verify stopped · final checks", IsError: true}
+		}
+		if env.Sub == "" && wfNow != nil && wfNow.Phase == "final_checks" {
+			// The final checks only verify: a failure stops the workflow,
+			// with nothing fixed after it.
+			what := strings.Join(failedWhat, "; ")
+			if what == "" {
+				what = "a check failed"
+			}
+			stop := finalChecksFailed(env, what)
+			out.WriteString("\nVerify failed. " + stop.Content)
+			return Result{Content: out.String(), Display: stop.Display, IsError: true, Missing: missing, Failed: failed}
 		}
 		out.WriteString("\nVerify failed. Fix the failures above, then run verify again.")
 		return Result{Content: out.String(), Display: fmt.Sprintf("%d of %s passed", len(passed), countText(len(checks), "check", "checks")), IsError: true,

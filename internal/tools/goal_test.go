@@ -160,12 +160,12 @@ func TestStartAddsGoalCriteria(t *testing.T) {
 	}
 }
 
-// goalInFinalChecks is an active goal whose workflow is in its final checks
-// with rounds fix rounds used.
-func goalInFinalChecks(t *testing.T, rounds int) *Env {
+// goalInFinalChecks is an active goal whose workflow is in its final
+// checks.
+func goalInFinalChecks(t *testing.T) *Env {
 	env := activeGoal(t, "true", "it runs")
 	env.BG = NewBackground()
-	inFinalChecks(env, rounds)
+	inFinalChecks(env)
 	env.State.Workflow.Checks = []string{"true"}
 	env.State.Goal.Flow = env.State.Workflow.Started // started for the goal
 	return env
@@ -173,7 +173,7 @@ func goalInFinalChecks(t *testing.T, rounds int) *Env {
 
 // The goal's workflow reaching done meets the goal.
 func TestAdvanceDoneMarksGoalMet(t *testing.T) {
-	env := goalInFinalChecks(t, 0)
+	env := goalInFinalChecks(t)
 	if r := run(t, env, Verify{}, nil); r.IsError {
 		t.Fatal(r.Content)
 	}
@@ -185,18 +185,50 @@ func TestAdvanceDoneMarksGoalMet(t *testing.T) {
 	}
 }
 
-// Three fix rounds used up end the goal as not met.
-func TestFixRoundsEndMarksGoalNotMet(t *testing.T) {
-	env := goalInFinalChecks(t, 3)
-	run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "fix", "result": "a test still fails"})
-	if g := env.State.GoalSnapshot(); g.Status != "not_met" || g.Why != "the checks still fail after 3 fix rounds" {
+// Final checks that fail end the goal as not met, with what failed.
+func TestFinalChecksFailedMarksGoalNotMet(t *testing.T) {
+	env := goalInFinalChecks(t)
+	env.State.Workflow.Checks = []string{"exit 3"}
+	if r := run(t, env, Verify{}, nil); !r.IsError || r.Display != FinalChecksFailedDisplay {
+		t.Fatalf("%+v", r)
+	}
+	if g := env.State.GoalSnapshot(); g.Status != "not_met" || !strings.HasPrefix(g.Why, "the final checks failed: ") || !strings.Contains(g.Why, "`exit 3` failed") {
+		t.Fatalf("%+v", g)
+	}
+}
+
+// Final checks stopped before a check failed (Esc, a stopped turn, Kyro
+// closing) are not a failure: the workflow stays in its final checks and
+// its goal goes on. A check that failed before the stop still stops it.
+func TestStoppedFinalChecksKeepTheWorkflow(t *testing.T) {
+	env := goalInFinalChecks(t)
+	env.State.Workflow.Checks = []string{"sleep 3"}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	r := Verify{}.Run(ctx, env, map[string]any{})
+	if !r.IsError || r.Display == FinalChecksFailedDisplay || !strings.Contains(r.Content, "nothing failed and nothing counts as verified. The workflow stays in its final checks") {
+		t.Fatalf("%+v", r)
+	}
+	if _, wf := env.State.Snapshot(); wf.Phase != "final_checks" || wf.Stopped != "" || !wf.PhaseEnd["final_checks"].IsZero() {
+		t.Fatalf("the workflow stays in its final checks: %+v", wf)
+	}
+	if g := env.State.GoalSnapshot(); g.Status != "active" || !g.Ended.IsZero() {
+		t.Fatalf("the goal goes on: %+v", g)
+	}
+	env.State.Workflow.Checks = []string{"exit 3", "sleep 3"}
+	ctx, cancel = context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if r := (Verify{}).Run(ctx, env, map[string]any{}); r.Display != FinalChecksFailedDisplay {
+		t.Fatalf("a check failed before the stop: %+v", r)
+	}
+	if g := env.State.GoalSnapshot(); g.Status != "not_met" || !strings.Contains(g.Why, "`exit 3` failed") || strings.Contains(g.Why, "sleep") {
 		t.Fatalf("%+v", g)
 	}
 }
 
 // A workflow the user stops ends its goal as stopped, with their reason.
 func TestStopMarksGoalStopped(t *testing.T) {
-	env := goalInFinalChecks(t, 1)
+	env := goalInFinalChecks(t)
 	env.UserWords = func() []string { return []string{"stop it, I will do it myself"} }
 	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "stop", "reason": "the user will do it"}); r.IsError {
 		t.Fatal(r.Content)
@@ -214,7 +246,7 @@ func TestBlockedNeedsReasonTriedAndNoAgents(t *testing.T) {
 	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "blocked", "reason": "r", "result": "t"}); !r.IsError || r.Content != "no goal is active: blocked marks the goal of /goal" {
 		t.Fatalf("no goal: %+v", r)
 	}
-	env = goalInFinalChecks(t, 1)
+	env = goalInFinalChecks(t)
 	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "blocked", "reason": "the database is down"}); !r.IsError || r.Content != "give the reason (what blocks the goal) and the result (what you tried)" {
 		t.Fatalf("no result: %+v", r)
 	}
@@ -463,15 +495,18 @@ func TestAgreeJoinsRunningWorkflow(t *testing.T) {
 		t.Fatalf("agreed again: %q", wf.Checks)
 	}
 	// The workflow at its final checks: verify runs the new criterion too,
-	// so the gate holds the workflow back and the goal stays active.
+	// so the final checks fail, which stops the workflow as checks failed
+	// with the goal not met.
 	env.State.mu.Lock()
 	env.State.Workflow.Phase = "final_checks"
 	env.State.Workflow.PhaseStart["final_checks"] = time.Now()
 	env.State.mu.Unlock()
 	run(t, env, Verify{}, nil)
-	run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "done"})
+	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "done"}); !r.IsError {
+		t.Fatalf("done after failing final checks: %s", r.Content)
+	}
 	g := env.State.GoalSnapshot()
-	if g.Status != "active" || g.Criteria[1].Now != "fail" {
+	if g.Status != "not_met" || g.Criteria[1].Now != "fail" || env.State.Workflow.Stopped != FinalChecksFailed {
 		t.Fatalf("%+v", g)
 	}
 }
@@ -502,7 +537,7 @@ func TestAgreeRefusesBesideOtherWork(t *testing.T) {
 // The goal's workflow reaching done meets the goal only when every
 // criterion passed after the last change.
 func TestAdvanceDoneNeedsEveryCriterion(t *testing.T) {
-	env := goalInFinalChecks(t, 0)
+	env := goalInFinalChecks(t)
 	env.State.mu.Lock()
 	env.State.Goal.Criteria = append(env.State.Goal.Criteria, Criterion{Check: "test -f never.txt", Proves: "never there"})
 	env.State.mu.Unlock()

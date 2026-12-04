@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -340,16 +341,65 @@ func LastEvent(path, kind string) (json.RawMessage, bool) {
 // when it was written; kinds with none are left out.
 func LastEvents(path string, kinds ...string) map[string]Event {
 	out := map[string]Event{}
-	f, err := os.Open(path)
+	eachEvent(path, kinds, func(kind string, e Event) { out[kind] = e })
+	return out
+}
+
+// Events returns every record of one kind in a session log, oldest first.
+func Events(path, kind string) []Event {
+	out, _ := EventsFrom(path, kind, 0)
+	return out
+}
+
+// EventsFrom is Events for the part of the log from byte offset from on.
+// It also returns the offset just past the last whole line it read, to go
+// on from later: a line still being written is left for then.
+func EventsFrom(path, kind string, from int64) ([]Event, int64) {
+	file, err := os.Open(path)
 	if err != nil {
-		return out
+		return nil, from
 	}
-	defer f.Close()
+	defer file.Close()
+	if _, err := file.Seek(from, io.SeekStart); err != nil {
+		return nil, from
+	}
+	mark := []byte(`"kind":` + strconv.Quote(kind))
+	var out []Event
+	r := bufio.NewReaderSize(file, 1<<16)
+	at := from
+	for {
+		line, err := r.ReadBytes('\n')
+		if err != nil {
+			return out, at // the end, or a last line not yet whole
+		}
+		at += int64(len(line))
+		if !bytes.Contains(line, mark) {
+			continue // most lines are messages: only the few that may match are decoded
+		}
+		var rec struct {
+			T    time.Time       `json:"t"`
+			Kind string          `json:"kind"`
+			Data json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(line, &rec) == nil && rec.Kind == kind {
+			out = append(out, Event{T: rec.T, Data: rec.Data})
+		}
+	}
+}
+
+// eachEvent calls f with each record of the kinds in a session log, in
+// order.
+func eachEvent(path string, kinds []string, f func(kind string, e Event)) {
+	file, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer file.Close()
 	var marks [][]byte
 	for _, k := range kinds {
 		marks = append(marks, []byte(`"kind":`+strconv.Quote(k)))
 	}
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(file)
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
 	for sc.Scan() {
 		line := sc.Bytes()
@@ -373,11 +423,10 @@ func LastEvents(path string, kinds ...string) map[string]Event {
 		}
 		for _, k := range kinds {
 			if r.Kind == k {
-				out[k] = Event{T: r.T, Data: r.Data}
+				f(k, Event{T: r.T, Data: r.Data})
 			}
 		}
 	}
-	return out
 }
 
 // meta reads a session's name (the latest given, "" if none) and whether

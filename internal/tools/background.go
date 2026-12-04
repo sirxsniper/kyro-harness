@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Kinds of background work.
@@ -48,6 +49,20 @@ type BackgroundItem struct {
 	Tools    int      // tool calls made so far
 	Recent   []string // its latest tool calls, oldest first (at most 8)
 	Report   string   // the final report, or why it failed
+	Task     string   // the brief it was given
+	// Acts are its latest tool calls with their outcomes, oldest first, a
+	// few words each ("read index.html, 1240 lines"), at most maxActs.
+	Acts []string
+	// Files are the files it changed, in the order it first changed each,
+	// with the lines added and removed.
+	Files []FileCount
+	// Words are the last words it wrote: its latest reply, or its
+	// reasoning when that step wrote no reply (the end of it at most).
+	Words string
+	// Began is when an agent began its work, once it had its turn among
+	// the helpers and its seat on its model's server (zero until then).
+	// The time before it was spent waiting.
+	Began time.Time
 
 	// ActivityShown is Activity as the screen draws it, where that differs:
 	// a path outside the project with the home folder as ~.
@@ -163,8 +178,20 @@ type Background struct {
 	listed bool // registered for StopAllJobs
 }
 
+// FileCount is a file an agent changed and the lines it added and removed.
+type FileCount struct {
+	Path           string
+	Added, Removed int
+}
+
 type bgItem struct {
 	BackgroundItem
+	// An agent's latest words, kept here and read into Words: said is its
+	// reply, thought its reasoning, both of the latest step that wrote.
+	said, thought string
+	wordsOld      bool // a tool call came since: the next words start afresh
+	// live reads its tokens and its own task list as they are now.
+	live     func() (int64, []Todo)
 	cmd      *exec.Cmd
 	cancel   context.CancelFunc
 	done     chan struct{}
@@ -248,6 +275,12 @@ func (b *Background) snapshot(it *bgItem) BackgroundItem {
 	c := it.BackgroundItem
 	c.Recent = append([]string(nil), it.Recent...)
 	c.Tail = append([]string(nil), it.Tail...)
+	c.Acts = append([]string(nil), it.Acts...)
+	c.Files = append([]FileCount(nil), it.Files...)
+	c.Words = it.said
+	if strings.TrimSpace(c.Words) == "" {
+		c.Words = it.thought
+	}
 	return c
 }
 
@@ -289,6 +322,7 @@ func (b *Background) finish(it *bgItem, state, report string, exit int) {
 	it.Ended = time.Now()
 	it.Exit = exit
 	it.Activity, it.ActivityShown = "", ""
+	it.live = nil // what it holds (an agent's whole conversation) is not kept for the session
 	if it.stopping != "" {
 		state = "stopped"
 		it.StoppedBy = it.stopping
@@ -753,6 +787,7 @@ func (p Progress) DoingShown(told, shown string) {
 	if shown != told {
 		p.it.ActivityShown = shown
 	}
+	p.it.wordsOld = true
 	if told != "" {
 		p.it.Recent = append(p.it.Recent, told)
 		if len(p.it.Recent) > 8 {
@@ -772,13 +807,113 @@ func (p Progress) Inline() bool {
 }
 
 // Done records that a tool call ended.
-func (p Progress) Done() {
+func (p Progress) Done() { p.Ended("") }
+
+// maxActs is how many of an agent's latest actions its progress view keeps.
+const maxActs = 12
+
+// Ended records that a tool call ended; act is the call with its outcome
+// in a few words, for the agent's progress view ("" for none).
+func (p Progress) Ended(act string) {
 	p.b.mu.Lock()
 	p.it.Activity, p.it.ActivityShown = "", ""
 	p.it.Tools++
+	if act != "" {
+		p.it.Acts = append(p.it.Acts, act)
+		if len(p.it.Acts) > maxActs {
+			p.it.Acts = append([]string(nil), p.it.Acts[len(p.it.Acts)-maxActs:]...)
+		}
+	}
 	snap := p.b.snapshot(p.it)
 	p.b.mu.Unlock()
 	p.b.tell(snap, "")
+}
+
+// Changed records that the agent changed a file, with the lines added and
+// removed; the counts add up over its changes to the same file.
+func (p Progress) Changed(path string, added, removed int) {
+	if path == "" {
+		return
+	}
+	p.b.mu.Lock()
+	defer p.b.mu.Unlock()
+	for i := range p.it.Files {
+		if p.it.Files[i].Path == path {
+			p.it.Files[i].Added += added
+			p.it.Files[i].Removed += removed
+			return
+		}
+	}
+	p.it.Files = append(p.it.Files, FileCount{Path: path, Added: added, Removed: removed})
+}
+
+// wordsKeep is how much of an agent's latest reply and reasoning is kept:
+// its progress view shows the end of it.
+const wordsKeep = 1200
+
+// Wrote takes a piece of what the agent writes as it streams: its reply,
+// or its reasoning when reasoning is true. The words of a step that comes
+// after a tool call replace those of the step before.
+func (p Progress) Wrote(piece string, reasoning bool) {
+	if piece == "" {
+		return
+	}
+	p.b.mu.Lock()
+	defer p.b.mu.Unlock()
+	it := p.it
+	if it.wordsOld {
+		it.said, it.thought, it.wordsOld = "", "", false
+	}
+	if reasoning {
+		it.thought = keepEnd(it.thought+piece, wordsKeep)
+	} else {
+		it.said = keepEnd(it.said+piece, wordsKeep)
+	}
+}
+
+// keepEnd keeps the last n bytes of s, or about that once it is twice as
+// long, so a long stream is not copied at every piece; the cut never
+// splits a character.
+func keepEnd(s string, n int) string {
+	if len(s) <= 2*n {
+		return s
+	}
+	s = s[len(s)-n:]
+	for len(s) > 0 && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return s
+}
+
+// Live gives the function that reads the agent's tokens and its own task
+// list as they are now; the progress view calls it.
+func (p Progress) Live(f func() (tokens int64, todos []Todo)) {
+	p.b.mu.Lock()
+	p.it.live = f
+	p.b.mu.Unlock()
+}
+
+// Live reads an agent's tokens and its own task list as they are now
+// (none for a shell job, or an agent that gave no way to read them).
+func (b *Background) Live(id int) (tokens int64, todos []Todo) {
+	b.mu.Lock()
+	var f func() (int64, []Todo)
+	if it := b.find(id); it != nil {
+		f = it.live
+	}
+	b.mu.Unlock()
+	if f == nil {
+		return 0, nil
+	}
+	return f()
+}
+
+// Began records that the agent has what it waited for (its turn among the
+// helpers, its seat on its model's server) and begins its work.
+func (p Progress) Began() {
+	p.b.mu.Lock()
+	p.it.Began = time.Now()
+	p.b.mu.Unlock()
 }
 
 // Waiting records that the agent waits for something before it can start.
@@ -809,7 +944,7 @@ type AgentStart struct {
 func (b *Background) StartAgentWith(s AgentStart, run func(ctx context.Context, p Progress) (string, error)) BackgroundItem {
 	role, task := s.Role, s.Task
 	ctx, cancel := context.WithCancel(context.Background())
-	it := &bgItem{BackgroundItem: BackgroundItem{Kind: KindAgent, Role: role, Phase: s.Phase, Inline: s.Inline, Label: AgentLabel(role, task, s.Title, s.Phase)}, cancel: cancel}
+	it := &bgItem{BackgroundItem: BackgroundItem{Kind: KindAgent, Role: role, Phase: s.Phase, Inline: s.Inline, Task: task, Label: AgentLabel(role, task, s.Title, s.Phase)}, cancel: cancel}
 	b.add(it)
 	b.mu.Lock()
 	snap := b.snapshot(it)
@@ -848,7 +983,7 @@ type JobsTool struct{}
 
 func (JobsTool) Name() string { return "jobs" }
 func (JobsTool) Description() string {
-	return "Background agents and jobs: list; output; wait (until it ends, or is ready by until or url); tell (pass a running agent a message); stop; stop_all."
+	return "Background agents and jobs: list; output (progress, ETA); wait (until it ends, or ready by until or url); tell (message a running agent); stop; stop_all. Asked for an update or ETA, answer from output: done, doing, next, ETA, basis. Never guess."
 }
 func (JobsTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
@@ -900,14 +1035,37 @@ func (JobsTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			if env.Sub != "" {
 				return Result{Content: "No background jobs of yours. Only the main agent manages agents.", Display: "none"}
 			}
-			return Result{Content: "No background jobs or agents this session.", Display: "none"}
+			msg := "No background jobs or agents this session."
+			if tl := FlowTimeline(env); tl != "" {
+				msg += "\n\n" + tl
+			}
+			return Result{Content: msg, Display: "none"}
 		}
 		var out strings.Builder
 		running := 0
+		// The main agent's list gives each running agent's steps and
+		// Kyro's estimate too: it is the status the model reads first.
+		now := time.Now()
+		var wf *Workflow
+		var past PhaseTimes
+		if env.Sub == "" {
+			if wf = runningFlow(env); wf != nil {
+				past = pastPhaseTimes(env.SessionsDir, wf.Started)
+			}
+		}
 		for _, it := range items {
-			out.WriteString(it.Line() + "\n")
+			line := it.Line()
+			if env.Sub == "" && it.Kind == KindAgent && it.Running {
+				line += listTail(b, items, it, wf, past, now)
+			}
+			out.WriteString(line + "\n")
 			if it.Running {
 				running++
+			}
+		}
+		if env.Sub == "" {
+			if tl := FlowTimeline(env); tl != "" {
+				out.WriteString("\n" + tl + "\n")
 			}
 		}
 		return Result{Content: strings.TrimRight(out.String(), "\n"), Display: fmt.Sprintf("%d running, %d ended", running, len(items)-running)}
@@ -941,6 +1099,9 @@ func (JobsTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	switch action {
 	case "output":
 		lines := clamp(num(args, "lines", 40), 1, 400)
+		if it.Kind == KindAgent && it.Running {
+			return Result{Content: AgentProgress(env, it), Display: it.Name() + " · " + stateText(it)}
+		}
 		if !it.Running {
 			b.MarkSeen(id)
 		}
@@ -969,18 +1130,18 @@ func (JobsTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		if why == "signal" {
 			msg := fmt.Sprintf("%s (%s) is still running", capital(got.Name()), got.Label)
-			if got.Kind == KindAgent {
-				msg += ": " + progressText(got)
-			}
 			msg += ". The user wrote while you waited: read their message and answer it, then wait again if you still need it."
+			if got.Kind == KindAgent {
+				msg += "\n\n" + AgentProgress(env, got)
+			}
 			return Result{Content: msg, Display: got.Name() + " still running"}
 		}
 		if why != "ended" {
 			msg := fmt.Sprintf("%s (%s) is still running after %s of waiting.", capital(got.Name()), got.Label, Took(timeout))
-			if got.Kind == KindAgent && got.Activity != "" {
-				msg += " Now: " + got.Activity + "."
-			}
 			msg += " Wait again, or go on with other work: you will be told when it ends."
+			if got.Kind == KindAgent {
+				msg += "\n\n" + AgentProgress(env, got)
+			}
 			return Result{Content: msg, Display: got.Name() + " still running"}
 		}
 		b.MarkSeen(id)

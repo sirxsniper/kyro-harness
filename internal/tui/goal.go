@@ -177,16 +177,14 @@ func goalMark(c tools.Criterion) string {
 // goalWorkflow says where the goal's work stands, for /goal status.
 func goalWorkflow(g *tools.Goal, wf *tools.Workflow) string {
 	switch {
+	case tools.GoalOwns(g, wf) && wf.Phase == "done" && wf.Stopped == tools.FinalChecksFailed:
+		return "stopped in " + phaseName[wf.StoppedIn] + ": checks failed"
 	case tools.GoalOwns(g, wf) && wf.Phase == "done" && wf.Stopped != "":
 		return "stopped in " + phaseName[wf.StoppedIn]
 	case tools.GoalOwns(g, wf) && wf.Phase == "done":
 		return "done"
 	case tools.GoalOwns(g, wf):
-		s := phaseName[wf.Phase]
-		if wf.Phase == "fix" {
-			s += fmt.Sprintf(", fix round %d of 3", wf.Round)
-		}
-		return s
+		return phaseName[wf.Phase]
 	case g.BuildNow:
 		return "built without a workflow"
 	}

@@ -1248,56 +1248,7 @@ func renderNotice(e agent.Event, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-// glyphs draw [K]YRO in a 6-pixel-high block font. Two pixel rows share one
-// terminal row (▀ ▄ █), so the logo is three lines tall and renders cleanly
-// in any font.
-var glyphs = []struct {
-	rows   [6]string
-	accent bool // in the theme's accent colour; the K is bold in the text colour
-}{
-	{[6]string{"###", "#..", "#..", "#..", "#..", "###"}, true},
-	{[6]string{"#...#", "#..#.", "###..", "#.#..", "#..#.", "#...#"}, false},
-	{[6]string{"###", "..#", "..#", "..#", "..#", "###"}, true},
-	{[6]string{"#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."}, true},
-	{[6]string{"####.", "#...#", "####.", "#.#..", "#..#.", "#...#"}, true},
-	{[6]string{".###.", "#...#", "#...#", "#...#", "#...#", ".###."}, true},
-}
-
-// Logo returns the three lines of the [K]YRO logo.
-func Logo() []string {
-	lines := make([]string, 3)
-	for gi, g := range glyphs {
-		for r := 0; r < 3; r++ {
-			top, bot := g.rows[r*2], g.rows[r*2+1]
-			var b strings.Builder
-			for c := 0; c < len(top); c++ {
-				t, u := top[c] == '#', bot[c] == '#'
-				switch {
-				case t && u:
-					b.WriteString("█")
-				case t:
-					b.WriteString("▀")
-				case u:
-					b.WriteString("▄")
-				default:
-					b.WriteString(" ")
-				}
-			}
-			sep := " "
-			if gi == len(glyphs)-1 {
-				sep = ""
-			}
-			style := sBold
-			if g.accent {
-				style = sAccent
-			}
-			lines[r] += style.Render(b.String()) + sep
-		}
-	}
-	return lines
-}
-
-// Banner puts the logo beside up to three lines of details.
+// Banner puts the still logo beside up to three lines of details.
 func Banner(info []string, width int) string {
 	logo := Logo()
 	var rows []string

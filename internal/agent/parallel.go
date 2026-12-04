@@ -128,6 +128,9 @@ type planLog struct {
 	mu    sync.Mutex
 	waits []Wait
 	seen  map[string]int // each server's last plan note logged, by its address
+	// decisions are the latest made in the user's place in Bypass, for
+	// /context (bypass.go).
+	decisions []Decision
 }
 
 func newPlanLog() *planLog { return &planLog{seen: map[string]int{}} }

@@ -102,6 +102,12 @@ type Event struct {
 	Link string
 	// Images, on EvToolEnd, are the pictures the call gave the model.
 	Images []tools.Image
+
+	// ChangedFile, on a subagent's EvToolEnd, is the project file the call
+	// changed, as the model is told it ("" for none), with the lines it
+	// added and removed: its progress view counts them.
+	ChangedFile    string
+	Added, Removed int
 }
 
 // Stats are the numbers on the status bar.

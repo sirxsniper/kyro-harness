@@ -39,7 +39,7 @@ Never edit a migration that is already committed: the production database has ru
 | `files` | a file matching `paths` is read, edited or written | `paths` |
 | `command` | a shell command containing one of `match` runs | `match` |
 | `failure` | a tool call fails; with `match`, only if the error contains one of them | |
-| `phase` | a workflow phase named in `match` starts (build, review, critique, fix, final_checks, done); without `match`, every phase | |
+| `phase` | a workflow phase named in `match` starts (build, critique, review, fix, final_checks, done); without `match`, every phase | |
 | `finish` | you are about to finish; with `paths`, only when a matching file changed in this task | |
 
 - `match` is a list of words (any case, part of a word counts) or `/regular expressions/` (`/…/i` for any case).

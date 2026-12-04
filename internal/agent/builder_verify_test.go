@@ -173,12 +173,12 @@ func TestReviewerAndCriticWakesHaveNoVerifyClause(t *testing.T) {
 
 // The workflow still refuses to leave the build while the work is
 // unverified, whatever the wake said.
-func TestAdvanceToReviewRefusedWhileUnverified(t *testing.T) {
+func TestAdvanceToCritiqueRefusedWhileUnverified(t *testing.T) {
 	a, _ := snapAgent(t, "build")
 	a.state.MarkChanged(filepath.Join(a.cfg.Root, "a.txt"))
-	r := (tools.WorkflowTool{}).Run(context.Background(), a.env, map[string]any{"action": "advance", "phase": "review", "result": "built"})
+	r := (tools.WorkflowTool{}).Run(context.Background(), a.env, map[string]any{"action": "advance", "phase": "critique", "result": "built"})
 	if !r.IsError || !strings.Contains(r.Content, "the build is not finished") {
-		t.Fatalf("advance to review while unverified: %q", r.Content)
+		t.Fatalf("advance to critique while unverified: %q", r.Content)
 	}
 }
 

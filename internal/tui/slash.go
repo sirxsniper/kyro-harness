@@ -258,10 +258,10 @@ func (m *model) cmdMode(args string) tea.Cmd {
 // choice is used now and saved as the default.
 func (m *model) modePicker(title string) tea.Cmd {
 	sel := map[permission.Mode]int{permission.Ask: 0, permission.Auto: 1, permission.Full: 2}[m.a.Mode()]
-	m.pick = &picker{title: title, sel: sel, items: []pickItem{
+	m.pick = &picker{title: title, sel: sel, wrap: true, items: []pickItem{
 		{"Ask", "reads freely; asks before every edit and any command that can change something", permission.Ask},
 		{"Auto", "free hand; asks before deleting, pushing, stopping, system changes", permission.Auto},
-		{"Bypass", "runs commands and edits unasked; still asks you to decide", permission.Full},
+		{"Bypass", "runs commands, edits and decisions unasked; tells you what it decided", permission.Full},
 	}, onPick: func(it pickItem) tea.Cmd {
 		return m.cmdMode(it.Value.(permission.Mode).String())
 	}}
@@ -270,7 +270,7 @@ func (m *model) modePicker(title string) tea.Cmd {
 
 func fullBanner(width int) string {
 	box := boxLook{border: cBad, width: max(width-2, 40), padX: 1}
-	return box.draw(sBad.Bold(true).Render("▲ BYPASS PERMISSIONS") + "  Kyro runs commands and changes files without asking, even deleting, pushing or stopping, but asks before changing its own files. It still asks you to decide: its questions, plan approval, goal criteria, check changes, replacing a goal, stopping a workflow and who to commit as.\n" +
+	return box.draw(sBad.Bold(true).Render("▲ BYPASS PERMISSIONS") + "  Kyro runs commands and changes files without asking, even deleting, pushing or stopping, but asks before changing its own files. It also makes the decisions it would ask you for (its questions, plan approval, goal criteria, check changes, stopping a workflow) and tells you each in a line; /context lists them. It still asks when your message asks it to.\n" +
 		sDim.Render("Disasters stay blocked (/settings). Snapshots keep /undo working. Shift+Tab or /mode ask to leave."))
 }
 
@@ -382,6 +382,10 @@ func (m *model) cmdConnect() tea.Cmd {
 // contextWaits is how many of the latest waits /context shows.
 const contextWaits = 5
 
+// contextDecisions is how many of the latest decisions made in Bypass
+// /context shows.
+const contextDecisions = 20
+
 func (m *model) contextView() string {
 	r := m.a.Context()
 	w := max(m.width-8, 40)
@@ -438,6 +442,18 @@ func (m *model) contextView() string {
 	}
 	if len(r.Largest) > 0 {
 		fmt.Fprintf(&b, "%s %s\n", sBold.Render("Largest items"), strings.Join(r.Largest, "   "))
+	}
+	if ds := m.a.RecentDecisions(contextDecisions); len(ds) > 0 {
+		// What the model decided in the user's place in Bypass, the
+		// latest first, so the user can read them afterwards.
+		b.WriteString(sBold.Render("Decided in Bypass") + "\n")
+		for _, d := range ds {
+			what := d.What
+			if d.By != "" && d.By != "main" {
+				what = d.By + ": " + what
+			}
+			fmt.Fprintf(&b, "  %s  %s %s\n", sDim.Render(d.At.Format("15:04:05")), tools.FullStop(strings.TrimSuffix(what, ".")), sDim.Render("Why: "+tools.FullStop(d.Why)))
+		}
 	}
 	b.WriteString(sDim.Render("\n/compact now · /compact keep <what to keep in full>"))
 	return lipgloss.NewStyle().Padding(0, 2).Render(b.String())

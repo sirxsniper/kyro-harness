@@ -279,7 +279,7 @@ func TestTook(t *testing.T) {
 // The jobs tool is in every request: keep its definition small.
 func TestJobsToolDefinitionIsSmall(t *testing.T) {
 	b, _ := json.Marshal(Def(JobsTool{}))
-	if len(b) > 680 { // about 170 tokens, with until and url for wait
+	if len(b) > 790 { // about 200 tokens, with until and url for wait and how to answer an update
 		t.Fatalf("the jobs tool definition is %d bytes: %s", len(b), b)
 	}
 }

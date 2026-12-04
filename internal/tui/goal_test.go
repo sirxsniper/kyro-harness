@@ -427,13 +427,17 @@ func TestGoalStatusTimesKept(t *testing.T) {
 	}
 }
 
-// The goal's workflow stopped, by the user or after its fix rounds, is
-// said as stopped in its phase, not as done.
+// The goal's workflow stopped, by the user or when its final checks
+// failed, is said as stopped in its phase, not as done.
 func TestGoalWorkflowStopped(t *testing.T) {
 	now := time.Now()
 	g := &tools.Goal{Status: "not_met", Flow: now}
-	wf := &tools.Workflow{Phase: "done", Started: now, Stopped: "the checks still fail after 3 fix rounds", StoppedIn: "final_checks"}
-	if got := goalWorkflow(g, wf); got != "stopped in Final checks" {
+	wf := &tools.Workflow{Phase: "done", Started: now, Stopped: tools.FinalChecksFailed, StoppedIn: "final_checks"}
+	if got := goalWorkflow(g, wf); got != "stopped in Final checks: checks failed" {
+		t.Fatalf("%q", got)
+	}
+	wf.Stopped, wf.StoppedIn = "the user asked", "review"
+	if got := goalWorkflow(g, wf); got != "stopped in Review" {
 		t.Fatalf("%q", got)
 	}
 	wf.Stopped = ""
@@ -767,14 +771,14 @@ func TestShotsGoal(t *testing.T) {
 			m.sideAt, m.statusAt = time.Time{}, time.Time{}
 			shotWrite(t, dir, name("status"), m)
 
-			// Not met: the goal's workflow ended after its fix rounds.
+			// Not met: the goal's workflow stopped when its final checks failed.
 			m = scene()
 			s := m.a.State()
 			now := time.Now()
-			s.Workflow = &tools.Workflow{Goal: "Tag the notes", Phase: "done", Round: 3, Started: now.Add(-10 * time.Minute), Stopped: "the checks still fail after 3 fix rounds", StoppedIn: "final_checks",
+			s.Workflow = &tools.Workflow{Goal: "Tag the notes", Phase: "done", Started: now.Add(-10 * time.Minute), Stopped: tools.FinalChecksFailed, StoppedIn: "final_checks",
 				Results: map[string]string{}, PhaseStart: map[string]time.Time{"build": now.Add(-10 * time.Minute)}, PhaseEnd: map[string]time.Time{"done": now}}
 			s.UpdateGoal(func(g *tools.Goal) { g.Flow = s.Workflow.Started })
-			s.EndGoal("not_met", "the checks still fail after 3 fix rounds")
+			s.EndGoal("not_met", "the final checks failed: `go test ./...` failed")
 			m.sentAt = now.Add(-time.Hour)
 			m.slash("/goal status")
 			m.sideAt, m.statusAt = time.Time{}, time.Time{}

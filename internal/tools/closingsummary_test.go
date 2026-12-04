@@ -3,10 +3,10 @@ package tools
 import "testing"
 
 // The closing summary is about ten short lines: what works, the files, the
-// checks in a line, each finding in a few words, and not how the agents
-// worked.
+// checks in a line, each confirmed item fixed and each rejected proposal in
+// a few words, and not how the agents worked.
 func TestClosingSummaryIsShort(t *testing.T) {
-	want := "The workflow is finished: no more workflow calls. Write the closing summary as your reply, in about ten short lines at most (fewer when the user's instructions ask for short replies): what now works, the files changed, the checks that passed in one line, each finding fixed or rejected in a few words (why, for a rejection), and anything not done. Leave out how the agents worked (rounds, mutants, fuzzing, counts of commands)."
+	want := "The workflow is finished: no more workflow calls. Write the closing summary as your reply, in about ten short lines at most (fewer when the user's instructions ask for short replies): what now works, the files changed, the checks that passed in one line, each confirmed item fixed and the proposals the review rejected, in a few words each (why, for a rejection), and anything not done. Leave out how the agents worked (mutants, fuzzing, counts of commands)."
 	if phaseHint["done"] != want {
 		t.Fatalf("%s", phaseHint["done"])
 	}

@@ -137,6 +137,10 @@ type Env struct {
 	// the latest last, for actions taken only at their request (stopping a
 	// workflow).
 	UserWords func() []string
+	// LastTyped is the user's latest message as they wrote it: in a turn
+	// Kyro starts itself, the one before it, until they write again. nil
+	// where there is none to keep.
+	LastTyped func() string
 	// Command is the work command running this turn ("plan", "build"…),
 	// "" for a plain message.
 	Command string
@@ -163,6 +167,19 @@ type Env struct {
 	// Remote holds the host the file tools and shell commands work on in
 	// host mode; nil, or one holding none, is this machine.
 	Remote *HostLink
+	// Bypass reports whether the session is in Bypass, where the main model
+	// makes the user's decisions in their place; nil where it never does
+	// (headless runs keep their own defaults).
+	Bypass func() bool
+	// Decided records a decision made in the user's place in Bypass: what
+	// was decided and why. It shows as a line, goes to the session log and
+	// into /context's list; nil where nothing records it.
+	Decided func(what, why string)
+	// ReviewFails takes the workflow's checks a try_checks run found
+	// failing, by where it ran, for the main agent's workflow: a reviewer
+	// works on a record of its own, so what it finds goes there through
+	// this. nil on the main agent, whose own record holds the workflow.
+	ReviewFails func(where string, failed map[string]string)
 }
 
 // Tool is one callable tool.
@@ -292,9 +309,16 @@ type Todo struct {
 	Ended   time.Time `json:"-"`      // when it was completed
 }
 
-// Phase names of a workflow, in order: it builds an approved plan. done
-// is where it ends, not a step.
-var Phases = []string{"build", "review", "critique", "fix", "final_checks", "done"}
+// Phase names of a workflow, in order: it builds an approved plan, the
+// critique proposes changes, the review decides which hold, the one fix
+// applies those, and the final checks only verify. done is where it ends,
+// not a step.
+var Phases = []string{"build", "critique", "review", "fix", "final_checks", "done"}
+
+// FinalChecksFailed is why a workflow stopped when its final checks failed:
+// they only verify, so nothing is fixed after them and the user decides
+// what comes next.
+const FinalChecksFailed = "checks failed"
 
 // Workflow is a running workflow.
 type Workflow struct {
@@ -302,7 +326,6 @@ type Workflow struct {
 	Checks     []string // run by every verify of this workflow
 	PlanFile   string   // the approved plan it builds, relative to the project
 	Phase      string
-	Round      int // fix rounds used
 	Results    map[string]string
 	Started    time.Time
 	PhaseStart map[string]time.Time // when each phase last began
@@ -330,6 +353,12 @@ type Workflow struct {
 	// the same plan again does not bring the old checks back.
 	Replaced     bool
 	ReplacedPlan []string
+	// Confirmed is the review's confirmed list, set as the review ends:
+	// what the fix applies, and nothing else. None means no fix.
+	Confirmed []string
+	// ReviewFails are the workflow's checks seen failing in the review,
+	// each with how it failed: they go on the confirmed list.
+	ReviewFails []string
 }
 
 type stamp struct {
@@ -725,6 +754,8 @@ func (s *State) Snapshot() (todos []Todo, wf *Workflow) {
 		w.Results = copyMap(w.Results)
 		w.PhaseStart = copyMap(w.PhaseStart)
 		w.PhaseEnd = copyMap(w.PhaseEnd)
+		w.Confirmed = append([]string(nil), w.Confirmed...)
+		w.ReviewFails = append([]string(nil), w.ReviewFails...)
 		wf = &w
 	}
 	return

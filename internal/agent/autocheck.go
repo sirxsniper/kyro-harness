@@ -24,6 +24,7 @@ const (
 	checkNone      // the project has no checks to run
 	checkNeedsShot // the checks passed; a changed screen still needs a screenshot
 	checkStopped   // the checks did not finish (Esc, or paused for the user's message): no verdict
+	checkFlowEnded // a workflow's final checks failed, which stopped it: nothing is fixed after them
 )
 
 // checksFailedNote is what the model is told when the checks Kyro ran
@@ -157,6 +158,9 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 		a.state.RecordChecks(true, tree, passedProof(passed))
 	}
 	switch {
+	case failed && res.Display == tools.FinalChecksFailedDisplay:
+		a.state.MarkChecksFailed()
+		return checkFlowEnded, "[Kyro] Kyro ran the checks in the workflow's final checks, and they failed:\n\n" + res.Content
 	case failed:
 		// Not run again until a file changes (see turn).
 		a.state.MarkChecksFailed()

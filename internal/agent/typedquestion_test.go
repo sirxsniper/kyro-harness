@@ -39,23 +39,26 @@ func TestAsksInReply(t *testing.T) {
 // With someone to answer, a question typed in the reply comes first: the
 // step's calls other than ask_user are not run, and each result says to
 // put the question with ask_user or end the turn on it. Where no one can
-// answer, the calls run as before.
+// answer, and in Bypass, where the model decides, the calls run.
 func TestQuestionInTheReplyRunsNoOtherCall(t *testing.T) {
 	write := call("write_file", map[string]string{"file_path": "x.txt", "content": "x"})
-	for _, headless := range []bool{false, true} {
+	for _, c := range []struct {
+		mode     permission.Mode
+		headless bool
+	}{{permission.Auto, false}, {permission.Full, true}, {permission.Full, false}} {
 		var seen [][]provider.Message
 		srv := fakeQwen(t, []string{"I can write x.txt now. **Shall I?**\n" + write, "Done."}, &seen)
 		ui := &decisionUI{}
-		a, root := newTestAgent(t, srv.URL, permission.Full, ui, headless)
+		a, root := newTestAgent(t, srv.URL, c.mode, ui, c.headless)
 		if err := a.Run(context.Background(), "make x"); err != nil {
 			t.Fatal(err)
 		}
 		srv.Close()
 		_, err := os.Stat(filepath.Join(root, "x.txt"))
 		got := fmt.Sprint(last(seen[1]).Content)
-		if headless {
+		if c.mode == permission.Full {
 			if err != nil || strings.Contains(got, typedQuestion) {
-				t.Fatalf("headless: the call runs as before: %v, %q", err, got)
+				t.Fatalf("headless %v: the call runs: %v, %q", c.headless, err, got)
 			}
 			continue
 		}
@@ -77,7 +80,7 @@ func TestQuestionInTheReplyStillAsks(t *testing.T) {
 	srv := fakeQwen(t, []string{"Two ways to go. Which one?\n" + ask + "\n" + write, "Done."}, &seen)
 	defer srv.Close()
 	ui := &decisionUI{answers: map[string]string{"Way": "A"}}
-	a, root := newTestAgent(t, srv.URL, permission.Full, ui, false)
+	a, root := newTestAgent(t, srv.URL, permission.Auto, ui, false)
 	if err := a.Run(context.Background(), "make x"); err != nil {
 		t.Fatal(err)
 	}
@@ -124,19 +127,23 @@ func TestSubagentQuestionInTheReplyRuns(t *testing.T) {
 // Under an active goal, a turn whose reply ends on a question stops the
 // goal loop until the user's next message: the goal stays active, no turn
 // starts for it (not after background work ends either), and the user's
-// answer carries it on. Where no one can answer, the goal goes on as before.
+// answer carries it on. Where no one can answer, and in Bypass, where the
+// model decides and nothing waits for the user, the goal goes on.
 func TestGoalWaitsForTheAnswerToItsQuestion(t *testing.T) {
-	for _, headless := range []bool{false, true} {
+	for _, c := range []struct {
+		mode     permission.Mode
+		headless bool
+	}{{permission.Auto, false}, {permission.Full, true}, {permission.Full, false}} {
 		s := &weekServer{replies: []weekReply{{text: "Which colour should the button be?"}, {text: "I made it blue."}}}
-		a, _ := newTestAgent(t, s.serve(t).URL, permission.Full, &decisionUI{}, headless)
+		a, _ := newTestAgent(t, s.serve(t).URL, c.mode, &decisionUI{}, c.headless)
 		setGoalOn(a, "false")
 		a.SetGoalTurns(1)
 		if err := a.Run(context.Background(), "go on"); err != nil {
 			t.Fatal(err)
 		}
-		if headless {
-			if n := continued(s.requests); n != 1 {
-				t.Fatalf("headless: continuations %d", n)
+		if c.mode == permission.Full {
+			if n := continued(s.requests); n != 1 || a.asked.Load() {
+				t.Fatalf("headless %v: the goal goes on: continuations %d", c.headless, n)
 			}
 			continue
 		}
@@ -192,7 +199,7 @@ func TestKeepForLaterEndsAtThePlan(t *testing.T) {
 	srv := fakeQwen(t, []string{approve + "\n" + start, "Kept.", start, "Started."}, &seen)
 	defer srv.Close()
 	ui := &decisionUI{answers: map[string]string{"Plan": "Keep it for later"}}
-	a, _ := newTestAgent(t, srv.URL, permission.Full, ui, false)
+	a, _ := newTestAgent(t, srv.URL, permission.Auto, ui, false)
 	writeAgentPlan(t, a, "x.md")
 	if err := a.Run(context.Background(), "make a plan for x, ready to build"); err != nil {
 		t.Fatal(err)

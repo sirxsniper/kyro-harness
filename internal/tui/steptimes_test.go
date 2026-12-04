@@ -43,29 +43,30 @@ func endOf(t *testing.T, s, sub string) int {
 func TestWorkViewStepTimesLineUp(t *testing.T) {
 	m := memoryModel(t)
 	now := time.Now()
-	m.a.State().Workflow = &tools.Workflow{Goal: "Add tags", Phase: "critique", Started: now.Add(-10 * time.Minute), PlanFile: ".kyro/plans/tags.md",
-		PhaseStart: map[string]time.Time{"build": now.Add(-10 * time.Minute), "review": now.Add(-6*time.Minute - 47*time.Second), "critique": now.Add(-110 * time.Second)},
-		PhaseEnd:   map[string]time.Time{"build": now.Add(-6*time.Minute - 47*time.Second), "review": now.Add(-110 * time.Second)}}
+	m.a.State().Workflow = &tools.Workflow{Goal: "Add tags", Phase: "review", Started: now.Add(-10 * time.Minute), PlanFile: ".kyro/plans/tags.md",
+		PhaseStart: map[string]time.Time{"build": now.Add(-10 * time.Minute), "critique": now.Add(-6*time.Minute - 47*time.Second), "review": now.Add(-110 * time.Second)},
+		PhaseEnd:   map[string]time.Time{"build": now.Add(-6*time.Minute - 47*time.Second), "critique": now.Add(-110 * time.Second)}}
 	m.fr.runs = func() []agent.Run {
 		return []agent.Run{{ID: 1, Role: "builder", Phase: "build", State: "done", Started: now.Add(-9 * time.Minute)}}
 	}
 	m.work = &workView{}
 	for _, w := range []int{80, 60, 44} {
 		rows := strings.Split(ansi.Strip(strings.Join(m.workflowDetail(w), "\n")), "\n")
-		build, review, critique := stepRow(t, rows, "Build"), stepRow(t, rows, "Review"), stepRow(t, rows, "Critique")
+		// The critique is finished and the review runs.
+		build, critique, review := stepRow(t, rows, "Build"), stepRow(t, rows, "Critique"), stepRow(t, rows, "Review")
 		at := endOf(t, build, span(3*time.Minute+13*time.Second))
-		if b := endOf(t, review, span(4*time.Minute+57*time.Second)); b != at {
-			t.Fatalf("%d: the Review time ends at %d, the Build time at %d:\n%s\n%s", w, b, at, build, review)
+		if b := endOf(t, critique, span(4*time.Minute+57*time.Second)); b != at {
+			t.Fatalf("%d: the Critique time ends at %d, the Build time at %d:\n%s\n%s", w, b, at, build, critique)
 		}
 		// The running step's time is read as it is drawn, so a slow run
 		// cannot move it on a second.
-		if r := endOf(t, critique, reSpan.FindString(critique)); r != at {
-			t.Fatalf("%d: the Critique time ends at %d, the Build time at %d:\n%s\n%s", w, r, at, build, critique)
+		if r := endOf(t, review, reSpan.FindString(review)); r != at {
+			t.Fatalf("%d: the Review time ends at %d, the Build time at %d:\n%s\n%s", w, r, at, build, review)
 		}
-		if c, d := endOf(t, review, "✓"), endOf(t, build, "1/1"); c != d {
-			t.Fatalf("%d: the counts end at %d and %d:\n%s\n%s", w, c, d, review, build)
+		if c, d := endOf(t, critique, "✓"), endOf(t, build, "1/1"); c != d {
+			t.Fatalf("%d: the counts end at %d and %d:\n%s\n%s", w, c, d, critique, build)
 		}
-		for _, r := range []string{build, review, critique} {
+		for _, r := range []string{build, critique, review} {
 			if ansi.StringWidth(r) != w {
 				t.Fatalf("%d: a row %d wide: %q", w, ansi.StringWidth(r), r)
 			}
@@ -84,7 +85,7 @@ func TestWorkViewStepTimesLineUp(t *testing.T) {
 
 	// A step with nothing to fix says so after its name; the times hold.
 	m.a.State().Workflow.Phase = "final_checks"
-	m.a.State().Workflow.PhaseEnd["critique"] = now.Add(-75 * time.Second)
+	m.a.State().Workflow.PhaseEnd["review"] = now.Add(-75 * time.Second)
 	m.a.State().Workflow.PhaseStart["final_checks"] = now.Add(-75 * time.Second)
 	rows := strings.Split(ansi.Strip(strings.Join(m.workflowDetail(80), "\n")), "\n")
 	fix := stepRow(t, rows, "Fix")

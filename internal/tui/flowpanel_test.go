@@ -10,16 +10,17 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
-// A workflow builds an approved plan: the panel shows its five steps, and
-// no Plan step.
+// A workflow builds an approved plan: the panel shows its five steps in
+// their order (build, critique, review, fix, final checks), and no Plan
+// step.
 func TestWorkflowPanelShowsFiveSteps(t *testing.T) {
 	m := thinkingModel(t)
 	m.Update(teaSize(120, 40))
 	now := time.Now()
-	wf := &tools.Workflow{Goal: "Add pin and unpin", Phase: "final_checks", Started: now.Add(-4 * time.Minute), Results: map[string]string{"build": "Pinned notes", "review": "2 findings", "critique": "no findings"},
+	wf := &tools.Workflow{Goal: "Add pin and unpin", Phase: "final_checks", Started: now.Add(-4 * time.Minute), Results: map[string]string{"build": "Pinned notes", "critique": "2 proposals", "review": "nothing confirmed"},
 		PlanFile:   ".kyro/plans/pin.md",
-		PhaseStart: map[string]time.Time{"build": now.Add(-4 * time.Minute), "review": now.Add(-3 * time.Minute), "critique": now.Add(-2 * time.Minute), "final_checks": now.Add(-30 * time.Second)},
-		PhaseEnd:   map[string]time.Time{"build": now.Add(-3 * time.Minute), "review": now.Add(-2 * time.Minute), "critique": now.Add(-30 * time.Second)}}
+		PhaseStart: map[string]time.Time{"build": now.Add(-4 * time.Minute), "critique": now.Add(-3 * time.Minute), "review": now.Add(-2 * time.Minute), "final_checks": now.Add(-30 * time.Second)},
+		PhaseEnd:   map[string]time.Time{"build": now.Add(-3 * time.Minute), "critique": now.Add(-2 * time.Minute), "review": now.Add(-30 * time.Second)}}
 	m.running = true
 	m.activeTool = &agent.Event{Tool: "verify", Summary: "go test ./..."}
 	out := ansi.Strip(m.workflowPanel(wf))
@@ -36,7 +37,10 @@ func TestWorkflowPanelShowsFiveSteps(t *testing.T) {
 	if rows := strings.Count(out, "\n") + 1; rows != 8 {
 		t.Errorf("a title, five steps and the frame: %d rows\n%s", rows, out)
 	}
-	if chips := ansi.Strip(phaseChips(wf, 200)); chips != "✓ Build ─ ✓ Review ─ ✓ Critique ─ – Fix ─  ● Final checks " {
+	if strings.Index(out, "Critique") > strings.Index(out, "Review") {
+		t.Errorf("the critique comes before the review:\n%s", out)
+	}
+	if chips := ansi.Strip(phaseChips(wf, 200)); chips != "✓ Build ─ ✓ Critique ─ ✓ Review ─ – Fix ─  ● Final checks " {
 		t.Errorf("the steps on one line: %q", chips)
 	}
 	m.Update(teaSize(120, 20))
@@ -70,7 +74,7 @@ func TestHelpListsTheWorkflowPhases(t *testing.T) {
 	m := frameScene(t, 160, 45, t.TempDir())
 	help := strings.Join(strings.Fields(ansi.Strip(m.helpBlock()(160))), " ")
 	for _, want := range []string{
-		"/build Build a plan from .kyro/plans/ with a workflow: build, review, critique, fix, final checks",
+		"/build Build a plan from .kyro/plans/ with a workflow: build, critique, review, fix, final checks",
 		"/plan Find out what the work needs, ask you what only you decide, and write a plan to approve",
 	} {
 		if !strings.Contains(help, want) {

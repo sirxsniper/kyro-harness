@@ -5,8 +5,9 @@ import (
 	"testing"
 )
 
-// advance with no phase goes to the one phase that can come next; where two
-// can, it asks for one. A wrong action names every action there is.
+// advance with no phase goes to the one phase that can come next; from the
+// review, the confirmed list chooses. A wrong action names every action
+// there is.
 func TestWorkflowAdvanceWithoutAPhase(t *testing.T) {
 	env := newEnv(t)
 	env.Checks = []string{"true"}
@@ -14,13 +15,13 @@ func TestWorkflowAdvanceWithoutAPhase(t *testing.T) {
 	startBuild(t, env, map[string]any{"goal": "g"})
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
 	run(t, env, Verify{}, nil)
-	for _, next := range []string{"review", "critique"} {
+	for _, next := range []string{"critique", "review"} {
 		if r := run(t, env, wf, map[string]any{"action": "advance", "result": "done"}); r.IsError || !strings.HasPrefix(r.Content, "Now in "+next+".") {
 			t.Fatalf("to %s: %s", next, r.Content)
 		}
 	}
-	if r := run(t, env, wf, map[string]any{"action": "advance", "result": "no findings"}); !r.IsError || !strings.Contains(r.Content, "fix or final_checks") {
-		t.Fatalf("two phases can follow the critique: %s", r.Content)
+	if r := run(t, env, wf, map[string]any{"action": "advance", "result": "one holds", "confirmed": []any{"name the file"}}); r.IsError || !strings.HasPrefix(r.Content, "Now in fix.") {
+		t.Fatalf("a confirmed item leads to the fix: %s", r.Content)
 	}
 	if r := run(t, env, wf, map[string]any{"action": "bogus"}); !r.IsError || r.Content != "action must be start, advance, status, checks, stop, agree or blocked" {
 		t.Fatalf("every action is named: %s", r.Content)
@@ -34,7 +35,7 @@ func TestWorkflowAdvanceWithoutAPhase(t *testing.T) {
 // has not said that the builder's verify passed after its last change; the
 // final checks run verify once, with nothing the checks already run.
 func TestStepHintsAvoidRepeatedVerifies(t *testing.T) {
-	if h := delegatedHint["build"]; !strings.Contains(h, "If Kyro says its verify passed after its last change, advance to review; otherwise run the verify tool yourself") {
+	if h := delegatedHint["build"]; !strings.Contains(h, "If Kyro says its verify passed after its last change, advance to critique; otherwise run the verify tool yourself") {
 		t.Fatalf("build: %s", h)
 	}
 	if h := delegatedHint["fix"]; !strings.Contains(h, "if Kyro says its verify passed after its last change, advance to final_checks") || !strings.Contains(h, "otherwise run the verify tool yourself first") {

@@ -113,15 +113,15 @@ func TestWorkflowSurvivesAReopen(t *testing.T) {
 	}
 
 	// The gate needs a verify run after the reopen.
-	res := fmt.Sprint(runTool(b, "workflow", map[string]any{"action": "advance", "phase": "review", "result": "built"}).Content)
+	res := fmt.Sprint(runTool(b, "workflow", map[string]any{"action": "advance", "phase": "critique", "result": "built"}).Content)
 	if !strings.Contains(res, "the verify tool has not passed since the last change") {
 		t.Fatalf("advance before a verify: %s", res)
 	}
 	if res := fmt.Sprint(runTool(b, "verify", map[string]any{}).Content); !strings.Contains(res, "PASS") {
 		t.Fatalf("verify: %s", res)
 	}
-	res = fmt.Sprint(runTool(b, "workflow", map[string]any{"action": "advance", "phase": "review", "result": "built"}).Content)
-	if _, wf := b.State().Snapshot(); wf.Phase != "review" {
+	res = fmt.Sprint(runTool(b, "workflow", map[string]any{"action": "advance", "phase": "critique", "result": "built"}).Content)
+	if _, wf := b.State().Snapshot(); wf.Phase != "critique" {
 		t.Fatalf("advance after the verify: %s", res)
 	}
 	// A changed check script is still caught: the lock came back too.

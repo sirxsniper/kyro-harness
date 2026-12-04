@@ -78,10 +78,10 @@ func TestNamedCheckScriptIsWrittenInBuildThenRefused(t *testing.T) {
 	}
 	run(t, env, WriteFile{}, map[string]any{"file_path": "city.txt", "content": "city\n"})
 	run(t, env, Verify{}, nil)
-	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "review", "result": "built"}); r.IsError {
+	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "critique", "result": "built"}); r.IsError {
 		t.Fatal(r.Content)
 	}
-	if _, wf := env.State.Snapshot(); wf.Phase != "review" || wf.CheckFiles[script] == "" {
+	if _, wf := env.State.Snapshot(); wf.Phase != "critique" || wf.CheckFiles[script] == "" {
 		t.Fatalf("locked once the build ends: %+v", wf)
 	}
 	env.State.mu.Lock()

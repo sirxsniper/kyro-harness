@@ -24,7 +24,7 @@ func TestBuiltinsLoad(t *testing.T) {
 	if p := m["plan"]; len(p.Write) != 1 || p.Write[0] != ".kyro/plans/*.md" {
 		t.Fatalf("/plan writes only plans: %v", p.Write)
 	}
-	if d := m["build"].Description; d != "Build a plan from .kyro/plans/ with a workflow: build, review, critique, fix, final checks" {
+	if d := m["build"].Description; d != "Build a plan from .kyro/plans/ with a workflow: build, critique, review, fix, final checks" {
 		t.Fatalf("/build names the phases: %q", d)
 	}
 	if len(m) != 5 {

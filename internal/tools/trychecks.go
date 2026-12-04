@@ -120,15 +120,31 @@ func (TryChecks) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	if windowsBash(shell) {
 		nulBefore = nulFiles(dir, env.Root)
 	}
+	failed := map[string]string{} // by check, how it ended
 	for _, c := range checks {
 		r := runTryCheck(ctx, env, shell, dir, c, limit)
 		writeTryLine(&out, env, c, r, limit)
-		if r.code == 0 {
+		switch {
+		case r.code == 0:
 			zero++
+		case r.timedOut:
+			failed[c] = "stopped at its time limit"
+		case r.stopped:
+		case r.code > 0:
+			failed[c] = fmt.Sprintf("exit %d", r.code)
+		default:
+			failed[c] = "it did not exit by itself"
 		}
 		if ctx.Err() != nil {
 			break
 		}
+	}
+	// A failing check found in a workflow's review goes on its confirmed
+	// list, kept by the main agent's record.
+	if env.ReviewFails != nil {
+		env.ReviewFails(where, failed)
+	} else {
+		NoteReviewFails(env, where, failed)
 	}
 	if nulBefore != nil {
 		out.WriteString(withGap(nulNote(removeNewNulFiles(env.Root, nulBefore, dir, env.Root))))

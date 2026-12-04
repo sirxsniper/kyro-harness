@@ -633,9 +633,6 @@ func (a *Agent) trackingNow() string {
 	}
 	if wf != nil && wf.Phase != "done" {
 		fmt.Fprintf(&b, "\n\n[The workflow now]\nGoal: %s\nPhase: %s", wf.Goal, wf.Phase)
-		if wf.Round > 0 {
-			fmt.Fprintf(&b, " (fix round %d of 3)", wf.Round)
-		}
 	}
 	b.WriteString(a.goalNow())
 	return b.String()

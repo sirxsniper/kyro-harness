@@ -9,15 +9,15 @@
 ## How it goes
 
 1. **What should be true.** With nothing after `/goal`, Kyro asks. It reads the code the goal touches.
-2. **The criteria.** Each is a command and what it proves, at most 12. A check longer than a short command is a script under `.kyro/checks/` that the builder writes first. Kyro shows them to you; **Yes, these are right** records them, **Change them** says what to change, and you are asked again. Esc leaves them unagreed: your next message carries on agreeing them.
+2. **The criteria.** Each is a command and what it proves, at most 12. A check longer than a short command is a script under `.kyro/checks/` that the builder writes first. Kyro shows them to you; **Yes, these are right** records them, **Change them** says what to change, and you are asked again. Esc leaves them unagreed: your next message carries on agreeing them. In Bypass the main model agrees them in your place and says so in a line ([permissions.md](permissions.md)).
 3. **The plan.** The work is planned as `/plan` plans it, with the criteria under the plan's checks, and you approve it: build it with a workflow, build it now, or keep it for later (which pauses the goal). With `-p`, where no one can be asked, a plan is never kept for later under a goal: it is built with a workflow.
-4. **The work.** A workflow builds it (build, review, critique, fix, final checks). Every verify runs the criteria, whether the plan lists them or not (a plan approved again keeps them too), and a check script stays as agreed: changing a check needs your approval, and the change carries over to the criteria. The goal's workflow is the one started while it is active; one started while it is paused is other work, and its end does not end the goal.
-5. **Turn after turn.** When a turn ends before the goal is met, Kyro starts the next one itself, telling the model which criteria pass, which fail and which have not run since the last change. While an agent of the goal is at work, Kyro waits for its report instead. A turn whose reply ends on a question to you waits for your answer: the goal stays active, and your next message carries it on. The step limit of a turn, three cut replies and checks that still fail after three tries do not end a goal: Kyro carries on.
+4. **The work.** A workflow builds it (build, critique, review, fix, final checks; see [workflow.md](workflow.md)). Every verify runs the criteria, whether the plan lists them or not (a plan approved again keeps them too), and a check script stays as agreed: changing a check needs your approval (in Bypass, the main model's decision, shown in a line), and the change carries over to the criteria. The goal's workflow is the one started while it is active; one started while it is paused is other work, and its end does not end the goal.
+5. **Turn after turn.** When a turn ends before the goal is met, Kyro starts the next one itself, telling the model which criteria pass, which fail and which have not run since the last change. While an agent of the goal is at work, Kyro waits for its report instead. A turn whose reply ends on a question to you waits for your answer: the goal stays active, and your next message carries it on. In Bypass nothing waits: the main model decides the question and the goal goes on, unless your latest message asked to be asked. The step limit of a turn, three cut replies and checks that still fail after three tries do not end a goal: Kyro carries on.
 
 The goal ends when:
 
 - **met**: every criterion passed after the last change, and its workflow, when it has one, reached done (which needs the final checks to pass after the last change);
-- **not met**: the checks still fail after 3 fix rounds;
+- **not met**: its workflow's final checks failed, which stops the workflow as checks failed (there is no fix after the final checks);
 - **stopped**: you stopped its workflow;
 - **blocked**: something outside the model's reach blocks it (access it lacks, a service that is down, a decision only you can make). The model marks it blocked with the reason and what it tried; `/goal resume` tries again once that is fixed.
 
@@ -37,7 +37,7 @@ Only one of these words, alone, is a command: `/goal stop the crash` sets a goal
 
 - **20 automatic turns** at most since you last wrote; then the goal pauses. Each can take up to 200 steps. A message of yours counts them afresh; a turn for an agent's report does not count. `"goal_turns"` in `~/.kyro/settings.json` changes it (`0`: Kyro never starts a turn for a goal itself; each `/goal resume` gives it one turn, which is yours and not counted), and `--goal-turns` for one `-p` run.
 - **2 quiet turns**: two automatic turns in a row with no tool call, or ending with the same reply, pause it, and the pause says which (or that they made no progress, when one was each).
-- **3 fix rounds**, as in every workflow, then the goal is not met.
+- **One fix**, as in every workflow: the final checks only verify, and when they fail the goal is not met.
 - **The weekly limit**, a model stopped on the server and a conversation that no longer fits the context pause it at once.
 
 ## Retries

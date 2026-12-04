@@ -52,8 +52,8 @@ func TestOneLineHeaderKeepsTheModel(t *testing.T) {
 	}
 	for _, p := range []string{"code/notes", "work/clients/acme/services/billing-api", "code/customer-portal-web-and-admin-dashboard"} {
 		name := filepath.Base(p)
-		// "  Kyro · …/<name> · Auto · qwen3.8-35b-a3b · xhigh"
-		need := lipgloss.Width("  Kyro · …/" + name + " · Auto · qwen3.8-35b-a3b · xhigh")
+		// "  KYRO · …/<name> · Auto · qwen3.8-35b-a3b · xhigh"
+		need := lipgloss.Width("  KYRO · …/" + name + " · Auto · qwen3.8-35b-a3b · xhigh")
 		for w := 60; w <= 200; w += 2 {
 			m := modelHeader(t, w, 16, p, "xhigh")
 			rows := screenRows(m)

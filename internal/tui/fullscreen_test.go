@@ -97,7 +97,7 @@ func TestFullWindowHeader(t *testing.T) {
 		}
 	}
 	short := fullModel(t, 100, 18)
-	if v := ansi.Strip(short.View()); strings.Contains(v, "█") || !strings.Contains(v, "Kyro") || !strings.Contains(v, "CPU 23%") {
+	if v := ansi.Strip(short.View()); strings.Contains(v, "█") || !strings.HasPrefix(v, "  KYRO · ") || !strings.Contains(v, "CPU 23%") {
 		t.Fatalf("a short window gets the one-line header:\n%s", v)
 	}
 	// Printing the conversation must not reach the terminal itself.

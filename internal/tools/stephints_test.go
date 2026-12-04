@@ -56,7 +56,8 @@ func TestWorkflowTextsHaveNoLongDashes(t *testing.T) {
 // only if the work cannot go on.
 func TestApprovedPlanDecidesBeforeAsking(t *testing.T) {
 	d := AskUser{}.Description()
-	if !strings.HasSuffix(d, " First check the request, plan and code: once a plan is approved, decide from it and ask only when the work cannot go on without the user.") {
+	if !strings.Contains(d, " First check the request, plan and code: once a plan is approved, decide from it and ask only when the work cannot go on without the user.") ||
+		!strings.HasSuffix(d, " In Bypass you decide in their place, unless their latest message asks to be asked: give decision and why with the question, and Kyro shows them to the user.") {
 		t.Fatalf("ask_user: %s", d)
 	}
 	for name, h := range map[string]string{"build": phaseHint["build"], "delegated build": delegatedHint["build"], "fix": phaseHint["fix"], "delegated fix": delegatedHint["fix"]} {

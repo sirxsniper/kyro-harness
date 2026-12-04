@@ -182,7 +182,11 @@ func reviewPlan(ctx context.Context, env *Env, key, where, text, again string) (
 	// who approves the plan, sees the result. A change after they approved
 	// it is reviewed again (askShown).
 	rv.last, rv.lastSum, rv.final = findings, sum, true
-	msg := fmt.Sprintf("Before the user sees the plan, Kyro had it reviewed (round %d: a fresh reviewer).\n\n%s\n\nDeal with every finding in the plan: fix it, or write in the plan why it is rejected. Ask the user (ask_user) about anything only they can decide. Then %s. The user sees the plan next, without another review round.", round, findings, again)
+	decide := "Ask the user (ask_user) about anything only they can decide."
+	if DecidesItself(env) {
+		decide = "Bypass: what only the user would decide is yours to decide: give each to ask_user with your decision and why, so Kyro shows it to the user and keeps it, and write it in the plan."
+	}
+	msg := fmt.Sprintf("Before the user sees the plan, Kyro had it reviewed (round %d: a fresh reviewer).\n\n%s\n\nDeal with every finding in the plan: fix it, or write in the plan why it is rejected. %s Then %s. The user sees the plan next, without another review round.", round, findings, decide, again)
 	return false, "", Result{Content: msg, Display: fmt.Sprintf("plan review round %d · %s", round, findingWord(findings)), IsError: true}
 }
 
@@ -226,7 +230,7 @@ func reviewedNote(rv *planReview, sum string) string {
 func askShown(env *Env, key, text string, ask func() (bool, string, error)) (bool, string, error) {
 	rv := env.State.planReview(key)
 	before := rv.shown
-	if env.Ask != nil {
+	if env.Ask != nil && !DecidesItself(env) { // in Bypass the user does not see it
 		rv.shown = textSum(text)
 	}
 	approved, ans, err := ask()

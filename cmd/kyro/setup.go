@@ -40,8 +40,8 @@ func setupTopic(args []string) string {
 
 // bypassDetail is said under the mode question, which offers Ask and Auto:
 // two lines, each whole in 80 columns with the question's margin.
-const bypassDetail = "Bypass runs commands and changes files without asking, but still asks you\n" +
-	"to decide. It is for one session at a time: shift+tab or kyro --mode bypass."
+const bypassDetail = "Bypass runs commands, edits and decisions without asking, and tells you what\n" +
+	"it decided. It is for one session at a time: shift+tab or kyro --mode bypass."
 
 func runSetup() error {
 	if setupTopic(os.Args[1:]) == "terminal" {

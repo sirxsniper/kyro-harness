@@ -22,7 +22,7 @@ func TestSetupBypassDetailFits80Columns(t *testing.T) {
 			t.Errorf("%d columns: %q", n, l)
 		}
 	}
-	if got := strings.Join(lines, " "); got != "Bypass runs commands and changes files without asking, but still asks you to decide. It is for one session at a time: shift+tab or kyro --mode bypass." {
+	if got := strings.Join(lines, " "); got != "Bypass runs commands, edits and decisions without asking, and tells you what it decided. It is for one session at a time: shift+tab or kyro --mode bypass." {
 		t.Fatalf("detail: %q", got)
 	}
 }
@@ -92,8 +92,8 @@ func TestRPCAskCarriesTheWholeQuestion(t *testing.T) {
 }
 
 // The README's Bypass row agrees with the lines under it: Kyro's own files
-// are asked about in Bypass too, and every decision put to the user is
-// listed.
+// are asked about in Bypass too. What the model decides in the user's place
+// is told in docs/permissions.md, which the row names in one short line.
 func TestReadmeBypassRow(t *testing.T) {
 	b, err := os.ReadFile("../../README.md")
 	if err != nil {
@@ -105,12 +105,8 @@ func TestReadmeBypassRow(t *testing.T) {
 			row = l
 		}
 	}
-	for _, want := range []string{
-		"Runs commands and changes files without asking: no permission prompts, except before a change to Kyro's own files (below).",
-		"the model's questions, approving a plan and what comes next, a goal's criteria, a change to a workflow's checks, replacing a goal, stopping a workflow you did not ask to stop, and who to commit as.",
-	} {
-		if !strings.Contains(row, want) {
-			t.Errorf("the Bypass row lacks %q: %s", want, row)
-		}
+	want := "| **Bypass** | Runs commands, edits and decisions unasked; tells you what it decided: no permission prompts, except before a change to Kyro's own files (below). See [docs/permissions.md](docs/permissions.md). Shift+Tab cycles"
+	if !strings.HasPrefix(row, want) {
+		t.Errorf("the Bypass row is not %q: %s", want, row)
 	}
 }

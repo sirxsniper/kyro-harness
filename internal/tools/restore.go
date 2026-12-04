@@ -1,6 +1,9 @@
 package tools
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // A session's log keeps the workflow, the task list and the goal each time
 // they change, so a session reopened after Kyro closed (kyro -c, /resume)
@@ -43,7 +46,6 @@ type WorkflowRecord struct {
 	CheckChanges []string             `json:"check_changes,omitempty"`
 	PlanFile     string               `json:"plan_file,omitempty"`
 	Results      map[string]string    `json:"results,omitempty"`
-	Round        int                  `json:"round,omitempty"`
 	Started      time.Time            `json:"started"`
 	PhaseStart   map[string]time.Time `json:"phase_start,omitempty"`
 	PhaseEnd     map[string]time.Time `json:"phase_end,omitempty"`
@@ -53,7 +55,17 @@ type WorkflowRecord struct {
 	Dirty        []string             `json:"dirty,omitempty"`
 	Replaced     bool                 `json:"checks_replaced,omitempty"`
 	ReplacedPlan []string             `json:"replaced_plan,omitempty"`
+	Confirmed    []string             `json:"confirmed,omitempty"`
+	ReviewFails  []string             `json:"review_fails,omitempty"`
+	// Order is the order of phases it was kept in: OrderCritiqueFirst, or
+	// 0 for an earlier Kyro's (build, review, critique, fix, final checks,
+	// with up to three fix rounds).
+	Order int `json:"order,omitempty"`
 }
+
+// OrderCritiqueFirst is the order of phases since the critique proposes
+// and the review decides: build, critique, review, fix, final checks.
+const OrderCritiqueFirst = 2
 
 // recordResultMax is how much of each phase's result a record keeps.
 const recordResultMax = 20000
@@ -84,10 +96,12 @@ func (s *State) Record() StateRecord {
 		r := &WorkflowRecord{
 			Goal: w.Goal, Phase: w.Phase, Checks: append([]string(nil), w.Checks...), StartChecks: append([]string(nil), w.StartChecks...),
 			CheckFiles: copyMap(w.CheckFiles), CheckLabels: copyMap(w.CheckLabels), CheckChanges: append([]string(nil), w.CheckChanges...),
-			PlanFile: w.PlanFile, Results: map[string]string{}, Round: w.Round, Started: w.Started,
+			PlanFile: w.PlanFile, Results: map[string]string{}, Started: w.Started,
 			PhaseStart: copyMap(w.PhaseStart), PhaseEnd: copyMap(w.PhaseEnd), Stopped: w.Stopped, StoppedIn: w.StoppedIn,
 			Base: w.Base, Dirty: append([]string(nil), w.Dirty...),
 			Replaced: w.Replaced, ReplacedPlan: append([]string(nil), w.ReplacedPlan...),
+			Confirmed: append([]string(nil), w.Confirmed...), ReviewFails: append([]string(nil), w.ReviewFails...),
+			Order: OrderCritiqueFirst,
 		}
 		for k, v := range w.Results {
 			r.Results[k], _ = Cap(v, recordResultMax)
@@ -104,6 +118,13 @@ func (s *State) Record() StateRecord {
 // workflow an older Kyro kept in its plan phase, or stopped in it, is not
 // taken back: nothing was built, and a workflow builds an approved plan
 // now (the plan file stays as it is).
+//
+// A workflow an earlier Kyro kept in its own order (review before the
+// critique, up to three fix rounds) and still running goes on in the new
+// one: one kept in its review or its critique goes on at the critique,
+// which the review now follows; one kept in its fix takes the findings of
+// its review and critique as its confirmed list; its fix rounds are let
+// go.
 //
 // A goal comes back as it was kept: an active one stays active, its
 // automatic turns, quiet turns and retries counted afresh; one that is
@@ -130,13 +151,17 @@ func (s *State) Restore(rec StateRecord) {
 	w := &Workflow{
 		Goal: r.Goal, Phase: r.Phase, Checks: append([]string(nil), r.Checks...), StartChecks: append([]string(nil), r.StartChecks...),
 		CheckLabels: copyMap(r.CheckLabels), CheckChanges: append([]string(nil), r.CheckChanges...),
-		PlanFile: r.PlanFile, Results: copyMap(r.Results), Round: r.Round, Started: r.Started,
+		PlanFile: r.PlanFile, Results: copyMap(r.Results), Started: r.Started,
 		PhaseStart: copyMap(r.PhaseStart), PhaseEnd: copyMap(r.PhaseEnd), Stopped: r.Stopped, StoppedIn: r.StoppedIn,
 		Base: r.Base, Dirty: append([]string(nil), r.Dirty...),
 		Replaced: r.Replaced, ReplacedPlan: append([]string(nil), r.ReplacedPlan...),
+		Confirmed: append([]string(nil), r.Confirmed...), ReviewFails: append([]string(nil), r.ReviewFails...),
 	}
 	if r.CheckFiles != nil {
 		w.CheckFiles = copyMap(r.CheckFiles)
+	}
+	if r.Order < OrderCritiqueFirst && w.Phase != "done" {
+		fromEarlierOrder(w) // a finished one keeps its record as it was
 	}
 	s.Workflow = w
 	if w.Phase == "done" {
@@ -147,4 +172,42 @@ func (s *State) Restore(rec StateRecord) {
 	s.failedAt = time.Time{}
 	s.Evidence, s.checkProof, s.shotProof = nil, "", ""
 	w.PhaseStart[w.Phase] = time.Now()
+}
+
+// fromEarlierOrder moves a workflow kept by an earlier Kyro, whose review
+// came before the critique, to the phase it goes on from now: a review or
+// a critique under way starts again at the critique, which the review
+// follows; a fix under way takes what that review and critique found as
+// its confirmed list. The build, the final checks and done stay as they
+// are.
+func fromEarlierOrder(w *Workflow) {
+	if w.Results == nil {
+		w.Results = map[string]string{}
+	}
+	if w.PhaseStart == nil {
+		w.PhaseStart = map[string]time.Time{}
+	}
+	if w.PhaseEnd == nil {
+		w.PhaseEnd = map[string]time.Time{}
+	}
+	move := func(p string) string {
+		if p == "review" {
+			return "critique"
+		}
+		return p
+	}
+	w.Phase, w.StoppedIn = move(w.Phase), move(w.StoppedIn)
+	if w.Phase == "critique" {
+		// The review it ran comes after the critique now: it runs again.
+		delete(w.PhaseStart, "review")
+		delete(w.PhaseEnd, "review")
+		delete(w.PhaseEnd, "critique")
+	}
+	if w.Phase == "fix" && len(w.Confirmed) == 0 {
+		for _, p := range []string{"review", "critique"} {
+			if f := strings.TrimSpace(w.Results[p]); f != "" {
+				w.Confirmed = append(w.Confirmed, "What the "+p+" found: "+f)
+			}
+		}
+	}
 }

@@ -201,11 +201,11 @@ func TestAgentDetailKeepsItsFiguresAndSaysItIsThinking(t *testing.T) {
 // A stopped workflow shows where it stopped, never as done.
 func TestStoppedWorkflowReadsAsStopped(t *testing.T) {
 	now := time.Now()
-	wf := &tools.Workflow{Goal: "Add pin", Phase: "done", Stopped: "the user asked", StoppedIn: "review", Started: now.Add(-time.Minute),
-		PhaseStart: map[string]time.Time{"build": now.Add(-50 * time.Second), "review": now.Add(-10 * time.Second)},
-		PhaseEnd:   map[string]time.Time{"build": now.Add(-10 * time.Second), "review": now, "done": now}}
+	wf := &tools.Workflow{Goal: "Add pin", Phase: "done", Stopped: "the user asked", StoppedIn: "critique", Started: now.Add(-time.Minute),
+		PhaseStart: map[string]time.Time{"build": now.Add(-50 * time.Second), "critique": now.Add(-10 * time.Second)},
+		PhaseEnd:   map[string]time.Time{"build": now.Add(-10 * time.Second), "critique": now, "done": now}}
 	marks := ansi.Strip(phaseMarks(wf))
-	if marks != "✓ ■ ○ ○ ○  Stopped in Review" {
+	if marks != "✓ ■ ○ ○ ○  Stopped in Critique" {
 		t.Fatalf("marks: %q", marks)
 	}
 	if d := ansi.Strip(phaseDivider("stopped · review · 2 agents stopped", 80)); !strings.HasPrefix(d, "── ■ Workflow stopped in Review ── 2 agents stopped ─") || lipgloss.Width(d) > 80 {
@@ -222,7 +222,7 @@ func TestStoppedWorkflowReadsAsStopped(t *testing.T) {
 	m.work = &workView{}
 	for _, w := range []int{100, 60} {
 		out := ansi.Strip(strings.Join(m.workflowDetail(w), "\n"))
-		for _, want := range []string{"■ Add pin", "Stopped in Review · the user asked", "stopped", "main · stopped here"} {
+		for _, want := range []string{"■ Add pin", "Stopped in Critique · the user asked", "stopped", "main · stopped here"} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("width %d: missing %q:\n%s", w, want, out)
 			}
@@ -231,7 +231,7 @@ func TestStoppedWorkflowReadsAsStopped(t *testing.T) {
 			t.Fatalf("width %d: a stopped workflow is not working:\n%s", w, out)
 		}
 		for _, l := range strings.Split(out, "\n") {
-			if (strings.HasPrefix(l, "Review") || strings.HasPrefix(l, "Done")) && strings.Contains(l, "✓") {
+			if (strings.HasPrefix(l, "Critique") || strings.HasPrefix(l, "Review") || strings.HasPrefix(l, "Done")) && strings.Contains(l, "✓") {
 				t.Fatalf("width %d: phases after the stop are not done: %q", w, l)
 			}
 		}

@@ -211,7 +211,7 @@ func TestRenderFramePlanApproval(t *testing.T) {
 	m.running = true
 	m.ask = newAsk(tools.Question{Header: "Plan", Text: "Approve this plan (.kyro/plans/notes-tags.md)?",
 		Options: []string{"Build it with a workflow", "Build it now", "Keep it for later"},
-		Details: []string{"build, review, critique, fix, final checks; recommended for bigger work", "no workflow; recommended for small work", "approved as it is; /build builds it"},
+		Details: []string{"build, critique, review, fix, final checks; recommended for bigger work", "no workflow; recommended for small work", "approved as it is; /build builds it"},
 		Other:   "Change it", OtherDetail: "say what to change", Recommended: 0}, nil)
 	m.sideAt = time.Time{}
 	m.dirty()

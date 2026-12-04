@@ -193,7 +193,7 @@ func TestStepAgentStartSaysTheBriefIsAdded(t *testing.T) {
 		t.Fatalf("%s", r.Content)
 	}
 	for _, h := range []string{delegatedHint["critique"], phaseHint["critique"]} {
-		if !strings.Contains(h, "what to attack and the review's findings (known and accepted, so it does not report them again); Kyro adds the workflow's goal, plan, checks and change itself") || strings.Contains(h, "the same") {
+		if !strings.Contains(h, "Kyro adds the workflow's goal, plan, checks and change") || !strings.Contains(h, "proposes changes") || strings.Contains(h, "the same") {
 			t.Fatalf("critique hint: %s", h)
 		}
 	}

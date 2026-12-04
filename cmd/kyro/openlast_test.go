@@ -144,10 +144,12 @@ func TestContinueSessionOpenElsewhere(t *testing.T) {
 	cfg.Log, cfg.CopyOf = back.log, back.copyOf
 	a := agent.New(cfg, &headlessUI{quiet: true})
 	a.LoadMessages(back.resumed)
-	if r := a.Resume(); r.Phase != "review" || r.Elsewhere || len(r.Stopped) != 1 || r.Stopped[0].ID != 3 {
+	// It was kept by an earlier Kyro, whose review came before the
+	// critique: it goes on at the critique, which the review now follows.
+	if r := a.Resume(); r.Phase != "critique" || r.Elsewhere || len(r.Stopped) != 1 || r.Stopped[0].ID != 3 {
 		t.Fatalf("the workflow taken back: %+v", r)
 	}
-	if _, wf := a.State().Snapshot(); wf == nil || wf.Phase != "review" {
+	if _, wf := a.State().Snapshot(); wf == nil || wf.Phase != "critique" {
 		t.Fatalf("the workflow: %+v", wf)
 	}
 	back.log.Close()

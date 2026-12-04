@@ -47,7 +47,7 @@ func TestApprovedChecksAreTheWholeList(t *testing.T) {
 	if r := run(t, env, Verify{}, nil); r.IsError || strings.Contains(r.Content, "npm run build") {
 		t.Fatalf("verify: %s", r.Content)
 	}
-	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "review", "result": "built"}); r.IsError {
+	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "critique", "result": "built"}); r.IsError {
 		t.Fatalf("the gate passes: %s", r.Content)
 	}
 	// The plan approved again with the same checks (its goal changed)

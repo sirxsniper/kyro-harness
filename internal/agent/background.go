@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -123,17 +124,17 @@ type bgUI struct {
 	p      tools.Progress
 	run    *runRec
 	owner  *Agent
+
+	mu   sync.Mutex
+	told map[string]string // each call running, by tool and summary: its summary as the model is told it
 }
 
 func (s *bgUI) Event(e Event) {
 	if s.owner != nil {
 		s.owner.runEvent(s.run, e)
 	}
+	s.follow(e)
 	switch e.Kind {
-	case EvToolStart:
-		s.p.DoingShown(e.toldStep(), e.shownStep())
-	case EvToolEnd:
-		s.p.Done()
 	case EvNotice:
 		if e.Level == "warn" || e.Level == "error" {
 			e.Sub = s.role

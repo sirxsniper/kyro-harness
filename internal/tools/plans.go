@@ -56,8 +56,19 @@ func fileSum(path string) (string, error) {
 	return hex.EncodeToString(h[:]), nil
 }
 
-// Approved reports whether the plan file is approved as it is now.
-func (a *Approvals) Approved(path string) bool {
+// bypassKey is where a plan Kyro approved in the user's place, in Bypass,
+// is kept: apart from the user's own approvals, so it counts in Bypass
+// only.
+func bypassKey(path string) string { return "bypass:" + path }
+
+// Approved reports whether the user approved the plan file as it is now.
+func (a *Approvals) Approved(path string) bool { return a.approved(path, path) }
+
+// ApprovedInBypass reports whether Kyro approved the plan file as it is now
+// in the user's place, in Bypass: it counts only while Bypass is on.
+func (a *Approvals) ApprovedInBypass(path string) bool { return a.approved(bypassKey(path), path) }
+
+func (a *Approvals) approved(key, path string) bool {
 	if a == nil {
 		return false
 	}
@@ -67,11 +78,17 @@ func (a *Approvals) Approved(path string) bool {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.seen[path] == sum
+	return a.seen[key] == sum
 }
 
 // Record notes that the user approved the plan file as it is now.
-func (a *Approvals) Record(path string) error {
+func (a *Approvals) Record(path string) error { return a.record(path, path) }
+
+// RecordInBypass notes that Kyro approved the plan file as it is now in
+// the user's place, in Bypass.
+func (a *Approvals) RecordInBypass(path string) error { return a.record(bypassKey(path), path) }
+
+func (a *Approvals) record(key, path string) error {
 	if a == nil {
 		return nil
 	}
@@ -81,7 +98,7 @@ func (a *Approvals) Record(path string) error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.seen[path] = sum
+	a.seen[key] = sum
 	if a.path == "" {
 		return nil
 	}
@@ -93,7 +110,7 @@ func (a *Approvals) Record(path string) error {
 // nextSteps are what the user can choose once they approve a plan: build it
 // with a workflow, build it now without one, or keep it for later.
 var nextSteps = []struct{ then, option, detail, shown string }{
-	{"workflow", "Build it with a workflow", "build, review, critique, fix, final checks; recommended for bigger work", "workflow next"},
+	{"workflow", "Build it with a workflow", "build, critique, review, fix, final checks; recommended for bigger work", "workflow next"},
 	{"now", "Build it now", "no workflow; recommended for small work", "build now"},
 	{"keep", "Keep it for later", "approved as it is; /build builds it", "kept for later"},
 }
@@ -117,6 +134,29 @@ func defaultNext(env *Env) string {
 	return "keep"
 }
 
+// planApproved reports whether the plan file is approved as it is now: by
+// the user, or by Kyro in their place while it decides in Bypass (not when
+// the user's latest message asks to be asked or shown the plan first).
+func planApproved(env *Env, path string) bool {
+	return env.Approvals.Approved(path) || DecidesItself(env) && env.Approvals.ApprovedInBypass(path)
+}
+
+// kyroOnlyApproval is the refusal for a running workflow whose plan only
+// Kyro approved, in Bypass, once Kyro no longer decides in the user's place
+// (Ask or Auto, or their message asks to be asked): it counts in Bypass
+// only, so the user approves the plan before the workflow goes on. "" when
+// it may go on.
+func kyroOnlyApproval(env *Env, wf *Workflow) string {
+	if wf == nil || wf.Phase == "done" || wf.PlanFile == "" || DecidesItself(env) {
+		return ""
+	}
+	p := Resolve(env.Root, wf.PlanFile)
+	if env.Approvals.Approved(p) || !env.Approvals.ApprovedInBypass(p) {
+		return ""
+	}
+	return fmt.Sprintf("%s was approved by Kyro in Bypass, which counts in Bypass only, so the workflow goes on only once the user approves it: call approve_plan with plan_file %s and do what its result says.", wf.PlanFile, wf.PlanFile)
+}
+
 // askApproval shows the plan file and asks the user to approve it and what
 // comes next, rec marked as recommended. It returns their choice (workflow,
 // now or keep; "approved" for the plan of a running workflow, which goes on
@@ -128,6 +168,22 @@ func askApproval(ctx context.Context, env *Env, path, note, rec string, running 
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return "", "", err
+	}
+	if DecidesItself(env) {
+		// Bypass: the model decides in the user's place. The plan is kept
+		// as approved by Kyro, which counts in Bypass only.
+		if err := env.Approvals.RecordInBypass(path); err != nil {
+			return "", "", err
+		}
+		switch {
+		case running:
+			return "approved", "", nil
+		case rec == "keep" && env.State.GoalActive():
+			return "workflow", "", nil
+		case rec == "":
+			return defaultNext(env), "", nil
+		}
+		return rec, "", nil
 	}
 	if env.Ask == nil {
 		env.Approvals.Record(path) // no one can answer
@@ -268,6 +324,7 @@ func (ApprovePlan) Schema() map[string]any {
 	return schema([]string{"plan_file"}, map[string]any{
 		"plan_file": map[string]any{"type": "string"},
 		"then":      map[string]any{"type": "string", "enum": []string{"workflow", "now", "keep"}, "description": "The step you recommend: keep when the user asked only for a plan, even for big work, whatever else fits; otherwise workflow for bigger work, now for small."},
+		"why":       prop("string", "In Bypass, where you approve it in the user's place: why the plan and the step fit, in a line."),
 	})
 }
 
@@ -295,7 +352,8 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	// later in an earlier session) or with no next step named: the user is
 	// still asked what comes next, and the limits end once they choose to
 	// build.
-	already := env.Approvals.Approved(p)
+	bypass := DecidesItself(env)
+	already := env.Approvals.Approved(p) || bypass && env.Approvals.ApprovedInBypass(p)
 	if c := env.State.choice(rel); c != "" && already && !running {
 		// The user answered for this plan since their last message: the
 		// answer holds, whatever the model recommends now.
@@ -307,6 +365,9 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	}
 	if already && (running || (env.LiftLimits == nil && then != "")) {
 		msg := "The user already approved this plan as it is."
+		if !env.Approvals.Approved(p) {
+			msg = "Kyro already approved this plan as it is, in Bypass."
+		}
 		if !running {
 			msg += " Next: " + nextStep(rel, then)
 			if b, err := os.ReadFile(p); err == nil {
@@ -352,9 +413,17 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 		return Result{Content: "The user did not approve the plan. Their answer: " + ans + "\nChange the plan file as they say, then call approve_plan again.", Display: "changes asked", IsError: true}
 	}
 	msg := fmt.Sprintf("The user approved %s (%s).", rel, time.Now().Format("2 Jan 15:04"))
+	if bypass {
+		msg = fmt.Sprintf("Bypass: the decision is yours, so Kyro approved %s in the user's place (%s), kept as approved by Kyro: it holds in Bypass only, and Ask or Auto asks the user again.", rel, time.Now().Format("2 Jan 15:04"))
+		what := "approved " + rel
+		if !running {
+			what += ", " + shownStep(next)
+		}
+		decided(env, what, bypassWhy(args, "why", "the plan answers the request, and the model recommends this next step"))
+	}
 	if !running {
-		asked := env.Ask != nil
-		if !asked { // approved without asking: no one can answer
+		asked := env.Ask != nil && !bypass
+		if !asked { // approved without asking: Bypass, or no one can answer
 			msg += " Next: " + nextStep(rel, next)
 		} else {
 			msg += " They chose: " + nextStep(rel, next)
@@ -380,7 +449,7 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 		old := append([]string(nil), wf.Checks...)
 		env.State.mu.Lock()
 		changed := env.State.adoptPlanChecksLocked(env.Root, string(b))
-		if changed && env.Ask == nil { // approved without asking: for the closing summary
+		if changed && (env.Ask == nil || bypass) { // approved without asking: for the closing summary
 			env.State.Workflow.CheckChanges = append(env.State.Workflow.CheckChanges, "plan "+rel+" re-approved: "+strings.Join(old, " | ")+" → "+strings.Join(env.State.Workflow.Checks, " | "))
 		}
 		n := len(env.State.Workflow.Checks)

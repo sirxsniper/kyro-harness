@@ -331,6 +331,7 @@ type Agent struct {
 
 	inboxMu sync.Mutex
 	words   []string               // what the user wrote this turn (guarded by inboxMu)
+	typed   string                 // the user's latest message, kept through Kyro's own turns until their next (guarded by inboxMu)
 	inbox   []string               // what the user wrote during the turn, unread
 	inboxCh chan struct{}          // closed when something is written
 	held    []tools.BackgroundItem // ended work Continue took, told as its turn starts (guarded by inboxMu)
@@ -439,6 +440,10 @@ func New(cfg Config, ui UI) *Agent {
 	}
 	if !cfg.Headless {
 		a.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
+		// In Bypass the main model makes the user's decisions in their
+		// place; each one is told and kept (bypass.go).
+		a.env.Bypass = a.bypassOn
+		a.env.Decided = func(what, why string) { a.noteDecision("main", what, why) }
 	}
 	a.env.Spawn = a.spawn
 	a.bg = tools.NewBackground()
@@ -450,6 +455,7 @@ func New(cfg Config, ui UI) *Agent {
 	a.env.Agents = a.HelpersAtOnce
 	a.env.UserSignal = a.inboxSignal
 	a.env.UserWords = a.userWords
+	a.env.LastTyped = a.lastTyped
 	a.env.PlanSteps = a.planSteps
 	if cfg.LSP != nil {
 		a.env.Diagnose, a.env.Warm, a.env.Code = cfg.LSP.Diagnose, cfg.LSP.Warm, cfg.LSP.Query
@@ -883,8 +889,12 @@ func (a *Agent) ResumeFrom(path string) Resumed {
 	} else if wf != nil && wf.Phase != "done" {
 		// The plan's approval is not restored from the log: the record
 		// outside the project keeps it, and a plan changed since needs
-		// approving again.
+		// approving again. The phase is the one it goes on in: one an
+		// earlier Kyro kept in its own order is moved to the new.
 		r.Phase = wf.Phase
+		if _, now := a.state.Snapshot(); now != nil {
+			r.Phase = now.Phase
+		}
 		// What was at work when Kyro closed, if it closed after the
 		// state was kept: an older close belongs to an earlier run.
 		if c, ok := evs["closed"]; ok && !c.T.Before(st.T) {
@@ -995,7 +1005,7 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.crew = nil
 	a.crewMu.Unlock()
 	a.inboxMu.Lock()
-	a.inbox, a.words, a.held = nil, nil, nil
+	a.inbox, a.words, a.held, a.typed = nil, nil, nil, ""
 	a.inboxMu.Unlock()
 	a.guide = guidance{}
 	a.turnSnap, a.firstSnap = "", ""
@@ -1080,6 +1090,7 @@ type Input struct {
 	Images []tools.Image // pictures sent with it
 	Label  string        // the snapshot's name, if not one made from Text
 	Told   []string      // what the user wrote before it, read with it
+	Auto   bool          // a turn Kyro starts itself: Text is not the user's
 }
 
 // Run handles one user message.
@@ -1209,6 +1220,12 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		a.turnSnap = ""
 		a.inboxMu.Lock()
 		a.words = append([]string{in.Text}, in.Told...)
+		switch {
+		case !in.Auto:
+			a.typed = in.Text
+		case len(in.Told) > 0:
+			a.typed = in.Told[len(in.Told)-1]
+		}
 		a.inboxMu.Unlock()
 		a.state.UpdateGoal(func(g *tools.Goal) {
 			if g.Status == "agreeing" || g.Status == "active" {
@@ -1267,6 +1284,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	}
 	if note := a.secretsNote(input); note != "" {
 		appendNote(&msg, noteBlock([]string{note}))
+	}
+	if block := a.askMeBlock(); block != "" {
+		appendNote(&msg, block)
 	}
 	if a.sub == "" {
 		if note := a.takeResumeNote(); note != "" {
@@ -1496,6 +1516,12 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			// answered, not met with the same failure.
 			if a.sub == "" && !readOnly && a.state.Unverified() && !a.state.ChecksFailed() && len(a.bg.RunningAgents()) == 0 && ctx.Err() == nil {
 				switch out, note := a.autoCheck(ctx); out {
+				case checkFlowEnded:
+					// The final checks only verify: the model reports what
+					// failed, and nothing is fixed.
+					a.ui.Event(Event{Kind: EvNotice, Level: "warn", Text: "The final checks failed, so the workflow is stopped as checks failed."})
+					a.add(provider.Message{Role: "user", Content: note})
+					continue
 				case checkFailed:
 					if gates < 3 {
 						gates++
@@ -1555,7 +1581,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				end.Reason = "done"
 			}
 			end.Reply = strings.TrimSpace(res.Content)
-			end.Asked = a.sub == "" && a.env.Ask != nil && asksInReply(end.Reply)
+			// In Bypass nothing waits for the user: a question in the reply
+			// is the model's to decide.
+			end.Asked = a.sub == "" && a.env.Ask != nil && !tools.DecidesItself(a.env) && asksInReply(end.Reply)
 			a.ui.Event(a.endEvent(true))
 			return nil
 		}
@@ -1570,8 +1598,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		outs := make([]provider.Message, len(res.ToolCalls))
 		imgs := make([][]tools.Image, len(res.ToolCalls))
 		// A question typed in the reply is for the user to answer before
-		// anything else is done: only ask_user runs in that step.
-		asks := a.sub == "" && a.env.Ask != nil && asksInReply(res.Content)
+		// anything else is done: only ask_user runs in that step. In Bypass
+		// it is the model's to decide, and the calls run.
+		asks := a.sub == "" && a.env.Ask != nil && !tools.DecidesItself(a.env) && asksInReply(res.Content)
 		var wg sync.WaitGroup
 		for i := 0; i < len(res.ToolCalls); i++ {
 			tc := res.ToolCalls[i]
@@ -2500,7 +2529,11 @@ func (a *Agent) finishTool(ctx context.Context, p *pendingCall) []tools.Image {
 		}
 		disp = firstLine(said, n)
 	}
-	a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: disp, Diff: res.Diff, Output: output, IsError: res.IsError, Sub: a.sub, Link: res.Link, Images: res.Images})
+	end := Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: disp, Diff: res.Diff, Output: output, IsError: res.IsError, Sub: a.sub, Link: res.Link, Images: res.Images}
+	if a.sub != "" && res.Change != nil && !res.IsError {
+		end.ChangedFile, end.Added, end.Removed = changedFile(a.cfg.Root, res.Change)
+	}
+	a.ui.Event(end)
 	ev := map[string]any{"tool": name, "ms": p.took.Milliseconds(), "error": res.IsError}
 	if a.sub != "" {
 		// A subagent's calls are not in the conversation: keep what each one
@@ -2889,6 +2922,12 @@ func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 		Warm: a.env.Warm, Code: a.env.Code, Diagnose: a.env.Diagnose, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets, Remote: a.env.Remote,
 		Owner: fmt.Sprintf("%s#%d", role, childSeq.Add(1))}
 	child.env.Nested = child.scriptCall
+	// A check of the workflow a reviewer finds failing goes on the main
+	// agent's workflow, which its own record does not hold.
+	if child.env.ReviewFails = a.env.ReviewFails; child.env.ReviewFails == nil {
+		main := a.env
+		child.env.ReviewFails = func(where string, failed map[string]string) { tools.NoteReviewFails(main, where, failed) }
+	}
 	if state == a.state && snap != nil && snap.Available() {
 		// It changes the main agent's files: a command of its that changes
 		// them makes the work unverified, and its verify records the files
@@ -2898,6 +2937,10 @@ func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 	}
 	if !cfg.Headless {
 		child.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
+		child.env.Bypass, child.env.LastTyped = a.env.Bypass, a.env.LastTyped
+		if decide := a.env.Decided; decide != nil {
+			child.env.Decided = func(what, why string) { decide("the "+role+": "+what, why) }
+		}
 	}
 	child.todos = tools.NewState()
 	child.lastStats = stats

@@ -14,8 +14,8 @@ func TestDoneSaysHowLongTheWorkflowTook(t *testing.T) {
 	startBuild(t, env, map[string]any{"goal": "g"})
 	run(t, env, WriteFile{}, map[string]any{"file_path": "a.txt", "content": "a"})
 	run(t, env, Verify{}, nil)
-	for _, p := range []string{"review", "critique", "final_checks"} {
-		if r := run(t, env, wf, map[string]any{"action": "advance", "phase": p, "result": p + " done"}); r.IsError || r.Display != map[string]string{"review": "build", "critique": "review", "final_checks": "critique"}[p]+" → "+p {
+	for _, p := range []string{"critique", "review", "final_checks"} {
+		if r := run(t, env, wf, map[string]any{"action": "advance", "phase": p, "result": p + " done", "confirmed": []any{}}); r.IsError || r.Display != map[string]string{"critique": "build", "review": "critique", "final_checks": "review"}[p]+" → "+p {
 			t.Fatalf("%s: %+v", p, r)
 		}
 	}
