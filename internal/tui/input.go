@@ -95,6 +95,10 @@ func (m *model) keyBox(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "ctrl+v":
 		return m, m.pasteImage()
+	case answerNowKey:
+		if cmd := m.answerNow(); cmd != nil {
+			return m, cmd
+		}
 	case "backspace":
 		// A pasted-text token goes in one piece.
 		rs, cur := []rune(m.ta.Value()), m.cursorOffset()
@@ -651,6 +655,8 @@ func (m *model) runningNow() string {
 		return "the compaction"
 	case m.noting != nil:
 		return "the note for the rewind"
+	case m.loading != nil:
+		return "the model loading"
 	case !m.agentTurn && m.activeTool != nil && m.activeTool.Tool == "run_shell_command":
 		first, _, _ := strings.Cut(strings.TrimSpace(m.activeTool.Summary), "\n")
 		return "your command (" + truncate(first, 40) + ")"

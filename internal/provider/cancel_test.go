@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// A request ended on purpose (Esc, a stopped agent, a reply that looped)
+// A helper's request ended on purpose (a stopped agent, a reply that looped)
 // tells a server that keeps dropped streams to stop writing it; a network
 // drop does not, so the stream can still be picked up.
 func TestEndedStreamIsCancelledOnTheServer(t *testing.T) {
@@ -35,7 +35,9 @@ func TestEndedStreamIsCancelledOnTheServer(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	got := make(chan struct{}, 1)
 	go func() {
-		New(srv.URL+"/v1", "k").Stream(ctx, Request{Model: "m"}, func(d Delta) {
+		c := keptClient(srv.URL + "/v1")
+		c.APIKey = "k"
+		c.Stream(ctx, Request{Model: "m", Helper: true}, func(d Delta) {
 			select {
 			case got <- struct{}{}:
 			default:

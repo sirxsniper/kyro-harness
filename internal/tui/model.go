@@ -69,6 +69,10 @@ type Options struct {
 	TestServer   func(ctx context.Context, kind, baseURL, key string) ([]provider.ModelInfo, error)
 	Web          tools.Web // the web, for the tests /bench runs (nil: none)
 
+	// LoadModel asks c's server to load it in place of the model it runs,
+	// telling progress each step (nil: the screen never offers it).
+	LoadModel func(ctx context.Context, c ModelChoice, progress func(text string)) error
+
 	// Start-up inside the screen
 	Untrusted    bool                        // ask to trust the folder first
 	OnTrust      func() (TrustResult, error) // loads the folder's files once trusted
@@ -201,6 +205,7 @@ type model struct {
 	idleGen       int            // the idle wait that is current
 	idleCompact   bool           // the compaction running is the idle one
 	noting        *rewindNoting  // a rewind waits for its note of what was tried
+	loading       *modelLoad     // the console loads a model chosen in /model
 	onScreen      int            // rows printed since the screen was last cleared
 	viewTop       int            // rows of the window above the input area, as the renderer lays them out
 	viewSeen      int            // onScreen when viewTop was last worked out
@@ -1005,6 +1010,9 @@ func (m *model) startCommand(c *commands.Command, args string) tea.Cmd {
 func (m *model) stop() tea.Cmd {
 	if m.noting != nil {
 		return m.stopRewindNote()
+	}
+	if m.loading != nil {
+		return m.stopLoad()
 	}
 	m.stopping = true
 	m.noWake = true

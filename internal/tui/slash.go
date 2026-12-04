@@ -54,8 +54,8 @@ func (m *model) slash(text string) tea.Cmd {
 		}
 		for _, it := range m.effortItems() {
 			if it.Value == args || (args == "off" && it.Value == "none") {
-				m.a.SetEffort(it.Value.(string))
-				return m.say(m.effortNote(), "ok")
+				line := m.setEffort(it.Value.(string))
+				return tea.Batch(m.say(line, "ok"), m.waveOn())
 			}
 		}
 		return m.say("Unknown level "+args+". This model takes: "+strings.Join(m.effortNames(), ", ")+".", "warn")
@@ -323,7 +323,11 @@ func (m *model) cmdModel(args string) tea.Cmd {
 		p.onPick = func(it pickItem) tea.Cmd {
 			c := it.Value.(ModelChoice)
 			if c.Info.NotLoaded() {
-				// Sending to it would load it in place of the one in use.
+				// Sending to it would load it in place of the one in use:
+				// only a load the user agrees to here does that.
+				if !vision && m.o.LoadModel != nil {
+					return m.confirmLoad(c, choices)
+				}
 				return m.say(notLoadedLine(c, choices), "warn")
 			}
 			if vision {
@@ -422,6 +426,13 @@ func (m *model) contextView() string {
 	row(cDim, "Free", r.Free)
 	if r.CachePct > 0 {
 		fmt.Fprintf(&b, "\n%s %d%% of the last prompt came from the server's cache\n", sBold.Render("Prompt cache"), r.CachePct)
+	}
+	if line := m.a.PlanLine(); line != "" {
+		gap := "\n"
+		if r.CachePct > 0 {
+			gap = ""
+		}
+		fmt.Fprintf(&b, "%s%s %s\n", gap, sBold.Render("Server"), line)
 	}
 	if len(r.Largest) > 0 {
 		fmt.Fprintf(&b, "%s %s\n", sBold.Render("Largest items"), strings.Join(r.Largest, "   "))
@@ -625,6 +636,7 @@ func (m *model) helpBlock() block {
 		{"ctrl+g", "write the message in your own editor"}, {pasteKeys(runtime.GOOS), "attach a picture from the clipboard"}, {"drop a picture", "its path becomes an attachment"},
 		{"ctrl+z / ctrl+]", "undo / redo a change to the message (ctrl+_ undoes too)"}, {"ctrl+y", "put back the text ctrl+k, ctrl+u or ctrl+w cut"},
 		{"esc", "stop Kyro"}, {"esc esc", "go back to before an earlier message (/rewind)"},
+		{answerNowKey, "while the reply thinks on a Kyro console: end the thinking and answer now"},
 		{"ctrl+o", "tool outputs in full (newest first; ← → for others)"}, {"ctrl+t", "show or hide the thinking"}, {"ctrl+l", "redraw the whole screen at once"},
 		{"up / down", "earlier messages"}, {"ctrl+r", "search earlier messages"}, {"ctrl+c twice, ctrl+d", "quit"}}...)
 	if m.full {

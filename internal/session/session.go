@@ -4,6 +4,8 @@ package session
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -70,6 +72,22 @@ func Append(path string) (*Log, error) {
 		return nil, err
 	}
 	return &Log{f: f, Path: path, lock: lock}, nil
+}
+
+// ID names the conversation the log holds, for a server that keeps each
+// conversation's cache by an id: the same each time the log is opened again
+// (kyro -c, /resume), another for each log. It is made from the log's path
+// and says nothing of it. "" for no log.
+func (l *Log) ID() string {
+	if l == nil || l.Path == "" {
+		return ""
+	}
+	p := l.Path
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(p)))
+	return "kyro-" + hex.EncodeToString(sum[:12])
 }
 
 // Message records a chat message. Pictures are written as "[image]" unless

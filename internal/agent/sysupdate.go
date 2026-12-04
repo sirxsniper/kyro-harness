@@ -119,6 +119,12 @@ func (a *Agent) takeSystemNote() string {
 		}
 		note += "[Kyro] Today's date is now " + today + "."
 	}
+	if t := a.toolsNoteLocked(); t != "" {
+		if note != "" {
+			note += "\n\n"
+		}
+		note += t
+	}
 	return note
 }
 
@@ -139,6 +145,7 @@ func (a *Agent) freshSystemLocked() {
 	a.pendingSys, a.sysSeen, a.sysNote = "", "", ""
 	a.sysDate = today
 	a.sysKept = false
+	a.unfixToolsLocked() // the tools as they are now join the fresh start
 }
 
 // keepSystemLocked has a resumed conversation go on under sent, the system

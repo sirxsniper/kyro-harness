@@ -21,7 +21,8 @@ import (
 // it behind a call already running, as it would anyway, and the call is
 // told what runs ahead of it, so the screen can say so). A server seen
 // keeping a conversation's cache while another ran is left to run calls
-// side by side.
+// side by side. A server that says how many conversations it runs at once
+// is planned by that instead (parallel.go).
 
 // Lease is how long the conversation that called last may call again first.
 var Lease = 10 * time.Second
@@ -39,10 +40,14 @@ type gate struct {
 	last    string         // the conversation of the last finished call
 	prompt  map[string]int // each conversation's last prompt size
 	between map[string]bool
+
+	plan planState // what the server says it runs at once (parallel.go)
 }
 
 type waiter struct {
 	conv, label string
+	prio        bool // the main conversation, waiting only for a long read
+	opt         callOpts
 	ch          chan struct{}
 	c           *call // its call, once its turn came
 	start       Start // what was running then
@@ -51,6 +56,7 @@ type waiter struct {
 // call is one call running on the server.
 type call struct {
 	conv, label string
+	opt         callOpts
 	done        chan struct{} // closed when it ends
 	ended       time.Time     // when it ended, set before done is closed
 }
@@ -64,6 +70,8 @@ type Start struct {
 	// Ahead: on a server that runs one conversation at a time, the calls
 	// it answers before this one, of its own conversation too (nil: none).
 	Ahead *Ahead
+	// read ends the call's long read (nil: it is not one), see untilRead.
+	read func()
 }
 
 // Ahead is the calls a server answers before this one; it reads this
@@ -101,11 +109,11 @@ func (a *Ahead) DoneAt() (at time.Time, ok bool) {
 
 // begin records a call of conv as running and says what was running
 // before it. Call with g.mu held.
-func (g *gate) begin(conv, label string) (*call, Start) {
+func (g *gate) begin(conv, label string, o callOpts) (*call, Start) {
 	var st Start
 	if len(g.running) > 0 {
 		st.Busy = true
-		if !g.multi {
+		if !g.side(o.model) {
 			st.Ahead = &Ahead{Own: true}
 			for _, r := range g.running {
 				st.Ahead.Labels = append(st.Ahead.Labels, r.label)
@@ -114,8 +122,9 @@ func (g *gate) begin(conv, label string) (*call, Start) {
 			}
 		}
 	}
-	c := &call{conv: conv, label: label, done: make(chan struct{})}
+	c := &call{conv: conv, label: label, opt: o, done: make(chan struct{})}
 	g.running = append(g.running, c)
+	g.began(c, &st)
 	return c, st
 }
 
@@ -126,6 +135,9 @@ func (g *gate) end(c *call) {
 			g.running = append(g.running[:i], g.running[i+1:]...)
 			break
 		}
+	}
+	if g.plan.reading == c {
+		g.plan.reading = nil
 	}
 	c.ended = time.Now()
 	close(c.done)
@@ -142,7 +154,7 @@ func gateFor(base string) *gate {
 	defer gatesMu.Unlock()
 	g := gates[base]
 	if g == nil {
-		g = &gate{prompt: map[string]int{}, between: map[string]bool{}}
+		g = &gate{prompt: map[string]int{}, between: map[string]bool{}, plan: newPlanState()}
 		gates[base] = g
 	}
 	return g
@@ -157,8 +169,16 @@ func (g *gate) sideBySide() {
 }
 
 // free reports whether conv may call now. Call with g.mu held.
-func (g *gate) free(conv string, prio bool) bool {
-	if g.multi || prio {
+func (g *gate) free(conv string, prio bool, o callOpts) bool {
+	if o.big && g.plan.reading != nil {
+		return false // one long read at a time, the main conversation's too
+	}
+	if p, ok := g.planFor(o.model); ok && p.Chats > 1 {
+		return prio || len(g.running) < p.Chats
+	} else if !ok && g.multi {
+		return true
+	}
+	if prio {
 		return true
 	}
 	if len(g.running) > 0 {
@@ -167,34 +187,42 @@ func (g *gate) free(conv string, prio bool) bool {
 	return conv == g.holder || g.holder == "" || time.Now().After(g.until)
 }
 
-// next wakes the waiter that goes next, if one may. Call with g.mu held.
+// next wakes the waiters that go next, as many as may. Call with g.mu
+// held.
 func (g *gate) next() {
-	if len(g.waiters) == 0 || (len(g.running) > 0 && !g.multi) {
-		return
+	for {
+		pick := g.pick()
+		if pick < 0 {
+			return
+		}
+		w := g.waiters[pick]
+		g.waiters = append(g.waiters[:pick], g.waiters[pick+1:]...)
+		w.c, w.start = g.begin(w.conv, w.label, w.opt)
+		if !g.side(w.opt.model) {
+			g.label = w.label
+		}
+		close(w.ch)
 	}
-	pick := -1
-	for i, w := range g.waiters { // the holder first, then in order
-		if w.conv == g.holder && g.free(w.conv, false) {
-			pick = i
+}
+
+// pick is the waiter that goes next (-1: none may): the holder first, then
+// in order. Only a waiter held back for another conversation's long read
+// lets those after it go first. Call with g.mu held.
+func (g *gate) pick() int {
+	for i, w := range g.waiters {
+		if w.conv == g.holder && g.free(w.conv, w.prio, w.opt) {
+			return i
+		}
+	}
+	for i, w := range g.waiters {
+		if g.free(w.conv, w.prio, w.opt) {
+			return i
+		}
+		if !w.opt.big || g.plan.reading == nil {
 			break
 		}
 	}
-	if pick < 0 && g.free(g.waiters[0].conv, false) {
-		pick = 0
-	}
-	if pick < 0 {
-		return
-	}
-	w := g.waiters[pick]
-	g.waiters = append(g.waiters[:pick], g.waiters[pick+1:]...)
-	w.c, w.start = g.begin(w.conv, w.label)
-	if !g.multi {
-		g.label = w.label
-	}
-	close(w.ch)
-	if g.multi {
-		g.next()
-	}
+	return -1
 }
 
 // acquire waits for conv's turn. onWait is told who has the server while
@@ -207,28 +235,40 @@ func (g *gate) acquire(ctx context.Context, conv, label string, prio bool, onWai
 // enter is acquire that also says what was running on the server as the
 // call went out.
 func (g *gate) enter(ctx context.Context, conv, label string, prio bool, onWait func(holder string)) (func(prompt, cached int), Start, error) {
+	return g.enterWith(ctx, conv, label, prio, callOpts{}, onWait)
+}
+
+// enterWith is enter for a call of o.model, planned by what the server
+// says of it.
+func (g *gate) enterWith(ctx context.Context, conv, label string, prio bool, o callOpts, onWait func(holder string)) (func(prompt, cached int), Start, error) {
 	if conv == "" {
 		return func(int, int) {}, Start{}, nil
 	}
 	var c *call
 	var st Start
 	g.mu.Lock()
-	if g.free(conv, prio) && (g.multi || prio || conv == g.holder || len(g.waiters) == 0) {
-		c, st = g.begin(conv, label)
-		if !g.multi {
+	_, planned := g.planFor(o.model)
+	if !planned {
+		o.big = false // long reads take turns only on a planned server
+	}
+	if g.free(conv, prio, o) && (!planned && g.multi || prio || conv == g.holder || len(g.waiters) == 0) {
+		c, st = g.begin(conv, label, o)
+		if !g.side(o.model) {
 			g.label = label
 		}
 		g.mu.Unlock()
 	} else {
-		w := &waiter{conv: conv, label: label, ch: make(chan struct{})}
+		w := &waiter{conv: conv, label: label, prio: prio, opt: o, ch: make(chan struct{})}
 		g.waiters = append(g.waiters, w)
 		g.next() // the lease may have ended before its timer ran
-		holder := g.label
+		holder, why := g.label, g.holdWhy(o)
 		g.mu.Unlock()
 		select {
 		case <-w.ch:
 		default:
-			if onWait != nil {
+			if why != "" && o.hold != nil {
+				o.hold(why)
+			} else if onWait != nil {
 				onWait(holder)
 			}
 		}
@@ -247,6 +287,7 @@ func (g *gate) enter(ctx context.Context, conv, label string, prio bool, onWait 
 				g.end(w.c)
 				g.next()
 			default:
+				g.next() // a long read waiting no more may let others go
 			}
 			g.mu.Unlock()
 			return nil, Start{}, ctx.Err()
@@ -326,20 +367,22 @@ func (c *Client) TurnDone(conv string) { gateFor(c.BaseURL).done(conv) }
 func (c *Client) Forget(conv string) { gateFor(c.BaseURL).forget(conv) }
 
 // SideBySide reports whether the server was seen keeping several
-// conversations' caches, so calls run side by side.
+// conversations' caches, or says it runs several at once, so calls run
+// side by side.
 func (c *Client) SideBySide() bool {
 	g := gateFor(c.BaseURL)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.multi
+	return g.side(g.plan.model)
 }
 
 // Displaced reports whether another conversation called the server since
-// conv's last call, on a server not seen keeping several caches: conv's
-// cache is gone, and its next prompt is read in full.
+// conv's last call, on a server not seen keeping several caches (nor saying
+// it runs several at once): conv's cache is gone, and its next prompt is
+// read in full.
 func (c *Client) Displaced(conv string) bool {
 	g := gateFor(c.BaseURL)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return !g.multi && g.between[conv]
+	return !g.side(g.plan.model) && g.between[conv]
 }

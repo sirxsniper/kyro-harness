@@ -158,6 +158,12 @@ type Request struct {
 	// that caches one conversation at a time take turns (see gate.go); ""
 	// waits for nothing. ConvLabel says what it is ("main", "reviewer").
 	Conv, ConvLabel string
+	// Session is the conversation's stable id, sent to an OpenAI-format
+	// server as x-session-affinity so its engine keeps the conversation's
+	// cache together: the same for every call of one conversation, another
+	// for each conversation. "" sends none, and so does a side request
+	// (MaxTokens at most SideTokens).
+	Session string
 	// Priority goes before other conversations' calls (the main one).
 	Priority bool
 	// OnQueue is told who has the server while this call waits its turn,
@@ -166,6 +172,22 @@ type Request struct {
 	// OnStart is told, as the call goes out, what of Kyro's own was already
 	// running on the server (may be nil).
 	OnStart func(Start)
+	// Helper marks a helper agent's call (an explorer, a reviewer, a
+	// workflow step): on a model whose card says it runs more than one chat
+	// at once, its stream is one the server keeps (see resume.go).
+	Helper bool
+	// OnRequestID is told the id the server gave the request in the head of
+	// its answer (X-Kyro-Request-Id), for answering now (may be nil).
+	OnRequestID func(id string)
+	// Fresh is about how many tokens of the prompt the server has not read
+	// before in this conversation (0: few or not known). On a server that
+	// says how many chats it runs, a long fresh prompt waits while another
+	// conversation reads one (BigRead).
+	Fresh int
+	// OnHold is told why this call waits before it goes out by the
+	// server's plan (a free chat, another conversation's long read), and ""
+	// when it goes (may be nil).
+	OnHold func(why string)
 }
 
 // Retry is a new try the client is about to make after a drop.
@@ -190,6 +212,16 @@ type Delta struct {
 	Reasoning string
 	ToolName  string // set when a tool call starts streaming
 	Args      string // a piece of a tool call's arguments as it streams
+	// Note is a line of a note from Kyro's console in the reasoning (a model
+	// switch or a wait for memory, see note.go), whole and without its
+	// marks: status to show, not the model's thinking. NoteDone marks the
+	// note's last line. The reply's Reasoning keeps the note as it came.
+	Note     string
+	NoteDone bool
+	// NoteUnclosed: a note was open when the thinking ended, so it was the
+	// model's own thinking after all. Its text is in Reasoning, and the
+	// status its lines showed goes.
+	NoteUnclosed bool
 }
 
 // Usage is the token accounting the server reported.
@@ -229,6 +261,9 @@ type Result struct {
 	// of earlier replies (the conversation before them changed), so this
 	// call was sent again without any of it.
 	DroppedThinking bool
+	// Model is the model the server says answered, from the stream's model
+	// field ("" when it says none).
+	Model string
 }
 
 // ModelInfo is what a server reports about a model.
@@ -242,6 +277,9 @@ type ModelInfo struct {
 	ReasoningSeparate bool
 	OwnedBy           string
 	MaxOutput         int // largest reply the server allows, if it says
+	// Reasons: the row says the model thinks (supports_reasoning,
+	// "reasoning": true, or capabilities.reasoning).
+	Reasons bool
 	// AdaptiveThinking: the model decides how much to think (Anthropic's
 	// adaptive thinking). ThinkingOff is how its thinking is turned off
 	// ("disabled", "between_tools"), "" when it cannot be.
@@ -255,6 +293,24 @@ type ModelInfo struct {
 	// as Kyro's console does. Naming a model that is not loaded there
 	// loads it in place of the one in use.
 	LoadReported, Loaded bool
+	// Name is the model's name as the server shows it ("" when it gives
+	// none); Chats is how many chats it runs at once, as its card says
+	// (parallel.chats; 0 when it does not say). See card.go.
+	Name  string
+	Chats int
+	// Parallel is how many conversations the server runs at once and the
+	// room each has (nil: it says nothing); Live is its load as the card
+	// gave it (nil: not given). See parallel.go.
+	Parallel *Parallel
+	Live     *Live
+}
+
+// Shown is the model's name to show: its own, else its id.
+func (m ModelInfo) Shown() string {
+	if m.Name != "" {
+		return m.Name
+	}
+	return m.ID
 }
 
 // NotLoaded reports a model its server says is not loaded.
@@ -268,6 +324,9 @@ type Control struct {
 	Available   bool     // the model takes it now; it is shown only then
 	Description string   // the server's own words for it
 	Options     []string // a select's values
+	// NeedsThinking: the switch works only with thinking on (Ultracode on
+	// Kyro's console), so it is not sent while the effort turns it off.
+	NeedsThinking bool
 }
 
 // Kinds of control.
@@ -275,6 +334,27 @@ const (
 	ControlToggle = "toggle"
 	ControlSelect = "select"
 )
+
+// ThinkingOff reports an effort that turns thinking off: none, off,
+// disabled, false, no_think or minimal (Kyro's console runs minimal as off).
+// "" leaves it to the server, which counts as on.
+func ThinkingOff(effort string) bool {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "none", "off", "disabled", "false", "no_think", "minimal":
+		return true
+	}
+	return false
+}
+
+// ReasoningBack reports whether an OpenAI-format server is sent each reply's
+// reasoning back with it, as reasoning_content (Client.SendReasoning): the
+// model's row says it thinks or lists reasoning levels, or the model is a
+// Qwen. Set from the first call, so a reopened session (kyro -c) keeps its
+// earlier thinking; a server that streams reasoning_content gets it back
+// too, whatever its row says.
+func ReasoningBack(m ModelInfo) bool {
+	return m.ReasoningSeparate || m.Reasons || len(m.EffortLevels) > 0 || strings.Contains(strings.ToLower(m.ID), "qwen")
+}
 
 // DefaultOn is a toggle's default.
 func (c Control) DefaultOn() bool { b, _ := c.Default.(bool); return b }

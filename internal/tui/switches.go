@@ -65,12 +65,26 @@ func (m *model) setSwitch(control string, v bool) tea.Cmd {
 	if !ok {
 		return m.say(switchNames[control]+" is not available for "+m.modelName()+".", "info")
 	}
+	idle := v && c.NeedsThinking && !m.a.ThinkingOn() // on, but not sent at this level
 	if v == on {
-		return m.say(switchNames[control]+" is already "+onOff(v)+".", "info")
+		line := switchNames[control] + " is already " + onOff(v) + "."
+		if idle {
+			line += " " + needsThinking(control)
+		}
+		return m.say(line, "info")
 	}
 	m.o.Settings.SetOption(m.a.Model().Provider, control, v, c.DefaultOn())
 	m.statusAt = time.Time{}
+	if idle {
+		return tea.Batch(m.save(), m.say(switchNames[control]+" on. "+needsThinking(control), "info"), m.waveOn())
+	}
 	return tea.Batch(m.save(), m.say(switchNote(control, v), "ok"), m.waveOn())
+}
+
+// needsThinking says that a switch works only with thinking on, as the
+// level set turns it off.
+func needsThinking(control string) string {
+	return switchNames[control] + " works only with thinking on, so it waits until /effort turns thinking on."
 }
 
 // switchNote says what a change means.
@@ -103,6 +117,13 @@ func ultraChip(frame, cells int) string {
 	return b.String()
 }
 
+// ultraIdleChip is Ultracode's chip while the reasoning level turns
+// thinking off: the setting is on, but Ultracode is not sent, so the chip
+// is still and dim, with no wave.
+func ultraIdleChip() string {
+	return lipgloss.NewStyle().Foreground(cDim).Background(cUltraBG).Render(" ULTRACODE · thinking off ")
+}
+
 // uncensoredChip is the filter's chip while it is off.
 func uncensoredChip() string {
 	return lipgloss.NewStyle().Foreground(cWarn).Background(cWarnBG).Bold(true).Render(" ▲ UNCENSORED ")
@@ -122,7 +143,7 @@ func (m *model) waveWidth() int {
 func (m *model) switchChips() string {
 	var chips []string
 	if _, on, ok := m.a.Toggle("ultracode"); ok && on {
-		chips = append(chips, ultraChip(m.wave, m.waveWidth()))
+		chips = append(chips, m.ultraChipNow())
 	}
 	if _, on, ok := m.a.Toggle("filters"); ok && !on {
 		chips = append(chips, uncensoredChip())
@@ -130,10 +151,25 @@ func (m *model) switchChips() string {
 	return strings.Join(chips, " ")
 }
 
+// ultraChipNow is Ultracode's chip as it is now: the wave while it is sent,
+// still and dim while the level turns thinking off.
+func (m *model) ultraChipNow() string {
+	if !m.ultraWaves() {
+		return ultraIdleChip()
+	}
+	return ultraChip(m.wave, m.waveWidth())
+}
+
 // ultraOn reports Ultracode on for the main model.
 func (m *model) ultraOn() bool {
 	_, on, ok := m.a.Toggle("ultracode")
 	return ok && on
+}
+
+// ultraWaves reports Ultracode's wave moving: Ultracode on and thinking on.
+// With thinking off the plain model answers, Ultracode or not.
+func (m *model) ultraWaves() bool {
+	return m.ultraOn() && m.a.ThinkingOn()
 }
 
 // waveMsg moves Ultracode's wave on a frame.
@@ -143,11 +179,11 @@ func waveTick() tea.Cmd {
 	return tea.Tick(100*time.Millisecond, func(time.Time) tea.Msg { return waveMsg{} })
 }
 
-// waveOn starts the wave's timer when Ultracode is on and it is not
-// running. It runs only while Ultracode is on, and redraws the status bar
-// alone: the rows that did not change are not drawn again.
+// waveOn starts the wave's timer when Ultracode is on and sent, and it is
+// not running. It runs only while the wave moves, and redraws the status
+// bar alone: the rows that did not change are not drawn again.
 func (m *model) waveOn() tea.Cmd {
-	if m.waving || !m.ultraOn() {
+	if m.waving || !m.ultraWaves() {
 		return nil
 	}
 	m.waving = true
@@ -156,7 +192,7 @@ func (m *model) waveOn() tea.Cmd {
 
 // onWave takes a frame of the wave.
 func (m *model) onWave() tea.Cmd {
-	if !m.ultraOn() {
+	if !m.ultraWaves() {
 		m.waving = false
 		m.statusAt = time.Time{}
 		return nil
@@ -175,7 +211,7 @@ func (m *model) chipAt(x, y int) string {
 		return ""
 	}
 	row := ansi.Strip(rows[y-top])
-	chips := map[string]string{"ultracode": ansi.Strip(ultraChip(m.wave, m.waveWidth())), "filters": ansi.Strip(uncensoredChip())}
+	chips := map[string]string{"ultracode": ansi.Strip(m.ultraChipNow()), "filters": ansi.Strip(uncensoredChip())}
 	for control, text := range chips {
 		head := text
 		if control == "ultracode" {

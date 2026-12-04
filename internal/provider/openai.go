@@ -188,11 +188,14 @@ func htmlBody(body string, h http.Header) bool {
 		strings.HasPrefix(b, "<") && strings.Contains(b, "</html>")
 }
 
+// newReq is a request to the server at path, with Kyro's User-Agent and the
+// key.
 func (c *Client) newReq(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, body)
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("User-Agent", userAgent)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -218,6 +221,7 @@ type wireReq struct {
 }
 
 type wireChunk struct {
+	Model   string `json:"model"`
 	Choices []struct {
 		Delta struct {
 			Content          *string `json:"content"`
@@ -245,6 +249,8 @@ type wireChunk struct {
 	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
+		Code    any    `json:"code"`
+		Type    string `json:"type"`
 	} `json:"error"`
 }
 
@@ -278,18 +284,17 @@ func (c *Client) Models(ctx context.Context) ([]ModelInfo, error) {
 		return nil, fmt.Errorf("unexpected /models answer: %w", err)
 	}
 	var out []ModelInfo
+	llama := false
 	for _, d := range list.Data {
 		out = append(out, parseModel(d))
+		llama = llama || llamaRow(d)
 	}
-	// llama.cpp reports the live context in /props, not /models.
-	for i := range out {
-		if out[i].Context == 0 {
-			if n := c.llamaCtx(ctx); n > 0 {
-				out[i].Context = n
-			}
-		}
-	}
+	// llama.cpp reports the live window and its slots in /props, not
+	// /models.
+	c.planFromProps(ctx, out, llama)
+	c.noteLive(resp.Header)
 	c.remember(out)
+	gateFor(c.BaseURL).setPlans(out)
 	return out, nil
 }
 
@@ -348,7 +353,10 @@ func parseModel(d map[string]any) ModelInfo {
 		}
 	}
 	yes := func(v any) bool { b, _ := v.(bool); return b }
-	efforts := map[string]bool{}
+	// Levels the row lists itself; capabilities.effort counts only without
+	// them, as Kyro's console fills it with every level whatever the model
+	// takes.
+	efforts, capEfforts := map[string]bool{}, map[string]bool{}
 	switch caps := d["capabilities"].(type) {
 	case []any:
 		for _, x := range caps {
@@ -357,6 +365,8 @@ func parseModel(d map[string]any) ModelInfo {
 				m.Vision = true
 			case "tools":
 				m.ToolsNative = true
+			case "reasoning":
+				m.Reasons = true
 			}
 		}
 	case map[string]any:
@@ -366,13 +376,19 @@ func parseModel(d map[string]any) ModelInfo {
 		if yes(caps["tools"]) {
 			m.ToolsNative = true
 		}
+		if yes(caps["reasoning"]) {
+			m.Reasons = true
+		}
 		if e, ok := caps["effort"].(map[string]any); ok {
 			for k, v := range e {
 				if lv, ok := v.(map[string]any); ok && yes(lv["supported"]) {
-					efforts[k] = true
+					capEfforts[k] = true
 				}
 			}
 		}
+	}
+	if yes(d["supports_reasoning"]) || yes(d["reasoning"]) {
+		m.Reasons = true
 	}
 	if yes(d["supports_vision"]) {
 		m.Vision = true
@@ -414,6 +430,9 @@ func parseModel(d map[string]any) ModelInfo {
 			m.DefaultEffort = s
 		}
 	}
+	if len(efforts) == 0 {
+		efforts = capEfforts
+	}
 	delete(efforts, "off") // "off" is a label; the value sent is "none"
 	for k := range efforts {
 		m.EffortLevels = append(m.EffortLevels, k)
@@ -423,6 +442,11 @@ func parseModel(d map[string]any) ModelInfo {
 		m.LoadReported, m.Loaded = true, l
 	}
 	m.Controls = parseControls(d["controls"])
+	consoleCard(&m, d)
+	m.Parallel, m.Live = parseParallel(d["parallel"]), parseLive(d["parallel_live"])
+	if m.Parallel != nil && m.Parallel.ContextPerChat > 0 {
+		m.Context = m.Parallel.ContextPerChat // each chat's own hard window
+	}
 	return m
 }
 
@@ -440,6 +464,7 @@ func parseControls(v any) map[string]Control {
 		c.Field, _ = d["field"].(string)
 		c.Available, _ = d["available"].(bool)
 		c.Description, _ = d["description"].(string)
+		c.NeedsThinking, _ = d["needs_thinking"].(bool)
 		switch def := d["default"].(type) {
 		case bool:
 			if c.Type == ControlToggle {
@@ -492,32 +517,6 @@ func SortEfforts(l []string) {
 		}
 		return l[i] < l[j]
 	})
-}
-
-func (c *Client) llamaCtx(ctx context.Context) int {
-	base := strings.TrimSuffix(c.BaseURL, "/v1")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/props", nil)
-	if err != nil {
-		return 0
-	}
-	cl := &http.Client{Timeout: 3 * time.Second}
-	resp, err := cl.Do(req)
-	if err != nil {
-		return 0
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return 0
-	}
-	var p struct {
-		Settings struct {
-			NCtx int `json:"n_ctx"`
-		} `json:"default_generation_settings"`
-	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&p) != nil {
-		return 0
-	}
-	return p.Settings.NCtx
 }
 
 // Ping measures how long /models takes to answer.

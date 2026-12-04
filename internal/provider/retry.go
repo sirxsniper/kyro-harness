@@ -54,12 +54,23 @@ func (e *APIError) EngineDown() bool {
 	return code == "engine_unavailable" || typ == "engine_unavailable"
 }
 
+// ModelBusy reports Kyro's engine busy with the pictures of other requests:
+// a 409 whose error type or code is model_busy. It is tried again after a
+// few seconds (BusyWait), as a brief failure is.
+func (e *APIError) ModelBusy() bool {
+	if e == nil || e.Status != http.StatusConflict {
+		return false
+	}
+	code, typ, _ := e.parts()
+	return code == "model_busy" || typ == "model_busy"
+}
+
 // Transient reports an error worth trying again: the server could not be
 // reached or the connection failed, the stream broke, was cut before its
 // end or went silent past the idle time, or the server said it is briefly
 // unable (408, 502, 503, 504, 520 to 524, 529; a 429 that says when to try
-// again; any answer marked x-should-retry: true, or whose error type says it
-// is brief, see APIError.Retryable). Never: the user's stop, a
+// again; a 409 model_busy; any answer marked x-should-retry: true, or whose
+// error type says it is brief, see APIError.Retryable). Never: the user's stop, a
 // used-up allowance, a stopped model ("resting"), a request the server
 // refuses as it is (400, 401, 403, 404, 413, a prompt too long), an answer
 // marked x-should-retry: false, or one whose error code says waiting cannot
@@ -88,7 +99,7 @@ func Transient(err error) bool {
 	case "true":
 		return true
 	}
-	if ae.Retryable {
+	if ae.Retryable || ae.ModelBusy() {
 		return true
 	}
 	switch ae.Status {
@@ -112,14 +123,25 @@ var StreamRetryWaits = []time.Duration{1 * time.Second, 3 * time.Second, 8 * tim
 const MaxCallWait = time.Minute
 
 // RetryWait is the pause before try n (1-based): the server's own
-// retry-after in full when it asks for one. A call waits MaxCallWait at most
+// retry-after in full when it asks for one, else Kyro's own (StreamRetryWaits,
+// at least BusyWait for a busy engine). A call waits MaxCallWait at most
 // (callWait); a wait beyond it ends an Anthropic call (see WaitsTooLong).
 func RetryWait(err error, n int) time.Duration {
 	if w := ServerWait(err); w > 0 {
 		return w
 	}
-	return StreamRetryWaits[min(n, len(StreamRetryWaits))-1]
+	w := StreamRetryWaits[min(n, len(StreamRetryWaits))-1]
+	var ae *APIError
+	if errors.As(err, &ae) && ae.ModelBusy() {
+		w = max(w, BusyWait)
+	}
+	return w
 }
+
+// BusyWait is the least pause before a new try after the engine said it is
+// busy (APIError.ModelBusy): a few seconds, for the pictures ahead to be
+// read.
+var BusyWait = 3 * time.Second
 
 // ServerWait is how long the server said to wait before a new try, from its
 // retry-after (0 when it said nothing).

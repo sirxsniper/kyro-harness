@@ -91,3 +91,61 @@ func TestLeakedThinkTagGoesToTheReasoning(t *testing.T) {
 		}
 	}
 }
+
+// A model's row that says it thinks has its reasoning sent back from the
+// first call, whatever the model is called: supports_reasoning,
+// "reasoning": true, capabilities.reasoning, or a list of levels.
+func TestReasoningBackFromTheModelsRow(t *testing.T) {
+	rows := map[string]bool{
+		`{"id":"nova","supports_reasoning":true}`:                                                           true,
+		`{"id":"nova","reasoning":true}`:                                                                    true,
+		`{"id":"nova","capabilities":{"reasoning":true}}`:                                                   true,
+		`{"id":"nova","capabilities":["tools","reasoning"]}`:                                                true,
+		`{"id":"nova","reasoning_levels":[{"level":"off","value":"none"},{"level":"high","value":"high"}]}`: true,
+		`{"id":"nova","supported_reasoning_levels":[{"effort":"low"}]}`:                                     true,
+		`{"id":"qwen3.8-35b-a3b"}`:                                                                          true,
+		`{"id":"dgpp","reasoning":{"in_content":false}}`:                                                    true,
+		`{"id":"nova"}`: false,
+		`{"id":"nova","supports_reasoning":false,"reasoning":false}`:      false,
+		`{"id":"gpt-4o","capabilities":{"reasoning":false,"tools":true}}`: false,
+	}
+	for row, want := range rows {
+		var d map[string]any
+		if err := json.Unmarshal([]byte(row), &d); err != nil {
+			t.Fatal(err)
+		}
+		if got := ReasoningBack(parseModel(d)); got != want {
+			t.Errorf("%s: %v, want %v", row, got, want)
+		}
+	}
+}
+
+// Kyro's console's own card: the levels it lists (not capabilities.effort,
+// which lists every level), a model that thinks, and Ultracode needing
+// thinking on.
+func TestConsoleCard(t *testing.T) {
+	var d map[string]any
+	json.Unmarshal([]byte(`{"id":"nova","object":"model","loaded":true,"context_length":524288,"reasoning":true,"supports_reasoning":true,
+		"capabilities":{"vision":true,"tools":true,"reasoning":true,"effort":{"low":{"supported":true},"medium":{"supported":true},"high":{"supported":true},"xhigh":{"supported":true},"max":{"supported":true}}},
+		"reasoning_levels":[{"level":"off","value":"none"},{"level":"low","value":"low"},{"level":"high","value":"high"},{"level":"xhigh","value":"xhigh"}],
+		"supported_reasoning_levels":[{"effort":"none"},{"effort":"low"},{"effort":"high"},{"effort":"xhigh"}],
+		"default_reasoning_level":"high",
+		"controls":{"filters":{"type":"toggle","field":"filters","default":true,"available":false},
+			"ultracode":{"type":"toggle","field":"ultracode","default":false,"available":true,"needs_thinking":true},
+			"reasoning":{"type":"select","field":"reasoning_effort","available":true,"default":"high","options":["none","low","high","xhigh"]}}}`), &d)
+	m := parseModel(d)
+	if got := strings.Join(m.EffortLevels, ","); got != "none,low,high,xhigh" {
+		t.Fatalf("levels %q", got)
+	}
+	if !m.Reasons || !ReasoningBack(m) {
+		t.Fatalf("a model that thinks: %+v", m)
+	}
+	if !m.Controls["ultracode"].NeedsThinking || m.Controls["filters"].NeedsThinking {
+		t.Fatalf("controls: %+v", m.Controls)
+	}
+	for effort, off := range map[string]bool{"none": true, "off": true, "disabled": true, "minimal": true, "false": true, "no_think": true, " None ": true, "low": false, "xhigh": false, "": false} {
+		if ThinkingOff(effort) != off {
+			t.Errorf("ThinkingOff(%q) = %v", effort, !off)
+		}
+	}
+}

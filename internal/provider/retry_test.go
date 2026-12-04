@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -57,6 +58,11 @@ func TestTransient(t *testing.T) {
 		{&APIError{Status: 413}, false},
 		{&APIError{Status: 500}, false},
 		{&APIError{Status: 500, Header: h("x-should-retry", "true")}, true},
+		{&APIError{Status: 409, Body: `{"error":{"message":"Too many images are waiting to be encoded.","type":"model_busy","param":null,"code":null}}`}, true},
+		{&APIError{Status: 409, Body: `{"error":{"message":"busy","code":"model_busy"}}`}, true},
+		{&APIError{Status: 409, Header: h("x-should-retry", "false"), Body: `{"error":{"type":"model_busy"}}`}, false},
+		{&APIError{Status: 409, Body: `{"error":{"type":"not_thinking"}}`}, false},
+		{&APIError{Status: 503, Body: `{"error":{"type":"model_busy"}}`}, true},
 		{errors.New("model server error: bad request"), false},
 		{context.Canceled, false},
 		{nil, false},
@@ -222,7 +228,9 @@ func TestDropAfterDeltasResumes(t *testing.T) {
 	defer srv.Close()
 	got, on := recordRetries()
 	var shown strings.Builder
-	res, err := New(srv.URL+"/v1", "k").Stream(context.Background(), Request{Model: "m", OnRetry: on}, func(d Delta) { shown.WriteString(d.Content) })
+	c := keptClient(srv.URL + "/v1")
+	c.APIKey = "k"
+	res, err := c.Stream(context.Background(), Request{Model: "m", Helper: true, OnRetry: on}, func(d Delta) { shown.WriteString(d.Content) })
 	if err != nil || res.Content != "One two three." || shown.String() != "One two three." {
 		t.Fatalf("%q shown %q %v", res.Content, shown.String(), err)
 	}
@@ -259,7 +267,7 @@ func TestResumeGapRestarts(t *testing.T) {
 	}))
 	defer srv.Close()
 	got, on := recordRetries()
-	res, err := New(srv.URL, "").Stream(context.Background(), Request{Model: "m", OnRetry: on}, func(Delta) {})
+	res, err := keptClient(srv.URL).Stream(context.Background(), Request{Model: "m", Helper: true, OnRetry: on}, func(Delta) {})
 	if err != nil || res.Content != "The whole reply." || posts.Load() != 2 {
 		t.Fatalf("%q %v posts=%d", res.Content, err, posts.Load())
 	}
@@ -363,6 +371,54 @@ func TestRestingAndQuotaNotRetried(t *testing.T) {
 			t.Errorf("%s: %v after %d requests", name, err, n.Load())
 		}
 		srv.Close()
+	}
+}
+
+// A 409 model_busy (the engine is encoding other requests' pictures) is
+// tried again after a few seconds, the same request unchanged.
+func TestModelBusyRetried(t *testing.T) {
+	quickWaits(t)
+	old := BusyWait
+	BusyWait = 60 * time.Millisecond
+	t.Cleanup(func() { BusyWait = old })
+	var n atomic.Int32
+	var first time.Time
+	var bodies []string
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(b))
+		mu.Unlock()
+		if n.Add(1) == 1 {
+			first = time.Now()
+			w.WriteHeader(409)
+			fmt.Fprint(w, `{"error":{"message":"Too many images are waiting to be encoded.","type":"model_busy","param":null,"code":null}}`)
+			return
+		}
+		if time.Since(first) < 50*time.Millisecond {
+			t.Error("asked again before a few seconds")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		sse(w, 1, "Seen.")
+		end(w, 2)
+	}))
+	defer srv.Close()
+	got, on := recordRetries()
+	res, err := New(srv.URL, "").Stream(context.Background(), Request{Model: "m", Messages: []Message{{Role: "user", Content: "look"}}, OnRetry: on}, nil)
+	if err != nil || res.Content != "Seen." || len(*got) != 1 || (*got)[0].Status != 409 || (*got)[0].Wait != BusyWait || !strings.Contains((*got)[0].Cause, "images are waiting") {
+		t.Fatalf("%v %v %+v", res, err, *got)
+	}
+	if len(bodies) != 2 || bodies[0] != bodies[1] {
+		t.Fatalf("the request changed: %q", bodies)
+	}
+	busy := &APIError{Status: 409, Body: `{"error":{"type":"model_busy"}}`}
+	if w := RetryWait(busy, 3); w != BusyWait {
+		t.Fatalf("a busy engine's wait: %v", w)
+	}
+	StreamRetryWaits = []time.Duration{time.Second}
+	if w := RetryWait(busy, 1); w != time.Second {
+		t.Fatalf("a longer wait of Kyro's own: %v", w)
 	}
 }
 

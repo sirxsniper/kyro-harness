@@ -106,7 +106,7 @@ func (a *Agent) learnWindow(refused, stated int) {
 	defer a.mu.Unlock()
 	if n > 4096 && (a.learned == 0 || n < a.learned) {
 		a.learned = n
-		a.lastStats.CtxMax = windowOf(a.cfg.Main.Info.Context, a.limitLocked())
+		a.lastStats.CtxMax = windowOf(a.reportedLocked(), a.limitLocked())
 	}
 }
 
@@ -142,11 +142,12 @@ func (a *Agent) estimate() int {
 }
 
 // window is the context Kyro works within: what the server reports (32k when
-// it says nothing), capped by the Context window setting.
+// it says nothing; a chat's own window when it says how many chats it runs),
+// capped by the Context window setting.
 func (a *Agent) window() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return windowOf(a.cfg.Main.Info.Context, a.limitLocked())
+	return windowOf(a.reportedLocked(), a.limitLocked())
 }
 
 // Window is the context window Kyro works within.
@@ -188,7 +189,7 @@ func (a *Agent) maybeCompact(ctx context.Context) error {
 	// Nothing earlier in the conversation is ever rewritten to save room
 	// (it would make the server read all of it again); long tool output is
 	// cut when it arrives, and compaction does the rest.
-	if a.estimate() < a.compactAt() {
+	if a.estimate() < a.compactAt() && !a.poolCompactDue() {
 		return nil
 	}
 	return a.Compact(ctx, "")
@@ -719,6 +720,7 @@ func (a *Agent) summaryCall(ctx context.Context, msgs, part []provider.Message, 
 			MaxTokens: a.maxTokens(),
 			Effort:    same,
 			Toggles:   a.toggles(m),
+			Session:   a.affinity(), // the conversation, read from its cache
 			Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.priority(),
 		}
 		res, err := m.Client.Stream(ctx, req, prog)
@@ -754,6 +756,7 @@ func (a *Agent) summaryCall(ctx context.Context, msgs, part []provider.Message, 
 		MaxTokens: a.maxTokens(),
 		Effort:    same,
 		Toggles:   a.toggles(m),
+		Session:   a.affinity(), // the conversation starts again from its summary
 		Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.priority(),
 	}
 	res, err := m.Client.Stream(ctx, req, a.compactProgress(estTokens(len(system))+budget))

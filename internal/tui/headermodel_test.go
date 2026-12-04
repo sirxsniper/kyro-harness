@@ -85,12 +85,22 @@ func TestOneLineHeaderKeepsTheModel(t *testing.T) {
 	}
 }
 
-// With no level set, the header names the one the server uses.
+// With no level set, the header names the one Kyro sends: the most the
+// model lists. A model that lists none shows the level its server uses.
 func TestHeaderShowsTheServersReasoning(t *testing.T) {
 	for _, sz := range [][2]int{{120, 16}, {160, 45}} {
 		v := strings.Join(screenRows(modelHeader(t, sz[0], sz[1], "code/notes", "")), "\n")
-		if !strings.Contains(v, "qwen3.8-35b-a3b") || !strings.Contains(v, "medium") {
+		if !strings.Contains(v, "qwen3.8-35b-a3b") || !strings.Contains(v, "xhigh") {
 			t.Errorf("%dx%d:\n%s", sz[0], sz[1], v)
+		}
+		m := modelHeader(t, sz[0], sz[1], "code/notes", "")
+		mm := m.a.Model()
+		mm.Info.EffortLevels = nil
+		m.a.SetModel(mm)
+		m.fv.headAt, m.sideAt = time.Time{}, time.Time{}
+		m.dirty()
+		if v := strings.Join(screenRows(m), "\n"); !strings.Contains(v, "medium") {
+			t.Errorf("%dx%d, no levels listed:\n%s", sz[0], sz[1], v)
 		}
 	}
 }

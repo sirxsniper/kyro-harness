@@ -17,8 +17,9 @@ import (
 // listAgain, in case the model was loaded since. A request the list lets
 // through reads it again first when it is older than listFresh, so no
 // client sends on an old list, whether a timer reads it or not (a helper
-// agent's or the vision model's own client, RPC mode). Kyro never asks a
-// server to load a model.
+// agent's or the vision model's own client, RPC mode). A request never asks
+// a server to load a model; only a load the user agrees to in /model does
+// (see load.go).
 
 // listAgain is how long a list stands before a request held back for it
 // reads it again.

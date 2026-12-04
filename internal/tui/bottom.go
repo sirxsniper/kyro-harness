@@ -20,7 +20,7 @@ func (m *model) bottomArea() string {
 	if m.compact != nil && m.perm == nil && m.ask == nil {
 		b.WriteString(m.compactBar(m.width) + "\n")
 	} else if m.running && m.perm == nil && m.ask == nil {
-		state, lead, hint := "Working", "", ""
+		state, lead, hint, now := "Working", "", "", ""
 		rv := m.planReviewer()
 		switch {
 		case rv != nil: // the main agent waits while a reviewer reads the plan
@@ -29,6 +29,8 @@ func (m *model) bottomArea() string {
 			state = "Compacting the conversation"
 		case m.noting != nil:
 			state = "Writing a note of what was tried"
+		case m.loading != nil:
+			state = m.loading.line
 		case m.stats.Waiting != "":
 			state = m.stats.Waiting
 		case m.stats.Stage == "snapshot":
@@ -44,6 +46,7 @@ func (m *model) bottomArea() string {
 			if m.thinkingMode() == "collapsed" && !m.reason.open {
 				hint = "ctrl+t to show"
 			}
+			now = m.answerNowHint()
 		case m.live.Len() > 0:
 			state = "Writing"
 		case m.activeTool != nil:
@@ -52,6 +55,9 @@ func (m *model) bottomArea() string {
 		// From the frame's left edge, as the box under it; a narrow window
 		// leaves out the last parts whole rather than cutting one.
 		parts := []string{spin + " " + state + sDim.Render(lead), sDim.Render("turn " + span(time.Since(m.started)))}
+		if now != "" {
+			parts = append(parts, sDim.Render(now))
+		}
 		if hint != "" {
 			parts = append(parts, sDim.Render(hint))
 		}

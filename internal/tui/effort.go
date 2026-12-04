@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"time"
+
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -56,6 +58,25 @@ func (m *model) effortNote() string {
 	return "Reasoning effort: " + want + "."
 }
 
+// setEffort sets the session's reasoning level and gives the line that says
+// it. A level that turns thinking off while a switch that needs it is on
+// (Ultracode) says, too, that the switch works only with thinking on.
+func (m *model) setEffort(e string) string {
+	was := m.a.ThinkingOn()
+	m.a.SetEffort(e)
+	m.statusAt = time.Time{} // Ultracode's chip follows thinking
+	line := m.effortNote()
+	if !was || m.a.ThinkingOn() {
+		return line
+	}
+	for _, control := range []string{"ultracode", "filters"} {
+		if c, on, ok := m.a.Toggle(control); ok && on && c.NeedsThinking {
+			line += " " + switchNames[control] + " works only with thinking on, so it waits until thinking is on again."
+		}
+	}
+	return line
+}
+
 // effortPicker opens the level picker; save keeps the choice for later
 // sessions (from /settings), otherwise it applies to this session only.
 func (m *model) effortPicker(save bool) tea.Cmd {
@@ -65,12 +86,12 @@ func (m *model) effortPicker(save bool) tea.Cmd {
 	}
 	m.pick = &picker{title: title, items: m.effortItems(), onPick: func(it pickItem) tea.Cmd {
 		e := it.Value.(string)
-		m.a.SetEffort(e)
+		line := m.setEffort(e)
 		if !save {
-			return m.say(m.effortNote(), "ok")
+			return tea.Batch(m.say(line, "ok"), m.waveOn())
 		}
 		m.o.Settings.Effort = e
-		return tea.Batch(m.save(), m.say(m.effortNote(), "ok"), m.back())
+		return tea.Batch(m.save(), m.say(line, "ok"), m.back(), m.waveOn())
 	}}
 	// Open on the level in use, so a reflex Enter keeps it: the level set,
 	// or the one the model gets when it has no such level.

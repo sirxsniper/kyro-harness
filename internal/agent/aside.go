@@ -35,6 +35,7 @@ func (a *Agent) Aside(ctx context.Context, question string) (string, error) {
 		MaxTokens: a.maxTokens(),
 		Effort:    effortFor(a.Effort(), m.Info),
 		Toggles:   a.toggles(m),
+		Session:   a.affinity(), // read from the conversation's cache, as it is asked at its end
 		Conv:      a.convID(), ConvLabel: "a side question", Priority: true,
 	}
 	res, err := m.Client.Complete(ctx, req)

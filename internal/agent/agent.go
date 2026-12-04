@@ -99,30 +99,34 @@ func (a *Agent) EffortActive() string {
 }
 
 // EffortFor is the level sent to a model for the wanted one ("" = left to
-// the server).
+// the server, which lists no levels).
 func EffortFor(want string, info provider.ModelInfo) string { return effortFor(want, info) }
 
 // effortFor is the level sent for the wanted one: the same level when the
-// server lists it, else the nearest one it lists ("off" means "none"), and ""
-// when the server reports no levels at all.
+// server lists it, else the nearest one it lists ("off" means "none"). With
+// no level wanted, or one Kyro does not know, it is the level that thinks the
+// most: a model that lists levels always gets one, as the server's own
+// default may think less. Rounding never turns thinking on or off and never
+// lands on minimal, which some servers run as off. "" when the server reports
+// no levels at all.
 func effortFor(want string, info provider.ModelInfo) string {
 	if want == "off" {
 		want = "none"
 	}
-	if want == "" || len(info.EffortLevels) == 0 {
+	if len(info.EffortLevels) == 0 {
 		return ""
 	}
-	if contains(info.EffortLevels, want) {
+	if want != "" && contains(info.EffortLevels, want) {
 		return want
 	}
 	w, ok := provider.EffortRank[want]
 	if !ok {
-		return ""
+		return mostThinking(info.EffortLevels)
 	}
 	best, gap := "", 99
 	for _, l := range info.EffortLevels {
 		r, ok := provider.EffortRank[l]
-		if !ok || (r == 0) != (w == 0) { // never turn thinking on or off by rounding
+		if !ok || (r == 0) != (w == 0) || l == "minimal" { // never turn thinking on or off by rounding, nor round to minimal
 			continue
 		}
 		d := r - w
@@ -135,6 +139,23 @@ func effortFor(want string, info provider.ModelInfo) string {
 	}
 	return best
 }
+
+// mostThinking is the level of levels that thinks the most, never minimal;
+// "" when none is a level Kyro knows.
+func mostThinking(levels []string) string {
+	best, rank := "", -1
+	for _, l := range levels {
+		if r, ok := provider.EffortRank[l]; ok && l != "minimal" && r > rank {
+			best, rank = l, r
+		}
+	}
+	return best
+}
+
+// ThinkingOn reports whether the main model thinks at the level sent: not
+// when it turns thinking off (none, minimal), and so when the server's own
+// default applies.
+func (a *Agent) ThinkingOn() bool { return !provider.ThinkingOff(a.EffortActive()) }
 
 // EffortLevels lists the reasoning levels the main model accepts.
 func (a *Agent) EffortLevels() []string { return a.Model().Info.EffortLevels }
@@ -227,6 +248,10 @@ type Agent struct {
 	lastPrompt int
 	charsPer   float64 // characters per token, measured on the last call (0: not yet)
 	learned    int     // a window the server proved smaller than it reports (0: none)
+	ownID      string  // the conversation's id while there is no session log (see affinity)
+	answeredBy string  // the model the server last said answered in place of the one asked (see answeredLine)
+
+	answer answerNow // the main conversation's reply in flight, for answering now
 
 	own     atomic.Int64  // tokens this agent sent and received
 	session *atomic.Int64 // tokens of the whole session, subagents included
@@ -311,6 +336,16 @@ type Agent struct {
 	// asked is set when a turn under the goal ended on a question to the
 	// user: no automatic turn starts until they write.
 	asked atomic.Bool
+
+	// toolsSent is the tool list this conversation is held to once it has
+	// been sent (toolsFixed), and toolsTold the change to it last told
+	// (fixedstart.go); guarded by mu.
+	toolsSent  []provider.ToolDef
+	toolsFixed bool
+	toolsTold  string
+	// poolAsk: a helper asked to compact at its next step, to make room in
+	// a shared pool for another (parallel.go).
+	poolAsk atomic.Bool
 }
 
 // SetSubagents changes how many subagents may run at once (0 = off).
@@ -1661,9 +1696,27 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	askedAt.Store(time.Now().UnixNano())
 	var behind atomic.Value // who has the server while this call waits its turn
 	behind.Store("")
+	var note atomic.Value // the console's note's latest line, while it writes one (a model switch)
+	note.Store("")
 	var ahead atomic.Pointer[provider.Ahead] // Kyro's own calls the server answers before this one
 	base := st                               // the goroutine's own copy: the stream's handler changes st
 	req.Conv, req.ConvLabel, req.Priority = a.convID(), a.convLabel(), a.priority()
+	req.Session = a.affinity()
+	req.Helper = a.sub != ""
+	if a.sub == "" {
+		a.answer.begin(m.Client)
+		defer a.answer.end()
+		req.OnRequestID = a.answer.gotID
+	}
+	req.Fresh = a.freshTokens()
+	req.OnHold = func(why string) { // the server's plan holds it: shown as the console's notes are
+		note.Store(why)
+		if why != "" {
+			w := base
+			w.Waiting = why
+			a.ui.Event(Event{Kind: EvStats, Stats: w, Sub: a.sub})
+		}
+	}
 	req.OnQueue = func(holder string) {
 		behind.Store(holder)
 		if holder == "" {
@@ -1694,7 +1747,9 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		for {
 			w := base
 			asked := time.Unix(0, askedAt.Load())
-			if h, _ := behind.Load().(string); h != "" {
+			if n, _ := note.Load().(string); n != "" {
+				w.Waiting = n // the console says what it waits for
+			} else if h, _ := behind.Load().(string); h != "" {
 				w.Waiting = waitTurnText(h)
 			} else if ah := ahead.Load(); ah != nil && len(ah.Labels) > 0 {
 				// Kyro's own calls went out first: the line says so, with
@@ -1707,7 +1762,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 				}
 				w.Waiting = aheadText(m.Info.ID, ah.Labels, ah.Own, done, waited, reading)
 			} else if heard.Load() {
-				w.Waiting = fmt.Sprintf("%s has not started writing yet · %s (reading the prompt, or busy with another request)", m.Info.ID, waitText(time.Since(asked)))
+				w.Waiting = fmt.Sprintf("%s has not started writing yet · %s (%s)", m.Info.ID, waitText(time.Since(asked)), quietWhy(m))
 			} else {
 				w.Waiting = fmt.Sprintf("No reply from %s yet · %s", m.Info.ID, waitText(time.Since(asked)))
 				if !warned {
@@ -1783,6 +1838,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			looped.Reset()
 			loopedR.Reset()
 		}
+		note.Store("")
 		a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: text})
 		a.cfg.Log.Event("retry", map[string]any{"try": r.Try, "mode": r.Mode, "wait_ms": r.Wait.Milliseconds(), "cause": r.Cause})
 	}
@@ -1790,6 +1846,33 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	defer stop(nil)
 	onDelta := func(d provider.Delta) {
 		if context.Cause(sctx) == errLooping {
+			return
+		}
+		if d.NoteUnclosed {
+			// A note that never closed was the model's thinking after all:
+			// its status goes, and its text follows as thinking.
+			note.Store("")
+			w := st
+			w.Waiting = ""
+			a.ui.Event(Event{Kind: EvStats, Stats: w, Sub: a.sub})
+			if d.Reasoning == "" && d.Content == "" && d.ToolName == "" && d.Args == "" {
+				return
+			}
+		}
+		if d.Note != "" {
+			// A note from Kyro's console (a model switch, a wait for memory)
+			// is status, not the model's thinking: each line shows on the
+			// working line, and the last stays in the conversation, dim.
+			w := st
+			w.Waiting = d.Note
+			if d.NoteDone {
+				w.Waiting = ""
+				note.Store("")
+				a.ui.Event(Event{Kind: EvNotice, Level: "info", Sub: a.sub, Text: d.Note})
+			} else {
+				note.Store(d.Note)
+			}
+			a.ui.Event(Event{Kind: EvStats, Stats: w, Sub: a.sub})
 			return
 		}
 		if textCalls {
@@ -1843,7 +1926,10 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	var lastDelta atomic.Int64
 	inner := onDelta
 	onDelta = func(d provider.Delta) {
-		lastDelta.Store(time.Now().UnixNano())
+		if d.Note == "" { // a console's note is not the reply arriving
+			lastDelta.Store(time.Now().UnixNano())
+			a.answer.event(d)
+		}
 		inner(d)
 	}
 	streamDone := make(chan struct{})
@@ -1884,6 +1970,9 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	}
 	if res.DroppedThinking {
 		a.dropThinking()
+	}
+	if line := a.answeredLine(req.Model, res.Model); line != "" {
+		a.ui.Event(Event{Kind: EvNotice, Level: "info", Sub: a.sub, Text: line})
 	}
 	refused := res.FinishReason == "refusal"
 	if t := next.feed(gate.end(len(res.ToolCalls) > 0 || res.FinishReason == "length" || res.FinishReason == "context")) + next.end(); t != "" && !refused {
@@ -2049,7 +2138,7 @@ func (a *Agent) SetFormat(on bool, custom map[string]string) {
 func (a *Agent) SetContextLimit(n int) {
 	a.mu.Lock()
 	a.cfg.ContextLimit = n
-	a.lastStats.CtxMax = windowOf(a.cfg.Main.Info.Context, a.limitLocked())
+	a.lastStats.CtxMax = windowOf(a.reportedLocked(), a.limitLocked())
 	a.mu.Unlock()
 	a.ui.Event(Event{Kind: EvStats, Stats: a.stats()})
 }
@@ -2077,7 +2166,7 @@ func (a *Agent) toolDefs() []provider.ToolDef {
 	// The same list every turn, and for subagents the main agent's own,
 	// keeps the server's prompt cache warm; limits are enforced when a call
 	// arrives.
-	return a.reg.Defs(nil)
+	return a.fixedTools()
 }
 
 // execTool runs one tool call and puts its result message in out.
@@ -2645,6 +2734,15 @@ func (a *Agent) spawnLimited(ctx context.Context, role, command, task string, to
 	child := a.child(role, &subUI{parent: a.ui, role: role, run: run, owner: a})
 	child.turnTools, child.turnShell, child.turnCmd = toolNames, shell, command
 	a.runChild(run, child)
+	leave, err := a.helperSeat(ctx, child, task, func(why string) {
+		a.runActivity(run, why)
+		a.showWaiting(role, why)
+	})
+	if err != nil {
+		a.endRun(run, "", err)
+		return "", err
+	}
+	defer leave()
 	a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("%s started with a clean context", strings.Title(role)), Level: "info", Sub: role})
 	rep, err := child.report(ctx, task)
 	a.endRun(run, rep, err)
@@ -2749,6 +2847,9 @@ func (a *Agent) child(role string, ui UI) *Agent {
 	}
 	child.todos = tools.NewState()
 	child.lastStats = stats
+	a.mu.Lock()
+	child.toolsSent, child.toolsFixed = a.fixedToolsLocked() // the list the main conversation is held to
+	a.mu.Unlock()
 	return child
 }
 

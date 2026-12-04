@@ -446,3 +446,56 @@ func TestListReadAgainWhileIdle(t *testing.T) {
 		t.Fatal("the switch did not follow the list, or the timer stopped")
 	}
 }
+
+// Ultracode works only with thinking on: turning it on while the level set
+// turns thinking off, or turning thinking off while it is on, says so in
+// one plain line, by /effort and by its picker alike.
+func TestUltracodeNeedsThinkingNote(t *testing.T) {
+	info := consoleInfo("kyro", true, true)
+	uc := info.Controls["ultracode"]
+	uc.NeedsThinking = true
+	info.Controls["ultracode"] = uc
+	info.EffortLevels = []string{"none", "low", "medium", "xhigh"}
+	m := switchScene(t, 160, 45, info)
+	say := func(cmd, want string) {
+		t.Helper()
+		n := len(m.printed)
+		m.slash(cmd)
+		got := strings.Join(printedText(m)[n:], "\n")
+		if !strings.Contains(got, want) || strings.Count(got, "works only with thinking on") > 1 ||
+			!strings.Contains(want, "works only") && strings.Contains(got, "works only") {
+			t.Fatalf("%s said:\n%s", cmd, got)
+		}
+	}
+	say("/effort none", "Reasoning effort: none.")
+	say("/ultracode on", "Ultracode on. Ultracode works only with thinking on, so it waits until /effort turns thinking on.")
+	say("/ultracode on", "Ultracode is already on. Ultracode works only with thinking on, so it waits until /effort turns thinking on.")
+	say("/effort xhigh", "Reasoning effort: xhigh.")
+	say("/effort off", "Reasoning effort: none. Ultracode works only with thinking on, so it waits until thinking is on again.")
+	say("/effort low", "Reasoning effort: low.")
+	say("/ultracode off", "Ultracode off.")
+	say("/effort none", "Reasoning effort: none.")
+	say("/effort medium", "Reasoning effort: medium.")
+	say("/ultracode on", "Ultracode on: extra passes, slower and smarter.")
+
+	n := len(m.printed)
+	m.effortPicker(false)
+	for i, it := range m.pick.items {
+		if it.Value == "none" {
+			m.pick.sel = i
+		}
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if got := strings.Join(printedText(m)[n:], "\n"); !strings.Contains(got, "Reasoning effort: none. Ultracode works only with thinking on, so it waits until thinking is on again.") {
+		t.Fatalf("the picker said:\n%s", got)
+	}
+
+	// A switch that needs no thinking says nothing of it.
+	plain := switchScene(t, 160, 45, consoleInfo("kyro", true, true))
+	plain.slash("/effort none")
+	n = len(plain.printed)
+	plain.slash("/ultracode on")
+	if got := strings.Join(printedText(plain)[n:], "\n"); strings.Contains(got, "thinking") {
+		t.Fatalf("said:\n%s", got)
+	}
+}

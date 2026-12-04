@@ -297,6 +297,14 @@ func (a *Agent) startAgent(role, task, title string, inline bool) (tools.Backgro
 		defer func() { <-slots }()
 		c := a.child(role, &trackedUI{bgUI: bgUI{parent: a.ui, role: role, p: p, run: run, owner: a}})
 		a.runChild(run, c)
+		leave, err := a.helperSeat(ctx, c, task, func(why string) {
+			p.Waiting(why)
+			a.runActivity(run, why)
+		})
+		if err != nil {
+			return "", err
+		}
+		defer leave()
 		return c.report(ctx, task)
 	})
 	a.crewMu.Lock()

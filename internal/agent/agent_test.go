@@ -194,9 +194,13 @@ func TestSummarise(t *testing.T) {
 	}
 }
 
+// A model that lists levels always gets one: the level asked for, the
+// nearest it lists, or with none asked (or one Kyro does not know) the most
+// thinking it lists. Rounding never lands on minimal, which a server may run
+// as off; only a user who picks minimal gets it.
 func TestEffortForPicksWhatTheServerTakes(t *testing.T) {
 	info := provider.ModelInfo{EffortLevels: []string{"none", "low", "xhigh"}}
-	cases := map[string]string{"xhigh": "xhigh", "off": "none", "medium": "low", "high": "xhigh", "max": "xhigh", "": "", "weird": ""}
+	cases := map[string]string{"xhigh": "xhigh", "off": "none", "medium": "low", "high": "xhigh", "max": "xhigh", "": "xhigh", "weird": "xhigh"}
 	for want, sent := range cases {
 		if got := effortFor(want, info); got != sent {
 			t.Errorf("effortFor(%q) = %q, want %q", want, got, sent)
@@ -205,7 +209,19 @@ func TestEffortForPicksWhatTheServerTakes(t *testing.T) {
 	if effortFor("low", provider.ModelInfo{EffortLevels: []string{"none"}}) != "" {
 		t.Error("rounding must never turn thinking off")
 	}
-	if effortFor("xhigh", provider.ModelInfo{}) != "" {
+	if effortFor("xhigh", provider.ModelInfo{}) != "" || effortFor("", provider.ModelInfo{}) != "" {
 		t.Error("no levels reported: send nothing")
+	}
+	minimal := provider.ModelInfo{EffortLevels: []string{"none", "minimal", "high", "max"}}
+	for want, sent := range map[string]string{"low": "high", "": "max", "minimal": "minimal", "none": "none"} {
+		if got := effortFor(want, minimal); got != sent {
+			t.Errorf("effortFor(%q) with minimal listed = %q, want %q", want, got, sent)
+		}
+	}
+	if got := effortFor("", provider.ModelInfo{EffortLevels: []string{"none", "minimal"}}); got != "none" {
+		t.Errorf("none and minimal listed: %q, want none", got)
+	}
+	if got := effortFor("", provider.ModelInfo{EffortLevels: []string{"auto"}}); got != "" {
+		t.Errorf("only levels Kyro does not know: %q, want the server's own", got)
 	}
 }

@@ -17,7 +17,9 @@ func controlsOf(m Model) map[string]provider.Control {
 }
 
 // toggles is what a request to m sends of the user's choices: each toggle
-// m offers that the user changed for its server, by its field.
+// m offers that the user changed for its server, by its field. A toggle that
+// works only with thinking on (Ultracode) is left out while the level sent
+// to m turns thinking off.
 func (a *Agent) toggles(m Model) map[string]bool {
 	if a.cfg.Options == nil {
 		return nil
@@ -27,10 +29,11 @@ func (a *Agent) toggles(m Model) map[string]bool {
 		return nil
 	}
 	controls := controlsOf(m)
+	thinkingOff := provider.ThinkingOff(effortFor(a.Effort(), m.Info))
 	var out map[string]bool
 	for name, v := range set {
 		c, ok := controls[name]
-		if !ok || !c.Available || c.Type != provider.ControlToggle {
+		if !ok || !c.Available || c.Type != provider.ControlToggle || c.NeedsThinking && thinkingOff {
 			continue
 		}
 		if out == nil {

@@ -26,6 +26,7 @@ type fakeConsole struct {
 	replies map[string][]string // by model; "Done." when none is left
 	paths   []string
 	bodies  []map[string]json.RawMessage
+	headers []http.Header // each chat request's, beside its body
 }
 
 func consoleModel(id string, loaded, filters, ultracode bool) map[string]any {
@@ -61,6 +62,7 @@ func (f *fakeConsole) serve(t *testing.T) string {
 		json.Unmarshal(b["model"], &model)
 		f.mu.Lock()
 		f.bodies = append(f.bodies, b)
+		f.headers = append(f.headers, r.Header.Clone())
 		reply := "Done."
 		if q := f.replies[model]; len(q) > 0 {
 			reply, f.replies[model] = q[0], q[1:]

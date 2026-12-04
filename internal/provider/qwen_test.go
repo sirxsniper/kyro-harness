@@ -137,8 +137,16 @@ func TestParseModelGatewayEffort(t *testing.T) {
 		"supported_reasoning_levels":[{"effort":"xhigh","description":"x"}],
 		"default_reasoning_effort":"xhigh"}`), &d)
 	m := parseModel(d)
-	want := "none,low,medium,high,xhigh,max"
-	if got := strings.Join(m.EffortLevels, ","); got != want || m.DefaultEffort != "xhigh" || !m.Vision || !m.ToolsNative || m.Context != 524288 || m.MaxOutput != 65536 {
+	// The levels the row lists itself; capabilities.effort, which Kyro's
+	// console fills with every level whatever the model takes, counts only
+	// for a row that lists none.
+	want := "none,medium,xhigh"
+	if got := strings.Join(m.EffortLevels, ","); got != want || m.DefaultEffort != "xhigh" || !m.Vision || !m.ToolsNative || !m.Reasons || m.Context != 524288 || m.MaxOutput != 65536 {
 		t.Fatalf("levels %q, %+v", got, m)
+	}
+	var g map[string]any
+	json.Unmarshal([]byte(`{"id":"g","capabilities":{"effort":{"supported":true,"low":{"supported":true},"high":{"supported":true},"max":{"supported":false}}}}`), &g)
+	if got := strings.Join(parseModel(g).EffortLevels, ","); got != "low,high" {
+		t.Fatalf("capabilities.effort alone: %q", got)
 	}
 }

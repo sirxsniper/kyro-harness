@@ -444,9 +444,11 @@ func (m *model) sideSession(inner int) []string {
 	if st.CtxMax > 0 {
 		// What is used, the meter with the compaction point on it, and the
 		// room left until compaction.
+		// A blank row either side of the meter and after the room left, so
+		// the blocks, which fill their rows, never touch the text.
 		lines = append(lines, spread(sDim.Render("Context"), sWhite.Render(kTokens(used))+sDim.Render(" / "+kTokens(st.CtxMax)), inner))
-		lines = append(lines, ctxMeter(used, st.CtxMax, st.CompactAt, inner))
-		lines = append(lines, ctxLeftText(used, st.CtxMax, st.CompactAt))
+		lines = append(lines, "", ctxMeter(used, st.CtxMax, st.CompactAt, inner), "")
+		lines = append(lines, ctxLeftText(used, st.CtxMax, st.CompactAt), "")
 	}
 	if h := m.a.Host(); h != nil {
 		lines = append(lines, label("Host")+sWarn.Render(h.Label()))

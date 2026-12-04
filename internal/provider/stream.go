@@ -46,12 +46,16 @@ type streamState struct {
 	content, reasoning strings.Builder
 	calls              map[int]*partialCall
 	start, first, last time.Time
-	sid                string // X-Kyro-Stream-Id: where a dropped stream can be picked up
-	lastID             string // the id of the last event fully applied
-	pendingID          string
-	done               bool // the end marker came
-	finished           bool // a finish reason came
-	shown              bool // something was passed to onDelta
+	sid                string    // X-Kyro-Stream-Id: where a dropped stream can be picked up
+	lastID             string    // the id of the last event applied
+	pendingID          string    // the id of the event being read
+	evData             bool      // the event being read has had data applied
+	evSkip             bool      // it is a replay of an event applied already
+	replay             bool      // the events come from a stream picked up again
+	done               bool      // the end marker came
+	finished           bool      // a finish reason came
+	shown              bool      // something was passed to onDelta
+	notes              noteSplit // the console's notes in the reasoning, as it streams
 }
 
 type partialCall struct {
@@ -73,24 +77,28 @@ func (st *streamState) reset() {
 
 // Stream sends a request and streams the reply into onDelta. It returns the
 // whole reply once the stream ends. A drop is tried again (StreamRetryWaits):
-// a stream the server keeps (X-Kyro-Stream-Id) is picked up where it
-// stopped; otherwise the request is sent again, and when part of the reply
-// was already shown, r.OnRetry is told it restarts. Only a whole reply is
-// ever returned.
+// a stream the server keeps (a helper's, see resume.go) is picked up where
+// it stopped; otherwise the request is sent again, and when part of the
+// reply was already shown, r.OnRetry is told it restarts. Only a whole reply
+// is ever returned.
 func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*Result, error) {
 	if err := c.checkLoaded(ctx, r.Model); err != nil {
 		return nil, err
 	}
-	release, start, err := gateFor(c.BaseURL).enter(ctx, r.Conv, r.ConvLabel, r.Priority, r.OnQueue)
+	release, start, err := gateFor(c.BaseURL).enterWith(ctx, r.Conv, r.ConvLabel, r.Priority, c.callOpts(r), r.OnQueue)
 	if err != nil {
 		return nil, err
 	}
 	if r.OnQueue != nil {
 		r.OnQueue("")
 	}
+	if r.OnHold != nil {
+		r.OnHold("")
+	}
 	if r.OnStart != nil {
 		r.OnStart(start)
 	}
+	onDelta = start.untilRead(onDelta)
 	var res *Result
 	if c.Kind == KindAnthropic {
 		res, err = c.antStream(ctx, r, onDelta)
@@ -131,21 +139,23 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 		return nil, err
 	}
 	buf = withToggles(buf, r.Toggles)
+	session := c.affinity(r)
+	keep := c.resumable(r)
 	st := newStreamState()
 	waits := StreamRetryWaits
 	resume := false
 	for try := 0; ; try++ {
 		if resume {
-			err = c.resume(ctx, st, onDelta, r.OnAlive)
+			err = c.resume(ctx, session, st, onDelta, &r)
 			if errors.Is(err, errResumeGone) {
 				if st.shown && r.OnRetry != nil {
 					r.OnRetry(Retry{Try: try, Of: len(waits), Host: c.host(), Cause: "the dropped reply could not be picked up", Mode: "restart"})
 				}
 				st.reset()
-				err = c.send(ctx, buf, st, onDelta, r.OnAlive)
+				err = c.send(ctx, buf, session, keep, st, onDelta, &r)
 			}
 		} else {
-			err = c.send(ctx, buf, st, onDelta, r.OnAlive)
+			err = c.send(ctx, buf, session, keep, st, onDelta, &r)
 		}
 		if err == nil {
 			break
@@ -160,7 +170,7 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 		wait := callWait(err, try+1)
 		mode := "resend"
 		switch {
-		case st.sid != "":
+		case st.sid != "" && !resendOnly(err):
 			mode, resume = "resume", true
 		case st.shown:
 			mode, resume = "restart", false
@@ -227,6 +237,35 @@ func withToggles(buf []byte, toggles map[string]bool) []byte {
 	return append(out, '}')
 }
 
+// affinityHeader carries a conversation's stable id (Request.Session) to an
+// OpenAI-format server. Kyro sends this one alone: an engine reads the
+// first of several such headers it finds.
+const affinityHeader = "x-session-affinity"
+
+// SideTokens is the most a side request asks for: a request for at most
+// this many tokens (a title, a short summary) keeps no conversation on the
+// server, so it names none.
+const SideTokens = 512
+
+// affinity is the id a request names its conversation by, "" for none:
+// never to Anthropic, never for a side request. Only printable ASCII is
+// kept, at most 500 characters, as much as a console passes on.
+func (c *Client) affinity(r Request) string {
+	if c.Kind == KindAnthropic || r.MaxTokens > 0 && r.MaxTokens <= SideTokens {
+		return ""
+	}
+	id := strings.Map(func(r rune) rune {
+		if r < 0x21 || r > 0x7e {
+			return '-'
+		}
+		return r
+	}, strings.TrimSpace(r.Session))
+	if len(id) > 500 {
+		id = id[:500]
+	}
+	return id
+}
+
 func hasBlocks(msgs []Message) bool {
 	for _, m := range msgs {
 		if len(m.Blocks) > 0 {
@@ -236,45 +275,65 @@ func hasBlocks(msgs []Message) bool {
 	return false
 }
 
-// send posts the request and reads its stream into st.
-func (c *Client) send(ctx context.Context, buf []byte, st *streamState, onDelta func(Delta), alive func(string)) error {
+// send posts the request and reads its stream into st. session names the
+// conversation ("" for none); keep asks for a stream the server keeps.
+func (c *Client) send(ctx context.Context, buf []byte, session string, keep bool, st *streamState, onDelta func(Delta), r *Request) error {
 	rctx, cancel := context.WithCancelCause(ctx)
 	req, err := c.newReq(rctx, http.MethodPost, "/chat/completions", bytes.NewReader(buf))
 	if err != nil {
 		cancel(nil)
 		return err
 	}
+	if session != "" {
+		req.Header.Set(affinityHeader, session)
+	}
 	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("X-Kyro-Resume", "1") // a server that keeps streams says where to pick one up
+	if keep {
+		req.Header.Set(resumeHeader, "1")
+	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		cancel(nil)
 		return &ConnError{URL: c.BaseURL, Err: err}
 	}
+	c.noteLive(resp.Header)
 	if resp.StatusCode/100 != 2 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		resp.Body.Close()
 		cancel(nil)
 		return &APIError{Status: resp.StatusCode, Body: string(b), Header: resp.Header, Host: c.host()}
 	}
-	if alive != nil {
-		alive("headers")
+	if r.OnAlive != nil {
+		r.OnAlive("headers")
 	}
+	headID(resp.Header, r)
 	st.res.Week = WeekFromHeaders(resp.Header, time.Now())
 	st.res.LastTurn = resp.Header.Get("x-kyro-last-turn") == "1"
-	if sid := strings.TrimSpace(resp.Header.Get("X-Kyro-Stream-Id")); sid != "" {
+	if sid := strings.TrimSpace(resp.Header.Get(streamIDHeader)); sid != "" && keep {
 		st.sid = sid
 	}
-	return c.consume(rctx, cancel, resp, st, onDelta, alive)
+	return c.consume(rctx, cancel, resp, st, onDelta, r.OnAlive)
 }
 
-// resume picks a dropped stream up from the last event it applied.
-func (c *Client) resume(ctx context.Context, st *streamState, onDelta func(Delta), alive func(string)) error {
+// headID tells r the id the answer's head gave the request, when it gave
+// one.
+func headID(h http.Header, r *Request) {
+	if id := strings.TrimSpace(h.Get(requestIDHeader)); id != "" && r.OnRequestID != nil {
+		r.OnRequestID(id)
+	}
+}
+
+// resume picks a dropped stream up from the last event it applied; an
+// event it replays that was applied already is skipped.
+func (c *Client) resume(ctx context.Context, session string, st *streamState, onDelta func(Delta), r *Request) error {
 	rctx, cancel := context.WithCancelCause(ctx)
 	req, err := c.newReq(rctx, http.MethodGet, "/kyro/streams/"+url.PathEscape(st.sid), nil)
 	if err != nil {
 		cancel(nil)
 		return err
+	}
+	if session != "" {
+		req.Header.Set(affinityHeader, session)
 	}
 	req.Header.Set("Accept", "text/event-stream")
 	last := st.lastID
@@ -298,10 +357,12 @@ func (c *Client) resume(ctx context.Context, st *streamState, onDelta func(Delta
 		cancel(nil)
 		return &APIError{Status: resp.StatusCode, Body: string(b), Header: resp.Header, Host: c.host()}
 	}
-	if alive != nil {
-		alive("headers")
+	if r.OnAlive != nil {
+		r.OnAlive("headers")
 	}
-	return c.consume(rctx, cancel, resp, st, onDelta, alive)
+	headID(resp.Header, r)
+	st.replay, st.pendingID, st.evData, st.evSkip = true, "", false, false
+	return c.consume(rctx, cancel, resp, st, onDelta, r.OnAlive)
 }
 
 // consume reads a stream to its end. After the end marker the rest of the
@@ -356,14 +417,34 @@ func (c *Client) read(ctx context.Context, cancel context.CancelCauseFunc, body 
 			}
 			continue
 		case strings.HasPrefix(line, "id:"):
-			st.pendingID = strings.TrimSpace(strings.TrimPrefix(line, "id:"))
+			id := strings.TrimSpace(strings.TrimPrefix(line, "id:"))
+			st.pendingID = id
+			if st.evData {
+				st.lastID = id // the id came after the event's data, applied already
+			} else {
+				st.evSkip = st.replay && seenEvent(id, st.lastID)
+			}
+			continue
+		case line == "":
+			// The event ends: its id is the last one applied (or kept, for
+			// an event of no data), unless it was a replay.
+			if st.pendingID != "" && !st.evSkip {
+				st.lastID = st.pendingID
+			}
+			st.pendingID, st.evData, st.evSkip = "", false, false
 			continue
 		case !strings.HasPrefix(line, "data:"):
+			continue
+		}
+		if st.evSkip {
 			continue
 		}
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
 			st.done = true
+			if th, ok := st.notes.unclosed(); ok && onDelta != nil {
+				onDelta(Delta{Reasoning: th, NoteUnclosed: true})
+			}
 			return nil
 		}
 		if data == "" {
@@ -374,11 +455,13 @@ func (c *Client) read(ctx context.Context, cancel context.CancelCauseFunc, body 
 			continue
 		}
 		if ch.Error != nil && ch.Error.Message != "" {
-			return errors.New("model server error: " + ch.Error.Message)
+			code, _ := ch.Error.Code.(string)
+			return streamError(code, ch.Error.Type, ch.Error.Message)
 		}
 		c.apply(st, &ch, onDelta)
+		st.evData = true
 		if st.pendingID != "" {
-			st.lastID, st.pendingID = st.pendingID, ""
+			st.lastID = st.pendingID
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -411,17 +494,34 @@ func (c *Client) apply(st *streamState, ch *wireChunk, onDelta func(Delta)) {
 			res.Usage.CachedTokens = ch.Usage.CachedTokens
 		}
 	}
+	// noteOnly: the chunk's reasoning all went to a console note; answered:
+	// it holds some of the model's own reply.
+	noteOnly, answered := false, false
 	for _, choice := range ch.Choices {
 		d := choice.Delta
 		var out Delta
+		raw := "" // the reasoning as it came; out.Reasoning is its thinking, without notes
 		if d.ReasoningContent != nil && *d.ReasoningContent != "" {
-			out.Reasoning = *d.ReasoningContent
+			raw = *d.ReasoningContent
 			c.reasoningField.Store(true)
 		} else if d.Reasoning != nil && *d.Reasoning != "" {
-			out.Reasoning = *d.Reasoning
+			raw = *d.Reasoning
+		}
+		var notes []Delta
+		if raw != "" {
+			out.Reasoning, notes = st.notes.split(raw)
 		}
 		if d.Content != nil && *d.Content != "" {
 			out.Content = *d.Content
+		}
+		finish := choice.FinishReason != nil && *choice.FinishReason != ""
+		if out.Content != "" || len(d.ToolCalls) > 0 || finish {
+			// The thinking is over: a note still open was the model's own
+			// thinking, begun with the mark, and is shown as thinking.
+			if th, ok := st.notes.unclosed(); ok {
+				out.Reasoning += th
+				out.NoteUnclosed = true
+			}
 		}
 		for _, tc := range d.ToolCalls {
 			p := st.calls[tc.Index]
@@ -451,15 +551,34 @@ func (c *Client) apply(st *streamState, ch *wireChunk, onDelta func(Delta)) {
 			res.Chunks++
 		}
 		st.content.WriteString(out.Content)
-		st.reasoning.WriteString(out.Reasoning)
+		st.reasoning.WriteString(raw) // byte for byte, notes included: it goes back as it came
+		if onDelta != nil {
+			// A note is status, not the reply: a drop after it alone sends
+			// the request again as if nothing was shown.
+			for _, n := range notes {
+				onDelta(n)
+			}
+		}
 		if onDelta != nil && (out.Content != "" || out.Reasoning != "" || out.ToolName != "" || out.Args != "") {
 			st.shown = true
 			onDelta(out)
+		} else if onDelta != nil && out.NoteUnclosed {
+			onDelta(out) // an empty note: its status goes
 		}
-		if choice.FinishReason != nil && *choice.FinishReason != "" {
+		if finish {
 			res.FinishReason = *choice.FinishReason
 			st.finished = true
 		}
+		if out.Content != "" || out.Reasoning != "" || len(d.ToolCalls) > 0 || finish {
+			answered = true
+		} else if raw != "" {
+			noteOnly = true
+		}
+	}
+	// The model that answered is named by its own chunks, not by a note the
+	// console wrote before them.
+	if ch.Model != "" && (answered || !noteOnly) {
+		res.Model = ch.Model
 	}
 }
 

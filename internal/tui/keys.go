@@ -31,6 +31,7 @@ var keyActions = []keyAction{
 	{"paste_image", "ctrl+v", "attach a picture from the clipboard"},
 	{"take_back", "alt+up", "take back what Kyro has not read yet"},
 	{"stop", "esc", "stop Kyro"},
+	{"answer_now", answerNowKey, "while the reply thinks on a Kyro console: answer now"},
 	{"history_search", "ctrl+r", "search the messages you sent"},
 	{"prev_message", "ctrl+up", "your earlier message (full window)"},
 	{"next_message", "ctrl+down", "your later message (full window)"},

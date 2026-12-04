@@ -596,6 +596,9 @@ func run() error {
 			}
 			return m, err
 		},
+		LoadModel: func(ctx context.Context, c tui.ModelChoice, progress func(string)) error {
+			return loadModel(ctx, s, c, progress)
+		},
 		SetVision: func(c tui.ModelChoice) error {
 			s.VisionModel = config.ModelRef{Provider: c.Provider, Model: c.Info.ID}
 			return s.Save()
@@ -728,8 +731,9 @@ func connectModel(s *config.Settings, ref config.ModelRef) (agent.Model, error) 
 		}
 	}
 	// Reasoning goes back as reasoning_content to an OpenAI-compatible server
-	// only; Anthropic's signed thinking goes back in its own blocks.
-	c.SendReasoning = c.Kind != provider.KindAnthropic && (info.ReasoningSeparate || strings.Contains(strings.ToLower(info.ID), "qwen"))
+	// only, from the first call when the model's row says it thinks;
+	// Anthropic's signed thinking goes back in its own blocks.
+	c.SendReasoning = c.Kind != provider.KindAnthropic && provider.ReasoningBack(info)
 	return agent.Model{Provider: p.Name, Client: c, Info: info}, nil
 }
 
