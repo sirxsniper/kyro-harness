@@ -226,7 +226,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `ctrl+o` | Shows the last tool output in full. |
 | `ctrl+l` | Redraws the whole screen at once, if anything on it looks out of place. |
 | `ctrl+g` | Writes the message in your own editor (`$VISUAL`, `$EDITOR`, or Notepad on Windows). |
-| `alt+↑` | Takes back what you sent while Kyro works and it has not read yet. |
+| `↑` in an empty box, or `alt+↑` | Takes back what you sent while Kyro works and it has not read yet, to change or drop it; `↑` then goes on to your past messages. |
 | `up`, `down` | Earlier messages. |
 | `ctrl+c` | Clears what you typed; twice on an empty box quits. `ctrl+d` on an empty box quits too. |
 | `ctrl+z`, `ctrl+]`, `ctrl+y` | Undo and redo in the message box, and put back what `ctrl+k`, `ctrl+u` or `ctrl+w` cut. See [docs/message-box-undo.md](docs/message-box-undo.md). |

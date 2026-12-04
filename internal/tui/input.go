@@ -144,13 +144,8 @@ func (m *model) keyBox(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.openWork()
 		}
 	case "alt+up":
-		if back := m.takeBack(); back != "" {
-			cur := strings.TrimSpace(m.ta.Value())
-			if cur != "" {
-				back += "\n\n" + cur
-			}
-			m.setInput([]rune(back), len([]rune(back)))
-			return m, m.emit(static(sDim.Render("  Taken back into the input box: what Kyro had not read yet.")))
+		if cmd, ok := m.takeBackToBox(); ok {
+			return m, cmd
 		}
 	case "right":
 		if m.ta.Value() == "" && m.suggest != "" {
@@ -167,6 +162,13 @@ func (m *model) keyBox(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.draftBack, m.histIdx = false, -1
 			m.restoreDraft()
 			return m, nil
+		}
+		// In an empty box, what was sent while Kyro works and it has not
+		// read yet comes back next, to change or drop; past messages after.
+		if m.ta.Value() == "" && m.histIdx < 0 && m.unread() {
+			if cmd, ok := m.takeBackToBox(); ok {
+				return m, cmd
+			}
 		}
 		// Up goes to an earlier message only from the first row; inside a
 		// longer message it moves the cursor.

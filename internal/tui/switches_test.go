@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -420,6 +421,18 @@ func TestListReadAgainWhileIdle(t *testing.T) {
 	if !m.ultraOn() {
 		t.Fatal("the list read on connecting offers ultracode")
 	}
+	// A model switch reads the list again in the background: count from
+	// once that read, if any, has come.
+	base := -1
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		mu.Lock()
+		n := reads
+		mu.Unlock()
+		if n == base {
+			break
+		}
+		base = n
+	}
 	mu.Lock()
 	loaded = false
 	mu.Unlock()
@@ -428,8 +441,8 @@ func TestListReadAgainWhileIdle(t *testing.T) {
 		t.Fatal("the timer stopped")
 	}
 	mu.Lock()
-	if reads != 1 {
-		t.Fatalf("read while working: %d", reads)
+	if reads != base {
+		t.Fatalf("read while working: %d, %d before", reads, base)
 	}
 	mu.Unlock()
 	m.running = false
@@ -438,8 +451,8 @@ func TestListReadAgainWhileIdle(t *testing.T) {
 		t.Fatalf("idle: %T", msg)
 	}
 	mu.Lock()
-	if reads != 2 {
-		t.Fatalf("reads: %d", reads)
+	if reads != base+1 {
+		t.Fatalf("reads: %d, %d before", reads, base)
 	}
 	mu.Unlock()
 	if _, cmd := m.Update(msg); cmd == nil || m.ultraOn() {

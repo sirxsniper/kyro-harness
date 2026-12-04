@@ -177,3 +177,18 @@ func TestContextMeter(t *testing.T) {
 		t.Fatal("a light load is green")
 	}
 }
+
+// A compaction point near the end of a large window (1,024,000 of
+// 1,048,576) still has a block of reserve after its tick, so the tick reads
+// as the point where Kyro compacts, not as the meter's end.
+func TestTickNeverAtTheEnd(t *testing.T) {
+	withProfile(t, termenv.TrueColor, true)
+	plain := []rune(ansi.Strip(ctxMeter(40_000, 1_048_576, 1_024_000, 36)))
+	tick := strings.IndexRune(string(plain), '┃')
+	if tick < 0 {
+		t.Fatal("no tick")
+	}
+	if i := len([]rune(string(plain)[:tick])); i != 31-2 {
+		t.Fatalf("the tick is at block %d of 31: %q", i, string(plain))
+	}
+}

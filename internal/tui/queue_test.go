@@ -53,3 +53,54 @@ func TestStopGivesWaitingMessagesBack(t *testing.T) {
 		t.Fatalf("running=%v input=%q", m.running, m.ta.Value())
 	}
 }
+
+// While Kyro works, Up in an empty box brings back what it has not read
+// yet, to change or drop: the message leaves the queue, so Kyro never reads
+// the wrong one, and Enter sends the changed one. With nothing unread, or
+// with text in the box, Up goes to earlier messages as before.
+func TestUpTakesBackWhatIsUnread(t *testing.T) {
+	m := memoryModel(t)
+	m.history = []string{"an earlier message"}
+	m.running, m.agentTurn = true, true
+	typeLine(m, "fix the bug in parser.go")
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.a.InboxLen() != 1 || m.ta.Value() != "" {
+		t.Fatal("enter tells Kyro at its next step")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	if got := m.ta.Value(); got != "fix the bug in parser.go" {
+		t.Fatalf("up brings the unread message back: %q", got)
+	}
+	if m.a.InboxLen() != 0 || len(m.queued) != 0 {
+		t.Fatal("taken back, not kept as well")
+	}
+	typeLine(m, "fix the bug in lexer.go")
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if got := m.a.TakeInbox(); !strings.Contains(got, "lexer.go") || strings.Contains(got, "parser.go") {
+		t.Fatalf("the changed message is what Kyro reads: %q", got)
+	}
+
+	// A message kept for after the turn comes back the same way.
+	typeLine(m, "then run the tests")
+	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	if got := m.ta.Value(); got != "then run the tests" || len(m.queued) != 0 {
+		t.Fatalf("up takes back what was kept for after the turn: %q, queued %q", got, m.queued)
+	}
+
+	// Nothing unread: up shows the earlier message.
+	m.clearInput()
+	m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	if got := m.ta.Value(); got != m.history[len(m.history)-1] || m.a.InboxLen() != 0 {
+		t.Fatalf("with nothing unread up goes to the newest earlier message: %q", got)
+	}
+
+	// Text in the box: up does not take anything back.
+	m.histIdx = -1
+	typeLine(m, "still typing")
+	m.a.Tell("sent earlier")
+	m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	if m.a.InboxLen() != 1 {
+		t.Fatal("with text in the box up leaves the unread message where it is")
+	}
+}

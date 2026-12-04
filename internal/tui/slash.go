@@ -641,7 +641,7 @@ func pasteKeys(goos string) string {
 func (m *model) helpBlock() block {
 	nl, nlWhat, nlNote := newlineHere()
 	keys := [][2]string{{"enter", "send; while Kyro works, it reads it at its next step"}, {"tab", "while Kyro works: keep the message for after this turn; empty input: the suggestion, or the work"},
-		{"alt+↑", "take back what Kyro has not read yet"}, {nl, nlWhat}}
+		{"↑ (empty box) or alt+↑", "take back what Kyro has not read yet, to change or drop it"}, {nl, nlWhat}}
 	if nlNote != "" {
 		keys = append(keys, [2]string{"", nlNote})
 	}

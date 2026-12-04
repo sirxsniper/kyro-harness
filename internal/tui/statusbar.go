@@ -95,7 +95,9 @@ func ctxBlocks(used, window, compactAt, n int) string {
 	way, compacts := ctxWay(window, compactAt)
 	mark := -1
 	if compacts {
-		mark = min(int(math.Round(float64(way)/float64(window)*float64(n))), n-1)
+		// At least one block of reserve after the tick, so a point near the
+		// end of a large window still reads as a point, not as the end.
+		mark = max(min(int(math.Round(float64(way)/float64(window)*float64(n))), n-2), 0)
 	}
 	fill := int(math.Round(float64(used) / float64(window) * float64(n)))
 	if used > 0 && fill == 0 {
@@ -257,8 +259,13 @@ func (m *model) statusHint(w int) string {
 	}
 	if m.boxTells() != "" {
 		hint = sFaint.Render("enter: at its next step · tab: after this turn")
-	} else if m.running && (len(m.queued) > 0 || m.a.InboxLen() > 0) {
-		hint = sFaint.Render("alt+↑ takes back what it has not read")
+	} else if m.running && m.unread() {
+		// Up takes it back from an empty box; with text there, Alt+Up does.
+		key := "↑"
+		if m.ta.Value() != "" {
+			key = "alt+↑"
+		}
+		hint = sFaint.Render(key + " takes back what it has not read")
 	}
 	if m.statusText != "" {
 		hint = sDim.Render(cutTo(m.statusText, max(w/2, 12), "…"))

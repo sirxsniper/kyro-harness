@@ -898,6 +898,26 @@ func (m *model) giveBack() bool {
 	return true
 }
 
+// unread reports messages sent while Kyro works that it has not read yet.
+func (m *model) unread() bool {
+	return len(m.queued) > 0 || m.a != nil && m.a.InboxLen() > 0
+}
+
+// takeBackToBox puts what Kyro has not read yet in the input box, before
+// what is typed there, to change or drop; ok is false when there was
+// nothing.
+func (m *model) takeBackToBox() (tea.Cmd, bool) {
+	back := m.takeBack()
+	if back == "" {
+		return nil, false
+	}
+	if cur := strings.TrimSpace(m.ta.Value()); cur != "" {
+		back += "\n\n" + cur
+	}
+	m.setInput([]rune(back), len([]rune(back)))
+	return m.emit(static(sDim.Render("  Taken back into the input box: what Kyro had not read yet. Change it and send it again, or clear it."))), true
+}
+
 // takeBack takes every message Kyro has not read yet (told for its next
 // step, or kept for after the turn), joined, so it can be changed or kept.
 func (m *model) takeBack() string {
