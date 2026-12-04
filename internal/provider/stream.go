@@ -85,10 +85,14 @@ func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 	if err := c.checkLoaded(ctx, r.Model); err != nil {
 		return nil, err
 	}
-	release, start, err := gateFor(c.BaseURL).enterWith(ctx, r.Conv, r.ConvLabel, r.Priority, c.callOpts(r), r.OnQueue)
+	g := gateFor(c.BaseURL)
+	release, start, err := g.enterWith(ctx, r.Conv, r.ConvLabel, r.Priority, c.callOpts(r), r.OnQueue)
 	if err != nil {
 		return nil, err
 	}
+	g.mu.Lock()
+	g.keepFresh(c) // the plan is read again while calls run
+	g.mu.Unlock()
 	if r.OnQueue != nil {
 		r.OnQueue("")
 	}
@@ -144,6 +148,11 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 	st := newStreamState()
 	waits := StreamRetryWaits
 	resume := false
+	// A drop and a server that asks to wait are counted apart: each has its
+	// own number of new tries and its own pauses. The tries go one after
+	// another, holding the call's place at the gate, so an agent never has
+	// two requests out at once.
+	drops, asks := 0, 0
 	for try := 0; ; try++ {
 		if resume {
 			err = c.resume(ctx, session, st, onDelta, &r)
@@ -164,10 +173,23 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 			c.cancelKept(st.sid)
 			return nil, ctx.Err()
 		}
-		if try >= len(waits) || !Transient(err) {
+		if !Transient(err) {
 			return nil, err
 		}
-		wait := callWait(err, try+1)
+		var n, of int
+		var wait time.Duration
+		asked := ServerAsks(err)
+		if asked {
+			if asks++; asks > BusyTries || ServerWait(err) > BusyWaitMax {
+				return nil, err
+			}
+			n, of, wait = asks, BusyTries, busyWait(err, asks)
+		} else {
+			if drops++; drops > len(waits) {
+				return nil, err
+			}
+			n, of, wait = drops, len(waits), callWait(err, drops)
+		}
 		mode := "resend"
 		switch {
 		case st.sid != "" && !resendOnly(err):
@@ -177,12 +199,12 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 		default:
 			resume = false
 		}
+		ri := Retry{Try: n, Of: of, Wait: wait, Host: c.host(), Cause: Cause(err), Mode: mode, Asked: asked}
+		var ae *APIError
+		if errors.As(err, &ae) {
+			ri.Status, ri.EngineDown = ae.Status, ae.EngineDown()
+		}
 		if r.OnRetry != nil {
-			ri := Retry{Try: try + 1, Of: len(waits), Wait: wait, Host: c.host(), Cause: Cause(err), Mode: mode}
-			var ae *APIError
-			if errors.As(err, &ae) {
-				ri.Status, ri.EngineDown = ae.Status, ae.EngineDown()
-			}
 			r.OnRetry(ri)
 		}
 		if mode != "resume" {
@@ -194,9 +216,12 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 		if mode == "resume" {
 			st.res.Resumed = true
 		}
+		paused := time.Now()
 		select {
 		case <-time.After(wait):
+			r.paused(ri, paused)
 		case <-ctx.Done():
+			r.paused(ri, paused)
 			c.cancelKept(st.sid)
 			return nil, ctx.Err()
 		}
@@ -688,4 +713,12 @@ func (c *Client) cancelKept(sid string) {
 			resp.Body.Close()
 		}
 	}()
+}
+
+// paused tells r.OnPaused that the pause before try ri, begun at from, has
+// ended.
+func (r *Request) paused(ri Retry, from time.Time) {
+	if r.OnPaused != nil {
+		r.OnPaused(ri, time.Since(from))
+	}
 }

@@ -396,6 +396,9 @@ func (m *model) cmdConnect() tea.Cmd {
 	}
 }
 
+// contextWaits is how many of the latest waits /context shows.
+const contextWaits = 5
+
 func (m *model) contextView() string {
 	r := m.a.Context()
 	w := max(m.width-8, 40)
@@ -433,6 +436,17 @@ func (m *model) contextView() string {
 			gap = ""
 		}
 		fmt.Fprintf(&b, "%s%s %s\n", gap, sBold.Render("Server"), line)
+	}
+	if waits := m.a.RecentWaits(contextWaits); len(waits) > 0 {
+		// Why agents waited, the latest first, so a wait can be read back.
+		b.WriteString(sBold.Render("Waited") + "\n")
+		for _, wt := range waits {
+			who := "the main conversation"
+			if wt.Agent != "main" {
+				who = "the " + wt.Agent
+			}
+			fmt.Fprintf(&b, "  %s  %s, %s: %s\n", sDim.Render(wt.At.Format("15:04:05")), who, span(wt.Took), wt.Why)
+		}
 	}
 	if len(r.Largest) > 0 {
 		fmt.Fprintf(&b, "%s %s\n", sBold.Render("Largest items"), strings.Join(r.Largest, "   "))

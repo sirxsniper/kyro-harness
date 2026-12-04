@@ -59,4 +59,4 @@ Only the console's owner loads models. Anyone else is told so in the console's o
 
 This is the only way Kyro loads a model. The vision model's picker never does, and no request, agent, workflow or bench run ever names a model that is not loaded.
 
-When the console's engine is down, Kyro says `The Kyro engine is down; trying again in …` and tries again after 1, 3, 8 and 15 seconds, as for any server that is briefly away.
+When the console's engine is down, Kyro says `The Kyro engine is down; trying again in …` and tries again after 1, 3, 8 and 15 seconds, as for any server that is briefly away. When the console asks Kyro to wait (a 503 or 529 with `retry-after` or `x-should-retry: true`, while it switches models, restarts, or after its shared pool stayed full for ten minutes), Kyro waits at least as long as it asked, 5 seconds doubling to at most 60, and tries again at most five times; `x-should-retry: false` is never tried again. See [parallel-agents.md](parallel-agents.md).

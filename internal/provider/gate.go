@@ -17,12 +17,13 @@ import (
 // (its lease): an agent running quick tools between its steps keeps the
 // server, and its cache. The lease ends early when the agent's turn ends,
 // and when it runs a long tool others go meanwhile. The main conversation
-// never waits: the person is talking to it (a server with one slot queues
-// it behind a call already running, as it would anyway, and the call is
-// told what runs ahead of it, so the screen can say so). A server seen
-// keeping a conversation's cache while another ran is left to run calls
-// side by side. A server that says how many conversations it runs at once
-// is planned by that instead (parallel.go).
+// never waits, on any server and for nothing of Kyro's own: the person is
+// talking to it (a server with one slot queues it behind a call already
+// running, as it would anyway, and the call is told what runs ahead of it,
+// so the screen can say so). A server seen keeping a conversation's cache
+// while another ran is left to run calls side by side. A server that says
+// how many conversations it runs at once is planned by that instead, model
+// by model (parallel.go).
 
 // Lease is how long the conversation that called last may call again first.
 var Lease = 10 * time.Second
@@ -108,17 +109,25 @@ func (a *Ahead) DoneAt() (at time.Time, ok bool) {
 }
 
 // begin records a call of conv as running and says what was running
-// before it. Call with g.mu held.
+// before it: on a planned model, only calls of that model are ahead of it.
+// Call with g.mu held.
 func (g *gate) begin(conv, label string, o callOpts) (*call, Start) {
 	var st Start
 	if len(g.running) > 0 {
 		st.Busy = true
 		if !g.side(o.model) {
-			st.Ahead = &Ahead{Own: true}
+			_, planned := g.planFor(o.model)
+			ahead := &Ahead{Own: true}
 			for _, r := range g.running {
-				st.Ahead.Labels = append(st.Ahead.Labels, r.label)
-				st.Ahead.calls = append(st.Ahead.calls, r)
-				st.Ahead.Own = st.Ahead.Own && r.conv == conv
+				if planned && r.opt.model != o.model {
+					continue
+				}
+				ahead.Labels = append(ahead.Labels, r.label)
+				ahead.calls = append(ahead.calls, r)
+				ahead.Own = ahead.Own && r.conv == conv
+			}
+			if len(ahead.calls) > 0 {
+				st.Ahead = ahead
 			}
 		}
 	}
@@ -136,9 +145,7 @@ func (g *gate) end(c *call) {
 			break
 		}
 	}
-	if g.plan.reading == c {
-		g.plan.reading = nil
-	}
+	g.dropReader(c)
 	c.ended = time.Now()
 	close(c.done)
 }
@@ -168,23 +175,66 @@ func (g *gate) sideBySide() {
 	g.mu.Unlock()
 }
 
-// free reports whether conv may call now. Call with g.mu held.
+// free reports whether conv may call now. The main conversation (prio)
+// always may: the person is talking to it, so it never waits, neither for
+// a free chat nor for another conversation's long read. Any other call of
+// a planned model goes only while fewer than its chats are in flight,
+// counted for that model alone, the main conversation's calls included.
+// Call with g.mu held.
 func (g *gate) free(conv string, prio bool, o callOpts) bool {
-	if o.big && g.plan.reading != nil {
-		return false // one long read at a time, the main conversation's too
-	}
-	if p, ok := g.planFor(o.model); ok && p.Chats > 1 {
-		return prio || len(g.running) < p.Chats
-	} else if !ok && g.multi {
+	if prio {
 		return true
 	}
-	if prio {
+	if o.big && len(g.plan.readers) > 0 {
+		return false // one long read at a time
+	}
+	if p, ok := g.planFor(o.model); ok {
+		if g.inFlight(o.model) >= p.Chats {
+			return false
+		}
+		if p.Chats > 1 {
+			return true
+		}
+		// One chat: the conversation that called last keeps it for its lease.
+		return conv == g.holder || g.holder == "" || time.Now().After(g.until)
+	}
+	if g.multi {
 		return true
 	}
 	if len(g.running) > 0 {
 		return false
 	}
 	return conv == g.holder || g.holder == "" || time.Now().After(g.until)
+}
+
+// turns reports whether calls of model take turns by conversation, the one
+// that called last going first for its lease: a model that runs one chat,
+// or a server that says nothing and was not seen keeping several caches.
+// Call with g.mu held.
+func (g *gate) turns(model string) bool {
+	if p, ok := g.planFor(model); ok {
+		return p.Chats == 1
+	}
+	return !g.multi
+}
+
+// queueOf is the line a call of model waits in: its own model's on a
+// planned model, else the server's one line. Call with g.mu held.
+func (g *gate) queueOf(model string) string {
+	if _, ok := g.planFor(model); ok {
+		return "model:" + model
+	}
+	return ""
+}
+
+// queued reports whether a call waits in line q. Call with g.mu held.
+func (g *gate) queued(q string) bool {
+	for _, w := range g.waiters {
+		if !w.prio && g.queueOf(w.opt.model) == q {
+			return true
+		}
+	}
+	return false
 }
 
 // next wakes the waiters that go next, as many as may. Call with g.mu
@@ -205,21 +255,28 @@ func (g *gate) next() {
 	}
 }
 
-// pick is the waiter that goes next (-1: none may): the holder first, then
-// in order. Only a waiter held back for another conversation's long read
-// lets those after it go first. Call with g.mu held.
+// pick is the waiter that goes next (-1: none may): where conversations
+// take turns the holder first, then in the order they came, line by line
+// (a planned model's waiters wait only behind others of the same model).
+// Only a waiter held back for another conversation's long read lets those
+// after it in its line go first. Call with g.mu held.
 func (g *gate) pick() int {
 	for i, w := range g.waiters {
-		if w.conv == g.holder && g.free(w.conv, w.prio, w.opt) {
+		if w.conv == g.holder && g.turns(w.opt.model) && g.free(w.conv, w.prio, w.opt) {
 			return i
 		}
 	}
+	held := map[string]bool{}
 	for i, w := range g.waiters {
+		q := g.queueOf(w.opt.model)
+		if held[q] && !w.prio {
+			continue
+		}
 		if g.free(w.conv, w.prio, w.opt) {
 			return i
 		}
-		if !w.opt.big || g.plan.reading == nil {
-			break
+		if !w.opt.big || len(g.plan.readers) == 0 {
+			held[q] = true
 		}
 	}
 	return -1
@@ -251,7 +308,7 @@ func (g *gate) enterWith(ctx context.Context, conv, label string, prio bool, o c
 	if !planned {
 		o.big = false // long reads take turns only on a planned server
 	}
-	if g.free(conv, prio, o) && (!planned && g.multi || prio || conv == g.holder || len(g.waiters) == 0) {
+	if g.free(conv, prio, o) && (prio || !planned && g.multi || conv == g.holder && g.turns(o.model) || !g.queued(g.queueOf(o.model))) {
 		c, st = g.begin(conv, label, o)
 		if !g.side(o.model) {
 			g.label = label
@@ -379,10 +436,13 @@ func (c *Client) SideBySide() bool {
 // Displaced reports whether another conversation called the server since
 // conv's last call, on a server not seen keeping several caches (nor saying
 // it runs several at once): conv's cache is gone, and its next prompt is
-// read in full.
+// read in full. A model that runs one chat at a time takes turns all the
+// same, but a server seen keeping a conversation's cache while another ran
+// displaces no one: one chat says how many answer at once, not how many
+// caches are kept.
 func (c *Client) Displaced(conv string) bool {
 	g := gateFor(c.BaseURL)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return !g.side(g.plan.model) && g.between[conv]
+	return !g.side(g.plan.model) && !g.multi && g.between[conv]
 }

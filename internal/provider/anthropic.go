@@ -763,18 +763,21 @@ func (c *Client) antStream(ctx context.Context, r Request, onDelta func(Delta)) 
 		if st.shown {
 			mode = "restart"
 		}
+		ri := Retry{Try: try, Of: len(waits), Wait: wait, Host: c.host(), Cause: Cause(err), Mode: mode}
+		var ae *APIError
+		if errors.As(err, &ae) {
+			ri.Status = ae.Status
+		}
 		if r.OnRetry != nil {
-			ri := Retry{Try: try, Of: len(waits), Wait: wait, Host: c.host(), Cause: Cause(err), Mode: mode}
-			var ae *APIError
-			if errors.As(err, &ae) {
-				ri.Status = ae.Status
-			}
 			r.OnRetry(ri)
 		}
 		retries++
+		paused := time.Now()
 		select {
 		case <-time.After(wait):
+			r.paused(ri, paused)
 		case <-ctx.Done():
+			r.paused(ri, paused)
 			return nil, ctx.Err()
 		}
 	}

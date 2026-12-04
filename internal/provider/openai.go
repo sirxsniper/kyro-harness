@@ -444,6 +444,9 @@ func parseModel(d map[string]any) ModelInfo {
 	m.Controls = parseControls(d["controls"])
 	consoleCard(&m, d)
 	m.Parallel, m.Live = parseParallel(d["parallel"]), parseLive(d["parallel_live"])
+	if consoleCardRow(d) {
+		m.Parallel = consolePlan(m.Parallel, d) // what a console's card leaves out
+	}
 	if m.Parallel != nil && m.Parallel.ContextPerChat > 0 {
 		m.Context = m.Parallel.ContextPerChat // each chat's own hard window
 	}

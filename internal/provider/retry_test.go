@@ -16,9 +16,10 @@ import (
 )
 
 func quickWaits(t *testing.T) {
-	old := StreamRetryWaits
+	old, base, most := StreamRetryWaits, BusyBase, BusyMax
 	StreamRetryWaits = []time.Duration{5 * time.Millisecond, 5 * time.Millisecond, 5 * time.Millisecond, 5 * time.Millisecond}
-	t.Cleanup(func() { StreamRetryWaits = old })
+	BusyBase, BusyMax = 5*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { StreamRetryWaits, BusyBase, BusyMax = old, base, most })
 }
 
 func TestTransient(t *testing.T) {

@@ -32,12 +32,13 @@ func (a *Agent) Aside(ctx context.Context, question string) (string, error) {
 		Model:     m.Info.ID,
 		Messages:  append(append([]provider.Message{{Role: "system", Content: system}}, msgs...), provider.Message{Role: "user", Content: ask}),
 		Tools:     a.toolDefs(),
-		MaxTokens: a.maxTokens(),
+		MaxTokens: a.replyCap(a.estimate() + estTokens(len(ask))),
 		Effort:    effortFor(a.Effort(), m.Info),
 		Toggles:   a.toggles(m),
 		Session:   a.affinity(), // read from the conversation's cache, as it is asked at its end
 		Conv:      a.convID(), ConvLabel: "a side question", Priority: true,
 	}
+	a.watchWaits(&req)
 	res, err := m.Client.Complete(ctx, req)
 	if !a.inTurn.Load() {
 		m.Client.TurnDone(req.Conv) // a one-off call: others need not wait out its lease

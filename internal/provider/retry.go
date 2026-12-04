@@ -86,7 +86,7 @@ func Transient(err error) bool {
 		return true
 	}
 	var ae *APIError
-	if !errors.As(err, &ae) || ae.Final || ae.Quota() || ae.Resting() {
+	if !errors.As(err, &ae) || ae.Final || ae.Quota() || ae.Resting() && !ae.ShouldRetry() {
 		return false
 	}
 	switch ae.Status {
@@ -109,6 +109,56 @@ func Transient(err error) bool {
 		return ae.Header.Get("retry-after") != ""
 	}
 	return false
+}
+
+// ShouldRetry reports an answer marked x-should-retry: true.
+func (e *APIError) ShouldRetry() bool {
+	return e != nil && strings.EqualFold(strings.TrimSpace(e.Header.Get("x-should-retry")), "true")
+}
+
+// ServerAsks reports a 503 or 529 by which a server says it is briefly
+// unable and asks to be tried again: it carries retry-after, or
+// x-should-retry: true (a model switching, a shared pool full for ten
+// minutes, a console restarting). An OpenAI-format server is tried again
+// after such an answer at most BusyTries times, each after at least what it
+// asked and Kyro's own pause (busyWait), one try after another, never
+// several at once. An answer marked x-should-retry: false is never one: it
+// is not tried again at all.
+func ServerAsks(err error) bool {
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Status != 503 && ae.Status != 529 {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(ae.Header.Get("x-should-retry")), "false") {
+		return false
+	}
+	return ae.ShouldRetry() || strings.TrimSpace(ae.Header.Get("retry-after")) != ""
+}
+
+// BusyTries is how many new tries a call makes after a server asked to
+// wait (ServerAsks).
+const BusyTries = 5
+
+// BusyBase and BusyMax are Kyro's own pauses before those tries: BusyBase,
+// doubling each time, at most BusyMax.
+var (
+	BusyBase = 5 * time.Second
+	BusyMax  = time.Minute
+)
+
+// BusyWaitMax is the longest a server may ask a call to wait: a server that
+// asks for more ends the call with its answer, which says when to try
+// again, and is never asked sooner than that.
+var BusyWaitMax = 10 * time.Minute
+
+// busyWait is the pause before new try n (1-based) after a server asked to
+// wait: Kyro's own pause, or what the server asked when that is longer.
+func busyWait(err error, n int) time.Duration {
+	w := BusyBase
+	for i := 1; i < n && w < BusyMax; i++ {
+		w *= 2
+	}
+	return max(min(w, BusyMax), ServerWait(err))
 }
 
 // StreamRetryWaits are the pauses before each new try after a drop.

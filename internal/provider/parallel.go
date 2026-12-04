@@ -22,22 +22,35 @@ import (
 //
 // and the live figures on its answers, in x-kyro-pool-used,
 // x-kyro-chats-busy and x-kyro-pool-tokens. A figure that is missing is not
-// known. A llama.cpp server says how many slots it has and each one's
-// window in /props (and /slots). With such a plan:
+// known. A Kyro console's card (it carries "controls" or "loaded") that
+// says nothing of its chats counts as one chat, with the card's own
+// context as its window and a shared pool of a size not known; a figure
+// its "parallel" leaves out is filled the same way.
+// A llama.cpp server says how many slots it has and each one's window in
+// /props (and /slots). With such a plan:
 //
-//   - at most Chats conversations of the model run at once, the main one
-//     included: other calls wait in Kyro (the gate), and helpers wait to
-//     start (HelperSeat); with one chat they run one after another;
+//   - at most Chats calls of the model run at once, counted for that model
+//     alone, the main conversation's included: a helper's call waits in
+//     Kyro until one ends (the gate), in the order they came, and helpers
+//     wait to start (HelperSeat), in order too; with one chat they run one
+//     after another. The main conversation itself never waits: the person
+//     is talking to it, so its call goes at once and the engine queues it
+//     when every chat is busy;
 //   - each conversation keeps inside ContextPerChat, which is the model's
 //     Context: a longer prompt is refused, never cut;
 //   - with a shared pool, a helper starts only when the pool has room for
 //     it, else later, and the largest helper is asked to compact; with a
 //     window of its own for each chat the pool figures plan nothing;
 //   - one conversation at a time sends a long fresh prompt (BigRead): while
-//     one chat reads a long prompt, the others' answers slow down.
+//     one chat reads a long prompt, the others' answers slow down. The main
+//     conversation's long read holds the others' back, but never waits for
+//     one.
 //
-// Without a plan the gate learns whether the server keeps one cache or
-// several, as it always has.
+// The list is read again on every request to a server that reports which
+// model is loaded (loaded.go), when the model in use changes (Switched),
+// and at least every PlanRefresh while agents run (keepFresh). Without a
+// plan the gate learns whether the server keeps one cache or several, as
+// it always has.
 
 // Parallel is what a server says it runs at once for a model.
 type Parallel struct {
@@ -46,7 +59,14 @@ type Parallel struct {
 	PoolShared     bool // the chats share one pool of PoolTokens instead of a window each
 	PoolTokens     int  // the shared pool's size (0: not said)
 	FromProps      bool // read from a llama.cpp server's /props, not a card
+	// Assumed: a Kyro console's card did not say how many chats it runs,
+	// so one is assumed (see consolePlan).
+	Assumed bool
 }
+
+// FromCard reports a plan whose window comes from a model's card (its
+// parallel fields, or a console card's own context), not from /props.
+func (p Parallel) FromCard() bool { return !p.FromProps && p.ContextPerChat > 0 }
 
 // Live is what a server last said of its load. -1 is a figure it did not
 // say.
@@ -75,6 +95,11 @@ var SeatPoll = 5 * time.Second
 // is room, which is a normal wait, not a failure.
 var PoolWaitMax = 10 * time.Minute
 
+// PlanRefresh is how often, at the least, the model list is read again
+// while agents run on a server that plans its chats, so a plan changed in
+// the console is followed.
+var PlanRefresh = 3 * time.Minute
+
 // callOpts is what the gate knows of a call beyond its conversation.
 type callOpts struct {
 	model string
@@ -91,14 +116,22 @@ func (c *Client) callOpts(r Request) callOpts {
 type planState struct {
 	plans   map[string]Parallel // by model, from the last list
 	live    Live
-	model   string         // the model of the latest call: its plan says whether calls run side by side
-	reading *call          // the call reading a long fresh prompt now (nil: none)
-	helpers map[string]int // helpers running, by model
-	changed chan struct{}  // closed when helpers or the live figures change
+	model   string               // the model in use: the latest call's, or the one switched to
+	readers []*call              // the calls reading a long fresh prompt now, oldest first
+	helpers map[string]int       // helpers running, by model
+	queue   map[string][]int     // helpers waiting to start, by model, by ticket, in the order they asked
+	tickets int                  // the last ticket given
+	changed chan struct{}        // closed when helpers or the live figures change
+	readAt  time.Time            // when the list was last read
+	fresh   bool                 // a loop reads the list again while agents run (keepFresh)
+	notes   []PlanNote           // the latest plan notes, oldest first
+	seq     int                  // the last note's number
+	notedAt map[string]time.Time // when each model's plan was last noted
 }
 
 func newPlanState() planState {
-	return planState{plans: map[string]Parallel{}, live: noLive, helpers: map[string]int{}}
+	return planState{plans: map[string]Parallel{}, live: noLive, helpers: map[string]int{},
+		queue: map[string][]int{}, notedAt: map[string]time.Time{}}
 }
 
 // planFor is model's plan, when the server says how many chats it runs.
@@ -118,8 +151,8 @@ func (g *gate) side(model string) bool {
 	return g.multi
 }
 
-// began notes a call that went out: its model's plan holds from now on,
-// and a long read keeps others' long reads waiting until it has been
+// began notes a call that went out: its model is the one in use from now
+// on, and a long read keeps others' long reads waiting until it has been
 // read. Call with g.mu held.
 func (g *gate) began(c *call, st *Start) {
 	if c.opt.model != "" {
@@ -128,29 +161,53 @@ func (g *gate) began(c *call, st *Start) {
 	if !c.opt.big {
 		return
 	}
-	g.plan.reading = c
+	g.plan.readers = append(g.plan.readers, c)
 	st.read = func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		if g.plan.reading == c {
-			g.plan.reading = nil
+		if g.dropReader(c) {
 			g.next()
 		}
 	}
 }
 
+// dropReader ends c's long read, reporting whether it was one. Call with
+// g.mu held.
+func (g *gate) dropReader(c *call) bool {
+	for i, r := range g.plan.readers {
+		if r == c {
+			g.plan.readers = append(g.plan.readers[:i], g.plan.readers[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// inFlight is how many calls of model run now, anyone's. Call with g.mu
+// held.
+func (g *gate) inFlight(model string) int {
+	n := 0
+	for _, c := range g.running {
+		if c.opt.model == model {
+			n++
+		}
+	}
+	return n
+}
+
 // holdWhy says why a call waits for the server's plan, for the working
-// line; "" when it waits for its turn on a server with one cache. Call
-// with g.mu held.
+// line; "" when it waits for its turn on a server, or a model, that runs
+// one conversation at a time (the line then says who has it). Call with
+// g.mu held.
 func (g *gate) holdWhy(o callOpts) string {
-	if o.big && g.plan.reading != nil {
-		who := g.plan.reading.label
+	if o.big && len(g.plan.readers) > 0 {
+		who := g.plan.readers[0].label
 		if who == "" {
 			who = "another agent"
 		}
 		return "Waiting while " + who + " reads a long prompt (one long read at a time)"
 	}
-	if p, ok := g.planFor(o.model); ok && p.Chats > 1 && len(g.running) >= p.Chats {
+	if p, ok := g.planFor(o.model); ok && p.Chats > 1 && g.inFlight(o.model) >= p.Chats {
 		return fmt.Sprintf("Waiting for a free chat on the server: all %d are in use", p.Chats)
 	}
 	return ""
@@ -191,7 +248,9 @@ func (g *gate) changedCh() chan struct{} {
 }
 
 // setPlans keeps the plans of a list the server gave, and the live figures
-// of its cards.
+// of its cards. A plan read for the first time, or changed, is noted for
+// the session log, and so is the plan of the model in use when it was last
+// noted PlanRefresh ago or more.
 func (g *gate) setPlans(models []ModelInfo) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -204,7 +263,9 @@ func (g *gate) setPlans(models []ModelInfo) {
 			g.mergeLive(*m.Live)
 		}
 	}
+	old := g.plan.plans
 	g.plan.plans = plans
+	g.plan.readAt = time.Now()
 	if _, ok := plans[g.plan.model]; !ok {
 		// Until a call names one, the loaded model's plan holds (or the only
 		// plan there is).
@@ -216,8 +277,146 @@ func (g *gate) setPlans(models []ModelInfo) {
 			}
 		}
 	}
+	for _, m := range models {
+		p, ok := plans[m.ID]
+		if !ok {
+			continue
+		}
+		was, had := old[m.ID]
+		switch {
+		case !had:
+			g.note(m.ID, p, NoteFirst)
+		case was != p:
+			g.note(m.ID, p, NoteChanged)
+		case m.ID == g.plan.model && time.Since(g.plan.notedAt[m.ID]) >= PlanRefresh:
+			g.note(m.ID, p, NoteRead)
+		}
+	}
 	g.wake()
 	g.next() // more chats than before let waiters go
+}
+
+// What a plan note says of the plan.
+const (
+	NoteFirst   = "first"   // read for the first time
+	NoteChanged = "changed" // read again, and it changed
+	NoteRead    = "read"    // read again, the same
+	NoteSwitch  = "switch"  // the model in use changed to this one
+)
+
+// PlanNote is a model's plan as it was read, for the session log.
+type PlanNote struct {
+	Seq    int // the note's number on its server, rising
+	At     time.Time
+	Model  string
+	Plan   Parallel
+	Live   Live   // the server's live figures, for the model in use (else nothing said)
+	Change string // NoteFirst, NoteChanged, NoteRead or NoteSwitch
+}
+
+// maxNotes is how many plan notes a server keeps.
+const maxNotes = 64
+
+// note keeps a plan note. Call with g.mu held.
+func (g *gate) note(model string, p Parallel, change string) {
+	live := noLive
+	if model == g.plan.model {
+		live = g.plan.live
+	}
+	g.plan.seq++
+	g.plan.notes = append(g.plan.notes, PlanNote{Seq: g.plan.seq, At: time.Now(), Model: model, Plan: p, Live: live, Change: change})
+	if n := len(g.plan.notes); n > maxNotes {
+		g.plan.notes = append([]PlanNote(nil), g.plan.notes[n-maxNotes:]...)
+	}
+	g.plan.notedAt[model] = time.Now()
+}
+
+// PlanNotes are the plan notes of the server after the one numbered after
+// (0: all it keeps), oldest first.
+func (c *Client) PlanNotes(after int) []PlanNote {
+	if c == nil {
+		return nil
+	}
+	g := gateFor(c.BaseURL)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []PlanNote
+	for _, n := range g.plan.notes {
+		if n.Seq > after {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// Switched tells the server's plan that the conversation runs on model
+// now, which is noted when the server plans it, and reads the model list
+// again in the background where the server plans its chats: the new
+// model's plan may differ from the last one's.
+func (c *Client) Switched(model string) {
+	if c == nil || model == "" {
+		return
+	}
+	g := gateFor(c.BaseURL)
+	g.mu.Lock()
+	planned := len(g.plan.plans) > 0
+	if g.plan.model != model {
+		g.plan.model = model
+		if p, ok := g.plan.plans[model]; ok {
+			g.note(model, p, NoteSwitch)
+		}
+		g.wake()
+	}
+	g.mu.Unlock()
+	if planned && c.Kind != KindAnthropic {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			c.Models(ctx)
+		}()
+	}
+}
+
+// busy reports whether anything of Kyro's own runs on the server: a call,
+// one waiting, or a helper. Call with g.mu held.
+func (g *gate) busy() bool {
+	return len(g.running) > 0 || len(g.waiters) > 0 || len(g.plan.helpers) > 0
+}
+
+// keepFresh has the model list read again at least every PlanRefresh while
+// anything of Kyro's own runs on a server that plans its chats: the owner
+// may change a plan in the console while agents work. One loop runs per
+// server; it ends once nothing runs. Call with g.mu held.
+func (g *gate) keepFresh(c *Client) {
+	if g.plan.fresh || len(g.plan.plans) == 0 || c == nil || c.Kind == KindAnthropic {
+		return
+	}
+	g.plan.fresh = true
+	go func() {
+		var tried time.Time // a read that failed counts as a read, so a server that fails is not asked again at once
+		for {
+			g.mu.Lock()
+			if !g.busy() {
+				g.plan.fresh = false
+				g.mu.Unlock()
+				return
+			}
+			due := g.plan.readAt
+			if tried.After(due) {
+				due = tried
+			}
+			wait := time.Until(due.Add(PlanRefresh))
+			g.mu.Unlock()
+			if wait > 0 {
+				time.Sleep(min(wait, PlanRefresh))
+				continue
+			}
+			tried = time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			c.Models(ctx)
+			cancel()
+		}
+	}()
 }
 
 // mergeLive takes the figures l says. Call with g.mu held.
@@ -303,6 +502,45 @@ func parseParallel(v any) *Parallel {
 	return p
 }
 
+// consoleCardRow reports a Kyro console's model card: it carries
+// "controls" or "loaded". A llama.cpp row is never one, whatever it
+// carries: its slots and window are read from /props.
+func consoleCardRow(d map[string]any) bool {
+	if llamaRow(d) {
+		return false
+	}
+	_, controls := d["controls"].(map[string]any)
+	_, loaded := d["loaded"].(bool)
+	return controls || loaded
+}
+
+// consolePlan is the plan of a Kyro console's card, p being what its
+// "parallel" says (nil: nothing). A figure it does not say is filled as
+// for a card without the field: one chat (Assumed), whose window is the
+// card's meta.n_ctx, else its context_length (0 when it gives neither),
+// from a pool the chats share, of a size not known.
+func consolePlan(p *Parallel, d map[string]any) *Parallel {
+	if p == nil {
+		p = &Parallel{}
+	}
+	if p.Chats == 0 {
+		p.Chats, p.Assumed = 1, true
+	}
+	if p.ContextPerChat == 0 {
+		if meta, ok := d["meta"].(map[string]any); ok {
+			p.ContextPerChat = count(meta["n_ctx"])
+		}
+	}
+	if p.ContextPerChat == 0 {
+		p.ContextPerChat = count(d["context_length"])
+	}
+	par, _ := d["parallel"].(map[string]any)
+	if _, said := par["pool"].(map[string]any); !said {
+		p.PoolShared = true
+	}
+	return p
+}
+
 // parseLive reads a card's "parallel_live" (nil when it says nothing).
 func parseLive(v any) *Live {
 	d, ok := v.(map[string]any)
@@ -336,8 +574,9 @@ func (c *Client) Plan(model string) (Parallel, Live, bool) {
 }
 
 // PlanLine says a plan in one short line, for /context: "4 chats at once ·
-// own 512k each", "2 at once · shared 1.0M, 380k used", "1 chat at a time
-// · own 1.0M"; "" when the server says nothing of how many chats it runs.
+// own 512k each", "2 at once · shared 1.0M, 380k used · 2 chats busy",
+// "1 chat at a time (assumed) · shared pool"; "" when the server says
+// nothing of how many chats it runs.
 func PlanLine(p Parallel, l Live) string {
 	if p.Chats <= 0 {
 		return ""
@@ -350,6 +589,9 @@ func PlanLine(p Parallel, l Live) string {
 		line = fmt.Sprintf("%d at once", p.Chats)
 	default:
 		line = fmt.Sprintf("%d chats at once", p.Chats)
+	}
+	if p.Assumed {
+		line += " (assumed)"
 	}
 	pool := p.PoolTokens
 	if l.PoolTokens > 0 {
@@ -370,6 +612,11 @@ func PlanLine(p Parallel, l Live) string {
 		line += " · own " + shortTokens(p.ContextPerChat)
 	case p.ContextPerChat > 0:
 		line += " · own " + shortTokens(p.ContextPerChat) + " each"
+	}
+	if l.ChatsBusy == 1 {
+		line += " · 1 chat busy"
+	} else if l.ChatsBusy >= 0 {
+		line += fmt.Sprintf(" · %d chats busy", l.ChatsBusy)
 	}
 	return line
 }
@@ -404,8 +651,9 @@ type Helper struct {
 }
 
 // HelperSeat waits until a helper may start on the server, by what it says
-// it runs at once, and returns what to call when the helper ends. A server
-// that says nothing lets every helper start at once.
+// it runs at once, and returns what to call when the helper ends. Helpers
+// of one model start in the order they asked. A server that says nothing
+// lets every helper start at once.
 func (c *Client) HelperSeat(ctx context.Context, h Helper) (func(), error) {
 	g := gateFor(c.BaseURL)
 	said, short := "", false
@@ -416,11 +664,19 @@ func (c *Client) HelperSeat(ctx context.Context, h Helper) (func(), error) {
 		}
 		said = why
 	}
+	g.mu.Lock()
+	g.plan.tickets++
+	t := g.plan.tickets // its place among the helpers waiting to start
+	g.plan.queue[h.Model] = append(g.plan.queue[h.Model], t)
+	g.mu.Unlock()
 	for {
 		g.mu.Lock()
-		why, pool := g.seatWhy(h, time.Since(since) >= PoolWaitMax)
+		why, pool := g.seatWhy(h, t, time.Since(since) >= PoolWaitMax)
 		if why == "" {
+			g.leaveQueue(h.Model, t)
 			g.plan.helpers[h.Model]++
+			g.keepFresh(c)
+			g.wake()
 			g.mu.Unlock()
 			tell("")
 			var once sync.Once
@@ -448,16 +704,37 @@ func (c *Client) HelperSeat(ctx context.Context, h Helper) (func(), error) {
 		case <-ch:
 		case <-time.After(SeatPoll):
 		case <-ctx.Done():
+			g.mu.Lock()
+			g.leaveQueue(h.Model, t)
+			g.wake() // the next one in line may go
+			g.mu.Unlock()
 			tell("")
 			return nil, ctx.Err()
 		}
 	}
 }
 
-// seatWhy says why h may not start yet ("" when it may); pool is true when
-// it waits for room in a shared pool. late: it has waited for room long
-// enough. Call with g.mu held.
-func (g *gate) seatWhy(h Helper, late bool) (why string, pool bool) {
+// leaveQueue takes ticket t out of the helpers waiting to start on model.
+// Call with g.mu held.
+func (g *gate) leaveQueue(model string, t int) {
+	q := g.plan.queue[model]
+	for i, x := range q {
+		if x == t {
+			q = append(q[:i], q[i+1:]...)
+			break
+		}
+	}
+	if len(q) == 0 {
+		delete(g.plan.queue, model)
+	} else {
+		g.plan.queue[model] = q
+	}
+}
+
+// seatWhy says why h, waiting with ticket t, may not start yet ("" when it
+// may); pool is true when it waits for room in a shared pool. late: it has
+// waited for room long enough. Call with g.mu held.
+func (g *gate) seatWhy(h Helper, t int, late bool) (why string, pool bool) {
 	p, ok := g.planFor(h.Model)
 	if !ok {
 		return "", false
@@ -477,6 +754,9 @@ func (g *gate) seatWhy(h Helper, late bool) (why string, pool bool) {
 			why += ", the main conversation included"
 		}
 		return why, false
+	}
+	if q := g.plan.queue[h.Model]; len(q) > 0 && q[0] != t {
+		return "waiting for its turn: an agent that asked earlier starts first", false
 	}
 	if !p.PoolShared || running == 0 || late {
 		return "", false

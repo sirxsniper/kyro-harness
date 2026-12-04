@@ -252,6 +252,7 @@ type Agent struct {
 	answeredBy string  // the model the server last said answered in place of the one asked (see answeredLine)
 
 	answer answerNow // the main conversation's reply in flight, for answering now
+	dec    *planLog  // why calls waited and what the server planned, shared with subagents (parallel.go)
 
 	own     atomic.Int64  // tokens this agent sent and received
 	session *atomic.Int64 // tokens of the whole session, subagents included
@@ -374,6 +375,7 @@ func New(cfg Config, ui UI) *Agent {
 	home, _ := os.UserHomeDir()
 	a := &Agent{
 		session: new(atomic.Int64),
+		dec:     newPlanLog(),
 		cfg:     cfg,
 		ui:      ui,
 		reg:     tools.NewRegistry(builtinTools(cfg)...),
@@ -553,6 +555,8 @@ func (a *Agent) SetModel(m Model) {
 	a.lastStats.Model, a.lastStats.Provider, a.lastStats.CtxMax = m.Info.ID, m.Provider, windowOf(m.Info.Context, a.cfg.ContextLimit)
 	a.mu.Unlock()
 	a.cfg.Log.Event("model", m.Provider+"/"+m.Info.ID)
+	m.Client.Switched(m.Info.ID) // its card is read again: the plan may differ
+	a.logPlans(m.Client)
 	a.logPictures()
 	a.ui.Event(Event{Kind: EvStats, Stats: a.stats()})
 }
@@ -1732,6 +1736,8 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			ahead.Store(s.Ahead)
 		}
 	}
+	a.logPlans(m.Client)
+	defer a.logPlans(m.Client)
 	go func() {
 		select {
 		case <-firstCh:
@@ -1842,6 +1848,10 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: text})
 		a.cfg.Log.Event("retry", map[string]any{"try": r.Try, "mode": r.Mode, "wait_ms": r.Wait.Milliseconds(), "cause": r.Cause})
 	}
+	// A wait before the call goes out, and a pause the server asked for,
+	// are noted with why and for how long, for the session log and
+	// /context.
+	a.watchWaits(&req)
 	sctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	onDelta := func(d provider.Delta) {
@@ -2112,10 +2122,12 @@ func waitText(d time.Duration) string {
 	return fmt.Sprintf("%d min %d s", s/60, s%60)
 }
 
-// maxTokens is the max_tokens sent: the largest reply the server reports in
-// /models, or none (0), and the server applies its own. Kyro never sets a
-// smaller cap of its own: a reply cut short stops in the middle of its work.
-func (a *Agent) maxTokens() int { return a.cfg.Main.Info.MaxOutput }
+// maxTokens is the max_tokens sent with the next call: on a model whose
+// window comes from its card, the room the prompt leaves in it (replyCap);
+// on any other, the largest reply the server reports in /models, or none
+// (0), and the server applies its own. Kyro never sets a smaller cap of its
+// own there: a reply cut short stops in the middle of its work.
+func (a *Agent) maxTokens() int { return a.replyCap(a.estimate()) }
 
 // SetPlanReview turns on or off the review of each plan before the user is
 // asked to approve it.
@@ -2633,10 +2645,16 @@ func (a *Agent) describe(ctx context.Context, im tools.Image) (string, error) {
 	if v == nil {
 		return "", fmt.Errorf("no vision model is set")
 	}
-	res, err := v.Client.Complete(ctx, provider.Request{Model: v.Info.ID, Messages: []provider.Message{{Role: "user", Content: parts}}, MaxTokens: v.Info.MaxOutput,
-		Effort:  effortFor(a.Effort(), v.Info), // the session's level, as that server takes it
-		Toggles: a.toggles(*v),
-		Conv:    "vision", ConvLabel: "the picture description", Priority: a.priority()})
+	msg := provider.Message{Role: "user", Content: parts}
+	req := provider.Request{Model: v.Info.ID, Messages: []provider.Message{msg},
+		// The room the window leaves where the vision model's card gives it,
+		// else the largest reply its server reports.
+		MaxTokens: replyCapFor(*v, cardWindow(*v), estTokens(msgChars(msg))),
+		Effort:    effortFor(a.Effort(), v.Info), // the session's level, as that server takes it
+		Toggles:   a.toggles(*v),
+		Conv:      "vision", ConvLabel: "the picture description", Priority: a.priority()}
+	a.watchWaits(&req)
+	res, err := v.Client.Complete(ctx, req)
 	v.Client.TurnDone("vision") // a one-off call: others need not wait out its lease
 	if err != nil {
 		return "", err
@@ -2829,7 +2847,7 @@ func (a *Agent) child(role string, ui UI) *Agent {
 	}
 	child := &Agent{
 		cfg: cfg, ui: ui, reg: a.reg, state: state, subTools: custom.Tools, role: prompt, rolePending: pending,
-		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, week: a.box(),
+		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, week: a.box(), dec: a.dec,
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
 		Warm: a.env.Warm, Code: a.env.Code, Diagnose: a.env.Diagnose, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets, Remote: a.env.Remote,

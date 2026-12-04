@@ -24,6 +24,12 @@ func planCard(parallel, live string) string {
 	return `{"object":"list","data":[` + card + `}]}`
 }
 
+// plainCard is a list of one model "m" from a server that is no Kyro
+// console: its card says nothing of chats, controls or what is loaded.
+func plainCard() string {
+	return `{"object":"list","data":[{"id":"m","object":"model","context_length":1048576}]}`
+}
+
 // planServer is a console whose list is list and whose chat route is chat;
 // the client returned has read the list.
 func planServer(t *testing.T, list string, chat http.HandlerFunc) (*httptest.Server, *Client) {
@@ -134,13 +140,15 @@ func TestTheCardsPlanIsRead(t *testing.T) {
 	if !ok || p.Chats != 4 || l.PoolUsed != 380000 || l.ChatsBusy != 2 {
 		t.Fatalf("the client keeps the plan: %+v %+v %v", p, l, ok)
 	}
-	if got := PlanLine(p, l); got != "4 at once · shared 684k, 371k used" {
+	if got := PlanLine(p, l); got != "4 at once · shared 684k, 371k used · 2 chats busy" {
 		t.Fatalf("plan line = %q", got)
 	}
 }
 
+// A server that is no Kyro console and says nothing of its chats has no
+// plan: the gate learns, as it always has.
 func TestACardWithoutThePlanChangesNothing(t *testing.T) {
-	_, c := planServer(t, planCard("", ""), nil)
+	_, c := planServer(t, plainCard(), nil)
 	ms, _ := c.Models(context.Background())
 	if ms[0].Parallel != nil || ms[0].Live != nil || ms[0].Context != 1048576 {
 		t.Fatalf("no plan: %+v", ms[0])
@@ -287,10 +295,10 @@ func TestSeveralChatsRunSideBySideAtOnce(t *testing.T) {
 	}
 }
 
-// One long read at a time: a call with a long fresh prompt waits while
-// another conversation's long prompt is read, the main one's too; a call
-// with a short fresh part goes meanwhile. The read ends at the first
-// token.
+// One long read at a time: a helper's call with a long fresh prompt waits
+// while another conversation's long prompt is read; a call with a short
+// fresh part goes meanwhile, and so does the main conversation's long
+// read, which never waits. The read ends at the first token.
 func TestOneLongReadAtATime(t *testing.T) {
 	first := make(chan struct{})
 	arrived := make(chan string, 8)
@@ -323,7 +331,7 @@ func TestOneLongReadAtATime(t *testing.T) {
 	expect("reviewer")
 	var held atomic.Value
 	held.Store("")
-	b := send(c, "main", true, 40000, func(why string) {
+	b := send(c, "builder", false, 40000, func(why string) {
 		if why != "" {
 			held.Store(why)
 		}
@@ -338,9 +346,11 @@ func TestOneLongReadAtATime(t *testing.T) {
 	if h, _ := held.Load().(string); !strings.Contains(h, "the reviewer reads a long prompt") {
 		t.Fatalf("the waiting call is told why: %q", h)
 	}
+	m := send(c, "main", true, 40000, nil)
+	expect("main") // the person is talking to it: it never waits
 	readDone()
-	expect("main")
-	for _, d := range []chan error{a, b, x} {
+	expect("builder")
+	for _, d := range []chan error{a, b, x, m} {
 		if err := <-d; err != nil {
 			t.Fatal(err)
 		}
@@ -350,7 +360,7 @@ func TestOneLongReadAtATime(t *testing.T) {
 // A server that says nothing of its chats keeps today's behaviour: a long
 // fresh prompt never waits for another.
 func TestLongReadsWaitOnlyOnAPlannedServer(t *testing.T) {
-	_, c := planServer(t, planCard("", ""), func(w http.ResponseWriter, r *http.Request) { okReply(w) })
+	_, c := planServer(t, plainCard(), func(w http.ResponseWriter, r *http.Request) { okReply(w) })
 	g := gateFor(c.BaseURL)
 	g.mu.Lock()
 	g.multi = true
@@ -437,7 +447,7 @@ func TestHelpersWaitForAFreeChat(t *testing.T) {
 			t.Fatalf("%s: %d helpers counted, want %d", c.card, n, c.seats)
 		}
 	}
-	_, free := planServer(t, planCard("", ""), nil)
+	_, free := planServer(t, plainCard(), nil)
 	for i := 0; i < 8; i++ {
 		ch, _ := seat(free, true)
 		if got(ch, time.Second) == nil {
@@ -651,50 +661,59 @@ func TestAPoolCutIsSentAgain(t *testing.T) {
 }
 
 // On a one-chat model the main conversation still goes beside a helper's
-// call, as it always has; with a long prompt of its own it waits only
-// until the helper's long prompt has been read, not for its whole reply.
-func TestTheMainConversationWaitsOnlyForTheRead(t *testing.T) {
-	first, rest := make(chan struct{}), make(chan struct{})
+// call, as it always has, and with a long prompt of its own it goes at
+// once too: it never waits, not even for a helper's long read. A helper's
+// call then waits while the main conversation's runs.
+func TestTheMainConversationNeverWaitsForAHelper(t *testing.T) {
+	old := Lease
+	Lease = 50 * time.Millisecond // the conversation that called last keeps the one chat for its lease
+	t.Cleanup(func() { Lease = old })
+	builderRead, mainRead := make(chan struct{}), make(chan struct{})
 	arrived := make(chan string, 8)
 	_, c := planServer(t, planCard(`{"chats":1,"context_per_chat":1048576}`, ""), func(w http.ResponseWriter, r *http.Request) {
 		s := r.Header.Get("x-session-affinity")
 		arrived <- s
 		w.Header().Set("Content-Type", "text/event-stream")
-		if s == "builder" {
+		gate := map[string]chan struct{}{"builder": builderRead, "main": mainRead}[s]
+		if gate != nil {
 			fmt.Fprint(w, ": kyro-ping\n\n")
 			w.(http.Flusher).Flush()
-			<-first
-			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hm\"}}]}\n\n")
-			w.(http.Flusher).Flush()
-			<-rest
+			<-gate
 		}
 		okReply(w)
 	})
 	var once1, once2 sync.Once
-	readDone := func() { once1.Do(func() { close(first) }) }
-	replyDone := func() { once2.Do(func() { close(rest) }) }
-	t.Cleanup(func() { readDone(); replyDone() }) // a failure never leaves the server waiting
-	b := send(c, "builder", false, 60000, nil)
-	if s := <-arrived; s != "builder" {
-		t.Fatalf("%s first", s)
+	doneBuilder := func() { once1.Do(func() { close(builderRead) }) }
+	doneMain := func() { once2.Do(func() { close(mainRead) }) }
+	t.Cleanup(func() { doneBuilder(); doneMain() }) // a failure never leaves the server waiting
+	expect := func(want string) {
+		t.Helper()
+		select {
+		case s := <-arrived:
+			if s != want {
+				t.Fatalf("%s reached the server, want %s", s, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s never reached the server", want)
+		}
 	}
+	b := send(c, "builder", false, 60000, nil)
+	expect("builder")
 	m := send(c, "main", true, 60000, nil)
+	expect("main") // beside the builder's call and its long read
+	doneBuilder()
+	if err := <-b; err != nil {
+		t.Fatal(err)
+	}
+	x := send(c, "explorer", false, 60000, nil)
 	select {
 	case s := <-arrived:
-		t.Fatalf("%s went while the builder reads its long prompt", s)
+		t.Fatalf("%s went while the main conversation's call runs on the one chat", s)
 	case <-time.After(150 * time.Millisecond):
 	}
-	readDone()
-	select {
-	case s := <-arrived:
-		if s != "main" {
-			t.Fatalf("%s went", s)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("the main conversation goes once the builder's prompt is read")
-	}
-	replyDone()
-	for _, d := range []chan error{b, m} {
+	doneMain()
+	expect("explorer")
+	for _, d := range []chan error{m, x} {
 		if err := <-d; err != nil {
 			t.Fatal(err)
 		}

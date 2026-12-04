@@ -164,9 +164,14 @@ func windowOf(reported, limit int) int {
 	return w
 }
 
-// compactAt is the context size at which Kyro compacts.
+// compactAt is the context size at which Kyro compacts. On a model whose
+// window comes from its card it is where the next request and the room
+// kept for its reply would pass 90% of the window.
 func (a *Agent) compactAt() int {
 	w := a.window()
+	if a.fromCard() {
+		return w*cardShare/10 - cardReplyRoom(w)
+	}
 	reserve := reserveTokens
 	if w < 65536 {
 		reserve = w / 4
@@ -548,12 +553,7 @@ type ContextReport struct {
 // Context reports what fills the context window.
 func (a *Agent) Context() ContextReport {
 	msgs := a.Messages()
-	r := ContextReport{Window: a.window()}
-	reserve := reserveTokens
-	if r.Window < 65536 {
-		reserve = r.Window / 4
-	}
-	r.CompactAt = r.Window - reserve
+	r := ContextReport{Window: a.window(), CompactAt: a.compactAt()}
 	r.System = estTokens(len(a.cfg.System) + a.toolChars())
 	type item struct {
 		name string
@@ -717,12 +717,13 @@ func (a *Agent) summaryCall(ctx context.Context, msgs, part []provider.Message, 
 			Model:     m.Info.ID,
 			Messages:  append(append([]provider.Message{{Role: "system", Content: system}}, shownTo(m.Info, msgs)...), provider.Message{Role: "user", Content: ask}),
 			Tools:     a.toolDefs(),
-			MaxTokens: a.maxTokens(),
+			MaxTokens: a.replyCap(a.estimate() + estTokens(len(ask))),
 			Effort:    same,
 			Toggles:   a.toggles(m),
 			Session:   a.affinity(), // the conversation, read from its cache
 			Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.priority(),
 		}
+		a.watchWaits(&req)
 		res, err := m.Client.Stream(ctx, req, prog)
 		a.logUsage(what, req.Effort, res)
 		switch {
@@ -750,15 +751,20 @@ func (a *Agent) summaryCall(ctx context.Context, msgs, part []provider.Message, 
 	}
 	a.mu.Unlock()
 	flat := fitTokens(flatten(part), budget)
+	flatChars := len(system) + len(flatAsk)
+	for _, fm := range flat {
+		flatChars += msgChars(fm)
+	}
 	req := provider.Request{
 		Model:     m.Info.ID,
 		Messages:  append(append([]provider.Message{{Role: "system", Content: system}}, flat...), provider.Message{Role: "user", Content: flatAsk}),
-		MaxTokens: a.maxTokens(),
+		MaxTokens: a.replyCap(estTokens(flatChars)),
 		Effort:    same,
 		Toggles:   a.toggles(m),
 		Session:   a.affinity(), // the conversation starts again from its summary
 		Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.priority(),
 	}
+	a.watchWaits(&req)
 	res, err := m.Client.Stream(ctx, req, a.compactProgress(estTokens(len(system))+budget))
 	a.logUsage(what, req.Effort, res)
 	return res, err

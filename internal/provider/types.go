@@ -150,6 +150,10 @@ type Request struct {
 	Toggles map[string]bool
 	// OnRetry is told before each new try after a drop (may be nil).
 	OnRetry func(Retry)
+	// OnPaused is told when the pause before that try ends, or is cut short
+	// because the call was stopped, with how long it really lasted (may be
+	// nil).
+	OnPaused func(r Retry, slept time.Duration)
 	// OnAlive is told when the server shows it is there before the first
 	// token: "headers" when the answer's headers arrive, "ping" for each
 	// keep-alive line (may be nil).
@@ -204,6 +208,9 @@ type Retry struct {
 	// EngineDown: the server said its engine is down (a 503 with the code
 	// engine_unavailable, see APIError.EngineDown).
 	EngineDown bool
+	// Asked: the server asked for the wait (a 503 or 529 with retry-after
+	// or x-should-retry: true, see ServerAsks).
+	Asked bool
 }
 
 // Delta is a streamed piece of the reply.
