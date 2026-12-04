@@ -70,7 +70,7 @@ func TestSwitchChipsOnTheStatusBar(t *testing.T) {
 			if got := strings.Contains(bar, " ▲ UNCENSORED "); got != !st.filters {
 				t.Errorf("%d %+v: uncensored chip %v: %q", w, st, got, bar)
 			}
-			if gauge := strings.Contains(bar, "━"); gauge != (w == 80) {
+			if gauge := strings.Contains(bar, ctxBlock); gauge != (w == 80) {
 				t.Errorf("%d %+v: gauge %v: %q", w, st, gauge, bar)
 			}
 			if !strings.Contains(bar, "ASK") || ansi.StringWidth(raw) > w-1 {
@@ -114,7 +114,7 @@ func TestSwitchChipsWithoutTheSidebar(t *testing.T) {
 		setSwitches(m, true, false)
 		bar := ansi.Strip(m.statusBar())
 		first := strings.SplitN(bar, "\n", 2)[0]
-		g, u, f := strings.Index(first, "━"), strings.Index(first, " ULTRACODE "), strings.Index(first, "UNCENSORED")
+		g, u, f := strings.Index(first, ctxBlock), strings.Index(first, " ULTRACODE "), strings.Index(first, "UNCENSORED")
 		if g < 0 || u < g || f < u {
 			t.Errorf("%d full %v: the gauge, then the chips: %q", sz.w, sz.full, bar)
 		}
@@ -122,7 +122,7 @@ func TestSwitchChipsWithoutTheSidebar(t *testing.T) {
 	// Beside a sidebar with no room for the context, the gauge stays too.
 	m := switchScene(t, 160, 45, consoleInfo("kyro", true, true))
 	m.sideNoCtx = true
-	if bar := ansi.Strip(m.statusBar()); !strings.Contains(bar, "━") {
+	if bar := ansi.Strip(m.statusBar()); !strings.Contains(bar, ctxBlock) {
 		t.Fatalf("no gauge with the context left out of the sidebar: %q", bar)
 	}
 }
@@ -135,7 +135,7 @@ func TestCrowdedSidebarKeepsTheGauge(t *testing.T) {
 	if !m.sideNoCtx {
 		t.Skip("the sidebar had room for the context at this height")
 	}
-	if bar := ansi.Strip(m.statusBar()); !strings.Contains(bar, "━") {
+	if bar := ansi.Strip(m.statusBar()); !strings.Contains(bar, ctxBlock) {
 		t.Fatalf("no gauge: %q", bar)
 	}
 	m.Update(teaSize(160, 60))

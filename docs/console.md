@@ -25,7 +25,7 @@ The status bar shows a switch only when it differs from normal:
 
 Click a chip in the full window to turn that option off: Ultracode goes off, the filter comes back on.
 
-Beside the sidebar the status bar no longer shows the context gauge, as the sidebar shows it. In a narrow window, or the classic screen, where there is no sidebar, the gauge stays.
+The context shows as a meter in the sidebar: what is used and the window, then blocks that shade from blue through cyan and amber to red on the way to the point where Kyro compacts, a white tick at that point, the percentage, and how much is left until compaction. Beside the sidebar the status bar leaves it out; in a narrow window, or on the classic screen, where there is no sidebar, the status bar shows the meter and the room left.
 
 ## One model loaded at a time
 

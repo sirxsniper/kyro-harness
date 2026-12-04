@@ -69,7 +69,7 @@ func TestStatusBarLeavesOutWhatTheHeaderShows(t *testing.T) {
 	if strings.Contains(rows[0], "qwen3.8") || strings.Contains(rows[1], "reasoning") {
 		t.Fatalf("the bar says them again:\n%s", strings.Join(rows, "\n"))
 	}
-	if !strings.Contains(rows[0], "ASK  ━") || !strings.Contains(rows[0], "22k / 1.0M") || !strings.Contains(rows[1], "last reply 313.4 tok/s") {
+	if !strings.Contains(rows[0], "ASK  "+ctxBlock) || !strings.Contains(rows[0], "22k / 1.0M") || !strings.Contains(rows[1], "last reply 313.4 tok/s") {
 		t.Fatalf("the bar keeps the pill, the gauge and the speed:\n%s", strings.Join(rows, "\n"))
 	}
 

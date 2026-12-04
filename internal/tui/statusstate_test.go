@@ -51,7 +51,7 @@ func TestStatusBarGaugeStaysInOneColumn(t *testing.T) {
 	m := frameScene(t, 160, 45, t.TempDir())
 	col := func() (int, string) {
 		bar := ansi.Strip(m.statusBar())
-		i := strings.Index(bar, "━")
+		i := strings.Index(bar, ctxBlock)
 		if i < 0 {
 			t.Fatalf("no gauge: %q", bar)
 		}
@@ -69,7 +69,7 @@ func TestStatusBarGaugeStaysInOneColumn(t *testing.T) {
 		m.sideNoCtx = noRoom
 		m.running, m.thinking, m.ask, m.stats.LiveTPS, m.stats.CtxUsed = false, false, nil, 0, 21_600
 		bar := ansi.Strip(m.statusBar())
-		if strings.Contains(bar, "━") != noRoom {
+		if strings.Contains(bar, ctxBlock) != noRoom {
 			t.Fatalf("no room for the context in the sidebar %v: %q", noRoom, bar)
 		}
 		want := 0
@@ -118,25 +118,58 @@ func TestStatusBarGaugeStaysInOneColumn(t *testing.T) {
 	}
 }
 
-// The sidebar's context gauge has the status bar's colours: the accent
-// below 60 %, then amber, then red from 85 %.
-func TestContextGaugesShareTheirColours(t *testing.T) {
+// The context meter is blocks coloured on the way to the compaction point,
+// Kyro's blue first and red past it, with one tick at the point and none
+// where Kyro never compacts; it is as wide whatever it holds, the sidebar
+// draws this same meter, and the line under it says the room left.
+func TestContextMeter(t *testing.T) {
 	withProfile(t, termenv.TrueColor, true)
-	m := frameScene(t, 160, 45, t.TempDir())
-	for _, sc := range []struct {
-		used int
-		hex  string
-	}{{21_600, "#7FA5FF"}, {700_000, "#F5B547"}, {950_000, "#FF6B5E"}} {
-		m.stats.CtxUsed = sc.used
-		side := ""
-		for _, l := range m.sideSession(41) {
-			if strings.Contains(ansi.Strip(l), "Context") {
-				side = l
-			}
+	const window, at = 1_000_000, 900_000
+	for _, used := range []int{0, 21_600, 450_000, 899_000, 950_000, window} {
+		bar := ctxMeter(used, window, at, 36)
+		if w := ansi.StringWidth(bar); w != 36 {
+			t.Fatalf("%d used: %d wide", used, w)
 		}
-		bar := ctxBar(sc.used, m.stats.CtxMax, 0, 12)
-		if !hasRGB(side, sc.hex) || !hasRGB(bar, sc.hex) {
-			t.Fatalf("%d used: the sidebar %q and the status bar %q are both %s", sc.used, side, bar, sc.hex)
+		plain := []rune(ansi.Strip(bar))
+		if string(plain[28]) != "┃" || strings.Count(string(plain), "┃") != 1 {
+			t.Fatalf("%d used: the tick is not alone at the compaction point: %q", used, string(plain))
+		}
+	}
+	if strings.Contains(ansi.Strip(ctxMeter(500_000, window, 0, 36)), "┃") {
+		t.Fatal("a tick where Kyro never compacts")
+	}
+	if bar := ctxMeter(21_600, window, at, 36); !hasRGB(bar, "#7FA5FF") {
+		t.Fatalf("the first block is Kyro's blue: %q", bar)
+	}
+	if bar := ctxMeter(950_000, window, at, 36); !hasRGB(bar, "#FF6B5E") {
+		t.Fatalf("past the point the blocks are red: %q", bar)
+	}
+	m := frameScene(t, 160, 45, t.TempDir())
+	m.stats.CtxMax, m.stats.CompactAt, m.stats.CtxUsed = window, at, 450_000
+	var meter, left bool
+	for _, l := range m.sideSession(41) {
+		meter = meter || l == ctxMeter(m.ctxUsed(), window, at, 41)
+		left = left || strings.Contains(ansi.Strip(l), kTokens(at-m.ctxUsed())+" left until compaction")
+	}
+	if !meter || !left {
+		t.Fatalf("the sidebar's meter %v and room left %v", meter, left)
+	}
+	for _, c := range []struct {
+		used, at int
+		want     string
+	}{{950_000, at, "compacts at its next step"}, {100_000, 0, "900k left of the window"}, {600_000, at, "300k left until compaction"}} {
+		if got := ansi.Strip(ctxLeftText(c.used, window, c.at)); got != c.want {
+			t.Errorf("%d used: %q, want %q", c.used, got, c.want)
+		}
+	}
+	// With 16 colours each stretch has its stop's own colour.
+	withProfile(t, termenv.ANSI, true)
+	for _, c := range []struct {
+		t    float64
+		want lipgloss.TerminalColor
+	}{{0.1, cAccent}, {0.6, cCyan}, {0.8, cWarn}, {0.99, cBad}} {
+		if got := ctxShade(c.t); got != c.want {
+			t.Errorf("16 colours at %.2f: %v", c.t, got)
 		}
 	}
 	// The load meters keep their own rule.

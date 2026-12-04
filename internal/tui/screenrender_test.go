@@ -65,7 +65,7 @@ func TestRenderScreens(t *testing.T) {
 		m.running, m.agentTurn, m.started, m.turnStart = true, true, now.Add(-6*time.Minute-37*time.Second), now
 		m.mainTool = "workflow"
 		m.stats.Model, m.stats.Stage, m.stats.LiveTPS = "kyro", "waiting", 160.6
-		m.stats.CtxUsed, m.stats.CtxMax = 376_000, 1_048_576
+		m.stats.CtxUsed, m.stats.CtxMax, m.stats.CompactAt = 376_000, 1_048_576, 943_718
 		m.setSuggest("build the html game now, milestone M0 to M2")
 		// The zombie at the end of a task and of the input, rows nothing is
 		// drawn after, and later of a queued message.

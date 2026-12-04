@@ -561,7 +561,7 @@ func TestGoalChipBeforeBranch(t *testing.T) {
 			}
 			bar := ansi.Strip(m.statusBar())
 			line := strings.Split(bar, "\n")[0]
-			if !strings.Contains(line, "◎ goal 1/3") || !full && !strings.Contains(line, "compacts at 200k") {
+			if !strings.Contains(line, "◎ goal 1/3") || !full && !strings.Contains(line, "30k left") {
 				t.Errorf("full %v, %d columns, at work:\n%s", full, w, bar)
 			}
 			for _, l := range strings.Split(m.statusBar(), "\n") {

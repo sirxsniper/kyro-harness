@@ -8,7 +8,6 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
@@ -443,15 +442,11 @@ func (m *model) sideSession(inner int) []string {
 	lines := []string{sideTitle("SESSION", span(time.Since(m.sessStart)), inner)}
 	label := func(s string) string { return sDim.Render(fmt.Sprintf("%-9s", s)) }
 	if st.CtxMax > 0 {
-		pct := 100 * float64(used) / float64(st.CtxMax)
-		figure := kTokens(used) + " / " + kTokens(st.CtxMax)
-		cells := max(inner-9-cellWidth(figure)-2, 6)
-		on := min(int(pct/100*float64(cells)+0.5), cells)
-		if used > 0 && on == 0 {
-			on = 1
-		}
-		bar := lipgloss.NewStyle().Foreground(ctxColour(pct/100)).Render(strings.Repeat("━", on)) + sTrack.Render(strings.Repeat("━", cells-on))
-		lines = append(lines, label("Context")+bar+"  "+sWhite.Render(figure))
+		// What is used, the meter with the compaction point on it, and the
+		// room left until compaction.
+		lines = append(lines, spread(sDim.Render("Context"), sWhite.Render(kTokens(used))+sDim.Render(" / "+kTokens(st.CtxMax)), inner))
+		lines = append(lines, ctxMeter(used, st.CtxMax, st.CompactAt, inner))
+		lines = append(lines, ctxLeftText(used, st.CtxMax, st.CompactAt))
 	}
 	if h := m.a.Host(); h != nil {
 		lines = append(lines, label("Host")+sWarn.Render(h.Label()))

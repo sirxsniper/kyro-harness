@@ -13,60 +13,147 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
-// ctxColour is the colour of a context gauge filled to pct (0 to 1): the
-// accent, amber from 60 %, red from 85 %. Every context gauge has it, so
-// the sidebar's and the status bar's read as the one measure they are.
-func ctxColour(pct float64) lipgloss.TerminalColor {
-	switch {
-	case pct >= 0.85:
-		return cBad
-	case pct >= 0.60:
-		return cWarn
+// The context meter: full-height blocks, each coloured by where it sits on
+// the way to the point where Kyro compacts (Kyro's blue, cyan, amber, then
+// red at it), so the fuller the context, the more of that range shows; a
+// tick marks the point, blocks past it are a deep red, and the percentage
+// and the room left take the colour of the last block filled. With no
+// compaction the way runs to the end of the window and there is no tick.
+
+// ctxBlock is one block of the meter.
+const ctxBlock = "▊"
+
+// ctxWay is where Kyro compacts, or the window's end where it never does,
+// and whether it compacts.
+func ctxWay(window, compactAt int) (int, bool) {
+	if compactAt > 0 && compactAt < window {
+		return compactAt, true
 	}
-	return cAccent
+	return window, false
 }
 
-// ctxBar draws the context bar in its colour (ctxColour), with a mark where
-// Kyro compacts.
-func ctxBar(used, max, compactAt, cells int) string {
-	if max <= 0 || cells <= 0 {
+// ctxShade is the colour t of the way (0 to 1) to the compaction point. With
+// 16 colours each stretch has its stop's own colour.
+func ctxShade(t float64) lipgloss.TerminalColor {
+	stops := []struct {
+		at float64
+		c  lipgloss.CompleteAdaptiveColor
+	}{{0, cAccent}, {0.45, cCyan}, {0.72, cWarn}, {1, cBad}}
+	t = max(0, min(1, t))
+	if !manyColours() {
+		c := stops[0].c
+		for _, st := range stops[1:] {
+			if t >= st.at-0.05 {
+				c = st.c
+			}
+		}
+		return c
+	}
+	for i := 1; i < len(stops); i++ {
+		if t <= stops[i].at {
+			a, b := stops[i-1], stops[i]
+			return gradientColour(a.c, b.c, (t-a.at)/(b.at-a.at))
+		}
+	}
+	return cBad
+}
+
+// ctxReserve is the colour of an empty block past the compaction point.
+func ctxReserve() lipgloss.TerminalColor {
+	if !manyColours() {
+		return cFullBG
+	}
+	return profileColour(blend(hexOf(cFullBG), hexOf(cBad), 0.12))
+}
+
+// ctxHead is the colour of the last block filled, which the percentage and
+// the room left take.
+func ctxHead(used, window, compactAt int) lipgloss.TerminalColor {
+	way, _ := ctxWay(window, compactAt)
+	if used > way {
+		return cBad
+	}
+	return ctxShade(float64(used) / float64(max(way, 1)))
+}
+
+// ctxMeter draws the meter in cells cells: the blocks, then the percentage
+// in a field of five, so it is as wide whatever it holds.
+func ctxMeter(used, window, compactAt, cells int) string {
+	if window <= 0 || cells < 8 {
 		return ""
 	}
-	pct := float64(used) / float64(max)
-	fill := int(math.Round(pct * float64(cells)))
+	pct := fmt.Sprintf("%d%%", min(used*100/window, 100))
+	return ctxBlocks(used, window, compactAt, cells-5) + lipgloss.NewStyle().Foreground(ctxHead(used, window, compactAt)).Bold(true).Render(fmt.Sprintf("%5s", pct))
+}
+
+// ctxBlocks draws the meter's n blocks alone, for the status bar, where the
+// room left stands beside it instead of the percentage.
+func ctxBlocks(used, window, compactAt, n int) string {
+	if window <= 0 || n < 3 {
+		return ""
+	}
+	way, compacts := ctxWay(window, compactAt)
+	mark := -1
+	if compacts {
+		mark = min(int(math.Round(float64(way)/float64(window)*float64(n))), n-1)
+	}
+	fill := int(math.Round(float64(used) / float64(window) * float64(n)))
 	if used > 0 && fill == 0 {
 		fill = 1
 	}
-	fill = min(fill, cells)
-	col := ctxColour(pct)
-	mark := -1
-	if compactAt > 0 && compactAt < max && pct >= 0.5 {
-		mark = int(math.Round(float64(compactAt) / float64(max) * float64(cells)))
-	}
 	var b strings.Builder
-	b.WriteString(lipgloss.NewStyle().Foreground(col).Render(strings.Repeat("━", fill)))
-	for i := fill; i < cells; i++ {
-		if i == mark {
-			b.WriteString(sDim.Render("┃"))
-			continue
+	for i := 0; i < n; i++ {
+		past := mark >= 0 && i > mark
+		switch {
+		case i == mark:
+			b.WriteString(sWhite.Bold(true).Render("┃"))
+		case i < fill && past:
+			b.WriteString(sBad.Render(ctxBlock))
+		case i < fill:
+			at := float64(i) / float64(max(n-1, 1))
+			if mark > 0 {
+				at = float64(i) / float64(mark)
+			}
+			b.WriteString(lipgloss.NewStyle().Foreground(ctxShade(at)).Render(ctxBlock))
+		case past:
+			b.WriteString(lipgloss.NewStyle().Foreground(ctxReserve()).Render(ctxBlock))
+		default:
+			b.WriteString(sTrack.Render(ctxBlock))
 		}
-		b.WriteString(sTrack.Render("━"))
 	}
 	return b.String()
 }
 
-// usedColour picks the colour of the context figure.
-func usedColour(used, max int) lipgloss.Style {
-	if max <= 0 {
-		return sWhite
+// ctxLeftText is the room left in words: "280k left until compaction",
+// "compacts at its next step" once past the point, or "900k left of the
+// window" where Kyro never compacts.
+func ctxLeftText(used, window, compactAt int) string {
+	way, compacts := ctxWay(window, compactAt)
+	left := way - used
+	head := lipgloss.NewStyle().Foreground(ctxHead(used, window, compactAt)).Bold(true)
+	switch {
+	case compacts && left <= 0:
+		return sBad.Bold(true).Render("compacts at its next step")
+	case compacts:
+		return head.Render(kTokens(left)) + sDim.Render(" left until compaction")
 	}
-	switch p := float64(used) / float64(max); {
-	case p >= 0.85:
-		return sBad
-	case p >= 0.60:
-		return sWarn
+	return head.Render(kTokens(max(left, 0))) + sDim.Render(" left of the window")
+}
+
+// ctxShort is the room left in a few words, for the status bar.
+func ctxShort(used, window, compactAt int) string {
+	way, compacts := ctxWay(window, compactAt)
+	if left := way - used; !compacts || left > 0 {
+		return lipgloss.NewStyle().Foreground(ctxHead(used, window, compactAt)).Render(kTokens(max(left, 0)) + " left")
 	}
-	return sWhite
+	return sBad.Bold(true).Render("compacting")
+}
+
+// ctxField is ctxShort in a field as wide as its widest ("1000k left"), so
+// what follows it keeps its column as the context grows.
+func ctxField(used, window, compactAt int) string {
+	c := ctxShort(used, window, compactAt)
+	return c + strings.Repeat(" ", max(len("1000k left")-cellWidth(c), 0))
 }
 
 func chip(text string, fg, bg lipgloss.TerminalColor) string {
@@ -215,9 +302,6 @@ func (m *model) statusBar() string {
 		branch = sDim.Render("⎇ " + br)
 	}
 	checks := m.checksChip(s)
-	pct := func() string {
-		return usedColour(s.CtxUsed, s.CtxMax).Render(fmt.Sprintf("%d%%", s.CtxUsed*100/s.CtxMax))
-	}
 
 	// speed: live while writing, else the last reply. Never ready while no
 	// model is there: the bar beside the sidebar names no model, so it says
@@ -280,8 +364,7 @@ func (m *model) statusBar() string {
 		if s.CtxMax > 0 && m.sideNoCtx {
 			// The sidebar had no room for the context: the gauge and its
 			// percent (in a field as wide as "100%") stay here.
-			p := pct()
-			left += ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 12) + " " + p + strings.Repeat(" ", max(4-cellWidth(p), 0)) + "  "
+			left += ctxBlocks(s.CtxUsed, s.CtxMax, s.CompactAt, 12) + " " + ctxField(s.CtxUsed, s.CtxMax, s.CompactAt) + "  "
 		}
 		if switches != "" {
 			left += switches + "   "
@@ -301,7 +384,7 @@ func (m *model) statusBar() string {
 	if m.width < 100 { // one line on a narrow terminal
 		segs := []string{lead}
 		if s.CtxMax > 0 {
-			segs[0] += gap + ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 12) + " " + pct()
+			segs[0] += gap + ctxBlocks(s.CtxUsed, s.CtxMax, s.CompactAt, 6) + " " + ctxShort(s.CtxUsed, s.CtxMax, s.CompactAt)
 		}
 		if switches != "" {
 			segs = append(segs, switches)
@@ -344,11 +427,7 @@ func (m *model) statusBar() string {
 	// line 1: mode, model, context, cache, background work, branch
 	l1 := []string{lead}
 	if s.CtxMax > 0 {
-		c := ctxBar(s.CtxUsed, s.CtxMax, s.CompactAt, 24) + " " + usedColour(s.CtxUsed, s.CtxMax).Render(kTokens(s.CtxUsed)) +
-			sDim.Render(fmt.Sprintf(" / %s  %d%%", kTokens(s.CtxMax), s.CtxUsed*100/s.CtxMax))
-		if s.CompactAt > 0 && s.CtxUsed*10 >= s.CtxMax*6 {
-			c += sDim.Render("  · compacts at " + kTokens(s.CompactAt))
-		}
+		c := ctxBlocks(s.CtxUsed, s.CtxMax, s.CompactAt, 16) + " " + sWhite.Render(kTokens(s.CtxUsed)) + sDim.Render(" / "+kTokens(s.CtxMax)+" · ") + ctxShort(s.CtxUsed, s.CtxMax, s.CompactAt)
 		l1[0] += gap + c
 	}
 	// The switches come right after the gauge, then the goal's chip, the
