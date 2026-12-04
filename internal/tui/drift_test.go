@@ -148,7 +148,8 @@ func strayIn(line string) (kind, what string) {
 			// exactly where the line was measured to. Kyro moves to a
 			// column only to put what follows where it was measured to be;
 			// a move back over what the row holds came from outside.
-			own := len(seq) > 2 && seq[1] == '[' && seq[len(seq)-1] == 'm' || seq == promptMark || seq == tea.PaintAll
+			_, picture := tea.PictureRows(seq)
+			own := len(seq) > 2 && seq[1] == '[' && seq[len(seq)-1] == 'm' || seq == promptMark || seq == tea.PaintAll || picture
 			if len(seq) > 2 && seq[1] == '[' && seq[len(seq)-1] == 'G' {
 				col, err := strconv.Atoi(seq[2 : len(seq)-1])
 				if seq == "\x1b[G" {

@@ -81,7 +81,9 @@ func (m *model) editorRead(msg editorDoneMsg) tea.Cmd {
 		return m.say("Cannot read what the editor saved: "+err.Error(), "error")
 	}
 	text := strings.TrimRight(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") // Notepad writes \r\n
+	before := m.boxState()
 	m.setInput([]rune(text), len([]rune(text)))
+	m.boxReplaced(before)
 	return nil
 }
 
@@ -222,8 +224,8 @@ var copyText = func(text string) string {
 	}.copy(text)
 }
 
-// selectHint is the mouse gesture that selects text to copy in the full
-// window, where the mouse is Kyro's.
+// selectHint is the mouse gesture that makes the terminal's own selection
+// in the full window, where a plain drag is Kyro's.
 func selectHint() string {
 	return selectHintFor(runtime.GOOS, os.Getenv("TERM_PROGRAM"), os.Getenv("LC_TERMINAL"))
 }

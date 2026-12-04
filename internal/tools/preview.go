@@ -20,12 +20,20 @@ func PreviewChange(root, tool string, args map[string]any) (diff string, added, 
 		return "", 0, 0, false, errors.New("no file_path")
 	}
 	p := Resolve(root, path)
-	rel := Rel(root, p)
+	return previewChange(tool, args, Rel(root, p), func() ([]byte, error) { return os.ReadFile(p) })
+}
+
+// previewChange is PreviewChange for the file shown as rel, which read
+// gives as it is now (fs.ErrNotExist when it is not there).
+func previewChange(tool string, args map[string]any, rel string, read func() ([]byte, error)) (diff string, added, removed int, isNew bool, err error) {
+	if p, _ := args["file_path"].(string); strings.TrimSpace(p) == "" {
+		return "", 0, 0, false, errors.New("no file_path")
+	}
 	var old, now []byte
 	switch tool {
 	case "write_file":
 		content, _ := args["content"].(string)
-		b, rerr := os.ReadFile(p)
+		b, rerr := read()
 		switch {
 		case errors.Is(rerr, fs.ErrNotExist):
 			isNew = true
@@ -38,7 +46,7 @@ func PreviewChange(root, tool string, args map[string]any) (diff string, added, 
 		if len(list) == 0 {
 			return "", 0, 0, false, errors.New("no old_string and new_string")
 		}
-		b, rerr := os.ReadFile(p)
+		b, rerr := read()
 		if len(list) == 1 && list[0].Old == "" {
 			if rerr == nil {
 				return "", 0, 0, false, fmt.Errorf("%s already exists", rel)

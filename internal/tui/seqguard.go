@@ -163,7 +163,7 @@ func (m *model) heldFirst(msg tea.Msg) tea.Cmd {
 		return nil
 	}
 	switch msg.(type) {
-	case permMsg, askMsg, turnDoneMsg, forceStopMsg, shellDoneMsg, pickerMsg, firstMsg, wakeMsg, editorDoneMsg, asideDoneMsg:
+	case permMsg, askMsg, turnDoneMsg, forceStopMsg, shellDoneMsg, pickerMsg, firstMsg, wakeMsg, editorDoneMsg, asideDoneMsg, rewindNoteMsg:
 		return m.releaseHeld(m.guard.heldID)
 	}
 	return nil

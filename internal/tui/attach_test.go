@@ -1,9 +1,12 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -192,6 +195,26 @@ func TestBuildInput(t *testing.T) {
 	plain, atts, _ := buildInput(root, "no files here, mail me@x.com")
 	if plain.Prompt != "" || len(atts) != 0 || len(plain.Images) != 0 {
 		t.Fatalf("nothing to attach: %+v", plain)
+	}
+}
+
+// A large picture attached, pasted or dropped goes scaled to 2000 pixels on
+// its long edge; the copy sent is the one kept in the history.
+func TestAttachedPicturesAreScaled(t *testing.T) {
+	root := t.TempDir()
+	var b bytes.Buffer
+	jpeg.Encode(&b, image.NewRGBA(image.Rect(0, 0, 1800, 3600)), nil)
+	os.WriteFile(filepath.Join(root, "photo.jpg"), b.Bytes(), 0o644)
+	in, atts, _ := buildInput(root, "look at @photo.jpg")
+	if len(in.Images) != 1 || len(atts) != 1 || in.Images[0].MIME != "image/jpeg" {
+		t.Fatalf("images: %+v", in.Images)
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(in.Images[0].Data))
+	if err != nil || format != "jpeg" || cfg.Width != 1000 || cfg.Height != 2000 {
+		t.Fatalf("sent %d×%d %s (%v), want 1000×2000 jpeg", cfg.Width, cfg.Height, format, err)
+	}
+	if atts[0].size != int64(len(in.Images[0].Data)) {
+		t.Fatalf("the size shown is not the size sent: %d", atts[0].size)
 	}
 }
 

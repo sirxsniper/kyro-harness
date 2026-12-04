@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -144,6 +145,7 @@ func (a *Agent) DefaultEffort() string { return a.Model().Info.DefaultEffort }
 // Config sets up an agent.
 type Config struct {
 	Root           string
+	Host           *tools.Host // the machine the tools work on (--host), connected; nil for this one
 	Main           Model
 	Vision         *Model // used when the main model cannot see images
 	Subagent       *Model // used for reviewer, critic and explorer; defaults to Main
@@ -205,6 +207,9 @@ type Config struct {
 	// Options gives the toggles the user chose for a server's models, by
 	// the control's name (nil: the models' defaults, as for a bench run).
 	Options func(server string) map[string]bool
+	// Codemode lists the codemode tool, which runs a short script calling
+	// the read-only tools (the codemode setting, off by default).
+	Codemode bool
 }
 
 // Agent runs one conversation.
@@ -251,6 +256,8 @@ type Agent struct {
 	subLimit                 int
 	todos                    *tools.State // a subagent's own task list, never the main agent's
 
+	fileCalls map[string]string // what became of the calls to the file tools, for the summary's lists (see noteFileCall)
+
 	snapWarned      bool
 	sessionStarted  bool            // session_start hooks have run
 	hookSystem      string          // what they added to the system prompt, kept when it is rebuilt
@@ -293,6 +300,8 @@ type Agent struct {
 
 	lastState  string // the state record last written to the session log (guarded by mu)
 	resumeNote string // told to the model at the next turn after a reopened workflow (guarded by mu)
+	hostNote   string // told to the model at the next turn after host mode changed (guarded by mu)
+	turnHost   int    // the writes to hosts made before this turn
 
 	lastEnd  *turnEnd // how the main agent's last turn ended, for the goal loop (nil: none since)
 	goalMu   sync.Mutex
@@ -350,6 +359,10 @@ func New(cfg Config, ui UI) *Agent {
 		Approvals:  tools.NewApprovals(cfg.ApprovalsFile),
 		PlanReview: cfg.PlanReview,
 		Secrets:    tools.NewSecrets(),
+		Remote:     &tools.HostLink{},
+	}
+	if cfg.Host != nil {
+		a.SetHost(cfg.Host)
 	}
 	if cfg.Log != nil {
 		a.env.SessionPath = cfg.Log.Path
@@ -385,6 +398,7 @@ func New(cfg Config, ui UI) *Agent {
 	}
 	a.lastStats = Stats{Model: cfg.Main.Info.ID, Provider: cfg.Main.Provider, CtxMax: windowOf(cfg.Main.Info.Context, cfg.ContextLimit)}
 	a.SetSubagents(cfg.MaxSubagents)
+	a.setupCodemode()
 	a.logPictures()
 	return a
 }
@@ -459,14 +473,15 @@ func builtinTools(cfg Config) []tools.Tool {
 // means (the main agent, its subagents, commands), against the snapshot
 // taken before its first turn; nil when there is none.
 func (a *Agent) SessionChanges(ctx context.Context) []snapshot.Change {
+	hc, _ := a.state.HostChanges(0)
 	if a.cfg.Snap == nil || a.firstSnap == "" {
-		return nil
+		return hostChanges(hc)
 	}
 	cs, err := a.cfg.Snap.Changes(ctx, a.firstSnap)
 	if err != nil {
-		return nil
+		return hostChanges(hc)
 	}
-	return cs
+	return append(cs, hostChanges(hc)...)
 }
 
 // LanguageServers lists the language servers running now, for the screen.
@@ -514,8 +529,20 @@ func (a *Agent) Model() Model {
 	return a.cfg.Main
 }
 
-// SetEffort changes the reasoning effort.
+// SetEffort changes the reasoning effort, and records it in the session log.
 func (a *Agent) SetEffort(e string) {
+	a.mu.Lock()
+	changed := a.cfg.Effort != e
+	a.cfg.Effort = e
+	a.mu.Unlock()
+	if changed && a.sub == "" {
+		a.cfg.Log.Effort(e) // a reopened session goes on at it
+	}
+}
+
+// RestoreEffort sets the reasoning level a reopened session recorded,
+// without recording it again.
+func (a *Agent) RestoreEffort(e string) {
 	a.mu.Lock()
 	a.cfg.Effort = e
 	a.mu.Unlock()
@@ -1185,6 +1212,10 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		if note := a.takeResumeNote(); note != "" {
 			appendNote(&msg, noteBlock([]string{note}))
 		}
+		if note := a.takeHostNote(); note != "" {
+			appendNote(&msg, noteBlock([]string{note}))
+		}
+		_, a.turnHost = a.state.HostChanges(1 << 30)
 	}
 	if a.sub == "" {
 		// Background work that ended while no turn ran is told first.
@@ -1468,7 +1499,10 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			a.ui.Event(a.endEvent(true))
 			return nil
 		}
-		// Tool calls run in order; several agent calls in one reply run side
+		// Tool calls run in order, with two exceptions. Calls next to each
+		// other that only look (read, search, fetch, picture) and need no
+		// approval run side by side, up to maxSideBySide at once; any other
+		// call ends such a group. Several agent calls in one reply run side
 		// by side, up to the subagent limit, but builders one after another:
 		// one builder at a time works on a step, and the check for that is
 		// made before each starts. Results keep the call order, which Qwen's
@@ -1479,14 +1513,22 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		// anything else is done: only ask_user runs in that step.
 		asks := a.sub == "" && a.env.Ask != nil && asksInReply(res.Content)
 		var wg sync.WaitGroup
-		for i, tc := range res.ToolCalls {
+		for i := 0; i < len(res.ToolCalls); i++ {
+			tc := res.ToolCalls[i]
 			if ctx.Err() != nil {
-				outs[i] = provider.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: "Not run: the user stopped you."}
+				outs[i] = provider.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: stoppedNote}
 				continue
 			}
 			if asks && tc.Function.Name != "ask_user" {
 				outs[i] = provider.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: typedQuestion}
 				continue
+			}
+			if !asks {
+				if n := a.lookingCalls(res.ToolCalls[i:]); n > 1 {
+					a.runSideBySide(ctx, res.ToolCalls[i:i+n], outs[i:i+n], imgs[i:i+n])
+					i += n - 1
+					continue
+				}
 			}
 			if tc.Function.Name == "agent" && a.sub == "" && a.Subagents() > 1 && callRole(tc) != "builder" {
 				wg.Add(1)
@@ -1942,6 +1984,10 @@ func (a *Agent) endEvent(evidence bool) Event {
 		}
 		cancel()
 	}
+	if a.sub == "" {
+		hc, _ := a.state.HostChanges(a.turnHost)
+		e.Changed = append(e.Changed, hostChanges(hc)...)
+	}
 	return e
 }
 
@@ -2036,7 +2082,51 @@ func (a *Agent) toolDefs() []provider.ToolDef {
 
 // execTool runs one tool call and puts its result message in out.
 func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provider.Message) []tools.Image {
+	p := a.prepTool(ctx, tc, out, a.ui)
+	if p == nil {
+		return nil
+	}
+	p.run(ctx)
+	return a.finishTool(ctx, p)
+}
+
+// pendingCall is a tool call that passed its checks, ready to run, and
+// then its result.
+type pendingCall struct {
+	name, summary string
+	args          map[string]any
+	tool          tools.Tool
+	env           *tools.Env
+	reply         func(string)
+	wfBefore      time.Time
+	res           tools.Result
+	took          time.Duration
+	tc            provider.ToolCall // the call, and where its result message goes
+	out           *provider.Message
+}
+
+// run runs the call's tool. It touches nothing of the agent's, so calls
+// that change nothing can run side by side.
+func (p *pendingCall) run(ctx context.Context) {
+	start := time.Now()
+	p.res = p.tool.Run(ctx, p.env, p.args)
+	p.took = time.Since(start)
+}
+
+// prepTool makes one tool call's checks, and asks the user where they
+// must approve it; the screen's events go to ui. It returns the call ready
+// to run, or nil when its result message is already in out.
+func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provider.Message, ui UI) (p *pendingCall) {
 	name := tc.Function.Name
+	if fileListTools[a.fileTool(name)] != "" {
+		// A call that ends here (refused, not approved) read and changed
+		// nothing; one that runs is noted once its result is in.
+		defer func() {
+			if p == nil {
+				a.noteFileCall(tc, out.Content, "")
+			}
+		}()
+	}
 	reply := func(content string) {
 		*out = provider.Message{Role: "tool", ToolCallID: tc.ID, Name: name, Content: ownOutput(content)}
 	}
@@ -2052,7 +2142,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 					text = fmt.Sprintf("The arguments were not valid JSON (%v), so the call was not run. Send it again with a JSON object. What came: %s", err, invalidInput(tc.Function.Arguments))
 				}
 				reply(text)
-				a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "arguments were not valid JSON", IsError: true, Sub: a.sub})
+				ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "arguments were not valid JSON", IsError: true, Sub: a.sub})
 				return nil
 			}
 			args, repaired = fixed, true
@@ -2065,7 +2155,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		real, inner, err := unwrapMCPCall(args)
 		if err != nil {
 			reply(err.Error())
-			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "no tool named", IsError: true, Sub: a.sub})
+			ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "no tool named", IsError: true, Sub: a.sub})
 			return nil
 		}
 		name, args = real, inner
@@ -2080,10 +2170,10 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	if ok && fitArgs(args, tool.Schema(), a.Model().Client.TextCalls()) {
 		repaired = true
 	}
-	a.scratchArgs(args)
+	a.scratchArgs(name, args)
 	if msg := a.guessedScratch(name, args); msg != "" {
 		reply(msg)
-		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "not the scratch folder", IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "not the scratch folder", IsError: true, Sub: a.sub})
 		return nil
 	}
 	if repaired {
@@ -2091,31 +2181,31 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	}
 	if ok && !a.mayUse(name) && a.sub != "" {
 		reply(fmt.Sprintf("%s is not one of your tools as the %s. Yours: %s.", name, a.sub, strings.Join(a.ownTools(), ", ")))
-		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "not one of its tools", IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "not one of its tools", IsError: true, Sub: a.sub})
 		return nil
 	}
 	if !ok || !a.mayUse(name) {
 		reply(fmt.Sprintf("There is no tool named %q here. Use one of the tools listed.", name))
-		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "unknown tool", IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "unknown tool", IsError: true, Sub: a.sub})
 		return nil
 	}
 	summary := SummariseIn(a.cfg.Root, name, args)
 	if a.turnTools != nil && !a.turnTools[name] {
 		reply(toolRefusal(a.turnCmd, name, a.turnTools))
-		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
 		return nil
 	}
 	if name == "verify" && a.turnCmd == "plan" && args["checks"] != nil {
 		// Planning only looks: the project's own checks show where things stand.
 		reply("Refused: in /plan, verify runs the project's own checks only; call it with no checks. The plan's checks run in the build.")
-		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
 		return nil
 	}
 	if (name == "write_file" || name == "edit") && len(a.turnWrite) > 0 {
 		rel := relPath(a.cfg.Root, tools.Resolve(a.cfg.Root, fmt.Sprint(args["file_path"])))
 		if !pathMatches(a.turnWrite, rel) {
 			reply(fmt.Sprintf("Refused: /%s may write only %s; %s is not one of them. Change no other file here.", a.turnCmd, orList(a.turnWrite), rel))
-			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
+			ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
 			return nil
 		}
 	}
@@ -2124,7 +2214,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		// only the first: "git status; python3 x.py" is not git.
 		if ok, bad := permission.OnlyPrograms(fmt.Sprint(args["command"]), a.turnShell); !ok {
 			reply(shellRefusal(a.turnShell, bad))
-			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
+			ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
 			return nil
 		}
 	}
@@ -2134,7 +2224,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		// line no one can read as one, and the model only has to send the
 		// command alone.
 		reply(msg)
-		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "a check given with words", IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "a check given with words", IsError: true, Sub: a.sub})
 		return nil
 	}
 	a.perm.RLock()
@@ -2142,29 +2232,33 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	a.perm.RUnlock()
 	if msg, why := a.projectWriteRefusal(name, v); msg != "" {
 		reply(msg)
-		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: why, IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: why, IsError: true, Sub: a.sub})
 		return nil
 	}
-	if v.Decision != permission.Deny && a.hookBlocked(ctx, name, summary, args, reply) {
+	if v.Decision != permission.Deny && a.hookBlocked(ctx, ui, name, summary, args, reply) {
 		return nil
 	}
 	switch v.Decision {
 	case permission.Deny:
 		reply(fmt.Sprintf("Blocked: this %s (%s). It is never allowed; do not try another way.", v.Reason, v.Detail))
-		a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "blocked: " + v.Reason, IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "blocked: " + v.Reason, IsError: true, Sub: a.sub})
 		a.cfg.Log.Event("blocked", map[string]any{"tool": name, "args": args, "reason": v.Reason})
 		return nil
 	case permission.AskUser:
 		if a.cfg.Headless {
 			reply(fmt.Sprintf("Not run: this %s and needs the user's approval, which headless mode cannot give. Say what you would run instead.", v.Reason))
-			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "needs approval: " + v.Reason, IsError: true, Sub: a.sub})
+			ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "needs approval: " + v.Reason, IsError: true, Sub: a.sub})
 			return nil
 		}
 		a.perm.RLock()
 		remember, rememberLabel := a.checker.Remember(name, args)
 		a.perm.RUnlock()
 		asked := time.Now()
-		ans := a.ui.Permission(ctx, PermissionRequest{Tool: name, Summary: summary, Args: args, Verdict: v, Sub: a.sub, Remember: rememberLabel})
+		req := PermissionRequest{Tool: name, Summary: summary, Args: args, Verdict: v, Sub: a.sub, Remember: rememberLabel}
+		if h := a.env.Remote.Get(); h != nil && (name == "write_file" || name == "edit") {
+			req.Preview = hostPreview(ctx, h, name, args)
+		}
+		ans := ui.Permission(ctx, req)
 		a.cfg.Log.Event("permission", map[string]any{"tool": name, "args": args, "allow": ans.Allow, "always": ans.Always, "reason": v.Reason,
 			"category": string(v.Category), "detail": v.Detail, "sub": a.sub, "wait_ms": time.Since(asked).Milliseconds()})
 		if !ans.Allow {
@@ -2173,7 +2267,7 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 				msg += " They said: " + ans.Reason
 			}
 			reply(msg + " " + tools.NoWayAround)
-			a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "declined", IsError: true, Sub: a.sub})
+			ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "declined", IsError: true, Sub: a.sub})
 			return nil
 		}
 		if ans.Always {
@@ -2183,19 +2277,18 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 			a.perm.Unlock()
 			for _, p := range remember {
 				if err := config.AddProjectAllow(a.cfg.Root, p); err != nil {
-					a.ui.Event(Event{Kind: EvNotice, Text: "Could not save the rule: " + err.Error(), Level: "warn"})
+					ui.Event(Event{Kind: EvNotice, Text: "Could not save the rule: " + err.Error(), Level: "warn"})
 					break
 				}
 			}
-			a.ui.Event(Event{Kind: EvNotice, Level: "ok", Sub: a.sub, Text: "Kyro will not ask again for " + rememberLabel + " in this project. /settings → Permission rules to undo it."})
+			ui.Event(Event{Kind: EvNotice, Level: "ok", Sub: a.sub, Text: "Kyro will not ask again for " + rememberLabel + " in this project. /settings → Permission rules to undo it."})
 		}
 	}
 
-	a.ui.Event(Event{Kind: EvToolStart, Tool: name, Summary: summary, ModelSummary: summariseTold(a.cfg.Root, name, args), Sub: a.sub})
+	ui.Event(Event{Kind: EvToolStart, Tool: name, Summary: summary, ModelSummary: summariseTold(a.cfg.Root, name, args), Sub: a.sub})
 	if waitsOnOthers[name] {
 		a.turnDone() // the agents or the person it waits for need the server now
 	}
-	start := time.Now()
 	if name == "write_file" || name == "edit" {
 		// The model read a file holding a typed password as its name: what
 		// it writes back gets the password, never the name.
@@ -2220,7 +2313,20 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 	if name == "workflow" {
 		wfBefore = workflowStart(env.State)
 	}
-	res := tool.Run(ctx, env, args)
+	return &pendingCall{name: name, summary: summary, args: args, tool: tool, env: env, reply: reply, wfBefore: wfBefore, tc: tc, out: out}
+}
+
+// finishTool takes a call's result, once it has run, to the model and the
+// screen, and returns its pictures.
+func (a *Agent) finishTool(ctx context.Context, p *pendingCall) []tools.Image {
+	name, summary, args, env, reply, wfBefore, res := p.name, p.summary, p.args, p.env, p.reply, p.wfBefore, p.res
+	if fileListTools[a.fileTool(name)] != "" {
+		fileDone := "" // the file a file tool read or changed, once it worked
+		if fileListTools[name] != "" && !res.IsError && !isFolder(a.cfg.Root, args) {
+			fileDone = a.filePathOf(args)
+		}
+		defer func() { a.noteFileCall(p.tc, p.out.Content, fileDone) }()
+	}
 	// Only a workflow that started now: start on the plan it is building
 	// already leaves it going as it was.
 	started := name == "workflow" && !res.IsError && fmt.Sprint(args["action"]) == "start" && !workflowStart(env.State).Equal(wfBefore)
@@ -2272,8 +2378,8 @@ func (a *Agent) execTool(ctx context.Context, tc provider.ToolCall, out *provide
 		}
 		disp = firstLine(said, n)
 	}
-	a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: disp, Diff: res.Diff, Output: output, IsError: res.IsError, Sub: a.sub})
-	ev := map[string]any{"tool": name, "ms": time.Since(start).Milliseconds(), "error": res.IsError}
+	a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: disp, Diff: res.Diff, Output: output, IsError: res.IsError, Sub: a.sub, Link: res.Link, Images: res.Images})
+	ev := map[string]any{"tool": name, "ms": p.took.Milliseconds(), "error": res.IsError}
 	if a.sub != "" {
 		// A subagent's calls are not in the conversation: keep what each one
 		// did, so its work can be checked afterwards.
@@ -2602,6 +2708,12 @@ func (a *Agent) child(role string, ui UI) *Agent {
 			pending += "[Kyro] Today's date is " + today + "."
 		}
 	}
+	if h := a.env.Remote.Get(); h != nil {
+		if pending != "" {
+			pending += "\n\n"
+		}
+		pending += hostOnNote(h)
+	}
 	switch {
 	case isCustom:
 		cfg.MaxSteps = custom.MaxSteps
@@ -2622,8 +2734,9 @@ func (a *Agent) child(role string, ui UI) *Agent {
 		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, week: a.box(),
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
-		Warm: a.env.Warm, Code: a.env.Code, Diagnose: a.env.Diagnose, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets,
+		Warm: a.env.Warm, Code: a.env.Code, Diagnose: a.env.Diagnose, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets, Remote: a.env.Remote,
 		Owner: fmt.Sprintf("%s#%d", role, childSeq.Add(1))}
+	child.env.Nested = child.scriptCall
 	if state == a.state && snap != nil && snap.Available() {
 		// It changes the main agent's files: a command of its that changes
 		// them makes the work unverified, and its verify records the files
@@ -3078,8 +3191,19 @@ var reNoTools = regexp.MustCompile(`(?i)\b(don't|do not)\s+have\b[^.\n]{0,40}\bt
 // scratchArgs turns a path written as $KYRO_TMP/name (or ${KYRO_TMP}/name)
 // into the scratch folder's real path, before it is judged or used: the
 // file tools take paths, not shell words, and a guessed folder is outside.
-func (a *Agent) scratchArgs(args map[string]any) {
-	if a.env == nil || a.env.TmpDir == "" {
+// In host mode a tool that works on the host gets the host's scratch
+// folder.
+func (a *Agent) scratchArgs(name string, args map[string]any) {
+	if a.env == nil {
+		return
+	}
+	scratch := func(rest string) string { return filepath.Join(tools.ScratchDir(a.env), rest) }
+	if h := a.env.Remote.Get(); h != nil && hostTool[name] {
+		if h.Scratch == "" {
+			return
+		}
+		scratch = func(rest string) string { return path.Join(h.Scratch, rest) }
+	} else if a.env.TmpDir == "" {
 		return
 	}
 	for _, k := range []string{"file_path", "path"} {
@@ -3089,12 +3213,15 @@ func (a *Agent) scratchArgs(args map[string]any) {
 		}
 		for _, pre := range []string{"$KYRO_TMP", "${KYRO_TMP}"} {
 			if v == pre || strings.HasPrefix(v, pre+"/") {
-				args[k] = filepath.Join(tools.ScratchDir(a.env), strings.TrimPrefix(v, pre))
+				args[k] = scratch(strings.TrimPrefix(v, pre))
 				break
 			}
 		}
 	}
 }
+
+// hostTool are the tools that work on the host in host mode.
+var hostTool = map[string]bool{"read_file": true, "write_file": true, "edit": true, "glob": true, "grep_search": true, "run_shell_command": true}
 
 // stallNotice is how long a reply may send nothing, once it has started,
 // before the working line says so; stallTick is how often it is looked at.
@@ -3105,7 +3232,7 @@ var stallNotice, stallTick = 30 * time.Second, 10 * time.Second
 // the real one at once, instead of the user being asked about a write
 // outside the project.
 func (a *Agent) guessedScratch(name string, args map[string]any) string {
-	if (name != "write_file" && name != "edit") || a.env == nil || a.env.TmpDir == "" {
+	if (name != "write_file" && name != "edit") || a.env == nil || a.env.TmpDir == "" || a.env.Remote.Get() != nil {
 		return ""
 	}
 	p, ok := args["file_path"].(string)

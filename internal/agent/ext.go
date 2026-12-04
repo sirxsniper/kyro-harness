@@ -68,18 +68,21 @@ func (a *Agent) prepareExtensions(ctx context.Context) {
 }
 
 // hookBlocked runs the pre_tool hooks; when one refuses the call it answers
-// the model with the hook's reason and reports true.
-func (a *Agent) hookBlocked(ctx context.Context, name, summary string, args map[string]any, reply func(string)) bool {
+// the model with the hook's reason and reports true. The screen's events go
+// to ui.
+func (a *Agent) hookBlocked(ctx context.Context, ui UI, name, summary string, args map[string]any, reply func(string)) bool {
 	if a.cfg.Ext == nil {
 		return false
 	}
 	out := a.cfg.Ext.Hooks.PreTool(ctx, name, args)
-	a.hookNotices(out.Notices)
+	for _, n := range out.Notices {
+		ui.Event(Event{Kind: EvNotice, Text: n, Level: "warn", Sub: a.sub})
+	}
 	if !out.Block {
 		return false
 	}
 	reply("Blocked by the user's hook: " + out.Reason + "\nDo not try to reach the same effect another way; change the approach or ask the user.")
-	a.ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "blocked by a hook: " + firstLine(out.Reason, 70), IsError: true, Sub: a.sub})
+	ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "blocked by a hook: " + firstLine(out.Reason, 70), IsError: true, Sub: a.sub})
 	a.cfg.Log.Event("hook_blocked", map[string]any{"tool": name, "args": args, "reason": out.Reason})
 	return true
 }

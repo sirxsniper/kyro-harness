@@ -57,6 +57,8 @@ func TestNewLineNoteShowsWholeInTheFrame(t *testing.T) {
 	for _, sz := range [][2]int{{160, 45}, {120, 40}, {100, 30}, {80, 24}} {
 		m := frameScene(t, sz[0], sz[1], "/home/sam/code/notes")
 		m.cmdHotkeys()
+		m.fv.follow, m.fv.top = false, 0 // the start of /hotkeys: the new-line row
+		m.dirty()
 		v := m.View()
 		noteBelow(t, v, "newline", what, note)
 		if !strings.Contains(ansi.Strip(v), "  newline        "+keys+" ") { // after the longest name, history_search
@@ -75,6 +77,8 @@ func TestNewLineNoteShowsWholeInTheFrame(t *testing.T) {
 	m := frameScene(t, 120, 40, "/home/sam/code/notes")
 	m.userKeys = map[string]string{"newline": "ctrl+shift+alt+n"}
 	m.cmdHotkeys()
+	m.fv.follow, m.fv.top = false, 0
+	m.dirty()
 	noteBelow(t, m.View(), "newline", what, note)
 }
 
@@ -88,6 +92,8 @@ func TestNewLineRowHasNoNoteOffAMac(t *testing.T) {
 		}
 		m := frameScene(t, 80, 24, "/home/sam/code/notes")
 		m.cmdHotkeys()
+		m.fv.follow, m.fv.top = false, 0
+		m.dirty()
 		v := ansi.Strip(m.View())
 		if !strings.Contains(v, keys) || !strings.Contains(v, what) || strings.Contains(v, "Option as Meta") {
 			t.Errorf("%s:\n%s", goos, v)

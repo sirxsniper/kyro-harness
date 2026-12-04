@@ -504,6 +504,11 @@ func (m *model) changeLook(r agent.PermissionRequest, width int) (string, []stri
 	rel = drawableLine(rel)
 	bold := sWarn.Bold(true)
 	diff, added, removed, isNew, err := tools.PreviewChange(m.o.Root, r.Tool, r.Args)
+	if pv := r.Preview; pv != nil {
+		// A file on a host, worked out before asking.
+		diff, added, removed, isNew, err = pv.Diff, pv.Added, pv.Removed, pv.IsNew, pv.Err
+		rel = drawableLine(pv.Path)
+	}
 	if err != nil {
 		var rows []string
 		if ch := changePreview(r.Tool, r.Args, width-2); ch != "" {

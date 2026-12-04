@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -75,6 +76,9 @@ func shellCmd(ctx context.Context, shell, command string) *exec.Cmd {
 }
 
 func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
+	if h := env.host(); h != nil {
+		return hostShell(ctx, env, h, args)
+	}
 	command := strings.TrimSpace(str(args, "command"))
 	if command == "" {
 		return errResult("command is required")
@@ -158,7 +162,14 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 	}
 
-	outText, errText := env.Secrets.Scrub(TerminalText(stdout.String())), env.Secrets.Scrub(TerminalText(stderr.String()))
+	return commandResult(ctx, env, command, code, stdout.String(), stderr.String(), took, timeout, timedOut, nulNote(nulGone))
+}
+
+// commandResult is run_shell_command's answer for a command that ran:
+// its exit code and output, cut where long, and what to do next. extra
+// goes after the output.
+func commandResult(ctx context.Context, env *Env, command string, code int, stdout, stderr string, took, timeout time.Duration, timedOut bool, extra string) Result {
+	outText, errText := env.Secrets.Scrub(TerminalText(stdout)), env.Secrets.Scrub(TerminalText(stderr))
 	so, sCut := Cap(outText, 20000)
 	se, eCut := Cap(errText, 10000)
 	var out strings.Builder
@@ -173,15 +184,19 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		f := SaveOutput(env, outText+"\n--- stderr ---\n"+errText)
 		fmt.Fprintf(&out, "[output was long; the full text is in %s]\n", f)
 	}
-	out.WriteString(nulNote(nulGone))
+	out.WriteString(extra)
+	keep := "use is_background"
+	if h := env.host(); h != nil {
+		keep = "start it on " + h.Target + " with nohup and & in the command (is_background does not work in host mode)"
+	}
 	switch {
 	case ctx.Err() != nil:
 		out.WriteString("The command was stopped because you were interrupted.\n")
 	case timedOut:
 		if timeout < 10*time.Minute {
-			fmt.Fprintf(&out, "The command timed out after %s. If it needs longer, run it again with a longer timeout (at most 600); if it is meant to keep running, use is_background.\n", timeout)
+			fmt.Fprintf(&out, "The command timed out after %s. If it needs longer, run it again with a longer timeout (at most 600); if it is meant to keep running, %s.\n", timeout, keep)
 		} else {
-			fmt.Fprintf(&out, "The command timed out after %s. If it is meant to keep running, use is_background.\n", timeout)
+			fmt.Fprintf(&out, "The command timed out after %s. If it is meant to keep running, %s.\n", timeout, keep)
 		}
 	case code != 0:
 		out.WriteString("The command failed. Read the error above and fix its cause before running it again; do not repeat it unchanged.\n")
@@ -385,9 +400,26 @@ func SaveOutput(env *Env, s string) string {
 		dir = os.TempDir()
 	}
 	os.MkdirAll(dir, 0o700)
-	f := filepath.Join(dir, fmt.Sprintf("output-%d.txt", time.Now().UnixNano()))
+	f := filepath.Join(dir, fmt.Sprintf("output-%d.txt", fileStamp()))
 	os.WriteFile(f, []byte(s), 0o600)
 	return f
+}
+
+var lastFileStamp atomic.Int64
+
+// fileStamp is the time in nanoseconds, never the same twice in this process:
+// files named by it do not clash when tools run side by side, even where
+// the clock moves in coarse steps.
+func fileStamp() int64 {
+	for {
+		last, now := lastFileStamp.Load(), time.Now().UnixNano()
+		if now <= last {
+			now = last + 1
+		}
+		if lastFileStamp.CompareAndSwap(last, now) {
+			return now
+		}
+	}
 }
 
 func firstLine(s string, n int) string {

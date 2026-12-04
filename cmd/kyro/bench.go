@@ -30,7 +30,8 @@ const benchUsage = `Usage:
 Options for run: --dir bench (the folder with tasks/ and results/),
   --work DIR (where task copies go; or KYRO_BENCH_WORK), --keep (keep the
   copies of passed tasks), --effort level, --guides off (no guidance notes,
-  to compare a run with them against one without).
+  to compare a run with them against one without), --codemode (the model
+  gets the codemode tool, to compare a run with it against one without).
 The run exits with 1 when the pass rate dropped since the previous result.
 `
 
@@ -114,6 +115,7 @@ func benchRun(args []string) error {
 	keep := fs.Bool("keep", false, "keep the copies of passed tasks")
 	effort := fs.String("effort", "", "reasoning effort (default: the setting)")
 	guides := fs.String("guides", "on", "guidance notes: on, or off to compare runs without them")
+	codemode := fs.Bool("codemode", false, "give the model the codemode tool, to compare runs with and without it")
 	if _, err := parseInterspersed(fs, args); err != nil {
 		return benchFlagError(err)
 	}
@@ -167,6 +169,7 @@ func benchRun(args []string) error {
 		WorkDir: benchWorkDir(*work), Parallel: *par, Keep: *keep, Progress: os.Stderr,
 		Redact:    []string{main.Client.BaseURL, main.Client.APIKey},
 		GuidesOff: strings.EqualFold(*guides, "off"),
+		Codemode:  *codemode,
 	})
 	if err != nil {
 		return err

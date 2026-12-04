@@ -30,6 +30,7 @@ type standardRenderer struct {
 
 	buf                bytes.Buffer
 	queuedMessageLines []string
+	pictures           []string // what frames' picture marks carried (picture.go)
 	framerate          time.Duration
 	ticker             *time.Ticker
 	done               chan struct{}
@@ -174,8 +175,10 @@ func (r *standardRenderer) flush() {
 	r.mtx.Lock()
 	defer r.mtx.Unlock()
 
+	pictures := r.framePictures()
 	if r.buf.Len() == 0 || r.buf.String() == r.lastRender && !r.paintAll {
 		// Nothing to do.
+		r.execute(pictures)
 		return
 	}
 
@@ -184,6 +187,7 @@ func (r *standardRenderer) flush() {
 	if r.syncOutput {
 		buf.WriteString(syncBegin)
 	}
+	buf.WriteString(pictures)
 
 	// PaintAll: every line is written again, from a terminal set back to
 	// the state the frames assume.
@@ -229,7 +233,9 @@ func (r *standardRenderer) flush() {
 		// Nothing that moves the cursor off its row or prints what was not
 		// measured reaches the terminal, in printed lines too.
 		for i, line := range r.queuedMessageLines {
-			r.queuedMessageLines[i] = screenLine(line)
+			if _, _, ok := pictureHead(line); !ok { // a picture is written as it is
+				r.queuedMessageLines[i] = screenLine(line)
+			}
 		}
 	}
 
@@ -239,7 +245,7 @@ func (r *standardRenderer) flush() {
 	printedRows := 0
 	if filling && flushQueuedMessages {
 		for _, line := range r.queuedMessageLines {
-			printedRows += rowsOf(line, r.width)
+			printedRows += lineRows(line, r.width, r.height)
 		}
 	}
 	if filling {
@@ -264,6 +270,10 @@ func (r *standardRenderer) flush() {
 
 		// Dump the lines we've queued up for printing.
 		for _, line := range r.queuedMessageLines {
+			if seq, rows, ok := pictureLine(line); ok {
+				buf.WriteString(pictureRows(seq, rows, r.height))
+				continue
+			}
 			if CellWidth(line) < r.width {
 				// We only erase the rest of the line when the line is shorter than
 				// the width of the terminal. When the cursor reaches the end of
@@ -422,6 +432,7 @@ func (r *standardRenderer) write(s string) {
 		r.paintAll = true
 		s = strings.ReplaceAll(s, PaintAll, "")
 	}
+	s = r.keepPictures(s)
 
 	_, _ = r.buf.WriteString(s)
 }
@@ -527,6 +538,7 @@ func (r *standardRenderer) exitAltScreen() {
 	}
 
 	r.altScreenActive = false
+	r.pictures = nil // for the alternate screen, which keeps them
 	r.execute(ansi.ResetAltScreenSaveCursorMode)
 
 	// cmd.exe and other terminals keep separate cursor states for the AltScreen

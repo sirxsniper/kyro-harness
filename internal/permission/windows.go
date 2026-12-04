@@ -74,6 +74,9 @@ func readLink(p string) (string, error) {
 // counting as a step (see spend): through links to folders, a pattern of
 // a few parts may reach millions of paths.
 func (cl *classifier) globPaths(pattern string) []string {
+	if cl.pe.remote {
+		return nil // a host's folders are not read here
+	}
 	parts := strings.Split(pattern, "/")
 	found := []string{parts[0]}
 	for i, part := range parts[1:] {

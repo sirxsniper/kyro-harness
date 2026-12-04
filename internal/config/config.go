@@ -137,6 +137,16 @@ type Settings struct {
 	// GoalTurns is how many automatic turns a goal may take before it
 	// pauses (default 20; 0: Kyro never starts one itself).
 	GoalTurns *int `json:"goal_turns,omitempty"`
+	// Codemode gives the model a tool that runs a short JavaScript script
+	// calling the read-only tools, so many reads and searches take one step
+	// (an experiment, off by default).
+	Codemode bool `json:"codemode,omitempty"`
+	// InlinePictures is whether screenshots and attached pictures show as
+	// pictures in the conversation: "auto" (the default: in terminals known
+	// to draw them), "on" or "off". PictureRows is the most rows one takes
+	// (default 12).
+	InlinePictures string `json:"inline_pictures,omitempty"`
+	PictureRows    int    `json:"picture_rows,omitempty"`
 
 	// synced is each setting as this process last read or wrote it, to
 	// tell on Save what it changed itself (nil: never loaded or saved).

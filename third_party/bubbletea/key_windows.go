@@ -381,7 +381,12 @@ func peekConsInput(con *conInputReader) ([]coninput.InputRecord, error) {
 	}
 }
 
+// buttonBits are the buttons of a mouse record's state. The high word of
+// a wheel record's state is how far the wheel turned, not a button.
+const buttonBits coninput.ButtonState = 0xFFFF
+
 func mouseEventButton(p, s coninput.ButtonState) (button MouseButton, action MouseAction) {
+	p, s = p&buttonBits, s&buttonBits
 	btn := p ^ s
 	action = MouseActionPress
 	if btn&s == 0 {

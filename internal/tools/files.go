@@ -16,6 +16,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/sirxsniper/kyro-harness/internal/picture"
 )
 
 // ---- read_file --------------------------------------------------------------
@@ -37,6 +39,9 @@ func (ReadFile) Schema() map[string]any {
 var imageExt = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 
 func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
+	if h := env.host(); h != nil {
+		return hostRead(ctx, env, h, args)
+	}
 	p := Resolve(env.Root, str(args, "file_path"))
 	fi, err := os.Stat(p)
 	if err != nil {
@@ -55,7 +60,12 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		env.State.MarkRead(p)
 		env.State.MarkLast(env.Owner, p, "read")
-		return Result{Content: fmt.Sprintf("Image %s (%d KB) attached.", Rel(env.Root, p), len(b)>>10), Images: []Image{{MIME: m, Data: b, Note: Rel(env.Root, p)}}, Display: fmt.Sprintf("%s · image", ShowPath(env.Root, p))}
+		b, scaled := picture.Fit(m, b)
+		said := fmt.Sprintf("Image %s (%d KB) attached.", Rel(env.Root, p), len(b)>>10)
+		if scaled != "" {
+			said = fmt.Sprintf("Image %s (%d KB, %s) attached.", Rel(env.Root, p), len(b)>>10, scaled)
+		}
+		return Result{Content: said, Images: []Image{{MIME: m, Data: b, Note: Rel(env.Root, p)}}, Display: fmt.Sprintf("%s · image", ShowPath(env.Root, p))}
 	}
 	if strings.ToLower(filepath.Ext(p)) == ".pdf" {
 		return readPDF(ctx, env, p, args)
@@ -80,31 +90,12 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return cannotRead(env.Root, p, err)
 	}
-	var out strings.Builder
-	line, shown, total := 0, 0, 0
-	binary := false
 	var nb *notebookScan
 	if strings.ToLower(filepath.Ext(p)) == ".ipynb" {
 		nb = &notebookScan{}
 	}
-	lr := newLineReader(f, 64<<10, nb)
-	for lr.Scan() {
-		total++
-		if line == 0 && lr.nul {
-			binary = true
-			break
-		}
-		if line >= offset && shown < limit && out.Len() < readMaxChars {
-			t := string(lr.line)
-			if len(t) > lineShow {
-				t = cutBytes(t, lineShow) + " [line cut]"
-			}
-			fmt.Fprintf(&out, "%d\t%s\n", line+1, t)
-			shown++
-		}
-		line++
-	}
-	if err := lr.Err(); err != nil {
+	text, shown, total, binary, err := numberLines(f, offset, limit, nb)
+	if err != nil {
 		return cannotRead(env.Root, p, err)
 	}
 	if binary {
@@ -118,19 +109,50 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if env.Warm != nil {
 		env.Warm(p) // likely to be edited next
 	}
+	return linesResult(ShowPath(env.Root, p), text, shown, total, offset, nb)
+}
+
+// numberLines reads r as read_file shows a text file: from line offset
+// (from 0), at most limit lines and about readMaxChars, each with its
+// number. binary is set when the first line holds a NUL byte.
+func numberLines(r io.Reader, offset, limit int, nb *notebookScan) (text string, shown, total int, binary bool, err error) {
+	var out strings.Builder
+	line := 0
+	lr := newLineReader(r, 64<<10, nb)
+	for lr.Scan() {
+		total++
+		if line == 0 && lr.nul {
+			return "", 0, total, true, nil
+		}
+		if line >= offset && shown < limit && out.Len() < readMaxChars {
+			t := string(lr.line)
+			if len(t) > lineShow {
+				t = cutBytes(t, lineShow) + " [line cut]"
+			}
+			fmt.Fprintf(&out, "%d\t%s\n", line+1, t)
+			shown++
+		}
+		line++
+	}
+	return out.String(), shown, total, false, lr.Err()
+}
+
+// linesResult is read_file's answer for the lines numberLines gave of the
+// file shown as show.
+func linesResult(show, text string, shown, total, offset int, nb *notebookScan) Result {
 	if total == 0 {
-		return Result{Content: "(empty file)", Display: ShowPath(env.Root, p) + " · empty"}
+		return Result{Content: "(empty file)", Display: show + " · empty"}
 	}
 	if offset+shown < total {
-		fmt.Fprintf(&out, "\n[showing lines %d-%d of %d; use offset to read more]\n", offset+1, offset+shown, total)
+		text += fmt.Sprintf("\n[showing lines %d-%d of %d; use offset to read more]\n", offset+1, offset+shown, total)
 	}
-	content := out.String()
+	content := text
 	if nb != nil && nb.omitted > 0 {
 		content = notebookNote + "\n\n" + content
 	}
-	display := fmt.Sprintf("%s · %d line%s", ShowPath(env.Root, p), shown, plural(shown))
+	display := fmt.Sprintf("%s · %d line%s", show, shown, plural(shown))
 	if offset > 0 || offset+shown < total {
-		display = fmt.Sprintf("%s · lines %d-%d of %d", ShowPath(env.Root, p), offset+1, offset+shown, total)
+		display = fmt.Sprintf("%s · lines %d-%d of %d", show, offset+1, offset+shown, total)
 	}
 	return Result{Content: content, Display: display}
 }
@@ -155,6 +177,9 @@ func (WriteFile) Schema() map[string]any {
 }
 
 func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
+	if h := env.host(); h != nil {
+		return hostWrite(ctx, env, h, args)
+	}
 	p := Resolve(env.Root, str(args, "file_path"))
 	real, scratch, linked := scratchPath(env, p)
 	if r, refused := scratchOnly(env, scratch); refused {
@@ -363,6 +388,9 @@ func (Edit) Schema() map[string]any {
 }
 
 func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
+	if h := env.host(); h != nil {
+		return hostEdit(ctx, env, h, args)
+	}
 	p := Resolve(env.Root, str(args, "file_path"))
 	list := EditList(args)
 	if len(list) == 0 {
@@ -397,61 +425,11 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	// where each old_string is in it exactly, once: such an edit changes only
 	// the text the model quoted. Anything looser needs the file read first.
 	read, unchanged := env.State.ReadUnchanged(p)
-	stale := ""
-	switch {
-	case !read:
-		stale = fmt.Sprintf("%s was not read with read_file, and old_string does not match it exactly: read it with read_file before editing it. Kyro tracks reads only through read_file (what cat, sed or grep printed in the shell does not count)", rel)
-	case !unchanged:
-		stale = fmt.Sprintf("%s changed since you read it; read it again before editing", rel)
+	stale := staleNote(rel, read, unchanged)
+	out, total, hows, fail := applyEdits(list, b, rel, stale)
+	if fail != nil {
+		return *fail
 	}
-	s := string(b)
-	// earlier says whether edit i missed because an earlier edit of this
-	// call changed its text: it is in the file, but no longer in s.
-	earlier := func(i int, old string) bool {
-		return i > 0 && !strings.Contains(s, old) && strings.Contains(string(b), old)
-	}
-	earlierErr := func(i int) Result {
-		return errResult("edit %d of %d: its text was changed by an earlier edit of this call. Nothing was changed.", i+1, len(list))
-	}
-	total := 0
-	var hows []string
-	for i, e := range list {
-		which := ""
-		if len(list) > 1 {
-			which = fmt.Sprintf("edit %d of %d: ", i+1, len(list))
-		}
-		nothing := ""
-		if len(list) > 1 {
-			nothing = " Nothing was changed."
-		}
-		if e.Old == "" {
-			return errResult("%sold_string is empty; only a single edit may create a file.%s", which, nothing)
-		}
-		if e.Old == e.New {
-			return errResult("%sold_string and new_string are the same; nothing to change.%s", which, nothing)
-		}
-		if stale != "" && (e.All || strings.Count(s, e.Old) != 1) {
-			if earlier(i, e.Old) {
-				return earlierErr(i)
-			}
-			return errResult("%s", stale)
-		}
-		out, n, how, err := applyEdit(s, e.Old, e.New, e.All, string(b))
-		if err != nil {
-			if earlier(i, e.Old) {
-				return earlierErr(i)
-			}
-			// The file comes first, so a screen that names it already
-			// goes on from it.
-			return errResult("%s: %s%v%s", rel, which, err, nothing)
-		}
-		s = out
-		total += n
-		if how != "" {
-			hows = append(hows, strings.TrimSuffix(which, ": ")+how)
-		}
-	}
-	out := s
 	fi, _ := os.Stat(p)
 	if err := os.WriteFile(p, []byte(out), fi.Mode().Perm()); err != nil {
 		return cannotWrite(env.Root, p, err)
@@ -480,6 +458,75 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	lines, shown := editedLines(b, res.Change.New)
 	res.Content += lines + f.note(shown)
 	return withDiagnostics(ctx, env, p, res)
+}
+
+// staleNote is why an edit of the file shown as rel must match exactly:
+// it was not read with read_file, or changed since; "" when neither.
+func staleNote(rel string, read, unchanged bool) string {
+	switch {
+	case !read:
+		return fmt.Sprintf("%s was not read with read_file, and old_string does not match it exactly: read it with read_file before editing it. Kyro tracks reads only through read_file (what cat, sed or grep printed in the shell does not count)", rel)
+	case !unchanged:
+		return fmt.Sprintf("%s changed since you read it; read it again before editing", rel)
+	}
+	return ""
+}
+
+// applyEdits makes the edits of list to b, the file shown as rel, in
+// order, all or none; stale says why an edit must match exactly once ("" when
+// the file was read and has not changed since). fail is the answer when one
+// cannot be made.
+func applyEdits(list []EditSpec, b []byte, rel, stale string) (out string, total int, hows []string, fail *Result) {
+	failed := func(format string, a ...any) *Result {
+		r := errResult(format, a...)
+		return &r
+	}
+	s := string(b)
+	// earlier says whether edit i missed because an earlier edit of this
+	// call changed its text: it is in the file, but no longer in s.
+	earlier := func(i int, old string) bool {
+		return i > 0 && !strings.Contains(s, old) && strings.Contains(string(b), old)
+	}
+	earlierErr := func(i int) *Result {
+		return failed("edit %d of %d: its text was changed by an earlier edit of this call. Nothing was changed.", i+1, len(list))
+	}
+	for i, e := range list {
+		which := ""
+		if len(list) > 1 {
+			which = fmt.Sprintf("edit %d of %d: ", i+1, len(list))
+		}
+		nothing := ""
+		if len(list) > 1 {
+			nothing = " Nothing was changed."
+		}
+		if e.Old == "" {
+			return "", 0, nil, failed("%sold_string is empty; only a single edit may create a file.%s", which, nothing)
+		}
+		if e.Old == e.New {
+			return "", 0, nil, failed("%sold_string and new_string are the same; nothing to change.%s", which, nothing)
+		}
+		if stale != "" && (e.All || strings.Count(s, e.Old) != 1) {
+			if earlier(i, e.Old) {
+				return "", 0, nil, earlierErr(i)
+			}
+			return "", 0, nil, failed("%s", stale)
+		}
+		out, n, how, err := applyEdit(s, e.Old, e.New, e.All, string(b))
+		if err != nil {
+			if earlier(i, e.Old) {
+				return "", 0, nil, earlierErr(i)
+			}
+			// The file comes first, so a screen that names it already
+			// goes on from it.
+			return "", 0, nil, failed("%s: %s%v%s", rel, which, err, nothing)
+		}
+		s = out
+		total += n
+		if how != "" {
+			hows = append(hows, strings.TrimSuffix(which, ": ")+how)
+		}
+	}
+	return s, total, hows, nil
 }
 
 // editedShow is the most lines an edit result shows of the file as it is
@@ -927,6 +974,9 @@ var SkipDirs = map[string]bool{".git": true, "node_modules": true, ".venv": true
 	".tox": true, ".mypy_cache": true, ".pytest_cache": true, ".ruff_cache": true, ".gradle": true}
 
 func (Glob) Run(ctx context.Context, env *Env, args map[string]any) Result {
+	if h := env.host(); h != nil {
+		return hostGlob(ctx, env, h, args)
+	}
 	base := Resolve(env.Root, str(args, "path"))
 	pat := str(args, "pattern")
 	if pat == "" {

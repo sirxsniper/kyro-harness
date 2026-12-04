@@ -176,13 +176,13 @@ func inline(s string) string {
 	s = reCode.ReplaceAllStringFunc(s, func(m string) string { return hold(sCode.Render(strings.Trim(m, "`"))) })
 	s = reLink.ReplaceAllStringFunc(s, func(m string) string {
 		p := reLink.FindStringSubmatch(m)
-		return hold(restyle(unhold(p[1]), sLinkTxt) + sDim.Render(" ("+p[2]+")"))
+		return hold(hyperlink(p[2], restyle(unhold(p[1]), sLinkTxt)+sDim.Render(" ("+p[2]+")")))
 	})
 	s = reURL.ReplaceAllStringFunc(s, func(m string) string {
 		// The closing marks of bold, italic or struck text around an
 		// address stay outside it, so the text around it is still drawn.
 		u := strings.TrimRight(m, ".,;:!?)*~")
-		return hold(restyle(u, sLinkTxt)) + m[len(u):] // in one run, so bold or italic around it holds
+		return hold(hyperlink(u, restyle(u, sLinkTxt))) + m[len(u):] // in one run, so bold or italic around it holds
 	})
 	// Bold, struck and italic text may sit inside one another in any order:
 	// each holds over the styles already drawn inside it, and the styles
@@ -449,7 +449,7 @@ var toolLabel = map[string]string{
 	"run_shell_command": "Shell", "todo_write": "Tasks", "workflow": "Workflow", "ask_user": "Ask", "approve_plan": "Approve",
 	"web_search": "Web", "web_fetch": "Fetch", "screenshot": "Screenshot",
 	"verify": "Checks", "try_checks": "Try", "save_memory": "Memory", "agent": "Agent", "lsp": "Code", "skill": "Skill", "jobs": "Jobs",
-	"session_search": "Recall",
+	"session_search": "Recall", "codemode": "Script",
 }
 
 func label(tool string) string {
@@ -581,7 +581,7 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 			prev = prev[1:] // the line above already says it
 		}
 		for _, l := range prev {
-			b.WriteString("\n" + pipe + truncate(l, width-6))
+			b.WriteString("\n" + pipe + truncate(linkURLs(l), width-6))
 		}
 	case e.IsError && (e.Output != "" || headCut(head)):
 		first := strings.TrimSpace(strings.SplitN(strings.TrimSpace(e.Output), "\n", 2)[0])
@@ -632,7 +632,7 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 		}
 	case expanded && e.Output != "":
 		for _, l := range strings.Split(strings.TrimSpace(e.Output), "\n") {
-			b.WriteString("\n" + pipe + truncate(l, width-6))
+			b.WriteString("\n" + pipe + truncate(linkURLs(l), width-6))
 		}
 	}
 	return b.String()
@@ -680,6 +680,13 @@ func toolSummaryLine(e agent.Event, width int) string {
 			case e.IsError:
 				col = sBad
 			}
+			// What the call saved (a screenshot's picture) is a link on
+			// its line, as is a web address in it.
+			if e.Link != "" {
+				d = hyperlink(linkTarget(e.Link), d)
+			} else {
+				d = linkURLs(d)
+			}
 			// restyle, not Render: the display's own colours (an exit code,
 			// the counts) end with a reset, and the rest of it keeps col.
 			if s == "" {
@@ -692,10 +699,10 @@ func toolSummaryLine(e agent.Event, width int) string {
 			if cellWidth(d) > width/3 {
 				room = width * 2 / 3
 			}
-			return cutSummary(s, room) + " " + restyle("· "+d, col)
+			return cutSummary(linkURLs(s), room) + " " + restyle("· "+d, col)
 		}
 	}
-	return truncate(s, width)
+	return truncate(linkURLs(s), width)
 }
 
 // cutSummary is truncate for a summary beside its display: a cut that
@@ -1448,12 +1455,14 @@ func renderTable(lines []string, width int) string {
 	}
 	sep := sFaint.Render(" │ ")
 	// draw lays out one row of cells, each wrapped in its column, as many
-	// lines as its tallest cell.
+	// lines as its tallest cell. A link a cell wraps over is closed at the
+	// end of each of its pieces, so the separators and the cells beside it
+	// are never part of it.
 	draw := func(r []string, st *lipgloss.Style) []string {
 		wrapped := make([][]string, n)
 		tall := 1
 		for i := range r {
-			wrapped[i] = wrapHang(r[i], max(w[i], 1), 0)
+			wrapped[i] = strings.Split(balanceLinks(strings.Join(wrapHang(r[i], max(w[i], 1), 0), "\n")), "\n")
 			tall = max(tall, len(wrapped[i]))
 		}
 		var out []string

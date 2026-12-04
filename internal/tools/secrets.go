@@ -372,6 +372,39 @@ func (s *Secrets) Untold(text string) []Kept {
 	return out
 }
 
+// Hidden stands where Hide took a secret out.
+const Hidden = "[hidden]"
+
+// Hide writes every password, key or token text shows as Hidden, without
+// keeping it: for what Kyro saves to a file of its own, such as a bug
+// report, where no value may go.
+func Hide(text string) string {
+	spans := findSecrets(text)
+	if len(spans) == 0 {
+		return text
+	}
+	var b strings.Builder
+	last := 0
+	for _, sp := range spans {
+		b.WriteString(text[last:sp.start])
+		b.WriteString(Hidden)
+		last = sp.end
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}
+
+// SecretSpans is where Hide takes secrets out of text: the first and the
+// end byte of each, in order and apart.
+func SecretSpans(text string) [][2]int {
+	spans := findSecrets(text)
+	out := make([][2]int, len(spans))
+	for i, sp := range spans {
+		out[i] = [2]int{sp.start, sp.end}
+	}
+	return out
+}
+
 // NamesSecret reports whether a command uses a kept secret.
 func NamesSecret(command string) bool { return reSecretName.MatchString(command) }
 

@@ -4,7 +4,7 @@ A copy of github.com/charmbracelet/bubbletea v1.3.10 (MIT, see LICENSE)
 with one file removed, `tea_init.go`, and these changes: `FillWindow`, the
 hang-up signal, the Shift+Enter keys, Windows pastes, escape sequences cut
 between reads, lines measured and cut as terminals draw them, frames drawn
-in full, and `Frames`.
+in full, pictures, and `Frames`.
 
 The removed file: That file asked the terminal
 for its background colour while the program loads, before any Kyro code runs;
@@ -50,7 +50,10 @@ read after it, against the mouse buttons and window size of the records
 before. Key releases and modifier keys on their own give no
 message, AltGr characters are typed without alt, and Shift+Enter and
 Ctrl+Enter read as alt+enter. `batch_windows_test.go` and
-`newline_keys_test.go` are Kyro's tests for these.
+`newline_keys_test.go` are Kyro's tests for these; `mouse_windows_test.go`
+checks that a drag reads from console records as from a terminal's reports,
+also straight after a wheel turn, whose state holds the turn in its high word
+(`mouseEventButton` reads the buttons only).
 
 Escape sequences cut between reads (`key.go`, `key_sequences.go`). A
 trackpad swipe sends hundreds of wheel reports; while the program is busy
@@ -126,6 +129,20 @@ mode set back, then every row written again, whatever the renderer believes
 the screen shows; the mark is kept until the next frame. `WithSyncOutput`
 draws every frame in synchronised output (mode 2026), for a terminal that
 says it has it, so a frame drawn in full never flickers.
+
+Pictures (`picture.go`, `standard_renderer.go`). A printed line made by
+`PictureLine` carries a sequence that draws a picture (iTerm2's inline
+images, sixel) or draws nothing but must come before the lines after it (a
+Kitty picture sent ahead of its placeholder cells). On the normal screen the
+renderer writes it where the line goes, into rows kept for it: blank rows
+first, then the cursor back to the first, saved, the picture drawn, the
+cursor put back and moved under the rows, and those rows count in
+`FillWindow`. It keeps at most the window's height less one, so the first
+row is still on the screen when the cursor goes back up to it. A frame may
+carry such marks with no rows too: they are taken out of it and written
+ahead of the next frame on the alternate screen, never before that screen
+is up, and dropped when it is left. Anywhere else the mark is an escape
+sequence `screenLine` drops. `picture_test.go` is Kyro's test for it.
 
 `Frames` (`frames.go`) is the renderer without a program: tests draw views
 through it one frame at a time. `cells_test.go` is Kyro's test for

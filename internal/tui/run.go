@@ -3,8 +3,11 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
+	"runtime"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"golang.org/x/term"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -70,6 +73,7 @@ func Run(b *Bridge, o Options) error {
 	prepareTerminal() // before any style is built: some ask the terminal themselves
 	m := newModel(o)
 	m.bridge = b
+	m.pics = newPicStore(detectPictures(runtime.GOOS, os.Getenv, term.IsTerminal(int(os.Stdout.Fd()))), o.Settings)
 	opts := []tea.ProgramOption{tea.WithReportFocus()} // alerts stay quiet while you look
 	if terminalSyncs() {
 		opts = append(opts, tea.WithSyncOutput()) // frames drawn whole: a frame drawn in full never flickers

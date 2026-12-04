@@ -40,6 +40,10 @@ type TaskResult struct {
 	Verified      bool     `json:"verified"`            // no unchecked changes at the end
 	Changed       bool     `json:"changed"`             // the agent changed the project's files
 
+	// A run with codemode on: the scripts run and the tool calls they made.
+	Scripts     int `json:"scripts,omitempty"`
+	ScriptCalls int `json:"script_calls,omitempty"`
+
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	CachedTokens     int `json:"cached_tokens"`
@@ -58,6 +62,7 @@ type RunResult struct {
 	Model    string       `json:"model"`
 	Effort   string       `json:"effort,omitempty"`
 	Guidance string       `json:"guidance,omitempty"` // "off" when the run had no guidance notes
+	Codemode bool         `json:"codemode,omitempty"` // the model had the codemode tool
 	Started  time.Time    `json:"started"`
 	WallMS   int64        `json:"wall_ms"`
 	Parallel int          `json:"parallel"`
@@ -84,6 +89,9 @@ type Totals struct {
 	CompletionTokens int     `json:"completion_tokens"`
 	CachedTokens     int     `json:"cached_tokens"`
 	AgentMS          int64   `json:"agent_ms"` // the agents' time added up
+
+	Scripts     int `json:"scripts,omitempty"`      // codemode scripts run
+	ScriptCalls int `json:"script_calls,omitempty"` // tool calls those scripts made
 }
 
 // Sum adds up task results.
@@ -114,6 +122,8 @@ func Sum(rs []TaskResult) Totals {
 		t.CompletionTokens += r.CompletionTokens
 		t.CachedTokens += r.CachedTokens
 		t.AgentMS += r.WallMS
+		t.Scripts += r.Scripts
+		t.ScriptCalls += r.ScriptCalls
 	}
 	if t.Tasks > 0 {
 		t.PassRate = float64(t.Passed) / float64(t.Tasks)

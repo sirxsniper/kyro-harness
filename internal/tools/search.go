@@ -12,25 +12,82 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 type GrepSearch struct{}
 
 func (GrepSearch) Name() string { return "grep_search" }
 func (GrepSearch) Description() string {
-	return "Search file contents with a case-insensitive RE2 regex (no lookaround or backreferences); results grouped by file, with line numbers. Skips hidden folders such as .kyro, and git-ignored files, unless path names them."
+	return "Search file contents with an RE2 regex (no lookaround or backreferences) or plain text; results grouped by file, with line numbers. Skips hidden folders such as .kyro, and git-ignored files, unless path names them."
 }
 func (GrepSearch) Schema() map[string]any {
 	return schema([]string{"pattern"}, map[string]any{
 		"pattern": map[string]any{"type": "string"},
 		"path":    prop("string", "A file or folder."),
 		"glob":    prop("string", "Only files matching it, such as *.go."),
-		"limit":   prop("integer", "Most lines (default 100)."),
+		"limit":   prop("integer", "Most hits (default 100)."),
+		"literal": prop("boolean", "Plain text, not a regex."),
+		"case":    map[string]any{"type": "string", "enum": []string{"smart", "sensitive", "insensitive"}, "description": "smart (default): sensitive only if the pattern has a capital."},
+		"context": prop("integer", "Lines before and after each hit, 0 to 5."),
 	})
 }
 
+// grepQuery is what a search looks for and how.
+type grepQuery struct {
+	pat     string
+	literal bool // plain text, not a regex
+	fold    string
+	context int // lines shown before and after each hit
+}
+
+// errBadPattern is a pattern the search could not read as a regex.
+var errBadPattern = errors.New("not a valid regex")
+
+// badPatternNote follows the result of a pattern searched as plain text
+// because it was not a valid regex.
+const badPatternNote = "The pattern is not a valid RE2 regex, so it was searched as plain text."
+
+// caseMode is how a search treats capitals: "sensitive", "insensitive", or
+// "smart" (insensitive unless the pattern has a capital).
+func caseMode(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "sensitive", "case-sensitive", "exact":
+		return "sensitive"
+	case "insensitive", "case-insensitive", "ignore", "ignorecase":
+		return "insensitive"
+	}
+	return "smart"
+}
+
+// foldsCase reports whether the query matches without regard to capitals.
+func (q grepQuery) foldsCase() bool {
+	switch q.fold {
+	case "sensitive":
+		return false
+	case "insensitive":
+		return true
+	}
+	escaped := false
+	for _, r := range q.pat {
+		switch {
+		case escaped:
+			escaped = false // \S or \W names a class, not a capital
+		case r == '\\' && !q.literal:
+			escaped = true
+		case unicode.IsUpper(r):
+			return false
+		}
+	}
+	return true
+}
+
 func (GrepSearch) Run(ctx context.Context, env *Env, args map[string]any) Result {
+	if h := env.host(); h != nil {
+		return hostGrep(ctx, env, h, args)
+	}
 	pat := str(args, "pattern")
 	if pat == "" {
 		return errResult("pattern is required")
@@ -44,31 +101,61 @@ func (GrepSearch) Run(ctx context.Context, env *Env, args map[string]any) Result
 		limit = 100
 	}
 	glob := str(args, "glob")
-	var lines []string
-	var err error
-	if rg, e := exec.LookPath("rg"); e == nil {
-		lines, err = ripgrep(ctx, rg, pat, base, glob, limit)
-	} else {
-		lines, err = nativeGrep(ctx, pat, base, glob, limit)
+	q := grepQuery{pat: pat, literal: boolean(args, "literal"), fold: caseMode(str(args, "case")), context: min(max(num(args, "context", 0), 0), 5)}
+	search := func(q grepQuery) ([]string, error) {
+		if rg, e := exec.LookPath("rg"); e == nil {
+			return ripgrep(ctx, rg, q, base, glob, limit)
+		}
+		return nativeGrep(ctx, q, base, glob, limit)
+	}
+	lines, err := search(q)
+	plain := false
+	if errors.Is(err, errBadPattern) && !q.literal {
+		// Code searched for as it is written, "foo(" or "a[i]", is meant
+		// as text: it is searched so, and the result says it was.
+		q.literal, plain = true, true
+		lines, err = search(q)
 	}
 	if err != nil {
 		return errResult("search failed: %v", err)
 	}
 	if len(lines) == 0 {
-		return Result{Content: noMatches(env.Root, base, pat), Display: "no matches"}
+		msg := noMatches(env.Root, base, pat)
+		if plain {
+			msg += " " + badPatternNote
+		}
+		return Result{Content: msg, Display: "no matches"}
 	}
+	hits := 0
 	for i, l := range lines {
 		if strings.HasPrefix(l, env.Root+string(filepath.Separator)) {
 			lines[i] = strings.TrimPrefix(l, env.Root+string(filepath.Separator))
 		}
+		if isHit(l) {
+			hits++
+		}
 	}
 	out := groupByFile(lines)
-	if len(lines) >= limit {
+	if plain {
+		out = badPatternNote + "\n" + out
+	}
+	if hits >= limit {
 		out += fmt.Sprintf("\n[stopped at %d matches; narrow the search]", limit)
 	}
 	out, _ = Cap(out, 30000)
-	return Result{Content: out, Display: countText(len(lines), "match", "matches")}
+	disp := countText(hits, "match", "matches")
+	if plain {
+		disp += " · as plain text"
+	}
+	return Result{Content: out, Display: disp}
 }
+
+// A search's lines are "path:line:text" for a hit, "path\x00line-text" for
+// a line around one, and "--" between lines that are not next to each
+// other.
+
+// isHit reports whether a line of a search is a hit, not one around it.
+func isHit(l string) bool { return l != "--" && !strings.Contains(l, "\x00") }
 
 // missingPath refuses a search of a path that is not there: an empty answer
 // would read as "no match".
@@ -128,12 +215,25 @@ func leftOut(root, path string) bool {
 	return false
 }
 
-func ripgrep(ctx context.Context, rg, pat, base, glob string, limit int) ([]string, error) {
-	args := []string{"-n", "-i", "--no-heading", "--color", "never", "--max-columns", "400", "--max-columns-preview"}
+func ripgrep(ctx context.Context, rg string, q grepQuery, base, glob string, limit int) ([]string, error) {
+	// --null ends each path with a zero byte, so a hit ("12:") and a line
+	// around one ("11-") are told apart whatever the path holds.
+	args := []string{"-n", "-H", "--null", "--no-heading", "--color", "never", "--max-columns", "400", "--max-columns-preview"}
+	if q.foldsCase() {
+		args = append(args, "-i")
+	} else {
+		args = append(args, "-s")
+	}
+	if q.literal {
+		args = append(args, "-F")
+	}
+	if q.context > 0 {
+		args = append(args, "-C", strconv.Itoa(q.context))
+	}
 	if glob != "" {
 		args = append(args, "-g", glob)
 	}
-	args = append(args, "-e", pat, base)
+	args = append(args, "-e", q.pat, base)
 	// Read as it comes and stop ripgrep once there are enough: a search
 	// with millions of matches must not be held whole in memory first.
 	rctx, cancel := context.WithCancel(ctx)
@@ -149,12 +249,20 @@ func ripgrep(ctx context.Context, rg, pat, base, glob string, limit int) ([]stri
 		return nil, err
 	}
 	var lines []string
+	hits := 0
 	sc := bufio.NewScanner(pipe)
 	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
-	for len(lines) < limit && sc.Scan() {
-		lines = append(lines, sc.Text())
+	for hits < limit && sc.Scan() {
+		l := sc.Text()
+		if path, rest, ok := strings.Cut(l, "\x00"); ok {
+			if i := strings.IndexAny(rest, ":-"); i > 0 && rest[i] == ':' {
+				l = path + ":" + rest // a hit
+				hits++
+			}
+		}
+		lines = append(lines, l)
 	}
-	stopped := len(lines) >= limit
+	stopped := hits >= limit
 	if stopped {
 		cancel()
 	}
@@ -163,6 +271,9 @@ func ripgrep(ctx context.Context, rg, pat, base, glob string, limit int) ([]stri
 	if err != nil && !stopped {
 		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
 			return nil, nil // no matches
+		}
+		if strings.Contains(stderr.String(), "regex parse error") {
+			return nil, errBadPattern
 		}
 		if stderr.Len() > 0 {
 			return nil, fmt.Errorf("%s", strings.TrimSpace(stderr.String()))
@@ -178,21 +289,34 @@ var reMatchLine = regexp.MustCompile(`^(.*?):(\d+):(.*)$`)
 
 // groupByFile writes "path:line:text" matches under one heading per file,
 // so a path is not repeated on every line of it.
+// Lines around a hit are written "11- text", and a gap between them "--".
 func groupByFile(lines []string) string {
 	var b strings.Builder
-	cur := ""
+	cur, gap := "", false
 	for _, l := range lines {
-		m := reMatchLine.FindStringSubmatch(l)
-		if m == nil {
-			b.WriteString(l + "\n")
-			cur = ""
+		if l == "--" {
+			gap = true
 			continue
 		}
-		if m[1] != cur {
-			cur = m[1]
-			b.WriteString(cur + "\n")
+		path, num, sep, text := "", "", ": ", ""
+		if p, rest, ok := strings.Cut(l, "\x00"); ok {
+			n, t, _ := strings.Cut(rest, "-")
+			path, num, sep, text = p, n, "- ", t
+		} else if m := reMatchLine.FindStringSubmatch(l); m != nil {
+			path, num, text = m[1], m[2], m[3]
+		} else {
+			b.WriteString(l + "\n")
+			cur, gap = "", false
+			continue
 		}
-		b.WriteString("  " + m[2] + ": " + m[3] + "\n")
+		if path != cur {
+			cur = path
+			b.WriteString(cur + "\n")
+		} else if gap {
+			b.WriteString("  --\n")
+		}
+		gap = false
+		b.WriteString("  " + num + sep + text + "\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -202,10 +326,17 @@ func groupByFile(lines []string) string {
 // files ignored by .gitignore (in a git repository), .ignore or .rgignore
 // too, and links are not followed. A path the search is given is searched
 // whatever it is.
-func nativeGrep(ctx context.Context, pat, base, glob string, limit int) ([]string, error) {
-	re, err := regexp.Compile("(?i)" + pat)
+func nativeGrep(ctx context.Context, q grepQuery, base, glob string, limit int) ([]string, error) {
+	pat := q.pat
+	if q.literal {
+		pat = regexp.QuoteMeta(pat)
+	}
+	if q.foldsCase() {
+		pat = "(?i)" + pat
+	}
+	re, err := regexp.Compile(pat)
 	if err != nil {
-		return nil, fmt.Errorf("bad pattern: %v", err)
+		return nil, errBadPattern
 	}
 	var gre *regexp.Regexp
 	var hiddenParts []*regexp.Regexp // the parts of the glob that name hidden files or folders
@@ -244,6 +375,7 @@ func nativeGrep(ctx context.Context, pat, base, glob string, limit int) ([]strin
 	}
 	var ig *ignorer
 	var lines []string
+	hits := 0
 	walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -288,21 +420,49 @@ func nativeGrep(ctx context.Context, pat, base, glob string, limit int) ([]strin
 		}
 		sc := bufio.NewScanner(f)
 		sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
-		n := 0
+		n, last, after := 0, 0, 0 // last is the last line written
+		var before []string       // the lines just above, for context
 		for sc.Scan() {
 			n++
-			t := sc.Text()
-			if n == 1 && strings.IndexByte(t, 0) >= 0 {
+			raw := sc.Text()
+			if n == 1 && strings.IndexByte(raw, 0) >= 0 {
 				return nil
 			}
-			if re.MatchString(t) {
-				if len(t) > 400 {
-					t = cutBytes(t, 400) + "…"
+			t := raw
+			if len(t) > 400 {
+				t = cutBytes(t, 400) + "…"
+			}
+			// A zero byte later in a file, as in a PNG's text, is shown
+			// as a replacement character: the lines use one to mark a
+			// line around a hit.
+			t = strings.ReplaceAll(t, "\x00", "\uFFFD")
+			if !re.MatchString(raw) {
+				if after > 0 {
+					after--
+					lines = append(lines, fmt.Sprintf("%s\x00%d-%s", shown, n, t))
+					last = n
+				} else if q.context > 0 {
+					before = append(before, t)
+					if len(before) > q.context {
+						before = before[1:]
+					}
 				}
-				lines = append(lines, fmt.Sprintf("%s:%d:%s", shown, n, t))
-				if len(lines) >= limit {
-					return fs.SkipAll
-				}
+				continue
+			}
+			// A gap from the lines written before, in this file or the
+			// one before it, is marked as ripgrep marks it.
+			first := n - len(before)
+			if q.context > 0 && (last > 0 && first > last+1 || last == 0 && hits > 0) {
+				lines = append(lines, "--")
+			}
+			for i, bt := range before {
+				lines = append(lines, fmt.Sprintf("%s\x00%d-%s", shown, first+i, bt))
+			}
+			before = before[:0]
+			lines = append(lines, fmt.Sprintf("%s:%d:%s", shown, n, t))
+			last, after = n, q.context
+			if hits++; hits >= limit {
+				return fs.SkipAll
 			}
 		}
 		return nil

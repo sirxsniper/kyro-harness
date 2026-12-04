@@ -171,6 +171,8 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 			m.mainTool = ""
 			m.argsTool = nil
 			m.cv.progress = nil
+			pics := e.Images // shown under the line; the line and ctrl+o keep none
+			e.Images = nil
 			full := e
 			if m.lastTool == nil {
 				m.cv.toolHist = nil // the conversation was cleared, and its outputs with it
@@ -198,7 +200,7 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 				return tea.Sequence(cmds...)
 			}
 			gap := m.spaceFor(kindWork)
-			return tea.Sequence(gap, m.emit(draw))
+			return tea.Sequence(gap, m.emit(draw), m.emitPictures(pics))
 		}
 		// A subagent's steps stay with it: the workflow panel shows what it
 		// is on, the work view (Tab) every step. The conversation gets its
@@ -241,6 +243,9 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		}
 		return m.startTick()
 	case agent.EvCompactProgress:
+		if !m.running {
+			return nil // a stopped call's last news
+		}
 		m.onCompactProgress(e.Compact)
 		return m.startTick()
 	case agent.EvGoal:
@@ -293,6 +298,7 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 			m.addChanges(e.Changed)
 		}
 		changed, evidence, still, calls := e.Changed, strings.Join(e.Evidence, " · "), m.stillWorking(), m.toolCount
+		root := m.o.Root
 		m.cv.lastFoot = plainFoot(status, len(changed), took)
 		// The closing lines are laid out when they are drawn, so they fit
 		// the column they are drawn in, and again after a resize. The
@@ -300,7 +306,7 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		// never read as that work's.
 		closing := func(w int) string {
 			var lines []string
-			if ch := changedLine(changed, w-4); ch != "" {
+			if ch := changedLine(changed, root, w-4); ch != "" {
 				lines = append(lines, ch)
 			}
 			if foot := turnFoot(status, evidence, w); foot != "" {
@@ -356,7 +362,8 @@ func plainFoot(status string, files int, took time.Duration) string {
 
 // changedLine lists the files a turn changed with their line counts:
 // "Changed 3 files · notes/cli.py +12 −3 · test_notes.py +20 · README.md +1".
-func changedLine(cs []snapshot.Change, width int) string {
+// Each file is a link to it; the paths are root's.
+func changedLine(cs []snapshot.Change, root string, width int) string {
 	if len(cs) == 0 {
 		return ""
 	}
@@ -364,7 +371,7 @@ func changedLine(cs []snapshot.Change, width int) string {
 	used := cellWidth(head)
 	out := head
 	for i, c := range cs {
-		item := sLight.Render(drawableLine(c.Path))
+		item := fileLink(root, c.Path, sLight.Render(drawableLine(c.Path)))
 		switch {
 		case c.Binary:
 			item += sDim.Render(" binary")

@@ -34,6 +34,9 @@ var keyActions = []keyAction{
 	{"history_search", "ctrl+r", "search the messages you sent"},
 	{"prev_message", "ctrl+up", "your earlier message (full window)"},
 	{"next_message", "ctrl+down", "your later message (full window)"},
+	{"undo_input", keyUndo, "undo the last change to the message"},
+	{"redo_input", keyRedo, "redo what undo took back"},
+	{"yank", keyYank, "put back the text last cut"},
 	{"copy_reply", "", "copy the last reply"},
 }
 
@@ -127,6 +130,9 @@ func (m *model) cmdHotkeys() tea.Cmd {
 		k, what, note := a.def, a.what, ""
 		if a.name == "newline" {
 			k, what, note = newlineHere()
+		}
+		if a.name == "undo_input" {
+			k += ", " + keyUndoAlt
 		}
 		if u := m.userKeys[a.name]; u != "" {
 			if k != "" {

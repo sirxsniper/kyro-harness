@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
@@ -109,7 +108,7 @@ func keepWholePage(env *Env, text string) string {
 	if dir == "" {
 		dir = os.TempDir()
 	}
-	f := filepath.Join(dir, fmt.Sprintf("web-%d.md", time.Now().UnixNano()))
+	f := filepath.Join(dir, fmt.Sprintf("web-%d.md", fileStamp()))
 	if os.MkdirAll(dir, 0o700) != nil || os.WriteFile(f, []byte(text), 0o600) != nil {
 		return fmt.Sprintf("%s\n\n[cut: %d more characters]", cut, rest)
 	}

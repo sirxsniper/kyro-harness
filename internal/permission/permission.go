@@ -243,6 +243,12 @@ type Checker struct {
 	// about themselves: CatRead for read-only tools, CatDelete for
 	// destructive ones. Tools not listed are CatOther.
 	ToolCategories map[string]Category
+	// Host is the machine the file tools and shell commands work on in
+	// host mode (user@host), "" for this one; HostRoot is the folder there
+	// the work is in, HostHome its home folder and HostScratch the
+	// scratch folder Kyro made there ($KYRO_TMP on the host).
+	Host, HostRoot, HostHome, HostScratch string
+	remote                                bool // judging a call on the host (see onHost)
 }
 
 // Tools that never need a question: they only touch the harness's own state,
@@ -260,6 +266,7 @@ var helperTools = map[string]bool{
 	"verify":         true,
 	"skill":          true,
 	"jobs":           true, // reads, waits for and stops only work Kyro itself started
+	"codemode":       true, // a script whose every tool call is judged by the same checker
 }
 
 var readTools = map[string]bool{"read_file": true, "glob": true, "grep_search": true, "lsp": true}
@@ -267,6 +274,9 @@ var editTools = map[string]bool{"write_file": true, "edit": true}
 var webTools = map[string]bool{"web_search": true, "web_fetch": true, "screenshot": true}
 
 func (c *Checker) paths() *pathEnv {
+	if c.remote {
+		return newHostPathEnv(c.Root, c.Home, c.Scratch)
+	}
 	root := c.Root
 	if root == "" {
 		root, _ = os.Getwd()
@@ -294,8 +304,23 @@ type toolCall struct {
 	ruleArg []string // strings a rule's argument may match
 }
 
+// local is the checker for calls on this machine: without the rules kept
+// for hosts.
+func (c *Checker) local() *Checker {
+	l := *c
+	l.Host = ""
+	l.Rules.Allow, l.Rules.Ask, l.Rules.Deny = localRules(c.Rules.Allow), localRules(c.Rules.Ask), localRules(c.Rules.Deny)
+	return &l
+}
+
 // Tool judges one tool call.
 func (c *Checker) Tool(name string, args map[string]any) Verdict {
+	if c.Host != "" && hostTools[name] {
+		return c.onHost().Tool(name, args)
+	}
+	if !c.remote {
+		c = c.local()
+	}
 	if name == "run_shell_command" {
 		return c.Shell(c.shellLine(args))
 	}
@@ -515,6 +540,9 @@ func argsNameSecret(args map[string]any) bool {
 
 // Shell judges one shell command line.
 func (c *Checker) Shell(command string) (v Verdict) {
+	if !c.remote {
+		c = c.local()
+	}
 	pe := c.paths()
 	fs := classifyWith(command, pe)
 	defer func() {

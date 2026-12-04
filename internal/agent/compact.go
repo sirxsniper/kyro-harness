@@ -301,7 +301,7 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	if request != "" {
 		head += requestHead + request
 	}
-	head += a.trackingNow()
+	head += a.filesNow(old) + a.trackingNow()
 	newMsgs := append([]provider.Message{{Role: "user", Content: head}}, msgs[cut:]...)
 	// The kept replies' signed thinking was written with the whole history
 	// before it, which the summary replaces: the server would refuse it.
@@ -385,8 +385,10 @@ func (a *Agent) requestBefore(msgs []provider.Message, cut int) string {
 	}
 	if s, ok := msgs[0].Content.(string); ok && strings.HasPrefix(s, summaryHead) {
 		if _, req, found := strings.Cut(s, requestHead); found {
-			for _, tail := range []string{"\n\n[The task list now]", "\n\n[The workflow now]"} {
-				if i := strings.LastIndex(req, tail); i >= 0 {
+			// Kyro's own blocks follow the request, in the reverse of this
+			// order: each is cut from the end.
+			for _, tail := range []string{"[The goal now]", "[The workflow now]", "[The task list now]", readHead, changedHead} {
+				if i := strings.LastIndex(req, "\n\n"+tail+"\n"); i >= 0 {
 					req = req[:i]
 				}
 			}
@@ -682,22 +684,27 @@ func keptStart(m provider.Message) string {
 	return "\"" + t + "\""
 }
 
-// summarise asks the model for a summary of msgs[:cut]. It sends the
-// conversation exactly as it was last sent, with the request after it: the
-// server has all of it cached and reads only the request, where a rewritten
-// copy would make it read the whole conversation again. Only when that does
-// not fit, or the model calls a tool instead, is the old part sent as plain
-// text.
+// summarise asks the model for a summary of msgs[:cut], as summaryCall
+// does.
 func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int, focus string) (*provider.Result, error) {
-	w := a.window()
-	a.mu.Lock()
-	m, system := a.cfg.Main, a.cfg.System
-	a.mu.Unlock()
 	kept := ""
 	if cut < len(msgs) {
 		kept = keptStart(msgs[cut])
 	}
-	ask := summaryAsk(focus, kept)
+	return a.summaryCall(ctx, msgs, msgs[:cut], summaryAsk(focus, kept), summaryAsk(focus, ""), "compact")
+}
+
+// summaryCall asks the model for a summary of part, a stretch of msgs. It
+// sends the conversation exactly as it was last sent, with ask after it:
+// the server has all of it cached and reads only the ask, where a
+// rewritten copy would make it read the whole conversation again. Only
+// when that does not fit, or the model calls a tool instead, is part sent
+// as plain text, with flatAsk after it. what names the call in the log.
+func (a *Agent) summaryCall(ctx context.Context, msgs, part []provider.Message, ask, flatAsk, what string) (*provider.Result, error) {
+	w := a.window()
+	a.mu.Lock()
+	m, system := a.cfg.Main, a.cfg.System
+	a.mu.Unlock()
 	// The reasoning level is part of what the server caches: the summary
 	// asked at the conversation's own level is read from the cache. The
 	// plain-text fallback asks at the same level, with room for its
@@ -715,7 +722,7 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 			Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.priority(),
 		}
 		res, err := m.Client.Stream(ctx, req, prog)
-		a.logUsage("compact", req.Effort, res)
+		a.logUsage(what, req.Effort, res)
 		switch {
 		case err == nil && res.FinishReason == "refusal":
 			// The model declined: the same conversation as plain text, read
@@ -726,7 +733,7 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 		case err != nil && (ctx.Err() != nil || quotaError(err) != nil):
 			return nil, err
 		}
-		a.cfg.Log.Event("compact_fallback", map[string]any{"error": fmt.Sprint(err)})
+		a.cfg.Log.Event(what+"_fallback", map[string]any{"error": fmt.Sprint(err)})
 	}
 	// Room for the summary itself. A small window or a long system prompt
 	// leaves little or none: the conversation still gets a part of it.
@@ -740,17 +747,17 @@ func (a *Agent) summarise(ctx context.Context, msgs []provider.Message, cut int,
 		budget = int(float64(budget) * a.charsPer / 3.5)
 	}
 	a.mu.Unlock()
-	flat := fitTokens(flatten(msgs[:cut]), budget)
+	flat := fitTokens(flatten(part), budget)
 	req := provider.Request{
 		Model:     m.Info.ID,
-		Messages:  append(append([]provider.Message{{Role: "system", Content: system}}, flat...), provider.Message{Role: "user", Content: summaryAsk(focus, "")}),
+		Messages:  append(append([]provider.Message{{Role: "system", Content: system}}, flat...), provider.Message{Role: "user", Content: flatAsk}),
 		MaxTokens: a.maxTokens(),
 		Effort:    same,
 		Toggles:   a.toggles(m),
 		Conv:      a.convID(), ConvLabel: a.convLabel(), Priority: a.priority(),
 	}
 	res, err := m.Client.Stream(ctx, req, a.compactProgress(estTokens(len(system))+budget))
-	a.logUsage("compact", req.Effort, res)
+	a.logUsage(what, req.Effort, res)
 	return res, err
 }
 

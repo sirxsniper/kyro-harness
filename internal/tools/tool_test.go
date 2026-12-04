@@ -54,7 +54,7 @@ func TestCutsKeepCharactersWhole(t *testing.T) {
 		t.Fatalf("read_file: %q", r.Content[len(r.Content)-40:])
 	}
 	os.WriteFile(filepath.Join(env.Root, "wide.txt"), []byte(strings.Repeat("a", 399)+"€ end\n"), 0o644)
-	lines, err := nativeGrep(context.Background(), "end", env.Root, "wide.txt", 10)
+	lines, err := nativeGrep(context.Background(), grepQuery{pat: "end"}, env.Root, "wide.txt", 10)
 	if err != nil || len(lines) != 1 || !utf8.ValidString(lines[0]) || !strings.HasSuffix(lines[0], "a…") {
 		t.Fatalf("grep: %q %v", lines, err)
 	}

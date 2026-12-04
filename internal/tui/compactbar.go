@@ -70,9 +70,12 @@ func (m *model) compactBar(w int) string {
 	pct := int(c.shown * 100)
 	inner := max(w-3, 20) // to the frame's right edge, w-2
 
-	title := "Compacting the conversation"
+	title, write, written := "Compacting the conversation", "Write the summary", "Summary written"
 	if m.idleCompact {
 		title = "Compacting while nothing is happening"
+	}
+	if m.noting != nil {
+		title, write, written = "Writing a note, then rewinding", "Write the note", "Note written"
 	}
 	pulse := []string{"◆", "◈", "◇", "◈"}[(m.frame/3)%4]
 	left := sAccent.Render(pulse) + " " + sBold.Render(title)
@@ -87,7 +90,7 @@ func (m *model) compactBar(w int) string {
 	}{
 		{"Read the conversation", "Read " + kTokens(c.p.Tokens) + " tokens", "Reading " + kTokens(c.p.Tokens) + " tokens", "reading"},
 		{"Think", "Thought", "Thinking", "thinking"},
-		{"Write the summary", "Summary written", "Writing the summary · " + kTokens(c.p.Summary) + " tokens", "writing"},
+		{write, written, "Writing" + strings.TrimPrefix(write, "Write") + " · " + kTokens(c.p.Summary) + " tokens", "writing"},
 	}
 	at := map[string]int{"reading": 0, "thinking": 1, "writing": 2}[c.p.Phase]
 	var parts []string

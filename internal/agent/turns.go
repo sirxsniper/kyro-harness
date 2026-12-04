@@ -77,6 +77,12 @@ func shiftTurns(turns []Turn, cut int) {
 // Rewind goes back to just before turn i: files puts the project's files
 // back as they were then, conversation cuts the conversation there.
 func (a *Agent) Rewind(i int, files, conversation bool) (string, error) {
+	return a.rewind(i, files, conversation, "")
+}
+
+// rewind is Rewind; a note (with the conversation cut) goes in after the
+// cut as Kyro's own note of what was tried in the part taken out.
+func (a *Agent) rewind(i int, files, conversation bool, note string) (string, error) {
 	if !files && !conversation {
 		return "", errors.New("nothing chosen to rewind")
 	}
@@ -118,8 +124,10 @@ func (a *Agent) Rewind(i int, files, conversation bool) (string, error) {
 		a.mu.Unlock()
 		a.cfg.Log.Reset(msgs)
 	}
-	a.cfg.Log.Event("rewind", map[string]any{"turn": i, "files": files, "conversation": conversation})
+	a.cfg.Log.Event("rewind", map[string]any{"turn": i, "files": files, "conversation": conversation, "note": note != ""})
 	switch {
+	case conversation && note != "":
+		a.add(provider.Message{Role: "user", Content: rewindNoteText(t.Text, files, note)})
 	case files && !conversation:
 		a.add(provider.Message{Role: "user", Content: fmt.Sprintf("[Kyro] The user put the project files back as they were before their message %q. Changes made to files after it are gone; read files again before editing them.", firstLine(t.Text, 80))})
 	case conversation && !files:

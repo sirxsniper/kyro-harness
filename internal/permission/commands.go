@@ -979,8 +979,8 @@ func (cl *classifier) hostNext(words []arg, sc *scope) bool {
 			continue
 		}
 		abs, ok := cl.resolve(w, sc)
-		if !ok {
-			return true
+		if !ok || cl.pe.remote {
+			return true // a host's files are not looked up here
 		}
 		if _, err := lstatPath(abs); err != nil {
 			return true
@@ -1169,6 +1169,14 @@ func (cl *classifier) mayDelete(base string, args []arg, sc *scope) bool {
 		abs, ok := cl.resolve(p, sc)
 		if !ok || hasGlob(p.val) || strings.Contains(p.val, "{}") {
 			return true
+		}
+		if cl.pe.remote {
+			// A host's files are not looked up here: a name there may be
+			// a file.
+			if dirs || !strings.HasSuffix(p.val, "/") {
+				return true
+			}
+			continue
 		}
 		fi, err := lstatPath(abs)
 		if !dirs && (strings.HasSuffix(p.val, "/") || err == nil && fi.IsDir()) {
@@ -2902,6 +2910,11 @@ func (cl *classifier) deleteReach(targets []arg, sc *scope) []string {
 		}
 		v := t.val
 		follow := strings.HasSuffix(v, "/") || strings.HasSuffix(v, "/.")
+		if cl.pe.remote && (follow || hasGlob(v)) {
+			// On a host, what a pattern matches and where a link leads are
+			// not known here.
+			out = append(out, "")
+		}
 		if hasGlob(v) {
 			matches := cl.globPaths(abs)
 			parents := map[string]bool{}
@@ -3174,6 +3187,9 @@ const maxLinkWalk = 4096
 // link in the folder itself to a path in it leads to what find meets
 // there too; in a copy, one written as an absolute path leads out of it.
 func (cl *classifier) holdsLink(abs string) bool {
+	if cl.pe.remote {
+		return true // a host's folders are not read here: one may hold a link
+	}
 	abs = path.Clean(abs)
 	var todo []string
 	for _, m := range cl.mirror(abs) {
@@ -3694,7 +3710,7 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 	symbolic := optHas(opts, "-s", "--symbolic")
 	r := result{cat: CatShell}
 	var targets []arg
-	linkDir := ""
+	linkDir, linkDirAlt := "", ""
 	switch t := optVals(opts, "-t", "--target-directory"); {
 	case len(t) > 0:
 		targets = pos
@@ -3712,10 +3728,15 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 		link := pos[len(pos)-1]
 		r.cat = stricter(r.cat, cl.writeCat(link, sc))
 		if abs, ok := cl.resolve(link, sc); ok {
-			if fi, err := statPath(abs); err == nil && fi.IsDir() {
+			if fi, err := statPath(abs); err == nil && fi.IsDir() && !cl.pe.remote {
 				linkDir = abs
 			} else {
 				linkDir = path.Dir(abs)
+				if cl.pe.remote {
+					// On a host Kyro cannot tell whether LINK is a folder
+					// there: both places are judged.
+					linkDirAlt = abs
+				}
 			}
 		}
 	}
@@ -3724,17 +3745,22 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 		// ln -s TARGET LINK: later paths through LINK lead to TARGET.
 		link, t := pos[len(pos)-1], targets[0]
 		if la, ok := cl.resolve(link, sc); ok && linkDir != "" {
-			if fi, err := statPath(la); err == nil && fi.IsDir() {
-				la = path.Join(la, path.Base(cl.pe.canon(t.val)))
-			}
-			ta := cl.abs(t.val, linkDir)
-			if isAbsPath(t.val) || strings.HasPrefix(t.val, "~") {
-				ta, _ = cl.resolve(t, sc)
-			}
 			if cl.links == nil {
 				cl.links = map[string]string{}
 			}
+			named := path.Join(la, path.Base(cl.pe.canon(t.val)))
+			if fi, err := statPath(la); err == nil && fi.IsDir() && !cl.pe.remote {
+				la = named
+			}
+			ta, taAlt := cl.abs(t.val, linkDir), cl.abs(t.val, linkDirAlt)
+			if isAbsPath(t.val) || strings.HasPrefix(t.val, "~") {
+				ta, _ = cl.resolve(t, sc)
+				taAlt = ta
+			}
 			cl.links[la] = ta
+			if linkDirAlt != "" {
+				cl.links[named] = taAlt
+			}
 		}
 	}
 	for _, t := range targets {
@@ -3749,20 +3775,31 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 				continue
 			}
 			abs = cl.abs(t.val, linkDir)
+			if linkDirAlt != "" {
+				r.cat = stricter(r.cat, cl.lnTargetCat(cl.abs(t.val, linkDirAlt)))
+			}
 		} else if a, ok := cl.resolve(t, sc); ok {
 			abs = a
 		} else {
 			r.cat = stricter(r.cat, CatUnclear)
 			continue
 		}
-		if cl.pe.kyroFile(abs) {
-			r.cat = stricter(r.cat, CatKyro)
-		}
-		if !cl.pe.inside(abs) && !cl.pe.isTemp(abs) && !devSink(abs) || cl.pe.configFile(abs) {
-			r.cat = stricter(r.cat, CatSystem)
-		}
+		r.cat = stricter(r.cat, cl.lnTargetCat(abs))
 	}
 	return r
+}
+
+// lnTargetCat judges the path a new link leads to: one of Kyro's own
+// files, or one outside the project and the temp folders.
+func (cl *classifier) lnTargetCat(abs string) Category {
+	c := CatShell
+	if cl.pe.kyroFile(abs) {
+		c = stricter(c, CatKyro)
+	}
+	if !cl.pe.inside(abs) && !cl.pe.isTemp(abs) && !devSink(abs) || cl.pe.configFile(abs) {
+		c = stricter(c, CatSystem)
+	}
+	return c
 }
 
 // linkTarget judges what a new link points at: outside the project and
@@ -4559,6 +4596,9 @@ func (cl *classifier) gitCheckout(rest []arg, sc *scope) Category {
 	pos, _ := positionals(rest, "bB", "--orphan", "--conflict")
 	for _, p := range pos {
 		if abs, ok := cl.resolve(p, sc); ok && p.val != "" && !strings.Contains(p.val, "~") {
+			if cl.pe.remote {
+				return CatDiscard // a host's files are not looked up here: it may be a path
+			}
 			if _, err := lstatPath(abs); err == nil {
 				return CatDiscard // a path: its changes are overwritten
 			}
@@ -4812,6 +4852,10 @@ func (cl *classifier) keepLinks(keeps bool, parents func(arg) string, srcs, dest
 			}
 			// Each match the pattern has now that a copy keeps as it is: a
 			// link, or a folder in a deep copy.
+			if cl.pe.remote {
+				from = append(from, source{self: true}) // a match on a host may be a link
+				continue
+			}
 			for _, m := range cl.globPaths(path.Join(src, name)) {
 				switch fi, err := lstatPath(m); {
 				case err != nil:
@@ -4837,31 +4881,38 @@ func (cl *classifier) keepLinks(keeps bool, parents func(arg) string, srcs, dest
 			continue
 		}
 		fi, err := statPath(abs)
-		dir := err == nil && fi.IsDir()
-		for _, h := range from {
-			named := h.name != "" && h.name != "." && h.name != ".." && h.name != "/"
-			switch {
-			case h.self:
-				if !dir {
-					cl.noteCopy(abs, h.src)
-				}
-			case h.contents:
-				cl.noteCopy(path.Join(abs, h.name, h.rel), h.src)
-			case h.src != "" || h.rel != "":
-				// A folder, or a copy it holds: the destination is the copy,
-				// or holds it by name (cp -r a b makes b/a when b is a
-				// folder; rsync -a a/ b fills b).
-				if parents == nil || !named {
-					cl.noteCopy(path.Join(abs, h.rel), h.src)
-				}
-				if named {
+		note := func(dir bool) {
+			for _, h := range from {
+				named := h.name != "" && h.name != "." && h.name != ".." && h.name != "/"
+				switch {
+				case h.self:
+					if !dir {
+						cl.noteCopy(abs, h.src)
+					}
+				case h.contents:
 					cl.noteCopy(path.Join(abs, h.name, h.rel), h.src)
+				case h.src != "" || h.rel != "":
+					// A folder, or a copy it holds: the destination is the copy,
+					// or holds it by name (cp -r a b makes b/a when b is a
+					// folder; rsync -a a/ b fills b).
+					if parents == nil || !named {
+						cl.noteCopy(path.Join(abs, h.rel), h.src)
+					}
+					if named {
+						cl.noteCopy(path.Join(abs, h.name, h.rel), h.src)
+					}
+				case parents != nil || dir && named:
+					cl.noteCopy(path.Join(abs, h.name), "")
+				default:
+					cl.noteCopy(abs, "")
 				}
-			case parents != nil || dir && named:
-				cl.noteCopy(path.Join(abs, h.name), "")
-			default:
-				cl.noteCopy(abs, "")
 			}
+		}
+		// A host's folders are not looked up here: there the destination
+		// is judged both as a folder and as a file.
+		note(err == nil && fi.IsDir() && !cl.pe.remote)
+		if cl.pe.remote {
+			note(true)
 		}
 	}
 }
@@ -4925,6 +4976,9 @@ func (cl *classifier) linkSource(s arg, sc *scope, deep bool) (found []string, h
 		p := path.Join(dir, base)
 		if base == "" || base == "." || base == ".." {
 			p = cl.pe.realPath(r) // a folder named as one, which is followed
+		}
+		if cl.pe.remote {
+			return []string{""}, held, false // a source on a host may be a link
 		}
 		switch fi, err := lstatPath(p); {
 		case err != nil:
@@ -5028,6 +5082,9 @@ func (cl *classifier) throughCopy(abs string, last bool) bool {
 	for dest, srcs := range cl.copies {
 		if !under(abs, dest) || abs == dest && !last {
 			continue
+		}
+		if cl.pe.remote {
+			return true // links on a host are not looked up here
 		}
 		rel := strings.TrimPrefix(strings.TrimPrefix(abs, dest), "/")
 		for _, src := range srcs {

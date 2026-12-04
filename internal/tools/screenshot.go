@@ -99,7 +99,7 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 		msg += "\nA script on the page failed: fix it before judging the picture."
 		display += " · " + countText(shot.ScriptErrors, "script error", "script errors")
 	}
-	return Result{Content: msg, Images: []Image{{MIME: "image/png", Data: shot.PNG, Note: note}}, Display: display}
+	return Result{Content: msg, Images: []Image{{MIME: "image/png", Data: shot.PNG, Note: note}}, Display: display, Link: shot.Path}
 }
 
 // Shot is a picture of a page, with what the page wrote to its console.
@@ -169,7 +169,7 @@ func framePage(dir, target string, w, h int) (string, func()) {
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "file":
-		p := filepath.Join(dir, fmt.Sprintf("frame-%d.html", time.Now().UnixNano()))
+		p := filepath.Join(dir, fmt.Sprintf("frame-%d.html", fileStamp()))
 		if os.WriteFile(p, page, 0o600) != nil {
 			return "", nil
 		}
@@ -225,7 +225,7 @@ func refusedFrame(log, target string) bool {
 // shoot runs the browser once on address with a w by h window, and gives
 // the picture and the browser's log.
 func shoot(ctx context.Context, browser, dir, address string, w, h int, wait time.Duration) (Shot, string, error) {
-	out := filepath.Join(dir, fmt.Sprintf("shot-%d.png", time.Now().UnixNano()))
+	out := filepath.Join(dir, fmt.Sprintf("shot-%d.png", fileStamp()))
 	profile, _ := os.MkdirTemp(dir, "browser-")
 	defer os.RemoveAll(profile)
 	cctx, cancel := context.WithTimeout(ctx, 45*time.Second)

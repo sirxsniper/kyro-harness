@@ -408,6 +408,10 @@ func (m *model) sideRunning(inWorkflow bool, inner int) []string {
 		}
 		rows = append(rows, spread(mark+" "+sWhite.Render(it.Name())+" "+sDim.Render(truncate(what, inner-16)), sFaint.Render(span(it.Age())), inner))
 		rows = append(rows, "  "+sDim.Render(truncate(untab(ansi.Strip(tools.TerminalText(now))), inner-2)))
+		if addr := m.jobAddr(it); addr != "" {
+			// The address a server said it answers at, to open with a click.
+			rows = append(rows, "  "+hyperlink(addr, restyle(truncate(addr, inner-4), sLinkTxt))+sDim.Render(" ↗"))
+		}
 	}
 	benches := 0
 	if s, ok := m.benchShown(); ok {
@@ -448,6 +452,9 @@ func (m *model) sideSession(inner int) []string {
 		}
 		bar := lipgloss.NewStyle().Foreground(ctxColour(pct/100)).Render(strings.Repeat("━", on)) + sTrack.Render(strings.Repeat("━", cells-on))
 		lines = append(lines, label("Context")+bar+"  "+sWhite.Render(figure))
+	}
+	if h := m.a.Host(); h != nil {
+		lines = append(lines, label("Host")+sWarn.Render(h.Label()))
 	}
 	turns := len(m.a.Turns())
 	lines = append(lines, label("Turns")+sWhite.Render(fmt.Sprint(turns))+sDim.Render(" · "+kTokens(int(m.sessionTokens()))+" tokens"))
@@ -526,7 +533,7 @@ func (m *model) sideChanges(inner int) []string {
 		if cells(shown) > room {
 			shown = "…" + lastCells(shown, room-1)
 		}
-		lines = append(lines, spread(sWhite.Render(shown), counts, inner))
+		lines = append(lines, spread(fileLink(m.o.Root, p, sWhite.Render(shown)), counts, inner))
 	}
 	return lines
 }

@@ -21,6 +21,9 @@ func Report(r *RunResult, cmp *Comparison) string {
 	} else {
 		fmt.Fprintf(&b, ", %d guidance notes", t.Guides)
 	}
+	if r.Codemode {
+		fmt.Fprintf(&b, ", codemode on (%s, %s in them)", countWords(t.Scripts, "script", "scripts"), countWords(t.ScriptCalls, "tool call", "tool calls"))
+	}
 	b.WriteString(".\n\n")
 
 	b.WriteString("| Passed | Ended verified (of runs that changed files) | Steps | Tool calls | Tool errors | Read from text | Bad JSON | Gate prompts | Timed out | Prompt tokens | Completion tokens | Cached tokens | Agent time |\n")

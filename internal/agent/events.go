@@ -96,6 +96,12 @@ type Event struct {
 	// it (see tools.Rel), where the screen shows it in its own form
 	// (EvToolStart).
 	ModelSummary string
+
+	// Link, on EvToolEnd, is a file or an address the call's line links
+	// to: the picture a screenshot saved ("" for none).
+	Link string
+	// Images, on EvToolEnd, are the pictures the call gave the model.
+	Images []tools.Image
 }
 
 // Stats are the numbers on the status bar.
@@ -131,6 +137,20 @@ type PermissionRequest struct {
 	Verdict  permission.Verdict
 	Sub      string
 	Remember string // what "don't ask again" would cover, e.g. "`git push`"
+	// Preview is the change a write_file or edit would make to a file on a
+	// host, worked out before asking; nil for a file on this machine.
+	Preview *ChangePreview
+}
+
+// ChangePreview is what a write_file or edit would do to its file: the
+// changed lines, how many are added and removed, whether the file is new,
+// and the file as host:path; Err when it cannot be worked out.
+type ChangePreview struct {
+	Diff           string
+	Added, Removed int
+	IsNew          bool
+	Path           string
+	Err            error
 }
 
 // PermissionAnswer is the user's answer.

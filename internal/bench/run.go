@@ -45,6 +45,7 @@ type Options struct {
 	Redact   []string  // text never written to results (server address, key)
 
 	GuidesOff bool // run without guidance notes, to compare
+	Codemode  bool // give the model the codemode tool, to compare
 }
 
 // Run runs the tasks and returns the results in task order.
@@ -63,6 +64,7 @@ func Run(ctx context.Context, tasks []*Task, o Options) (*RunResult, error) {
 	if o.GuidesOff {
 		res.Guidance = "off"
 	}
+	res.Codemode = o.Codemode
 	root := filepath.Join(o.WorkDir, res.Started.Format(StampFormat))
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
@@ -162,7 +164,7 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 		MemDir:   filepath.Join(dir, "memory"),
 		TmpDir:   filepath.Join(dir, "tmp"),
 		Shell:    shell, MaxSteps: t.Meta.MaxSteps, MaxSubagents: o.Subagents,
-		GuidesOff: o.GuidesOff,
+		GuidesOff: o.GuidesOff, Codemode: o.Codemode,
 		// Tasks run side by side are conversations of their own: they take
 		// turns on a server that caches one conversation at a time, and none
 		// goes first, as no one is waiting to read it.
@@ -320,6 +322,9 @@ func (c *collector) Event(e agent.Event) {
 		if e.IsError {
 			c.r.ToolErrors++
 		}
+		if e.Tool == "codemode" {
+			c.r.Scripts++
+		}
 		switch {
 		case e.Display == dispBadJSON:
 			c.r.BadJSON++
@@ -384,6 +389,10 @@ func readLog(path string, r *TaskResult) {
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
 	for sc.Scan() {
 		line := sc.Bytes()
+		if bytes.Contains(line, []byte(`"kind":"script_call"`)) {
+			r.ScriptCalls++ // a tool call made by a codemode script
+			continue
+		}
 		if !bytes.Contains(line, []byte(`"kind":"usage"`)) && !bytes.Contains(line, []byte(`"kind":"text_tool_call"`)) && !bytes.Contains(line, []byte(`"kind":"guide"`)) {
 			continue
 		}

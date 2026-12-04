@@ -168,6 +168,7 @@ func (m *model) cmdConfig() tea.Cmd {
 			{"Theme", activeTheme, "theme"},
 			{"Colours", colourWords[m.colourChoice()], "colours"},
 			{"Status line", statusLine, "statusline"},
+			{"Pictures in the conversation", picturesText(s, m.pics), "pictures"},
 		}},
 		{"Connections", []pickItem{
 			{"Servers and keys", fmt.Sprintf("%d server%s", len(s.Providers), map[bool]string{true: "", false: "s"}[len(s.Providers) == 1]), "servers"},
@@ -339,6 +340,8 @@ func (m *model) configItem(key string) tea.Cmd {
 		m.pick.markCurrent(func(it pickItem) bool {
 			return it.Value == s.ShowThinking || s.ShowThinking == "" && it.Value == "collapsed"
 		})
+	case "pictures":
+		m.picturesSetting()
 	case "alerts":
 		m.pick = &picker{title: "When Kyro needs you or long work ends", items: []pickItem{
 			{"Bell and notification", "the terminal bell and a desktop notification, when you are not looking", "on"},

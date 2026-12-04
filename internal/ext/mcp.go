@@ -18,6 +18,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/mcp"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/picture"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -548,7 +549,12 @@ func convert(name string, res *mcp.CallResult) tools.Result {
 				if mime == "" {
 					mime = http.DetectContentType(data)
 				}
-				imgs = append(imgs, tools.Image{MIME: mime, Data: data, Note: fmt.Sprintf("image %d from %s", len(imgs)+1, name)})
+				note := fmt.Sprintf("image %d from %s", len(imgs)+1, name)
+				data, scaled := picture.Fit(mime, data) // the copy sent, and kept in the history
+				if scaled != "" {
+					note += ", " + scaled
+				}
+				imgs = append(imgs, tools.Image{MIME: mime, Data: data, Note: note})
 			}
 		case "audio":
 			texts = append(texts, fmt.Sprintf("[audio (%s) not shown]", c.MimeType))

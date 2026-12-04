@@ -113,6 +113,18 @@ func (c *Checker) kindAllowsTool(cat Category, tool string) bool {
 // action in this project, and how to say what they cover ("deleting files",
 // "`git push`"; the caller adds "in this project").
 func (c *Checker) Remember(tool string, args map[string]any) (rules []string, label string) {
+	if c.Host != "" && hostTools[tool] {
+		// Remembered for this host alone: the same command on another
+		// machine, or on this one, still asks.
+		rules, label = c.onHost().Remember(tool, args)
+		for i, r := range rules {
+			rules[i] = hostPrefix(c.Host) + r
+		}
+		return rules, label + " on " + c.Host
+	}
+	if !c.remote {
+		c = c.local()
+	}
 	var labels []string
 	add := func(rule, l string) {
 		for _, r := range rules {

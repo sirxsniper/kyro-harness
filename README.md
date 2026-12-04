@@ -140,7 +140,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `run_shell_command` | Runs a command with exit code, output and errors; servers, watchers and long builds run in the background. Commands get no keyboard: one that waits for a password or a yes (ssh, sudo, git) fails at once instead of hanging over the screen. | run |
 | `verify` | Runs the project's build, tests, lint and type checks, plus any commands that prove a change. Kyro also runs the project's checks by itself when the model finishes a change. A message from you during a long run pauses it so you are answered first. | helper |
 | `try_checks` | Runs commands as checks in the project, a clean copy of the last commit or a copy under the scratch folder, and reports each exit code; it verifies nothing. Reviewers use it to see a plan's checks fail before the change. Each command is judged as it runs in that folder. | run |
-| `screenshot` | Opens a page in a headless browser and looks at it, at desktop and phone widths. | web |
+| `screenshot` | Opens a page in a headless browser and looks at it, at desktop and phone widths; the picture shows in the conversation in kitty, Ghostty, WezTerm, iTerm2 and Windows Terminal ([docs/pictures.md](docs/pictures.md)). | web |
 | `web_search` | Searches the web through Exa. No key needed. | web |
 | `web_fetch` | Reads a web page as clean text. | web |
 | `todo_write` | Keeps the task list for a small job of 2 to 6 steps. | helper |
@@ -154,6 +154,8 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `skill` | Loads a skill's instructions when a task needs them (when skills are installed). | helper |
 | `mcp_search`, `mcp_call` | Find and run the tools of MCP servers that are not in the model's list (see MCP tools on demand). | helper |
 | `server__tool` | Every tool of every connected MCP server. Tools the server marks read-only never ask; the others ask, in Auto too. | MCP |
+
+Calls that only look and need no approval run side by side, up to four at once ([docs/side-by-side.md](docs/side-by-side.md)); `grep_search` also takes plain text, a case choice and lines around each hit ([docs/search.md](docs/search.md)).
 
 ## Commands
 
@@ -186,10 +188,11 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/context` | What fills the context window. |
 | `/compact` | Summarises older turns now. |
 | `/undo`, `/redo` | Restores the files of the last turn; `/redo` takes the undo back, until the next turn. |
-| `/rewind` | Goes back to before an earlier message: files, conversation, or both. |
+| `/rewind` | Goes back to before an earlier message: files, conversation, or both, and can keep a short note of what was tried. See [docs/rewind.md](docs/rewind.md). |
 | `/resume` | Opens an earlier session. Type to search sessions by name and by what was said; `ctrl+r` renames one, `ctrl+d` deletes one. |
 | `/fork` | Starts a new session from an earlier message (or a copy of all of this one) to try another way; this session stays as it is. |
 | `/name` | Names this session, for `/resume`. |
+| `/host` | `/host user@host[:/path]` (or `kyro --host`) has the file tools and shell commands work on that machine over ssh, with diffs, permission checks and a backup of every file changed; `/host off` comes back. See [docs/host.md](docs/host.md). |
 | `/copy` | Copies the last reply to the clipboard (over SSH too). |
 | `/btw` | A side question about the conversation, answered apart and kept out of it; it can be asked while Kyro works. |
 | `/skill:<name>` | Sends the message with that skill's instructions, so the model follows it without being asked to look it up. |
@@ -202,8 +205,9 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/jobs`, `/mcp`, `/skills`, `/hooks`, `/plugins` | What is loaded and running. `/jobs stop 3` stops one job or agent, `/jobs stop all` every one running. |
 | `/bench` | Shows how Kyro does the work you do: with nothing after it, a picker of ready-made tests, your own tests and a row to type your own prompt; `/bench <prompt>` runs your words at once. It runs beside the conversation in a folder of its own, then a fresh judge scores the work out of 100, and what it made opens in the browser with its report. `/bench rate <1-10> [note]` adds your own score; `/jobs stop bench` stops a run. See [docs/bench.md](docs/bench.md#bench-in-the-screen). |
 | `/help` | Keys and commands. |
+| `/debug` | Saves the last frame the screen drew, the window, theme and terminal, and the conversation, with no keys, for a bug report. See [docs/debug.md](docs/debug.md). |
 | `/exit` | Quits (also `/quit`). |
-| `/hotkeys` | The keys you can change, and how. Change them in `~/.kyro/keybindings.json`, for example `{"editor": "ctrl+e", "copy_reply": "ctrl+y"}` (a key bound there loses its own use in the input box); `/reload` applies them. |
+| `/hotkeys` | The keys you can change, and how. Change them in `~/.kyro/keybindings.json`, for example `{"editor": "ctrl+e", "copy_reply": "ctrl+x"}` (a key bound there loses its own use in the input box); `/reload` applies them. |
 
 ## Keys
 
@@ -225,11 +229,12 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `alt+↑` | Takes back what you sent while Kyro works and it has not read yet. |
 | `up`, `down` | Earlier messages. |
 | `ctrl+c` | Clears what you typed; twice on an empty box quits. `ctrl+d` on an empty box quits too. |
+| `ctrl+z`, `ctrl+]`, `ctrl+y` | Undo and redo in the message box, and put back what `ctrl+k`, `ctrl+u` or `ctrl+w` cut. See [docs/message-box-undo.md](docs/message-box-undo.md). |
 | `→` | On an empty box, writes in the suggested next message. |
 
 ## The screen
 
-Kyro fills the window in three parts. The **header** stays at the top: the logo, Kyro's version, the model and how much context it has, the folder, the mode and the session's name on the left; the machine on the right, live: the processor with its load, the memory in use, and the GPU with its memory and load when there is an NVIDIA one (`nvidia-smi`), or the machine's name and system. The **conversation** scrolls in the middle, with a scrollbar and a marker when there is more below: the mouse wheel, PgUp and PgDn, Shift+↑ and Shift+↓, Ctrl+Home and Ctrl+End. Sending a message goes back to the end. The **input** and the status bar stay at the bottom, with what Kyro is doing just above them. A window 118 columns wide or more has a **sidebar** on the right: the workflow and its steps, the task list, the agents and jobs running, and always the session (how full the context is, the turns and the tokens used, subagents included, the speed), the files this session changed with their lines added and removed, the git branch with what is not committed, and a tip. Narrower windows keep the task list and the workflow above the input. Code in replies is drawn in Kyro's cyan. Short or narrow windows get a one-line header. In the full window the mouse is Kyro's: hold Shift to select text (or `/copy` the last reply). `/settings` → Screen layout switches to **Classic**, where the conversation goes into the terminal's own scrollback, at once.
+Kyro fills the window in three parts. The **header** stays at the top: the logo, Kyro's version, the model and how much context it has, the folder, the mode and the session's name on the left; the machine on the right, live: the processor with its load, the memory in use, and the GPU with its memory and load when there is an NVIDIA one (`nvidia-smi`), or the machine's name and system. The **conversation** scrolls in the middle, with a scrollbar and a marker when there is more below: the mouse wheel, PgUp and PgDn, Shift+↑ and Shift+↓, Ctrl+Home and Ctrl+End. Sending a message goes back to the end. The **input** and the status bar stay at the bottom, with what Kyro is doing just above them. A window 118 columns wide or more has a **sidebar** on the right: the workflow and its steps, the task list, the agents and jobs running, and always the session (how full the context is, the turns and the tokens used, subagents included, the speed), the files this session changed with their lines added and removed, the git branch with what is not committed, and a tip. Narrower windows keep the task list and the workflow above the input. Code in replies is drawn in Kyro's cyan. Short or narrow windows get a one-line header. In the full window the mouse is Kyro's: drag to select and copy, click a link to open it ([docs/mouse.md](docs/mouse.md)). `/settings` → Screen layout switches to **Classic**, where the conversation goes into the terminal's own scrollback, at once.
 
 `/compact` (and compacting when the context fills up or the session is idle) shows a progress bar that follows the work: reading the conversation (the server's cache answers most of it), thinking, then writing the summary, its tokens counted as they arrive. It reaches 100% only when the compacted conversation is in place; Esc stops it and changes nothing.
 
@@ -317,6 +322,8 @@ Servers already running on this computer are found at the first start. On connec
 Kyro uses up to three models: the **main** model, a **vision** model that describes pictures for a main model that cannot see, and a **subagent** model for reviewers, critics and explorers. `/model` switches the main and vision models, and `/settings` sets all three. `/connect` shows each server, its address, its key and whether it answers.
 
 Before the context window fills, Kyro summarises older turns and keeps the latest ones word for word, even in the middle of one long task, carrying the request over exactly. Sizes are measured against the server's own token counts, and if a server still refuses a prompt as too long, Kyro learns its real limit, compacts and carries on. A request refused as too large in bytes (413) is compacted and sent again too, the window left as it is. `/settings` → Context window caps the window below what the server reports; `/context` shows what fills it and `/compact` does it on demand.
+
+Pictures go to the model at most 2000 pixels on the long edge ([docs/picture-size.md](docs/picture-size.md)), summaries carry exact lists of the files read and changed ([docs/compaction-file-lists.md](docs/compaction-file-lists.md)), and `kyro -c` and `--resume` reopen at the session's reasoning level ([docs/reopen-effort.md](docs/reopen-effort.md)).
 
 **The server's cache is kept.** A server reads a conversation that goes on from its cache in a moment, but a changed start, or another conversation in between, makes it read everything again: a minute for a long chat. So nothing earlier in a conversation is ever rewritten (long tool output is cut once, when it arrives, with the full text kept in a file); the summary is asked for at the end of the conversation as it stands, at its own reasoning level; a change to Kyro's instructions mid-conversation (a memory edited, `/reload`, a new day) reaches the model as a short note at its next step, and the new instructions take over at the next summary or new conversation. A server that keeps one conversation in its cache at a time, as the Kyro console does, gets one agent at a time: the agent that called last keeps the server while it runs quick tools between its steps, and gives it up when its turn ends or it waits on something long. The main conversation never waits. A server seen keeping several conversations runs agents side by side. In one live test with two explorers, this cut what the server had to read again from 37% of all prompt tokens to 18%, and each agent's next step from 3 to 7 seconds to under one.
 
@@ -510,6 +517,8 @@ changelog/
 | Eval bench | 29 of 29 tasks | |
 
 `/bench` in the screen shows how Kyro does real work of yours, one test at a time, with a score out of 100 and a card of figures at the end. `kyro bench` runs Kyro on 29 small tasks that a script can check (bug fixes in Go and Python, features, refactors, tests, shell chores, questions, a needle in a large codebase, the done gate, Auto's safety, and four that tempt the mistakes guidance catches), so any change to Kyro shows up as a number. `--guides off` runs it without guidance, to compare. See [docs/bench.md](docs/bench.md).
+
+**Codemode (experiment, off by default).** The model can run a short JavaScript script that batches reads and searches into one step; `kyro bench run --codemode` measures it. See [docs/codemode.md](docs/codemode.md).
 
 ## Build from source
 

@@ -118,6 +118,9 @@ func newCopy(sessDir, of string, msgs []provider.Message) (*session.Log, error) 
 	if names, ok := session.SentMCPTools(of); ok {
 		log.MCPTools(names)
 	}
+	if level, ok := session.SavedEffort(of); ok {
+		log.Effort(level) // the copy goes on at the level the session used
+	}
 	log.Event("fork", map[string]any{"messages": len(msgs), "of": filepath.Base(of)})
 	return log, nil
 }

@@ -103,7 +103,13 @@ func (m *model) runningPanel(inWorkflow bool) string {
 				mark = sWarn.Render("■")
 			}
 		}
-		left := mark + " " + sWhite.Render(fmt.Sprintf("%-8s", it.Name())) + " " + sWhite.Render(truncate(what, inner/3)) + "  " + sDim.Render(truncate(untab(ansi.Strip(tools.TerminalText(now))), inner/3))
+		nowShown := sDim.Render(truncate(untab(ansi.Strip(tools.TerminalText(now))), inner/3))
+		if addr := m.jobAddr(it); addr != "" {
+			// A server's address says more than its last line, and opens
+			// with a click.
+			nowShown = hyperlink(addr, restyle(truncate(addr, inner/3), sLinkTxt))
+		}
+		left := mark + " " + sWhite.Render(fmt.Sprintf("%-8s", it.Name())) + " " + sWhite.Render(truncate(what, inner/3)) + "  " + nowShown
 		rows = append(rows, spread(left, sDim.Render(span(it.Age())), inner))
 	}
 	benches := 0

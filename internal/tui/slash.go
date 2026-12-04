@@ -116,6 +116,8 @@ func (m *model) slash(text string) tea.Cmd {
 			b.done(turnDoneMsg{err: err, id: id})
 			return nil
 		})
+	case "host":
+		return m.cmdHost(args)
 	case "undo":
 		if m.running {
 			return m.say("Wait for Kyro to finish first.", "warn")
@@ -156,6 +158,8 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.cmdAside(args)
 	case "hotkeys", "keys":
 		return m.cmdHotkeys()
+	case "debug":
+		return m.cmdDebug()
 	case "terminal-setup":
 		return m.say(terminalSetup(), "info")
 	case "search", "find":
@@ -619,13 +623,16 @@ func (m *model) helpBlock() block {
 	keys = append(keys, [][2]string{{"shift+tab", "cycle the mode: Ask, Auto, Bypass"},
 		{"@", "attach a file: type part of its name, tab or enter picks it; @file#20-45 for some lines"}, {"!command", "run a shell command yourself; Kyro sees the output (!! keeps it from Kyro)"},
 		{"ctrl+g", "write the message in your own editor"}, {pasteKeys(runtime.GOOS), "attach a picture from the clipboard"}, {"drop a picture", "its path becomes an attachment"},
+		{"ctrl+z / ctrl+]", "undo / redo a change to the message (ctrl+_ undoes too)"}, {"ctrl+y", "put back the text ctrl+k, ctrl+u or ctrl+w cut"},
 		{"esc", "stop Kyro"}, {"esc esc", "go back to before an earlier message (/rewind)"},
 		{"ctrl+o", "tool outputs in full (newest first; ← → for others)"}, {"ctrl+t", "show or hide the thinking"}, {"ctrl+l", "redraw the whole screen at once"},
 		{"up / down", "earlier messages"}, {"ctrl+r", "search earlier messages"}, {"ctrl+c twice, ctrl+d", "quit"}}...)
 	if m.full {
-		keys = append(keys, [2]string{"pgup / pgdn", "scroll the conversation a page"}, [2]string{"shift+↑ / shift+↓", "scroll it a line (the mouse wheel: three)"},
+		keys = append(keys, [2]string{"pgup / pgdn", "scroll the conversation a page"}, [2]string{"shift+↑ / shift+↓", "scroll it a line (the mouse wheel: three, with alt fifteen)"},
 			[2]string{"ctrl+home / ctrl+end", "its start / back to its end"}, [2]string{"ctrl+↑ ctrl+↓", "your earlier / later messages (bind your own in keybindings.json)"},
-			[2]string{selectHint(), "select text to copy (the mouse is Kyro's in the full window)"})
+			[2]string{"drag", "select text in the conversation; letting go copies it (past the top or bottom it scrolls)"},
+			[2]string{"click", "open a link; on the scrollbar, jump there (drag it to scroll)"},
+			[2]string{selectHint(), "the terminal's own selection, sidebar and all"})
 	}
 	all := m.menuAll() // the work commands and the screen's own, read now and not while drawing
 	nameW := menuNameWidth(all)

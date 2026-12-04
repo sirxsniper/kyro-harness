@@ -134,13 +134,13 @@ func TestWorkViewClickAndStop(t *testing.T) {
 
 func TestChangedLine(t *testing.T) {
 	cs := []snapshot.Change{{Path: "notes/cli.py", Added: 12, Removed: 3}, {Path: "test_notes.py", Added: 20}, {Path: "logo.png", Binary: true}}
-	if got := ansi.Strip(changedLine(cs, 120)); got != "Changed 3 files · notes/cli.py +12 −3 · test_notes.py +20 · logo.png binary" {
+	if got := ansi.Strip(changedLine(cs, "", 120)); got != "Changed 3 files · notes/cli.py +12 −3 · test_notes.py +20 · logo.png binary" {
 		t.Fatal(got)
 	}
-	if got := ansi.Strip(changedLine(cs, 50)); got != "Changed 3 files · notes/cli.py +12 −3 · and 2 more" {
+	if got := ansi.Strip(changedLine(cs, "", 50)); got != "Changed 3 files · notes/cli.py +12 −3 · and 2 more" {
 		t.Fatal(got)
 	}
-	if changedLine(nil, 80) != "" {
+	if changedLine(nil, "", 80) != "" {
 		t.Fatal("nothing changed: no line")
 	}
 }

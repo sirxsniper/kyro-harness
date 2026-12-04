@@ -14,7 +14,7 @@ import (
 // match, relative to base.
 func grepFiles(t *testing.T, base, glob string) []string {
 	t.Helper()
-	lines, err := nativeGrep(context.Background(), "secret", base, glob, 100)
+	lines, err := nativeGrep(context.Background(), grepQuery{pat: "secret"}, base, glob, 100)
 	if err != nil {
 		t.Fatalf("grep %s %q: %v", base, glob, err)
 	}

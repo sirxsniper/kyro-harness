@@ -39,6 +39,16 @@ type fullView struct {
 	keep     keepTop   // a block shown from its top while it is the last
 	headFit  fitted    // the header's rows and the bottom area's, fitted
 	footFit  fitted
+
+	// Where the middle was last drawn, for the mouse (selection.go): the
+	// lines it showed from (the conversation and what is being written),
+	// its first row on the screen, its width, the scrollbar's column and
+	// its thumb.
+	view           []string
+	midTop, cw     int
+	barX           int
+	thumb, thumbAt int
+	sel            selection // what the mouse is selecting or dragging
 }
 
 // fitted is rows fitted to the window by fitRow, kept from the frame
@@ -185,6 +195,7 @@ func (m *model) sessionName() string { return m.sessName }
 // fullStart is what the full window does when the screen first has a size.
 func (m *model) fullStart() []tea.Cmd {
 	m.fv.follow = true
+	m.picturesAgain()
 	return []tea.Cmd{tea.EnterAltScreen, tea.EnableMouseCellMotion, hwTick(0), gitTick(m.o.Root, m.a, 0)}
 }
 
@@ -231,6 +242,7 @@ func (m *model) fullLines(w int) []string {
 		if p == hiddenBlock {
 			continue
 		}
+		p = balanceLinks(p)
 		for _, l := range strings.Split(p, "\n") {
 			if strings.Contains(l, promptMark) {
 				fv.marks = append(fv.marks, len(fv.lines))
@@ -338,22 +350,6 @@ func (m *model) fullKey(k string) bool {
 	return true
 }
 
-// fullMouse scrolls the middle with the wheel; a click on a chip of the
-// status bar turns its option off.
-func (m *model) fullMouse(msg tea.MouseMsg) tea.Cmd {
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
-		m.scroll(-3)
-	case tea.MouseButtonWheelDown:
-		m.scroll(3)
-	case tea.MouseButtonLeft:
-		if msg.Action == tea.MouseActionPress {
-			return m.clickChip(msg.X, msg.Y)
-		}
-	}
-	return nil
-}
-
 // viewFull lays out the three parts to fill the window exactly.
 func (m *model) viewFull() string {
 	w, h := max(m.width, fullMinW), max(m.height, fullMinH)
@@ -389,10 +385,12 @@ func (m *model) viewFull() string {
 		b.WriteString(l + "\n")
 	}
 	if mid := h - len(head) - fh; mid > 0 {
+		// A window smaller than the layout shows its end (fitFrame).
+		m.fv.midTop = len(head) - max(h-m.height, 0)
 		b.WriteString(m.viewMiddle(w, mid) + "\n")
 	}
 	b.WriteString(footer)
-	return b.String()
+	return b.String() + m.pics.take() // the pictures it shows, sent ahead of it
 }
 
 // rowsOf is a block as exactly n rows: cut at the end, or blank rows
@@ -436,12 +434,17 @@ func atColumn(line string, col int) string {
 func (m *model) viewMiddle(w, rows int) string {
 	cw := m.contentWidth()
 	lines := m.fullLines(cw)
-	if live := strings.TrimRight(m.liveArea(cw), "\n"); live != "" {
+	if live := strings.TrimRight(balanceLinks(m.liveArea(cw)), "\n"); live != "" {
 		lines = append(lines[:len(lines):len(lines)], strings.Split(live, "\n")...)
 	}
 	fv := &m.fv
 	fv.total, fv.shown = len(lines), rows
+	fv.view, fv.cw, fv.barX, fv.thumb = lines, cw, cw, 0
+	if m.sideW() > 0 {
+		fv.barX = cw + 1 // after the space before the rule
+	}
 	if len(lines) == 0 || len(lines) == 1 && strings.TrimSpace(ansi.Strip(lines[0])) == "" {
+		fv.view = nil // the welcome: nothing to select
 		if sw := m.sideW(); sw > 0 {
 			wel := rowsOf(m.welcome(cw, rows), rows)
 			side := m.cachedSidebar(sw, rows)
@@ -480,6 +483,8 @@ func (m *model) viewMiddle(w, rows int) string {
 		thumb = max(rows*rows/len(lines), 1)
 		at = fv.top * (rows - thumb) / max(end, 1)
 	}
+	fv.thumb, fv.thumbAt = thumb, at
+	selFrom, selTo, selOn := m.selRange()
 	track := lipgloss.NewStyle().Foreground(cTrack).Render("│")
 	knob := lipgloss.NewStyle().Foreground(cAccent).Render("┃")
 	sideRule := lipgloss.NewStyle().Foreground(cLine).Render("│")
@@ -495,6 +500,11 @@ func (m *model) viewMiddle(w, rows int) string {
 		}
 		if i < len(shown) && fv.top+i == m.cv.flashLine && time.Now().Before(m.cv.flashUntil) {
 			line = flashed(line, cw)
+		}
+		if selOn && i < len(shown) {
+			if lo, hi, ok := selCols(selFrom, selTo, fv.top+i, cw); ok {
+				line = selected(line, lo, hi)
+			}
 		}
 		if i == rows-1 && below > 0 {
 			line = moreBelow(below, cw)

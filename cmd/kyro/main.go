@@ -92,6 +92,7 @@ func subcommand(name string, args []string) (func() error, bool) {
 // startFlags are the flags kyro starts with.
 type startFlags struct {
 	mode, model, prompt, dir, effort, output string
+	host                                     string // --host: user@host[:/path], the machine the tools work on
 	first                                    string // words after the flags: the screen's first message
 	cont, trust, resume, rpc                 bool
 	agents                                   int
@@ -115,6 +116,7 @@ func parseFlags(args []string) (*startFlags, error) {
 	fs.StringVar(&f.dir, "C", "", "start in this folder")
 	fs.StringVar(&f.effort, "effort", "", "reasoning level for this session, as the model offers")
 	fs.IntVar(&f.agents, "agents", -1, "subagents for this session (0 turns them off)")
+	fs.StringVar(&f.host, "host", "", "work on another machine over ssh: user@host[:/path]")
 	fs.IntVar(&f.goalTurns, "goal-turns", -1, "with -p: automatic turns a goal may take (default 20)")
 	fs.StringVar(&f.output, "output", "text", "with -p: text, json, or stream-json (events as JSON lines)")
 	fs.BoolVar(&f.rpc, "rpc", false, "serve JSON commands on stdin, events on stdout")
@@ -242,6 +244,7 @@ Usage:
   kyro --trust            trust this folder without asking (for -p in a new folder)
   kyro --effort <level>   reasoning level for this session (low … max, as the model offers)
   kyro --agents <n>       subagents for this session (0 turns them off)
+  kyro --host <user@host[:/path]>  the tools work on that machine over ssh
   kyro --goal-turns <n>   with -p: automatic turns a goal may take (default 20)
   kyro "task"                    opens the screen with that as the first message
   kyro -p "task" --output json   one task, result as JSON for scripts
@@ -438,6 +441,11 @@ func run() error {
 			return err
 		}
 	}
+	// A reopened session goes on at the reasoning level it last used.
+	sessionEffort, effortNote := effortOnOpen(log, s.Effort, *effort)
+	if effortNote != "" && headless {
+		fmt.Fprintln(os.Stderr, "  · "+effortNote)
+	}
 	cur := log // the conversation's log: /new and /resume change it
 	defer func() { cur.Close() }()
 	defer tools.StopAllJobs()
@@ -457,11 +465,26 @@ func run() error {
 		Rebuild:      rebuild,
 		MaxSubagents: s.Subagents(), Ext: ex,
 		ApprovalsFile: config.Path("approvals", slug+".json"), CopyOf: copyOf, PlanReview: s.PlanReview,
-		GoalTurns: s.GoalTurns, Options: s.Options,
+		GoalTurns: s.GoalTurns, Options: s.Options, Codemode: s.Codemode,
 		// Language servers start on first use, and only in a trusted folder.
 		LSP: lsp.NewManager(root, lsp.Options{Allow: func() bool { return config.IsTrusted(root) }}),
 	}
 	go tools.SweepScratch(cfg.TmpDir)
+	defer tools.CloseHosts()
+	if f.host != "" {
+		h, err := tools.ParseHost(f.host, cfg.TmpDir)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err = h.Connect(ctx)
+		cancel()
+		if err != nil {
+			h.Close()
+			return fmt.Errorf("cannot work on %s: %v", f.host, err)
+		}
+		cfg.Host = h
+	}
 	if *agents >= 0 {
 		cfg.MaxSubagents = min(*agents, 8)
 	}
@@ -503,6 +526,7 @@ func run() error {
 		a.LoadMessages(resumed)
 		r := a.Resume()
 		resumeNote = r.Notice()
+		resumeNote = joinNotes(resumeNote, effortNote)
 		if r.Phase != "" && !r.Elsewhere {
 			// The suggestion under it shows the key that takes it.
 			resumeSuggest = "carry on with the workflow"
@@ -586,6 +610,9 @@ func run() error {
 			}
 			a.SetLog(l)
 			cur = l
+			if e := a.Effort(); e != s.Effort {
+				l.Effort(e) // the new conversation goes on at it, reopened as well
+			}
 			return nil
 		},
 		Resume: func(path string) (string, error) {
@@ -603,6 +630,8 @@ func run() error {
 			cur = l
 			a.LoadMessages(msgs)
 			r := a.ResumeFrom(path)
+			level, effortNote := effortOnOpen(l, s.Effort, *effort)
+			a.RestoreEffort(level)
 			title := "the session"
 			for _, m := range msgs {
 				if t, ok := m.Content.(string); ok && m.Role == "user" && !strings.HasPrefix(t, "[") {
@@ -613,7 +642,11 @@ func run() error {
 			if r := []rune(title); len(r) > 70 {
 				title = string(r[:69]) + "…”"
 			}
-			return reopenedLine(title, len(msgs), r), nil
+			line := reopenedLine(title, len(msgs), r)
+			if effortNote != "" {
+				line += " " + effortNote
+			}
+			return line, nil
 		},
 		TestServer: func(ctx context.Context, kind, base, key string) ([]provider.ModelInfo, error) {
 			return provider.NewKind(kind, base, key).Models(ctx)

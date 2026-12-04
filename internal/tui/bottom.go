@@ -27,6 +27,8 @@ func (m *model) bottomArea() string {
 			state, lead = "Reviewing the plan", fmt.Sprintf(" · reviewer (agent %d) · tab to watch", rv.BgID)
 		case m.compacting:
 			state = "Compacting the conversation"
+		case m.noting != nil:
+			state = "Writing a note of what was tried"
 		case m.stats.Waiting != "":
 			state = m.stats.Waiting
 		case m.stats.Stage == "snapshot":

@@ -77,6 +77,9 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 	if home != "" && strings.HasPrefix(folder, home) {
 		folder = "~" + strings.TrimPrefix(folder, home)
 	}
+	if h := m.a.Host(); h != nil {
+		folder = h.Label()
+	}
 	modeName := map[permission.Mode]string{permission.Ask: "Ask", permission.Auto: "Auto", permission.Full: "Bypass"}[m.a.Mode()]
 	modeStyle := sOK
 	switch m.a.Mode() {

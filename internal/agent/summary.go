@@ -164,6 +164,8 @@ func Summarise(name string, args map[string]any) string {
 		return s
 	case "skill":
 		return g("name")
+	case "codemode":
+		return codemodeSummary(g("code"))
 	}
 	b, _ := json.Marshal(args)
 	return firstLine(string(b), 80)

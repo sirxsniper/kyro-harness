@@ -42,7 +42,7 @@ func (m *model) cmdRewind() tea.Cmd {
 	return nil
 }
 
-type rewindWhat struct{ files, conversation bool }
+type rewindWhat struct{ files, conversation, note bool }
 
 func (m *model) rewindChoose(i int) tea.Cmd {
 	turns := m.a.Turns()
@@ -52,19 +52,29 @@ func (m *model) rewindChoose(i int) tea.Cmd {
 	t := turns[i]
 	var items []pickItem
 	if t.HasFiles() && t.HasConversation() {
-		items = append(items, pickItem{"Files and conversation", "put the files back and remove this message and all after it", rewindWhat{true, true}})
+		items = append(items, pickItem{"Files and conversation", "put the files back and remove this message and all after it", rewindWhat{true, true, false}})
+	}
+	if t.HasConversation() && m.a.HasModel() {
+		label, what := "Conversation, keeping a note", "as conversation only, and keep a short note of what was tried after it"
+		if t.HasFiles() {
+			label, what = "Files and conversation, keeping a note", "as files and conversation, and keep a short note of what was tried after it"
+		}
+		items = append(items, pickItem{label, what, rewindWhat{t.HasFiles(), true, true}})
 	}
 	if t.HasConversation() {
-		items = append(items, pickItem{"Conversation only", "remove this message and all after it; keep the files as they are", rewindWhat{false, true}})
+		items = append(items, pickItem{"Conversation only", "remove this message and all after it; keep the files as they are", rewindWhat{false, true, false}})
 	}
 	if t.HasFiles() {
-		items = append(items, pickItem{"Files only", "put the files back as they were; keep the conversation", rewindWhat{true, false}})
+		items = append(items, pickItem{"Files only", "put the files back as they were; keep the conversation", rewindWhat{true, false, false}})
 	}
 	if len(items) == 0 {
 		return m.say("That message can no longer be rewound: its part of the conversation was summarised and no snapshot of the files was taken before it.", "warn")
 	}
 	m.pick = &picker{title: "Rewind to before: " + truncate(drawableLine(firstLineOf(t.Text)), max(m.width-30, 20)), items: items, onPick: func(it pickItem) tea.Cmd {
 		w := it.Value.(rewindWhat)
+		if w.note {
+			return m.startRewindNote(i, t.Text, w.files)
+		}
 		return m.doRewind(i, t.Text, w.files, w.conversation)
 	}}
 	return nil
@@ -75,6 +85,13 @@ func (m *model) doRewind(i int, text string, files, conversation bool) tea.Cmd {
 		return m.say("Wait for Kyro to finish first.", "warn")
 	}
 	msg, err := m.a.Rewind(i, files, conversation)
+	return m.rewound(i, text, conversation, msg, err, nil)
+}
+
+// rewound shows a rewind that has happened (or why it could not): the
+// rewound part comes off the screen, the message goes back into the input
+// box, and shown (a note kept, when there is one) goes above the notice.
+func (m *model) rewound(i int, text string, conversation bool, msg string, err error, shown block) tea.Cmd {
 	if err != nil {
 		return m.say("Cannot rewind: "+err.Error(), "error")
 	}
@@ -96,8 +113,12 @@ func (m *model) doRewind(i int, text string, files, conversation bool) tea.Cmd {
 	}
 	m.recall(text)
 	m.histIdx = -1
+	var kept tea.Cmd
+	if shown != nil {
+		kept = m.emit(shown)
+	}
 	note := m.say(msg+" Your message is back in the input box to edit and send.", "ok")
-	return tea.Sequence(redraw, note)
+	return tea.Sequence(redraw, kept, note)
 }
 
 // markTurn remembers where on screen the next user message starts, so a

@@ -185,6 +185,7 @@ type model struct {
 	compacting    bool      // /compact is running: its notice is not an automatic one
 	printed       []block   // everything printed, kept so a resize can redraw it
 	bridge        *Bridge   // the agent's ordered queue to the screen
+	pics          *picStore // pictures in the conversation (nil: none drawn)
 	stream        streamState
 	reason        reasonState
 	toolStart     time.Time
@@ -199,6 +200,7 @@ type model struct {
 	lastActive    time.Time      // the last key, message or turn, for compacting when idle
 	idleGen       int            // the idle wait that is current
 	idleCompact   bool           // the compaction running is the idle one
+	noting        *rewindNoting  // a rewind waits for its note of what was tried
 	onScreen      int            // rows printed since the screen was last cleared
 	viewTop       int            // rows of the window above the input area, as the renderer lays them out
 	viewSeen      int            // onScreen when viewTop was last worked out
@@ -239,6 +241,8 @@ type model struct {
 	tipNewline bool              // the tip on making a new line with Shift+Enter was given
 	fitRows    int               // the rows the box's text took when it was last sized
 	fitWidth   int               // and the width it was sized at
+	edits      boxEdits          // the box's undo and redo, and the text last cut (inputundo.go)
+	lastFrame  string            // the last frame View drew: what /debug saves, where a click finds a link
 
 	// Quitting while work runs
 	quitWarnKey string    // the key that was told work is running
@@ -258,6 +262,9 @@ type model struct {
 	wasWorking   bool
 	doneAt       time.Time // when the work ended, for the title until the next key
 	idleEnded    bool      // what just ended was a compaction Kyro started while you were away
+
+	// The mouse and links (selection.go, links.go)
+	jobAddrs jobAddrs // the addresses running jobs said they answer at
 }
 
 // placeholder is what the empty input box says when there is no suggestion.
@@ -430,11 +437,12 @@ func (m *model) emit(b block) tea.Cmd {
 	if p == hiddenBlock {
 		return nil // nothing to show now (a short thought); a redraw may show it
 	}
+	p = balanceLinks(p)
 	m.lastBlank = p == "" || strings.HasSuffix(p, "\n") // a block may end in its own empty row
 	if m.full {
 		return nil // drawn in the middle part from m.printed
 	}
-	m.onScreen += lipgloss.Height(p)
+	m.onScreen += printedHeight(p)
 	m.printMu.Lock()
 	m.pending = append(m.pending, p)
 	m.printMu.Unlock()
@@ -481,7 +489,8 @@ func (m *model) reflow() tea.Cmd {
 		if p == hiddenBlock {
 			continue
 		}
-		m.onScreen += lipgloss.Height(p)
+		p = balanceLinks(p)
+		m.onScreen += printedHeight(p)
 		parts = append(parts, p)
 	}
 	all := strings.Join(parts, "\n")
@@ -524,6 +533,9 @@ func (m *model) header(w int) string {
 	shown := m.o.Root
 	if home != "" && strings.HasPrefix(shown, home) {
 		shown = "~" + strings.TrimPrefix(shown, home)
+	}
+	if h := m.a.Host(); h != nil {
+		shown = h.Label()
 	}
 	modeName := map[permission.Mode]string{permission.Ask: "Ask", permission.Auto: "Auto", permission.Full: "Bypass"}[m.a.Mode()]
 	modelLine := sWarn.Render("no model connected")
@@ -808,11 +820,15 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case firstMsg:
 		return m, m.sendFirst(msg.text)
 	case instrEditedMsg:
+		m.picturesAgain() // the alternate screen was left for the editor
 		return m, m.instrEdited(msg)
 	case editorDoneMsg:
+		m.picturesAgain()
 		return m, m.editorDone(msg)
 	case asideDoneMsg:
 		return m, m.asideDone(msg)
+	case rewindNoteMsg:
+		return m, m.rewindNoteDone(msg)
 	case wakeMsg:
 		return m, m.wake()
 	case idleCheckMsg:
@@ -832,6 +848,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case hwMsg:
 		m.hw = hwInfo(msg)
 		return m, hwTick(2 * time.Second)
+	case hostMsg:
+		return m, m.hostDone(msg)
 	case gitMsg:
 		m.git = gitState(msg)
 		if m.git.known {
@@ -846,6 +864,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.fullMouse(msg)
 		}
 		return m, nil
+	case selEdgeMsg:
+		return m, m.edgeScroll()
 	case heldKeyMsg:
 		return m, m.releaseHeld(msg.id)
 	case tea.KeyMsg:
@@ -932,6 +952,9 @@ func (m *model) startTurnShown(text string, shown bool) tea.Cmd {
 	if !shown {
 		cmds = append(cmds, m.emit(func(w int) string { return renderUserWith(text, extra, w) }))
 	}
+	// A message told during the last turn was printed as text only: its
+	// pictures show now, with the turn that sends them.
+	cmds = append(cmds, m.emitPictures(in.Images))
 	if m.keptNote != "" {
 		cmds = append(cmds, m.say(m.keptNote, "info"))
 		m.keptNote = ""
@@ -980,6 +1003,9 @@ func (m *model) startCommand(c *commands.Command, args string) tea.Cmd {
 
 // stop cancels the running turn; it is let go after 3 seconds whatever happens.
 func (m *model) stop() tea.Cmd {
+	if m.noting != nil {
+		return m.stopRewindNote()
+	}
 	m.stopping = true
 	m.noWake = true
 	if m.cancel != nil {
@@ -1086,6 +1112,7 @@ func (m *model) View() string {
 		// full screen's layout too.
 		s = fitFrame(s, m.width, m.height)
 	}
+	m.lastFrame = s // what /debug saves and where the mouse finds the links
 	if (m.full || work) && m.paintDue() {
 		s = tea.PaintAll + s
 	}

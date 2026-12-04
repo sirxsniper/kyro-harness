@@ -783,7 +783,7 @@ func (cl *classifier) unquotedGlob(w *syntax.Word) bool {
 // would write each match (relative when the glob is). Not once the line
 // has made a link, after which a match may lead anywhere.
 func (cl *classifier) globNow(pat string, sc *scope) ([]string, bool) {
-	if cl.linked || cl.distrust || !sc.known && !isAbsPath(pat) {
+	if cl.linked || cl.distrust || cl.pe.remote || !sc.known && !isAbsPath(pat) {
 		return nil, false
 	}
 	abs := cl.pe.canon(pat)
@@ -2447,8 +2447,9 @@ func (cl *classifier) writeUnknown(a arg, sc *scope) Category {
 		return CatShell
 	case strings.HasPrefix(v.val, "/") && !strings.Contains(v.val[1:], "/") && !strings.ContainsAny(v.val, "*?["):
 		// A new name at the top of the file system: refused to a user, a
-		// stray file at most. One that exists is judged as written.
-		if _, err := lstatPath(v.val); err != nil {
+		// stray file at most. One that exists, or may on a host, is judged
+		// as written.
+		if _, err := lstatPath(v.val); err != nil && !cl.pe.remote {
 			return CatShell
 		}
 	}

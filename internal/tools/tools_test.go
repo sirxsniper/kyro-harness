@@ -254,7 +254,7 @@ func TestGlobAndGrep(t *testing.T) {
 	if !strings.Contains(r.Content, "src/deep/a.go") || strings.Contains(r.Content, "node_modules") {
 		t.Fatalf("glob: %s", r.Content)
 	}
-	lines, err := nativeGrep(context.Background(), "findme", env.Root, "*.go", 10)
+	lines, err := nativeGrep(context.Background(), grepQuery{pat: "findme"}, env.Root, "*.go", 10)
 	if err != nil || len(lines) != 1 || !strings.Contains(lines[0], "a.go:2:") {
 		t.Fatalf("grep: %v %v", lines, err)
 	}

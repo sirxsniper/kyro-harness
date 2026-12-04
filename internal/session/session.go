@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sirxsniper/kyro-harness/internal/picture"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
@@ -218,6 +219,28 @@ func (l *Log) Event(kind string, data any) {
 		return
 	}
 	l.write(record{T: time.Now(), Kind: kind, Data: data})
+}
+
+// Effort records the reasoning level the conversation goes on at, when it
+// changes: a reopened session goes on at the last one (SavedEffort).
+func (l *Log) Effort(level string) {
+	l.Event("effort", map[string]string{"level": level})
+}
+
+// SavedEffort is the reasoning level a session log last recorded (see
+// Effort); false when it recorded none.
+func SavedEffort(path string) (string, bool) {
+	raw, ok := LastEvent(path, "effort")
+	if !ok {
+		return "", false
+	}
+	var d struct {
+		Level *string `json:"level"`
+	}
+	if json.Unmarshal(raw, &d) != nil || d.Level == nil {
+		return "", false
+	}
+	return *d.Level, true
 }
 
 // Reset marks that the conversation was replaced (after compaction).
@@ -436,7 +459,43 @@ func firstLine(s string) string {
 // so servers that check the order of messages accept the conversation.
 func Load(path string) ([]provider.Message, error) {
 	msgs, err := load(path, true)
-	return closeToolCalls(msgs), err
+	return fitPictures(closeToolCalls(msgs)), err
+}
+
+// fitPictures scales down the pictures of a conversation read back, as
+// they are scaled when first sent (picture.Fit), so one kept from before
+// goes again at that size. Two kinds are left as they were: a screenshot,
+// which keeps the size it was taken at, and a picture with signed
+// reasoning after it, which the server refuses once the picture changed.
+func fitPictures(msgs []provider.Message) []provider.Message {
+	signed := false
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if len(msgs[i].Blocks) > 0 {
+			signed = true
+		}
+		parts, ok := msgs[i].Content.([]provider.Part)
+		if !ok || signed {
+			continue
+		}
+		var out []provider.Part
+		for j, p := range parts {
+			if p.Type != "image_url" || p.ImageURL == nil || j > 0 && strings.HasPrefix(parts[j-1].Text, "screenshot of ") {
+				continue
+			}
+			u := picture.FitURL(p.ImageURL.URL)
+			if u == p.ImageURL.URL {
+				continue
+			}
+			if out == nil {
+				out = append([]provider.Part(nil), parts...)
+			}
+			out[j].ImageURL = &provider.ImageURL{URL: u}
+		}
+		if out != nil {
+			msgs[i].Content = out
+		}
+	}
+	return msgs
 }
 
 // NotRun is the result given to a tool call that never finished.

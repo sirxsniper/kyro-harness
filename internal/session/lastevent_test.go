@@ -56,3 +56,20 @@ func TestLastEventOldLog(t *testing.T) {
 		t.Fatalf("messages: %v %v", msgs, err)
 	}
 }
+
+func TestSavedEffort(t *testing.T) {
+	l, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := SavedEffort(l.Path); ok {
+		t.Fatal("a new log has a level")
+	}
+	l.Effort("high")
+	l.Event("mode", map[string]string{"mode": "auto"})
+	l.Effort("xhigh")
+	l.Close()
+	if got, ok := SavedEffort(l.Path); !ok || got != "xhigh" {
+		t.Fatalf("got %q %v", got, ok)
+	}
+}

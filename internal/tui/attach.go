@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/picture"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -314,8 +315,9 @@ func buildInputWith(root, text string, pastes map[int]string, recalled map[int]b
 				warns = append(warns, "Cannot read @"+name+": "+err.Error())
 				continue
 			}
+			data, _ = picture.Fit(mt, data) // the copy sent, and kept in the history
 			in.Images = append(in.Images, tools.Image{MIME: mt, Data: data, Note: name})
-			atts = append(atts, attachment{name: name, size: fi.Size(), image: true})
+			atts = append(atts, attachment{name: name, size: int64(len(data)), image: true})
 			continue
 		}
 		limit := maxTextAttach

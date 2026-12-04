@@ -332,7 +332,8 @@ func outputRows(e *agent.Event, w int) []string {
 		if strings.HasPrefix(l, "exit_code:") || l == "stdout:" || l == "stderr:" {
 			paint = sDim.Render
 		}
-		rows = append(rows, wrapRowIn(l, w, paint)...)
+		// A web address is a link, each of its rows when it wraps.
+		rows = append(rows, strings.Split(balanceLinks(strings.Join(wrapRowIn(linkURLs(l), w, paint), "\n")), "\n")...)
 	}
 	return rows
 }
@@ -518,12 +519,18 @@ func (m *model) keyOutput(msg tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
+// mouseOutput scrolls the viewer with the wheel; a click on a link opens
+// it.
 func (m *model) mouseOutput(msg tea.MouseMsg) tea.Cmd {
 	switch msg.Button {
 	case tea.MouseButtonWheelUp:
 		m.work.out.scrollBy(-3)
 	case tea.MouseButtonWheelDown:
 		m.work.out.scrollBy(3)
+	case tea.MouseButtonLeft:
+		if msg.Action == tea.MouseActionPress {
+			return m.openLink(linkAt(m.frameRow(msg.Y), msg.X))
+		}
 	}
 	return nil
 }

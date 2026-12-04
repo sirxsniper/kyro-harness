@@ -4,6 +4,7 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -40,6 +41,9 @@ type Result struct {
 	// command is not installed here; Failed counts every failing check.
 	Missing []string
 	Failed  int
+	// Link is a file or an address the screen's line for the call links
+	// to, such as the picture a screenshot saved ("" for none).
+	Link string
 }
 
 // FileChange is one file as it was before a tool changed it and after.
@@ -153,6 +157,12 @@ type Env struct {
 	// Progress takes a line of output from the tool now running, for the
 	// screen; nil where nothing shows it.
 	Progress func(line string)
+	// Nested runs a tool a codemode script calls, through the agent's own
+	// checks; nil where scripts cannot call tools.
+	Nested NestedFunc
+	// Remote holds the host the file tools and shell commands work on in
+	// host mode; nil, or one holding none, is this machine.
+	Remote *HostLink
 }
 
 // Tool is one callable tool.
@@ -350,6 +360,69 @@ type State struct {
 	// chosen is what the user chose in a plan's box, keep or now, by plan
 	// file: it holds until their next message.
 	chosen map[string]string
+	// hostRead is what read_file last read of each file on a host, by
+	// host:path, as a hash; hostLog is every write to a host, in order.
+	hostRead map[string][32]byte
+	hostLog  []HostChange
+}
+
+// HostChange is one write to a file on a host: its host:path and the lines
+// it added and removed.
+type HostChange struct {
+	Path           string
+	Added, Removed int
+}
+
+// MarkHostRead records what read_file read of a file on a host (key is
+// host:path), so a write can tell whether it changed since.
+func (s *State) MarkHostRead(key string, data []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hostRead == nil {
+		s.hostRead = map[string][32]byte{}
+	}
+	s.hostRead[key] = sha256.Sum256(data)
+}
+
+// HostReadUnchanged reports whether a file on a host was read with
+// read_file and whether data, the file as it is now, is what was read.
+func (s *State) HostReadUnchanged(key string, data []byte) (read bool, unchanged bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sum, ok := s.hostRead[key]
+	if !ok {
+		return false, false
+	}
+	return true, sum == sha256.Sum256(data)
+}
+
+// AddHostChange records a write to a file on a host: it goes into the list
+// of changed files as host:path. Kyro's checks run on this machine, so it
+// leaves them as they were.
+func (s *State) AddHostChange(key string, added, removed int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hostLog = append(s.hostLog, HostChange{key, added, removed})
+	s.changed[key] = true
+}
+
+// HostChanges is the files on hosts changed by the writes from the from-th
+// on, each once, in the order they first changed, with their lines added
+// and removed summed; n is how many writes there are in all.
+func (s *State) HostChanges(from int) (list []HostChange, n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at := map[string]int{}
+	for _, c := range s.hostLog[min(max(from, 0), len(s.hostLog)):] {
+		if i, ok := at[c.Path]; ok {
+			list[i].Added += c.Added
+			list[i].Removed += c.Removed
+			continue
+		}
+		at[c.Path] = len(list)
+		list = append(list, c)
+	}
+	return list, len(s.hostLog)
 }
 
 // lastFile is the file an agent read or changed most recently, and which of

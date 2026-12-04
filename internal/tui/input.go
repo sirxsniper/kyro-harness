@@ -17,7 +17,8 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
-func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+// keyBox is keyMain's work for every key but undo, redo and yank.
+func (m *model) keyBox(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if handled, cmd := m.keyMention(msg); handled {
 		return m, cmd
 	}
@@ -122,6 +123,7 @@ func (m *model) keyMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			v, kept := m.keepSecrets(v)
 			m.queued = append(m.queued, v)
 			m.clearInput()
+			m.edits.reset()
 			cmd := m.emit(func(w int) string {
 				return renderUserWith(v, "· after this turn", w)
 			})
@@ -263,6 +265,7 @@ func (m *model) sendText(text string) (tea.Model, tea.Cmd) {
 	m.sentAt = time.Now()
 	m.scrollEnd() // what is sent, and what comes of it, is read at the end
 	m.clearInput()
+	m.edits.reset()
 	m.menuSel = 0
 	m.histIdx = -1
 	m.draft, m.draftBack = "", false
@@ -646,6 +649,8 @@ func (m *model) runningNow() string {
 	switch {
 	case m.compacting:
 		return "the compaction"
+	case m.noting != nil:
+		return "the note for the rewind"
 	case !m.agentTurn && m.activeTool != nil && m.activeTool.Tool == "run_shell_command":
 		first, _, _ := strings.Cut(strings.TrimSpace(m.activeTool.Summary), "\n")
 		return "your command (" + truncate(first, 40) + ")"

@@ -18,6 +18,7 @@ type pathEnv struct {
 	tmp                  []string
 	fold                 bool // file names ignore case (macOS, Windows)
 	win                  bool // Windows: paths are compared in Kyro's one form (see winCanon)
+	remote               bool // a host's paths, which are never looked up here
 	// steps counts the lookups on disk realPath makes while a line is
 	// judged (see classifier.spend), and reals keeps what it found.
 	steps func(int)
@@ -176,7 +177,7 @@ const maxLinks = 255
 // counts as a step and a path that leads through more links stops the
 // walk; otherwise it is kept as written, as no program can open it.
 func (e *pathEnv) realPath(p string) string {
-	if !path.IsAbs(p) {
+	if !path.IsAbs(p) || e.remote {
 		return path.Clean(p)
 	}
 	if r, ok := e.reals[p]; ok {
@@ -377,6 +378,9 @@ func (e *pathEnv) planFile(abs string, dir bool) bool {
 	rp := e.realPath(abs)
 	if !(plan(abs, e.root) || plan(abs, e.realRoot)) || !plan(rp, e.realRoot) {
 		return false
+	}
+	if e.remote {
+		return false // Kyro's plans are on this machine
 	}
 	fi, err := statPath(rp)
 	return err != nil || !fi.Mode().IsRegular() || linkCount(nativePath(rp), fi) <= 1
@@ -803,8 +807,8 @@ func (e *pathEnv) kyroDeleteHit(abs string) bool {
 	}
 	for _, p := range []string{abs, e.realPath(abs)} {
 		for _, f := range held {
-			if _, err := statPath(f); err != nil {
-				continue
+			if _, err := statPath(f); err != nil || e.remote {
+				continue // Kyro's own files are on this machine
 			}
 			if e.underFold(f, p) {
 				return true
