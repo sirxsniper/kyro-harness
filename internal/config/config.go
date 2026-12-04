@@ -89,8 +89,9 @@ type Settings struct {
 	// listed while few, else found on demand), "direct" or "on_demand".
 	MCPTools   string            `json:"mcp_tools,omitempty"`
 	Formatters map[string]string `json:"formatters,omitempty"`
-	// MaxSubagents is how many subagents may run at once beside the main
-	// agent (default 2; 0 turns subagents off).
+	// MaxSubagents is the most subagents that may run at once beside the
+	// main agent (0 turns them off). Unset, it is automatic: as many as the
+	// subagent model's server runs at once.
 	MaxSubagents *int `json:"max_subagents,omitempty"`
 	// ShowThinking is how the model's reasoning is shown: collapsed
 	// (default), full or hidden.
@@ -170,21 +171,26 @@ func (s *Settings) IdleCompact() (minutes, percent int) {
 	return minutes, percent
 }
 
-// DefaultSubagents is how many subagents run at once unless set: two, so the
-// agents the model starts can work side by side.
-const DefaultSubagents = 2
+// SubagentsAuto is the subagent limit when none is set: as many at once as
+// the subagent model's server runs (see agent.Agent.HelpersAtOnce).
+const SubagentsAuto = -1
 
-// Subagents returns the subagent limit (default DefaultSubagents).
+// Subagents returns the subagent limit: the number set, or SubagentsAuto.
+// A number saved before the limit became automatic keeps working as one.
 func (s *Settings) Subagents() int {
 	if s.MaxSubagents == nil {
-		return DefaultSubagents
+		return SubagentsAuto
 	}
 	return max(*s.MaxSubagents, 0)
 }
 
-// SetSubagents changes the subagent limit.
+// SetSubagents changes the subagent limit; a negative n makes it automatic.
 func (s *Settings) SetSubagents(n int) {
-	n = max(min(n, 8), 0)
+	if n < 0 {
+		s.MaxSubagents = nil
+		return
+	}
+	n = min(n, 8)
 	s.MaxSubagents = &n
 }
 

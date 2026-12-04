@@ -255,7 +255,7 @@ func (a *Agent) startAgent(role, task, title string, inline bool) (tools.Backgro
 	if a.weekClosed() {
 		return tools.BackgroundItem{}, errWeekClosed
 	}
-	if _, err := a.subagentSlots(role); err != nil {
+	if err := a.subagentSlots(role); err != nil {
 		return tools.BackgroundItem{}, err
 	}
 	phase := ""
@@ -276,26 +276,18 @@ func (a *Agent) startAgent(role, task, title string, inline bool) (tools.Backgro
 			}
 			a.endRun(run, rep, recErr)
 		}()
-		slots, err := a.subagentSlots(role)
+		if err := a.subagentSlots(role); err != nil {
+			return "", err
+		}
+		free, err := a.takeSlot(ctx, func(why string) {
+			p.Waiting(why)
+			a.runActivity(run, why)
+		})
 		if err != nil {
 			return "", err
 		}
-		select {
-		case slots <- struct{}{}:
-		default:
-			const wait = "waiting for a free subagent slot"
-			p.Waiting(wait)
-			a.runActivity(run, wait)
-			select {
-			case slots <- struct{}{}:
-			case <-ctx.Done():
-				return "", ctx.Err()
-			}
-			p.Waiting("")
-			a.runActivity(run, "")
-		}
-		defer func() { <-slots }()
-		c := a.child(role, &trackedUI{bgUI: bgUI{parent: a.ui, role: role, p: p, run: run, owner: a}})
+		defer free()
+		c := a.childOn(role, a.helperModel(ctx, role), &trackedUI{bgUI: bgUI{parent: a.ui, role: role, p: p, run: run, owner: a}})
 		a.runChild(run, c)
 		leave, err := a.helperSeat(ctx, c, task, func(why string) {
 			p.Waiting(why)

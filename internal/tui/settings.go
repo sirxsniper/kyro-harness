@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"net/url"
@@ -133,7 +132,7 @@ func (m *model) cmdConfig() tea.Cmd {
 		{"Model", mainModel, "model"},
 		{"Vision model", vision, "vision"},
 		{"Subagent model", sub, "submodel"},
-		{"Subagents at once", fmt.Sprintf("%d (beside the main agent)", s.Subagents()), "agents"},
+		{"Subagents at once", m.agentsRow(), "agents"},
 		{"Reasoning effort", effort, "effort"},
 	}
 	// The switches the model's server offers it now, kept for that server.
@@ -252,60 +251,15 @@ func (m *model) configItem(key string) tea.Cmd {
 		m.pick.markCurrent(func(it pickItem) bool { return it.Label == modeLabel(s.Mode) })
 	case "model":
 		m.fromSettings = true
-		return m.cmdModel("")
+		return m.modelPicker("", true)
 	case "vision":
 		m.fromSettings = true
-		return m.cmdModel("vision")
+		return m.modelPicker("vision", true)
 	case "agents":
-		var items []pickItem
-		for n := 0; n <= 4; n++ {
-			d := fmt.Sprintf("1 main + %d subagent%s at once", n, map[bool]string{true: "", false: "s"}[n == 1])
-			if n == 0 {
-				d = "off: the main agent does everything"
-			}
-			items = append(items, pickItem{fmt.Sprint(n), d, n})
-		}
-		items = append(items, pickItem{"8", "the most; each one is another request on the server", 8})
-		m.pick = &picker{title: "Subagents at once", items: items, sel: min(s.Subagents(), 5), onPick: func(it pickItem) tea.Cmd {
-			n := it.Value.(int)
-			s.SetSubagents(n)
-			m.a.SetSubagents(n)
-			return tea.Batch(m.save(), m.say(fmt.Sprintf("Subagents at once: %d", n), "ok"), m.back())
-		}}
-		m.pick.markCurrent(func(it pickItem) bool { return it.Value == s.Subagents() })
+		return m.agentsPicker()
 	case "submodel":
-		o := m.o
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-			defer cancel()
-			choices := o.ListModels(ctx)
-			return funcMsg(func(m *model) tea.Cmd {
-				items := []pickItem{{"Same as main", "subagents use the main model", nil}}
-				for _, c := range choices {
-					items = append(items, pickItem{c.Info.ID, c.Provider + " · " + c.Info.Summary(), c})
-				}
-				m.pick = &picker{title: "Subagent model", items: items, onPick: func(it pickItem) tea.Cmd {
-					if it.Value == nil {
-						s.SubagentModel = config.ModelRef{}
-					} else {
-						c := it.Value.(ModelChoice)
-						if c.Info.NotLoaded() {
-							return m.say(notLoadedLine(c, choices), "warn")
-						}
-						s.SubagentModel = config.ModelRef{Provider: c.Provider, Model: c.Info.ID}
-					}
-					return tea.Batch(m.save(), m.say("Subagent model saved; it applies from the next start.", "ok"), m.back())
-				}}
-				m.pick.markCurrent(func(it pickItem) bool {
-					if s.SubagentModel.Model == "" {
-						return it.Value == nil
-					}
-					c, ok := it.Value.(ModelChoice)
-					return ok && c.Provider == s.SubagentModel.Provider && c.Info.ID == s.SubagentModel.Model
-				})
-				return nil
-			})
-		}
+		m.fromSettings = true
+		return m.subModelPicker()
 	case "effort":
 		return m.effortPicker(true)
 	case "ultracode", "filters":
@@ -757,6 +711,14 @@ func (m *model) afterSettingsPick(c tea.Cmd) tea.Cmd {
 	}
 	m.fromSettings = false
 	return tea.Batch(c, m.back())
+}
+
+// pickRefused ends a pick that came to nothing, with c saying why: the
+// screen stays in the conversation, and a pick opened from /settings no
+// longer goes back there, so a later one does not.
+func (m *model) pickRefused(c tea.Cmd) tea.Cmd {
+	m.fromSettings = false
+	return c
 }
 
 // modeLabel names a saved mode as the screen does: Ask, Auto or Bypass.

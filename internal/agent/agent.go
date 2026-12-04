@@ -165,11 +165,25 @@ func (a *Agent) DefaultEffort() string { return a.Model().Info.DefaultEffort }
 
 // Config sets up an agent.
 type Config struct {
-	Root           string
-	Host           *tools.Host // the machine the tools work on (--host), connected; nil for this one
-	Main           Model
-	Vision         *Model // used when the main model cannot see images
-	Subagent       *Model // used for reviewer, critic and explorer; defaults to Main
+	Root   string
+	Host   *tools.Host // the machine the tools work on (--host), connected; nil for this one
+	Main   Model
+	Vision *Model // used when the main model cannot see images
+	// Subagent is the model every helper role starts on (helpers.go); nil:
+	// the one SubagentRef names, else Main.
+	Subagent *Model
+	// SubagentRef names the subagent model as the user chose it
+	// ("provider/model"), for one not connected yet: each helper tries
+	// Connect first, and runs on the main model while it cannot ("": none).
+	SubagentRef string
+	// Connect connects a model by the name the user gave it
+	// ("provider/model"): the subagent model when it is not connected yet,
+	// and a custom agent's own model (nil: neither can be).
+	Connect func(ctx context.Context, ref string) (Model, error)
+	// Qualify names in full ("provider/model") the model a custom agent's
+	// file names, a model alone being taken on server: the main model's
+	// server as the agent starts (nil: the name as written).
+	Qualify        func(name, server string) string
 	Effort         string
 	ContextLimit   int // use at most this much of the window (0: all of it)
 	Mode           permission.Mode
@@ -201,7 +215,8 @@ type Config struct {
 	TmpDir           string
 	Shell            string
 	MaxSteps         int
-	// MaxSubagents is how many subagents may run at once (0 = off).
+	// MaxSubagents is the most subagents that may run at once: 0 turns
+	// them off, and a negative number is automatic (HelpersAtOnce).
 	MaxSubagents int
 	// LSP gives code intelligence from language servers (nil = none).
 	LSP *lsp.Manager
@@ -273,7 +288,8 @@ type Agent struct {
 	sub       string      // role, for subagents
 
 	subMu                    sync.Mutex
-	subSlots                 chan struct{}          // one token per subagent allowed to run
+	subRunning               int                    // helpers holding a place (takeSlot)
+	subFreed                 chan struct{}          // closed when a place is given back or the limit changes
 	custom                   map[string]CustomAgent // agents from Markdown files, by name
 	role                     string                 // a subagent's role, sent with its task
 	toolCharsFor, toolCharsN atomic.Int64           // the tool list's size, and for how many tools it was measured
@@ -347,17 +363,22 @@ type Agent struct {
 	// poolAsk: a helper asked to compact at its next step, to make room in
 	// a shared pool for another (parallel.go).
 	poolAsk atomic.Bool
+
+	helperMu   sync.Mutex
+	helperConn map[string]*Model // helper models connected by name, a custom agent's own (helpers.go)
+	helperDown map[string]string // helper models that gave way to the main model, by name: why, as said
 }
 
-// SetSubagents changes how many subagents may run at once (0 = off).
+// SetSubagents changes the most subagents that may run at once: 0 turns
+// them off, and a negative n makes it automatic (HelpersAtOnce).
 func (a *Agent) SetSubagents(n int) {
 	a.subMu.Lock()
-	defer a.subMu.Unlock()
-	a.subLimit = max(n, 0)
-	a.subSlots = make(chan struct{}, max(a.subLimit, 1))
+	a.subLimit = max(n, -1)
+	a.subMu.Unlock()
+	a.slotsChanged()
 }
 
-// Subagents returns the subagent limit.
+// Subagents returns the subagent limit as set: -1 when it is automatic.
 func (a *Agent) Subagents() int {
 	a.subMu.Lock()
 	defer a.subMu.Unlock()
@@ -426,7 +447,7 @@ func New(cfg Config, ui UI) *Agent {
 	a.env.SpawnBackground = a.spawnBackground
 	a.env.StartAgent = a.startTracked
 	a.env.TellAgent = a.tellAgent
-	a.env.Agents = a.Subagents
+	a.env.Agents = a.HelpersAtOnce
 	a.env.UserSignal = a.inboxSignal
 	a.env.UserWords = a.userWords
 	a.env.PlanSteps = a.planSteps
@@ -1542,10 +1563,10 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		// other that only look (read, search, fetch, picture) and need no
 		// approval run side by side, up to maxSideBySide at once; any other
 		// call ends such a group. Several agent calls in one reply run side
-		// by side, up to the subagent limit, but builders one after another:
-		// one builder at a time works on a step, and the check for that is
-		// made before each starts. Results keep the call order, which Qwen's
-		// template relies on.
+		// by side, as many at once as helpers may run (HelpersAtOnce), but
+		// builders one after another: one builder at a time works on a step,
+		// and the check for that is made before each starts. Results keep
+		// the call order, which Qwen's template relies on.
 		outs := make([]provider.Message, len(res.ToolCalls))
 		imgs := make([][]tools.Image, len(res.ToolCalls))
 		// A question typed in the reply is for the user to answer before
@@ -1569,7 +1590,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 					continue
 				}
 			}
-			if tc.Function.Name == "agent" && a.sub == "" && a.Subagents() > 1 && callRole(tc) != "builder" {
+			if tc.Function.Name == "agent" && a.sub == "" && a.HelpersAtOnce() > 1 && callRole(tc) != "builder" {
 				wg.Add(1)
 				go func(i int, tc provider.ToolCall) {
 					defer wg.Done()
@@ -2582,12 +2603,20 @@ func (a *Agent) vision() *Model {
 // SetHelpers sets the vision model and the subagent model (nil for none);
 // they are connected in the background after the main model.
 func (a *Agent) SetHelpers(vision, sub *Model) {
+	a.SetVisionModel(vision)
+	a.SetSubagent("", sub, nil)
+}
+
+// SetVisionModel sets the model that puts pictures into words for a main
+// model that cannot see (nil: none).
+func (a *Agent) SetVisionModel(vision *Model) {
 	a.mu.Lock()
-	a.cfg.Vision, a.cfg.Subagent = vision, sub
+	a.cfg.Vision = vision
 	a.mu.Unlock()
 }
 
-// SubagentModel is the model subagents use (nil: the main one).
+// SubagentModel is the subagent model connected (nil: the main one, or
+// one not connected yet).
 func (a *Agent) SubagentModel() *Model {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -2738,18 +2767,16 @@ func (a *Agent) spawnLimited(ctx context.Context, role, command, task string, to
 	if a.weekClosed() {
 		return "", errWeekClosed
 	}
-	slots, err := a.subagentSlots(role)
+	if err := a.subagentSlots(role); err != nil {
+		return "", err
+	}
+	free, err := a.takeSlot(ctx, nil)
 	if err != nil {
 		return "", err
 	}
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
+	defer free()
 	run := a.newRun(role, task, false)
-	child := a.child(role, &subUI{parent: a.ui, role: role, run: run, owner: a})
+	child := a.childOn(role, a.helperModel(ctx, role), &subUI{parent: a.ui, role: role, run: run, owner: a})
 	child.turnTools, child.turnShell, child.turnCmd = toolNames, shell, command
 	a.runChild(run, child)
 	leave, err := a.helperSeat(ctx, child, task, func(why string) {
@@ -2767,36 +2794,45 @@ func (a *Agent) spawnLimited(ctx context.Context, role, command, task string, to
 	return rep, err
 }
 
-// subagentSlots checks that a subagent with this role may start and returns
-// the semaphore that limits how many run at once.
-func (a *Agent) subagentSlots(role string) (chan struct{}, error) {
+// subagentSlots checks that a subagent with this role may start; takeSlot
+// then waits for a place among those that may run at once.
+func (a *Agent) subagentSlots(role string) error {
 	if a.sub != "" {
-		return nil, errors.New("a subagent cannot start another subagent")
+		return errors.New("a subagent cannot start another subagent")
 	}
 	if _, ok := rolePrompts[role]; !ok {
 		if _, custom := a.customAgent(role); !custom {
-			return nil, fmt.Errorf("unknown role %q: reviewer, critic, explorer, or one listed under More agents", role)
+			return fmt.Errorf("unknown role %q: reviewer, critic, explorer, or one listed under More agents", role)
 		}
 	}
-	a.subMu.Lock()
-	limit, slots := a.subLimit, a.subSlots
-	a.subMu.Unlock()
-	if limit == 0 {
-		return nil, errors.New("subagents are turned off (the user can turn them on with /agents 1); do the work yourself")
+	if a.Subagents() == 0 {
+		return errors.New("subagents are turned off (the user can turn them on with /agents 1); do the work yourself")
 	}
-	return slots, nil
+	return nil
 }
 
 // child makes a subagent with a clean context that talks to the screen
-// through ui.
+// through ui, on the subagent model as connected (else the main one),
+// without asking its server anything; helpers start through childOn with
+// the model helperModel gives.
 func (a *Agent) child(role string, ui UI) *Agent {
+	a.mu.Lock()
+	m := a.cfg.Main
+	if a.cfg.Subagent != nil {
+		m = *a.cfg.Subagent
+	}
+	a.mu.Unlock()
+	return a.childOn(role, m, ui)
+}
+
+// childOn makes a subagent on model m. It keeps m for the whole of its
+// work, whatever the subagent model becomes meanwhile.
+func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 	a.mu.Lock()
 	cfg := a.cfg
 	stats := a.lastStats
 	a.mu.Unlock()
-	if cfg.Subagent != nil {
-		cfg.Main = *cfg.Subagent
-	}
+	cfg.Main = m
 	custom, isCustom := a.customAgent(role)
 	prompt := rolePrompts[role]
 	if isCustom {

@@ -284,16 +284,20 @@ func (c *Client) Models(ctx context.Context) ([]ModelInfo, error) {
 		return nil, fmt.Errorf("unexpected /models answer: %w", err)
 	}
 	var out []ModelInfo
-	llama := false
+	llama, console := false, false
 	for _, d := range list.Data {
 		out = append(out, parseModel(d))
 		llama = llama || llamaRow(d)
+		console = console || consoleCardRow(d)
 	}
 	// llama.cpp reports the live window and its slots in /props, not
 	// /models.
 	c.planFromProps(ctx, out, llama)
-	c.noteLive(resp.Header)
+	c.noteLive(resp.Header, false) // the list is being read now: nothing to check its figures against
 	c.remember(out)
+	c.list.mu.Lock()
+	c.list.console = console
+	c.list.mu.Unlock()
 	gateFor(c.BaseURL).setPlans(out)
 	return out, nil
 }
@@ -447,6 +451,7 @@ func parseModel(d map[string]any) ModelInfo {
 	if consoleCardRow(d) {
 		m.Parallel = consolePlan(m.Parallel, d) // what a console's card leaves out
 	}
+	guaranteed(m.Parallel, d)
 	if m.Parallel != nil && m.Parallel.ContextPerChat > 0 {
 		m.Context = m.Parallel.ContextPerChat // each chat's own hard window
 	}

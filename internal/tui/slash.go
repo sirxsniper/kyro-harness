@@ -64,26 +64,7 @@ func (m *model) slash(text string) tea.Cmd {
 	case "ultracode", "filter":
 		return m.cmdSwitch(name, args)
 	case "agents":
-		if args == "" {
-			n := m.a.Subagents()
-			state := fmt.Sprintf("1 main agent + up to %d subagent%s at once", n, map[bool]string{true: "", false: "s"}[n == 1])
-			if n == 0 {
-				state = "subagents are off; the main agent does all the work"
-			}
-			return m.say(state+". Change it with /agents 0 to 8.", "info")
-		}
-		var n int
-		if _, err := fmt.Sscan(args, &n); err != nil || n < 0 || n > 8 {
-			return m.say("Give a number from 0 (off) to 8.", "warn")
-		}
-		m.a.SetSubagents(n)
-		if m.o.SaveAgents != nil {
-			m.o.SaveAgents(n)
-		}
-		if n == 0 {
-			return m.say("Subagents off. Saved as your default.", "ok")
-		}
-		return m.say(fmt.Sprintf("1 main agent + up to %d subagent%s at once. Saved as your default.", n, map[bool]string{true: "", false: "s"}[n == 1]), "ok")
+		return m.cmdAgents(args)
 	case "model":
 		return m.cmdModel(args)
 	case "connect":
@@ -293,7 +274,23 @@ func fullBanner(width int) string {
 		sDim.Render("Disasters stay blocked (/settings). Snapshots keep /undo working. Shift+Tab or /mode ask to leave."))
 }
 
+// cmdModel is /model as typed: a pick from it never goes back to /settings,
+// whatever an earlier visit there left behind.
 func (m *model) cmdModel(args string) tea.Cmd {
+	m.fromSettings = false
+	return m.modelPicker(args, false)
+}
+
+// modelPicker lists the models for /model (args "vision": the vision
+// model's list; "subagents": the subagent model's). fromSettings: it was
+// opened from the Model or Vision model row of /settings, which is all the
+// pick is for, as Settings has rows of its own for the others; /model asks
+// what the model picked is for.
+func (m *model) modelPicker(args string, fromSettings bool) tea.Cmd {
+	switch args {
+	case "sub", "subagent", "subagents", "helpers":
+		return m.subModelPicker()
+	}
 	vision := args == "vision"
 	o := m.o
 	return func() tea.Msg {
@@ -301,7 +298,7 @@ func (m *model) cmdModel(args string) tea.Cmd {
 		defer cancel()
 		choices := o.ListModels(ctx)
 		if len(choices) == 0 {
-			return printMsg(renderNotice(agent.Event{Text: "No models found. Check /connect.", Level: "warn"}, m.width))
+			return funcMsg(func(m *model) tea.Cmd { return m.pickRefused(m.say("No models found. Check /connect.", "warn")) })
 		}
 		cur := m.a.Model()
 		var items []pickItem
@@ -322,27 +319,13 @@ func (m *model) cmdModel(args string) tea.Cmd {
 		}
 		p.onPick = func(it pickItem) tea.Cmd {
 			c := it.Value.(ModelChoice)
-			if c.Info.NotLoaded() {
-				// Sending to it would load it in place of the one in use:
-				// only a load the user agrees to here does that.
-				if !vision && m.o.LoadModel != nil {
-					return m.confirmLoad(c, choices)
-				}
-				return m.say(notLoadedLine(c, choices), "warn")
+			switch {
+			case vision:
+				return m.useVision(c, choices)
+			case fromSettings:
+				return m.useMain(c, choices)
 			}
-			if vision {
-				if err := o.SetVision(c); err != nil {
-					return m.say("Cannot use it: "+err.Error(), "error")
-				}
-				return m.afterSettingsPick(m.say("Vision model: "+c.Provider+"/"+c.Info.ID, "ok"))
-			}
-			mm, err := o.UseModel(c)
-			if err != nil {
-				return m.say("Cannot use it: "+err.Error(), "error")
-			}
-			m.a.SetModel(mm)
-			m.stats = m.a.Stats()
-			return tea.Batch(m.afterSettingsPick(m.say("Model: "+c.Provider+"/"+c.Info.ID+contextNote(c.Info), "ok")), m.weekRefresh(true))
+			return m.useFor(c, choices)
 		}
 		return pickerMsg(p)
 	}
@@ -430,12 +413,17 @@ func (m *model) contextView() string {
 	if r.CachePct > 0 {
 		fmt.Fprintf(&b, "\n%s %d%% of the last prompt came from the server's cache\n", sBold.Render("Prompt cache"), r.CachePct)
 	}
+	gap := "\n"
+	if r.CachePct > 0 {
+		gap = ""
+	}
 	if line := m.a.PlanLine(); line != "" {
-		gap := "\n"
-		if r.CachePct > 0 {
-			gap = ""
-		}
 		fmt.Fprintf(&b, "%s%s %s\n", gap, sBold.Render("Server"), line)
+		gap = ""
+	}
+	if m.a.HasModel() {
+		// Where helpers run and how many at once.
+		fmt.Fprintf(&b, "%s%s %s\n", gap, sBold.Render("Helpers"), m.a.HelpersLine())
 	}
 	if waits := m.a.RecentWaits(contextWaits); len(waits) > 0 {
 		// Why agents waited, the latest first, so a wait can be read back.

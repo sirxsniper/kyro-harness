@@ -28,6 +28,7 @@ max_steps: 40
 - `description` (needed): the only thing you see of it before handing it a task, so say what it is for and when to use it, in one or two sentences.
 - `tools` (optional): from read, glob, grep, shell, web, lsp, verify, try_checks, screenshot, skill, and edit and write to let it change files. Without the line it has the read-only tools every subagent has. Give it only what its job needs.
 - `max_steps` (optional): how many steps it may take before it must report, default 60, at most 200.
+- `model` (optional): the model it runs on, as `/model` lists it (`server/model`, or the model alone on the main model's server as the agent starts). Without the line it runs on the subagent model, as every helper does. Add it only when the user asks for one.
 - The body is its role, written to it: the goal, the order that matters, what to check, and exactly what its report must contain. It sees nothing of the conversation, only the task you give it, so the role must stand on its own.
 
 ## Example to adapt, not to copy

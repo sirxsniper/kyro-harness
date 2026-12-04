@@ -8,7 +8,6 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/sirxsniper/kyro-harness/internal/agent"
-	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -487,12 +486,11 @@ func (m *model) statusBar() string {
 	for _, l := range m.loaded() {
 		l2 = append(l2, sDim.Render(l))
 	}
-	if n := m.a.Subagents(); n != config.DefaultSubagents {
-		if n == 0 {
-			l2 = append(l2, sDim.Render("subagents off"))
-		} else {
-			l2 = append(l2, sDim.Render(fmt.Sprintf("subagents %d", n)))
-		}
+	switch n := m.a.Subagents(); {
+	case n == 0:
+		l2 = append(l2, sDim.Render("subagents off"))
+	case n > 0:
+		l2 = append(l2, sDim.Render(fmt.Sprintf("subagents at most %d", n)))
 	}
 	hint := m.statusHint(w)
 	line2 := spread(" "+joinFit(l2, sep, w-cellWidth(hint)-3), hint, w)

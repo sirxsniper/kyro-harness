@@ -17,18 +17,23 @@ import (
 //	description: Writes and fixes documentation pages
 //	tools: read, glob, grep, edit, write
 //	max_steps: 40
+//	model: spark/qwen3-30b
 //	---
 //	You write documentation for this project...
 //
 // The body is the agent's role; the main agent hands it tasks with the
 // agent tool, as it does the reviewer and the critic. Tools default to the
 // read-only ones every subagent has; edit and write let it change files.
+// It runs on the subagent model as every helper does, or on the model it
+// names (a server's name and the model, as /model lists them, or the
+// model alone on the main model's server).
 
 // CustomAgent is an agent defined in a Markdown file.
 type CustomAgent struct {
 	Name, Description, Prompt, Path string
 	Tools                           map[string]bool // nil: the subagents' usual read-only tools
 	MaxSteps                        int
+	Model                           string // the model it runs on ("": the subagent model)
 }
 
 // Edits reports whether the agent may change files.
@@ -89,6 +94,8 @@ func parseAgent(path string) (CustomAgent, error) {
 				c.Description = v
 			case "tools":
 				c.Tools = agentTools(v)
+			case "model":
+				c.Model = v
 			case "max_steps", "steps":
 				if n, err := strconv.Atoi(v); err == nil && n > 0 {
 					c.MaxSteps = min(n, 200)

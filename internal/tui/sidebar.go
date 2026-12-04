@@ -477,10 +477,43 @@ func (m *model) sideSession(inner int) []string {
 	if cache != "" {
 		lines = append(lines, label("Cache")+sWhite.Render(strings.TrimPrefix(cache, "cache ")+" of the last prompt"))
 	}
+	rows := func(name, line string) {
+		for i, row := range sidePlanRows(line, inner-9) {
+			if i == 0 {
+				lines = append(lines, label(name)+sWhite.Render(row))
+			} else {
+				lines = append(lines, strings.Repeat(" ", 9)+sWhite.Render(row))
+			}
+		}
+	}
+	rows("Server", m.a.PlanLine())
+	if m.a.HasModel() {
+		// Where helpers run and how many at once, the main model's server
+		// or another.
+		rows("Helpers", m.a.HelpersLine())
+	}
 	if loaded := m.loaded(); len(loaded) > 0 {
 		lines = append(lines, label("Loaded")+sWhite.Render(strings.Join(loaded, " · ")))
 	}
 	return lines
+}
+
+// sidePlanRows is the server's plan line (Agent.PlanLine) on rows of at
+// most w cells: its parts, split at " · ", go on one row while they fit,
+// so a part is cut only when it is longer than a row on its own.
+func sidePlanRows(line string, w int) []string {
+	if line == "" || w <= 0 {
+		return nil
+	}
+	var rows []string
+	for _, part := range strings.Split(line, " · ") {
+		if n := len(rows); n > 0 && cellWidth(rows[n-1])+3+cellWidth(part) <= w {
+			rows[n-1] += " · " + part
+			continue
+		}
+		rows = append(rows, part)
+	}
+	return rows
 }
 
 // loaded is what the session has loaded, only what there is: "MCP 1",

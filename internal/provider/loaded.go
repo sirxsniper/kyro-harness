@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -36,6 +37,7 @@ type listed struct {
 	mu       sync.Mutex
 	rows     map[string]ModelInfo
 	reported bool // a row says whether its model is loaded
+	console  bool // a row is a Kyro console's card (consoleCardRow)
 	at       time.Time
 }
 
@@ -61,6 +63,16 @@ func (c *Client) Listed(id string) (ModelInfo, bool) {
 	defer c.list.mu.Unlock()
 	m, ok := c.list.rows[id]
 	return m, ok
+}
+
+// console reports a server whose last list was a Kyro console's.
+func (c *Client) console() bool {
+	if c == nil || c.Kind == KindAnthropic {
+		return false
+	}
+	c.list.mu.Lock()
+	defer c.list.mu.Unlock()
+	return c.list.console
 }
 
 // ReportsLoaded reports a server whose list says which models are loaded.
@@ -119,6 +131,32 @@ func (c *Client) checkLoaded(ctx context.Context, model string) error {
 		return nil
 	}
 	return &NotLoadedError{Model: model, Loaded: loaded}
+}
+
+// Available reports whether a helper may start on model now: the server
+// answers, and where its list says which models are loaded, model is one
+// of them. The list is read for it, which also brings the server's plan up
+// to date. A server that answers with an error of its own is there all the
+// same: only a connection that fails (*ConnError: refused, or no answer in
+// time) says it is down, and a list that has model not loaded gives
+// *NotLoadedError.
+func (c *Client) Available(ctx context.Context, model string) error {
+	if c == nil {
+		return nil
+	}
+	if _, err := c.Models(ctx); err != nil {
+		var ce *ConnError
+		if errors.As(err, &ce) {
+			return err
+		}
+	}
+	if c.Kind == KindAnthropic {
+		return nil
+	}
+	if held, loaded, _, _ := c.list.unloaded(model); held {
+		return &NotLoadedError{Model: model, Loaded: loaded}
+	}
+	return nil
 }
 
 // NotLoadedError is a request Kyro held back: it names a model the server

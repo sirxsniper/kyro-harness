@@ -253,3 +253,24 @@ func TestMovedServerKindFollowsItsAddress(t *testing.T) {
 		t.Errorf("moved off Anthropic: %+v", p)
 	}
 }
+
+// Unset, the subagent limit is automatic; a number is a limit, and a
+// negative one makes it automatic again.
+func TestSubagentsAutomaticByDefault(t *testing.T) {
+	var s Settings
+	if s.Subagents() != SubagentsAuto {
+		t.Fatalf("unset: %d", s.Subagents())
+	}
+	s.SetSubagents(12)
+	if s.Subagents() != 8 {
+		t.Fatalf("at most 8: %d", s.Subagents())
+	}
+	s.SetSubagents(0)
+	if s.Subagents() != 0 || s.MaxSubagents == nil {
+		t.Fatal("0 turns them off and is kept")
+	}
+	s.SetSubagents(SubagentsAuto)
+	if s.MaxSubagents != nil || s.Subagents() != SubagentsAuto {
+		t.Fatal("automatic is saved as nothing")
+	}
+}

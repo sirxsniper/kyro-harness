@@ -178,9 +178,10 @@ func (g *gate) sideBySide() {
 // free reports whether conv may call now. The main conversation (prio)
 // always may: the person is talking to it, so it never waits, neither for
 // a free chat nor for another conversation's long read. Any other call of
-// a planned model goes only while fewer than its chats are in flight,
-// counted for that model alone, the main conversation's calls included.
-// Call with g.mu held.
+// a planned model goes only while fewer than its limit are in flight
+// (limit: its chats, or fewer), counted for that model alone, the main
+// conversation's calls included, and while the server has not just said
+// that every chat is busy (allBusy). Call with g.mu held.
 func (g *gate) free(conv string, prio bool, o callOpts) bool {
 	if prio {
 		return true
@@ -189,7 +190,7 @@ func (g *gate) free(conv string, prio bool, o callOpts) bool {
 		return false // one long read at a time
 	}
 	if p, ok := g.planFor(o.model); ok {
-		if g.inFlight(o.model) >= p.Chats {
+		if g.inFlight(o.model) >= g.limit(o.model, p) || g.allBusy(o.model, p) {
 			return false
 		}
 		if p.Chats > 1 {

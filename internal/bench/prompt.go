@@ -26,7 +26,7 @@ type PromptOptions struct {
 	Vision       *agent.Model // puts pictures into words for a model that cannot see (nil: none)
 	Effort       string       // the wanted level, as the session has it
 	ContextLimit int          // the most of the window to use, as the session has it (0: all of it)
-	Subagents    int          // subagents allowed at once (0 = off)
+	Subagents    int          // the most subagents at once (0 = off, negative: automatic)
 	Web          tools.Web    // nil: no web
 	Shell        string       // "" for the usual one
 

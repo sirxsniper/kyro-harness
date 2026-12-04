@@ -127,7 +127,7 @@ func TestTheCardsPlanIsRead(t *testing.T) {
 	_, c := planServer(t, planCard(`{"chats":4,"context_per_chat":524288,"pool":{"shared":true,"tokens":700000}}`, `{"chats_busy":2,"pool_used":380000}`), nil)
 	ms, _ := c.Models(context.Background())
 	m := ms[0]
-	if m.Parallel == nil || *m.Parallel != (Parallel{Chats: 4, ContextPerChat: 524288, PoolShared: true, PoolTokens: 700000}) {
+	if m.Parallel == nil || *m.Parallel != (Parallel{Chats: 4, ContextPerChat: 524288, PoolShared: true, PoolTokens: 700000, ModeSaid: true}) {
 		t.Fatalf("plan = %+v", m.Parallel)
 	}
 	if m.Context != 524288 {
@@ -140,7 +140,7 @@ func TestTheCardsPlanIsRead(t *testing.T) {
 	if !ok || p.Chats != 4 || l.PoolUsed != 380000 || l.ChatsBusy != 2 {
 		t.Fatalf("the client keeps the plan: %+v %+v %v", p, l, ok)
 	}
-	if got := PlanLine(p, l); got != "4 at once · shared 684k, 371k used · 2 chats busy" {
+	if got := PlanLine(p, l); got != "4 at once · shared pool · budget 684k, 371k used · 2 chats busy" {
 		t.Fatalf("plan line = %q", got)
 	}
 }
@@ -168,9 +168,15 @@ func TestPlanLines(t *testing.T) {
 		want string
 	}{
 		{Parallel{Chats: 4, ContextPerChat: 524288}, noLive, "4 chats at once · own 512k each"},
+		{Parallel{Chats: 4, ContextPerChat: 1048576, ModeSaid: true, Guaranteed: true, PoolTokens: 4194304}, noLive, "4 chats at once · own 1.0M each, guaranteed"},
 		{Parallel{Chats: 1, ContextPerChat: 1048576}, noLive, "1 chat at a time · own 1.0M"},
-		{Parallel{Chats: 2, PoolShared: true, PoolTokens: 1048576}, Live{ChatsBusy: -1, PoolUsed: 389120, PoolTokens: -1}, "2 at once · shared 1.0M, 380k used"},
-		{Parallel{Chats: 2, PoolShared: true}, noLive, "2 at once · shared pool"},
+		{Parallel{Chats: 1, ContextPerChat: 1048576, ModeSaid: true, Guaranteed: true}, noLive, "1 chat at a time · own 1.0M, guaranteed"},
+		{Parallel{Chats: 2, PoolShared: true, ModeSaid: true, PoolTokens: 1048576}, Live{ChatsBusy: -1, PoolUsed: 389120, PoolTokens: -1}, "2 at once · shared pool · budget 1.0M, 380k used"},
+		{Parallel{Chats: 2, PoolShared: true, ModeSaid: true, ContextPerChat: 524288}, noLive, "2 at once · shared pool · budget 512k (one chat's window)"},
+		{Parallel{Chats: 2, PoolShared: true, ModeSaid: true, ContextPerChat: 524288}, Live{ChatsBusy: 1, PoolUsed: 300000, PoolTokens: 1048576}, "2 at once · shared pool · budget 1.0M, 293k used · 1 chat busy"},
+		{Parallel{Chats: 2, PoolShared: true, ContextPerChat: 524288}, noLive, "2 at once · pool not said, planned as shared · budget 512k (one chat's window)"},
+		{Parallel{Chats: 2, PoolShared: true, ModeSaid: true}, noLive, "2 at once · shared pool"},
+		{Parallel{Chats: 1, ContextPerChat: 524288, PoolShared: true, Assumed: true}, noLive, "1 chat at a time (assumed) · shared pool"},
 		{Parallel{Chats: 3}, noLive, "3 chats at once"},
 	} {
 		if got := PlanLine(c.p, c.l); got != c.want {
@@ -722,23 +728,33 @@ func TestTheMainConversationNeverWaitsForAHelper(t *testing.T) {
 
 // An engine that prints its pool's size gives it as x-kyro-pool-positions,
 // with x-kyro-pool-free beside it: the size and what is used are read from
-// them when x-kyro-pool-tokens and x-kyro-pool-used are not sent.
+// them when x-kyro-pool-tokens and x-kyro-pool-used are not sent. Live
+// figures without a size say the size is not known; no figures at all say
+// nothing.
 func TestPoolPositionsAndFree(t *testing.T) {
 	h := http.Header{}
 	h.Set("x-kyro-pool-positions", "1048576")
 	h.Set("x-kyro-pool-free", "648576")
-	l, ok := liveFromHeaders(h)
-	if !ok || l.PoolTokens != 1048576 || l.PoolUsed != 400000 {
-		t.Fatalf("positions and free: %+v %v", l, ok)
+	l, ok, unsized := liveFromHeaders(h)
+	if !ok || unsized || l.PoolTokens != 1048576 || l.PoolUsed != 400000 {
+		t.Fatalf("positions and free: %+v %v %v", l, ok, unsized)
 	}
 	h.Set("x-kyro-pool-used", "412870")
 	h.Set("x-kyro-pool-tokens", "700000")
-	if l, _ := liveFromHeaders(h); l.PoolTokens != 700000 || l.PoolUsed != 412870 {
+	if l, _, unsized := liveFromHeaders(h); unsized || l.PoolTokens != 700000 || l.PoolUsed != 412870 {
 		t.Fatalf("the direct figures win: %+v", l)
 	}
 	only := http.Header{}
 	only.Set("x-kyro-pool-used", "412870")
-	if l, ok := liveFromHeaders(only); !ok || l.PoolUsed != 412870 || l.PoolTokens != -1 {
-		t.Fatalf("Qwen4 sends only what is used: %+v", l)
+	if l, ok, unsized := liveFromHeaders(only); !ok || !unsized || l.PoolUsed != 412870 || l.PoolTokens != -1 {
+		t.Fatalf("Qwen4 sends only what is used, so the size is not known: %+v %v", l, unsized)
+	}
+	busy := http.Header{}
+	busy.Set("x-kyro-chats-busy", "1")
+	if _, ok, unsized := liveFromHeaders(busy); !ok || !unsized {
+		t.Fatalf("the chats busy without a size: %v %v", ok, unsized)
+	}
+	if _, ok, unsized := liveFromHeaders(http.Header{}); ok || unsized {
+		t.Fatalf("no figures say nothing: %v %v", ok, unsized)
 	}
 }

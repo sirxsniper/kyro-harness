@@ -40,7 +40,7 @@ var sessionCommands = []menuItem{
 	{"help", "Keys and commands", "PROJECT"},
 	{"exit", "Quit Kyro (or /quit)", "PROJECT"},
 	{"settings", "All settings, changed right here", "SETTINGS"},
-	{"model", "Switch model or set the vision model", "SETTINGS"}, {"mode", "Ask, Auto or Bypass", "SETTINGS"},
+	{"model", "Switch model, or set the subagent or vision model", "SETTINGS"}, {"mode", "Ask, Auto or Bypass", "SETTINGS"},
 	{"effort", "Reasoning level, from the model's own list", "SETTINGS"}, {"agents", "How many subagents may run at once", "SETTINGS"},
 	{"ultracode", "Extra passes, slower and smarter: on or off", "SETTINGS"},
 	{"filter", "The model's filter, off for uncensored: on or off", "SETTINGS"},

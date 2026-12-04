@@ -298,7 +298,8 @@ func loadModelScreen(t *testing.T, base string) *model {
 	return m
 }
 
-// pickNova opens /model and chooses nova, which is not loaded.
+// pickNova opens /model and chooses nova, which is not loaded, for the
+// main conversation (or as the vision model).
 func pickNova(t *testing.T, m *model, vision bool) {
 	t.Helper()
 	args := ""
@@ -311,6 +312,23 @@ func pickNova(t *testing.T, m *model, vision bool) {
 	}
 	for i, it := range m.pick.items {
 		if it.Label == "nova" {
+			m.pick.sel = i
+		}
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if !vision {
+		useFor(t, m, "main")
+	}
+}
+
+// useFor answers what the model picked in /model is for.
+func useFor(t *testing.T, m *model, what string) {
+	t.Helper()
+	if m.pick == nil || len(m.pick.items) == 0 || m.pick.items[0].Label != "Use for the main conversation" {
+		t.Fatalf("no question of what the model is for: %+v", m.pick)
+	}
+	for i, it := range m.pick.items {
+		if it.Value == what {
 			m.pick.sel = i
 		}
 	}

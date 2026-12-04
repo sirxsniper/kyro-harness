@@ -322,7 +322,7 @@ func TestTheDecisionLog(t *testing.T) {
 	if last["change"] != provider.NoteChanged || last["chats"] != float64(2) || last["window"] != float64(524288) || last["mode"] != "shared" || last["pool_size"] != float64(700000) {
 		t.Fatalf("the change is logged: %v", last)
 	}
-	if line := a.PlanLine(); line != "2 at once · shared 684k · 0 chats busy" {
+	if line := a.PlanLine(); line != "2 at once · shared pool · budget 684k · 0 chats busy" {
 		t.Fatalf("plan line = %q", line)
 	}
 }

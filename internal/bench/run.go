@@ -32,7 +32,7 @@ type Options struct {
 	Model     agent.Model
 	Subagent  *agent.Model // nil uses Model
 	Effort    string       // the wanted level, as kyro --effort takes it ("off" = none)
-	Subagents int          // subagents allowed at once (0 = off)
+	Subagents int          // the most subagents at once (0 = off, negative: automatic)
 
 	WorkDir  string // run folders are made here
 	Parallel int    // tasks at once (default 1)

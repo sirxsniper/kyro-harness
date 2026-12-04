@@ -128,7 +128,7 @@ func TestSharedPoolModel(t *testing.T) {
 	if !p.PoolShared || p.PoolTokens != 700000 || p.Chats*p.ContextPerChat <= p.PoolTokens {
 		t.Fatalf("plan: %+v", p)
 	}
-	if line := PlanLine(p, l); line != "4 at once · shared 684k, 488k used · 1 chat busy" {
+	if line := PlanLine(p, l); line != "4 at once · shared pool · budget 684k, 488k used · 1 chat busy" {
 		t.Fatalf("plan line = %q", line)
 	}
 	first, err := c.HelperSeat(context.Background(), Helper{Model: "m", WithMain: true, Need: 300000})
@@ -278,8 +278,8 @@ func TestAConsoleCardWithoutTheParallelFields(t *testing.T) {
 		name, parallel string
 		want           Parallel
 	}{
-		{"chats left out", `{"context_per_chat":262144,"pool":{"shared":false}}`, Parallel{Chats: 1, ContextPerChat: 262144, Assumed: true}},
-		{"the window left out", `{"chats":4,"pool":{"shared":true,"tokens":700000}}`, Parallel{Chats: 4, ContextPerChat: 524288, PoolShared: true, PoolTokens: 700000}},
+		{"chats left out", `{"context_per_chat":262144,"pool":{"shared":false}}`, Parallel{Chats: 1, ContextPerChat: 262144, Assumed: true, ModeSaid: true}},
+		{"the window left out", `{"chats":4,"pool":{"shared":true,"tokens":700000}}`, Parallel{Chats: 4, ContextPerChat: 524288, PoolShared: true, PoolTokens: 700000, ModeSaid: true}},
 		{"the pool left out", `{"chats":2,"context_per_chat":524288}`, Parallel{Chats: 2, ContextPerChat: 524288, PoolShared: true}},
 	} {
 		_, cl := newCardConsole(t, `{"object":"list","data":[{"id":"m","object":"model","loaded":true,"meta":{"n_ctx":524288},"context_length":1048576,"parallel":`+c.parallel+`}]}`, nil)

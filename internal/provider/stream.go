@@ -56,6 +56,10 @@ type streamState struct {
 	finished           bool      // a finish reason came
 	shown              bool      // something was passed to onDelta
 	notes              noteSplit // the console's notes in the reasoning, as it streams
+
+	// poolHit is told when the console's note says the request waits for
+	// room in a shared pool (may be nil).
+	poolHit func(why string)
 }
 
 type partialCall struct {
@@ -72,7 +76,7 @@ func newStreamState() *streamState {
 func (st *streamState) reset() {
 	week, last := st.res.Week, st.res.LastTurn
 	retries := st.res.Retries
-	*st = streamState{res: &Result{Week: week, LastTurn: last, Retries: retries}, calls: map[int]*partialCall{}, start: time.Now()}
+	*st = streamState{res: &Result{Week: week, LastTurn: last, Retries: retries}, calls: map[int]*partialCall{}, start: time.Now(), poolHit: st.poolHit}
 }
 
 // Stream sends a request and streams the reply into onDelta. It returns the
@@ -92,7 +96,12 @@ func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 	}
 	g.mu.Lock()
 	g.keepFresh(c) // the plan is read again while calls run
+	model := r.Model
+	if model == "" {
+		model = g.plan.model
+	}
 	g.mu.Unlock()
+	r.poolHit = g.poolHit(model)
 	if r.OnQueue != nil {
 		r.OnQueue("")
 	}
@@ -112,6 +121,9 @@ func (c *Client) Stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 	if res != nil {
 		res.Behind = start.Busy
 		release(res.Usage.PromptTokens, res.Usage.CachedTokens)
+		if res.Model != "" && r.Model != "" && res.Model != r.Model {
+			c.readAgain() // another model answered: the plan may be another's
+		}
 	} else {
 		release(0, 0)
 	}
@@ -146,6 +158,7 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 	session := c.affinity(r)
 	keep := c.resumable(r)
 	st := newStreamState()
+	st.poolHit = r.poolHit
 	waits := StreamRetryWaits
 	resume := false
 	// A drop and a server that asks to wait are counted apart: each has its
@@ -172,6 +185,9 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 		if ctx.Err() != nil {
 			c.cancelKept(st.sid)
 			return nil, ctx.Err()
+		}
+		if r.poolHit != nil && poolFullError(err) {
+			r.poolHit("kv_pool_full")
 		}
 		if !Transient(err) {
 			return nil, err
@@ -321,7 +337,9 @@ func (c *Client) send(ctx context.Context, buf []byte, session string, keep bool
 		cancel(nil)
 		return &ConnError{URL: c.BaseURL, Err: err}
 	}
-	c.noteLive(resp.Header)
+	if c.noteLive(resp.Header, true) {
+		c.readAgain() // the pool's size is not the card's: the owner changed the preset, or the engine started again
+	}
 	if resp.StatusCode/100 != 2 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		resp.Body.Close()
@@ -535,6 +553,11 @@ func (c *Client) apply(st *streamState, ch *wireChunk, onDelta func(Delta)) {
 		var notes []Delta
 		if raw != "" {
 			out.Reasoning, notes = st.notes.split(raw)
+		}
+		for _, n := range notes {
+			if st.poolHit != nil && strings.HasPrefix(n.Note, poolNoteStart) {
+				st.poolHit("a pool note") // the console holds it until the shared pool has room
+			}
 		}
 		if d.Content != nil && *d.Content != "" {
 			out.Content = *d.Content

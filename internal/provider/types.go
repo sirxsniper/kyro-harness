@@ -192,6 +192,9 @@ type Request struct {
 	// server's plan (a free chat, another conversation's long read), and ""
 	// when it goes (may be nil).
 	OnHold func(why string)
+	// poolHit is told when the call meets a full shared pool (set by
+	// Stream, see gate.poolHit).
+	poolHit func(why string)
 }
 
 // Retry is a new try the client is about to make after a drop.

@@ -47,8 +47,9 @@ func judgeable(r *PromptResult) bool {
 	return r.Outcome == Failed
 }
 
-// judgeSetup is what the judge runs with: the run's own model, reasoning
-// level, rules, web and shell.
+// judgeSetup is what the judge runs with: the run's own models (the judge
+// is a helper, on the subagent model when there is one), reasoning level,
+// rules, web and shell.
 type judgeSetup struct {
 	o          PromptOptions
 	dir, logs  string
@@ -165,7 +166,7 @@ func judgeRun(ctx context.Context, t Test, r *PromptResult, js judgeSetup, live 
 	notesName, projNotes, _ := agent.ProjectNotes(js.dir, "")
 	scratch := "$KYRO_TMP, the scratch folder, is " + tools.ScratchPath(tmp) + " here; write_file, edit and read_file take $KYRO_TMP/name as a path.\n"
 	cfg := agent.Config{
-		Root: js.dir, Main: js.o.Model, Vision: js.o.Vision, Effort: js.o.Effort, ContextLimit: js.o.ContextLimit,
+		Root: js.dir, Main: js.o.Model, Subagent: js.o.Subagent, Vision: js.o.Vision, Effort: js.o.Effort, ContextLimit: js.o.ContextLimit,
 		Mode: permission.Auto, Rules: js.rules, Web: js.web, Log: log, Headless: true, Unattended: true,
 		System: agent.SystemPrompt(js.dir, js.shell, notesName, projNotes, "", nil, scratch+tools.PlatformNote(js.shell)),
 		MemDir: filepath.Join(logDir, "memory"), TmpDir: tmp, KyroHome: js.o.KyroHome, Shell: js.shell,

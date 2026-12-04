@@ -59,15 +59,19 @@ type Options struct {
 	ListModels   func(ctx context.Context) []ModelChoice
 	UseModel     func(c ModelChoice) (agent.Model, error)
 	SetVision    func(c ModelChoice) error
-	Connections  func(ctx context.Context) []ConnRow
-	SessionsDir  string
-	Resume       func(path string) (string, error)
-	NewSession   func() error             // start writing to a new session log
-	Reload       func() (Reloaded, error) // load skills, plugins, commands, servers and notes again
-	SaveMode     func(m permission.Mode)
-	SaveAgents   func(n int)
-	TestServer   func(ctx context.Context, kind, baseURL, key string) ([]provider.ModelInfo, error)
-	Web          tools.Web // the web, for the tests /bench runs (nil: none)
+	// ConnectSubagent connects the subagent model chosen in the session
+	// (nil: the main model's, which needs nothing connected); it may take
+	// seconds, so the screen calls it in the background.
+	ConnectSubagent func(c *ModelChoice) (*agent.Model, error)
+	Connections     func(ctx context.Context) []ConnRow
+	SessionsDir     string
+	Resume          func(path string) (string, error)
+	NewSession      func() error             // start writing to a new session log
+	Reload          func() (Reloaded, error) // load skills, plugins, commands, servers and notes again
+	SaveMode        func(m permission.Mode)
+	SaveAgents      func(n int)
+	TestServer      func(ctx context.Context, kind, baseURL, key string) ([]provider.ModelInfo, error)
+	Web             tools.Web // the web, for the tests /bench runs (nil: none)
 
 	// LoadModel asks c's server to load it in place of the model it runs,
 	// telling progress each step (nil: the screen never offers it).

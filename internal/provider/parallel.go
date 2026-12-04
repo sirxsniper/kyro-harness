@@ -22,25 +22,38 @@ import (
 //
 // and the live figures on its answers, in x-kyro-pool-used,
 // x-kyro-chats-busy and x-kyro-pool-tokens. A figure that is missing is not
-// known. A Kyro console's card (it carries "controls" or "loaded") that
-// says nothing of its chats counts as one chat, with the card's own
-// context as its window and a shared pool of a size not known; a figure
-// its "parallel" leaves out is filled the same way.
-// A llama.cpp server says how many slots it has and each one's window in
-// /props (and /slots). With such a plan:
+// known: an answer that carries the others without x-kyro-pool-tokens says
+// the pool's size is not known (a shared pool whose engine prints none),
+// and a size an answer gave counts only for the model in use when it was
+// said. A card that says two or more chats but not whether they share a
+// pool is planned as a shared pool of a size not known; one that says one
+// chat has that chat's window to itself, whatever it says of a pool. A
+// Kyro console's card (it carries "controls" or "loaded") that says
+// nothing of its chats counts as one chat, with the card's own context as
+// its window and a shared pool of a size not known; a figure its
+// "parallel" leaves out is filled the same way. A llama.cpp server says
+// how many slots it has and each one's window in /props (and /slots). With
+// such a plan:
 //
-//   - at most Chats calls of the model run at once, counted for that model
-//     alone, the main conversation's included: a helper's call waits in
-//     Kyro until one ends (the gate), in the order they came, and helpers
-//     wait to start (HelperSeat), in order too; with one chat they run one
-//     after another. The main conversation itself never waits: the person
-//     is talking to it, so its call goes at once and the engine queues it
-//     when every chat is busy;
+//   - at most the model's limit of calls run at once, counted for that
+//     model alone, the main conversation's included: a helper's call waits
+//     in Kyro until one ends (the gate), in the order they came, and
+//     helpers wait to start (HelperSeat), in order too; with a limit of one
+//     they run one after another. The limit is the model's chats; one for a
+//     member of a Kyro console (GET /me says the account's role), whose
+//     requests the console runs one at a time; one fewer for each time a
+//     shared pool was found full (poolFull). The main conversation itself
+//     never waits: the person is talking to it, so its call goes at once
+//     and the engine queues it when every chat is busy;
+//   - a helper's call also waits while the server's newest figure, said in
+//     the last BusyFresh, has every chat busy, anyone's (allBusy);
 //   - each conversation keeps inside ContextPerChat, which is the model's
 //     Context: a longer prompt is refused, never cut;
-//   - with a shared pool, a helper starts only when the pool has room for
-//     it, else later, and the largest helper is asked to compact; with a
-//     window of its own for each chat the pool figures plan nothing;
+//   - with a shared pool every agent on the model keeps inside its share of
+//     a budget (Budget, Share), and a helper starts only when the pool has
+//     room for it within that budget, else later, and the largest helper is
+//     asked to compact; with a window of its own for each chat the pool
+//     figures plan nothing;
 //   - one conversation at a time sends a long fresh prompt (BigRead): while
 //     one chat reads a long prompt, the others' answers slow down. The main
 //     conversation's long read holds the others' back, but never waits for
@@ -48,9 +61,12 @@ import (
 //
 // The list is read again on every request to a server that reports which
 // model is loaded (loaded.go), when the model in use changes (Switched),
-// and at least every PlanRefresh while agents run (keepFresh). Without a
-// plan the gate learns whether the server keeps one cache or several, as
-// it always has.
+// when an answer names another model than the one asked for or gives
+// another pool size than the card of the model in use, a size where the
+// card gives none or none where it gives one (sizeOff, readAgain), and at
+// least every PlanRefresh while agents run (keepFresh). Without a plan the
+// gate learns whether the server keeps one cache or several, as it always
+// has.
 
 // Parallel is what a server says it runs at once for a model.
 type Parallel struct {
@@ -62,11 +78,34 @@ type Parallel struct {
 	// Assumed: a Kyro console's card did not say how many chats it runs,
 	// so one is assumed (see consolePlan).
 	Assumed bool
+	// ModeSaid: the card said whether the chats share a pool
+	// (parallel.pool.shared). Without it PoolShared is what Kyro plans by.
+	ModeSaid bool
+	// Guaranteed: the card says every chat can hold its whole window at
+	// the same time (meta.context_guaranteed).
+	Guaranteed bool
 }
 
 // FromCard reports a plan whose window comes from a model's card (its
 // parallel fields, or a console card's own context), not from /props.
 func (p Parallel) FromCard() bool { return !p.FromProps && p.ContextPerChat > 0 }
+
+// Budget is what all the conversations of the model may hold together in
+// the pool its chats share: the pool's size (size when the answers say it,
+// else the card's), else one chat's window; 0 with a window of its own for
+// each chat, which needs no budget.
+func (p Parallel) Budget(size int) int {
+	if !p.PoolShared || p.Chats <= 0 {
+		return 0
+	}
+	if size <= 0 {
+		size = p.PoolTokens
+	}
+	if size <= 0 {
+		size = p.ContextPerChat
+	}
+	return size
+}
 
 // Live is what a server last said of its load. -1 is a figure it did not
 // say.
@@ -100,6 +139,29 @@ var PoolWaitMax = 10 * time.Minute
 // the console is followed.
 var PlanRefresh = 3 * time.Minute
 
+// SizeRecheck is how long an answer's pool size that the card still
+// disagrees with after it was read for that size waits before it has the
+// card read again: the card is read once for each size the answers give,
+// not on every answer, and again later in case it was read too soon.
+var SizeRecheck = time.Minute
+
+// BusyFresh is how long the server's figure of its busy chats
+// (x-kyro-chats-busy, parallel_live.chats_busy) holds helpers back when it
+// says no chat is free: after it, a helper's call goes and its answer says
+// how busy the server is now.
+var BusyFresh = 10 * time.Second
+
+// Roles of an account on a Kyro console (GET /me: account.plan.role).
+const (
+	RoleOwner  = "owner"
+	RoleMember = "member"
+)
+
+// poolNoteStart is how the console's note starts while a request waits
+// for room in a pool the chats share ("Waiting for memory: 4 agents are
+// using ...").
+const poolNoteStart = "Waiting for memory"
+
 // callOpts is what the gate knows of a call beyond its conversation.
 type callOpts struct {
 	model string
@@ -119,19 +181,78 @@ type planState struct {
 	model   string               // the model in use: the latest call's, or the one switched to
 	readers []*call              // the calls reading a long fresh prompt now, oldest first
 	helpers map[string]int       // helpers running, by model
+	beside  map[string]int       // of them, those beside the main conversation on the same model
 	queue   map[string][]int     // helpers waiting to start, by model, by ticket, in the order they asked
 	tickets int                  // the last ticket given
 	changed chan struct{}        // closed when helpers or the live figures change
 	readAt  time.Time            // when the list was last read
 	fresh   bool                 // a loop reads the list again while agents run (keepFresh)
+	again   bool                 // a read of the list asked by an answer is under way (readAgain)
 	notes   []PlanNote           // the latest plan notes, oldest first
 	seq     int                  // the last note's number
 	notedAt map[string]time.Time // when each model's plan was last noted
+
+	role   string         // the account's role (RoleOwner, RoleMember), "" when not known
+	cuts   map[string]int // by model: one agent fewer for each full pool met (poolFull)
+	busyAt time.Time      // when the server last said how many chats are busy
+	busyT  *time.Timer    // lets helpers held by that figure go once it is old (BusyFresh)
+
+	liveFor string    // the model in use when the pool's figures were last said ("" when none was known)
+	asked   int       // the pool size an answer last had the card read for (-1: none said, 0: nothing asked)
+	askedAt time.Time // when it did
 }
 
 func newPlanState() planState {
-	return planState{plans: map[string]Parallel{}, live: noLive, helpers: map[string]int{},
-		queue: map[string][]int{}, notedAt: map[string]time.Time{}}
+	return planState{plans: map[string]Parallel{}, live: noLive, helpers: map[string]int{}, beside: map[string]int{},
+		queue: map[string][]int{}, notedAt: map[string]time.Time{}, cuts: map[string]int{}}
+}
+
+// limit is how many calls of model Kyro sends at once by plan p: its
+// chats; one for a member, whose requests the console runs one at a time
+// on every model (more would only wait in its queue); one fewer for each
+// full pool met on the model; never fewer than one. Call with g.mu held.
+func (g *gate) limit(model string, p Parallel) int {
+	n := p.Chats
+	if g.plan.role == RoleMember {
+		n = 1
+	}
+	return max(n-g.plan.cuts[model], 1)
+}
+
+// limitWhy says why model runs fewer calls at once than its chats, for a
+// line about a wait or the plan ("" when it runs as many). Call with g.mu
+// held.
+func (g *gate) limitWhy(model string, p Parallel) string {
+	switch lim := g.limit(model, p); {
+	case lim >= p.Chats:
+		return ""
+	case g.plan.role == RoleMember:
+		return "a member's requests run one at a time"
+	default:
+		return fmt.Sprintf("at most %d at once since the shared pool filled", lim)
+	}
+}
+
+// allBusy reports whether the server's newest figure of its busy chats,
+// said within BusyFresh, has every chat of model busy (anyone's: members,
+// the console's own chat, other programs, Kyro's own calls): a helper's
+// call then waits in Kyro rather than in the engine's queue, until a newer
+// figure says a chat is free or this one is old. Call with g.mu held.
+func (g *gate) allBusy(model string, p Parallel) bool {
+	l := g.plan.live
+	return model == g.plan.model && l.ChatsBusy >= 0 && l.ChatsBusy >= p.Chats &&
+		!g.plan.busyAt.IsZero() && time.Since(g.plan.busyAt) < BusyFresh
+}
+
+// liveSize is the pool's size the answers last said, for model when it is
+// the model in use (0: not said). A size said for another model, or under
+// an earlier card of this one, has been dropped (useModel, setPlans). Call
+// with g.mu held.
+func (g *gate) liveSize(model string) int {
+	if model == g.plan.model && g.plan.live.PoolTokens > 0 {
+		return g.plan.live.PoolTokens
+	}
+	return 0
 }
 
 // planFor is model's plan, when the server says how many chats it runs.
@@ -156,7 +277,7 @@ func (g *gate) side(model string) bool {
 // read. Call with g.mu held.
 func (g *gate) began(c *call, st *Start) {
 	if c.opt.model != "" {
-		g.plan.model = c.opt.model
+		g.useModel(c.opt.model)
 	}
 	if !c.opt.big {
 		return
@@ -169,6 +290,26 @@ func (g *gate) began(c *call, st *Start) {
 			g.next()
 		}
 	}
+}
+
+// useModel makes model the one in use ("" while none is known), reporting
+// whether it changed. The pool's figures said while another model was in
+// use are dropped: they say nothing of this one's pool, and its own come
+// with its next answer. Call with g.mu held.
+func (g *gate) useModel(model string) bool {
+	if model == g.plan.model {
+		return false
+	}
+	g.plan.model = model
+	if model == "" {
+		return true
+	}
+	g.plan.asked = 0
+	if g.plan.liveFor != "" && g.plan.liveFor != model {
+		g.plan.live.PoolTokens, g.plan.live.PoolUsed = -1, -1
+		g.plan.liveFor = ""
+	}
+	return true
 }
 
 // dropReader ends c's long read, reporting whether it was one. Call with
@@ -207,8 +348,23 @@ func (g *gate) holdWhy(o callOpts) string {
 		}
 		return "Waiting while " + who + " reads a long prompt (one long read at a time)"
 	}
-	if p, ok := g.planFor(o.model); ok && p.Chats > 1 && g.inFlight(o.model) >= p.Chats {
-		return fmt.Sprintf("Waiting for a free chat on the server: all %d are in use", p.Chats)
+	p, ok := g.planFor(o.model)
+	if !ok {
+		return ""
+	}
+	if lim := g.limit(o.model, p); g.inFlight(o.model) >= lim {
+		switch {
+		case g.plan.role == RoleMember && p.Chats > 1:
+			return "Waiting for its turn: the console runs a member's requests one at a time"
+		case lim < p.Chats:
+			return fmt.Sprintf("Waiting for a free chat: Kyro runs %d at once on this model since its shared pool filled", lim)
+		case p.Chats > 1:
+			return fmt.Sprintf("Waiting for a free chat on the server: all %d are in use", p.Chats)
+		}
+		return ""
+	}
+	if g.allBusy(o.model, p) {
+		return fmt.Sprintf("Waiting for a free chat on the server: all %d are busy", p.Chats)
 	}
 	return ""
 }
@@ -250,7 +406,8 @@ func (g *gate) changedCh() chan struct{} {
 // setPlans keeps the plans of a list the server gave, and the live figures
 // of its cards. A plan read for the first time, or changed, is noted for
 // the session log, and so is the plan of the model in use when it was last
-// noted PlanRefresh ago or more.
+// noted PlanRefresh ago or more. When the plan of the model in use changed,
+// the pool size its answers gave under the old one is dropped.
 func (g *gate) setPlans(models []ModelInfo) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -259,9 +416,6 @@ func (g *gate) setPlans(models []ModelInfo) {
 		if m.Parallel != nil {
 			plans[m.ID] = *m.Parallel
 		}
-		if m.Live != nil {
-			g.mergeLive(*m.Live)
-		}
 	}
 	old := g.plan.plans
 	g.plan.plans = plans
@@ -269,12 +423,18 @@ func (g *gate) setPlans(models []ModelInfo) {
 	if _, ok := plans[g.plan.model]; !ok {
 		// Until a call names one, the loaded model's plan holds (or the only
 		// plan there is).
-		g.plan.model = ""
+		model := ""
 		for _, m := range models {
 			if m.Parallel != nil && (m.LoadReported && m.Loaded || len(plans) == 1) {
-				g.plan.model = m.ID
+				model = m.ID
 				break
 			}
+		}
+		g.useModel(model)
+	}
+	for _, m := range models {
+		if m.Live != nil {
+			g.mergeLive(*m.Live, false)
 		}
 	}
 	for _, m := range models {
@@ -287,6 +447,9 @@ func (g *gate) setPlans(models []ModelInfo) {
 		case !had:
 			g.note(m.ID, p, NoteFirst)
 		case was != p:
+			if m.ID == g.plan.model {
+				g.plan.live.PoolTokens, g.plan.asked = -1, 0
+			}
 			g.note(m.ID, p, NoteChanged)
 		case m.ID == g.plan.model && time.Since(g.plan.notedAt[m.ID]) >= PlanRefresh:
 			g.note(m.ID, p, NoteRead)
@@ -302,6 +465,8 @@ const (
 	NoteChanged = "changed" // read again, and it changed
 	NoteRead    = "read"    // read again, the same
 	NoteSwitch  = "switch"  // the model in use changed to this one
+	NoteRole    = "role"    // the account's role was read, or changed
+	NoteLowered = "lowered" // a full pool lowered the model's limit by one
 )
 
 // PlanNote is a model's plan as it was read, for the session log.
@@ -311,20 +476,39 @@ type PlanNote struct {
 	Model  string
 	Plan   Parallel
 	Live   Live   // the server's live figures, for the model in use (else nothing said)
-	Change string // NoteFirst, NoteChanged, NoteRead or NoteSwitch
+	Change string // NoteFirst, NoteChanged, NoteRead, NoteSwitch, NoteRole or NoteLowered
+	// Limit is how many calls of the model Kyro sends at once (see limit);
+	// Role is the account's role, "" when not known.
+	Limit int
+	Role  string
+	// Budget is what the model's agents may hold together in a shared pool
+	// (Parallel.Budget; 0: none, each chat has its own window).
+	Budget int
+	// Why says what lowered the limit (NoteLowered): "a pool note" or
+	// "kv_pool_full".
+	Why string
 }
 
 // maxNotes is how many plan notes a server keeps.
 const maxNotes = 64
 
 // note keeps a plan note. Call with g.mu held.
-func (g *gate) note(model string, p Parallel, change string) {
+func (g *gate) note(model string, p Parallel, change string) { g.noteWhy(model, p, change, "") }
+
+// noteWhy keeps a plan note that says why it was made. Call with g.mu
+// held.
+func (g *gate) noteWhy(model string, p Parallel, change, why string) {
 	live := noLive
 	if model == g.plan.model {
 		live = g.plan.live
 	}
+	lim := 0
+	if p.Chats > 0 {
+		lim = g.limit(model, p)
+	}
 	g.plan.seq++
-	g.plan.notes = append(g.plan.notes, PlanNote{Seq: g.plan.seq, At: time.Now(), Model: model, Plan: p, Live: live, Change: change})
+	g.plan.notes = append(g.plan.notes, PlanNote{Seq: g.plan.seq, At: time.Now(), Model: model, Plan: p, Live: live, Change: change,
+		Limit: lim, Role: g.plan.role, Budget: p.Budget(g.liveSize(model)), Why: why})
 	if n := len(g.plan.notes); n > maxNotes {
 		g.plan.notes = append([]PlanNote(nil), g.plan.notes[n-maxNotes:]...)
 	}
@@ -360,8 +544,7 @@ func (c *Client) Switched(model string) {
 	g := gateFor(c.BaseURL)
 	g.mu.Lock()
 	planned := len(g.plan.plans) > 0
-	if g.plan.model != model {
-		g.plan.model = model
+	if g.useModel(model) {
 		if p, ok := g.plan.plans[model]; ok {
 			g.note(model, p, NoteSwitch)
 		}
@@ -419,17 +602,38 @@ func (g *gate) keepFresh(c *Client) {
 	}()
 }
 
-// mergeLive takes the figures l says. Call with g.mu held.
-func (g *gate) mergeLive(l Live) {
+// mergeLive takes the figures l says, for the model in use. unsized: l
+// comes from an answer that carries the live figures but no pool size, so
+// the size is not known now (a shared pool whose engine prints none),
+// whatever an earlier answer said. Call with g.mu held.
+func (g *gate) mergeLive(l Live, unsized bool) {
 	said := false
 	if l.ChatsBusy >= 0 {
 		g.plan.live.ChatsBusy, said = l.ChatsBusy, true
+		g.plan.busyAt = time.Now()
+		// Helpers this figure holds back go once it is old, if nothing
+		// newer comes before.
+		if g.plan.busyT != nil {
+			g.plan.busyT.Stop()
+		}
+		g.plan.busyT = time.AfterFunc(BusyFresh, func() {
+			g.mu.Lock()
+			g.next()
+			g.mu.Unlock()
+		})
 	}
+	pool := false
 	if l.PoolUsed >= 0 {
-		g.plan.live.PoolUsed, said = l.PoolUsed, true
+		g.plan.live.PoolUsed, said, pool = l.PoolUsed, true, true
 	}
-	if l.PoolTokens > 0 {
-		g.plan.live.PoolTokens, said = l.PoolTokens, true
+	switch {
+	case l.PoolTokens > 0:
+		g.plan.live.PoolTokens, said, pool = l.PoolTokens, true, true
+	case unsized:
+		g.plan.live.PoolTokens, pool = -1, true
+	}
+	if pool {
+		g.plan.liveFor = g.plan.model
 	}
 	if said {
 		g.plan.live.At = time.Now()
@@ -437,22 +641,92 @@ func (g *gate) mergeLive(l Live) {
 	}
 }
 
-// noteLive keeps the live figures an answer's headers carry.
-func (c *Client) noteLive(h http.Header) {
-	if l, ok := liveFromHeaders(h); ok {
-		g := gateFor(c.BaseURL)
-		g.mu.Lock()
-		g.mergeLive(l)
-		g.mu.Unlock()
+// noteLive keeps the live figures headers carry, and lets the calls
+// waiting go that the new figures allow. With check (an answer's headers,
+// not the list's), it reports whether the answer gives another pool size
+// than the card of the model in use (sizeOff): the card is to be read
+// again.
+func (c *Client) noteLive(h http.Header, check bool) bool {
+	l, ok, unsized := liveFromHeaders(h)
+	if !ok {
+		return false
 	}
+	g := gateFor(c.BaseURL)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mergeLive(l, unsized)
+	off := check && g.sizeOff(l, unsized)
+	g.next()
+	return off
+}
+
+// sizeOff reports an answer whose pool size disagrees with the card of the
+// model in use: a size the card does not give, another one, or none where
+// the card gives one. Own windows always give a size (chats x context per
+// chat) and a shared pool whose engine prints none never does, so the owner
+// changing a model's preset, or the engine starting again, shows here
+// first. An answer that says nothing of the pool's size (no live figures
+// at all, as on the console's own refusals) disagrees with nothing. Each
+// size has the card read once, and again after SizeRecheck if the card
+// still disagrees. Call with g.mu held.
+func (g *gate) sizeOff(l Live, unsized bool) bool {
+	said := -1 // no size
+	switch {
+	case l.PoolTokens > 0:
+		said = l.PoolTokens
+	case !unsized:
+		return false
+	}
+	p, ok := g.plan.plans[g.plan.model]
+	if !ok {
+		return false
+	}
+	want := p.PoolTokens
+	if want <= 0 {
+		want = -1
+	}
+	if said == want || said == g.plan.asked && time.Since(g.plan.askedAt) < SizeRecheck {
+		return false
+	}
+	g.plan.asked, g.plan.askedAt = said, time.Now()
+	return true
+}
+
+// readAgain reads a Kyro console's model list again in the background,
+// once at a time: an answer said something the plan does not (another
+// model answered, or the pool's size is not the card's). Another server's
+// answers may name its model otherwise than its list does, so they read
+// nothing.
+func (c *Client) readAgain() {
+	if c == nil || !c.console() {
+		return
+	}
+	g := gateFor(c.BaseURL)
+	g.mu.Lock()
+	if g.plan.again || len(g.plan.plans) == 0 {
+		g.mu.Unlock()
+		return
+	}
+	g.plan.again = true
+	g.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		c.Models(ctx)
+		cancel()
+		g.mu.Lock()
+		g.plan.again = false
+		g.mu.Unlock()
+	}()
 }
 
 // liveFromHeaders reads x-kyro-pool-used, x-kyro-chats-busy and
 // x-kyro-pool-tokens, or x-kyro-pool-positions and x-kyro-pool-free where
 // the console sends those instead; ok is false when none is there.
-func liveFromHeaders(h http.Header) (Live, bool) {
-	l := noLive
-	ok := false
+// unsized: the headers carry the live figures but no pool size, which says
+// the size is not known (the console leaves it out for a shared pool whose
+// engine prints none).
+func liveFromHeaders(h http.Header) (l Live, ok, unsized bool) {
+	l = noLive
 	read := func(name string, to *int) {
 		if v := strings.TrimSpace(h.Get(name)); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
@@ -474,7 +748,8 @@ func liveFromHeaders(h http.Header) (Live, bool) {
 			l.PoolUsed = l.PoolTokens - free.PoolUsed
 		}
 	}
-	return l, ok
+	unsized = l.PoolTokens <= 0 && (l.PoolUsed >= 0 || l.ChatsBusy >= 0)
+	return l, ok, unsized
 }
 
 // count is a whole positive number from JSON (0 when it is not one).
@@ -485,7 +760,10 @@ func count(v any) int {
 	return 0
 }
 
-// parseParallel reads a card's "parallel" (nil when it says nothing).
+// parseParallel reads a card's "parallel" (nil when it says nothing). Two
+// or more chats that it does not say share a pool or not are planned as a
+// shared pool of a size not known; one chat has its window to itself,
+// whatever it says of a pool, as nothing shares it.
 func parseParallel(v any) *Parallel {
 	d, ok := v.(map[string]any)
 	if !ok {
@@ -493,8 +771,14 @@ func parseParallel(v any) *Parallel {
 	}
 	p := &Parallel{Chats: count(d["chats"]), ContextPerChat: count(d["context_per_chat"])}
 	if pool, ok := d["pool"].(map[string]any); ok {
-		p.PoolShared, _ = pool["shared"].(bool)
+		p.PoolShared, p.ModeSaid = pool["shared"].(bool)
 		p.PoolTokens = count(pool["tokens"])
+	}
+	switch {
+	case p.Chats == 1:
+		p.PoolShared = false
+	case !p.ModeSaid && p.Chats >= 2:
+		p.PoolShared = true
 	}
 	if p.Chats == 0 && p.ContextPerChat == 0 && p.PoolTokens == 0 && !p.PoolShared {
 		return nil
@@ -518,7 +802,8 @@ func consoleCardRow(d map[string]any) bool {
 // "parallel" says (nil: nothing). A figure it does not say is filled as
 // for a card without the field: one chat (Assumed), whose window is the
 // card's meta.n_ctx, else its context_length (0 when it gives neither),
-// from a pool the chats share, of a size not known.
+// from a pool the chats share, of a size not known. A card that says one
+// chat has that chat's window to itself (parseParallel).
 func consolePlan(p *Parallel, d map[string]any) *Parallel {
 	if p == nil {
 		p = &Parallel{}
@@ -534,11 +819,20 @@ func consolePlan(p *Parallel, d map[string]any) *Parallel {
 	if p.ContextPerChat == 0 {
 		p.ContextPerChat = count(d["context_length"])
 	}
-	par, _ := d["parallel"].(map[string]any)
-	if _, said := par["pool"].(map[string]any); !said {
-		p.PoolShared = true
+	if !p.ModeSaid {
+		p.PoolShared = p.Assumed || p.Chats >= 2
 	}
 	return p
+}
+
+// guaranteed marks a plan whose card says every chat can hold its whole
+// window at the same time (meta.context_guaranteed): each chat has a
+// window of its own, whatever else the card leaves out.
+func guaranteed(p *Parallel, d map[string]any) {
+	meta, _ := d["meta"].(map[string]any)
+	if g, _ := meta["context_guaranteed"].(bool); g && p != nil {
+		p.Guaranteed, p.PoolShared = true, false
+	}
 }
 
 // parseLive reads a card's "parallel_live" (nil when it says nothing).
@@ -561,7 +855,8 @@ func parseLive(v any) *Live {
 }
 
 // Plan is what the server last said it runs at once for model, and its
-// live figures; ok is false when it said nothing of the model.
+// live figures, the pool's size only as Budget and Share count it (for the
+// model in use: liveSize); ok is false when it said nothing of the model.
 func (c *Client) Plan(model string) (Parallel, Live, bool) {
 	if c == nil {
 		return Parallel{}, noLive, false
@@ -570,13 +865,20 @@ func (c *Client) Plan(model string) (Parallel, Live, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	p, ok := g.plan.plans[model]
-	return p, g.plan.live, ok
+	l := g.plan.live
+	if g.liveSize(model) <= 0 {
+		l.PoolTokens = -1
+	}
+	return p, l, ok
 }
 
-// PlanLine says a plan in one short line, for /context: "4 chats at once ·
-// own 512k each", "2 at once · shared 1.0M, 380k used · 2 chats busy",
-// "1 chat at a time (assumed) · shared pool"; "" when the server says
-// nothing of how many chats it runs.
+// PlanLine says a plan in one short line, for /context and the sidebar:
+// the chats, the mode the card gives, and for a shared pool the budget the
+// agents keep inside together and what the pool holds now: "4 chats at
+// once · own 1.0M each, guaranteed", "2 at once · shared pool · budget
+// 1.0M, 380k used · 2 chats busy", "2 at once · pool not said, planned as
+// shared · budget 512k (one chat's window)", "1 chat at a time (assumed) ·
+// shared pool"; "" when the server says nothing of how many chats it runs.
 func PlanLine(p Parallel, l Live) string {
 	if p.Chats <= 0 {
 		return ""
@@ -593,18 +895,19 @@ func PlanLine(p Parallel, l Live) string {
 	if p.Assumed {
 		line += " (assumed)"
 	}
-	pool := p.PoolTokens
-	if l.PoolTokens > 0 {
-		pool = l.PoolTokens
-	}
 	switch {
-	case p.PoolShared && pool > 0:
-		line += " · shared " + shortTokens(pool)
-		if l.PoolUsed >= 0 {
-			line += ", " + shortTokens(l.PoolUsed) + " used"
-		}
 	case p.PoolShared:
-		line += " · shared pool"
+		if p.ModeSaid || p.Assumed {
+			line += " · shared pool"
+		} else {
+			line += " · pool not said, planned as shared"
+		}
+		if b := p.Budget(l.PoolTokens); b > 0 && p.Chats > 1 { // one chat holds no more than its window anyway
+			line += " · budget " + shortTokens(b)
+			if p.PoolTokens <= 0 && l.PoolTokens <= 0 {
+				line += " (one chat's window)"
+			}
+		}
 		if l.PoolUsed >= 0 {
 			line += ", " + shortTokens(l.PoolUsed) + " used"
 		}
@@ -612,6 +915,9 @@ func PlanLine(p Parallel, l Live) string {
 		line += " · own " + shortTokens(p.ContextPerChat)
 	case p.ContextPerChat > 0:
 		line += " · own " + shortTokens(p.ContextPerChat) + " each"
+	}
+	if p.Guaranteed && !p.PoolShared {
+		line += ", guaranteed"
 	}
 	if l.ChatsBusy == 1 {
 		line += " · 1 chat busy"
@@ -675,6 +981,9 @@ func (c *Client) HelperSeat(ctx context.Context, h Helper) (func(), error) {
 		if why == "" {
 			g.leaveQueue(h.Model, t)
 			g.plan.helpers[h.Model]++
+			if h.WithMain {
+				g.plan.beside[h.Model]++
+			}
 			g.keepFresh(c)
 			g.wake()
 			g.mu.Unlock()
@@ -685,6 +994,11 @@ func (c *Client) HelperSeat(ctx context.Context, h Helper) (func(), error) {
 					g.mu.Lock()
 					if g.plan.helpers[h.Model]--; g.plan.helpers[h.Model] <= 0 {
 						delete(g.plan.helpers, h.Model)
+					}
+					if h.WithMain {
+						if g.plan.beside[h.Model]--; g.plan.beside[h.Model] <= 0 {
+							delete(g.plan.beside, h.Model)
+						}
 					}
 					g.wake()
 					g.mu.Unlock()
@@ -739,14 +1053,24 @@ func (g *gate) seatWhy(h Helper, t int, late bool) (why string, pool bool) {
 	if !ok {
 		return "", false
 	}
-	seats := p.Chats
+	lim := g.limit(h.Model, p)
+	seats := lim
 	if h.WithMain {
 		seats--
 	}
 	seats = max(seats, 1)
 	running := g.plan.helpers[h.Model]
 	if running >= seats {
-		if p.Chats == 1 {
+		switch {
+		case g.plan.role == RoleMember && p.Chats > 1:
+			return "waiting for its turn: the console runs a member's requests one at a time", false
+		case lim < p.Chats:
+			why := fmt.Sprintf("waiting for a free chat: Kyro runs %d at once on this model since its shared pool filled", lim)
+			if h.WithMain {
+				why += ", the main conversation included"
+			}
+			return why, false
+		case p.Chats == 1:
 			return "waiting for its turn: the server runs one chat at a time", false
 		}
 		why := fmt.Sprintf("waiting for a free chat: the server runs %d at once", p.Chats)
@@ -761,15 +1085,177 @@ func (g *gate) seatWhy(h Helper, t int, late bool) (why string, pool bool) {
 	if !p.PoolShared || running == 0 || late {
 		return "", false
 	}
+	// Beside other helpers, it starts only when what the pool holds now and
+	// what it will hold soon stay inside the budget.
 	l := g.plan.live
-	size := p.PoolTokens
-	if l.PoolTokens > 0 {
-		size = l.PoolTokens
-	}
-	if size > 0 && l.PoolUsed >= 0 && size-l.PoolUsed < h.Need {
-		return fmt.Sprintf("waiting for room in the shared pool: %s of %s used", shortTokens(l.PoolUsed), shortTokens(size)), true
+	if b := p.Budget(g.liveSize(h.Model)); b > 0 && l.PoolUsed >= 0 && l.PoolUsed+h.Need > b {
+		return fmt.Sprintf("waiting for room in the shared pool: %s of %s used", shortTokens(l.PoolUsed), shortTokens(b)), true
 	}
 	return "", false
+}
+
+// Share is the part of the model's budget (Parallel.Budget) one of its
+// agents may hold: the budget divided by the agents running there, the
+// main conversation counted when a helper runs beside it, and at most as
+// many as the model has chats; 0 when the model has no budget (each chat
+// has its own window, or the server says nothing of its chats).
+func (c *Client) Share(model string) int {
+	if c == nil {
+		return 0
+	}
+	g := gateFor(c.BaseURL)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p, ok := g.planFor(model)
+	if !ok {
+		return 0
+	}
+	b := p.Budget(g.liveSize(model))
+	if b <= 0 {
+		return 0
+	}
+	n := g.plan.helpers[model]
+	if g.plan.beside[model] > 0 || n == 0 {
+		n++ // the main conversation
+	}
+	return b / min(n, p.Chats)
+}
+
+// Limit is how many calls of model Kyro sends at once, and in a few words
+// why it is fewer than the model's chats ("" when it is not); 0 when the
+// server says nothing of the model's chats.
+func (c *Client) Limit(model string) (int, string) {
+	if c == nil {
+		return 0, ""
+	}
+	g := gateFor(c.BaseURL)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p, ok := g.planFor(model)
+	if !ok {
+		return 0, ""
+	}
+	return g.limit(model, p), g.limitWhy(model, p)
+}
+
+// Role is the account's role on the server as GET /me last said it
+// (RoleOwner, RoleMember), "" when not known.
+func (c *Client) Role() string {
+	if c == nil {
+		return ""
+	}
+	g := gateFor(c.BaseURL)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.plan.role
+}
+
+// ReadRole asks a Kyro console whose key this is (GET <base>/me) and keeps
+// the account's role (account.plan.role) for the server's plan: a member's
+// requests run one at a time on every model. It is read when Kyro connects,
+// and again on every new connection. A server whose list is no console's
+// is not asked; an answer that gives no role (an older console) leaves it
+// not known, and a request that fails leaves it as it was.
+func (c *Client) ReadRole(ctx context.Context) error {
+	if !c.console() {
+		return nil
+	}
+	req, err := c.newReq(ctx, http.MethodGet, "/me", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return &ConnError{URL: c.BaseURL, Err: err}
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode/100 == 5:
+		return &APIError{Status: resp.StatusCode, Body: string(b), Header: resp.Header, Host: c.host()}
+	case resp.StatusCode/100 != 2:
+		c.setRole("") // no such route here
+		return nil
+	}
+	var me struct {
+		Account struct {
+			Plan struct {
+				Role string `json:"role"`
+			} `json:"plan"`
+		} `json:"account"`
+	}
+	role := ""
+	if json.Unmarshal(b, &me) == nil {
+		switch r := strings.ToLower(strings.TrimSpace(me.Account.Plan.Role)); r {
+		case RoleOwner, RoleMember:
+			role = r
+		}
+	}
+	c.setRole(role)
+	return nil
+}
+
+// setRole keeps the account's role; a role that changed is noted with the
+// plan of the model in use, and the calls waiting go that it allows.
+func (c *Client) setRole(role string) {
+	g := gateFor(c.BaseURL)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.plan.role == role {
+		return
+	}
+	g.plan.role = role
+	if p, ok := g.planFor(g.plan.model); ok {
+		g.note(g.plan.model, p, NoteRole)
+	}
+	g.wake()
+	g.next()
+}
+
+// poolFull lowers model's limit by one for the rest of the session, for a
+// call that met a full shared pool (why: "a pool note" or "kv_pool_full"),
+// and notes it; never below one. at is the number of cuts when the call
+// went out: calls that met the same full pool together lower it once.
+// Call with g.mu held.
+func (g *gate) poolFull(model string, at int, why string) {
+	p, ok := g.planFor(model)
+	if !ok || g.plan.cuts[model] != at || g.limit(model, p) <= 1 {
+		return
+	}
+	g.plan.cuts[model]++
+	g.noteWhy(model, p, NoteLowered, why)
+	g.wake()
+}
+
+// poolHit is what a call of model tells when it meets a full shared pool,
+// once however often it meets it: a console's note that the request waits
+// for memory, or a kv_pool_full answer (see poolFull).
+func (g *gate) poolHit(model string) func(why string) {
+	g.mu.Lock()
+	at := g.plan.cuts[model]
+	g.mu.Unlock()
+	var once sync.Once
+	return func(why string) {
+		once.Do(func() {
+			g.mu.Lock()
+			g.poolFull(model, at, why)
+			g.mu.Unlock()
+		})
+	}
+}
+
+// poolFullError reports an answer of a full shared pool: one it cut
+// mid-way, or a 503 kv_pool_full after the console held it.
+func poolFullError(err error) bool {
+	if errors.Is(err, errPoolFull) {
+		return true
+	}
+	var ae *APIError
+	if errors.As(err, &ae) {
+		code, typ, _ := ae.parts()
+		return code == "kv_pool_full" || typ == "kv_pool_full"
+	}
+	return false
 }
 
 // llamaSlots is what a llama.cpp server says of its slots in /props, and

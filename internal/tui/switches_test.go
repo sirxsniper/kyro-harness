@@ -382,6 +382,7 @@ func TestModelPickerShowsNotLoaded(t *testing.T) {
 	}
 	m.pick.sel = 1
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	useFor(t, m, "main")
 	if used != 0 {
 		t.Fatal("an unloaded model was chosen")
 	}

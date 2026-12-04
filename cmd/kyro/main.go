@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/muesli/termenv"
@@ -92,6 +93,7 @@ func subcommand(name string, args []string) (func() error, bool) {
 // startFlags are the flags kyro starts with.
 type startFlags struct {
 	mode, model, prompt, dir, effort, output string
+	subModel                                 string // --sub-model: the subagent model for this run
 	host                                     string // --host: user@host[:/path], the machine the tools work on
 	first                                    string // words after the flags: the screen's first message
 	cont, trust, resume, rpc                 bool
@@ -108,6 +110,7 @@ func parseFlags(args []string) (*startFlags, error) {
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&f.mode, "mode", "", "ask, auto or bypass")
 	fs.StringVar(&f.model, "model", "", "model to use")
+	fs.StringVar(&f.subModel, "sub-model", "", "model every subagent runs on, for this run")
 	fs.StringVar(&f.prompt, "p", "", "run one task and print the result")
 	fs.BoolVar(&f.cont, "continue", false, "reopen the last session")
 	fs.BoolVar(&f.cont, "c", false, "reopen the last session")
@@ -115,7 +118,7 @@ func parseFlags(args []string) (*startFlags, error) {
 	fs.BoolVar(&f.resume, "resume", false, "pick an earlier session to reopen")
 	fs.StringVar(&f.dir, "C", "", "start in this folder")
 	fs.StringVar(&f.effort, "effort", "", "reasoning level for this session, as the model offers")
-	fs.IntVar(&f.agents, "agents", -1, "subagents for this session (0 turns them off)")
+	fs.IntVar(&f.agents, "agents", -1, "the most subagents at once for this session (0 turns them off)")
 	fs.StringVar(&f.host, "host", "", "work on another machine over ssh: user@host[:/path]")
 	fs.IntVar(&f.goalTurns, "goal-turns", -1, "with -p: automatic turns a goal may take (default 20)")
 	fs.StringVar(&f.output, "output", "text", "with -p: text, json, or stream-json (events as JSON lines)")
@@ -243,7 +246,7 @@ Usage:
   kyro -C <folder>        start in another folder
   kyro --trust            trust this folder without asking (for -p in a new folder)
   kyro --effort <level>   reasoning level for this session (low … max, as the model offers)
-  kyro --agents <n>       subagents for this session (0 turns them off)
+  kyro --agents <n>       the most subagents at once for this session (0 turns them off)
   kyro --host <user@host[:/path]>  the tools work on that machine over ssh
   kyro --goal-turns <n>   with -p: automatic turns a goal may take (default 20)
   kyro "task"                    opens the screen with that as the first message
@@ -253,6 +256,7 @@ Usage:
   kyro sessions           list the sessions in this folder
   kyro --mode auto|bypass start in it (bypass: commands and edits run unasked)
   kyro --model name       use another model (provider/model or model)
+  kyro --sub-model name   the model subagents run on, for this run (provider/model or model)
   kyro setup              connect a model server
   kyro update             install the latest version
   kyro doctor             check the install and connections
@@ -491,26 +495,22 @@ func run() error {
 	if f.goalTurns >= 0 && headless {
 		cfg.GoalTurns = &f.goalTurns
 	}
-	// helpers connects the vision model (for a main model that cannot see)
-	// and the subagent model.
-	helpers := func(main agent.Model) (vision, sub *agent.Model) {
-		if main.Client != nil {
-			vision = pickVision(s, main)
-		}
-		if s.SubagentModel.Model != "" {
-			if sm, err := connectModel(s, s.SubagentModel); err == nil {
-				sub = &sm
-			}
-		}
-		return vision, sub
+	// The subagent model: --sub-model for this run, else the saved one; one
+	// chosen in the session takes their place. A model name alone, there
+	// or in a custom agent's file, is on the main model's server.
+	subs := newSubChoice(s, f.subModel, ref.Provider)
+	cfg.SubagentRef = subs.get().String()
+	cfg.Connect = func(ctx context.Context, name string) (agent.Model, error) {
+		return connectModel(s, parseModelFlag(name, s))
 	}
+	cfg.Qualify = func(name, server string) string { return parseModelOn(name, s, server).String() }
 
 	if *rpcMode {
-		cfg.Vision, cfg.Subagent = helpers(main)
+		cfg.Vision, cfg.Subagent, _, _ = helperModels(s, subs, main)
 		return runRPC(cfg, customAgents, resumed, func() (*session.Log, error) { return session.New(sessDir) }, os.Stdin, os.Stdout)
 	}
 	if headless {
-		cfg.Vision, cfg.Subagent = helpers(main)
+		cfg.Vision, cfg.Subagent, _, _ = helperModels(s, subs, main)
 		if *output == "stream-json" {
 			return runStreamJSON(cfg, *prompt, resumed, customAgents, os.Stdout)
 		}
@@ -580,14 +580,12 @@ func run() error {
 			a.UpdateProject(sys, permission.Rules{Allow: rl.Allow, Ask: rl.Ask, Deny: rl.Deny}, agent.ChecksFromNotes(nt))
 			return tui.Reloaded{Commands: cm, NotesName: nn, MemoryCount: len(memory), MCP: rep}, nil
 		},
-		Reconnect:   func() (agent.Model, error) { return connectModel(s, ref) },
-		Connect:     connectOrNil(needsModel, func() (agent.Model, error) { return connectModel(s, ref) }),
-		ConnectName: ref.Provider,
-		Helpers: func(m agent.Model) {
-			v, sub := helpers(m)
-			a.SetHelpers(v, sub)
-		},
-		ListModels: func(ctx context.Context) []tui.ModelChoice { return listModels(ctx, s) },
+		Reconnect:       func() (agent.Model, error) { return connectModel(s, ref) },
+		Connect:         connectOrNil(needsModel, func() (agent.Model, error) { return connectModel(s, ref) }),
+		ConnectName:     ref.Provider,
+		Helpers:         func(m agent.Model) { refreshHelpers(a, s, subs, m) },
+		ConnectSubagent: func(c *tui.ModelChoice) (*agent.Model, error) { return chooseSubagent(s, subs, c) },
+		ListModels:      func(ctx context.Context) []tui.ModelChoice { return listModels(ctx, s) },
 		UseModel: func(c tui.ModelChoice) (agent.Model, error) {
 			m, err := connectModel(s, config.ModelRef{Provider: c.Provider, Model: c.Info.ID})
 			if err == nil {
@@ -677,13 +675,25 @@ func effortFor(s *config.Settings, flagValue string) (string, error) {
 	return flagValue, nil
 }
 
+// parseModelFlag reads a model the user named, "provider/model" or a model
+// alone on the saved model's server.
 func parseModelFlag(v string, s *config.Settings) config.ModelRef {
+	return parseModelOn(v, s, s.Model.Provider)
+}
+
+// parseModelOn reads a model the user named, "provider/model" or a model
+// alone on server ("": the saved model's). A name whose first part is no
+// server of the settings is a model alone: "Qwen/Qwen3-8B".
+func parseModelOn(v string, s *config.Settings, server string) config.ModelRef {
 	if p, m, ok := strings.Cut(v, "/"); ok {
 		if _, found := s.Provider(p); found {
 			return config.ModelRef{Provider: p, Model: m}
 		}
 	}
-	return config.ModelRef{Provider: s.Model.Provider, Model: v}
+	if server == "" {
+		server = s.Model.Provider
+	}
+	return config.ModelRef{Provider: server, Model: v}
 }
 
 func clientFor(p config.Provider, s *config.Settings) *provider.Client {
@@ -704,7 +714,7 @@ func connectModel(s *config.Settings, ref config.ModelRef) (agent.Model, error) 
 	defer cancel()
 	models, err := c.Models(ctx)
 	if err != nil {
-		return agent.Model{}, fmt.Errorf("%s does not answer (%v).", p.Name, err)
+		return agent.Model{}, fmt.Errorf("%s does not answer (%w).", p.Name, err)
 	}
 	info := provider.ModelInfo{ID: ref.Model}
 	found := false
@@ -734,7 +744,98 @@ func connectModel(s *config.Settings, ref config.ModelRef) (agent.Model, error) 
 	// only, from the first call when the model's row says it thinks;
 	// Anthropic's signed thinking goes back in its own blocks.
 	c.SendReasoning = c.Kind != provider.KindAnthropic && provider.ReasoningBack(info)
+	// A Kyro console says whose key this is: a member's requests run one at
+	// a time on every model, so helpers wait in Kyro. Read on every
+	// connection, a reconnection included; without an answer the plan is
+	// the card's.
+	c.ReadRole(ctx)
 	return agent.Model{Provider: p.Name, Client: c, Info: info}, nil
+}
+
+// subChoice is the subagent model of a run: --sub-model, else the saved
+// one, until one is chosen in the session. The flag is never saved.
+type subChoice struct {
+	mu  sync.Mutex
+	ref config.ModelRef
+}
+
+// newSubChoice starts a run's choice; server is the server of the run's
+// main model, where a model named alone by --sub-model is.
+func newSubChoice(s *config.Settings, flagValue, server string) *subChoice {
+	c := &subChoice{ref: s.SubagentModel}
+	if flagValue != "" {
+		c.ref = parseModelOn(flagValue, s, server)
+	}
+	return c
+}
+
+func (c *subChoice) get() config.ModelRef {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ref
+}
+
+func (c *subChoice) set(ref config.ModelRef) {
+	c.mu.Lock()
+	c.ref = ref
+	c.mu.Unlock()
+}
+
+// whileChosen runs f while ref is still the choice, reporting whether it
+// did; a choice made meanwhile waits for f to end.
+func (c *subChoice) whileChosen(ref config.ModelRef, f func()) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ref != ref {
+		return false
+	}
+	f()
+	return true
+}
+
+// helperModels connects the models helpers use beside main: the vision
+// model, for a main model that cannot see, and ref, the run's subagent
+// model as it is chosen now; err says why that one could not be connected.
+func helperModels(s *config.Settings, subs *subChoice, main agent.Model) (vision, sub *agent.Model, ref config.ModelRef, err error) {
+	if main.Client != nil {
+		vision = pickVision(s, main)
+	}
+	ref = subs.get()
+	if ref.Model == "" {
+		return vision, nil, ref, nil
+	}
+	sm, err := connectModel(s, ref)
+	if err != nil {
+		return vision, nil, ref, err
+	}
+	return vision, &sm, ref, nil
+}
+
+// refreshHelpers connects the helpers' models for main (helperModels) and
+// hands them to a. The subagent model goes in only while it is still the
+// run's choice: one chosen while it was being connected, Same as main
+// included, is handed in by that choice, and no model goes in under
+// another's name.
+func refreshHelpers(a *agent.Agent, s *config.Settings, subs *subChoice, main agent.Model) {
+	v, sub, ref, err := helperModels(s, subs, main)
+	a.SetVisionModel(v)
+	subs.whileChosen(ref, func() { a.SetSubagent(ref.String(), sub, err) })
+}
+
+// chooseSubagent makes c the run's subagent model (nil: the main model's)
+// and connects it.
+func chooseSubagent(s *config.Settings, subs *subChoice, c *tui.ModelChoice) (*agent.Model, error) {
+	if c == nil {
+		subs.set(config.ModelRef{})
+		return nil, nil
+	}
+	ref := config.ModelRef{Provider: c.Provider, Model: c.Info.ID}
+	subs.set(ref)
+	m, err := connectModel(s, ref)
+	if err != nil {
+		return nil, err
+	}
+	return &m, nil
 }
 
 func pickVision(s *config.Settings, main agent.Model) *agent.Model {

@@ -145,6 +145,7 @@ func (m *model) keyPicker(msg tea.KeyMsg) tea.Cmd {
 			return tea.Quit
 		}
 		m.pick = nil
+		m.fromSettings = false // left without a pick: nothing goes back to /settings
 	case "enter":
 		m.pick = nil
 		if len(p.items) > 0 && p.onPick != nil {

@@ -55,6 +55,17 @@ func (a *Agent) fromCard() bool {
 	return a.cardWindowLocked() > 0
 }
 
+// poolShare is this agent's share of what the agents on its model may hold
+// together in a pool the model's chats share (provider.Client.Share): the
+// budget divided by the agents running there now. 0 where each chat has a
+// window of its own.
+func (a *Agent) poolShare() int {
+	a.mu.Lock()
+	m := a.cfg.Main
+	a.mu.Unlock()
+	return m.Client.Share(m.Info.ID)
+}
+
 // cardShare is the part of a card's window, in tenths, the next request
 // and the room for its reply may fill before Kyro compacts.
 const cardShare = 9
@@ -260,15 +271,26 @@ func planRecord(n provider.PlanNote) map[string]any {
 	case n.Plan.PoolTokens > 0:
 		pool = n.Plan.PoolTokens
 	}
-	var window any
+	var window, budget, role any
 	if n.Plan.ContextPerChat > 0 {
 		window = n.Plan.ContextPerChat
 	}
-	return map[string]any{
+	if n.Budget > 0 {
+		budget = n.Budget
+	}
+	if n.Role != "" {
+		role = n.Role
+	}
+	r := map[string]any{
 		"model": n.Model, "change": n.Change, "chats": n.Plan.Chats, "window": window, "mode": mode,
+		"mode_said": n.Plan.ModeSaid, "guaranteed": n.Plan.Guaranteed, "budget": budget, "limit": n.Limit, "role": role,
 		"assumed": n.Plan.Assumed, "chats_busy": said(n.Live.ChatsBusy), "pool_used": said(n.Live.PoolUsed), "pool_size": pool,
 		"read_at": n.At.Format(time.RFC3339),
 	}
+	if n.Why != "" {
+		r["why"] = n.Why
+	}
+	return r
 }
 
 // freshTokens is about how many tokens of the next prompt the server has
@@ -370,14 +392,20 @@ func (a *Agent) poolCompactDue() bool {
 }
 
 // PlanLine says in one short line what the main model's server runs at
-// once ("4 chats at once · own 512k each"); "" when it says nothing.
+// once ("4 chats at once · own 512k each"), and why Kyro runs fewer at
+// once where it does ("a member's requests run one at a time"); "" when
+// the server says nothing.
 func (a *Agent) PlanLine() string {
 	m := a.Model()
 	p, l, ok := m.Client.Plan(m.Info.ID)
 	if !ok {
 		return ""
 	}
-	return provider.PlanLine(p, l)
+	line := provider.PlanLine(p, l)
+	if _, why := m.Client.Limit(m.Info.ID); why != "" && line != "" {
+		line += " · " + why
+	}
+	return line
 }
 
 // quietWhy says what a server that answered but has not started writing

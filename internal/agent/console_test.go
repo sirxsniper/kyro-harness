@@ -203,11 +203,13 @@ func TestTogglesInEveryRequestOfTheConversation(t *testing.T) {
 // For a server that says which model is loaded, no request names one that
 // is not, on any path: the turn, a helper agent, the judge, the side
 // question, compaction and the picture description. Each says so in one
-// line, and nothing asks the console to load a model.
+// line, and nothing asks the console to load a model. A helper whose model
+// is not loaded runs on the main model instead.
 func TestNotLoadedModelOnEveryPath(t *testing.T) {
 	f := &fakeConsole{
-		rows:    []map[string]any{consoleModel("kyro", true, true, false), consoleModel("nova", false, false, false)},
-		replies: map[string][]string{"kyro": {call("agent", map[string]string{"role": "explorer", "task": "Find the config"}), "The explorer could not run."}},
+		rows: []map[string]any{consoleModel("kyro", true, true, false), consoleModel("nova", false, false, false)},
+		replies: map[string][]string{"kyro": {call("agent", map[string]string{"role": "explorer", "task": "Find the config"}),
+			"Report: it is in config.go.", "The config is in config.go."}},
 	}
 	base := f.serve(t)
 	ctx := context.Background()
@@ -229,7 +231,8 @@ func TestNotLoadedModelOnEveryPath(t *testing.T) {
 	_, err = a.Judge(ctx, "Judge this.", nil)
 	held("the judge", err)
 
-	// Helpers on a model that is not loaded: the explorer and the picture.
+	// Helpers on a model that is not loaded: the explorer runs on the main
+	// model, saying so, and the picture is held back.
 	b := consoleAgent(t, base, "kyro", nil)
 	nova := connectTo(t, base, "nova")
 	b.SetHelpers(&Model{Provider: "console", Client: nova.Client, Info: provider.ModelInfo{ID: "nova", Vision: true}}, &nova)
@@ -248,8 +251,17 @@ func TestNotLoadedModelOnEveryPath(t *testing.T) {
 			t.Errorf("a request named %s", r["model"])
 		}
 	}
-	if n := len(f.sent()); n != 2 {
-		t.Errorf("chat requests: %d, want the main turn's two", n)
+	if n := len(f.sent()); n != 3 {
+		t.Errorf("chat requests: %d, want the main turn's two and the explorer's on the main model", n)
+	}
+	fell := 0
+	for _, e := range b.ui.(*recUI).snapshot() {
+		if e.Kind == EvNotice && e.Text == "Helpers run on the main model for now: nova is not loaded on console." {
+			fell++
+		}
+	}
+	if fell != 1 {
+		t.Errorf("the line that helpers run on the main model, said %d times", fell)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

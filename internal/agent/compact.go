@@ -166,10 +166,14 @@ func windowOf(reported, limit int) int {
 
 // compactAt is the context size at which Kyro compacts. On a model whose
 // window comes from its card it is where the next request and the room
-// kept for its reply would pass 90% of the window.
+// kept for its reply would pass 90% of the window, or of the agent's share
+// of the budget where the model's chats share a pool and that is smaller.
 func (a *Agent) compactAt() int {
 	w := a.window()
 	if a.fromCard() {
+		if s := a.poolShare(); s > 0 && s < w {
+			w = s
+		}
 		return w*cardShare/10 - cardReplyRoom(w)
 	}
 	reserve := reserveTokens

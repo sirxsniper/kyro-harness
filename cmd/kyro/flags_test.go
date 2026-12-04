@@ -100,3 +100,70 @@ func TestEffortFlagIsNotSaved(t *testing.T) {
 		t.Fatal("an unknown level is refused")
 	}
 }
+
+// --sub-model sets the subagent model for the run, over the saved one,
+// and is never saved; one chosen in the session takes its place.
+func TestSubModelFlag(t *testing.T) {
+	f, err := parseFlags([]string{"--sub-model", "spark/small", "-p", "x"})
+	if err != nil || f.subModel != "spark/small" {
+		t.Fatalf("%+v %v", f, err)
+	}
+	s := &config.Settings{
+		Providers:     []config.Provider{{Name: "nova", BaseURL: "http://a/v1"}, {Name: "spark", BaseURL: "http://b/v1"}},
+		Model:         config.ModelRef{Provider: "nova", Model: "big"},
+		SubagentModel: config.ModelRef{Provider: "nova", Model: "big"},
+	}
+	if c := newSubChoice(s, f.subModel, "nova"); c.get() != (config.ModelRef{Provider: "spark", Model: "small"}) {
+		t.Fatalf("the flag: %+v", c.get())
+	}
+	if c := newSubChoice(s, "tiny", "nova"); c.get() != (config.ModelRef{Provider: "nova", Model: "tiny"}) {
+		t.Fatalf("a model alone is on the main model's server: %+v", c.get())
+	}
+	c := newSubChoice(s, "", "nova")
+	if c.get() != s.SubagentModel {
+		t.Fatalf("without the flag, the saved one: %+v", c.get())
+	}
+	c.set(config.ModelRef{})
+	if c.get().Model != "" || s.SubagentModel.Model != "big" {
+		t.Fatal("a choice in the session is the run's; saving it is the screen's")
+	}
+}
+
+// A model named alone, by --sub-model or in a custom agent's file, is on
+// the server of the run's main model, which --model may put on another
+// server than the saved one; a name whose first part is no server is a
+// model alone.
+func TestAModelAloneIsOnTheMainModelsServer(t *testing.T) {
+	s := &config.Settings{
+		Providers: []config.Provider{{Name: "nova", BaseURL: "http://a/v1"}, {Name: "spark", BaseURL: "http://b/v1"}},
+		Model:     config.ModelRef{Provider: "nova", Model: "big"},
+	}
+	main := parseModelFlag("spark/big", s) // kyro --model spark/big
+	for _, tc := range []struct {
+		flag string
+		want config.ModelRef
+	}{
+		{"small", config.ModelRef{Provider: "spark", Model: "small"}},
+		{"nova/small", config.ModelRef{Provider: "nova", Model: "small"}},
+		{"Qwen/Qwen3-8B", config.ModelRef{Provider: "spark", Model: "Qwen/Qwen3-8B"}},
+	} {
+		if got := newSubChoice(s, tc.flag, main.Provider).get(); got != tc.want {
+			t.Errorf("--model spark/big --sub-model %s: %+v, want %+v", tc.flag, got, tc.want)
+		}
+	}
+	if got := newSubChoice(s, "small", parseModelFlag("big", s).Provider).get(); got != (config.ModelRef{Provider: "nova", Model: "small"}) {
+		t.Errorf("without --model, the saved model's server: %+v", got)
+	}
+	// A custom agent's model: line, on the main model's server as the
+	// agent starts (agent.Config.Qualify).
+	for _, tc := range []struct{ name, server, want string }{
+		{"small", "spark", "spark/small"},
+		{"small", "nova", "nova/small"},
+		{"spark/small", "nova", "spark/small"},
+		{"small", "", "nova/small"},
+	} {
+		if got := parseModelOn(tc.name, s, tc.server).String(); got != tc.want {
+			t.Errorf("model: %s with the main model on %q: %q, want %q", tc.name, tc.server, got, tc.want)
+		}
+	}
+}

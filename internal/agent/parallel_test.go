@@ -97,7 +97,7 @@ func TestEachChatsWindowIsTheAgentsWindow(t *testing.T) {
 	if at := a.compactAt(); at >= 131072-replyRoom || at <= 0 {
 		t.Fatalf("compacts at %d: room for the reply inside the chat's window", at)
 	}
-	pc.card.Store(`{"chats":8,"context_per_chat":65536}`)
+	pc.card.Store(`{"chats":8,"context_per_chat":65536,"pool":{"shared":false}}`)
 	c.Models(context.Background())
 	if w := a.Window(); w != 65536 {
 		t.Fatalf("the window follows what the console says now: %d", w)
