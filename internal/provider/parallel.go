@@ -249,7 +249,8 @@ func (c *Client) noteLive(h http.Header) {
 }
 
 // liveFromHeaders reads x-kyro-pool-used, x-kyro-chats-busy and
-// x-kyro-pool-tokens; ok is false when none is there.
+// x-kyro-pool-tokens, or x-kyro-pool-positions and x-kyro-pool-free where
+// the console sends those instead; ok is false when none is there.
 func liveFromHeaders(h http.Header) (Live, bool) {
 	l := noLive
 	ok := false
@@ -263,6 +264,17 @@ func liveFromHeaders(h http.Header) (Live, bool) {
 	read("x-kyro-pool-used", &l.PoolUsed)
 	read("x-kyro-chats-busy", &l.ChatsBusy)
 	read("x-kyro-pool-tokens", &l.PoolTokens)
+	// An engine that prints its pool's size gives it as positions, with
+	// what is free beside it; one that prints none (Qwen4) gives neither.
+	if l.PoolTokens < 0 {
+		read("x-kyro-pool-positions", &l.PoolTokens)
+	}
+	if free := noLive; l.PoolUsed < 0 && l.PoolTokens > 0 {
+		read("x-kyro-pool-free", &free.PoolUsed)
+		if free.PoolUsed >= 0 && free.PoolUsed <= l.PoolTokens {
+			l.PoolUsed = l.PoolTokens - free.PoolUsed
+		}
+	}
 	return l, ok
 }
 

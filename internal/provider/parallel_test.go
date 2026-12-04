@@ -700,3 +700,26 @@ func TestTheMainConversationWaitsOnlyForTheRead(t *testing.T) {
 		}
 	}
 }
+
+// An engine that prints its pool's size gives it as x-kyro-pool-positions,
+// with x-kyro-pool-free beside it: the size and what is used are read from
+// them when x-kyro-pool-tokens and x-kyro-pool-used are not sent.
+func TestPoolPositionsAndFree(t *testing.T) {
+	h := http.Header{}
+	h.Set("x-kyro-pool-positions", "1048576")
+	h.Set("x-kyro-pool-free", "648576")
+	l, ok := liveFromHeaders(h)
+	if !ok || l.PoolTokens != 1048576 || l.PoolUsed != 400000 {
+		t.Fatalf("positions and free: %+v %v", l, ok)
+	}
+	h.Set("x-kyro-pool-used", "412870")
+	h.Set("x-kyro-pool-tokens", "700000")
+	if l, _ := liveFromHeaders(h); l.PoolTokens != 700000 || l.PoolUsed != 412870 {
+		t.Fatalf("the direct figures win: %+v", l)
+	}
+	only := http.Header{}
+	only.Set("x-kyro-pool-used", "412870")
+	if l, ok := liveFromHeaders(only); !ok || l.PoolUsed != 412870 || l.PoolTokens != -1 {
+		t.Fatalf("Qwen4 sends only what is used: %+v", l)
+	}
+}
