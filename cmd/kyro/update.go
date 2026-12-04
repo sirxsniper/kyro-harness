@@ -27,8 +27,8 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/web"
 )
 
-// githubToken finds a token for the private repo: KYRO_GITHUB_TOKEN,
-// GITHUB_TOKEN, or the GitHub CLI's sign-in.
+// githubToken finds a GitHub token when there is one, only to lift GitHub's
+// rate limit: KYRO_GITHUB_TOKEN, GITHUB_TOKEN, or the GitHub CLI's sign-in.
 func githubToken() string {
 	for _, e := range []string{"KYRO_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"} {
 		if v := os.Getenv(e); v != "" {
@@ -65,8 +65,11 @@ func ghGet(ctx context.Context, url, accept string) (*http.Response, error) {
 	}
 	if resp.StatusCode/100 != 2 {
 		resp.Body.Close()
-		if resp.StatusCode == 404 {
-			return nil, errors.New("release not found (the repo is private: sign in with gh auth login, or set KYRO_GITHUB_TOKEN)")
+		switch resp.StatusCode {
+		case 404:
+			return nil, errors.New("release not found on GitHub")
+		case 403, 429:
+			return nil, errors.New("GitHub limits how often one address can ask: try again later, or set KYRO_GITHUB_TOKEN")
 		}
 		return nil, fmt.Errorf("GitHub answered %d", resp.StatusCode)
 	}

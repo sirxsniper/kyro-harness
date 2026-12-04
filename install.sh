@@ -1,8 +1,8 @@
 #!/bin/sh
 # Kyro Harness installer for macOS and Linux.
-#   curl -fsSL <install.sh address> | sh
-# While the repository is private this needs a GitHub sign-in: the GitHub CLI
-# (gh auth login) or a token in KYRO_GITHUB_TOKEN.
+#   curl -fsSL https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.sh | sh
+# No sign-in is needed. A GitHub token (KYRO_GITHUB_TOKEN, or the GitHub CLI's
+# sign-in) is used when there is one, only to lift GitHub's rate limit.
 set -eu
 
 REPO="sirxsniper/kyro-harness"
@@ -28,14 +28,6 @@ token="${KYRO_GITHUB_TOKEN:-${GITHUB_TOKEN:-${GH_TOKEN:-}}}"
 if [ -z "$token" ] && command -v gh >/dev/null 2>&1; then
   token=$(gh auth token 2>/dev/null || true)
 fi
-if [ -z "$token" ]; then
-  # While the repository is private GitHub answers "not found" without one.
-  if command -v gh >/dev/null 2>&1; then
-    printf '  \033[33m!\033[0m No GitHub sign-in: the GitHub CLI is not signed in. Run gh auth login, or set KYRO_GITHUB_TOKEN.\n'
-  else
-    printf '  \033[33m!\033[0m No GitHub sign-in: install the GitHub CLI and run gh auth login, or set KYRO_GITHUB_TOKEN.\n'
-  fi
-fi
 
 api() {
   if [ -n "$token" ]; then
@@ -46,7 +38,7 @@ api() {
 }
 
 rel=$(api "https://api.github.com/repos/$REPO/releases/latest" "application/vnd.github+json") ||
-  fail "cannot read the latest release. The repository is private: run 'gh auth login' first, or set KYRO_GITHUB_TOKEN."
+  fail "cannot read the latest release from GitHub. Try again in a minute; if many installs share one address, set KYRO_GITHUB_TOKEN."
 
 tag=$(printf '%s' "$rel" | tr ',' '\n' | grep -m1 '"tag_name"' | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/')
 

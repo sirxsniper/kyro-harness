@@ -2,37 +2,10 @@
 
 Kyro is one program file. The installer downloads the build for your system from the latest release, checks its checksum, puts it in `~/.kyro/bin` and adds that folder to your PATH. Nothing else is installed.
 
-## Before you start: sign in to GitHub
-
-While the repository is private, the installer needs to sign in to GitHub, and it uses the GitHub CLI for that. Check whether you already have it:
-
-```sh
-gh auth status
-```
-
-If that prints an account that can see `sirxsniper/kyro-harness`, go straight to your system below. If not:
-
-| System | Install the GitHub CLI | Then |
-| --- | --- | --- |
-| macOS with Homebrew | `brew install gh` | `gh auth login` |
-| macOS without Homebrew | the command below the table | `gh auth login` |
-| Windows | `winget install --id GitHub.cli` | open a new terminal, then `gh auth login` |
-| Debian, Ubuntu | `sudo apt install gh` | `gh auth login` |
-| Fedora | `sudo dnf install gh` | `gh auth login` |
-
-Without Homebrew, GitHub's own installer puts `gh` in `/usr/local/bin` (it asks for your Mac password):
-
-```sh
-curl -fsSLo /tmp/gh.pkg https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_macOS_universal.pkg && sudo installer -pkg /tmp/gh.pkg -target /
-```
-
-For `gh auth login`, choose GitHub.com, HTTPS, and log in with a web browser. Instead of the CLI you can also put a token that can read the repository in `KYRO_GITHUB_TOKEN`.
-
 ## macOS
 
 ```sh
-curl -fsSL -H "Authorization: Bearer $(gh auth token)" -H "Accept: application/vnd.github.raw" \
-  https://api.github.com/repos/sirxsniper/kyro-harness/contents/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.sh | sh
 ```
 
 Open a new terminal window, then check it:
@@ -51,8 +24,7 @@ Optional extras: `brew install ripgrep` makes search faster on big projects, and
 The same command as macOS:
 
 ```sh
-curl -fsSL -H "Authorization: Bearer $(gh auth token)" -H "Accept: application/vnd.github.raw" \
-  https://api.github.com/repos/sirxsniper/kyro-harness/contents/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.sh | sh
 ```
 
 Open a new terminal, then run `kyro version` and `kyro doctor`.
@@ -64,7 +36,7 @@ Optional extras: `ripgrep` for faster search, Chromium or Chrome for screenshots
 In PowerShell:
 
 ```powershell
-irm -Headers @{Authorization="Bearer $(gh auth token)"; Accept="application/vnd.github.raw"} https://api.github.com/repos/sirxsniper/kyro-harness/contents/install.ps1 | iex
+irm https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.ps1 | iex
 ```
 
 Open a new Windows Terminal tab, then run `kyro version` and `kyro doctor`.
@@ -157,7 +129,7 @@ Then open a new terminal. `which -a kyro` (or `where.exe kyro` on Windows) shoul
 
 | What you see | What to do |
 | --- | --- |
-| `cannot read the latest release` | GitHub sign-in is missing: run `gh auth status`, then `gh auth login`. |
+| `cannot read the latest release` | GitHub could not be reached, or it limits how often one address can ask: try again in a minute, or set `KYRO_GITHUB_TOKEN` to a GitHub token. |
 | `kyro: command not found` | Open a new terminal so the new PATH applies. |
 | `cannot reach … at …` | The model server is down or the address is wrong. `/connect` shows each server and whether it answers; `/settings` → Servers and keys changes it. |
 | Colours look flat | Use a terminal with full colour (see macOS above). |

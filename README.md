@@ -74,17 +74,16 @@ A single binary with nothing to install beside it, on macOS, Linux and Windows. 
 macOS and Linux:
 
 ```sh
-curl -fsSL -H "Authorization: Bearer $(gh auth token)" -H "Accept: application/vnd.github.raw" \
-  https://api.github.com/repos/sirxsniper/kyro-harness/contents/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm -Headers @{Authorization="Bearer $(gh auth token)"; Accept="application/vnd.github.raw"} https://api.github.com/repos/sirxsniper/kyro-harness/contents/install.ps1 | iex
+irm https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.ps1 | iex
 ```
 
-While the repository is private, the GitHub CLI must be signed in (`gh auth login`). Open a new terminal afterwards and type `kyro`.
+Open a new terminal afterwards and type `kyro`.
 
 The [install guide](docs/install.md) has each system step by step, a ten-minute tour to try every feature, updating, and removing Kyro cleanly.
 

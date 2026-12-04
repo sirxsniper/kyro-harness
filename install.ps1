@@ -1,7 +1,7 @@
 # Kyro Harness installer for Windows.
-#   irm <install.ps1 address> | iex
-# While the repository is private this needs a GitHub sign-in: the GitHub CLI
-# (gh auth login) or a token in KYRO_GITHUB_TOKEN.
+#   irm https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.ps1 | iex
+# No sign-in is needed. A GitHub token (KYRO_GITHUB_TOKEN, or the GitHub CLI's
+# sign-in) is used when there is one, only to lift GitHub's rate limit.
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $ProgressPreference = "SilentlyContinue"   # the progress bar makes downloads very slow in Windows PowerShell
@@ -25,21 +25,13 @@ if (-not $token) { $token = $env:GH_TOKEN }
 if (-not $token -and (Get-Command gh -ErrorAction SilentlyContinue)) {
   try { $token = (& gh auth token 2>$null | Out-String).Trim() } catch { $token = $null }
 }
-if (-not $token) {
-  # While the repository is private GitHub answers "not found" without one.
-  if (Get-Command gh -ErrorAction SilentlyContinue) {
-    Write-Host "  ! No GitHub sign-in: the GitHub CLI is not signed in. Run gh auth login, or set KYRO_GITHUB_TOKEN." -ForegroundColor Yellow
-  } else {
-    Write-Host "  ! No GitHub sign-in: install the GitHub CLI (winget install GitHub.cli) and run gh auth login, or set KYRO_GITHUB_TOKEN." -ForegroundColor Yellow
-  }
-}
 $headers = @{ "X-GitHub-Api-Version" = "2022-11-28" }
 if ($token) { $headers["Authorization"] = "Bearer $token" }
 
 try {
   $rel = Invoke-RestMethod -UseBasicParsing -Headers $headers -Uri "https://api.github.com/repos/$Repo/releases/latest"
 } catch {
-  throw "Cannot read the latest release. The repository is private: run 'gh auth login' first, or set KYRO_GITHUB_TOKEN."
+  throw "Cannot read the latest release from GitHub. Try again in a minute; if many installs share one address, set KYRO_GITHUB_TOKEN."
 }
 $bin = $rel.assets | Where-Object { $_.name -eq $asset }
 if (-not $bin) { throw "release $($rel.tag_name) has no build for windows $arch" }
