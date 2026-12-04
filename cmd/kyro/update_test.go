@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -141,5 +142,43 @@ func TestDeleteLaterCommand(t *testing.T) {
 	want := `cmd.exe /d /c ping -n 3 127.0.0.1 >nul & del /f /q "C:\Users\Ann Lee\.kyro\bin\kyro.exe" & rmdir "C:\Users\Ann Lee\.kyro\bin" 2>nul`
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+// Uninstalling removes the links the installer made to Kyro's program, in a
+// folder on PATH or one it tries, and leaves every other kyro alone.
+func TestUninstallRemovesOnlyItsOwnLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the installer makes no links on Windows")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	binDir := filepath.Join(home, ".kyro", "bin")
+	ours, other, file, local := t.TempDir(), t.TempDir(), t.TempDir(), filepath.Join(home, ".local", "bin")
+	for _, d := range []string{binDir, local} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(binDir, "kyro"), []byte("kyro"), 0o755)
+	os.Symlink(filepath.Join(binDir, "kyro"), filepath.Join(ours, "kyro"))
+	os.Symlink(filepath.Join(binDir, "kyro"), filepath.Join(local, "kyro")) // not on PATH: a folder the installer tries
+	os.Symlink("/opt/other/kyro", filepath.Join(other, "kyro"))
+	os.WriteFile(filepath.Join(file, "kyro"), []byte("#!/bin/sh\n"), 0o755)
+	t.Setenv("PATH", strings.Join([]string{ours, other, file, binDir}, string(os.PathListSeparator)))
+
+	got := removeLinks(binDir)
+	if len(got) != 2 || got[0] != ours || got[1] != local {
+		t.Fatalf("removed from %v, want %s and %s", got, ours, local)
+	}
+	for _, p := range []string{filepath.Join(ours, "kyro"), filepath.Join(local, "kyro")} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s is still there", p)
+		}
+	}
+	for _, p := range []string{filepath.Join(other, "kyro"), filepath.Join(file, "kyro"), filepath.Join(binDir, "kyro")} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Fatalf("%s went: %v", p, err)
+		}
 	}
 }

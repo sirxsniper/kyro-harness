@@ -89,7 +89,7 @@ Kyro also checks once a day and tells you when a new version is out. Set **Updat
 kyro uninstall
 ```
 
-It asks whether to remove the program only, or everything: the program, settings, sessions, memory, undo snapshots and the keys Kyro stored. Either way it also removes the PATH line the installer added. For no questions at all:
+It asks whether to remove the program only, or everything: the program, settings, sessions, memory, undo snapshots and the keys Kyro stored. Either way it also removes the PATH line the installer added, and the link it made so `kyro` worked in the terminal you installed from. For no questions at all:
 
 ```sh
 kyro uninstall --all -y
@@ -105,6 +105,7 @@ macOS:
 while security delete-generic-password -s kyro-harness >/dev/null 2>&1; do :; done
 rm -rf ~/.kyro
 for f in ~/.zshrc ~/.bash_profile ~/.bashrc ~/.profile; do [ -f "$f" ] && sed -i '' '/# Kyro Harness/d;/\.kyro\/bin/d' "$f"; done
+for d in ~/.local/bin ~/bin /usr/local/bin /opt/homebrew/bin; do [ "$(readlink "$d/kyro" 2>/dev/null)" = "$HOME/.kyro/bin/kyro" ] && rm -f "$d/kyro"; done
 ```
 
 Linux:
@@ -113,6 +114,7 @@ Linux:
 command -v secret-tool >/dev/null && secret-tool clear service kyro-harness
 rm -rf ~/.kyro
 for f in ~/.zshrc ~/.bash_profile ~/.bashrc ~/.profile; do [ -f "$f" ] && sed -i '/# Kyro Harness/d;/\.kyro\/bin/d' "$f"; done
+for d in ~/.local/bin ~/bin /usr/local/bin /opt/homebrew/bin; do [ "$(readlink "$d/kyro" 2>/dev/null)" = "$HOME/.kyro/bin/kyro" ] && rm -f "$d/kyro"; done
 ```
 
 Windows (PowerShell):

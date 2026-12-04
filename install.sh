@@ -108,8 +108,41 @@ case ":$PATH:" in
     ;;
 esac
 
+# A script run by "curl | sh" cannot change the PATH of the terminal that ran
+# it, so a link in a folder already on that PATH makes kyro work there at once.
+# Only a folder you can write to, and never over a kyro that is not this one.
+now=""
+case ":$PATH:" in *":$BIN_DIR:"*) now="$BIN_DIR" ;; esac
+if [ -z "$now" ]; then
+  for d in "$HOME/.local/bin" "$HOME/bin" /usr/local/bin /opt/homebrew/bin; do
+    case ":$PATH:" in *":$d:"*) ;; *) continue ;; esac
+    [ -d "$d" ] && [ -w "$d" ] || continue
+    if [ -e "$d/kyro" ] || [ -L "$d/kyro" ]; then
+      [ -L "$d/kyro" ] && [ "$(readlink "$d/kyro")" = "$BIN_DIR/kyro" ] || continue
+    fi
+    if ln -sf "$BIN_DIR/kyro" "$d/kyro" 2>/dev/null; then
+      now="$d"
+      break
+    fi
+  done
+fi
+# Another kyro earlier on PATH would still be the one that runs: say so.
+if [ -n "$now" ]; then
+  found=$(command -v kyro 2>/dev/null || true)
+  if [ "$found" != "$now/kyro" ]; then
+    printf '  \033[33m!\033[0m Another kyro comes first on your PATH: %s\n' "$found"
+    now=""
+  elif [ "$now" != "$BIN_DIR" ]; then
+    ok "Command" "kyro works in this terminal (linked in $now)"
+  fi
+fi
+
 if ! command -v rg >/dev/null 2>&1; then
   if [ "$os" = darwin ]; then how="brew install ripgrep"; else how="your package manager's ripgrep"; fi
   printf '  \033[2m· optional: %s makes search faster\033[0m\n' "$how"
 fi
-printf '\n  Done. Open a new terminal and type %s.\n\n' "$(blue kyro)"
+if [ -n "$now" ]; then
+  printf '\n  Done. Type %s to start.\n\n' "$(blue kyro)"
+else
+  printf '\n  Done. Open a new terminal and type %s, or use it in this one after:\n\n    %s\n\n' "$(blue kyro)" "$line"
+fi

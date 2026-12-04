@@ -83,7 +83,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.ps1 | iex
 ```
 
-Open a new terminal afterwards and type `kyro`.
+Then type `kyro`. Where no folder on your PATH can take it, the installer says what to type first, or open a new terminal.
 
 The [install guide](docs/install.md) has each system step by step, a ten-minute tour to try every feature, updating, and removing Kyro cleanly.
 

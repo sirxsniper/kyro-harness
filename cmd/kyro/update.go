@@ -534,6 +534,7 @@ func runUninstall(args []string) error {
 		os.RemoveAll(config.Dir())
 	}
 	cleaned := removePathEntry(binDir)
+	links := removeLinks(binDir)
 	// The program goes (on Windows once Kyro has exited), then the folders
 	// left empty: the bin folder, and with everything Kyro's own.
 	empty := []string{binDir}
@@ -544,6 +545,9 @@ func runUninstall(args []string) error {
 	msg := "Kyro removed."
 	if len(cleaned) > 0 {
 		msg += " Its PATH line is gone from " + strings.Join(cleaned, ", ") + "."
+	}
+	if len(links) > 0 {
+		msg += " Its link is gone from " + strings.Join(links, ", ") + "."
 	}
 	tui.Say("ok", msg+" Open a new terminal to finish.")
 	return nil
@@ -559,6 +563,39 @@ func deleteLaterCommand(program string, dirs []string) string {
 		line += ` & rmdir "` + d + `" 2>nul`
 	}
 	return line
+}
+
+// removeLinks removes the links the installer made so kyro works in the
+// terminal that installed it: a "kyro" in a folder on PATH, or in one of the
+// folders it tries, that points at the program in binDir. Any other kyro
+// stays. It returns the folders a link went from.
+func removeLinks(binDir string) []string {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	home, _ := os.UserHomeDir()
+	dirs := filepath.SplitList(os.Getenv("PATH"))
+	if home != "" {
+		dirs = append(dirs, filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin"))
+	}
+	dirs = append(dirs, "/usr/local/bin", "/opt/homebrew/bin")
+	want := filepath.Join(binDir, "kyro")
+	var done []string
+	seen := map[string]bool{}
+	for _, d := range dirs {
+		if d == "" || seen[d] || d == binDir {
+			continue
+		}
+		seen[d] = true
+		p := filepath.Join(d, "kyro")
+		if fi, err := os.Lstat(p); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if to, err := os.Readlink(p); err == nil && to == want && os.Remove(p) == nil {
+			done = append(done, d)
+		}
+	}
+	return done
 }
 
 // removePathEntry undoes what the installer added to PATH: the "# Kyro
