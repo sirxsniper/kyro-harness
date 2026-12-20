@@ -300,6 +300,7 @@ func runBypass(t *testing.T, calls ...[2]string) *agent.Agent {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(log.Close) // Windows removes no file still open
 	a.SetLog(log)
 	if err := a.Run(context.Background(), "push it"); err != nil {
 		t.Fatal(err)
@@ -856,6 +857,7 @@ func TestRepeatedCallIDsMarkOnlyTheirOwnRow(t *testing.T) {
 			Mode: permission.Full, Headless: true, System: "s", TmpDir: filepath.Join(t.TempDir(), "tmp"), MemDir: t.TempDir(),
 		}, &runsUI{})
 		log, _ := session.New(t.TempDir())
+		t.Cleanup(log.Close)
 		a.SetLog(log)
 		if err := a.Run(context.Background(), "push it"); err != nil {
 			t.Fatal(err)
@@ -888,6 +890,7 @@ func TestForkedSessionReopensWithTheSameChips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(fresh.Close)
 	a.SetLog(fresh)
 	a.Fork(msgs, keep)
 	if a.UnaskedCalls() != 1 {
