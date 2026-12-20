@@ -131,7 +131,7 @@ func TestPermissionBoxShowsThePathOnce(t *testing.T) {
 // A detail that names another file than the call's own is shown.
 func TestPermissionBoxKeepsAnotherPath(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	r := agent.PermissionRequest{Tool: "read_file", Args: map[string]any{"file_path": "~/notes/plan.md"},
 		Verdict: permission.Verdict{Detail: filepath.Join(home, "other.md")}}
 	if got := whyDetail(t.TempDir(), r); got != filepath.Join(home, "other.md") {

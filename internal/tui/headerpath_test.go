@@ -2,6 +2,7 @@ package tui
 
 import (
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,16 @@ func TestShortPathKeepsTheProjectName(t *testing.T) {
 	}
 }
 
+// setHome makes dir the home folder Kyro finds: $HOME, and on Windows
+// %USERPROFILE%, where os.UserHomeDir looks there.
+func setHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", dir)
+	}
+}
+
 func headerRows(t *testing.T, w, h int, project string) []string {
 	t.Helper()
 	return namedHeaderRows(t, w, h, project, "")
@@ -50,11 +61,13 @@ func headerRows(t *testing.T, w, h int, project string) []string {
 // namedHeaderRows is headerRows for a session given a name with /name.
 func namedHeaderRows(t *testing.T, w, h int, project, name string) []string {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	// The folders are written with / on every system, as the rows below
+	// are read.
+	home := filepath.ToSlash(t.TempDir())
+	setHome(t, home)
 	m := fullModel(t, w, h)
 	m.o.Version = "v0.1.47"
-	m.o.Root = filepath.Join(home, project)
+	m.o.Root = home + "/" + project
 	m.a.SetMode(permission.Auto)
 	m.sessName = name
 	m.fv.headAt = time.Time{}

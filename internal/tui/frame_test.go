@@ -88,7 +88,7 @@ func TestFrameHasOneLeftAndOneRightEdge(t *testing.T) {
 // The one-line header's machine ends at the frame's right edge, as the rule
 // under it does.
 func TestOneLineHeaderEndsAtTheRightEdge(t *testing.T) {
-	t.Setenv("HOME", "/home/sam") // the folder reads ~/code/notes
+	setHome(t, "/home/sam") // the folder reads ~/code/notes
 	for _, sz := range [][2]int{{80, 24}, {100, 16}, {160, 16}} {
 		w, h := sz[0], sz[1]
 		rows := strings.Split(ansi.Strip(frameScene(t, w, h, "/home/sam/code/notes").View()), "\n")
