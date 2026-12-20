@@ -143,7 +143,8 @@ func (m *model) visionOn(name string) (string, bool) {
 func (m *model) removeServer(p config.Provider) tea.Cmd {
 	s := m.o.Settings
 	var cmds []tea.Cmd
-	if link := m.rcSignedOut(p.Name); link != nil {
+	link := m.rcSignedOut(p.Name)
+	if link != nil {
 		cmds = append(cmds, func() tea.Msg { link.Stop("off"); return nil })
 	}
 	var notes []string
@@ -257,5 +258,11 @@ func (m *model) removeServer(p config.Provider) tea.Cmd {
 	if len(notes) > 0 {
 		said += " " + strings.Join(notes, " ")
 	}
-	return tea.Batch(append(cmds, m.say(said, level))...)
+	done := tea.Batch(append(cmds, m.say(said, level))...)
+	if link != nil && m.o.Headless {
+		// A session without a screen has no way in left: it ends once the
+		// bye and the sign-in's end are out.
+		return tea.Sequence(done, m.hlCutOff(p.Name, "Removed", link))
+	}
+	return done
 }

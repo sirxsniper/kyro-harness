@@ -90,6 +90,7 @@ type Link struct {
 
 	first   bool        // no connection has been made yet
 	serving atomic.Bool // a connection is open past its ready
+	saidBye atomic.Bool // the bye went out to the console
 	tok     string      // the access token in use
 	tokMu   sync.Mutex
 	blobs   string // the remote's blobs_url
@@ -148,6 +149,10 @@ func (l *Link) Stop(why string) {
 	case <-time.After(5 * time.Second):
 	}
 }
+
+// SaidBye reports whether the bye went out to the console: false when the
+// link was stopped while it was not connected.
+func (l *Link) SaidBye() bool { return l.saidBye.Load() }
 
 // Done is closed once the link has ended.
 func (l *Link) Done() <-chan struct{} { return l.done }
@@ -1109,6 +1114,7 @@ func (l *Link) bye(conn *Conn, readErr <-chan error) {
 	if l.event(conn, map[string]any{"type": "bye", "why": why}, nil) != nil {
 		return
 	}
+	l.saidBye.Store(true)
 	select {
 	case <-readErr:
 	case <-time.After(2 * time.Second):

@@ -387,7 +387,11 @@ func TestRestartLandsInTheSameChat(t *testing.T) {
 		}
 		return false
 	})
-	e.runKyro(e.proj, "stop", id)
+	// --timeout 0 waits as long as the session takes, never by force, and a
+	// session that stops is no failure.
+	if out, code := e.runKyro(e.proj, "stop", id, "--timeout", "0"); code != 0 || !strings.Contains(out, "Stopped "+id) {
+		t.Fatalf("stop --timeout 0: %d\n%s", code, out)
+	}
 	out, code = e.runKyro(e.proj, "--rc", "--new")
 	if code != 0 {
 		t.Fatalf("--new: %d\n%s", code, out)
@@ -661,6 +665,122 @@ func TestKillLeavesTheEngineAlone(t *testing.T) {
 		if err != nil || !bg.Alive(c.Process.Pid, created) {
 			t.Fatalf("%s was ended", c.Path)
 		}
+	}
+}
+
+// findProc is the process that runs the program file at path, with its
+// creation time (0 when none does).
+func findProc(path string) (int, string) {
+	table, _ := bg.Processes()
+	for _, p := range table {
+		if p.Image != "" && samePathName(p.Image, path) {
+			return p.PID, p.Created
+		}
+	}
+	return 0, ""
+}
+
+// TestKillLeavesWhatASessionStarted: a background session whose command
+// runs an engine-like program (a copy of a system program named kyro in
+// Kyro Engine/engine/bin) is asked to stop by kyro --kill: it lets go of
+// the command, says bye and ends, and the program runs on, named as left
+// running. Before, the session ended the command's whole tree (taskkill /T
+// /F, or SIGTERM then SIGKILL to its group) on its way out.
+func TestKillLeavesWhatASessionStarted(t *testing.T) {
+	e := newKyroEnv(t)
+	engine := filepath.Join(procDir, t.Name(), "Kyro Engine", "engine", "bin", "kyro"+exe())
+	src, args := "/bin/sleep", "120"
+	if runtime.GOOS == "windows" {
+		src, args = filepath.Join(os.Getenv("SystemRoot"), "System32", "PING.EXE"), "-n 120 127.0.0.1"
+	} else if _, err := os.Stat(src); err != nil {
+		src = "/usr/bin/sleep"
+	}
+	b, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Dir(engine), 0o755)
+	if err := os.WriteFile(engine, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	command := fmt.Sprintf("%q %s > /dev/null 2>&1", filepath.ToSlash(engine), args)
+	e.model.reply = func(last string, n int) []string {
+		if strings.Contains(last, "start the engine") {
+			return shellCall("c1", command)
+		}
+		return nil
+	}
+	out, code := e.runKyro(e.proj, "--rc", "--trust", "--bypass", "start the engine")
+	if code != 0 {
+		t.Fatalf("start: %d\n%s", code, out)
+	}
+	id := started(t, out)
+	en, _ := bg.Read(id)
+	var pid int
+	var created string
+	e.wait("the engine-like program runs", func() bool { pid, created = findProc(engine); return pid != 0 })
+	t.Cleanup(func() {
+		// The test ends what its session's tool started, itself.
+		if p, c := findProc(engine); p == pid && c == created {
+			if pr, err := os.FindProcess(pid); err == nil {
+				pr.Kill()
+			}
+		}
+	})
+	e.wait("working", func() bool { got, _ := bg.Read(id); return got.State == bg.StateWorking })
+	out, code = e.runKyro(e.proj, "--kill", "--timeout", "8")
+	if code != 0 {
+		logs, _ := e.runKyro(e.proj, "logs", id)
+		t.Fatalf("kyro --kill: %d\n%s\nkyro logs:\n%s", code, out, logs)
+	}
+	for _, want := range []string{id, "said bye to the console, saved", "Left running:", fmt.Sprintf("(PID %d)", pid)} {
+		if !strings.Contains(out, want) {
+			t.Errorf("lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "ended by force") {
+		t.Errorf("the session was ended by force:\n%s", out)
+	}
+	if bg.Alive(en.PID, en.Created) {
+		t.Fatal("the session still runs")
+	}
+	time.Sleep(time.Second)
+	if !bg.Alive(pid, created) {
+		t.Fatalf("the program the session started was ended:\n%s", out)
+	}
+}
+
+// TestEndingCommandsTakeNoWords: kyro kill the dev server, kyro --kill now
+// and kyro stop all the servers are refused with how to quote them, and
+// end nothing: the background session started first still runs.
+func TestEndingCommandsTakeNoWords(t *testing.T) {
+	e := newKyroEnv(t)
+	out, code := e.runKyro(e.proj, "--rc", "--trust")
+	if code != 0 {
+		t.Fatalf("start: %s", out)
+	}
+	id := started(t, out)
+	en, _ := bg.Read(id)
+	refused := func(what, out string, code int, want string) {
+		t.Helper()
+		if code == 0 || !strings.Contains(out, want) {
+			t.Errorf("kyro %s: exit %d\n%s", what, code, out)
+		}
+	}
+	out, code = e.runKyro(e.proj, "kill", "the", "dev", "server")
+	refused("kill the dev server", out, code, `kyro --kill takes no words (only --timeout <s>): "the dev server". To give Kyro Code a first message, put it in quotes: kyro "kill the dev server"`)
+	out, code = e.runKyro(e.proj, "--kill", "now")
+	refused("--kill now", out, code, `kyro --kill takes no words (only --timeout <s>): "now"`)
+	out, code = e.runKyro(e.proj, "-C", e.proj, "--kill", "now")
+	refused("-C <dir> --kill now", out, code, `kyro --kill takes no words (only --timeout <s>): "now"`)
+	out, code = e.runKyro(e.proj, "--kill", "--timeout", "-1")
+	refused("--kill --timeout -1", out, code, "--timeout takes seconds, 0 or more")
+	out, code = e.runKyro(e.proj, "stop", "all", "the", "servers")
+	refused("stop all the servers", out, code, `kyro stop takes one session id, or all: "all the servers"`)
+	out, code = e.runKyro(e.proj, "stop", id, "--timeout", "-2")
+	refused("stop <id> --timeout -2", out, code, "--timeout takes seconds, 0 or more")
+	if !bg.Alive(en.PID, en.Created) {
+		t.Fatal("a refused command ended the background session")
 	}
 }
 

@@ -52,9 +52,10 @@ type Headless struct {
 // Ended is how a session without a screen ended.
 type Ended struct {
 	Why  string // in words
-	By   string // stop, console, idle, signed_out, refused, replaced, offline, error
+	By   string // stop, console, idle, signed_out, off, refused, too_many, replaced, offline, error
 	Exit int    // the exit code: 0 for a stop, End, idle or sign-out; 1 for a refusal or error
 	URL  string // the page's address it had
+	Bye  bool   // the bye went out to the console as it ended
 }
 
 // headless is the model's part while it runs without a screen.
@@ -70,7 +71,11 @@ type headless struct {
 	lastUp   time.Time // when it was last connected (or started)
 	lastRC   string    // the remote state last logged
 	logged   map[string]bool
-	waitAsk  string // what the page is asked now, for the registry
+	waitAsk  string       // what the page is asked now, for the registry
+	bye      bool         // the bye went out as it ended
+	cut      *remote.Link // the link the page's sign-out or removal stopped
+	downAt   time.Time    // when the connection was lost (zero while connected)
+	tries    int          // the tries since then
 }
 
 // The messages of a session without a screen.
@@ -146,8 +151,13 @@ func RunHeadless(b *Bridge, o Options, h Headless) (Ended, error) {
 	}()
 	// Stop requests: kyro stop and kyro --kill (Windows' stop event,
 	// SIGTERM elsewhere), Ctrl+C in the terminal of --fg, and on Windows
-	// the console's close, logoff and shutdown events (SIGTERM to Go).
-	stopEvent := bg.ListenStopEvent(func() { b.send(hlStopMsg{by: m.hl.askedBy("")}) })
+	// the console's close, logoff and shutdown events (SIGTERM to Go). A
+	// request from outside leaves the programs the session started running
+	// (the running command and the jobs); Ctrl+C ends them as Esc does.
+	stopEvent := bg.ListenStopEvent(func() {
+		tools.LeaveRunning()
+		b.send(hlStopMsg{by: m.hl.askedBy("")})
+	})
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	if runtime.GOOS != "windows" && h.Foreground {
@@ -164,6 +174,9 @@ func RunHeadless(b *Bridge, o Options, h Headless) (Ended, error) {
 					lastInt = time.Now()
 					b.send(hlStopMsg{by: m.hl.askedBy("Ctrl+C"), force: force})
 				default:
+					if s == syscall.SIGTERM {
+						tools.LeaveRunning()
+					}
 					b.send(hlStopMsg{by: m.hl.askedBy("a stop signal")})
 				}
 			case <-done:
@@ -175,7 +188,10 @@ func RunHeadless(b *Bridge, o Options, h Headless) (Ended, error) {
 	signal.Stop(sigs)
 	stopEvent()
 	close(done)
-	m.rcQuit() // bye to the console, up to two seconds
+	m.hl.bye = m.rcQuit() // bye to the console, up to two seconds
+	if c := m.hl.cut; c != nil && c.SaidBye() {
+		m.hl.bye = true // said by the sign-out or removal that ended it
+	}
 	end := m.hlFinish(err)
 	return end, nil
 }
@@ -340,10 +356,19 @@ func (m *model) hlConnected() tea.Cmd {
 	return nil
 }
 
-// hlStatus logs a change of remote control's status.
+// hlStatus logs a change of remote control's status. A connection lost is
+// one line however long it takes to come back, and its coming back says
+// after how long and how many tries: the log keeps what the session did.
 func (m *model) hlStatus(s remote.Status) {
 	hl := m.hl
-	if hl == nil || s.State == hl.lastRC && s.State != remote.Retrying {
+	if hl == nil {
+		return
+	}
+	if s.State == remote.Retrying && !hl.downAt.IsZero() {
+		hl.tries++ // still not connected
+		return
+	}
+	if s.State == hl.lastRC {
 		return
 	}
 	prev := hl.lastRC
@@ -355,20 +380,22 @@ func (m *model) hlStatus(s remote.Status) {
 		if s.Device != "" {
 			dev = " (" + s.Device + ")"
 		}
-		if prev == "" || prev == remote.Connecting && !hl.shown {
+		switch {
+		case !hl.downAt.IsZero():
+			hl.log.line("remote", fmt.Sprintf("connected again after %s (%s): %s%s", downWords(time.Since(hl.downAt)), plural1(hl.tries, "try", "tries"), s.URL, dev))
+		case prev == "" || prev == remote.Connecting && !hl.shown:
 			hl.log.line("remote", "connected: "+s.URL+dev)
-		} else {
+		default:
 			hl.log.line("remote", "connected again: "+s.URL+dev)
 		}
+		hl.downAt, hl.tries = time.Time{}, 0
 	case remote.Retrying:
-		if prev == remote.Retrying {
-			return
-		}
+		hl.downAt, hl.tries = time.Now(), 1
 		why := s.Why
 		if why == "" {
 			why = "the connection dropped"
 		}
-		hl.log.line("remote", "not connected ("+why+"); trying again")
+		hl.log.line("remote", "not connected ("+why+"); trying again until it is")
 	case remote.Ended:
 		why := s.Why
 		if why == "" {
@@ -376,6 +403,11 @@ func (m *model) hlStatus(s remote.Status) {
 		}
 		hl.log.line("remote", why)
 	}
+}
+
+// downWords is how long the connection was lost, in whole seconds.
+func downWords(d time.Duration) string {
+	return d.Round(time.Second).String()
 }
 
 // hlFinish is the end of the closing path that is the session's own: the
@@ -394,24 +426,33 @@ func (m *model) hlFinish(runErr error) Ended {
 	if end.URL == "" {
 		end.URL = m.rc.shownAt
 	}
-	switch end.By {
-	case "stop":
-		hl.log.line("stop", "said bye to the console")
+	end.Bye = hl.bye
+	if end.By == "stop" {
+		if hl.bye {
+			hl.log.line("stop", "said bye to the console")
+		} else {
+			hl.log.line("stop", "not connected to the console, so no bye")
+		}
 	}
 	again := "kyro --rc in " + m.o.Root + " goes on in the same chat"
 	if hl.h.RunID != "" {
 		again = "kyro --rc --resume " + hl.h.RunID + " goes on in the same chat"
 	}
-	if end.Exit != 0 {
-		hl.log.line("ended", end.Why)
-	} else {
+	switch {
+	case end.By == "stop" || end.By == "console" || end.By == "idle":
 		hl.log.line("ended", "saved: "+again)
+	case end.Exit == 0 && !strings.Contains(end.Why, "kyro --rc"):
+		// Ended from outside without a refusal (the device signed out on
+		// the console): why, and how it comes back.
+		hl.log.line("ended", strings.TrimSuffix(end.Why, ".")+"; saved: "+again)
+	default:
+		hl.log.line("ended", end.Why)
 	}
 	title := m.rcTitle()
 	log := m.a.LogPath()
 	m.o.Registry.Close()
 	if hl.h.RunID != "" && hl.h.Dir != "" {
-		bg.WriteEnded(hl.h.RunID, bg.Ended{Why: end.Why, By: end.By, At: time.Now(), Exit: end.Exit,
+		bg.WriteEnded(hl.h.RunID, bg.Ended{Why: end.Why, By: end.By, At: time.Now(), Exit: end.Exit, Bye: end.Bye,
 			Conversation: log, Title: title, URL: end.URL, Folder: m.o.Root})
 	}
 	hl.log.close()
@@ -667,10 +708,13 @@ type sessionLog struct {
 	echo io.Writer
 	day  string
 	size int64
+	// triedMove is when moving the log aside was last tried.
+	triedMove time.Time
 }
 
-// logMax is the size at which session.log moves aside.
-const logMax = 10 << 20
+// logMax is the size at which session.log moves aside (a variable for the
+// tests).
+var logMax int64 = 10 << 20
 
 func openSessionLog(dir string, echo io.Writer) *sessionLog {
 	l := &sessionLog{echo: echo}
@@ -709,11 +753,18 @@ func (l *sessionLog) line(kind, text string) {
 	if l.f == nil {
 		return
 	}
-	if l.size+int64(len(s)) > logMax {
+	if l.size+int64(len(s)) > logMax && time.Since(l.triedMove) > time.Minute {
+		// Moved aside only when the rename works: on Windows a reader that
+		// holds the file without sharing its deletion (an editor; kyro logs
+		// -f shares it) keeps it in place, and the move is tried again a
+		// minute later rather than starting over in the same file.
+		l.triedMove = now
 		l.f.Close()
-		os.Rename(l.path, filepath.Join(filepath.Dir(l.path), "session.1.log"))
+		moved := os.Rename(l.path, filepath.Join(filepath.Dir(l.path), "session.1.log")) == nil
 		l.f, _ = os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-		l.size = 0
+		if moved {
+			l.size = 0
+		}
 		if l.f == nil {
 			return
 		}

@@ -40,7 +40,7 @@ func TestRemoteAgainstTheConsole(t *testing.T) {
 	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: s, MemDir: t.TempDir(), Version: "v0.1.66"})
 	m.bridge = br
 	m.Update(teaSize(120, 40))
-	t.Cleanup(m.rcQuit)
+	t.Cleanup(func() { m.rcQuit() })
 	if _, err := signin.Save("kyro", &signin.Stored{Console: cfg.Base, TokenURL: cfg.Base + "/oauth/token", RevokeURL: cfg.Base + "/oauth/revoke",
 		Access: cfg.Access, AccessUntil: time.Now().Add(50 * time.Minute), Refresh: cfg.Refresh, RefreshUntil: time.Now().Add(24 * time.Hour), SignedIn: time.Now()}); err != nil {
 		t.Fatal(err)

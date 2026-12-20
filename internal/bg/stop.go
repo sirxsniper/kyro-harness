@@ -2,6 +2,7 @@ package bg
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,9 +20,9 @@ var errNotKyro = errors.New("not Kyro Code")
 // ErrNotKyro reports that a process is not Kyro Code.
 var ErrNotKyro = errNotKyro
 
-// prove checks that process pid was created at created (when given) and
-// runs Kyro Code, from its program file, which is read and never run. It
-// gives Kyro Code's version.
+// prove checks that process pid was created at created (when given), runs
+// as this user and runs Kyro Code, from its program file, which is read and
+// never run. It gives Kyro Code's version.
 func prove(pid int, created string) (string, error) {
 	c, err := CreatedOf(pid)
 	if err != nil {
@@ -29,6 +30,9 @@ func prove(pid int, created string) (string, error) {
 	}
 	if created != "" && c != created {
 		return "", ErrNoProcess
+	}
+	if err := OwnedByMe(pid); err != nil {
+		return "", err // another user's, whatever runs it
 	}
 	img, err := ImageOf(pid)
 	if err != nil {
@@ -39,6 +43,27 @@ func prove(pid int, created string) (string, error) {
 		return "", errNotKyro
 	}
 	return v, nil
+}
+
+// stopFile is the file that asks process pid, created at created, to stop
+// when its stop event cannot be reached (Windows, from another sign-in
+// session of the same user). The creation time in its name keeps it to that
+// one process.
+func stopFile(pid int, created string) string {
+	return filepath.Join(Dir(), "stop", strconv.Itoa(pid)+"."+created)
+}
+
+// askByFile writes process pid's stop file, once it is proved to be the
+// Kyro Code created at created.
+func askByFile(pid int, created string) error {
+	if _, err := prove(pid, created); err != nil {
+		return err
+	}
+	p := stopFile(pid, created)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(p, nil, 0o600)
 }
 
 // Prove is prove for the other packages.
@@ -250,7 +275,59 @@ type Result struct {
 	Asked    bool          // it was asked to stop (it has a stop event or takes SIGTERM)
 	Took     time.Duration // from the request to its end
 	Err      error         // why it could not be ended
-	Children []int         // programs it started that still run (never ended)
+	Children []Proc        // programs it started that still run (never ended)
+}
+
+// ErrNotAsked is a process that could not be asked to stop, when Stop may
+// not end one by force (--timeout 0).
+var ErrNotAsked = errors.New("it cannot be asked to stop, and --timeout 0 never ends one by force")
+
+// Descendants are the programs process pid (created at created) started,
+// and the ones they started, that still run: each was created after its
+// parent, so a parent PID taken by a later process is not followed. pid
+// itself may have ended.
+func Descendants(pid int, created string, table []Proc) []Proc {
+	var out []Proc
+	parents := map[int]string{pid: created}
+	for {
+		added := false
+		for _, p := range table {
+			pc, ok := parents[p.PPID]
+			if !ok || p.PID == p.PPID {
+				continue
+			}
+			if _, seen := parents[p.PID]; seen {
+				continue
+			}
+			if !createdBefore(pc, p.Created) {
+				continue
+			}
+			parents[p.PID] = p.Created
+			out = append(out, p)
+			added = true
+		}
+		if !added {
+			break
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PID < out[j].PID })
+	return out
+}
+
+// forcedEnd records how a background session ended when it had to be ended
+// by force: it wrote nothing itself.
+func forcedEnd(e Entry, by string, took time.Duration) {
+	if by == "" {
+		by = "another Kyro Code"
+	}
+	url := ""
+	if e.Remote != nil {
+		url = e.Remote.URL
+	}
+	why := fmt.Sprintf("Ended by force by %s after %d s: it did not stop when asked.", by, int(took.Round(time.Second)/time.Second))
+	WriteEnded(e.ID, Ended{ID: e.ID, Why: why, By: "forced", At: time.Now(), Exit: -1,
+		Conversation: e.Conversation.Log, Title: e.Conversation.Title, URL: url, Folder: e.Folder})
+	Remove(e)
 }
 
 // StopOptions tune Stop.
@@ -268,18 +345,37 @@ type StopOptions struct {
 func Stop(targets []Target, o StopOptions) []Result {
 	host, _ := os.Hostname()
 	res := make([]Result, len(targets))
+	table := func() []Proc {
+		if o.Table != nil {
+			t, _ := o.Table()
+			return t
+		}
+		t, _ := procTable()
+		return t
+	}
+	// What each started, looked at before it ends: on Linux and macOS the
+	// programs a process leaves behind are given to another parent at once.
+	before := table()
+	started := make([][]Proc, len(targets))
+	for i, t := range targets {
+		started[i] = Descendants(t.PID, t.Created, before)
+	}
 	start := time.Now()
 	for i, t := range targets {
 		res[i].Target = t
 		if t.Entry != nil && t.Entry.ID != "" && t.Entry.Kind == KindRemote {
 			WriteStopNote(t.Entry.ID, StopNote{By: o.By, PID: os.Getpid(), Host: host, At: time.Now()})
 		}
-		if err := requestStop(t.PID, t.Created); err == nil {
+		err := requestStop(t.PID, t.Created)
+		if errors.Is(err, errCannotAsk) && t.Entry != nil && runtime.GOOS == "windows" {
+			// Registered, so v0.1.69 or later: its stop event is out of
+			// reach (another sign-in session), and it reads its stop file.
+			err = askByFile(t.PID, t.Created)
+		}
+		if err == nil {
 			res[i].Asked = true
-		} else if !errors.Is(err, errCannotAsk) {
-			if errors.Is(err, ErrNoProcess) {
-				res[i].Ended, res[i].Took = true, 0
-			}
+		} else if errors.Is(err, ErrNoProcess) {
+			res[i].Ended, res[i].Took = true, 0
 		}
 	}
 	report := func(i int) {
@@ -294,11 +390,20 @@ func Stop(targets []Target, o StopOptions) []Result {
 			o.OnEnd(res[i])
 		}
 	}
+	// The wait: up to the timeout, or with no force for as long as the ones
+	// asked take (--timeout 0). One that cannot be asked, with no force,
+	// is not waited for: nothing would end it.
+	force := o.Timeout > 0 && !o.NoForce
 	deadline := start.Add(o.Timeout)
+	for i := range res {
+		if !force && !res[i].Ended && !res[i].Asked {
+			res[i].Err = ErrNotAsked
+		}
+	}
 	for {
 		left := 0
 		for i := range res {
-			if res[i].Ended {
+			if res[i].Ended || res[i].Err != nil {
 				continue
 			}
 			if !Alive(res[i].Target.PID, res[i].Target.Created) {
@@ -307,12 +412,12 @@ func Stop(targets []Target, o StopOptions) []Result {
 			}
 			left++
 		}
-		if left == 0 || time.Now().After(deadline) {
+		if left == 0 || force && time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if o.Timeout > 0 && !o.NoForce {
+	if force {
 		for i := range res {
 			if res[i].Ended {
 				continue
@@ -327,29 +432,35 @@ func Stop(targets []Target, o StopOptions) []Result {
 			}
 		}
 	}
-	// What the ended ones started still runs: listed, never ended.
-	var table []Proc
-	if o.Table != nil {
-		table, _ = o.Table()
-	} else {
-		table, _ = procTable()
-	}
+	// What the ended ones started still runs: listed, never ended. Those
+	// seen before the stop that still run, and those whose parent is still
+	// one of them now (Windows keeps the parent's PID).
+	after := table()
 	for i := range res {
-		t := res[i].Target
-		for _, p := range table {
-			if p.PPID == t.PID && createdBefore(t.Created, p.Created) && p.PID != t.PID {
-				res[i].Children = append(res[i].Children, p.PID)
+		seen := map[int]bool{}
+		for _, p := range started[i] {
+			if p.Created != "" && Alive(p.PID, p.Created) {
+				res[i].Children = append(res[i].Children, p)
+				seen[p.PID] = true
 			}
 		}
+		for _, p := range Descendants(res[i].Target.PID, res[i].Target.Created, after) {
+			if !seen[p.PID] {
+				res[i].Children = append(res[i].Children, p)
+			}
+		}
+		sort.Slice(res[i].Children, func(a, b int) bool { return res[i].Children[a].PID < res[i].Children[b].PID })
 	}
 	for i := range res {
 		if res[i].Ended && res[i].Target.Entry != nil {
 			e := *res[i].Target.Entry
 			if e.Kind == KindRemote {
-				if _, err := ReadEnded(e.ID); err != nil {
-					Gone(e)
-				} else {
+				if _, err := ReadEnded(e.ID); err == nil {
 					Remove(e)
+				} else if res[i].Forced {
+					forcedEnd(e, o.By, res[i].Took)
+				} else {
+					Gone(e)
 				}
 			} else {
 				Remove(e)

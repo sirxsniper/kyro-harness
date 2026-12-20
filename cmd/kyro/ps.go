@@ -56,12 +56,16 @@ func psFlags(name string, args []string, setup func(fs *flag.FlagSet)) ([]string
 func runPS(args []string) error {
 	var all bool
 	var output string
-	if _, err := psFlags("ps", args, func(fs *flag.FlagSet) {
+	rest, err := psFlags("ps", args, func(fs *flag.FlagSet) {
 		fs.BoolVar(&all, "all", false, "")
 		fs.BoolVar(&all, "a", false, "")
 		fs.StringVar(&output, "output", "text", "")
-	}); err != nil {
+	})
+	if err != nil {
 		return err
+	}
+	if len(rest) > 0 {
+		return fmt.Errorf("kyro ps takes no words (only --all and --output json): %q", strings.Join(rest, " "))
 	}
 	bg.Sweep()
 	sessions, procs := bg.Clean()
@@ -253,7 +257,7 @@ func findSession(id string) (runID string, running *bg.Entry, err error) {
 	}
 	if des, err := os.ReadDir(bg.Dir()); err == nil {
 		for _, de := range des {
-			if de.IsDir() && de.Name() != "procs" && de.Name() != "last" && de.Name() != "remote" {
+			if de.IsDir() && de.Name() != "procs" && de.Name() != "last" && de.Name() != "remote" && de.Name() != "stop" {
 				if _, ok := byID[de.Name()]; !ok {
 					ids = append(ids, de.Name())
 				}
@@ -318,6 +322,12 @@ func runLogs(args []string) error {
 	if err != nil {
 		return err
 	}
+	if n < 0 {
+		return errors.New("kyro logs: -n takes a number of lines, 0 or more")
+	}
+	if len(rest) > 1 {
+		return fmt.Errorf("kyro logs takes one session id: %q", strings.Join(rest, " "))
+	}
 	id := ""
 	if len(rest) > 0 {
 		id = rest[0]
@@ -333,15 +343,18 @@ func runLogs(args []string) error {
 	}
 	dir := bg.RunFolder(runID)
 	logPath := filepath.Join(dir, "session.log")
-	f, err := os.Open(logPath)
+	f, err := openShared(logPath)
 	if err != nil {
 		return fmt.Errorf("No log for %s yet.", runID)
 	}
-	defer f.Close()
+	defer func() { f.Close() }()
 	b, _ := io.ReadAll(f)
 	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
+	}
+	if n == 0 {
+		lines = nil
 	}
 	for _, l := range lines {
 		if l != "" {
@@ -369,6 +382,15 @@ func runLogs(args []string) error {
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
+		if moved(f, logPath) {
+			// The session moved its log aside at 10 MB: the rest of the
+			// old file was read above, the new one is read from its start.
+			if nf, err := openShared(logPath); err == nil {
+				f.Close()
+				f, r = nf, bufio.NewReader(nf)
+				continue
+			}
+		}
 		if !bg.Alive(running.PID, running.Created) {
 			// What it wrote last, then how it ended.
 			rest, _ := io.ReadAll(r)
@@ -378,6 +400,14 @@ func runLogs(args []string) error {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+}
+
+// moved reports whether the file at path is no longer the one f has open:
+// the session moved session.log aside and started a new one.
+func moved(f *os.File, path string) bool {
+	open, err1 := f.Stat()
+	now, err2 := os.Stat(path)
+	return err1 == nil && err2 == nil && !os.SameFile(open, now)
 }
 
 // printEnd prints how a session ended.
@@ -395,6 +425,12 @@ func runStop(args []string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if timeout < 0 {
+		return errors.New("kyro stop: --timeout takes seconds, 0 or more (0 never ends one by force)")
+	}
+	if len(rest) > 1 {
+		return fmt.Errorf("kyro stop takes one session id, or all: %q. To give Kyro Code a first message, put it in quotes: kyro %q", strings.Join(rest, " "), "stop "+strings.Join(rest, " "))
 	}
 	id := ""
 	if len(rest) > 0 {
@@ -441,7 +477,7 @@ func runStop(args []string) error {
 	}
 	for _, t := range targets {
 		if jobs := t.Entry.Jobs; len(jobs) > 0 {
-			fmt.Printf("  %s ends %s it started: %s\n", t.Entry.ID, plural(len(jobs), "job"), strings.Join(jobs, ", "))
+			fmt.Printf("  %s leaves %s it started running: %s\n", t.Entry.ID, plural(len(jobs), "job"), strings.Join(jobs, ", "))
 		}
 	}
 	res := bg.Stop(targets, bg.StopOptions{Timeout: time.Duration(timeout) * time.Second, NoForce: timeout == 0, By: "kyro stop"})
@@ -453,11 +489,17 @@ func runStop(args []string) error {
 			fmt.Printf("  %s %s did not stop: %s\n", tui.Warn("!"), e.ID, stopErr(r))
 			continue
 		}
-		how := "said bye to the console; the conversation is saved"
-		if r.Forced {
-			how = fmt.Sprintf("ended by force after %s; the conversation is saved", tookWords(r.Took))
-		} else if en, err := bg.ReadEnded(e.ID); err == nil && en.By != "stop" {
+		how := "the conversation is saved"
+		en, enErr := bg.ReadEnded(e.ID)
+		switch {
+		case r.Forced:
+			how = fmt.Sprintf("ended by force after %s, as it did not stop when asked; the conversation is saved as far as it got", tookWords(r.Took))
+		case enErr == nil && en.By != "stop":
 			how = strings.TrimSuffix(en.Why, ".") + "; the conversation is saved"
+		case enErr == nil && en.Bye:
+			how = "said bye to the console; the conversation is saved"
+		case enErr == nil:
+			how = "not connected to the console, so no bye; the conversation is saved"
 		}
 		fmt.Printf("  Stopped %s (%s): %s. kyro --rc --resume %s goes on in the same chat.\n", e.ID, e.Folder, how, e.ID)
 		if len(r.Children) > 0 {
@@ -481,29 +523,44 @@ func provedTarget(e bg.Entry) (bg.Target, error) {
 
 // stopErr says why a process could not be ended.
 func stopErr(r bg.Result) string {
+	return errWords(r.Target.PID, r.Err)
+}
+
+// errWords says why process pid cannot be ended from here.
+func errWords(pid int, err error) string {
 	switch {
-	case errors.Is(r.Err, bg.ErrNotOurs):
+	case errors.Is(err, bg.ErrNotOurs) && strings.Contains(err.Error(), "another user"):
+		return fmt.Sprintf("PID %d runs as another user: it is left alone", pid)
+	case errors.Is(err, bg.ErrNotOurs):
 		if runtime.GOOS == "windows" {
-			return fmt.Sprintf("PID %d runs as administrator: run kyro --kill from an administrator terminal to end it", r.Target.PID)
+			return fmt.Sprintf("PID %d runs as administrator or as another user: run kyro --kill from an administrator terminal to end one of yours", pid)
 		}
-		return fmt.Sprintf("PID %d belongs to another user", r.Target.PID)
-	case r.Err != nil:
-		return r.Err.Error()
+		return fmt.Sprintf("PID %d belongs to another user", pid)
+	case err != nil:
+		return err.Error()
 	}
-	return "it did not end within the wait (--timeout 0 never ends one by force)"
+	return "it did not end within the wait"
 }
 
 // childrenLine names the programs a process started that still run.
-func childrenLine(who string, pids []int) string {
+func childrenLine(who string, procs []bg.Proc) string {
 	var s []string
-	for _, p := range pids {
-		s = append(s, strconv.Itoa(p))
+	for _, p := range procs {
+		name := p.Name
+		if name == "" && p.Image != "" {
+			name = filepath.Base(p.Image)
+		}
+		if name == "" {
+			s = append(s, "PID "+strconv.Itoa(p.PID))
+			continue
+		}
+		s = append(s, fmt.Sprintf("%s (PID %d)", name, p.PID))
 	}
 	what := "1 program"
-	if len(pids) > 1 {
-		what = fmt.Sprintf("%d programs", len(pids))
+	if len(procs) > 1 {
+		what = fmt.Sprintf("%d programs", len(procs))
 	}
-	return fmt.Sprintf("Left running: %s %s started (PIDs %s); Kyro Code ends only itself.", what, who, strings.Join(s, ", "))
+	return fmt.Sprintf("Left running: %s %s started: %s. A stop never ends what a session started; end them yourself if they should go.", what, strings.TrimSpace(who), strings.Join(s, ", "))
 }
 
 // tookWords is a wait in whole seconds.
@@ -533,10 +590,17 @@ func versionShown(v string) string {
 // proved to be Kyro Code are touched.
 func runKill(args []string) error {
 	timeout := 10
-	if _, err := psFlags("--kill", args, func(fs *flag.FlagSet) {
+	rest, err := psFlags("--kill", args, func(fs *flag.FlagSet) {
 		fs.IntVar(&timeout, "timeout", 10, "")
-	}); err != nil {
+	})
+	if err != nil {
 		return err
+	}
+	if len(rest) > 0 {
+		return fmt.Errorf("kyro --kill takes no words (only --timeout <s>): %q. To give Kyro Code a first message, put it in quotes: kyro %q", strings.Join(rest, " "), "kill "+strings.Join(rest, " "))
+	}
+	if timeout < 0 {
+		return errors.New("kyro --kill: --timeout takes seconds, 0 or more (0 never ends one by force)")
 	}
 	return killReport(os.Stdout, timeout, killScope())
 }
@@ -567,7 +631,7 @@ func killReport(w io.Writer, timeout int, scope string) error {
 	fmt.Fprintf(w, "  Stopping %s…\n", what)
 	for _, t := range stop {
 		if t.Entry != nil && len(t.Entry.Jobs) > 0 {
-			fmt.Fprintf(w, "  %s ends %s it started: %s\n", who(t), plural(len(t.Entry.Jobs), "job"), strings.Join(t.Entry.Jobs, ", "))
+			fmt.Fprintf(w, "  %s leaves %s it started running: %s\n", strings.TrimSpace(who(t)), plural(len(t.Entry.Jobs), "job"), strings.Join(t.Entry.Jobs, ", "))
 		}
 	}
 	res := bg.Stop(stop, bg.StopOptions{Timeout: time.Duration(timeout) * time.Second, NoForce: timeout == 0, By: "kyro --kill"})
@@ -620,14 +684,22 @@ func killHow(r bg.Result) string {
 	}
 	how := "saved"
 	switch {
-	case r.Forced && !r.Asked && runtime.GOOS == "windows":
-		how = "ended after " + tookWords(r.Took) + " (it cannot be asked to stop on Windows)"
+	case r.Forced && !r.Asked && t.Entry == nil && runtime.GOOS == "windows":
+		how = "ended by force after " + tookWords(r.Took) + " (it cannot be asked to stop on Windows)"
+	case r.Forced && !r.Asked:
+		how = "ended by force after " + tookWords(r.Took) + " (it could not be asked to stop)"
 	case r.Forced:
-		how = "ended by force after " + tookWords(r.Took)
+		how = "ended by force after " + tookWords(r.Took) + ", as it did not stop when asked"
 	case t.Kind() == bg.KindRemote:
-		how = "said bye to the console, saved"
-		if en, err := bg.ReadEnded(t.Entry.ID); err == nil && en.By != "stop" {
-			how = strings.TrimSuffix(en.Why, ".") + ", saved"
+		if en, err := bg.ReadEnded(t.Entry.ID); err == nil {
+			switch {
+			case en.By != "stop":
+				how = strings.TrimSuffix(en.Why, ".") + ", saved"
+			case en.Bye:
+				how = "said bye to the console, saved"
+			default:
+				how = "not connected, so no bye, saved"
+			}
 		}
 	case t.Entry == nil:
 		how = "ended"
@@ -648,7 +720,11 @@ func printAlone(w io.Writer, alone []bg.Target) {
 		case bg.LeaveUpdate:
 			fmt.Fprintf(w, "  · Left alone: PID %d, which is updating or removing Kyro Code.\n", t.PID)
 		default:
-			fmt.Fprintf(w, "  · Left alone: %s (PID %d): %s.\n", t.Image, t.PID, t.Leave)
+			why := t.Leave
+			if t.Err != nil {
+				why = errWords(t.PID, t.Err)
+			}
+			fmt.Fprintf(w, "  · Left alone: %s (PID %d): %s.\n", t.Image, t.PID, why)
 		}
 	}
 }

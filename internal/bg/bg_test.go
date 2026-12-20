@@ -1,6 +1,7 @@
 package bg
 
 import (
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -457,5 +458,120 @@ func TestSurveyLeavesTheEngineAlone(t *testing.T) {
 	}
 	if !Alive(cmd.Process.Pid, created) {
 		t.Fatal("the engine-like program was ended")
+	}
+}
+
+// What a process started, and what those started, are its descendants;
+// a parent PID taken by a later process is not followed.
+func TestDescendants(t *testing.T) {
+	table := []Proc{
+		{PID: 60, PPID: 50, Created: "300", Name: "kyro"},  // the session (gone already in real life)
+		{PID: 70, PPID: 60, Created: "400", Name: "bash"},  // its command's shell
+		{PID: 80, PPID: 70, Created: "500", Name: "kyro"},  // the engine that shell started
+		{PID: 90, PPID: 60, Created: "250", Name: "other"}, // created before the session: its PPID is a reused one
+		{PID: 95, PPID: 90, Created: "600", Name: "child"},
+		{PID: 99, PPID: 1, Created: "700", Name: "unrelated"},
+	}
+	got := Descendants(60, "300", table)
+	var pids []int
+	for _, p := range got {
+		pids = append(pids, p.PID)
+	}
+	if len(pids) != 2 || pids[0] != 70 || pids[1] != 80 {
+		t.Fatalf("descendants: %v", pids)
+	}
+}
+
+// A background session ended by force wrote nothing itself: its ended.json
+// says it was ended by force, by whom and after how long, never "the
+// process is gone".
+func TestForcedEndRecorded(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	e := Entry{ID: "f00d01", Kind: KindRemote, PID: 1234, Created: "1", Folder: "/work", Conversation: Conversation{Log: "/work/c.jsonl", Title: "t"},
+		Remote: &Remote{URL: "https://console/remote/x"}}
+	if err := WriteJSON(EntryPath(e.ID), e); err != nil {
+		t.Fatal(err)
+	}
+	forcedEnd(e, "kyro --kill", 10*time.Second)
+	en, err := ReadEnded(e.ID)
+	if err != nil || en.By != "forced" || en.Why != "Ended by force by kyro --kill after 10 s: it did not stop when asked." || en.URL != "https://console/remote/x" || en.Conversation != "/work/c.jsonl" {
+		t.Fatalf("ended.json: %+v %v", en, err)
+	}
+	if _, err := os.Stat(EntryPath(e.ID)); err == nil {
+		t.Fatal("the entry stays")
+	}
+}
+
+// This process runs as this user; a PID that runs nothing is no process.
+func TestOwnedByMe(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("no process list here")
+	}
+	if err := OwnedByMe(os.Getpid()); err != nil {
+		t.Fatalf("this process: %v", err)
+	}
+	if _, err := prove(os.Getpid(), SelfCreated()); errors.Is(err, ErrNotOurs) {
+		t.Fatalf("prove refuses this process as another user's: %v", err)
+	}
+	if runtime.GOOS == "linux" && os.Getuid() != 0 {
+		// PID 1 runs as root.
+		if err := OwnedByMe(1); !errors.Is(err, ErrNotOurs) {
+			t.Fatalf("PID 1: %v", err)
+		}
+	}
+}
+
+// A stop file is keyed to one process (its PID and creation time), and
+// one nobody read for an hour is swept.
+func TestStopFile(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	p := stopFile(4321, "99")
+	if filepath.Base(p) != "4321.99" || filepath.Base(filepath.Dir(p)) != "stop" {
+		t.Fatalf("stop file %s", p)
+	}
+	os.MkdirAll(filepath.Dir(p), 0o700)
+	os.WriteFile(p, nil, 0o600)
+	fresh := stopFile(4322, "99")
+	os.WriteFile(fresh, nil, 0o600)
+	old := time.Now().Add(-2 * time.Hour)
+	os.Chtimes(p, old, old)
+	Sweep()
+	if _, err := os.Stat(p); err == nil {
+		t.Fatal("an old stop file stays")
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatal("a fresh stop file was swept")
+	}
+	// It is no session's folder either.
+	for _, en := range EndedSince(time.Time{}) {
+		if en.ID == "stop" {
+			t.Fatal("the stop folder is taken for a session")
+		}
+	}
+}
+
+// On Windows a Kyro Code in another sign-in session (an ssh login, a
+// scheduled task) cannot open the stop event: its stop file asks instead,
+// and is taken away once read.
+func TestListenStopReadsTheStopFile(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the stop file is Windows' way across sign-in sessions")
+	}
+	t.Setenv("KYRO_HOME", t.TempDir())
+	got := make(chan struct{}, 2)
+	cancel := ListenStop(func() { got <- struct{}{} })
+	defer cancel()
+	p := stopFile(os.Getpid(), SelfCreated())
+	os.MkdirAll(filepath.Dir(p), 0o700)
+	if err := os.WriteFile(p, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-got:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the stop file was not read")
+	}
+	if _, err := os.Stat(p); err == nil {
+		t.Fatal("the stop file stays")
 	}
 }

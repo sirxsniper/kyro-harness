@@ -4,7 +4,9 @@ package bg
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -27,7 +29,11 @@ func Processes() ([]Proc, error) {
 	for err = windows.Process32First(snap, &pe); err == nil; err = windows.Process32Next(snap, &pe) {
 		p := Proc{PID: int(pe.ProcessID), PPID: int(pe.ParentProcessID), Name: windows.UTF16ToString(pe.ExeFile[:])}
 		if p.PID != 0 {
-			p.Image, p.Created, p.Err = inspect(p.PID)
+			var other bool
+			p.Image, p.Created, other, p.Err = inspectOwned(p.PID)
+			if other {
+				continue // another user's: never looked at (kyro --kill run as SYSTEM)
+			}
 		}
 		out = append(out, p)
 	}
@@ -44,8 +50,96 @@ func inspect(pid int) (image, created string, err error) {
 	return handleInfo(h)
 }
 
+// inspectOwned is inspect for the process list: other is set for a process
+// that runs as another user (its token names another account). One whose
+// token cannot be read (run as administrator, from a normal terminal) is
+// kept, with ErrNotOurs.
+func inspectOwned(pid int) (image, created string, other bool, err error) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return "", "", false, openErr(err)
+	}
+	defer windows.CloseHandle(h)
+	image, created, err = handleInfo(h)
+	if oerr := ownerOK(h); oerr != nil {
+		if errors.Is(oerr, errOtherUser) {
+			return image, created, true, oerr
+		}
+		if err == nil {
+			err = oerr
+		}
+	}
+	return image, created, false, err
+}
+
+// errOtherUser is a process whose token names another account.
+var errOtherUser = fmt.Errorf("%w: it runs as another user", ErrNotOurs)
+
+// ownerOK checks that the process behind h runs as this process's user,
+// from its token: ErrNotOurs when its token cannot be read, errOtherUser
+// when it names another account.
+func ownerOK(h windows.Handle) error {
+	var tok windows.Token
+	if err := windows.OpenProcessToken(h, windows.TOKEN_QUERY, &tok); err != nil {
+		return ErrNotOurs
+	}
+	defer tok.Close()
+	tu, err := tok.GetTokenUser()
+	if err != nil {
+		return ErrNotOurs
+	}
+	me, err := selfSID()
+	if err != nil {
+		return err
+	}
+	if !windows.EqualSid(tu.User.Sid, me) {
+		return errOtherUser
+	}
+	return nil
+}
+
+var (
+	selfOnce sync.Once
+	selfSid  *windows.SID
+	selfErr  error
+)
+
+// selfSID is the account this process runs as.
+func selfSID() (*windows.SID, error) {
+	selfOnce.Do(func() {
+		tu, err := windows.GetCurrentProcessToken().GetTokenUser()
+		if err != nil {
+			selfErr = err
+			return
+		}
+		selfSid, selfErr = tu.User.Sid.Copy()
+	})
+	return selfSid, selfErr
+}
+
+// OwnedByMe checks that process pid runs as this user: ErrNotOurs when it
+// does not, or when that cannot be told from here.
+func OwnedByMe(pid int) error {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return openErr(err)
+	}
+	defer windows.CloseHandle(h)
+	return ownerOK(h)
+}
+
+// stillActive is GetExitCodeProcess's code for a process that runs.
+const stillActive = 259
+
 // handleInfo reads a process's program file and creation time through h.
+// A process that has ended is no process, even while another program holds
+// a handle to it (a Git Bash or Cygwin program keeps one to its parent):
+// its object stays, with its creation time, after it ended.
 func handleInfo(h windows.Handle) (image, created string, err error) {
+	var code uint32
+	if err := windows.GetExitCodeProcess(h, &code); err == nil && code != stillActive {
+		return "", "", ErrNoProcess
+	}
 	var ct, et, kt, ut windows.Filetime
 	if err := windows.GetProcessTimes(h, &ct, &et, &kt, &ut); err != nil {
 		return "", "", err

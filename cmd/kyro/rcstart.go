@@ -192,10 +192,27 @@ func (p *rcPlan) pick(f *startFlags) error {
 		p.isNew, p.note = true, "A new conversation: the last one remote control ran here is gone."
 		return nil
 	}
+	// No record of the folder's last one (it was never written, or was
+	// removed): the newest conversation here whose log says it was shown on
+	// the console.
+	for i, in := range session.List(p.sessDir) {
+		if i >= shownLookBack {
+			break
+		}
+		if _, _, ok := session.LastRemote(in.Path); ok {
+			p.use(in, "Continuing")
+			p.note += " in the same chat as before"
+			return nil
+		}
+	}
 	p.isNew, p.noPointer = true, true
-	p.note = "A new conversation: none had remote control in this folder yet. --continue takes the newest one instead."
+	p.note = "A new conversation: none had remote control in this folder yet. --continue takes the newest one instead (also one shared with /rc before v0.1.69, which comes back in its chat)."
 	return nil
 }
+
+// shownLookBack is how many of the newest conversations a start looks
+// through for one shown on the console.
+const shownLookBack = 20
 
 // use takes info as the conversation.
 func (p *rcPlan) use(info session.Info, verb string) {
@@ -362,7 +379,7 @@ func runRemoteStart(f *startFlags) error {
 		c := exec.Command(exe, args...)
 		c.Dir = plan.root
 		c.Stdin, c.Stdout, c.Stderr = null, out, out
-		c.Env = append(os.Environ(), "KYRO_BG="+id)
+		c.Env = append(envWithout(os.Environ(), "KYRO_BG", "KYRO_BG_JOB"), "KYRO_BG="+id)
 		if inside {
 			c.Env = append(c.Env, "KYRO_BG_JOB=inside")
 		}
@@ -415,6 +432,24 @@ func runRemoteStart(f *startFlags) error {
 		os.RemoveAll(dir)
 	}
 	return fmt.Errorf("%s Nothing is left running.", tools.FullStop(why))
+}
+
+// envWithout is env without the variables named.
+func envWithout(env []string, names ...string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		drop := false
+		for _, n := range names {
+			if strings.EqualFold(name, n) {
+				drop = true
+			}
+		}
+		if !drop {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 // waitOr is a channel closed when c is, or after d.

@@ -89,9 +89,11 @@ func Run(b *Bridge, o Options) error {
 	p := tea.NewProgram(m, opts...)
 	b.p = p
 	// kyro --kill from another window asks the screen to stop: it quits as
-	// /exit does, saved, and its goodbye says why.
+	// /exit does, saved, and its goodbye says why. What its tools started
+	// runs on (tools.LeaveRunning).
 	var stopAsked atomic.Bool
 	stopListen := bg.ListenStop(func() {
+		tools.LeaveRunning()
 		stopAsked.Store(true)
 		b.send(screenStopMsg{})
 	})

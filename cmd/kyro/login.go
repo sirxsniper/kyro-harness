@@ -265,7 +265,11 @@ func stopBackground(server, by string) string {
 	if len(targets) == 0 {
 		return ""
 	}
-	bg.Stop(targets, bg.StopOptions{Timeout: 10 * time.Second, By: by})
+	res := bg.Stop(targets, bg.StopOptions{Timeout: 10 * time.Second, By: by})
+	var left []bg.Proc
+	for _, r := range res {
+		left = append(left, r.Children...)
+	}
 	what := "Signing out ends"
 	if server == "" {
 		what = "Removing Kyro Code ends"
@@ -274,5 +278,9 @@ func stopBackground(server, by string) string {
 	if len(ids) > 1 {
 		it = "they say"
 	}
-	return fmt.Sprintf("%s %s (%s); %s bye to the console first.", what, plural(len(ids), "background session"), strings.Join(ids, ", "), it)
+	said := fmt.Sprintf("%s %s (%s); %s bye to the console first.", what, plural(len(ids), "background session"), strings.Join(ids, ", "), it)
+	if len(left) > 0 {
+		said += " " + childrenLine("they", left)
+	}
+	return said
 }

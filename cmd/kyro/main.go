@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -164,18 +165,6 @@ func joinResume(args []string) []string {
 
 func parseFlags(args []string) (*startFlags, error) {
 	f := &startFlags{}
-	for i, a := range args {
-		if a == "--kill" || a == "-kill" {
-			// kyro --kill [--timeout s]: the options before it are a start's
-			// and mean nothing to it.
-			rest := args[i+1:]
-			f.command = func() error { return runKill(rest) }
-			return f, nil
-		}
-		if a == "--" {
-			break
-		}
-	}
 	args = joinResume(args)
 	fs := flag.NewFlagSet("kyro", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -203,12 +192,34 @@ func parseFlags(args []string) (*startFlags, error) {
 	fs.IntVar(&f.goalTurns, "goal-turns", -1, "with -p: automatic turns a goal may take (default 20)")
 	fs.StringVar(&f.output, "output", "text", "with -p: text, json, or stream-json (events as JSON lines)")
 	fs.BoolVar(&f.rpc, "rpc", false, "serve JSON commands on stdin, events on stdout")
+	// --kill is an option like the others, so it is never read out of a
+	// task's words ("kyro explain the --kill flag"): the flags stop at the
+	// first word that is not one.
+	kill := false
+	killTimeout := -1
+	fs.BoolVar(&kill, "kill", false, "end every other Kyro Code process")
+	fs.IntVar(&killTimeout, "timeout", -1, "with --kill: seconds to wait before ending by force")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			f.command = func() error { usage(); return nil }
 			return f, nil
 		}
 		return nil, fmt.Errorf("%v (kyro help lists the options)", err)
+	}
+	switch {
+	case kill && fs.NArg() > 0:
+		return nil, fmt.Errorf("kyro --kill takes no words (only --timeout <s>): %q. To give Kyro Code a first message, put it in quotes: kyro %q", strings.Join(fs.Args(), " "), strings.Join(fs.Args(), " "))
+	case kill && (f.rc || f.prompt != "" || f.rpc):
+		return nil, errors.New("--kill goes alone (with --timeout <s>): leave out --rc, -p and --rpc.")
+	case kill:
+		var rest []string
+		if killTimeout >= 0 {
+			rest = []string{"--timeout", strconv.Itoa(killTimeout)}
+		}
+		f.command = func() error { return runKill(rest) }
+		return f, nil
+	case killTimeout >= 0:
+		return nil, errors.New("--timeout goes with --kill (or kyro stop <id> --timeout <s>).")
 	}
 	switch {
 	case f.rc && fs.NArg() > 0:
@@ -699,6 +710,10 @@ func run() (err error) {
 	case headless:
 		entry.Kind = bg.KindTask
 	}
+	// The marks the start gave a background session are its own: the
+	// programs it starts (a kyro --rc a tool runs among them) never take them.
+	os.Unsetenv("KYRO_BG")
+	os.Unsetenv("KYRO_BG_JOB")
 	reg, _ := bg.Register(entry, version.Version)
 	defer reg.Close()
 	if rcHeadless && f.bgChild != "" {

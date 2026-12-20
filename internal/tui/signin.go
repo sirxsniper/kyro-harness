@@ -134,7 +134,8 @@ func (m *model) useKey(p config.Provider) tea.Cmd {
 // signOut ends a server's sign-in: here at once, and at the console.
 func (m *model) signOut(server string) tea.Cmd {
 	s := signin.For(server)
-	link := m.rcSignedOut(server) // remote control ends first: it needs the sign-in to say bye
+	link := m.rcSignedOut(server)      // remote control ends first: it needs the sign-in to say bye
+	cut := link != nil && m.o.Headless // a session without a screen loses its only way in
 	return func() tea.Msg {
 		if link != nil {
 			link.Stop("off")
@@ -143,14 +144,18 @@ func (m *model) signOut(server string) tea.Cmd {
 		defer cancel()
 		err := s.SignOut(ctx)
 		return funcMsg(func(m *model) tea.Cmd {
+			var end tea.Cmd
+			if cut {
+				end = m.hlCutOff(server, "Signed out of", link)
+			}
 			var de *signin.DeleteError
 			if errors.As(err, &de) {
-				return m.say("Signed out of "+server+" on the console. "+err.Error(), "warn")
+				return tea.Sequence(m.say("Signed out of "+server+" on the console. "+err.Error(), "warn"), end)
 			}
 			if err != nil {
-				return m.say("Signed out of "+server+" on this computer; the console could not be told ("+err.Error()+"). Sign the device out on the console too.", "warn")
+				return tea.Sequence(m.say("Signed out of "+server+" on this computer; the console could not be told ("+err.Error()+"). Sign the device out on the console too.", "warn"), end)
 			}
-			return m.say("Signed out of "+server+". Sign in again, or use an API key, under /settings → Servers and keys.", "ok")
+			return tea.Sequence(m.say("Signed out of "+server+". Sign in again, or use an API key, under /settings → Servers and keys.", "ok"), end)
 		})
 	}
 }

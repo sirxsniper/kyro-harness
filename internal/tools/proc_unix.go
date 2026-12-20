@@ -15,14 +15,19 @@ import (
 func setProcGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // its own group, and no terminal to ask questions on
 	cmd.Cancel = func() error {
+		if Leaving() {
+			holdForever() // left running: never ended, not even after WaitDelay
+		}
 		killGroup(cmd)
 		return nil
 	}
 	cmd.WaitDelay = 3 * time.Second
 }
 
+// killGroup ends cmd's process group, unless this process leaves the
+// programs it started running (LeaveRunning).
 func killGroup(cmd *exec.Cmd) {
-	if cmd.Process == nil {
+	if cmd.Process == nil || Leaving() {
 		return
 	}
 	pgid := cmd.Process.Pid

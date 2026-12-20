@@ -620,6 +620,14 @@ func (c *Console) CloseWith(code int, reason string) {
 	}
 }
 
+// RefuseNext answers the next handshake with r, once, as Refuse does, for a
+// test that sets it while a link runs.
+func (c *Console) RefuseNext(r Refusal) {
+	c.mu.Lock()
+	c.Refuse = &r
+	c.mu.Unlock()
+}
+
 // Drop cuts the connection with no close frame.
 func (c *Console) Drop() {
 	c.mu.Lock()

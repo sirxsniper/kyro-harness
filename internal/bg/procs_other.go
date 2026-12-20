@@ -19,5 +19,8 @@ func CreatedOf(pid int) (string, error) { return "", errNoTable }
 // ImageOf is not known here.
 func ImageOf(pid int) (string, error) { return "", errNoTable }
 
+// OwnedByMe is not known here.
+func OwnedByMe(pid int) error { return errNoTable }
+
 // SelfCreated is not known here.
 func SelfCreated() string { return "" }

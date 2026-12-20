@@ -65,9 +65,26 @@ func TestRemoteFlags(t *testing.T) {
 			t.Errorf("%v: %v, want %q", tc.args, err, tc.want)
 		}
 	}
-	// --kill anywhere among the options is kyro --kill.
+	// --kill among the options is kyro --kill.
 	if f, err := parseFlags([]string{"-C", "/x", "--kill", "--timeout", "3"}); err != nil || f.command == nil {
 		t.Fatalf("--kill: %+v %v", f, err)
+	}
+	// --kill in a task's words is a word: the screen's first message, or -p
+	// asks for quotes, as for any option after the words.
+	if f, err := parseFlags([]string{"explain", "the", "--kill", "flag"}); err != nil || f.command != nil || f.first != "explain the --kill flag" {
+		t.Fatalf("--kill in the words: %+v %v", f, err)
+	}
+	if _, err := parseFlags([]string{"-p", "what", "does", "--kill", "do"}); err == nil || !strings.Contains(err.Error(), "put the task in quotes when options follow it") {
+		t.Fatalf("-p with --kill in the words: %v", err)
+	}
+	if _, err := parseFlags([]string{"--kill", "now"}); err == nil || !strings.Contains(err.Error(), `kyro --kill takes no words (only --timeout <s>): "now"`) {
+		t.Errorf("--kill now: %v", err)
+	}
+	if _, err := parseFlags([]string{"--rc", "--kill"}); err == nil || err.Error() != "--kill goes alone (with --timeout <s>): leave out --rc, -p and --rpc." {
+		t.Errorf("--rc --kill: %v", err)
+	}
+	if _, err := parseFlags([]string{"--timeout", "3"}); err == nil || !strings.Contains(err.Error(), "--timeout goes with --kill") {
+		t.Errorf("--timeout alone: %v", err)
 	}
 	for _, name := range []string{"ps", "logs", "stop", "--kill", "kill"} {
 		if _, ok := subcommand(name, nil); !ok {
@@ -240,8 +257,15 @@ func TestRemoteDefaultConversation(t *testing.T) {
 	old := saveConversation(t, dir, now, "Fix the login retry", "ok", "and the tests", "ok")
 	newest := saveConversation(t, dir, now.Add(time.Minute), "Add the pricing page", "ok")
 	plan, err := prepareRemote(&startFlags{rc: true, trust: true, agents: -1})
-	if err != nil || !plan.isNew || !plan.noPointer || !strings.Contains(plan.note, "A new conversation: none had remote control in this folder yet. --continue takes the newest one instead.") {
+	if err != nil || !plan.isNew || !plan.noPointer || !strings.Contains(plan.note, "A new conversation: none had remote control in this folder yet. --continue takes the newest one instead (also one shared with /rc before v0.1.69, which comes back in its chat).") {
 		t.Fatalf("no pointer: %+v %v", plan, err)
+	}
+	// No pointer, but a conversation whose log says it was shown on the
+	// console: that one, in its chat.
+	session.AddEvent(old, "remote", map[string]string{"session": "kyro-0123456789abcdef01234567", "url": "https://console/remote/x"})
+	plan, err = prepareRemote(&startFlags{rc: true, trust: true, agents: -1})
+	if err != nil || plan.isNew || plan.log != absPath(old) || plan.remoteID != "kyro-0123456789abcdef01234567" || !strings.HasSuffix(plan.note, "in the same chat as before") {
+		t.Fatalf("a conversation shown before, with no pointer: %+v %v", plan, err)
 	}
 	bg.WriteLast(root, bg.Last{Log: old, Session: session.DerivedRemoteID(old)})
 	plan, err = prepareRemote(&startFlags{rc: true, trust: true, agents: -1})
@@ -333,5 +357,60 @@ func TestVersionShown(t *testing.T) {
 	r.Target.Version = ""
 	if got := killHow(r); got != "kyro (version not known) · ended" {
 		t.Fatalf("kill line, no version: %q", got)
+	}
+}
+
+// kyro ps and kyro logs take no task's words, and -n no negative number
+// (it panicked).
+func TestListingCommandsTakeNoWords(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"ps", []string{"everything"}, "kyro ps takes no words"},
+		{"logs", []string{"abc1", "def2"}, "kyro logs takes one session id"},
+		{"logs", []string{"abcdef", "-n", "-5"}, "-n takes a number of lines, 0 or more"},
+	} {
+		cmd, ok := subcommand(tc.name, tc.args)
+		if !ok {
+			t.Fatalf("%s is not a command", tc.name)
+		}
+		if err := cmd(); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("kyro %s %v: %v, want %q", tc.name, tc.args, err, tc.want)
+		}
+	}
+}
+
+// The marks a start gives its background session never reach what that
+// session starts.
+func TestEnvWithout(t *testing.T) {
+	got := envWithout([]string{"PATH=/bin", "KYRO_BG=abc", "KYRO_BG_JOB=inside", "KYRO_BGX=keep", "HOME=/h"}, "KYRO_BG", "KYRO_BG_JOB")
+	if strings.Join(got, " ") != "PATH=/bin KYRO_BGX=keep HOME=/h" {
+		t.Fatalf("env: %v", got)
+	}
+}
+
+// kyro logs -f reads session.log with sharing that lets the session move
+// it aside (Windows), and sees that it was moved.
+func TestFollowSeesTheLogMoved(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "session.log")
+	os.WriteFile(p, []byte("one\n"), 0o600)
+	f, err := openShared(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if moved(f, p) {
+		t.Fatal("moved before it was")
+	}
+	if err := os.Rename(p, filepath.Join(dir, "session.1.log")); err != nil {
+		t.Fatalf("the session could not move the log aside while it was followed: %v", err)
+	}
+	os.WriteFile(p, []byte("two\n"), 0o600)
+	if !moved(f, p) {
+		t.Fatal("the move was not seen")
 	}
 }

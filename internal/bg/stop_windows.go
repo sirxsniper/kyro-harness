@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -18,33 +19,47 @@ func eventName(pid int, created string) string {
 }
 
 // ListenStop calls f once when another Kyro Code asks this process to
-// stop (kyro stop, kyro --kill): on Windows, its named event is set. The
-// function returned stops listening.
+// stop (kyro stop, kyro --kill): on Windows, its named event is set, or,
+// from another sign-in session (an ssh login, a scheduled task), where the
+// event cannot be reached, its stop file is written. The function returned
+// stops listening.
 func ListenStop(f func()) (cancel func()) {
-	name, err := windows.UTF16PtrFromString(eventName(os.Getpid(), SelfCreated()))
-	if err != nil {
-		return func() {}
-	}
-	ev, err := windows.CreateEvent(nil, 1, 0, name)
-	if err != nil {
-		return func() {}
-	}
 	quit, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
-		windows.CloseHandle(ev)
 		return func() {}
 	}
+	var once sync.Once
+	fire := func() { once.Do(f) }
+	handles := []windows.Handle{quit}
+	if name, err := windows.UTF16PtrFromString(eventName(os.Getpid(), SelfCreated())); err == nil {
+		if ev, err := windows.CreateEvent(nil, 1, 0, name); err == nil {
+			handles = append(handles, ev)
+		}
+	}
+	file := stopFile(os.Getpid(), SelfCreated())
 	go func() {
-		r, err := windows.WaitForMultipleObjects([]windows.Handle{ev, quit}, false, windows.INFINITE)
-		if err == nil && r == windows.WAIT_OBJECT_0 {
-			f()
+		for {
+			r, err := windows.WaitForMultipleObjects(handles, false, uint32((500 * time.Millisecond).Milliseconds()))
+			switch {
+			case err != nil || r == windows.WAIT_OBJECT_0:
+				return // stopped listening
+			case r == windows.WAIT_OBJECT_0+1:
+				fire()
+				return
+			}
+			if _, err := os.Stat(file); err == nil {
+				os.Remove(file)
+				fire()
+				return
+			}
 		}
 	}()
 	return func() { windows.SetEvent(quit) }
 }
 
-// errCannotAsk is a Kyro Code with no stop event: one older than v0.1.69,
-// which only the hard end after the wait can end.
+// errCannotAsk is a Kyro Code whose stop event cannot be opened: one older
+// than v0.1.69, which only the hard end after the wait can end, or one in
+// another sign-in session, which reads its stop file instead.
 var errCannotAsk = errors.New("it cannot be asked to stop on Windows")
 
 // requestStop sets process pid's stop event.
@@ -77,6 +92,9 @@ func hardEnd(pid int, created string) error {
 	}
 	if c != created {
 		return ErrNoProcess // another process has the PID now
+	}
+	if err := ownerOK(h); err != nil {
+		return err
 	}
 	if _, ok := Identify(img); !ok {
 		return errNotKyro

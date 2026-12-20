@@ -120,7 +120,12 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := shellCmd(cctx, shell, command)
+	// The command has a context of its own that follows cctx (a timeout,
+	// Esc), except when this process is stopping at another Kyro Code's
+	// request: then the command is let go of and runs on (LeaveRunning).
+	runCtx, runCancel := context.WithCancel(context.Background())
+	defer runCancel()
+	cmd := shellCmd(runCtx, shell, command)
 	cmd.Dir = dir
 	cmd.Env = commandEnv(ScratchDir(env), env.Secrets, command, "CI=1")
 	cmd.Stdin = nil
@@ -136,7 +141,21 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		cmd.Stderr = io.MultiWriter(cmd.Stderr, feed.stream())
 	}
 	start := time.Now()
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return errResult("cannot run the command: %v", err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	var err error
+	select {
+	case err = <-waited:
+	case <-cctx.Done():
+		if Leaving() {
+			return leftRunning(cmd.Process.Pid, time.Since(start))
+		}
+		runCancel()
+		err = <-waited
+	}
 	took := time.Since(start)
 	feed.flush()
 
@@ -163,6 +182,16 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 
 	return commandResult(ctx, env, command, code, stdout.String(), stderr.String(), took, timeout, timedOut, nulNote(nulGone))
+}
+
+// leftRunning is run_shell_command's answer for a command let go of while
+// it ran, as Kyro Code stopped at another Kyro Code's request.
+func leftRunning(pid int, took time.Duration) Result {
+	return Result{
+		Content: fmt.Sprintf("exit_code: -1\nKyro Code was asked to stop (kyro stop or kyro --kill) after %s and left this command running: PID %d. Its output from here on is not read.", Took(took), pid),
+		Display: fmt.Sprintf("left running · PID %d", pid),
+		IsError: true,
+	}
 }
 
 // commandResult is run_shell_command's answer for a command that ran:

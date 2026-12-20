@@ -74,6 +74,9 @@ func readStat(pid int) (procStat, error) {
 	if len(f) < 20 {
 		return procStat{}, errors.New("unreadable stat")
 	}
+	if f[0] == "Z" || f[0] == "X" {
+		return procStat{}, ErrNoProcess // ended, not yet reaped by its parent
+	}
 	ppid, _ := strconv.Atoi(f[1])
 	return procStat{comm: s[open+1 : close], ppid: ppid, start: f[19]}, nil
 }
@@ -99,6 +102,30 @@ func ImageOf(pid int) (string, error) {
 		return "", ErrNotOurs
 	}
 	return p, nil
+}
+
+// OwnedByMe checks that process pid runs as this user: its real user id,
+// from /proc/<pid>/status, is this process's.
+func OwnedByMe(pid int) error {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return ErrNoProcess
+		}
+		return ErrNotOurs
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if rest, ok := strings.CutPrefix(line, "Uid:"); ok {
+			f := strings.Fields(rest)
+			if len(f) > 0 {
+				if uid, err := strconv.Atoi(f[0]); err == nil && uid == os.Getuid() {
+					return nil
+				}
+			}
+			return ErrNotOurs
+		}
+	}
+	return ErrNotOurs
 }
 
 // SelfCreated is this process's own creation time.

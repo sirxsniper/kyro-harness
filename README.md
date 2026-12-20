@@ -480,8 +480,8 @@ changelog/
 | `kyro --rc --fg` | The same session in the terminal instead of the background (for services and containers); Ctrl+C ends it. |
 | `kyro ps` | The sessions running in the background: id, folder, model, mode, since when, the page's address, and the ones ended in the last day with why. `--all` adds every other Kyro Code running. |
 | `kyro logs <id>` | What a session did, line by line; `-f` follows it. |
-| `kyro stop <id\|all>` | Ends one, or all, gracefully: it says bye to the console and the conversation is saved. |
-| `kyro --kill` | Ends every other Kyro Code process: asked first, by force after 10 seconds. Only programs proved to be Kyro Code are touched, never the engine or anything else named kyro, and never programs a session started. |
+| `kyro stop <id\|all>` | Ends one, or all: asked first (its turn stops, it says bye to the console, the conversation is saved), by force after 10 seconds (`--timeout <s>`; `0` never forces). What the session started (a running command, its jobs) runs on, and is named. |
+| `kyro --kill` | Ends every other Kyro Code process of yours: asked first, by force after 10 seconds (`--timeout <s>`). Only programs proved to be Kyro Code are touched, never the engine or anything else named kyro, and nothing a session started: a command it runs and its jobs run on, and are named. |
 | `kyro sessions` | Lists the sessions in this folder. |
 | `kyro -p "task"` | Runs one task without the screen. Add `--output json` for a result to read, or `--output stream-json` for its events as JSON lines while it runs. Exits with 2 when the project's checks fail, 3 when the server refused it for a weekly limit, 4 when a goal it worked on is not met, 5 when the model declined to answer. |
 | `kyro --rpc` | For editors and programs: JSON commands on stdin (`prompt`, `steer`, `abort`, `compact`, `new`, `get_messages`, `get_state`, and answers to `ask` and `permission` events), events on stdout. | With `-c` it goes on with the last session (a session open in another Kyro is not written to by both: it goes on in a copy). Errors come as JSON lines.
@@ -520,7 +520,7 @@ changelog/
 | `~/.kyro/keybindings.json` | Your own keys (`/hotkeys`). |
 | `~/.kyro/keys.json` | API keys, where there is no system key store (Windows, or Linux without `secret-tool`); readable only by you. |
 | `~/.kyro/trusted.json`, `~/.kyro/approvals/` | Trusted folders and approved plans. |
-| `~/.kyro/run/` | Background sessions: one file each while they run, their logs, and the folder's last remote conversation. Every running Kyro Code is listed in `run/procs/`. |
+| `~/.kyro/run/` | Background sessions: one file each while they run, their logs, and the folder's last remote conversation. Every other Kyro Code from v0.1.69 on (screens, `-p`, `--rpc`) is listed in `run/procs/`. |
 | `.kyro/plans/`, `.kyro/checks/` | The plans /plan writes, and the check scripts their builds wrote. |
 | `.kyro/bench/`, `~/.kyro/bench/` | Your own `/bench` tests, one Markdown file each. `~/.kyro/bench/` also keeps every run's folder in `runs/` (with its `report.html` and the pictures of its page), its session logs in `logs/`, and `history.jsonl`, a line a run with its score and yours, for the comparison with earlier runs. |
 

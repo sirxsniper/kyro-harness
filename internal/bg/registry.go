@@ -95,6 +95,7 @@ type Ended struct {
 	By           string    `json:"by"`
 	At           time.Time `json:"at"`
 	Exit         int       `json:"exit"`
+	Bye          bool      `json:"bye,omitempty"` // the bye went out to the console
 	Conversation string    `json:"conversation"`
 	Title        string    `json:"title,omitempty"`
 	URL          string    `json:"url,omitempty"`
@@ -327,7 +328,7 @@ func EndedSince(t time.Time) []Ended {
 	des, _ := os.ReadDir(Dir())
 	var out []Ended
 	for _, de := range des {
-		if !de.IsDir() || de.Name() == "procs" || de.Name() == "last" || de.Name() == "remote" {
+		if !de.IsDir() || de.Name() == "procs" || de.Name() == "last" || de.Name() == "remote" || de.Name() == "stop" {
 			continue
 		}
 		if en, err := ReadEnded(de.Name()); err == nil && en.At.After(t) {
@@ -369,7 +370,7 @@ func Sweep() {
 	des, _ := os.ReadDir(Dir())
 	for _, de := range des {
 		n := de.Name()
-		if !de.IsDir() || n == "procs" || n == "last" || n == "remote" {
+		if !de.IsDir() || n == "procs" || n == "last" || n == "remote" || n == "stop" {
 			continue
 		}
 		if _, err := os.Stat(EntryPath(n)); err == nil {
@@ -384,6 +385,13 @@ func Sweep() {
 		}
 		if time.Since(at) > sweepAge {
 			os.RemoveAll(filepath.Join(Dir(), n))
+		}
+	}
+	stops, _ := os.ReadDir(filepath.Join(Dir(), "stop"))
+	for _, de := range stops {
+		// A stop file its process never read: it had ended meanwhile.
+		if fi, err := de.Info(); err == nil && time.Since(fi.ModTime()) > time.Hour {
+			os.Remove(filepath.Join(Dir(), "stop", de.Name()))
 		}
 	}
 	locks, _ := os.ReadDir(filepath.Join(Dir(), "remote"))

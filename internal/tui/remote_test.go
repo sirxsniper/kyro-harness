@@ -43,7 +43,7 @@ func rcModel(t *testing.T, c *remotetest.Console) (*model, *Bridge) {
 			t.Fatal(err)
 		}
 	}
-	t.Cleanup(m.rcQuit)
+	t.Cleanup(func() { m.rcQuit() })
 	return m, b
 }
 

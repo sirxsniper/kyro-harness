@@ -289,12 +289,19 @@ func (m *model) rcStop(why, line string) tea.Cmd {
 		say = m.rcSay(line, "info")
 	}
 	m.regSync(true)
-	return tea.Batch(say, func() tea.Msg {
+	stop := func() tea.Msg {
 		if l != nil {
 			l.Stop(why)
 		}
 		return nil
-	})
+	}
+	if m.o.Headless && m.hl != nil {
+		// A session without a screen has no other way in: turned off from
+		// the page, it ends once the bye is out.
+		m.hl.cut = l
+		return tea.Sequence(tea.Batch(say, stop), m.hlEnd("Remote control turned off from the page: ended. kyro --rc in "+m.o.Root+" brings it back in the same chat.", "off", 0))
+	}
+	return tea.Batch(say, stop)
 }
 
 // rcLetGo hands back the running link's lock, for the caller to give back
@@ -320,22 +327,27 @@ func rcUnlockWhenDone(l *remote.Link, lock *bg.RemoteLock) {
 	}()
 }
 
-// rcQuit ends remote control as Kyro closes: bye, up to two seconds.
-func (m *model) rcQuit() {
+// rcQuit ends remote control as Kyro closes: bye, up to two seconds. It
+// reports whether the bye went out (false: remote control was off, or not
+// connected).
+func (m *model) rcQuit() (saidBye bool) {
 	lock := m.rcLetGo()
 	if l := m.rc.link; l != nil {
 		m.rc.link = nil
 		l.Stop("quit")
+		saidBye = l.SaidBye()
 	}
 	bg.UnlockRemote(lock)
 	if m.rc.logFile != nil {
 		m.rc.logFile.Close()
 	}
+	return saidBye
 }
 
 // rcSignedOut ends remote control before the server's sign-in ends: the
 // link is handed back to stop it first, in the background (nil: it is not
-// on, or uses another server).
+// on, or uses another server). A session without a screen then has no way
+// in: the caller ends it with hlCutOff once the sign-in has ended.
 func (m *model) rcSignedOut(server string) *remote.Link {
 	if m.rc.link == nil || m.rc.server != server {
 		return nil
@@ -349,6 +361,19 @@ func (m *model) rcSignedOut(server string) *remote.Link {
 	m.rcPromptsOff()
 	m.regSync(true)
 	return l
+}
+
+// hlCutOff ends a session without a screen whose remote control was ended
+// from the page by signing out of server or removing it: nothing could
+// reach it any more. l is the link that was stopped, for its bye. nil for
+// the screen.
+func (m *model) hlCutOff(server, what string, l *remote.Link) tea.Cmd {
+	if !m.o.Headless || m.hl == nil {
+		return nil
+	}
+	m.hl.cut = l
+	m.hl.log.line("remote", what+" "+server+" from the page")
+	return m.hlEnd(what+" "+server+" from the page: ended. kyro login, then kyro --rc in "+m.o.Root+" brings it back in the same chat.", "signed_out", 0)
 }
 
 // rcOnStatus takes a change of the link's status: the address and its QR
@@ -385,8 +410,12 @@ func (m *model) rcOnStatus(s remote.Status) tea.Cmd {
 		}
 		if m.o.Headless {
 			// Nothing can reach a session without a screen any more: it
-			// ends too.
-			return tea.Batch(m.rcSay(why, level), m.hlEnd(why, s.EndedBy, 0))
+			// ends too, with 1 when the console refused it.
+			exit := 0
+			if s.EndedBy == "refused" || s.EndedBy == "too_many" {
+				exit = 1
+			}
+			return tea.Batch(m.rcSay(why, level), m.hlEnd(why, s.EndedBy, exit))
 		}
 		return m.rcSay(why, level)
 	}

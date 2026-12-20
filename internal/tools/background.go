@@ -632,8 +632,12 @@ func (b *Background) RunningAgents() []BackgroundItem {
 }
 
 // StopAllJobs stops all background work of every conversation (called when
-// Kyro exits).
+// Kyro exits), unless this process leaves what it started running
+// (LeaveRunning): then the jobs run on.
 func StopAllJobs() {
+	if Leaving() {
+		return
+	}
 	allMu.Lock()
 	list := append([]*Background(nil), all...)
 	allMu.Unlock()

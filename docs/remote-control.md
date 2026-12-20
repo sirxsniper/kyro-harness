@@ -71,9 +71,9 @@ conversation so far") and goes on from there.
 ```
 kyro --rc [--bypass] ["task"]   start one here, in the background
 kyro ps                         what runs (and what ended in the last day)
-kyro logs <id> [-f]             what a session did
-kyro stop <id|all>              end one, or all, gracefully
-kyro --kill                     end every other Kyro Code process
+kyro logs <id> [-f] [-n <lines>]  what a session did
+kyro stop <id|all> [--timeout s]  end one, or all: asked first, by force after 10 s
+kyro --kill [--timeout s]         end every other Kyro Code process of yours
 ```
 
 `kyro --rc` (`--remote-control`) starts a session with remote control on
@@ -90,9 +90,13 @@ its QR code and the session id:
 ```
 
 - Which conversation: the one remote control last ran in this folder (so
-  restarting it lands in the same chat), else a new one. `--continue`
-  takes the newest conversation here, `--resume <n, id or name>` a given one
-  (`kyro sessions` lists them), `--new` a fresh one.
+  restarting it lands in the same chat), else the newest one here that was
+  shown on the console, else a new one. `--continue` takes the newest
+  conversation here, `--resume <n, id or name>` a given one (`kyro sessions`
+  lists them), `--new` a fresh one.
+- A conversation shared with `/rc` before v0.1.69 carries no record of it:
+  run `kyro --rc --continue` (or `--resume <n, id or name>`) once, and it
+  comes back in its own chat; from then on plain `kyro --rc` finds it.
 - `--bypass` is `--mode bypass`; `--mode ask|auto|bypass` works as for any
   start. Questions, permission boxes and plans come to the page and wait
   for its answer.
@@ -107,10 +111,12 @@ its QR code and the session id:
   with what it does on stderr; Ctrl+C ends it. For a service manager:
   `systemd-run --user kyro --rc --fg --trust`.
 
-The session id is the first 6 characters of the chat's id: the same
-conversation keeps it, so `kyro stop 3f2a9c` then `kyro --rc --resume
-3f2a9c` lands in the same chat. `kyro stop`, `logs` and `--resume` take any
-4 or more of its characters.
+The session id is the first 6 characters of the conversation's remote id
+(the `3f2a9c` of `kyro-3f2a9c…`, as `kyro sessions` shows it), not of the
+page's address:
+the same conversation keeps it, so `kyro stop 3f2a9c` then `kyro --rc
+--resume 3f2a9c` lands in the same chat. `kyro stop`, `logs` and `--resume`
+take any 4 or more of its characters.
 
 What survives what:
 
@@ -125,13 +131,30 @@ What survives what:
 - Nothing of the conversation is lost either way: it is saved as it goes,
   and `kyro --rc` in the folder brings it back in the same chat.
 
-`kyro --kill` ends every other Kyro Code process: each is asked to stop
-first (a background session says bye to the console and saves; a screen
-quits as `/exit` does), and ended by force after 10 seconds
-(`--timeout <s>`). It only touches programs it has proved to be Kyro Code
-from the program file itself, never the Kyro engine or anything else named
-kyro, never the Kyro Code whose tool ran it, and never programs a session
-started.
+Ending it:
+
+- `kyro stop <id>` (or `all`) asks the session to stop: its turn stops,
+  the page is told, it says bye to the console and the conversation is
+  saved. One that has not ended after 10 seconds is ended by force
+  (`--timeout <s>`; `--timeout 0` waits as long as it takes and never
+  forces). Not connected at that moment, there is no bye, and it says so.
+- End on the page ends it too. So does signing out of its console, or
+  removing that server, from the page's settings: nothing could reach it
+  any more, so it ends, saved, and says how to bring it back.
+- `kyro --kill` ends every other Kyro Code process of yours: each is asked
+  to stop first (a background session says bye to the console and saves; a
+  screen quits as `/exit` does; `-p` and `--rpc` stop their turn), and is
+  ended by force after 10 seconds (`--timeout <s>`). It only touches
+  programs it has proved to be Kyro Code from the program file itself, read
+  and never run, running as you: never the Kyro engine or anything else
+  named kyro, never the Kyro Code whose tool ran it.
+- A stop from outside (`kyro stop`, `kyro --kill`, `kyro logout`, `kyro
+  uninstall`) never ends what the session started: a command it was running
+  is let go of and runs on, and so do its background jobs, as when it is
+  ended by force. They are named with their PIDs ("Left running: …"), so
+  you can end them yourself. This keeps an engine or a test stage a session
+  started from being cut off mid-compute. End on the page, `/exit`, Esc and
+  Ctrl+C in `--fg` still end what the session started, as in the screen.
 
 ## What the page shows
 
