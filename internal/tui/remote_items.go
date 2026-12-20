@@ -31,6 +31,8 @@ type rcItems struct {
 	turnUser     map[int]string // a turn's user message, for a rewind
 	lastUser     string
 	todo         string
+	todoTurn     int // the turn the task list item was written in
+	turn         int // the turn running now (0: between turns)
 	runs         map[int]bool
 	from         *rcFrom // the page message being sent now
 	stopping     string  // the "Stopping…" notice
@@ -45,6 +47,7 @@ type rcItems struct {
 func (m *model) rcTurnBegin(n int) {
 	m.mirror().SetTurn(n)
 	it := &m.rc.items
+	it.turn = n
 	it.thinkMs = 0
 	it.inAt, it.outAt = m.a.TokensInOut()
 }
@@ -384,7 +387,9 @@ func (m *model) rcToolEnd(e agent.Event, parent string) {
 	}
 }
 
-// rcTodo puts the task list as one item, updated at each todo_write.
+// rcTodo puts the task list as one item, updated at each todo_write in its
+// turn; a later turn's todo_write starts an item of its own, so a page shows
+// each turn the list it wrote, never a later turn's list in an earlier one.
 func (m *model) rcTodo() {
 	s := m.a.State()
 	if s == nil {
@@ -399,11 +404,13 @@ func (m *model) rcTodo() {
 		items = append(items, one)
 	}
 	mr := m.mirror()
-	if m.rc.items.todo == "" || !mr.Has(m.rc.items.todo) {
-		m.rc.items.todo = mr.Add("todo", "todo", "", remote.Fields{"items": items})
+	it := &m.rc.items
+	if it.todo == "" || !mr.Has(it.todo) || it.todoTurn != it.turn {
+		it.todo = mr.Add("todo", "todo", "", remote.Fields{"items": items})
+		it.todoTurn = it.turn
 		return
 	}
-	mr.Update(m.rc.items.todo, remote.Fields{"items": items})
+	mr.Update(it.todo, remote.Fields{"items": items})
 }
 
 // rcBackground puts a background job or agent as its work-view item, and

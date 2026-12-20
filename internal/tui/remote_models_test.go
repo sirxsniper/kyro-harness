@@ -9,6 +9,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // control is the page's control called name ("" for none).
@@ -232,5 +233,49 @@ func TestRemoteStatusModelName(t *testing.T) {
 	st := f.rcStatusPart()
 	if st["model"] != "velo-q8" || st["model_name"] != "Velo" || st["model_loaded"] != true || st["model_description"] != "Quickest for everyday questions." {
 		t.Fatalf("status: %v", st)
+	}
+}
+
+// A later turn's task list is an item of its own: a page shows each turn
+// the list it wrote (turn 1 kept its own), and the same turn's todo_write
+// updates its item. Before, the one item took turn 3's list into turn 1.
+func TestRemoteTodoPerTurn(t *testing.T) {
+	m, _ := answeringModel(t)
+	m.full = true
+	todo := func(texts ...string) {
+		var l []tools.Todo
+		for _, x := range texts {
+			l = append(l, tools.Todo{Content: x, Status: "pending"})
+		}
+		m.a.State().Todos = l
+		m.Update(evMsg(agent.Event{Kind: agent.EvToolEnd, Tool: "todo_write", CallID: "t" + strings.ReplaceAll(texts[len(texts)-1], " ", "")}))
+	}
+	m.rcTurnBegin(1)
+	todo("Read the loop")
+	todo("Read the loop", "Cap it")
+	m.endRun()
+	m.rcTurnBegin(2)
+	todo("Write the test")
+	var lists [][]any
+	var turns []any
+	for _, it := range m.mirror().Items() {
+		if it.Kind == "todo" {
+			l, _ := it.Fields["items"].([]any)
+			lists = append(lists, l)
+			turns = append(turns, it.Fields["turn"])
+		}
+	}
+	if len(lists) != 2 {
+		t.Fatalf("todo items: %d %v", len(lists), lists)
+	}
+	text := func(l []any, i int) any { return l[i].(map[string]any)["text"] }
+	if len(lists[0]) != 2 || text(lists[0], 0) != "Read the loop" || text(lists[0], 1) != "Cap it" {
+		t.Fatalf("turn 1's list: %v", lists[0])
+	}
+	if len(lists[1]) != 1 || text(lists[1], 0) != "Write the test" {
+		t.Fatalf("turn 2's list: %v", lists[1])
+	}
+	if turns[0] != 1 || turns[1] != 2 {
+		t.Fatalf("turns: %v", turns)
 	}
 }
