@@ -25,5 +25,16 @@ func TestMain(m *testing.M) {
 	benchPicture = func(ctx context.Context, env *tools.Env, target string, w, h int, wait time.Duration) (tools.Shot, error) {
 		return tools.Shot{PNG: []byte("\x89PNG")}, nil
 	}
-	os.Exit(m.Run())
+	// Kyro's own folder is the tests' own: a setting a test saves (the
+	// pictures choice in /settings) never lands in the user's
+	// ~/.kyro/settings.json. A test that wants a folder of its own sets
+	// KYRO_HOME itself.
+	home, err := os.MkdirTemp("", "kyro-tui-home-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("KYRO_HOME", home)
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
 }
