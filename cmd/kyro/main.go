@@ -908,11 +908,11 @@ func pickVision(s *config.Settings, main agent.Model) *agent.Model {
 func listModels(ctx context.Context, s *config.Settings) []tui.ModelChoice {
 	var out []tui.ModelChoice
 	for _, p := range s.Providers {
-		ms, err := clientFor(p, s).Models(ctx)
+		c := clientFor(p, s)
+		ms, err := c.Models(ctx)
 		if err != nil {
 			continue
 		}
-		c := clientFor(p, s)
 		console := p.Preset == kyroPreset && p.Kind != provider.KindAnthropic
 		member := c.Role() == provider.RoleMember // the role GET /me last gave, for this console's address
 		for _, m := range ms {

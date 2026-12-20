@@ -1243,7 +1243,11 @@ func (a *Agent) RunCommand(ctx context.Context, c *commands.Command, args string
 
 func (a *Agent) runCommand(ctx context.Context, c *commands.Command, args string) error {
 	text := c.Expand(args)
-	if c.Agent != "" {
+	if n, why, fixed := a.SubagentsFixed(); c.Agent != "" && fixed && n == 0 {
+		// No subagent can start on the Kyro console here: the main agent
+		// runs the command itself, with the command's own tools.
+		a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("Running /%s here, not in a subagent: %s.", c.Name, why), Level: "info"})
+	} else if c.Agent != "" {
 		a.turnSnap = "" // a subagent's command changes no files
 		defer a.stopHooks()
 		a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("Running /%s in a %s subagent with a clean context.", c.Name, c.Agent), Level: "info"})

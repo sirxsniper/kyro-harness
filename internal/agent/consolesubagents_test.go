@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
@@ -166,6 +167,22 @@ func TestConsoleOneChatRunsSolo(t *testing.T) {
 	}
 	if err := a.Run(context.Background(), "hello"); err != nil {
 		t.Fatal(err)
+	}
+	// A command that runs in a subagent elsewhere (/review) runs here, in
+	// the main conversation, and says so.
+	ui := &recUI{}
+	b := subAgentOn(t, c, "nova", ui)
+	if err := b.RunCommand(context.Background(), &commands.Command{Name: "review", Agent: "reviewer", Body: "Review the changes."}, ""); err != nil {
+		t.Fatal(err)
+	}
+	said := false
+	ui.mu.Lock()
+	for _, e := range ui.events {
+		said = said || e.Kind == EvNotice && e.Text == "Running /review here, not in a subagent: Nova runs one chat at a time on the Kyro console, and this conversation uses it."
+	}
+	ui.mu.Unlock()
+	if !said || len(b.Turns()) != 1 {
+		t.Fatalf("the command did not run here: said %v, %d turns", said, len(b.Turns()))
 	}
 	if n := sc.helpers.Load(); n != 0 {
 		t.Fatalf("%d helper requests reached the console", n)
