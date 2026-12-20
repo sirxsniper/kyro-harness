@@ -74,3 +74,21 @@ func TestFindPython(t *testing.T) {
 		t.Errorf("none: got %q", got)
 	}
 }
+
+// The doctor names the glyphs the logo is drawn with, and why they are the
+// safe ones.
+func TestDoctorGlyphLine(t *testing.T) {
+	for _, c := range []struct {
+		safe       bool
+		face, kind string
+		text       string
+	}{
+		{false, "", "ok", "logo: full glyphs"},
+		{true, "Consolas", "dim", "logo: safe glyphs (Consolas has no quadrant blocks; Cascadia Mono shows the full logo)"},
+		{true, "", "dim", "logo: safe glyphs (KYRO_GLYPHS=safe; KYRO_GLYPHS=full draws the full logo)"},
+	} {
+		if kind, text := glyphLine(c.safe, c.face); kind != c.kind || text != c.text {
+			t.Errorf("%v %q: %s %q", c.safe, c.face, kind, text)
+		}
+	}
+}
