@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -147,13 +148,17 @@ var argAliases = map[string][]string{
 	"directory":     {"cwd", "workdir", "working_directory", "dir"},
 	"is_background": {"run_in_background", "background"},
 	"content":       {"contents", "file_text"},
+	"code":          {"script"},
 }
 
 // repeatedList reads a list sent as the same parameter written several
 // times over, which arrives as one string: its lists joined by
-// "</parameter><parameter=key>" lines (Qwen's call written as text). Each
-// part must be a JSON list; the lists are joined in order. Anthropic's
-// calls are never text: there such a string is what the model meant.
+// "</parameter><parameter=key>" lines, from a call written as text in the
+// XML tool-call format, or inside tool_calls, as a server's parser can
+// deliver it. Each part must be a JSON list; the lists are joined in order.
+// Only the arguments the call runs with are mended: the reply goes back to
+// the server as it came. Anthropic's calls are never text: there such a
+// string is what the model meant.
 func repeatedList(s, key string) ([]any, bool) {
 	sep := "\n</parameter>\n<parameter=" + key + ">\n"
 	if !strings.Contains(s, sep) {
@@ -236,6 +241,28 @@ func fitArgs(args map[string]any, schema map[string]any, textCalls bool) bool {
 				args[k] = o
 				changed = true
 			}
+		}
+	}
+	return changed
+}
+
+// textArgs turns a number or a boolean sent for an argument whose schema
+// says only string into its text, as the tools read it: a pattern of 404
+// searches for "404". It goes by the schema a call is checked against, so
+// an MCP argument that also takes a number keeps it. It says whether it
+// changed anything.
+func textArgs(args map[string]any, schema map[string]any) bool {
+	props, _ := schema["properties"].(map[string]any)
+	changed := false
+	for k, v := range args {
+		p, _ := props[k].(map[string]any)
+		if typ, _ := p["type"].(string); typ != "string" {
+			continue
+		}
+		switch v.(type) {
+		case float64, bool:
+			args[k] = fmt.Sprint(v)
+			changed = true
 		}
 	}
 	return changed

@@ -37,42 +37,66 @@ func TestAsksInReply(t *testing.T) {
 }
 
 // With someone to answer, a question typed in the reply comes first: the
-// step's calls other than ask_user are not run, and each result says to
-// put the question with ask_user or end the turn on it. Where no one can
-// answer, and in Bypass, where the model decides, the calls run.
-func TestQuestionInTheReplyRunsNoOtherCall(t *testing.T) {
+// calls that only look run as usual, and every other call of the reply is
+// put to the user, saying why; it runs on yes and is declined on no. A
+// <next> suggestion after the question does not hide it. Where no one can
+// answer, and in Bypass, where the model decides, the calls run unasked.
+func TestQuestionInTheReplyAsksBeforeOtherCalls(t *testing.T) {
 	write := call("write_file", map[string]string{"file_path": "x.txt", "content": "x"})
+	read := call("read_file", map[string]string{"file_path": "notes.txt"})
 	for _, c := range []struct {
 		mode     permission.Mode
 		headless bool
-	}{{permission.Auto, false}, {permission.Full, true}, {permission.Full, false}} {
+		yes      bool
+		reply    string
+	}{
+		{permission.Auto, false, false, "I can write x.txt now. **Shall I?**\n"},
+		{permission.Auto, false, true, "I can write x.txt now. **Shall I?**\n"},
+		{permission.Auto, false, false, "I can write x.txt now. Shall I?\n<next>Yes, write it</next>\n"},
+		{permission.Full, true, false, "I can write x.txt now. **Shall I?**\n"},
+		{permission.Full, false, false, "I can write x.txt now. **Shall I?**\n"},
+	} {
 		var seen [][]provider.Message
-		srv := fakeQwen(t, []string{"I can write x.txt now. **Shall I?**\n" + write, "Done."}, &seen)
+		srv := fakeQwen(t, []string{c.reply + write + "\n" + read, "Done."}, &seen)
 		ui := &decisionUI{}
+		if c.yes {
+			ui.recUI.answers = []PermissionAnswer{{Allow: true}}
+		}
 		a, root := newTestAgent(t, srv.URL, c.mode, ui, c.headless)
+		os.WriteFile(filepath.Join(root, "notes.txt"), []byte("NOTE-TEXT\n"), 0o644)
 		if err := a.Run(context.Background(), "make x"); err != nil {
 			t.Fatal(err)
 		}
 		srv.Close()
 		_, err := os.Stat(filepath.Join(root, "x.txt"))
-		got := fmt.Sprint(last(seen[1]).Content)
+		msgs := seen[1]
+		wrote, readOut := fmt.Sprint(msgs[len(msgs)-2].Content), fmt.Sprint(last(msgs).Content)
+		if !strings.Contains(readOut, "NOTE-TEXT") {
+			t.Fatalf("%v %q: the read did not run: %q", c.mode, c.reply, readOut)
+		}
 		if c.mode == permission.Full {
-			if err != nil || strings.Contains(got, typedQuestion) {
-				t.Fatalf("headless %v: the call runs: %v, %q", c.headless, err, got)
+			if err != nil || len(ui.asked) != 0 {
+				t.Fatalf("headless %v: the call runs unasked: %v, asked %d", c.headless, err, len(ui.asked))
 			}
 			continue
 		}
-		if err == nil || !strings.Contains(got, typedQuestion) {
-			t.Fatalf("the call ran, or the model is told %q", got)
+		if len(ui.asked) != 1 || ui.asked[0].Tool != "write_file" || ui.asked[0].Verdict.Reason != askFirstReason {
+			t.Fatalf("%q: asked %+v", c.reply, ui.asked)
+		}
+		switch {
+		case c.yes && err != nil:
+			t.Fatalf("approved, yet not written: %q", wrote)
+		case !c.yes && (err == nil || !strings.Contains(wrote, "The user declined this action.")):
+			t.Fatalf("%q: declined, yet %v, %q", c.reply, err, wrote)
 		}
 	}
-	if !strings.Contains(typedQuestion, "Put the question with ask_user, with its choices, or end your turn on it.") || strings.ContainsAny(typedQuestion, "—–") {
-		t.Fatal(typedQuestion)
+	if strings.ContainsAny(askFirstReason, "—–") {
+		t.Fatal(askFirstReason)
 	}
 }
 
-// ask_user in the same step is put to the user; the step's other calls
-// are not run.
+// ask_user in the same step is put to the user as it is; the step's other
+// calls wait for the user's approval, and one declined is not run.
 func TestQuestionInTheReplyStillAsks(t *testing.T) {
 	ask := call("ask_user", map[string]string{"question": "Which way?", "header": "Way", "options": `["A", "B"]`})
 	write := call("write_file", map[string]string{"file_path": "x.txt", "content": "x"})
@@ -87,14 +111,17 @@ func TestQuestionInTheReplyStillAsks(t *testing.T) {
 	if len(ui.questions) != 1 || ui.questions[0].Header != "Way" {
 		t.Fatalf("asked %+v", ui.questions)
 	}
+	if len(ui.asked) != 1 || ui.asked[0].Tool != "write_file" || ui.asked[0].Verdict.Reason != askFirstReason {
+		t.Fatalf("approvals asked %+v", ui.asked)
+	}
 	if _, err := os.Stat(filepath.Join(root, "x.txt")); err == nil {
-		t.Fatal("the write ran before the user answered")
+		t.Fatal("the write ran though the user declined it")
 	}
 	msgs := seen[1]
 	if got := fmt.Sprint(msgs[len(msgs)-2].Content); !strings.Contains(got, "The user answered: A") {
 		t.Fatalf("ask_user: %q", got)
 	}
-	if got := fmt.Sprint(last(msgs).Content); !strings.Contains(got, typedQuestion) {
+	if got := fmt.Sprint(last(msgs).Content); !strings.Contains(got, "The user declined this action.") {
 		t.Fatalf("write_file: %q", got)
 	}
 }
@@ -119,7 +146,7 @@ func TestSubagentQuestionInTheReplyRuns(t *testing.T) {
 	if len(seen) < 3 {
 		t.Fatalf("%d requests", len(seen))
 	}
-	if got := fmt.Sprint(last(seen[2]).Content); strings.Contains(got, typedQuestion) || !strings.Contains(got, "package parse") {
+	if got := fmt.Sprint(last(seen[2]).Content); !strings.Contains(got, "package parse") {
 		t.Fatalf("the subagent's read: %q", got)
 	}
 }

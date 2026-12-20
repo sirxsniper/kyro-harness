@@ -255,14 +255,7 @@ func antHas(l []string, s string) bool {
 func antTools(defs []ToolDef) []anthropic.ToolUnionParam {
 	var out []anthropic.ToolUnionParam
 	for _, d := range defs {
-		schema := d.Function.Parameters
-		if _, ok := schema["type"]; !ok {
-			s := map[string]any{"type": "object"}
-			for k, v := range schema {
-				s[k] = v
-			}
-			schema = s
-		}
+		schema, _ := wireParams(d.Function.Parameters)
 		raw, err := json.Marshal(schema)
 		if err != nil {
 			raw = []byte(`{"type":"object"}`)

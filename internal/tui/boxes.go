@@ -23,7 +23,8 @@ type permState struct {
 	reply  chan agent.PermissionAnswer
 	sel    int
 	typing bool
-	text   string
+	// reason is what Kyro should do instead, typed after No.
+	reason inputState
 	shown  time.Time // keys sooner than boxSettle after this were typed before it showed
 	taken  bool      // a key has reached the box: typing no longer holds it
 	full   bool      // ctrl+o: the preview is a window over every row of it
@@ -281,6 +282,9 @@ func (m *model) keyPermission(msg tea.KeyMsg) tea.Cmd {
 		}
 		return nil
 	case "pgup", "pgdown", "shift+up", "shift+down", "home", "end", "ctrl+home", "ctrl+end":
+		if p.typing && (k == "home" || k == "end") {
+			break // they move the cursor in the reason being typed
+		}
 		if p.full {
 			p.scroll(k)
 		}
@@ -289,16 +293,11 @@ func (m *model) keyPermission(msg tea.KeyMsg) tea.Cmd {
 	if p.typing {
 		switch msg.Type {
 		case tea.KeyEnter:
-			return m.answerPerm(agent.PermissionAnswer{Allow: false, Reason: p.text})
+			return m.answerPerm(agent.PermissionAnswer{Allow: false, Reason: p.reason.text})
 		case tea.KeyEsc:
 			p.typing = false
-		case tea.KeyBackspace:
-			if len(p.text) > 0 {
-				r := []rune(p.text)
-				p.text = string(r[:len(r)-1])
-			}
-		case tea.KeyRunes, tea.KeySpace:
-			p.text += string(msg.Runes)
+		default:
+			p.reason.key(msg)
 		}
 		return nil
 	}
@@ -956,12 +955,8 @@ func (m *model) permHint(width int, pos, widest string, moved ...string) []strin
 		return keepLast(dropHints(keys, width, pick, enter), width)
 	}
 	if p.typing {
-		t := p.text
-		if n := cells(t); n > width-4 {
-			t = "…" + lastCells(t, width-5)
-		}
 		keys := append(append(lead, "enter send"), moved...)
-		return []string{"", sAccent.Render("› ") + t + "█", sDim.Render(row(append(keys, "esc back"), "enter send"))}
+		return []string{"", sAccent.Render("› ") + p.reason.line(width-3), sDim.Render(row(append(keys, "esc back"), "enter send"))}
 	}
 	keys := append(lead, "↑↓ choose", pick, "enter confirm")
 	if p.cut && !p.full {

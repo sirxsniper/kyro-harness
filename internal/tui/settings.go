@@ -7,12 +7,16 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/signin"
 )
 
 // Every setting can be changed here; nobody has to open a settings file.
@@ -23,45 +27,230 @@ type funcMsg func(m *model) tea.Cmd
 // inputState is a one-line text question (server address, key, number…).
 // Its text is kept as it is drawn (drawableLine): a memory, a session's
 // title or what is pasted may hold escape sequences and control
-// characters, and what is saved is what was shown.
+// characters, and what is saved is what was shown. The cursor is kept as
+// the number of characters after it, so a field opens with the cursor at
+// the end of the text it starts with. A text that is offered (an address
+// filled in) shows as selected: what is typed or pasted first takes its
+// place, and any other key keeps it to edit.
 type inputState struct {
 	label, hint string
 	text        string
+	back        int // characters after the cursor
 	mask        bool
+	offered     bool
 	onSubmit    func(string) tea.Cmd
+	onCancel    func() tea.Cmd // Esc: what was waiting on the answer ends (nil for nothing)
+}
+
+// cursor is the cursor's place in the text, in characters.
+func (in *inputState) cursor() int {
+	n := utf8.RuneCountInString(in.text)
+	return n - min(max(in.back, 0), n)
+}
+
+// moveTo puts the cursor at character i of the text.
+func (in *inputState) moveTo(i int) {
+	n := utf8.RuneCountInString(in.text)
+	in.back = n - min(max(i, 0), n)
+}
+
+// insert puts s in at the cursor, as it is drawn on one line, and leaves
+// the cursor after it.
+func (in *inputState) insert(s string) {
+	rs, cur := []rune(in.text), in.cursor()
+	in.text = string(rs[:cur]) + drawableLine(s) + string(rs[cur:])
+	in.back = len(rs) - cur
+}
+
+// cut takes out the text between characters i and j, and leaves the
+// cursor where it was cut.
+func (in *inputState) cut(i, j int) {
+	rs := []rune(in.text)
+	i, j = min(max(i, 0), len(rs)), min(max(j, 0), len(rs))
+	if i > j {
+		i, j = j, i
+	}
+	in.text = string(rs[:i]) + string(rs[j:])
+	in.back = len(rs) - j
+}
+
+// wordBefore and wordAfter are where a word move takes the cursor: the
+// start of the word before it, or the end of the word after it. A key's
+// word breaks are not shown: its moves go to the start or the end.
+func (in *inputState) wordBefore() int {
+	if in.mask {
+		return 0
+	}
+	return wordLeft([]rune(in.text), in.cursor())
+}
+
+func (in *inputState) wordAfter() int {
+	if in.mask {
+		return utf8.RuneCountInString(in.text)
+	}
+	return wordRight([]rune(in.text), in.cursor())
+}
+
+// edit applies an editing key to the field and reports whether it was
+// one: the arrows, Home and End (ctrl+a, ctrl+e), a word at a time
+// (ctrl or alt with an arrow, alt+b, alt+f), Backspace and Delete, and
+// ctrl+u, ctrl+k, ctrl+w, alt+backspace and alt+d, which cut.
+func (in *inputState) edit(k string) bool {
+	cur := in.cursor()
+	switch k {
+	case "left", "ctrl+b":
+		in.moveTo(cur - 1)
+	case "right", "ctrl+f":
+		in.moveTo(cur + 1)
+	case "home", "ctrl+a":
+		in.moveTo(0)
+	case "end", "ctrl+e":
+		in.back = 0
+	case "ctrl+left", "alt+left", "alt+b":
+		in.moveTo(in.wordBefore())
+	case "ctrl+right", "alt+right", "alt+f":
+		in.moveTo(in.wordAfter())
+	case "backspace", "ctrl+h":
+		in.cut(cur-1, cur)
+	case "delete", "ctrl+d":
+		in.cut(cur, cur+1)
+	case "ctrl+u":
+		in.cut(0, cur)
+	case "ctrl+k":
+		in.cut(cur, utf8.RuneCountInString(in.text))
+	case "ctrl+w", "alt+backspace":
+		in.cut(in.wordBefore(), cur)
+	case "alt+d", "alt+delete":
+		in.cut(cur, in.wordAfter())
+	default:
+		return false
+	}
+	return true
+}
+
+// editWordRune reports whether r belongs to a word as text fields on
+// Windows and macOS read words when the cursor moves: letters, digits and
+// _. Anything else parts them, so an address or a path is many words.
+func editWordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+// wordLeft is the start of the word before rune offset cur.
+func wordLeft(rs []rune, cur int) int {
+	i := min(max(cur, 0), len(rs))
+	for i > 0 && !editWordRune(rs[i-1]) {
+		i--
+	}
+	for i > 0 && editWordRune(rs[i-1]) {
+		i--
+	}
+	return i
+}
+
+// wordRight is the end of the word after rune offset cur.
+func wordRight(rs []rune, cur int) int {
+	i := min(max(cur, 0), len(rs))
+	for i < len(rs) && !editWordRune(rs[i]) {
+		i++
+	}
+	for i < len(rs) && editWordRune(rs[i]) {
+		i++
+	}
+	return i
+}
+
+// key applies a key to the field: text goes in at the cursor, however it
+// came (a paste, letters typed, a space), and an editing key moves the
+// cursor or cuts (edit). Text typed or pasted over an offered text takes
+// its place.
+func (in *inputState) key(msg tea.KeyMsg) {
+	offered := in.offered
+	in.offered = false
+	put := func(s string) {
+		if offered {
+			in.text, in.back = "", 0
+		}
+		in.insert(s)
+	}
+	switch {
+	case msg.Paste, msg.Type == tea.KeyRunes && !msg.Alt:
+		// Text, however it came: letters that came together, such as
+		// "end", are never a key.
+		put(string(msg.Runes))
+	case in.edit(msg.String()):
+	case msg.Type == tea.KeySpace:
+		put(" ")
+	case msg.Type == tea.KeyRunes:
+		put(string(msg.Runes))
+	}
 }
 
 func (m *model) keyInput(msg tea.KeyMsg) tea.Cmd {
 	in := m.input
 	switch msg.Type {
 	case tea.KeyEnter:
-		m.input = nil
+		m.input, in.offered = nil, false
 		return in.onSubmit(strings.TrimSpace(in.text))
 	case tea.KeyEsc, tea.KeyCtrlC:
 		m.input = nil
-		return m.say("Cancelled.", "info")
-	case tea.KeyBackspace:
-		if r := []rune(in.text); len(r) > 0 {
-			in.text = string(r[:len(r)-1])
+		if in.onCancel != nil {
+			return tea.Batch(m.say("Cancelled.", "info"), in.onCancel())
 		}
-	case tea.KeyRunes, tea.KeySpace:
-		in.text += drawableLine(string(msg.Runes))
+		return m.say("Cancelled.", "info")
 	}
+	in.key(msg)
 	return nil
+}
+
+// fieldCursor draws the character under a field's cursor.
+var fieldCursor = lipgloss.NewStyle().Reverse(true)
+
+// line is the field's row as it is drawn: its text, or dots for a key,
+// with the cursor where it is (the character it is on in reverse, or a
+// block after the text), or all of it in reverse while it is offered.
+// When room is more than 0 and the row is wider, the part around the
+// cursor shows, with … where it is cut.
+func (in *inputState) line(room int) string {
+	rs := []rune(drawableLine(in.text))
+	cur := len(rs) - min(max(in.back, 0), len(rs))
+	if in.mask {
+		rs = []rune(strings.Repeat("•", len(rs)))
+	}
+	if in.offered {
+		s := string(rs)
+		if room > 0 && cells(s) > room {
+			s = "…" + lastCells(s, room-1)
+		}
+		return fieldCursor.Render(s)
+	}
+	before, at, after := string(rs[:cur]), "█", ""
+	if cur < len(rs) {
+		at, after = string(rs[cur]), string(rs[cur+1:])
+	}
+	if aw := cells(at); room > 0 && cells(before)+aw+cells(after) > room {
+		// The text before the cursor as far as it fits, else its end.
+		if cells(before)+aw < room {
+			after = cutTo(after, room-cells(before)-aw, "…")
+		} else {
+			tail := ""
+			if after != "" {
+				tail = "…"
+			}
+			before, after = "…"+lastCells(before, max(room-aw-1-cells(tail), 0)), tail
+		}
+	}
+	if cur < len(rs) {
+		at = fieldCursor.Render(at)
+	}
+	return before + at + after
 }
 
 func (m *model) viewInput() string {
 	in := m.input
-	shown := drawableLine(in.text)
-	if in.mask {
-		shown = strings.Repeat("•", len([]rune(shown)))
-	}
 	var b strings.Builder
 	b.WriteString(sBold.Render(drawable(in.label)) + "\n")
 	if in.hint != "" {
 		b.WriteString(sDim.Render(drawable(in.hint)) + "\n")
 	}
-	b.WriteString("\n" + sAccent.Render("› ") + shown + "█\n\n" + sDim.Render("enter save · esc cancel"))
+	b.WriteString("\n" + sAccent.Render("› ") + in.line(0) + "\n\n" + sDim.Render("enter save · esc cancel"))
 	return boxLook{border: cAccent, width: max(m.width-4, 36), padX: 2, padY: 1, margin: 1, from: 1}.draw(b.String())
 }
 
@@ -116,15 +305,15 @@ func (m *model) cmdConfig() tea.Cmd {
 		}
 	}
 	// The level this session sends (--effort, /effort) when none is saved,
-	// else the model's own.
+	// else "default" with the model's own, where its server says which.
 	effort := s.Effort
-	if effort == "" {
-		effort = "the model's default"
+	if effort == "" || effort == provider.DefaultEffort {
+		effort = provider.DefaultEffort
 		if m.a != nil {
 			if e := m.a.EffortActive(); e != "" {
 				effort = e + " (not saved)"
-			} else if d := m.a.DefaultEffort(); d != "" {
-				effort += " (" + d + ")"
+			} else {
+				effort = m.a.EffortShown()
 			}
 		}
 	}
@@ -554,6 +743,9 @@ func (m *model) configServers() tea.Cmd {
 		} else if held != "" {
 			acct = "no key: $" + held + " is not sent in plain text here"
 		}
+		if st := signin.Status(p.Name); st != "" && p.Preset == kyroPreset && p.KeyName == "" && p.KeyEnv == "" {
+			acct = st
+		}
 		items = append(items, pickItem{p.Name, p.BaseURL + " · " + acct, p.Name})
 	}
 	items = append(items, pickItem{"Add a server", "Kyro, a cloud provider, an open-source server or any address", ""})
@@ -563,12 +755,18 @@ func (m *model) configServers() tea.Cmd {
 			return m.addServer()
 		}
 		p, _ := s.Provider(name)
-		m.pick = &picker{title: drawableLine(p.Name) + " · " + drawableLine(p.BaseURL), items: []pickItem{
+		acts := []pickItem{
 			{"Test the connection", "", "test"}, {"Set or change the key", "", "key"}, {"Change the address", "", "addr"}, {"Remove this server", "", "remove"},
-		}, onPick: func(act pickItem) tea.Cmd {
+		}
+		if p.Preset == kyroPreset {
+			acts = kyroActions(p) // sign in with the account, or a key
+		}
+		m.pick = &picker{title: drawableLine(p.Name) + " · " + drawableLine(p.BaseURL), items: acts, labelMax: 46, onPick: func(act pickItem) tea.Cmd {
 			switch act.Value.(string) {
 			case "test":
 				return m.cmdConnect()
+			case "signin", "usekey", "signout":
+				return m.kyroAction(act.Value.(string), p)
 			case "key":
 				m.input = &inputState{label: "Key for " + p.Name, hint: "Leave empty for none. Stored in " + config.KeyStore() + ".", mask: true, onSubmit: func(v string) tea.Cmd {
 					if v == "" {
@@ -612,8 +810,19 @@ func (m *model) configServers() tea.Cmd {
 					if dropped {
 						said += " The key it had is not sent to the new address; set one under \"Set or change the key\"."
 					}
+					var tell tea.Cmd
+					if !signin.SameConsole(was, p.BaseURL) {
+						t, err := signin.Drop(p.Name)
+						if t != nil {
+							said += " The Kyro sign-in it had is not sent to the new address; sign in again."
+							tell = tellConsole(t)
+						}
+						if err != nil {
+							said += " " + err.Error()
+						}
+					}
 					s.UpsertProvider(p)
-					return tea.Batch(m.save(), m.say(said, "ok"))
+					return tea.Batch(m.save(), m.say(said, "ok"), tell)
 				}}
 			case "remove":
 				if s.Model.Provider == p.Name {
@@ -623,7 +832,16 @@ func (m *model) configServers() tea.Cmd {
 				if p.KeyName != "" {
 					config.DeleteKey(p.KeyName)
 				}
-				return tea.Batch(m.save(), m.say("Removed "+p.Name+".", "ok"))
+				var tell tea.Cmd
+				said := "Removed " + p.Name + "."
+				t, err := signin.Drop(p.Name)
+				if t != nil {
+					tell = tellConsole(t) // its sign-in ends, on the console too
+				}
+				if err != nil {
+					said += " " + err.Error()
+				}
+				return tea.Batch(m.save(), m.say(said, "ok"), tell)
 			}
 			return nil
 		}}

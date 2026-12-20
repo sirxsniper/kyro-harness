@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -68,6 +69,27 @@ func (m *model) setInput(rs []rune, cur int) {
 	m.ta.SetCursor(col)
 	// The textarea scrolls only to keep the cursor in view, and only over
 	// the rows it last drew: draw them first.
+	_ = m.ta.View()
+	m.ta, _ = m.ta.Update(nil)
+}
+
+// cursorTo moves the input's cursor to rune offset to by the textarea's
+// own moves, so the box scrolls as it does for the arrows: a step over
+// each line end between, then straight to the column.
+func (m *model) cursorTo(to int) {
+	rs := []rune(m.ta.Value())
+	to = min(max(to, 0), len(rs))
+	before := string(rs[:to])
+	row := strings.Count(before, "\n")
+	for i := 0; m.ta.Line() > row && i <= len(rs); i++ {
+		m.ta.CursorStart()
+		m.ta, _ = m.ta.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	}
+	for i := 0; m.ta.Line() < row && i <= len(rs); i++ {
+		m.ta.CursorEnd()
+		m.ta, _ = m.ta.Update(tea.KeyMsg{Type: tea.KeyRight})
+	}
+	m.ta.SetCursor(len([]rune(before[strings.LastIndexByte(before, '\n')+1:])))
 	_ = m.ta.View()
 	m.ta, _ = m.ta.Update(nil)
 }
@@ -309,9 +331,20 @@ func (m *model) pasteImage() tea.Cmd {
 				return m.pasteText(text)
 			}
 			if errors.Is(err, errNoImage) {
-				return m.say("No image found on the clipboard.", "info")
+				return m.say(emptyClipboard(os.Getenv), "info")
 			}
 			return m.say(err.Error(), "warn")
 		})
 	}
+}
+
+// emptyClipboard says that the clipboard held nothing to paste. Over SSH
+// the clipboard Kyro reads is the one of the machine it runs on, never the
+// one of the computer in front of you, so it says what works instead.
+func emptyClipboard(getenv func(string) string) string {
+	s := "No picture or text found on the clipboard."
+	if getenv("SSH_CONNECTION") != "" || getenv("SSH_TTY") != "" {
+		s += " Over SSH Kyro reads the clipboard of the machine it runs on, not yours: save the screenshot and give Kyro its path, or run Kyro on your own computer."
+	}
+	return s
 }

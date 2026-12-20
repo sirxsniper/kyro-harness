@@ -275,6 +275,10 @@ type model struct {
 
 	// The mouse and links (selection.go, links.go)
 	jobAddrs jobAddrs // the addresses running jobs said they answer at
+
+	// The server whose model is connected again once the turn ends (see
+	// reconnect in signin.go).
+	reconnectAfter string
 }
 
 // placeholder is what the empty input box says when there is no suggestion.
@@ -571,7 +575,7 @@ func (m *model) header(w int) string {
 			modelLine += sDim.Render(" · " + kTokens(mm.Info.Context) + " context")
 		}
 	}
-	info := []string{sBold.Render("Kyro Harness") + "  " + sDim.Render(m.o.Version), modelLine, shown + sDim.Render(" · "+modeName)}
+	info := []string{sBold.Render("Kyro Code") + "  " + sDim.Render(m.o.Version), modelLine, shown + sDim.Render(" · "+modeName)}
 	tips := sDim.Render("/ commands · @ files · ! shell · shift+tab mode · esc stop · esc esc rewind")
 	if m.o.Resumed {
 		tips = sDim.Render("Reopened the last session · ") + tips
@@ -807,6 +811,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.idleEnded = m.idleCompact
 		cmds := []tea.Cmd{m.streamFlush()}
 		m.endRun()
+		if srv := m.reconnectAfter; srv != "" {
+			m.reconnectAfter = ""
+			cmds = append(cmds, m.reconnect(srv))
+		}
 		if sayStopped {
 			cmds = append(cmds, m.say("Stopped. Tell Kyro what to do differently.", "warn"))
 		} else if msg.err != nil && !stopped {

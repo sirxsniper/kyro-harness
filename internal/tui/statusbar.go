@@ -476,12 +476,8 @@ func (m *model) statusBar() string {
 	if s.TTFT > 0 {
 		l2 = append(l2, sDim.Render("first token ")+sWhite.Render(fmt.Sprintf("%.1f s", s.TTFT)))
 	}
-	switch e, d := m.a.EffortActive(), m.a.DefaultEffort(); {
-	case says.effort: // the header shows it
-	case e != "":
+	if e := m.effortShown(); !says.effort && m.a.HasModel() && e != "" { // else the header shows it
 		l2 = append(l2, sDim.Render("reasoning "+e))
-	case m.a.HasModel() && d != "":
-		l2 = append(l2, sDim.Render("reasoning "+d))
 	}
 	for _, l := range m.loaded() {
 		l2 = append(l2, sDim.Render(l))

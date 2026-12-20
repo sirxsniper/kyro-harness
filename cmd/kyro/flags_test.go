@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
 func TestParseFlags(t *testing.T) {
@@ -83,21 +84,21 @@ func TestEffortFlagIsNotSaved(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := effortFor(s, "low")
-	if err != nil || got != "low" || s.Effort != "xhigh" {
+	if err != nil || got != "low" || s.Effort != provider.DefaultEffort {
 		t.Fatalf("effort %q (%v); settings now say %q", got, err, s.Effort)
 	}
 	s.Mode = "auto"
 	if err := s.Save(); err != nil {
 		t.Fatal(err)
 	}
-	if again, _ := config.Load(); again.Effort != "xhigh" {
+	if again, _ := config.Load(); again.Effort != provider.DefaultEffort {
 		t.Fatalf("the flag was saved: %q", again.Effort)
 	}
-	if got, _ := effortFor(s, ""); got != "xhigh" {
+	if got, _ := effortFor(s, ""); got != provider.DefaultEffort {
 		t.Fatalf("without the flag: %q", got)
 	}
-	if _, err := effortFor(s, "huge"); err == nil {
-		t.Fatal("an unknown level is refused")
+	if _, err := effortFor(s, "huge level"); err == nil {
+		t.Fatal("a malformed level is refused")
 	}
 }
 

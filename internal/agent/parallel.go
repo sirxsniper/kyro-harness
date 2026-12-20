@@ -81,23 +81,41 @@ func cardMargin(w int) int { return min(4096, w/32) }
 
 // replyCap is the max_tokens of a request on the main model whose prompt
 // is about prompt tokens, in the window the conversation works in
-// (replyCapFor).
+// (replyCapFor). On a Kyro console the reply gets the rest of the context,
+// unless the user's context limit is smaller than the model's window: then
+// it gets the room the prompt leaves in that limit, less a margin.
 func (a *Agent) replyCap(prompt int) int {
 	a.mu.Lock()
 	m := a.cfg.Main
-	w := windowOf(a.reportedLocked(), a.limitLocked())
+	reported := a.reportedLocked()
+	w := windowOf(reported, a.limitLocked())
+	limited := a.cfg.ContextLimit > 0 && (reported <= 0 || a.cfg.ContextLimit < reported)
 	a.mu.Unlock()
+	if limited && m.Client.ConsolePreset() {
+		return max(w-prompt-cardMargin(w), cardReplyRoom(w))
+	}
 	return replyCapFor(m, w, prompt)
 }
 
 // replyCapFor is the max_tokens of a request on m whose prompt is about
-// prompt tokens, in a window of w. On a model whose window comes from its
-// card it is the room the prompt leaves in the window, less a margin,
-// never more than the largest reply the card allows nor less than
-// cardReplyRoom: a console's card gives the whole context as its largest
-// reply, so asking for that would always pass the window. Any other
-// model's is the largest reply its server reports (0: none sent).
+// prompt tokens, in a window of w: on a Kyro console
+// provider.RestOfContext, the rest of the context (the console lowers it
+// itself near a weekly limit), else roomFor.
 func replyCapFor(m Model, w, prompt int) int {
+	if m.Client.ConsolePreset() {
+		return provider.RestOfContext
+	}
+	return roomFor(m, w, prompt)
+}
+
+// roomFor is the max_tokens of a request on m whose prompt is about prompt
+// tokens, in a window of w. On a model whose window comes from its card it
+// is the room the prompt leaves in the window, less a margin, never more
+// than the largest reply the card allows nor less than cardReplyRoom: a
+// console's card gives the whole context as its largest reply, so asking
+// for that would always pass the window. Any other model's is the largest
+// reply its server reports (0: none sent).
+func roomFor(m Model, w, prompt int) int {
 	if cardWindow(m) == 0 {
 		return m.Info.MaxOutput
 	}

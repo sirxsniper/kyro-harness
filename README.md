@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/banner.png" alt="[K]yro Harness" width="720">
+  <img src="docs/brand/banner.svg" alt="Kyro Code: the terminal coding agent for any model" width="720">
 </p>
 
 <p align="center">
@@ -147,7 +147,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `approve_plan` | Shows you a plan file to approve and asks what comes next: build it with a workflow, build it now, or keep it for later. Your choice holds until your next message: no workflow starts for a plan you kept or chose to build now. Esc closes it without a choice, and nothing is built. Kyro records the approval itself; a plan changed afterwards needs approving again. | helper |
 | `agent` | Hands a task to a subagent with a clean context: a reviewer, a critic, an explorer, or a builder that makes a workflow's build or fix step. It can work in the background while Kyro carries on. | helper |
 | `jobs` | Lists the background jobs and agents, reads a job's latest output or an agent's report, waits for one, or stops it. | helper |
-| `ask_user` | Asks you one question when the code cannot decide: up to four choices, each with what it means and the recommended one marked, or your own answer in words. With you there to answer, a reply whose last line is a question waits for you: the other calls in that step do not run. | helper |
+| `ask_user` | Asks you one question when the code cannot decide: up to four choices, each with what it means and the recommended one marked, or your own answer in words. With you there to answer, a reply whose last line is a question waits for you: the other calls in that step that change something run only with your approval. | helper |
 | `session_search` | Finds words in this project's earlier sessions, when you refer to earlier work. | helper |
 | `save_memory` | Remembers one fact about the project or you for later sessions, or changes or forgets one by its id. Every save, change and deletion shows in the conversation. | helper |
 | `skill` | Loads a skill's instructions when a task needs them (when skills are installed). | helper |
@@ -155,6 +155,8 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `server__tool` | Every tool of every connected MCP server. Tools the server marks read-only never ask; the others ask, in Auto too. | MCP |
 
 Calls that only look and need no approval run side by side, up to four at once ([docs/side-by-side.md](docs/side-by-side.md)); `grep_search` also takes plain text, a case choice and lines around each hit ([docs/search.md](docs/search.md)).
+
+Every call of a reply runs or is answered, each result in the order of the calls, the same way for every model ([docs/tools.md](docs/tools.md)).
 
 ## Commands
 
@@ -218,7 +220,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `shift+tab` | Cycles Ask → Auto → Bypass. |
 | `@` | Attaches a file: text up to 200 KB, pictures as images. `@main.go#20-45` attaches only those lines. |
 | `!command` | Runs a shell command yourself; Kyro sees the command and its output. `!!command` keeps the output from Kyro. |
-| `ctrl+v` | Attaches a picture from the clipboard (macOS and Linux). Dropping a picture on the terminal works everywhere. |
+| `ctrl+v` (and `alt+v` on Windows) | Attaches a picture from the clipboard, such as a screenshot; with no picture there, pastes the clipboard's text. In Windows Terminal press `alt+v`, as the terminal keeps ctrl+v for its own paste. Dropping a picture on the terminal works everywhere. Over SSH, see [Pasting a screenshot](docs/install.md#pasting-a-screenshot). |
 | `esc` | Stops Kyro. |
 | `esc esc` | Goes back to before an earlier message. |
 | `ctrl+t` | Shows the last thinking in full. |
@@ -230,10 +232,11 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `ctrl+c` | Clears what you typed; twice on an empty box quits. `ctrl+d` on an empty box quits too. |
 | `ctrl+z`, `ctrl+]`, `ctrl+y` | Undo and redo in the message box, and put back what `ctrl+k`, `ctrl+u` or `ctrl+w` cut. See [docs/message-box-undo.md](docs/message-box-undo.md). |
 | `→` | On an empty box, writes in the suggested next message. |
+| `←` `→`, `home` `end` | Move the cursor in the message, in the reason you give when you say no, and in the one-line fields (a server's address, a key, `kyro setup`'s questions); `ctrl+a` and `ctrl+e` go to the line's start and end too. `ctrl+←` `ctrl+→` (or `alt+←` `alt+→`, `alt+b` `alt+f`) move a word at a time, and a word stops at punctuation, so an address moves part by part. `delete` deletes forward. |
 
 ## The screen
 
-Kyro fills the window in three parts. The **header** stays at the top: the logo, Kyro's version, the model and how much context it has, the folder, the mode and the session's name on the left; the machine on the right, live: the processor with its load, the memory in use, and the GPU with its memory and load when there is an NVIDIA one (`nvidia-smi`), or the machine's name and system. The **conversation** scrolls in the middle, with a scrollbar and a marker when there is more below: the mouse wheel, PgUp and PgDn, Shift+↑ and Shift+↓, Ctrl+Home and Ctrl+End. Sending a message goes back to the end. The **input** and the status bar stay at the bottom, with what Kyro is doing just above them. A window 118 columns wide or more has a **sidebar** on the right: the workflow and its steps, the task list, the agents and jobs running, and always the session (how full the context is, the turns and the tokens used, subagents included, the speed), the files this session changed with their lines added and removed, the git branch with what is not committed, and a tip. Narrower windows keep the task list and the workflow above the input. Code in replies is drawn in Kyro's cyan. Short or narrow windows get a one-line header. In the full window the mouse is Kyro's: drag to select and copy, click a link to open it ([docs/mouse.md](docs/mouse.md)). `/settings` → Screen layout switches to **Classic**, where the conversation goes into the terminal's own scrollback, at once.
+Kyro fills the window in three parts. The **header** stays at the top: the logo, Kyro's version, the model and how much context it has, the folder, the mode and the session's name on the left; the machine on the right, live: the processor with its load, the memory in use, and the GPU with its memory and load when there is an NVIDIA one (`nvidia-smi`), or the machine's name and system. The **conversation** scrolls in the middle, with a scrollbar and a marker when there is more below: the mouse wheel, PgUp and PgDn, Shift+↑ and Shift+↓, Ctrl+Home and Ctrl+End. Sending a message goes back to the end. The **input** and the status bar stay at the bottom, with what Kyro is doing just above them. A window 118 columns wide or more has a **sidebar** on the right: the workflow and its steps, the task list, the agents and jobs running, and always the session (how full the context is, the turns and the tokens used, subagents included, the speed), the files this session changed with their lines added and removed, the git branch with what is not committed, and a tip. Narrower windows keep the task list and the workflow above the input. Code in replies is drawn in Kyro's cyan. Short or narrow windows get a one-line header. In the full window the mouse is Kyro's: drag to select and copy, click a link to open it, click in the message to put the cursor there ([docs/mouse.md](docs/mouse.md)). `/settings` → Screen layout switches to **Classic**, where the conversation goes into the terminal's own scrollback, at once.
 
 `/compact` (and compacting when the context fills up or the session is idle) shows a progress bar that follows the work: reading the conversation (the server's cache answers most of it), thinking, then writing the summary, its tokens counted as they arrive. It reaches 100% only when the compacted conversation is in place; Esc stops it and changes nothing.
 
@@ -308,7 +311,7 @@ Click, arrow keys or Tab choose, Enter folds the phases, `s` twice stops the cho
 
 `/connect` (or /settings → Servers and keys → Add a server) offers:
 
-- **Kyro:** your Kyro console, by its address and an API key.
+- **Kyro:** your Kyro console, by its address (`https://kyro.skynest.uk/v1` is filled in, to keep or change): sign in with your Kyro account (recommended) or use an API key; `kyro login` and `kyro logout` do the same from the command line ([docs/console.md](docs/console.md#sign-in)).
 - **A cloud provider:** OpenAI, Anthropic, Google Gemini, xAI, DeepSeek, Mistral, Qwen (Alibaba Cloud), Moonshot (Kimi), Z.ai (GLM), MiniMax, OpenRouter, Groq, Cerebras, Together AI, Fireworks AI, DeepInfra, Hugging Face, NVIDIA NIM, SambaNova and Nebius. The address is filled in; when the provider's usual key variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …) is set, Kyro uses it and keeps no copy. Anthropic is reached through its own Messages API, with adaptive thinking, prompt caching and its signed reasoning kept across calls ([docs/anthropic.md](docs/anthropic.md)); the others through the OpenAI chat completions API.
 - **An open-source server,** on this computer or another one: llama.cpp, Ollama, LM Studio, vLLM, SGLang, LocalAI, Jan, KoboldCpp, text-generation-webui, TabbyAPI, Text Generation Inference, llamafile and MLX LM. Type `localhost`, an IP or a name: the server's usual port and `/v1` are added.
 - **Any server by address:** an IP and port or a URL, with a key if it needs one. An address on `api.anthropic.com` is connected as Anthropic, always over https: its key is needed, and `ANTHROPIC_API_KEY` is used when set. A key from the environment is never sent in plain text to a host off your local network: for such an address Kyro asks for the key. That holds at every call, not only when you connect: a server saved by an earlier version to read its key from the environment at such an address gets the key you set for it under Servers and keys, or none, and `/connect` says why. An address written as a number (`134744072`, `0x08080808`) counts as the IP address your system reads it as. A server whose address you change under Servers and keys is reached as one added at the new address would be: moved off `api.anthropic.com`, through the OpenAI chat completions API; moved onto it, as Anthropic.

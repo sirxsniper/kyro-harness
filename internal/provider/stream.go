@@ -145,10 +145,24 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 		}
 	}
 	body := wireReq{
-		Model: r.Model, Messages: msgs, Tools: r.Tools, Stream: true,
+		Model: r.Model, Messages: msgs, Tools: WireTools(r.Tools), Stream: true,
 		StreamOptions: map[string]any{"include_usage": true},
-		MaxTokens:     r.MaxTokens, Effort: r.Effort,
-		Temperature: r.Temperature, TopP: r.TopP, TopK: r.TopK, MinP: r.MinP,
+		Effort:        r.Effort,
+		Temperature:   r.Temperature, TopP: r.TopP, TopK: r.TopK, MinP: r.MinP,
+	}
+	if len(body.Tools) > 0 {
+		// The model decides whether to call and how many calls to make:
+		// Kyro never forces one, nor limits a reply to one.
+		body.ToolChoice = "auto"
+	}
+	switch {
+	case c.ConsolePreset():
+		body.MaxCompletion = r.MaxTokens
+		if body.MaxCompletion == 0 {
+			body.MaxCompletion = RestOfContext
+		}
+	case r.MaxTokens > 0:
+		body.MaxTokens = r.MaxTokens
 	}
 	buf, err := json.Marshal(body)
 	if err != nil {
@@ -245,6 +259,21 @@ func (c *Client) stream(ctx context.Context, r Request, onDelta func(Delta)) (*R
 	return c.finish(st, r), nil
 }
 
+// RestOfContext is a reply cap (Request.MaxTokens) that leaves the reply
+// the rest of the context: a Kyro console reads max_completion_tokens -1 so,
+// and lowers it itself near a weekly limit.
+const RestOfContext = -1
+
+// ConsolePreset reports a client of a server added as a Kyro console
+// (KyroPreset).
+func (c *Client) ConsolePreset() bool {
+	return c != nil && c.Kind != KindAnthropic && c.Preset == KyroPreset
+}
+
+// DefaultEffort is the reasoning level of a user who picked none: no
+// reasoning_effort is sent, and the server's default for the model applies.
+const DefaultEffort = "default"
+
 // wireFields are the fields of a chat request Kyro sets itself.
 var wireFields = func() map[string]bool {
 	out := map[string]bool{}
@@ -256,15 +285,22 @@ var wireFields = func() map[string]bool {
 	return out
 }()
 
+// neverToggled are fields a server's toggle never sends: one that limits
+// a reply to one call, or a grammar or format of its own beside the tools.
+var neverToggled = map[string]bool{
+	"parallel_tool_calls": true, "response_format": true, "grammar": true, "json_schema": true, "guided_json": true,
+}
+
 // withToggles adds the toggles to a request's JSON body, each a true or a
-// false; a field Kyro sets itself is never changed.
+// false; a field Kyro sets itself, and one of neverToggled, is never sent
+// from them.
 func withToggles(buf []byte, toggles map[string]bool) []byte {
 	if len(toggles) == 0 || len(buf) < 2 || buf[len(buf)-1] != '}' {
 		return buf
 	}
 	fields := make([]string, 0, len(toggles))
 	for f := range toggles {
-		if f != "" && !wireFields[f] {
+		if f != "" && !wireFields[f] && !neverToggled[f] {
 			fields = append(fields, f)
 		}
 	}
@@ -649,14 +685,9 @@ func (c *Client) finish(st *streamState, r Request) *Result {
 		res.Reasoning = strings.TrimSpace(res.Reasoning + "\n" + tail)
 		res.Content = rest
 	}
-	// Calls the model wrote at the end of its reasoning come first: it
-	// meant them before anything it sent after.
-	var thought []ToolCall
-	if len(r.Tools) > 0 {
-		if tc, rest := trailingCalls(res.Reasoning, SchemaTypes(r.Tools)); len(tc) > 0 {
-			thought, res.Reasoning = tc, rest
-		}
-	}
+	// The reply's tool_calls are its calls, every index in order, as they
+	// came: an id is made up only where the server sent none, and empty
+	// arguments read as {}.
 	idx := make([]int, 0, len(st.calls))
 	for i := range st.calls {
 		idx = append(idx, i)
@@ -668,16 +699,32 @@ func (c *Client) finish(st *streamState, r Request) *Result {
 		if id == "" {
 			id = fmt.Sprintf("call_%d_%d", time.Now().UnixNano()%1e6, n)
 		}
-		args := strings.TrimSpace(p.args.String())
-		if args == "" {
+		args := p.args.String()
+		if strings.TrimSpace(args) == "" {
 			args = "{}"
 		}
 		res.ToolCalls = append(res.ToolCalls, ToolCall{ID: id, Type: "function", Function: FuncCall{Name: p.name, Arguments: args}})
 	}
-	if len(res.ToolCalls) == 0 {
-		if tc, rest := ParseTextToolCalls(res.Content, SchemaTypes(r.Tools)); len(tc) > 0 {
-			res.ToolCalls, res.Content, res.TextToolCall = tc, rest, true
+	if len(res.ToolCalls) > 0 {
+		return res // nothing is read from the text or the reasoning of a reply with calls
+	}
+	if c.ConsolePreset() {
+		// A Kyro console's engine returns every call it read as a call: a
+		// call written in the words or the thinking is only words there,
+		// shown as it came and never run.
+		return res
+	}
+	// A reply with no tool_calls may have its calls written as text, the
+	// same for every model: in its words, or ending its reasoning, which
+	// the model meant before anything it wrote after.
+	var thought []ToolCall
+	if len(r.Tools) > 0 {
+		if tc, rest := trailingCalls(res.Reasoning, SchemaTypes(r.Tools)); len(tc) > 0 {
+			thought, res.Reasoning = tc, rest
 		}
+	}
+	if tc, rest := ParseTextToolCalls(res.Content, SchemaTypes(r.Tools)); len(tc) > 0 {
+		res.ToolCalls, res.Content, res.TextToolCall = tc, rest, true
 	}
 	if len(thought) > 0 {
 		seen := map[string]bool{}
@@ -685,7 +732,7 @@ func (c *Client) finish(st *streamState, r Request) *Result {
 			seen[c.Function.Name+"\x00"+canonJSON(c.Function.Arguments)] = true
 		}
 		all := thought
-		for _, c := range res.ToolCalls { // the same call sent both ways runs once
+		for _, c := range res.ToolCalls { // the same call written both ways runs once
 			if !seen[c.Function.Name+"\x00"+canonJSON(c.Function.Arguments)] {
 				all = append(all, c)
 			}

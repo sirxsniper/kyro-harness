@@ -14,7 +14,8 @@ import (
 // it. Letting go copies what was selected as plain text, the way /copy
 // does. Held past the top or the bottom of the conversation, the drag
 // scrolls it. The scrollbar takes a click (the view jumps there) and a
-// drag. A click that does not move opens the link under it.
+// drag. A click that does not move opens the link under it. A click in the
+// message puts its cursor there.
 
 // selPoint is a cell of the conversation: a line of it as rendered and a
 // column.
@@ -101,6 +102,10 @@ func (m *model) mouseDown(x, y int) tea.Cmd {
 		s.pressed = false
 		return m.clickChip(x, y)
 	}
+	if m.clickMessage(x, y) {
+		s.pressed = false // a drag from here selects nothing
+		return m.refreshMention()
+	}
 	row := y - fv.midTop
 	if len(fv.view) == 0 || row < 0 || row >= fv.shown {
 		return nil
@@ -119,6 +124,62 @@ func (m *model) mouseDown(x, y int) tea.Cmd {
 		s.to, s.pass = s.from, m.cv.pass
 	}
 	return nil
+}
+
+// clickMessage puts the message's cursor where x, y is, when that is in
+// its text as last drawn, and reports whether it was: on the character
+// clicked, at the row's end past it, at its start on the "› ".
+func (m *model) clickMessage(x, y int) bool {
+	fv := &m.fv
+	row := y - (m.height - fv.msgUp)
+	if fv.msgRows == 0 || row < 0 || row >= fv.msgRows || x < fv.msgX || x >= fv.msgX+fv.msgW {
+		return false
+	}
+	col := x - fv.msgX
+	if row == 0 {
+		col -= cells("› ")
+	}
+	cur := m.viewCursorRow()
+	for ; cur < row; cur++ {
+		m.ta.CursorDown()
+	}
+	for ; cur > row; cur-- {
+		m.ta.CursorUp()
+	}
+	// The clicked row of its line: a row the line wraps after ends on the
+	// space it wraps at; the line's last row, after its last character.
+	li := m.ta.LineInfo()
+	line := []rune(strings.Split(m.ta.Value(), "\n")[m.ta.Line()])
+	end := min(li.StartColumn+li.Width, len(line))
+	if li.RowOffset+1 < li.Height {
+		end = li.StartColumn + li.Width - 1
+	}
+	at, used := li.StartColumn, 0
+	for at < end && used+cells(string(line[at])) <= col {
+		used += cells(string(line[at]))
+		at++
+	}
+	m.ta.SetCursor(at)
+	_ = m.ta.View()
+	m.ta, _ = m.ta.Update(nil)
+	return true
+}
+
+// cursorMark marks the cursor in a copy of the message's view; it takes no
+// cell, so the copy wraps and scrolls as the box does.
+const cursorMark = "\x1b]kyro-cursor\x07"
+
+// viewCursorRow is the row of the message's view the cursor is on.
+func (m *model) viewCursorRow() int {
+	c := m.ta
+	c.Cursor.Blink = false
+	c.Cursor.Style = lipgloss.NewStyle().Transform(func(s string) string { return cursorMark + s })
+	for i, r := range strings.Split(c.View(), "\n") {
+		if strings.Contains(r, cursorMark) {
+			return i
+		}
+	}
+	return 0
 }
 
 // mouseUp ends a drag or a click: a selection is copied; a click that did

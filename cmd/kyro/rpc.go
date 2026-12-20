@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -405,6 +404,9 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 			var out []map[string]string
 			for _, m := range a.Messages() {
 				t := strings.TrimSpace(session.StripNotes(session.FlatText(m.Content)))
+				if m.Role == "assistant" {
+					t = agent.ShownReply(t)
+				}
 				if (m.Role == "user" || m.Role == "assistant") && t != "" {
 					out = append(out, map[string]string{"role": m.Role, "text": t})
 				}
@@ -414,7 +416,7 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 			st := a.Stats()
 			ui.send(map[string]any{"type": "state", "model": st.Model, "context_used": st.CtxUsed, "context_max": st.CtxMax,
 				"running": running(), "mode": a.Mode().String(), "checks": checksWord(a.State().Unverified(), !a.HasChecks()),
-				"effort": cmp.Or(a.EffortActive(), "default")})
+				"effort": a.EffortShown()})
 		default:
 			ui.send(map[string]any{"type": "error", "error": "unknown command " + c.Type})
 		}

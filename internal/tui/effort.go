@@ -1,9 +1,13 @@
 package tui
 
 import (
+	"cmp"
+	"slices"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
 // effortWords describes each reasoning level in the pickers.
@@ -13,24 +17,25 @@ var effortWords = map[string]string{
 	"xhigh": "thinks deeply, best quality", "max": "thinks the longest",
 }
 
-// effortItems lists the levels the connected model accepts, least first; with
-// no model, or one that reports none, the common levels.
+// effortItems lists Default first, the server's own level for the model,
+// then the levels the connected model lists itself, least first. A model
+// that lists none, or no model, has Default alone.
 func (m *model) effortItems() []pickItem {
-	levels := []string{"none", "low", "medium", "high", "xhigh", "max"}
-	if m.a.HasModel() && len(m.a.EffortLevels()) > 0 {
-		levels = m.a.EffortLevels()
-	}
-	def := ""
+	label, detail := "Default", "the server's own default for the model, no level sent"
 	if m.a.HasModel() {
-		def = m.a.DefaultEffort()
-	}
-	var items []pickItem
-	for _, l := range levels {
-		d := effortWords[l]
-		if l == def {
-			d += " · server default"
+		if d := m.a.DefaultEffort(); d != "" {
+			label += " (" + d + ")"
 		}
-		items = append(items, pickItem{l, d, l})
+		if len(m.a.EffortLevels()) == 0 {
+			detail = "this model lists no levels: the server's own default applies"
+		}
+	}
+	items := []pickItem{{label, detail, provider.DefaultEffort}}
+	if !m.a.HasModel() {
+		return items
+	}
+	for _, l := range m.a.EffortLevels() {
+		items = append(items, pickItem{l, effortWords[l], l})
 	}
 	return items
 }
@@ -43,19 +48,18 @@ func (m *model) effortNames() []string {
 	return out
 }
 
-// effortNote says which level is set and which one the model gets.
+// effortNote says which level is set, and so what the model gets.
 func (m *model) effortNote() string {
-	want := m.a.Effort()
-	sent := m.a.EffortActive()
+	shown, sent := m.a.EffortShown(), m.a.EffortActive()
 	switch {
 	case !m.a.HasModel():
-		return "Reasoning effort: " + want + " (applies once a model is connected)."
-	case len(m.a.EffortLevels()) == 0:
-		return "Reasoning effort: " + want + ". This server does not report reasoning levels, so its own default applies."
-	case sent != want && !(want == "off" && sent == "none"):
-		return "Reasoning effort: " + want + ". This model has no " + want + " level, so " + sent + " is sent."
+		return "Reasoning effort: " + shown + " (applies once a model is connected)."
+	case sent == "":
+		return "Reasoning effort: " + shown + ". No level is sent, so the server's own default for this model applies."
+	case !slices.Contains(m.a.EffortLevels(), sent):
+		return "Reasoning effort: " + sent + ", sent as picked, though this model does not list it."
 	}
-	return "Reasoning effort: " + want + "."
+	return "Reasoning effort: " + sent + "."
 }
 
 // setEffort sets the session's reasoning level and gives the line that says
@@ -90,14 +94,11 @@ func (m *model) effortPicker(save bool) tea.Cmd {
 		if !save {
 			return tea.Batch(m.say(line, "ok"), m.waveOn())
 		}
-		m.o.Settings.Effort = e
+		m.o.Settings.PickEffort(e)
 		return tea.Batch(m.save(), m.say(line, "ok"), m.back(), m.waveOn())
 	}}
-	// Open on the level in use, so a reflex Enter keeps it: the level set,
-	// or the one the model gets when it has no such level.
-	m.pick.markCurrent(func(it pickItem) bool { return it.Value == m.a.Effort() })
-	if m.pick.cur == 0 {
-		m.pick.markCurrent(func(it pickItem) bool { return it.Value == m.a.EffortActive() })
-	}
+	// Open on the level in use, so a reflex Enter keeps it: the level
+	// sent, or Default when none is.
+	m.pick.markCurrent(func(it pickItem) bool { return it.Value == cmp.Or(m.a.EffortActive(), provider.DefaultEffort) })
 	return nil
 }

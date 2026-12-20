@@ -38,7 +38,7 @@ if [ "$dry" = "--dry" ]; then
 fi
 notes="docs/releases/$tag.md"
 if [ -f "$notes" ]; then
-  gh release create "$tag" dist/* --repo sirxsniper/kyro-harness --title "Kyro Harness $tag" --notes-file "$notes"
+  gh release create "$tag" dist/* --repo sirxsniper/kyro-harness --title "Kyro Code $tag" --notes-file "$notes"
 else
-  gh release create "$tag" dist/* --repo sirxsniper/kyro-harness --title "Kyro Harness $tag" --notes "Kyro Harness $tag"
+  gh release create "$tag" dist/* --repo sirxsniper/kyro-harness --title "Kyro Code $tag" --notes "Kyro Code $tag"
 fi

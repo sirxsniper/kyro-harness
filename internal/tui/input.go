@@ -152,6 +152,15 @@ func (m *model) keyBox(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.takeSuggest()
 			return m, nil
 		}
+	case "ctrl+left", "alt+left", "alt+b":
+		// A word at a time, as text fields on Windows and macOS move:
+		// an address or a path is many words. The @ list follows the
+		// cursor, as it does for the arrows.
+		m.cursorTo(wordLeft([]rune(m.ta.Value()), m.cursorOffset()))
+		return m, m.refreshMention()
+	case "ctrl+right", "alt+right", "alt+f":
+		m.cursorTo(wordRight([]rune(m.ta.Value()), m.cursorOffset()))
+		return m, m.refreshMention()
 	case "up":
 		if items := m.menuItems(); len(items) > 0 {
 			m.menuSel = clampSel(m.menuSel-1, len(items))

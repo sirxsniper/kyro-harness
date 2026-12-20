@@ -13,6 +13,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/signin"
 )
 
 // Everything after `kyro` happens inside the Kyro screen: trusting the
@@ -75,14 +76,14 @@ func (m *model) connectPicker() *picker {
 		items = append(items, pickItem{l.Name + " on this computer", fmt.Sprintf("%s · %d models", l.URL, l.Models), "found\x00" + l.URL + "\x00" + l.ID})
 	}
 	items = append(items,
-		pickItem{"Kyro", "your Kyro console: its address and an API key", "kyro"},
+		pickItem{"Kyro", "your Kyro console: sign in with your Kyro account, or an API key", "kyro"},
 		pickItem{"A cloud provider", "OpenAI, Anthropic, Google Gemini, xAI, DeepSeek, Mistral, Qwen, OpenRouter, Groq and more", "cloud"},
 		pickItem{"An open-source server", "llama.cpp, Ollama, LM Studio, vLLM, SGLang, LocalAI, Jan and more, on this computer or another", "local"},
 		pickItem{provider.CustomPreset.Name, provider.CustomPreset.Detail, "custom"},
 	)
 	title := "Connect a model server"
 	if len(m.o.Settings.Providers) == 0 {
-		title = "Welcome to Kyro. Connect a model server to start."
+		title = "Welcome to Kyro Code. Connect a model server to start."
 	}
 	return &picker{title: title, items: items, labelMax: 26, onPick: func(it pickItem) tea.Cmd {
 		v := it.Value.(string)
@@ -129,19 +130,33 @@ func (m *model) askAddress(p provider.Preset) tea.Cmd {
 	in := &inputState{label: "Address of the " + p.Name + " server"}
 	switch {
 	case p.ID == "kyro":
+		// Kyro's own console, filled in and offered: enter keeps it, what
+		// is typed or pasted takes its place, and the arrows, Home and End
+		// keep it to change.
 		in.label = "Address of your Kyro console"
-		in.hint = "As its Connect page shows it, for example https://kyro.example.com/v1."
+		in.text, in.offered = provider.KyroAddress, true
+		in.hint = "Kyro's console is filled in. Press Enter to keep it, or type or paste your own console's address in its place."
 	case p.Port > 0:
-		in.text = fmt.Sprintf("localhost:%d", p.Port)
+		in.text, in.offered = fmt.Sprintf("localhost:%d", p.Port), true
 		in.hint = fmt.Sprintf("This computer: localhost:%d. Another one: its IP or name, for example 192.168.1.20 (port %d and /v1 are added).", p.Port, p.Port)
 	default:
 		in.label = "Server address"
 		in.hint = "An IP and port (192.168.1.20:8080) or a URL (https://gateway.example.com/v1)."
 	}
 	in.onSubmit = func(addr string) tea.Cmd {
+		if strings.Count(addr, "://") > 1 {
+			// Two addresses run together, as a paste after the one filled
+			// in makes: the field stays open, and no key is asked for or
+			// sent.
+			m.input = in
+			return m.say("That is more than one address run together. Keep only one and press Enter.", "warn")
+		}
 		base := provider.NormaliseAddress(addr, p.Port)
 		if base == "" {
 			return nil
+		}
+		if provider.PresetFor(p, base).ID == kyroPreset {
+			return m.kyroWays(p, base) // sign in with the account, or a key
 		}
 		return m.askKeyFor(p, base)
 	}
@@ -243,6 +258,16 @@ func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, 
 		}
 		p.KeyName = name
 		keyMsg = " The key is kept in " + config.KeyStore() + "."
+	}
+	if p.KeyName != "" || p.KeyEnv != "" || preset != kyroPreset { // a key, or another server, replaces the sign-in the name had
+		tell, err := signin.Drop(name)
+		if tell != nil {
+			keyMsg += " It replaces the Kyro sign-in " + name + " had."
+			go tellConsole(tell)()
+		}
+		if err != nil {
+			keyMsg += " " + err.Error()
+		}
 	}
 	s.UpsertProvider(p)
 	if err := s.Save(); err != nil {

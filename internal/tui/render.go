@@ -1250,7 +1250,7 @@ func renderNotice(e agent.Event, width int) string {
 
 // Banner puts the still logo beside up to three lines of details.
 func Banner(info []string, width int) string {
-	logo := Logo()
+	logo := withChip(Logo(), logoIdle, 0)
 	var rows []string
 	for i := 0; i < 3; i++ {
 		line := "  " + logo[i] + "    "

@@ -1,12 +1,15 @@
 // Package provider talks to model servers. The main path is any
 // OpenAI-compatible server (dgpp, llama.cpp, vLLM, SGLang, Ollama, LM Studio,
-// OpenAI itself). Qwen3.8 tool calls are read in their native XML form when a
-// server returns them as plain text. Anthropic is reached through its own
-// Messages API (anthropic.go).
+// OpenAI itself), the same way for every model: a reply's tool_calls are its
+// calls, as returned. Only a reply with none has calls written as text read
+// from it (qwen.go), and never one from a Kyro console. Anthropic is reached
+// through its own Messages API (anthropic.go).
 package provider
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -91,8 +94,10 @@ func NoteStart(s string) int { return strings.Index(s, "\n\n"+NoteOpen) }
 func (c *Client) SignsReasoning() bool { return c != nil && c.Kind == KindAnthropic }
 
 // TextCalls reports whether the server may write a tool call as text in its
-// reply (Qwen's XML, read after the reply). Anthropic's calls always come as
-// tool_use blocks, so a tag in its words is only words.
+// reply (the XML tool-call format, read after a reply with no tool_calls).
+// Anthropic's calls always come as tool_use blocks, so a tag in its words is
+// only words. A Kyro console's calls written as text are never read either
+// (ConsolePreset): they are shown as words.
 func (c *Client) TextCalls() bool { return c == nil || c.Kind != KindAnthropic }
 
 // Part is one item of a multi-part message (text or image).
@@ -133,13 +138,168 @@ type FuncDef struct {
 	Parameters  map[string]any `json:"parameters"`
 }
 
+// WireTools is defs as a request carries them: each tool's parameters an
+// object schema ("type": "object") whose properties are a JSON object. A
+// server refuses properties that are null (a Go nil map) or a list, and
+// some refuse a schema without them, so those become {}. An object inside
+// the parameters that declares no properties gets "additionalProperties":
+// true, unless it says otherwise: an engine that reads such an object as
+// one with no keys lets the model write only {} there. defs and their
+// schemas are not changed.
+func WireTools(defs []ToolDef) []ToolDef {
+	var out []ToolDef
+	for i, d := range defs {
+		p, changed := wireParams(d.Function.Parameters)
+		if open, opened := openObjects(p, true); opened {
+			p, changed = open.(map[string]any), true
+		}
+		if !changed {
+			continue
+		}
+		if out == nil {
+			out = append([]ToolDef(nil), defs...)
+		}
+		out[i].Function.Parameters = p
+	}
+	if out == nil {
+		return defs
+	}
+	return out
+}
+
+// wireParams is a tool's parameters as sent (see WireTools), and whether
+// they had to change.
+func wireParams(p map[string]any) (map[string]any, bool) {
+	props, isMap := p["properties"].(map[string]any)
+	if p != nil && p["type"] == "object" && isMap && props != nil {
+		return p, false
+	}
+	out := make(map[string]any, len(p)+2)
+	for k, v := range p {
+		out[k] = v
+	}
+	out["type"] = "object"
+	if !isMap || props == nil {
+		out["properties"] = map[string]any{}
+	}
+	return out, true
+}
+
+// Keywords whose value is a schema (subSchema), a list of schemas
+// (subSchemas) or schemas by name (namedSchemas). items may be either of
+// the first two.
+var (
+	subSchema    = []string{"items", "additionalProperties", "additionalItems", "not", "contains", "propertyNames"}
+	subSchemas   = []string{"items", "anyOf", "oneOf", "allOf", "prefixItems"}
+	namedSchemas = []string{"properties", "patternProperties", "$defs", "definitions"}
+)
+
+// openObjects is schema v with "additionalProperties": true added to every
+// object schema in it that declares no properties and does not say
+// whether others may come, v itself left as it is when top is set; and
+// whether anything was added. A schema that declares properties keeps
+// them as they are. v is not changed: what changed is a copy.
+func openObjects(v any, top bool) (any, bool) {
+	s, ok := v.(map[string]any)
+	if !ok {
+		return v, false
+	}
+	var out map[string]any
+	set := func(k string, val any) {
+		if out == nil {
+			out = maps.Clone(s)
+		}
+		out[k] = val
+	}
+	for _, k := range namedSchemas {
+		named, ok := s[k].(map[string]any)
+		if !ok {
+			continue
+		}
+		var copied map[string]any
+		for name, sub := range named {
+			if open, changed := openObjects(sub, false); changed {
+				if copied == nil {
+					copied = maps.Clone(named)
+				}
+				copied[name] = open
+			}
+		}
+		if copied != nil {
+			set(k, copied)
+		}
+	}
+	for _, k := range subSchema {
+		if open, changed := openObjects(s[k], false); changed {
+			set(k, open)
+		}
+	}
+	for _, k := range subSchemas {
+		list, ok := s[k].([]any)
+		if !ok {
+			continue
+		}
+		var copied []any
+		for i, sub := range list {
+			if open, changed := openObjects(sub, false); changed {
+				if copied == nil {
+					copied = slices.Clone(list)
+				}
+				copied[i] = open
+			}
+		}
+		if copied != nil {
+			set(k, copied)
+		}
+	}
+	if _, says := s["additionalProperties"]; !top && !says && objectSchema(s) && !declaresProperties(s) {
+		set("additionalProperties", true)
+	}
+	if out == nil {
+		return v, false
+	}
+	return out, true
+}
+
+// objectSchema reports a schema of an object: its type says so, or it has
+// no type and lists properties.
+func objectSchema(s map[string]any) bool {
+	switch t := s["type"].(type) {
+	case string:
+		return t == "object"
+	case []any:
+		return slices.Contains(t, any("object"))
+	case []string:
+		return slices.Contains(t, "object")
+	case nil:
+		_, listed := s["properties"]
+		return listed
+	}
+	return false
+}
+
+// declaresProperties reports a schema that names at least one property,
+// or a pattern for them.
+func declaresProperties(s map[string]any) bool {
+	for _, k := range []string{"properties", "patternProperties"} {
+		if m, ok := s[k].(map[string]any); ok && len(m) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // Request is one completion request.
 type Request struct {
-	Model       string
-	Messages    []Message
-	Tools       []ToolDef
+	Model    string
+	Messages []Message
+	Tools    []ToolDef
+	// MaxTokens caps the reply: 0 sends no cap, RestOfContext leaves the
+	// reply the rest of the context. A Kyro console gets it as
+	// max_completion_tokens (RestOfContext when 0), any other server as
+	// max_tokens (none when not above 0).
 	MaxTokens   int
-	Effort      string // "" leaves the server default
+	Effort      string // sent as it is; "" sends none, and the server's default for the model applies
 	Temperature *float64
 	TopP        *float64
 	TopK        *int
@@ -252,8 +412,8 @@ type Result struct {
 	Behind       bool          // other calls were running on the server as it went out (see Start.Busy)
 	GenTime      time.Duration // first token to last token
 	Chunks       int           // streamed pieces, used when usage is missing
-	TextToolCall bool          // tool calls were read from text, not from the API field
-	ThoughtCalls int           // calls found at the end of the reasoning (see trailingCalls)
+	TextToolCall bool          // tool calls were read from the reply's text: it had none in its tool_calls
+	ThoughtCalls int           // calls found at the end of the reasoning, for a reply with no tool_calls (see trailingCalls)
 	// Week is the weekly allowance the answer reported (nil when none);
 	// LastTurn marks the week's last turn: the server allows nothing more
 	// until it resets.
@@ -275,6 +435,10 @@ type Result struct {
 	// field ("" when it says none).
 	Model string
 }
+
+// CallsFromText reports a reply whose calls were read from its text or
+// its reasoning, as it had none in its tool_calls.
+func (r *Result) CallsFromText() bool { return r.TextToolCall || r.ThoughtCalls > 0 }
 
 // ModelInfo is what a server reports about a model.
 type ModelInfo struct {
@@ -358,12 +522,12 @@ func ThinkingOff(effort string) bool {
 
 // ReasoningBack reports whether an OpenAI-format server is sent each reply's
 // reasoning back with it, as reasoning_content (Client.SendReasoning): the
-// model's row says it thinks or lists reasoning levels, or the model is a
-// Qwen. Set from the first call, so a reopened session (kyro -c) keeps its
-// earlier thinking; a server that streams reasoning_content gets it back
-// too, whatever its row says.
+// model's row says it thinks, keeps its reasoning apart or lists reasoning
+// levels. Set from the first call, so a reopened session (kyro -c) keeps
+// its earlier thinking; a server that streams reasoning_content gets it
+// back too, whatever its row says. The model's name decides nothing.
 func ReasoningBack(m ModelInfo) bool {
-	return m.ReasoningSeparate || m.Reasons || len(m.EffortLevels) > 0 || strings.Contains(strings.ToLower(m.ID), "qwen")
+	return m.ReasoningSeparate || m.Reasons || len(m.EffortLevels) > 0
 }
 
 // DefaultOn is a toggle's default.

@@ -36,11 +36,20 @@ const (
 // NeedsKey reports whether the server always needs an API key.
 func (p Preset) NeedsKey() bool { return p.Group != GroupLocal && p.ID != "custom" }
 
+// KyroAddress is the address the Kyro preset offers when it asks where the
+// console is: Kyro's own, filled in to keep or change.
+const KyroAddress = "https://kyro.skynest.uk/v1"
+
+// KyroPreset is the preset of a Kyro console: its engine turns every
+// model's own tool and reasoning formats into the OpenAI format, and takes
+// max_completion_tokens -1 as the rest of the context.
+const KyroPreset = "kyro"
+
 // Presets are the servers Kyro knows how to reach. A cloud provider is
 // reached at its address with your key; a Kyro console and a server you run
 // yourself (on this computer or another) at the address you give.
 var Presets = []Preset{
-	{ID: "kyro", Name: "Kyro", Group: GroupKyro, KeyEnv: "KYRO_API_KEY", Detail: "your Kyro console: its address and an API key from its Connect page"},
+	{ID: KyroPreset, Name: "Kyro", Group: GroupKyro, KeyEnv: "KYRO_API_KEY", Detail: "your Kyro console: its address, then your Kyro account or an API key from its Connect page"},
 
 	{ID: "openai", Name: "OpenAI", Group: GroupCloud, BaseURL: "https://api.openai.com/v1", KeyEnv: "OPENAI_API_KEY", Detail: "GPT models · key from platform.openai.com"},
 	{ID: "anthropic", Name: "Anthropic", Group: GroupCloud, Kind: KindAnthropic, BaseURL: "https://api.anthropic.com/v1", KeyEnv: "ANTHROPIC_API_KEY", Detail: "Claude models · key from console.anthropic.com"},

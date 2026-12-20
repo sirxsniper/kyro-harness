@@ -156,6 +156,41 @@ func logoRows(s logoState, t int) []string {
 	return rows
 }
 
+// logoChipText is the product's second word, in a chip after KYRO.
+const logoChipText = " CODE "
+
+// logoChipWidth is the cells the chip takes, the space before it included.
+const logoChipWidth = 1 + len(logoChipText)
+
+// logoChipAt is how long into the opening the chip appears, once the letters
+// have mostly resolved.
+const logoChipAt = 1500
+
+// logoChip is the CODE chip after KYRO in state s, t ms after it began: the
+// theme's accent drawn in reverse, so it holds on every theme and with 16
+// colours, and blank (the same width) early in the opening, so nothing moves
+// when it appears.
+func logoChip(s logoState, t int) string {
+	if s == logoStart && t < logoChipAt {
+		return strings.Repeat(" ", logoChipWidth)
+	}
+	return " " + sAccent.Reverse(true).Bold(true).Render(logoChipText)
+}
+
+// withChip is the logo's rows with the chip on the first and the others
+// padded to the same width.
+func withChip(rows []string, s logoState, t int) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		if i == 0 {
+			out[i] = r + logoChip(s, t)
+		} else {
+			out[i] = r + strings.Repeat(" ", logoChipWidth)
+		}
+	}
+	return out
+}
+
 // logoCells is the logo's frame in state s, t ms after it began.
 func logoCells(s logoState, t int) [3][logoWidth]logoCell {
 	t = max(t, 0)

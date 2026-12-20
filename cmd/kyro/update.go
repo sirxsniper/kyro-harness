@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/signin"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 	"github.com/sirxsniper/kyro-harness/internal/tui"
 	"github.com/sirxsniper/kyro-harness/internal/version"
@@ -521,6 +522,7 @@ func runUninstall(args []string) error {
 	}
 	if all {
 		if s, err := config.Load(); err == nil {
+			signOutAll(s)
 			for _, p := range s.Providers {
 				if p.KeyName != "" {
 					config.DeleteKey(p.KeyName)
@@ -551,6 +553,19 @@ func runUninstall(args []string) error {
 	}
 	tui.Say("ok", msg+" Open a new terminal to finish.")
 	return nil
+}
+
+// signOutAll signs out every server signed in with a Kyro account, at the
+// console too, before Kyro's folder and the sign-ins in it go.
+func signOutAll(s *config.Settings) {
+	for _, p := range s.Providers {
+		if !signin.SignedIn(p.Name) {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		signin.For(p.Name).SignOut(ctx)
+		cancel()
+	}
 }
 
 // deleteLaterCommand is the cmd.exe command line that deletes the program
@@ -628,8 +643,9 @@ func removePathEntry(binDir string) []string {
 }
 
 // dropKyroLines removes the installer's block from a shell profile: the
-// "# Kyro Harness" comment, the PATH line for binDir and the blank line the
-// installer put before them.
+// "# Kyro Code" comment ("# Kyro Harness" from installs before the
+// rename), the PATH line for binDir and the blank line the installer put
+// before them.
 func dropKyroLines(text, binDir string) (string, bool) {
 	lines := strings.Split(text, "\n")
 	var out []string
@@ -637,8 +653,9 @@ func dropKyroLines(text, binDir string) (string, bool) {
 	for i := 0; i < len(lines); i++ {
 		l := strings.TrimSpace(lines[i])
 		isPath := strings.Contains(l, binDir) && (strings.HasPrefix(l, "export PATH=") || strings.HasPrefix(l, "fish_add_path"))
-		if l == "# Kyro Harness" || isPath {
-			if n := len(out); n > 0 && strings.TrimSpace(out[n-1]) == "" && l == "# Kyro Harness" {
+		mark := l == "# Kyro Code" || l == "# Kyro Harness"
+		if mark || isPath {
+			if n := len(out); n > 0 && strings.TrimSpace(out[n-1]) == "" && mark {
 				out = out[:n-1]
 			}
 			changed = true

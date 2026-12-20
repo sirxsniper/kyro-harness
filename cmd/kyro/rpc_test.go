@@ -30,9 +30,15 @@ type rpcRun struct {
 
 func startRPC(t *testing.T, model http.HandlerFunc, resumed []provider.Message) *rpcRun {
 	t.Helper()
+	return startRPCOn(t, model, resumed, provider.ModelInfo{ID: "m", Context: 32768})
+}
+
+// startRPCOn is startRPC on a model the server describes as info.
+func startRPCOn(t *testing.T, model http.HandlerFunc, resumed []provider.Message, info provider.ModelInfo) *rpcRun {
+	t.Helper()
 	srv := httptest.NewServer(model)
 	t.Cleanup(srv.Close)
-	cfg := agent.Config{Root: t.TempDir(), Main: agent.Model{Provider: "fake", Client: provider.New(srv.URL, ""), Info: provider.ModelInfo{ID: "m", Context: 32768}},
+	cfg := agent.Config{Root: t.TempDir(), Main: agent.Model{Provider: "fake", Client: provider.New(srv.URL, ""), Info: info},
 		Mode: permission.Auto, System: "s", TmpDir: t.TempDir(), MemDir: t.TempDir()}
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
@@ -188,6 +194,31 @@ func TestRPCContinuesResumedConversation(t *testing.T) {
 	if s, _ := sent.Load().(string); !strings.Contains(s, "remember 42") {
 		t.Fatalf("the model did not get the earlier conversation: %s", s)
 	}
+}
+
+// A reply with tool calls keeps its <next> suggestion in the conversation,
+// as it came: get_messages shows the reply without it. get_state shows the
+// reasoning level as sent: with none picked, default and the model's own.
+func TestRPCShowsRepliesWithoutTheSuggestion(t *testing.T) {
+	r := startRPCOn(t, func(w http.ResponseWriter, req *http.Request) {
+		io.ReadAll(req.Body)
+		reply(w, "Done.")
+	}, []provider.Message{
+		{Role: "user", Content: "fix it"},
+		{Role: "assistant", Content: "Reading it first.\n<next>Now run the tests</next>", ToolCalls: []provider.ToolCall{{ID: "c1", Type: "function", Function: provider.FuncCall{Name: "read_file", Arguments: `{"file_path":"a.go"}`}}}},
+		{Role: "tool", ToolCallID: "c1", Name: "read_file", Content: "package a"},
+	}, provider.ModelInfo{ID: "m", Context: 32768, DefaultEffort: "high"})
+	r.waitFor("ready")
+	r.send(`{"type":"get_messages"}`)
+	msgs := r.waitFor("messages")["messages"].([]any)
+	if len(msgs) != 2 || fmt.Sprint(msgs[1].(map[string]any)["text"]) != "Reading it first." {
+		t.Fatalf("messages: %v", msgs)
+	}
+	r.send(`{"type":"get_state"}`)
+	if st := r.waitFor("state"); st["effort"] != "default (high)" {
+		t.Fatalf("state: %v", st)
+	}
+	r.close()
 }
 
 // A compaction runs like a turn: state and abort are answered while it runs.

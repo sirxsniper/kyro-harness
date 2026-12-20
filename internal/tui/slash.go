@@ -68,7 +68,7 @@ func (m *model) slash(text string) tea.Cmd {
 	case "model":
 		return m.cmdModel(args)
 	case "connect":
-		return m.cmdConnect()
+		return tea.Sequence(m.cmdConnect(), m.offerSignIn()) // a Kyro console with neither a key nor a sign-in is offered both
 	case "context":
 		return m.emit(static(m.contextView()))
 	case "compact":
@@ -651,7 +651,7 @@ func (m *model) helpBlock() block {
 	}
 	keys = append(keys, [][2]string{{"shift+tab", "cycle the mode: Ask, Auto, Bypass"},
 		{"@", "attach a file: type part of its name, tab or enter picks it; @file#20-45 for some lines"}, {"!command", "run a shell command yourself; Kyro sees the output (!! keeps it from Kyro)"},
-		{"ctrl+g", "write the message in your own editor"}, {pasteKeys(runtime.GOOS), "attach a picture from the clipboard"}, {"drop a picture", "its path becomes an attachment"},
+		{"ctrl+g", "write the message in your own editor"}, {pasteKeys(runtime.GOOS), "attach a picture from the clipboard, or paste its text"}, {"drop a picture", "its path becomes an attachment"},
 		{"ctrl+z / ctrl+]", "undo / redo a change to the message (ctrl+_ undoes too)"}, {"ctrl+y", "put back the text ctrl+k, ctrl+u or ctrl+w cut"},
 		{"esc", "stop Kyro"}, {"esc esc", "go back to before an earlier message (/rewind)"},
 		{answerNowKey, "while the reply thinks on a Kyro console: end the thinking and answer now"},

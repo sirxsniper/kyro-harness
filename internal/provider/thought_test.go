@@ -37,13 +37,14 @@ func streamOf(t *testing.T, reasoning string, structured string) *Result {
 
 const twoEdits = "Fix the cause. Let's apply it.\n\n<tool_call>\n<function=edit>\n<parameter=file_path>\nnotes/cli.py\n</parameter>\n<parameter=new_string>\nstr(x)\n</parameter>\n<parameter=old_string>\nx\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=edit>\n<parameter=file_path>\ntest_notes.py\n</parameter>\n<parameter=new_string>\nb\n</parameter>\n<parameter=old_string>\na\n</parameter>\n</function>\n</tool_call>\n"
 
-// Calls written at the end of the reasoning run, before the ones sent after.
+// Calls written at the end of the reasoning of a reply with no tool_calls
+// run, in order.
 func TestCallsAtTheEndOfTheReasoning(t *testing.T) {
-	res := streamOf(t, twoEdits, `{"command":"python3 -m unittest -q"}`)
-	if len(res.ToolCalls) != 3 || res.ThoughtCalls != 2 {
+	res := streamOf(t, twoEdits, "")
+	if len(res.ToolCalls) != 2 || res.ThoughtCalls != 2 || !res.CallsFromText() {
 		t.Fatalf("calls: %+v", res.ToolCalls)
 	}
-	if res.ToolCalls[0].Function.Name != "edit" || res.ToolCalls[1].Function.Name != "edit" || res.ToolCalls[2].Function.Name != "run_shell_command" {
+	if res.ToolCalls[0].Function.Name != "edit" || res.ToolCalls[1].Function.Name != "edit" {
 		t.Fatalf("order: %+v", res.ToolCalls)
 	}
 	var a map[string]any
@@ -54,8 +55,24 @@ func TestCallsAtTheEndOfTheReasoning(t *testing.T) {
 	if res.Reasoning != "Fix the cause. Let's apply it." {
 		t.Fatalf("reasoning keeps only the thought: %q", res.Reasoning)
 	}
-	if res.ToolCalls[0].ID == res.ToolCalls[1].ID || res.ToolCalls[0].ID == "c1" {
+	if res.ToolCalls[0].ID == res.ToolCalls[1].ID {
 		t.Fatalf("ids: %+v", res.ToolCalls)
+	}
+}
+
+// A reply with tool_calls has those calls and no others, exactly as they
+// came, and its reasoning stays as it came: calls written in the
+// reasoning are words there.
+func TestStructuredCallsAreTheCalls(t *testing.T) {
+	res := streamOf(t, twoEdits, `{"command":"python3 -m unittest -q"}`)
+	if len(res.ToolCalls) != 1 || res.ThoughtCalls != 0 || res.CallsFromText() {
+		t.Fatalf("calls: %+v", res.ToolCalls)
+	}
+	if c := res.ToolCalls[0]; c.ID != "c1" || c.Function.Name != "run_shell_command" || c.Function.Arguments != `{"command":"python3 -m unittest -q"}` {
+		t.Fatalf("the call: %+v", c)
+	}
+	if res.Reasoning != twoEdits {
+		t.Fatalf("the reasoning changed: %q", res.Reasoning)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -488,6 +489,7 @@ func expand(s string) string {
 type mcpTool struct {
 	name, desc string
 	schema     map[string]any
+	declared   map[string]any // the server's own input schema
 	server     string
 	remote     string
 	client     *mcp.Client
@@ -503,7 +505,7 @@ func newTool(name, server string, c *mcp.Client, t mcp.Tool) *mcpTool {
 		desc = fmt.Sprintf("The %s tool of the %s MCP server.", t.Name, server)
 	}
 	desc = cut(desc, maxDescription)
-	mt := &mcpTool{name: name, desc: desc, schema: CleanSchema(t.InputSchema), server: server, remote: t.Name, client: c}
+	mt := &mcpTool{name: name, desc: desc, schema: CleanSchema(t.InputSchema), declared: t.InputSchema, server: server, remote: t.Name, client: c}
 	switch {
 	case t.ReadOnly():
 		mt.cat = permission.CatRead
@@ -516,6 +518,19 @@ func newTool(name, server string, c *mcp.Client, t mcp.Tool) *mcpTool {
 func (t *mcpTool) Name() string           { return t.name }
 func (t *mcpTool) Description() string    { return t.desc }
 func (t *mcpTool) Schema() map[string]any { return t.schema }
+
+// CheckSchema is what a call's arguments are checked against: the cleaned
+// schema with the server's own properties, whose types and null CleanSchema
+// makes plain for the wire.
+func (t *mcpTool) CheckSchema() map[string]any {
+	props, ok := t.declared["properties"].(map[string]any)
+	if !ok {
+		return t.schema
+	}
+	out := maps.Clone(t.schema)
+	out["properties"] = props
+	return out
+}
 
 // Category is how the permission checker treats the tool ("" = an outside
 // tool that said nothing about itself).

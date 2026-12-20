@@ -121,6 +121,9 @@ func newCopy(sessDir, of string, msgs []provider.Message) (*session.Log, error) 
 	if level, ok := session.SavedEffort(of); ok {
 		log.Effort(level) // the copy goes on at the level the session used
 	}
+	for _, e := range session.Events(of, "reasoning_field") {
+		log.Event("reasoning_field", e.Data) // and sends the reasoning back from its first request
+	}
 	log.Event("fork", map[string]any{"messages": len(msgs), "of": filepath.Base(of)})
 	return log, nil
 }

@@ -28,7 +28,7 @@ var keyActions = []keyAction{
 	{"output", "ctrl+o", "tool outputs in full (newest first; ← → for others)"},
 	{"redraw", "ctrl+l", "redraw the whole screen at once"},
 	{"mode", "shift+tab", "cycle Ask, Auto and Bypass"},
-	{"paste_image", "ctrl+v", "attach a picture from the clipboard"},
+	{"paste_image", "ctrl+v", "attach a picture from the clipboard, or paste its text"},
 	{"take_back", "alt+up", "take back what Kyro has not read yet"},
 	{"stop", "esc", "stop Kyro"},
 	{"answer_now", answerNowKey, "while the reply thinks on a Kyro console: answer now"},

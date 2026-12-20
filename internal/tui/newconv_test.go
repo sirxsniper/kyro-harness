@@ -42,7 +42,7 @@ func TestNewClearsTheScreenAndTheConversation(t *testing.T) {
 			t.Fatalf("%q is still on screen after /new:\n%s", old, out)
 		}
 	}
-	if !strings.Contains(out, "Kyro Harness") || !strings.Contains(out, "New conversation. The last one is saved: /resume opens it.") {
+	if !strings.Contains(out, "Kyro Code") || !strings.Contains(out, "New conversation. The last one is saved: /resume opens it.") {
 		t.Fatalf("the start screen and the notice:\n%s", out)
 	}
 	if len(m.printed) != 2 || m.dropped != 0 || m.turnAt != nil || m.toolCount != 0 {

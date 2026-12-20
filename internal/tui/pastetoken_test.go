@@ -134,7 +134,7 @@ func TestCtrlVAttachesAtTheCursor(t *testing.T) {
 	}
 	clipText = func() (string, error) { return "", errors.New("no clipboard") }
 	run()
-	if !strings.Contains(printed(m), "No image found on the clipboard.") {
+	if !strings.Contains(printed(m), "No picture or text found on the clipboard.") {
 		t.Fatal("an empty clipboard says so")
 	}
 }

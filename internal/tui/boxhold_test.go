@@ -107,8 +107,8 @@ func TestTypingIntoAPermissionBoxKeepsTheMessage(t *testing.T) {
 	}
 	// Taken, the box keeps its keys even while they come fast.
 	typeAt(m, c, "no", 100*time.Millisecond)
-	if m.perm.text != "no" {
-		t.Fatalf("the reason is typed into the box: %q", m.perm.text)
+	if m.perm.reason.text != "no" {
+		t.Fatalf("the reason is typed into the box: %q", m.perm.reason.text)
 	}
 	keyAt(m, c, tea.KeyEnter, 100*time.Millisecond)
 	select {

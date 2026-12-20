@@ -91,7 +91,7 @@ func TestFullWindowScrollsAndFollows(t *testing.T) {
 func TestFullWindowHeader(t *testing.T) {
 	m := fullModel(t, 140, 40)
 	v := ansi.Strip(m.View())
-	for _, want := range []string{"Kyro Harness", "CPU", "Ryzen 9 7950X", "32 threads", "RAM", "14 / 64 GB", "GPU", "RTX 4090", "Ready when you are"} {
+	for _, want := range []string{"Kyro Code", "CPU", "Ryzen 9 7950X", "32 threads", "RAM", "14 / 64 GB", "GPU", "RTX 4090", "Ready when you are"} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("header misses %q:\n%s", want, v)
 		}

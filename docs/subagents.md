@@ -36,7 +36,7 @@ Helpers  same as main for now, spark does not answer · 2 at once
 
 ## Per server, as for the main model
 
-Each helper's requests go to its own model's server with what the main model's would carry there: the guard that never names a model the server has not loaded, the session's reasoning level as that model takes it, the switches you chose for that server, and the conversation's own id. Its waits and that server's plan go to the session log, as the main model's do.
+Each helper's requests go to its own model's server with what the main model's would carry there: the guard that never names a model the server has not loaded, the session's reasoning level as picked (none when none was), the switches you chose for that server, and the conversation's own id. Its waits and that server's plan go to the session log, as the main model's do.
 
 ## When the server is down
 

@@ -1,12 +1,14 @@
 package provider
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -21,15 +23,31 @@ type Client struct {
 	APIKey      string
 	HTTP        *http.Client
 	IdleTimeout time.Duration // no bytes for this long ends the call
-	// SendReasoning sends reasoning_content back on assistant turns
-	// (Qwen3.8 keeps its reasoning across tool calls).
+	// SendReasoning sends reasoning_content back on assistant turns: the
+	// model's row says it thinks (ReasoningBack).
 	SendReasoning bool
+	// Preset is the preset the server was added as (KyroPreset for a Kyro
+	// console; "" when not known).
+	Preset string
 	// reasoningField is set once the server has streamed reasoning in its
 	// own reasoning_content field: a server that writes the field reads it
 	// back, whatever the model is called.
 	reasoningField atomic.Bool
 	ant            antState // Anthropic only: the SDK services, and what they read of the models
 	list           listed   // the models the server last listed (loaded.go)
+}
+
+// ReasoningFieldSeen reports a server that has streamed reasoning in its
+// own reasoning_content field, which then gets each reply's reasoning back.
+func (c *Client) ReasoningFieldSeen() bool { return c != nil && c.reasoningField.Load() }
+
+// MarkReasoningField says the server streams reasoning in its own field,
+// as a reopened session's log recorded: the first request sends the
+// earlier reasoning back, as the requests before it were closed did.
+func (c *Client) MarkReasoningField() {
+	if c != nil {
+		c.reasoningField.Store(true)
+	}
 }
 
 // Kinds of server.
@@ -116,6 +134,9 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
+	if line := e.signInLine(); line != "" {
+		return line
+	}
 	if e.Quota() {
 		return e.Message() // a weekly limit is news, not a failure
 	}
@@ -206,13 +227,18 @@ func (c *Client) newReq(ctx context.Context, method, path string, body io.Reader
 	return req, nil
 }
 
+// wireReq is a chat request in the OpenAI format. It never carries
+// parallel_tool_calls (a server that honours false gives one call a reply)
+// nor a grammar or response_format of Kyro's own beside the tools.
 type wireReq struct {
 	Model         string         `json:"model"`
 	Messages      []Message      `json:"messages"`
 	Tools         []ToolDef      `json:"tools,omitempty"`
+	ToolChoice    string         `json:"tool_choice,omitempty"`
 	Stream        bool           `json:"stream"`
 	StreamOptions map[string]any `json:"stream_options,omitempty"`
 	MaxTokens     int            `json:"max_tokens,omitempty"`
+	MaxCompletion int            `json:"max_completion_tokens,omitempty"`
 	Effort        string         `json:"reasoning_effort,omitempty"`
 	Temperature   *float64       `json:"temperature,omitempty"`
 	TopP          *float64       `json:"top_p,omitempty"`
@@ -402,6 +428,9 @@ func parseModel(d map[string]any) ModelInfo {
 	} else if yes(d["supports_function_calling"]) || yes(d["tool_call"]) {
 		m.ToolsNative = true
 	}
+	m.Controls = parseControls(d["controls"])
+	var topFirst []string // reasoning.supported_efforts: the model's own levels, top level first
+	reasonDefault := ""   // reasoning.default
 	if r, ok := d["reasoning"].(map[string]any); ok {
 		if inContent, ok := r["in_content"].(bool); ok {
 			m.ReasoningSeparate = !inContent
@@ -411,41 +440,56 @@ func parseModel(d map[string]any) ModelInfo {
 				efforts[k] = true
 			}
 		}
+		list, _ := r["supported_efforts"].([]any)
+		for _, l := range effortList(list) {
+			if l != "off" && !slices.Contains(topFirst, l) {
+				topFirst = append(topFirst, l)
+			}
+		}
+		reasonDefault, _ = r["default"].(string)
 	}
 	// lists of levels: [{"effort": "low"}], [{"level": "off", "value": "none"}] or ["low", …]
 	for _, key := range []string{"supported_reasoning_levels", "reasoning_levels", "reasoning_efforts", "supported_reasoning_efforts"} {
 		list, _ := d[key].([]any)
-		for _, x := range list {
-			switch v := x.(type) {
-			case string:
-				efforts[v] = true
-			case map[string]any:
-				for _, f := range []string{"effort", "value", "level"} {
-					if s, _ := v[f].(string); s != "" {
-						efforts[s] = true
-						break
-					}
-				}
-			}
+		for _, l := range effortList(list) {
+			efforts[l] = true
 		}
 	}
-	for _, key := range []string{"default_reasoning_effort", "default_reasoning_level"} {
-		if s, _ := d[key].(string); s != "" && m.DefaultEffort == "" {
-			m.DefaultEffort = s
+	// The level the server uses when none is sent, where the row says it.
+	byEffort, _ := d["default_reasoning_effort"].(string)
+	byLevel, _ := d["default_reasoning_level"].(string)
+	byControl, _ := m.Controls["reasoning"].Default.(string)
+	m.DefaultEffort = cmp.Or(byEffort, byLevel, byControl, reasonDefault)
+	if len(efforts) == 0 {
+		// A select control for reasoning_effort offers the model's levels.
+		for _, c := range m.Controls {
+			if c.Type == ControlSelect && c.Field == "reasoning_effort" {
+				for _, o := range c.Options {
+					efforts[o] = true
+				}
+			}
 		}
 	}
 	if len(efforts) == 0 {
 		efforts = capEfforts
 	}
 	delete(efforts, "off") // "off" is a label; the value sent is "none"
-	for k := range efforts {
-		m.EffortLevels = append(m.EffortLevels, k)
+	if len(topFirst) > 0 {
+		// The model's own list says its levels and their order: it alone
+		// counts, least first as Kyro keeps them.
+		m.Reasons = true
+		for i := len(topFirst) - 1; i >= 0; i-- {
+			m.EffortLevels = append(m.EffortLevels, topFirst[i])
+		}
+	} else {
+		for k := range efforts {
+			m.EffortLevels = append(m.EffortLevels, k)
+		}
+		SortEfforts(m.EffortLevels)
 	}
-	SortEfforts(m.EffortLevels)
 	if l, ok := d["loaded"].(bool); ok {
 		m.LoadReported, m.Loaded = true, l
 	}
-	m.Controls = parseControls(d["controls"])
 	consoleCard(&m, d)
 	m.Parallel, m.Live = parseParallel(d["parallel"]), parseLive(d["parallel_live"])
 	if consoleCardRow(d) {
@@ -456,6 +500,28 @@ func parseModel(d map[string]any) ModelInfo {
 		m.Context = m.Parallel.ContextPerChat // each chat's own hard window
 	}
 	return m
+}
+
+// effortList reads a list of reasoning levels: ["low", …], [{"effort":
+// "low"}] or [{"level": "off", "value": "none"}], in its order.
+func effortList(list []any) []string {
+	var out []string
+	for _, x := range list {
+		switch v := x.(type) {
+		case string:
+			if v != "" {
+				out = append(out, v)
+			}
+		case map[string]any:
+			for _, f := range []string{"effort", "value", "level"} {
+				if s, _ := v[f].(string); s != "" {
+					out = append(out, s)
+					break
+				}
+			}
+		}
+	}
+	return out
 }
 
 // parseControls reads a /models row's "controls": {"name": {"type":

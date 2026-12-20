@@ -1,4 +1,4 @@
-// Command kyro is Kyro Harness: a terminal coding agent.
+// Command kyro is Kyro Code: a terminal coding agent.
 package main
 
 import (
@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
+	"github.com/sirxsniper/kyro-harness/internal/signin"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 	"github.com/sirxsniper/kyro-harness/internal/tui"
@@ -76,6 +78,10 @@ func subcommand(name string, args []string) (func() error, bool) {
 		return runUpdate, true
 	case "doctor":
 		return runDoctor, true
+	case "login":
+		return func() error { return runLogin(args) }, true
+	case "logout":
+		return func() error { return runLogout(args) }, true
 	case "sessions":
 		return runSessions, true
 	case "uninstall":
@@ -236,7 +242,7 @@ func reportError(w io.Writer, format string, err error) {
 }
 
 func usage() {
-	fmt.Print(`Kyro Harness ` + version.Version + `
+	fmt.Print(`Kyro Code ` + version.Version + `
 
 Usage:
   kyro                    start in the current folder
@@ -245,7 +251,7 @@ Usage:
   kyro --resume           pick an earlier session in this folder
   kyro -C <folder>        start in another folder
   kyro --trust            trust this folder without asking (for -p in a new folder)
-  kyro --effort <level>   reasoning level for this session (low … max, as the model offers)
+  kyro --effort <level>   reasoning level for this session: default, or one the model offers
   kyro --agents <n>       the most subagents at once for this session (0 turns them off)
   kyro --host <user@host[:/path]>  the tools work on that machine over ssh
   kyro --goal-turns <n>   with -p: automatic turns a goal may take (default 20)
@@ -258,6 +264,8 @@ Usage:
   kyro --model name       use another model (provider/model or model)
   kyro --sub-model name   the model subagents run on, for this run (provider/model or model)
   kyro setup              connect a model server
+  kyro login [server]     sign in to your Kyro console with your Kyro account
+  kyro logout [server]    sign out of it, here and on the console
   kyro update             install the latest version
   kyro doctor             check the install and connections
   kyro uninstall          remove Kyro (--all also removes settings and keys; -y skips the question)
@@ -298,9 +306,12 @@ func run() error {
 	}
 	// --effort is for this session only: it goes to the agent, never into
 	// the settings a later save writes.
-	sessionEffort, err := effortFor(s, *effort)
+	flagEffort, err := effortFor(s, *effort)
 	if err != nil {
 		return err
+	}
+	if *effort == "" {
+		flagEffort = "" // none given
 	}
 
 	// Folder trust: headless needs it settled up front; the screen asks inside.
@@ -328,6 +339,9 @@ func run() error {
 		}
 	} else if headless {
 		if main, err = connectModel(s, ref); err != nil {
+			if provider.SignInLine(err) != "" {
+				return fmt.Errorf("%v Without the screen, kyro login signs in.", err)
+			}
 			return err
 		}
 	}
@@ -446,7 +460,7 @@ func run() error {
 		}
 	}
 	// A reopened session goes on at the reasoning level it last used.
-	sessionEffort, effortNote := effortOnOpen(log, s.Effort, *effort)
+	sessionEffort, effortNote := effortOnOpen(log, s.Effort, flagEffort)
 	if effortNote != "" && headless {
 		fmt.Fprintln(os.Stderr, "  · "+effortNote)
 	}
@@ -631,7 +645,7 @@ func run() error {
 			cur = l
 			a.LoadMessages(msgs)
 			r := a.ResumeFrom(path)
-			level, effortNote := effortOnOpen(l, s.Effort, *effort)
+			level, effortNote := effortOnOpen(l, s.Effort, flagEffort)
 			a.RestoreEffort(level)
 			title := "the session"
 			for _, m := range msgs {
@@ -664,16 +678,22 @@ func run() error {
 }
 
 // effortFor is the session's reasoning level: the --effort flag, else the
-// saved one. The settings are not changed.
+// saved one. The settings are not changed. The flag takes "default" or a
+// level's plain name, lower-cased and sent as it is: each model names its
+// own levels, so only an empty or malformed one is refused.
 func effortFor(s *config.Settings, flagValue string) (string, error) {
 	if flagValue == "" {
 		return s.Effort, nil
 	}
-	if _, ok := provider.EffortRank[flagValue]; !ok && flagValue != "off" {
-		return "", fmt.Errorf("unknown reasoning level %q (none, low, medium, high, xhigh, max; the model may offer fewer)", flagValue)
+	level := strings.ToLower(strings.TrimSpace(flagValue))
+	if !reLevel.MatchString(level) {
+		return "", fmt.Errorf("%q is not a reasoning level: give default, or one word of letters, digits, - or _ (/effort lists the model's own levels)", flagValue)
 	}
-	return flagValue, nil
+	return level, nil
 }
+
+// reLevel is a reasoning level's plain name.
+var reLevel = regexp.MustCompile(`^[a-z0-9_-]+$`)
 
 // parseModelFlag reads a model the user named, "provider/model" or a model
 // alone on the saved model's server.
@@ -700,8 +720,23 @@ func clientFor(p config.Provider, s *config.Settings) *provider.Client {
 	key, _ := p.Key()
 	c := provider.NewKind(p.Kind, p.BaseURL, key)
 	c.IdleTimeout = time.Duration(s.IdleTimeoutSec) * time.Second
+	c.Preset = p.Preset // a Kyro console's requests leave the reply the rest of the context
+	if usesSignIn(p) {
+		c.HTTP.Transport = signin.For(p.Name).Wrap(c.HTTP.Transport, c.BaseURL)
+	}
 	return c
 }
+
+// usesSignIn reports a Kyro console whose requests carry its sign-in with
+// a Kyro account: one with no key, signed in or not yet (it may sign in
+// while Kyro runs, and says to sign in until it has). A key, where one is
+// set, is what it uses.
+func usesSignIn(p config.Provider) bool {
+	return p.Preset == kyroPreset && p.KeyName == "" && p.KeyEnv == ""
+}
+
+// kyroPreset is the Kyro console's preset id.
+const kyroPreset = "kyro"
 
 // connectModel connects to a provider and reads the model's details.
 func connectModel(s *config.Settings, ref config.ModelRef) (agent.Model, error) {
@@ -714,6 +749,9 @@ func connectModel(s *config.Settings, ref config.ModelRef) (agent.Model, error) 
 	defer cancel()
 	models, err := c.Models(ctx)
 	if err != nil {
+		if provider.SignInLine(err) != "" {
+			return agent.Model{}, err // it answered: the sign-in is what to fix
+		}
 		return agent.Model{}, fmt.Errorf("%s does not answer (%w).", p.Name, err)
 	}
 	info := provider.ModelInfo{ID: ref.Model}
@@ -886,6 +924,10 @@ func connections(ctx context.Context, s *config.Settings, w *web.Client) []tui.C
 		row := tui.ConnRow{Name: p.Name, Kind: kind, Address: p.BaseURL, Account: keyState(p)}
 		if d, err := c.Ping(ctx); err == nil {
 			row.OK, row.Ping = true, fmt.Sprintf("%d ms", d.Milliseconds())
+			if usesSignIn(p) && signin.SignedIn(p.Name) {
+				signin.For(p.Name).Me(ctx, c.HTTP) // who is signed in, as the console says now
+				row.Account = keyState(p)
+			}
 			if ms, err := c.Models(ctx); err == nil {
 				var ids []string
 				for _, m := range ms {
@@ -913,8 +955,15 @@ func connections(ctx context.Context, s *config.Settings, w *web.Client) []tui.C
 	return append(rows, er)
 }
 
-// keyState says which key a server uses, masked, or which one is missing.
+// keyState says which key a server uses, masked, or which one is missing;
+// for a Kyro console signed in, who is signed in and when the sign-in ends.
 func keyState(p config.Provider) string {
+	if usesSignIn(p) {
+		if st := signin.Status(p.Name); st != "" {
+			return st
+		}
+		return "not signed in and no key: sign in with /connect or kyro login"
+	}
 	k, held := p.Key()
 	if k != "" {
 		return "key " + config.Mask(k)

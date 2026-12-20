@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -90,77 +89,76 @@ func (a *Agent) DropRule(rule string) {
 	a.perm.Unlock()
 }
 
-// EffortActive reports the effort sent to the model, or "" when the server
-// does not report effort levels (its own default applies).
+// EffortActive reports the reasoning level sent to the main model: the
+// level the user picked, as picked, or "" when they picked none (the
+// server's default for the model applies).
 func (a *Agent) EffortActive() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return effortFor(a.cfg.Effort, a.cfg.Main.Info)
+	return effortFor(a.cfg.Effort)
 }
 
-// EffortFor is the level sent to a model for the wanted one ("" = left to
-// the server, which lists no levels).
-func EffortFor(want string, info provider.ModelInfo) string { return effortFor(want, info) }
+// EffortShown is the main model's reasoning level as the screen, the logs
+// and rpc show it (ShownEffort).
+func (a *Agent) EffortShown() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return ShownEffort(a.cfg.Effort, a.cfg.Main.Info)
+}
 
-// effortFor is the level sent for the wanted one: the same level when the
-// server lists it, else the nearest one it lists ("off" means "none"). With
-// no level wanted, or one Kyro does not know, it is the level that thinks the
-// most: a model that lists levels always gets one, as the server's own
-// default may think less. Rounding never turns thinking on or off and never
-// lands on minimal, which some servers run as off. "" when the server reports
-// no levels at all.
-func effortFor(want string, info provider.ModelInfo) string {
-	if want == "off" {
-		want = "none"
-	}
-	if len(info.EffortLevels) == 0 {
+// EffortFor is the reasoning level sent for the wanted one (effortFor).
+func EffortFor(want string) string { return effortFor(want) }
+
+// effortFor is the reasoning level sent for the wanted one: a level the
+// user picked goes exactly as picked, never raised, lowered or renamed;
+// with none picked (provider.DefaultEffort, or "") none is sent and the
+// server's default for the model applies. Every request takes its level
+// from here.
+func effortFor(want string) string {
+	if want == provider.DefaultEffort {
 		return ""
 	}
-	if want != "" && contains(info.EffortLevels, want) {
-		return want
-	}
-	w, ok := provider.EffortRank[want]
-	if !ok {
-		return mostThinking(info.EffortLevels)
-	}
-	best, gap := "", 99
-	for _, l := range info.EffortLevels {
-		r, ok := provider.EffortRank[l]
-		if !ok || (r == 0) != (w == 0) || l == "minimal" { // never turn thinking on or off by rounding, nor round to minimal
-			continue
-		}
-		d := r - w
-		if d < 0 {
-			d = -d
-		}
-		if d < gap || (d == gap && r > w) {
-			best, gap = l, d
-		}
-	}
-	return best
+	return want
 }
 
-// mostThinking is the level of levels that thinks the most, never minimal;
-// "" when none is a level Kyro knows.
-func mostThinking(levels []string) string {
-	best, rank := "", -1
-	for _, l := range levels {
-		if r, ok := provider.EffortRank[l]; ok && l != "minimal" && r > rank {
-			best, rank = l, r
-		}
+// ShownEffort is the reasoning level of a request for the wanted one, as
+// it is shown: the level picked, else "default (<the model's default>)"
+// when the server says which, else "default".
+func ShownEffort(want string, info provider.ModelInfo) string {
+	if e := effortFor(want); e != "" {
+		return e
 	}
-	return best
+	if info.DefaultEffort != "" {
+		return provider.DefaultEffort + " (" + info.DefaultEffort + ")"
+	}
+	return provider.DefaultEffort
 }
 
 // ThinkingOn reports whether the main model thinks at the level sent: not
-// when it turns thinking off (none, minimal), and so when the server's own
-// default applies.
-func (a *Agent) ThinkingOn() bool { return !provider.ThinkingOff(a.EffortActive()) }
+// when it turns thinking off (none, minimal), nor, with none sent, when the
+// model's own default does (thinkingOff).
+func (a *Agent) ThinkingOn() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !thinkingOff(effortFor(a.cfg.Effort), a.cfg.Main.Info)
+}
 
-// EffortLevels lists the reasoning levels the main model accepts.
+// thinkingOff reports a request at the level sent that turns thinking off:
+// the level does, or with none sent, the model's own default does, where
+// its server says which.
+func thinkingOff(sent string, info provider.ModelInfo) bool {
+	if sent == "" {
+		return provider.ThinkingOff(info.DefaultEffort)
+	}
+	return provider.ThinkingOff(sent)
+}
+
+// EffortLevels lists the main model's own reasoning levels, as its server
+// lists them; none when it lists none or no model is connected.
 func (a *Agent) EffortLevels() []string { return a.Model().Info.EffortLevels }
 
-// DefaultEffort is the level the server uses when none is sent.
+// DefaultEffort is the level the server uses when none is sent, where it
+// says which.
 func (a *Agent) DefaultEffort() string { return a.Model().Info.DefaultEffort }
 
 // Config sets up an agent.
@@ -286,6 +284,10 @@ type Agent struct {
 	turnCmd   string      // the command whose limits hold this turn ("" for none)
 	lifted    atomic.Bool // the command's limits end after this step (liftLimits)
 	sub       string      // role, for subagents
+	// askFirst: the reply whose calls this step runs ends on a question to
+	// the user, so a call that does more than look waits for their
+	// approval (prepTool).
+	askFirst bool
 
 	subMu                    sync.Mutex
 	subRunning               int                    // helpers holding a place (takeSlot)
@@ -310,6 +312,7 @@ type Agent struct {
 	sysLogged       string          // the system prompt last recorded in the session log
 	sysKept         bool            // a resumed conversation goes on under the prompt it was sent with
 	mcpLogged       string          // the MCP tools on the list last recorded in the session log, one per line
+	fieldLogged     string          // the model whose reasoning_field the session log holds (keepReasoningField)
 	mcpKept         map[string]bool // the MCP tools a resumed conversation was sent with on its list
 	picsKept        bool            // the session log keeps pictures as they are (see logPictures)
 	noChecksSaid    bool            // the user was told this folder has no checks to run
@@ -464,7 +467,43 @@ func New(cfg Config, ui UI) *Agent {
 	a.SetSubagents(cfg.MaxSubagents)
 	a.setupCodemode()
 	a.logPictures()
+	a.keepReasoningField()
 	return a
+}
+
+// keepReasoningField marks the main model's client when the session log
+// recorded that its server streams that model's reasoning in its own field
+// (a reopened session, a reconnection): the first request then sends the
+// earlier reasoning back, as the requests before did, and the prompt
+// starts the same way. A log set later, and a model set later, are looked
+// at again.
+func (a *Agent) keepReasoningField() {
+	a.mu.Lock()
+	m, log := a.cfg.Main, a.cfg.Log
+	a.mu.Unlock()
+	if a.sub != "" || m.Client == nil || log == nil || !session.HasReasoningField(log.Path, m.Info.ID) {
+		return
+	}
+	m.Client.MarkReasoningField()
+	a.mu.Lock()
+	a.fieldLogged = m.Info.ID
+	a.mu.Unlock()
+}
+
+// logReasoningField records, once in the session log, that the main
+// model's server streams its reasoning in its own field, so a reopened
+// session sends it back from its first request (keepReasoningField).
+func (a *Agent) logReasoningField(m Model) {
+	if a.sub != "" || !m.Client.ReasoningFieldSeen() {
+		return
+	}
+	a.mu.Lock()
+	first := a.fieldLogged != m.Info.ID
+	a.fieldLogged = m.Info.ID
+	a.mu.Unlock()
+	if first {
+		a.cfg.Log.ReasoningField(m.Info.ID)
+	}
 }
 
 // logPictures has the session log keep pictures as they were sent once the
@@ -577,11 +616,16 @@ func (a *Agent) SetMode(m permission.Mode) {
 // SetModel switches the main model.
 func (a *Agent) SetModel(m Model) {
 	a.mu.Lock()
+	old := a.cfg.Main
 	a.cfg.Main = m
 	a.learned, a.charsPer = 0, 0 // another model or server: learn afresh
 	a.lastStats.Model, a.lastStats.Provider, a.lastStats.CtxMax = m.Info.ID, m.Provider, windowOf(m.Info.Context, a.cfg.ContextLimit)
 	a.mu.Unlock()
 	a.cfg.Log.Event("model", m.Provider+"/"+m.Info.ID)
+	if old.Client != m.Client && old.Client.ReasoningFieldSeen() && old.Provider == m.Provider && old.Info.ID == m.Info.ID {
+		m.Client.MarkReasoningField() // a new connection to the same model: its server still streams the field
+	}
+	a.keepReasoningField()
 	m.Client.Switched(m.Info.ID) // its card is read again: the plan may differ
 	a.logPlans(m.Client)
 	a.logPictures()
@@ -1021,13 +1065,14 @@ func (a *Agent) SetLog(l *session.Log) {
 	a.cfg.Log.Close()
 	a.cfg.Log = l
 	a.mu.Lock()
-	a.sysLogged, a.mcpLogged = "", "" // a new log has recorded no prompt yet
+	a.sysLogged, a.mcpLogged, a.fieldLogged = "", "", "" // a new log has recorded no prompt yet
 	a.mu.Unlock()
 	a.cfg.CopyOf = "" // a log set later is its session's own
 	if a.env != nil && l != nil {
 		a.env.SessionPath = l.Path
 	}
 	a.logPictures()
+	a.keepReasoningField()
 }
 
 func (a *Agent) add(m provider.Message) {
@@ -1308,7 +1353,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	}
 	gates := 0
 	shotAsked := false // the model was asked once for a screenshot of a changed screen
-	cuts := 0          // replies in a row cut off at the output limit
+	cuts := 0          // replies in a row cut off: the output limit, a loop, calls that did not finish
 	fulls := 0         // replies in a row that filled the context window
 	pauses := 0        // replies in a row the server paused (pause_turn)
 	reminded := false  // the model was told about background work as it tried to finish
@@ -1317,6 +1362,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	callsMade := 0     // a reviewer's or critic's tool calls, against callBudget
 	unasked := false   // a question no one could answer (headless) was put this turn
 	toldUnasked := false
+	askedCall := false // a call written as text was asked for again as a tool call
 	turnStart := time.Now()
 	deleteAsked := a.sub == "" && reDeleteAsk.MatchString(in.Text) && !strings.HasSuffix(strings.TrimSpace(in.Text), "?")
 	for step := 0; step < a.cfg.MaxSteps; step++ {
@@ -1425,13 +1471,26 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		cutNoteText := ""
 		full := false // the reply filled the context window: compacted at once
 		client := a.Model().Client
+		// On a Kyro console a reply's calls run only when it finished on
+		// them (finish_reason "tool_calls"), and a call written as text in
+		// its words or its thinking is only words, shown as it came.
+		console := client.ConsolePreset()
 		// A tag in the words of a server whose calls are always native
-		// (Anthropic) is not a call cut short.
-		textCalls := client.TextCalls()
+		// (Anthropic) or of a Kyro console, or of a reply that has
+		// tool_calls, is not a call cut short.
+		textCalls := !console && client.TextCalls() && (len(res.ToolCalls) == 0 || res.CallsFromText())
+		// A console's reply with no calls that ends in one written as text
+		// is asked for again, once a turn, as a call.
+		textCall := console && len(res.ToolCalls) == 0 && !askedCall && res.FinishReason != "loop" &&
+			(endsInCallMarkup(res.Content) || strings.TrimSpace(res.Content) == "" && endsInCallMarkup(res.Reasoning))
+		unfinished := false // a console's reply whose calls did not all finish
 		switch res.FinishReason {
 		case "length":
-			cut := cutCalls(res, textCalls)
 			cuts++
+			if textCall {
+				break // asked for again below, as a call
+			}
+			cut := cutCalls(res, textCalls, console)
 			cutNoteText = cutNote(cut)
 			a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: cutNotice(cut)})
 			a.cfg.Log.Event("cut_off", map[string]any{"calls": cut})
@@ -1439,7 +1498,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			// The conversation filled the context window, not the reply its
 			// own cap: the conversation is compacted, the reply is not asked
 			// for in smaller pieces, and it does not count as a cut.
-			cut := cutCalls(res, textCalls)
+			cut := cutCalls(res, textCalls, console)
 			full, cuts = true, 0
 			cutNoteText = fullNote(cut)
 			a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: fullNotice(cut)})
@@ -1449,7 +1508,17 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			cutNoteText = "[Kyro] Your reply started writing the same thing over and over, so Kyro stopped it. Do not repeat yourself: carry on with the task from where you were, or finish if it is done."
 			a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: "The reply kept repeating itself; Kyro stopped it and asked the model to carry on."})
 		default:
-			cuts = 0
+			// A console's reply with calls that ended other than on them
+			// (stop, or no reason) has a call that did not finish, and a
+			// streamed call's JSON can look whole and still be cut: none of
+			// them runs, and it counts as a reply cut off.
+			if unfinished = console && len(res.ToolCalls) > 0 && res.FinishReason != "tool_calls"; unfinished {
+				cuts++
+				a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: "The reply ended before its tool calls finished, so none of them ran; Kyro asked the model to send them again."})
+				a.cfg.Log.Event("unfinished_calls", map[string]any{"calls": len(res.ToolCalls), "finish": res.FinishReason})
+			} else {
+				cuts = 0
+			}
 		}
 		if full {
 			fulls++
@@ -1467,6 +1536,39 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			continue
 		}
 		pauses = 0
+		if unfinished {
+			// The reply goes back as it came, and each of its calls gets a
+			// result saying it was not run.
+			outs := make([]provider.Message, len(res.ToolCalls))
+			for i, tc := range res.ToolCalls {
+				outs[i] = provider.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: unfinishedResult}
+			}
+			appendNote(&outs[len(outs)-1], noteBlock([]string{unfinishedNote}))
+			for i := range outs {
+				a.add(outs[i])
+			}
+			if cuts >= 3 {
+				end.Reason = "cuts"
+				if !goalOn() {
+					a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: cutsStopped})
+				}
+				a.ui.Event(a.endEvent(false))
+				return nil
+			}
+			continue
+		}
+		if textCall {
+			// Never run: the model is asked once to send it as a call.
+			askedCall = true
+			notice, note := "The reply ended in a tool call written as text, which Kyro does not run; Kyro asked the model to send it as a tool call.", textCallNote
+			if res.FinishReason == "length" {
+				notice, note = "The reply reached the server's output limit in a tool call written as text, which Kyro does not run; Kyro asked for it again as a tool call, in smaller pieces.", textCallCutNote
+			}
+			a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: notice})
+			a.cfg.Log.Event("text_call_asked", map[string]any{"finish": res.FinishReason})
+			a.add(provider.Message{Role: "user", Content: note})
+			continue
+		}
 		if full && len(res.ToolCalls) == 0 {
 			if fulls >= 3 {
 				// Compacting did not make room: another try fills it again.
@@ -1485,7 +1587,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			if cuts >= 3 {
 				end.Reason = "cuts"
 				if !goalOn() { // the goal carries on instead
-					a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: "Three replies in a row were cut off (the output limit, or the same text repeated); stopped here. Say \"continue\" to go on."})
+					a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: cutsStopped})
 				}
 				a.ui.Event(a.endEvent(false))
 				return nil
@@ -1587,20 +1689,27 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			a.ui.Event(a.endEvent(true))
 			return nil
 		}
-		// Tool calls run in order, with two exceptions. Calls next to each
-		// other that only look (read, search, fetch, picture) and need no
-		// approval run side by side, up to maxSideBySide at once; any other
-		// call ends such a group. Several agent calls in one reply run side
-		// by side, as many at once as helpers may run (HelpersAtOnce), but
-		// builders one after another: one builder at a time works on a step,
-		// and the check for that is made before each starts. Results keep
-		// the call order, which Qwen's template relies on.
+		// Every call of the reply runs, or is answered with why it did not
+		// (declined, blocked, failed, stopped), and gets
+		// exactly one result with its tool_call_id: a refusal or an error
+		// never drops the calls after it. They run in order, with two
+		// exceptions. Calls next to each other that only look (read,
+		// search, fetch, picture) and need no approval run side by side, up
+		// to maxSideBySide at once; any other call ends such a group.
+		// Several agent calls in one reply run side by side, as many at once
+		// as helpers may run (HelpersAtOnce), but builders one after
+		// another: one builder at a time works on a step, and the check for
+		// that is made before each starts. The results follow the call
+		// order, right after the reply, whatever the model.
 		outs := make([]provider.Message, len(res.ToolCalls))
 		imgs := make([][]tools.Image, len(res.ToolCalls))
 		// A question typed in the reply is for the user to answer before
-		// anything else is done: only ask_user runs in that step. In Bypass
-		// it is the model's to decide, and the calls run.
-		asks := a.sub == "" && a.env.Ask != nil && !tools.DecidesItself(a.env) && asksInReply(res.Content)
+		// anything else is done: the calls that only look run as usual,
+		// every other call waits for the user's approval (prepTool). In
+		// Bypass it is the model's to decide, and the calls run. A <next>
+		// suggestion after the question does not hide it.
+		_, words := takeNext(res.Content)
+		a.askFirst = a.sub == "" && a.env.Ask != nil && !tools.DecidesItself(a.env) && asksInReply(words)
 		var wg sync.WaitGroup
 		for i := 0; i < len(res.ToolCalls); i++ {
 			tc := res.ToolCalls[i]
@@ -1608,16 +1717,10 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				outs[i] = provider.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: stoppedNote}
 				continue
 			}
-			if asks && tc.Function.Name != "ask_user" {
-				outs[i] = provider.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: typedQuestion}
+			if n := a.lookingCalls(res.ToolCalls[i:]); n > 1 {
+				a.runSideBySide(ctx, res.ToolCalls[i:i+n], outs[i:i+n], imgs[i:i+n])
+				i += n - 1
 				continue
-			}
-			if !asks {
-				if n := a.lookingCalls(res.ToolCalls[i:]); n > 1 {
-					a.runSideBySide(ctx, res.ToolCalls[i:i+n], outs[i:i+n], imgs[i:i+n])
-					i += n - 1
-					continue
-				}
 			}
 			if tc.Function.Name == "agent" && a.sub == "" && a.HelpersAtOnce() > 1 && callRole(tc) != "builder" {
 				wg.Add(1)
@@ -1630,6 +1733,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			imgs[i] = a.execTool(ctx, tc, &outs[i])
 		}
 		wg.Wait()
+		a.askFirst = false
 		if a.lifted.Swap(false) {
 			a.turnTools, a.turnShell, a.turnWrite, a.turnCmd = nil, nil, nil, ""
 			a.env.Command, a.env.LiftLimits = "", nil
@@ -1734,7 +1838,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	if a.sub == "" && m.Client.SignsReasoning() {
 		a.logMCPTools(req.Tools)
 	}
-	req.Effort = effortFor(a.Effort(), m.Info)
+	req.Effort = effortFor(a.Effort())
 	st := a.stats()
 	st.Working = true
 	st.LiveTPS = 0
@@ -1844,9 +1948,11 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	// Calls written as text stay off the screen; a server whose calls are
 	// always native (Anthropic) has all its words shown. Such a server's
 	// replies are not watched for loops either: they end at the max_tokens
-	// sent with the request, and its words are never read for tags.
+	// sent with the request, and its words are never read for tags. A Kyro
+	// console's words are all shown too, a call written in them included,
+	// as it is never run.
 	textCalls := m.Client.TextCalls()
-	gate := callGate{off: !textCalls}
+	gate := callGate{off: !textCalls || m.Client.ConsolePreset()}
 	var next nextGate            // the suggested next message stays off the screen
 	var argsTool string          // the tool call being written, for EvToolArgs
 	var argsHead strings.Builder // the start of its arguments, where its file is named
@@ -2035,16 +2141,21 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		a.ui.Event(Event{Kind: EvNotice, Level: "info", Sub: a.sub, Text: line})
 	}
 	refused := res.FinishReason == "refusal"
-	if t := next.feed(gate.end(len(res.ToolCalls) > 0 || res.FinishReason == "length" || res.FinishReason == "context")) + next.end(); t != "" && !refused {
+	// What followed a tag is shown now unless calls were read from it: in a
+	// reply with tool_calls, a tag in the words is only words.
+	if t := next.feed(gate.end(res.CallsFromText() || res.FinishReason == "length" || res.FinishReason == "context")) + next.end(); t != "" && !refused {
 		a.ui.Event(Event{Kind: EvText, Text: t, Sub: a.sub})
 	}
 	// The suggestion is not part of the reply the conversation keeps; a
 	// reply that ends the turn (no tool call) leaves it for the input box.
-	sug := takeReplyNext(res)
-	if a.sub == "" && len(res.ToolCalls) == 0 {
-		a.suggest = sug // the last reply's, or none: never one left from earlier
-		if sug != "" {
-			a.cfg.Log.Event("suggest", sug)
+	// A reply with tool calls goes back as it came.
+	if len(res.ToolCalls) == 0 {
+		sug := takeReplyNext(res)
+		if a.sub == "" {
+			a.suggest = sug // the last reply's, or none: never one left from earlier
+			if sug != "" {
+				a.cfg.Log.Event("suggest", sug)
+			}
 		}
 	}
 	// A refused reply's text has streamed, but it is not a reply: the
@@ -2098,6 +2209,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	}
 	a.mu.Unlock()
 	a.logUsage("", req.Effort, res)
+	a.logReasoningField(m)
 	if res.ThoughtCalls > 0 {
 		a.cfg.Log.Event("thought_calls", map[string]any{"calls": res.ThoughtCalls})
 	}
@@ -2172,11 +2284,12 @@ func waitText(d time.Duration) string {
 	return fmt.Sprintf("%d min %d s", s/60, s%60)
 }
 
-// maxTokens is the max_tokens sent with the next call: on a model whose
-// window comes from its card, the room the prompt leaves in it (replyCap);
-// on any other, the largest reply the server reports in /models, or none
-// (0), and the server applies its own. Kyro never sets a smaller cap of its
-// own there: a reply cut short stops in the middle of its work.
+// maxTokens is the max_tokens sent with the next call: on a Kyro console
+// the rest of the context; on a model whose window comes from its card, the
+// room the prompt leaves in it (replyCap); on any other, the largest reply
+// the server reports in /models, or none (0), and the server applies its
+// own. Kyro never sets a smaller cap of its own there: a reply cut short
+// stops in the middle of its work.
 func (a *Agent) maxTokens() int { return a.replyCap(a.estimate()) }
 
 // SetPlanReview turns on or off the review of each plan before the user is
@@ -2321,6 +2434,9 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 	if ok && fitArgs(args, tool.Schema(), a.Model().Client.TextCalls()) {
 		repaired = true
 	}
+	if ok && textArgs(args, checkSchema(tool)) {
+		repaired = true
+	}
 	a.scratchArgs(name, args)
 	if msg := a.guessedScratch(name, args); msg != "" {
 		reply(msg)
@@ -2338,6 +2454,12 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 	if !ok || !a.mayUse(name) {
 		reply(fmt.Sprintf("There is no tool named %q here. Use one of the tools listed.", name))
 		ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "unknown tool", IsError: true, Sub: a.sub})
+		return nil
+	}
+	if misfits := argsMisfits(name, args, checkSchema(tool)); len(misfits) > 0 {
+		reply(misfitText(name, misfits))
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "arguments do not fit", IsError: true, Sub: a.sub})
+		a.cfg.Log.Event("args_misfit", map[string]any{"tool": name, "misfits": misfits})
 		return nil
 	}
 	summary := SummariseIn(a.cfg.Root, name, args)
@@ -2388,6 +2510,11 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 	}
 	if v.Decision != permission.Deny && a.hookBlocked(ctx, ui, name, summary, args, reply) {
 		return nil
+	}
+	if a.askFirst && v.Decision == permission.Allow && !lookingTools[name] && name != "ask_user" {
+		// The reply ends on a question to the user: a call that does more
+		// than look runs only on their yes. ask_user is that question.
+		v.Decision, v.Reason = permission.AskUser, askFirstReason
 	}
 	switch v.Decision {
 	case permission.Deny:
@@ -2712,7 +2839,7 @@ func (a *Agent) describe(ctx context.Context, im tools.Image) (string, error) {
 		// The room the window leaves where the vision model's card gives it,
 		// else the largest reply its server reports.
 		MaxTokens: replyCapFor(*v, cardWindow(*v), estTokens(msgChars(msg))),
-		Effort:    effortFor(a.Effort(), v.Info), // the session's level, as that server takes it
+		Effort:    effortFor(a.Effort()), // the session's level, as picked
 		Toggles:   a.toggles(*v),
 		Conv:      "vision", ConvLabel: "the picture description", Priority: a.priority()}
 	a.watchWaits(&req)
@@ -3152,7 +3279,7 @@ func (a *Agent) logUsage(what, effort string, res *provider.Result) {
 		return
 	}
 	d := map[string]any{"prompt": res.Usage.PromptTokens, "completion": res.Usage.CompletionTokens, "cached": res.Usage.CachedTokens, "ttft_ms": res.TTFT.Milliseconds(), "gen_ms": res.GenTime.Milliseconds(),
-		"effort": cmp.Or(effort, "default")} // the level sent; "default" leaves it to the server
+		"effort": ShownEffort(effort, a.Model().Info)} // the level sent, or "default (<the model's>)" when none was
 	if a.sub != "" {
 		d["agent"], d["conv"] = a.sub, a.convID()
 	}
@@ -3466,9 +3593,9 @@ var reDeleteAsk = regexp.MustCompile(`(?i)\b(delete|remove|rm|wipe|erase|purge|g
 // reApproval finds a reply that says something waits for the user's say.
 var reApproval = regexp.MustCompile(`(?i)approv|permission|confirm|allow|declin|denied`)
 
-// typedQuestion is the result of a call not run because the reply it came
-// with asks the user a question.
-const typedQuestion = "Not run: your reply asks the user a question, and nothing else is done before they answer. Put the question with ask_user, with its choices, or end your turn on it."
+// askFirstReason is why a call in a reply that ends on a question to the
+// user waits for their approval.
+const askFirstReason = "the reply asks you a question first"
 
 // asksInReply reports a reply that ends on a question: its last line that
 // is not empty ends with "?", once markdown emphasis, quotes and brackets

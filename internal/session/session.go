@@ -262,6 +262,27 @@ func SavedEffort(path string) (string, bool) {
 	return *d.Level, true
 }
 
+// ReasoningField records that the server streamed model's reasoning in its
+// own reasoning_content field, so it reads each reply's reasoning back: a
+// reopened session sends it from its first request (HasReasoningField).
+func (l *Log) ReasoningField(model string) {
+	l.Event("reasoning_field", map[string]string{"model": model})
+}
+
+// HasReasoningField reports a session log that recorded ReasoningField for
+// model.
+func HasReasoningField(path, model string) bool {
+	for _, e := range Events(path, "reasoning_field") {
+		var d struct {
+			Model string `json:"model"`
+		}
+		if json.Unmarshal(e.Data, &d) == nil && d.Model == model {
+			return true
+		}
+	}
+	return false
+}
+
 // Reset marks that the conversation was replaced (after compaction).
 func (l *Log) Reset(msgs []provider.Message) {
 	if l == nil {
@@ -523,7 +544,8 @@ func firstLine(s string) string {
 
 // Load reads the conversation from a session log. A tool call left without
 // a result (Kyro stopped while it ran) is given one saying it did not run,
-// so servers that check the order of messages accept the conversation.
+// and the results follow their calls in order (closeToolCalls), so servers
+// that check the order of messages accept the conversation.
 func Load(path string) ([]provider.Message, error) {
 	msgs, err := load(path, true)
 	return fitPictures(closeToolCalls(msgs)), err
@@ -568,35 +590,44 @@ func fitPictures(msgs []provider.Message) []provider.Message {
 // NotRun is the result given to a tool call that never finished.
 const NotRun = "Not run: Kyro stopped before this ran."
 
-// closeToolCalls adds a result after the results of each assistant message
-// for every one of its tool calls that has none.
+// closeToolCalls keeps each assistant message with tool calls and its
+// results together: right after it, one result for every call, in the
+// calls' order. A call with none (Kyro stopped while it ran) gets NotRun;
+// a result that answers no call of the message before it is left out, as
+// a server refuses a result without its call. Ids are kept as they are.
 func closeToolCalls(msgs []provider.Message) []provider.Message {
 	var out []provider.Message
 	for i := 0; i < len(msgs); i++ {
 		m := msgs[i]
+		if m.Role == "tool" {
+			continue // no call right before it
+		}
 		out = append(out, m)
 		if m.Role != "assistant" || len(m.ToolCalls) == 0 {
 			continue
 		}
-		answered := map[string]bool{}
-		unnamed := 0 // results without a call id answer the calls in order
+		byID := map[string]provider.Message{}
+		var unnamed []provider.Message // results without a call id answer the calls in order
 		j := i + 1
 		for ; j < len(msgs) && msgs[j].Role == "tool"; j++ {
-			out = append(out, msgs[j])
-			if id := msgs[j].ToolCallID; id != "" {
-				answered[id] = true
-			} else {
-				unnamed++
+			if id := msgs[j].ToolCallID; id == "" {
+				unnamed = append(unnamed, msgs[j])
+			} else if _, dup := byID[id]; !dup {
+				byID[id] = msgs[j]
 			}
 		}
 		for _, tc := range m.ToolCalls {
-			switch {
-			case tc.ID != "" && answered[tc.ID]:
-			case unnamed > 0:
-				unnamed--
-			default:
-				out = append(out, provider.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: NotRun})
+			if r, ok := byID[tc.ID]; ok && tc.ID != "" {
+				out = append(out, r)
+				delete(byID, tc.ID)
+				continue
 			}
+			if len(unnamed) > 0 {
+				out = append(out, unnamed[0])
+				unnamed = unnamed[1:]
+				continue
+			}
+			out = append(out, provider.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: NotRun})
 		}
 		i = j - 1
 	}

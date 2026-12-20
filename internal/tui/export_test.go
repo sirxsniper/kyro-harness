@@ -36,3 +36,20 @@ func TestExportHTMLAndMarkdown(t *testing.T) {
 		t.Fatalf("%q", md)
 	}
 }
+
+// A reply with tool calls keeps its <next> suggestion in the conversation,
+// as it came: an export shows the reply without it.
+func TestExportLeavesOutTheSuggestion(t *testing.T) {
+	msgs := []provider.Message{
+		{Role: "user", Content: "fix it"},
+		{Role: "assistant", Content: "Reading it first.\n<next>Now run the tests</next>", ToolCalls: []provider.ToolCall{{ID: "c1", Function: provider.FuncCall{Name: "read_file", Arguments: `{"file_path":"a.go"}`}}}},
+		{Role: "tool", ToolCallID: "c1", Name: "read_file", Content: "package a"},
+	}
+	turns := exportTurns(msgs)
+	if len(turns) != 2 || turns[1].text != "Reading it first." {
+		t.Fatalf("turns: %+v", turns)
+	}
+	if md := exportMarkdown(turns); strings.Contains(md, "next>") || strings.Contains(md, "Now run the tests") {
+		t.Fatalf("%q", md)
+	}
+}

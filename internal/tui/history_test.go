@@ -34,3 +34,17 @@ func TestHistoryBlockShowsLatestExchanges(t *testing.T) {
 		t.Fatal("no history, no block")
 	}
 }
+
+// A reply with tool calls keeps its <next> suggestion in the conversation,
+// as it came: a reopened session's history shows the reply without it.
+func TestHistoryBlockLeavesOutTheSuggestion(t *testing.T) {
+	msgs := []provider.Message{
+		{Role: "user", Content: "fix it"},
+		{Role: "assistant", Content: "Reading it first.\n<next>Now run the tests</next>", ToolCalls: []provider.ToolCall{{ID: "c1", Function: provider.FuncCall{Name: "read_file", Arguments: `{"file_path":"a.go"}`}}}},
+		{Role: "tool", ToolCallID: "c1", Content: "package a"},
+	}
+	out := ansi.Strip(historyBlock(msgs, true)(80))
+	if !strings.Contains(out, "Reading it first.") || strings.Contains(out, "next>") || strings.Contains(out, "Now run the tests") {
+		t.Fatalf("the reply as shown:\n%s", out)
+	}
+}

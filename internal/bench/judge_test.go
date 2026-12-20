@@ -796,6 +796,9 @@ func TestCanOpen(t *testing.T) {
 		{"linux", map[string]string{"DISPLAY": ":0", "SSH_CONNECTION": "10.0.0.2 5022 10.0.0.1 22"}, false, "over SSH"},
 		{"darwin", nil, true, ""},
 		{"darwin", map[string]string{"SSH_CONNECTION": "x"}, false, "over SSH"},
+		{"linux", map[string]string{"DISPLAY": "localhost:10.0", "SSH_TTY": "/dev/pts/3"}, false, "over SSH"},
+		{"darwin", map[string]string{"SSH_TTY": "/dev/ttys004"}, false, "over SSH"},
+		{"windows", map[string]string{"SSH_TTY": "windows-pty"}, false, "over SSH"},
 		{"windows", nil, true, ""},
 	} {
 		if ok, why := canOpen(c.goos, env(c.vars)); ok != c.ok || why != c.why {

@@ -135,7 +135,7 @@ func StoreKey(name, value string) (string, error) {
 			where = "the macOS Keychain"
 		}
 	case runtime.GOOS == "linux" && hasSecretTool():
-		cmd := exec.Command("secret-tool", "store", "--label=Kyro Harness "+name, "service", keyService, "account", name)
+		cmd := exec.Command("secret-tool", "store", "--label=Kyro Code "+name, "service", keyService, "account", name)
 		cmd.Stdin = strings.NewReader(value)
 		if err := cmd.Run(); err == nil { // no running Secret Service: fall back to the file
 			where = "the system key store"

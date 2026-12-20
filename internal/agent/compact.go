@@ -711,7 +711,7 @@ func (a *Agent) summaryCall(ctx context.Context, msgs, part []provider.Message, 
 	// asked at the conversation's own level is read from the cache. The
 	// plain-text fallback asks at the same level, with room for its
 	// thinking, as it becomes the only record of the older work.
-	same := effortFor(a.Effort(), m.Info)
+	same := effortFor(a.Effort())
 	prog := a.compactProgress(a.estimate())
 	if a.estimate()+estTokens(len(ask))+min(summaryRoom, w/8)+512 <= w {
 		req := provider.Request{
@@ -742,8 +742,10 @@ func (a *Agent) summaryCall(ctx context.Context, msgs, part []provider.Message, 
 	// Room for the summary itself. A small window or a long system prompt
 	// leaves little or none: the conversation still gets a part of it.
 	room := summaryRoom
-	if same != "" && same != "none" {
-		room += min(reserveTokens, w/8) // thinking at the session's level comes before the summary
+	// Thinking comes before the summary: at the session's level, or with
+	// none sent, at the model's own default where its row says it thinks.
+	if !thinkingOff(same, m.Info) && (same != "" || provider.ReasoningBack(m.Info)) {
+		room += min(reserveTokens, w/8)
 	}
 	budget := max(w-room-estTokens(len(system))-1024, w/8)
 	a.mu.Lock()

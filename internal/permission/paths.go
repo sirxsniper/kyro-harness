@@ -586,10 +586,11 @@ var homeSecretFiles = []string{
 	".config/doctl/config.yaml", ".gem/credentials", ".composer/auth.json", ".config/composer/auth.json",
 	".m2/settings.xml", ".m2/settings-security.xml", ".gradle/gradle.properties", ".config/git/credentials",
 	".config/containers/auth.json", ".claude/.credentials.json", ".codex/auth.json", ".config/configstore/firebase-tools.json",
+	".kyro/keys.json",
 }
 
 // Folders whose every file is secret.
-var homeSecretTrees = []string{".gnupg", ".config/gcloud", ".azure", ".oci", ".password-store", ".local/share/keyrings", "Library/Keychains", ".config/op"}
+var homeSecretTrees = []string{".gnupg", ".config/gcloud", ".azure", ".oci", ".password-store", ".local/share/keyrings", "Library/Keychains", ".config/op", ".kyro/signin"}
 
 // Secret files a folder search can meet under home, beside homeSecretFiles.
 var homeSecretSamples = []string{".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa", ".ssh/config", ".gnupg/private-keys-v1.d", ".kyro/credentials.json"}
@@ -711,6 +712,13 @@ func (e *pathEnv) secretPath(p string) bool {
 			}
 		}
 		if e.underFold(p, h+"/.kyro") && strings.Contains(lb, "credentials") {
+			return true
+		}
+	}
+	// Kyro's own folder wherever KYRO_HOME puts it: its sign-ins and the
+	// keys file when there is no system key store.
+	for _, h := range []string{e.kyroHome, e.realKyroHome} {
+		if h != "" && (e.underFold(p, h+"/signin") || same(p, h+"/keys.json")) {
 			return true
 		}
 	}

@@ -1,8 +1,13 @@
 package agent
 
 import (
+	"context"
+	"encoding/json"
 	"reflect"
 	"testing"
+
+	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
 // A list parameter written out several times arrives as one string with
@@ -58,4 +63,30 @@ func TestRepeatedListIsNotReadForAnthropic(t *testing.T) {
 	if args := map[string]any{"checks": `["go test ./..."]`}; !fitArgs(args, schema, false) || !reflect.DeepEqual(args["checks"], []any{"go test ./..."}) {
 		t.Fatalf("a JSON list: %#v", args["checks"])
 	}
+}
+
+// A server's parser can deliver a list parameter written several times
+// over as one string inside tool_calls: the call runs with the lists
+// joined, and the reply goes back to the server exactly as it came, its
+// arguments unchanged.
+func TestRepeatedListInToolCallsIsJoined(t *testing.T) {
+	sep := "\n</parameter>\n<parameter=todos>\n"
+	todos := `[{"content": "read the parser", "status": "in_progress"}]` + sep + `[{"content": "fix the bug", "status": "pending"}, {"content": "run the tests", "status": "pending"}]`
+	args, _ := json.Marshal(map[string]string{"todos": todos})
+	calls := []provider.ToolCall{fc("call_t", "todo_write", string(args))}
+	srv := &oaServer{replies: [][]string{append(callChunks(calls), toolsDone)}}
+	a, _ := roundAgent(t, srv.serve(t).URL, permission.Full, &recUI{}, true, permission.Rules{})
+	if err := a.Run(context.Background(), "plan it"); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := a.State().Snapshot()
+	var got []string
+	for _, td := range list {
+		got = append(got, td.Content)
+	}
+	if want := []string{"read the parser", "fix the bug", "run the tests"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the list the call ran with: %q, want %q", got, want)
+	}
+	sent := srv.sent()
+	checkRound(t, messagesOf(t, sent[1]), "", calls, []string{""})
 }

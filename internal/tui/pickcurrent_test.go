@@ -10,12 +10,14 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
 // /effort opens on the level in use and marks it, so a reflex Enter keeps
 // it instead of turning thinking off.
 func TestEffortPickerOpensOnTheLevelInUse(t *testing.T) {
-	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
+	info := provider.ModelInfo{ID: "m", Context: 262144, EffortLevels: []string{"none", "low", "high", "xhigh"}}
+	a := agent.New(agent.Config{Root: t.TempDir(), Main: agent.Model{Provider: "local", Client: provider.New("http://127.0.0.1:1", ""), Info: info}}, NewBridge())
 	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
 	m.Update(teaSize(120, 40))
 	a.SetEffort("xhigh")

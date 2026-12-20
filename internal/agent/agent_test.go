@@ -194,34 +194,28 @@ func TestSummarise(t *testing.T) {
 	}
 }
 
-// A model that lists levels always gets one: the level asked for, the
-// nearest it lists, or with none asked (or one Kyro does not know) the most
-// thinking it lists. Rounding never lands on minimal, which a server may run
-// as off; only a user who picks minimal gets it.
-func TestEffortForPicksWhatTheServerTakes(t *testing.T) {
-	info := provider.ModelInfo{EffortLevels: []string{"none", "low", "xhigh"}}
-	cases := map[string]string{"xhigh": "xhigh", "off": "none", "medium": "low", "high": "xhigh", "max": "xhigh", "": "xhigh", "weird": "xhigh"}
-	for want, sent := range cases {
-		if got := effortFor(want, info); got != sent {
-			t.Errorf("effortFor(%q) = %q, want %q", want, got, sent)
+// A level the user picked is sent exactly as picked, whatever the model
+// lists: never raised, lowered, mapped or renamed. With none picked
+// nothing is sent, and the level shows as the model's own default where
+// the server says which.
+func TestEffortIsSentAsPicked(t *testing.T) {
+	for _, want := range []string{"xhigh", "max", "off", "none", "minimal", "medium", "think-hard"} {
+		if got := effortFor(want); got != want {
+			t.Errorf("effortFor(%q) = %q", want, got)
 		}
 	}
-	if effortFor("low", provider.ModelInfo{EffortLevels: []string{"none"}}) != "" {
-		t.Error("rounding must never turn thinking off")
-	}
-	if effortFor("xhigh", provider.ModelInfo{}) != "" || effortFor("", provider.ModelInfo{}) != "" {
-		t.Error("no levels reported: send nothing")
-	}
-	minimal := provider.ModelInfo{EffortLevels: []string{"none", "minimal", "high", "max"}}
-	for want, sent := range map[string]string{"low": "high", "": "max", "minimal": "minimal", "none": "none"} {
-		if got := effortFor(want, minimal); got != sent {
-			t.Errorf("effortFor(%q) with minimal listed = %q, want %q", want, got, sent)
+	for _, none := range []string{"", provider.DefaultEffort} {
+		if got := effortFor(none); got != "" {
+			t.Errorf("effortFor(%q) = %q, want nothing sent", none, got)
 		}
 	}
-	if got := effortFor("", provider.ModelInfo{EffortLevels: []string{"none", "minimal"}}); got != "none" {
-		t.Errorf("none and minimal listed: %q, want none", got)
+	info := provider.ModelInfo{EffortLevels: []string{"none", "low", "high"}, DefaultEffort: "high"}
+	for want, shown := range map[string]string{"": "default (high)", provider.DefaultEffort: "default (high)", "low": "low", "xhigh": "xhigh"} {
+		if got := ShownEffort(want, info); got != shown {
+			t.Errorf("ShownEffort(%q) = %q, want %q", want, got, shown)
+		}
 	}
-	if got := effortFor("", provider.ModelInfo{EffortLevels: []string{"auto"}}); got != "" {
-		t.Errorf("only levels Kyro does not know: %q, want the server's own", got)
+	if got := ShownEffort(provider.DefaultEffort, provider.ModelInfo{EffortLevels: []string{"low"}}); got != "default" {
+		t.Errorf("no default listed: %q", got)
 	}
 }

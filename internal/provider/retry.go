@@ -226,6 +226,9 @@ func Cause(err error) string {
 	var ie *IdleError
 	switch {
 	case errors.As(err, &ae):
+		if line := ae.signInLine(); line != "" {
+			return line
+		}
 		if ae.EngineDown() {
 			return "the Kyro engine is down"
 		}

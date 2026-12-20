@@ -94,6 +94,85 @@ func Choose(title, detail string, options, details []string) (int, error) {
 
 var stdin = bufio.NewReader(os.Stdin)
 
+// fieldModel is one question of kyro setup in a field of its own, edited
+// as the fields on the Kyro screen are: the arrows, Home and End move the
+// cursor, and typing and pasting go in where it is.
+type fieldModel struct {
+	prompt string
+	in     inputState
+	width  int
+	done   bool
+	cancel bool
+}
+
+func (f *fieldModel) Init() tea.Cmd { return nil }
+
+func (f *fieldModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		f.width = msg.Width
+	case tea.KeyMsg:
+		switch msg.Type {
+		case tea.KeyEnter:
+			f.done = true
+			return f, tea.Quit
+		case tea.KeyEsc, tea.KeyCtrlC:
+			f.cancel = true
+			return f, tea.Quit
+		}
+		f.in.key(msg)
+	}
+	return f, nil
+}
+
+func (f *fieldModel) View() string {
+	if f.done || f.cancel {
+		return ""
+	}
+	room := 0
+	if f.width > 0 {
+		room = max(f.width-cells(f.prompt)-1, 8)
+	}
+	return f.prompt + f.in.line(room)
+}
+
+// askField asks in a fieldModel and returns what was typed, trimmed.
+func askField(prompt string, mask bool) (string, error) {
+	f := &fieldModel{prompt: prompt, in: inputState{mask: mask}}
+	if _, err := tea.NewProgram(f).Run(); err != nil || f.cancel {
+		return "", ErrCancelled
+	}
+	return strings.TrimSpace(f.in.text), nil
+}
+
+// readField reads the answer to prompt: in a field when the input is a
+// terminal, which leaves the question and the answer on the screen as a
+// typed line does (a key masked, on a line of its own), else a line as it
+// comes.
+func readField(prompt string, mask bool, fd int, isTerminal func(int) bool, ask func(string, bool) (string, error)) (string, error) {
+	if !isTerminal(fd) {
+		fmt.Print(prompt)
+		l, err := stdin.ReadString('\n')
+		if err != nil && l == "" {
+			return "", ErrCancelled
+		}
+		return strings.TrimSpace(l), nil
+	}
+	line, err := ask(prompt, mask)
+	if err != nil {
+		return "", ErrCancelled
+	}
+	if !mask {
+		fmt.Println(prompt + line)
+		return line, nil
+	}
+	fmt.Println(prompt)
+	if line != "" {
+		fmt.Println("  " + sDim.Render(config.Mask(line)))
+	}
+	return line, nil
+}
+
 // Input reads one line, showing def as the default.
 func Input(labelText, def string) (string, error) {
 	prepareTerminal()
@@ -101,12 +180,10 @@ func Input(labelText, def string) (string, error) {
 	if def != "" {
 		hint = sDim.Render(" (" + def + ")")
 	}
-	fmt.Printf("  %s%s: ", labelText, hint)
-	line, err := stdin.ReadString('\n')
-	if err != nil && line == "" {
-		return "", ErrCancelled
+	line, err := readField("  "+labelText+hint+": ", false, int(os.Stdin.Fd()), term.IsTerminal, askField)
+	if err != nil {
+		return "", err
 	}
-	line = strings.TrimSpace(line)
 	if line == "" {
 		return def, nil
 	}
@@ -114,34 +191,12 @@ func Input(labelText, def string) (string, error) {
 }
 
 // Secret reads one line that is not shown as it is typed (an API key), so
-// it stays out of the terminal and its scrollback; once typed it shows
-// masked. When the input is not a terminal it reads a line as Input does.
+// it stays out of the terminal and its scrollback: it shows as dots, and
+// once typed masked. When the input is not a terminal it reads a line as
+// Input does.
 func Secret(labelText string) (string, error) {
 	prepareTerminal()
-	fmt.Printf("  %s: ", labelText)
-	return readSecret(int(os.Stdin.Fd()), term.IsTerminal, term.ReadPassword)
-}
-
-// readSecret is Secret's reading, with the terminal's functions passed in.
-func readSecret(fd int, isTerminal func(int) bool, readHidden func(int) ([]byte, error)) (string, error) {
-	var line string
-	if isTerminal(fd) {
-		b, err := readHidden(fd)
-		fmt.Println() // the Enter that ended it was not shown either
-		if err != nil {
-			return "", ErrCancelled
-		}
-		line = strings.TrimSpace(string(b))
-		if line != "" {
-			fmt.Println("  " + sDim.Render(config.Mask(line)))
-		}
-		return line, nil
-	}
-	l, err := stdin.ReadString('\n')
-	if err != nil && l == "" {
-		return "", ErrCancelled
-	}
-	return strings.TrimSpace(l), nil
+	return readField("  "+labelText+": ", true, int(os.Stdin.Fd()), term.IsTerminal, askField)
 }
 
 // Say prints a styled line during setup.

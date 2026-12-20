@@ -33,7 +33,7 @@ func (a *Agent) Aside(ctx context.Context, question string) (string, error) {
 		Messages:  append(append([]provider.Message{{Role: "system", Content: system}}, msgs...), provider.Message{Role: "user", Content: ask}),
 		Tools:     a.toolDefs(),
 		MaxTokens: a.replyCap(a.estimate() + estTokens(len(ask))),
-		Effort:    effortFor(a.Effort(), m.Info),
+		Effort:    effortFor(a.Effort()),
 		Toggles:   a.toggles(m),
 		Session:   a.affinity(), // read from the conversation's cache, as it is asked at its end
 		Conv:      a.convID(), ConvLabel: "a side question", Priority: true,

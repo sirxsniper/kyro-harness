@@ -10,6 +10,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
 )
@@ -46,7 +47,7 @@ func exportTurns(msgs []provider.Message) []exportTurn {
 			}
 			out = append(out, exportTurn{role: "user", text: t})
 		case "assistant":
-			t := strings.TrimSpace(session.StripNotes(session.FlatText(m.Content)))
+			t := agent.ShownReply(strings.TrimSpace(session.StripNotes(session.FlatText(m.Content))))
 			et := exportTurn{role: "assistant", text: t}
 			for _, tc := range m.ToolCalls {
 				et.tools = append(et.tools, exportTool{name: tc.Function.Name, args: tc.Function.Arguments, result: results[tc.ID]})

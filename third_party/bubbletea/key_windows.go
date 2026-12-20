@@ -230,7 +230,7 @@ func joinSurrogates(rs []rune) []rune {
 func (s *conState) batchMsgs(recs []coninput.InputRecord, more func(time.Duration) []coninput.InputRecord) []Msg {
 	rs, moves, n := textPrefix(recs)
 	if n < len(recs) {
-		return s.perRecord(recs)
+		return s.keyRecords(recs, more)
 	}
 	came := false
 	var rest []coninput.InputRecord // a piece's records from its first that is not text
@@ -306,6 +306,47 @@ func (s *conState) perRecord(recs []coninput.InputRecord) []Msg {
 		msgs = append(msgs, recordMsgs(r, &s.ps, &s.ws)...)
 	}
 	return msgs
+}
+
+// keyRecords is one message a record, as perRecord, except that the
+// characters a console in VT input mode sends for a key, from an ESC on,
+// are read as the key (joinVT, vtkeys.go).
+func (s *conState) keyRecords(recs []coninput.InputRecord, more func(time.Duration) []coninput.InputRecord) []Msg {
+	var msgs []Msg
+	for len(recs) > 0 {
+		if p, c := vtPartOf(recs[0]); p != vtChar || c != '\x1b' {
+			msgs = append(msgs, recordMsgs(recs[0], &s.ps, &s.ws)...)
+			recs = recs[1:]
+			continue
+		}
+		msg, used, all := joinVT(recs, vtPartOf, more)
+		if msg != nil {
+			msgs = append(msgs, msg)
+		}
+		recs = all[used:]
+	}
+	return msgs
+}
+
+// vtPartOf is a console record's part in the characters of a sequence: a
+// key press with no virtual key code, as a console in VT input mode writes
+// each character, is one; key releases, modifier keys on their own, focus
+// and menu records are passed over; any other record ends them. A real
+// key's record has its virtual key code, so the Esc key pressed on a
+// console not in VT input mode is the Esc key at once, as before.
+func vtPartOf(rec coninput.InputRecord) (vtPart, rune) {
+	switch e := rec.Unwrap().(type) {
+	case coninput.KeyEventRecord:
+		switch {
+		case !e.KeyDown || modifierOnly(e.VirtualKeyCode):
+			return vtSkip, 0
+		case e.VirtualKeyCode == 0 && e.RepeatCount <= 1:
+			return vtChar, e.Char
+		}
+	case coninput.FocusEventRecord, coninput.MenuEventRecord:
+		return vtSkip, 0
+	}
+	return vtOther, 0
 }
 
 // moreConsInput waits up to wait for more console records and reads them.

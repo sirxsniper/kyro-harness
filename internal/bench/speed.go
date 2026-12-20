@@ -265,7 +265,7 @@ type screenResult struct {
 }
 
 // startMarker is text on Kyro's start screen.
-const startMarker = "Kyro Harness"
+const startMarker = "Kyro Code"
 
 // screenRun starts exe in a pseudo-terminal (via script) and times the
 // start screen. With exe "" it times the terminal itself, printing the

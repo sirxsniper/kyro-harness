@@ -147,7 +147,7 @@ func TestCompactionStartsTheScreenAgainFromTheSummary(t *testing.T) {
 			t.Fatalf("%q is still on screen:\n%s", old, got)
 		}
 	}
-	for _, want := range []string{"Kyro Harness", "✻ Conversation compacted automatically", "12 earlier turns summarised", "Summary", "Goal", "• Done: palette, type, motion.", "Working on: Rebuild kyro-landing/index.html"} {
+	for _, want := range []string{"Kyro Code", "✻ Conversation compacted automatically", "12 earlier turns summarised", "Summary", "Goal", "• Done: palette, type, motion.", "Working on: Rebuild kyro-landing/index.html"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("%q missing:\n%s", want, got)
 		}

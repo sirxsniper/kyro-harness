@@ -138,10 +138,15 @@ func TestConnectKyroAsksAddressAndKey(t *testing.T) {
 	m, _ := connectModel(t)
 	p, _ := provider.PresetByID("kyro")
 	m.askAddress(p)
-	if m.input.label != "Address of your Kyro console" || m.input.text != "" {
-		t.Fatalf("%+v", m.input)
+	if m.input.label != "Address of your Kyro console" || m.input.text != "https://kyro.skynest.uk/v1" || m.input.cursor() != len(m.input.text) {
+		t.Fatalf("the console's address is filled in, the cursor at its end: %+v", m.input)
 	}
 	m.input.onSubmit("kyro.example.com")
+	if m.pick == nil || len(m.pick.items) != 2 || m.pick.items[1].Label != "Use an API key" {
+		t.Fatalf("the two ways: %+v", m.pick)
+	}
+	m.input = nil
+	m.pick.onPick(m.pick.items[1])
 	if !strings.HasPrefix(m.input.label, "API key for Kyro") || !strings.Contains(m.input.hint, "KYRO_API_KEY") {
 		t.Fatalf("%+v", m.input)
 	}

@@ -177,7 +177,7 @@ func RunPrompt(ctx context.Context, t Test, o PromptOptions, live *Live) *Prompt
 		live = NewLive(t)
 	}
 	r := &PromptResult{ID: t.ID, Name: t.Name, Category: t.Category, Prompt: t.Prompt, FromProject: t.FromProject,
-		Model: o.Model.Info.ID, Effort: agent.EffortFor(o.Effort, o.Model.Info), Started: time.Now()}
+		Model: o.Model.Info.ID, Effort: agent.ShownEffort(o.Effort, o.Model.Info), Started: time.Now()}
 	if t.FromProject && o.Project != "" {
 		r.Project = o.Project
 		if abs, err := filepath.Abs(o.Project); err == nil {

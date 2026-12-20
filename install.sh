@@ -1,5 +1,5 @@
 #!/bin/sh
-# Kyro Harness installer for macOS and Linux.
+# Kyro Code installer for macOS and Linux.
 #   curl -fsSL https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.sh | sh
 # No sign-in is needed. A GitHub token (KYRO_GITHUB_TOKEN, or the GitHub CLI's
 # sign-in) is used when there is one, only to lift GitHub's rate limit.
@@ -13,7 +13,7 @@ blue() { printf '\033[1;38;2;127;165;255m%s\033[0m' "$1"; }
 ok() { printf '  \033[32m✓\033[0m %-11s \033[2m%s\033[0m\n' "$1" "$2"; }
 fail() { printf '  \033[31m✗\033[0m %s\n' "$1" >&2; exit 1; }
 
-printf '\n  %s\n\n' "$(blue 'Kyro Harness installer')"
+printf '\n  %s\n\n' "$(blue 'Kyro Code installer')"
 
 command -v curl >/dev/null 2>&1 || fail "curl is needed"
 
@@ -102,7 +102,7 @@ case ":$PATH:" in
   *)
     mkdir -p "$(dirname "$rc")"
     if ! grep -qs "$BIN_DIR" "$rc"; then
-      printf '\n# Kyro Harness\n%s\n' "$line" >> "$rc"
+      printf '\n# Kyro Code\n%s\n' "$line" >> "$rc"
     fi
     ok "PATH" "added to ${rc#$HOME/}"
     ;;

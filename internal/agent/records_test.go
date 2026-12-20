@@ -103,25 +103,34 @@ func TestRecordsCarryEffortQuestionsAndSubagentErrors(t *testing.T) {
 	}
 }
 
-// A server that lists no levels is left to choose: the record says so.
+// With no level picked the server chooses: the record says default, with
+// the model's own level where the server says which. A level picked is
+// recorded as sent, on a server that lists no levels too.
 func TestUsageRecordsTheServersDefault(t *testing.T) {
-	var seen [][]provider.Message
-	srv := fakeQwen(t, []string{"Hello."}, &seen)
-	defer srv.Close()
-	log, err := session.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
-	a.SetLog(log)
-	a.SetEffort("xhigh")
-	if err := a.Run(context.Background(), "hi"); err != nil {
-		t.Fatal(err)
-	}
-	log.Close()
-	usage := logEvents(t, log.Path, "usage")
-	if len(usage) == 0 || usage[0]["effort"] != "default" {
-		t.Fatalf("usage: %v", usage)
+	for _, c := range []struct{ effort, def, want string }{
+		{provider.DefaultEffort, "medium", "default (medium)"},
+		{provider.DefaultEffort, "", "default"},
+		{"xhigh", "medium", "xhigh"},
+	} {
+		var seen [][]provider.Message
+		srv := fakeQwen(t, []string{"Hello."}, &seen)
+		log, err := session.New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+		a.cfg.Main.Info.DefaultEffort = c.def
+		a.SetLog(log)
+		a.SetEffort(c.effort)
+		if err := a.Run(context.Background(), "hi"); err != nil {
+			t.Fatal(err)
+		}
+		srv.Close()
+		log.Close()
+		usage := logEvents(t, log.Path, "usage")
+		if len(usage) == 0 || usage[0]["effort"] != c.want {
+			t.Fatalf("%q with the server's default %q: usage %v", c.effort, c.def, usage)
+		}
 	}
 }
 
@@ -135,5 +144,26 @@ func TestFirstAndLastBytesCutBetweenCharacters(t *testing.T) {
 	}
 	if firstBytes("short", 400) != "short" || lastBytes("short", 400) != "short" {
 		t.Fatal("a short text is kept whole")
+	}
+}
+
+// A new connection to the same model keeps what its server was seen to do:
+// it streams the reasoning in its own field, so the reasoning still goes
+// back. Another model starts afresh.
+func TestReconnectKeepsTheReasoningField(t *testing.T) {
+	a, _ := newTestAgent(t, "http://127.0.0.1:1", permission.Full, &recUI{}, true)
+	m := a.Model()
+	m.Client.MarkReasoningField()
+	again := m
+	again.Client = provider.New("http://127.0.0.1:1", "")
+	a.SetModel(again)
+	if !again.Client.ReasoningFieldSeen() {
+		t.Fatal("the same model on a new connection lost the reasoning field")
+	}
+	other := again
+	other.Info.ID, other.Client = "another", provider.New("http://127.0.0.1:1", "")
+	a.SetModel(other)
+	if other.Client.ReasoningFieldSeen() {
+		t.Fatal("another model took the reasoning field")
 	}
 }

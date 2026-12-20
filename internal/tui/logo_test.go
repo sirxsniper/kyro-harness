@@ -43,9 +43,12 @@ func TestLogoIdleFrame(t *testing.T) {
 			t.Errorf("row %d: %q, want %q", i+1, got, want[i])
 		}
 	}
-	banner := strings.Split(ansi.Strip(Banner([]string{"Kyro Harness", "a model", "~/code"}, 100)), "\n")
+	// The printed banner has the CODE chip after KYRO's first row, the
+	// other rows padded to the same width.
+	chip := []string{"  CODE ", strings.Repeat(" ", logoChipWidth), strings.Repeat(" ", logoChipWidth)}
+	banner := strings.Split(ansi.Strip(Banner([]string{"Kyro Code", "a model", "~/code"}, 100)), "\n")
 	for i, row := range banner {
-		if !strings.HasPrefix(row, "  "+want[i]+"    ") {
+		if !strings.HasPrefix(row, "  "+want[i]+chip[i]+"    ") {
 			t.Errorf("banner row %d: %q", i+1, row)
 		}
 	}
@@ -275,10 +278,17 @@ func TestLogoHeaderSizes(t *testing.T) {
 				switch sz.form {
 				case "tall":
 					r := []rune(ansi.Strip(rows[1])) // under a blank row
-					if len(r) < 2+logoWidth+16 || string(r[:2]) != "  " || !logoRunes(r[2:2+logoWidth]) || string(r[2+logoWidth:2+logoWidth+16]) != "    Kyro Harness" {
+					after := ""
+					if len(r) > 2+logoWidth {
+						after = string(r[2+logoWidth:])
+					}
+					// The CODE chip, blank early in the opening, may sit between
+					// the logo and the details when they fit whole beside it.
+					after = strings.TrimPrefix(strings.TrimPrefix(after, "  CODE "), strings.Repeat(" ", logoChipWidth))
+					if len(r) < 2+logoWidth || string(r[:2]) != "  " || !logoRunes(r[2:2+logoWidth]) || !strings.HasPrefix(after, "    Kyro Code") {
 						t.Errorf("%s: no logo beside the details:\n%s", what, view)
 					}
-					if want == logoIdle && !strings.Contains(view, "  "+idle+"    Kyro Harness") {
+					if want == logoIdle && !strings.Contains(view, "  "+idle+"    Kyro Code") && !strings.Contains(view, "  "+idle+"  CODE     Kyro Code") {
 						t.Errorf("%s: not the still logo:\n%s", what, view)
 					}
 				case "line":
@@ -423,7 +433,7 @@ func TestWorkViewHeadingLogo(t *testing.T) {
 	m.work = &workView{}
 	rows := strings.Split(m.viewWork(), "\n")
 	head := ansi.Strip(rows[0])
-	if !strings.HasPrefix(head, " KYRO  WORK  ·  ") || strings.Contains(head, "[K]") {
+	if !strings.HasPrefix(head, " KYRO  CODE   WORK  ·  ") || strings.Contains(head, "[K]") {
 		t.Errorf("heading: %q", head)
 	}
 	if !strings.Contains(rows[0], logoLine(logoIdle, 0)) {
@@ -431,5 +441,35 @@ func TestWorkViewHeadingLogo(t *testing.T) {
 	}
 	if w := ansi.StringWidth(rows[0]); w != m.width-1 {
 		t.Errorf("heading is %d wide", w)
+	}
+}
+
+// The CODE chip follows KYRO in the tall header when the details beside the
+// logo fit whole with it, appears late in the opening without moving
+// anything, and goes first when the header is short of room.
+func TestCodeChip(t *testing.T) {
+	wide := fullModel(t, 300, 80)
+	if v := ansi.Strip(wide.View()); !strings.Contains(v, "  CODE     Kyro Code") {
+		t.Fatalf("no chip in a wide header:\n%s", v)
+	}
+	early := withChip(logoRows(logoStart, 0), logoStart, 0)
+	late := withChip(logoRows(logoStart, logoChipAt), logoStart, logoChipAt)
+	if strings.Contains(ansi.Strip(early[0]), "CODE") || !strings.Contains(ansi.Strip(late[0]), "CODE") {
+		t.Fatalf("the chip appears once the letters have resolved: %q, %q", ansi.Strip(early[0]), ansi.Strip(late[0]))
+	}
+	for i := range early {
+		if ansi.StringWidth(early[i]) != ansi.StringWidth(late[i]) || ansi.StringWidth(early[i]) != logoWidth+logoChipWidth {
+			t.Fatalf("row %d changes width when the chip appears", i)
+		}
+	}
+	// With a long folder the details need the room: the chip goes, the
+	// folder and the mode stay whole.
+	long := headerRows(t, 140, 40, "code/customer-portal-web-and-admin-dashboard/services/billing")
+	v := strings.Join(long[:5], "\n")
+	if strings.Contains(v, "CODE") || !strings.Contains(v, "billing · Auto") {
+		t.Fatalf("the chip should give way to the folder:\n%s", v)
+	}
+	if b := ansi.Strip(Banner([]string{"Kyro Code"}, 80)); !strings.Contains(b, "  CODE     Kyro Code") {
+		t.Fatalf("the printed banner has the chip:\n%s", b)
 	}
 }

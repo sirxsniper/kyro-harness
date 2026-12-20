@@ -416,7 +416,7 @@ func (m *model) viewWork() string {
 			counts = append(counts, fmt.Sprintf("%d %s", c.n, c.word))
 		}
 	}
-	head := " " + logoLine(logoIdle, 0) + "  " + sDim.Render("WORK") + sFaint.Render("  ·  ") +
+	head := " " + logoLine(logoIdle, 0) + logoChip(logoIdle, 0) + "  " + sDim.Render("WORK") + sFaint.Render("  ·  ") +
 		sDim.Render(strings.Join(counts, " · "))
 	lines := []string{spread(head, sFaint.Render("esc back to the conversation "), W), sFaint.Render(strings.Repeat("─", W))}
 

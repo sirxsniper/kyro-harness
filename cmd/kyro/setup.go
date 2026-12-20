@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/signin"
 	"github.com/sirxsniper/kyro-harness/internal/tui"
 )
 
@@ -43,6 +45,59 @@ func setupTopic(args []string) string {
 const bypassDetail = "Bypass runs commands, edits and decisions without asking, and tells you what\n" +
 	"it decided. It is for one session at a time: shift+tab or kyro --mode bypass."
 
+// addressOffered is the address the setup offers for a server of preset
+// pre, which enter keeps: the port a server you run listens on, Kyro's own
+// console for Kyro.
+func addressOffered(pre provider.Preset) string {
+	switch {
+	case pre.Port > 0:
+		return fmt.Sprintf("localhost:%d", pre.Port)
+	case pre.ID == "kyro":
+		return provider.KyroAddress
+	}
+	return "http://localhost:8080/v1"
+}
+
+// keepServer ends kyro setup: the last question (askMode), then the
+// server's new way in replaces its old one (a sign-in, held, the key the
+// name had; a key or another server the sign-in it had), each said, and
+// the settings are saved. Nothing is replaced before every question is
+// answered. kept says the sign-in held was kept.
+func keepServer(s *config.Settings, p config.Provider, model string, held *signin.Session, askMode func() (string, error)) (kept bool, err error) {
+	mode, err := askMode()
+	if err != nil {
+		return false, err
+	}
+	s.Mode = mode
+	name := p.Name
+	if held != nil {
+		if _, err := held.Keep(name); err != nil {
+			return false, fmt.Errorf("could not keep the sign-in: %w", err)
+		}
+		kept = true
+		tui.Say("ok", "Sign-in kept in "+signin.Path(name)+", readable only by you")
+		if old, ok := s.Provider(name); ok && old.KeyName != "" {
+			config.DeleteKey(old.KeyName)
+			tui.Say("dim", "The sign-in replaces the API key "+name+" had.")
+		}
+	}
+	if p.KeyName != "" || p.KeyEnv != "" || p.Preset != kyroPreset {
+		tell, err := signin.Drop(name) // a key, or another server, replaces the sign-in the name had
+		if tell != nil {
+			tui.Say("dim", "It replaces the Kyro sign-in "+name+" had.")
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			tell(ctx)
+			cancel()
+		}
+		if err != nil {
+			tui.Say("warn", err.Error())
+		}
+	}
+	s.UpsertProvider(p)
+	s.Model = config.ModelRef{Provider: name, Model: model}
+	return kept, s.Save()
+}
+
 func runSetup() error {
 	if setupTopic(os.Args[1:]) == "terminal" {
 		fmt.Println(tui.TerminalSetupText())
@@ -52,7 +107,7 @@ func runSetup() error {
 	if err != nil {
 		return err
 	}
-	tui.Say("title", "Welcome to Kyro Harness. A few questions and you are ready.")
+	tui.Say("title", "Welcome to Kyro Code. A few questions and you are ready.")
 	fmt.Println()
 
 	local := provider.DetectLocal(800 * time.Millisecond)
@@ -62,7 +117,7 @@ func runSetup() error {
 		details = append(details, fmt.Sprintf("%s · %d models found", f.Preset.BaseURL, len(f.Models)))
 	}
 	opts = append(opts, "Kyro", "A cloud provider", "An open-source server", provider.CustomPreset.Name)
-	details = append(details, "your Kyro console: its address and an API key",
+	details = append(details, "your Kyro console: sign in with your Kyro account, or an API key",
 		"OpenAI, Anthropic, Google Gemini, xAI, DeepSeek, Mistral, Qwen, OpenRouter, Groq and more",
 		"llama.cpp, Ollama, LM Studio, vLLM, SGLang, LocalAI, Jan and more, here or on another machine",
 		provider.CustomPreset.Detail)
@@ -97,12 +152,7 @@ func runSetup() error {
 		pre = provider.CustomPreset
 	}
 	for base == "" {
-		def := "http://localhost:8080/v1"
-		if pre.Port > 0 {
-			def = fmt.Sprintf("localhost:%d", pre.Port)
-		} else if pre.ID == "kyro" {
-			def = ""
-		}
+		def := addressOffered(pre)
 		label := "Address of the " + pre.Name + " server (an IP, host:port or URL)"
 		switch pre.ID {
 		case provider.CustomPreset.ID:
@@ -131,8 +181,36 @@ func runSetup() error {
 		}
 	}
 
+	// A Kyro console: signing in with the Kyro account, or an API key. A
+	// sign-in setup does not keep is signed out at the console.
+	var held *signin.Session
+	kept := false
+	defer func() {
+		if held != nil && !kept {
+			discard(held)
+		}
+	}()
+	if pre.ID == kyroPreset {
+		j, err := tui.Choose("How do you want to connect to your Kyro console?", "", []string{"Sign in with your Kyro account (recommended)", "Use an API key"},
+			[]string{"confirm a code in your browser", "a key from the console's Connect page"})
+		if err != nil {
+			return err
+		}
+		if j == 0 {
+			if held, err = signInTerminal(base); err != nil {
+				if errors.Is(err, tui.ErrCancelled) {
+					tui.Say("dim", "Sign-in stopped. Nothing was saved.")
+				} else {
+					tui.Say("error", err.Error())
+				}
+				return tui.ErrCancelled
+			}
+		}
+	}
+
 	key, keyEnv := "", ""
 	switch {
+	case held != nil: // signed in: no key
 	case pre.KeyEnv != "" && pre.Group != provider.GroupLocal && os.Getenv(pre.KeyEnv) != "" && provider.EnvKeyAllowed(base):
 		// A key from the environment never goes in plain text to a host
 		// off the local network.
@@ -152,7 +230,14 @@ func runSetup() error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	kind := provider.KindFor(pre.ID, base)
-	models, found, err := provider.DiscoverKind(ctx, kind, base, key)
+	var models []provider.ModelInfo
+	var who signin.Account
+	found := base
+	if held != nil {
+		models, who, err = signedInModels(held, base)
+	} else {
+		models, found, err = provider.DiscoverKind(ctx, kind, base, key)
+	}
 	cancel()
 	if err != nil {
 		tui.Say("error", "Could not connect: "+err.Error())
@@ -160,6 +245,9 @@ func runSetup() error {
 		return tui.ErrCancelled
 	}
 	base = found
+	if held != nil {
+		tui.Say("ok", "Signed in as "+who.String())
+	}
 	tui.Say("ok", fmt.Sprintf("Connected, %d model%s available", len(models), map[bool]string{true: "", false: "s"}[len(models) == 1]))
 
 	var model provider.ModelInfo
@@ -212,7 +300,7 @@ func runSetup() error {
 		name = "local"
 	}
 	p := config.Provider{Name: name, Kind: kind, BaseURL: base, Preset: pre.ID}
-	if key != "" {
+	if held == nil && key != "" {
 		if keyEnv != "" {
 			p.KeyEnv = keyEnv
 		} else if where, err := config.StoreKey(name, key); err == nil {
@@ -224,19 +312,18 @@ func runSetup() error {
 			p.KeyEnv = "KYRO_" + strings.ToUpper(name) + "_KEY"
 		}
 	}
-	s.UpsertProvider(p)
-	s.Model = config.ModelRef{Provider: name, Model: model.ID}
-
-	fmt.Println()
-	k, err := tui.Choose("How much should Kyro ask you?", bypassDetail, []string{"Ask", "Auto"}, []string{
-		"reads freely; asks before every edit and any command that can change something",
-		"free hand in the project; asks before deleting, pushing, stopping or system changes",
+	kept, err = keepServer(s, p, model.ID, held, func() (string, error) {
+		fmt.Println()
+		k, err := tui.Choose("How much should Kyro ask you?", bypassDetail, []string{"Ask", "Auto"}, []string{
+			"reads freely; asks before every edit and any command that can change something",
+			"free hand in the project; asks before deleting, pushing, stopping or system changes",
+		})
+		if err != nil {
+			return "", err
+		}
+		return []string{"ask", "auto"}[k], nil
 	})
 	if err != nil {
-		return err
-	}
-	s.Mode = []string{"ask", "auto"}[k]
-	if err := s.Save(); err != nil {
 		return err
 	}
 	fmt.Println()

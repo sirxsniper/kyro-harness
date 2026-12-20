@@ -28,6 +28,13 @@ func takeNext(content string) (string, string) {
 	return s, strings.TrimSpace(reNext.ReplaceAllString(content, ""))
 }
 
+// ShownReply is a reply's text as it is shown: without the suggestion,
+// which a reply with tool calls keeps in the conversation, as it came.
+func ShownReply(text string) string {
+	_, rest := takeNext(text)
+	return rest
+}
+
 // takeReplyNext takes the suggestion out of a reply, as takeNext does, and
 // returns it. With signed reasoning the text in front of a thinking block
 // goes back to the server exactly as it came, or the reasoning after it is

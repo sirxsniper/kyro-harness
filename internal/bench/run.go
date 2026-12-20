@@ -31,7 +31,7 @@ import (
 type Options struct {
 	Model     agent.Model
 	Subagent  *agent.Model // nil uses Model
-	Effort    string       // the wanted level, as kyro --effort takes it ("off" = none)
+	Effort    string       // the wanted level, as kyro --effort takes it: sent as it is; "default" sends none
 	Subagents int          // the most subagents at once (0 = off, negative: automatic)
 
 	WorkDir  string // run folders are made here
@@ -58,7 +58,7 @@ func Run(ctx context.Context, tasks []*Task, o Options) (*RunResult, error) {
 	}
 	par := max(o.Parallel, 1)
 	res := &RunResult{
-		Version: version.Version, Model: o.Model.Info.ID, Effort: agent.EffortFor(o.Effort, o.Model.Info), // the level actually sent
+		Version: version.Version, Model: o.Model.Info.ID, Effort: agent.ShownEffort(o.Effort, o.Model.Info), // the level sent, or the model's default
 		Started: time.Now(), Parallel: par,
 	}
 	if o.GuidesOff {

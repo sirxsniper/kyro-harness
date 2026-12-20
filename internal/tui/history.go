@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 
+	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
 )
@@ -57,6 +58,7 @@ func pastBlock(msgs []provider.Message, kept, textCalls bool) block {
 			t := &turns[len(turns)-1]
 			t.tools += len(m.ToolCalls)
 			if s, _ := m.Content.(string); s != "" {
+				s = agent.ShownReply(s)
 				// A reply with signed reasoning came from Anthropic, whose
 				// reasoning is never written into the text.
 				native := !textCalls || provider.HasThinking(m.Blocks)

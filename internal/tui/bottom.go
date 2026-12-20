@@ -13,6 +13,8 @@ import (
 // doing, the input or the question in its place, and the status bar.
 func (m *model) bottomArea() string {
 	var b strings.Builder
+	m.fv.msgRows = 0 // until the message box is drawn: a click finds none
+	msgTop := 0
 	spin := sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])
 	if panel := m.cachedPanel(); panel != "" && m.sideW() == 0 { // in the sidebar when there is one
 		b.WriteString(panel + "\n")
@@ -86,7 +88,13 @@ func (m *model) bottomArea() string {
 		// width-8 wide.
 		bw := max(m.width-4, 22)
 		box := boxLook{border: border, width: bw, padX: 1, margin: 1, from: 1}
-		b.WriteString(box.draw(sAccent.Bold(true).Render("› ")+m.inputText(bw-4)) + "\n")
+		text := m.inputText(bw - 4)
+		// Where the text is, for a click in it (clickMessage): from the row
+		// under the box's top border, its rows starting after the border
+		// and the padding, where "› " stands on the first.
+		msgTop = strings.Count(b.String(), "\n") + 1
+		m.fv.msgRows, m.fv.msgX, m.fv.msgW = strings.Count(text, "\n")+1, box.margin+1+box.padX, bw-2*box.padX
+		b.WriteString(box.draw(sAccent.Bold(true).Render("› ")+text) + "\n")
 		if m.mentionShown() {
 			b.WriteString(m.viewMention() + "\n")
 		} else if items := m.menuItems(); len(items) > 0 {
@@ -94,7 +102,11 @@ func (m *model) bottomArea() string {
 		}
 	}
 	b.WriteString(m.cachedStatus())
-	return b.String()
+	out := b.String()
+	if m.fv.msgRows > 0 {
+		m.fv.msgUp = strings.Count(strings.TrimRight(out, "\n"), "\n") + 1 - msgTop
+	}
+	return out
 }
 
 // planReviewer is the reviewer going through a plan while the main agent

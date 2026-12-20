@@ -21,8 +21,8 @@ func settingsRow(t *testing.T, m *model, label string) string {
 }
 
 // Settings says what applies when nothing is saved: the model in use, or
-// that none is chosen, and that the effort is the model's own, with its
-// level when the server reports it.
+// that none is chosen, and that the effort is the default, with the
+// model's own level when the server reports it.
 func TestSettingsSayWhatAppliesWhenNothingIsSaved(t *testing.T) {
 	c := provider.New("http://127.0.0.1:1", "")
 	a := agent.New(agent.Config{Root: t.TempDir(), Main: agent.Model{Provider: "local", Client: c, Info: provider.ModelInfo{ID: "m", Context: 262144, DefaultEffort: "medium"}}}, NewBridge())
@@ -31,7 +31,7 @@ func TestSettingsSayWhatAppliesWhenNothingIsSaved(t *testing.T) {
 	if got := settingsRow(t, m, "Model"); got != "local/m (not saved)" {
 		t.Fatalf("model: %q", got)
 	}
-	if got := settingsRow(t, m, "Reasoning effort"); got != "the model's default (medium)" {
+	if got := settingsRow(t, m, "Reasoning effort"); got != "default (medium)" {
 		t.Fatalf("effort: %q", got)
 	}
 	m.o.Settings.Model = config.ModelRef{Provider: "local", Model: "m"}
@@ -44,8 +44,8 @@ func TestSettingsSayWhatAppliesWhenNothingIsSaved(t *testing.T) {
 	}
 
 	// A level set for this session only (--effort, /effort) is what
-	// applies, not the model's default; one the server lists no levels
-	// for is not sent, so the default applies.
+	// applies, not the model's default, and is sent as picked even where
+	// the server lists no levels.
 	info := provider.ModelInfo{ID: "m", Context: 262144, DefaultEffort: "medium", EffortLevels: []string{"low", "medium", "high"}}
 	a = agent.New(agent.Config{Root: t.TempDir(), Effort: "high", Main: agent.Model{Provider: "local", Client: c, Info: info}}, NewBridge())
 	m = newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}, MemDir: t.TempDir()})
@@ -57,8 +57,8 @@ func TestSettingsSayWhatAppliesWhenNothingIsSaved(t *testing.T) {
 	a = agent.New(agent.Config{Root: t.TempDir(), Effort: "high", Main: agent.Model{Provider: "local", Client: c, Info: info}}, NewBridge())
 	m = newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}, MemDir: t.TempDir()})
 	m.Update(teaSize(120, 40))
-	if got := settingsRow(t, m, "Reasoning effort"); got != "the model's default (medium)" {
-		t.Fatalf("an effort the server takes no levels for: %q", got)
+	if got := settingsRow(t, m, "Reasoning effort"); got != "high (not saved)" {
+		t.Fatalf("an effort the server lists no levels for: %q", got)
 	}
 
 	// No model connected and none saved.
@@ -68,7 +68,7 @@ func TestSettingsSayWhatAppliesWhenNothingIsSaved(t *testing.T) {
 	if got := settingsRow(t, m, "Model"); got != "none chosen" {
 		t.Fatalf("no model: %q", got)
 	}
-	if got := settingsRow(t, m, "Reasoning effort"); got != "the model's default" {
+	if got := settingsRow(t, m, "Reasoning effort"); got != "default" {
 		t.Fatalf("no model, effort: %q", got)
 	}
 }

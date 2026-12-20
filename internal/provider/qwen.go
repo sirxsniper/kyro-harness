@@ -28,7 +28,8 @@ func SplitThink(content string) (reasoning, rest string) {
 	return strings.TrimSpace(content[m[2]:m[3]]), content[m[1]:]
 }
 
-// ParseTextToolCalls reads tool calls written as text in Qwen's XML format
+// ParseTextToolCalls reads tool calls written as text, for a reply with no
+// tool_calls, whatever the model: the XML tool-call format
 // (<tool_call><function=name><parameter=key>value</parameter></function></tool_call>)
 // or the older JSON-in-tags form. It returns the calls and the content with
 // those blocks removed. schema maps tool name to its parameter types so values

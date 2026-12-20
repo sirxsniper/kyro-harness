@@ -43,11 +43,22 @@ Open a new Windows Terminal tab, then run `kyro version` and `kyro doctor`.
 
 Use Windows Terminal rather than the old console window, and install [Git for Windows](https://git-scm.com/download/win) (`winget install --id Git.Git`): Kyro then runs commands in Git Bash, and `/undo`, `/redo` and `/rewind` work (they need git). Without it, commands run in Windows PowerShell and there is no undo. Keys you type into Kyro are kept in `%USERPROFILE%\.kyro\keys.json`, readable only by your account. In Windows Terminal, alt+enter is full screen: use ctrl+j for a new line in a message.
 
+## Pasting a screenshot
+
+Take the screenshot as usual (Win+Shift+S on Windows, Cmd+Ctrl+Shift+4 on a Mac), then paste it into the message:
+
+- **Windows Terminal:** press `alt+v`. Windows Terminal keeps `ctrl+v` for its own paste and sends Kyro nothing when the clipboard holds only a picture.
+- **Elsewhere:** press `ctrl+v`. In a terminal that passes `ctrl+v` on to Kyro, `alt+v` on Windows works the same way.
+
+The picture is saved and attached at the cursor. When the clipboard holds no picture, the same keys paste its text at the cursor instead; with neither, one line says so. On Linux, a picture needs `wl-paste` (Wayland) or `xclip`; text works with those or `xsel`.
+
+Over SSH, Kyro reads the clipboard of the machine it runs on, not the one of the computer in front of you, so a screenshot cannot be pasted there. Either run Kyro on your own computer (on Windows, in Windows Terminal), or save the screenshot as a file on the machine Kyro runs on (copy it there with `scp`, for example) and give Kyro its path: type `@` and the path, or put the path in your message. Text you paste with the terminal's own paste works over SSH as anywhere else.
+
 ## First run
 
 1. Open a terminal in a project folder and type `kyro`.
 2. Say yes to trusting the folder.
-3. Connect your model server. Servers already running on your machine are found for you. Otherwise pick **Kyro** (your Kyro console), **A cloud provider**, **An open-source server** or **Any server by address**, then enter its address (for example `http://10.0.0.20:8080/v1`) and its key if it needs one. For Anthropic, only the key from the Anthropic Console is asked; see [anthropic.md](anthropic.md). Kyro reads the model's context window, longest reply, picture support and reasoning levels from the server.
+3. Connect your model server. Servers already running on your machine are found for you. Otherwise pick **Kyro** (your Kyro console, whose address `https://kyro.skynest.uk/v1` is filled in for you to keep or change), **A cloud provider**, **An open-source server** or **Any server by address**, then enter its address (for example `http://10.0.0.20:8080/v1`) and its key if it needs one. For Anthropic, only the key from the Anthropic Console is asked; see [anthropic.md](anthropic.md). Kyro reads the model's context window, longest reply, picture support and reasoning levels from the server.
 4. Pick the mode to start in: Ask, Auto or Bypass (Shift+Tab changes it any time).
 
 You land on the start screen with the model, its context window, the folder and the mode on top.
@@ -104,7 +115,7 @@ macOS:
 ```sh
 while security delete-generic-password -s kyro-harness >/dev/null 2>&1; do :; done
 rm -rf ~/.kyro
-for f in ~/.zshrc ~/.bash_profile ~/.bashrc ~/.profile; do [ -f "$f" ] && sed -i '' '/# Kyro Harness/d;/\.kyro\/bin/d' "$f"; done
+for f in ~/.zshrc ~/.bash_profile ~/.bashrc ~/.profile; do [ -f "$f" ] && sed -i '' '/# Kyro Code/d;/# Kyro Harness/d;/\.kyro\/bin/d' "$f"; done
 for d in ~/.local/bin ~/bin /usr/local/bin /opt/homebrew/bin; do [ "$(readlink "$d/kyro" 2>/dev/null)" = "$HOME/.kyro/bin/kyro" ] && rm -f "$d/kyro"; done
 ```
 
@@ -113,7 +124,7 @@ Linux:
 ```sh
 command -v secret-tool >/dev/null && secret-tool clear service kyro-harness
 rm -rf ~/.kyro
-for f in ~/.zshrc ~/.bash_profile ~/.bashrc ~/.profile; do [ -f "$f" ] && sed -i '/# Kyro Harness/d;/\.kyro\/bin/d' "$f"; done
+for f in ~/.zshrc ~/.bash_profile ~/.bashrc ~/.profile; do [ -f "$f" ] && sed -i '/# Kyro Code/d;/# Kyro Harness/d;/\.kyro\/bin/d' "$f"; done
 for d in ~/.local/bin ~/bin /usr/local/bin /opt/homebrew/bin; do [ "$(readlink "$d/kyro" 2>/dev/null)" = "$HOME/.kyro/bin/kyro" ] && rm -f "$d/kyro"; done
 ```
 

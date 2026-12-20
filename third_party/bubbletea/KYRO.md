@@ -2,8 +2,8 @@
 
 A copy of github.com/charmbracelet/bubbletea v1.3.10 (MIT, see LICENSE)
 with one file removed, `tea_init.go`, and these changes: `FillWindow`, the
-hang-up signal, the Shift+Enter keys, Windows pastes, escape sequences cut
-between reads, lines measured and cut as terminals draw them, frames drawn
+hang-up signal, the Shift+Enter keys, Windows pastes, Windows keys sent as
+escape sequences, escape sequences cut between reads, lines measured and cut as terminals draw them, frames drawn
 in full, pictures, and `Frames`.
 
 The removed file: That file asked the terminal
@@ -54,6 +54,23 @@ Ctrl+Enter read as alt+enter. `batch_windows_test.go` and
 checks that a drag reads from console records as from a terminal's reports,
 also straight after a wheel turn, whose state holds the turn in its high word
 (`mouseEventButton` reads the buttons only).
+
+Windows keys sent as escape sequences (`vtkeys.go`, `key_windows.go`). A
+console in VT input mode gives a key as the characters of the escape
+sequence a terminal sends for it, one key record a character with no
+virtual key code: the left arrow as ESC, `[` and `D`. Read record by record
+they were an ESC and then letters, so the arrows did nothing. From a record
+whose character is ESC and whose virtual key code is none, `joinVT` takes
+the characters that follow it (waiting 15 ms for the rest when the read ends
+part way through, 100 ms inside a bracketed paste) and reads them with the
+ANSI reader's own `detectOneMsg` and `seqUnfinished`, so they are the same
+keys as from a terminal: the arrows with their modifiers, Home, End, Delete,
+PgUp, PgDn, the F keys, mouse and focus reports and bracketed pastes. An ESC
+with nothing after it is the Esc key, ESC and a letter is alt and the letter,
+and the records after the sequence are read as before. The Esc key on a
+console not in VT input mode has its virtual key code and is read at once,
+as before. `joinVT` knows nothing of console records, so `vtkeys_test.go`
+tests it on every system; `batch_windows_test.go` tests the records.
 
 Escape sequences cut between reads (`key.go`, `key_sequences.go`). A
 trackpad swipe sends hundreds of wheel reports; while the program is busy

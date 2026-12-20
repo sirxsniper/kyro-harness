@@ -93,8 +93,9 @@ func TestLeakedThinkTagGoesToTheReasoning(t *testing.T) {
 }
 
 // A model's row that says it thinks has its reasoning sent back from the
-// first call, whatever the model is called: supports_reasoning,
-// "reasoning": true, capabilities.reasoning, or a list of levels.
+// first call: supports_reasoning, "reasoning": true, capabilities.reasoning,
+// a list of levels or reasoning.supported_efforts. The model's name decides
+// nothing.
 func TestReasoningBackFromTheModelsRow(t *testing.T) {
 	rows := map[string]bool{
 		`{"id":"nova","supports_reasoning":true}`:                                                           true,
@@ -103,7 +104,8 @@ func TestReasoningBackFromTheModelsRow(t *testing.T) {
 		`{"id":"nova","capabilities":["tools","reasoning"]}`:                                                true,
 		`{"id":"nova","reasoning_levels":[{"level":"off","value":"none"},{"level":"high","value":"high"}]}`: true,
 		`{"id":"nova","supported_reasoning_levels":[{"effort":"low"}]}`:                                     true,
-		`{"id":"qwen3.8-35b-a3b"}`:                                                                          true,
+		`{"id":"m","reasoning":{"supported_efforts":["max","low"]}}`:                                        true,
+		`{"id":"m-reasoner-think"}`:                                                                         false,
 		`{"id":"dgpp","reasoning":{"in_content":false}}`:                                                    true,
 		`{"id":"nova"}`: false,
 		`{"id":"nova","supports_reasoning":false,"reasoning":false}`:      false,
@@ -147,5 +149,34 @@ func TestConsoleCard(t *testing.T) {
 		if ThinkingOff(effort) != off {
 			t.Errorf("ThinkingOff(%q) = %v", effort, !off)
 		}
+	}
+}
+
+// A row that gives its levels only as the options of a select control for
+// reasoning_effort lists them as the model's own: "off" is a label and
+// dropped, as in the other lists, and the levels go least first. The
+// control's default is the level the server uses; reasoning.default too,
+// where reasoning is an object.
+func TestLevelsFromTheReasoningControl(t *testing.T) {
+	var d map[string]any
+	json.Unmarshal([]byte(`{"id":"m","reasoning":true,
+		"controls":{"reasoning":{"type":"select","field":"reasoning_effort","available":true,"default":"high","options":["xhigh","off","none","low","high"]}}}`), &d)
+	m := parseModel(d)
+	if got := strings.Join(m.EffortLevels, ","); got != "none,low,high,xhigh" || m.DefaultEffort != "high" || !ReasoningBack(m) {
+		t.Fatalf("levels %q, default %q, %+v", got, m.DefaultEffort, m)
+	}
+	// Kyro's console fills capabilities.effort with every level: the
+	// control's own options win over it.
+	var c map[string]any
+	json.Unmarshal([]byte(`{"id":"m","reasoning":true,
+		"capabilities":{"effort":{"low":{"supported":true},"medium":{"supported":true},"max":{"supported":true}}},
+		"controls":{"reasoning":{"type":"select","field":"reasoning_effort","available":true,"options":["none","low","high","xhigh"]}}}`), &c)
+	if got := strings.Join(parseModel(c).EffortLevels, ","); got != "none,low,high,xhigh" {
+		t.Fatalf("with capabilities.effort: %q", got)
+	}
+	var r map[string]any
+	json.Unmarshal([]byte(`{"id":"m","reasoning":{"supported_efforts":["high","low"],"default":"low"}}`), &r)
+	if m := parseModel(r); m.DefaultEffort != "low" {
+		t.Fatalf("reasoning.default: %q", m.DefaultEffort)
 	}
 }

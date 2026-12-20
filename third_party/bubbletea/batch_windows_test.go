@@ -299,3 +299,56 @@ func TestClickWhileWaitingForAPaste(t *testing.T) {
 		t.Errorf("the same size again: %d messages", n)
 	}
 }
+
+// vtTyped is the records a console in VT input mode writes for s: a key
+// press a character, with no virtual key code and no release.
+func vtTyped(s string) []coninput.InputRecord {
+	var out []coninput.InputRecord
+	for _, c := range s {
+		out = append(out, key(true, 0, c, 0))
+	}
+	return out
+}
+
+// A console in VT input mode gives a key as the characters of its escape
+// sequence. They read as the key, as from a terminal; text and keys around
+// them read as before.
+func TestVTInputSequencesReadAsKeys(t *testing.T) {
+	for seq, want := range map[string]string{
+		"\x1b[D": "left", "\x1b[C": "right", "\x1bOD": "left", "\x1b[1;5D": "ctrl+left", "\x1b[1;5C": "ctrl+right",
+		"\x1b[1;3D": "alt+left", "\x1b[H": "home", "\x1b[F": "end", "\x1b[3~": "delete", "\x1b[5~": "pgup", "\x1b[6~": "pgdown",
+		"\x1bOP": "f1", "\x1b[1;5H": "ctrl+home", "\x1bb": "alt+b", "\x1bf": "alt+f", "\x1bv": "alt+v",
+	} {
+		if got := names(batch(vtTyped(seq), later())); !same(got, []string{want}) {
+			t.Errorf("%q: %q, want %s", seq, got, want)
+		}
+	}
+	got := names(batch(vtTyped("ab\x1b[Dxyz"), later()))
+	if !same(got, []string{"a", "b", "left", "x", "y", "z"}) {
+		t.Errorf("text, an arrow and text: %q", got)
+	}
+	got = names(batch(vtTyped("\x1b[D\x1b[D\x1b[1;5C"), later()))
+	if !same(got, []string{"left", "left", "ctrl+right"}) {
+		t.Errorf("keys held down: %q", got)
+	}
+	// A sequence cut between reads is joined; an ESC alone is the Esc key.
+	if got := names(batch(vtTyped("\x1b["), later(vtTyped("1;5D")))); !same(got, []string{"ctrl+left"}) {
+		t.Errorf("across reads: %q", got)
+	}
+	if got := names(batch(vtTyped("\x1b"), later())); !same(got, []string{"esc"}) {
+		t.Errorf("a lone ESC: %q", got)
+	}
+	// A pasted text in brackets is one paste.
+	msgs := batch(vtTyped("\x1b[200~one\r\ntwo\x1b[201~"), later())
+	if len(msgs) != 1 || !msgs[0].(KeyMsg).Paste || string(msgs[0].(KeyMsg).Runes) != "one\r\ntwo" {
+		t.Errorf("a bracketed paste: %q", names(msgs))
+	}
+	// The Esc key on a console not in VT input mode has its virtual key
+	// code: it is the Esc key at once, with no wait.
+	esc := []coninput.InputRecord{key(true, coninput.VK_ESCAPE, '\x1b', 0), key(false, coninput.VK_ESCAPE, '\x1b', 0)}
+	waited := false
+	got = names(batch(esc, func(time.Duration) []coninput.InputRecord { waited = true; return nil }))
+	if !same(got, []string{"esc"}) || waited {
+		t.Errorf("the Esc key: %q, waited %v", got, waited)
+	}
+}

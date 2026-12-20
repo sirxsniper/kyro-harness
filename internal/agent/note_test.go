@@ -119,8 +119,8 @@ func TestUltracodeOnlyWithThinking(t *testing.T) {
 	base := f.serve(t)
 	a := consoleAgent(t, base, "kyro", map[string]bool{"ultracode": true, "filters": false})
 	for _, c := range []struct{ effort, sent, ultracode string }{
-		{"none", `"none"`, ""}, {"off", `"none"`, ""}, {"low", `"low"`, "true"},
-		{"xhigh", `"xhigh"`, "true"}, {"", `"xhigh"`, "true"}, {"minimal", `"low"`, "true"},
+		{"none", `"none"`, ""}, {"off", `"off"`, ""}, {"low", `"low"`, "true"},
+		{"xhigh", `"xhigh"`, "true"}, {"", "", "true"}, {provider.DefaultEffort, "", "true"}, {"minimal", `"minimal"`, ""},
 	} {
 		a.SetEffort(c.effort)
 		f.mu.Lock()
@@ -147,5 +147,15 @@ func TestUltracodeOnlyWithThinking(t *testing.T) {
 	a.SetEffort("high")
 	if got := a.toggles(m); !got["ultracode"] {
 		t.Fatalf("high: %v", got)
+	}
+	// With no level sent, the model's own default decides.
+	a.SetEffort(provider.DefaultEffort)
+	m.Info.DefaultEffort = "none"
+	if got := a.toggles(m); len(got) != 0 {
+		t.Fatalf("no level sent, the model's default none: %v", got)
+	}
+	m.Info.DefaultEffort = "high"
+	if got := a.toggles(m); !got["ultracode"] {
+		t.Fatalf("no level sent, the model's default high: %v", got)
 	}
 }

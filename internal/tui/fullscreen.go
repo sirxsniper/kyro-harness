@@ -50,6 +50,13 @@ type fullView struct {
 	barX           int
 	thumb, thumbAt int
 	sel            selection // what the mouse is selecting or dragging
+
+	// Where the message box's text was last drawn (bottomArea): its first
+	// row, as rows up from the window's end, and how many rows it has (0
+	// while something stands in its place), the column its rows start at
+	// and their width.
+	msgUp, msgRows int
+	msgX, msgW     int
 }
 
 // fitted is rows fitted to the window by fitRow, kept from the frame

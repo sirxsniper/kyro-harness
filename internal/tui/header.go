@@ -96,7 +96,8 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 		line, says := m.headerLine(w, folder, modeStyle.Render(modeName))
 		return line + "\n" + headerRule(w, ""), says
 	}
-	logo := logoRows(m.logoNow())
+	ls, lt := m.logoNow()
+	logo := logoRows(ls, lt)
 	rightW := 0
 	for _, l := range hw {
 		rightW = max(rightW, cellWidth(l))
@@ -107,6 +108,11 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 	}
 	var rows []string
 	room := w - rightW - 6 // the left side gives way to the machine: first the folder, then the logo
+	// The CODE chip after KYRO shows only when everything beside the logo
+	// still fits whole with it: it is the first thing to give way.
+	if chip := withChip(logo, ls, lt); room >= cellWidth("  "+chip[0]+"    ")+m.headerInfoWidth(folder, modeName) {
+		logo = chip
+	}
 	logoW := cellWidth("  " + logo[0] + "    ")
 	withLogo := room >= logoW+24
 	if !withLogo && room < 30 {
@@ -130,7 +136,7 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 		}
 	}
 	row, says := m.modelRow(room - lead)
-	info := []string{sBold.Render("Kyro Harness") + "  " + sDim.Render(m.o.Version), row, where}
+	info := []string{sBold.Render("Kyro Code") + "  " + sDim.Render(m.o.Version), row, where}
 	for i := 0; i < 3; i++ {
 		left := "  " + logo[i] + "    " + info[i]
 		if !withLogo {
@@ -154,6 +160,18 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 		return "\n" + strings.Join(rows, "\n") + "\n\n" + headerRule(w, label), says
 	}
 	return strings.Join(rows, "\n") + "\n" + headerRule(w, label), says
+}
+
+// headerInfoWidth is the cells the tall header's lines beside the logo
+// take when nothing in them is shortened: the name and version, the model
+// row whole, and the folder with the mode and the session's name.
+func (m *model) headerInfoWidth(folder, modeName string) int {
+	row, _ := m.modelRow(1 << 16)
+	where := folder + " · " + modeName
+	if n := m.sessionName(); n != "" {
+		where += " · " + n
+	}
+	return max(cellWidth(row), cellWidth(where), cellWidth("Kyro Code  "+m.o.Version))
 }
 
 // modelRow is the tall header's model row in room cells: the model and
@@ -186,7 +204,8 @@ func (m *model) modelRow(room int) (string, headParts) {
 }
 
 // modelParts are the model in use (or why there is none), its context size
-// and its reasoning: the level set, else the one the server uses.
+// and its reasoning: the level picked, else "default" and the level the
+// server uses, where it says which.
 func (m *model) modelParts() (id, window, effort string) {
 	switch {
 	case m.connecting:
@@ -199,14 +218,21 @@ func (m *model) modelParts() (id, window, effort string) {
 	if mm.Info.Context > 0 {
 		window = sDim.Render(kTokens(min(m.a.Window(), mm.Info.Context)) + " context")
 	}
-	e := m.a.EffortActive()
-	if e == "" {
-		e = m.a.DefaultEffort()
-	}
-	if e != "" {
+	if e := m.effortShown(); e != "" {
 		effort = sDim.Render(e)
 	}
 	return id, window, effort
+}
+
+// effortShown is the reasoning level the header and the status bar show:
+// the level picked, else "default" with the model's own where its server
+// says which. A model that reports no levels and no default, with none
+// picked, shows none.
+func (m *model) effortShown() string {
+	if m.a.EffortActive() == "" && m.a.DefaultEffort() == "" && len(m.a.EffortLevels()) == 0 {
+		return ""
+	}
+	return m.a.EffortShown()
 }
 
 // headerLine is the header in one line, for a short or narrow window. It

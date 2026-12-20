@@ -16,8 +16,8 @@ import (
 )
 
 // A picture described by a separate vision model is asked at the session's
-// reasoning level, as that server takes it; a server listing no levels is
-// left to choose.
+// reasoning level exactly as picked, whatever that server lists; with none
+// picked none is sent, and the server chooses.
 func TestPictureDescriptionAtTheSessionsLevel(t *testing.T) {
 	var mu sync.Mutex
 	var bodies []map[string]json.RawMessage
@@ -34,12 +34,16 @@ func TestPictureDescriptionAtTheSessionsLevel(t *testing.T) {
 	}))
 	defer srv.Close()
 	a, _ := newTestAgent(t, "http://127.0.0.1:1", permission.Full, &recUI{}, true)
-	a.SetEffort("xhigh")
 	im := tools.Image{MIME: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}, Note: "screenshot"}
 	for _, c := range []struct {
+		effort string
 		levels []string
 		want   string
-	}{{[]string{"none", "low", "medium", "high", "xhigh"}, `"xhigh"`}, {[]string{"low", "high"}, `"high"`}, {nil, ""}} {
+	}{
+		{"xhigh", []string{"none", "low", "medium", "high", "xhigh"}, `"xhigh"`}, {"xhigh", []string{"low", "high"}, `"xhigh"`}, {"xhigh", nil, `"xhigh"`},
+		{provider.DefaultEffort, []string{"low", "high"}, ""}, {provider.DefaultEffort, nil, ""},
+	} {
+		a.SetEffort(c.effort)
 		a.SetHelpers(&Model{Provider: "fake", Client: provider.New(srv.URL, ""), Info: provider.ModelInfo{ID: "v", Vision: true, EffortLevels: c.levels}}, nil)
 		if got, err := a.describe(context.Background(), im); err != nil || got != "A login form." {
 			t.Fatalf("describe: %q, %v", got, err)
@@ -48,7 +52,7 @@ func TestPictureDescriptionAtTheSessionsLevel(t *testing.T) {
 		got := string(bodies[len(bodies)-1]["reasoning_effort"])
 		mu.Unlock()
 		if got != c.want {
-			t.Fatalf("levels %v: sent %q, want %q", c.levels, got, c.want)
+			t.Fatalf("%s, levels %v: sent %q, want %q", c.effort, c.levels, got, c.want)
 		}
 	}
 }

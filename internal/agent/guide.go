@@ -25,11 +25,11 @@ import (
 // Each note states what Kyro saw and one thing to do, fires once, and is
 // kept rare: at most two in one step and eight in one turn. A note goes at
 // the end of the latest tool result, never as a new user message in the
-// middle of a turn: Qwen's chat template drops the turn's earlier reasoning
-// after a user message, and the server's prompt cache would be lost from
-// there. Notes for the start of a turn ride on the user's message; notes
-// for the end of one (the model is about to finish) are a message of their
-// own, as the done gate's is.
+// middle of a turn, for every model alike: a chat template may drop the
+// turn's earlier reasoning after a user message, and the server's prompt
+// cache would be lost from there. Notes for the start of a turn ride on the
+// user's message; notes for the end of one (the model is about to finish)
+// are a message of their own, as the done gate's is.
 
 const (
 	maxNotesPerStep = 2

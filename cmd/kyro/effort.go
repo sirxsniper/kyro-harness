@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -32,9 +33,9 @@ func effortOnOpen(log *session.Log, saved, flag string) (level, note string) {
 	return was, note
 }
 
-// effortName names a level, "" being the server's own.
+// effortName names a level, "" and "default" being the server's own.
 func effortName(level string) string {
-	if level == "" {
+	if level == "" || level == provider.DefaultEffort {
 		return "the server's default"
 	}
 	return level

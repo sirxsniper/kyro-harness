@@ -28,11 +28,36 @@ Click a chip in the full window to turn that option off: Ultracode goes off, the
 
 The context shows as a meter in the sidebar: what is used and the window, then blocks that shade from blue through cyan and amber to red on the way to the point where Kyro compacts, a white tick at that point, the percentage, and how much is left until compaction. Beside the sidebar the status bar leaves it out; in a narrow window, or on the classic screen, where there is no sidebar, the status bar shows the meter and the room left.
 
+## Sign in
+
+Kyro reaches your Kyro console with your Kyro account or with an API key. Wherever you set the console up (the first start, `/connect`, `/settings` → Servers and keys, `kyro setup`), Kyro asks which:
+
+- **Sign in with your Kyro account (recommended).** Kyro shows a code and the console's sign-in address in a box, and opens the page in your browser when it can (not over SSH, nor on Linux without a display). Sign in to the console there, check that the code matches and confirm it. Kyro waits with a spinner; Esc stops waiting and nothing is saved. Once you confirm, Kyro says who is signed in, `Signed in as Dana Cole (owner)`, and reads the console's models.
+- **Use an API key.** A key from the console's Connect page, kept in the system key store like any other key.
+
+Without the full screen:
+
+| Command | What it does |
+| --- | --- |
+| `kyro login` | Signs in to your Kyro console; with several set up, `kyro login <server>`. With none set up, it asks for the console's address and adds it. |
+| `kyro logout` | Signs out: the console is told (the sign-in is revoked) and the tokens on this computer are deleted. `kyro logout <server>` with several. |
+| `kyro doctor` | Shows who is signed in to each console and when the sign-in ends. `/connect` shows the same. |
+
+How it works:
+
+- Kyro reads where to sign in from the console's discovery document (`/.well-known/oauth-authorization-server` at the console's address, which is the server's address without `/v1`) and signs in with the OAuth 2.0 device grant, as the program `kyro-harness`, for `inference`, naming this computer `<host>, <system>` (`Daniel-PC, Windows 11`). It signs in only at the console's own address, over https or over http on your local network.
+- The sign-in is kept for each server in `~/.kyro/signin/<server>.json`, readable only by you (on Windows in your own profile folder, as `keys.json` is), with a lock file beside it. A server signed in has no key: a key set later replaces the sign-in, and the console is told; signing in replaces the key. Kyro says so either way.
+- Every request to the console carries the access token: the conversation, its agents, side requests, model list reads and `/v1/me`. A token lasts an hour. Kyro refreshes it when less than five minutes are left, and once after an answer that says it is not valid, then sends the request again; a second such answer ends the request with `Your Kyro sign-in has ended: sign in again with /connect.` Every refresh gives a new pair, saved before it is used, and a refresh token is never sent again once the console has answered it. Kyro windows open at the same time refresh one at a time and share the new pair. A refresh whose answer is lost on the way is sent again within 45 seconds, never later.
+- A sign-in ends after 60 days unused, and 180 days after you signed in however often it is used. When it ends, or the device is signed out on the console, Kyro deletes the tokens and says to sign in again, and `/connect` offers it. When the console says the account is disabled, Kyro keeps the sign-in and says so: it works again once the owner enables the account.
+- A member who has not finished setting up two-step sign-in is told so in the console's words. A request the console cancels stops there, and Kyro says to sign in again.
+
 ## How Kyro talks to the console
 
-- Every request says it comes from Kyro Harness: `kyro-harness/<version> (<system>)`.
+- Every request says it comes from Kyro Code: `kyro-harness/<version> (<system>)`.
 - Each conversation names itself by one id, so the console keeps its cache together: the main conversation by its session's id, the same after `kyro -c`, and each agent and each bench run by an id of its own. A request that continues no conversation (the picture description, a request for 512 tokens or fewer) names none.
-- Every request to a model that lists reasoning levels carries one: the level you chose, else the most thinking the model lists.
+- No level is sent unless you pick one: a request carries no `reasoning_effort`, and the engine's default for each model applies. The header, the status bar and `/effort` show it as `default (<level>)` where the model list gives the default, else `default`. A level you pick is sent as it is: `/effort` lists the model's own levels, from `reasoning.supported_efforts` in the console's `/v1/models` row, or its older lists where that is missing, and `--effort` takes any level's name.
+- Every request there leaves the reply the rest of the context, `max_completion_tokens: -1`, and the console lowers it itself near a weekly limit. A context limit you set below the model's window (`/settings`) caps the reply at the room left in it instead. Other servers get `max_tokens` as before.
+- Tool calls work the same way for every model, and run only when a reply finished on them: see [tools.md](tools.md#on-a-kyro-console).
 - The model's thinking goes back with the conversation exactly as it came, from the first request on, `kyro -c` included, when the model's row says it thinks.
 - While the console switches models or waits for room in its memory, it writes its progress into the thinking. Kyro shows those lines on the working line, not as thinking, and keeps the last one in the conversation, dim: `Nova is ready after 58 s.` A note that opens with the console's mark but has not closed by the end of the thinking was the model's own thinking after all: Kyro shows it as thinking then, so the screen never hides the model's thinking for good. The conversation keeps the text as it came.
 - When the console says a model other than the one asked for answered, one line says which, once each time it changes.
@@ -60,3 +85,7 @@ Only the console's owner loads models. Anyone else is told so in the console's o
 This is the only way Kyro loads a model. The vision model's picker never does, and no request, agent, workflow or bench run ever names a model that is not loaded.
 
 When the console's engine is down, Kyro says `The Kyro engine is down; trying again in …` and tries again after 1, 3, 8 and 15 seconds, as for any server that is briefly away. When the console asks Kyro to wait (a 503 or 529 with `retry-after` or `x-should-retry: true`, while it switches models, restarts, or after its shared pool stayed full for ten minutes), Kyro waits at least as long as it asked, 5 seconds doubling to at most 60, and tries again at most five times; `x-should-retry: false` is never tried again. See [parallel-agents.md](parallel-agents.md).
+
+## Connecting to the console
+
+Pick **Kyro** when Kyro asks which server to connect (at the first start, in `kyro setup`, or `/settings` → Servers and keys → Add a server). Kyro offers its console's address, `https://kyro.skynest.uk/v1`: press enter to keep it, or give your own console's address as its Connect page shows it. On the screen the address is in the field, where the arrows, Home, End and Backspace change it in place; `kyro setup` shows it in brackets and keeps it when you type nothing. Then give the API key from the console's Connect page, or set `KYRO_API_KEY`.

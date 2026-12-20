@@ -85,12 +85,13 @@ func TestOneLineHeaderKeepsTheModel(t *testing.T) {
 	}
 }
 
-// With no level set, the header names the one Kyro sends: the most the
-// model lists. A model that lists none shows the level its server uses.
+// With no level picked, none is sent: the header says default, with the
+// level the server uses where it says which, whether or not the model
+// lists levels. A model that says nothing of reasoning shows none.
 func TestHeaderShowsTheServersReasoning(t *testing.T) {
 	for _, sz := range [][2]int{{120, 16}, {160, 45}} {
 		v := strings.Join(screenRows(modelHeader(t, sz[0], sz[1], "code/notes", "")), "\n")
-		if !strings.Contains(v, "qwen3.8-35b-a3b") || !strings.Contains(v, "xhigh") {
+		if !strings.Contains(v, "qwen3.8-35b-a3b") || !strings.Contains(v, "default (medium)") || strings.Contains(v, "xhigh") {
 			t.Errorf("%dx%d:\n%s", sz[0], sz[1], v)
 		}
 		m := modelHeader(t, sz[0], sz[1], "code/notes", "")
@@ -99,8 +100,15 @@ func TestHeaderShowsTheServersReasoning(t *testing.T) {
 		m.a.SetModel(mm)
 		m.fv.headAt, m.sideAt = time.Time{}, time.Time{}
 		m.dirty()
-		if v := strings.Join(screenRows(m), "\n"); !strings.Contains(v, "medium") {
+		if v := strings.Join(screenRows(m), "\n"); !strings.Contains(v, "default (medium)") {
 			t.Errorf("%dx%d, no levels listed:\n%s", sz[0], sz[1], v)
+		}
+		mm.Info.DefaultEffort = ""
+		m.a.SetModel(mm)
+		m.fv.headAt, m.sideAt = time.Time{}, time.Time{}
+		m.dirty()
+		if v := strings.Join(screenRows(m), "\n"); strings.Contains(v, "default") {
+			t.Errorf("%dx%d, nothing of reasoning reported:\n%s", sz[0], sz[1], v)
 		}
 	}
 }

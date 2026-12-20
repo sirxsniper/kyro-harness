@@ -13,14 +13,15 @@ import (
 // shell reads.
 
 // CanOpen reports whether Kyro can open things on the user's screen, and
-// why not: over SSH, the screen is another computer's; on Linux, no
-// DISPLAY or WAYLAND_DISPLAY means no screen at all.
+// why not: over SSH (SSH_CONNECTION or SSH_TTY set), the screen is another
+// computer's; on Linux, no DISPLAY or WAYLAND_DISPLAY means no screen at
+// all.
 func CanOpen() (bool, string) {
 	return canOpen(runtime.GOOS, os.Getenv)
 }
 
 func canOpen(goos string, env func(string) string) (bool, string) {
-	if env("SSH_CONNECTION") != "" {
+	if env("SSH_CONNECTION") != "" || env("SSH_TTY") != "" {
 		return false, "over SSH"
 	}
 	switch goos {

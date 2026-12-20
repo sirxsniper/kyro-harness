@@ -72,12 +72,16 @@ type Settings struct {
 	VisionModel    ModelRef   `json:"vision_model,omitempty"`
 	SubagentModel  ModelRef   `json:"subagent_model,omitempty"`
 	Mode           string     `json:"mode,omitempty"`          // ask (default), auto or bypass
-	Effort         string     `json:"effort,omitempty"`        // xhigh by default where the server supports it
+	Effort         string     `json:"effort,omitempty"`        // the level picked, sent as it is; provider.DefaultEffort ("default") sends none
 	ContextLimit   int        `json:"context_limit,omitempty"` // use at most this much of the window; 0 = all the server reports
 	IdleTimeoutSec int        `json:"idle_timeout_sec,omitempty"`
-	Permissions    Rules      `json:"permissions,omitempty"`
-	ExaKeyName     string     `json:"exa_key_name,omitempty"`
-	AllowDisasters bool       `json:"allow_disasters_in_full,omitempty"`
+	// EffortPicked says the user picked Effort. Kyro once saved its own
+	// default, xhigh, as the level: a saved xhigh without it is that
+	// default.
+	EffortPicked   bool   `json:"effort_picked,omitempty"`
+	Permissions    Rules  `json:"permissions,omitempty"`
+	ExaKeyName     string `json:"exa_key_name,omitempty"`
+	AllowDisasters bool   `json:"allow_disasters_in_full,omitempty"`
 	// FormatAfterEdit runs the project's formatter on each file Kyro writes
 	// (gofmt, ruff, prettier...; off by default). Formatters sets the user's
 	// own for an extension: {".py": "black -q {file}"}.
@@ -184,6 +188,12 @@ func (s *Settings) Subagents() int {
 	return max(*s.MaxSubagents, 0)
 }
 
+// PickEffort keeps the reasoning level the user picked for later sessions;
+// provider.DefaultEffort picks none.
+func (s *Settings) PickEffort(level string) {
+	s.Effort, s.EffortPicked = level, level != provider.DefaultEffort
+}
+
 // SetSubagents changes the subagent limit; a negative n makes it automatic.
 func (s *Settings) SetSubagents(n int) {
 	if n < 0 {
@@ -239,8 +249,11 @@ func (s *Settings) defaults() {
 	if s.Mode == "" || IsBypass(s.Mode) { // a session never starts in Bypass by default
 		s.Mode = "ask"
 	}
-	if s.Effort == "" {
-		s.Effort = "xhigh"
+	switch {
+	case s.Effort == "" || s.Effort == provider.DefaultEffort || s.Effort == "xhigh" && !s.EffortPicked:
+		s.Effort, s.EffortPicked = provider.DefaultEffort, false
+	default:
+		s.EffortPicked = true
 	}
 	if s.IdleTimeoutSec == 0 {
 		s.IdleTimeoutSec = 180 // silence, keep-alive lines aside; a long prompt read still sends those

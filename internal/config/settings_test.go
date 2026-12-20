@@ -274,3 +274,54 @@ func TestSubagentsAutomaticByDefault(t *testing.T) {
 		t.Fatal("automatic is saved as nothing")
 	}
 }
+
+// The reasoning level is "default" until the user picks one: nothing is
+// then sent. A saved xhigh, the default Kyro once wrote with every save,
+// counts as the default; any other saved level, and an xhigh the user
+// picked, is the user's pick and stays.
+func TestEffortDefaultAndPicks(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	load := func(file string) *Settings {
+		t.Helper()
+		if err := os.WriteFile(SettingsPath(), []byte(file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	os.MkdirAll(Dir(), 0o700)
+	for file, want := range map[string]struct {
+		effort string
+		picked bool
+	}{
+		`{}`:                   {"default", false},
+		`{"effort":"xhigh"}`:   {"default", false},
+		`{"effort":"high"}`:    {"high", true},
+		`{"effort":"max"}`:     {"max", true},
+		`{"effort":"default"}`: {"default", false},
+		`{"effort":"xhigh","effort_picked":true}`: {"xhigh", true},
+	} {
+		if s := load(file); s.Effort != want.effort || s.EffortPicked != want.picked {
+			t.Errorf("%s: effort %q, picked %v", file, s.Effort, s.EffortPicked)
+		}
+	}
+	s := load(`{"effort":"xhigh"}`)
+	s.PickEffort("xhigh")
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := Load(); again.Effort != "xhigh" || !again.EffortPicked {
+		t.Fatalf("an xhigh picked: %q %v", again.Effort, again.EffortPicked)
+	}
+	s.PickEffort("default")
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(SettingsPath())
+	if again, _ := Load(); again.Effort != "default" || again.EffortPicked || strings.Contains(string(b), "effort_picked") {
+		t.Fatalf("back to the default: %q %v\n%s", again.Effort, again.EffortPicked, b)
+	}
+}

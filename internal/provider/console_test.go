@@ -150,6 +150,33 @@ func TestTogglesGoAsBooleans(t *testing.T) {
 	}
 }
 
+// A server's toggle never sends a field that limits a reply to one call, or
+// a grammar or format of its own beside the tools, true or false; the
+// other toggles go as before.
+func TestTogglesNeverSendCallLimitsOrFormats(t *testing.T) {
+	con := &console{}
+	srv := con.serve(t)
+	c := New(srv.URL+"/v1", "key")
+	r := Request{Model: "kyro", Messages: []Message{{Role: "user", Content: "hi"}}, Tools: oddTools[4:], Toggles: map[string]bool{
+		"parallel_tool_calls": false, "response_format": true, "grammar": true, "json_schema": false, "guided_json": true, "ultracode": true,
+	}}
+	if _, err := c.Complete(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	chats, _ := con.sent()
+	if len(chats) != 1 {
+		t.Fatalf("requests: %d", len(chats))
+	}
+	for _, f := range []string{"parallel_tool_calls", "response_format", "grammar", "json_schema", "guided_json"} {
+		if v, ok := chats[0][f]; ok {
+			t.Errorf("%s sent from a toggle: %s", f, v)
+		}
+	}
+	if string(chats[0]["ultracode"]) != "true" || string(chats[0]["tool_choice"]) != `"auto"` {
+		t.Fatalf("ultracode %s, tool_choice %s", chats[0]["ultracode"], chats[0]["tool_choice"])
+	}
+}
+
 func mustJSON(t *testing.T, v any) []byte {
 	t.Helper()
 	b, err := json.Marshal(v)
