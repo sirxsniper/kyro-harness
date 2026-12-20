@@ -197,7 +197,10 @@ type planState struct {
 	busyAt time.Time      // when the server last said how many chats are busy
 	busyT  *time.Timer    // lets helpers held by that figure go once it is old (BusyFresh)
 
-	liveFor string    // the model in use when the pool's figures were last said ("" when none was known)
+	liveFor string // the model in use when the pool's figures were last said ("" when none was known)
+	// answers counts the answers whose live figures were taken: a list
+	// read sent before one of them says older figures than it (setPlans).
+	answers int
 	asked   int       // the pool size an answer last had the card read for (-1: none said, 0: nothing asked)
 	askedAt time.Time // when it did
 }
@@ -403,12 +406,22 @@ func (g *gate) changedCh() chan struct{} {
 	return g.plan.changed
 }
 
+// answersSeen is how many answers have had their live figures taken so
+// far, for a list read to say when it was sent (setPlans).
+func (g *gate) answersSeen() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.plan.answers
+}
+
 // setPlans keeps the plans of a list the server gave, and the live figures
 // of its cards. A plan read for the first time, or changed, is noted for
 // the session log, and so is the plan of the model in use when it was last
 // noted PlanRefresh ago or more. When the plan of the model in use changed,
-// the pool size its answers gave under the old one is dropped.
-func (g *gate) setPlans(models []ModelInfo) {
+// the pool size its answers gave under the old one is dropped. sent is
+// answersSeen as the list was asked for: when an answer's figures came
+// after that, they are newer than the cards' and stay.
+func (g *gate) setPlans(models []ModelInfo, sent int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	plans := map[string]Parallel{}
@@ -433,7 +446,7 @@ func (g *gate) setPlans(models []ModelInfo) {
 		g.useModel(model)
 	}
 	for _, m := range models {
-		if m.Live != nil {
+		if m.Live != nil && g.plan.answers == sent {
 			g.mergeLive(*m.Live, false)
 		}
 	}
@@ -647,6 +660,13 @@ func (g *gate) mergeLive(l Live, unsized bool) {
 // than the card of the model in use (sizeOff): the card is to be read
 // again.
 func (c *Client) noteLive(h http.Header, check bool) bool {
+	return c.noteLiveSince(h, check, -1)
+}
+
+// noteLiveSince is noteLive for headers of a list read sent when sent
+// answers had been seen (-1: an answer's own headers): when an answer's
+// figures came after it was sent, the list's are older and are not taken.
+func (c *Client) noteLiveSince(h http.Header, check bool, sent int) bool {
 	l, ok, unsized := liveFromHeaders(h)
 	if !ok {
 		return false
@@ -654,6 +674,12 @@ func (c *Client) noteLive(h http.Header, check bool) bool {
 	g := gateFor(c.BaseURL)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if sent >= 0 && g.plan.answers != sent {
+		return false
+	}
+	if sent < 0 {
+		g.plan.answers++
+	}
 	g.mergeLive(l, unsized)
 	off := check && g.sizeOff(l, unsized)
 	g.next()

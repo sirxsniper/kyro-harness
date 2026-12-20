@@ -294,6 +294,9 @@ func (c *Client) Models(ctx context.Context) ([]ModelInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The live figures of an answer that comes while the list is on its way
+	// are newer than the list's own.
+	sent := gateFor(c.BaseURL).answersSeen()
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, &ConnError{URL: c.BaseURL, Err: err}
@@ -319,12 +322,12 @@ func (c *Client) Models(ctx context.Context) ([]ModelInfo, error) {
 	// llama.cpp reports the live window and its slots in /props, not
 	// /models.
 	c.planFromProps(ctx, out, llama)
-	c.noteLive(resp.Header, false) // the list is being read now: nothing to check its figures against
+	c.noteLiveSince(resp.Header, false, sent) // the list is being read now: nothing to check its figures against
 	c.remember(out)
 	c.list.mu.Lock()
 	c.list.console = console
 	c.list.mu.Unlock()
-	gateFor(c.BaseURL).setPlans(out)
+	gateFor(c.BaseURL).setPlans(out, sent)
 	return out, nil
 }
 
