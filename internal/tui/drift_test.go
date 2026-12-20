@@ -107,6 +107,9 @@ type driftRun struct {
 	frames  int
 	inFull  bool                // the last frame was drawn in full
 	found   map[string][]string // a kind of problem: where it was seen
+	// cursor, when set, is the input cursor's state for the next frames:
+	// "shown" or "hidden"; "" lets it blink with each frame.
+	cursor string
 }
 
 func newDriftRun(t *testing.T, w, h int, compose, sync bool) *driftRun {
@@ -114,6 +117,12 @@ func newDriftRun(t *testing.T, w, h int, compose, sync bool) *driftRun {
 	lipgloss.SetHasDarkBackground(true)
 	t.Cleanup(func() { lipgloss.SetColorProfile(termenv.Ascii) })
 	m := frameScene(t, w, h, "/Users/sam/Downloads/NexusOS")
+	// The screen's own clock stands still: Bypass's toast, which fades after
+	// a few seconds of real time, shows for the whole run instead of going
+	// at whatever frame the machine's speed puts it on (the blink check
+	// once took its going for the cursor changing the bottom area).
+	still := time.Now()
+	m.bp.now = func() time.Time { return still }
 	m.o.Version = "v0.1.52"
 	m.hw = hwInfo{Host: "mac", OS: "macOS", CPU: "Apple M5", Threads: 10, CPUPct: 20, MemUsed: 14 << 30, MemTotal: 32 << 30, GPU: "Apple M5", GPUPct: 7}
 	vt := newVT(w, h)
@@ -272,7 +281,14 @@ func keepText(line string) string {
 // blinks between frames on the terminal.
 func (d *driftRun) frame() {
 	d.frames++
-	d.m.ta.Cursor.Blink = d.frames%2 == 0
+	switch d.cursor {
+	case "shown":
+		d.m.ta.Cursor.Blink = false
+	case "hidden":
+		d.m.ta.Cursor.Blink = true
+	default:
+		d.m.ta.Cursor.Blink = d.frames%2 == 0
+	}
 	v := d.m.View()
 	d.inFull = strings.HasPrefix(v, tea.PaintAll)
 	lines := strings.Split(v, "\n")
@@ -547,19 +563,26 @@ func (d *driftRun) joined() {
 	d.frame()
 }
 
-// blink draws the frame three times with nothing changed but the input's
-// cursor, shown, hidden and shown again or the other way round: the bottom
-// area keeps its height and the screen is not drawn in full for it.
+// blink draws the frame with nothing changed but the input's cursor, set
+// on purpose to each state in turn (shown, hidden, shown, then hidden,
+// shown, hidden), so both halves of the blink are drawn whatever frame it
+// falls on: the bottom area keeps its height and the screen is not drawn
+// in full for it.
 func (d *driftRun) blink() {
 	m := d.m
-	d.frame()
-	rows := m.fv.footRows
-	for range 2 {
+	defer func() { d.cursor = "" }()
+	for _, first := range []string{"shown", "hidden"} {
+		d.cursor = first
 		d.frame()
-		if m.fv.footRows != rows || d.inFull {
-			d.note("the bottom area changes as the cursor blinks", fmt.Sprintf("%dx%d %s: %d rows, then %d with the cursor hidden %v, drawn in full %v",
-				d.w, d.h, d.step, rows, m.fv.footRows, m.ta.Cursor.Blink, d.inFull))
-			return
+		rows := m.fv.footRows
+		for _, next := range map[string][]string{"shown": {"hidden", "shown"}, "hidden": {"shown", "hidden"}}[first] {
+			d.cursor = next
+			d.frame()
+			if m.fv.footRows != rows || d.inFull {
+				d.note("the bottom area changes as the cursor blinks", fmt.Sprintf("%dx%d %s: %d rows with the cursor %s, then %d with it %s, drawn in full %v",
+					d.w, d.h, d.step, rows, first, m.fv.footRows, next, d.inFull))
+				return
+			}
 		}
 	}
 }
