@@ -100,11 +100,14 @@ func Survey(scope string) (targets []Target, note string) {
 	}
 	known := knownPrograms(append(sessions, procs...))
 	seen := map[int]bool{}
-	look := func(pid int, created, image string, perr error) {
+	look := func(pid int, created, image, name string, perr error) {
 		if seen[pid] || pid <= 0 {
 			return
 		}
 		seen[pid] = true
+		if image == "" {
+			image = name // the process list's name, when the file cannot be read
+		}
 		t := Target{PID: pid, Created: created, Image: image}
 		if e, ok := byPID[pid]; ok && (created == "" || e.Created == created) {
 			e := e
@@ -158,7 +161,7 @@ func Survey(scope string) (targets []Target, note string) {
 		if p, err := ImageOf(e.PID); err == nil && runtime.GOOS != "linux" {
 			img = p
 		}
-		look(e.PID, e.Created, img, nil)
+		look(e.PID, e.Created, img, "", nil)
 	}
 	for _, p := range table {
 		img := p.Image
@@ -169,7 +172,7 @@ func Survey(scope string) (targets []Target, note string) {
 		if !candidateName(name) && !isKnown(img, known) {
 			continue
 		}
-		look(p.PID, p.Created, img, p.Err)
+		look(p.PID, p.Created, img, p.Name, p.Err)
 	}
 	sort.SliceStable(targets, func(i, j int) bool { return targets[i].PID < targets[j].PID })
 	return targets, note

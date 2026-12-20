@@ -452,6 +452,52 @@ func TestTwoStartsOneSession(t *testing.T) {
 	}
 }
 
+// TestForegroundSession: kyro --rc --fg runs the session in this terminal:
+// the address once connected, what it does on stderr, listed by kyro ps as
+// in the foreground, and kyro stop ends it with bye and exit 0.
+func TestForegroundSession(t *testing.T) {
+	e := newKyroEnv(t)
+	cmd := exec.Command(e.bin, "--rc", "--fg", "--trust", "say hi")
+	cmd.Dir = e.proj
+	cmd.Env = append(os.Environ(), "KYRO_HOME="+e.home, "KYRO_KILL_SCOPE="+procDir, "NO_COLOR=1")
+	var stdout, stderr syncBuffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	defer cmd.Process.Kill()
+	var en bg.Entry
+	e.wait("connected in the foreground", func() bool {
+		for _, s := range bg.Entries() {
+			if s.PID == cmd.Process.Pid && s.Foreground && s.Remote != nil && s.Remote.URL != "" {
+				en = s
+				return true
+			}
+		}
+		return false
+	})
+	e.wait("the address printed", func() bool {
+		return strings.Contains(stdout.String(), e.console.Base()+"/remote/"+remotetest.RemoteID) && strings.Contains(stdout.String(), "Session "+en.ID)
+	})
+	e.wait("the reply on stderr", func() bool { return strings.Contains(stderr.String(), "reply     Hello from the fake model.") })
+	if out, code := e.runKyro(e.proj, "stop", en.ID); code != 0 {
+		t.Fatalf("stop: %s", out)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("exit: %v\n%s", err, stderr.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("it did not end")
+	}
+	if !strings.Contains(e.frames(), `"type":"bye"`) || !strings.Contains(stderr.String(), "ended     saved") {
+		t.Fatalf("no bye, or no end line:\n%s", stderr.String())
+	}
+}
+
 // TestRefusesAConversationOpenElsewhere: kyro --rpc -c holds the newest
 // conversation; kyro --rc --continue is refused, naming its PID.
 func TestRefusesAConversationOpenElsewhere(t *testing.T) {

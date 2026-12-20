@@ -198,18 +198,22 @@ func printSession(w io.Writer, e bg.Entry, width int) {
 			parts = append(parts, fmt.Sprintf("%d watching", r.Viewers))
 		}
 	}
-	line := "          " + strings.Join(parts, " · ")
-	if url != "" {
-		if len([]rune(line))+len(url)+3 <= width {
-			line += " · " + url
-			fmt.Fprintln(w, line)
-			return
-		}
-		fmt.Fprintln(w, line)
-		fmt.Fprintln(w, "          "+url)
-		return
+	const indent = "          "
+	line := strings.Join(parts, " · ")
+	switch {
+	case url == "":
+	case line == "":
+		line = url
+	case len([]rune(indent+line))+len(url)+3 <= width:
+		line += " · " + url
+	default:
+		// A narrow window: the address on a row of its own.
+		fmt.Fprintln(w, indent+line)
+		line = url
 	}
-	fmt.Fprintln(w, line)
+	if line != "" {
+		fmt.Fprintln(w, indent+line)
+	}
 }
 
 // modeWordOf is a saved mode as people say it.

@@ -80,7 +80,7 @@ func TestTerminalGroupGone(t *testing.T) {
 // with SIGSTOP) is ended by force after the wait, and said so.
 func TestKillEndsOnlyProvedByForce(t *testing.T) {
 	e := newKyroEnv(t)
-	cmd := exec.Command(e.bin, "--rpc")
+	cmd := exec.Command(e.bin, "--rpc", "--trust")
 	cmd.Dir = e.proj
 	cmd.Env = append(os.Environ(), "KYRO_HOME="+e.home)
 	in, _ := cmd.StdinPipe()

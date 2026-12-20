@@ -50,6 +50,7 @@ func (m *model) rcTurnBegin(n int) {
 	it.turn = n
 	it.thinkMs = 0
 	it.inAt, it.outAt = m.a.TokensInOut()
+	m.regSync(true) // kyro ps: working
 }
 
 // rcFrom is a message from a page as it is being sent: the command and

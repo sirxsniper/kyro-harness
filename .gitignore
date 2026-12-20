@@ -4,3 +4,5 @@
 *.test
 .kyro/settings.local.json
 kyro-session-*.md
+/cmd/kyro/kyro
+/cmd/kyro/kyro.exe

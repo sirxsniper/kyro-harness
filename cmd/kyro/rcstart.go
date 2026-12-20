@@ -612,6 +612,9 @@ func printAlready(w io.Writer, plan *rcPlan, f *startFlags) error {
 		if id == "" {
 			id = strconv.Itoa(e.PID)
 		}
+		if e.Kind != bg.KindRemote || e.ID == "" {
+			return fmt.Errorf("Already running: %s, since %s, at %s. Send the message from the page.", who, when, url)
+		}
 		return fmt.Errorf("Already running: %s, since %s, at %s. Send the message from the page, or kyro stop %s first.", who, when, url, id)
 	}
 	if f.output == "json" {

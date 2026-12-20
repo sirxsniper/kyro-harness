@@ -164,7 +164,7 @@ func TestJobWithoutBreakawayWarns(t *testing.T) {
 // suspended: no stop event) is ended by force after the wait, and said so.
 func TestKillEndsOnlyProvedByForce(t *testing.T) {
 	e := newKyroEnv(t)
-	cmd := exec.Command(e.bin, "--rpc")
+	cmd := exec.Command(e.bin, "--rpc", "--trust")
 	cmd.Dir = e.proj
 	cmd.Env = append(os.Environ(), "KYRO_HOME="+e.home)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}

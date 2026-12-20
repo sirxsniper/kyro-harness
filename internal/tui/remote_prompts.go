@@ -94,6 +94,7 @@ func (m *model) rcWatchPrompts() string {
 		mr.Update(p.id, remote.Fields{"resolved": res})
 	}
 	p.shown, p.id, p.answer, p.opts = cur, "", nil, nil
+	m.regSync(true) // kyro ps: an answer is waiting on the page, or no more
 	if cur == nil {
 		return ""
 	}
