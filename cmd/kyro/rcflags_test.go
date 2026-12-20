@@ -108,7 +108,7 @@ func saveConversation(t *testing.T, dir string, at time.Time, msgs ...string) st
 // the picker.
 func TestResumeTakesAName(t *testing.T) {
 	dir := t.TempDir()
-	now := time.Now().Add(-time.Hour)
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local) // the three in one hour, whenever the test runs
 	a := saveConversation(t, dir, now, "Fix the login retry", "ok")
 	b := saveConversation(t, dir, now.Add(time.Minute), "Add the pricing page", "ok")
 	c := saveConversation(t, dir, now.Add(2*time.Minute), "Add the pricing table", "ok")

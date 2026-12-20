@@ -232,44 +232,49 @@ func samePathName(a, b string) bool {
 // check refuses a conversation another Kyro Code has open, unless it runs
 // there with remote control on, which is not an error: already is set.
 func (p *rcPlan) check() error {
-	sessions, _ := bg.Clean()
-	if bg.RemoteHeld(p.remoteID) {
-		// The holder may be a start still on its way: its entry names the
-		// conversation before its remote control is up.
-		deadline := time.Now().Add(3 * time.Second)
-		for {
-			if e, ok := bg.Holder(p.remoteID); ok && samePathName(e.Conversation.Log, p.log) {
-				p.alreadyRunning(e)
-				return nil
-			}
-			if e, ok := bg.HolderOf(p.log); ok && e.Kind == bg.KindRemote {
-				p.alreadyRunning(e)
-				return nil
-			}
-			if _, ok := bg.Holder(p.remoteID); ok || time.Now().After(deadline) {
-				break
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		return errors.New(tui.RemoteInUse(p.remoteID, "End remote control there first, or --new here."))
+	title := "This conversation"
+	if p.title != "" {
+		title = "“" + p.title + "”"
 	}
-	if session.InUse(p.log) {
-		title := "This conversation"
-		if p.title != "" {
-			title = "“" + p.title + "”"
+	// A holder may be a start still on its way: it has the conversation
+	// before its entry is written, and its entry before its remote control
+	// is up. It is given a few seconds to say who it is.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		sessions, _ := bg.Clean()
+		chat, conv := bg.RemoteHeld(p.remoteID), session.InUse(p.log)
+		if !chat && !conv {
+			p.runID = bg.RunID(p.remoteID, bg.RunningIDs(sessions))
+			return nil
 		}
-		if e, ok := bg.HolderOf(p.log); ok {
-			if e.Kind == bg.KindRemote {
-				p.alreadyRunning(e)
-				return nil
-			}
+		if e, ok := bg.Holder(p.remoteID); ok && samePathName(e.Conversation.Log, p.log) {
+			p.alreadyRunning(e)
+			return nil
+		}
+		e, ok := bg.HolderOf(p.log)
+		switch {
+		case ok && e.Kind == bg.KindRemote:
+			p.alreadyRunning(e)
+			return nil
+		case ok:
 			return fmt.Errorf("%s is open in Kyro Code in another window (PID %d, since %s). Turn remote control on there with /rc, or close it and run this again; --new starts a fresh conversation.",
 				title, e.PID, e.Started.Local().Format("15:04"))
 		}
-		return fmt.Errorf("%s is open in another Kyro Code. Close it and run this again, or --new for a fresh conversation.", title)
+		if chat {
+			if _, ok := bg.Holder(p.remoteID); ok {
+				// Another conversation runs in this one's chat (a /new
+				// while remote control was on there).
+				return errors.New(tui.RemoteInUse(p.remoteID, "End remote control there first, or --new here."))
+			}
+		}
+		if time.Now().After(deadline) {
+			if chat {
+				return errors.New(tui.RemoteInUse(p.remoteID, "End remote control there first, or --new here."))
+			}
+			return fmt.Errorf("%s is open in another Kyro Code. Close it and run this again, or --new for a fresh conversation.", title)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	p.runID = bg.RunID(p.remoteID, bg.RunningIDs(sessions))
-	return nil
 }
 
 // alreadyRunning notes that background session e runs the conversation
