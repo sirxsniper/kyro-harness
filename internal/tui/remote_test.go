@@ -442,3 +442,60 @@ func TestMachineState(t *testing.T) {
 		}
 	}
 }
+
+// Stop from the page does what ctrl+c does on a box: the permission box or
+// the question on screen goes unanswered with the turn, so neither the
+// screen nor the page keeps a box that nothing waits for any more.
+func TestStopFromThePageAnswersTheBoxOnScreen(t *testing.T) {
+	m, _ := rcModel(t, nil)
+	m.running, m.agentTurn = true, true
+	reply := make(chan agent.PermissionAnswer, 1)
+	m.Update(permMsg{req: agent.PermissionRequest{Tool: "edit", Summary: "hello.txt", Args: map[string]any{"file_path": "hello.txt", "old_string": "a", "new_string": "b"},
+		Verdict: permission.Verdict{Category: permission.CatEdit, Reason: "edits files"}}, reply: reply})
+	if m.perm == nil {
+		t.Fatal("no permission box")
+	}
+	res := &rcResult{id: "stop-1"}
+	m.rcStopWork(rcCmdMsg{Type: "stop", ID: "stop-1"}, res)
+	m.rcWatchPrompts() // as Update does after each message
+	if m.perm != nil || !m.stopping || res.refused {
+		t.Fatalf("after Stop: box %v, stopping %v, refused %v", m.perm != nil, m.stopping, res.refused)
+	}
+	select {
+	case a := <-reply:
+		if a.Allow {
+			t.Fatalf("the box was allowed: %+v", a)
+		}
+	default:
+		t.Fatal("the box on screen was not answered")
+	}
+	for _, it := range m.mirror().Items() {
+		if it.Kind != "permission" {
+			continue
+		}
+		r, _ := it.Fields["resolved"].(map[string]any)
+		if r == nil || r["dismissed"] != true || r["by"] != "remote" || r["command_id"] != "stop-1" || r["option_id"] != nil {
+			t.Fatalf("the page's box after Stop: %v", it.Fields["resolved"])
+		}
+	}
+
+	m.endRun()
+	m.running, m.agentTurn = true, true
+	ans := make(chan string, 1)
+	m.Update(askMsg{q: tools.Question{Text: "Which colour?", Options: []string{"Blue", "Green"}}, reply: ans})
+	if m.ask == nil {
+		t.Fatal("no question")
+	}
+	m.rcStopWork(rcCmdMsg{Type: "stop", ID: "stop-2"}, &rcResult{id: "stop-2"})
+	if m.ask != nil || !m.stopping {
+		t.Fatal("the question stays after Stop")
+	}
+	select {
+	case got := <-ans:
+		if got != tools.NoAnswer {
+			t.Fatalf("question answered %q", got)
+		}
+	default:
+		t.Fatal("the question on screen was not answered")
+	}
+}

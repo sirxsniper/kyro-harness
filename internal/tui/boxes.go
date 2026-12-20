@@ -325,6 +325,7 @@ func (m *model) keyPermission(msg tea.KeyMsg) tea.Cmd {
 		return m.answerPerm(agent.PermissionAnswer{Allow: false})
 	case "ctrl+c": // a stop, as Esc on the turn: questions behind it go too
 		wake := m.answerPerm(agent.PermissionAnswer{Allow: false})
+		m.rcStoppedBox()
 		if m.running && !m.stopping {
 			return m.stop()
 		}

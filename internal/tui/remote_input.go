@@ -10,8 +10,10 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // A page's commands (the console's kyro-harness-remote.md, section 6) come
@@ -400,6 +402,24 @@ func (m *model) rcStopWork(c rcCmdMsg, res *rcResult) tea.Cmd {
 		res.text = &back
 	}
 	res.what = "stopping"
+	// As ctrl+c on a box (keyPermission, keyAsk): the question on screen
+	// goes unanswered with the turn, so neither the screen nor the page
+	// keeps a box that nothing waits for.
+	if m.perm != nil || m.ask != nil {
+		p := &m.rc.ask
+		p.remote = c.ID
+		var wake tea.Cmd
+		if m.perm != nil {
+			wake = m.answerPerm(agent.PermissionAnswer{Allow: false})
+			m.rcStoppedBox()
+		} else {
+			wake = m.answerAsk(tools.NoAnswer)
+		}
+		p.remote = ""
+		if !m.running || m.stopping {
+			return wake
+		}
+	}
 	return m.stop()
 }
 

@@ -317,6 +317,14 @@ func (m *model) rcAnsweredPerm(a agent.PermissionAnswer) {
 	}
 }
 
+// rcStoppedBox notes the permission box just closed by a stop (ctrl+c on
+// it, or Stop on the page) as dismissed: nobody picked "No" in it.
+func (m *model) rcStoppedBox() {
+	if a := m.rc.ask.answer; a != nil {
+		*a = rcAnswer{dismissed: true, cmd: a.cmd}
+	}
+}
+
 // rcAnsweredAsk notes a question's answer.
 func (m *model) rcAnsweredAsk(s string) {
 	if m.ask == nil {
