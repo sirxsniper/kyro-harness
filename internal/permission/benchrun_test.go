@@ -10,7 +10,7 @@ import (
 // project: the run writes and deletes there freely in Auto, while Kyro's
 // own files beside it, and the runs folder itself, stay Kyro's.
 func TestBenchRunFolderIsTheRunsProject(t *testing.T) {
-	home := t.TempDir()
+	home := scratchFreeHome(t)
 	kh := filepath.Join(home, ".kyro")
 	run := filepath.Join(kh, "bench", "runs", "2026-11-29-140512-landing-page")
 	os.MkdirAll(filepath.Join(run, "css"), 0o755)

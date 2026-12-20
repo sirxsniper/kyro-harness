@@ -33,6 +33,13 @@ type pathEnv struct {
 // the way another system runs them.
 var hostOS = runtime.GOOS
 
+// systemTemp lists the system's folders for throwaway files, which are
+// scratch space. Tests set it to judge paths the way a machine whose temp
+// folder holds none of the test's files does (see scratchFreeHome).
+var systemTemp = func() []string {
+	return []string{"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp", "/dev/shm", os.TempDir()}
+}
+
 func newPathEnv(root, home, scratch string) *pathEnv {
 	e := &pathEnv{fold: hostOS == "darwin" || hostOS == "windows", win: hostOS == "windows"}
 	root, home, scratch = e.canon(root), e.canon(home), e.canon(scratch)
@@ -45,7 +52,7 @@ func newPathEnv(root, home, scratch string) *pathEnv {
 		e.realHome = e.realPath(e.home)
 	}
 	seen := map[string]bool{}
-	for _, t := range []string{"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp", "/dev/shm", os.TempDir()} {
+	for _, t := range systemTemp() {
 		t = e.canon(t)
 		if t == "" || !path.IsAbs(t) {
 			continue

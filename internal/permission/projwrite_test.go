@@ -325,7 +325,7 @@ func TestCopiesKeepLinks(t *testing.T) {
 // copies made in it; cp --parents and rsync -R put each source at its path
 // as written under the destination.
 func TestCopiesMapToTheirSources(t *testing.T) {
-	home := t.TempDir()
+	home := scratchFreeHome(t)
 	root := filepath.Join(home, "code", "app")
 	scratch := filepath.Join(home, ".kyro", "tmp", "app", "scratch")
 	for _, d := range []string{filepath.Join(root, "template", "sub"), filepath.Join(root, "big"), filepath.Join(root, ".kyro", "plans"),

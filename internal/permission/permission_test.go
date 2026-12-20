@@ -415,6 +415,33 @@ func fsFixture(t *testing.T) (root, home, outside string) {
 	return root, home, outside
 }
 
+// scratchFreeHome is a home folder for a test, made by t.TempDir() and
+// judged as a home outside the scratch space. t.TempDir() is in the
+// system's temp folder, which Kyro counts as scratch: a write there is a
+// free one, so a test of what is asked outside the project would pass or
+// fail by where the machine keeps its temp files. While the test runs, the
+// system temp folders that hold the home are not scratch; the others
+// (/dev/shm among them) still are, and so is a Checker's own scratch
+// folder.
+func scratchFreeHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	saved := systemTemp
+	t.Cleanup(func() { systemTemp = saved })
+	var keep []string
+	for _, d := range saved() {
+		systemTemp = func() []string { return []string{d} }
+		if e := newPathEnv("", "", ""); !e.isTemp(e.canon(home)) {
+			keep = append(keep, d)
+		}
+	}
+	systemTemp = func() []string { return keep }
+	if e := newPathEnv("", "", ""); e.isTemp(e.canon(home)) {
+		t.Fatalf("the test's home %s is still scratch space", home)
+	}
+	return home
+}
+
 func TestPaths(t *testing.T) {
 	root, home, outside := fsFixture(t)
 	c := &Checker{Root: root, Home: home, Mode: Auto}

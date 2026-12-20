@@ -11,7 +11,7 @@ import (
 // followed as any other: a write or delete through one, or through a
 // project link that leads there, lands where it leads.
 func TestLinksInDevShm(t *testing.T) {
-	home := t.TempDir()
+	home := scratchFreeHome(t)
 	root := filepath.Join(home, "code", "app")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
