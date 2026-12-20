@@ -286,7 +286,7 @@ func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, 
 		}
 		cmds := []tea.Cmd{m.say(fmt.Sprintf("Connected to %s · %s · %s. %s", name, mi.ID, mi.Summary(), next)+keyMsg, "ok"), m.weekRefresh(true)}
 		if first {
-			cmds = append(cmds, m.modePicker("How much should Kyro ask you? (Shift+Tab changes it any time)"))
+			cmds = append(cmds, m.firstModePicker())
 		}
 		return tea.Batch(cmds...)
 	}

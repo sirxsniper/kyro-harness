@@ -13,6 +13,8 @@ type Step struct {
 	Tool, Summary, Display string
 	IsError                bool
 	Took                   time.Duration
+	Flags                  []string // its danger flags (Event.Flags)
+	Unasked                bool     // it ran in Bypass where Auto would have asked
 }
 
 // Run is one subagent's work this session, for the work view: what it was
@@ -90,7 +92,7 @@ func (a *Agent) runEvent(r *runRec, e Event) {
 	case EvToolEnd:
 		r.Activity = ""
 		if len(r.Steps) < maxSteps {
-			r.Steps = append(r.Steps, Step{Tool: e.Tool, Summary: e.Summary, Display: e.Display, IsError: e.IsError, Took: time.Since(r.stepStart)})
+			r.Steps = append(r.Steps, Step{Tool: e.Tool, Summary: e.Summary, Display: e.Display, IsError: e.IsError, Took: time.Since(r.stepStart), Flags: e.Flags, Unasked: e.Unasked})
 		}
 	}
 }

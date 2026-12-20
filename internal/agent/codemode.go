@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
@@ -85,6 +86,17 @@ func (a *Agent) scriptCall(ctx context.Context, name string, args map[string]any
 			return tools.Result{}, "blocked by the user's hook: " + out.Reason
 		}
 	}
+	// What the check found risky, and whether the call runs in Bypass where
+	// Auto would have asked, as for a call the model makes: counted, kept
+	// with the call in the session log, and named on the codemode call's
+	// line.
+	flags, unasked := flagNames(v.Flags), v.Decision == permission.Allow && v.Unasked
+	if unasked && a.unasked != nil {
+		a.unasked.Add(1)
+	}
+	if mk, ok := ctx.Value(scriptMarksKey{}).(*scriptMarks); ok {
+		mk.note(flags, unasked)
+	}
 	if a.sub == "" {
 		// The script's calls show one by one under its tool line.
 		a.ui.Event(Event{Kind: EvToolProgress, Tool: tools.CodeMode{}.Name(), Text: strings.TrimSpace(label(name) + " " + summary)})
@@ -99,11 +111,64 @@ func (a *Agent) scriptCall(ctx context.Context, name string, args map[string]any
 	res.Content = a.env.Secrets.Scrub(res.Content)
 	res.Content += a.postToolNote(ctx, name, args, res.Content)
 	ev := map[string]any{"tool": name, "ms": time.Since(start).Milliseconds(), "error": res.IsError, "args": logArgs(args)}
+	if len(flags) > 0 {
+		ev["flags"] = flags
+	}
+	if unasked {
+		ev["unasked"] = true
+	}
 	if a.sub != "" {
 		ev["sub"] = a.sub
 	}
 	a.cfg.Log.Event("script_call", ev)
 	return res, ""
+}
+
+// scriptMarks gathers, for one codemode call, the danger flags of the
+// calls its script made and whether one ran unasked. Each codemode call
+// has its own, carried by its context, so calls side by side never share
+// one; a script's calls may run at once, so it is guarded.
+type scriptMarks struct {
+	mu      sync.Mutex
+	flags   map[string]bool
+	unasked bool
+}
+
+type scriptMarksKey struct{}
+
+// note takes in one script call's flags and whether it ran unasked.
+func (s *scriptMarks) note(flags []string, unasked bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, f := range flags {
+		s.flags[f] = true
+	}
+	s.unasked = s.unasked || unasked
+}
+
+// onto adds what s gathered to the codemode call p: each flag once, in
+// permission.FlagOrder. A nil s adds nothing.
+func (s *scriptMarks) onto(p *pendingCall) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	have := map[string]bool{}
+	for _, f := range p.flags {
+		have[f] = true
+	}
+	for f := range s.flags {
+		have[f] = true
+	}
+	var out []string
+	for _, k := range permission.FlagOrder {
+		if have[string(k)] {
+			out = append(out, string(k))
+		}
+	}
+	p.flags = out
+	p.unasked = p.unasked || s.unasked
 }
 
 // codemodeSummary is a codemode call's line on the screen: how long the

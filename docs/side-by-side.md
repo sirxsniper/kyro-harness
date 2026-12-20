@@ -25,7 +25,7 @@ web_fetch  ┘ side by side, after the edit
 - **Order.** Results go back to the model in the order the calls were made, which Qwen's chat template relies on.
 - **The screen.** The tool rows appear in call order, each when its call ends, and the working line names the first call still running, as if they ran one after another.
 - **Checks.** Each call's checks are made before any of the group runs, in order, and a call that a check or a hook refuses gets its refusal, in its place.
-- **A question in the reply.** When the reply asks you something in its text, the calls that only look still run, side by side too, and every other call in that step waits for your approval (in Bypass the model decides).
+- **A question in the reply.** When the reply asks you something in its text, the calls that only look still run, side by side too, and every other call in that step waits for your approval (in Bypass it runs unasked, as every tool prompt is skipped there).
 - **Esc.** Esc stops every call of the group that is running; those that have not started yet are not run, and the model is told so.
 
 Several `agent` calls in one reply still run side by side up to the subagent limit, and builders one after another.

@@ -35,6 +35,32 @@ func TestParseTextToolCallsXML(t *testing.T) {
 	}
 }
 
+// The IDs Kyro makes for calls written as text are new each time: the
+// same reply read twice, as in two replies or two runs of Kyro, gives
+// different IDs, and each call in one reply has its own.
+func TestTextCallIDsAreNewEachTime(t *testing.T) {
+	in := "<tool_call>\n<function=read_file>\n<parameter=file_path>\na.go\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=read_file>\n<parameter=file_path>\nb.go\n</parameter>\n</function>\n</tool_call>"
+	schema := map[string]map[string]string{"read_file": {"file_path": "string"}}
+	one, _ := ParseTextToolCalls(in, schema)
+	two, _ := ParseTextToolCalls(in, schema)
+	if len(one) != 2 || len(two) != 2 {
+		t.Fatalf("%v %v", one, two)
+	}
+	seen := map[string]bool{}
+	for _, c := range append(one, two...) {
+		if seen[c.ID] || !strings.HasPrefix(c.ID, "call_text_") {
+			t.Fatalf("IDs %s %s, %s %s", one[0].ID, one[1].ID, two[0].ID, two[1].ID)
+		}
+		seen[c.ID] = true
+	}
+	think := "plan\n<tool_call>\n<function=read_file>\n<parameter=file_path>\na.go\n</parameter>\n</function>\n</tool_call>"
+	a, _ := trailingCalls(think, schema)
+	b, _ := trailingCalls(think, schema)
+	if len(a) != 1 || len(b) != 1 || a[0].ID == b[0].ID || !strings.HasPrefix(a[0].ID, "call_think_") {
+		t.Fatalf("think IDs %v %v", a, b)
+	}
+}
+
 func TestParseTextToolCallsMultilineValue(t *testing.T) {
 	in := "<tool_call>\n<function=write_file>\n<parameter=file_path>\nx.txt\n</parameter>\n<parameter=content>\nline 1\n\nline 3\n</parameter>\n</function>\n</tool_call>"
 	calls, _ := ParseTextToolCalls(in, map[string]map[string]string{"write_file": {"file_path": "string", "content": "string"}})

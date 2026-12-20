@@ -266,7 +266,7 @@ func permOptions(r agent.PermissionRequest) []string {
 	default:
 		yes = "Yes"
 	}
-	if r.Verdict.Category == permission.CatKyro || r.Verdict.Category == permission.CatSecretUse { // asked every time: no "don't ask again"
+	if c := r.Verdict.Category; c == permission.CatKyro || c == permission.CatSecretUse || c == permission.CatKyroSecret { // asked every time: no "don't ask again"
 		return []string{yes, "No, and tell Kyro what to do instead"}
 	}
 	return []string{yes, "Yes, and don't ask again for " + what + " in this project", "No, and tell Kyro what to do instead"}
@@ -276,6 +276,8 @@ func (m *model) keyPermission(msg tea.KeyMsg) tea.Cmd {
 	p := m.perm
 	p.taken = true
 	switch k := msg.String(); k {
+	case "shift+tab":
+		return m.permShiftTab()
 	case "ctrl+o":
 		if p.full || p.cut {
 			p.full, p.top = !p.full, 0
@@ -338,6 +340,27 @@ func (m *model) keyPermission(msg tea.KeyMsg) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// nextMode is the mode Shift+Tab moves to: Ask, Auto, Bypass and round.
+func nextMode(md permission.Mode) permission.Mode {
+	return map[permission.Mode]permission.Mode{permission.Ask: permission.Auto, permission.Auto: permission.Full, permission.Full: permission.Ask}[md]
+}
+
+// permShiftTab is Shift+Tab with a permission box open: the mode moves on
+// as it does without a box. Moving into Bypass answers the call waiting as
+// if the user said yes, when Bypass would not have asked about it (Kyro's
+// own files and saved ask rules still ask), and a faint line says so.
+// Leaving Bypass approves nothing.
+func (m *model) permShiftTab() tea.Cmd {
+	next := nextMode(m.a.Mode())
+	mode := m.setMode(next)
+	if next != permission.Full || m.perm == nil || !m.a.SkippedInBypass(m.perm.req) {
+		return mode
+	}
+	r := m.perm.req
+	what := strings.TrimSpace(label(r.Tool) + " " + truncate(drawableLine(r.Summary), 60))
+	return tea.Sequence(mode, m.emit(faintLine("Bypass approved the call waiting: "+what)), m.answerPerm(agent.PermissionAnswer{Allow: true}))
 }
 
 // scroll moves the full view: a page, a row, or to either end.
@@ -526,9 +549,14 @@ func (m *model) changeLook(r agent.PermissionRequest, width int) (string, []stri
 	if diff == "" {
 		return title, []string{sDim.Render("no line changes")}
 	}
+	// The same colours and lit words as the change's line once it is made,
+	// one row a line, every line on its band.
+	lines := strings.Split(untab(diff), "\n")
+	look := diffLookFor(rel, lines)
+	look.newFile, look.prose = false, false
 	var rows []string
-	for _, d := range strings.Split(diff, "\n") {
-		rows = append(rows, diffLine(untab(d), width))
+	for i := range lines {
+		rows = append(rows, look.row(i, width))
 	}
 	return title, rows
 }
@@ -1050,6 +1078,13 @@ func dropHints(keys []string, width int, also ...string) []string {
 
 func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 	a := m.ask
+	if msg.String() == "shift+tab" {
+		// The mode stays as it is while a question, a plan, a goal's
+		// criteria, a change of checks or a workflow's stop waits: they
+		// are asked in every mode, and a key meant for the box changes
+		// nothing else.
+		return nil
+	}
 	if msg.String() == "ctrl+c" { // a stop, as on the permission box: the question goes unanswered
 		wake := m.answerAsk(tools.NoAnswer)
 		if m.running && !m.stopping {

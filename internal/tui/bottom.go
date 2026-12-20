@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
-	"github.com/sirxsniper/kyro-harness/internal/permission"
 )
 
 // bottomArea is what stays at the bottom: the pinned panel, what Kyro is
@@ -77,24 +76,26 @@ func (m *model) bottomArea() string {
 		b.WriteString(m.viewPicker() + "\n")
 	default:
 		border := cLine
-		switch {
-		case m.a.Mode() == permission.Full:
-			border = cBad
-		case strings.HasPrefix(m.ta.Value(), "/"):
+		if strings.HasPrefix(m.ta.Value(), "/") {
 			border = cAccent
+		}
+		// In Bypass a toast stands above the box for a few seconds as it
+		// turns on.
+		if t := m.toastLine(m.width); t != "" {
+			b.WriteString(t + "\n")
 		}
 		// From the frame's left edge (column 1) to its right edge (width-2),
 		// as every box is; the text, after the padding and "› ", is
 		// width-8 wide.
 		bw := max(m.width-4, 22)
-		box := boxLook{border: border, width: bw, padX: 1, margin: 1, from: 1}
+		box := boxLook{border: border, width: bw, padX: 1, margin: 1, from: 1, flow: m.messageBorder()}
 		text := m.inputText(bw - 4)
 		// Where the text is, for a click in it (clickMessage): from the row
 		// under the box's top border, its rows starting after the border
 		// and the padding, where "› " stands on the first.
 		msgTop = strings.Count(b.String(), "\n") + 1
 		m.fv.msgRows, m.fv.msgX, m.fv.msgW = strings.Count(text, "\n")+1, box.margin+1+box.padX, bw-2*box.padX
-		b.WriteString(box.draw(sAccent.Bold(true).Render("› ")+text) + "\n")
+		b.WriteString(box.draw(m.promptMark()+text) + "\n")
 		if m.mentionShown() {
 			b.WriteString(m.viewMention() + "\n")
 		} else if items := m.menuItems(); len(items) > 0 {

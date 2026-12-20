@@ -92,7 +92,11 @@ const (
 	// CatSecretUse is a command that uses a password or key the user typed
 	// into the chat ($KYRO_SECRET_1): asked every time, but in Bypass.
 	CatSecretUse Category = "secret-use"
-	CatOther     Category = "other"
+	// CatKyroSecret is reading Kyro's own sign-ins or its keys file, or a
+	// folder that holds them: asked every time, in every mode, Bypass
+	// included, as a change to Kyro's own files is.
+	CatKyroSecret Category = "kyro-secret"
+	CatOther      Category = "other"
 )
 
 // Reason strings shown to the user.
@@ -119,6 +123,7 @@ const (
 	reasonKyro      = "changes one of Kyro's own files: asked every time"
 	reasonKyroGone  = "would delete one of Kyro's own files: Kyro never deletes them"
 	reasonSecretUse = "uses a password or key you typed into the chat: asked every time"
+	reasonKyroRead  = "reads Kyro's own sign-ins or keys: asked every time"
 )
 
 func reasonFor(c Category) string {
@@ -147,6 +152,8 @@ func reasonFor(c Category) string {
 		return reasonKyroGone
 	case CatSecretUse:
 		return reasonSecretUse
+	case CatKyroSecret:
+		return reasonKyroRead
 	case CatSecrets:
 		return reasonSecrets
 	case CatUnclear:
@@ -190,7 +197,7 @@ func rank(c Category) int {
 		return 12
 	case CatKyroDelete:
 		return 13
-	case CatSecretUse:
+	case CatSecretUse, CatKyroSecret:
 		return 12
 	case CatDisaster:
 		return 14
@@ -218,6 +225,109 @@ type Verdict struct {
 	// PlansOnly is set with WritesProject when every such file is a plan
 	// file (.kyro/plans/*.md), which the review phases may still write.
 	PlansOnly bool
+	// Flags are the risky kinds the check found in the call, each once, in
+	// FlagOrder: what it deletes, sends out, stops, changes on the system,
+	// throws away, the secrets it reads, a disaster. They are the same in
+	// every mode, whatever was decided, and the screen names each on the
+	// call's line.
+	Flags []Category
+	// Unasked is set in Bypass on a call allowed only because of the mode:
+	// Auto would have asked about it, or blocked it.
+	Unasked bool
+	// Refusal, on a Deny, is the tool's own answer to a call it refuses
+	// before anything runs: the model is told it as the tool would tell
+	// it, and no one is asked.
+	Refusal string
+}
+
+// FlagOrder is the order a call's danger flags are named in: deletes,
+// sends out, stops, system, discards, secrets, disaster.
+var FlagOrder = []Category{CatDelete, CatLeave, CatStop, CatSystem, CatDiscard, CatSecrets, CatDisaster}
+
+// flagOf is the danger flag a kind of finding raises ("" for none): a
+// typed password used, or Kyro's own sign-ins read, are secrets too.
+func flagOf(c Category) Category {
+	switch c {
+	case CatSecretUse, CatKyroSecret:
+		return CatSecrets
+	case CatDelete, CatLeave, CatStop, CatSystem, CatDiscard, CatSecrets, CatDisaster:
+		return c
+	}
+	return ""
+}
+
+// flagsOf are the danger flags of kinds, each once, in FlagOrder (nil for
+// none).
+func flagsOf(kinds ...Category) []Category {
+	seen := map[Category]bool{}
+	for _, k := range kinds {
+		if f := flagOf(k); f != "" {
+			seen[f] = true
+		}
+	}
+	var out []Category
+	for _, f := range FlagOrder {
+		if seen[f] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// kindSet is the risky kinds a judgement met on its way, as danger flags:
+// one bit for each in FlagOrder. The strictest decides the call; the
+// others are still named on its line.
+type kindSet uint8
+
+// add is s with the danger flag of c (s itself when c raises none).
+func (s kindSet) add(c Category) kindSet {
+	f := flagOf(c)
+	for i, k := range FlagOrder {
+		if k == f {
+			return s | 1<<i
+		}
+	}
+	return s
+}
+
+// without is s less the danger flag of c: a kind the check met, then
+// found harmless after all (a delete in Kyro's scratch folder).
+func (s kindSet) without(c Category) kindSet {
+	return s &^ kindSet(0).add(c)
+}
+
+// list is the kinds in s, in FlagOrder.
+func (s kindSet) list() []Category {
+	var out []Category
+	for i, k := range FlagOrder {
+		if s&(1<<i) != 0 {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// FlagLabel is how the screen names a danger flag: DELETES, SENDS OUT,
+// STOPS, SYSTEM, DISCARDS, SECRETS or DISASTER ("" for a kind that is not
+// one).
+func FlagLabel(c Category) string {
+	switch flagOf(c) {
+	case CatDelete:
+		return "DELETES"
+	case CatLeave:
+		return "SENDS OUT"
+	case CatStop:
+		return "STOPS"
+	case CatSystem:
+		return "SYSTEM"
+	case CatDiscard:
+		return "DISCARDS"
+	case CatSecrets:
+		return "SECRETS"
+	case CatDisaster:
+		return "DISASTER"
+	}
+	return ""
 }
 
 // Rules are the user's saved patterns, e.g. `run_shell_command(npm test)`,
@@ -313,10 +423,22 @@ func (c *Checker) local() *Checker {
 	return &l
 }
 
-// Tool judges one tool call.
+// Tool judges one tool call. In Bypass, a call allowed only because of
+// the mode is marked Unasked: judged again as in Auto, it would have been
+// asked about, or blocked.
 func (c *Checker) Tool(name string, args map[string]any) Verdict {
+	v := c.tool(name, args)
+	if c.Mode == Full && v.Decision == Allow {
+		auto := *c
+		auto.Mode = Auto
+		v.Unasked = auto.tool(name, args).Decision != Allow
+	}
+	return v
+}
+
+func (c *Checker) tool(name string, args map[string]any) Verdict {
 	if c.Host != "" && hostTools[name] {
-		return c.onHost().Tool(name, args)
+		return c.onHost().tool(name, args)
 	}
 	if !c.remote {
 		c = c.local()
@@ -335,11 +457,11 @@ func (c *Checker) Tool(name string, args map[string]any) Verdict {
 		// Kyro writes the typed password itself where the model wrote its name.
 		tc.cat, tc.reason = CatSecretUse, reasonSecretUse
 	}
-	v := Verdict{Category: tc.cat, Reason: tc.reason, Detail: tc.detail}
+	v := Verdict{Category: tc.cat, Reason: tc.reason, Detail: tc.detail, Flags: flagsOf(tc.cat)}
 	switch {
 	case tc.refuse, c.matchTool(c.Rules.Deny, name, tc.ruleArg):
 		v.Decision = Deny
-	case tc.cat == CatKyro || tc.cat == CatKyroDelete || tc.cat == CatSecretUse: // no rule lets a change through unasked
+	case tc.cat == CatKyro || tc.cat == CatKyroDelete || tc.cat == CatSecretUse || tc.cat == CatKyroSecret: // no rule lets it through unasked
 		v.Decision = c.modeDecision(tc.cat, false, false)
 	case c.matchTool(c.Rules.Ask, name, tc.ruleArg):
 		v.Decision = AskUser
@@ -381,7 +503,7 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 			}
 		}
 		if secret {
-			tc.cat, tc.reason = CatSecrets, reasonSecrets
+			tc.cat, tc.reason = secretCat(pe)
 		}
 		return tc
 	case editTools[name]:
@@ -432,7 +554,7 @@ func (c *Checker) judgeAddress(pe *pathEnv, name, raw string) toolCall {
 	read := func(p string) toolCall {
 		tc.cat, tc.reason = CatRead, reasonRead
 		if abs := pe.abs(p, pe.root); pe.secret(abs) || pe.holdsSecret(abs) {
-			tc.cat, tc.reason = CatSecrets, reasonSecrets
+			tc.cat, tc.reason = secretCat(pe)
 		}
 		return tc
 	}
@@ -468,6 +590,15 @@ func (c *Checker) judgeAddress(pe *pathEnv, name, raw string) toolCall {
 	return tc
 }
 
+// secretCat is the kind of a read the path checks found secret: Kyro's
+// own sign-ins or keys when they were among what it reads, else secrets.
+func secretCat(pe *pathEnv) (Category, string) {
+	if pe.kyroRead {
+		return CatKyroSecret, reasonKyroRead
+	}
+	return CatSecrets, reasonSecrets
+}
+
 // modeDecision is the default before any rule applies.
 func (c *Checker) modeDecision(cat Category, readOnly, helper bool) Decision {
 	switch cat {
@@ -501,6 +632,8 @@ func (c *Checker) modeDecision(cat Category, readOnly, helper bool) Decision {
 		if c.Mode == Full {
 			return Allow
 		}
+		return AskUser
+	case CatKyroSecret:
 		return AskUser
 	}
 	// delete, discard, leave, stop, system, secrets, unclear
@@ -547,11 +680,18 @@ func (c *Checker) Shell(command string) (v Verdict) {
 	fs := classifyWith(command, pe)
 	defer func() {
 		other := false
+		var kinds []Category
 		for _, f := range fs {
 			v.WritesProject = v.WritesProject || f.projWrite
 			other = other || f.otherWrite
+			kinds = append(kinds, f.Category, f.redirCat)
+			kinds = append(kinds, f.kinds.list()...)
 		}
 		v.PlansOnly = v.WritesProject && !other
+		if reKeptSecret.MatchString(command) { // a typed password used, in every mode
+			kinds = append(kinds, CatSecretUse)
+		}
+		v.Flags = flagsOf(kinds...)
 	}()
 	secretUse := c.Mode != Full && reKeptSecret.MatchString(command)
 	if len(fs) == 0 {
@@ -579,7 +719,9 @@ func (c *Checker) Shell(command string) (v Verdict) {
 		return verdictOf(Deny, f)
 	}
 	for _, f := range fs {
-		if f.Category == CatKyro { // a change to Kyro's own files: asked every time
+		// A change to Kyro's own files, or a read of its sign-ins: asked
+		// every time.
+		if f.Category == CatKyro || f.Category == CatKyroSecret {
 			return verdictOf(AskUser, f)
 		}
 	}
@@ -959,16 +1101,18 @@ func listArg(v any) []string {
 func (c *Checker) judgeChecks(name string, lines []string) Verdict {
 	worst := Verdict{Decision: Allow, Category: CatShell, Reason: reasonShell}
 	writes, other := false, false
+	var flags []Category
 	for _, l := range lines {
 		v := c.Shell(l)
 		writes = writes || v.WritesProject
 		other = other || v.WritesProject && !v.PlansOnly
+		flags = append(flags, v.Flags...)
 		if rankDecision(v.Decision) > rankDecision(worst.Decision) ||
 			v.Decision == worst.Decision && rank(v.Category) > rank(worst.Category) {
 			worst = v
 		}
 	}
-	worst.WritesProject, worst.PlansOnly = writes, writes && !other
+	worst.WritesProject, worst.PlansOnly, worst.Flags = writes, writes && !other, flagsOf(flags...)
 	switch {
 	case c.matchTool(c.Rules.Deny, name, []string{""}):
 		worst.Decision = Deny
@@ -981,7 +1125,8 @@ func (c *Checker) judgeChecks(name string, lines []string) Verdict {
 // tryChecks judges try_checks as its commands run in its folder: each one
 // as "cd <folder> && <command>", the strictest verdict for all. A folder
 // other than the project, the clean copy of the last commit or one inside
-// the scratch folder is the tool's own refusal; here it is unclear.
+// the scratch folder is refused outright, in every mode, with the tool's
+// own answer: nothing would run there, so there is nothing to ask.
 func (c *Checker) tryChecks(args map[string]any) Verdict {
 	lines, refused := c.tryCheckLines(args)
 	if refused != nil {
@@ -1006,7 +1151,7 @@ func (c *Checker) tryCheckLines(args map[string]any) ([]string, *Verdict) {
 	case "", "project", ".":
 	case "head", "copy":
 		if pe.scratch == "" {
-			return nil, &Verdict{Decision: AskUser, Category: CatUnclear, Reason: reasonUnclear, Detail: where}
+			return nil, tryRefused(where, TryNoScratch(where))
 		}
 		dir = path.Join(pe.scratch, where)
 	default:
@@ -1015,7 +1160,7 @@ func (c *Checker) tryCheckLines(args map[string]any) ([]string, *Verdict) {
 			p = path.Join(pe.scratch, pe.canon(p))
 		}
 		if pe.scratch == "" || !pe.inScratch(pe.abs(p, "/")) {
-			return nil, &Verdict{Decision: AskUser, Category: CatUnclear, Reason: reasonUnclear, Detail: where}
+			return nil, tryRefused(where, TryWhereRefusal(where))
 		}
 		dir = p
 	}
@@ -1024,6 +1169,24 @@ func (c *Checker) tryCheckLines(args map[string]any) ([]string, *Verdict) {
 		lines = append(lines, "cd "+shellQuote(dir)+" && "+ch)
 	}
 	return lines, nil
+}
+
+// TryWhereRefusal is try_checks' answer to a folder that is not the
+// project, the clean copy of the last commit or one inside the scratch
+// folder: the tool gives it, and the checker refuses the call with it.
+func TryWhereRefusal(where string) string {
+	return fmt.Sprintf("where must be project, head, or a folder under $KYRO_TMP; %s is not", where)
+}
+
+// TryNoScratch is the answer to a copy asked for where Kyro has no
+// scratch folder to make it in.
+func TryNoScratch(where string) string {
+	return fmt.Sprintf("where %s needs Kyro's scratch folder ($KYRO_TMP), and there is none here: leave where out to run the checks in the project", where)
+}
+
+// tryRefused is the verdict on a try_checks folder it may not use.
+func tryRefused(where, msg string) *Verdict {
+	return &Verdict{Decision: Deny, Category: CatUnclear, Reason: reasonUnclear, Detail: where, Refusal: msg}
 }
 
 // hasVariants reports whether a try_checks call plants bugs, read the way

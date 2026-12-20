@@ -1,11 +1,23 @@
 package provider
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
 )
+
+// callTag is a random part for the IDs Kyro makes for tool calls written as
+// text, new for each reply: an ID is then never the same as one an earlier
+// reply, or another run of Kyro, made, so a session log never holds two
+// calls under one ID.
+func callTag() string {
+	var b [4]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
 
 var (
 	reToolCall  = regexp.MustCompile(`(?s)<tool_call>\s*(.*?)\s*</tool_call>`)
@@ -39,10 +51,11 @@ func ParseTextToolCalls(content string, schema map[string]map[string]string) ([]
 		return nil, content
 	}
 	var calls []ToolCall
+	tag := callTag()
 	add := func(name string, args map[string]any) {
 		b, _ := json.Marshal(args)
 		calls = append(calls, ToolCall{
-			ID:       fmt.Sprintf("call_text_%d", len(calls)+1),
+			ID:       fmt.Sprintf("call_text_%s_%d", tag, len(calls)+1),
 			Type:     "function",
 			Function: FuncCall{Name: name, Arguments: string(b)},
 		})
@@ -191,11 +204,12 @@ func trailingCalls(reasoning string, schema map[string]map[string]string) ([]Too
 	if len(calls) == 0 || strings.TrimSpace(rest) != "" {
 		return nil, reasoning
 	}
+	tag := callTag()
 	for i := range calls {
 		if _, ok := schema[calls[i].Function.Name]; !ok {
 			return nil, reasoning
 		}
-		calls[i].ID = fmt.Sprintf("call_think_%d", i+1)
+		calls[i].ID = fmt.Sprintf("call_think_%s_%d", tag, i+1)
 	}
 	return calls, strings.TrimSpace(r[:start])
 }

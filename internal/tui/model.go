@@ -134,6 +134,7 @@ type model struct {
 	sessOrder     []string                    // their paths, in the order they first changed
 	git           gitState                    // the project's branch and what is not committed
 	logo          logoTimes                   // when the logo's intro and its last done wave began
+	bp            bypassExtra                 // Bypass's toast, the pill's brightening and the unasked count seen
 	sideRows      []string                    // the sidebar as last drawn, when, and at what size
 	sideAt        time.Time
 	sideKey       int
@@ -396,6 +397,7 @@ func newModel(o Options) *model {
 	ta.KeyMap.InsertNewline = newlineBinding(userKeys)
 	ta.Focus()
 	m := &model{o: o, a: o.Agent, ta: ta, width: 100, stats: o.Agent.Stats(), histIdx: -1, guidesGiven: map[string]int{}, keys: km, userKeys: userKeys, full: o.FullWindow, sessStart: time.Now()}
+	m.bp.seen = o.Agent.UnaskedCalls() // a reopened session's unasked calls: counted, never a pulse
 	m.histPath = historyPath(o.SessionsDir)
 	m.history = loadHistory(m.histPath)
 	switch {
@@ -575,7 +577,11 @@ func (m *model) header(w int) string {
 			modelLine += sDim.Render(" · " + kTokens(mm.Info.Context) + " context")
 		}
 	}
-	info := []string{sBold.Render("Kyro Code") + "  " + sDim.Render(m.o.Version), modelLine, shown + sDim.Render(" · "+modeName)}
+	mode := sDim.Render(modeName)
+	if m.a.Mode() == permission.Full {
+		mode = bypassWord(modeName)
+	}
+	info := []string{sBold.Render("Kyro Code") + "  " + sDim.Render(m.o.Version), modelLine, shown + sDim.Render(" · ") + mode}
 	tips := sDim.Render("/ commands · @ files · ! shell · shift+tab mode · esc stop · esc esc rewind")
 	if m.o.Resumed {
 		tips = sDim.Render("Reopened the last session · ") + tips
@@ -583,7 +589,21 @@ func (m *model) header(w int) string {
 	return "\n" + Banner(info, w) + "\n\n  " + tips + "\n"
 }
 
+// Update takes in a message. A step of the message box's border has its
+// own timer, armed once whatever the message was has set the border
+// flowing (flowOn).
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(flowMsg); ok {
+		return m, m.onFlow()
+	}
+	next, cmd := m.takeIn(msg)
+	if flow := m.flowOn(); flow != nil {
+		cmd = tea.Batch(cmd, flow)
+	}
+	return next, cmd
+}
+
+func (m *model) takeIn(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg.(type) {
 	case tea.KeyMsg, tea.MouseMsg:
 		m.lastInput = time.Now()
@@ -661,12 +681,15 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				cmds = append(m.fullStart(), m.emit(m.header))
 			}
 			if m.o.Resumed {
-				if h := historyBlock(m.a.Messages(), m.textCalls()); h != nil {
+				if h := m.reopenedHistory(); h != nil {
 					cmds = append(cmds, m.emit(h))
 				}
 			}
 			if m.a.Mode() == permission.Full {
-				cmds = append(cmds, m.emit(func(w int) string { return fullBanner(w) }))
+				// Started in Bypass (kyro --mode bypass): its toast and its
+				// faint line, as when it is turned on.
+				m.bp.toastAt = m.bp.clock()
+				cmds = append(cmds, m.emit(faintLine("Bypass on")))
 			}
 			if m.o.StartNotice != "" {
 				cmds = append(cmds, m.say(m.o.StartNotice, "warn"))
@@ -688,6 +711,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.drawnHeight = m.height
 			m.lastActive = time.Now()
 			batch := []tea.Cmd{tea.Sequence(cmds...), m.extWatch(), m.statusStart(), m.armIdle(), m.weekRefresh(true), listTick(), m.waveOn()}
+			if m.bpMoving() {
+				batch = append(batch, m.startTick()) // the toast fades on the screen timer
+			}
 			if connect := m.o.Connect; connect != nil && !m.a.HasModel() {
 				m.connecting = true
 				batch = append(batch, func() tea.Msg {
@@ -723,8 +749,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.onStatus(msg)
 	case tickMsg:
 		m.frame++
-		if m.running || m.work != nil || m.bgRunning() || m.logoMoving() {
-			return m, tick()
+		pulse := m.noteUnasked() // a helper's call can run unasked between events
+		if m.running || m.work != nil || m.bgRunning() || m.logoMoving() || m.bpMoving() {
+			return m, tea.Batch(tick(), pulse)
 		}
 		m.ticking = false
 		return m, nil
@@ -749,7 +776,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Batch(m.onEvent(e), m.startTick())
 			}
 		}
-		return m, m.onEvent(agent.Event(msg))
+		return m, tea.Batch(m.onEvent(agent.Event(msg)), m.noteUnasked())
 	case permMsg:
 		msg.req.Summary, msg.req.Remember = drawable(msg.req.Summary), drawableLine(msg.req.Remember)
 		if m.perm != nil || m.ask != nil {
@@ -1142,9 +1169,6 @@ func compactedBlock(title, figures, summary, request string) block {
 // goes on below them.
 func (m *model) clearScreenTo(blocks ...block) tea.Cmd {
 	m.printed, m.dropped, m.turnAt = append([]block{m.header}, blocks...), 0, nil
-	if m.a.Mode() == permission.Full {
-		m.printed = append(m.printed[:1], append([]block{func(w int) string { return fullBanner(w) }}, blocks...)...)
-	}
 	m.lastKind = kindOther
 	m.reason.blocks = 0
 	return m.reflow()

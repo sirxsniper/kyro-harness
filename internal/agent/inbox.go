@@ -59,9 +59,6 @@ func (a *Agent) takeInbox() []string {
 	out := a.inbox
 	a.inbox = nil
 	a.words = append(a.words, out...)
-	if len(out) > 0 {
-		a.typed = out[len(out)-1]
-	}
 	a.inboxMu.Unlock()
 	if len(out) > 0 && a.sub == "" { // the user's own messages, read now
 		a.asked.Store(false)
@@ -84,14 +81,6 @@ func (a *Agent) userWords() []string {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
 	return append([]string(nil), a.words...)
-}
-
-// lastTyped is the user's latest message: in a turn Kyro starts itself
-// (for work that ended, or a goal), the one they wrote before it.
-func (a *Agent) lastTyped() string {
-	a.inboxMu.Lock()
-	defer a.inboxMu.Unlock()
-	return a.typed
 }
 
 // BackgroundEnded reports background work the main agent started that has
@@ -124,7 +113,7 @@ func (a *Agent) continueTurn(ctx context.Context) (ran bool, err error) {
 	if len(ended) == 0 {
 		return false, nil
 	}
-	return true, a.runTurn(ctx, Input{Text: "(background work ended)", Prompt: a.wakePrompt(ended), Auto: true})
+	return true, a.runTurn(ctx, Input{Text: "(background work ended)", Prompt: a.wakePrompt(ended)})
 }
 
 // takeHeld returns the ended work Continue took for its turn, and empties it.
@@ -148,7 +137,7 @@ func (a *Agent) wakePrompt(ended []tools.BackgroundItem) string {
 	if b, ok := lastBuilder(ended); ok && (wf.Phase == "build" || wf.Phase == "fix") {
 		// A corrected check the builder wrote comes first: switching to it
 		// decides what the verdict after it means.
-		head := fmt.Sprintf("[Kyro] The builder of the %s step has ended; its report is above.", step) + correctedCheckNote(a.env.Root, wf, b, tools.DecidesItself(a.env))
+		head := fmt.Sprintf("[Kyro] The builder of the %s step has ended; its report is above.", step) + correctedCheckNote(a.env.Root, wf, b)
 		tail := " Tell the user in a line or two where it stands, and move the workflow on. When it is done, tell the user in a few lines what was done."
 		switch a.builderVerified(b.Started) {
 		case verifiedYes:
@@ -170,9 +159,8 @@ func (a *Agent) wakePrompt(ended []tools.BackgroundItem) string {
 // correctedCheckNote tells the main agent of the check scripts the builder
 // wrote while it ran that no check runs: a corrected check it could not
 // switch to itself, which the main agent deals with before anything else.
-// "" when it wrote none. In Bypass, switching to it is the main agent's
-// decision.
-func correctedCheckNote(root string, wf *tools.Workflow, b tools.BackgroundItem, bypass bool) string {
+// "" when it wrote none.
+func correctedCheckNote(root string, wf *tools.Workflow, b tools.BackgroundItem) string {
 	end := b.Ended
 	if end.IsZero() {
 		end = time.Now()
@@ -183,11 +171,7 @@ func correctedCheckNote(root string, wf *tools.Workflow, b tools.BackgroundItem,
 	if len(files) == 0 {
 		return ""
 	}
-	approves := "the user approves"
-	if bypass {
-		approves = "in Bypass you decide, and the user sees it"
-	}
-	return fmt.Sprintf(" The builder wrote a corrected check (%s). First read its reason in the report. If the reason holds, change the checks to it with workflow action checks (%s), then run the verify tool yourself, and if it fails, start the builder again with what failed. If it does not hold, go on as follows.", strings.Join(files, ", "), approves)
+	return fmt.Sprintf(" The builder wrote a corrected check (%s). First read its reason in the report. If the reason holds, change the checks to it with workflow action checks (the user approves), then run the verify tool yourself, and if it fails, start the builder again with what failed. If it does not hold, go on as follows.", strings.Join(files, ", "))
 }
 
 // lastBuilder is the builder that ended last among ended, if one did.

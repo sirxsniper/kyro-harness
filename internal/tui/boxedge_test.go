@@ -143,8 +143,9 @@ func TestPrintedBoxesKeepTheirWidth(t *testing.T) {
 		if off := edgesOK(boxLook{border: cLine, width: w - 4, padX: 2, padY: 1}.draw(body), w-2); off != "" {
 			t.Errorf("%d wide, a printed box: %s", w, off)
 		}
-		if off := edgesOK(fullBanner(w), w); off != "" {
-			t.Errorf("%d wide, the Bypass banner: %s", w, off)
+		var bp bypassExtra
+		if off := edgesOK(boxLook{border: cLine, width: w - 4, padX: 2, padY: 1, flow: &flowPaint{pal: bp.palette(), phase: 7}}.draw(body), w-2); off != "" {
+			t.Errorf("%d wide, the message box in Bypass: %s", w, off)
 		}
 		// A document shown before a question has its bar down the left
 		// and nothing padding its rows past the room it was laid out in.

@@ -231,21 +231,61 @@ func (m *model) cmdJobs(args string) tea.Cmd {
 	return m.emit(static(b.String()))
 }
 
-// setMode switches the permission mode, saves it, and says what it means,
-// so the latest line on screen never describes a mode that is gone.
+// setMode switches the permission mode, saves it (Bypass never is: it is
+// for one session), and says what it means, so the latest line on screen
+// never describes a mode that is gone. Turning Bypass on shows a toast
+// above the message box that fades, and keeps one faint line in the
+// conversation; turning it off keeps one faint line too.
 func (m *model) setMode(md permission.Mode) tea.Cmd {
+	was := m.a.Mode()
 	m.a.SetMode(md)
 	if m.o.SaveMode != nil {
 		m.o.SaveMode(md)
 	}
-	switch md {
-	case permission.Full:
-		return m.emit(func(w int) string { return fullBanner(w) })
-	case permission.Auto:
+	m.statusAt = time.Time{} // the pill changes at once
+	switch {
+	case md == permission.Full:
+		m.bp.toastAt, m.bp.seen = m.bp.clock(), m.a.UnaskedCalls()
+		if was == permission.Full {
+			return m.startTick() // chosen again: the toast shows again
+		}
+		return tea.Batch(m.emit(faintLine("Bypass on")), m.startTick())
+	case was == permission.Full:
+		m.bp.toastAt = time.Time{}
+		return m.emit(faintLine("Bypass off"))
+	case md == permission.Auto:
 		return m.say("Auto: free hand in the project; asks before deleting, pushing, stopping or system changes.", "ok")
 	}
 	return m.say("Ask: reads freely; asks before every edit and any command that can change something.", "ok")
 }
+
+// firstModePicker asks a first start which mode to use and keep as the
+// default: Ask or Auto, as kyro setup asks. Bypass is never a default; a
+// line says how to use it for a session. A session started in Bypass
+// (--mode bypass) keeps it: the pick is saved as the default only.
+func (m *model) firstModePicker() tea.Cmd {
+	sel := 0
+	if m.a.Mode() == permission.Auto {
+		sel = 1
+	}
+	m.pick = &picker{title: "How much should Kyro ask you? (Shift+Tab changes it any time)", sel: sel, wrap: true, items: []pickItem{
+		{"Ask", "reads freely; asks before every edit and any command that can change something", permission.Ask},
+		{"Auto", "free hand; asks before deleting, pushing, stopping, system changes", permission.Auto},
+	}, note: "Bypass is for one session at a time: Shift+Tab or /mode bypass.", onPick: func(it pickItem) tea.Cmd {
+		md := it.Value.(permission.Mode)
+		if m.a.Mode() == permission.Full {
+			if m.o.SaveMode != nil {
+				m.o.SaveMode(md)
+			}
+			return m.say(it.Label+" is your default from the next session; this one stays in Bypass.", "ok")
+		}
+		return m.cmdMode(md.String())
+	}}
+	return nil
+}
+
+// bypassDetail says what Bypass is, for the mode pickers.
+const bypassDetail = "tools and commands run unasked; its questions and plans still come to you; this session only"
 
 func (m *model) cmdMode(args string) tea.Cmd {
 	if md, ok := permission.ParseMode(args); ok {
@@ -261,17 +301,11 @@ func (m *model) modePicker(title string) tea.Cmd {
 	m.pick = &picker{title: title, sel: sel, wrap: true, items: []pickItem{
 		{"Ask", "reads freely; asks before every edit and any command that can change something", permission.Ask},
 		{"Auto", "free hand; asks before deleting, pushing, stopping, system changes", permission.Auto},
-		{"Bypass", "runs commands, edits and decisions unasked; tells you what it decided", permission.Full},
+		{"Bypass", bypassDetail, permission.Full},
 	}, onPick: func(it pickItem) tea.Cmd {
 		return m.cmdMode(it.Value.(permission.Mode).String())
 	}}
 	return nil
-}
-
-func fullBanner(width int) string {
-	box := boxLook{border: cBad, width: max(width-2, 40), padX: 1}
-	return box.draw(sBad.Bold(true).Render("▲ BYPASS PERMISSIONS") + "  Kyro runs commands and changes files without asking, even deleting, pushing or stopping, but asks before changing its own files. It also makes the decisions it would ask you for (its questions, plan approval, goal criteria, check changes, stopping a workflow) and tells you each in a line; /context lists them. It still asks when your message asks it to.\n" +
-		sDim.Render("Disasters stay blocked (/settings). Snapshots keep /undo working. Shift+Tab or /mode ask to leave."))
 }
 
 // cmdModel is /model as typed: a pick from it never goes back to /settings,
@@ -382,10 +416,6 @@ func (m *model) cmdConnect() tea.Cmd {
 // contextWaits is how many of the latest waits /context shows.
 const contextWaits = 5
 
-// contextDecisions is how many of the latest decisions made in Bypass
-// /context shows.
-const contextDecisions = 20
-
 func (m *model) contextView() string {
 	r := m.a.Context()
 	w := max(m.width-8, 40)
@@ -443,18 +473,6 @@ func (m *model) contextView() string {
 	if len(r.Largest) > 0 {
 		fmt.Fprintf(&b, "%s %s\n", sBold.Render("Largest items"), strings.Join(r.Largest, "   "))
 	}
-	if ds := m.a.RecentDecisions(contextDecisions); len(ds) > 0 {
-		// What the model decided in the user's place in Bypass, the
-		// latest first, so the user can read them afterwards.
-		b.WriteString(sBold.Render("Decided in Bypass") + "\n")
-		for _, d := range ds {
-			what := d.What
-			if d.By != "" && d.By != "main" {
-				what = d.By + ": " + what
-			}
-			fmt.Fprintf(&b, "  %s  %s %s\n", sDim.Render(d.At.Format("15:04:05")), tools.FullStop(strings.TrimSuffix(what, ".")), sDim.Render("Why: "+tools.FullStop(d.Why)))
-		}
-	}
 	b.WriteString(sDim.Render("\n/compact now · /compact keep <what to keep in full>"))
 	return lipgloss.NewStyle().Padding(0, 2).Render(b.String())
 }
@@ -495,7 +513,7 @@ func (m *model) cmdResume() tea.Cmd {
 			}
 			// Only the reopened conversation stays on screen.
 			m.clearConversation()
-			if h := historyBlock(m.a.Messages(), m.textCalls()); h != nil {
+			if h := m.reopenedHistory(); h != nil {
 				m.printed = append(m.printed, h)
 			}
 			m.printed = append(m.printed, notice(msg+stoppedNote(agents), "ok"))
@@ -786,9 +804,6 @@ func jobsNote(items []tools.BackgroundItem) string {
 func (m *model) clearConversation() {
 	m.o.Resumed = false
 	m.printed, m.dropped, m.turnAt = []block{m.header}, 0, nil
-	if m.a.Mode() == permission.Full {
-		m.printed = append(m.printed, func(w int) string { return fullBanner(w) })
-	}
 	m.lastTool, m.activeTool, m.toolCount = nil, nil, 0
 	m.queued, m.waiting, m.noWake, m.stopSaid = nil, nil, false, false
 	m.setSuggest("") // the last conversation's next message is not this one's
@@ -799,6 +814,10 @@ func (m *model) clearConversation() {
 	m.reason.last, m.reason.blocks = "", 0
 	m.idleGen++ // an idle compaction waiting was for the last one
 	m.stats = m.a.Stats()
+	// The unasked calls are the conversation's now open (none after /new,
+	// those of the reopened or forked one): taken in as they are, so the
+	// pill does not brighten for them.
+	m.bp.seen = m.a.UnaskedCalls()
 }
 
 func notice(text, level string) block {

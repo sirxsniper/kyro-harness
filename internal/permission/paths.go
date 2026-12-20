@@ -23,6 +23,10 @@ type pathEnv struct {
 	// judged (see classifier.spend), and reals keeps what it found.
 	steps func(int)
 	reals map[string]string
+	// kyroRead is set when a path found secret is one of Kyro's own
+	// sign-ins or keys, or a folder that holds them: the read it belongs to
+	// is CatKyroSecret (secretCat, classifier.add).
+	kyroRead bool
 }
 
 // hostOS is the system the commands run on; tests set it to judge commands
@@ -630,10 +634,12 @@ func (e *pathEnv) secretGlob(g, dir string) bool {
 					continue
 				}
 				rel := strings.TrimPrefix(p[len(dir):], "/")
-				if ok, _ := pathMatch(g, rel); ok {
-					return true
+				ok, _ := pathMatch(g, rel)
+				if !ok && e.fold {
+					ok, _ = pathMatch(strings.ToLower(g), strings.ToLower(rel))
 				}
-				if ok, _ := pathMatch(strings.ToLower(g), strings.ToLower(rel)); ok && e.fold {
+				if ok {
+					e.noteKyro(p)
 					return true
 				}
 			}
@@ -650,6 +656,10 @@ func (e *pathEnv) holdsSecret(abs string) bool {
 		return false
 	}
 	for _, p := range []string{abs, e.realPath(abs)} {
+		if e.kyroFolderRead(p) { // Kyro's own folder, which holds its sign-ins and keys
+			e.kyroRead = true
+			return true
+		}
 		for _, h := range []string{e.home, e.realHome} {
 			if h == "" {
 				continue
@@ -666,6 +676,96 @@ func (e *pathEnv) holdsSecret(abs string) bool {
 	return false
 }
 
+// kyroSecretRoots are where Kyro keeps its sign-ins and keys: the signin
+// folder and keys.json of its own folder, in the home folder and wherever
+// KYRO_HOME puts it, as written and with links followed.
+func (e *pathEnv) kyroSecretRoots() []string {
+	var out []string
+	for _, h := range []string{e.home, e.realHome} {
+		if h != "" {
+			out = append(out, h+"/.kyro/signin", h+"/.kyro/keys.json")
+		}
+	}
+	for _, h := range []string{e.kyroHome, e.realKyroHome} {
+		if h != "" {
+			out = append(out, h+"/signin", h+"/keys.json")
+		}
+	}
+	return out
+}
+
+// kyroSecretPath reports one of Kyro's own sign-ins or keys: under its
+// signin folder, or its keys.json.
+func (e *pathEnv) kyroSecretPath(p string) bool {
+	for _, k := range e.kyroSecretRoots() {
+		if e.underFold(p, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// kyroFolderRead reports a folder that holds Kyro's own sign-ins or keys:
+// one with a signin folder or keys.json of Kyro's under it, such as Kyro's
+// own folder (~/.kyro, or wherever KYRO_HOME puts it), the home folder or
+// the root of the file system. Searching or copying all of it reads them.
+func (e *pathEnv) kyroFolderRead(p string) bool {
+	for _, k := range e.kyroSecretRoots() {
+		if e.underFold(k, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// kyroSecretGlob reports a wildcard path that can match one of Kyro's own
+// sign-ins or keys: its keys.json, its signin folder or anything under it.
+// It is matched segment by segment, ignoring case where file names do; a
+// pattern whose leading segments match the signin folder and that goes on
+// past it matches what is in it.
+func (e *pathEnv) kyroSecretGlob(p string) bool {
+	if !hasGlob(p) {
+		return false
+	}
+	match := func(pat, name string) bool {
+		ok, _ := pathMatch(pat, name)
+		if !ok && e.fold {
+			ok, _ = pathMatch(strings.ToLower(pat), strings.ToLower(name))
+		}
+		return ok
+	}
+	ps := strings.Split(p, "/")
+	for _, k := range e.kyroSecretRoots() {
+		ks := strings.Split(k, "/")
+		if len(ps) < len(ks) || len(ps) > len(ks) && path.Base(k) != "signin" {
+			continue
+		}
+		hit := true
+		for i := range ks {
+			if !match(ps[i], ks[i]) {
+				hit = false
+				break
+			}
+		}
+		if hit {
+			return true
+		}
+	}
+	return false
+}
+
+// noteKyro marks the read under way as one of Kyro's own sign-ins or keys
+// when one of paths, found secret, is one, or Kyro's own folder holding
+// them.
+func (e *pathEnv) noteKyro(paths ...string) {
+	for _, p := range paths {
+		if e.kyroSecretPath(p) || e.kyroFolderRead(p) {
+			e.kyroRead = true
+			return
+		}
+	}
+}
+
 // secret reports whether abs (as written or with symlinks followed) is a
 // secret file or a folder of them.
 func (e *pathEnv) secret(abs string) bool {
@@ -673,9 +773,11 @@ func (e *pathEnv) secret(abs string) bool {
 		return false
 	}
 	if e.secretPath(abs) {
+		e.noteKyro(abs)
 		return true
 	}
 	if r := e.realPath(abs); r != abs && e.secretPath(r) {
+		e.noteKyro(abs, r)
 		return true
 	}
 	return false

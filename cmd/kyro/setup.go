@@ -42,8 +42,8 @@ func setupTopic(args []string) string {
 
 // bypassDetail is said under the mode question, which offers Ask and Auto:
 // two lines, each whole in 80 columns with the question's margin.
-const bypassDetail = "Bypass runs commands, edits and decisions without asking, and tells you what\n" +
-	"it decided. It is for one session at a time: shift+tab or kyro --mode bypass."
+const bypassDetail = "Bypass runs tools and commands without asking; its questions and plans still\n" +
+	"come to you. It is for this session only: shift+tab or kyro --mode bypass."
 
 // addressOffered is the address the setup offers for a server of preset
 // pre, which enter keeps: the port a server you run listens on, Kyro's own

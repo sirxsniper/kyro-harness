@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -110,6 +111,9 @@ func newCopy(sessDir, of string, msgs []provider.Message) (*session.Log, error) 
 		log.KeepImages(true)
 	}
 	log.Reset(msgs)
+	// The marks of the calls it holds (danger flags, unasked), so the copy
+	// reopens with the same chips.
+	agent.CopyCallMarks(log, of, msgs)
 	// So are the system prompt and the MCP tools it was sent with, for the
 	// same reason: the copy lists the tools the original listed.
 	if sys, ok := session.SentSystem(of); ok {

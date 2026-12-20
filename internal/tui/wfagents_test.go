@@ -1,13 +1,8 @@
 package tui
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,35 +116,16 @@ func TestSidebarListsThePhasesInTheirOrder(t *testing.T) {
 	}
 }
 
-// /context lists what the model decided in the user's place in Bypass, the
-// latest first, each with what was decided and why.
-func TestContextListsTheDecisionsMadeInBypass(t *testing.T) {
-	ask := "<tool_call>\n<function=ask_user>\n<parameter=question>\nPlain text or Markdown?\n</parameter>\n<parameter=decision>\nPlain text\n</parameter>\n<parameter=why>\nthe request names a notes file\n</parameter>\n</function>\n</tool_call>"
-	var n atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reply := "Plain text: the request names a notes file."
-		if n.Add(1) == 1 {
-			reply = ask
-		}
-		b, _ := json.Marshal(reply)
-		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s}}]}\n\ndata: [DONE]\n\n", b)
-	}))
-	defer srv.Close()
+// /context keeps no list of decisions: in Bypass, as in every mode, the
+// user's decisions are asked, not made in their place.
+func TestContextListsNoDecisionsInBypass(t *testing.T) {
 	a := agent.New(agent.Config{
-		Root: t.TempDir(), Main: agent.Model{Provider: "fake", Client: provider.New(srv.URL, ""), Info: provider.ModelInfo{ID: "m", Context: 100000}},
+		Root: t.TempDir(), Main: agent.Model{Provider: "fake", Client: provider.New("http://127.0.0.1:1", ""), Info: provider.ModelInfo{ID: "m", Context: 100000}},
 		Mode: permission.Full, TmpDir: t.TempDir(), MemDir: t.TempDir(),
 	}, NewBridge())
 	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
 	m.Update(teaSize(120, 40))
-	if strings.Contains(ansi.Strip(m.contextView()), "Decided in Bypass") {
-		t.Fatal("nothing decided yet")
-	}
-	if err := a.Run(context.Background(), "write the notes"); err != nil {
-		t.Fatal(err)
-	}
-	v := ansi.Strip(m.contextView())
-	if !strings.Contains(v, "Decided in Bypass") || !strings.Contains(v, "Plain text or Markdown? Plain text. Why: the request names a notes file.") {
+	if v := ansi.Strip(m.contextView()); strings.Contains(v, "Decided") || strings.Contains(v, "Bypass") {
 		t.Fatalf("/context:\n%s", v)
 	}
 }

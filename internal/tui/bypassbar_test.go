@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/config"
@@ -12,7 +13,9 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
-func TestBypassStatusBarRedOnlyInItsBadge(t *testing.T) {
+// In Bypass the status bar's colour is in its pill alone: orange to pink,
+// with no red and no band behind the bar.
+func TestBypassStatusBarColourOnlyInItsPill(t *testing.T) {
 	useKyro(t)
 	profile, dark := lipgloss.ColorProfile(), lipgloss.HasDarkBackground()
 	lipgloss.SetColorProfile(termenv.TrueColor)
@@ -27,10 +30,10 @@ func TestBypassStatusBarRedOnlyInItsBadge(t *testing.T) {
 	m.Update(teaSize(140, 30))
 	a.SetMode(permission.Full)
 	bar := m.statusBar()
-	if !strings.Contains(bar, "BYPASS") || !hasRGB(bar, cPillFullBG.Dark.TrueColor) {
-		t.Fatal("the BYPASS badge is red")
+	if !strings.Contains(ansi.Strip(bar), " BYPASS ") || !hasRGB(bar, cOrange.Dark.TrueColor) || !hasRGB(bar, cPink.Dark.TrueColor) {
+		t.Fatalf("the BYPASS pill runs orange to pink: %q", bar)
 	}
-	if hasRGB(bar, cFullBG.Dark.TrueColor) {
-		t.Fatalf("no red band behind the status bar: %q", bar)
+	if hasRGB(bar, cPillFullBG.Dark.TrueColor) || hasRGB(bar, cFullBG.Dark.TrueColor) {
+		t.Fatalf("no red pill and no red band behind the status bar: %q", bar)
 	}
 }

@@ -45,7 +45,7 @@ func TestOutputViewerHeadKeepsTheResultWhole(t *testing.T) {
 		if n := strings.Count(plain, "…"); n > 1 || c.whole && n > 0 {
 			t.Errorf("%d columns: at most the command is cut, once: %q", c.cols, plain)
 		}
-		if c.whole != strings.Contains(plain, e.Summary) || !strings.HasPrefix(plain, " Shell go test ./...") {
+		if c.whole != strings.Contains(plain, e.Summary) || !strings.HasPrefix(plain, "  Shell go test ./...") {
 			t.Errorf("%d columns: the command takes the room left: %q", c.cols, plain)
 		}
 		if w := lipgloss.Width(row); w > c.cols-1 {
@@ -58,11 +58,11 @@ func TestOutputViewerHeadKeepsTheResultWhole(t *testing.T) {
 // summary has the room; at the narrowest the result is cut last of all.
 func TestOutputViewerHeadAtItsEdges(t *testing.T) {
 	read := agent.Event{Tool: "read_file", Summary: "calc.go", Display: "calc.go · 3 lines"}
-	if got := ansi.Strip(outputHead(&read, 1, 3, 100)); got != " Read calc.go · 3 lines · 2 of 3 · ← → other outputs · c copy · esc close" {
+	if got := ansi.Strip(outputHead(&read, 1, 3, 100)); got != "  Read calc.go · 3 lines · 2 of 3 · ← → other outputs · c copy · esc close" {
 		t.Errorf("a result that repeats the summary gives only the rest: %q", got)
 	}
 	bare := agent.Event{Tool: "verify", Display: "2 checks passed"}
-	if got := ansi.Strip(outputHead(&bare, 0, 1, 100)); !strings.HasPrefix(got, " Checks 2 checks passed · 1 of 1") {
+	if got := ansi.Strip(outputHead(&bare, 0, 1, 100)); !strings.HasPrefix(got, "  Checks 2 checks passed · 1 of 1") {
 		t.Errorf("no summary: %q", got)
 	}
 	long := agent.Event{Tool: "run_shell_command", Summary: strings.Repeat("make all ", 20)}
@@ -72,7 +72,7 @@ func TestOutputViewerHeadAtItsEdges(t *testing.T) {
 	}
 	e := agent.Event{Tool: "run_shell_command", Summary: "go test ./...", Display: "exit 1 · 2.1s · stopped by the user after a long wait", IsError: true}
 	got = ansi.Strip(outputHead(&e, 0, 1, 60))
-	if lipgloss.Width(got) > 60 || strings.Contains(got, "go test") || !strings.HasPrefix(got, " Shell · "+exitShown("1")+" · 2.1s") || !strings.HasSuffix(got, " · 1 of 1 · ← → · c copy · esc") {
+	if lipgloss.Width(got) > 60 || strings.Contains(got, "go test") || !strings.HasPrefix(got, "  Shell · "+exitShown("1")+" · 2.1s") || !strings.HasSuffix(got, " · 1 of 1 · ← → · c copy · esc") {
 		t.Errorf("at the narrowest the summary goes first, then the result is cut: %q", got)
 	}
 }
@@ -91,9 +91,9 @@ func landsOnOneRow(row string, cols int) bool {
 // viewer keeps, for c to copy, stays as it came.
 func TestOutputViewerHeadDrawsOutsideTextSafely(t *testing.T) {
 	for _, c := range []struct{ sum, disp, want string }{
-		{"python3 build.py \x1b[999Gand the rest of the command line", "exit 1 · 0.8s \x1b[999Gtail", " Shell python3 build.py and the rest of the command line"},
-		{"python3 build.py \x1b]8;;http://x and the rest of the command line", "exit 1 · 0.8s", " Shell python3 build.py "},
-		{"make\tall \x1b[2J\u0085now", "exit 2\x0c · 1.0s", " Shell make    all now"},
+		{"python3 build.py \x1b[999Gand the rest of the command line", "exit 1 · 0.8s \x1b[999Gtail", "  Shell python3 build.py and the rest of the command line"},
+		{"python3 build.py \x1b]8;;http://x and the rest of the command line", "exit 1 · 0.8s", "  Shell python3 build.py "},
+		{"make\tall \x1b[2J\u0085now", "exit 2\x0c · 1.0s", "  Shell make    all now"},
 	} {
 		for _, cols := range []int{203, 80, 50} {
 			m := fullModel(t, cols, 24)

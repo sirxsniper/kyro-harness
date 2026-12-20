@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -320,6 +321,11 @@ func (a *Agent) Fork(msgs []provider.Message, turns []Turn) []tools.BackgroundIt
 	}
 	a.mu.Unlock()
 	a.cfg.Log.Reset(msgs)
+	// The kept calls' marks, from the log the conversation left, and the
+	// count of those that ran unasked.
+	CopyCallMarks(a.cfg.Log, a.leftLog, msgs)
+	a.leftLog = ""
+	a.countUnasked()
 	if keep {
 		// The tool list stays as it is: it is recorded with the prompt.
 		a.cfg.Log.System(sent)
@@ -332,6 +338,96 @@ func (a *Agent) Fork(msgs []provider.Message, turns []Turn) []tools.BackgroundIt
 // NameSession gives this session a name, shown in /resume.
 func (a *Agent) NameSession(name string) {
 	a.cfg.Log.Event("name", map[string]any{"name": name})
+}
+
+// CallMark is what the session log kept of a call's danger flags and
+// whether it ran unasked in Bypass (see finishTool).
+type CallMark struct {
+	Flags   []string `json:"flags"`
+	Unasked bool     `json:"unasked"`
+}
+
+// CallMarks are the marks of this session's calls that had any, by the
+// call's id: a reopened session draws its calls with the same chips. Only
+// the conversation's own calls count: a helper's calls are not in it, and
+// may share an id with one that is. An id the log holds for more than one
+// call of the conversation gets no marks, since which call had them is
+// not known.
+func (a *Agent) CallMarks() map[string]CallMark {
+	path := a.LogPath()
+	if path == "" {
+		return nil
+	}
+	out := map[string]CallMark{}
+	calls := map[string]int{}
+	for _, c := range loggedCalls(path) {
+		calls[c.ID]++
+		if len(c.Flags) > 0 || c.Unasked {
+			out[c.ID] = c.CallMark
+		}
+	}
+	for id, n := range calls {
+		if n > 1 {
+			delete(out, id)
+		}
+	}
+	return out
+}
+
+// loggedCall is what a session log kept of one of the conversation's own
+// calls: its id and marks.
+type loggedCall struct {
+	ID   string `json:"id"`
+	Tool string `json:"tool"`
+	CallMark
+}
+
+// loggedCalls are the conversation's own calls the session log at path
+// kept, in order: a helper's calls (marked "sub") are not in it.
+func loggedCalls(path string) []loggedCall {
+	var out []loggedCall
+	for _, e := range session.Events(path, "tool") {
+		var d struct {
+			loggedCall
+			Sub string `json:"sub"`
+		}
+		if json.Unmarshal(e.Data, &d) == nil && d.ID != "" && d.Sub == "" {
+			out = append(out, d.loggedCall)
+		}
+	}
+	return out
+}
+
+// CopyCallMarks writes into l what the session log at from kept of the
+// calls msgs hold, their ids and marks, before that log is left: a session
+// that goes on from those messages in a log of its own (a fork, a copy)
+// then reopens with the same chips. Every event of such an id is copied,
+// so an id the old log held for more than one call stays without marks.
+func CopyCallMarks(l *session.Log, from string, msgs []provider.Message) {
+	if l == nil || from == "" || from == l.Path {
+		return
+	}
+	kept := map[string]bool{}
+	for _, m := range msgs {
+		for _, tc := range m.ToolCalls {
+			if tc.ID != "" {
+				kept[tc.ID] = true
+			}
+		}
+	}
+	for _, c := range loggedCalls(from) {
+		if !kept[c.ID] {
+			continue
+		}
+		ev := map[string]any{"tool": c.Tool, "id": c.ID}
+		if len(c.Flags) > 0 {
+			ev["flags"] = c.Flags
+		}
+		if c.Unasked {
+			ev["unasked"] = true
+		}
+		l.Event("tool", ev)
+	}
 }
 
 // LogPath is this session's file ("" when it is not saved).

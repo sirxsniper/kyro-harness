@@ -22,6 +22,7 @@ type Finding struct {
 	cmdText  string   // the command without its redirections
 	effText  string   // the command from its real command word on (after sudo, env, ...)
 	redirCat Category // what the redirections alone do
+	kinds    kindSet  // every risky kind met on the way, the stricter ones and the rest (Verdict.Flags)
 	cwd      string   // the folder it runs in ("" when not known)
 	// words are the command as it runs, its words expanded: rules match
 	// these as well as the text, so "docker" run and /usr/bin/docker run
@@ -193,11 +194,13 @@ func (cl *classifier) saveState() func() {
 	saved := *cl
 	changed, links, copies, downloads := maps.Clone(cl.changed), maps.Clone(cl.links), maps.Clone(cl.copies), maps.Clone(cl.downloads)
 	funcs, aliases := maps.Clone(cl.funcs), maps.Clone(cl.aliases)
+	kyroRead := cl.pe.kyroRead
 	return func() {
 		steps := cl.steps
 		*cl = saved
 		cl.changed, cl.links, cl.copies, cl.downloads, cl.funcs, cl.aliases = changed, links, copies, downloads, funcs, aliases
 		cl.steps = steps
+		cl.pe.kyroRead = kyroRead // a trial taken back read nothing
 	}
 }
 
@@ -368,11 +371,31 @@ type cmdCtx struct {
 // result is the judgement on one command before redirections.
 type result struct {
 	cat     Category
+	kinds   kindSet // every risky kind met on the way (see meet and merge)
 	ro      bool
 	eff     *syntax.Word // the real command word, after wrappers
 	secrets bool         // the handler already checked its arguments for secrets
 	inside  bool         // a delete whose every target is inside the project
 	argv    []arg        // the real command and its arguments, after wrappers
+}
+
+// meet makes c part of what r found: its category is the stricter of the
+// two, and c is kept among the kinds it met, which the call's danger flags
+// name whichever was stricter. So is the category c takes the place of,
+// which would otherwise be lost.
+func (r *result) meet(c Category) {
+	if rank(c) > rank(r.cat) {
+		r.kinds = r.kinds.add(r.cat)
+	}
+	r.kinds = r.kinds.add(c)
+	r.cat = stricter(r.cat, c)
+}
+
+// merge makes what an inner result found part of r, as meet does, with
+// every kind the inner result met on its way.
+func (r *result) merge(x result) {
+	r.kinds |= x.kinds
+	r.meet(x.cat)
 }
 
 // arg is one argument after expansion. known is false when its value depends
@@ -391,8 +414,9 @@ func classifyWith(command string, pe *pathEnv) (out []Finding) {
 		}
 	}()
 	pe.reals = map[string]string{}
-	defer func() { pe.steps, pe.reals = nil, nil }()
+	defer func() { pe.steps, pe.reals, pe.kyroRead = nil, nil, false }()
 	run := func(distrust bool) *classifier {
+		pe.kyroRead = false
 		cl := &classifier{pe: pe, downloads: map[string]bool{}, distrust: distrust, linked: distrust}
 		pe.steps = cl.spend
 		sc := &scope{cwd: pe.root, known: pe.root != ""}
@@ -415,6 +439,14 @@ func unclearFinding(detail string) Finding {
 }
 
 func (cl *classifier) add(f Finding) {
+	if cl.pe.kyroRead {
+		// What it reads holds Kyro's own sign-ins or keys: asked every
+		// time, in every mode.
+		if f.Category == CatSecrets {
+			f.Category, f.Reason = CatKyroSecret, reasonKyroRead
+		}
+		cl.pe.kyroRead = false
+	}
 	if f.Reason == "" {
 		f.Reason = reasonFor(f.Category)
 	}
@@ -926,6 +958,13 @@ func (cl *classifier) cfg(sc *scope) *expand.Config {
 			return os.TempDir()
 		case "KYRO_TMP": // set by Kyro itself for every command
 			return pe.scratch
+		case "KYRO_HOME":
+			// Kyro's own folder, when the user set KYRO_HOME and the
+			// command runs on this machine: commands inherit it.
+			if os.Getenv("KYRO_HOME") != "" && !pe.remote {
+				return pe.kyroHome
+			}
+			return ""
 		case "PWD":
 			if sc.known {
 				return sc.cwd
@@ -1359,6 +1398,7 @@ func (cl *classifier) call(src string, st *syntax.Stmt, ce *syntax.CallExpr, sc 
 	if ce == nil || len(ce.Args) == 0 {
 		// Plain assignments and bare redirections.
 		f.Category = stricter(codeCat, redirCat)
+		f.kinds = f.kinds.add(codeCat)
 		f.readOnly = !writes && f.Category == CatShell && harmlessAssigns(ce)
 		cl.add(f)
 		return
@@ -1378,7 +1418,7 @@ func (cl *classifier) call(src string, st *syntax.Stmt, ce *syntax.CallExpr, sc 
 		res = result{cat: CatShell, eff: av[0].word, argv: av}
 	}
 	if runtimeBuiltin(av) || setsCode(ce) {
-		res.cat = stricter(res.cat, CatUnclear)
+		res.meet(CatUnclear)
 	}
 	if len(av) == 1 && av[0].known && av[0].val == "exec" && givesIn(st.Redirs) {
 		// exec with only redirections gives this shell that standard
@@ -1408,8 +1448,10 @@ func (cl *classifier) call(src string, st *syntax.Stmt, ce *syntax.CallExpr, sc 
 		res.cat = CatShell
 	}
 	f.Category = stricter(stricter(res.cat, redirCat), codeCat)
+	f.kinds = res.kinds.add(res.cat).add(codeCat)
 	if cl.keyVar(st, ce) {
 		f.Category = stricter(f.Category, CatSecrets)
+		f.kinds = f.kinds.add(CatSecrets)
 	}
 	f.words = cl.ruleWords(av, res.argv)
 	f.unknownCmd = len(av) > 0 && !av[0].known || len(res.argv) > 0 && !res.argv[0].known
@@ -2549,7 +2591,14 @@ func (cl *classifier) secretArg(a arg, sc *scope) bool {
 			continue
 		}
 		if sc.known || isAbsPath(c) || strings.HasPrefix(c, "~") {
-			if cl.pe.secret(cl.abs(c, sc.cwd)) {
+			abs := cl.abs(c, sc.cwd)
+			if cl.pe.secret(abs) {
+				return true
+			}
+			if cl.pe.kyroSecretGlob(abs) {
+				// The shell expands the wildcard: it can read Kyro's own
+				// sign-ins or keys.
+				cl.pe.kyroRead = true
 				return true
 			}
 		} else if secretBase(path.Base(c)) {
@@ -2571,10 +2620,12 @@ var secretSkipOpts = map[string][]string{
 }
 
 // anySecret reports whether a command that reads its arguments is given a
-// secret file.
+// secret file. Every argument is looked at, so one of Kyro's own sign-ins
+// after another secret is still seen (pathEnv.kyroRead).
 func (cl *classifier) anySecret(base string, args []arg, sc *scope) bool {
 	skip := secretSkipOpts[base]
 	deep := recursiveRead(base, args)
+	found := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a.known {
@@ -2587,10 +2638,10 @@ func (cl *classifier) anySecret(base string, args []arg, sc *scope) bool {
 			}
 		}
 		if cl.secretArg(a, sc) || deep && cl.holdsSecretArg(a, sc) {
-			return true
+			found = true
 		}
 	}
-	return false
+	return found
 }
 
 // holdsSecretArg reports an argument naming a folder that holds secret

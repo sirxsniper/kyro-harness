@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -236,5 +237,83 @@ func TestCodemodeSummary(t *testing.T) {
 	}
 	if got := Summarise("codemode", map[string]any{"code": "x"}); got != "1 line of JavaScript" {
 		t.Fatalf("summary = %q", got)
+	}
+}
+
+// A script's calls are flagged and counted as the model's own: in Bypass a
+// script that reads a secret file runs it unasked, counted once, and the
+// codemode call's line, its log line and the script call's log line name
+// SECRETS and say it ran unasked; a reopened session finds the same marks.
+// In Auto the read is refused and nothing is counted.
+func TestCodemodeScriptCallsAreFlaggedAndCounted(t *testing.T) {
+	for _, mode := range []permission.Mode{permission.Full, permission.Auto} {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		os.MkdirAll(filepath.Join(home, ".aws"), 0o700)
+		cred := filepath.Join(home, ".aws", "credentials")
+		os.WriteFile(cred, []byte("[default]\naws_secret_access_key = s3cr3t\n"), 0o600)
+		var seen [][]provider.Message
+		srv := fakeQwen(t, []string{codemodeCall(`tools.read_file(` + strconv.Quote(cred) + `)`), "Done."}, &seen)
+		ui := &recUI{}
+		a, _ := newTestAgent(t, srv.URL, mode, ui, true)
+		a.checker.Home = home
+		a.SetCodemode(true)
+		l, err := session.New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.SetLog(l)
+		if err := a.Run(context.Background(), "read it"); err != nil {
+			t.Fatal(err)
+		}
+		srv.Close()
+		var end *Event
+		ui.mu.Lock()
+		for i := range ui.events {
+			if e := ui.events[i]; e.Kind == EvToolEnd && e.Tool == "codemode" {
+				end = &ui.events[i]
+			}
+		}
+		ui.mu.Unlock()
+		if end == nil {
+			t.Fatalf("%v: no codemode call", mode)
+		}
+		var calls []struct {
+			Flags   []string `json:"flags"`
+			Unasked bool     `json:"unasked"`
+		}
+		for _, e := range session.Events(l.Path, "script_call") {
+			var c struct {
+				Flags   []string `json:"flags"`
+				Unasked bool     `json:"unasked"`
+			}
+			json.Unmarshal(e.Data, &c)
+			calls = append(calls, c)
+		}
+		var id string
+		for _, m := range a.Messages() {
+			for _, tc := range m.ToolCalls {
+				id = tc.ID
+			}
+		}
+		mk := a.CallMarks()[id]
+		if mode == permission.Auto {
+			if a.UnaskedCalls() != 0 || len(end.Flags) != 0 || end.Unasked || len(calls) != 0 || len(a.CallMarks()) != 0 {
+				t.Fatalf("Auto: %d unasked, %+v, %+v", a.UnaskedCalls(), end, calls)
+			}
+			continue
+		}
+		if a.UnaskedCalls() != 1 {
+			t.Fatalf("%d unasked", a.UnaskedCalls())
+		}
+		if strings.Join(end.Flags, ",") != "secrets" || !end.Unasked {
+			t.Fatalf("the codemode call's line: %v %v", end.Flags, end.Unasked)
+		}
+		if len(calls) != 1 || strings.Join(calls[0].Flags, ",") != "secrets" || !calls[0].Unasked {
+			t.Fatalf("the script call's log line: %+v", calls)
+		}
+		if strings.Join(mk.Flags, ",") != "secrets" || !mk.Unasked {
+			t.Fatalf("the session log's marks: %+v", a.CallMarks())
+		}
 	}
 }

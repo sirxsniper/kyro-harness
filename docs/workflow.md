@@ -36,4 +36,4 @@ The panel above the input, the sidebar and the work view (Tab) show the five ste
 
 ## In Bypass
 
-In Bypass the main model makes the decisions a workflow would put to you (a check that cannot work as written, a question, stopping it) and tells you each in a line; see [permissions.md](permissions.md).
+Bypass skips the permission prompts of a workflow's tool calls, its agents' included. The decisions a workflow puts to you (approving its plan, a check that cannot work as written, a question, stopping it) are asked as in Auto; see [permissions.md](permissions.md).

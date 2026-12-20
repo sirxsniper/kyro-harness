@@ -210,6 +210,51 @@ func TestCopyKeepsPictures(t *testing.T) {
 	}
 }
 
+// kyro -c on a session another Kyro has open: the copy keeps the marks of
+// the calls it holds (danger flags, unasked), so it reopens with the same
+// chips as the original; a call it does not hold leaves none behind.
+func TestCopyKeepsTheCallMarks(t *testing.T) {
+	orig, err := session.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(id, cmd string) provider.Message {
+		return provider.Message{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: id, Type: "function", Function: provider.FuncCall{Name: "run_shell_command", Arguments: `{"command":"` + cmd + `"}`}}}}
+	}
+	msgs := []provider.Message{
+		{Role: "user", Content: "push it"},
+		call("c0", "git push origin main"),
+		{Role: "tool", ToolCallID: "c0", Content: "done"},
+		call("c1", "true"),
+		{Role: "tool", ToolCallID: "c1", Content: "done"},
+		{Role: "assistant", Content: "Pushed."},
+	}
+	for _, m := range msgs {
+		orig.Message(m)
+	}
+	orig.Event("tool", map[string]any{"tool": "run_shell_command", "id": "c0", "flags": []string{"leave"}, "unasked": true})
+	orig.Event("tool", map[string]any{"tool": "run_shell_command", "id": "c1"})
+	orig.Event("tool", map[string]any{"tool": "run_shell_command", "id": "c9", "flags": []string{"delete"}})
+	orig.Close()
+	cp, err := newCopy(t.TempDir(), orig.Path, msgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cp.Close()
+	marks := func(l *session.Log) string {
+		a := agent.New(agent.Config{Root: t.TempDir()}, nil)
+		a.SetLog(l)
+		b, _ := json.Marshal(a.CallMarks())
+		return string(b)
+	}
+	o, _ := session.Append(orig.Path)
+	defer o.Close()
+	want := `{"c0":{"flags":["leave"],"unasked":true}}`
+	if got, from := marks(cp), marks(o); got != want || !strings.Contains(from, `"c0":{"flags":["leave"],"unasked":true}`) {
+		t.Fatalf("the copy's marks %s, the original's %s", got, from)
+	}
+}
+
 // kyro -c on a session another Kyro has open: the copy records the system
 // prompt the conversation was sent with, so its signed reasoning goes
 // behind the same prompt when the copy goes on.

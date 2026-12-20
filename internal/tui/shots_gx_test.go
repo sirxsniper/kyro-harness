@@ -90,9 +90,9 @@ func colourScene(t *testing.T, w, h int) *model {
 	m.emit(static(""))
 	m.emit(static("  " + sDim.Render(glyphTool) + " " + sLight.Render("Read") + "        notes/store.py " + sFaint.Render("· 96 lines")))
 	m.emit(static("  " + sDim.Render(glyphTool) + " " + sLight.Render("Edit") + "        notes/store.py " + sOK.Render("+41") + " " + sBad.Render("−6")))
-	for _, l := range []string{" 18 class Store:", "-19     def load(self, path):", "-20         return json.load(open(path))", "+19     def load(self, path: str) -> dict:", "+20         with open(path, encoding=\"utf-8\") as f:", "+21             return json.load(f)", " 22 "} {
-		l := l
-		m.emit(func(w int) string { return diffLine(l, w) })
+	look := diffLookFor("notes/store.py", []string{" 18 class Store:", "-19     def load(self, path):", "-20         return json.load(open(path))", "+19     def load(self, path: str) -> dict:", "+20         with open(path, encoding=\"utf-8\") as f:", "+21             return json.load(f)", " 22 "})
+	for i := range look.lines {
+		m.emit(func(w int) string { return look.row(i, w) })
 	}
 	m.emit(static("  " + sDim.Render(glyphTool) + " " + sLight.Render("Shell") + "       " + sCode.Render("python3 -m unittest -q") + sFaint.Render(" · exit 0 · 0.4s")))
 	m.emit(static("  " + sOK.Render(glyphOK) + " 9 checks passed  " + sWarn.Render("1 warning") + "  " + sBad.Render(glyphFail+" 0 failed") + "  " + sDim.Render("dim") + " " + sFaint.Render("faint") + " " + lipgloss.NewStyle().Foreground(cPurple).Render("purple") + " " + lipgloss.NewStyle().Foreground(cOrange).Render("orange")))

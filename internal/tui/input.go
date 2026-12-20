@@ -13,7 +13,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
-	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -107,8 +106,7 @@ func (m *model) keyBox(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.refreshMention()
 		}
 	case "shift+tab": // Ask → Auto → Bypass → Ask
-		next := map[permission.Mode]permission.Mode{permission.Ask: permission.Auto, permission.Auto: permission.Full, permission.Full: permission.Ask}[m.a.Mode()]
-		return m, m.setMode(next)
+		return m, m.setMode(nextMode(m.a.Mode()))
 	case "ctrl+t":
 		return m, m.reasonToggle()
 	case "ctrl+g":

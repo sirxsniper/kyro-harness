@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -151,7 +150,7 @@ func TestSwitchingThemeRebuildsStyles(t *testing.T) {
 		"accent": sAccent.Render("x"), "faint": sFaint.Render("x"), "code": sCode.Render("x"),
 		"link": sLinkTxt.Render("x"), "full pill": pillFull.Render("x"), "logo": Logo()[0],
 	} {
-		want := map[string]string{"accent": "#F5A524", "faint": "#A08572", "code": "#71C9BB", "link": "#F5A524", "full pill": "#FF8A73", "logo": "#F5A524"}[name]
+		want := map[string]string{"accent": "#F5A524", "faint": "#A08572", "code": "#71C9BB", "link": "#F5A524", "full pill": "#FFA470", "logo": "#F5A524"}[name]
 		if !hasRGB(got, want) {
 			t.Errorf("%s after the switch: %q, want %s", name, got, want)
 		}
@@ -253,7 +252,7 @@ func TestNewThemesAreReadable(t *testing.T) {
 	text := []string{"accent", "light", "text", "dim", "faint", "ok", "bad", "warn", "cyan", "purple", "orange"}
 	pairs := [][2]string{
 		{"light", "code_bg"}, {"ok", "diff_add_bg"}, {"bad", "diff_remove_bg"}, {"light", "info_bg"},
-		{"warn", "warn_bg"}, {"ok", "auto_bg"}, {"accent", "info_bg"}, {"full_pill_fg", "full_pill_bg"},
+		{"warn", "warn_bg"}, {"ok", "auto_bg"}, {"accent", "info_bg"}, {"full_pill_fg", "orange"}, {"full_pill_fg", "pink"}, {"full_pill_fg", "purple"},
 		{"text", "user_bg"}, {"text", "selection_bg"}, {"dim", "panel_bg"}, {"faint", "selection_bg"}, {"dim", "user_bg"},
 	}
 	for _, th := range builtinThemes[1:] {
@@ -279,21 +278,4 @@ func TestNewThemesAreReadable(t *testing.T) {
 			}
 		}
 	}
-}
-
-func contrast(a, b string) float64 {
-	la, lb := luminance(a), luminance(b)
-	return (math.Max(la, lb) + 0.05) / (math.Min(la, lb) + 0.05)
-}
-
-func luminance(hex string) float64 {
-	v, _ := strconv.ParseUint(strings.TrimPrefix(hex, "#"), 16, 32)
-	ch := func(x uint64) float64 {
-		c := float64(x&0xff) / 255
-		if c <= 0.03928 {
-			return c / 12.92
-		}
-		return math.Pow((c+0.055)/1.055, 2.4)
-	}
-	return 0.2126*ch(v>>16) + 0.7152*ch(v>>8) + 0.0722*ch(v)
 }

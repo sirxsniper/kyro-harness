@@ -137,10 +137,6 @@ type Env struct {
 	// the latest last, for actions taken only at their request (stopping a
 	// workflow).
 	UserWords func() []string
-	// LastTyped is the user's latest message as they wrote it: in a turn
-	// Kyro starts itself, the one before it, until they write again. nil
-	// where there is none to keep.
-	LastTyped func() string
 	// Command is the work command running this turn ("plan", "build"…),
 	// "" for a plain message.
 	Command string
@@ -167,14 +163,6 @@ type Env struct {
 	// Remote holds the host the file tools and shell commands work on in
 	// host mode; nil, or one holding none, is this machine.
 	Remote *HostLink
-	// Bypass reports whether the session is in Bypass, where the main model
-	// makes the user's decisions in their place; nil where it never does
-	// (headless runs keep their own defaults).
-	Bypass func() bool
-	// Decided records a decision made in the user's place in Bypass: what
-	// was decided and why. It shows as a line, goes to the session log and
-	// into /context's list; nil where nothing records it.
-	Decided func(what, why string)
 	// ReviewFails takes the workflow's checks a try_checks run found
 	// failing, by where it ran, for the main agent's workflow: a reviewer
 	// works on a record of its own, so what it finds goes there through

@@ -193,18 +193,10 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 				if back != "" { // git holds it as agreed
 					undo = fmt.Sprintf("if you changed it, put it back with git checkout -- %s, else %s", p, undo)
 				}
-				who, switches := "Only the user can change the checks", "the main agent asks the user to switch to the new check"
-				if inBypass(env) {
-					who, switches = "Only the main agent can change the checks, in Bypass", "the main agent decides whether to switch to the new check"
-				}
-				fmt.Fprintf(&out, "FAIL  %s changed since the checks were agreed with the plan, so it proves nothing: %s. %s: if it tests the wrong thing, write the corrected check as %s, say in your report which check is wrong and why, and finish the rest of your task: %s.\n\n", p, undo, who, nextCheckName(env.Root, p), switches)
+				fmt.Fprintf(&out, "FAIL  %s changed since the checks were agreed with the plan, so it proves nothing: %s. Only the user can change the checks: if it tests the wrong thing, write the corrected check as %s, say in your report which check is wrong and why, and finish the rest of your task: the main agent asks the user to switch to the new check.\n\n", p, undo, nextCheckName(env.Root, p))
 				continue
 			}
-			approval := "the user's approval"
-			if DecidesItself(env) {
-				approval = "your decision, in Bypass"
-			}
-			fmt.Fprintf(&out, "FAIL  %s changed since the checks were agreed with the plan: put it back as it was%s, or change the checks with workflow action checks (a new script name and %s)\n\n", p, back, approval)
+			fmt.Fprintf(&out, "FAIL  %s changed since the checks were agreed with the plan: put it back as it was%s, or change the checks with workflow action checks (a new script name and the user's approval)\n\n", p, back)
 			failedWhat = append(failedWhat, p+" changed since it was agreed")
 		}
 	}

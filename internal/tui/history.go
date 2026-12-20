@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
@@ -16,20 +17,27 @@ const historyLimit = 6
 // says the server may write its reasoning as text (not Anthropic), so its
 // think tags are taken out of a reply.
 func historyBlock(msgs []provider.Message, textCalls bool) block {
-	return pastBlock(msgs, false, textCalls)
+	return pastBlock(msgs, false, textCalls, nil, "")
+}
+
+// reopenedHistory is historyBlock for this session: its calls that had
+// danger flags, or ran unasked in Bypass, are drawn under their turn with
+// the same ⚑ and chips as when they ran, from what the session log kept.
+func (m *model) reopenedHistory() block {
+	return pastBlock(m.a.Messages(), false, m.textCalls(), m.a.CallMarks(), m.o.Root)
 }
 
 // keptBlock is the part of a compacted conversation kept word for word, as
 // it shows under the summary: the messages and replies, not the tool output.
 func keptBlock(msgs []provider.Message, textCalls bool) block {
-	return pastBlock(msgs, true, textCalls)
+	return pastBlock(msgs, true, textCalls, nil, "")
 }
 
 // textCalls says the connected server may write its calls and reasoning as
 // text; Anthropic never does.
 func (m *model) textCalls() bool { return m.a == nil || m.a.Model().Client.TextCalls() }
 
-func pastBlock(msgs []provider.Message, kept, textCalls bool) block {
+func pastBlock(msgs []provider.Message, kept, textCalls bool, marks map[string]agent.CallMark, root string) block {
 	type reply struct {
 		text   string
 		native bool // from Anthropic: a think tag in it is the model's own words
@@ -38,6 +46,7 @@ func pastBlock(msgs []provider.Message, kept, textCalls bool) block {
 		user    string
 		replies []reply
 		tools   int
+		marked  []agent.Event // its calls with danger flags or that ran unasked, as their lines draw them
 	}
 	var turns []turn
 	for _, m := range msgs {
@@ -57,6 +66,16 @@ func pastBlock(msgs []provider.Message, kept, textCalls bool) block {
 			}
 			t := &turns[len(turns)-1]
 			t.tools += len(m.ToolCalls)
+			for _, tc := range m.ToolCalls {
+				mk, ok := marks[tc.ID]
+				if !ok {
+					continue
+				}
+				var args map[string]any
+				json.Unmarshal([]byte(tc.Function.Arguments), &args)
+				t.marked = append(t.marked, agent.Event{Kind: agent.EvToolEnd, Tool: tc.Function.Name,
+					Summary: agent.SummariseIn(root, tc.Function.Name, args), Flags: mk.Flags, Unasked: mk.Unasked})
+			}
 			if s, _ := m.Content.(string); s != "" {
 				s = agent.ShownReply(s)
 				// A reply with signed reasoning came from Anthropic, whose
@@ -103,6 +122,9 @@ func pastBlock(msgs []provider.Message, kept, textCalls bool) block {
 			}
 			if t.tools > 0 {
 				out = append(out, sDim.Render("  "+plural(t.tools, "tool call")))
+			}
+			for _, e := range t.marked {
+				out = append(out, renderToolEnd(e, w, false))
 			}
 		}
 		if len(out) == 0 {

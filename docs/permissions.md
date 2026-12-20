@@ -6,39 +6,48 @@ Kyro has three modes: Shift+Tab cycles them, `/mode` picks one, and `kyro --mode
 | --- | --- |
 | **Ask** | Reads freely; asks before every edit and any command that can change something. Your decisions are put to you. |
 | **Auto** | A free hand; asks before deleting, pushing, stopping and system changes. Your decisions are put to you. |
-| **Bypass** | Runs commands, edits and decisions unasked; tells you what it decided. |
+| **Bypass** | Runs tools and commands unasked; its questions and plans still come to you. |
 
-Ask or Auto can be saved as the default; Bypass is for one session at a time and is never saved, so a new session never starts without permission prompts.
+Ask or Auto can be saved as the default; Bypass is for one session at a time and is never saved, so a new session never starts without permission prompts. Choosing it (Shift+Tab, `/mode bypass` or `--mode bypass`) leaves the default as the Ask or Auto it was, and /settings offers only Ask and Auto as the default mode.
 
-## In Bypass the main model decides
+## Bypass skips tool prompts and nothing else
 
-In Bypass you are not the one who decides: the main model makes, in your place, every decision Kyro would otherwise put to you:
+Bypass skips the permission prompts for tool calls: commands, edits, deletes, pushes, MCP and web tools, background jobs. A call that changes something, in a reply that ends on a question to you, runs too: its prompt is a tool prompt.
 
-- its own questions (`ask_user` answers it with "decide this yourself from the request, the plan and the code; state your decision and why", and the model gives the question back with its decision and why), and a question it writes in its reply, which waits for no one;
-- approving a plan and what comes next (build it with a workflow, build it now, or keep it for later);
-- a workflow's checks, and a corrected check script in place of one that tests the wrong thing;
-- a goal's success criteria, and a change to them with the checks;
-- what only you would decide among a plan review's findings, and anything else a workflow's step would ask you, each given with its decision and why;
-- stopping a workflow.
+Every decision Kyro puts to you is asked exactly as in Auto, on the screen and with `--rpc`: its questions (`ask_user`, who to commit as), approving a plan and what comes next, a goal's success criteria, a change to a workflow's checks, stopping a workflow, and a turn of a goal whose reply ends on a question, which waits for your answer. Headless runs (`-p` and `/bench`) keep their own defaults: no one can be asked there, so a plan is approved and criteria are recorded as they are, in every mode.
 
-Nothing waits for you. Each decision shows as one line in the conversation, what was decided and why:
+Still asked in Bypass:
 
-```text
-Decided in Bypass: approved .kyro/plans/tags.md, workflow next. Why: it is small and its checks prove it.
-Decided in Bypass: Plain text or Markdown? Markdown. Why: the notes need headings.
-```
+- **Kyro's own files.** A change to `KYRO.md`, to what is under `.kyro/` (but the plans and the check scripts their builds write) or to what is under `~/.kyro/` is asked every time, in every mode, and deleting one is refused.
+- **Kyro's sign-ins and keys.** Reading what is under the `signin` folder of Kyro's own folder (`~/.kyro/signin`, or wherever `KYRO_HOME` puts it) or its `keys.json` is asked every time, in every mode, with no "don't ask again". So is reading all of a folder that holds them, such as Kyro's own folder, the home folder or `/` (searching or copying `~/.kyro` or `~`, for example), and a pattern that can match them (`cat ~/.kyro/*.json`). Headless runs refuse it.
+- **Your saved "ask" rules.**
 
-Each one also goes to the session log, and `/context` lists the last 20 under **Decided in Bypass**, so you can read them afterwards.
+Plans an earlier version approved in Bypass in your place are not approvals, in any mode: a workflow built from one goes no further, and its builder does not start, until the plan is approved again with `approve_plan`, which asks you as for any plan (a headless run, where no one can be asked, approves it as it does every plan).
 
-### What is still asked in Bypass
+## How Bypass looks
 
-- **What your own message asks for.** "Ask me", "tell me if you have questions", "show me the plan first", "just a plan, do not build": the model is told to honour it, and its questions and the plan box come to you as in Ask. It holds through the turns Kyro starts itself (for work that ended, or a goal) until you write again.
-- **Kyro's own files.** A change to `KYRO.md`, to what is under `.kyro/` (but the plans and the check scripts their builds write) or to what is under `~/.kyro/` is asked every time, in every mode.
-- **Who to commit as.** Kyro never picks a name and email: in Bypass the commit is left undone, and you are told to set them.
+- The message box's border runs orange, pink and purple. It flows slowly while a turn runs and holds still while Kyro waits for you; the prompt mark is `»`.
+- The status bar shows **BYPASS** on an orange to pink fill, which brightens once each time a call runs unasked, and on its right how many calls ran unasked this session (those Auto would have asked about).
+- Turning it on shows a toast above the message box for about four seconds (`◆ Bypass on · this session · tools run unasked`), and keeps one faint line in the conversation: `· Bypass on`. Turning it off keeps `· Bypass off`.
+- A call that ran unasked has an **UNASKED** chip at the end of its line, and a ⚑ before its icon.
 
-### A decision in Bypass counts in Bypass only
+Without true colour or 256 colours the colours are solid and nothing moves.
 
-A plan Kyro approved in Bypass is kept as approved by Kyro, not by you. Switch to Ask or Auto and you are asked about it again: a workflow does not start from it, and one already running from it does not go on, until you approve it. Ask and Auto behave as they always have. Headless runs (`-p` and `/bench`) keep their own defaults: no one can be asked there, so a plan is approved and criteria are recorded as they are. With `--rpc` the program answers Kyro's questions, so Bypass there is as on the screen.
+## Danger flags
+
+In every mode, a call whose permission check found a risky kind is flagged at the end of its line, each kind once, in this order:
+
+| Kind | Flag |
+| --- | --- |
+| deletes files | **DELETES** |
+| sends something off this computer (git push, uploads) | **SENDS OUT** |
+| stops a process or service | **STOPS** |
+| changes the system, or writes outside the project | **SYSTEM** |
+| throws away work | **DISCARDS** |
+| reads a secret, or uses a password you typed | **SECRETS** |
+| could destroy the system (runs only in Bypass with the block off) | **DISASTER** |
+
+A ⚑ before the call's icon marks the row, so risky calls stand out down the left edge. In Bypass the **UNASKED** chip comes first. The flags come from the permission check's own findings, the same in Ask, Auto and Bypass and in helpers' calls, and show in the conversation, the work view and the full output (ctrl+o), and in a reopened session. With `--rpc`, `tool_start` and `tool_end` events carry `flags` (`delete`, `leave`, `stop`, `system`, `discard`, `secrets`, `disaster`) and `unasked`; the session log keeps them with each call.
 
 ## Always
 

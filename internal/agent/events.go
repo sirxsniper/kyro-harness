@@ -108,6 +108,14 @@ type Event struct {
 	// added and removed: its progress view counts them.
 	ChangedFile    string
 	Added, Removed int
+
+	// Flags, on EvToolStart and EvToolEnd, are the danger flags the
+	// permission check found in the call, in permission.FlagOrder, as
+	// "delete", "leave", "stop", "system", "discard", "secrets" and
+	// "disaster": the same in every mode. Unasked says it ran in Bypass
+	// where Auto would have asked about it.
+	Flags   []string
+	Unasked bool
 }
 
 // Stats are the numbers on the status bar.

@@ -269,7 +269,10 @@ type Agent struct {
 
 	own     atomic.Int64  // tokens this agent sent and received
 	session *atomic.Int64 // tokens of the whole session, subagents included
-	wfBase  int64         // session tokens when the current workflow started
+	// unasked counts the calls of the session, subagents' included, that
+	// ran in Bypass where Auto would have asked (see UnaskedCalls).
+	unasked *atomic.Int64
+	wfBase  int64 // session tokens when the current workflow started
 
 	crewMu    sync.Mutex
 	crew      []*runRec // every subagent this session, for the work view
@@ -284,6 +287,7 @@ type Agent struct {
 	turnCmd   string      // the command whose limits hold this turn ("" for none)
 	lifted    atomic.Bool // the command's limits end after this step (liftLimits)
 	sub       string      // role, for subagents
+	leftLog   string      // the session log SetLog last replaced, which a fork reads its calls' marks from
 	// askFirst: the reply whose calls this step runs ends on a question to
 	// the user, so a call that does more than look waits for their
 	// approval (prepTool).
@@ -334,7 +338,6 @@ type Agent struct {
 
 	inboxMu sync.Mutex
 	words   []string               // what the user wrote this turn (guarded by inboxMu)
-	typed   string                 // the user's latest message, kept through Kyro's own turns until their next (guarded by inboxMu)
 	inbox   []string               // what the user wrote during the turn, unread
 	inboxCh chan struct{}          // closed when something is written
 	held    []tools.BackgroundItem // ended work Continue took, told as its turn starts (guarded by inboxMu)
@@ -400,6 +403,7 @@ func New(cfg Config, ui UI) *Agent {
 	home, _ := os.UserHomeDir()
 	a := &Agent{
 		session: new(atomic.Int64),
+		unasked: new(atomic.Int64),
 		dec:     newPlanLog(),
 		cfg:     cfg,
 		ui:      ui,
@@ -443,10 +447,6 @@ func New(cfg Config, ui UI) *Agent {
 	}
 	if !cfg.Headless {
 		a.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
-		// In Bypass the main model makes the user's decisions in their
-		// place; each one is told and kept (bypass.go).
-		a.env.Bypass = a.bypassOn
-		a.env.Decided = func(what, why string) { a.noteDecision("main", what, why) }
 	}
 	a.env.Spawn = a.spawn
 	a.bg = tools.NewBackground()
@@ -458,7 +458,6 @@ func New(cfg Config, ui UI) *Agent {
 	a.env.Agents = a.HelpersAtOnce
 	a.env.UserSignal = a.inboxSignal
 	a.env.UserWords = a.userWords
-	a.env.LastTyped = a.lastTyped
 	a.env.PlanSteps = a.planSteps
 	if cfg.LSP != nil {
 		a.env.Diagnose, a.env.Warm, a.env.Code = cfg.LSP.Diagnose, cfg.LSP.Warm, cfg.LSP.Query
@@ -605,6 +604,47 @@ func (a *Agent) Mode() permission.Mode {
 	return a.checker.Mode
 }
 
+// SkippedInBypass reports whether Bypass would let the call r asks about
+// run without asking: its check in Bypass allows it. Kyro's own files, its
+// sign-ins and saved ask rules still ask there.
+func (a *Agent) SkippedInBypass(r PermissionRequest) bool {
+	a.perm.RLock()
+	c := *a.checker
+	a.perm.RUnlock()
+	c.Mode = permission.Full
+	return c.Tool(r.Tool, r.Args).Decision == permission.Allow
+}
+
+// countUnasked sets the session's count of unasked calls to what its log
+// kept: the calls, helpers' included, that ran unasked in it. A reopened,
+// copied or forked conversation goes on counting from there.
+func (a *Agent) countUnasked() {
+	if a.unasked == nil || a.sub != "" {
+		return
+	}
+	n := 0
+	if path := a.LogPath(); path != "" {
+		for _, e := range session.Events(path, "tool") {
+			var d struct {
+				Unasked bool `json:"unasked"`
+			}
+			if json.Unmarshal(e.Data, &d) == nil && d.Unasked {
+				n++
+			}
+		}
+	}
+	a.unasked.Store(int64(n))
+}
+
+// UnaskedCalls is how many calls of this session ran in Bypass that Auto
+// would have asked about (or blocked), subagents' included.
+func (a *Agent) UnaskedCalls() int {
+	if a.unasked == nil {
+		return 0
+	}
+	return int(a.unasked.Load())
+}
+
 // SetMode changes the permission mode.
 func (a *Agent) SetMode(m permission.Mode) {
 	a.perm.Lock()
@@ -688,6 +728,9 @@ func (a *Agent) LoadMessages(m []provider.Message) {
 	var listed []string
 	if ok && a.sub == "" && signedIn(m) {
 		listed = log.SentMCPTools()
+	}
+	if a.sub == "" {
+		a.countUnasked() // the reopened conversation's, from its log
 	}
 	a.mu.Lock()
 	a.msgs = m
@@ -1034,6 +1077,9 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.goalMu.Unlock()
 	a.lastEnd = nil
 	a.asked.Store(false)
+	if a.unasked != nil && a.sub == "" {
+		a.unasked.Store(0) // the new conversation has run nothing unasked yet
+	}
 	// Agents work for the conversation that started them: they stop with
 	// it. Jobs (a server, a watcher) keep running; the new conversation is
 	// not told when they end.
@@ -1049,7 +1095,7 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.crew = nil
 	a.crewMu.Unlock()
 	a.inboxMu.Lock()
-	a.inbox, a.words, a.held, a.typed = nil, nil, nil, ""
+	a.inbox, a.words, a.held = nil, nil, nil
 	a.inboxMu.Unlock()
 	a.guide = guidance{}
 	a.turnSnap, a.firstSnap = "", ""
@@ -1062,6 +1108,9 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 
 // SetLog starts writing the conversation to another session log.
 func (a *Agent) SetLog(l *session.Log) {
+	if a.cfg.Log != nil {
+		a.leftLog = a.cfg.Log.Path // a fork copies what it kept of its calls (Fork)
+	}
 	a.cfg.Log.Close()
 	a.cfg.Log = l
 	a.mu.Lock()
@@ -1135,7 +1184,6 @@ type Input struct {
 	Images []tools.Image // pictures sent with it
 	Label  string        // the snapshot's name, if not one made from Text
 	Told   []string      // what the user wrote before it, read with it
-	Auto   bool          // a turn Kyro starts itself: Text is not the user's
 }
 
 // Run handles one user message.
@@ -1265,12 +1313,6 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		a.turnSnap = ""
 		a.inboxMu.Lock()
 		a.words = append([]string{in.Text}, in.Told...)
-		switch {
-		case !in.Auto:
-			a.typed = in.Text
-		case len(in.Told) > 0:
-			a.typed = in.Told[len(in.Told)-1]
-		}
 		a.inboxMu.Unlock()
 		a.state.UpdateGoal(func(g *tools.Goal) {
 			if g.Status == "agreeing" || g.Status == "active" {
@@ -1329,9 +1371,6 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	}
 	if note := a.secretsNote(input); note != "" {
 		appendNote(&msg, noteBlock([]string{note}))
-	}
-	if block := a.askMeBlock(); block != "" {
-		appendNote(&msg, block)
 	}
 	if a.sub == "" {
 		if note := a.takeResumeNote(); note != "" {
@@ -1683,9 +1722,8 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				end.Reason = "done"
 			}
 			end.Reply = strings.TrimSpace(res.Content)
-			// In Bypass nothing waits for the user: a question in the reply
-			// is the model's to decide.
-			end.Asked = a.sub == "" && a.env.Ask != nil && !tools.DecidesItself(a.env) && asksInReply(end.Reply)
+			// A question in the reply waits for the user, in every mode.
+			end.Asked = a.sub == "" && a.env.Ask != nil && asksInReply(end.Reply)
 			a.ui.Event(a.endEvent(true))
 			return nil
 		}
@@ -1705,11 +1743,12 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		imgs := make([][]tools.Image, len(res.ToolCalls))
 		// A question typed in the reply is for the user to answer before
 		// anything else is done: the calls that only look run as usual,
-		// every other call waits for the user's approval (prepTool). In
-		// Bypass it is the model's to decide, and the calls run. A <next>
-		// suggestion after the question does not hide it.
+		// every other call waits for the user's approval (prepTool). That
+		// approval is a tool prompt, which Bypass skips: there the calls
+		// run, each counted as unasked. A <next> suggestion after the
+		// question does not hide it.
 		_, words := takeNext(res.Content)
-		a.askFirst = a.sub == "" && a.env.Ask != nil && !tools.DecidesItself(a.env) && asksInReply(words)
+		a.askFirst = a.sub == "" && a.env.Ask != nil && asksInReply(words)
 		var wg sync.WaitGroup
 		for i := 0; i < len(res.ToolCalls); i++ {
 			tc := res.ToolCalls[i]
@@ -2367,14 +2406,24 @@ type pendingCall struct {
 	took          time.Duration
 	tc            provider.ToolCall // the call, and where its result message goes
 	out           *provider.Message
+	flags         []string // the danger flags its permission check found (flagNames)
+	unasked       bool     // it ran in Bypass where Auto would have asked
 }
 
 // run runs the call's tool. It touches nothing of the agent's, so calls
-// that change nothing can run side by side.
+// that change nothing can run side by side. A codemode call's line names
+// what its script's calls were flagged with, and whether one ran unasked:
+// they are gathered for this call alone, through its context.
 func (p *pendingCall) run(ctx context.Context) {
+	var marks *scriptMarks
+	if p.name == (tools.CodeMode{}).Name() {
+		marks = &scriptMarks{flags: map[string]bool{}}
+		ctx = context.WithValue(ctx, scriptMarksKey{}, marks)
+	}
 	start := time.Now()
 	p.res = p.tool.Run(ctx, p.env, p.args)
 	p.took = time.Since(start)
+	marks.onto(p)
 }
 
 // prepTool makes one tool call's checks, and asks the user where they
@@ -2502,7 +2551,15 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 	}
 	a.perm.RLock()
 	v := a.checker.Tool(name, args)
+	bypass := a.checker.Mode == permission.Full
 	a.perm.RUnlock()
+	if v.Decision == permission.Deny && v.Refusal != "" {
+		// Refused before anything would run, in the tool's own words:
+		// nothing to ask, in any mode.
+		reply(v.Refusal)
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: firstLine(v.Refusal, 80), IsError: true, Sub: a.sub})
+		return nil
+	}
 	if msg, why := a.projectWriteRefusal(name, v); msg != "" {
 		reply(msg)
 		ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: why, IsError: true, Sub: a.sub})
@@ -2514,7 +2571,13 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 	if a.askFirst && v.Decision == permission.Allow && !lookingTools[name] && name != "ask_user" {
 		// The reply ends on a question to the user: a call that does more
 		// than look runs only on their yes. ask_user is that question.
-		v.Decision, v.Reason = permission.AskUser, askFirstReason
+		// Bypass skips this prompt as it skips every tool prompt: the call
+		// runs, and counts as unasked.
+		if bypass {
+			v.Unasked = true
+		} else {
+			v.Decision, v.Reason = permission.AskUser, askFirstReason
+		}
 	}
 	switch v.Decision {
 	case permission.Deny:
@@ -2563,7 +2626,13 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 		}
 	}
 
-	ui.Event(Event{Kind: EvToolStart, Tool: name, Summary: summary, ModelSummary: summariseTold(a.cfg.Root, name, args), Sub: a.sub})
+	// What the check found risky, named on the call's line in every mode,
+	// and whether it runs in Bypass where Auto would have asked.
+	flags, unasked := flagNames(v.Flags), v.Decision == permission.Allow && v.Unasked
+	if unasked && a.unasked != nil {
+		a.unasked.Add(1)
+	}
+	ui.Event(Event{Kind: EvToolStart, Tool: name, Summary: summary, ModelSummary: summariseTold(a.cfg.Root, name, args), Sub: a.sub, Flags: flags, Unasked: unasked})
 	if waitsOnOthers[name] {
 		a.turnDone() // the agents or the person it waits for need the server now
 	}
@@ -2591,7 +2660,18 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 	if name == "workflow" {
 		wfBefore = workflowStart(env.State)
 	}
-	return &pendingCall{name: name, summary: summary, args: args, tool: tool, env: env, reply: reply, wfBefore: wfBefore, tc: tc, out: out}
+	return &pendingCall{name: name, summary: summary, args: args, tool: tool, env: env, reply: reply, wfBefore: wfBefore, tc: tc, out: out, flags: flags, unasked: unasked}
+}
+
+// flagNames are a call's danger flags as events and the session log carry
+// them: the kinds the permission check found, in permission.FlagOrder
+// ("delete", "leave", "stop", "system", "discard", "secrets", "disaster").
+func flagNames(kinds []permission.Category) []string {
+	var out []string
+	for _, k := range kinds {
+		out = append(out, string(k))
+	}
+	return out
 }
 
 // finishTool takes a call's result, once it has run, to the model and the
@@ -2656,12 +2736,22 @@ func (a *Agent) finishTool(ctx context.Context, p *pendingCall) []tools.Image {
 		}
 		disp = firstLine(said, n)
 	}
-	end := Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: disp, Diff: res.Diff, Output: output, IsError: res.IsError, Sub: a.sub, Link: res.Link, Images: res.Images}
+	end := Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: disp, Diff: res.Diff, Output: output, IsError: res.IsError, Sub: a.sub, Link: res.Link, Images: res.Images,
+		Flags: p.flags, Unasked: p.unasked}
 	if a.sub != "" && res.Change != nil && !res.IsError {
 		end.ChangedFile, end.Added, end.Removed = changedFile(a.cfg.Root, res.Change)
 	}
 	a.ui.Event(end)
 	ev := map[string]any{"tool": name, "ms": p.took.Milliseconds(), "error": res.IsError}
+	if p.tc.ID != "" {
+		ev["id"] = p.tc.ID // a reopened session finds the call's flags by it
+	}
+	if len(p.flags) > 0 {
+		ev["flags"] = p.flags
+	}
+	if p.unasked {
+		ev["unasked"] = true
+	}
 	if a.sub != "" {
 		// A subagent's calls are not in the conversation: keep what each one
 		// did, so its work can be checked afterwards.
@@ -3043,7 +3133,7 @@ func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 	}
 	child := &Agent{
 		cfg: cfg, ui: ui, reg: a.reg, state: state, subTools: custom.Tools, role: prompt, rolePending: pending,
-		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, week: a.box(), dec: a.dec,
+		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, unasked: a.unasked, week: a.box(), dec: a.dec,
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
 		Warm: a.env.Warm, Code: a.env.Code, Diagnose: a.env.Diagnose, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets, Remote: a.env.Remote,
@@ -3064,10 +3154,6 @@ func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 	}
 	if !cfg.Headless {
 		child.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
-		child.env.Bypass, child.env.LastTyped = a.env.Bypass, a.env.LastTyped
-		if decide := a.env.Decided; decide != nil {
-			child.env.Decided = func(what, why string) { decide("the "+role+": "+what, why) }
-		}
 	}
 	child.todos = tools.NewState()
 	child.lastStats = stats

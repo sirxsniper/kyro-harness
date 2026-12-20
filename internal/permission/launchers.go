@@ -102,7 +102,7 @@ func (cl *classifier) launchers(base string, args []arg, cx *cmdCtx) (result, bo
 			risk = stricter(risk, cl.writeCat(a, cx.sc)) // its socket
 		}
 		r, _ := cl.inner(rest, 0, cx, false)
-		r.cat = stricter(r.cat, risk)
+		r.meet(risk)
 		return r, true
 	case "dbus-launch":
 		return cl.dbusLaunch(args, cx), true
@@ -127,7 +127,8 @@ func (cl *classifier) launchers(base string, args []arg, cx *cmdCtx) (result, bo
 		} else {
 			r = judge()
 		}
-		r.cat, r.ro = stricter(r.cat, risk), r.ro && risk == CatShell
+		r.ro = r.ro && risk == CatShell
+		r.meet(risk)
 		return r, true
 	case "setuidgid", "envuidgid", "envdir", "setlock":
 		// setuidgid account child, envuidgid account child, envdir dir
@@ -151,9 +152,11 @@ func (cl *classifier) launchers(base string, args []arg, cx *cmdCtx) (result, bo
 		}
 		switch base {
 		case "setuidgid":
-			r.cat, r.ro = stricter(r.cat, CatSystem), false
+			r.meet(CatSystem)
+			r.ro = false
 		case "setlock":
-			r.cat, r.ro = stricter(r.cat, cl.writeCat(rest[0], cx.sc)), false
+			r.meet(cl.writeCat(rest[0], cx.sc))
+			r.ro = false
 		}
 		return r, true
 	case "softlimit", "cgexec", "sandbox-exec":
@@ -185,7 +188,7 @@ func (cl *classifier) launchers(base string, args []arg, cx *cmdCtx) (result, bo
 		}
 		r, _ := cl.inner(rest, 0, cx, false)
 		for _, o := range out {
-			r.cat = stricter(r.cat, cl.writeCat(o, cx.sc))
+			r.meet(cl.writeCat(o, cx.sc))
 		}
 		return r, true
 	case "uftrace":
@@ -203,7 +206,7 @@ func (cl *classifier) launchers(base string, args []arg, cx *cmdCtx) (result, bo
 		}
 		r, _ := cl.inner(cmd, 0, cx, false)
 		for _, o := range out {
-			r.cat = stricter(r.cat, cl.writeCat(o, cx.sc))
+			r.meet(cl.writeCat(o, cx.sc))
 		}
 		return r, true
 	case "ccache", "sccache", "distcc", "icecc":
@@ -214,7 +217,7 @@ func (cl *classifier) launchers(base string, args []arg, cx *cmdCtx) (result, bo
 		}
 		r, _ := cl.inner(args, 0, cx, false)
 		if base == "distcc" || base == "icecc" {
-			r.cat = stricter(r.cat, CatLeave)
+			r.meet(CatLeave)
 		}
 		return r, true
 	case "arch":
@@ -354,7 +357,7 @@ func (cl *classifier) launchers(base string, args []arg, cx *cmdCtx) (result, bo
 			return unclear, true
 		}
 		r := cl.stdinCode(cx, true)
-		r.cat = stricter(r.cat, CatSystem)
+		r.meet(CatSystem)
 		return r, true
 	case "nodemon":
 		return cl.nodemon(args, cx), true
@@ -476,7 +479,7 @@ func (cl *classifier) perf(args []arg, cx *cmdCtx) result {
 		risk = stricter(risk, cl.writeCat(o, cx.sc))
 	}
 	r, _ := cl.inner(cmd, 0, cx, false)
-	r.cat = stricter(r.cat, risk)
+	r.meet(risk)
 	return r
 }
 
@@ -507,7 +510,7 @@ func (cl *classifier) rr(args []arg, cx *cmdCtx) result {
 	}
 	r, _ := cl.inner(cmd, 0, cx, false)
 	for _, o := range optVals(opts, "-o", "--output-trace-dir") {
-		r.cat = stricter(r.cat, cl.writeCat(o, cx.sc))
+		r.meet(cl.writeCat(o, cx.sc))
 	}
 	return r
 }
@@ -759,7 +762,7 @@ func (cl *classifier) fdExec(args []arg, cx *cmdCtx) (result, bool) {
 			words = append(words, arg{})
 		}
 		ir, _ := cl.inner(words, 0, c, false)
-		r.cat = stricter(r.cat, ir.cat)
+		r.merge(ir)
 	}
 	return r, true
 }
@@ -893,6 +896,6 @@ loop:
 		r, _ := cl.inner(cmd, 0, cx, false)
 		return r
 	})
-	r.cat = stricter(r.cat, risk)
+	r.meet(risk)
 	return r
 }

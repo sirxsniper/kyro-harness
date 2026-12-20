@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -53,7 +54,7 @@ func bgIndex(t *testing.T, c lipgloss.TerminalColor) int {
 }
 
 var backgroundRoles = []string{"user_bg", "selection_bg", "info_bg", "warn_bg", "panel_bg", "code_bg",
-	"diff_add_bg", "diff_remove_bg", "full_bg", "auto_bg", "ask_bg"}
+	"diff_add_bg", "diff_remove_bg", "diff_add_word_bg", "diff_remove_word_bg", "full_bg", "auto_bg", "ask_bg"}
 
 func roleColour(name string) *lipgloss.CompleteAdaptiveColor {
 	for _, r := range themeRoles {
@@ -217,8 +218,8 @@ func TestSixteenColours(t *testing.T) {
 				t.Errorf("%s pill should be reversed, with no background: %q", name, p)
 			}
 		}
-		if got := pillFull.Render("BYPASS"); !strings.Contains(got, red) {
-			t.Errorf("the bypass pill is red: %q", got)
+		if got := pillFull.Render("BYPASS"); !strings.Contains(got, "33m") || strings.Contains(got, red) {
+			t.Errorf("the bypass pill is orange, never red: %q", got)
 		}
 		bar := gradientBar(20, .5, 9)
 		if !strings.Contains(bar, blue[1:]+"━") || !strings.Contains(bar, "90m━") {
@@ -228,5 +229,134 @@ func TestSixteenColours(t *testing.T) {
 	withProfile(t, termenv.TrueColor, true)
 	if got := pillAsk.Render("ASK"); !hasRGB(got, "#1E2A47") {
 		t.Errorf("true colour pills are back: %q", got)
+	}
+}
+
+// fgIndex is the foreground index a style draws with, -1 for none.
+func fgIndex(t *testing.T, st lipgloss.Style) int {
+	t.Helper()
+	if got := indices(st.Render("x"), "3"); len(got) > 0 {
+		return got[0]
+	}
+	return -1
+}
+
+// run256 is a piece of drawn text and the 256-colour indices it is drawn
+// in (-1: the terminal's own).
+type run256 struct {
+	fg, bg int
+	text   string
+}
+
+// runs256 splits drawn text into its pieces, each with its colours.
+func runs256(s string) []run256 {
+	var out []run256
+	fg, bg := -1, -1
+	for s != "" {
+		if strings.HasPrefix(s, "\x1b[") {
+			end := strings.IndexByte(s, 'm')
+			p := strings.Split(s[2:end], ";")
+			for k := 0; k < len(p); k++ {
+				switch {
+				case p[k] == "" || p[k] == "0":
+					fg, bg = -1, -1
+				case (p[k] == "38" || p[k] == "48") && k+2 < len(p) && p[k+1] == "5":
+					n, _ := strconv.Atoi(p[k+2])
+					if p[k] == "38" {
+						fg = n
+					} else {
+						bg = n
+					}
+					k += 2
+				}
+			}
+			s = s[end+1:]
+			continue
+		}
+		next := strings.Index(s, "\x1b[")
+		if next < 0 {
+			next = len(s)
+		}
+		out = append(out, run256{fg, bg, s[:next]})
+		s = s[next:]
+	}
+	return out
+}
+
+// On 256 colours a changed line reads in every theme: the code's colours
+// on the bands at 3:1 at least (one that cannot is drawn in the text
+// colour), the changed words in the text colour on fills set apart from
+// the bands, with that text readable on them.
+func TestDiffRowsReadIn256Colours(t *testing.T) {
+	kinds := []hlKind{hlPlain, hlString, hlNumber, hlKeyword, hlComment, hlAdd, hlDel, hlHunk, hlHead}
+	var spans []hlSpan
+	var text string
+	for k, kind := range kinds {
+		w := fmt.Sprintf("w%d", k)
+		spans = append(spans, hlSpan{w, kind}, hlSpan{" ", hlPlain})
+		text += w + " "
+	}
+	hot := [][2]int{{0, 2}, {strings.Index(text, "w4"), strings.Index(text, "w6") + 2}} // w0, and w4 to w6
+	eachShade(t, func(t *testing.T, th Theme, dark bool) {
+		look := diffLookFor("a.go", []string{"-7 " + text, "+7 " + text})
+		textIdx := fgIndex(t, sWhite)
+		need := 4.5
+		if dark {
+			need = 3.5
+		}
+		for i, c := range [][2]lipgloss.TerminalColor{{cDelBG, cDelWordBG}, {cAddBG, cAddWordBG}} {
+			look.paint[i] = diffPaint{spans: spans, hot: hot}
+			band, word := bgIndex(t, c[0]), bgIndex(t, c[1])
+			if k := contrast(xterm256(word), xterm256(band)); k < 1.2 {
+				t.Errorf("row %d: word fill %d is %.2f:1 from band %d", i, word, k, band)
+			}
+			if k := contrast(xterm256(textIdx), xterm256(word)); k < need {
+				t.Errorf("row %d: text %d on word fill %d is %.2f:1", i, textIdx, word, k)
+			}
+			onBand, onWord := 0, 0
+			for _, r := range runs256(look.row(i, 100)) {
+				if !strings.Contains(r.text, "w") {
+					continue // the number, the sign and the room after the code
+				}
+				switch r.bg {
+				case band:
+					onBand++
+					if k := contrast(xterm256(r.fg), xterm256(band)); r.fg < 0 || k < 3 {
+						t.Errorf("row %d: %q in %d on band %d is %.2f:1", i, r.text, r.fg, band, k)
+					}
+				case word:
+					onWord++
+					if r.fg != textIdx {
+						t.Errorf("row %d: lit %q in %d, not the text's %d", i, r.text, r.fg, textIdx)
+					}
+				default:
+					t.Errorf("row %d: %q on %d", i, r.text, r.bg)
+				}
+			}
+			if onBand < 5 || onWord < 2 {
+				t.Errorf("row %d: %d pieces on the band, %d lit", i, onBand, onWord)
+			}
+		}
+	})
+
+	// A theme of the user's that gives its own bands gets word fills apart
+	// from them in 256 colours too.
+	for _, c := range []struct{ name, addL, addD, okL, okD, delL, delD, badL, badD string }{
+		{"github-ish", "#E6FFEC", "#12261E", "#1A7F37", "#3FB950", "#FFEBE9", "#25171C", "#CF222E", "#F85149"},
+		{"solarized-ish", "#EEF5DB", "#0B3A2E", "#859900", "#859900", "#FBE7E3", "#3B1F1E", "#DC322F", "#DC322F"},
+		{"dracula-ish", "#E9FBEF", "#1F3A2A", "#50FA7B", "#50FA7B", "#FDECEC", "#3A2024", "#FF5555", "#FF5555"},
+		{"subtle", "#F4FAF4", "#141C16", "#2E7D32", "#66BB6A", "#FBF3F3", "#1E1414", "#C62828", "#EF5350"},
+	} {
+		for _, dark := range []bool{true, false} {
+			withProfile(t, termenv.ANSI256, dark)
+			applyTheme(Theme{Name: c.name, Colours: map[string]Shade{
+				"diff_add_bg": sh(c.addL, c.addD), "ok": sh(c.okL, c.okD), "diff_remove_bg": sh(c.delL, c.delD), "bad": sh(c.badL, c.badD)}})
+			for _, f := range [][2]lipgloss.TerminalColor{{cAddBG, cAddWordBG}, {cDelBG, cDelWordBG}} {
+				band, word := bgIndex(t, f[0]), bgIndex(t, f[1])
+				if word == band || contrast(xterm256(word), xterm256(band)) < 1.1 {
+					t.Errorf("%s dark=%v: word fill %d on band %d", c.name, dark, word, band)
+				}
+			}
+		}
 	}
 }

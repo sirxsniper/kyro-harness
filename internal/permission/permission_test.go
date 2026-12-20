@@ -641,7 +641,7 @@ func TestScreenshotAddresses(t *testing.T) {
 		{"screenshot", "FILE:///home/tester/.aws/credentials", CatSecrets, d3{AskUser, AskUser, Allow}},
 		{"screenshot", "file://localhost/home/tester/.ssh/id_rsa", CatSecrets, d3{AskUser, AskUser, Allow}},
 		{"screenshot", "file:///home/tester/.ssh/id%5Frsa", CatSecrets, d3{AskUser, AskUser, Allow}},
-		{"screenshot", "file:///home/tester/", CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"screenshot", "file:///home/tester/", CatKyroSecret, d3{AskUser, AskUser, AskUser}}, // the home folder holds Kyro's sign-ins
 		{"screenshot", "file://evil.example/share/x", CatUnclear, d3{AskUser, AskUser, Allow}},
 		{"screenshot", "file:///work/proj/index.html", CatRead, d3{Allow, Allow, Allow}},
 		{"screenshot", "index.html", CatRead, d3{Allow, Allow, Allow}},
@@ -672,11 +672,12 @@ func TestSearchFoldersAndGlobs(t *testing.T) {
 		args map[string]any
 		cat  Category
 	}{
-		{map[string]any{"pattern": "PRIVATE KEY", "path": "~"}, CatSecrets},
-		{map[string]any{"pattern": "x", "path": "/home/tester", "glob": "id_*"}, CatSecrets},
-		{map[string]any{"pattern": "aws_secret", "path": "/home/tester", "glob": ".aws/*"}, CatSecrets},
-		{map[string]any{"pattern": "x", "path": "/home"}, CatSecrets},
-		{map[string]any{"pattern": "x", "path": "/"}, CatSecrets},
+		// The home folder and the folders above it hold Kyro's sign-ins.
+		{map[string]any{"pattern": "PRIVATE KEY", "path": "~"}, CatKyroSecret},
+		{map[string]any{"pattern": "x", "path": "/home/tester", "glob": "id_*"}, CatKyroSecret},
+		{map[string]any{"pattern": "aws_secret", "path": "/home/tester", "glob": ".aws/*"}, CatKyroSecret},
+		{map[string]any{"pattern": "x", "path": "/home"}, CatKyroSecret},
+		{map[string]any{"pattern": "x", "path": "/"}, CatKyroSecret},
 		{map[string]any{"pattern": "token", "path": "~/.config"}, CatSecrets},
 		{map[string]any{"pattern": "x", "path": "~/.ssh"}, CatSecrets},
 		{map[string]any{"pattern": "x", "path": ".", "glob": "*.pem"}, CatSecrets},

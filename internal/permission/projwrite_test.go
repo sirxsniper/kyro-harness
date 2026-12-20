@@ -389,12 +389,16 @@ func TestCopiesMapToTheirSources(t *testing.T) {
 		`cp -P --parents template/rc "$KYRO_TMP/into" && echo x > "$KYRO_TMP/into/template/rc"`,
 		`cp -a --parents template "$KYRO_TMP/into/" && echo x >> "$KYRO_TMP/into/template/rc"`,
 		`rsync -aR template/rc "$KYRO_TMP/into/" && echo x >> "$KYRO_TMP/into/template/rc"`,
-		`rsync -a --relative template/sub/h "$KYRO_TMP/into/" && echo x >> "$KYRO_TMP/into/template/sub/h/.bashrc"`,
 		`rsync -aR ./template/./sub "$KYRO_TMP/into/" && echo x >> "$KYRO_TMP/into/sub/h/.bashrc"`,
 	} {
 		if v := c.Shell(l); v.Decision != AskUser || v.Category != CatUnclear {
 			t.Errorf("%q should ask as unclear: %+v", l, v)
 		}
+	}
+	// A copy of the link to the home folder itself reads the home folder,
+	// which holds Kyro's own sign-ins: asked every time.
+	if l := `rsync -a --relative template/sub/h "$KYRO_TMP/into/" && echo x >> "$KYRO_TMP/into/template/sub/h/.bashrc"`; c.Shell(l).Decision != AskUser || c.Shell(l).Category != CatKyroSecret {
+		t.Errorf("%q should ask as Kyro's sign-ins: %+v", l, c.Shell(l))
 	}
 	for _, l := range []string{`cp -P template/r? "$KYRO_TMP/t" && rm -rf "$KYRO_TMP/t/"`, `find . | cpio -pdm ~/x`, `zip -r ~/x.zip template`,
 		`cp --parents ../../../.bashrc "$KYRO_TMP/into/"`} {

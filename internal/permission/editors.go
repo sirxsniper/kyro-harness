@@ -17,10 +17,10 @@ func (cl *classifier) ed(args []arg, cx *cmdCtx) result {
 			cl.shellIn(p.val[1:], cx)
 			continue
 		}
-		r.cat = stricter(r.cat, cl.writeCat(p, cx.sc))
+		r.meet(cl.writeCat(p, cx.sc))
 	}
 	if text, given, known := cl.stdinText(cx); given && (!known || !edScript(text, false)) {
-		r.cat = stricter(r.cat, CatUnclear)
+		r.meet(CatUnclear)
 	}
 	return r
 }
@@ -41,7 +41,7 @@ const vimFlags = "eEnNRZmMbdoOpXfvgyAHFCDxrLh0123456789"
 func (cl *classifier) vim(base string, args []arg, cx *cmdCtx) result {
 	r := result{cat: CatShell}
 	unclear := result{cat: CatUnclear}
-	write := func(a arg) { r.cat = stricter(r.cat, cl.writeCat(a, cx.sc)) }
+	write := func(a arg) { r.meet(cl.writeCat(a, cx.sc)) }
 	exMode, textIn, end, rc := base == "ex", false, false, cl.configHome(cx)
 	var cmds []string
 	for i := 0; i < len(args); i++ {

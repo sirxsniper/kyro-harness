@@ -115,9 +115,11 @@ func (u *jsonUI) Event(e agent.Event) {
 		}
 	case agent.EvToolStart:
 		ev = map[string]any{"type": "tool_start", "tool": e.Tool, "summary": e.Summary}
+		toolMarks(ev, e)
 	case agent.EvToolEnd:
 		// the result goes on from the summary, so a file is named once
 		ev = map[string]any{"type": "tool_end", "tool": e.Tool, "summary": e.Summary, "result": agent.AfterPath(e.Tool, e.Summary, e.Display), "error": e.IsError}
+		toolMarks(ev, e)
 		if e.Auto {
 			ev["by_kyro"] = true
 		}
@@ -145,6 +147,16 @@ func (u *jsonUI) Event(e agent.Event) {
 		ev["agent"] = e.Sub
 	}
 	u.send(ev)
+}
+
+// toolMarks adds a call's danger flags and whether it ran unasked in
+// Bypass: flags is always a list ([] for none), unasked always there.
+func toolMarks(ev map[string]any, e agent.Event) {
+	flags := e.Flags
+	if flags == nil {
+		flags = []string{}
+	}
+	ev["flags"], ev["unasked"] = flags, e.Unasked
 }
 
 // checksWord says where the work stands: "checked", "failing" or "not_checked".

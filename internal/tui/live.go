@@ -46,7 +46,15 @@ func (m *model) liveArea(width int) string {
 				who = sDim.Render(t.Sub+" ") + ""
 			}
 			_, col := toolLook(t.Tool)
-			b.WriteString(fit("  "+spin+" "+who+lipgloss.NewStyle().Foreground(col).Bold(true).Render(fmt.Sprintf("%-11s", label(t.Tool)))+" "+truncate(t.Summary, width-24)+sDim.Render(fmt.Sprintf("  %ds", int(time.Since(m.toolStart).Seconds()))), width-1) + "\n")
+			// The ⚑ and the chips of a risky call, as on its finished row:
+			// the summary gives way to the chips first.
+			lead := flagMark(t.Flags, t.Unasked) + " " + spin + " " + who + lipgloss.NewStyle().Foreground(col).Bold(true).Render(fmt.Sprintf("%-11s", label(t.Tool))) + " "
+			took := sDim.Render(fmt.Sprintf("  %ds", int(time.Since(m.toolStart).Seconds())))
+			sum := truncate(t.Summary, width-24)
+			if _, cw := toolChips(t.Flags, t.Unasked); cw > 0 && width-1-cw-2 >= cellWidth(lead) {
+				sum = clip(sum, width-1-cw-2-cellWidth(lead)-cellWidth(took))
+			}
+			b.WriteString(withChips(lead+sum+took, cellWidth(lead), width-1, t.Flags, t.Unasked) + "\n")
 		}
 		if m.mainTool != "" {
 			// What the running command printed last, under its line (alone

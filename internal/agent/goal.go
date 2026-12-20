@@ -308,7 +308,7 @@ func (a *Agent) autoTurn(ctx context.Context, why string, counted bool) error {
 		line += " · you resumed it"
 	}
 	a.ui.Event(Event{Kind: EvGoal, Summary: "auto", Level: "info", Goal: g, Turn: len(a.Turns()), Text: line})
-	in := Input{Text: "(the goal continues)", Prompt: a.contPrompt(g, why, n), Label: label, Auto: true}
+	in := Input{Text: "(the goal continues)", Prompt: a.contPrompt(g, why, n), Label: label}
 	if msgs := a.takeInbox(); len(msgs) > 0 {
 		in.Prompt, in.Told = inboxNote(msgs)+"\n\n"+in.Prompt, msgs
 	}

@@ -24,16 +24,19 @@ func boxText(box string, pad int) []string {
 }
 
 // A box row too wide for its box wraps at spaces and keeps the rest of
-// its spacing: the Bypass banner keeps the two spaces after its title at
-// every width (the conversation is 79 columns wide at 80, 115 at 160 and
-// 153 at 203), and a row laid out in columns, as /connect lays out its
-// servers, keeps its columns on each row it takes.
+// its spacing: a titled box keeps the two spaces after its title at every
+// width (the conversation is 79 columns wide at 80, 115 at 160 and 153 at
+// 203), and a row laid out in columns, as /connect lays out its servers,
+// keeps its columns on each row it takes.
 func TestBoxRowsKeepTheirSpacing(t *testing.T) {
 	lipgloss.SetColorProfile(termenv.TrueColor)
 	t.Cleanup(func() { lipgloss.SetColorProfile(termenv.Ascii) })
+	titled := func(w int) string {
+		return boxLook{border: cBad, width: max(w-2, 40), padX: 1}.draw(sBad.Bold(true).Render("▲ A BOX WITH A TITLE") + "  Kyro runs commands and changes files without asking, even deleting, pushing or stopping, but asks before changing its own files, and says so in more words than one row holds.")
+	}
 	for _, w := range []int{60, 79, 100, 110, 115, 153, 160, 203} {
-		rows := boxText(fullBanner(w), 1)
-		if len(rows) == 0 || !strings.HasPrefix(rows[0], "▲ BYPASS PERMISSIONS  Kyro runs commands") {
+		rows := boxText(titled(w), 1)
+		if len(rows) == 0 || !strings.HasPrefix(rows[0], "▲ A BOX WITH A TITLE  Kyro runs commands") {
 			t.Errorf("%d columns: the banner's first row is %q", w, rows)
 		}
 		for _, r := range rows {

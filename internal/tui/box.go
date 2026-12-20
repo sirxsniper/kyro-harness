@@ -19,6 +19,9 @@ type boxLook struct {
 	width        int
 	padX, padY   int
 	margin, from int
+	// flow, when set, paints the border cell by cell round its loop in
+	// place of border (the message box in Bypass).
+	flow *flowPaint
 }
 
 // draw is body in the box, laid out by the measure the renderer cuts by
@@ -38,27 +41,50 @@ func (bx boxLook) draw(body string) string {
 	edge := lipgloss.NewStyle().Foreground(bx.border)
 	lead := strings.Repeat(" ", bx.margin)
 	side, wall := strings.Repeat(" ", bx.padX), edge.Render("│")
-	var b strings.Builder
-	b.WriteString(lead + edge.Render("╭"+strings.Repeat("─", width)+"╮"))
-	blank := "\n" + lead + wall + strings.Repeat(" ", width) + wall
-	for range bx.padY {
-		b.WriteString(blank)
+	rows := boxRows(body, room)
+	// The border's cells, numbered round from the top left corner: the top
+	// row, down the right wall, the bottom row from the right and up the
+	// left wall. A plain box draws them in one colour.
+	n := len(rows) + 2*bx.padY
+	loop := 2*(width+2) + 2*n
+	top := func() string { return edge.Render("╭" + strings.Repeat("─", width) + "╮") }
+	bottom := func() string { return edge.Render("╰" + strings.Repeat("─", width) + "╯") }
+	left := func(int) string { return wall }
+	right := func(int) string { return wall }
+	if f := bx.flow; f != nil {
+		top = func() string { return f.paintRun([]rune("╭"+strings.Repeat("─", width)+"╮"), 0, loop, false) }
+		right = func(r int) string { return f.paintRun([]rune("│"), width+2+r, loop, false) }
+		bottom = func() string {
+			return f.paintRun([]rune("╰"+strings.Repeat("─", width)+"╯"), width+2+n, loop, true)
+		}
+		left = func(r int) string { return f.paintRun([]rune("│"), 2*(width+2)+n+(n-1-r), loop, false) }
 	}
-	for _, row := range boxRows(body, room) {
+	var b strings.Builder
+	b.WriteString(lead + top())
+	at := 0 // the row inside the border
+	blank := func() string {
+		at++
+		return "\n" + lead + left(at-1) + strings.Repeat(" ", width) + right(at-1)
+	}
+	for range bx.padY {
+		b.WriteString(blank())
+	}
+	for _, row := range rows {
 		// Measured once for the padding and the move to the border's
 		// column both, as boxes are drawn on every frame.
 		lo, hi := tea.CellRange(row)
 		uneven := lo != hi || tea.JoinsNext(row)
-		row = lead + wall + side + row + strings.Repeat(" ", room-hi) + side
+		row = lead + left(at) + side + row + strings.Repeat(" ", room-hi) + side
 		if bx.from > 0 && uneven {
 			row += ansi.CursorHorizontalAbsolute(bx.from + bx.margin + width + 1)
 		}
-		b.WriteString("\n" + row + wall)
+		b.WriteString("\n" + row + right(at))
+		at++
 	}
 	for range bx.padY {
-		b.WriteString(blank)
+		b.WriteString(blank())
 	}
-	b.WriteString("\n" + lead + edge.Render("╰"+strings.Repeat("─", width)+"╯"))
+	b.WriteString("\n" + lead + bottom())
 	return b.String()
 }
 

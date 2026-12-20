@@ -188,7 +188,8 @@ func (cl *classifier) runners(base string, args []arg, cx *cmdCtx) (result, bool
 			return r, true
 		}
 		ir := run(rest[1:])
-		ir.cat, ir.ro = stricter(ir.cat, r.cat), false
+		ir.merge(r)
+		ir.ro = false
 		return ir, true
 	case "chrt":
 		opts, rest, ok := with(chrtOpts)
@@ -246,7 +247,8 @@ func (cl *classifier) runners(base string, args []arg, cx *cmdCtx) (result, bool
 		}
 		r := run(rest)
 		for _, f := range optVals(opts, "-e", "--error-file", "-f", "--auth-file") {
-			r.cat, r.ro = stricter(r.cat, cl.writeCat(f, cx.sc)), false
+			r.meet(cl.writeCat(f, cx.sc))
+			r.ro = false
 		}
 		for _, s := range optVals(opts, "-s", "--server-args") {
 			// The X server's own options that write files.
@@ -274,7 +276,8 @@ func (cl *classifier) runners(base string, args []arg, cx *cmdCtx) (result, bool
 	case "run-this-one":
 		// Kills the user's running copies of the command first.
 		r, _ := cl.runners("run-one", args, cx)
-		r.cat, r.ro = stricter(r.cat, CatStop), false
+		r.meet(CatStop)
+		r.ro = false
 		return r, true
 	case "catchsegv", "eatmydata", "run-one", "run-one-constantly", "keep-one-running", "run-one-until-success",
 		"run-one-until-failure", "pgrphack", "fghack":
@@ -375,7 +378,8 @@ func (cl *classifier) runners(base string, args []arg, cx *cmdCtx) (result, bool
 			r = run(rest)
 		}
 		for _, f := range optVals(opts, "-s") {
-			r.cat, r.ro = stricter(r.cat, cl.writeCat(f, cx.sc)), false // where it saves the owners it faked
+			r.meet(cl.writeCat(f, cx.sc)) // where it saves the owners it faked
+			r.ro = false
 		}
 		return r, true
 	case "nocache":
@@ -399,7 +403,8 @@ func (cl *classifier) runners(base string, args []arg, cx *cmdCtx) (result, bool
 			return result{cat: CatShell}, true
 		}
 		r := run(rest[1:])
-		r.cat, r.ro = stricter(r.cat, cl.writeCat(rest[0], cx.sc)), false
+		r.meet(cl.writeCat(rest[0], cx.sc))
+		r.ro = false
 		return r, true
 	case "tini", "dumb-init", "trickle", "timelimit":
 		spec := map[string]wrapSpec{"tini": tiniOpts, "dumb-init": dumbInitOpts, "trickle": trickleOpts, "timelimit": timelimOpts}[base]
@@ -420,7 +425,8 @@ func (cl *classifier) runners(base string, args []arg, cx *cmdCtx) (result, bool
 			return unclear, true
 		}
 		r := run(args[1:])
-		r.cat, r.ro = stricter(r.cat, CatSystem), false
+		r.meet(CatSystem)
+		r.ro = false
 		return r, true
 	case "daemonize":
 		// daemonize [options] path [args]: the program runs in / unless -c
@@ -446,7 +452,7 @@ func (cl *classifier) runners(base string, args []arg, cx *cmdCtx) (result, bool
 			risk = stricter(risk, cl.writeCat(f, cx.sc))
 		}
 		r, _ := cl.inner(rest, 0, c, false)
-		r.cat = stricter(r.cat, risk)
+		r.meet(risk)
 		return r, true
 	case "dtach":
 		// dtach -c|-n|-N|-A socket [options] command: the command runs in a
@@ -473,7 +479,8 @@ func (cl *classifier) runners(base string, args []arg, cx *cmdCtx) (result, bool
 			return unclear, true
 		}
 		r := run(rest)
-		r.cat, r.ro = stricter(r.cat, cl.writeCat(args[1], cx.sc)), false
+		r.meet(cl.writeCat(args[1], cx.sc))
+		r.ro = false
 		return r, true
 	case "schedtool", "hwloc-bind", "rlwrap", "lockrun":
 		// Their options and operands run up to the command in ways Kyro
@@ -529,10 +536,11 @@ func (cl *classifier) afterOperand(rest []arg, cx *cmdCtx, like func(string) boo
 // stricterReading is the stricter of two readings of one command.
 func stricterReading(a, b result) result {
 	ro := a.ro && b.ro
+	kinds := a.kinds.add(a.cat) | b.kinds.add(b.cat) // both were met, whichever is stricter
 	if rank(b.cat) > rank(a.cat) {
 		a = b
 	}
-	a.ro = ro
+	a.ro, a.kinds = ro, kinds
 	return a
 }
 
@@ -662,7 +670,7 @@ func (cl *classifier) systemdRun(args []arg, cx *cmdCtx) result {
 	}
 	if optHas(opts, "--scope") {
 		r, _ := cl.inner(rest, 0, cx, false)
-		r.cat = stricter(r.cat, risk)
+		r.meet(risk)
 		return r
 	}
 	for _, a := range rest {
@@ -685,7 +693,7 @@ func (cl *classifier) systemdRun(args []arg, cx *cmdCtx) result {
 		r, _ := cl.inner(rest, 0, &c, false)
 		return r
 	})
-	r.cat = stricter(r.cat, risk)
+	r.meet(risk)
 	return r
 }
 
@@ -805,7 +813,7 @@ func (cl *classifier) tracer(args []arg, cx *cmdCtx, s wrapSpec, deny ...string)
 		return result{cat: risk}
 	}
 	r, _ := cl.inner(rest, 0, cx, risk == CatShell)
-	r.cat = stricter(r.cat, risk)
+	r.meet(risk)
 	return r
 }
 
@@ -827,7 +835,7 @@ func (cl *classifier) valgrind(args []arg, cx *cmdCtx) result {
 			continue
 		case !strings.HasPrefix(v, "-"):
 			r, _ := cl.inner(args, i, cx, risk == CatShell)
-			r.cat = stricter(r.cat, risk)
+			r.meet(risk)
 			return r
 		case v == "-q" || v == "-v" || v == "-d" || v == "-h" || v == "--help" || v == "--version":
 		case name == "--log-file" || name == "--xml-file" || strings.HasSuffix(name, "-out-file") || strings.HasPrefix(name, "--xtree-") && strings.HasSuffix(name, "-file"):

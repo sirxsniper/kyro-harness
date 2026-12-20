@@ -155,8 +155,9 @@ func TestConnectKyroAsksAddressAndKey(t *testing.T) {
 	}
 }
 
-// Ask, Auto and Bypass can be chosen wherever the mode is chosen, and the
-// first start asks for it once a server is connected.
+// Ask, Auto and Bypass can be chosen in /mode; /settings and the first
+// start, which asks once a server is connected, offer Ask and Auto, as the
+// default is never Bypass.
 func TestModeChoicesEverywhere(t *testing.T) {
 	m, _ := connectModel(t)
 	var saved []string
@@ -177,17 +178,17 @@ func TestModeChoicesEverywhere(t *testing.T) {
 		t.Fatalf("Bypass is used and saved: %v %v", m.a.Mode(), saved)
 	}
 	m.configItem("mode")
-	if labels() != "Ask|Auto|Bypass" || m.pick.sel != 2 {
+	if labels() != "Ask|Auto" || m.pick.sel != 0 {
 		t.Fatalf("/settings → Default mode: %s, on %d", labels(), m.pick.sel)
 	}
-	for in, want := range map[string]string{"": "Ask", "ask": "Ask", "auto": "Auto", "bypass": "Bypass", "full": "Bypass"} {
+	for in, want := range map[string]string{"": "Ask", "ask": "Ask", "auto": "Auto", "bypass": "Ask", "full": "Ask"} {
 		if modeLabel(in) != want {
 			t.Errorf("%q: %s", in, modeLabel(in))
 		}
 	}
 	m.pick = nil
 	m.saveServer("http://127.0.0.1:1/v1", "", "local", []provider.ModelInfo{{ID: "m"}}, "custom", provider.KindOpenAI, "")
-	if m.pick == nil || !strings.HasPrefix(m.pick.title, "How much should Kyro ask you?") || labels() != "Ask|Auto|Bypass" {
+	if m.pick == nil || !strings.HasPrefix(m.pick.title, "How much should Kyro ask you?") || labels() != "Ask|Auto" || !strings.Contains(m.pick.note, "Bypass is for one session") {
 		t.Fatalf("the first start asks for the mode: %+v", m.pick)
 	}
 	m.pick = nil

@@ -33,6 +33,8 @@ type picker struct {
 	// arrows land only on items.
 	groups map[int]string
 	win    int // items the list had room for when last drawn
+	// note is a faint line under the items, before the keys ("" for none).
+	note string
 }
 
 // markCurrent marks the first item match accepts as the one in use and
@@ -304,6 +306,12 @@ func (m *model) viewPicker() string {
 	}
 	if to < len(p.items) {
 		b.WriteString(sFaint.Render(fmt.Sprintf("  ↓ %d more", len(p.items)-to)) + "\n")
+	}
+	if p.note != "" {
+		for _, l := range wrapLine(drawableLine(p.note), w-8) {
+			b.WriteString("\n  " + sFaint.Render(l))
+		}
+		b.WriteString("\n")
 	}
 	b.WriteString("\n" + sDim.Render(strings.Join(keyRows, "\n")))
 	return boxLook{border: cLine, width: w, padX: 2, padY: 1, margin: 1, from: 1}.draw(b.String())

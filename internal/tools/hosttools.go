@@ -190,7 +190,8 @@ func hostWrite(ctx context.Context, env *Env, h *Host, args map[string]any) Resu
 		return Result{Content: fmt.Sprintf("Created %s (%d line%s).", key, lines, plural(lines)), Display: fmt.Sprintf("%s · new, %d line%s", key, lines, plural(lines)),
 			Diff: lineDiff(nil, []byte(content), 1), Change: &FileChange{Path: key, New: []byte(content)}}
 	}
-	return Result{Content: fmt.Sprintf("Replaced %s (%d line%s).%s", key, lines, plural(lines), backupNote(backup)), Display: fmt.Sprintf("%s · %d line%s", key, lines, plural(lines)),
+	display := atPlace(fmt.Sprintf("%s · %d line%s", key, lines, plural(lines)), key, Place(key, old, []byte(content)))
+	return Result{Content: fmt.Sprintf("Replaced %s (%d line%s).%s", key, lines, plural(lines), backupNote(backup)), Display: display,
 		Diff: lineDiff(old, []byte(content), 1), Change: &FileChange{Path: key, Old: old, New: []byte(content)}}
 }
 
@@ -264,7 +265,7 @@ func hostEdit(ctx context.Context, env *Env, h *Host, args map[string]any) Resul
 	lines, _ := editedLines(b, []byte(out))
 	return Result{
 		Content: content + backupNote(backup) + lines,
-		Display: fmt.Sprintf("%s  +%d -%d", key, add, del),
+		Display: atPlace(fmt.Sprintf("%s  +%d -%d", key, add, del), key, Place(key, b, []byte(out))),
 		Diff:    lineDiff(b, []byte(out), 1),
 		Change:  &FileChange{Path: key, Old: b, New: []byte(out)},
 	}

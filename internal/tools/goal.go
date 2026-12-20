@@ -432,10 +432,9 @@ func Thousands(n int) string {
 }
 
 // agreeGoal is workflow action agree: the user is shown the success
-// criteria of the goal being set up, and Kyro records their answer. In
-// Bypass the model agrees them in the user's place; where no one can
-// answer, the criteria are recorded as they are, as a plan is approved
-// there.
+// criteria of the goal being set up, and Kyro records their answer. Where
+// no one can answer, the criteria are recorded as they are, as a plan is
+// approved there.
 func agreeGoal(ctx context.Context, env *Env, args map[string]any) Result {
 	s := env.State
 	g := s.GoalSnapshot()
@@ -469,13 +468,6 @@ func agreeGoal(ctx context.Context, env *Env, args map[string]any) Result {
 		return errResult("a workflow of other work is running (%s, in its %s phase): the goal can be agreed once it is done or the user stops it", Clause(wf.Goal), strings.ReplaceAll(wf.Phase, "_", " "))
 	}
 	shown := fmt.Sprintf("agreed · %s", countText(len(crit), "criterion", "criteria"))
-	if DecidesItself(env) {
-		// Bypass: the model agrees the criteria in the user's place.
-		s.AgreeGoal(text, crit)
-		s.joinGoalFlow()
-		decided(env, fmt.Sprintf("agreed the goal's %s", countText(len(crit), "criterion", "criteria")), bypassWhy(args, "reason", "they are the model's checks that the goal holds; Kyro runs each on every verify"))
-		return Result{Content: "Bypass: you agreed the criteria in the user's place, and Kyro recorded them: the goal is active. Say them in your reply. Plan the work now (step 4 of /goal).", Display: shown + " · Bypass"}
-	}
 	if env.Ask == nil {
 		s.AgreeGoal(text, crit)
 		s.joinGoalFlow()

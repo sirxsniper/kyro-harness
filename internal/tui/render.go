@@ -514,9 +514,12 @@ func notFailure(display string) bool {
 // renderToolEnd prints a finished tool call with a short preview.
 func renderToolEnd(e agent.Event, width int, expanded bool) string {
 	e.Diff, e.Output, e.Display, e.Summary = drawable(e.Diff), drawable(e.Output), drawable(e.Display), drawable(e.Summary)
-	indent := "  "
+	// The row's first column holds a ⚑ for a risky call, a space after it,
+	// so the icon stays in the third column whether it has one or not.
+	mark := flagMark(e.Flags, e.Unasked)
+	indent := mark + " "
 	if e.Sub != "" {
-		indent = "  " + sDim.Render(glyphPipe+" "+e.Sub) + " "
+		indent = mark + " " + sDim.Render(glyphPipe+" "+e.Sub) + " "
 	}
 	icon, col := toolLook(e.Tool)
 	switch {
@@ -532,10 +535,37 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 			return d
 		}
 	}
+	// The chips (UNASKED, then the danger flags) end the line: the summary
+	// gives way to them first; where even the icon and the label leave them
+	// no room, they go on rows of their own under it (withChips).
+	chips, chipsW := toolChips(e.Flags, e.Unasked)
 	headFor := func(e agent.Event) string {
-		return fit(indent+st.Render(icon)+" "+lbl+" "+toolSummaryLine(e, width-cellWidth(indent)-16), width-1)
+		lead := indent + st.Render(icon) + " " + lbl + " "
+		keep := cellWidth(lead)
+		if room := width - 1 - chipsW - 2; chips != "" && room >= keep {
+			return withChips(lead+toolSummaryLine(e, room-keep), keep, width-1, e.Flags, e.Unasked)
+		}
+		return withChips(fit(lead+toolSummaryLine(e, width-cellWidth(indent)-16), width-1), keep, width-1, e.Flags, e.Unasked)
 	}
 	head := headFor(e)
+	// Whether the line was cut is read before its chips, which end it whole
+	// or have rows of their own.
+	cutHead := func(h string) bool {
+		if chips != "" {
+			h, _, _ = strings.Cut(ansi.Strip(h), "\n")
+			h = strings.TrimSuffix(strings.TrimSpace(h), strings.TrimSpace(ansi.Strip(chips)))
+		}
+		return headCut(h)
+	}
+	// A change's line too narrow for where it happened and its counts
+	// keeps the counts and the report: the place goes first.
+	if (e.Tool == "edit" || e.Tool == "write_file") && cutHead(head) {
+		if d := tools.WithoutPlace(e.Display); d != e.Display {
+			shown := e
+			shown.Display = d
+			head = headFor(shown)
+		}
+	}
 	var b strings.Builder
 	b.WriteString(head)
 	pipe := sDim.Render("  " + glyphPipe + " ")
@@ -554,12 +584,12 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 			max = 400
 		}
 		look := diffLookFor(e.Summary, lines)
-		for i, l := range lines {
+		for i := range lines {
 			if i == max {
 				b.WriteString("\n" + pipe + sDim.Render(moreLines(len(lines)-max+e.DiffMore)))
 				break
 			}
-			b.WriteString("\n" + look.line(l, width))
+			b.WriteString("\n" + look.row(i, width))
 		}
 		if len(lines) <= max && e.DiffMore > 0 {
 			b.WriteString("\n" + pipe + sDim.Render(moreLines(e.DiffMore)))
@@ -583,7 +613,7 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 		for _, l := range prev {
 			b.WriteString("\n" + pipe + truncate(linkURLs(l), width-6))
 		}
-	case e.IsError && (e.Output != "" || headCut(head)):
+	case e.IsError && (e.Output != "" || cutHead(head)):
 		first := strings.TrimSpace(strings.SplitN(strings.TrimSpace(e.Output), "\n", 2)[0])
 		if first == "" {
 			first = e.Display
@@ -595,7 +625,7 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 		// Shown when the line above does not say it, or was cut before it
 		// could: the whole reason, over two rows at most. A line above that
 		// only starts it then leaves it out, so it is read once, in full.
-		if first != "" && (headCut(head) || !strings.Contains(e.Display, said)) {
+		if first != "" && (cutHead(head) || !strings.Contains(e.Display, said)) {
 			if repeatsReason(e.Display, first) {
 				shown := e
 				shown.Display = ""
@@ -607,7 +637,7 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 			// above starts to name, when the path is too long for the rows
 			// under it to hold it and the reason as well.
 			above := ansi.Strip(b.String())
-			if p, rest, ok := agent.LeadPath(e.Tool, e.Summary, first); ok && (strings.Contains(above, p) || headCut(above) && len(wrapHang(first, max(width-6, 20), 0)) > 2) {
+			if p, rest, ok := agent.LeadPath(e.Tool, e.Summary, first); ok && (strings.Contains(above, p) || cutHead(above) && len(wrapHang(first, max(width-6, 20), 0)) > 2) {
 				first = rest
 			} else if s := strings.TrimSpace(e.Summary); s != "" && strings.Contains(ansi.Strip(b.String()), s) {
 				if rest, ok := strings.CutPrefix(first, s); ok && (strings.HasPrefix(rest, " ") || strings.HasPrefix(rest, ": ")) {
@@ -775,20 +805,22 @@ func taskLine(l string) string {
 }
 
 // diffLook is how a diff's lines are drawn: changed lines on green and red
-// bands; a new file as its code, numbered, with no band; prose files with a
-// long changed line going on to a second row.
+// bands, with their code's colours and the words that changed lit; a new
+// file as its code, numbered, with no band; prose files with a long changed
+// line going on to a second row.
 type diffLook struct {
 	newFile bool
 	lang    string
 	prose   bool
-	hl      *hlState // what the new file's code so far leaves open
+	lines   []string    // the diff's lines, as diffLookFor was given them
+	paint   []diffPaint // how each of them is coloured (diffpaint.go)
 }
 
 // diffLookFor picks the look for the diff of path: a new file when every
 // line that is not empty adds one. The diff's own " … " marks, between
 // parts and for the changed lines left out, are not lines of the file.
 func diffLookFor(path string, lines []string) diffLook {
-	d := diffLook{lang: extLang(path), hl: &hlState{}}
+	d := diffLook{lang: extLang(path), lines: lines}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".md", ".txt", ".markdown":
 		d.prose = true
@@ -806,14 +838,16 @@ func diffLookFor(path string, lines []string) diffLook {
 		}
 	}
 	d.newFile = d.newFile && any
+	d.paint = paintDiff(lines, d.lang)
 	return d
 }
 
-func diffLine(l string, width int) string { return diffLook{}.line(l, width) }
+// row draws line i of the diff the look was made for.
+func (d diffLook) row(i, width int) string { return d.draw(d.lines[i], d.paint[i], width) }
 
-// line draws one line of a diff: "+12 text" added, "-12 text" removed,
-// " 12 text" unchanged.
-func (d diffLook) line(l string, width int) string {
+// draw draws one line of a diff: "+12 text" added, "-12 text" removed,
+// " 12 text" unchanged, coloured with p.
+func (d diffLook) draw(l string, p diffPaint, width int) string {
 	pipe := sDim.Render("  " + glyphPipe + " ")
 	if l == "" {
 		return pipe
@@ -829,13 +863,9 @@ func (d diffLook) line(l string, width int) string {
 					sLight.Render(truncate(strings.Join(rows[1:], " "), room))
 			}
 		}
-		st := hlState{}
-		if d.hl != nil {
-			st = *d.hl
-		}
-		spans, next := highlight(rest, d.lang, st)
-		if d.hl != nil {
-			*d.hl = next
+		spans := p.spans
+		if spans == nil {
+			spans = []hlSpan{{rest, hlPlain}}
 		}
 		rows := spanRows(spans, room, room)
 		row := rows[0]
@@ -844,33 +874,43 @@ func (d diffLook) line(l string, width int) string {
 		}
 		return lead + row
 	}
-	band := func(bg lipgloss.TerminalColor, mark lipgloss.TerminalColor, sign, n, text string) string {
+	band := func(bg, hot, mark lipgloss.TerminalColor, sign, n, text string) string {
 		num := lipgloss.NewStyle().Background(bg).Foreground(mark)
 		body := lipgloss.NewStyle().Background(bg).Foreground(cText)
 		head := fmt.Sprintf("%4s %s ", n, sign)
 		room := max(width-6-cellWidth(head), 8)
-		row := func(lead, t string) string {
-			t = truncate(t, room)
-			return pipe + lead + body.Render(t+strings.Repeat(" ", max(room-cellWidth(t), 0)))
+		row := func(lead, t string, p diffPaint) string {
+			if p.empty() {
+				t = truncate(t, room)
+				return pipe + lead + body.Render(t+strings.Repeat(" ", max(room-cellWidth(t), 0)))
+			}
+			return pipe + lead + p.fit(t, room, true, body, bg, hot)
 		}
 		if d.prose && cellWidth(text) > room {
 			rows := wrapHang(text, room, 0)
 			if len(rows) > 1 {
-				return row(num.Render(head), rows[0]) + "\n" + row(body.Render(strings.Repeat(" ", cellWidth(head))), strings.Join(rows[1:], " "))
+				// The marks go with the words onto the two rows.
+				shown := []string{rows[0], truncate(strings.Join(rows[1:], " "), room)}
+				ps := p.onto(text, shown)
+				return row(num.Render(head), shown[0], ps[0]) + "\n" + row(body.Render(strings.Repeat(" ", cellWidth(head))), shown[1], ps[1])
 			}
 		}
-		return row(num.Render(head), text)
+		return row(num.Render(head), text, p)
 	}
 	switch l[0] {
 	case '-':
 		n, rest := splitNum(l[1:])
-		return band(cDelBG, cBad, "−", n, rest)
+		return band(cDelBG, cDelWordBG, cBad, "−", n, rest)
 	case '+':
 		n, rest := splitNum(l[1:])
-		return band(cAddBG, cOK, "+", n, rest)
+		return band(cAddBG, cAddWordBG, cOK, "+", n, rest)
 	default:
 		n, rest := splitNum(strings.TrimPrefix(l, " "))
-		return pipe + sDim.Render(fmt.Sprintf("%4s   ", n)) + truncate(rest, width-14)
+		lead := pipe + sDim.Render(fmt.Sprintf("%4s   ", n))
+		if p.empty() {
+			return lead + truncate(rest, width-14)
+		}
+		return lead + p.fit(rest, width-14, false, lipgloss.NewStyle(), nil, nil)
 	}
 }
 

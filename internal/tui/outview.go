@@ -318,8 +318,13 @@ func rawOutput(e *agent.Event) string {
 func outputRows(e *agent.Event, w int) []string {
 	var rows []string
 	if e.Diff != "" {
-		for _, l := range strings.Split(untab(tools.TerminalText(e.Diff)), "\n") {
-			rows = append(rows, diffRows(l, w)...)
+		lines := strings.Split(untab(tools.TerminalText(e.Diff)), "\n")
+		// The same colours and lit words as the printed line; every line
+		// here is on its band and wraps, a new file's and prose too.
+		look := diffLookFor(e.Summary, lines)
+		look.newFile, look.prose = false, false
+		for i := range lines {
+			rows = append(rows, look.wrapped(i, w)...)
 		}
 		return rows
 	}
@@ -338,12 +343,13 @@ func outputRows(e *agent.Event, w int) []string {
 	return rows
 }
 
-// diffRows draws one line of a change at width w. A changed line too long
+// wrapped draws line i of the diff at width w. A changed line too long
 // for one row goes on to ↳ rows on its band, with no number, so the whole
-// of it can be read.
-func diffRows(l string, w int) []string {
+// of it can be read; its colours and lit words go with each piece.
+func (d diffLook) wrapped(i, w int) []string {
+	l, p := d.lines[i], d.paint[i]
 	if l == "" {
-		return []string{diffLine(l, w)}
+		return []string{d.draw(l, p, w)}
 	}
 	var num, text string
 	first := w - 14 // a line's number and sign take 7 cells
@@ -356,22 +362,35 @@ func diffRows(l string, w int) []string {
 	}
 	first, rest := max(first, 8), max(w-16, 6) // ↳ takes 2 more
 	if cells(text) <= first {
-		return []string{diffLine(l, w)}
+		return []string{d.draw(l, p, w)}
 	}
 	parts := splitCells(text, first, rest)
-	rows := []string{diffLine(l[:len(l)-len(text)]+parts[0], w)}
+	ps := pieces{p: p}
+	rows := []string{d.draw(l[:len(l)-len(text)]+parts[0], ps.next(0, len(parts[0])), w)}
 	pipe := sDim.Render("  " + glyphPipe + " ")
+	at := len(parts[0])
 	for _, part := range parts[1:] {
+		q := ps.next(at, at+len(part))
+		at += len(part)
 		switch l[0] {
 		case '-', '+':
-			st := sAdd
+			st, bg, hot := sAdd, cAddBG, cAddWordBG
 			if l[0] == '-' {
-				st = sDel
+				st, bg, hot = sDel, cDelBG, cDelWordBG
 			}
-			body := "       ↳ " + part
-			rows = append(rows, pipe+st.Render(body+strings.Repeat(" ", max(w-6-cells(body), 0))))
+			if q.empty() {
+				body := "       ↳ " + part
+				rows = append(rows, pipe+st.Render(body+strings.Repeat(" ", max(w-6-cells(body), 0))))
+				continue
+			}
+			lead := "       ↳ "
+			rows = append(rows, pipe+st.Render(lead)+q.fit(part, w-6-cells(lead), true, st, bg, hot))
 		default:
-			rows = append(rows, pipe+"       "+sFaint.Render("↳ ")+part)
+			if q.empty() {
+				rows = append(rows, pipe+"       "+sFaint.Render("↳ ")+part)
+				continue
+			}
+			rows = append(rows, pipe+"       "+sFaint.Render("↳ ")+q.render(part, 0, len(part), lipgloss.NewStyle(), nil, nil))
 		}
 	}
 	return rows
@@ -473,7 +492,15 @@ func (ov *outView) scrollBy(n int) {
 // outSize is the viewer's width and height, and the rows its output has.
 func (m *model) outSize() (W, H, bodyH int) {
 	W, H = max(m.width-1, 40), max(m.height, 10) // never the last column: terminals wrap there
-	return W, H, H - 4
+	bodyH = H - 4
+	if m.work == nil {
+		return W, H, bodyH
+	}
+	if ov := m.work.out; ov != nil && ov.at < len(ov.list) {
+		// A call's chips on rows of their own under the first row.
+		bodyH -= strings.Count(outputHead(ov.list[ov.at].ev, ov.at, len(ov.list), W), "\n")
+	}
+	return W, H, bodyH
 }
 
 func (m *model) keyOutput(msg tea.KeyMsg) tea.Cmd {
@@ -567,7 +594,7 @@ func (m *model) viewOutput() string {
 // others, with the keys. What it gave is never cut: the summary takes the
 // room left, the keys' hint gets shorter when even that is too little,
 // and only then is the summary left out and what it gave cut.
-func outputHead(e *agent.Event, at, n, W int) string {
+func outputHead(e *agent.Event, at, n, W int) (out string) {
 	// The call is kept as it came, for c to copy; its row draws it made
 	// safe to draw.
 	d := *e
@@ -591,27 +618,42 @@ func outputHead(e *agent.Event, at, n, W int) string {
 	if disp != "" {
 		need = dispW + 1
 	}
+	// A risky call's ⚑ takes the row's first column, a space after it, and
+	// its chips come after what it gave, as on its line in the
+	// conversation. Where even the tool's name and the shortest hint leave
+	// the chips no room, they go on rows of their own under the row.
+	lead := flagMark(d.Flags, d.Unasked) + " "
+	chips, chipsW := toolChips(d.Flags, d.Unasked)
+	if chips != "" {
+		chips, chipsW = "  "+chips, chipsW+2
+	}
+	last := sDim.Render(hints[len(hints)-1])
+	if chips != "" && W-cellWidth(lead)-cellWidth(name)-cellWidth(last)-chipsW < 0 {
+		chips, chipsW = "", 0
+		defer func() {
+			out += "\n" + strings.Join(chipRows(d.Flags, d.Unasked, W), "\n")
+		}()
+	}
 	for _, h := range hints {
 		where := sDim.Render(h)
-		room := W - 1 - cellWidth(name) - cellWidth(where) // after " name", before the hint
-		left := room - need - 1                            // the summary's, after its space
+		room := W - cellWidth(lead) - cellWidth(name) - cellWidth(where) - chipsW // after the ⚑ and the name, before the chips and the hint
+		left := room - need - 1                                                   // the summary's, after its space
 		switch {
 		case sum == "" && need <= room:
-			return " " + name + strings.Repeat(" ", min(need, 1)) + disp + where
+			return lead + name + strings.Repeat(" ", min(need, 1)) + disp + chips + where
 		case sum != "" && left >= min(sumW, 12):
-			head := " " + name + " " + truncate(sum, left)
+			head := lead + name + " " + truncate(sum, left)
 			if disp != "" {
 				head += " " + disp
 			}
-			return head + where
+			return head + chips + where
 		}
 	}
-	where := sDim.Render(hints[len(hints)-1])
-	head := " " + name
-	if room := W - 2 - cellWidth(name) - cellWidth(where); disp != "" && room >= 8 {
+	head := lead + name
+	if room := W - cellWidth(lead) - 1 - cellWidth(name) - cellWidth(last) - chipsW; disp != "" && room >= 8 {
 		head += " " + truncate(disp, room)
 	}
-	return fit(head+where, W)
+	return fit(head+chips+last, W)
 }
 
 // scrollRows is h rows of lines from top, each a space, the line padded to

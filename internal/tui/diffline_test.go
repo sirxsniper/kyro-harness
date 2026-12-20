@@ -13,13 +13,14 @@ import (
 
 func TestChangedLineTextKeepsTheTextColour(t *testing.T) {
 	inColour(t)
-	row := diffLine("+41     notes = load(path)", 120)
+	look := diffLookFor("", []string{"+41     notes = load(path)", "-42 note = notes[n]"})
+	row := look.row(0, 120)
 	text := sgrOf(lipgloss.NewStyle().Background(cAddBG).Foreground(cText))
 	mark := sgrOf(lipgloss.NewStyle().Background(cAddBG).Foreground(cOK))
 	if !strings.Contains(row, mark+"  41 + ") || !strings.Contains(row, text+"    notes = load(path)") {
 		t.Fatalf("added line: %q", row)
 	}
-	del := diffLine("-42 note = notes[n]", 120)
+	del := look.row(1, 120)
 	if !strings.Contains(del, sgrOf(lipgloss.NewStyle().Background(cDelBG).Foreground(cBad))+"  42 − ") ||
 		!strings.Contains(del, sgrOf(lipgloss.NewStyle().Background(cDelBG).Foreground(cText))+"note = notes[n]") {
 		t.Fatalf("removed line: %q", del)
@@ -54,7 +55,7 @@ func TestNewFileIsCodeNotABand(t *testing.T) {
 
 func TestLongProseLineTakesTwoRows(t *testing.T) {
 	long := "+13 - Storage: a note gets a list of tags, kept in the order they were added, and a tag given twice is stored once, so untag removes it in one call and list --tag finds it."
-	md := diffLookFor("plan.md", []string{" 12 x", long}).line(long, 80)
+	md := diffLookFor("plan.md", []string{" 12 x", long}).row(1, 80)
 	rows := strings.Split(md, "\n")
 	if len(rows) != 2 {
 		t.Fatalf("a .md line: %d rows", len(rows))
@@ -67,7 +68,7 @@ func TestLongProseLineTakesTwoRows(t *testing.T) {
 	if !strings.HasSuffix(strings.TrimRight(ansi.Strip(rows[1]), " "), "…") || !strings.HasPrefix(ansi.Strip(rows[1]), "  │        ") {
 		t.Fatalf("second row: %q", ansi.Strip(rows[1]))
 	}
-	if py := diffLookFor("x.py", []string{" 12 x", long}).line(long, 80); strings.Contains(py, "\n") {
+	if py := diffLookFor("x.py", []string{" 12 x", long}).row(1, 80); strings.Contains(py, "\n") {
 		t.Fatalf("code lines keep to one row: %q", ansi.Strip(py))
 	}
 }

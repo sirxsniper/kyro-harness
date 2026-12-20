@@ -248,7 +248,18 @@ func keepLineEnds(old []byte, content string) string {
 func withProblems(ctx context.Context, env *Env, path string, r Result) Result {
 	f := formatAfterChange(ctx, env, path, &r)
 	r.Content += f.note(nil)
+	placeChange(env, path, &r)
 	return withDiagnostics(ctx, env, path, r)
+}
+
+// placeChange names where a change to an existing file happened on its
+// line on screen, after the path: "server.go · in handleLogin · +7 -3".
+// It reads the file as the formatter left it.
+func placeChange(env *Env, path string, r *Result) {
+	if r.IsError || r.Change == nil || r.Change.Old == nil {
+		return
+	}
+	r.Display = atPlace(r.Display, ShowPath(env.Root, path), Place(path, r.Change.Old, r.Change.New))
 }
 
 // formatChange is what the formatter did to a file after a change.
@@ -457,6 +468,7 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	f := formatAfterChange(ctx, env, p, &res)
 	lines, shown := editedLines(b, res.Change.New)
 	res.Content += lines + f.note(shown)
+	placeChange(env, p, &res)
 	return withDiagnostics(ctx, env, p, res)
 }
 
@@ -824,40 +836,57 @@ type diffOp struct {
 	a, b int
 }
 
+// diffCells is the most cells the longest common subsequence of a diff may
+// take: the lines left in the middle of one version, after the start and
+// the end the two share, times those of the other. A bigger change falls
+// back to "all removed, all added".
+const diffCells = 400000
+
+// diffMiddle is how many lines two versions share at their start and then,
+// of what is left, at their end.
+func diffMiddle(al, bl []string) (pre, suf int) {
+	for pre < len(al) && pre < len(bl) && al[pre] == bl[pre] {
+		pre++
+	}
+	for suf < len(al)-pre && suf < len(bl)-pre && al[len(al)-1-suf] == bl[len(bl)-1-suf] {
+		suf++
+	}
+	return pre, suf
+}
+
+// lcsTable is the longest common subsequence table of A and B, in one
+// piece: cell i*(len(B)+1)+j is the length for A[i:] and B[j:].
+func lcsTable(A, B []string) []int32 {
+	n, m := len(A), len(B)
+	w := m + 1
+	lcs := make([]int32, (n+1)*w)
+	for i := n - 1; i >= 0; i-- {
+		for j := m - 1; j >= 0; j-- {
+			if A[i] == B[j] {
+				lcs[i*w+j] = lcs[(i+1)*w+j+1] + 1
+			} else if lcs[(i+1)*w+j] >= lcs[i*w+j+1] {
+				lcs[i*w+j] = lcs[(i+1)*w+j]
+			} else {
+				lcs[i*w+j] = lcs[i*w+j+1]
+			}
+		}
+	}
+	return lcs
+}
+
 // diffOps finds the smallest set of added and removed lines (longest common
 // subsequence on the part that differs; very large changes fall back to
 // "all removed, all added").
 func diffOps(al, bl []string) []diffOp {
-	pre := 0
-	for pre < len(al) && pre < len(bl) && al[pre] == bl[pre] {
-		pre++
-	}
-	suf := 0
-	for suf < len(al)-pre && suf < len(bl)-pre && al[len(al)-1-suf] == bl[len(bl)-1-suf] {
-		suf++
-	}
-	var ops []diffOp
+	pre, suf := diffMiddle(al, bl)
+	ops := make([]diffOp, 0, len(al)+len(bl)-pre-suf)
 	for i := 0; i < pre; i++ {
 		ops = append(ops, diffOp{' ', i, i})
 	}
 	A, B := al[pre:len(al)-suf], bl[pre:len(bl)-suf]
-	if len(A)*len(B) <= 400000 {
+	if len(A)*len(B) <= diffCells {
 		n, m := len(A), len(B)
-		lcs := make([][]int32, n+1)
-		for i := range lcs {
-			lcs[i] = make([]int32, m+1)
-		}
-		for i := n - 1; i >= 0; i-- {
-			for j := m - 1; j >= 0; j-- {
-				if A[i] == B[j] {
-					lcs[i][j] = lcs[i+1][j+1] + 1
-				} else if lcs[i+1][j] >= lcs[i][j+1] {
-					lcs[i][j] = lcs[i+1][j]
-				} else {
-					lcs[i][j] = lcs[i][j+1]
-				}
-			}
-		}
+		lcs, w := lcsTable(A, B), m+1
 		i, j := 0, 0
 		for i < n || j < m {
 			switch {
@@ -865,7 +894,7 @@ func diffOps(al, bl []string) []diffOp {
 				ops = append(ops, diffOp{' ', pre + i, pre + j})
 				i++
 				j++
-			case i < n && (j == m || lcs[i+1][j] >= lcs[i][j+1]):
+			case i < n && (j == m || lcs[(i+1)*w+j] >= lcs[i*w+j+1]):
 				ops = append(ops, diffOp{'-', pre + i, pre + j})
 				i++
 			default:
@@ -885,6 +914,40 @@ func diffOps(al, bl []string) []diffOp {
 		ops = append(ops, diffOp{' ', len(al) - suf + k, len(bl) - suf + k})
 	}
 	return ops
+}
+
+// SameTokens marks the tokens two versions of a line keep, found by the
+// diff that finds a change's lines (diffOps) run on tokens instead: what
+// is not marked is what changed. The screen lights those words. It walks
+// the same table as diffOps without writing the diff out, as the screen
+// compares many lines at a time.
+func SameTokens(a, b []string) (inA, inB []bool) {
+	inA, inB = make([]bool, len(a)), make([]bool, len(b))
+	pre, suf := diffMiddle(a, b)
+	for k := 0; k < pre; k++ {
+		inA[k], inB[k] = true, true
+	}
+	for k := 1; k <= suf; k++ {
+		inA[len(a)-k], inB[len(b)-k] = true, true
+	}
+	A, B := a[pre:len(a)-suf], b[pre:len(b)-suf]
+	if len(A)*len(B) > diffCells {
+		return inA, inB
+	}
+	lcs, w := lcsTable(A, B), len(B)+1
+	for i, j := 0, 0; i < len(A) && j < len(B); {
+		switch {
+		case A[i] == B[j]:
+			inA[pre+i], inB[pre+j] = true, true
+			i++
+			j++
+		case lcs[(i+1)*w+j] >= lcs[i*w+j+1]:
+			i++
+		default:
+			j++
+		}
+	}
+	return inA, inB
 }
 
 func nIf(all bool, n int) int {

@@ -6,7 +6,7 @@ Kyro talks to every OpenAI-compatible server in the OpenAI format, and the Kyro 
 
 - A reply may hold several calls. Kyro runs every one, then sends one result per call, with the call's `tool_call_id`, in the order of the calls, right after the reply.
 - A call you decline, one that fails, one a rule blocks, a question, or a call stopped with Esc still gets its result, saying what happened. A refusal or an error never drops the calls after it.
-- A call that changes something, in a reply that ends on a question to you, waits for your approval (in Bypass the model decides, and it runs).
+- A call that changes something, in a reply that ends on a question to you, waits for your approval (Bypass skips this prompt as it skips every tool prompt, and the call runs, counted as unasked).
 - Calls next to each other that only look run side by side ([side-by-side.md](side-by-side.md)); their results still keep the order of the calls.
 - Kyro never sends `parallel_tool_calls`, so a server never limits a reply to one call, and `tool_choice` is `auto` whenever tools are sent: the model decides, and Kyro never forces a call.
 - No grammar or `response_format` of Kyro's own goes with the tools.

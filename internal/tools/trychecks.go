@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/sirxsniper/kyro-harness/internal/permission"
 )
 
 // TryChecks runs commands as checks somewhere and reports how each ended,
@@ -570,7 +572,7 @@ func tryDir(ctx context.Context, env *Env, where string) (string, error) {
 	}
 	realScratch, _ := filepath.EvalSymlinks(scratch)
 	if real != realScratch && !strings.HasPrefix(real, realScratch+string(filepath.Separator)) {
-		return "", fmt.Errorf("where must be project, head, or a folder under $KYRO_TMP; %s is not", where)
+		return "", errors.New(permission.TryWhereRefusal(where))
 	}
 	if st, err := os.Stat(real); err != nil || !st.IsDir() {
 		return "", fmt.Errorf("%s is not a folder", where)

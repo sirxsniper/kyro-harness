@@ -3,7 +3,9 @@ package tui
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image/color"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 )
@@ -47,6 +50,7 @@ var themeRoles = []struct {
 	{"line", &cLine}, {"track", &cTrack},
 	{"user_bg", &cUserBG}, {"selection_bg", &cSelBG}, {"info_bg", &cInfoBG}, {"warn_bg", &cWarnBG},
 	{"panel_bg", &cPanelBG}, {"code_bg", &cCodeBG}, {"diff_add_bg", &cAddBG}, {"diff_remove_bg", &cDelBG},
+	{"diff_add_word_bg", &cAddWordBG}, {"diff_remove_word_bg", &cDelWordBG},
 	{"full_bg", &cFullBG}, {"auto_bg", &cAutoBG}, {"ask_bg", &cAskBG},
 	{"full_pill_bg", &cPillFullBG}, {"full_pill_fg", &cPillFullFG},
 	{"cyan", &cCyan}, {"purple", &cPurple}, {"orange", &cOrange},
@@ -70,8 +74,9 @@ var builtinThemes = []Theme{
 		"info_bg": sh("#E3EBFF", "#13265A"), "warn_bg": sh("#FFF1DB", "#3A2A0E"),
 		"panel_bg": sh("#F5F8FE", "#0C1630"), "code_bg": sh("#EEF3FF", "#16223F"),
 		"diff_add_bg": sh("#E7F6EF", "#0E2E22"), "diff_remove_bg": sh("#FDF1F0", "#3A1418"),
+		"diff_add_word_bg": sh("#C4EBD5", "#16563B"), "diff_remove_word_bg": sh("#F8D3CF", "#6B1F26"),
 		"full_bg": sh("#FDF1F0", "#2A1013"), "auto_bg": sh("#E7F6EF", "#0F3A28"), "ask_bg": sh("#E3E8F2", "#1E2A47"),
-		"full_pill_bg": sh("#FF6B5E", "#FF6B5E"), "full_pill_fg": sh("#1A0A0B", "#1A0A0B"),
+		"full_pill_bg": sh("#FF6B5E", "#FF6B5E"), "full_pill_fg": sh("#FFFFFF", "#1A0A0B"),
 		"cyan": sh("#0E7490", "#5ED3E0"), "purple": sh("#6D28D9", "#B48CFF"), "orange": sh("#C2410C", "#F08A5D"),
 		"pink": sh("#B8327A", "#E07BB0"), "blue": sh("#3451C7", "#8FA8FF"), "ultra_bg": sh("#EEE8FF", "#1A1438"),
 	}, map[string][2]string{
@@ -79,6 +84,7 @@ var builtinThemes = []Theme{
 		"ok": {"", "78"}, "bad": {"", "203"}, "warn": {"", "215"}, "line": {"252", "237"}, "track": {"253", "236"},
 		"user_bg": {"254", "236"}, "selection_bg": {"253", "237"}, "info_bg": {"189", "17"}, "warn_bg": {"230", "58"},
 		"panel_bg": {"255", "234"}, "code_bg": {"254", "235"}, "diff_add_bg": {"194", "22"}, "diff_remove_bg": {"224", "52"},
+		"diff_add_word_bg": {"151", "28"}, "diff_remove_word_bg": {"217", "88"},
 		"full_bg": {"224", "52"}, "auto_bg": {"194", "22"}, "ask_bg": {"253", "236"},
 		"cyan": {"31", "80"}, "purple": {"", "141"}, "orange": {"166", "209"},
 	})},
@@ -92,6 +98,7 @@ var builtinThemes = []Theme{
 		"info_bg": sh("#EAF0FC", "#1A2236"), "warn_bg": sh("#F7F1E6", "#2A251B"),
 		"panel_bg": sh("#F8F9FA", "#16181B"), "code_bg": sh("#F1F2F4", "#1C1E22"),
 		"diff_add_bg": sh("#EBF4EE", "#16241B"), "diff_remove_bg": sh("#F8ECEB", "#2A1A19"),
+		"diff_add_word_bg": sh("#D3E8DA", "#24402E"), "diff_remove_word_bg": sh("#F1D9D6", "#4A2B29"),
 		"full_bg": sh("#F8ECEB", "#261716"), "auto_bg": sh("#EBF4EE", "#1A2A20"), "ask_bg": sh("#E6E8EC", "#272A30"),
 		"full_pill_bg": sh("#A93A32", "#EE9389"), "full_pill_fg": sh("#FFFFFF", "#1A0E0D"),
 		"cyan": sh("#35657E", "#93BBCF"), "purple": sh("#57598C", "#ABADD9"), "orange": sh("#8A5530", "#D6A784"),
@@ -100,6 +107,7 @@ var builtinThemes = []Theme{
 		"light": {"236", "254"}, "faint": {"", "245"}, "line": {"252", "237"}, "track": {"253", "236"},
 		"user_bg": {"254", "235"}, "selection_bg": {"253", "236"}, "info_bg": {"", "17"}, "warn_bg": {"230", "58"},
 		"panel_bg": {"255", "233"}, "code_bg": {"254", "234"}, "diff_add_bg": {"194", "22"}, "diff_remove_bg": {"224", "52"},
+		"diff_add_word_bg": {"151", "65"}, "diff_remove_word_bg": {"181", "95"},
 		"full_bg": {"224", "52"}, "auto_bg": {"194", "22"}, "ask_bg": {"253", "236"}, "cyan": {"24", ""},
 	})},
 	{Name: "ember", Description: "warm amber on deep brown-black", Colours: with256(map[string]Shade{
@@ -112,15 +120,17 @@ var builtinThemes = []Theme{
 		"info_bg": sh("#FBEAD5", "#352312"), "warn_bg": sh("#FCF1D6", "#36290B"),
 		"panel_bg": sh("#FDF8F1", "#1B120C"), "code_bg": sh("#F9EEE1", "#22170F"),
 		"diff_add_bg": sh("#EEF5E6", "#1A2A15"), "diff_remove_bg": sh("#FBEBE7", "#3A1A12"),
+		"diff_add_word_bg": sh("#D8EAC4", "#2B4721"), "diff_remove_word_bg": sh("#F7DBD3", "#62291C"),
 		"full_bg": sh("#FBEBE7", "#33150E"), "auto_bg": sh("#EEF5E6", "#1E3316"), "ask_bg": sh("#F3E2D0", "#301F15"),
 		"full_pill_bg": sh("#B1301C", "#FF8A73"), "full_pill_fg": sh("#FFFFFF", "#1E0B07"),
-		"cyan": sh("#2F6F66", "#72C9BB"), "purple": sh("#8A2E7C", "#DDA3E3"), "orange": sh("#B8400E", "#FFA470"),
+		"cyan": sh("#2F6F66", "#72C9BB"), "purple": sh("#8A2E7C", "#DDA3E3"), "orange": sh("#B03D0D", "#FFA470"),
 		"pink": sh("#A3346E", "#F0A0C8"), "blue": sh("#3F4FA0", "#A9B4F0"), "ultra_bg": sh("#F6E9F4", "#24131F"),
 	}, map[string][2]string{
 		"accent": {"130", ""}, "brand": {"172", ""}, "light": {"", "223"}, "text": {"", "230"}, "ok": {"64", ""},
 		"bad": {"124", ""}, "line": {"", "238"},
 		"user_bg": {"230", "235"}, "selection_bg": {"223", "236"}, "info_bg": {"187", "237"}, "warn_bg": {"229", "58"},
 		"panel_bg": {"255", "233"}, "code_bg": {"230", "234"}, "diff_add_bg": {"194", "22"}, "diff_remove_bg": {"224", "52"},
+		"diff_add_word_bg": {"151", "64"}, "diff_remove_word_bg": {"217", "88"},
 		"full_bg": {"224", "52"}, "auto_bg": {"194", "22"}, "ask_bg": {"223", "236"},
 		"full_pill_bg": {"124", ""}, "orange": {"166", ""},
 	})},
@@ -156,6 +166,7 @@ var (
 // from the kyro theme) and rebuilds every style.
 func applyTheme(t Theme) {
 	base := builtinThemes[0].Colours
+	shades := map[string]Shade{}
 	for _, r := range themeRoles {
 		v := base[r.name]
 		if s, ok := t.role(r.name); ok {
@@ -166,6 +177,11 @@ func applyTheme(t Theme) {
 				v.Dark, v.Dark256 = s.Dark, s.Dark256
 			}
 		}
+		shades[r.name] = v
+	}
+	wordFills(t, shades)
+	for _, r := range themeRoles {
+		v := shades[r.name]
 		*r.c = lipgloss.CompleteAdaptiveColor{
 			Light: lipgloss.CompleteColor{TrueColor: v.Light, ANSI256: index256(v.Light256, v.Light), ANSI: colours16[r.name][0]},
 			Dark:  lipgloss.CompleteColor{TrueColor: v.Dark, ANSI256: index256(v.Dark256, v.Dark), ANSI: colours16[r.name][1]},
@@ -176,6 +192,119 @@ func applyTheme(t Theme) {
 		activeTheme = "kyro"
 	}
 	buildStyles()
+}
+
+// wordFills gives a theme that has diff bands of its own, but not the
+// stronger fills for the words that changed on them, fills made from its
+// bands: each moved towards the colour of its sign, a quarter of the way on
+// a dark terminal and less on a light one, so the words stand out from the
+// band they are on rather than from Kyro's.
+func wordFills(t Theme, shades map[string]Shade) {
+	for _, f := range [][3]string{{"diff_add_word_bg", "diff_add_bg", "ok"}, {"diff_remove_word_bg", "diff_remove_bg", "bad"}} {
+		if _, given := t.role(f[0]); given {
+			continue
+		}
+		if _, own := t.role(f[1]); !own {
+			continue
+		}
+		band, sign, v := shades[f[1]], shades[f[2]], shades[f[0]]
+		if _, ok := rgb(longHex(band.Light)); ok {
+			if _, ok := rgb(longHex(sign.Light)); ok {
+				v.Light = blend(longHex(band.Light), longHex(sign.Light), 0.15)
+				v.Light256 = apart256(v.Light, index256(band.Light256, band.Light))
+			}
+		}
+		if _, ok := rgb(longHex(band.Dark)); ok {
+			if _, ok := rgb(longHex(sign.Dark)); ok {
+				v.Dark = blend(longHex(band.Dark), longHex(sign.Dark), 0.25)
+				v.Dark256 = apart256(v.Dark, index256(band.Dark256, band.Dark))
+			}
+		}
+		shades[f[0]] = v
+	}
+}
+
+// apart256 is the 256-colour index for a word fill made from a band whose
+// index is band: "" (the nearest the terminal has to the fill) when that
+// is apart from the band, else the nearest index to the fill that is at
+// least 1.1:1 from the band, so the words still stand out on it.
+func apart256(fill, band string) string {
+	b, err := strconv.Atoi(band)
+	p, ok := rgb(fill)
+	if err != nil || !ok {
+		return ""
+	}
+	if n, err := strconv.Atoi(index256("", fill)); err == nil && n != b && contrast(xterm256(n), xterm256(b)) >= 1.1 {
+		return ""
+	}
+	best, far := -1, 0
+	for n := 16; n < 256; n++ { // not 0 to 15: terminals set those their own way
+		if contrast(xterm256(n), xterm256(b)) < 1.1 {
+			continue
+		}
+		q, _ := rgb(xterm256(n))
+		if d := (p[0]-q[0])*(p[0]-q[0]) + (p[1]-q[1])*(p[1]-q[1]) + (p[2]-q[2])*(p[2]-q[2]); best < 0 || d < far {
+			best, far = n, d
+		}
+	}
+	return strconv.Itoa(best)
+}
+
+// xterm256 is the colour a 256-colour terminal draws for index n, as
+// xterm does.
+func xterm256(n int) string {
+	r, g, b, _ := ansi.IndexedColor(max(0, min(n, 255))).RGBA()
+	return fmt.Sprintf("#%02x%02x%02x", r>>8, g>>8, b>>8)
+}
+
+// index256Of is the index a theme colour is drawn with on a 256-colour
+// terminal of this background; -1 when it is not a theme colour or has
+// none.
+func index256Of(c lipgloss.TerminalColor) int {
+	a, ok := c.(lipgloss.CompleteAdaptiveColor)
+	if !ok {
+		return -1
+	}
+	v := a.Light.ANSI256
+	if lipgloss.HasDarkBackground() {
+		v = a.Dark.ANSI256
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 || n > 255 {
+		return -1
+	}
+	return n
+}
+
+// readable256 says whether text in fg reads on bg: on a 256-colour
+// terminal, at least 3:1 between the two as xterm draws them. Other
+// terminals, and colours it cannot tell, count as readable: true colour is
+// set by hand, and 16 colours are the terminal's own.
+func readable256(fg, bg lipgloss.TerminalColor) bool {
+	if lipgloss.ColorProfile() != termenv.ANSI256 {
+		return true
+	}
+	f, b := index256Of(fg), index256Of(bg)
+	return f < 0 || b < 0 || contrast(xterm256(f), xterm256(b)) >= 3
+}
+
+// contrast is the WCAG contrast ratio of two #rrggbb colours, 1 to 21.
+func contrast(a, b string) float64 {
+	la, lb := luminance(a), luminance(b)
+	return (math.Max(la, lb) + 0.05) / (math.Min(la, lb) + 0.05)
+}
+
+// luminance is a #rrggbb colour's relative luminance, 0 (black) to 1.
+func luminance(hex string) float64 {
+	v, _ := strconv.ParseUint(strings.TrimPrefix(hex, "#"), 16, 32)
+	ch := func(x uint64) float64 {
+		c := float64(x&0xff) / 255
+		if c <= 0.03928 {
+			return c / 12.92
+		}
+		return math.Pow((c+0.055)/1.055, 2.4)
+	}
+	return 0.2126*ch(v>>16) + 0.7152*ch(v>>8) + 0.0722*ch(v)
 }
 
 // index256 is a colour's index on a 256-colour terminal: given, when it is

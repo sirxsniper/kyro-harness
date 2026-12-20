@@ -17,6 +17,7 @@ var (
 	cAskBG, cCyan, cPurple, cOrange, cCodeBG               lipgloss.CompleteAdaptiveColor
 	cTrack, cWarnBG, cInfoBG, cPanelBG, cFaint, cText      lipgloss.CompleteAdaptiveColor
 	cPillFullBG, cPillFullFG, cPink, cBlue, cUltraBG       lipgloss.CompleteAdaptiveColor
+	cAddWordBG, cDelWordBG                                 lipgloss.CompleteAdaptiveColor
 
 	sAccent, sBold, sDim, sOK, sBad, sWarn, sLight lipgloss.Style
 	sUser, sSel, sAdd, sDel                        lipgloss.Style
@@ -47,13 +48,15 @@ func buildStyles() {
 
 	pillAsk = lipgloss.NewStyle().Background(cAskBG).Bold(true).Padding(0, 1)
 	pillAuto = lipgloss.NewStyle().Background(cAutoBG).Foreground(cOK).Bold(true).Padding(0, 1)
-	pillFull = lipgloss.NewStyle().Background(cPillFullBG).Foreground(cPillFullFG).Bold(true).Padding(0, 1)
+	// Bypass's pill where its fill cannot run from orange to pink (see
+	// bypassPill): solid orange.
+	pillFull = lipgloss.NewStyle().Background(cOrange).Foreground(cPillFullFG).Bold(true).Padding(0, 1)
 	if lipgloss.ColorProfile() == termenv.ANSI {
 		// 16 colours have no backgrounds to spare: a pill is its colour
 		// with the text drawn over it in the terminal's background.
 		pillAsk = lipgloss.NewStyle().Reverse(true).Bold(true).Padding(0, 1)
 		pillAuto = lipgloss.NewStyle().Foreground(cOK).Reverse(true).Bold(true).Padding(0, 1)
-		pillFull = lipgloss.NewStyle().Foreground(cBad).Reverse(true).Bold(true).Padding(0, 1)
+		pillFull = lipgloss.NewStyle().Foreground(cOrange).Reverse(true).Bold(true).Padding(0, 1)
 	}
 }
 

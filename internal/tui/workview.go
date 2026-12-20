@@ -897,6 +897,9 @@ func (m *model) agentDetail(r agent.Run, w int) []string {
 	if len(steps) > 0 || waiting || r.Activity != "" {
 		out = append(out, "", caps("what it has done"))
 	}
+	// Each step's row starts with a column for the ⚑ of a risky call and a
+	// space, so flagged and plain rows line up; its chips end the row, or
+	// have rows of their own where the window is too narrow.
 	for _, s := range steps {
 		icon, col := toolLook(s.Tool)
 		if s.IsError {
@@ -904,17 +907,18 @@ func (m *model) agentDetail(r agent.Run, w int) []string {
 		}
 		st := lipgloss.NewStyle().Foreground(col)
 		s = drawableStep(s)
-		line := st.Render(icon) + " " + st.Bold(true).Render(fmt.Sprintf("%-8s", label(s.Tool))) + " " + truncate(drawableLine(s.Summary), w/2)
+		lead := flagMark(s.Flags, s.Unasked) + " " + st.Render(icon) + " " + st.Bold(true).Render(fmt.Sprintf("%-8s", label(s.Tool))) + " "
+		line := lead + truncate(drawableLine(s.Summary), w/2)
 		if d := agent.AfterPath(s.Tool, drawableLine(s.Summary), drawableLine(s.Display)); d != "" {
 			line += sDim.Render(" · " + d)
 		}
-		out = append(out, fit(line, w))
+		out = append(out, strings.Split(withChips(line, cellWidth(lead), w, s.Flags, s.Unasked), "\n")...)
 	}
 	if waiting {
-		out = append(out, sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])+" "+sLight.Render("thinking…"))
+		out = append(out, "  "+sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])+" "+sLight.Render("thinking…"))
 	}
 	if r.Activity != "" {
-		out = append(out, sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])+" "+sLight.Render(truncate(r.Activity, w-4)))
+		out = append(out, "  "+sAccent.Render(spinnerFrames[m.frame%len(spinnerFrames)])+" "+sLight.Render(truncate(r.Activity, w-6)))
 	}
 	if r.Report != "" {
 		title := "its report"

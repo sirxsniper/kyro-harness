@@ -443,7 +443,7 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 			r.cat = CatDelete
 			pos, _ := positionals(args, "nsr", "--iterations", "--size", "--random-source", "--reference")
 			for _, p := range pos {
-				r.cat = stricter(r.cat, cl.writeCat(p, sc))
+				r.meet(cl.writeCat(p, sc))
 			}
 		case "wipefs":
 			r.cat = CatSystem
@@ -478,7 +478,7 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 			}
 			cl.writesAs(how, func() {
 				for _, p := range pos {
-					r.cat = stricter(r.cat, cl.writeCat(p, sc))
+					r.meet(cl.writeCat(p, sc))
 				}
 			})
 		case "ln":
@@ -486,23 +486,23 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 		case "dd":
 			for _, a := range args {
 				if k, v, ok := strings.Cut(a.val, "="); a.known && ok && k == "of" {
-					r.cat = stricter(r.cat, cl.writeCat(arg{val: v, known: true}, sc))
+					r.meet(cl.writeCat(arg{val: v, known: true}, sc))
 				} else if !a.known && (a.list || a.word != nil && !ddKeyed(a.word)) {
-					r.cat = stricter(r.cat, CatUnclear) // may be of=...
+					r.meet(CatUnclear) // may be of=...
 				}
 			}
 		case "sort":
 			_, opts := positionals(args, "ostTkS", "--output", "--temporary-directory", "--key", "--field-separator", "--buffer-size")
 			for _, o := range optVals(opts, "-o", "--output") {
-				r.cat = stricter(r.cat, cl.writeCat(o, sc))
+				r.meet(cl.writeCat(o, sc))
 			}
 			if cl.optionLike(args, "ostTkS", "--output", "--temporary-directory", "--key", "--field-separator", "--buffer-size",
 				"--files0-from", "--compress-program", "--batch-size", "--parallel", "--random-source") {
-				r.cat = stricter(r.cat, CatUnclear) // may be -o FILE
+				r.meet(CatUnclear) // may be -o FILE
 			}
 		case "uniq":
 			if pos, _ := positionals(args, "fsw", "--skip-fields", "--skip-chars", "--check-chars"); len(pos) >= 2 {
-				r.cat = stricter(r.cat, cl.writeCat(pos[1], sc))
+				r.meet(cl.writeCat(pos[1], sc))
 			}
 		case "tar", "bsdtar", "gtar":
 			r = cl.tar(args, sc)
@@ -584,7 +584,7 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 					}
 					cl.shellIn("cargo "+x.val, cx)
 				}
-				r.cat = stricter(r.cat, cl.launched(base, rest, cx))
+				r.meet(cl.launched(base, rest, cx))
 			}
 		case "twine", "flit", "hatch", "poetry":
 			if verbIn(args, "", "upload", "register", "publish") {
@@ -732,7 +732,7 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 						}
 					}
 					for _, v := range runs {
-						r.cat = stricter(r.cat, cl.varCode("PAGER", v, cx))
+						r.meet(cl.varCode("PAGER", v, cx))
 					}
 				}
 			}
@@ -763,10 +763,10 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 			}
 		}
 		if strings.Contains(base, "deploy") {
-			r.cat = stricter(r.cat, CatLeave)
+			r.meet(CatLeave)
 		}
 		if unknown {
-			r.cat = stricter(r.cat, cl.launched(base, args, cx))
+			r.meet(cl.launched(base, args, cx))
 		}
 		if strings.Contains(name, "/") {
 			if abs, ok := cl.resolve(a0, sc); ok && cl.downloads[abs] {
@@ -784,10 +784,10 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 		r.argv = av
 	}
 	if !r.secrets && !nonReading[base] && cl.anySecret(base, args, sc) {
-		r.cat = stricter(r.cat, CatSecrets)
+		r.meet(CatSecrets)
 	}
 	if !listSafe(base, args) {
-		r.cat = stricter(r.cat, CatUnclear)
+		r.meet(CatUnclear)
 	}
 	if r.cat != CatShell {
 		r.ro = false
@@ -1406,7 +1406,9 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 			cx = cl.inFolder(cx, d)
 		}
 		ir := cl.command(inner, cx)
-		return result{cat: stricter(CatSystem, ir.cat), eff: ir.eff, secrets: true, argv: ir.argv}, true
+		r := result{cat: CatSystem, eff: ir.eff, secrets: true, argv: ir.argv}
+		r.merge(ir)
+		return r, true
 	case "doas", "pkexec", "run0":
 		opts, rest := leading(args, "uCgD", "--user", "--group", "--chdir", "--setenv", "--unit", "--description", "--slice", "--property", "--nice", "--machine")
 		inner := skipAssigns(rest)
@@ -1417,7 +1419,9 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 			cx = cl.inFolder(cx, d)
 		}
 		ir := cl.command(inner, cx)
-		return result{cat: stricter(CatSystem, ir.cat), eff: ir.eff, secrets: true, argv: ir.argv}, true
+		r := result{cat: CatSystem, eff: ir.eff, secrets: true, argv: ir.argv}
+		r.merge(ir)
+		return r, true
 	case "su", "runuser":
 		r := result{cat: CatSystem, secrets: true}
 		for i := 0; i < len(args); i++ {
@@ -1441,7 +1445,7 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 				cl.shellIn(code, cx)
 			case v == "--" && base == "runuser":
 				ir := cl.command(args[i+1:], cx)
-				r.cat = stricter(r.cat, ir.cat)
+				r.merge(ir)
 				return r, true
 			case contains([]string{"-s", "--shell", "-g", "--group", "-G", "--supp-group", "-w", "--whitelist-environment", "-u", "--user"}, v):
 				i++
@@ -1471,7 +1475,7 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 		}
 		r, _ := cl.inner(rest, 0, cx, true)
 		for _, o := range optVals(opts, "-o", "--output") {
-			r.cat = stricter(r.cat, cl.writeCat(o, cx.sc))
+			r.meet(cl.writeCat(o, cx.sc))
 			r.ro = false
 		}
 		return r, true
@@ -1810,7 +1814,7 @@ loop:
 	}
 	ir := cl.command(args[i:], cx)
 	ir.ro = ir.ro && ro && risk == CatShell
-	ir.cat = stricter(ir.cat, risk)
+	ir.meet(risk)
 	return ir
 }
 
@@ -1912,7 +1916,7 @@ loop:
 		if r.eff == nil {
 			r.eff, r.argv = x.eff, x.argv
 		}
-		r.cat = stricter(r.cat, x.cat)
+		r.merge(x)
 		r.ro = r.ro && x.ro
 	}
 	defer cl.asLinks(links)()
@@ -1996,7 +2000,7 @@ func (cl *classifier) tar(args []arg, sc *scope) result {
 		case 'h':
 			follow = true
 		case 'I', 'F':
-			r.cat = stricter(r.cat, CatUnclear) // runs a program of its choosing
+			r.meet(CatUnclear) // runs a program of its choosing
 		}
 	}
 	take := func(c byte, x arg) {
@@ -2028,7 +2032,7 @@ func (cl *classifier) tar(args []arg, sc *scope) result {
 		a := args[i]
 		if !a.known {
 			if cl.mayBeOption(a) {
-				r.cat = stricter(r.cat, CatUnclear) // may be -x, -C DIR or --to-command
+				r.meet(CatUnclear) // may be -x, -C DIR or --to-command
 			}
 			continue
 		}
@@ -2061,7 +2065,7 @@ func (cl *classifier) tar(args []arg, sc *scope) result {
 			dir = append(dir, arg{val: strings.TrimPrefix(v, "--directory="), known: true, word: a.word})
 		case strings.HasPrefix(v, "--to-command") || strings.HasPrefix(v, "--use-compress-program") || strings.HasPrefix(v, "--rsh-command") ||
 			strings.HasPrefix(v, "--info-script") || strings.HasPrefix(v, "--new-volume-script") || strings.HasPrefix(v, "--checkpoint-action"):
-			r.cat = stricter(r.cat, CatUnclear) // runs a program of its choosing
+			r.meet(CatUnclear) // runs a program of its choosing
 		case strings.HasPrefix(v, "--"):
 		case !strings.HasPrefix(v, "-"):
 			members, from = append(members, a), append(from, len(dir))
@@ -2093,17 +2097,17 @@ func (cl *classifier) tar(args []arg, sc *scope) result {
 	}
 	if extract {
 		if absolute {
-			r.cat = stricter(r.cat, CatUnclear) // members may name any path
+			r.meet(CatUnclear) // members may name any path
 		}
 		if len(dir) == 0 {
 			dir = []arg{{val: ".", known: true}}
 		}
-		r.cat = stricter(r.cat, cl.extract(dir, sc))
+		r.meet(cl.extract(dir, sc))
 	}
 	if write {
 		for _, f := range file {
 			if !f.known || f.val != "-" {
-				r.cat = stricter(r.cat, cl.writeCat(f, sc))
+				r.meet(cl.writeCat(f, sc))
 			}
 		}
 	}
@@ -2167,7 +2171,7 @@ func (cl *classifier) zip(args []arg, sc *scope) result {
 		}
 	}
 	for _, o := range out {
-		r.cat = stricter(r.cat, cl.writeCat(o, sc))
+		r.meet(cl.writeCat(o, sc))
 	}
 	return r
 }
@@ -2206,7 +2210,7 @@ func (cl *classifier) unzip(args []arg, sc *scope) result {
 	if len(dir) == 0 {
 		dir = []arg{{val: ".", known: true}}
 	}
-	r.cat = stricter(r.cat, cl.extract(dir, sc))
+	r.meet(cl.extract(dir, sc))
 	return r
 }
 
@@ -2227,10 +2231,10 @@ func (cl *classifier) unpack(base string, args []arg, sc *scope) result {
 					dir = arg{val: a.val[2:], known: true, word: a.word}
 				}
 			}
-			r.cat = stricter(r.cat, cl.writeCat(dir, sc))
+			r.meet(cl.writeCat(dir, sc))
 		case "a", "u", "d":
 			if len(pos) > 1 {
-				r.cat = stricter(r.cat, cl.writeCat(pos[1], sc))
+				r.meet(cl.writeCat(pos[1], sc))
 			}
 		}
 	case "unrar":
@@ -2239,14 +2243,14 @@ func (cl *classifier) unpack(base string, args []arg, sc *scope) result {
 			if len(pos) >= 3 {
 				dest = pos[len(pos)-1]
 			}
-			r.cat = stricter(r.cat, cl.writeCat(dest, sc))
+			r.meet(cl.writeCat(dest, sc))
 		}
 	case "cpio":
 		if anyFlag(args, "p", "--pass-through") {
 			// Copies the paths it reads into the folder, links kept.
 			cl.writesAs(planNever, func() {
 				for _, d := range pos {
-					r.cat = stricter(r.cat, cl.writeCat(d, sc))
+					r.meet(cl.writeCat(d, sc))
 					if abs, ok := cl.resolve(d, sc); ok {
 						cl.noteCopy(abs, "")
 					}
@@ -2260,22 +2264,22 @@ func (cl *classifier) unpack(base string, args []arg, sc *scope) result {
 				dir = d
 			}
 			for _, d := range dir {
-				r.cat = stricter(r.cat, cl.writeCat(d, sc))
+				r.meet(cl.writeCat(d, sc))
 			}
 			if anyFlag(args, "", "--absolute-filenames") {
-				r.cat = stricter(r.cat, CatUnclear)
+				r.meet(CatUnclear)
 			}
 		}
 	case "jar", "ar":
 		if len(args) > 0 && args[0].known && strings.Contains(strings.TrimPrefix(args[0].val, "-"), "x") {
-			r.cat = stricter(r.cat, cl.writeCat(arg{val: ".", known: true}, sc))
+			r.meet(cl.writeCat(arg{val: ".", known: true}, sc))
 		}
 	default: // gzip and friends write beside each file
 		if anyFlag(args, "cltL", "--stdout", "--to-stdout", "--list", "--test", "--help", "--version") {
 			return r
 		}
 		for _, p := range pos {
-			r.cat = stricter(r.cat, cl.writeCat(p, sc))
+			r.meet(cl.writeCat(p, sc))
 		}
 	}
 	return r
@@ -2545,7 +2549,7 @@ func (cl *classifier) scriptFile(a arg, cx *cmdCtx) result {
 		}
 	}
 	if strings.Contains(strings.ToLower(a.val), "deploy") {
-		r.cat = stricter(r.cat, CatLeave)
+		r.meet(CatLeave)
 	}
 	return r
 }
@@ -2998,7 +3002,7 @@ func (cl *classifier) find(args []arg, cx *cmdCtx) result {
 		}
 		if cl.mayBeOption(a) {
 			// A start folder that may begin the tests and actions.
-			r.cat = stricter(r.cat, CatUnclear)
+			r.meet(CatUnclear)
 			r.ro = false
 		}
 		starts = append(starts, a)
@@ -3012,7 +3016,7 @@ func (cl *classifier) find(args []arg, cx *cmdCtx) result {
 		if !a.known {
 			// Where a test or an action goes: it may be -delete or -exec.
 			if cl.mayBeOption(a) {
-				r.cat = stricter(r.cat, CatUnclear)
+				r.meet(CatUnclear)
 				r.ro = false
 			}
 			continue
@@ -3044,7 +3048,7 @@ func (cl *classifier) find(args []arg, cx *cmdCtx) result {
 				if ir.cat == CatDelete {
 					deletes = true
 				}
-				r.cat = stricter(r.cat, ir.cat)
+				r.merge(ir)
 			}
 			if len(inner) > 0 && inner[0].known && !nonReading[baseName(inner[0].val)] {
 				reads = true
@@ -3053,7 +3057,7 @@ func (cl *classifier) find(args []arg, cx *cmdCtx) result {
 		case "-fprint", "-fprint0", "-fls", "-fprintf":
 			r.ro = false
 			if i+1 < len(args) {
-				r.cat = stricter(r.cat, cl.writeCat(args[i+1], sc))
+				r.meet(cl.writeCat(args[i+1], sc))
 				i++
 			}
 			if a.val == "-fprintf" {
@@ -3064,7 +3068,7 @@ func (cl *classifier) find(args []arg, cx *cmdCtx) result {
 		}
 	}
 	if deletes {
-		r.cat = stricter(r.cat, CatDelete)
+		r.meet(CatDelete)
 		for _, s := range starts {
 			if abs, ok := cl.resolve(s, sc); ok && cl.pe.critical(abs, true) {
 				r.cat = CatDisaster
@@ -3088,13 +3092,14 @@ func (cl *classifier) find(args []arg, cx *cmdCtx) result {
 			}
 			if inside {
 				r.cat = CatShell
+				r.kinds = r.kinds.without(CatDelete) // throwaway: not a delete to flag
 			}
 		}
 	}
 	if reads {
 		for _, s := range starts {
 			if cl.secretArg(s, sc) || cl.holdsSecretArg(s, sc) {
-				r.cat = stricter(r.cat, CatSecrets)
+				r.meet(CatSecrets)
 			}
 		}
 	}
@@ -3246,7 +3251,7 @@ func (cl *classifier) script(args []arg, cx *cmdCtx) result {
 		return result{cat: CatUnclear}
 	}
 	r := result{cat: CatShell}
-	write := func(a arg) { r.cat = stricter(r.cat, cl.writeCat(a, cx.sc)) }
+	write := func(a arg) { r.meet(cl.writeCat(a, cx.sc)) }
 	pos, opts := positionals(args, "cEIOTBmo", "--command", "--log-io", "--log-in", "--log-out", "--log-timing", "--echo",
 		"--logging-format", "--output-limit")
 	for _, c := range optVals(opts, "-c", "--command") {
@@ -3291,7 +3296,7 @@ func (cl *classifier) script(args []arg, cx *cmdCtx) result {
 	if i+1 < len(args) {
 		write(args[i])
 		ir := cl.command(args[i+1:], cx)
-		r.cat = stricter(r.cat, ir.cat)
+		r.merge(ir)
 	}
 	return r
 }
@@ -3333,7 +3338,7 @@ func (cl *classifier) split(args []arg, cx *cmdCtx) result {
 	if len(pos) > 1 {
 		prefix = pos[1]
 	}
-	r.cat = stricter(r.cat, cl.writeCat(prefix, cx.sc))
+	r.meet(cl.writeCat(prefix, cx.sc))
 	return r
 }
 
@@ -3357,7 +3362,7 @@ func (cl *classifier) csplit(args []arg, sc *scope) result {
 		prefix = []arg{{val: "xx", known: true}} // xx00, xx01... here
 	}
 	for _, p := range prefix {
-		r.cat = stricter(r.cat, cl.writeCat(p, sc))
+		r.meet(cl.writeCat(p, sc))
 	}
 	return r
 }
@@ -3391,7 +3396,7 @@ var awkLong = map[string]bool{"--assign": true, "--bignum": false, "--characters
 func (cl *classifier) awk(base string, args []arg, sc *scope) result {
 	r := result{cat: CatShell}
 	unclear := result{cat: CatUnclear}
-	write := func(a arg) { r.cat = stricter(r.cat, cl.writeCat(a, sc)) }
+	write := func(a arg) { r.meet(cl.writeCat(a, sc)) }
 	inplace, program := false, true
 	// option acts on one option: its short letter, its value, and whether
 	// it was given one.
@@ -3532,7 +3537,7 @@ loop:
 		if p.known && strings.Contains(p.val, "=") && !strings.Contains(p.val, "/") {
 			continue // var=value, set before the next file
 		}
-		r.cat = stricter(r.cat, cl.writeCat(p, sc))
+		r.meet(cl.writeCat(p, sc))
 	}
 	return r
 }
@@ -3606,17 +3611,17 @@ func (cl *classifier) mv(args []arg, sc *scope) result {
 	cl.keepLinks(true, nil, srcs, dest, true, sc, func() {
 		for _, d := range dest {
 			if abs, ok := cl.resolve(d, sc); ok && abs == "/dev/null" {
-				r.cat = stricter(r.cat, CatDelete)
+				r.meet(CatDelete)
 				continue
 			}
-			r.cat = stricter(r.cat, cl.writeCat(d, sc))
+			r.meet(cl.writeCat(d, sc))
 		}
 	})
 	for _, s := range srcs {
 		if abs, ok := cl.resolve(s, sc); ok && cl.pe.critical(abs, true) {
 			return result{cat: CatDisaster}
 		}
-		r.cat = stricter(r.cat, cl.writeCat(s, sc))
+		r.meet(cl.writeCat(s, sc))
 	}
 	// Moving a project file out of the project takes it away from the
 	// project, the way rm does, wherever it lands (even /tmp).
@@ -3632,7 +3637,7 @@ func (cl *classifier) mv(args []arg, sc *scope) result {
 		}
 	}
 	if srcInside && destOutside {
-		r.cat = stricter(r.cat, CatDelete)
+		r.meet(CatDelete)
 	}
 	return r
 }
@@ -3650,19 +3655,19 @@ func (cl *classifier) cp(args []arg, sc *scope) result {
 		parents = func(s arg) string { return cl.parentsPath(s, false) }
 	}
 	cl.keepLinks(keeps, parents, srcs, dest, deep, sc, func() {
-		r.cat = stricter(r.cat, cl.copyWrites(parents, srcs, dest, sc))
+		r.meet(cl.copyWrites(parents, srcs, dest, sc))
 	})
 	if optHas(opts, "-s", "--symbolic-link", "-l", "--link") {
 		// Links, not copies: what is written through them later lands where
 		// the sources are.
 		cl.linked = true
 		for _, s := range srcs {
-			r.cat = stricter(r.cat, cl.linkTarget(s, sc))
+			r.meet(cl.linkTarget(s, sc))
 		}
 	}
 	for _, s := range srcs {
 		if cl.secretArg(s, sc) || recursiveRead("cp", args) && cl.holdsSecretArg(s, sc) {
-			r.cat = stricter(r.cat, CatSecrets)
+			r.meet(CatSecrets)
 		}
 	}
 	return r
@@ -3695,11 +3700,11 @@ func (cl *classifier) install(args []arg, sc *scope) result {
 		dest, srcs = destSplit(pos, opts)
 	}
 	for _, d := range dest {
-		r.cat = stricter(r.cat, cl.writeCat(d, sc))
+		r.meet(cl.writeCat(d, sc))
 	}
 	for _, s := range srcs {
 		if cl.secretArg(s, sc) {
-			r.cat = stricter(r.cat, CatSecrets)
+			r.meet(CatSecrets)
 		}
 	}
 	return r
@@ -3714,7 +3719,7 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 	switch t := optVals(opts, "-t", "--target-directory"); {
 	case len(t) > 0:
 		targets = pos
-		r.cat = stricter(r.cat, cl.writeCat(t[0], sc))
+		r.meet(cl.writeCat(t[0], sc))
 		if abs, ok := cl.resolve(t[0], sc); ok {
 			linkDir = abs
 		}
@@ -3726,7 +3731,7 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 	case len(pos) >= 2:
 		targets = pos[:len(pos)-1]
 		link := pos[len(pos)-1]
-		r.cat = stricter(r.cat, cl.writeCat(link, sc))
+		r.meet(cl.writeCat(link, sc))
 		if abs, ok := cl.resolve(link, sc); ok {
 			if fi, err := statPath(abs); err == nil && fi.IsDir() && !cl.pe.remote {
 				linkDir = abs
@@ -3765,26 +3770,26 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 	}
 	for _, t := range targets {
 		if !t.known {
-			r.cat = stricter(r.cat, CatUnclear) // a link to somewhere nobody can read
+			r.meet(CatUnclear) // a link to somewhere nobody can read
 			continue
 		}
 		var abs string
 		if symbolic && !isAbsPath(t.val) && !strings.HasPrefix(t.val, "~") {
 			if linkDir == "" {
-				r.cat = stricter(r.cat, CatUnclear)
+				r.meet(CatUnclear)
 				continue
 			}
 			abs = cl.abs(t.val, linkDir)
 			if linkDirAlt != "" {
-				r.cat = stricter(r.cat, cl.lnTargetCat(cl.abs(t.val, linkDirAlt)))
+				r.meet(cl.lnTargetCat(cl.abs(t.val, linkDirAlt)))
 			}
 		} else if a, ok := cl.resolve(t, sc); ok {
 			abs = a
 		} else {
-			r.cat = stricter(r.cat, CatUnclear)
+			r.meet(CatUnclear)
 			continue
 		}
-		r.cat = stricter(r.cat, cl.lnTargetCat(abs))
+		r.meet(cl.lnTargetCat(abs))
 	}
 	return r
 }
@@ -3861,7 +3866,7 @@ func (cl *classifier) sed(args []arg, sc *scope) result {
 		pos = pos[1:]
 	}
 	for _, p := range pos {
-		r.cat = stricter(r.cat, cl.writeCat(p, sc))
+		r.meet(cl.writeCat(p, sc))
 	}
 	return r
 }
@@ -3926,16 +3931,16 @@ func (cl *classifier) chperm(args []arg, sc *scope) result {
 	for _, t := range targets {
 		abs, ok := cl.resolve(t, sc)
 		if !ok {
-			r.cat = stricter(r.cat, cl.writeUnknown(t, sc))
+			r.meet(cl.writeUnknown(t, sc))
 			continue
 		}
 		if recursive && cl.pe.critical(abs, false) {
 			return result{cat: CatDisaster}
 		}
 		if cl.pe.kyroFile(abs) {
-			r.cat = stricter(r.cat, CatKyro)
+			r.meet(CatKyro)
 		} else if c := cl.reachCat(abs); c != "" {
-			r.cat = stricter(r.cat, c)
+			r.meet(c)
 		}
 		cl.countProjWrite(abs)
 	}
@@ -4240,7 +4245,9 @@ func (cl *classifier) git(args []arg, cx *cmdCtx) result {
 			}
 		}
 	case "push":
-		r.cat = gitPush(rest)
+		var also kindSet
+		r.cat, also = gitPush(rest)
+		r.kinds |= also
 	case "reset":
 		if anyArg(rest, "--hard") {
 			r.cat = CatDiscard
@@ -4316,9 +4323,9 @@ func (cl *classifier) git(args []arg, cx *cmdCtx) result {
 	if !r.ro && gitWrites(sub) {
 		// It writes the repository it runs in (-C, --git-dir, --work-tree):
 		// one outside the project is someone else's.
-		r.cat = stricter(r.cat, cl.writeCat(arg{val: ".", known: true}, &sc))
+		r.meet(cl.writeCat(arg{val: ".", known: true}, &sc))
 		for _, e := range elsewhere {
-			r.cat = stricter(r.cat, cl.writeCat(e, &sc))
+			r.meet(cl.writeCat(e, &sc))
 		}
 		if gitKeepsTree(sub, rest) {
 			cl.projWrites = pw // judged as a write, but the files stay as they are
@@ -4326,7 +4333,7 @@ func (cl *classifier) git(args []arg, cx *cmdCtx) result {
 	}
 	dests, tree, srcs := cl.gitDests(sub, rest, &sc)
 	for _, d := range dests {
-		r.cat = stricter(r.cat, cl.writeCat(d, &sc))
+		r.meet(cl.writeCat(d, &sc))
 	}
 	if tree {
 		if abs, ok := cl.resolve(dests[len(dests)-1], &sc); ok {
@@ -4339,18 +4346,20 @@ func (cl *classifier) git(args []arg, cx *cmdCtx) result {
 		_, opts := positionals(rest, "uc", "--upload-pack", "--config")
 		for _, o := range opts {
 			if o.name == "-u" || o.name == "--upload-pack" {
-				r.cat = stricter(r.cat, CatUnclear) // runs a program of its choosing
+				r.meet(CatUnclear) // runs a program of its choosing
 			}
 			if (o.name == "-c" || o.name == "--config") && riskyGitConfig(o.val) {
-				r.cat = stricter(r.cat, CatUnclear)
+				r.meet(CatUnclear)
 			}
 		}
 	}
 	if (r.cat == CatDiscard || r.cat == CatDelete) && !redirected && cl.scratchGit(sub, rest, &sc) {
 		r.cat = CatShell // a throwaway copy in Kyro's scratch folder
+		r.kinds = r.kinds.without(CatDiscard).without(CatDelete)
 	}
 	if r.cat == CatDiscard && !redirected && onlyBytecode(sub, rest) {
 		r.cat = CatShell // compiled caches the next run writes again
+		r.kinds = r.kinds.without(CatDiscard)
 		cl.projWrites = pw
 	}
 	return r
@@ -4529,7 +4538,9 @@ func gitBranch(rest []arg) result {
 	return r
 }
 
-func gitPush(rest []arg) Category {
+// gitPush judges a push by its words: a forced or deleting push throws
+// away what is there and sends out too, which it notes among the kinds.
+func gitPush(rest []arg) (Category, kindSet) {
 	dry, force := false, false
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
@@ -4563,11 +4574,11 @@ func gitPush(rest []arg) Category {
 	}
 	switch {
 	case dry:
-		return CatShell
+		return CatShell, 0
 	case force:
-		return CatDiscard
+		return CatDiscard, kindSet(0).add(CatLeave)
 	}
-	return CatLeave
+	return CatLeave, 0
 }
 
 func (cl *classifier) gitCheckout(rest []arg, sc *scope) Category {
@@ -4660,29 +4671,29 @@ func (cl *classifier) curl(args []arg, cx *cmdCtx) result {
 	for _, o := range opts {
 		switch o.name {
 		case "-d", "-F", "-T", "--json", "--form", "--form-string", "--upload-file", "--mail-rcpt", "--mail-from", "-K", "--config":
-			r.cat = stricter(r.cat, CatLeave)
+			r.meet(CatLeave)
 		case "-X", "--request":
 			m := strings.ToUpper(o.val.val)
 			if !o.val.known || m != "GET" && m != "HEAD" && m != "OPTIONS" {
-				r.cat = stricter(r.cat, CatLeave)
+				r.meet(CatLeave)
 			}
 		case "-o", "--output":
-			r.cat = stricter(r.cat, cl.writeCat(o.val, sc))
+			r.meet(cl.writeCat(o.val, sc))
 			cl.recordDownload(o.val, sc)
 		case "-D", "--dump-header", "-c", "--cookie-jar":
 			if o.val.val != "-" {
-				r.cat = stricter(r.cat, cl.writeCat(o.val, sc))
+				r.meet(cl.writeCat(o.val, sc))
 			}
 		case "--output-dir":
 			outDir = o.val.val
-			r.cat = stricter(r.cat, cl.writeCat(o.val, sc))
+			r.meet(cl.writeCat(o.val, sc))
 		case "-O", "--remote-name", "--remote-name-all":
 			remoteName = true
 		case "--url":
 			urls = append(urls, o.val)
 		default:
 			if strings.HasPrefix(o.name, "--data") {
-				r.cat = stricter(r.cat, CatLeave)
+				r.meet(CatLeave)
 			}
 		}
 	}
@@ -4718,28 +4729,28 @@ func (cl *classifier) wget(args []arg, cx *cmdCtx) result {
 	for _, o := range opts {
 		switch o.name {
 		case "--post-data", "--post-file", "--body-data", "--body-file":
-			r.cat = stricter(r.cat, CatLeave)
+			r.meet(CatLeave)
 		case "--method":
 			m := strings.ToUpper(o.val.val)
 			if !o.val.known || m != "GET" && m != "HEAD" && m != "OPTIONS" {
-				r.cat = stricter(r.cat, CatLeave)
+				r.meet(CatLeave)
 			}
 		case "-e", "--execute":
 			lv := strings.ToLower(o.val.val)
 			if !o.val.known || strings.Contains(lv, "post") || strings.Contains(lv, "method") || strings.Contains(lv, "body") {
-				r.cat = stricter(r.cat, CatLeave)
+				r.meet(CatLeave)
 			}
 		case "-O", "--output-document":
 			explicit = true
 			if o.val.val != "-" {
-				r.cat = stricter(r.cat, cl.writeCat(o.val, sc))
+				r.meet(cl.writeCat(o.val, sc))
 				cl.recordDownload(o.val, sc)
 			}
 		case "-o", "-a", "--output-file", "--append-output", "--save-cookies":
-			r.cat = stricter(r.cat, cl.writeCat(o.val, sc))
+			r.meet(cl.writeCat(o.val, sc))
 		case "-P", "--directory-prefix":
 			dir = o.val.val
-			r.cat = stricter(r.cat, cl.writeCat(o.val, sc))
+			r.meet(cl.writeCat(o.val, sc))
 		}
 	}
 	if !explicit {
@@ -4765,7 +4776,7 @@ func (cl *classifier) scp(args []arg, sc *scope) result {
 	if len(pos) >= 2 {
 		dest := pos[len(pos)-1]
 		if !dest.known || !remoteSpec(dest.val) {
-			r.cat = stricter(r.cat, cl.writeCat(dest, sc))
+			r.meet(cl.writeCat(dest, sc))
 		}
 	}
 	return r
@@ -4790,7 +4801,7 @@ func (cl *classifier) rsync(args []arg, sc *scope) result {
 	}
 	for _, p := range pos {
 		if p.known && (remoteSpec(p.val) || strings.HasPrefix(p.val, "rsync://")) {
-			r.cat = stricter(r.cat, CatLeave)
+			r.meet(CatLeave)
 		}
 	}
 	if len(pos) >= 2 {
@@ -4804,7 +4815,7 @@ func (cl *classifier) rsync(args []arg, sc *scope) result {
 			}
 			srcs := pos[:len(pos)-1]
 			cl.keepLinks(keeps, parents, srcs, pos[len(pos)-1:], anyFlag(args, "ar", "--archive", "--recursive"), sc, func() {
-				r.cat = stricter(r.cat, cl.copyWrites(parents, srcs, pos[len(pos)-1:], sc))
+				r.meet(cl.copyWrites(parents, srcs, pos[len(pos)-1:], sc))
 			})
 			if abs, ok := cl.resolve(dest, sc); ok && deletes && cl.pe.critical(abs, true) {
 				r.cat = CatDisaster
@@ -5301,7 +5312,7 @@ func jsPkg(base string, args []arg) result {
 		return r
 	}
 	for _, pos := range verbStarts(args, "wC", "--prefix", "--workspace", "--filter", "--cwd", "--dir", "--registry", "--tag", "--otp", "--access", "--loglevel", "--userconfig") {
-		r.cat = stricter(r.cat, jsVerb(base, args, pos))
+		r.meet(jsVerb(base, args, pos))
 	}
 	return r
 }
@@ -5361,14 +5372,14 @@ func uv(args []arg) result {
 	for _, pos := range verbStarts(args, "") {
 		switch first(pos) {
 		case "publish":
-			r.cat = stricter(r.cat, CatLeave)
+			r.meet(CatLeave)
 		case "pip":
 			if len(pos) > 1 && (pos[1].val == "install" || pos[1].val == "uninstall") && anyArg(args, "--system") {
-				r.cat = stricter(r.cat, CatSystem)
+				r.meet(CatSystem)
 			}
 		case "tool":
 			if len(pos) > 1 && contains([]string{"install", "uninstall", "upgrade"}, pos[1].val) {
-				r.cat = stricter(r.cat, CatSystem)
+				r.meet(CatSystem)
 			}
 		}
 	}

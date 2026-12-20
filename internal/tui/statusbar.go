@@ -269,6 +269,9 @@ func (m *model) statusHint(w int) string {
 	if m.statusText != "" {
 		hint = sDim.Render(cutTo(m.statusText, max(w/2, 12), "…"))
 	}
+	if n := m.unaskedNote(); n != "" { // the calls that ran in Bypass where Auto would have asked
+		hint = sFaint.Render(n+" · ") + hint
+	}
 	return hint
 }
 
@@ -279,7 +282,7 @@ func (m *model) statusBar() string {
 	var pill string
 	switch m.a.Mode() {
 	case permission.Full:
-		pill = pillFull.Render("BYPASS")
+		pill = bypassPill(m.pillLift())
 	case permission.Auto:
 		pill = pillAuto.Render("AUTO")
 	default:

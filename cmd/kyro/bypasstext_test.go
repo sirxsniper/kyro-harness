@@ -4,12 +4,17 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -22,7 +27,7 @@ func TestSetupBypassDetailFits80Columns(t *testing.T) {
 			t.Errorf("%d columns: %q", n, l)
 		}
 	}
-	if got := strings.Join(lines, " "); got != "Bypass runs commands, edits and decisions without asking, and tells you what it decided. It is for one session at a time: shift+tab or kyro --mode bypass." {
+	if got := strings.Join(lines, " "); got != "Bypass runs tools and commands without asking; its questions and plans still come to you. It is for this session only: shift+tab or kyro --mode bypass." {
 		t.Fatalf("detail: %q", got)
 	}
 }
@@ -92,8 +97,8 @@ func TestRPCAskCarriesTheWholeQuestion(t *testing.T) {
 }
 
 // The README's Bypass row agrees with the lines under it: Kyro's own files
-// are asked about in Bypass too. What the model decides in the user's place
-// is told in docs/permissions.md, which the row names in one short line.
+// and sign-ins are asked about in Bypass too, and its questions and plans
+// still come to the user; docs/permissions.md tells the rest.
 func TestReadmeBypassRow(t *testing.T) {
 	b, err := os.ReadFile("../../README.md")
 	if err != nil {
@@ -105,8 +110,66 @@ func TestReadmeBypassRow(t *testing.T) {
 			row = l
 		}
 	}
-	want := "| **Bypass** | Runs commands, edits and decisions unasked; tells you what it decided: no permission prompts, except before a change to Kyro's own files (below). See [docs/permissions.md](docs/permissions.md). Shift+Tab cycles"
+	want := "| **Bypass** | Runs tools and commands unasked; its questions and plans still come to you: no permission prompts, except for Kyro's own files and sign-ins (below). See [docs/permissions.md](docs/permissions.md). Shift+Tab cycles"
 	if !strings.HasPrefix(row, want) {
 		t.Errorf("the Bypass row is not %q: %s", want, row)
 	}
+}
+
+// Choosing Bypass (Shift+Tab, /mode, --mode) leaves the default as the
+// saved Ask or Auto, in memory and on file; choosing Ask or Auto saves it.
+func TestBypassIsNeverTheDefault(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	s, _ := config.Load()
+	s.Mode = "auto"
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	saveMode(s, permission.Full)
+	if s.Mode != "auto" {
+		t.Fatalf("in memory: %q", s.Mode)
+	}
+	if again, _ := config.Load(); again.Mode != "auto" {
+		t.Fatalf("on file: %q", again.Mode)
+	}
+	saveMode(s, permission.Ask)
+	if again, _ := config.Load(); s.Mode != "ask" || again.Mode != "ask" {
+		t.Fatalf("Ask is saved: %q, %q", s.Mode, again.Mode)
+	}
+}
+
+// A tool's start and end events carry its danger flags, a list even when
+// there are none, and whether it ran unasked in Bypass.
+func TestRPCToolEventsCarryTheirFlags(t *testing.T) {
+	var b strings.Builder
+	u := newJSONUI(&lockedWriter{w: &b}, true)
+	u.Event(agent.Event{Kind: agent.EvToolStart, Tool: "run_shell_command", Summary: "rm -rf build && git push", Flags: []string{"delete", "leave"}, Unasked: true})
+	u.Event(agent.Event{Kind: agent.EvToolEnd, Tool: "run_shell_command", Summary: "rm -rf build && git push", Display: "exit 0", Flags: []string{"delete", "leave"}, Unasked: true})
+	u.Event(agent.Event{Kind: agent.EvToolEnd, Tool: "read_file", Summary: "main.go", Display: "12 lines"})
+	u.Event(agent.Event{Kind: agent.EvToolEnd, Tool: "run_shell_command", Summary: "kill 4182", Display: "exit 0", Flags: []string{"stop"}, Sub: "builder"})
+	var got []string
+	for _, l := range strings.Split(strings.TrimSpace(b.String()), "\n") {
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(l), &ev); err != nil {
+			t.Fatal(err)
+		}
+		f, _ := json.Marshal(ev["flags"])
+		got = append(got, fmt.Sprintf("%v %s %v %v", ev["type"], f, ev["unasked"], ev["agent"]))
+	}
+	want := []string{`tool_start ["delete","leave"] true <nil>`, `tool_end ["delete","leave"] true <nil>`, `tool_end [] false <nil>`, `tool_end ["stop"] false builder`}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// lockedWriter is a writer for the JSON events, safe across goroutines.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }

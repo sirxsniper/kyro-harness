@@ -25,9 +25,6 @@ func (m *model) welcome(w, rows int) string {
 		tips(key("/", "commands"), key("@", "attach a file"), key("!", "run a command"), key("ctrl+j", "new line")),
 		tips(key("shift+tab", "mode"), key("tab", "work view"), key("ctrl+r", "your messages")),
 	}
-	if m.a.Mode() == permission.Full {
-		body = append(body, "", sBad.Render("Bypass: commands and edits run unasked"))
-	}
 	var out []string
 	topPad := max((rows-len(body))/2, 0)
 	for i := 0; i < topPad; i++ {
@@ -84,16 +81,17 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 	}
 	modeName := map[permission.Mode]string{permission.Ask: "Ask", permission.Auto: "Auto", permission.Full: "Bypass"}[m.a.Mode()]
 	modeStyle := sOK
-	switch m.a.Mode() {
-	case permission.Full:
-		modeStyle = sBad
-	case permission.Ask:
+	if m.a.Mode() == permission.Ask {
 		modeStyle = sAccent
+	}
+	mode := modeStyle.Render(modeName)
+	if m.a.Mode() == permission.Full {
+		mode = bypassWord(modeName) // in the loop's colours, as the message box's border
 	}
 	hw := hwLines(m.hw)
 
 	if !tall || w < 72 {
-		line, says := m.headerLine(w, folder, modeStyle.Render(modeName))
+		line, says := m.headerLine(w, folder, mode)
 		return line + "\n" + headerRule(w, ""), says
 	}
 	ls, lt := m.logoNow()
@@ -125,7 +123,7 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 	// The mode follows the folder, which gives way first, keeping its last
 	// part. The session's name comes after them in the room still left,
 	// cut or left out, never at the folder's cost.
-	where := sDim.Render(" · ") + modeStyle.Render(modeName)
+	where := sDim.Render(" · ") + mode
 	where = shortPath(folder, room-lead-cellWidth(where)) + where
 	if n := m.sessionName(); n != "" {
 		switch left := room - lead - cellWidth(where) - 3; {

@@ -71,11 +71,34 @@ func (c *convoExtra) drew(ent *toolEntry, s string) {
 
 // slimTool is a tool's event as its printed line needs it: the first lines of
 // its diff and output and how many more there were, not a whole file read or
-// written, kept for the session in every line on screen.
+// written, kept for the session in every line on screen. A run of removed
+// and added rows that goes past the first lines is kept to its end, so its
+// rows pair and light the same words here as in ctrl+o, which has them all.
+// A run of one kind only (a new file's lines) has nothing to pair, so it is
+// cut as any other.
 func slimTool(e agent.Event) agent.Event {
 	const keepLines = 20
 	if lines := strings.Split(e.Diff, "\n"); len(lines) > keepLines {
-		e.Diff, e.DiffMore = strings.Join(lines[:keepLines], "\n"), len(lines)-keepLines
+		keep := keepLines
+		if changedRow(lines[keep-1]) && changedRow(lines[keep]) {
+			from, to := keep-1, keep+1
+			for from > 0 && changedRow(lines[from-1]) {
+				from--
+			}
+			for to < len(lines) && changedRow(lines[to]) {
+				to++
+			}
+			gone, came := false, false
+			for _, l := range lines[from:to] {
+				gone, came = gone || l[0] == '-', came || l[0] == '+'
+			}
+			if gone && came {
+				keep = to
+			}
+		}
+		if keep < len(lines) {
+			e.Diff, e.DiffMore = strings.Join(lines[:keep], "\n"), len(lines)-keep
+		}
 	}
 	if e.Tool == "verify" {
 		if out, more, ok := slimVerify(e.Output); ok { // every check's line stays

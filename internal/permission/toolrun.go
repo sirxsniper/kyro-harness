@@ -365,7 +365,7 @@ func (cl *classifier) dotenv(args []arg, cx *cmdCtx) result {
 			r, _ := cl.inner(cmd, 0, cx, false)
 			return r
 		})
-		r.cat = stricter(r.cat, risk)
+		r.meet(risk)
 		return r
 	}
 	for i := 0; i < len(args); i++ {

@@ -424,12 +424,12 @@ func (m *model) configItem(key string) tea.Cmd {
 	s := m.o.Settings
 	switch key {
 	case "mode":
+		// Bypass is never a default: it is for one session, chosen with
+		// Shift+Tab or /mode bypass.
 		m.pick = &picker{title: "Default mode", items: []pickItem{
 			{"Ask", "reads freely; asks before every edit and any command that can change something", "ask"}, {"Auto", "asks only before deleting, pushing, stopping, system changes", "auto"},
-			{"Bypass", "this session only; commands and edits run unasked", "bypass"},
-		}, onPick: func(it pickItem) tea.Cmd {
-			// The same as /mode: used now, saved as the default, and
-			// Bypass shows its warning.
+		}, note: "Bypass is for one session at a time: Shift+Tab or /mode bypass.", onPick: func(it pickItem) tea.Cmd {
+			// The same as /mode: used now and saved as the default.
 			s.Mode = it.Value.(string)
 			cmds := []tea.Cmd{m.cmdMode(s.Mode), m.back()}
 			if m.o.SaveMode == nil {
@@ -939,13 +939,12 @@ func (m *model) pickRefused(c tea.Cmd) tea.Cmd {
 	return c
 }
 
-// modeLabel names a saved mode as the screen does: Ask, Auto or Bypass.
+// modeLabel names a saved mode as the screen does: Ask or Auto. Bypass is
+// never a default, so a mode of bypass on file reads as Ask, as a new start
+// loads it.
 func modeLabel(saved string) string {
-	switch strings.ToLower(saved) {
-	case "auto":
+	if strings.EqualFold(strings.TrimSpace(saved), "auto") {
 		return "Auto"
-	case "bypass", "full":
-		return "Bypass"
 	}
 	return "Ask"
 }

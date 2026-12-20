@@ -576,7 +576,7 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 		r := result{cat: CatShell}
 		for _, k := range []string{"redirectstandardoutput", "redirectstandarderror"} {
 			for _, v := range named[k] {
-				r.cat = stricter(r.cat, cl.winWriteCat(v, sc))
+				r.meet(cl.winWriteCat(v, sc))
 			}
 		}
 		return r, true
@@ -585,19 +585,19 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 		r := result{cat: CatShell}
 		for _, m := range named["method"] {
 			if m := strings.ToUpper(m); m != "GET" && m != "HEAD" && m != "OPTIONS" {
-				r.cat = stricter(r.cat, CatLeave)
+				r.meet(CatLeave)
 			}
 		}
 		if len(named["body"]) > 0 || len(named["infile"]) > 0 || len(named["form"]) > 0 {
-			r.cat = stricter(r.cat, CatLeave)
+			r.meet(CatLeave)
 		}
 		for _, f := range named["infile"] {
 			if c, ok, _ := cl.winTarget(f, sc); ok && cl.pe.secret(c) {
-				r.cat = stricter(r.cat, CatSecrets)
+				r.meet(CatSecrets)
 			}
 		}
 		for _, o := range named["outfile"] {
-			r.cat = stricter(r.cat, cl.winWriteCat(o, sc))
+			r.meet(cl.winWriteCat(o, sc))
 		}
 		return r, true
 	case winWrites[base]:
@@ -676,7 +676,7 @@ func (cl *classifier) winDelete(base string, raws []string, sc *scope) result {
 		c, ok, reg := cl.winTarget(t, sc)
 		switch {
 		case reg:
-			r.cat = stricter(r.cat, CatSystem)
+			r.meet(CatSystem)
 			k := strings.TrimRight(strings.ReplaceAll(c, "registry::", ""), "/")
 			if !strings.Contains(strings.TrimPrefix(k, "hkey_"), "/") || strings.Count(k, "/") <= 1 && (strings.HasSuffix(k, "/software") || strings.HasSuffix(k, "/system")) {
 				return result{cat: CatDisaster} // a whole hive, or its software or system key
@@ -724,12 +724,12 @@ func (cl *classifier) winWriteCat(raw string, sc *scope) Category {
 // they write, what links they make, what they move away.
 func (cl *classifier) winWrite(base string, raws []string, sc *scope) result {
 	r := result{cat: CatShell, secrets: true}
-	write := func(t string) { r.cat = stricter(r.cat, cl.winWriteCat(t, sc)) }
+	write := func(t string) { r.meet(cl.winWriteCat(t, sc)) }
 	source := func(t string) {
 		if c, ok, _ := cl.winTarget(t, sc); ok && (cl.pe.secret(c) || cl.pe.holdsSecret(c)) {
-			r.cat = stricter(r.cat, CatSecrets)
+			r.meet(CatSecrets)
 		} else if !ok && rawSecretHint(t) {
-			r.cat = stricter(r.cat, CatSecrets)
+			r.meet(CatSecrets)
 		}
 	}
 	switch base {
@@ -775,11 +775,11 @@ func (cl *classifier) winWrite(base string, raws []string, sc *scope) result {
 				if c, ok, _ := cl.winTarget(pos[1], sc); ok && cl.winCriticalTarget(c) {
 					return result{cat: CatDisaster}
 				}
-				r.cat = stricter(r.cat, CatDelete)
+				r.meet(CatDelete)
 			}
 			if moves {
 				write(pos[0])
-				r.cat = stricter(r.cat, CatDelete)
+				r.meet(CatDelete)
 			}
 		}
 	case "mklink":
@@ -793,12 +793,12 @@ func (cl *classifier) winWrite(base string, raws []string, sc *scope) result {
 		if len(pos) >= 2 {
 			write(pos[0])
 			if c, ok, _ := cl.winTarget(pos[1], sc); !ok {
-				r.cat = stricter(r.cat, CatUnclear)
+				r.meet(CatUnclear)
 			} else {
-				r.cat = stricter(r.cat, cl.linkTarget(arg{val: c, known: true}, sc))
+				r.meet(cl.linkTarget(arg{val: c, known: true}, sc))
 			}
 		} else {
-			r.cat = stricter(r.cat, CatUnclear)
+			r.meet(CatUnclear)
 		}
 	default:
 		pos, named, _ := psArgs(raws, "path", "literalpath", "lp", "pspath", "destination", "destinationpath", "value", "target",
@@ -856,9 +856,9 @@ func (cl *classifier) winWrite(base string, raws []string, sc *scope) result {
 					cl.linked = true
 					for _, v := range append(named["target"], named["value"]...) {
 						if c, ok, _ := cl.winTarget(v, sc); !ok {
-							r.cat = stricter(r.cat, CatUnclear)
+							r.meet(CatUnclear)
 						} else {
-							r.cat = stricter(r.cat, cl.linkTarget(arg{val: c, known: true}, sc))
+							r.meet(cl.linkTarget(arg{val: c, known: true}, sc))
 						}
 					}
 				}

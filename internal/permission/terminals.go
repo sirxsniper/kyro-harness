@@ -136,16 +136,16 @@ func (cl *classifier) tmux(args []arg, cx *cmdCtx) result {
 	if _, given, _ := cl.stdinText(cx); given && optHas(opts, "-C") {
 		return unclear
 	}
-	risk := CatShell
+	risk := result{cat: CatShell}
 	for _, s := range optVals(opts, "-S") {
-		risk = stricter(risk, cl.rm([]arg{{val: "-f", known: true}, s}, cx.sc).cat)
+		risk.merge(cl.rm([]arg{{val: "-f", known: true}, s}, cx.sc))
 	}
 	for _, c := range optVals(opts, "-c") {
 		if strings.Contains(c.val, "#") {
 			return unclear
 		}
 		cl.shellIn(c.val, cx)
-		return result{cat: risk}
+		return risk
 	}
 	if optHas(opts, "-V", "-h") {
 		return result{cat: CatShell, ro: true}
@@ -171,9 +171,9 @@ func (cl *classifier) tmux(args []arg, cx *cmdCtx) result {
 		if r.cat == CatUnclear {
 			return unclear
 		}
-		risk = stricter(risk, r.cat)
+		risk.merge(r)
 	}
-	return result{cat: risk}
+	return risk
 }
 
 // tmuxExpands reports a word holding a tmux format that runs a shell
@@ -492,7 +492,8 @@ words:
 	default:
 		r = result{cat: CatShell}
 	}
-	r.cat, r.ro = stricter(r.cat, risk), false
+	r.meet(risk)
+	r.ro = false
 	return r
 }
 

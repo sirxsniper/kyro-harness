@@ -670,11 +670,19 @@ func run() error {
 			s.SetSubagents(n)
 			s.Save()
 		},
-		SaveMode: func(m permission.Mode) {
-			s.Mode = m.String()
-			s.Save()
-		},
+		SaveMode: func(m permission.Mode) { saveMode(s, m) },
 	})
+}
+
+// saveMode keeps m as the default mode. Bypass is for one session only:
+// choosing it leaves the default, in memory and on file, as the Ask or
+// Auto it was, so /settings never shows Bypass as the default.
+func saveMode(s *config.Settings, m permission.Mode) {
+	if m == permission.Full {
+		return
+	}
+	s.Mode = m.String()
+	s.Save()
 }
 
 // effortFor is the session's reasoning level: the --effort flag, else the

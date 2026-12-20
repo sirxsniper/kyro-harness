@@ -112,7 +112,7 @@ func (WorkflowTool) Schema() map[string]any {
 		"checks":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For start: only short checks the user gave (for /goal, the agreed criteria), else none: the plan's ## Checks are the workflow's. For checks: the whole new list. Each the command alone."},
 		"criteria": map[string]any{"type": "array", "items": schema(nil, map[string]any{"check": map[string]any{"type": "string"}, "proves": map[string]any{"type": "string"}}),
 			"description": "agree, for /goal: each criterion's check (a command that exits 0 only when it holds) and what it proves."},
-		"reason": prop("string", "checks: why a check cannot work as written, never to make failing work pass; agree in Bypass: why these criteria prove the goal; stop: what the user asked, in their words, or \"Blocked: <why>\" when you stop it yourself; never a name."),
+		"reason": prop("string", "checks: why a check cannot work as written, never to make failing work pass; stop: what the user asked, in their words, or \"Blocked: <why>\" when you stop it yourself; never a name."),
 		"phase":  map[string]any{"type": "string", "enum": Phases},
 		"result": prop("string", "What the phase produced (changes, proposals, findings); blocked: what you tried."),
 		"confirmed": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
@@ -197,7 +197,7 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		case "now":
 			return Result{Content: "The user chose to build " + planFile + " now, without a workflow, so no workflow starts for it until their next message: make the changes it lists yourself, with its tests, then run verify with its checks.", Display: "build now, by the user's choice", IsError: true}
 		}
-		if !planApproved(env, p) {
+		if !env.Approvals.Approved(p) {
 			return errResult("%s is not approved as it is now, and a workflow builds only an approved plan: call approve_plan with plan_file %s and `then` set to workflow, and do what its result says.", planFile, planFile)
 		}
 		if goal == "" {
@@ -475,24 +475,6 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	if env.Ask == nil {
 		return errResult("the checks were agreed at the start and change only with the user's approval, which cannot be asked here: stop, and tell the user which check is wrong and why")
 	}
-	if DecidesItself(env) {
-		// Bypass: the model decides in the user's place, never silently:
-		// the change shows as a diff with its reason, goes into the
-		// closing summary and into the list of decisions.
-		plan := planChecksIn(env.Root, wf.PlanFile)
-		s.mu.Lock()
-		s.replaceChecksLocked(env.Root, next, plan)
-		s.Workflow.CheckChanges = append(s.Workflow.CheckChanges, reason+": "+strings.Join(now, " | ")+" → "+strings.Join(next, " | "))
-		s.goalChecksChangedLocked(now, next, s.Workflow.CheckLabels, reason)
-		s.mu.Unlock()
-		s.ResetProof()
-		decided(env, "changed the workflow's checks to "+strings.Join(next, " | "), reason)
-		return Result{
-			Content: fmt.Sprintf("Bypass: you decided to change the checks in the user's place (%s now); the user sees the change and your reason. Change a check only when it cannot work as written, never to make failing work pass. Say so in your closing summary. Verify again.", countText(len(next), "check", "checks")),
-			Display: "checks changed · Bypass · " + firstLine(reason, 80),
-			Diff:    checksDiff(now, next),
-		}
-	}
 	var show strings.Builder
 	show.WriteString("## Now\n")
 	for _, c := range now {
@@ -606,10 +588,7 @@ func stopWorkflow(ctx context.Context, env *Env, args map[string]any) Result {
 			latest = words[len(words)-1]
 		}
 	}
-	if !askedToStop(latest) && DecidesItself(env) {
-		// Bypass: stopping is the model's decision, in the user's place.
-		decided(env, "stopped the workflow in the "+phaseTitle(wf.Phase)+" phase", reason)
-	} else if !askedToStop(latest) {
+	if !askedToStop(latest) {
 		if env.Ask == nil {
 			return errResult("a workflow stops only when the user asks for it, and they have not: carry on with the %s phase", wf.Phase)
 		}
@@ -807,17 +786,9 @@ func heldByPhase(env *Env, path, real string, scratch, linked bool) (Result, boo
 		if lockedCheckFile(env, p) {
 			rel := Rel(env.Root, p)
 			if env.Sub != "" { // a step agent: the checks are not its to change
-				who, switches := "only the user can change it", "the main agent asks the user to switch to the new check"
-				if inBypass(env) {
-					who, switches = "only the main agent can change it, in Bypass", "the main agent decides whether to switch to the new check"
-				}
-				return errResult("%s is a check script the approved plan's checks run, and %s. If it tests the wrong thing, write the corrected check as %s, say in your report which check is wrong and why, and finish the rest of your task: %s.", rel, who, nextCheckName(env.Root, rel), switches), true
+				return errResult("%s is a check script the approved plan's checks run, and only the user can change it. If it tests the wrong thing, write the corrected check as %s, say in your report which check is wrong and why, and finish the rest of your task: the main agent asks the user to switch to the new check.", rel, nextCheckName(env.Root, rel)), true
 			}
-			approves := "the user approves it"
-			if DecidesItself(env) {
-				approves = "in Bypass you decide it, and the user sees it"
-			}
-			return errResult("%s is a check script the approved plan's checks run, and it stays as agreed. Change a check only when it tests the wrong thing, never for a comment or its wording. If it does: write the corrected check as %s, then workflow action checks with the list naming it in place of this one, and the reason (%s).", rel, nextCheckName(env.Root, rel), approves), true
+			return errResult("%s is a check script the approved plan's checks run, and it stays as agreed. Change a check only when it tests the wrong thing, never for a comment or its wording. If it does: write the corrected check as %s, then workflow action checks with the list naming it in place of this one, and the reason (the user approves it).", rel, nextCheckName(env.Root, rel)), true
 		}
 	}
 	if wf == nil || scratch || changePhases[wf.Phase] || IsPlanFile(env.Root, path) {
@@ -838,24 +809,17 @@ func delegated(env *Env) bool {
 }
 
 // hintFor is what the model is told as a phase begins, for who does it.
-// In Bypass the decisions the phase would put to the user are the model's.
+// The decisions a phase puts to the user are asked in every mode.
 func hintFor(env *Env, phase string) string {
-	h := phaseHint[phase]
 	if delegated(env) {
-		if d, ok := delegatedHint[phase]; ok {
-			h = d
+		if h, ok := delegatedHint[phase]; ok {
+			return h
 		}
-	} else if d, ok := soloHint[phase]; ok {
-		h = d
+	} else if h, ok := soloHint[phase]; ok {
+		return h
 	}
-	if phase != "done" && DecidesItself(env) {
-		h += bypassHint
-	}
-	return h
+	return phaseHint[phase]
 }
-
-// bypassHint is added to a phase's hint in Bypass.
-const bypassHint = " Bypass: what this phase would ask the user (a question, a check that cannot work as written, a project check failing on the last commit) is yours to decide in their place: give each decision to ask_user with your decision and why (a change of the checks to workflow action checks, with its reason), so Kyro shows it to the user and keeps it, and carry on."
 
 // handOff is how a delegated step is handed over and taken back.
 const handOff = " Tell the user in one short line who is on it, then end your turn: you stay free to answer them, and Kyro wakes you with the report. While an agent works on a step, change no files yourself; a change the user asks for goes to it (jobs tell with its number and the change: it reads it at its next step; stop and restart it only when its work so far is of no use) or to the fix step. Asked for an update or an ETA, read jobs output for the agent and answer from it (done, doing, next, the ETA and its basis); never guess."

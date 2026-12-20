@@ -192,7 +192,7 @@ func (m *model) doFork(i int) tea.Cmd {
 	}
 	stopped := m.a.Fork(msgs, keep)
 	m.clearConversation()
-	if h := historyBlock(m.a.Messages(), m.textCalls()); h != nil {
+	if h := m.reopenedHistory(); h != nil {
 		m.printed = append(m.printed, h)
 	}
 	text := "Forked into a new session with the whole conversation. The original is kept: /resume opens it."

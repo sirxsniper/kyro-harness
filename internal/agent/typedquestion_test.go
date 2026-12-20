@@ -40,7 +40,8 @@ func TestAsksInReply(t *testing.T) {
 // calls that only look run as usual, and every other call of the reply is
 // put to the user, saying why; it runs on yes and is declined on no. A
 // <next> suggestion after the question does not hide it. Where no one can
-// answer, and in Bypass, where the model decides, the calls run unasked.
+// answer, the calls run unasked; in Bypass too, as that approval is a tool
+// prompt, and there each counts as unasked.
 func TestQuestionInTheReplyAsksBeforeOtherCalls(t *testing.T) {
 	write := call("write_file", map[string]string{"file_path": "x.txt", "content": "x"})
 	read := call("read_file", map[string]string{"file_path": "notes.txt"})
@@ -77,6 +78,9 @@ func TestQuestionInTheReplyAsksBeforeOtherCalls(t *testing.T) {
 		if c.mode == permission.Full {
 			if err != nil || len(ui.asked) != 0 {
 				t.Fatalf("headless %v: the call runs unasked: %v, asked %d", c.headless, err, len(ui.asked))
+			}
+			if n := a.UnaskedCalls(); n != 1 && !c.headless {
+				t.Fatalf("%d unasked", n)
 			}
 			continue
 		}
@@ -154,13 +158,13 @@ func TestSubagentQuestionInTheReplyRuns(t *testing.T) {
 // Under an active goal, a turn whose reply ends on a question stops the
 // goal loop until the user's next message: the goal stays active, no turn
 // starts for it (not after background work ends either), and the user's
-// answer carries it on. Where no one can answer, and in Bypass, where the
-// model decides and nothing waits for the user, the goal goes on.
+// answer carries it on, in Bypass as in Auto. Where no one can answer, the
+// goal goes on.
 func TestGoalWaitsForTheAnswerToItsQuestion(t *testing.T) {
 	for _, c := range []struct {
 		mode     permission.Mode
 		headless bool
-	}{{permission.Auto, false}, {permission.Full, true}, {permission.Full, false}} {
+	}{{permission.Auto, false}, {permission.Full, true}, {permission.Full, false}, {permission.Auto, true}} {
 		s := &weekServer{replies: []weekReply{{text: "Which colour should the button be?"}, {text: "I made it blue."}}}
 		a, _ := newTestAgent(t, s.serve(t).URL, c.mode, &decisionUI{}, c.headless)
 		setGoalOn(a, "false")
@@ -168,14 +172,14 @@ func TestGoalWaitsForTheAnswerToItsQuestion(t *testing.T) {
 		if err := a.Run(context.Background(), "go on"); err != nil {
 			t.Fatal(err)
 		}
-		if c.mode == permission.Full {
+		if c.headless {
 			if n := continued(s.requests); n != 1 || a.asked.Load() {
-				t.Fatalf("headless %v: the goal goes on: continuations %d", c.headless, n)
+				t.Fatalf("%v headless: the goal goes on: continuations %d", c.mode, n)
 			}
 			continue
 		}
 		if n := continued(s.requests); n != 0 || !a.asked.Load() {
-			t.Fatalf("a turn started before the answer: %d", n)
+			t.Fatalf("%v: a turn started before the answer: %d", c.mode, n)
 		}
 		if g := a.State().GoalSnapshot(); g.Status != "active" {
 			t.Fatalf("the goal waits, active: %+v", g)
