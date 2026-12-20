@@ -651,6 +651,10 @@ func pastedImages(root, s string) []string {
 				return nil
 			}
 			w = u.Path
+			// file:///C:/Users/me/a.png is C:/Users/me/a.png on Windows.
+			if runtime.GOOS == "windows" && len(w) > 2 && w[0] == '/' && w[2] == ':' {
+				w = w[1:]
+			}
 		}
 		if imageMIME(w) == "" {
 			return nil

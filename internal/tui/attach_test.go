@@ -9,8 +9,10 @@ import (
 	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -241,12 +243,23 @@ func TestSplitPastedAndPastedImages(t *testing.T) {
 	a := write(t, root, "My Shot.png", "x", 0)
 	b := write(t, root, "pics/b.JPG", "x", 0)
 	write(t, root, "notes.txt", "x", 0)
+	// A dropped path with a space as the terminal writes it: \ before the
+	// space, or in double quotes on Windows, where \ parts the folders.
 	esc := strings.ReplaceAll(a, " ", `\ `)
+	if runtime.GOOS == "windows" {
+		esc = `"` + a + `"`
+	}
 	if got := pastedImages(root, esc+" '"+b+"'\n"); len(got) != 2 || got[0] != a || got[1] != b {
 		t.Fatalf("two dropped pictures: %q", got)
 	}
-	if got := pastedImages(root, "file://"+strings.ReplaceAll(a, " ", "%20")); len(got) != 1 || got[0] != a {
-		t.Fatalf("file URL: %q", got)
+	// file:///home/me/My%20Shot.png, and file:///C:/Users/me/My%20Shot.png
+	// on Windows.
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(a)}
+	if !strings.HasPrefix(u.Path, "/") {
+		u.Path = "/" + u.Path
+	}
+	if got := pastedImages(root, u.String()); len(got) != 1 || got[0] != a {
+		t.Fatalf("file URL %s: %q", u.String(), got)
 	}
 	if got := pastedImages(root, "pics/b.JPG"); len(got) != 1 {
 		t.Fatalf("relative path: %q", got)
