@@ -168,6 +168,16 @@ func (a *Agent) subagentsNote() string {
 	return ""
 }
 
+// forgetSubagentsNote has the next turn tell the model of the subagents
+// again (subagentsNote), as at a conversation's first: what it was told
+// went with the conversation (a new one, one reopened, a compaction's
+// summary).
+func (a *Agent) forgetSubagentsNote() {
+	a.helperMu.Lock()
+	a.helpersTold = 0
+	a.helperMu.Unlock()
+}
+
 // freshSystem lets the newest system prompt take over: the conversation is
 // starting again (a compaction or a new conversation), so nothing cached is
 // lost. Call with a.mu held.

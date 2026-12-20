@@ -111,7 +111,8 @@ func checkRows(t *testing.T, box string, want []string) {
 	}
 }
 
-// At 80 columns every description goes on its own row under its model.
+// At 80 columns every description goes on its own row under its model, cut
+// at a word in a window too short for two rows each.
 func TestModelRowsConsole80(t *testing.T) {
 	m := rowsScreen(t, 80, 24)
 	box := openModels(t, m)
@@ -130,7 +131,7 @@ func TestModelRowsConsole80(t *testing.T) {
 		"    Lyra              1M  tools  1 subagent",
 		"    Fast coder: writing and fixing code and agent work, quick replies…",
 		"",
-		"  ● loaded now · picking another model loads it in place of Velo",
+		"  ● loaded · picking another model unloads Velo",
 		"",
 		"↑↓ choose · enter select · esc close",
 		"",
@@ -171,11 +172,163 @@ func TestModelRowsConsole160(t *testing.T) {
 		"    Kryo              1M  tools  no subagents   The smartest and the slowest: hard problems, tricky bugs and deep reasoning when speed does not matter.",
 		"    Lyra              1M  tools  1 subagent     Fast coder: writing and fixing code and agent work, quick replies, reads pictures.",
 		"",
-		"  ● loaded now · picking another model loads it in place of Velo",
+		"  ● loaded · picking another model unloads Velo",
 		"",
 		"↑↓ choose · enter select · esc close",
 		"",
 	})
+}
+
+// In a window with room for them, the descriptions under the rows take two
+// rows each and are read whole; the legend keeps to one row.
+func TestModelRowsConsole80Tall(t *testing.T) {
+	checkRows(t, openModels(t, rowsScreen(t, 80, 30)), []string{
+		"",
+		"Choose a model",
+		"",
+		"❯ ● Velo  current     1M  tools  3 subagents",
+		"    Quickest for everyday questions, drafts and chat; runs 4 chats at",
+		"    once.",
+		"    Kyro            256K  tools  1 subagent",
+		"    Daily all-rounder: code, web design from screenshots, research with",
+		"    search; 2 chats with 256K each.",
+		"    Nova              1M  tools  no subagents",
+		"    Long reader: up to 1M tokens in one chat for whole codebases and",
+		"    long documents, careful answers, reads pictures.",
+		"    Kryo              1M  tools  no subagents",
+		"    The smartest and the slowest: hard problems, tricky bugs and deep",
+		"    reasoning when speed does not matter.",
+		"    Lyra              1M  tools  1 subagent",
+		"    Fast coder: writing and fixing code and agent work, quick replies,",
+		"    reads pictures.",
+		"",
+		"  ● loaded · picking another model unloads Velo",
+		"",
+		"↑↓ choose · enter select · esc close",
+		"",
+	})
+}
+
+// Where the descriptions go is decided once for the whole list: one that
+// would fit beside its row goes under it when the others do (another
+// server's short one), and they go under rather than be cut to the room
+// left beside the figures (100 columns), with one cut at most where they
+// stay beside (160).
+func TestModelRowsOneLayout(t *testing.T) {
+	small := ModelChoice{Provider: "lab", Info: provider.ModelInfo{ID: "small", Context: 32_768, Description: "Tiny model."}}
+	rows := pickRows(openModels(t, rowsScreen(t, 80, 40, small)))
+	all := strings.Join(rows, "\n")
+	if !strings.Contains(all, "\n    small            32K\n    Tiny model.\n") {
+		t.Fatalf("the short one:\n%s", all)
+	}
+	for _, w := range []int{100, 120, 140} {
+		rows := pickRows(openModels(t, rowsScreen(t, w, 40)))
+		for _, r := range rows {
+			if strings.Contains(r, "subagent") && strings.Contains(r, ". ") || strings.Contains(r, "…") {
+				t.Fatalf("%d: %q\n%s", w, r, strings.Join(rows, "\n"))
+			}
+		}
+		if !strings.Contains(strings.Join(rows, "\n"), "\n    Quickest for everyday questions, drafts and chat; runs 4 chats at once.\n") {
+			t.Fatalf("%d: Velo's not whole on its row:\n%s", w, strings.Join(rows, "\n"))
+		}
+	}
+	cut := 0
+	for _, r := range pickRows(openModels(t, rowsScreen(t, 160, 45))) {
+		if strings.HasSuffix(r, "…") {
+			cut++
+		}
+	}
+	if cut != 1 {
+		t.Fatalf("160: %d cut", cut)
+	}
+}
+
+// With no mark column (a server that says nothing of what is loaded) the
+// description under a row starts where its name does.
+func TestModelRowsNoMarkLinesUp(t *testing.T) {
+	m := memoryModel(t)
+	m.Update(teaSize(80, 40))
+	m.o.ListModels = func(context.Context) []ModelChoice {
+		return []ModelChoice{
+			{Provider: "lab", Info: provider.ModelInfo{ID: "qwen3.8-27b-instruct-q4", Context: 262_144, ToolsNative: true, Description: "A local coder for the everyday work of this repository, quick and steady, reads no pictures."}},
+		}
+	}
+	rows := pickRows(openModels(t, m))
+	if !strings.HasPrefix(rows[3], "❯ qwen3.8-27b-instruct-q4") || !strings.HasPrefix(rows[4], "  A local coder") {
+		t.Fatalf("rows:\n%s", strings.Join(rows, "\n"))
+	}
+}
+
+// The vision model's list says nothing of subagents, which it starts none
+// of.
+func TestVisionPickerHasNoSubagents(t *testing.T) {
+	m := rowsScreen(t, 120, 40)
+	m.Update(m.cmdModel("vision")())
+	if m.pick == nil {
+		t.Fatal("no picker")
+	}
+	box := ansi.Strip(m.viewPicker())
+	if strings.Contains(box, "subagent") || !strings.Contains(box, "Velo     1M  tools") {
+		t.Fatalf("box:\n%s", box)
+	}
+}
+
+// The legend under the list keeps to one row in a window of 60 columns.
+func TestModelLegendOneRow(t *testing.T) {
+	for _, w := range []int{60, 72} {
+		rows := pickRows(openModels(t, rowsScreen(t, w, 40)))
+		n := 0
+		for _, r := range rows {
+			if strings.Contains(r, "loaded") || strings.Contains(r, "unloads") {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("%d: the legend takes %d rows:\n%s", w, n, strings.Join(rows, "\n"))
+		}
+	}
+}
+
+// A /model row says the subagents that would run with it picked: none
+// beside a subagent model of another server that /agents turned off, the
+// helpers' own number beside a subagent model of the console, and the
+// model in use what /agents says.
+func TestModelRowsFollowTheHelpers(t *testing.T) {
+	row := func(m *model, name string) string {
+		t.Helper()
+		for i, it := range m.pick.items {
+			if it.Label == name {
+				return m.pick.cells[i].Cols[colSubagents]
+			}
+		}
+		t.Fatalf("no %s", name)
+		return ""
+	}
+	m := rowsScreen(t, 120, 40)
+	m.a.SetSubagent("lab/m", &agent.Model{Provider: "lab", Info: provider.ModelInfo{ID: "m"}}, nil)
+	m.a.SetSubagents(0)
+	m.Update(m.cmdModel("")())
+	if got := row(m, "Velo") + "," + row(m, "Kyro"); got != "no subagents,no subagents" || m.a.HelpersAtOnce() != 0 {
+		t.Fatalf("helpers on lab, off: %s", got)
+	}
+	m = rowsScreen(t, 120, 40)
+	ms, err := m.a.Model().Client.Models(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mi := range ms {
+		if mi.ID == "nova" {
+			nova := agent.Model{Provider: "kyro", Client: m.a.Model().Client, Info: mi}
+			m.a.SetSubagent("kyro/nova", &nova, nil)
+		}
+	}
+	m.Update(m.cmdModel("")())
+	if got := row(m, "Velo") + "," + row(m, "Kyro") + "," + row(m, "Nova"); got != "1 subagent,1 subagent,no subagents" {
+		t.Fatalf("helpers on Nova: %s", got)
+	}
+	if n, _, _ := m.a.SubagentsFixed(); n != 1 {
+		t.Fatalf("/agents says %d", n)
+	}
 }
 
 // A narrow window drops whole columns: tools first, then the subagents,
@@ -208,7 +361,7 @@ func TestModelRowsDropColumns(t *testing.T) {
 	c := ModelChoice{Provider: "kyro", Console: true, Info: provider.ModelInfo{ID: "x", Name: "A model with a very long name indeed", Context: 1 << 20, ToolsNative: true, Chats: 2}}
 	m := rowsScreen(t, 40, 40)
 	p := m.modelPick("Choose a model", []ModelChoice{c}, nil)
-	line, _ := p.colRows(32)(0)
+	line, _ := p.colRows(32, false)(0)
 	if got := ansi.Strip(line); got != "A model with a very long name ind…" {
 		t.Fatalf("long name: %q", got)
 	}
@@ -274,13 +427,13 @@ func TestModelRowsOtherServer(t *testing.T) {
 		want         string
 	}{{-1, 4, "3 subagents"}, {2, 4, "2 subagents"}, {0, 4, "no subagents"}, {-1, 0, ""}, {3, 0, "3 subagents"}, {-1, 1, "1 subagent"}} {
 		m.a.SetSubagents(k.limit)
-		if got := m.modelFigures(choice(k.chats))[colSubagents]; got != k.want {
+		if got := m.modelFigures(choice(k.chats), false)[colSubagents]; got != k.want {
 			t.Errorf("limit %d, %d chats: %q, want %q", k.limit, k.chats, got, k.want)
 		}
 	}
 	// A member of a console: no subagents.
 	m.a.SetSubagents(8)
-	if got := m.modelFigures(ModelChoice{Provider: "kyro", Console: true, Member: true, Info: provider.ModelInfo{ID: "velo", Chats: 4}})[colSubagents]; got != "no subagents" {
+	if got := m.modelFigures(ModelChoice{Provider: "kyro", Console: true, Member: true, Info: provider.ModelInfo{ID: "velo", Chats: 4}}, false)[colSubagents]; got != "no subagents" {
 		t.Fatalf("member: %q", got)
 	}
 }
@@ -293,8 +446,8 @@ func TestSubagentPickerRows(t *testing.T) {
 		t.Fatal("no picker")
 	}
 	rows := pickRows(ansi.Strip(m.viewPicker()))
-	if !strings.HasPrefix(rows[3], "❯   Same as main") || !strings.Contains(rows[3], "subagents use the main model") {
-		t.Fatalf("first row %q", rows[3])
+	if !strings.HasPrefix(rows[3], "❯   Same as main") || !strings.Contains(rows[4], "subagents use the main model") {
+		t.Fatalf("first row %q %q", rows[3], rows[4])
 	}
 	if !strings.Contains(strings.Join(rows, "\n"), "  ● Velo                      1M  tools  3 subagents") {
 		t.Fatalf("rows:\n%s", strings.Join(rows, "\n"))

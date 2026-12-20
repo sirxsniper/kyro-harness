@@ -361,6 +361,12 @@ func (m *model) modelPicker(args string, fromSettings bool) tea.Cmd {
 			}
 		}
 		p := m.modelPick(title, choices, inUse)
+		if vision {
+			// The vision model starts no subagents: their column goes.
+			for i := range p.cells {
+				p.cells[i].Cols[colSubagents] = ""
+			}
+		}
 		p.onPick = func(it pickItem) tea.Cmd {
 			c := it.Value.(ModelChoice)
 			switch {

@@ -142,8 +142,74 @@ func TestRemoveOtherServerAtOnce(t *testing.T) {
 	if config.KeyStored("lab") || !config.KeyStored("exa") || !signin.SignedIn("kyro") {
 		t.Fatalf("keys: %q", config.FileKeyNames())
 	}
-	if !strings.Contains(strings.Join(printedText(m), "\n"), "Removed lab: its sign-in ended and its key was deleted.") {
+	if !strings.Contains(strings.Join(printedText(m), "\n"), "Removed lab: its key was deleted.") {
 		t.Fatalf("the line: %q", printedText(m))
+	}
+}
+
+// The line says what was done and no more: a server with no sign-in and
+// no key is just removed.
+func TestRemoveSaysWhatWasDone(t *testing.T) {
+	m, _ := removeModel(t, "exa")
+	m.o.Settings.Providers = append(m.o.Settings.Providers, config.Provider{Name: "lan", Kind: "openai", BaseURL: "http://10.0.0.21:8080/v1"})
+	runConnect(m, pickRemove(t, m, "lan"))
+	said := strings.Join(printedText(m), "\n")
+	if !strings.Contains(said, "Removed lan.") || strings.Contains(said, "sign-in") || strings.Contains(said, "key") {
+		t.Fatalf("the line: %q", printedText(m))
+	}
+}
+
+// A vision model the session picked by itself (the main model cannot see)
+// on the server removed is asked about first and let go; so is a subagent
+// model given with --sub-model and no server.
+func TestRemoveServerOfAPickedVisionModel(t *testing.T) {
+	m, _ := removeModel(t, "lab")
+	m.o.Settings.Providers = append(m.o.Settings.Providers, config.Provider{Name: "lab", Kind: "openai", BaseURL: "http://10.0.0.20:8080/v1", KeyName: "lab"})
+	m.a.SetVisionModel(&agent.Model{Provider: "lab", Info: provider.ModelInfo{ID: "seer", Vision: true}})
+	m.a.SetSubagent("seer", &agent.Model{Provider: "lab", Info: provider.ModelInfo{ID: "seer"}}, nil)
+	helped := make(chan string, 1)
+	m.o.Helpers = func(mm agent.Model) { helped <- mm.Info.ID }
+	cmd := pickRemove(t, m, "lab")
+	if m.pick == nil || !strings.Contains(m.pick.title, "seer, the subagent model, is on it") {
+		t.Fatalf("not asked: %+v", m.pick)
+	}
+	runConnect(m, cmd)
+	runConnect(m, m.pick.onPick(m.pick.items[0]))
+	if v := m.a.VisionModel(); v != nil {
+		t.Fatalf("pictures still go to %s/%s", v.Provider, v.Info.ID)
+	}
+	if s := m.a.SubagentModel(); s != nil || m.a.SubagentRef() != "" {
+		t.Fatalf("subagents still on %v %q", s, m.a.SubagentRef())
+	}
+	select {
+	case id := <-helped:
+		if id != "velo" {
+			t.Fatalf("helpers found again for %s", id)
+		}
+	default:
+		t.Fatal("the helpers were not found again for the model in use")
+	}
+	// The vision model alone is asked about too.
+	m, _ = removeModel(t, "lab")
+	m.o.Settings.Providers = append(m.o.Settings.Providers, config.Provider{Name: "lab", Kind: "openai", BaseURL: "http://10.0.0.20:8080/v1", KeyName: "lab"})
+	m.a.SetVisionModel(&agent.Model{Provider: "lab", Info: provider.ModelInfo{ID: "seer", Name: "Seer", Vision: true}})
+	pickRemove(t, m, "lab")
+	if m.pick == nil || m.pick.title != "Remove lab? Seer, the vision model, is on it: pictures go to the main model." || m.pick.items[0].Detail != "its key is deleted" {
+		t.Fatalf("not asked: %+v", m.pick)
+	}
+}
+
+// While the session still connects its model, nothing is removed: the
+// connection could land on the server being removed.
+func TestRemoveWhileConnectingWaits(t *testing.T) {
+	m, _ := removeModel(t, "kyro")
+	m.connecting = true
+	runConnect(m, pickRemove(t, m, "kyro"))
+	if len(m.o.Settings.Providers) != 1 || !config.KeyStored("kyro") || !signin.SignedIn("kyro") {
+		t.Fatal("removed while connecting")
+	}
+	if !strings.Contains(strings.Join(printedText(m), "\n"), "Wait for Kyro to finish connecting first.") {
+		t.Fatalf("not said: %q", printedText(m))
 	}
 }
 

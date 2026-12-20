@@ -134,15 +134,28 @@ func TestConsoleSubagentsFollowChats(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The shared pool filled: Velo runs 3 at once, so 2 subagents.
-	sc.note.Store(true)
-	if err := a.Run(context.Background(), "hello"); err != nil {
-		t.Fatal(err)
+	// The shared pool filled: Velo runs 3 at once, so 2 subagents, and the
+	// words give the number that applies; each time it fills again, one
+	// fewer, down to none.
+	for _, k := range []struct {
+		n   int
+		why string
+	}{
+		{2, "Velo runs 4 chats on the Kyro console: 1 for this conversation, 2 for subagents since the shared pool filled"},
+		{1, "Velo runs 4 chats on the Kyro console: 1 for this conversation, 1 for a subagent since the shared pool filled"},
+		{0, "Velo runs 4 chats on the Kyro console, only 1 at once since the shared pool filled, and this conversation uses it"},
+	} {
+		sc.note.Store(true)
+		if err := a.Run(context.Background(), "hello"); err != nil {
+			t.Fatal(err)
+		}
+		sc.note.Store(false)
+		if n, why, _ := a.SubagentsFixed(); n != k.n || why != k.why {
+			t.Fatalf("after the pool filled: %d %q, want %d %q", n, why, k.n, k.why)
+		}
 	}
-	sc.note.Store(false)
-	n, why, _ := a.SubagentsFixed()
-	if n != 2 || why != "Velo runs 4 chats on the Kyro console: 1 for this conversation, 3 for subagents, at most 3 at once since the shared pool filled" {
-		t.Fatalf("after the pool filled: %d %q", n, why)
+	if note := a.takeSystemNote(); !strings.Contains(note, "[Kyro] No subagents in this conversation: Velo runs 4 chats on the Kyro console, only 1 at once since the shared pool filled, and this conversation uses it.") {
+		t.Fatalf("the model is told: %q", note)
 	}
 }
 
@@ -256,4 +269,45 @@ func TestSubagentsNoteToldOnce(t *testing.T) {
 	if note := v.takeSystemNote(); strings.Contains(note, "ubagent") {
 		t.Fatalf("a model with subagents says nothing at the start: %q", note)
 	}
+}
+
+// What the model was told of the subagents goes with the conversation: a
+// new one (/clear), one reopened and a compaction's summary each start
+// with the note again.
+func TestSubagentsNoteAfterAFreshStart(t *testing.T) {
+	sc, c := newSubConsole(t)
+	sc.loaded.Store("nova")
+	a := subAgentOn(t, c, "nova", &recUI{})
+	want := "[Kyro] No subagents in this conversation: Nova runs one chat at a time on the Kyro console"
+	told := func(what string) {
+		t.Helper()
+		if note := a.takeSystemNote(); !strings.Contains(note, want) {
+			t.Fatalf("%s: %q", what, note)
+		}
+		if again := a.takeSystemNote(); strings.Contains(again, "ubagent") {
+			t.Fatalf("%s, said again: %q", what, again)
+		}
+	}
+	told("the first turn")
+	a.Reset()
+	told("after /clear")
+	a.LoadMessages([]provider.Message{{Role: "user", Content: "hello"}, {Role: "assistant", Content: "Done."}})
+	told("a conversation reopened")
+	ctx := context.Background()
+	for _, p := range []string{"hello", "and again"} {
+		if err := a.Run(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if note := a.takeSystemNote(); strings.Contains(note, "ubagent") {
+		t.Fatalf("said within the conversation: %q", note)
+	}
+	before := len(a.Messages())
+	if err := a.Compact(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Messages()) >= before {
+		t.Fatalf("not compacted: %d messages, %d before", len(a.Messages()), before)
+	}
+	told("after a compaction")
 }

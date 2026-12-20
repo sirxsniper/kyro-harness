@@ -22,6 +22,16 @@ func TestMain(m *testing.M) {
 	// output is, and its opening plays only where a test looks at it.
 	motionProfile = func() termenv.Profile { return termenv.TrueColor }
 	openingPlays = false
+	// Nor do the settings of the person running them still it or change
+	// its glyphs: no reduced motion, no dumb terminal (an ssh command has
+	// one), the full glyphs, and the console's font never read (Windows'
+	// own console host). A test of those sets them itself.
+	os.Unsetenv("KYRO_REDUCE_MOTION")
+	os.Unsetenv("KYRO_GLYPHS")
+	if os.Getenv("TERM") == "dumb" {
+		os.Setenv("TERM", "xterm-256color")
+	}
+	fontOnce.Do(func() {})
 	signalCaps = func() termCaps { return termCaps{} }
 	os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")

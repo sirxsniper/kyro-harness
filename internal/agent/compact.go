@@ -324,6 +324,7 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 	a.freshSystemLocked() // the server reads everything afresh anyway
 	a.nestedSeen = nil    // a folder's instructions may be in the summarised part
 	a.mu.Unlock()
+	a.forgetSubagentsNote()
 	if a.sub == "" { // a subagent's conversation is not the session's
 		a.cfg.Log.Reset(newMsgs)
 	}

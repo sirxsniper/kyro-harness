@@ -610,11 +610,14 @@ func (m *model) headerAt(w int, s logoState, t int) string {
 		mode = bypassWord(modeName)
 	}
 	info := []string{sBold.Render("Kyro Code") + "  " + sDim.Render(m.o.Version), modelLine, shown + sDim.Render(" · ") + mode}
-	tips := sDim.Render("/ commands · @ files · ! shell · shift+tab mode · esc stop · esc esc rewind")
+	// The hints keep to the window's width, whole ones only, so the line
+	// never wraps: the opening draws the banner in the live area and hands
+	// it over printed, and both must take the same rows.
+	tips := []string{"/ commands", "@ files", "! shell", "shift+tab mode", "esc stop", "esc esc rewind"}
 	if m.o.Resumed {
-		tips = sDim.Render("Reopened the last session · ") + tips
+		tips = append([]string{"Reopened the last session"}, tips...)
 	}
-	return "\n" + BannerAt(info, w, s, t) + "\n\n  " + tips + "\n"
+	return "\n" + BannerAt(info, w, s, t) + "\n\n  " + sDim.Render(joinFit(tips, " · ", w-2)) + "\n"
 }
 
 // Update takes in a message. A step of the message box's border has its

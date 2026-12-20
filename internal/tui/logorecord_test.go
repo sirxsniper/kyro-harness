@@ -98,7 +98,7 @@ func TestRecordLogoFrames(t *testing.T) {
 	openingPlays = false
 	// The full window (the default), then the classic screen with the
 	// header it printed above the view.
-	for _, sz := range [][2]int{{80, 24}, {160, 45}} {
+	for _, sz := range [][2]int{{80, 30}, {160, 45}} {
 		for _, full := range []bool{true, false} {
 			p := rowsScreen(t, sz[0], sz[1])
 			scene := fmt.Sprintf("picker%d", sz[0])

@@ -766,6 +766,7 @@ func (a *Agent) LoadMessages(m []provider.Message) {
 		}
 	}
 	a.mu.Unlock()
+	a.forgetSubagentsNote()
 	a.bg.Forget()
 	a.takeHeld() // what ended belongs to the conversation left
 }
@@ -1085,6 +1086,7 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	ls := a.lastStats
 	a.lastStats = Stats{Model: ls.Model, Provider: ls.Provider, CtxMax: ls.CtxMax}
 	a.mu.Unlock()
+	a.forgetSubagentsNote()
 	a.state = tools.NewState()
 	a.state.SetTokens(a.session.Load)
 	a.env.State = a.state

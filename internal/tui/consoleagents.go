@@ -36,13 +36,15 @@ func consoleAgentsRefused(why string) string {
 
 // consoleAgentsShort is the sidebar's Subagents row on the console: "3 at
 // once · Kyro console", "none · Nova runs one chat", "none · member, one
-// at a time".
+// at a time", "none · shared pool full".
 func consoleAgentsShort(n int, why string) string {
 	switch {
 	case n > 0:
 		return atOnceText(n) + " · Kyro console"
 	case strings.Contains(why, "member"):
 		return "none · member, one at a time"
+	case strings.Contains(why, "shared pool"):
+		return "none · shared pool full"
 	}
 	name, _, _ := strings.Cut(why, " runs ")
 	return "none · " + name + " runs one chat"

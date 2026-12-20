@@ -597,20 +597,78 @@ func TestInlineBannerIntro(t *testing.T) {
 	}
 }
 
+// No row of the work view's head runs past the window, however many runs
+// its counts name.
+func TestWorkViewHeadFits(t *testing.T) {
+	ended := time.Now()
+	var runs []agent.Run
+	for i := 0; i < 45; i++ {
+		r := agent.Run{ID: i + 1, Role: "explorer", Task: "look", Started: ended.Add(-time.Minute)}
+		switch {
+		case i < 12:
+		case i < 42:
+			r.Ended, r.State = ended, "done"
+		case i < 44:
+			r.Ended, r.State = ended, "stopped"
+		default:
+			r.Ended, r.State = ended, "failed"
+		}
+		runs = append(runs, r)
+	}
+	for _, sz := range [][2]int{{80, 34}, {70, 34}, {60, 34}, {100, 40}} {
+		m := fullModel(t, sz[0], sz[1])
+		m.fr.runs = func() []agent.Run { return runs }
+		m.work = &workView{}
+		rows := strings.Split(m.viewWork(), "\n")
+		if !strings.Contains(ansi.Strip(strings.Join(rows[:4], "\n")), "12 running") {
+			t.Fatalf("%v: no counts\n%s", sz, ansi.Strip(strings.Join(rows[:5], "\n")))
+		}
+		for i, r := range rows[:5] {
+			if w := ansi.StringWidth(r); w > max(sz[0]-1, 60) {
+				t.Fatalf("%v: row %d is %d wide: %q", sz, i, w, ansi.Strip(r))
+			}
+		}
+	}
+}
+
+// The start banner's hints keep to the window's width at any width, so
+// the opening and the header it prints take the same rows.
+func TestBannerHintsFit(t *testing.T) {
+	for _, resumed := range []bool{false, true} {
+		for w := 60; w <= 100; w++ {
+			m := memoryModel(t)
+			m.o.Resumed = resumed
+			m.Update(teaSize(w, 30))
+			rows := strings.Split(ansi.Strip(m.headerAt(w, logoIdle, 0)), "\n")
+			tips := rows[len(rows)-2]
+			if ansi.StringWidth(tips) > w || !strings.HasPrefix(tips, "  / commands") && !strings.HasPrefix(tips, "  Reopened the last session · / commands") {
+				t.Fatalf("%d, resumed %v: %q", w, resumed, tips)
+			}
+		}
+	}
+}
+
 // The work view's head: the logo with the chip in a window of 30 rows and
-// 80 columns or more, else one line; it moves with the turn.
+// 80 columns or more, KYRO alone from 60, else one line; it moves with the
+// turn.
 func TestWorkViewLogoHead(t *testing.T) {
 	for _, sz := range []struct {
 		w, h int
 		four bool
-	}{{100, 30, true}, {100, 29, false}, {79, 40, false}, {120, 40, true}} {
+	}{{100, 30, true}, {100, 29, false}, {79, 40, false}, {59, 40, false}, {120, 40, true}} {
 		m := fullModel(t, sz.w, sz.h)
 		m.work = &workView{}
 		rows := strings.Split(ansi.Strip(m.viewWork()), "\n")
 		if four := strings.Contains(rows[0], "C") && strings.Contains(rows[3], "E") && strings.Contains(rows[0], "WORK"); four != sz.four {
 			t.Fatalf("%dx%d: the head\n%s", sz.w, sz.h, strings.Join(rows[:5], "\n"))
 		}
-		if !sz.four && !strings.HasPrefix(rows[0], " KYRO  WORK  ·  ") {
+		// Below 80 columns the chip gives way first, to KYRO alone, which
+		// gives way to one line below 60 or 30 rows.
+		three := !sz.four && sz.h >= 30 && sz.w >= 60
+		if three && (!strings.HasPrefix(rows[0], " "+strings.Split(logoText(logoIdle, 0), "\n")[0]+"    WORK") || !strings.HasPrefix(rows[3], "─")) {
+			t.Fatalf("%dx%d: no KYRO alone\n%s", sz.w, sz.h, strings.Join(rows[:5], "\n"))
+		}
+		if !sz.four && !three && !strings.HasPrefix(rows[0], " KYRO  WORK  ·  ") {
 			t.Fatalf("%dx%d: %q", sz.w, sz.h, rows[0])
 		}
 		if len(rows) != max(sz.h, 16) {

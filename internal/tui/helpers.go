@@ -130,7 +130,7 @@ func (m *model) subModelPicker() tea.Cmd {
 		defer cancel()
 		choices := o.ListModels(ctx)
 		return funcMsg(func(m *model) tea.Cmd {
-			rows, cells, groups, _ := m.modelItems(choices, nil)
+			rows, cells, groups, _ := m.modelItems(choices, nil, true)
 			items := append([]pickItem{{"Same as main", "subagents use the main model", nil}}, rows...)
 			cells = append([]pickCells{{}}, cells...)
 			shifted := map[int]string{}

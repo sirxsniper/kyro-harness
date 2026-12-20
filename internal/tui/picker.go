@@ -222,7 +222,19 @@ func (m *model) viewPicker() string {
 	// draw is an item's row, as it is drawn after the selection glyph and
 	// its space, and the rows under it (a detail that goes on), each with
 	// the indent it is drawn with after those two cells.
-	draw := p.itemRows(w - 4)
+	// The keys keep to one row of the box when they fit once the arrows
+	// have gone; a picker with more keys of its own wraps them at the
+	// joins, so every key and what Esc does stay whole.
+	keys := []string{"↑↓ choose", "enter select"}
+	for _, k := range p.keys {
+		keys = append(keys, k.key+" "+k.label)
+	}
+	keyRows := wrapKeys(dropHints(append(keys, "esc close"), w-4), w-4)
+	room := m.height - 14 - (len(keyRows) - 1)
+	fits := func(total int) bool { return m.height <= 0 || total <= max(room, 5) }
+	// Details under their rows take two rows each while the whole list
+	// still fits the window, else one, cut at a word.
+	var draw func(i int) (string, []string)
 	rows := func(i int) int {
 		_, more := draw(i)
 		n := 1 + len(more)
@@ -232,22 +244,20 @@ func (m *model) viewPicker() string {
 		return n
 	}
 	total := 0
-	for i := range p.items {
-		total += rows(i)
+	for _, tall := range []bool{true, false} {
+		draw, total = p.itemRows(w-4, tall), 0
+		for i := range p.items {
+			total += rows(i)
+		}
+		if fits(total) {
+			break
+		}
 	}
-	// The keys keep to one row of the box when they fit once the arrows
-	// have gone; a picker with more keys of its own wraps them at the
-	// joins, so every key and what Esc does stay whole.
-	keys := []string{"↑↓ choose", "enter select"}
-	for _, k := range p.keys {
-		keys = append(keys, k.key+" "+k.label)
-	}
-	keyRows := wrapKeys(dropHints(append(keys, "esc close"), w-4), w-4)
 	// A list taller than the screen would push its top into the scrollback,
 	// where it cannot be cleared: show a window around the choice instead.
 	from, to := 0, len(p.items)
-	if room := m.height - 14 - (len(keyRows) - 1); m.height > 0 && total > max(room, 5) && len(p.items) > 0 {
-		room = max(room, 5)
+	if !fits(total) && len(p.items) > 0 {
+		room := max(room, 5)
 		from, to = p.sel, p.sel+1
 		used := rows(p.sel)
 		for grew := true; grew; {
@@ -301,10 +311,11 @@ func (m *model) viewPicker() string {
 // itemRows is how the picker draws each item in room cells (the box's
 // inside): its row after the selection glyph's two cells, and the rows
 // under it. A picker whose items have figure columns or a mark draws them
-// as columns (colRows); any other draws a label column and its detail.
-func (p *picker) itemRows(room int) func(i int) (string, []string) {
+// as columns (colRows, its details on two rows when tall); any other draws
+// a label column and its detail.
+func (p *picker) itemRows(room int, tall bool) func(i int) (string, []string) {
 	if p.columns() {
-		return p.colRows(room)
+		return p.colRows(room, tall)
 	}
 	w := room + 4
 	current := sAccent.Render(p.currentMark())
@@ -400,10 +411,12 @@ func (p *picker) cell(i int) pickCells {
 // detail, dim. Three cells part the label from the figures and the figures
 // from the detail, two the figures. When the figures do not fit, whole
 // columns go in the order colDrop gives (else from the last). In a picker
-// that stacks, a detail with less than 32 cells left on the row that does
-// not fit whole there goes on a row of its own under the label; a detail
-// too long for where it goes is cut at a word.
-func (p *picker) colRows(room int) func(i int) (string, []string) {
+// that stacks, where the details go is decided once for the whole list, so
+// every row looks alike: beside the figures when each fits whole there (one
+// may lose at most a fifth of itself), else each on a row of its own under
+// its label, lined up with it, on two rows when tall (the list still fits
+// the window). A detail too long for where it goes is cut at a word.
+func (p *picker) colRows(room int, tall bool) func(i int) (string, []string) {
 	const sel = 2
 	markW := 0
 	for i := range p.items {
@@ -470,6 +483,23 @@ func (p *picker) colRows(room int) func(i int) (string, []string) {
 		}
 	}
 	used := width()
+	left := room - used - 3     // a detail's room beside the figures
+	under := room - sel - markW // and on a row of its own, under the label
+	beside := !p.stack
+	if p.stack && left >= 8 {
+		beside = true
+		cut := 0
+		for i := range p.items {
+			d := cellWidth(drawableLine(p.items[i].Detail))
+			switch {
+			case d <= left:
+			case cut == 0 && left*5 >= d*4:
+				cut++
+			default:
+				beside = false
+			}
+		}
+	}
 	return func(i int) (string, []string) {
 		it, cl := p.items[i], p.cell(i)
 		var line strings.Builder
@@ -515,19 +545,28 @@ func (p *picker) colRows(room int) func(i int) (string, []string) {
 		if d == "" {
 			return strings.TrimRight(line.String(), " "), nil
 		}
-		left := room - used - 3
-		if !p.stack || left >= 32 || cellWidth(d) <= left {
+		if beside {
 			if left < 8 {
 				return strings.TrimRight(line.String(), " "), nil
 			}
 			return line.String() + "   " + sDim.Render(provider.CutWords(d, left)), nil
 		}
-		// A row of its own, past the selection and the mark.
-		under := room - 4
+		// Rows of its own, past the selection and lined up with the label.
 		if under < 8 {
 			return strings.TrimRight(line.String(), " "), nil
 		}
-		return strings.TrimRight(line.String(), " "), []string{"  " + sDim.Render(provider.CutWords(d, under))}
+		rows := []string{provider.CutWords(d, under)}
+		if tall && cellWidth(d) > under {
+			rows = wrapLine(d, under)
+			if len(rows) > 2 {
+				rows = []string{rows[0], provider.CutWords(strings.Join(rows[1:], " "), under)}
+			}
+		}
+		pad := strings.Repeat(" ", markW)
+		for k, r := range rows {
+			rows[k] = pad + sDim.Render(r)
+		}
+		return strings.TrimRight(line.String(), " "), rows
 	}
 }
 

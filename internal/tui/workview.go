@@ -417,21 +417,28 @@ func (m *model) viewWork() string {
 			counts = append(counts, fmt.Sprintf("%d %s", c.n, c.word))
 		}
 	}
-	// The head: in a window of 30 rows and 80 columns or more the logo with
-	// CODE down its chip beside WORK and the counts, else one line. Both
-	// move as the header's logo does: the band while the turn runs, the
-	// wave when it ends.
+	// The head: in a window of 30 rows the logo beside WORK and the counts,
+	// with CODE down its chip from 80 columns and as KYRO alone from 60
+	// (the chip is the first to give way, as in the header), else one line;
+	// no row runs past the window. Both move as the header's logo does: the
+	// band while the turn runs, the wave when it ends.
 	ls, lt := m.logoNow()
 	var lines []string
-	if m.height >= 30 && m.width >= 80 {
-		logo := logoRows4(ls, lt)
+	var logo []string
+	switch {
+	case m.height >= 30 && m.width >= 80:
+		logo = logoRows4(ls, lt)
+	case m.height >= 30 && m.width >= 60:
+		logo = logoRows(ls, lt)
+	}
+	if logo != nil {
 		beside := []string{sDim.Render("WORK"), sDim.Render(strings.Join(counts, " · ")), "", ""}
 		for i, l := range logo {
 			row := " " + l + "    " + beside[i]
 			if i == 0 {
 				row = spread(row, sFaint.Render("esc back to the conversation "), W)
 			}
-			lines = append(lines, row)
+			lines = append(lines, fit(row, W))
 		}
 	} else {
 		head := " " + logoLine(ls, lt) + "  " + sDim.Render("WORK") + sFaint.Render("  ·  ") +

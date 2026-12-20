@@ -362,21 +362,34 @@ func (a *Agent) SubagentsFixed() (n int, why string, ok bool) {
 	default:
 		n = lim
 	}
+	// Once a shared pool filled, the model runs fewer chats at once than
+	// its card's, and the subagents are what is left of those: the words
+	// give the number that applies.
+	pool := lim < chats && cut != ""
+	subs := func(k int) string {
+		switch k {
+		case 0:
+			return "none for subagents"
+		case 1:
+			return "1 for a subagent"
+		}
+		return fmt.Sprintf("%d for subagents", k)
+	}
 	switch {
+	case withMain && pool && n == 0:
+		why = fmt.Sprintf("%s runs %d chats on the Kyro console, only 1 at once since the shared pool filled, and this conversation uses it", name, chats)
+	case withMain && pool:
+		why = fmt.Sprintf("%s runs %d chats on the Kyro console: 1 for this conversation, %s since the shared pool filled", name, chats, subs(n))
 	case withMain && chats == 1:
 		why = name + " runs one chat at a time on the Kyro console, and this conversation uses it"
 	case withMain:
-		subs := fmt.Sprintf("%d for subagents", chats-1)
-		if chats == 2 {
-			subs = "1 for a subagent"
-		}
-		why = fmt.Sprintf("%s runs %d chats on the Kyro console: 1 for this conversation, %s", name, chats, subs)
+		why = fmt.Sprintf("%s runs %d chats on the Kyro console: 1 for this conversation, %s", name, chats, subs(chats-1))
 	case chats == 1:
 		why = name + " runs one chat at a time on the Kyro console"
 	default:
 		why = fmt.Sprintf("%s runs %d chats on the Kyro console", name, chats)
 	}
-	if lim < chats && cut != "" {
+	if pool && !withMain {
 		why += ", " + cut
 	}
 	return n, why, true

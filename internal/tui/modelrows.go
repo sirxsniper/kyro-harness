@@ -41,32 +41,53 @@ func subagentWords(n int) string {
 }
 
 // rowSubagents is how many subagents would run beside the main
-// conversation with c as the model helpers run on (agent.SubagentsFor):
-// the console's number on a Kyro console; elsewhere the user's limit held
-// to the model's chats, or, with a subagent model of its own set, the
-// number that model gives now. known is false when there is no figure.
-func (m *model) rowSubagents(c ModelChoice) (int, bool) {
+// conversation once c is picked: as the main model (/model), or, asSub, as
+// the model helpers start on (the subagent model's list). For /model: the
+// model in use says what /agents says (the console's number now, a shared
+// pool that filled counted), and with helpers on a model of their own the
+// number is theirs whatever the main one; else the console's number on a
+// Kyro console (agent.SubagentsFor), elsewhere the user's limit held to
+// the model's chats. known is false when there is no figure.
+func (m *model) rowSubagents(c ModelChoice, asSub bool) (int, bool) {
 	limit := -1
 	if m.a != nil {
 		limit = m.a.Subagents()
 	}
+	if asSub {
+		if c.Console {
+			return agent.SubagentsFor(true, c.Member, c.Info.Chats, limit)
+		}
+		if s := m.o.Settings; s != nil && s.SubagentModel.Model != "" && m.a != nil && m.a.HasModel() {
+			return m.a.HelpersAtOnce(), true
+		}
+		return agent.SubagentsFor(false, false, c.Info.Chats, limit)
+	}
+	if m.a != nil && m.a.HasModel() {
+		cur := m.a.Model()
+		if c.Provider == cur.Provider && c.Info.ID == cur.Info.ID {
+			if n, _, ok := m.a.SubagentsFixed(); ok {
+				return n, true
+			}
+		}
+		if ref := m.a.SubagentRef(); ref != "" && ref != c.Provider+"/"+c.Info.ID && ref != c.Info.ID {
+			return m.a.HelpersAtOnce(), true
+		}
+	}
 	if c.Console {
 		return agent.SubagentsFor(true, c.Member, c.Info.Chats, limit)
-	}
-	if s := m.o.Settings; s != nil && s.SubagentModel.Model != "" && m.a != nil && m.a.HasModel() {
-		return m.a.HelpersAtOnce(), true
 	}
 	return agent.SubagentsFor(false, false, c.Info.Chats, limit)
 }
 
 // modelFigures are c's figure cells: its context size, "tools" when it
-// calls tools natively, and its subagents ("" for what is not known).
-func (m *model) modelFigures(c ModelChoice) []string {
+// calls tools natively, and its subagents ("" for what is not known), as
+// the main model or, asSub, as the subagent model (rowSubagents).
+func (m *model) modelFigures(c ModelChoice, asSub bool) []string {
 	cols := []string{provider.ContextSize(c.Info.Context), "", ""}
 	if c.Info.ToolsNative {
 		cols[colTools] = "tools"
 	}
-	if n, ok := m.rowSubagents(c); ok {
+	if n, ok := m.rowSubagents(c, asSub); ok {
 		cols[colSubagents] = subagentWords(n)
 	}
 	return cols
@@ -84,8 +105,9 @@ func servers(choices []ModelChoice) int {
 // modelItems are the rows of a model picker: one per choice, the servers'
 // names as headings only when the list has models of more than one, and
 // the faint note on what picking a model loads, for a server that says
-// which model it has loaded. cur marks the model in use.
-func (m *model) modelItems(choices []ModelChoice, cur func(ModelChoice) bool) (items []pickItem, cells []pickCells, groups map[int]string, note string) {
+// which model it has loaded. cur marks the model in use; asSub: the rows
+// offer the subagent model (modelFigures).
+func (m *model) modelItems(choices []ModelChoice, cur func(ModelChoice) bool, asSub bool) (items []pickItem, cells []pickCells, groups map[int]string, note string) {
 	// Each server's models together, in the order the servers first come.
 	var order []string
 	by := map[string][]ModelChoice{}
@@ -109,7 +131,7 @@ func (m *model) modelItems(choices []ModelChoice, cur func(ModelChoice) bool) (i
 			groups[len(items)] = server
 		}
 		for _, c := range by[server] {
-			cell := pickCells{Cols: m.modelFigures(c)}
+			cell := pickCells{Cols: m.modelFigures(c, asSub)}
 			if marks {
 				cell.Mark = " "
 				if c.Info.LoadReported && c.Info.Loaded {
@@ -133,11 +155,11 @@ func (m *model) modelItems(choices []ModelChoice, cur func(ModelChoice) bool) (i
 	switch {
 	case !marks:
 	case !anyLoaded:
-		note = "Nothing is loaded now · picking a model loads it"
+		note = "Nothing is loaded · picking a model loads it"
 	case curLoaded:
-		note = "● loaded now · picking another model loads it in place of " + curName
+		note = "● loaded · picking another model unloads " + curName
 	default:
-		note = "● loaded now · picking a model that is not loaded loads it in place of " + loaded
+		note = "● loaded · picking one not loaded unloads " + loaded
 	}
 	return items, cells, groups, note
 }
@@ -145,7 +167,7 @@ func (m *model) modelItems(choices []ModelChoice, cur func(ModelChoice) bool) (i
 // modelPick is a picker of model rows, titled title, with the item in use
 // marked "current".
 func (m *model) modelPick(title string, choices []ModelChoice, cur func(ModelChoice) bool) *picker {
-	items, cells, groups, note := m.modelItems(choices, cur)
+	items, cells, groups, note := m.modelItems(choices, cur, false)
 	p := &picker{title: title, items: items, cells: cells, groups: groups, note: note,
 		colRight: []bool{true}, colDrop: modelColDrop, curMark: "  current", stack: true}
 	if cur != nil {
@@ -176,7 +198,7 @@ func (m *model) modelSaid(c ModelChoice, choices []ModelChoice) string {
 		name += " on " + c.Provider
 	}
 	parts := append([]string{name}, c.Info.Figures()...)
-	if n, ok := m.rowSubagents(c); ok {
+	if n, ok := m.rowSubagents(c, false); ok {
 		parts = append(parts, subagentWords(n))
 	}
 	return strings.Join(parts, " · ")
