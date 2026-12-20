@@ -172,7 +172,7 @@ func parseFlags(args []string) (*startFlags, error) {
 			f.command = func() error { return runKill(rest) }
 			return f, nil
 		}
-		if a == "--" || !strings.HasPrefix(a, "-") {
+		if a == "--" {
 			break
 		}
 	}
@@ -445,10 +445,16 @@ func run() (err error) {
 			os.Remove(filepath.Join(bg.RunFolder(runID), "first.txt"))
 		}
 		defer func() {
-			if err != nil {
-				// The starting process prints why from this.
-				bg.WriteEnded(runID, bg.Ended{Why: err.Error(), By: "error", At: time.Now(), Exit: 1, Conversation: f.bgLog})
+			if err == nil {
+				return
 			}
+			// The starting process prints why from this; never over the
+			// folder of a session of the same conversation that runs (a
+			// start that lost the race to it).
+			if e, rerr := bg.Read(runID); rerr == nil && e.PID != os.Getpid() && bg.Live(e) {
+				return
+			}
+			bg.WriteEnded(runID, bg.Ended{Why: err.Error(), By: "error", At: time.Now(), Exit: 1, Conversation: f.bgLog})
 		}()
 	} else if rcHeadless {
 		if plan, err = prepareRemote(f); err != nil {

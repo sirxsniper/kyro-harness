@@ -41,7 +41,95 @@ While it is on, the status bar has a chip:
   connects again by itself, and the page catches up with what it missed
 
 The address stays the same for this session, also after a reconnect, and
-when you open the session again later with `kyro -c`.
+when you open the session again later with `kyro -c` (unless the
+conversation is open elsewhere, when `kyro -c` goes on in a copy, which is a
+new chat; `kyro --rc` says where it is open instead).
+
+## The same chat every time
+
+Every conversation is saved in a file of its own, and its remote id comes
+from that file: the console turns it into the chat's address. So the same
+conversation lands in the same chat every time, whether remote control
+stopped a minute or a week ago: after a dropped connection, a console
+restart, `/remote-control off` and on again, or Kyro Code closed and the
+conversation reopened (`kyro -c`, `/resume`, `kyro --rc`). A Kyro Code that
+starts again sends the conversation when it connects, so the chat shows it
+whole.
+
+- `/new` or `/resume` while remote control is on keeps the chat: the page
+  follows the session, and the new conversation is recorded with that chat,
+  so it comes back there too.
+- A new conversation is a new chat: plain `kyro`, `/new` while remote
+  control is off, `kyro --rc --new`.
+- Only one Kyro Code sends a conversation's chat at once: a second one is
+  refused, and says which process has it.
+
+## In the background
+
+```
+kyro --rc [--bypass] ["task"]   start one here, in the background
+kyro ps                         what runs (and what ended in the last day)
+kyro logs <id> [-f]             what a session did
+kyro stop <id|all>              end one, or all, gracefully
+kyro --kill                     end every other Kyro Code process
+```
+
+`kyro --rc` (`--remote-control`) starts a session with remote control on
+and gives the terminal back once it is connected, with the page's address,
+its QR code and the session id:
+
+```
+  ⌁ Kyro Code runs in the background with remote control on
+  https://kyro.skynest.uk/remote/Q2x8Rk3vT9pLm0aZ1yXw7uBc4dEf6gHi
+
+  Session 3f2a9c · D:\Projects\app · Velo · Bypass
+  Continuing “Fix the login retry” (14 turns) in the same chat as before
+  kyro logs 3f2a9c shows what it does · kyro stop 3f2a9c ends it · kyro ps lists them
+```
+
+- Which conversation: the one remote control last ran in this folder (so
+  restarting it lands in the same chat), else a new one. `--continue`
+  takes the newest conversation here, `--resume <n, id or name>` a given one
+  (`kyro sessions` lists them), `--new` a fresh one.
+- `--bypass` is `--mode bypass`; `--mode ask|auto|bypass` works as for any
+  start. Questions, permission boxes and plans come to the page and wait
+  for its answer.
+- It needs the Kyro account sign-in and a chosen model, and never loads a
+  model. A folder not trusted yet is asked about in the terminal, or
+  trusted with `--trust`.
+- Words after the options are the first message. `--output json` prints
+  one JSON object.
+- Already running for that conversation: it shows the address and starts
+  nothing.
+- `--fg` (`--foreground`) runs the same session in the terminal instead,
+  with what it does on stderr; Ctrl+C ends it. For a service manager:
+  `systemd-run --user kyro --rc --fg --trust`.
+
+The session id is the first 6 characters of the chat's id: the same
+conversation keeps it, so `kyro stop 3f2a9c` then `kyro --rc --resume
+3f2a9c` lands in the same chat. `kyro stop`, `logs` and `--resume` take any
+4 or more of its characters.
+
+What survives what:
+
+- Closing the terminal, or an ssh logout: it keeps running.
+- Signing out of Windows or macOS ends it. On Linux, where systemd-logind
+  ends a user's programs at logout, it ends then too: use
+  `systemd-run --user kyro --rc --fg --trust` there.
+- In a container (`pct exec`, `docker exec`) it keeps running after the
+  exec returns.
+- On Windows, a terminal that ends the programs it started when it closes
+  (some ssh servers, some editors) ends it too; the start says so.
+- Nothing of the conversation is lost either way: it is saved as it goes,
+  and `kyro --rc` in the folder brings it back in the same chat.
+
+`kyro --kill` ends every other Kyro Code process: each is asked to stop
+first (a background session says bye to the console and saves; a screen
+quits as `/exit` does), and ended by force after 10 seconds
+(`--timeout <s>`). It only touches programs it has proved to be Kyro Code
+from the program file itself, never the Kyro engine or anything else named
+kyro, never the Kyro Code whose tool ran it, and never programs a session
+started.
 
 ## What the page shows
 
@@ -97,6 +185,14 @@ chosen the page says so and offers its model menu.
 - `/remote-control off`, or quitting Kyro: the console is told, and the
   page says the session has ended.
 - **End** on the page ends remote control (never Kyro); the terminal says so.
+  A background session ends with it, since nothing else could reach it; it
+  is saved, and `kyro --rc` brings it back in the same chat.
+- `kyro stop <id>` and `kyro --kill` end a background session: it says bye
+  first.
+- `kyro logout` asks the background sessions on that console to stop while
+  the sign-in still works, so they say bye.
+- A background session that has not reached the console for 24 hours ends
+  itself.
 - Signing out (`kyro logout`, Servers and keys › Sign out, or on the
   console) ends remote control at once.
 - 24 hours without activity end it too.
@@ -108,6 +204,9 @@ the chat: a password or key you typed or pasted goes as its `$NAME`. Files
 go to the console over HTTPS with your sign-in and live in its memory only,
 until the remote ends. `~/.kyro/logs/remote.log` notes the connection's
 events (frame types, numbers, close codes), never a token or any text.
+A background session's `~/.kyro/run/<id>/session.log` holds what the page
+shows (secrets kept out the same way), is readable only by you, and is
+deleted 7 days after the session ended.
 
 ## For developers
 

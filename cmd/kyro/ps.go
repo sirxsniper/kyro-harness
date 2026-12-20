@@ -538,7 +538,11 @@ func killReport(w io.Writer, timeout int, scope string) error {
 		printAlone(w, alone)
 		return nil
 	}
-	fmt.Fprintf(w, "  Stopping %s…\n", plural(len(stop), "Kyro Code process"))
+	what := "1 Kyro Code process"
+	if len(stop) > 1 {
+		what = fmt.Sprintf("%d Kyro Code processes", len(stop))
+	}
+	fmt.Fprintf(w, "  Stopping %s…\n", what)
 	for _, t := range stop {
 		if t.Entry != nil && len(t.Entry.Jobs) > 0 {
 			fmt.Fprintf(w, "  %s ends %s it started: %s\n", who(t), plural(len(t.Entry.Jobs), "job"), strings.Join(t.Entry.Jobs, ", "))
@@ -559,7 +563,7 @@ func killReport(w io.Writer, timeout int, scope string) error {
 	}
 	printAlone(w, alone)
 	if failed > 0 {
-		return &exitCode{code: 1, err: fmt.Errorf("%s could not be ended", plural(failed, "Kyro Code process")), reported: true}
+		return &exitCode{code: 1, err: fmt.Errorf("%d Kyro Code processes could not be ended", failed), reported: true}
 	}
 	return nil
 }

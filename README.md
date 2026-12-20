@@ -201,7 +201,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/reload` | Loads skills, plugins, commands, guides, hooks, MCP servers, your own agents, keybindings, the project's notes, memory and permission rules again, and says what changed. The conversation goes on. |
 | `/export` | Saves the conversation as Markdown; `/export html` as a page that opens in any browser, tool calls folded, dark and light. |
 | `/search` | Finds words in this conversation and shows the message again. Each of your messages also carries a prompt mark, so Windows Terminal, iTerm2, WezTerm and kitty jump between them with their own keys. |
-| `/remote-control` | Shares this session with your Kyro console: the page's address and a QR code to open it on your phone, where you see everything the screen shows and do everything its input allows, through the same permission checks. Needs the Kyro account sign-in (`kyro login`), not an API key; `/remote-control off` ends it. See [docs/remote-control.md](docs/remote-control.md). |
+| `/remote-control` | Shares this session with your Kyro console: the page's address and a QR code to open it on your phone, where you see everything the screen shows and do everything its input allows, through the same permission checks. Needs the Kyro account sign-in (`kyro login`), not an API key; `/remote-control off` ends it. `kyro --rc` starts one in the background. See [docs/remote-control.md](docs/remote-control.md). |
 | `/memory` | What Kyro remembers about this project and you: add a memory, change one or delete one. The model sees the change at once. |
 | `/instructions` | Your instructions for every project (`~/.kyro/KYRO.md`) and this project's (`KYRO.md`): add a line, open the file in your editor, or show what Kyro reads. A project's KYRO.md is made the first time you add to it. |
 | `/jobs`, `/mcp`, `/skills`, `/hooks`, `/plugins` | What is loaded and running. `/jobs stop 3` stops one job or agent, `/jobs stop all` every one running. |
@@ -471,9 +471,17 @@ changelog/
 | --- | --- |
 | `kyro` | Starts in the current folder. |
 | `kyro "task"` | Starts with that as the first message. |
-| `kyro -C <folder>` | Starts in another folder. |
+| `kyro -C <folder>`, `--dir <folder>` | Starts in another folder. |
 | `kyro --continue`, `-c` | Reopens the last session here, with its conversation on screen. |
 | `kyro --resume` | Picks an earlier session from a list. |
+| `kyro --resume <n\|id\|name>` | Opens that conversation (`kyro sessions` lists them, with their numbers and ids). |
+| `kyro --rc`, `kyro --remote-control` | Starts a session with remote control on, in the background, and gives the terminal back: it prints the page's address, a QR code and the session id. It goes on with the conversation remote control last ran in this folder, so it comes back in the same chat on the console; `--new` starts a fresh one, `--continue` the newest here, `--resume <n, id or name>` a given one. Needs the Kyro account sign-in and a chosen model; it never loads a model. |
+| `kyro --rc --bypass "task"` | The same in Bypass, starting on that task. `--mode ask\|auto\|bypass` as for any start. |
+| `kyro --rc --fg` | The same session in the terminal instead of the background (for services and containers); Ctrl+C ends it. |
+| `kyro ps` | The sessions running in the background: id, folder, model, mode, since when, the page's address, and the ones ended in the last day with why. `--all` adds every other Kyro Code running. |
+| `kyro logs <id>` | What a session did, line by line; `-f` follows it. |
+| `kyro stop <id\|all>` | Ends one, or all, gracefully: it says bye to the console and the conversation is saved. |
+| `kyro --kill` | Ends every other Kyro Code process: asked first, by force after 10 seconds. Only programs proved to be Kyro Code are touched, never the engine or anything else named kyro, and never programs a session started. |
 | `kyro sessions` | Lists the sessions in this folder. |
 | `kyro -p "task"` | Runs one task without the screen. Add `--output json` for a result to read, or `--output stream-json` for its events as JSON lines while it runs. Exits with 2 when the project's checks fail, 3 when the server refused it for a weekly limit, 4 when a goal it worked on is not met, 5 when the model declined to answer. |
 | `kyro --rpc` | For editors and programs: JSON commands on stdin (`prompt`, `steer`, `abort`, `compact`, `new`, `get_messages`, `get_state`, and answers to `ask` and `permission` events), events on stdout. | With `-c` it goes on with the last session (a session open in another Kyro is not written to by both: it goes on in a copy). Errors come as JSON lines.
@@ -512,6 +520,7 @@ changelog/
 | `~/.kyro/keybindings.json` | Your own keys (`/hotkeys`). |
 | `~/.kyro/keys.json` | API keys, where there is no system key store (Windows, or Linux without `secret-tool`); readable only by you. |
 | `~/.kyro/trusted.json`, `~/.kyro/approvals/` | Trusted folders and approved plans. |
+| `~/.kyro/run/` | Background sessions: one file each while they run, their logs, and the folder's last remote conversation. Every running Kyro Code is listed in `run/procs/`. |
 | `.kyro/plans/`, `.kyro/checks/` | The plans /plan writes, and the check scripts their builds wrote. |
 | `.kyro/bench/`, `~/.kyro/bench/` | Your own `/bench` tests, one Markdown file each. `~/.kyro/bench/` also keeps every run's folder in `runs/` (with its `report.html` and the pictures of its page), its session logs in `logs/`, and `history.jsonl`, a line a run with its score and yours, for the comparison with earlier runs. |
 

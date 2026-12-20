@@ -234,10 +234,22 @@ func samePathName(a, b string) bool {
 func (p *rcPlan) check() error {
 	sessions, _ := bg.Clean()
 	if bg.RemoteHeld(p.remoteID) {
-		if e, ok := bg.Holder(p.remoteID); ok && samePathName(e.Conversation.Log, p.log) {
-			p.already = &e
-			p.runID = e.ID
-			return nil
+		// The holder may be a start still on its way: its entry names the
+		// conversation before its remote control is up.
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			if e, ok := bg.Holder(p.remoteID); ok && samePathName(e.Conversation.Log, p.log) {
+				p.alreadyRunning(e)
+				return nil
+			}
+			if e, ok := bg.HolderOf(p.log); ok && e.Kind == bg.KindRemote {
+				p.alreadyRunning(e)
+				return nil
+			}
+			if _, ok := bg.Holder(p.remoteID); ok || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
 		}
 		return errors.New(tui.RemoteInUse(p.remoteID, "End remote control there first, or --new here."))
 	}
@@ -247,9 +259,8 @@ func (p *rcPlan) check() error {
 			title = "“" + p.title + "”"
 		}
 		if e, ok := bg.HolderOf(p.log); ok {
-			if e.Remote != nil && e.Remote.Session != "" && e.Kind == bg.KindRemote {
-				p.already = &e
-				p.runID = e.ID
+			if e.Kind == bg.KindRemote {
+				p.alreadyRunning(e)
 				return nil
 			}
 			return fmt.Errorf("%s is open in Kyro Code in another window (PID %d, since %s). Turn remote control on there with /rc, or close it and run this again; --new starts a fresh conversation.",
@@ -259,6 +270,22 @@ func (p *rcPlan) check() error {
 	}
 	p.runID = bg.RunID(p.remoteID, bg.RunningIDs(sessions))
 	return nil
+}
+
+// alreadyRunning notes that background session e runs the conversation
+// already; a session still starting is given a few seconds to have its
+// address.
+func (p *rcPlan) alreadyRunning(e bg.Entry) {
+	deadline := time.Now().Add(10 * time.Second)
+	for (e.Remote == nil || e.Remote.URL == "") && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+		next, err := bg.Read(e.ID)
+		if err != nil {
+			break
+		}
+		e = next
+	}
+	p.already, p.runID = &e, e.ID
 }
 
 // makeNew makes the new conversation's file, closed at once so the
@@ -348,29 +375,40 @@ func runRemoteStart(f *startFlags) error {
 		cmd.Wait()
 		close(exited)
 	}()
-	e, state := waitStarted(id, cmd.Process.Pid, exited, 20*time.Second)
+	pid := cmd.Process.Pid
+	e, state := waitStarted(id, pid, exited, 20*time.Second)
 	asJSON := f.output == "json"
+	why := ""
 	switch state {
 	case "connected", "connecting":
 		return printStarted(os.Stdout, plan, e, state == "connected", asJSON)
 	case "error":
 		// The session says why in its entry; it ends by itself.
 		<-waitOr(exited, 3*time.Second)
-		os.RemoveAll(dir)
-		return fmt.Errorf("%s Nothing is left running.", tools.FullStop(e.Error))
-	}
-	// Gone without connecting: why from how it ended, else its output.
-	why := ""
-	if en, err := bg.ReadEnded(id); err == nil {
-		why = en.Why
-	}
-	if why == "" {
-		why = "The background session ended at once."
-		if tail := lastLines(filepath.Join(dir, "output.log"), 12); tail != "" {
-			why += " It printed:\n" + tail
+		why = e.Error
+	default:
+		// Gone without connecting: why from how it ended, else its output.
+		if en, err := bg.ReadEnded(id); err == nil {
+			why = en.Why
+		}
+		if why == "" {
+			why = "The background session ended at once."
+			if tail := lastLines(filepath.Join(dir, "output.log"), 12); tail != "" {
+				why += " It printed:\n" + tail
+			}
 		}
 	}
-	os.RemoveAll(dir)
+	// Another start on the same conversation may have won the race: its
+	// session runs, and this one says so instead.
+	if !plan.isNew {
+		plan.already = nil
+		if plan.check() == nil && plan.already != nil {
+			return printAlready(os.Stdout, plan, f)
+		}
+	}
+	if other, err := bg.Read(id); err != nil || other.PID == pid || !bg.Live(other) {
+		os.RemoveAll(dir)
+	}
 	return fmt.Errorf("%s Nothing is left running.", tools.FullStop(why))
 }
 

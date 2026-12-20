@@ -5,13 +5,17 @@
 # sign-in) is used when there is one, only to lift GitHub's rate limit.
 set -eu
 
-REPO="sirxsniper/kyro-harness"
-KYRO_DIR="${KYRO_HOME:-$HOME/.kyro}"
-BIN_DIR="$KYRO_DIR/bin"
-
 blue() { printf '\033[1;38;2;127;165;255m%s\033[0m' "$1"; }
 ok() { printf '  \033[32m✓\033[0m %-11s \033[2m%s\033[0m\n' "$1" "$2"; }
 fail() { printf '  \033[31m✗\033[0m %s\n' "$1" >&2; exit 1; }
+
+# HOME holds kyro and its PATH line: without it (pct exec, docker exec,
+# cron) nothing is downloaded.
+[ -n "${HOME:-}" ] || fail "HOME is not set: set HOME and run it again. Nothing was installed."
+
+REPO="sirxsniper/kyro-harness"
+KYRO_DIR="${KYRO_HOME:-$HOME/.kyro}"
+BIN_DIR="$KYRO_DIR/bin"
 
 printf '\n  %s\n\n' "$(blue 'Kyro Code installer')"
 
@@ -91,20 +95,24 @@ mv "$tmp/kyro" "$BIN_DIR/kyro"
 ok "Installed" "$BIN_DIR/kyro"
 
 line="export PATH=\"$BIN_DIR:\$PATH\""
-case "${SHELL##*/}" in
+# SHELL is unset under pct exec, docker exec and cron: the plain profile.
+shell_name=$(basename -- "${SHELL:-sh}")
+case "$shell_name" in
   zsh) rc="$HOME/.zshrc" ;;
   bash) if [ "$os" = darwin ]; then rc="$HOME/.bash_profile"; else rc="$HOME/.bashrc"; fi ;;
   fish) rc="$HOME/.config/fish/config.fish"; line="fish_add_path $BIN_DIR" ;;
   *) rc="$HOME/.profile" ;;
 esac
-case ":$PATH:" in
+case ":${PATH:-}:" in
   *":$BIN_DIR:"*) ok "PATH" "already set" ;;
   *)
-    mkdir -p "$(dirname "$rc")"
-    if ! grep -qs "$BIN_DIR" "$rc"; then
-      printf '\n# Kyro Code\n%s\n' "$line" >> "$rc"
+    # kyro is installed whatever happens here: a home that cannot be
+    # written gets the line to add by hand.
+    if { mkdir -p "$(dirname "$rc")" && { grep -qs "$BIN_DIR" "$rc" || printf '\n# Kyro Code\n%s\n' "$line" >> "$rc"; }; } 2>/dev/null; then
+      ok "PATH" "added to ${rc#$HOME/}"
+    else
+      printf '  \033[33m!\033[0m Cannot write %s: add this line to your shell start file yourself:\n\n    %s\n\n' "$rc" "$line"
     fi
-    ok "PATH" "added to ${rc#$HOME/}"
     ;;
 esac
 
@@ -112,10 +120,10 @@ esac
 # it, so a link in a folder already on that PATH makes kyro work there at once.
 # Only a folder you can write to, and never over a kyro that is not this one.
 now=""
-case ":$PATH:" in *":$BIN_DIR:"*) now="$BIN_DIR" ;; esac
+case ":${PATH:-}:" in *":$BIN_DIR:"*) now="$BIN_DIR" ;; esac
 if [ -z "$now" ]; then
   for d in "$HOME/.local/bin" "$HOME/bin" /usr/local/bin /opt/homebrew/bin; do
-    case ":$PATH:" in *":$d:"*) ;; *) continue ;; esac
+    case ":${PATH:-}:" in *":$d:"*) ;; *) continue ;; esac
     [ -d "$d" ] && [ -w "$d" ] || continue
     if [ -e "$d/kyro" ] || [ -L "$d/kyro" ]; then
       [ -L "$d/kyro" ] && [ "$(readlink "$d/kyro")" = "$BIN_DIR/kyro" ] || continue

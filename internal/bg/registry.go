@@ -258,6 +258,14 @@ func Live(e Entry) bool {
 // liveCheck is Live; a variable so tests can fake the process table.
 var liveCheck = Live
 
+// SetLive replaces the check of whether an entry's process runs, for the
+// tests of other packages, and returns what puts it back.
+func SetLive(f func(Entry) bool) (restore func()) {
+	was := liveCheck
+	liveCheck = f
+	return func() { liveCheck = was }
+}
+
 // goneWhy is what a background session that ended without a word left.
 const goneWhy = "Ended without saying why: the process is gone (the computer restarted, or it was ended from outside)."
 
