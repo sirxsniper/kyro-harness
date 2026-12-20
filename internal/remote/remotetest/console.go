@@ -61,6 +61,7 @@ type Console struct {
 	all        []map[string]any
 	noAck      bool
 	failPuts   int
+	bad        []string // why each frame refused as bad_frame was
 }
 
 // Refusal is a scripted handshake refusal.
@@ -277,6 +278,14 @@ func (c *Console) take(conn *remote.Conn, f map[string]any) {
 		return
 	}
 	c.seq = seq
+	if err := checkFrame(f); err != nil {
+		// As the console: the frame is skipped (its seq counts), and Kyro
+		// is told why.
+		c.bad = append(c.bad, err.Error())
+		c.write(conn, map[string]any{"type": "error", "code": "bad_frame", "message": err.Error(), "seq": seq})
+		c.write(conn, map[string]any{"type": "ack", "seq": seq})
+		return
+	}
 	c.apply(f)
 	if t == "bye" {
 		c.write(conn, map[string]any{"type": "ack", "seq": seq})
@@ -286,6 +295,125 @@ func (c *Console) take(conn *remote.Conn, f map[string]any) {
 	if !c.noAck {
 		c.write(conn, map[string]any{"type": "ack", "seq": seq})
 	}
+}
+
+// BadFrames are why each frame the console refused as malformed was.
+func (c *Console) BadFrames() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.bad...)
+}
+
+// checkFrame checks what the console checks of a state frame, and of a
+// snapshot's state, where a mistake of Kyro's makes it refuse the frame:
+// the controls (its frames.py _controls), each option's fields included.
+func checkFrame(f map[string]any) error {
+	st := f
+	if f["type"] == "snapshot" {
+		st, _ = f["state"].(map[string]any)
+	} else if f["type"] != "state" {
+		return nil
+	}
+	if v, ok := st["controls"]; ok {
+		return checkControls(v)
+	}
+	return nil
+}
+
+// checkControls checks the controls as the console does: at most 64, each
+// with a name and a type, a select's options at most 100, each with a
+// value (text, a number, true or false) and its other fields of the right
+// kind: label, description, group and meta text (cut to 200, 500, 100 and
+// 200 characters), loaded and disabled true or false, level a whole number
+// from 0 to 3.
+func checkControls(v any) error {
+	list, ok := v.([]any)
+	if !ok || len(list) > 64 {
+		return fmt.Errorf("controls: a list of at most 64")
+	}
+	seen := map[string]bool{}
+	for i, x := range list {
+		c, ok := x.(map[string]any)
+		if !ok {
+			return fmt.Errorf("controls[%d]: an object", i)
+		}
+		name, _ := c["name"].(string)
+		if !remote.ValidID(name) || seen[name] {
+			return fmt.Errorf("controls[%d].name: %q", i, name)
+		}
+		seen[name] = true
+		switch c["type"] {
+		case "select", "toggle", "number", "text":
+		default:
+			return fmt.Errorf("controls[%d].type: select, toggle, number or text", i)
+		}
+		if val, ok := c["value"]; ok && !scalar(val) {
+			return fmt.Errorf("controls[%d].value: text, a number, true or false", i)
+		}
+		for k, most := range map[string]int{"label": 200, "group": 100, "help": 1000, "placeholder": 200} {
+			if err := line(c, k, most); err != nil {
+				return fmt.Errorf("controls[%d].%v", i, err)
+			}
+		}
+		if c["type"] != "select" {
+			continue
+		}
+		opts, ok := c["options"].([]any)
+		if c["options"] != nil && (!ok || len(opts) > 100) {
+			return fmt.Errorf("controls[%d].options: a list of at most 100", i)
+		}
+		for j, y := range opts {
+			o, ok := y.(map[string]any)
+			w := fmt.Sprintf("controls[%d].options[%d]", i, j)
+			if !ok {
+				return fmt.Errorf("%s: an object", w)
+			}
+			if val, has := o["value"]; !has || !scalar(val) || val == nil {
+				return fmt.Errorf("%s.value is required: text, a number, true or false", w)
+			}
+			for k, most := range map[string]int{"label": 200, "description": 500, "group": 100, "meta": 200} {
+				if err := line(o, k, most); err != nil {
+					return fmt.Errorf("%s.%v", w, err)
+				}
+			}
+			for _, k := range []string{"loaded", "disabled"} {
+				if b, has := o[k]; has && b != nil {
+					if _, ok := b.(bool); !ok {
+						return fmt.Errorf("%s.%s: true or false", w, k)
+					}
+				}
+			}
+			if l, has := o["level"]; has && l != nil {
+				n, ok := l.(float64)
+				if !ok || n != float64(int(n)) || n < 0 || n > 3 {
+					return fmt.Errorf("%s.level: a whole number from 0 to 3", w)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// scalar reports a JSON value the console takes as a control's value.
+func scalar(v any) bool {
+	switch v.(type) {
+	case nil, string, float64, bool:
+		return true
+	}
+	return false
+}
+
+// line checks an optional text field: text, which the console cuts to
+// most characters (it refuses no length).
+func line(o map[string]any, k string, most int) error {
+	v, has := o[k]
+	if !has || v == nil || most <= 0 {
+		return nil
+	}
+	if _, ok := v.(string); !ok {
+		return fmt.Errorf("%s: text", k)
+	}
+	return nil
 }
 
 // apply changes the transcript as the event says. Call with mu held.

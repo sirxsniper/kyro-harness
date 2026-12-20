@@ -268,6 +268,8 @@ type Agent struct {
 	dec    *planLog  // why calls waited and what the server planned, shared with subagents (parallel.go)
 
 	own     atomic.Int64  // tokens this agent sent and received
+	ownIn   atomic.Int64  // of them, the tokens read afresh
+	ownOut  atomic.Int64  // and the tokens written
 	session *atomic.Int64 // tokens of the whole session, subagents included
 	// unasked counts the calls of the session, subagents' included, that
 	// ran in Bypass where Auto would have asked (see UnaskedCalls).
@@ -1172,6 +1174,10 @@ func (a *Agent) stats() Stats {
 // Tokens is what this agent has cost so far: tokens read afresh (not from
 // the server's cache) and tokens written.
 func (a *Agent) Tokens() int64 { return a.own.Load() }
+
+// TokensInOut is Tokens in its two parts: the tokens read afresh and the
+// tokens written, so far.
+func (a *Agent) TokensInOut() (in, out int64) { return a.ownIn.Load(), a.ownOut.Load() }
 
 // SessionTokens is what the whole session has cost so far, subagents
 // included: tokens read afresh and tokens written.
@@ -2262,6 +2268,8 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	// long session reads as the work done, not every re-read of it.
 	if n := int64(max(res.Usage.PromptTokens-res.Usage.CachedTokens, 0) + res.Usage.CompletionTokens); n > 0 {
 		a.own.Add(n)
+		a.ownIn.Add(int64(max(res.Usage.PromptTokens-res.Usage.CachedTokens, 0)))
+		a.ownOut.Add(int64(res.Usage.CompletionTokens))
 		a.session.Add(n)
 	}
 	if res.Usage.PromptTokens > 0 {

@@ -51,9 +51,10 @@ type rcState struct {
 
 	cover int // > 0 while the screen prints what an item already shows
 
-	items rcItems
-	ask   rcPrompts
-	cmd   rcCommands
+	items  rcItems
+	ask    rcPrompts
+	cmd    rcCommands
+	models rcModels // the model list the page's model controls offer
 }
 
 // rcStatusMsg is a change of the status of link gen.
@@ -225,7 +226,7 @@ func (m *model) rcStart() tea.Cmd {
 	m.rcState(true)
 	m.rc.link = remote.Start(cfg)
 	m.statusAt = time.Time{}
-	return tea.Batch(m.rcSay("Remote control: connecting to "+signin.Console(p.BaseURL)+" with "+p.Name+"'s Kyro sign-in…", "info"), m.rcTickOn())
+	return tea.Batch(m.rcSay("Remote control: connecting to "+signin.Console(p.BaseURL)+" with "+p.Name+"'s Kyro sign-in…", "info"), m.rcTickOn(), m.rcModelsRefresh())
 }
 
 // rcStop turns remote control off: bye to the console, in the background.
@@ -409,7 +410,7 @@ func (m *model) rcOnTick() tea.Cmd {
 		return nil
 	}
 	m.rcState(false)
-	cmd := m.rcPendingDue()
+	cmd := tea.Batch(m.rcPendingDue(), m.rcModelsDue())
 	if m.rc.status.State == remote.Retrying {
 		m.statusAt = time.Time{} // the countdown on the chip
 	}

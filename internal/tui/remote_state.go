@@ -61,6 +61,13 @@ func (m *model) rcStatusPart() map[string]any {
 	if m.a.HasModel() {
 		mm := m.a.Model()
 		st["model"], st["provider"] = mm.Info.ID, mm.Provider
+		st["model_name"] = mm.Info.Shown()
+		if mm.Info.Description != "" {
+			st["model_description"] = mm.Info.Description
+		}
+		if mm.Info.LoadReported {
+			st["model_loaded"] = mm.Info.Loaded
+		}
 		st["context_max"] = m.a.Window()
 	}
 	st["reasoning"] = m.effortShown()
@@ -284,11 +291,12 @@ func (m *model) rcControls() []any {
 		if v == cur && v != "" {
 			value = name
 		}
-		levels = append(levels, map[string]any{"value": name, "label": it.Label, "description": it.Detail})
+		levels = append(levels, m.rcEffortOption(name))
 	}
 	effort := map[string]any{"name": "effort", "label": "Reasoning", "type": "select", "value": value, "options": levels, "group": "Model",
 		"help": "This session's reasoning level; Default sends none."}
-	out := []any{mode, effort}
+	model, models := m.rcModelControls()
+	out := []any{model, mode, effort}
 	for _, control := range []string{"ultracode", "filters"} {
 		if _, on, ok := m.a.Toggle(control); ok {
 			help := "Extra passes: slower and smarter."
@@ -315,7 +323,64 @@ func (m *model) rcControls() []any {
 		control["value"], control["help"] = value, why+"."
 	}
 	out = append(out, control)
-	return out
+	return append(out, models...)
+}
+
+// rcEffortOption is a reasoning level as the effort control offers it: a
+// short label (Default, Max, High, Medium, Low, Off), what it does, and
+// how much it thinks from 0 (off) to 3 (the most), which a page draws as
+// bars. Default is the model's own: its level, where the server says which.
+func (m *model) rcEffortOption(value string) map[string]any {
+	opt := map[string]any{"value": value}
+	if value == "default" {
+		d := ""
+		if m.a.HasModel() {
+			d = m.a.DefaultEffort()
+		}
+		opt["label"], opt["level"] = "Default", effortLevel(d)
+		switch {
+		case d != "" && m.a.HasModel():
+			opt["description"] = "The model's own: " + d + " on " + m.a.Model().Info.Shown()
+		case m.a.HasModel() && len(m.a.EffortLevels()) == 0:
+			opt["description"] = "This model lists no levels: the server's own default applies"
+		default:
+			opt["description"] = "The server's own default for the model, no level sent"
+		}
+		return opt
+	}
+	opt["label"], opt["level"] = effortLabel(value), effortLevel(value)
+	if w := effortWords[value]; w != "" {
+		opt["description"] = strings.ToUpper(w[:1]) + w[1:]
+	}
+	return opt
+}
+
+// effortLabel is a level's short name.
+func effortLabel(level string) string {
+	switch level {
+	case "none", "off":
+		return "Off"
+	case "xhigh":
+		return "Extra high"
+	case "":
+		return "Default"
+	}
+	return strings.ToUpper(level[:1]) + level[1:]
+}
+
+// effortLevel is how much a level thinks, 0 to 3: none 0, minimal and low
+// 1, medium and high 2, xhigh and max 3; a level not known (or a default
+// the server does not name) 2.
+func effortLevel(level string) int {
+	switch level {
+	case "none", "off":
+		return 0
+	case "minimal", "low":
+		return 1
+	case "xhigh", "max":
+		return 3
+	}
+	return 2
 }
 
 // agentsValue is the subagents setting as the control offers it.

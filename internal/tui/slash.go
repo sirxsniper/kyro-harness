@@ -372,7 +372,7 @@ func (m *model) modePicker(title string) tea.Cmd {
 // whatever an earlier visit there left behind.
 func (m *model) cmdModel(args string) tea.Cmd {
 	m.fromSettings = false
-	return m.modelPicker(args, false)
+	return tea.Batch(m.modelPicker(args, false), m.rcModelsRefresh())
 }
 
 // modelPicker lists the models for /model (args "vision": the vision

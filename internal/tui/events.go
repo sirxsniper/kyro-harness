@@ -465,6 +465,7 @@ func (m *model) wake() tea.Cmd {
 	}
 	m.running = true
 	m.agentTurn = true
+	m.rcTurnBegin(len(m.a.Turns())) // Kyro's own turn goes on with the last one
 	m.started = time.Now()
 	m.turnStart = time.Now()
 	m.toolCount = 0

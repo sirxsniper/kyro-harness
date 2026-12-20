@@ -1095,6 +1095,7 @@ func (m *model) startTurnShown(text string, shown bool) tea.Cmd {
 	a := m.a
 	b := m.bridge
 	m.markTurn()
+	m.rcTurnBegin(len(m.a.Turns()) + 1) // the turn this message starts
 	extra := attachSummary(atts)
 	cmds := []tea.Cmd{ended}
 	if !shown {
@@ -1148,6 +1149,7 @@ func (m *model) startCommand(c *commands.Command, args string) tea.Cmd {
 		shown = m.slashShown // its pastes as tokens: the command gets them whole
 	}
 	m.markTurn()
+	m.rcTurnBegin(len(m.a.Turns()) + 1)
 	m.rcUser(shown, "", false, false)
 	m.rc.cover++
 	echo := m.emit(func(w int) string { return renderUser(shown, w) })
@@ -1196,6 +1198,7 @@ func (m *model) stop() tea.Cmd {
 }
 
 func (m *model) endRun() {
+	m.mirror().SetTurn(0) // what is said from now is between turns
 	m.running = false
 	m.agentTurn = false
 	m.stopping = false

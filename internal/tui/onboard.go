@@ -284,7 +284,7 @@ func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, 
 		if first {
 			next = "One more choice."
 		}
-		cmds := []tea.Cmd{m.say(fmt.Sprintf("Connected to %s · %s · %s. %s", name, mi.Shown(), mi.Summary(), next)+keyMsg, "ok"), m.weekRefresh(true)}
+		cmds := []tea.Cmd{m.say(fmt.Sprintf("Connected to %s · %s · %s. %s", name, mi.Shown(), mi.Summary(), next)+keyMsg, "ok"), m.weekRefresh(true), m.rcModelsRefresh()}
 		if first {
 			cmds = append(cmds, m.firstModePicker())
 		}

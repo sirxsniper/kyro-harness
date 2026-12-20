@@ -36,6 +36,17 @@ type rcItems struct {
 	stopping     string  // the "Stopping…" notice
 	turnStarted  time.Time
 	noticeAt     map[string]string // the latest notice id by tag
+	thinkMs      int64             // the turn's reasoning so far, in ms
+	inAt, outAt  int64             // the agent's tokens read and written as the turn began
+}
+
+// rcTurnBegin starts turn n's items: each carries it as its turn, and the
+// turn's figures (rcTurnEnd) count from here.
+func (m *model) rcTurnBegin(n int) {
+	m.mirror().SetTurn(n)
+	it := &m.rc.items
+	it.thinkMs = 0
+	it.inAt, it.outAt = m.a.TokensInOut()
 }
 
 // rcFrom is a message from a page as it is being sent: the command and
@@ -143,7 +154,7 @@ func (m *model) rcEvent(e agent.Event) {
 			return
 		}
 		icon, _ := toolLook(e.Tool)
-		f := remote.Fields{"name": e.Tool, "label": label(e.Tool), "icon": icon, "status": "writing", "size": e.Size}
+		f := remote.Fields{"name": e.Tool, "label": label(e.Tool), "icon": icon, "family": toolFamily(e.Tool), "status": "writing", "size": e.Size}
 		if e.Summary != "" {
 			f["summary"] = e.Summary
 		}
@@ -157,7 +168,7 @@ func (m *model) rcEvent(e agent.Event) {
 		}
 		id := m.callItem(e)
 		icon, _ := toolLook(e.Tool)
-		f := remote.Fields{"name": e.Tool, "label": label(e.Tool), "icon": icon, "status": "running", "summary": e.Summary, "started_at": time.Now().UnixMilli()}
+		f := remote.Fields{"name": e.Tool, "label": label(e.Tool), "icon": icon, "family": toolFamily(e.Tool), "status": "running", "summary": e.Summary, "started_at": time.Now().UnixMilli()}
 		if e.Args != nil {
 			f["input"] = map[string]any(e.Args)
 		}
@@ -272,7 +283,9 @@ func (m *model) rcCloseReasoning() {
 	if it.reason == "" {
 		return
 	}
-	m.mirror().Update(it.reason, remote.Fields{"done": true, "took_ms": time.Since(it.reasonAt).Milliseconds()})
+	took := time.Since(it.reasonAt).Milliseconds()
+	it.thinkMs += took
+	m.mirror().Update(it.reason, remote.Fields{"done": true, "took_ms": took})
 	it.reason = ""
 }
 
@@ -292,7 +305,7 @@ func (m *model) rcToolEnd(e agent.Event, parent string) {
 		status = "error"
 	}
 	icon, _ := toolLook(e.Tool)
-	f := remote.Fields{"name": e.Tool, "label": label(e.Tool), "icon": icon, "status": status, "display": e.Display, "progress": nil, "size": nil}
+	f := remote.Fields{"name": e.Tool, "label": label(e.Tool), "icon": icon, "family": toolFamily(e.Tool), "status": status, "display": e.Display, "progress": nil, "size": nil}
 	if e.Summary != "" {
 		f["summary"] = e.Summary
 	}
@@ -503,6 +516,28 @@ func (m *model) rcTurnEnd(e agent.Event) {
 	if e.Suggest != "" {
 		f["suggestion"] = e.Suggest
 	}
+	// The turn's figures, as the page's "This turn" shows them.
+	it := &m.rc.items
+	st := m.a.Stats()
+	if st.LastTPS > 0 {
+		f["write_tps"] = round1(st.LastTPS)
+	}
+	if it.thinkMs > 0 {
+		f["think_ms"] = it.thinkMs
+	}
+	if st.TTFT > 0 {
+		f["ttft_ms"] = int(st.TTFT * 1000)
+	}
+	in, out := m.a.TokensInOut()
+	if d := in - it.inAt; d > 0 {
+		f["tokens_in"] = d
+	}
+	if d := out - it.outAt; d > 0 {
+		f["tokens_out"] = d
+	}
+	if used := m.ctxUsed(); used > 0 {
+		f["context_used"] = used
+	}
 	m.mirror().Add("e", "turn_end", "", f)
 }
 
@@ -646,6 +681,33 @@ func (m *model) rcRewound(turn int) {
 }
 
 // ---- small helpers ----
+
+// toolFamily is what kind of work a call does, as a page names its steps
+// ("Ran npm test", "Read main.go", "Edited retry.ts"): command, read,
+// edit, write, search, web, agent, mcp (a server's tool, server__tool) or
+// other.
+func toolFamily(tool string) string {
+	switch tool {
+	case "run_shell_command", "try_checks", "verify":
+		return "command"
+	case "read_file", "lsp":
+		return "read"
+	case "edit":
+		return "edit"
+	case "write_file":
+		return "write"
+	case "glob", "grep_search", "session_search":
+		return "search"
+	case "web_search", "web_fetch":
+		return "web"
+	case "agent":
+		return "agent"
+	}
+	if strings.Contains(tool, "__") {
+		return "mcp"
+	}
+	return "other"
+}
 
 var noticeTags = []struct {
 	prefix, tag string

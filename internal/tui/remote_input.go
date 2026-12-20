@@ -349,6 +349,8 @@ func (m *model) rcSet(c rcCmdMsg, res *rcResult) tea.Cmd {
 			return res.refuse(switchNames[c.Name] + " is not available for " + m.modelName() + ".")
 		}
 		return m.setSwitch(c.Name, b)
+	case "model", "submodel", "vision":
+		return m.rcSetModel(c.Name, c.Value, res)
 	case "agents":
 		if _, why, ok := m.consoleAgents(); ok {
 			return res.refuse("The Kyro console sets the subagents here (" + why + ").")
@@ -548,7 +550,7 @@ func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
 				if rd != nil {
 					rd.res.what = "started"
 				}
-				return tea.Batch(m.say("Connected to "+mm.Provider+" · "+mm.Info.Shown()+".", "ok"), m.startTurn(text), m.weekRefresh(true))
+				return tea.Batch(m.say("Connected to "+mm.Provider+" · "+mm.Info.Shown()+".", "ok"), m.startTurn(text), m.weekRefresh(true), m.rcModelsRefresh())
 			case !errors.Is(err, config.ErrNoModel):
 				still := strings.Replace(strings.TrimSuffix(err.Error(), "."), " does not answer", " still does not answer", 1)
 				if rd != nil {

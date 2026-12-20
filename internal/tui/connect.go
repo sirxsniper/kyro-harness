@@ -49,7 +49,7 @@ func (m *model) connected(msg connectedMsg) tea.Cmd {
 	case text != "":
 		draw = append(draw, m.startTurn(text))
 	}
-	cmds := []tea.Cmd{tea.Sequence(draw...)}
+	cmds := []tea.Cmd{tea.Sequence(draw...), m.rcModelsRefresh()}
 	if h := m.o.Helpers; h != nil {
 		mm := msg.m
 		cmds = append(cmds, func() tea.Msg { h(mm); return nil }) // may take seconds; nothing waits for it
@@ -119,7 +119,7 @@ func (m *model) openStartPicker(choices []ModelChoice) tea.Cmd {
 	p := m.modelPick(startTitle, choices, nil)
 	p.onPick = func(it pickItem) tea.Cmd { return m.useMain(it.Value.(ModelChoice), choices) }
 	m.pick = p
-	return nil
+	return m.rcModelsTake(choices)
 }
 
 // startPickLater opens the start's model picker that waited for a box to

@@ -129,7 +129,7 @@ func (m *model) loadDone(id int, err error) tea.Cmd {
 	m.stats = m.a.Stats()
 	m.statusAt = time.Time{}
 	return tea.Sequence(m.say(name+" is loaded on the console.", "ok"),
-		tea.Batch(m.say("Model: "+m.modelSaid(ModelChoice{Provider: l.c.Provider, Info: mm.Info, Console: l.c.Console, Member: l.c.Member}, nil), "ok"), m.weekRefresh(true), m.afterLoad()))
+		tea.Batch(m.say("Model: "+m.modelSaid(ModelChoice{Provider: l.c.Provider, Info: mm.Info, Console: l.c.Console, Member: l.c.Member}, nil), "ok"), m.weekRefresh(true), m.afterLoad(), m.rcModelsRefresh()))
 }
 
 // stopLoad is Esc while the console loads: Kyro stops waiting.

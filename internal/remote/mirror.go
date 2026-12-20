@@ -49,6 +49,7 @@ type Mirror struct {
 	left    []*op             // results a link that ended had not sent, for the next one
 	seen    *seenIDs          // the commands run in this session, over every link
 	now     func() time.Time
+	turn    int // the turn being made: its items carry it as their turn field (0: none)
 }
 
 // queue is what a link has not taken yet.
@@ -104,6 +105,15 @@ func (m *Mirror) Add(prefix, kind, parent string, f Fields) string {
 	return id
 }
 
+// SetTurn makes n the turn the items added or put from now belong to: each
+// carries it as its turn field unless it names one of its own. 0: none
+// (between turns).
+func (m *Mirror) SetTurn(n int) {
+	m.mu.Lock()
+	m.turn = n
+	m.mu.Unlock()
+}
+
 // Put adds the item id, or replaces it where it stands.
 func (m *Mirror) Put(id, kind, parent string, f Fields) {
 	m.mu.Lock()
@@ -119,6 +129,9 @@ func (m *Mirror) put(id, kind, parent string, f Fields) {
 		parent = "" // a parent not held, or one that would make a loop: top-level
 	}
 	fields := m.wired(f)
+	if _, set := fields["turn"]; m.turn > 0 && !set {
+		fields["turn"] = m.turn
+	}
 	it := m.byID[id]
 	if it == nil {
 		it = &Item{ID: id, At: m.now().UnixMilli()}

@@ -68,10 +68,14 @@ you about.
 - **Run a slash command** from the menu, with completion of its words.
   What only the terminal can do is left out: `/copy`, `/terminal-setup`,
   `/hotkeys`, `/exit` and `/remote-control` itself.
-- **Change a setting**: the mode (Shift+Tab steps it), the reasoning
-  level, Ultracode and the filter where the model has them, how many
-  subagents run at once. Everything else is reachable through `/settings`
-  and `/model`, whose pickers and fields open on the page.
+- **Change a setting**: the model, the mode (Shift+Tab steps it), the
+  reasoning level, Ultracode and the filter where the model has them, how
+  many subagents run at once, and the subagent and vision models. The
+  model menu lists every model your servers give, with its description,
+  its figures and which one is loaded: a model the console has not loaded
+  asks first, on the page, and nothing loads without your yes. Everything
+  else is reachable through `/settings` and `/model`, whose pickers and
+  fields open on the page.
 - **Answer a prompt**: a permission box (yes, yes and don't ask again, or
   no with what to do instead), a question, a picker and its keys, a field.
   Keys are typed in a password field and never shown or kept by the
@@ -85,7 +89,8 @@ you about.
 
 Nothing from the page touches what you are typing in the terminal: a
 message refused there (Kyro is working and it is a `!command`, or no model
-is connected) is refused on the page, with Kyro's words.
+is chosen) is refused on the page, with Kyro's words. With no model
+chosen the page says so and offers its model menu.
 
 ## Ending it
 

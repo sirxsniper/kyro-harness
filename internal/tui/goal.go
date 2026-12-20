@@ -135,6 +135,7 @@ func (m *model) startGoalResume() tea.Cmd {
 	m.startWork()
 	m.running = true
 	m.agentTurn = true
+	m.rcTurnBegin(len(m.a.Turns()))
 	m.noWake = false
 	m.started = time.Now()
 	m.turnStart = time.Now()
