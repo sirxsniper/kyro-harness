@@ -237,7 +237,9 @@ func TestLogoOneLine(t *testing.T) {
 
 // The header has the logo in every state at the sizes it was laid out at
 // before: 30 cells beside the details in a tall window, the one-line form in
-// a short or narrow one, and no header in a very short one.
+// a short or narrow one, and no header in a very short one. The folder is a
+// fixed one: which parts fit beside it depends on its length, and the
+// project of fullModel is in the machine's temp folder.
 func TestLogoHeaderSizes(t *testing.T) {
 	idle := ansi.Strip(Logo()[0])
 	ago := func(d time.Duration) time.Time { return time.Now().Add(-d) }
@@ -253,6 +255,8 @@ func TestLogoHeaderSizes(t *testing.T) {
 		for name, want := range states {
 			for _, at := range []time.Duration{0, 450 * time.Millisecond, 1200 * time.Millisecond} {
 				m := fullModel(t, sz.w, sz.h)
+				m.o.Root = "/home/sam/code/notes"
+				m.fv.headAt = time.Time{}
 				switch want {
 				case logoStart:
 					m.logo.opened = ago(at)

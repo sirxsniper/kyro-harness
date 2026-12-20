@@ -262,7 +262,7 @@ func (m *model) headerLine(w int, folder, mode string) (string, headParts) {
 	// session's name when there is still room.
 	build := func(room int, version, withWindow bool) layout {
 		head := kyro
-		if version {
+		if version && m.o.Version != "" {
 			head += " " + sDim.Render(m.o.Version)
 		}
 		parts := []string{model, effort}
