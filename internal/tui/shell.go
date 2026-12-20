@@ -44,7 +44,10 @@ func (m *model) startShellAs(command string, private bool) tea.Cmd {
 		shown = "!!" + command
 		render = func(w int) string { return renderUserWith(shown, "· not shown to Kyro", w) }
 	}
+	m.rcUser(shown, map[bool]string{true: "· not shown to Kyro"}[private], true, private)
+	m.rc.cover++
 	said := m.emit(render)
+	m.rc.cover--
 	if m.keptNote != "" {
 		said = tea.Sequence(said, m.say(m.keptNote, "info"))
 		m.keptNote = ""

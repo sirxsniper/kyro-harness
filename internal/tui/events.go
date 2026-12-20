@@ -132,6 +132,9 @@ func (m *model) spaceFor(k spaceKind) tea.Cmd {
 }
 
 func (m *model) onEvent(e agent.Event) tea.Cmd {
+	if e.Hidden {
+		return nil // for remote control's page only
+	}
 	e = drawableEvent(e)
 	switch e.Kind {
 	case agent.EvText:

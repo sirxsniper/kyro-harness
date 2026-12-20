@@ -11,7 +11,7 @@ import (
 // menuAliases are names from other tools for commands here.
 var menuAliases = [][2]string{
 	{"clear", "new"}, {"quit", "exit"}, {"config", "settings"}, {"permissions", "settings"}, {"sessions", "resume"},
-	{"status", "context"}, {"cost", "context"}, {"keys", "hotkeys"}, {"history", "resume"},
+	{"status", "context"}, {"cost", "context"}, {"keys", "hotkeys"}, {"history", "resume"}, {"rc", "remote-control"},
 }
 
 // menuItems lists commands matching what is typed after "/".
@@ -29,6 +29,7 @@ var sessionCommands = []menuItem{
 	{"copy", "Copy the last reply; /copy 2 the one before, /copy code its code blocks", "SESSION"},
 	{"btw", "A side question about the conversation; not kept in it", "SESSION"},
 	{"search", "Find words in this conversation", "SESSION"},
+	{"remote-control", "Share this session with your Kyro console: watch and drive it from a phone; /remote-control off", "SESSION"},
 	{"resume", "Open an earlier session", "SESSION"},
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},
 	{"memory", "What Kyro remembers: add, change, delete", "PROJECT"},

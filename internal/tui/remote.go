@@ -1,0 +1,496 @@
+package tui
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/remote"
+	"github.com/sirxsniper/kyro-harness/internal/signin"
+	"github.com/sirxsniper/kyro-harness/internal/version"
+)
+
+// Remote control (/remote-control) shares this session with the Kyro
+// console, so it can be watched and driven from a browser or a phone: what
+// the screen shows goes out as items and state (remote_items.go,
+// remote_state.go), its prompts as items a page answers
+// (remote_prompts.go), and the page's commands come back into Update and
+// run through the same functions as the keys (remote_input.go). The only
+// credential is the Kyro account sign-in of the console's server; an API
+// key is refused by the console, and Kyro says so before it tries.
+
+// rcState is remote control's part of the screen.
+type rcState struct {
+	mirror  *remote.Mirror // the transcript, kept from the start whether or not remote control is on
+	link    *remote.Link   // nil while it is off
+	server  string         // the server whose sign-in it uses
+	base    string         // and its address
+	status  remote.Status
+	session string   // the remote's session id: the same URL each time for this session
+	shownAt string   // the address last shown with its QR code
+	ticking bool     // its state timer runs
+	logFile *os.File // remote.log
+	files   rcFiles  // the project's files, for the page's @ list
+	histMu  sync.Mutex
+	hist    []string // the messages sent, for the page's recall (read off the screen's loop)
+
+	cover int // > 0 while the screen prints what an item already shows
+
+	items rcItems
+	ask   rcPrompts
+	cmd   rcCommands
+}
+
+// rcStatusMsg is a change of the link's status.
+type rcStatusMsg remote.Status
+
+// rcCmdMsg is a command from a page.
+type rcCmdMsg remote.Command
+
+// rcTickMsg is remote control's state timer.
+type rcTickMsg struct{}
+
+// mirror is the transcript, made on first use.
+func (m *model) mirror() *remote.Mirror {
+	if m.rc.mirror == nil {
+		m.rc.mirror = remote.NewMirror()
+	}
+	return m.rc.mirror
+}
+
+// rcOn reports whether remote control is on.
+func (m *model) rcOn() bool { return m.rc.link != nil }
+
+// cmdRemote is /remote-control: on (no word or "on"), off, or status.
+func (m *model) cmdRemote(args string) tea.Cmd {
+	switch strings.ToLower(strings.TrimSpace(args)) {
+	case "", "on", "start":
+		if m.rcOn() {
+			return m.rcShow(true)
+		}
+		return m.rcStart()
+	case "off", "stop", "end":
+		if !m.rcOn() {
+			return m.say("Remote control is not on.", "info")
+		}
+		return m.rcStop("off", "Remote control is off: the page shows the session has ended.")
+	case "status":
+		if !m.rcOn() {
+			return m.say("Remote control is off. /remote-control turns it on.", "info")
+		}
+		return m.rcShow(true)
+	}
+	return m.say("Use /remote-control to turn it on, /remote-control off, or /remote-control status.", "warn")
+}
+
+// rcServer is the Kyro console server remote control uses: the one the
+// model runs on when it is signed in, else the first one signed in. why is
+// what to say when there is none.
+func (m *model) rcServer() (p config.Provider, why string) {
+	if m.o.Settings == nil {
+		return p, remoteNoConsole
+	}
+	var kyro []config.Provider
+	for _, sp := range m.o.Settings.Providers {
+		if sp.Preset == kyroPreset {
+			kyro = append(kyro, sp)
+		}
+	}
+	if len(kyro) == 0 {
+		return p, remoteNoConsole
+	}
+	cur := m.a.Model().Provider
+	for _, sp := range kyro {
+		if sp.Name == cur && signin.SignedIn(sp.Name) {
+			return sp, ""
+		}
+	}
+	for _, sp := range kyro {
+		if signin.SignedIn(sp.Name) {
+			return sp, ""
+		}
+	}
+	return p, remote.NeedsSignIn
+}
+
+// remoteNoConsole is said when no Kyro console is set up.
+const remoteNoConsole = "Remote control works with your Kyro console: sign in to it with kyro login (or /connect › Sign in with your Kyro account), then turn it on again."
+
+// rcTokens is the sign-in remote control sends: the account's access
+// token, only to the console that gave it.
+type rcTokens struct {
+	s    *signin.Session
+	base string
+}
+
+func (t rcTokens) Token(ctx context.Context) (string, error) { return t.s.TokenFor(ctx, t.base) }
+func (t rcTokens) Renew(ctx context.Context, used string) (string, error) {
+	return t.s.Renew(ctx, used)
+}
+
+// Fatal: no new try mends a missing or ended sign-in, a disabled account,
+// or a refresh the console refused.
+func (t rcTokens) Fatal(err error) bool {
+	var ended *signin.EndedError
+	var oe *signin.OAuthError
+	return errors.Is(err, signin.ErrNotSignedIn) || errors.Is(err, signin.ErrDisabled) || errors.As(err, &ended) ||
+		errors.As(err, &oe) && (oe.Code == "invalid_grant" || oe.Code == "invalid_client")
+}
+
+// rcSessionID is this session's remote id: made from its log's path, so a
+// session reopened later gets the same address; a session without a log
+// gets one of its own for this run.
+func (m *model) rcSessionID() string {
+	if m.rc.session != "" {
+		return m.rc.session
+	}
+	if p := m.a.LogPath(); p != "" {
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		sum := sha256.Sum256([]byte("remote:" + filepath.Clean(p)))
+		m.rc.session = "kyro-" + hex.EncodeToString(sum[:12])
+	} else {
+		var b [12]byte
+		rand.Read(b[:])
+		m.rc.session = "kyro-" + hex.EncodeToString(b[:])
+	}
+	return m.rc.session
+}
+
+// rcStart turns remote control on.
+func (m *model) rcStart() tea.Cmd {
+	p, why := m.rcServer()
+	if why != "" {
+		return m.say(why, "warn")
+	}
+	s := signin.For(p.Name)
+	b := m.bridge
+	send := func(msg tea.Msg) {
+		if b != nil {
+			b.send(msg)
+		}
+	}
+	dir := config.Path("tmp", "remote")
+	if m.rc.logFile == nil {
+		if err := os.MkdirAll(config.Path("logs"), 0o700); err == nil {
+			m.rc.logFile, _ = os.OpenFile(config.Path("logs", "remote.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		}
+	}
+	host, _ := os.Hostname()
+	folder := m.o.Root
+	if h := m.a.Host(); h != nil {
+		folder = h.Label()
+	}
+	cfg := remote.Config{
+		Base:      p.BaseURL,
+		Hello:     remote.Hello{Session: m.rcSessionID(), Title: m.rcTitle(), Folder: folder, Host: host, Version: m.o.Version},
+		Tokens:    rcTokens{s: s, base: p.BaseURL},
+		Transport: provider.Transport(),
+		UserAgent: provider.UserAgent(version.Version, runtime.GOOS),
+		Mirror:    m.mirror(),
+		Deliver:   func(c remote.Command) { send(rcCmdMsg(c)) },
+		Complete:  m.rcComplete,
+		OnStatus:  func(st remote.Status) { send(rcStatusMsg(st)) },
+		Dir:       dir,
+	}
+	if m.rc.logFile != nil {
+		cfg.Log = m.rc.logFile
+	}
+	m.rc.server, m.rc.base, m.rc.shownAt = p.Name, p.BaseURL, ""
+	m.rc.status = remote.Status{State: remote.Connecting}
+	m.rcSyncHistory()
+	m.rcIndexFiles()
+	agent.SetMirrored(true)
+	m.rcState(true)
+	m.rc.link = remote.Start(cfg)
+	m.statusAt = time.Time{}
+	return tea.Batch(m.rcSay("Remote control: connecting to "+signin.Console(p.BaseURL)+" with "+p.Name+"'s Kyro sign-in…", "info"), m.rcTickOn())
+}
+
+// rcStop turns remote control off: bye to the console, in the background.
+func (m *model) rcStop(why, line string) tea.Cmd {
+	l := m.rc.link
+	m.rc.link = nil
+	agent.SetMirrored(false)
+	m.rc.status = remote.Status{State: remote.Ended, EndedBy: why}
+	m.statusAt = time.Time{}
+	m.rcPromptsOff()
+	var say tea.Cmd
+	if line != "" {
+		say = m.rcSay(line, "info")
+	}
+	return tea.Batch(say, func() tea.Msg {
+		if l != nil {
+			l.Stop(why)
+		}
+		return nil
+	})
+}
+
+// rcQuit ends remote control as Kyro closes: bye, up to two seconds.
+func (m *model) rcQuit() {
+	if l := m.rc.link; l != nil {
+		m.rc.link = nil
+		l.Stop("quit")
+	}
+	if m.rc.logFile != nil {
+		m.rc.logFile.Close()
+	}
+}
+
+// rcSignedOut ends remote control before the server's sign-in ends: the
+// link is handed back to stop it first, in the background (nil: it is not
+// on, or uses another server).
+func (m *model) rcSignedOut(server string) *remote.Link {
+	if m.rc.link == nil || m.rc.server != server {
+		return nil
+	}
+	l := m.rc.link
+	m.rc.link = nil
+	agent.SetMirrored(false)
+	m.rc.status = remote.Status{State: remote.Ended, EndedBy: "signed_out"}
+	m.statusAt = time.Time{}
+	m.rcPromptsOff()
+	return l
+}
+
+// rcOnStatus takes a change of the link's status: the address and its QR
+// code the first time it connects, and why it ended when the console or
+// the sign-in ended it.
+func (m *model) rcOnStatus(s remote.Status) tea.Cmd {
+	if m.rc.link == nil {
+		return nil // a stopped link's last news
+	}
+	m.rc.status = s
+	m.statusAt = time.Time{}
+	switch s.State {
+	case remote.Connected:
+		if s.URL != "" && s.URL != m.rc.shownAt {
+			m.rc.shownAt = s.URL
+			return m.rcShow(false)
+		}
+	case remote.Ended:
+		m.rc.link = nil
+		agent.SetMirrored(false)
+		m.rcPromptsOff()
+		level, why := "warn", s.Why
+		switch {
+		case why == "" && s.EndedBy == "off":
+			why, level = "Remote control ended.", "info"
+		case why == "":
+			why = "Remote control ended."
+		}
+		return m.rcSay(why, level)
+	}
+	return nil
+}
+
+// rcShow prints the page's address and its QR code; again: asked for by
+// /remote-control while on, with how it stands.
+func (m *model) rcShow(again bool) tea.Cmd {
+	s := m.rc.status
+	if s.URL == "" {
+		line := "Remote control is connecting to " + signin.Console(m.rc.base) + "."
+		if s.State == remote.Retrying && s.Why != "" {
+			line = "Remote control is not connected (" + s.Why + "); it tries again by itself."
+		}
+		return m.rcSay(line, "info")
+	}
+	url := s.URL
+	watching := ""
+	switch s.Viewers {
+	case 0:
+		watching = "no page is open yet"
+	case 1:
+		watching = "watched from 1 page"
+	default:
+		watching = fmt.Sprintf("watched from %d pages", s.Viewers)
+	}
+	head := "Remote control is on"
+	if !again {
+		head = "Remote control is on: open this address on your phone or in a browser signed in to your Kyro account"
+	}
+	rows := remote.QR(url)
+	device := ""
+	if s.Device != "" {
+		device = " · listed as " + s.Device
+	}
+	return m.rcPrint(func(w int) string {
+		var b strings.Builder
+		b.WriteString("  " + sAccent.Render("⌁ ") + sBold.Render(head) + "\n")
+		b.WriteString("  " + hyperlink(url, sAccent.Underline(true).Render(drawableLine(url))) + "\n")
+		b.WriteString("  " + sDim.Render(watching+device+" · /remote-control off ends it") + "\n")
+		if len(rows) > 0 && w >= cells(rows[0])+4 && !again {
+			b.WriteString("\n")
+			for _, r := range rows {
+				b.WriteString("  " + r + "\n")
+			}
+		}
+		return b.String()
+	})
+}
+
+// rcSay is a line about remote control itself: on the screen only, as the
+// page has its own words for it.
+func (m *model) rcSay(text, level string) tea.Cmd {
+	return m.rcPrint(func(w int) string { return renderNotice(agent.Event{Text: text, Level: level}, w) })
+}
+
+// rcPrint prints a block the page does not get.
+func (m *model) rcPrint(b block) tea.Cmd {
+	m.rc.cover++
+	defer func() { m.rc.cover-- }()
+	return m.emit(b)
+}
+
+// rcChip is the status bar's chip while remote control is on ("" while
+// off).
+func (m *model) rcChip() string {
+	if !m.rcOn() {
+		return ""
+	}
+	s := m.rc.status
+	text := "⌁ remote"
+	switch s.State {
+	case remote.Connected:
+		switch s.Viewers {
+		case 0:
+		case 1:
+			text += " · 1 watching"
+		default:
+			text += fmt.Sprintf(" · %d watching", s.Viewers)
+		}
+		return chip(text, cLight, cInfoBG)
+	case remote.Retrying:
+		if left := time.Until(s.RetryAt); left > time.Second {
+			text += fmt.Sprintf(" · not connected, again in %ds", int(left.Round(time.Second)/time.Second))
+		} else {
+			text += " · not connected"
+		}
+		return chip(text, cWarn, cWarnBG)
+	}
+	return chip(text+" · connecting…", cLight, cInfoBG)
+}
+
+// rcTickOn starts remote control's state timer, a quarter of a second.
+func (m *model) rcTickOn() tea.Cmd {
+	if m.rc.ticking {
+		return nil
+	}
+	m.rc.ticking = true
+	return tea.Tick(250*time.Millisecond, func(time.Time) tea.Msg { return rcTickMsg{} })
+}
+
+// rcOnTick sends the state that changed and settles results that waited.
+func (m *model) rcOnTick() tea.Cmd {
+	m.rc.ticking = false
+	if !m.rcOn() {
+		return nil
+	}
+	m.rcState(false)
+	cmd := m.rcPendingDue()
+	if m.rc.status.State == remote.Retrying {
+		m.statusAt = time.Time{} // the countdown on the chip
+	}
+	return tea.Batch(cmd, m.rcTickOn())
+}
+
+// rcTitle is the session's title for the page.
+func (m *model) rcTitle() string {
+	if m.sessName != "" {
+		return m.sessName
+	}
+	return sessionTitle(m)
+}
+
+// rcSyncHistory keeps a copy of the messages sent for the page's recall,
+// which is read off the screen's loop.
+func (m *model) rcSyncHistory() {
+	m.rc.histMu.Lock()
+	m.rc.hist = append(m.rc.hist[:0:0], m.history...)
+	m.rc.histMu.Unlock()
+}
+
+// rcFiles is the project's file list for the page's @ list.
+type rcFiles struct {
+	mu    sync.Mutex
+	files []fileEntry
+	at    time.Time
+}
+
+// rcIndexFiles lists the project's files in the background.
+func (m *model) rcIndexFiles() {
+	root := m.o.Root
+	f := &m.rc.files
+	f.mu.Lock()
+	fresh := f.files != nil && time.Since(f.at) < 20*time.Second
+	f.mu.Unlock()
+	if fresh || root == "" {
+		return
+	}
+	go func() {
+		files := listProjectFiles(root, maxIndexFiles)
+		f.mu.Lock()
+		f.files, f.at = files, time.Now()
+		f.mu.Unlock()
+	}()
+}
+
+// rcComplete answers a page's completion, off the screen's loop: files for
+// its @ list, earlier messages for its recall.
+func (m *model) rcComplete(c remote.Command) remote.Ack {
+	var out []remote.Completion
+	switch c.What {
+	case "file":
+		m.rc.files.mu.Lock()
+		files := m.rc.files.files
+		stale := time.Since(m.rc.files.at) > 20*time.Second
+		m.rc.files.mu.Unlock()
+		if stale && m.bridge != nil {
+			m.bridge.send(funcMsg(func(m *model) tea.Cmd { m.rcIndexFiles(); return nil }))
+		}
+		for _, f := range matchFiles(files, c.Query, 50) {
+			out = append(out, remote.Completion{Value: f, Label: filepath.Base(f), Detail: f})
+		}
+	case "history":
+		m.rc.histMu.Lock()
+		hist := append([]string(nil), m.rc.hist...)
+		m.rc.histMu.Unlock()
+		q := strings.ToLower(c.Query)
+		for i := len(hist) - 1; i >= 0 && len(out) < 50; i-- {
+			if q == "" || strings.HasPrefix(strings.ToLower(hist[i]), q) || strings.Contains(strings.ToLower(hist[i]), q) {
+				out = append(out, remote.Completion{Value: hist[i], Label: firstOf(hist[i], 120)})
+			}
+		}
+	default:
+		return remote.Refuse(c.ID, "Kyro offers no completions of that kind.")
+	}
+	return remote.Ack{CommandID: c.ID, Status: remote.Accepted, What: "completed", Completions: out}
+}
+
+// firstOf is the first line of s, at most n characters.
+func firstOf(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i] + " …"
+	}
+	if r := []rune(s); len(r) > n {
+		s = string(r[:n-1]) + "…"
+	}
+	return s
+}

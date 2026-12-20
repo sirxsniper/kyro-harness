@@ -134,7 +134,11 @@ func (m *model) useKey(p config.Provider) tea.Cmd {
 // signOut ends a server's sign-in: here at once, and at the console.
 func (m *model) signOut(server string) tea.Cmd {
 	s := signin.For(server)
+	link := m.rcSignedOut(server) // remote control ends first: it needs the sign-in to say bye
 	return func() tea.Msg {
+		if link != nil {
+			link.Stop("off")
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		err := s.SignOut(ctx)

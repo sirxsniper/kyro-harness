@@ -360,6 +360,9 @@ func (m *model) statusBar() string {
 	if checks != "" {
 		chips, others = append(chips, checks), append(others, checks)
 	}
+	if rc := m.rcChip(); rc != "" {
+		chips, others = append(chips, rc), append(others, rc)
+	}
 
 	// The switches that differ from normal: Ultracode on, the filter off.
 	switches := m.switchChips()

@@ -98,6 +98,7 @@ func (m *model) rewound(i int, text string, conversation bool, msg string, err e
 	m.stats = m.a.Stats()
 	var redraw tea.Cmd
 	if conversation {
+		m.rcRewound(i + 1)
 		// Take the rewound part off the screen too, when it is still there.
 		if abs, ok := m.turnAt[i]; ok {
 			if rel := abs - m.dropped; rel >= 0 && rel <= len(m.printed) {
@@ -192,6 +193,7 @@ func (m *model) doFork(i int) tea.Cmd {
 	}
 	stopped := m.a.Fork(msgs, keep)
 	m.clearConversation()
+	m.rcReset("fork")
 	if h := m.reopenedHistory(); h != nil {
 		m.printed = append(m.printed, h)
 	}

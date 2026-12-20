@@ -205,6 +205,8 @@ func (m *model) convoWidth() int {
 
 // streamFeed adds text and prints every line that is now complete.
 func (m *model) streamFeed(text string) tea.Cmd {
+	m.rc.cover++ // the page has these as items of their own
+	defer func() { m.rc.cover-- }()
 	st := &m.stream
 	if !st.active {
 		st.native = !m.textCalls()
@@ -230,6 +232,8 @@ func (m *model) streamFeed(text string) tea.Cmd {
 
 // streamFlush prints whatever is left when the reply ends.
 func (m *model) streamFlush() tea.Cmd {
+	m.rc.cover++ // the page has these as items of their own
+	defer func() { m.rc.cover-- }()
 	st := &m.stream
 	st.width = m.convoWidth()
 	var out []block

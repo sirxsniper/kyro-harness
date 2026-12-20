@@ -394,6 +394,7 @@ func (m *model) answerPerm(a agent.PermissionAnswer) tea.Cmd {
 	if m.perm == nil {
 		return nil
 	}
+	m.rcAnsweredPerm(a)
 	m.perm.reply <- a
 	m.perm = nil
 	m.nextQuestion()
@@ -1149,6 +1150,7 @@ func (m *model) answerAsk(s string) tea.Cmd {
 	if m.ask == nil {
 		return nil
 	}
+	m.rcAnsweredAsk(s)
 	m.ask.reply <- s
 	m.ask = nil
 	m.nextQuestion()
