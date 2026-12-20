@@ -133,10 +133,7 @@ func TestTokensSavedOwnerOnlyAndWhole(t *testing.T) {
 	c := newConsole(t)
 	s := c.signIn(t, "kyro", time.Hour)
 	path := Path("kyro")
-	first, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	first := statNow(t, path)
 	if runtime.GOOS != "windows" {
 		if first.Mode().Perm() != 0o600 {
 			t.Fatalf("file mode %v", first.Mode().Perm())
@@ -162,6 +159,24 @@ func TestTokensSavedOwnerOnlyAndWhole(t *testing.T) {
 	if st := s.Stored(); st == nil || st.Access == "" || st.Refresh == "" {
 		t.Fatalf("read back: %+v", st)
 	}
+}
+
+// statNow is the file at path as it is now. On Windows os.Stat learns which
+// file a path names only when SameFile asks, by the path again, so a stat
+// taken before the file was replaced would name the new one; the stat of
+// an open file learns it at once.
+func statNow(t *testing.T, path string) os.FileInfo {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi
 }
 
 // Every request to the signed-in server carries the access token and
