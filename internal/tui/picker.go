@@ -106,6 +106,7 @@ func (m *model) keyPicker(msg tea.KeyMsg) tea.Cmd {
 				return nil
 			}
 			it := p.items[p.sel]
+			m.rcAnsweredPick(p, &it, k.key)
 			m.pick = nil
 			return k.do(it)
 		}
@@ -149,12 +150,15 @@ func (m *model) keyPicker(msg tea.KeyMsg) tea.Cmd {
 		if p.required {
 			return tea.Quit
 		}
+		m.rcAnsweredPick(p, nil, "")
 		m.pick = nil
 		m.fromSettings = false // left without a pick: nothing goes back to /settings
 	case "enter":
 		m.pick = nil
 		if len(p.items) > 0 && p.onPick != nil {
-			return p.onPick(p.items[p.sel])
+			it := p.items[p.sel]
+			m.rcAnsweredPick(p, &it, "")
+			return p.onPick(it)
 		}
 	}
 	return nil

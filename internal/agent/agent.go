@@ -1993,7 +1993,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	textCalls := m.Client.TextCalls()
 	gate := callGate{off: !textCalls || m.Client.ConsolePreset()}
 	var next nextGate            // the suggested next message stays off the screen
-	var argsTool string          // the tool call being written, for EvToolArgs
+	var argsTool, argsID string  // the tool call being written and its id, for EvToolArgs
 	var argsHead strings.Builder // the start of its arguments, where its file is named
 	var argsLen int
 	var argsSaid time.Time
@@ -2099,7 +2099,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		}
 		chunks++
 		if d.ToolName != "" {
-			argsTool, argsLen = d.ToolName, 0
+			argsTool, argsID, argsLen = d.ToolName, d.ToolID, 0
 			argsHead.Reset()
 		}
 		if d.Args != "" && argsTool != "" {
@@ -2109,7 +2109,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			}
 			if now.Sub(argsSaid) > 150*time.Millisecond {
 				argsSaid = now
-				a.ui.Event(Event{Kind: EvToolArgs, Tool: argsTool, Summary: tools.ShowPath(a.cfg.Root, argsFile(argsHead.String())), Size: argsLen, Sub: a.sub})
+				a.ui.Event(Event{Kind: EvToolArgs, Tool: argsTool, CallID: argsID, Summary: tools.ShowPath(a.cfg.Root, argsFile(argsHead.String())), Size: argsLen, Sub: a.sub})
 			}
 		}
 		if d.Reasoning != "" {
@@ -2455,7 +2455,7 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 					text = fmt.Sprintf("The arguments were not valid JSON (%v), so the call was not run. Send it again with a JSON object. What came: %s", err, invalidInput(tc.Function.Arguments))
 				}
 				reply(text)
-				ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "arguments were not valid JSON", IsError: true, Sub: a.sub})
+				ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Display: "arguments were not valid JSON", IsError: true, Sub: a.sub})
 				return nil
 			}
 			args, repaired = fixed, true
@@ -2468,7 +2468,7 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 		real, inner, err := unwrapMCPCall(args)
 		if err != nil {
 			reply(err.Error())
-			ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "no tool named", IsError: true, Sub: a.sub})
+			ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Display: "no tool named", IsError: true, Sub: a.sub})
 			return nil
 		}
 		name, args = real, inner
@@ -2489,7 +2489,7 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 	a.scratchArgs(name, args)
 	if msg := a.guessedScratch(name, args); msg != "" {
 		reply(msg)
-		ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "not the scratch folder", IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Display: "not the scratch folder", IsError: true, Sub: a.sub})
 		return nil
 	}
 	if repaired {
@@ -2497,37 +2497,37 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 	}
 	if ok && !a.mayUse(name) && a.sub != "" {
 		reply(fmt.Sprintf("%s is not one of your tools as the %s. Yours: %s.", name, a.sub, strings.Join(a.ownTools(), ", ")))
-		ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "not one of its tools", IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Display: "not one of its tools", IsError: true, Sub: a.sub})
 		return nil
 	}
 	if !ok || !a.mayUse(name) {
 		reply(fmt.Sprintf("There is no tool named %q here. Use one of the tools listed.", name))
-		ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "unknown tool", IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Display: "unknown tool", IsError: true, Sub: a.sub})
 		return nil
 	}
 	if misfits := argsMisfits(name, args, checkSchema(tool)); len(misfits) > 0 {
 		reply(misfitText(name, misfits))
-		ui.Event(Event{Kind: EvToolEnd, Tool: name, Display: "arguments do not fit", IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Display: "arguments do not fit", IsError: true, Sub: a.sub})
 		a.cfg.Log.Event("args_misfit", map[string]any{"tool": name, "misfits": misfits})
 		return nil
 	}
 	summary := SummariseIn(a.cfg.Root, name, args)
 	if a.turnTools != nil && !a.turnTools[name] {
 		reply(toolRefusal(a.turnCmd, name, a.turnTools))
-		ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
 		return nil
 	}
 	if name == "verify" && a.turnCmd == "plan" && args["checks"] != nil {
 		// Planning only looks: the project's own checks show where things stand.
 		reply("Refused: in /plan, verify runs the project's own checks only; call it with no checks. The plan's checks run in the build.")
-		ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
 		return nil
 	}
 	if (name == "write_file" || name == "edit") && len(a.turnWrite) > 0 {
 		rel := relPath(a.cfg.Root, tools.Resolve(a.cfg.Root, fmt.Sprint(args["file_path"])))
 		if !pathMatches(a.turnWrite, rel) {
 			reply(fmt.Sprintf("Refused: /%s may write only %s; %s is not one of them. Change no other file here.", a.turnCmd, orList(a.turnWrite), rel))
-			ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
+			ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
 			return nil
 		}
 	}
@@ -2536,7 +2536,7 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 		// only the first: "git status; python3 x.py" is not git.
 		if ok, bad := permission.OnlyPrograms(fmt.Sprint(args["command"]), a.turnShell); !ok {
 			reply(shellRefusal(a.turnShell, bad))
-			ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
+			ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
 			return nil
 		}
 	}
@@ -2546,7 +2546,7 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 		// line no one can read as one, and the model only has to send the
 		// command alone.
 		reply(msg)
-		ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "a check given with words", IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "a check given with words", IsError: true, Sub: a.sub})
 		return nil
 	}
 	a.perm.RLock()
@@ -2557,15 +2557,15 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 		// Refused before anything would run, in the tool's own words:
 		// nothing to ask, in any mode.
 		reply(v.Refusal)
-		ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: firstLine(v.Refusal, 80), IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: firstLine(v.Refusal, 80), IsError: true, Sub: a.sub})
 		return nil
 	}
 	if msg, why := a.projectWriteRefusal(name, v); msg != "" {
 		reply(msg)
-		ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: why, IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: why, IsError: true, Sub: a.sub})
 		return nil
 	}
-	if v.Decision != permission.Deny && a.hookBlocked(ctx, ui, name, summary, args, reply) {
+	if v.Decision != permission.Deny && a.hookBlocked(ctx, ui, tc.ID, name, summary, args, reply) {
 		return nil
 	}
 	if a.askFirst && v.Decision == permission.Allow && !lookingTools[name] && name != "ask_user" {
@@ -2582,13 +2582,13 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 	switch v.Decision {
 	case permission.Deny:
 		reply(fmt.Sprintf("Blocked: this %s (%s). It is never allowed; do not try another way.", v.Reason, v.Detail))
-		ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "blocked: " + v.Reason, IsError: true, Sub: a.sub})
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "blocked: " + v.Reason, IsError: true, Sub: a.sub})
 		a.cfg.Log.Event("blocked", map[string]any{"tool": name, "args": args, "reason": v.Reason})
 		return nil
 	case permission.AskUser:
 		if a.cfg.Headless {
 			reply(fmt.Sprintf("Not run: this %s and needs the user's approval, which headless mode cannot give. Say what you would run instead.", v.Reason))
-			ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "needs approval: " + v.Reason, IsError: true, Sub: a.sub})
+			ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "needs approval: " + v.Reason, IsError: true, Sub: a.sub})
 			return nil
 		}
 		a.perm.RLock()
@@ -2608,7 +2608,7 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 				msg += " They said: " + ans.Reason
 			}
 			reply(msg + " " + tools.NoWayAround)
-			ui.Event(Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: "declined", IsError: true, Sub: a.sub})
+			ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "declined", IsError: true, Sub: a.sub})
 			return nil
 		}
 		if ans.Always {
@@ -2632,7 +2632,7 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 	if unasked && a.unasked != nil {
 		a.unasked.Add(1)
 	}
-	ui.Event(Event{Kind: EvToolStart, Tool: name, Summary: summary, ModelSummary: summariseTold(a.cfg.Root, name, args), Sub: a.sub, Flags: flags, Unasked: unasked})
+	ui.Event(Event{Kind: EvToolStart, Tool: name, CallID: tc.ID, Args: cloneArgs(args), Summary: summary, ModelSummary: summariseTold(a.cfg.Root, name, args), Sub: a.sub, Flags: flags, Unasked: unasked})
 	if waitsOnOthers[name] {
 		a.turnDone() // the agents or the person it waits for need the server now
 	}
@@ -2645,7 +2645,7 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 	if a.sub == "" {
 		// A long command or verify shows its latest output lines meanwhile.
 		e := *a.env
-		e.Progress = func(line string) { a.ui.Event(Event{Kind: EvToolProgress, Tool: name, Text: line}) }
+		e.Progress = func(line string) { a.ui.Event(Event{Kind: EvToolProgress, Tool: name, CallID: tc.ID, Text: line}) }
 		env = &e
 	}
 	if a.sub != "" && name == "todo_write" {
@@ -2736,7 +2736,7 @@ func (a *Agent) finishTool(ctx context.Context, p *pendingCall) []tools.Image {
 		}
 		disp = firstLine(said, n)
 	}
-	end := Event{Kind: EvToolEnd, Tool: name, Summary: summary, Display: disp, Diff: res.Diff, Output: output, IsError: res.IsError, Sub: a.sub, Link: res.Link, Images: res.Images,
+	end := Event{Kind: EvToolEnd, Tool: name, CallID: p.tc.ID, Took: p.took, Summary: summary, Display: disp, Diff: res.Diff, Output: output, IsError: res.IsError, Sub: a.sub, Link: res.Link, Images: res.Images,
 		Flags: p.flags, Unasked: p.unasked}
 	if a.sub != "" && res.Change != nil && !res.IsError {
 		end.ChangedFile, end.Added, end.Removed = changedFile(a.cfg.Root, res.Change)
@@ -3257,6 +3257,9 @@ func (s *subUI) Event(e Event) {
 		return // only the final report is shown, by the caller
 	}
 	e.Sub = s.role
+	if s.run != nil {
+		e.Run = s.run.ID
+	}
 	s.parent.Event(e)
 }
 

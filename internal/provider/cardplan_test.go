@@ -18,12 +18,15 @@ import (
 // and whose chat route holds each request until it is let go. It counts
 // the list reads and keeps the most chat requests it answered at once.
 type cardConsole struct {
-	list  atomic.Value // the /models answer
+	list  atomic.Value // the /models answer: its text, or a func() string that makes it from the console's state
 	reads atomic.Int32
 	chat  http.HandlerFunc
 }
 
-func newCardConsole(t *testing.T, list string, chat http.HandlerFunc) (*cardConsole, *Client) {
+// newCardConsole is a fake console whose list is list: a string, or a
+// func() string called for each read, so the cards' live figures follow
+// the console's state as the real console's do.
+func newCardConsole(t *testing.T, list any, chat http.HandlerFunc) (*cardConsole, *Client) {
 	t.Helper()
 	cc := &cardConsole{chat: chat}
 	cc.list.Store(list)
@@ -32,7 +35,12 @@ func newCardConsole(t *testing.T, list string, chat http.HandlerFunc) (*cardCons
 		case "/v1/models":
 			cc.reads.Add(1)
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, cc.list.Load())
+			switch l := cc.list.Load().(type) {
+			case func() string:
+				fmt.Fprint(w, l())
+			default:
+				fmt.Fprint(w, l)
+			}
 		case "/v1/chat/completions":
 			if cc.chat == nil {
 				okReply(w)
@@ -117,11 +125,22 @@ func TestOwnWindowModel(t *testing.T) {
 // pool is short of room for it, and starts once an answer says there is
 // room; the calls themselves still run four at once.
 func TestSharedPoolModel(t *testing.T) {
-	used := atomic.Int64{}
+	// The fake console's state: its list and its answers say the same live
+	// figures, as the real console's do, so a list Kyro reads in the
+	// background never takes them back to older ones. Its answers carry
+	// the pool's size too.
+	used, busy := atomic.Int64{}, atomic.Int64{}
 	used.Store(500000)
-	_, c := newCardConsole(t, planCard(`{"chats":4,"context_per_chat":524288,"pool":{"shared":true,"tokens":700000}}`, `{"chats_busy":1,"pool_used":500000}`), func(w http.ResponseWriter, r *http.Request) {
+	busy.Store(1)
+	list := func() string {
+		return planCard(`{"chats":4,"context_per_chat":524288,"pool":{"shared":true,"tokens":700000}}`,
+			fmt.Sprintf(`{"chats_busy":%d,"pool_used":%d}`, busy.Load(), used.Load()))
+	}
+	_, c := newCardConsole(t, list, func(w http.ResponseWriter, r *http.Request) {
+		busy.Store(2)
 		w.Header().Set("x-kyro-pool-used", fmt.Sprint(used.Load()))
-		w.Header().Set("x-kyro-chats-busy", "2")
+		w.Header().Set("x-kyro-chats-busy", fmt.Sprint(busy.Load()))
+		w.Header().Set("x-kyro-pool-tokens", "700000")
 		okReply(w)
 	})
 	p, l, _ := c.Plan("m")
@@ -169,6 +188,67 @@ func TestSharedPoolModel(t *testing.T) {
 	first()
 	if _, l, _ := c.Plan("m"); l.ChatsBusy != 2 || l.PoolUsed != 100000 {
 		t.Fatalf("the live figures follow the answers: %+v", l)
+	}
+}
+
+// A list read sent before an answer never takes the live figures back to
+// what the list says: the answer came later, so its figures are newer. A
+// list read sent after the answer is taken as usual.
+func TestListReadSentBeforeAnswerKeepsItsFigures(t *testing.T) {
+	hold := make(chan struct{})
+	held := make(chan struct{}, 1)
+	var holding atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			if holding.Load() {
+				held <- struct{}{}
+				<-hold // the answer below comes while this read is on its way
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("x-kyro-pool-used", "500000")
+			w.Header().Set("x-kyro-chats-busy", "1")
+			fmt.Fprint(w, planCard(`{"chats":4,"context_per_chat":524288,"pool":{"shared":true,"tokens":700000}}`, `{"chats_busy":1,"pool_used":500000}`))
+		case "/v1/chat/completions":
+			w.Header().Set("x-kyro-pool-used", "100000")
+			w.Header().Set("x-kyro-chats-busy", "3")
+			w.Header().Set("x-kyro-pool-tokens", "700000")
+			okReply(w)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := New(srv.URL+"/v1", "")
+	if _, err := c.Models(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	holding.Store(true)
+	read := make(chan error, 1)
+	go func() {
+		_, err := c.Models(context.Background())
+		read <- err
+	}()
+	<-held
+	if err := <-sendModel(c, "m", "main", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, l, _ := c.Plan("m"); l.PoolUsed != 100000 || l.ChatsBusy != 3 {
+		t.Fatalf("the answer's figures are taken: %+v", l)
+	}
+	close(hold)
+	if err := <-read; err != nil {
+		t.Fatal(err)
+	}
+	if _, l, _ := c.Plan("m"); l.PoolUsed != 100000 || l.ChatsBusy != 3 {
+		t.Fatalf("a list read sent before the answer put back older figures: %+v", l)
+	}
+	holding.Store(false)
+	if _, err := c.Models(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, l, _ := c.Plan("m"); l.PoolUsed != 500000 || l.ChatsBusy != 1 {
+		t.Fatalf("a list read sent after the answer is taken: %+v", l)
 	}
 }
 

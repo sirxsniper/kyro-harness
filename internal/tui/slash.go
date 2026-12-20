@@ -21,6 +21,12 @@ import (
 )
 
 func (m *model) say(text string, level string) tea.Cmd {
+	m.rcNotice(text, level)
+	if r := m.rc.cmd.res; r != nil {
+		r.said(text, level) // a page's command: the line goes with its result
+	}
+	m.rc.cover++
+	defer func() { m.rc.cover-- }()
 	return m.emit(func(w int) string { return renderNotice(agent.Event{Text: text, Level: level}, w) })
 }
 
@@ -34,6 +40,9 @@ func (m *model) slash(text string) tea.Cmd {
 	}
 	if c, ok := m.o.Commands[name]; ok && !hidesScreenCommand(c) {
 		if m.running {
+			if r := m.rc.cmd.res; r != nil {
+				r.refuse("Kyro is working; wait for it to finish or press Esc first.")
+			}
 			return m.say("Kyro is working; wait for it to finish or press Esc first.", "warn")
 		}
 		return m.startCommand(c, args)
@@ -165,6 +174,11 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.cmdJobs(args)
 	case "bench":
 		return m.cmdBench(args)
+	case "remote-control", "rc":
+		return m.cmdRemote(args)
+	}
+	if r := m.rc.cmd.res; r != nil {
+		r.refuse("Unknown command /" + name + ".")
 	}
 	return m.say("Unknown command /"+name+". Type / to see them all.", "warn")
 }
@@ -513,6 +527,7 @@ func (m *model) cmdResume() tea.Cmd {
 			}
 			// Only the reopened conversation stays on screen.
 			m.clearConversation()
+			m.rcReset("reopened")
 			if h := m.reopenedHistory(); h != nil {
 				m.printed = append(m.printed, h)
 			}
@@ -778,6 +793,7 @@ func (m *model) newConversation() tea.Cmd {
 		}
 	}
 	m.clearConversation()
+	m.rcReset("new")
 	m.printed = append(m.printed, notice(text+went+stoppedNote(stopped)+jobsNote(m.a.Background()), "ok"))
 	return m.reflow()
 }

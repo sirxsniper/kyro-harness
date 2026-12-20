@@ -20,6 +20,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/remote"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -280,6 +281,10 @@ type model struct {
 	// The server whose model is connected again once the turn ends (see
 	// reconnect in signin.go).
 	reconnectAfter string
+
+	// Remote control (remote.go): the transcript and state the console's
+	// page shows, and the link to it while it is on.
+	rc rcState
 }
 
 // placeholder is what the empty input box says when there is no suggestion.
@@ -449,8 +454,10 @@ func (m *model) sendFirst(text string) tea.Cmd {
 	return m.startTurn(text)
 }
 
-// emit prints an item and keeps it for redrawing.
+// emit prints an item and keeps it for redrawing. Remote control gets it
+// as text when no item of its own shows it.
 func (m *model) emit(b block) tea.Cmd {
+	m.rcPrinted(b)
 	m.printed = append(m.printed, b)
 	if n := len(m.printed) - 4000; n > 0 {
 		m.printed = m.printed[n:]
@@ -614,6 +621,7 @@ func (m *model) takeIn(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	first := m.heldFirst(msg)
 	_, cmd := m.update(msg)
+	m.rcWatchPrompts() // a prompt opened or closed: the page's card follows
 	cmd = tea.Batch(first, cmd, m.signals())
 	since := time.Since(m.lastReflow)
 	// While Kyro works, only a large gap is filled (a subagent's rows or a
@@ -676,6 +684,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.drawnWidth = msg.Width
 			// The screen fills the window: the logo on the top row, the
 			// input on the bottom row.
+			m.rc.cover++
 			cmds := []tea.Cmd{tea.FillWindow, m.emit(m.header)}
 			if m.full {
 				cmds = append(m.fullStart(), m.emit(m.header))
@@ -683,8 +692,12 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.o.Resumed {
 				if h := m.reopenedHistory(); h != nil {
 					cmds = append(cmds, m.emit(h))
+					if fields := m.rcHistory(); fields != nil {
+						m.mirror().Add("h", "history", "", fields)
+					}
 				}
 			}
+			m.rc.cover--
 			if m.a.Mode() == permission.Full {
 				// Started in Bypass (kyro --mode bypass): its toast and its
 				// faint line, as when it is turned on.
@@ -768,7 +781,22 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, msg(m)
 	case workAltMsg:
 		return m, m.workOnAlt(msg.w)
+	case rcStatusMsg:
+		if msg.gen != m.rc.gen {
+			return m, nil // a link turned off that is still ending: the one on now is another
+		}
+		return m, m.rcOnStatus(msg.st)
+	case rcCmdMsg:
+		return m, m.rcCommand(msg)
+	case rcTickMsg:
+		return m, m.rcOnTick()
 	case evMsg:
+		m.rcEvent(agent.Event(msg)) // the page's items, before the screen takes it
+		if agent.Event(msg).Hidden {
+			return m, nil // for the page only
+		}
+		m.rc.cover++
+		defer func() { m.rc.cover-- }()
 		if e := agent.Event(msg); e.Kind == agent.EvTurnEnd && e.Sub == "" {
 			m.noteWorkEnd(e)
 			m.logo.done = time.Now() // the logo's done wave, on the screen timer
@@ -799,7 +827,14 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		msg.q = drawableQuestion(msg.q)
 		var show tea.Cmd
 		if msg.q.Show != "" {
+			f := remote.Fields{"text": remote.Text(msg.q.Show, "document.md")}
+			if msg.q.Header != "" {
+				f["header"] = msg.q.Header
+			}
+			m.rc.ask.doc = m.mirror().Add("d", "document", "", f)
+			m.rc.cover++
 			show = m.emit(func(w int) string { return renderShown(msg.q.Header, msg.q.Show, w) })
+			m.rc.cover--
 		}
 		if m.perm != nil || m.ask != nil {
 			m.waiting = append(m.waiting, msg)
@@ -1026,7 +1061,11 @@ func (m *model) startTurnShown(text string, shown bool) tea.Cmd {
 	extra := attachSummary(atts)
 	var cmds []tea.Cmd
 	if !shown {
+		m.rcUser(text, "", false, false)
+		extra = m.remoteNote(extra)
+		m.rc.cover++
 		cmds = append(cmds, m.emit(func(w int) string { return renderUserWith(text, extra, w) }))
+		m.rc.cover--
 	}
 	// A message told during the last turn was printed as text only: its
 	// pictures show now, with the turn that sends them.
@@ -1071,7 +1110,11 @@ func (m *model) startCommand(c *commands.Command, args string) tea.Cmd {
 		shown = m.slashShown // its pastes as tokens: the command gets them whole
 	}
 	m.markTurn()
-	return tea.Sequence(m.emit(func(w int) string { return renderUser(shown, w) }), tea.Batch(m.startTick(), func() tea.Msg {
+	m.rcUser(shown, "", false, false)
+	m.rc.cover++
+	echo := m.emit(func(w int) string { return renderUser(shown, w) })
+	m.rc.cover--
+	return tea.Sequence(echo, tea.Batch(m.startTick(), func() tea.Msg {
 		b.done(turnDoneMsg{err: a.RunCommand(ctx, c, args), id: id})
 		return nil
 	}))

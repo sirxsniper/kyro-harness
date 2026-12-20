@@ -116,6 +116,7 @@ func Run(b *Bridge, o Options) error {
 	_, err := p.Run()
 	screenProgram.Store(nil)
 	close(done)
+	m.rcQuit() // bye to the console, up to two seconds
 	m.endBench()
 	if err == nil {
 		// The terminal gets a line to find the session again, in both

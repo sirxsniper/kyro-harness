@@ -444,6 +444,8 @@ func (ps *picStore) take() string {
 // emitPictures shows imgs in the conversation, each under the line before
 // it, where the terminal draws pictures; nothing where it draws none.
 func (m *model) emitPictures(imgs []tools.Image) tea.Cmd {
+	m.rc.cover++ // the page has these as items of their own
+	defer func() { m.rc.cover-- }()
 	if len(imgs) == 0 || !m.pics.on() {
 		return nil
 	}

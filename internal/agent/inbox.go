@@ -336,6 +336,9 @@ func (s *trackedUI) Event(e Event) {
 		return // only the report is shown, as the agent tool's result
 	}
 	e.Sub = s.role
+	if s.run != nil {
+		e.Run = s.run.ID
+	}
 	s.parent.Event(e)
 }
 

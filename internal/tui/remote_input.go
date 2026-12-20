@@ -1,0 +1,564 @@
+package tui
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/remote"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
+)
+
+// A page's commands (the console's kyro-harness-remote.md, section 6) come
+// into Update as rcCmdMsg and run through the functions the keys call, so
+// the permission checks and modes decide, never the page. Each gets one
+// result: accepted, refused (set where Kyro refuses), or prompt (it opened
+// a prompt, added before the result). The terminal's own message box is
+// never touched.
+
+// rcCommands is what the page's commands wait on.
+type rcCommands struct {
+	res     *rcResult  // the command being run now
+	pending *rcPending // one whose prompt is still to open
+}
+
+// rcResult is a command's result as it is being made.
+type rcResult struct {
+	id, by  string
+	refused bool
+	message string
+	what    string
+	lines   []remote.Line
+	text    *string
+	files   []remote.FileResult
+	wait    bool // its prompt opens later (a list read in the background)
+}
+
+// rcPending is a result that waits for the prompt its command opens.
+type rcPending struct {
+	res   *rcResult
+	until time.Time
+}
+
+// refuse marks the command refused with its line, which the terminal
+// shows too.
+func (r *rcResult) refuse(line string) tea.Cmd {
+	r.refused, r.message = true, line
+	return nil
+}
+
+// said keeps a line the screen says while the command runs.
+func (r *rcResult) said(text, level string) {
+	if len(r.lines) < 50 {
+		r.lines = append(r.lines, remote.Line{Level: levelOf(level), Text: remote.Clean(text)})
+	}
+}
+
+// rcCommand runs a page's command.
+func (m *model) rcCommand(c rcCmdMsg) tea.Cmd {
+	if !m.rcOn() {
+		return nil
+	}
+	res := &rcResult{id: c.ID, by: c.By}
+	m.rc.cmd.res = res
+	before := m.rc.ask.id
+	var cmd tea.Cmd
+	switch c.Type {
+	case "send_message":
+		cmd = m.rcSend(c, res)
+	case "run_command":
+		cmd = m.rcRun(c, res)
+	case "set_control":
+		cmd = m.rcSet(c, res)
+	case "answer":
+		cmd = m.rcAnswer(c, res)
+	case "stop":
+		cmd = m.rcStopWork(c, res)
+	case "take_back":
+		back := m.takeBack()
+		if back == "" {
+			cmd = res.refuse("Nothing to take back.")
+			break
+		}
+		res.what, res.text = "taken_back", &back
+		cmd = m.say("Taken back from the console: what Kyro had not read yet.", "info")
+	case "answer_now":
+		if cmd = m.answerNow(); cmd == nil {
+			res.refuse("There is no thinking to cut short now.")
+		} else {
+			res.what = "asked"
+		}
+	case "cancel_queued":
+		cmd = res.refuse("Kyro takes back what it has not read as a whole.")
+	default:
+		cmd = res.refuse("Kyro does not know that command.")
+	}
+	m.rc.cmd.res = nil
+	opened := m.rcWatchPrompts()
+	if opened == "" && m.rc.ask.id != before && m.rc.ask.id != "" {
+		opened = m.rc.ask.id
+	}
+	switch {
+	case res.refused:
+		if res.message != "" && len(res.lines) == 0 {
+			res.said(res.message, "warn")
+		}
+	case opened != "" && opened != before:
+		m.rcAck(res, opened)
+		return tea.Batch(cmd, m.rcStateNow())
+	case res.wait:
+		m.rc.cmd.pending = &rcPending{res: res, until: time.Now().Add(8 * time.Second)}
+		return tea.Batch(cmd, m.rcStateNow())
+	}
+	m.rcAck(res, "")
+	return tea.Batch(cmd, m.rcStateNow())
+}
+
+// rcAck sends a command's result.
+func (m *model) rcAck(res *rcResult, prompt string) {
+	a := remote.Ack{CommandID: res.id, Status: remote.Accepted, What: res.what, Lines: res.lines, Text: res.text, Files: res.files}
+	switch {
+	case res.refused:
+		a.Status, a.Message = remote.Refused, firstOf(res.message, 300)
+		if a.What == "" {
+			a.What = "refused"
+		}
+	case prompt != "":
+		a.Status, a.PromptID = remote.Prompted, prompt
+	}
+	if a.What == "" && a.Status == remote.Accepted {
+		a.What = "done"
+	}
+	m.mirror().Ack(a)
+}
+
+// rcPromptOpened settles a result that waited for its prompt.
+func (m *model) rcPromptOpened(id string) {
+	if p := m.rc.cmd.pending; p != nil {
+		m.rc.cmd.pending = nil
+		m.rcAck(p.res, id)
+	}
+}
+
+// rcPendingDue settles a waiting result whose prompt never came.
+func (m *model) rcPendingDue() tea.Cmd {
+	if p := m.rc.cmd.pending; p != nil && time.Now().After(p.until) {
+		m.rc.cmd.pending = nil
+		m.rcAck(p.res, "")
+	}
+	return nil
+}
+
+// rcStateNow sends the state at once after a command changed it.
+func (m *model) rcStateNow() tea.Cmd {
+	m.rcState(false)
+	return nil
+}
+
+// rcDeliver is a page message on its way through deliver.
+type rcDeliver struct {
+	res       *rcResult
+	afterTurn bool
+}
+
+// rcSend sends a page's message as a message typed and sent with Enter (Tab
+// with after_turn): its pasted texts become Kyro's own paste tokens, its
+// pictures and files @ mentions of where they were saved, its secrets kept
+// out. It is never run as a command.
+func (m *model) rcSend(c rcCmdMsg, res *rcResult) tea.Cmd {
+	text := c.Text
+	var pastes, atts []any
+	for i, p := range c.Pastes {
+		token := fmt.Sprintf("[pasted text %d]", i+1)
+		data, err := readPage(p)
+		if err != nil {
+			res.files = append(res.files, remote.FileResult{Blob: p.Blob, Status: "refused", Message: firstOf(err.Error(), 300)})
+			text = strings.Replace(text, token, "", 1)
+			continue
+		}
+		s := normalPaste(string(data))
+		tok := pasteToken(m.keepPaste(s), s)
+		if strings.Contains(text, token) {
+			text = strings.Replace(text, token, tok, 1)
+		} else {
+			text = strings.TrimRight(text, "\n") + "\n" + tok
+		}
+		pastes = append(pastes, remote.Upload(p, pasteLineCount(s)))
+		res.files = append(res.files, remote.FileResult{Blob: p.Blob, Status: "attached"})
+	}
+	var mentions []string
+	for _, a := range c.Attachments {
+		if a.Err != nil || a.Path == "" {
+			why := "The file could not be downloaded."
+			if a.Err != nil {
+				why = "The file could not be downloaded: " + a.Err.Error()
+			}
+			res.files = append(res.files, remote.FileResult{Blob: a.Blob, Status: "refused", Message: firstOf(why, 300)})
+			continue
+		}
+		if why := attachable(a.Path); why != "" {
+			res.files = append(res.files, remote.FileResult{Blob: a.Blob, Status: "refused", Message: why})
+			continue
+		}
+		mentions = append(mentions, mentionFor(m.o.Root, a.Path))
+		atts = append(atts, remote.Upload(a, 0))
+		res.files = append(res.files, remote.FileResult{Blob: a.Blob, Status: "attached"})
+	}
+	if len(mentions) > 0 {
+		text = strings.TrimRight(text, " \n") + "\n" + strings.Join(mentions, " ")
+	}
+	if !saysSomething(text, m.pastes) {
+		return res.refuse("There is nothing to send.")
+	}
+	text, kept := m.keepSecrets(text)
+	if len(kept) > 0 {
+		m.keptNote = keptNotice(kept)
+	}
+	m.rc.items.from = &rcFrom{id: c.ID, by: c.By, attachments: atts, pastes: pastes, afterTurn: c.AfterTurn}
+	defer func() { m.rc.items.from = nil }()
+	m.sentAt = time.Now()
+	cmd := m.deliver(text, &rcDeliver{res: res, afterTurn: c.AfterTurn})
+	if note := m.keptNote; note != "" {
+		m.keptNote = ""
+		cmd = tea.Sequence(cmd, m.say(note, "info"))
+	}
+	m.rcSyncHistory()
+	return cmd
+}
+
+// readPage reads a page's text upload, at most 200 KB (Kyro reads the
+// first 200 KB of a text, as it does of an attached file).
+func readPage(f remote.FileRef) ([]byte, error) {
+	if f.Err != nil {
+		return nil, f.Err
+	}
+	if f.Path == "" {
+		return nil, fmt.Errorf("the pasted text could not be downloaded")
+	}
+	b, err := os.ReadFile(f.Path)
+	if err != nil {
+		return nil, err
+	}
+	if !utf8.Valid(b) {
+		return nil, fmt.Errorf("a pasted text that is not text")
+	}
+	return b, nil
+}
+
+// attachable says why a downloaded file cannot be attached ("" when it
+// can): a picture or a text file only, as at the terminal.
+func attachable(path string) string {
+	if imageMIME(path) != "" {
+		return ""
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "The file could not be read."
+	}
+	head := b
+	if len(head) > 8192 {
+		head = head[:8192]
+	}
+	if !utf8.Valid(head) || strings.ContainsRune(string(head), 0) {
+		return "Kyro takes pictures (PNG, JPEG, GIF, WebP) and text files."
+	}
+	return ""
+}
+
+// remoteNote is the terminal's note under a page's message.
+func (m *model) remoteNote(note string) string {
+	fr := m.rc.items.from
+	if fr == nil {
+		return note
+	}
+	by := "from the console"
+	if fr.by != "" {
+		by += " (" + fr.by + ")"
+	}
+	if note == "" {
+		return "· " + by
+	}
+	return note + " · " + by
+}
+
+// commandsOffPage are the commands a page never runs: what acts only on
+// the terminal, quitting, and remote control itself.
+var commandsOffPage = map[string]bool{"copy": true, "terminal-setup": true, "exit": true, "quit": true, "remote-control": true, "rc": true, "hotkeys": true, "keys": true}
+
+// rcRun runs a page's command as /name args typed with Enter.
+func (m *model) rcRun(c rcCmdMsg, res *rcResult) tea.Cmd {
+	name := strings.TrimSpace(c.Name)
+	if name == "" || commandsOffPage[name] || strings.ContainsAny(name, " \n") {
+		return res.refuse("/" + name + " is only run in the terminal.")
+	}
+	if _, work := m.o.Commands[name]; work && m.running {
+		return res.refuse("Kyro is working; wait for it to finish or press Esc first.")
+	}
+	res.what = "ran"
+	line := "/" + name
+	if a := strings.TrimSpace(c.Args); a != "" {
+		line += " " + a
+	}
+	switch name {
+	case "model", "connect", "resume", "sessions", "history", "effort", "rewind", "fork", "settings", "config", "permissions", "bench", "search", "find":
+		res.wait = true // its picker may come after a list is read
+	}
+	m.rcSyncHistory()
+	return m.slash(line)
+}
+
+// rcSet changes a setting through the setter its picker calls.
+func (m *model) rcSet(c rcCmdMsg, res *rcResult) tea.Cmd {
+	var s string
+	var b bool
+	json.Unmarshal(c.Value, &s)
+	isBool := json.Unmarshal(c.Value, &b) == nil
+	res.what = "changed"
+	switch c.Name {
+	case "mode":
+		md, ok := permission.ParseMode(s)
+		if !ok {
+			return res.refuse("Unknown mode " + s + ".")
+		}
+		if m.perm != nil && md == nextMode(m.a.Mode()) {
+			return m.permShiftTab() // what Shift+Tab does with a box open
+		}
+		return m.setMode(md)
+	case "effort":
+		for _, it := range m.effortItems() {
+			if v, _ := it.Value.(string); v == s || s == "default" && v == "" || s == "off" && v == "none" {
+				line := m.setEffort(v)
+				return tea.Batch(m.say(line, "ok"), m.waveOn())
+			}
+		}
+		return res.refuse("Unknown level " + s + ". This model takes: " + strings.Join(m.effortNames(), ", ") + ".")
+	case "ultracode", "filters":
+		if !isBool {
+			return res.refuse("Use on or off.")
+		}
+		if !m.offers(c.Name) {
+			return res.refuse(switchNames[c.Name] + " is not available for " + m.modelName() + ".")
+		}
+		return m.setSwitch(c.Name, b)
+	case "agents":
+		if s == "" {
+			var n float64
+			if json.Unmarshal(c.Value, &n) == nil {
+				s = fmt.Sprint(int(n))
+			}
+		}
+		return m.cmdAgents(s)
+	}
+	return res.refuse("Kyro has no setting " + c.Name + " to change from a page.")
+}
+
+// rcStopWork is Esc from a page: the turn stops, and the messages Kyro
+// had not read go back to that page, not into the terminal's box. With a
+// target, that background agent or job alone.
+func (m *model) rcStopWork(c rcCmdMsg, res *rcResult) tea.Cmd {
+	if t := c.Target; t != "" {
+		var id int
+		switch {
+		case strings.HasPrefix(t, "job"):
+			fmt.Sscan(strings.TrimPrefix(t, "job"), &id)
+		case strings.HasPrefix(t, "run"):
+			var run int
+			fmt.Sscan(strings.TrimPrefix(t, "run"), &run)
+			for _, r := range m.a.Runs() {
+				if r.ID == run && r.BgID > 0 {
+					id = r.BgID
+				}
+			}
+			if id == 0 {
+				return res.refuse("That agent works inside the turn: stop the turn to stop it.")
+			}
+		case strings.HasPrefix(t, "bg"):
+			fmt.Sscan(strings.TrimPrefix(t, "bg"), &id)
+		}
+		if id == 0 {
+			return res.refuse("Nothing to stop there.")
+		}
+		it, err := m.a.StopBackground(id)
+		if err != nil {
+			return res.refuse(err.Error() + ".")
+		}
+		if !it.Running {
+			return res.refuse(fmt.Sprintf("%s had already ended (%s).", it.Name(), it.State))
+		}
+		res.what = "stopping"
+		return m.say("Stopping "+it.Name()+" ("+it.Label+") from the console.", "ok")
+	}
+	if !m.running && m.noting == nil && m.loading == nil {
+		return res.refuse("Nothing is running.")
+	}
+	if back := m.takeBack(); back != "" {
+		res.text = &back
+	}
+	res.what = "stopping"
+	// As ctrl+c on a box (keyPermission, keyAsk): the question on screen
+	// goes unanswered with the turn, so neither the screen nor the page
+	// keeps a box that nothing waits for.
+	if m.perm != nil || m.ask != nil {
+		p := &m.rc.ask
+		p.remote = c.ID
+		var wake tea.Cmd
+		if m.perm != nil {
+			wake = m.answerPerm(agent.PermissionAnswer{Allow: false})
+			m.rcStoppedBox()
+		} else {
+			wake = m.answerAsk(tools.NoAnswer)
+		}
+		p.remote = ""
+		if !m.running || m.stopping {
+			return wake
+		}
+	}
+	return m.stop()
+}
+
+// The agent events of a page's message, as an item's note: Kyro reads it at
+// its next step, or after this turn.
+const (
+	noteTold      = "· Kyro reads it at its next step"
+	noteAfterTurn = "· after this turn"
+)
+
+// deliver sends a message: as a turn, told to Kyro at its next step while
+// it works, kept for after this step, or for once the model is connected.
+// rd is a page's message, which never touches the box: where the terminal
+// would put text back into the box, it is refused instead.
+func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
+	full := expandPastes(text, m.pastes)
+	if len(m.history) == 0 || m.history[len(m.history)-1] != full {
+		m.history = append(m.history, full)
+		if len(m.history) > historyKeep {
+			m.history = m.history[len(m.history)-historyKeep:]
+		}
+		saveHistory(m.histPath, full, m.history)
+	}
+	if m.histBox == nil {
+		m.histBox = map[string]string{}
+	}
+	m.histBox[full] = text
+	box := text
+	if strings.HasPrefix(text, "/") && rd == nil {
+		// A work command needs the model: while it connects, the
+		// command waits for it, as a message does, kept as the box held
+		// it so that it comes back that way if the server never answers.
+		name, _, _ := strings.Cut(strings.TrimPrefix(text, "/"), " ")
+		if _, work := m.o.Commands[name]; work && m.connecting {
+			m.afterConnect = box
+			return m.emit(static(sDim.Render("  Connecting to the model server; /" + name + " starts as soon as it answers.")))
+		}
+		return m.slashTyped(box)
+	}
+	refuse := func(line string) tea.Cmd {
+		rd.res.refuse(line)
+		return m.say(line, "warn")
+	}
+	if strings.HasPrefix(text, "!") {
+		text = full // a command gets the text itself
+		// !! runs it for you alone: Kyro is not told.
+		private := strings.HasPrefix(text, "!!")
+		command := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(text, "!"), "!"))
+		switch {
+		case command == "":
+			if rd != nil {
+				rd.res.refuse("Type a command after !, for example !git status (!! keeps its output from Kyro)")
+			}
+			return m.say("Type a command after !, for example !git status (!! keeps its output from Kyro)", "info")
+		case m.running && rd != nil:
+			return refuse("Kyro is working; send the command when this step finishes, or stop Kyro first.")
+		case m.running:
+			m.setInput([]rune(box), len([]rune(box)))
+			return m.say("Kyro is working; your command is kept in the input box. Send it when this step finishes, or press Esc first.", "warn")
+		}
+		if rd != nil {
+			rd.res.what = "started"
+		}
+		return m.startShellAs(command, private)
+	}
+	m.noWake = false
+	if rd != nil && rd.afterTurn && m.running {
+		// Tab while Kyro works: kept for after this turn.
+		m.queued = append(m.queued, text)
+		rd.res.what = "queued"
+		m.rcUser(text, noteAfterTurn, false, false)
+		m.rc.cover++
+		defer func() { m.rc.cover-- }()
+		note := m.remoteNote(noteAfterTurn)
+		return m.emit(func(w int) string { return renderUserWith(text, note, w) })
+	}
+	if m.running && m.agentTurn {
+		// Kyro reads it at its next step, and stops waiting for a
+		// subagent or a job to answer it.
+		m.a.Tell(full)
+		m.keepTold(full, text)
+		if rd != nil {
+			rd.res.what = "told"
+		}
+		m.rcUser(text, noteTold, false, false)
+		m.rc.cover++
+		defer func() { m.rc.cover-- }()
+		note := m.remoteNote(noteTold)
+		return m.emit(func(w int) string { return renderUserWith(text, note, w) })
+	}
+	if m.running {
+		m.queued = append(m.queued, text)
+		if rd != nil {
+			rd.res.what = "queued"
+		}
+		m.rcUser(text, "· after this step", false, false)
+		m.rc.cover++
+		defer func() { m.rc.cover-- }()
+		return m.emit(func(w int) string {
+			return sDim.Render("  Queued for when this step finishes: " + truncate(text, w-40))
+		})
+	}
+	if m.connecting {
+		if rd != nil {
+			rd.res.what = "waiting_for_connection"
+			if m.afterConnect != "" {
+				text = m.afterConnect + "\n\n" + text // added to, never replaced
+			}
+		}
+		m.afterConnect = text
+		return m.emit(static(sDim.Render("  Connecting to the model server; your message goes as soon as it answers.")))
+	}
+	if !m.a.HasModel() {
+		if m.o.Reconnect != nil && len(m.o.Settings.Providers) > 0 {
+			if mm, err := m.o.Reconnect(); err == nil {
+				m.a.SetModel(mm)
+				m.stats = m.a.Stats()
+				if rd != nil {
+					rd.res.what = "started"
+				}
+				return tea.Batch(m.say("Connected to "+mm.Provider+" · "+mm.Info.ID+".", "ok"), m.startTurn(text), m.weekRefresh(true))
+			} else {
+				still := strings.Replace(strings.TrimSuffix(err.Error(), "."), " does not answer", " still does not answer", 1)
+				if rd != nil {
+					return refuse(still + ". Change the server in the terminal (/settings › Servers and keys).")
+				}
+				m.setInput([]rune(text), len([]rune(text)))
+				return m.say(still+". Your message is kept in the input box; change the server in /settings → Servers and keys.", "error")
+			}
+		}
+		if rd != nil {
+			return refuse("No model connected yet. Pick a server in the terminal first.")
+		}
+		m.setInput([]rune(text), len([]rune(text)))
+		m.pick = m.connectPicker()
+		return m.say("No model connected yet. Pick a server first; your message is kept.", "warn")
+	}
+	if rd != nil {
+		rd.res.what = "started"
+	}
+	return m.startTurn(text)
+}

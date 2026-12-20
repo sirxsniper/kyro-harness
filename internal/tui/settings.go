@@ -187,9 +187,11 @@ func (m *model) keyInput(msg tea.KeyMsg) tea.Cmd {
 	in := m.input
 	switch msg.Type {
 	case tea.KeyEnter:
+		m.rcAnsweredField(in, strings.TrimSpace(in.text), false)
 		m.input, in.offered = nil, false
 		return in.onSubmit(strings.TrimSpace(in.text))
 	case tea.KeyEsc, tea.KeyCtrlC:
+		m.rcAnsweredField(in, "", true)
 		m.input = nil
 		if in.onCancel != nil {
 			return tea.Batch(m.say("Cancelled.", "info"), in.onCancel())

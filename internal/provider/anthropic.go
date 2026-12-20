@@ -965,7 +965,7 @@ func (st *antReply) apply(ev anthropic.MessageStreamEventUnion, onDelta func(Del
 			st.thought(b, cb.Thinking, onDelta)
 		case "tool_use":
 			b.startInput = cb.JSON.Input.Raw()
-			st.emit(Delta{ToolName: cb.Name}, onDelta)
+			st.emit(Delta{ToolName: cb.Name, ToolID: cb.ID, ToolIndex: int(ev.Index)}, onDelta)
 		}
 	case "content_block_delta":
 		b := st.blocks[ev.Index]

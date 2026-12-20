@@ -193,6 +193,13 @@ func (s *Session) gone() error {
 // processes (the lock file, and the tokens read again under it).
 func (s *Session) Token(ctx context.Context) (string, error) { return s.token(ctx, "") }
 
+// TokenFor is Token for a request to the console at base (its address,
+// with or without /v1): a token a console at another address gave is never
+// sent there (ErrNotSignedIn).
+func (s *Session) TokenFor(ctx context.Context, base string) (string, error) {
+	return s.token(ctx, origin(Console(base)))
+}
+
 // token is Token for a request to home (a scheme and host; "" for any):
 // tokens a console at another address gave are never sent there.
 func (s *Session) token(ctx context.Context, home string) (string, error) {

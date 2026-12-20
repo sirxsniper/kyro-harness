@@ -34,6 +34,8 @@ type reasonState struct {
 
 // reasonFeed collects reasoning; in full mode it prints finished lines.
 func (m *model) reasonFeed(text string) tea.Cmd {
+	m.rc.cover++ // the page has these as items of their own
+	defer func() { m.rc.cover-- }()
 	r := &m.reason
 	if r.text.Len() == 0 {
 		r.start = time.Now()
@@ -63,6 +65,8 @@ func (m *model) reasonFeed(text string) tea.Cmd {
 
 // reasonDone closes the reasoning block when the answer or a tool call starts.
 func (m *model) reasonDone() tea.Cmd {
+	m.rc.cover++ // the page has these as items of their own
+	defer func() { m.rc.cover-- }()
 	r := &m.reason
 	if r.text.Len() == 0 {
 		return nil

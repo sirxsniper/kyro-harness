@@ -1,0 +1,759 @@
+package tui
+
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/remote"
+	"github.com/sirxsniper/kyro-harness/internal/session"
+	"github.com/sirxsniper/kyro-harness/internal/snapshot"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
+)
+
+// The transcript remote control shows, as items (the console's
+// kyro-harness-remote.md, 4.2 and 14): the agent's events as they reach the
+// screen, the user's messages, the lines the screen says, and what the
+// screen prints of its own (a command's output) as text. It is kept from
+// the start, so remote control turned on later sends all of it.
+
+// rcItems is what the items being written are.
+type rcItems struct {
+	text, reason string    // the main agent's reply and reasoning being streamed (item ids)
+	reasonAt     time.Time // when that reasoning began
+	calls        map[string]string
+	progress     map[string][]string
+	turnUser     map[int]string // a turn's user message, for a rewind
+	lastUser     string
+	todo         string
+	runs         map[int]bool
+	from         *rcFrom // the page message being sent now
+	stopping     string  // the "Stopping…" notice
+	turnStarted  time.Time
+	noticeAt     map[string]string // the latest notice id by tag
+}
+
+// rcFrom is a message from a page as it is being sent: the command and
+// the browser, and its files as references to the page's own uploads.
+type rcFrom struct {
+	id, by      string
+	attachments []any
+	pastes      []any
+	afterTurn   bool
+}
+
+// callItem is the item id of a call: "t." and its id (a made-up one when
+// its id is not one the page takes).
+func (m *model) callItem(e agent.Event) string {
+	it := &m.rc.items
+	if it.calls == nil {
+		it.calls = map[string]string{}
+	}
+	key := e.CallID
+	if key == "" {
+		// No id (a call that ended before it began): the latest one of
+		// this tool still open, else a new one.
+		for k, v := range it.calls {
+			if strings.HasSuffix(k, "|"+e.Tool) {
+				return v
+			}
+		}
+		return m.mirror().NewID("c")
+	}
+	if id, ok := it.calls[key]; ok {
+		return id
+	}
+	id := "t." + key
+	if !remote.ValidID(id) {
+		id = m.mirror().NewID("c")
+	}
+	it.calls[key] = id
+	it.calls[key+"|"+e.Tool] = id
+	return id
+}
+
+// runItem is the agent item of a subagent's run, made when its first event
+// comes ("" for the main agent's).
+func (m *model) runItem(e agent.Event) string {
+	if e.Run <= 0 {
+		return ""
+	}
+	id := "run" + strconv.Itoa(e.Run)
+	it := &m.rc.items
+	if it.runs == nil {
+		it.runs = map[int]bool{}
+	}
+	if !it.runs[e.Run] || !m.mirror().Has(id) {
+		it.runs[e.Run] = true
+		f := remote.Fields{"role": e.Sub, "title": fmt.Sprintf("agent %d", e.Run), "state": "running", "view": "work", "started_at": time.Now().UnixMilli()}
+		for _, r := range m.a.Runs() {
+			if r.ID == e.Run {
+				f["task"], f["background"], f["started_at"] = r.Task, r.Background, r.Started.UnixMilli()
+				if r.Phase != "" {
+					f["phase"] = r.Phase
+				}
+				if r.BgID > 0 {
+					f["title"] = fmt.Sprintf("agent %d", r.BgID)
+				}
+			}
+		}
+		m.mirror().Put(id, "agent", "", f)
+	}
+	return id
+}
+
+// rcEvent mirrors one agent event; it runs before the screen takes it.
+func (m *model) rcEvent(e agent.Event) {
+	mr := m.mirror()
+	it := &m.rc.items
+	parent := m.runItem(e)
+	switch e.Kind {
+	case agent.EvText:
+		if e.Sub != "" || m.stopping || e.Text == "" {
+			return
+		}
+		m.rcCloseReasoning() // the thought ends where the answer starts, as on the screen
+		if it.text == "" {
+			it.text = mr.Add("a", "assistant_message", "", remote.Fields{"text": "", "done": false})
+		}
+		mr.Append(it.text, "text", e.Text)
+	case agent.EvReasoning:
+		if e.Sub != "" || m.stopping || e.Text == "" {
+			return
+		}
+		if it.reason == "" {
+			it.reason, it.reasonAt = mr.Add("r", "reasoning", "", remote.Fields{"text": "", "done": false}), time.Now()
+		}
+		mr.Append(it.reason, "text", e.Text)
+	case agent.EvReplyDone:
+		if e.Sub != "" {
+			return
+		}
+		m.rcReplyDone(e.Refusal)
+	case agent.EvToolArgs:
+		m.rcCloseReasoning()
+		id := m.callItem(e)
+		if mr.Has(id) {
+			mr.Update(id, remote.Fields{"size": e.Size, "summary": e.Summary})
+			return
+		}
+		icon, _ := toolLook(e.Tool)
+		f := remote.Fields{"name": e.Tool, "label": label(e.Tool), "icon": icon, "status": "writing", "size": e.Size}
+		if e.Summary != "" {
+			f["summary"] = e.Summary
+		}
+		if e.Sub != "" && parent == "" {
+			f["sub"] = e.Sub
+		}
+		mr.Put(id, "tool_call", parent, f)
+	case agent.EvToolStart:
+		if e.Sub == "" {
+			m.rcCloseReasoning()
+		}
+		id := m.callItem(e)
+		icon, _ := toolLook(e.Tool)
+		f := remote.Fields{"name": e.Tool, "label": label(e.Tool), "icon": icon, "status": "running", "summary": e.Summary, "started_at": time.Now().UnixMilli()}
+		if e.Args != nil {
+			f["input"] = map[string]any(e.Args)
+		}
+		if e.ModelSummary != "" && e.ModelSummary != e.Summary {
+			f["model_summary"] = e.ModelSummary
+		}
+		if e.Auto {
+			f["auto"] = true
+		}
+		if len(e.Flags) > 0 {
+			f["flags"] = e.Flags
+		}
+		if e.Unasked {
+			f["unasked"] = true
+		}
+		if e.Sub != "" {
+			f["sub"] = e.Sub
+		}
+		if mr.Has(id) {
+			f["size"] = nil
+			mr.Update(id, f)
+		} else {
+			mr.Put(id, "tool_call", parent, f)
+		}
+	case agent.EvToolProgress:
+		id := m.callItem(e)
+		line := strings.TrimRight(remote.Clean(tools.TerminalText(e.Text)), " ")
+		if strings.TrimSpace(line) == "" || !mr.Has(id) {
+			return
+		}
+		if it.progress == nil {
+			it.progress = map[string][]string{}
+		}
+		p := append(it.progress[id], line)
+		if len(p) > 2 {
+			p = p[len(p)-2:]
+		}
+		it.progress[id] = p
+		mr.Update(id, remote.Fields{"progress": anyStrings(p)})
+	case agent.EvToolEnd:
+		m.rcToolEnd(e, parent)
+	case agent.EvNotice:
+		f := remote.Fields{"text": e.Text, "level": levelOf(e.Level)}
+		if e.Sub != "" {
+			f["sub"] = e.Sub
+		}
+		if e.Sub != "" && (e.Level == "info" || e.Level == "ok" || e.Level == "") {
+			mr.Add("n", "notice", parent, f) // a subagent's own news: under its agent
+			return
+		}
+		if tag := noticeTag(e.Text); tag != "" {
+			f["tag"] = tag
+			if tag == "weekly_limit" {
+				f["level"] = "limit"
+			}
+		}
+		mr.Add("n", "notice", "", f)
+	case agent.EvGuide:
+		f := remote.Fields{"label": e.Text, "guide": e.Summary, "note": e.Output}
+		if e.Sub != "" {
+			f["sub"] = e.Sub
+		}
+		mr.Add("g", "guide", "", f)
+	case agent.EvBackground:
+		m.rcBackground(e)
+	case agent.EvGoal:
+		if e.Summary == "met" && e.Goal != nil {
+			mr.Add("goal", "goal", "", remote.Fields{"card": "met", "text": e.Goal.Words(), "status": e.Goal.Status, "turns": e.Goal.Turns})
+			return
+		}
+		if e.Text != "" {
+			mr.Add("n", "notice", "", remote.Fields{"text": e.Text, "level": levelOf(e.Level), "tag": "goal", "event": e.Summary, "turn": e.Turn})
+		}
+	case agent.EvCompacted:
+		title := compactTitle(m.compacting)
+		if m.idleCompact {
+			title = "Conversation compacted while nothing was happening"
+		}
+		it.text, it.reason, it.turnUser, it.lastUser = "", "", nil, ""
+		mr.Reset("compacted", remote.Item{ID: mr.NewID("k"), Kind: "compacted", Fields: remote.Fields{
+			"title": title, "figures": e.Text, "summary": remote.Text(e.Output, "summary.md"), "request": e.Summary}})
+	case agent.EvTurnEnd:
+		if e.Sub != "" {
+			return
+		}
+		m.rcReplyDone("")
+		m.rcTurnEnd(e)
+	}
+}
+
+// rcReplyDone closes the reply and reasoning being streamed: a refusal is
+// its one line.
+func (m *model) rcReplyDone(refusal string) {
+	it := &m.rc.items
+	mr := m.mirror()
+	m.rcCloseReasoning()
+	if it.text != "" {
+		if refusal != "" {
+			mr.Update(it.text, remote.Fields{"text": nil, "refusal": refusal, "done": true})
+		} else {
+			mr.Update(it.text, remote.Fields{"done": true})
+		}
+		it.text = ""
+	} else if refusal != "" {
+		mr.Add("a", "assistant_message", "", remote.Fields{"refusal": refusal, "done": true})
+	}
+}
+
+// rcCloseReasoning ends the reasoning being streamed, with how long it took.
+func (m *model) rcCloseReasoning() {
+	it := &m.rc.items
+	if it.reason == "" {
+		return
+	}
+	m.mirror().Update(it.reason, remote.Fields{"done": true, "took_ms": time.Since(it.reasonAt).Milliseconds()})
+	it.reason = ""
+}
+
+// rcToolEnd ends a call's item: its whole output, its diff, its pictures.
+func (m *model) rcToolEnd(e agent.Event, parent string) {
+	mr := m.mirror()
+	id := m.callItem(e)
+	status := "done"
+	switch {
+	case e.IsError && notFailure(e.Display):
+		status = "attention"
+	case e.IsError && (e.Display == "declined" || strings.HasPrefix(e.Display, "blocked") || strings.HasPrefix(e.Display, "needs approval") || e.Display == "not allowed by this command"):
+		status = "denied"
+	case e.IsError && e.Display == "stopped":
+		status = "stopped"
+	case e.IsError:
+		status = "error"
+	}
+	icon, _ := toolLook(e.Tool)
+	f := remote.Fields{"name": e.Tool, "label": label(e.Tool), "icon": icon, "status": status, "display": e.Display, "progress": nil, "size": nil}
+	if e.Summary != "" {
+		f["summary"] = e.Summary
+	}
+	if e.Output != "" {
+		f["result"] = remote.Text(e.Output, e.Tool+"-result.txt")
+		switch e.Tool {
+		case "agent":
+			f["result_format"] = "markdown"
+		}
+	}
+	if e.Diff != "" {
+		f["diff"] = remote.Text(e.Diff, "diff.txt")
+		f["diff_format"] = "numbered"
+		add, rem := 0, 0
+		for _, l := range strings.Split(e.Diff, "\n") {
+			switch {
+			case strings.HasPrefix(l, "+"):
+				add++
+			case strings.HasPrefix(l, "-"):
+				rem++
+			}
+		}
+		f["added"], f["removed"] = add, rem
+		if e.DiffMore > 0 {
+			f["diff_more"] = e.DiffMore
+		}
+	}
+	if e.ChangedFile != "" {
+		f["path"], f["added"], f["removed"] = e.ChangedFile, e.Added, e.Removed
+	} else if p := toolPath(e); p != "" {
+		f["path"] = p
+	}
+	if e.Link != "" {
+		f["link"] = e.Link
+	}
+	if len(e.Images) > 0 {
+		var pics []any
+		for i, img := range e.Images {
+			b := remote.NewBlob(img.Data, fmt.Sprintf("%s-%d%s", e.Tool, i+1, extFor(img.MIME)), img.MIME)
+			b.Alt = img.Note
+			pics = append(pics, b)
+		}
+		f["images"] = pics
+	}
+	if e.Took > 0 {
+		f["duration_ms"] = e.Took.Milliseconds()
+	}
+	if n, ok := exitCode(e.Display); ok {
+		f["exit_code"] = n
+	}
+	if e.IsError {
+		f["reason"] = twoLines(e.Display + "\n" + e.Output)
+	}
+	if e.Auto {
+		f["auto"] = true
+	}
+	if len(e.Flags) > 0 {
+		f["flags"] = e.Flags
+	}
+	if mr.Has(id) {
+		mr.Update(id, f)
+	} else {
+		if e.Sub != "" {
+			f["sub"] = e.Sub
+		}
+		mr.Put(id, "tool_call", parent, f)
+	}
+	delete(m.rc.items.progress, id)
+	switch e.Tool {
+	case "todo_write":
+		m.rcTodo()
+	case "workflow":
+		if !e.IsError && e.Display != "" {
+			mr.Add("w", "workflow_phase", "", remote.Fields{"text": e.Display})
+		}
+	}
+}
+
+// rcTodo puts the task list as one item, updated at each todo_write.
+func (m *model) rcTodo() {
+	s := m.a.State()
+	if s == nil {
+		return
+	}
+	var items []any
+	for _, t := range s.Todos {
+		one := map[string]any{"text": t.Content, "status": t.Status}
+		if !t.Started.IsZero() {
+			one["started_at"] = t.Started.UnixMilli()
+		}
+		items = append(items, one)
+	}
+	mr := m.mirror()
+	if m.rc.items.todo == "" || !mr.Has(m.rc.items.todo) {
+		m.rc.items.todo = mr.Add("todo", "todo", "", remote.Fields{"items": items})
+		return
+	}
+	mr.Update(m.rc.items.todo, remote.Fields{"items": items})
+}
+
+// rcBackground puts a background job or agent as its work-view item, and
+// a line when it ends.
+func (m *model) rcBackground(e agent.Event) {
+	bg := e.Background
+	if bg == nil {
+		return
+	}
+	mr := m.mirror()
+	var id string
+	f := remote.Fields{"view": "work", "state": bg.State, "started_at": bg.Started.UnixMilli()}
+	if !bg.Ended.IsZero() {
+		f["ended_at"] = bg.Ended.UnixMilli()
+	}
+	if bg.StoppedBy != "" {
+		f["stopped_by"] = bg.StoppedBy
+	}
+	if bg.Kind == tools.KindAgent {
+		id = ""
+		for _, r := range m.a.Runs() {
+			if r.BgID == bg.ID {
+				id = "run" + strconv.Itoa(r.ID)
+			}
+		}
+		if id == "" {
+			id = "bg" + strconv.Itoa(bg.ID)
+		}
+		f["role"], f["title"], f["task"], f["activity"], f["tool_calls"], f["background"] = bg.Role, bg.Name(), bg.Task, bg.Activity, bg.Tools, true
+		if bg.Report != "" {
+			f["report"] = remote.Text(bg.Report, "report.md")
+		}
+		if len(bg.Files) > 0 {
+			var files []any
+			for _, fc := range bg.Files {
+				files = append(files, map[string]any{"path": fc.Path, "added": fc.Added, "removed": fc.Removed})
+			}
+			f["files"] = files
+		}
+		if bg.Words != "" {
+			f["words"] = bg.Words
+		}
+		if !bg.Running {
+			f["state"] = map[string]string{"finished": "finished", "failed": "failed", "stopped": "stopped"}[bg.State]
+			if f["state"] == "" {
+				f["state"] = "finished"
+			}
+		} else {
+			f["state"] = "running"
+		}
+	} else {
+		id = "job" + strconv.Itoa(bg.ID)
+		f["label"], f["command"], f["pid"], f["log"] = bg.Label, bg.Command, bg.PID, bg.Log
+		if len(bg.Tail) > 0 {
+			f["tail"] = anyStrings(bg.Tail)
+		}
+		if !bg.Running {
+			f["exit_code"] = bg.Exit
+		}
+	}
+	if mr.Has(id) {
+		mr.Update(id, f)
+	} else {
+		kind := "job"
+		if bg.Kind == tools.KindAgent {
+			kind = "agent"
+		}
+		mr.Put(id, kind, "", f)
+	}
+	if e.Text != "" && !bg.Running && !bg.Inline {
+		mr.Add("n", "notice", "", remote.Fields{"text": e.Text, "level": levelOf(e.Level), "tag": "background", "item": id})
+	}
+}
+
+// rcTurnEnd is a turn's closing lines as an item.
+func (m *model) rcTurnEnd(e agent.Event) {
+	status := ""
+	switch {
+	case e.Unverified && e.NoChecks:
+		status = "no_checks"
+	case e.ChecksFailed:
+		status = "failing"
+	case e.Unverified:
+		status = "unchecked"
+	case len(e.Evidence) > 0:
+		status = "checked"
+	default:
+		status = "none"
+	}
+	outcome := "done"
+	if m.stopping {
+		outcome = "stopped"
+	}
+	f := remote.Fields{"outcome": outcome, "checks": status, "tool_calls": m.toolCount, "duration_ms": time.Since(m.turnStart).Milliseconds()}
+	if len(e.Evidence) > 0 {
+		f["evidence"] = anyStrings(e.Evidence)
+	}
+	if len(e.Changed) > 0 {
+		f["changed"] = changesList(e.Changed)
+	}
+	var still []any
+	for _, it := range m.a.Background() {
+		if it.Running && it.Owner == "" {
+			still = append(still, it.Name())
+		}
+	}
+	if len(still) > 0 {
+		f["still_working"] = still
+	}
+	if e.Suggest != "" {
+		f["suggestion"] = e.Suggest
+	}
+	m.mirror().Add("e", "turn_end", "", f)
+}
+
+// rcUser mirrors a message the user sent: from the terminal, or from a
+// page (from), with its note.
+func (m *model) rcUser(text, note string, shell, private bool) {
+	f := remote.Fields{"text": text, "from": "terminal"}
+	if note != "" {
+		f["note"] = note
+	}
+	if shell {
+		f["shell"] = true
+	}
+	if private {
+		f["private"] = true
+	}
+	if fr := m.rc.items.from; fr != nil {
+		f["from"], f["command_id"] = "remote", fr.id
+		if len(fr.attachments) > 0 {
+			f["attachments"] = fr.attachments
+		}
+		if len(fr.pastes) > 0 {
+			f["pastes"] = fr.pastes
+		}
+	}
+	turn := len(m.a.Turns()) + 1
+	f["turn"] = turn
+	id := m.mirror().Add("u", "user_message", "", f)
+	it := &m.rc.items
+	it.lastUser = id
+	if it.turnUser == nil {
+		it.turnUser = map[int]string{}
+	}
+	it.turnUser[turn] = id
+}
+
+// rcNotice mirrors a line the screen says.
+func (m *model) rcNotice(text, level string) {
+	f := remote.Fields{"text": text, "level": levelOf(level)}
+	if tag := noticeTag(text); tag != "" {
+		f["tag"] = tag
+	}
+	id := m.mirror().Add("n", "notice", "", f)
+	if text == "Stopping…" {
+		m.rc.items.stopping = id
+	}
+}
+
+// rcPrinted mirrors a block the screen prints that no item shows: its text
+// without colours, as a command's output.
+func (m *model) rcPrinted(b block) {
+	if m.rc.cover > 0 {
+		return
+	}
+	s := b(100)
+	if s == hiddenBlock {
+		return
+	}
+	text := strings.TrimRight(ansi.Strip(s), "\n ")
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " ")
+	}
+	m.mirror().Add("o", "command_output", "", remote.Fields{"text": remote.Text(dedent(strings.Join(lines, "\n")), "output.txt")})
+}
+
+// rcReset starts the transcript again (/new, /fork, /resume), with the
+// conversation in brief first when there is one.
+func (m *model) rcReset(reason string) {
+	it := &m.rc.items
+	it.text, it.reason, it.turnUser, it.lastUser, it.todo = "", "", nil, "", ""
+	mr := m.mirror()
+	var items []remote.Item
+	if reason == "new" {
+		items = append(items, remote.Item{ID: mr.NewID("w"), Kind: "welcome", Fields: remote.Fields{"mode": m.a.Mode().String()}})
+	} else if h := m.rcHistory(); h != nil {
+		items = append(items, remote.Item{ID: mr.NewID("h"), Kind: "history", Fields: h})
+	}
+	mr.Reset(reason, items...)
+}
+
+// rcHistory is the conversation in brief: each turn's message and replies.
+func (m *model) rcHistory() remote.Fields {
+	msgs := m.a.Messages()
+	if len(msgs) == 0 {
+		return nil
+	}
+	var turns []any
+	var cur map[string]any
+	var replies []any
+	tools := 0
+	flush := func() {
+		if cur != nil {
+			cur["replies"], cur["tools"] = replies, tools
+			turns = append(turns, cur)
+		}
+	}
+	for _, msg := range msgs {
+		switch msg.Role {
+		case "user":
+			s, ok := session.TypedText(msg.Content)
+			if !ok {
+				continue // a tool's result or Kyro's own note
+			}
+			flush()
+			cur, replies, tools = map[string]any{"user": s}, nil, 0
+		case "assistant":
+			if s, _ := msg.Content.(string); strings.TrimSpace(s) != "" {
+				replies = append(replies, s)
+			}
+			tools += len(msg.ToolCalls)
+		}
+	}
+	flush()
+	earlier := 0
+	if len(turns) > 50 {
+		earlier = len(turns) - 50
+		turns = turns[earlier:]
+	}
+	return remote.Fields{"turns": turns, "earlier": earlier}
+}
+
+// rcRewound takes the conversation back to before turn: the user's
+// message of that turn and everything after it go.
+func (m *model) rcRewound(turn int) {
+	id := m.rc.items.turnUser[turn]
+	if id == "" || !m.mirror().Truncate(id) {
+		m.rcReset("rewind")
+	}
+	m.rc.items.text, m.rc.items.reason = "", ""
+}
+
+// ---- small helpers ----
+
+var noticeTags = []struct {
+	prefix, tag string
+}{
+	{"Queued for when", "queued"}, {"Stopping…", "stopped"}, {"Stopped.", "stopped"}, {"Taken back", "taken_back"},
+	{"Your messages Kyro had not read", "taken_back"}, {"Kyro carries on", "carry_on"}, {"Weekly", "weekly_limit"},
+	{"Hook", "hook"}, {"Bypass", "bypass"},
+}
+
+// noticeTag is what kind of line a notice is, from its words.
+func noticeTag(text string) string {
+	t := strings.TrimSpace(text)
+	for _, n := range noticeTags {
+		if strings.HasPrefix(t, n.prefix) {
+			return n.tag
+		}
+	}
+	if strings.Contains(t, "kept out of the chat as") {
+		return "secrets"
+	}
+	return ""
+}
+
+func levelOf(l string) string {
+	switch l {
+	case "info", "warn", "error", "ok", "limit":
+		return l
+	}
+	return "info"
+}
+
+func anyStrings(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, s := range ss {
+		out[i] = s
+	}
+	return out
+}
+
+func changesList(cs []snapshot.Change) []any {
+	var out []any
+	for _, c := range cs {
+		out = append(out, map[string]any{"path": c.Path, "added": c.Added, "removed": c.Removed, "binary": c.Binary})
+	}
+	return out
+}
+
+var exitRE = regexp.MustCompile(`(?:^|\b)exit (-?\d+)\b`)
+
+// exitCode is the exit code a command's line says.
+func exitCode(display string) (int, bool) {
+	if m := exitRE.FindStringSubmatch(display); m != nil {
+		n, err := strconv.Atoi(m[1])
+		return n, err == nil
+	}
+	return 0, false
+}
+
+// twoLines is the first two lines of s that say something.
+func twoLines(s string) string {
+	var out []string
+	for _, l := range strings.Split(remote.Clean(s), "\n") {
+		if strings.TrimSpace(l) != "" {
+			out = append(out, strings.TrimSpace(l))
+		}
+		if len(out) == 2 {
+			break
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// toolPath is the file a write or an edit changed, from its summary.
+func toolPath(e agent.Event) string {
+	switch e.Tool {
+	case "write_file", "edit", "read_file":
+		return strings.TrimSpace(strings.SplitN(e.Summary, " ", 2)[0])
+	}
+	return ""
+}
+
+func extFor(mime string) string {
+	switch mime {
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/gif":
+		return ".gif"
+	case "image/webp":
+		return ".webp"
+	}
+	return ""
+}
+
+// dedent takes away the indent every line shares.
+func dedent(s string) string {
+	lines := strings.Split(s, "\n")
+	cut := -1
+	for _, l := range lines {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		n := len(l) - len(strings.TrimLeft(l, " "))
+		if cut < 0 || n < cut {
+			cut = n
+		}
+	}
+	if cut <= 0 {
+		return s
+	}
+	for i, l := range lines {
+		if len(l) >= cut {
+			lines[i] = l[cut:]
+		}
+	}
+	return strings.Join(lines, "\n")
+}

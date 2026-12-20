@@ -134,12 +134,24 @@ func (s *bgUI) Event(e Event) {
 		s.owner.runEvent(s.run, e)
 	}
 	s.follow(e)
+	e.Sub = s.role
+	if s.run != nil {
+		e.Run = s.run.ID
+	}
 	switch e.Kind {
 	case EvNotice:
 		if e.Level == "warn" || e.Level == "error" {
-			e.Sub = s.role
 			s.parent.Event(e)
+			return
 		}
+	case EvText, EvReasoning, EvReplyDone, EvTurnEnd:
+		return
+	}
+	if Mirrored() {
+		// Remote control shows a background agent's steps in its work
+		// view: they reach the screen marked for the mirror only.
+		e.Hidden = true
+		s.parent.Event(e)
 	}
 }
 
