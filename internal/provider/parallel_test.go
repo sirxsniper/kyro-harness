@@ -47,10 +47,27 @@ func planServer(t *testing.T, list string, chat http.HandlerFunc) (*httptest.Ser
 	}))
 	t.Cleanup(srv.Close)
 	c := New(srv.URL+"/v1", "")
+	freshGate(t, c.BaseURL)
 	if _, err := c.Models(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	return srv, c
+}
+
+// freshGate gives a test's server a gate of its own, from now until the test
+// ends: the gates are kept by address, and an address a test before had (the
+// system gives ports out again) would hand this one its plan, its seats and
+// a model list it was still reading (a budget of 800000 where the card says
+// 700000).
+func freshGate(t *testing.T, base string) {
+	t.Helper()
+	drop := func() {
+		gatesMu.Lock()
+		delete(gates, base)
+		gatesMu.Unlock()
+	}
+	drop()
+	t.Cleanup(drop)
 }
 
 // okReply answers a chat request with one word and the end marker.
@@ -469,8 +486,13 @@ func TestHelpersWaitForAFreeChat(t *testing.T) {
 func TestASharedPoolStartsAHelperLater(t *testing.T) {
 	used := atomic.Int64{}
 	used.Store(90000)
+	// The answers carry the pool's size as the console's do: one without
+	// it says the pool has no size, unlike the card, and has the list read
+	// again, whose fixed 90000 could land before the helper took its seat
+	// (it failed 2 runs in 4 of -count=3 on CT 130).
 	chat := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("x-kyro-pool-used", fmt.Sprint(used.Load()))
+		w.Header().Set("x-kyro-pool-tokens", "100000")
 		okReply(w)
 	}
 	_, c := planServer(t, planCard(`{"chats":4,"context_per_chat":524288,"pool":{"shared":true,"tokens":100000}}`, `{"pool_used":90000}`), chat)
@@ -478,6 +500,8 @@ func TestASharedPoolStartsAHelperLater(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var once sync.Once
+	t.Cleanup(func() { once.Do(first) }) // a seat left by a failure goes too
 	var shorts atomic.Int32
 	var why atomic.Value
 	why.Store("")
@@ -511,7 +535,7 @@ func TestASharedPoolStartsAHelperLater(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("the helper starts once there is room")
 	}
-	first()
+	once.Do(first)
 
 	_, own := planServer(t, planCard(`{"chats":4,"context_per_chat":524288,"pool":{"shared":false,"tokens":100000}}`, `{"pool_used":99000}`), chat)
 	l1, _ := own.HelperSeat(context.Background(), Helper{Model: "m", Need: 30000})

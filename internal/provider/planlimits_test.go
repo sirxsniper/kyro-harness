@@ -60,6 +60,7 @@ func newLimitConsole(t *testing.T, list, me string, chat http.HandlerFunc) (*lim
 	}))
 	t.Cleanup(srv.Close)
 	c := New(srv.URL+"/v1", "")
+	freshGate(t, c.BaseURL)
 	if _, err := c.Models(context.Background()); err != nil {
 		t.Fatal(err)
 	}
