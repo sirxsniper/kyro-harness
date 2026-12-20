@@ -19,6 +19,13 @@ import (
 
 func connectModel(t *testing.T) (*model, *[]string) {
 	t.Setenv("KYRO_HOME", t.TempDir())
+	// No key from the machine's own environment: with $KYRO_API_KEY set,
+	// Kyro uses it rather than asking for one.
+	for _, p := range provider.Presets {
+		if p.KeyEnv != "" {
+			t.Setenv(p.KeyEnv, "")
+		}
+	}
 	var tried []string
 	a := agent.New(agent.Config{Root: t.TempDir()}, NewBridge())
 	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{},
