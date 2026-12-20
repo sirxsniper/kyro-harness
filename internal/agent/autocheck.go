@@ -75,11 +75,12 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 		e.Checks = run
 	}
 	// The screen shows how far the checks are while they run.
-	e.Progress = func(line string) { a.ui.Event(Event{Kind: EvToolProgress, Tool: "verify", Text: line}) }
+	id := autoCallID()
+	e.Progress = func(line string) { a.ui.Event(Event{Kind: EvToolProgress, Tool: "verify", CallID: id, Text: line}) }
 	env := &e
 	checks := tools.ProjectChecks(env)
 	summary := strings.Join(checks, " · ")
-	a.ui.Event(Event{Kind: EvToolStart, Tool: "verify", Summary: summary, Auto: true})
+	a.ui.Event(Event{Kind: EvToolStart, Tool: "verify", CallID: id, Args: map[string]any{"checks": anyList(checks)}, Summary: summary, Auto: true})
 	start := time.Now()
 	res := tools.Verify{}.Run(ctx, env, map[string]any{})
 	if ctx.Err() != nil || res.IsError && res.Display == verifyPaused {
@@ -88,7 +89,7 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 		if ctx.Err() != nil {
 			disp = "stopped"
 		}
-		a.ui.Event(Event{Kind: EvToolEnd, Tool: "verify", Summary: summary, Display: disp, IsError: true, Auto: true})
+		a.ui.Event(Event{Kind: EvToolEnd, Tool: "verify", CallID: id, Took: time.Since(start), Summary: summary, Display: disp, IsError: true, Auto: true})
 		a.cfg.Log.Event("auto_check", map[string]any{"checks": checks, "stopped": true, "ms": time.Since(start).Milliseconds()})
 		return checkStopped, ""
 	}
@@ -116,7 +117,7 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 	if !failed {
 		out = "" // passing: the line says it; the detail is for failures
 	}
-	a.ui.Event(Event{Kind: EvToolEnd, Tool: "verify", Summary: summary, Display: disp, Output: out, IsError: failed, Auto: true})
+	a.ui.Event(Event{Kind: EvToolEnd, Tool: "verify", CallID: id, Took: time.Since(start), Summary: summary, Display: disp, Output: out, IsError: failed, Auto: true})
 	a.cfg.Log.Event("auto_check", map[string]any{"checks": checks, "ok": !failed, "ms": time.Since(start).Milliseconds()})
 	if res.IsError && len(res.Missing) > 0 {
 		var fresh []string // not said yet

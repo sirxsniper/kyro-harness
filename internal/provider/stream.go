@@ -610,15 +610,19 @@ func (c *Client) apply(st *streamState, ch *wireChunk, onDelta func(Delta)) {
 		for _, tc := range d.ToolCalls {
 			p := st.calls[tc.Index]
 			if p == nil {
-				p = &partialCall{}
+				// The call's id is fixed the first time it is seen: the
+				// server's, or one made up here when that piece has none, so
+				// the screen's events and the call's result name the same
+				// call.
+				p = &partialCall{id: tc.ID}
+				if p.id == "" {
+					p.id = fmt.Sprintf("call_%d_%d", time.Now().UnixNano()%1e6, tc.Index)
+				}
 				st.calls[tc.Index] = p
-			}
-			if tc.ID != "" {
-				p.id = tc.ID
 			}
 			if tc.Function.Name != "" {
 				if p.name == "" {
-					out.ToolName = tc.Function.Name
+					out.ToolName, out.ToolID, out.ToolIndex = tc.Function.Name, p.id, tc.Index
 				}
 				p.name += tc.Function.Name
 			}

@@ -381,6 +381,10 @@ type Delta struct {
 	Content   string
 	Reasoning string
 	ToolName  string // set when a tool call starts streaming
+	// ToolID, with ToolName, is the call's id: the one its result goes
+	// back with (ToolCall.ID), fixed when the call is first seen.
+	ToolID    string
+	ToolIndex int    // and its place among the reply's calls
 	Args      string // a piece of a tool call's arguments as it streams
 	// Note is a line of a note from Kyro's console in the reasoning (a model
 	// switch or a wait for memory, see note.go), whole and without its

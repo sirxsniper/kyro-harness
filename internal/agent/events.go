@@ -4,6 +4,10 @@ package agent
 
 import (
 	"context"
+	"strconv"
+	"sync/atomic"
+	"time"
+
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
@@ -116,6 +120,72 @@ type Event struct {
 	// where Auto would have asked about it.
 	Flags   []string
 	Unasked bool
+
+	// CallID, on EvToolArgs, EvToolStart, EvToolProgress and EvToolEnd,
+	// is the call's id: the same on every event of one call ("auto-N" for
+	// the checks Kyro runs itself; "" where no call is known).
+	CallID string
+	// Args, on EvToolStart, are the call's arguments as the model wrote
+	// them: a copy, taken before any secret is put in.
+	Args map[string]any
+	// Took, on EvToolEnd, is how long the call ran.
+	Took time.Duration
+	// Run is the subagent's run id when the event is a subagent's (0 for
+	// the main agent's).
+	Run int
+	// Hidden marks an event only remote control shows (a background
+	// agent's steps): the screen leaves it out.
+	Hidden bool
+}
+
+// mirrored is on while remote control shows the session (SetMirrored).
+var mirrored atomic.Bool
+
+// SetMirrored turns on or off the events only remote control shows: a
+// background agent's steps reach the screen, Hidden, while it is on.
+func SetMirrored(on bool) { mirrored.Store(on) }
+
+// Mirrored reports whether remote control shows the session.
+func Mirrored() bool { return mirrored.Load() }
+
+// autoCalls numbers the checks Kyro runs itself.
+var autoCalls atomic.Int64
+
+func autoCallID() string { return "auto-" + strconv.FormatInt(autoCalls.Add(1), 10) }
+
+// cloneArgs is a deep copy of a call's arguments, so what the screen keeps
+// never changes with them.
+func cloneArgs(args map[string]any) map[string]any {
+	if args == nil {
+		return nil
+	}
+	return cloneValue(args).(map[string]any)
+}
+
+func cloneValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = cloneValue(e)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = cloneValue(e)
+		}
+		return out
+	}
+	return v
+}
+
+func anyList(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, s := range ss {
+		out[i] = s
+	}
+	return out
 }
 
 // Stats are the numbers on the status bar.
