@@ -465,15 +465,21 @@ func TestHelpersWaitForAFreeChat(t *testing.T) {
 // With a pool the chats share, a helper starts later when the pool is
 // short of room while another runs, the largest helper is asked to
 // compact, and it starts as soon as an answer says there is room. With a
-// window for each chat the pool figures plan nothing.
+// window for each chat the pool figures plan nothing. The answer leaves
+// out the pool's size, so it has the card read again in the background;
+// the card shows what the pool holds now, as the console's does, so that
+// read cannot put the full pool back before the helper looks.
 func TestASharedPoolStartsAHelperLater(t *testing.T) {
 	used := atomic.Int64{}
 	used.Store(90000)
+	card := func() string {
+		return planCard(`{"chats":4,"context_per_chat":524288,"pool":{"shared":true,"tokens":100000}}`, fmt.Sprintf(`{"pool_used":%d}`, used.Load()))
+	}
 	chat := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("x-kyro-pool-used", fmt.Sprint(used.Load()))
 		okReply(w)
 	}
-	_, c := planServer(t, planCard(`{"chats":4,"context_per_chat":524288,"pool":{"shared":true,"tokens":100000}}`, `{"pool_used":90000}`), chat)
+	cc, c := newCardConsole(t, card(), chat)
 	first, err := c.HelperSeat(context.Background(), Helper{Model: "m", WithMain: true, Need: 30000})
 	if err != nil {
 		t.Fatal(err)
@@ -502,6 +508,7 @@ func TestASharedPoolStartsAHelperLater(t *testing.T) {
 		t.Fatalf("the largest helper is asked to compact once, got %d", shorts.Load())
 	}
 	used.Store(20000)
+	cc.list.Store(card())
 	if err := <-send(c, "main", true, 0, nil); err != nil { // its answer says there is room
 		t.Fatal(err)
 	}

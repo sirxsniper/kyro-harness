@@ -16,11 +16,17 @@ import (
 
 // cardConsole is a fake console whose model list can change while it runs
 // and whose chat route holds each request until it is let go. It counts
-// the list reads and keeps the most chat requests it answered at once.
+// the list reads and keeps the most chat requests it answered at once. A
+// test whose answers change the live figures stores a list that shows
+// them too, as the real console's card does: a read of the card then says
+// what the answers said, whenever it lands.
 type cardConsole struct {
 	list  atomic.Value // the /models answer
 	reads atomic.Int32
 	chat  http.HandlerFunc
+	// pause, a func(), is called by the list route after it has taken the
+	// list and before it answers, so a test can hold a read in flight.
+	pause atomic.Value
 }
 
 func newCardConsole(t *testing.T, list string, chat http.HandlerFunc) (*cardConsole, *Client) {
@@ -31,8 +37,12 @@ func newCardConsole(t *testing.T, list string, chat http.HandlerFunc) (*cardCons
 		switch r.URL.Path {
 		case "/v1/models":
 			cc.reads.Add(1)
+			list := cc.list.Load()
+			if pause, _ := cc.pause.Load().(func()); pause != nil {
+				pause()
+			}
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, cc.list.Load())
+			fmt.Fprint(w, list)
 		case "/v1/chat/completions":
 			if cc.chat == nil {
 				okReply(w)
@@ -112,16 +122,27 @@ func TestOwnWindowModel(t *testing.T) {
 	}
 }
 
+// sharedPoolCard is the card of four chats of 512k sharing 700k, with the
+// live figures busy and used.
+func sharedPoolCard(busy, used int64) string {
+	return planCard(`{"chats":4,"context_per_chat":524288,"pool":{"shared":true,"tokens":700000}}`,
+		fmt.Sprintf(`{"chats_busy":%d,"pool_used":%d}`, busy, used))
+}
+
 // A shared pool smaller than the chats' windows together (four chats of
 // 512k from 700k): a helper about to start beside another waits while the
 // pool is short of room for it, and starts once an answer says there is
-// room; the calls themselves still run four at once.
+// room; the calls themselves still run four at once. The answers leave out
+// the pool's size, so each has the card read again in the background; the
+// card shows the console's figures of the moment, as the answers do, so
+// the figures are the same whichever comes last.
 func TestSharedPoolModel(t *testing.T) {
-	used := atomic.Int64{}
+	var used, busy atomic.Int64
 	used.Store(500000)
-	_, c := newCardConsole(t, planCard(`{"chats":4,"context_per_chat":524288,"pool":{"shared":true,"tokens":700000}}`, `{"chats_busy":1,"pool_used":500000}`), func(w http.ResponseWriter, r *http.Request) {
+	busy.Store(1)
+	cc, c := newCardConsole(t, sharedPoolCard(busy.Load(), used.Load()), func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("x-kyro-pool-used", fmt.Sprint(used.Load()))
-		w.Header().Set("x-kyro-chats-busy", "2")
+		w.Header().Set("x-kyro-chats-busy", fmt.Sprint(busy.Load()))
 		okReply(w)
 	})
 	p, l, _ := c.Plan("m")
@@ -157,6 +178,9 @@ func TestSharedPoolModel(t *testing.T) {
 		t.Fatalf("the waiting helper is told why: %q", s)
 	}
 	used.Store(100000)
+	busy.Store(2)
+	cc.list.Store(sharedPoolCard(busy.Load(), used.Load()))
+	before := cc.reads.Load()
 	if err := <-sendModel(c, "m", "main", true); err != nil { // its answer says there is room
 		t.Fatal(err)
 	}
@@ -167,9 +191,118 @@ func TestSharedPoolModel(t *testing.T) {
 		t.Fatal("the helper starts once there is room")
 	}
 	first()
+	waitListRead(t, &cc.reads, c, before) // the read the answer asked for has landed: the order is the same every run
 	if _, l, _ := c.Plan("m"); l.ChatsBusy != 2 || l.PoolUsed != 100000 {
 		t.Fatalf("the live figures follow the answers: %+v", l)
 	}
+}
+
+// A read of the card shows the live figures of some moment after it was
+// sent, so figures said later are newer than its own. An answer that came
+// while a read was under way keeps its figures when the read lands after
+// it, and of two reads under way the one sent later keeps its figures
+// whichever lands last. A read sent after the answer takes the card's
+// figures as before.
+func TestALateCardReadKeepsNewerFigures(t *testing.T) {
+	old := listFresh
+	listFresh = time.Hour // no read before each request: only the reads this test sends
+	t.Cleanup(func() { listFresh = old })
+	var used, busy atomic.Int64
+	cc, c := newCardConsole(t, sharedPoolCard(1, 500000), func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("x-kyro-pool-used", fmt.Sprint(used.Load()))
+		w.Header().Set("x-kyro-chats-busy", fmt.Sprint(busy.Load()))
+		w.Header().Set("x-kyro-pool-tokens", "700000") // the card's size: the answer asks for no read of its own
+		okReply(w)
+	})
+	state := func(b, u int64) { // the console's figures now, on its answers and its card alike
+		busy.Store(b)
+		used.Store(u)
+		cc.list.Store(sharedPoolCard(b, u))
+	}
+	var lets []func()
+	t.Cleanup(func() { // a failure never leaves the console holding a read
+		for _, let := range lets {
+			let()
+		}
+	})
+	// hold sends a read of the card that takes the list as it is and waits
+	// to answer until let is called; done gives its error once it landed.
+	hold := func() (let func(), done chan error) {
+		taken, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		let = func() { once.Do(func() { close(release) }) }
+		lets = append(lets, let)
+		var first atomic.Bool
+		cc.pause.Store(func() {
+			if first.CompareAndSwap(false, true) {
+				close(taken)
+				<-release
+			}
+		})
+		done = make(chan error, 1)
+		go func() {
+			_, err := c.Models(context.Background())
+			done <- err
+		}()
+		select {
+		case <-taken:
+		case <-time.After(2 * time.Second):
+			t.Fatal("the card was never read")
+		}
+		return let, done
+	}
+	landed := func(let func(), done chan error) {
+		t.Helper()
+		let()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	figures := func(what string, b, u int) {
+		t.Helper()
+		if _, l, _ := c.Plan("m"); l.ChatsBusy != b || l.PoolUsed != u {
+			t.Fatalf("%s: %+v, want %d busy and %d used", what, l, b, u)
+		}
+	}
+
+	let, done := hold()
+	state(2, 100000)
+	before := cc.reads.Load()
+	if err := <-sendModel(c, "m", "main", true); err != nil {
+		t.Fatal(err)
+	}
+	figures("the answer's figures", 2, 100000)
+	if n := cc.reads.Load() - before; n != 0 {
+		t.Fatalf("the answer gave the card's size, yet the card was read %d times", n)
+	}
+	landed(let, done)
+	figures("a read sent before the answer, landing after it", 2, 100000)
+
+	state(0, 40000)
+	if _, err := c.Models(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	figures("a read sent after the answer", 0, 40000)
+
+	// Two reads under way: the one sent first lands first, then the other.
+	state(3, 300000)
+	letA, doneA := hold()
+	state(1, 200000)
+	letB, doneB := hold()
+	landed(letA, doneA)
+	figures("the read sent first", 3, 300000)
+	landed(letB, doneB)
+	figures("the read sent later, landing last", 1, 200000)
+
+	// And the one sent later lands first.
+	state(2, 250000)
+	letA, doneA = hold()
+	state(0, 50000)
+	letB, doneB = hold()
+	landed(letB, doneB)
+	figures("the read sent later", 0, 50000)
+	landed(letA, doneA)
+	figures("the read sent first, landing last", 0, 50000)
 }
 
 // One chat: a helper's call waits while the main conversation's call runs

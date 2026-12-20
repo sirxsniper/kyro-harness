@@ -174,18 +174,18 @@ func TestARoleNotKnownPlansByTheCard(t *testing.T) {
 
 // waitListRead waits until the list was read more than before times and
 // the read an answer asked for has ended.
-func waitListRead(t *testing.T, lc *limitConsole, c *Client, before int32) {
+func waitListRead(t *testing.T, reads *atomic.Int32, c *Client, before int32) {
 	t.Helper()
 	g := gateFor(c.BaseURL)
 	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		g.mu.Lock()
 		again := g.plan.again
 		g.mu.Unlock()
-		if lc.reads.Load() > before && !again {
+		if reads.Load() > before && !again {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the list was not read again: %d reads", lc.reads.Load()-before)
+			t.Fatalf("the list was not read again: %d reads", reads.Load()-before)
 		}
 	}
 }
@@ -227,7 +227,7 @@ func TestTheCardIsReadAgainWhenAnAnswerSaysSo(t *testing.T) {
 			t.Fatal(err)
 		}
 		if step.read {
-			waitListRead(t, lc, c, before)
+			waitListRead(t, &lc.reads, c, before)
 			continue
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -738,7 +738,7 @@ func TestTheCardIsReadAgainWhenTheAnswersPoolSizeIsNotItsOwn(t *testing.T) {
 			t.Fatal(err)
 		}
 		if read {
-			waitListRead(t, lc, c, before)
+			waitListRead(t, &lc.reads, c, before)
 			return
 		}
 		time.Sleep(100 * time.Millisecond)

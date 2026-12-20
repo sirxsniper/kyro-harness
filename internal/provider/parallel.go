@@ -194,7 +194,8 @@ type planState struct {
 
 	role   string         // the account's role (RoleOwner, RoleMember), "" when not known
 	cuts   map[string]int // by model: one agent fewer for each full pool met (poolFull)
-	busyAt time.Time      // when the server last said how many chats are busy
+	busyAt time.Time      // when the server last said how many chats are busy (a list's figure: when it was read)
+	poolAt time.Time      // the same for what the pool holds or its size (zero: since dropped)
 	busyT  *time.Timer    // lets helpers held by that figure go once it is old (BusyFresh)
 
 	liveFor string    // the model in use when the pool's figures were last said ("" when none was known)
@@ -307,7 +308,7 @@ func (g *gate) useModel(model string) bool {
 	g.plan.asked = 0
 	if g.plan.liveFor != "" && g.plan.liveFor != model {
 		g.plan.live.PoolTokens, g.plan.live.PoolUsed = -1, -1
-		g.plan.liveFor = ""
+		g.plan.liveFor, g.plan.poolAt = "", time.Time{}
 	}
 	return true
 }
@@ -404,11 +405,12 @@ func (g *gate) changedCh() chan struct{} {
 }
 
 // setPlans keeps the plans of a list the server gave, and the live figures
-// of its cards. A plan read for the first time, or changed, is noted for
+// of its cards, but not over figures said after the read was sent (see
+// mergeLive). A plan read for the first time, or changed, is noted for
 // the session log, and so is the plan of the model in use when it was last
 // noted PlanRefresh ago or more. When the plan of the model in use changed,
 // the pool size its answers gave under the old one is dropped.
-func (g *gate) setPlans(models []ModelInfo) {
+func (g *gate) setPlans(models []ModelInfo, sent time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	plans := map[string]Parallel{}
@@ -434,7 +436,7 @@ func (g *gate) setPlans(models []ModelInfo) {
 	}
 	for _, m := range models {
 		if m.Live != nil {
-			g.mergeLive(*m.Live, false)
+			g.mergeLive(*m.Live, false, sent)
 		}
 	}
 	for _, m := range models {
@@ -605,48 +607,61 @@ func (g *gate) keepFresh(c *Client) {
 // mergeLive takes the figures l says, for the model in use. unsized: l
 // comes from an answer that carries the live figures but no pool size, so
 // the size is not known now (a shared pool whose engine prints none),
-// whatever an earlier answer said. Call with g.mu held.
-func (g *gate) mergeLive(l Live, unsized bool) {
+// whatever an earlier answer said. sent: when the read of the list that
+// brought l was sent (zero for an answer's headers). An answer's figures
+// are dated when they come; a list's when its read was sent, as the list
+// shows the figures of some moment after that. A figure dated later than
+// l's, said by an answer that came while the read was under way or by a
+// read sent after this one, is the newer one and is kept: a slow read
+// that lands last would otherwise put older figures back. Call with g.mu
+// held.
+func (g *gate) mergeLive(l Live, unsized bool, sent time.Time) {
+	at := time.Now()
+	if !sent.IsZero() {
+		at = sent
+	}
 	said := false
-	if l.ChatsBusy >= 0 {
+	if l.ChatsBusy >= 0 && !g.plan.busyAt.After(at) {
 		g.plan.live.ChatsBusy, said = l.ChatsBusy, true
-		g.plan.busyAt = time.Now()
+		g.plan.busyAt = at
 		// Helpers this figure holds back go once it is old, if nothing
 		// newer comes before.
 		if g.plan.busyT != nil {
 			g.plan.busyT.Stop()
 		}
-		g.plan.busyT = time.AfterFunc(BusyFresh, func() {
+		g.plan.busyT = time.AfterFunc(BusyFresh-time.Since(at), func() {
 			g.mu.Lock()
 			g.next()
 			g.mu.Unlock()
 		})
 	}
 	pool := false
-	if l.PoolUsed >= 0 {
-		g.plan.live.PoolUsed, said, pool = l.PoolUsed, true, true
-	}
-	switch {
-	case l.PoolTokens > 0:
-		g.plan.live.PoolTokens, said, pool = l.PoolTokens, true, true
-	case unsized:
-		g.plan.live.PoolTokens, pool = -1, true
+	if !g.plan.poolAt.After(at) {
+		if l.PoolUsed >= 0 {
+			g.plan.live.PoolUsed, said, pool = l.PoolUsed, true, true
+		}
+		switch {
+		case l.PoolTokens > 0:
+			g.plan.live.PoolTokens, said, pool = l.PoolTokens, true, true
+		case unsized:
+			g.plan.live.PoolTokens, pool = -1, true
+		}
 	}
 	if pool {
-		g.plan.liveFor = g.plan.model
+		g.plan.liveFor, g.plan.poolAt = g.plan.model, at
 	}
 	if said {
-		g.plan.live.At = time.Now()
+		g.plan.live.At = at
 		g.wake()
 	}
 }
 
 // noteLive keeps the live figures headers carry, and lets the calls
-// waiting go that the new figures allow. With check (an answer's headers,
-// not the list's), it reports whether the answer gives another pool size
-// than the card of the model in use (sizeOff): the card is to be read
-// again.
-func (c *Client) noteLive(h http.Header, check bool) bool {
+// waiting go that the new figures allow. list is when the read of the list
+// whose headers these are was sent, zero for an answer's headers. For an
+// answer it reports whether the answer gives another pool size than the
+// card of the model in use (sizeOff): the card is to be read again.
+func (c *Client) noteLive(h http.Header, list time.Time) bool {
 	l, ok, unsized := liveFromHeaders(h)
 	if !ok {
 		return false
@@ -654,8 +669,8 @@ func (c *Client) noteLive(h http.Header, check bool) bool {
 	g := gateFor(c.BaseURL)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.mergeLive(l, unsized)
-	off := check && g.sizeOff(l, unsized)
+	g.mergeLive(l, unsized, list)
+	off := list.IsZero() && g.sizeOff(l, unsized)
 	g.next()
 	return off
 }

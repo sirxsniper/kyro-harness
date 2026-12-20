@@ -107,7 +107,17 @@ type driftRun struct {
 	frames  int
 	inFull  bool                // the last frame was drawn in full
 	found   map[string][]string // a kind of problem: where it was seen
+	// now is the clock of Bypass's toast and pill: it moves driftFrameGap
+	// for each frame and stands still while blink draws, so the toast
+	// fades and goes at the same frame in every run, never inside a check
+	// that only the cursor may change.
+	now time.Time
 }
+
+// driftFrameGap is how far the run's clock moves between two frames: the
+// toast Bypass shows as a session turns it on fades and goes some 1,000
+// frames in, within the first two rounds of the long session.
+const driftFrameGap = 5 * time.Millisecond
 
 func newDriftRun(t *testing.T, w, h int, compose, sync bool) *driftRun {
 	lipgloss.SetColorProfile(termenv.TrueColor)
@@ -118,7 +128,8 @@ func newDriftRun(t *testing.T, w, h int, compose, sync bool) *driftRun {
 	m.hw = hwInfo{Host: "mac", OS: "macOS", CPU: "Apple M5", Threads: 10, CPUPct: 20, MemUsed: 14 << 30, MemTotal: 32 << 30, GPU: "Apple M5", GPUPct: 7}
 	vt := newVT(w, h)
 	vt.compose = compose
-	d := &driftRun{t: t, m: m, vt: vt, w: w, h: h, compose: compose, sync: sync, found: map[string][]string{}}
+	d := &driftRun{t: t, m: m, vt: vt, w: w, h: h, compose: compose, sync: sync, found: map[string][]string{}, now: time.Now()}
+	m.bp.now = func() time.Time { return d.now }
 	d.f = tea.NewFrames(vt, w, h)
 	if sync {
 		d.f.SyncOutput()
@@ -267,12 +278,19 @@ func keepText(line string) string {
 	return b.String()
 }
 
-// frame draws the model's view through the renderer and checks it. The
-// input's cursor shows in one frame and is hidden in the next, as it
-// blinks between frames on the terminal.
+// frame draws the model's view through the renderer and checks it, a
+// moment after the last frame. The input's cursor shows in one frame and
+// is hidden in the next, as it blinks between frames on the terminal.
 func (d *driftRun) frame() {
+	d.now = d.now.Add(driftFrameGap)
+	d.draw(d.frames%2 == 1)
+}
+
+// draw draws the model's view through the renderer with the input's
+// cursor hidden or shown, at the run's clock as it stands, and checks it.
+func (d *driftRun) draw(hidden bool) {
 	d.frames++
-	d.m.ta.Cursor.Blink = d.frames%2 == 0
+	d.m.ta.Cursor.Blink = hidden
 	v := d.m.View()
 	d.inFull = strings.HasPrefix(v, tea.PaintAll)
 	lines := strings.Split(v, "\n")
@@ -547,18 +565,20 @@ func (d *driftRun) joined() {
 	d.frame()
 }
 
-// blink draws the frame three times with nothing changed but the input's
-// cursor, shown, hidden and shown again or the other way round: the bottom
-// area keeps its height and the screen is not drawn in full for it.
+// blink draws the frame, then draws it again four times with nothing
+// changed but the input's cursor: shown, hidden, shown and hidden, so both
+// turns of a blink are checked in every run. The run's clock stands still
+// meanwhile, as nothing but the cursor may change: the bottom area keeps
+// its height and the screen is not drawn in full for it.
 func (d *driftRun) blink() {
 	m := d.m
 	d.frame()
 	rows := m.fv.footRows
-	for range 2 {
-		d.frame()
+	for _, hidden := range []bool{false, true, false, true} {
+		d.draw(hidden)
 		if m.fv.footRows != rows || d.inFull {
 			d.note("the bottom area changes as the cursor blinks", fmt.Sprintf("%dx%d %s: %d rows, then %d with the cursor hidden %v, drawn in full %v",
-				d.w, d.h, d.step, rows, m.fv.footRows, m.ta.Cursor.Blink, d.inFull))
+				d.w, d.h, d.step, rows, m.fv.footRows, hidden, d.inFull))
 			return
 		}
 	}

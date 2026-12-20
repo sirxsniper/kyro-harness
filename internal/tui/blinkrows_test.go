@@ -3,9 +3,12 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/sirxsniper/kyro-harness/internal/permission"
 )
 
 // The input's cursor is a cell drawn in reverse while it shows and a plain
@@ -73,6 +76,56 @@ func TestInputBoxKeepsItsHeightAsTheCursorBlinks(t *testing.T) {
 				break
 			}
 		}
+	}
+}
+
+// The drift test's one failure in the release run, at 160x45 in round 1's
+// joined emoji ("8 rows, then 7 with the cursor hidden true, drawn in full
+// true"), was Bypass's toast going, not the cursor. A turn runs in Bypass
+// and the input ends on joined emoji, cut where the drift test cuts it:
+// the bottom area is as tall with the cursor shown as hidden, and is not
+// drawn in full as it blinks, while the toast shows, through each step of
+// its fade and once it has gone. The toast's going is what takes a row
+// away. It goes 4.9 s after Bypass turned on, and the drift run read the
+// real clock for it, so once it went between two frames of a blink check;
+// the run now has a clock of its own (driftRun.now).
+func TestTheToastNotTheCursorChangesTheBottomArea(t *testing.T) {
+	d := newDriftRun(t, 160, 45, false, false)
+	m := d.m
+	m.running, m.agentTurn, m.started, m.turnStart = true, true, time.Now(), time.Now()
+	m.setMode(permission.Full)
+	on := m.bp.toastAt
+	life := toastFor + toastSteps*toastFadeAt
+	for _, n := range []int{d.w/2 - 30, d.w/4 + 7, d.w - 50} {
+		m.ta.SetValue(strings.Repeat("c", n) + strings.Repeat(zombieM, 60))
+		m.fitInput()
+		with := 0 // the bottom area's rows while the toast shows in full
+		for _, at := range []time.Duration{0, toastFor, toastFor + toastFadeAt, toastFor + 2*toastFadeAt, life} {
+			d.now = on.Add(at)
+			d.draw(false)
+			rows, step := m.fv.footRows, m.toastStep()
+			for _, hidden := range []bool{true, false, true} {
+				d.draw(hidden)
+				if m.fv.footRows != rows || d.inFull {
+					t.Errorf("%d c's, toast step %d: %d rows with the cursor shown, then %d with it hidden %v, drawn in full %v",
+						n, step, rows, m.fv.footRows, hidden, d.inFull)
+				}
+			}
+			switch {
+			case at == 0:
+				with = rows
+			case step >= 0 && rows != with:
+				t.Errorf("%d c's: %d rows at toast step %d, %d while it showed in full", n, rows, step, with)
+			case step < 0 && rows != with-1:
+				t.Errorf("%d c's: %d rows once the toast has gone, %d while it showed: its going takes its one row", n, rows, with)
+			}
+			if n == d.w/2-30 && step < 0 && (with != 8 || rows != 7) {
+				t.Errorf("the release run's case: %d rows with the toast, %d without, want 8 and 7", with, rows)
+			}
+		}
+	}
+	if len(d.found) > 0 {
+		t.Errorf("%d frames:%s", d.frames, d.report())
 	}
 }
 

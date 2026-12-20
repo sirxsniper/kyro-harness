@@ -373,7 +373,7 @@ func (c *Client) send(ctx context.Context, buf []byte, session string, keep bool
 		cancel(nil)
 		return &ConnError{URL: c.BaseURL, Err: err}
 	}
-	if c.noteLive(resp.Header, true) {
+	if c.noteLive(resp.Header, time.Time{}) { // an answer's figures are the newest when they come
 		c.readAgain() // the pool's size is not the card's: the owner changed the preset, or the engine started again
 	}
 	if resp.StatusCode/100 != 2 {
