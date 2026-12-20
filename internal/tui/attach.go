@@ -213,11 +213,14 @@ func mentionPaths(text string) []string {
 }
 
 // resolveMention finds the file a mention names; trailing punctuation that
-// is not part of a file name is dropped ("look at @main.go.").
+// is not part of a file name is dropped ("look at @main.go."). Windows
+// drops the dots and spaces a name ends in when it opens it, so there
+// "main.go." finds main.go under a name it does not have: such a name is
+// never the file's own.
 func resolveMention(root, p string) (string, bool) {
 	for {
 		full := tools.Resolve(root, p)
-		if fi, err := os.Stat(full); err == nil && fi.Mode().IsRegular() {
+		if fi, err := os.Stat(full); err == nil && fi.Mode().IsRegular() && (runtime.GOOS != "windows" || strings.TrimRight(full, ". ") == full) {
 			return full, true
 		}
 		t := strings.TrimRight(p, ".,;:!?)]}'\"")
