@@ -88,7 +88,6 @@ type Link struct {
 	unackedN int
 	overflow bool // events were dropped: the next connection starts with a snapshot
 
-	seen    *seenIDs
 	first   bool        // no connection has been made yet
 	serving atomic.Bool // a connection is open past its ready
 	tok     string      // the access token in use
@@ -96,6 +95,7 @@ type Link struct {
 	blobs   string // the remote's blobs_url
 	cmds    chan Command
 	logMu   sync.Mutex
+	q       *queue // this link's queue in the mirror (set as run starts)
 }
 
 // sent is an event sent and not yet acked.
@@ -108,6 +108,9 @@ type sent struct {
 // unackedMax is how much is kept for sending again (section 4).
 const unackedMax = 8 << 20
 
+// maxEvent is the largest event sent: one socket message (section 12).
+const maxEvent = 1 << 20
+
 // Start opens a link; it connects in the background.
 func Start(cfg Config) *Link {
 	base := strings.TrimRight(cfg.Base, "/")
@@ -116,7 +119,7 @@ func Start(cfg Config) *Link {
 		cfg.UserAgent = "KyroHarness"
 	}
 	l := &Link{cfg: cfg, base: base, up: newUploads(cfg.Transport, cfg.UserAgent), stopCh: make(chan struct{}), done: make(chan struct{}),
-		seq: 1, seen: newSeen(1000), first: true, cmds: make(chan Command, 64)}
+		seq: 1, first: true, cmds: make(chan Command, 64)}
 	l.status = Status{State: Connecting}
 	go l.worker()
 	go l.run()
@@ -182,8 +185,8 @@ type outcome struct {
 // run connects again and again until the link is stopped or ended.
 func (l *Link) run() {
 	defer close(l.done)
-	defer l.cfg.Mirror.detach()
-	l.cfg.Mirror.attach()
+	l.q = l.cfg.Mirror.attach()
+	defer l.cfg.Mirror.detach(l.q)
 	attempt, bugs := 0, 0
 	for {
 		if l.stopping() {
@@ -456,7 +459,9 @@ func (l *Link) serve(ctx context.Context, conn *Conn) outcome {
 	// The reader hands the console's frames on.
 	in := make(chan frame, 256)
 	readErr := make(chan error, 1)
-	go l.read(conn, in, readErr)
+	served := make(chan struct{}) // closed as serve returns: the reader hands nothing more on
+	defer close(served)
+	go l.read(conn, in, readErr, served)
 	// Pings, every ping_s.
 	pingErr := make(chan error, 1)
 	pingStop := make(chan struct{})
@@ -489,7 +494,7 @@ func (l *Link) serve(ctx context.Context, conn *Conn) outcome {
 		if err := l.resend(conn); err != nil {
 			return outcome{why: "the connection dropped", connected: time.Since(start)}
 		}
-	} else if err := l.sendSnapshot(ctx, conn, snapshotWhy, ready.Limits); err != nil {
+	} else if err := l.sendSnapshot(ctx, conn, snapshotWhy, ready.Limits, nil); err != nil {
 		return outcome{why: "the connection dropped", connected: time.Since(start)}
 	}
 	// What the mirror queued goes every 100 ms, so streamed text gathers
@@ -505,7 +510,7 @@ func (l *Link) serve(ctx context.Context, conn *Conn) outcome {
 			switch f.Type {
 			case "resync":
 				l.logf("resync")
-				if err := l.sendSnapshot(ctx, conn, "resync", ready.Limits); err != nil {
+				if err := l.sendSnapshot(ctx, conn, "resync", ready.Limits, nil); err != nil {
 					return outcome{why: "the connection dropped", connected: time.Since(start)}
 				}
 			case "auth_ok":
@@ -602,8 +607,9 @@ func (l *Link) closed(err error, connected time.Duration) outcome {
 	return outcome{why: why, connected: connected}
 }
 
-// read hands the console's frames on; commands go to the worker.
-func (l *Link) read(conn *Conn, in chan<- frame, errc chan<- error) {
+// read hands the console's frames on; commands go to the worker. It ends
+// with the connection, or once served is closed.
+func (l *Link) read(conn *Conn, in chan<- frame, errc chan<- error, served <-chan struct{}) {
 	for {
 		b, err := conn.ReadMessage()
 		if err != nil {
@@ -622,17 +628,21 @@ func (l *Link) read(conn *Conn, in chan<- frame, errc chan<- error) {
 		case "viewers":
 			l.setStatus(func(s *Status) { s.Viewers = f.Count })
 		case "resync", "auth_ok", "error":
-			in <- f
+			select {
+			case in <- f:
+			case <-served:
+				return
+			}
 		case "send_message", "run_command", "set_control", "answer", "stop", "take_back", "answer_now", "complete", "cancel_queued":
 			var c Command
 			if json.Unmarshal(b, &c) != nil || !ValidID(c.ID) {
 				continue
 			}
-			if l.seen.has(c.ID) {
+			if l.cfg.Mirror.seen.has(c.ID) { // run in this session, by this link or an earlier one
 				l.logf("command again, not run twice: %s", c.Type)
 				continue
 			}
-			l.seen.add(c.ID)
+			l.cfg.Mirror.seen.add(c.ID)
 			l.logf("command: %s", c.Type)
 			select {
 			case l.cmds <- c:
@@ -657,7 +667,7 @@ func (l *Link) consoleError(f frame) {
 		l.logf("bad frame: %s", firstLine(f.Message))
 	case "blob_missing":
 		l.up.lost(f.Blobs)
-		l.cfg.Mirror.resendWith(f.Blobs)
+		l.cfg.Mirror.resendWith(l.q, f.Blobs)
 	}
 }
 
@@ -785,7 +795,7 @@ func (l *Link) write(conn *Conn, v any, what string) error {
 	b, _ := json.Marshal(v)
 	json.Unmarshal(b, &m)
 	m["type"] = what
-	b, err := json.Marshal(m)
+	b, err := marshal(m)
 	if err != nil {
 		return err
 	}
@@ -797,10 +807,18 @@ func (l *Link) event(conn *Conn, ev map[string]any, ack *op) error {
 	l.smu.Lock()
 	seq := l.seq
 	ev["seq"] = seq
-	b, err := json.Marshal(ev)
+	b, err := marshal(ev)
 	if err != nil {
 		l.smu.Unlock()
 		return nil // never sent: nothing in it can be written
+	}
+	if len(b) > maxEvent {
+		// More than one message holds (shrink found nothing more to make
+		// a file): the console would close the socket (1009) and refuse
+		// it again after every reconnect, so it is left out.
+		l.smu.Unlock()
+		l.logf("left out: %s of %d bytes", ev["type"], len(b))
+		return nil
 	}
 	l.seq++
 	l.unacked = append(l.unacked, sent{seq: seq, data: b, ack: ack})
@@ -853,9 +871,10 @@ func (l *Link) freeRoom(ctx context.Context) {
 
 // sendSnapshot sends the whole transcript and state: the oldest items that
 // fit one message in it, the rest as item_add events after it; then the
-// results that were waiting.
-func (l *Link) sendSnapshot(ctx context.Context, conn *Conn, reason string, lim Limits) error {
-	s := l.cfg.Mirror.snapshot()
+// results that were waiting: those sent and not acked, those taken from the
+// queue with the snapshot's request (pending), and those queued since.
+func (l *Link) sendSnapshot(ctx context.Context, conn *Conn, reason string, lim Limits, pending []*op) error {
+	s := l.cfg.Mirror.snapshot(l.q)
 	l.smu.Lock()
 	// What was sent and not acked is in the snapshot, but the results.
 	var acks []*op
@@ -866,14 +885,15 @@ func (l *Link) sendSnapshot(ctx context.Context, conn *Conn, reason string, lim 
 	}
 	l.unacked, l.unackedN, l.overflow = nil, 0, false
 	l.smu.Unlock()
+	acks = append(acks, keepAcks(pending)...)
 	acks = append(acks, s.acks...)
 	l.uploadFor(ctx, s.state)
 	room := min(lim.MaxMessage, 1<<20) - 64<<10
-	stateJS, _ := json.Marshal(s.state)
+	stateJS, _ := marshal(s.state)
 	used := len(stateJS) + 256
 	var in, after []Item
 	for i, it := range s.items {
-		b, _ := json.Marshal(it)
+		b, _ := marshal(itemFrame(it))
 		if len(after) == 0 && used+len(b)+1 <= room {
 			in = append(in, it)
 			used += len(b) + 1
@@ -895,10 +915,11 @@ func (l *Link) sendSnapshot(ctx context.Context, conn *Conn, reason string, lim 
 		return err
 	}
 	for _, it := range after {
-		l.uploadFor(ctx, it.Fields)
 		ev := itemFrame(it)
 		ev["type"] = "item_add"
-		if err := l.event(conn, shrink(ev, lim), nil); err != nil {
+		ev = shrink(ev, lim)
+		l.uploadFor(ctx, ev["fields"]) // the files shrink made too
+		if err := l.event(conn, ev, nil); err != nil {
 			return err
 		}
 	}
@@ -939,10 +960,10 @@ func ackFrame(a *Ack) map[string]any {
 // when state is due (at most every 250 ms; parts held back meanwhile wait
 // in held).
 func (l *Link) flushOps(ctx context.Context, conn *Conn, lim Limits, held *map[string]any, state bool) (sentState bool, err error) {
-	ops, snapshot, parts := l.cfg.Mirror.take()
+	ops, snapshot, parts := l.cfg.Mirror.take(l.q)
 	if snapshot != "" {
-		*held = nil // the snapshot holds the whole state
-		return true, l.sendSnapshot(ctx, conn, snapshot, lim)
+		*held = nil // the snapshot holds the whole state and items, but not the results taken with it
+		return true, l.sendSnapshot(ctx, conn, snapshot, lim, ops)
 	}
 	for _, o := range ops {
 		ev := opFrame(o)
@@ -950,7 +971,8 @@ func (l *Link) flushOps(ctx context.Context, conn *Conn, lim Limits, held *map[s
 			continue
 		}
 		if o.Fields != nil {
-			l.uploadFor(ctx, o.Fields)
+			ev = shrink(ev, lim)
+			l.uploadFor(ctx, ev["fields"]) // the item's files and those shrink made
 		}
 		var ack *op
 		if o.Type == "command_ack" {
@@ -964,7 +986,7 @@ func (l *Link) flushOps(ctx context.Context, conn *Conn, lim Limits, held *map[s
 			}
 			continue
 		}
-		if err := l.event(conn, shrink(ev, lim), ack); err != nil {
+		if err := l.event(conn, ev, ack); err != nil {
 			return false, err
 		}
 	}
@@ -1016,32 +1038,47 @@ func opFrame(o *op) map[string]any {
 	return nil
 }
 
-// shrink makes an event fit one message: its longest texts become files.
+// shrink makes an event fit one message: its largest fields become text
+// files, a text as itself and a list or a map (a call's input with a
+// file's whole content in it) as its JSON, until the event's JSON fits.
+// What is measured is the JSON itself, escapes included.
 func shrink(ev map[string]any, lim Limits) map[string]any {
 	room := min(lim.MaxMessage, 1<<20) - 32<<10
 	f, ok := ev["fields"].(map[string]any)
-	if !ok {
-		return ev
+	if !ok || textLen(f)*6 < room {
+		return ev // small: even all escapes would fit
 	}
-	for textLen(f) > room {
+	for {
+		b, err := marshal(ev)
+		if err != nil || len(b) <= room {
+			return ev
+		}
 		key, n := "", 0
 		for k, v := range f {
-			if s, ok := v.(string); ok && len(s) > n {
-				key, n = k, len(s)
+			switch v.(type) {
+			case *Blob, Ref, nil:
+				continue
+			}
+			vb, _ := marshal(v)
+			if len(vb) > n {
+				key, n = k, len(vb)
 			}
 		}
 		if n < 4096 {
-			break
+			return ev
 		}
 		g := map[string]any{}
 		for k, v := range f {
 			g[k] = v
 		}
-		g[key] = TextBlob(f[key].(string), key+".txt")
+		if s, ok := f[key].(string); ok {
+			g[key] = TextBlob(s, key+".txt")
+		} else {
+			g[key] = TextBlob(jsonText(f[key]), key+".json")
+		}
 		f = g
 		ev["fields"] = f
 	}
-	return ev
 }
 
 // pieces cuts s into parts of at most n bytes, at character boundaries.

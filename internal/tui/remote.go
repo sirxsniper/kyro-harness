@@ -40,6 +40,7 @@ type rcState struct {
 	server  string         // the server whose sign-in it uses
 	base    string         // and its address
 	status  remote.Status
+	gen     int      // the link's number: news of an earlier link that is still ending is not its
 	session string   // the remote's session id: the same URL each time for this session
 	shownAt string   // the address last shown with its QR code
 	ticking bool     // its state timer runs
@@ -55,8 +56,11 @@ type rcState struct {
 	cmd   rcCommands
 }
 
-// rcStatusMsg is a change of the link's status.
-type rcStatusMsg remote.Status
+// rcStatusMsg is a change of the status of link gen.
+type rcStatusMsg struct {
+	gen int
+	st  remote.Status
+}
 
 // rcCmdMsg is a command from a page.
 type rcCmdMsg remote.Command
@@ -180,6 +184,8 @@ func (m *model) rcStart() tea.Cmd {
 	}
 	s := signin.For(p.Name)
 	b := m.bridge
+	m.rc.gen++
+	gen := m.rc.gen
 	send := func(msg tea.Msg) {
 		if b != nil {
 			b.send(msg)
@@ -205,7 +211,7 @@ func (m *model) rcStart() tea.Cmd {
 		Mirror:    m.mirror(),
 		Deliver:   func(c remote.Command) { send(rcCmdMsg(c)) },
 		Complete:  m.rcComplete,
-		OnStatus:  func(st remote.Status) { send(rcStatusMsg(st)) },
+		OnStatus:  func(st remote.Status) { send(rcStatusMsg{gen: gen, st: st}) },
 		Dir:       dir,
 	}
 	if m.rc.logFile != nil {

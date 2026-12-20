@@ -238,8 +238,9 @@ func (u *uploads) missing(want map[string]*Blob) []*Blob {
 	return out
 }
 
-// send uploads bs, four at once, with tok (fresh renews it once after a
-// 401); full is called once when the remote's room for files ran out.
+// send uploads bs, four at once, with tok (renew: only after a 401, as a
+// renewal refreshes the sign-in); full is called once when the remote's
+// room for files ran out.
 func (u *uploads) send(ctx context.Context, blobsURL string, tok func(renew bool) (string, error), full func(), bs []*Blob) {
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
@@ -250,8 +251,10 @@ func (u *uploads) send(ctx context.Context, blobsURL string, tok func(renew bool
 		go func(b *Blob) {
 			defer wg.Done()
 			defer func() { <-sem }()
+			renew := false
 			for try := 0; try < 3; try++ {
-				t, err := tok(try > 0)
+				t, err := tok(renew)
+				renew = false
 				if err != nil {
 					return
 				}
@@ -271,7 +274,8 @@ func (u *uploads) send(ctx context.Context, blobsURL string, tok func(renew bool
 				}
 				switch {
 				case ue.status == http.StatusUnauthorized:
-					continue // a renewed token
+					renew = true // a renewed token
+					continue
 				case ue.status == http.StatusRequestEntityTooLarge && ue.code == "remote_full":
 					once.Do(full)
 					continue

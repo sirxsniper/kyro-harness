@@ -8,6 +8,7 @@
 package remote
 
 import (
+	"bytes"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -360,11 +361,27 @@ func wireMap(m map[string]any, depth int) any {
 }
 
 func jsonText(v any) string {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	e.SetIndent("", "  ")
+	if e.Encode(v) != nil {
 		return ""
 	}
-	return Clean(string(b))
+	return Clean(strings.TrimSuffix(b.String(), "\n"))
+}
+
+// marshal is v's JSON as it is sent: <, > and & as themselves, not as
+// < and the like (the page draws text as text), so a page of HTML or
+// a shell command does not grow up to sixfold on the way.
+func marshal(v any) ([]byte, error) {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	if err := e.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
 func itoa(n int64) string {

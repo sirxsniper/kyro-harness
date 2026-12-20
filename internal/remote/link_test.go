@@ -565,3 +565,173 @@ func TestWire(t *testing.T) {
 		t.Fatal("id and kind checks")
 	}
 }
+
+// Remote control turned on again while the last link still ends (its bye,
+// or its wait to try again) keeps the new link's queue: the old link's end
+// takes nothing from it, so the new link goes on sending.
+func TestANewLinkKeepsItsQueueWhileTheLastOneEnds(t *testing.T) {
+	m := remote.NewMirror()
+	gone := remotetest.New(t, "kyro_at_one")
+	gone.Srv.Close() // the first link cannot reach its console: it waits to try again
+	old := start(t, gone, m, tokens("kyro_at_one"))
+	old.waitStatus(t, "waiting to try again", func(s remote.Status) bool { return s.State == remote.Retrying })
+	c := remotetest.New(t, "kyro_at_one")
+	r := start(t, c, m, tokens("kyro_at_one"))
+	c.Next("snapshot", wait)
+	r.waitStatus(t, "connected", func(s remote.Status) bool { return s.State == remote.Connected })
+	old.l.Stop("off")
+	<-old.l.Done()
+	id := m.Add("n", "notice", "", remote.Fields{"text": "after the old link ended"})
+	c.Wait("the item added after the old link ended", wait, func(c *remotetest.Console) bool { return c.Item(id) != nil })
+}
+
+// A call whose input holds more than one socket message (write_file of a
+// big page) goes with its input as a file, uploaded first, as an event and
+// in a snapshot: the socket is never closed for a message too big. Its <
+// and > go as themselves, so the page's HTML does not grow on the way.
+func TestBigInputGoesAsAFile(t *testing.T) {
+	c := remotetest.New(t, "kyro_at_one")
+	m := remote.NewMirror()
+	r := start(t, c, m, tokens("kyro_at_one"))
+	c.Next("snapshot", wait)
+	r.waitStatus(t, "connected", func(s remote.Status) bool { return s.State == remote.Connected })
+	page := strings.Repeat("<p>a line of the page &amp; more</p>\n", 40000) // 1.5 MB
+	m.Put("t.call_big", "tool_call", "", remote.Fields{"name": "write_file", "label": "Write", "status": "running",
+		"input": map[string]any{"file_path": "page.html", "content": page}})
+	var sha string
+	c.Wait("the call", wait, func(c *remotetest.Console) bool {
+		it := c.Item("t.call_big")
+		if it == nil {
+			return false
+		}
+		in, _ := it["fields"].(map[string]any)["input"].(map[string]any)
+		sha, _ = in["blob"].(string)
+		return true
+	})
+	b, held := c.Blob(sha)
+	if !held || !strings.Contains(string(b), `"file_path": "page.html"`) || !strings.Contains(string(b), "<p>a line of the page &amp; more</p>") {
+		t.Fatalf("the input's file (%q) was not uploaded before the call, or not as written (%d bytes)", sha, len(b))
+	}
+	// A short call keeps its input as it is.
+	m.Put("t.call_small", "tool_call", "", remote.Fields{"name": "run_shell_command", "status": "running",
+		"input": map[string]any{"command": "ls && echo <done>"}})
+	c.Wait("the short call", wait, func(c *remotetest.Console) bool { return c.Item("t.call_small") != nil })
+	// The same item in a snapshot (a resync) goes the same way.
+	c.Send(map[string]any{"type": "resync"})
+	c.Next("snapshot", wait)
+	c.Wait("the call after the snapshot", wait, func(c *remotetest.Console) bool { return c.Item("t.call_big") != nil })
+	if n := len(c.Hellos()); n != 1 {
+		t.Fatalf("%d connections: a message too big closed the socket", n)
+	}
+	for _, f := range c.All() {
+		if f["id"] == "t.call_small" {
+			if in := f["fields"].(map[string]any)["input"].(map[string]any); in["command"] != "ls && echo <done>" {
+				t.Fatalf("a short input: %v", in)
+			}
+		}
+	}
+}
+
+// A file the console could not take at once (busy) is sent again with the
+// same sign-in: only a 401 renews it, as a renewal refreshes the sign-in.
+func TestBusyFileIsSentAgainWithoutARefresh(t *testing.T) {
+	c := remotetest.New(t, "kyro_at_one")
+	m := remote.NewMirror()
+	tok := tokens("kyro_at_one", "kyro_at_two")
+	start(t, c, m, tok)
+	c.Next("snapshot", wait)
+	c.FailFiles(1)
+	pic := remote.NewBlob(bytes.Repeat([]byte{0x89, 'P', 'N', 'G'}, 500), "shot.png", "image/png")
+	m.Put("t.call_7", "tool_call", "", remote.Fields{"name": "screenshot", "status": "done", "images": []any{pic}})
+	c.Next("item_add", wait)
+	if _, ok := c.Blob(pic.SHA()); !ok {
+		t.Fatal("the picture was not uploaded again after the console was busy")
+	}
+	if n := tok.RenewCount(); n != 0 {
+		t.Fatalf("%d refreshes of the sign-in for a busy console", n)
+	}
+}
+
+// While the console is away and Kyro works on, the events waiting give way
+// to a snapshot past a few thousand, so the queue never grows without end;
+// the console gets everything whole.
+func TestALongWaitEndsInASnapshot(t *testing.T) {
+	c := remotetest.New(t, "kyro_at_one")
+	m := remote.NewMirror()
+	r := start(t, c, m, tokens("kyro_at_one"))
+	c.Next("snapshot", wait)
+	r.waitStatus(t, "connected", func(s remote.Status) bool { return s.State == remote.Connected })
+	c.Refuse = &remotetest.Refusal{Status: 503, Code: "busy", RetryAfter: 2}
+	c.Drop()
+	r.waitStatus(t, "away", func(s remote.Status) bool { return s.State == remote.Retrying })
+	var last string
+	for i := 0; i < 6000; i++ {
+		last = m.Add("n", "notice", "", remote.Fields{"text": fmt.Sprint("step ", i)})
+	}
+	f := c.Next("snapshot", 3*wait)
+	if f["reason"] != "resync" {
+		t.Fatalf("snapshot after the wait: %v", f["reason"])
+	}
+	c.Wait("every item", wait, func(c *remotetest.Console) bool { return c.Item(last) != nil && c.Item("n1") != nil })
+}
+
+// A result queued with a change that starts the transcript again (/new or
+// /resume run from a page) still goes, after the snapshot: the command is
+// confirmed.
+func TestResultsGoWithASnapshot(t *testing.T) {
+	c := remotetest.New(t, "kyro_at_one")
+	m := remote.NewMirror()
+	r := start(t, c, m, tokens("kyro_at_one"))
+	c.Next("snapshot", wait)
+	r.waitStatus(t, "connected", func(s remote.Status) bool { return s.State == remote.Connected })
+	want := map[string]bool{}
+	for i := 0; i < 10; i++ {
+		id := fmt.Sprintf("cmd-new-%d", i)
+		want[id] = true
+		m.Reset("new", remote.Item{ID: fmt.Sprintf("w%d", i), Kind: "welcome", Fields: remote.Fields{"mode": "ask"}})
+		m.Ack(remote.Ack{CommandID: id, Status: remote.Accepted, What: "ran"})
+		time.Sleep(30 * time.Millisecond)
+	}
+	deadline := time.Now().Add(wait)
+	for len(want) > 0 && time.Now().Before(deadline) {
+		for _, f := range c.All() {
+			if f["type"] == "command_ack" {
+				delete(want, fmt.Sprint(f["command_id"]))
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(want) > 0 {
+		t.Fatalf("%d results never sent: %v", len(want), want)
+	}
+}
+
+// A command is run once in a session, also when the console sends it again
+// to the next link (remote control turned off and on again before its
+// result reached the console), and a result the first link had not sent
+// goes with the next one.
+func TestACommandRunsOnceOverLinks(t *testing.T) {
+	m := remote.NewMirror()
+	c := remotetest.New(t, "kyro_at_one")
+	first := start(t, c, m, tokens("kyro_at_one"))
+	c.Next("snapshot", wait)
+	c.Command("send_message", "cmd-once-1", map[string]any{"text": "Run the tests"})
+	deadline := time.Now().Add(wait)
+	for len(first.commands()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	first.l.Stop("off")
+	m.Ack(remote.Ack{CommandID: "cmd-once-1", Status: remote.Accepted, What: "started"}) // the result, after that link ended
+	c2 := remotetest.New(t, "kyro_at_one")
+	next := start(t, c2, m, tokens("kyro_at_one"))
+	c2.Next("snapshot", wait)
+	c2.Command("send_message", "cmd-once-1", map[string]any{"text": "Run the tests"})
+	ack := c2.Next("command_ack", wait)
+	if ack["command_id"] != "cmd-once-1" {
+		t.Fatalf("result: %v", ack)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := len(first.commands()) + len(next.commands()); n != 1 {
+		t.Fatalf("the command ran %d times", n)
+	}
+}

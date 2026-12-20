@@ -499,3 +499,40 @@ func TestStopFromThePageAnswersTheBoxOnScreen(t *testing.T) {
 		t.Fatal("the question on screen was not answered")
 	}
 }
+
+// /remote-control off and at once on again: the link still ending (its bye,
+// or the console's close of the connection the new one replaced) neither
+// turns the new one off nor takes its events.
+func TestRemoteControlOffAndOnAgain(t *testing.T) {
+	c := remotetest.New(t, rcToken)
+	m, b := rcModel(t, c)
+	m.slash("/remote-control")
+	pump(t, m, b, "connected", func() bool { return m.rc.shownAt != "" })
+	c.Next("snapshot", 5*time.Second)
+	old := m.rc.link
+	m.slash("/remote-control off")
+	m.slash("/remote-control")
+	if !m.rcOn() || m.rc.link == old {
+		t.Fatal("not on again with a new link")
+	}
+	go old.Stop("off") // the bye of the link turned off, in the background as rcStop sends it
+	pump(t, m, b, "the new link connected and the old one ended", func() bool {
+		return m.rc.status.State == remote.Connected && len(c.Hellos()) == 2 && isClosed(old.Done())
+	})
+	until := time.Now().Add(500 * time.Millisecond)
+	pump(t, m, b, "the old link's last news", func() bool { return time.Now().After(until) })
+	if !m.rcOn() {
+		t.Fatalf("the old link's end turned the new one off: %q", printedPlain(m))
+	}
+	m.Update(evMsg(agent.Event{Kind: agent.EvNotice, Text: "After off and on again", Level: "warn"}))
+	pump(t, m, b, "the notice on the console", func() bool { return strings.Contains(stripJSON(c.All()), "After off and on again") })
+}
+
+func isClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}

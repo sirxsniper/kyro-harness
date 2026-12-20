@@ -377,6 +377,10 @@ func (c *Conn) readFrame() (fin bool, op byte, payload []byte, err error) {
 		return false, 0, nil, &CloseError{Code: 1009, Reason: "message too big"}
 	}
 	var key [4]byte
+	if masked && c.client {
+		c.fail(1002, "a server's frame must not be masked")
+		return false, 0, nil, &CloseError{Code: 1002, Reason: "protocol error"}
+	}
 	if masked {
 		if _, err = io.ReadFull(c.br, key[:]); err != nil {
 			return false, 0, nil, dropped(err)

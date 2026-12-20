@@ -782,7 +782,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case workAltMsg:
 		return m, m.workOnAlt(msg.w)
 	case rcStatusMsg:
-		return m, m.rcOnStatus(remote.Status(msg))
+		if msg.gen != m.rc.gen {
+			return m, nil // a link turned off that is still ending: the one on now is another
+		}
+		return m, m.rcOnStatus(msg.st)
 	case rcCmdMsg:
 		return m, m.rcCommand(msg)
 	case rcTickMsg:

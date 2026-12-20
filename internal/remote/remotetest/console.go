@@ -60,6 +60,7 @@ type Console struct {
 	frames     chan map[string]any
 	all        []map[string]any
 	noAck      bool
+	failPuts   int
 }
 
 // Refusal is a scripted handshake refusal.
@@ -403,6 +404,17 @@ func (c *Console) blob(w http.ResponseWriter, r *http.Request, sha string) {
 		if r.Header.Get("Expect") != "100-continue" {
 			c.t.Errorf("a file was sent without Expect: 100-continue")
 		}
+		c.mu.Lock()
+		busy := c.failPuts > 0
+		if busy {
+			c.failPuts--
+		}
+		c.mu.Unlock()
+		if busy {
+			w.Header().Set("Retry-After", "1")
+			jsonError(w, 503, "busy", "The console is short of memory; try again soon.")
+			return
+		}
 		b, _ := io.ReadAll(r.Body)
 		sum := sha256.Sum256(b)
 		if hex.EncodeToString(sum[:]) != sha {
@@ -489,6 +501,13 @@ func (c *Console) Drop() {
 	if conn != nil {
 		conn.Abort()
 	}
+}
+
+// FailFiles answers the next n uploads 503 busy, with Retry-After 1.
+func (c *Console) FailFiles(n int) {
+	c.mu.Lock()
+	c.failPuts = n
+	c.mu.Unlock()
 }
 
 // HoldAcks stops (or starts again) the console's acks.
@@ -645,6 +664,13 @@ func (t *Tokens) Renew(_ context.Context, used string) (string, error) {
 		t.at++
 	}
 	return t.List[t.at], nil
+}
+
+// RenewCount is how many times Renew was called.
+func (t *Tokens) RenewCount() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.Renews
 }
 
 // Fatal reports whether err is the scripted fatal one.

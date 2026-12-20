@@ -46,6 +46,8 @@ type Mirror struct {
 	stateJS map[string]string // and its JSON, to send a part only when it changed
 	next    map[string]int    // the last id given, by prefix
 	q       *queue            // the link's queue (nil while no link listens)
+	left    []*op             // results a link that ended had not sent, for the next one
+	seen    *seenIDs          // the commands run in this session, over every link
 	now     func() time.Time
 }
 
@@ -71,7 +73,8 @@ type op struct {
 
 // NewMirror is an empty transcript.
 func NewMirror() *Mirror {
-	return &Mirror{byID: map[string]*Item{}, state: map[string]any{}, stateJS: map[string]string{}, next: map[string]int{}, now: time.Now}
+	return &Mirror{byID: map[string]*Item{}, state: map[string]any{}, stateJS: map[string]string{}, next: map[string]int{}, now: time.Now,
+		seen: newSeen(1000)}
 }
 
 // NewID is a new id: prefix and a number ("u3", "n12").
@@ -332,7 +335,17 @@ func (m *Mirror) State(part string) any {
 func (m *Mirror) Ack(a Ack) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.queueOp(&op{Type: "command_ack", Ack: &a})
+	o := &op{Type: "command_ack", Ack: &a}
+	if m.q == nil {
+		// The link ended while the command ran: its result goes with the
+		// next one, as the console sends it again to that one.
+		m.left = append(m.left, o)
+		if len(m.left) > 100 {
+			m.left = m.left[len(m.left)-100:]
+		}
+		return
+	}
+	m.queueOp(o)
 }
 
 // wired is f as stored: values made sendable, names checked.
@@ -419,8 +432,21 @@ func (m *Mirror) signal() {
 	}
 }
 
+// queuedMax is how many events wait for the link at most: past it (the
+// console away for long while Kyro works), they give way to a snapshot,
+// which holds the same, so the queue never grows without end.
+const queuedMax = 5000
+
 func (m *Mirror) queueOp(o *op) {
 	if m.q == nil {
+		return
+	}
+	if len(m.q.ops) >= queuedMax && o.Type != "command_ack" {
+		m.q.ops = keepAcks(m.q.ops)
+		if m.q.snapshot == "" {
+			m.q.snapshot = "resync"
+		}
+		m.signal()
 		return
 	}
 	m.q.ops = append(m.q.ops, o)
@@ -493,12 +519,21 @@ func (m *Mirror) queueAppend(id, field, text string) {
 	m.queueOp(&op{Type: "item_append", ID: id, Field: field, Text: text})
 }
 
-// attach starts a link's queue: the link begins with a snapshot.
-func (m *Mirror) attach() chan struct{} {
+// attach starts a link's queue: the link begins with a snapshot. The
+// queue is the link's own: a link still ending (its bye) when the next one
+// starts takes nothing from the new one's queue, and its end leaves that
+// queue alone.
+func (m *Mirror) attach() *queue {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.q = &queue{snapshot: "start", parts: map[string]bool{}, notify: make(chan struct{}, 1)}
-	return m.q.notify
+	// Results the last link had not sent yet go with this one.
+	left := m.left
+	if m.q != nil {
+		left = append(left, keepAcks(m.q.ops)...)
+	}
+	m.left = nil
+	m.q = &queue{ops: left, snapshot: "start", parts: map[string]bool{}, notify: make(chan struct{}, 1)}
+	return m.q
 }
 
 // allBlobs is every file an item or the state refers to now, by SHA-256.
@@ -517,10 +552,10 @@ func (m *Mirror) allBlobs() map[string]*Blob {
 
 // resendWith queues again, whole, every item that refers to one of the
 // files shas (the console did not hold them; they are uploaded first).
-func (m *Mirror) resendWith(shas []string) {
+func (m *Mirror) resendWith(q *queue, shas []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.q == nil {
+	if m.q == nil || m.q != q {
 		return
 	}
 	want := map[string]bool{}
@@ -539,19 +574,23 @@ func (m *Mirror) resendWith(shas []string) {
 	}
 }
 
-// detach ends the link's queue.
-func (m *Mirror) detach() {
+// detach ends the link's queue q, unless a newer link's queue took its
+// place.
+func (m *Mirror) detach(q *queue) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.q = nil
+	if m.q == q {
+		m.left = keepAcks(q.ops)
+		m.q = nil
+	}
 }
 
-// take is what the link has not taken yet: the queued events, a snapshot's
-// reason when one is wanted, and the state parts that changed.
-func (m *Mirror) take() (ops []*op, snapshot string, parts map[string]any) {
+// take is what the link of queue q has not taken yet: the queued events, a
+// snapshot's reason when one is wanted, and the state parts that changed.
+func (m *Mirror) take(q *queue) (ops []*op, snapshot string, parts map[string]any) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.q == nil {
+	if m.q == nil || m.q != q {
 		return nil, "", nil
 	}
 	ops, snapshot = m.q.ops, m.q.snapshot
@@ -575,15 +614,15 @@ type snap struct {
 }
 
 // snapshot is the transcript and the whole state as they are now; what
-// was queued before it is in it, but the results, which follow it.
-func (m *Mirror) snapshot() snap {
+// was queued for q before it is in it, but the results, which follow it.
+func (m *Mirror) snapshot(q *queue) snap {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := snap{items: m.copyItems(), state: map[string]any{}, omitted: m.omitted}
 	for k, v := range m.state {
 		s.state[k] = v
 	}
-	if m.q != nil {
+	if m.q != nil && m.q == q {
 		s.acks = keepAcks(m.q.ops)
 		m.q.ops, m.q.snapshot, m.q.parts = nil, "", map[string]bool{}
 	}
