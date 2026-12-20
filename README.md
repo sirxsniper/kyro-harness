@@ -201,6 +201,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/reload` | Loads skills, plugins, commands, guides, hooks, MCP servers, your own agents, keybindings, the project's notes, memory and permission rules again, and says what changed. The conversation goes on. |
 | `/export` | Saves the conversation as Markdown; `/export html` as a page that opens in any browser, tool calls folded, dark and light. |
 | `/search` | Finds words in this conversation and shows the message again. Each of your messages also carries a prompt mark, so Windows Terminal, iTerm2, WezTerm and kitty jump between them with their own keys. |
+| `/remote-control` | Shares this session with your Kyro console: the page's address and a QR code to open it on your phone, where you see everything the screen shows and do everything its input allows, through the same permission checks. Needs the Kyro account sign-in (`kyro login`), not an API key; `/remote-control off` ends it. See [docs/remote-control.md](docs/remote-control.md). |
 | `/memory` | What Kyro remembers about this project and you: add a memory, change one or delete one. The model sees the change at once. |
 | `/instructions` | Your instructions for every project (`~/.kyro/KYRO.md`) and this project's (`KYRO.md`): add a line, open the file in your editor, or show what Kyro reads. A project's KYRO.md is made the first time you add to it. |
 | `/jobs`, `/mcp`, `/skills`, `/hooks`, `/plugins` | What is loaded and running. `/jobs stop 3` stops one job or agent, `/jobs stop all` every one running. |
