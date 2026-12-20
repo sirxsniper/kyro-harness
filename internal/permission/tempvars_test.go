@@ -102,8 +102,10 @@ func TestScratchVariable(t *testing.T) {
 
 // A space in $TMPDIR makes an unquoted mktemp path split into other paths.
 func TestMktempUnquotedWithSpacedTmpdir(t *testing.T) {
-	t.Setenv("TMPDIR", "/tmp/a b")
+	// The folders first: t.TempDir() makes them in $TMPDIR, which need not
+	// exist.
 	c := &Checker{Mode: Auto, Root: t.TempDir(), Home: t.TempDir()}
+	t.Setenv("TMPDIR", "/tmp/a b")
 	if v := c.Shell(`t=$(mktemp); rm -f $t`); v.Decision == Allow {
 		t.Fatalf("split by the space in TMPDIR: %+v", v)
 	}
