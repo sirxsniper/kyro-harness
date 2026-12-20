@@ -6,6 +6,6 @@
 
 Option `e` is the chosen design. Options `a` to `d` are the earlier ones, kept for comparison.
 
-The terminal logo (internal/tui/logo.go) should follow this design, with CODE written top to bottom beside KYRO; see issue #1.
+The terminal logo (internal/tui/logo.go) follows this design: CODE written top to bottom in a chip as tall as KYRO (four rows, KYRO half a row lower), its rows growing from the top and its letters coming in order as the logo opens, and a light running round it, in the header, the start banner and the work view. On a narrow header the chip gives way first; see issue #1.
 
 The fonts are Geist and Geist Mono, under the SIL Open Font License 1.1.

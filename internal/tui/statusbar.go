@@ -291,7 +291,11 @@ func (m *model) statusBar() string {
 	// The pill, then the model, unless the header above shows it whole; it
 	// says when there is none.
 	says := m.barSays()
-	lead := pill + " " + sWhite.Bold(true).Render(s.Model)
+	name := s.Model
+	if m.a.HasModel() {
+		name = drawableLine(m.a.Model().Info.Shown())
+	}
+	lead := pill + " " + sWhite.Bold(true).Render(name)
 	switch {
 	case m.connecting:
 		lead = pill + " " + sDim.Render("connecting…")
@@ -363,6 +367,8 @@ func (m *model) statusBar() string {
 	if rc := m.rcChip(); rc != "" {
 		chips, others = append(chips, rc), append(others, rc)
 	}
+	// A newer Kyro: the last chip, the first to go when the bar is full.
+	update := m.updateChip()
 
 	// The switches that differ from normal: Ultracode on, the filter off.
 	switches := m.switchChips()
@@ -388,6 +394,9 @@ func (m *model) statusBar() string {
 		}
 		if wk := m.weekText(); wk != "" {
 			segs = append(segs, wk)
+		}
+		if update != "" {
+			segs = append(segs, update)
 		}
 		hint := m.statusHint(w)
 		return spread(" "+joinFit(segs, sep, w-cellWidth(hint)-3), hint, w)
@@ -431,6 +440,9 @@ func (m *model) statusBar() string {
 		if branch != "" {
 			segs = append(segs, branch)
 		}
+		if update != "" {
+			segs = append(segs, update)
+		}
 		// A plain space first, as on the wider bars, so the pill starts at
 		// the frame's left edge.
 		return " " + joinFit(segs, sep, w-1)
@@ -461,6 +473,9 @@ func (m *model) statusBar() string {
 	if len(others) > 0 {
 		l1 = append(l1, strings.Join(others, " "))
 	}
+	if update != "" {
+		l1 = append(l1, update)
+	}
 	fitted := joinFit(l1, sep, w-cellWidth(branch)-3)
 	line1 := spread(" "+fitted, branch, w)
 	if goal != "" && branch != "" && !strings.Contains(fitted, goal) {
@@ -488,7 +503,9 @@ func (m *model) statusBar() string {
 	for _, l := range m.loaded() {
 		l2 = append(l2, sDim.Render(l))
 	}
+	_, _, console := m.consoleAgents() // the console sets the number: no chip
 	switch n := m.a.Subagents(); {
+	case console:
 	case n == 0:
 		l2 = append(l2, sDim.Render("subagents off"))
 	case n > 0:

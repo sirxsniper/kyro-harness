@@ -349,22 +349,18 @@ func (m *model) modelPicker(args string, fromSettings bool) tea.Cmd {
 			return funcMsg(func(m *model) tea.Cmd { return m.pickRefused(m.say("No models found. Check /connect.", "warn")) })
 		}
 		cur := m.a.Model()
-		var items []pickItem
-		for _, c := range choices {
-			d := []string{c.Provider, c.Info.Summary()}
-			items = append(items, pickItem{Label: c.Info.ID, Detail: strings.Join(d, " · "), Value: c})
-		}
 		title := "Choose a model"
 		if vision {
 			title = "Choose the vision model (looks at screenshots when the main model cannot)"
 		}
-		p := &picker{title: title, items: items}
-		if !vision {
-			p.markCurrent(func(it pickItem) bool {
-				c := it.Value.(ModelChoice)
-				return c.Provider == cur.Provider && c.Info.ID == cur.Info.ID
-			})
+		inUse := func(c ModelChoice) bool { return c.Provider == cur.Provider && c.Info.ID == cur.Info.ID }
+		if vision {
+			s := m.o.Settings
+			inUse = func(c ModelChoice) bool {
+				return c.Provider == s.VisionModel.Provider && c.Info.ID == s.VisionModel.Model
+			}
 		}
+		p := m.modelPick(title, choices, inUse)
 		p.onPick = func(it pickItem) tea.Cmd {
 			c := it.Value.(ModelChoice)
 			switch {
@@ -399,6 +395,7 @@ func terminalSetup() string {
 	return "Kyro does not know this terminal: ctrl+j, or \\ then Enter, make a new line everywhere."
 }
 
+// contextNote is a model's figures after its name: " · 1M context · tools".
 func contextNote(i provider.ModelInfo) string {
 	return " · " + i.Summary()
 }
@@ -465,13 +462,18 @@ func (m *model) contextView() string {
 	if r.CachePct > 0 {
 		gap = ""
 	}
+	if m.a.HasModel() {
+		mm := m.a.Model()
+		fmt.Fprintf(&b, "%s%s %s\n", gap, sBold.Render("Model"), drawableLine(mm.Info.Shown())+contextNote(mm.Info))
+		gap = ""
+	}
 	if line := m.a.PlanLine(); line != "" {
 		fmt.Fprintf(&b, "%s%s %s\n", gap, sBold.Render("Server"), line)
 		gap = ""
 	}
 	if m.a.HasModel() {
-		// Where helpers run and how many at once.
-		fmt.Fprintf(&b, "%s%s %s\n", gap, sBold.Render("Helpers"), m.a.HelpersLine())
+		// How many subagents run at once and where.
+		fmt.Fprintf(&b, "%s%s %s\n", gap, sBold.Render("Subagents"), m.subagentsLine(false))
 	}
 	if waits := m.a.RecentWaits(contextWaits); len(waits) > 0 {
 		// Why agents waited, the latest first, so a wait can be read back.

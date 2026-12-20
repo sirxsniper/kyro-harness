@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/muesli/termenv"
+
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -16,6 +18,10 @@ import (
 // would, without the user's own settings.
 func TestMain(m *testing.M) {
 	boxSettle = 0
+	// The logo moves as on a terminal with colour, whatever the tests'
+	// output is, and its opening plays only where a test looks at it.
+	motionProfile = func() termenv.Profile { return termenv.TrueColor }
+	openingPlays = false
 	signalCaps = func() termCaps { return termCaps{} }
 	os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")

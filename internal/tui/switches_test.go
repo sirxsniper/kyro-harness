@@ -363,9 +363,9 @@ func TestClickingAChipTurnsItOff(t *testing.T) {
 	}
 }
 
-// The model picker shows a model the console has not loaded as not
-// loaded, and choosing it does not load it: it is refused with the line
-// that names the loaded one.
+// The model picker marks the model the console has loaded, and says what
+// picking another does; choosing one that is not loaded does not load it
+// (no load here): it is refused with the line that names the loaded one.
 func TestModelPickerShowsNotLoaded(t *testing.T) {
 	m := memoryModel(t)
 	used := 0
@@ -377,7 +377,8 @@ func TestModelPickerShowsNotLoaded(t *testing.T) {
 		}
 	}
 	m.Update(m.cmdModel("")())
-	if m.pick == nil || !strings.HasPrefix(m.pick.items[1].Detail, "console · not loaded") || strings.Contains(m.pick.items[0].Detail, "not loaded") {
+	if m.pick == nil || !strings.Contains(m.pick.cells[0].Mark, "●") || m.pick.cells[1].Mark != " " ||
+		m.pick.note != "● loaded now · picking a model that is not loaded loads it in place of kyro" {
 		t.Fatalf("the picker: %+v", m.pick)
 	}
 	m.pick.sel = 1

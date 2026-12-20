@@ -101,7 +101,7 @@ func (b *bypassExtra) clock() time.Time {
 
 // bypassMoves reports whether the terminal shows true colour or 256
 // colours, where Bypass has its gradients and motion.
-func bypassMoves() bool { return manyColours() }
+func bypassMoves() bool { return manyColours() && motionOK() }
 
 // bypassStops are the theme's orange, pink and purple as this terminal
 // shows them.

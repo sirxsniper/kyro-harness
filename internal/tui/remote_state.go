@@ -302,7 +302,19 @@ func (m *model) rcControls() []any {
 	for i := 0; i <= 8; i++ {
 		agents = append(agents, map[string]any{"value": fmt.Sprint(i), "label": fmt.Sprint(i)})
 	}
-	out = append(out, map[string]any{"name": "agents", "label": "Subagents at once", "type": "select", "value": m.agentsValue(), "options": agents, "group": "Session"})
+	control := map[string]any{"name": "agents", "label": "Subagents at once", "type": "select", "value": m.agentsValue(), "options": agents, "group": "Session"}
+	if n, why, ok := m.consoleAgents(); ok {
+		// The console's number: the one option that can be had, the others
+		// shown and turned off.
+		value := fmt.Sprint(n)
+		for _, o := range agents {
+			if opt := o.(map[string]any); opt["value"] != value {
+				opt["disabled"], opt["description"] = true, "set by the Kyro console"
+			}
+		}
+		control["value"], control["help"] = value, why+"."
+	}
+	out = append(out, control)
 	return out
 }
 

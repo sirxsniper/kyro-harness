@@ -3,12 +3,15 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -81,6 +84,20 @@ var keysMu sync.Mutex
 
 func keysFile() string { return filepath.Join(Dir(), "keys.json") }
 
+// FileKeyNames are the names of the keys in keys.json, sorted.
+func FileKeyNames() []string {
+	var out []string
+	for name := range fileKeys() {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// KeyStored reports whether a key is stored under name, in the system key
+// store or in keys.json (no environment variable counts).
+func KeyStored(name string) bool { return name != "" && GetKey(name, "") != "" }
+
 func fileKeys() map[string]string {
 	keysMu.Lock()
 	defer keysMu.Unlock()
@@ -92,7 +109,9 @@ func fileKeys() map[string]string {
 }
 
 // writeFileKey sets (or with value "" removes) a key in keys.json, which only
-// the user can read.
+// the user can read. The file goes once it holds no key; where it cannot
+// go (on Windows, while another program holds it open), it is left holding
+// none. It returns what stopped it.
 func writeFileKey(name, value string) error {
 	keysMu.Lock()
 	defer keysMu.Unlock()
@@ -109,14 +128,47 @@ func writeFileKey(name, value string) error {
 		m[name] = value
 	}
 	if len(m) == 0 {
-		os.Remove(keysFile())
-		return nil
+		err := retryShared(func() error { return removeFile(keysFile()) })
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return replaceKeys([]byte("{}"))
 	}
 	if err := os.MkdirAll(Dir(), 0o700); err != nil {
 		return err
 	}
 	b, _ := json.MarshalIndent(m, "", "  ")
-	return writeAtomic(keysFile(), b, 0o600)
+	return replaceKeys(b)
+}
+
+// removeFile removes a file; tests make it fail.
+var removeFile = os.Remove
+
+// replaceKeys puts data in keys.json: through a new file renamed over it,
+// tried again a few times on Windows while another program holds the file;
+// failing that, written over in place, which such a program allows when it
+// shares writing.
+func replaceKeys(data []byte) error {
+	err := retryShared(func() error { return writeAtomic(keysFile(), data, 0o600) })
+	if err == nil {
+		return nil
+	}
+	if werr := os.WriteFile(keysFile(), data, 0o600); werr != nil {
+		return err
+	}
+	return nil
+}
+
+// retryShared runs f, and again up to 4 times over half a second while it
+// fails because another program holds the file (sharingError: Windows
+// only).
+func retryShared(f func() error) error {
+	err := f()
+	for i := 0; i < 4 && err != nil && sharingError(err); i++ {
+		time.Sleep(125 * time.Millisecond)
+		err = f()
+	}
+	return err
 }
 
 // SetKey stores a key: in the system key store when there is one, else in
@@ -202,15 +254,28 @@ func keychainLine(name, value string) (string, bool) {
 	return line, true
 }
 
-// DeleteKey removes a stored key.
-func DeleteKey(name string) {
+// DeleteKey removes a stored key: from the system key store, and from
+// keys.json. It says when the key is still in keys.json afterwards.
+func DeleteKey(name string) error {
+	if name == "" {
+		return nil
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		exec.Command("security", "delete-generic-password", "-s", keyService, "-a", name).Run()
 	case "linux":
-		exec.Command("secret-tool", "clear", "service", keyService, "account", name).Run()
+		if hasSecretTool() {
+			exec.Command("secret-tool", "clear", "service", keyService, "account", name).Run()
+		}
 	}
-	writeFileKey(name, "")
+	err := writeFileKey(name, "")
+	if _, still := fileKeys()[name]; still {
+		if err == nil {
+			err = errors.New("it is still there")
+		}
+		return fmt.Errorf("%s: %w", keysFile(), err)
+	}
+	return nil
 }
 
 // DeleteAllKeys removes every key Kyro stored, whatever its name.

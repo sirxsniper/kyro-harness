@@ -36,11 +36,7 @@ func (m *model) useFor(c ModelChoice, choices []ModelChoice) tea.Cmd {
 	if c.Info.Vision {
 		items = append(items, pickItem{"Use as the vision model", "it describes pictures when the main model cannot see", "vision"})
 	}
-	title := c.Info.ID
-	if c.Provider != "" {
-		title += " · " + c.Provider
-	}
-	m.pick = &picker{title: title, items: items, onPick: func(it pickItem) tea.Cmd {
+	m.pick = &picker{title: drawableLine(modelName(c, choices)), items: items, onPick: func(it pickItem) tea.Cmd {
 		switch it.Value.(string) {
 		case "sub":
 			if c.Info.NotLoaded() {
@@ -72,7 +68,7 @@ func (m *model) useMain(c ModelChoice, choices []ModelChoice) tea.Cmd {
 	}
 	m.a.SetModel(mm)
 	m.stats = m.a.Stats()
-	return tea.Batch(m.afterSettingsPick(m.say("Model: "+c.Provider+"/"+c.Info.ID+contextNote(c.Info), "ok")), m.weekRefresh(true))
+	return tea.Batch(m.afterSettingsPick(m.say("Model: "+m.modelSaid(c, choices), "ok")), m.weekRefresh(true))
 }
 
 // useVision makes c the vision model, saved, and connects it in the
@@ -84,7 +80,7 @@ func (m *model) useVision(c ModelChoice, choices []ModelChoice) tea.Cmd {
 	if err := m.o.SetVision(c); err != nil {
 		return m.pickRefused(m.say("Cannot use it: "+err.Error(), "error"))
 	}
-	cmds := []tea.Cmd{m.afterSettingsPick(m.say("Vision model: "+c.Provider+"/"+c.Info.ID, "ok"))}
+	cmds := []tea.Cmd{m.afterSettingsPick(m.say("Vision model: "+modelName(c, choices), "ok"))}
 	if h := m.o.Helpers; h != nil && m.a.HasModel() {
 		mm := m.a.Model()
 		cmds = append(cmds, func() tea.Msg { h(mm); return nil }) // may take seconds; nothing waits for it
@@ -106,7 +102,7 @@ func (m *model) useSubagent(c *ModelChoice) tea.Cmd {
 	a, connect := m.a, m.o.ConnectSubagent
 	if connect == nil {
 		a.SetSubagent(ref, nil, nil)
-		return m.afterSettingsPick(tea.Batch(saved, m.say("Helpers: "+a.HelpersLine(), "ok")))
+		return m.afterSettingsPick(tea.Batch(saved, m.say("Subagents: "+m.subagentsLine(false), "ok")))
 	}
 	return m.afterSettingsPick(tea.Batch(saved, func() tea.Msg {
 		sm, err := connect(c)
@@ -118,9 +114,9 @@ func (m *model) useSubagent(c *ModelChoice) tea.Cmd {
 			case said: // the conversation has the line that says where they run
 				return nil
 			case err != nil:
-				return m.say("Helpers: "+a.HelpersLine(), "warn")
+				return m.say("Subagents: "+m.subagentsLine(false), "warn")
 			}
-			return m.say("Helpers: "+a.HelpersLine(), "ok")
+			return m.say("Subagents: "+m.subagentsLine(false), "ok")
 		})
 	}))
 }
@@ -134,20 +130,27 @@ func (m *model) subModelPicker() tea.Cmd {
 		defer cancel()
 		choices := o.ListModels(ctx)
 		return funcMsg(func(m *model) tea.Cmd {
-			items := []pickItem{{"Same as main", "subagents use the main model", nil}}
-			for _, c := range choices {
-				items = append(items, pickItem{c.Info.ID, c.Provider + " · " + c.Info.Summary(), c})
+			rows, cells, groups, _ := m.modelItems(choices, nil)
+			items := append([]pickItem{{"Same as main", "subagents use the main model", nil}}, rows...)
+			cells = append([]pickCells{{}}, cells...)
+			shifted := map[int]string{}
+			for i, g := range groups {
+				shifted[i+1] = g
 			}
-			m.pick = &picker{title: "Subagent model (every helper starts on it)", items: items, onPick: func(it pickItem) tea.Cmd {
-				if it.Value == nil {
-					return m.useSubagent(nil)
-				}
-				c := it.Value.(ModelChoice)
-				if c.Info.NotLoaded() {
-					return m.pickRefused(m.say(notLoadedLine(c, choices), "warn"))
-				}
-				return m.useSubagent(&c)
-			}}
+			if len(groups) == 0 {
+				shifted = nil
+			}
+			m.pick = &picker{title: "Subagent model (every helper starts on it)", items: items, cells: cells, groups: shifted,
+				colRight: []bool{true}, colDrop: modelColDrop, curMark: "  current", stack: true, onPick: func(it pickItem) tea.Cmd {
+					if it.Value == nil {
+						return m.useSubagent(nil)
+					}
+					c := it.Value.(ModelChoice)
+					if c.Info.NotLoaded() {
+						return m.pickRefused(m.say(notLoadedLine(c, choices), "warn"))
+					}
+					return m.useSubagent(&c)
+				}}
 			m.pick.markCurrent(func(it pickItem) bool {
 				if s.SubagentModel.Model == "" {
 					return it.Value == nil
@@ -163,6 +166,12 @@ func (m *model) subModelPicker() tea.Cmd {
 // agentsRow is the Subagents at once row of /settings: the limit saved and
 // the figure it comes to now.
 func (m *model) agentsRow() string {
+	if n, _, ok := m.consoleAgents(); ok {
+		if n == 0 {
+			return "none · set by the Kyro console"
+		}
+		return atOnceText(n) + " · set by the Kyro console"
+	}
 	n := m.o.Settings.Subagents()
 	now := ""
 	if m.a != nil && m.a.HasModel() {
@@ -183,6 +192,9 @@ func (m *model) agentsRow() string {
 
 // agentsPicker sets the limit: automatic, off, or a number.
 func (m *model) agentsPicker() tea.Cmd {
+	if n, why, ok := m.consoleAgents(); ok {
+		return m.say(consoleAgentsLine(n, why), "info") // the console's number: nothing to choose
+	}
 	s := m.o.Settings
 	auto := "as many as the subagent model's server runs at once"
 	if m.a != nil && m.a.HasModel() {
@@ -217,15 +229,21 @@ func (m *model) agentsSaid(n int) string {
 // cmdAgents is /agents: where helpers run and how many at once, or a new
 // limit (auto, or 0 to 8).
 func (m *model) cmdAgents(args string) tea.Cmd {
+	if n, why, ok := m.consoleAgents(); ok {
+		if args == "" {
+			return m.say(consoleAgentsLine(n, why), "info")
+		}
+		return m.say(consoleAgentsRefused(why), "warn") // nothing saved
+	}
 	if args == "" {
 		n := m.a.Subagents()
 		switch {
 		case n == 0:
 			return m.say("Subagents are off; the main agent does all the work. /agents auto, or 1 to 8, turns them on.", "info")
 		case n < 0:
-			return m.say("Helpers: "+m.a.HelpersLine()+" (automatic). /agents 1 to 8 sets a limit; /agents 0 turns them off.", "info")
+			return m.say("Subagents: "+m.a.HelpersLine()+" (automatic). /agents 1 to 8 sets a limit; /agents 0 turns them off.", "info")
 		}
-		return m.say(fmt.Sprintf("Helpers: %s (your limit: at most %d). /agents auto follows the server again; /agents 0 turns them off.", m.a.HelpersLine(), n), "info")
+		return m.say(fmt.Sprintf("Subagents: %s (your limit: at most %d). /agents auto follows the server again; /agents 0 turns them off.", m.a.HelpersLine(), n), "info")
 	}
 	n := config.SubagentsAuto
 	if a := strings.ToLower(args); a != "auto" && a != "automatic" {

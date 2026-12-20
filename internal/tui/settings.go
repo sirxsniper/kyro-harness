@@ -359,6 +359,7 @@ func (m *model) cmdConfig() tea.Cmd {
 			{"Colours", colourWords[m.colourChoice()], "colours"},
 			{"Status line", statusLine, "statusline"},
 			{"Pictures in the conversation", picturesText(s, m.pics), "pictures"},
+			{"Motion", motionWords[s.Motion == "reduced"], "motion"},
 		}},
 		{"Connections", []pickItem{
 			{"Servers and keys", fmt.Sprintf("%d server%s", len(s.Providers), map[bool]string{true: "", false: "s"}[len(s.Providers) == 1]), "servers"},
@@ -391,6 +392,9 @@ func (m *model) cmdConfig() tea.Cmd {
 	}
 	return nil
 }
+
+// motionWords says what each Motion choice does.
+var motionWords = map[bool]string{false: "full: the logo and Bypass move", true: "reduced: everything stays still"}
 
 // colourWords names each Colours choice.
 var colourWords = map[string]string{"auto": "auto: as the terminal reports it", "truecolor": "true colour", "256": "256 colours"}
@@ -487,6 +491,20 @@ func (m *model) configItem(key string) tea.Cmd {
 		})
 	case "pictures":
 		m.picturesSetting()
+	case "motion":
+		m.pick = &picker{title: "Motion on the screen", items: []pickItem{
+			{"Full", "the logo's opening, its light and Bypass's border move", ""},
+			{"Reduced", "everything stays still; NO_COLOR and dumb terminals always are", "reduced"},
+		}, onPick: func(it pickItem) tea.Cmd {
+			s.Motion = it.Value.(string)
+			setMotion(s.Motion)
+			m.dirty()
+			m.fv.headAt = time.Time{}
+			return tea.Batch(m.save(), m.say("Motion: "+motionWords[s.Motion == "reduced"], "ok"), m.back())
+		}}
+		m.pick.markCurrent(func(it pickItem) bool {
+			return it.Value == map[bool]string{true: "reduced", false: ""}[s.Motion == "reduced"]
+		})
 	case "alerts":
 		m.pick = &picker{title: "When Kyro needs you or long work ends", items: []pickItem{
 			{"Bell and notification", "the terminal bell and a desktop notification, when you are not looking", "on"},
@@ -650,12 +668,18 @@ func (m *model) configItem(key string) tea.Cmd {
 		}}
 	case "updates":
 		m.pick = &picker{title: "When a new version of Kyro is out", items: []pickItem{
-			{"Tell me", "a line at start; run kyro update when you like", "notify"},
-			{"Install automatically", "downloaded, checked and installed in the background", "auto"},
+			{"Tell me", "a chip and a line when a new version is out; checked at start and every 2 hours", "notify"},
+			{"Install automatically", "downloaded, checked and installed in the background; restart Kyro to use it", "auto"},
 			{"Off", "never check", "off"},
 		}, onPick: func(it pickItem) tea.Cmd {
 			s.Updates = it.Value.(string)
-			return tea.Batch(m.save(), m.say("Updates: "+it.Label, "ok"), m.back())
+			if s.Updates == "off" {
+				m.upd.st = UpdateState{}
+				return tea.Batch(m.save(), m.say("Updates: "+it.Label, "ok"), m.back())
+			}
+			// Checked at once: what the last look found, or GitHub when
+			// that is over an hour old.
+			return tea.Batch(m.save(), m.say("Updates: "+it.Label, "ok"), m.back(), m.updateCheck(true))
 		}}
 		m.pick.markCurrent(func(it pickItem) bool { return it.Value == s.Updates || s.Updates == "" && it.Value == "notify" })
 	case "disasters":
@@ -827,23 +851,7 @@ func (m *model) configServers() tea.Cmd {
 					return tea.Batch(m.save(), m.say(said, "ok"), tell)
 				}}
 			case "remove":
-				if s.Model.Provider == p.Name {
-					return m.say("This server holds the current model; pick another model first.", "warn")
-				}
-				s.RemoveProvider(p.Name)
-				if p.KeyName != "" {
-					config.DeleteKey(p.KeyName)
-				}
-				var tell tea.Cmd
-				said := "Removed " + p.Name + "."
-				t, err := signin.Drop(p.Name)
-				if t != nil {
-					tell = tellConsole(t) // its sign-in ends, on the console too
-				}
-				if err != nil {
-					said += " " + err.Error()
-				}
-				return tea.Batch(m.save(), m.say(said, "ok"), tell)
+				return m.askRemoveServer(p)
 			}
 			return nil
 		}}

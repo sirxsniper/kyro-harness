@@ -284,7 +284,7 @@ func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, 
 		if first {
 			next = "One more choice."
 		}
-		cmds := []tea.Cmd{m.say(fmt.Sprintf("Connected to %s · %s · %s. %s", name, mi.ID, mi.Summary(), next)+keyMsg, "ok"), m.weekRefresh(true)}
+		cmds := []tea.Cmd{m.say(fmt.Sprintf("Connected to %s · %s · %s. %s", name, mi.Shown(), mi.Summary(), next)+keyMsg, "ok"), m.weekRefresh(true)}
 		if first {
 			cmds = append(cmds, m.firstModePicker())
 		}
@@ -295,7 +295,7 @@ func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, 
 	}
 	var items []pickItem
 	for _, mi := range models {
-		items = append(items, pickItem{mi.ID, mi.Summary(), mi})
+		items = append(items, pickItem{mi.Shown(), mi.Summary(), mi})
 	}
 	m.pick = &picker{title: "Which model?", items: items, onPick: func(it pickItem) tea.Cmd {
 		mi := it.Value.(provider.ModelInfo)

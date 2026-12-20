@@ -2,14 +2,24 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
 type pickItem struct {
 	Label, Detail string
 	Value         any
+}
+
+// pickCells are an item's mark and figure columns, for a picker that draws
+// its items as columns (the model rows, modelrows.go).
+type pickCells struct {
+	Mark string   // a glyph one cell wide, styled by the caller, in a column of two
+	Cols []string // plain figure cells, each column as wide as its widest
 }
 
 type picker struct {
@@ -35,6 +45,19 @@ type picker struct {
 	win    int // items the list had room for when last drawn
 	// note is a faint line under the items, before the keys ("" for none).
 	note string
+	// cells are the items' marks and figure columns, by item (nil: a label
+	// and a detail), and allCells those of all while a search narrows the
+	// list. colRight right-aligns a column; colDrop is the order the
+	// columns go in when the row has no room for them (nil: from the
+	// last).
+	cells, allCells []pickCells
+	colRight        []bool
+	colDrop         []int
+	// curMark follows the label of the item in use ("" for "  ● current").
+	curMark string
+	// stack puts a detail that does not fit beside the columns on a row of
+	// its own under its item.
+	stack bool
 }
 
 // markCurrent marks the first item match accepts as the one in use and
@@ -58,33 +81,41 @@ type pickKey struct {
 // The item in use stays marked when it is still in the list.
 func (p *picker) refilter() {
 	if p.all == nil {
-		p.all = p.items
+		p.all, p.allCells = p.items, p.cells
 	}
 	var was *pickItem
+	var wasCells pickCells
 	if p.cur > 0 && p.cur <= len(p.items) {
 		it := p.items[p.cur-1]
-		was = &it
+		was, wasCells = &it, p.cell(p.cur-1)
 	}
 	if p.query == "" {
-		p.items = p.all
+		p.items, p.cells = p.all, p.allCells
 	} else {
 		var out []pickItem
-		for _, it := range p.all {
+		var cells []pickCells
+		for i, it := range p.all {
 			if p.match != nil && p.match(it, p.query) || p.match == nil && strings.Contains(strings.ToLower(it.Label), strings.ToLower(p.query)) {
 				out = append(out, it)
+				if i < len(p.allCells) {
+					cells = append(cells, p.allCells[i])
+				}
 			}
 		}
-		p.items = out
+		p.items, p.cells = out, cells
 	}
 	p.cur = 0
 	for i, it := range p.items {
-		if was != nil && it.Label == was.Label && it.Detail == was.Detail {
+		if was != nil && it.Label == was.Label && it.Detail == was.Detail && sameCells(p.cell(i), wasCells) {
 			p.cur = i + 1
 			break
 		}
 	}
 	p.sel = clampSel(p.sel, len(p.items))
 }
+
+// sameCells reports two items' cells alike.
+func sameCells(a, b pickCells) bool { return a.Mark == b.Mark && slices.Equal(a.Cols, b.Cols) }
 
 // stopAt keeps a choice in a list of n: moving past either end stops there.
 func stopAt(i, n int) int {
@@ -180,34 +211,6 @@ func (m *model) viewPicker() string {
 			b.WriteString("  " + sAccent.Render("search: ") + q + sFaint.Render(fmt.Sprintf("  · %d found", len(p.items))) + "\n\n")
 		}
 	}
-	current := sAccent.Render("  ● current")
-	markW := cellWidth(current)
-	labelMax := 34
-	if p.labelMax > 0 {
-		labelMax = p.labelMax
-	}
-	// A label never runs past its row (the row less the two columns of the
-	// selection glyph), and the item in use keeps room for its mark after
-	// the label.
-	// Labels and details come from sessions, memories, models, themes and
-	// other files, and are made safe to draw.
-	label := func(i int) string {
-		if i == p.cur-1 {
-			return truncate(drawableLine(p.items[i].Label), w-6-markW) + current
-		}
-		return truncate(drawableLine(p.items[i].Label), w-6)
-	}
-	// The label column is as wide as the widest label up to labelMax, and
-	// the mark of the item in use comes on top of that: a long name in use
-	// is not cut to make room for it, and the details still line up.
-	labelW := 0
-	for i := range p.items {
-		lw := min(cellWidth(drawableLine(p.items[i].Label)), labelMax)
-		if i == p.cur-1 {
-			lw += markW
-		}
-		labelW = max(labelW, lw)
-	}
 	// A heading takes a row of its own before its first item. Headings
 	// belong to the whole list, so a search hides them.
 	heading := func(i int) string {
@@ -216,28 +219,13 @@ func (m *model) viewPicker() string {
 		}
 		return p.groups[i]
 	}
-	// A detail too long for what the label leaves of its row is cut, or,
-	// in a picker that wraps, goes on under itself, lined up with its first
-	// row, on two rows at most.
-	details := func(i int) []string {
-		it := p.items[i]
-		lw := max(labelW, cellWidth(label(i)))
-		left := w - 9 - lw
-		if it.Detail == "" || left < 8 {
-			return nil
-		}
-		d := drawableLine(it.Detail)
-		if cellWidth(d) <= left || !p.wrap {
-			return []string{truncate(d, left)}
-		}
-		lines := wrapLine(d, left)
-		if len(lines) > 2 {
-			lines = []string{lines[0], truncate(strings.Join(lines[1:], " "), left)}
-		}
-		return lines
-	}
+	// draw is an item's row, as it is drawn after the selection glyph and
+	// its space, and the rows under it (a detail that goes on), each with
+	// the indent it is drawn with after those two cells.
+	draw := p.itemRows(w - 4)
 	rows := func(i int) int {
-		n := max(len(details(i)), 1)
+		_, more := draw(i)
+		n := 1 + len(more)
 		if heading(i) != "" {
 			return n + 1
 		}
@@ -284,27 +272,16 @@ func (m *model) viewPicker() string {
 		if h := heading(i); h != "" {
 			b.WriteString("  " + sFaint.Render(strings.ToUpper(h)) + "\n")
 		}
-		line := label(i)
-		// The detail takes what the label leaves of the row (the box's
-		// inside, w-4, less the mark's two cells, the label and a gap of
-		// three), measured by the label as drawn (one wider than the column
-		// pushes it along), and goes when that is too little to read.
-		lw := max(labelW, cellWidth(line))
-		more := details(i)
-		if len(more) > 0 {
-			line += strings.Repeat(" ", lw-cellWidth(line)+3) + sDim.Render(more[0])
-			more = more[1:]
-		}
-		pad := strings.Repeat(" ", lw+3)
+		line, more := draw(i)
 		if i == p.sel {
 			b.WriteString(withBG(sAccent.Render(glyphSel)+" "+line, cSelBG, w-4) + "\n")
 			for _, d := range more {
-				b.WriteString(withBG("  "+pad+sDim.Render(d), cSelBG, w-4) + "\n")
+				b.WriteString(withBG("  "+d, cSelBG, w-4) + "\n")
 			}
 		} else {
 			b.WriteString("  " + line + "\n")
 			for _, d := range more {
-				b.WriteString("  " + pad + sDim.Render(d) + "\n")
+				b.WriteString("  " + d + "\n")
 			}
 		}
 	}
@@ -319,6 +296,239 @@ func (m *model) viewPicker() string {
 	}
 	b.WriteString("\n" + sDim.Render(strings.Join(keyRows, "\n")))
 	return boxLook{border: cLine, width: w, padX: 2, padY: 1, margin: 1, from: 1}.draw(b.String())
+}
+
+// itemRows is how the picker draws each item in room cells (the box's
+// inside): its row after the selection glyph's two cells, and the rows
+// under it. A picker whose items have figure columns or a mark draws them
+// as columns (colRows); any other draws a label column and its detail.
+func (p *picker) itemRows(room int) func(i int) (string, []string) {
+	if p.columns() {
+		return p.colRows(room)
+	}
+	w := room + 4
+	current := sAccent.Render(p.currentMark())
+	markW := cellWidth(current)
+	labelMax := 34
+	if p.labelMax > 0 {
+		labelMax = p.labelMax
+	}
+	// A label never runs past its row (the row less the two columns of the
+	// selection glyph), and the item in use keeps room for its mark after
+	// the label.
+	// Labels and details come from sessions, memories, models, themes and
+	// other files, and are made safe to draw.
+	label := func(i int) string {
+		if i == p.cur-1 {
+			return truncate(drawableLine(p.items[i].Label), w-6-markW) + current
+		}
+		return truncate(drawableLine(p.items[i].Label), w-6)
+	}
+	// The label column is as wide as the widest label up to labelMax, and
+	// the mark of the item in use comes on top of that: a long name in use
+	// is not cut to make room for it, and the details still line up.
+	labelW := 0
+	for i := range p.items {
+		lw := min(cellWidth(drawableLine(p.items[i].Label)), labelMax)
+		if i == p.cur-1 {
+			lw += markW
+		}
+		labelW = max(labelW, lw)
+	}
+	// A detail too long for what the label leaves of its row is cut, or,
+	// in a picker that wraps, goes on under itself, lined up with its first
+	// row, on two rows at most.
+	details := func(i int) []string {
+		it := p.items[i]
+		lw := max(labelW, cellWidth(label(i)))
+		left := w - 9 - lw
+		if it.Detail == "" || left < 8 {
+			return nil
+		}
+		d := drawableLine(it.Detail)
+		if cellWidth(d) <= left || !p.wrap {
+			return []string{truncate(d, left)}
+		}
+		lines := wrapLine(d, left)
+		if len(lines) > 2 {
+			lines = []string{lines[0], truncate(strings.Join(lines[1:], " "), left)}
+		}
+		return lines
+	}
+	return func(i int) (string, []string) {
+		line := label(i)
+		// The detail takes what the label leaves of the row (the box's
+		// inside, w-4, less the mark's two cells, the label and a gap of
+		// three), measured by the label as drawn (one wider than the column
+		// pushes it along), and goes when that is too little to read.
+		lw := max(labelW, cellWidth(line))
+		more := details(i)
+		if len(more) > 0 {
+			line += strings.Repeat(" ", lw-cellWidth(line)+3) + sDim.Render(more[0])
+			more = more[1:]
+		}
+		pad := strings.Repeat(" ", lw+3)
+		for k, d := range more {
+			more[k] = pad + sDim.Render(d)
+		}
+		return line, more
+	}
+}
+
+// currentMark is what follows the label of the item in use.
+func (p *picker) currentMark() string {
+	if p.curMark != "" {
+		return p.curMark
+	}
+	return "  ● current"
+}
+
+// columns reports a picker whose items have figure columns or a mark.
+func (p *picker) columns() bool { return len(p.cells) > 0 }
+
+// cell is item i's mark and figure columns.
+func (p *picker) cell(i int) pickCells {
+	if i < len(p.cells) {
+		return p.cells[i]
+	}
+	return pickCells{}
+}
+
+// colRows draws items as columns in room cells: the mark (in a column of
+// two cells when any item has one), the label, then each figure column as
+// wide as its widest cell (right-aligned where colRight says), then the
+// detail, dim. Three cells part the label from the figures and the figures
+// from the detail, two the figures. When the figures do not fit, whole
+// columns go in the order colDrop gives (else from the last). In a picker
+// that stacks, a detail with less than 32 cells left on the row that does
+// not fit whole there goes on a row of its own under the label; a detail
+// too long for where it goes is cut at a word.
+func (p *picker) colRows(room int) func(i int) (string, []string) {
+	const sel = 2
+	markW := 0
+	for i := range p.items {
+		if p.cell(i).Mark != "" {
+			markW = 2
+		}
+	}
+	labelMax := 34
+	if p.labelMax > 0 {
+		labelMax = p.labelMax
+	}
+	current := sAccent.Render(p.currentMark())
+	curW := cellWidth(current)
+	labelW := 0
+	for i, it := range p.items {
+		lw := cellWidth(drawableLine(it.Label))
+		if i == p.cur-1 {
+			lw += curW
+		}
+		labelW = max(labelW, min(lw, labelMax))
+	}
+	ncols := 0
+	for i := range p.items {
+		ncols = max(ncols, len(p.cell(i).Cols))
+	}
+	colW := make([]int, ncols)
+	for i := range p.items {
+		for c, cell := range p.cell(i).Cols {
+			colW[c] = max(colW[c], cellWidth(drawableLine(cell)))
+		}
+	}
+	shown := make([]bool, ncols)
+	for c := range shown {
+		shown[c] = colW[c] > 0
+	}
+	width := func() int {
+		n, first := sel+markW+labelW, true
+		for c := range colW {
+			if !shown[c] {
+				continue
+			}
+			if first {
+				n += 3
+				first = false
+			} else {
+				n += 2
+			}
+			n += colW[c]
+		}
+		return n
+	}
+	order := p.colDrop
+	if len(order) == 0 {
+		for c := ncols - 1; c >= 0; c-- {
+			order = append(order, c)
+		}
+	}
+	for _, c := range order {
+		if width() <= room {
+			break
+		}
+		if c < ncols {
+			shown[c] = false
+		}
+	}
+	used := width()
+	return func(i int) (string, []string) {
+		it, cl := p.items[i], p.cell(i)
+		var line strings.Builder
+		if markW > 0 {
+			mark := cl.Mark
+			if mark == "" {
+				mark = " "
+			}
+			line.WriteString(mark + " ")
+		}
+		nameRoom := labelW
+		if i == p.cur-1 {
+			nameRoom -= curW
+		}
+		name := truncate(drawableLine(it.Label), nameRoom)
+		if i == p.cur-1 {
+			name += current
+		}
+		line.WriteString(name + strings.Repeat(" ", labelW-cellWidth(name)))
+		first := true
+		for c := range colW {
+			if !shown[c] {
+				continue
+			}
+			if first {
+				line.WriteString("   ")
+				first = false
+			} else {
+				line.WriteString("  ")
+			}
+			cell := ""
+			if c < len(cl.Cols) {
+				cell = drawableLine(cl.Cols[c])
+			}
+			pad := strings.Repeat(" ", colW[c]-cellWidth(cell))
+			if c < len(p.colRight) && p.colRight[c] {
+				line.WriteString(pad + sWhite.Render(cell))
+			} else {
+				line.WriteString(sWhite.Render(cell) + pad)
+			}
+		}
+		d := drawableLine(it.Detail)
+		if d == "" {
+			return strings.TrimRight(line.String(), " "), nil
+		}
+		left := room - used - 3
+		if !p.stack || left >= 32 || cellWidth(d) <= left {
+			if left < 8 {
+				return strings.TrimRight(line.String(), " "), nil
+			}
+			return line.String() + "   " + sDim.Render(provider.CutWords(d, left)), nil
+		}
+		// A row of its own, past the selection and the mark.
+		under := room - 4
+		if under < 8 {
+			return strings.TrimRight(line.String(), " "), nil
+		}
+		return strings.TrimRight(line.String(), " "), []string{"  " + sDim.Render(provider.CutWords(d, under))}
+	}
 }
 
 // wrapKeys lays key hints out in rows of width, joined by " · " and

@@ -476,6 +476,10 @@ type ModelInfo struct {
 	// (parallel.chats; 0 when it does not say). See card.go.
 	Name  string
 	Chats int
+	// Description is the server's short sentence on what the model is good
+	// for (a Kyro console's "description"; OpenRouter has them too): one
+	// line, at most DescriptionMax cells, "" when it gives none.
+	Description string
 	// Parallel is how many conversations the server runs at once and the
 	// room each has (nil: it says nothing); Live is its load as the card
 	// gave it (nil: not given). See parallel.go.
@@ -537,33 +541,40 @@ func ReasoningBack(m ModelInfo) bool {
 // DefaultOn is a toggle's default.
 func (c Control) DefaultOn() bool { b, _ := c.Default.(bool); return b }
 
-// Summary describes what the server reported, for setup and /model.
-func (m ModelInfo) Summary() string {
-	var p []string
-	if m.NotLoaded() {
-		p = append(p, "not loaded")
-	}
+// Summary is the model in a few words, for setup, the lines that say
+// which model is in use and /model: its context size and whether it calls
+// tools natively, "1M context · tools".
+func (m ModelInfo) Summary() string { return strings.Join(m.Figures(), " · ") }
+
+// Figures are Summary's parts: the context size ("context not said (32K
+// assumed)" when the server gives none) and "tools" for native tool calls.
+func (m ModelInfo) Figures() []string {
+	p := []string{"context not said (32K assumed)"}
 	if m.Context > 0 {
-		p = append(p, fmt.Sprintf("%dk context", m.Context/1000))
-	} else {
-		p = append(p, "context not reported (32k assumed)")
-	}
-	if m.MaxOutput > 0 {
-		p = append(p, fmt.Sprintf("up to %dk output", m.MaxOutput/1000))
-	}
-	if m.Vision {
-		p = append(p, "text and images")
-	} else {
-		p = append(p, "text only")
-	}
-	if len(m.EffortLevels) > 0 {
-		p = append(p, "reasoning "+strings.Join(m.EffortLevels, ", "))
-		if m.DefaultEffort != "" {
-			p[len(p)-1] += " (default " + m.DefaultEffort + ")"
-		}
+		p[0] = ContextSize(m.Context) + " context"
 	}
 	if m.ToolsNative {
-		p = append(p, "native tool calls")
+		p = append(p, "tools")
 	}
-	return strings.Join(p, " · ")
+	return p
+}
+
+// ContextSize writes a context size as people say it: 1M, 256K, 128K,
+// 1.5M. A size that is a round number of thousands is read as written
+// (200,000 is 200K, 128,000 is 128K), one that is a whole number of 1,024
+// as the binary size it is (262,144 is 256K, 1,048,576 is 1M); any other
+// is rounded to thousands, or to a tenth of a million from 999,500 up. 0
+// gives "".
+func ContextSize(n int) string {
+	switch {
+	case n <= 0:
+		return ""
+	case n%(1<<20) == 0:
+		return fmt.Sprintf("%dM", n>>20)
+	case n%1000 != 0 && n%1024 == 0:
+		return fmt.Sprintf("%dK", n>>10)
+	case n >= 999_500:
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/1e6), ".0") + "M"
+	}
+	return fmt.Sprintf("%dK", (n+500)/1000)
 }

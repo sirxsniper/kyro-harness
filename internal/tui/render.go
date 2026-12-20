@@ -1289,13 +1289,34 @@ func renderNotice(e agent.Event, width int) string {
 }
 
 // Banner puts the still logo beside up to three lines of details.
-func Banner(info []string, width int) string {
-	logo := withChip(Logo(), logoIdle, 0)
+func Banner(info []string, width int) string { return BannerAt(info, width, logoIdle, 0) }
+
+// BannerAt is Banner with the logo in state s, t ms after it began: the
+// logo with CODE down its chip from 72 columns, KYRO alone from 56, and
+// below that KYRO in one line with the first detail, the others under it.
+func BannerAt(info []string, width int, s logoState, t int) string {
+	var logo []string
+	switch {
+	case width >= 72:
+		logo = logoRows4(s, t)
+	case width >= 56:
+		logo = logoRows(s, t)
+	default:
+		first := ""
+		if len(info) > 0 {
+			first = info[0]
+		}
+		rows := []string{"  " + logoLine(s, t) + "  " + first}
+		for _, l := range info[min(len(info), 1):] {
+			rows = append(rows, "  "+l)
+		}
+		return strings.Join(rows, "\n")
+	}
 	var rows []string
-	for i := 0; i < 3; i++ {
-		line := "  " + logo[i] + "    "
+	for i := range logo {
+		line := "  " + logo[i]
 		if i < len(info) {
-			line += info[i]
+			line += "    " + info[i]
 		}
 		rows = append(rows, line)
 	}

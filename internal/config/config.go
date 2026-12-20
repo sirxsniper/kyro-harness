@@ -106,6 +106,11 @@ type Settings struct {
 	// Updates is what to do when a new version is out: notify (default),
 	// auto (install it in the background) or off.
 	Updates string `json:"updates,omitempty"`
+	// Motion is whether the screen moves where it only decorates: "" (the
+	// default: the logo's opening, its light and Bypass's border move) or
+	// "reduced" (everything stays still). NO_COLOR, dumb terminals and
+	// KYRO_REDUCE_MOTION always keep it still.
+	Motion string `json:"motion,omitempty"`
 	// MCPServers are the user's own MCP servers, by name (see ext.go).
 	MCPServers map[string]MCPServer `json:"mcp_servers,omitempty"`
 	// PluginsDisabled names the installed plugins that are not loaded.

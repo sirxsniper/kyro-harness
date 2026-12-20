@@ -87,7 +87,7 @@ func assetName() string {
 
 // latestRelease reads the newest release from GitHub.
 func latestRelease(ctx context.Context) (*release, error) {
-	resp, err := ghGet(ctx, "https://api.github.com/repos/"+version.Repo+"/releases/latest", "application/vnd.github+json")
+	resp, err := ghGet(ctx, releasesURL, "application/vnd.github+json")
 	if err != nil {
 		return nil, err
 	}
@@ -279,57 +279,271 @@ func runUpdate() error {
 		return err
 	}
 	if !newer(rel.Tag, version.Version) && !strings.Contains(version.Version, "-") {
+		noteUpdate(rel.Tag, false)
 		tui.Say("ok", "Kyro "+version.Version+" is the latest version.")
 		return nil
 	}
 	if err := installRelease(ctx, rel, func(s string) { tui.Say("", s) }); err != nil {
 		return err
 	}
+	noteUpdate(rel.Tag, true)
 	tui.Say("ok", "Updated to "+rel.Tag+". Start kyro again to use it.")
 	return nil
 }
 
-// updateNotice returns the background check run once the screen is up: at
-// most once a day it looks for a newer release and either says so or, with
-// Updates set to automatic, installs it. Test builds are never updated.
-func updateNotice(s *config.Settings) func() string {
-	if s.Updates == "off" || strings.Contains(version.Version, "dev") || strings.Contains(version.Version, "test") {
-		return nil
+// Kyro looks for a newer release at start, when the last look is over an
+// hour old, and every 2 hours while it runs. Every Kyro on the computer
+// shares what the last one found (update.json), so a session whose tick
+// finds a look younger than that asks GitHub nothing. One request at a
+// time, with a short timeout and no retry: offline, the next try is a
+// whole interval later; when GitHub says its rate limit is reached, none
+// goes before the time it gives. A new version is then said (Updates:
+// notify), or installed in the background (auto) by one Kyro only, once.
+const (
+	updateStartAge = time.Hour       // at start: ask when the last check is older
+	updateEvery    = 2 * time.Hour   // while running: a tick, asking when the last check is older
+	updateAskFor   = 6 * time.Second // one request, no retry
+	updateWaitMax  = 6 * time.Hour   // the longest a rate limit holds the next request back
+	updateLockOld  = 10 * time.Minute
+)
+
+// releasesURL is where the newest release is read.
+var releasesURL = "https://api.github.com/repos/" + version.Repo + "/releases/latest"
+
+// updateCache is update.json, shared by every Kyro on the computer.
+type updateCache struct {
+	Checked   time.Time `json:"checked"`
+	Latest    string    `json:"latest"`
+	ETag      string    `json:"etag,omitempty"`
+	NotBefore time.Time `json:"not_before,omitempty"` // GitHub's rate limit said so
+	Installed string    `json:"installed,omitempty"`  // auto installed; no other session installs it again
+}
+
+// updater checks for a newer release and, set to automatic, installs it.
+type updater struct {
+	now     func() time.Time
+	ask     func(ctx context.Context, etag string) (tag, newETag string, same bool, retryAt time.Time, err error)
+	install func(ctx context.Context, tag string) error
+	path    string        // ~/.kyro/update.json
+	version string        // the running build's
+	mode    func() string // s.Updates, read at every check: notify (""), auto, off
+}
+
+// newUpdater is the updater for the settings s, asking GitHub.
+func newUpdater(s *config.Settings) *updater {
+	return &updater{
+		now: time.Now, ask: askRelease, install: installTag,
+		path: config.Path("update.json"), version: version.Version,
+		mode: func() string { return s.Updates },
 	}
-	mode := s.Updates
-	return func() string {
-		type cache struct {
-			Checked time.Time `json:"checked"`
-			Latest  string    `json:"latest"`
-		}
-		var c cache
-		path := config.Path("update.json")
-		if b, err := os.ReadFile(path); err == nil {
-			json.Unmarshal(b, &c)
-		}
-		if time.Since(c.Checked) > 24*time.Hour {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			rel, err := latestRelease(ctx)
-			cancel()
-			c.Checked = time.Now()
-			if err == nil {
-				c.Latest = rel.Tag
-			}
-			b, _ := json.Marshal(c)
-			os.WriteFile(path, b, 0o600)
-		}
-		if c.Latest == "" || !newer(c.Latest, version.Version) {
-			return ""
-		}
-		if mode == "auto" {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			defer cancel()
-			if rel, err := latestRelease(ctx); err == nil && installRelease(ctx, rel, func(string) {}) == nil {
-				return "Kyro " + c.Latest + " was installed in the background. Start kyro again to use it."
-			}
-		}
-		return "Kyro " + c.Latest + " is out. Run kyro update, or set Updates to automatic in /settings."
+}
+
+// devBuild reports a build that is never updated: one made from the source.
+func devBuild(v string) bool {
+	return v == "" || strings.Contains(v, "dev") || strings.Contains(v, "test")
+}
+
+// check reads update.json, asks GitHub when the last look there is maxAge
+// old or more (and no rate limit holds it back), and says what there is:
+// nothing when this is the newest version, Updates is off or the build is
+// a test one.
+func (u *updater) check(ctx context.Context, maxAge time.Duration) tui.UpdateState {
+	mode := u.mode()
+	if mode == "off" || devBuild(u.version) {
+		return tui.UpdateState{}
 	}
+	now := u.now()
+	c := u.read(now)
+	if now.Sub(c.Checked) >= maxAge && !now.Before(c.NotBefore) {
+		actx, cancel := context.WithTimeout(ctx, updateAskFor)
+		tag, etag, same, retryAt, err := u.ask(actx, c.ETag)
+		cancel()
+		switch {
+		case !retryAt.IsZero():
+			c.NotBefore = minTime(retryAt, now.Add(updateWaitMax))
+		case err == nil && !same && tag != "":
+			c.Latest, c.ETag = tag, etag
+		}
+		c.Checked = now // offline too: the next try is a whole interval later
+		u.write(c)
+	}
+	if c.Latest == "" || !newer(c.Latest, u.version) {
+		return tui.UpdateState{}
+	}
+	st := tui.UpdateState{Latest: c.Latest}
+	if mode != "auto" {
+		return st
+	}
+	if c.Installed == c.Latest {
+		st.Installed = true
+		return st
+	}
+	unlock, ok := u.lock(now)
+	if !ok {
+		return st // another Kyro installs it now; the next look says so
+	}
+	defer unlock()
+	if c = u.read(now); c.Installed == st.Latest {
+		st.Installed = true
+		return st
+	}
+	if err := u.install(ctx, st.Latest); err != nil {
+		st.Failed = strings.TrimRight(err.Error(), ".")
+		return st
+	}
+	c.Installed = st.Latest
+	u.write(c)
+	st.Installed = true
+	return st
+}
+
+// read is update.json as it is; missing or broken, it is an old one, and a
+// look dated in the future counts as none.
+func (u *updater) read(now time.Time) updateCache {
+	var c updateCache
+	if b, err := os.ReadFile(u.path); err == nil && json.Unmarshal(b, &c) != nil {
+		c = updateCache{}
+	}
+	if c.Checked.After(now) {
+		c.Checked = time.Time{}
+	}
+	if c.NotBefore.After(now.Add(updateWaitMax)) {
+		c.NotBefore = time.Time{}
+	}
+	return c
+}
+
+// write puts update.json in place whole, through a file of its own.
+func (u *updater) write(c updateCache) {
+	b, _ := json.MarshalIndent(c, "", "  ")
+	os.MkdirAll(filepath.Dir(u.path), 0o700)
+	f, err := os.CreateTemp(filepath.Dir(u.path), ".update-*.json")
+	if err != nil {
+		return
+	}
+	_, err = f.Write(b)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), u.path)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+}
+
+// lock takes update.lock beside update.json, so only one Kyro installs; a
+// lock older than updateLockOld was left by one that stopped.
+func (u *updater) lock(now time.Time) (func(), bool) {
+	path := filepath.Join(filepath.Dir(u.path), "update.lock")
+	for try := 0; try < 2; try++ {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			f.Close()
+			return func() { os.Remove(path) }, true
+		}
+		fi, serr := os.Stat(path)
+		if serr != nil || now.Sub(fi.ModTime()) < updateLockOld {
+			return nil, false
+		}
+		os.Remove(path)
+	}
+	return nil, false
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+// askRelease asks GitHub for the newest release's tag, once: same when it
+// answers that nothing changed since etag (which its rate limit does not
+// count); retryAt when it says how long to wait.
+func askRelease(ctx context.Context, etag string) (tag, newETag string, same bool, retryAt time.Time, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releasesURL, nil)
+	if err != nil {
+		return "", "", false, time.Time{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+	if t := githubToken(); t != "" {
+		req.Header.Set("Authorization", "Bearer "+t)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", "", false, time.Time{}, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		var rel release
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&rel); err != nil {
+			return "", "", false, time.Time{}, err
+		}
+		return rel.Tag, resp.Header.Get("ETag"), false, time.Time{}, nil
+	case http.StatusNotModified:
+		return "", etag, true, time.Time{}, nil
+	case http.StatusForbidden, http.StatusTooManyRequests:
+		return "", "", false, rateLimitEnds(resp.Header, time.Now()), fmt.Errorf("GitHub answered %d", resp.StatusCode)
+	}
+	return "", "", false, time.Time{}, fmt.Errorf("GitHub answered %d", resp.StatusCode)
+}
+
+// rateLimitEnds is when GitHub says to ask again: Retry-After seconds, else
+// the X-RateLimit-Reset time, else a minute from now.
+func rateLimitEnds(h http.Header, now time.Time) time.Time {
+	if n, err := strconv.Atoi(strings.TrimSpace(h.Get("Retry-After"))); err == nil && n > 0 {
+		return now.Add(time.Duration(n) * time.Second)
+	}
+	if n, err := strconv.ParseInt(strings.TrimSpace(h.Get("X-RateLimit-Reset")), 10, 64); err == nil && n > 0 {
+		return time.Unix(n, 0)
+	}
+	return now.Add(time.Minute)
+}
+
+// installTag installs the release tag in the background: downloaded,
+// checked against its checksums and put in place of the program, which
+// keeps running (on Windows it is moved aside).
+func installTag(ctx context.Context, tag string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	rel, err := latestRelease(ctx)
+	if err != nil {
+		return err
+	}
+	if rel.Tag != tag {
+		return fmt.Errorf("GitHub now has %s, not %s", rel.Tag, tag)
+	}
+	return installRelease(ctx, rel, func(string) {})
+}
+
+// updateCheck is the screen's check: at start the last look may be an hour
+// old, while running 2 hours.
+func updateCheck(u *updater) func(ctx context.Context, startup bool) tui.UpdateState {
+	return func(ctx context.Context, startup bool) tui.UpdateState {
+		if startup {
+			return u.check(ctx, updateStartAge)
+		}
+		return u.check(ctx, updateEvery)
+	}
+}
+
+// noteUpdate records what kyro update found and did in update.json, so the
+// screen's checks agree with it.
+func noteUpdate(tag string, installed bool) {
+	u := newUpdater(&config.Settings{})
+	c := u.read(time.Now())
+	c.Checked, c.Latest = time.Now(), tag
+	if installed {
+		c.Installed = tag
+	}
+	u.write(c)
 }
 
 // runSessions lists the sessions in the current folder.
@@ -364,6 +578,7 @@ func runDoctor() error {
 	for _, l := range platformLines(runtime.GOOS, colours, full, tools.DefaultShell(), python) {
 		tui.Say(l[0], l[1])
 	}
+	tui.Say(glyphLine(tui.LogoGlyphs()))
 	if !config.Exists() {
 		tui.Say("warn", "Not set up yet: run kyro setup")
 		return nil
@@ -435,6 +650,18 @@ func platformLines(goos, colours string, trueColour bool, shell string, python f
 		}
 	}
 	return out
+}
+
+// glyphLine is the doctor's line on the glyphs the logo is drawn with: the
+// full ones, or the ones every console font has, with why.
+func glyphLine(safe bool, face string) (string, string) {
+	switch {
+	case !safe:
+		return "ok", "logo: full glyphs"
+	case face != "":
+		return "dim", "logo: safe glyphs (" + face + " has no quadrant blocks; Cascadia Mono shows the full logo)"
+	}
+	return "dim", "logo: safe glyphs (KYRO_GLYPHS=safe; KYRO_GLYPHS=full draws the full logo)"
 }
 
 // colourHint is how to have true colour when the terminal shows it but Kyro

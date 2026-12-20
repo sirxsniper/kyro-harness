@@ -241,6 +241,13 @@ func (m *model) rcPicker(p *picker) remote.Fields {
 		if it.Detail != "" {
 			one["description"] = it.Detail
 		}
+		if cells := p.cells; p.all != nil {
+			if i < len(p.allCells) {
+				one["description"] = rcFigures(it, p.allCells[i])
+			}
+		} else if i < len(cells) {
+			one["description"] = rcFigures(it, cells[i])
+		}
 		if g, ok := p.groups[i]; ok && p.all == nil {
 			one["group"] = g
 		}

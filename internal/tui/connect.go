@@ -38,5 +38,9 @@ func (m *model) connected(msg connectedMsg) tea.Cmd {
 		mm := msg.m
 		cmds = append(cmds, func() tea.Msg { h(mm); return nil }) // may take seconds; nothing waits for it
 	}
+	if _, why, ok := m.consoleAgents(); ok && m.o.AgentsFlag && !m.bx.agentsFlagSaid {
+		m.bx.agentsFlagSaid = true
+		cmds = append(cmds, m.say("--agents does not apply on the Kyro console: "+why+".", "info"))
+	}
 	return tea.Batch(cmds...)
 }

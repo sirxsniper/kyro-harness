@@ -494,6 +494,7 @@ func parseModel(d map[string]any) ModelInfo {
 		m.LoadReported, m.Loaded = true, l
 	}
 	consoleCard(&m, d)
+	m.Description = readDescription(d)
 	m.Parallel, m.Live = parseParallel(d["parallel"]), parseLive(d["parallel_live"])
 	if consoleCardRow(d) {
 		m.Parallel = consolePlan(m.Parallel, d) // what a console's card leaves out

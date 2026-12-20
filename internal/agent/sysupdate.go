@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -102,6 +103,7 @@ func (a *Agent) setSystemLocked(next string) {
 // takeSystemNote is what the model has not been told yet: changes to its
 // instructions, and a new date when the day changed since it was told one.
 func (a *Agent) takeSystemNote() string {
+	helpers := a.subagentsNote() // before a.mu: it reads the model and its server's plan
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	note := a.sysNote
@@ -125,7 +127,45 @@ func (a *Agent) takeSystemNote() string {
 		}
 		note += t
 	}
+	if helpers != "" {
+		if note != "" {
+			note += "\n\n"
+		}
+		note += helpers
+	}
 	return note
+}
+
+// subagentsNote tells the model when the Kyro console allows no subagent
+// (a model that runs one chat, or a member's account), at the
+// conversation's first turn or when the figure falls to 0, and when it
+// rises from 0 again: the agent tool refuses a helper meanwhile, so the
+// model does the work itself. The system prompt and the tool list stay as
+// they were, so the server's cache of them holds.
+func (a *Agent) subagentsNote() string {
+	if a.sub != "" {
+		return ""
+	}
+	n, why, ok := a.SubagentsFixed()
+	if !ok {
+		n = a.HelpersAtOnce()
+	}
+	a.helperMu.Lock()
+	defer a.helperMu.Unlock()
+	switch {
+	case ok && n == 0 && a.helpersTold != 1:
+		a.helpersTold = 1
+		return "[Kyro] No subagents in this conversation: " + why + ". Do the work yourself, keeping the steps with todo_write; the agent tool cannot start one."
+	case n > 0 && a.helpersTold == 1:
+		a.helpersTold = 2
+		if ok {
+			return fmt.Sprintf("[Kyro] Subagents can start again: up to %d at once (%s).", n, why)
+		}
+		return fmt.Sprintf("[Kyro] Subagents can start again: up to %d at once.", n)
+	case n > 0:
+		a.helpersTold = 2
+	}
+	return ""
 }
 
 // freshSystem lets the newest system prompt take over: the conversation is

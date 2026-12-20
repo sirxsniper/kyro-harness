@@ -348,6 +348,9 @@ func (m *model) rcSet(c rcCmdMsg, res *rcResult) tea.Cmd {
 		}
 		return m.setSwitch(c.Name, b)
 	case "agents":
+		if _, why, ok := m.consoleAgents(); ok {
+			return res.refuse("The Kyro console sets the subagents here (" + why + ").")
+		}
 		if s == "" {
 			var n float64
 			if json.Unmarshal(c.Value, &n) == nil {

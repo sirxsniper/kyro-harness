@@ -131,7 +131,7 @@ func TestTallHeaderModelRowKeepsTheReasoning(t *testing.T) {
 		if !strings.Contains(row, "qwen3.8-35b-a3b") || !strings.Contains(row, "xhigh") || strings.Contains(row, "…") {
 			t.Errorf("%d: the model row %q", w, row)
 		}
-		if w >= 130 && !strings.Contains(row, "1.0M context") {
+		if w >= 130 && !strings.Contains(row, "1M context") {
 			t.Errorf("%d: the context size goes though there is room: %q", w, row)
 		}
 	}

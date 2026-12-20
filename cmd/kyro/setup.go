@@ -289,7 +289,7 @@ func runSetup() error {
 		model = provider.ModelInfo{ID: id}
 	}
 
-	tui.Say("ok", "Detected for "+model.ID+": "+model.Summary())
+	tui.Say("ok", "Detected for "+model.Shown()+": "+model.Summary())
 
 	name, err = tui.Input("Name this server", name)
 	if err != nil {

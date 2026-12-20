@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
 // welcome fills an empty conversation: what to type, centred.
@@ -106,10 +107,11 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 	}
 	var rows []string
 	room := w - rightW - 6 // the left side gives way to the machine: first the folder, then the logo
-	// The CODE chip after KYRO shows only when everything beside the logo
-	// still fits whole with it: it is the first thing to give way.
-	if chip := withChip(logo, ls, lt); room >= cellWidth("  "+chip[0]+"    ")+m.headerInfoWidth(folder, modeName) {
-		logo = chip
+	// The logo with CODE written down its chip shows only when everything
+	// beside it still fits whole: the chip is the first thing to give way,
+	// to KYRO alone.
+	if four := logoRows4(ls, lt); room >= cellWidth("  "+four[0]+"    ")+max(m.headerInfoWidth(folder, modeName), 24) {
+		logo = four
 	}
 	logoW := cellWidth("  " + logo[0] + "    ")
 	withLogo := room >= logoW+24
@@ -135,10 +137,18 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 	}
 	row, says := m.modelRow(room - lead)
 	info := []string{sBold.Render("Kyro Code") + "  " + sDim.Render(m.o.Version), row, where}
-	for i := 0; i < 3; i++ {
-		left := "  " + logo[i] + "    " + info[i]
+	n := 3
+	if withLogo {
+		n = len(logo) // the logo with the chip has a fourth row, of its own
+	}
+	for i := 0; i < n; i++ {
+		text := ""
+		if i < len(info) {
+			text = info[i]
+		}
+		left := "  " + logo[i] + "    " + text
 		if !withLogo {
-			left = "  " + info[i]
+			left = "  " + text
 		}
 		if i == 1 && cellWidth(left) > room {
 			says = headParts{} // cut: the status bar keeps them
@@ -212,9 +222,9 @@ func (m *model) modelParts() (id, window, effort string) {
 		return sWarn.Render("no model connected"), "", ""
 	}
 	mm := m.a.Model()
-	id = mm.Info.ID
+	id = drawableLine(mm.Info.Shown())
 	if mm.Info.Context > 0 {
-		window = sDim.Render(kTokens(min(m.a.Window(), mm.Info.Context)) + " context")
+		window = sDim.Render(provider.ContextSize(min(m.a.Window(), mm.Info.Context)) + " context")
 	}
 	if e := m.effortShown(); e != "" {
 		effort = sDim.Render(e)

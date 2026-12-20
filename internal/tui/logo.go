@@ -6,18 +6,28 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 )
 
 // The logo is KYRO in quarter-cell pixels: each letter is 12 pixels wide and
-// 6 high, two pixels to a cell each way, so the word is 30 cells wide and 3
-// rows tall. Its colours run from the accent colour to cyan on a slight
-// slant. It has four states:
+// 6 high, two pixels to a cell each way, so the word is 30 cells wide. Its
+// colours run from the accent colour to cyan on a slight slant. Beside it,
+// as in the banner (docs/brand/banner.svg, option e), CODE is written top
+// to bottom in a chip as tall as KYRO: four letters need four rows, so with
+// the chip KYRO sits half a row lower, its 6 pixel rows centred in 8, and
+// the logo is 35 cells wide and 4 rows tall; without it, KYRO alone is 3
+// rows. The chip is the first thing to give way when a row is short of
+// room. The logo has four states:
 //
 //   - start: braille dust drifts in, condenses into dotted letters, and each
 //     cell turns solid behind a soft bright front running left to right;
+//     the chip grows from its top, its letters come top to bottom, and a
+//     light runs once round its edge;
 //   - idle: still;
-//   - working: a slanted band of light crosses the letters every 4.8 s;
-//   - done: the letters turn to dots and resolve again in a quick wave.
+//   - working: a slanted band of light crosses the letters every 4.8 s, and
+//     the light runs round the chip after it;
+//   - done: the letters turn to dots and resolve again in a quick wave, and
+//     CODE's letters flash top to bottom.
 //
 // A frame is worked out from its state and t, the milliseconds since the
 // state began, and nothing else: the same t always draws the same frame.
@@ -32,11 +42,41 @@ const (
 )
 
 const (
-	logoWidth   = 30   // cells: four letters of 6 with gaps of 2
-	logoIntro   = 2300 // ms the start state lasts; it has settled by then
-	logoDoneFor = 800  // ms the done state lasts
-	logoPeriod  = 4800 // ms from one band of light to the next
-	logoBandFor = 2200 // ms a band takes to cross
+	logoWidth     = 30 // cells: four letters of 6 with gaps of 2
+	logoChipCells = 5  // two blank cells, the left rail, the letter, the right rail
+	logoWidth4    = logoWidth + logoChipCells
+	logoIntro     = 2700 // ms the start state lasts; the chip's light has run round by then
+	logoIntroKyro = 2300 // ms KYRO alone takes to settle
+	logoDoneFor   = 800  // ms the done state lasts
+	logoPeriod    = 4800 // ms from one band of light to the next
+	logoBandFor   = 2200 // ms a band takes to cross
+	logoWorkFor   = 2600 // ms of each period something moves: the band, then the chip's light
+)
+
+// The chip's moments: each row of it appears 100 ms after the one above
+// from chipRowAt, each letter from chipLetterAt, and the light runs round
+// it, one cell a frame, from chipLightAt in the opening and from
+// chipWorkLight in each working period. After a turn its letters flash
+// from chipDoneAt.
+const (
+	chipRowAt     = 1100
+	chipLetterAt  = 1400
+	chipLightAt   = 1700
+	chipWorkLight = 1600
+	chipDoneAt    = 400
+)
+
+// chipWord is the product's second word, one letter to a row.
+var chipWord = [4]rune{'C', 'O', 'D', 'E'}
+
+// chipRound is the chip's edge, clockwise from the top left, as (row,
+// column of the chip): the way its light runs.
+var chipRound = [10][2]int{{0, 2}, {0, 3}, {0, 4}, {1, 4}, {2, 4}, {3, 4}, {3, 3}, {3, 2}, {2, 2}, {1, 2}}
+
+// The chip's rails: left and right one-eighth blocks.
+const (
+	chipLeft  = '▏'
+	chipRight = '▕'
 )
 
 // logoLetters are K, Y, R and O, a row of pixels to a string.
@@ -51,6 +91,12 @@ var logoLetters = [4][6]string{
 // left 8, top right 4, bottom left 2, bottom right 1.
 var logoQuad = []rune(" ▗▖▄▝▐▞▟▘▚▌▙▀▜▛█")
 
+// logoSafeQuad is the same set drawn with the blocks every console font
+// has: three or four pixels and the diagonals a full block, the top or
+// bottom half, the left or right half, and a single pixel the half it is
+// in.
+var logoSafeQuad = []rune(" ▄▄▄▀▐██▀█▌█▀███")
+
 // logoDotBit is the braille dot of each of a cell's four dot rows and two
 // dot columns.
 var logoDotBit = [4][2]int{{0x01, 0x08}, {0x02, 0x10}, {0x04, 0x20}, {0x40, 0x80}}
@@ -62,45 +108,52 @@ type logoTone struct {
 	k        float64
 }
 
-// logoCell is one cell of a frame.
+// logoCell is one cell of a frame: its glyph, its colour, its background
+// (none when bg.from is nil), and whether it is bold and in reverse.
 type logoCell struct {
-	ch   rune
-	tone logoTone
-	bold bool
+	ch        rune
+	tone      logoTone
+	bg        logoTone
+	bold, rev bool
 }
 
-// logoPlan is everything about the logo that never changes: each cell's
-// glyph, whether it has ink, its dotted twin, its place in the gradient and
-// its moments in the start and done states, and every ink dot at braille
-// size with where it drifts in from.
+// logoPlan is everything about KYRO that never changes, for a logo of
+// rows rows: each cell's glyph, whether it has ink, its dotted twin, its
+// place in the gradient and its moments in the start and done states, and
+// every ink dot at braille size with where it drifts in from.
 type logoPlan struct {
-	px     [6][logoWidth * 2]bool
-	glyph  [3][logoWidth]rune
-	ink    [3][logoWidth]bool
-	dots   [3][logoWidth]int     // the braille dots of the cell's pixels
-	f      [3][logoWidth]float64 // its place in the gradient, 0 to 1
-	dust   [3][logoWidth]float64 // ms: when its dust begins
-	lock   [3][logoWidth]float64 // ms: when it turns solid
-	wave   [3][logoWidth]float64 // ms: when the done wave reaches it
+	rows   int
+	px     [8][logoWidth * 2]bool
+	quad   [4][logoWidth]int // the cell's pixels, as logoQuad counts them
+	glyph  [4][logoWidth]rune
+	ink    [4][logoWidth]bool
+	dots   [4][logoWidth]int     // the braille dots of the cell's pixels
+	f      [4][logoWidth]float64 // its place in the gradient, 0 to 1
+	dust   [4][logoWidth]float64 // ms: when its dust begins
+	lock   [4][logoWidth]float64 // ms: when it turns solid
+	wave   [4][logoWidth]float64 // ms: when the done wave reaches it
 	specks []logoSpeck
 }
 
 // logoSpeck is one ink dot at braille size and how it drifts in.
 type logoSpeck struct {
-	dc, dr int     // its dot column (0 to 59) and dot row (0 to 11)
+	dc, dr int     // its dot column (0 to 59) and dot row
 	h      float64 // how late it shows as the dust thickens
 	ox, oy float64 // how far from its place it starts
 }
 
-var logoTab = planLogo()
+// logoTab is KYRO alone, 3 rows; logoTab4 is KYRO half a row lower in 4
+// rows, beside the chip.
+var logoTab, logoTab4 = planLogo(3), planLogo(4)
 
-func planLogo() *logoPlan {
-	p := &logoPlan{}
+func planLogo(rows int) *logoPlan {
+	p := &logoPlan{rows: rows}
+	top := rows - 3 // pixel rows above the letters: none, or one when they are centred in 8
 	for i, letter := range logoLetters {
 		for y, row := range letter {
 			for c := 0; c < len(row); c++ {
 				if row[c] == '#' {
-					p.px[y][i*(6+2)*2+c] = true
+					p.px[top+y][i*(6+2)*2+c] = true
 				}
 			}
 		}
@@ -111,9 +164,14 @@ func planLogo() *logoPlan {
 		}
 		return 0
 	}
-	span := float64(logoWidth - 1)
-	span += 2.4 // the slant: the lower rows sit further along the gradient
-	for r := 0; r < 3; r++ {
+	// The slant: the lower rows sit further along the gradient, across the
+	// same span in 3 rows and in 4.
+	slant := 1.2
+	if rows == 4 {
+		slant = 0.8
+	}
+	span := float64(logoWidth-1) + 2.4
+	for r := 0; r < rows; r++ {
 		a, b := p.px[r*2], p.px[r*2+1]
 		for x := 0; x < logoWidth; x++ {
 			q := on(a[x*2])*8 + on(a[x*2+1])*4 + on(b[x*2])*2 + on(b[x*2+1])
@@ -125,14 +183,14 @@ func planLogo() *logoPlan {
 					}
 				}
 			}
-			p.glyph[r][x], p.ink[r][x], p.dots[r][x] = logoQuad[q], q > 0, dots
-			p.f[r][x] = clamp01((float64(x) + 1.2*float64(r)) / span)
+			p.quad[r][x], p.glyph[r][x], p.ink[r][x], p.dots[r][x] = q, logoQuad[q], q > 0, dots
+			p.f[r][x] = clamp01((float64(x) + slant*float64(r)) / span)
 			p.dust[r][x] = logoHash(x, r, 7) * 240
 			p.lock[r][x] = float64(850+x*32) + logoHash(x, r, 9)*120
 			p.wave[r][x] = float64(x*13) + logoHash(x, r, 11)*60
 		}
 	}
-	for dr := 0; dr < 12; dr++ {
+	for dr := 0; dr < rows*4; dr++ {
 		for dc := 0; dc < logoWidth*2; dc++ {
 			if p.px[dr/2][dc] {
 				p.specks = append(p.specks, logoSpeck{dc: dc, dr: dr, h: logoHash(dc, dr, 1),
@@ -143,10 +201,10 @@ func planLogo() *logoPlan {
 	return p
 }
 
-// Logo returns the three lines of the logo, still.
+// Logo returns the three lines of KYRO, still.
 func Logo() []string { return logoRows(logoIdle, 0) }
 
-// logoRows is the logo's three lines in state s, t ms after it began.
+// logoRows is KYRO's three lines in state s, t ms after it began.
 func logoRows(s logoState, t int) []string {
 	cells := logoCells(s, t)
 	rows := make([]string, len(cells))
@@ -156,58 +214,52 @@ func logoRows(s logoState, t int) []string {
 	return rows
 }
 
-// logoChipText is the product's second word, in a chip after KYRO.
-const logoChipText = " CODE "
-
-// logoChipWidth is the cells the chip takes, the space before it included.
-const logoChipWidth = 1 + len(logoChipText)
-
-// logoChipAt is how long into the opening the chip appears, once the letters
-// have mostly resolved.
-const logoChipAt = 1500
-
-// logoChip is the CODE chip after KYRO in state s, t ms after it began: the
-// theme's accent drawn in reverse, so it holds on every theme and with 16
-// colours, and blank (the same width) early in the opening, so nothing moves
-// when it appears.
-func logoChip(s logoState, t int) string {
-	if s == logoStart && t < logoChipAt {
-		return strings.Repeat(" ", logoChipWidth)
+// logoRows4 is the logo with the chip, four lines 35 cells wide, in state
+// s, t ms after it began.
+func logoRows4(s logoState, t int) []string {
+	cells := logoCells4(s, t)
+	rows := make([]string, len(cells))
+	for r := range cells {
+		rows[r] = drawLogo(cells[r][:])
 	}
-	return " " + sAccent.Reverse(true).Bold(true).Render(logoChipText)
+	return rows
 }
 
-// withChip is the logo's rows with the chip on the first and the others
-// padded to the same width.
-func withChip(rows []string, s logoState, t int) []string {
-	out := make([]string, len(rows))
-	for i, r := range rows {
-		if i == 0 {
-			out[i] = r + logoChip(s, t)
-		} else {
-			out[i] = r + strings.Repeat(" ", logoChipWidth)
-		}
+// logoCells is KYRO alone in state s, t ms after it began.
+func logoCells(s logoState, t int) (out [3][logoWidth]logoCell) {
+	all := logoTab.cells(s, t)
+	copy(out[:], all[:3])
+	return out
+}
+
+// logoCells4 is the logo with the chip in state s, t ms after it began.
+func logoCells4(s logoState, t int) (out [4][logoWidth4]logoCell) {
+	kyro := logoTab4.cells(s, t)
+	chip := chipCells(s, t)
+	for r := range out {
+		copy(out[r][:logoWidth], kyro[r][:])
+		copy(out[r][logoWidth:], chip[r][:])
 	}
 	return out
 }
 
-// logoCells is the logo's frame in state s, t ms after it began.
-func logoCells(s logoState, t int) [3][logoWidth]logoCell {
+// cells is KYRO's frame in state s, t ms after it began.
+func (p *logoPlan) cells(s logoState, t int) [4][logoWidth]logoCell {
 	t = max(t, 0)
 	switch s {
 	case logoStart:
-		return logoTab.start(float64(t))
+		return p.start(float64(t))
 	case logoWorking:
-		return logoTab.working(t)
+		return p.working(t)
 	case logoDone:
-		return logoTab.done(float64(t))
+		return p.done(float64(t))
 	}
-	return logoTab.settled()
+	return p.settled()
 }
 
 // settled is the still logo.
-func (p *logoPlan) settled() (out [3][logoWidth]logoCell) {
-	for r := range out {
+func (p *logoPlan) settled() (out [4][logoWidth]logoCell) {
+	for r := 0; r < p.rows; r++ {
 		for x := range out[r] {
 			out[r][x] = logoCell{ch: ' '}
 			if p.ink[r][x] {
@@ -220,11 +272,11 @@ func (p *logoPlan) settled() (out [3][logoWidth]logoCell) {
 
 // start: each cell's dust drifts in from its own moment and thickens as it
 // nears its place, until the cell locks solid with a bright head.
-func (p *logoPlan) start(t float64) (out [3][logoWidth]logoCell) {
-	if t >= logoIntro {
+func (p *logoPlan) start(t float64) (out [4][logoWidth]logoCell) {
+	if t >= logoIntroKyro {
 		return p.settled()
 	}
-	var bits [3][logoWidth]int
+	var bits [4][logoWidth]int
 	for _, d := range p.specks {
 		cx, cr := d.dc/2, d.dr/4
 		ds, lk := p.dust[cr][cx], p.lock[cr][cx]
@@ -237,7 +289,7 @@ func (p *logoPlan) start(t float64) (out [3][logoWidth]logoCell) {
 		}
 		s := (1 - q) * (1 - q)
 		rx, ry := roundHalfUp(float64(d.dc)+d.ox*s), roundHalfUp(float64(d.dr)+d.oy*s)
-		if rx < 0 || rx >= logoWidth*2 || ry < 0 || ry >= 12 {
+		if rx < 0 || rx >= logoWidth*2 || ry < 0 || ry >= p.rows*4 {
 			continue
 		}
 		tx, tr := rx/2, ry/4
@@ -246,7 +298,7 @@ func (p *logoPlan) start(t float64) (out [3][logoWidth]logoCell) {
 		}
 		bits[tr][tx] |= logoDotBit[ry%4][rx%2]
 	}
-	for r := range out {
+	for r := 0; r < p.rows; r++ {
 		for x := range out[r] {
 			switch {
 			case p.ink[r][x] && t >= p.lock[r][x]:
@@ -267,13 +319,13 @@ func (p *logoPlan) start(t float64) (out [3][logoWidth]logoCell) {
 }
 
 // working: a slanted band of light crosses the word, then it rests.
-func (p *logoPlan) working(t int) (out [3][logoWidth]logoCell) {
+func (p *logoPlan) working(t int) (out [4][logoWidth]logoCell) {
 	ph := t % logoPeriod
 	if ph >= logoBandFor {
 		return p.settled()
 	}
 	c := -4 + float64(logoWidth+8)*(float64(ph)/logoBandFor)
-	for r := range out {
+	for r := 0; r < p.rows; r++ {
 		for x := range out[r] {
 			if !p.ink[r][x] {
 				out[r][x] = logoCell{ch: ' '}
@@ -288,11 +340,11 @@ func (p *logoPlan) working(t int) (out [3][logoWidth]logoCell) {
 
 // done: each cell turns to dots for one frame and resolves again, left to
 // right.
-func (p *logoPlan) done(t float64) (out [3][logoWidth]logoCell) {
+func (p *logoPlan) done(t float64) (out [4][logoWidth]logoCell) {
 	if t >= logoDoneFor {
 		return p.settled()
 	}
-	for r := range out {
+	for r := 0; r < p.rows; r++ {
 		for x := range out[r] {
 			if !p.ink[r][x] {
 				out[r][x] = logoCell{ch: ' '}
@@ -307,6 +359,84 @@ func (p *logoPlan) done(t float64) (out [3][logoWidth]logoCell) {
 			default:
 				out[r][x] = logoCell{ch: p.glyph[r][x], tone: logoFlash(p.f[r][x], t-at)}
 			}
+		}
+	}
+	return out
+}
+
+// chipCells is the chip in state s, t ms after it began: two blank cells,
+// then on each row the left rail, the letter and the right rail on the
+// chip's fill. With 16 colours or none each row is " C " in the accent
+// colour in reverse, as the chip used to be.
+func chipCells(s logoState, t int) (out [4][logoChipCells]logoCell) {
+	t = max(t, 0)
+	few := !manyColours()
+	fill := logoTone{from: &cInfoBG}
+	for r := range out {
+		for c := range out[r] {
+			out[r][c] = logoCell{ch: ' '}
+		}
+		if s == logoStart && t < chipRowAt+100*r {
+			continue // the chip grows from its top
+		}
+		letter := s != logoStart || t >= chipLetterAt+100*r
+		var at int // how long the letter has been there, or since its flash
+		switch s {
+		case logoStart:
+			at = t - (chipLetterAt + 100*r)
+		case logoDone:
+			at = t - (chipDoneAt + 100*r)
+		default:
+			at = 1000
+		}
+		if s == logoDone && at < 0 {
+			at = 1000
+		}
+		if few {
+			c := logoCell{ch: ' ', tone: logoTone{from: &cAccent}, bold: true, rev: true}
+			out[r][2], out[r][3], out[r][4] = c, c, c
+			if letter {
+				out[r][3].ch = chipWord[r]
+			}
+			continue
+		}
+		rail := logoTone{&cAccent, &cCyan, round2(float64(r) / 3)}
+		out[r][2] = logoCell{ch: chipLeft, tone: rail, bg: fill}
+		out[r][4] = logoCell{ch: chipRight, tone: rail, bg: fill}
+		out[r][3] = logoCell{ch: ' ', bg: fill}
+		if letter {
+			tone := logoTone{from: &cLight}
+			if at < 100 {
+				tone = logoTone{from: &cText} // its first frame
+			}
+			out[r][3] = logoCell{ch: chipWord[r], tone: tone, bg: fill, bold: true}
+		}
+	}
+	head := -1
+	switch ph := t % logoPeriod; {
+	case s == logoStart && t >= chipLightAt && t < logoIntro:
+		head = (t - chipLightAt) / 100
+	case s == logoWorking && ph >= chipWorkLight && ph < logoWorkFor:
+		head = (ph - chipWorkLight) / 100
+	}
+	if head < 0 || head >= len(chipRound) {
+		return out
+	}
+	at := chipRound[head]
+	cell := &out[at[0]][at[1]]
+	switch {
+	case few:
+		cell.tone, cell.rev, cell.bold = logoTone{from: &cText}, true, true
+	case at[1] == 3: // on a letter: the letter stays, in the text colour, on a lit fill
+		cell.tone, cell.bg = logoTone{from: &cText}, logoTone{&cInfoBG, &cAccent, 0.35}
+	default:
+		cell.tone, cell.bg = logoTone{from: &cText}, logoTone{&cInfoBG, &cLight, 0.5}
+	}
+	if head > 0 && !few {
+		tr := chipRound[head-1]
+		if tr[1] != 3 { // the rail it just left, half lit
+			trail := &out[tr[0]][tr[1]]
+			trail.tone = logoTone{logoEnd(float64(tr[0]) / 3), &cText, 0.5}
 		}
 	}
 	return out
@@ -358,22 +488,63 @@ func logoLineCells(s logoState, t int) [4]logoCell {
 	return out
 }
 
-// drawLogo draws a row of cells, a run of cells in one colour at a time.
+// safeGlyph is r as drawn with the glyphs every console font has: a
+// quadrant block as the nearest half or full block, braille dust as a
+// middle dot, a rail as a blank cell on the chip's fill.
+func safeGlyph(r rune) rune {
+	switch {
+	case r >= 0x2800 && r <= 0x28FF:
+		if r == 0x2800 {
+			return ' '
+		}
+		return '·'
+	case r == chipLeft, r == chipRight:
+		return ' '
+	}
+	for q, g := range logoQuad {
+		if g == r {
+			return logoSafeQuad[q]
+		}
+	}
+	return r
+}
+
+// drawLogo draws a row of cells, a run of cells in one look at a time.
 func drawLogo(row []logoCell) string {
+	safe := glyphsSafe()
 	var b strings.Builder
 	for i := 0; i < len(row); {
 		j := i + 1
-		for j < len(row) && row[j].tone == row[i].tone && row[j].bold == row[i].bold {
+		for j < len(row) && row[j].tone == row[i].tone && row[j].bg == row[i].bg && row[j].bold == row[i].bold && row[j].rev == row[i].rev {
 			j++
 		}
 		var run strings.Builder
 		for _, c := range row[i:j] {
-			run.WriteRune(c.ch)
+			ch := c.ch
+			if safe {
+				ch = safeGlyph(ch)
+			}
+			run.WriteRune(ch)
 		}
-		if row[i].tone.from == nil {
+		c := row[i]
+		if c.rev && lipgloss.ColorProfile() == termenv.Ascii {
+			// With no colour the chip keeps its reverse and bold, which
+			// lipgloss drops with the colours.
+			b.WriteString("\x1b[1;7m" + run.String() + "\x1b[0m")
+			i = j
+			continue
+		}
+		if c.tone.from == nil && c.bg.from == nil && !c.bold && !c.rev {
 			b.WriteString(run.String())
 		} else {
-			b.WriteString(lipgloss.NewStyle().Foreground(row[i].tone.colour()).Bold(row[i].bold).Render(run.String()))
+			st := lipgloss.NewStyle().Bold(c.bold).Reverse(c.rev)
+			if c.tone.from != nil {
+				st = st.Foreground(c.tone.colour())
+			}
+			if c.bg.from != nil {
+				st = st.Background(c.bg.colour())
+			}
+			b.WriteString(st.Render(run.String()))
 		}
 		i = j
 	}
@@ -459,17 +630,33 @@ func roundHalfUp(v float64) int {
 // round2 is v (0 to 1) to two decimal places.
 func round2(v float64) float64 { return float64(roundHalfUp(clamp01(v)*100)) / 100 }
 
-// logoTimes are when the logo's intro and its last done wave began.
-type logoTimes struct{ opened, done time.Time }
+// logoTimes are when the logo's intro and its last done wave began, and the
+// clock the logo reads (nil: time.Now; tests set it).
+type logoTimes struct {
+	opened, done time.Time
+	clock        func() time.Time
+}
+
+// logoClock is the time the logo is drawn at.
+func (m *model) logoClock() time.Time {
+	if m.logo.clock != nil {
+		return m.logo.clock()
+	}
+	return time.Now()
+}
 
 // logoNow is the state the logo shows and t, the time since that state
-// began in whole 100 ms frames: start for its first 2.3 s, working while
-// the main conversation's turn runs, done for 0.8 s after it ends, idle
-// otherwise. A permission box or a question waits for the user, so the
-// logo rests while one is open; t still counts from the turn's start, so
-// the band comes back in step once it closes.
+// began in whole 100 ms frames: start for its first 2.7 s from the first
+// frame drawn, working while the main conversation's turn runs, done for
+// 0.8 s after it ends, idle otherwise. A permission box or a question
+// waits for the user, so the logo rests while one is open; t still counts
+// from the turn's start, so the band comes back in step once it closes.
+// Where motion is off (motionOK) it is always still.
 func (m *model) logoNow() (logoState, int) {
-	now := time.Now()
+	if !motionOK() {
+		return logoIdle, 0
+	}
+	now := m.logoClock()
 	frames := func(since time.Time) int { return int(now.Sub(since)/(100*time.Millisecond)) * 100 }
 	switch {
 	case !m.logo.opened.IsZero() && now.Sub(m.logo.opened) < logoIntro*time.Millisecond:
@@ -483,10 +670,12 @@ func (m *model) logoNow() (logoState, int) {
 }
 
 // logoMoving reports whether the logo needs the screen timer: its intro or
-// its done wave has not settled, and it is drawn afresh, in the full
-// window. Idle never moves, and a turn keeps the timer running anyway.
+// its done wave has not settled, and it is drawn afresh: in the full
+// window, the work view's head, or the start banner while it plays in the
+// inline screen. Idle never moves, and a turn keeps the timer running
+// anyway.
 func (m *model) logoMoving() bool {
-	if !m.full {
+	if !motionOK() || !(m.full || m.workShown() || m.intro != nil) {
 		return false
 	}
 	s, _ := m.logoNow()
@@ -502,7 +691,7 @@ type logoKey struct {
 
 func logoKeyOf(s logoState, t int) logoKey {
 	switch {
-	case s == logoStart && t < logoIntro, s == logoDone && t < logoDoneFor, s == logoWorking && t%logoPeriod < logoBandFor:
+	case s == logoStart && t < logoIntro, s == logoDone && t < logoDoneFor, s == logoWorking && t%logoPeriod < logoWorkFor:
 		return logoKey{s, t}
 	}
 	return logoKey{}

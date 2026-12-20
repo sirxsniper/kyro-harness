@@ -24,6 +24,7 @@ type workView struct {
 	allOpen bool  // every workflow phase unfolded
 	confirm int   // the background id waiting for a second s to stop (0: none)
 	rows    []int // the item each sidebar line belongs to (-1: none), for clicks
+	top     int   // the rows above the sidebar's first line: the head and its rule
 	// The detail pane scrolls: scroll is its first line in view, atEnd
 	// keeps it at the end (a job's log, as it grows); paneKey is the item
 	// it was set for, paneH and paneLen its rows and lines as last drawn.
@@ -209,7 +210,7 @@ func (m *model) mouseWork(msg tea.MouseMsg) tea.Cmd {
 	case msg.Button == tea.MouseButtonWheelDown:
 		m.work.sel = (m.work.sel + 1) % len(items)
 	case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
-		line := msg.Y - 2 // the header and its rule
+		line := msg.Y - max(m.work.top, 2) // the head and its rule
 		if msg.X > lw+1 || line < 0 || line >= len(m.work.rows) || m.work.rows[line] < 0 {
 			return nil
 		}
@@ -416,11 +417,31 @@ func (m *model) viewWork() string {
 			counts = append(counts, fmt.Sprintf("%d %s", c.n, c.word))
 		}
 	}
-	head := " " + logoLine(logoIdle, 0) + logoChip(logoIdle, 0) + "  " + sDim.Render("WORK") + sFaint.Render("  ·  ") +
-		sDim.Render(strings.Join(counts, " · "))
-	lines := []string{spread(head, sFaint.Render("esc back to the conversation "), W), sFaint.Render(strings.Repeat("─", W))}
+	// The head: in a window of 30 rows and 80 columns or more the logo with
+	// CODE down its chip beside WORK and the counts, else one line. Both
+	// move as the header's logo does: the band while the turn runs, the
+	// wave when it ends.
+	ls, lt := m.logoNow()
+	var lines []string
+	if m.height >= 30 && m.width >= 80 {
+		logo := logoRows4(ls, lt)
+		beside := []string{sDim.Render("WORK"), sDim.Render(strings.Join(counts, " · ")), "", ""}
+		for i, l := range logo {
+			row := " " + l + "    " + beside[i]
+			if i == 0 {
+				row = spread(row, sFaint.Render("esc back to the conversation "), W)
+			}
+			lines = append(lines, row)
+		}
+	} else {
+		head := " " + logoLine(ls, lt) + "  " + sDim.Render("WORK") + sFaint.Render("  ·  ") +
+			sDim.Render(strings.Join(counts, " · "))
+		lines = append(lines, spread(head, sFaint.Render("esc back to the conversation "), W))
+	}
+	lines = append(lines, sFaint.Render(strings.Repeat("─", W)))
+	m.work.top = len(lines)
 
-	bodyH := H - 4
+	bodyH := H - 2 - len(lines)
 	lw := min(44, W/3)
 	rw := W - lw - 3
 	pw := rw - 1 // the pane's text, then its scrollbar

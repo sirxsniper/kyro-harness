@@ -568,7 +568,7 @@ func run() error {
 		Agent:      a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
 		NotesName: notesName, MemoryCount: len(memory), MemDir: memDir, MCPCount: 1, Ext: ex, FirstMessage: f.first,
 		Untrusted: !trusted, NeedsModel: needsModel, Locals: locals, Resumed: resumed != nil, StartNotice: startNotice,
-		OpenResume: *resume, UpdateNotice: updateNotice(s),
+		OpenResume: *resume, UpdateCheck: updateCheck(newUpdater(s)), AgentsFlag: *agents >= 0,
 		OnTrust: func() (tui.TrustResult, error) {
 			if err := config.Trust(root); err != nil {
 				return tui.TrustResult{}, err
@@ -912,8 +912,11 @@ func listModels(ctx context.Context, s *config.Settings) []tui.ModelChoice {
 		if err != nil {
 			continue
 		}
+		c := clientFor(p, s)
+		console := p.Preset == kyroPreset && p.Kind != provider.KindAnthropic
+		member := c.Role() == provider.RoleMember // the role GET /me last gave, for this console's address
 		for _, m := range ms {
-			out = append(out, tui.ModelChoice{Provider: p.Name, Info: m})
+			out = append(out, tui.ModelChoice{Provider: p.Name, Info: m, Console: console, Member: member})
 		}
 	}
 	return out

@@ -29,6 +29,10 @@ import (
 type ModelChoice struct {
 	Provider string
 	Info     provider.ModelInfo
+	// Console: its server was added as Kyro (an account sign-in or a Kyro
+	// API key), where the console sets the subagents; Member: the account
+	// there is a member's.
+	Console, Member bool
 }
 
 // ConnRow is one line of /connect.
@@ -79,18 +83,23 @@ type Options struct {
 	LoadModel func(ctx context.Context, c ModelChoice, progress func(text string)) error
 
 	// Start-up inside the screen
-	Untrusted    bool                        // ask to trust the folder first
-	OnTrust      func() (TrustResult, error) // loads the folder's files once trusted
-	NeedsModel   bool                        // no server set up yet: open the connect step
-	StartNotice  string                      // e.g. why the saved server could not be reached
-	Locals       []LocalServer               // servers found on this computer
-	Reconnect    func() (agent.Model, error) // try the saved model again
-	Connect      func() (agent.Model, error) // connect the saved model in the background at start
-	ConnectName  string                      // the server being connected, for the header
-	Helpers      func(agent.Model)           // connect the vision and subagent models, after the main one
-	Resumed      bool                        // the last session was reopened
-	OpenResume   bool                        // open the session picker at start (--resume)
-	UpdateNotice func() string               // background check for a newer version
+	Untrusted   bool                        // ask to trust the folder first
+	OnTrust     func() (TrustResult, error) // loads the folder's files once trusted
+	NeedsModel  bool                        // no server set up yet: open the connect step
+	StartNotice string                      // e.g. why the saved server could not be reached
+	Locals      []LocalServer               // servers found on this computer
+	Reconnect   func() (agent.Model, error) // try the saved model again
+	Connect     func() (agent.Model, error) // connect the saved model in the background at start
+	ConnectName string                      // the server being connected, for the header
+	Helpers     func(agent.Model)           // connect the vision and subagent models, after the main one
+	Resumed     bool                        // the last session was reopened
+	OpenResume  bool                        // open the session picker at start (--resume)
+	// AgentsFlag: kyro --agents set the subagents for this session, which
+	// the Kyro console's number overrides (the screen says so once).
+	AgentsFlag bool
+	// UpdateCheck looks for a newer Kyro (and, set to automatic, installs
+	// it): at start with startup set, then every 2 hours (updates.go).
+	UpdateCheck func(ctx context.Context, startup bool) UpdateState
 	// ResumeNote is said at start, as an info notice, and ResumeSuggest
 	// offered as the next message ("" for none).
 	ResumeNote, ResumeSuggest string
@@ -285,6 +294,9 @@ type model struct {
 	// Remote control (remote.go): the transcript and state the console's
 	// page shows, and the link to it while it is on.
 	rc rcState
+
+	upd   updateState // a newer Kyro, as the last check found (updates.go)
+	intro *introState // the start banner's opening in the inline screen, while it plays (intro.go)
 }
 
 // placeholder is what the empty input box says when there is no suggestion.
@@ -374,6 +386,9 @@ func newModel(o Options) *model {
 	if o.Ext != nil {
 		pluginThemes = o.Ext.Plugins.ThemeFiles
 	}
+	if o.Settings != nil {
+		setMotion(o.Settings.Motion)
+	}
 	if o.Settings != nil && o.Settings.Theme != "" {
 		if err := setTheme(o.Settings.Theme); err != nil {
 			o.StartNotice = strings.TrimSpace(o.StartNotice + " " + err.Error() + "; using the kyro theme.")
@@ -421,17 +436,12 @@ func tick() tea.Cmd {
 }
 
 func (m *model) Init() tea.Cmd {
-	// The logo's intro runs as Kyro opens, on the screen timer until it
-	// has settled.
-	m.logo.opened = time.Now()
-	var intro tea.Cmd
-	if m.logoMoving() {
-		intro = m.startTick()
-	}
+	// The logo's opening starts with the first frame drawn (the first
+	// size), not here: on Windows that can come hundreds of ms later.
 	if t := strings.TrimSpace(m.o.FirstMessage); t != "" {
-		return tea.Batch(textarea.Blink, intro, func() tea.Msg { return firstMsg{text: t} })
+		return tea.Batch(textarea.Blink, func() tea.Msg { return firstMsg{text: t} })
 	}
-	return tea.Batch(textarea.Blink, intro)
+	return textarea.Blink
 }
 
 // firstMsg is the message written after kyro on the command line.
@@ -472,6 +482,10 @@ func (m *model) emit(b block) tea.Cmd {
 	if m.full {
 		return nil // drawn in the middle part from m.printed
 	}
+	if m.intro != nil {
+		m.intro.held = append(m.intro.held, p) // printed once the opening ends
+		return nil
+	}
 	m.onScreen += printedHeight(p)
 	m.printMu.Lock()
 	m.pending = append(m.pending, p)
@@ -503,6 +517,7 @@ func (m *model) flushPrints() tea.Msg {
 
 // reflow clears the terminal and redraws everything at the current width.
 func (m *model) reflow() tea.Cmd {
+	m.intro = nil // the redraw prints everything, the header settled
 	m.drawnWidth, m.drawnHeight = m.width, m.height
 	if m.full {
 		m.fullRedraw()
@@ -559,6 +574,12 @@ func (m *model) header(w int) string {
 	if m.full {
 		return hiddenBlock // the header is the window's top part
 	}
+	return m.headerAt(w, logoIdle, 0)
+}
+
+// headerAt is the start screen with the logo in state s, t ms after it
+// began: what header prints, as the inline opening draws it.
+func (m *model) headerAt(w int, s logoState, t int) string {
 	home, _ := os.UserHomeDir()
 	shown := m.o.Root
 	if home != "" && strings.HasPrefix(shown, home) {
@@ -574,14 +595,14 @@ func (m *model) header(w int) string {
 	}
 	if m.a.HasModel() {
 		mm := m.a.Model()
-		modelLine = mm.Info.ID
-		if mm.Provider != "" && !strings.EqualFold(mm.Provider, mm.Info.ID) {
-			modelLine += sDim.Render(" · " + mm.Provider)
+		modelLine = drawableLine(mm.Info.Shown())
+		if mm.Provider != "" && m.o.Settings != nil && len(m.o.Settings.Providers) > 1 {
+			modelLine += sDim.Render(" on " + mm.Provider)
 		}
 		if w := m.a.Window(); mm.Info.Context > 0 && w < mm.Info.Context {
-			modelLine += sDim.Render(" · " + kTokens(w) + " of " + kTokens(mm.Info.Context) + " context")
+			modelLine += sDim.Render(" · " + provider.ContextSize(w) + " of " + provider.ContextSize(mm.Info.Context) + " context")
 		} else if mm.Info.Context > 0 {
-			modelLine += sDim.Render(" · " + kTokens(mm.Info.Context) + " context")
+			modelLine += sDim.Render(" · " + provider.ContextSize(mm.Info.Context) + " context")
 		}
 	}
 	mode := sDim.Render(modeName)
@@ -593,7 +614,7 @@ func (m *model) header(w int) string {
 	if m.o.Resumed {
 		tips = sDim.Render("Reopened the last session · ") + tips
 	}
-	return "\n" + Banner(info, w) + "\n\n  " + tips + "\n"
+	return "\n" + BannerAt(info, w, s, t) + "\n\n  " + tips + "\n"
 }
 
 // Update takes in a message. A step of the message box's border has its
@@ -611,9 +632,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) takeIn(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var ended tea.Cmd
 	switch msg.(type) {
 	case tea.KeyMsg, tea.MouseMsg:
 		m.lastInput = time.Now()
+		ended = m.endIntro() // a key or a click ends the opening at once
 	}
 	if _, key := msg.(tea.KeyMsg); key && m.boxNote {
 		m.boxNote = false // what the empty box said holds until the next key
@@ -622,7 +645,7 @@ func (m *model) takeIn(msg tea.Msg) (tea.Model, tea.Cmd) {
 	first := m.heldFirst(msg)
 	_, cmd := m.update(msg)
 	m.rcWatchPrompts() // a prompt opened or closed: the page's card follows
-	cmd = tea.Batch(first, cmd, m.signals())
+	cmd = tea.Batch(ended, first, cmd, m.signals())
 	since := time.Since(m.lastReflow)
 	// While Kyro works, only a large gap is filled (a subagent's rows or a
 	// panel that went away), never in the middle of streamed text and at
@@ -651,6 +674,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case connectedMsg:
 		return m, m.connected(msg)
 	case tea.WindowSizeMsg:
+		var ended tea.Cmd
+		if m.sized {
+			ended = m.endIntro() // the window changed: the opening ends where it is
+		}
 		widthChanged := msg.Width != m.width
 		shorter := m.height > 0 && msg.Height < m.height
 		if m.height > 0 {
@@ -682,6 +709,12 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				screenProgram.Store(m.bridge.p)
 			}
 			m.drawnWidth = msg.Width
+			// The logo's opening starts with this first frame; in the
+			// inline screen it plays in the live area (intro.go).
+			if openingPlays {
+				m.logo.opened = m.logoClock()
+				m.startIntro()
+			}
 			// The screen fills the window: the logo on the top row, the
 			// input on the bottom row.
 			m.rc.cover++
@@ -713,19 +746,11 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.o.ResumeSuggest != "" {
 				m.setSuggest(m.o.ResumeSuggest)
 			}
-			if check := m.o.UpdateNotice; check != nil {
-				cmds = append(cmds, func() tea.Msg {
-					if n := check(); n != "" {
-						return funcMsg(func(m *model) tea.Cmd { return m.say(n, "info") })
-					}
-					return nil
-				})
-			}
 			m.drawnHeight = m.height
 			m.lastActive = time.Now()
-			batch := []tea.Cmd{tea.Sequence(cmds...), m.extWatch(), m.statusStart(), m.armIdle(), m.weekRefresh(true), listTick(), m.waveOn()}
-			if m.bpMoving() {
-				batch = append(batch, m.startTick()) // the toast fades on the screen timer
+			batch := []tea.Cmd{tea.Sequence(cmds...), m.extWatch(), m.statusStart(), m.armIdle(), m.weekRefresh(true), listTick(), m.waveOn(), m.updateCheck(true), m.updateTick()}
+			if m.bpMoving() || m.logoMoving() {
+				batch = append(batch, m.startTick()) // the toast fades, and the logo opens, on the screen timer
 			}
 			if connect := m.o.Connect; connect != nil && !m.a.HasModel() {
 				m.connecting = true
@@ -743,11 +768,11 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if !widthChanged && !shorter && !m.shortConversation() {
-			return m, nil // only the height grew and the screen is full: nothing to redraw
+			return m, ended // only the height grew and the screen is full: nothing to redraw
 		}
 		m.resizeSeq++
 		seq := m.resizeSeq
-		return m, tea.Tick(250*time.Millisecond, func(time.Time) tea.Msg { return resizeDoneMsg{seq: seq} })
+		return m, tea.Batch(ended, tea.Tick(250*time.Millisecond, func(time.Time) tea.Msg { return resizeDoneMsg{seq: seq} }))
 	case resizeDoneMsg:
 		// A work view opened since waits: drawn on its alternate screen,
 		// the redraw would print nothing, and the view closing would find
@@ -762,14 +787,22 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.onStatus(msg)
 	case tickMsg:
 		m.frame++
-		pulse := m.noteUnasked() // a helper's call can run unasked between events
+		var ended tea.Cmd
+		if s, _ := m.logoNow(); m.intro != nil && s != logoStart {
+			ended = m.endIntro() // the opening has settled: the header is printed
+		}
+		pulse := tea.Batch(ended, m.noteUnasked()) // a helper's call can run unasked between events
 		if m.running || m.work != nil || m.bgRunning() || m.logoMoving() || m.bpMoving() {
 			return m, tea.Batch(tick(), pulse)
 		}
 		m.ticking = false
-		return m, nil
+		return m, ended
 	case printMsg:
 		return m, m.emit(static(string(msg)))
+	case updateMsg:
+		return m, m.onUpdate(msg.st)
+	case updateTickMsg:
+		return m, tea.Batch(m.updateCheck(false), m.updateTick())
 	case benchDoneMsg:
 		return m, m.benchDone(msg)
 	case benchAppMsg:
@@ -799,7 +832,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		defer func() { m.rc.cover-- }()
 		if e := agent.Event(msg); e.Kind == agent.EvTurnEnd && e.Sub == "" {
 			m.noteWorkEnd(e)
-			m.logo.done = time.Now() // the logo's done wave, on the screen timer
+			m.logo.done = m.logoClock() // the logo's done wave, on the screen timer
 			if m.logoMoving() {
 				return m, tea.Batch(m.onEvent(e), m.startTick())
 			}
@@ -1034,6 +1067,7 @@ func (m *model) startTurn(text string) tea.Cmd { return m.startTurnShown(text, f
 // startTurnShown starts a turn; shown says the message is on screen already
 // (it was written during the last turn).
 func (m *model) startTurnShown(text string, shown bool) tea.Cmd {
+	ended := m.endIntro() // what the opening held is printed before the turn
 	m.setSuggest("")
 	m.startWork()
 	in, atts, warns := buildInputWith(m.o.Root, text, m.pastes, m.recalled)
@@ -1059,7 +1093,7 @@ func (m *model) startTurnShown(text string, shown bool) tea.Cmd {
 	b := m.bridge
 	m.markTurn()
 	extra := attachSummary(atts)
-	var cmds []tea.Cmd
+	cmds := []tea.Cmd{ended}
 	if !shown {
 		m.rcUser(text, "", false, false)
 		extra = m.remoteNote(extra)
@@ -1086,6 +1120,7 @@ func (m *model) startTurnShown(text string, shown bool) tea.Cmd {
 }
 
 func (m *model) startCommand(c *commands.Command, args string) tea.Cmd {
+	ended := m.endIntro()
 	m.startWork()
 	m.running = true
 	m.agentTurn = true
@@ -1114,7 +1149,7 @@ func (m *model) startCommand(c *commands.Command, args string) tea.Cmd {
 	m.rc.cover++
 	echo := m.emit(func(w int) string { return renderUser(shown, w) })
 	m.rc.cover--
-	return tea.Sequence(echo, tea.Batch(m.startTick(), func() tea.Msg {
+	return tea.Sequence(ended, echo, tea.Batch(m.startTick(), func() tea.Msg {
 		b.done(turnDoneMsg{err: a.RunCommand(ctx, c, args), id: id})
 		return nil
 	}))
@@ -1273,6 +1308,10 @@ func (m *model) view() string {
 	}
 	// The reply being written sits under the conversation, where it will be
 	// printed; the blank rows go below it and the rest stays at the bottom.
+	// The start banner's opening comes first, where it will be printed.
+	if live := m.introLive(m.width); live != "" {
+		return live + "\n" + m.liveArea(m.width) + tea.FillPoint + "\n" + m.bottomArea()
+	}
 	return m.liveArea(m.width) + tea.FillPoint + "\n" + m.bottomArea()
 }
 

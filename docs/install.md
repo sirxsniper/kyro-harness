@@ -92,7 +92,7 @@ The status bar shows the live writing speed while Kyro answers, then the prefill
 kyro update
 ```
 
-Kyro also checks once a day and tells you when a new version is out. Set **Updates** to automatic in `/settings` to have it install new versions by itself.
+Kyro also checks for a new version at start, when it last looked over an hour ago, and every 2 hours while it runs. Every Kyro on the computer shares what the last one found (`~/.kyro/update.json`), so GitHub is asked at most once every 2 hours, with a short timeout and no retry; offline, or when GitHub says its rate limit is reached, Kyro waits for the next interval, or for the time GitHub gives. A new version shows as a chip in the status bar (`v0.1.67 available`) and a line, once a session. Set **Updates** to **Install automatically** in `/settings` to have it downloaded, checked against the release's checksums and installed in the background (one Kyro installs it, once): the chip then says `restart to use v0.1.67`, and the Kyro you run keeps running until you restart it. **Off** never checks.
 
 ## Remove
 

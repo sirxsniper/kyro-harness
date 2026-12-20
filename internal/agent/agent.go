@@ -374,6 +374,9 @@ type Agent struct {
 	helperMu   sync.Mutex
 	helperConn map[string]*Model // helper models connected by name, a custom agent's own (helpers.go)
 	helperDown map[string]string // helper models that gave way to the main model, by name: why, as said
+	// helpersTold is what the model was last told of the subagents the Kyro
+	// console allows (subagentsNote): 0 nothing, 1 none can start, 2 some can.
+	helpersTold int
 }
 
 // SetSubagents changes the most subagents that may run at once: 0 turns
@@ -669,6 +672,19 @@ func (a *Agent) SetModel(m Model) {
 	m.Client.Switched(m.Info.ID) // its card is read again: the plan may differ
 	a.logPlans(m.Client)
 	a.logPictures()
+	a.ui.Event(Event{Kind: EvStats, Stats: a.stats()})
+}
+
+// ClearModel leaves the agent with no main model, as at a first start: its
+// server was removed. HasModel is false until SetModel.
+func (a *Agent) ClearModel() {
+	a.mu.Lock()
+	a.cfg.Main = Model{}
+	a.learned, a.charsPer = 0, 0
+	a.lastStats.Model, a.lastStats.Provider, a.lastStats.CtxMax = "", "", 0
+	a.mu.Unlock()
+	a.cfg.Log.Event("model", "")
+	a.slotsChanged()
 	a.ui.Event(Event{Kind: EvStats, Stats: a.stats()})
 }
 
@@ -3055,7 +3071,11 @@ func (a *Agent) subagentSlots(role string) error {
 			return fmt.Errorf("unknown role %q: reviewer, critic, explorer, or one listed under More agents", role)
 		}
 	}
-	if a.Subagents() == 0 {
+	n, why, fixed := a.SubagentsFixed()
+	switch {
+	case fixed && n == 0:
+		return fmt.Errorf("no subagent can start here: %s. Do the work yourself, keeping the steps with todo_write.", why)
+	case !fixed && a.Subagents() == 0:
 		return errors.New("subagents are turned off (the user can turn them on with /agents 1); do the work yourself")
 	}
 	return nil

@@ -311,7 +311,7 @@ func pickNova(t *testing.T, m *model, vision bool) {
 		t.Fatal("no picker")
 	}
 	for i, it := range m.pick.items {
-		if it.Label == "nova" {
+		if c, ok := it.Value.(ModelChoice); ok && c.Info.ID == "nova" {
 			m.pick.sel = i
 		}
 	}

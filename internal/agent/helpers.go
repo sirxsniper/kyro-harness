@@ -301,6 +301,87 @@ func (a *Agent) helperNow() (m Model, down string, waiting bool) {
 	return *sub, "", false
 }
 
+// SubagentsFor is how many subagents run beside the main conversation when
+// helpers run on a model, for the row that offers the model and for
+// SubagentsFixed, so the two never differ. console: the model's server was
+// added as Kyro (an account sign-in or a Kyro API key), where the number is
+// the console's: the model's chats less the one this conversation uses
+// (chats 0 counts as 1), and none for a member, whose requests run one at a
+// time. Elsewhere it is the user's limit (limit, config.SubagentsAuto for
+// automatic) held to the model's chats less one, never below one: 0 turns
+// them off; with the chats not known an automatic limit gives no figure
+// (known false).
+func SubagentsFor(console, member bool, chats, limit int) (n int, known bool) {
+	switch {
+	case console && member:
+		return 0, true
+	case console:
+		return max(max(chats, 1)-1, 0), true
+	case limit == 0:
+		return 0, true
+	case chats > 0 && limit < 0:
+		return max(chats-1, 1), true
+	case chats > 0:
+		return min(limit, max(chats-1, 1)), true
+	case limit > 0:
+		return limit, true
+	}
+	return 0, false
+}
+
+// SubagentsFixed is the number of subagents the Kyro console sets, and why
+// in a few words, when helpers run on a model of a server added as Kyro
+// (provider.Client.ConsolePreset); ok is false elsewhere, where the user's
+// limit applies. The model's chats as its server runs them now (its card's
+// chats, one for a member, fewer once a shared pool filled) are shared with
+// the main conversation when it runs on the same model: Velo's 4 chats give
+// 3 subagents, Nova's one gives none, and the main agent then does the
+// work itself.
+func (a *Agent) SubagentsFixed() (n int, why string, ok bool) {
+	m, _, _ := a.helperNow()
+	if m.Client == nil || !m.Client.ConsolePreset() {
+		return 0, "", false
+	}
+	name := m.Info.Shown()
+	chats := m.Info.Chats
+	if p, _, known := m.Client.Plan(m.Info.ID); known && p.Chats > 0 {
+		chats = p.Chats
+	}
+	chats = max(chats, 1)
+	lim, cut := m.Client.Limit(m.Info.ID)
+	if lim <= 0 {
+		lim = chats
+	}
+	member := m.Client.Role() == provider.RoleMember
+	withMain := oneModel(m, a.Model())
+	switch {
+	case member:
+		return 0, "the Kyro console runs a member's requests one at a time", true
+	case withMain:
+		n, _ = SubagentsFor(true, false, lim, 0)
+	default:
+		n = lim
+	}
+	switch {
+	case withMain && chats == 1:
+		why = name + " runs one chat at a time on the Kyro console, and this conversation uses it"
+	case withMain:
+		subs := fmt.Sprintf("%d for subagents", chats-1)
+		if chats == 2 {
+			subs = "1 for a subagent"
+		}
+		why = fmt.Sprintf("%s runs %d chats on the Kyro console: 1 for this conversation, %s", name, chats, subs)
+	case chats == 1:
+		why = name + " runs one chat at a time on the Kyro console"
+	default:
+		why = fmt.Sprintf("%s runs %d chats on the Kyro console", name, chats)
+	}
+	if lim < chats && cut != "" {
+		why += ", " + cut
+	}
+	return n, why, true
+}
+
 // helperSeats is how many helpers the server of the model they start on now
 // runs at once by its plan: the model's limit (provider.Client.Limit), one
 // fewer when the main conversation runs on the same model and server, never
@@ -324,6 +405,9 @@ func (a *Agent) helperSeats() (int, bool) {
 // many as the server of their model runs beside the rest of Kyro's work
 // there (helperSeats), else DefaultHelpers.
 func (a *Agent) HelpersAuto() int {
+	if n, _, ok := a.SubagentsFixed(); ok {
+		return n
+	}
 	if seats, ok := a.helperSeats(); ok {
 		return seats
 	}
@@ -331,8 +415,13 @@ func (a *Agent) HelpersAuto() int {
 }
 
 // HelpersAtOnce is how many helpers run at once now: HelpersAuto, never
-// more than the limit the user set; 0 when subagents are off.
+// more than the limit the user set; 0 when subagents are off. On the Kyro
+// console the number is the console's (SubagentsFixed), whatever the
+// user's limit.
 func (a *Agent) HelpersAtOnce() int {
+	if n, _, ok := a.SubagentsFixed(); ok {
+		return n
+	}
 	n := a.Subagents()
 	if n == 0 {
 		return 0
@@ -374,10 +463,14 @@ func (a *Agent) HelpersLine() string {
 	return fmt.Sprintf("%s · %d at once", where, n)
 }
 
-// slotCap is how many helpers may hold a place at once: the limit the user
-// set; automatic, none beyond the plan of their model's server, which holds
+// slotCap is how many helpers may hold a place at once: the console's
+// number on a Kyro console; elsewhere the limit the user set, or
+// automatic, none beyond the plan of their model's server, which holds
 // them back in its own words (helperSeat), else DefaultHelpers.
 func (a *Agent) slotCap() int {
+	if n, _, ok := a.SubagentsFixed(); ok {
+		return n
+	}
 	n := a.Subagents()
 	if n >= 0 {
 		return n

@@ -113,18 +113,18 @@ func TestQueuedNoteFitsItsWidth(t *testing.T) {
 	}
 }
 
-// The classic header writes the context the way the sidebar and status bar
-// do.
+// The classic header writes the context as the model rows do: 1M, and
+// 256K of 1M when capped.
 func TestClassicHeaderContextFigures(t *testing.T) {
 	c := provider.New("http://127.0.0.1:1", "")
 	a := agent.New(agent.Config{Root: t.TempDir(), Main: agent.Model{Client: c, Info: provider.ModelInfo{ID: "m", Context: 1_048_576}}}, NewBridge())
 	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
 	m.Update(teaSize(120, 40))
-	if h := ansi.Strip(m.header(120)); !strings.Contains(h, "m · 1.0M context") || strings.Contains(h, "1048k") {
+	if h := ansi.Strip(m.header(120)); !strings.Contains(h, "m · 1M context") || strings.Contains(h, "1048k") {
 		t.Fatalf("header:\n%s", h)
 	}
 	a.SetContextLimit(262_144)
-	if h := ansi.Strip(m.header(120)); !strings.Contains(h, "262k of 1.0M context") {
+	if h := ansi.Strip(m.header(120)); !strings.Contains(h, "256K of 1M context") {
 		t.Fatalf("header with a limit:\n%s", h)
 	}
 }

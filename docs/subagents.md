@@ -22,14 +22,35 @@ How many helpers run at once follows the subagent model's own server:
 
 **/settings → Subagents at once** is **Automatic** by default and shows the figure it comes to now. A number there (or `/agents 1` to `8`) is an upper limit you may set lower; a number saved before the limit became automatic keeps working as one. `/agents auto` goes back to automatic, `/agents 0` turns subagents off, and `kyro --agents <n>` sets a limit for one run.
 
+## On the Kyro console
+
+When helpers run on a model of a server added as Kyro (signed in with your Kyro account, or with a Kyro API key), the number is the console's, not yours: the model's chats as its card gives them (`parallel.chats`), less the one the main conversation uses when it runs on the same model, which on a console that loads one model at a time it always does.
+
+| Model | Chats | Subagents |
+|---|---|---|
+| Velo | 4 | 3 |
+| Kyro | 2 | 1 |
+| Lyra | 2 | 1 |
+| Nova | 1 | none |
+| Kryo | 1 | none |
+
+- With none, no subagent starts: the main agent does the work itself and keeps its steps in a to-do list, and a workflow runs its steps alone. The model is told so once in the conversation, and again if the figure changes.
+- A member's requests run one at a time on every model, so a member has none.
+- When the console's shared pool fills, Kyro runs one chat fewer on the model, and the figure follows.
+- `/agents`, **/settings → Subagents at once**, the sidebar and `/context` say the number and where it comes from (`3 at once · set by the Kyro console`). `/agents 2`, `/agents 0` and `kyro --agents` do not change it there; your limit is kept for other servers.
+- With a subagent model on another server, the setting works there as before.
+
+`/model` shows each model's figure in its row, so you see what a pick means before you make it.
+
 ## Where you see it
 
 The sidebar and `/context` say where helpers run and how many at once:
 
 ```text
-Helpers  spark · qwen3-30b · 4 at once
-Helpers  same as main · 1 at a time
-Helpers  same as main for now, spark does not answer · 2 at once
+Subagents spark · qwen3-30b · 4 at once
+Subagents same as main · 1 at a time
+Subagents same as main for now, spark does not answer · 2 at once
+Subagents 3 at once · Kyro console
 ```
 
 `/agents` says the same, with the limit you set.

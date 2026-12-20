@@ -76,9 +76,13 @@ ctrl+s is free in Kyro and reaches it in the terminals of macOS, Windows and Lin
 
 The console keeps one model loaded at a time and says which in its model list. Naming a model that is not loaded would load it in place of the one in use, so Kyro never sends a request that names one, whatever sends it: a turn, an agent, a workflow, a bench run or its judge, a summary, a side question, the picture description. It says so in one line, names the model that is loaded, and `/model` switches to it. Kyro reads the list again when it holds a request back, every 20 seconds while it is idle, and before any request once the list it has is more than 2 seconds old, so loading another model in the console while Kyro works is never undone by Kyro.
 
+## Subagents follow the model
+
+Signed in with your Kyro account or with a Kyro API key, the number of subagents is the console's, not a setting: the model's chats as its card gives them, less the one this conversation uses. Velo runs 4 chats, so 3 subagents; Kyro and Lyra run 2, so 1; Nova and Kryo run one chat, so none, and the main agent does the work and keeps its to-do list itself. A member's requests run one at a time, so a member has none. `/agents`, `/settings` and the status bar say where the number comes from, and `/model` shows each model's figure. See [subagents.md](subagents.md#on-the-kyro-console).
+
 ## Loading a model from /model
 
-The model picker shows the models that are not loaded as such. Choosing one asks first, in a box: `Load Nova on the console? It takes about a minute, and Kyro stops.` Yes asks the console to load it, and the working line shows each step of its progress as the console reports it (`Loading Nova 40%`). Once it is loaded, Kyro uses it and reads the model list again. No sends nothing. Esc while it loads stops waiting; the console may still finish loading it, and `/model` shows which model is loaded. Messages you send meanwhile go once the load is over.
+The model picker marks the model that is loaded with a green dot and says, under the list, what picking another does. Choosing one asks first, in a box: `Load Nova on the console? It takes about a minute, and Kyro stops.` Yes asks the console to load it, and the working line shows each step of its progress as the console reports it (`Loading Nova 40%`). Once it is loaded, Kyro uses it and reads the model list again. No sends nothing. Esc while it loads stops waiting; the console may still finish loading it, and `/model` shows which model is loaded. Messages you send meanwhile go once the load is over.
 
 Only the console's owner loads models. Anyone else is told so in the console's own words, `Only the owner loads models.`, and so is a load the console refuses: the hourly cap of model switches, a model it cannot start now, a stopped console. Each is one plain line.
 

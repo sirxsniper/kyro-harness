@@ -480,19 +480,20 @@ func (m *model) sideSession(inner int) []string {
 		lines = append(lines, label("Cache")+sWhite.Render(strings.TrimPrefix(cache, "cache ")+" of the last prompt"))
 	}
 	rows := func(name, line string) {
-		for i, row := range sidePlanRows(line, inner-9) {
+		lw := max(9, len(name)+1) // a label as long as Subagents keeps a space after it
+		for i, row := range sidePlanRows(line, inner-lw) {
 			if i == 0 {
-				lines = append(lines, label(name)+sWhite.Render(row))
+				lines = append(lines, sDim.Render(fmt.Sprintf("%-*s", lw, name))+sWhite.Render(row))
 			} else {
-				lines = append(lines, strings.Repeat(" ", 9)+sWhite.Render(row))
+				lines = append(lines, strings.Repeat(" ", lw)+sWhite.Render(row))
 			}
 		}
 	}
 	rows("Server", m.a.PlanLine())
 	if m.a.HasModel() {
-		// Where helpers run and how many at once, the main model's server
-		// or another.
-		rows("Helpers", m.a.HelpersLine())
+		// How many subagents run at once and where: the Kyro console's
+		// number, else the main model's server or another.
+		rows("Subagents", m.subagentsLine(true))
 	}
 	if loaded := m.loaded(); len(loaded) > 0 {
 		lines = append(lines, label("Loaded")+sWhite.Render(strings.Join(loaded, " · ")))

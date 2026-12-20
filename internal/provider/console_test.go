@@ -103,7 +103,7 @@ func TestControlsAreParsed(t *testing.T) {
 		t.Fatal("the toggles' defaults")
 	}
 	nova := parseModel(consoleRow("nova", false, false, false))
-	if !nova.NotLoaded() || !strings.HasPrefix(nova.Summary(), "not loaded") {
+	if !nova.NotLoaded() || strings.Contains(nova.Summary(), "loaded") {
 		t.Fatalf("nova: %+v, %q", nova, nova.Summary())
 	}
 	// Another server's row has neither.

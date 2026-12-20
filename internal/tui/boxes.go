@@ -121,6 +121,9 @@ type boxExtra struct {
 	lastTyped   time.Time        // the last key typed into the message while no box was open
 	now         func() time.Time // the clock the boxes read (time.Now when nil)
 	settingsKey string           // the settings row last changed: Settings opens on it again
+	// agentsFlagSaid: the screen said kyro --agents does not apply on the
+	// Kyro console.
+	agentsFlagSaid bool
 }
 
 func (m *model) boxNow() time.Time {

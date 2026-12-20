@@ -61,14 +61,14 @@ func helperScreen(t *testing.T) (m *model, small agent.Model) {
 func TestTheHelpersShowInTheSidebarAndContext(t *testing.T) {
 	m, small := helperScreen(t)
 	side := func() string { return ansi.Strip(strings.Join(m.sideSession(46), "\n")) }
-	if s := side(); !strings.Contains(s, "Helpers  same as main · 1 at a time") {
+	if s := side(); !strings.Contains(s, "Subagents same as main · 1 at a time") {
 		t.Fatalf("helpers on the main model's one chat:\n%s", s)
 	}
 	m.a.SetSubagent("llama/small", &small, nil)
-	if s := side(); !strings.Contains(s, "Helpers  llama · small · 4 at once") {
+	if s := side(); !strings.Contains(s, "Subagents llama · small · 4 at once") {
 		t.Fatalf("helpers on their own server:\n%s", s)
 	}
-	if view := ansi.Strip(m.contextView()); !strings.Contains(view, "Helpers llama · small · 4 at once") {
+	if view := ansi.Strip(m.contextView()); !strings.Contains(view, "Subagents llama · small · 4 at once") {
 		t.Fatalf("the helpers in /context:\n%s", view)
 	}
 }
@@ -123,7 +123,7 @@ func TestModelOffersAModelForSubagents(t *testing.T) {
 	if m.a.Model().Info.ID != "big" {
 		t.Fatal("the main model changed")
 	}
-	if out := strings.Join(printedText(m), "\n"); !strings.Contains(out, "Helpers: llama · small · 4 at once") {
+	if out := strings.Join(printedText(m), "\n"); !strings.Contains(out, "Subagents: llama · small · 4 at once") {
 		t.Fatalf("said:\n%s", out)
 	}
 	if saved, _ := config.Load(); saved.SubagentModel.String() != "llama/small" {
@@ -171,7 +171,7 @@ func TestSubagentsAtOnceIsAutomatic(t *testing.T) {
 	}
 	m.cmdAgents("")
 	out := strings.Join(printedText(m), "\n")
-	for _, want := range []string{"Subagents at once: automatic, 4 at once now. Saved as your default.", "Helpers: llama · small · 4 at once (automatic)."} {
+	for _, want := range []string{"Subagents at once: automatic, 4 at once now. Saved as your default.", "Subagents: llama · small · 4 at once (automatic)."} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("said %q? \n%s", want, out)
 		}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -218,11 +219,31 @@ func Say(kind, text string) {
 	}
 }
 
-// Header clears the terminal and prints the start screen.
+// headerTerminal reports whether Header writes to a terminal (tests set it).
+var headerTerminal = func() bool { return term.IsTerminal(int(os.Stdout.Fd())) }
+
+// Header clears the terminal and prints the start screen. In a terminal
+// where the screen may move, the logo plays its opening first, each frame
+// drawn over the last.
 func Header(info []string, tips string, width int) {
 	prepareTerminal()
 	fmt.Print("\x1b[H\x1b[2J\x1b[3J")
 	fmt.Println()
+	if motionOK() && headerTerminal() {
+		start := time.Now()
+		for {
+			t := int(time.Since(start)/(100*time.Millisecond)) * 100
+			if t >= logoIntro {
+				break
+			}
+			frame := strings.Split(BannerAt(info, width, logoStart, t), "\n")
+			for _, row := range frame {
+				fmt.Print("\x1b[2K" + row + "\n")
+			}
+			time.Sleep(100 * time.Millisecond)
+			fmt.Printf("\x1b[%dA\r", len(frame)) // back to its first row, first column
+		}
+	}
 	fmt.Println(Banner(info, width))
 	fmt.Println()
 	if tips != "" {
