@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -99,21 +98,35 @@ func remove(ctx context.Context, c *http.Client, blobsURL, tok, ua, sha string) 
 	}
 }
 
-// download saves a page's upload into dir: only from the console's own
-// address, at most 20 MiB, its SHA-256 checked against the reference.
-func download(ctx context.Context, c *http.Client, base, tok, ua, dir string, f *FileRef) error {
-	u, err := url.Parse(f.URL)
-	if err != nil || f.URL == "" {
-		return errors.New("the file has no address")
+// onConsole is a file address the console gave, as it is reached at base:
+// the console names itself by its public address, which may not be the
+// one Kyro reaches it at (a console on the local network), so only the
+// path is taken, and only a remote's files ("" for any other address).
+// The token goes only where the sign-in was made.
+func onConsole(base, addr string) string {
+	u, err := url.Parse(addr)
+	if err != nil || !strings.HasPrefix(u.Path, Path+"/") || !strings.Contains(u.Path, "/blobs/") && !strings.HasSuffix(u.Path, "/blobs") {
+		return ""
 	}
 	b, err := url.Parse(base)
-	if err != nil || !strings.EqualFold(u.Scheme, b.Scheme) || !strings.EqualFold(u.Host, b.Host) {
-		return errors.New("the file is not on the console")
+	if err != nil || b.Host == "" {
+		return ""
 	}
-	if len(f.Blob) != 64 {
+	return b.Scheme + "://" + b.Host + u.EscapedPath()
+}
+
+// download saves a page's upload into dir: only a remote's file, from
+// the console's own address, at most 20 MiB, its SHA-256 checked against
+// the reference.
+func download(ctx context.Context, c *http.Client, base, tok, ua, dir string, f *FileRef) error {
+	addr := onConsole(base, f.URL)
+	if addr == "" {
+		return errors.New("the file is not one of this remote's on the console")
+	}
+	if len(f.Blob) != 64 || !strings.HasSuffix(addr, "/"+strings.ToLower(f.Blob)) {
 		return errors.New("the file has no SHA-256")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
 	if err != nil {
 		return err
 	}
@@ -269,6 +282,3 @@ func (u *uploads) send(ctx context.Context, blobsURL string, tok func(renew bool
 	}
 	wg.Wait()
 }
-
-// itoa64 is n as text.
-func itoa64(n int64) string { return strconv.FormatInt(n, 10) }

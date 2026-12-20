@@ -25,6 +25,10 @@ import (
 // RemoteID is the fake console's remote id.
 const RemoteID = "R0000000000000000000000000000001"
 
+// PublicBase is the address the fake console names itself by in the file
+// addresses it gives, as a real console names its public one.
+const PublicBase = "https://kyro.example.org"
+
 // Console is the fake console.
 type Console struct {
 	t   testing.TB
@@ -201,8 +205,10 @@ func (c *Console) socket(w http.ResponseWriter, r *http.Request) {
 		exp = time.Now().Add(time.Hour)
 	}
 	c.mu.Unlock()
+	// The console names itself by its public address, which is not the
+	// one the test reaches it at: Kyro takes only the path.
 	ready := map[string]any{"type": "ready", "remote_id": RemoteID, "url": c.Srv.URL + "/remote/" + RemoteID,
-		"blobs_url": c.Srv.URL + remote.Path + "/" + RemoteID + "/blobs/", "expires_at": time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339),
+		"blobs_url": PublicBase + remote.Path + "/" + RemoteID + "/blobs/", "expires_at": time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339),
 		"auth_expires_at": exp.UTC().Format(time.RFC3339), "resume_from": resume, "need_snapshot": need, "blobs_kept": kept,
 		"viewers": 0, "device": "Test-PC, Linux", "limits": remote.DefaultLimits}
 	c.write(conn, ready)

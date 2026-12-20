@@ -430,7 +430,7 @@ func (l *Link) serve(ctx context.Context, conn *Conn) outcome {
 	if ready.Limits.MaxMessage == 0 {
 		ready.Limits = DefaultLimits
 	}
-	l.blobs = ready.BlobsURL
+	l.blobs = onConsole(l.base, ready.BlobsURL) // where Kyro reaches the console, not its public name
 	if !ready.BlobsKept {
 		l.up.forget()
 	}

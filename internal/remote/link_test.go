@@ -423,8 +423,12 @@ func TestAttachmentsAreDownloadedFirst(t *testing.T) {
 	good := c.PageUpload("shot.png", "image/png", []byte("PNG picture bytes"))
 	bad := good
 	bad.URL = "https://example.com/elsewhere"
+	// The console names itself by its public address: only the path is
+	// taken, at the address Kyro reaches it at.
+	public := c.PageUpload("public.png", "image/png", []byte("PNG at the public name"))
+	public.URL = "https://kyro.example.org" + strings.TrimPrefix(public.URL, c.Base())
 	paste := c.PageUpload("pasted text 1", "text/plain", []byte("a long log\nof lines"))
-	c.Command("send_message", "msg-1", map[string]any{"text": "Fix it like this [pasted text 1]", "attachments": []any{good, bad}, "pastes": []any{paste}})
+	c.Command("send_message", "msg-1", map[string]any{"text": "Fix it like this [pasted text 1]", "attachments": []any{good, bad, public}, "pastes": []any{paste}})
 	deadline := time.Now().Add(wait)
 	for len(r.commands()) == 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -434,7 +438,7 @@ func TestAttachmentsAreDownloadedFirst(t *testing.T) {
 		t.Fatal("the message was not delivered")
 	}
 	at := cmds[0].Attachments
-	if at[0].Path == "" || at[0].Err != nil || at[1].Err == nil || cmds[0].Pastes[0].Path == "" {
+	if at[0].Path == "" || at[0].Err != nil || at[1].Err == nil || at[2].Path == "" || cmds[0].Pastes[0].Path == "" {
 		t.Fatalf("attachments: %+v", at)
 	}
 	b, _ := os.ReadFile(at[0].Path)
