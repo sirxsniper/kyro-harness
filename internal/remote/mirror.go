@@ -1,0 +1,609 @@
+package remote
+
+import (
+	"encoding/json"
+	"strconv"
+	"sync"
+	"time"
+)
+
+// Item is one entry of the transcript: an id, a kind, the item it stands
+// under ("" for none) and its fields.
+type Item struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Parent string `json:"parent,omitempty"`
+	Fields Fields `json:"fields"`
+	At     int64  `json:"at,omitempty"`
+
+	size  int // the bytes its fields take, roughly
+	files int // the bytes of the files it holds
+}
+
+// The transcript's limits (section 4.9): past them the oldest top-level
+// item goes, with everything under it.
+const (
+	itemsMax   = 20000
+	bytesMax   = 16 << 20
+	filesMax   = 64 << 20
+	depthMax   = 32
+	itemMaxLen = 900 << 10 // an item sent whole must fit one socket message
+)
+
+// Mirror is the session's transcript and state as remote control shows
+// them. Kyro keeps it from the start, so remote control turned on in the
+// middle of a session sends all of it; while a link listens, every change
+// also goes into the link's queue, in order. One goroutine (the screen's)
+// makes the changes; the link reads them from its own.
+type Mirror struct {
+	mu      sync.Mutex
+	items   []*Item // in the order added: an item always after its parent
+	byID    map[string]*Item
+	omitted int
+	bytes   int
+	files   int
+	state   map[string]any    // each state part as sent
+	stateJS map[string]string // and its JSON, to send a part only when it changed
+	next    map[string]int    // the last id given, by prefix
+	q       *queue            // the link's queue (nil while no link listens)
+	now     func() time.Time
+}
+
+// queue is what a link has not taken yet.
+type queue struct {
+	ops      []*op
+	snapshot string          // a snapshot is wanted, for this reason ("" for none)
+	parts    map[string]bool // state parts changed since the link last took them
+	notify   chan struct{}   // a signal that something was queued
+}
+
+// op is one event waiting for the link.
+type op struct {
+	Type   string // item_add, item_update, item_append, item_remove, item_truncate, command_ack
+	ID     string
+	Kind   string
+	Parent string
+	Fields Fields
+	Field  string
+	Text   string
+	Ack    *Ack
+}
+
+// NewMirror is an empty transcript.
+func NewMirror() *Mirror {
+	return &Mirror{byID: map[string]*Item{}, state: map[string]any{}, stateJS: map[string]string{}, next: map[string]int{}, now: time.Now}
+}
+
+// NewID is a new id: prefix and a number ("u3", "n12").
+func (m *Mirror) NewID(prefix string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.newID(prefix)
+}
+
+func (m *Mirror) newID(prefix string) string {
+	for {
+		m.next[prefix]++
+		id := prefix + strconv.Itoa(m.next[prefix])
+		if m.byID[id] == nil {
+			return id
+		}
+	}
+}
+
+// Add adds an item of kind under parent ("" for none) with a new id made
+// from prefix, and returns the id.
+func (m *Mirror) Add(prefix, kind, parent string, f Fields) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := m.newID(prefix)
+	m.put(id, kind, parent, f)
+	return id
+}
+
+// Put adds the item id, or replaces it where it stands.
+func (m *Mirror) Put(id, kind, parent string, f Fields) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.put(id, kind, parent, f)
+}
+
+func (m *Mirror) put(id, kind, parent string, f Fields) {
+	if !ValidID(id) || !ValidKind(kind) {
+		return
+	}
+	if parent != "" && (!ValidID(parent) || m.byID[parent] == nil || m.loops(id, parent)) {
+		parent = "" // a parent not held, or one that would make a loop: top-level
+	}
+	fields := m.wired(f)
+	it := m.byID[id]
+	if it == nil {
+		it = &Item{ID: id, At: m.now().UnixMilli()}
+		m.items = append(m.items, it)
+		m.byID[id] = it
+	} else {
+		m.bytes -= it.size
+		m.files -= it.files
+	}
+	it.Kind, it.Parent, it.Fields = kind, parent, fields
+	m.measure(it)
+	m.queueOp(&op{Type: "item_add", ID: id, Kind: kind, Parent: parent, Fields: copyFields(fields)})
+	m.trim()
+}
+
+// loops reports whether id under parent would stand under itself, or more
+// than depthMax levels down.
+func (m *Mirror) loops(id, parent string) bool {
+	depth := 0
+	for p := parent; p != ""; depth++ {
+		if p == id || depth >= depthMax {
+			return true
+		}
+		it := m.byID[p]
+		if it == nil {
+			return false
+		}
+		p = it.Parent
+	}
+	return false
+}
+
+// Update changes some fields of id: a nil value removes its field.
+func (m *Mirror) Update(id string, f Fields) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	it := m.byID[id]
+	if it == nil || len(f) == 0 {
+		return
+	}
+	w := Fields{}
+	for k, v := range f {
+		if !ValidField(k) {
+			continue
+		}
+		if v == nil {
+			w[k] = nil
+			continue
+		}
+		w[k] = Wire(v, 3)
+	}
+	fields := copyFields(it.Fields)
+	for k, v := range w {
+		if v == nil {
+			delete(fields, k)
+		} else {
+			fields[k] = v
+		}
+	}
+	it.Fields = fields
+	m.bytes -= it.size
+	m.files -= it.files
+	m.measure(it)
+	m.queueUpdate(id, w)
+	m.trim()
+}
+
+// Append adds text at the end of a text field of id (field "" is "text").
+func (m *Mirror) Append(id, field, text string) {
+	if field == "" {
+		field = "text"
+	}
+	text = Clean(text)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	it := m.byID[id]
+	if it == nil || text == "" || !ValidField(field) {
+		return
+	}
+	cur, _ := it.Fields[field].(string)
+	fields := copyFields(it.Fields)
+	fields[field] = cur + text
+	it.Fields = fields
+	it.size += len(text)
+	m.bytes += len(text)
+	m.queueAppend(id, field, text)
+	m.trim()
+}
+
+// Remove takes id and everything under it away.
+func (m *Mirror) Remove(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.byID[id] == nil {
+		return
+	}
+	m.drop(map[string]bool{id: true})
+	m.queueOp(&op{Type: "item_remove", ID: id})
+}
+
+// Truncate takes away the top-level item id and every top-level item after
+// it, each with everything under it (a rewind). An earlier item's children
+// stay. It reports whether id was held.
+func (m *Mirror) Truncate(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	it := m.byID[id]
+	if it == nil || it.Parent != "" {
+		return false
+	}
+	gone := map[string]bool{}
+	from := false
+	for _, x := range m.items {
+		if x.ID == id {
+			from = true
+		}
+		if from && x.Parent == "" {
+			gone[x.ID] = true
+		}
+	}
+	m.drop(gone)
+	m.queueOp(&op{Type: "item_truncate", ID: id})
+	return true
+}
+
+// Reset replaces the whole transcript with items (a new conversation, a
+// fork, a reopened session, a compaction or a rewind sent whole); the link
+// sends it as a snapshot for reason.
+func (m *Mirror) Reset(reason string, items ...Item) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.items, m.byID, m.bytes, m.files, m.omitted = nil, map[string]*Item{}, 0, 0, 0
+	for _, it := range items {
+		if !ValidID(it.ID) || !ValidKind(it.Kind) || m.byID[it.ID] != nil {
+			continue
+		}
+		parent := it.Parent
+		if parent != "" && (m.byID[parent] == nil || m.loops(it.ID, parent)) {
+			parent = ""
+		}
+		x := &Item{ID: it.ID, Kind: it.Kind, Parent: parent, Fields: m.wired(it.Fields), At: m.now().UnixMilli()}
+		m.measure(x)
+		m.items = append(m.items, x)
+		m.byID[x.ID] = x
+	}
+	m.trim()
+	if m.q != nil {
+		m.q.ops = keepAcks(m.q.ops)
+		m.q.snapshot = reason
+		m.signal()
+	}
+}
+
+// Has reports whether the transcript holds id.
+func (m *Mirror) Has(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.byID[id] != nil
+}
+
+// Get is a copy of id's fields (nil when it is not held).
+func (m *Mirror) Get(id string) Fields {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if it := m.byID[id]; it != nil {
+		return copyFields(it.Fields)
+	}
+	return nil
+}
+
+// Items is a copy of the transcript, oldest first.
+func (m *Mirror) Items() []Item {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.copyItems()
+}
+
+func (m *Mirror) copyItems() []Item {
+	out := make([]Item, 0, len(m.items))
+	for _, it := range m.items {
+		out = append(out, Item{ID: it.ID, Kind: it.Kind, Parent: it.Parent, Fields: copyFields(it.Fields), At: it.At, size: it.size})
+	}
+	return out
+}
+
+// SetState sets one state part (status, live, panels, input, controls,
+// commands, capabilities, queue); the link sends it only when it changed.
+func (m *Mirror) SetState(part string, v any) {
+	w := Wire(v, 2)
+	b, err := json.Marshal(w)
+	if err != nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stateJS[part] == string(b) {
+		return
+	}
+	m.state[part], m.stateJS[part] = w, string(b)
+	if m.q != nil {
+		m.q.parts[part] = true
+		m.signal()
+	}
+}
+
+// State is the state part as last set (nil for none).
+func (m *Mirror) State(part string) any {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.state[part]
+}
+
+// Ack queues a command's result for the link.
+func (m *Mirror) Ack(a Ack) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.queueOp(&op{Type: "command_ack", Ack: &a})
+}
+
+// wired is f as stored: values made sendable, names checked.
+func (m *Mirror) wired(f Fields) Fields {
+	out := Fields{}
+	for k, v := range f {
+		if v == nil || !ValidField(k) {
+			continue
+		}
+		out[k] = Wire(v, 3)
+	}
+	return out
+}
+
+// measure notes what it takes, and turns its longest texts into files
+// while it is too long to send whole.
+func (m *Mirror) measure(it *Item) {
+	it.size = textLen(it.Fields)
+	for it.size > itemMaxLen {
+		key, n := "", 0
+		for k, v := range it.Fields {
+			if s, ok := v.(string); ok && len(s) > n {
+				key, n = k, len(s)
+			}
+		}
+		if n < 4096 {
+			break
+		}
+		fields := copyFields(it.Fields)
+		fields[key] = TextBlob(it.Fields[key].(string), it.Kind+"-"+key+".txt")
+		it.Fields = fields
+		it.size = textLen(it.Fields)
+	}
+	it.files = blobBytes(it.Fields)
+	m.bytes += it.size
+	m.files += it.files
+}
+
+// drop takes away the items in gone and everything under them.
+func (m *Mirror) drop(gone map[string]bool) {
+	keep := m.items[:0]
+	for _, it := range m.items {
+		if gone[it.ID] || it.Parent != "" && gone[it.Parent] {
+			gone[it.ID] = true
+			delete(m.byID, it.ID)
+			m.bytes -= it.size
+			m.files -= it.files
+			continue
+		}
+		keep = append(keep, it)
+	}
+	for i := len(keep); i < len(m.items); i++ {
+		m.items[i] = nil
+	}
+	m.items = keep
+}
+
+// trim drops the oldest top-level items while the transcript is past its
+// limits, counting them as left out.
+func (m *Mirror) trim() {
+	for len(m.items) > 1 && (len(m.items) > itemsMax || m.bytes > bytesMax || m.files > filesMax) {
+		first := ""
+		for _, it := range m.items {
+			if it.Parent == "" {
+				first = it.ID
+				break
+			}
+		}
+		if first == "" {
+			return
+		}
+		before := len(m.items)
+		m.drop(map[string]bool{first: true})
+		m.omitted += before - len(m.items)
+	}
+}
+
+// ---- the link's queue ----
+
+func (m *Mirror) signal() {
+	select {
+	case m.q.notify <- struct{}{}:
+	default:
+	}
+}
+
+func (m *Mirror) queueOp(o *op) {
+	if m.q == nil {
+		return
+	}
+	m.q.ops = append(m.q.ops, o)
+	m.signal()
+}
+
+// lastFor is the queued op that last touched id, when no rewind or other
+// event that touches many items came after it.
+func (m *Mirror) lastFor(id string) *op {
+	for i := len(m.q.ops) - 1; i >= 0; i-- {
+		o := m.q.ops[i]
+		if o.Type == "item_truncate" {
+			return nil
+		}
+		if o.ID == id && o.Type != "command_ack" {
+			return o
+		}
+	}
+	return nil
+}
+
+// queueUpdate queues an update, folded into the add or update of id still
+// waiting, so a call's growing figures go once per send.
+func (m *Mirror) queueUpdate(id string, f Fields) {
+	if m.q == nil {
+		return
+	}
+	if last := m.lastFor(id); last != nil {
+		switch last.Type {
+		case "item_add":
+			for k, v := range f {
+				if v == nil {
+					delete(last.Fields, k)
+				} else {
+					last.Fields[k] = v
+				}
+			}
+			m.signal()
+			return
+		case "item_update":
+			for k, v := range f {
+				last.Fields[k] = v
+			}
+			m.signal()
+			return
+		}
+	}
+	m.queueOp(&op{Type: "item_update", ID: id, Fields: copyFields(f)})
+}
+
+// queueAppend queues an append, folded into the one still waiting.
+func (m *Mirror) queueAppend(id, field, text string) {
+	if m.q == nil {
+		return
+	}
+	if last := m.lastFor(id); last != nil {
+		switch {
+		case last.Type == "item_append" && last.Field == field:
+			last.Text += text
+			m.signal()
+			return
+		case last.Type == "item_add" || last.Type == "item_update":
+			if cur, ok := last.Fields[field].(string); ok {
+				last.Fields[field] = cur + text
+				m.signal()
+				return
+			}
+		}
+	}
+	m.queueOp(&op{Type: "item_append", ID: id, Field: field, Text: text})
+}
+
+// attach starts a link's queue: the link begins with a snapshot.
+func (m *Mirror) attach() chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.q = &queue{snapshot: "start", parts: map[string]bool{}, notify: make(chan struct{}, 1)}
+	return m.q.notify
+}
+
+// allBlobs is every file an item or the state refers to now, by SHA-256.
+func (m *Mirror) allBlobs() map[string]*Blob {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	all := map[string]*Blob{}
+	for _, it := range m.items {
+		blobsIn(it.Fields, all)
+	}
+	for _, v := range m.state {
+		blobsIn(v, all)
+	}
+	return all
+}
+
+// resendWith queues again, whole, every item that refers to one of the
+// files shas (the console did not hold them; they are uploaded first).
+func (m *Mirror) resendWith(shas []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.q == nil {
+		return
+	}
+	want := map[string]bool{}
+	for _, s := range shas {
+		want[s] = true
+	}
+	for _, it := range m.items {
+		has := map[string]*Blob{}
+		blobsIn(it.Fields, has)
+		for sha := range has {
+			if want[sha] {
+				m.queueOp(&op{Type: "item_add", ID: it.ID, Kind: it.Kind, Parent: it.Parent, Fields: copyFields(it.Fields)})
+				break
+			}
+		}
+	}
+}
+
+// detach ends the link's queue.
+func (m *Mirror) detach() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.q = nil
+}
+
+// take is what the link has not taken yet: the queued events, a snapshot's
+// reason when one is wanted, and the state parts that changed.
+func (m *Mirror) take() (ops []*op, snapshot string, parts map[string]any) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.q == nil {
+		return nil, "", nil
+	}
+	ops, snapshot = m.q.ops, m.q.snapshot
+	m.q.ops, m.q.snapshot = nil, ""
+	if len(m.q.parts) > 0 {
+		parts = map[string]any{}
+		for p := range m.q.parts {
+			parts[p] = m.state[p]
+		}
+		m.q.parts = map[string]bool{}
+	}
+	return ops, snapshot, parts
+}
+
+// snap is the whole transcript and state at one moment.
+type snap struct {
+	items   []Item
+	state   map[string]any
+	omitted int
+	acks    []*op // results queued before it, sent after it
+}
+
+// snapshot is the transcript and the whole state as they are now; what
+// was queued before it is in it, but the results, which follow it.
+func (m *Mirror) snapshot() snap {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := snap{items: m.copyItems(), state: map[string]any{}, omitted: m.omitted}
+	for k, v := range m.state {
+		s.state[k] = v
+	}
+	if m.q != nil {
+		s.acks = keepAcks(m.q.ops)
+		m.q.ops, m.q.snapshot, m.q.parts = nil, "", map[string]bool{}
+	}
+	return s
+}
+
+func keepAcks(ops []*op) []*op {
+	var out []*op
+	for _, o := range ops {
+		if o.Type == "command_ack" {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+func copyFields(f Fields) Fields {
+	out := make(Fields, len(f))
+	for k, v := range f {
+		out[k] = v
+	}
+	return out
+}
