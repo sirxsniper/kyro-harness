@@ -448,6 +448,60 @@ func TestAttachmentsAreDownloadedFirst(t *testing.T) {
 	}
 }
 
+// A page's picture and pasted text that Kyro downloaded are not uploaded
+// again while the console holds them, and are uploaded again with the item
+// that shows them once a console restart lost them, so the page still shows
+// them after the restart.
+func TestPageFilesAreSentAgainWhenTheConsoleLostThem(t *testing.T) {
+	c := remotetest.New(t, "kyro_at_one")
+	m := remote.NewMirror()
+	r := start(t, c, m, tokens("kyro_at_one"))
+	c.Next("snapshot", wait)
+	pic := c.PageUpload("shot.png", "image/png", []byte("PNG picture bytes"))
+	paste := c.PageUpload("pasted text 1", "text/plain; charset=utf-8", []byte("a long log\nof lines"))
+	c.Command("send_message", "msg-1", map[string]any{"text": "Look [pasted text 1]", "attachments": []any{pic}, "pastes": []any{paste}})
+	deadline := time.Now().Add(wait)
+	for len(r.commands()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cmds := r.commands()
+	if len(cmds) != 1 || len(cmds[0].Attachments[0].Data) == 0 || len(cmds[0].Pastes[0].Data) == 0 {
+		t.Fatalf("the message and its files: %+v", cmds)
+	}
+	att, ok := remote.Upload(cmds[0].Attachments[0], 0).(*remote.Blob)
+	if !ok || att.SHA() != pic.Blob {
+		t.Fatalf("the picture is not Kyro's own file: %T", remote.Upload(cmds[0].Attachments[0], 0))
+	}
+	m.Put("u.1", "user_message", "", remote.Fields{"text": "Look", "from": "remote", "attachments": []any{att},
+		"pastes": []any{remote.Upload(cmds[0].Pastes[0], 2)}})
+	add := c.Next("item_add", wait)
+	if refs := add["fields"].(map[string]any)["attachments"].([]any); refs[0].(map[string]any)["blob"] != pic.Blob {
+		t.Fatalf("attachments: %v", refs)
+	}
+	if n := len(c.Puts()); n != 0 {
+		t.Fatalf("%d uploads of files the console holds", n)
+	}
+	kept := false
+	c.BlobsKept = &kept
+	c.Drop()
+	r.waitStatus(t, "connected again", func(s remote.Status) bool { return len(c.Hellos()) == 2 && s.State == remote.Connected })
+	deadline = time.Now().Add(wait)
+	for len(c.Puts()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	puts := strings.Join(c.Puts(), " ")
+	if !strings.Contains(puts, pic.Blob) || !strings.Contains(puts, paste.Blob) {
+		t.Fatalf("uploads after the restart: %q, want the picture and the pasted text", puts)
+	}
+	// A file Kyro could not keep stays a reference to the console's copy.
+	if _, ok := remote.Upload(remote.FileRef{Blob: pic.Blob, Name: "x"}, 0).(remote.Ref); !ok {
+		t.Fatal("a file without its bytes is a reference")
+	}
+	if _, ok := remote.Upload(remote.FileRef{Blob: pic.Blob, Name: "x", Data: []byte("other")}, 0).(remote.Ref); !ok {
+		t.Fatal("bytes that are not the file's are not sent as it")
+	}
+}
+
 // The access token is sent in an auth frame on the open socket before it
 // ends, and the console's auth_ok moves the next refresh on.
 func TestTokenIsRefreshedOnTheSocket(t *testing.T) {

@@ -158,7 +158,7 @@ func download(ctx context.Context, c *http.Client, base, tok, ua, dir string, f 
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return err
 	}
-	f.Path = path
+	f.Path, f.Data = path, data
 	return nil
 }
 
@@ -205,6 +205,14 @@ func newUploads(tr http.RoundTripper, ua string) *uploads {
 func (u *uploads) forget() {
 	u.mu.Lock()
 	u.has = map[string]bool{}
+	u.mu.Unlock()
+}
+
+// held marks a file the console holds already: a page's upload Kyro
+// downloaded from it.
+func (u *uploads) held(sha string) {
+	u.mu.Lock()
+	u.has[strings.ToLower(sha)] = true
 	u.mu.Unlock()
 }
 

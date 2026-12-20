@@ -216,7 +216,7 @@ func (l *Link) run() {
 		}
 		at := time.Now().Add(wait)
 		l.setStatus(func(s *Status) { s.State, s.RetryAt, s.Why, s.Viewers = Retrying, at, res.why, 0 })
-		l.logf("retry in %s: %s", wait.Round(time.Millisecond), res.endedBy)
+		l.logf("retry in %s: %s", wait.Round(time.Millisecond), res.why)
 		select {
 		case <-time.After(wait):
 		case <-l.stopCh:
@@ -646,7 +646,11 @@ func (l *Link) read(conn *Conn, in chan<- frame, errc chan<- error) {
 // consoleError takes an error frame: a file the console does not hold is
 // uploaded again with the items that refer to it.
 func (l *Link) consoleError(f frame) {
-	l.logf("error: %s at %v", f.Code, f.Seq)
+	seq := "-"
+	if f.Seq != nil {
+		seq = fmt.Sprint(*f.Seq)
+	}
+	l.logf("error: %s at %s %v", f.Code, seq, f.Blobs)
 	switch f.Code {
 	case "bad_frame":
 		l.setStatus(func(s *Status) { s.BadFrames++ })
@@ -691,6 +695,9 @@ func (l *Link) runCommand(c Command) {
 					var he *url.Error
 					if err != nil && errors.As(err, &he) {
 						err = errors.New("the file could not be downloaded")
+					}
+					if err == nil {
+						l.up.held(f.Blob) // the items refer to it; sent again only when the console lost it
 					}
 				}
 				f.Err = err

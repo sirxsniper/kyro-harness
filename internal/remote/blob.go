@@ -112,6 +112,21 @@ func (r Ref) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
+// Upload is a page's upload Kyro downloaded, as an item refers to it: a
+// file of Kyro's own, so it is sent again when the console lost it (after
+// a restart), or a reference to the console's copy while Kyro holds none.
+func Upload(f FileRef, lines int) any {
+	ref := Ref{SHA: f.Blob, Name: f.Name, Lines: lines}
+	if len(f.Data) == 0 {
+		return ref
+	}
+	b := &Blob{Data: f.Data, Name: f.Name, MIME: f.ContentType, Lines: lines}
+	if b.SHA() != strings.ToLower(f.Blob) {
+		return ref
+	}
+	return b
+}
+
 // blobsIn adds every *Blob v holds to out.
 func blobsIn(v any, out map[string]*Blob) {
 	switch x := v.(type) {

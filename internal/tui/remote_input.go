@@ -188,7 +188,7 @@ func (m *model) rcSend(c rcCmdMsg, res *rcResult) tea.Cmd {
 		} else {
 			text = strings.TrimRight(text, "\n") + "\n" + tok
 		}
-		pastes = append(pastes, remote.Ref{SHA: p.Blob, Name: p.Name, Lines: pasteLineCount(s)})
+		pastes = append(pastes, remote.Upload(p, pasteLineCount(s)))
 		res.files = append(res.files, remote.FileResult{Blob: p.Blob, Status: "attached"})
 	}
 	var mentions []string
@@ -206,7 +206,7 @@ func (m *model) rcSend(c rcCmdMsg, res *rcResult) tea.Cmd {
 			continue
 		}
 		mentions = append(mentions, mentionFor(m.o.Root, a.Path))
-		atts = append(atts, remote.Ref{SHA: a.Blob, Name: a.Name})
+		atts = append(atts, remote.Upload(a, 0))
 		res.files = append(res.files, remote.FileResult{Blob: a.Blob, Status: "attached"})
 	}
 	if len(mentions) > 0 {

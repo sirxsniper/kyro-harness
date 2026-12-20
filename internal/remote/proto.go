@@ -80,9 +80,10 @@ type FileRef struct {
 	Kind        string `json:"kind"`
 	URL         string `json:"url"`
 
-	// Path is where Kyro saved it ("" until downloaded), Err why it could
-	// not be.
+	// Path is where Kyro saved it ("" until downloaded), Data what it
+	// holds, Err why it could not be.
 	Path string `json:"-"`
+	Data []byte `json:"-"`
 	Err  error  `json:"-"`
 }
 
