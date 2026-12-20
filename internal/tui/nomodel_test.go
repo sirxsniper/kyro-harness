@@ -229,6 +229,64 @@ func TestSignInNothingLoadedOpensPicker(t *testing.T) {
 	}
 }
 
+// A sign-in with a saved model that can be used keeps it: the session
+// connects the saved Kryo (not loaded, and not loaded by the sign-in), never
+// the model the console runs now; a server added while the saved model's own
+// server did not answer at start leaves it too (the security review of 20
+// Dec 2026: the saved model was overwritten with the loaded one).
+func TestSignInKeepsTheSavedModel(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	f := newNoModelScreen(t, "nova")
+	f.o.Settings.Model = config.ModelRef{Provider: "kyro", Model: "kyro"}
+	feed(f.model, f.keepSignIn(keptSignIn(t), "kyro", "Signed in as Dana Cole", infos(f.choices)))
+	if !f.a.HasModel() || f.a.Model().Info.ID != "kyro" || len(f.used) != 1 || f.used[0] != "kyro/kyro" || len(f.loads) != 0 {
+		t.Fatalf("model %+v, used %v, loads %v", f.a.Model().Info, f.used, f.loads)
+	}
+	if ref := f.o.Settings.Model; ref.Provider != "kyro" || ref.Model != "kyro" {
+		t.Fatalf("the saved model: %+v", ref)
+	}
+	if f.pick != nil {
+		t.Fatalf("a picker opened: %+v", f.pick)
+	}
+	// A saved model on another server: this sign-in leaves it for the next
+	// message, as before.
+	g := newNoModelScreen(t, "nova")
+	g.o.Settings.Providers = append(g.o.Settings.Providers, config.Provider{Name: "lab", Kind: "openai", BaseURL: "http://127.0.0.1:2/v1"})
+	g.o.Settings.Model = config.ModelRef{Provider: "lab", Model: "coder"}
+	feed(g.model, g.keepSignIn(keptSignIn(t), "kyro", "Signed in as Dana Cole", infos(g.choices)))
+	if g.a.HasModel() || len(g.used) != 0 || len(g.loads) != 0 || g.pick != nil || g.o.Settings.Model.Model != "coder" {
+		t.Fatalf("another server's model: used %v, loads %v, pick %+v, saved %+v", g.used, g.loads, g.pick, g.o.Settings.Model)
+	}
+	// A new server added with the saved model's own server unreachable: the
+	// saved model stays and its models are offered, none taken unasked.
+	h := newNoModelScreen(t, "nova")
+	h.o.Settings.Model = config.ModelRef{Provider: "kyro", Model: "kyro"}
+	feed(h.model, h.saveServer("http://127.0.0.1:3/v1", "", "lab", infos(consoleChoices("lab", "nova")), kyroPreset, "openai", ""))
+	if h.a.HasModel() || len(h.used) != 0 || len(h.loads) != 0 || h.pick == nil {
+		t.Fatalf("a new server: used %v, loads %v, pick %+v", h.used, h.loads, h.pick)
+	}
+	if ref := h.o.Settings.Model; ref.Provider != "kyro" || ref.Model != "kyro" {
+		t.Fatalf("the saved model after a new server: %+v", ref)
+	}
+}
+
+// The working line names the model a turn waits for as people say it,
+// on the page and in the terminal: "Waiting for Kyro", never its id.
+func TestWaitingForTheModelsName(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	f := newNoModelScreen(t, "kyro")
+	f.a.SetModel(agent.Model{Provider: "kyro", Client: provider.New("http://127.0.0.1:1/v1", ""), Info: f.choices[0].Info})
+	f.running, f.started = true, time.Now()
+	f.stats.Model, f.stats.Stage = "kyro", "waiting"
+	w, _ := f.rcLive()["working"].(map[string]any)
+	if w == nil || w["text"] != "Waiting for Kyro" {
+		t.Fatalf("the page's working line: %v", w)
+	}
+	if f.waitName() != "Kyro" {
+		t.Fatalf("the terminal's: %q", f.waitName())
+	}
+}
+
 // rcScreen is a screen with remote control on against the fake console,
 // with no model chosen and the console's models choices.
 func rcScreen(t *testing.T, loaded string) (*model, *Bridge, *remotetest.Console, *[]string) {

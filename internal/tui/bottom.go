@@ -37,7 +37,7 @@ func (m *model) bottomArea() string {
 		case m.stats.Stage == "snapshot":
 			state = "Saving a snapshot"
 		case m.stats.Stage == "waiting":
-			state = "Waiting for " + m.stats.Model
+			state = "Waiting for " + m.waitName()
 		case strings.HasPrefix(m.stats.Stage, "goal: "): // a wait before the goal's next try
 			state = m.stats.Stage
 		case m.argsTool != nil && m.activeTool == nil:
@@ -126,4 +126,16 @@ func (m *model) planReviewer() *agent.Run {
 		}
 	}
 	return nil
+}
+
+// waitName is the model a turn waits for as people say it ("Waiting for
+// Kyro"), the name the header and the page's model_name give, never its id
+// ("kyro"); the stats' id while no model is connected.
+func (m *model) waitName() string {
+	if m.a != nil && m.a.HasModel() {
+		if n := m.a.Model().Info.Shown(); n != "" {
+			return n
+		}
+	}
+	return m.stats.Model
 }

@@ -381,7 +381,9 @@ func (m *model) signedIn(held *signin.Session, p provider.Preset, base, server s
 
 // keepSignIn saves a new sign-in as a server's set up already, in place of
 // its key, and reconnects its model when it is the one in use. A session
-// with no model takes the one the console runs now (signedInModel).
+// with no model connects the model saved for this server (a sign-in never
+// swaps it for another, and never loads one: savedModel); with none saved
+// that can be used, it takes the one the console runs now (signedInModel).
 func (m *model) keepSignIn(held *signin.Session, server, line string, list []provider.ModelInfo) tea.Cmd {
 	models := len(list)
 	s := m.o.Settings
@@ -402,9 +404,40 @@ func (m *model) keepSignIn(held *signin.Session, server, line string, list []pro
 		s.UpsertProvider(p)
 	}
 	if !m.a.HasModel() {
-		return tea.Batch(m.save(), m.say(said, "ok"), m.signedInModel(server, list))
+		if !config.UsableModel(s) {
+			return tea.Batch(m.save(), m.say(said, "ok"), m.signedInModel(server, list))
+		}
+		if s.Model.Provider == server {
+			return tea.Batch(m.save(), m.say(said, "ok"), m.savedModel(server, list))
+		}
 	}
 	return tea.Batch(m.save(), m.say(said, "ok"), m.reconnect(server))
+}
+
+// savedModel connects the model the settings keep for server, with its row
+// of those the server listed after a sign-in, as it is: one the console has
+// not loaded stays unloaded until it is asked for. A model the server no
+// longer lists is tried as a start would (Reconnect), which says why it
+// cannot be used.
+func (m *model) savedModel(server string, list []provider.ModelInfo) tea.Cmd {
+	ref := m.o.Settings.Model
+	for _, mi := range list {
+		if mi.ID == ref.Model && m.o.UseModel != nil {
+			use := m.o.UseModel
+			return func() tea.Msg {
+				mm, err := use(ModelChoice{Provider: server, Info: mi})
+				return connectedMsg{m: mm, err: err}
+			}
+		}
+	}
+	if m.o.Reconnect == nil {
+		return nil
+	}
+	re := m.o.Reconnect
+	return func() tea.Msg {
+		mm, err := re()
+		return connectedMsg{m: mm, err: err}
+	}
 }
 
 // signedInModel gives a session with no model the model the console at

@@ -291,9 +291,11 @@ func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, 
 		return tea.Batch(cmds...)
 	}
 	// The model the server runs now is taken at once when the session has
-	// none, or when it is the server's only one; never one the first
-	// message would load: that one is picked, and asked about.
-	if mi, ok := provider.RunningModel(models); ok && (!m.a.HasModel() || len(models) == 1) {
+	// none and none saved can be used (a saved one is kept, though its
+	// server did not answer at start), or when it is the server's only one;
+	// never one the first message would load: that one is picked, and asked
+	// about.
+	if mi, ok := provider.RunningModel(models); ok && ((!m.a.HasModel() && !config.UsableModel(s)) || len(models) == 1) {
 		return use(mi)
 	}
 	var items []pickItem

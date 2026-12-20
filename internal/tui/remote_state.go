@@ -201,7 +201,7 @@ func (m *model) rcLive() map[string]any {
 		case m.stats.Waiting != "":
 			text = m.stats.Waiting
 		case m.stats.Stage == "waiting":
-			text = "Waiting for " + m.stats.Model
+			text = "Waiting for " + m.waitName()
 		case m.activeTool != nil:
 			text = strings.TrimSpace(label(m.activeTool.Tool) + " " + m.activeTool.Summary)
 		case m.thinking:
