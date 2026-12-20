@@ -143,7 +143,14 @@ func (m *model) rcPermission(ps *permState) remote.Fields {
 	if r.Remember != "" {
 		f["remember"] = r.Remember
 	}
-	if pv := r.Preview; pv != nil {
+	pv := r.Preview
+	if pv == nil && (r.Tool == "write_file" || r.Tool == "edit") {
+		// A file here: the change as the box shows it (changeLook).
+		path, _ := r.Args["file_path"].(string)
+		diff, added, removed, isNew, err := tools.PreviewChange(m.o.Root, r.Tool, r.Args)
+		pv = &agent.ChangePreview{Diff: diff, Added: added, Removed: removed, IsNew: isNew, Path: tools.ShowPath(m.o.Root, path), Err: err}
+	}
+	if pv != nil {
 		prev := map[string]any{"path": pv.Path, "added": pv.Added, "removed": pv.Removed, "new_file": pv.IsNew, "diff_format": "numbered"}
 		if pv.Diff != "" {
 			prev["diff"] = remote.Text(pv.Diff, "preview.txt")

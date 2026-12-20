@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -141,8 +142,7 @@ func (m *model) rcStatusPart() map[string]any {
 	}
 	st["logo"] = logo
 	if m.hw.CPU != "" {
-		st["machine"] = map[string]any{"cpu": m.hw.CPU, "threads": m.hw.Threads, "cpu_load": m.hw.CPUPct, "ram_used": m.hw.MemUsed,
-			"ram_total": m.hw.MemTotal, "gpu": m.hw.GPU, "gpu_load": m.hw.GPUPct, "system": m.hw.OS}
+		st["machine"] = rcMachine(m.hw)
 	}
 	if m.statusText != "" {
 		st["hint"] = m.statusText
@@ -151,6 +151,36 @@ func (m *model) rcStatusPart() map[string]any {
 }
 
 func round1(f float64) float64 { return float64(int(f*10+0.5)) / 10 }
+
+// rcMachine is the header's machine as the page shows it: the loads in
+// whole percents and the memory in steps of 100 MiB (so an idle session's
+// state changes when the figures shown do, not at every sample), the GPU's
+// memory as the header has it, and nothing that is not known yet.
+func rcMachine(hw hwInfo) map[string]any {
+	mc := map[string]any{"cpu": hw.CPU, "threads": hw.Threads, "system": hw.OS}
+	if hw.CPUPct >= 0 {
+		mc["cpu_load"] = math.Round(hw.CPUPct)
+	}
+	if hw.MemTotal > 0 {
+		mc["ram_used"], mc["ram_total"] = memStep(hw.MemUsed), hw.MemTotal
+	}
+	if hw.GPU != "" {
+		mc["gpu"] = hw.GPU
+		if hw.GPUPct >= 0 {
+			mc["gpu_load"] = math.Round(hw.GPUPct)
+		}
+		if hw.GPUMemTotal > 0 {
+			mc["gpu_mem_used"], mc["gpu_mem_total"] = memStep(hw.GPUMemUsed), hw.GPUMemTotal
+		}
+	}
+	return mc
+}
+
+// memStep is n bytes to the nearest 100 MiB.
+func memStep(n uint64) uint64 {
+	const step = 100 << 20
+	return (n + step/2) / step * step
+}
 
 // rcLive is what shows only while it happens: the working line and the
 // compaction's progress.

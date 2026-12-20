@@ -117,6 +117,7 @@ func (m *model) rcEvent(e agent.Event) {
 		if e.Sub != "" || m.stopping || e.Text == "" {
 			return
 		}
+		m.rcCloseReasoning() // the thought ends where the answer starts, as on the screen
 		if it.text == "" {
 			it.text = mr.Add("a", "assistant_message", "", remote.Fields{"text": "", "done": false})
 		}

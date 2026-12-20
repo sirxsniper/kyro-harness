@@ -2,6 +2,8 @@ package tui
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -355,4 +357,88 @@ func TestRemoteRefusesWhatOnlyTheTerminalDoes(t *testing.T) {
 func stripJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// A permission box for a file here carries the change as the box shows it:
+// the page sees the lines a write or an edit would make, not only its
+// arguments.
+func TestPermissionBoxCarriesTheChange(t *testing.T) {
+	m, _ := rcModel(t, nil)
+	if err := os.WriteFile(filepath.Join(m.o.Root, "hello.txt"), []byte("hello from remote\nline two\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	preview := func(r agent.PermissionRequest) map[string]any {
+		t.Helper()
+		m.Update(permMsg{req: r, reply: make(chan agent.PermissionAnswer, 1)})
+		var pv map[string]any
+		for _, it := range m.mirror().Items() {
+			if it.Kind == "permission" && it.Fields["tool"] == r.Tool {
+				pv, _ = it.Fields["preview"].(map[string]any)
+			}
+		}
+		if pv == nil {
+			t.Fatalf("%s: no preview in the permission item", r.Tool)
+		}
+		m.perm = nil
+		return pv
+	}
+	pv := preview(agent.PermissionRequest{Tool: "edit", Summary: "hello.txt", Args: map[string]any{"file_path": "hello.txt", "old_string": "hello from remote", "new_string": "hello from the page"},
+		Verdict: permission.Verdict{Category: permission.CatEdit, Reason: "edits files"}})
+	diff, _ := pv["diff"].(string)
+	if pv["path"] != "hello.txt" || pv["added"] != 1 || pv["removed"] != 1 || pv["new_file"] != false || !strings.Contains(diff, "hello from the page") || !strings.Contains(diff, "hello from remote") {
+		t.Fatalf("edit preview: %v", pv)
+	}
+	pv = preview(agent.PermissionRequest{Tool: "write_file", Summary: "new.txt", Args: map[string]any{"file_path": "new.txt", "content": "one\ntwo\n"},
+		Verdict: permission.Verdict{Category: permission.CatEdit, Reason: "edits files"}})
+	if pv["new_file"] != true || pv["added"] != 2 || !strings.Contains(pv["diff"].(string), "two") {
+		t.Fatalf("write preview: %v", pv)
+	}
+}
+
+// The thought ends where the answer starts, as on the screen: a long
+// answer after a moment's thought does not count as thinking.
+func TestReasoningEndsWhereTheAnswerStarts(t *testing.T) {
+	m, _ := rcModel(t, nil)
+	m.startTurn("Count slowly")
+	m.Update(evMsg(agent.Event{Kind: agent.EvReasoning, Text: "A long answer, slowly."}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvText, Text: "1 2 3"}))
+	time.Sleep(300 * time.Millisecond)
+	m.Update(evMsg(agent.Event{Kind: agent.EvText, Text: " 4 5 6"}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvReplyDone}))
+	n := 0
+	for _, it := range m.mirror().Items() {
+		if it.Kind != "reasoning" {
+			continue
+		}
+		n++
+		took, ok := it.Fields["took_ms"].(int64)
+		if it.Fields["done"] != true || !ok || took >= 250 {
+			t.Fatalf("reasoning: %v, want done at the answer's first words", it.Fields)
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d reasoning items", n)
+	}
+}
+
+// The machine goes to the page as the header shows it: whole percents, the
+// GPU's memory, memory in steps so an idle session sends no state, and no
+// figure that is not known.
+func TestMachineState(t *testing.T) {
+	mc := rcMachine(hwInfo{CPU: "Ryzen", Threads: 32, CPUPct: 3.86, MemUsed: 12605661184, MemTotal: 102145519616,
+		GPU: "RTX 5090", GPUPct: 0.4, GPUMemUsed: 1617952768, GPUMemTotal: 34190917632, OS: "Windows 11"})
+	if mc["cpu_load"] != 4.0 || mc["gpu_load"] != 0.0 || mc["gpu_mem_total"] != uint64(34190917632) || mc["gpu_mem_used"].(uint64)%(100<<20) != 0 {
+		t.Fatalf("machine: %v", mc)
+	}
+	a := rcMachine(hwInfo{CPU: "Ryzen", CPUPct: 2, MemUsed: 12605661184, MemTotal: 1})
+	b := rcMachine(hwInfo{CPU: "Ryzen", CPUPct: 2, MemUsed: 12605661184 + 4<<20, MemTotal: 1})
+	if a["ram_used"] != b["ram_used"] {
+		t.Fatalf("4 MiB more changes the state: %v vs %v", a["ram_used"], b["ram_used"])
+	}
+	u := rcMachine(hwInfo{CPU: "Ryzen", CPUPct: -1, GPU: "GPU", GPUPct: -1})
+	for _, k := range []string{"cpu_load", "gpu_load", "ram_used", "gpu_mem_used"} {
+		if _, ok := u[k]; ok {
+			t.Fatalf("%s sent while unknown: %v", k, u)
+		}
+	}
 }
