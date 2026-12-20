@@ -506,7 +506,7 @@ func TestBenchCardFields(t *testing.T) {
 		"Refused     1 action that needed approval",
 		"Tool errors 3",
 		"Files       5 made: index.html, README.md, css/site.css, js/motion.js and 1 more",
-		"Folder      ~/.kyro/bench/runs/2026-11-29-140512-landing-page",
+		"Folder      " + filepath.Join("~", ".kyro", "bench", "runs", "2026-11-29-140512-landing-page"), // with \ on Windows
 		"Checks      1 of 2 passed: ✓ npm run build · ✗ npm run test (1 failed)",
 		"Last run    5m 1s, 1.5M tokens · now 49s faster and 210k fewer tokens",
 	} {

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -83,10 +84,11 @@ func TestHotkeysRowsFitTheConversation(t *testing.T) {
 	m := frameScene(t, 160, 45, "/home/sam/code/notes")
 	m.cmdHotkeys()
 	keys := m.printed[len(m.printed)-1]
-	if one := ansi.Strip(keys(120)); !strings.HasPrefix(one, `  Keys  · change them in /home/sam/.kyro/keybindings.json, for example {"editor": "ctrl+e"}`+"\n") {
+	file := filepath.Join("/home/sam/.kyro", "keybindings.json") // with \ on Windows
+	if one := ansi.Strip(keys(120)); !strings.HasPrefix(one, `  Keys  · change them in `+file+`, for example {"editor": "ctrl+e"}`+"\n") {
 		t.Errorf("the title on a wide window:\n%s", one)
 	}
-	if two := strings.Split(ansi.Strip(keys(79)), "\n"); two[0] != "  Keys  · change them in /home/sam/.kyro/keybindings.json," || two[1] != `          for example {"editor": "ctrl+e"}` {
+	if two := strings.Split(ansi.Strip(keys(79)), "\n"); two[0] != "  Keys  · change them in "+file+"," || two[1] != `          for example {"editor": "ctrl+e"}` {
 		t.Errorf("the title on 79 columns:\n%s\n%s", two[0], two[1])
 	}
 
