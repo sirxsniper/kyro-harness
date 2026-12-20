@@ -35,7 +35,9 @@ func TestBenchRunFolderIsTheRunsProject(t *testing.T) {
 	if v := c.Tool("write_file", map[string]any{"file_path": filepath.Join(kh, "bench", "history.jsonl")}); v.Category != CatKyro {
 		t.Errorf("the bench history stays Kyro's own: %+v", v)
 	}
-	if v := c.Shell("rm -rf " + filepath.Join(kh, "bench", "runs")); v.Decision != Deny || v.Category != CatKyroDelete {
+	// Written with /, as the shell takes a path: Git Bash drops the \ of
+	// an unquoted Windows one.
+	if v := c.Shell("rm -rf " + filepath.ToSlash(filepath.Join(kh, "bench", "runs"))); v.Decision != Deny || v.Category != CatKyroDelete {
 		t.Errorf("deleting every run is deleting Kyro's own: %v %s", v.Decision, v.Category)
 	}
 	if v := c.Tool("write_file", map[string]any{"file_path": "KYRO.md"}); v.Category != CatKyro {
