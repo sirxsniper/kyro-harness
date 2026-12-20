@@ -3,12 +3,14 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/bg"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -216,4 +218,22 @@ func heldWork(e session.Event) string {
 		return "goal"
 	}
 	return ""
+}
+
+// copyNoticeFor is the copy notice for a copy of the session at of: when a
+// background session holds it, the notice names it, with its address and
+// how to go on in it here.
+func copyNoticeFor(of string) string {
+	if of == "" {
+		return copyNotice
+	}
+	e, ok := bg.HolderOf(of)
+	if !ok || e.Kind != bg.KindRemote || e.ID == "" {
+		return copyNotice
+	}
+	shared := ""
+	if e.Remote != nil && e.Remote.URL != "" {
+		shared = ", shared at " + e.Remote.URL
+	}
+	return fmt.Sprintf("The last session runs in the background (%s%s), so this one goes on in a copy. kyro stop %s first to go on in it here.", e.ID, shared, e.ID)
 }

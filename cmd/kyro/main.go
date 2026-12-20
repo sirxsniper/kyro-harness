@@ -19,6 +19,7 @@ import (
 	"github.com/muesli/termenv"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/bg"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
@@ -90,6 +91,14 @@ func subcommand(name string, args []string) (func() error, bool) {
 		return func() error { return runBench(args) }, true
 	case "plugin", "plugins":
 		return func() error { return runPlugin(args) }, true
+	case "ps":
+		return func() error { return runPS(args) }, true
+	case "logs":
+		return func() error { return runLogs(args) }, true
+	case "stop":
+		return func() error { return runStop(args) }, true
+	case "--kill", "-kill", "kill":
+		return func() error { return runKill(args) }, true
 	case "help", "--help", "-h":
 		return func() error { usage(); return nil }, true
 	}
@@ -103,15 +112,71 @@ type startFlags struct {
 	host                                     string // --host: user@host[:/path], the machine the tools work on
 	first                                    string // words after the flags: the screen's first message
 	cont, trust, resume, rpc                 bool
-	agents                                   int
-	goalTurns                                int // -1: the setting
+	// resumeName is the conversation --resume names (--resume X); with
+	// resume alone set, the picker opens.
+	resumeName string
+	agents     int
+	goalTurns  int // -1: the setting
+	// rc: kyro --rc (--remote-control), a session with remote control on,
+	// in the background unless foreground (--fg).
+	rc, foreground, bypass, newConv bool
+	// bgChild is the run id of the background session this process is
+	// (--bg-child, given by the starting process), bgLog its conversation.
+	bgChild, bgLog string
 	// command is a kyro command written after the flags, as in
 	// `kyro -C ~/proj sessions`; it runs in that folder instead of a task.
 	command func() error
 }
 
+// resumeValue is --resume: alone, the picker; --resume=X or --resume X, the
+// conversation X names.
+type resumeValue struct{ f *startFlags }
+
+func (r resumeValue) String() string   { return "" }
+func (r resumeValue) IsBoolFlag() bool { return true }
+func (r resumeValue) Set(v string) error {
+	r.f.resume = true
+	if v != "true" {
+		r.f.resumeName = v
+	}
+	return nil
+}
+
+// joinResume writes --resume X as --resume=X, when X is a word that does
+// not start with -, so --resume takes it as the conversation's name.
+func joinResume(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if (a == "--resume" || a == "-resume") && i+1 < len(args) && args[i+1] != "" && !strings.HasPrefix(args[i+1], "-") {
+			out = append(out, a+"="+args[i+1])
+			i++
+			continue
+		}
+		if a == "--" {
+			out = append(out, args[i:]...)
+			break
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
 func parseFlags(args []string) (*startFlags, error) {
 	f := &startFlags{}
+	for i, a := range args {
+		if a == "--kill" || a == "-kill" {
+			// kyro --kill [--timeout s]: the options before it are a start's
+			// and mean nothing to it.
+			rest := args[i+1:]
+			f.command = func() error { return runKill(rest) }
+			return f, nil
+		}
+		if a == "--" || !strings.HasPrefix(a, "-") {
+			break
+		}
+	}
+	args = joinResume(args)
 	fs := flag.NewFlagSet("kyro", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&f.mode, "mode", "", "ask, auto or bypass")
@@ -121,8 +186,17 @@ func parseFlags(args []string) (*startFlags, error) {
 	fs.BoolVar(&f.cont, "continue", false, "reopen the last session")
 	fs.BoolVar(&f.cont, "c", false, "reopen the last session")
 	fs.BoolVar(&f.trust, "trust", false, "trust this folder without asking (headless)")
-	fs.BoolVar(&f.resume, "resume", false, "pick an earlier session to reopen")
+	fs.Var(resumeValue{f}, "resume", "pick an earlier session to reopen, or name one")
 	fs.StringVar(&f.dir, "C", "", "start in this folder")
+	fs.StringVar(&f.dir, "dir", "", "start in this folder")
+	fs.BoolVar(&f.rc, "rc", false, "a session with remote control on, in the background")
+	fs.BoolVar(&f.rc, "remote-control", false, "a session with remote control on, in the background")
+	fs.BoolVar(&f.foreground, "foreground", false, "with --rc: stay in the terminal")
+	fs.BoolVar(&f.foreground, "fg", false, "with --rc: stay in the terminal")
+	fs.BoolVar(&f.bypass, "bypass", false, "--mode bypass")
+	fs.BoolVar(&f.newConv, "new", false, "a new conversation")
+	fs.StringVar(&f.bgChild, "bg-child", "", "")
+	fs.StringVar(&f.bgLog, "bg-log", "", "")
 	fs.StringVar(&f.effort, "effort", "", "reasoning level for this session, as the model offers")
 	fs.IntVar(&f.agents, "agents", -1, "the most subagents at once for this session (0 turns them off)")
 	fs.StringVar(&f.host, "host", "", "work on another machine over ssh: user@host[:/path]")
@@ -137,6 +211,17 @@ func parseFlags(args []string) (*startFlags, error) {
 		return nil, fmt.Errorf("%v (kyro help lists the options)", err)
 	}
 	switch {
+	case f.rc && fs.NArg() > 0:
+		// kyro --rc "task": the first message; an option after the words
+		// is refused, as for -p.
+		words := fs.Args()
+		for i, w := range words {
+			if strings.HasPrefix(w, "-") {
+				task := strings.Join(words[:i], " ")
+				return nil, fmt.Errorf("put the first message in quotes when options follow it: kyro --rc %q %s", task, strings.Join(words[i:], " "))
+			}
+		}
+		f.first = strings.Join(words, " ")
 	case f.prompt == "" && fs.NArg() > 0:
 		if cmd, ok := subcommand(fs.Arg(0), fs.Args()[1:]); ok {
 			f.command = cmd
@@ -155,7 +240,48 @@ func parseFlags(args []string) (*startFlags, error) {
 		}
 		f.prompt += " " + strings.Join(words, " ")
 	}
+	if err := checkStartFlags(f); err != nil {
+		return nil, err
+	}
 	return f, nil
+}
+
+// checkStartFlags refuses options that say different things.
+func checkStartFlags(f *startFlags) error {
+	if f.bypass {
+		switch m, ok := permission.ParseMode(f.mode); {
+		case f.mode == "":
+			f.mode = "bypass"
+		case ok && m != permission.Full:
+			return fmt.Errorf("--bypass and --mode %s say different things: give one.", strings.ToLower(f.mode))
+		}
+	}
+	if !f.rc {
+		if f.foreground {
+			return errors.New("--foreground goes with --rc: kyro --rc --fg runs a session with remote control on in this terminal.")
+		}
+		if f.newConv && f.cont {
+			return errors.New("Give one of --new, --continue and --resume.")
+		}
+		return nil
+	}
+	n := 0
+	for _, on := range []bool{f.newConv, f.cont, f.resume} {
+		if on {
+			n++
+		}
+	}
+	switch {
+	case n > 1:
+		return errors.New("Give one of --new, --continue and --resume.")
+	case f.prompt != "":
+		return errors.New("--remote-control runs a session of its own: leave out -p.")
+	case f.rpc:
+		return errors.New("--remote-control runs a session of its own: leave out --rpc.")
+	case f.resume && f.resumeName == "" && f.bgChild == "":
+		return errors.New("Name the conversation: kyro --rc --resume <n, id or name>. kyro sessions lists them.")
+	}
+	return nil
 }
 
 func exit(err error) {
@@ -249,7 +375,8 @@ Usage:
   kyro -p "task"          run one task without the screen and print the result
   kyro --continue, -c     reopen the last session in this folder
   kyro --resume           pick an earlier session in this folder
-  kyro -C <folder>        start in another folder
+  kyro --resume <n|id|name>  open that session (kyro sessions lists them)
+  kyro -C <folder>, --dir <folder>  start in another folder
   kyro --trust            trust this folder without asking (for -p in a new folder)
   kyro --effort <level>   reasoning level for this session: default, or one the model offers
   kyro --agents <n>       the most subagents at once for this session (0 turns them off)
@@ -260,6 +387,13 @@ Usage:
   kyro -p "task" --output stream-json   its events as JSON lines while it runs
   kyro --rpc                     JSON commands on stdin, events on stdout (for editors)
   kyro sessions           list the sessions in this folder
+  kyro --rc [--bypass] ["task"]  a session with remote control on, in the background
+                          (goes on with the folder's last remote conversation, in the same chat;
+                          --new, --continue or --resume <n|id|name> picks another; --fg stays here)
+  kyro ps                 the sessions running in the background (--all: every Kyro Code)
+  kyro logs <id>          what a background session did (-f follows it)
+  kyro stop <id|all>      end a background session: it says bye to the console, saved
+  kyro --kill             end every other Kyro Code process (never the engine)
   kyro --mode auto|bypass start in it (bypass: commands and edits run unasked)
   kyro --model name       use another model (provider/model or model)
   kyro --sub-model name   the model subagents run on, for this run (provider/model or model)
@@ -278,7 +412,7 @@ shift+tab to switch Ask, Auto and Bypass, esc to stop, esc twice to go back.
 `)
 }
 
-func run() error {
+func run() (err error) {
 	f, err := parseFlags(os.Args[1:])
 	if err != nil {
 		return err
@@ -286,7 +420,6 @@ func run() error {
 	mode, modelFlag, prompt, cont, trust, resume, dir, effort, agents, output :=
 		&f.mode, &f.model, &f.prompt, &f.cont, &f.trust, &f.resume, &f.dir, &f.effort, &f.agents, &f.output
 	rpcMode := &f.rpc
-	headless := *prompt != "" || *rpcMode // no screen: trust settled up front, the model connected first
 	if *dir != "" {
 		if err := os.Chdir(*dir); err != nil {
 			return fmt.Errorf("cannot start in %s: %v", *dir, err)
@@ -295,6 +428,46 @@ func run() error {
 	if f.command != nil {
 		return f.command()
 	}
+	// kyro --rc: the session runs in the background; this process settles
+	// everything it may ask, starts it and gives the terminal back.
+	if f.rc && f.bgChild == "" && !f.foreground {
+		return runRemoteStart(f)
+	}
+	// A session without a screen: a background one (the child kyro --rc
+	// started), or kyro --rc --fg in this terminal.
+	rcHeadless := f.bgChild != "" || f.rc && f.foreground
+	var plan *rcPlan
+	runID := f.bgChild
+	if f.bgChild != "" {
+		bg.IgnoreHangups() // a hang-up is never its end; SIGTERM is a stop request
+		if b, err := os.ReadFile(filepath.Join(bg.RunFolder(runID), "first.txt")); err == nil {
+			f.first = string(b)
+			os.Remove(filepath.Join(bg.RunFolder(runID), "first.txt"))
+		}
+		defer func() {
+			if err != nil {
+				// The starting process prints why from this.
+				bg.WriteEnded(runID, bg.Ended{Why: err.Error(), By: "error", At: time.Now(), Exit: 1, Conversation: f.bgLog})
+			}
+		}()
+	} else if rcHeadless {
+		if plan, err = prepareRemote(f); err != nil {
+			return err
+		}
+		if plan.already != nil {
+			return printAlready(os.Stdout, plan, f)
+		}
+		if err = plan.makeNew(); err != nil {
+			return err
+		}
+		runID = plan.runID
+		bg.Sweep()
+		os.MkdirAll(bg.RunFolder(runID), 0o700)
+		os.Remove(filepath.Join(bg.RunFolder(runID), "ended.json"))
+		os.Remove(filepath.Join(bg.RunFolder(runID), "stop.json"))
+		f.mode = plan.mode.String()
+	}
+	headless := *prompt != "" || *rpcMode || rcHeadless // no screen: trust settled up front, the model connected first
 
 	root, err := os.Getwd()
 	if err != nil {
@@ -441,12 +614,48 @@ func run() error {
 	var log *session.Log
 	var resumed []provider.Message
 	startNotice, copyOf := "", ""
-	if *cont {
+	switch {
+	case rcHeadless:
+		// The conversation the start chose: never a copy, never one open
+		// elsewhere.
+		path := f.bgLog
+		if plan != nil {
+			path = plan.log
+		}
+		if path == "" || path == "new" {
+			return errors.New("no conversation was given to the background session")
+		}
+		if msgs, _ := session.Load(path); len(msgs) > 0 {
+			resumed = msgs
+		}
+		if log, err = session.Append(path); err != nil {
+			if errors.Is(err, session.ErrInUse) {
+				return errors.New("this conversation is open in another Kyro Code: close it there, or kyro --rc --new for a fresh conversation")
+			}
+			return err
+		}
+	case f.resumeName != "":
+		// kyro --resume <n|id|name>: that conversation, as /resume opens it.
+		info, err := session.Find(sessDir, f.resumeName)
+		if err != nil {
+			return err
+		}
+		resumed, _ = session.Load(info.Path)
+		if log, err = session.Append(info.Path); err != nil {
+			if errors.Is(err, session.ErrInUse) {
+				return fmt.Errorf("“%s” is open in another Kyro window: close it there first, or kyro -c goes on in a copy", info.Title)
+			}
+			return err
+		}
+	case *cont:
 		o, err := openLast(sessDir)
 		if err != nil {
 			return err
 		}
 		log, resumed, copyOf, startNotice = o.log, o.resumed, o.copyOf, o.notice
+		if startNotice == copyNotice {
+			startNotice = copyNoticeFor(copyOf)
+		}
 		if startNotice != "" && headless {
 			fmt.Fprintln(os.Stderr, "  · "+startNotice)
 		}
@@ -465,6 +674,35 @@ func run() error {
 	defer func() { cur.Close() }()
 	defer tools.StopAllJobs()
 	defer lsp.StopAll()
+
+	// This process in the registry of Kyro Code processes, so kyro ps,
+	// kyro --rc and kyro --kill know what runs and where.
+	entry := bg.Entry{Kind: bg.KindScreen, Folder: root, Host: f.host, State: bg.StateIdle,
+		Conversation: bg.Conversation{Log: absPath(log.Path)}}
+	switch {
+	case rcHeadless:
+		entry.Kind, entry.ID, entry.Foreground, entry.State = bg.KindRemote, runID, f.foreground, bg.StateStarting
+		if bg.ConsoleHidden() {
+			entry.Console = "hidden"
+		}
+		if os.Getenv("KYRO_BG_JOB") == "inside" {
+			entry.Job = "inside"
+		}
+	case *rpcMode:
+		entry.Kind = bg.KindRPC
+	case headless:
+		entry.Kind = bg.KindTask
+	}
+	reg, _ := bg.Register(entry, version.Version)
+	defer reg.Close()
+	if rcHeadless && f.bgChild != "" {
+		// A start that fails from here says why in the entry too.
+		defer func() {
+			if err != nil {
+				reg.Set(func(e *bg.Entry) { e.State, e.Error = bg.StateError, err.Error() })
+			}
+		}()
+	}
 
 	webClient := web.New(web.Options{ExaKey: config.GetKey(s.ExaKeyName, "EXA_API_KEY")})
 	cfg := agent.Config{
@@ -520,7 +758,7 @@ func run() error {
 		cfg.Vision, cfg.Subagent, _, _ = helperModels(s, subs, main)
 		return runRPC(cfg, customAgents, resumed, func() (*session.Log, error) { return session.New(sessDir) }, os.Stdin, os.Stdout)
 	}
-	if headless {
+	if headless && !rcHeadless {
 		cfg.Vision, cfg.Subagent, _, _ = helperModels(s, subs, main)
 		if *output == "stream-json" {
 			return runStreamJSON(cfg, *prompt, resumed, customAgents, os.Stdout)
@@ -528,6 +766,10 @@ func run() error {
 		return runHeadless(cfg, *prompt, resumed, *output == "json", customAgents)
 	}
 
+	if rcHeadless {
+		cfg.Vision, cfg.Subagent, _, _ = helperModels(s, subs, main)
+		cfg.Headless = false // the page answers its questions
+	}
 	bridge := tui.NewBridge()
 	cfg.Wakes = true // the screen wakes Kyro when background work ends
 	a := agent.New(cfg, bridge)
@@ -556,16 +798,14 @@ func run() error {
 			cur.Event("closed", c)
 		}
 	}()
-	// The screen quits on a hang-up; the ones after it must not stop the
-	// calls above.
-	catchHangups()
-	return tui.Run(bridge, tui.Options{
+	opts := tui.Options{
 		ResumeNote: resumeNote, ResumeSuggest: resumeSuggest,
 		FullWindow: s.Screen != "classic",
 		Agent:      a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
 		NotesName: notesName, MemoryCount: len(memory), MemDir: memDir, MCPCount: 1, Ext: ex, FirstMessage: f.first,
 		Untrusted: !trusted, NeedsModel: needsModel, Locals: locals, Resumed: resumed != nil, StartNotice: startNotice,
-		OpenResume: *resume, UpdateCheck: updateCheck(newUpdater(s)), AgentsFlag: *agents >= 0,
+		OpenResume: *resume && f.resumeName == "", UpdateCheck: updateCheck(newUpdater(s)), AgentsFlag: *agents >= 0,
+		Registry: reg,
 		OnTrust: func() (tui.TrustResult, error) {
 			if err := config.Trust(root); err != nil {
 				return tui.TrustResult{}, err
@@ -668,7 +908,25 @@ func run() error {
 			s.Save()
 		},
 		SaveMode: func(m permission.Mode) { saveMode(s, m) },
-	})
+	}
+	if rcHeadless {
+		return runHeadlessRemote(bridge, opts, f, runID, plan)
+	}
+	// The screen quits on a hang-up; the ones after it must not stop the
+	// calls above.
+	catchHangups()
+	return tui.Run(bridge, opts)
+}
+
+// absPath is path made absolute, as the registry keeps it.
+func absPath(path string) string {
+	if path == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		return filepath.Clean(abs)
+	}
+	return path
 }
 
 // headlessConnectError is why a run without the screen has no model, in

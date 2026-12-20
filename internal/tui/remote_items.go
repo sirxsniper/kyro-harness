@@ -634,6 +634,14 @@ func (m *model) rcReset(reason string) {
 		items = append(items, remote.Item{ID: mr.NewID("h"), Kind: "history", Fields: h})
 	}
 	mr.Reset(reason, items...)
+	// The conversation changed (/new, /resume, /fork): while remote
+	// control is on it keeps the chat, which the new conversation's log
+	// records, so it comes back to this chat when it is opened again.
+	if m.rcOn() {
+		m.rc.recorded = ""
+		m.rcRecord()
+	}
+	m.regSync(true)
 }
 
 // rcHistory is the conversation in brief: each turn's message and replies.

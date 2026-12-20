@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/sirxsniper/kyro-harness/internal/flock"
 )
 
 // A session file is locked while a Kyro writes to it, so a second Kyro
@@ -45,7 +47,7 @@ func takeLock(path string) (*fileLock, error) {
 	if err != nil {
 		return nil, nil
 	}
-	ok, err := lockFile(f)
+	ok, err := flock.Lock(f)
 	switch {
 	case !ok:
 		f.Close()
@@ -69,7 +71,35 @@ func (l *fileLock) release() {
 	if l.n--; l.n > 0 {
 		return
 	}
-	unlockFile(l.f)
+	flock.Unlock(l.f)
 	l.f.Close()
 	delete(locks.held, l.key)
+}
+
+// InUse reports whether another Kyro Code has the session at path open
+// now: its lock is taken and given back at once. A session this process
+// has open counts too. A file that cannot be opened or locked is not in use.
+func InUse(path string) bool {
+	key := path
+	if abs, err := filepath.Abs(path); err == nil {
+		key = abs
+	}
+	locks.Lock()
+	defer locks.Unlock()
+	if locks.held[key] != nil {
+		return true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	ok, err := flock.Lock(f)
+	if !ok {
+		return true
+	}
+	if err == nil {
+		flock.Unlock(f)
+	}
+	return false
 }

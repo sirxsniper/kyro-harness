@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sirxsniper/kyro-harness/internal/bg"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/signin"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -283,12 +284,39 @@ func runUpdate() error {
 		tui.Say("ok", "Kyro "+version.Version+" is the latest version.")
 		return nil
 	}
+	// While it replaces the program, kyro --kill leaves it alone.
+	reg, _ := bg.Register(bg.Entry{Kind: bg.KindUpdate, State: bg.StateWorking}, version.Version)
+	defer reg.Close()
 	if err := installRelease(ctx, rel, func(s string) { tui.Say("", s) }); err != nil {
 		return err
 	}
 	noteUpdate(rel.Tag, true)
 	tui.Say("ok", "Updated to "+rel.Tag+". Start kyro again to use it.")
+	if line := stillRunning(rel.Tag); line != "" {
+		tui.Say("dim", line)
+	}
 	return nil
+}
+
+// stillRunning says how many background sessions still run an older
+// version after an update to tag ("" for none).
+func stillRunning(tag string) string {
+	sessions, _ := bg.Clean()
+	n := 0
+	old := ""
+	for _, e := range sessions {
+		if e.Version != tag {
+			n++
+			old = e.Version
+		}
+	}
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return fmt.Sprintf("1 background session still runs %s: kyro stop all, then start it again to use %s.", old, tag)
+	}
+	return fmt.Sprintf("%d background sessions still run older versions: kyro stop all, then start them again to use %s.", n, tag)
 }
 
 // Kyro looks for a newer release at start, when the last look is over an
@@ -559,11 +587,31 @@ func runSessions() error {
 		return nil
 	}
 	tui.Say("title", fmt.Sprintf("%d sessions in this folder", len(list)))
-	for i, si := range list {
-		fmt.Printf("  %2d  %-17s %-50s %s\n", i+1, si.Started.Format("Mon 2 Jan 15:04"), si.Title, tui.Dim(fmt.Sprintf("%d turns", si.Turns)))
+	last := ""
+	if l, ok := bg.ReadLast(root); ok {
+		last = absPath(l.Log)
 	}
-	fmt.Println("\n  " + tui.Dim("kyro --continue reopens the newest · kyro --resume picks one"))
+	for i, si := range list {
+		fmt.Println(sessionRow(i+1, si, absPath(si.Path) == last && last != "", session.InUse(si.Path)))
+	}
+	fmt.Println("\n  " + tui.Dim("kyro --continue reopens the newest · kyro --resume <n, id or name> opens one · kyro --rc goes on with ⌁ in the same chat"))
 	return nil
+}
+
+// sessionRow is one row of kyro sessions: its number, when it started, its
+// title, its turns and the short id (kyro --resume takes either), ⌁ on the
+// folder's last remote conversation, and "open" while another Kyro Code
+// holds it.
+func sessionRow(n int, si session.Info, remoteLast, open bool) string {
+	mark := " "
+	if remoteLast {
+		mark = "⌁"
+	}
+	tail := fmt.Sprintf("%d turns · %s", si.Turns, session.ShortID(session.RemoteID(si.Path)))
+	if open {
+		tail += " · open"
+	}
+	return fmt.Sprintf("  %2d %s %-17s %-50s %s", n, mark, si.Started.Format("Mon 2 Jan 15:04"), si.Title, tui.Dim(tail))
 }
 
 func runDoctor() error {
@@ -582,6 +630,9 @@ func runDoctor() error {
 	if !config.Exists() {
 		tui.Say("warn", "Not set up yet: run kyro setup")
 		return nil
+	}
+	if sessions, _ := bg.Clean(); len(sessions) > 0 {
+		tui.Say("ok", plural(len(sessions), "background session")+" run: kyro ps")
 	}
 	s, err := config.Load()
 	if err != nil {
@@ -749,6 +800,13 @@ func runUninstall(args []string) error {
 			return tui.ErrCancelled
 		}
 		all = all || i == 1
+	}
+	// The background sessions say bye to the console first; kyro --kill
+	// leaves this one alone while it removes the program.
+	reg, _ := bg.Register(bg.Entry{Kind: bg.KindUpdate, State: bg.StateWorking}, version.Version)
+	defer reg.Close()
+	if line := stopBackground("", "kyro uninstall"); line != "" {
+		tui.Say("dim", line)
 	}
 	self, _ := os.Executable()
 	if r, err := filepath.EvalSymlinks(self); err == nil {

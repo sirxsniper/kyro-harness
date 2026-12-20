@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"os/signal"
 	"strings"
 	"sync"
 
@@ -253,7 +251,7 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 		a.LoadMessages(resumed)
 		a.Resume()
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := stopContext()
 	defer stop()
 	if cfg.Ext != nil {
 		cfg.Ext.MCP.WaitAll(ctx)
@@ -341,12 +339,38 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 	ui.send(map[string]any{"type": "ready", "model": a.Stats().Model, "messages": len(resumed)})
 	in := bufio.NewScanner(stdin)
 	in.Buffer(make([]byte, 1<<20), 16<<20)
-	for in.Scan() {
+	// The commands are read beside the loop, so a stop request (kyro
+	// --kill: SIGTERM, or the stop event on Windows) ends it while it waits.
+	stopped, stopListen := stopContext()
+	defer stopListen()
+	lines := make(chan []byte)
+	quit := make(chan struct{})
+	defer close(quit)
+	go func() {
+		defer close(lines)
+		for in.Scan() {
+			select {
+			case lines <- append([]byte(nil), in.Bytes()...):
+			case <-quit:
+				return
+			}
+		}
+	}()
+	for {
+		var line []byte
+		var ok bool
+		select {
+		case line, ok = <-lines:
+		case <-stopped.Done():
+		}
+		if !ok {
+			break
+		}
 		var c struct {
 			Type, Text, ID, Focus string
 			Allow                 bool
 		}
-		if err := json.Unmarshal(in.Bytes(), &c); err != nil {
+		if err := json.Unmarshal(line, &c); err != nil {
 			ui.send(map[string]any{"type": "error", "error": "not a JSON command: " + err.Error()})
 			continue
 		}
@@ -441,6 +465,9 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 	mu.Unlock()
 	if d != nil {
 		<-d
+	}
+	if stopped.Err() != nil {
+		return nil // asked to stop: the turn was stopped and the session saved
 	}
 	return in.Err()
 }

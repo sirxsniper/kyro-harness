@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,9 +16,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/bg"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
+	"github.com/sirxsniper/kyro-harness/internal/session"
 	"github.com/sirxsniper/kyro-harness/internal/signin"
 	"github.com/sirxsniper/kyro-harness/internal/version"
 )
@@ -40,14 +41,20 @@ type rcState struct {
 	server  string         // the server whose sign-in it uses
 	base    string         // and its address
 	status  remote.Status
-	gen     int      // the link's number: news of an earlier link that is still ending is not its
-	session string   // the remote's session id: the same URL each time for this session
-	shownAt string   // the address last shown with its QR code
-	ticking bool     // its state timer runs
-	logFile *os.File // remote.log
-	files   rcFiles  // the project's files, for the page's @ list
-	histMu  sync.Mutex
-	hist    []string // the messages sent, for the page's recall (read off the screen's loop)
+	gen     int    // the link's number: news of an earlier link that is still ending is not its
+	session string // the remote's session id: the same URL each time for this conversation
+	// sessionFor is the log path session was made from: another log (after
+	// /new or /resume while off) makes it again.
+	sessionFor string
+	linkID     string         // the session id the running link was started with
+	lock       *bg.RemoteLock // that id's lock, held while the link runs (nil: none)
+	recorded   string         // the remote id and address last recorded in the conversation's log
+	shownAt    string         // the address last shown with its QR code
+	ticking    bool           // its state timer runs
+	logFile    *os.File       // remote.log
+	files      rcFiles        // the project's files, for the page's @ list
+	histMu     sync.Mutex
+	hist       []string // the messages sent, for the page's recall (read off the screen's loop)
 
 	cover int // > 0 while the screen prints what an item already shows
 
@@ -102,15 +109,22 @@ func (m *model) cmdRemote(args string) tea.Cmd {
 	return m.say("Use /remote-control to turn it on, /remote-control off, or /remote-control status.", "warn")
 }
 
-// rcServer is the Kyro console server remote control uses: the one the
-// model runs on when it is signed in, else the first one signed in. why is
-// what to say when there is none.
+// rcServer is the Kyro console server remote control uses (RemoteServer
+// for the model in use).
 func (m *model) rcServer() (p config.Provider, why string) {
-	if m.o.Settings == nil {
+	return RemoteServer(m.o.Settings, m.a.Model().Provider)
+}
+
+// RemoteServer is the Kyro console server remote control uses: the one the
+// model runs on (current) when it is signed in, else the first one signed
+// in. why is what to say when there is none. kyro --rc picks with it too,
+// so both paths use the same console.
+func RemoteServer(s *config.Settings, current string) (p config.Provider, why string) {
+	if s == nil {
 		return p, remoteNoConsole
 	}
 	var kyro []config.Provider
-	for _, sp := range m.o.Settings.Providers {
+	for _, sp := range s.Providers {
 		if sp.Preset == kyroPreset {
 			kyro = append(kyro, sp)
 		}
@@ -118,9 +132,8 @@ func (m *model) rcServer() (p config.Provider, why string) {
 	if len(kyro) == 0 {
 		return p, remoteNoConsole
 	}
-	cur := m.a.Model().Provider
 	for _, sp := range kyro {
-		if sp.Name == cur && signin.SignedIn(sp.Name) {
+		if sp.Name == current && signin.SignedIn(sp.Name) {
 			return sp, ""
 		}
 	}
@@ -156,33 +169,65 @@ func (t rcTokens) Fatal(err error) bool {
 		errors.As(err, &oe) && (oe.Code == "invalid_grant" || oe.Code == "invalid_client")
 }
 
-// rcSessionID is this session's remote id: made from its log's path, so a
-// session reopened later gets the same address; a session without a log
-// gets one of its own for this run.
+// rcSessionID is the remote id of the conversation open now: the one it
+// was last shown under (its log's remote record), else one made from its
+// log's path, so a conversation reopened later, here or in a background
+// session, gets the same address. It is worked out again when the
+// conversation is another one than it was made for (after /new or /resume
+// while remote control was off). A session without a log gets one of its
+// own for this run.
 func (m *model) rcSessionID() string {
-	if m.rc.session != "" {
+	p := m.a.LogPath()
+	if p == "" {
+		if m.rc.session == "" || m.rc.sessionFor != "" {
+			var b [12]byte
+			rand.Read(b[:])
+			m.rc.session, m.rc.sessionFor = "kyro-"+hex.EncodeToString(b[:]), ""
+		}
 		return m.rc.session
 	}
-	if p := m.a.LogPath(); p != "" {
-		if abs, err := filepath.Abs(p); err == nil {
-			p = abs
-		}
-		sum := sha256.Sum256([]byte("remote:" + filepath.Clean(p)))
-		m.rc.session = "kyro-" + hex.EncodeToString(sum[:12])
-	} else {
-		var b [12]byte
-		rand.Read(b[:])
-		m.rc.session = "kyro-" + hex.EncodeToString(b[:])
+	if abs, err := filepath.Abs(p); err == nil {
+		p = filepath.Clean(abs)
+	}
+	if m.rc.session == "" || m.rc.sessionFor != p {
+		m.rc.session, m.rc.sessionFor = session.RemoteID(p), p
 	}
 	return m.rc.session
+}
+
+// RemoteInUse is what remote control says when another Kyro Code holds
+// the chat of remote id id: who holds it, then here, what to do.
+func RemoteInUse(id, here string) string {
+	e, ok := bg.Holder(id)
+	if !ok {
+		return "This conversation's chat is in use by another Kyro Code. " + here
+	}
+	who := fmt.Sprintf("Kyro Code PID %d", e.PID)
+	if e.ID != "" && e.Kind == bg.KindRemote {
+		who = fmt.Sprintf("the background session %s (PID %d)", e.ID, e.PID)
+	}
+	return "This conversation's chat is in use by " + who + ", which went on to another conversation in it with /new. " + here
 }
 
 // rcStart turns remote control on.
 func (m *model) rcStart() tea.Cmd {
 	p, why := m.rcServer()
 	if why != "" {
+		if m.o.Headless {
+			return m.hlEnd(why, "refused", 1)
+		}
 		return m.say(why, "warn")
 	}
+	id := m.rcSessionID()
+	// Only one process sends a remote id at once.
+	lock, free, _ := bg.LockRemote(id)
+	if !free {
+		if m.o.Headless {
+			return m.hlEnd(RemoteInUse(id, "End remote control there first, or --new here."), "refused", 1)
+		}
+		return m.say(RemoteInUse(id, "End remote control there first, or use /rc there."), "warn")
+	}
+	m.rc.lock, m.rc.linkID = lock, id
 	s := signin.For(p.Name)
 	b := m.bridge
 	m.rc.gen++
@@ -205,7 +250,7 @@ func (m *model) rcStart() tea.Cmd {
 	}
 	cfg := remote.Config{
 		Base:      p.BaseURL,
-		Hello:     remote.Hello{Session: m.rcSessionID(), Title: m.rcTitle(), Folder: folder, Host: host, Version: m.o.Version},
+		Hello:     remote.Hello{Session: id, Title: m.rcTitle(), Folder: folder, Host: host, Version: m.o.Version},
 		Tokens:    rcTokens{s: s, base: p.BaseURL},
 		Transport: provider.Transport(),
 		UserAgent: provider.UserAgent(version.Version, runtime.GOOS),
@@ -226,6 +271,7 @@ func (m *model) rcStart() tea.Cmd {
 	m.rcState(true)
 	m.rc.link = remote.Start(cfg)
 	m.statusAt = time.Time{}
+	m.regSync(true)
 	return tea.Batch(m.rcSay("Remote control: connecting to "+signin.Console(p.BaseURL)+" with "+p.Name+"'s Kyro sign-in…", "info"), m.rcTickOn(), m.rcModelsRefresh())
 }
 
@@ -233,6 +279,7 @@ func (m *model) rcStart() tea.Cmd {
 func (m *model) rcStop(why, line string) tea.Cmd {
 	l := m.rc.link
 	m.rc.link = nil
+	rcUnlockWhenDone(l, m.rcLetGo())
 	agent.SetMirrored(false)
 	m.rc.status = remote.Status{State: remote.Ended, EndedBy: why}
 	m.statusAt = time.Time{}
@@ -241,6 +288,7 @@ func (m *model) rcStop(why, line string) tea.Cmd {
 	if line != "" {
 		say = m.rcSay(line, "info")
 	}
+	m.regSync(true)
 	return tea.Batch(say, func() tea.Msg {
 		if l != nil {
 			l.Stop(why)
@@ -249,12 +297,37 @@ func (m *model) rcStop(why, line string) tea.Cmd {
 	})
 }
 
+// rcLetGo hands back the running link's lock, for the caller to give back
+// once the link has ended, and forgets the link's id.
+func (m *model) rcLetGo() *bg.RemoteLock {
+	lock := m.rc.lock
+	m.rc.lock, m.rc.linkID, m.rc.recorded = nil, "", ""
+	return lock
+}
+
+// rcUnlockWhenDone gives lock back once link l has ended.
+func rcUnlockWhenDone(l *remote.Link, lock *bg.RemoteLock) {
+	if lock == nil {
+		return
+	}
+	if l == nil {
+		bg.UnlockRemote(lock)
+		return
+	}
+	go func() {
+		<-l.Done()
+		bg.UnlockRemote(lock)
+	}()
+}
+
 // rcQuit ends remote control as Kyro closes: bye, up to two seconds.
 func (m *model) rcQuit() {
+	lock := m.rcLetGo()
 	if l := m.rc.link; l != nil {
 		m.rc.link = nil
 		l.Stop("quit")
 	}
+	bg.UnlockRemote(lock)
 	if m.rc.logFile != nil {
 		m.rc.logFile.Close()
 	}
@@ -269,10 +342,12 @@ func (m *model) rcSignedOut(server string) *remote.Link {
 	}
 	l := m.rc.link
 	m.rc.link = nil
+	rcUnlockWhenDone(l, m.rcLetGo())
 	agent.SetMirrored(false)
 	m.rc.status = remote.Status{State: remote.Ended, EndedBy: "signed_out"}
 	m.statusAt = time.Time{}
 	m.rcPromptsOff()
+	m.regSync(true)
 	return l
 }
 
@@ -285,16 +360,22 @@ func (m *model) rcOnStatus(s remote.Status) tea.Cmd {
 	}
 	m.rc.status = s
 	m.statusAt = time.Time{}
+	m.hlStatus(s)
 	switch s.State {
 	case remote.Connected:
+		m.rcRecord()
+		m.regSync(true)
 		if s.URL != "" && s.URL != m.rc.shownAt {
 			m.rc.shownAt = s.URL
-			return m.rcShow(false)
+			return tea.Batch(m.rcShow(false), m.hlConnected())
 		}
 	case remote.Ended:
+		l := m.rc.link
 		m.rc.link = nil
+		rcUnlockWhenDone(l, m.rcLetGo())
 		agent.SetMirrored(false)
 		m.rcPromptsOff()
+		m.regSync(true)
 		level, why := "warn", s.Why
 		switch {
 		case why == "" && s.EndedBy == "off":
@@ -302,9 +383,40 @@ func (m *model) rcOnStatus(s remote.Status) tea.Cmd {
 		case why == "":
 			why = "Remote control ended."
 		}
+		if m.o.Headless {
+			// Nothing can reach a session without a screen any more: it
+			// ends too.
+			return tea.Batch(m.rcSay(why, level), m.hlEnd(why, s.EndedBy, 0))
+		}
 		return m.rcSay(why, level)
 	}
 	return nil
+}
+
+// rcRecord keeps where the conversation is shown: a remote record in its
+// log (when it is not the last one there), so it goes back to this chat
+// when it is opened again, and the folder's last remote conversation, so
+// kyro --rc here goes on with it.
+func (m *model) rcRecord() {
+	id, url := m.rc.linkID, m.rc.status.URL
+	p := m.a.LogPath()
+	if id == "" || p == "" {
+		return
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = filepath.Clean(abs)
+	}
+	key := p + "\x00" + id + "\x00" + url
+	if m.rc.recorded == key {
+		return
+	}
+	m.rc.recorded = key
+	if last, lurl, ok := session.LastRemote(p); !ok || last != id || url != "" && lurl != url {
+		session.AddEvent(p, "remote", map[string]string{"session": id, "url": url})
+	}
+	// The conversation now open is the one this id stands for here.
+	m.rc.session, m.rc.sessionFor = id, p
+	bg.WriteLast(m.o.Root, bg.Last{Log: p, Session: id, URL: url})
 }
 
 // rcShow prints the page's address and its QR code; again: asked for by

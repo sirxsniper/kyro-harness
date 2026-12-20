@@ -68,6 +68,9 @@ func versionAtLeast(v string, major, minor int) bool {
 // Kyro draws: while the screen is up, through the renderer between two of
 // its frames, so it never lands inside one. A variable so tests can see it.
 var termWrite = func(s string) {
+	if headlessOn.Load() {
+		return // no terminal: the bell, OSC 52 and the clear never reach output.log
+	}
 	if p := screenProgram.Load(); p != nil {
 		p.Raw(s)
 		return
@@ -105,6 +108,9 @@ type sigState struct {
 // signals is what Kyro tells the terminal itself after each update: the
 // window title and the progress, each only when it changes.
 func (m *model) signals() tea.Cmd {
+	if m.o.Headless {
+		return nil
+	}
 	caps := signalCaps()
 	if !caps.title && !caps.progress {
 		return nil

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
 	"strings"
 	"sync"
 
@@ -116,7 +115,7 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		a.LoadMessages(resumed)
 		a.Resume()
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := stopContext()
 	defer stop()
 	if cfg.Ext != nil {
 		for _, n := range cfg.Ext.Plugins.TakeNotices() {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sirxsniper/kyro-harness/internal/bg"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/signin"
@@ -225,6 +226,11 @@ func runLogout(args []string) error {
 		tui.Say("dim", name+" is not signed in on this computer.")
 		return nil
 	}
+	// Background sessions on this console say bye while the sign-in still
+	// works.
+	if line := stopBackground(name, "kyro logout"); line != "" {
+		tui.Say("dim", line)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := signin.For(name).SignOut(ctx); err != nil {
@@ -238,4 +244,35 @@ func runLogout(args []string) error {
 	}
 	tui.Say("ok", "Signed out of "+name+". kyro login signs in again.")
 	return nil
+}
+
+// stopBackground asks the background sessions to stop and waits for them:
+// those on server's console, or all with server "". It says what it ended
+// ("" for none).
+func stopBackground(server, by string) string {
+	sessions, _ := bg.Clean()
+	var targets []bg.Target
+	var ids []string
+	for _, e := range sessions {
+		if server != "" && (e.Remote == nil || e.Remote.Server != server) {
+			continue
+		}
+		if t, err := provedTarget(e); err == nil {
+			targets = append(targets, t)
+			ids = append(ids, e.ID)
+		}
+	}
+	if len(targets) == 0 {
+		return ""
+	}
+	bg.Stop(targets, bg.StopOptions{Timeout: 10 * time.Second, By: by})
+	what := "Signing out ends"
+	if server == "" {
+		what = "Removing Kyro Code ends"
+	}
+	it := "it says"
+	if len(ids) > 1 {
+		it = "they say"
+	}
+	return fmt.Sprintf("%s %s (%s); %s bye to the console first.", what, plural(len(ids), "background session"), strings.Join(ids, ", "), it)
 }

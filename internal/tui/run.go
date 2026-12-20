@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"sync/atomic"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"golang.org/x/term"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/bg"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -67,6 +69,12 @@ func (b *Bridge) Ask(ctx context.Context, q tools.Question) (string, error) {
 	}
 }
 
+// screenStopMsg is a stop request from kyro --kill in another window.
+type screenStopMsg struct{}
+
+// endedByKill is the screen's line when kyro --kill ended it.
+const endedByKill = "Ended by kyro --kill from another window."
+
 // Run shows the screen until the user quits. The agent in o must have been
 // created with the same bridge as its UI.
 func Run(b *Bridge, o Options) error {
@@ -80,6 +88,14 @@ func Run(b *Bridge, o Options) error {
 	}
 	p := tea.NewProgram(m, opts...)
 	b.p = p
+	// kyro --kill from another window asks the screen to stop: it quits as
+	// /exit does, saved, and its goodbye says why.
+	var stopAsked atomic.Bool
+	stopListen := bg.ListenStop(func() {
+		stopAsked.Store(true)
+		b.send(screenStopMsg{})
+	})
+	defer stopListen()
 	done := make(chan struct{})
 	go func() {
 		for {
@@ -119,6 +135,9 @@ func Run(b *Bridge, o Options) error {
 	m.rcQuit() // bye to the console, up to two seconds
 	m.endBench()
 	if err == nil {
+		if stopAsked.Load() {
+			fmt.Println("  " + sDim.Render(endedByKill))
+		}
 		// The terminal gets a line to find the session again, in both
 		// layouts.
 		fmt.Println(goodbye(m))

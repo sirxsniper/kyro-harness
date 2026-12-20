@@ -50,6 +50,8 @@ type Mirror struct {
 	seen    *seenIDs          // the commands run in this session, over every link
 	now     func() time.Time
 	turn    int // the turn being made: its items carry it as their turn field (0: none)
+	// watch are told of every item added or changed (Observe).
+	watch []func(Item)
 }
 
 // queue is what a link has not taken yet.
@@ -99,10 +101,44 @@ func (m *Mirror) newID(prefix string) string {
 // from prefix, and returns the id.
 func (m *Mirror) Add(prefix, kind, parent string, f Fields) string {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	id := m.newID(prefix)
 	m.put(id, kind, parent, f)
+	it, watch := m.watched(id)
+	m.mu.Unlock()
+	tell(watch, it)
 	return id
+}
+
+// Observe has f told of every item added, put or updated from now on,
+// with its fields as they then stand (text appended is seen at the item's
+// next update). f is called on the goroutine that made the change, after
+// it, and must not change the mirror. A background session writes its
+// session.log from it: what the page gets and never more.
+func (m *Mirror) Observe(f func(Item)) {
+	m.mu.Lock()
+	m.watch = append(m.watch, f)
+	m.mu.Unlock()
+}
+
+// watched is a copy of item id for the observers, and the observers (nil
+// when none watch or the item is gone).
+func (m *Mirror) watched(id string) (Item, []func(Item)) {
+	if len(m.watch) == 0 {
+		return Item{}, nil
+	}
+	it := m.byID[id]
+	if it == nil {
+		return Item{}, nil
+	}
+	c := *it
+	c.Fields = copyFields(it.Fields)
+	return c, append([]func(Item){}, m.watch...)
+}
+
+func tell(watch []func(Item), it Item) {
+	for _, f := range watch {
+		f(it)
+	}
 }
 
 // SetTurn makes n the turn the items added or put from now belong to: each
@@ -117,8 +153,10 @@ func (m *Mirror) SetTurn(n int) {
 // Put adds the item id, or replaces it where it stands.
 func (m *Mirror) Put(id, kind, parent string, f Fields) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.put(id, kind, parent, f)
+	it, watch := m.watched(id)
+	m.mu.Unlock()
+	tell(watch, it)
 }
 
 func (m *Mirror) put(id, kind, parent string, f Fields) {
@@ -167,7 +205,13 @@ func (m *Mirror) loops(id, parent string) bool {
 // Update changes some fields of id: a nil value removes its field.
 func (m *Mirror) Update(id string, f Fields) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.update(id, f)
+	it, watch := m.watched(id)
+	m.mu.Unlock()
+	tell(watch, it)
+}
+
+func (m *Mirror) update(id string, f Fields) {
 	it := m.byID[id]
 	if it == nil || len(f) == 0 {
 		return

@@ -15,6 +15,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/bench"
+	"github.com/sirxsniper/kyro-harness/internal/bg"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
@@ -103,6 +104,13 @@ type Options struct {
 	// ResumeNote is said at start, as an info notice, and ResumeSuggest
 	// offered as the next message ("" for none).
 	ResumeNote, ResumeSuggest string
+	// Headless: no screen (a background session, kyro --rc --fg). Nothing
+	// is drawn and the terminal is never asked anything (headless.go).
+	Headless bool
+	// Registry is this process's entry among the Kyro Code processes
+	// (nil: none), kept up to date with the conversation and remote
+	// control, so kyro ps and kyro --rc see them.
+	Registry *bg.Reg
 }
 
 type evMsg agent.Event
@@ -295,6 +303,7 @@ type model struct {
 	// page shows, and the link to it while it is on.
 	rc rcState
 
+	hl    *headless   // the session without a screen, while it runs (headless.go)
 	upd   updateState // a newer Kyro, as the last check found (updates.go)
 	intro *introState // the start banner's opening in the inline screen, while it plays (intro.go)
 }
@@ -436,6 +445,11 @@ func tick() tea.Cmd {
 }
 
 func (m *model) Init() tea.Cmd {
+	if m.o.Headless {
+		// The size, remote control and the first message, in that order
+		// (headless.go).
+		return func() tea.Msg { return hlStartMsg{} }
+	}
 	// The logo's opening starts with the first frame drawn (the first
 	// size), not here: on Windows that can come hundreds of ms later.
 	if t := strings.TrimSpace(m.o.FirstMessage); t != "" {
@@ -658,7 +672,7 @@ func (m *model) takeIn(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// each would draw the whole screen once more; the timer (ten a second)
 	// and keys look for a gap just as well.
 	_, event := msg.(evMsg)
-	if !m.full && m.sized && m.work == nil && since > 300*time.Millisecond && !working && !event {
+	if !m.full && m.sized && m.work == nil && since > 300*time.Millisecond && !working && !event && !m.o.Headless {
 		need := 3
 		if m.running {
 			need = 5
@@ -674,6 +688,11 @@ func (m *model) takeIn(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case hlMsg:
+		return m, m.hlUpdate(msg)
+	case screenStopMsg:
+		return m, tea.Quit // saved as at /exit; the goodbye says why
+
 	case connectedMsg:
 		return m, m.connected(msg)
 	case tea.WindowSizeMsg:
@@ -714,7 +733,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.drawnWidth = msg.Width
 			// The logo's opening starts with this first frame; in the
 			// inline screen it plays in the live area (intro.go).
-			if openingPlays {
+			if openingPlays && !m.o.Headless {
 				m.logo.opened = m.logoClock()
 				m.startIntro()
 			}
@@ -1261,6 +1280,9 @@ func (m *model) clearScreenTo(blocks ...block) tea.Cmd {
 // ---- view ---------------------------------------------------------------------
 
 func (m *model) View() string {
+	if m.o.Headless {
+		return "" // nothing is drawn, and hundreds of events a second lay out no frame
+	}
 	s := m.view()
 	work := m.workShown()
 	if !work {
