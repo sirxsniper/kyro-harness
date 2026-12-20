@@ -58,6 +58,31 @@ func (m ModelRef) String() string {
 	return m.Provider + "/" + m.Model
 }
 
+// ErrNoModel is a start, a message or a run with no model chosen: none
+// saved, or the saved one on a server that is not set up. The words are
+// the same everywhere they are said.
+var ErrNoModel error = &NoModel{Text: "No model is chosen.", Hint: "Pick one with /model."}
+
+// NoModel is no model chosen, in words for why: Text says it, Hint what to
+// do, each a sentence of its own (a page shows them apart). Every NoModel
+// is ErrNoModel to errors.Is.
+type NoModel struct{ Text, Hint string }
+
+func (e *NoModel) Error() string { return e.Text + " " + e.Hint }
+
+// Is makes any NoModel ErrNoModel.
+func (e *NoModel) Is(target error) bool { return target == ErrNoModel }
+
+// UsableModel reports whether the saved model can be connected as it is:
+// a model named, on a server that is set up.
+func UsableModel(s *Settings) bool {
+	if s == nil || s.Model.Model == "" {
+		return false
+	}
+	_, ok := s.Provider(s.Model.Provider)
+	return ok
+}
+
 // Rules are permission patterns (see the permission package).
 type Rules struct {
 	Allow []string `json:"allow,omitempty"`

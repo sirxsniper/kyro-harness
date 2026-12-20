@@ -589,9 +589,9 @@ func (m *model) headerAt(w int, s logoState, t int) string {
 		shown = h.Label()
 	}
 	modeName := map[permission.Mode]string{permission.Ask: "Ask", permission.Auto: "Auto", permission.Full: "Bypass"}[m.a.Mode()]
-	modelLine := sWarn.Render("no model connected")
+	modelLine := sWarn.Render(m.noModelShown())
 	if m.connecting {
-		modelLine = sDim.Render("connecting to " + m.o.ConnectName + "…")
+		modelLine = sDim.Render(m.connectingShown())
 	}
 	if m.a.HasModel() {
 		mm := m.a.Model()
@@ -648,7 +648,7 @@ func (m *model) takeIn(msg tea.Msg) (tea.Model, tea.Cmd) {
 	first := m.heldFirst(msg)
 	_, cmd := m.update(msg)
 	m.rcWatchPrompts() // a prompt opened or closed: the page's card follows
-	cmd = tea.Batch(ended, first, cmd, m.signals())
+	cmd = tea.Batch(ended, first, cmd, m.signals(), m.startPickLater())
 	since := time.Since(m.lastReflow)
 	// While Kyro works, only a large gap is filled (a subagent's rows or a
 	// panel that went away), never in the middle of streamed text and at

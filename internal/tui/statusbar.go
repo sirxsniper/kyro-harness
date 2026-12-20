@@ -300,7 +300,7 @@ func (m *model) statusBar() string {
 	case m.connecting:
 		lead = pill + " " + sDim.Render("connecting…")
 	case !m.a.HasModel():
-		lead = pill + " " + sWarn.Render("no model connected")
+		lead = pill + " " + sWarn.Render(m.noModelShown())
 	case says.model:
 		lead = pill
 	}
@@ -327,7 +327,7 @@ func (m *model) statusBar() string {
 	case m.connecting && side:
 		speed = sDim.Render("connecting…")
 	case !m.a.HasModel() && side:
-		speed = sWarn.Render("no model connected")
+		speed = sWarn.Render(m.noModelShown())
 	case m.connecting || !m.a.HasModel():
 		speed = ""
 	case m.running && s.LiveTPS > 0:

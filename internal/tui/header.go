@@ -8,6 +8,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
@@ -217,9 +218,9 @@ func (m *model) modelRow(room int) (string, headParts) {
 func (m *model) modelParts() (id, window, effort string) {
 	switch {
 	case m.connecting:
-		return sDim.Render("connecting to " + m.o.ConnectName + "…"), "", ""
+		return sDim.Render(m.connectingShown()), "", ""
 	case !m.a.HasModel():
-		return sWarn.Render("no model connected"), "", ""
+		return sWarn.Render(m.noModelShown()), "", ""
 	}
 	mm := m.a.Model()
 	id = drawableLine(mm.Info.Shown())
@@ -230,6 +231,25 @@ func (m *model) modelParts() (id, window, effort string) {
 		effort = sDim.Render(e)
 	}
 	return id, window, effort
+}
+
+// noModelShown is what the header and the status bar say with no model:
+// none chosen while servers are set up and none of their models is saved
+// (/model picks one), none connected otherwise (no server yet, or the one
+// chosen did not answer).
+func (m *model) noModelShown() string {
+	if s := m.o.Settings; s != nil && len(s.Providers) > 0 && !config.UsableModel(s) {
+		return "no model chosen"
+	}
+	return "no model connected"
+}
+
+// connectingShown is the header's model while the start connects it.
+func (m *model) connectingShown() string {
+	if m.o.ConnectName == "" {
+		return "connecting…"
+	}
+	return "connecting to " + m.o.ConnectName + "…"
 }
 
 // effortShown is the reasoning level the header and the status bar show:

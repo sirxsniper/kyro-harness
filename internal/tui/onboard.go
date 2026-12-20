@@ -290,16 +290,30 @@ func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, 
 		}
 		return tea.Batch(cmds...)
 	}
-	if len(models) == 1 {
-		return use(models[0])
+	// The model the server runs now is taken at once when the session has
+	// none, or when it is the server's only one; never one the first
+	// message would load: that one is picked, and asked about.
+	if mi, ok := provider.RunningModel(models); ok && (!m.a.HasModel() || len(models) == 1) {
+		return use(mi)
 	}
 	var items []pickItem
 	for _, mi := range models {
 		items = append(items, pickItem{mi.Shown(), mi.Summary(), mi})
 	}
-	m.pick = &picker{title: "Which model?", items: items, onPick: func(it pickItem) tea.Cmd {
+	title := "Which model?"
+	if !m.a.HasModel() {
+		title = startTitle
+	}
+	m.pick = &picker{title: title, items: items, onPick: func(it pickItem) tea.Cmd {
 		mi := it.Value.(provider.ModelInfo)
 		if mi.NotLoaded() {
+			if m.o.LoadModel != nil {
+				var choices []ModelChoice
+				for _, o := range models {
+					choices = append(choices, ModelChoice{Provider: name, Info: o, Console: preset == kyroPreset})
+				}
+				return m.confirmLoad(ModelChoice{Provider: name, Info: mi, Console: preset == kyroPreset}, choices)
+			}
 			return m.say(provider.NotLoadedLine(mi.ID, provider.LoadedModels(models)), "warn")
 		}
 		return use(mi)

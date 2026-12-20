@@ -596,6 +596,9 @@ func runDoctor() error {
 			tui.Say("warn", fmt.Sprintf("%s · %s · %s · %s", r.Name, r.Address, r.Account, r.Detail))
 		}
 	}
+	if line := modelLine(s); line != "" {
+		tui.Say("warn", line)
+	}
 	if _, err := exec.LookPath("git"); err == nil {
 		tui.Say("ok", "git found: snapshots and /undo work")
 	} else {
@@ -623,6 +626,20 @@ func runDoctor() error {
 		tui.Say("warn", "kyro is not on your PATH: open a new terminal, or add "+filepath.Dir(self))
 	}
 	return nil
+}
+
+// modelLine is the doctor's line when no model is chosen with servers set
+// up ("" when one is, or no server is yet: setup says that).
+func modelLine(s *config.Settings) string {
+	switch {
+	case len(s.Providers) == 0 || config.UsableModel(s):
+		return ""
+	case s.Model.Provider != "":
+		if _, ok := s.Provider(s.Model.Provider); !ok {
+			return "model: " + s.Model.Provider + " is not set up any more; kyro asks which model to use when it starts, or pick one with /model"
+		}
+	}
+	return "model: none chosen; kyro takes the one loaded on the console when it starts, or asks; /model picks one"
 }
 
 // platformLines are the doctor's lines about this terminal and system, each

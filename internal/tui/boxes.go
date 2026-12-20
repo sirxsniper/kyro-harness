@@ -124,6 +124,9 @@ type boxExtra struct {
 	// agentsFlagSaid: the screen said kyro --agents does not apply on the
 	// Kyro console.
 	agentsFlagSaid bool
+	// startPickDue: no model is chosen and the picker that chooses one
+	// waits for the box open now to be answered (chooseToStart).
+	startPickDue bool
 }
 
 func (m *model) boxNow() time.Time {

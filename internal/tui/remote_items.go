@@ -539,11 +539,18 @@ func (m *model) rcUser(text, note string, shell, private bool) {
 	it.turnUser[turn] = id
 }
 
-// rcNotice mirrors a line the screen says.
-func (m *model) rcNotice(text, level string) {
+// rcNotice mirrors a line the screen says, with the fields of a line that
+// says what to do apart (sayHint: hint, code, action; nil for none).
+func (m *model) rcNotice(text, level string, extra map[string]any) {
 	f := remote.Fields{"text": text, "level": levelOf(level)}
 	if tag := noticeTag(text); tag != "" {
 		f["tag"] = tag
+	}
+	for k, v := range extra {
+		f[k] = v
+	}
+	if code, _ := extra["code"].(string); code == "no_model" {
+		f["tag"] = "no_model" // the page draws it as its own row while no model is chosen
 	}
 	id := m.mirror().Add("n", "notice", "", f)
 	if text == "Stopping…" {
@@ -645,7 +652,7 @@ var noticeTags = []struct {
 }{
 	{"Queued for when", "queued"}, {"Stopping…", "stopped"}, {"Stopped.", "stopped"}, {"Taken back", "taken_back"},
 	{"Your messages Kyro had not read", "taken_back"}, {"Kyro carries on", "carry_on"}, {"Weekly", "weekly_limit"},
-	{"Hook", "hook"}, {"Bypass", "bypass"},
+	{"Hook", "hook"}, {"Bypass", "bypass"}, {"No model is chosen", "no_model"},
 }
 
 // noticeTag is what kind of line a notice is, from its words.

@@ -21,13 +21,59 @@ import (
 )
 
 func (m *model) say(text string, level string) tea.Cmd {
-	m.rcNotice(text, level)
+	m.rcNotice(text, level, nil)
 	if r := m.rc.cmd.res; r != nil {
 		r.said(text, level) // a page's command: the line goes with its result
 	}
 	m.rc.cover++
 	defer func() { m.rc.cover-- }()
 	return m.emit(func(w int) string { return renderNotice(agent.Event{Text: text, Level: level}, w) })
+}
+
+// noticeHint is what a line with a second sentence carries besides its
+// text: the second sentence (what to do), the line's kind as a page reads
+// it (code: no_model, connect_failed, signed_out) and what a page offers
+// to mend it (action: {label, control} or {label, command, args}; nil
+// for none).
+type noticeHint struct {
+	hint, code string
+	action     map[string]any
+}
+
+// sayHint is say with a second sentence of what to do on a faint line of
+// its own under the first: the two are never glued into one, here or on
+// a page, which gets one notice with text and hint apart.
+func (m *model) sayHint(text, level string, h noticeHint) tea.Cmd {
+	extra := map[string]any{}
+	if h.hint != "" {
+		extra["hint"] = h.hint
+	}
+	if h.code != "" {
+		extra["code"] = h.code
+	}
+	if h.action != nil {
+		extra["action"] = h.action
+	}
+	m.rcNotice(text, level, extra)
+	if r := m.rc.cmd.res; r != nil {
+		r.said(text, level)
+		if h.hint != "" {
+			r.said(h.hint, "info")
+		}
+	}
+	m.rc.cover++
+	defer func() { m.rc.cover-- }()
+	return m.emit(func(w int) string {
+		s := renderNotice(agent.Event{Text: text, Level: level}, w)
+		if h.hint == "" {
+			return s
+		}
+		var lines []string
+		for _, l := range strings.Split(wrap(drawable(h.hint), w-5), "\n") {
+			lines = append(lines, "    "+sDim.Render(strings.TrimRight(l, " ")))
+		}
+		return s + "\n" + strings.Join(lines, "\n")
+	})
 }
 
 func (m *model) slash(text string) tea.Cmd {

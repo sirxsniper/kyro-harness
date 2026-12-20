@@ -355,7 +355,7 @@ func (m *model) signedIn(held *signin.Session, p provider.Preset, base, server s
 				return tea.Batch(m.say(line+", but "+base+" did not list its models: "+err.Error(), "error"), discardSignIn(held))
 			}
 			if server != "" {
-				return m.keepSignIn(held, server, line, len(models))
+				return m.keepSignIn(held, server, line, models)
 			}
 			if len(models) == 0 {
 				return tea.Batch(m.say(line+", but the console lists no models.", "warn"), discardSignIn(held))
@@ -380,8 +380,10 @@ func (m *model) signedIn(held *signin.Session, p provider.Preset, base, server s
 }
 
 // keepSignIn saves a new sign-in as a server's set up already, in place of
-// its key, and reconnects its model when it is the one in use.
-func (m *model) keepSignIn(held *signin.Session, server, line string, models int) tea.Cmd {
+// its key, and reconnects its model when it is the one in use. A session
+// with no model takes the one the console runs now (signedInModel).
+func (m *model) keepSignIn(held *signin.Session, server, line string, list []provider.ModelInfo) tea.Cmd {
+	models := len(list)
 	s := m.o.Settings
 	p, ok := s.Provider(server)
 	if !ok {
@@ -399,7 +401,26 @@ func (m *model) keepSignIn(held *signin.Session, server, line string, models int
 		p.KeyName, p.KeyEnv = "", ""
 		s.UpsertProvider(p)
 	}
+	if !m.a.HasModel() {
+		return tea.Batch(m.save(), m.say(said, "ok"), m.signedInModel(server, list))
+	}
 	return tea.Batch(m.save(), m.say(said, "ok"), m.reconnect(server))
+}
+
+// signedInModel gives a session with no model the model the console at
+// server runs now, of those it listed after a sign-in
+// (provider.RunningModel); with none running it opens the picker that
+// chooses one. A sign-in never loads a model.
+func (m *model) signedInModel(server string, list []provider.ModelInfo) tea.Cmd {
+	mi, ok := provider.RunningModel(list)
+	if !ok || m.o.UseModel == nil {
+		return m.chooseToStart()
+	}
+	use := m.o.UseModel
+	return func() tea.Msg {
+		mm, err := use(ModelChoice{Provider: server, Info: mi})
+		return connectedMsg{m: mm, err: err}
+	}
 }
 
 // reconnect connects the model in use again when it is on server, so its

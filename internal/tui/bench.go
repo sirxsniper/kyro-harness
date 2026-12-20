@@ -149,6 +149,9 @@ func (m *model) benchPicker() tea.Cmd {
 // reasoning level.
 func (m *model) startBench(t bench.Test) tea.Cmd {
 	if !m.a.HasModel() {
+		if s := m.o.Settings; s != nil && len(s.Providers) > 0 {
+			return m.say("No model is chosen. Pick one with /model, then /bench.", "warn")
+		}
 		return m.say("No model connected yet: /connect first, then /bench.", "warn")
 	}
 	m.stopBenchApp() // the last bench's server makes way for this one's

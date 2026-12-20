@@ -192,3 +192,20 @@ func LoadedModels(ms []ModelInfo) []string {
 	sort.Strings(out)
 	return out
 }
+
+// RunningModel is the model a server runs now, of those it lists: the one
+// it reports loaded, or the only one of a server that loads no other (one
+// listed, with no load state). ok is false otherwise. Kyro takes a model by
+// itself (after a sign-in, at a start with none chosen) only from here, so
+// it never names one the server would load for the first message.
+func RunningModel(ms []ModelInfo) (ModelInfo, bool) {
+	for _, m := range ms {
+		if m.LoadReported && m.Loaded {
+			return m, true
+		}
+	}
+	if len(ms) == 1 && !ms[0].LoadReported {
+		return ms[0], true
+	}
+	return ModelInfo{}, false
+}

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -536,15 +538,18 @@ func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
 		return m.emit(static(sDim.Render("  Connecting to the model server; your message goes as soon as it answers.")))
 	}
 	if !m.a.HasModel() {
-		if m.o.Reconnect != nil && len(m.o.Settings.Providers) > 0 {
-			if mm, err := m.o.Reconnect(); err == nil {
+		noServer := m.o.Settings == nil || len(m.o.Settings.Providers) == 0
+		if m.o.Reconnect != nil && !noServer {
+			mm, err := m.o.Reconnect()
+			switch {
+			case err == nil:
 				m.a.SetModel(mm)
 				m.stats = m.a.Stats()
 				if rd != nil {
 					rd.res.what = "started"
 				}
-				return tea.Batch(m.say("Connected to "+mm.Provider+" · "+mm.Info.ID+".", "ok"), m.startTurn(text), m.weekRefresh(true))
-			} else {
+				return tea.Batch(m.say("Connected to "+mm.Provider+" · "+mm.Info.Shown()+".", "ok"), m.startTurn(text), m.weekRefresh(true))
+			case !errors.Is(err, config.ErrNoModel):
 				still := strings.Replace(strings.TrimSuffix(err.Error(), "."), " does not answer", " still does not answer", 1)
 				if rd != nil {
 					return refuse(still + ". Change the server in the terminal (/settings › Servers and keys).")
@@ -554,11 +559,16 @@ func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
 			}
 		}
 		if rd != nil {
-			return refuse("No model connected yet. Pick a server in the terminal first.")
+			// The page has its own model menu: it chooses there.
+			rd.res.what = "no_model"
+			return refuse(noModelPage)
 		}
 		m.setInput([]rune(text), len([]rune(text)))
-		m.pick = m.connectPicker()
-		return m.say("No model connected yet. Pick a server first; your message is kept.", "warn")
+		if noServer {
+			m.pick = m.connectPicker()
+			return m.say("No model server is set up yet. Connect one first; your message is kept.", "warn")
+		}
+		return tea.Batch(m.say(noModelKept, "warn"), m.chooseToStart())
 	}
 	if rd != nil {
 		rd.res.what = "started"

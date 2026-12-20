@@ -142,13 +142,9 @@ func benchRun(args []string) error {
 	if len(s.Providers) == 0 {
 		return errors.New("no model server is set up yet: run kyro once and connect one")
 	}
-	ref := s.Model
-	if *modelFlag != "" {
-		ref = parseModelFlag(*modelFlag, s)
-	}
-	main, err := connectModel(s, ref)
+	main, err := startModel(s, *modelFlag)
 	if err != nil {
-		return err
+		return headlessConnectError(err)
 	}
 	var sub *agent.Model
 	if s.SubagentModel.Model != "" {

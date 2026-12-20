@@ -338,11 +338,8 @@ func run() error {
 			return errors.New("no model server is set up yet: run kyro once and connect one")
 		}
 	} else if headless {
-		if main, err = connectModel(s, ref); err != nil {
-			if provider.SignInLine(err) != "" {
-				return fmt.Errorf("%v Without the screen, kyro login signs in.", err)
-			}
-			return err
+		if main, err = startModel(s, *modelFlag); err != nil {
+			return headlessConnectError(err)
 		}
 	}
 
@@ -594,9 +591,9 @@ func run() error {
 			a.UpdateProject(sys, permission.Rules{Allow: rl.Allow, Ask: rl.Ask, Deny: rl.Deny}, agent.ChecksFromNotes(nt))
 			return tui.Reloaded{Commands: cm, NotesName: nn, MemoryCount: len(memory), MCP: rep}, nil
 		},
-		Reconnect:       func() (agent.Model, error) { return connectModel(s, ref) },
-		Connect:         connectOrNil(needsModel, func() (agent.Model, error) { return connectModel(s, ref) }),
-		ConnectName:     ref.Provider,
+		Reconnect:       func() (agent.Model, error) { return startModel(s, *modelFlag) },
+		Connect:         connectOrNil(needsModel, func() (agent.Model, error) { return startModel(s, *modelFlag) }),
+		ConnectName:     startServerName(s, *modelFlag),
 		Helpers:         func(m agent.Model) { refreshHelpers(a, s, subs, m) },
 		ConnectSubagent: func(c *tui.ModelChoice) (*agent.Model, error) { return chooseSubagent(s, subs, c) },
 		ListModels:      func(ctx context.Context) []tui.ModelChoice { return listModels(ctx, s) },
@@ -674,6 +671,22 @@ func run() error {
 	})
 }
 
+// headlessConnectError is why a run without the screen has no model, in
+// words for where it runs: no screen to pick a model in, or to sign in.
+func headlessConnectError(err error) error {
+	switch {
+	case errors.Is(err, config.ErrNoModel):
+		var nm *config.NoModel
+		if errors.As(err, &nm) && error(nm) != config.ErrNoModel {
+			return fmt.Errorf("%s Run kyro and pick a model with /model, or pass --model.", nm.Text)
+		}
+		return errors.New("No model is chosen. Run kyro and pick one with /model, or pass --model.")
+	case provider.SignInLine(err) != "":
+		return fmt.Errorf("%v Without the screen, kyro login signs in.", err)
+	}
+	return err
+}
+
 // saveMode keeps m as the default mode. Bypass is for one session only:
 // choosing it leaves the default, in memory and on file, as the Ask or
 // Auto it was, so /settings never shows Bypass as the default.
@@ -721,6 +734,13 @@ func parseModelOn(v string, s *config.Settings, server string) config.ModelRef {
 	if server == "" {
 		server = s.Model.Provider
 	}
+	if _, ok := s.Provider(server); !ok || server == "" {
+		// Not a server set up: the one a start takes a model from, when
+		// there is one.
+		if p, ok := startServer(s); ok {
+			server = p.Name
+		}
+	}
 	return config.ModelRef{Provider: server, Model: v}
 }
 
@@ -746,11 +766,17 @@ func usesSignIn(p config.Provider) bool {
 // kyroPreset is the Kyro console's preset id.
 const kyroPreset = "kyro"
 
-// connectModel connects to a provider and reads the model's details.
+// connectModel connects to a provider and reads the model's details. No
+// server named is no model chosen (config.ErrNoModel); a server named that
+// is not set up any more says so in the same kind of words: neither is
+// mended by kyro setup, which a start with no server at all opens anyway.
 func connectModel(s *config.Settings, ref config.ModelRef) (agent.Model, error) {
+	if ref.Provider == "" {
+		return agent.Model{}, config.ErrNoModel
+	}
 	p, ok := s.Provider(ref.Provider)
 	if !ok {
-		return agent.Model{}, fmt.Errorf("no server named %q; run kyro setup", ref.Provider)
+		return agent.Model{}, serverGone(ref.Provider)
 	}
 	c := clientFor(p, s)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -770,14 +796,14 @@ func connectModel(s *config.Settings, ref config.ModelRef) (agent.Model, error) 
 		}
 	}
 	if !found {
-		if ref.Model == "" && len(models) > 0 {
-			info = models[0]
-			for _, m := range models { // a model loaded now, where the server says
-				if m.LoadReported && m.Loaded {
-					info = m
-					break
-				}
+		if ref.Model == "" {
+			// No model named: the one the server runs now, never one it
+			// would load for the first message.
+			m, ok := provider.RunningModel(models)
+			if !ok {
+				return agent.Model{}, config.ErrNoModel
 			}
+			info = m
 		} else if len(models) > 0 {
 			var ids []string
 			for _, m := range models {
@@ -796,6 +822,99 @@ func connectModel(s *config.Settings, ref config.ModelRef) (agent.Model, error) 
 	// the card's.
 	c.ReadRole(ctx)
 	return agent.Model{Provider: p.Name, Client: c, Info: info}, nil
+}
+
+// serverGone is the saved model's server not set up any more: a model is
+// to be chosen, in the words that say why.
+func serverGone(name string) error {
+	return &config.NoModel{Text: name + " is not set up any more.", Hint: "Pick a model with /model."}
+}
+
+// startServer is the server a start takes a model from when none is
+// usable: the one the saved model names, while it is set up, else the only
+// server, else the only Kyro console. ok is false when there are several
+// to choose from.
+func startServer(s *config.Settings) (config.Provider, bool) {
+	if p, ok := s.Provider(s.Model.Provider); ok && s.Model.Provider != "" {
+		return p, true
+	}
+	if len(s.Providers) == 1 {
+		return s.Providers[0], true
+	}
+	if ks := kyroServers(s); len(ks) == 1 {
+		return ks[0], true
+	}
+	return config.Provider{}, false
+}
+
+// chooseStart is the model a start connects when the saved one is not
+// usable (config.UsableModel): the model loaded now on startServer's
+// server, read from its list. With none loaded, or several servers to
+// choose from, it is config.ErrNoModel, and the screen asks which; a model
+// is never loaded by a start. A saved model whose server is gone says so.
+func chooseStart(s *config.Settings) (config.ModelRef, error) {
+	none := config.ErrNoModel
+	if n := s.Model.Provider; n != "" {
+		if _, ok := s.Provider(n); !ok {
+			none = serverGone(n)
+		}
+	}
+	p, ok := startServer(s)
+	if !ok {
+		return config.ModelRef{}, none
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	models, err := clientFor(p, s).Models(ctx)
+	if err != nil {
+		if provider.SignInLine(err) != "" {
+			return config.ModelRef{}, err
+		}
+		return config.ModelRef{}, fmt.Errorf("%s does not answer (%w).", p.Name, err)
+	}
+	m, ok := provider.RunningModel(models)
+	if !ok {
+		return config.ModelRef{}, none
+	}
+	return config.ModelRef{Provider: p.Name, Model: m.ID}, nil
+}
+
+// startModel connects the model a start uses: flag's (--model), else the
+// saved one when it is usable, else chooseStart's, which is saved so the
+// next start has it.
+func startModel(s *config.Settings, flag string) (agent.Model, error) {
+	if flag != "" {
+		return connectModel(s, parseModelFlag(flag, s))
+	}
+	if config.UsableModel(s) {
+		return connectModel(s, s.Model)
+	}
+	ref, err := chooseStart(s)
+	if err != nil {
+		return agent.Model{}, err
+	}
+	m, err := connectModel(s, ref)
+	if err != nil {
+		return m, err
+	}
+	s.Model = ref
+	s.Save()
+	return m, nil
+}
+
+// startServerName is the server a start connects, for the screen's
+// "connecting to" ("" when it is not known before the start chooses).
+func startServerName(s *config.Settings, flag string) string {
+	if flag != "" {
+		return parseModelFlag(flag, s).Provider
+	}
+	if config.UsableModel(s) {
+		return s.Model.Provider
+	}
+	if p, ok := startServer(s); ok {
+		return p.Name
+	}
+	return ""
 }
 
 // subChoice is the subagent model of a run: --sub-model, else the saved

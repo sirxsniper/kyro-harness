@@ -114,6 +114,26 @@ func signedInModels(held *signin.Session, base string) ([]provider.ModelInfo, si
 	return models, who, err
 }
 
+// loginModel chooses the model after a sign-in to server, whose list is
+// models, when the saved one is not usable (none, or on a server that is
+// gone): the model the console has loaded now, never another, which the
+// first message would load. It gives the line that says what was chosen
+// ("" when the saved model stays). The settings are saved by the caller.
+func loginModel(s *config.Settings, server string, models []provider.ModelInfo) string {
+	if config.UsableModel(s) {
+		return ""
+	}
+	m, ok := provider.RunningModel(models)
+	if !ok {
+		return "No model is loaded on the console now. Kyro asks which to use when it starts."
+	}
+	s.Model = config.ModelRef{Provider: server, Model: m.ID}
+	if m.LoadReported {
+		return "Model: " + m.Shown() + ", loaded on the console."
+	}
+	return "Model: " + m.Shown() + "."
+}
+
 func runLogin(args []string) error {
 	s, err := config.Load()
 	if err != nil {
@@ -158,22 +178,16 @@ func runLogin(args []string) error {
 	}
 	p.KeyName, p.KeyEnv = "", ""
 	s.UpsertProvider(p)
-	if s.Model.Model == "" && len(models) > 0 {
-		pick := models[0]
-		for _, m := range models {
-			if m.LoadReported && m.Loaded {
-				pick = m
-				break
-			}
-		}
-		s.Model = config.ModelRef{Provider: p.Name, Model: pick.ID}
-	}
+	modelLine := loginModel(s, p.Name, models)
 	if err := s.Save(); err != nil {
 		return err
 	}
 	tui.Say("ok", fmt.Sprintf("Signed in as %s on %s · %d model%s.", who, p.Name, len(models), map[bool]string{true: "", false: "s"}[len(models) == 1]))
 	if replaced {
 		tui.Say("dim", "The sign-in replaces the API key "+p.Name+" had.")
+	}
+	if modelLine != "" {
+		tui.Say("dim", modelLine)
 	}
 	tui.Say("dim", "The sign-in is kept in "+signin.Path(p.Name)+", readable only by you. kyro logout ends it.")
 	return nil
