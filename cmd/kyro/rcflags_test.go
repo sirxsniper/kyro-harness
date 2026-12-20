@@ -308,3 +308,30 @@ func TestCopyNoticeNamesTheBackgroundSession(t *testing.T) {
 		t.Fatalf("notice:\n%s\nwant\n%s", got, want)
 	}
 }
+
+// A Kyro Code found by the process list whose build gives only Go's
+// pseudo-version (a release built from a git checkout with -trimpath, as
+// v0.1.67 was) is named by its commit in kyro --kill and kyro ps --all, not
+// as v0.0.0-20261220155624-842babfc7f7d.
+func TestVersionShown(t *testing.T) {
+	for in, want := range map[string]string{
+		"v0.0.0-20261220155624-842babfc7f7d":          "build 842babf",
+		"v0.1.68-0.20261220191427-437d546e5f8b+dirty": "build 437d546",
+		"v0.2.0-rc.1.0.20261220191427-437d546e5f8b":   "build 437d546",
+		"v0.1.69":      "v0.1.69",
+		"v0.1.69-test": "v0.1.69-test",
+		"":             "",
+	} {
+		if got := versionShown(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	r := bg.Result{Target: bg.Target{PID: 4242, Version: "v0.0.0-20261220155624-842babfc7f7d"}, Ended: true}
+	if got := killHow(r); got != "kyro build 842babf · ended" {
+		t.Fatalf("kill line: %q", got)
+	}
+	r.Target.Version = ""
+	if got := killHow(r); got != "kyro (version not known) · ended" {
+		t.Fatalf("kill line, no version: %q", got)
+	}
+}

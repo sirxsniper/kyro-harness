@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -138,7 +139,7 @@ func runPS(args []string) error {
 		if len(found) > 0 {
 			fmt.Fprintln(w, "  "+tui.Bold("Found by the process list"))
 			for _, t := range found {
-				v := t.Version
+				v := versionShown(t.Version)
 				if v == "" {
 					v = "version not known"
 				}
@@ -510,6 +511,23 @@ func tookWords(d time.Duration) string {
 	return fmt.Sprintf("%d s", int(d.Round(time.Second)/time.Second))
 }
 
+// pseudoVersion is a Go pseudo-version, as a build from a git checkout
+// records it: v0.0.0-20261220155624-842babfc7f7d, or
+// v0.1.68-0.20261220191427-437d546e5f8b+dirty after a tag.
+var pseudoVersion = regexp.MustCompile(`^v\d+\.\d+\.\d+-(?:[0-9A-Za-z.-]*\.)?\d{14}-([0-9a-f]{12})(?:\+dirty)?$`)
+
+// versionShown is the version of a Kyro Code found by the process list, as
+// people read it. A -trimpath build keeps no -ldflags in its build info, so
+// a release built from a git checkout gives only Go's pseudo-version
+// (v0.1.67 says v0.0.0-20261220155624-842babfc7f7d): it is shown as the
+// commit it was built from. "" when it is not known.
+func versionShown(v string) string {
+	if m := pseudoVersion.FindStringSubmatch(v); m != nil {
+		return "build " + m[1][:7]
+	}
+	return v
+}
+
 // runKill is kyro --kill: every Kyro Code process but this one and the
 // ones that ran it, asked first, by force after the wait. Only processes
 // proved to be Kyro Code are touched.
@@ -594,7 +612,7 @@ func killHow(r bg.Result) string {
 	case bg.KindRPC:
 		what = "rpc · " + t.Entry.Folder
 	default:
-		v := t.Version
+		v := versionShown(t.Version)
 		if v == "" {
 			v = "(version not known)"
 		}

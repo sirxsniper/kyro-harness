@@ -63,10 +63,12 @@ bin_id=$(asset_id "$asset")
 sum_id=$(asset_id "checksums.txt")
 [ -n "$bin_id" ] || fail "release $tag has no build for $os $arch"
 [ -n "$sum_id" ] || fail "release $tag has no checksums.txt, so the download cannot be checked; nothing was installed"
-if command -v shasum >/dev/null 2>&1; then
-  sha() { shasum -a 256 "$1" | awk '{print $1}'; }
-elif command -v sha256sum >/dev/null 2>&1; then
+# sha256sum first: shasum is a perl script, which fills the output with
+# locale warnings where the locale is not installed (pct exec, docker exec).
+if command -v sha256sum >/dev/null 2>&1; then
   sha() { sha256sum "$1" | awk '{print $1}'; }
+elif command -v shasum >/dev/null 2>&1; then
+  sha() { shasum -a 256 "$1" | awk '{print $1}'; }
 else
   fail "shasum or sha256sum is needed to check the download"
 fi

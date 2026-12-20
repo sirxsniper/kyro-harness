@@ -52,9 +52,11 @@ from that file: the console turns it into the chat's address. So the same
 conversation lands in the same chat every time, whether remote control
 stopped a minute or a week ago: after a dropped connection, a console
 restart, `/remote-control off` and on again, or Kyro Code closed and the
-conversation reopened (`kyro -c`, `/resume`, `kyro --rc`). A Kyro Code that
-starts again sends the conversation when it connects, so the chat shows it
-whole.
+conversation reopened (`kyro -c`, `/resume`, `kyro --rc`). After a dropped
+connection the page catches up with everything it missed. A Kyro Code that
+starts again sends the conversation in brief when it connects (each earlier
+turn's message and replies, and how many tool calls it made, under "the
+conversation so far") and goes on from there.
 
 - `/new` or `/resume` while remote control is on keeps the chat: the page
   follows the session, and the new conversation is recorded with that chat,
