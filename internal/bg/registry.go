@@ -328,7 +328,7 @@ func EndedSince(t time.Time) []Ended {
 	des, _ := os.ReadDir(Dir())
 	var out []Ended
 	for _, de := range des {
-		if !de.IsDir() || de.Name() == "procs" || de.Name() == "last" || de.Name() == "remote" || de.Name() == "stop" {
+		if !de.IsDir() || !IsRunID(de.Name()) {
 			continue
 		}
 		if en, err := ReadEnded(de.Name()); err == nil && en.At.After(t) {
@@ -357,6 +357,33 @@ func ReadStopNote(id string) (StopNote, bool) {
 	return n, true
 }
 
+// IsRunID reports whether name can be a background session's run id: 6 or
+// more lower-case hex characters. ~/.kyro may be shared with other Kyro
+// programs (an older Kyro app kept run/children there): a folder of
+// another name is never taken for a session, listed or removed.
+func IsRunID(name string) bool {
+	if len(name) < 6 || len(name) > 64 {
+		return false
+	}
+	for _, c := range name {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// holdsSession reports whether dir holds a file only a background session's
+// folder has.
+func holdsSession(dir string) bool {
+	for _, n := range []string{"session.log", "ended.json", "output.log", "first.txt", "stop.json"} {
+		if _, err := os.Stat(filepath.Join(dir, n)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // sweepAge is how long the folder of an ended session is kept.
 const sweepAge = 7 * 24 * time.Hour
 
@@ -370,8 +397,8 @@ func Sweep() {
 	des, _ := os.ReadDir(Dir())
 	for _, de := range des {
 		n := de.Name()
-		if !de.IsDir() || n == "procs" || n == "last" || n == "remote" || n == "stop" {
-			continue
+		if !de.IsDir() || !IsRunID(n) || !holdsSession(filepath.Join(Dir(), n)) {
+			continue // not a background session's folder: never removed
 		}
 		if _, err := os.Stat(EntryPath(n)); err == nil {
 			continue // it runs

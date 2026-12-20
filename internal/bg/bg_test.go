@@ -575,3 +575,44 @@ func TestListenStopReadsTheStopFile(t *testing.T) {
 		t.Fatal("the stop file stays")
 	}
 }
+
+// ~/.kyro may be shared with other Kyro programs (an older Kyro app keeps
+// run/children there): the sweep removes only Kyro Code's own session
+// folders, a run id holding a session's files, however old anything else
+// is, and nothing else is listed as a session.
+func TestSweepLeavesOtherFolders(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	others := []string{filepath.Join(Dir(), "children"), RunFolder("abcdef12"), RunFolder("deadbeefzz")}
+	os.MkdirAll(others[0], 0o700)
+	os.WriteFile(filepath.Join(others[0], "20808.json"), []byte(`{"owner_pid": 20808, "children": []}`), 0o600)
+	os.MkdirAll(others[1], 0o700) // a run id's name, but none of a session's files
+	os.WriteFile(filepath.Join(others[1], "notes.txt"), []byte("x"), 0o600)
+	os.MkdirAll(others[2], 0o700)
+	os.WriteFile(filepath.Join(others[2], "session.log"), []byte("x"), 0o600)
+	gone := RunFolder("0a0b0c")
+	os.MkdirAll(gone, 0o700)
+	os.WriteFile(filepath.Join(gone, "session.log"), []byte("x"), 0o600)
+	for _, d := range append(others, gone) {
+		os.Chtimes(d, old, old)
+	}
+	Sweep()
+	for _, d := range others {
+		if _, err := os.Stat(d); err != nil {
+			t.Errorf("%s was removed", d)
+		}
+	}
+	if _, err := os.Stat(gone); err == nil {
+		t.Error("an old session's folder with no ended.json stays")
+	}
+	for _, n := range []string{"children", "stop", "procs", "last", "remote", "deadbeefzz", "ABCDEF", "abc12"} {
+		if IsRunID(n) {
+			t.Errorf("%q taken for a run id", n)
+		}
+	}
+	for _, n := range []string{"3f2a9c", "3f2a9c1d", "abc123"} {
+		if !IsRunID(n) {
+			t.Errorf("%q is a run id", n)
+		}
+	}
+}

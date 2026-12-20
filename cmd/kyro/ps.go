@@ -257,7 +257,7 @@ func findSession(id string) (runID string, running *bg.Entry, err error) {
 	}
 	if des, err := os.ReadDir(bg.Dir()); err == nil {
 		for _, de := range des {
-			if de.IsDir() && de.Name() != "procs" && de.Name() != "last" && de.Name() != "remote" && de.Name() != "stop" {
+			if de.IsDir() && bg.IsRunID(de.Name()) {
 				if _, ok := byID[de.Name()]; !ok {
 					ids = append(ids, de.Name())
 				}
