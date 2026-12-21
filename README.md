@@ -190,6 +190,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/connect` | Servers, keys and tools, with their state. |
 | `/context` | What fills the context window. |
 | `/compact` | Summarises older turns now. |
+| `/diff` | What changed, file by file: this turn, `/diff earlier` for one before it, `/diff session` or `/diff uncommitted`. `kyro diff` prints it as a patch. See [docs/diff.md](docs/diff.md). |
 | `/undo`, `/redo` | Restores the files of the last turn; `/redo` takes the undo back, until the next turn. |
 | `/rewind` | Goes back to before an earlier message: files, conversation, or both, and can keep a short note of what was tried. See [docs/rewind.md](docs/rewind.md). |
 | `/resume` | Opens an earlier session. Type to search sessions by name and by what was said; `ctrl+r` renames one, `ctrl+d` deletes one. |

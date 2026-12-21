@@ -106,6 +106,22 @@ func Open(root, dir string) *Store {
 	return s
 }
 
+// View is the store in dir as it is, for what only looks at it (kyro
+// diff): nothing is made, and a folder that never had snapshots has none.
+func View(root, dir string) *Store {
+	s := &Store{root: root, dir: dir}
+	if _, err := exec.LookPath("git"); err != nil {
+		s.Reason = "git is not installed"
+		return s
+	}
+	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
+		s.Reason = "no snapshots were taken of this folder"
+		return s
+	}
+	s.ok = true
+	return s
+}
+
 // Available reports whether snapshots work here.
 func (s *Store) Available() bool { return s != nil && s.ok }
 
@@ -126,9 +142,7 @@ func (s *Store) gitCtx(parent context.Context, args ...string) (string, error) {
 func (s *Store) gitRaw(parent context.Context, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, gitTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir=" + s.dir, "--work-tree=" + s.root}, args...)...)
-	cmd.Dir = s.root
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1")
+	cmd := s.Git(ctx, args...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -145,6 +159,35 @@ func (s *Store) gitRaw(parent context.Context, args ...string) (string, error) {
 	}
 	return out.String(), nil
 }
+
+// Git is a git command on the store, not started. Run on its own it has no
+// time limit but ctx's, and being slow never turns snapshots off: it is for
+// what only looks (/diff).
+func (s *Store) Git(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir=" + s.dir, "--work-tree=" + s.root}, args...)...)
+	cmd.Dir = s.root
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1")
+	return cmd
+}
+
+// CopyIndex copies the store's index, which knows the files as of the last
+// snapshot, to the file to: a command that reads the files as they are now
+// works on the copy (GIT_INDEX_FILE) and never holds up a snapshot.
+func (s *Store) CopyIndex(to string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, err := os.ReadFile(filepath.Join(s.dir, "index"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(to, b, 0o600)
+}
+
+// Objects is the folder the store keeps its contents in.
+func (s *Store) Objects() string { return filepath.Join(s.dir, "objects") }
 
 // Tree returns an id for the current content of the project ("" if unknown).
 func (s *Store) Tree() string { return s.TreeCtx(context.Background()) }
@@ -283,20 +326,26 @@ type Change struct {
 // line counts, in path order. Changes made by any means count: edits,
 // commands, generated files.
 func (s *Store) Changes(ctx context.Context, id string) ([]Change, error) {
+	cs, _, err := s.ChangesTo(ctx, id)
+	return cs, err
+}
+
+// ChangesTo is Changes with the tree of the files as they are now, which it
+// compared with.
+func (s *Store) ChangesTo(ctx context.Context, id string) (cs []Change, tree string, err error) {
 	if !s.Available() || id == "" {
-		return nil, errors.New("no snapshot")
+		return nil, "", errors.New("no snapshot")
 	}
-	tree := s.TreeCtx(ctx)
+	tree = s.TreeCtx(ctx)
 	if tree == "" {
-		return nil, errors.New("could not read the project files")
+		return nil, "", errors.New("could not read the project files")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out, err := s.gitCtx(ctx, "diff", "--numstat", "--no-renames", id, tree)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	var cs []Change
 	for _, l := range strings.Split(out, "\n") {
 		p := strings.SplitN(l, "\t", 3)
 		if len(p) != 3 {
@@ -310,8 +359,11 @@ func (s *Store) Changes(ctx context.Context, id string) ([]Change, error) {
 		}
 		cs = append(cs, c)
 	}
-	return cs, nil
+	return cs, tree, nil
 }
+
+// Paths is what Diff looks at.
+var Paths = []string{".", ":(exclude).kyro/plans", ":(exclude).kyro/checks", ":(exclude).kyro/settings.local.json"}
 
 // Diff is the patch from from (a snapshot or a tree id) to the files as
 // they are now: every change made since, by any means, and nothing that was
@@ -332,7 +384,7 @@ func (s *Store) Diff(ctx context.Context, from string) (string, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.gitRaw(ctx, "diff", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", from, tree, "--", ".", ":(exclude).kyro/plans", ":(exclude).kyro/checks", ":(exclude).kyro/settings.local.json")
+	return s.gitRaw(ctx, append([]string{"diff", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", from, tree, "--"}, Paths...)...)
 }
 
 func atoi(s string) int {

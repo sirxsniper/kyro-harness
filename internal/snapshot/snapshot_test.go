@@ -100,3 +100,46 @@ func TestChanges(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// What only looks makes no store, and works beside the snapshots: it reads
+// a copy of the index and is told which tree the changes led to.
+func TestLookingAtAStore(t *testing.T) {
+	root, dir := t.TempDir(), filepath.Join(t.TempDir(), "snap")
+	if v := View(root, dir); v.Available() || v.Reason == "" {
+		t.Fatalf("a folder without snapshots: %q", v.Reason)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Fatal("looking made a store")
+	}
+	s := Open(root, dir)
+	if !s.Available() {
+		t.Skip("git not installed")
+	}
+	index := filepath.Join(t.TempDir(), "index")
+	if err := s.CopyIndex(index); err != nil {
+		t.Fatalf("a store with no snapshot yet: %v", err)
+	}
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("one\n"), 0o644)
+	id, err := s.Take(context.Background(), "turn 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("two\n"), 0o644)
+	cs, tree, err := s.ChangesTo(context.Background(), id)
+	if err != nil || len(cs) != 1 || cs[0].Path != "a.txt" || tree != s.Tree() {
+		t.Fatalf("%+v %q %v", cs, tree, err)
+	}
+	if err := s.CopyIndex(index); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(index); len(b) == 0 {
+		t.Fatal("the index was not copied")
+	}
+	v := View(root, dir)
+	if !v.Available() {
+		t.Fatalf("a folder with snapshots: %q", v.Reason)
+	}
+	if out, err := v.Git(context.Background(), "cat-file", "-p", tree+":a.txt").Output(); err != nil || string(out) != "two\n" {
+		t.Fatalf("%q %v", out, err)
+	}
+}

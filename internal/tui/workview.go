@@ -46,7 +46,8 @@ type workView struct {
 	jobMod   time.Time
 	jobRows  []string
 	jobRowsW int
-	out      *outView // the output viewer (ctrl+o), when it is open instead
+	out      *outView  // the output viewer (ctrl+o), when it is open instead
+	diff     *diffView // the review screen (/diff), when it is
 	// alt says the renderer is on the alternate screen the view was opened
 	// for, on the classic screen (workAltMsg); until then the frames are
 	// the conversation's.
@@ -195,6 +196,9 @@ func (m *model) mouseWork(msg tea.MouseMsg) tea.Cmd {
 	if m.work.out != nil {
 		return m.mouseOutput(msg)
 	}
+	if m.work.diff != nil {
+		return m.mouseDiff(msg)
+	}
 	items := m.workItems()
 	if len(items) == 0 {
 		return nil
@@ -315,6 +319,9 @@ func (m *model) keyWork(msg tea.KeyMsg) tea.Cmd {
 	if m.work.out != nil {
 		return m.keyOutput(msg)
 	}
+	if m.work.diff != nil {
+		return m.keyDiff(msg)
+	}
 	items := m.workItems()
 	key := msg.String()
 	if key != "s" {
@@ -382,9 +389,43 @@ func paneKeyOf(it workItem) string {
 	return it.kind
 }
 
+// workHead is the head of the work view and the review screen at width W:
+// in a window of 30 rows the logo beside the title, what is shown and more
+// about it, with CODE down its chip from 80 columns and as KYRO alone from
+// 60 (the chip is the first to give way, as in the header), else one line
+// without more; no row runs past the window. Both move as the header's
+// logo does: the band while the turn runs, the wave when it ends.
+func (m *model) workHead(W int, title, what, more string) []string {
+	ls, lt := m.logoNow()
+	var lines []string
+	var logo []string
+	switch {
+	case m.height >= 30 && m.width >= 80:
+		logo = logoRows4(ls, lt)
+	case m.height >= 30 && m.width >= 60:
+		logo = logoRows(ls, lt)
+	}
+	if logo == nil {
+		head := " " + logoLine(ls, lt) + "  " + sDim.Render(title) + sFaint.Render("  ·  ") + what
+		return []string{spread(head, sFaint.Render("esc back to the conversation "), W)}
+	}
+	beside := []string{sDim.Render(title), what, more, ""}
+	for i, l := range logo {
+		row := " " + l + "    " + beside[i]
+		if i == 0 {
+			row = spread(row, sFaint.Render("esc back to the conversation "), W)
+		}
+		lines = append(lines, fit(row, W))
+	}
+	return lines
+}
+
 func (m *model) viewWork() string {
 	if m.work.out != nil {
 		return m.viewOutput()
+	}
+	if m.work.diff != nil {
+		return m.viewDiff()
 	}
 	W, H := max(m.width-1, 60), max(m.height, 16) // never the last column: terminals wrap there
 	items := m.workItems()
@@ -417,34 +458,7 @@ func (m *model) viewWork() string {
 			counts = append(counts, fmt.Sprintf("%d %s", c.n, c.word))
 		}
 	}
-	// The head: in a window of 30 rows the logo beside WORK and the counts,
-	// with CODE down its chip from 80 columns and as KYRO alone from 60
-	// (the chip is the first to give way, as in the header), else one line;
-	// no row runs past the window. Both move as the header's logo does: the
-	// band while the turn runs, the wave when it ends.
-	ls, lt := m.logoNow()
-	var lines []string
-	var logo []string
-	switch {
-	case m.height >= 30 && m.width >= 80:
-		logo = logoRows4(ls, lt)
-	case m.height >= 30 && m.width >= 60:
-		logo = logoRows(ls, lt)
-	}
-	if logo != nil {
-		beside := []string{sDim.Render("WORK"), sDim.Render(strings.Join(counts, " · ")), "", ""}
-		for i, l := range logo {
-			row := " " + l + "    " + beside[i]
-			if i == 0 {
-				row = spread(row, sFaint.Render("esc back to the conversation "), W)
-			}
-			lines = append(lines, fit(row, W))
-		}
-	} else {
-		head := " " + logoLine(ls, lt) + "  " + sDim.Render("WORK") + sFaint.Render("  ·  ") +
-			sDim.Render(strings.Join(counts, " · "))
-		lines = append(lines, spread(head, sFaint.Render("esc back to the conversation "), W))
-	}
+	lines := m.workHead(W, "WORK", sDim.Render(strings.Join(counts, " · ")), "")
 	lines = append(lines, sFaint.Render(strings.Repeat("─", W)))
 	m.work.top = len(lines)
 

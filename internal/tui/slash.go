@@ -177,6 +177,8 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.say(msg, "ok")
 	case "rewind":
 		return m.cmdRewind()
+	case "diff":
+		return m.cmdDiff(args)
 	case "fork":
 		return m.cmdFork()
 	case "reload":

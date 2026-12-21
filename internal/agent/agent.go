@@ -24,6 +24,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/lsp"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/review"
 	"github.com/sirxsniper/kyro-harness/internal/session"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -338,6 +339,8 @@ type Agent struct {
 	inTurn     atomic.Bool // a turn is running: it ends its lease on the server itself
 	redo       []redoStep  // undos that /redo can take back, newest last
 
+	files review.History // what each turn did to the files, for /diff (guarded by mu)
+
 	inboxMu sync.Mutex
 	words   []string               // what the user wrote this turn (guarded by inboxMu)
 	inbox   []string               // what the user wrote during the turn, unread
@@ -591,6 +594,36 @@ func (a *Agent) SessionChanges(ctx context.Context) []snapshot.Change {
 	return append(cs, hostChanges(hc)...)
 }
 
+// noteFiles keeps the next line of what the turns did to the files, here
+// and in the session's log, which a reopened session and kyro diff read.
+func (a *Agent) noteFiles(e review.Event) {
+	a.mu.Lock()
+	a.files.Add(time.Now(), e)
+	a.mu.Unlock()
+	a.cfg.Log.Event(review.Kind, e)
+}
+
+// agentsAtWork reports whether an agent the conversation started is still
+// at work behind it.
+func (a *Agent) agentsAtWork() bool {
+	for _, it := range a.bg.List() {
+		if it.Running && it.Kind == tools.KindAgent {
+			return true
+		}
+	}
+	return false
+}
+
+// Files is what each turn of the session did to the files, for /diff.
+func (a *Agent) Files() review.History {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.files.Copy()
+}
+
+// Snapshots is the store the turns' snapshots are in (nil: none).
+func (a *Agent) Snapshots() *snapshot.Store { return a.cfg.Snap }
+
 // LanguageServers lists the language servers running now, for the screen.
 func (a *Agent) LanguageServers() []string {
 	if a.cfg.LSP == nil {
@@ -743,6 +776,10 @@ func (a *Agent) LoadMessages(m []provider.Message) {
 	log := a.cfg.Log
 	a.mu.Unlock()
 	sent, ok := log.SentSystem()
+	var files review.History
+	if log != nil && a.sub == "" {
+		files = review.Read(log.Path)
+	}
 	var listed []string
 	if ok && a.sub == "" && signedIn(m) {
 		listed = log.SentMCPTools()
@@ -754,6 +791,7 @@ func (a *Agent) LoadMessages(m []provider.Message) {
 	a.msgs = m
 	a.turns = turnsFrom(m)
 	a.redo = nil // undos of the conversation left are not this one's
+	a.files = files
 	a.nestedSeen = nil
 	a.freshSystemLocked()
 	a.sysLogged, a.mcpLogged, a.mcpKept = "", "", nil
@@ -1081,6 +1119,7 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.lastPrompt = 0
 	a.turns = nil
 	a.redo = nil // undos of the conversation left are not this one's
+	a.files = review.History{}
 	a.sentLen = 0
 	a.freshSystemLocked()
 	a.mcpKept = nil
@@ -1364,6 +1403,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			if id, err := a.cfg.Snap.Take(ctx, label); err == nil {
 				snap = id
 				a.turnSnap = id
+				a.noteFiles(review.Event{Op: review.Start, Snap: id, Text: firstLine(in.Text, 200)})
 				if a.firstSnap == "" {
 					a.firstSnap = id
 				}
@@ -2309,8 +2349,13 @@ func (a *Agent) endEvent(evidence bool) Event {
 	}
 	if a.sub == "" && a.turnSnap != "" && a.cfg.Snap != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if cs, err := a.cfg.Snap.Changes(ctx, a.turnSnap); err == nil {
+		if cs, tree, err := a.cfg.Snap.ChangesTo(ctx, a.turnSnap); err == nil {
 			e.Changed = cs
+			// Agents still at work make Kyro's changes too: the turn stays open
+			// for them. A turn ends once: what comes after is not its own.
+			if !a.agentsAtWork() && a.Files().OpenAt(a.turnSnap) {
+				a.noteFiles(review.Event{Op: review.End, Snap: a.turnSnap, Tree: tree, Files: len(cs)})
+			}
 		}
 		cancel()
 	}
@@ -3342,6 +3387,7 @@ func (a *Agent) Undo() (string, error) {
 	a.turns[i].undone = true
 	a.redo = append(a.redo, redoStep{turn: i, snap: now})
 	a.mu.Unlock()
+	a.noteFiles(review.Event{Op: review.Undo, Snap: id, Tree: now})
 	if restored > 0 || removed > 0 {
 		a.add(provider.Message{Role: "user", Content: "[Kyro] The user undid the file changes of the last turn; the files are back as they were before it."})
 	}
@@ -3615,10 +3661,13 @@ func (a *Agent) Redo() (string, error) {
 	}
 	a.mu.Lock()
 	a.redo = a.redo[:len(a.redo)-1]
+	from := ""
 	if st.turn < len(a.turns) {
 		a.turns[st.turn].undone = false
+		from = a.turns[st.turn].Snap
 	}
 	a.mu.Unlock()
+	a.noteFiles(review.Event{Op: review.Redo, Snap: from, Tree: st.snap})
 	a.add(provider.Message{Role: "user", Content: "[Kyro] The user took back their undo: the files are again as the last turn left them."})
 	what := "Put back the changes the undo removed"
 	switch {

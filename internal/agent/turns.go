@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/review"
 	"github.com/sirxsniper/kyro-harness/internal/session"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -112,6 +113,7 @@ func (a *Agent) rewind(i int, files, conversation bool, note string) (string, er
 			return "", err
 		}
 		counts = fmt.Sprintf("%s restored, %s removed", plural(restored, "file"), plural(removed, "new file"))
+		a.noteFiles(review.Event{Op: review.Rewind, Snap: t.Snap, Cut: conversation})
 	}
 	if conversation {
 		a.mu.Lock()

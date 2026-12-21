@@ -86,6 +86,8 @@ func subcommand(name string, args []string) (func() error, bool) {
 		return func() error { return runLogout(args) }, true
 	case "sessions":
 		return runSessions, true
+	case "diff":
+		return func() error { return runDiff(args) }, true
 	case "uninstall":
 		return func() error { return runUninstall(args) }, true
 	case "bench":
@@ -309,7 +311,8 @@ func exit(err error) {
 // exitCode ends kyro with a code of its own once everything is cleaned up:
 // 2 when the project's checks fail, 3 when the server refused the run for
 // the weekly limit, 4 when a goal the run worked on is not met, 5 when the
-// model declined to answer. reported is set when the error is already in the
+// model declined to answer, 6 and 7 when kyro diff has nothing to print
+// (diff.go). reported is set when the error is already in the
 // output (the JSON result says it).
 type exitCode struct {
 	code     int
@@ -398,6 +401,8 @@ Usage:
   kyro -p "task" --output stream-json   its events as JSON lines while it runs
   kyro --rpc                     JSON commands on stdin, events on stdout (for editors)
   kyro sessions           list the sessions in this folder
+  kyro diff [turn|session|uncommitted]  what the latest session changed, as a patch
+                          (turn, its latest one, is the default; uncommitted is git's)
   kyro --rc [--bypass] ["task"]  a session with remote control on, in the background
                           (goes on with the folder's last remote conversation, in the same chat;
                           --new, --continue or --resume <n|id|name> picks another; --fg stays here)

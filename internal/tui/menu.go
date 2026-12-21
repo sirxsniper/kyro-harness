@@ -22,6 +22,7 @@ type menuItem struct{ Name, Desc, Group string }
 var sessionCommands = []menuItem{
 	{"context", "What fills the context", "SESSION"}, {"compact", "Summarise older turns now", "SESSION"},
 	{"reload", "Load skills, plugins, commands, MCP servers and notes again", "SESSION"},
+	{"diff", "What changed, file by file: this turn, an earlier one, the session or uncommitted", "SESSION"},
 	{"undo", "Restore the last turn's files", "SESSION"}, {"redo", "Take back the last undo", "SESSION"}, {"rewind", "Go back to before an earlier message", "SESSION"},
 	{"fork", "A new session from an earlier message; this one is kept", "SESSION"},
 	{"name", "Name this session, for /resume", "SESSION"},
@@ -65,6 +66,7 @@ func (m *model) screenCommands() []menuItem {
 
 // screenHints say what to type after a screen command, under the menu.
 var screenHints = map[string]string{
+	"diff":  "/diff [turn|earlier|session|uncommitted] · empty: this turn",
 	"bench": "/bench [prompt] · empty: pick a test · /bench rate <1-10> [note]",
 }
 

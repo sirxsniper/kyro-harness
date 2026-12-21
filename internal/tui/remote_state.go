@@ -403,6 +403,7 @@ func (m *model) rcCommandsList() []any {
 	choices := map[string][]string{
 		"mode": {"ask", "auto", "bypass"}, "model": {"vision", "sub"}, "ultracode": {"on", "off"}, "filter": {"on", "off"},
 		"agents": {"auto", "0", "1", "2", "3", "4", "5", "6", "7", "8"}, "goal": {"status", "pause", "resume", "clear"},
+		"diff": {"turn", "earlier", "session", "uncommitted"},
 		"jobs": {"stop all", "stop bench"}, "export": {"md", "html"}, "remote-control": {"off", "status"},
 	}
 	var effort []string
