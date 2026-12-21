@@ -1,0 +1,68 @@
+# The checks every change goes through: the ones scripts/release.sh runs,
+# gofmt and the builds for the other systems, and the tests on Windows too.
+name: checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request ends the older run.
+concurrency:
+  group: checks-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux:
+    name: Linux, and the builds for Windows and macOS
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          files=$(gofmt -l internal cmd third_party)
+          if [ -n "$files" ]; then
+            printf 'gofmt would change:\n%s\n' "$files"
+            exit 1
+          fi
+      - name: go vet
+        run: go vet ./...
+      - name: Tests
+        run: go test -count=1 ./...
+      - name: Windows build
+        run: GOOS=windows GOARCH=amd64 go build ./...
+      - name: macOS build
+        run: GOOS=darwin GOARCH=arm64 go build ./...
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: Tests
+        # The runner's own temp folder is named in the short 8.3 form
+        # (C:\Users\RUNNER~1), which the tests would compare with long names.
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: go test -count=1 ./...

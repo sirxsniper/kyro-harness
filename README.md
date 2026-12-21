@@ -546,3 +546,5 @@ go test ./...
 go build -o kyro ./cmd/kyro
 scripts/release.sh v0.1.0 --dry   # every release file in dist/
 ```
+
+GitHub runs the same checks on every push and pull request, on Linux and on Windows ([.github/workflows/checks.yml](.github/workflows/checks.yml)).
