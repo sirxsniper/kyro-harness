@@ -206,7 +206,8 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/remote-control` | Shares this session with your Kyro console: the page's address and a QR code to open it on your phone, where you see everything the screen shows and do everything its input allows, through the same permission checks. Needs the Kyro account sign-in (`kyro login`), not an API key; `/remote-control off` ends it. `kyro --rc` starts one in the background. See [docs/remote-control.md](docs/remote-control.md). |
 | `/memory` | What Kyro remembers about this project and you: add a memory, change one or delete one. The model sees the change at once. |
 | `/instructions` | Your instructions for every project (`~/.kyro/KYRO.md`) and this project's (`KYRO.md`): add a line, open the file in your editor, or show what Kyro reads. A project's KYRO.md is made the first time you add to it. |
-| `/jobs`, `/mcp`, `/skills`, `/hooks`, `/plugins` | What is loaded and running. `/jobs stop 3` stops one job or agent, `/jobs stop all` every one running. |
+| `/jobs`, `/skills`, `/hooks`, `/plugins` | What is loaded and running. `/jobs stop 3` stops one job or agent, `/jobs stop all` every one running. |
+| `/mcp` | The MCP servers: turn one on or off, reconnect it, see its tools or why it failed. See [docs/mcp.md](docs/mcp.md). |
 | `/bench` | Shows how Kyro does the work you do: with nothing after it, a picker of ready-made tests, your own tests and a row to type your own prompt; `/bench <prompt>` runs your words at once. It runs beside the conversation in a folder of its own, then a fresh judge scores the work out of 100, and what it made opens in the browser with its report. `/bench rate <1-10> [note]` adds your own score; `/jobs stop bench` stops a run. See [docs/bench.md](docs/bench.md#bench-in-the-screen). |
 | `/help` | Keys and commands. |
 | `/debug` | Saves the last frame the screen drew, the window, theme and terminal, and the conversation, with no keys, for a bug report. See [docs/debug.md](docs/debug.md). |
@@ -365,7 +366,7 @@ A server starts the first time a file of its language is read or edited, only in
 
 Extensions go in `~/.kyro/settings.json` (yours) or the project's `.kyro/settings.json` (used once the folder is trusted). `/mcp`, `/skills` and `/hooks` show what is loaded.
 
-**MCP servers.** A command Kyro starts (stdio) or the address of a Streamable HTTP server. They connect in the background; tools a server marks read-only run without asking, and the others ask first, in Auto too. `${NAME}` reads a value from the environment, so keys stay out of the file.
+**MCP servers.** A command Kyro starts (stdio) or the address of a Streamable HTTP server. They connect in the background; tools a server marks read-only run without asking, and the others ask first, in Auto too. `${NAME}` reads a value from the environment, so keys stay out of the file. `kyro mcp add <name> -- <command>` or `kyro mcp add <name> --url <address>` adds one, `kyro mcp doctor` shows why one fails, and `/mcp` turns them on and off ([docs/mcp.md](docs/mcp.md)). In the file they look like this:
 
 ```json
 "mcp_servers": {
@@ -498,6 +499,7 @@ changelog/
 | `kyro doctor` | Checks the install, servers, tools and keys. |
 | `kyro setup` | Connects a model server. |
 | `kyro bench` | Runs the eval tasks and measures speed. |
+| `kyro mcp add <name> …` | Adds an MCP server after showing what it saves. `kyro mcp help` lists `list`, `remove` and `doctor`. |
 | `kyro plugin add <git URL or folder>` | Installs a plugin after showing what it adds. `kyro plugin help` lists `list`, `update`, `remove`, `enable` and `disable`. |
 | `kyro uninstall` | Removes Kyro. |
 

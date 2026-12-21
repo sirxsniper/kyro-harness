@@ -125,7 +125,7 @@ func (m *model) mcpView(w int) string {
 	if len(list) == 0 {
 		b.WriteString("\n" + sDim.Render("No servers of your own yet."))
 	}
-	b.WriteString("\n" + sDim.Render(wrap(`Add servers under "mcp_servers" in `+tildify(config.SettingsPath())+` or the project's .kyro/settings.json, then start Kyro again.`, w)))
+	b.WriteString("\n" + sDim.Render(wrap("Add one with kyro mcp add in a terminal, then /reload here. "+`They are kept under "mcp_servers" in `+tildify(config.SettingsPath())+` or the project's .kyro/settings.json.`, w)))
 	return b.String()
 }
 

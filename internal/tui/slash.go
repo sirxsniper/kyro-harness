@@ -214,7 +214,9 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.cmdMemory()
 	case "instructions":
 		return m.cmdInstructions()
-	case "mcp", "skills", "hooks", "plugins":
+	case "mcp":
+		return m.cmdMCP(args)
+	case "skills", "hooks", "plugins":
 		return m.extView(name)
 	case "jobs":
 		return m.cmdJobs(args)

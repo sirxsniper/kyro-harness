@@ -5,11 +5,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -28,6 +30,7 @@ const (
 	callTimeout    = 10 * time.Minute // one tool call
 	maxImageBytes  = 8 << 20
 	maxDescription = 1500
+	logTailBytes   = 8 << 10 // how much of a log's end LogTail reads
 )
 
 // Server states shown by /mcp.
@@ -43,7 +46,7 @@ type ServerStatus struct {
 	Name      string
 	Source    string // "user", "project" or "plugin <name>"
 	Transport string // "stdio" or "http"
-	Target    string // the command line or the URL
+	Target    string // the command line or the URL, secrets masked
 	State     string
 	Tools     []string // registered tool names
 	Err       string
@@ -53,9 +56,10 @@ type ServerStatus struct {
 
 type server struct {
 	status  ServerStatus
-	key     string // its settings, to see on a reload whether they changed
-	wanted  bool   // named again by the reload going on
-	dropped bool   // stopped by a reload while still connecting
+	cfg     config.MCPServer // what it was started with, to connect it again
+	key     string           // its saved settings, to see on a reload whether they changed
+	wanted  bool             // named again by the reload going on
+	dropped bool             // stopped by a reload while still connecting
 	client  *mcp.Client
 	tools   []tools.Tool
 	log     *os.File
@@ -124,7 +128,7 @@ func (m *MCP) Start(servers map[string]config.MCPServer, source string) {
 					m.mu.Unlock()
 					continue
 				}
-				m.stopLocked(prev)
+				m.report.ToolsGone = append(m.report.ToolsGone, m.stopLocked(prev)...)
 				restarted = true
 			} else {
 				if prev.status.Source != source && (m.clashSaid == nil || !m.clashSaid[name+"\x00"+source]) {
@@ -145,21 +149,88 @@ func (m *MCP) Start(servers map[string]config.MCPServer, source string) {
 				m.report.Started = append(m.report.Started, name)
 			}
 		}
-		s := &server{status: ServerStatus{Name: name, Source: source, State: StateConnecting}, key: key, wanted: true, done: make(chan struct{})}
-		describe(s, cfg)
+		s := newServer(name, source, key, cfg)
 		m.servers = append(m.servers, s)
 		m.byName[name] = s
 		m.mu.Unlock()
-
-		switch {
-		case !cfg.IsEnabled():
-			m.finish(s, StateOff, "", nil)
-		case strings.TrimSpace(cfg.Command) == "" && strings.TrimSpace(cfg.URL) == "":
-			m.finish(s, StateFailed, "needs a command or a url in its settings", nil)
-		default:
-			go m.connect(s, cfg)
-		}
+		m.begin(s)
 	}
+}
+
+func newServer(name, source, key string, cfg config.MCPServer) *server {
+	s := &server{status: ServerStatus{Name: name, Source: source, State: StateConnecting}, cfg: cfg, key: key, wanted: true, done: make(chan struct{})}
+	describe(s, cfg)
+	return s
+}
+
+// begin connects a server in the background; one that is off, or has
+// nothing to connect to, is finished at once.
+func (m *MCP) begin(s *server) {
+	switch {
+	case !s.cfg.IsEnabled():
+		m.finish(s, StateOff, "", nil)
+	case strings.TrimSpace(s.cfg.Command) == "" && strings.TrimSpace(s.cfg.URL) == "":
+		m.finish(s, StateFailed, "needs a command or a url in its settings", nil)
+	default:
+		go m.connect(s, s.cfg)
+	}
+}
+
+// Reconnect stops a server and connects it again in the background. gone is
+// its tools, to take out of the model's list as a reload does; they come
+// back under the same names with the next Wait.
+func (m *MCP) Reconnect(name string) (gone []string, err error) {
+	return m.again(name, func(s *server) error {
+		if !s.cfg.IsEnabled() {
+			return fmt.Errorf("the MCP server %s is off: turn it on to connect it", name)
+		}
+		return nil
+	})
+}
+
+// SetOn turns a server on or off. saved says the choice is in the user's
+// settings too; otherwise it lasts while Kyro runs, a reload included, until
+// the server's settings change.
+func (m *MCP) SetOn(name string, on, saved bool) (gone []string, err error) {
+	return m.again(name, func(s *server) error {
+		if on == s.cfg.IsEnabled() {
+			return fmt.Errorf("the MCP server %s is already %s", name, map[bool]string{true: "on", false: "off"}[on])
+		}
+		s.cfg.Enabled = nil
+		if !on {
+			s.cfg.Enabled = &on
+		}
+		if saved {
+			s.key = settingsKey(s.cfg)
+		}
+		return nil
+	})
+}
+
+// again stops a server and begins it afresh in its place, with what change
+// made of its settings; an error from change leaves it running.
+func (m *MCP) again(name string, change func(*server) error) ([]string, error) {
+	if m == nil {
+		return nil, fmt.Errorf("no MCP server called %s", name)
+	}
+	m.mu.Lock()
+	old := m.byName[name]
+	if old == nil || m.closed {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("no MCP server called %s", name)
+	}
+	next := newServer(name, old.status.Source, old.key, old.cfg)
+	if err := change(next); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	at := slices.Index(m.servers, old)
+	gone := m.stopLocked(old)
+	m.servers = slices.Insert(m.servers, at, next)
+	m.byName[name] = next
+	m.mu.Unlock()
+	m.begin(next)
+	return gone, nil
 }
 
 // BeginReload starts a reload: the Start calls that follow name the servers
@@ -186,7 +257,7 @@ func (m *MCP) EndReload() ReloadReport {
 	defer m.mu.Unlock()
 	for _, s := range append([]*server(nil), m.servers...) {
 		if !s.wanted {
-			m.stopLocked(s)
+			m.report.ToolsGone = append(m.report.ToolsGone, m.stopLocked(s)...)
 			m.report.Stopped = append(m.report.Stopped, s.status.Name)
 		}
 	}
@@ -195,9 +266,9 @@ func (m *MCP) EndReload() ReloadReport {
 }
 
 // stopLocked takes a server out and closes it (m.mu held). Its tool names
-// are freed and reported, so the model's list loses them and a restarted
+// are freed and returned, so the model's list loses them and a restarted
 // server gets the same names again.
-func (m *MCP) stopLocked(s *server) {
+func (m *MCP) stopLocked(s *server) (gone []string) {
 	for i, x := range m.servers {
 		if x == s {
 			m.servers = append(m.servers[:i:i], m.servers[i+1:]...)
@@ -208,13 +279,13 @@ func (m *MCP) stopLocked(s *server) {
 	for _, n := range s.status.Tools {
 		delete(m.taken, n)
 		delete(m.handed, n)
-		m.report.ToolsGone = append(m.report.ToolsGone, n)
+		gone = append(gone, n)
 	}
 	select {
 	case <-s.done:
 	default:
 		s.dropped = true // still connecting: finish closes it
-		return
+		return gone
 	}
 	go func() {
 		if s.client != nil {
@@ -226,6 +297,7 @@ func (m *MCP) stopLocked(s *server) {
 			s.log.Close()
 		}
 	}()
+	return gone
 }
 
 // settingsKey is a server's settings as one string, to compare.
@@ -245,15 +317,18 @@ func sourceName(source string) string {
 	return source // "plugin <name>"
 }
 
-// describe fills the transport and target of a server's status.
+// describe fills the transport and target of a server's status, any secret
+// in them masked.
 func describe(s *server, cfg config.MCPServer) {
+	s.status.Transport, s.status.Target = Transport(cfg), Target(cfg)
+}
+
+// Transport is how Kyro talks to a server: "stdio" or "http".
+func Transport(cfg config.MCPServer) string {
 	if strings.TrimSpace(cfg.Command) != "" {
-		s.status.Transport = "stdio"
-		s.status.Target = strings.TrimSpace(cfg.Command + " " + strings.Join(cfg.Args, " "))
-	} else {
-		s.status.Transport = "http"
-		s.status.Target = cfg.URL
+		return "stdio"
 	}
+	return "http"
 }
 
 func (m *MCP) connect(s *server, cfg config.MCPServer) {
@@ -294,7 +369,7 @@ func (m *MCP) connect(s *server, cfg config.MCPServer) {
 			msg = fmt.Sprintf("no answer within %d seconds", int(m.timeout.Seconds()))
 		}
 		s.client.Close(context.Background())
-		m.finish(s, StateFailed, cleanErr(msg), nil)
+		m.finish(s, StateFailed, serverHider(cfg)(cleanErr(msg)), nil)
 		return
 	}
 	m.mu.Lock()
@@ -340,6 +415,56 @@ func (m *MCP) finish(s *server, state, errText string, ts []tools.Tool) {
 			s.log.Close()
 		}
 	}
+}
+
+// LogTail is the last n lines a stdio server wrote to its stderr since it
+// was started, its secrets hidden; "" when there are none.
+func (m *MCP) LogTail(name string, n int) string {
+	if m == nil {
+		return ""
+	}
+	m.mu.Lock()
+	s := m.byName[name]
+	var path string
+	var cfg config.MCPServer
+	if s != nil {
+		path, cfg = s.status.Log, s.cfg
+	}
+	m.mu.Unlock()
+	if path == "" {
+		return ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err == nil && fi.Size() > logTailBytes {
+		f.Seek(-logTailBytes, io.SeekEnd)
+	}
+	b, _ := io.ReadAll(io.LimitReader(f, logTailBytes))
+	var lines []string
+	for _, l := range strings.Split(serverHider(cfg)(string(b)), "\n") {
+		if l = strings.TrimRight(l, " \t"); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return strings.Join(lines[max(len(lines)-n, 0):], "\n")
+}
+
+// WhyFailed says why a server failed and, apart from it, the last n lines
+// it wrote.
+func (m *MCP) WhyFailed(name string, n int) (why, log string) {
+	for _, st := range m.Status() {
+		if st.Name == name {
+			why, log = st.Err, m.LogTail(name, n)
+		}
+	}
+	// The error of a server that stopped ends with the same lines.
+	if head, _, ok := strings.Cut(why, "): "); ok && log != "" && strings.HasPrefix(why, "the server process stopped (") {
+		why = head + ")"
+	}
+	return why, log
 }
 
 // WaitAll waits until every connection begun so far has finished.

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/sirxsniper/kyro-harness/internal/provider"
@@ -54,11 +55,15 @@ func (a *Agent) toolsNoteLocked() string {
 		return ""
 	}
 	listed := map[string]bool{}
-	var gone, added []string
+	told, _, _ := strings.Cut(a.toolsTold, "|")
+	toldGone := strings.Split(told, ",")
+	var gone, back, added []string
 	for _, d := range a.toolsSent {
 		listed[d.Function.Name] = true
 		if _, ok := a.reg.Get(d.Function.Name); !ok {
 			gone = append(gone, d.Function.Name)
+		} else if slices.Contains(toldGone, d.Function.Name) {
+			back = append(back, d.Function.Name)
 		}
 	}
 	mcp := false
@@ -69,7 +74,7 @@ func (a *Agent) toolsNoteLocked() string {
 		}
 	}
 	key := strings.Join(gone, ",") + "|" + strings.Join(added, ",")
-	if len(gone)+len(added) == 0 || key == a.toolsTold {
+	if len(gone)+len(back)+len(added) == 0 || key == a.toolsTold {
 		a.toolsTold = key
 		return ""
 	}
@@ -78,6 +83,9 @@ func (a *Agent) toolsNoteLocked() string {
 	b.WriteString("[Kyro] Your tool list stays as this conversation began, so the server keeps reading it from its cache.")
 	if len(gone) > 0 {
 		b.WriteString(" No longer available, though still listed: " + strings.Join(gone, ", ") + ".")
+	}
+	if len(back) > 0 {
+		b.WriteString(" Available again: " + strings.Join(back, ", ") + ".")
 	}
 	if len(added) > 0 {
 		b.WriteString(" Ready now, and in your list once the conversation starts afresh (after a compaction or in a new conversation): " + strings.Join(added, ", ") + ".")
