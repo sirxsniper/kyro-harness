@@ -14,11 +14,54 @@ import (
 
 // ---- todo_write ---------------------------------------------------------------
 
+// workflowPhase is the running workflow's phase, by its title.
+func workflowPhase(s *State) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Workflow == nil {
+		return ""
+	}
+	return phaseTitle(s.Workflow.Phase)
+}
+
+// workflowNoList is why todo_write is refused while a workflow runs ("" when
+// none runs): it names the workflow and its phase, and says what to do
+// instead, so the model goes on with the workflow and does not try the
+// list again.
+func workflowNoList(s *State) string {
+	s.mu.Lock()
+	wf := s.Workflow
+	if wf == nil || wf.Phase == "done" {
+		s.mu.Unlock()
+		return ""
+	}
+	goal, phase, next := wf.Goal, wf.Phase, nextPhase[wf.Phase]
+	s.mu.Unlock()
+	if goal = shortLabel(Clause(goal), 60); goal == "" {
+		goal = "no goal given"
+	}
+	var names []string
+	for _, n := range next {
+		if n != "done" {
+			names = append(names, strings.ToLower(phaseTitle(n)))
+		}
+	}
+	then := ""
+	switch {
+	case len(names) > 0:
+		then = " (the next phase is " + strings.Join(names, " or ") + ")"
+	case phase == "final_checks":
+		then = " (it ends when the final checks pass)"
+	}
+	return fmt.Sprintf("A workflow is running (%s, in its %s phase): its phases are the plan, so there is no separate task list; do not call todo_write again while it runs. Go on with the workflow tool%s, or, if the user wants it ended, stop it with the workflow tool (it asks them first).",
+		goal, strings.ToLower(phaseTitle(phase)), then)
+}
+
 type TodoWrite struct{}
 
 func (TodoWrite) Name() string { return "todo_write" }
 func (TodoWrite) Description() string {
-	return "The task list: send the whole list each time."
+	return "The task list: send the whole list each time. Not while a workflow runs: its phases are the plan."
 }
 func (TodoWrite) Schema() map[string]any {
 	return schema([]string{"todos"}, map[string]any{
@@ -33,8 +76,8 @@ func (TodoWrite) Schema() map[string]any {
 }
 
 func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result {
-	if env.State.WorkflowActive() {
-		return errResult("a workflow is running for this task, so there is no task list; use the workflow tool to move between phases")
+	if msg := workflowNoList(env.State); msg != "" {
+		return Result{Content: msg, Display: "workflow running · " + workflowPhase(env.State), IsError: true}
 	}
 	raw, _ := args["todos"].([]any)
 	var list []Todo
@@ -229,7 +272,7 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		if missing := missingCheckScripts(env.Root, all); len(missing) > 0 && !delegated(env) {
 			note += " " + writeScripts(missing) // a builder is told in its brief
 		}
-		return Result{Content: "Workflow started at build from the approved plan " + planFile + "." + note + " " + phasesLine + " " + hintFor(env, "build"), Display: "build · " + planFile}
+		return Result{Content: "Workflow started at build from the approved plan " + planFile + "." + note + " " + phasesLine + " While it runs its phases are the plan: there is no task list, so todo_write is off until it ends. " + hintFor(env, "build"), Display: "build · " + planFile}
 	case "stop":
 		return stopWorkflow(ctx, env, args)
 	case "checks":

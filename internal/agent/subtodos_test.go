@@ -56,7 +56,7 @@ func TestASubagentKeepsItsOwnTaskList(t *testing.T) {
 	if todos, _ := a.State().Snapshot(); len(todos) != 0 {
 		t.Fatalf("the main task list stays empty: %+v", todos)
 	}
-	if out := runTool(a, "todo_write", todoArgs([2]string{"x", "pending"})); !strings.Contains(fmt.Sprint(out.Content), "a workflow is running") {
+	if out := runTool(a, "todo_write", todoArgs([2]string{"x", "pending"})); !strings.Contains(fmt.Sprint(out.Content), "A workflow is running (a parser, in its build phase)") {
 		t.Fatalf("the main agent's own call is refused as before: %q", out.Content)
 	}
 

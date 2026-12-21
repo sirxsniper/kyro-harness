@@ -364,7 +364,7 @@ func (m *model) rcToolEnd(e agent.Event, parent string) {
 		f["exit_code"] = n
 	}
 	if e.IsError {
-		f["reason"] = twoLines(e.Display + "\n" + e.Output)
+		f["reason"] = failReason(e.Display, e.Output)
 	}
 	if e.Auto {
 		f["auto"] = true
@@ -784,6 +784,19 @@ func exitCode(display string) (int, bool) {
 		return n, err == nil
 	}
 	return 0, false
+}
+
+// failReason is why a call failed, up to two lines, said once: a result
+// line that is only the start of the output cut short (the line Kyro makes
+// when a tool gives none) is left out, as the output says it in full; a
+// result line of its own ("exit 1", "declined") comes first.
+func failReason(display, output string) string {
+	words := func(s string) string { return strings.Join(strings.Fields(remote.Clean(s)), " ") }
+	d := words(strings.TrimSuffix(strings.TrimSpace(display), "…"))
+	if d == "" || strings.HasPrefix(words(output), d) {
+		return twoLines(output)
+	}
+	return twoLines(display + "\n" + output)
 }
 
 // twoLines is the first two lines of s that say something.
