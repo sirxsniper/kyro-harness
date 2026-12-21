@@ -450,6 +450,30 @@ var (
 var winShortAliases = set("ri", "gc", "ac", "sc", "sp", "si", "ni", "mi", "rp", "cli", "clc", "iex", "icm", "sls", "spps",
 	"sasv", "spsv", "saps", "sajb", "cpi", "rni", "iwr", "irm", "start", "net", "label")
 
+// credReads are the ways to read the passwords and keys in Windows
+// Credential Manager: its functions, and the PowerShell command that wraps
+// them. credRunners are the programs that run code given to them, which may
+// call one.
+var (
+	credReads   = regexp.MustCompile(`(?i)\bcred(read|enumerate)(a|w|domaincredentials[aw]?)?\b|\bget-storedcredential\b`)
+	credRunners = regexp.MustCompile(`(?i)^(\S*[/\\])?(powershell|pwsh|python[0-9.]*|py|node|deno|bun|ruby|perl|php|cscript|wscript|uv|go)(\.exe)?(\s|$)|^(add-type|get-storedcredential|\[)`)
+)
+
+// readsCredStore reports a line that reads Windows Credential Manager, where
+// Kyro keeps its keys: asked every time, as a read of its keys.json is. A
+// line that only names a function, such as a search, does not.
+func readsCredStore(command string, fs []Finding) bool {
+	if !credReads.MatchString(command) {
+		return false
+	}
+	for _, f := range fs {
+		if f.Category == CatUnclear || credRunners.MatchString(f.effText) || credRunners.MatchString(f.cmdText) {
+			return true
+		}
+	}
+	return false
+}
+
 // windows judges Windows commands: PowerShell's, cmd's and Windows'
 // programs. Their paths are read the Windows way (see winTarget).
 func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool) {
@@ -517,6 +541,13 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 				if !strings.HasPrefix(r, "/") || verbIs("start", "continue") {
 					return result{cat: CatSystem}, true
 				}
+			}
+		}
+		return result{cat: CatShell}, true
+	case base == "cmdkey":
+		for _, r := range raws { // /list shows names, never a password
+			if len(r) > 1 && r[0] == '/' && !contains([]string{"/list", "/?"}, strings.SplitN(strings.ToLower(r), ":", 2)[0]) {
+				return result{cat: CatSystem}, true
 			}
 		}
 		return result{cat: CatShell}, true

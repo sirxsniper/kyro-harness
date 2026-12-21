@@ -14,8 +14,9 @@ import (
 // works for any server, the one holding the model in use and the last one
 // included: the session then goes back to connecting one, as at a first
 // start. Its sign-in ends, on the console too, and its key goes, under
-// every name it may have been stored by; keys.json is then swept of keys
-// no server uses any more, the leftovers of servers removed before. The
+// every name it may have been stored by; keys.json and Windows' key store
+// are then swept of keys no server uses any more, the leftovers of servers
+// removed before. The
 // models the session runs on it go with it, the vision and subagent models
 // it picked by itself as well as the ones saved.
 
@@ -163,7 +164,7 @@ func (m *model) removeServer(p config.Provider) tea.Cmd {
 
 	// The keys no server uses now: this one's, under its key name and its
 	// own (a key set before a sign-in is kept under it), then every one in
-	// keys.json left by servers removed before.
+	// keys.json, or in Windows' store, left by servers removed before.
 	used := keysInUse(s, "")
 	var gone, swept, stuck []string
 	var stuckErr error
@@ -188,7 +189,7 @@ func (m *model) removeServer(p config.Provider) tea.Cmd {
 	}
 	drop(p.KeyName, false)
 	drop(p.Name, false)
-	for _, name := range config.FileKeyNames() {
+	for _, name := range config.StoredKeyNames() {
 		drop(name, true)
 	}
 
@@ -246,11 +247,11 @@ func (m *model) removeServer(p config.Provider) tea.Cmd {
 		said += " Also deleted keys no server uses: " + strings.Join(swept, ", ") + "."
 	}
 	if len(stuck) > 0 {
-		why := "it is still there"
+		why := " from " + config.KeyStore() + ": it is still there"
 		if stuckErr != nil {
-			why = stuckErr.Error()
+			why = ": " + stuckErr.Error() // which names the place
 		}
-		said, level = "Removed "+name+", but its key could not be deleted from "+config.KeyStore()+": "+why+".", "warn"
+		said, level = "Removed "+name+", but its key could not be deleted"+why+".", "warn"
 		if mainGone {
 			said += " Connect a server to go on."
 		}

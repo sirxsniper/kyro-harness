@@ -490,6 +490,7 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	moveKeys()
 	s, err := config.Load()
 	if err != nil {
 		return err

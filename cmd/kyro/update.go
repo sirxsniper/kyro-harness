@@ -650,6 +650,10 @@ func runDoctor() error {
 	if line := modelLine(s); line != "" {
 		tui.Say("warn", line)
 	}
+	tui.Say("ok", "keys: kept in "+config.KeyStore())
+	if note := config.KeyStoreNote(); note != "" {
+		tui.Say("dim", "keys: "+note)
+	}
 	if _, err := exec.LookPath("git"); err == nil {
 		tui.Say("ok", "git found: snapshots and /undo work")
 	} else {
@@ -678,6 +682,29 @@ func runDoctor() error {
 	}
 	return nil
 }
+
+// fileKeysOnly is the last version that read keys only from keys.json on
+// Windows; from the next one on they are in Windows Credential Manager.
+const fileKeysOnly = "v0.1.73"
+
+// moveKeys moves the keys an older version left in keys.json to Windows'
+// store. While a Kyro that reads only the file still runs, it waits for a
+// later start: that one would lose its keys at its next connection.
+func moveKeys() {
+	if runtime.GOOS != "windows" || len(config.FileKeyNames()) == 0 {
+		return
+	}
+	sessions, procs := bg.Clean()
+	for _, e := range append(sessions, procs...) {
+		if readsFileOnly(e.Version) {
+			return
+		}
+	}
+	config.MoveKeys()
+}
+
+// readsFileOnly reports a release that finds keys only in keys.json.
+func readsFileOnly(v string) bool { return !devBuild(v) && !newer(v, fileKeysOnly) }
 
 // modelLine is the doctor's line when no model is chosen with servers set
 // up ("" when one is, or no server is yet: setup says that).
@@ -834,7 +861,9 @@ func runUninstall(args []string) error {
 				config.DeleteKey(s.ExaKeyName)
 			}
 		}
-		config.DeleteAllKeys()
+		if err := config.DeleteAllKeys(); err != nil {
+			tui.Say("warn", "Some keys are still in "+err.Error()+". Delete the entries named kyro-harness: there, in the Control Panel.")
+		}
 		os.RemoveAll(config.Dir())
 	}
 	cleaned := removePathEntry(binDir)

@@ -8,18 +8,21 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/sirxsniper/kyro-harness/internal/flock"
 )
 
-// Keys live in the system key store: the macOS Keychain, or the Linux Secret
-// Service through secret-tool. Where there is none (Windows, or Linux without
-// secret-tool), or it refuses a key, they go in keys.json in Kyro's folder,
-// readable only by the user. They are never written to settings files, and
-// never passed on a command line.
+// Keys live in the system key store: the macOS Keychain, the Linux Secret
+// Service through secret-tool, or Windows Credential Manager. Where there is
+// none (Linux without secret-tool), or it refuses a key, they go in keys.json
+// in Kyro's folder, readable only by the user. They are never written to
+// settings files, and never passed on a command line.
 
 const keyService = "kyro-harness"
 
@@ -46,6 +49,17 @@ func GetKey(name, env string) string {
 				return strings.TrimSpace(string(out))
 			}
 		}
+	case "windows":
+		// A key in keys.json is the newer one: it goes there when the store
+		// refuses it, and an older Kyro Code writes only there. The file is
+		// read again last, for a key that has just gone from the one to the
+		// other.
+		if v := fileKeys()[name]; v != "" {
+			return v
+		}
+		if v := credGet(name); v != "" {
+			return v
+		}
 	}
 	return fileKeys()[name]
 }
@@ -64,8 +78,23 @@ func KeyStore() string {
 		return "the macOS Keychain"
 	case runtime.GOOS == "linux" && hasSecretTool():
 		return "the system key store"
+	case runtime.GOOS == "windows" && credUsable():
+		return winStoreName
 	}
 	return fileStore()
+}
+
+// KeyStoreNote says what else there is to know about where the keys are, ""
+// for nothing: keys the system store does not hold, or a store that does
+// not answer.
+func KeyStoreNote() string {
+	if credShut() {
+		return winStoreName + " does not answer in this session (Windows keeps it shut to one signed in with an SSH key): keys kept there cannot be read or deleted from here, and a new key goes to " + fileStore()
+	}
+	if names := FileKeyNames(); len(names) > 0 && KeyStore() != fileStore() {
+		return "still in " + fileStore() + ": " + strings.Join(names, ", ")
+	}
+	return ""
 }
 
 func fileStore() string { return keysFile() + " (readable only by you)" }
@@ -84,6 +113,33 @@ var keysMu sync.Mutex
 
 func keysFile() string { return filepath.Join(Dir(), "keys.json") }
 
+// lockKeys keeps other changes to the keys out until the returned function
+// is called: this process's, and those of other Kyros, through a lock on
+// keys.lock. It reports false when it goes on without that lock: there is no
+// folder yet, or another Kyro has held it for 3 s.
+func lockKeys() (unlock func(), alone bool) {
+	keysMu.Lock()
+	f, err := os.OpenFile(filepath.Join(Dir(), "keys.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return keysMu.Unlock, false
+	}
+	for i := 0; ; i++ {
+		got, err := flock.Lock(f)
+		if err != nil || !got && i >= 150 {
+			f.Close()
+			return keysMu.Unlock, false
+		}
+		if got {
+			return func() {
+				flock.Unlock(f)
+				f.Close()
+				keysMu.Unlock()
+			}, true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // FileKeyNames are the names of the keys in keys.json, sorted.
 func FileKeyNames() []string {
 	var out []string
@@ -94,30 +150,45 @@ func FileKeyNames() []string {
 	return out
 }
 
+// StoredKeyNames are the names of the keys Kyro can list, sorted: those in
+// keys.json, and on Windows those in Credential Manager.
+func StoredKeyNames() []string {
+	out, _ := credNames()
+	out = append(out, FileKeyNames()...)
+	sort.Strings(out)
+	return slices.Compact(out)
+}
+
 // KeyStored reports whether a key is stored under name, in the system key
 // store or in keys.json (no environment variable counts).
 func KeyStored(name string) bool { return name != "" && GetKey(name, "") != "" }
 
 func fileKeys() map[string]string {
-	keysMu.Lock()
-	defer keysMu.Unlock()
-	m := map[string]string{}
-	if b, err := os.ReadFile(keysFile()); err == nil {
-		json.Unmarshal(b, &m)
-	}
+	m, _ := readKeys()
 	return m
 }
 
-// writeFileKey sets (or with value "" removes) a key in keys.json, which only
-// the user can read. The file goes once it holds no key; where it cannot
-// go (on Windows, while another program holds it open), it is left holding
-// none. It returns what stopped it.
-func writeFileKey(name, value string) error {
-	keysMu.Lock()
-	defer keysMu.Unlock()
+// readKeys reads keys.json; no file is no key.
+func readKeys() (map[string]string, error) {
 	m := map[string]string{}
-	if b, err := os.ReadFile(keysFile()); err == nil {
-		json.Unmarshal(b, &m)
+	b, err := readShared(keysFile())
+	if errors.Is(err, os.ErrNotExist) {
+		return m, nil
+	}
+	if err != nil {
+		return m, err
+	}
+	json.Unmarshal(b, &m)
+	return m, nil
+}
+
+// writeFileKey sets (or with value "" removes) a key in keys.json, which only
+// the user can read. It returns what stopped it. Kyro calls it with lockKeys
+// held.
+func writeFileKey(name, value string) error {
+	m, err := readKeys()
+	if err != nil {
+		return err // never write over keys that could not be read
 	}
 	if value == "" {
 		if _, ok := m[name]; !ok {
@@ -127,6 +198,13 @@ func writeFileKey(name, value string) error {
 	} else {
 		m[name] = value
 	}
+	return writeKeys(m)
+}
+
+// writeKeys puts m in keys.json. The file goes once it holds no key; where
+// it cannot go (on Windows, while another program holds it open), it is left
+// holding none.
+func writeKeys(m map[string]string) error {
 	if len(m) == 0 {
 		err := retryShared(func() error { return removeFile(keysFile()) })
 		if err == nil || errors.Is(err, os.ErrNotExist) {
@@ -190,6 +268,9 @@ func SetKey(name, value string) error {
 
 // StoreKey is SetKey that also says where the key went, for the user.
 func StoreKey(name, value string) (string, error) {
+	os.MkdirAll(Dir(), 0o700) // for the lock
+	unlock, _ := lockKeys()
+	defer unlock()
 	where := ""
 	switch {
 	case runtime.GOOS == "darwin":
@@ -202,17 +283,68 @@ func StoreKey(name, value string) (string, error) {
 		if err := cmd.Run(); err == nil { // no running Secret Service: fall back to the file
 			where = "the system key store"
 		}
+	case runtime.GOOS == "windows":
+		if credSet(name, value) == nil {
+			// An entry left in keys.json would count before the new key.
+			if err := writeFileKey(name, ""); err != nil {
+				return "", fmt.Errorf("the old key is still in %s: %w", keysFile(), err)
+			}
+			where = winStoreName
+		}
 	}
 	if where == "" {
 		if err := writeFileKey(name, value); err != nil {
 			return "", err
 		}
+		credDelete(name) // the key it replaces
 		where = fileStore()
 	}
 	storeMu.Lock()
 	lastInFile = where == fileStore()
 	storeMu.Unlock()
 	return where, nil
+}
+
+// MoveKeys moves the keys in keys.json to Windows Credential Manager, which
+// Kyro Code up to v0.1.73 did not use: each is stored and read back, and only
+// then leaves the file, unless it was changed there meanwhile. A key the
+// store refuses stays in the file and goes on working. Kyros started at the
+// same time take turns. It returns the names it moved; with nothing to move,
+// and on other systems, it does nothing.
+func MoveKeys() []string {
+	if len(fileKeys()) == 0 || !credUsable() {
+		return nil
+	}
+	unlock, alone := lockKeys()
+	defer unlock()
+	if !alone {
+		return nil
+	}
+	old, err := readKeys()
+	if err != nil {
+		return nil
+	}
+	for name, value := range old {
+		if credSet(name, value) != nil {
+			delete(old, name)
+		}
+	}
+	now, err := readKeys()
+	if err != nil {
+		return nil
+	}
+	var moved []string
+	for name, value := range old {
+		if now[name] == value {
+			delete(now, name)
+			moved = append(moved, name)
+		}
+	}
+	if len(moved) == 0 || writeKeys(now) != nil {
+		return nil
+	}
+	sort.Strings(moved)
+	return moved
 }
 
 // keychainStore adds or replaces a key in the macOS Keychain. The command
@@ -265,17 +397,25 @@ func keychainLine(name, value string) (string, bool) {
 }
 
 // DeleteKey removes a stored key: from the system key store, and from
-// keys.json. It says when the key is still in keys.json afterwards.
+// keys.json. It says when the key is still in keys.json afterwards, or in
+// Windows' store, which did not let it go.
 func DeleteKey(name string) error {
 	if name == "" {
 		return nil
 	}
+	unlock, _ := lockKeys()
+	defer unlock()
+	var kept error
 	switch runtime.GOOS {
 	case "darwin":
 		exec.Command("security", "delete-generic-password", "-s", keyService, "-a", name).Run()
 	case "linux":
 		if hasSecretTool() {
 			exec.Command("secret-tool", "clear", "service", keyService, "account", name).Run()
+		}
+	case "windows":
+		if err := credDelete(name); err != nil {
+			kept = fmt.Errorf("%s: %w", winStoreName, err)
 		}
 	}
 	err := writeFileKey(name, "")
@@ -285,11 +425,15 @@ func DeleteKey(name string) error {
 		}
 		return fmt.Errorf("%s: %w", keysFile(), err)
 	}
-	return nil
+	return kept
 }
 
-// DeleteAllKeys removes every key Kyro stored, whatever its name.
-func DeleteAllKeys() {
+// DeleteAllKeys removes every key Kyro stored, whatever its name. It says
+// when Windows' store did not let them go.
+func DeleteAllKeys() error {
+	unlock, _ := lockKeys()
+	defer unlock()
+	var kept error
 	switch runtime.GOOS {
 	case "darwin":
 		for i := 0; i < 100; i++ { // one item per call, until none is left
@@ -301,8 +445,17 @@ func DeleteAllKeys() {
 		if _, err := exec.LookPath("secret-tool"); err == nil {
 			exec.Command("secret-tool", "clear", "service", keyService).Run()
 		}
+	case "windows":
+		names, err := credNames()
+		for _, name := range names {
+			err = errors.Join(err, credDelete(name))
+		}
+		if err != nil {
+			kept = fmt.Errorf("%s: %w", winStoreName, err)
+		}
 	}
 	os.Remove(keysFile())
+	return kept
 }
 
 // Mask shows only the last 4 characters of a key.

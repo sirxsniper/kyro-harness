@@ -344,7 +344,7 @@ Pictures go to the model at most 2000 pixels on the long edge ([docs/picture-siz
 
 **Weekly limits.** A server that gives an account a weekly allowance, as the Kyro console does, shows on the status bar: `Kyro 42% · resets Mon 09:00`, red from 90%. The request that reaches 100% is the week's last turn: Kyro shows its reply and ends the turn there, with no checks, reminders, compaction or new agents after it, stops any background agents, and says `Weekly limit reached · resets Mon 09:00`. Until the reset, a message gets the server's own answer as a calm line, never an error. Servers without a weekly limit show nothing and behave as before.
 
-API keys live in the system key store (macOS Keychain, Linux Secret Service) or in environment variables; where there is no key store (Windows, or Linux without `secret-tool`) they go in `~/.kyro/keys.json`, readable only by you. Never in settings files. Nothing leaves your machine except calls to the model you chose and, for web search, Exa.
+API keys live in the system key store (macOS Keychain, Linux Secret Service, Windows Credential Manager) or in environment variables; where there is no key store (Linux without `secret-tool`), or it refuses a key, they go in `~/.kyro/keys.json`, readable only by you. `kyro doctor` names the place. Never in settings files. Nothing leaves your machine except calls to the model you chose and, for web search, Exa.
 
 ## Code intelligence
 
@@ -520,7 +520,7 @@ changelog/
 | `~/.kyro/agents/`, `.kyro/agents/` | Your own agents and the project's. |
 | `~/.kyro/commands/`, `~/.kyro/skills/` | Your commands and skills for every project. |
 | `~/.kyro/keybindings.json` | Your own keys (`/hotkeys`). |
-| `~/.kyro/keys.json` | API keys, where there is no system key store (Windows, or Linux without `secret-tool`); readable only by you. |
+| `~/.kyro/keys.json` | API keys, where there is no system key store (Linux without `secret-tool`) or it refuses one; readable only by you. |
 | `~/.kyro/trusted.json`, `~/.kyro/approvals/` | Trusted folders and approved plans. |
 | `~/.kyro/run/` | Background sessions: one file each while they run, their logs, and the folder's last remote conversation. Every other Kyro Code from v0.1.69 on (screens, `-p`, `--rpc`) is listed in `run/procs/`. |
 | `.kyro/plans/`, `.kyro/checks/` | The plans /plan writes, and the check scripts their builds wrote. |

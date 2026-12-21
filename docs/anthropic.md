@@ -5,7 +5,7 @@ Kyro reaches Claude models through Anthropic's own Messages API, with Anthropic'
 ## Connect
 
 1. Make an API key in the Anthropic Console: [console.anthropic.com](https://console.anthropic.com), **API keys**.
-2. In Kyro, `/connect` → **A cloud provider** → **Anthropic**, and paste the key in the masked field. It is kept in the system key store (macOS Keychain, Linux Secret Service, or `~/.kyro/keys.json` readable only by you), never in a settings file. `kyro setup` asks for it too, with nothing shown as you type it and only its last characters after.
+2. In Kyro, `/connect` → **A cloud provider** → **Anthropic**, and paste the key in the masked field. It is kept in the system key store (macOS Keychain, Linux Secret Service, Windows Credential Manager, or `~/.kyro/keys.json` readable only by you), never in a settings file. `kyro setup` asks for it too, with nothing shown as you type it and only its last characters after.
 3. Or set `ANTHROPIC_API_KEY` before you start Kyro: it is used and no copy is kept.
 
 Kyro tests the key by listing the models it may use. A refused key, a key without access, too little credit or an overloaded service each reads as one plain line.

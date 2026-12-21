@@ -41,7 +41,16 @@ irm https://kyro.skynest.uk/kyro-code | iex
 
 Open a new Windows Terminal tab, then run `kyro version` and `kyro doctor`.
 
-Use Windows Terminal rather than the old console window, and install [Git for Windows](https://git-scm.com/download/win) (`winget install --id Git.Git`): Kyro then runs commands in Git Bash, and `/undo`, `/redo` and `/rewind` work (they need git). Without it, commands run in Windows PowerShell and there is no undo. Keys you type into Kyro are kept in `%USERPROFILE%\.kyro\keys.json`, readable only by your account. In Windows Terminal, alt+enter is full screen: use ctrl+j for a new line in a message.
+Use Windows Terminal rather than the old console window, and install [Git for Windows](https://git-scm.com/download/win) (`winget install --id Git.Git`): Kyro then runs commands in Git Bash, and `/undo`, `/redo` and `/rewind` work (they need git). Without it, commands run in Windows PowerShell and there is no undo. Keys you type into Kyro are kept in Windows Credential Manager ([more](#keys-on-windows)). In Windows Terminal, alt+enter is full screen: use ctrl+j for a new line in a message.
+
+### Keys on Windows
+
+Keys are kept in Windows Credential Manager, as entries named `kyro-harness:<server>` (Control Panel → Credential Manager → Windows Credentials → Generic Credentials). `kyro doctor` says where they are.
+
+- Keys that Kyro Code up to v0.1.73 kept in `%USERPROFILE%\.kyro\keys.json` move over the first time a newer version starts with no such older one still running. Each is stored, read back and only then taken out of the file.
+- **An older Kyro Code cannot see moved keys**: v0.1.73 and before read only `keys.json`. After going back to one, type the key again (`/settings` → Servers and keys), or set the server's environment variable. Signing in with a Kyro account is not touched.
+- `keys.json`, readable only by your account, stays in use for a key the store refuses (it takes up to 2,560 bytes), for a Kyro folder set with `KYRO_HOME`, and in a session signed in over SSH with a key, where Windows keeps the store shut: keys in the store cannot be read there, so use an environment variable or a key typed in that session.
+- Deleting a server or its key in Kyro, and `kyro uninstall --all`, remove them from both places.
 
 ## Straight from GitHub
 
@@ -143,6 +152,7 @@ for d in ~/.local/bin ~/bin /usr/local/bin /opt/homebrew/bin; do [ "$(readlink "
 Windows (PowerShell):
 
 ```powershell
+cmdkey /list | Select-String "kyro-harness:\S.*" | ForEach-Object { cmdkey "/delete:$($_.Matches[0].Value.Trim())" }
 Remove-Item -Recurse -Force "$HOME\.kyro"
 $d = "$HOME\.kyro\bin"; $p = [Environment]::GetEnvironmentVariable("Path", "User")
 [Environment]::SetEnvironmentVariable("Path", (($p -split ";") | Where-Object { $_ -and $_ -ne $d }) -join ";", "User")

@@ -430,6 +430,9 @@ func classifyWith(command string, pe *pathEnv) (out []Finding) {
 		// it is now.
 		cl = run(true)
 	}
+	if readsCredStore(command, cl.out) {
+		cl.add(Finding{Category: CatKyroSecret, Detail: strings.TrimSpace(command), cmdText: strings.TrimSpace(command)})
+	}
 	return cl.out
 }
 

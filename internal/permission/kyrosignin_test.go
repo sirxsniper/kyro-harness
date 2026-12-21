@@ -131,3 +131,35 @@ func TestKyroSignInsAndKeysAskEveryTime(t *testing.T) {
 		}
 	}
 }
+
+// Kyro's keys on Windows are in Credential Manager: a command that reads it
+// asks as one that reads keys.json does. Listing names, and only writing
+// about it, do not.
+func TestReadingCredentialManagerAsksEveryTime(t *testing.T) {
+	onHost(t, "windows")
+	for _, cmd := range []string{
+		`powershell -NoProfile -Command "Get-StoredCredential -Target kyro-harness:exa"`,
+		`Get-StoredCredential -Target 'kyro-harness:exa'`,
+		`pwsh -c "Add-Type -TypeDefinition \$src; [N.Cred]::CredReadW('kyro-harness:exa', 1, 0, [ref]\$p)"`,
+		`python -c "import ctypes; ctypes.windll.advapi32.CredReadW('kyro-harness:exa', 1, 0, None)"`,
+		"python3 - <<'E'\nimport win32cred\nprint(win32cred.CredEnumerate('kyro-harness*'))\nE",
+	} {
+		for _, m := range modes {
+			c := checker(m, Rules{Allow: []string{"run_shell_command", "Kind(kyro-secret cat)"}})
+			if v := c.Tool("run_shell_command", map[string]any{"command": cmd}); v.Decision != AskUser || v.Category != CatKyroSecret {
+				t.Errorf("%s in %v: %v/%s %q", cmd, m, v.Decision, v.Category, v.Reason)
+			}
+		}
+	}
+	for cmd, want := range map[string]Category{
+		`grep -rn CredReadW internal`:                                     CatShell,
+		`git commit -m "store keys with CredWriteW, read with CredReadW"`: CatShell,
+		`cmdkey /list`:                      CatShell,
+		`cmdkey /delete:kyro-harness:exa`:   CatSystem,
+		`cmdkey /generic:x /user:y /pass:z`: CatSystem,
+	} {
+		if v := checker(Auto, Rules{}).Tool("run_shell_command", map[string]any{"command": cmd}); v.Category != want {
+			t.Errorf("%s: %v/%s, want %s", cmd, v.Decision, v.Category, want)
+		}
+	}
+}

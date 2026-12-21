@@ -19,7 +19,7 @@ Every decision Kyro puts to you is asked exactly as in Auto, on the screen and w
 Still asked in Bypass:
 
 - **Kyro's own files.** A change to `KYRO.md`, to what is under `.kyro/` (but the plans and the check scripts their builds write) or to what is under `~/.kyro/` is asked every time, in every mode, and deleting one is refused.
-- **Kyro's sign-ins and keys.** Reading what is under the `signin` folder of Kyro's own folder (`~/.kyro/signin`, or wherever `KYRO_HOME` puts it) or its `keys.json` is asked every time, in every mode, with no "don't ask again". So is reading all of a folder that holds them, such as Kyro's own folder, the home folder or `/` (searching or copying `~/.kyro` or `~`, for example), and a pattern that can match them (`cat ~/.kyro/*.json`). Headless runs refuse it.
+- **Kyro's sign-ins and keys.** Reading what is under the `signin` folder of Kyro's own folder (`~/.kyro/signin`, or wherever `KYRO_HOME` puts it) or its `keys.json` is asked every time, in every mode, with no "don't ask again". So is a command that reads Windows Credential Manager, where the keys are on Windows. So is reading all of a folder that holds them, such as Kyro's own folder, the home folder or `/` (searching or copying `~/.kyro` or `~`, for example), and a pattern that can match them (`cat ~/.kyro/*.json`). Headless runs refuse it.
 - **Your saved "ask" rules.**
 
 Plans an earlier version approved in Bypass in your place are not approvals, in any mode: a workflow built from one goes no further, and its builder does not start, until the plan is approved again with `approve_plan`, which asks you as for any plan (a headless run, where no one can be asked, approves it as it does every plan).
