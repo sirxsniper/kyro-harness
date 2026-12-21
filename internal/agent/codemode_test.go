@@ -263,6 +263,7 @@ func TestCodemodeScriptCallsAreFlaggedAndCounted(t *testing.T) {
 			t.Fatal(err)
 		}
 		a.SetLog(l)
+		t.Cleanup(l.Close)
 		if err := a.Run(context.Background(), "read it"); err != nil {
 			t.Fatal(err)
 		}

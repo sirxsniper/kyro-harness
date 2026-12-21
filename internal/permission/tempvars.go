@@ -533,10 +533,10 @@ func (cl *classifier) cdExisting(st *syntax.Stmt) bool {
 		return false
 	}
 	a := cl.wordArg(cl.cfg(&scope{}), ce.Args[1])
-	if !a.known || !strings.HasPrefix(a.val, "/") || cl.pe.remote {
+	if !a.known || !isAbsPath(a.val) || cl.pe.remote {
 		return false
 	}
-	fi, err := os.Stat(a.val)
+	fi, err := statPath(cl.pe.canon(a.val))
 	return err == nil && fi.IsDir()
 }
 

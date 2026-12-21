@@ -129,8 +129,8 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 			r.Error = fmt.Sprintf("the run crashed: %v", p)
 		}
 		// Results get shared: no server address, key or local folder in them.
-		r.Error = strings.ReplaceAll(redact(r.Error, o.Redact), dir, "$RUN_DIR")
-		r.CheckOutput = strings.ReplaceAll(redact(r.CheckOutput, o.Redact), dir, "$RUN_DIR")
+		r.Error = hideDir(redact(r.Error, o.Redact), dir)
+		r.CheckOutput = hideDir(redact(r.CheckOutput, o.Redact), dir)
 		if r.Pass && !o.Keep {
 			os.RemoveAll(dir)
 		}
@@ -625,4 +625,10 @@ func short(n int) string {
 		return fmt.Sprintf("%.1fk", float64(n)/1e3)
 	}
 	return fmt.Sprint(n)
+}
+
+// hideDir is s with the run's folder written as $RUN_DIR, also where a
+// script on Windows named it with forward slashes.
+func hideDir(s, dir string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, dir, "$RUN_DIR"), filepath.ToSlash(dir), "$RUN_DIR")
 }

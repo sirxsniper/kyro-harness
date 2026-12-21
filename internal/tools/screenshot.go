@@ -288,7 +288,7 @@ func pageAddress(root, target string) (string, error) {
 		if _, err := os.Stat(p); err != nil {
 			return "", fmt.Errorf("%s is neither a URL nor an existing file", target)
 		}
-		return (&url.URL{Scheme: "file", Path: p}).String(), nil
+		return fileAddress(p), nil
 	}
 	u, err := url.Parse(target)
 	if err != nil {

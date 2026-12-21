@@ -66,6 +66,7 @@ type antFake struct {
 func newAntFake(t *testing.T, replies ...func(w http.ResponseWriter)) *antFake {
 	f := &antFake{t: t, replies: replies}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(2 * time.Millisecond) // the Windows clock moves in steps: an answer sooner takes no time at all
 		raw, _ := io.ReadAll(r.Body)
 		var body map[string]any
 		json.Unmarshal(raw, &body)

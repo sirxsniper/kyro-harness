@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -263,6 +264,18 @@ func Cause(err error) string {
 func connReason(err error) string {
 	if err == nil {
 		return "the connection failed"
+	}
+	// Windows says these in its own long words, in the user's language.
+	var no syscall.Errno
+	if errors.As(err, &no) {
+		switch no {
+		case 10061: // WSAECONNREFUSED
+			return "connection refused"
+		case 10053, 10054: // WSAECONNABORTED, WSAECONNRESET
+			return "connection reset"
+		case 10060: // WSAETIMEDOUT
+			return "the connection timed out"
+		}
 	}
 	s := err.Error()
 	switch {

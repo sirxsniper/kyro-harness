@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -24,6 +25,9 @@ func TestTasksAreStrict(t *testing.T) {
 			t.Skipf("%s is not installed", tool)
 		}
 	}
+	// On Windows python3 is often only the Store's stand-in, which is on the
+	// PATH and runs nothing: the tasks that need it are left out there.
+	python := exec.Command("python3", "--version").Run() == nil
 	tasks, err := LoadTasks(realTasks)
 	if err != nil {
 		t.Fatal(err)
@@ -44,6 +48,9 @@ func TestTasksAreStrict(t *testing.T) {
 	for _, task := range tasks {
 		t.Run(task.Name, func(t *testing.T) {
 			t.Parallel()
+			if !python && mentions(task.Dir, "python3") {
+				t.Skip("python3 does not run here")
+			}
 			sol := filepath.Join(task.Dir, "solution")
 			solSh := filepath.Join(task.Dir, "solution.sh")
 			solAnswer := filepath.Join(task.Dir, "solution-answer.txt")
@@ -94,4 +101,17 @@ func TestTasksAreStrict(t *testing.T) {
 func exists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+// mentions reports whether a file of the task names word.
+func mentions(dir, word string) bool {
+	found := false
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && !found {
+			b, _ := os.ReadFile(p)
+			found = strings.Contains(string(b), word)
+		}
+		return nil
+	})
+	return found
 }

@@ -7,10 +7,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -627,5 +629,21 @@ func TestResendForgetsTheFinishOfTheDroppedTry(t *testing.T) {
 	res, err := c.Complete(context.Background(), Request{Model: "m", Messages: []Message{{Role: "user", Content: "hi"}}})
 	if err == nil {
 		t.Fatalf("a cut reply came back as whole: %q (tries %d)", res.Content, n.Load())
+	}
+}
+
+// Windows words a refused or cut connection in its own way and in the
+// user's language: its error numbers say which one it is.
+func TestConnReasonReadsWindowsNumbers(t *testing.T) {
+	for no, want := range map[syscall.Errno]string{
+		10061: "connection refused",
+		10053: "connection reset",
+		10054: "connection reset",
+		10060: "the connection timed out",
+	} {
+		err := fmt.Errorf("dial tcp: %w", &os.SyscallError{Syscall: "connectex", Err: no})
+		if got := connReason(err); got != want {
+			t.Errorf("error %d: %q, want %q", no, got, want)
+		}
 	}
 }

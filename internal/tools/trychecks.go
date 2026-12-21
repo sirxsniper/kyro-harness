@@ -611,6 +611,9 @@ func headCopy(ctx context.Context, env *Env) (string, error) {
 		return "", err
 	}
 	xerr := extractTar(pipe, dir)
+	// Git pads the archive past its end mark, and stops for good when no one
+	// reads that and the pipe is small, as it is on Windows.
+	io.Copy(io.Discard, pipe)
 	if err := cmd.Wait(); err != nil || xerr != nil {
 		os.RemoveAll(dir)
 		return "", fmt.Errorf("could not copy the last commit: %v", errors.Join(err, xerr))

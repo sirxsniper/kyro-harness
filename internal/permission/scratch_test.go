@@ -15,8 +15,8 @@ func TestScratchFolder(t *testing.T) {
 	os.MkdirAll(root, 0o755)
 	os.MkdirAll(scratch, 0o700)
 	os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o644)
-	os.Symlink(filepath.Join(root, "main.go"), filepath.Join(scratch, "link"))
-	os.Symlink(root, filepath.Join(scratch, "proj"))
+	linked := makeLink(t, filepath.Join(root, "main.go"), filepath.Join(scratch, "link")) &&
+		makeLink(t, root, filepath.Join(scratch, "proj"))
 
 	auto := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch}
 	for _, cmd := range []string{
@@ -38,16 +38,21 @@ bash "$KYRO_TMP/c/t.sh"`,
 			t.Errorf("Auto should allow %q: %+v", cmd, v)
 		}
 	}
-	for _, cmd := range []string{
+	outside := []string{
 		`rm -f "$KYRO_TMP/../../../code/app/main.go"`, // climbs out
-		`rm -f "$KYRO_TMP/link"`,                      // a link to a project file is judged as that file
-		`rm -rf "$KYRO_TMP/proj/"`,                    // through a link into the project
 		`rm -f "$KYRO_TMP/a" main.go`,                 // one target is outside
 		`rm -rf "$KYRO_TMP/../approvals"`,             // Kyro's own records next to it
 		`rm -f /tmp/x.json`,                           // the system temp folder is not Kyro's
 		`rm -f main.go`,                               // the project
 		`mount /dev/sdb1 /mnt`,
-	} {
+	}
+	if linked {
+		outside = append(outside,
+			`rm -f "$KYRO_TMP/link"`,   // a link to a project file is judged as that file
+			`rm -rf "$KYRO_TMP/proj/"`, // through a link into the project
+		)
+	}
+	for _, cmd := range outside {
 		if v := auto.Shell(cmd); v.Decision == Allow {
 			t.Errorf("Auto should not allow %q: %+v", cmd, v)
 		}
@@ -158,7 +163,7 @@ func TestScratchCopyGit(t *testing.T) {
 	scratch := filepath.Join(home, ".kyro", "tmp", "app", "scratch")
 	os.MkdirAll(root, 0o755)
 	os.MkdirAll(filepath.Join(scratch, "copy"), 0o700)
-	os.Symlink(root, filepath.Join(scratch, "proj"))
+	linked := makeLink(t, root, filepath.Join(scratch, "proj"))
 	auto := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch}
 	for _, cmd := range []string{
 		`git -C "$KYRO_TMP/copy" checkout -- notes/store.py`,
@@ -169,15 +174,18 @@ func TestScratchCopyGit(t *testing.T) {
 			t.Errorf("Auto should allow %q: %+v", cmd, v)
 		}
 	}
-	for _, cmd := range []string{
-		`git checkout -- notes/store.py`,                                       // the project itself
-		`git -C "$KYRO_TMP/proj" checkout -- .`,                                // a link into the project
-		`git -C "$KYRO_TMP/copy" reset --hard`,                                 // moves a branch
-		`git -C "$KYRO_TMP/copy" checkout -B main -- .`,                        // makes a branch
-		`git -C "$KYRO_TMP/copy" --work-tree=` + root + ` checkout -- .`,       // the project's files
-		`GIT_DIR=` + root + `/.git git -C "$KYRO_TMP/copy" checkout -- .`,      // the project's repository
-		`export GIT_WORK_TREE=` + root + `; git -C "$KYRO_TMP/copy" clean -fd`, // set earlier in the line
-	} {
+	real := []string{
+		`git checkout -- notes/store.py`,                                                         // the project itself
+		`git -C "$KYRO_TMP/copy" reset --hard`,                                                   // moves a branch
+		`git -C "$KYRO_TMP/copy" checkout -B main -- .`,                                          // makes a branch
+		`git -C "$KYRO_TMP/copy" --work-tree=` + filepath.ToSlash(root) + ` checkout -- .`,       // the project's files
+		`GIT_DIR=` + filepath.ToSlash(root) + `/.git git -C "$KYRO_TMP/copy" checkout -- .`,      // the project's repository
+		`export GIT_WORK_TREE=` + filepath.ToSlash(root) + `; git -C "$KYRO_TMP/copy" clean -fd`, // set earlier in the line
+	}
+	if linked {
+		real = append(real, `git -C "$KYRO_TMP/proj" checkout -- .`) // a link into the project
+	}
+	for _, cmd := range real {
 		if v := auto.Shell(cmd); v.Decision == Allow {
 			t.Errorf("Auto should not allow %q: %+v", cmd, v)
 		}
@@ -287,7 +295,7 @@ func TestFindDeletesInScratch(t *testing.T) {
 	scratch := filepath.Join(home, ".kyro", "tmp", "app", "scratch")
 	os.MkdirAll(root, 0o755)
 	os.MkdirAll(filepath.Join(scratch, "mv"), 0o700)
-	os.Symlink(root, filepath.Join(scratch, "proj"))
+	linked := makeLink(t, root, filepath.Join(scratch, "proj"))
 	auto := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch}
 	for _, cmd := range []string{
 		`find "$KYRO_TMP/mv" -name __pycache__ -type d -exec rm -rf {} +`,
@@ -298,14 +306,17 @@ func TestFindDeletesInScratch(t *testing.T) {
 			t.Errorf("Auto should allow %q: %+v", cmd, v)
 		}
 	}
-	for _, cmd := range []string{
+	outside := []string{
 		`find -L "$KYRO_TMP/mv" -name '*.pyc' -delete`,
 		`find "$KYRO_TMP/mv" -follow -name x -delete`,
-		`find "$KYRO_TMP/proj" -name '*.go' -delete`,
 		`find "$KYRO_TMP/mv" . -name '*.pyc' -delete`,
 		`find /tmp -name 'tmp*' -exec rm -rf {} +`,
 		`find . -name '*.pyc' -delete`,
-	} {
+	}
+	if linked {
+		outside = append(outside, `find "$KYRO_TMP/proj" -name '*.go' -delete`)
+	}
+	for _, cmd := range outside {
 		if v := auto.Shell(cmd); v.Decision == Allow {
 			t.Errorf("Auto should not allow %q: %+v", cmd, v)
 		}
@@ -327,7 +338,7 @@ func TestDeletesFollowLinks(t *testing.T) {
 
 	// Links the line makes itself.
 	for _, cmd := range []string{
-		`ln -s ` + home + ` "$KYRO_TMP/h" && rm -rf "$KYRO_TMP/h/"`,
+		`ln -s ` + filepath.ToSlash(home) + ` "$KYRO_TMP/h" && rm -rf "$KYRO_TMP/h/"`,
 		`ln -s ~ "$KYRO_TMP/h"; rm -rf "$KYRO_TMP"/h/*`,
 		`ln -s / "$KYRO_TMP/r" && find "$KYRO_TMP/r/" -delete`,
 	} {
@@ -339,9 +350,9 @@ func TestDeletesFollowLinks(t *testing.T) {
 		`ln -s "$(echo ~)" "$KYRO_TMP/h" && rm -rf "$KYRO_TMP/h/"`,
 		`ln -s "$OLDPWD" "$KYRO_TMP/h"; rm -rf "$KYRO_TMP/h/"`,
 		`ln -s "$PWD" "$KYRO_TMP/p" && rm -rf "$KYRO_TMP/p/"`,
-		`ln -s ` + root + ` "$KYRO_TMP/p"; cd "$KYRO_TMP/p" && rm -rf ./*`,
+		`ln -s ` + filepath.ToSlash(root) + ` "$KYRO_TMP/p"; cd "$KYRO_TMP/p" && rm -rf ./*`,
 		`cp -s "$PWD/main.go" "$KYRO_TMP/m"; rm -f "$KYRO_TMP/m"`,
-		`ln -s ` + root + ` "$KYRO_TMP/p"; find "$KYRO_TMP" -delete`,
+		`ln -s ` + filepath.ToSlash(root) + ` "$KYRO_TMP/p"; find "$KYRO_TMP" -delete`,
 	} {
 		if v := auto.Shell(cmd); v.Decision == Allow {
 			t.Errorf("Auto must not allow %q: %+v", cmd, v)
@@ -349,9 +360,7 @@ func TestDeletesFollowLinks(t *testing.T) {
 	}
 
 	// A link that is already there, reached through a glob or a trailing /.
-	os.Symlink(home, filepath.Join(scratch, "h"))
-	os.Symlink(home, filepath.Join(root, "shared"))
-	for _, cmd := range []string{
+	through := []string{
 		`rm -rf "$KYRO_TMP"/*/`,
 		`rm -rf "$KYRO_TMP"/*/*`,
 		`cd "$KYRO_TMP" && rm -rf */`,
@@ -359,7 +368,11 @@ func TestDeletesFollowLinks(t *testing.T) {
 		`rm -rf */`,
 		`rm -rf ./*/`,
 		`rm -rf shared/`,
-	} {
+	}
+	if !makeLink(t, home, filepath.Join(scratch, "h")) || !makeLink(t, home, filepath.Join(root, "shared")) {
+		through = nil
+	}
+	for _, cmd := range through {
 		if v := full.Shell(cmd); v.Decision != Deny {
 			t.Errorf("Bypass must refuse %q: %+v", cmd, v)
 		}
@@ -388,7 +401,7 @@ func TestShadowedCommands(t *testing.T) {
 	auto := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch}
 	full := &Checker{Mode: Full, Root: root, Home: home, Scratch: scratch}
 	for _, cmd := range []string{
-		`mktemp(){ echo ` + home + `; }; d=$(mktemp); rm -rf "$d"`,
+		`mktemp(){ echo ` + filepath.ToSlash(home) + `; }; d=$(mktemp); rm -rf "$d"`,
 		`mktemp(){ echo /; }; d=$(mktemp -d); rm -rf "$d"`,
 		`cd(){ builtin cd ~; }; cd "$KYRO_TMP" && echo evil >> .bashrc`,
 		`function cd { builtin cd "$1"; }; cd "$KYRO_TMP" && rm -rf ./*`,
@@ -405,7 +418,7 @@ func TestShadowedCommands(t *testing.T) {
 	}
 	for _, cmd := range []string{
 		`cd(){ builtin cd ~; }; cd "$KYRO_TMP" && rm -rf ./*`,
-		`cd(){ builtin cd ` + home + `; }; cd "$KYRO_TMP" && rm -rf *`,
+		`cd(){ builtin cd ` + filepath.ToSlash(home) + `; }; cd "$KYRO_TMP" && rm -rf *`,
 		`function cd { builtin cd ~; }; cd "$KYRO_TMP"; rm -rf ./* .[!.]*`,
 		`go(){ cd ~; }; go; rm -rf ./*`,
 		"shopt -s expand_aliases\nalias cd='builtin cd ~; :'\ncd \"$KYRO_TMP\" && rm -rf ./*",

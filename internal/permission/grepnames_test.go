@@ -63,9 +63,11 @@ func TestGrepNamesIntoXargs(t *testing.T) {
 	os.MkdirAll(scratch, 0o700)
 	os.WriteFile(filepath.Join(root, "a.py"), []byte("x\n"), 0o644)
 	os.WriteFile(filepath.Join(root, "b.py"), []byte("x\n"), 0o644)
-	os.Symlink(root, filepath.Join(scratch, "proj"))
+	linked := makeLink(t, root, filepath.Join(scratch, "proj"))
 	real := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch}
-	asked(t, real, `cd "$KYRO_TMP/proj" && grep -l x a.py b.py | xargs rm -f`)
+	if linked {
+		asked(t, real, `cd "$KYRO_TMP/proj" && grep -l x a.py b.py | xargs rm -f`)
+	}
 	allowed(t, real, `cd "$KYRO_TMP" && grep -l x a.py b.py | xargs rm -f`)
 }
 

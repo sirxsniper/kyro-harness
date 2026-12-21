@@ -261,7 +261,7 @@ func Exists() bool {
 // Load reads the user settings and applies defaults.
 func Load() (*Settings, error) {
 	s := &Settings{}
-	b, err := os.ReadFile(SettingsPath())
+	b, err := readShared(SettingsPath())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -463,7 +463,7 @@ func (s *Settings) TakeExtensions(fresh *Settings) {
 // readFields reads settings.json setting by setting; a missing file has none.
 func readFields(path string) (map[string]json.RawMessage, error) {
 	m := map[string]json.RawMessage{}
-	b, err := os.ReadFile(path)
+	b, err := readShared(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return m, nil
 	}
@@ -496,7 +496,7 @@ func writeAtomic(path string, data []byte, perm os.FileMode) error {
 		err = os.Chmod(tmp, perm)
 	}
 	if err == nil {
-		err = os.Rename(tmp, path)
+		err = retryShared(func() error { return os.Rename(tmp, path) }) // another Kyro may be reading it
 	}
 	if err != nil {
 		os.Remove(tmp)

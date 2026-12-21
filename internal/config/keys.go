@@ -149,7 +149,7 @@ var removeFile = os.Remove
 // failing that, written over in place, which such a program allows when it
 // shares writing.
 func replaceKeys(data []byte) error {
-	err := retryShared(func() error { return writeAtomic(keysFile(), data, 0o600) })
+	err := writeAtomic(keysFile(), data, 0o600)
 	if err == nil {
 		return nil
 	}
@@ -169,6 +169,16 @@ func retryShared(f func() error) error {
 		err = f()
 	}
 	return err
+}
+
+// readShared reads a file another Kyro may be putting in place just now:
+// on Windows it cannot be opened in that moment, so it is tried again.
+func readShared(path string) (b []byte, err error) {
+	err = retryShared(func() (err error) {
+		b, err = os.ReadFile(path)
+		return err
+	})
+	return b, err
 }
 
 // SetKey stores a key: in the system key store when there is one, else in

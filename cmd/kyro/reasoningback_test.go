@@ -77,6 +77,7 @@ func TestContinueSendsEarlierThinkingFromTheFirstRequest(t *testing.T) {
 	if err != nil || o.log == nil {
 		t.Fatal(err)
 	}
+	defer o.log.Close()
 	a := agent.New(agent.Config{Root: t.TempDir(), Main: m, Mode: permission.Auto, System: "s", TmpDir: t.TempDir(), MemDir: t.TempDir(), Log: o.log}, &headlessUI{quiet: true})
 	a.LoadMessages(o.resumed)
 	if err := a.Run(context.Background(), "and the tests?"); err != nil {

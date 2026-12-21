@@ -49,6 +49,7 @@ func resumeClaude(t *testing.T, path, url, system string, setup func(b *Agent)) 
 		t.Fatal(err)
 	}
 	b.SetLog(l2)
+	t.Cleanup(l2.Close)
 	b.LoadMessages(loaded)
 	return b
 }
@@ -150,6 +151,7 @@ func resumeInto(t *testing.T, b *Agent, path string) {
 		t.Fatal(err)
 	}
 	b.SetLog(l2)
+	t.Cleanup(l2.Close)
 	b.LoadMessages(loaded)
 }
 
@@ -179,6 +181,7 @@ func TestClaudeResumeKeepsMCPToolList(t *testing.T) {
 			t.Fatal(err)
 		}
 		a.SetLog(log)
+		t.Cleanup(log.Close)
 		if err := a.Run(context.Background(), "hello"); err != nil {
 			t.Fatal(err)
 		}
@@ -226,6 +229,7 @@ func TestResumedHelperKnowsToday(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.SetLog(log)
+	t.Cleanup(log.Close)
 	if err := a.Run(context.Background(), "hi"); err != nil {
 		t.Fatal(err)
 	}
@@ -287,6 +291,7 @@ func TestClaudeForkKeepsTheSentSystem(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.SetLog(log)
+	t.Cleanup(log.Close)
 	if err := a.Run(context.Background(), "hi"); err != nil {
 		t.Fatal(err)
 	}
@@ -301,6 +306,7 @@ func TestClaudeForkKeepsTheSentSystem(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.SetLog(l2)
+	t.Cleanup(l2.Close)
 	a.Fork(msgs, keep)
 	if sent, ok := session.SentSystem(l2.Path); !ok || sent != promptOn(root, -1) {
 		t.Fatalf("the fork's log does not hold the prompt it goes on under (%v)", ok)
@@ -387,6 +393,7 @@ func TestSwitchToClaudeKeepsEarlierPicture(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.SetLog(log)
+	t.Cleanup(log.Close)
 	shot := tools.Image{MIME: "image/png", Data: []byte("\x89PNG\r\n\x1a\nfake"), Note: "shot.png"}
 	if err := a.RunWith(context.Background(), "what is on this screen?", []tools.Image{shot}); err != nil {
 		t.Fatal(err)
@@ -446,6 +453,7 @@ func TestSwitchToClaudeKeepsEarlierPicture(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.SetLog(l3)
+	t.Cleanup(l3.Close)
 	if err := c.RunWith(context.Background(), "look", []tools.Image{shot}); err != nil {
 		t.Fatal(err)
 	}

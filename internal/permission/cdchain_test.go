@@ -19,7 +19,7 @@ func TestAssignAfterCdIntoAFolderThatExists(t *testing.T) {
 		}
 	}
 	c := &Checker{Mode: Auto, Root: root, Home: home, Scratch: scratch, KyroHome: filepath.Join(home, ".kyro")}
-	r := func(s string) string { return strings.ReplaceAll(s, "ROOT", root) }
+	r := func(s string) string { return strings.ReplaceAll(s, "ROOT", filepath.ToSlash(root)) }
 	allowed(t, c,
 		r(`cd ROOT && d="$KYRO_TMP/dash"; mkdir -p "$d" && export NOTES_FILE="$d/n.json" && printf '[]' > "$NOTES_FILE"`),
 		r(`cd ROOT && d="$KYRO_TMP/dash2"; mkdir -p "$d"; rm -rf "$d"`),

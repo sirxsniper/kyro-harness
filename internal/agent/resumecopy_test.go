@@ -72,6 +72,7 @@ func TestCopyOfSessionOpenElsewhereLeavesItsWorkflow(t *testing.T) {
 	}
 	b.Reset()
 	b.SetLog(l)
+	t.Cleanup(l.Close)
 	b.LoadMessages(msgs)
 	if r := b.Resume(); r.Elsewhere || r.Phase != "build" {
 		t.Fatalf("the session's own log: %+v", r)

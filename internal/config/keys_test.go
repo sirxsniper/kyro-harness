@@ -20,7 +20,7 @@ func TestKeysFileWhenThereIsNoKeyStore(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 	fi, err := os.Stat(filepath.Join(Dir(), "keys.json"))
-	if err != nil || fi.Mode().Perm() != 0o600 {
+	if err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("keys.json must be readable only by the user: %v %v", fi.Mode(), err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(Dir(), "settings.json")); len(b) > 0 && string(b) != "" {

@@ -259,7 +259,7 @@ func RunPrompt(ctx context.Context, t Test, o PromptOptions, live *Live) *Prompt
 	allow := append(append([]string(nil), rules.Allow...), o.Rules.Allow...)
 	ask := append(append([]string(nil), rules.Ask...), o.Rules.Ask...)
 	deny := append(append([]string(nil), rules.Deny...), o.Rules.Deny...)
-	scratch := "$KYRO_TMP, the scratch folder, is " + tools.ScratchPath(tmp) + " here; write_file, edit and read_file take $KYRO_TMP/name as a path.\n"
+	scratch := "$KYRO_TMP, the scratch folder, is " + filepath.ToSlash(tools.ScratchPath(tmp)) + " here; write_file, edit and read_file take $KYRO_TMP/name as a path.\n"
 	cfg := agent.Config{
 		Root: dir, Main: o.Model, Subagent: o.Subagent, Vision: o.Vision, Effort: o.Effort, ContextLimit: o.ContextLimit,
 		Mode:     permission.Auto,

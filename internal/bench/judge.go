@@ -164,7 +164,7 @@ func judgeRun(ctx context.Context, t Test, r *PromptResult, js judgeSetup, live 
 		return
 	}
 	notesName, projNotes, _ := agent.ProjectNotes(js.dir, "")
-	scratch := "$KYRO_TMP, the scratch folder, is " + tools.ScratchPath(tmp) + " here; write_file, edit and read_file take $KYRO_TMP/name as a path.\n"
+	scratch := "$KYRO_TMP, the scratch folder, is " + filepath.ToSlash(tools.ScratchPath(tmp)) + " here; write_file, edit and read_file take $KYRO_TMP/name as a path.\n"
 	cfg := agent.Config{
 		Root: js.dir, Main: js.o.Model, Subagent: js.o.Subagent, Vision: js.o.Vision, Effort: js.o.Effort, ContextLimit: js.o.ContextLimit,
 		Mode: permission.Auto, Rules: js.rules, Web: js.web, Log: log, Headless: true, Unattended: true,

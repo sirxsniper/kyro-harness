@@ -168,6 +168,7 @@ func TestClaudeTurnKeepsSignedThinking(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.SetLog(log)
+	t.Cleanup(log.Close)
 	if err := a.Run(context.Background(), "create hello.txt"); err != nil {
 		t.Fatal(err)
 	}
@@ -247,6 +248,7 @@ func TestClaudeRefusedThinkingIsDroppedForGood(t *testing.T) {
 	dir := t.TempDir()
 	log, _ := session.New(dir)
 	a.SetLog(log)
+	t.Cleanup(log.Close)
 	a.LoadMessages([]provider.Message{
 		{Role: "user", Content: "hi"},
 		{Role: "assistant", Content: "hello", Blocks: []provider.Block{{Type: provider.BlockThinking, Text: "old", Signature: "sig-old"}, {Type: provider.BlockText, Text: "hello"}}},
@@ -463,6 +465,7 @@ func TestClaudeResumeSendsWhatWasSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.SetLog(log)
+	t.Cleanup(log.Close)
 	shot := tools.Image{MIME: "image/png", Data: []byte("\x89PNG\r\n\x1a\nfake"), Note: "shot.png"}
 	if err := a.RunWith(context.Background(), "create hello.txt like this", []tools.Image{shot}); err != nil {
 		t.Fatal(err)

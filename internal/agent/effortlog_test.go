@@ -18,6 +18,7 @@ func TestEffortChangesAreRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.SetLog(l)
+	t.Cleanup(l.Close)
 	a.RestoreEffort("medium")
 	if _, ok := session.SavedEffort(l.Path); ok {
 		t.Fatal("a restored level was recorded")

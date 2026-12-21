@@ -18,6 +18,11 @@ func newEnv(t *testing.T) *Env {
 
 func run(t *testing.T, env *Env, tool Tool, args map[string]any) Result {
 	t.Helper()
+	// A model's calls are never in the same moment. The clock moves in steps
+	// (half a millisecond or more on Windows), so wait for the next one.
+	for at := time.Now(); !time.Now().After(at); {
+		time.Sleep(100 * time.Microsecond)
+	}
 	return tool.Run(context.Background(), env, args)
 }
 
@@ -106,8 +111,7 @@ func TestDoneGateWithVerify(t *testing.T) {
 }
 
 func TestDoneGateNeedsScreenshotForUI(t *testing.T) {
-	t.Setenv("KYRO_BROWSER", "/bin/true") // a browser is installed
-	t.Setenv("PATH", "/nonexistent")
+	withBrowser(t, true)
 	env := newEnv(t)
 	env.Checks = []string{"true"}
 	run(t, env, WriteFile{}, map[string]any{"file_path": "web/index.html", "content": "<h1>x</h1>"})

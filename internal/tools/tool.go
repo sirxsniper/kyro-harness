@@ -695,6 +695,7 @@ func (s *State) UIChanged() bool {
 			// language (.jinja, .pug...) is not one of them.
 			continue
 		}
+		f = filepath.ToSlash(f)
 		if strings.Contains(f, "/templates/") || strings.Contains(f, "/views/") || strings.Contains(f, "/components/") {
 			return true
 		}

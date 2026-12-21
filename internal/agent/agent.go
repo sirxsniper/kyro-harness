@@ -3700,7 +3700,7 @@ func (a *Agent) guessedScratch(name string, args map[string]any) string {
 	if rel, err := filepath.Rel(a.cfg.KyroHome, area); err != nil || strings.HasPrefix(rel, "..") {
 		return "" // only Kyro's own temporary area, under its home
 	}
-	return fmt.Sprintf("Not written: %s is not this session's scratch folder. $KYRO_TMP is %s: write the file as $KYRO_TMP/%s.", p, scratch, filepath.Base(abs))
+	return fmt.Sprintf("Not written: %s is not this session's scratch folder. $KYRO_TMP is %s: write the file as $KYRO_TMP/%s.", p, filepath.ToSlash(scratch), filepath.Base(abs))
 }
 
 // callBudget is how many tool calls a reviewer or critic makes before it is
