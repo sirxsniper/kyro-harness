@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"sync/atomic"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"golang.org/x/term"
@@ -123,6 +124,7 @@ func Run(b *Bridge, o Options) error {
 	if caps.title {
 		termWrite(titlePush)
 	}
+	defer endNotice(2 * time.Second)
 	defer func() {
 		if caps.progress {
 			termWrite(progressNone)

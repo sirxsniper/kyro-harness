@@ -653,6 +653,7 @@ func (m *model) takeIn(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg.(type) {
 	case tea.KeyMsg, tea.MouseMsg:
 		m.lastInput = time.Now()
+		endNotice(0)
 		ended = m.endIntro() // a key or a click ends the opening at once
 	}
 	if _, key := msg.(tea.KeyMsg); key && m.boxNote {
@@ -874,6 +875,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, call
 	case tea.FocusMsg:
 		m.focusKnown, m.focused = true, true
+		endNotice(0) // you are here
 		return m, nil
 	case tea.BlurMsg:
 		m.focusKnown, m.focused = true, false

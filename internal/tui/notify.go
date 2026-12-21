@@ -55,6 +55,8 @@ var sendAlert = func(mode, title, body string) {
 		if path, err := exec.LookPath("notify-send"); err == nil {
 			exec.CommandContext(ctx, path, "--app-name=Kyro", title, body).Run()
 		}
+	case "windows":
+		windowsNotice(title, body)
 	}
 }
 
