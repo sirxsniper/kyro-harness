@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -195,7 +196,7 @@ func (m *model) rcSend(c rcCmdMsg, res *rcResult) tea.Cmd {
 		pastes = append(pastes, remote.Upload(p, pasteLineCount(s)))
 		res.files = append(res.files, remote.FileResult{Blob: p.Blob, Status: "attached"})
 	}
-	var mentions []string
+	var mentions, notes []string
 	for _, a := range c.Attachments {
 		if a.Err != nil || a.Path == "" {
 			why := "The file could not be downloaded."
@@ -203,6 +204,18 @@ func (m *model) rcSend(c rcCmdMsg, res *rcResult) tea.Cmd {
 				why = "The file could not be downloaded: " + a.Err.Error()
 			}
 			res.files = append(res.files, remote.FileResult{Blob: a.Blob, Status: "refused", Message: firstOf(why, 300)})
+			continue
+		}
+		if a.Other {
+			if h := m.a.Host(); h != nil {
+				os.Remove(a.Path)
+				res.files = append(res.files, remote.FileResult{Blob: a.Blob, Status: "refused",
+					Message: firstOf("This session works on "+h.Label()+": only pictures and texts reach it from the page.", 300)})
+				continue
+			}
+			notes = append(notes, uploadNote(m.o.Root, a))
+			atts = append(atts, remote.Upload(a, 0))
+			res.files = append(res.files, remote.FileResult{Blob: a.Blob, Status: "attached"})
 			continue
 		}
 		if why := attachable(a.Path); why != "" {
@@ -215,6 +228,9 @@ func (m *model) rcSend(c rcCmdMsg, res *rcResult) tea.Cmd {
 	}
 	if len(mentions) > 0 {
 		text = strings.TrimRight(text, " \n") + "\n" + strings.Join(mentions, " ")
+	}
+	if len(notes) > 0 {
+		text = strings.TrimRight(text, " \n") + "\n" + strings.Join(notes, "\n")
 	}
 	if !saysSomething(text, m.pastes) {
 		return res.refuse("There is nothing to send.")
@@ -260,13 +276,16 @@ func attachable(path string) string {
 	if imageMIME(path) != "" {
 		return ""
 	}
-	b, err := os.ReadFile(path)
+	fh, err := os.Open(path)
 	if err != nil {
 		return "The file could not be read."
 	}
-	head := b
-	if len(head) > 8192 {
-		head = head[:8192]
+	head := make([]byte, 8192)
+	n, _ := io.ReadFull(fh, head)
+	fh.Close()
+	head = head[:n]
+	for i := 0; i < 3 && len(head) > 0 && !utf8.Valid(head); i++ {
+		head = head[:len(head)-1] // a character cut at the end
 	}
 	if !utf8.Valid(head) || strings.ContainsRune(string(head), 0) {
 		return "Kyro takes pictures (PNG, JPEG, GIF, WebP) and text files."

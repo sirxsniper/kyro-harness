@@ -467,9 +467,15 @@ func (m *model) rcCommandsList() []any {
 }
 
 // rcCapabilities is what a page may send.
+// Any kind of file, up to the console's largest (ready.limits): a picture
+// or a small text is attached as at the terminal, any other file saved in
+// the working folder for the model's tools (uploadNote).
 func (m *model) rcCapabilities() map[string]any {
-	return map[string]any{"attachments": true, "attachment_types": []any{"image/png", "image/jpeg", "image/gif", "image/webp", "text/*"},
-		"attachment_max": 20000000, "text_attachment_max": 204800, "pastes": true, "queue": true, "after_turn": true, "take_back": true,
+	most := int64(remote.DefaultLimits.BlobMax)
+	if l := m.rc.link; l != nil && l.FileMax() > 0 {
+		most = l.FileMax()
+	}
+	return map[string]any{"attachments": true, "attachment_max": most, "pastes": true, "queue": true, "after_turn": true, "take_back": true,
 		"cancel_queued": false, "stop_target": true, "answer_now": m.a.HasModel() && m.a.Model().Client != nil && m.a.Model().Client.ConsolePreset(),
 		"shell": true, "complete": []any{"file", "history"}}
 }

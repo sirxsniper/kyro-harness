@@ -45,6 +45,7 @@ type Console struct {
 	NeedSnapshot *bool
 	BlobsKept    *bool
 	ResumeFrom   *int64
+	Limits       *remote.Limits // the ready's limits (nil: the defaults)
 	AuthExpires  time.Time
 	// What it holds.
 	seq        int64
@@ -213,6 +214,11 @@ func (c *Console) socket(w http.ResponseWriter, r *http.Request) {
 		"blobs_url": PublicBase + remote.Path + "/" + RemoteID + "/blobs/", "expires_at": time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339),
 		"auth_expires_at": exp.UTC().Format(time.RFC3339), "resume_from": resume, "need_snapshot": need, "blobs_kept": kept,
 		"viewers": 0, "device": "Test-PC, Linux", "limits": remote.DefaultLimits}
+	c.mu.Lock()
+	if c.Limits != nil {
+		ready["limits"] = *c.Limits
+	}
+	c.mu.Unlock()
 	c.write(conn, ready)
 	for {
 		b, err := conn.ReadMessage()
@@ -587,6 +593,14 @@ func (c *Console) PageUpload(name, ctype string, data []byte) remote.FileRef {
 	c.mu.Unlock()
 	return remote.FileRef{Blob: sha, Name: name, Size: int64(len(data)), ContentType: ctype, Kind: "file",
 		URL: c.Srv.URL + remote.Path + "/" + RemoteID + "/blobs/" + sha}
+}
+
+// Corrupt makes the console hold data under sha: a file that is not the
+// one its reference names.
+func (c *Console) Corrupt(sha string, data []byte) {
+	c.mu.Lock()
+	c.blobs[sha] = data
+	c.mu.Unlock()
 }
 
 // Send sends a frame to Kyro (a command, resync, viewers, ...).

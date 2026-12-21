@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -27,13 +28,14 @@ type run struct {
 	mu       sync.Mutex
 	cmds     []remote.Command
 	statuses []remote.Status
+	uploads  string // where the page's other files go
 }
 
 func start(t *testing.T, c *remotetest.Console, m *remote.Mirror, tok *remotetest.Tokens) *run {
 	t.Helper()
-	r := &run{m: m, tok: tok}
+	r := &run{m: m, tok: tok, uploads: filepath.Join(t.TempDir(), ".kyro", "uploads")}
 	r.l = remote.Start(remote.Config{Base: c.Base() + "/v1", Hello: remote.Hello{Session: "kyro-test-session-1", Title: "Fix the retry", Folder: "/src/app", Host: "Test-PC", Version: "0.1.66"},
-		Tokens: tok, UserAgent: "KyroHarness/test", Mirror: m, Dir: t.TempDir(),
+		Tokens: tok, UserAgent: "KyroHarness/test", Mirror: m, Dir: t.TempDir(), Uploads: r.uploads,
 		Deliver: func(cmd remote.Command) {
 			r.mu.Lock()
 			r.cmds = append(r.cmds, cmd)

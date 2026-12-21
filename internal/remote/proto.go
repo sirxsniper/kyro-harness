@@ -82,10 +82,13 @@ type FileRef struct {
 	URL         string `json:"url"`
 
 	// Path is where Kyro saved it ("" until downloaded), Data what it
-	// holds, Err why it could not be.
-	Path string `json:"-"`
-	Data []byte `json:"-"`
-	Err  error  `json:"-"`
+	// holds (a picture or a small text: empty for any other file), Err why
+	// it could not be. Other is a file that is neither a picture nor a
+	// small text (a .zip, a binary, a big file), saved in Config.Uploads.
+	Path  string `json:"-"`
+	Data  []byte `json:"-"`
+	Err   error  `json:"-"`
+	Other bool   `json:"-"`
 }
 
 // Command is what the page asks for (section 6).

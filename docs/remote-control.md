@@ -178,6 +178,13 @@ you about.
   works it reads the message at its next step; "after this turn" keeps it
   for after the turn (Tab). A message is never run as a command, even when
   it starts with `/`. A `!command` runs as typed.
+- **Any kind of file**, up to the console's limit per file. A picture or a
+  text up to 200 KB is attached as at the terminal. Any other file (a
+  `.zip`, a binary, a big file) is saved in the working folder under
+  `.kyro/uploads/` (kept out of git, never over another file), and the
+  message tells the model where, its size and kind (a `.zip`'s entries and
+  top-level names). Nothing is unpacked or run: the model does that with
+  its tools if the task needs it, under the same permission checks.
 - **Run a slash command** from the menu, with completion of its words.
   What only the terminal can do is left out: `/copy`, `/terminal-setup`,
   `/hotkeys`, `/exit` and `/remote-control` itself.

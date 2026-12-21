@@ -259,6 +259,7 @@ func (m *model) rcStart() tea.Cmd {
 		Complete:  m.rcComplete,
 		OnStatus:  func(st remote.Status) { send(rcStatusMsg{gen: gen, st: st}) },
 		Dir:       dir,
+		Uploads:   filepath.Join(m.o.Root, ".kyro", "uploads"),
 	}
 	if m.rc.logFile != nil {
 		cfg.Log = m.rc.logFile
@@ -333,6 +334,7 @@ func rcUnlockWhenDone(l *remote.Link, lock *bg.RemoteLock) {
 func (m *model) rcQuit() (saidBye bool) {
 	lock := m.rcLetGo()
 	if l := m.rc.link; l != nil {
+		m.rcWorkflow(true) // a workflow still running ends with the session
 		m.rc.link = nil
 		l.Stop("quit")
 		saidBye = l.SaidBye()
@@ -551,6 +553,7 @@ func (m *model) rcOnTick() tea.Cmd {
 		return nil
 	}
 	m.rcState(false)
+	m.rcWorkflow(false) // a stop from the screen, a new goal, a rewind
 	cmd := tea.Batch(m.rcPendingDue(), m.rcModelsDue())
 	if m.rc.status.State == remote.Retrying {
 		m.statusAt = time.Time{} // the countdown on the chip

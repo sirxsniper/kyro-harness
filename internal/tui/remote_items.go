@@ -31,8 +31,10 @@ type rcItems struct {
 	turnUser     map[int]string // a turn's user message, for a rewind
 	lastUser     string
 	todo         string
-	todoTurn     int // the turn the task list item was written in
-	turn         int // the turn running now (0: between turns)
+	todoTurn     int             // the turn the task list item was written in
+	wf, wfKey    string          // the workflow item, and its fields as last sent
+	wfLast       *tools.Workflow // the workflow it shows
+	turn         int             // the turn running now (0: between turns)
 	runs         map[int]bool
 	from         *rcFrom // the page message being sent now
 	stopping     string  // the "Stopping…" notice
@@ -260,6 +262,7 @@ func (m *model) rcEvent(e agent.Event) {
 		}
 		m.rcReplyDone("")
 		m.rcTurnEnd(e)
+		m.rcWorkflow(false)
 	}
 }
 
@@ -386,6 +389,7 @@ func (m *model) rcToolEnd(e agent.Event, parent string) {
 			mr.Add("w", "workflow_phase", "", remote.Fields{"text": e.Display})
 		}
 	}
+	m.rcWorkflow(false) // a workflow call, or a verify whose final checks failed
 }
 
 // rcTodo puts the task list as one item, updated at each todo_write in its

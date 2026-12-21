@@ -40,8 +40,12 @@ type Config struct {
 	Complete func(Command) Ack
 	// OnStatus is told each change of the link's status.
 	OnStatus func(Status)
-	Dir      string    // where the page's files are saved
-	Log      io.Writer // the frames' types, seqs and close codes; never a token or any text (nil: none)
+	Dir      string // where the page's pictures and small texts are saved
+	// Uploads is where the page's other files are saved (a .zip, a binary,
+	// a big file): the session's working folder's .kyro/uploads ("": with
+	// the pictures, in Dir).
+	Uploads string
+	Log     io.Writer // the frames' types, seqs and close codes; never a token or any text (nil: none)
 }
 
 // The link's states.
@@ -93,7 +97,8 @@ type Link struct {
 	saidBye atomic.Bool // the bye went out to the console
 	tok     string      // the access token in use
 	tokMu   sync.Mutex
-	blobs   string // the remote's blobs_url
+	blobs   string       // the remote's blobs_url
+	fileMax atomic.Int64 // the console's largest file (ready.limits.blob_max)
 	cmds    chan Command
 	logMu   sync.Mutex
 	q       *queue // this link's queue in the mirror (set as run starts)
@@ -153,6 +158,10 @@ func (l *Link) Stop(why string) {
 // SaidBye reports whether the bye went out to the console: false when the
 // link was stopped while it was not connected.
 func (l *Link) SaidBye() bool { return l.saidBye.Load() }
+
+// FileMax is the largest file the console takes (ready.limits.blob_max; 0
+// before its ready).
+func (l *Link) FileMax() int64 { return l.fileMax.Load() }
 
 // Done is closed once the link has ended.
 func (l *Link) Done() <-chan struct{} { return l.done }
@@ -438,6 +447,10 @@ func (l *Link) serve(ctx context.Context, conn *Conn) outcome {
 	if ready.Limits.MaxMessage == 0 {
 		ready.Limits = DefaultLimits
 	}
+	if ready.Limits.BlobMax <= 0 {
+		ready.Limits.BlobMax = DefaultLimits.BlobMax
+	}
+	l.fileMax.Store(int64(ready.Limits.BlobMax))
 	l.blobs = onConsole(l.base, ready.BlobsURL) // where Kyro reaches the console, not its public name
 	if !ready.BlobsKept {
 		l.up.forget()
@@ -700,13 +713,29 @@ func (l *Link) runCommand(c Command) {
 		return
 	}
 	if c.Type == "send_message" {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		// A big file takes its time: two minutes, and a second more for
+		// each 256 KiB the page says the files have.
+		var size int64
 		for _, list := range [][]FileRef{c.Attachments, c.Pastes} {
+			for _, f := range list {
+				size += max(f.Size, 0)
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute+time.Duration(size>>18)*time.Second)
+		most := l.fileMax.Load()
+		if most <= 0 {
+			most = int64(DefaultLimits.BlobMax)
+		}
+		for j, list := range [][]FileRef{c.Attachments, c.Pastes} {
+			uploads := l.cfg.Uploads
+			if j == 1 {
+				uploads = "" // a pasted text is a text: never a file of its own
+			}
 			for i := range list {
 				f := &list[i]
 				tok, err := l.token(ctx, false)
 				if err == nil {
-					err = download(ctx, l.up.c, l.base, tok, l.cfg.UserAgent, l.cfg.Dir, f)
+					err = download(ctx, l.up.dl, l.base, tok, l.cfg.UserAgent, l.cfg.Dir, uploads, most, f)
 					var he *url.Error
 					if err != nil && errors.As(err, &he) {
 						err = errors.New("the file could not be downloaded")
