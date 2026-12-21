@@ -5,7 +5,7 @@ Kyro is one program file. The installer downloads the build for your system from
 ## macOS
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.sh | sh
+curl -fsSL https://kyro.skynest.uk/kyro-code | sh
 ```
 
 Open a new terminal window, then check it:
@@ -24,7 +24,7 @@ Optional extras: `brew install ripgrep` makes search faster on big projects, and
 The same command as macOS:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.sh | sh
+curl -fsSL https://kyro.skynest.uk/kyro-code | sh
 ```
 
 Open a new terminal, then run `kyro version` and `kyro doctor`.
@@ -36,12 +36,24 @@ Optional extras: `ripgrep` for faster search, Chromium or Chrome for screenshots
 In PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.ps1 | iex
+irm https://kyro.skynest.uk/kyro-code | iex
 ```
 
 Open a new Windows Terminal tab, then run `kyro version` and `kyro doctor`.
 
 Use Windows Terminal rather than the old console window, and install [Git for Windows](https://git-scm.com/download/win) (`winget install --id Git.Git`): Kyro then runs commands in Git Bash, and `/undo`, `/redo` and `/rewind` work (they need git). Without it, commands run in Windows PowerShell and there is no undo. Keys you type into Kyro are kept in `%USERPROFILE%\.kyro\keys.json`, readable only by your account. In Windows Terminal, alt+enter is full screen: use ctrl+j for a new line in a message.
+
+## Straight from GitHub
+
+The lines above run this repository's own installer, which kyro.skynest.uk passes on. If it does not answer, run the installer from GitHub:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.sh | sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.ps1 | iex
+```
 
 ## Pasting a screenshot
 

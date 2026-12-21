@@ -149,11 +149,16 @@ func Survey(scope string) (targets []Target, note string) {
 		}
 		switch {
 		case perr != nil && t.Entry == nil:
-			if !errors.Is(perr, ErrNoProcess) {
+			switch {
+			case errors.Is(perr, ErrNoProcess):
+				return
+			case otherProgram(image):
+				t.Leave = LeaveNotKyro // the engine and its helper, run as administrator
+			default:
 				t.Err = perr
 				t.Leave = perr.Error()
-				targets = append(targets, t)
 			}
+			targets = append(targets, t)
 			return
 		}
 		v, err := prove(pid, t.Created)
@@ -201,6 +206,21 @@ func Survey(scope string) (targets []Target, note string) {
 	}
 	sort.SliceStable(targets, func(i, j int) bool { return targets[i].PID < targets[j].PID })
 	return targets, note
+}
+
+// otherProgram reports whether path is a program file that can be read and
+// is not Kyro Code. One that cannot be read may be Kyro Code: false.
+func otherProgram(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	_, ok := Identify(path)
+	return !ok
 }
 
 // knownPrograms are the program files known to be Kyro Code: this kyro,

@@ -74,14 +74,16 @@ A single binary with nothing to install beside it, on macOS, Linux and Windows. 
 macOS and Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.sh | sh
+curl -fsSL https://kyro.skynest.uk/kyro-code | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.ps1 | iex
+irm https://kyro.skynest.uk/kyro-code | iex
 ```
+
+Both lines run the installer in this repository. If kyro.skynest.uk does not answer, the [install guide](docs/install.md) has the same installer straight from GitHub.
 
 Then type `kyro`. Where no folder on your PATH can take it, the installer says what to type first, or open a new terminal.
 

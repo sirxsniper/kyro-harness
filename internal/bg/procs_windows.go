@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -16,7 +17,7 @@ const caseless = true
 
 // Processes lists the processes on this computer: every one the system's
 // snapshot names, with its program file and creation time when it can be
-// opened with this user's rights.
+// opened with this user's rights, and its program file alone when it cannot.
 func Processes() ([]Proc, error) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -34,10 +35,55 @@ func Processes() ([]Proc, error) {
 			if other {
 				continue // another user's: never looked at (kyro --kill run as SYSTEM)
 			}
+			if p.Image == "" && errors.Is(p.Err, ErrNotOurs) {
+				p.Image = imageUnopened(p.PID)
+			}
 		}
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// imageUnopened is the program file of a process that cannot be opened from
+// here (run as administrator), which the system names without opening it:
+// "" when it does not.
+func imageUnopened(pid int) string {
+	buf := make([]uint16, 1024)
+	q := struct { // SYSTEM_PROCESS_ID_INFORMATION
+		pid  uintptr
+		name windows.NTUnicodeString
+	}{uintptr(pid), windows.NTUnicodeString{MaximumLength: uint16(len(buf) * 2), Buffer: &buf[0]}}
+	if err := windows.NtQuerySystemInformation(windows.SystemProcessIdInformation, unsafe.Pointer(&q), uint32(unsafe.Sizeof(q)), nil); err != nil {
+		return ""
+	}
+	return drivePath(q.name.String())
+}
+
+// drivePath is a system path (\Device\HarddiskVolume3\…) with its drive
+// letter, or in the form that opens without one.
+func drivePath(dev string) string {
+	if dev == "" {
+		return ""
+	}
+	drives, _ := windows.GetLogicalDrives()
+	for i := 0; i < 26; i++ {
+		if drives&(1<<i) == 0 {
+			continue
+		}
+		drive := string(rune('A'+i)) + ":"
+		name, err := windows.UTF16PtrFromString(drive)
+		if err != nil {
+			continue
+		}
+		var to [512]uint16
+		if n, err := windows.QueryDosDevice(name, &to[0], uint32(len(to))); err != nil || n == 0 {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(dev, windows.UTF16ToString(to[:])+`\`); ok {
+			return drive + `\` + rest
+		}
+	}
+	return `\?\GLOBALROOT` + dev
 }
 
 // inspect opens pid to read its program file and creation time.

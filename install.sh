@@ -1,6 +1,6 @@
 #!/bin/sh
 # Kyro Code installer for macOS and Linux.
-#   curl -fsSL https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.sh | sh
+#   curl -fsSL https://kyro.skynest.uk/kyro-code | sh
 # No sign-in is needed. A GitHub token (KYRO_GITHUB_TOKEN, or the GitHub CLI's
 # sign-in) is used when there is one, only to lift GitHub's rate limit.
 set -eu

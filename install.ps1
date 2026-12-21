@@ -1,5 +1,5 @@
 # Kyro Code installer for Windows.
-#   irm https://raw.githubusercontent.com/sirxsniper/kyro-harness/main/install.ps1 | iex
+#   irm https://kyro.skynest.uk/kyro-code | iex
 # No sign-in is needed. A GitHub token (KYRO_GITHUB_TOKEN, or the GitHub CLI's
 # sign-in) is used when there is one, only to lift GitHub's rate limit.
 $ErrorActionPreference = "Stop"

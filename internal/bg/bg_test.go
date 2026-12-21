@@ -461,6 +461,37 @@ func TestSurveyLeavesTheEngineAlone(t *testing.T) {
 	}
 }
 
+// A process that cannot be opened from here (run as administrator) is known
+// by its program file: the engine is left alone as not Kyro Code (kyro ps
+// --all listed it as a Kyro Code that cannot be ended, 21 Dec 2026), one
+// whose file cannot be read is still named.
+func TestSurveyUnopened(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	name := "kyro" + exeSuffix()
+	engine := filepath.Join(t.TempDir(), "Kyro Engine", name)
+	copyFile(t, systemProgram(), engine)
+	was := procTable
+	defer func() { procTable = was }()
+	procTable = func() ([]Proc, error) {
+		return []Proc{
+			{PID: 1 << 30, Name: name, Image: engine, Err: ErrNotOurs},
+			{PID: 1<<30 + 4, Name: name, Image: engine + ".gone", Err: ErrNotOurs},
+			{PID: 1<<30 + 8, Name: name, Err: ErrNotOurs},
+		}, nil
+	}
+	targets, _ := Survey("")
+	got := map[int]Target{}
+	for _, tg := range targets {
+		got[tg.PID] = tg
+	}
+	if tg := got[1<<30]; tg.Leave != LeaveNotKyro || tg.Err != nil {
+		t.Errorf("the engine run as administrator: %+v", tg)
+	}
+	if tg := got[1<<30+8]; !errors.Is(tg.Err, ErrNotOurs) || tg.Image != name {
+		t.Errorf("a program whose file is not known: %+v", tg)
+	}
+}
+
 // What a process started, and what those started, are its descendants;
 // a parent PID taken by a later process is not followed.
 func TestDescendants(t *testing.T) {
