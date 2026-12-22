@@ -1,0 +1,3 @@
+# Line feeds everywhere, on Windows too: gofmt, the embedded scripts and the
+# prompts are the same bytes on every system.
+* text=auto eol=lf

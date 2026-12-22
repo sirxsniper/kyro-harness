@@ -239,3 +239,27 @@ func TestUpdatesOffAndDevBuilds(t *testing.T) {
 		t.Fatalf("%d requests, %d installs", r.asked.Load(), n.Load())
 	}
 }
+
+// While a version is held nothing is asked, said or installed, also when
+// another terminal holds it between the look and the install.
+func TestNoUpdateWhileHeld(t *testing.T) {
+	r := newReleases(t, "v0.1.67")
+	c, n := &clock{time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}, &atomic.Int32{}
+	for _, mode := range []string{"", "auto"} {
+		u := testUpdater(t.TempDir(), c, "v0.1.66", mode, n)
+		u.held = func() string { return "v0.1.66" }
+		if st := u.check(context.Background(), updateStartAge); st != (tui.UpdateState{}) || r.asked.Load() != 0 || n.Load() != 0 {
+			t.Fatalf("%q, held: %+v, %d requests, %d installs", mode, st, r.asked.Load(), n.Load())
+		}
+	}
+	u := testUpdater(t.TempDir(), c, "v0.1.66", "auto", n)
+	u.held = func() string {
+		if r.asked.Load() == 0 {
+			return ""
+		}
+		return "v0.1.65"
+	}
+	if st := u.check(context.Background(), updateStartAge); st != (tui.UpdateState{}) || r.asked.Load() != 1 || n.Load() != 0 {
+		t.Fatalf("held meanwhile: %+v, %d requests, %d installs", st, r.asked.Load(), n.Load())
+	}
+}

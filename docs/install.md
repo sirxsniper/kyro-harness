@@ -41,7 +41,16 @@ irm https://kyro.skynest.uk/kyro-code | iex
 
 Open a new Windows Terminal tab, then run `kyro version` and `kyro doctor`.
 
-Use Windows Terminal rather than the old console window, and install [Git for Windows](https://git-scm.com/download/win) (`winget install --id Git.Git`): Kyro then runs commands in Git Bash, and `/undo`, `/redo` and `/rewind` work (they need git). Without it, commands run in Windows PowerShell and there is no undo. Keys you type into Kyro are kept in `%USERPROFILE%\.kyro\keys.json`, readable only by your account. In Windows Terminal, alt+enter is full screen: use ctrl+j for a new line in a message.
+Use Windows Terminal rather than the old console window, and install [Git for Windows](https://git-scm.com/download/win) (`winget install --id Git.Git`): Kyro then runs commands in Git Bash, and `/undo`, `/redo` and `/rewind` work (they need git). Without it, commands run in Windows PowerShell and there is no undo. Keys you type into Kyro are kept in Windows Credential Manager ([more](#keys-on-windows)). In Windows Terminal, alt+enter is full screen: use ctrl+j for a new line in a message.
+
+### Keys on Windows
+
+Keys are kept in Windows Credential Manager, as entries named `kyro-harness:<server>` (Control Panel → Credential Manager → Windows Credentials → Generic Credentials). `kyro doctor` says where they are.
+
+- Keys that Kyro Code up to v0.1.73 kept in `%USERPROFILE%\.kyro\keys.json` move over the first time a newer version starts with no such older one still running. Each is stored, read back and only then taken out of the file.
+- **An older Kyro Code cannot see moved keys**: v0.1.73 and before read only `keys.json`. After going back to one, type the key again (`/settings` → Servers and keys), or set the server's environment variable. Signing in with a Kyro account is not touched.
+- `keys.json`, readable only by your account, stays in use for a key the store refuses (it takes up to 2,560 bytes), for a Kyro folder set with `KYRO_HOME`, and in a session signed in over SSH with a key, where Windows keeps the store shut: keys in the store cannot be read there, so use an environment variable or a key typed in that session.
+- Deleting a server or its key in Kyro, and `kyro uninstall --all`, remove them from both places.
 
 ## Straight from GitHub
 
@@ -106,6 +115,23 @@ kyro update
 
 Kyro also checks for a new version at start, when it last looked over an hour ago, and every 2 hours while it runs. Every Kyro on the computer shares what the last one found (`~/.kyro/update.json`), so GitHub is asked at most once every 2 hours, with a short timeout and no retry; offline, or when GitHub says its rate limit is reached, Kyro waits for the next interval, or for the time GitHub gives. A new version shows as a chip in the status bar (`v0.1.67 available`) and a line, once a session. Set **Updates** to **Install automatically** in `/settings` to have it downloaded, checked against the release's checksums and installed in the background (one Kyro installs it, once): the chip then says `restart to use v0.1.67`, and the Kyro you run keeps running until you restart it. **Off** never checks.
 
+### Going back a version
+
+```sh
+kyro update --previous
+kyro update v0.1.72
+```
+
+`--previous` puts back the version from before the last update. Each update keeps that one program beside the new one (`~/.kyro/bin/kyro.prev-v0.1.73`), so nothing is downloaded, and running it again returns you to the version you left. `kyro update v0.1.72` downloads that release and checks it against its checksums, as any update.
+
+Both **hold** the version: no chip, no line and no automatic update until you run a plain `kyro update`, which installs the newest version and ends the hold. `kyro version`, `kyro doctor` and `/settings` say when a version is held, and `kyro doctor` names the one kept.
+
+Versions up to v0.1.73 know less, and Kyro says so when you go back to one:
+
+- They know no held version. **Updates** is set to **Off** while you are on one, and comes back with the next newer version. Their own `kyro update` takes no version: it installs the newest.
+- They drop settings they do not know when they save. Your `settings.json` is copied first, to `~/.kyro/settings-before-v0.1.72.json`. Later versions keep settings they do not know.
+- On Windows they read keys only from `~/.kyro/keys.json`, not from Windows Credential Manager. Type a key again there, or set the server's environment variable.
+
 ## Remove
 
 ```sh
@@ -143,6 +169,7 @@ for d in ~/.local/bin ~/bin /usr/local/bin /opt/homebrew/bin; do [ "$(readlink "
 Windows (PowerShell):
 
 ```powershell
+cmdkey /list | Select-String "kyro-harness:\S.*" | ForEach-Object { cmdkey "/delete:$($_.Matches[0].Value.Trim())" }
 Remove-Item -Recurse -Force "$HOME\.kyro"
 $d = "$HOME\.kyro\bin"; $p = [Environment]::GetEnvironmentVariable("Path", "User")
 [Environment]::SetEnvironmentVariable("Path", (($p -split ";") | Where-Object { $_ -and $_ -ne $d }) -join ";", "User")

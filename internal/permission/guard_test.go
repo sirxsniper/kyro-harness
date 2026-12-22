@@ -207,7 +207,9 @@ func TestFilesystemWorkEnds(t *testing.T) {
 	scratch := filepath.Join(home, ".kyro", "tmp", "app", "scratch")
 	os.MkdirAll(root, 0o755)
 	os.MkdirAll(scratch, 0o700)
-	os.Symlink(".", filepath.Join(root, "l"))
+	if !makeLink(t, ".", filepath.Join(root, "l")) {
+		t.Skip("links need rights on Windows")
+	}
 	for i := 0; i < 10; i++ {
 		os.Symlink(".", filepath.Join(scratch, "l"+strconv.Itoa(i)))
 	}

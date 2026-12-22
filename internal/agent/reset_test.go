@@ -28,6 +28,7 @@ func TestResetStartsFromNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.cfg.Log = first
+	t.Cleanup(first.Close)
 	if err := a.Run(context.Background(), "write a.txt with the first secret"); err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +62,7 @@ func TestResetStartsFromNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.SetLog(second)
+	t.Cleanup(second.Close)
 	seen = nil
 	if err := a.Run(context.Background(), "hello again"); err != nil {
 		t.Fatal(err)

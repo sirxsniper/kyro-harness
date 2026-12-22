@@ -20,7 +20,8 @@ func grepFiles(t *testing.T, base, glob string) []string {
 	}
 	var files []string
 	for _, l := range lines {
-		f := l[:strings.Index(l, ":")]
+		drive := len(filepath.VolumeName(l)) // the ":" of C: ends no name
+		f := l[:drive+strings.Index(l[drive:], ":")]
 		if rel, err := filepath.Rel(base, f); err == nil && rel != "." {
 			f = filepath.ToSlash(rel)
 		}

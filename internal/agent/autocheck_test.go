@@ -27,7 +27,7 @@ func TestFailingChecksGoBackToTheModel(t *testing.T) {
 	defer srv.Close()
 	ui := &recUI{}
 	a, root := newTestAgent(t, srv.URL, permission.Full, ui, true)
-	check := "grep -q fixed " + filepath.Join(root, "ok.txt")
+	check := "grep -q fixed " + filepath.ToSlash(filepath.Join(root, "ok.txt"))
 	a.cfg.Checks, a.env.Checks = []string{check}, []string{check}
 	if err := a.Run(context.Background(), "write ok.txt"); err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestAMissingCheckLeavesTheOthersOn(t *testing.T) {
 	ui := &recUI{}
 	a, root := newTestAgent(t, srv.URL, permission.Full, ui, true)
 	count := filepath.Join(root, "ran.count")
-	checks := []string{"echo x >> " + count, "kyro-no-such-tool --check ."}
+	checks := []string{"echo x >> " + filepath.ToSlash(count), "kyro-no-such-tool --check ."}
 	a.cfg.Checks, a.env.Checks = checks, checks
 	a.Run(context.Background(), "write a.txt")
 	a.Run(context.Background(), "write b.txt")
@@ -176,7 +176,7 @@ func TestEditedChecksInKYROmdAreRun(t *testing.T) {
 		t.Fatal("the only check cannot run here")
 	}
 	count := filepath.Join(root, "ran.count")
-	os.WriteFile(notes, []byte("## Checks\n- echo x >> "+count+"\n"), 0o644)
+	os.WriteFile(notes, []byte("## Checks\n- echo x >> "+filepath.ToSlash(count)+"\n"), 0o644)
 	future := time.Now().Add(2 * time.Second)
 	os.Chtimes(notes, future, future)
 	a.Run(context.Background(), "write b.txt")
@@ -257,7 +257,7 @@ func TestChecksPausedForTheUserAreNotAFailure(t *testing.T) {
 	defer srv.Close()
 	ui := &recUI{}
 	a, root := newTestAgent(t, srv.URL, permission.Full, ui, true)
-	marker := filepath.Join(root, "slow-once")
+	marker := filepath.ToSlash(filepath.Join(root, "slow-once"))
 	check := "test -f " + marker + " || { touch " + marker + "; sleep 5; }"
 	a.cfg.Checks, a.env.Checks = []string{check}, []string{check}
 	go func() {

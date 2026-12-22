@@ -3,6 +3,7 @@ package permission
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -406,13 +407,25 @@ func fsFixture(t *testing.T) (root, home, outside string) {
 	}
 	must(os.WriteFile(home+"/.ssh/id_rsa", []byte("k"), 0o600))
 	must(os.WriteFile(root+"/main.go", []byte("package main"), 0o644))
-	must(os.Symlink(outside, root+"/out"))                  // points outside, exists
-	must(os.Symlink(root+"/sub", root+"/in"))               // points inside
-	must(os.Symlink(outside+"/new.txt", root+"/dangling"))  // points outside, missing
-	must(os.Symlink(home+"/.ssh/id_rsa", root+"/innocent")) // points at a key
-	must(os.Symlink("../elsewhere", root+"/sub/../relup"))  // relative, outside
-	must(os.Symlink(root, base+"/rootlink"))                // the project via a link
+	makeLink(t, outside, root+"/out")                  // points outside, exists
+	makeLink(t, root+"/sub", root+"/in")               // points inside
+	makeLink(t, outside+"/new.txt", root+"/dangling")  // points outside, missing
+	makeLink(t, home+"/.ssh/id_rsa", root+"/innocent") // points at a key
+	makeLink(t, "../elsewhere", root+"/sub/../relup")  // relative, outside
+	makeLink(t, root, base+"/rootlink")                // the project via a link
 	return root, home, outside
+}
+
+// makeLink makes the symbolic link at that leads to to, and reports whether
+// it is there: Windows lets only an administrator, or a user with Developer
+// Mode on, make one, and the cases about links are left out without it.
+func makeLink(t *testing.T, to, at string) bool {
+	t.Helper()
+	err := os.Symlink(to, at)
+	if err != nil && runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
+	return err == nil
 }
 
 // scratchFreeHome is a home folder for a test, made by t.TempDir() and
@@ -445,27 +458,36 @@ func scratchFreeHome(t *testing.T) string {
 func TestPaths(t *testing.T) {
 	root, home, outside := fsFixture(t)
 	c := &Checker{Root: root, Home: home, Mode: Auto}
-	cases := []struct {
+	type pathCase struct {
 		tool string
 		path string
 		cat  Category
-	}{
+	}
+	cases := []pathCase{
 		{"write_file", "main.go", CatEdit},
 		{"write_file", root + "/sub/x.go", CatEdit},
 		{"write_file", "sub/../x.go", CatEdit},
 		{"write_file", "../x", CatSystem},
 		{"write_file", "~/x", CatSystem},
 		{"write_file", outside + "/x", CatSystem},
-		{"write_file", "out/x.txt", CatSystem},                         // symlink to outside, exists
-		{"write_file", "out", CatSystem},                               // the link itself resolves outside
-		{"write_file", "in/x.txt", CatEdit},                            // symlink to inside
-		{"write_file", "dangling", CatSystem},                          // dangling link pointing outside
-		{"edit", "relup/f.txt", CatSystem},                             // relative link pointing outside
-		{"edit", "out/../main.go", CatSystem},                          // .. after a link follows the link
-		{"read_file", "innocent", CatSecrets},                          // link to a private key
-		{"read_file", "~/.ssh/id_rsa", CatSecrets},                     // home from Checker.Home
-		{"read_file", "out/anything", CatRead},                         // reading outside is fine
-		{"write_file", filepath.Dir(root) + "/rootlink/a.go", CatEdit}, // project reached through a link
+		{"read_file", "~/.ssh/id_rsa", CatSecrets}, // home from Checker.Home
+	}
+	_, err := os.Lstat(root + "/out")
+	linked := err == nil
+	if !linked {
+		t.Log("no links here: their cases are left out")
+	} else {
+		cases = append(cases, []pathCase{
+			{"write_file", "out/x.txt", CatSystem},                         // symlink to outside, exists
+			{"write_file", "out", CatSystem},                               // the link itself resolves outside
+			{"write_file", "in/x.txt", CatEdit},                            // symlink to inside
+			{"write_file", "dangling", CatSystem},                          // dangling link pointing outside
+			{"edit", "relup/f.txt", CatSystem},                             // relative link pointing outside
+			{"edit", "out/../main.go", CatSystem},                          // .. after a link follows the link
+			{"read_file", "innocent", CatSecrets},                          // link to a private key
+			{"read_file", "out/anything", CatRead},                         // reading outside is fine
+			{"write_file", filepath.Dir(root) + "/rootlink/a.go", CatEdit}, // project reached through a link
+		}...)
 	}
 	for _, tc := range cases {
 		v := c.Tool(tc.tool, map[string]any{"file_path": tc.path})
@@ -473,20 +495,25 @@ func TestPaths(t *testing.T) {
 			t.Errorf("%s %q: got %s, want %s", tc.tool, tc.path, v.Category, tc.cat)
 		}
 	}
-	shell := []struct {
+	type shellCase struct {
 		cmd string
 		cat Category
-	}{
-		{`echo x > out/f`, CatSystem},
-		{`cd out && touch f`, CatSystem},
-		{`cd in && touch f`, CatShell},
-		{`cp main.go dangling`, CatSystem},
-		{`cat innocent`, CatSecrets},
+	}
+	shell := []shellCase{
 		{`git checkout main.go`, CatDiscard}, // an existing path: its changes are lost
 		{`git checkout feature-x`, CatShell}, // not a path: a branch
 		{`ln -s ../elsewhere/x link`, CatSystem},
 		{`ln -s sub/x link`, CatShell},
 		{`rm -rf ..`, CatDelete},
+	}
+	if linked {
+		shell = append(shell, []shellCase{
+			{`echo x > out/f`, CatSystem},
+			{`cd out && touch f`, CatSystem},
+			{`cd in && touch f`, CatShell},
+			{`cp main.go dangling`, CatSystem},
+			{`cat innocent`, CatSecrets},
+		}...)
 	}
 	for _, tc := range shell {
 		if v := c.Shell(tc.cmd); v.Category != tc.cat {
@@ -800,10 +827,16 @@ func TestKyroOwnFiles(t *testing.T) {
 				t.Errorf("mode %v, edit %s: %+v", mode, p, v)
 			}
 		}
-		for _, cmd := range []string{"echo '- use tabs' >> KYRO.md", "sed -i s/a/b/ .kyro/settings.local.json"} {
+		for _, cmd := range []string{"echo '- use tabs' >> KYRO.md", "sed -i s/a/b/ .kyro/settings.local.json",
+			"kyro update", "kyro update v0.1.72", "~/.kyro/bin/kyro.exe update --previous", "cd /tmp && kyro update 0.1.1", "mytool kyro update"} {
 			if v := c.Shell(cmd); v.Decision != AskUser || v.Category != CatKyro {
 				t.Errorf("mode %v, %q: %+v", mode, cmd, v)
 			}
+		}
+	}
+	for _, cmd := range []string{"kyro version", "kyro doctor", "mytool kyro", "grep -rn kyro ."} {
+		if v := checker(Auto, Rules{}).Shell(cmd); v.Decision != Allow {
+			t.Errorf("%q: %+v", cmd, v)
 		}
 	}
 	root := t.TempDir()
@@ -813,7 +846,7 @@ func TestKyroOwnFiles(t *testing.T) {
 	os.MkdirAll(filepath.Join(root, "build"), 0o755)
 	for _, mode := range []Mode{Ask, Auto, Full} {
 		c := &Checker{Root: root, Home: t.TempDir(), Mode: mode, Rules: allowAll}
-		for _, cmd := range []string{"rm KYRO.md", "rm -rf .kyro", "rm -f .kyro/settings.json", "rm -rf ./*", "rm -rf " + root} {
+		for _, cmd := range []string{"rm KYRO.md", "rm -rf .kyro", "rm -f .kyro/settings.json", "rm -rf ./*", "rm -rf " + filepath.ToSlash(root)} {
 			if v := c.Shell(cmd); v.Decision != Deny || v.Category != CatKyroDelete {
 				t.Errorf("mode %v, %q must be refused: %+v", mode, cmd, v)
 			}
@@ -871,12 +904,12 @@ func TestHomeAsProjectKeepsScratchThrowaway(t *testing.T) {
 	os.WriteFile(filepath.Join(kh, "settings.json"), []byte("{}"), 0o644)
 	os.WriteFile(filepath.Join(kh, "KYRO.md"), []byte("x"), 0o644)
 	c := &Checker{Root: home, Home: home, Mode: Auto, KyroHome: kh, Scratch: scratch}
-	for _, cmd := range []string{"rm -rf " + filepath.Join(scratch, "px"), "rm -f " + filepath.Join(scratch, "px", "ap.sh"), `rm -rf "$KYRO_TMP/px"`} {
+	for _, cmd := range []string{"rm -rf " + filepath.ToSlash(scratch) + "/px", "rm -f " + filepath.ToSlash(scratch) + "/px/ap.sh", `rm -rf "$KYRO_TMP/px"`} {
 		if v := c.Shell(cmd); v.Decision != Allow {
 			t.Errorf("%q: got %v %s (%s), want allow", cmd, v.Decision, v.Category, v.Reason)
 		}
 	}
-	for _, cmd := range []string{"rm -rf " + kh, "rm -f " + filepath.Join(kh, "settings.json"), "rm -rf " + filepath.Join(kh, "tmp", "..")} {
+	for _, cmd := range []string{"rm -rf " + filepath.ToSlash(kh), "rm -f " + filepath.ToSlash(kh) + "/settings.json", "rm -rf " + filepath.ToSlash(kh) + "/tmp/.."} {
 		if v := c.Shell(cmd); v.Decision != Deny || v.Category != CatKyroDelete {
 			t.Errorf("%q: got %v %s, want refused", cmd, v.Decision, v.Category)
 		}

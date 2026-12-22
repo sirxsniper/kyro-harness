@@ -136,6 +136,7 @@ func TestResumeWithoutThinkingTakesTodaysSystem(t *testing.T) {
 	loaded, _ := session.Load(log.Path)
 	l2, _ := session.Append(log.Path)
 	a.SetLog(l2)
+	t.Cleanup(l2.Close)
 	a.LoadMessages(loaded)
 	if err := a.Run(context.Background(), "go on"); err != nil {
 		t.Fatal(err)

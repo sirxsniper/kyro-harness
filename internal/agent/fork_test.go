@@ -70,6 +70,7 @@ func TestForkGoesOnInANewSessionAndKeepsTheOld(t *testing.T) {
 	dir := t.TempDir()
 	old, _ := session.New(dir)
 	a.SetLog(old)
+	t.Cleanup(old.Close)
 	a.Run(context.Background(), "first")
 	a.Run(context.Background(), "second")
 	msgs, turns, err := a.ForkPoint(1) // before "second"
@@ -78,6 +79,7 @@ func TestForkGoesOnInANewSessionAndKeepsTheOld(t *testing.T) {
 	}
 	fresh, _ := session.New(dir)
 	a.SetLog(fresh)
+	t.Cleanup(fresh.Close)
 	a.Fork(msgs, turns)
 	if got := a.Messages(); len(got) != 2 || len(a.Turns()) != 1 {
 		t.Fatalf("the fork holds the conversation before the message: %d messages, %d turns", len(got), len(a.Turns()))

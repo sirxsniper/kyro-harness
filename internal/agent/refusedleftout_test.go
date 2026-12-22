@@ -34,6 +34,7 @@ func TestRefusedMessageIsNotSentAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.SetLog(log)
+	t.Cleanup(log.Close)
 	if err := a.Run(context.Background(), "hello"); err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +114,7 @@ func TestRefusedResultsAreNotSentAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.SetLog(log)
+	t.Cleanup(log.Close)
 	if err := a.Run(context.Background(), "read f.txt"); err != nil {
 		t.Fatal(err)
 	}

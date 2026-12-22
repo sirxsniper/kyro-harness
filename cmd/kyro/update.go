@@ -123,7 +123,7 @@ func installRelease(ctx context.Context, rel *release, say func(string)) error {
 		return fmt.Errorf("release %s has no checksums.txt, so the download cannot be checked; nothing was installed", rel.Tag)
 	}
 	get := func(a *asset) ([]byte, error) {
-		r, err := ghGet(ctx, fmt.Sprintf("https://api.github.com/repos/%s/releases/assets/%d", version.Repo, a.ID), "application/octet-stream")
+		r, err := ghGet(ctx, fmt.Sprintf("%sassets/%d", releasesAPI(), a.ID), "application/octet-stream")
 		if err != nil {
 			return nil, err
 		}
@@ -142,11 +142,10 @@ func installRelease(ctx context.Context, rel *release, say func(string)) error {
 	if err := verifyDownload(data, list, assetName()); err != nil {
 		return err
 	}
-	self, err := os.Executable()
+	self, err := programPath()
 	if err != nil {
 		return err
 	}
-	self, _ = filepath.EvalSymlinks(self)
 	return replaceProgram(self, data, runtime.GOOS == "windows")
 }
 
@@ -190,7 +189,8 @@ func verifyDownload(data, sums []byte, name string) error {
 // replaceProgram puts data in place of the program at self, through a file of
 // its own in the same folder. With moveAside (Windows) the running program
 // cannot be replaced, only moved aside: it goes to self.old-<pid> and comes
-// back if the new one cannot be put in place. Copies moved aside before are
+// back if the new one cannot be put in place. The program replaced is kept
+// for kyro update --previous (keepProgram); copies moved aside before are
 // removed where they no longer run.
 func replaceProgram(self string, data []byte, moveAside bool) error {
 	f, err := os.CreateTemp(filepath.Dir(self), filepath.Base(self)+".new-*")
@@ -214,24 +214,23 @@ func replaceProgram(self string, data []byte, moveAside bool) error {
 	return err
 }
 
+// swapProgram puts the program at tmp in place of the one at self, which it
+// keeps (see replaceProgram).
 func swapProgram(self, tmp string, moveAside bool) error {
+	for _, p := range beside(self, ".old") {
+		os.Remove(p) // one still running stays, for next time
+	}
+	ver, aside := programVersion(self), asideName(self)
 	if !moveAside {
-		return os.Rename(tmp, self)
-	}
-	dir, base := filepath.Dir(self), filepath.Base(self)
-	if entries, err := os.ReadDir(dir); err == nil {
-		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), base+".old") {
-				os.Remove(filepath.Join(dir, e.Name())) // one still running stays, for next time
-			}
+		if ver != "" && linkOrCopy(self, aside) != nil {
+			ver = "" // an update matters more than a way back
 		}
-	}
-	aside := fmt.Sprintf("%s.old-%d", self, os.Getpid())
-	for n := 2; ; n++ {
-		if _, err := os.Lstat(aside); err != nil {
-			break
+		if err := os.Rename(tmp, self); err != nil {
+			os.Remove(aside)
+			return err
 		}
-		aside = fmt.Sprintf("%s.old-%d-%d", self, os.Getpid(), n)
+		keepProgram(self, aside, ver)
+		return nil
 	}
 	if err := os.Rename(self, aside); err != nil {
 		return err
@@ -242,6 +241,7 @@ func swapProgram(self, tmp string, moveAside bool) error {
 		}
 		return err
 	}
+	keepProgram(self, aside, ver)
 	return nil
 }
 
@@ -272,7 +272,9 @@ func newer(a, b string) bool {
 	return false
 }
 
-func runUpdate() error {
+// updateLatest is a plain kyro update: the newest version, and a held one is
+// let go of.
+func updateLatest() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	rel, err := latestRelease(ctx)
@@ -282,7 +284,7 @@ func runUpdate() error {
 	if !newer(rel.Tag, version.Version) && !strings.Contains(version.Version, "-") {
 		noteUpdate(rel.Tag, false)
 		tui.Say("ok", "Kyro "+version.Version+" is the latest version.")
-		return nil
+		return letGo()
 	}
 	// While it replaces the program, kyro --kill leaves it alone.
 	reg, _ := bg.Register(bg.Entry{Kind: bg.KindUpdate, State: bg.StateWorking}, version.Version)
@@ -294,6 +296,18 @@ func runUpdate() error {
 	tui.Say("ok", "Updated to "+rel.Tag+". Start kyro again to use it.")
 	if line := stillRunning(rel.Tag); line != "" {
 		tui.Say("dim", line)
+	}
+	return letGo()
+}
+
+// letGo ends a hold, if there is one, and says so.
+func letGo() error {
+	held := config.HeldVersion()
+	if err := config.EndHold(); err != nil {
+		return fmt.Errorf("Kyro is still held at %s: %w", held, err)
+	}
+	if held != "" {
+		tui.Say("ok", "No longer held at "+held+": newer versions are said or installed again, as Updates in /settings says.")
 	}
 	return nil
 }
@@ -316,7 +330,7 @@ func stillRunning(tag string) string {
 	case 1:
 		return fmt.Sprintf("1 background session still runs %s: kyro stop all, then start it again to use %s.", old, tag)
 	}
-	return fmt.Sprintf("%d background sessions still run older versions: kyro stop all, then start them again to use %s.", n, tag)
+	return fmt.Sprintf("%d background sessions still run other versions: kyro stop all, then start them again to use %s.", n, tag)
 }
 
 // Kyro looks for a newer release at start, when the last look is over an
@@ -338,6 +352,9 @@ const (
 // releasesURL is where the newest release is read.
 var releasesURL = "https://api.github.com/repos/" + version.Repo + "/releases/latest"
 
+// releasesAPI is the address the releases are under.
+func releasesAPI() string { return strings.TrimSuffix(releasesURL, "latest") }
+
 // updateCache is update.json, shared by every Kyro on the computer.
 type updateCache struct {
 	Checked   time.Time `json:"checked"`
@@ -355,6 +372,7 @@ type updater struct {
 	path    string        // ~/.kyro/update.json
 	version string        // the running build's
 	mode    func() string // s.Updates, read at every check: notify (""), auto, off
+	held    func() string // the version held, read at every check: another terminal may have held one since
 }
 
 // newUpdater is the updater for the settings s, asking GitHub.
@@ -362,7 +380,7 @@ func newUpdater(s *config.Settings) *updater {
 	return &updater{
 		now: time.Now, ask: askRelease, install: installTag,
 		path: config.Path("update.json"), version: version.Version,
-		mode: func() string { return s.Updates },
+		mode: func() string { return s.Updates }, held: config.HeldVersion,
 	}
 }
 
@@ -373,11 +391,11 @@ func devBuild(v string) bool {
 
 // check reads update.json, asks GitHub when the last look there is maxAge
 // old or more (and no rate limit holds it back), and says what there is:
-// nothing when this is the newest version, Updates is off or the build is
-// a test one.
+// nothing when this is the newest version, a version is held, Updates is off
+// or the build is a test one.
 func (u *updater) check(ctx context.Context, maxAge time.Duration) tui.UpdateState {
 	mode := u.mode()
-	if mode == "off" || devBuild(u.version) {
+	if mode == "off" || devBuild(u.version) || u.held != nil && u.held() != "" {
 		return tui.UpdateState{}
 	}
 	now := u.now()
@@ -411,6 +429,9 @@ func (u *updater) check(ctx context.Context, maxAge time.Duration) tui.UpdateSta
 		return st // another Kyro installs it now; the next look says so
 	}
 	defer unlock()
+	if u.held != nil && u.held() != "" {
+		return tui.UpdateState{}
+	}
 	if c = u.read(now); c.Installed == st.Latest {
 		st.Installed = true
 		return st
@@ -618,6 +639,11 @@ func runDoctor() error {
 	tui.Say("title", "Kyro doctor")
 	self, _ := os.Executable()
 	tui.Say("ok", "kyro "+version.Version+" at "+self)
+	if p, err := programPath(); err == nil {
+		for _, l := range updateLines(p) {
+			tui.Say("dim", l)
+		}
+	}
 	colours, full := tui.TerminalColours()
 	python := func() string { return "" }
 	if runtime.GOOS == "windows" {
@@ -650,6 +676,10 @@ func runDoctor() error {
 	if line := modelLine(s); line != "" {
 		tui.Say("warn", line)
 	}
+	tui.Say("ok", "keys: kept in "+config.KeyStore())
+	if note := config.KeyStoreNote(); note != "" {
+		tui.Say("dim", "keys: "+note)
+	}
 	if _, err := exec.LookPath("git"); err == nil {
 		tui.Say("ok", "git found: snapshots and /undo work")
 	} else {
@@ -677,6 +707,22 @@ func runDoctor() error {
 		tui.Say("warn", "kyro is not on your PATH: open a new terminal, or add "+filepath.Dir(self))
 	}
 	return nil
+}
+
+// moveKeys moves the keys an older version left in keys.json to Windows'
+// store. While a Kyro that reads only the file still runs, it waits for a
+// later start: that one would lose its keys at its next connection.
+func moveKeys() {
+	if runtime.GOOS != "windows" || len(config.FileKeyNames()) == 0 {
+		return
+	}
+	sessions, procs := bg.Clean()
+	for _, e := range append(sessions, procs...) {
+		if oldKyro(e.Version) {
+			return
+		}
+	}
+	config.MoveKeys()
 }
 
 // modelLine is the doctor's line when no model is chosen with servers set
@@ -813,6 +859,9 @@ func runUninstall(args []string) error {
 		self = r
 	}
 	binDir := filepath.Join(config.Dir(), "bin")
+	for _, p := range append(beside(self, ".prev-"), beside(self, ".old")...) {
+		os.Remove(p) // the version kept from before the last update, and those moved aside
+	}
 	if runtime.GOOS == "windows" {
 		// A running program cannot be deleted on Windows, but it can be moved
 		// out of the way and deleted once it has exited.
@@ -834,7 +883,9 @@ func runUninstall(args []string) error {
 				config.DeleteKey(s.ExaKeyName)
 			}
 		}
-		config.DeleteAllKeys()
+		if err := config.DeleteAllKeys(); err != nil {
+			tui.Say("warn", "Some keys are still in "+err.Error()+". Delete the entries named kyro-harness: there, in the Control Panel.")
+		}
 		os.RemoveAll(config.Dir())
 	}
 	cleaned := removePathEntry(binDir)

@@ -73,11 +73,11 @@ func main() {
 func subcommand(name string, args []string) (func() error, bool) {
 	switch name {
 	case "version", "--version", "-v":
-		return func() error { fmt.Println("kyro", version.Version); return nil }, true
+		return func() error { fmt.Println(versionLine()); return nil }, true
 	case "setup":
 		return runSetup, true
 	case "update":
-		return runUpdate, true
+		return func() error { return runUpdate(args) }, true
 	case "doctor":
 		return runDoctor, true
 	case "login":
@@ -416,7 +416,7 @@ Usage:
   kyro setup              connect a model server
   kyro login [server]     sign in to your Kyro console with your Kyro account
   kyro logout [server]    sign out of it, here and on the console
-  kyro update             install the latest version
+  kyro update             install the latest version (kyro update v0.1.72: that one; --previous: the one before)
   kyro doctor             check the install and connections
   kyro uninstall          remove Kyro (--all also removes settings and keys; -y skips the question)
   kyro bench              run the eval tasks, measure speed (kyro bench help)
@@ -495,6 +495,8 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	moveKeys()
+	endOldHold()
 	s, err := config.Load()
 	if err != nil {
 		return err
@@ -1438,9 +1440,10 @@ func systemFor(root, shell, notesName, notes, parents, userNotes string, memory 
 }
 
 // scratchNote names this session's scratch folder, so a file tool given a
-// throwaway path writes it there and not to a guessed folder.
+// throwaway path writes it there and not to a guessed folder. With forward
+// slashes on Windows too: its shell drops the others from a bare path.
 func scratchNote(root string) string {
-	return "$KYRO_TMP, the scratch folder, is " + tools.ScratchPath(config.Path("tmp", config.ProjectSlug(root))) + " here; write_file, edit and read_file take $KYRO_TMP/name as a path.\n"
+	return "$KYRO_TMP, the scratch folder, is " + filepath.ToSlash(tools.ScratchPath(config.Path("tmp", config.ProjectSlug(root)))) + " here; write_file, edit and read_file take $KYRO_TMP/name as a path.\n"
 }
 
 // reopenedLine is what the screen says when /resume reopens a session

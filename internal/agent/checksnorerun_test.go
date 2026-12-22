@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -95,7 +96,7 @@ func TestPassingChecksClearTheFailure(t *testing.T) {
 	defer srv.Close()
 	ui := &recUI{}
 	a, root := newTestAgent(t, srv.URL, permission.Full, ui, true)
-	check := "test -f " + root + "/ok"
+	check := "test -f " + filepath.ToSlash(root) + "/ok"
 	a.cfg.Checks, a.env.Checks = []string{check}, []string{check}
 	if err := a.Run(context.Background(), "write a.txt"); err != nil {
 		t.Fatal(err)

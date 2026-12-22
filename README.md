@@ -293,7 +293,7 @@ Click, arrow keys or Tab choose, Enter folds the phases, `s` twice stops the cho
 
 **Talk to Kyro while it works.** A message you send during a turn reaches the model at its next step: it answers a question and carries on, or follows a change. When it is waiting for a subagent or for a plan's review, it stops waiting to answer you, and the agents go on in the background; the review is picked up where it was, not started again. A long verify gets ten seconds to finish, then pauses so you are answered, and runs again after.
 
-**Kyro calls you when it needs you.** When a question or a permission box comes more than a minute into a turn, or work that took more than a minute ends, Kyro rings the terminal bell and shows a desktop notification (macOS, and Linux desktops with `notify-send`): not while the terminal says you are looking at it, and at most once in fifteen seconds. /settings → Alerts: bell and notification, bell only, or off.
+**Kyro calls you when it needs you.** When a question or a permission box comes more than a minute into a turn, or work that took more than a minute ends, Kyro rings the terminal bell and shows a desktop notification (macOS, Windows, and Linux desktops with `notify-send`): not while the terminal says you are looking at it, and at most once in fifteen seconds. On Windows it goes when you are back at Kyro. /settings → Alerts: bell and notification, bell only, or off.
 
 **Stop what you name.** Ask it to stop the workflow and it ends there: the agents and jobs the workflow started stop with it, the files stay as they are, and the workflow shows as stopped in its phase. Ask it to stop an agent, a job, or everything, and it does, saying what it stopped. The model cannot stop a workflow on its own: unless your latest message asks for it ("don't stop" does not), you are asked first. One workflow runs at a time: another starts only once it is done or you stopped it. You can also stop work yourself: `s` twice in the work view, `/jobs stop 3`, or `/jobs stop all`.
 
@@ -345,7 +345,7 @@ Pictures go to the model at most 2000 pixels on the long edge ([docs/picture-siz
 
 **Weekly limits.** A server that gives an account a weekly allowance, as the Kyro console does, shows on the status bar: `Kyro 42% · resets Mon 09:00`, red from 90%. The request that reaches 100% is the week's last turn: Kyro shows its reply and ends the turn there, with no checks, reminders, compaction or new agents after it, stops any background agents, and says `Weekly limit reached · resets Mon 09:00`. Until the reset, a message gets the server's own answer as a calm line, never an error. Servers without a weekly limit show nothing and behave as before.
 
-API keys live in the system key store (macOS Keychain, Linux Secret Service) or in environment variables; where there is no key store (Windows, or Linux without `secret-tool`) they go in `~/.kyro/keys.json`, readable only by you. Never in settings files. Nothing leaves your machine except calls to the model you chose and, for web search, Exa.
+API keys live in the system key store (macOS Keychain, Linux Secret Service, Windows Credential Manager) or in environment variables; where there is no key store (Linux without `secret-tool`), or it refuses a key, they go in `~/.kyro/keys.json`, readable only by you. `kyro doctor` names the place. Never in settings files. Nothing leaves your machine except calls to the model you chose and, for web search, Exa.
 
 ## Code intelligence
 
@@ -496,6 +496,8 @@ changelog/
 | `kyro --agents <n>` | Subagents for this session; `0` turns them off. |
 | `kyro --goal-turns <n>` | With `-p`: the automatic turns a goal may take (default 20). |
 | `kyro update` | Installs the newest version. Kyro also checks at start and every 2 hours, and shows a new version as a chip in the status bar. |
+| `kyro update v0.1.72` | Installs that version and holds it: nothing newer is shown or installed until a plain `kyro update`. |
+| `kyro update --previous` | Goes back to the version from before the last update, without a download, and holds it. |
 | `kyro doctor` | Checks the install, servers, tools and keys. |
 | `kyro setup` | Connects a model server. |
 | `kyro bench` | Runs the eval tasks and measures speed. |
@@ -521,7 +523,7 @@ changelog/
 | `~/.kyro/agents/`, `.kyro/agents/` | Your own agents and the project's. |
 | `~/.kyro/commands/`, `~/.kyro/skills/` | Your commands and skills for every project. |
 | `~/.kyro/keybindings.json` | Your own keys (`/hotkeys`). |
-| `~/.kyro/keys.json` | API keys, where there is no system key store (Windows, or Linux without `secret-tool`); readable only by you. |
+| `~/.kyro/keys.json` | API keys, where there is no system key store (Linux without `secret-tool`) or it refuses one; readable only by you. |
 | `~/.kyro/trusted.json`, `~/.kyro/approvals/` | Trusted folders and approved plans. |
 | `~/.kyro/run/` | Background sessions: one file each while they run, their logs, and the folder's last remote conversation. Every other Kyro Code from v0.1.69 on (screens, `-p`, `--rpc`) is listed in `run/procs/`. |
 | `.kyro/plans/`, `.kyro/checks/` | The plans /plan writes, and the check scripts their builds wrote. |
@@ -547,3 +549,5 @@ go test ./...
 go build -o kyro ./cmd/kyro
 scripts/release.sh v0.1.0 --dry   # every release file in dist/
 ```
+
+GitHub runs the same checks on every push and pull request, on Linux and on Windows ([.github/workflows/checks.yml](.github/workflows/checks.yml)).

@@ -43,7 +43,7 @@ func setPhase(a *Agent, phase string) {
 func TestReadOnlyRolesRefuseProjectWrites(t *testing.T) {
 	a, root := newTestAgent(t, "http://127.0.0.1:1", permission.Full, &recUI{}, true)
 	scratch := tools.ScratchDir(a.env)
-	inProject := "cd " + root + " && echo x > o.txt"
+	inProject := "cd " + filepath.ToSlash(root) + " && echo x > o.txt"
 	for _, role := range []string{"reviewer", "critic", "explorer"} {
 		ui := &recUI{}
 		c := a.child(role, ui)
@@ -68,7 +68,7 @@ func TestReadOnlyRolesRefuseProjectWrites(t *testing.T) {
 			t.Fatalf("%s: the checks ran", role)
 		}
 		// Plan files are the project's too: theirs go in the report.
-		if got, ev := callTool(t, c, ui, "run_shell_command", map[string]any{"command": "cd " + root + " && echo x >> .kyro/plans/p.md"}); !ev.IsError || !strings.HasPrefix(got, "Refused: the "+role+" changes nothing") {
+		if got, ev := callTool(t, c, ui, "run_shell_command", map[string]any{"command": "cd " + filepath.ToSlash(root) + " && echo x >> .kyro/plans/p.md"}); !ev.IsError || !strings.HasPrefix(got, "Refused: the "+role+" changes nothing") {
 			t.Fatalf("%s: a plan file: %q", role, got)
 		}
 
@@ -88,7 +88,7 @@ func TestReadOnlyRolesRefuseProjectWrites(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(copyDir, "o.txt")); err != nil {
 			t.Fatalf("%s: the checks in the copy did not run: %v", role, err)
 		}
-		if got, ev := callTool(t, c, ui, "run_shell_command", map[string]any{"command": "cd " + root + " && ls"}); ev.IsError || strings.HasPrefix(got, "Refused") {
+		if got, ev := callTool(t, c, ui, "run_shell_command", map[string]any{"command": "cd " + filepath.ToSlash(root) + " && ls"}); ev.IsError || strings.HasPrefix(got, "Refused") {
 			t.Fatalf("%s: a command that writes nothing: %q", role, got)
 		}
 	}
@@ -117,7 +117,7 @@ func TestReadOnlyRolesRefuseProjectWrites(t *testing.T) {
 func TestReviewPhasesRefuseProjectWrites(t *testing.T) {
 	ui := &recUI{}
 	a, root := newTestAgent(t, "http://127.0.0.1:1", permission.Full, ui, true)
-	inProject := "cd " + root + " && echo x > o.txt"
+	inProject := "cd " + filepath.ToSlash(root) + " && echo x > o.txt"
 	plan := filepath.Join(root, ".kyro", "plans", "p.md")
 	if err := os.MkdirAll(filepath.Dir(plan), 0o755); err != nil {
 		t.Fatal(err)
@@ -147,13 +147,13 @@ func TestReviewPhasesRefuseProjectWrites(t *testing.T) {
 		// A plan file is written here, through the shell as with write_file;
 		// with another project file in the same line it is not.
 		os.Remove(plan)
-		if got, ev := callTool(t, a, ui, "run_shell_command", map[string]any{"command": "cd " + root + " && printf '%s\\n' '- finding' >> .kyro/plans/p.md"}); ev.IsError || strings.HasPrefix(got, "Refused") {
+		if got, ev := callTool(t, a, ui, "run_shell_command", map[string]any{"command": "cd " + filepath.ToSlash(root) + " && printf '%s\\n' '- finding' >> .kyro/plans/p.md"}); ev.IsError || strings.HasPrefix(got, "Refused") {
 			t.Fatalf("%s: a plan file: %q", phase, got)
 		}
 		if b, _ := os.ReadFile(plan); string(b) != "- finding\n" {
 			t.Fatalf("%s: the plan file: %q", phase, b)
 		}
-		if got, ev := callTool(t, a, ui, "run_shell_command", map[string]any{"command": "cd " + root + " && echo x >> .kyro/plans/p.md && echo x > o.txt"}); !ev.IsError || !strings.HasPrefix(got, "Refused: the "+phase+" phase") {
+		if got, ev := callTool(t, a, ui, "run_shell_command", map[string]any{"command": "cd " + filepath.ToSlash(root) + " && echo x >> .kyro/plans/p.md && echo x > o.txt"}); !ev.IsError || !strings.HasPrefix(got, "Refused: the "+phase+" phase") {
 			t.Fatalf("%s: a plan file and another: %q", phase, got)
 		}
 		if got, ev := callTool(t, a, ui, "try_checks", map[string]any{"checks": []any{"echo x >> .kyro/plans/p.md"}}); ev.IsError || strings.HasPrefix(got, "Refused") {

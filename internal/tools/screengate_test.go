@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,7 +13,8 @@ func withBrowser(t *testing.T, installed bool) {
 	t.Helper()
 	t.Setenv("PATH", "/nonexistent")
 	if installed {
-		t.Setenv("KYRO_BROWSER", "/bin/true")
+		self, _ := os.Executable() // any program that is there
+		t.Setenv("KYRO_BROWSER", self)
 	} else {
 		t.Setenv("KYRO_BROWSER", filepath.Join(t.TempDir(), "no-browser")) // points nowhere
 	}
@@ -114,5 +116,21 @@ func TestTemplateNeedsScreenshotWithABrowser(t *testing.T) {
 	env.State.RecordShot("shot")
 	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "done"}); r.IsError {
 		t.Fatal(r.Content)
+	}
+}
+
+// The browser is given a local file as a file address it can open: on
+// Windows with plain slashes and the drive after a slash of its own.
+func TestPageAddressOfALocalFile(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "my page.html"), []byte("<p>x</p>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := pageAddress(root, "my page.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(got, "file:///") || !strings.HasSuffix(got, "/my%20page.html") || strings.Contains(got, "%5C") {
+		t.Fatalf("not an address a browser opens: %s", got)
 	}
 }

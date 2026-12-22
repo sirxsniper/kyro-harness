@@ -448,6 +448,7 @@ func TestHelperCallSharingAnIDLeavesTheMainCallUnmarked(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.SetLog(l)
+	t.Cleanup(l.Close)
 	l.Event("tool", map[string]any{"tool": "run_shell_command", "id": "c0"})
 	l.Event("tool", map[string]any{"tool": "run_shell_command", "id": "c0", "sub": "builder", "flags": []string{"delete"}, "unasked": true})
 	l.Event("tool", map[string]any{"tool": "run_shell_command", "id": "c1", "flags": []string{"leave"}, "unasked": true})

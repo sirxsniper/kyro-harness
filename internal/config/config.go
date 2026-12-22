@@ -8,9 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -261,7 +264,7 @@ func Exists() bool {
 // Load reads the user settings and applies defaults.
 func Load() (*Settings, error) {
 	s := &Settings{}
-	b, err := os.ReadFile(SettingsPath())
+	b, err := readShared(SettingsPath())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -392,8 +395,8 @@ var saveMu sync.Mutex
 
 // Save writes the user settings. Only what this process changed since it
 // loaded (or last saved) them is written; whatever else is in settings.json,
-// such as a server added by kyro setup in another terminal, is kept. Bypass
-// is never saved as the default mode.
+// such as a server added by kyro setup in another terminal, or a setting only
+// a newer Kyro knows, is kept. Bypass is never saved as the default mode.
 func (s *Settings) Save() error {
 	saveMu.Lock()
 	defer saveMu.Unlock()
@@ -423,13 +426,10 @@ func (s *Settings) Save() error {
 			}
 		}
 	}
-	// Through the struct, so settings.json keeps its order and its keys.
-	merged, _ := json.Marshal(out)
-	var file Settings
-	if err := json.Unmarshal(merged, &file); err != nil {
+	b, err := settingsText(out)
+	if err != nil {
 		return err
 	}
-	b, _ := json.MarshalIndent(&file, "", "  ")
 	if err := os.MkdirAll(Dir(), 0o700); err != nil {
 		return err
 	}
@@ -438,6 +438,51 @@ func (s *Settings) Save() error {
 	}
 	s.synced = cur
 	return nil
+}
+
+// settingsText is settings.json with these settings: the ones Kyro knows in
+// the struct's order, without the empty ones, then those it does not know, as
+// they are. A newer Kyro's settings so outlive a while on this version. What
+// was not changed goes back as it was read, with what is unknown inside it.
+func settingsText(all map[string]json.RawMessage) ([]byte, error) {
+	merged, _ := json.Marshal(all)
+	var file Settings
+	if err := json.Unmarshal(merged, &file); err != nil {
+		return nil, err
+	}
+	known := file.fields()
+	var b bytes.Buffer
+	add := func(name string, v json.RawMessage) {
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+		k, _ := json.Marshal(name)
+		b.Write(append(append(k, ':'), v...))
+	}
+	names := map[string]bool{} // in lower case: that is how settings are read
+	for f := range reflect.TypeFor[Settings]().Fields() {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "" || name == "-" {
+			continue
+		}
+		names[strings.ToLower(name)] = true
+		if v, ok := known[name]; ok {
+			if raw, ok := all[name]; ok {
+				v = raw
+			}
+			add(name, v)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		if !names[strings.ToLower(name)] {
+			add(name, all[name])
+		}
+	}
+	var out bytes.Buffer
+	if err := json.Indent(&out, []byte("{"+b.String()+"}"), "", "  "); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 // TakeExtensions sets the MCP servers, hooks, rules and plugin choices from
@@ -463,7 +508,7 @@ func (s *Settings) TakeExtensions(fresh *Settings) {
 // readFields reads settings.json setting by setting; a missing file has none.
 func readFields(path string) (map[string]json.RawMessage, error) {
 	m := map[string]json.RawMessage{}
-	b, err := os.ReadFile(path)
+	b, err := readShared(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return m, nil
 	}
@@ -496,7 +541,7 @@ func writeAtomic(path string, data []byte, perm os.FileMode) error {
 		err = os.Chmod(tmp, perm)
 	}
 	if err == nil {
-		err = os.Rename(tmp, path)
+		err = retryShared(func() error { return os.Rename(tmp, path) }) // another Kyro may be reading it
 	}
 	if err != nil {
 		os.Remove(tmp)

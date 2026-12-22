@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -279,8 +280,12 @@ func TestRunTaskAutoRefusesDelete(t *testing.T) {
 func TestRunTaskFailingCheckAndPassedFolderRemoved(t *testing.T) {
 	srv := scriptServer(t, map[string][]step{"the answer": {{text: "It is 41."}}, "say hi": {{text: "hi"}}})
 	root := t.TempDir()
+	pwd := "pwd"
+	if runtime.GOOS == "windows" {
+		pwd = "pwd -W" // Git Bash's own name for the folder is a mount only it knows
+	}
 	failDir := writeTask(t, root, "q", "What is the answer?", `{"category":"question"}`,
-		"echo \"wanted 42, got: $(cat \"$ANSWER\")\"\necho \"left in $PWD\"\ngrep -qw 42 \"$ANSWER\"\n", nil)
+		"echo \"wanted 42, got: $(cat \"$ANSWER\")\"\necho \"left in $("+pwd+")\"\ngrep -qw 42 \"$ANSWER\"\n", nil)
 	passDir := writeTask(t, root, "hi", "Please say hi.", `{"category":"question"}`, "grep -qx hi \"$ANSWER\"\n", nil)
 	work := t.TempDir()
 	r := RunTask(context.Background(), loadOne(t, failDir), Options{Model: testModel(srv.URL)}, filepath.Join(work, "q"))

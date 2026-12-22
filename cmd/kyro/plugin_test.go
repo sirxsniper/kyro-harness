@@ -172,7 +172,7 @@ func TestPluginAddFromFolder(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	if fi, err := os.Stat(filepath.Join(dest, "scripts", "check.sh")); err != nil || fi.Mode().Perm()&0o100 == 0 {
+	if fi, err := os.Stat(filepath.Join(dest, "scripts", "check.sh")); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm()&0o100 == 0 {
 		t.Fatalf("the script must stay runnable: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dest, ".git")); err == nil {

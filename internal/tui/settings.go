@@ -351,7 +351,7 @@ func (m *model) cmdConfig() tea.Cmd {
 			{"Review plans before approval", map[bool]string{true: "on: a fresh reviewer reads each plan first", false: "off"}[s.PlanReview], "planreview"},
 			{"Open bench results in the browser", map[bool]string{true: "on: what a bench made, then its report", false: "off: the card gives the paths"}[s.OpenBenchResults()], "benchopen"},
 			{"Wait for a silent server", fmt.Sprintf("%d min", s.IdleTimeoutSec/60), "idle"},
-			{"Updates", map[string]string{"": "tell me", "notify": "tell me", "auto": "install automatically", "off": "off"}[s.Updates], "updates"},
+			{"Updates", map[string]string{"": "tell me", "notify": "tell me", "auto": "install automatically", "off": "off"}[s.Updates] + heldText(), "updates"},
 		}},
 		{"Screen", []pickItem{
 			{"Screen layout", map[bool]string{true: "full window: header, conversation, input", false: "classic: the terminal's own scrollback"}[s.Screen != "classic"], "screen"},
@@ -676,6 +676,9 @@ func (m *model) configItem(key string) tea.Cmd {
 			if s.Updates == "off" {
 				m.upd.st = UpdateState{}
 				return tea.Batch(m.save(), m.say("Updates: "+it.Label, "ok"), m.back())
+			}
+			if held := heldText(); held != "" {
+				return tea.Batch(m.save(), m.say("Updates: "+it.Label+held+".", "ok"), m.back())
 			}
 			// Checked at once: what the last look found, or GitHub when
 			// that is over an hour old.

@@ -44,11 +44,11 @@ func TestGlobLeavesOutIgnoredFiles(t *testing.T) {
 	if r.IsError || r.Display != "**/*.js · 5 files" || strings.Contains(r.Content, "dist/") || strings.Contains(r.Content, "coverage/") {
 		t.Fatalf("sources only: %+v", r)
 	}
-	if r := run(t, env, Glob{}, map[string]any{"pattern": "**/*.yml"}); !strings.Contains(r.Content, filepath.FromSlash(".github/workflows/ci.yml")) {
+	if r := run(t, env, Glob{}, map[string]any{"pattern": "**/*.yml"}); !strings.Contains(r.Content, ".github/workflows/ci.yml") {
 		t.Fatalf("hidden folders match: %+v", r)
 	}
 	r = run(t, env, Glob{}, map[string]any{"pattern": "dist/**/*.js"})
-	if !strings.HasPrefix(r.Content, "No tracked files match; these git-ignored ones do:\n") || strings.Count(r.Content, filepath.FromSlash("dist/assets/b")) != 100 || !strings.Contains(r.Content, "[50 more not shown") {
+	if !strings.HasPrefix(r.Content, "No tracked files match; these git-ignored ones do:\n") || strings.Count(r.Content, "dist/assets/b") != 100 || !strings.Contains(r.Content, "[50 more not shown") {
 		t.Fatalf("ignored files when nothing else matches: %+v", r)
 	}
 	if r.Display != "dist/**/*.js · 150 git-ignored files" {

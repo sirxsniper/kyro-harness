@@ -92,3 +92,15 @@ func TestDoctorGlyphLine(t *testing.T) {
 		}
 	}
 }
+
+// The keys stay in keys.json while a version that reads only that file runs,
+// and a version that knows no hold gets Updates turned off instead.
+func TestOldKyro(t *testing.T) {
+	for v, want := range map[string]bool{
+		"v0.1.9": true, "v0.1.72": true, "v0.1.73": true, "v0.1.74": false, "v0.2.0": false, "0.1.0-dev": false, "": false,
+	} {
+		if got := oldKyro(v); got != want {
+			t.Errorf("%q: %v", v, got)
+		}
+	}
+}

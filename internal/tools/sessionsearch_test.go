@@ -16,6 +16,7 @@ func TestSessionSearchFindsEarlierWork(t *testing.T) {
 	old.Message(provider.Message{Role: "assistant", Content: "Done: the Makefile has a ship target that runs deploy.sh."})
 	old.Close()
 	cur, _ := session.New(dir)
+	defer cur.Close()
 	cur.Message(provider.Message{Role: "user", Content: "how do we ship again? make ship"})
 	env := &Env{Root: t.TempDir(), State: NewState(), SessionsDir: dir, SessionPath: cur.Path}
 	res := SessionSearch{}.Run(context.Background(), env, map[string]any{"query": "ship Makefile"})

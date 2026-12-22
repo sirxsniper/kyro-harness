@@ -654,7 +654,9 @@ func TestLoopOverGlob(t *testing.T) {
 	if v := c.Shell(`for f in *.md; do echo x >> "$f"; done`); v.Decision != Allow {
 		t.Errorf("a glob that matches nothing is the word itself: %+v", v)
 	}
-	must(os.Symlink(home+"/.bashrc", root+"/c.txt"))
+	if !makeLink(t, home+"/.bashrc", root+"/c.txt") {
+		return
+	}
 	if v := c.Shell(`for f in *.txt; do echo x >> "$f"; done`); v.Decision != AskUser {
 		t.Errorf("a match that leads home must ask: %+v", v)
 	}

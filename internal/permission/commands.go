@@ -631,6 +631,11 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 			if verbIn(args, "", "install", "uninstall", "upgrade", "upgrade-all", "reinstall", "reinstall-all", "inject", "uninject", "ensurepath", "uninstall-all") {
 				r.cat = CatSystem
 			}
+		case "kyro":
+			// It puts another version of Kyro in place, an older one too.
+			if verbIn(args, "", "update") {
+				r.cat = CatKyro
+			}
 		case "crontab":
 			if !anyArg(args, "-l") {
 				r.cat = CatSystem
