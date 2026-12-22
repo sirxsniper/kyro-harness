@@ -632,8 +632,9 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 				r.cat = CatSystem
 			}
 		case "kyro":
-			// It puts another version of Kyro in place, an older one too.
-			if verbIn(args, "", "update") {
+			// They put another version of Kyro in place, an older one too,
+			// remove it with its keys and sessions, or change its sign-ins.
+			if verbIn(args, "", "update", "uninstall", "login", "logout") || changesOwn(args) {
 				r.cat = CatKyro
 			}
 		case "crontab":
@@ -715,9 +716,6 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 			// a command it is given (see launched); not a function the line
 			// defines, which Kyro reads itself.
 			unknown = (!modelled(base) || taskRunners[base]) && !cl.funcCall(a0, cx)
-			if base == "kyro" && changesServers(args) {
-				r.meet(CatKyro)
-			}
 			if spec := dataRuns[base]; spec != nil {
 				// A pager, browser, filter or preprocessor: run as PAGER is.
 				// ugrep's filters are a list of exts:command, split at commas.
@@ -803,11 +801,12 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 	return r
 }
 
-// changesServers reports a kyro mcp command that changes Kyro's own settings
-// or sign-ins (add, remove): the same as writing settings.json, so it is
-// asked every time. Only those that show or try the servers are not.
-func changesServers(args []arg) bool {
-	if len(args) == 0 || args[0].val != "mcp" {
+// changesOwn reports a kyro mcp or kyro plugin command that changes Kyro's
+// own settings, sign-ins or plugins (add, remove): the same as writing
+// settings.json, so it is asked every time. Only those that show or try them
+// are not.
+func changesOwn(args []arg) bool {
+	if len(args) == 0 || !contains([]string{"mcp", "plugin", "plugins"}, args[0].val) {
 		return false
 	}
 	for _, a := range args[1:] {

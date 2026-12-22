@@ -4,9 +4,11 @@ import "testing"
 
 // kyro mcp add and remove change Kyro's settings, and what they add runs at
 // every start: asked every time in every mode, as writing settings.json is.
+// So are the plugins, whose hooks and servers run too, and the commands that
+// remove Kyro or change its sign-ins.
 func TestKyroMCPIsAskedLikeTheSettingsFile(t *testing.T) {
 	for _, m := range []Mode{Ask, Auto, Full} {
-		c := checker(m, Rules{Allow: []string{"run_shell_command", "Bash(kyro mcp *)"}})
+		c := checker(m, Rules{Allow: []string{"run_shell_command", "Bash(kyro *)"}})
 		for _, line := range []string{
 			"kyro mcp add x -y -- npx -y some-server",
 			"kyro.exe mcp add x --url https://a.example/mcp -y",
@@ -17,6 +19,15 @@ func TestKyroMCPIsAskedLikeTheSettingsFile(t *testing.T) {
 			"kyro mcp $VERB x -y",
 			"kyro mcp login x",
 			"kyro mcp logout x",
+			"kyro plugin add https://a.example/p.git -y",
+			"kyro plugins install -y ./p",
+			"kyro plugin --project remove p",
+			"kyro plugin update",
+			"kyro plugin disable p",
+			"kyro uninstall --all -y",
+			"cd /tmp && ~/.kyro/bin/kyro uninstall -y",
+			"kyro login",
+			"kyro logout",
 		} {
 			if v := c.Shell(line); v.Decision != AskUser {
 				t.Errorf("%v: %s: %v %s (%s)", m, line, v.Decision, v.Category, v.Reason)
@@ -26,7 +37,7 @@ func TestKyroMCPIsAskedLikeTheSettingsFile(t *testing.T) {
 			t.Errorf("%v: %v %s", m, v.Decision, v.Category)
 		}
 	}
-	for _, line := range []string{"kyro mcp list", "kyro mcp doctor x", "kyro mcp", "kyro sessions", "kyro -p mcp"} {
+	for _, line := range []string{"kyro plugin list", "kyro plugin", "kyro plugin help", "kyro diff session", "kyro mcp list", "kyro mcp doctor x", "kyro mcp", "kyro sessions", "kyro -p mcp"} {
 		if v := checker(Auto, Rules{}).Shell(line); v.Category != CatShell || v.Decision != Allow {
 			t.Errorf("%s: %v %s (%s)", line, v.Decision, v.Category, v.Reason)
 		}

@@ -18,7 +18,7 @@ Every decision Kyro puts to you is asked exactly as in Auto, on the screen and w
 
 Still asked in Bypass:
 
-- **Kyro's own files.** A change to `KYRO.md`, to what is under `.kyro/` (but the plans and the check scripts their builds write) or to what is under `~/.kyro/` is asked every time, in every mode, and deleting one is refused. `kyro update`, which puts another version of Kyro in place, and `kyro mcp add`, `remove`, `login` and `logout`, which change its settings or your sign-ins, are asked every time too.
+- **Kyro's own files.** A change to `KYRO.md`, to what is under `.kyro/` (but the plans and the check scripts their builds write) or to what is under `~/.kyro/` is asked every time, in every mode, and deleting one is refused. `kyro update`, which puts another version of Kyro in place, and `kyro mcp add`, `remove`, `login` and `logout`, which change its settings or your sign-ins, are asked every time too. So are `kyro uninstall`, `kyro login`, `kyro logout` and the `kyro plugin` commands that add, remove, update or switch a plugin.
 - **Kyro's sign-ins and keys.** Reading what is under the `signin` folder of Kyro's own folder (`~/.kyro/signin`, or wherever `KYRO_HOME` puts it) or its `keys.json` is asked every time, in every mode, with no "don't ask again". So is a command that reads Windows Credential Manager, where the keys are on Windows. So is reading all of a folder that holds them, such as Kyro's own folder, the home folder or `/` (searching or copying `~/.kyro` or `~`, for example), and a pattern that can match them (`cat ~/.kyro/*.json`). Headless runs refuse it.
 - **Your saved "ask" rules.**
 
