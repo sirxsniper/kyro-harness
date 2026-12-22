@@ -87,8 +87,8 @@ func TestOpenMakesAWorktreeAndGoesBackIntoIt(t *testing.T) {
 	if !o.New || o.Tree.Branch != "kyro/fix-login" || o.Tree.Base != "main" || o.Tree.From != dir {
 		t.Fatalf("opened %+v", o)
 	}
-	if want := filepath.Join(config.WorktreesDir(), "my-project-"); !strings.HasPrefix(o.Root, want) || filepath.Base(o.Root) != "fix-login" {
-		t.Errorf("made in %s, want %s…", o.Root, want)
+	if want := filepath.Join(config.WorktreesDir(), config.ProjectSlug(dir), "fix-login"); o.Root != want {
+		t.Errorf("made in %s, want %s", o.Root, want)
 	}
 	if len(o.LeftBehind) != 2 {
 		t.Errorf("left behind %q, want the two files not committed", o.LeftBehind)
