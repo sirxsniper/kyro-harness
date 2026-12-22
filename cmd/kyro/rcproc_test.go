@@ -40,7 +40,25 @@ var (
 	procOut  []byte
 )
 
+// standInEnv makes a copy of the test program wait two minutes: go test's
+// binary is not Kyro Code. A copy of the system's sleep does not do
+// everywhere: where all of coreutils is one program, it goes by its name.
+const standInEnv = "KYRO_TEST_STAND_IN"
+
+// standIn is a program that is not Kyro Code, and what makes it run for two
+// minutes.
+func standIn() (src string, args, env []string) {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(os.Getenv("SystemRoot"), "System32", "PING.EXE"), []string{"-n", "120", "127.0.0.1"}, nil
+	}
+	return os.Args[0], nil, []string{standInEnv + "=1"}
+}
+
 func TestMain(m *testing.M) {
+	if os.Getenv(standInEnv) != "" {
+		time.Sleep(2 * time.Minute)
+		return
+	}
 	code := m.Run()
 	if procDir != "" {
 		os.RemoveAll(procDir)
@@ -575,18 +593,11 @@ func TestConsoleRefusesBeforeReady(t *testing.T) {
 	}
 }
 
-// engineLike starts a copy of a system program named like the Kyro engine
+// engineLike starts a copy of another program named like the Kyro engine
 // in folder dir (inside the tests' scope), running for two minutes.
 func engineLike(t *testing.T, dir string) *exec.Cmd {
 	t.Helper()
-	src := "/bin/sleep"
-	args := []string{"120"}
-	if runtime.GOOS == "windows" {
-		src = filepath.Join(os.Getenv("SystemRoot"), "System32", "PING.EXE")
-		args = []string{"-n", "120", "127.0.0.1"}
-	} else if _, err := os.Stat(src); err != nil {
-		src = "/usr/bin/sleep"
-	}
+	src, args, env := standIn()
 	dst := filepath.Join(dir, "kyro"+exe())
 	os.MkdirAll(dir, 0o755)
 	b, err := os.ReadFile(src)
@@ -597,6 +608,7 @@ func engineLike(t *testing.T, dir string) *exec.Cmd {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(dst, args...)
+	cmd.Env = append(os.Environ(), env...)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -681,7 +693,7 @@ func findProc(path string) (int, string) {
 }
 
 // TestKillLeavesWhatASessionStarted: a background session whose command
-// runs an engine-like program (a copy of a system program named kyro in
+// runs an engine-like program (a copy of another program named kyro in
 // Kyro Engine/engine/bin) is asked to stop by kyro --kill: it lets go of
 // the command, says bye and ends, and the program runs on, named as left
 // running. Before, the session ended the command's whole tree (taskkill /T
@@ -689,12 +701,7 @@ func findProc(path string) (int, string) {
 func TestKillLeavesWhatASessionStarted(t *testing.T) {
 	e := newKyroEnv(t)
 	engine := filepath.Join(procDir, t.Name(), "Kyro Engine", "engine", "bin", "kyro"+exe())
-	src, args := "/bin/sleep", "120"
-	if runtime.GOOS == "windows" {
-		src, args = filepath.Join(os.Getenv("SystemRoot"), "System32", "PING.EXE"), "-n 120 127.0.0.1"
-	} else if _, err := os.Stat(src); err != nil {
-		src = "/usr/bin/sleep"
-	}
+	src, args, env := standIn()
 	b, err := os.ReadFile(src)
 	if err != nil {
 		t.Fatal(err)
@@ -703,7 +710,7 @@ func TestKillLeavesWhatASessionStarted(t *testing.T) {
 	if err := os.WriteFile(engine, b, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	command := fmt.Sprintf("%q %s > /dev/null 2>&1", filepath.ToSlash(engine), args)
+	command := strings.TrimSpace(fmt.Sprintf("%s %q %s", strings.Join(env, " "), filepath.ToSlash(engine), strings.Join(args, " "))) + " > /dev/null 2>&1"
 	e.model.reply = func(last string, n int) []string {
 		if strings.Contains(last, "start the engine") {
 			return shellCall("c1", command)

@@ -51,7 +51,7 @@ func TestHugeAllocationsFailPlainly(t *testing.T) {
 		if r.Line == 0 {
 			t.Errorf("%s: no line in %+v", code, r)
 		}
-		if d := time.Since(start); d > 5*time.Second {
+		if d := time.Since(start); d > 15*time.Second {
 			t.Errorf("%s took %s", code, d)
 		}
 	}

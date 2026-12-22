@@ -59,7 +59,16 @@ func builtKyro(t *testing.T) string {
 	return kyroBin
 }
 
+// standInEnv makes a copy of the test program wait two minutes: go test's
+// binary is not Kyro Code. A copy of the system's sleep does not do
+// everywhere: where all of coreutils is one program, it goes by its name.
+const standInEnv = "KYRO_TEST_STAND_IN"
+
 func TestMain(m *testing.M) {
+	if os.Getenv(standInEnv) != "" {
+		time.Sleep(2 * time.Minute)
+		return
+	}
 	code := m.Run()
 	if kyroDir != "" {
 		os.RemoveAll(kyroDir)
@@ -416,12 +425,13 @@ func TestSurveyLeavesTheEngineAlone(t *testing.T) {
 	t.Setenv("KYRO_HOME", t.TempDir())
 	dir := t.TempDir()
 	engine := filepath.Join(dir, "Kyro Engine", "engine", "bin", "kyro"+exeSuffix())
-	copyFile(t, systemProgram(), engine)
-	args := []string{"120"}
-	if runtime.GOOS == "windows" {
-		args = []string{"-n", "120", "127.0.0.1"}
+	src, args := systemProgram(), []string{"-n", "120", "127.0.0.1"}
+	if runtime.GOOS != "windows" {
+		src, args = os.Args[0], nil
 	}
+	copyFile(t, src, engine)
 	cmd := exec.Command(engine, args...)
+	cmd.Env = append(os.Environ(), standInEnv+"=1")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

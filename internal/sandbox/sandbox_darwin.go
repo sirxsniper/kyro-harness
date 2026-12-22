@@ -51,7 +51,8 @@ func tryOut() error {
 			return err
 		}
 	}
-	cmd := exec.Command("/bin/sh", "-c", ": > in/f; : > out/f; exit 0")
+	// Not ":", at which a shell ends when it cannot open the file.
+	cmd := exec.Command("/bin/sh", "-c", "true > in/f; true > out/f; exit 0")
 	cmd.Dir = dir
 	wrap(cmd, policy{Write: []string{in}})
 	said, err := cmd.CombinedOutput()

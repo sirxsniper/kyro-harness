@@ -135,6 +135,12 @@ func TestTokensSavedOwnerOnlyAndWhole(t *testing.T) {
 	path := Path("kyro")
 	first := statNow(t, path)
 	if runtime.GOOS != "windows" {
+		// Kept open, so its number is not given to a later file.
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
 		if first.Mode().Perm() != 0o600 {
 			t.Fatalf("file mode %v", first.Mode().Perm())
 		}
