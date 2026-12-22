@@ -136,3 +136,25 @@ func TestChecksStateUncheckedAndChecked(t *testing.T) {
 		t.Fatalf("verified: got %q, want nothing", got)
 	}
 }
+
+// What came first is told even when two happen in one tick of the clock: a
+// change right after a passed check is not checked, one right before it is.
+func TestTheOrderIsKeptWithinATick(t *testing.T) {
+	s := NewState()
+	for i := range 5000 {
+		s.MarkChanged("")
+		s.RecordChecks(true, "", "")
+		if !s.testsOK.After(s.lastChange) || s.Unverified() {
+			t.Fatalf("round %d: a check after a change does not count", i)
+		}
+		s.MarkChanged("")
+		if s.ShotDue() || s.ChecksState() != "unchecked" {
+			t.Fatalf("round %d: a change after a check counts as checked", i)
+		}
+		s.MarkChecksFailed()
+		s.MarkChanged("")
+		if s.ChecksFailed() {
+			t.Fatalf("round %d: the checks count as failed on files changed since", i)
+		}
+	}
+}

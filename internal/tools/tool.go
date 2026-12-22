@@ -393,6 +393,7 @@ type State struct {
 	testsOK      time.Time
 	shotAt       time.Time
 	failedAt     time.Time           // when the checks last failed
+	noted        time.Time           // the latest time now gave
 	last         map[string]lastFile // by agent (Env.Owner, "" for the main agent)
 	// chosen is what the user chose in a plan's box, keep or now, by plan
 	// file: it holds until their next message.
@@ -479,7 +480,7 @@ func (s *State) RecordChecks(ok bool, tree, evidence string) (verified bool, nee
 		return false, false
 	}
 	s.failedAt = time.Time{}
-	s.testsOK = time.Now()
+	s.testsOK = s.now()
 	s.verifiedTree = tree // also while a screenshot is due: it completes these files' verify
 	s.addProof(evidence, false)
 	if canShoot && s.shotAt.Before(s.lastChange) {
@@ -500,12 +501,24 @@ func (s *State) ResetProof() {
 	s.Evidence, s.checkProof, s.shotProof = nil, "", ""
 }
 
+// now is the time for a change, a check or a screenshot: always later than
+// the one noted before, since Windows' clock moves in ticks and two in one
+// tick would not say which came first. The caller holds s.mu.
+func (s *State) now() time.Time {
+	t := time.Now()
+	if !t.After(s.noted) {
+		t = s.noted.Add(1)
+	}
+	s.noted = t
+	return t
+}
+
 // MarkChecksFailed notes that the project's checks failed on the files as
 // they are now.
 func (s *State) MarkChecksFailed() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.failedAt = time.Now()
+	s.failedAt = s.now()
 }
 
 // ChecksFailed reports whether the checks failed and no file changed since.
@@ -559,7 +572,7 @@ func (s *State) PassedSince(t time.Time) bool {
 func (s *State) RecordShot(evidence string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.shotAt = time.Now()
+	s.shotAt = s.now()
 	s.addProof(evidence, true)
 	if s.unverified && s.testsOK.After(s.lastChange) {
 		s.unverified = false
@@ -649,7 +662,7 @@ func (s *State) MarkChanged(path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.unverified = true
-	s.lastChange = time.Now()
+	s.lastChange = s.now()
 	s.Evidence, s.checkProof, s.shotProof = nil, "", ""
 	if path != "" {
 		s.changed[path] = true
