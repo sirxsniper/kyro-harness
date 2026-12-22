@@ -137,9 +137,9 @@ func TestConversationRowsMeasuredOnce(t *testing.T) {
 	costly, cheap := make(strings.Repeat("─", 140)), make(strings.Repeat("-", 140))
 	best := func(f func()) time.Duration {
 		b := time.Hour
-		for range 15 {
+		for range 8 {
 			start := time.Now()
-			for range 10 {
+			for range 100 { // long against the half millisecond the clock of Windows steps in
 				f()
 			}
 			b = min(b, time.Since(start))
