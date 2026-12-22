@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -186,21 +187,20 @@ func ParseManifest(b []byte) (Manifest, []string, error) {
 	}
 	var events map[string]json.RawMessage
 	if json.Unmarshal(raw["hooks"], &events) == nil {
+		var known []string
+		for _, e := range (config.Hooks{}).Events() {
+			known = append(known, e.Event)
+		}
 		for _, k := range sortedKeys(events) {
-			switch k {
-			case EventPreTool, EventPostTool, EventSessionStart, EventUserPrompt, EventStop:
-			default:
-				warnings = append(warnings, fmt.Sprintf("plugin.json: %q is not a hook event (pre_tool, post_tool, session_start, user_prompt, stop)", k))
+			if !slices.Contains(known, k) {
+				warnings = append(warnings, fmt.Sprintf("plugin.json: %q is not a hook event (%s)", k, strings.Join(known, ", ")))
 			}
 		}
 	}
-	for _, e := range []struct {
-		event string
-		list  []config.Hook
-	}{{EventPreTool, m.Hooks.PreTool}, {EventPostTool, m.Hooks.PostTool}, {EventSessionStart, m.Hooks.SessionStart}, {EventUserPrompt, m.Hooks.UserPrompt}, {EventStop, m.Hooks.Stop}} {
-		for _, h := range e.list {
+	for _, e := range m.Hooks.Events() {
+		for _, h := range e.List {
 			if strings.TrimSpace(h.Command) == "" {
-				warnings = append(warnings, fmt.Sprintf("plugin.json: a %s hook has no command", e.event))
+				warnings = append(warnings, fmt.Sprintf("plugin.json: a %s hook has no command", e.Event))
 			}
 		}
 	}

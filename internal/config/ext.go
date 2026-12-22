@@ -41,11 +41,43 @@ type Hooks struct {
 	SessionStart []Hook `json:"session_start,omitempty"`
 	UserPrompt   []Hook `json:"user_prompt,omitempty"`
 	Stop         []Hook `json:"stop,omitempty"`
+	ToolFailed   []Hook `json:"tool_failed,omitempty"`
+	AgentEnd     []Hook `json:"agent_end,omitempty"`
+	PreCompact   []Hook `json:"pre_compact,omitempty"`
+	Attention    []Hook `json:"attention,omitempty"`
+	SessionEnd   []Hook `json:"session_end,omitempty"`
+}
+
+// HookEvent is one event and its hooks.
+type HookEvent struct {
+	Event string
+	List  []Hook
+	Tool  bool // Match picks the tools it runs for
+}
+
+// Events lists every event with its hooks, in the order they are shown.
+func (h Hooks) Events() []HookEvent {
+	return []HookEvent{
+		{"pre_tool", h.PreTool, true},
+		{"post_tool", h.PostTool, true},
+		{"tool_failed", h.ToolFailed, true},
+		{"session_start", h.SessionStart, false},
+		{"user_prompt", h.UserPrompt, false},
+		{"pre_compact", h.PreCompact, false},
+		{"agent_end", h.AgentEnd, false},
+		{"stop", h.Stop, false},
+		{"attention", h.Attention, false},
+		{"session_end", h.SessionEnd, false},
+	}
 }
 
 // Count is how many hooks there are.
 func (h Hooks) Count() int {
-	return len(h.PreTool) + len(h.PostTool) + len(h.SessionStart) + len(h.UserPrompt) + len(h.Stop)
+	n := 0
+	for _, e := range h.Events() {
+		n += len(e.List)
+	}
+	return n
 }
 
 // Append adds o's hooks after h's.
@@ -56,6 +88,11 @@ func (h Hooks) Append(o Hooks) Hooks {
 		SessionStart: append(append([]Hook(nil), h.SessionStart...), o.SessionStart...),
 		UserPrompt:   append(append([]Hook(nil), h.UserPrompt...), o.UserPrompt...),
 		Stop:         append(append([]Hook(nil), h.Stop...), o.Stop...),
+		ToolFailed:   append(append([]Hook(nil), h.ToolFailed...), o.ToolFailed...),
+		AgentEnd:     append(append([]Hook(nil), h.AgentEnd...), o.AgentEnd...),
+		PreCompact:   append(append([]Hook(nil), h.PreCompact...), o.PreCompact...),
+		Attention:    append(append([]Hook(nil), h.Attention...), o.Attention...),
+		SessionEnd:   append(append([]Hook(nil), h.SessionEnd...), o.SessionEnd...),
 	}
 }
 

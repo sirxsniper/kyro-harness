@@ -2,10 +2,16 @@ package tui
 
 import (
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -37,6 +43,36 @@ func TestAlertForAPermissionBetweenTurns(t *testing.T) {
 	}
 	if (*got)[0].title != "Kyro needs you · "+m.folderName() {
 		t.Fatalf("title %q", (*got)[0].title)
+	}
+}
+
+// The attention hooks run with Alerts off too, and not while you are here.
+func TestAttentionHooks(t *testing.T) {
+	m, got := alertModel(t, "off")
+	root := t.TempDir()
+	sh, err := exec.LookPath("sh") // Git's on Windows
+	if err != nil {
+		t.Skip("hooks use sh")
+	}
+	m.o.Ext = ext.New(root, "", sh)
+	m.o.Ext.Hooks.Set(config.Hooks{Attention: []config.Hook{{Command: "echo called>> called.txt"}}})
+	calls := func() int {
+		m.o.Ext.Hooks.End() // waits for them
+		b, _ := os.ReadFile(filepath.Join(root, "called.txt"))
+		return strings.Count(string(b), "called")
+	}
+	m.lastInput = time.Now()
+	if cmd := m.alertAsk("npm install"); cmd != nil || calls() != 0 {
+		t.Fatal("called you though you just pressed a key")
+	}
+	m.lastInput = time.Now().Add(-2 * time.Minute)
+	cmd := m.alertAsk("npm install")
+	if cmd == nil {
+		t.Fatal("no attention hook with Alerts off")
+	}
+	cmd()
+	if n := calls(); n != 1 || len(*got) != 0 {
+		t.Fatalf("%d hook runs and %d alerts, want 1 and 0", n, len(*got))
 	}
 }
 

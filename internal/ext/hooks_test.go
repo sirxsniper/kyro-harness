@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -40,11 +41,15 @@ func TestMatches(t *testing.T) {
 
 func newHooks(t *testing.T, set config.Hooks) (*Hooks, string) {
 	t.Helper()
+	sh := "/bin/sh"
 	if runtime.GOOS == "windows" {
-		t.Skip("hook tests use sh")
+		var err error
+		if sh, err = exec.LookPath("sh"); err != nil { // Git's
+			t.Skip("hook tests use sh")
+		}
 	}
 	root := t.TempDir()
-	h := NewHooks(root, "/bin/sh")
+	h := NewHooks(root, sh)
 	h.Set(set)
 	return h, root
 }
@@ -145,6 +150,65 @@ func TestSessionStartAndStop(t *testing.T) {
 	}
 }
 
+// What a failed call, a summary, a subagent's end and a wait for the person
+// tell their hooks; closing Kyro runs session_end once, after a session began
+// and not before, and waits for the hooks still running.
+func TestLaterEvents(t *testing.T) {
+	keep := func(name string) []config.Hook {
+		return []config.Hook{{Match: "edit", Command: "cat > " + name + ".json; echo " + name}}
+	}
+	h, root := newHooks(t, config.Hooks{
+		ToolFailed: keep("failed"), PreCompact: keep("compact"), SessionEnd: keep("end"),
+		AgentEnd:  []config.Hook{{Command: "sleep 0.3; cat > agent.json"}, {Command: "exit 3"}},
+		Attention: keep("attention"),
+	})
+	has := func(name string, want ...string) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(root, name+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range want {
+			if !strings.Contains(string(b), w) {
+				t.Errorf("%s has no %s: %s", name, w, b)
+			}
+		}
+	}
+	ctx := context.Background()
+	if out := h.ToolFailed(ctx, "read_file", nil, "no such file"); out.Output != "" {
+		t.Fatalf("another tool's failure ran it: %+v", out)
+	}
+	if out := h.ToolFailed(ctx, "edit", map[string]any{"file_path": "a.go"}, "text not found"); out.Output != "failed" {
+		t.Fatalf("tool_failed = %+v", out)
+	}
+	has("failed", `"event":"tool_failed"`, `"tool":"edit"`, `"file_path":"a.go"`, `"error":"text not found"`)
+	if out := h.PreCompact(ctx, "auto"); out.Output != "compact" {
+		t.Fatalf("pre_compact = %+v", out)
+	}
+	has("compact", `"trigger":"auto"`)
+
+	h.End()
+	if _, err := os.Stat(filepath.Join(root, "end.json")); err == nil {
+		t.Fatal("session_end ran though no session began")
+	}
+	h.SessionStart(ctx)
+	told := make(chan []string, 1)
+	h.AgentEnd("explore", "find the parser", "finished", "in parse.go", func(ns []string) { told <- ns })
+	h.Attention("Kyro needs you", "npm install", nil)
+	h.End()
+	has("agent", `"agent":"explore"`, `"task":"find the parser"`, `"state":"finished"`, `"report":"in parse.go"`)
+	has("attention", `"title":"Kyro needs you"`, `"text":"npm install"`)
+	has("end", `"event":"session_end"`)
+	if ns := <-told; len(ns) != 1 {
+		t.Fatalf("the failing hook is told once: %v", ns)
+	}
+	os.Remove(filepath.Join(root, "end.json"))
+	h.End()
+	if _, err := os.Stat(filepath.Join(root, "end.json")); err == nil {
+		t.Fatal("session_end ran twice")
+	}
+}
+
 func TestHookTimeout(t *testing.T) {
 	h, _ := newHooks(t, config.Hooks{PreTool: []config.Hook{{Command: "sleep 30 & sleep 30"}}})
 	h.timeout = 300 * time.Millisecond
@@ -164,6 +228,11 @@ func TestNilHooks(t *testing.T) {
 		t.Fatal("nil hooks never block")
 	}
 	h.Stop(context.Background())
+	h.ToolFailed(context.Background(), "x", nil, "")
+	h.PreCompact(context.Background(), "auto")
+	h.AgentEnd("", "", "", "", nil)
+	h.Attention("", "", nil)
+	h.End()
 	if h.List().Count() != 0 {
 		t.Fatal("nil hooks list nothing")
 	}

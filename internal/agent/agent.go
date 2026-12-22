@@ -1538,7 +1538,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			a.learnWindow(est, statedLimit(err))
 			a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: fmt.Sprintf(
 				"The server refused a prompt of about %s tokens as too long; Kyro keeps the context under %s from now on and compacts.", kTok(est), kTok(a.window()))})
-			if cerr := a.Compact(ctx, ""); cerr == nil {
+			if cerr := a.CompactAuto(ctx); cerr == nil {
 				res, err = a.call(ctx)
 			}
 		} else if err != nil && ctx.Err() == nil && tooLarge(err) {
@@ -1547,7 +1547,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			// than reported. Compact, which makes the request smaller, and
 			// try this step once more.
 			a.ui.Event(Event{Kind: EvNotice, Level: "warn", Sub: a.sub, Text: "The server refused the request as too large; Kyro compacts the conversation and tries again."})
-			if cerr := a.Compact(ctx, ""); cerr == nil {
+			if cerr := a.CompactAuto(ctx); cerr == nil {
 				res, err = a.call(ctx)
 			}
 		}
@@ -2815,7 +2815,7 @@ func (a *Agent) finishTool(ctx context.Context, p *pendingCall) []tools.Image {
 	if started {
 		atomic.StoreInt64(&a.wfBase, a.session.Load())
 	}
-	res.Content += a.postToolNote(ctx, name, args, res.Content)
+	res.Content += a.postToolNote(ctx, name, args, res.Content, res.IsError)
 	own := res.Content // the tool's output, before the folders' instructions
 	nested := ""
 	if !res.IsError {

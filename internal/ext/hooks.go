@@ -24,11 +24,17 @@ const (
 	EventSessionStart = "session_start"
 	EventUserPrompt   = "user_prompt"
 	EventStop         = "stop"
+	EventToolFailed   = "tool_failed"
+	EventAgentEnd     = "agent_end"
+	EventPreCompact   = "pre_compact"
+	EventAttention    = "attention"
+	EventSessionEnd   = "session_end"
 )
 
 const (
 	hookTimeout   = 30 * time.Second
-	maxHookOutput = 64 << 10 // kept of a hook's stdout or stderr
+	endTimeout    = 10 * time.Second // session_end, and what still runs then: closing Kyro waits no longer
+	maxHookOutput = 64 << 10         // kept of a hook's stdout or stderr
 	maxHookResult = 100 << 10
 	maxHookNote   = 8 << 10 // of a post_tool note given to the model
 )
@@ -43,6 +49,8 @@ type Hooks struct {
 	mu      sync.Mutex
 	set     config.Hooks
 	timeout time.Duration
+	started bool           // a session began, so its end is told
+	beside  sync.WaitGroup // the hooks nobody waits for (agent_end, attention)
 }
 
 // NewHooks makes a runner for the project at root.
@@ -124,6 +132,9 @@ func (h *Hooks) SessionStart(ctx context.Context) Outcome {
 	if h == nil {
 		return Outcome{}
 	}
+	h.mu.Lock()
+	h.started = true
+	h.mu.Unlock()
 	return h.run(ctx, EventSessionStart, h.List().SessionStart, "", nil)
 }
 
@@ -145,6 +156,86 @@ func (h *Hooks) Stop(ctx context.Context) Outcome {
 		return Outcome{}
 	}
 	return h.run(ctx, EventStop, h.List().Stop, "", nil)
+}
+
+// ToolFailed runs the tool_failed hooks after a call that ended in an error;
+// their stdout becomes a note for the model, as a post_tool hook's does.
+func (h *Hooks) ToolFailed(ctx context.Context, tool string, args map[string]any, result string) Outcome {
+	if h == nil {
+		return Outcome{}
+	}
+	if len(result) > maxHookResult {
+		result = result[:maxHookResult]
+	}
+	return h.run(ctx, EventToolFailed, h.List().ToolFailed, tool, map[string]any{"tool": tool, "args": args, "error": result})
+}
+
+// PreCompact runs the pre_compact hooks before the conversation is
+// summarised; their stdout says what else the summary must keep.
+func (h *Hooks) PreCompact(ctx context.Context, trigger string) Outcome {
+	if h == nil {
+		return Outcome{}
+	}
+	return h.run(ctx, EventPreCompact, h.List().PreCompact, "", map[string]any{"trigger": trigger})
+}
+
+// AgentEnd runs the agent_end hooks beside the work when a subagent ends,
+// and hands their failures to tell.
+func (h *Hooks) AgentEnd(agent, task, state, report string, tell func([]string)) {
+	if h == nil {
+		return
+	}
+	if len(report) > maxHookResult {
+		report = report[:maxHookResult]
+	}
+	h.runBeside(EventAgentEnd, h.List().AgentEnd, map[string]any{"agent": agent, "task": task, "state": state, "report": report}, tell)
+}
+
+// Attention runs the attention hooks beside the work: Kyro waits for the
+// person, or its work ended while they were away.
+func (h *Hooks) Attention(title, text string, tell func([]string)) {
+	if h == nil {
+		return
+	}
+	h.runBeside(EventAttention, h.List().Attention, map[string]any{"title": title, "text": text}, tell)
+}
+
+func (h *Hooks) runBeside(event string, list []config.Hook, fields map[string]any, tell func([]string)) {
+	if len(list) == 0 {
+		return
+	}
+	h.beside.Add(1)
+	go func() {
+		defer h.beside.Done()
+		if out := h.run(context.Background(), event, list, "", fields); len(out.Notices) > 0 && tell != nil {
+			tell(out.Notices)
+		}
+	}()
+}
+
+// End runs the session_end hooks once, when a session began, and waits for
+// the hooks still running beside it.
+func (h *Hooks) End() Outcome {
+	if h == nil {
+		return Outcome{}
+	}
+	h.mu.Lock()
+	began := h.started
+	h.started = false
+	h.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), endTimeout)
+	defer cancel()
+	var out Outcome
+	if began {
+		out = h.run(ctx, EventSessionEnd, h.List().SessionEnd, "", nil)
+	}
+	done := make(chan struct{})
+	go func() { h.beside.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+	return out
 }
 
 func (h *Hooks) run(ctx context.Context, event string, list []config.Hook, tool string, fields map[string]any) Outcome {
@@ -244,14 +335,20 @@ func (h *Hooks) exec(ctx context.Context, hk config.Hook, stdin []byte, event, t
 
 // PostToolNote is how post_tool output is added to a tool result.
 func PostToolNote(output string) string {
-	output = strings.TrimSpace(output)
+	output = CutNote(output)
 	if output == "" {
 		return ""
 	}
+	return "\n\n[hook] " + output
+}
+
+// CutNote is a hook's output cut to what the model is given of it.
+func CutNote(output string) string {
+	output = strings.TrimSpace(output)
 	if len(output) > maxHookNote {
 		output = output[:maxHookNote] + "\n[cut]"
 	}
-	return "\n\n[hook] " + output
+	return output
 }
 
 func shortCommand(c string) string {

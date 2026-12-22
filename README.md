@@ -394,6 +394,8 @@ description: Cut a release: version bump, changelog, tag.
 3. Commit and tag it vX.Y.Z.
 ```
 
+Skills written for another tool load too: list their folders in `~/.kyro/settings.json`, as in `"other_skills": ["~/.codex/skills"]`. `~` and `${NAME}` work, a name Kyro already has keeps Kyro's own, and `/skills` says which folder each came from.
+
 **Guides.** A short rule given at the moment it applies, one Markdown file each in `~/.kyro/guides/` or `.kyro/guides/`. Ask Kyro to write one: its built-in `create-guide` skill knows when a guide beats a line in KYRO.md, a skill or a hook.
 
 ```markdown
@@ -404,14 +406,31 @@ paths: ["**/migrations/**"]
 Never edit a committed migration: production has run it. Add a new one.
 ```
 
-**Hooks.** Commands that run on events, with the event as JSON on stdin. A `pre_tool` hook that exits with code 2 blocks the call and tells the model why; what a `post_tool` hook prints is added to the tool's result; what a `user_prompt` hook prints goes with your message; `session_start` adds to the instructions; `stop` runs when a turn ends.
+**Hooks.** Commands that run on events, with the event as JSON on stdin.
+
+| Event | When it runs | What it can do |
+| --- | --- | --- |
+| `session_start` | A session begins. | What it prints joins the instructions. |
+| `user_prompt` | You send a message. | What it prints goes with it. |
+| `pre_tool` | Before a tool call. | Exit code 2 blocks the call and tells the model why. |
+| `post_tool` | After a tool call, failed or not. | What it prints is added to the tool's result. |
+| `tool_failed` | After a tool call that failed (`error` holds what it said). | The same. |
+| `pre_compact` | Before the conversation is summarised (`trigger` is `auto`, or `manual` for `/compact`). | What it prints says what the summary must keep. |
+| `agent_end` | A subagent ends (`agent`, `task`, `state`, `report`). | Runs beside the work. |
+| `attention` | Kyro waits for you, or a long piece of work ended while you were in another window (`title`, `text`). | Runs beside the work, with `alerts` off too. |
+| `stop` | A turn ends. | |
+| `session_end` | Kyro closes. | Has 10 seconds. |
+
+`match` picks the tools of `pre_tool`, `post_tool` and `tool_failed`.
 
 ```json
 "hooks": {
   "pre_tool": [{"match": "run_shell_command", "command": "grep -q 'git push' && { echo 'Pushing is done by hand here.' >&2; exit 2; } || exit 0"}],
   "post_tool": [{"match": "edit|write_file", "command": "gofmt -l . | head"}],
   "user_prompt": [{"command": "git status --short | head -20"}],
-  "session_start": [{"command": "git log --oneline -5"}]
+  "session_start": [{"command": "git log --oneline -5"}],
+  "pre_compact": [{"command": "echo 'Keep the names of the tables we agreed on.'"}],
+  "agent_end": [{"command": "cat >> ~/agents.jsonl"}]
 }
 ```
 
@@ -522,7 +541,7 @@ changelog/
 
 | Where | What |
 | --- | --- |
-| `~/.kyro/settings.json` | Servers, model, default mode, rules, MCP servers, hooks, theme, status line. |
+| `~/.kyro/settings.json` | Servers, model, default mode, rules, MCP servers, hooks, other tools' skill folders, theme, status line. |
 | `~/.kyro/themes/` | Your own colour themes. |
 | `~/.kyro/KYRO.md` | Your instructions for every project, made on the first run. |
 | `KYRO.md`, and `AGENTS.md` beside it | The project's instructions (both are read when both are there, KYRO.md first; comments are not). A folder with neither uses its `CLAUDE.md` the same way, except that `@file` lines in it are not followed; `/context` and `kyro doctor` name the file in use. A `## Checks` list sets what verify runs. Those of the folders above it, up to the top of its repository, count too; a folder inside the project with its own reaches the model when work first reaches that folder. An edited one is read again at your next message. |

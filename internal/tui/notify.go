@@ -157,7 +157,8 @@ func (m *model) alertMode() string {
 // alert calls the user, unless they are looking or were just called.
 func (m *model) alert(title, body string) tea.Cmd {
 	mode := m.alertMode()
-	if mode == "off" || m.focusKnown && m.focused {
+	hooks := m.o.Ext != nil && len(m.o.Ext.Hooks.List().Attention) > 0
+	if mode == "off" && !hooks || m.focusKnown && m.focused {
 		return nil
 	}
 	if !m.lastInput.IsZero() && time.Since(m.lastInput) < askAfter {
@@ -168,7 +169,16 @@ func (m *model) alert(title, body string) tea.Cmd {
 	}
 	m.lastAlert, m.lastAlertText = time.Now(), title+": "+body
 	return func() tea.Msg {
-		sendAlert(mode, title, body)
+		if hooks { // these run with Alerts off too
+			m.o.Ext.Hooks.Attention(title, body, func(ns []string) {
+				for _, n := range ns {
+					m.o.Ext.MCP.AddNotice(n)
+				}
+			})
+		}
+		if mode != "off" {
+			sendAlert(mode, title, body)
+		}
 		return nil
 	}
 }

@@ -20,6 +20,43 @@ func writeFile(t *testing.T, path, text string) {
 	}
 }
 
+// other_skills: another tool's skills load too, and one of Kyro's own places
+// or built in wins over one of the same name there, as an earlier folder does.
+func TestOtherSkills(t *testing.T) {
+	home, second, plug, user := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MY_SKILLS", second)
+	one := filepath.Join(home, "their", "skills")
+	put := func(dir, name string) {
+		writeFile(t, filepath.Join(dir, name, "SKILL.md"), "---\nname: "+name+"\ndescription: x\n---\nBody.\n")
+	}
+	for _, n := range []string{"theirs", "create-skill", "plugged", "mine", "twice"} {
+		put(one, n)
+	}
+	put(second, "twice")
+	put(second, "more")
+	put(plug, "plugged")
+	put(user, "mine")
+
+	src := OtherSkillSources([]string{" ~/their/skills ", "${MY_SKILLS}", "skills", "", filepath.Join(home, "gone")})
+	if len(src) != 3 { // a relative path and an empty line are left out
+		t.Fatalf("sources = %+v", src)
+	}
+	got := map[string]string{}
+	for _, sk := range FindSkills(user, "", append(src, SkillSource{Dir: plug, Source: "plugin a"})...) {
+		got[sk.Name] = sk.Source
+	}
+	for name, want := range map[string]string{
+		"theirs": "other (" + one + ")", "twice": "other (" + one + ")", "more": "other (" + second + ")",
+		"create-skill": "built-in", "plugged": "plugin a", "mine": "user",
+	} {
+		if got[name] != want {
+			t.Errorf("%s comes from %q, want %q", name, got[name], want)
+		}
+	}
+}
+
 func TestFindSkills(t *testing.T) {
 	user, project := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(user, "release", "SKILL.md"), "---\nname: release\ndescription: Cut a release of the app.\n---\n\n# Release\nSteps.\n")

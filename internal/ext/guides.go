@@ -56,7 +56,7 @@ const (
 // same name, and both replace a plugin's.
 func FindGuides(userDir, projectDir string, plugins ...SkillSource) (list []Guide, warnings []string) {
 	byName := map[string]Guide{}
-	sources := append(append([]SkillSource(nil), plugins...), SkillSource{userDir, "user"}, SkillSource{projectDir, "project"})
+	sources := append(append([]SkillSource(nil), plugins...), SkillSource{Dir: userDir, Source: "user"}, SkillSource{Dir: projectDir, Source: "project"})
 	for _, src := range sources {
 		if src.Dir == "" {
 			continue

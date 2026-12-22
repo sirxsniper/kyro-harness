@@ -32,11 +32,35 @@ type Skill struct {
 	Name        string
 	Description string
 	Dir         string // the skill's folder
-	Source      string // "built-in", "plugin <name>", "user" or "project"
+	Source      string // "built-in", "other (<folder>)", "plugin <name>", "user" or "project"
 }
 
 // SkillSource is a folder of skill folders and the source shown for them.
-type SkillSource struct{ Dir, Source string }
+type SkillSource struct {
+	Dir, Source string
+	Below       bool // a skill of a name already there wins over its own
+}
+
+// OtherSkillSources are the folders of the other_skills setting, "~" and
+// environment variables (${NAME}) spelled out; one that is not a full path is
+// left out, so what loads never hangs on where Kyro was started.
+func OtherSkillSources(dirs []string) []SkillSource {
+	var out []SkillSource
+	for _, d := range dirs {
+		d = strings.TrimSpace(d)
+		if rest, ok := strings.CutPrefix(d, "~"); ok && (rest == "" || rest[0] == '/' || rest[0] == '\\') {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				continue
+			}
+			d = filepath.Join(home, filepath.FromSlash(rest))
+		}
+		if d = filepath.Clean(expand(d)); filepath.IsAbs(d) {
+			out = append(out, SkillSource{Dir: d, Source: "other (" + d + ")", Below: true})
+		}
+	}
+	return out
+}
 
 // FindSkills lists the skills in userDir/<name>/SKILL.md and, when
 // projectDir is not empty, projectDir/<name>/SKILL.md, with the skills of
@@ -48,9 +72,12 @@ func FindSkills(userDir, projectDir string, plugins ...SkillSource) []Skill {
 	for _, sk := range builtinSkills() {
 		byName[strings.ToLower(sk.Name)] = sk
 	}
-	sources := append(append([]SkillSource(nil), plugins...), SkillSource{userDir, "user"}, SkillSource{projectDir, "project"})
+	sources := append(append([]SkillSource(nil), plugins...), SkillSource{Dir: userDir, Source: "user"}, SkillSource{Dir: projectDir, Source: "project"})
 	for _, d := range sources {
 		for _, sk := range scanSkills(d.Dir, d.Source) {
+			if _, ok := byName[strings.ToLower(sk.Name)]; ok && d.Below {
+				continue
+			}
 			byName[strings.ToLower(sk.Name)] = sk
 		}
 	}

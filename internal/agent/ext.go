@@ -96,13 +96,37 @@ func (a *Agent) hookBlocked(ctx context.Context, ui UI, callID, name, summary st
 
 // postToolNote runs the post_tool hooks and returns what to add to the
 // tool's result ("" when they printed nothing).
-func (a *Agent) postToolNote(ctx context.Context, name string, args map[string]any, result string) string {
+func (a *Agent) postToolNote(ctx context.Context, name string, args map[string]any, result string, failed bool) string {
 	if a.cfg.Ext == nil {
 		return ""
 	}
 	out := a.cfg.Ext.Hooks.PostTool(ctx, name, args, result)
 	a.hookNotices(out.Notices)
-	return ext.PostToolNote(out.Output)
+	note := ext.PostToolNote(out.Output)
+	if failed {
+		out = a.cfg.Ext.Hooks.ToolFailed(ctx, name, args, result)
+		a.hookNotices(out.Notices)
+		note += ext.PostToolNote(out.Output)
+	}
+	return note
+}
+
+// preCompactFocus runs the pre_compact hooks and adds what they printed to
+// what the summary must keep. A subagent's own conversation is not told.
+func (a *Agent) preCompactFocus(ctx context.Context, focus, trigger string) string {
+	if a.cfg.Ext == nil || a.sub != "" {
+		return focus
+	}
+	out := a.cfg.Ext.Hooks.PreCompact(ctx, trigger)
+	a.hookNotices(out.Notices)
+	return strings.TrimSpace(focus + "\n" + ext.CutNote(out.Output))
+}
+
+// agentEndHooks tells the agent_end hooks that a subagent ended.
+func (a *Agent) agentEndHooks(role, task, state, report string) {
+	if a.cfg.Ext != nil {
+		a.cfg.Ext.Hooks.AgentEnd(role, task, state, report, a.hookNotices)
+	}
 }
 
 // stopHooks runs the stop hooks at the end of a turn. They get their own

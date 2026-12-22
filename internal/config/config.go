@@ -149,6 +149,9 @@ type Settings struct {
 	MCPServers map[string]MCPServer `json:"mcp_servers,omitempty"`
 	// PluginsDisabled names the installed plugins that are not loaded.
 	PluginsDisabled []string `json:"plugins_disabled,omitempty"`
+	// OtherSkills are more folders of skills, another tool's say
+	// ("~/.claude/skills"). Yours only: a project's settings cannot add any.
+	OtherSkills []string `json:"other_skills,omitempty"`
 	// Hooks are commands run around tool calls and turns (see ext.go).
 	Hooks Hooks `json:"hooks,omitzero"`
 	// Screen is how the screen is laid out: "full" (the default) fills the
@@ -506,11 +509,12 @@ func (s *Settings) TakeExtensions(fresh *Settings) {
 	saveMu.Lock()
 	defer saveMu.Unlock()
 	s.MCPServers, s.Hooks, s.Permissions, s.PluginsDisabled = fresh.MCPServers, fresh.Hooks, fresh.Permissions, fresh.PluginsDisabled
+	s.OtherSkills = fresh.OtherSkills
 	if s.synced == nil {
 		return
 	}
 	now := fresh.fields()
-	for _, k := range []string{"mcp_servers", "hooks", "permissions", "plugins_disabled"} {
+	for _, k := range []string{"mcp_servers", "hooks", "permissions", "plugins_disabled", "other_skills"} {
 		if v, ok := now[k]; ok {
 			s.synced[k] = v
 		} else {

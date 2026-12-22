@@ -57,7 +57,7 @@ changelog/
 | `name` | Required. Letters, digits, `.`, `-` and `_`, at most 64. The installed folder's name, and the label on everything it adds (`plugin changelog`). |
 | `version` | Shown by `list`, `add` and `update`. |
 | `description` | One line for `list` and `/plugins`. |
-| `hooks` | Exactly as in `settings.json`: `pre_tool`, `post_tool`, `session_start`, `user_prompt`, `stop`, each a list of `{"match", "command"}`. |
+| `hooks` | Exactly as in `settings.json`: `session_start`, `user_prompt`, `pre_tool`, `post_tool`, `tool_failed`, `pre_compact`, `agent_end`, `attention`, `stop`, `session_end`, each a list of `{"match", "command"}`. |
 | `mcp_servers` | Exactly as in `settings.json`: by name, `{"command", "args", "env"}` or `{"url", "headers"}`, and `"enabled": false` to leave one off. |
 
 `kyro plugin add` and `list` point out fields Kyro does not read, unknown hook events, hooks without a command and servers without a command or URL. A plugin whose `plugin.json` cannot be read, or has no usable name, is skipped with a notice at start and shown as "not loaded" with the reason.

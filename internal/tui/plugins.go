@@ -194,13 +194,10 @@ func (m *model) pluginsView(w int) string {
 // pluginHookLines describes hooks as "pre_tool run_shell_command: ./guard.sh".
 func pluginHookLines(h config.Hooks) []string {
 	var out []string
-	for _, e := range []struct {
-		event string
-		list  []config.Hook
-	}{{ext.EventPreTool, h.PreTool}, {ext.EventPostTool, h.PostTool}, {ext.EventSessionStart, h.SessionStart}, {ext.EventUserPrompt, h.UserPrompt}, {ext.EventStop, h.Stop}} {
-		for _, hk := range e.list {
-			line := e.event
-			if hk.Match != "" && (e.event == ext.EventPreTool || e.event == ext.EventPostTool) {
+	for _, e := range h.Events() {
+		for _, hk := range e.List {
+			line := e.Event
+			if hk.Match != "" && e.Tool {
 				line += " " + hk.Match
 			}
 			out = append(out, line+": "+strings.Join(strings.Fields(hk.Command), " "))

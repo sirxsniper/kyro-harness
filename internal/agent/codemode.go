@@ -109,7 +109,7 @@ func (a *Agent) scriptCall(ctx context.Context, name string, args map[string]any
 		res.Content = strings.TrimSpace(res.Content) + " A script cannot pass a picture on: call " + name + " directly to see it."
 	}
 	res.Content = a.env.Secrets.Scrub(res.Content)
-	res.Content += a.postToolNote(ctx, name, args, res.Content)
+	res.Content += a.postToolNote(ctx, name, args, res.Content, res.IsError)
 	ev := map[string]any{"tool": name, "ms": time.Since(start).Milliseconds(), "error": res.IsError, "args": logArgs(args)}
 	if len(flags) > 0 {
 		ev["flags"] = flags

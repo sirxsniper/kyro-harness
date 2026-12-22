@@ -117,6 +117,7 @@ func (a *Agent) endRun(r *runRec, report string, err error) {
 		r.Tokens = r.child.Tokens()
 		r.child = nil // its conversation (files read, command output) is not kept for the session
 	}
+	a.agentEndHooks(r.Role, r.Task, r.State, r.Report)
 }
 
 // tellAgent passes a message to a running subagent by its number in the

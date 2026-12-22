@@ -7,6 +7,8 @@ package ext
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"sync"
 
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -47,9 +49,12 @@ func (e *Extensions) Tools(ctx context.Context) []tools.Tool {
 	return append(out, e.MCP.Wait(ctx)...)
 }
 
-// Close stops the MCP servers.
+// Close runs the session_end hooks and stops the MCP servers.
 func (e *Extensions) Close() {
 	if e != nil {
+		for _, n := range e.Hooks.End().Notices {
+			fmt.Fprintln(os.Stderr, "  · "+n)
+		}
 		e.MCP.Close()
 	}
 }

@@ -68,7 +68,7 @@ func (m *model) startIdleCompact() tea.Cmd {
 	m.cancel = cancel
 	b := m.bridge
 	return tea.Batch(m.startTick(), func() tea.Msg {
-		err := a.Compact(ctx, "")
+		err := a.CompactAuto(ctx)
 		if ctx.Err() != nil {
 			err = nil // stopped: nothing changed
 		}

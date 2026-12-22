@@ -201,19 +201,28 @@ func (a *Agent) maybeCompact(ctx context.Context) error {
 	if a.estimate() < a.compactAt() && !a.poolCompactDue() {
 		return nil
 	}
-	return a.Compact(ctx, "")
+	return a.CompactAuto(ctx)
 }
 
 // makeRoom compacts the conversation at once after a reply that filled the
 // context window: the next request would not fit either.
 func (a *Agent) makeRoom(ctx context.Context) {
-	if err := a.Compact(ctx, ""); err != nil && ctx.Err() == nil {
+	if err := a.CompactAuto(ctx); err != nil && ctx.Err() == nil {
 		a.ui.Event(Event{Kind: EvNotice, Text: "Could not compact the context: " + err.Error(), Level: "warn", Sub: a.sub})
 	}
 }
 
-// Compact summarises older turns and keeps the latest ones word for word.
+// Compact summarises older turns and keeps the latest ones word for word,
+// as /compact asks for it.
 func (a *Agent) Compact(ctx context.Context, focus string) error {
+	return a.compact(ctx, focus, "manual")
+}
+
+// CompactAuto is Compact when nobody asked for it: the window fills up, or
+// Kyro sits idle.
+func (a *Agent) CompactAuto(ctx context.Context) error { return a.compact(ctx, "", "auto") }
+
+func (a *Agent) compact(ctx context.Context, focus, trigger string) error {
 	if a.weekClosed() {
 		a.ui.Event(Event{Kind: EvNotice, Text: "Not compacted: " + WeekLine(a.Week()) + ".", Level: "limit"})
 		return nil
@@ -282,7 +291,7 @@ func (a *Agent) Compact(ctx context.Context, focus string) error {
 		request = a.requestBefore(msgs, cut)
 	}
 	old := msgs[:cut]
-	res, err := a.summarise(ctx, msgs, cut, focus)
+	res, err := a.summarise(ctx, msgs, cut, a.preCompactFocus(ctx, focus, trigger))
 	if !a.inTurn.Load() {
 		a.turnDone() // asked between turns (when idle, /compact): others need not wait out its lease
 	}

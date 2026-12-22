@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -73,26 +74,32 @@ func extAgent(t *testing.T, srvURL, root string, mode permission.Mode, ex *ext.E
 func toolText(m provider.Message) string { return fmt.Sprint(m.Content) }
 
 func TestExtensionsInTheLoop(t *testing.T) {
+	sh := "/bin/sh"
 	if runtime.GOOS == "windows" {
-		t.Skip("hooks use sh")
+		var err error
+		if sh, err = exec.LookPath("sh"); err != nil { // Git's
+			t.Skip("hooks use sh")
+		}
 	}
 	root := t.TempDir()
 	skills := filepath.Join(root, "skills")
 	os.MkdirAll(filepath.Join(skills, "greet"), 0o755)
 	os.WriteFile(filepath.Join(skills, "greet", "SKILL.md"), []byte("---\nname: greet\ndescription: How to greet the team.\n---\nSay hello in Welsh: Shwmae.\n"), 0o644)
 
-	ex := ext.New(root, "", "/bin/sh")
+	ex := ext.New(root, "", sh)
 	ex.Skills.Set(ext.FindSkills(skills, ""))
 	ex.Hooks.Set(config.Hooks{
 		SessionStart: []config.Hook{{Command: "echo Project uses tabs."}},
 		PreTool:      []config.Hook{{Match: "run_shell_command", Command: "echo shell is off in this test >&2; exit 2"}},
 		PostTool:     []config.Hook{{Match: "skill", Command: "echo skill loaded"}},
+		ToolFailed:   []config.Hook{{Command: "echo failed: $KYRO_TOOL"}},
 		Stop:         []config.Hook{{Command: "echo turn >> stopped.txt"}},
 	})
 
 	srv, seen := fakeModel(t, []string{
 		call("skill", map[string]string{"name": "greet"}),
 		call("run_shell_command", map[string]string{"command": "ls"}),
+		call("read_file", map[string]string{"file_path": "no-such-file.txt"}),
 		"Shwmae. Not verified: nothing changed.",
 	})
 	defer srv.Close()
@@ -101,8 +108,8 @@ func TestExtensionsInTheLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs := seen()
-	if len(reqs) != 3 {
-		t.Fatalf("want 3 model calls, got %d", len(reqs))
+	if len(reqs) != 4 {
+		t.Fatalf("want 4 model calls, got %d", len(reqs))
 	}
 	if !contains(reqs[0].tools, "skill") {
 		t.Fatalf("the skill tool was not offered: %v", reqs[0].tools)
@@ -119,6 +126,9 @@ func TestExtensionsInTheLoop(t *testing.T) {
 	if !strings.Contains(toolText(shellMsg), "Blocked by the user's hook: shell is off in this test") {
 		t.Fatalf("hook block (even in Full mode): %q", toolText(shellMsg))
 	}
+	if s := toolText(reqs[3].msgs[len(reqs[3].msgs)-1]); !strings.HasSuffix(s, "\n\n[hook] failed: read_file") {
+		t.Fatalf("tool_failed: %q", s)
+	}
 	if b, _ := os.ReadFile(filepath.Join(root, "stopped.txt")); string(b) != "turn\n" {
 		t.Fatalf("stop hook ran %q", b)
 	}
@@ -128,10 +138,10 @@ func TestExtensionsInTheLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs = seen()
-	if toolText(reqs[3].msgs[0]) != sys {
+	if toolText(reqs[4].msgs[0]) != sys {
 		t.Fatal("the system prompt changed between turns")
 	}
-	if strings.Count(toolText(reqs[3].msgs[0]), "Session start") != 1 {
+	if strings.Count(toolText(reqs[4].msgs[0]), "Session start") != 1 {
 		t.Fatal("session_start output added twice")
 	}
 	if b, _ := os.ReadFile(filepath.Join(root, "stopped.txt")); string(b) != "turn\nturn\n" {

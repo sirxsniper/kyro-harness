@@ -680,6 +680,9 @@ func run() (err error) {
 		if config.IsTrusted(root) {
 			skillSrcs = append([]ext.SkillSource{{Dir: filepath.Join(root, ".agents", "skills"), Source: "project (.agents)"}}, skillSrcs...)
 		}
+		// The other_skills folders come first, so every other place wins
+		// over one of the same name there.
+		skillSrcs = append(ext.OtherSkillSources(s.OtherSkills), skillSrcs...)
 		cmds = commands.Load(config.Path("commands"), projCommands, cmdDirs...)
 		ex.Skills.Load(config.SkillsDir(), projSkills, skillSrcs...)
 		ex.Guides.Load(config.GuidesDir(), projGuides, ex.Plugins.GuideSources()...)

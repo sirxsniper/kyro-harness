@@ -229,7 +229,7 @@ func TestPluginSkillPrecedence(t *testing.T) {
 	skill(plug2, "both", "Second plugin.")
 
 	var s Skills
-	s.Load(user, project, SkillSource{plug, "plugin a"}, SkillSource{plug2, "plugin b"})
+	s.Load(user, project, SkillSource{Dir: plug, Source: "plugin a"}, SkillSource{Dir: plug2, Source: "plugin b"})
 	by := map[string]Skill{}
 	for _, sk := range s.List() {
 		by[sk.Name] = sk
