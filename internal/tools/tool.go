@@ -118,6 +118,10 @@ type Env struct {
 	// Code answers the lsp tool's questions.
 	Code func(ctx context.Context, q lsp.Query) (lsp.Answer, error)
 
+	// Browser is the session's own headless browser, which its subagents
+	// share; nil where there is none.
+	Browser *Browser
+
 	// BG holds the conversation's background work (nil: a shared fallback).
 	BG *Background
 	// SpawnBackground starts a subagent beside the conversation and returns

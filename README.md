@@ -142,6 +142,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `verify` | Runs the project's build, tests, lint and type checks, plus any commands that prove a change. Kyro also runs the project's checks by itself when the model finishes a change. A message from you during a long run pauses it so you are answered first. | helper |
 | `try_checks` | Runs commands as checks in the project, a clean copy of the last commit or a copy under the scratch folder, and reports each exit code; it verifies nothing. Reviewers use it to see a plan's checks fail before the change. Each command is judged as it runs in that folder. | run |
 | `screenshot` | Opens a page in a headless browser and looks at it, at desktop and phone widths; the picture shows in the conversation in kitty, Ghostty, WezTerm, iTerm2 and Windows Terminal ([docs/pictures.md](docs/pictures.md)). | web |
+| `browser` | Uses a page in the same headless browser to test it: opens it, reads it, clicks, types and reports console errors. Acting on a site that is not on this machine asks in Ask ([docs/browser.md](docs/browser.md)). | web |
 | `web_search` | Searches the web through Exa. No key needed. | web |
 | `web_fetch` | Reads a web page as clean text. | web |
 | `todo_write` | Keeps the task list for a small job of 2 to 6 steps. | helper |

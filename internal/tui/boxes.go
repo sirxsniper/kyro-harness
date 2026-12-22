@@ -487,6 +487,12 @@ func (m *model) permLook(width int) *permLook {
 		if r.Tool == "web_search" || r.Tool == "web_fetch" || r.Tool == "screenshot" {
 			head = sWarn.Bold(true).Render("Kyro wants to go on the web")
 		}
+		if r.Tool == "browser" {
+			head = sWarn.Bold(true).Render("Kyro wants to open this page in its browser")
+			if action, _ := r.Args["action"].(string); !strings.EqualFold(strings.TrimSpace(action), "open") {
+				head = sWarn.Bold(true).Render("Kyro wants to use this page in its browser")
+			}
+		}
 		whole = r.Summary
 		if strings.TrimSpace(r.Summary) != "" {
 			plain = strings.Split(wrap(untab(r.Summary), width-6), "\n")

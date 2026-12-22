@@ -659,6 +659,14 @@ func TestScreenshotAddresses(t *testing.T) {
 	}{
 		{"screenshot", "http://localhost:3000", CatWeb, d3{AskUser, Allow, Allow}},
 		{"screenshot", "HTTPS://example.com/x", CatWeb, d3{AskUser, Allow, Allow}},
+		{"browser", "http://localhost:3000", CatWeb, d3{AskUser, Allow, Allow}},
+		{"browser", "https://example.com/x", CatWeb, d3{AskUser, Allow, Allow}},
+		{"browser", "index.html", CatRead, d3{Allow, Allow, Allow}},
+		{"browser", ".env", CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"browser", "file:///home/tester/.ssh/id_rsa", CatSecrets, d3{AskUser, AskUser, Allow}},
+		{"browser", "file:///home/tester/", CatKyroSecret, d3{AskUser, AskUser, AskUser}},
+		{"browser", "--no-sandbox", CatUnclear, d3{Deny, Deny, Deny}},
+		{"browser", "chrome://settings", CatUnclear, d3{Deny, Deny, Deny}},
 		{"screenshot", "--renderer-cmd-prefix=touch /tmp/x", CatUnclear, d3{Deny, Deny, Deny}},
 		{"screenshot", " -x", CatUnclear, d3{Deny, Deny, Deny}},
 		{"screenshot", "chrome://settings", CatUnclear, d3{Deny, Deny, Deny}},
@@ -679,7 +687,7 @@ func TestScreenshotAddresses(t *testing.T) {
 	}
 	for _, c := range cases {
 		for i, m := range modes {
-			v := checker(m, Rules{}).Tool(c.tool, map[string]any{"url": c.url})
+			v := checker(m, Rules{}).Tool(c.tool, map[string]any{"url": c.url, "action": "open"})
 			if v.Decision != c.want[i] || v.Category != c.cat {
 				t.Errorf("%s %q in %v: got %v/%s, want %v/%s", c.tool, c.url, m, v.Decision, v.Category, c.want[i], c.cat)
 			}
@@ -689,6 +697,70 @@ func TestScreenshotAddresses(t *testing.T) {
 	v := checker(Full, Rules{Allow: []string{"screenshot"}}).Tool("screenshot", map[string]any{"url": "--no-sandbox"})
 	if v.Decision != Deny {
 		t.Errorf("allow rule let an option through: %+v", v)
+	}
+}
+
+// Acting on a page asks in Ask when the page is another site's, and what is
+// remembered for it is that site alone; a page of this machine is there to
+// be tested. Looking at the page open never asks.
+func TestBrowserActs(t *testing.T) {
+	at := func(m Mode, r Rules, page string) *Checker {
+		c := checker(m, r)
+		c.Page = func(map[string]any) (string, string) { return page, `click button "Buy"` }
+		return c
+	}
+	const site = "https://shop.example.com/cart"
+	free, asks := d3{Allow, Allow, Allow}, d3{AskUser, Allow, Allow}
+	for page, want := range map[string]d3{
+		"":                                 free, // no page open: the tool only says so
+		"http://localhost:3000/form":       free,
+		"http://app.localhost:3000/":       free,
+		"http://127.0.0.1:8000/":           free,
+		"http://[::1]:8000/":               free,
+		"file:///work/proj/index.html":     free,
+		site:                               asks,
+		"http://192.168.1.10/":             asks,
+		"http://localhost.example.com/":    asks,
+		"http://localhost@evil.example/":   asks,
+		"http://127.0.0.1.evil.example/":   asks,
+		"file://evil.example/share/x.html": asks,
+		"chrome-error://chromewebdata/":    asks,
+	} {
+		for i, m := range modes {
+			for _, action := range []string{"click", "type", "press", "select", " Click "} {
+				if v := at(m, Rules{}, page).Tool("browser", map[string]any{"action": action, "ref": 3}); v.Decision != want[i] {
+					t.Errorf("%s on %q in %v: %+v", action, page, m, v)
+				}
+			}
+			for _, action := range []string{"read", "scroll", "wait", "screenshot", "console", "back", "close", ""} {
+				if v := at(m, Rules{}, page).Tool("browser", map[string]any{"action": action}); v.Decision != Allow {
+					t.Errorf("%s on %q in %v asks: %+v", action, page, m, v)
+				}
+			}
+		}
+	}
+
+	click := map[string]any{"action": "click", "ref": 3}
+	v := at(Ask, Rules{}, site).Tool("browser", click)
+	if v.Reason != reasonWebAct || v.Detail != `click button "Buy"` {
+		t.Errorf("the question does not say what is clicked: %+v", v)
+	}
+	if v := at(Ask, Rules{Allow: []string{"Kind(web)"}}, site).Tool("browser", click); v.Decision != AskUser {
+		t.Errorf("web pages allowed covers a click: %+v", v)
+	}
+	rules, label := at(Ask, Rules{}, site).Remember("browser", click)
+	if len(rules) != 1 || rules[0] != "browser(act on shop.example.com)" || label != "using pages of shop.example.com" {
+		t.Fatalf("remembered %q, %q", rules, label)
+	}
+	if v := at(Ask, Rules{Allow: rules}, site).Tool("browser", click); v.Decision != Allow {
+		t.Errorf("the remembered site asks again: %+v", v)
+	}
+	if v := at(Ask, Rules{Allow: rules}, "https://example.com/").Tool("browser", click); v.Decision != AskUser {
+		t.Errorf("one site's rule covers another: %+v", v)
+	}
+	open := map[string]any{"action": "open", "url": site}
+	if rules, _ := at(Ask, Rules{}, "").Remember("browser", open); len(rules) != 1 || rules[0] != "Kind(web)" {
+		t.Errorf("opening a page remembers %q", rules)
 	}
 }
 

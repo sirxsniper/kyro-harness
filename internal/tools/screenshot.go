@@ -301,7 +301,7 @@ func pageAddress(root, target string) (string, error) {
 		}
 	case "file":
 	default:
-		return "", fmt.Errorf("only http, https and file addresses can be pictured, not %s", target)
+		return "", fmt.Errorf("only http, https and file addresses open in a browser, not %s", target)
 	}
 	return target, nil
 }

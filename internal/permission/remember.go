@@ -14,7 +14,8 @@ import (
 //	Kind(delete project)   rm whose every target is inside the project
 //	Kind(leave git push)   a finding of that category whose command is git push
 //	Kind(edit project)     edit and write_file inside the project
-//	Kind(web)              web search, fetch and screenshots
+//	Kind(web)              web search, fetch and screenshots, and opening a
+//	                       page in the browser (never acting on one)
 
 // Programs whose first plain word is a subcommand worth keeping.
 var withSub = map[string]bool{
@@ -161,7 +162,9 @@ func (c *Checker) Remember(tool string, args map[string]any) (rules []string, la
 			add(c.Pattern(tool, args), "changes to this file")
 		}
 	case webTools[tool]:
-		if c.judgeTool(tool, args).cat == CatWeb {
+		if tc := c.judgeTool(tool, args); tc.acts {
+			add(tool+"("+tc.ruleArg[0]+")", "using pages of "+strings.TrimPrefix(tc.ruleArg[0], "act on "))
+		} else if tc.cat == CatWeb {
 			add("Kind(web)", "web searches and pages")
 		} else {
 			add(c.Pattern(tool, args), "this exact action")

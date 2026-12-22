@@ -17,7 +17,7 @@ kyro doctor
 
 Kyro looks its best in a terminal with full colour: Ghostty, iTerm2, WezTerm, Kitty or Warp. Apple's Terminal works too, with slightly flatter colours.
 
-Optional extras: `brew install ripgrep` makes search faster on big projects, and Google Chrome (or Chromium, Edge, Brave) lets Kyro take screenshots of web pages it builds.
+Optional extras: `brew install ripgrep` makes search faster on big projects, and Google Chrome (or Chromium, Edge, Brave) lets Kyro take screenshots of web pages it builds and [test them](browser.md).
 
 ## Linux
 
@@ -29,7 +29,7 @@ curl -fsSL https://kyro.skynest.uk/kyro-code | sh
 
 Open a new terminal, then run `kyro version` and `kyro doctor`.
 
-Optional extras: `ripgrep` for faster search, Chromium or Chrome for screenshots, and `secret-tool` (package `libsecret-tools`) so API keys are kept in the system key store. Without it, keys you type into Kyro go to `~/.kyro/keys.json`, readable only by you (environment variables work too).
+Optional extras: `ripgrep` for faster search, Chromium or Chrome for screenshots and [testing pages](browser.md), and `secret-tool` (package `libsecret-tools`) so API keys are kept in the system key store. Without it, keys you type into Kyro go to `~/.kyro/keys.json`, readable only by you (environment variables work too).
 
 ## Windows
 

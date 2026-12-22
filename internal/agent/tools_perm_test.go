@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -56,5 +57,34 @@ func TestWorkflowStartWithoutPlanAsksNothing(t *testing.T) {
 	}
 	if _, wf := a.State().Snapshot(); wf != nil {
 		t.Fatalf("a workflow started without a plan: %+v", wf)
+	}
+}
+
+// The session's browser is shared with its helpers, the permission check
+// knows its page, and a link leads only where the model may go unasked.
+func TestBrowserOfASession(t *testing.T) {
+	a, root := newTestAgent(t, "http://127.0.0.1:1", permission.Ask, &recUI{}, false)
+	if a.env.Browser == nil || a.checker.Page == nil {
+		t.Fatal("the session has no browser, or the permission check does not know its page")
+	}
+	if child := a.child("explorer", a.ui); child.env.Browser != a.env.Browser {
+		t.Error("a helper has a browser of its own")
+	}
+	file := filepath.Join(root, "index.html")
+	for _, c := range []struct {
+		mode    permission.Mode
+		address string
+		want    permission.Decision
+	}{
+		{permission.Ask, "https://example.com/", permission.AskUser},
+		{permission.Auto, "https://example.com/", permission.Allow},
+		{permission.Ask, file, permission.Allow},
+		{permission.Auto, filepath.Join(root, ".env"), permission.AskUser},
+		{permission.Full, "chrome://settings", permission.Deny},
+	} {
+		a.SetMode(c.mode)
+		if got := a.pageAllowed(c.address); got != c.want {
+			t.Errorf("%s in %v: %v, want %v", c.address, c.mode, got, c.want)
+		}
 	}
 }

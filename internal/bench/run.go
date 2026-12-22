@@ -70,6 +70,7 @@ func Run(ctx context.Context, tasks []*Task, o Options) (*RunResult, error) {
 		return nil, err
 	}
 	defer tools.StopAllJobs()
+	defer tools.CloseBrowsers()
 
 	out := make([]TaskResult, len(tasks))
 	sem := make(chan struct{}, par)

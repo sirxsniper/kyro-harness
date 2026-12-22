@@ -456,6 +456,8 @@ func New(cfg Config, ui UI) *Agent {
 	if !cfg.Headless {
 		a.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
 	}
+	a.env.Browser = tools.NewBrowser(a.pageAllowed)
+	a.checker.Page = a.env.Browser.Judge
 	a.env.Spawn = a.spawn
 	a.bg = tools.NewBackground()
 	a.bg.SetNotify(a.backgroundEvent)
@@ -1150,6 +1152,7 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 		}
 	}
 	a.bg.Forget()
+	go a.env.Browser.Close() // its page was the conversation's left
 	a.crewMu.Lock()
 	a.crew = nil
 	a.crewMu.Unlock()
@@ -2501,6 +2504,14 @@ func (p *pendingCall) run(ctx context.Context) {
 	marks.onto(p)
 }
 
+// pageAllowed says whether the model may open an address in its browser
+// without asking, for a link or a script that leads there.
+func (a *Agent) pageAllowed(address string) permission.Decision {
+	a.perm.RLock()
+	defer a.perm.RUnlock()
+	return a.checker.Tool("browser", map[string]any{"action": "open", "url": address}).Decision
+}
+
 // prepTool makes one tool call's checks, and asks the user where they
 // must approve it; the screen's events go to ui. It returns the call ready
 // to run, or nil when its result message is already in out.
@@ -2587,6 +2598,9 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 		return nil
 	}
 	summary := SummariseIn(a.cfg.Root, name, args)
+	if name == "browser" { // names the button or field, not only its ref
+		_, summary = a.env.Browser.Judge(args)
+	}
 	if a.turnTools != nil && !a.turnTools[name] {
 		reply(toolRefusal(a.turnCmd, name, a.turnTools))
 		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
@@ -3214,7 +3228,7 @@ func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 		cfg: cfg, ui: ui, reg: a.reg, state: state, subTools: custom.Tools, role: prompt, rolePending: pending,
 		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, unasked: a.unasked, week: a.box(), dec: a.dec,
 	}
-	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
+	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, Browser: a.env.Browser, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
 		Warm: a.env.Warm, Code: a.env.Code, Diagnose: a.env.Diagnose, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets, Remote: a.env.Remote,
 		Owner: fmt.Sprintf("%s#%d", role, childSeq.Add(1))}
 	child.env.Nested = child.scriptCall

@@ -695,6 +695,7 @@ func run() (err error) {
 	cur := log // the conversation's log: /new and /resume change it
 	defer func() { cur.Close() }()
 	defer tools.StopAllJobs()
+	defer tools.CloseBrowsers()
 	defer lsp.StopAll()
 
 	// This process in the registry of Kyro Code processes, so kyro ps,
