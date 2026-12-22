@@ -3,8 +3,10 @@
 An MCP server gives the model more tools. Kyro starts one as a command on this computer (stdio) or reaches it at an address (Streamable HTTP).
 
 ```sh
-kyro mcp add github --env 'GITHUB_TOKEN=${GITHUB_TOKEN}' -- npx -y @modelcontextprotocol/server-github
-kyro mcp add docs --url https://docs.example.com/mcp --header 'Authorization=Bearer ${DOCS_TOKEN}'
+kyro mcp add context7 -- npx -y @upstash/context7-mcp
+kyro mcp add shop --env 'SHOP_KEY=${SHOP_KEY}' -- node shop-server.js
+kyro mcp add github --url https://api.githubcopilot.com/mcp/ --header 'Authorization=Bearer ${GITHUB_TOKEN}'
+kyro mcp add docs --url https://docs.example.com/mcp
 kyro mcp list                      # the servers, where each is set and whether it is on
 kyro mcp doctor [name]             # start one or all, list the tools, show why one fails
 kyro mcp login docs                # sign in to one that asks for it

@@ -48,14 +48,14 @@ func TestKyroMCPIsAskedLikeTheSettingsFile(t *testing.T) {
 // another folder do, and are judged like them.
 func TestKyroWorktreeIsJudgedLikeGit(t *testing.T) {
 	for line, want := range map[string]Category{
-		"kyro worktree list":                    CatShell,
-		"kyro worktree":                         CatShell,
-		"kyro worktree remove x":                CatDelete,
-		"kyro worktree rm x":                    CatDelete,
-		"kyro worktree remove x --lose-work":    CatDiscard,
-		"kyro worktree remove --lose-work x":    CatDiscard,
-		"kyro worktree remove x $HOW":           CatDiscard,
-		"kyro worktree $VERB x":                 CatDiscard,
+		"kyro worktree list":                   CatShell,
+		"kyro worktree":                        CatShell,
+		"kyro worktree remove x":               CatDelete,
+		"kyro worktree rm x":                   CatDelete,
+		"kyro worktree remove x --lose-work":   CatDiscard,
+		"kyro worktree remove --lose-work x":   CatDiscard,
+		"kyro worktree remove x $HOW":          CatDiscard,
+		"kyro worktree $VERB x":                CatDiscard,
 		`kyro worktree merge x -m "fix login"`: CatSystem,
 	} {
 		v := checker(Auto, Rules{}).Shell(line)

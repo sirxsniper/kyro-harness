@@ -373,8 +373,8 @@ Extensions go in `~/.kyro/settings.json` (yours) or the project's `.kyro/setting
 
 ```json
 "mcp_servers": {
-  "github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": {"GITHUB_TOKEN": "${GITHUB_TOKEN}"}},
-  "docs": {"url": "https://docs.example.com/mcp", "headers": {"Authorization": "Bearer ${DOCS_KEY}"}}
+  "context7": {"command": "npx", "args": ["-y", "@upstash/context7-mcp"]},
+  "github": {"url": "https://api.githubcopilot.com/mcp/", "headers": {"Authorization": "Bearer ${GITHUB_TOKEN}"}}
 }
 ```
 

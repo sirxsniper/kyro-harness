@@ -74,8 +74,9 @@ Keep a key out of the file: write ${NAME} for it, in single quotes, and set NAME
 in your environment. In a running Kyro Code /reload loads a change and /mcp turns
 servers on and off.
 
-  kyro mcp add github --env 'GITHUB_TOKEN=${GITHUB_TOKEN}' -- npx -y @modelcontextprotocol/server-github
-  kyro mcp add docs --url https://docs.example.com/mcp --header 'Authorization=Bearer ${DOCS_TOKEN}'
+  kyro mcp add context7 -- npx -y @upstash/context7-mcp
+  kyro mcp add shop --env 'SHOP_KEY=${SHOP_KEY}' -- node shop-server.js
+  kyro mcp add github --url https://api.githubcopilot.com/mcp/ --header 'Authorization=Bearer ${GITHUB_TOKEN}'
 `)
 }
 
