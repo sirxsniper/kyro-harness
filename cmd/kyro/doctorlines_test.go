@@ -1,8 +1,12 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sirxsniper/kyro-harness/internal/config"
 )
 
 func TestDoctorPlatformLines(t *testing.T) {
@@ -102,5 +106,24 @@ func TestOldKyro(t *testing.T) {
 		if got := oldKyro(v); got != want {
 			t.Errorf("%q: %v", v, got)
 		}
+	}
+}
+
+func TestDoctorNamesTheInstructionFile(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	root := t.TempDir()
+	if got := notesLine(root); got != "" {
+		t.Fatalf("none: %q", got)
+	}
+	os.WriteFile(filepath.Join(root, "CLAUDE.md"), []byte("Run make lint."), 0o644)
+	if got := notesLine(root); got != "instructions in this folder: CLAUDE.md (there is no KYRO.md or AGENTS.md), read once you trust the folder" {
+		t.Fatalf("not trusted yet: %q", got)
+	}
+	if err := config.Trust(root); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("Shared."), 0o644)
+	if got := notesLine(root); got != "instructions in this folder: AGENTS.md" {
+		t.Fatalf("trusted: %q", got)
 	}
 }

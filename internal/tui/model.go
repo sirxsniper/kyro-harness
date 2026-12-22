@@ -930,6 +930,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.idleEnded = m.idleCompact
 		cmds := []tea.Cmd{m.streamFlush()}
 		m.endRun()
+		m.o.NotesName = m.notesInUse() // the turn may have written one
 		if srv := m.reconnectAfter; srv != "" {
 			m.reconnectAfter = ""
 			cmds = append(cmds, m.reconnect(srv))

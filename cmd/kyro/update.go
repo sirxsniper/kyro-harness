@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	"fmt"
+	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/session"
 	"golang.org/x/term"
 	"io"
@@ -676,6 +677,11 @@ func runDoctor() error {
 	if line := modelLine(s); line != "" {
 		tui.Say("warn", line)
 	}
+	if root, err := os.Getwd(); err == nil {
+		if line := notesLine(root); line != "" {
+			tui.Say("ok", line)
+		}
+	}
 	tui.Say("ok", "keys: kept in "+config.KeyStore())
 	if note := config.KeyStoreNote(); note != "" {
 		tui.Say("dim", "keys: "+note)
@@ -707,6 +713,18 @@ func runDoctor() error {
 		tui.Say("warn", "kyro is not on your PATH: open a new terminal, or add "+filepath.Dir(self))
 	}
 	return nil
+}
+
+// notesLine names the instruction files Kyro uses in the folder, or "".
+func notesLine(root string) string {
+	name, _, _ := agent.ProjectNotes(root, "")
+	switch {
+	case name == "":
+		return ""
+	case !config.IsTrusted(root):
+		return "instructions in this folder: " + agent.NotesShown(name) + ", read once you trust the folder"
+	}
+	return "instructions in this folder: " + agent.NotesShown(name)
 }
 
 // moveKeys moves the keys an older version left in keys.json to Windows'

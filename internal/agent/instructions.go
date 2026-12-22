@@ -7,34 +7,62 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/config"
 )
 
-// Instruction files: the project's own (KYRO.md and AGENTS.md),
-// those of the folders above it up to the top of its repository (a project
-// inside a larger repository follows the repository's rules too), and those
-// of folders inside it, given to the model when its work first reaches one.
+// Instruction files: the project's own (KYRO.md and AGENTS.md, or CLAUDE.md
+// where there is neither), those of the folders above it up to the top of
+// its repository (a project inside a larger repository follows the
+// repository's rules too), and those of folders inside it, given to the
+// model when its work first reaches one.
 // An edited instruction file is read again at the next message.
 
-// notesNames are the instruction files a folder may have, the first found used.
-var notesNames = []string{"KYRO.md", "AGENTS.md"}
+// notesNames are the instruction files a folder may have, the first found
+// used; the project's own folder uses both KYRO.md and AGENTS.md.
+var notesNames = []string{"KYRO.md", "AGENTS.md", claudeNotes}
+
+// claudeNotes is another agent's file, read only in a folder with none of
+// the others. Its @file lines stay as they are: no instruction file has
+// imports.
+const claudeNotes = "CLAUDE.md"
+
+// emptyNotes is what a KYRO.md just made by /instructions says: nothing
+// yet, so it takes no other file's place.
+var emptyNotes = StripNoteComments(config.ProjectNotesHint)
 
 const notesMax = 40000
+
+// readNotes is the text of a folder's instruction file name, or "".
+func readNotes(dir, name string) string {
+	b, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return ""
+	}
+	t := StripNoteComments(string(b))
+	if len(t) > notesMax {
+		t = t[:notesMax] + "\n[cut]"
+	}
+	return t
+}
 
 // folderNotes reads a folder's instruction file: its name and text.
 func folderNotes(dir string) (string, string) {
 	for _, n := range notesNames {
-		if b, err := os.ReadFile(filepath.Join(dir, n)); err == nil {
-			t := StripNoteComments(string(b))
-			if t == "" {
-				continue
-			}
-			if len(t) > notesMax {
-				t = t[:notesMax] + "\n[cut]"
-			}
+		if t := readNotes(dir, n); t != "" && t != emptyNotes {
 			return n, t
 		}
 	}
 	return "", ""
+}
+
+// NotesShown is the project's instruction files as a person reads them:
+// name as ProjectNotes gives it, and why it is CLAUDE.md when it is.
+func NotesShown(name string) string {
+	if name == claudeNotes {
+		return name + " (there is no KYRO.md or AGENTS.md)"
+	}
+	return name
 }
 
 // repoTop is the top folder of the repository root is in, or "" outside one.

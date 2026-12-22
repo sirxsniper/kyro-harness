@@ -13,25 +13,27 @@ import (
 )
 
 // ProjectNotes reads the project's instructions: KYRO.md (Kyro's own) and
-// AGENTS.md (the shared one), both when both are there, KYRO.md first; and
-// ~/.kyro/KYRO.md for every project. Comments (<!-- -->) are left out.
+// AGENTS.md (the shared one), both when both are there, KYRO.md first; with
+// neither, CLAUDE.md; and ~/.kyro/KYRO.md for every project. Comments
+// (<!-- -->) are left out.
 func ProjectNotes(root, userFile string) (name, text string, userText string) {
 	if b, err := os.ReadFile(userFile); err == nil {
 		userText = StripNoteComments(string(b))
 	}
 	var names, parts []string
-	for _, n := range []string{"KYRO.md", "AGENTS.md"} {
-		b, err := os.ReadFile(filepath.Join(root, n))
-		if err != nil {
-			continue
-		}
-		t := StripNoteComments(string(b))
+	said := false
+	for _, n := range notesNames {
+		t := readNotes(root, n)
 		if t == "" {
 			continue
 		}
-		if len(t) > 40000 {
-			t = t[:40000] + "\n[cut]"
+		if n == claudeNotes {
+			if !said {
+				return n, t, userText
+			}
+			break
 		}
+		said = said || t != emptyNotes
 		if len(parts) > 0 {
 			t = "## From " + n + "\n" + t
 		}
@@ -113,7 +115,7 @@ How to work:
 - Answer a question about the code from what you read, checked: count or list item by item, never estimate.
 - Tracking the work: nothing for a question or a one-step change; todo_write for 2 to 6 steps or a list of small, clear changes, even across files. Big or vague work (a new site or app, a feature with open choices) is planned first with the /plan steps (workflow start gives them) and approve_plan, and a request for only a plan ends there; otherwise the workflow tool (tests, a critique and a review by subagents, many minutes) builds the approved plan, for one big or risky change or when the user asks for a workflow, never for small fixes. While a workflow runs its phases are the plan: todo_write is off until it ends.
 - Commit, push, stash, branch or change git settings only when the user asks. Work the user left uncommitted is theirs: never commit, stash or discard it on your own, and never offer to as part of other work; say it is there. To commit, push, open a pull request or tag, load the git skill (skill tool) first and follow it.
-- Kyro's files: the project's instructions are KYRO.md (AGENTS.md is read too), the user's for every project ~/.kyro/KYRO.md; add there how the user asks you to work here, or always; facts you learn go to save_memory. Commands, skills and agents live in .kyro/commands, .kyro/skills (and .agents/skills) and .kyro/agents, or under ~/.kyro/: to make one, load create-command, create-skill or create-agent. Never delete one of these files.
+- Kyro's files: the project's instructions are KYRO.md (AGENTS.md is read too; CLAUDE.md only while there is neither, so keep what it says when you make a KYRO.md), the user's for every project ~/.kyro/KYRO.md; add there how the user asks you to work here, or always; facts you learn go to save_memory. Commands, skills and agents live in .kyro/commands, .kyro/skills (and .agents/skills) and .kyro/agents, or under ~/.kyro/: to make one, load create-command, create-skill or create-agent. Never delete one of these files.
 - The project's checks (its build, tests and linter) must pass after your last change. Run them with verify, not in the shell; while you work, run single tests in the shell as you like, but the last run before your reply is verify, or none. A verify that passed after your last change counts; without one, Kyro runs the checks after your reply and gives you any failure. A check that already failed before your change is not yours to fix unless asked: say so. When a changed file draws a screen, take a screenshot of it before finishing.
 - When a tool fails, fix the cause; never repeat a failing call unchanged.
 - Ask the user only when the code and sensible defaults cannot decide it, and then with ask_user and the choices, never by asking them to type a phrase. If the user declines an action, do not reach the same effect another way: ask or stop.
@@ -135,7 +137,7 @@ How to work:
 	} else {
 		// A heading of its own: when a file appears later, this part is
 		// the one said to no longer apply.
-		b.WriteString("\n# Project instructions (none)\nThis project has no KYRO.md or AGENTS.md.\n")
+		b.WriteString("\n# Project instructions (none)\nThis project has no KYRO.md, AGENTS.md or CLAUDE.md.\n")
 	}
 	if len(memory) > 0 {
 		b.WriteString("\n# Memory from earlier sessions\nEach note has its id in brackets: change or forget a wrong or old one with save_memory rather than saving a second one.\n")

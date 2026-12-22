@@ -16,8 +16,9 @@ import (
 // read as Kyro reads them. Kyro picks a change up at your next message.
 
 type instrEditedMsg struct {
-	path string
-	err  error
+	path   string
+	err    error
+	claude bool // CLAUDE.md was in use before
 }
 
 func (m *model) instrPaths() (user, project string) {
@@ -37,11 +38,28 @@ func instrInfo(path string) string {
 	return plural(strings.Count(t, "\n")+1, "line")
 }
 
+// claudeInUse reports whether the project's instructions come from its
+// CLAUDE.md, which a KYRO.md with anything in it takes the place of.
+func (m *model) claudeInUse() bool { return m.notesInUse() == "CLAUDE.md" }
+
+// notesInUse names the project's instruction files Kyro reads now.
+func (m *model) notesInUse() string {
+	if m.o.Untrusted {
+		return ""
+	}
+	name, _, _ := agent.ProjectNotes(m.o.Root, "")
+	return name
+}
+
 func (m *model) cmdInstructions() tea.Cmd {
 	user, project := m.instrPaths()
 	items := []pickItem{{Label: "Your instructions", Detail: "every project · " + instrInfo(user), Value: user}}
 	if !m.o.Untrusted {
-		items = append(items, pickItem{Label: "This project's instructions", Detail: "KYRO.md · " + instrInfo(project), Value: project})
+		detail := "KYRO.md · " + instrInfo(project)
+		if m.claudeInUse() {
+			detail = "CLAUDE.md is in use · a line added here goes to a KYRO.md, which takes its place"
+		}
+		items = append(items, pickItem{Label: "This project's instructions", Detail: detail, Value: project})
 	}
 	m.pick = &picker{title: "Instructions Kyro follows · Kyro asks you before it changes them", items: items, onPick: func(it pickItem) tea.Cmd {
 		return m.instrActions(it.Label, it.Value.(string))
@@ -66,11 +84,12 @@ func (m *model) instrActions(label, path string) tea.Cmd {
 				if v == "" {
 					return m.instrActions(label, path)
 				}
+				claude := m.claudeInUse()
 				if err := addInstruction(path, v); err != nil {
 					return m.say("Cannot add it: "+err.Error(), "error")
 				}
-				m.noteInstrFile(path)
-				return m.say("Added to "+label+": "+truncate(v, 80)+". Kyro follows it from your next message.", "ok")
+				m.o.NotesName = m.notesInUse()
+				return m.say("Added to "+label+": "+truncate(v, 80)+". Kyro follows it from your next message."+m.claudeLeft(claude), "ok")
 			}}
 			return nil
 		case "edit":
@@ -81,14 +100,18 @@ func (m *model) instrActions(label, path string) tea.Cmd {
 			if ed == nil {
 				return m.say("No editor found: set EDITOR (for example EDITOR=nano).", "warn")
 			}
+			claude := m.claudeInUse()
 			if err := ensureInstrFile(path); err != nil {
 				return m.say("Cannot open it: "+err.Error(), "error")
 			}
 			c := exec.Command(ed[0], append(ed[1:], path)...)
-			return tea.ExecProcess(c, func(err error) tea.Msg { return instrEditedMsg{path: path, err: err} })
+			return tea.ExecProcess(c, func(err error) tea.Msg { return instrEditedMsg{path: path, err: err, claude: claude} })
 		case "show":
 			b, _ := os.ReadFile(path)
 			t := agent.StripNoteComments(string(b))
+			if _, project := m.instrPaths(); path == project && m.claudeInUse() {
+				_, t, _ = agent.ProjectNotes(m.o.Root, "")
+			}
 			if t == "" {
 				return m.say(label+" hold nothing yet: add a line, or open the file.", "info")
 			}
@@ -103,20 +126,17 @@ func (m *model) instrEdited(msg instrEditedMsg) tea.Cmd {
 	if msg.err != nil {
 		return m.mouseBack(m.say("The editor ended with an error: "+msg.err.Error(), "warn"))
 	}
-	m.noteInstrFile(msg.path)
-	return m.mouseBack(m.say("Saved "+msg.path+". Kyro follows it from your next message.", "ok"))
+	m.o.NotesName = m.notesInUse()
+	return m.mouseBack(m.say("Saved "+msg.path+". Kyro follows it from your next message."+m.claudeLeft(msg.claude), "ok"))
 }
 
-// noteInstrFile updates the status bar's instruction file name once a
-// project's KYRO.md exists.
-func (m *model) noteInstrFile(path string) {
-	if _, project := m.instrPaths(); path == project && !strings.Contains(m.o.NotesName, "KYRO.md") {
-		if m.o.NotesName == "" {
-			m.o.NotesName = "KYRO.md"
-		} else {
-			m.o.NotesName = "KYRO.md + " + m.o.NotesName
-		}
+// claudeLeft says that a KYRO.md has just taken CLAUDE.md's place, when
+// CLAUDE.md was in use before.
+func (m *model) claudeLeft(before bool) string {
+	if !before || m.claudeInUse() {
+		return ""
 	}
+	return " CLAUDE.md is no longer read, now that there is a KYRO.md: copy over what should still hold."
 }
 
 // ensureInstrFile makes an instruction file with its hint when missing.

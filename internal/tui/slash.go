@@ -518,6 +518,10 @@ func (m *model) contextView() string {
 	if r.CachePct > 0 {
 		gap = ""
 	}
+	if name := m.notesInUse(); name != "" {
+		fmt.Fprintf(&b, "%s%s %s\n", gap, sBold.Render("Instructions"), agent.NotesShown(name))
+		gap = ""
+	}
 	if m.a.HasModel() {
 		mm := m.a.Model()
 		fmt.Fprintf(&b, "%s%s %s\n", gap, sBold.Render("Model"), drawableLine(mm.Info.Shown())+contextNote(mm.Info))

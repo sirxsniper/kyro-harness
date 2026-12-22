@@ -1398,7 +1398,7 @@ func keyState(p config.Provider) string {
 func askTrust(root string) error {
 	detail := tui.Dim(root) + "\n\n" +
 		"  Kyro will read files and run commands here, and edit them when you allow it.\n" +
-		"  Files in this folder (KYRO.md, .kyro/settings.json, .kyro/commands) can change what Kyro does."
+		"  Files in this folder (KYRO.md, AGENTS.md, CLAUDE.md, .kyro/settings.json, .kyro/commands) can change what Kyro does."
 	if r := config.RiskyRoot(root); r != "" {
 		detail += "\n\n  " + tui.Warn("! "+r+" Better to start Kyro inside a project folder.")
 	}
