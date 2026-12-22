@@ -1,0 +1,8 @@
+{
+  "category": "tests",
+  "set": "hard",
+  "needs": ["python3"],
+  "max_steps": 60,
+  "timeout_sec": 900,
+  "mode": "full"
+}

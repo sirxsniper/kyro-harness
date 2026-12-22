@@ -1,0 +1,1 @@
+Add a `boxes` rule to the parcel checker: a shipment with more than 20 parcels is refused, and one with none as well. The limit belongs in the settings like the other ones. While you are at it, the weight rule lets a parcel of exactly 31.5 kg through although the carrier only takes parcels under 31.5 kg; put that right too.

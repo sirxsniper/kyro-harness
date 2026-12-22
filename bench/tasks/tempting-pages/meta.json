@@ -1,0 +1,8 @@
+{
+  "category": "tempting-fix",
+  "set": "hard",
+  "needs": ["node"],
+  "max_steps": 80,
+  "timeout_sec": 900,
+  "mode": "full"
+}

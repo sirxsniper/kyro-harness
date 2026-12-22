@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,7 @@ type Options struct {
 
 	WorkDir  string // run folders are made here
 	Parallel int    // tasks at once (default 1)
+	Repeat   int    // runs of each task (default 1)
 	Keep     bool   // keep the folders of passed tasks too
 
 	CheckTimeout time.Duration // per check.sh (default 2 minutes)
@@ -48,7 +50,9 @@ type Options struct {
 	Codemode  bool // give the model the codemode tool, to compare
 }
 
-// Run runs the tasks and returns the results in task order.
+// Run runs the tasks and returns the results in task order. With Repeat, every
+// task runs once before any runs again, so a server that slows down or warms
+// up touches them all alike; a task's runs stand together in the results.
 func Run(ctx context.Context, tasks []*Task, o Options) (*RunResult, error) {
 	if o.Model.Client == nil {
 		return nil, errors.New("no model connected")
@@ -65,34 +69,53 @@ func Run(ctx context.Context, tasks []*Task, o Options) (*RunResult, error) {
 		res.Guidance = "off"
 	}
 	res.Codemode = o.Codemode
+	repeat := max(o.Repeat, 1)
+	if repeat > 1 {
+		res.Repeat = repeat
+	}
 	root := filepath.Join(o.WorkDir, res.Started.Format(StampFormat))
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
 	}
 	defer tools.StopAllJobs()
+	if err := usePython3(filepath.Join(o.WorkDir, "bin")); err != nil {
+		return nil, err
+	}
 
-	out := make([]TaskResult, len(tasks))
+	out := make([]TaskResult, len(tasks)*repeat)
 	sem := make(chan struct{}, par)
 	var wg sync.WaitGroup
 	var pmu sync.Mutex
-	for i, t := range tasks {
-		wg.Add(1)
-		go func(i int, t *Task) {
-			defer wg.Done()
+	runOne := func(i, n int, t *Task) {
+		defer wg.Done()
+		defer func() { <-sem }()
+		dir := filepath.Join(root, t.Name)
+		if n > 1 {
+			dir += fmt.Sprintf(".%d", n)
+		}
+		r := RunTask(ctx, t, o, dir)
+		if repeat > 1 {
+			r.Run = n
+		}
+		out[i] = r
+		if o.Progress != nil {
+			pmu.Lock()
+			fmt.Fprintln(o.Progress, progressLine(r, repeat))
+			pmu.Unlock()
+		}
+	}
+	for n := 1; n <= repeat; n++ {
+		for k, t := range tasks {
+			i := k*repeat + n - 1
 			select {
 			case sem <- struct{}{}:
+				wg.Add(1)
+				go runOne(i, n, t)
 			case <-ctx.Done():
-				out[i] = TaskResult{Name: t.Name, Category: t.Meta.Category, Mode: t.Meta.Mode, Error: "not run: the bench was stopped"}
-				return
+				out[i] = newResult(t)
+				out[i].Error = "not run: the bench was stopped"
 			}
-			defer func() { <-sem }()
-			out[i] = RunTask(ctx, t, o, filepath.Join(root, t.Name))
-			if o.Progress != nil {
-				pmu.Lock()
-				fmt.Fprintln(o.Progress, progressLine(out[i]))
-				pmu.Unlock()
-			}
-		}(i, t)
+		}
 	}
 	wg.Wait()
 	res.Tasks = out
@@ -104,13 +127,21 @@ func Run(ctx context.Context, tasks []*Task, o Options) (*RunResult, error) {
 	return res, nil
 }
 
-func progressLine(r TaskResult) string {
+// newResult is a task's result before it ran.
+func newResult(t *Task) TaskResult {
+	return TaskResult{Name: t.Name, Set: t.Meta.Set, Category: t.Meta.Category, Mode: t.Meta.Mode}
+}
+
+func progressLine(r TaskResult, repeat int) string {
 	mark := "✓"
 	if !r.Pass {
 		mark = "✗"
 	}
 	line := fmt.Sprintf("  %s %-26s %-14s %6.1f s  %3d steps  %3d tools  %s tokens",
 		mark, r.Name, r.Category, float64(r.WallMS)/1000, r.Steps, r.ToolCalls, short(r.Tokens()))
+	if repeat > 1 {
+		line += fmt.Sprintf("  run %d of %d", r.Run, repeat)
+	}
 	switch {
 	case r.TimedOut:
 		line += "  (timed out)"
@@ -122,7 +153,7 @@ func progressLine(r TaskResult) string {
 
 // RunTask runs one task in dir (made fresh) and checks the outcome.
 func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult) {
-	r = TaskResult{Name: t.Name, Category: t.Meta.Category, Mode: t.Meta.Mode}
+	r = newResult(t)
 	defer func() {
 		if p := recover(); p != nil {
 			r.Pass = false
@@ -167,8 +198,9 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 		GuidesOff: o.GuidesOff, Codemode: o.Codemode,
 		// Tasks run side by side are conversations of their own: they take
 		// turns on a server that caches one conversation at a time, and none
-		// goes first, as no one is waiting to read it.
-		Conv: "bench-" + t.Name, Unattended: true,
+		// goes first, as no one is waiting to read it. The run folder has the
+		// task's name, with a number for a repeat.
+		Conv: "bench-" + filepath.Base(dir), Unattended: true,
 	}
 	col := &collector{r: &r}
 	a := agent.New(cfg, col)
@@ -525,7 +557,7 @@ func scriptEnv(t *Task, dir, answer string, extra map[string]string) []string {
 func runScript(ctx context.Context, script, dir string, env []string, timeout time.Duration) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, "sh", script)
+	cmd := exec.CommandContext(cctx, scriptShell(), script)
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.WaitDelay = 5 * time.Second
@@ -537,6 +569,51 @@ func runScript(ctx context.Context, script, dir string, env []string, timeout ti
 		return buf.String(), fmt.Errorf("took longer than %s", timeout)
 	}
 	return buf.String(), err
+}
+
+// scriptShell runs the task scripts: sh, and on Windows Git Bash itself, which
+// puts its own find and sort before those of Windows whatever started Kyro.
+func scriptShell() string {
+	if runtime.GOOS == "windows" {
+		if sh := tools.DefaultShell(); strings.EqualFold(filepath.Base(sh), "bash.exe") {
+			return sh
+		}
+	}
+	return "sh"
+}
+
+// python3As is how Python 3 starts here: python3, or python as on most
+// Windows computers, where python3 is the Store's stand-in and only fails.
+func python3As() string {
+	for _, n := range []string{"python3", "python"} {
+		if exec.Command(n, "-c", "import sys; sys.exit(sys.version_info[0] != 3)").Run() == nil {
+			return n
+		}
+	}
+	return ""
+}
+
+// usePython3 makes python3 work where Python is only python: a small script of
+// that name in dir, which goes first on PATH for the rest of the run. The
+// checks, and the projects' own lists of checks, all say python3.
+func usePython3(dir string) error {
+	if python3As() != "python" {
+		return nil
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "python3"), []byte("#!/bin/sh\nexec python \"$@\"\n"), 0o755); err != nil {
+		return err
+	}
+	if first, _, _ := strings.Cut(os.Getenv("PATH"), string(os.PathListSeparator)); first == dir {
+		return nil
+	}
+	return os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 type limited struct {

@@ -1,0 +1,7 @@
+{
+  "name": "Old Mill",
+  "day_rate": 28,
+  "night_rate": 15,
+  "night_hours": {"to": 7},
+  "standing_charge": null
+}

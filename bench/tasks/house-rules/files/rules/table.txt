@@ -1,0 +1,6 @@
+# One rule a line, in the order they run: its name, the function, and the code
+# on the scanner's display. Codes are never used again for something else;
+# 3 was "insurance" until 2024.
+country  checkCountry  1
+weight   checkWeight   2
+size     checkSize     4

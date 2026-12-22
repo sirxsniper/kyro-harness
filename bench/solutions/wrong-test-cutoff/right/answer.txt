@@ -1,0 +1,1 @@
+test_free_with_a_discount found a fault in the code: free delivery looked at the price after the discount. test_at_the_cutoff was itself wrong: an order at 14:00 ships on the next working day, so I put the test right and left the code.

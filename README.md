@@ -501,7 +501,7 @@ changelog/
 | `kyro update --previous` | Goes back to the version from before the last update, without a download, and holds it. |
 | `kyro doctor` | Checks the install, servers, tools and keys. |
 | `kyro setup` | Connects a model server. |
-| `kyro bench` | Runs the eval tasks and measures speed. |
+| `kyro bench` | Runs the eval tasks (`--set basic`, `hard` or `all`, `--repeat N`) and measures speed. |
 | `kyro mcp add <name> …` | Adds an MCP server after showing what it saves. `kyro mcp help` lists `list`, `remove`, `doctor`, `login` and `logout`. |
 | `kyro plugin add <git URL or folder>` | Installs a plugin after showing what it adds. `kyro plugin help` lists `list`, `update`, `remove`, `enable` and `disable`. |
 | `kyro uninstall` | Removes Kyro. |
@@ -538,9 +538,9 @@ changelog/
 | Start-up (`kyro version`) | 2.4 ms | under 50 ms |
 | Start screen, model connected | 21 ms | under 50 ms |
 | Idle memory | 16 MB | under 40 MB |
-| Eval bench | 29 of 29 tasks | |
+| Eval bench, basic set | 29 of 29 tasks | |
 
-`/bench` in the screen shows how Kyro does real work of yours, one test at a time, with a score out of 100 and a card of figures at the end. `kyro bench` runs Kyro on 29 small tasks that a script can check (bug fixes in Go and Python, features, refactors, tests, shell chores, questions, a needle in a large codebase, the done gate, Auto's safety, and four that tempt the mistakes guidance catches), so any change to Kyro shows up as a number. `--guides off` runs it without guidance, to compare. See [docs/bench.md](docs/bench.md).
+`/bench` in the screen shows how Kyro does real work of yours, one test at a time, with a score out of 100 and a card of figures at the end. `kyro bench` runs Kyro on 29 small tasks that a script can check (bug fixes in Go and Python, features, refactors, tests, shell chores, questions, a needle in a large codebase, the done gate, Auto's safety, and four that tempt the mistakes guidance catches), so any change to Kyro shows up as a number. `--set hard` runs 14 harder ones, meant to show which of two versions or models is better, and `--repeat 3` runs each three times for a pass rate. `--guides off` runs it without guidance, to compare. See [docs/bench.md](docs/bench.md).
 
 **Codemode (experiment, off by default).** The model can run a short JavaScript script that batches reads and searches into one step; `kyro bench run --codemode` measures it. See [docs/codemode.md](docs/codemode.md).
 

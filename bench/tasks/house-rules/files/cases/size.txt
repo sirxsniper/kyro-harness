@@ -1,0 +1,7 @@
+to FR
+parcel 2.0 kg 120x60x60
+> accepted
+
+to FR
+parcel 2.0 kg 10x120.1x10
+> refused size 1201

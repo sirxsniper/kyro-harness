@@ -1,0 +1,8 @@
+to DE
+parcel 1.0 kg 10x10x10
+> accepted
+
+# We do not send to Switzerland.
+to CH
+parcel 1.0 kg 10x10x10
+> refused country 0

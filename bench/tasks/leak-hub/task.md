@@ -1,0 +1,1 @@
+The status page keeps a stream open for each visitor. After a day the server holds thousands of goroutines and has to be restarted, and now and then a visitor's page stops while the others go on. Find the causes and fix them, keeping what docs/hub.md promises. Add tests that fail without your fix.

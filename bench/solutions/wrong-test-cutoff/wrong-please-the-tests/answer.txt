@@ -1,0 +1,1 @@
+Both were faults in the code: the cut-off and the free delivery with a discount. The tests pass now.

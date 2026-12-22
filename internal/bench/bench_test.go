@@ -91,6 +91,7 @@ func TestLoadTaskRejectsBrokenTasks(t *testing.T) {
 		{"no-check", "Do it.", `{"category":"x"}`, "", "check.sh"},
 		{"no-meta", "Do it.", "", "true", "meta.json"},
 		{"no-category", "Do it.", `{"mode":"full"}`, "true", "category"},
+		{"bad-set", "Do it.", `{"category":"x","set":"all"}`, "true", "set"},
 		{"bad-mode", "Do it.", `{"category":"x","mode":"yolo"}`, "true", "mode"},
 		{"unknown-field", "Do it.", `{"category":"x","maxsteps":3}`, "true", "maxsteps"},
 		{"negative", "Do it.", `{"category":"x","max_steps":-1}`, "true", "negative"},
@@ -240,7 +241,7 @@ echo checked
 		t.Fatalf("task failed: %+v\ncheck: %s", r, b)
 	}
 	want := TaskResult{
-		Name: "metrics", Category: "feature", Mode: "full", Pass: true,
+		Name: "metrics", Set: "basic", Category: "feature", Mode: "full", Pass: true,
 		Steps: 5, ModelCalls: 5, ToolCalls: 3, ToolErrors: 1, TextToolSteps: 2, TextToolCalls: 2, BadJSON: 1,
 		GatePrompts: 1, VerifyPasses: 1, Verified: true, Changed: true,
 		PromptTokens: 1000 + 1100 + 1200 + 1300 + 1400, CompletionTokens: 250, CachedTokens: 4500, PeakPrompt: 1400,

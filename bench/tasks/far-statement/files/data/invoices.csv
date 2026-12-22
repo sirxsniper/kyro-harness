@@ -1,0 +1,10 @@
+id,customer,cents,due,paid,notes
+INV-1001,ACME,120000,2026-02-28,no,PO 77|send to Lucy
+INV-1002,Birch,1225,2026-02-01,yes,
+INV-1003,Birch,31000,2026-02-14,no,call first
+INV-1004,ACME,7500,2026-03-05,yes,
+INV-1005,ACME,64000,2026-04-02,no,po 81
+INV-1006,Cobalt,8999,2026-03-10,no,
+INV-1007,Birch,40000,2026-03-30,yes,
+INV-1008,ACME,45050,2026-03-20,no,part delivery
+INV-1009,Cobalt,300000,2026-04-30,no,yearly

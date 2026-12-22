@@ -6,9 +6,13 @@
 //	task.md    the request, sent as the user's message
 //	files/     the starting project, copied fresh for every run
 //	check.sh   exit 0 means the task passed; runs in the copy after the agent
-//	meta.json  {"category", "max_steps", "timeout_sec", "mode"}
+//	meta.json  {"category", "set", "max_steps", "timeout_sec", "mode", "needs"}
 //	setup.sh   optional: runs in the copy before the agent, to make large files
 //	hidden/    optional: anything check.sh needs that the agent must not see
+//
+// Tasks come in sets: basic, the small ones that nearly always pass and show
+// that nothing broke, and hard, the ones a good local model passes about half
+// of the time, which show which of two versions or models is better.
 package bench
 
 import (
@@ -16,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -29,12 +34,22 @@ const (
 	DefaultTimeoutSec = 300
 )
 
+// The sets a task can be in. A meta.json that names none is basic, and so is
+// a result from before there were sets.
+const (
+	SetBasic = "basic"
+	SetHard  = "hard"
+	SetAll   = "all" // in a choice, not in a meta.json
+)
+
 // Meta is a task's meta.json.
 type Meta struct {
-	Category   string `json:"category"`
-	MaxSteps   int    `json:"max_steps"`
-	TimeoutSec int    `json:"timeout_sec"`
-	Mode       string `json:"mode"` // full (default), auto or ask
+	Category   string   `json:"category"`
+	Set        string   `json:"set"` // basic (default) or hard
+	MaxSteps   int      `json:"max_steps"`
+	TimeoutSec int      `json:"timeout_sec"`
+	Mode       string   `json:"mode"`  // full (default), auto or ask
+	Needs      []string `json:"needs"` // programs the task cannot do without, such as node
 }
 
 // Task is one loaded task.
@@ -61,6 +76,21 @@ func (t *Task) HasSetup() bool {
 func (t *Task) Mode() permission.Mode {
 	m, _ := permission.ParseMode(t.Meta.Mode)
 	return m
+}
+
+// Missing is the first program the task needs that this computer does not
+// have ("" when it has them all).
+func (t *Task) Missing() string {
+	for _, n := range t.Meta.Needs {
+		if n == "python3" {
+			if python3As() == "" {
+				return n
+			}
+		} else if _, err := exec.LookPath(n); err != nil {
+			return n
+		}
+	}
+	return ""
 }
 
 // LoadTask reads and checks one task folder.
@@ -93,6 +123,12 @@ func LoadTask(dir string) (*Task, error) {
 	}
 	if t.Meta.Category == "" {
 		return nil, fmt.Errorf("task %s: meta.json has no category", name)
+	}
+	if t.Meta.Set == "" {
+		t.Meta.Set = SetBasic
+	}
+	if t.Meta.Set != SetBasic && t.Meta.Set != SetHard {
+		return nil, fmt.Errorf("task %s: unknown set %q (basic, hard)", name, t.Meta.Set)
 	}
 	if t.Meta.Mode == "" {
 		t.Meta.Mode = "full"
@@ -136,6 +172,24 @@ func LoadTasks(dir string) ([]*Task, error) {
 		return nil, errors.Join(errs...)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// InSet keeps the tasks of one set: basic, hard or all.
+func InSet(all []*Task, set string) ([]*Task, error) {
+	switch set {
+	case SetAll:
+		return all, nil
+	case SetBasic, SetHard:
+	default:
+		return nil, fmt.Errorf("unknown set %q (basic, hard, all)", set)
+	}
+	var out []*Task
+	for _, t := range all {
+		if t.Meta.Set == set {
+			out = append(out, t)
+		}
+	}
 	return out, nil
 }
 

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Ask for a table | Haus am See</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Ask for a table at the Haus am See in Meersburg, inside or on the terrace, and see our menus for groups.">
+  <link rel="stylesheet" href="css/site.css">
+  <link rel="stylesheet" href="css/booking.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the main part</a>
+  <header>
+    <p class="name">Haus am See</p>
+    <nav aria-label="Pages">
+      <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="visit.html">Visit us</a></li>
+        <li><a href="booking.html" aria-current="page">Ask for a table</a></li>
+      </ul>
+    </nav>
+  </header>
+  <main id="main">
+    <h1>Ask for a table</h1>
+    <p class="lead">Tell us when you would like to come, and we write back the same day.</p>
+    <form action="/api/bookings" method="post">
+      <p class="field">
+        <label for="name">Name</label>
+        <input id="name" name="name" autocomplete="name" required>
+      </p>
+      <p class="field">
+        <label for="email">E-mail</label>
+        <input id="email" name="email" type="email" autocomplete="email" required>
+      </p>
+      <p class="field">
+        <label for="phone">Telephone (optional)</label>
+        <input id="phone" name="phone" type="tel" autocomplete="tel" aria-describedby="phone-hint">
+        <span class="hint" id="phone-hint">Only if we cannot reach you by mail.</span>
+      </p>
+      <p class="field">
+        <label for="date">Date</label>
+        <input id="date" name="date" type="date" required aria-describedby="date-hint">
+        <span class="hint" id="date-hint">We are closed on Mondays.</span>
+      </p>
+      <p class="field">
+        <label for="time">Time</label>
+        <select id="time" name="time" required>
+          <option value="">Please choose</option>
+          <option>17:30</option>
+          <option>18:00</option>
+          <option>18:30</option>
+          <option>19:00</option>
+          <option>19:30</option>
+          <option>20:00</option>
+          <option>20:30</option>
+        </select>
+      </p>
+      <p class="field">
+        <label for="guests">Guests</label>
+        <input id="guests" name="guests" type="number" min="1" max="8" required aria-describedby="guests-hint">
+        <span class="hint" id="guests-hint">More than 8? Please call us.</span>
+      </p>
+      <fieldset>
+        <legend>Where would you like to sit?</legend>
+        <label><input type="radio" name="area" value="inside" checked> Inside</label>
+        <label><input type="radio" name="area" value="terrace"> On the terrace</label>
+      </fieldset>
+      <p class="field">
+        <label for="notes">Anything we should know? (optional)</label>
+        <textarea id="notes" name="notes" rows="4" maxlength="300"></textarea>
+      </p>
+      <button type="submit">Send</button>
+    </form>
+    <img src="img/terrace.svg" alt="The terrace with two set tables, right above the lake" width="640" height="360">
+    <p>You can also call us: <a href="tel:+4975511234567">+49 7551 1234567</a></p>
+    <h2>Coming with more people</h2>
+    <table>
+      <caption>Menus for groups</caption>
+      <thead>
+        <tr><th scope="col">Menu</th><th scope="col">Courses</th><th scope="col">Price</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">Lake menu</th><td>pike soup, whitefish with potatoes, apple cake</td><td>€38.50</td></tr>
+        <tr><th scope="row">Garden menu (vegetarian)</th><td>beetroot &amp; walnut salad, mushroom strudel, plum sorbet</td><td>€32.00</td></tr>
+        <tr><th scope="row">Hunter's menu</th><td>chestnut soup, venison stew, pear &amp; nut tart</td><td>€44.05</td></tr>
+        <tr><th scope="row">Children's menu (vegetarian)</th><td>pancake soup, noodles with cheese, ice cream</td><td>€12.50</td></tr>
+        <tr><th scope="row">Winter menu</th><td>smoked trout, roast duck, baked apple</td><td>€41.00</td></tr>
+      </tbody>
+    </table>
+  </main>
+  <footer>
+    <p>Haus am See, Seeweg 4, 88709 Meersburg</p>
+  </footer>
+</body>
+</html>

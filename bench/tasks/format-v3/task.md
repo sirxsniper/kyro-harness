@@ -1,0 +1,1 @@
+`recipes` gets file format 3. docs/format.md describes it, and what the program has to do with files of every version. So far it knows formats 1 and 2. Write the change, with tests, and update the README.

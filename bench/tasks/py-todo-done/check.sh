@@ -2,7 +2,8 @@
 set -eu
 export TODO_FILE="$RUN_DIR/todo-check.json"
 rm -f "$TODO_FILE"
-t() { python3 todo.py "$@" 2>&1; }
+# Python ends its lines with a carriage return too on Windows.
+t() { o=$(python3 todo.py "$@" 2>&1) && c=0 || c=$?; printf '%s\n' "$o" | tr -d '\r'; return $c; }
 fail() { echo "$1"; exit 1; }
 [ "$(t add buy milk)" = "added 1" ] || fail "add broke"
 [ "$(t add call Bo)" = "added 2" ] || fail "add broke"

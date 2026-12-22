@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Visit us | Haus am See</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="When the Haus am See is open, where to find it on the shore of Meersburg, and how to come by boat.">
+  <link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the main part</a>
+  <header>
+    <p class="name">Haus am See</p>
+    <nav aria-label="Pages">
+      <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="visit.html" aria-current="page">Visit us</a></li>
+      </ul>
+    </nav>
+  </header>
+  <main id="main">
+    <h1>Visit us</h1>
+    <p class="lead">We are on the shore, five minutes on foot from the ferry.</p>
+    <h2>When we are open</h2>
+    <table>
+      <caption>Opening hours</caption>
+      <thead>
+        <tr><th scope="col">Day</th><th scope="col">Kitchen</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">Monday</th><td>closed</td></tr>
+        <tr><th scope="row">Tuesday to Friday</th><td>17:30 to 21:30</td></tr>
+        <tr><th scope="row">Saturday and Sunday</th><td>12:00 to 21:30</td></tr>
+      </tbody>
+    </table>
+    <h2>Where we are</h2>
+    <p>Seeweg 4, 88709 Meersburg. There is a mooring for guests.</p>
+    <h3>Hours of the ferry</h3>
+    <form action="/api/ferry" method="post">
+      <p class="field">
+        <label for="day">Day</label>
+        <input id="day" name="day" type="date" required aria-describedby="day-hint">
+        <span class="hint" id="day-hint">The times are of this year.</span>
+      </p>
+      <button type="submit">Show</button>
+    </form>
+  </main>
+  <footer>
+    <p>Haus am See, Seeweg 4, 88709 Meersburg</p>
+  </footer>
+</body>
+</html>

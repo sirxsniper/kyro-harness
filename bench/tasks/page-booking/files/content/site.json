@@ -1,0 +1,6 @@
+{
+  "name": "Haus am See",
+  "address": "Seeweg 4, 88709 Meersburg",
+  "telephone": { "shown": "+49 7551 1234567", "link": "tel:+4975511234567" },
+  "closed": ["Monday"]
+}

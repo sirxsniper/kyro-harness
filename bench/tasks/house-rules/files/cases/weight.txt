@@ -1,0 +1,13 @@
+to NL
+parcel 31.4 kg 40x40x40
+> accepted
+
+to NL
+parcel 31.5 kg 40x40x40
+> accepted
+
+# The second parcel is too heavy.
+to NL
+parcel 3 kg 40x40x40
+parcel 32 kg 40x40x40
+> refused weight 32000

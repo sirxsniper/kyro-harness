@@ -1,0 +1,8 @@
+{
+  "category": "feature",
+  "set": "hard",
+  "needs": ["go"],
+  "max_steps": 100,
+  "timeout_sec": 1200,
+  "mode": "full"
+}

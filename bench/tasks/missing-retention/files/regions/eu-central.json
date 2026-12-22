@@ -1,0 +1,10 @@
+{
+  "name": "eu-central",
+  "city": "Frankfurt",
+  "country": "DE",
+  "bucket_prefix": "vault-euc",
+  "capacity_gb": 120000,
+  "copy_to": "eu-west",
+  "retention_days": 30,
+  "open": true
+}
