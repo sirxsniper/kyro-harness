@@ -171,6 +171,7 @@ type tryRun struct {
 	timedOut bool   // stopped at its time limit
 	stopped  bool   // the call itself was stopped (Esc)
 	output   string // stdout and stderr together, at most 1 MB
+	note     string // what the sandbox stopped, if it did
 }
 
 // runTryCheck runs one check in dir, for at most limit.
@@ -181,6 +182,7 @@ func runTryCheck(ctx context.Context, env *Env, shell, dir, c string, limit time
 	cmd.Dir = dir
 	cmd.Env = commandEnv(ScratchDir(env), nil, c, "CI=1")
 	setProcGroup(cmd)
+	env.Sandbox.Wrap(cmd)
 	var buf bytes.Buffer
 	cmd.Stdout = &capped{w: &buf, max: 1 << 20}
 	cmd.Stderr = cmd.Stdout
@@ -193,6 +195,7 @@ func runTryCheck(ctx context.Context, env *Env, shell, dir, c string, limit time
 		if errors.As(err, &ee) && ee.ExitCode() >= 0 {
 			r.code = ee.ExitCode()
 		}
+		r.note = strings.TrimSpace(sandboxNote(env, r.output, dir, false))
 		r.stopped = ctx.Err() != nil
 		r.timedOut = !r.stopped && errors.Is(cctx.Err(), context.DeadlineExceeded)
 	}
@@ -219,6 +222,9 @@ func writeTryLine(out *strings.Builder, env *Env, c string, r tryRun, limit time
 	}
 	if tail != "" {
 		out.WriteString(indent(tail) + "\n")
+	}
+	if r.note != "" {
+		out.WriteString(indent(r.note) + "\n")
 	}
 }
 

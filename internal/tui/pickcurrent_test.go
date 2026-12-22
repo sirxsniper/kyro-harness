@@ -70,8 +70,8 @@ func TestSettingsPickersMarkTheSavedValue(t *testing.T) {
 	t.Setenv("KYRO_HOME", t.TempDir())
 	m := thinkingModel(t)
 	s := m.o.Settings
-	s.ShowThinking, s.Updates, s.ContextLimit, s.IdleTimeoutSec, s.AllowDisasters, s.Alerts = "", "auto", 128000, 600, true, "bell"
-	for key, want := range map[string]any{"thinking": "collapsed", "updates": "auto", "ctxlimit": 128000, "idle": 10, "disasters": true, "alerts": "bell", "screen": "full", "format": false, "mode": "ask"} {
+	s.ShowThinking, s.Updates, s.ContextLimit, s.IdleTimeoutSec, s.AllowDisasters, s.Alerts, s.Sandbox = "", "auto", 128000, 600, true, "bell", "on"
+	for key, want := range map[string]any{"thinking": "collapsed", "updates": "auto", "ctxlimit": 128000, "idle": 10, "disasters": true, "sandbox": "on", "alerts": "bell", "screen": "full", "format": false, "mode": "ask"} {
 		m.configItem(key)
 		if m.pick == nil || m.pick.cur == 0 {
 			t.Fatalf("%s: nothing marked", key)

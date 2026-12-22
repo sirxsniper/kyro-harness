@@ -16,21 +16,51 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/sandbox"
 )
 
-type RunShell struct{}
+type RunShell struct {
+	// Sandboxed says the commands run in the sandbox (Env.Sandbox), and
+	// MayAsk that the user can be asked to let one run outside it.
+	Sandboxed, MayAsk bool
+}
 
 func (RunShell) Name() string { return "run_shell_command" }
-func (RunShell) Description() string {
-	return "Run a shell command in the project; returns exit code, stdout and stderr. $KYRO_TMP is Kyro's scratch folder, already set for every command and the programs it starts: put throwaway files there and never set it yourself (a bare mktemp writes to /tmp). Use is_background (not &) for servers and long runs. No keyboard: a command that waits for a password or a yes fails at once (a new ssh host needs -o StrictHostKeyChecking=accept-new)."
+func (t RunShell) Description() string {
+	d := "Run a shell command in the project; returns exit code, stdout and stderr. $KYRO_TMP is Kyro's scratch folder, already set for every command and the programs it starts: put throwaway files there and never set it yourself (a bare mktemp writes to /tmp). Use is_background (not &) for servers and long runs. No keyboard: a command that waits for a password or a yes fails at once (a new ssh host needs -o StrictHostKeyChecking=accept-new)."
+	if t.Sandboxed {
+		d += " A sandbox lets commands write only to the project, $KYRO_TMP, the system's temp folder and the build caches."
+	}
+	return d
 }
-func (RunShell) Schema() map[string]any {
-	return schema([]string{"command"}, map[string]any{
+func (t RunShell) Schema() map[string]any {
+	props := map[string]any{
 		"command":       map[string]any{"type": "string"},
 		"directory":     prop("string", "Relative to the project root."),
 		"is_background": map[string]any{"type": "boolean"},
 		"timeout":       prop("integer", "Seconds (default 120, at most 600)."),
-	})
+	}
+	if t.Sandboxed && t.MayAsk {
+		props["outside_sandbox"] = prop("boolean", "Run it without the sandbox. Asks the user every time: only for a command the sandbox stopped that has to write there.")
+	}
+	return schema([]string{"command"}, props)
+}
+
+// sandboxNote is a line for a failed command the sandbox stopped, "" for
+// one it did not: what it stopped and what to do instead. offer says the
+// command can ask to run outside.
+func sandboxNote(env *Env, output, dir string, offer bool) string {
+	said := env.Sandbox.Denied(TerminalText(output), dir)
+	if said == "" {
+		return ""
+	}
+	if offer && env.AskOutside != nil && env.AskOutside() {
+		said += " Write inside the project or $KYRO_TMP. If it has to write there, run it again with outside_sandbox: true, which asks the user."
+	} else {
+		said += " Do not try it another way: write inside the project or $KYRO_TMP, or say what has to be written there. The user can add a folder in /settings, Sandbox."
+	}
+	return env.Secrets.Scrub(said) + "\n"
 }
 
 // DefaultShell picks the shell to run commands with.
@@ -94,6 +124,10 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if shell == "" {
 		shell = DefaultShell()
 	}
+	box := env.Sandbox
+	if boolean(args, "outside_sandbox") { // the user said yes to it: see permission.Checker.Tool
+		box = nil
+	}
 	if !boolean(args, "is_background") {
 		if msg := sleepWait(env, command); msg != "" {
 			return errResult("%s", msg)
@@ -103,7 +137,7 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		if strings.HasSuffix(command, "&") {
 			command = strings.TrimSpace(strings.TrimSuffix(command, "&"))
 		}
-		return startJob(env, shell, dir, command)
+		return startJob(env, shell, dir, command, box)
 	}
 
 	var before string
@@ -130,6 +164,7 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	cmd.Env = commandEnv(ScratchDir(env), env.Secrets, command, "CI=1")
 	cmd.Stdin = nil
 	setProcGroup(cmd)
+	box.Wrap(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &capped{w: &stdout, max: 4 << 20}
 	cmd.Stderr = &capped{w: &stderr, max: 4 << 20}
@@ -181,7 +216,15 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 	}
 
-	return commandResult(ctx, env, command, code, stdout.String(), stderr.String(), took, timeout, timedOut, nulNote(nulGone))
+	note := ""
+	if box != nil {
+		said := stderr.String()
+		if code != 0 { // else only what it reported as an error
+			said = stdout.String() + "\n" + said
+		}
+		note = sandboxNote(env, said, dir, true)
+	}
+	return commandResult(ctx, env, command, code, stdout.String(), stderr.String(), took, timeout, timedOut, nulNote(nulGone)+note)
 }
 
 // leftRunning is run_shell_command's answer for a command let go of while
@@ -463,9 +506,13 @@ func firstLine(s string, n int) string {
 
 // ---- background jobs ----------------------------------------------------------
 
-func startJob(env *Env, shell, dir, command string) Result {
+func startJob(env *Env, shell, dir, command string, box *sandbox.Box) Result {
 	b := env.bg()
-	it, err := b.StartJob(JobStart{Shell: shell, Dir: dir, Root: env.Root, Command: command, Tmp: env.TmpDir, Owner: env.Sub, OwnerID: env.Owner, Secrets: env.Secrets})
+	explain := func(output string) string { return sandboxNote(env, output, dir, true) }
+	if box == nil {
+		explain = nil
+	}
+	it, err := b.StartJob(JobStart{Sandbox: box, Explain: explain, Shell: shell, Dir: dir, Root: env.Root, Command: command, Tmp: env.TmpDir, Owner: env.Sub, OwnerID: env.Owner, Secrets: env.Secrets})
 	if err != nil {
 		return errResult("%v", err)
 	}

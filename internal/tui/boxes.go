@@ -272,7 +272,7 @@ func permOptions(r agent.PermissionRequest) []string {
 	default:
 		yes = "Yes"
 	}
-	if c := r.Verdict.Category; c == permission.CatKyro || c == permission.CatSecretUse || c == permission.CatKyroSecret { // asked every time: no "don't ask again"
+	if c := r.Verdict.Category; c == permission.CatKyro || c == permission.CatSecretUse || c == permission.CatKyroSecret || c == permission.CatUnboxed { // asked every time: no "don't ask again"
 		return []string{yes, "No, and tell Kyro what to do instead"}
 	}
 	return []string{yes, "Yes, and don't ask again for " + what + " in this project", "No, and tell Kyro what to do instead"}

@@ -270,7 +270,8 @@ func afterScreen(err error) error {
 }
 
 // nextArgs are the options of the session that goes on in a new worktree: the
-// conversation, the mode, the model and the reasoning of the one that ends.
+// conversation, the mode, the model, the reasoning and the sandbox of the one
+// that ends.
 func nextArgs(f *startFlags, w tui.Left, a *agent.Agent, s *config.Settings, log string) []string {
 	args := []string{"-w"}
 	if w.Name != "" {
@@ -293,6 +294,9 @@ func nextArgs(f *startFlags, w tui.Left, a *agent.Agent, s *config.Settings, log
 	}
 	if f.agents >= 0 {
 		args = append(args, "--agents", strconv.Itoa(f.agents))
+	}
+	if f.sandbox {
+		args = append(args, "--sandbox")
 	}
 	return args
 }

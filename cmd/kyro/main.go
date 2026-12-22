@@ -119,6 +119,7 @@ type startFlags struct {
 	host                                     string // --host: user@host[:/path], the machine the tools work on
 	first                                    string // words after the flags: the screen's first message
 	cont, trust, resume, rpc                 bool
+	sandbox                                  bool // --sandbox: on for this run, whatever the setting says
 	// resumeName is the conversation --resume names (--resume X); with
 	// resume alone set, the picker opens.
 	resumeName string
@@ -188,6 +189,7 @@ func parseFlags(args []string) (*startFlags, error) {
 	fs.BoolVar(&f.cont, "continue", false, "reopen the last session")
 	fs.BoolVar(&f.cont, "c", false, "reopen the last session")
 	fs.BoolVar(&f.trust, "trust", false, "trust this folder without asking (headless)")
+	fs.BoolVar(&f.sandbox, "sandbox", false, "commands write only to the project, for this run")
 	fs.Var(resumeValue{f}, "resume", "pick an earlier session to reopen, or name one")
 	fs.Var(worktreeValue{f}, "w", "a session in a git worktree of its own")
 	fs.Var(worktreeValue{f}, "worktree", "a session in a git worktree of its own")
@@ -431,6 +433,8 @@ Usage:
   kyro --effort <level>   reasoning level for this session: default, or one the model offers
   kyro --agents <n>       the most subagents at once for this session (0 turns them off)
   kyro --host <user@host[:/path]>  the tools work on that machine over ssh
+  kyro --sandbox          commands write only to the project, temp folders and build caches
+                          (Linux and macOS; always: /settings, Sandbox)
   kyro --goal-turns <n>   with -p: automatic turns a goal may take (default 20)
   kyro "task"                    opens the screen with that as the first message
   kyro -p "task" --output json   one task, result as JSON for scripts
@@ -857,6 +861,14 @@ func run() (err error) {
 			return fmt.Errorf("cannot work on %s: %v", f.host, err)
 		}
 		cfg.Host = h
+	}
+	var sandboxNotes []string
+	cfg.Sandbox, sandboxNotes = sandboxFor(s, f, root, cfg.TmpDir)
+	for _, n := range sandboxNotes {
+		if headless {
+			fmt.Fprintln(os.Stderr, "  ! "+n)
+		}
+		startNotice = joinNotes(startNotice, n)
 	}
 	if *agents >= 0 {
 		cfg.MaxSubagents = min(*agents, 8)

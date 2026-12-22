@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"net"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/sandbox"
 	"github.com/sirxsniper/kyro-harness/internal/signin"
 )
 
@@ -373,6 +375,7 @@ func (m *model) cmdConfig() tea.Cmd {
 			{"Permission rules", fmt.Sprintf("%d yours · %d this project", rules, prn), "rules"},
 			{"Trusted folders", fmt.Sprintf("%d", len(config.TrustedFolders())), "trusted"},
 			{"Disaster block in Bypass mode", map[bool]string{true: "off (dangerous)", false: "on"}[s.AllowDisasters], "disasters"},
+			{"Sandbox", sandboxText(s), "sandbox"},
 		}},
 	}
 	var items []pickItem
@@ -695,8 +698,60 @@ func (m *model) configItem(key string) tea.Cmd {
 			return tea.Batch(m.save(), m.say("Disaster block: "+map[bool]string{true: "off", false: "on"}[s.AllowDisasters]+" (applies from the next start).", map[bool]string{true: "warn", false: "ok"}[s.AllowDisasters]), m.back())
 		}}
 		m.pick.markCurrent(func(it pickItem) bool { return it.Value == s.AllowDisasters })
+	case "sandbox":
+		_, can := sandbox.Status(s.SandboxOn())
+		m.pick = &picker{title: "Have the system hold the commands Kyro runs to the project?", items: []pickItem{
+			{"Off", "the permission checks alone judge commands", "off"},
+			{"On", "commands write only to the project, temp folders and build caches", "on"},
+			{"Extra folders", cmp.Or(strings.Join(s.SandboxWrite, ", "), "none: more folders commands may write to"), "folders"},
+		}, note: can, wrap: true, onPick: func(it pickItem) tea.Cmd {
+			if it.Value == "folders" {
+				m.input = m.sandboxFolders()
+				return nil
+			}
+			s.Sandbox = it.Value.(string)
+			kind := "ok"
+			if s.SandboxOn() && !sandbox.Check().Works {
+				kind = "warn"
+			}
+			_, line := sandbox.Status(s.SandboxOn())
+			return tea.Batch(m.save(), m.say(strings.TrimSuffix(capitalise(line), ".")+" (applies from the next start).", kind), m.back())
+		}}
+		m.pick.markCurrent(func(it pickItem) bool { return it.Value == map[bool]string{true: "on", false: "off"}[s.SandboxOn()] })
 	}
 	return nil
+}
+
+// sandboxText is the Sandbox row's value.
+func sandboxText(s *config.Settings) string {
+	switch {
+	case !s.SandboxOn():
+		return "off"
+	case !sandbox.Check().Works:
+		return "on, but nothing is enforced on this computer"
+	case len(s.SandboxWrite) > 0:
+		return "on · " + plural(len(s.SandboxWrite), "extra folder")
+	}
+	return "on"
+}
+
+// sandboxFolders asks for the folders sandboxed commands may write to
+// beside the usual ones.
+func (m *model) sandboxFolders() *inputState {
+	s := m.o.Settings
+	return &inputState{label: "Extra folders for the sandbox",
+		hint: "Whole paths (~ is your home folder), with commas between them. Kyro's own files and ssh keys stay shut. Leave empty for none.",
+		text: drawableLine(strings.Join(s.SandboxWrite, ", ")),
+		onSubmit: func(v string) tea.Cmd {
+			s.SandboxWrite = nil
+			for _, f := range strings.Split(v, ",") {
+				if f = strings.TrimSpace(f); f != "" {
+					s.SandboxWrite = append(s.SandboxWrite, f)
+				}
+			}
+			msg := "Extra folders for the sandbox: " + cmp.Or(strings.Join(s.SandboxWrite, ", "), "none")
+			return tea.Batch(m.save(), m.say(msg+" (applies from the next start).", "ok"), m.back())
+		}}
 }
 
 // themePicker lists the built-in themes and the user's own; the chosen one

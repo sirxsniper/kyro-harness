@@ -220,6 +220,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		cmd.Dir = env.Root
 		cmd.Env = commandEnv(ScratchDir(env), nil, c, "CI=1")
 		setProcGroup(cmd)
+		env.Sandbox.Wrap(cmd)
 		var buf bytes.Buffer
 		cmd.Stdout = &capped{w: &buf, max: 2 << 20}
 		cmd.Stderr = cmd.Stdout
@@ -250,7 +251,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			if timedOut {
 				took = "(stopped after " + Took(VerifyLimit) + ": timeout)"
 			}
-			fmt.Fprintf(&out, "FAIL  %s  %s\n%s\n\n", checkLine(wfNow, c), took, failOutput(env, buf.String(), 6000))
+			fmt.Fprintf(&out, "FAIL  %s  %s\n%s\n%s\n", checkLine(wfNow, c), took, failOutput(env, buf.String(), 6000), sandboxNote(env, buf.String(), env.Root, false))
 			if vctx.Err() == nil { // a check stopped with the call did not fail
 				failedWhat = append(failedWhat, "`"+firstLine(c, 120)+"` failed")
 			}
