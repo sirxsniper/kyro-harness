@@ -206,7 +206,7 @@ func TestStoppedFinalChecksKeepTheWorkflow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	r := Verify{}.Run(ctx, env, map[string]any{})
-	if !r.IsError || r.Display == FinalChecksFailedDisplay || !strings.Contains(r.Content, "nothing failed and nothing counts as verified. The workflow stays in its final checks") {
+	if !r.IsError || r.Display == FinalChecksFailedDisplay || strings.Contains(r.Content, "FAIL") || !strings.Contains(r.Content, "nothing failed and nothing counts as verified. The workflow stays in its final checks") {
 		t.Fatalf("%+v", r)
 	}
 	if _, wf := env.State.Snapshot(); wf.Phase != "final_checks" || wf.Stopped != "" || !wf.PhaseEnd["final_checks"].IsZero() {
@@ -216,8 +216,13 @@ func TestStoppedFinalChecksKeepTheWorkflow(t *testing.T) {
 		t.Fatalf("the goal goes on: %+v", g)
 	}
 	env.State.Workflow.Checks = []string{"exit 3", "sleep 3"}
-	ctx, cancel = context.WithTimeout(context.Background(), 300*time.Millisecond)
+	ctx, cancel = context.WithCancel(context.Background())
 	defer cancel()
+	env.Progress = func(s string) {
+		if strings.Contains(s, "sleep 3") { // the stop comes as the second one starts
+			cancel()
+		}
+	}
 	if r := (Verify{}).Run(ctx, env, map[string]any{}); r.Display != FinalChecksFailedDisplay {
 		t.Fatalf("a check failed before the stop: %+v", r)
 	}

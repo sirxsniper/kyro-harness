@@ -230,7 +230,7 @@ func wholeChecks(out string) string {
 		start := len(res)
 		for start > 0 {
 			p := res[start-1]
-			if ind != "" && !strings.HasPrefix(p, ind) || ind == "" && (strings.HasPrefix(p, "FAIL  ") || reCheckCut.MatchString(p)) {
+			if ind != "" && !strings.HasPrefix(p, ind) || ind == "" && (strings.HasPrefix(p, "FAIL  ") || strings.HasPrefix(p, "STOPPED  ") || reCheckCut.MatchString(p)) {
 				break
 			}
 			start--

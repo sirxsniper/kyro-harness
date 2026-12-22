@@ -19,7 +19,7 @@ func tookTexts() map[string]bool {
 
 // The screen reads verify's result by the prefix of each line: "PASS  "
 // for a check that passed, "FAIL  " for one that failed with its output
-// under it, and "STOPPED  " for one stopped for the user. Each ends with
+// under it, and "STOPPED  " for one stopped with the call. Each ends with
 // its time in brackets, as Took writes it.
 func TestVerifyLinePrefixes(t *testing.T) {
 	times := tookTexts()

@@ -3,9 +3,10 @@ package signin
 import (
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 // While another Kyro Code puts a refreshed sign-in in place, Windows lets
@@ -16,20 +17,22 @@ func TestASignInBeingReplacedIsReadAfterIt(t *testing.T) {
 	if err := writeFile(path, &Stored{Access: "a", Refresh: "r"}); err != nil {
 		t.Fatal(err)
 	}
-	name, err := syscall.UTF16PtrFromString(path)
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := syscall.CreateFile(name, syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, 0, 0)
-	if err != nil {
+	defer f.Close()
+	// A lock on its content stands for that moment: Windows refuses the read
+	// then too.
+	if err := windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1<<20, 0, new(windows.Overlapped)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.ReadFile(path); err == nil {
-		t.Fatal("this test needs a file nobody else can open")
+		t.Fatal("this test needs a file nobody else can read")
 	}
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		syscall.CloseHandle(h)
+		f.Close()
 	}()
 	if st, err := readFile(path); err != nil || st == nil || st.Access != "a" {
 		t.Fatalf("read %+v, %v", st, err)
