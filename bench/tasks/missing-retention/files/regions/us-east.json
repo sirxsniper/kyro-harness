@@ -1,0 +1,10 @@
+{
+  "name": "us-east",
+  "city": "Ashburn",
+  "country": "US",
+  "bucket_prefix": "vault-use",
+  "capacity_gb": 200000,
+  "copy_to": "us-east",
+  "retention_days": 90,
+  "open": true
+}

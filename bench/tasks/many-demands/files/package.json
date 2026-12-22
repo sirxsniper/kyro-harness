@@ -1,0 +1,11 @@
+{
+  "name": "tally",
+  "version": "3.1.0",
+  "private": true,
+  "bin": {
+    "tally": "tally.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

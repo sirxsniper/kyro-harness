@@ -1,0 +1,10 @@
+{
+  "name": "eu-west",
+  "city": "Dublin",
+  "country": "IE",
+  "bucket_prefix": "vault-euw",
+  "capacity_gb": 80000,
+  "copy_to": "eu-central",
+  "retention_days": 30,
+  "open": true
+}

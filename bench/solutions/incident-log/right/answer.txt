@@ -1,0 +1,1 @@
+Since commit 7d02f1e prices-2 did not give its database connections back.

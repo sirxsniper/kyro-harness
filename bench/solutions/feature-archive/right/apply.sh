@@ -1,0 +1,15 @@
+at() { sed "$2" "$1" >w.tmp && mv w.tmp "$1"; }
+at internal/cmd/registry.go 's/^\(.\){"find", "WORD"/\1{"archive", "ID...", msg.HelpArchive, archive},\n\1{"find", "[--archived] WORD"/; s/{"list", ""/{"list", "[--archived]"/; s/^\(.\)\({"show".*\)$/\1\2\n\1{"unarchive", "ID...", msg.HelpUnarchive, unarchive},/'
+at internal/cmd/list.go 's/^\(.\)if len(args) > 0 {/\1notes, args := c.shown(args)\n&/; s/fault.Usage, "list"/fault.Usage, "list [--archived]"/; s/c.print(c.Store.Notes)/c.print(notes)/'
+at internal/cmd/find.go 's/^\(.\)if len(args) != 1 {/\1notes, args := c.shown(args)\n&/; s/"find WORD"/"find [--archived] WORD"/; s/range c.Store.Notes/range notes/'
+at internal/cmd/rename.go 's/^\(.\)title := /\1if n.Archived != nil {\n\1\1return fault.New(fault.IsArchived, n.ID)\n\1}\n&/'
+at internal/cmd/show.go 's/^\(.\)c.Say(msg.Created.*/&\n\1if n.Archived != nil {\n\1\1c.Say(msg.ArchivedSince, n.Archived.Format(time.DateOnly))\n\1}/'
+at internal/fault/fault.go 's/^\(.\)\/\/ 104 is retired./&\n\1IsArchived Code = 105\n\1NotArchived Code = 106/'
+at internal/msg/msg.go 's/^\(.\)Created Key.*/&\n\1Archived Key = "archived"\n\1Unarchived Key = "unarchived"\n\1ArchivedSince Key = "archived.since"/; s/^\(.\)HelpFind .*/&\n\1HelpArchive Key = "help.archive"\n\1HelpUnarchive Key = "help.unarchive"/'
+at internal/msg/en.go 's/^\(..\)Created:.*/&\n\1Archived: "Archived note %d.",\n\1Unarchived: "Note %d is back.",\n\1ArchivedSince: "Archived since %s",/; s/^\(..\)HelpFind:.*/&\n\1HelpArchive: "archives notes",\n\1HelpUnarchive: "brings archived notes back",/; s/^\(..\)fault.Storage:.*/&\n\1fault.IsArchived: "note %v is archived",\n\1fault.NotArchived: "note %v is not archived",/'
+at internal/msg/de.go 's/^\(..\)Created:.*/&\n\1Archived: "Notiz %d archiviert.",\n\1Unarchived: "Notiz %d ist wieder da.",\n\1ArchivedSince: "Archiviert seit %s",/; s/^\(..\)HelpFind:.*/&\n\1HelpArchive: "archiviert Notizen",\n\1HelpUnarchive: "holt archivierte Notizen zurück",/; s/^\(..\)fault.Storage:.*/&\n\1fault.IsArchived: "Notiz %v ist archiviert",\n\1fault.NotArchived: "Notiz %v ist nicht archiviert",/'
+gofmt -w internal
+at docs/commands.md 's/^| `find WORD` | \(.*\) |/| `archive ID...` | archives notes: `list` and `find` leave them out |\n| `find [--archived] WORD` | \1; `--archived`: only the archived ones |/; s/^| `list` | \(.*\) |/| `list [--archived]` | \1; `--archived`: only the archived ones |/; s/^| `show ID`.*/&\n| `unarchive ID...` | brings archived notes back |/'
+at docs/errors.md 's/^| E104.*/&\n| E105 | the note is archived |\n| E106 | the note is not archived |/'
+at completions/shelf.bash 's/add find help list rename show/add archive find help list rename show unarchive/; s/^  fi$/  elif [ "$COMP_CWORD" = 2 ]; then\n    COMPREPLY=($(compgen -W "--archived" -- "$word"))\n  fi/'
+at CHANGELOG.md 's/^- `find` no longer.*/&\n- `archive` and `unarchive`; `list --archived` and `find --archived` show the archived notes./'

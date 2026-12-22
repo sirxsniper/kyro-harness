@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "units": "metric",
+  "recipes": [
+    {
+      "name": "Pancakes",
+      "minutes": 30,
+      "tags": "quick, sweet",
+      "ingredients": [
+        {"amount": "200", "unit": "g", "what": "flour"},
+        {"amount": "3", "unit": "", "what": "eggs"},
+        {"amount": "1/2", "unit": "l", "what": "milk"},
+        {"amount": "", "unit": "", "what": "salt"}
+      ]
+    }
+  ]
+}

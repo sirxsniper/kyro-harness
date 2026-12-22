@@ -1,0 +1,1 @@
+People who type fast sometimes find an older version of their note after a reload, although the status said "saved". docs/autosave.md says what autosave promises, and the code does not keep all of it. Make it keep every point, and add tests that would have found the lost text.

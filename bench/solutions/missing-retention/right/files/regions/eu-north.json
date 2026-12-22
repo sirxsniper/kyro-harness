@@ -1,0 +1,10 @@
+{
+  "name": "eu-north",
+  "city": "Stockholm",
+  "country": "SE",
+  "bucket_prefix": "vault-eun",
+  "capacity_gb": 40000,
+  "copy_to": "eu-central",
+  "retention_days": null,
+  "open": false
+}

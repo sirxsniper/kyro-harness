@@ -1,0 +1,3 @@
+new: refuse countries the carrier does not serve
+fix: the longest side counts, whichever it is
+new: parcels.conf can change the limits

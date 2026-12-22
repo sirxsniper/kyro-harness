@@ -1,0 +1,1 @@
+visit.html: the nav has no link to booking.html

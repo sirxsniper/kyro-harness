@@ -1,0 +1,1 @@
+table_gen.go is not what tools/gentable writes

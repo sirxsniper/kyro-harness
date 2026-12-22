@@ -3,6 +3,7 @@ package bench
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,7 +14,9 @@ import (
 // TaskResult is what one task run measured.
 type TaskResult struct {
 	Name     string `json:"name"`
+	Set      string `json:"set,omitempty"` // basic or hard; none in results from before there were sets
 	Category string `json:"category"`
+	Run      int    `json:"run,omitempty"` // which run of the task this is, when each ran more than once
 	Mode     string `json:"mode"`
 	Pass     bool   `json:"pass"`
 
@@ -56,6 +59,14 @@ type TaskResult struct {
 // Tokens is prompt plus completion tokens.
 func (r TaskResult) Tokens() int { return r.PromptTokens + r.CompletionTokens }
 
+// SetName is the task's set.
+func (r TaskResult) SetName() string {
+	if r.Set == "" {
+		return SetBasic
+	}
+	return r.Set
+}
+
 // RunResult is one whole bench run.
 type RunResult struct {
 	Version  string       `json:"version"`
@@ -66,11 +77,13 @@ type RunResult struct {
 	Started  time.Time    `json:"started"`
 	WallMS   int64        `json:"wall_ms"`
 	Parallel int          `json:"parallel"`
+	Repeat   int          `json:"repeat,omitempty"` // runs of each task, when more than one
 	Tasks    []TaskResult `json:"tasks"`
 	Totals   Totals       `json:"totals"`
 }
 
-// Totals add up a run.
+// Totals add up a run. Tasks counts runs of tasks: three for one that ran
+// three times.
 type Totals struct {
 	Tasks            int     `json:"tasks"`
 	Passed           int     `json:"passed"`
@@ -140,12 +153,20 @@ type Category struct {
 
 // ByCategory groups results by category, sorted by name.
 func ByCategory(rs []TaskResult) []Category {
+	return groupBy(rs, func(r TaskResult) string { return r.Category })
+}
+
+// BySet groups results by set, sorted by name.
+func BySet(rs []TaskResult) []Category { return groupBy(rs, TaskResult.SetName) }
+
+func groupBy(rs []TaskResult, key func(TaskResult) string) []Category {
 	m := map[string]*Category{}
 	for _, r := range rs {
-		c := m[r.Category]
+		k := key(r)
+		c := m[k]
 		if c == nil {
-			c = &Category{Name: r.Category}
-			m[r.Category] = c
+			c = &Category{Name: k}
+			m[k] = c
 		}
 		c.Tasks++
 		if r.Pass {
@@ -157,6 +178,48 @@ func ByCategory(rs []TaskResult) []Category {
 		out = append(out, *c)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// TaskRuns is one task with all its runs in a result.
+type TaskRuns struct {
+	Name   string
+	Runs   []TaskResult
+	Passed int
+}
+
+// Rate is the share of the runs that passed.
+func (t TaskRuns) Rate() float64 { return float64(t.Passed) / float64(max(len(t.Runs), 1)) }
+
+// Score is the pass rate in words: "2 of 3".
+func (t TaskRuns) Score() string { return fmt.Sprintf("%d of %d", t.Passed, len(t.Runs)) }
+
+// mean is the mean of a figure over the runs.
+func (t TaskRuns) mean(f func(TaskResult) int64) int64 {
+	var sum int64
+	for _, r := range t.Runs {
+		sum += f(r)
+	}
+	n := int64(max(len(t.Runs), 1))
+	return (sum + n/2) / n
+}
+
+// ByTask groups the results of each task, in the order the tasks first come.
+func ByTask(rs []TaskResult) []TaskRuns {
+	var out []TaskRuns
+	at := map[string]int{}
+	for _, r := range rs {
+		i, ok := at[r.Name]
+		if !ok {
+			i = len(out)
+			at[r.Name] = i
+			out = append(out, TaskRuns{Name: r.Name})
+		}
+		out[i].Runs = append(out[i].Runs, r)
+		if r.Pass {
+			out[i].Passed++
+		}
+	}
 	return out
 }
 
@@ -227,22 +290,65 @@ func Previous(dir, path string) string {
 	return prev
 }
 
+// CompareWithPrevious sets the result in path against the newest earlier one
+// in its folder that shares a task with it, so a run of the hard set is not
+// put beside one of the basic set. It is nil when there is none.
+func CompareWithPrevious(dir, path string, now *RunResult) *Comparison {
+	for p := Previous(dir, path); p != ""; p = Previous(dir, p) {
+		before, err := Load(p)
+		if err != nil {
+			continue
+		}
+		if c := Compare(before, now, p); c.Common > 0 {
+			return c
+		}
+	}
+	return nil
+}
+
 // Comparison sets a run against an earlier one. Rates, time and tokens are
 // worked out over the tasks both runs have, so running a few tasks is not
-// compared with a full run.
+// compared with a full run. A task that ran more than once counts as much as
+// one that ran once: with its pass rate, and the time and tokens of one run.
 type Comparison struct {
-	Previous   string   `json:"previous"`
-	Common     int      `json:"common"`
-	PassBefore float64  `json:"pass_before"`
-	PassNow    float64  `json:"pass_now"`
-	MSBefore   int64    `json:"ms_before"`
-	MSNow      int64    `json:"ms_now"`
-	TokBefore  int      `json:"tokens_before"`
-	TokNow     int      `json:"tokens_now"`
-	NewFails   []string `json:"new_fails,omitempty"`
-	NewPasses  []string `json:"new_passes,omitempty"`
-	Added      []string `json:"added,omitempty"`   // tasks the earlier run did not have
-	Removed    []string `json:"removed,omitempty"` // tasks this run did not have
+	Previous   string  `json:"previous"`
+	Before     string  `json:"before,omitempty"` // what the earlier run was: model and version
+	Now        string  `json:"now,omitempty"`
+	Common     int     `json:"common"`
+	RunsBefore int     `json:"runs_before"` // runs of the shared tasks
+	RunsNow    int     `json:"runs_now"`
+	PassBefore float64 `json:"pass_before"`
+	PassNow    float64 `json:"pass_now"`
+	MSBefore   int64   `json:"ms_before"`
+	MSNow      int64   `json:"ms_now"`
+	TokBefore  int     `json:"tokens_before"`
+	TokNow     int     `json:"tokens_now"`
+
+	Sets []SetRates `json:"sets,omitempty"` // the pass rates by set, when the shared tasks are of more than one
+
+	NewFails  []string `json:"new_fails,omitempty"`  // tasks that pass less often
+	NewPasses []string `json:"new_passes,omitempty"` // tasks that pass more often
+	Added     []string `json:"added,omitempty"`      // tasks the earlier run did not have
+	Removed   []string `json:"removed,omitempty"`    // tasks this run did not have
+}
+
+// SetRates are the pass rates of one set's shared tasks.
+type SetRates struct {
+	Name   string  `json:"name"`
+	Common int     `json:"common"`
+	Before float64 `json:"before"`
+	Now    float64 `json:"now"`
+}
+
+// ByChance is how far apart the two pass rates can be when nothing changed:
+// two standard errors, for this many runs at the pass rate of both together.
+func (c *Comparison) ByChance() float64 {
+	if c.RunsBefore == 0 || c.RunsNow == 0 {
+		return 0
+	}
+	b, n := float64(c.RunsBefore), float64(c.RunsNow)
+	p := (c.PassBefore*b + c.PassNow*n) / (b + n)
+	return 2 * math.Sqrt(p*(1-p)*(1/b+1/n))
 }
 
 // Dropped reports whether the pass rate went down.
@@ -252,46 +358,87 @@ func (c *Comparison) Dropped() bool {
 
 // Compare sets now against before.
 func Compare(before, now *RunResult, beforeName string) *Comparison {
-	c := &Comparison{Previous: beforeName}
-	old := map[string]TaskResult{}
-	for _, r := range before.Tasks {
-		old[r.Name] = r
+	c := &Comparison{Previous: beforeName, Before: before.what(), Now: now.what()}
+	old := map[string]TaskRuns{}
+	for _, t := range ByTask(before.Tasks) {
+		old[t.Name] = t
 	}
 	cur := map[string]bool{}
-	passB, passN := 0, 0
-	for _, r := range now.Tasks {
-		cur[r.Name] = true
-		o, ok := old[r.Name]
+	sets := map[string]*SetRates{}
+	ms := func(r TaskResult) int64 { return r.WallMS }
+	tok := func(r TaskResult) int64 { return int64(r.Tokens()) }
+	for _, t := range ByTask(now.Tasks) {
+		cur[t.Name] = true
+		o, ok := old[t.Name]
 		if !ok {
-			c.Added = append(c.Added, r.Name)
+			c.Added = append(c.Added, t.Name)
 			continue
 		}
 		c.Common++
-		if o.Pass {
-			passB++
+		c.RunsBefore += len(o.Runs)
+		c.RunsNow += len(t.Runs)
+		c.PassBefore += o.Rate()
+		c.PassNow += t.Rate()
+		name := t.Name
+		if len(o.Runs) > 1 || len(t.Runs) > 1 {
+			name += fmt.Sprintf(" (%s, now %s)", o.Score(), t.Score())
 		}
-		if r.Pass {
-			passN++
+		switch d := t.Rate() - o.Rate(); {
+		case d < -1e-9:
+			c.NewFails = append(c.NewFails, name)
+		case d > 1e-9:
+			c.NewPasses = append(c.NewPasses, name)
 		}
-		switch {
-		case o.Pass && !r.Pass:
-			c.NewFails = append(c.NewFails, r.Name)
-		case !o.Pass && r.Pass:
-			c.NewPasses = append(c.NewPasses, r.Name)
+		c.MSBefore += o.mean(ms)
+		c.MSNow += t.mean(ms)
+		c.TokBefore += int(o.mean(tok))
+		c.TokNow += int(t.mean(tok))
+
+		k := t.Runs[0].SetName()
+		s := sets[k]
+		if s == nil {
+			s = &SetRates{Name: k}
+			sets[k] = s
 		}
-		c.MSBefore += o.WallMS
-		c.MSNow += r.WallMS
-		c.TokBefore += o.Tokens()
-		c.TokNow += r.Tokens()
+		s.Common++
+		s.Before += o.Rate()
+		s.Now += t.Rate()
 	}
-	for _, r := range before.Tasks {
-		if !cur[r.Name] {
-			c.Removed = append(c.Removed, r.Name)
+	for _, t := range ByTask(before.Tasks) {
+		if !cur[t.Name] {
+			c.Removed = append(c.Removed, t.Name)
 		}
 	}
 	if c.Common > 0 {
-		c.PassBefore = float64(passB) / float64(c.Common)
-		c.PassNow = float64(passN) / float64(c.Common)
+		c.PassBefore /= float64(c.Common)
+		c.PassNow /= float64(c.Common)
+	}
+	if len(sets) > 1 {
+		for _, s := range sets {
+			s.Before /= float64(s.Common)
+			s.Now /= float64(s.Common)
+			c.Sets = append(c.Sets, *s)
+		}
+		sort.Slice(c.Sets, func(i, j int) bool { return c.Sets[i].Name < c.Sets[j].Name })
 	}
 	return c
+}
+
+// what names a run beside another: the model and version, and what else sets
+// it apart.
+func (r *RunResult) what() string {
+	s := fmt.Sprintf("`%s`, Kyro %s", r.Model, r.Version)
+	if r.Effort != "" {
+		s += ", effort " + r.Effort
+	}
+	if r.Guidance == "off" {
+		s += ", guidance off"
+	}
+	if r.Codemode {
+		s += ", codemode on"
+	}
+	if r.Repeat > 1 {
+		s += fmt.Sprintf(", %d runs of each task", r.Repeat)
+	}
+	return s
 }

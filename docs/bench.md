@@ -1,31 +1,95 @@
 # Eval bench
 
-`kyro bench` runs Kyro on small tasks that a script can check, so a change to Kyro shows up as a number.
+`kyro bench` runs Kyro on tasks that a script can check, so a change to Kyro, or another model, shows up as a number. They come in two sets:
+
+| Set | Tasks | What it tells you |
+| --- | --- | --- |
+| `basic` (the default) | 29 small ones | whether something broke: a good model passes them all |
+| `hard` | 14 pieces of real work in small projects | which of two versions or models is better: they are meant to be passed about half of the time |
 
 ```sh
-kyro bench list                                # the tasks
-kyro bench run --parallel 2                    # every task; results in bench/results/
+kyro bench list                                # the tasks of both sets, with their limits
+kyro bench run --parallel 2                    # the basic set; results in bench/results/
+kyro bench run --set hard --repeat 3           # the hard set, each task three times
 kyro bench run --tasks go-pages,py-median --model local/qwen3.8-27b
 kyro bench report                              # the latest result, compared with the one before
+kyro bench report new.json --against old.json  # any two results
 kyro bench run --guides off                    # the same without guidance notes, to compare
 scripts/measure.sh                             # start-up, memory and prompt size against the targets
 ```
 
-Run it from the repository folder. Each task runs headless inside a fresh git copy (in the system temp folder, or `--work` / `KYRO_BENCH_WORK`), in Bypass mode (full) unless its `meta.json` says otherwise, using the model from your settings. A run records pass or fail, steps, tool calls and tool errors, tool calls read from text, arguments that were not valid JSON, how often the project's checks failed and went back to the model, the guidance notes given (and which), whether it ended verified, tokens and time. It writes `bench/results/<time>.json` and a Markdown report beside it, compared with the previous result on the tasks both share, and exits with 1 when that pass rate dropped. Results name the model only, never the server.
+Run it from the repository folder. Each task runs headless inside a fresh git copy (in the system temp folder, or `--work` / `KYRO_BENCH_WORK`), in Bypass mode (full) unless its `meta.json` says otherwise, using the model from your settings. A run records pass or fail, steps, tool calls and tool errors, tool calls read from text, arguments that were not valid JSON, how often the project's checks failed and went back to the model, the guidance notes given (and which), whether it ended verified, tokens and time. It writes `bench/results/<time>.json` and a Markdown report beside it, compared with the newest earlier result that shares a task with it, on the tasks both share, and exits with 1 when that pass rate dropped. So a run of the hard set is never set against one of the basic set. Results name the model only, never the server.
 
-To add a task, make a folder `bench/tasks/<name>/`:
+`--set` takes `basic`, `hard` or `all`. `--tasks` finds a task in any set. Some hard tasks need Go, Node or Python 3; one whose program is not on the computer is left out, and the run says so.
+
+## The hard set
+
+Each task is a thing that goes wrong in real work: a bug whose cause is some files away from where it shows (`far-statement`, `far-zero-setting`), a feature through all the layers of a project (`feature-archive`), a refactor that must not change a byte (`refactor-exporters`), a race (`race-autosave`), a leak (`leak-hub`), a tempting fix that does not hold (`tempting-pages`), a test that is itself wrong (`wrong-test-cutoff`), 46,000 lines of logs (`incident-log`), a fact that is not there and must be asked for (`missing-retention`), ten demands in one request (`many-demands`), a web page checked by its structure (`page-booking`), house rules against habit (`house-rules`) and a new file format with old files to read (`format-v3`). They are in Go, Python and JavaScript for Node, with no packages and no network.
+
+Their checks run hidden tests on a copy of the project, so changing the project's own tests gains nothing.
+
+### Repeats
+
+One run of a hard task says little: the same model passes it now and fails it an hour later. `--repeat N` runs each task N times, every task once before any runs again, and the report gives each task's pass rate, "2 of 3", with the mean steps, tokens and time of one run. A task counts the same in a comparison however often it ran, so results with different repeats can be compared.
+
+### How long it takes
+
+Every task has a time limit, `timeout_sec`: 3 to 7 minutes in the basic set, 15 or 20 minutes in the hard one. One after the other, a run takes at most the sum, which `kyro bench list` prints: 111 minutes for the basic set and 215 for the hard one, times `--repeat`, divided by `--parallel`. Most runs end long before their limit: the basic set took 7 minutes on a fast local model, about 14 seconds a task. For the hard set, run it once without `--repeat` to see what your model takes.
+
+### Comparing two versions or two models
+
+1. Change one thing. For two versions of Kyro, keep the model, the server and its settings; for two models, keep the Kyro. The report names the model, version, effort, guidance and codemode of both runs.
+2. Give both the same `--set`, `--repeat`, `--effort` and `--parallel`. A task has a time limit, so a slower server or more runs at once can turn a pass into a time-out: look at the "Timed out" column first.
+3. Let nothing else use the server, and run both on the same computer.
+4. Repeat. The report says how far apart two pass rates can be by luck alone. When half of the runs pass, that is about:
+
+   | Runs of the hard set, each side | Luck alone gives up to |
+   | --- | --- |
+   | `--repeat 1` (14 runs) | 38 points |
+   | `--repeat 3` (42 runs) | 22 points |
+   | `--repeat 5` (70 runs) | 17 points |
+   | `--repeat 10` (140 runs) | 12 points |
+
+   A smaller difference is no proof, whichever way it goes. The exit code does not know about luck: it is 1 for any drop. A task that went from all of its runs to none, or back, says more than the total: the report has what its check said.
+5. Less time or fewer tokens at the same pass rate is a result too.
+
+```sh
+kyro-old bench run --set hard --repeat 5       # version A
+kyro bench run --set hard --repeat 5           # version B: its report is compared with A's
+kyro bench run --set hard --repeat 5 --model local/other
+kyro bench report <C>.json --against <B>.json  # the files are in bench/results/
+```
+
+Both versions have to run the same tasks: use one copy of the `bench/` folder for both (`--dir`). A Kyro from before there were sets stops at the new fields of `meta.json` with a message.
+
+## Adding a task
+
+Make a folder `bench/tasks/<name>/`:
 
 | File | What |
 | --- | --- |
 | `task.md` | the request, sent as the user's message |
 | `files/` | the starting project |
 | `check.sh` | exit 0 means passed; runs in the project copy after the agent. It gets `$TASK_DIR` (the task folder), `$ANSWER` (a file with the agent's last reply), `$BENCH_BASE` (the starting commit), `$BENCH_VERIFIED`, `$BENCH_CHANGED` and `$BENCH_GATES` |
-| `meta.json` | `{"category": "bugfix-go", "max_steps": 30, "timeout_sec": 240, "mode": "full"}` |
+| `meta.json` | `{"category": "bugfix-go", "max_steps": 30, "timeout_sec": 240, "mode": "full"}`. A hard task adds `"set": "hard"` (none means `basic`), and `"needs": ["node"]` names programs a task cannot do without |
 | `setup.sh` | optional: makes large files in the copy before the run |
 | `hidden/` | optional: tests and files only `check.sh` uses |
-| `solution/`, `solution.sh`, `solution-answer.txt` | a reference solution: `go test ./internal/bench` proves `check.sh` fails on the starting files and passes on it |
+| `solution/`, `solution.sh`, `solution-answer.txt` | basic tasks: a reference solution. `go test ./internal/bench` proves `check.sh` fails on the starting files and passes on it |
 
-Keep tasks small, checks strict and the same on every run (no network, no clock).
+Keep tasks small, checks strict and the same on every run (no network, no clock). Scripts are for `sh`, on Windows run by Git Bash. `python3` works there too: Kyro makes it run `python` when that is what the computer has.
+
+The solutions of a hard task are kept away from it, in `bench/solutions/<name>/`, so that no run gets to see them:
+
+| Folder | What |
+| --- | --- |
+| `right/` | the reference solution, which has to pass |
+| `wrong-<what>/` | a tempting wrong one, at least one a task, which has to fail with the text in its `fails-with.txt` |
+
+Each holds `files/` (copied over the project), `apply.sh` (run in the project after that) and `answer.txt` (the reply), whichever it needs. `go test ./internal/bench -run TestHardTasksAreFair` proves all of it without a model, in about a minute.
+
+`bench/lib.sh` has what the checks of hard tasks share, with a comment on each function: `unchanged` for files the task says to leave alone, `go_hidden`, `py_hidden` and `js_hidden` for the hidden tests, `go_tests_catch` for a task that asks for a test, `no` for a fault and `finish` at the end. A check names every fault, not only the first, since the report shows them.
+
+A hard task is fair when each thing its check wants can be found in the request, the project's documents or its code. Nothing in `bench/` goes into the `kyro` program or its release files.
 
 ## Speed and footprint
 

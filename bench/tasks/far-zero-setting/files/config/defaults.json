@@ -1,0 +1,12 @@
+{
+  "name": "",
+  "currency": "EUR",
+  "day_rate": 30,
+  "night_rate": null,
+  "night_hours": {"from": 22, "to": 6},
+  "standing_charge": 450,
+  "credits": [{"text": "Loyalty", "cents": 500}],
+  "tax_percent": 20,
+  "show_readings": true,
+  "note": "Questions? Call 0123 456 789."
+}

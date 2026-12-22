@@ -1,0 +1,1 @@
+On 14 May some customers could not order for a while. The logs of that day are in logs/. Find out what happened and write `incident.json`, as docs/incidents.md describes it; docs/logging.md explains the logs. Change nothing else. In your reply, explain in a few sentences what went wrong and how you know.

@@ -1,0 +1,8 @@
+{
+  "category": "refactor",
+  "set": "hard",
+  "needs": ["python3"],
+  "max_steps": 80,
+  "timeout_sec": 900,
+  "mode": "full"
+}

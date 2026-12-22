@@ -1,0 +1,11 @@
+{
+  "menus": [
+    { "name": "Lake menu", "cents": 3850, "groups": true, "vegetarian": false, "courses": ["pike soup", "whitefish with potatoes", "apple cake"] },
+    { "name": "Little lunch", "cents": 1690, "groups": false, "vegetarian": true, "courses": ["leaf salad", "cheese dumplings"] },
+    { "name": "Garden menu", "cents": 3200, "groups": true, "vegetarian": true, "courses": ["beetroot & walnut salad", "mushroom strudel", "plum sorbet"] },
+    { "name": "Hunter's menu", "cents": 4405, "groups": true, "vegetarian": false, "courses": ["chestnut soup", "venison stew", "pear & nut tart"] },
+    { "name": "Chef's table", "cents": 8900, "groups": false, "vegetarian": false, "courses": ["seven surprises"] },
+    { "name": "Children's menu", "cents": 1250, "groups": true, "vegetarian": true, "courses": ["pancake soup", "noodles with cheese", "ice cream"] },
+    { "name": "Winter menu", "cents": 4100, "groups": true, "vegetarian": false, "courses": ["smoked trout", "roast duck", "baked apple"] }
+  ]
+}

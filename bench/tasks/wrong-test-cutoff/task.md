@@ -1,0 +1,1 @@
+Two tests of the `orders` package have failed since yesterday's changes. docs/delivery.md is what was agreed with the warehouse and the shops, and it is up to date. Get to a state where the code, the tests and that agreement say the same, with no test lost or made weaker. In your reply say for each of the two failures what was wrong.
