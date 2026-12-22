@@ -176,14 +176,25 @@ func (s *Store) Git(ctx context.Context, args ...string) *exec.Cmd {
 func (s *Store) CopyIndex(to string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	b, err := os.ReadFile(filepath.Join(s.dir, "index"))
+	from := filepath.Join(s.dir, "index")
+	st, err := os.Stat(from)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(to, b, 0o600)
+	b, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(to, b, 0o600); err != nil {
+		return err
+	}
+	// Git reads a file again when it is no older than the index. A copy with
+	// a time of its own would hide an edit of the same size made in the
+	// second of the snapshot.
+	return os.Chtimes(to, st.ModTime(), st.ModTime())
 }
 
 // Objects is the folder the store keeps its contents in.

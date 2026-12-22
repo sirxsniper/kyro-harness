@@ -6,7 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestTakeAndRestore(t *testing.T) {
@@ -185,5 +187,51 @@ func TestTakeAndRestoreInAGitWorktree(t *testing.T) {
 	}
 	if got := git("-C", root, "status", "--porcelain"); got != "" {
 		t.Errorf("git sees changes in the worktree: %s", got)
+	}
+}
+
+// An edit of the same size in the second of the snapshot: git finds it only
+// because the index is no younger than the file, so a copy has to keep that.
+func TestCopyIndexKeepsItsTime(t *testing.T) {
+	root, dir := t.TempDir(), filepath.Join(t.TempDir(), "snap")
+	s := Open(root, dir)
+	if !s.Available() {
+		t.Skip("git not installed")
+	}
+	file, then := filepath.Join(root, "a.txt"), time.Now().Add(-time.Minute).Truncate(time.Second)
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(file, then, then); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Linux also has the time of the last change of any kind, which cannot
+	// be set: git is told to go by the other one, as on Windows.
+	if _, err := s.git("config", "core.trustctime", "false"); err != nil {
+		t.Fatal(err)
+	}
+	write("1\n")
+	was := s.Tree()
+	if err := os.Chtimes(filepath.Join(dir, "index"), then, then); err != nil {
+		t.Fatal(err)
+	}
+	write("2\n")
+	index := filepath.Join(t.TempDir(), "index")
+	if err := s.CopyIndex(index); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "-A", "."}, {"write-tree"}} {
+		cmd := s.Git(context.Background(), args...)
+		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(args, err)
+		}
+		if args[0] == "write-tree" && strings.TrimSpace(string(out)) == was {
+			t.Fatal("the copy does not see the edit")
+		}
 	}
 }
