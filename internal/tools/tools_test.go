@@ -580,7 +580,7 @@ func TestAdvanceNamingTheCurrentPhase(t *testing.T) {
 // grace, says so, and nothing counts as verified.
 func TestVerifyStopsForTheUser(t *testing.T) {
 	old := VerifyGrace
-	VerifyGrace = 100 * time.Millisecond
+	VerifyGrace = 2 * time.Second // the first check ends within it, on a slow machine too
 	defer func() { VerifyGrace = old }()
 	env := newEnv(t)
 	env.Checks = []string{"true"}
