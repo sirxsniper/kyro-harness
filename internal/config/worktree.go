@@ -86,7 +86,7 @@ func worktreeRecord(project, name string) string {
 
 func readWorktree(project, name string) (Worktree, error) {
 	var w Worktree
-	b, err := os.ReadFile(worktreeRecord(project, name))
+	b, err := ReadShared(worktreeRecord(project, name))
 	if err != nil {
 		return w, err
 	}

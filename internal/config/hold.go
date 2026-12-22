@@ -25,7 +25,7 @@ func HeldVersion() string { return readHold().Version }
 
 func readHold() Hold {
 	var h Hold
-	if b, err := readShared(holdFile()); err == nil && json.Unmarshal(b, &h) != nil {
+	if b, err := ReadShared(holdFile()); err == nil && json.Unmarshal(b, &h) != nil {
 		h = Hold{}
 	}
 	return h

@@ -18,7 +18,7 @@ func trustPath() string { return Path("trusted.json") }
 
 func loadTrust() map[string]string {
 	m := map[string]string{}
-	if b, err := readShared(trustPath()); err == nil {
+	if b, err := ReadShared(trustPath()); err == nil {
 		json.Unmarshal(b, &m)
 	}
 	return m

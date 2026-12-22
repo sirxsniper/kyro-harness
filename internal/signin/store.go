@@ -91,7 +91,7 @@ func lockPath(path string) string { return strings.TrimSuffix(path, ".json") + "
 
 // readFile reads a sign-in; none (nil, nil) when there is no file.
 func readFile(path string) (*Stored, error) {
-	b, err := os.ReadFile(path)
+	b, err := config.ReadShared(path) // another Kyro may be putting it in place
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

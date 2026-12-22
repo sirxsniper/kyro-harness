@@ -175,7 +175,7 @@ func fileKeys() map[string]string {
 // readKeys reads keys.json; no file is no key.
 func readKeys() (map[string]string, error) {
 	m := map[string]string{}
-	b, err := readShared(keysFile())
+	b, err := ReadShared(keysFile())
 	if errors.Is(err, os.ErrNotExist) {
 		return m, nil
 	}
@@ -253,9 +253,9 @@ func retryShared(f func() error) error {
 	return err
 }
 
-// readShared reads a file another Kyro may be putting in place just now:
+// ReadShared reads a file another Kyro may be putting in place just now:
 // on Windows it cannot be opened in that moment, so it is tried again.
-func readShared(path string) (b []byte, err error) {
+func ReadShared(path string) (b []byte, err error) {
 	err = retryShared(func() (err error) {
 		b, err = os.ReadFile(path)
 		return err

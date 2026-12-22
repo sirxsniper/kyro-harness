@@ -278,7 +278,7 @@ func Exists() bool {
 // Load reads the user settings and applies defaults.
 func Load() (*Settings, error) {
 	s := &Settings{}
-	b, err := readShared(SettingsPath())
+	b, err := ReadShared(SettingsPath())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -522,7 +522,7 @@ func (s *Settings) TakeExtensions(fresh *Settings) {
 // readFields reads settings.json setting by setting; a missing file has none.
 func readFields(path string) (map[string]json.RawMessage, error) {
 	m := map[string]json.RawMessage{}
-	b, err := readShared(path)
+	b, err := ReadShared(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return m, nil
 	}
@@ -606,7 +606,7 @@ var projectFiles = []string{"settings.json", "settings.local.json"}
 // file gives false and no error; one that cannot be read or is not valid
 // JSON gives an error that names it.
 func readProjectFile(root, name string, v any) (bool, error) {
-	b, err := os.ReadFile(filepath.Join(root, ".kyro", name))
+	b, err := ReadShared(filepath.Join(root, ".kyro", name))
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -700,7 +700,7 @@ func AddProjectAllow(root, pattern string) error {
 func RemoveProjectRule(root, pattern string) error {
 	for _, f := range []string{"settings.local.json", "settings.json"} {
 		path := filepath.Join(root, ".kyro", f)
-		b, err := os.ReadFile(path)
+		b, err := ReadShared(path)
 		if err != nil {
 			continue
 		}
