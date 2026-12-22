@@ -47,6 +47,7 @@ func (m *model) keyBox(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		if m.running {
 			if m.stopping {
+				m.left = &Left{}
 				return m, tea.Quit
 			}
 			return m, m.stop()
@@ -624,6 +625,7 @@ const quitGuard = 3 * time.Second
 func (m *model) quitOrWarn(key string) tea.Cmd {
 	what, n := m.workRunning()
 	if what == "" || key == m.quitWarnKey && time.Since(m.quitWarnAt) < quitGuard {
+		m.left = &Left{}
 		return tea.Quit
 	}
 	m.quitWarnKey, m.quitWarnAt = key, time.Now()

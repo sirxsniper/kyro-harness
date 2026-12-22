@@ -126,6 +126,31 @@ func TestGrepFallbackFollowsIgnoreFiles(t *testing.T) {
 	}
 }
 
+// In a git worktree .git is a file: the repository's info/exclude counts
+// there too, and the file itself is not one of the project's.
+func TestGrepFallbackInAGitWorktree(t *testing.T) {
+	top := t.TempDir()
+	proj, tree := filepath.Join(top, "proj"), filepath.Join(top, "tree")
+	for _, gitdir := range []string{filepath.ToSlash(proj) + "/.git/worktrees/tree", "../proj/.git/worktrees/tree"} {
+		writeFiles(t, top, map[string]string{
+			"proj/.git/info/exclude":             "excluded.txt\n",
+			"proj/.git/worktrees/tree/commondir": "../..\n",
+			"tree/.git":                          "gitdir: " + gitdir + "\n",
+			"tree/excluded.txt":                  "secret\n",
+			"tree/main.go":                       "// secret\n",
+		})
+		if got, want := grepFiles(t, tree, ""), []string{"main.go"}; !slices.Equal(got, want) {
+			t.Errorf("gitdir %s: got %q, want %q", gitdir, got, want)
+		}
+		if ig := newIgnorer(tree); !ig.ignored(filepath.Join(tree, ".git"), false) {
+			t.Errorf("gitdir %s: the .git file counts as a file of the project", gitdir)
+		}
+	}
+	if got := commonGit(proj); got != filepath.Join(proj, ".git") {
+		t.Errorf("the repository itself: %s", got)
+	}
+}
+
 func TestIgnorePatterns(t *testing.T) {
 	cases := []struct {
 		pattern, path string

@@ -24,6 +24,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/remote"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
+	"github.com/sirxsniper/kyro-harness/internal/worktree"
 )
 
 // ModelChoice is one model offered by /model.
@@ -75,6 +76,7 @@ type Options struct {
 	NewSession      func() error             // start writing to a new session log
 	Reload          func() (Reloaded, error) // load skills, plugins, commands, servers and notes again
 	SaveMode        func(m permission.Mode)
+	Left            func(Left) // the user left the screen (nil: nobody asks)
 	SaveAgents      func(n int)
 	TestServer      func(ctx context.Context, kind, baseURL, key string) ([]provider.ModelInfo, error)
 	Web             tools.Web // the web, for the tests /bench runs (nil: none)
@@ -88,13 +90,16 @@ type Options struct {
 	OnTrust     func() (TrustResult, error) // loads the folder's files once trusted
 	NeedsModel  bool                        // no server set up yet: open the connect step
 	StartNotice string                      // e.g. why the saved server could not be reached
-	Locals      []LocalServer               // servers found on this computer
-	Reconnect   func() (agent.Model, error) // try the saved model again
-	Connect     func() (agent.Model, error) // connect the saved model in the background at start
-	ConnectName string                      // the server being connected, for the header
-	Helpers     func(agent.Model)           // connect the vision and subagent models, after the main one
-	Resumed     bool                        // the last session was reopened
-	OpenResume  bool                        // open the session picker at start (--resume)
+	// WorktreeNote says which git worktree kyro -w opened and what is not in
+	// it ("" without one).
+	WorktreeNote string
+	Locals       []LocalServer               // servers found on this computer
+	Reconnect    func() (agent.Model, error) // try the saved model again
+	Connect      func() (agent.Model, error) // connect the saved model in the background at start
+	ConnectName  string                      // the server being connected, for the header
+	Helpers      func(agent.Model)           // connect the vision and subagent models, after the main one
+	Resumed      bool                        // the last session was reopened
+	OpenResume   bool                        // open the session picker at start (--resume)
 	// AgentsFlag: kyro --agents set the subagents for this session, which
 	// the Kyro console's number overrides (the screen says so once).
 	AgentsFlag bool
@@ -276,6 +281,11 @@ type model struct {
 	// Quitting while work runs
 	quitWarnKey string    // the key that was told work is running
 	quitWarnAt  time.Time // and when
+	left        *Left     // the user left the screen, and how (nil: Kyro ended it)
+
+	// The worktree of Kyro's the session works in, read once (worktreeOf)
+	tree     *worktree.Tree
+	treeRead bool
 
 	// The piece of work since the person last wrote, for the alert at its end
 	workStart time.Time       // when they sent the message it began with
@@ -759,6 +769,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// faint line, as when it is turned on.
 				m.bp.toastAt = m.bp.clock()
 				cmds = append(cmds, m.emit(faintLine("Bypass on")))
+			}
+			if m.o.WorktreeNote != "" {
+				cmds = append(cmds, m.say(m.o.WorktreeNote, "info"))
 			}
 			if m.o.StartNotice != "" {
 				cmds = append(cmds, m.say(m.o.StartNotice, "warn"))

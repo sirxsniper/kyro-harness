@@ -145,6 +145,9 @@ func Run(b *Bridge, o Options) error {
 		// The terminal gets a line to find the session again, in both
 		// layouts.
 		fmt.Println(goodbye(m))
+		if o.Left != nil && m.left != nil && !stopAsked.Load() {
+			o.Left(*m.left)
+		}
 	}
 	return err
 }

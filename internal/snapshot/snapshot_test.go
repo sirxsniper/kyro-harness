@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -141,5 +142,48 @@ func TestLookingAtAStore(t *testing.T) {
 	}
 	if out, err := v.Git(context.Background(), "cat-file", "-p", tree+":a.txt").Output(); err != nil || string(out) != "two\n" {
 		t.Fatalf("%q %v", out, err)
+	}
+}
+
+// A session in a git worktree: .git is a file there, which a snapshot
+// leaves alone, and the repository it names is not touched.
+func TestTakeAndRestoreInAGitWorktree(t *testing.T) {
+	top := t.TempDir()
+	proj, root := filepath.Join(top, "proj"), filepath.Join(top, "tree")
+	git := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", proj, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	os.Mkdir(proj, 0o755)
+	os.WriteFile(filepath.Join(proj, "a.txt"), []byte("one"), 0o644)
+	git("init", "-q")
+	git("add", ".")
+	git("commit", "-q", "-m", "one")
+	git("worktree", "add", "-q", "-b", "side", root)
+	link, err := os.ReadFile(filepath.Join(root, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Open(root, filepath.Join(t.TempDir(), "snap"))
+	id, err := s.Take(context.Background(), "turn 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("two"), 0o644)
+	os.WriteFile(filepath.Join(root, "new.txt"), []byte("new"), 0o644)
+	if _, removed, err := s.Restore(id); err != nil || removed != 1 {
+		t.Fatalf("restore: removed=%d err=%v", removed, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(b) != "one" {
+		t.Errorf("a.txt = %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, ".git")); string(b) != string(link) {
+		t.Errorf("the .git file changed: %q, was %q", b, link)
+	}
+	if got := git("-C", root, "status", "--porcelain"); got != "" {
+		t.Errorf("git sees changes in the worktree: %s", got)
 	}
 }

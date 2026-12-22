@@ -311,7 +311,7 @@ func (m *model) remoteNote(note string) string {
 
 // commandsOffPage are the commands a page never runs: what acts only on
 // the terminal, quitting, and remote control itself.
-var commandsOffPage = map[string]bool{"copy": true, "terminal-setup": true, "exit": true, "quit": true, "remote-control": true, "rc": true, "hotkeys": true, "keys": true}
+var commandsOffPage = map[string]bool{"copy": true, "terminal-setup": true, "exit": true, "quit": true, "remote-control": true, "rc": true, "hotkeys": true, "keys": true, "worktree": true, "worktrees": true}
 
 // rcRun runs a page's command as /name args typed with Enter.
 func (m *model) rcRun(c rcCmdMsg, res *rcResult) tea.Cmd {

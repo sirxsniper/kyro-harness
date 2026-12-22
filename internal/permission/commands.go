@@ -636,6 +636,8 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 			// remove it with its keys and sessions, or change its sign-ins.
 			if verbIn(args, "", "update", "uninstall", "login", "logout") || changesOwn(args) {
 				r.cat = CatKyro
+			} else if first(args) == "worktree" {
+				r.cat = worktreeVerb(args[1:])
 			}
 		case "crontab":
 			if !anyArg(args, "-l") {
@@ -816,6 +818,28 @@ func changesOwn(args []arg) bool {
 		return !a.known || !contains([]string{"list", "ls", "doctor", "test", "help"}, a.val)
 	}
 	return false
+}
+
+// worktreeVerb judges kyro worktree as the git commands it stands for:
+// remove deletes a folder and its branch, with --lose-work also what is
+// nowhere else, and merge writes in the project's own folder, which a
+// worktree's session is not in.
+func worktreeVerb(args []arg) Category {
+	if len(args) == 0 {
+		return CatShell
+	}
+	switch v := args[0]; {
+	case !v.known, contains([]string{"remove", "rm"}, v.val) && !allKnown(args):
+		return CatDiscard
+	case v.val == "remove" || v.val == "rm":
+		if anyArg(args, "--lose-work") {
+			return CatDiscard
+		}
+		return CatDelete
+	case v.val == "merge":
+		return CatSystem
+	}
+	return CatShell
 }
 
 // launched judges the words of a program Kyro has no model for, or of a

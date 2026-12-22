@@ -103,6 +103,8 @@ its QR code and the session id:
 - It needs the Kyro account sign-in and a chosen model, and never loads a
   model. A folder not trusted yet is asked about in the terminal, or
   trusted with `--trust`.
+- `-w <name>` runs it in a git worktree of its own ([worktrees.md](worktrees.md));
+  the page shows that folder and branch.
 - Words after the options are the first message. `--output json` prints
   one JSON object.
 - Already running for that conversation: it shows the address and starts
@@ -187,7 +189,7 @@ you about.
   its tools if the task needs it, under the same permission checks.
 - **Run a slash command** from the menu, with completion of its words.
   What only the terminal can do is left out: `/copy`, `/terminal-setup`,
-  `/hotkeys`, `/exit` and `/remote-control` itself.
+  `/hotkeys`, `/worktree`, `/exit` and `/remote-control` itself.
 - **Change a setting**: the model, the mode (Shift+Tab steps it), the
   reasoning level, Ultracode and the filter where the model has them, how
   many subagents run at once, and the subagent and vision models. The

@@ -65,7 +65,7 @@ func main() {
 			exit(cmd())
 		}
 	}
-	exit(run())
+	exit(afterScreen(run()))
 }
 
 // subcommand returns the kyro command called name, or false when name is
@@ -88,6 +88,8 @@ func subcommand(name string, args []string) (func() error, bool) {
 		return runSessions, true
 	case "diff":
 		return func() error { return runDiff(args) }, true
+	case "worktree", "worktrees":
+		return func() error { return runWorktree(args) }, true
 	case "uninstall":
 		return func() error { return runUninstall(args) }, true
 	case "bench":
@@ -120,8 +122,14 @@ type startFlags struct {
 	// resumeName is the conversation --resume names (--resume X); with
 	// resume alone set, the picker opens.
 	resumeName string
-	agents     int
-	goalTurns  int // -1: the setting
+	// worktree: -w, a session in a git worktree of its own, called
+	// worktreeName ("" for a name of Kyro's). copyOf is the conversation of
+	// the project it goes on from in a copy.
+	worktree             bool
+	worktreeName, copyOf string
+
+	agents    int
+	goalTurns int // -1: the setting
 	// rc: kyro --rc (--remote-control), a session with remote control on,
 	// in the background unless foreground (--fg).
 	rc, foreground, bypass, newConv bool
@@ -180,6 +188,8 @@ func parseFlags(args []string) (*startFlags, error) {
 	fs.BoolVar(&f.cont, "c", false, "reopen the last session")
 	fs.BoolVar(&f.trust, "trust", false, "trust this folder without asking (headless)")
 	fs.Var(resumeValue{f}, "resume", "pick an earlier session to reopen, or name one")
+	fs.Var(worktreeValue{f}, "w", "a session in a git worktree of its own")
+	fs.Var(worktreeValue{f}, "worktree", "a session in a git worktree of its own")
 	fs.StringVar(&f.dir, "C", "", "start in this folder")
 	fs.StringVar(&f.dir, "dir", "", "start in this folder")
 	fs.BoolVar(&f.rc, "rc", false, "a session with remote control on, in the background")
@@ -203,7 +213,13 @@ func parseFlags(args []string) (*startFlags, error) {
 	killTimeout := -1
 	fs.BoolVar(&kill, "kill", false, "end every other Kyro Code process")
 	fs.IntVar(&killTimeout, "timeout", -1, "with --kill: seconds to wait before ending by force")
-	if err := fs.Parse(args); err != nil {
+	err := fs.Parse(args)
+	named := false // -w's name is the word after it
+	for err == nil && f.worktree && worktreeWord(args, fs.Args()) {
+		named, f.worktreeName, args = true, fs.Arg(0), fs.Args()[1:]
+		err = fs.Parse(args)
+	}
+	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			f.command = func() error { usage(); return nil }
 			return f, nil
@@ -211,6 +227,12 @@ func parseFlags(args []string) (*startFlags, error) {
 		return nil, fmt.Errorf("%v (kyro help lists the options)", err)
 	}
 	switch {
+	case kill && f.worktree:
+		return nil, errors.New("--kill goes alone (with --timeout <s>): leave out -w.")
+	case named && f.prompt == "" && fs.NArg() > 1:
+		if _, ok := subcommand(fs.Arg(0), nil); !ok { // a command says its own
+			return nil, fmt.Errorf("the word after -w is the worktree's name (%s). Put the first message in quotes: kyro -w %s %q", f.worktreeName, f.worktreeName, strings.Join(fs.Args(), " "))
+		}
 	case kill && fs.NArg() > 0:
 		return nil, fmt.Errorf("kyro --kill takes no words (only --timeout <s>): %q. To give Kyro Code a first message, put it in quotes: kyro %q", strings.Join(fs.Args(), " "), strings.Join(fs.Args(), " "))
 	case kill && (f.rc || f.prompt != "" || f.rpc):
@@ -270,6 +292,9 @@ func checkStartFlags(f *startFlags) error {
 		case ok && m != permission.Full:
 			return fmt.Errorf("--bypass and --mode %s say different things: give one.", strings.ToLower(f.mode))
 		}
+	}
+	if err := checkWorktreeFlags(f); err != nil {
+		return err
 	}
 	if !f.rc {
 		if f.foreground {
@@ -405,6 +430,9 @@ Usage:
   kyro sessions           list the sessions in this folder
   kyro diff [turn|session|uncommitted]  what the latest session changed, as a patch
                           (turn, its latest one, is the default; uncommitted is git's)
+  kyro -w, --worktree [name]  start in a git worktree of its own, on a new branch, so two
+                          sessions can work on one project (the same name goes back into it)
+  kyro worktree list|merge|remove  those worktrees, and their work back into the project
   kyro --rc [--bypass] ["task"]  a session with remote control on, in the background
                           (goes on with the folder's last remote conversation, in the same chat;
                           --new, --continue or --resume <n|id|name> picks another; --fg stays here)
@@ -447,6 +475,24 @@ func run() (err error) {
 	}
 	if f.command != nil {
 		return f.command()
+	}
+	// kyro -w: into the worktree first, so the rest finds the session's
+	// folder there. A start that fails leaves no new one behind.
+	begun, worktreeWords := false, ""
+	if f.worktree {
+		words, undo, werr := enterWorktree(f)
+		defer func() {
+			if err != nil && !begun {
+				undo()
+			}
+		}()
+		if werr != nil {
+			return werr
+		}
+		worktreeWords = words
+		if f.prompt != "" || f.rpc || f.rc {
+			fmt.Fprintln(os.Stderr, "  · "+words)
+		}
 	}
 	// kyro --rc: the session runs in the background; this process settles
 	// everything it may ask, starts it and gives the terminal back.
@@ -559,7 +605,8 @@ func run() (err error) {
 	config.MoveProjectData(root) // Windows: from the slug of the case it was first typed in
 	config.EnsureFiles()         // Kyro's own files, made once
 	slug := config.ProjectSlug(root)
-	memDir := config.Path("memory", slug)
+	// A worktree of Kyro's has the memory of its project.
+	memDir := config.Path("memory", config.ProjectSlug(config.ProjectFolder(root)))
 	var memory []string // read again by every load, /reload too
 	shell := tools.DefaultShell()
 	tools.ProbePlatform(shell) // found while the rest loads; the first prompt waits for it
@@ -580,7 +627,7 @@ func run() (err error) {
 		if config.IsTrusted(root) {
 			notesName, notes, userNotes = agent.ProjectNotes(root, config.Path("KYRO.md"))
 			parents = agent.ParentNotes(root)
-			rules = config.ProjectRules(root)
+			rules = config.WorktreeRules(root, config.ProjectRules(root))
 			var perr error
 			projServers, projHooks, perr = config.ProjectExtensions(root)
 			if perr != nil { // the same files hold the rules: one notice says it
@@ -675,6 +722,7 @@ func run() (err error) {
 			}
 			return err
 		}
+		copyOf = f.copyOf
 	case *cont:
 		o, err := openLast(sessDir)
 		if err != nil {
@@ -728,6 +776,15 @@ func run() (err error) {
 	os.Unsetenv("KYRO_BG_JOB")
 	reg, _ := bg.Register(entry, version.Version)
 	defer reg.Close()
+	begun = true
+	if headless {
+		// Nobody is asked what becomes of its worktree: it stays.
+		defer func() {
+			if w := keptWords(root); w != "" {
+				fmt.Fprintln(os.Stderr, "  · "+w)
+			}
+		}()
+	}
 	if rcHeadless && f.bgChild != "" {
 		// A start that fails from here says why in the entry too.
 		defer func() {
@@ -836,7 +893,7 @@ func run() (err error) {
 		FullWindow: s.Screen != "classic",
 		Agent:      a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
 		NotesName: notesName, MemoryCount: len(memory), MemDir: memDir, MCPCount: 1, Ext: ex, FirstMessage: f.first,
-		Untrusted: !trusted, NeedsModel: needsModel, Locals: locals, Resumed: resumed != nil, StartNotice: startNotice,
+		Untrusted: !trusted, NeedsModel: needsModel, Locals: locals, Resumed: resumed != nil, StartNotice: startNotice, WorktreeNote: worktreeWords,
 		OpenResume: *resume && f.resumeName == "", UpdateCheck: updateCheck(newUpdater(s)), AgentsFlag: *agents >= 0,
 		Registry: reg,
 		OnTrust: func() (tui.TrustResult, error) {
@@ -941,6 +998,12 @@ func run() (err error) {
 			s.Save()
 		},
 		SaveMode: func(m permission.Mode) { saveMode(s, m) },
+		Left: func(w tui.Left) {
+			left = &leaving{root: root}
+			if w.Worktree {
+				left.next = nextArgs(f, w, a, s, cur.Path)
+			}
+		},
 	}
 	if rcHeadless {
 		return runHeadlessRemote(bridge, opts, f, runID, plan)
