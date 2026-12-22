@@ -133,6 +133,9 @@ func goodbye(m *model) string {
 	}
 	sep := sDim.Render(" · ")
 	cmds := "kyro -c" + sDim.Render(" continues") + sep + "kyro --resume" + sDim.Render(" for others")
+	if t, ok := m.worktreeOf(); ok {
+		cmds = "kyro -w " + t.Name + " -c" + sDim.Render(" continues")
+	}
 	line := func(title string, stats []string) string {
 		s := sAccent.Render("Kyro")
 		if title != "" {

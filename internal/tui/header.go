@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -134,6 +135,12 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 			where += sDim.Render(" · " + n)
 		case left >= 8:
 			where += sDim.Render(" · " + cutTo(n, left, "…"))
+		}
+	}
+	// What the folder is a worktree of, only in room nothing else wants.
+	if t, ok := m.worktreeOf(); ok && m.a.Host() == nil {
+		if of := " · worktree of " + filepath.Base(t.From); cellWidth(where+of) <= room-lead {
+			where += sDim.Render(of)
 		}
 	}
 	row, says := m.modelRow(room - lead)

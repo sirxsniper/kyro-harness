@@ -37,8 +37,18 @@ func pathKey(p string) string {
 	return p
 }
 
-// IsTrusted reports whether root, or a folder above it, is trusted.
+// IsTrusted reports whether root, or a folder above it, is trusted. A
+// worktree Kyro made is trusted while the project folder it stands for is;
+// no other worktree shares its project's trust.
 func IsTrusted(root string) bool {
+	if trustedPath(root) {
+		return true
+	}
+	w, sub, ok := WorktreeAt(root)
+	return ok && trustedPath(w.Origin(sub))
+}
+
+func trustedPath(root string) bool {
 	keys := map[string]bool{}
 	for k := range loadTrust() {
 		keys[pathKey(k)] = true

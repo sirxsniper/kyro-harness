@@ -195,6 +195,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/rewind` | Goes back to before an earlier message: files, conversation, or both, and can keep a short note of what was tried. See [docs/rewind.md](docs/rewind.md). |
 | `/resume` | Opens an earlier session. Type to search sessions by name and by what was said; `ctrl+r` renames one, `ctrl+d` deletes one. |
 | `/fork` | Starts a new session from an earlier message (or a copy of all of this one) to try another way; this session stays as it is. |
+| `/worktree` | A session in a git worktree of its own, so two sessions can work on one project: `/worktree new [name]`, `list`, `merge`, `remove`. See [docs/worktrees.md](docs/worktrees.md). |
 | `/name` | Names this session, for `/resume`. |
 | `/host` | `/host user@host[:/path]` (or `kyro --host`) has the file tools and shell commands work on that machine over ssh, with diffs, permission checks and a backup of every file changed; `/host off` comes back. See [docs/host.md](docs/host.md). |
 | `/copy` | Copies the last reply to the clipboard (over SSH too). |
@@ -478,6 +479,8 @@ changelog/
 | `kyro --continue`, `-c` | Reopens the last session here, with its conversation on screen. |
 | `kyro --resume` | Picks an earlier session from a list. |
 | `kyro --resume <n\|id\|name>` | Opens that conversation (`kyro sessions` lists them, with their numbers and ids). |
+| `kyro -w [name]`, `--worktree [name]` | Starts in a git worktree of its own on a new branch `kyro/<name>`, or goes back into it, so two sessions can work on one project. At the end Kyro asks whether to keep, merge or remove it. See [docs/worktrees.md](docs/worktrees.md). |
+| `kyro worktree list\|merge\|remove` | Those worktrees from the shell. |
 | `kyro --rc`, `kyro --remote-control` | Starts a session with remote control on, in the background, and gives the terminal back: it prints the page's address, a QR code and the session id. It goes on with the conversation remote control last ran in this folder, so it comes back in the same chat on the console; `--new` starts a fresh one, `--continue` the newest here, `--resume <n, id or name>` a given one. Needs the Kyro account sign-in and a chosen model; it never loads a model. |
 | `kyro --rc --bypass "task"` | The same in Bypass, starting on that task. `--mode ask\|auto\|bypass` as for any start. |
 | `kyro --rc --fg` | The same session in the terminal instead of the background (for services and containers); Ctrl+C ends it. |
@@ -523,6 +526,7 @@ changelog/
 | `~/.kyro/keybindings.json` | Your own keys (`/hotkeys`). |
 | `~/.kyro/keys.json` | API keys, where there is no system key store (Windows, or Linux without `secret-tool`); readable only by you. |
 | `~/.kyro/trusted.json`, `~/.kyro/approvals/` | Trusted folders and approved plans. |
+| `~/.kyro-worktrees/`, `~/.kyro/worktrees/` | The worktrees of `kyro -w`, and Kyro's notes on them. |
 | `~/.kyro/run/` | Background sessions: one file each while they run, their logs, and the folder's last remote conversation. Every other Kyro Code from v0.1.69 on (screens, `-p`, `--rpc`) is listed in `run/procs/`. |
 | `.kyro/plans/`, `.kyro/checks/` | The plans /plan writes, and the check scripts their builds wrote. |
 | `.kyro/bench/`, `~/.kyro/bench/` | Your own `/bench` tests, one Markdown file each. `~/.kyro/bench/` also keeps every run's folder in `runs/` (with its `report.html` and the pictures of its page), its session logs in `logs/`, and `history.jsonl`, a line a run with its score and yours, for the comparison with earlier runs. |

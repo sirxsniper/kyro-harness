@@ -527,12 +527,35 @@ func newIgnorer(root string) *ignorer {
 	return ig
 }
 
+// commonGit is the .git folder of the repository dir is the top of. In a git
+// worktree .git is a file that names the worktree's own part of it
+// ("gitdir: <path>"), and commondir in there leads to the shared one.
+func commonGit(dir string) string {
+	dotGit := filepath.Join(dir, ".git")
+	b, err := os.ReadFile(dotGit)
+	own, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir:")
+	if err != nil || !ok {
+		return dotGit
+	}
+	if own = filepath.FromSlash(strings.TrimSpace(own)); !filepath.IsAbs(own) {
+		own = filepath.Join(dir, own)
+	}
+	if b, err = os.ReadFile(filepath.Join(own, "commondir")); err != nil {
+		return own // a submodule's: it has everything itself
+	}
+	common := filepath.FromSlash(strings.TrimSpace(string(b)))
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(own, common)
+	}
+	return common
+}
+
 // load reads a folder's ignore files; top is the git repository's own
 // folder, whose .git/info/exclude counts too.
 func (ig *ignorer) load(dir string, top bool) ignoreList {
 	var names []string
 	if top {
-		names = append(names, filepath.Join(".git", "info", "exclude"))
+		names = append(names, filepath.Join(commonGit(dir), "info", "exclude"))
 	}
 	if ig.git {
 		names = append(names, ".gitignore")
@@ -540,7 +563,10 @@ func (ig *ignorer) load(dir string, top bool) ignoreList {
 	names = append(names, ".ignore", ".rgignore")
 	l := ignoreList{dir: dir}
 	for _, n := range names {
-		if b, err := os.ReadFile(filepath.Join(dir, n)); err == nil {
+		if !filepath.IsAbs(n) {
+			n = filepath.Join(dir, n)
+		}
+		if b, err := os.ReadFile(n); err == nil {
 			l.rules = append(l.rules, parseIgnore(string(b))...)
 		}
 	}
@@ -560,10 +586,14 @@ func (ig *ignorer) enter(dir string) {
 }
 
 // ignored reports whether the ignore files leave p out; the last rule that
-// matches decides.
+// matches decides. .git never counts as a file of the project, a worktree's
+// or submodule's .git file no more than the folder.
 func (ig *ignorer) ignored(p string, isDir bool) bool {
 	if ig == nil {
 		return false
+	}
+	if ig.git && filepath.Base(p) == ".git" {
+		return true
 	}
 	out := false
 	for _, l := range ig.chains[filepath.Dir(p)] {
