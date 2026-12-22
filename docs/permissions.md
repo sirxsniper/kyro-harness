@@ -52,3 +52,5 @@ A ⚑ before the call's icon marks the row, so risky calls stand out down the le
 ## Always
 
 Disasters such as `rm -rf /` or wiping a disk are blocked in every mode (in Bypass, /settings can turn the block off). With git installed, every turn is snapshotted, so `/undo` and `/rewind` work in every mode.
+
+The sandbox, when you turn it on, comes after these checks and changes none of their answers: see [sandbox.md](sandbox.md). A command that asks to run outside it is asked every time, with no "don't ask again", and refused in Bypass and headless runs.

@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/sirxsniper/kyro-harness/internal/sandbox"
 )
 
 // Kinds of background work.
@@ -666,7 +668,11 @@ type JobStart struct {
 	Owner               string // "" for the main agent, else the subagent's role
 	OwnerID             string // the one subagent that starts it ("" for the main agent)
 	Secrets             *Secrets
-	Env                 []string // more of the environment, on top of what every command gets
+	Sandbox             *sandbox.Box // holds it to the folders it may write to (nil: none)
+	// Explain reads the end of a failed job's output and gives a line for
+	// its log, "" for none (nil: never).
+	Explain func(output string) string
+	Env     []string // more of the environment, on top of what every command gets
 }
 
 // StartJob is StartShell for a job described in full.
@@ -690,6 +696,7 @@ func (b *Background) StartJob(j JobStart) (BackgroundItem, error) {
 	// writing to the log after the shell has gone.
 	cmd.Stdout, cmd.Stderr = lf, lf
 	setProcGroup(cmd)
+	j.Sandbox.Wrap(cmd)
 	var nulBefore map[string]bool
 	if windowsBash(shell) {
 		nulBefore = nulFiles(dir, j.Root)
@@ -709,13 +716,18 @@ func (b *Background) StartJob(j JobStart) (BackgroundItem, error) {
 	b.tell(snap, fmt.Sprintf("Started background job %d (%s)", snap.ID, firstLine(snap.Label, 60)))
 	go func() {
 		err := cmd.Wait()
-		lf.Close()
-		if nulBefore != nil {
-			removeNewNulFiles(dir, nulBefore, dir, j.Root)
-		}
 		exit := -1
 		if cmd.ProcessState != nil {
 			exit = cmd.ProcessState.ExitCode()
+		}
+		if exit != 0 && j.Explain != nil {
+			if said := j.Explain(strings.Join(lastLines(lf.Name(), 200, 64<<10), "\n")); said != "" {
+				lf.WriteString("\n" + said)
+			}
+		}
+		lf.Close()
+		if nulBefore != nil {
+			removeNewNulFiles(dir, nulBefore, dir, j.Root)
 		}
 		state := fmt.Sprintf("exited %d", exit)
 		if exit < 0 && err != nil {

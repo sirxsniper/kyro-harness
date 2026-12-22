@@ -245,7 +245,8 @@ func (a *Agent) AddNote(text string) {
 // model and without asking for permission.
 func (a *Agent) Shell(ctx context.Context, command string) tools.Result {
 	env := *a.env
-	env.Tree = nil // what the user changes does not make Kyro's own work unverified
+	env.Tree = nil    // what the user changes does not make Kyro's own work unverified
+	env.Sandbox = nil // the user's own command, not the model's
 	res := tools.RunShell{}.Run(ctx, &env, map[string]any{"command": command})
 	a.cfg.Log.Event("user_shell", map[string]any{"command": command, "error": res.IsError})
 	return res

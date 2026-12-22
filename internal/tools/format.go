@@ -113,8 +113,12 @@ func formatFile(ctx context.Context, env *Env, path string) (name string, change
 	cmd.Dir = env.Root
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
+	env.Sandbox.Wrap(cmd)
 	if err := cmd.Run(); err != nil {
 		msg, _ := Cap(strings.TrimSpace(out.String()), 600)
+		if note := sandboxNote(env, out.String(), env.Root, false); note != "" {
+			msg += "\n" + strings.TrimSpace(note)
+		}
 		return name, false, fmt.Errorf("%s did not format it: %v %s", name, err, msg)
 	}
 	after, _ := os.ReadFile(path)

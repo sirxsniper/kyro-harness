@@ -39,7 +39,20 @@ jobs:
           fi
       - name: go vet
         run: go vet ./...
+      - name: Sandbox as Ubuntu comes
+        # With these variables a sandbox that does not work fails the tests
+        # instead of skipping them. -v shows the Landlock version found.
+        env:
+          KYRO_TEST_NEED_LANDLOCK: "1"
+        run: go test -count=1 -v ./internal/sandbox
+      - name: Allow programs a mount view of their own
+        # Ubuntu's AppArmor refuses it to ordinary programs; the tests below
+        # need it for what the sandbox shuts inside an open folder.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: Tests
+        env:
+          KYRO_TEST_NEED_LANDLOCK: "1"
+          KYRO_TEST_NEED_MOUNTS: "1"
         run: go test -count=1 ./...
       - name: Windows build
         run: GOOS=windows GOARCH=amd64 go build ./...
@@ -66,3 +79,19 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: go test -count=1 ./...
+
+  macos:
+    name: macOS, the sandbox only
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Sandbox
+        env:
+          KYRO_TEST_NEED_SEATBELT: "1"
+        run: go test -count=1 -v ./internal/sandbox

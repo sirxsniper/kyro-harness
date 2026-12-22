@@ -96,7 +96,10 @@ const (
 	// folder that holds them: asked every time, in every mode, Bypass
 	// included, as a change to Kyro's own files is.
 	CatKyroSecret Category = "kyro-secret"
-	CatOther      Category = "other"
+	// CatUnboxed is a command that asks to run outside the sandbox: asked
+	// every time, and refused where no one is asked (Bypass).
+	CatUnboxed Category = "unboxed"
+	CatOther   Category = "other"
 )
 
 // Reason strings shown to the user.
@@ -124,6 +127,7 @@ const (
 	reasonKyroGone  = "would delete one of Kyro's own files: Kyro never deletes them"
 	reasonSecretUse = "uses a password or key you typed into the chat: asked every time"
 	reasonKyroRead  = "reads Kyro's own sign-ins or keys: asked every time"
+	reasonUnboxed   = "runs outside the sandbox: asked every time"
 )
 
 func reasonFor(c Category) string {
@@ -154,6 +158,8 @@ func reasonFor(c Category) string {
 		return reasonSecretUse
 	case CatKyroSecret:
 		return reasonKyroRead
+	case CatUnboxed:
+		return reasonUnboxed
 	case CatSecrets:
 		return reasonSecrets
 	case CatUnclear:
@@ -353,6 +359,9 @@ type Checker struct {
 	// about themselves: CatRead for read-only tools, CatDelete for
 	// destructive ones. Tools not listed are CatOther.
 	ToolCategories map[string]Category
+	// Sandbox is set when the system holds commands to the folders they may
+	// write to: one that asks to run outside is then asked about.
+	Sandbox bool
 	// Host is the machine the file tools and shell commands work on in
 	// host mode (user@host), "" for this one; HostRoot is the folder there
 	// the work is in, HostHome its home folder and HostScratch the
@@ -433,6 +442,39 @@ func (c *Checker) Tool(name string, args map[string]any) Verdict {
 		auto.Mode = Auto
 		v.Unasked = auto.tool(name, args).Decision != Allow
 	}
+	if c.Sandbox && c.Host == "" && name == "run_shell_command" && wantsOutside(args) {
+		return c.outside(v)
+	}
+	return v
+}
+
+// wantsOutside reports whether a command asks to run outside the sandbox.
+// Anything but a plain no counts as asking.
+func wantsOutside(args map[string]any) bool {
+	switch strings.ToLower(argString(args, "outside_sandbox")) {
+	case "", "false":
+		return false
+	}
+	return true
+}
+
+// outside judges a command that asks to run outside the sandbox, after v,
+// the answer it gets inside: what is denied stays denied, everything else
+// is the user's to say, whatever the rules allow, and Bypass, where no one
+// is asked, refuses it.
+func (c *Checker) outside(v Verdict) Verdict {
+	switch {
+	case v.Decision == Deny:
+		return v
+	case c.Mode == Full:
+		v.Decision, v.Unasked = Deny, false
+		v.Refusal = "Not run: in Bypass no command leaves the sandbox, as no one is asked. Write inside the project or $KYRO_TMP, or say what has to be written elsewhere: the user can add a folder in /settings, Sandbox."
+	case v.Decision == AskUser:
+		v.Reason = strings.TrimSuffix(v.Reason, ": asked every time") + ", and " + reasonUnboxed
+	default:
+		v.Decision, v.Reason = AskUser, reasonUnboxed
+	}
+	v.Category = CatUnboxed
 	return v
 }
 

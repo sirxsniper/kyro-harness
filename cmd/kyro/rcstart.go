@@ -484,6 +484,9 @@ func childArgs(f *startFlags, plan *rcPlan) []string {
 	if f.host != "" {
 		args = append(args, "--host", f.host)
 	}
+	if f.sandbox {
+		args = append(args, "--sandbox")
+	}
 	return args
 }
 

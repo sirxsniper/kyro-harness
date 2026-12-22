@@ -25,6 +25,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/review"
+	"github.com/sirxsniper/kyro-harness/internal/sandbox"
 	"github.com/sirxsniper/kyro-harness/internal/session"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -217,6 +218,9 @@ type Config struct {
 	// MaxSubagents is the most subagents that may run at once: 0 turns
 	// them off, and a negative number is automatic (HelpersAtOnce).
 	MaxSubagents int
+	// Sandbox has the system hold the commands the model runs to the
+	// folders they may write to (nil: off).
+	Sandbox *sandbox.Box
 	// LSP gives code intelligence from language servers (nil = none).
 	LSP *lsp.Manager
 	// Ext are the user's MCP servers, skills and hooks (nil = none).
@@ -417,7 +421,7 @@ func New(cfg Config, ui UI) *Agent {
 		ui:      ui,
 		reg:     tools.NewRegistry(builtinTools(cfg)...),
 		state:   tools.NewState(),
-		checker: &permission.Checker{Root: cfg.Root, Home: home, Mode: cfg.Mode, Scratch: tools.ScratchPath(cfg.TmpDir), KyroHome: cfg.KyroHome,
+		checker: &permission.Checker{Root: cfg.Root, Home: home, Mode: cfg.Mode, Scratch: tools.ScratchPath(cfg.TmpDir), KyroHome: cfg.KyroHome, Sandbox: cfg.Sandbox.Enforced(),
 			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}},
 		perm: &sync.RWMutex{},
 	}
@@ -434,6 +438,8 @@ func New(cfg Config, ui UI) *Agent {
 		PlanReview: cfg.PlanReview,
 		Secrets:    tools.NewSecrets(),
 		Remote:     &tools.HostLink{},
+		Sandbox:    cfg.Sandbox,
+		AskOutside: func() bool { return !cfg.Headless && a.Mode() != permission.Full },
 	}
 	if cfg.Host != nil {
 		a.SetHost(cfg.Host)
@@ -573,6 +579,9 @@ func builtinTools(cfg Config) []tools.Tool {
 				continue
 			}
 			t = tools.LSP{Langs: cfg.LSP.Installed()}
+		}
+		if t.Name() == "run_shell_command" {
+			t = tools.RunShell{Sandboxed: cfg.Sandbox.Enforced(), MayAsk: !cfg.Headless}
 		}
 		out = append(out, t)
 	}
@@ -3216,6 +3225,7 @@ func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
 		Warm: a.env.Warm, Code: a.env.Code, Diagnose: a.env.Diagnose, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets, Remote: a.env.Remote,
+		Sandbox: a.env.Sandbox, AskOutside: a.env.AskOutside,
 		Owner: fmt.Sprintf("%s#%d", role, childSeq.Add(1))}
 	child.env.Nested = child.scriptCall
 	// A check of the workflow a reviewer finds failing goes on the main

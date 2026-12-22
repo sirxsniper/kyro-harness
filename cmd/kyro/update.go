@@ -680,6 +680,9 @@ func runDoctor() error {
 	if note := config.KeyStoreNote(); note != "" {
 		tui.Say("dim", "keys: "+note)
 	}
+	for _, l := range sandboxLines(s) {
+		tui.Say(l[0], l[1])
+	}
 	if _, err := exec.LookPath("git"); err == nil {
 		tui.Say("ok", "git found: snapshots and /undo work")
 	} else {

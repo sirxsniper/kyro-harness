@@ -528,6 +528,10 @@ func (m *model) contextView() string {
 	if m.a.HasModel() {
 		// How many subagents run at once and where.
 		fmt.Fprintf(&b, "%s%s %s\n", gap, sBold.Render("Subagents"), m.subagentsLine(false))
+		gap = ""
+	}
+	if line := m.a.SandboxLine(); line != "" {
+		fmt.Fprintf(&b, "%s%s %s\n", gap, sBold.Render("Sandbox"), drawableLine(line))
 	}
 	if waits := m.a.RecentWaits(contextWaits); len(waits) > 0 {
 		// Why agents waited, the latest first, so a wait can be read back.

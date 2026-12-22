@@ -262,6 +262,8 @@ Kyro's own scratch folder (`$KYRO_TMP`, given to every command) is throwaway spa
 
 Disasters such as `rm -rf /` or wiping a disk are blocked in every mode (in Bypass, /settings can turn the block off). Shell commands are parsed, not pattern-matched, so a risky command cannot hide inside a pipe, a subshell or a `bash -c`. With git installed, every turn is snapshotted (not in the home folder, a disk's top or a folder of more than 30,000 files): `/undo` restores the last turn's files and `/rewind` goes back to before any earlier message.
 
+**Sandbox** (off by default): with `/settings` → Sandbox on, or `kyro --sandbox` for one run, the operating system itself holds the model's commands to the project, temporary folders and build caches, behind the permission checks and never instead of them. Linux and macOS; not Windows yet. `kyro doctor` says what your computer can enforce. Details in [docs/sandbox.md](docs/sandbox.md).
+
 The first time Kyro opens a folder it asks whether you trust it. Until you do, the folder's own instructions, commands, MCP servers and hooks are left alone.
 
 ## Flows, and Kyro checking its work
@@ -490,6 +492,7 @@ changelog/
 | `kyro --rpc` | For editors and programs: JSON commands on stdin (`prompt`, `steer`, `abort`, `compact`, `new`, `get_messages`, `get_state`, and answers to `ask` and `permission` events), events on stdout. | With `-c` it goes on with the last session (a session open in another Kyro is not written to by both: it goes on in a copy). Errors come as JSON lines.
 | `kyro --trust` | Trusts the folder without asking, for `-p` in a new folder. |
 | `kyro --mode ask\|auto\|bypass` | Starts this session in a mode. `/mode`, Shift+Tab and /settings save Ask or Auto as the default, never Bypass. |
+| `kyro --sandbox` | The model's commands write only to the project, temporary folders and build caches, for this run (Linux and macOS, [docs/sandbox.md](docs/sandbox.md)). |
 | `kyro --model <name>` | Uses another model, as `provider/model` or `model`. |
 | `kyro --sub-model <name>` | The model subagents run on, for this run. |
 | `kyro --effort <level>` | The reasoning level for this session. |

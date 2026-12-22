@@ -110,6 +110,12 @@ type Settings struct {
 	Permissions    Rules  `json:"permissions,omitempty"`
 	ExaKeyName     string `json:"exa_key_name,omitempty"`
 	AllowDisasters bool   `json:"allow_disasters_in_full,omitempty"`
+	// Sandbox is whether the system holds the commands the model runs to
+	// the folders they may write to: "off" (the default) or "on".
+	// SandboxWrite are more folders they may write to. Both are only ever
+	// read from the user's own settings, never from a project's.
+	Sandbox      string   `json:"sandbox,omitempty"`
+	SandboxWrite []string `json:"sandbox_write,omitempty"`
 	// FormatAfterEdit runs the project's formatter on each file Kyro writes
 	// (gofmt, ruff, prettier...; off by default). Formatters sets the user's
 	// own for an extension: {".py": "black -q {file}"}.
@@ -194,6 +200,14 @@ type Settings struct {
 // OpenBenchResults reports whether a bench's result and report open in
 // the browser when it has been judged.
 func (s *Settings) OpenBenchResults() bool { return s == nil || s.BenchOpen == nil || *s.BenchOpen }
+
+// SandboxOn reports whether the commands the model runs go in the sandbox:
+// a value Kyro does not know counts as on, so a typing error never leaves
+// it off unseen.
+func (s *Settings) SandboxOn() bool {
+	v := strings.TrimSpace(s.Sandbox)
+	return v != "" && !strings.EqualFold(v, "off")
+}
 
 // IdleCompact returns when to compact a quiet conversation: after minutes
 // (0: never) once it fills percent of the context.

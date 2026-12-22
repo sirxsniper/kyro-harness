@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"time"
 
+	"github.com/sirxsniper/kyro-harness/internal/sandbox"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -95,4 +97,18 @@ func (a *Agent) ConnectHost(ctx context.Context, spec string) (*tools.Host, erro
 	}
 	a.SetHost(h)
 	return h, nil
+}
+
+// SandboxLine says whether the system holds the model's commands to the
+// folders they may write to, and what it cannot hold here; "" with the
+// sandbox off.
+func (a *Agent) SandboxLine() string {
+	if a.cfg.Sandbox == nil {
+		return ""
+	}
+	if h := a.Host(); h != nil {
+		return "not on " + h.Target + ": commands there run as without it"
+	}
+	_, line := sandbox.Status(true)
+	return strings.TrimPrefix(line, "sandbox: ")
 }
