@@ -320,7 +320,7 @@ func stillRunning(tag string) string {
 	n := 0
 	old := ""
 	for _, e := range sessions {
-		if e.Version != tag {
+		if e.Version != tag && e.Kind == bg.KindRemote { // a kyro bg task ends by itself
 			n++
 			old = e.Version
 		}

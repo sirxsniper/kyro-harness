@@ -267,7 +267,7 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	}
 	end := func() error { return runEnd(a, limited(), ui.refused(), t.goal) }
 	ans := takeAnswer(ctx, a, cfg.Answer, &t, ui.reply, end)
-	err := t.err
+	err := t.ended(ctx)
 	reply := ui.reply()
 	if t.reply != "" {
 		reply = t.reply

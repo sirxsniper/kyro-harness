@@ -129,7 +129,7 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	t := runTask(ctx, a, cfg.Commands, prompt)
 	end := func() error { return runEnd(a, ui.limit, ui.refusal, t.goal) }
 	ans := takeAnswer(ctx, a, cfg.Answer, &t, func() string { return ui.last }, end)
-	err := t.err
+	err := t.ended(ctx)
 	if t.reply != "" {
 		ui.last = t.reply
 	} else if t.command && ui.last == "" && ui.refusal == "" {
@@ -232,6 +232,15 @@ type task struct {
 	reply   string
 	command bool
 	goal    bool
+}
+
+// ended is the run's error: its own, or that it was stopped (Ctrl+C, kyro
+// stop) before it was done.
+func (t task) ended(ctx context.Context) error {
+	if t.err == nil && ctx.Err() != nil {
+		return errors.New("stopped before it was done")
+	}
+	return t.err
 }
 
 // runTask runs the prompt of a one-task run: a work command, /goal's own

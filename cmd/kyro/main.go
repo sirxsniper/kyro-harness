@@ -98,6 +98,10 @@ func subcommand(name string, args []string) (func() error, bool) {
 		return func() error { return runPlugin(args) }, true
 	case "mcp":
 		return func() error { return runMCP(args) }, true
+	case "bg":
+		return func() error { return runBG(args) }, true
+	case "wait":
+		return func() error { return runWait(args) }, true
 	case "ps":
 		return func() error { return runPS(args) }, true
 	case "logs":
@@ -137,7 +141,11 @@ type startFlags struct {
 	// bgChild is the run id of the background session this process is
 	// (--bg-child, given by the starting process), bgLog its conversation.
 	bgChild, bgLog string
-	script         scripted // the options of kyro -p for scripts (scripted.go)
+	// bg: kyro bg, a kyro -p run in the background. bgEnd is what its
+	// ended record says of the conversation, known once it runs.
+	bg     bool
+	bgEnd  bg.Ended
+	script scripted // the options of kyro -p for scripts (scripted.go)
 	// command is a kyro command written after the flags, as in
 	// `kyro -C ~/proj sessions`; it runs in that folder instead of a task.
 	command func() error
@@ -177,8 +185,10 @@ func joinResume(args []string) []string {
 	return out
 }
 
-func parseFlags(args []string) (*startFlags, error) {
-	f := &startFlags{}
+func parseFlags(args []string) (*startFlags, error) { return parseInto(&startFlags{}, args) }
+
+// parseInto reads args into f, which kyro bg gives with bg set.
+func parseInto(f *startFlags, args []string) (*startFlags, error) {
 	args = joinResume(args)
 	fs := flag.NewFlagSet("kyro", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -219,8 +229,15 @@ func parseFlags(args []string) (*startFlags, error) {
 	fs.IntVar(&killTimeout, "timeout", -1, "with --kill: seconds to wait before ending by force")
 	err := fs.Parse(args)
 	named := false // -w's name is the word after it
-	for err == nil && f.worktree && worktreeWord(args, fs.Args()) {
-		named, f.worktreeName, args = true, fs.Arg(0), fs.Args()[1:]
+	for err == nil && fs.NArg() > 0 {
+		if f.worktree && worktreeWord(args, fs.Args()) {
+			named, f.worktreeName = true, fs.Arg(0)
+		} else if f.bg && f.prompt == "" { // kyro bg "task": options may follow it
+			f.prompt = fs.Arg(0)
+		} else {
+			break
+		}
+		args = fs.Args()[1:]
 		err = fs.Parse(args)
 	}
 	if err != nil {
@@ -242,7 +259,7 @@ func parseFlags(args []string) (*startFlags, error) {
 		}
 	case kill && fs.NArg() > 0:
 		return nil, fmt.Errorf("kyro --kill takes no words (only --timeout <s>): %q. To give Kyro Code a first message, put it in quotes: kyro %q", strings.Join(fs.Args(), " "), strings.Join(fs.Args(), " "))
-	case kill && (f.rc || f.prompt != "" || f.rpc):
+	case kill && (f.rc || f.prompt != "" || f.rpc || f.bg):
 		return nil, errors.New("--kill goes alone (with --timeout <s>): leave out --rc, -p and --rpc.")
 	case kill:
 		var rest []string
@@ -268,6 +285,17 @@ func parseFlags(args []string) (*startFlags, error) {
 		f.first = strings.Join(words, " ")
 	case f.prompt == "" && fs.NArg() > 0:
 		if cmd, ok := subcommand(fs.Arg(0), fs.Args()[1:]); ok {
+			if fs.Arg(0) == "bg" {
+				early := ""
+				fs.Visit(func(g *flag.Flag) {
+					if g.Name != "C" && g.Name != "dir" {
+						early = g.Name
+					}
+				})
+				if early != "" {
+					return nil, fmt.Errorf("put the options after bg, as in kyro bg --mode auto \"task\": --%s is before it.", early)
+				}
+			}
 			f.command = cmd
 		} else {
 			// kyro "fix the tests": the screen opens with it as the first
@@ -279,7 +307,11 @@ func parseFlags(args []string) (*startFlags, error) {
 		for i, w := range words {
 			if strings.HasPrefix(w, "-") { // an option after the words: the task's end is unclear
 				task := strings.Join(append([]string{f.prompt}, words[:i]...), " ")
-				return nil, fmt.Errorf("put the task in quotes when options follow it: kyro -p %q %s", task, strings.Join(words[i:], " "))
+				how := "-p"
+				if f.bg {
+					how = "bg"
+				}
+				return nil, fmt.Errorf("put the task in quotes when options follow it: kyro %s %q %s", how, task, strings.Join(words[i:], " "))
 			}
 		}
 		f.prompt += " " + strings.Join(words, " ")
@@ -349,8 +381,8 @@ func exit(err error) {
 // 2 when the project's checks fail, 3 when the server refused the run for
 // the weekly limit, 4 when a goal the run worked on is not met, 5 when the
 // model declined to answer, 6 and 7 when kyro diff has nothing to print
-// (diff.go), 8 when the answer does not fit --schema. docs/headless.md lists
-// them all. reported is set when the error is already in the output (the
+// (diff.go), 8 when the answer does not fit --schema, 9 when kyro wait gave
+// up waiting (bgtask.go). docs/headless.md lists them all. reported is set when the error is already in the output (the
 // JSON result says it).
 type exitCode struct {
 	code     int
@@ -455,6 +487,8 @@ Usage:
   kyro --rc [--bypass] ["task"]  a session with remote control on, in the background
                           (goes on with the folder's last remote conversation, in the same chat;
                           --new, --continue or --resume <n|id|name> picks another; --fg stays here)
+  kyro bg "task"          a kyro -p run in the background, with its options: it prints the run's id
+  kyro wait <id>          wait for it: prints its answer and ends with its exit code (--timeout <s>)
   kyro ps                 the sessions running in the background (--all: every Kyro Code)
   kyro logs <id>          what a background session did (-f follows it)
   kyro stop <id|all>      end a background session: it says bye to the console, saved
@@ -479,11 +513,16 @@ shift+tab to switch Ask, Auto and Bypass, esc to stop, esc twice to go back.
 `)
 }
 
-func run() (err error) {
+func run() error {
 	f, err := parseFlags(os.Args[1:])
 	if err != nil {
 		return err
 	}
+	return start(f)
+}
+
+// start does what the flags ask for.
+func start(f *startFlags) (err error) {
 	mode, modelFlag, prompt, cont, trust, resume, dir, effort, agents, output :=
 		&f.mode, &f.model, &f.prompt, &f.cont, &f.trust, &f.resume, &f.dir, &f.effort, &f.agents, &f.output
 	rpcMode := &f.rpc
@@ -520,10 +559,11 @@ func run() (err error) {
 	}
 	// A session without a screen: a background one (the child kyro --rc
 	// started), or kyro --rc --fg in this terminal.
-	rcHeadless := f.bgChild != "" || f.rc && f.foreground
+	rcChild := f.bgChild != "" && !f.bg // a kyro bg task's child is a -p run
+	rcHeadless := rcChild || f.rc && f.foreground
 	var plan *rcPlan
 	runID := f.bgChild
-	if f.bgChild != "" {
+	if rcChild {
 		bg.IgnoreHangups() // a hang-up is never its end; SIGTERM is a stop request
 		if b, err := os.ReadFile(filepath.Join(bg.RunFolder(runID), "first.txt")); err == nil {
 			f.first = string(b)
@@ -743,13 +783,16 @@ func run() (err error) {
 		}
 	case f.resumeName != "":
 		// kyro --resume <n|id|name>: that conversation, as /resume opens it.
-		info, err := session.Find(sessDir, f.resumeName)
+		info, err := findConversation(sessDir, f.resumeName)
 		if err != nil {
 			return err
 		}
 		resumed, _ = session.Load(info.Path)
 		if log, err = session.Append(info.Path); err != nil {
 			if errors.Is(err, session.ErrInUse) {
+				if e, ok := bg.HolderOf(info.Path); ok && e.Kind == bg.KindTask && e.ID != "" {
+					return taskRuns(e)
+				}
 				return fmt.Errorf("“%s” is open in another Kyro window: close it there first, or kyro -c goes on in a copy", info.Title)
 			}
 			return err
@@ -796,16 +839,24 @@ func run() (err error) {
 	switch {
 	case rcHeadless:
 		entry.Kind, entry.ID, entry.Foreground, entry.State = bg.KindRemote, runID, f.foreground, bg.StateStarting
+	case *rpcMode:
+		entry.Kind = bg.KindRPC
+	case headless:
+		entry.Kind = bg.KindTask
+	}
+	if f.bg {
+		entry.ID, entry.State, entry.Mode = runID, bg.StateWorking, permMode.String()
+		entry.Model, entry.ModelName = main.Provider+"/"+main.Info.ID, main.Info.Shown()
+		entry.Conversation.Title = taskTitle(f)
+		f.bgEnd = bg.Ended{Conversation: entry.Conversation.Log, Title: entry.Conversation.Title, Folder: root}
+	}
+	if rcHeadless || f.bg {
 		if bg.ConsoleHidden() {
 			entry.Console = "hidden"
 		}
 		if os.Getenv("KYRO_BG_JOB") == "inside" {
 			entry.Job = "inside"
 		}
-	case *rpcMode:
-		entry.Kind = bg.KindRPC
-	case headless:
-		entry.Kind = bg.KindTask
 	}
 	// The marks the start gave a background session are its own: the
 	// programs it starts (a kyro --rc a tool runs among them) never take them.
@@ -822,7 +873,7 @@ func run() (err error) {
 			}
 		}()
 	}
-	if rcHeadless && f.bgChild != "" {
+	if rcChild {
 		// A start that fails from here says why in the entry too.
 		defer func() {
 			if err != nil {
@@ -896,9 +947,18 @@ func run() (err error) {
 	if headless && !rcHeadless {
 		cfg.Vision, cfg.Subagent, _, _ = helperModels(s, subs, main)
 		if *output == "stream-json" {
-			return runStreamJSON(cfg, *prompt, resumed, customAgents, os.Stdout)
+			err = runStreamJSON(cfg, *prompt, resumed, customAgents, os.Stdout)
+		} else {
+			err = runHeadless(cfg, *prompt, resumed, *output == "json", customAgents)
 		}
-		return runHeadless(cfg, *prompt, resumed, *output == "json", customAgents)
+		if f.bg { // nobody watches it, so its end is news
+			title := "Kyro finished a background task"
+			if err != nil {
+				title = "A background task did not finish well"
+			}
+			ex.Hooks.Attention(title, taskTitle(f), nil)
+		}
+		return err
 	}
 
 	if rcHeadless {

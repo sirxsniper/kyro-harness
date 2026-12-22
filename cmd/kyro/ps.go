@@ -107,7 +107,7 @@ func runPS(args []string) error {
 	}
 	w := os.Stdout
 	if len(sessions) == 0 {
-		fmt.Fprintln(w, "  Nothing runs in the background. kyro --rc starts one here.")
+		fmt.Fprintln(w, "  Nothing runs in the background. kyro --rc starts a session here, kyro bg \"task\" a task.")
 	} else {
 		fmt.Fprintln(w, "  "+tui.Bold("Kyro Code in the background"))
 		for _, e := range sessions {
@@ -343,6 +343,10 @@ func runLogs(args []string) error {
 	}
 	dir := bg.RunFolder(runID)
 	logPath := filepath.Join(dir, "session.log")
+	task := isTask(runID) // its log is what it printed
+	if task {
+		logPath = filepath.Join(dir, "output.log")
+	}
 	f, err := openShared(logPath)
 	if err != nil {
 		return fmt.Errorf("No log for %s yet.", runID)
@@ -361,7 +365,18 @@ func runLogs(args []string) error {
 			fmt.Println(l)
 		}
 	}
+	if task && running == nil {
+		printResult(runID)
+		printEnd(runID)
+		return nil
+	}
 	if !follow {
+		if task {
+			if len(b) == 0 {
+				fmt.Println("Nothing printed yet.")
+			}
+			return nil
+		}
 		if out := lastLines(filepath.Join(dir, "output.log"), 50); out != "" {
 			fmt.Println("Printed by the program:")
 			fmt.Println(out)
@@ -395,6 +410,7 @@ func runLogs(args []string) error {
 			// What it wrote last, then how it ended.
 			rest, _ := io.ReadAll(r)
 			fmt.Print(string(rest))
+			printResult(runID)
 			printEnd(runID)
 			return nil
 		}
@@ -498,10 +514,14 @@ func runStop(args []string) error {
 			how = strings.TrimSuffix(en.Why, ".") + "; the conversation is saved"
 		case enErr == nil && en.Bye:
 			how = "said bye to the console; the conversation is saved"
-		case enErr == nil:
+		case enErr == nil && e.Kind == bg.KindRemote:
 			how = "not connected to the console, so no bye; the conversation is saved"
 		}
-		fmt.Printf("  Stopped %s (%s): %s. kyro --rc --resume %s goes on in the same chat.\n", e.ID, e.Folder, how, e.ID)
+		if e.Kind == bg.KindTask {
+			fmt.Printf("  Stopped %s (%s): %s. kyro --resume %s goes on with it.\n", e.ID, e.Folder, how, e.ID)
+		} else {
+			fmt.Printf("  Stopped %s (%s): %s. kyro --rc --resume %s goes on in the same chat.\n", e.ID, e.Folder, how, e.ID)
+		}
 		if len(r.Children) > 0 {
 			fmt.Printf("  %s\n", tui.Dim(childrenLine(e.ID, r.Children)))
 		}
@@ -656,7 +676,7 @@ func killReport(w io.Writer, timeout int, scope string) error {
 
 // who names a target: its run id for a background session, else its PID.
 func who(t bg.Target) string {
-	if t.Entry != nil && t.Entry.Kind == bg.KindRemote && t.Entry.ID != "" {
+	if t.Entry != nil && t.Entry.HasRun() {
 		return fmt.Sprintf("%-8s", t.Entry.ID)
 	}
 	return fmt.Sprintf("PID %d", t.PID)

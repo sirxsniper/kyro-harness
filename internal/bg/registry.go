@@ -228,9 +228,15 @@ func readAll(dir string) []Entry {
 	return out
 }
 
+// HasRun reports whether e is a background session: one with a run id and a
+// folder of its own, started by kyro --rc or kyro bg.
+func (e Entry) HasRun() bool {
+	return e.ID != "" && (e.Kind == KindRemote || e.Kind == KindTask)
+}
+
 // pathOf is the file an entry is kept in.
 func pathOf(e Entry) string {
-	if e.ID != "" && e.Kind == KindRemote {
+	if e.HasRun() {
 		return EntryPath(e.ID)
 	}
 	return ProcPath(e.PID)
@@ -294,7 +300,7 @@ func Clean() (sessions, procs []Entry) {
 // Gone removes a stale entry; a background session gets an ended record
 // saying the process is gone, when it wrote none.
 func Gone(e Entry) {
-	if e.Kind == KindRemote && e.ID != "" {
+	if e.HasRun() {
 		if _, err := ReadEnded(e.ID); err != nil {
 			url := ""
 			if e.Remote != nil {

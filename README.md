@@ -509,6 +509,8 @@ changelog/
 | `kyro --rc`, `kyro --remote-control` | Starts a session with remote control on, in the background, and gives the terminal back: it prints the page's address, a QR code and the session id. It goes on with the conversation remote control last ran in this folder, so it comes back in the same chat on the console; `--new` starts a fresh one, `--continue` the newest here, `--resume <n, id or name>` a given one. Needs the Kyro account sign-in and a chosen model; it never loads a model. |
 | `kyro --rc --bypass "task"` | The same in Bypass, starting on that task. `--mode ask\|auto\|bypass` as for any start. |
 | `kyro --rc --fg` | The same session in the terminal instead of the background (for services and containers); Ctrl+C ends it. |
+| `kyro bg "task"` | Runs one task in the background, with the options of `kyro -p` ([docs/headless.md](docs/headless.md#in-the-background)), and prints its id. |
+| `kyro wait <id>` | Waits until it has ended, prints its answer and ends with its exit code; `--timeout <s>` gives up waiting (code 9). |
 | `kyro ps` | The sessions running in the background: id, folder, model, mode, since when, the page's address, and the ones ended in the last day with why. `--all` adds every other Kyro Code running. |
 | `kyro logs <id>` | What a session did, line by line; `-f` follows it. |
 | `kyro stop <id\|all>` | Ends one, or all: asked first (its turn stops, it says bye to the console, the conversation is saved), by force after 10 seconds (`--timeout <s>`; `0` never forces). What the session started (a running command, its jobs) runs on, and is named. |

@@ -109,15 +109,33 @@ An error before the run starts is `{"error": "..."}` with `json`, and `{"type": 
 | Code | Meaning |
 | --- | --- |
 | 0 | Done. The project's checks passed, or there was nothing to check. |
-| 1 | An error: a bad option, no trust, no model server, a request that failed. |
+| 1 | An error: a bad option, no trust, no model server, a request that failed, or the run was stopped before it was done. |
 | 2 | The project's checks fail after the last change. |
 | 3 | The model server refused the run for its weekly limit. |
 | 4 | The goal it worked on is not met. |
 | 5 | The model declined to answer. |
 | 6, 7 | `kyro diff` only: nothing changed, or no session or git to compare with ([diff.md](diff.md)). |
 | 8 | The answer does not fit `--schema`. |
+| 9 | `kyro wait --timeout` only: the session still runs. |
 
 When several apply, the first of 1, 3, 5, 4, 8, 2 is given.
+
+## In the background
+
+`kyro bg "task"` runs the same task in the background and gives the terminal back. It takes the options of `kyro -p`, before or after the task, and prints the run's id alone on stdout:
+
+```sh
+id=$(kyro bg "fix the failing tests" --mode auto --name "Failing tests")
+kyro logs "$id" -f         # what it does, until it ends
+kyro wait "$id"            # waits, prints the answer, ends with the run's exit code
+kyro --resume "$id"        # goes on with it, here on the screen
+```
+
+- `kyro wait <id> --timeout <seconds>` gives up waiting with exit code 9; the task runs on. A `kyro --rc` session can be waited for too.
+- `kyro ps` lists it while it runs and for a day after it ended, and `kyro stop <id>` ends it (exit code 1).
+- A task that cannot start (no trust, an unknown model) says why at once and ends with code 1.
+- When it ends, the `attention` hooks run.
+- Its answer (`result.txt`) and what it printed (`output.log`) are in `~/.kyro/run/<id>/`.
 
 ## Examples
 

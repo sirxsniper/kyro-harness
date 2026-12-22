@@ -383,7 +383,7 @@ func Stop(targets []Target, o StopOptions) []Result {
 	start := time.Now()
 	for i, t := range targets {
 		res[i].Target = t
-		if t.Entry != nil && t.Entry.ID != "" && t.Entry.Kind == KindRemote {
+		if t.Entry != nil && t.Entry.HasRun() {
 			WriteStopNote(t.Entry.ID, StopNote{By: o.By, PID: os.Getpid(), Host: host, At: time.Now()})
 		}
 		err := requestStop(t.PID, t.Created)
@@ -474,7 +474,7 @@ func Stop(targets []Target, o StopOptions) []Result {
 	for i := range res {
 		if res[i].Ended && res[i].Target.Entry != nil {
 			e := *res[i].Target.Entry
-			if e.Kind == KindRemote {
+			if e.HasRun() {
 				if _, err := ReadEnded(e.ID); err == nil {
 					Remove(e)
 				} else if res[i].Forced {
