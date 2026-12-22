@@ -389,6 +389,33 @@ func (m *Manager) Warm(path string) {
 	}()
 }
 
+// SymbolsNow lists what a file defines, as its server says, when that server
+// already runs; it starts none. nil means there is no answer.
+func (m *Manager) SymbolsNow(ctx context.Context, path string) []Symbol {
+	path = canonical(path)
+	spec := m.specFor(path)
+	if spec == nil {
+		return nil
+	}
+	m.mu.Lock()
+	var c *Client
+	if ls := m.langs[spec.Name]; ls != nil && !m.closed && (m.allow == nil || m.allow()) {
+		c = ls.client
+	}
+	m.mu.Unlock()
+	if c == nil || !c.Alive() {
+		return nil
+	}
+	if _, err := c.syncFile(path, languageID(path)); err != nil {
+		return nil
+	}
+	syms, err := c.symbols(ctx, path)
+	if err != nil {
+		return nil
+	}
+	return syms
+}
+
 // Diagnose sends the file's new content to its language server and waits
 // briefly for the problems it reports. The summary lists errors and
 // warnings for the model; count is how many there are, or -1 when no server

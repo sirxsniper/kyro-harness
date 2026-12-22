@@ -456,6 +456,7 @@ func New(cfg Config, ui UI) *Agent {
 	if !cfg.Headless {
 		a.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
 	}
+	a.env.MayRead = a.fileReads
 	a.env.Spawn = a.spawn
 	a.bg = tools.NewBackground()
 	a.bg.SetNotify(a.backgroundEvent)
@@ -469,6 +470,7 @@ func New(cfg Config, ui UI) *Agent {
 	a.env.PlanSteps = a.planSteps
 	if cfg.LSP != nil {
 		a.env.Diagnose, a.env.Warm, a.env.Code = cfg.LSP.Diagnose, cfg.LSP.Warm, cfg.LSP.Query
+		a.env.Symbols = cfg.LSP.SymbolsNow
 	}
 	a.lastStats = Stats{Model: cfg.Main.Info.ID, Provider: cfg.Main.Provider, CtxMax: windowOf(cfg.Main.Info.Context, cfg.ContextLimit)}
 	a.SetSubagents(cfg.MaxSubagents)
@@ -640,6 +642,20 @@ func (a *Agent) Mode() permission.Mode {
 	a.perm.RLock()
 	defer a.perm.RUnlock()
 	return a.checker.Mode
+}
+
+// fileReads is the test of which files a tool that reads many by itself may
+// read, by the rules as they are now.
+func (a *Agent) fileReads() func(abs string) bool {
+	a.perm.RLock()
+	defer a.perm.RUnlock()
+	return a.checker.FileReads()
+}
+
+// RepoMap is the map of the project's code as the repo_map tool gives it,
+// for the user.
+func (a *Agent) RepoMap(ctx context.Context, focus string) tools.Result {
+	return tools.RepoMap{}.Run(ctx, a.env, map[string]any{"focus": focus})
 }
 
 // SkippedInBypass reports whether Bypass would let the call r asks about
@@ -3215,7 +3231,7 @@ func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, unasked: a.unasked, week: a.box(), dec: a.dec,
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
-		Warm: a.env.Warm, Code: a.env.Code, Diagnose: a.env.Diagnose, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets, Remote: a.env.Remote,
+		Warm: a.env.Warm, Code: a.env.Code, Symbols: a.env.Symbols, MayRead: a.fileReads, Diagnose: a.env.Diagnose, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets, Remote: a.env.Remote,
 		Owner: fmt.Sprintf("%s#%d", role, childSeq.Add(1))}
 	child.env.Nested = child.scriptCall
 	// A check of the workflow a reviewer finds failing goes on the main

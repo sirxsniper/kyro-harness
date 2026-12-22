@@ -383,6 +383,33 @@ var readTools = map[string]bool{"read_file": true, "glob": true, "grep_search": 
 var editTools = map[string]bool{"write_file": true, "edit": true}
 var webTools = map[string]bool{"web_search": true, "web_fetch": true, "screenshot": true}
 
+// FileReads is the test for a tool that reads many files of the project by
+// itself, as repo_map does: whether a file may be read without asking. It
+// says no, in every mode, to a file that may hold secrets and to one a
+// deny or ask rule for read_file or grep_search names. The test is for one
+// goroutine.
+func (c *Checker) FileReads() func(abs string) bool {
+	c = c.local()
+	pe := c.paths()
+	var rules []string
+	for _, p := range append(append([]string{}, c.Rules.Deny...), c.Rules.Ask...) {
+		if r, ok := parseRule(p); ok && (globMatch(r.tool, "read_file") || globMatch(r.tool, "grep_search")) {
+			rules = append(rules, p)
+		}
+	}
+	return func(p string) bool {
+		abs := pe.abs(p, pe.root)
+		if pe.secret(abs) {
+			return false
+		}
+		if len(rules) == 0 {
+			return true
+		}
+		args := pe.ruleArgs(abs, abs)
+		return !c.matchTool(rules, "read_file", args) && !c.matchTool(rules, "grep_search", args)
+	}
+}
+
 func (c *Checker) paths() *pathEnv {
 	if c.remote {
 		return newHostPathEnv(c.Root, c.Home, c.Scratch)
@@ -506,6 +533,10 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 			tc.cat, tc.reason = secretCat(pe)
 		}
 		return tc
+	case name == "repo_map":
+		// It leaves out by itself what may not be read (see FileReads).
+		focus := toolPath(args, "focus")
+		return toolCall{cat: CatRead, reason: reasonRead, detail: focus, ruleArg: pe.ruleArgs(focus, pe.abs(focus, pe.root))}
 	case editTools[name]:
 		raw := toolPath(args, "file_path")
 		abs := pe.abs(raw, pe.root)

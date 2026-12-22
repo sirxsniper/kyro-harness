@@ -1,7 +1,7 @@
 ---
 description: Write KYRO.md for this project
 usage: [anything KYRO.md must say] · empty: from the project itself
-tools: [read_file, glob, grep_search, "run_shell_command:git", "run_shell_command:ls", write_file, edit, verify]
+tools: [read_file, glob, grep_search, repo_map, "run_shell_command:git", "run_shell_command:ls", write_file, edit, verify]
 ---
 Write or update KYRO.md at the project root so a new session can start work quickly. $ARGUMENTS
 

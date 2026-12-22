@@ -716,7 +716,7 @@ func toolFamily(tool string) string {
 		return "edit"
 	case "write_file":
 		return "write"
-	case "glob", "grep_search", "session_search":
+	case "glob", "grep_search", "repo_map", "session_search":
 		return "search"
 	case "web_search", "web_fetch":
 		return "web"

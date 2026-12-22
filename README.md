@@ -135,6 +135,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `read_file` | Reads a file with line numbers, in parts for large files. Pictures come back as images. | read |
 | `glob` | Finds files by pattern, newest first, skipping `.git`, `node_modules` and the like. | read |
 | `grep_search` | Searches file contents with a regular expression. | read |
+| `repo_map` | A map of the code: the files other code uses most, with their main definitions as signatures, or the part around a path, word or symbol ([docs/search.md](docs/search.md#a-map-of-the-code)). | read |
 | `lsp` | Asks the language server for diagnostics, definitions, references, types and outlines. | read |
 | `edit` | Replaces exact text in a file it has read, one change or several in one call (all or none). Typographic quotes and dashes, unusual spaces, spaces at line ends and Windows line ends do not stop a match. Shows a red and green diff in the code's own colours, lights the words that changed inside a line and names the function or type it changed, added or removed, then the language server's report. | edit |
 | `write_file` | Creates a file or replaces all of it. | edit |
@@ -190,6 +191,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/connect` | Servers, keys and tools, with their state. |
 | `/context` | What fills the context window. |
 | `/compact` | Summarises older turns now. |
+| `/repomap [focus]` | The map of the code the `repo_map` tool gives the model, whole or around a path, a word or a symbol. The model does not see it. |
 | `/diff` | What changed, file by file: this turn, `/diff earlier` for one before it, `/diff session` or `/diff uncommitted`. `kyro diff` prints it as a patch. See [docs/diff.md](docs/diff.md). |
 | `/undo`, `/redo` | Restores the files of the last turn; `/redo` takes the undo back, until the next turn. |
 | `/rewind` | Goes back to before an earlier message: files, conversation, or both, and can keep a short note of what was tried. See [docs/rewind.md](docs/rewind.md). |

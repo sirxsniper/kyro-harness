@@ -165,7 +165,7 @@ var builderTools = map[string]bool{"write_file": true, "edit": true}
 
 // subagentTools are the tools a subagent may use.
 var subagentTools = map[string]bool{
-	"read_file": true, "glob": true, "grep_search": true, "run_shell_command": true,
+	"read_file": true, "glob": true, "grep_search": true, "repo_map": true, "run_shell_command": true,
 	"web_search": true, "web_fetch": true, "screenshot": true, "lsp": true, "verify": true, "try_checks": true,
 	"skill": true, "jobs": true, "codemode": true,
 }

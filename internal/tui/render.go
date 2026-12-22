@@ -445,7 +445,7 @@ func fillChips(s string, chips *[]string) string {
 const promptMark = "\x1b]133;A\x07"
 
 var toolLabel = map[string]string{
-	"read_file": "Read", "write_file": "Write", "edit": "Edit", "glob": "Find", "grep_search": "Search",
+	"read_file": "Read", "write_file": "Write", "edit": "Edit", "glob": "Find", "grep_search": "Search", "repo_map": "Map",
 	"run_shell_command": "Shell", "todo_write": "Tasks", "workflow": "Workflow", "ask_user": "Ask", "approve_plan": "Approve",
 	"web_search": "Web", "web_fetch": "Fetch", "screenshot": "Screenshot",
 	"verify": "Checks", "try_checks": "Try", "save_memory": "Memory", "agent": "Agent", "lsp": "Code", "skill": "Skill", "jobs": "Jobs",
@@ -465,7 +465,7 @@ func label(tool string) string {
 // toolLook gives each kind of tool its own mark and colour.
 func toolLook(tool string) (string, lipgloss.TerminalColor) {
 	switch tool {
-	case "read_file", "glob", "grep_search":
+	case "read_file", "glob", "grep_search", "repo_map":
 		return "◇", cAccent
 	case "write_file", "edit":
 		return "✎", cOrange

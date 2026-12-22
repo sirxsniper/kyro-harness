@@ -121,7 +121,7 @@ var toolAliases = map[string]string{
 	"write": "write_file", "create_file": "write_file", "write_to_file": "write_file",
 	"edit_file": "edit", "str_replace": "edit", "str_replace_editor": "edit", "replace": "edit", "multiedit": "edit", "multi_edit": "edit",
 	"grep": "grep_search", "search": "grep_search", "rg": "grep_search", "search_files": "grep_search",
-	"find": "glob", "find_files": "glob",
+	"find": "glob", "find_files": "glob", "repomap": "repo_map",
 	"fetch": "web_fetch", "webfetch": "web_fetch", "websearch": "web_search", "search_web": "web_search",
 	"todowrite": "todo_write", "todo": "todo_write",
 	"task": "agent", "subagent": "agent",

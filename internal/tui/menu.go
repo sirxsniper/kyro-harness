@@ -35,6 +35,7 @@ var sessionCommands = []menuItem{
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},
 	{"memory", "What Kyro remembers: add, change, delete", "PROJECT"},
 	{"instructions", "Your instructions and the project's (KYRO.md): add, edit, show", "PROJECT"}, {"jobs", "Background jobs and agents", "PROJECT"},
+	{"repomap", "The project's code: the most used files and what they define", "PROJECT"},
 	{"bench", "Test Kyro on a task; /bench rate: your own score", "PROJECT"},
 	{"mcp", "MCP servers and their tools", "PROJECT"}, {"skills", "Skills", "PROJECT"}, {"hooks", "Hooks", "PROJECT"},
 	{"plugins", "Plugins and what each adds", "PROJECT"},
@@ -66,8 +67,9 @@ func (m *model) screenCommands() []menuItem {
 
 // screenHints say what to type after a screen command, under the menu.
 var screenHints = map[string]string{
-	"diff":  "/diff [turn|earlier|session|uncommitted] · empty: this turn",
-	"bench": "/bench [prompt] · empty: pick a test · /bench rate <1-10> [note]",
+	"diff":    "/diff [turn|earlier|session|uncommitted] · empty: this turn",
+	"repomap": "/repomap [path, word or symbol] · empty: the whole project",
+	"bench":   "/bench [prompt] · empty: pick a test · /bench rate <1-10> [note]",
 }
 
 // menuGroups names the menu's groups, for its headings.

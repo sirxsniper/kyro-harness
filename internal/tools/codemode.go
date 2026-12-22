@@ -12,7 +12,7 @@ import (
 
 // ScriptTools are the tools a codemode script may call: they only read and
 // search, so a script changes nothing and runs no command.
-var ScriptTools = []string{"read_file", "glob", "grep_search", "lsp", "web_search", "web_fetch", "session_search"}
+var ScriptTools = []string{"read_file", "glob", "grep_search", "repo_map", "lsp", "web_search", "web_fetch", "session_search"}
 
 // IsScriptTool reports whether a codemode script may call a tool.
 func IsScriptTool(name string) bool {
@@ -26,7 +26,7 @@ func IsScriptTool(name string) bool {
 
 // scriptSingle is the argument a lone string fills in a script's call.
 var scriptSingle = map[string]string{
-	"read_file": "file_path", "glob": "pattern", "grep_search": "pattern",
+	"read_file": "file_path", "glob": "pattern", "grep_search": "pattern", "repo_map": "focus",
 	"web_search": "query", "web_fetch": "url", "session_search": "query",
 }
 

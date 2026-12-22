@@ -19,7 +19,7 @@ for (const f of files.slice(0, 5)) {
 return files.length + " files";
 ```
 
-- `tools.read_file`, `tools.glob`, `tools.grep_search`, `tools.lsp`, `tools.web_search`, `tools.web_fetch` and `tools.session_search` take the tool's usual arguments as one object and return the tool's own text at once. A lone string fills the main argument: `tools.read_file("a.go")`; camelCase names (`tools.readFile`) work too. A call that fails throws an `Error` with the tool's message; `try` and `catch` keep going.
+- `tools.read_file`, `tools.glob`, `tools.grep_search`, `tools.repo_map`, `tools.lsp`, `tools.web_search`, `tools.web_fetch` and `tools.session_search` take the tool's usual arguments as one object and return the tool's own text at once. A lone string fills the main argument: `tools.read_file("a.go")`; camelCase names (`tools.readFile`) work too. A call that fails throws an `Error` with the tool's message; `try` and `catch` keep going.
 - `text(value)`, `console.log(...)`, `print(...)` and `return value` add to the result, in order. Strings show as they are, anything else as JSON. A script without `return` or `await` that showed nothing gives its last expression, as a console does; a script that uses `await` gives only what it returns.
 - `await` and promises work (`await Promise.allSettled([...])`), though nothing needs them: calls return at once. `exit()` ends the script there, as completed.
 - A Markdown code fence around the script is taken off.

@@ -6,7 +6,7 @@ A reply often holds several calls that only look: two screenshots, one at deskto
 
 Calls next to each other in one reply run side by side, at most four at once, when each of them:
 
-- only looks: `read_file`, `glob`, `grep_search`, `lsp`, `web_search`, `web_fetch`, `screenshot`, `session_search`, `mcp_search` or `skill`;
+- only looks: `read_file`, `glob`, `grep_search`, `repo_map`, `lsp`, `web_search`, `web_fetch`, `screenshot`, `session_search`, `mcp_search` or `skill`;
 - runs without asking you: the permission mode and your rules allow it as it is. A read of a secret file, or a fetch in Ask mode, is asked about first and runs on its own.
 
 Any other call ends the group and runs in order, as before: a write or an edit, a command, a question (`ask_user`), a decision (`approve_plan`, `workflow`, `verify`, `try_checks`) or an agent. The calls after it can form a new group.
