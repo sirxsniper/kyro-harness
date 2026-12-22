@@ -492,6 +492,9 @@ func (e *pathEnv) critical(p string, home bool) bool {
 }
 
 func (e *pathEnv) criticalLexical(p string, home bool) bool {
+	if p == "" {
+		return false // a place nobody knows (see deleteReach), not the drive's root
+	}
 	if p == "/" || isSystemDir(p) {
 		return true
 	}

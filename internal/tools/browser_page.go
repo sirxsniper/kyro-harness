@@ -261,7 +261,7 @@ func (r *openBrowser) close() {
 			cdp.conn.Abort()
 		}
 		go func() {
-			for i := 0; i < 30 && os.RemoveAll(r.profile) != nil; i++ {
+			for i := 0; i < 50 && os.RemoveAll(r.profile) != nil; i++ {
 				time.Sleep(100 * time.Millisecond)
 			}
 			browsersOpen.Lock()

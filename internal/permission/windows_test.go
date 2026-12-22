@@ -249,3 +249,14 @@ func TestWindowsKyroHomeAndScratch(t *testing.T) {
 		t.Errorf("scratch is not Kyro's own: %+v", v)
 	}
 }
+
+// A delete whose place nobody knows ("" from deleteReach: a link that a
+// copy in the line keeps) is asked about; it is not the drive's root.
+func TestUnknownPlaceIsNotTheRoot(t *testing.T) {
+	for _, win := range []bool{true, false} {
+		e := &pathEnv{win: win, home: "/c/users/me", realHome: "/c/users/me"}
+		if e.criticalLexical("", true) || !e.criticalLexical("/", true) || !e.criticalLexical("/c/users/me", true) {
+			t.Errorf("windows %v: an unknown place, the root and the home folder: %v %v %v", win, e.criticalLexical("", true), e.criticalLexical("/", true), e.criticalLexical("/c/users/me", true))
+		}
+	}
+}

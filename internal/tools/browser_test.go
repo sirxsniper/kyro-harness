@@ -301,8 +301,11 @@ func TestBrowserOnAnotherSite(t *testing.T) {
 	// Its pages may not lead to this machine; its own links work.
 	u.not("open", list("url", there+"/to?u="+s.URL+"/about"), "was not opened", "another site may not lead to this machine")
 	u.do("click", list("ref", u.ref(`link "About us"`)), there+"/about")
-	r.call(context.Background(), "Runtime.evaluate", map[string]any{"expression": `fetch("` + s.URL + `/form").then(function () { document.title = "reached" }, function () { document.title = "stopped" })`}, nil)
-	u.do("wait", nil, `The title is now "stopped"`, "may not reach this machine")
+	var got struct{ Result struct{ Value string } }
+	if err := r.call(context.Background(), "Runtime.evaluate", map[string]any{"expression": `fetch("` + s.URL + `/form").then(function () { return "reached" }, function () { return "stopped" })`, "awaitPromise": true}, &got); err != nil || got.Result.Value != "stopped" {
+		t.Fatalf("a request of another site to this machine: %q %v", got.Result.Value, err)
+	}
+	u.do("wait", nil, "may not reach this machine")
 }
 
 // Nothing hangs: a page that never answers, one that hangs, one that

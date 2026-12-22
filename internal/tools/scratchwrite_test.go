@@ -122,6 +122,9 @@ func TestScratchLinkIntoTheProjectIsTheProject(t *testing.T) {
 		if err := os.Symlink(target, through); err != nil {
 			t.Fatal(err)
 		}
+		if to, err := os.Readlink(through); err != nil || !strings.Contains(to, "..") {
+			continue // Windows tidies a full path as the link is made: it leads to the scratch folder
+		}
 		env.State.Workflow = &Workflow{Phase: "review"}
 		if r := run(t, env, WriteFile{}, map[string]any{"file_path": through, "content": "x\n"}); !r.IsError || !strings.Contains(r.Content, "the review phase") {
 			t.Fatalf("%s: held in review: %s", target, r.Content)

@@ -36,7 +36,7 @@ func TestVerifyLinePrefixes(t *testing.T) {
 	}
 
 	old := VerifyGrace
-	VerifyGrace = 50 * time.Millisecond
+	VerifyGrace = 2 * time.Second // the first check ends within it, on a slow machine too
 	defer func() { VerifyGrace = old }()
 	wrote := make(chan struct{})
 	close(wrote)
