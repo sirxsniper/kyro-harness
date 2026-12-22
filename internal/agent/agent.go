@@ -245,6 +245,9 @@ type Config struct {
 	// Codemode lists the codemode tool, which runs a short script calling
 	// the read-only tools (the codemode setting, off by default).
 	Codemode bool
+	// Answer is what the last message of a one-task run must fit (kyro -p
+	// --schema), checked by the run itself at its end; nil: anything.
+	Answer *AnswerSchema
 }
 
 // Agent runs one conversation.

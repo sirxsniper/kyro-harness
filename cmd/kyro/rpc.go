@@ -255,8 +255,18 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	defer stop()
 	if cfg.Ext != nil {
 		cfg.Ext.MCP.WaitAll(ctx)
+		for _, n := range cfg.Ext.MCP.TakeNotices() { // a server that did not start
+			a.Notice(n, "warn")
+		}
 	}
 	t := runTask(ctx, a, cfg.Commands, prompt)
+	limited := func() string {
+		ui.mu.Lock()
+		defer ui.mu.Unlock()
+		return ui.limit
+	}
+	end := func() error { return runEnd(a, limited(), ui.refused(), t.goal) }
+	ans := takeAnswer(ctx, a, cfg.Answer, &t, ui.reply, end)
 	err := t.err
 	reply := ui.reply()
 	if t.reply != "" {
@@ -267,24 +277,21 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	if err != nil {
 		res["error"] = err.Error()
 	}
-	refusal := ui.refused()
-	if refusal != "" {
+	if refusal := ui.refused(); refusal != "" {
 		res["refusal"] = refusal
 	}
 	if g := goalJSON(a.State().GoalSnapshot()); g != nil {
 		res["goal"] = g
 	}
-	ui.mu.Lock()
-	limit := ui.limit
-	ui.mu.Unlock()
-	if limit != "" {
+	if limit := limited(); limit != "" {
 		res["weekly_limit"] = limit
 	}
+	ans.into(res)
 	ui.send(res)
 	if err != nil {
 		return &exitCode{code: 1, err: err, reported: true}
 	}
-	return runEnd(a, limit, refusal, t.goal)
+	return ans.end(end())
 }
 
 func nonEmpty(l []string) []string {

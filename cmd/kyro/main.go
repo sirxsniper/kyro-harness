@@ -126,6 +126,7 @@ type startFlags struct {
 	// bgChild is the run id of the background session this process is
 	// (--bg-child, given by the starting process), bgLog its conversation.
 	bgChild, bgLog string
+	script         scripted // the options of kyro -p for scripts (scripted.go)
 	// command is a kyro command written after the flags, as in
 	// `kyro -C ~/proj sessions`; it runs in that folder instead of a task.
 	command func() error
@@ -194,6 +195,7 @@ func parseFlags(args []string) (*startFlags, error) {
 	fs.IntVar(&f.goalTurns, "goal-turns", -1, "with -p: automatic turns a goal may take (default 20)")
 	fs.StringVar(&f.output, "output", "text", "with -p: text, json, or stream-json (events as JSON lines)")
 	fs.BoolVar(&f.rpc, "rpc", false, "serve JSON commands on stdin, events on stdout")
+	f.script.flags(fs)
 	// --kill is an option like the others, so it is never read out of a
 	// task's words ("kyro explain the --kill flag"): the flags stop at the
 	// first word that is not one.
@@ -207,6 +209,9 @@ func parseFlags(args []string) (*startFlags, error) {
 			return f, nil
 		}
 		return nil, fmt.Errorf("%v (kyro help lists the options)", err)
+	}
+	if err := f.script.parsed(fs, f); err != nil {
+		return nil, err
 	}
 	switch {
 	case kill && fs.NArg() > 0:
@@ -254,6 +259,9 @@ func parseFlags(args []string) (*startFlags, error) {
 		f.prompt += " " + strings.Join(words, " ")
 	}
 	if err := checkStartFlags(f); err != nil {
+		return nil, err
+	}
+	if err := f.script.check(f); err != nil {
 		return nil, err
 	}
 	return f, nil
@@ -312,8 +320,9 @@ func exit(err error) {
 // 2 when the project's checks fail, 3 when the server refused the run for
 // the weekly limit, 4 when a goal the run worked on is not met, 5 when the
 // model declined to answer, 6 and 7 when kyro diff has nothing to print
-// (diff.go). reported is set when the error is already in the
-// output (the JSON result says it).
+// (diff.go), 8 when the answer does not fit --schema. docs/headless.md lists
+// them all. reported is set when the error is already in the output (the
+// JSON result says it).
 type exitCode struct {
 	code     int
 	err      error
@@ -399,6 +408,12 @@ Usage:
   kyro "task"                    opens the screen with that as the first message
   kyro -p "task" --output json   one task, result as JSON for scripts
   kyro -p "task" --output stream-json   its events as JSON lines while it runs
+  kyro -p "task" --allow <rule>  a permission rule for this run, as "run_shell_command(npm test*)"
+                          (--deny <rule> refuses; both may be given several times)
+  kyro -p "task" --instructions <file|text>  more for the model to follow in this run
+  kyro -p "task" --mcp <file>    more MCP servers for this run
+  kyro -p "task" --schema <file>  the answer is JSON that fits this JSON Schema (else exit code 8)
+  kyro -p "task" --name <name>   name the session (--no-save: leave no session file)
   kyro --rpc                     JSON commands on stdin, events on stdout (for editors)
   kyro sessions           list the sessions in this folder
   kyro diff [turn|session|uncommitted]  what the latest session changed, as a patch
@@ -490,6 +505,9 @@ func run() (err error) {
 		f.mode = plan.mode.String()
 	}
 	headless := *prompt != "" || *rpcMode || rcHeadless // no screen: trust settled up front, the model connected first
+	if err := f.script.load(f.host); err != nil {
+		return err
+	}
 
 	root, err := os.Getwd()
 	if err != nil {
@@ -499,6 +517,9 @@ func run() (err error) {
 	endOldHold()
 	s, err := config.Load()
 	if err != nil {
+		return err
+	}
+	if err := f.script.clash(s.MCPServers); err != nil {
 		return err
 	}
 	// --effort is for this session only: it goes to the agent, never into
@@ -592,6 +613,9 @@ func run() (err error) {
 		rules.Allow = append(rules.Allow, s.Permissions.Allow...)
 		rules.Ask = append(rules.Ask, s.Permissions.Ask...)
 		rules.Deny = append(rules.Deny, s.Permissions.Deny...)
+		// --allow and --deny: more rules, judged as the saved ones are.
+		rules.Allow = append(rules.Allow, f.script.allow...)
+		rules.Deny = append(rules.Deny, f.script.deny...)
 		ex.Plugins.Load(config.PluginsDir(), projPlugins, s.PluginsDisabled)
 		// Skills in the shared .agents/ folder of a trusted project load
 		// too, below Kyro's own.
@@ -606,6 +630,7 @@ func run() (err error) {
 		ex.Guides.Load(config.GuidesDir(), projGuides, ex.Plugins.GuideSources()...)
 		ex.Hooks.Set(s.Hooks.Append(projHooks).Append(ex.Plugins.Hooks()))
 		ex.MCP.Start(s.MCPServers, "user")
+		ex.MCP.Start(f.script.servers, "--mcp")
 		ex.MCP.Start(projServers, "project")
 		ex.Plugins.StartServers(ex.MCP)
 		projAgents := ""
@@ -617,7 +642,7 @@ func run() (err error) {
 		for _, p := range agentProblems {
 			ex.MCP.AddNotice("Agent file not loaded: " + p)
 		}
-		system = systemFor(root, shell, notesName, notes, parents, userNotes, memory) + ex.Skills.Prompt() + agentsPrompt()
+		system = systemFor(root, shell, notesName, notes, parents, userNotes, memory) + ex.Skills.Prompt() + agentsPrompt() + f.script.system()
 		return
 	}
 	// The system prompt again, when an instruction file changed: the notes
@@ -630,7 +655,7 @@ func run() (err error) {
 		} else if b, err := os.ReadFile(config.Path("KYRO.md")); err == nil {
 			un = strings.TrimSpace(string(b))
 		}
-		return systemFor(root, shell, nn, nt, parents, un, tools.LoadMemory(memDir, 6000)) + ex.Skills.Prompt() + agentsPrompt()
+		return systemFor(root, shell, nn, nt, parents, un, tools.LoadMemory(memDir, 6000)) + ex.Skills.Prompt() + agentsPrompt() + f.script.system()
 	}
 	notesName, notes, system, rules, cmds := project()
 
@@ -684,10 +709,13 @@ func run() (err error) {
 			fmt.Fprintln(os.Stderr, "  · "+startNotice)
 		}
 	}
-	if log == nil {
+	if log == nil && !f.script.noSave { // --no-save: a nil log, which writes nothing
 		if log, err = session.New(sessDir); err != nil {
 			return err
 		}
+	}
+	if f.script.name != "" {
+		log.Event("name", map[string]any{"name": f.script.name}) // as /name does
 	}
 	// A reopened session goes on at the reasoning level it last used.
 	sessionEffort, effortNote := effortOnOpen(log, s.Effort, flagEffort)
@@ -701,8 +729,10 @@ func run() (err error) {
 
 	// This process in the registry of Kyro Code processes, so kyro ps,
 	// kyro --rc and kyro --kill know what runs and where.
-	entry := bg.Entry{Kind: bg.KindScreen, Folder: root, Host: f.host, State: bg.StateIdle,
-		Conversation: bg.Conversation{Log: absPath(log.Path)}}
+	entry := bg.Entry{Kind: bg.KindScreen, Folder: root, Host: f.host, State: bg.StateIdle}
+	if log != nil {
+		entry.Conversation.Log = absPath(log.Path)
+	}
 	switch {
 	case rcHeadless:
 		entry.Kind, entry.ID, entry.Foreground, entry.State = bg.KindRemote, runID, f.foreground, bg.StateStarting
@@ -746,7 +776,7 @@ func run() (err error) {
 		Rebuild:      rebuild,
 		MaxSubagents: s.Subagents(), Ext: ex,
 		ApprovalsFile: config.Path("approvals", slug+".json"), CopyOf: copyOf, PlanReview: s.PlanReview,
-		GoalTurns: s.GoalTurns, Options: s.Options, Codemode: s.Codemode,
+		GoalTurns: s.GoalTurns, Options: s.Options, Codemode: s.Codemode, Answer: f.script.answer,
 		// Language servers start on first use, and only in a trusted folder.
 		LSP: lsp.NewManager(root, lsp.Options{Allow: func() bool { return config.IsTrusted(root) }}),
 	}

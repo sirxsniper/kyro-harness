@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // A local model's tool calls are mostly right but not always well formed.
@@ -137,6 +139,22 @@ func toolAlias(name string, has func(string) bool) (string, bool) {
 		return t, true
 	}
 	return "", false
+}
+
+// ToolNames are the built-in tools a permission rule may name. mcp_call is
+// not one: a call of it is judged as the MCP tool it names.
+func ToolNames() []string {
+	names := []string{"skill", "mcp_search", "codemode"}
+	for _, t := range tools.All() {
+		names = append(names, t.Name())
+	}
+	return names
+}
+
+// ToolNamed is the built-in tool a familiar name means: Bash is
+// run_shell_command.
+func ToolNamed(name string) (string, bool) {
+	return toolAlias(name, func(n string) bool { return slices.Contains(ToolNames(), n) })
 }
 
 // argAliases are argument names models use for the ones here.

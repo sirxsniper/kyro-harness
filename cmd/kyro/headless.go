@@ -127,6 +127,8 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		}
 	}
 	t := runTask(ctx, a, cfg.Commands, prompt)
+	end := func() error { return runEnd(a, ui.limit, ui.refusal, t.goal) }
+	ans := takeAnswer(ctx, a, cfg.Answer, &t, func() string { return ui.last }, end)
 	err := t.err
 	if t.reply != "" {
 		ui.last = t.reply
@@ -150,12 +152,8 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 			ui.tools = []toolRecord{}
 		}
 		reply := ui.last
-		msgs := a.Messages() // the stored answer, cleaned of reasoning markers
-		for i := len(msgs) - 1; i >= 0 && ui.refusal == ""; i-- {
-			if s, ok := msgs[i].Content.(string); ok && msgs[i].Role == "assistant" && strings.TrimSpace(s) != "" {
-				reply = strings.TrimSpace(s)
-				break
-			}
+		if ui.refusal == "" {
+			reply = lastReply(a, reply)
 		}
 		out := map[string]any{
 			"reply": reply, "tools": ui.tools, "verified": !a.State().Unverified(), "checks": checksWord(a.State().Unverified(), !a.HasChecks()),
@@ -174,29 +172,34 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		if g := goalJSON(a.State().GoalSnapshot()); g != nil {
 			out["goal"] = g
 		}
+		ans.into(out)
 		b, _ := json.MarshalIndent(out, "", "  ")
 		fmt.Println(string(b))
 		if err != nil {
 			return &exitCode{code: 1, err: err, reported: true}
 		}
-		return runEnd(a, ui.limit, ui.refusal, t.goal)
+		return ans.end(end())
 	}
-	if ui.last != "" {
+	if ans.json != nil && len(ans.wrong) == 0 {
+		fmt.Println(string(ans.json)) // the JSON alone, without a code fence
+	} else if ui.last != "" {
 		fmt.Println(ui.last)
 	}
 	if err != nil {
 		return err
 	}
-	end := runEnd(a, ui.limit, ui.refusal, t.goal)
+	ended := ans.end(end())
 	switch {
-	case end != nil && end.(*exitCode).code == 4:
+	case ended != nil && ended.(*exitCode).code == 8:
+		fmt.Fprintln(os.Stderr, "  ! The answer does not fit the schema: "+strings.Join(ans.wrong, "; "))
+	case ended != nil && ended.(*exitCode).code == 4:
 		fmt.Fprintln(os.Stderr, "  ! Goal not met: "+goalWhy(a.State().GoalSnapshot()))
-	case end != nil && end.(*exitCode).code == 2:
+	case ended != nil && ended.(*exitCode).code == 2:
 		fmt.Fprintln(os.Stderr, "  ! Checks failing: the project's checks did not pass after the last change")
-	case end == nil && a.State().Unverified():
+	case ended == nil && a.State().Unverified():
 		fmt.Fprintln(os.Stderr, "  · Not checked: this folder has no build or tests to run")
 	}
-	return end
+	return ended
 }
 
 // runEnd is how a finished one-task run ends, the same for text, json and

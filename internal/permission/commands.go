@@ -636,6 +636,9 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 			if verbIn(args, "", "update") {
 				r.cat = CatKyro
 			}
+			if loosensRun(args) {
+				r.meet(CatUnclear)
+			}
 		case "crontab":
 			if !anyArg(args, "-l") {
 				r.cat = CatSystem
