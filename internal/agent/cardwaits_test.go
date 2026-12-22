@@ -127,7 +127,9 @@ func TestAServerAskedWaitIsNotedAsItHappened(t *testing.T) {
 			t.Fatalf("stopped %v: the waits %+v", stop, waits)
 		}
 		w := waits[0]
-		if at := time.Unix(0, refusedAt.Load()); w.At.Before(at) {
+		// The start is worked out from the time slept, which another clock of
+		// the system measures, so the two can differ by a tick.
+		if at := time.Unix(0, refusedAt.Load()); w.At.Before(at.Add(-20 * time.Millisecond)) {
 			t.Fatalf("stopped %v: the wait is shown as begun at %s, %v before the server refused the request", stop, w.At.Format("15:04:05.000"), at.Sub(w.At))
 		}
 		logged := logEvents(t, log.Path, "agent_wait")

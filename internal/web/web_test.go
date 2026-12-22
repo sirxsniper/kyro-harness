@@ -537,7 +537,8 @@ func TestDirectFetch(t *testing.T) {
 func TestStatus(t *testing.T) {
 	c := newWithExa(t, &fakeExa{}, "")
 	state, ping, err := c.Status(tctx(t))
-	if err != nil || state != "free, no key" || ping <= 0 {
+	// An answer from this machine can come within one tick of Windows' clock.
+	if err != nil || state != "free, no key" || ping < 0 {
 		t.Fatalf("ok: %q %v %v", state, ping, err)
 	}
 	c = newWithExa(t, &fakeExa{}, "k")
