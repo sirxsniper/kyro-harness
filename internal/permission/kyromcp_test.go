@@ -15,6 +15,8 @@ func TestKyroMCPIsAskedLikeTheSettingsFile(t *testing.T) {
 			"kyro mcp remove x -y",
 			"echo ok && kyro mcp rm x -y",
 			"kyro mcp $VERB x -y",
+			"kyro mcp login x",
+			"kyro mcp logout x",
 		} {
 			if v := c.Shell(line); v.Decision != AskUser {
 				t.Errorf("%v: %s: %v %s (%s)", m, line, v.Decision, v.Category, v.Reason)

@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/mcpauth"
 	"github.com/sirxsniper/kyro-harness/internal/signin"
 )
 
@@ -168,6 +169,9 @@ func (m *model) removeServer(p config.Provider) tea.Cmd {
 	var gone, swept, stuck []string
 	var stuckErr error
 	drop := func(name string, sweep bool) {
+		if mcpauth.IsKey(name) {
+			return // part of a sign-in to an MCP server, which stays
+		}
 		if name == "" || used[name] || slices.Contains(gone, name) || slices.Contains(swept, name) {
 			return
 		}

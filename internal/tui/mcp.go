@@ -15,7 +15,7 @@ import (
 // /mcp: the MCP servers, each to turn on or off, connect again, or look
 // into. The model's tool list changes between turns only, as on /reload.
 
-const mcpUsage = "/mcp [name] · /mcp on|off|reconnect <name> · /mcp list"
+const mcpUsage = "/mcp [name] · /mcp on|off|reconnect|login|logout <name> · /mcp list"
 
 // mcpLogLines is how many of a failed server's last lines /mcp shows.
 const mcpLogLines = 10
@@ -42,7 +42,7 @@ func (m *model) noMCPServer(name string) tea.Cmd {
 func (m *model) cmdMCP(args string) tea.Cmd {
 	word, name, _ := strings.Cut(strings.TrimSpace(args), " ")
 	name = strings.TrimSpace(name)
-	verb := slices.Contains([]string{"on", "off", "reconnect"}, word)
+	verb := slices.Contains([]string{"on", "off", "reconnect", "login", "logout"}, word)
 	switch {
 	case word == "":
 		return m.mcpPick()
@@ -61,6 +61,10 @@ func (m *model) cmdMCP(args string) tea.Cmd {
 		return m.mcpSetOn(name, word == "on")
 	case "reconnect":
 		return m.mcpReconnect(name)
+	case "login":
+		return m.mcpSignIn(name)
+	case "logout":
+		return m.mcpSignOut(name)
 	}
 	return m.say("Use "+mcpUsage, "warn")
 }
@@ -89,6 +93,12 @@ func (m *model) mcpPick() tea.Cmd {
 func mcpState(st ext.ServerStatus) string {
 	switch st.State {
 	case ext.StateConnected:
+		switch {
+		case st.NeedsSignIn:
+			return toolCount(len(st.Tools)) + ", but your sign-in has ended"
+		case st.SignedIn:
+			return toolCount(len(st.Tools)) + ", signed in"
+		}
 		return toolCount(len(st.Tools))
 	case ext.StateFailed:
 		return "failed: " + drawableLine(st.Err)
@@ -111,12 +121,25 @@ func (m *model) mcpActions(st ext.ServerStatus) tea.Cmd {
 		items = []pickItem{{"Turn on", lasts, "on"}}
 	}
 	name := st.Name
+	signIn := pickItem{"Sign in", "in your browser", terminalPick("login")}
+	if _, err := m.o.Ext.MCP.SignInServer(name); err == nil && st.NeedsSignIn {
+		items = append([]pickItem{signIn}, items...)
+	} else if err == nil && st.State == ext.StateFailed {
+		items = append(items, signIn)
+	}
+	if st.SignedIn {
+		items = append(items, pickItem{"Sign out", "forget your sign-in to it", "logout"})
+	}
 	m.pick = &picker{title: "MCP server " + drawableLine(name) + " · " + mcpState(st), items: items, onPick: func(it pickItem) tea.Cmd {
 		switch it.Value {
 		case "on", "off":
 			return m.mcpSetOn(name, it.Value == "on")
 		case "reconnect":
 			return m.mcpReconnect(name)
+		case terminalPick("login"):
+			return m.mcpSignIn(name)
+		case "logout":
+			return m.mcpSignOut(name)
 		}
 		why, log := m.o.Ext.MCP.WhyFailed(name, mcpLogLines)
 		return m.emit(func(w int) string {

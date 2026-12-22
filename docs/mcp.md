@@ -7,6 +7,8 @@ kyro mcp add github --env 'GITHUB_TOKEN=${GITHUB_TOKEN}' -- npx -y @modelcontext
 kyro mcp add docs --url https://docs.example.com/mcp --header 'Authorization=Bearer ${DOCS_TOKEN}'
 kyro mcp list                      # the servers, where each is set and whether it is on
 kyro mcp doctor [name]             # start one or all, list the tools, show why one fails
+kyro mcp login docs                # sign in to one that asks for it
+kyro mcp logout docs
 kyro mcp remove docs
 ```
 
@@ -18,6 +20,17 @@ kyro mcp remove docs
 
 Keep a key out of the file: write `${NAME}` for it and set `NAME` in your environment. When a header or variable you give to `add` looks like a key, Kyro offers to save `${NAME}` in its place. A key is never shown in full, by `add`, `list`, `doctor` or `/mcp`: only its last four characters are.
 
+## Signing in
+
+Some servers at an address ask you to sign in instead of giving you a key. `list` cannot know that, but `doctor` and `/mcp` say so when the server refuses Kyro. Then run `kyro mcp login <name>`, or pick **Sign in** under the server in `/mcp` (`/mcp login docs` does it at once). Kyro opens the server's sign-in page in your browser and goes on by itself once you are done. It never opens the page without you asking.
+
+- **No browser here, or over SSH:** open the address Kyro shows in any browser and sign in. The last page, at `http://127.0.0.1:…`, does not load there: copy its whole address and paste it into Kyro.
+- **Where it is kept:** with your API keys, never in a settings file. Kyro sends it only to the server it was made for, and renews it by itself. When the server ends it, `/mcp` says so and you sign in again.
+- **To end it:** `kyro mcp logout <name>` or **Sign out** in `/mcp`. `kyro mcp remove <name>` deletes it too. This deletes it on this computer; to end it at the service as well, use the service's own page of connected apps.
+- **A server that gives out no id:** most let Kyro register by itself. For one that does not, make an app at the service with the return address `http://127.0.0.1/callback` and give its id: `kyro mcp add docs --url https://docs.example.com/mcp --client-id <id>`. An app that needs a secret as well is not supported.
+
+Kyro signs in as the MCP authorization specification says (OAuth 2.1 with PKCE), over https only, except for a server on this computer. It checks that the sign-in server is the one the MCP server names, and a public server cannot send it to an address on your own network. A server whose settings hold an `Authorization` header uses that instead.
+
 ## In the settings file
 
 `add` and `remove` edit `"mcp_servers"` in `~/.kyro/settings.json` or the project's `.kyro/settings.json`; you can do it by hand too.
@@ -28,6 +41,7 @@ Keep a key out of the file: write `${NAME}` for it and set `NAME` in your enviro
 | `env` | Variables for the command. |
 | `url` | The address, in place of a command. |
 | `headers` | Headers sent to the address. |
+| `client_id` | The id to sign in with, for an address that does not give one out. |
 | `enabled` | `false` leaves the server off. |
 
 `${NAME}` works in all of them but `enabled`.
@@ -38,6 +52,7 @@ Keep a key out of the file: write `${NAME}` for it and set `NAME` in your enviro
 
 - see its tools, or why it failed with the last lines it wrote;
 - reconnect it, without restarting Kyro;
+- sign in to it, or sign out;
 - turn it on or off. For your own servers this is saved; one from the project or a plugin changes until you close Kyro, as its file is shared.
 
 `/mcp docs` goes straight to one server, `/mcp on docs`, `/mcp off docs` and `/mcp reconnect docs` do it at once, and `/mcp list` shows them all. `/reload` loads a server you added in a terminal.

@@ -14,7 +14,10 @@ type MCPServer struct {
 	Env     map[string]string `json:"env,omitempty"`
 	URL     string            `json:"url,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
-	Enabled *bool             `json:"enabled,omitempty"` // missing = on
+	// ClientID is Kyro's id at the server's sign-in server, for one that does
+	// not give ids out by itself.
+	ClientID string `json:"client_id,omitempty"`
+	Enabled  *bool  `json:"enabled,omitempty"` // missing = on
 }
 
 // IsEnabled reports whether the server should be connected.

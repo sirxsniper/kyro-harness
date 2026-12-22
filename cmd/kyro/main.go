@@ -420,7 +420,7 @@ Usage:
   kyro plugin add <src>   install a plugin from a git URL or a folder (shows what it adds first)
   kyro plugin list        the plugins; also update, remove, enable, disable (kyro plugin help)
   kyro mcp add <name> ... add an MCP server: a command after -- or --url <address>
-  kyro mcp list           the MCP servers; also remove, doctor (kyro mcp help)
+  kyro mcp list           the MCP servers; also remove, doctor, login, logout (kyro mcp help)
 
 Inside: type / for commands, @ to attach a file, ! to run a shell command,
 shift+tab to switch Ask, Auto and Bypass, esc to stop, esc twice to go back.

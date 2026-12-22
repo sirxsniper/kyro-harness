@@ -23,7 +23,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/tui"
 )
 
-// kyro mcp: add, list, remove and try MCP servers.
+// kyro mcp: add, list, remove and try MCP servers (mcplogin.go signs in).
 
 // choose asks a question with several answers; tests replace it. The last
 // answer is the one for "cancel".
@@ -60,10 +60,13 @@ Usage:
   kyro mcp list                             the servers and where each is set
   kyro mcp remove <name>                    take one out
   kyro mcp doctor [name]                    start one or all, list the tools, show why one fails
+  kyro mcp login <name>                     sign in, in your browser, to one that asks for it
+  kyro mcp logout <name>                    forget that sign-in
 
 Options (before the --):
   --env NAME=value      a variable for the command; may be given again
   --header NAME=value   a header for the address; may be given again
+  --client-id <id>      the id to sign in with, for an address that does not give one out
   --project             use this project's .kyro/settings.json instead of your settings
   -y, --yes             do not ask before saving or removing
 
@@ -83,6 +86,7 @@ type mcpArgs struct {
 	env     []string
 	headers []string
 	url     string
+	client  string   // --client-id
 	command []string // what follows --
 	dashes  bool     // there was a --
 }
@@ -100,7 +104,7 @@ func parseMCPArgs(args []string) (mcpArgs, error) {
 			name, value, given = strings.Cut(a, "=")
 		}
 		switch name {
-		case "--url", "--header", "--env":
+		case "--url", "--header", "--env", "--client-id":
 			if !given {
 				if i+1 >= len(args) || args[i+1] == "--" {
 					return p, fmt.Errorf("%s needs a value", name)
@@ -114,6 +118,10 @@ func parseMCPArgs(args []string) (mcpArgs, error) {
 					return p, errors.New("--url was given twice")
 				}
 				p.url = value
+			case "--client-id":
+				if p.client = strings.TrimSpace(value); p.client == "" {
+					return p, errors.New("--client-id needs a value")
+				}
 			case "--header":
 				p.headers = append(p.headers, value)
 			default:
@@ -160,8 +168,8 @@ func runMCP(args []string) error {
 		return nil
 	}
 	sub, rest := p.words[0], p.words[1:]
-	if sub != "add" && (p.dashes || p.url != "" || len(p.env)+len(p.headers) > 0) {
-		return errors.New("--url, --env, --header and a command after -- are for kyro mcp add")
+	if sub != "add" && (p.dashes || p.url+p.client != "" || len(p.env)+len(p.headers) > 0) {
+		return errors.New("--url, --env, --header, --client-id and a command after -- are for kyro mcp add")
 	}
 	one := func(usage string) (string, error) {
 		if len(rest) != 1 {
@@ -195,6 +203,18 @@ func runMCP(args []string) error {
 			return errors.New("usage: kyro mcp doctor [name]")
 		}
 		return mcpDoctor(strings.Join(rest, ""), p.mcpOpts)
+	case "login":
+		name, err := one("login <name>")
+		if err != nil {
+			return err
+		}
+		return mcpLogin(name, p.mcpOpts)
+	case "logout":
+		name, err := one("logout <name>")
+		if err != nil {
+			return err
+		}
+		return mcpLogout(name)
 	case "help":
 		mcpUsage()
 		return nil
@@ -221,9 +241,13 @@ func serverFrom(p mcpArgs) (s config.MCPServer, err error) {
 		if s.URL, err = serverAddress(p.url); err != nil {
 			return s, err
 		}
+		s.ClientID = p.client
 	case p.dashes && len(p.command) > 0 && strings.TrimSpace(p.command[0]) != "":
 		if len(p.headers) > 0 {
 			return s, errors.New("--header goes with --url; a command takes --env")
+		}
+		if p.client != "" {
+			return s, errors.New("--client-id goes with --url: a command signs in by itself")
 		}
 		s.Command, s.Args = p.command[0], p.command[1:]
 	default:
@@ -607,7 +631,15 @@ func mcpRemove(name string, o mcpOpts) error {
 	if err != nil {
 		return err
 	}
-	tui.Say("ok", "Removed "+ext.PlainLine(name)+". A running Kyro Code drops it with /reload.")
+	gone := ""
+	had, err := ext.ForgetSignIn(name, server)
+	if had && err == nil {
+		gone = " and your sign-in to it"
+	}
+	tui.Say("ok", "Removed "+ext.PlainLine(name)+gone+". A running Kyro Code drops it with /reload.")
+	if err != nil {
+		return fmt.Errorf("your sign-in to it could not be removed (kyro mcp logout %s tries again): %w", ext.PlainLine(name), err)
+	}
 	return nil
 }
 
@@ -626,11 +658,7 @@ func mcpDoctor(name string, o mcpOpts) error {
 	list = slices.DeleteFunc(list, func(e mcpEntry) bool { return e.usedFrom != "" || name != "" && e.name != name })
 	if len(list) == 0 {
 		if name != "" {
-			t := "no MCP server called " + ext.PlainLine(name) + " (kyro mcp list shows them)"
-			if untrusted {
-				t += ". " + saidUntrusted
-			}
-			return errors.New(t)
+			return errNoServer(name, untrusted)
 		}
 		tui.Say("", "No MCP servers to try. kyro mcp add adds one.")
 		if untrusted {

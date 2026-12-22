@@ -364,7 +364,7 @@ func (m *model) cmdConfig() tea.Cmd {
 		{"Connections", []pickItem{
 			{"Servers and keys", fmt.Sprintf("%d server%s", len(s.Providers), map[bool]string{true: "", false: "s"}[len(s.Providers) == 1]), "servers"},
 			{"Web search key (Exa)", exa, "exa"},
-			{"MCP servers", fmt.Sprintf("%d connected · turn on or off, reconnect", m.mcpCount()), "mcp"},
+			{"MCP servers", fmt.Sprintf("%d connected · turn on or off, reconnect, sign in", m.mcpCount()), "mcp"},
 			{"Skills", fmt.Sprintf("%d · view only", m.skillCount()), "skills"},
 			{"Hooks", fmt.Sprintf("%d · view only", m.hookCount()), "hooks"},
 			{"Plugins", fmt.Sprintf("%d · turn on or off", len(m.pluginList())), "plugins"},

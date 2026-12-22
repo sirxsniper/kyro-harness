@@ -1,6 +1,7 @@
 package ext
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/mcp"
+	"github.com/sirxsniper/kyro-harness/internal/mcpauth"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/picture"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -52,6 +54,9 @@ type ServerStatus struct {
 	Err       string
 	Log       string // where a stdio server's stderr goes
 	Took      time.Duration
+
+	SignedIn    bool // the user has signed in to it
+	NeedsSignIn bool // it refused Kyro, and a sign-in may help
 }
 
 type server struct {
@@ -61,6 +66,7 @@ type server struct {
 	wanted  bool             // named again by the reload going on
 	dropped bool             // stopped by a reload while still connecting
 	client  *mcp.Client
+	auth    *mcpauth.Transport // the sign-in of a server at an address
 	tools   []tools.Tool
 	log     *os.File
 	done    chan struct{} // closed when the connection attempt has finished
@@ -353,21 +359,27 @@ func (m *MCP) connect(s *server, cfg config.MCPServer) {
 		}
 		s.client = mcp.NewStdio(opts)
 	} else {
-		headers := map[string]string{}
-		for k, v := range cfg.Headers {
-			headers[k] = expand(v)
-		}
-		s.client = mcp.NewHTTP(expand(cfg.URL), headers, &http.Client{})
+		at := authServer(s.status.Name, cfg)
+		s.auth = mcpauth.NewTransport(at)
+		s.client = mcp.NewHTTP(at.URL, at.Headers, &http.Client{Transport: s.auth})
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
 	defer cancel()
 	list, err := s.client.ListTools(ctx)
+	why, needs := denied(s.status.Name, cfg, s.auth, err)
+	if s.auth != nil {
+		signedIn := s.auth.SignedIn()
+		m.mu.Lock()
+		s.status.SignedIn, s.status.NeedsSignIn = signedIn, needs
+		m.mu.Unlock()
+	}
 	if err != nil {
 		msg := err.Error()
 		if ctx.Err() != nil {
 			msg = fmt.Sprintf("no answer within %d seconds", int(m.timeout.Seconds()))
 		}
+		msg = cmp.Or(why, msg)
 		s.client.Close(context.Background())
 		m.finish(s, StateFailed, serverHider(cfg)(cleanErr(msg)), nil)
 		return
@@ -380,7 +392,9 @@ func (m *MCP) connect(s *server, cfg config.MCPServer) {
 		}
 		name := ToolName(s.status.Name, t.Name, m.taken)
 		m.taken[name] = true
-		ts = append(ts, newTool(name, s.status.Name, s.client, t))
+		nt := newTool(name, s.status.Name, s.client, t)
+		nt.refused = func(err error) string { return m.refused(s, err) }
+		ts = append(ts, nt)
 	}
 	s.status.Took = time.Since(start)
 	m.mu.Unlock()
@@ -619,6 +633,7 @@ type mcpTool struct {
 	remote     string
 	client     *mcp.Client
 	cat        permission.Category
+	refused    func(error) string // what the user can do about a missing sign-in; "" for other errors
 }
 
 func newTool(name, server string, c *mcp.Client, t mcp.Tool) *mcpTool {
@@ -666,7 +681,11 @@ func (t *mcpTool) Run(ctx context.Context, env *tools.Env, args map[string]any) 
 	defer cancel()
 	res, err := t.client.CallTool(ctx, t.remote, args)
 	if err != nil {
-		return tools.Result{Content: fmt.Sprintf("The %s MCP server could not run %s: %s", t.server, t.remote, strings.TrimPrefix(err.Error(), "mcp: ")), IsError: true}
+		why := strings.TrimPrefix(err.Error(), "mcp: ")
+		if t.refused != nil {
+			why = cmp.Or(t.refused(err), why)
+		}
+		return tools.Result{Content: fmt.Sprintf("The %s MCP server could not run %s: %s", t.server, t.remote, why), IsError: true}
 	}
 	return convert(t.name, res)
 }

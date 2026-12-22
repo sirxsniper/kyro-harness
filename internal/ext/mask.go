@@ -210,7 +210,7 @@ func MaskServer(c config.MCPServer) config.MCPServer {
 		args[i] = PlainLine(a)
 	}
 	c.Command, c.Args = PlainLine(c.Command), args
-	c.URL = PlainLine(maskURL(c.URL))
+	c.URL, c.ClientID = PlainLine(maskURL(c.URL)), PlainLine(c.ClientID)
 	c.Env, c.Headers = masked(c.Env), masked(c.Headers)
 	return c
 }
@@ -281,7 +281,7 @@ func VarsIn(v string) []string {
 // UnsetVars lists the environment variables a server's settings name that
 // are not set, sorted.
 func UnsetVars(c config.MCPServer) []string {
-	all := append([]string{c.Command, c.URL}, c.Args...)
+	all := append([]string{c.Command, c.URL, c.ClientID}, c.Args...)
 	for _, m := range []map[string]string{c.Env, c.Headers} {
 		for _, v := range m {
 			all = append(all, v)
