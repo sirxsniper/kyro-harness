@@ -91,7 +91,7 @@ func newBrowserUser(t *testing.T, decide func(string) permission.Decision) *brow
 		}
 	}
 	env := &Env{Root: t.TempDir(), TmpDir: t.TempDir(), State: NewState(), Browser: NewBrowser(decide)}
-	t.Cleanup(CloseBrowsers)
+	t.Cleanup(func() { closeBrowsers(5 * time.Minute) }) // a busy test machine is slow to let the files go
 	return &browserUser{t: t, env: env}
 }
 
@@ -342,11 +342,35 @@ func TestBrowserNeverHangs(t *testing.T) {
 	u.not("click", list("ref", "e1"), "use open")
 	u.do("open", list("url", s.URL+"/about"), "Two people.")
 	u.env.Browser.open.proc.kill() // the browser ends by itself
+	<-u.env.Browser.open.proc.done
 	u.not("read", nil, "the browser has ended: use open")
 	u.do("open", list("url", s.URL+"/about"))
 	profile := u.env.Browser.open.profile
-	CloseBrowsers()
+	closeBrowsers(5 * time.Minute)
 	if stillThere(profile) {
+		t.Fatal("the profile is still there")
+	}
+}
+
+// Closing never waits for a browser that takes long to be gone, as on a very
+// busy Windows; its profile goes once it is.
+func TestBrowserClosesAtOnce(t *testing.T) {
+	r := &openBrowser{proc: &browserProc{done: make(chan struct{})}, profile: t.TempDir(), cleaned: make(chan struct{})}
+	r.proc.once.Do(func() {}) // there is no process to end
+	browsersOpen.Lock()
+	browsersOpen.list[r] = true
+	browsersOpen.Unlock()
+	start := time.Now()
+	closeBrowsers(50 * time.Millisecond)
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("closing took %v", took)
+	}
+	if !stillThere(r.profile) {
+		t.Fatal("the profile went before the browser")
+	}
+	close(r.proc.done)
+	<-r.cleaned
+	if stillThere(r.profile) {
 		t.Fatal("the profile is still there")
 	}
 }

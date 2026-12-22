@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"sync"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -72,27 +71,11 @@ func intoJob(job windows.Handle, pid uint32) error {
 	return nil
 }
 
-// jobProcesses is how many processes of a job are still there.
-func jobProcesses(job windows.Handle) uint32 {
-	var info struct {
-		userTime, kernelTime, periodUserTime, periodKernelTime int64
-		pageFaults, total, active, terminated                  uint32
-	}
-	if windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil) != nil {
-		return 0
-	}
-	return info.active
-}
-
-// kill ends the browser and every process it started, and waits a moment
-// for the last of them: while one is there, its profile cannot be removed.
+// kill ends the browser and every process it started. It does not wait for
+// them to be gone: done is closed when the browser is.
 func (p *browserProc) kill() {
 	p.once.Do(func() {
 		windows.TerminateJobObject(p.job, 1)
-		for i := 0; i < 150 && jobProcesses(p.job) > 0; i++ {
-			time.Sleep(20 * time.Millisecond)
-		}
 		windows.CloseHandle(p.job)
 	})
-	<-p.done
 }

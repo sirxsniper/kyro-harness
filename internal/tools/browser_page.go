@@ -105,9 +105,20 @@ var browsersOpen = struct {
 	list map[*openBrowser]bool
 }{list: map[*openBrowser]bool{}}
 
+// browserLeave is how long Kyro's own end waits for profiles to go, and
+// profileTries how long a profile is tried for: on a very busy Windows the
+// ended browser's processes keep its files for half a minute.
+const (
+	browserLeave = 5 * time.Second
+	profileTries = 90 * time.Second
+)
+
 // CloseBrowsers ends every browser this process still runs and removes
-// their profiles.
-func CloseBrowsers() {
+// their profiles. One that is still held after a moment is left to
+// SweepScratch.
+func CloseBrowsers() { closeBrowsers(browserLeave) }
+
+func closeBrowsers(wait time.Duration) {
 	browsersOpen.Lock()
 	var list []*openBrowser
 	for r := range browsersOpen.list {
@@ -117,8 +128,13 @@ func CloseBrowsers() {
 	for _, r := range list {
 		r.close()
 	}
+	late := time.After(wait)
 	for _, r := range list {
-		<-r.cleaned
+		select {
+		case <-r.cleaned:
+		case <-late:
+			return
+		}
 	}
 }
 
@@ -249,8 +265,8 @@ func (r *openBrowser) ready(ctx context.Context) error {
 	return nil
 }
 
-// close ends the browser at once and removes its profile, which Windows
-// may hold for a moment longer, in the background.
+// close ends the browser and returns at once. Its profile, which Windows
+// holds until the last process is gone, is removed in the background.
 func (r *openBrowser) close() {
 	r.once.Do(func() {
 		r.proc.kill()
@@ -261,7 +277,8 @@ func (r *openBrowser) close() {
 			cdp.conn.Abort()
 		}
 		go func() {
-			for i := 0; i < 50 && os.RemoveAll(r.profile) != nil; i++ {
+			<-r.proc.done
+			for start := time.Now(); os.RemoveAll(r.profile) != nil && time.Since(start) < profileTries; {
 				time.Sleep(100 * time.Millisecond)
 			}
 			browsersOpen.Lock()

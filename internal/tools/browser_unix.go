@@ -43,7 +43,8 @@ func startBrowser(path string, args []string) (*browserProc, error) {
 	return p, nil
 }
 
-// kill ends the browser and every process it started.
+// kill ends the browser and every process it started. It does not wait for
+// them to be gone: done is closed when the browser is.
 func (p *browserProc) kill() {
 	p.once.Do(func() {
 		select {
@@ -53,5 +54,4 @@ func (p *browserProc) kill() {
 		}
 		p.alive.Close()
 	})
-	<-p.done
 }
