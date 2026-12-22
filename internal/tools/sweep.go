@@ -14,6 +14,10 @@ import (
 // whatever their age (see SweepScratch).
 const scratchKeep = 3 * 24 * time.Hour
 
+// profileKeep is how long a headless browser's throwaway profile is kept
+// after its last change: far longer than a browser stays open unused.
+const profileKeep = 12 * time.Hour
+
 // sweepWalkLimit bounds the walk through one scratch entry. An entry with
 // more than this is kept: its newest file is not known.
 const sweepWalkLimit = 10000
@@ -23,9 +27,9 @@ const sweepWalkLimit = 10000
 var sweptFiles = []string{"output-*.txt", "job-*.log", "shot-*.png", "web-*.md", "workflow-change-*.patch"}
 
 // SweepScratch removes old scratch, once at start: each entry of the
-// scratch folder in which nothing changed for three days, and Kyro's own
-// temporary files in tmpDir as old. Links are removed, never followed, and
-// anything that cannot be read is kept.
+// scratch folder in which nothing changed for three days, Kyro's own
+// temporary files in tmpDir as old, and browser profiles left there. Links
+// are removed, never followed, and anything that cannot be read is kept.
 //
 // Two entries stay however old they are, as both are reused unchanged and
 // so keep the time of the session that made them: the askpass program,
@@ -60,7 +64,18 @@ func sweepScratch(tmpDir string, now time.Time, limit int) {
 		return
 	}
 	for _, e := range entries {
-		if e.IsDir() || !sweptName(e.Name()) {
+		if e.IsDir() {
+			// A headless browser's profile goes when the browser does; one
+			// still here is from a Kyro that was ended by force.
+			p := filepath.Join(tmpDir, e.Name())
+			if ok, _ := filepath.Match("browser-*", e.Name()); ok {
+				if newest, ok := newestChange(p, limit); ok && newest.Before(now.Add(-profileKeep)) {
+					os.RemoveAll(p)
+				}
+			}
+			continue
+		}
+		if !sweptName(e.Name()) {
 			continue
 		}
 		if fi, err := e.Info(); err == nil && fi.ModTime().Before(before) {

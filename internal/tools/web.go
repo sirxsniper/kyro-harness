@@ -80,7 +80,7 @@ func (WebFetch) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return errResult("cannot read %s: %v", u, err)
 	}
 	size := len(text)
-	text = keepWholePage(env, text)
+	text = keepWholePage(env, text, webShow)
 	head := ""
 	if p := strings.TrimSpace(str(args, "prompt")); p != "" {
 		head = "Looking for: " + p + "\n\n"
@@ -94,15 +94,15 @@ const (
 	webErrorShow = 4000   // characters of an error page the model is given
 )
 
-// keepWholePage cuts a long page to webShow characters and keeps the whole
+// keepWholePage cuts a long page to show characters and keeps the whole
 // of it in a file, named at the end of the cut text, which the model can
 // read on in.
-func keepWholePage(env *Env, text string) string {
+func keepWholePage(env *Env, text string, show int) string {
 	n := utf8.RuneCountInString(text)
-	if n <= webShow {
+	if n <= show {
 		return text
 	}
-	cut := cutChars(text, webShow)
+	cut := cutChars(text, show)
 	rest := n - utf8.RuneCountInString(cut)
 	dir := env.TmpDir
 	if dir == "" {

@@ -207,3 +207,19 @@ func TestSweepScratchKeepsTheHeadCopy(t *testing.T) {
 		t.Fatal("an old entry next to it stays")
 	}
 }
+
+// A browser's profile left by a Kyro that was ended by force goes once
+// nothing has changed in it for half a day; one in use stays.
+func TestSweepBrowserProfiles(t *testing.T) {
+	tmp, now := t.TempDir(), time.Now().Add(24*time.Hour)
+	sweepFile(t, filepath.Join(tmp, "browser-1", "Default", "Cookies"), time.Time{})
+	sweepFile(t, filepath.Join(tmp, "browser-2", "Default", "Cookies"), now.Add(-time.Hour))
+	sweepFile(t, filepath.Join(tmp, "other-3", "a.txt"), time.Time{})
+	sweepScratch(tmp, now, sweepWalkLimit)
+	if stillThere(filepath.Join(tmp, "browser-1")) {
+		t.Error("the profile left yesterday stays")
+	}
+	if !stillThere(filepath.Join(tmp, "browser-2", "Default", "Cookies")) || !stillThere(filepath.Join(tmp, "other-3")) {
+		t.Error("a profile in use, or a folder that is no profile, goes")
+	}
+}

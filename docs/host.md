@@ -30,7 +30,8 @@ path as it is, `~/` for the home folder there, and a relative path under
 the folder the work is in. Your `!` commands run there too.
 
 Everything else stays on this machine: `verify` and the project's checks,
-the language servers, screenshots, web search and background jobs.
+the language servers, screenshots, the browser, web search and background
+jobs.
 `run_shell_command` with `is_background` is refused in host mode; start a
 long job with `nohup` in the command instead.
 

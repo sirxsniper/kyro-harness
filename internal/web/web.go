@@ -265,6 +265,12 @@ func (c *Client) Fetch(ctx context.Context, rawURL string, maxChars int) (text s
 
 var errEmptyPage = errors.New("Exa returned no content for the page")
 
+// LocalHost reports whether host is this machine or the local network, its
+// name looked up as this machine does (see localHost).
+func LocalHost(ctx context.Context, host string) bool {
+	return localHost(ctx, host, net.DefaultResolver.LookupIPAddr)
+}
+
 // localHost reports whether host is this machine or the local network:
 // localhost and *.localhost; a loopback, private, link-local or unspecified
 // address; a name of one label, or one ending in .local, .internal, .lan or

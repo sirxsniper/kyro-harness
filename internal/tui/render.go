@@ -447,7 +447,7 @@ const promptMark = "\x1b]133;A\x07"
 var toolLabel = map[string]string{
 	"read_file": "Read", "write_file": "Write", "edit": "Edit", "glob": "Find", "grep_search": "Search",
 	"run_shell_command": "Shell", "todo_write": "Tasks", "workflow": "Workflow", "ask_user": "Ask", "approve_plan": "Approve",
-	"web_search": "Web", "web_fetch": "Fetch", "screenshot": "Screenshot",
+	"web_search": "Web", "web_fetch": "Fetch", "screenshot": "Screenshot", "browser": "Browser",
 	"verify": "Checks", "try_checks": "Try", "save_memory": "Memory", "agent": "Agent", "lsp": "Code", "skill": "Skill", "jobs": "Jobs",
 	"session_search": "Recall", "codemode": "Script",
 }
@@ -473,7 +473,7 @@ func toolLook(tool string) (string, lipgloss.TerminalColor) {
 		return "$", cOK
 	case "web_search", "web_fetch":
 		return "⌁", cCyan
-	case "screenshot":
+	case "screenshot", "browser":
 		return "▣", cPurple
 	case "verify":
 		return "✓", cOK

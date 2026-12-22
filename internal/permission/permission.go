@@ -5,6 +5,7 @@ package permission
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path"
@@ -105,6 +106,7 @@ const (
 	reasonEdit      = "edits files"
 	reasonShell     = "runs a command"
 	reasonWeb       = "uses the web"
+	reasonWebAct    = "acts on a page of another site"
 	reasonDelete    = "deletes files"
 	reasonDiscard   = "can throw away work"
 	reasonLeave     = "sends something off this machine"
@@ -359,6 +361,10 @@ type Checker struct {
 	// scratch folder Kyro made there ($KYRO_TMP on the host).
 	Host, HostRoot, HostHome, HostScratch string
 	remote                                bool // judging a call on the host (see onHost)
+	// Page gives the address of the page a browser call acts on, as the
+	// model was last told it ("" when none is open), and what the call does
+	// there in words ("click button "Save""); nil where there is no browser.
+	Page func(args map[string]any) (address, what string)
 }
 
 // Tools that never need a question: they only touch the harness's own state,
@@ -381,7 +387,7 @@ var helperTools = map[string]bool{
 
 var readTools = map[string]bool{"read_file": true, "glob": true, "grep_search": true, "lsp": true}
 var editTools = map[string]bool{"write_file": true, "edit": true}
-var webTools = map[string]bool{"web_search": true, "web_fetch": true, "screenshot": true}
+var webTools = map[string]bool{"web_search": true, "web_fetch": true, "screenshot": true, "browser": true}
 
 func (c *Checker) paths() *pathEnv {
 	if c.remote {
@@ -411,6 +417,7 @@ type toolCall struct {
 	detail  string
 	helper  bool     // todo_write and friends: allowed in every mode
 	refuse  bool     // never allowed, whatever the mode or the rules
+	acts    bool     // acts on a site: no remembered use of the web covers it
 	ruleArg []string // strings a rule's argument may match
 }
 
@@ -465,7 +472,7 @@ func (c *Checker) tool(name string, args map[string]any) Verdict {
 		v.Decision = c.modeDecision(tc.cat, false, false)
 	case c.matchTool(c.Rules.Ask, name, tc.ruleArg):
 		v.Decision = AskUser
-	case c.matchTool(c.Rules.Allow, name, tc.ruleArg), c.kindAllowsTool(tc.cat, name):
+	case c.matchTool(c.Rules.Allow, name, tc.ruleArg), !tc.acts && c.kindAllowsTool(tc.cat, name):
 		v.Decision = Allow
 	default:
 		v.Decision = c.modeDecision(tc.cat, false, tc.helper)
@@ -524,6 +531,8 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 	case name == "web_search":
 		raw := argString(args, "query")
 		return toolCall{cat: CatWeb, reason: reasonWeb, detail: raw, ruleArg: []string{raw}}
+	case name == "browser":
+		return c.judgeBrowser(pe, args)
 	case webTools[name]:
 		return c.judgeAddress(pe, name, argString(args, "url"))
 	case helperTools[name]:
@@ -538,12 +547,61 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 	return toolCall{cat: CatOther, reason: reasonExternal, detail: name, ruleArg: []string{""}}
 }
 
-// judgeAddress judges the address web_fetch reads or screenshot opens. A
-// file:// address is a read of that file. The screenshot tool hands its
-// address to a browser on the command line and opens anything without
-// "://" as a local file, so for it an address starting with "-" (a browser
-// option) or with any scheme but http, https and file is refused, and a
-// plain path is a read of that file.
+// judgeBrowser judges a call of the browser tool. Opening a page is judged
+// by its address, as a screenshot of it is. Acting on a page of this
+// machine (LocalPage) is testing it and asks nothing; acting on any other
+// site uses the web there, and what is remembered for it is that site
+// alone, never the web as a whole. The rest only looks at the page open.
+func (c *Checker) judgeBrowser(pe *pathEnv, args map[string]any) toolCall {
+	looks := toolCall{cat: CatOther, reason: reasonOther, detail: "browser", helper: true, ruleArg: []string{""}}
+	switch strings.ToLower(strings.TrimSpace(argString(args, "action"))) {
+	case "open":
+		return c.judgeAddress(pe, "browser", argString(args, "url"))
+	case "click", "type", "press", "select":
+		if c.Page == nil {
+			return looks
+		}
+		page, what := c.Page(args)
+		if page == "" || LocalPage(page) {
+			return looks // with no page open the tool only says so
+		}
+		host := page
+		if u, err := url.Parse(page); err == nil && u.Host != "" {
+			host = strings.ToLower(u.Host)
+		}
+		return toolCall{cat: CatWeb, reason: reasonWebAct, detail: what, ruleArg: []string{"act on " + host}, acts: true}
+	}
+	return looks
+}
+
+// LocalPage reports whether a page is this machine's own: a file, or one
+// served at localhost, a name under it or a loopback address. A name that
+// merely leads here is not taken for one.
+func LocalPage(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "file":
+		return u.Host == "" || strings.EqualFold(u.Host, "localhost")
+	case "http", "https":
+		h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+			return true
+		}
+		ip := net.ParseIP(h)
+		return ip != nil && ip.IsLoopback()
+	}
+	return false
+}
+
+// judgeAddress judges the address web_fetch reads or screenshot and
+// browser open. A file:// address is a read of that file. Those two hand
+// their address to a browser and open anything without "://" as a local
+// file, so for them an address starting with "-" (a browser option) or with
+// any scheme but http, https and file is refused, and a plain path is a
+// read of that file.
 func (c *Checker) judgeAddress(pe *pathEnv, name, raw string) toolCall {
 	u := strings.TrimSpace(raw)
 	tc := toolCall{cat: CatWeb, reason: reasonWeb, detail: raw, ruleArg: []string{u}}
@@ -558,7 +616,7 @@ func (c *Checker) judgeAddress(pe *pathEnv, name, raw string) toolCall {
 		}
 		return tc
 	}
-	shot := name == "screenshot"
+	shot := name == "screenshot" || name == "browser"
 	if shot && strings.HasPrefix(u, "-") {
 		return refuse()
 	}

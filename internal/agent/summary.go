@@ -101,6 +101,8 @@ func Summarise(name string, args map[string]any) string {
 		return firstLine(g("command"), 100)
 	case "web_search":
 		return "search “" + g("query") + "”"
+	case "browser":
+		return tools.BrowserWords(args, nil)
 	case "web_fetch", "screenshot":
 		return g("url")
 	case "todo_write":

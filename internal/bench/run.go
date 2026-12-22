@@ -78,6 +78,7 @@ func Run(ctx context.Context, tasks []*Task, o Options) (*RunResult, error) {
 		return nil, err
 	}
 	defer tools.StopAllJobs()
+	defer tools.CloseBrowsers()
 	if err := usePython3(filepath.Join(o.WorkDir, "bin")); err != nil {
 		return nil, err
 	}
