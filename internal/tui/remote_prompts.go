@@ -289,6 +289,9 @@ func (m *model) rcPicker(p *picker) remote.Fields {
 // pickTerminalOnly says why a picker row only the terminal can do is not
 // offered on a page ("" for a row a page can choose).
 func pickTerminalOnly(it pickItem) string {
+	if _, ok := it.Value.(terminalPick); ok {
+		return "Only in the terminal"
+	}
 	l := strings.ToLower(it.Label)
 	switch {
 	case strings.HasPrefix(l, "no, quit"):

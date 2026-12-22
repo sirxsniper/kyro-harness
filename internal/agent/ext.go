@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"time"
 
@@ -29,7 +30,13 @@ func (a *Agent) prepareExtensions(ctx context.Context) {
 	}
 	hide := len(mcp) > 0 && a.hideMCP(mcp)
 	a.mu.Lock()
-	kept := a.mcpKept // a resumed conversation lists the MCP tools it listed
+	kept := maps.Clone(a.mcpKept) // a resumed conversation lists the MCP tools it listed
+	if kept == nil {
+		kept = map[string]bool{}
+	}
+	for _, d := range a.toolsSent {
+		kept[d.Function.Name] = true // and one connected again is still in the list sent
+	}
 	a.mu.Unlock()
 	for _, t := range ready {
 		_, known := a.reg.Get(t.Name())

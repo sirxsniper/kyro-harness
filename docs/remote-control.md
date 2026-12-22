@@ -201,7 +201,7 @@ you about.
   Keys are typed in a password field and never shown or kept by the
   console. The first answer wins, the terminal's included. A row only the
   terminal can do (quitting at the folder-trust question, opening your
-  editor) is shown but not offered.
+  editor, signing in to an MCP server) is shown but not offered.
 - **Stop** the turn (Esc), or one background agent or job; the messages
   Kyro had not read come back to the page, never into the terminal's box.
 - **Take back** what Kyro has not read yet, answer now (ctrl+s), and find

@@ -364,7 +364,7 @@ func (m *model) cmdConfig() tea.Cmd {
 		{"Connections", []pickItem{
 			{"Servers and keys", fmt.Sprintf("%d server%s", len(s.Providers), map[bool]string{true: "", false: "s"}[len(s.Providers) == 1]), "servers"},
 			{"Web search key (Exa)", exa, "exa"},
-			{"MCP servers", fmt.Sprintf("%d connected · view only", m.mcpCount()), "mcp"},
+			{"MCP servers", fmt.Sprintf("%d connected · turn on or off, reconnect, sign in", m.mcpCount()), "mcp"},
 			{"Skills", fmt.Sprintf("%d · view only", m.skillCount()), "skills"},
 			{"Hooks", fmt.Sprintf("%d · view only", m.hookCount()), "hooks"},
 			{"Plugins", fmt.Sprintf("%d · turn on or off", len(m.pluginList())), "plugins"},
@@ -632,7 +632,9 @@ func (m *model) configItem(key string) tea.Cmd {
 		m.pick.markCurrent(func(it pickItem) bool { return it.Value == s.OpenBenchResults() })
 	case "servers":
 		return m.configServers()
-	case "mcp", "skills", "hooks":
+	case "mcp":
+		return m.mcpPick()
+	case "skills", "hooks":
 		return m.extView(key)
 	case "plugins":
 		return m.configPlugins()

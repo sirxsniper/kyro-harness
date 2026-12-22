@@ -22,6 +22,7 @@ import (
 	"github.com/muesli/termenv"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -166,17 +167,17 @@ func (m *model) debugKnown(getenv func(string) string) []string {
 	}
 	for _, srv := range s.MCPServers {
 		for name, v := range srv.Env {
-			if reSecretWord.MatchString(name) || looksSecret(v) {
+			if ext.SecretName(name) || ext.LooksSecret(v) {
 				known = append(known, v)
 			}
 		}
 		for name, v := range srv.Headers {
-			secret := reSecretWord.MatchString(name)
-			if secret || looksSecret(v) {
+			secret := ext.SecretName(name)
+			if secret || ext.LooksSecret(v) {
 				known = append(known, v)
 			}
 			if _, tok, ok := strings.Cut(v, " "); ok { // "Bearer <token>"
-				if tok = strings.TrimSpace(tok); secret || looksSecret(tok) {
+				if tok = strings.TrimSpace(tok); secret || ext.LooksSecret(tok) {
 					known = append(known, tok)
 				}
 			}
@@ -185,13 +186,13 @@ func (m *model) debugKnown(getenv func(string) string) []string {
 			known = append(known, srv.URL)
 			if u, err := url.Parse(srv.URL); err == nil {
 				for _, part := range strings.Split(u.Path, "/") {
-					if looksSecret(part) {
+					if ext.LooksSecret(part) {
 						known = append(known, part)
 					}
 				}
 				for _, vals := range u.Query() {
 					for _, v := range vals {
-						if looksSecret(v) {
+						if ext.LooksSecret(v) {
 							known = append(known, v)
 						}
 					}
@@ -200,19 +201,6 @@ func (m *model) debugKnown(getenv func(string) string) []string {
 		}
 	}
 	return longValues(known)
-}
-
-// reSecretWord is a variable's or header's name that says it holds a key,
-// a token or a password.
-var reSecretWord = regexp.MustCompile(`(?i)key|token|secret|pass|pwd|auth|credential|cookie`)
-
-// looksSecret reports whether a value looks like a key: twelve or more
-// characters with no spaces, letters and digits both.
-func looksSecret(v string) bool {
-	if len(v) < 12 || strings.IndexFunc(v, unicode.IsSpace) >= 0 {
-		return false
-	}
-	return strings.IndexFunc(v, unicode.IsLetter) >= 0 && strings.IndexFunc(v, unicode.IsDigit) >= 0
 }
 
 // debugHider is what every text in the report goes through: the secrets
