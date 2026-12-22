@@ -293,7 +293,7 @@ var modelledNames = set(
 	"https", "xh", "xhs", "httpie", "gh", "docker", "podman", "nerdctl", "docker-compose", "podman-compose", "kubectl",
 	"oc", "helm", "terraform", "tofu", "terragrunt", "npm", "pnpm", "yarn", "bun", "npx", "bunx", "pip", "pip3", "uv",
 	"cargo", "twine", "flit", "hatch", "poetry", "gem", "dotnet", "go", "brew", "pacman", "yay", "paru", "pamac",
-	"dpkg", "rpm", "nix-env", "nix-channel", "nix-collect-garbage", "nix", "softwareupdate", "pipx", "crontab",
+	"dpkg", "rpm", "nix-env", "nix-channel", "nix-collect-garbage", "nix", "softwareupdate", "pipx", "crontab", "kyro",
 	"defaults", "sysctl", "security", "printenv", "set", "kill", "pkill", "killall", "xkill", "skill", "fuser",
 	"shutdown", "reboot", "halt", "poweroff", "init", "telinit", "systemctl", "service", "launchctl", "pm2",
 	"supervisorctl", "tmux", "screen", "psql", "mysql", "mariadb", "sqlite3", "sqlite", "duckdb", "redis-cli",

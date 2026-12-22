@@ -5,6 +5,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/sirxsniper/kyro-harness/internal/config"
 )
 
 // A newer Kyro: the screen asks at start and every updateEvery while it
@@ -85,14 +87,24 @@ func (m *model) onUpdate(st UpdateState) tea.Cmd {
 
 // updateChip is the status bar's chip for a newer Kyro: "v0.1.67
 // available", or "restart to use v0.1.67" once it is installed ("" when
-// there is none).
+// there is none, or a version is held).
 func (m *model) updateChip() string {
 	st := m.upd.st
 	switch {
-	case st.Latest == "" || m.o.Settings != nil && m.o.Settings.Updates == "off":
+	case st.Latest == "" || m.o.Settings != nil && m.o.Settings.Updates == "off",
+		config.HeldVersion() != "": // held in another terminal, since the last check
 		return ""
 	case st.Installed:
 		return chip("restart to use "+st.Latest, cLight, cInfoBG)
 	}
 	return chip(st.Latest+" available", cLight, cInfoBG)
+}
+
+// heldText says, after the Updates setting, that a version is held (kyro
+// update v0.1.72 or --previous), "" for none.
+func heldText() string {
+	if v := config.HeldVersion(); v != "" {
+		return " · held at " + v + " until you run kyro update"
+	}
+	return ""
 }

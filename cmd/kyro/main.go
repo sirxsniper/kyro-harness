@@ -73,11 +73,11 @@ func main() {
 func subcommand(name string, args []string) (func() error, bool) {
 	switch name {
 	case "version", "--version", "-v":
-		return func() error { fmt.Println("kyro", version.Version); return nil }, true
+		return func() error { fmt.Println(versionLine()); return nil }, true
 	case "setup":
 		return runSetup, true
 	case "update":
-		return runUpdate, true
+		return func() error { return runUpdate(args) }, true
 	case "doctor":
 		return runDoctor, true
 	case "login":
@@ -411,7 +411,7 @@ Usage:
   kyro setup              connect a model server
   kyro login [server]     sign in to your Kyro console with your Kyro account
   kyro logout [server]    sign out of it, here and on the console
-  kyro update             install the latest version
+  kyro update             install the latest version (kyro update v0.1.72: that one; --previous: the one before)
   kyro doctor             check the install and connections
   kyro uninstall          remove Kyro (--all also removes settings and keys; -y skips the question)
   kyro bench              run the eval tasks, measure speed (kyro bench help)
@@ -491,6 +491,7 @@ func run() (err error) {
 		return err
 	}
 	moveKeys()
+	endOldHold()
 	s, err := config.Load()
 	if err != nil {
 		return err

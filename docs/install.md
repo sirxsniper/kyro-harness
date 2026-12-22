@@ -115,6 +115,23 @@ kyro update
 
 Kyro also checks for a new version at start, when it last looked over an hour ago, and every 2 hours while it runs. Every Kyro on the computer shares what the last one found (`~/.kyro/update.json`), so GitHub is asked at most once every 2 hours, with a short timeout and no retry; offline, or when GitHub says its rate limit is reached, Kyro waits for the next interval, or for the time GitHub gives. A new version shows as a chip in the status bar (`v0.1.67 available`) and a line, once a session. Set **Updates** to **Install automatically** in `/settings` to have it downloaded, checked against the release's checksums and installed in the background (one Kyro installs it, once): the chip then says `restart to use v0.1.67`, and the Kyro you run keeps running until you restart it. **Off** never checks.
 
+### Going back a version
+
+```sh
+kyro update --previous
+kyro update v0.1.72
+```
+
+`--previous` puts back the version from before the last update. Each update keeps that one program beside the new one (`~/.kyro/bin/kyro.prev-v0.1.73`), so nothing is downloaded, and running it again returns you to the version you left. `kyro update v0.1.72` downloads that release and checks it against its checksums, as any update.
+
+Both **hold** the version: no chip, no line and no automatic update until you run a plain `kyro update`, which installs the newest version and ends the hold. `kyro version`, `kyro doctor` and `/settings` say when a version is held, and `kyro doctor` names the one kept.
+
+Versions up to v0.1.73 know less, and Kyro says so when you go back to one:
+
+- They know no held version. **Updates** is set to **Off** while you are on one, and comes back with the next newer version. Their own `kyro update` takes no version: it installs the newest.
+- They drop settings they do not know when they save. Your `settings.json` is copied first, to `~/.kyro/settings-before-v0.1.72.json`. Later versions keep settings they do not know.
+- On Windows they read keys only from `~/.kyro/keys.json`, not from Windows Credential Manager. Type a key again there, or set the server's environment variable.
+
 ## Remove
 
 ```sh

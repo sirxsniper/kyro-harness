@@ -827,10 +827,16 @@ func TestKyroOwnFiles(t *testing.T) {
 				t.Errorf("mode %v, edit %s: %+v", mode, p, v)
 			}
 		}
-		for _, cmd := range []string{"echo '- use tabs' >> KYRO.md", "sed -i s/a/b/ .kyro/settings.local.json"} {
+		for _, cmd := range []string{"echo '- use tabs' >> KYRO.md", "sed -i s/a/b/ .kyro/settings.local.json",
+			"kyro update", "kyro update v0.1.72", "~/.kyro/bin/kyro.exe update --previous", "cd /tmp && kyro update 0.1.1", "mytool kyro update"} {
 			if v := c.Shell(cmd); v.Decision != AskUser || v.Category != CatKyro {
 				t.Errorf("mode %v, %q: %+v", mode, cmd, v)
 			}
+		}
+	}
+	for _, cmd := range []string{"kyro version", "kyro doctor", "mytool kyro", "grep -rn kyro ."} {
+		if v := checker(Auto, Rules{}).Shell(cmd); v.Decision != Allow {
+			t.Errorf("%q: %+v", cmd, v)
 		}
 	}
 	root := t.TempDir()

@@ -495,6 +495,8 @@ changelog/
 | `kyro --agents <n>` | Subagents for this session; `0` turns them off. |
 | `kyro --goal-turns <n>` | With `-p`: the automatic turns a goal may take (default 20). |
 | `kyro update` | Installs the newest version. Kyro also checks at start and every 2 hours, and shows a new version as a chip in the status bar. |
+| `kyro update v0.1.72` | Installs that version and holds it: nothing newer is shown or installed until a plain `kyro update`. |
+| `kyro update --previous` | Goes back to the version from before the last update, without a download, and holds it. |
 | `kyro doctor` | Checks the install, servers, tools and keys. |
 | `kyro setup` | Connects a model server. |
 | `kyro bench` | Runs the eval tasks and measures speed. |

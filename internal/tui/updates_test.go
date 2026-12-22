@@ -265,3 +265,30 @@ func TestUpdatesSettingChecksAtOnce(t *testing.T) {
 		t.Fatalf("off: %v %q", u.asked(), m.updateChip())
 	}
 }
+
+// A version held in another terminal takes the chip away at once, and the
+// Updates row says it.
+func TestHeldVersionOnScreen(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	m, _ := alertModel(t, "")
+	m.upd.st = UpdateState{Latest: "v0.1.67"}
+	if m.updateChip() == "" || strings.Contains(heldText(), "held") {
+		t.Fatal("nothing is held yet")
+	}
+	if err := config.HoldVersion("v0.1.66", false); err != nil {
+		t.Fatal(err)
+	}
+	if c := m.updateChip(); c != "" {
+		t.Fatalf("chip: %q", c)
+	}
+	row := ""
+	m.cmdConfig()
+	for _, it := range m.pick.items {
+		if it.Value == "updates" {
+			row = it.Detail
+		}
+	}
+	if row != "tell me · held at v0.1.66 until you run kyro update" {
+		t.Fatalf("row: %q", row)
+	}
+}

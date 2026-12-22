@@ -112,7 +112,9 @@ func MeasureSpeed(ctx context.Context, o SpeedOptions) (*Speed, error) {
 		sp.BinaryBytes = fi.Size()
 	}
 	if out, err := exec.Command(o.Exe, "version").Output(); err == nil {
-		sp.Version = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(out)), "kyro"))
+		if f := strings.Fields(string(out)); len(f) > 1 { // "kyro v0.1.74 (held …)"
+			sp.Version = f[1]
+		}
 	}
 
 	// kyro version

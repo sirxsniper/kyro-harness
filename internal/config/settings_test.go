@@ -325,3 +325,36 @@ func TestEffortDefaultAndPicks(t *testing.T) {
 		t.Fatalf("back to the default: %q %v\n%s", again.Effort, again.EffortPicked, b)
 	}
 }
+
+// A setting only a newer Kyro knows outlives a save by this one, at the top
+// and inside what this save leaves alone; the known ones keep their order.
+func TestSaveKeepsUnknownSettings(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	os.WriteFile(SettingsPath(), []byte(`{
+  "zz_later": {"b": [1, 2.50], "a": "<x>"},
+  "Updates": "auto",
+  "providers": [{"name": "spark", "base_url": "http://a/v1", "later": 7}],
+  "theme": "dark",
+  "aa_later": null
+}`), 0o600)
+	s, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Theme = "light"
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(SettingsPath())
+	at := -1
+	for _, want := range []string{`"later": 7`, `"aa_later": null`, `"zz_later": {`, `2.50`, `"a": "<x>"`} {
+		i := strings.Index(string(b), want)
+		if i <= at {
+			t.Fatalf("%s is lost or out of order:\n%s", want, b)
+		}
+		at = i
+	}
+	if s, err = Load(); err != nil || s.Theme != "light" || s.Updates != "auto" || len(s.Providers) != 1 || strings.Count(strings.ToLower(string(b)), `"updates"`) != 1 {
+		t.Fatalf("%v, %+v:\n%s", err, s, b)
+	}
+}

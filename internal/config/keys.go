@@ -97,6 +97,10 @@ func KeyStoreNote() string {
 	return ""
 }
 
+// KeysInSystemOnly reports keys in Windows Credential Manager that
+// keys.json, all that Kyro Code up to v0.1.73 reads, does not have.
+func KeysInSystemOnly() bool { return len(StoredKeyNames()) > len(FileKeyNames()) }
+
 func fileStore() string { return keysFile() + " (readable only by you)" }
 
 var (
