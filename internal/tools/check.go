@@ -8,7 +8,7 @@ import (
 // All returns every built-in tool in the order they are shown to the model.
 func All() []Tool {
 	return []Tool{
-		ReadFile{}, WriteFile{}, Edit{}, Glob{}, GrepSearch{}, RunShell{},
+		ReadFile{}, WriteFile{}, Edit{}, Glob{}, GrepSearch{}, RepoMap{}, RunShell{},
 		TodoWrite{}, WorkflowTool{}, ApprovePlan{}, AskUser{}, WebSearch{}, WebFetch{},
 		Screenshot{}, BrowserTool{}, Verify{}, TryChecks{}, SaveMemory{}, AgentTool{}, JobsTool{}, LSP{},
 		SessionSearch{},

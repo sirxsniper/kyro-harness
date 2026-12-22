@@ -135,6 +135,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `read_file` | Reads a file with line numbers, in parts for large files. Pictures come back as images. | read |
 | `glob` | Finds files by pattern, newest first, skipping `.git`, `node_modules` and the like. | read |
 | `grep_search` | Searches file contents with a regular expression. | read |
+| `repo_map` | A map of the code: the files other code uses most, with their main definitions as signatures, or the part around a path, word or symbol ([docs/search.md](docs/search.md#a-map-of-the-code)). | read |
 | `lsp` | Asks the language server for diagnostics, definitions, references, types and outlines. | read |
 | `edit` | Replaces exact text in a file it has read, one change or several in one call (all or none). Typographic quotes and dashes, unusual spaces, spaces at line ends and Windows line ends do not stop a match. Shows a red and green diff in the code's own colours, lights the words that changed inside a line and names the function or type it changed, added or removed, then the language server's report. | edit |
 | `write_file` | Creates a file or replaces all of it. | edit |
@@ -191,6 +192,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/connect` | Servers, keys and tools, with their state. |
 | `/context` | What fills the context window. |
 | `/compact` | Summarises older turns now. |
+| `/repomap [focus]` | The map of the code the `repo_map` tool gives the model, whole or around a path, a word or a symbol. The model does not see it. |
 | `/diff` | What changed, file by file: this turn, `/diff earlier` for one before it, `/diff session` or `/diff uncommitted`. `kyro diff` prints it as a patch. See [docs/diff.md](docs/diff.md). |
 | `/undo`, `/redo` | Restores the files of the last turn; `/redo` takes the undo back, until the next turn. |
 | `/rewind` | Goes back to before an earlier message: files, conversation, or both, and can keep a short note of what was tried. See [docs/rewind.md](docs/rewind.md). |
@@ -208,7 +210,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/search` | Finds words in this conversation and shows the message again. Each of your messages also carries a prompt mark, so Windows Terminal, iTerm2, WezTerm and kitty jump between them with their own keys. |
 | `/remote-control` | Shares this session with your Kyro console: the page's address and a QR code to open it on your phone, where you see everything the screen shows and do everything its input allows, through the same permission checks. Needs the Kyro account sign-in (`kyro login`), not an API key; `/remote-control off` ends it. `kyro --rc` starts one in the background. See [docs/remote-control.md](docs/remote-control.md). |
 | `/memory` | What Kyro remembers about this project and you: add a memory, change one or delete one. The model sees the change at once. |
-| `/instructions` | Your instructions for every project (`~/.kyro/KYRO.md`) and this project's (`KYRO.md`): add a line, open the file in your editor, or show what Kyro reads. A project's KYRO.md is made the first time you add to it. |
+| `/instructions` | Your instructions for every project (`~/.kyro/KYRO.md`) and this project's (`KYRO.md`): add a line, open the file in your editor, or show what Kyro reads. A project's KYRO.md is made the first time you add to it; a `CLAUDE.md` used until then is no longer read, and Kyro says so. |
 | `/jobs`, `/skills`, `/hooks`, `/plugins` | What is loaded and running. `/jobs stop 3` stops one job or agent, `/jobs stop all` every one running. |
 | `/mcp` | The MCP servers: turn one on or off, reconnect it, sign in to it, see its tools or why it failed. See [docs/mcp.md](docs/mcp.md). |
 | `/bench` | Shows how Kyro does the work you do: with nothing after it, a picker of ready-made tests, your own tests and a row to type your own prompt; `/bench <prompt>` runs your words at once. It runs beside the conversation in a folder of its own, then a fresh judge scores the work out of 100, and what it made opens in the browser with its report. `/bench rate <1-10> [note]` adds your own score; `/jobs stop bench` stops a run. See [docs/bench.md](docs/bench.md#bench-in-the-screen). |
@@ -491,7 +493,8 @@ changelog/
 | `kyro stop <id\|all>` | Ends one, or all: asked first (its turn stops, it says bye to the console, the conversation is saved), by force after 10 seconds (`--timeout <s>`; `0` never forces). What the session started (a running command, its jobs) runs on, and is named. |
 | `kyro --kill` | Ends every other Kyro Code process of yours: asked first, by force after 10 seconds (`--timeout <s>`). Only programs proved to be Kyro Code are touched, never the engine or anything else named kyro, and nothing a session started: a command it runs and its jobs run on, and are named. |
 | `kyro sessions` | Lists the sessions in this folder. |
-| `kyro -p "task"` | Runs one task without the screen. Add `--output json` for a result to read, or `--output stream-json` for its events as JSON lines while it runs. Exits with 2 when the project's checks fail, 3 when the server refused it for a weekly limit, 4 when a goal it worked on is not met, 5 when the model declined to answer. |
+| `kyro -p "task"` | Runs one task without the screen. Add `--output json` for a result to read, or `--output stream-json` for its events as JSON lines while it runs. Exits with 2 when the project's checks fail, 3 when the server refused it for a weekly limit, 4 when a goal it worked on is not met, 5 when the model declined to answer. [docs/headless.md](docs/headless.md) has it all, with examples. |
+| `kyro -p "task" --allow <rule>` | For scripts, for that run only: `--allow` and `--deny` add permission rules, `--instructions` more to follow, `--mcp` more MCP servers; `--name` names the session, `--no-save` leaves none, and `--schema <file>` has the answer as JSON that fits a schema (else it exits with 8). |
 | `kyro --rpc` | For editors and programs: JSON commands on stdin (`prompt`, `steer`, `abort`, `compact`, `new`, `get_messages`, `get_state`, and answers to `ask` and `permission` events), events on stdout. | With `-c` it goes on with the last session (a session open in another Kyro is not written to by both: it goes on in a copy). Errors come as JSON lines.
 | `kyro --trust` | Trusts the folder without asking, for `-p` in a new folder. |
 | `kyro --mode ask\|auto\|bypass` | Starts this session in a mode. `/mode`, Shift+Tab and /settings save Ask or Auto as the default, never Bypass. |
@@ -519,7 +522,7 @@ changelog/
 | `~/.kyro/settings.json` | Servers, model, default mode, rules, MCP servers, hooks, theme, status line. |
 | `~/.kyro/themes/` | Your own colour themes. |
 | `~/.kyro/KYRO.md` | Your instructions for every project, made on the first run. |
-| `KYRO.md`, and `AGENTS.md` beside it | The project's instructions (both are read when both are there, KYRO.md first; comments are not). A `## Checks` list sets what verify runs. Those of the folders above it, up to the top of its repository, count too; a folder inside the project with its own reaches the model when work first reaches that folder. An edited one is read again at your next message. |
+| `KYRO.md`, and `AGENTS.md` beside it | The project's instructions (both are read when both are there, KYRO.md first; comments are not). A folder with neither uses its `CLAUDE.md` the same way, except that `@file` lines in it are not followed; `/context` and `kyro doctor` name the file in use. A `## Checks` list sets what verify runs. Those of the folders above it, up to the top of its repository, count too; a folder inside the project with its own reaches the model when work first reaches that folder. An edited one is read again at your next message. |
 | `.kyro/settings.json`, `.kyro/settings.local.json` | The project's rules, MCP servers and hooks. |
 | `.kyro/commands/`, `.kyro/skills/`, `.kyro/guides/` | The project's commands, skills and guides. |
 | `.agents/skills/` | Skills in the shared `.agents` folder, read too in a trusted folder (Kyro's own win when names clash). |

@@ -35,6 +35,7 @@ var sessionCommands = []menuItem{
 	{"new", "Start a clean session", "SESSION"}, {"export", "Save as Markdown", "SESSION"},
 	{"memory", "What Kyro remembers: add, change, delete", "PROJECT"},
 	{"instructions", "Your instructions and the project's (KYRO.md): add, edit, show", "PROJECT"}, {"jobs", "Background jobs and agents", "PROJECT"},
+	{"repomap", "The project's code: the most used files and what they define", "PROJECT"},
 	{"worktree", "A session in a git worktree of its own: new, list, merge or remove", "PROJECT"},
 	{"bench", "Test Kyro on a task; /bench rate: your own score", "PROJECT"},
 	{"mcp", "MCP servers: on, off, reconnect, sign in, errors", "PROJECT"}, {"skills", "Skills", "PROJECT"}, {"hooks", "Hooks", "PROJECT"},
@@ -68,6 +69,7 @@ func (m *model) screenCommands() []menuItem {
 // screenHints say what to type after a screen command, under the menu.
 var screenHints = map[string]string{
 	"diff":     "/diff [turn|earlier|session|uncommitted] · empty: this turn",
+	"repomap":  "/repomap [path, word or symbol] · empty: the whole project",
 	"worktree": "/worktree new [name] · list · merge [name] · remove <name>",
 	"bench":    "/bench [prompt] · empty: pick a test · /bench rate <1-10> [note]",
 	"mcp":      mcpUsage,

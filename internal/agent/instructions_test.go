@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
@@ -143,8 +145,8 @@ func TestFolderInstructionsAreNotCutWithALongResult(t *testing.T) {
 	}
 }
 
-// KYRO.md and AGENTS.md both count, KYRO.md first; CLAUDE.md is not
-// Kyro's and is not read; comments (the hints in a new file) are left out.
+// KYRO.md and AGENTS.md both count, KYRO.md first; CLAUDE.md is not read
+// beside them; comments (the hints in a new file) are left out.
 func TestProjectInstructionFiles(t *testing.T) {
 	root := t.TempDir()
 	os.WriteFile(filepath.Join(root, "KYRO.md"), []byte("# Project instructions\n<!-- hint for people -->\nUse tabs."), 0o644)
@@ -158,5 +160,63 @@ func TestProjectInstructionFiles(t *testing.T) {
 	}
 	if strings.Contains(text, "hint for people") || strings.Contains(text, "CLAUDE-ONLY") || userText != "" {
 		t.Fatalf("comments and CLAUDE.md are left out: %q / %q", text, userText)
+	}
+}
+
+// CLAUDE.md stands in only where a folder has neither of the others, in the
+// project, above it and inside it; a KYRO.md that says nothing yet takes no
+// place. Its @file lines are text: no instruction file has imports.
+func TestClaudeNotesStandIn(t *testing.T) {
+	top := t.TempDir()
+	root := filepath.Join(top, "app")
+	put := func(name, text string) {
+		t.Helper()
+		p := filepath.Join(top, filepath.FromSlash(name))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(".git/HEAD", "x")
+	put("secret.md", "IMPORTED")
+	put("CLAUDE.md", "Above all.")
+	put("app/CLAUDE.md", "<!-- hint -->Run make lint.\n@../secret.md\n\n## Checks\n- make lint\n")
+	put("app/pkg/CLAUDE.md", "In pkg.")
+	name, text, _ := ProjectNotes(root, "")
+	if name != "CLAUDE.md" || !strings.HasPrefix(text, "Run make lint.\n@../secret.md") || strings.Contains(text, "IMPORTED") {
+		t.Fatalf("%q %q", name, text)
+	}
+	if got := ChecksFromNotes(text); len(got) != 1 || got[0] != "make lint" {
+		t.Fatalf("its checks count: %v", got)
+	}
+	if got := ParentNotes(root); !strings.Contains(got, "From ../CLAUDE.md") || !strings.Contains(got, "Above all.") {
+		t.Fatalf("above the project: %q", got)
+	}
+	if n, got := folderNotes(filepath.Join(root, "pkg")); n != "CLAUDE.md" || got != "In pkg." {
+		t.Fatalf("inside the project: %q %q", n, got)
+	}
+	if files := InstructionFiles(root, ""); !slices.Contains(files, filepath.Join(root, "CLAUDE.md")) || !slices.Contains(files, filepath.Join(top, "CLAUDE.md")) {
+		t.Fatalf("a change to it is noticed: %v", files)
+	}
+	if got := NotesShown(name); got != "CLAUDE.md (there is no KYRO.md or AGENTS.md)" || NotesShown("KYRO.md") != "KYRO.md" {
+		t.Fatalf("shown as %q", got)
+	}
+	// A KYRO.md /instructions has just made holds only its heading.
+	put("app/KYRO.md", config.ProjectNotesHint)
+	if name, _, _ = ProjectNotes(root, ""); name != "CLAUDE.md" {
+		t.Fatalf("a KYRO.md that says nothing: %q", name)
+	}
+	put("app/KYRO.md", config.ProjectNotesHint+"- Use tabs.\n")
+	if name, text, _ = ProjectNotes(root, ""); name != "KYRO.md" || strings.Contains(text, "make lint") {
+		t.Fatalf("KYRO.md takes its place: %q %q", name, text)
+	}
+	os.Remove(filepath.Join(root, "KYRO.md"))
+	put("app/AGENTS.md", "Shared.")
+	put("app/pkg/AGENTS.md", "Shared in pkg.")
+	if name, _, _ = ProjectNotes(root, ""); name != "AGENTS.md" {
+		t.Fatalf("so does AGENTS.md: %q", name)
+	}
+	if n, _ := folderNotes(filepath.Join(root, "pkg")); n != "AGENTS.md" {
+		t.Fatalf("in a folder too: %q", n)
 	}
 }

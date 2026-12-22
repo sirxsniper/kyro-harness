@@ -36,7 +36,7 @@ type TrustResult struct {
 func (m *model) trustPicker() *picker {
 	title := "Do you trust the files in this folder?\n" + sDim.Render(drawableLine(m.o.Root)) + "\n\n" +
 		"Kyro will read files and run commands here, and edit them when you allow it.\n" +
-		"Files in this folder (KYRO.md, .kyro/settings.json, .kyro/commands) can change what Kyro does."
+		"Files in this folder (KYRO.md, AGENTS.md, CLAUDE.md, .kyro/settings.json, .kyro/commands) can change what Kyro does."
 	if r := config.RiskyRoot(m.o.Root); r != "" {
 		title += "\n\n" + sWarn.Render("! "+r+" Better to start Kyro inside a project folder.")
 	}

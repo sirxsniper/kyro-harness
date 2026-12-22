@@ -11,7 +11,8 @@ import (
 )
 
 // Folder trust: Kyro only works in folders the user has trusted. Until then
-// it loads none of the folder's KYRO.md, rules, hooks or commands.
+// it loads none of the folder's instruction files (KYRO.md, AGENTS.md or
+// CLAUDE.md), rules, hooks or commands.
 
 func trustPath() string { return Path("trusted.json") }
 

@@ -34,7 +34,7 @@ func TestInstructionsChangeMidSessionNote(t *testing.T) {
 
 	// Removed: the model is told there are none now.
 	removed := systemChanges(tabs, none)
-	if !strings.Contains(removed, "# Project instructions (none)\nThis project has no KYRO.md or AGENTS.md.") || !strings.Contains(removed, "These parts no longer apply: Project instructions (KYRO.md, ") {
+	if !strings.Contains(removed, "# Project instructions (none)\nThis project has no KYRO.md, AGENTS.md or CLAUDE.md.") || !strings.Contains(removed, "These parts no longer apply: Project instructions (KYRO.md, ") {
 		t.Fatalf("a removed KYRO.md: %q", removed)
 	}
 

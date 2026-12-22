@@ -19,7 +19,7 @@ func TestProjectInstructionsHeader(t *testing.T) {
 		t.Fatalf("the instructions are read again when they change:\n%s", with)
 	}
 	without := SystemPrompt(root, "/bin/sh", "", "", "", nil, "")
-	if !strings.Contains(without, "\n# Project instructions (none)\nThis project has no KYRO.md or AGENTS.md.\n") {
+	if !strings.Contains(without, "\n# Project instructions (none)\nThis project has no KYRO.md, AGENTS.md or CLAUDE.md.\n") {
 		t.Fatalf("without one:\n%s", without)
 	}
 	for _, s := range []string{with, without} {

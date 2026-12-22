@@ -84,6 +84,8 @@ func actLine(tool, told, shown, display, output string, isError bool) string {
 		s = joinAct("ran "+tool+" ("+told+")", ": ", what)
 	case "grep_search":
 		s = joinAct("searched "+told, ": ", what)
+	case "repo_map":
+		s = joinAct("mapped "+told, ": ", what)
 	case "glob":
 		s = joinAct("listed "+told, ": ", what)
 	case "web_search":

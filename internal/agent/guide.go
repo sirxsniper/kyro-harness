@@ -611,7 +611,7 @@ func ownOutput(s string) string {
 }
 
 // repeatable are the tools whose same call with the same result is a loop.
-var repeatable = map[string]bool{"read_file": true, "grep_search": true, "glob": true, "list_directory": true, "web_fetch": true, "web_search": true, "lsp": true, "run_shell_command": true}
+var repeatable = map[string]bool{"read_file": true, "grep_search": true, "repo_map": true, "glob": true, "list_directory": true, "web_fetch": true, "web_search": true, "lsp": true, "run_shell_command": true}
 
 var testCommand = regexp.MustCompile(`(?i)(^|[\s;&|(])(go test|pytest|py\.test|python3? -m (pytest|unittest)|npm (run )?test|yarn( run)? test|pnpm( run)? test|bun test|deno test|jest|vitest|mocha|cargo test|cargo nextest|mvn( -q)? test|gradlew? test|dotnet test|rspec|phpunit|ctest|make (check|test)|tox|nox)\b`)
 

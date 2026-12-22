@@ -197,6 +197,8 @@ func label(tool string) string {
 		return "Find"
 	case "grep_search":
 		return "Search"
+	case "repo_map":
+		return "Map"
 	case "run_shell_command":
 		return "Shell"
 	case "web_search":

@@ -22,7 +22,7 @@ const stoppedNote = "Not run: the user stopped you."
 // questions, decisions (ask_user, approve_plan, workflow, checks) and
 // agents are never among them.
 var lookingTools = map[string]bool{
-	"read_file": true, "glob": true, "grep_search": true, "lsp": true,
+	"read_file": true, "glob": true, "grep_search": true, "repo_map": true, "lsp": true,
 	"web_search": true, "web_fetch": true, "screenshot": true,
 	"session_search": true, "mcp_search": true, "skill": true,
 }

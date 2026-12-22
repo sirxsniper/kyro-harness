@@ -31,7 +31,8 @@ the folder the work is in. Your `!` commands run there too.
 
 Everything else stays on this machine: `verify` and the project's checks,
 the language servers, screenshots, the browser, web search and background
-jobs.
+jobs. `repo_map` reads only this machine's project, so it is refused in host
+mode.
 `run_shell_command` with `is_background` is refused in host mode; start a
 long job with `nohup` in the command instead.
 

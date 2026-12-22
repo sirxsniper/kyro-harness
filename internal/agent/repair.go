@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // A local model's tool calls are mostly right but not always well formed.
@@ -121,7 +123,7 @@ var toolAliases = map[string]string{
 	"write": "write_file", "create_file": "write_file", "write_to_file": "write_file",
 	"edit_file": "edit", "str_replace": "edit", "str_replace_editor": "edit", "replace": "edit", "multiedit": "edit", "multi_edit": "edit",
 	"grep": "grep_search", "search": "grep_search", "rg": "grep_search", "search_files": "grep_search",
-	"find": "glob", "find_files": "glob",
+	"find": "glob", "find_files": "glob", "repomap": "repo_map",
 	"fetch": "web_fetch", "webfetch": "web_fetch", "websearch": "web_search", "search_web": "web_search",
 	"todowrite": "todo_write", "todo": "todo_write",
 	"task": "agent", "subagent": "agent",
@@ -137,6 +139,22 @@ func toolAlias(name string, has func(string) bool) (string, bool) {
 		return t, true
 	}
 	return "", false
+}
+
+// ToolNames are the built-in tools a permission rule may name. mcp_call is
+// not one: a call of it is judged as the MCP tool it names.
+func ToolNames() []string {
+	names := []string{"skill", "mcp_search", "codemode"}
+	for _, t := range tools.All() {
+		names = append(names, t.Name())
+	}
+	return names
+}
+
+// ToolNamed is the built-in tool a familiar name means: Bash is
+// run_shell_command.
+func ToolNamed(name string) (string, bool) {
+	return toolAlias(name, func(n string) bool { return slices.Contains(ToolNames(), n) })
 }
 
 // argAliases are argument names models use for the ones here.

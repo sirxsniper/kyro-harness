@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 )
 
@@ -32,5 +33,38 @@ func TestInstructionsAddAndShow(t *testing.T) {
 	}
 	if !strings.Contains(m.o.NotesName, "KYRO.md") {
 		t.Fatal("the status bar names it")
+	}
+}
+
+// A CLAUDE.md in use is named, and a line added to a new KYRO.md says that
+// it takes its place.
+func TestInstructionsNameClaudeNotes(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	config.EnsureFiles()
+	m := memoryModel(t)
+	if err := os.WriteFile(filepath.Join(m.o.Root, "CLAUDE.md"), []byte("Run make lint."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if v := ansi.Strip(m.contextView()); !strings.Contains(v, "Instructions CLAUDE.md (there is no KYRO.md or AGENTS.md)") {
+		t.Fatalf("/context names it:\n%s", v)
+	}
+	m.cmdInstructions()
+	if d := m.pick.items[1].Detail; !strings.HasPrefix(d, "CLAUDE.md is in use") {
+		t.Fatalf("/instructions names it: %q", d)
+	}
+	m.pick.sel = 1
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter}) // Add a line
+	m.input.text = "Use pnpm, never npm."
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if p := printedPlain(m); !strings.Contains(strings.Join(strings.Fields(p), " "), "CLAUDE.md is no longer read, now that there is a KYRO.md") {
+		t.Fatalf("what changes is said:\n%s", p)
+	}
+	if m.o.NotesName != "KYRO.md" || m.claudeInUse() {
+		t.Fatalf("KYRO.md is in use now: %q", m.o.NotesName)
+	}
+	m.o.Untrusted = true
+	if v := ansi.Strip(m.contextView()); strings.Contains(v, "Instructions") {
+		t.Fatalf("a folder that is not trusted has none in use:\n%s", v)
 	}
 }

@@ -91,6 +91,11 @@ func Summarise(name string, args map[string]any) string {
 		return g("file_path")
 	case "glob":
 		return g("pattern")
+	case "repo_map":
+		if focus := g("focus"); focus != "" {
+			return focus
+		}
+		return "the project"
 	case "grep_search":
 		s := "“" + g("pattern") + "”"
 		if p := g("path"); p != "" {

@@ -177,6 +177,8 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.say(msg, "ok")
 	case "rewind":
 		return m.cmdRewind()
+	case "repomap":
+		return m.cmdRepoMap(args)
 	case "diff":
 		return m.cmdDiff(args)
 	case "worktree", "worktrees":
@@ -518,6 +520,10 @@ func (m *model) contextView() string {
 	}
 	gap := "\n"
 	if r.CachePct > 0 {
+		gap = ""
+	}
+	if name := m.notesInUse(); name != "" {
+		fmt.Fprintf(&b, "%s%s %s\n", gap, sBold.Render("Instructions"), agent.NotesShown(name))
 		gap = ""
 	}
 	if m.a.HasModel() {

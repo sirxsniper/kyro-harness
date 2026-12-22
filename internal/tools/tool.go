@@ -117,6 +117,15 @@ type Env struct {
 	Warm func(path string)
 	// Code answers the lsp tool's questions.
 	Code func(ctx context.Context, q lsp.Query) (lsp.Answer, error)
+	// Symbols is what a file defines by a server that already runs; it
+	// starts none, and answers nil when it has no answer at once.
+	Symbols func(ctx context.Context, path string) []lsp.Symbol
+
+	// MayRead makes the test repo_map puts to each file before it reads it:
+	// false for one that may hold secrets, and for one a rule of the user's
+	// keeps from being read, or read unasked; nil: only files that hold
+	// secrets by their name are left out.
+	MayRead func() func(abs string) bool
 
 	// Browser is the session's own headless browser, which its subagents
 	// share; nil where there is none.

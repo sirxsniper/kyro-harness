@@ -639,6 +639,9 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 			} else if first(args) == "worktree" {
 				r.cat = worktreeVerb(args[1:])
 			}
+			if loosensRun(args) {
+				r.meet(CatUnclear)
+			}
 		case "crontab":
 			if !anyArg(args, "-l") {
 				r.cat = CatSystem

@@ -1,7 +1,7 @@
 ---
 description: Find out what the work needs, ask you what only you decide, and write a plan to approve
 usage: [what to plan] · empty: what you were discussing, or Kyro asks
-tools: [read_file, glob, grep_search, "run_shell_command:git", "run_shell_command:ls", verify, web_search, web_fetch, ask_user, agent, jobs, write_file, edit, approve_plan]
+tools: [read_file, glob, grep_search, repo_map, "run_shell_command:git", "run_shell_command:ls", verify, web_search, web_fetch, ask_user, agent, jobs, write_file, edit, approve_plan]
 write: [".kyro/plans/*.md"]
 ---
 Plan this work: $ARGUMENTS
