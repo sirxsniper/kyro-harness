@@ -183,13 +183,10 @@ func launchBrowser(ctx context.Context, dir string, base int, decide func(string
 // ready waits for the browser's debugging port and sets its page up.
 func (r *openBrowser) ready(ctx context.Context) error {
 	var where []string
-	for start := time.Now(); ; {
+	for {
 		b, _ := os.ReadFile(filepath.Join(r.profile, "DevToolsActivePort"))
 		if where = strings.Fields(string(b)); len(where) == 2 {
 			break
-		}
-		if time.Since(start) > 20*time.Second {
-			return errors.New("the browser did not start within 20 seconds")
 		}
 		select {
 		case <-ctx.Done():

@@ -50,7 +50,8 @@ var browserActions = []string{"open", "read", "click", "type", "press", "select"
 
 const (
 	browserIdle    = 10 * time.Minute // unused for this long, the browser is closed
-	browserOpening = 30 * time.Second // the most an open takes
+	browserStarts  = time.Minute      // the most the browser takes to start: its first on a busy machine is slow
+	browserOpening = 30 * time.Second // the most a page takes to open
 	browserActing  = 15 * time.Second // and any other action
 	browserWaiting = 10 * time.Second // how long wait looks for its text
 	browserShow    = 12000            // characters of a page read gives
@@ -291,28 +292,32 @@ func (b *Browser) run(ctx context.Context, env *Env, args map[string]any) Result
 		b.drop(r, "")
 		return Result{Content: "The browser is closed."}
 	}
-	limit := browserActing
+	limit, address := browserActing, ""
 	if action == "open" {
 		limit = browserOpening
-	}
-	c, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	if action == "open" {
-		address, err := browserAddress(env.Root, str(args, "url"))
-		if err != nil {
+		var err error
+		if address, err = browserAddress(env.Root, str(args, "url")); err != nil {
 			return errResult("%v", err)
 		}
 		if r == nil {
-			if r, err = b.start(c, env.TmpDir); err != nil {
+			s, started := context.WithTimeout(ctx, browserStarts)
+			r, err = b.start(s, env.TmpDir)
+			late := s.Err() != nil
+			started()
+			if err != nil {
 				switch {
 				case ctx.Err() != nil:
 					return errResult("stopped")
-				case c.Err() != nil:
-					return errResult("the browser did not start within %d seconds", int(limit.Seconds()))
+				case late:
+					return errResult("the browser did not start within %d seconds", int(browserStarts.Seconds()))
 				}
 				return errResult("%v", err)
 			}
 		}
+	}
+	c, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	if action == "open" {
 		defer r.watch(cancel)()
 		res, err := b.goTo(ctx, c, r, address)
 		if err != nil {
