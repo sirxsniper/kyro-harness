@@ -95,7 +95,7 @@ func (m *model) bottomArea() string {
 		// and the padding, where "› " stands on the first.
 		msgTop = strings.Count(b.String(), "\n") + 1
 		m.fv.msgRows, m.fv.msgX, m.fv.msgW = strings.Count(text, "\n")+1, box.margin+1+box.padX, bw-2*box.padX
-		b.WriteString(box.draw(m.promptMark()+text) + "\n")
+		b.WriteString(m.drawMessage(box, m.promptMark()+text) + "\n")
 		if m.mentionShown() {
 			b.WriteString(m.viewMention() + "\n")
 		} else if items := m.menuItems(); len(items) > 0 {

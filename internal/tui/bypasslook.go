@@ -51,7 +51,9 @@ type bypassExtra struct {
 	pulseAt time.Time // when a call last ran unasked
 	seen    int       // the unasked calls counted so far
 	pal     *flowPalette
-	now     func() time.Time // the clock (time.Now when nil)
+	solid   *flowPalette                   // the border's one colour without many colours, and
+	solidOf lipgloss.CompleteAdaptiveColor // the orange it was made from
+	now     func() time.Time               // the clock (time.Now when nil)
 	// phase is how many cells the border has flowed: one for each step of
 	// its own timer while it flows, held while it does not, never back.
 	phase int
@@ -203,9 +205,19 @@ func (m *model) messageBorder() *flowPaint {
 		return nil
 	}
 	if !bypassMoves() {
-		return &flowPaint{pal: &flowPalette{styles: []lipgloss.Style{lipgloss.NewStyle().Foreground(cOrange)}}}
+		return &flowPaint{pal: m.bp.solidPalette()}
 	}
 	return &flowPaint{pal: m.bp.palette(), phase: m.flowPhase()}
+}
+
+// solidPalette is the border's loop where it has no gradient: orange
+// alone, the same palette from one frame to the next, so the message box
+// drawn from it is kept (drawMessage).
+func (b *bypassExtra) solidPalette() *flowPalette {
+	if b.solid == nil || b.solidOf != cOrange {
+		b.solid, b.solidOf = &flowPalette{styles: []lipgloss.Style{lipgloss.NewStyle().Foreground(cOrange)}}, cOrange
+	}
+	return b.solid
 }
 
 // promptMark is the mark before the message: » in orange in Bypass, ›

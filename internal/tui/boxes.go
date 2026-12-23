@@ -127,6 +127,13 @@ type boxExtra struct {
 	// startPickDue: no model is chosen and the picker that chooses one
 	// waits for the box open now to be answered (chooseToStart).
 	startPickDue bool
+	// box is the message box as last drawn, and what it was drawn from
+	// (drawMessage); place is the empty message's view, with the
+	// placeholder, and what that was drawn from (taView).
+	box      string
+	msgKey   msgKey
+	place    string
+	placeKey placeKey
 }
 
 func (m *model) boxNow() time.Time {
