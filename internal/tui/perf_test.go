@@ -115,6 +115,37 @@ func BenchmarkStreamedPieceBusyScreen(b *testing.B) {
 	}
 }
 
+// cappedScreen is the busy screen hours into a session: the conversation
+// holds as many blocks as it keeps, so every block printed from now on drops
+// the oldest.
+func cappedScreen(t *testing.T) *model {
+	m := busyScreen(t, false)
+	for i := 0; m.dropped == 0; i++ {
+		m.Update(evMsg(agent.Event{Kind: agent.EvToolEnd, Tool: "read_file", Summary: fmt.Sprintf("game/src/g%d.js", i), Display: "80 lines"}))
+		m.Update(evMsg(agent.Event{Kind: agent.EvText, Text: "The loop now keeps the **score** and the `waves` → next step.\n\n- one\n- two\n"}))
+		m.Update(evMsg(agent.Event{Kind: agent.EvReplyDone}))
+	}
+	m.running = true
+	_ = m.View()
+	return m
+}
+
+// The cost of one streamed piece of a reply on the owner's full window once
+// the conversation holds as many blocks as it keeps: each finished line
+// prints a block and drops the oldest, and the frame after it must not draw
+// the whole conversation again.
+func BenchmarkStreamedPieceCappedScreen(b *testing.B) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	lipgloss.SetHasDarkBackground(true)
+	b.Cleanup(func() { lipgloss.SetColorProfile(termenv.Ascii) })
+	m := cappedScreen(&testing.T{})
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		streamBusy(m, i, false)
+	}
+}
+
 // Each row of the conversation is measured once a frame, and again only
 // when it is cut: of what a frame costs, its rows' measure counts once.
 // Two conversations alike but for what their rows hold, one in box

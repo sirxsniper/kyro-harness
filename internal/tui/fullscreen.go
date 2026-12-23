@@ -25,6 +25,7 @@ type fullView struct {
 	blocks   int      // how many printed blocks lines holds
 	dropped  int      // m.dropped when lines were rendered
 	lines    []string // the conversation, rendered
+	heights  []int    // the lines each of those blocks took (0: hidden)
 	marks    []int    // the lines where the user's messages start
 	follow   bool     // the view sits at the end and follows new lines
 	top      int      // the first line shown when not following
@@ -237,13 +238,16 @@ func (m *model) contentWidth() int {
 const fullMinW, fullMinH = 20, 8
 
 // fullLines is the conversation rendered at width w, kept between frames:
-// a new block adds its lines, a change of width or a redraw renders all
-// again.
+// a new block adds its lines, blocks dropped from the front take theirs
+// away (cutFront), and a change of width or a redraw renders all again.
 func (m *model) fullLines(w int) []string {
 	fv := &m.fv
+	if n := m.dropped - fv.dropped; n > 0 && n <= fv.blocks && fv.width == w {
+		m.cutFront(n)
+	}
 	if fv.width != w || fv.dropped != m.dropped || fv.blocks > len(m.printed) {
 		fv.width, fv.blocks, fv.dropped, fv.lines = w, 0, m.dropped, fv.lines[:0]
-		fv.marks = fv.marks[:0]
+		fv.heights, fv.marks = fv.heights[:0], fv.marks[:0]
 		m.cv.pass++
 	}
 	m.cv.drawing = true
@@ -251,18 +255,70 @@ func (m *model) fullLines(w int) []string {
 		m.cv.drawAt = len(fv.lines)
 		p := m.printed[fv.blocks](w)
 		if p == hiddenBlock {
+			fv.heights = append(fv.heights, 0)
 			continue
 		}
 		p = balanceLinks(p)
-		for _, l := range strings.Split(p, "\n") {
+		rows := strings.Split(p, "\n")
+		for _, l := range rows {
 			if strings.Contains(l, promptMark) {
 				fv.marks = append(fv.marks, len(fv.lines))
 			}
 			fv.lines = append(fv.lines, l)
 		}
+		fv.heights = append(fv.heights, len(rows))
 	}
 	m.cv.drawing = false
 	return fv.lines
+}
+
+// cutFront takes the lines of the first n rendered blocks off the front of
+// the view, as those blocks were dropped from the conversation, and moves
+// everything that names a line of it up by as many: the marks, the top, the
+// kept block, the band /search left, the tool blocks ctrl+o looks for and
+// the selection. The slices are cut, not moved: a block's lines are
+// dropped every time one is printed once the conversation holds as many as
+// it keeps, and the next growth frees what went before them. A line a
+// record named that is gone leaves the record at the first line, or ends
+// it.
+func (m *model) cutFront(n int) {
+	fv := &m.fv
+	cut := 0
+	for _, h := range fv.heights[:n] {
+		cut += h
+	}
+	fv.heights, fv.blocks, fv.dropped = fv.heights[n:], fv.blocks-n, fv.dropped+n
+	fv.lines = fv.lines[cut:]
+	gone := 0
+	for gone < len(fv.marks) && fv.marks[gone] < cut {
+		gone++
+	}
+	fv.marks = fv.marks[gone:]
+	for i := range fv.marks {
+		fv.marks[i] -= cut
+	}
+	fv.top = max(fv.top-cut, 0)
+	if fv.keep.pass == m.cv.pass {
+		fv.keep.line -= cut
+		if fv.keep.line < 0 {
+			fv.keep.on = false
+		}
+	}
+	if m.cv.flashLine -= cut; m.cv.flashLine < 0 {
+		m.cv.flashUntil = time.Time{}
+	}
+	for _, e := range m.cv.toolHist {
+		if e.pass == m.cv.pass {
+			e.line -= cut
+		}
+	}
+	if s := &fv.sel; s.pass == m.cv.pass {
+		for _, p := range []*selPoint{&s.from, &s.to} {
+			if p.line -= cut; p.line < 0 {
+				*p = selPoint{}
+			}
+		}
+	}
 }
 
 // fullRedraw renders the whole conversation again on the next frame.
