@@ -895,8 +895,12 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, call
 	case tea.FocusMsg:
+		back := m.away()
 		m.focusKnown, m.focused = true, true
 		endNotice(0) // you are here
+		if back {
+			return m, m.focusBack()
+		}
 		return m, nil
 	case tea.BlurMsg:
 		m.focusKnown, m.focused = true, false
@@ -1016,16 +1020,13 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.statusAt = time.Time{}
 		return m, tea.Batch(m.waveOn(), listTick())
 	case hwMsg:
-		m.hw = hwInfo(msg)
-		return m, hwTick(2 * time.Second)
+		return m, m.hwSampled(hwInfo(msg))
 	case hostMsg:
 		return m, m.hostDone(msg)
 	case gitMsg:
-		m.git = gitState(msg)
-		if m.git.known {
-			m.setChanges(m.git.changes)
-		}
-		return m, gitTick(m.o.Root, m.a, 5*time.Second)
+		return m, m.gitAnswered(gitState(msg))
+	case gitDueMsg:
+		return m, m.gitDue(msg)
 	case tea.MouseMsg:
 		if m.work != nil && m.perm == nil && m.ask == nil {
 			return m, m.mouseWork(msg)

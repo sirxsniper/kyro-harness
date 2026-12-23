@@ -8,9 +8,9 @@ import (
 
 func TestHardwareSample(t *testing.T) {
 	s := &hwSampler{}
-	s.sample()
+	s.sample(true)
 	time.Sleep(300 * time.Millisecond)
-	h := s.sample()
+	h := s.sample(true)
 	t.Logf("%+v", h)
 	if h.Threads != runtime.NumCPU() || h.CPU == "" || h.OS == "" {
 		t.Fatalf("%+v", h)

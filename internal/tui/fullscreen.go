@@ -145,9 +145,10 @@ type keepTop struct {
 
 type hwMsg hwInfo
 
-// hwTick samples the machine every two seconds, off the screen's loop.
-func hwTick(after time.Duration) tea.Cmd {
-	return tea.Tick(after, func(time.Time) tea.Msg { return hwMsg(hardware.sample()) })
+// hwTick samples the machine in after, off the screen's loop; with gpu it
+// asks the GPU too, when that is due.
+func hwTick(after time.Duration, gpu bool) tea.Cmd {
+	return tea.Tick(after, func(time.Time) tea.Msg { return hwMsg(hardware.sample(gpu)) })
 }
 
 // goodbye is the line left in the terminal when Kyro closes: the session,
@@ -258,7 +259,7 @@ func (m *model) sessionName() string { return m.sessName }
 func (m *model) fullStart() []tea.Cmd {
 	m.fv.follow = true
 	m.picturesAgain()
-	return []tea.Cmd{tea.EnterAltScreen, tea.EnableMouseCellMotion, hwTick(0), gitTick(m.o.Root, m.a, 0)}
+	return []tea.Cmd{tea.EnterAltScreen, tea.EnableMouseCellMotion, m.hwLater(0), m.gitNow()}
 }
 
 // setLayout switches between the full window and the classic screen.

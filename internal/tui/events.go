@@ -215,6 +215,10 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 				m.cv.drew(ent, s)
 				return s
 			}
+			var git tea.Cmd
+			if !readOnlyTools[e.Tool] {
+				git = m.gitChanged() // the sidebar's changed files and git state follow
+			}
 			if e.Tool == "workflow" && !e.IsError && phaseDivider(e.Display, max(m.width, 20)) != "" {
 				// A phase divider stands apart from what is above and below it.
 				var cmds []tea.Cmd
@@ -223,10 +227,10 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 				}
 				cmds = append(cmds, m.emit(draw), m.emit(static("")))
 				m.lastKind = kindOther
-				return tea.Sequence(cmds...)
+				return tea.Batch(tea.Sequence(cmds...), git)
 			}
 			gap := m.spaceFor(kindWork)
-			return tea.Sequence(gap, m.emit(draw), m.emitPictures(pics))
+			return tea.Batch(tea.Sequence(gap, m.emit(draw), m.emitPictures(pics)), git)
 		}
 		// A subagent's steps stay with it: the workflow panel shows what it
 		// is on, the work view (Tab) every step. The conversation gets its
@@ -345,7 +349,11 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 			return "  " + strings.Join(lines, "\n  ") + "\n"
 		}
 		gap := m.spaceFor(kindOther) // the closing lines stand apart from the reply
-		return tea.Batch(append(first, gap, m.emit(closing))...)
+		var git tea.Cmd
+		if m.full {
+			git = m.gitNow() // the sidebar's changed files and git state, as the turn left them
+		}
+		return tea.Batch(append(first, gap, m.emit(closing), git)...)
 	}
 	return nil
 }
