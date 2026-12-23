@@ -5,13 +5,19 @@ package snapshot
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,22 +28,33 @@ type Store struct {
 	mu        sync.Mutex
 	// Reason says why snapshots are off, when they are.
 	Reason string
+
+	// fp is what the files looked like when git last read them, with the
+	// tree it gave: while they look the same, that tree stands and git is
+	// not run. trees is the tree of each snapshot taken in this process, so
+	// the changes to one are known to be none without a diff.
+	fp     *fingerprint
+	trees  map[string]string
+	spawns atomic.Int64
 }
 
 // maxFiles is the most files a folder may hold for snapshots to stay quick.
 const maxFiles = 30000
 
+// skipDirs are the folders a walk of the project leaves out whole: the
+// heavy ones the store's excludes name.
+var skipDirs = map[string]bool{".git": true, "node_modules": true, ".venv": true, "venv": true, "__pycache__": true, ".next": true, ".nuxt": true, ".cache": true, "target": true}
+
 // tooBig counts files (skipping the usual heavy folders) and stops early.
 func tooBig(root string) bool {
 	n := 0
-	skip := map[string]bool{".git": true, "node_modules": true, ".venv": true, "venv": true, "__pycache__": true, ".next": true, ".nuxt": true, ".cache": true, "target": true}
 	errStop := errors.New("stop")
 	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
 		if d.IsDir() {
-			if p != root && skip[d.Name()] {
+			if p != root && skipDirs[d.Name()] {
 				return filepath.SkipDir
 			}
 			return nil
@@ -71,6 +88,18 @@ target/
 .DS_Store
 `
 
+// storeConfig is the store's own settings, added to the config git init
+// wrote: who takes the snapshots, files kept byte for byte, and no
+// housekeeping of its own.
+const storeConfig = `[user]
+	name = kyro
+	email = kyro@localhost
+[core]
+	autocrlf = false
+[gc]
+	auto = 0
+`
+
 // Open prepares the store in dir for the project at root. If git is missing
 // the store is unavailable and every call is a no-op.
 func Open(root, dir string) *Store {
@@ -95,10 +124,16 @@ func Open(root, dir string) *Store {
 		if _, err := s.git("init", "-q"); err != nil {
 			return s
 		}
-		s.git("config", "user.name", "kyro")
-		s.git("config", "user.email", "kyro@localhost")
-		s.git("config", "core.autocrlf", "false")
-		s.git("config", "gc.auto", "0")
+		// The settings go into the config file as git would write them:
+		// four git config runs took 100 ms on a folder's first use.
+		if f, err := os.OpenFile(filepath.Join(dir, "config"), os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			_, err = f.WriteString(storeConfig)
+			if f.Close() != nil || err != nil {
+				s.configByGit()
+			}
+		} else {
+			s.configByGit()
+		}
 		os.MkdirAll(filepath.Join(dir, "info"), 0o700)
 		os.WriteFile(filepath.Join(dir, "info", "exclude"), []byte(excludes), 0o600)
 	}
@@ -122,8 +157,20 @@ func View(root, dir string) *Store {
 	return s
 }
 
+// configByGit sets the store's settings one by one, when the config file
+// could not be written.
+func (s *Store) configByGit() {
+	s.git("config", "user.name", "kyro")
+	s.git("config", "user.email", "kyro@localhost")
+	s.git("config", "core.autocrlf", "false")
+	s.git("config", "gc.auto", "0")
+}
+
 // Available reports whether snapshots work here.
 func (s *Store) Available() bool { return s != nil && s.ok }
+
+// Spawns is how many times the store ran git, for measurements and tests.
+func (s *Store) Spawns() int64 { return s.spawns.Load() }
 
 // gitTimeout keeps a slow snapshot from ever holding up the work.
 const gitTimeout = 15 * time.Second
@@ -142,6 +189,7 @@ func (s *Store) gitCtx(parent context.Context, args ...string) (string, error) {
 func (s *Store) gitRaw(parent context.Context, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, gitTimeout)
 	defer cancel()
+	s.spawns.Add(1)
 	cmd := s.Git(ctx, args...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -203,7 +251,10 @@ func (s *Store) Objects() string { return filepath.Join(s.dir, "objects") }
 // Tree returns an id for the current content of the project ("" if unknown).
 func (s *Store) Tree() string { return s.TreeCtx(context.Background()) }
 
-// TreeCtx is Tree that stops when ctx ends.
+// TreeCtx is Tree that stops when ctx ends. The files are walked first:
+// while every file has the size and time it had when git last read them,
+// the tree git gave then stands, and git (add -A and write-tree, two
+// processes) is not run.
 func (s *Store) TreeCtx(ctx context.Context) string {
 	if !s.Available() {
 		return ""
@@ -213,6 +264,11 @@ func (s *Store) TreeCtx(ctx context.Context) string {
 	if !s.ok {
 		return ""
 	}
+	fp, same := s.walk(s.fp)
+	if same {
+		return s.fp.tree
+	}
+	s.fp = nil
 	if _, err := s.gitCtx(ctx, "add", "-A", "--ignore-errors", "."); err != nil {
 		return ""
 	}
@@ -220,7 +276,105 @@ func (s *Store) TreeCtx(ctx context.Context) string {
 	if err != nil {
 		return ""
 	}
+	fp.tree = t
+	s.fp = &fp
 	return t
+}
+
+// raceWindow is how close to a walk a file's write may be for its size
+// and time alone to prove it unchanged: on a filesystem that keeps times
+// to the second, a write that soon after the one before can share both
+// with it, so such a file is known by its content (as git knows a racy
+// file).
+const raceWindow = 2 * time.Second
+
+// fingerprint is what the project's files looked like at one walk: the
+// hash of every file's path, size and time in walk order, the content
+// hashes of the files written within raceWindow of the walk, and the tree
+// git gave for them.
+type fingerprint struct {
+	hash uint64
+	at   time.Time
+	racy map[string][sha256.Size]byte
+	tree string
+}
+
+// racyAt reports whether a file written at mt was written within
+// raceWindow of a walk at at.
+func racyAt(mt, at time.Time) bool { return !mt.Before(at.Add(-raceWindow)) }
+
+// walk reads every file's size and time (skipping the heavy folders, as the
+// store's excludes do) and says whether they are all as prev saw them. A
+// file written within raceWindow of either walk is read whole and known by
+// its content. Anything that cannot be read counts as changed.
+func (s *Store) walk(prev *fingerprint) (fp fingerprint, same bool) {
+	fp = fingerprint{at: time.Now()}
+	same = prev != nil
+	h := fnv.New64a()
+	var num [16]byte
+	filepath.WalkDir(s.root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			same = false
+			return nil
+		}
+		if d.IsDir() {
+			if p != s.root && skipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			same = false
+			return nil
+		}
+		rel := strings.TrimLeft(strings.TrimPrefix(p, s.root), `\/`)
+		mt := fi.ModTime()
+		io.WriteString(h, rel)
+		binary.LittleEndian.PutUint64(num[:8], uint64(fi.Size()))
+		binary.LittleEndian.PutUint64(num[8:], uint64(mt.UnixNano()))
+		h.Write(num[:])
+		wasRacy := prev != nil && racyAt(mt, prev.at)
+		if wasRacy || racyAt(mt, fp.at) {
+			sum, ok := fileSum(p)
+			if !ok {
+				same = false
+				return nil
+			}
+			if wasRacy {
+				if was, had := prev.racy[rel]; !had || was != sum {
+					same = false
+				}
+			}
+			if racyAt(mt, fp.at) {
+				if fp.racy == nil {
+					fp.racy = map[string][sha256.Size]byte{}
+				}
+				fp.racy[rel] = sum
+			}
+		}
+		return nil
+	})
+	fp.hash = h.Sum64()
+	if prev == nil || fp.hash != prev.hash {
+		same = false
+	}
+	return fp, same
+}
+
+// fileSum is the SHA-256 of a file's content.
+func fileSum(p string) (sum [sha256.Size]byte, ok bool) {
+	f, err := os.Open(p)
+	if err != nil {
+		return sum, false
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return sum, false
+	}
+	copy(sum[:], h.Sum(nil))
+	return sum, true
 }
 
 // Take records the current files with a label and returns the snapshot id.
@@ -235,7 +389,7 @@ func (s *Store) Take(ctx context.Context, label string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	args := []string{"commit-tree", tree, "-m", label}
-	if head, err := s.git("rev-parse", "-q", "--verify", "HEAD"); err == nil && head != "" {
+	if head := s.head(); head != "" {
 		args = append(args, "-p", head)
 	}
 	id, err := s.git(args...)
@@ -245,7 +399,75 @@ func (s *Store) Take(ctx context.Context, label string) (string, error) {
 	if _, err := s.git("update-ref", "HEAD", id); err != nil {
 		return "", err
 	}
+	if s.trees == nil {
+		s.trees = map[string]string{}
+	}
+	s.trees[id] = tree
 	return id, nil
+}
+
+// head is the snapshot HEAD names ("" before the first), read from the
+// store's own files: HEAD, the branch's file, or packed-refs. When they
+// cannot be read as git writes them, git says.
+func (s *Store) head() string {
+	b, err := os.ReadFile(filepath.Join(s.dir, "HEAD"))
+	if err != nil {
+		return s.headByGit()
+	}
+	ref := strings.TrimSpace(string(b))
+	if isObjectID(ref) {
+		return ref
+	}
+	ref, ok := strings.CutPrefix(ref, "ref: ")
+	if !ok || strings.Contains(ref, "..") {
+		return s.headByGit()
+	}
+	b, err = os.ReadFile(filepath.Join(s.dir, filepath.FromSlash(ref)))
+	if err == nil {
+		if id := strings.TrimSpace(string(b)); isObjectID(id) {
+			return id
+		}
+		return s.headByGit()
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return s.headByGit()
+	}
+	packed, err := os.ReadFile(filepath.Join(s.dir, "packed-refs"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "" // no snapshot yet
+	}
+	if err != nil {
+		return s.headByGit()
+	}
+	for _, l := range strings.Split(string(packed), "\n") {
+		id, name, ok := strings.Cut(strings.TrimSpace(l), " ")
+		if ok && name == ref && isObjectID(id) {
+			return id
+		}
+	}
+	return ""
+}
+
+// headByGit asks git for the snapshot HEAD names.
+func (s *Store) headByGit() string {
+	head, err := s.git("rev-parse", "-q", "--verify", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return head
+}
+
+// isObjectID reports whether s is a git object id in hex.
+func isObjectID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // List returns snapshots, newest first.
@@ -353,6 +575,9 @@ func (s *Store) ChangesTo(ctx context.Context, id string) (cs []Change, tree str
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.trees[id] == tree {
+		return nil, tree, nil // the files are as the snapshot has them: nothing to compare
+	}
 	out, err := s.gitCtx(ctx, "diff", "--numstat", "--no-renames", id, tree)
 	if err != nil {
 		return nil, "", err
