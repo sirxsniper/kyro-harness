@@ -93,7 +93,7 @@ A hard task is fair when each thing its check wants can be found in the request,
 
 ## Speed and footprint
 
-`scripts/measure.sh` (or `kyro bench speed`) times start-up and the first screen, reads idle memory and counts the tokens of the system prompt and tool definitions. Targets: start-up and first screen under 50 ms, idle memory under 40 MB, tool definitions under 2,000 tokens.
+`scripts/measure.sh` (or `kyro bench speed`) times start-up and the first screen, reads idle memory and counts the tokens of the system prompt and tool definitions. Targets: start-up and first screen under 50 ms, idle memory under 40 MB, tool definitions under 2,000 tokens. The screen runs in a pseudo-terminal made by the `script` command, or in a pseudo console (ConPTY) on Windows, so both are measured on every system.
 
 ## /bench in the screen
 
