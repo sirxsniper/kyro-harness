@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
@@ -50,7 +51,16 @@ func TestFilesOfEachTurn(t *testing.T) {
 	a := New(cfg, &recUI{})
 	run := func(text string, work func()) {
 		t.Helper()
-		during = work
+		// The turn's snapshot is taken while the model reads the request:
+		// what Kyro changes in the turn comes after it (its calls wait for
+		// it), so the work of this turn waits for it too.
+		taken := len(st.List(100))
+		during = func() {
+			for i := 0; len(st.List(100)) == taken && i < 200; i++ {
+				time.Sleep(25 * time.Millisecond)
+			}
+			work()
+		}
 		if err := a.Run(context.Background(), text); err != nil {
 			t.Fatal(err)
 		}
