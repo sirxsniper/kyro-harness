@@ -497,14 +497,22 @@ func (m *model) emit(b block) tea.Cmd {
 		m.printed = m.printed[n:]
 		m.dropped += n
 	}
-	p := b(m.width)
+	var p string
+	if m.full {
+		// Drawn in the middle part: rendered once, at the column's width,
+		// straight into its lines, which the next frame shows.
+		m.fullLines(m.contentWidth())
+		p = m.fv.last
+	} else {
+		p = b(m.width)
+	}
 	if p == hiddenBlock {
 		return nil // nothing to show now (a short thought); a redraw may show it
 	}
 	p = balanceLinks(p)
 	m.lastBlank = p == "" || strings.HasSuffix(p, "\n") // a block may end in its own empty row
 	if m.full {
-		return nil // drawn in the middle part from m.printed
+		return nil
 	}
 	if m.intro != nil {
 		m.intro.held = append(m.intro.held, p) // printed once the opening ends

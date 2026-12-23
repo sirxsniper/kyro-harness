@@ -134,9 +134,20 @@ func (st *streamState) feedLine(line, t string) ([]block, bool) {
 		out = append(out, static(""))
 	}
 	st.prev, st.prevTop = kind, top
-	st.prevTall = lipgloss.Height(renderLine(line, false, false, st.width)) > 1
 	opened, mark := st.open()
-	return append(out, func(w int) string { return renderLine(line, mark, false, w) }), opened
+	// Drawn here once, to measure it for the spacing and for its first
+	// drawing at this width (the ◆ takes the two cells its indent takes, so
+	// the rows are the same with and without it); drawn again at any other
+	// width, and after a redraw.
+	drawn, width := renderLine(line, mark, false, st.width), st.width
+	st.prevTall = strings.IndexByte(drawn, '\n') >= 0
+	return append(out, func(w int) string {
+		if s := drawn; s != "" && w == width {
+			drawn = ""
+			return s
+		}
+		return renderLine(line, mark, false, w)
+	}), opened
 }
 
 // flushTable draws a table that has been written in full, apart from the

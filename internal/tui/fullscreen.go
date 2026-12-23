@@ -28,6 +28,7 @@ type fullView struct {
 	lines    []string   // the conversation, rendered
 	spans    []cellSpan // each line's cells, measured as it was rendered
 	heights  []int      // the lines each of those blocks took (0: hidden)
+	last     string     // the last block rendered, as rendered (hiddenBlock for none shown)
 	marks    []int      // the lines where the user's messages start
 	follow   bool       // the view sits at the end and follows new lines
 	top      int        // the first line shown when not following
@@ -303,6 +304,7 @@ func (m *model) fullLines(w int) []string {
 	for ; fv.blocks < len(m.printed); fv.blocks++ {
 		m.cv.drawAt = len(fv.lines)
 		p := m.printed[fv.blocks](w)
+		fv.last = p
 		if p == hiddenBlock {
 			fv.heights = append(fv.heights, 0)
 			continue
