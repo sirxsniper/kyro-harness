@@ -596,13 +596,13 @@ func (m *model) cmdResume() tea.Cmd {
 				return m.say("Cannot open it: "+err.Error(), "error")
 			}
 			// Only the reopened conversation stays on screen.
-			m.clearConversation()
+			git := m.clearConversation()
 			m.rcReset("reopened")
 			if h := m.reopenedHistory(); h != nil {
 				m.printed = append(m.printed, h)
 			}
 			m.printed = append(m.printed, notice(msg+stoppedNote(agents), "ok"))
-			return m.reflow()
+			return tea.Batch(m.reflow(), git)
 		}}
 	return nil
 }
@@ -862,10 +862,10 @@ func (m *model) newConversation() tea.Cmd {
 			text = "New conversation. It cannot be saved: " + err.Error()
 		}
 	}
-	m.clearConversation()
+	git := m.clearConversation()
 	m.rcReset("new")
 	m.printed = append(m.printed, notice(text+went+stoppedNote(stopped)+jobsNote(m.a.Background()), "ok"))
-	return m.reflow()
+	return tea.Batch(m.reflow(), git)
 }
 
 // jobsNote says which jobs go on after the conversation that started them.
@@ -886,8 +886,10 @@ func jobsNote(items []tools.BackgroundItem) string {
 }
 
 // clearConversation forgets what the screen kept of the conversation, down
-// to the start screen.
-func (m *model) clearConversation() {
+// to the start screen. In the full window it asks git at once, so the
+// sidebar shows the changed files and git state of the conversation that
+// takes its place, not the last one's until the next idle look.
+func (m *model) clearConversation() tea.Cmd {
 	m.o.Resumed = false
 	m.printed, m.dropped, m.turnAt = []block{m.header}, 0, nil
 	m.lastTool, m.activeTool, m.toolCount = nil, nil, 0
@@ -904,6 +906,10 @@ func (m *model) clearConversation() {
 	// those of the reopened or forked one): taken in as they are, so the
 	// pill does not brighten for them.
 	m.bp.seen = m.a.UnaskedCalls()
+	if m.full {
+		return m.gitNow() // the sidebar's changed files and git state are this conversation's, at once
+	}
+	return nil
 }
 
 func notice(text, level string) block {

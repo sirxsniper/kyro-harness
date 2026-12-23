@@ -97,6 +97,11 @@ func TestMessageBoxKeptBetweenFrames(t *testing.T) {
 	}
 	applyTheme(builtinThemes[1])
 	check("another theme")
+	m.restyle() // the placeholder takes the theme's dim: the view kept of it is drawn anew
+	if m.taView() != m.ta.View() {
+		t.Fatal("the placeholder's view kept is not the placeholder drawn anew in the new style")
+	}
+	check("restyled")
 	lipgloss.SetColorProfile(termenv.ANSI)
 	check("fewer colours")
 	m.setMode(permission.Auto)

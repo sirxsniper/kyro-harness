@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/remote"
 )
 
 // The sidebar's git state and the header's machine are refreshed when
@@ -104,6 +105,15 @@ func TestSidebarRefreshRestsWhileIdleAndAway(t *testing.T) {
 	if m.fr.hwArmed || m.hw.CPU != "x" {
 		t.Fatal("a sample in while away arms the next")
 	}
+	// Remote control's page shows the machine wherever the user is: with
+	// it on, the machine is sampled while the window has lost the focus
+	// too.
+	m.rc.link = &remote.Link{}
+	m.Update(hwMsg(hwInfo{CPU: "x"}))
+	if !m.fr.hwArmed || !m.gpuShown() {
+		t.Fatal("a sample in while away with remote control on arms the next, with the GPU")
+	}
+	m.rc.link, m.fr.hwArmed = nil, false
 	m.Update(tea.FocusMsg{})
 	if !m.fr.gitAsking || !m.fr.hwArmed {
 		t.Fatal("the focus back asks git and samples the machine")
@@ -135,6 +145,25 @@ func TestSidebarRefreshRestsWhileIdleAndAway(t *testing.T) {
 	}
 	if gitIdle != 60*time.Second || hwEvery != 2*time.Second || gpuEvery != 10*time.Second || gitAfterTool != 3*time.Second {
 		t.Fatalf("the timers: git %v, after a tool %v, machine %v, GPU %v", gitIdle, gitAfterTool, hwEvery, gpuEvery)
+	}
+}
+
+// A conversation cleared for another (/new, /resume, /fork) asks git at
+// once in the full window: the sidebar's changed files and git state are
+// the new conversation's, not the last one's until the next idle look.
+func TestClearedConversationAsksGit(t *testing.T) {
+	m := fullModel(t, 160, 45)
+	m.fullStart()
+	m.Update(gitMsg(gitState{branch: "main", read: true}))
+	if m.fr.gitAsking {
+		t.Fatal("git is being asked before the conversation is cleared")
+	}
+	if m.clearConversation() == nil || !m.fr.gitAsking {
+		t.Fatal("the cleared conversation did not ask git")
+	}
+	c := memoryModel(t)
+	if c.clearConversation() != nil || c.fr.gitAsking {
+		t.Fatal("the classic screen asked git")
 	}
 }
 

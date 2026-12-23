@@ -817,6 +817,7 @@ func (m *model) backgroundPicker() tea.Cmd {
 func (m *model) restyle() {
 	m.ta.FocusedStyle.Placeholder = sDim
 	m.ta.BlurredStyle.Placeholder = sDim
+	m.bx.place = "" // the empty message's view kept between frames (taView) was drawn with the old style
 }
 
 func (m *model) configServers() tea.Cmd {

@@ -53,8 +53,9 @@ type frameExtra struct {
 // git is asked when something may have changed it (a tool that writes, the
 // end of a turn, the window getting the focus back) and otherwise every
 // gitIdle; the machine every hwEvery, its GPU every gpuEvery. Neither is
-// asked while the window has lost the focus, and git is not asked while a
-// turn runs unless a tool changed files, gitAfterTool after the last.
+// asked while the window has lost the focus (the machine still is while
+// remote control's page shows it), and git is not asked while a turn runs
+// unless a tool changed files, gitAfterTool after the last.
 const (
 	gitIdle      = 60 * time.Second
 	gitAfterTool = 3 * time.Second
@@ -145,11 +146,13 @@ func (m *model) hwLater(after time.Duration) tea.Cmd {
 }
 
 // hwSampled takes a sample of the machine, and arms the next one unless
-// the window has lost the focus (the next focus arms it).
+// the window has lost the focus (the next focus arms it). Remote control's
+// page shows the machine wherever the user is, so while it is on the
+// machine is sampled whatever the window's focus.
 func (m *model) hwSampled(h hwInfo) tea.Cmd {
 	m.hw = h
 	m.fr.hwArmed = false
-	if m.away() {
+	if m.away() && !m.rcOn() {
 		return nil
 	}
 	return m.hwLater(hwEvery)

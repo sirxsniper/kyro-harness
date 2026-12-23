@@ -192,7 +192,7 @@ func (m *model) doFork(i int) tea.Cmd {
 		return m.say("Cannot fork: "+err.Error(), "error")
 	}
 	stopped := m.a.Fork(msgs, keep)
-	m.clearConversation()
+	git := m.clearConversation()
 	m.rcReset("fork")
 	if h := m.reopenedHistory(); h != nil {
 		m.printed = append(m.printed, h)
@@ -204,5 +204,5 @@ func (m *model) doFork(i int) tea.Cmd {
 		m.recall(t)
 	}
 	m.printed = append(m.printed, notice(text+stoppedNote(stopped), "ok"))
-	return m.reflow()
+	return tea.Batch(m.reflow(), git)
 }
