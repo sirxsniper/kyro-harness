@@ -226,4 +226,14 @@ func TestClickOnTheFoldRowOpensThatOutput(t *testing.T) {
 	if rows := ov.rowsFor(90); len(rows) != 40 || !strings.Contains(ansi.Strip(rows[39]), "40 + x := 40") {
 		t.Fatalf("the viewer shows every line on its band: %d rows, last %q", len(rows), rows[len(rows)-1])
 	}
+	// With a permission box open the click opens nothing, as ctrl+o opens
+	// nothing then; it does not select either.
+	m.closeWork()
+	m.View()
+	m.Update(permMsg{req: agent.PermissionRequest{Tool: "run_shell_command", Summary: "git push", Args: map[string]any{"command": "git push"}}, reply: make(chan agent.PermissionAnswer, 1)})
+	m.mouseDown(6, y)
+	if m.work != nil {
+		t.Fatal("the output viewer opened over the permission box")
+	}
+	m.perm = nil
 }

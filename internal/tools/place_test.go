@@ -114,6 +114,16 @@ func TestPlaceCountsTheOtherPlaces(t *testing.T) {
 	if got := Place("server.go", []byte(placeGo), []byte(now)); got != "in legacyLogin and 1 more" {
 		t.Fatalf("an import and a function: %q", got)
 	}
+	// A blank line added inside a function is placed in it, alone and as
+	// one part of a change with another far away.
+	now = strings.Replace(placeGo, "\tuser := r.FormValue(\"user\")\n", "\tuser := r.FormValue(\"user\")\n\n", 1)
+	if got := Place("server.go", []byte(placeGo), []byte(now)); got != "in handleLogin" {
+		t.Fatalf("a blank line added: %q", got)
+	}
+	now = strings.Replace(now, "legacy login used", "legacy login", 1)
+	if got := Place("server.go", []byte(placeGo), []byte(now)); got != "in handleLogin and 1 more" {
+		t.Fatalf("a blank line added and a change elsewhere: %q", got)
+	}
 	// Removing one function and adding another in its place names both.
 	now = strings.Replace(placeGo, "// legacyLogin is the old form handler, kept for the mobile app.\nfunc legacyLogin(w http.ResponseWriter, r *http.Request) {\n\tlog.Println(\"legacy login used\")\n\thandleLogin(w, r)\n}\n",
 		"func logout(w http.ResponseWriter, r *http.Request) {\n\thttp.SetCookie(w, &http.Cookie{Name: \"session\", MaxAge: -1})\n}\n", 1)

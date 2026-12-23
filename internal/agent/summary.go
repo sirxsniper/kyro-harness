@@ -181,7 +181,7 @@ func Summarise(name string, args map[string]any) string {
 // AfterPath is what a tool's display adds to its summary when the two are
 // read together, on a tool line or a progress line: a display that repeats
 // the summary ("calc.go · 16 lines"), or starts with the path it names
-// ("~/notes/a.js · new, 2 lines"), gives only the rest, so the file is
+// ("~/notes/a.js · new, +2 lines"), gives only the rest, so the file is
 // named once, and one cut short inside the summary's own words gives
 // nothing.
 func AfterPath(tool, summary, display string) string {

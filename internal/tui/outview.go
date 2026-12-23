@@ -78,11 +78,13 @@ func (m *model) openOutput() tea.Cmd {
 
 // clickFold opens the output viewer on the tool block whose folded row
 // ("… 12 more lines · ctrl+o") is at column x of row y of the full
-// window, and reports whether there was one there.
+// window, and reports whether there was one there. While a box is open
+// (a question, a permission, the settings, a picker) the click does
+// nothing, as ctrl+o does nothing then: the box has the keys.
 func (m *model) clickFold(x, y int) (tea.Cmd, bool) {
 	fv := &m.fv
 	row := y - fv.midTop
-	if m.work != nil || len(fv.view) == 0 || row < 0 || row >= fv.shown {
+	if m.work != nil || m.perm != nil || m.ask != nil || m.input != nil || m.pick != nil || len(fv.view) == 0 || row < 0 || row >= fv.shown {
 		return nil, false
 	}
 	line := fv.top + row

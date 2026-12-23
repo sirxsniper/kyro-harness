@@ -335,6 +335,18 @@ func partPlaces(lang string, al, bl []string, ops []diffOp, part []int, removed,
 			}
 		}
 	}
+	// A part of blank lines only (one added inside a function, one taken
+	// out) is placed by its first line, in the file it is in.
+	lines, at := al, ops[part[0]].a
+	for _, k := range part {
+		if o := ops[k]; o.kind == '+' {
+			lines, at = bl, o.b
+			break
+		}
+	}
+	if n := enclosing(lang, lines, at); n != "" {
+		return []string{"in " + shortName(n)}
+	}
 	return []string{""}
 }
 
