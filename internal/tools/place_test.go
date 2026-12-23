@@ -78,13 +78,28 @@ func TestPlaceRenameIsInTheNewName(t *testing.T) {
 }
 
 // Changes in several places name the first and count the others; two
-// changes in the one function are one place.
+// changes in the one function are one place, and so are two changes close
+// enough to share their lines of context, which the screen shows as one.
 func TestPlaceCountsTheOtherPlaces(t *testing.T) {
-	now := strings.Replace(placeGo, "Unix() + 3600*1000", "Add(time.Hour)", 1)
+	now := strings.Replace(placeGo, "legacy login used", "legacy login", 1)
+	now = strings.Replace(now, "\tlog.Fatal(", "\tlog.Println(\"listening\")\n\tlog.Fatal(", 1)
+	now = strings.Replace(now, "\t\"time\"\n", "\t\"time\"\n\t\"sync\"\n", 1)
+	if got := Place("server.go", []byte(placeGo), []byte(now)); got != "in legacyLogin and 2 more" {
+		t.Fatalf("three places: %q", got)
+	}
+	// An import and the function under it share their context: one part,
+	// placed in the function.
+	now = strings.Replace(placeGo, "Unix() + 3600*1000", "Add(time.Hour)", 1)
+	now = strings.Replace(now, "\t\"time\"\n", "\t\"time\"\n\t\"sync\"\n", 1)
+	if got := Place("server.go", []byte(placeGo), []byte(now)); got != "in handleLogin" {
+		t.Fatalf("an import and the function under it: %q", got)
+	}
+	// The struct and main are a few lines apart: one part of the diff.
+	now = strings.Replace(placeGo, "Unix() + 3600*1000", "Add(time.Hour)", 1)
 	now = strings.Replace(now, "\tlog.Fatal(", "\tlog.Println(\"listening\")\n\tlog.Fatal(", 1)
 	now = strings.Replace(now, "\taddr string\n", "\taddr string\n\ttls  bool\n", 1)
-	if got := Place("server.go", []byte(placeGo), []byte(now)); got != "in handleLogin and 2 more" {
-		t.Fatalf("three places: %q", got)
+	if got := Place("server.go", []byte(placeGo), []byte(now)); got != "in handleLogin and 1 more" {
+		t.Fatalf("two parts: %q", got)
 	}
 	// The same function twice, far apart: still one place.
 	long := strings.Replace(placeGo, "\tuser := r.FormValue(\"user\")\n", "\tuser := r.FormValue(\"user\")\n"+strings.Repeat("\t_ = user\n", 8), 1)
@@ -95,8 +110,8 @@ func TestPlaceCountsTheOtherPlaces(t *testing.T) {
 	}
 	// A part it cannot place still counts.
 	now = strings.Replace(placeGo, "\t\"time\"\n", "\t\"time\"\n\t\"sync\"\n", 1)
-	now = strings.Replace(now, "Unix() + 3600*1000", "Add(time.Hour)", 1)
-	if got := Place("server.go", []byte(placeGo), []byte(now)); got != "in handleLogin and 1 more" {
+	now = strings.Replace(now, "legacy login used", "legacy login", 1)
+	if got := Place("server.go", []byte(placeGo), []byte(now)); got != "in legacyLogin and 1 more" {
 		t.Fatalf("an import and a function: %q", got)
 	}
 	// Removing one function and adding another in its place names both.

@@ -201,7 +201,7 @@ func TestActLines(t *testing.T) {
 	}{
 		{"read_file", "index.html", "index.html", "index.html · 1240 lines", "", false, "read index.html, 1240 lines"},
 		{"edit", "style.css", "style.css", "style.css  +12 -3", "", false, "edited style.css +12 -3"},
-		{"write_file", "/home/u/notes/a.js", "~/notes/a.js", "~/notes/a.js · new, 2 lines", "", false, "wrote /home/u/notes/a.js, new, 2 lines"},
+		{"write_file", "/home/u/notes/a.js", "~/notes/a.js", "~/notes/a.js · new, +2 lines", "", false, "wrote /home/u/notes/a.js, new, +2 lines"},
 		{"run_shell_command", "npm test", "npm test", "exit 1 · 4.1s", "exit_code: 1\nstdout:\n  Tests: 2 failed, 10 passed, 12 total\n", true, "ran npm test: 2 failed, 10 passed, exit 1"},
 		{"run_shell_command", "go test ./...", "go test ./...", "exit 1 · 9.0s", "--- FAIL: TestA (0.00s)\n--- FAIL: TestB (0.00s)\nFAIL\n", true, "ran go test ./...: 2 tests failed, exit 1"},
 		{"run_shell_command", "go build ./...", "go build ./...", "exit 0 · 2.0s", "exit_code: 0\n", false, "ran go build ./...: exit 0"},

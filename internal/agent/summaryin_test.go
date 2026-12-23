@@ -80,7 +80,7 @@ func TestToolEventsNameAPathOnce(t *testing.T) {
 				t.Errorf("kind %d: summary %q, want %q", e.Kind, e.Summary, want)
 			}
 		case EvToolEnd:
-			if e.IsError || e.Summary != want || e.Display != want+" · new, 1 line" {
+			if e.IsError || e.Summary != want || e.Display != want+" · new, +1 line" {
 				t.Errorf("end: summary %q, display %q", e.Summary, e.Display)
 			}
 		}

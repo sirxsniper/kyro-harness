@@ -1,4 +1,16 @@
-# /diff
+# Changes on screen, and /diff
+
+## In the conversation
+
+Every call that changes a file (`edit`, `write_file`, on a host too) ends in one line and the change under it, the way Claude Code shows it:
+
+- **The line**: the tool (`Edit`, `Write`), the path, then the change: `+12 −3` for an edit or a file written over (the lines added, green, and removed, red), `new, +42 lines` for a file created, every line of it new. After the path it also says where the change happened (`in handleLogin`, `removes legacyLogin and 1 more`) and what the formatter and the language server did.
+- **The diff**: only the changed parts, with three lines of the file around each (`diffContext`), numbered as the file is now; removed lines on a red band, added lines on a green one, in the code's own colours, with the words that changed inside a line lit stronger; a `…` row between parts far apart, and a last row counting the changed lines left out past 80. A file written over shows the diff against what was there, never the new file whole. A new file shows its first lines as code, numbered, with a green mark and no band: its line already says that all of it is new.
+- **Folded**: an edit's block shows the first 20 lines of its diff, a new file's the first 8, then a row `… N more lines · ctrl+o`. `ctrl+o` opens the output viewer on the newest folded block in view (every line on its band, long lines wrapped onto `↳` rows, `← →` for other outputs); in the full window a click on that row opens that block's output.
+- **Colours**: true colour where the terminal has it, Windows' own console, Windows Terminal and ConPTY terminals (the Claude desktop app's terminal, VS Code) included; on 256 colours the nearest shades; on 16 colours there are no bands, so a removed line is red and an added one green whole, as git draws them, with the changed words reversed. `NO_COLOR` turns every colour off: the `−` and `+` signs and the line numbers still tell the lines apart. `kyro doctor` says how many colours Kyro found and why.
+- A change made by a command (`sed`, a formatter, a script) has no diff on its line: the turn's closing line counts the file among those changed, with its lines added and removed, and `/diff` shows it. A subagent's changes stay in the work view (`tab`) and its report; `kyro -p` prints a line per call (`▸ edit src/a.py · +2 -1`) and no diff; the remote control page gets the whole diff as numbered text with its counts.
+
+## /diff
 
 `/diff` shows what changed, on a screen of its own that only looks: the files on the left with their line counts, the chosen file's changes on the right, with the same colours and lit words as the edits in the conversation. In a window narrower than 80 columns the list is above the changes.
 

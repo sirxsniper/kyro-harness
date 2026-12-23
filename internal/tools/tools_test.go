@@ -347,16 +347,16 @@ func TestEvidenceIsTheLatestProofOfEachKind(t *testing.T) {
 func TestOneLineFileSaysOneLine(t *testing.T) {
 	env := newEnv(t)
 	r := run(t, env, WriteFile{}, map[string]any{"file_path": "one.txt", "content": "hi\n"})
-	if r.IsError || !strings.HasSuffix(r.Display, "new, 1 line") {
-		t.Fatalf("write display = %q, want it to end in \"new, 1 line\"", r.Display)
+	if r.IsError || !strings.HasSuffix(r.Display, "new, +1 line") {
+		t.Fatalf("write display = %q, want it to end in \"new, +1 line\"", r.Display)
 	}
 	r = run(t, env, ReadFile{}, map[string]any{"file_path": "one.txt"})
 	if r.IsError || !strings.HasSuffix(r.Display, "· 1 line") {
 		t.Fatalf("read display = %q, want it to end in \"· 1 line\"", r.Display)
 	}
 	r = run(t, env, WriteFile{}, map[string]any{"file_path": "bare.txt", "content": "hi"})
-	if r.IsError || !strings.HasSuffix(r.Display, "new, 1 line") {
-		t.Fatalf("write display without a final newline = %q, want it to end in \"new, 1 line\"", r.Display)
+	if r.IsError || !strings.HasSuffix(r.Display, "new, +1 line") {
+		t.Fatalf("write display without a final newline = %q, want it to end in \"new, +1 line\"", r.Display)
 	}
 }
 

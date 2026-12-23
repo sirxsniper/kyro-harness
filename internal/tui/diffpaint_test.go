@@ -373,11 +373,11 @@ func TestWordFillsInEveryTheme(t *testing.T) {
 }
 
 // On 16 colours, with no fills to spare, the changed words are drawn
-// reversed.
+// reversed, in the red or green the whole line has there.
 func TestChangedWordsReversedIn16Colours(t *testing.T) {
 	withProfile(t, termenv.ANSI, true)
 	rows := strings.Split(renderToolEnd(edited("a.go", "-1 total := price * qty + oldValue", "+1 total := price * qty + newValue"), 80, false), "\n")
-	if !strings.Contains(rows[1], "\x1b[7moldValue") || !strings.Contains(rows[2], "\x1b[7mnewValue") || strings.Count(rows[1], "\x1b[7m") != 1 {
+	if !strings.Contains(rows[1], "\x1b[7;91moldValue") || !strings.Contains(rows[2], "\x1b[7;92mnewValue") || strings.Count(rows[1], "\x1b[7;") != 1 {
 		t.Fatalf("not reversed: %q", rows[1:3])
 	}
 }
@@ -525,7 +525,7 @@ func TestChangePastTheCutLightsTheEllipsis(t *testing.T) {
 	}
 	withProfile(t, termenv.ANSI, true)
 	e = edited("a.go", "-1 x := call("+pad+"oldTail)", "+1 x := call("+pad+"newTail)")
-	if rows := strings.Split(renderToolEnd(e, 80, false), "\n"); !strings.Contains(rows[1], "\x1b[7m…") {
+	if rows := strings.Split(renderToolEnd(e, 80, false), "\n"); !strings.Contains(rows[1], "\x1b[7;91m…") {
 		t.Errorf("16 colours: %q", rows[1])
 	}
 }

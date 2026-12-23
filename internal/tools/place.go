@@ -238,7 +238,7 @@ func Place(path string, old, new []byte) string {
 	var places []string
 	for start := 0; start < len(changed); {
 		end := start + 1
-		for end < len(changed) && changed[end]-changed[end-1] <= 3 {
+		for end < len(changed) && changed[end]-changed[end-1] <= 2*diffContext+1 {
 			end++
 		}
 		places = append(places, partPlaces(lang, al, bl, ops, changed[start:end], removed, added)...)
@@ -317,25 +317,23 @@ func partPlaces(lang string, al, bl []string, ops []diffOp, part []int, removed,
 	if len(out) > 0 {
 		return out
 	}
-	// The line the part is about: its first added line that is not blank,
-	// in the file as it is now; for a part that only removes, its first
-	// removed line, in the file as it was.
-	lines, at := bl, -1
+	// The line the part is about: the first of its added lines, not blank,
+	// that a declaration holds, in the file as it is now; failing that the
+	// first such of its removed lines, in the file as it was. A part may
+	// start outside every declaration (an import) and go on into one.
 	for _, k := range part {
-		if o := ops[k]; o.kind == '+' && (at < 0 || strings.TrimSpace(bl[at]) == "" && strings.TrimSpace(bl[o.b]) != "") {
-			at = o.b
-		}
-	}
-	if at < 0 {
-		lines = al
-		for _, k := range part {
-			if o := ops[k]; at < 0 || strings.TrimSpace(al[at]) == "" && strings.TrimSpace(al[o.a]) != "" {
-				at = o.a
+		if o := ops[k]; o.kind == '+' && strings.TrimSpace(bl[o.b]) != "" {
+			if n := enclosing(lang, bl, o.b); n != "" {
+				return []string{"in " + shortName(n)}
 			}
 		}
 	}
-	if n := enclosing(lang, lines, at); n != "" {
-		return []string{"in " + shortName(n)}
+	for _, k := range part {
+		if o := ops[k]; o.kind == '-' && strings.TrimSpace(al[o.a]) != "" {
+			if n := enclosing(lang, al, o.a); n != "" {
+				return []string{"in " + shortName(n)}
+			}
+		}
 	}
 	return []string{""}
 }

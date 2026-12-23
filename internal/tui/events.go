@@ -77,7 +77,7 @@ func (c *convoExtra) drew(ent *toolEntry, s string) {
 // A run of one kind only (a new file's lines) has nothing to pair, so it is
 // cut as any other.
 func slimTool(e agent.Event) agent.Event {
-	const keepLines = 20
+	const keepLines = diffFold
 	if lines := strings.Split(e.Diff, "\n"); len(lines) > keepLines {
 		keep := keepLines
 		if changedRow(lines[keep-1]) && changedRow(lines[keep]) {
