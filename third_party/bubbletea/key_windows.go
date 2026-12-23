@@ -15,6 +15,7 @@ import (
 	"github.com/erikgeiser/coninput"
 	localereader "github.com/mattn/go-localereader"
 	"github.com/muesli/cancelreader"
+	"golang.org/x/sys/windows"
 )
 
 func readInputs(ctx context.Context, msgs chan<- Msg, input io.Reader) error {
@@ -367,11 +368,34 @@ func moreConsInput(con *conInputReader, wait time.Duration) []coninput.InputReco
 			}
 			return events
 		}
-		if !time.Now().Before(deadline) {
+		left := time.Until(deadline)
+		if left <= 0 {
 			return nil
 		}
-		time.Sleep(5 * time.Millisecond)
+		waitConsInput(con, left)
 	}
+}
+
+// waitConsInput waits until the console has input to read, the reader is
+// cancelled or wait has passed (a wait below zero: no limit), and reports
+// whether input is there. The console input handle is signalled while
+// records wait in it, so the reader sleeps in the system until a key, a
+// click or the end instead of looking every 16 ms. Without the cancel
+// event it sleeps a little and reports input, so the caller looks again.
+func waitConsInput(con *conInputReader, wait time.Duration) bool {
+	if con.cancel == 0 {
+		if wait < 0 || wait > 16*time.Millisecond {
+			wait = 16 * time.Millisecond
+		}
+		time.Sleep(wait)
+		return true
+	}
+	ms := uint32(windows.INFINITE)
+	if wait >= 0 {
+		ms = uint32((wait + time.Millisecond - 1) / time.Millisecond)
+	}
+	ev, err := windows.WaitForMultipleObjects([]windows.Handle{con.conin, con.cancel}, false, ms)
+	return err == nil && ev == windows.WAIT_OBJECT_0
 }
 
 // conInputBatch is how many console records one read takes: enough for a
@@ -404,8 +428,11 @@ func intToUint32OrDie(i int) uint32 {
 	return uint32(i) //nolint:gosec
 }
 
-// Keeps peeking until there is data or the input is cancelled.
+// Keeps peeking until there is data or the input is cancelled. Between
+// looks it waits for the console to have input or for the cancellation
+// (waitConsInput): no wake-ups while nothing happens.
 func peekConsInput(con *conInputReader) ([]coninput.InputRecord, error) {
+	empty := 0 // looks that found nothing though the console said there was input
 	for {
 		events, err := coninput.PeekNConsoleInputs(con.conin, conInputBatch)
 		if con.isCanceled() {
@@ -417,8 +444,15 @@ func peekConsInput(con *conInputReader) ([]coninput.InputRecord, error) {
 		if len(events) > 0 {
 			return events, nil
 		}
-		// Sleep for a bit to avoid busy waiting.
-		time.Sleep(16 * time.Millisecond)
+		if waitConsInput(con, -1) {
+			if empty++; empty >= 2 {
+				// Signalled with nothing to read: sleep a little rather
+				// than spin.
+				time.Sleep(16 * time.Millisecond)
+			}
+		} else {
+			empty = 0
+		}
 	}
 }
 

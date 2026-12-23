@@ -2,7 +2,8 @@
 
 A copy of github.com/charmbracelet/bubbletea v1.3.10 (MIT, see LICENSE)
 with one file removed, `tea_init.go`, and these changes: `FillWindow`, the
-hang-up signal, the Shift+Enter keys, Windows pastes, Windows keys sent as
+hang-up signal, the Shift+Enter keys, Windows pastes, Windows input waited
+for instead of polled, Windows keys sent as
 escape sequences, escape sequences cut between reads, lines measured and cut as terminals draw them, frames drawn
 in full, pictures, and `Frames`.
 
@@ -54,6 +55,19 @@ Ctrl+Enter read as alt+enter. `batch_windows_test.go` and
 checks that a drag reads from console records as from a terminal's reports,
 also straight after a wheel turn, whose state holds the turn in its high word
 (`mouseEventButton` reads the buttons only).
+
+Windows input waited for instead of polled (`inputreader_windows.go`,
+`key_windows.go`). The console reader looked for records every 16 ms while
+nothing happened (and every 5 ms while a paste might go on): about 62
+wake-ups a second of an idle Kyro, and up to 16 ms added to every key. It
+now waits in the system (`WaitForMultipleObjects`) on the console input
+handle, which is signalled while records wait in it, and on a manual-reset
+event that `Cancel` sets, so it wakes for a key, a click or the end and for
+nothing else; a paste's 30 ms and a cut sequence's 15 ms are the same wait
+with a time limit. The event replaces `CancelIo`, which does not reliably
+end a console read, and is closed with the reader. Without the event (none
+could be made) the reader sleeps and looks again as before.
+`wait_windows_test.go` is Kyro's test for the wait.
 
 Windows keys sent as escape sequences (`vtkeys.go`, `key_windows.go`). A
 console in VT input mode gives a key as the characters of the escape

@@ -20,6 +20,13 @@ type conInputReader struct {
 
 	conin windows.Handle
 
+	// cancel is a manual-reset event that Cancel sets. The reader waits on
+	// it and on conin together (waitConsInput), so it wakes for input or
+	// for the end and never polls; CancelIo on a console handle is not
+	// reliable. 0 when none could be made: then the reader polls as it
+	// used to.
+	cancel windows.Handle
+
 	originalMode uint32
 }
 
@@ -57,8 +64,13 @@ func newInputReader(r io.Reader, enableMouse bool) (cancelreader.CancelReader, e
 		return nil, fmt.Errorf("failed to prepare console input: %w", err)
 	}
 
+	cancel, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		cancel = 0
+	}
 	return &conInputReader{
 		conin:        conin,
+		cancel:       cancel,
 		originalMode: originalMode,
 	}, nil
 }
@@ -67,13 +79,22 @@ func newInputReader(r io.Reader, enableMouse bool) (cancelreader.CancelReader, e
 func (r *conInputReader) Cancel() bool {
 	r.setCanceled()
 
+	woken := false
+	if r.cancel != 0 {
+		woken = windows.SetEvent(r.cancel) == nil // the reader's wait ends
+	}
 	// Warning: These cancel methods do not reliably work on console input
 	// 			and should not be counted on.
-	return windows.CancelIoEx(r.conin, nil) == nil || windows.CancelIo(r.conin) == nil
+	return windows.CancelIoEx(r.conin, nil) == nil || windows.CancelIo(r.conin) == nil || woken
 }
 
 // Close implements cancelreader.CancelReader.
 func (r *conInputReader) Close() error {
+	if r.cancel != 0 {
+		// Cancel came first: a reader still ending sees its cancellation
+		// before it would wait again, and a wait on the closed handle ends.
+		windows.CloseHandle(r.cancel)
+	}
 	if r.originalMode != 0 {
 		err := windows.SetConsoleMode(r.conin, r.originalMode)
 		if err != nil {
