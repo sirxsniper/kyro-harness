@@ -3,6 +3,7 @@ package remote
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -18,6 +19,32 @@ type Item struct {
 
 	size  int // the bytes its fields take, roughly
 	files int // the bytes of the files it holds
+	// grow holds each text field appended to, whole, in a buffer that grows
+	// in place: a reply streamed in thousands of pieces costs each piece
+	// once, not the whole text again. stale says Fields lacks what came
+	// since it was last read; fields puts it in.
+	grow  map[string]*strings.Builder
+	stale bool
+}
+
+// fields is it.Fields with every appended text in it. The map is copied
+// when text came since it was last read, never on the append itself.
+func (it *Item) fields() Fields {
+	if it.stale {
+		f := copyFields(it.Fields)
+		for k, b := range it.grow {
+			f[k] = b.String()
+		}
+		it.Fields, it.stale = f, false
+	}
+	return it.Fields
+}
+
+// settle is one field of it as it stands, with the appended text in, and
+// drops the buffer it grew in: the field is about to be replaced.
+func (it *Item) settle(field string) {
+	it.fields()
+	delete(it.grow, field)
 }
 
 // The transcript's limits (section 4.9): past them the oldest top-level
@@ -72,6 +99,25 @@ type op struct {
 	Field  string
 	Text   string
 	Ack    *Ack
+	// grown holds Text, or a text field of Fields, while appends fold into
+	// this op, so a reply that waits for the link grows in place.
+	grown map[string]*strings.Builder
+}
+
+// add folds text onto the end of the op's field (the key "" is Text) in a
+// buffer that grows in place, and returns the whole.
+func (o *op) add(key, cur, text string) string {
+	b := o.grown[key]
+	if b == nil {
+		if o.grown == nil {
+			o.grown = map[string]*strings.Builder{}
+		}
+		b = &strings.Builder{}
+		b.WriteString(cur)
+		o.grown[key] = b
+	}
+	b.WriteString(text)
+	return b.String()
 }
 
 // NewMirror is an empty transcript.
@@ -130,8 +176,7 @@ func (m *Mirror) watched(id string) (Item, []func(Item)) {
 	if it == nil {
 		return Item{}, nil
 	}
-	c := *it
-	c.Fields = copyFields(it.Fields)
+	c := Item{ID: it.ID, Kind: it.Kind, Parent: it.Parent, Fields: copyFields(it.fields()), At: it.At, size: it.size, files: it.files}
 	return c, append([]func(Item){}, m.watch...)
 }
 
@@ -180,6 +225,7 @@ func (m *Mirror) put(id, kind, parent string, f Fields) {
 		m.files -= it.files
 	}
 	it.Kind, it.Parent, it.Fields = kind, parent, fields
+	it.grow, it.stale = nil, false
 	m.measure(it)
 	m.queueOp(&op{Type: "item_add", ID: id, Kind: kind, Parent: parent, Fields: copyFields(fields)})
 	m.trim()
@@ -227,8 +273,9 @@ func (m *Mirror) update(id string, f Fields) {
 		}
 		w[k] = Wire(v, 3)
 	}
-	fields := copyFields(it.Fields)
+	fields := copyFields(it.fields())
 	for k, v := range w {
+		it.settle(k)
 		if v == nil {
 			delete(fields, k)
 		} else {
@@ -255,10 +302,18 @@ func (m *Mirror) Append(id, field, text string) {
 	if it == nil || text == "" || !ValidField(field) {
 		return
 	}
-	cur, _ := it.Fields[field].(string)
-	fields := copyFields(it.Fields)
-	fields[field] = cur + text
-	it.Fields = fields
+	b := it.grow[field]
+	if b == nil {
+		if it.grow == nil {
+			it.grow = map[string]*strings.Builder{}
+		}
+		b = &strings.Builder{}
+		cur, _ := it.Fields[field].(string)
+		b.WriteString(cur)
+		it.grow[field] = b
+	}
+	b.WriteString(text)
+	it.stale = true
 	it.size += len(text)
 	m.bytes += len(text)
 	m.queueAppend(id, field, text)
@@ -341,7 +396,7 @@ func (m *Mirror) Get(id string) Fields {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if it := m.byID[id]; it != nil {
-		return copyFields(it.Fields)
+		return copyFields(it.fields())
 	}
 	return nil
 }
@@ -356,7 +411,7 @@ func (m *Mirror) Items() []Item {
 func (m *Mirror) copyItems() []Item {
 	out := make([]Item, 0, len(m.items))
 	for _, it := range m.items {
-		out = append(out, Item{ID: it.ID, Kind: it.Kind, Parent: it.Parent, Fields: copyFields(it.Fields), At: it.At, size: it.size})
+		out = append(out, Item{ID: it.ID, Kind: it.Kind, Parent: it.Parent, Fields: copyFields(it.fields()), At: it.At, size: it.size})
 	}
 	return out
 }
@@ -420,7 +475,7 @@ func (m *Mirror) wired(f Fields) Fields {
 // measure notes what it takes, and turns its longest texts into files
 // while it is too long to send whole.
 func (m *Mirror) measure(it *Item) {
-	it.size = textLen(it.Fields)
+	it.size = textLen(it.fields())
 	for it.size > itemMaxLen {
 		key, n := "", 0
 		for k, v := range it.Fields {
@@ -431,6 +486,7 @@ func (m *Mirror) measure(it *Item) {
 		if n < 4096 {
 			break
 		}
+		it.settle(key)
 		fields := copyFields(it.Fields)
 		fields[key] = TextBlob(it.Fields[key].(string), it.Kind+"-"+key+".txt")
 		it.Fields = fields
@@ -535,6 +591,7 @@ func (m *Mirror) queueUpdate(id string, f Fields) {
 		switch last.Type {
 		case "item_add":
 			for k, v := range f {
+				delete(last.grown, k)
 				if v == nil {
 					delete(last.Fields, k)
 				} else {
@@ -545,6 +602,7 @@ func (m *Mirror) queueUpdate(id string, f Fields) {
 			return
 		case "item_update":
 			for k, v := range f {
+				delete(last.grown, k)
 				last.Fields[k] = v
 			}
 			m.signal()
@@ -562,12 +620,12 @@ func (m *Mirror) queueAppend(id, field, text string) {
 	if last := m.lastFor(id); last != nil {
 		switch {
 		case last.Type == "item_append" && last.Field == field:
-			last.Text += text
+			last.Text = last.add("", last.Text, text)
 			m.signal()
 			return
 		case last.Type == "item_add" || last.Type == "item_update":
 			if cur, ok := last.Fields[field].(string); ok {
-				last.Fields[field] = cur + text
+				last.Fields[field] = last.add(field, cur, text)
 				m.signal()
 				return
 			}
@@ -599,7 +657,7 @@ func (m *Mirror) allBlobs() map[string]*Blob {
 	defer m.mu.Unlock()
 	all := map[string]*Blob{}
 	for _, it := range m.items {
-		blobsIn(it.Fields, all)
+		blobsIn(it.fields(), all)
 	}
 	for _, v := range m.state {
 		blobsIn(v, all)
@@ -621,10 +679,10 @@ func (m *Mirror) resendWith(q *queue, shas []string) {
 	}
 	for _, it := range m.items {
 		has := map[string]*Blob{}
-		blobsIn(it.Fields, has)
+		blobsIn(it.fields(), has)
 		for sha := range has {
 			if want[sha] {
-				m.queueOp(&op{Type: "item_add", ID: it.ID, Kind: it.Kind, Parent: it.Parent, Fields: copyFields(it.Fields)})
+				m.queueOp(&op{Type: "item_add", ID: it.ID, Kind: it.Kind, Parent: it.Parent, Fields: copyFields(it.fields())})
 				break
 			}
 		}
