@@ -26,6 +26,23 @@ func talkingScreen(t *testing.T, n int) *model {
 	return m
 }
 
+// The full window lays the window out itself: a frame of it is not read
+// again to follow how the renderer lays the classic screen out (track),
+// which counts the rows of the whole frame.
+func TestFullWindowFrameIsNotCountedForTheClassicLayout(t *testing.T) {
+	m := talkingScreen(t, 20)
+	m.viewTop, m.viewSeen = 7, 3
+	m.View()
+	if m.viewTop != 7 || m.viewSeen != 3 {
+		t.Fatalf("the full window's frame was tracked: top %d, seen %d", m.viewTop, m.viewSeen)
+	}
+	m.full = false
+	m.View()
+	if m.viewTop == 7 && m.viewSeen == 3 {
+		t.Fatal("the classic screen's frame is tracked")
+	}
+}
+
 // A frame of the middle costs the same however long the conversation is:
 // the live lines go after it without copying it, and its rows are measured
 // when they are rendered, not on every frame. The frame is the rows a

@@ -1311,7 +1311,10 @@ func (m *model) View() string {
 	}
 	s := m.view()
 	work := m.workShown()
-	if !work {
+	if !work && !m.full {
+		// The classic screen follows how the renderer lays the window out,
+		// counting the frame's rows; the full window lays the window out
+		// itself, and its frame is the window.
 		m.track(viewRows(s))
 	}
 	small := m.full && (m.width < fullMinW || m.height < fullMinH)
