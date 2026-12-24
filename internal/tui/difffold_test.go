@@ -196,8 +196,8 @@ func TestClickOnTheFoldRowOpensThatOutput(t *testing.T) {
 	m.View()
 	fv := &m.fv
 	at := -1
-	for i, l := range fv.view {
-		if strings.Contains(ansi.Strip(l), "· ctrl+o") {
+	for i := 0; i < fv.view.len(); i++ {
+		if strings.Contains(ansi.Strip(fv.view.at(i)), "· ctrl+o") {
 			at = i
 		}
 	}

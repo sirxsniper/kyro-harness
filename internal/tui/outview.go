@@ -84,11 +84,11 @@ func (m *model) openOutput() tea.Cmd {
 func (m *model) clickFold(x, y int) (tea.Cmd, bool) {
 	fv := &m.fv
 	row := y - fv.midTop
-	if m.work != nil || m.perm != nil || m.ask != nil || m.input != nil || m.pick != nil || len(fv.view) == 0 || row < 0 || row >= fv.shown {
+	if m.work != nil || m.perm != nil || m.ask != nil || m.input != nil || m.pick != nil || fv.view.len() == 0 || row < 0 || row >= fv.shown {
 		return nil, false
 	}
 	line := fv.top + row
-	if line >= len(fv.view) || !strings.Contains(ansi.Strip(fv.view[line]), "· ctrl+o") {
+	if line >= fv.view.len() || !strings.Contains(ansi.Strip(fv.view.at(line)), "· ctrl+o") {
 		return nil, false
 	}
 	list := m.cv.outputs(m.lastTool)
