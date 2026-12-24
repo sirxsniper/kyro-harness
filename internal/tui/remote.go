@@ -36,7 +36,7 @@ import (
 
 // rcState is remote control's part of the screen.
 type rcState struct {
-	mirror  *remote.Mirror // the transcript, kept from the start whether or not remote control is on
+	mirror  *remote.Mirror // the transcript, kept while remote control is on (rcKeep)
 	link    *remote.Link   // nil while it is off
 	server  string         // the server whose sign-in it uses
 	base    string         // and its address
@@ -269,6 +269,7 @@ func (m *model) rcStart() tea.Cmd {
 	m.rcSyncHistory()
 	m.rcIndexFiles()
 	agent.SetMirrored(true)
+	m.rcKeep()
 	m.rcState(true)
 	m.rc.link = remote.Start(cfg)
 	m.statusAt = time.Time{}
@@ -276,12 +277,35 @@ func (m *model) rcStart() tea.Cmd {
 	return tea.Batch(m.rcSay("Remote control: connecting to "+signin.Console(p.BaseURL)+" with "+p.Name+"'s Kyro sign-in…", "info"), m.rcTickOn(), m.rcModelsRefresh())
 }
 
+// rcKeep has the mirror keep the transcript from now on: remote control
+// is turning on. Off, the screen keeps none of it (Run: a session's tool
+// outputs run to 16 MB), so the conversation so far goes in first, in
+// brief, as for a reopened session, and the items being written start
+// afresh. A background session keeps it from its start, for its log.
+func (m *model) rcKeep() {
+	mr := m.mirror()
+	if mr.Keeping() {
+		return
+	}
+	mr.Keep(true)
+	it := &m.rc.items
+	it.text, it.reason, it.turnUser, it.lastUser, it.todo = "", "", nil, "", ""
+	if h := m.rcHistory(); h != nil {
+		mr.Add("h", "history", "", h)
+	}
+}
+
 // rcStop turns remote control off: bye to the console, in the background.
+// The transcript goes with it (the link has sent what it holds): kept only
+// while remote control is on.
 func (m *model) rcStop(why, line string) tea.Cmd {
 	l := m.rc.link
 	m.rc.link = nil
 	rcUnlockWhenDone(l, m.rcLetGo())
 	agent.SetMirrored(false)
+	if !m.o.Headless {
+		m.mirror().Keep(false)
+	}
 	m.rc.status = remote.Status{State: remote.Ended, EndedBy: why}
 	m.statusAt = time.Time{}
 	m.rcPromptsOff()

@@ -19,8 +19,9 @@ import (
 // The transcript remote control shows, as items (the console's
 // kyro-harness-remote.md, 4.2 and 14): the agent's events as they reach the
 // screen, the user's messages, the lines the screen says, and what the
-// screen prints of its own (a command's output) as text. It is kept from
-// the start, so remote control turned on later sends all of it.
+// screen prints of its own (a command's output) as text. The mirror keeps
+// it only while remote control is on (rcKeep): turned on later, it starts
+// with the conversation so far in brief.
 
 // rcItems is what the items being written are.
 type rcItems struct {
@@ -632,6 +633,10 @@ func (m *model) rcReset(reason string) {
 	it := &m.rc.items
 	it.text, it.reason, it.turnUser, it.lastUser, it.todo = "", "", nil, "", ""
 	mr := m.mirror()
+	if !mr.Keeping() { // nothing to start again while remote control is off
+		m.regSync(true)
+		return
+	}
 	var items []remote.Item
 	if reason == "new" {
 		items = append(items, remote.Item{ID: mr.NewID("w"), Kind: "welcome", Fields: remote.Fields{"mode": m.a.Mode().String()}})

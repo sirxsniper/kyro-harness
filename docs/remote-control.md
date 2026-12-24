@@ -160,15 +160,19 @@ Ending it:
 
 ## What the page shows
 
-The whole conversation, also what came before you turned remote control
-on: your messages with their pictures and files, the replies as they are
-written (markdown), the reasoning folded, every tool call with its full
-input and its whole output, diffs, screenshots, the task list, workflow
-phases, subagents and background jobs with their steps, notices and errors,
-each turn's closing lines, and the output of the commands you run. Around
-it: the status bar (model, mode, reasoning level, context, speed, the
-week's allowance, branch), the working line, the sidebar's tasks and
-running work, the box's suggestion, and the messages waiting.
+The whole conversation from the moment you turned remote control on: your
+messages with their pictures and files, the replies as they are written
+(markdown), the reasoning folded, every tool call with its full input and
+its whole output, diffs, screenshots, the task list, workflow phases,
+subagents and background jobs with their steps, notices and errors, each
+turn's closing lines, and the output of the commands you run. What came
+before you turned it on shows in brief, as a reopened conversation does
+(each earlier turn's message and replies): the screen keeps the transcript
+only while remote control is on, so a session's tool outputs (up to 16 MB)
+are not held in memory for a page that is not there. Around it: the status
+bar (model, mode, reasoning level, context, speed, the week's allowance,
+branch), the working line, the sidebar's tasks and running work, the box's
+suggestion, and the messages waiting.
 
 ## What the page can do
 

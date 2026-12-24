@@ -58,12 +58,15 @@ const (
 )
 
 // Mirror is the session's transcript and state as remote control shows
-// them. Kyro keeps it from the start, so remote control turned on in the
-// middle of a session sends all of it; while a link listens, every change
-// also goes into the link's queue, in order. One goroutine (the screen's)
-// makes the changes; the link reads them from its own.
+// them. While a link listens, every change also goes into the link's
+// queue, in order. One goroutine (the screen's) makes the changes; the
+// link reads them from its own. The screen keeps it only while remote
+// control is on (Keep): off, the transcript, which runs to 16 MB of tool
+// output, is not held, and remote control turned on in the middle of a
+// session starts with the conversation so far in brief.
 type Mirror struct {
 	mu      sync.Mutex
+	off     bool    // the transcript is not kept: nothing is stored (Keep)
 	items   []*Item // in the order added: an item always after its parent
 	byID    map[string]*Item
 	omitted int
@@ -124,6 +127,30 @@ func (o *op) add(key, cur, text string) string {
 func NewMirror() *Mirror {
 	return &Mirror{byID: map[string]*Item{}, state: map[string]any{}, stateJS: map[string]string{}, next: map[string]int{}, now: time.Now,
 		seen: newSeen(1000)}
+}
+
+// Keep turns the keeping of the transcript on or off. Off, the items go,
+// with the bytes they hold, and the ones added from then on are dropped;
+// the state parts, small and sent when a link starts, and the results
+// waiting for one stay. On again, the transcript begins empty from that
+// moment. A new mirror keeps.
+func (m *Mirror) Keep(on bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.off == !on {
+		return
+	}
+	m.off = !on
+	if m.off {
+		m.items, m.byID, m.bytes, m.files, m.omitted = nil, map[string]*Item{}, 0, 0, 0
+	}
+}
+
+// Keeping reports whether the transcript is kept.
+func (m *Mirror) Keeping() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !m.off
 }
 
 // NewID is a new id: prefix and a number ("u3", "n12").
@@ -205,7 +232,7 @@ func (m *Mirror) Put(id, kind, parent string, f Fields) {
 }
 
 func (m *Mirror) put(id, kind, parent string, f Fields) {
-	if !ValidID(id) || !ValidKind(kind) {
+	if m.off || !ValidID(id) || !ValidKind(kind) {
 		return
 	}
 	if parent != "" && (!ValidID(parent) || m.byID[parent] == nil || m.loops(id, parent)) {
@@ -259,7 +286,7 @@ func (m *Mirror) Update(id string, f Fields) {
 
 func (m *Mirror) update(id string, f Fields) {
 	it := m.byID[id]
-	if it == nil || len(f) == 0 {
+	if m.off || it == nil || len(f) == 0 {
 		return
 	}
 	w := Fields{}
@@ -299,7 +326,7 @@ func (m *Mirror) Append(id, field, text string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	it := m.byID[id]
-	if it == nil || text == "" || !ValidField(field) {
+	if m.off || it == nil || text == "" || !ValidField(field) {
 		return
 	}
 	b := it.grow[field]
@@ -324,7 +351,7 @@ func (m *Mirror) Append(id, field, text string) {
 func (m *Mirror) Remove(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.byID[id] == nil {
+	if m.off || m.byID[id] == nil {
 		return
 	}
 	m.drop(map[string]bool{id: true})
@@ -338,7 +365,7 @@ func (m *Mirror) Truncate(id string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	it := m.byID[id]
-	if it == nil || it.Parent != "" {
+	if m.off || it == nil || it.Parent != "" {
 		return false
 	}
 	gone := map[string]bool{}
@@ -362,6 +389,9 @@ func (m *Mirror) Truncate(id string) bool {
 func (m *Mirror) Reset(reason string, items ...Item) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.off {
+		return
+	}
 	m.items, m.byID, m.bytes, m.files, m.omitted = nil, map[string]*Item{}, 0, 0, 0
 	for _, it := range items {
 		if !ValidID(it.ID) || !ValidKind(it.Kind) || m.byID[it.ID] != nil {
