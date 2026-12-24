@@ -29,6 +29,7 @@ param(
     [int]$Parallel = 2,
     [int]$Repeat = 1,
     [string]$Effort = "",
+    [string]$KeyEnv = "",   # the server's key is read from this environment variable (a server started with a key file)
     [string]$Work = (Join-Path $env:TEMP "kyro-ab"),
     [string]$OldRepo = "D:\Projects\kyro-harness",
     [string]$NewRepo = (Split-Path -Parent $PSScriptRoot),
@@ -60,6 +61,7 @@ $settings = [ordered]@{
     providers = @([ordered]@{ name = "local"; kind = "openai"; base_url = $Base })
     model     = [ordered]@{ provider = "local"; model = $Model }
 }
+if ($KeyEnv -ne "") { $settings.providers[0].key_env = $KeyEnv }
 if ($Effort -ne "") { $settings.effort = $Effort; $settings.effort_picked = $true }
 $settings | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $home_ "settings.json")
 $env:KYRO_HOME = $home_
