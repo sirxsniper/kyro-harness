@@ -4,9 +4,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/charmbracelet/bubbles/cursor"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 )
 
 // boxLook is how a box with a rounded border is drawn: the colour of the
@@ -291,13 +293,68 @@ func textRowsIn(view, shown string, w int) string {
 // the rows it has while the cursor shows: the box is as tall in both
 // halves of a blink, and the rows above it stay where they are.
 func (m *model) inputText(w int) string {
-	view := m.ta.View()
+	view := m.taView()
 	if !m.ta.Cursor.Blink || cellWidth(view) <= w {
 		return textRowsIn(view, "", w)
 	}
 	shown := m.ta
 	shown.Cursor.Blink = false
 	return textRowsIn(view, shown.View(), w)
+}
+
+// placeKey is what the empty message box's view is drawn from: the
+// placeholder, the box's size, the cursor and the terminal's colours.
+type placeKey struct {
+	text         string
+	w, h         int
+	blink, focus bool
+	mode         cursor.Mode
+	profile      termenv.Profile
+	dark         bool
+}
+
+// taView is the message's text as the textarea draws it. While the message
+// is empty the textarea lays its placeholder out afresh on every call,
+// wrapping it with a parser of its own: a frame comes with every piece the
+// model writes, so that view is kept and drawn again only when something
+// it is drawn from changed.
+func (m *model) taView() string {
+	if m.ta.Value() != "" || m.ta.Placeholder == "" {
+		return m.ta.View()
+	}
+	key := placeKey{text: m.ta.Placeholder, w: m.ta.Width(), h: m.ta.Height(), blink: m.ta.Cursor.Blink, focus: m.ta.Focused(), mode: m.ta.Cursor.Mode(), profile: lipgloss.ColorProfile(), dark: lipgloss.HasDarkBackground()}
+	if m.bx.place == "" || m.bx.placeKey != key {
+		m.bx.placeKey, m.bx.place = key, m.ta.View()
+	}
+	return m.bx.place
+}
+
+// msgKey is what the message box is drawn from: its body, its look and, in
+// Bypass, the border's palette and how far it has flowed, with the
+// terminal's colours.
+type msgKey struct {
+	body    string
+	look    boxLook // with flow left out
+	pal     *flowPalette
+	phase   int
+	profile termenv.Profile
+	dark    bool
+}
+
+// drawMessage is the message box with body in it, drawn again only when
+// something it is drawn from changed: the frame comes with every piece the
+// model writes, and the box changes with a key, a blink of the cursor and
+// a step of its border.
+func (m *model) drawMessage(box boxLook, body string) string {
+	key := msgKey{body: body, look: box, profile: lipgloss.ColorProfile(), dark: lipgloss.HasDarkBackground()}
+	key.look.flow = nil
+	if f := box.flow; f != nil {
+		key.pal, key.phase = f.pal, f.phase
+	}
+	if m.bx.box == "" || m.bx.msgKey != key {
+		m.bx.msgKey, m.bx.box = key, box.draw(body)
+	}
+	return m.bx.box
 }
 
 // leftBar draws a bar in colour c down the left of each line of body, with

@@ -37,10 +37,14 @@ type hwSampler struct {
 
 var hardware = &hwSampler{}
 
+// gpuEvery is how often nvidia-smi is asked, while the GPU is shown: a
+// query of the driver, 60 to 80 ms of another process each time.
+const gpuEvery = 10 * time.Second
+
 // sample returns the machine as it is now. It may take a few milliseconds
-// (it reads system files and, every few seconds, asks nvidia-smi), so it
-// runs off the screen's own loop.
-func (s *hwSampler) sample() hwInfo {
+// (it reads system files and, with gpu and every gpuEvery, asks
+// nvidia-smi), so it runs off the screen's own loop.
+func (s *hwSampler) sample(gpu bool) hwInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.static {
@@ -66,7 +70,7 @@ func (s *hwSampler) sample() hwInfo {
 	if used, total, ok := memory(); ok {
 		s.info.MemUsed, s.info.MemTotal = used, total
 	}
-	if time.Since(s.gpuAt) > 5*time.Second {
+	if gpu && time.Since(s.gpuAt) >= gpuEvery {
 		s.gpuAt = time.Now()
 		s.readGPU()
 	}

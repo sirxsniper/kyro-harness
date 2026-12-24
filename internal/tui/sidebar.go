@@ -33,6 +33,149 @@ type frameExtra struct {
 	bgItems    func() []tools.BackgroundItem
 	wfTokens   func() int64
 	sessTokens func() int64
+	// The looks at git and the samples of the machine (gitLater, hwLater):
+	// gitGen numbers the look armed now, due when gitDue says (a gitDueMsg
+	// with another number is one that was put off); gitAsking says git is
+	// being asked now, off the loop, and gitAgain that it must be asked
+	// again as soon as it answers; gitWanted says a tool changed files, so
+	// the next look is taken during the turn too; hwArmed says a sample of
+	// the machine is on its way.
+	gitGen    int
+	gitDue    time.Time
+	gitAsking bool
+	gitAgain  bool
+	gitWanted bool
+	hwArmed   bool
+}
+
+// The sidebar's git section and the header's machine are refreshed off the
+// screen's loop, each by a process of its own (git status, nvidia-smi):
+// git is asked when something may have changed it (a tool that writes, the
+// end of a turn, the window getting the focus back) and otherwise every
+// gitIdle; the machine every hwEvery, its GPU every gpuEvery. Neither is
+// asked while the window has lost the focus (the machine still is while
+// remote control's page shows it), and git is not asked while a turn runs
+// unless a tool changed files, gitAfterTool after the last.
+const (
+	gitIdle      = 60 * time.Second
+	gitAfterTool = 3 * time.Second
+	hwEvery      = 2 * time.Second
+)
+
+// gitDueMsg says a look at git armed by gitLater is due.
+type gitDueMsg struct{ gen int }
+
+// gitLater arms a look at git in after, unless one is due sooner: the look
+// that was armed later is put off.
+func (m *model) gitLater(after time.Duration) tea.Cmd {
+	due := time.Now().Add(after)
+	if !m.fr.gitDue.IsZero() && !m.fr.gitDue.After(due) {
+		return nil
+	}
+	m.fr.gitGen++
+	m.fr.gitDue = due
+	gen := m.fr.gitGen
+	return tea.Tick(after, func(time.Time) tea.Msg { return gitDueMsg{gen} })
+}
+
+// gitNow asks git at once, off the screen's loop, unless it is being asked:
+// then it is asked again as soon as that answer is in. A look armed for
+// later is put off: the answer arms the next idle one.
+func (m *model) gitNow() tea.Cmd {
+	if m.fr.gitAsking {
+		m.fr.gitAgain = true
+		return nil
+	}
+	m.fr.gitGen++
+	m.fr.gitDue = time.Time{}
+	m.fr.gitAsking, m.fr.gitWanted = true, false
+	return gitTick(m.o.Root, m.a, 0)
+}
+
+// gitDue takes a look at git that is due: put off to the next idle look
+// while the window has lost the focus (the next focus asks) and while a
+// turn runs with no file changed (its end asks).
+func (m *model) gitDue(msg gitDueMsg) tea.Cmd {
+	if msg.gen != m.fr.gitGen {
+		return nil
+	}
+	m.fr.gitDue = time.Time{}
+	if m.away() || m.running && !m.fr.gitWanted {
+		return m.gitLater(gitIdle)
+	}
+	return m.gitNow()
+}
+
+// gitAnswered takes git's answer, and arms the next idle look.
+func (m *model) gitAnswered(g gitState) tea.Cmd {
+	m.git = g
+	m.fr.gitAsking = false
+	if g.known {
+		m.setChanges(g.changes)
+	}
+	if m.fr.gitAgain {
+		m.fr.gitAgain = false
+		return m.gitNow()
+	}
+	return m.gitLater(gitIdle)
+}
+
+// gitChanged notes that a tool may have changed files: the sidebar's
+// changed files and git state are looked at shortly, once for a run of
+// changes.
+func (m *model) gitChanged() tea.Cmd {
+	if !m.full {
+		return nil
+	}
+	m.fr.gitWanted = true
+	return m.gitLater(gitAfterTool)
+}
+
+// readOnlyTools are the tools that never change the project's files: a
+// call of one of them is no reason to look at git again.
+var readOnlyTools = map[string]bool{"read_file": true, "glob": true, "grep_search": true, "repo_map": true, "session_search": true, "web_search": true, "web_fetch": true,
+	"lsp": true, "ask_user": true, "approve_plan": true, "todo_write": true, "save_memory": true, "screenshot": true, "jobs": true, "browser": true}
+
+// hwLater arms a sample of the machine in after, unless one is on its way.
+func (m *model) hwLater(after time.Duration) tea.Cmd {
+	if m.fr.hwArmed {
+		return nil
+	}
+	m.fr.hwArmed = true
+	return hwTick(after, m.gpuShown())
+}
+
+// hwSampled takes a sample of the machine, and arms the next one unless
+// the window has lost the focus (the next focus arms it). Remote control's
+// page shows the machine wherever the user is, so while it is on the
+// machine is sampled whatever the window's focus.
+func (m *model) hwSampled(h hwInfo) tea.Cmd {
+	m.hw = h
+	m.fr.hwArmed = false
+	if m.away() && !m.rcOn() {
+		return nil
+	}
+	return m.hwLater(hwEvery)
+}
+
+// gpuShown reports whether the GPU's figures are shown anywhere: in the
+// header, drawn when the window leaves it the rows, or on remote control's
+// page. nvidia-smi is asked only then.
+func (m *model) gpuShown() bool {
+	return m.full && max(m.height, fullMinH)-m.fv.footRows >= 6 || m.rcOn()
+}
+
+// away reports whether the user is known to be looking elsewhere: the
+// terminal reports its focus, and has lost it.
+func (m *model) away() bool { return m.focusKnown && !m.focused }
+
+// focusBack takes the focus coming back to the window: the sidebar and
+// the header are refreshed at once, and sampled again from now on.
+func (m *model) focusBack() tea.Cmd {
+	if !m.full {
+		return nil
+	}
+	return tea.Batch(m.gitNow(), m.hwLater(0))
 }
 
 // runs is the session's subagent runs, oldest first, their words ready to

@@ -107,7 +107,7 @@ func (m *model) mouseDown(x, y int) tea.Cmd {
 		return m.refreshMention()
 	}
 	row := y - fv.midTop
-	if len(fv.view) == 0 || row < 0 || row >= fv.shown {
+	if fv.view.len() == 0 || row < 0 || row >= fv.shown {
 		return nil
 	}
 	switch {
@@ -229,7 +229,7 @@ func (m *model) frameRow(y int) string {
 func (m *model) cellAt(x, y int) selPoint {
 	fv := &m.fv
 	row := max(0, min(y-fv.midTop, fv.shown-1))
-	line := min(fv.top+row, len(fv.view)-1)
+	line := min(fv.top+row, fv.view.len()-1)
 	return selPoint{line: max(line, 0), col: max(0, min(x, fv.cw-1))}
 }
 
@@ -334,9 +334,9 @@ func (m *model) copySelection() {
 	}
 	view := m.fv.view
 	var out []string
-	for li := a.line; li <= b.line && li < len(view); li++ {
+	for li := a.line; li <= b.line && li < view.len(); li++ {
 		lo, hi, _ := selCols(a, b, li, 1<<20)
-		out = append(out, strings.TrimRight(plainCells(view[li], lo, hi), " "))
+		out = append(out, strings.TrimRight(plainCells(view.at(li), lo, hi), " "))
 	}
 	text := strings.Join(out, "\n")
 	if strings.TrimSpace(text) == "" {

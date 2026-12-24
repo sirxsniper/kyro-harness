@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -21,17 +22,20 @@ import (
 
 // fullView is the middle part's state.
 type fullView struct {
-	width    int      // the width lines were rendered at (0: render again)
-	blocks   int      // how many printed blocks lines holds
-	dropped  int      // m.dropped when lines were rendered
-	lines    []string // the conversation, rendered
-	marks    []int    // the lines where the user's messages start
-	follow   bool     // the view sits at the end and follows new lines
-	top      int      // the first line shown when not following
-	shown    int      // lines the middle had room for when last drawn
-	total    int      // lines there were when last drawn
-	footRows int      // rows the bottom area took when last drawn
-	header   string   // the header as last drawn, and when
+	width    int        // the width lines were rendered at (0: render again)
+	blocks   int        // how many printed blocks lines holds
+	dropped  int        // m.dropped when lines were rendered
+	lines    []string   // the conversation, rendered
+	spans    []cellSpan // each line's cells, measured as it was rendered
+	heights  []int      // the lines each of those blocks took (0: hidden)
+	last     string     // the last block rendered, as rendered (hiddenBlock for none shown)
+	marks    []int      // the lines where the user's messages start
+	follow   bool       // the view sits at the end and follows new lines
+	top      int        // the first line shown when not following
+	shown    int        // lines the middle had room for when last drawn
+	total    int        // lines there were when last drawn
+	footRows int        // rows the bottom area took when last drawn
+	header   string     // the header as last drawn, and when
 	headAt   time.Time
 	headW    int
 	headLogo logoKey   // the logo's frame in that header
@@ -45,11 +49,12 @@ type fullView struct {
 	// lines it showed from (the conversation and what is being written),
 	// its first row on the screen, its width, the scrollbar's column and
 	// its thumb.
-	view           []string
+	view           viewLines
 	midTop, cw     int
 	barX           int
 	thumb, thumbAt int
 	sel            selection // what the mouse is selecting or dragging
+	glyphs         midGlyphs // the scrollbar's and the rule's cells, drawn once
 
 	// Where the message box's text was last drawn (bottomArea): its first
 	// row, as rows up from the window's end, and how many rows it has (0
@@ -57,6 +62,52 @@ type fullView struct {
 	// and their width.
 	msgUp, msgRows int
 	msgX, msgW     int
+}
+
+// cellSpan is the fewest and the most cells terminals draw a line in
+// (tea.CellRange), measured once when the line is rendered: a frame reads
+// it for every row it shows, instead of measuring the row again.
+type cellSpan struct{ lo, hi int }
+
+// viewLines is the middle's lines as last drawn: the conversation and,
+// after it, what is being written now. The two are kept apart, so a frame
+// never copies the conversation to put the live lines after it.
+type viewLines struct{ conv, live []string }
+
+func (v viewLines) len() int { return len(v.conv) + len(v.live) }
+
+// at is line i of the two parts together.
+func (v viewLines) at(i int) string {
+	if i < len(v.conv) {
+		return v.conv[i]
+	}
+	return v.live[i-len(v.conv)]
+}
+
+// midGlyphs are the middle's scrollbar track and thumb and the rule before
+// the sidebar, drawn once for the theme and the terminal's colours rather
+// than on every frame.
+type midGlyphs struct {
+	key               midGlyphKey
+	track, knob, rule string
+}
+
+type midGlyphKey struct {
+	track, accent, line lipgloss.CompleteAdaptiveColor
+	profile             termenv.Profile
+	dark                bool
+}
+
+// glyphsNow is the middle's glyphs for the colours in use now.
+func (fv *fullView) glyphsNow() *midGlyphs {
+	key := midGlyphKey{track: cTrack, accent: cAccent, line: cLine, profile: lipgloss.ColorProfile(), dark: lipgloss.HasDarkBackground()}
+	if g := &fv.glyphs; g.track == "" || g.key != key {
+		g.key = key
+		g.track = lipgloss.NewStyle().Foreground(cTrack).Render("│")
+		g.knob = lipgloss.NewStyle().Foreground(cAccent).Render("┃")
+		g.rule = lipgloss.NewStyle().Foreground(cLine).Render("│")
+	}
+	return &fv.glyphs
 }
 
 // fitted is rows fitted to the window by fitRow, kept from the frame
@@ -94,9 +145,10 @@ type keepTop struct {
 
 type hwMsg hwInfo
 
-// hwTick samples the machine every two seconds, off the screen's loop.
-func hwTick(after time.Duration) tea.Cmd {
-	return tea.Tick(after, func(time.Time) tea.Msg { return hwMsg(hardware.sample()) })
+// hwTick samples the machine in after, off the screen's loop; with gpu it
+// asks the GPU too, when that is due.
+func hwTick(after time.Duration, gpu bool) tea.Cmd {
+	return tea.Tick(after, func(time.Time) tea.Msg { return hwMsg(hardware.sample(gpu)) })
 }
 
 // goodbye is the line left in the terminal when Kyro closes: the session,
@@ -207,7 +259,7 @@ func (m *model) sessionName() string { return m.sessName }
 func (m *model) fullStart() []tea.Cmd {
 	m.fv.follow = true
 	m.picturesAgain()
-	return []tea.Cmd{tea.EnterAltScreen, tea.EnableMouseCellMotion, hwTick(0), gitTick(m.o.Root, m.a, 0)}
+	return []tea.Cmd{tea.EnterAltScreen, tea.EnableMouseCellMotion, m.hwLater(0), m.gitNow()}
 }
 
 // setLayout switches between the full window and the classic screen.
@@ -237,32 +289,89 @@ func (m *model) contentWidth() int {
 const fullMinW, fullMinH = 20, 8
 
 // fullLines is the conversation rendered at width w, kept between frames:
-// a new block adds its lines, a change of width or a redraw renders all
-// again.
+// a new block adds its lines, blocks dropped from the front take theirs
+// away (cutFront), and a change of width or a redraw renders all again.
 func (m *model) fullLines(w int) []string {
 	fv := &m.fv
+	if n := m.dropped - fv.dropped; n > 0 && n <= fv.blocks && fv.width == w {
+		m.cutFront(n)
+	}
 	if fv.width != w || fv.dropped != m.dropped || fv.blocks > len(m.printed) {
 		fv.width, fv.blocks, fv.dropped, fv.lines = w, 0, m.dropped, fv.lines[:0]
-		fv.marks = fv.marks[:0]
+		fv.spans, fv.heights, fv.marks = fv.spans[:0], fv.heights[:0], fv.marks[:0]
 		m.cv.pass++
 	}
 	m.cv.drawing = true
 	for ; fv.blocks < len(m.printed); fv.blocks++ {
 		m.cv.drawAt = len(fv.lines)
 		p := m.printed[fv.blocks](w)
+		fv.last = p
 		if p == hiddenBlock {
+			fv.heights = append(fv.heights, 0)
 			continue
 		}
 		p = balanceLinks(p)
-		for _, l := range strings.Split(p, "\n") {
+		rows := strings.Split(p, "\n")
+		for _, l := range rows {
 			if strings.Contains(l, promptMark) {
 				fv.marks = append(fv.marks, len(fv.lines))
 			}
-			fv.lines = append(fv.lines, l)
+			lo, hi := tea.CellRange(l)
+			fv.lines, fv.spans = append(fv.lines, l), append(fv.spans, cellSpan{lo, hi})
 		}
+		fv.heights = append(fv.heights, len(rows))
 	}
 	m.cv.drawing = false
 	return fv.lines
+}
+
+// cutFront takes the lines of the first n rendered blocks off the front of
+// the view, as those blocks were dropped from the conversation, and moves
+// everything that names a line of it up by as many: the marks, the top, the
+// kept block, the band /search left, the tool blocks ctrl+o looks for and
+// the selection. The slices are cut, not moved: a block's lines are
+// dropped every time one is printed once the conversation holds as many as
+// it keeps, and the next growth frees what went before them. A line a
+// record named that is gone leaves the record at the first line, or ends
+// it.
+func (m *model) cutFront(n int) {
+	fv := &m.fv
+	cut := 0
+	for _, h := range fv.heights[:n] {
+		cut += h
+	}
+	fv.heights, fv.blocks, fv.dropped = fv.heights[n:], fv.blocks-n, fv.dropped+n
+	fv.lines, fv.spans = fv.lines[cut:], fv.spans[cut:]
+	gone := 0
+	for gone < len(fv.marks) && fv.marks[gone] < cut {
+		gone++
+	}
+	fv.marks = fv.marks[gone:]
+	for i := range fv.marks {
+		fv.marks[i] -= cut
+	}
+	fv.top = max(fv.top-cut, 0)
+	if fv.keep.pass == m.cv.pass {
+		fv.keep.line -= cut
+		if fv.keep.line < 0 {
+			fv.keep.on = false
+		}
+	}
+	if m.cv.flashLine -= cut; m.cv.flashLine < 0 {
+		m.cv.flashUntil = time.Time{}
+	}
+	for _, e := range m.cv.toolHist {
+		if e.pass == m.cv.pass {
+			e.line -= cut
+		}
+	}
+	if s := &fv.sel; s.pass == m.cv.pass {
+		for _, p := range []*selPoint{&s.from, &s.to} {
+			if p.line -= cut; p.line < 0 {
+				*p = selPoint{}
+			}
+		}
+	}
 }
 
 // fullRedraw renders the whole conversation again on the next frame.
@@ -444,28 +553,30 @@ func atColumn(line string, col int) string {
 // at its end, a scrollbar, and a marker when there is more below.
 func (m *model) viewMiddle(w, rows int) string {
 	cw := m.contentWidth()
-	lines := m.fullLines(cw)
-	if live := strings.TrimRight(balanceLinks(m.liveArea(cw)), "\n"); live != "" {
-		lines = append(lines[:len(lines):len(lines)], strings.Split(live, "\n")...)
+	conv := m.fullLines(cw)
+	var live []string
+	if l := strings.TrimRight(balanceLinks(m.liveArea(cw)), "\n"); l != "" {
+		live = strings.Split(l, "\n")
 	}
 	fv := &m.fv
-	fv.total, fv.shown = len(lines), rows
-	fv.view, fv.cw, fv.barX, fv.thumb = lines, cw, cw, 0
+	total := len(conv) + len(live)
+	fv.total, fv.shown = total, rows
+	fv.view, fv.cw, fv.barX, fv.thumb = viewLines{conv, live}, cw, cw, 0
 	if m.sideW() > 0 {
 		fv.barX = cw + 1 // after the space before the rule
 	}
-	if len(lines) == 0 || len(lines) == 1 && strings.TrimSpace(ansi.Strip(lines[0])) == "" {
-		fv.view = nil // the welcome: nothing to select
+	g := fv.glyphsNow()
+	if total == 0 || total == 1 && strings.TrimSpace(ansi.Strip(fv.view.at(0))) == "" {
+		fv.view = viewLines{} // the welcome: nothing to select
 		if sw := m.sideW(); sw > 0 {
 			wel := rowsOf(m.welcome(cw, rows), rows)
 			side := m.cachedSidebar(sw, rows)
-			rule := lipgloss.NewStyle().Foreground(cLine).Render("│")
 			for i := range wel {
 				wel[i] = fitRow(wel[i], cw)
 				if lw := cells(wel[i]); lw < cw {
 					wel[i] += strings.Repeat(" ", cw-lw)
 				}
-				wel[i] = atColumn(wel[i], cw+1) + " " + rule + side[i]
+				wel[i] = atColumn(wel[i], cw+1) + " " + g.rule + side[i]
 			}
 			return strings.Join(wel, "\n")
 		}
@@ -475,54 +586,72 @@ func (m *model) viewMiddle(w, rows int) string {
 		}
 		return strings.Join(wel, "\n")
 	}
-	end := max(len(lines)-rows, 0)
+	end := max(total-rows, 0)
 	if !fv.follow {
 		fv.keep.on = false // the view was moved: the end is followed again
 	}
 	if fv.follow || fv.top >= end {
 		fv.top, fv.follow = end, true
-		if top, ok := m.keptTop(len(lines), end); ok {
+		if top, ok := m.keptTop(total, end); ok {
 			fv.top = top
 		}
 	}
 	fv.top = max(0, min(fv.top, end))
-	shown := lines[fv.top:min(fv.top+rows, len(lines))]
-	below := len(lines) - (fv.top + len(shown))
+	shown := min(rows, total-fv.top) // rows with a line on them
+	below := total - (fv.top + shown)
 
 	thumb, at := 0, 0
-	if len(lines) > rows {
-		thumb = max(rows*rows/len(lines), 1)
+	if total > rows {
+		thumb = max(rows*rows/total, 1)
 		at = fv.top * (rows - thumb) / max(end, 1)
 	}
 	fv.thumb, fv.thumbAt = thumb, at
 	selFrom, selTo, selOn := m.selRange()
-	track := lipgloss.NewStyle().Foreground(cTrack).Render("│")
-	knob := lipgloss.NewStyle().Foreground(cAccent).Render("┃")
-	sideRule := lipgloss.NewStyle().Foreground(cLine).Render("│")
+	flashing := !m.cv.flashUntil.IsZero() && time.Now().Before(m.cv.flashUntil)
 	var side []string
 	if sw := m.sideW(); sw > 0 {
 		side = m.cachedSidebar(sw, rows)
 	}
+	// The frame is built in one piece: room for every row at the column's
+	// width, with the scrollbar, the sidebar's row and the end of the line,
+	// is taken once, and each row's parts are written straight into it.
 	var b strings.Builder
+	size := rows * (cw + 24)
+	for i := 0; i < shown; i++ {
+		size += len(fv.view.at(fv.top + i))
+	}
+	for _, s := range side {
+		size += len(s)
+	}
+	b.Grow(size)
 	for i := 0; i < rows; i++ {
-		line := ""
-		if i < len(shown) {
-			line = shown[i]
-		}
-		if i < len(shown) && fv.top+i == m.cv.flashLine && time.Now().Before(m.cv.flashUntil) {
-			line = flashed(line, cw)
-		}
-		if selOn && i < len(shown) {
-			if lo, hi, ok := selCols(selFrom, selTo, fv.top+i, cw); ok {
-				line = selected(line, lo, hi)
+		// A row of the conversation was measured when it was rendered; the
+		// live lines, the rows drawn on a band and the marker are measured
+		// here, and a row again when it is cut.
+		line, lo, hi := "", 0, 0
+		measured := false
+		if i < shown {
+			li := fv.top + i
+			if li < len(conv) {
+				line, lo, hi, measured = conv[li], fv.spans[li].lo, fv.spans[li].hi, true
+			} else {
+				line = live[li-len(conv)]
+			}
+			if flashing && li == m.cv.flashLine {
+				line, measured = flashed(line, cw), false
+			}
+			if selOn {
+				if a, z, ok := selCols(selFrom, selTo, li, cw); ok {
+					line, measured = selected(line, a, z), false
+				}
 			}
 		}
 		if i == rows-1 && below > 0 {
-			line = moreBelow(below, cw)
+			line, measured = moreBelow(below, cw), false
 		}
-		// Each row is measured once, and again only when it is cut: every
-		// row of the conversation is read on every frame.
-		lo, hi := tea.CellRange(line)
+		if !measured {
+			lo, hi = tea.CellRange(line)
+		}
 		if hi > cw {
 			line = cutTo(line, cw, "…") // the … counts in the width
 			lo, hi = tea.CellRange(line)
@@ -533,32 +662,48 @@ func (m *model) viewMiddle(w, rows int) string {
 		// (atColumn, without measuring the row again), as it does after a
 		// row ending in a mark that joins the padding into its cluster.
 		uneven := lo != hi || tea.JoinsNext(line)
-		line += strings.Repeat(" ", max(cw-hi, 0))
+		b.WriteString(line)
+		writeSpaces(&b, cw-hi)
 		if uneven {
-			line += ansi.CursorHorizontalAbsolute(cw + 1)
+			b.WriteString(ansi.CursorHorizontalAbsolute(cw + 1))
 		}
 		bar := " "
 		if thumb > 0 {
-			bar = track
+			bar = g.track
 			if i >= at && i < at+thumb {
-				bar = knob
+				bar = g.knob
 			}
 		}
 		if side != nil {
 			// One column between the conversation and the sidebar: the
 			// rule, with the scrollbar's thumb on it.
-			if bar == " " || bar == track {
-				bar = sideRule
+			if bar == " " || bar == g.track {
+				bar = g.rule
 			}
-			b.WriteString(line + " " + bar + side[i])
+			b.WriteByte(' ')
+			b.WriteString(bar)
+			b.WriteString(side[i])
 		} else {
-			b.WriteString(line + bar)
+			b.WriteString(bar)
 		}
 		if i < rows-1 {
-			b.WriteString("\n")
+			b.WriteByte('\n')
 		}
 	}
 	return b.String()
+}
+
+// blanks is a run of spaces writeSpaces takes from.
+const blanks = "                                                                                                                                "
+
+// writeSpaces writes n spaces into b (none for n <= 0) without making a
+// string of them first.
+func writeSpaces(b *strings.Builder, n int) {
+	for n > 0 {
+		k := min(n, len(blanks))
+		b.WriteString(blanks[:k])
+		n -= k
+	}
 }
 
 // flashed draws a line on a band, keeping its own colours: where the view
