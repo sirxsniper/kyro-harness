@@ -180,16 +180,17 @@ func hostWrite(ctx context.Context, env *Env, h *Host, args map[string]any) Resu
 	}
 	env.State.MarkHostRead(key, []byte(content))
 	env.State.MarkLast(env.Owner, key, "changed")
-	add, del := diffCounts(old, []byte(content))
+	ch := newLineChange(old, []byte(content))
+	add, del := ch.counts()
 	env.State.AddHostChange(key, add, del)
 	lines := countLines(content)
 	if !exists {
 		return Result{Content: fmt.Sprintf("Created %s (%d line%s).", key, lines, plural(lines)), Display: newFileDisplay(key, lines),
-			Diff: lineDiff(nil, []byte(content), diffContext), Change: &FileChange{Path: key, New: []byte(content)}}
+			Diff: ch.diff(diffContext), Change: &FileChange{Path: key, New: []byte(content)}}
 	}
-	display := atPlace(changeDisplay(key, add, del), key, Place(key, old, []byte(content)))
+	display := atPlace(changeDisplay(key, add, del), key, ch.place(key))
 	return Result{Content: fmt.Sprintf("Replaced %s (%d line%s, +%d -%d).%s", key, lines, plural(lines), add, del, backupNote(backup)), Display: display,
-		Diff: lineDiff(old, []byte(content), diffContext), Change: &FileChange{Path: key, Old: old, New: []byte(content)}}
+		Diff: ch.diff(diffContext), Change: &FileChange{Path: key, Old: old, New: []byte(content)}}
 }
 
 // backupNote says where the copy of the file a write replaced is kept.
@@ -253,17 +254,18 @@ func hostEdit(ctx context.Context, env *Env, h *Host, args map[string]any) Resul
 		env.State.MarkHostRead(key, []byte(out))
 	}
 	env.State.MarkLast(env.Owner, key, "changed")
-	add, del := diffCounts(b, []byte(out))
+	ch := newLineChange(b, []byte(out))
+	add, del := ch.counts()
 	env.State.AddHostChange(key, add, del)
 	content := fmt.Sprintf("Edited %s (%d replacement%s).", key, total, plural(total))
 	if len(hows) > 0 {
 		content += " Note: " + strings.Join(hows, "; ") + "."
 	}
-	lines, _ := editedLines(b, []byte(out))
+	lines, _ := ch.edited()
 	return Result{
 		Content: content + backupNote(backup) + lines,
-		Display: atPlace(changeDisplay(key, add, del), key, Place(key, b, []byte(out))),
-		Diff:    lineDiff(b, []byte(out), diffContext),
+		Display: atPlace(changeDisplay(key, add, del), key, ch.place(key)),
+		Diff:    ch.diff(diffContext),
 		Change:  &FileChange{Path: key, Old: b, New: []byte(out)},
 	}
 }

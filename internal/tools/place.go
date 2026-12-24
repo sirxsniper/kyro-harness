@@ -212,15 +212,19 @@ func whole(lines []string, at int, changed map[int]bool) (ok bool, end int) {
 // happened, for the change's line on screen; "" for a new file, a
 // language it has no patterns for, or a change it cannot place.
 func Place(path string, old, new []byte) string {
-	lang := declLang(path)
-	if lang == "" || old == nil {
+	if declLang(path) == "" || old == nil {
 		return ""
 	}
-	al, bl := splitLines(old), splitLines(new)
-	if pre, suf := diffMiddle(al, bl); (len(al)-pre-suf)*(len(bl)-pre-suf) > diffCells {
-		return "" // the diff falls back to all removed and all added: no telling where
+	return newLineChange(old, new).place(path)
+}
+
+// place is Place for this change to the file at path.
+func (c *lineChange) place(path string) string {
+	lang := declLang(path)
+	if lang == "" || c.big {
+		return "" // no patterns for the language, or the diff fell back to all removed and all added: no telling where
 	}
-	ops := diffOps(al, bl)
+	al, bl, ops := c.al, c.bl, c.ops
 	removed, added := map[int]bool{}, map[int]bool{}
 	var changed []int // the ops that change a line, in order
 	for k, o := range ops {

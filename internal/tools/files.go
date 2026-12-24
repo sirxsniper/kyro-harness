@@ -221,14 +221,15 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	}
 	lines := countLines(content)
 	if !exists {
-		return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Created %s (%d line%s).", Rel(env.Root, p), lines, plural(lines)), Display: newFileDisplay(ShowPath(env.Root, p), lines), Diff: lineDiff(nil, []byte(content), diffContext),
-			Change: &FileChange{Path: p, New: []byte(content)}})
+		return finishChange(ctx, env, p, Result{Content: fmt.Sprintf("Created %s (%d line%s).", Rel(env.Root, p), lines, plural(lines)),
+			Change: &FileChange{Path: p, New: []byte(content)}}, nil, false)
 	}
 	// A file replaced whole shows as the change it made to what was there,
 	// as an edit does: the lines it added and removed, and their diff.
-	add, del := diffCounts(old, []byte(content))
-	return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Replaced %s (%d line%s, +%d -%d).", Rel(env.Root, p), lines, plural(lines), add, del), Display: changeDisplay(ShowPath(env.Root, p), add, del), Diff: lineDiff(old, []byte(content), diffContext),
-		Change: &FileChange{Path: p, Old: old, New: []byte(content)}})
+	ch := newLineChange(old, []byte(content))
+	add, del := ch.counts()
+	return finishChange(ctx, env, p, Result{Content: fmt.Sprintf("Replaced %s (%d line%s, +%d -%d).", Rel(env.Root, p), lines, plural(lines), add, del),
+		Change: &FileChange{Path: p, Old: old, New: []byte(content)}}, ch, false)
 }
 
 // countLines is how many lines content has; a last line without its
@@ -264,24 +265,43 @@ func keepLineEnds(old []byte, content string) string {
 	return content
 }
 
-// withProblems adds what the formatter did and what the file's language
-// server reports after a change: the problem lines for the model and their
-// number on screen.
-func withProblems(ctx context.Context, env *Env, path string, r Result) Result {
-	f := formatAfterChange(ctx, env, path, &r)
-	r.Content += f.note(nil)
-	placeChange(env, path, &r)
-	return withDiagnostics(ctx, env, path, r)
-}
-
-// placeChange names where a change to an existing file happened on its
-// line on screen, after the path: "server.go · in handleLogin · +7 -3".
-// It reads the file as the formatter left it.
-func placeChange(env *Env, path string, r *Result) {
-	if r.IsError || r.Change == nil || r.Change.Old == nil {
-		return
+// finishChange completes r, the result of a change to path whose Change
+// is set (Old nil for a new file): the formatter has its turn where it is
+// on, then one diff of the change as the file now is gives everything the
+// result says of it: the counts on its line and where it happened
+// ("server.go · in handleLogin · +7 -3"), the diff, for an edit (edited)
+// the changed lines the model sees, and the formatter's note; last, what
+// the file's language server reports. ch is that diff when the caller has
+// it already (nil otherwise); a formatter that changed the file makes a
+// new one.
+func finishChange(ctx context.Context, env *Env, path string, r Result, ch *lineChange, edited bool) Result {
+	f, formatted := formatAfterChange(ctx, env, path, &r)
+	if ch == nil || formatted {
+		ch = newLineChange(r.Change.Old, r.Change.New)
 	}
-	r.Display = atPlace(r.Display, ShowPath(env.Root, path), Place(path, r.Change.Old, r.Change.New))
+	shown := ShowPath(env.Root, path)
+	if r.Change.Old == nil {
+		r.Display = newFileDisplay(shown, countLines(string(r.Change.New)))
+	} else {
+		add, del := ch.counts()
+		r.Display = changeDisplay(shown, add, del)
+	}
+	if f.name != "" {
+		r.Display += " · " + f.name
+	}
+	r.Diff = ch.diff(diffContext)
+	// The lines shown are the file as it is now, after the formatter, so
+	// its note asks for a read only of changed lines that are not shown.
+	var lines string
+	var runs [][2]int
+	if edited {
+		lines, runs = ch.edited()
+	}
+	r.Content += lines + f.note(runs)
+	if r.Change.Old != nil {
+		r.Display = atPlace(r.Display, shown, ch.place(path))
+	}
+	return withDiagnostics(ctx, env, path, r)
 }
 
 // formatChange is what the formatter did to a file after a change.
@@ -292,41 +312,32 @@ type formatChange struct {
 }
 
 // formatAfterChange runs the formatter on path after the change r made,
-// where formatting after edits is on, and brings r's change and diff up to
-// the file as the formatter left it.
-func formatAfterChange(ctx context.Context, env *Env, path string, r *Result) formatChange {
+// where formatting after edits is on, and brings r's change up to the file
+// as the formatter left it; formatted says it changed the file.
+func formatAfterChange(ctx context.Context, env *Env, path string, r *Result) (f formatChange, formatted bool) {
 	if !env.Format || r.IsError || IsPlanFile(env.Root, path) || IsCheckFile(env.Root, path) {
-		return formatChange{}
+		return formatChange{}, false
 	}
 	// The formatted file counts as read only if the file did before:
 	// an edit of a file never read with read_file leaves it unread.
 	_, fresh := env.State.ReadUnchanged(path)
 	name, changed, err := formatFile(ctx, env, path)
 	if err != nil {
-		return formatChange{err: err}
+		return formatChange{err: err}, false
 	}
 	if !changed {
-		return formatChange{}
+		return formatChange{}, false
 	}
 	now, _ := os.ReadFile(path)
 	if fresh {
 		env.State.MarkRead(path)
 	}
-	f := formatChange{name: name}
+	f = formatChange{name: name}
 	if r.Change != nil {
 		f.runs = changedLines(r.Change.New, now)
 		r.Change.New = now
-		r.Diff = lineDiff(r.Change.Old, now, diffContext)
-		// The counts on its line are the change as the formatter left it.
-		if r.Change.Old == nil {
-			r.Display = newFileDisplay(ShowPath(env.Root, path), countLines(string(now)))
-		} else {
-			add, del := diffCounts(r.Change.Old, now)
-			r.Display = changeDisplay(ShowPath(env.Root, path), add, del)
-		}
 	}
-	r.Display += " · " + name
-	return f
+	return f, true
 }
 
 // note tells the model what the formatter did. The lines it changed are to
@@ -481,24 +492,11 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if !scratch && !readOnlyRole(env) && !IsPlanFile(env.Root, p) && !IsCheckFile(env.Root, p) {
 		env.State.MarkChanged(p)
 	}
-	add, del := diffCounts(b, []byte(out))
 	content := fmt.Sprintf("Edited %s (%d replacement%s).", rel, total, plural(total))
 	if len(hows) > 0 {
 		content += " Note: " + strings.Join(hows, "; ") + "."
 	}
-	res := Result{
-		Content: content,
-		Display: changeDisplay(ShowPath(env.Root, p), add, del),
-		Diff:    lineDiff(b, []byte(out), diffContext),
-		Change:  &FileChange{Path: p, Old: b, New: []byte(out)},
-	}
-	// The lines shown are the file as it is now, after the formatter, so
-	// its note asks for a read only of changed lines that are not shown.
-	f := formatAfterChange(ctx, env, p, &res)
-	lines, shown := editedLines(b, res.Change.New)
-	res.Content += lines + f.note(shown)
-	placeChange(env, p, &res)
-	return withDiagnostics(ctx, env, p, res)
+	return finishChange(ctx, env, p, Result{Content: content, Change: &FileChange{Path: p, Old: b, New: []byte(out)}}, nil, true)
 }
 
 // staleNote is why an edit of the file shown as rel must match exactly:
@@ -579,8 +577,13 @@ const editedShow = 15
 // edit needs no read; shown is those lines, each range [lo, hi) counted
 // from 0. A large change gives where it is instead, and shows none.
 func editedLines(old, now []byte) (text string, shown [][2]int) {
-	runs, add, del := changedRuns(old, now)
-	nl := splitLines(now)
+	return newLineChange(old, now).edited()
+}
+
+// edited is editedLines for this change.
+func (c *lineChange) edited() (text string, shown [][2]int) {
+	runs, add, del := c.runs()
+	nl := c.bl
 	if len(runs) == 0 || len(nl) == 0 {
 		return "", nil
 	}
@@ -627,7 +630,12 @@ func editedLines(old, now []byte) (text string, shown [][2]int) {
 // as a range [lo, hi) of the lines of now (empty where lines were only
 // removed), and how many lines were added and removed in all.
 func changedRuns(old, now []byte) (runs [][2]int, add, del int) {
-	ops := diffOps(splitLines(old), splitLines(now))
+	return newLineChange(old, now).runs()
+}
+
+// runs is changedRuns for this change.
+func (c *lineChange) runs() (runs [][2]int, add, del int) {
+	ops := c.ops
 	for k := 0; k < len(ops); {
 		if ops[k].kind == ' ' {
 			k++
@@ -652,8 +660,9 @@ func changedRuns(old, now []byte) (runs [][2]int, add, del int) {
 // first and last line from 1. Where lines were only removed, the run is the
 // line after the gap, or the last line.
 func changedLines(old, now []byte) [][2]int {
-	runs, _, _ := changedRuns(old, now)
-	n := len(splitLines(now))
+	c := newLineChange(old, now)
+	runs, _, _ := c.runs()
+	n := len(c.bl)
 	if n == 0 {
 		return nil
 	}
@@ -847,7 +856,31 @@ func inRoot(env *Env, real string) string {
 
 // diffCounts counts the lines really added and removed between two versions.
 func diffCounts(a, b []byte) (add, del int) {
-	for _, o := range diffOps(splitLines(a), splitLines(b)) {
+	return newLineChange(a, b).counts()
+}
+
+// lineChange is the diff of one change to a file, found once and read for
+// everything a result says of the change: the lines added and removed
+// (counts), the diff the screen shows (diff), the changed lines the model
+// sees after an edit (edited) and the declaration the change is in
+// (place). An edit or a write used to run the diff three or four times
+// over for those.
+type lineChange struct {
+	al, bl []string // the lines before and after
+	ops    []diffOp
+	big    bool // too large for the longest common subsequence: all removed, all added
+}
+
+// newLineChange is the diff of old to now.
+func newLineChange(old, now []byte) *lineChange {
+	c := &lineChange{al: splitLines(old), bl: splitLines(now)}
+	c.ops, c.big = diffOpsOf(c.al, c.bl)
+	return c
+}
+
+// counts is how many lines the change added and removed.
+func (c *lineChange) counts() (add, del int) {
+	for _, o := range c.ops {
 		switch o.kind {
 		case '+':
 			add++
@@ -907,8 +940,15 @@ func lcsTable(A, B []string) []int32 {
 // subsequence on the part that differs; very large changes fall back to
 // "all removed, all added").
 func diffOps(al, bl []string) []diffOp {
+	ops, _ := diffOpsOf(al, bl)
+	return ops
+}
+
+// diffOpsOf is diffOps, saying too whether the change was too large for
+// the longest common subsequence and fell back to "all removed, all added".
+func diffOpsOf(al, bl []string) (ops []diffOp, big bool) {
 	pre, suf := diffMiddle(al, bl)
-	ops := make([]diffOp, 0, len(al)+len(bl)-pre-suf)
+	ops = make([]diffOp, 0, len(al)+len(bl)-pre-suf)
 	for i := 0; i < pre; i++ {
 		ops = append(ops, diffOp{' ', i, i})
 	}
@@ -932,6 +972,7 @@ func diffOps(al, bl []string) []diffOp {
 			}
 		}
 	} else {
+		big = true
 		for i := range A {
 			ops = append(ops, diffOp{'-', pre + i, pre})
 		}
@@ -942,7 +983,7 @@ func diffOps(al, bl []string) []diffOp {
 	for k := 0; k < suf; k++ {
 		ops = append(ops, diffOp{' ', len(al) - suf + k, len(bl) - suf + k})
 	}
-	return ops
+	return ops, big
 }
 
 // SameTokens marks the tokens two versions of a line keep, found by the
@@ -1001,8 +1042,12 @@ const diffContext = 3
 // lineDiff shows changed lines with line numbers and ctxLines of context
 // around each change; far-apart changes are separated by "…".
 func lineDiff(a, b []byte, ctxLines int) string {
-	al, bl := splitLines(a), splitLines(b)
-	ops := diffOps(al, bl)
+	return newLineChange(a, b).diff(ctxLines)
+}
+
+// diff is lineDiff for this change.
+func (c *lineChange) diff(ctxLines int) string {
+	al, bl, ops := c.al, c.bl, c.ops
 	show := make([]bool, len(ops))
 	for k, o := range ops {
 		if o.kind != ' ' {
