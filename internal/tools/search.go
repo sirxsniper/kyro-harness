@@ -28,7 +28,7 @@ func (GrepSearch) Schema() map[string]any {
 		"pattern": map[string]any{"type": "string"},
 		"path":    prop("string", "A file or folder."),
 		"glob":    prop("string", "Only files matching it (*.go)."),
-		"limit":   prop("integer", "Default 100."),
+		"limit":   prop("integer", "Most hits (default 100)."),
 		"literal": prop("boolean", "Plain text, not a regex."),
 		"case":    map[string]any{"type": "string", "enum": []string{"smart", "sensitive", "insensitive"}, "description": "smart (default): sensitive only if the pattern has a capital."},
 		"context": prop("integer", "Lines around each hit, 0 to 5."),
