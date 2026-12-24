@@ -46,13 +46,17 @@ $old = Join-Path $bin "kyro-old.exe"
 $new = Join-Path $bin "kyro-new.exe"
 New-Item -ItemType Directory -Force $bin, $home_, $benchDir, (Join-Path $Work "work") | Out-Null
 
+# Each side is built with its own version (old-<commit>, new-<commit>), so
+# the speed lines and the saved reports say which is which.
+function Build($repo, $out, $side) {
+    $c = (& git -C $repo rev-parse --short HEAD).Trim()
+    Write-Host "Building $repo ($c) -> $out"
+    & $Go -C $repo build -ldflags "-X github.com/sirxsniper/kyro-harness/internal/version.Version=$side-$c" -o $out ./cmd/kyro
+    if ($LASTEXITCODE -ne 0) { throw "build of $repo failed" }
+}
 if (-not $SkipBuild) {
-    Write-Host "Building $OldRepo -> $old"
-    & $Go -C $OldRepo build -o $old ./cmd/kyro
-    if ($LASTEXITCODE -ne 0) { throw "build of $OldRepo failed" }
-    Write-Host "Building $NewRepo -> $new"
-    & $Go -C $NewRepo build -o $new ./cmd/kyro
-    if ($LASTEXITCODE -ne 0) { throw "build of $NewRepo failed" }
+    Build $OldRepo $old "old"
+    Build $NewRepo $new "new"
 }
 
 # The throwaway home: one provider, the server, and its model. mode is
@@ -64,8 +68,13 @@ $settings = [ordered]@{
 if ($KeyEnv -ne "") { $settings.providers[0].key_env = $KeyEnv }
 if ($Effort -ne "") { $settings.effort = $Effort; $settings.effort_picked = $true }
 $settings | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $home_ "settings.json")
+# The caller's own values come back at the end, however the script was
+# started (pwsh -File, or & from an open shell).
+$saved = @{}
+foreach ($n in "KYRO_HOME", "KYRO_KILL_SCOPE", "KYRO_BENCH_WORK") { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
+try {
 $env:KYRO_HOME = $home_
-$env:KYRO_KILL_SCOPE = "kyro-ab"
+$env:KYRO_KILL_SCOPE = $bin   # kyro ps / stop / --kill reach only the programs under the two binaries' folder
 $env:KYRO_BENCH_WORK = Join-Path $Work "work"
 
 # One copy of bench/ for both runs: tasks, lib.sh (the hard set's checks
@@ -84,28 +93,38 @@ Write-Host ""
 Write-Host "Prompt sizes (estimate, 3.5 characters a token):"
 Write-Host (Speed $old "old")
 Write-Host (Speed $new "new")
-if ($SpeedOnly) { exit 0 }
+if ($SpeedOnly) { return }
 
 $runArgs = @("bench", "run", "--set", $Set, "--dir", $benchDir, "--parallel", $Parallel, "--repeat", $Repeat)
 if ($Tasks -ne "") { $runArgs += @("--tasks", $Tasks) }
 if ($Effort -ne "") { $runArgs += @("--effort", $Effort) }
 
-function Newest { Get-ChildItem (Join-Path $benchDir "results") -Filter *.json | Sort-Object Name | Select-Object -Last 1 }
+function Results { @(Get-ChildItem (Join-Path $benchDir "results") -Filter *.json | ForEach-Object Name) }
+# The result a run saved: a file that was not there before it, never an
+# older run's.
+function Saved($before, $side, $code) {
+    $r = Get-ChildItem (Join-Path $benchDir "results") -Filter *.json | Where-Object { $_.Name -notin $before } | Sort-Object Name | Select-Object -Last 1
+    if (-not $r) { throw "$side saved no result (exit $code)" }
+    $r
+}
 
 Write-Host ""
 Write-Host "A: $old on $Model at $Base"
 $startA = Get-Date
+$before = Results
 & $old @runArgs
+$codeA = $LASTEXITCODE
 Write-Host ("A took {0:n0} s" -f ((Get-Date) - $startA).TotalSeconds)
-$resA = Newest
+$resA = Saved $before "A" $codeA
 
 Write-Host ""
 Write-Host "B: $new on $Model at $Base"
 $startB = Get-Date
+$before = Results
 & $new @runArgs
 $codeB = $LASTEXITCODE
 Write-Host ("B took {0:n0} s" -f ((Get-Date) - $startB).TotalSeconds)
-$resB = Newest
+$resB = Saved $before "B" $codeB
 
 Write-Host ""
 Write-Host "Comparison (B against A):"
@@ -113,3 +132,6 @@ Write-Host "Comparison (B against A):"
 Write-Host ""
 Write-Host "Reports: $($resA.FullName -replace '\.json$','.md') (A), $($resB.FullName -replace '\.json$','.md') (B)"
 if ($codeB -ne 0) { Write-Host "B's pass rate dropped against A (exit $codeB): read the Timed out column first." }
+} finally {
+    foreach ($n in $saved.Keys) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) }
+}
