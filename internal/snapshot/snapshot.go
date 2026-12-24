@@ -252,8 +252,8 @@ func (s *Store) Objects() string { return filepath.Join(s.dir, "objects") }
 func (s *Store) Tree() string { return s.TreeCtx(context.Background()) }
 
 // TreeCtx is Tree that stops when ctx ends. The files are walked first:
-// while every file has the size and time it had when git last read them,
-// the tree git gave then stands, and git (add -A and write-tree, two
+// while every file has the size, time and mode it had when git last read
+// them, the tree git gave then stands, and git (add -A and write-tree, two
 // processes) is not run.
 func (s *Store) TreeCtx(ctx context.Context) string {
 	if !s.Available() {
@@ -289,9 +289,9 @@ func (s *Store) TreeCtx(ctx context.Context) string {
 const raceWindow = 2 * time.Second
 
 // fingerprint is what the project's files looked like at one walk: the
-// hash of every file's path, size and time in walk order, the content
-// hashes of the files written within raceWindow of the walk, and the tree
-// git gave for them.
+// hash of every file's path, size, time and mode in walk order, the
+// content hashes of the files written within raceWindow of the walk, and
+// the tree git gave for them.
 type fingerprint struct {
 	hash uint64
 	at   time.Time
@@ -303,15 +303,17 @@ type fingerprint struct {
 // raceWindow of a walk at at.
 func racyAt(mt, at time.Time) bool { return !mt.Before(at.Add(-raceWindow)) }
 
-// walk reads every file's size and time (skipping the heavy folders, as the
-// store's excludes do) and says whether they are all as prev saw them. A
-// file written within raceWindow of either walk is read whole and known by
-// its content. Anything that cannot be read counts as changed.
+// walk reads every file's size, time and mode (skipping the heavy folders,
+// as the store's excludes do) and says whether they are all as prev saw
+// them. The mode is in because git keeps it: a file made executable is a
+// change to the tree with no change to its size or time. A file written
+// within raceWindow of either walk is read whole and known by its content.
+// Anything that cannot be read counts as changed.
 func (s *Store) walk(prev *fingerprint) (fp fingerprint, same bool) {
 	fp = fingerprint{at: time.Now()}
 	same = prev != nil
 	h := fnv.New64a()
-	var num [16]byte
+	var num [20]byte
 	filepath.WalkDir(s.root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			same = false
@@ -332,7 +334,8 @@ func (s *Store) walk(prev *fingerprint) (fp fingerprint, same bool) {
 		mt := fi.ModTime()
 		io.WriteString(h, rel)
 		binary.LittleEndian.PutUint64(num[:8], uint64(fi.Size()))
-		binary.LittleEndian.PutUint64(num[8:], uint64(mt.UnixNano()))
+		binary.LittleEndian.PutUint64(num[8:16], uint64(mt.UnixNano()))
+		binary.LittleEndian.PutUint32(num[16:], uint32(fi.Mode()))
 		h.Write(num[:])
 		wasRacy := prev != nil && racyAt(mt, prev.at)
 		if wasRacy || racyAt(mt, fp.at) {

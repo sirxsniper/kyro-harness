@@ -381,21 +381,25 @@ func moreConsInput(con *conInputReader, wait time.Duration) []coninput.InputReco
 // whether input is there. The console input handle is signalled while
 // records wait in it, so the reader sleeps in the system until a key, a
 // click or the end instead of looking every 16 ms. Without the cancel
-// event it sleeps a little and reports input, so the caller looks again.
+// event, or when the wait itself fails (a handle closed under it), it
+// sleeps a little and reports input, so the caller looks again and never
+// spins.
 func waitConsInput(con *conInputReader, wait time.Duration) bool {
-	if con.cancel == 0 {
-		if wait < 0 || wait > 16*time.Millisecond {
-			wait = 16 * time.Millisecond
+	if con.cancel != 0 {
+		ms := uint32(windows.INFINITE)
+		if wait >= 0 {
+			ms = uint32((wait + time.Millisecond - 1) / time.Millisecond)
 		}
-		time.Sleep(wait)
-		return true
+		ev, err := windows.WaitForMultipleObjects([]windows.Handle{con.conin, con.cancel}, false, ms)
+		if err == nil {
+			return ev == windows.WAIT_OBJECT_0
+		}
 	}
-	ms := uint32(windows.INFINITE)
-	if wait >= 0 {
-		ms = uint32((wait + time.Millisecond - 1) / time.Millisecond)
+	if wait < 0 || wait > 16*time.Millisecond {
+		wait = 16 * time.Millisecond
 	}
-	ev, err := windows.WaitForMultipleObjects([]windows.Handle{con.conin, con.cancel}, false, ms)
-	return err == nil && ev == windows.WAIT_OBJECT_0
+	time.Sleep(wait)
+	return true
 }
 
 // conInputBatch is how many console records one read takes: enough for a

@@ -66,7 +66,8 @@ event that `Cancel` sets, so it wakes for a key, a click or the end and for
 nothing else; a paste's 30 ms and a cut sequence's 15 ms are the same wait
 with a time limit. The event replaces `CancelIo`, which does not reliably
 end a console read, and is closed with the reader. Without the event (none
-could be made) the reader sleeps and looks again as before.
+could be made), or when the wait itself fails, the reader sleeps and looks
+again as before, so it never spins.
 `wait_windows_test.go` is Kyro's test for the wait.
 
 Windows keys sent as escape sequences (`vtkeys.go`, `key_windows.go`). A

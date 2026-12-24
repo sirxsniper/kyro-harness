@@ -626,6 +626,7 @@ type pendingSnap struct {
 	done chan struct{}
 	id   string // the snapshot ("" when none could be taken)
 	text string // the user's message, for the file history
+	turn int    // the turn's place in the list once it is added: the turns before it
 }
 
 // startSnap takes the turn's snapshot in the background. joinSnap waits for
@@ -635,6 +636,9 @@ type pendingSnap struct {
 // whole when its end is shown.
 func (a *Agent) startSnap(ctx context.Context, label, text string) {
 	p := &pendingSnap{done: make(chan struct{}), text: text}
+	a.mu.Lock()
+	p.turn = len(a.turns)
+	a.mu.Unlock()
 	a.snapPending = p
 	go func() {
 		defer close(p.done)
@@ -645,9 +649,10 @@ func (a *Agent) startSnap(ctx context.Context, label, text string) {
 }
 
 // joinSnap waits for the turn's snapshot, when one is being taken, and
-// records it: the turn's own record, the file history (the turn starts
-// there) and the session's first. It is called on the turn's goroutine
-// only, and returns the turn's snapshot ("" for none).
+// records it: the turn's own record (when the turn is in the list already;
+// otherwise addTurn takes it from turnSnap), the file history (the turn
+// starts there) and the session's first. It is called on the turn's
+// goroutine only, and returns the turn's snapshot ("" for none).
 func (a *Agent) joinSnap() string {
 	p := a.snapPending
 	if p == nil {
@@ -660,8 +665,8 @@ func (a *Agent) joinSnap() string {
 	}
 	a.turnSnap = p.id
 	a.mu.Lock()
-	if n := len(a.turns); n > 0 && a.turns[n-1].Snap == "" {
-		a.turns[n-1].Snap = p.id
+	if p.turn < len(a.turns) && a.turns[p.turn].Snap == "" {
+		a.turns[p.turn].Snap = p.id
 	}
 	a.mu.Unlock()
 	if a.firstSnap == "" {
@@ -1516,6 +1521,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	if note := a.secretsNote(input); note != "" {
 		appendNote(&msg, noteBlock([]string{note}))
 	}
+	if a.sub == "" && ctx.Err() != nil {
+		// Stopped before anything was sent: the turn leaves no trace, as
+		// when the snapshot was taken before the request.
+		end.Reason = "user"
+		a.ui.Event(a.endEvent(false))
+		return nil
+	}
 	if a.sub == "" {
 		if note := a.takeResumeNote(); note != "" {
 			appendNote(&msg, noteBlock([]string{note}))
@@ -1530,7 +1542,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		if note := a.endedNote(); note != "" {
 			a.add(provider.Message{Role: "user", Content: note})
 		}
-		a.addTurn(msg, Turn{Text: in.Text})
+		a.addTurn(msg, Turn{Text: in.Text, Snap: a.turnSnap}) // the snapshot, when joined already (a hook ran)
 	} else {
 		a.add(msg)
 	}
