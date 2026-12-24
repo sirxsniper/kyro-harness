@@ -325,7 +325,7 @@ type AgentTool struct{}
 func (AgentTool) Name() string { return "agent" }
 
 func (AgentTool) Description() string {
-	return "Give a task to a subagent with a clean context; it returns only its report. reviewer: fresh-eyes review of the changes; critic: tries to break them (each takes minutes: for big or risky changes, not small ones); explorer: finds things in a large codebase; builder: makes a workflow's build or fix step (edits files, writes and runs the tests). Other subagents read and run commands and change no project files (they write throwaway scripts under $KYRO_TMP only)."
+	return "Give a task to a subagent with a clean context; only its report comes back. reviewer: fresh-eyes review of the changes; critic: tries to break them (each takes minutes: for big or risky changes, not small ones); explorer: finds things in a large codebase; builder: a workflow's build or fix step (edits files, writes and runs the tests). Other subagents read and run commands and change no project files (they write throwaway scripts under $KYRO_TMP only)."
 }
 
 func (AgentTool) Schema() map[string]any {

@@ -83,7 +83,9 @@ jobs:
   macos:
     name: macOS, the sandbox only
     runs-on: macos-latest
-    timeout-minutes: 15
+    # GitHub counts the wait for a Mac runner in the job's time, and a busy day leaves the job unassigned for longer
+    # than its tests take: the job may wait, the test step keeps the 15 minutes
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,6 +94,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Sandbox
+        timeout-minutes: 15
         env:
           KYRO_TEST_NEED_SEATBELT: "1"
         run: go test -count=1 -v ./internal/sandbox

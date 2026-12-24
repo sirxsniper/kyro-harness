@@ -72,16 +72,21 @@ func previewChange(tool string, args map[string]any, rel string, read func() ([]
 	default:
 		return "", 0, 0, false, fmt.Errorf("%s changes no file", tool)
 	}
-	added, removed = DiffCounts(old, now)
-	return previewDiff(old, now), added, removed, isNew, nil
+	ch := newLineChange(old, now)
+	added, removed = ch.counts()
+	return ch.preview(), added, removed, isNew, nil
 }
 
 // previewDiff is lineDiff with one line of context and no limit on the
 // changed lines shown, and with carriage returns left out, so a file with
 // Windows line ends draws cleanly.
 func previewDiff(a, b []byte) string {
-	al, bl := splitLines(a), splitLines(b)
-	ops := diffOps(al, bl)
+	return newLineChange(a, b).preview()
+}
+
+// preview is previewDiff for this change.
+func (c *lineChange) preview() string {
+	al, bl, ops := c.al, c.bl, c.ops
 	show := make([]bool, len(ops))
 	for k, o := range ops {
 		if o.kind != ' ' {

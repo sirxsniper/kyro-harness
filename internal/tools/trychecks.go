@@ -31,7 +31,7 @@ type TryChecks struct{}
 
 func (TryChecks) Name() string { return "try_checks" }
 func (TryChecks) Description() string {
-	return "Run commands, each written out in full, as checks and report each exit code; nothing counts as verified. where: project (default); head: a clean copy of the last commit at $KYRO_TMP/head, with the project's .kyro/checks/ scripts copied in; copy: a fresh copy of the project as it is now; or a folder under $KYRO_TMP. variants: planted bugs, each in a fresh copy where the checks run once, to see which they catch; the project is never changed. With a slow suite plant few."
+	return "Run commands, each written out in full, as checks and report each exit code; nothing counts as verified. where: project (default); head: a clean copy of the last commit at $KYRO_TMP/head, with the project's .kyro/checks/ scripts copied in; copy: a fresh copy of the project as it is now; or a folder under $KYRO_TMP. variants: planted bugs, each checked once in a fresh copy, to see which the checks catch; the project is never changed. With a slow suite plant few."
 }
 func (TryChecks) Schema() map[string]any {
 	text := map[string]any{"type": "string"}

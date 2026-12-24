@@ -14,7 +14,7 @@ type SessionSearch struct{}
 
 func (SessionSearch) Name() string { return "session_search" }
 func (SessionSearch) Description() string {
-	return "Search this project's earlier sessions (what the user and you said), newest first, for lines with all the query's words. Use it when the user refers to earlier work."
+	return "Search this project's earlier sessions (what the user and you said), newest first, for lines with all the query's words, when the user refers to earlier work."
 }
 func (SessionSearch) Schema() map[string]any {
 	return schema([]string{"query"}, map[string]any{

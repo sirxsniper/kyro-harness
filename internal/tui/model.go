@@ -766,8 +766,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.o.Resumed {
 				if h := m.reopenedHistory(); h != nil {
 					cmds = append(cmds, m.emit(h))
-					if fields := m.rcHistory(); fields != nil {
-						m.mirror().Add("h", "history", "", fields)
+					if m.mirror().Keeping() {
+						if fields := m.rcHistory(); fields != nil {
+							m.mirror().Add("h", "history", "", fields)
+						}
 					}
 				}
 			}

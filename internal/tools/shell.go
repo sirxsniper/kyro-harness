@@ -28,7 +28,7 @@ type RunShell struct {
 
 func (RunShell) Name() string { return "run_shell_command" }
 func (t RunShell) Description() string {
-	d := "Run a shell command in the project; returns exit code, stdout and stderr. $KYRO_TMP is Kyro's scratch folder, already set for every command and the programs it starts: put throwaway files there and never set it yourself (a bare mktemp writes to /tmp). Use is_background (not &) for servers and long runs. No keyboard: a command that waits for a password or a yes fails at once (a new ssh host needs -o StrictHostKeyChecking=accept-new)."
+	d := "Run a shell command in the project (exit code, stdout, stderr). $KYRO_TMP is Kyro's scratch folder, already set for every command and the programs it starts: put throwaway files there and never set it yourself (a bare mktemp writes to /tmp). is_background (not &) for servers and long runs. No keyboard: a command that waits for a password or a yes fails at once (a new ssh host needs -o StrictHostKeyChecking=accept-new)."
 	if t.Sandboxed {
 		d += " A sandbox lets commands write only to the project, $KYRO_TMP, the system's temp folder and the build caches."
 	}
