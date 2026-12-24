@@ -341,7 +341,7 @@ func TestShotsLongNewFile(t *testing.T) {
 	lines = append(lines, " … 2 more changed lines")
 	m := shotModel(t, 160, 110)
 	m.emit(func(w int) string { return renderUser("Add the tags check script.", w) })
-	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "write_file", Summary: ".kyro/checks/tags.sh", Display: ".kyro/checks/tags.sh · new, 82 lines", Diff: strings.Join(lines, "\n")})
+	m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "write_file", Summary: ".kyro/checks/tags.sh", Display: ".kyro/checks/tags.sh · new, +82 lines", Diff: strings.Join(lines, "\n")})
 	m.openOutput()
 	shotWrite(t, dir, "newfile_160x110", m)
 }

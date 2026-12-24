@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/config"
@@ -73,6 +74,32 @@ func (m *model) openOutput() tea.Cmd {
 	cmd := m.openWork()
 	m.work.out = &outView{list: list, at: at, rowsAt: -1}
 	return cmd
+}
+
+// clickFold opens the output viewer on the tool block whose folded row
+// ("… 12 more lines · ctrl+o") is at column x of row y of the full
+// window, and reports whether there was one there. While a box is open
+// (a question, a permission, the settings, a picker) the click does
+// nothing, as ctrl+o does nothing then: the box has the keys.
+func (m *model) clickFold(x, y int) (tea.Cmd, bool) {
+	fv := &m.fv
+	row := y - fv.midTop
+	if m.work != nil || m.perm != nil || m.ask != nil || m.input != nil || m.pick != nil || len(fv.view) == 0 || row < 0 || row >= fv.shown {
+		return nil, false
+	}
+	line := fv.top + row
+	if line >= len(fv.view) || !strings.Contains(ansi.Strip(fv.view[line]), "· ctrl+o") {
+		return nil, false
+	}
+	list := m.cv.outputs(m.lastTool)
+	for i := len(list) - 1; i >= 0; i-- {
+		if e := list[i]; e.pass == m.cv.pass && e.cut && line >= e.line && line < e.line+e.rows {
+			cmd := m.openWork()
+			m.work.out = &outView{list: list, at: i, rowsAt: -1}
+			return cmd, true
+		}
+	}
+	return nil, false
 }
 
 // outputs is the tool results the viewer steps through; with no lastTool
@@ -377,6 +404,13 @@ func (d diffLook) wrapped(i, w int) []string {
 			st, bg, hot := sAdd, cAddBG, cAddWordBG
 			if l[0] == '-' {
 				st, bg, hot = sDel, cDelBG, cDelWordBG
+			}
+			if lipgloss.ColorProfile() == termenv.ANSI {
+				// as its first row: the whole piece in its sign's colour
+				st, q.spans = st.Foreground(cOK), nil
+				if l[0] == '-' {
+					st = st.Foreground(cBad)
+				}
 			}
 			if q.empty() {
 				body := "       ↳ " + part

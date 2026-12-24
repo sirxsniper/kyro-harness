@@ -36,8 +36,8 @@ func TestToolLineShowsAPathOnce(t *testing.T) {
 	os.MkdirAll(root, 0o755)
 	env := &tools.Env{Root: root, State: tools.NewState(), TmpDir: filepath.Join(home, ".kyro", "tmp"), MemDir: filepath.Join(t.TempDir(), "mem")}
 	for _, c := range []struct{ path, want string }{
-		{filepath.Join(tools.ScratchDir(env), "probe-sim.js"), "~/.kyro/tmp/scratch/probe-sim.js · new, 2 lines"},
-		{filepath.Join(root, "src", "sim.js"), "src/sim.js · new, 2 lines"},
+		{filepath.Join(tools.ScratchDir(env), "probe-sim.js"), "~/.kyro/tmp/scratch/probe-sim.js · new, +2 lines"},
+		{filepath.Join(root, "src", "sim.js"), "src/sim.js · new, +2 lines"},
 	} {
 		args := map[string]any{"file_path": c.path, "content": "a\nb\n"}
 		r := tools.WriteFile{}.Run(t.Context(), env, args)

@@ -35,8 +35,8 @@ func TestHeadlessNamesAPathOnce(t *testing.T) {
 	os.MkdirAll(root, 0o755)
 	env := &tools.Env{Root: root, State: tools.NewState(), TmpDir: filepath.Join(home, ".kyro", "tmp"), MemDir: filepath.Join(t.TempDir(), "mem")}
 	for _, c := range []struct{ path, want string }{
-		{filepath.Join(tools.ScratchDir(env), "probe-sim.js"), "  ▸ write_file ~/.kyro/tmp/scratch/probe-sim.js · new, 2 lines\n"},
-		{filepath.Join(root, "src", "a.js"), "  ▸ write_file src/a.js · new, 2 lines\n"},
+		{filepath.Join(tools.ScratchDir(env), "probe-sim.js"), "  ▸ write_file ~/.kyro/tmp/scratch/probe-sim.js · new, +2 lines\n"},
+		{filepath.Join(root, "src", "a.js"), "  ▸ write_file src/a.js · new, +2 lines\n"},
 	} {
 		e := writeEvent(t, env, c.path)
 		ui := &headlessUI{}
@@ -47,7 +47,7 @@ func TestHeadlessNamesAPathOnce(t *testing.T) {
 		if strings.Count(got, filepath.Base(c.path)) != 1 || strings.Contains(got, home) || strings.Contains(got, filepath.ToSlash(home)) {
 			t.Errorf("the file once, with the home folder as ~: %q", got)
 		}
-		if r := ui.tools[0]; strings.Count(r.Summary+" "+r.Result, filepath.Base(c.path)) != 1 || r.Result != "new, 2 lines" {
+		if r := ui.tools[0]; strings.Count(r.Summary+" "+r.Result, filepath.Base(c.path)) != 1 || r.Result != "new, +2 lines" {
 			t.Errorf("tool record: %+v", r)
 		}
 	}
@@ -84,7 +84,7 @@ func TestRPCToolEndNamesAPathOnce(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &ev); err != nil {
 		t.Fatalf("%v: %s", err, out.String())
 	}
-	if ev["type"] != "tool_end" || ev["summary"] != "~/.kyro/tmp/scratch/probe-sim.js" || ev["result"] != "new, 2 lines" {
+	if ev["type"] != "tool_end" || ev["summary"] != "~/.kyro/tmp/scratch/probe-sim.js" || ev["result"] != "new, +2 lines" {
 		t.Errorf("tool_end: %v", ev)
 	}
 }

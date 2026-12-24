@@ -102,6 +102,10 @@ func (m *model) mouseDown(x, y int) tea.Cmd {
 		s.pressed = false
 		return m.clickChip(x, y)
 	}
+	if cmd, ok := m.clickFold(x, y); ok {
+		s.pressed = false // the folded output opens; nothing is selected
+		return cmd
+	}
 	if m.clickMessage(x, y) {
 		s.pressed = false // a drag from here selects nothing
 		return m.refreshMention()

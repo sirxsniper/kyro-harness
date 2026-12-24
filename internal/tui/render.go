@@ -8,6 +8,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -579,11 +580,14 @@ func renderToolEnd(e agent.Event, width int, expanded bool) string {
 	switch {
 	case e.Diff != "":
 		lines := strings.Split(tools.TerminalText(e.Diff), "\n")
-		max := 14
-		if expanded {
-			max = 400
-		}
 		look := diffLookFor(e.Summary, lines)
+		max := diffFold
+		switch {
+		case expanded:
+			max = 400
+		case look.newFile:
+			max = newFileFold
+		}
 		for i := range lines {
 			if i == max {
 				b.WriteString("\n" + pipe + sDim.Render(moreLines(len(lines)-max+e.DiffMore)))
@@ -772,7 +776,9 @@ func codeSpansIn(s string, text, code lipgloss.Style) string {
 
 var (
 	reCounts = regexp.MustCompile(`\+(\d+) -(\d+)`)
-	reExit   = regexp.MustCompile(`exit (-?\d+)`)
+	// a new file's lines, all added: "new, +12 lines"
+	reNewLines = regexp.MustCompile(`\+\d+ lines?\b`)
+	reExit     = regexp.MustCompile(`exit (-?\d+)`)
 )
 
 // colourCounts colours "+3 -1" green and red, and "exit 0" green or red;
@@ -782,6 +788,7 @@ func colourCounts(d string) string {
 		p := reCounts.FindStringSubmatch(m)
 		return sOK.Render("+"+p[1]) + " " + sBad.Render("−"+p[2])
 	})
+	d = reNewLines.ReplaceAllStringFunc(d, func(m string) string { return sOK.Render(m) })
 	d = reExit.ReplaceAllStringFunc(d, func(m string) string {
 		code := reExit.FindStringSubmatch(m)[1]
 		if code == "0" {
@@ -803,6 +810,17 @@ func taskLine(l string) string {
 	}
 	return l
 }
+
+// A change's block in the conversation is folded after diffFold lines of
+// its diff, a new file's after newFileFold of its lines: the row under it
+// says how many more there are, and ctrl+o (or a click on that row in the
+// full window) shows them all. A new file's lines are all additions, so a
+// few of them say what it is; a change's lines are the change itself, so
+// more of them are worth the room.
+const (
+	diffFold    = 20
+	newFileFold = 8
+)
 
 // diffLook is how a diff's lines are drawn: changed lines on green and red
 // bands, with their code's colours and the words that changed lit; a new
@@ -877,6 +895,12 @@ func (d diffLook) draw(l string, p diffPaint, width int) string {
 	band := func(bg, hot, mark lipgloss.TerminalColor, sign, n, text string) string {
 		num := lipgloss.NewStyle().Background(bg).Foreground(mark)
 		body := lipgloss.NewStyle().Background(bg).Foreground(cText)
+		if lipgloss.ColorProfile() == termenv.ANSI {
+			// 16 colours have no band: the whole line is drawn in its
+			// sign's colour, as git draws a diff, instead of its code's.
+			body = body.Foreground(mark)
+			p.spans = nil
+		}
 		head := fmt.Sprintf("%4s %s ", n, sign)
 		room := max(width-6-cellWidth(head), 8)
 		row := func(lead, t string, p diffPaint) string {

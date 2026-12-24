@@ -137,8 +137,8 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `grep_search` | Searches file contents with a regular expression. | read |
 | `repo_map` | A map of the code: the files other code uses most, with their main definitions as signatures, or the part around a path, word or symbol ([docs/search.md](docs/search.md#a-map-of-the-code)). | read |
 | `lsp` | Asks the language server for diagnostics, definitions, references, types and outlines. | read |
-| `edit` | Replaces exact text in a file it has read, one change or several in one call (all or none). Typographic quotes and dashes, unusual spaces, spaces at line ends and Windows line ends do not stop a match. Shows a red and green diff in the code's own colours, lights the words that changed inside a line and names the function or type it changed, added or removed, then the language server's report. | edit |
-| `write_file` | Creates a file or replaces all of it. | edit |
+| `edit` | Replaces exact text in a file it has read, one change or several in one call (all or none). Typographic quotes and dashes, unusual spaces, spaces at line ends and Windows line ends do not stop a match. Shows the lines added and removed, then only the changed parts with three lines around each as a red and green diff in the code's own colours, lights the words that changed inside a line and names the function or type it changed, added or removed, then the language server's report; a long diff is folded, `ctrl+o` opens it whole ([docs/diff.md](docs/diff.md#in-the-conversation)). | edit |
+| `write_file` | Creates a file or replaces all of it. A new file shows as `new, +N lines` with its first lines; a file written over shows as the diff against what was there, with its lines added and removed, like an edit. | edit |
 | `run_shell_command` | Runs a command with exit code, output and errors; servers, watchers and long builds run in the background. Commands get no keyboard: one that waits for a password or a yes (ssh, sudo, git) fails at once instead of hanging over the screen. | run |
 | `verify` | Runs the project's build, tests, lint and type checks, plus any commands that prove a change. Kyro also runs the project's checks by itself when the model finishes a change. A message from you during a long run pauses it so you are answered first. | helper |
 | `try_checks` | Runs commands as checks in the project, a clean copy of the last commit or a copy under the scratch folder, and reports each exit code; it verifies nothing. Reviewers use it to see a plan's checks fail before the change. Each command is judged as it runs in that folder. | run |
@@ -233,7 +233,7 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `esc` | Stops Kyro. |
 | `esc esc` | Goes back to before an earlier message. |
 | `ctrl+t` | Shows the last thinking in full. |
-| `ctrl+o` | Shows the last tool output in full. |
+| `ctrl+o` | Shows the last tool output in full; in the full window, the newest folded one in view. A click on a block's `… N more lines` row opens that one. |
 | `ctrl+l` | Redraws the whole screen at once, if anything on it looks out of place. |
 | `ctrl+g` | Writes the message in your own editor (`$VISUAL`, `$EDITOR`, or Notepad on Windows). |
 | `↑` in an empty box, or `alt+↑` | Takes back what you sent while Kyro works and it has not read yet, to change or drop it; `↑` then goes on to your past messages. |

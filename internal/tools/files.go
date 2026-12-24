@@ -219,16 +219,38 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	if !scratch && !readOnlyRole(env) && !IsPlanFile(env.Root, p) && !IsCheckFile(env.Root, p) { // a throwaway file, a plan or a check script is not code to check
 		env.State.MarkChanged(p)
 	}
-	lines := strings.Count(content, "\n")
-	if content != "" && !strings.HasSuffix(content, "\n") {
-		lines++ // a last line without its newline
-	}
+	lines := countLines(content)
 	if !exists {
-		return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Created %s (%d line%s).", Rel(env.Root, p), lines, plural(lines)), Display: fmt.Sprintf("%s · new, %d line%s", ShowPath(env.Root, p), lines, plural(lines)), Diff: lineDiff(nil, []byte(content), 1),
+		return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Created %s (%d line%s).", Rel(env.Root, p), lines, plural(lines)), Display: newFileDisplay(ShowPath(env.Root, p), lines), Diff: lineDiff(nil, []byte(content), diffContext),
 			Change: &FileChange{Path: p, New: []byte(content)}})
 	}
-	return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Replaced %s (%d line%s).", Rel(env.Root, p), lines, plural(lines)), Display: fmt.Sprintf("%s · %d line%s", ShowPath(env.Root, p), lines, plural(lines)), Diff: lineDiff(old, []byte(content), 1),
+	// A file replaced whole shows as the change it made to what was there,
+	// as an edit does: the lines it added and removed, and their diff.
+	add, del := diffCounts(old, []byte(content))
+	return withProblems(ctx, env, p, Result{Content: fmt.Sprintf("Replaced %s (%d line%s, +%d -%d).", Rel(env.Root, p), lines, plural(lines), add, del), Display: changeDisplay(ShowPath(env.Root, p), add, del), Diff: lineDiff(old, []byte(content), diffContext),
 		Change: &FileChange{Path: p, Old: old, New: []byte(content)}})
+}
+
+// countLines is how many lines content has; a last line without its
+// newline counts.
+func countLines(content string) int {
+	lines := strings.Count(content, "\n")
+	if content != "" && !strings.HasSuffix(content, "\n") {
+		lines++
+	}
+	return lines
+}
+
+// newFileDisplay is the screen's line for a file made: its path, then
+// "new, +12 lines", every line of it added.
+func newFileDisplay(shown string, lines int) string {
+	return fmt.Sprintf("%s · new, +%d line%s", shown, lines, plural(lines))
+}
+
+// changeDisplay is the screen's line for a file changed, by an edit or a
+// write over it: its path, then the lines added and removed.
+func changeDisplay(shown string, add, del int) string {
+	return fmt.Sprintf("%s  +%d -%d", shown, add, del)
 }
 
 // keepLineEnds is the content write_file writes over old. read_file shows
@@ -294,7 +316,14 @@ func formatAfterChange(ctx context.Context, env *Env, path string, r *Result) fo
 	if r.Change != nil {
 		f.runs = changedLines(r.Change.New, now)
 		r.Change.New = now
-		r.Diff = lineDiff(r.Change.Old, now, 1)
+		r.Diff = lineDiff(r.Change.Old, now, diffContext)
+		// The counts on its line are the change as the formatter left it.
+		if r.Change.Old == nil {
+			r.Display = newFileDisplay(ShowPath(env.Root, path), countLines(string(now)))
+		} else {
+			add, del := diffCounts(r.Change.Old, now)
+			r.Display = changeDisplay(ShowPath(env.Root, path), add, del)
+		}
 	}
 	r.Display += " · " + name
 	return f
@@ -459,8 +488,8 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	res := Result{
 		Content: content,
-		Display: fmt.Sprintf("%s  +%d -%d", ShowPath(env.Root, p), add, del),
-		Diff:    lineDiff(b, []byte(out), 1),
+		Display: changeDisplay(ShowPath(env.Root, p), add, del),
+		Diff:    lineDiff(b, []byte(out), diffContext),
 		Change:  &FileChange{Path: p, Old: b, New: []byte(out)},
 	}
 	// The lines shown are the file as it is now, after the formatter, so
@@ -964,8 +993,13 @@ func plural(n int) string {
 	return "s"
 }
 
-// lineDiff shows changed lines with line numbers and a little context around
-// each change; far-apart changes are separated by "…".
+// diffContext is how many unchanged lines a change's diff shows on each
+// side of it on screen, as git and Claude Code show them. Changes closer
+// than twice that share their context and are one part of the diff.
+const diffContext = 3
+
+// lineDiff shows changed lines with line numbers and ctxLines of context
+// around each change; far-apart changes are separated by "…".
 func lineDiff(a, b []byte, ctxLines int) string {
 	al, bl := splitLines(a), splitLines(b)
 	ops := diffOps(al, bl)

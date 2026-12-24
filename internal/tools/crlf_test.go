@@ -26,7 +26,7 @@ func TestWriteFileKeepsWindowsLineEnds(t *testing.T) {
 	os.WriteFile(p, []byte(crlf.String()), 0o644)
 	run(t, env, ReadFile{}, map[string]any{"file_path": "x.txt"})
 	r := run(t, env, WriteFile{}, map[string]any{"file_path": "x.txt", "content": content.String()})
-	if r.IsError || r.Content != "Replaced x.txt (40 lines)." {
+	if r.IsError || r.Content != "Replaced x.txt (40 lines, +1 -1)." || r.Display != "x.txt  +1 -1" {
 		t.Fatalf("%+v", r)
 	}
 	b, _ := os.ReadFile(p)

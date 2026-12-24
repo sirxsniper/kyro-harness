@@ -33,7 +33,7 @@ func TestChangedLineTextKeepsTheTextColour(t *testing.T) {
 
 func TestNewFileIsCodeNotABand(t *testing.T) {
 	inColour(t)
-	e := agent.Event{Kind: agent.EvToolEnd, Tool: "write_file", Summary: "check.sh", Display: "check.sh · 3 lines",
+	e := agent.Event{Kind: agent.EvToolEnd, Tool: "write_file", Summary: "check.sh", Display: "check.sh · new, +3 lines",
 		Diff: "+1 #!/bin/sh\n+2 \n+3 echo \"ok\" # done"}
 	out := renderToolEnd(e, 100, false)
 	if strings.Contains(out, "48;") {
@@ -82,7 +82,7 @@ func TestLongNewFileIsCodeNotABand(t *testing.T) {
 		lines = append(lines, fmt.Sprintf("+%d echo \"step %d\"", i, i))
 	}
 	lines = append(lines, " … 2 more changed lines")
-	e := agent.Event{Kind: agent.EvToolEnd, Tool: "write_file", Summary: ".kyro/checks/tags.sh", Display: ".kyro/checks/tags.sh · new, 82 lines",
+	e := agent.Event{Kind: agent.EvToolEnd, Tool: "write_file", Summary: ".kyro/checks/tags.sh", Display: ".kyro/checks/tags.sh · new, +82 lines",
 		Diff: strings.Join(lines, "\n")}
 	if out := renderToolEnd(e, 120, true); strings.Contains(out, "48;") || !strings.Contains(ansi.Strip(out), "2 more changed lines") {
 		t.Fatalf("the whole diff is on a band: %q", out)

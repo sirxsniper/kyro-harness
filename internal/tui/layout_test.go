@@ -118,7 +118,7 @@ func TestPrintedToolLinesKeepOnlyWhatTheyDraw(t *testing.T) {
 	if s.Output != "" || strings.Count(s.Diff, "\n") > 20 || s.DiffMore != 280 {
 		t.Fatalf("slim: %d output, %d diff lines, %d more", len(s.Output), strings.Count(s.Diff, "\n")+1, s.DiffMore)
 	}
-	if out := ansi.Strip(renderToolEnd(s, 100, false)); !strings.Contains(out, "… 286 more lines") {
+	if out := ansi.Strip(renderToolEnd(s, 100, false)); !strings.Contains(out, fmt.Sprintf("… %d more lines", 300-newFileFold)) {
 		t.Fatalf("the count still covers the whole diff:\n%s", out)
 	}
 	if thought := capThought(strings.Repeat("é", 20000)); len(thought) > 17<<10 || !strings.Contains(thought, "left out") {

@@ -51,7 +51,7 @@ func TestFileToolsShowThePathOnce(t *testing.T) {
 	if r.IsError {
 		t.Fatal(r.Content)
 	}
-	if want := "~/.kyro/tmp/scratch/probe-sim.js · new, 2 lines"; r.Display != want {
+	if want := "~/.kyro/tmp/scratch/probe-sim.js · new, +2 lines"; r.Display != want {
 		t.Fatalf("write display: %q, want %q", r.Display, want)
 	}
 	if !strings.Contains(r.Content, filepath.ToSlash(p)) {
@@ -67,7 +67,7 @@ func TestFileToolsShowThePathOnce(t *testing.T) {
 		t.Fatalf("folder display: %q", r.Display)
 	}
 	in := filepath.Join(root, "sim.js")
-	if r := run(t, env, WriteFile{}, map[string]any{"file_path": in, "content": "x\n"}); r.Display != "sim.js · new, 1 line" {
+	if r := run(t, env, WriteFile{}, map[string]any{"file_path": in, "content": "x\n"}); r.Display != "sim.js · new, +1 line" {
 		t.Fatalf("a project file stays relative: %q", r.Display)
 	}
 }

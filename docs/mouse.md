@@ -18,6 +18,7 @@ The terminal's own selection still works with its modifier held (Shift, or Optio
 | The wheel | three lines |
 | Alt and the wheel | fifteen lines |
 | A click on the scrollbar | to that point of the conversation |
+| A click on a block's `… N more lines · ctrl+o` row | opens the output viewer on that block's whole output ([diff.md](diff.md#in-the-conversation)) |
 | A drag of the scrollbar | with the pointer; at the bottom the view follows the end again |
 | PgUp, PgDn, Shift+↑, Shift+↓, Ctrl+Home, Ctrl+End | as before |
 
