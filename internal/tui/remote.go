@@ -295,6 +295,17 @@ func (m *model) rcKeep() {
 	}
 }
 
+// rcMirrorOff is the mirror's side of every end of remote control (turned
+// off, ended by the console, signed out): the agent stops mirroring, and a
+// screen session drops the transcript it kept for the page. A session
+// without a screen keeps it: it ends with its remote control.
+func (m *model) rcMirrorOff() {
+	agent.SetMirrored(false)
+	if !m.o.Headless {
+		m.mirror().Keep(false)
+	}
+}
+
 // rcStop turns remote control off: bye to the console, in the background.
 // The transcript goes with it (the link has sent what it holds): kept only
 // while remote control is on.
@@ -302,10 +313,7 @@ func (m *model) rcStop(why, line string) tea.Cmd {
 	l := m.rc.link
 	m.rc.link = nil
 	rcUnlockWhenDone(l, m.rcLetGo())
-	agent.SetMirrored(false)
-	if !m.o.Headless {
-		m.mirror().Keep(false)
-	}
+	m.rcMirrorOff()
 	m.rc.status = remote.Status{State: remote.Ended, EndedBy: why}
 	m.statusAt = time.Time{}
 	m.rcPromptsOff()
@@ -381,7 +389,7 @@ func (m *model) rcSignedOut(server string) *remote.Link {
 	l := m.rc.link
 	m.rc.link = nil
 	rcUnlockWhenDone(l, m.rcLetGo())
-	agent.SetMirrored(false)
+	m.rcMirrorOff()
 	m.rc.status = remote.Status{State: remote.Ended, EndedBy: "signed_out"}
 	m.statusAt = time.Time{}
 	m.rcPromptsOff()
@@ -424,7 +432,7 @@ func (m *model) rcOnStatus(s remote.Status) tea.Cmd {
 		l := m.rc.link
 		m.rc.link = nil
 		rcUnlockWhenDone(l, m.rcLetGo())
-		agent.SetMirrored(false)
+		m.rcMirrorOff()
 		m.rcPromptsOff()
 		m.regSync(true)
 		level, why := "warn", s.Why

@@ -70,3 +70,39 @@ func TestRemoteControlOnInTheMiddleOfAReply(t *testing.T) {
 		t.Fatalf("replies: %q", texts)
 	}
 }
+
+// Ended by the console (the page's End, idle, replaced) or by a sign-out,
+// remote control lets the transcript go as /remote-control off does: a
+// screen session holds nothing for a page that is gone, and the next start
+// begins in brief again.
+func TestRemoteControlEndedElsewhereLetsTheTranscriptGo(t *testing.T) {
+	for _, how := range []string{"console", "signed_out"} {
+		t.Run(how, func(t *testing.T) {
+			c := remotetest.New(t, rcToken)
+			m, b := rcModel(t, c)
+			m.mirror().Keep(false)
+			m.slash("/remote-control")
+			pump(t, m, b, "connected", func() bool { return m.rc.shownAt != "" })
+			m.Update(evMsg(agent.Event{Kind: agent.EvToolEnd, Tool: "run_shell_command", CallID: "call_1", Summary: "make", Output: strings.Repeat("y", 50000)}))
+			if !m.mirror().Keeping() || len(m.mirror().Items()) == 0 {
+				t.Fatal("on: the transcript is kept")
+			}
+			old := m.rc.link
+			if how == "console" {
+				c.CloseWith(4000, "")
+				pump(t, m, b, "ended by the console", func() bool { return !m.rcOn() })
+			} else {
+				if l := m.rcSignedOut(m.rc.server); l == nil {
+					t.Fatal("no link handed back")
+				}
+				go old.Stop("signed_out")
+			}
+			if m.mirror().Keeping() || len(m.mirror().Items()) != 0 {
+				t.Fatalf("ended: keeping %v, %d items", m.mirror().Keeping(), len(m.mirror().Items()))
+			}
+			pump(t, m, b, "the old link ended", func() bool { return isClosed(old.Done()) })
+			until := time.Now().Add(200 * time.Millisecond)
+			pump(t, m, b, "its lock given back", func() bool { return time.Now().After(until) })
+		})
+	}
+}
