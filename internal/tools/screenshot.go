@@ -24,7 +24,7 @@ type Screenshot struct{}
 func (Screenshot) Name() string { return "screenshot" }
 
 func (Screenshot) Description() string {
-	return "Picture a web page (default 1280×800 pixels) in a headless browser to check how it looks; its console messages and script errors come back too. For layout changes check 1280×800 and 390×844."
+	return "Picture a web page (default 1280×800) in a headless browser to check how it looks; console messages and script errors come back too. For layout changes check 1280×800 and 390×844."
 }
 
 func (Screenshot) Schema() map[string]any {

@@ -26,7 +26,7 @@ type RepoMap struct{}
 
 func (RepoMap) Name() string { return "repo_map" }
 func (RepoMap) Description() string {
-	return "Map of the project's code: the files other code uses most, each with the signatures and line numbers of its main definitions. Use it first in a project you do not know; with a focus, the map starts there and shows what uses it."
+	return "Map of the project's code: the most-used files with the signatures and line numbers of their main definitions. Use it first in a project you do not know; with a focus it starts there and shows what uses it."
 }
 func (RepoMap) Schema() map[string]any {
 	return schema(nil, map[string]any{

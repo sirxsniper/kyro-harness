@@ -21,17 +21,17 @@ type GrepSearch struct{}
 
 func (GrepSearch) Name() string { return "grep_search" }
 func (GrepSearch) Description() string {
-	return "Search file contents with an RE2 regex (no lookaround or backreferences) or plain text; results grouped by file, with line numbers. Skips hidden folders such as .kyro, and git-ignored files, unless path names them."
+	return "Search file contents with an RE2 regex (no lookaround or backreferences) or plain text; hits grouped by file with line numbers. Skips hidden folders such as .kyro and git-ignored files unless path names them."
 }
 func (GrepSearch) Schema() map[string]any {
 	return schema([]string{"pattern"}, map[string]any{
 		"pattern": map[string]any{"type": "string"},
 		"path":    prop("string", "A file or folder."),
-		"glob":    prop("string", "Only files matching it, such as *.go."),
-		"limit":   prop("integer", "Most hits (default 100)."),
+		"glob":    prop("string", "Only files matching it (*.go)."),
+		"limit":   prop("integer", "Default 100."),
 		"literal": prop("boolean", "Plain text, not a regex."),
 		"case":    map[string]any{"type": "string", "enum": []string{"smart", "sensitive", "insensitive"}, "description": "smart (default): sensitive only if the pattern has a capital."},
-		"context": prop("integer", "Lines before and after each hit, 0 to 5."),
+		"context": prop("integer", "Lines around each hit, 0 to 5."),
 	})
 }
 

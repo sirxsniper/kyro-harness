@@ -26,7 +26,7 @@ type ReadFile struct{}
 
 func (ReadFile) Name() string { return "read_file" }
 func (ReadFile) Description() string {
-	return "Read a file: text with line numbers, an image, or a PDF as text when pdftotext is installed (offset and limit then count pages)."
+	return "Read a file: numbered lines, an image, or a PDF as text (needs pdftotext; offset and limit then count pages)."
 }
 func (ReadFile) Schema() map[string]any {
 	return schema([]string{"file_path"}, map[string]any{
@@ -167,7 +167,7 @@ type WriteFile struct{}
 
 func (WriteFile) Name() string { return "write_file" }
 func (WriteFile) Description() string {
-	return "Create a file or replace all of it. Read an existing file with read_file first (a shell cat does not count); prefer edit for changes."
+	return "Create a file or replace it whole. An existing file must be read with read_file first (cat does not count); prefer edit for changes."
 }
 func (WriteFile) Schema() map[string]any {
 	return schema([]string{"file_path", "content"}, map[string]any{
@@ -418,7 +418,7 @@ type Edit struct{}
 
 func (Edit) Name() string { return "edit" }
 func (Edit) Description() string {
-	return "Replace exact text in a file you have read with read_file (a cat in the shell does not count). old_string must match once unless replace_all, indentation included: copy it from read_file without the line numbers. An empty old_string creates a new file."
+	return "Replace exact text in a file read with read_file (cat does not count). old_string must match once unless replace_all, indentation included: copy it from read_file without the line numbers. An empty old_string creates a new file."
 }
 func (Edit) Schema() map[string]any {
 	return schema([]string{"file_path"}, map[string]any{
@@ -1102,7 +1102,7 @@ type Glob struct{}
 
 func (Glob) Name() string { return "glob" }
 func (Glob) Description() string {
-	return "Find files by pattern such as **/*.go (** matches any folders), newest first, at most 100. Skips .git, node_modules and the like, and git-ignored files unless nothing else matches."
+	return "Find files by pattern (**/*.go; ** spans folders), newest first, at most 100. Skips .git, node_modules and the like, and git-ignored files unless nothing else matches."
 }
 func (Glob) Schema() map[string]any {
 	return schema([]string{"pattern"}, map[string]any{

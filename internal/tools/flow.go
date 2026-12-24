@@ -145,7 +145,7 @@ type WorkflowTool struct{}
 
 func (WorkflowTool) Name() string { return "workflow" }
 func (WorkflowTool) Description() string {
-	return "Build an approved plan through its phases: build, critique, review, fix, final_checks. start with plan_file begins at build; advance with phase and result when a phase is finished (from review with confirmed when no reviewer's report gives it); status shows the phase; checks with checks and reason changes the checks, with the user's approval; stop with reason when the user asks, which also stops its agents and jobs."
+	return "Build an approved plan through its phases: build, critique, review, fix, final_checks. start with plan_file begins at build; advance with phase and result when a phase is finished (from review also confirmed, unless a reviewer's report gives it); status shows the phase; checks with checks and reason changes the checks, with the user's approval; stop with reason when the user asks (its agents and jobs stop too)."
 }
 func (WorkflowTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
@@ -154,12 +154,12 @@ func (WorkflowTool) Schema() map[string]any {
 		"plan_file": prop("string", "start: the approved plan file."),
 		"checks":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For start: only short checks the user gave (for /goal, the agreed criteria), else none: the plan's ## Checks are the workflow's. For checks: the whole new list. Each the command alone."},
 		"criteria": map[string]any{"type": "array", "items": schema(nil, map[string]any{"check": map[string]any{"type": "string"}, "proves": map[string]any{"type": "string"}}),
-			"description": "agree, for /goal: each criterion's check (a command that exits 0 only when it holds) and what it proves."},
+			"description": "agree, for /goal: each criterion's check (exits 0 only when it holds) and what it proves."},
 		"reason": prop("string", "checks: why a check cannot work as written, never to make failing work pass; stop: what the user asked, in their words, or \"Blocked: <why>\" when you stop it yourself; never a name."),
 		"phase":  map[string]any{"type": "string", "enum": Phases},
 		"result": prop("string", "What the phase produced (changes, proposals, findings); blocked: what you tried."),
 		"confirmed": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
-			"description": "advance from review, when no reviewer's report holds a Confirmed list: each confirmed item with its evidence (a critique proposal that holds, a defect found, a failing check); [] when nothing is confirmed."},
+			"description": "advance from review when no reviewer's report holds a Confirmed list: each confirmed item with its evidence; [] when nothing is confirmed."},
 	})
 }
 
