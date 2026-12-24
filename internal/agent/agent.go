@@ -340,11 +340,12 @@ type Agent struct {
 
 	bg *tools.Background // shell jobs and agents running beside the conversation
 
-	turnSnap   string      // the snapshot taken before this turn, for what it changed
-	firstSnap  string      // the first snapshot of this conversation, for what it changed in all
-	unfinished string      // why the last turn ended before the model finished: "steps", "user" or ""
-	inTurn     atomic.Bool // a turn is running: it ends its lease on the server itself
-	redo       []redoStep  // undos that /redo can take back, newest last
+	turnSnap    string       // the snapshot taken before this turn, for what it changed
+	snapPending *pendingSnap // the turn's snapshot while it is taken beside the request (joinSnap)
+	firstSnap   string       // the first snapshot of this conversation, for what it changed in all
+	unfinished  string       // why the last turn ended before the model finished: "steps", "user" or ""
+	inTurn      atomic.Bool  // a turn is running: it ends its lease on the server itself
+	redo        []redoStep   // undos that /redo can take back, newest last
 
 	files review.History // what each turn did to the files, for /diff (guarded by mu)
 
@@ -617,6 +618,62 @@ func (a *Agent) noteFiles(e review.Event) {
 	a.files.Add(time.Now(), e)
 	a.mu.Unlock()
 	a.cfg.Log.Event(review.Kind, e)
+}
+
+// pendingSnap is the turn's snapshot while it is taken beside the model's
+// reading of the request, so the request leaves without waiting for git.
+type pendingSnap struct {
+	done chan struct{}
+	id   string // the snapshot ("" when none could be taken)
+	text string // the user's message, for the file history
+	turn int    // the turn's place in the list once it is added: the turns before it
+}
+
+// startSnap takes the turn's snapshot in the background. joinSnap waits for
+// it: before the user-prompt hooks when there are any, before a reply's
+// calls and the checks run on the files, and before the turn ends, so
+// nothing works on the files before they are kept and the turn's record is
+// whole when its end is shown.
+func (a *Agent) startSnap(ctx context.Context, label, text string) {
+	p := &pendingSnap{done: make(chan struct{}), text: text}
+	a.mu.Lock()
+	p.turn = len(a.turns)
+	a.mu.Unlock()
+	a.snapPending = p
+	go func() {
+		defer close(p.done)
+		if id, err := a.cfg.Snap.Take(ctx, label); err == nil {
+			p.id = id
+		}
+	}()
+}
+
+// joinSnap waits for the turn's snapshot, when one is being taken, and
+// records it: the turn's own record (when the turn is in the list already;
+// otherwise addTurn takes it from turnSnap), the file history (the turn
+// starts there) and the session's first. It is called on the turn's
+// goroutine only, and returns the turn's snapshot ("" for none).
+func (a *Agent) joinSnap() string {
+	p := a.snapPending
+	if p == nil {
+		return a.turnSnap
+	}
+	<-p.done
+	a.snapPending = nil
+	if p.id == "" {
+		return ""
+	}
+	a.turnSnap = p.id
+	a.mu.Lock()
+	if p.turn < len(a.turns) && a.turns[p.turn].Snap == "" {
+		a.turns[p.turn].Snap = p.id
+	}
+	a.mu.Unlock()
+	if a.firstSnap == "" {
+		a.firstSnap = p.id
+	}
+	a.noteFiles(review.Event{Op: review.Start, Snap: p.id, Text: firstLine(p.text, 200)})
+	return p.id
 }
 
 // agentsAtWork reports whether an agent the conversation started is still
@@ -1397,11 +1454,11 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	if input == "" {
 		input = in.Text
 	}
-	snap := ""
 	// How the turn ended, for the goal loop.
 	end := turnEnd{Reason: "done"}
 	if a.sub == "" {
 		defer func() {
+			a.joinSnap() // a turn that ended without its end event still records its snapshot
 			end.Err = err
 			if err != nil {
 				end.Reason = "error"
@@ -1431,19 +1488,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			if in.Label != "" {
 				label = in.Label
 			}
-			if id, err := a.cfg.Snap.Take(ctx, label); err == nil {
-				snap = id
-				a.turnSnap = id
-				a.noteFiles(review.Event{Op: review.Start, Snap: id, Text: firstLine(in.Text, 200)})
-				if a.firstSnap == "" {
-					a.firstSnap = id
-				}
-			}
-			if ctx.Err() != nil {
-				end.Reason = "user"
-				a.ui.Event(a.endEvent(false))
-				return nil
-			}
+			// Taken while the model reads the request: the files are joined
+			// before anything runs on them and before the turn ends.
+			a.startSnap(ctx, label, in.Text)
 		}
 		if !a.cfg.Snap.Available() && !a.snapWarned {
 			a.snapWarned = true
@@ -1459,6 +1506,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	msg := a.userMessage(ctx, input, in.Images)
 	var hook func() string
 	if a.sub == "" && a.cfg.Ext != nil {
+		if len(a.cfg.Ext.Hooks.List().UserPrompt) > 0 {
+			a.joinSnap() // a hook may change files: it works on the files as snapshotted
+		}
 		hook = func() string {
 			out := a.cfg.Ext.Hooks.UserPrompt(ctx, in.Text)
 			a.hookNotices(out.Notices)
@@ -1470,6 +1520,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	}
 	if note := a.secretsNote(input); note != "" {
 		appendNote(&msg, noteBlock([]string{note}))
+	}
+	if a.sub == "" && ctx.Err() != nil {
+		// Stopped before anything was sent: the turn leaves no trace, as
+		// when the snapshot was taken before the request.
+		end.Reason = "user"
+		a.ui.Event(a.endEvent(false))
+		return nil
 	}
 	if a.sub == "" {
 		if note := a.takeResumeNote(); note != "" {
@@ -1485,7 +1542,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		if note := a.endedNote(); note != "" {
 			a.add(provider.Message{Role: "user", Content: note})
 		}
-		a.addTurn(msg, Turn{Text: in.Text, Snap: snap})
+		a.addTurn(msg, Turn{Text: in.Text, Snap: a.turnSnap}) // the snapshot, when joined already (a hook ran)
 	} else {
 		a.add(msg)
 	}
@@ -1755,6 +1812,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			// again until a file changes: a question after a failure is
 			// answered, not met with the same failure.
 			if a.sub == "" && !readOnly && a.state.Unverified() && !a.state.ChecksFailed() && len(a.bg.RunningAgents()) == 0 && ctx.Err() == nil {
+				a.joinSnap()
 				switch out, note := a.autoCheck(ctx); out {
 				case checkFlowEnded:
 					// The final checks only verify: the model reports what
@@ -1848,6 +1906,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		// question does not hide it.
 		_, words := takeNext(res.Content)
 		a.askFirst = a.sub == "" && a.env.Ask != nil && asksInReply(words)
+		a.joinSnap() // no call works on the files before their snapshot is in
 		var wg sync.WaitGroup
 		for i := 0; i < len(res.ToolCalls); i++ {
 			tc := res.ToolCalls[i]
@@ -2373,6 +2432,9 @@ func logArgs(args map[string]any) map[string]any {
 // endEvent is the end of a turn as the screen shows it: whether the work is
 // verified, the proof, and the files the turn changed by any means.
 func (a *Agent) endEvent(evidence bool) Event {
+	if a.sub == "" {
+		a.joinSnap()
+	}
 	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), NoChecks: !a.hasChecks(), ChecksFailed: a.state.ChecksFailed(), Suggest: a.suggest}
 	a.suggest = ""
 	if evidence {

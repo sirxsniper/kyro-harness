@@ -6,7 +6,8 @@
 #   scripts/measure.sh --runs 40    more start-up runs
 # The prompt size is counted by the model set up in Kyro's settings
 # ($KYRO_HOME or ~/.kyro); with no model it is estimated.
-# The start screen runs in a pseudo-terminal made by the script command.
+# The start screen runs in a pseudo-terminal made by the script command, or
+# in a pseudo console (ConPTY) on Windows.
 set -eu
 cd "$(dirname "$0")/.."
 out=dist/measure
