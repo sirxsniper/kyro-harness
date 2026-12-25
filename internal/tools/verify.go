@@ -154,30 +154,52 @@ func ProjectChecks(env *Env) []string {
 	if len(checks) == 0 {
 		checks = DetectChecks(env.Root)
 	}
-	// A workflow's own checks (the success criteria of /goal, the checks of
-	// a plan) run on every verify of it, so none can be left out.
-	_, wf := env.State.Snapshot()
-	running := wf != nil && wf.Phase != "done"
-	more := []string(nil)
-	if running {
-		more = wf.Checks
-	} else if g := env.State.GoalSnapshot(); g != nil && g.Status == "active" && g.BuildNow {
-		// The user chose to build the goal's plan now: every verify runs
-		// its criteria.
-		for _, c := range g.Criteria {
-			more = append(more, c.Check)
-		}
-	} else {
-		// The user chose to build a plan now, without a workflow: every
-		// verify runs its checks.
-		more = env.State.NowChecks()
-	}
-	for _, c := range more {
+	for _, c := range agreedChecks(env) {
 		if !containsString(checks, c) {
 			checks = append(checks, c)
 		}
 	}
 	return checks
+}
+
+// agreedChecks are the checks verify runs beside the project's own, which
+// the model wrote and the user agreed to.
+func agreedChecks(env *Env) []string {
+	// A workflow's own checks (the success criteria of /goal, the checks of
+	// a plan) run on every verify of it, so none can be left out.
+	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase != "done" {
+		return wf.Checks
+	}
+	if g := env.State.GoalSnapshot(); g != nil && g.Status == "active" && g.BuildNow {
+		// The user chose to build the goal's plan now: every verify runs
+		// its criteria.
+		var more []string
+		for _, c := range g.Criteria {
+			more = append(more, c.Check)
+		}
+		return more
+	}
+	// The user chose to build a plan now, without a workflow: every verify
+	// runs its checks.
+	return env.State.NowChecks()
+}
+
+// ownChecks are the project's own checks (KYRO.md's list, or those found
+// from its files), which a verify trusts to run what was built. A plan's, a
+// workflow's or a goal's are not among them: the model wrote those.
+func ownChecks(env *Env) map[string]bool {
+	list := env.Checks
+	if len(list) == 0 {
+		list = DetectChecks(env.Root)
+	}
+	own := make(map[string]bool, len(list))
+	for _, c := range list {
+		own[strings.TrimSpace(c)] = true
+	}
+	for _, c := range agreedChecks(env) {
+		delete(own, strings.TrimSpace(c)) // handed on in env.Checks with the project's own (autoCheck)
+	}
+	return own
 }
 
 func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
@@ -186,6 +208,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	// done gate while the full suite fails.
 	checks := ProjectChecks(env)
 	always := len(checks) // the project's and the workflow's; the given ones come after
+	own := ownChecks(env)
 	if !checksList(args) {
 		return errResult("checks must be a list of commands, each a string; nothing was run")
 	}
@@ -277,7 +300,8 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 	}
 	ran := 0
-	ranOwn := 0 // the project's and the workflow's checks that passed
+	ranOwn := 0    // the project's own checks that passed
+	ranAgreed := 0 // a workflow's, a plan's or a goal's that passed
 	var missing []string
 	var failing []string // the project's checks that failed
 	failed, empty := 0, 0
@@ -350,8 +374,11 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			continue
 		}
 		passed = append(passed, c)
-		if i < always {
+		switch {
+		case i < always && own[strings.TrimSpace(c)]:
 			ranOwn++
+		case i < always:
+			ranAgreed++
 		}
 		fmt.Fprintf(&out, "PASS  %s  %s%s\n", checkLine(wfNow, c), took, passTail(env, buf.String()))
 	}
@@ -372,10 +399,16 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if len(failing) > 0 {
 		env.State.NoteFailing(failing, missing)
 	}
-	if allOK && ranOwn == 0 && len(passed) > 0 && allInspect(passed) {
-		// The project's checks found no tests: what is left only looks at
-		// files, which proves nothing.
-		fmt.Fprintf(&out, "\n"+inspectOnlyNote, strings.Join(passed, "; "), "and the project's checks ran no test")
+	if allOK && ranOwn == 0 && len(passed) > 0 && allInspect(passed) && (ranAgreed == 0 || !env.State.Trivial()) {
+		// The project's checks found no tests, or it has none: what is left
+		// only looks at files, which proves nothing. A plan's, a workflow's
+		// or a goal's checks were written by the model: checks that look at
+		// files prove a change of the docs, never one of code.
+		why := "and the project's checks ran no test"
+		if len(own) == 0 {
+			why = "and this project has no checks of its own that run it"
+		}
+		fmt.Fprintf(&out, "\n"+inspectOnlyNote, strings.Join(passed, "; "), why)
 		return Result{Content: out.String(), Display: "nothing ran what was built", IsError: true, Empty: empty}
 	}
 	if allOK && len(passed) == 0 && empty > 0 {
