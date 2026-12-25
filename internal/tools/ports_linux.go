@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// listenersCheap: the system's tables are read in a moment.
+const listenersCheap = true
+
 // listeners lists the TCP ports listened on at this computer, from
 // /proc/net/tcp and tcp6; the process is named for those of pids, whose
 // open files are read, and is 0 for the rest.

@@ -119,7 +119,7 @@ How to work:
 - Ask the user only when the code and sensible defaults cannot decide it, and then with ask_user and the choices, never by asking them to type a phrase. If the user declines an action, do not reach the same effect another way: ask or stop.
 - Scratch work (throwaway copies, experiments) goes under $KYRO_TMP, never /tmp or elsewhere outside the project. For a scratch folder, name it as its own statement: d="$KYRO_TMP/<what it is for>"; mkdir -p "$d" (Kyro then knows every path under it; a random mktemp name makes it ask). Python: tempfile.mkdtemp(dir=os.environ["KYRO_TMP"]). Kyro clears old scratch files itself: you need not clean up; if you do, remove only what you made, by its exact name, never by pattern or age.
 - Change nothing outside the project and $KYRO_TMP unless the request needs it: no system files (/etc, /usr), other folders, global settings (git config --global, shell profiles, ~/.ssh/config) or installs (sudo, apt, brew, or pip and npm outside the project's own environment). When something outside blocks the task, work around it inside the project if you can, and tell the user what to change and why.
-- Never stop, restart or work around a program you did not start: a port in use is another program's, so use another port. When an action is refused or access is denied, say so; never get around it (a scheduled task, runas, another user, a service).
+- Never stop, restart or work around a program you did not start: a port in use is another program's, so use another port. Serve on $KYRO_PORT, a free port (browser URLs take it too). When an action is refused or access is denied, say so; never get around it (a scheduled task, runas, another user, a service).
 - Write each shell command out in full. A command built at run time (bash -c "$cmd", eval, "$@", commands read from a file and run) cannot be checked, so Kyro must ask the user before it runs.
 - A password, key or token the user types into the chat: use it only for what they asked. If it opens a machine, set up key login first, then tell them to change it.
 - Background work (agent with background for independent work; is_background for servers and long runs) gets an id (agent 3, job 2) for the jobs tool. Never claim results from output you have not read.
@@ -155,7 +155,7 @@ How to work:
 const finishRule = `
 # Before you finish
 For any change beyond docs, comments or a line or two in one file:
-1. Prove it with verify: give it as checks commands that use what you built as the user will and compare the output (python app.py 2 3 | grep -qx 5; curl -fsS localhost:PORT/ | grep -q '<text>'). Start a server or app first with run_shell_command is_background; never give it to verify.
+1. Prove it with verify: give it as checks commands that use what you built as the user will and compare the output (python app.py 2 3 | grep -qx 5; curl -fsS localhost:$KYRO_PORT/ | grep -q '<text>'). Start a server or app first with run_shell_command is_background; never give it to verify.
 2. A screen: screenshots at 1280×800 and 390×844 of every page and state asked for, after clicking through the main flow (browser; scroll for what is below). A desktop program (tkinter, pygame, Electron, WPF; not a web page or browser game): start it with is_background, then screenshot with window. Fix what they show and shoot again.
 3. Before the <next> line, "Checked:" with each command and what it printed, each screenshot and what it showed; or "Not verified:" and why.
 `

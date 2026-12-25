@@ -1273,9 +1273,12 @@ func (JobsTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		if env.UserSignal != nil {
 			signal = env.UserSignal()
 		}
-		until, url := strings.TrimSpace(str(args, "until")), strings.TrimSpace(str(args, "url"))
+		until, url := strings.TrimSpace(str(args, "until")), withPort(env, strings.TrimSpace(str(args, "url")))
 		if url != "" && !localURL(url) {
 			return errResult("url must be a local address (localhost, 127.0.0.1 or ::1), such as http://localhost:3000")
+		}
+		if msg := urlRefusal(env, url); msg != "" {
+			return errResult("%s", msg)
 		}
 		ready := readyCheck(it, until, url)
 		got, why, err := b.WaitUntil(ctx, id, timeout, signal, ready)

@@ -11,6 +11,9 @@ import (
 
 var getExtendedTCPTable = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("GetExtendedTcpTable")
 
+// listenersCheap: the system's tables are read in a moment.
+const listenersCheap = true
+
 // listeners lists the TCP ports listened on at this computer, each with
 // its process, from the system's own tables (IPv4 and IPv6).
 func listeners(pids []int) []listener {

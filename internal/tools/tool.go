@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/lsp"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/sandbox"
@@ -175,6 +176,11 @@ type Env struct {
 	// AskOutside reports whether the user can be asked to let one command
 	// run outside the sandbox; nil where no one can be.
 	AskOutside func() bool
+	// Reserved are the ports commands keep off (reserved_ports), and Port
+	// the free port this agent's servers listen on, given to every command
+	// as $KYRO_PORT (0: none).
+	Reserved config.Ports
+	Port     int
 	// Owner names the agent these tools run for, so the jobs it starts are
 	// its own ("" for the main agent).
 	Owner string

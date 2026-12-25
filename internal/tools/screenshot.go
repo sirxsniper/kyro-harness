@@ -82,13 +82,16 @@ func FindBrowser() string {
 const lookNote = "List what the request asks to see here; mark each seen, wrong or missing from the picture. Fix anything wrong and shoot again. Never call a visible fault a capture artifact: check it with browser (wait, scroll)."
 
 func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result {
-	target := strings.TrimSpace(str(args, "url"))
+	target := withPort(env, strings.TrimSpace(str(args, "url")))
 	wait := clamp(num(args, "wait_ms", 1500), 0, 15000)
 	if win := strings.TrimSpace(str(args, "window")); win != "" && target == "" {
 		return shootWindow(ctx, env, win, time.Duration(wait)*time.Millisecond)
 	}
 	if target == "" {
 		return errResult("url is required, or window for a program's own window")
+	}
+	if msg := urlRefusal(env, target); msg != "" {
+		return errResult("%s", msg)
 	}
 	w, h := num(args, "width", 1280), num(args, "height", 800)
 	w, h = clamp(w, 320, 3840), clamp(h, 320, 4000)
@@ -103,7 +106,7 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 	if err != nil {
 		return errResult("%v", err)
 	}
-	note := fmt.Sprintf("screenshot of %s at %d×%d", str(args, "url"), w, h)
+	note := fmt.Sprintf("screenshot of %s at %d×%d", target, w, h)
 	var why []string
 	if status >= 400 {
 		why = append(why, fmt.Sprintf("the page answered with status %d", status))

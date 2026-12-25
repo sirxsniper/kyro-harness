@@ -116,11 +116,22 @@ func allPorts(ports map[int][]int) []int {
 	return out
 }
 
+// reservedOf is the first of ports that is reserved (0 for none).
+func (env *Env) reservedOf(ports []int) int {
+	for _, p := range ports {
+		if env.Reserved.Has(p) {
+			return p
+		}
+	}
+	return 0
+}
+
 // adoptLeft takes what a command left running when it ended (a server
 // started with & or nohup) into the session's background work: a job like
 // one started with is_background, listed, stopped with jobs stop, and
 // stopped when its agent or Kyro ends. It says so for the command's result
-// ("" when nothing was left).
+// ("" when nothing was left). What listens on a reserved port is ended
+// instead.
 func adoptLeft(env *Env, g *procGroup, command string) string {
 	left := g.left()
 	if len(left) == 0 {
@@ -128,6 +139,12 @@ func adoptLeft(env *Env, g *procGroup, command string) string {
 		return ""
 	}
 	ports := portsOf(left)
+	if p := env.reservedOf(allPorts(ports)); p != 0 {
+		names := procNames(left, ports)
+		g.kill()
+		g.release()
+		return fmt.Sprintf("Kyro ended what the command left running, %s: port %d is reserved in Kyro's settings (reserved_ports). Use another port%s.\n", names, p, env.portHint())
+	}
 	it := env.bg().adopt(env, g, command, left, ports)
 	end := "Kyro stops it when it exits"
 	if env.Sub != "" {

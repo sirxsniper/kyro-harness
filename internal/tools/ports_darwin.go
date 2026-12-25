@@ -10,6 +10,9 @@ import (
 	"time"
 )
 
+// listenersCheap: lsof takes a while; a free port is found by binding it.
+const listenersCheap = false
+
 // listeners lists the TCP ports listened on that lsof shows this user,
 // each with its process. macOS has no cheaper way without cgo: it is asked
 // only when a command left something running or a server starts.

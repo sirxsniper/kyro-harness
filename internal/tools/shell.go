@@ -137,11 +137,19 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			return errResult("%s", msg)
 		}
 	}
+	refuse, held := portRefusal(env, command)
+	if refuse != "" {
+		return errResult("%s", refuse)
+	}
 	if boolean(args, "is_background") {
 		if strings.HasSuffix(command, "&") {
 			command = strings.TrimSpace(strings.TrimSuffix(command, "&"))
 		}
-		return startJob(env, shell, dir, command, box)
+		r := startJob(env, shell, dir, command, box)
+		if held != "" && (r.IsError || strings.Contains(r.Content, "(already ") && !strings.Contains(r.Content, "(already exited 0)")) {
+			r.Content += "\n" + strings.TrimSpace(held)
+		}
+		return r
 	}
 
 	var before string
@@ -165,7 +173,7 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	defer runCancel()
 	cmd := shellCmd(runCtx, shell, command)
 	cmd.Dir = dir
-	cmd.Env = commandEnv(ScratchDir(env), env.Secrets, command, "CI=1")
+	cmd.Env = commandEnv(ScratchDir(env), env.Secrets, command, append(env.portVar(), "CI=1")...)
 	cmd.Stdin = nil
 	setProcGroup(cmd)
 	box.Wrap(cmd)
@@ -241,7 +249,18 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		note = sandboxNote(env, said, dir, true)
 	}
+	if code != 0 {
+		note += held
+	}
 	return commandResult(ctx, env, command, code, stdout.String(), stderr.String(), took, timeout, timedOut, nulNote(nulGone)+note+left)
+}
+
+// portVar gives a command the agent's free port as $KYRO_PORT.
+func (env *Env) portVar() []string {
+	if env.Port == 0 {
+		return nil
+	}
+	return []string{"KYRO_PORT=" + strconv.Itoa(env.Port)}
 }
 
 // markShellChanges records the files a command changed, each by its name
@@ -556,7 +575,7 @@ func startJob(env *Env, shell, dir, command string, box *sandbox.Box) Result {
 	if box == nil {
 		explain = nil
 	}
-	it, err := b.StartJob(JobStart{Sandbox: box, Explain: explain, Shell: shell, Dir: dir, Root: env.Root, Command: command, Tmp: env.TmpDir, Owner: env.Sub, OwnerID: env.Owner, Secrets: env.Secrets})
+	it, err := b.StartJob(JobStart{Sandbox: box, Explain: explain, Shell: shell, Dir: dir, Root: env.Root, Command: command, Tmp: env.TmpDir, Owner: env.Sub, OwnerID: env.Owner, Secrets: env.Secrets, Env: env.portVar()})
 	if err != nil {
 		return errResult("%v", err)
 	}
@@ -566,6 +585,12 @@ func startJob(env *Env, shell, dir, command string, box *sandbox.Box) Result {
 	if !ended {
 		b.LearnPorts()
 		got, _ = b.Get(it.ID)
+		if p := env.reservedOf(got.Ports); p != 0 {
+			b.Stop(it.ID, "Kyro")
+			b.Wait(context.Background(), it.ID, 5*time.Second)
+			b.MarkSeen(it.ID)
+			return errResult("Kyro stopped background job %d: it listens on port %d, which is reserved in Kyro's settings (reserved_ports). Use another port%s.", it.ID, p, env.portHint())
+		}
 		if len(got.Ports) > 0 {
 			listens = " It listens on " + portWords(got.Ports) + "."
 		}

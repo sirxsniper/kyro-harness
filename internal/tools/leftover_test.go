@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/bg"
+	"github.com/sirxsniper/kyro-harness/internal/config"
 )
 
 // standInServe makes this test program a stand-in server when it is started
@@ -139,5 +140,34 @@ func TestBackgroundJobRunsAsLongAsWhatItLeft(t *testing.T) {
 	}
 	if line := StoppedLine(stopped); !strings.HasPrefix(line, "job 1 (") || !strings.Contains(line, ", port ") {
 		t.Fatalf("the line: %s", line)
+	}
+}
+
+// A server on a reserved port is ended at once, however it was started;
+// one started as a job is stopped. The command is told to use another port.
+func TestReservedPortIsEnded(t *testing.T) {
+	port := FreePort(nil)
+	env, serve := shellEnv(t, port)
+	env.Reserved = config.Ports{{Lo: port, Hi: port}}
+	env.Port = 8123
+	r := run(t, env, RunShell{}, map[string]any{"command": serve + " & sleep 1"})
+	if !strings.Contains(r.Content, fmt.Sprintf("Kyro ended what the command left running, ")) || !strings.Contains(r.Content, fmt.Sprintf("port %d is reserved in Kyro's settings (reserved_ports). Use another port, such as $KYRO_PORT (8123).", port)) {
+		t.Fatalf("the command: %s", r.Content)
+	}
+	if len(env.BG.List()) != 0 {
+		t.Fatalf("it was kept as a job: %+v", env.BG.List())
+	}
+	for deadline := time.Now().Add(5 * time.Second); !bindable(port); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the server still holds the reserved port")
+		}
+	}
+
+	r = run(t, env, RunShell{}, map[string]any{"command": serve, "is_background": true})
+	if !r.IsError || !strings.Contains(r.Content, fmt.Sprintf("Kyro stopped background job 1: it listens on port %d, which is reserved", port)) {
+		t.Fatalf("the job: %+v", r)
+	}
+	if it, _ := env.BG.Get(1); it.Running {
+		t.Fatalf("the job still runs: %+v", it)
 	}
 }

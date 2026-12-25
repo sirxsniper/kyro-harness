@@ -18,7 +18,7 @@ func TestPromptGuidance(t *testing.T) {
 		"- Commit, push, stash, branch or change git settings only when the user asks. Work the user left uncommitted is theirs: never commit, stash or discard it on your own, and never offer to as part of other work; say it is there. To commit, push, open a pull request or tag, load the git skill (skill tool) first and follow it.\n",
 		"- Ask the user only when the code and sensible defaults cannot decide it, and then with ask_user and the choices, never by asking them to type a phrase. If the user declines an action, do not reach the same effect another way: ask or stop.\n",
 		"- To pass a change to a running agent, use jobs tell with its number; it reads it at its next step. When the user asks you to stop something, stop exactly that",
-		"- Never stop, restart or work around a program you did not start: a port in use is another program's, so use another port. When an action is refused or access is denied, say so; never get around it (a scheduled task, runas, another user, a service).\n",
+		"- Never stop, restart or work around a program you did not start: a port in use is another program's, so use another port. Serve on $KYRO_PORT, a free port (browser URLs take it too). When an action is refused or access is denied, say so; never get around it (a scheduled task, runas, another user, a service).\n",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("the main prompt lacks %q", want)
@@ -121,7 +121,7 @@ func TestPromptHasNoOptOut(t *testing.T) {
 	for _, want := range []string{
 		// The harness's trivial rule, and verify proves it: what the
 		// harness accepts as proof is what the rule asks for.
-		"\n# Before you finish\nFor any change beyond docs, comments or a line or two in one file:\n1. Prove it with verify: give it as checks commands that use what you built as the user will and compare the output (python app.py 2 3 | grep -qx 5; curl -fsS localhost:PORT/ | grep -q '<text>'). Start a server or app first with run_shell_command is_background; never give it to verify.\n",
+		"\n# Before you finish\nFor any change beyond docs, comments or a line or two in one file:\n1. Prove it with verify: give it as checks commands that use what you built as the user will and compare the output (python app.py 2 3 | grep -qx 5; curl -fsS localhost:$KYRO_PORT/ | grep -q '<text>'). Start a server or app first with run_shell_command is_background; never give it to verify.\n",
 		"2. A screen: screenshots at 1280×800 and 390×844 of every page and state asked for, after clicking through the main flow",
 		"A desktop program (tkinter, pygame, Electron, WPF; not a web page or browser game): start it with is_background, then screenshot with window.",
 		// One rule for the end of the reply: the evidence, then <next>.
