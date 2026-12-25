@@ -126,4 +126,16 @@ func TestShellJobsStopWaitsForTheReview(t *testing.T) {
 	if got, _ := env.BG.Get(server.ID); !got.Running {
 		t.Fatal("the server was stopped before the review")
 	}
+	// Stopping them all stops it too, and waits as well.
+	for _, args := range []map[string]any{{"action": "stop_all"}, {"action": "stop", "id": "all"}} {
+		if why := ReviewFirst(env, (JobsTool{}).Name(), args); !strings.Contains(why, "Not run: you went on twice") {
+			t.Errorf("%v: %q", args, why)
+		}
+	}
+	if r := run(t, env, RunShell{}, map[string]any{"command": "jobs stop_all"}); !r.IsError || !strings.Contains(r.Content, "Not run: you went on twice") {
+		t.Fatalf("stop_all typed into the shell: %+v", r)
+	}
+	if got, _ := env.BG.Get(server.ID); !got.Running {
+		t.Fatal("the server was stopped before the review")
+	}
 }

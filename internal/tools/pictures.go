@@ -360,16 +360,23 @@ func (s *State) ReviewRefusal(owner, what string) string {
 
 // ReviewFirst is why a call of the agent env runs for waits for that
 // agent's review of its pictures ("" when it runs): a picture (screenshot,
-// or browser screenshot), verify, or the stop of a job that runs, whose
-// server may be needed to picture a fix (ReviewRefusal). A task tick waits
-// in todo_write, which saves the rest of the list (ReviewOwed).
+// or browser screenshot), verify, or the stop of a job that runs, or of
+// all while one of its own runs, whose server may be needed to picture a
+// fix (ReviewRefusal). A task tick waits in todo_write, which saves the
+// rest of the list (ReviewOwed).
 func ReviewFirst(env *Env, name string, args map[string]any) string {
 	what := ""
+	all := str(args, "action") == "stop_all" || str(args, "action") == "stop" && strings.EqualFold(strings.TrimSpace(fmt.Sprint(args["id"])), "all")
 	switch {
 	case name == (Screenshot{}).Name(), name == (BrowserTool{}).Name() && browserAction(args) == "screenshot":
 		what = "take it"
 	case name == (Verify{}).Name():
 		what = "call verify"
+	case name == (JobsTool{}).Name() && all:
+		if !slices.ContainsFunc(env.bg().List(), func(it BackgroundItem) bool { return it.Kind == KindShell && it.Running && ownJob(env, it) }) {
+			return ""
+		}
+		what = "stop them"
 	case name == (JobsTool{}).Name() && str(args, "action") == "stop":
 		id, ok := itemID(args)
 		if !ok {
