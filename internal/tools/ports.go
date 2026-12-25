@@ -32,6 +32,10 @@ var (
 	portsGiven = map[int]bool{} // handed to an agent of this process
 )
 
+// portTable lists the ports listened on (listeners); a variable so tests
+// can count how often it is asked.
+var portTable = listeners
+
 // FreePort picks a port for an agent's servers: from 8100 to 8999, from
 // a random one, the first that nothing listens on, that binds on the
 // loopback, that is not reserved and that no other agent of this process
@@ -39,7 +43,7 @@ var (
 func FreePort(reserved config.Ports) int {
 	held := map[int]bool{}
 	if listenersCheap {
-		for _, l := range listeners(nil) {
+		for _, l := range portTable(nil) {
 			held[l.port] = true
 		}
 	}
@@ -251,8 +255,11 @@ func portsRefusal(env *Env, uses []portUse) (refuse, hint string) {
 			return fmt.Sprintf("Not run: port %d is reserved in Kyro's settings (reserved_ports): leave it alone and use another port%s.", u.port, env.portHint()), ""
 		}
 	}
+	if !slices.ContainsFunc(uses, func(u portUse) bool { return u.bind }) {
+		return "", "" // only a server it starts can find its port taken
+	}
 	var held []int
-	for _, l := range listeners(nil) {
+	for _, l := range portTable(nil) {
 		for _, u := range uses {
 			if u.bind && u.port == l.port && !slices.Contains(held, l.port) {
 				held = append(held, l.port)
@@ -283,7 +290,7 @@ func portsRefusal(env *Env, uses []portUse) (refuse, hint string) {
 			pids = append(pids, pid)
 		}
 	}
-	for _, l := range listeners(pids) {
+	for _, l := range portTable(pids) {
 		if !slices.Contains(held, l.port) {
 			continue
 		}
@@ -321,7 +328,7 @@ func portsOf(procs []bg.Running) map[int][]int {
 		pids = append(pids, p.PID)
 	}
 	out := map[int][]int{}
-	for _, l := range listeners(pids) {
+	for _, l := range portTable(pids) {
 		if l.pid != 0 && slices.Contains(pids, l.pid) && !slices.Contains(out[l.pid], l.port) {
 			out[l.pid] = append(out[l.pid], l.port)
 		}

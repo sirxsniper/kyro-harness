@@ -196,3 +196,21 @@ func TestCheckLeftRunningIsEnded(t *testing.T) {
 		t.Fatalf("it became a job: %+v", l)
 	}
 }
+
+// Only a command that starts a server asks which ports are listened on (on
+// macOS that runs lsof): one that reaches a port, or names none, does not.
+func TestPortsListenedOnOnlyForAServer(t *testing.T) {
+	n := 0
+	was := portTable
+	portTable = func(pids []int) []listener { n++; return was(pids) }
+	t.Cleanup(func() { portTable = was })
+	env := newEnv(t)
+	for _, c := range []string{"echo hi", "ls -la", "curl -fsS http://localhost:8101/", "echo ok | grep -q ok"} {
+		if refuse, _ := portRefusal(env, c); refuse != "" || n != 0 {
+			t.Fatalf("%s: asked %d times: %s", c, n, refuse)
+		}
+	}
+	if portRefusal(env, "php -S localhost:8102 -t ."); n == 0 {
+		t.Fatal("a server's port is looked up")
+	}
+}
