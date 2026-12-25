@@ -21,6 +21,10 @@ var staticExts = map[string]bool{".html": true, ".htm": true, ".js": true, ".mjs
 // fileServers are programs that only serve files as they are.
 var fileServers = map[string]bool{"http.server": true, "http-server": true, "serve": true, "live-server": true, "static-server": true}
 
+// curlValues are curl's short options that take a value, but those that
+// send data (-d, -F, -T) and the method (-X).
+const curlValues = "AbCcDEeHKmoPQrtUuwxYyz"
+
 // fetchOnly reports whether the words of a part of a check are a curl or
 // a wget that only fetches files as they are: it sends no data and uses
 // no method but GET or HEAD, and each address it names is of a file of a
@@ -51,14 +55,21 @@ func fetchOnly(words []string, static func(port int) bool) bool {
 		case strings.HasPrefix(w, "--request=") || strings.HasPrefix(w, "--method="):
 			_, method, _ = strings.Cut(w, "=")
 		case strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--"):
-			// Short options, alone or run together (-sd x posts x).
-			if j := strings.IndexAny(w, "dFT"); j > 0 {
-				return false
-			}
-			if j := strings.IndexByte(w, 'X'); j > 0 {
-				if method = w[j+1:]; method == "" && i+1 < len(words) {
-					i++
-					method = words[i]
+			// Short options, alone or run together (-sd x posts x); one
+			// that takes a value ends them (-o/dev/null).
+			for j := 1; j < len(w); j++ {
+				if strings.IndexByte("dFT", w[j]) >= 0 {
+					return false
+				}
+				if w[j] == 'X' {
+					if method = w[j+1:]; method == "" && i+1 < len(words) {
+						i++
+						method = words[i]
+					}
+					break
+				}
+				if strings.IndexByte(curlValues, w[j]) >= 0 {
+					break
 				}
 			}
 		case strings.HasPrefix(w, "-"):

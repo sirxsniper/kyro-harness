@@ -18,6 +18,7 @@ func TestStaticFetchOnlyLooks(t *testing.T) {
 		"wget -qO- localhost:8000/style.css | grep -q body":                                                                   true,
 		"curl -s localhost:8000/index.html -o out.html && grep -q Shop out.html":                                              true,
 		"curl -sI localhost:8000/logo.png | grep -q 200":                                                                      true,
+		"curl -s -o/dev/null -w%{http_code} localhost:8000/app.js | grep -q 200":                                              true,
 		"curl -fsS localhost:8000/ | grep -q Hello":                                                                           false,
 		"curl -s localhost:8000/api.php | grep -q title":                                                                      false,
 		"curl -s 'localhost:8000/data.json?id=1' | grep -q x":                                                                 false,
