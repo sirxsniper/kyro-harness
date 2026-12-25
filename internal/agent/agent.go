@@ -437,7 +437,8 @@ func New(cfg Config, ui UI) *Agent {
 		reg:     tools.NewRegistry(builtinTools(cfg)...),
 		state:   tools.NewState(),
 		checker: &permission.Checker{Root: cfg.Root, Home: home, Mode: cfg.Mode, Scratch: tools.ScratchPath(cfg.TmpDir), KyroHome: cfg.KyroHome, Sandbox: cfg.Sandbox.Enforced(),
-			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}, Procs: stopTable},
+			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}, Procs: stopTable,
+			PowerShell: tools.IsPowerShell(cfg.Shell)},
 		perm: &sync.RWMutex{},
 	}
 	a.goalCap = DefaultGoalTurns

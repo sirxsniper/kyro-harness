@@ -47,3 +47,14 @@ func TestOtherProgramsAndRunAsAskInBypass(t *testing.T) {
 		}
 	}
 }
+
+// The check reads a line as the shell that runs it does: PowerShell's when
+// Kyro's shell is PowerShell.
+func TestCheckerKnowsPowerShell(t *testing.T) {
+	for shell, ps := range map[string]bool{`C:\Program Files\PowerShell\7\pwsh.exe`: true, "powershell": true, `C:\Program Files\Git\bin\bash.exe`: false, "/bin/bash": false} {
+		a := New(Config{Root: t.TempDir(), Shell: shell, TmpDir: t.TempDir(), MemDir: t.TempDir()}, &recUI{})
+		if a.checker.PowerShell != ps {
+			t.Errorf("%s: PowerShell %v", shell, a.checker.PowerShell)
+		}
+	}
+}

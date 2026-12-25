@@ -401,6 +401,10 @@ type Checker struct {
 	// this Kyro started it. Stopping any other is asked in every mode (see
 	// CatOtherStop). nil, or an error, leaves every stop to the mode.
 	Procs func() ([]Proc, error)
+	// PowerShell is set when the shell that runs the commands is
+	// PowerShell (Windows without Git Bash): a line is read as PowerShell's,
+	// where kill is Stop-Process and start Start-Process.
+	PowerShell bool
 }
 
 // Tools that never need a question: they only touch the harness's own state,
@@ -465,6 +469,7 @@ func (c *Checker) paths() *pathEnv {
 		home, _ = os.UserHomeDir()
 	}
 	pe := newPathEnv(root, home, c.Scratch)
+	pe.ps = c.PowerShell
 	kh := c.KyroHome
 	if kh == "" && home != "" {
 		kh = filepath.Join(home, ".kyro")

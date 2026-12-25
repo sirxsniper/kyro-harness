@@ -89,6 +89,10 @@ func DefaultShell() string {
 	return "/bin/sh"
 }
 
+// IsPowerShell reports whether shell is PowerShell (Windows PowerShell or
+// 7), which reads a command as PowerShell's.
+func IsPowerShell(shell string) bool { return powerShell(shell) }
+
 // powerShell reports whether shell is PowerShell (Windows PowerShell or 7).
 func powerShell(shell string) bool {
 	base := strings.ToLower(filepath.Base(shell))

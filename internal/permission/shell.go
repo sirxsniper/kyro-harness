@@ -432,7 +432,7 @@ func classifyWith(command string, pe *pathEnv) (out []Finding) {
 	defer func() { pe.steps, pe.reals, pe.kyroRead = nil, nil, false }()
 	run := func(distrust bool) *classifier {
 		pe.kyroRead = false
-		cl := &classifier{pe: pe, downloads: map[string]bool{}, distrust: distrust, linked: distrust}
+		cl := &classifier{pe: pe, downloads: map[string]bool{}, distrust: distrust, linked: distrust, ps: pe.ps}
 		pe.steps = cl.spend
 		sc := &scope{cwd: pe.root, known: pe.root != ""}
 		cl.parse(command, sc)

@@ -275,3 +275,29 @@ func TestPkillFullNeedsTheCommandLine(t *testing.T) {
 		t.Errorf("a command line the system gives: %+v", v)
 	}
 }
+
+// Where Kyro's shell is PowerShell (Windows without Git Bash), kill is
+// Stop-Process and takes Windows' PIDs: it is checked as Stop-Process is.
+func TestPowerShellKillIsStopProcess(t *testing.T) {
+	onHost(t, "windows")
+	ps := func(m Mode) *Checker {
+		c := procsChecker(m, fakeTable)
+		c.PowerShell = true
+		return c
+	}
+	for _, cmd := range []string{`kill 812`, `kill -Id 812 -Force`, `kill -Name ssh`, `npm test; kill 812`} {
+		for _, m := range modes {
+			if v := ps(m).Shell(cmd); v.Decision != AskUser || v.Category != CatOtherStop {
+				t.Errorf("%q in %v: %+v", cmd, m, v)
+			}
+		}
+	}
+	for _, cmd := range []string{`kill 4100`, `kill -Id $p.Id`, `Stop-Process -Id 4104 -Force`} {
+		if v := ps(Full).Shell(cmd); v.Decision != Allow || v.Category != CatStop {
+			t.Errorf("%q: %+v", cmd, v)
+		}
+	}
+	if v := procsChecker(Full, fakeTable).Shell(`kill 812`); v.Decision != Allow {
+		t.Errorf("Git Bash's kill takes its own PIDs: %+v", v)
+	}
+}
