@@ -192,6 +192,14 @@ func TestStopTargets(t *testing.T) {
 		`pkill -i NGINX`:                       "nginx",
 		`pkill -u 1000`:                        "ssh.exe,php.exe,php.exe,php.exe,node.exe,node,nginx",
 		`pkill -F /run/x.pid`:                  "",
+		`pkill -P 4100`:                        "php.exe",
+		`pkill -P 4100,812 php`:                "ssh.exe,php.exe",
+		`pkill --parent=812`:                   "ssh.exe",
+		`pkill -s 812`:                         "ssh.exe",
+		`pkill -g0 node`:                       "",
+		`pkill -P $$`:                          "",
+		`pkill -P "$pid" php`:                  "",
+		`pkill -U 1000 php`:                    "php.exe,php.exe,php.exe",
 		`pkill -v node`:                        "ssh.exe,php.exe,php.exe,php.exe,node.exe,node,nginx",
 		`pkill -9 -f node`:                     "node.exe,node",
 		`killall -r 'ngi.x'`:                   "nginx",
@@ -223,5 +231,30 @@ func TestGitBashKillTakesItsOwnPIDs(t *testing.T) {
 		if v := procsChecker(Full, fakeTable).Shell(cmd); v.Decision != AskUser || v.Category != CatOtherStop {
 			t.Errorf("%s in Git Bash: %+v", cmd, v)
 		}
+	}
+}
+
+// pkill -P stops a parent's children: $$ is the line's own shell, whose
+// children are Kyro's own, and a parent written out is judged as its
+// children are, by whether Kyro started it. Only a user or a group named
+// without a pattern reaches every process.
+func TestPkillParentIsItsChildren(t *testing.T) {
+	onHost(t, "linux")
+	for _, cmd := range []string{
+		`npm run dev & sleep 5; curl -s localhost:3000; pkill -P $$`,
+		`trap 'pkill -P $$' EXIT; npm test`,
+		`pkill -P 4100`,
+		`pkill -P $$ php`,
+		`pkill -9 -P "$server_pid"`,
+	} {
+		if v := procsChecker(Full, fakeTable).Shell(cmd); v.Decision != Allow || v.Category == CatOtherStop {
+			t.Errorf("%q: %+v", cmd, v)
+		}
+	}
+	if v := procsChecker(Full, fakeTable).Shell(`pkill -P 812`); v.Decision != AskUser || v.Ask != "Stop ssh.exe (PID 812), which Kyro did not start? It belongs to another program." {
+		t.Errorf("the children of another program: %+v", v)
+	}
+	if v := procsChecker(Full, fakeTable).Shell(`pkill -u 1000`); v.Decision != AskUser || v.Category != CatOtherStop {
+		t.Errorf("a user's every process: %+v", v)
 	}
 }

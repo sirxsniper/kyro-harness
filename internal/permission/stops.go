@@ -194,12 +194,16 @@ func killStops(args []arg, msys bool) []stopTarget {
 }
 
 // pkillStops reads pkill's: its pattern; with none, the processes its
-// options pick (a user's, a terminal's), taken as every process; with -v
-// every process the pattern does not name. A PID file names nothing
-// written out.
+// user or group options pick, taken as every process; with -v every
+// process the pattern does not name. A parent's children (-P), a process
+// group (-g) or a session (-s) are judged by the PID that leads them, with
+// a pattern or without: written out, as their leader is Kyro's own or not;
+// 0, pkill's own, or not written out ($$, a variable), as Kyro's own. A
+// PID file names nothing written out.
 func pkillStops(args []arg) []stopTarget {
 	var pattern *arg
-	exact, fold, full, inverse, narrowed, unknown := false, false, false, false, false, false
+	var leaders []arg
+	exact, fold, full, inverse, users, unknown := false, false, false, false, false, false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if !a.known {
@@ -209,7 +213,17 @@ func pkillStops(args []arg) []stopTarget {
 			continue
 		}
 		v := a.val
-		long, _, eq := strings.Cut(v, "=")
+		long, val, eq := strings.Cut(v, "=")
+		value := func() arg {
+			if eq {
+				return arg{val: val, known: true}
+			}
+			if i+1 < len(args) {
+				i++
+				return args[i]
+			}
+			return arg{val: "", known: true}
+		}
 		switch {
 		case v == "--":
 			if i+1 < len(args) && pattern == nil {
@@ -229,15 +243,13 @@ func pkillStops(args []arg) []stopTarget {
 				inverse = true
 			case "--pidfile":
 				return nil
-			case "--pgroup", "--group", "--parent", "--session", "--terminal", "--euid", "--uid":
-				narrowed = true
-				if !eq {
-					i++
-				}
-			case "--signal", "--delimiter", "--runstates", "--queue", "--ns", "--nslist", "--cgroup", "--env":
-				if !eq {
-					i++
-				}
+			case "--parent", "--pgroup", "--session":
+				leaders = append(leaders, value())
+			case "--group", "--euid", "--uid":
+				users = true
+				value()
+			case "--terminal", "--signal", "--delimiter", "--runstates", "--queue", "--ns", "--nslist", "--cgroup", "--env":
+				value()
 			}
 		case len(v) > 1 && v[0] == '-':
 			for j := 1; j < len(v); j++ {
@@ -254,11 +266,18 @@ func pkillStops(args []arg) []stopTarget {
 				case 'F':
 					return nil
 				case 'g', 'G', 'P', 's', 't', 'u', 'U', 'd', 'r', 'q':
-					if c != 'd' && c != 'r' && c != 'q' {
-						narrowed = true
-					}
-					if j == len(v)-1 {
+					var w arg
+					if j < len(v)-1 {
+						w = arg{val: v[j+1:], known: true}
+					} else if i+1 < len(args) {
 						i++
+						w = args[i]
+					}
+					switch c {
+					case 'P', 'g', 's':
+						leaders = append(leaders, w)
+					case 'G', 'u', 'U':
+						users = true
 					}
 					j = len(v)
 				}
@@ -269,6 +288,20 @@ func pkillStops(args []arg) []stopTarget {
 			}
 		}
 	}
+	if len(leaders) > 0 {
+		var out []stopTarget
+		for _, l := range leaders {
+			if !l.known {
+				return nil // $$, a variable: the line's own, or what Kyro cannot read
+			}
+			for _, p := range strings.Split(l.val, ",") {
+				if t, ok := pidTarget(p); ok {
+					out = append(out, t)
+				}
+			}
+		}
+		return out
+	}
 	switch {
 	case pattern != nil && !pattern.known, unknown && pattern == nil:
 		return nil
@@ -276,7 +309,7 @@ func pkillStops(args []arg) []stopTarget {
 		return []stopTarget{{all: true}}
 	case pattern != nil:
 		return []stopTarget{patternNamed(pattern.val, exact, fold, full)}
-	case narrowed:
+	case users:
 		return []stopTarget{{all: true}}
 	}
 	return nil
