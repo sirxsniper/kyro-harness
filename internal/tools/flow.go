@@ -701,6 +701,15 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	if slices.Equal(next, now) {
 		return errResult("that is the list the workflow already runs: nothing to approve. A check script stays as agreed; to correct one, write it under a new name and give the list naming that file")
 	}
+	var added []string
+	for _, c := range next {
+		if !slices.Contains(now, c) {
+			added = append(added, c)
+		}
+	}
+	if msg := fixedPortRefusal(env, added, "give the list again"); msg != "" {
+		return errResult("%s", msg)
+	}
 	if env.Ask == nil {
 		return addChecks(env, now, next, reason)
 	}

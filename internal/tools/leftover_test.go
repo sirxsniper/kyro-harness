@@ -95,7 +95,7 @@ func TestLeftRunningBecomesAJob(t *testing.T) {
 		t.Fatalf("the command: %+v", r)
 	}
 	m := reJobPID.FindStringSubmatch(r.Content)
-	if m == nil || !strings.Contains(r.Content, "Left running when the command ended:") || !strings.Contains(r.Content, "It is background job 1 now: jobs stop 1 ends it") {
+	if m == nil || !strings.Contains(r.Content, "Left running when the command ended:") || !strings.Contains(r.Content, "It is background job 1 now: the jobs tool (action stop, id 1) ends it") {
 		t.Fatalf("what it left is not told: %s", r.Content)
 	}
 	pid, _ := strconv.Atoi(m[1])
@@ -111,7 +111,9 @@ func TestLeftRunningBecomesAJob(t *testing.T) {
 		t.Fatalf("its line: %s", l)
 	}
 	r = run(t, env, JobsTool{}, map[string]any{"action": "stop", "id": float64(1)})
-	if !strings.Contains(r.Content, "stopped after") || !strings.Contains(r.Content, "Its output is not kept") {
+	if !strings.Contains(r.Content, "stopped after") || !strings.Contains(r.Content, "Its output is not kept") ||
+		!strings.Contains(r.Content, "What its command left running has ended: ") || strings.Contains(r.Content, "Left running by its command") ||
+		!strings.Contains(r.Content, fmt.Sprintf("PID %d and all it started ended: nothing of it runs now or listens on port %s.", pid, m[2])) {
 		t.Fatalf("stop: %s", r.Content)
 	}
 	for deadline := time.Now().Add(5 * time.Second); bg.Alive(pid, created); time.Sleep(50 * time.Millisecond) {

@@ -159,7 +159,7 @@ func adoptLeft(env *Env, g *procGroup, command string) string {
 	if len(ports) > 0 {
 		start = "a server"
 	}
-	return fmt.Sprintf("Left running when the command ended: %s. It is background job %d now: jobs stop %d ends it, and %s. Start %s with is_background, not &.\n", it.Procs, it.ID, it.ID, end, start)
+	return fmt.Sprintf("Left running when the command ended: %s. It is background job %d now: the jobs tool (action stop, id %d) ends it, and %s. Start %s with is_background, not &.\n", it.Procs, it.ID, it.ID, end, start)
 }
 
 // openers are programs that open a file or an address in the user's own

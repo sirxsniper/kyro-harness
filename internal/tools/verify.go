@@ -252,7 +252,7 @@ const NothingRan = "nothing ran what was built"
 // than trivial (looking at them is all there is to check of the docs).
 // Kyro asks it of a run whose other checks could not run here.
 func FileChecksOnly(env *Env, passed []string) bool {
-	if len(passed) == 0 || !allInspect(passed) || env.State.Trivial() {
+	if len(passed) == 0 || !allInspect(env, passed) || env.State.Trivial() {
 		return false
 	}
 	own := ownChecks(env)
@@ -303,10 +303,10 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if len(checks) == 0 {
 		return errResult("this project has no checks of its own. Call verify again with checks: commands that prove this change works, for example running the script and comparing its output with what is expected. If nothing can be checked, end your final message with 'Not verified:' and why.")
 	}
-	if always == 0 && noneRuns(checks) {
+	if always == 0 && noneRuns(env, checks) {
 		// The given checks are the whole verdict: one that only looks at
 		// files proves nothing.
-		return errResult(inspectOnlyNote, strings.Join(checks, "; "), "and nothing was run")
+		return errResult(inspectOnlyNote, lookList(env, checks), "and nothing was run")
 	}
 	for _, c := range checks[always:] {
 		if serverStart(c) {
@@ -401,9 +401,16 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return treeNow
 	}
 	var given []string // the given checks that passed, those not run again included
+	// The project's data as the first check the model wrote finds it: what
+	// those checks write there is put back after them. The project's own
+	// (its build, its tests) come first, and what they write stays.
+	var kept *dataKept
 	for i, c := range checks {
 		if vctx.Err() != nil {
 			break
+		}
+		if kept == nil && !own[strings.TrimSpace(c)] {
+			kept = keepData(env.Root)
 		}
 		if i >= always && startTree != "" {
 			if outside, ok := outsideFiles(env, c); ok && env.State.PassedBefore(c, outside, readTree) {
@@ -489,11 +496,19 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			given = append(given, c)
 		}
 		mark := ""
-		if !own[strings.TrimSpace(c)] && InspectOnly(c) {
+		switch {
+		case own[strings.TrimSpace(c)]:
+		case inspectOnly(c, false, nil):
 			mark = " · only looks at files or syntax: no proof that it works"
+		case env.looksOnly(c):
+			mark = " · only fetches files as they are served: no proof that it works"
 		}
 		fmt.Fprintf(&out, "PASS  %s  %s%s%s\n", checkLine(wfNow, c), took, passTail(env, buf.String()), mark)
 	}
+	if kept != nil {
+		out.WriteString(putBackNote(kept.putBack(env)))
+	}
+	out.WriteString(fixedPortNote(env, checks[always:]))
 	if nulBefore != nil {
 		out.WriteString(nulNote(removeNewNulFiles(env.Root, nulBefore, env.Root)))
 	}
@@ -514,7 +529,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if len(failing) > 0 {
 		env.State.NoteFailing(failing, missing)
 	}
-	if allOK && ranOwn == 0 && len(passed) > 0 && allInspect(passed) && (ranAgreed == 0 || !env.State.Trivial()) {
+	if allOK && ranOwn == 0 && len(passed) > 0 && allInspect(env, passed) && (ranAgreed == 0 || !env.State.Trivial()) {
 		// The project's checks found no tests, or it has none: what is left
 		// only looks at files, which proves nothing. A plan's, a workflow's
 		// or a goal's checks were written by the model: checks that look at
@@ -523,7 +538,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		if len(own) == 0 {
 			why = "and this project has no checks of its own that run it"
 		}
-		fmt.Fprintf(&out, "\n"+inspectOnlyNote, strings.Join(passed, "; "), why)
+		fmt.Fprintf(&out, "\n"+inspectOnlyNote, lookList(env, passed), why)
 		return Result{Content: out.String(), Display: NothingRan, IsError: true, Empty: empty}
 	}
 	if allOK && len(passed) == 0 && empty > 0 {

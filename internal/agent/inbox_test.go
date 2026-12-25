@@ -136,7 +136,7 @@ func TestUserWritesWhileASubagentWorks(t *testing.T) {
 			res = fmt.Sprint(m.Content)
 		}
 	}
-	if !strings.Contains(res, "Agent 1 (reviewer) is still working") || !strings.Contains(res, "jobs wait 1") || !strings.Contains(res, "«how is it going?»") {
+	if !strings.Contains(res, "Agent 1 (reviewer) is still working") || !strings.Contains(res, "the jobs tool (action wait, id 1)") || !strings.Contains(res, "«how is it going?»") {
 		t.Fatalf("the agent tool's result: %q", res)
 	}
 	items := a.Background()

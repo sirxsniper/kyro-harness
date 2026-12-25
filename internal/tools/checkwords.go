@@ -116,25 +116,32 @@ var neutral = map[string]bool{"cd": true, "pushd": true, "popd": true, "export":
 var reCommandSplit = regexp.MustCompile("&&|\\|\\||[;|\n`]|\\$\\(|<\\(|\\)")
 
 // InspectOnly reports whether a check only looks at files (ls, cat, grep,
-// test...) or at the code's syntax (node --check, php -l, true): every
-// command in it is one of those, so it runs nothing that was built.
-func InspectOnly(check string) bool {
+// test...), fetched as they are served too (curl of app.js, fetchOnly),
+// or at the code's syntax (node --check, php -l, true): every command in
+// it is one of those, so it runs nothing that was built.
+func InspectOnly(check string) bool { return inspectOnly(check, true, nil) }
+
+// inspectOnly is InspectOnly, with a request that fetches a file as it is
+// counted as looking at it only when fetches is set; static (nil for none)
+// says which ports a server only serves files on (fetchOnly).
+func inspectOnly(check string, fetches bool, static func(port int) bool) bool {
 	for _, part := range reCommandSplit.Split(check, -1) {
 		w := programName(firstWord(part))
 		if w == "" {
 			continue
 		}
-		if !inspectors[w] && !neutral[w] && !syntaxOnly(w, strings.Fields(part)) {
+		words := strings.Fields(part)
+		if !inspectors[w] && !neutral[w] && !syntaxOnly(w, words) && !(fetches && fetchOnly(words, static)) {
 			return false
 		}
 	}
 	return true
 }
 
-// allInspect reports whether every one of checks only looks (InspectOnly).
-func allInspect(checks []string) bool {
+// allInspect reports whether every one of checks only looks (looksOnly).
+func allInspect(env *Env, checks []string) bool {
 	for _, c := range checks {
-		if !InspectOnly(c) {
+		if !env.looksOnly(c) {
 			return false
 		}
 	}
@@ -142,10 +149,10 @@ func allInspect(checks []string) bool {
 }
 
 // noneRuns reports whether no check of checks runs what was built: each
-// only looks (InspectOnly) or only writes files (writeOnly).
-func noneRuns(checks []string) bool {
+// only looks (looksOnly) or only writes files (writeOnly).
+func noneRuns(env *Env, checks []string) bool {
 	for _, c := range checks {
-		if !InspectOnly(c) && !writeOnly(c) {
+		if !env.looksOnly(c) && !writeOnly(c) {
 			return false
 		}
 	}
