@@ -267,6 +267,12 @@ const FinalChecksFailedDisplay = "checks failed · workflow stopped"
 // are stopped, the files stay as they are, and its goal is not met. The
 // model is told to show the user exactly what failed and to fix nothing.
 func finalChecksFailed(env *Env, what string) Result {
+	return stopFinalChecks(env, what, "Show the user exactly what failed: each failing check and the lines of its output that say why, in a few lines.")
+}
+
+// stopFinalChecks is finalChecksFailed with what the model shows the user
+// (tell).
+func stopFinalChecks(env *Env, what, tell string) Result {
 	s := env.State
 	_, wf := s.Snapshot()
 	if wf == nil || wf.Phase != "final_checks" {
@@ -296,6 +302,6 @@ func finalChecksFailed(env *Env, what string) Result {
 	if len(names) > 0 {
 		msg += " Stopped with it: " + strings.Join(names, ", ") + "."
 	}
-	msg += " Show the user exactly what failed: each failing check and the lines of its output that say why, in a few lines. Fix nothing and do not carry on with the workflow's work: the user decides what comes next."
+	msg += " " + tell + " Fix nothing and do not carry on with the workflow's work: the user decides what comes next."
 	return Result{Content: msg, Display: FinalChecksFailedDisplay, IsError: true}
 }

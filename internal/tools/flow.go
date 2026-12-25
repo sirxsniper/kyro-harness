@@ -469,6 +469,10 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	if busy := workingAgents(env, wf, to); busy != "" {
 		return errResult("%s still working: wait for its report (jobs wait) before you leave the %s phase; the user can be answered meanwhile", busy, wf.Phase)
 	}
+	changed := ""
+	if to == "done" {
+		changed = finalChange(ctx, env, wf)
+	}
 	switch {
 	case to == "critique" && s.Unverified():
 		if s.ShotDue() {
@@ -482,13 +486,17 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 			return errResult("%s", shotGate(s))
 		}
 		return errResult("the fix is not finished: the verify tool has not passed since the last change. Run it (the checks, and the tests that prove each confirmed item; a screenshot for a screen change), fix what fails, then advance. The final checks only verify: what fails there stops the workflow")
-	case to == "done" && s.ChangedSince(wf.PhaseStart["final_checks"]):
-		return finalChecksFailed(env, "files changed in the final checks, which only verify")
+	case changed != "":
+		return finalChecksChanged(env, changed)
 	case to == "done" && (s.Unverified() || !s.PassedSince(wf.PhaseStart["final_checks"])):
 		if s.ShotDue() && s.PassedSince(wf.PhaseStart["final_checks"]) {
 			return errResult("%s", shotGate(s))
 		}
 		return errResult("the final checks have not passed: run verify in final_checks, after the last change. When it passes, advance to done; when it fails, Kyro stops the workflow as checks failed")
+	}
+	base := ""
+	if to == "final_checks" && env.Tree != nil {
+		base = env.Tree() // what the final checks, which only verify, must leave as it is
 	}
 	s.mu.Lock()
 	s.Workflow.Results[wf.Phase] = result
@@ -499,6 +507,9 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	s.Workflow.PhaseEnd[wf.Phase] = now
 	s.Workflow.PhaseStart[to] = now
 	delete(s.Workflow.PhaseEnd, to) // a phase run again (after a fix) starts afresh
+	if to == "final_checks" {
+		s.Workflow.FinalBase = base
+	}
 	if to == "done" {
 		s.Workflow.PhaseEnd["done"] = now
 	}
