@@ -347,9 +347,10 @@ K.scroll = (to, id) => {
   return {...at(), ok: Math.abs(box.scrollTop - was) >= 1, top: Math.round(box.scrollTop), height: Math.round(box.scrollHeight), view: Math.round(view)};
 };
 // view is the page's height and what covers what is in view: a layer
-// fixed over the page (an open menu, a dialog, a banner) with the page
-// under it, over three tenths of the view or more. A fixed layer with
-// nothing under it is the page itself (an app, a game).
+// fixed over the page (an open menu, a dialog, a banner), or held in a
+// sticky header, with the page under it, over three tenths of the view or
+// more. A fixed layer with nothing under it is the page itself (an app, a
+// game).
 K.view = () => {
   const root = document.scrollingElement || document.documentElement, W = innerWidth, H = innerHeight;
   const res = {...at(), height: Math.round(Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0)), view: H, across: W};
@@ -357,7 +358,7 @@ K.view = () => {
     let found = null;
     for (let n = el; n && n.nodeType === 1 && n !== document.body && n !== document.documentElement; n = n.parentElement || (n.getRootNode().host || null)) {
       const s = styleOf(n);
-      if (s && s.position === 'fixed' && !(+s.zIndex < 0) || tag(n) === 'dialog' && n.open || attr(n, 'aria-modal') === 'true') found = n;
+      if (s && (s.position === 'fixed' || s.position === 'sticky') && !(+s.zIndex < 0) || tag(n) === 'dialog' && n.open || attr(n, 'aria-modal') === 'true') found = n;
     }
     return found;
   };

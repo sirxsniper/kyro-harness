@@ -40,9 +40,19 @@ header{position:fixed;top:0;left:0;right:0;height:60px;background:#222;color:#ff
 <nav id="menu"><a href="#a">Coffee</a></nav>
 <main><section>Hero</section><section><form><label>Name <input name="n"></label><button type="button">Send</button></form></section><section>Hours</section></main>`
 
+// stickyMenuPage has a sticky header whose menu opens below it, over the
+// form, as a landing page's often does.
+const stickyMenuPage = `<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0;font:16px sans-serif}
+.site-header{position:sticky;top:0;height:60px;background:#222;color:#fff;z-index:10}
+.site-nav{display:none;position:absolute;top:100%;left:0;right:0;height:600px;background:#fff}
+.site-nav.open{display:block} section{height:400px;border-bottom:1px solid #ccc}</style>
+<header class="site-header"><button onclick="document.querySelector('.site-nav').classList.toggle('open')">Menu</button><nav class="site-nav"><a href="#a">Coffee</a></nav></header>
+<main><section><form><label>Name <input name="n"></label><button type="button">Send</button></form></section><section>Hours</section></main>`
+
 // A picture with an open menu over the page is no proof of the page under
-// it, and says what covers it; a fixed header does not cover the page, nor
-// does a fixed layer with no page under it (an app, a game).
+// it, and says what covers it, also when the menu opens from a sticky
+// header; a fixed or sticky header does not cover the page, nor does a
+// fixed layer with no page under it (an app, a game).
 func TestCoveredPictureIsNoProof(t *testing.T) {
 	u := newBrowserUser(t, nil)
 	u.env.State.MarkChanged(u.env.Root + "/style.css")
@@ -59,6 +69,13 @@ func TestCoveredPictureIsNoProof(t *testing.T) {
 	if last.NoProof == "" || !strings.HasPrefix(last.Covered, "nav#menu") || last.State != `after click on button "Menu"` || !strings.Contains(last.Line(), "covered by nav#menu") {
 		t.Fatalf("the picture: %+v", last)
 	}
+	sticky := serve(t, "", stickyMenuPage)
+	u.do("open", list("url", sticky, "mobile", true))
+	if r := u.do("screenshot", list("full", true)); strings.Contains(r, "covers") || strings.Contains(r, "no proof") {
+		t.Fatalf("a sticky header covers nothing: %s", r)
+	}
+	u.do("click", list("ref", u.ref(`button "Menu"`)))
+	u.do("screenshot", list("full", true), "It is no proof of the page under it: header.site-header (")
 	app := serve(t, "", `<!doctype html><style>body{margin:0}#app{position:fixed;inset:0;background:#036}</style><div id="app"><canvas width="300" height="150"></canvas><p>Score 0</p></div>`)
 	u.do("open", list("url", app))
 	if r := u.do("screenshot", nil); strings.Contains(r, "no proof") {

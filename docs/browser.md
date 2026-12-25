@@ -12,7 +12,7 @@ The `browser` tool lets the model use a page it builds: open it, fill in its for
 | `press` | A key or a combination: `Enter`, `Escape`, `Control+a`; `hold_ms` holds it down, for a game. |
 | `scroll` | `up`, `down`, `top`, `bottom`, or to a ref. |
 | `wait` | Until a text shows, until the page is quiet, or for `ms` milliseconds (a game, an animation). |
-| `screenshot` | A picture of what the page shows now; with `full`, of all of it. It says what was done on the page before it. It counts as proof only of a page that answered and logged no script error, with all of the page in it and nothing fixed over it (an open menu, a dialog), once the model wrote what it saw in it (see [Proving the work](proof.md)). |
+| `screenshot` | A picture of what the page shows now; with `full`, of all of it. It says what was done on the page before it. It counts as proof only of a page that answered and logged no script error, with all of the page in it and nothing fixed over it (an open menu, also one in a sticky header, a dialog), once the model wrote what it saw in it (see [Proving the work](proof.md)). |
 | `viewport` | The page's size: `mobile` for a phone's 390×844, with touch and the page's own viewport rules, or any `width` and `height`. It holds until the browser closes. |
 | `console` | Console errors and failed requests since the last look. |
 | `back`, `close` | The page before; the end of the browser. |
