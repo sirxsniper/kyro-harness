@@ -140,6 +140,127 @@ func allInspect(checks []string) bool {
 	return true
 }
 
+// noneRuns reports whether no check of checks runs what was built: each
+// only looks (InspectOnly) or only writes files (writeOnly).
+func noneRuns(checks []string) bool {
+	for _, c := range checks {
+		if !InspectOnly(c) && !writeOnly(c) {
+			return false
+		}
+	}
+	return true
+}
+
+// writers are programs that only make, copy, move or remove files.
+var writers = map[string]bool{"rm": true, "rmdir": true, "cp": true, "mv": true, "touch": true, "mkdir": true, "truncate": true, "tee": true,
+	"del": true, "erase": true, "copy": true, "move": true, "md": true, "remove-item": true, "ri": true, "copy-item": true, "move-item": true,
+	"new-item": true, "set-content": true, "add-content": true, "clear-content": true, "out-file": true}
+
+// writeOnly reports whether a check only writes or removes files, and
+// runs nothing that was built: test data set up or reset (printf '[]' >
+// data.json, rm -f votes.json, cp seed.json data.json). It proves nothing.
+func writeOnly(check string) bool {
+	wrote := false
+	for _, part := range reCommandSplit.Split(check, -1) {
+		w := programName(firstWord(part))
+		if w == "" {
+			continue
+		}
+		switch {
+		case writers[w]:
+			wrote = true
+		case !inspectors[w] && !neutral[w] && !syntaxOnly(w, strings.Fields(part)):
+			return false
+		}
+		wrote = wrote || toFile(part)
+	}
+	return wrote
+}
+
+// toFile reports whether a command sends its output into a file (> or >>
+// outside quotes, not to another stream or to nothing).
+func toFile(part string) bool {
+	var quote rune
+	rs := []rune(part)
+	for i := 0; i < len(rs); i++ {
+		switch r := rs[i]; {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '\'' || r == '"':
+			quote = r
+		case r == '>':
+			for i+1 < len(rs) && (rs[i+1] == '>' || rs[i+1] == '|') {
+				i++
+			}
+			target := strings.Fields(string(rs[i+1:]))
+			if len(target) == 0 || strings.HasPrefix(target[0], "&") {
+				continue
+			}
+			switch strings.ToLower(strings.Trim(target[0], `"'`)) {
+			case "/dev/null", "/dev/stdout", "/dev/stderr", "nul", "$null":
+				continue
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// syntaxReads are the files each syntax check reads, by their extension;
+// one without an extension is taken as its kind. Any other file passes
+// php -l unread (it is text outside <?php) and fails or proves nothing
+// with the others.
+var syntaxReads = map[string][]string{
+	"php":    {".php", ".phtml", ".inc", ".php5", ".php7", ".php8"},
+	"node":   {".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"},
+	"python": {".py", ".pyw"},
+	"sh":     {".sh", ".bash", ".zsh", ".ksh"},
+}
+
+// syntaxCheckOf is the syntax check for a file of each extension.
+var syntaxCheckOf = map[string]string{".php": "php -l", ".js": "node --check", ".mjs": "node --check", ".cjs": "node --check",
+	".py": "python -m py_compile", ".sh": "bash -n"}
+
+// wrongSyntaxCheck is verify's refusal of a syntax check given a file it
+// does not read (php -l app.js), with the check that does; "" when there
+// is none.
+func wrongSyntaxCheck(check string) string {
+	for _, part := range reCommandSplit.Split(check, -1) {
+		words := strings.Fields(part)
+		prog := programName(firstWord(part))
+		if prog == "" || !syntaxOnly(prog, words) {
+			continue
+		}
+		kind := prog
+		switch prog {
+		case "python3", "py":
+			kind = "python"
+		case "bash", "zsh":
+			kind = "sh"
+		}
+		reads := syntaxReads[kind]
+		if reads == nil {
+			continue
+		}
+		for i, w := range words {
+			f := strings.Trim(w, `"'`)
+			ext := strings.ToLower(filepath.Ext(f))
+			if i == 0 || strings.HasPrefix(f, "-") || strings.Contains(f, "=") || ext == "" || slices.Contains(reads, ext) {
+				continue
+			}
+			use := "a check that runs what reads it"
+			if c := syntaxCheckOf[ext]; c != "" {
+				use = c + " " + f
+			}
+			return fmt.Sprintf("%s proves nothing: %s reads only %s files, not %s. For %s use %s. Nothing was run.",
+				strings.TrimSpace(part), strings.Join(words[:i], " "), reads[0], f, f, use)
+		}
+	}
+	return ""
+}
+
 // programName is a program as a check names it, without its folder and
 // .exe, in lower case.
 func programName(w string) string {
