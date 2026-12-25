@@ -116,7 +116,7 @@ func (cl *classifier) desktopTool(base string, args []arg, cx *cmdCtx) (result, 
 				continue
 			}
 			if text, ok := cl.scriptText(a, cx); ok {
-				if found := codeOnly(readCode(text, "vbs")); len(found) > 0 {
+				if found := cl.codeFound(readCode(text, "vbs"), cx.sc); len(found) > 0 {
 					return onlyResult(found), true
 				}
 			}
@@ -133,7 +133,7 @@ func (cl *classifier) desktopTool(base string, args []arg, cx *cmdCtx) (result, 
 				text, ok = cl.scriptText(a, cx)
 			}
 			if ok {
-				if found := codeOnly(readCode(text, "vbs")); len(found) > 0 {
+				if found := cl.codeFound(readCode(text, "vbs"), cx.sc); len(found) > 0 {
 					return onlyResult(found), true
 				}
 			}
@@ -158,7 +158,7 @@ func (cl *classifier) autohotkey(args []arg, cx *cmdCtx) result {
 		}
 		if a.known && a.val == "*" {
 			if code, _, ok := cl.stdinBody(cx); ok {
-				return onlyResult(codeOnly(readCode(code, "ahk")))
+				return onlyResult(cl.codeFound(readCode(code, "ahk"), cx.sc))
 			}
 			return desktopResult("AutoHotkey reading standard input")
 		}
@@ -179,7 +179,7 @@ func (cl *classifier) ahkScript(a arg, cx *cmdCtx) result {
 		}
 		return desktopResult("AutoHotkey " + name)
 	}
-	return onlyResult(codeOnly(readCode(text, "ahk")))
+	return onlyResult(cl.codeFound(readCode(text, "ahk"), cx.sc))
 }
 
 // Code that presses keys or clicks, in any language Kyro reads: SendKeys
@@ -597,9 +597,10 @@ func isWordByte(c byte) bool {
 
 // psText judges a PowerShell script read as text, for what its .NET, COM
 // and Windows calls do that its commands do not show: keys pressed or
-// clicks on the desktop and changes to a user account (see codeOnly).
-func (cl *classifier) psText(src string) {
-	if found := codeOnly(psView(src)); len(found) > 0 {
+// clicks on the desktop and changes to a user account (see codeOnly), and
+// the processes it starts, judged in sc (see codeFound).
+func (cl *classifier) psText(src string, sc *scope) {
+	if found := cl.codeFound(psView(src), sc); len(found) > 0 {
 		cl.textFinding(src, found)
 	}
 }

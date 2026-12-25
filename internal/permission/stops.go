@@ -878,6 +878,9 @@ func (cl *classifier) wmiStop(base string, raws []string, cx *cmdCtx) (result, b
 		}
 		switch method {
 		case "create":
+			if line, ok := cimCreate(raws); ok {
+				cl.psScript(line, cx) // the process it starts runs this command line
+			}
 			return result{cat: CatUnclear}, true
 		case "":
 			return result{}, false

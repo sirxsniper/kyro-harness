@@ -2772,7 +2772,7 @@ func (cl *classifier) interp(name, base string, args []arg, cx *cmdCtx) result {
 func (cl *classifier) inlineCode(name string, args []arg, cx *cmdCtx) result {
 	t := readCode(strings.Join(vals(args), "\n"), codeLang(name))
 	t.pyDir = cl.pyHere(cx)
-	return onlyResult(codeOnly(t))
+	return onlyResult(cl.codeFound(t, cx.sc))
 }
 
 // interpStdin judges an interpreter that reads its program from standard
@@ -2782,7 +2782,7 @@ func (cl *classifier) interpStdin(name string, cx *cmdCtx) result {
 	if ok {
 		t := readCode(code, codeLang(name))
 		t.pyDir = cl.pyHere(cx)
-		r.others(nil, codeOnly(t))
+		r.others(nil, cl.codeFound(t, cx.sc))
 	}
 	return r
 }

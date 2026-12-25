@@ -105,3 +105,41 @@ func TestServicesRunTheirProgramAsSystem(t *testing.T) {
 		}
 	}
 }
+
+// A process started through WMI or CIM runs the command line it is given:
+// that line is judged as the command it runs, so a change to an account, a
+// run as another user or a stop of another program in it is asked about.
+func TestWMIProcessesAreJudgedAsTheirCommand(t *testing.T) {
+	onHost(t, "windows")
+	for cmd, ask := range map[string]string{
+		`wmic process call create "net user bob x"`:                                                               `Change the account bob's password?`,
+		`wmic process call create "psexec -s cmd"`:                                                                `Run "cmd" as SYSTEM?`,
+		`wmic process call create "taskkill /PID 812 /F"`:                                                         "Stop ssh.exe (PID 812), which Kyro did not start? It belongs to another program.",
+		`Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='net user bob x'}`: `Change the account bob's password?`,
+		`powershell -c "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'net localgroup Administrators bob /add' }"`: `Add bob to the group Administrators?`,
+		`powershell -c "([wmiclass]'Win32_Process').Create('net user Administrator /active:yes')"`:                                                            `Turn on the account Administrator?`,
+		`powershell -c "([wmiclass]'\\.\root\cimv2:Win32_Process').Create('taskkill /PID 812 /F')"`:                                                           "Stop ssh.exe (PID 812), which Kyro did not start? It belongs to another program.",
+	} {
+		for _, m := range modes {
+			if v := procsChecker(m, fakeTable).Shell(cmd); v.Decision != AskUser || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+	ps := checker(Full, Rules{})
+	ps.PowerShell = true
+	for cmd, ask := range map[string]string{
+		`([wmiclass]'Win32_Process').Create('net user bob x')`:                                                    `Change the account bob's password?`,
+		`Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='net user bob x'}`: `Change the account bob's password?`,
+	} {
+		if v := ps.Shell(cmd); v.Decision != AskUser || v.Ask != ask {
+			t.Errorf("%q in PowerShell: %v %s %q, want %q", cmd, v.Decision, v.Category, v.Ask, ask)
+		}
+	}
+	// A process that does none of that is left to the mode, as before.
+	for _, cmd := range []string{`wmic process call create "notepad.exe"`, `powershell -c "([wmiclass]'Win32_Process').Create('notepad.exe')"`} {
+		if v := checker(Full, Rules{}).Shell(cmd); v.Decision != Allow || v.Ask != "" {
+			t.Errorf("%q: %+v", cmd, v)
+		}
+	}
+}

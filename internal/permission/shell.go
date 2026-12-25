@@ -487,7 +487,7 @@ func classifyWith(command string, pe *pathEnv) (out []Finding) {
 		sc := &scope{cwd: pe.root, known: pe.root != ""}
 		cl.parse(command, sc)
 		if pe.ps {
-			cl.psText(command) // the line is PowerShell's
+			cl.psText(command, &scope{cwd: pe.root, known: pe.root != ""}) // the line is PowerShell's
 		}
 		return cl
 	}

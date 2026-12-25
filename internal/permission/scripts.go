@@ -114,7 +114,7 @@ func (cl *classifier) scriptOthers(a arg, kind string, cx *cmdCtx) ([]stopTarget
 			if !cl.pe.remote {
 				t.pyDir = path.Dir(real) // Python looks for a module next to the script first
 			}
-			if found := codeOnly(t); len(found) > 0 {
+			if found := cl.codeFound(t, cx.sc); len(found) > 0 {
 				cl.textFinding(text, found)
 			}
 		}

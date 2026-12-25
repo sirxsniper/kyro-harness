@@ -537,6 +537,9 @@ func (cl *classifier) windows(base, prog string, args []arg, cx *cmdCtx) (result
 		if act, ok := wmicAccount(raws); ok {
 			r.merge(accountResult(act))
 		}
+		if line, ok := wmicCreate(raws); ok {
+			cl.psScript(line, cx) // the process it starts runs this command line
+		}
 		return r, true
 	case wmiStops[base]:
 		if r, ok := cl.wmiStop(base, raws, cx); ok {
@@ -982,7 +985,7 @@ func (cl *classifier) psScript(script string, cx *cmdCtx) {
 	cl.ps, cl.cmd = true, false
 	cl.parseIn(script, cx.sc)
 	cl.ps, cl.cmd = saved, savedCmd
-	cl.psText(script)
+	cl.psText(script, cx.sc)
 }
 
 // psStdin judges PowerShell reading its commands from standard input (see
@@ -991,7 +994,7 @@ func (cl *classifier) psStdin(cx *cmdCtx) result {
 	code, r, ok := cl.stdinBody(cx)
 	if ok {
 		cl.shellIn(code, cx)
-		cl.psText(code)
+		cl.psText(code, cx.sc)
 	}
 	return r
 }
