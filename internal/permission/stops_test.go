@@ -55,12 +55,13 @@ func TestStopOfAnotherProgramAsksInEveryMode(t *testing.T) {
 		`Stop-Process -Id 812.0 -Force`:                  ssh,
 		`powershell -c "Stop-Process -Id @(812) -Force"`: ssh,
 		`Stop-Process -Id 812 -Force -WhatIf:$false`:     ssh,
-		`powershell -c "Get-Process | Where-Object Id -eq 812 | Stop-Process"`:         ssh,
-		`pwsh -c "Get-Process | ? { $_.Name -like 'ss*' } | spps"`:                     ssh,
-		`Get-Process | Where-Object -Property Id -EQ -Value 812 | Stop-Process -Force`: ssh,
-		`pwsh -c "gps -Id 0x32c | spps"`:                                               ssh,
-		`pwsh -c "spps -Name ssh"`:                                                     ssh,
-		`powershell -Command "Stop-Process -Name ssh -Force"`:                          ssh,
+		`powershell -c "Get-Process | Where-Object { $_.Name -eq \"ssh\" } | Stop-Process"`: ssh,
+		`powershell -c "Get-Process | Where-Object Id -eq 812 | Stop-Process"`:              ssh,
+		`pwsh -c "Get-Process | ? { $_.Name -like 'ss*' } | spps"`:                          ssh,
+		`Get-Process | Where-Object -Property Id -EQ -Value 812 | Stop-Process -Force`:      ssh,
+		`pwsh -c "gps -Id 0x32c | spps"`:                                                    ssh,
+		`pwsh -c "spps -Name ssh"`:                                                          ssh,
+		`powershell -Command "Stop-Process -Name ssh -Force"`:                               ssh,
 		`pwsh -c "kill 812"`:             ssh,
 		`Get-Process ssh | Stop-Process`: ssh,
 		`Get-Process -Id 812 | Where-Object { $_.CPU -gt 1 } | Stop-Process -Force`: ssh,
@@ -361,5 +362,46 @@ func TestCmdLineJoinedToItsSwitch(t *testing.T) {
 	}
 	if v := procsChecker(Full, fakeTable).Shell(`cmd /cnpm test`); v.Decision != Allow || v.Category != CatShell {
 		t.Errorf("cmd /cnpm test: %+v", v)
+	}
+}
+
+// A process ended through CIM or WMI, by its Terminate method or by
+// removing its Win32_Process instance, is a stop: of the processes the
+// query, the filter or the path names, or every process without one.
+func TestCimAndWmiStops(t *testing.T) {
+	onHost(t, "windows")
+	ssh := "Stop ssh.exe (PID 812), which Kyro did not start? It belongs to another program."
+	for cmd, ask := range map[string]string{
+		`powershell -c "Get-CimInstance Win32_Process -Filter 'ProcessId = 812' | Invoke-CimMethod -MethodName Terminate"`: ssh,
+		`powershell -c "Get-CimInstance Win32_Process -Filter 'ProcessId = 812' | Remove-CimInstance"`:                     ssh,
+		`powershell -c "Get-WmiObject Win32_Process -Filter 'ProcessId=812' | Invoke-WmiMethod -Name Terminate"`:           ssh,
+		`powershell -c "gwmi -Class Win32_Process -Filter \"Name='ssh.exe'\" | Remove-WmiObject"`:                          ssh,
+		`Invoke-CimMethod -Query "SELECT * FROM Win32_Process WHERE Name='ssh.exe'" -MethodName Terminate`:                 ssh,
+		`Invoke-WmiMethod -Path "Win32_Process.Handle='812'" -Name Terminate`:                                              ssh,
+		`wmic path win32_process where processid=812 delete`:                                                               ssh,
+		`wmic path Win32_Process where "ProcessId=812" call terminate`:                                                     ssh,
+		`Get-CimInstance Win32_Process -Filter "Name='php.exe'" | Invoke-CimMethod -MethodName Terminate`:                  "Stop php.exe (PID 5000), which Kyro did not start? It belongs to another program.",
+		`wmic process delete`: "Stop ssh.exe (PID 812), php.exe (PID 5000) and nginx (PID 7100), which Kyro did not start? They belong to other programs.",
+	} {
+		for _, m := range modes {
+			if v := procsChecker(m, fakeTable).Shell(cmd); v.Decision != AskUser || v.Category != CatOtherStop || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+	for _, cmd := range []string{
+		`Get-CimInstance Win32_Process -Filter 'ProcessId = 4100' | Invoke-CimMethod -MethodName Terminate`,
+		`Get-CimInstance Win32_Process -Filter "CommandLine like '%server.js%'" | Invoke-CimMethod -MethodName Terminate`,
+		`Get-CimInstance Win32_Process -Filter "ProcessId = $pid" | Remove-CimInstance`,
+	} {
+		if v := procsChecker(Full, fakeTable).Shell(cmd); v.Decision != Allow || v.Category != CatStop {
+			t.Errorf("%q: %+v", cmd, v)
+		}
+	}
+	if v := procsChecker(Auto, fakeTable).Shell(`Get-CimInstance Win32_Service -Filter "Name='x'" | Invoke-CimMethod -MethodName StopService`); v.Category == CatOtherStop || v.Category == CatStop {
+		t.Errorf("another class's method: %+v", v)
+	}
+	if v := procsChecker(Auto, fakeTable).Shell(`Get-CimInstance Win32_Share -Filter "Name='x'" | Remove-CimInstance`); v.Decision != AskUser || v.Category != CatSystem {
+		t.Errorf("another class's removal: %+v", v)
 	}
 }

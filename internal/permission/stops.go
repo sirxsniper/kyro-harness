@@ -682,12 +682,17 @@ func (cl *classifier) procsOut(st *syntax.Stmt, sc *scope) ([]stopTarget, bool) 
 			return nil, false
 		}
 		name := strings.ToLower(x.Args[0].Lit())
-		if name != "get-process" && name != "gps" && !(name == "ps" && cl.ps) {
-			return nil, false
-		}
 		var raws []string
 		for _, w := range x.Args[1:] {
 			raws = append(raws, cl.rawWord(arg{word: w}))
+		}
+		switch name {
+		case "get-ciminstance", "gcim", "get-wmiobject", "gwmi":
+			pos, named, _ := psArgs(raws, wmiArgs...)
+			return wmiProcs(named, pos)
+		}
+		if name != "get-process" && name != "gps" && !(name == "ps" && cl.ps) {
+			return nil, false
 		}
 		pos, named, _ := psArgs(raws, "name", "id", "processname", "computername", "inputobject", "module", "fileversioninfo", "includeusername")
 		if len(named["computername"]) > 0 || len(named["inputobject"]) > 0 {
@@ -709,7 +714,7 @@ func (cl *classifier) procsOut(st *syntax.Stmt, sc *scope) ([]stopTarget, bool) 
 }
 
 var (
-	reWhereNamed = regexp.MustCompile(`(?i)^\{?\s*(?:\$_\.|\$psitem\.)?(id|name|processname)\s+-[ic]?(eq|like)\s+['"]?([^'"\s{}]+)['"]?\s*\}?$`)
+	reWhereNamed = regexp.MustCompile(`(?i)^\{?\s*(?:\$_\.|\$psitem\.)?(id|name|processname)\s+-[ic]?(eq|like)\s+\\?['"]?([^'"\s{}\\]+)\\?['"]?\s*\}?$`)
 	reWhereWords = regexp.MustCompile(`(?i)-(property|value)\s+`)
 )
 
@@ -739,8 +744,8 @@ func hitsAny(ts []stopTarget, p Proc) bool {
 }
 
 var (
-	reWmicName = regexp.MustCompile(`(?i)\bname\s*=\s*['"]?([^'"\s)]+)`)
-	reWmicLike = regexp.MustCompile(`(?i)\bname\s+like\s+['"]([^'"]+)['"]`)
+	reWmicName = regexp.MustCompile(`(?i)\bname\s*=\s*\\?['"]?([^'"\s)\\]+)`)
+	reWmicLike = regexp.MustCompile(`(?i)\bname\s+like\s+\\?['"]([^'"\\]+)\\?['"]`)
 	reWmicPID  = regexp.MustCompile(`(?i)\b(?:processid|handle)\s*=\s*['"]?(\d+)`)
 )
 
@@ -749,18 +754,35 @@ var (
 // ID. On another computer (/node) none is checked.
 func wmicStops(raws []string) []stopTarget {
 	alias := ""
-	for _, r := range raws {
+	for i, r := range raws {
 		lr := strings.ToLower(r)
 		if strings.HasPrefix(lr, "/node:") && !localHost(strings.Trim(r[len("/node:"):], `"'`)) {
 			return nil
 		}
 		if !strings.HasPrefix(r, "/") && alias == "" {
 			alias = lr
+			if lr == "path" && i+1 < len(raws) && strings.EqualFold(raws[i+1], "win32_process") {
+				alias = "process" // the class the alias stands for
+			}
 		}
 	}
 	line := strings.ToLower(strings.Join(raws, " "))
 	if alias != "process" || !strings.Contains(" "+line+" ", " delete ") && !strings.Contains(line, "call terminate") {
 		return nil
+	}
+	return wmiWhere(line)
+}
+
+// wmiWhere is what processes a WMI where clause (wmic's, a WQL query, a
+// -Filter) names: by name, a name like a pattern, or ID; with no where
+// clause, every process. nil when it names none Kyro can read.
+func wmiWhere(line string) []stopTarget {
+	line = strings.ToLower(line)
+	if strings.ContainsAny(line, "$`") {
+		return nil
+	}
+	if !strings.Contains(" "+line, " where ") && !strings.HasPrefix(line, "where ") {
+		return []stopTarget{{all: true}}
 	}
 	var out []stopTarget
 	for _, m := range reWmicLike.FindAllStringSubmatch(line, -1) {
@@ -779,6 +801,79 @@ func wmicStops(raws []string) []stopTarget {
 		}
 	}
 	return out
+}
+
+// wmiProcs is what processes a CIM or WMI query names, as Get-CimInstance
+// and Get-WmiObject (and the -Query of the commands that act on what they
+// find) take it: Win32_Process's, with a -Filter or a WQL query's where
+// clause, or every one without. ok is false for another class, another
+// computer or a filter Kyro cannot read.
+func wmiProcs(named map[string][]string, pos []string) ([]stopTarget, bool) {
+	for _, h := range append(named["computername"], named["cimsession"]...) {
+		if !localHost(h) {
+			return nil, false
+		}
+	}
+	text := strings.Join(named["query"], ", ")
+	if text == "" {
+		class := append(append(named["classname"], named["class"]...), pos...)
+		if len(class) == 0 || !strings.EqualFold(class[0], "win32_process") {
+			return nil, false
+		}
+		if f := strings.Join(named["filter"], ", "); f != "" {
+			text = "where " + f
+		}
+	} else if !strings.Contains(strings.ToLower(text), "win32_process") {
+		return nil, false
+	}
+	ts := wmiWhere(text)
+	return ts, len(ts) > 0
+}
+
+// wmiArgs are the parameters of the CIM and WMI commands that take a value.
+var wmiArgs = []string{"classname", "class", "filter", "query", "namespace", "computername", "cimsession", "property",
+	"methodname", "name", "arguments", "argumentlist", "inputobject", "path", "resourceuri", "querydialect",
+	"operationtimeoutsec", "credential", "authentication", "impersonation", "locale", "throttlelimit"}
+
+// wmiStop judges the CIM and WMI commands that end a process: the
+// Terminate method (Invoke-CimMethod, Invoke-WmiMethod) or the removal of
+// a Win32_Process instance (Remove-CimInstance, Remove-WmiObject), of the
+// processes its query or path names or a Get-CimInstance before it pipes.
+// Win32_Process's Create runs a command line Kyro does not read. ok is
+// false for another method, which is left as before.
+func (cl *classifier) wmiStop(base string, raws []string, cx *cmdCtx) (result, bool) {
+	pos, named, _ := psArgs(raws, wmiArgs...)
+	method := ""
+	if base == "invoke-cimmethod" || base == "icim" || base == "invoke-wmimethod" || base == "iwmi" {
+		for _, v := range append(append(named["methodname"], named["name"]...), pos...) {
+			if lv := strings.ToLower(v); lv == "terminate" || lv == "create" {
+				method = lv
+			}
+		}
+		switch method {
+		case "create":
+			return result{cat: CatUnclear}, true
+		case "":
+			return result{}, false
+		}
+	}
+	text := strings.ToLower(strings.Join(append(append(named["query"], named["path"]...), named["classname"]...), " ") + " " + strings.Join(named["class"], " "))
+	piped := cx.piped && cx.st != nil && cl.procPipe[cx.st] != nil
+	if method == "" && !piped && !strings.Contains(text, "win32_process") && !strings.Contains(strings.ToLower(cx.src), "win32_process") {
+		return result{cat: CatSystem}, true // removes another kind of instance
+	}
+	r := result{cat: CatStop}
+	switch {
+	case len(named["query"]) > 0:
+		r.stops, _ = wmiProcs(named, nil)
+	case len(named["path"]) > 0:
+		r.stops = wmiWhere("where " + strings.Join(named["path"], " "))
+	case len(named["classname"])+len(named["class"]) > 0:
+		r.stops, _ = wmiProcs(named, nil)
+	case piped:
+		r.stops = cl.procPipe[cx.st]
+	}
+	return r, true
 }
 
 // judgeOthers settles what a line's findings stop and run as another user:

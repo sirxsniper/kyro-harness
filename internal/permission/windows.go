@@ -368,10 +368,12 @@ func psArgs(raws []string, valued ...string) (pos []string, named map[string][]s
 				name, val, hasVal = name[:j], r[strings.IndexByte(r, ':')+1:], true
 			}
 			full := ""
+			if contains(valued, name) {
+				full = name // -Name, before -NameSpace
+			}
 			for _, v := range valued {
-				if strings.HasPrefix(v, name) {
+				if full == "" && strings.HasPrefix(v, name) {
 					full = v
-					break
 				}
 			}
 			if full == "" {
@@ -435,6 +437,7 @@ var (
 		"set-netfirewallrule", "remove-netfirewallrule", "enable-psremoting", "disable-netadapter", "set-netipaddress",
 		"initialize-disk", "set-disk", "new-partition", "resize-partition", "set-partition", "mount-diskimage", "dismount-diskimage")
 	winDisaster = set("format-volume", "clear-disk", "remove-partition")
+	wmiStops    = set("invoke-cimmethod", "icim", "invoke-wmimethod", "iwmi", "remove-ciminstance", "rcim", "remove-wmiobject", "rwmi")
 	winUnclear  = set("invoke-expression", "iex", "invoke-command", "icm", "wmic", "diskpart", "start-job", "sajb", "start-threadjob")
 	winDeletes  = set("remove-item", "ri", "del", "erase", "rd", "clear-content", "clc", "clear-item", "cli", "clear-recyclebin")
 	winWrites   = set("set-content", "add-content", "ac", "out-file", "new-item", "ni", "copy-item", "cpi", "copy", "move-item",
@@ -517,6 +520,10 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 		return result{cat: CatSystem}, true
 	case base == "wmic":
 		return result{cat: CatUnclear, stops: wmicStops(raws)}, true
+	case wmiStops[base]:
+		if r, ok := cl.wmiStop(base, raws, cx); ok {
+			return r, true
+		}
 	case winUnclear[base]:
 		return result{cat: CatUnclear}, true
 	case base == "reg":
