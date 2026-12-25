@@ -210,6 +210,7 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 	start := time.Now()
 	runErr := runPrompt(tctx, a, cfg.Commands, t.Prompt)
 	r.WallMS = time.Since(start).Milliseconds()
+	r.Stopped = tools.StoppedLine(a.StopJobs()) // before check.sh, which may want the port
 	timedOut := errors.Is(tctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 	cancel()
 	log.Close()

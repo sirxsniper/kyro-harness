@@ -2552,6 +2552,7 @@ func logArgs(args map[string]any) map[string]any {
 func (a *Agent) endEvent(evidence bool) Event {
 	if a.sub == "" {
 		a.joinSnap()
+		a.bg.LearnPorts() // the turn's end names the servers still running, with their ports
 	}
 	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), NoChecks: !a.hasChecks(), ChecksFailed: a.state.ChecksFailed(), Suggest: a.suggest}
 	a.suggest = ""

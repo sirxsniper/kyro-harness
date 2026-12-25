@@ -36,6 +36,10 @@ func (a *Agent) StopAllBackground() []BackgroundItem {
 	return out
 }
 
+// StopJobs stops the shell jobs still running, what commands left running
+// among them, and returns them as they ended: a headless run's end.
+func (a *Agent) StopJobs() []BackgroundItem { return a.bg.StopShells("Kyro") }
+
 // StopAllBackgroundWait stops every running job and agent, as
 // StopAllBackground does, and waits up to timeout in all for them to end,
 // so a server one of them ran has let go of its port when it returns.

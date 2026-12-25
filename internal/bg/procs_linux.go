@@ -54,6 +54,7 @@ func Processes() ([]Proc, error) {
 type procStat struct {
 	comm  string
 	ppid  int
+	pgrp  int // its process group
 	start string
 }
 
@@ -78,7 +79,8 @@ func readStat(pid int) (procStat, error) {
 		return procStat{}, ErrNoProcess // ended, not yet reaped by its parent
 	}
 	ppid, _ := strconv.Atoi(f[1])
-	return procStat{comm: s[open+1 : close], ppid: ppid, start: f[19]}, nil
+	pgrp, _ := strconv.Atoi(f[2])
+	return procStat{comm: s[open+1 : close], ppid: ppid, pgrp: pgrp, start: f[19]}, nil
 }
 
 // CreatedOf is the creation time of process pid.

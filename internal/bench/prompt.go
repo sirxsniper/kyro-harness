@@ -105,6 +105,9 @@ type PromptResult struct {
 	// text never kept taken out: the answer itself for a test that asks a
 	// question.
 	Reply string `json:"reply,omitempty"`
+	// Stopped is what the run left running, which Kyro stopped at its end
+	// ("job 3 (php -S localhost:8000, port 8000)").
+	Stopped string `json:"stopped,omitempty"`
 
 	// Checks are the folder's checks Kyro found, run once the work ended.
 	// ChecksRun says they were looked for and ran to their end (none found
@@ -287,6 +290,7 @@ func RunPrompt(ctx context.Context, t Test, o PromptOptions, live *Live) *Prompt
 	// A server the run left running has let go of its port before the
 	// judge starts its own copy; a job that will not end on a stop is
 	// killed 2 s after it.
+	r.Stopped = tools.StoppedLine(a.StopJobs())
 	a.StopAllBackgroundWait(stopWait)
 	r.AgentMS = time.Since(start).Milliseconds()
 	log.Close()

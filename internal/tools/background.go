@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sirxsniper/kyro-harness/internal/bg"
 	"github.com/sirxsniper/kyro-harness/internal/sandbox"
 )
 
@@ -73,9 +74,14 @@ type BackgroundItem struct {
 	// Shell jobs
 	Command string
 	PID     int
-	Log     string   // the file its output goes to
+	Log     string   // the file its output goes to ("" for what a command left running: not kept)
 	Exit    int      // exit code once it has ended
 	Tail    []string // its last output lines (at most 5)
+	Ports   []int    // the ports its processes listen on, as last looked at
+	// Procs names the processes that outlived the command that started
+	// them, a server started with & or nohup: they are the job now ("" for
+	// none).
+	Procs string
 }
 
 // Name is how the item is called on screen and to the model: "job 3", "agent 4".
@@ -119,6 +125,9 @@ func (it BackgroundItem) line(activity string) string {
 		s += fmt.Sprintf(" · %d tool calls", it.Tools)
 	}
 	s += " · " + it.Label
+	if l := it.Listens(); it.Running && l != "" {
+		s += " · " + l
+	}
 	if it.Kind == KindAgent && it.Running && activity != "" {
 		s += " · now: " + activity
 	}
@@ -126,6 +135,15 @@ func (it BackgroundItem) line(activity string) string {
 		s += " · started by the " + it.Owner
 	}
 	return s
+}
+
+// Listens is the ports a shell job listens on, in words: "port 8080" ("" for
+// none known).
+func (it BackgroundItem) Listens() string {
+	if len(it.Ports) == 0 {
+		return ""
+	}
+	return portWords(it.Ports)
 }
 
 // Took writes a duration short, the same everywhere: "0.4s" under ten
@@ -195,6 +213,8 @@ type bgItem struct {
 	// live reads its tokens and its own task list as they are now.
 	live     func() (int64, []Todo)
 	cmd      *exec.Cmd
+	group    *procGroup // a shell job's processes (nil where none is held)
+	cmdDone  bool       // its command has ended: what runs is what it left
 	cancel   context.CancelFunc
 	done     chan struct{}
 	stopping string    // who asked it to stop ("" = nobody)
@@ -387,10 +407,13 @@ func (b *Background) Stop(id int, by string) (BackgroundItem, error) {
 	if it.stopping == "" {
 		it.stopping = by
 	}
-	cmd, cancel := it.cmd, it.cancel
+	cmd, cancel, g, cmdDone := it.cmd, it.cancel, it.group, it.cmdDone
 	snap := b.snapshot(it)
 	b.mu.Unlock()
-	if cmd != nil {
+	switch {
+	case g.held():
+		g.kill() // the command and all it started, also what outlived it
+	case cmd != nil && !cmdDone:
 		killGroup(cmd)
 	}
 	if cancel != nil {
@@ -424,6 +447,115 @@ func (b *Background) StopOwned(ownerID, by string) []BackgroundItem {
 		}
 	}
 	return out
+}
+
+// StopShells stops every shell job still running, the subagents' too and
+// what commands left running, with by as the reason, and returns them as
+// they ended (each is waited for a few seconds at most): what a headless
+// run started is not left behind when it ends.
+func (b *Background) StopShells(by string) []BackgroundItem {
+	if b == nil {
+		return nil
+	}
+	b.LearnPorts()
+	var stopped []BackgroundItem
+	for _, it := range b.List() {
+		if it.Kind == KindShell && it.Running {
+			b.Stop(it.ID, by)
+			stopped = append(stopped, it)
+		}
+	}
+	for i, it := range stopped {
+		got, _, _ := b.Wait(context.Background(), it.ID, 5*time.Second)
+		got.Ports = it.Ports
+		stopped[i] = got
+		b.MarkSeen(it.ID)
+	}
+	return stopped
+}
+
+// StoppedLine says what StopShells stopped: "job 3 (php -S
+// localhost:8000 -t ., port 8000)" each ("" for nothing).
+func StoppedLine(items []BackgroundItem) string {
+	var parts []string
+	for _, it := range items {
+		s := it.Name() + " (" + firstLine(it.Label, 60)
+		if len(it.Ports) > 0 {
+			s += ", " + portWords(it.Ports)
+		}
+		parts = append(parts, s+")")
+	}
+	return strings.Join(parts, ", ")
+}
+
+// jobProcs is a running shell job with the processes it runs now.
+type jobProcs struct {
+	it    BackgroundItem
+	procs []bg.Running
+}
+
+// shellProcs are the shell jobs that run, each with its processes.
+func (b *Background) shellProcs() []jobProcs {
+	b.mu.Lock()
+	var out []jobProcs
+	var groups []*procGroup
+	for _, it := range b.items {
+		if it.Kind == KindShell && it.Running && it.group != nil {
+			out = append(out, jobProcs{it: b.snapshot(it)})
+			groups = append(groups, it.group)
+		}
+	}
+	b.mu.Unlock()
+	for i, g := range groups {
+		out[i].procs = g.left()
+	}
+	return out
+}
+
+// LearnPorts looks again at the ports the running shell jobs listen on:
+// a server may take a while to start listening.
+func (b *Background) LearnPorts() {
+	if b == nil {
+		return
+	}
+	jobs := b.shellProcs()
+	var all []bg.Running
+	for _, j := range jobs {
+		all = append(all, j.procs...)
+	}
+	if len(all) == 0 {
+		return
+	}
+	byPID := portsOf(all) // the system is asked once for every job
+	for _, j := range jobs {
+		mine := map[int][]int{}
+		for _, p := range j.procs {
+			mine[p.PID] = byPID[p.PID]
+		}
+		b.mu.Lock()
+		if it := b.find(j.it.ID); it != nil && it.Running {
+			it.Ports = allPorts(mine)
+		}
+		b.mu.Unlock()
+	}
+}
+
+// adopt takes what a command left running when it ended in as a shell
+// job of its own; it ends when the last of its processes does.
+func (b *Background) adopt(env *Env, g *procGroup, command string, left []bg.Running, ports map[int][]int) BackgroundItem {
+	it := &bgItem{BackgroundItem: BackgroundItem{Kind: KindShell, Label: firstLine(command, 100), Owner: env.Sub, OwnerID: env.Owner,
+		Command: command, PID: named(left, ports)[0].PID, Ports: allPorts(ports), Procs: procNames(left, ports)}, group: g, cmdDone: true}
+	b.add(it)
+	b.mu.Lock()
+	snap := b.snapshot(it)
+	b.mu.Unlock()
+	b.tell(snap, fmt.Sprintf("Background job %d: %s, left running by %s", snap.ID, snap.Procs, firstLine(snap.Label, 60)))
+	go func() {
+		g.waitGone()
+		g.release()
+		b.finish(it, "ended", "", 0)
+	}()
+	return snap
 }
 
 // Detach marks an agent the main agent stopped waiting for: it goes on in
@@ -701,13 +833,14 @@ func (b *Background) StartJob(j JobStart) (BackgroundItem, error) {
 	if windowsBash(shell) {
 		nulBefore = nulFiles(dir, j.Root)
 	}
-	if err := cmd.Start(); err != nil {
+	g, err := startGroup(cmd)
+	if err != nil {
 		lf.Close()
 		os.Remove(lf.Name())
 		return BackgroundItem{}, fmt.Errorf("cannot start the job: %v", err)
 	}
 	it := &bgItem{BackgroundItem: BackgroundItem{ID: id, Kind: KindShell, Label: firstLine(command, 100), Owner: owner, OwnerID: j.OwnerID,
-		Command: command, PID: cmd.Process.Pid, Log: lf.Name()}, cmd: cmd}
+		Command: command, PID: cmd.Process.Pid, Log: lf.Name()}, cmd: cmd, group: g}
 	b.add(it)
 	b.mu.Lock()
 	snap := b.snapshot(it)
@@ -729,6 +862,18 @@ func (b *Background) StartJob(j JobStart) (BackgroundItem, error) {
 		if nulBefore != nil {
 			removeNewNulFiles(dir, nulBefore, dir, j.Root)
 		}
+		b.mu.Lock()
+		it.cmdDone = true
+		b.mu.Unlock()
+		// A command that left programs running (a server started with &
+		// or nohup) runs as long as they do.
+		if left := g.left(); len(left) > 0 {
+			b.mu.Lock()
+			it.Procs = procNames(left, nil)
+			b.mu.Unlock()
+			g.waitGone()
+		}
+		g.release()
 		state := fmt.Sprintf("exited %d", exit)
 		if exit < 0 && err != nil {
 			state = "failed"
@@ -1255,8 +1400,18 @@ func describe(it BackgroundItem, lines int) string {
 	}
 	if it.Running {
 		fmt.Fprintf(&b, ", pid %d).", it.PID)
+		if len(it.Ports) > 0 {
+			b.WriteString(" It listens on " + portWords(it.Ports) + ".")
+		}
 	} else {
 		b.WriteString(".")
+	}
+	if it.Procs != "" {
+		b.WriteString(" Left running by its command: " + it.Procs + ".")
+	}
+	if it.Log == "" {
+		b.WriteString(" Its output is not kept.")
+		return b.String()
 	}
 	b.WriteString(" Log: " + it.Log)
 	if t := ShellTail(it, lines); strings.TrimSpace(t) != "" {

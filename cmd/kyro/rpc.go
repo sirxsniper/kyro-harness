@@ -272,6 +272,7 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	end := func() error { return runEnd(a, limited(), ui.refused(), t.goal) }
 	ans := takeAnswer(ctx, a, cfg.Answer, &t, ui.reply, end)
 	err := t.ended(ctx)
+	stopped := a.StopJobs()
 	reply := ui.reply()
 	if t.reply != "" {
 		reply = t.reply
@@ -289,6 +290,9 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	}
 	if limit := limited(); limit != "" {
 		res["weekly_limit"] = limit
+	}
+	if len(stopped) > 0 {
+		res["stopped"] = stoppedJSON(stopped)
 	}
 	ans.into(res)
 	ui.send(res)

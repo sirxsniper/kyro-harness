@@ -350,7 +350,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		cmd.Stdout = &capped{w: &buf, max: 2 << 20}
 		cmd.Stderr = cmd.Stdout
 		start := time.Now()
-		err := cmd.Run()
+		err := runCheck(cmd, &buf)
 		timedOut := errors.Is(cctx.Err(), context.DeadlineExceeded) && vctx.Err() == nil
 		cancel()
 		took := "(" + Took(time.Since(start)) + ")"

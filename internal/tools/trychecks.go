@@ -190,7 +190,7 @@ func runTryCheck(ctx context.Context, env *Env, shell, dir, c string, limit time
 	cmd.Stdout = &capped{w: &buf, max: 1 << 20}
 	cmd.Stderr = cmd.Stdout
 	start := time.Now()
-	err := cmd.Run()
+	err := runCheck(cmd, &buf)
 	r := tryRun{took: time.Since(start), output: buf.String()}
 	if err != nil {
 		r.code = -1
