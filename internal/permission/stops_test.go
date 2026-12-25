@@ -323,3 +323,18 @@ func TestWindowsPathNamesTheProgram(t *testing.T) {
 		t.Errorf("a stop of Kyro's own: %+v", v)
 	}
 }
+
+// cmd runs the line after /c also when it is joined to it.
+func TestCmdLineJoinedToItsSwitch(t *testing.T) {
+	onHost(t, "windows")
+	for _, cmd := range []string{`cmd /ctaskkill /PID 812 /F`, `cmd //ctaskkill //PID 812`, `cmd /d /Ktaskkill /PID 812`, `cmd /c"taskkill /PID 812 /F"`} {
+		for _, m := range modes {
+			if v := procsChecker(m, fakeTable).Shell(cmd); v.Decision != AskUser || v.Category != CatOtherStop {
+				t.Errorf("%q in %v: %+v", cmd, m, v)
+			}
+		}
+	}
+	if v := procsChecker(Full, fakeTable).Shell(`cmd /cnpm test`); v.Decision != Allow || v.Category != CatShell {
+		t.Errorf("cmd /cnpm test: %+v", v)
+	}
+}

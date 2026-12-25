@@ -904,14 +904,21 @@ func (cl *classifier) winWrite(base string, raws []string, sc *scope) result {
 	return r
 }
 
-// cmdShell judges cmd: the line after /c (or /k) is run, and judged in
-// turn the Windows way; without one, cmd reads its commands from standard
-// input.
+// cmdShell judges cmd: the line after /c (or /k), also one joined to it
+// (/ctaskkill), is run, and judged in turn the Windows way; without one,
+// cmd reads its commands from standard input.
 func (cl *classifier) cmdShell(raws []string, cx *cmdCtx) result {
 	for i, r := range raws {
-		lr := strings.ToLower(r)
-		if lr == "/c" || lr == "/k" || lr == "/r" || lr == "//c" || lr == "//k" || lr == "//r" {
-			line := strings.Join(raws[i+1:], " ")
+		sw := strings.ToLower(r)
+		if strings.HasPrefix(sw, "//") {
+			sw = sw[1:] // //c from Git Bash
+		}
+		if len(sw) >= 2 && sw[0] == '/' && strings.IndexByte("ckr", sw[1]) >= 0 {
+			words := raws[i+1:]
+			if joined := r[len(r)-len(sw)+2:]; joined != "" {
+				words = append([]string{joined}, words...)
+			}
+			line := strings.Join(words, " ")
 			if line == "" {
 				return result{cat: CatShell}
 			}
