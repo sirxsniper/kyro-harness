@@ -12,11 +12,13 @@ import (
 // A picture of a changed screen counts once the agent that took it wrote
 // what it saw in it (seen, wrong, missing): each reply's words are read as
 // that review before its calls run. A reply that goes on without it is
-// told so once, at the end of its calls' results, and so is what is left
-// to picture after all of them ran: pictures taken together are counted
-// together. The reply that ends the turn ends with its "Checked:" or "Not
-// verified:" block, and the turn's end lists the pictures as they were
-// taken, so a claim of one can be held against them.
+// told so once, at the end of its calls' results; one that goes on without
+// it again has its screenshot, verify, task tick and job stop calls
+// refused until a reply writes it (tools.ReviewRefusal). What is left to
+// picture is told after all of a reply's calls ran: pictures taken
+// together are counted together. The reply that ends the turn ends with
+// its "Checked:" or "Not verified:" block, and the turn's end lists the
+// pictures as they were taken, so a claim of one can be held against them.
 
 // picturesCount reports whether the agent's pictures count for the work:
 // the main agent's, and a builder's, which works on the main agent's
@@ -34,6 +36,15 @@ func (a *Agent) reviewPictures(reply string) (missed, faulted []tools.Pic) {
 	return a.state.ReviewPictures(a.env.Owner, reply)
 }
 
+// reviewFirst is why a call of the agent's waits for its review of the
+// pictures it went on from twice ("" when it runs).
+func (a *Agent) reviewFirst(name string, args map[string]any) string {
+	if !a.picturesCount() {
+		return ""
+	}
+	return tools.ReviewFirst(a.env, name, args)
+}
+
 // pictureNotes is what the agent is told once a reply's calls have all
 // run: the pictures it went on from without writing what it saw in them
 // (missed), those its review names something wrong or missing in
@@ -45,7 +56,7 @@ func (a *Agent) pictureNotes(missed, faulted []tools.Pic, at time.Time) string {
 	}
 	var notes []string
 	if len(missed) > 0 {
-		notes = append(notes, "You went on without writing what you saw in "+picList(missed)+": they are no proof until your reply holds, for each page and width, seen:, wrong: and missing: (none where none). Write it in your next reply.")
+		notes = append(notes, "You went on without writing what you saw in "+picList(missed)+": they are no proof until you write, for each, seen:, wrong: and missing: (none where none). Write it in your next message, beside its calls: until you do, your screenshot, verify, task tick and jobs stop calls are not run.")
 	}
 	if len(faulted) > 0 {
 		notes = append(notes, "Your review names something wrong or missing in "+picNumbers(faulted)+", so they are no proof: fix it and picture it again, or end your reply with \"Not verified:\" and what is wrong.")

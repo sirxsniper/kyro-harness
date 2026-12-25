@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -152,6 +153,69 @@ func TestPageStatesNeedBothWidths(t *testing.T) {
 	s.AddPicture(Pic{Address: "http://localhost:8923/", Place: "/", W: 390, H: 844, Full: true, State: `after click on button "Delete"`, Act: `click on button "Delete"`})
 	if got := s.ShotsMissing(); len(got) != 0 || len(s.ShotsUnreviewed()) != 2 {
 		t.Fatalf("a state at each width: missing %q, unreviewed %q", got, s.ShotsUnreviewed())
+	}
+}
+
+// A model that goes on twice from pictures without writing what it saw in
+// them has its next picture, verify, task tick and job stop refused (an
+// agent's stop, and every other call, run), with the pictures named, until
+// its next text writes it; one review named by number counts for that
+// picture. Another agent's calls run.
+func TestReviewOwedHoldsCalls(t *testing.T) {
+	withBrowser(t, true)
+	env, _ := pageWork(t, map[string]string{"index.html": "<!doctype html><h1>Shop</h1>\n<p>Open daily.</p>\n"})
+	s := env.State
+	s.RecordChecks(true, "", "test passed")
+	s.AddPicture(Pic{Address: "http://localhost:8000/", Place: "/", W: 1280, H: 800, Full: true})
+	s.AddPicture(Pic{Address: "http://localhost:8000/", Place: "/", W: 390, H: 844, Full: true})
+	if missed, _ := s.ReviewPictures("", "Desktop looks clean."); len(missed) != 2 || s.ReviewRefusal("", "take it") != "" {
+		t.Fatalf("told once, nothing refused yet: %v", missed)
+	}
+	if missed, _ := s.ReviewPictures("", "Mobile stacks cleanly."); len(missed) != 0 {
+		t.Fatalf("told once: %v", missed)
+	}
+	want := "Not run: you went on twice without writing what you saw in #1 / 1280×800 and #2 / 390×844. Write seen:, wrong: and missing: (none where none) for each in your next message, then call verify again."
+	if got := ReviewFirst(env, "verify", map[string]any{"checks": []any{"true"}}); got != want {
+		t.Fatalf("verify: %q", got)
+	}
+	env.BG = NewBackground()
+	server := &bgItem{BackgroundItem: BackgroundItem{Kind: KindShell, Label: "php -S localhost:8000"}}
+	env.BG.add(server)
+	builder := env.BG.StartAgent("builder", "build it", func(ctx context.Context, _ Progress) (string, error) { <-ctx.Done(); return "", nil })
+	t.Cleanup(env.BG.StopAll)
+	for _, c := range []struct {
+		name string
+		args map[string]any
+		then string // "" when it runs
+	}{
+		{"screenshot", map[string]any{"url": "http://localhost:8000/"}, "take it"},
+		{"browser", map[string]any{"action": "screenshot", "full": true}, "take it"},
+		{"browser", map[string]any{"action": "click", "ref": "e3"}, ""},
+		{"jobs", map[string]any{"action": "stop", "id": float64(server.ID)}, "stop it"},
+		{"jobs", map[string]any{"action": "stop", "id": float64(builder.ID)}, ""},
+		{"jobs", map[string]any{"action": "output", "id": float64(server.ID)}, ""},
+		{"edit", map[string]any{"file_path": "index.html"}, ""},
+		{"run_shell_command", map[string]any{"command": "curl -s localhost:8000/"}, ""},
+	} {
+		got := ReviewFirst(env, c.name, c.args)
+		if c.then == "" && got != "" || c.then != "" && !strings.HasSuffix(got, "then "+c.then+" again.") {
+			t.Errorf("%s %v: %q", c.name, c.args, got)
+		}
+	}
+	todo := TodoWrite{}.Run(context.Background(), env, map[string]any{"todos": []any{map[string]any{"content": "Write index.html", "status": "completed"}}})
+	if !strings.Contains(todo.Content, `Not ticked: "Write index.html". Not run: you went on twice without writing what you saw in #1 / 1280×800 and #2 / 390×844.`) || strings.Contains(todo.Content, "run verify") {
+		t.Fatalf("todo tick: %s", todo.Content)
+	}
+	if got := s.ReviewRefusal("builder#1", "take it"); got != "" {
+		t.Fatalf("another agent's calls run: %s", got)
+	}
+	s.ReviewPictures("", "#1 desktop: seen: the name and hours; wrong: none; missing: none. Running verify now.")
+	if got := s.ReviewRefusal("", "call verify"); !strings.Contains(got, "what you saw in #2 / 390×844. Write") {
+		t.Fatalf("#1 reviewed by number, #2 still owed: %q", got)
+	}
+	s.ReviewPictures("", "#2 phone: seen: the name; wrong: none; missing: none")
+	if got := s.ReviewRefusal("", "call verify"); got != "" || s.Unverified() {
+		t.Fatalf("reviewed: %q, unverified %v", got, s.Unverified())
 	}
 }
 

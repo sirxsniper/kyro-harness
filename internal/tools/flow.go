@@ -175,7 +175,16 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	content := fmt.Sprintf("Task list saved (%d of %d done).\n%s", done, len(list), b.String())
 	display := fmt.Sprintf("%d of %d done", done, len(list))
 	if len(held) > 0 {
-		content += "\n" + heldNote(held, shots, review)
+		note := heldNote(held, shots, review)
+		if msg := reviewFirst(env, "tick it"); msg != "" {
+			// It went on twice without the review: that alone is said.
+			quoted := make([]string, len(held))
+			for i, it := range held {
+				quoted[i] = fmt.Sprintf("%q", it)
+			}
+			note = "Not ticked: " + strings.Join(quoted, ", ") + ". " + msg
+		}
+		content += "\n" + note
 		display += fmt.Sprintf(" · %d held for proof", len(held))
 	}
 	return Result{Content: content, Display: display}

@@ -2880,6 +2880,12 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
 		return nil
 	}
+	if msg := a.reviewFirst(name, args); msg != "" {
+		// It went on twice from its pictures without writing what it saw.
+		reply(msg)
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "the pictures' review first", IsError: true, Sub: a.sub})
+		return nil
+	}
 	if (name == "write_file" || name == "edit") && len(a.turnWrite) > 0 {
 		rel := relPath(a.cfg.Root, tools.Resolve(a.cfg.Root, fmt.Sprint(args["file_path"])))
 		if !pathMatches(a.turnWrite, rel) {

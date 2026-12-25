@@ -23,7 +23,9 @@ import (
 // page changed. A page in a state a click or Enter brought it to (a form's
 // error, its thanks) is a screen of its own: pictured at one width, it
 // needs a picture at the other. A picture with something over the page (an
-// open menu, a dialog) shows that state, not the page under it.
+// open menu, a dialog) shows that state, not the page under it. An agent
+// that goes on twice without writing what it saw has its next picture,
+// verify, task tick and job stop refused until it writes it.
 
 // Pic is one picture of the work: what it shows, and whether it counts.
 type Pic struct {
@@ -48,7 +50,12 @@ type Pic struct {
 	// needed a picture when it was taken.
 	Reviewed bool
 	told     bool // the agent was told it went on without that
+	due      bool // and went on without it again: some of its calls wait for it (ReviewRefusal)
 }
+
+// Short is the picture in fewer words, as a refusal names it: "#3
+// /index.php 1280×800".
+func (p Pic) Short() string { return fmt.Sprintf("#%d %s %d×%d", p.N, p.Place, p.W, p.H) }
 
 // screenAct is act, the last thing done on a page before a picture of it,
 // when it brought the page to a screen of its own: a click on anything but
@@ -209,17 +216,22 @@ func faultNamed(text string) bool {
 	return false
 }
 
+// reNumber is a picture named by its number: #3.
+var reNumber = regexp.MustCompile(`#(\d+)\b`)
+
 // screen is what a picture shows as one review covers it: the page, the
 // width and the state.
 func (p *Pic) screen() string { return fmt.Sprintf("%s@%d@%s", p.Place, p.W, p.State) }
 
-// ReviewPictures reads what the agent owner wrote (a reply's text) as its
-// review of the pictures it took that a changed screen needs: seen:, wrong:
-// and missing: written once for each screen among them (page, width and
-// state) review them all, and they count from then on, unless the review
-// names something wrong or missing: then they are no proof, and are given
-// as faulted. It gives the ones it does not review that the agent was not
-// told of yet as missed, and marks them told.
+// ReviewPictures reads what the agent owner wrote (any text of a reply,
+// beside its calls or not) as its review of the pictures it took that a
+// changed screen needs: seen:, wrong: and missing: written once for each
+// screen among them (page, width and state) review them all, or, written
+// for those it names by number (#3), those; they count from then on,
+// unless the review names something wrong or missing: then they are no
+// proof, and are given as faulted. It gives the ones it does not review
+// that the agent was not told of yet as missed, and marks them told; those
+// it was told of already are due, which some calls wait for.
 func (s *State) ReviewPictures(owner, text string) (missed, faulted []Pic) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -232,28 +244,104 @@ func (s *State) ReviewPictures(owner, text string) (missed, faulted []Pic) {
 	for _, p := range review {
 		groups[p.screen()] = true
 	}
-	if reviews(text) < len(groups) {
-		for _, p := range review {
-			if !p.told {
-				p.told = true
-				missed = append(missed, *p)
+	n, of := reviews(text), func(*Pic) bool { return true }
+	if n > 0 && n < len(groups) {
+		named := map[string]bool{}
+		for _, m := range reNumber.FindAllStringSubmatch(text, -1) {
+			for _, p := range review {
+				if fmt.Sprint(p.N) == m[1] {
+					named[p.screen()] = true
+				}
 			}
 		}
-		return missed, nil
-	}
-	fault := faultNamed(text)
-	for _, p := range s.pics {
-		switch {
-		case p.Owner != owner || p.NoProof != "" || p.Reviewed:
-		case fault:
-			p.NoProof, p.told = "its review names something wrong or missing", true
-			faulted = append(faulted, *p)
-		default:
-			p.Reviewed = true
-			s.counted(p)
+		if len(named) > 0 && len(named) <= n {
+			groups, of = named, func(p *Pic) bool { return named[p.screen()] }
 		}
 	}
-	return nil, faulted
+	left := review
+	if n >= len(groups) {
+		left = slices.DeleteFunc(slices.Clone(review), of)
+		fault := faultNamed(text)
+		for _, p := range s.pics {
+			switch {
+			case p.Owner != owner || p.NoProof != "" || p.Reviewed || !of(p):
+			case fault:
+				p.NoProof, p.told = "its review names something wrong or missing", true
+				faulted = append(faulted, *p)
+			default:
+				p.Reviewed = true
+				s.counted(p)
+			}
+		}
+	}
+	for _, p := range left {
+		switch {
+		case p.told:
+			p.due = true
+		default:
+			p.told = true
+			missed = append(missed, *p)
+		}
+	}
+	return missed, faulted
+}
+
+// ReviewRefusal is why a call that would take a picture, run verify, tick
+// an item or stop a job is not run, with what to do after the review
+// ("take it", "call verify"), "" when it runs: the agent owner went on
+// twice from pictures a changed screen needs without writing what it saw
+// in them, and is to write that first, which its next text may do.
+func (s *State) ReviewRefusal(owner, what string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.trivial() {
+		return ""
+	}
+	_, review := s.open(false)
+	review = slices.DeleteFunc(review, func(p *Pic) bool { return p.Owner != owner })
+	if !slices.ContainsFunc(review, func(p *Pic) bool { return p.due }) {
+		return ""
+	}
+	names := make([]string, len(review))
+	for i, p := range review {
+		names[i] = p.Short()
+	}
+	return "Not run: you went on twice without writing what you saw in " + joinAnd(names) + ". Write seen:, wrong: and missing: (none where none) for each in your next message, then " + what + " again."
+}
+
+// ReviewFirst is why a call the agent env runs for makes waits for its
+// review of its pictures ("" when it runs): a picture (screenshot, or
+// browser screenshot), verify, or the stop of a job that runs, whose
+// server may be needed to picture a fix (ReviewRefusal). A task tick waits
+// in todo_write, which saves the rest of the list.
+func ReviewFirst(env *Env, name string, args map[string]any) string {
+	what := ""
+	switch {
+	case name == (Screenshot{}).Name(), name == (BrowserTool{}).Name() && browserAction(args) == "screenshot":
+		what = "take it"
+	case name == (Verify{}).Name():
+		what = "call verify"
+	case name == (JobsTool{}).Name() && str(args, "action") == "stop":
+		id, ok := itemID(args)
+		if !ok {
+			return ""
+		}
+		if it, found := env.bg().Get(id); !found || !it.Running || it.Kind == KindAgent {
+			return ""
+		}
+		what = "stop it"
+	default:
+		return ""
+	}
+	return reviewFirst(env, what)
+}
+
+// reviewFirst is ReviewRefusal for the agent a tool runs for.
+func reviewFirst(env *Env, what string) string {
+	if env.State == nil {
+		return ""
+	}
+	return env.State.ReviewRefusal(env.Owner, what)
 }
 
 // Pictures lists the pictures taken at or after since, in order.
@@ -737,7 +825,7 @@ func (s *State) PicturesOwed() string {
 		parts = append(parts, "Still to take after your last change: "+strings.Join(s.needNames(take), " and ")+" (all of each page)")
 	}
 	if len(review) > 0 {
-		parts = append(parts, "Still to write in your reply: seen:, wrong: and missing: for each of "+pictureNumbers(review))
+		parts = append(parts, "Still to write in your next message: seen:, wrong: and missing: for each of "+pictureNumbers(review))
 	}
 	return strings.Join(parts, ". ")
 }
