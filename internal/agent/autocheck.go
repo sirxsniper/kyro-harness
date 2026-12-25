@@ -328,19 +328,20 @@ func (a *Agent) proofOutcome() (checkOutcome, string) {
 
 // failingNoteDue reports whether a reply that leaves the checks failing is
 // told once more to fix them or to show they failed before: they failed
-// this turn, on the files as they are, after a change of the turn that is
+// since from (the turn's start, or that of the turn whose agent's work this
+// one checks), on the files as they are, after a change since then that is
 // not trivial (a question about a failure is answered, and a typo cannot
 // have broken them); nothing shows the failure was there before; a check
 // that failed did run (its command is installed); and Kyro has not stopped
 // for them (a workflow's final checks, which fix nothing, or three tries,
 // reason "checks").
-func (a *Agent) failingNoteDue(turnStart time.Time, reason string) bool {
+func (a *Agent) failingNoteDue(from time.Time, reason string) bool {
 	st := a.state
-	if reason == "checks" || !st.Unverified() || !st.FailedSince(turnStart) || st.FailedBefore(turnStart) || st.FailingMissing() || st.TrivialSince(turnStart) {
+	if reason == "checks" || !st.Unverified() || !st.FailedSince(from) || st.FailedBefore(from) || st.FailingMissing() || st.TrivialSince(from) {
 		return false
 	}
 	_, wf := st.Snapshot()
-	return wf == nil || wf.Stopped != tools.FinalChecksFailed || wf.PhaseEnd["done"].Before(turnStart)
+	return wf == nil || wf.Stopped != tools.FinalChecksFailed || wf.PhaseEnd["done"].Before(from)
 }
 
 // checksBack tries checks that could not run again once the files changed

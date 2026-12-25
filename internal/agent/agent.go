@@ -348,6 +348,11 @@ type Agent struct {
 	unfinished  string       // why the last turn ended before the model finished: "steps", "user" or ""
 	inTurn      atomic.Bool  // a turn is running: it ends its lease on the server itself
 	redo        []redoStep   // undos that /redo can take back, newest last
+	// owedFrom is when a main turn began that ended while an agent it
+	// started was still at work, so nothing checked its work at its end
+	// (zero: none). The record of what changed since is kept, and the next
+	// turn that ends with no agent at work asks for its proof as for its own.
+	owedFrom time.Time
 
 	files review.History // what each turn did to the files, for /diff (guarded by mu)
 
@@ -1249,6 +1254,7 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.inboxMu.Unlock()
 	a.guide = guidance{}
 	a.turnSnap, a.firstSnap = "", ""
+	a.owedFrom = time.Time{} // the work left unchecked was the conversation left's
 	a.mu.Lock()
 	a.lastState, a.resumeNote = "", ""
 	a.mu.Unlock()
@@ -1569,8 +1575,16 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	failNoted, hostAsked := false, false
 	touched := false // a call that may change files ran: not one that only looks
 	turnStart := time.Now()
+	// proofFrom is where the changes this turn must prove begin: its own
+	// start, or that of an earlier turn that ended while an agent was at
+	// work (a builder's step, a review), which no check followed.
+	proofFrom := turnStart
 	if a.sub == "" {
-		a.state.BeginTurn() // what this turn changes, apart from what came before
+		if a.owedFrom.IsZero() {
+			a.state.BeginTurn() // what this turn changes, apart from what came before
+		} else {
+			proofFrom = a.owedFrom
+		}
 	}
 	deleteAsked := a.sub == "" && reDeleteAsk.MatchString(in.Text) && !strings.HasSuffix(strings.TrimSpace(in.Text), "?")
 	for step := 0; step < a.cfg.MaxSteps; step++ {
@@ -1821,7 +1835,8 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		}
 		if len(res.ToolCalls) == 0 {
 			// While an agent works on a step, its work is not finished: it is
-			// checked when its report comes.
+			// checked at the end of the turn its report wakes, with the
+			// changes of the turn that started it.
 			// Kyro checks the work itself: the project's own checks run when
 			// the model finishes a change, and a failure goes back to it.
 			// Checks that failed on the files as they are now are not run
@@ -1829,7 +1844,18 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			// answered, not met with the same failure. With no checks to
 			// run, the model proves the change itself; a reply that says
 			// it is not verified, after one ask, ends the turn.
-			settled := a.sub == "" && !readOnly && len(a.bg.RunningAgents()) == 0 && ctx.Err() == nil
+			gated := a.sub == "" && !readOnly && ctx.Err() == nil
+			busy := gated && len(a.bg.RunningAgents()) > 0
+			settled := gated && !busy
+			switch {
+			case busy && a.owedFrom.IsZero():
+				// Nothing is checked while an agent works: the turn that
+				// ends with none at work checks this one's changes, and the
+				// agent's, as its own.
+				a.owedFrom = proofFrom
+			case settled:
+				a.owedFrom = time.Time{}
+			}
 			if settled && (touched || a.bgDuring(turnStart)) {
 				// A background job's changes, an agent's, a hook's. A turn
 				// that only looked, with nothing at work beside it, changed
@@ -1844,7 +1870,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			// work unproven, so it is asked for proof and pictures all the
 			// same.
 			asking := strings.HasSuffix(strings.TrimSpace(words), "?")
-			if settled && !failNoted && !said && !asking && a.failingNoteDue(turnStart, end.Reason) {
+			if settled && !failNoted && !said && !asking && a.failingNoteDue(proofFrom, end.Reason) {
 				// Left failing by this turn's change, with no change since
 				// and no proof that it failed before the change: said once
 				// more.
@@ -1877,7 +1903,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 					// Asked again after a later change (a fix of what the
 					// pictures showed), twice a turn at most; never for a
 					// turn whose own changes were trivial.
-					if shotAsks < 2 && (shotAsks == 0 || a.state.LastChange().After(shotAskedAt)) && !(shotAsks > 0 && said) && !a.state.TrivialSince(turnStart) {
+					if shotAsks < 2 && (shotAsks == 0 || a.state.LastChange().After(shotAskedAt)) && !(shotAsks > 0 && said) && !a.state.TrivialSince(proofFrom) {
 						shotAsks++
 						shotAskedAt = a.state.LastChange()
 						a.cfg.Log.Event("shot_asked", map[string]any{"missing": a.state.ShotsMissing()})
@@ -1886,7 +1912,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 						continue
 					}
 				case checkProveIt:
-					if proofAsks < 2 && !(proofAsks > 0 && said) && !a.state.TrivialSince(turnStart) {
+					if proofAsks < 2 && !(proofAsks > 0 && said) && !a.state.TrivialSince(proofFrom) {
 						proofAsks++
 						a.cfg.Log.Event("proof_asked", map[string]any{"files": len(a.state.SinceProof())})
 						a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: NoticeProofAsked})
