@@ -371,6 +371,55 @@ func (cl *classifier) psexec(raws []string, cx *cmdCtx) (result, bool) {
 	return result{cat: CatRunAs, only: runAs{what: quotedCmd(strings.Join(prog, " "), "a program"), who: who}.only()}, true
 }
 
+// winOnly are programs only Windows has.
+var winOnly = set("cmd", "powershell", "pwsh", "notepad", "regedit", "reg", "net", "net1", "sc", "schtasks", "taskkill",
+	"tskill", "netsh", "wmic", "msiexec", "winget", "choco", "dism", "bcdedit", "diskpart", "explorer", "mmc", "icacls",
+	"takeown", "wt", "setx", "sfc", "fsutil", "powercfg", "runas", "psexec", "gsudo", "wsl")
+
+// winSudoRun reports sudo in Git Bash on Windows that is Windows' own
+// (sudo.exe): one given its options (--inline, --new-window,
+// --disable-input) or a Windows program to run (cmd, powershell, net, a
+// .exe, .bat or .ps1 file, a path written the Windows way). Git Bash has
+// no sudo of its own; a line written for Linux's (sudo apt, sudo -u bob)
+// is judged as Linux's.
+func (cl *classifier) winSudoRun(opts []opt, inner []arg) bool {
+	if optHas(opts, "--inline", "--new-window", "--disable-input") {
+		return true
+	}
+	if len(inner) == 0 || !inner[0].known {
+		return false
+	}
+	raw := cl.rawWord(inner[0])
+	name := strings.ToLower(path.Base(strings.ReplaceAll(inner[0].val, `\`, "/")))
+	switch path.Ext(name) {
+	case ".exe", ".com", ".bat", ".cmd", ".ps1", ".msc", ".msi":
+		return true
+	}
+	return looksWindows(raw) || winOnly[name]
+}
+
+// winSudo judges sudo on Windows, Windows' own (sudo.exe), and in a
+// PowerShell or cmd script: the command after its options runs as an
+// administrator, as gsudo's does, and is judged too. One that changes an
+// account or presses keys is asked that, which says what it does. Without
+// a command, and with config, it only shows or sets sudo up.
+func (cl *classifier) winSudo(opts []opt, inner []arg, cx *cmdCtx) result {
+	if len(inner) == 0 || inner[0].known && strings.EqualFold(inner[0].val, "config") {
+		return result{cat: CatSystem, secrets: true}
+	}
+	for _, d := range optVals(opts, "-D", "--chdir") {
+		cx = cl.inFolder(cx, d)
+	}
+	ir := cl.command(inner, cx)
+	r := result{cat: CatSystem, eff: ir.eff, secrets: true, argv: ir.argv}
+	r.merge(ir)
+	if len(r.only) == 0 {
+		r.meet(CatRunAs)
+		r.only = runAs{what: quotedCmd(strings.Join(cl.rawArgs(inner), " "), "a program"), who: "an administrator"}.only()
+	}
+	return r
+}
+
 // gsudo judges gsudo, sudo for Windows: the command after its options runs
 // as an administrator, or as SYSTEM (-s), TrustedInstaller (--ti) or the
 // user -u names, and is judged too, as sudo's is; with none it opens a

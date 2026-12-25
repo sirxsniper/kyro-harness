@@ -1496,6 +1496,9 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 	case "sudo":
 		opts, rest := leading(args, "ughpCDrtTU", "--user", "--group", "--host", "--prompt", "--close-from", "--chdir", "--role", "--type", "--command-timeout", "--other-user")
 		inner := skipAssigns(rest)
+		if cl.ps || cl.cmd || hostOS == "windows" && !cl.pe.remote && cl.winSudoRun(opts, inner) {
+			return cl.winSudo(opts, inner, cx), true
+		}
 		if optHas(opts, "-e", "--edit") || len(inner) == 0 {
 			return result{cat: CatSystem, secrets: true}, true
 		}
