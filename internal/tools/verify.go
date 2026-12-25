@@ -26,7 +26,7 @@ func (Verify) Description() string {
 
 func (Verify) Schema() map[string]any {
 	return schema(nil, map[string]any{
-		"checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "More commands, each the command alone, to prove this change works: one test, or running the script and comparing its output."},
+		"checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "More commands, each the command alone, to prove this change works: one test, or running the script (or a request to the server) and comparing its output. Commands that only look at files (ls, cat, grep alone) prove nothing."},
 	})
 }
 
@@ -64,20 +64,79 @@ func DetectChecks(root string) []string {
 	if has("Cargo.toml") {
 		cs = append(cs, "cargo build", "cargo test")
 	}
-	if has("pyproject.toml") || has("pytest.ini") || has("setup.py") {
-		if _, err := exec.LookPath("pytest"); err == nil {
+	if has("pyproject.toml") || has("pytest.ini") || has("setup.py") || has("setup.cfg") || has("tox.ini") {
+		if p := venvPytest(root); p != "" {
+			cs = append(cs, p+" -q")
+		} else if _, err := exec.LookPath("pytest"); err == nil {
 			cs = append(cs, "pytest -q")
 		}
 	}
 	if has("composer.json") && has("vendor/bin/phpunit") {
 		cs = append(cs, "vendor/bin/phpunit")
 	}
+	if has("deno.json") || has("deno.jsonc") {
+		cs = append(cs, "deno test")
+	}
+	if dotnetProject(root) {
+		cs = append(cs, "dotnet test")
+	}
+	switch {
+	case has("gradlew") && (has("build.gradle") || has("build.gradle.kts")):
+		cs = append(cs, "./gradlew test")
+	case has("build.gradle") || has("build.gradle.kts"):
+		cs = append(cs, "gradle test")
+	}
+	if has("CMakeLists.txt") && has("build/CTestTestfile.cmake") {
+		cs = append(cs, "ctest --test-dir build")
+	}
 	if len(cs) == 0 && has("Makefile") {
-		if b, err := os.ReadFile(filepath.Join(root, "Makefile")); err == nil && bytes.Contains(b, []byte("\ntest:")) {
+		if b, err := os.ReadFile(filepath.Join(root, "Makefile")); err == nil && (bytes.HasPrefix(b, []byte("test:")) || bytes.Contains(b, []byte("\ntest:"))) {
 			cs = append(cs, "make test")
 		}
 	}
 	return cs
+}
+
+// venvPytest is the pytest of the project's own virtual environment, as a
+// path relative to the project, or "" when it has none.
+func venvPytest(root string) string {
+	for _, env := range []string{".venv", "venv", "env"} {
+		for _, p := range []string{env + "/Scripts/pytest.exe", env + "/bin/pytest"} {
+			if fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(p))); err == nil && !fi.IsDir() {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+// dotnetProject reports whether the project's top folder holds a .NET
+// solution or project.
+func dotnetProject(root string) bool {
+	es, err := os.ReadDir(root)
+	if err != nil {
+		return false
+	}
+	for _, e := range es {
+		switch strings.ToLower(filepath.Ext(e.Name())) {
+		case ".sln", ".slnx", ".csproj", ".fsproj", ".vbproj":
+			return !e.IsDir()
+		}
+	}
+	return false
+}
+
+// noTests reports whether a check that failed is a test runner that found
+// no tests to run (pytest's exit code 5): it proves nothing, and it is no
+// failure of the change either.
+func noTests(check string, err error) bool {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 5 {
+		return false
+	}
+	w := firstWord(check)
+	w = strings.TrimSuffix(strings.ToLower(filepath.Base(filepath.ToSlash(w))), ".exe")
+	return w == "pytest" || w == "py.test" || strings.Contains(check, "-m pytest")
 }
 
 // ProjectChecks are the checks every verify runs: the project's own (its
@@ -105,6 +164,10 @@ func ProjectChecks(env *Env) []string {
 		for _, c := range g.Criteria {
 			more = append(more, c.Check)
 		}
+	} else {
+		// The user chose to build a plan now, without a workflow: every
+		// verify runs its checks.
+		more = env.State.NowChecks()
 	}
 	for _, c := range more {
 		if !containsString(checks, c) {
@@ -144,7 +207,18 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 	}
 	if len(checks) == 0 {
-		return errResult("this project has no checks of its own. Call verify again with checks: commands that prove this change works, for example running the script and comparing its output with what is expected. If nothing can be checked, end your final message with 'Not verified' and why.")
+		return errResult("this project has no checks of its own. Call verify again with checks: commands that prove this change works, for example running the script and comparing its output with what is expected. If nothing can be checked, end your final message with 'Not verified:' and why.")
+	}
+	if always == 0 {
+		// The given checks are the whole verdict: one that only looks at
+		// files proves nothing.
+		look := true
+		for _, c := range checks {
+			look = look && InspectOnly(c)
+		}
+		if look {
+			return errResult(inspectOnlyNote, strings.Join(checks, "; "))
+		}
 	}
 	shell := env.Shell
 	if shell == "" {
@@ -202,7 +276,8 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	ran := 0
 	var missing []string
-	failed := 0
+	var failing []string // the project's checks that failed
+	failed, empty := 0, 0
 	var nulBefore map[string]bool
 	if windowsBash(shell) {
 		nulBefore = nulFiles(env.Root)
@@ -233,6 +308,12 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			fmt.Fprintf(&out, "STOPPED  %s  %s\n", c, took)
 			break
 		}
+		if err != nil && vctx.Err() == nil && noTests(c, err) {
+			// No tests to run: not a failure, and no proof either.
+			empty++
+			fmt.Fprintf(&out, "EMPTY  %s  %s · no tests were collected: this proves nothing\n", checkLine(wfNow, c), took)
+			continue
+		}
 		if err == nil || vctx.Err() == nil { // a check stopped with the call did not fail
 			env.State.RecordCriterion(c, err == nil, time.Now())
 		}
@@ -244,6 +325,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 				// project's and the workflow's stand for the work. A check
 				// stopped because the call was stopped did not fail.
 				env.State.MarkChecksFailed()
+				failing = append(failing, c)
 			}
 			if commandMissing(err, buf.String()) {
 				missing = append(missing, c)
@@ -278,6 +360,13 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if env.Tree != nil {
 		tree = env.Tree()
 	}
+	if len(failing) > 0 {
+		env.State.NoteFailing(failing)
+	}
+	if allOK && len(passed) == 0 && empty > 0 {
+		out.WriteString("\nNo check ran a test, so nothing is verified. Call verify again with checks that run the change: a test you add, the script with sample input and its output compared, the server with a request.")
+		return Result{Content: out.String(), Display: "no tests collected", IsError: true, Empty: empty}
+	}
 	if !allOK {
 		if len(missing) > 0 {
 			fmt.Fprintf(&out, "\n%s could not run: the command is not installed here. Do not try to install it; fix only the other failures, if any.", countText(len(missing), "check", "checks"))
@@ -306,14 +395,17 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	ok, needShot := env.State.RecordChecks(true, tree, passedLine(passed))
 	switch {
 	case needShot:
-		out.WriteString("\nAll checks passed, but a changed file draws a screen: take a screenshot of it to finish verifying.")
+		out.WriteString("\nAll checks passed, but a changed file draws a screen: take a screenshot of it to finish verifying. Still to take after your last change: " + strings.Join(env.State.ShotsMissing(), " and ") + ".")
 	case ok:
 		out.WriteString("\nAll checks passed.")
 	}
 	if env.State.UIChanged() && !browserReady() {
 		out.WriteString("\nA changed file draws a screen, but no browser is installed here to picture it: say in your reply that the screen was not checked by eye.")
 	}
-	return Result{Content: out.String(), Display: countText(len(passed), "check", "checks") + " passed"}
+	if empty > 0 {
+		out.WriteString("\n" + countText(empty, "check", "checks") + " collected no tests: add a test of the change, or check it by running it.")
+	}
+	return Result{Content: out.String(), Display: countText(len(passed), "check", "checks") + " passed", Empty: empty}
 }
 
 // VerifyLimit is how long one check of verify may run before it is stopped

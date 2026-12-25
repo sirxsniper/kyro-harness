@@ -3,6 +3,7 @@ package tools
 import (
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -96,6 +97,53 @@ func programOf(line string) string {
 	}
 	return ""
 }
+
+// inspectors are programs that only look at files: what they say proves a
+// file is there or holds a word, never that what was built works.
+var inspectors = map[string]bool{"ls": true, "cat": true, "grep": true, "egrep": true, "fgrep": true, "rg": true, "find": true,
+	"test": true, "[": true, "[[": true, "wc": true, "head": true, "tail": true, "stat": true, "file": true, "echo": true, "printf": true,
+	"dir": true, "tree": true, "du": true, "type": true, "more": true, "findstr": true, "where": true, "which": true,
+	"get-childitem": true, "gci": true, "get-content": true, "gc": true, "test-path": true, "select-string": true, "sls": true,
+	"get-item": true, "write-output": true, "write-host": true}
+
+// neutral are shell words that run nothing of their own.
+var neutral = map[string]bool{"cd": true, "pushd": true, "popd": true, "export": true, "set": true, "set-location": true, "!": true}
+
+// reCommandSplit parts a command line where another command starts: after
+// && || ; | a newline, and inside $( ), <( ) and backquotes.
+var reCommandSplit = regexp.MustCompile("&&|\\|\\||[;|\n`]|\\$\\(|<\\(|\\)")
+
+// InspectOnly reports whether a check only looks at files (ls, cat, grep,
+// test...): every command in it is one of those, so it runs nothing that
+// was built.
+func InspectOnly(check string) bool {
+	for _, part := range reCommandSplit.Split(check, -1) {
+		w := firstWord(part)
+		if w == "" {
+			continue
+		}
+		w = strings.ToLower(filepath.Base(strings.ReplaceAll(w, `\`, "/")))
+		w = strings.TrimSuffix(w, ".exe")
+		if !inspectors[w] && !neutral[w] {
+			return false
+		}
+	}
+	return true
+}
+
+// firstWord is the program a part of a command line runs, past any
+// NAME=value settings, a ! and opening brackets or quotes.
+func firstWord(part string) string {
+	for _, w := range strings.Fields(part) {
+		if w = strings.TrimLeft(w, `({!"'`); w != "" && !strings.Contains(w, "=") {
+			return w
+		}
+	}
+	return ""
+}
+
+// inspectOnlyNote is verify's refusal of checks that only look at files.
+const inspectOnlyNote = "These checks only look at files (%s), which proves nothing about what you built; nothing was run. Run what you built and compare its output: the script with sample input (python app.py < in.txt | grep -q expected), the server with a request (curl -fsS localhost:PORT/route | grep -q expected), a small test under $KYRO_TMP that calls the new code, the page with screenshots. If it truly cannot run here, end your reply with \"Not verified:\" and why."
 
 // ChecksWithWords is the refusal of a call whose checks hold one given
 // with what it proves ("" when each is a command alone): verify's and

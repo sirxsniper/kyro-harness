@@ -16,7 +16,7 @@ import (
 // /init writes KYRO.md and runs the Checks list it wrote in the same turn,
 // by giving verify those commands as its checks, as /init's text says.
 func TestInitRunsTheChecksItWrote(t *testing.T) {
-	check := "echo x >> ran.count"
+	check := "sh -c 'echo x >> ran.count'"
 	notes := "# Notes\n\nA small tool.\n\n## Checks\n- " + check + "\n"
 	given, _ := json.Marshal([]string{check})
 	var seen [][]provider.Message

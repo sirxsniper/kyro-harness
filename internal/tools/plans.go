@@ -399,6 +399,7 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 			env.State.choose(rel, next)
 		}
 		msg += nowScripts(env.Root, next, string(b))
+		env.State.SetNowChecks(nil) // an earlier plan's, built now, are not this one's
 		if next != "keep" && env.LiftLimits != nil {
 			env.LiftLimits()
 			msg += " The limits of /" + env.Command + " end here: every tool is yours again."
@@ -407,8 +408,10 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 		case next == "keep" && asked && env.State.PauseGoal("you kept the plan for later"):
 			msg += " The goal is paused with it: /goal resume carries it on."
 		case next == "now":
-			// Built without a workflow: every verify runs the criteria.
+			// Built without a workflow: every verify runs the criteria, and
+			// the plan's own checks, after each change as the project's do.
 			env.State.UpdateGoal(func(g *Goal) { g.BuildNow = g.Status == "active" })
+			env.State.SetNowChecks(planChecks(string(b)))
 		}
 		return Result{Content: msg, Display: "approved · " + shownStep(next)}
 	}

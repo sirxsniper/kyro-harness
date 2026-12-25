@@ -137,6 +137,9 @@ func (TryChecks) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		default:
 			failed[c] = "it did not exit by itself"
 		}
+		if _, bad := failed[c]; bad && where == HeadCopyName {
+			env.State.NoteHeadFail(c) // a failure there was there before the change
+		}
 		if ctx.Err() != nil {
 			break
 		}
