@@ -501,6 +501,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		fmt.Fprintf(&out, "PASS  %s  %s%s%s\n", checkLine(wfNow, c), took, passTail(env, buf.String()), mark)
 	}
 	out.WriteString(putBackNote(kept.putBack(env)))
+	out.WriteString(fixedPortNote(env, checks[always:]))
 	if nulBefore != nil {
 		out.WriteString(nulNote(removeNewNulFiles(env.Root, nulBefore, env.Root)))
 	}

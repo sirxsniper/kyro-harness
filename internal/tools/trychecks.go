@@ -152,9 +152,11 @@ func (TryChecks) Run(ctx context.Context, env *Env, args map[string]any) Result 
 			break
 		}
 	}
+	note := fixedPortNote(env, checks)
 	if kept != nil {
-		out.WriteString(withGap(putBackNote(kept.putBack(env))))
+		note = putBackNote(kept.putBack(env)) + note
 	}
+	out.WriteString(withGap(note))
 	// A failing check found in a workflow's review goes on its confirmed
 	// list, kept by the main agent's record.
 	if env.ReviewFails != nil {
