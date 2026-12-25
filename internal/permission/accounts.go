@@ -659,50 +659,89 @@ func pwpolicy(vs []string) (result, bool) {
 	return result{}, false
 }
 
-// Changes to accounts made in code: through ADSI (WinNT://, [ADSI],
-// GetObject, System.DirectoryServices) and through Windows' own
-// NetUser and NetLocalGroup functions.
+// Changes to accounts made in code: through ADSI, an object of the WinNT://
+// or LDAP:// provider ([ADSI], GetObject, DirectoryEntry), and through
+// Windows' own NetUser and NetLocalGroup functions. Only a call that
+// changes an account counts: a password set (SetPassword), an account or
+// a group made or removed (Create, Delete), an account added to or taken
+// from a group (Add, Remove of its path) and changes saved (SetInfo,
+// CommitChanges). What only reads the provider (a search, a group's
+// members) changes nothing, nor does a provider named without them. In a
+// program's code the provider must be bound with GetObject, and each call
+// must be one that runs, not words of a string or a comment.
 var (
-	reADSI       = regexp.MustCompile(`(?i)\[adsi\]|winnt://|ldap://|\bgetobject\s*\(|directoryservices`)
-	reADSIPass   = regexp.MustCompile(`(?i)\.\s*(?:setpassword|changepassword)\b|\.\s*invoke\s*\(\s*\\?["'](?:setpassword|changepassword)`)
-	reADSIWrite  = regexp.MustCompile(`(?i)\.\s*(?:setinfo|put|invoke|create|delete|add|remove)\s*\(`)
-	reADSICreate = regexp.MustCompile(`(?i)\.\s*create\s*\(\s*\\?["']user\\?["']\s*,\s*\\?["']([^"'\\]+)`)
-	reADSIDelete = regexp.MustCompile(`(?i)\.\s*delete\s*\(\s*\\?["']user\\?["']\s*,\s*\\?["']([^"'\\]+)`)
-	reADSIAdd    = regexp.MustCompile(`(?i)\.\s*(add|remove)\s*\(\s*\\?["']winnt://[^"'\\]*?/([^,"'/\\]+)`)
-	reWinNTUser  = regexp.MustCompile(`(?i)winnt://[^"'\s]*?/([^,"'\s/\\]+)\s*,\s*user`)
-	reWinNTGroup = regexp.MustCompile(`(?i)winnt://[^"'\s]*?/([^,"'\s/\\]+)\s*,\s*group`)
-	reNetAPI     = regexp.MustCompile(`(?i)\bnet(?:user(?:add|del|setinfo|changepassword)|localgroup(?:add|del|setinfo|addmembers|delmembers|setmembers)|groupaddUser|groupdeluser)\b`)
+	reADSIProvider = regexp.MustCompile(`(?i)\b(?:winnt|ldap)://`)
+	reADSIBind     = regexp.MustCompile(`(?i)\b(?:getobject|adsgetobject|adsopenobject)\s*\(\s*[ru]?["'](?:winnt|ldap)://`)
+	reADSIPass     = regexp.MustCompile(`(?i)\.\s*(?:setpassword|changepassword)\b`)
+	reADSIInvoke   = regexp.MustCompile(`(?i)\.\s*invoke\s*\(\s*\\?["'](setpassword|changepassword|add|remove)\\?["']\s*(?:,\s*\\?["']((?:winnt|ldap)://[^"'\\]*))?`)
+	reADSISave     = regexp.MustCompile(`(?i)\.\s*(?:setinfo|commitchanges)\b`)
+	reADSICreate   = regexp.MustCompile(`(?i)\.\s*(create|delete)\s*\(\s*\\?["'](user|group)\\?["']\s*,\s*\\?["']([^"'\\]+)`)
+	reADSIMember   = regexp.MustCompile(`(?i)\.\s*(add|remove)\s*\(?\s*\\?["']((?:winnt|ldap)://[^"'\\]*)`)
+	reWinNTUser    = regexp.MustCompile(`(?i)winnt://[^"'\s]*?/([^,"'\s/\\]+)\s*,\s*user`)
+	reWinNTGroup   = regexp.MustCompile(`(?i)winnt://[^"'\s]*?/([^,"'\s/\\]+)\s*,\s*group`)
+	reNetAPI       = regexp.MustCompile(`(?i)\bnet(?:user(?:add|del|setinfo|changepassword)|localgroup(?:add|del|setinfo|addmembers|delmembers|setmembers)|groupadduser|groupdeluser)\s*\(`)
 )
 
+// adsName is the account an ADSI path names: bob in WinNT://./bob,user and
+// in LDAP://CN=bob,OU=Staff; "" for none.
+func adsName(p string) string {
+	_, rest, _ := strings.Cut(p, "://")
+	if strings.HasPrefix(strings.ToLower(p), "winnt") {
+		name, _, _ := strings.Cut(rest[strings.LastIndexByte(rest, '/')+1:], ",")
+		return name
+	}
+	if i := strings.IndexByte(rest, '/'); i >= 0 && !strings.Contains(rest[:i], "=") {
+		rest = rest[i+1:] // a server before the name
+	}
+	if m := reCN.FindStringSubmatch(rest); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 // codeAccount reports code that changes a user account, and what it does.
-func codeAccount(code string) (string, bool) {
-	if reNetAPI.MatchString(code) {
+func codeAccount(t codeText) (string, bool) {
+	if reNetAPI.MatchString(t.code) {
 		return actUser(""), true
 	}
-	if !reADSI.MatchString(code) {
+	if t.strict && t.find(reADSIBind) == nil || !t.strict && !reADSIProvider.MatchString(t.raw) {
 		return "", false
 	}
 	user, group := "", ""
-	if m := reWinNTUser.FindStringSubmatch(code); m != nil {
+	if m := reWinNTUser.FindStringSubmatch(t.raw); m != nil {
 		user = m[1]
 	}
-	if m := reWinNTGroup.FindStringSubmatch(code); m != nil {
+	if m := reWinNTGroup.FindStringSubmatch(t.raw); m != nil {
 		group = m[1]
 	}
-	switch {
-	case reADSIPass.MatchString(code):
-		return actPassword(user), true
-	case reADSICreate.MatchString(code):
-		return actCreate(reADSICreate.FindStringSubmatch(code)[1]), true
-	case reADSIDelete.MatchString(code):
-		return actDelete(reADSIDelete.FindStringSubmatch(code)[1]), true
-	case reADSIAdd.MatchString(code):
-		m := reADSIAdd.FindStringSubmatch(code)
-		if strings.EqualFold(m[1], "add") {
-			return actAdd([]string{m[2]}, group), true
+	if m := t.find(reADSICreate); m != nil {
+		name, kind := t.sub(m, 3), strings.ToLower(t.sub(m, 2))
+		switch {
+		case kind == "group" && strings.EqualFold(t.sub(m, 1), "create"):
+			return "Create " + theGroup(name), true
+		case kind == "group":
+			return "Delete " + theGroup(name), true
+		case strings.EqualFold(t.sub(m, 1), "create"):
+			return actCreate(name), true
 		}
-		return actRemove([]string{m[2]}, group), true
-	case reADSIWrite.MatchString(code):
+		return actDelete(name), true
+	}
+	inv := t.find(reADSIInvoke)
+	verb := strings.ToLower(t.sub(inv, 1))
+	if reADSIPass.MatchString(t.code) || verb == "setpassword" || verb == "changepassword" {
+		return actPassword(user), true
+	}
+	if m := t.find(reADSIMember); m != nil || inv != nil && t.sub(inv, 2) != "" {
+		if m == nil {
+			m = inv
+		}
+		ms := []string{adsName(t.sub(m, 2))}
+		if strings.EqualFold(t.sub(m, 1), "add") {
+			return actAdd(ms, group), true
+		}
+		return actRemove(ms, group), true
+	}
+	if reADSISave.MatchString(t.code) {
 		if user == "" && group != "" {
 			return "Change " + theGroup(group), true
 		}

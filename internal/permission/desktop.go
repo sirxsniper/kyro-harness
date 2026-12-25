@@ -216,7 +216,7 @@ func codeOnly(code, lang string) []userOnly {
 	if what, ok := desktopCode(code, lang); ok {
 		out = append(out, desktopOnly(what)...)
 	}
-	if act, ok := codeAccount(code); ok {
+	if act, ok := codeAccount(readCode(code, lang)); ok {
 		out = append(out, accountOnly(act)...)
 	}
 	return out

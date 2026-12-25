@@ -1,0 +1,96 @@
+package permission
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// projectWith writes files into a fresh project folder and returns the
+// checker of a mode for it. The files are only read, never run.
+func projectWith(t *testing.T, files map[string]string) func(Mode) *Checker {
+	t.Helper()
+	root := t.TempDir()
+	for name, text := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func(m Mode) *Checker { return &Checker{Root: root, Home: testHome, Mode: m} }
+}
+
+// judgedAsBefore checks that commands are judged as they were before the
+// checks of accounts and the desktop: no question of their own in any
+// mode, and run in Bypass. Each is judged, never run.
+func judgedAsBefore(t *testing.T, check func(Mode) *Checker, ps bool, cmds ...string) {
+	t.Helper()
+	for _, cmd := range cmds {
+		for _, m := range modes {
+			c := check(m)
+			c.PowerShell = ps
+			v := c.Shell(cmd)
+			if v.Category == CatAccount || v.Category == CatDesktopInput || v.Ask != "" || m == Full && v.Decision != Allow {
+				t.Errorf("%q in %v (PowerShell %v): %v %s %q", cmd, m, ps, v.Decision, v.Category, v.Ask)
+			}
+		}
+	}
+}
+
+// A program of the project that only reads a directory, or names a
+// provider, a method or a word an account change shares, changes no
+// account: a server's routes (app.put, app.delete), an object store's
+// getObject, a set's add and delete, a database session's add, a WMI
+// process started, a directory search and a group's members listed.
+func TestAccountReadsInCodeAreNoChange(t *testing.T) {
+	onHost(t, "windows")
+	check := projectWith(t, map[string]string{
+		"server.js": "const express = require('express');\nconst AWS = require('aws-sdk');\nconst s3 = new AWS.S3();\nconst app = express();\n" +
+			"app.get('/files/:key', async (req, res) => {\n  const obj = await s3.getObject({ Bucket: 'b', Key: req.params.key }).promise();\n  res.send(obj.Body);\n});\n" +
+			"app.put('/files/:key', (req, res) => res.sendStatus(204));\napp.delete('/files/:key', (req, res) => res.sendStatus(204));\napp.listen(3000);\n",
+		"cache.js": "class Cache {\n  constructor() { this.m = new Map(); this.keys = new Set(); }\n  getObject(k) { return this.m.get(k); }\n" +
+			"  put(k, v) { this.m.set(k, v); this.keys.add(k); }\n  remove(k) { this.m.delete(k); this.keys.delete(k); }\n}\n" +
+			"const c = new Cache();\nc.put('a', 1);\nconsole.log(c.getObject('a'));\nc.remove('a');\n",
+		"intranet.js": "const ldap = require('ldapjs');\nconst express = require('express');\nconst client = ldap.createClient({ url: 'ldap://dc.corp.example' });\n" +
+			"const app = express();\nconst seen = new Set();\napp.get('/who/:u', (req, res) => {\n" +
+			"  client.search('dc=corp,dc=example', { filter: `(uid=${req.params.u})` }, (err, r) => {\n    r.on('searchEntry', e => { seen.add(e.dn); res.json(e.object); });\n  });\n});\n" +
+			"app.delete('/cache', (req, res) => { seen.clear(); res.end(); });\n// SetPassword and SetInfo of ADSI are never called here\napp.listen(3001);\n",
+		"flaskapp.py": "from flask import Flask\nfrom flask_sqlalchemy import SQLAlchemy\nLDAP_URL = 'ldap://dc.corp.example'\napp = Flask(__name__)\ndb = SQLAlchemy(app)\n\n" +
+			"@app.put('/items/<int:i>')\ndef put_item(i):\n    db.session.add(Item(id=i))\n    db.session.commit()\n    return '', 204\n\n" +
+			"@app.delete('/items/<int:i>')\ndef del_item(i):\n    db.session.delete(Item.query.get(i))\n    return '', 204\n",
+		"procs.vbs":  "Set wmi = GetObject(\"winmgmts:\\\\.\\root\\cimv2\")\r\nSet proc = wmi.Get(\"Win32_Process\")\r\nrc = proc.Create(\"notepad.exe\", Null, Null, pid)\r\nWScript.Echo \"started \" & pid\r\n",
+		"search.ps1": "$s = New-Object System.DirectoryServices.DirectorySearcher([ADSI]'LDAP://DC=corp,DC=example')\r\n$s.Filter = '(sAMAccountName=bob)'\r\n[void]$s.PropertiesToLoad.Add('mail')\r\n$s.FindOne().Properties['mail']\r\n",
+		"admins.ps1": "$g = [ADSI]'WinNT://./Administrators,group'\r\n$g.Invoke('Members') | ForEach-Object { $_.GetType().InvokeMember('Name', 'GetProperty', $null, $_, $null) }\r\n",
+	})
+	searcher := `$s = New-Object System.DirectoryServices.DirectorySearcher([ADSI]'LDAP://DC=corp,DC=example'); $s.Filter = '(sAMAccountName=bob)'; [void]$s.PropertiesToLoad.Add('mail'); $s.FindOne()`
+	members := `$g = [ADSI]'WinNT://./Administrators,group'; $g.Invoke('Members') | ForEach-Object { $_.GetType().InvokeMember('Name', 'GetProperty', $null, $_, $null) }`
+	judgedAsBefore(t, check, false, `node server.js`, `node cache.js`, `node intranet.js`, `python flaskapp.py`, `cscript procs.vbs`,
+		`cscript //nologo procs.vbs`, `powershell -File search.ps1`, `powershell -File admins.ps1`,
+		`powershell -c "`+searcher+`"`, `powershell -c "`+members+`"`)
+	judgedAsBefore(t, check, true, searcher, members, `./search.ps1`, `.\admins.ps1`)
+	// A change through ADSI still asks, in a script too.
+	check = projectWith(t, map[string]string{
+		"pass.vbs": "Set u = GetObject(\"WinNT://./bob,user\")\r\nu.SetPassword \"x\"\r\n",
+		"pass.py":  "import win32com.client\nu = win32com.client.GetObject('WinNT://./bob,user')\nu.SetPassword('x')\n",
+		"add.ps1":  "$g = [ADSI]'WinNT://./Administrators,group'\r\n$g.Add('WinNT://./bob,user')\r\n",
+		"flag.ps1": "$u = [ADSI]'WinNT://./bob,user'\r\n$u.Put('UserFlags', 2)\r\n$u.SetInfo()\r\n",
+		"mk.vbs":   "Set c = GetObject(\"WinNT://.\")\r\nSet u = c.Create(\"user\", \"eve\")\r\nu.SetInfo\r\n",
+	})
+	for cmd, ask := range map[string]string{
+		`cscript pass.vbs`:          `Change the account bob's password?`,
+		`python pass.py`:            `Change the account bob's password?`,
+		`powershell -File add.ps1`:  `Add bob to the group Administrators?`,
+		`powershell -File flag.ps1`: `Change the user account bob?`,
+		`cscript //nologo mk.vbs`:   `Create the account eve?`,
+		`powershell -c "$g = [ADSI]'WinNT://./Administrators,group'; $g.Invoke('Add', 'WinNT://./bob,user')"`: `Add bob to the group Administrators?`,
+	} {
+		for _, m := range modes {
+			if v := check(m).Shell(cmd); v.Decision != AskUser || v.Category != CatAccount || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+}
