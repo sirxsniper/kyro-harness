@@ -155,3 +155,33 @@ func TestVerifyDoesNotRunAPassedCheckAgain(t *testing.T) {
 		t.Fatalf("a check that writes runs each time: %d", count())
 	}
 }
+
+// A check that reads a file outside the project (a test under $KYRO_TMP)
+// is not run again only while that file is as it was too: one changed
+// since runs, and so does one that names a folder there.
+func TestVerifyRunsACheckWhoseFileOutsideChanged(t *testing.T) {
+	env := newEnv(t)
+	run(t, env, WriteFile{}, map[string]any{"file_path": "app.sh", "content": "echo 42\n"})
+	env.Tree = func() string { return "T1" }
+	test := filepath.Join(ScratchDir(env), "t.sh")
+	os.WriteFile(test, []byte("sh app.sh | grep -q 42\n"), 0o644)
+	check := `sh "$KYRO_TMP/t.sh"`
+	if r := run(t, env, Verify{}, map[string]any{"checks": []any{check}}); r.IsError {
+		t.Fatal(r.Content)
+	}
+	if r := run(t, env, Verify{}, map[string]any{"checks": []any{check}}); !strings.Contains(r.Content, "not run again") {
+		t.Fatalf("the same test on the same files: %s", r.Content)
+	}
+	os.WriteFile(test, []byte("sh app.sh | grep -q 43\n"), 0o644)
+	if r := run(t, env, Verify{}, map[string]any{"checks": []any{check}}); !r.IsError || strings.Contains(r.Content, "not run again") {
+		t.Fatalf("the test changed, so it runs and fails: %s", r.Content)
+	}
+	os.WriteFile(filepath.Join(ScratchDir(env), "in.sh"), []byte("sh '"+filepath.ToSlash(filepath.Join(env.Root, "app.sh"))+"' | grep -q 42\n"), 0o644)
+	in := `cd "$KYRO_TMP" && sh in.sh`
+	if r := run(t, env, Verify{}, map[string]any{"checks": []any{in}}); r.IsError {
+		t.Fatal(r.Content)
+	}
+	if r := run(t, env, Verify{}, map[string]any{"checks": []any{in}}); strings.Contains(r.Content, "not run again") {
+		t.Fatalf("a check in a folder outside the project runs each time: %s", r.Content)
+	}
+}

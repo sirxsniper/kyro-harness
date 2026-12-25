@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -202,6 +203,44 @@ func ownChecks(env *Env) map[string]bool {
 	return own
 }
 
+// outsideFiles is what a check reads outside the project, as a key that
+// changes with it: each file it names there (under $KYRO_TMP, or by a
+// path out of the project) by its content, or its size and time when
+// large. ok is false when it names a folder there (cd "$KYRO_TMP"), or a
+// file that cannot be read: what it reads is not known, so it runs each
+// time.
+func outsideFiles(env *Env, check string) (key string, ok bool) {
+	tmp := ScratchPath(env.TmpDir)
+	text := strings.NewReplacer("${KYRO_TMP}", tmp, "$KYRO_TMP", tmp).Replace(check)
+	h := sha256.New()
+	for _, w := range strings.Fields(strings.NewReplacer(`"`, " ", `'`, " ", "<", " ", ">", " ", "=", " ").Replace(text)) {
+		if !strings.ContainsAny(w, `/\`) || strings.Contains(w, "://") {
+			continue
+		}
+		p := Resolve(env.Root, w)
+		if rel, err := filepath.Rel(env.Root, p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue // in the project: its files are compared as a whole
+		}
+		fi, err := os.Stat(p)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue // made as it runs, if at all
+		case err != nil || fi.IsDir():
+			return "", false
+		case fi.Size() > 1<<20 || !fi.Mode().IsRegular():
+			fmt.Fprintf(h, "%s %d %d\n", p, fi.Size(), fi.ModTime().UnixNano())
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return "", false
+		}
+		fmt.Fprintf(h, "%s %d\n", p, len(b))
+		h.Write(b)
+	}
+	return hex.EncodeToString(h.Sum(nil)), true
+}
+
 // NothingRan is verify's display when every check passed but none ran what
 // was built: they only look at files or at the code's syntax.
 const NothingRan = "nothing ran what was built"
@@ -366,7 +405,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		if vctx.Err() != nil {
 			break
 		}
-		if i >= always && startTree != "" && env.State.PassedBefore(c, readTree) {
+		if outside, ok := outsideFiles(env, c); ok && i >= always && startTree != "" && env.State.PassedBefore(c, outside, readTree) {
 			passed, given = append(passed, c), append(given, c)
 			fmt.Fprintf(&out, "PASS  %s · passed at the last verify, and no file changed since: not run again\n", checkLine(wfNow, c))
 			continue
@@ -515,7 +554,13 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			Missing: missing, Failed: failed}
 	}
 	if startTree != "" && tree == startTree { // the checks wrote no file
-		env.State.NotePassedGiven(tree, given)
+		passedGiven := map[string]string{}
+		for _, c := range given {
+			if outside, ok := outsideFiles(env, c); ok {
+				passedGiven[c] = outside
+			}
+		}
+		env.State.NotePassedGiven(tree, passedGiven)
 	}
 	screen := env.State.UIChanged() // before the proof forgets the screens it proved
 	ok, needShot := env.State.RecordChecks(true, tree, passedLine(passed))

@@ -481,8 +481,9 @@ type State struct {
 	ranTree string
 	ranAt   time.Time
 	// passedGiven are the checks given to the last verify that passed, by
-	// their command, and passedTree the files as it left them.
-	passedGiven map[string]bool
+	// their command, each with the files it reads outside the project as
+	// it left them (outsideFiles), and passedTree the files as it left them.
+	passedGiven map[string]string
 	passedTree  string
 	// hostRan is when a command last ran on a host, for the proof of a
 	// change made there.
@@ -668,19 +669,22 @@ func (s *State) ChecksRan() (tree string, at time.Time) {
 }
 
 // PassedBefore reports whether check, given to verify, passed at the last
-// verify that passed, and the files are still as it left them; tree reads
-// them, only when the check is one of those.
-func (s *State) PassedBefore(check string, tree func() string) bool {
+// verify that passed, and the files are still as it left them: those it
+// reads outside the project (outside, as outsideFiles gives them) and the
+// project's; tree reads them, only when the check is one of those.
+func (s *State) PassedBefore(check, outside string, tree func() string) bool {
 	s.mu.Lock()
-	was, ok := s.passedTree, s.passedGiven[strings.TrimSpace(check)]
+	was := s.passedTree
+	files, ok := s.passedGiven[strings.TrimSpace(check)]
 	s.mu.Unlock()
-	return ok && was != "" && tree() == was
+	return ok && files == outside && was != "" && tree() == was
 }
 
-// NotePassedGiven records the checks given to a verify that passed, and
-// the files as it left them (tree). Those that passed before on the same
-// files stay passed.
-func (s *State) NotePassedGiven(tree string, checks []string) {
+// NotePassedGiven records the checks given to a verify that passed, each
+// with the files it reads outside the project (outsideFiles), and the
+// files as it left them (tree). Those that passed before on the same files
+// stay passed.
+func (s *State) NotePassedGiven(tree string, checks map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if tree == "" { // the files cannot be compared
@@ -688,11 +692,11 @@ func (s *State) NotePassedGiven(tree string, checks []string) {
 		return
 	}
 	if tree != s.passedTree || s.passedGiven == nil {
-		s.passedGiven = map[string]bool{}
+		s.passedGiven = map[string]string{}
 	}
 	s.passedTree = tree
-	for _, c := range checks {
-		s.passedGiven[strings.TrimSpace(c)] = true
+	for c, outside := range checks {
+		s.passedGiven[strings.TrimSpace(c)] = outside
 	}
 }
 
