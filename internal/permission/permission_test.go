@@ -189,11 +189,13 @@ func TestShellModes(t *testing.T) {
 		{`ls && sudo rm -rf --no-preserve-root /`, d3{Deny, Deny, Deny}},
 	}
 	for _, c := range cases {
+		back := linuxForSudo(c.cmd)
 		for i, m := range modes {
 			if v := checker(m, Rules{}).Shell(c.cmd); v.Decision != c.want[i] {
 				t.Errorf("%q in %v: got %v (%s %q), want %v", c.cmd, m, v.Decision, v.Category, v.Detail, c.want[i])
 			}
 		}
+		back()
 	}
 }
 
@@ -307,10 +309,13 @@ func TestRules(t *testing.T) {
 			"write_file", map[string]any{"file_path": "src/a.go"}, AskUser},
 	}
 	for _, c := range cases {
+		cmd, _ := c.args["command"].(string)
+		back := linuxForSudo(cmd)
 		v := checker(c.mode, c.rules).Tool(c.tool, c.args)
 		if v.Decision != c.want {
 			t.Errorf("%s: got %v (%s %q), want %v", c.name, v.Decision, v.Category, v.Detail, c.want)
 		}
+		back()
 	}
 }
 

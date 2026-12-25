@@ -391,9 +391,11 @@ func TestClassify(t *testing.T) {
 		{`command -v rm`, CatShell},
 	}
 	for _, c := range cases {
+		back := linuxForSudo(c.cmd)
 		if got := lineCategory(c.cmd); got != c.want {
 			t.Errorf("%q: got %s, want %s (findings %+v)", c.cmd, got, c.want, Classify(c.cmd, testRoot, testHome))
 		}
+		back()
 	}
 	t.Logf("%d classification cases", len(cases))
 }

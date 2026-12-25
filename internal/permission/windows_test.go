@@ -1,12 +1,29 @@
 package permission
 
-import "testing"
+import (
+	"regexp"
+	"testing"
+)
 
 func onHost(t *testing.T, os string) {
 	t.Helper()
 	saved := hostOS
 	hostOS = os
 	t.Cleanup(func() { hostOS = saved })
+}
+
+var reSudoWord = regexp.MustCompile(`\bsudo\b`)
+
+// linuxForSudo takes the host as Linux while a line written for Linux's
+// sudo is judged: on Windows every sudo is Windows' own, which runs as an
+// administrator (see TestWindowsSudoRunsAsAnAdministrator). Other lines
+// keep the host's. It returns what puts the host back.
+func linuxForSudo(cmd string) func() {
+	saved := hostOS
+	if reSudoWord.MatchString(cmd) {
+		hostOS = "linux"
+	}
+	return func() { hostOS = saved }
 }
 
 // PowerShell's and cmd's commands and Windows' programs: what destroys the

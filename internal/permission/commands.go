@@ -1496,7 +1496,10 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 	case "sudo":
 		opts, rest := leading(args, "ughpCDrtTU", "--user", "--group", "--host", "--prompt", "--close-from", "--chdir", "--role", "--type", "--command-timeout", "--other-user")
 		inner := skipAssigns(rest)
-		if cl.ps || cl.cmd || hostOS == "windows" && !cl.pe.remote && cl.winSudoRun(opts, inner) {
+		// On Windows sudo is Windows' own (sudo.exe), in Git Bash too, which
+		// has none of its own; cmd's is Windows' wherever it is read. On a
+		// host and on Linux or macOS, PowerShell's sudo is the system's.
+		if cl.cmd || hostOS == "windows" && !cl.pe.remote {
 			return cl.winSudo(opts, inner, cx), true
 		}
 		if optHas(opts, "-e", "--edit") || len(inner) == 0 {
