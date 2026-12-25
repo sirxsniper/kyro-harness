@@ -202,6 +202,29 @@ func ownChecks(env *Env) map[string]bool {
 	return own
 }
 
+// NothingRan is verify's display when every check passed but none ran what
+// was built: they only look at files or at the code's syntax.
+const NothingRan = "nothing ran what was built"
+
+// FileChecksOnly reports whether checks that passed, the project's and a
+// plan's, a workflow's or a goal's, prove nothing of the change, as verify
+// would say if no other check had failed: each only looks at files or at
+// the code's syntax, none is the project's own, and the change is more
+// than trivial (looking at them is all there is to check of the docs).
+// Kyro asks it of a run whose other checks could not run here.
+func FileChecksOnly(env *Env, passed []string) bool {
+	if len(passed) == 0 || !allInspect(passed) || env.State.Trivial() {
+		return false
+	}
+	own := ownChecks(env)
+	for _, c := range passed {
+		if own[strings.TrimSpace(c)] {
+			return false
+		}
+	}
+	return true
+}
+
 func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	// The project's own checks always run; checks the model names come on
 	// top, never instead: a narrow test of its choosing must not pass the
@@ -409,7 +432,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			why = "and this project has no checks of its own that run it"
 		}
 		fmt.Fprintf(&out, "\n"+inspectOnlyNote, strings.Join(passed, "; "), why)
-		return Result{Content: out.String(), Display: "nothing ran what was built", IsError: true, Empty: empty}
+		return Result{Content: out.String(), Display: NothingRan, IsError: true, Empty: empty}
 	}
 	if allOK && len(passed) == 0 && empty > 0 {
 		out.WriteString("\nNo check ran a test, so nothing is verified. Call verify again with checks that run the change: a test you add, the script with sample input and its output compared, the server with a request.")

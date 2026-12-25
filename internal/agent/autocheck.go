@@ -249,9 +249,11 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 		a.cfg.Log.Event("auto_check", map[string]any{"checks": checks, "stopped": true, "ms": time.Since(start).Milliseconds()})
 		return checkStopped, ""
 	}
-	if res.IsError && res.Empty > 0 && res.Failed == 0 {
-		// The tests found nothing to run (pytest's exit 5): no proof, and
-		// no failure to fix either.
+	if res.IsError && res.Failed == 0 && (res.Empty > 0 || res.Display == tools.NothingRan) {
+		// The tests found nothing to run (pytest's exit 5), or the checks
+		// that passed only look at files (a plan's, and none of the
+		// project's own runs what was built): no proof, and no failure to
+		// fix either. The model proves the change itself.
 		a.ui.Event(Event{Kind: EvToolEnd, Tool: "verify", CallID: id, Took: time.Since(start), Summary: summary, Display: res.Display, Auto: true})
 		a.cfg.Log.Event("auto_check", map[string]any{"checks": checks, "empty": res.Empty, "ms": time.Since(start).Milliseconds()})
 		return a.proofOutcome()
@@ -325,6 +327,12 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 		}
 	}
 	if onlyMissing {
+		if tools.FileChecksOnly(env, passed) {
+			// The project's own checks could not run, and those that did
+			// are a plan's that only look at files: nothing ran what was
+			// built, so the model proves the change itself.
+			return a.proofOutcome()
+		}
 		// The checks that ran all passed: that is the verdict.
 		tree := ""
 		if a.env.Tree != nil {

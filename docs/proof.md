@@ -30,7 +30,7 @@ An item of `todo_write`'s list marked completed while files changed since it sta
 
 - The build goes on to the critique only once verify passed after its last change, with the pictures a screen needs; the fix goes on to the final checks only so too, as they only verify and a failure there stops the workflow with nothing fixed.
 - The final checks run: done needs a verify passed in them, after the last change, with no file changed in them.
-- A plan's checks, a workflow's, a goal's criteria and those of a plan built now were written by the model: checks among them that only look at files prove a change of the docs, never one of code. With none of the project's own checks run, verify then needs one that runs what was built.
+- A plan's checks, a workflow's, a goal's criteria and those of a plan built now were written by the model: checks among them that only look at files prove a change of the docs, never one of code. With none of the project's own checks run, verify then needs one that runs what was built. When Kyro runs them itself as the turn ends, that is no failure either: the model is asked to prove the change, as where there are no checks, and so too when the project's own checks could not run here and those are all that ran.
 
 ## Which files draw a screen
 
