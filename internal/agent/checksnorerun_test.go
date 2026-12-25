@@ -25,18 +25,21 @@ func autoRuns(ui *recUI) int {
 }
 
 // Checks that failed on the files as they are now are not run again on
-// every later reply: a question after a failure is answered in one call,
-// and the checks run again once a file changes.
+// every later reply: a claim that they failed before is met once with how
+// to show it, a question after a failure is answered in one call, and the
+// checks run again once a file changes.
 func TestFailedChecksAreNotRunAgainUntilAChange(t *testing.T) {
 	var seen [][]provider.Message
 	srv := fakeQwen(t, []string{
 		call("write_file", map[string]string{"file_path": "a.txt", "content": "x"}),
 		"Wrote a.txt.",
 		"The failing check was already failing on the last commit; I left it.",
+		"Not verified: false fails the same on the last commit.",
 		"4.",
 		call("write_file", map[string]string{"file_path": "b.txt", "content": "y"}),
 		"Wrote b.txt.",
 		"Still the same failure as before.",
+		"Not verified: the same failure as before my change.",
 	}, &seen)
 	defer srv.Close()
 	ui := &recUI{}
@@ -46,8 +49,11 @@ func TestFailedChecksAreNotRunAgainUntilAChange(t *testing.T) {
 	if err := a.Run(context.Background(), "write a.txt"); err != nil {
 		t.Fatal(err)
 	}
-	if len(seen) > 3 || autoRuns(ui) > 2 {
+	if len(seen) != 4 || autoRuns(ui) != 1 {
 		t.Fatalf("turn 1: %d model calls, %d check runs", len(seen), autoRuns(ui))
+	}
+	if again := fmt.Sprint(seen[3][len(seen[3])-1].Content); !strings.Contains(again, "try_checks with the failing command and where head") {
+		t.Fatalf("a claim that it failed before is not taken without proof: %q", again)
 	}
 	note := fmt.Sprint(seen[2][len(seen[2])-1].Content)
 	for _, want := range []string{
@@ -79,7 +85,7 @@ func TestFailedChecksAreNotRunAgainUntilAChange(t *testing.T) {
 	if autoRuns(ui)-runs != 1 {
 		t.Fatalf("after a change the checks run again: %d runs", autoRuns(ui)-runs)
 	}
-	if len(seen)-calls != 3 {
+	if len(seen)-calls != 4 {
 		t.Fatalf("turn 3: %d model calls", len(seen)-calls)
 	}
 }

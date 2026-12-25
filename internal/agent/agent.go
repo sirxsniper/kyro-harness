@@ -332,6 +332,8 @@ type Agent struct {
 	noChecksSaid    bool            // the user was told this folder has no checks to run
 	checksCannotRun bool            // every one of the project's checks needs a command not installed here
 	checksMissing   map[string]bool // checks whose command is not installed here: said once, then left out
+	cannotTree      string          // the files when checks were found unable to run: tried again once they change
+	missingSaid     map[string]bool // checks whose missing command the user was told of
 	checksKnown     atomic.Int64    // when hasChecks last looked (unix ns), and what it found
 	checksFound     atomic.Bool
 	notes           notesWatch      // when the instruction files last changed
@@ -1547,7 +1549,6 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		a.add(msg)
 	}
 	gates := 0
-	shotAsked := false // the model was asked once for a screenshot of a changed screen
 	cuts := 0          // replies in a row cut off: the output limit, a loop, calls that did not finish
 	fulls := 0         // replies in a row that filled the context window
 	pauses := 0        // replies in a row the server paused (pause_turn)
@@ -1558,6 +1559,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	unasked := false   // a question no one could answer (headless) was put this turn
 	toldUnasked := false
 	askedCall := false // a call written as text was asked for again as a tool call
+	// The asks for proof at the end of the turn: for the pictures of a
+	// changed screen (again only after a later change than at the last
+	// ask), for proof where there are no checks, once more for checks left
+	// failing, and to try a change made on a host there.
+	shotAsks, proofAsks := 0, 0
+	var shotAskedAt time.Time
+	failNoted, hostAsked := false, false
 	turnStart := time.Now()
 	deleteAsked := a.sub == "" && reDeleteAsk.MatchString(in.Text) && !strings.HasSuffix(strings.TrimSpace(in.Text), "?")
 	for step := 0; step < a.cfg.MaxSteps; step++ {
@@ -1810,8 +1818,25 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			// the model finishes a change, and a failure goes back to it.
 			// Checks that failed on the files as they are now are not run
 			// again until a file changes: a question after a failure is
-			// answered, not met with the same failure.
-			if a.sub == "" && !readOnly && a.state.Unverified() && !a.state.ChecksFailed() && len(a.bg.RunningAgents()) == 0 && ctx.Err() == nil {
+			// answered, not met with the same failure. With no checks to
+			// run, the model proves the change itself; a reply that says
+			// it is not verified, after one ask, ends the turn.
+			settled := a.sub == "" && !readOnly && len(a.bg.RunningAgents()) == 0 && ctx.Err() == nil
+			if settled {
+				a.catchUntracked(ctx, turnStart) // a background job's changes, an agent's, a hook's
+			}
+			said := notVerifiedSaid(res.Content)
+			_, words := takeNext(res.Content)
+			asking := strings.HasSuffix(strings.TrimSpace(words), "?") // stopped to ask the user: not finished
+			if settled && a.state.Unverified() && a.state.ChecksFailed() && a.state.FailedSince(turnStart) && !failNoted && !said && !a.state.FailedBefore(turnStart) {
+				// Left failing, with no change since and no proof that it
+				// failed before the change: said once more.
+				failNoted = true
+				a.cfg.Log.Event("failing_noted", nil)
+				a.add(provider.Message{Role: "user", Content: failedAgainNote})
+				continue
+			}
+			if settled && a.state.Unverified() && !a.state.ChecksFailed() {
 				a.joinSnap()
 				switch out, note := a.autoCheck(ctx); out {
 				case checkFlowEnded:
@@ -1832,8 +1857,22 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 						a.ui.Event(Event{Kind: EvNotice, Level: "warn", Text: "The project's checks still fail after three tries. Tell Kyro how to go on, or look at the failure above."})
 					}
 				case checkNeedsShot:
-					if !shotAsked {
-						shotAsked = true
+					// Asked again after a later change (a fix of what the
+					// pictures showed), twice a turn at most; never for a
+					// turn whose own changes were trivial.
+					if shotAsks < 2 && (shotAsks == 0 || a.state.LastChange().After(shotAskedAt)) && !(shotAsks > 0 && said) && !asking && !a.state.TrivialSince(turnStart) {
+						shotAsks++
+						shotAskedAt = a.state.LastChange()
+						a.cfg.Log.Event("shot_asked", map[string]any{"missing": a.state.ShotsMissing()})
+						a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: NoticeShotAsked})
+						a.add(provider.Message{Role: "user", Content: note})
+						continue
+					}
+				case checkProveIt:
+					if proofAsks < 2 && !(proofAsks > 0 && said) && !asking && !a.state.TrivialSince(turnStart) {
+						proofAsks++
+						a.cfg.Log.Event("proof_asked", map[string]any{"files": len(a.state.SinceProof())})
+						a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: NoticeProofAsked})
 						a.add(provider.Message{Role: "user", Content: note})
 						continue
 					}
@@ -1851,6 +1890,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 						continue
 					}
 				}
+			}
+			if settled && !hostAsked && !said && !asking && a.state.HostProofDue() {
+				// Kyro's checks run on this machine, not where the change
+				// was made: the model tries it there.
+				hostAsked = true
+				a.add(provider.Message{Role: "user", Content: hostProofNote})
+				continue
 			}
 			if a.sub == "" && !readOnly {
 				if note := a.guideFinish(res.Content); note != "" {
@@ -2438,7 +2484,12 @@ func (a *Agent) endEvent(evidence bool) Event {
 	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), NoChecks: !a.hasChecks(), ChecksFailed: a.state.ChecksFailed(), Suggest: a.suggest}
 	a.suggest = ""
 	if evidence {
+		// Whatever the reply says, the screen shows what proved the work
+		// and what is still to picture.
 		e.Evidence = append([]string(nil), a.state.Evidence...)
+		if e.Unverified {
+			e.Unpictured = a.state.ShotsMissing()
+		}
 	}
 	if a.sub == "" && a.turnSnap != "" && a.cfg.Snap != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

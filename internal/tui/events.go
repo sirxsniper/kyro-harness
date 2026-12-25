@@ -328,6 +328,9 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 			m.addChanges(e.Changed)
 		}
 		changed, evidence, still, calls := e.Changed, strings.Join(e.Evidence, " · "), m.stillWorking(), m.toolCount
+		if len(e.Unpictured) > 0 && status != "" && status != "checked" {
+			evidence = strings.TrimPrefix(evidence+" · not pictured yet: "+strings.Join(e.Unpictured, " and "), " · ")
+		}
 		root := m.o.Root
 		m.cv.lastFoot = plainFoot(status, len(changed), took)
 		// The closing lines are laid out when they are drawn, so they fit
@@ -361,13 +364,20 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 // turnFoot is the turn's line about the checks: status is "checked",
 // "failing", "unchecked", "no checks" or "" (none).
 func turnFoot(status, evidence string, w int) string {
+	// What proved part of the work is shown with a status that is not
+	// checked too: the checks that passed, the pictures taken, what is
+	// still to picture.
+	more := ""
+	if evidence != "" {
+		more = " · " + evidence
+	}
 	switch status {
 	case "no checks":
-		return sDim.Render("Not checked · Kyro has no checks it can run here")
+		return sDim.Render(truncate("Not checked · Kyro has no checks it can run here"+more, w-4))
 	case "failing":
 		return sWarn.Render("! Checks failing") + sDim.Render(" · the project's checks did not pass after the last change")
 	case "unchecked":
-		return sDim.Render("Not checked since the last change")
+		return sDim.Render(truncate("Not checked since the last change"+more, w-4))
 	case "checked":
 		return sOK.Render(glyphOK+" Checked") + sDim.Render(" · "+truncate(evidence, w-20))
 	}

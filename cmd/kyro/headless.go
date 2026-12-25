@@ -194,10 +194,14 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		fmt.Fprintln(os.Stderr, "  ! The answer does not fit the schema: "+strings.Join(ans.wrong, "; "))
 	case ended != nil && ended.(*exitCode).code == 4:
 		fmt.Fprintln(os.Stderr, "  ! Goal not met: "+goalWhy(a.State().GoalSnapshot()))
-	case ended != nil && ended.(*exitCode).code == 2:
+	case ended != nil && ended.(*exitCode).code == 2 && a.State().ChecksFailed():
 		fmt.Fprintln(os.Stderr, "  ! Checks failing: the project's checks did not pass after the last change")
+	case ended != nil && ended.(*exitCode).code == 2:
+		fmt.Fprintln(os.Stderr, "  ! Not verified: nothing proved the work after the last change, and the reply does not say so")
+	case ended == nil && a.State().Unverified() && a.State().Trivial():
+		fmt.Fprintln(os.Stderr, "  · Not checked: a small change (docs, comments or a line or two)")
 	case ended == nil && a.State().Unverified():
-		fmt.Fprintln(os.Stderr, "  · Not checked: this folder has no build or tests to run")
+		fmt.Fprintln(os.Stderr, "  · Not verified: the reply says why")
 	}
 	return ended
 }
@@ -206,8 +210,9 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 // stream-json: exit code 3 when the server refused it for the weekly limit,
 // 5 when the model declined to answer (refusal, already said), 4 when the
 // run worked on a goal (goal) that is not met at its end, 2 when the
-// project's checks fail after the last change, else nil. kyro exits with the
-// code after everything is stopped.
+// project's checks fail after the last change or the work is not verified
+// and the reply does not say so (a trivial change aside), else nil. kyro
+// exits with the code after everything is stopped.
 func runEnd(a *agent.Agent, limit, refusal string, goal bool) error {
 	if w := a.Week(); limit != "" && w != nil && w.State == "closed" {
 		return &exitCode{code: 3, reported: true}
@@ -218,7 +223,8 @@ func runEnd(a *agent.Agent, limit, refusal string, goal bool) error {
 	if g := a.State().GoalSnapshot(); goal && g != nil && g.Status != "met" {
 		return &exitCode{code: 4, reported: true}
 	}
-	if a.State().Unverified() && a.HasChecks() {
+	st := a.State()
+	if st.Unverified() && (st.ChecksFailed() || !st.Trivial() && !agent.SaysNotVerified(lastReply(a, ""))) {
 		return &exitCode{code: 2, reported: true}
 	}
 	return nil
