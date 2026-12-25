@@ -258,9 +258,9 @@ func (p *Pic) screen() string { return fmt.Sprintf("%s@%d@%s", p.Place, p.W, p.S
 // among them (page, width and state) review them all, or, written for
 // those it names by number (#3), those; they count from then on, unless a
 // text names something wrong or missing: then they are no proof, and are
-// given as faulted. It gives the ones it does not review
-// that the agent was not told of yet as missed, and marks them told; those
-// it was told of already are due, which some calls wait for.
+// given as faulted. It gives the ones it does not review that the agent
+// was not told of yet as missed, and marks them told; those it was told of
+// already are due, which some calls wait for.
 func (s *State) ReviewPictures(owner string, texts ...string) (missed, faulted []Pic) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
