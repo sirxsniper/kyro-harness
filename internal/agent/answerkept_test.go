@@ -37,6 +37,10 @@ func TestBlockLast(t *testing.T) {
 		"Checked:\n- verify passed\n\n```\nphp -S x\n```\n\nRun it so.":            "Run it so.\n\nChecked:\n- verify passed\n\n```\nphp -S x\n```",
 		"Done.\n\nChecked:\n- verify passed":                                       "Done.\n\nChecked:\n- verify passed",
 		"All good.":                                                                "All good.",
+		// A heading of its own owns the paragraph under it.
+		"Fixed the typo.\n\n### Checked\n\nI read the line back: it says \"install\".": "Fixed the typo.\n\n### Checked\n\nI read the line back: it says \"install\".",
+		"Wrote add.py.\n\n**Not verified**\n\nPython is not installed here.":           "Wrote add.py.\n\n**Not verified**\n\nPython is not installed here.",
+		"Checked:\n\nI ran it: 3 passed.\n\nRun it with sh app.sh.":                    "Run it with sh app.sh.\n\nChecked:\n\nI ran it: 3 passed.",
 	} {
 		if got := blockLast(in); got != want {
 			t.Errorf("%q:\n%q\nwant\n%q", in, got, want)
@@ -85,7 +89,9 @@ func TestAnswerAfterAProofNoteIsTheReply(t *testing.T) {
 		"44 is right; I leave it.",
 		"44 is right; I leave it as it is.",
 		"Never sent.",
-	}, func(a *Agent, _ string) { a.cfg.Checks, a.env.Checks = []string{"sh app.sh | grep -qx 43"}, []string{"sh app.sh | grep -qx 43"} })
+	}, func(a *Agent, _ string) {
+		a.cfg.Checks, a.env.Checks = []string{"sh app.sh | grep -qx 43"}, []string{"sh app.sh | grep -qx 43"}
+	})
 	if got := a.Answer(); got != "44 is right; I leave it as it is." || !a.state.ChecksFailed() {
 		t.Fatalf("the answer with the checks failing: %q", got)
 	}

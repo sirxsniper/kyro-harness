@@ -152,7 +152,10 @@ func checkedBlock(reply string) (lines []string, at, end int) {
 	if at < 0 {
 		return lines, -1, len(lines)
 	}
+	// A line that is the block's start alone ("### Checked", "**Not
+	// verified**") heads the paragraph under it.
 	gap, fence := false, ""
+	heads := strings.Trim(lines[at][len(reChecked.FindString(lines[at])):], " \t*_") == ""
 	for i := at + 1; i < len(lines); i++ {
 		l := lines[i]
 		t := strings.TrimSpace(l)
@@ -162,9 +165,11 @@ func checkedBlock(reply string) (lines []string, at, end int) {
 				fence = ""
 			}
 		case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
-			fence = t[:3]
+			fence, heads = t[:3], false
 		case t == "":
 			gap = true
+		case heads:
+			heads, gap = false, false
 		case reBlockLine.MatchString(l), strings.HasPrefix(t, "|"):
 		case gap:
 			return lines, at, i // a paragraph after the block
