@@ -655,7 +655,9 @@ func (c *Checker) judgeOthers(fs []Finding) {
 			continue
 		}
 		f.kinds = f.kinds.add(CatStop)
-		if rank(f.Category) < rank(CatOtherStop) {
+		// What it stops is the question, also of a stop run as another
+		// user (gsudo taskkill): it says what to leave alone.
+		if rank(f.Category) < rank(CatOtherStop) || f.Category == CatRunAs {
 			f.Category, f.Reason, f.ask, f.noOne = CatOtherStop, reasonOtherStop, stopAsk(others), stopRefusal(others)
 		}
 	}

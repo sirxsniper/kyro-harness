@@ -125,3 +125,33 @@ func TestStartJudgesWhatItStarts(t *testing.T) {
 		}
 	}
 }
+
+// gsudo, sudo for Windows, runs its command as an administrator, or as
+// SYSTEM, TrustedInstaller or another user: asked in every mode, and the
+// command is judged too, so a stop of another program in it asks what it
+// stops.
+func TestGsudoRunsAsAnAdministrator(t *testing.T) {
+	onHost(t, "windows")
+	for cmd, ask := range map[string]string{
+		`gsudo npm install -g pnpm`:               `Run "npm install -g pnpm" as an administrator?`,
+		`gsudo -s taskkill /PID 4100 /F`:          `Run "taskkill /PID 4100 /F" as SYSTEM?`,
+		`gsudo --system cmd`:                      `Run "cmd" as SYSTEM?`,
+		`gsudo --ti`:                              `Run a shell as TrustedInstaller?`,
+		`gsudo -u bob notepad`:                    `Run "notepad" as bob?`,
+		`gsudo -n -w --chdir C:/x whoami`:         `Run "whoami" as an administrator?`,
+		`gsudo taskkill /PID 812 /F`:              "Stop ssh.exe (PID 812), which Kyro did not start? It belongs to another program.",
+		`gsudo -d -s cmd /c taskkill /IM ssh.exe`: "Stop ssh.exe (PID 812), which Kyro did not start? It belongs to another program.",
+	} {
+		for _, m := range modes {
+			if v := procsChecker(m, fakeTable).Shell(cmd); v.Decision != AskUser || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+	if v := procsChecker(Full, fakeTable).Shell(`gsudo -i Medium npm test`); v.Decision != Allow {
+		t.Errorf("gsudo -i Medium keeps the user's rights: %+v", v)
+	}
+	if v := procsChecker(Full, fakeTable).Shell(`gsudo status`); v.Decision != Allow || v.Category != CatShell {
+		t.Errorf("gsudo status: %+v", v)
+	}
+}

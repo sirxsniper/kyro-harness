@@ -308,7 +308,7 @@ var modelledNames = set(
 	"defaults", "sysctl", "security", "printenv", "set", "kill", "pkill", "killall", "xkill", "skill", "fuser",
 	"shutdown", "reboot", "halt", "poweroff", "init", "telinit", "systemctl", "service", "launchctl", "pm2",
 	"supervisorctl", "tmux", "screen", "psql", "mysql", "mariadb", "sqlite3", "sqlite", "duckdb", "redis-cli",
-	"mongosh", "mongo", "sudo", "doas", "pkexec", "run0", "su", "runuser", "env", "nice", "nohup", "time", "timeout",
+	"mongosh", "mongo", "sudo", "gsudo", "doas", "pkexec", "run0", "su", "runuser", "env", "nice", "nohup", "time", "timeout",
 	"stdbuf", "ionice", "command", "builtin", "busybox", "setsid", "chronic", "unbuffer", "exec", "caffeinate",
 	"xargs", "export", "declare", "typeset", "local", "readonly", "unset", "read", "mapfile", "readarray", "alias",
 	"ed", "red", "ex", "vi", "vim", "nvim", "view", "rvim", "vimdiff", "split", "gsplit", "csplit", "gcsplit", "awk",

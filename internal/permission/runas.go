@@ -336,3 +336,60 @@ func (cl *classifier) psexec(raws []string, cx *cmdCtx) (result, bool) {
 	}
 	return result{cat: CatRunAs, runAs: []runAs{{what: quotedCmd(strings.Join(prog, " "), "a program"), who: who}}}, true
 }
+
+// gsudo judges gsudo, sudo for Windows: the command after its options runs
+// as an administrator, or as SYSTEM (-s), TrustedInstaller (--ti) or the
+// user -u names, and is judged too, as sudo's is; with none it opens a
+// shell so. An integrity below High (-i Medium) keeps the user's own
+// rights. Its own commands (status, config, cache) only show or set gsudo
+// up.
+func (cl *classifier) gsudo(args []arg, cx *cmdCtx) result {
+	opts, rest := leading(args, "iu", "--integrity", "--user", "--chdir")
+	if len(rest) > 0 && rest[0].known {
+		switch strings.ToLower(rest[0].val) {
+		case "status":
+			return result{cat: CatShell}
+		case "config", "cache":
+			return result{cat: CatSystem}
+		}
+	}
+	if len(rest) == 0 && optHas(opts, "-k", "-h", "--help", "--version") {
+		return result{cat: CatShell}
+	}
+	who := "an administrator"
+	for _, v := range optVals(opts, "-i", "--integrity") {
+		switch strings.ToLower(v.val) {
+		case "untrusted", "low", "medium", "mediumplus":
+			who = ""
+		case "system":
+			who = "SYSTEM"
+		}
+	}
+	if optHas(opts, "-s", "--system") {
+		who = "SYSTEM"
+	}
+	if optHas(opts, "--ti") {
+		who = "TrustedInstaller"
+	}
+	for _, u := range optVals(opts, "-u", "--user") {
+		who = "another user"
+		if u.known {
+			who = u.val
+		}
+	}
+	for _, d := range optVals(opts, "--chdir") {
+		cx = cl.inFolder(cx, d)
+	}
+	r := result{cat: CatShell, secrets: true}
+	if len(rest) > 0 {
+		ir := cl.command(rest, cx)
+		r.eff, r.argv = ir.eff, ir.argv
+		r.merge(ir)
+	}
+	if who == "" {
+		return r
+	}
+	r.meet(CatRunAs)
+	r.runAs = append([]runAs{{what: quotedCmd(strings.Join(cl.rawArgs(rest), " "), "a shell"), who: who}}, r.runAs...)
+	return r
+}

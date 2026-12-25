@@ -1474,6 +1474,8 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 		r := result{cat: CatSystem, eff: ir.eff, secrets: true, argv: ir.argv}
 		r.merge(ir)
 		return r, true
+	case "gsudo":
+		return cl.gsudo(args, cx), true
 	case "doas", "pkexec", "run0":
 		opts, rest := leading(args, "uCgD", "--user", "--group", "--chdir", "--setenv", "--unit", "--description", "--slice", "--property", "--nice", "--machine")
 		inner := skipAssigns(rest)
