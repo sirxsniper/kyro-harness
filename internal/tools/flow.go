@@ -571,8 +571,12 @@ func planTitle(plan, file string) string {
 // change and only the screenshot of a changed screen is missing.
 const shotNeeded = "the checks passed, but a changed file draws a screen: take its screenshots (screenshot tool), then advance"
 
-// shotGate is shotNeeded with the pictures still to take.
+// shotGate is shotNeeded with the pictures still to take, or, with every
+// one taken, the list still to write of them.
 func shotGate(s *State) string {
+	if len(s.ShotsMissing()) == 0 {
+		return "the checks passed and the changed screen is pictured. " + s.PicturesOwed() + ", then advance"
+	}
 	return shotNeeded + ". " + s.PicturesOwed()
 }
 
