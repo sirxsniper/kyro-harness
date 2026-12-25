@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -19,7 +21,10 @@ import (
 // project keeps its own data, never a check's entries nor the empty list a
 // check reset it to. The checks themselves see what each other wrote as
 // they run. A data file is one the program keeps as it runs (dataFiles):
-// of a kind that holds data and named by the project's own code.
+// of a kind that holds data and named by the project's own code. What a
+// check makes by running the project's program itself (the report a
+// script writes, a converter's output) is what the program makes, and
+// stays (testData).
 
 // keptExts are the data files put back: text a program writes whole. A
 // database (.db, .sqlite) a running server may hold open, and a log, are
@@ -107,11 +112,15 @@ func keptFiles(root string) (rels []string, whole bool) {
 	return rels, whole
 }
 
-// putBack puts the project's data files the checks changed, made or
-// deleted back as they were before them, and returns those it put back,
-// in order. Only the project's data is put back (projectData); any other
-// file stays as the checks left it.
-func (k *dataKept) putBack(env *Env) []string {
+// putBack puts the project's data files that checks changed, made or
+// deleted as test data (testData) back as they were before them, and
+// returns those it put back, in order. Only the project's data is put back
+// (projectData); any other file stays as the checks left it.
+func (k *dataKept) putBack(env *Env, checks []string) []string {
+	names, served := testData(env, checks)
+	if len(names) == 0 && !served {
+		return nil
+	}
 	now, _ := keptFiles(k.root)
 	var changed []string
 	for _, rel := range now {
@@ -142,7 +151,7 @@ func (k *dataKept) putBack(env *Env) []string {
 	data := env.State.projectData(k.root, changed)
 	var back []string
 	for _, rel := range changed {
-		if !data[rel] {
+		if !data[rel] || !served && !names[path.Base(rel)] {
 			continue
 		}
 		p := filepath.Join(k.root, filepath.FromSlash(rel))
@@ -160,6 +169,56 @@ func (k *dataKept) putBack(env *Env) []string {
 		}
 	}
 	return back
+}
+
+// testData is what of the project's data checks write as test data: the
+// files they write or remove by name (printf '[]' > votes.json, cp
+// seed.json votes.json, rm votes.json), in their own words or in the
+// script of a shell's -c, by name (names); and all of it when one sends a
+// request to a server on this computer (served), whose program saves what
+// it is sent.
+func testData(env *Env, checks []string) (names map[string]bool, served bool) {
+	names = map[string]bool{}
+	for _, c := range checks {
+		for _, script := range append([]string{c}, shellScripts(c)...) {
+			maps.Copy(names, writtenNames(script))
+			maps.Copy(names, removedNames(script))
+			served = served || localRequest(env, script)
+		}
+	}
+	return names, served
+}
+
+// reShellScript is the script a shell is given to run: sh -c '…'.
+var reShellScript = regexp.MustCompile(`\b(?:sh|bash|dash|zsh)(?:\.exe)?\s+-c\s+(?:'([^']*)'|"([^"]*)")`)
+
+// shellScripts are the scripts a command gives a shell to run with -c.
+func shellScripts(command string) []string {
+	var out []string
+	for _, m := range reShellScript.FindAllStringSubmatch(command, -1) {
+		out = append(out, m[1]+m[2])
+	}
+	return out
+}
+
+// removers are programs that delete the files they are given.
+var removers = map[string]bool{"rm": true, "del": true, "erase": true, "unlink": true, "remove-item": true, "ri": true}
+
+// removedNames are the names of the files a command deletes by name.
+func removedNames(command string) map[string]bool {
+	out := map[string]bool{}
+	for _, part := range reCommandSplit.Split(command, -1) {
+		words := strings.Fields(part)
+		if len(words) == 0 || !removers[programName(words[0])] {
+			continue
+		}
+		for _, w := range words[1:] {
+			if w = strings.Trim(w, `"'`); w != "" && !strings.HasPrefix(w, "-") {
+				out[path.Base(strings.ReplaceAll(w, `\`, "/"))] = true
+			}
+		}
+	}
+	return out
 }
 
 // putBackNote says which data files were put back ("" for none).

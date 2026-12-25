@@ -405,12 +405,13 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	// those checks write there is put back after them. The project's own
 	// (its build, its tests) come first, and what they write stays.
 	var kept *dataKept
+	keptFrom := 0 // the first check run on the data kept
 	for i, c := range checks {
 		if vctx.Err() != nil {
 			break
 		}
 		if kept == nil && !own[strings.TrimSpace(c)] {
-			kept = keepData(env.Root)
+			kept, keptFrom = keepData(env.Root), i
 		}
 		if i >= always && startTree != "" {
 			if outside, ok := outsideFiles(env, c); ok && env.State.PassedBefore(c, outside, readTree) {
@@ -506,7 +507,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		fmt.Fprintf(&out, "PASS  %s  %s%s%s\n", checkLine(wfNow, c), took, passTail(env, buf.String()), mark)
 	}
 	if kept != nil {
-		out.WriteString(putBackNote(kept.putBack(env)))
+		out.WriteString(putBackNote(kept.putBack(env, checks[keptFrom:])))
 	}
 	out.WriteString(fixedPortNote(env, checks[always:]))
 	if nulBefore != nil {

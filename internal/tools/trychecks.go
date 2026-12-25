@@ -154,7 +154,7 @@ func (TryChecks) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	}
 	note := fixedPortNote(env, checks)
 	if kept != nil {
-		note = putBackNote(kept.putBack(env)) + note
+		note = putBackNote(kept.putBack(env, checks)) + note
 	}
 	out.WriteString(withGap(note))
 	// A failing check found in a workflow's review goes on its confirmed

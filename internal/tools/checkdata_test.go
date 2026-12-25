@@ -1,8 +1,10 @@
 package tools
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -94,5 +96,51 @@ func TestTryChecksPutBackTheProjectsData(t *testing.T) {
 	r := run(t, env, TryChecks{}, map[string]any{"checks": []any{`sh -c 'printf "[]" > messages.json'`}})
 	if r.IsError || projectFile(env, "messages.json") != `[{"name":"Ada"}]`+"\n" || !strings.Contains(r.Content, "put back as it was before them: messages.json.") {
 		t.Fatalf("try_checks in the project: %+v", r)
+	}
+}
+
+// What a check makes by running the project's own program (a report a
+// script writes) is the program's output, not test data: it stays as the
+// fixed program wrote it, whether it was there before verify or not.
+func TestVerifyKeepsWhatTheProgramWrites(t *testing.T) {
+	env := newEnv(t)
+	run(t, env, WriteFile{}, map[string]any{"file_path": "gen.sh", "content": "printf '[1]' > report.json\n"})
+	if r := run(t, env, RunShell{}, map[string]any{"command": "sh gen.sh"}); r.IsError {
+		t.Fatalf("gen.sh: %+v", r)
+	}
+	run(t, env, WriteFile{}, map[string]any{"file_path": "gen.sh", "content": "printf '[2]' > report.json\n"})
+	r := run(t, env, Verify{}, map[string]any{"checks": []any{"sh gen.sh && grep -q 2 report.json"}})
+	if r.IsError || strings.Contains(r.Content, "put back") || projectFile(env, "report.json") != "[2]" {
+		t.Fatalf("the fixed output: %q, %+v", projectFile(env, "report.json"), r)
+	}
+	os.Remove(filepath.Join(env.Root, "report.json"))
+	run(t, env, WriteFile{}, map[string]any{"file_path": "gen.sh", "content": "printf '[3]' > report.json\n"})
+	if r = run(t, env, Verify{}, map[string]any{"checks": []any{"sh gen.sh && grep -q 3 report.json"}}); r.IsError || projectFile(env, "report.json") != "[3]" {
+		t.Fatalf("an output verify made first: %q, %+v", projectFile(env, "report.json"), r)
+	}
+}
+
+// Test data is what checks write or remove by name, also in a shell's -c
+// script, and all of it once a check sends a request to a local server;
+// running the project's own program writes none.
+func TestTestDataOfChecks(t *testing.T) {
+	env := newEnv(t)
+	for check, want := range map[string]string{
+		`printf '[]' > votes.json`:                         "votes.json",
+		`sh -c 'rm -f data/votes.json && sh app.sh'`:       "votes.json",
+		`cp seed.json messages.json; sh app.sh`:            "messages.json",
+		`curl -fsS -d a=1 localhost:8123/vote`:             "served",
+		`sh -c 'curl -fsS -X POST http://127.0.0.1:8123/'`: "served",
+		`sh gen.sh && grep -q 2 report.json`:               "",
+		`python convert.py in.csv`:                         "",
+	} {
+		names, served := testData(env, []string{check})
+		got := strings.Join(slices.Sorted(maps.Keys(names)), ",")
+		if served {
+			got = "served"
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", check, got, want)
+		}
 	}
 }
