@@ -471,6 +471,41 @@ func (cl *classifier) account(base string, args []arg) (result, bool) {
 			return result{}, false
 		}
 		return r(actUser(last(pos)))
+	case "smbpasswd":
+		// Samba's accounts: -a adds one, -x removes it, -e and -d turn it
+		// on and off.
+		pos, opts := positionals(args, "rRUcDw")
+		name := last(pos)
+		switch {
+		case optHas(opts, "-a"):
+			return r(actCreate(name))
+		case optHas(opts, "-x"):
+			return r(actDelete(name))
+		case optHas(opts, "-e"):
+			return r(actOn(name))
+		case optHas(opts, "-d"):
+			return r(actOff(name))
+		}
+	case "homectl":
+		// systemd's home areas: create, remove and passwd change an account.
+		pos, _ := positionals(args, "")
+		for i, a := range pos {
+			if !a.known {
+				continue
+			}
+			name := ""
+			if i+1 < len(pos) {
+				name = last(pos[i+1 : i+2])
+			}
+			switch a.val {
+			case "create":
+				return r(actCreate(name))
+			case "remove":
+				return r(actDelete(name))
+			case "passwd":
+				return r(actPassword(name))
+			}
+		}
 	case "dscl":
 		return dsclAccount(known(args))
 	case "sysadminctl":
@@ -545,7 +580,20 @@ func (cl *classifier) account(base string, args []arg) (result, bool) {
 var dsclWrites = set("-create", "-createpl", "-createpli", "-append", "-merge", "-delete", "-deletepl", "-deletepli",
 	"-change", "-changei", "-passwd", "-mcxset", "-mcxdelete", "-mcxedit", "-mcximport")
 
+// dsclAccount judges dscl: its command after the data source, with or
+// without its dash (dscl . passwd, dscl . -passwd).
 func dsclAccount(vs []string) (result, bool) {
+	i := 0
+	for i < len(vs) && strings.HasPrefix(vs[i], "-") {
+		switch vs[i] {
+		case "-u", "-P", "-f":
+			i++
+		}
+		i++
+	}
+	if i+1 < len(vs) && !strings.HasPrefix(vs[i+1], "-") && dsclWrites["-"+strings.ToLower(vs[i+1])] {
+		vs = append(append(append([]string(nil), vs[:i+1]...), "-"+vs[i+1]), vs[i+2:]...)
+	}
 	for i, v := range vs {
 		verb := strings.ToLower(v)
 		if !dsclWrites[verb] {

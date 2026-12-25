@@ -172,3 +172,40 @@ func accountReadsAreNotChanges(t *testing.T) {
 		}
 	}
 }
+
+// dscl's commands are its own with or without their dash, and Samba's
+// smbpasswd and systemd's homectl change accounts too: each is asked with
+// what it does. What only shows them is left as before.
+func TestMoreAccountTools(t *testing.T) {
+	onHost(t, "linux")
+	for cmd, ask := range map[string]string{
+		`dscl . passwd /Users/bob test123`:                    `Change the account bob's password?`,
+		`sudo dscl . passwd /Users/bob test123`:               `Change the account bob's password?`,
+		`dscl . create /Users/bob`:                            `Create the account bob?`,
+		`dscl . create /Users/bob UserShell /bin/zsh`:         `Change the user account bob?`,
+		`dscl . append /Groups/admin GroupMembership bob`:     `Add bob to the group admin?`,
+		`dscl . delete /Users/bob`:                            `Delete the account bob?`,
+		`dscl -u admin -P x /Local/Default create /Users/eve`: `Create the account eve?`,
+		`smbpasswd -a bob`:                                    `Create the account bob?`,
+		`sudo smbpasswd -x bob`:                               `Delete the account bob?`,
+		`smbpasswd -e bob`:                                    `Turn on the account bob?`,
+		`smbpasswd -d bob`:                                    `Turn off the account bob?`,
+		`homectl passwd bob`:                                  `Change the account bob's password?`,
+		`homectl create bob --real-name=Bob`:                  `Create the account bob?`,
+		`homectl remove bob`:                                  `Delete the account bob?`,
+	} {
+		for _, m := range modes {
+			if v := checker(m, Rules{}).Shell(cmd); v.Decision != AskUser || v.Category != CatAccount || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+	for _, cmd := range []string{`dscl . read /Users/bob`, `dscl . list /Users`, `dscl . -read /Users/bob`, `homectl list`,
+		`homectl inspect bob`, `smbpasswd -h`} {
+		for _, m := range modes {
+			if v := checker(m, Rules{}).Shell(cmd); v.Category == CatAccount || v.Ask != "" {
+				t.Errorf("%q in %v: %+v", cmd, m, v)
+			}
+		}
+	}
+}
