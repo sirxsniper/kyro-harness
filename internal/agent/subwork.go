@@ -42,7 +42,7 @@ func (a *Agent) noteRefused(name string, args map[string]any, result string) {
 	case "write_file", "edit":
 		a.noteWrite(args, false, result)
 	case "run_shell_command":
-		if c := strings.TrimSpace(fmt.Sprint(args["command"])); c != "" && args["command"] != nil {
+		if c, _ := args["command"].(string); strings.TrimSpace(c) != "" {
 			a.did.mu.Lock()
 			a.did.cmds = append(a.did.cmds, fmt.Sprintf("`%s` (%s)", firstLine(c, 80), firstSentence(result)))
 			a.did.mu.Unlock()
