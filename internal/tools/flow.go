@@ -112,23 +112,34 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		t := &list[i]
 		p, had := prev[t.Content]
 		if had {
-			t.Started, t.Ended = p.Started, p.Ended
+			t.Started, t.Ended, t.listedAt = p.Started, p.Ended, p.listedAt
 			t.Held = p.Held && t.Status == "in_progress"
 		}
 		if t.Status == "completed" && (!had || p.Status != "completed") && env.Sub == "" {
 			// Ticked now: the work it changed must be proven first. An item
-			// never started is the work since the list was last written.
+			// never started is the work since the list was last written; one
+			// that changed nothing since it started, the work since the list
+			// was last written before it started (done before it was marked
+			// in progress).
 			since := t.Started
-			if since.IsZero() {
+			switch {
+			case since.IsZero():
 				since = s.todosAt
+			case s.lastChange.Before(since) && !t.listedAt.IsZero():
+				since = t.listedAt
 			}
 			if s.unprovenSinceLocked(since) {
 				t.Status, t.Held = "in_progress", true
+				if t.Started.IsZero() {
+					// Held to the same work however often it is ticked
+					// again, until it is proven.
+					t.Started = s.workFromLocked(since)
+				}
 				held = append(held, t.Content)
 			}
 		}
 		if t.Status != "pending" && t.Started.IsZero() {
-			t.Started = now
+			t.Started, t.listedAt = now, s.listedLocked()
 		}
 		if t.Status == "completed" && t.Ended.IsZero() {
 			t.Ended = now
@@ -182,6 +193,31 @@ func (s *State) unprovenSinceLocked(since time.Time) bool {
 		}
 	}
 	return !trivialSet(set)
+}
+
+// workFromLocked is where the work an item is held to began: since, or,
+// with since zero (no list before), the first change not proven yet. The
+// caller holds s.mu.
+func (s *State) workFromLocked(since time.Time) time.Time {
+	if !since.IsZero() {
+		return since
+	}
+	for p := range s.sinceProof {
+		if at := s.changedAt[p]; since.IsZero() || at.Before(since) {
+			since = at
+		}
+	}
+	return since
+}
+
+// listedLocked is where the work of an item that starts now may have
+// begun: when the list was last written, or when the turn began, if that
+// was later or the list was never written. The caller holds s.mu.
+func (s *State) listedLocked() time.Time {
+	if s.todosAt.After(s.turnAt) {
+		return s.todosAt
+	}
+	return s.turnAt
 }
 
 // heldNote tells the model which items Kyro kept in progress, and why:

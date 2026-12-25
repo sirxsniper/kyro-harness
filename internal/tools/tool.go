@@ -332,6 +332,9 @@ type Todo struct {
 	// Held: the model marked it completed, but files changed since it
 	// started and nothing proved them, so Kyro kept it in progress.
 	Held bool `json:"-"`
+	// listedAt is when the list was last written before it started (or
+	// the turn began, if later): its work may have begun then.
+	listedAt time.Time
 }
 
 // Phase names of a workflow, in order: it builds an approved plan, the
@@ -396,6 +399,7 @@ type State struct {
 	mu           sync.Mutex
 	Todos        []Todo
 	todosAt      time.Time // when the task list was last written
+	turnAt       time.Time // when the main agent's turn began (BeginTurn)
 	Workflow     *Workflow
 	read         map[string]stamp
 	unverified   bool
@@ -619,6 +623,7 @@ func (s *State) BeginTurn() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.turn, s.made = nil, nil
+	s.turnAt = s.now()
 }
 
 // ResetProof forgets what passed: the checks changed, so the work must be

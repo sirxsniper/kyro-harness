@@ -93,3 +93,55 @@ func TestTodoHeldNamesThePictures(t *testing.T) {
 		t.Fatalf("pictured, it is ticked: %+v", r)
 	}
 }
+
+// A held item sent as completed again, with nothing proved since, stays
+// held: it is held to the same changes as at the first tick, whether it
+// was started or ticked at once.
+func TestHeldTickSentAgainStaysHeld(t *testing.T) {
+	for _, first := range []string{"pending", "in_progress"} {
+		env := newEnv(t)
+		env.Checks = []string{"true"}
+		run(t, env, TodoWrite{}, todoList("build it="+first))
+		run(t, env, WriteFile{}, map[string]any{"file_path": "app.py", "content": "print('one')\nprint('two')\nprint('three')\n"})
+		for try := 1; try <= 2; try++ {
+			r := run(t, env, TodoWrite{}, todoList("build it=completed"))
+			if list, _ := env.State.Snapshot(); list[0].Status != "in_progress" || !list[0].Held || r.Display != "0 of 1 done · 1 held for proof" {
+				t.Fatalf("%s, tick %d: held while nothing proved it: %+v %+v", first, try, r, list)
+			}
+		}
+		if r := run(t, env, Verify{}, nil); r.IsError {
+			t.Fatal(r.Content)
+		}
+		if r := run(t, env, TodoWrite{}, todoList("build it=completed")); r.Display != "1 of 1 done" {
+			t.Fatalf("%s: proven, it is ticked: %+v", first, r)
+		}
+	}
+}
+
+// An item marked in progress only after its work was done changed nothing
+// since it started: its work is what changed since the list was last
+// written before it started, and it is held to it. Items each with a small
+// change of their own after they started are ticked, as before.
+func TestTodoMarkedInProgressAfterItsWork(t *testing.T) {
+	env := newEnv(t)
+	env.Checks = []string{"true"}
+	run(t, env, TodoWrite{}, todoList("plan it=completed", "build it=pending"))
+	run(t, env, WriteFile{}, map[string]any{"file_path": "app.py", "content": "print('one')\nprint('two')\nprint('three')\n"})
+	run(t, env, TodoWrite{}, todoList("plan it=completed", "build it=in_progress"))
+	r := run(t, env, TodoWrite{}, todoList("plan it=completed", "build it=completed"))
+	if list, _ := env.State.Snapshot(); list[1].Status != "in_progress" || !list[1].Held || r.Display != "1 of 2 done · 1 held for proof" {
+		t.Fatalf("held to the work done before it started: %+v %+v", r, list)
+	}
+
+	env = newEnv(t)
+	env.Checks = []string{"true"}
+	run(t, env, TodoWrite{}, todoList("fix a=in_progress", "fix b=pending"))
+	env.State.MarkChange(filepath.Join(env.Root, "a.go"), Delta{Added: 1, Removed: 1, Sized: true})
+	if r := run(t, env, TodoWrite{}, todoList("fix a=completed", "fix b=in_progress")); r.Display != "1 of 2 done" {
+		t.Fatalf("a one-line fix is ticked: %+v", r)
+	}
+	env.State.MarkChange(filepath.Join(env.Root, "b.go"), Delta{Added: 1, Removed: 1, Sized: true})
+	if r := run(t, env, TodoWrite{}, todoList("fix a=completed", "fix b=completed")); r.Display != "2 of 2 done" {
+		t.Fatalf("each item's own one-line fix is ticked: %+v", r)
+	}
+}
