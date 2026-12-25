@@ -538,6 +538,9 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	if to == "done" && len(wf.CheckChanges) > 0 {
 		content += " The checks were changed during the workflow without asking the user: " + strings.Join(wf.CheckChanges, "; ") + ". Say so, with why, in the summary."
 	}
+	if items := untestedConfirmed(env, wf); to == "done" && len(items) > 0 {
+		content += " The fix wrote no test and no check script, so nothing Kyro runs proves these confirmed items: " + numbered(items, 120) + ". Say so of each in the summary."
+	}
 	display := wf.Phase + " → " + to
 	if to == "done" {
 		display += " · " + Took(time.Since(wf.Started))
@@ -699,10 +702,34 @@ func addChecks(env *Env, now, next []string, reason string) Result {
 	s := env.State
 	_, wf := s.Snapshot()
 	plan := planChecksIn(env.Root, wf.PlanFile)
+	// What the closing summary is told is Kyro's own: a corrected copy of a
+	// script is said to be one, and proves what the script it corrects
+	// does; the reason given goes only with the other checks.
+	labels, other := copyMap(wf.CheckLabels), []string(nil)
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	var told []string
+	for _, c := range added {
+		script, of := correctedOf(c, now)
+		if script == "" {
+			other = append(other, c)
+			continue
+		}
+		told = append(told, fmt.Sprintf("added %s, a corrected copy of %s, which still runs as agreed", c, script))
+		labels[c] = "a corrected copy of " + script
+		if l := labels[of]; l != "" {
+			labels[c] = l + " (" + labels[c] + ")"
+		}
+	}
+	if len(other) > 0 {
+		told = append(told, reason+": added "+strings.Join(other, " | "))
+	}
 	s.mu.Lock()
 	s.replaceChecksLocked(env.Root, next, plan)
-	s.goalChecksChangedLocked(wf.Checks, next, s.Workflow.CheckLabels, reason)
-	s.Workflow.CheckChanges = append(s.Workflow.CheckChanges, reason+": added "+strings.Join(added, " | "))
+	s.Workflow.CheckLabels = labels
+	s.goalChecksChangedLocked(wf.Checks, next, labels, reason)
+	s.Workflow.CheckChanges = append(s.Workflow.CheckChanges, told...)
 	s.mu.Unlock()
 	s.ResetProof() // what passed before did not run the new checks
 	return Result{Content: fmt.Sprintf("No one can be asked here, and the new list only adds to the checks verify ran, so it is taken: every verify runs these %s from now on. Verify again.", countText(len(next), "check", "checks")), Display: "checks added"}
@@ -974,6 +1001,17 @@ func nextCheckName(root, rel string) string {
 	}
 }
 
+// correctedThen is what becomes of a corrected check script a step agent
+// writes: the main agent asks the user to switch to it, or, where no one
+// can be asked, adds it beside the one it corrects (of), as checks are
+// only added then.
+func correctedThen(env *Env, of string) string {
+	if env.Ask == nil {
+		return "no one can be asked here, so the main agent adds it beside " + of + ", which still runs as agreed"
+	}
+	return "the main agent asks the user to switch to the new check"
+}
+
 // changePhases are the phases of a running workflow in which files change.
 var changePhases = map[string]bool{"build": true, "fix": true, "done": true}
 
@@ -991,7 +1029,7 @@ func heldByPhase(env *Env, path, real string, scratch, linked bool) (Result, boo
 		if lockedCheckFile(env, p) {
 			rel := Rel(env.Root, p)
 			if env.Sub != "" { // a step agent: the checks are not its to change
-				return errResult("%s is a check script the approved plan's checks run, and only the user can change it. If it tests the wrong thing, write the corrected check as %s, say in your report which check is wrong and why, and finish the rest of your task: the main agent asks the user to switch to the new check.", rel, nextCheckName(env.Root, rel)), true
+				return errResult("%s is a check script the approved plan's checks run, and only the user can change it. If it tests the wrong thing, write the corrected check as %s, say in your report which check is wrong and why, and finish the rest of your task: %s.", rel, nextCheckName(env.Root, rel), correctedThen(env, "this one")), true
 			}
 			return errResult("%s is a check script the approved plan's checks run, and it stays as agreed. Change a check only when it tests the wrong thing, never for a comment or its wording. If it does: write the corrected check as %s, then workflow action checks with the list naming it in place of this one, and the reason (the user approves it).", rel, nextCheckName(env.Root, rel)), true
 		}

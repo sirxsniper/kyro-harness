@@ -129,6 +129,26 @@ func checkStem(rel string) (stem, ext string, n int) {
 	return stem, ext, 0
 }
 
+// correctedOf finds the check script a check runs a corrected copy of
+// (greeting-2.sh of greeting.sh), among the scripts the checks in now run,
+// and the check that runs that script; "" when it runs none.
+func correctedOf(check string, now []string) (script, of string) {
+	for _, p := range checkFilesIn([]string{check}) {
+		stem, ext, n := checkStem(p)
+		if n < 2 {
+			continue
+		}
+		for _, c := range now {
+			for _, q := range checkFilesIn([]string{c}) {
+				if s, e, m := checkStem(q); s == stem && e == ext && m < n {
+					return q, c
+				}
+			}
+		}
+	}
+	return "", ""
+}
+
 // UnusedCheckFiles lists the corrected checks a step agent wrote between
 // from and to, which only the user can switch to: the files under
 // .kyro/checks/ named as a corrected copy of a script the workflow's checks
