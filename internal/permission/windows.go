@@ -596,8 +596,13 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 		return result{cat: CatShell}, true
 	case base == "clear-eventlog":
 		return result{cat: CatDelete}, true
+	case base == "start" && (!cl.ps || cl.cmd):
+		return cl.cmdStart(args, cx), true
 	case base == "start-process" || base == "saps" || base == "start":
 		pos, named, _ := psArgs(raws, "filepath", "argumentlist", "verb", "workingdirectory", "credential", "redirectstandardoutput", "redirectstandardinput", "redirectstandarderror", "windowstyle")
+		if line := startLine(pos, named); len(line) > 0 && literalWords(line) {
+			cl.psScript(strings.Join(line, " "), cx) // the program it starts, as it runs
+		}
 		if r, ok := startElevated(pos, named); ok {
 			return r, true
 		}
@@ -910,7 +915,7 @@ func (cl *classifier) cmdShell(raws []string, cx *cmdCtx) result {
 			if line == "" {
 				return result{cat: CatShell}
 			}
-			cl.psScript(line, cx)
+			cl.cmdScript(line, cx)
 			return result{cat: CatShell}
 		}
 		if !strings.HasPrefix(r, "/") {
@@ -920,12 +925,83 @@ func (cl *classifier) cmdShell(raws []string, cx *cmdCtx) result {
 	return cl.stdinCode(cx, true)
 }
 
-// psScript judges a PowerShell or cmd script, its names read as theirs.
+// psScript judges a PowerShell script, its names read as PowerShell's.
 func (cl *classifier) psScript(script string, cx *cmdCtx) {
-	saved := cl.ps
-	cl.ps = true
+	saved, savedCmd := cl.ps, cl.cmd
+	cl.ps, cl.cmd = true, false
 	cl.parseIn(script, cx.sc)
-	cl.ps = saved
+	cl.ps, cl.cmd = saved, savedCmd
+}
+
+// cmdScript judges a cmd script (cmd /c), its names read as Windows' and
+// start as cmd's own.
+func (cl *classifier) cmdScript(script string, cx *cmdCtx) {
+	saved, savedCmd := cl.ps, cl.cmd
+	cl.ps, cl.cmd = true, true
+	cl.parseIn(script, cx.sc)
+	cl.ps, cl.cmd = saved, savedCmd
+}
+
+// cmdStart judges cmd's start, which Git Bash's start runs too: the words
+// after its own switches and a title in quotes are the program it starts
+// and that program's words, judged as cmd runs them. None of them is
+// start's own, as with PowerShell's start (Start-Process).
+func (cl *classifier) cmdStart(args []arg, cx *cmdCtx) result {
+	var line []string
+	var last *syntax.Word
+	titled := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a.word != nil && a.word == last {
+			continue
+		}
+		last = a.word
+		raw := cl.rawWord(a)
+		if line == nil {
+			sw := strings.ToLower(strings.Replace(raw, "//", "/", 1))
+			switch {
+			case !titled && (raw == "" || quotedWord(a.word)):
+				titled = true // the window's title
+				continue
+			case sw == "/d" || sw == "/node" || sw == "/affinity" || sw == "/machine":
+				i++
+				continue
+			case startSwitches[sw] || strings.HasPrefix(sw, "/d") && len(sw) > 2:
+				continue
+			}
+		}
+		line = append(line, raw)
+	}
+	if len(line) > 0 {
+		cl.cmdScript(strings.Join(line, " "), cx)
+	}
+	return result{cat: CatShell}
+}
+
+// startSwitches are cmd's start's switches that take no value.
+var startSwitches = set("/b", "/i", "/min", "/max", "/wait", "/separate", "/shared", "/low", "/normal", "/high", "/realtime",
+	"/abovenormal", "/belownormal")
+
+// quotedWord reports a word written in quotes, all of it.
+func quotedWord(w *syntax.Word) bool {
+	if w == nil || len(w.Parts) != 1 {
+		return false
+	}
+	switch w.Parts[0].(type) {
+	case *syntax.DblQuoted, *syntax.SglQuoted:
+		return true
+	}
+	return false
+}
+
+// literalWords reports words written out, each (see literalRaw).
+func literalWords(ws []string) bool {
+	for _, w := range ws {
+		if !literalRaw(w) {
+			return false
+		}
+	}
+	return true
 }
 
 // pwsh judges powershell and pwsh: the text after -Command (or a plain

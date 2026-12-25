@@ -672,7 +672,7 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 
 		case "kill":
 			switch {
-			case cl.ps: // PowerShell's kill is Stop-Process
+			case cl.ps && !cl.cmd: // PowerShell's kill is Stop-Process
 				r.cat, r.stops = CatStop, cl.psStops(cl.rawArgs(args), cx)
 			case !anyArg(args, "-l", "-L", "--list", "-0"):
 				r.cat, r.stops = CatStop, killStops(args, hostOS == "windows")

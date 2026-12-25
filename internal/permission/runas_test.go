@@ -82,3 +82,43 @@ func TestRunAsLeavesTheUsersOwnToTheMode(t *testing.T) {
 		t.Errorf("a task's stop of another program: %+v", v)
 	}
 }
+
+// cmd's start (Git Bash's start runs it) hands every word after the program
+// to that program: -c there is no PowerShell -Credential. PowerShell's
+// start is Start-Process. What either starts is judged as it runs.
+func TestStartJudgesWhatItStarts(t *testing.T) {
+	onHost(t, "windows")
+	for _, cmd := range []string{
+		`start bash -c "npm run dev"`,
+		`start powershell -c "npm run dev"`,
+		`start /b php -S 127.0.0.1:18080 -c php.ini`,
+		`cmd //c start /b php -S 127.0.0.1:18080 -c php.ini`,
+		`start "" /b node server.js`,
+		`start "" http://localhost:18080`,
+	} {
+		for _, m := range []Mode{Auto, Full} {
+			if v := procsChecker(m, fakeTable).Shell(cmd); v.Decision != Allow || v.Category != CatShell {
+				t.Errorf("%q in %v: %+v", cmd, m, v)
+			}
+		}
+	}
+	if v := procsChecker(Full, fakeTable).Shell(`start /b taskkill /PID 4100 /F`); v.Decision != Allow || v.Category != CatStop {
+		t.Errorf("a start of a stop of Kyro's own: %+v", v)
+	}
+	for cmd, ask := range map[string]string{
+		`cmd /c start /b taskkill /PID 812 /F`:                                                      "Stop ssh.exe (PID 812)",
+		`start taskkill //PID 812 //F`:                                                              "Stop ssh.exe (PID 812)",
+		`start "kill" /min taskkill /PID 812 /F`:                                                    "Stop ssh.exe (PID 812)",
+		`cmd /c start /wait cmd /c taskkill /PID 812 /F`:                                            "Stop ssh.exe (PID 812)",
+		`Start-Process taskkill -ArgumentList '/PID 812 /F'`:                                        "Stop ssh.exe (PID 812)",
+		`powershell -c "start taskkill '/PID 812 /F'"`:                                              "Stop ssh.exe (PID 812)",
+		`powershell -c "Start-Process powershell -ArgumentList '-c Start-Process cmd -Verb RunAs'"`: `Run "cmd" as an administrator?`,
+		`powershell -c "start cmd -Verb RunAs"`:                                                     `Run "cmd" as an administrator?`,
+	} {
+		for _, m := range modes {
+			if v := procsChecker(m, fakeTable).Shell(cmd); v.Decision != AskUser || !strings.HasPrefix(v.Ask, ask) {
+				t.Errorf("%q in %v: %v %s %q, want ask %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+}

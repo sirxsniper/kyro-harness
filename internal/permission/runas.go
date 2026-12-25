@@ -171,8 +171,14 @@ func startElevated(pos []string, named map[string][]string) (result, bool) {
 	if who == "" {
 		return result{}, false
 	}
-	cmd := append(append(append([]string(nil), named["filepath"]...), pos...), named["argumentlist"]...)
-	return result{cat: CatRunAs, runAs: []runAs{{what: quotedCmd(strings.Join(cmd, " "), "a program"), who: who}}}, true
+	return result{cat: CatRunAs, runAs: []runAs{{what: quotedCmd(strings.Join(startLine(pos, named), " "), "a program"), who: who}}}, true
+}
+
+// startLine is the command line Start-Process runs: its program (-FilePath
+// or the first word) and that program's words (-ArgumentList, or the words
+// after it).
+func startLine(pos []string, named map[string][]string) []string {
+	return append(append(append([]string(nil), named["filepath"]...), pos...), named["argumentlist"]...)
 }
 
 // reTaskPart finds what a line gives a task besides Register-ScheduledTask
