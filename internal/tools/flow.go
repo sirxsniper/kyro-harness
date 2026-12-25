@@ -856,6 +856,14 @@ func delegated(env *Env) bool {
 	return env.Sub == "" && env.SpawnBackground != nil && env.Agents != nil && env.Agents() > 0
 }
 
+// StepToBuilder reports whether the running workflow's step is one the
+// main agent hands to a builder (its build or fix, with subagents on): what
+// fails in it is the builder's to fix, not the main agent's.
+func StepToBuilder(env *Env) bool {
+	_, wf := env.State.Snapshot()
+	return wf != nil && (wf.Phase == "build" || wf.Phase == "fix") && delegated(env)
+}
+
 // hintFor is what the model is told as a phase begins, for who does it.
 // The decisions a phase puts to the user are asked in every mode.
 func hintFor(env *Env, phase string) string {

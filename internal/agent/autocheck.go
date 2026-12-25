@@ -34,6 +34,28 @@ const (
 // after its change failed; %s is verify's output.
 const checksFailedNote = "[Kyro] Kyro ran the project's checks after your change, and they failed:\n\n%s\n\nIf your change caused this, fix the cause: Kyro runs them again after your next change. If it did not (the failing check fails the same on the last commit: try_checks with that command and where head), leave it unless the user asked you to fix it, and say in your reply that it was already failing."
 
+// builderFixes is how the two notes on failing checks end in a workflow
+// step a builder makes: the main agent changes no files in it, so a
+// failure goes back to the builder.
+const builderFixes = "In this step the builder makes the changes, not you: start the builder again (agent, role builder) with what failed. If it failed before the change (the failing check fails the same on the last commit: try_checks with that command and where head), ask the user (ask_user) whether to fix it in this work."
+
+// checksFailedText is checksFailedNote with verify's output, worded for who
+// fixes what failed.
+func (a *Agent) checksFailedText(out string) string {
+	if a.sub == "" && tools.StepToBuilder(a.env) {
+		return "[Kyro] Kyro ran the project's checks after the change, and they failed:\n\n" + out + "\n\n" + builderFixes
+	}
+	return fmt.Sprintf(checksFailedNote, out)
+}
+
+// failedAgainText is failedAgainNote, worded for who fixes what failed.
+func (a *Agent) failedAgainText() string {
+	if a.sub == "" && tools.StepToBuilder(a.env) {
+		return "[Kyro] The checks still fail on the files as they are, and nothing changed since they failed. " + builderFixes + " If neither can be done, end your reply with \"Not verified:\" and why."
+	}
+	return failedAgainNote
+}
+
 // The notices of an ask for proof and of one for pictures, as the screen
 // shows them and the bench counts them.
 const (
@@ -297,7 +319,7 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 	case failed:
 		// Not run again until a file changes (see turn).
 		a.state.MarkChecksFailed()
-		return checkFailed, fmt.Sprintf(checksFailedNote, res.Content)
+		return checkFailed, a.checksFailedText(res.Content)
 	case a.state.Unverified() && len(a.state.ShotsMissing()) > 0:
 		return checkNeedsShot, shotNote(a.state, a.cfg.Root, true)
 	}

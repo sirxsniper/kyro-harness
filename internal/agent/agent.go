@@ -1885,7 +1885,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				// more.
 				failNoted = true
 				a.cfg.Log.Event("failing_noted", nil)
-				a.add(provider.Message{Role: "user", Content: failedAgainNote})
+				a.add(provider.Message{Role: "user", Content: a.failedAgainText()})
 				continue
 			}
 			if settled && a.state.Unverified() && !a.state.ChecksFailed() {
