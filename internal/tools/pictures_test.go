@@ -136,8 +136,9 @@ func TestStandingAfterTheBatch(t *testing.T) {
 
 // A page of its own (an index page, a page another changed page sends its
 // form or links to, a page pictured already) needs a wide and a narrow
-// picture of all of itself; a style sheet a picture of any page; a part
-// of a page (a template, an include) none of its own.
+// picture of all of itself; a style sheet those of the pages, or of any
+// page where no page changed; a part of a page (a template, an include)
+// none of its own.
 func TestPicturesOfEachChangedPage(t *testing.T) {
 	withBrowser(t, true)
 	root := t.TempDir()
@@ -161,7 +162,7 @@ func TestPicturesOfEachChangedPage(t *testing.T) {
 	of := func(page string) []string {
 		return []string{ShotWideName + " of " + page, ShotNarrowName + " of " + page}
 	}
-	want := slices.Concat(of("admin.php"), of("book.php"), of("index.php"), []string{ShotWideName, ShotNarrowName})
+	want := slices.Concat(of("admin.php"), of("book.php"), of("index.php")) // the style sheet's are theirs
 	if got := s.ShotsMissing(); !slices.Equal(got, want) {
 		t.Fatalf("missing:\n%q\nwant\n%q", got, want)
 	}

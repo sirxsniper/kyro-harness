@@ -18,9 +18,10 @@ import (
 // wrote what it saw in it, seen, wrong and missing. A changed page needs a
 // wide and a narrow picture of the whole page after its last change; a page
 // of its own (an index page, one another changed page links or sends a
-// form to, one pictured already) needs them of itself, at its own address.
-// A picture with something over the page (an open menu, a dialog) shows
-// that state, not the page under it.
+// form to, one pictured already) needs them of itself, at its own address;
+// a style sheet or a script those of the pages, or of any page where no
+// page changed. A picture with something over the page (an open menu, a
+// dialog) shows that state, not the page under it.
 
 // Pic is one picture of the work: what it shows, and whether it counts.
 type Pic struct {
@@ -313,8 +314,8 @@ type shotNeed struct {
 	after  time.Time
 }
 
-// needNames names the pictures still to take as ShotsMissing does. The
-// caller holds s.mu.
+// needNames names the pictures still to take as ShotsMissing does, each
+// once. The caller holds s.mu.
 func (s *State) needNames(list []shotNeed) []string {
 	var out []string
 	for _, n := range list {
@@ -328,7 +329,9 @@ func (s *State) needNames(list []shotNeed) []string {
 		if n.page != "" {
 			name += " of " + s.pageName(n.page)
 		}
-		out = append(out, name)
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
 	}
 	return out
 }
@@ -357,8 +360,9 @@ func (s *State) inRoot(root string) {
 // own needs its own wide and narrow picture after its last change and
 // after that of every file that is not a page of its own (styles, scripts,
 // the server's code); any other file that draws a page needs a wide and a
-// narrow one of any page after that, and a window a picture of the window
-// after the last change. The caller holds s.mu.
+// narrow one of any page after that, where no page of its own does, and a
+// window a picture of the window after the last change. The caller holds
+// s.mu.
 func (s *State) needs(here bool) []shotNeed {
 	own := s.ownPages()
 	anyPage, window := false, false
@@ -387,7 +391,7 @@ func (s *State) needs(here bool) []shotNeed {
 			alone := len(pages) == 1
 			out = append(out, shotNeed{page: p, alone: alone, wide: true, after: after}, shotNeed{page: p, alone: alone, after: after})
 		}
-		if anyPage {
+		if anyPage && len(pages) == 0 {
 			out = append(out, shotNeed{wide: true, after: other}, shotNeed{after: other})
 		}
 	}
