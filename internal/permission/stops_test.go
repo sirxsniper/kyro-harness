@@ -301,3 +301,25 @@ func TestPowerShellKillIsStopProcess(t *testing.T) {
 		t.Errorf("Git Bash's kill takes its own PIDs: %+v", v)
 	}
 }
+
+// A program named by its Windows path, with \ between its folders, is the
+// program it names, in Git Bash and in cmd or PowerShell.
+func TestWindowsPathNamesTheProgram(t *testing.T) {
+	onHost(t, "windows")
+	for cmd, ask := range map[string]string{
+		`"C:\Windows\System32\taskkill.exe" //PID 812 //F`:                                         "Stop ssh.exe (PID 812)",
+		`C:\\Windows\\System32\\taskkill.exe //PID 812 //F`:                                        "Stop ssh.exe (PID 812)",
+		`cmd /c "C:\Windows\System32\taskkill.exe /PID 812 /F"`:                                    "Stop ssh.exe (PID 812)",
+		`powershell -c "C:\Windows\System32\taskkill.exe /PID 812 /F"`:                             "Stop ssh.exe (PID 812)",
+		`"C:\Windows\System32\schtasks.exe" /Create /TN k /TR x.exe /SC ONCE /ST 23:59 /RU SYSTEM`: `Run "x.exe" as SYSTEM, from a scheduled task?`,
+	} {
+		for _, m := range modes {
+			if v := procsChecker(m, fakeTable).Shell(cmd); v.Decision != AskUser || !strings.HasPrefix(v.Ask, ask) {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+	if v := procsChecker(Full, fakeTable).Shell(`"C:\Windows\System32\taskkill.exe" //PID 4100 //F`); v.Decision != Allow || v.Category != CatStop {
+		t.Errorf("a stop of Kyro's own: %+v", v)
+	}
+}

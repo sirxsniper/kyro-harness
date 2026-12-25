@@ -2829,7 +2829,11 @@ func (cl *classifier) quotedMktemp(w *syntax.Word) bool {
 }
 
 // baseName is the command name used for matching: the last path element,
-// lower-cased (macOS file systems ignore case).
+// after a / or, on Windows, a \, lower-cased (macOS file systems ignore
+// case).
 func baseName(name string) string {
+	if hostOS == "windows" {
+		name = strings.ReplaceAll(name, `\`, "/") // C:\Windows\System32\taskkill.exe
+	}
 	return strings.ToLower(path.Base(name))
 }

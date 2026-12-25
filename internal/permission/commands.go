@@ -364,7 +364,15 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 	if hasGlob(name) && name != "[" && name != "[[" {
 		return result{cat: CatUnclear, eff: a0.word, argv: av}
 	}
-	base := programName(strings.TrimSuffix(strings.TrimSuffix(baseName(name), ".exe"), ".com"))
+	prog := name
+	if cl.ps && a0.word != nil {
+		// In PowerShell and cmd \ escapes nothing: it parts the folders of
+		// the program's path (C:\Windows\System32\taskkill.exe).
+		if raw := cl.rawWord(a0); strings.Contains(raw, `\`) {
+			prog = strings.ReplaceAll(raw, `\`, "/")
+		}
+	}
+	base := programName(strings.TrimSuffix(strings.TrimSuffix(baseName(prog), ".exe"), ".com"))
 	args := av[1:]
 	if w, ok := cl.wrapper(base, args, cx); ok {
 		if w.eff == nil {
