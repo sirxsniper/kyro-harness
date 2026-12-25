@@ -54,7 +54,7 @@ A rule is a tool, or a tool with what it may do in brackets. `*` stands for anyt
 | `Kind(edit project)`, `Kind(web)` | Every edit in the project; every web search and page. Only for `--allow`. |
 | `@me@box run_shell_command(uptime)` | The same on the host of `--host me@box`. With `--host`, `--allow` rules for files and commands need it. |
 
-`--deny` always wins over `--allow`, and the `permissions.deny` and `permissions.ask` rules of your settings win over `--allow` too. No rule lets through a change to Kyro's own files, a look at its sign-ins, or a disaster. A rule that would match nothing, such as `Bash(ls)`, is refused with the right name, so a mistyped `--deny` never passes in silence.
+`--deny` always wins over `--allow`, and the `permissions.deny` and `permissions.ask` rules of your settings win over `--allow` too. No rule lets through a change to Kyro's own files, a look at its sign-ins, a stop of a program Kyro did not start, a run as another user, or a disaster. A rule that would match nothing, such as `Bash(ls)`, is refused with the right name, so a mistyped `--deny` never passes in silence.
 
 A `kyro` the model itself starts with `--allow`, `--mcp`, `--trust` or Bypass is asked about in Auto, so a run cannot give itself more than you did.
 
