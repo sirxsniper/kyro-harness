@@ -31,7 +31,7 @@ func TestPicturesReviewedInTheTurn(t *testing.T) {
 	withScreens(t)
 	var seen [][]provider.Message
 	page := "<!doctype html>\n<h1>Shop</h1>\n<p>Open daily.</p>\n"
-	review := "1280: seen: the name and hours; wrong: none; missing: none\n390: seen: the name, stacked; wrong: a gap above the button; missing: none\n\nChecked: both pictures, #1 and #2."
+	review := "1280: seen: the name and hours; wrong: none; missing: none\n390: seen: the name, stacked; wrong: none; missing: none\n\nChecked: both pictures, #1 and #2."
 	srv := fakeQwen(t, []string{
 		call("write_file", map[string]string{"file_path": "index.html", "content": page}),
 		call("run_shell_command", map[string]string{"command": "cp pics/wide.png s1.png && cp pics/phone.png s2.png"}),
@@ -73,6 +73,36 @@ func TestPicturesReviewedInTheTurn(t *testing.T) {
 	}
 	if got := strings.Join(end.Pictures, " | "); len(end.Pictures) != 2 || !strings.Contains(got, " s1.png 1280×800") || !strings.Contains(got, " s2.png 390×844") || end.Unverified {
 		t.Fatalf("the turn's end lists the pictures: %q", end.Pictures)
+	}
+}
+
+// A review that names something wrong makes its pictures no proof: the
+// agent is told so once, with what to do, and a reply that says the work
+// is not verified ends the turn after the one ask for proof.
+func TestReviewWithAFaultIsNoProof(t *testing.T) {
+	withScreens(t)
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{
+		call("write_file", map[string]string{"file_path": "index.html", "content": "<!doctype html>\n<h1>Shop</h1>\n<p>Open daily.</p>\n"}),
+		call("run_shell_command", map[string]string{"command": "cp pics/wide.png s1.png && cp pics/phone.png s2.png"}),
+		call("read_file", map[string]string{"file_path": "s1.png"}) + "\n" + call("read_file", map[string]string{"file_path": "s2.png"}),
+		"1280: seen: the name; wrong: none; missing: none\n390: seen: the name; wrong: a gap above the button; missing: none\n" + call("read_file", map[string]string{"file_path": "index.html"}),
+		"Made the page.\n\nNot verified: the phone picture shows a gap above the button.",
+		"Made the page.\n\nNot verified: the phone picture shows a gap above the button.",
+		"Never sent.",
+	}, &seen)
+	defer srv.Close()
+	a, root := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	a.cfg.Checks, a.env.Checks = nil, nil
+	writePicture(t, filepath.Join(root, "pics", "wide.png"), 1280, 800)
+	writePicture(t, filepath.Join(root, "pics", "phone.png"), 390, 844)
+	a.Run(context.Background(), "make a page for the shop")
+	if len(seen) != 6 || !a.State().Unverified() {
+		t.Fatalf("a fault named is no proof, and Not verified: ends the turn: %d calls, unverified %v", len(seen), a.State().Unverified())
+	}
+	texts := toolTexts(seen[4])
+	if last := texts[len(texts)-1]; !strings.Contains(last, "Your review names something wrong or missing in #1 and #2, so they are no proof: fix it and picture it again, or end your reply with \"Not verified:\"") {
+		t.Fatalf("told: %s", last)
 	}
 }
 

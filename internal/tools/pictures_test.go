@@ -38,22 +38,53 @@ func TestPicturesCountOnceReviewed(t *testing.T) {
 	if g := shotGate(s); g != "the checks passed and the changed screen is pictured. Still to write in your reply: seen:, wrong: and missing: for each page and width of #1 and #2, then advance" {
 		t.Fatalf("a workflow's gate: %s", g)
 	}
-	missed := s.ReviewPictures("", "Desktop and phone both look clean.")
+	missed, _ := s.ReviewPictures("", "Desktop and phone both look clean.")
 	if len(missed) != 2 || missed[0].N != wide.N || missed[1].N != narrow.N || !s.Unverified() {
 		t.Fatalf("a one-line verdict is no review: %v", missed)
 	}
-	if again := s.ReviewPictures("", "Both still clean."); len(again) != 0 {
+	if again, _ := s.ReviewPictures("", "Both still clean."); len(again) != 0 {
 		t.Fatalf("told once: %v", again)
 	}
 	if s.ReviewPictures("", "1280: seen: the hero; wrong: none; missing: none"); !s.Unverified() {
 		t.Fatal("one page and width reviewed of two")
 	}
-	s.ReviewPictures("", "**Seen:** the hero, the form\n**Wrong:** none\n**Missing:** none\n\n390:\n- Seen: the form stacks\n- Wrong: a 56 px gap above the button\n- Missing: none")
+	s.ReviewPictures("", "**Seen:** the hero, the form\n**Wrong:** none\n**Missing:** none\n\n390:\n- Seen: the form stacks\n- Wrong: none\n- Missing: nothing")
 	if s.Unverified() || s.ShotDue() || len(s.ShotsUnreviewed()) != 0 {
 		t.Fatal("the review of both completes the proof")
 	}
 	if !strings.Contains(strings.Join(s.Evidence, " | "), "#1 / 1280×800, full page, as loaded") {
 		t.Fatalf("evidence: %q", s.Evidence)
+	}
+}
+
+// A review that names something wrong or missing proves nothing: its
+// pictures are no proof, and are to take again after the fix. One that
+// says none (nothing, n/a, a dash, no …) is clean.
+func TestReviewThatNamesAFaultIsNoProof(t *testing.T) {
+	withBrowser(t, true)
+	s := NewState()
+	s.MarkChanged("/p/web/style.css")
+	s.RecordChecks(true, "", "test passed")
+	s.AddPicture(Pic{Address: "http://localhost:8000/", Place: "/", W: 1280, H: 800, Full: true})
+	s.AddPicture(Pic{Address: "http://localhost:8000/", Place: "/", W: 390, H: 844, Full: true})
+	missed, faulted := s.ReviewPictures("", "1280: seen: the form; wrong: none; missing: none\n390:\n- Seen: the form stacks\n- Wrong: a 56 px gap above the button\n- Missing: none")
+	if len(missed) != 0 || len(faulted) != 2 || !s.Unverified() || len(s.ShotsMissing()) != 2 || faulted[0].NoProof != "its review names something wrong or missing" {
+		t.Fatalf("a fault named: missed %v, faulted %v, missing %v", missed, faulted, s.ShotsMissing())
+	}
+	for text, want := range map[string]bool{
+		"seen: the hero\nwrong: none\nmissing: none":                    false,
+		"**Seen:** the hero **Wrong:** Nothing. **Missing:** n/a":       false,
+		"seen: x; wrong: -; missing: (none)":                            false,
+		"seen: x\nwrong: no overflow or gaps\nmissing: none found":      false,
+		"seen: x\nwrong:\n- none\nmissing:\n- none":                     false,
+		"seen: x; wrong: the button overlaps the footer; missing: none": true,
+		"seen: x\nwrong: none\nmissing: the opening hours":              true,
+		"seen: x\nwrong:\n- the logo is blurry\nmissing: none":          true,
+		"seen: x; missing: none, wrong: the price is cut off":           true,
+	} {
+		if got := faultNamed(text); got != want {
+			t.Errorf("%q: %v", text, got)
+		}
 	}
 }
 

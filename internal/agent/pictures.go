@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -24,25 +25,30 @@ func (a *Agent) picturesCount() bool { return a.sub == "" || a.sharesState }
 
 // reviewPictures reads a reply's words as the review of the pictures the
 // agent took before it, and gives those it goes on from without one that
-// it was not told of yet.
-func (a *Agent) reviewPictures(reply string) []tools.Pic {
+// it was not told of yet (missed), and those its review names something
+// wrong or missing in (faulted), which are no proof.
+func (a *Agent) reviewPictures(reply string) (missed, faulted []tools.Pic) {
 	if !a.picturesCount() {
-		return nil
+		return nil, nil
 	}
 	return a.state.ReviewPictures(a.env.Owner, reply)
 }
 
 // pictureNotes is what the agent is told once a reply's calls have all
 // run: the pictures it went on from without writing what it saw in them
-// (missed), and what is left to picture after those its calls took (at or
-// after at). "" when nothing.
-func (a *Agent) pictureNotes(missed []tools.Pic, at time.Time) string {
+// (missed), those its review names something wrong or missing in
+// (faulted), and what is left to picture after those its calls took (at
+// or after at). "" when nothing.
+func (a *Agent) pictureNotes(missed, faulted []tools.Pic, at time.Time) string {
 	if !a.picturesCount() {
 		return ""
 	}
 	var notes []string
 	if len(missed) > 0 {
 		notes = append(notes, "You went on without writing what you saw in "+picList(missed)+": they are no proof until your reply holds, for each page and width, seen:, wrong: and missing: (none where none). Write it in your next reply.")
+	}
+	if len(faulted) > 0 {
+		notes = append(notes, "Your review names something wrong or missing in "+picNumbers(faulted)+", so they are no proof: fix it and picture it again, or end your reply with \"Not verified:\" and what is wrong.")
 	}
 	if s := a.state.PictureStanding(a.env.Owner, at); s != "" {
 		notes = append(notes, s)
@@ -51,6 +57,18 @@ func (a *Agent) pictureNotes(missed []tools.Pic, at time.Time) string {
 		return ""
 	}
 	return noteBlock(notes)
+}
+
+// picNumbers names pictures by their numbers: "#3 and #4".
+func picNumbers(list []tools.Pic) string {
+	var out []string
+	for _, p := range list {
+		out = append(out, fmt.Sprintf("#%d", p.N))
+	}
+	if len(out) > 1 {
+		return strings.Join(out[:len(out)-1], ", ") + " and " + out[len(out)-1]
+	}
+	return strings.Join(out, "")
 }
 
 // picList names pictures as their lines: "#3 /index.php 1280×800, full

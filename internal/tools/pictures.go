@@ -144,18 +144,53 @@ func reviews(text string) int {
 	return min(n["seen"], n["wrong"], n["missing"])
 }
 
+// faultNamed reports whether a review names something wrong or missing: a
+// wrong: or missing: that says more than that there is none (none,
+// nothing, n/a, a dash, no …), on its line or in the first line of the
+// list under it.
+func faultNamed(text string) bool {
+	ms := reReview.FindAllStringSubmatchIndex(text, -1)
+	for k, m := range ms {
+		if strings.EqualFold(text[m[2]:m[3]], "seen") {
+			continue
+		}
+		end := len(text)
+		if k+1 < len(ms) {
+			end = ms[k+1][0]
+		}
+		say := strings.TrimLeft(text[m[1]:end], "*_ \t")
+		if line, _, _ := strings.Cut(say, "\n"); strings.TrimSpace(line) != "" {
+			say = line
+		} else {
+			say = strings.TrimLeft(strings.TrimSpace(say), "-*•+ ")
+			say, _, _ = strings.Cut(say, "\n")
+		}
+		say = strings.ToLower(strings.Trim(say, " \t*_`;,.:()[]"))
+		switch {
+		case say == "", say == "-", say == "—", say == "–", say == "no", say == "na":
+		case strings.HasPrefix(say, "none"), strings.HasPrefix(say, "nothing"), strings.HasPrefix(say, "n/a"),
+			strings.HasPrefix(say, "nil"), strings.HasPrefix(say, "no "), strings.HasPrefix(say, "not applicable"):
+		default:
+			return true
+		}
+	}
+	return false
+}
+
 // ReviewPictures reads what the agent owner wrote (a reply's text) as its
 // review of the pictures it took that a changed screen needs: seen:, wrong:
 // and missing: written once for each page and width among them review them
-// all, and they count from then on. It gives the ones it does not review
-// that the agent was not told of yet, and marks them told.
-func (s *State) ReviewPictures(owner, text string) (missed []Pic) {
+// all, and they count from then on, unless the review names something
+// wrong or missing: then they are no proof, and are given as faulted. It
+// gives the ones it does not review that the agent was not told of yet
+// as missed, and marks them told.
+func (s *State) ReviewPictures(owner, text string) (missed, faulted []Pic) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, review := s.open(false)
 	review = slices.DeleteFunc(review, func(p *Pic) bool { return p.Owner != owner })
 	if len(review) == 0 {
-		return nil
+		return nil, nil
 	}
 	groups := map[string]bool{}
 	for _, p := range review {
@@ -168,15 +203,21 @@ func (s *State) ReviewPictures(owner, text string) (missed []Pic) {
 				missed = append(missed, *p)
 			}
 		}
-		return missed
+		return missed, nil
 	}
+	fault := faultNamed(text)
 	for _, p := range s.pics {
-		if p.Owner == owner && p.NoProof == "" && !p.Reviewed {
+		switch {
+		case p.Owner != owner || p.NoProof != "" || p.Reviewed:
+		case fault:
+			p.NoProof, p.told = "its review names something wrong or missing", true
+			faulted = append(faulted, *p)
+		default:
 			p.Reviewed = true
 			s.counted(p)
 		}
 	}
-	return nil
+	return nil, faulted
 }
 
 // Pictures lists the pictures taken at or after since, in order.

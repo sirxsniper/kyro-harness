@@ -1844,7 +1844,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			touched = touched || !lookingTools[tc.Function.Name]
 		}
 		// What the reply says is its review of the pictures taken before it.
-		missed := a.reviewPictures(res.Content)
+		missed, faulted := a.reviewPictures(res.Content)
 		if len(res.ToolCalls) == 0 && !toldTools && !usedTools && claimsNoTools(res.Content, res.Reasoning) {
 			// The model sometimes answers as if it were a plain chat with no
 			// tools, though the tools were sent with the request: tell it once.
@@ -2085,7 +2085,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			a.turnTools, a.turnShell, a.turnWrite, a.turnCmd = nil, nil, nil, ""
 			a.env.Command, a.env.LiftLimits = "", nil
 		}
-		if note := a.pictureNotes(missed, stepAt); note != "" && len(outs) > 0 {
+		if note := a.pictureNotes(missed, faulted, stepAt); note != "" && len(outs) > 0 {
 			appendNote(&outs[len(outs)-1], note)
 		}
 		heavy = heavy || a.picturesCount() && a.state.Unverified() && !a.state.TrivialSince(proofFrom)
