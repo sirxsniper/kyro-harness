@@ -506,9 +506,17 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 		}
 		return result{cat: CatSystem}, true
 	case winStop[base]:
-		return result{cat: CatStop}, true
+		return result{cat: CatStop, stops: cl.winStops(base, raws, cx)}, true
+	case base == "runas":
+		return cl.runas(raws, cx), true
+	case base == "register-scheduledtask" || base == "set-scheduledtask":
+		return scheduledTask(raws, cx.src, cl.pe.home), true
+	case base == "psexec" || base == "psexec64" || base == "paexec":
+		return cl.psexec(raws, cx)
 	case winSystem[base]:
 		return result{cat: CatSystem}, true
+	case base == "wmic":
+		return result{cat: CatUnclear, stops: wmicStops(raws)}, true
 	case winUnclear[base]:
 		return result{cat: CatUnclear}, true
 	case base == "reg":
@@ -560,12 +568,7 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 		}
 		return result{cat: CatShell, ro: true}, true
 	case base == "schtasks":
-		for _, r := range raws {
-			if contains([]string{"/create", "/delete", "/change", "/run", "/end"}, strings.ToLower(r)) {
-				return result{cat: CatSystem}, true
-			}
-		}
-		return result{cat: CatShell}, true
+		return cl.schtasks(raws, cx), true
 	case base == "winget" || base == "choco" || base == "scoop":
 		if verbIs("install", "uninstall", "remove", "upgrade", "update", "add", "import", "reset", "pin", "source", "bucket") {
 			return result{cat: CatSystem}, true
@@ -594,13 +597,10 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 	case base == "clear-eventlog":
 		return result{cat: CatDelete}, true
 	case base == "start-process" || base == "saps" || base == "start":
-		_, named, switches := psArgs(raws, "filepath", "argumentlist", "verb", "workingdirectory", "credential", "redirectstandardoutput", "redirectstandardinput", "redirectstandarderror", "windowstyle")
-		for _, v := range named["verb"] {
-			if strings.EqualFold(v, "runas") {
-				return result{cat: CatSystem}, true
-			}
+		pos, named, _ := psArgs(raws, "filepath", "argumentlist", "verb", "workingdirectory", "credential", "redirectstandardoutput", "redirectstandardinput", "redirectstandarderror", "windowstyle")
+		if r, ok := startElevated(pos, named); ok {
+			return r, true
 		}
-		_ = switches
 		if len(named["argumentlist"]) > 0 {
 			return result{cat: CatUnclear}, true // a program with arguments nobody reads here
 		}

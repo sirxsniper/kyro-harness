@@ -437,7 +437,7 @@ func New(cfg Config, ui UI) *Agent {
 		reg:     tools.NewRegistry(builtinTools(cfg)...),
 		state:   tools.NewState(),
 		checker: &permission.Checker{Root: cfg.Root, Home: home, Mode: cfg.Mode, Scratch: tools.ScratchPath(cfg.TmpDir), KyroHome: cfg.KyroHome, Sandbox: cfg.Sandbox.Enforced(),
-			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}},
+			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}, Procs: stopTable},
 		perm: &sync.RWMutex{},
 	}
 	a.goalCap = DefaultGoalTurns
@@ -2888,7 +2888,11 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 		return nil
 	case permission.AskUser:
 		if a.cfg.Headless {
-			reply(fmt.Sprintf("Not run: this %s and needs the user's approval, which headless mode cannot give. Say what you would run instead.", v.Reason))
+			msg := fmt.Sprintf("Not run: this %s and needs the user's approval, which headless mode cannot give. Say what you would run instead.", v.Reason)
+			if v.Unanswered != "" {
+				msg = v.Unanswered // the check's own words: why, and what to do instead
+			}
+			reply(msg)
 			ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "needs approval: " + v.Reason, IsError: true, Sub: a.sub})
 			return nil
 		}

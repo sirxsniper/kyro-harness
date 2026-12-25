@@ -279,7 +279,8 @@ func permOptions(r agent.PermissionRequest) []string {
 	default:
 		yes = "Yes"
 	}
-	if c := r.Verdict.Category; c == permission.CatKyro || c == permission.CatSecretUse || c == permission.CatKyroSecret || c == permission.CatUnboxed { // asked every time: no "don't ask again"
+	switch r.Verdict.Category {
+	case permission.CatKyro, permission.CatSecretUse, permission.CatKyroSecret, permission.CatUnboxed, permission.CatOtherStop, permission.CatRunAs: // asked every time: no "don't ask again"
 		return []string{yes, "No, and tell Kyro what to do instead"}
 	}
 	return []string{yes, "Yes, and don't ask again for " + what + " in this project", "No, and tell Kyro what to do instead"}
@@ -439,6 +440,9 @@ func (m *model) permLook(width int) *permLook {
 	}
 	r := p.req
 	l := &permLook{width: width, mark: -1, reason: drawableLine(r.Verdict.Reason)}
+	if r.Verdict.Ask != "" {
+		l.reason = drawableLine(r.Verdict.Ask) // the check's own question: what it would stop, or run as whom
+	}
 	// What the box shows of the call comes from the model as it wrote it
 	// (the folder, the file, where checks run, the agent's name) or names
 	// what the model wrote (the reason it asks): each is made safe to draw,
@@ -808,6 +812,17 @@ func (m *model) viewPermission() string {
 		why += sDim.Render(" · ") + l.detail
 	}
 	mid := []string{"", truncate(why, inner-4)}
+	if r.Verdict.Ask != "" {
+		// The question names what it would do: all of it is shown.
+		mid = mid[:1]
+		for i, row := range wrapLine(l.reason, inner-14) {
+			lead := sDim.Render("Why it asks   ")
+			if i > 0 {
+				lead = strings.Repeat(" ", 14)
+			}
+			mid = append(mid, lead+row)
+		}
+	}
 	undo := ""
 	switch r.Verdict.Category {
 	case permission.CatDelete, permission.CatDiscard:

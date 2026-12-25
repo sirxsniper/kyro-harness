@@ -73,7 +73,6 @@ func TestWindowsCommands(t *testing.T) {
 		{`Set-ItemProperty -Path HKLM:\SYSTEM\X -Name y -Value 1`, CatSystem},
 		{`Remove-Item HKCU:\Software\X -Recurse`, CatSystem},
 		{`Set-ExecutionPolicy Unrestricted -Scope CurrentUser`, CatSystem},
-		{`Start-Process powershell -Verb RunAs`, CatSystem},
 		{`winget install foo`, CatSystem},
 		{`icacls C:\data /grant Everyone:F /T`, CatSystem},
 		{`schtasks /create /tn x /tr evil.exe /sc onlogon`, CatSystem},

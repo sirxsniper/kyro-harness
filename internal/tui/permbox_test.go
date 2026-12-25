@@ -370,3 +370,27 @@ func TestAskBoxFitsAShortWindow(t *testing.T) {
 		t.Fatalf("every choice shows:\n%s", ansi.Strip(box))
 	}
 }
+
+// A question the check words itself (a stop of a program Kyro did not
+// start, a run as another user) is shown whole in the reason row, wrapped
+// in a narrow window, and the box offers no "don't ask again".
+func TestPermissionBoxShowsTheChecksQuestion(t *testing.T) {
+	q := "Stop ssh.exe (PID 812), which Kyro did not start? It belongs to another program."
+	for _, sz := range [][2]int{{160, 45}, {80, 24}} {
+		m := fullModel(t, sz[0], sz[1])
+		req := shellReq("taskkill /PID 812 /F")
+		req.Verdict = permission.Verdict{Decision: permission.AskUser, Category: permission.CatOtherStop, Reason: "stops a program Kyro did not start: asked every time", Detail: "taskkill /PID 812 /F", Ask: q}
+		askPerm(m, req)
+		v := ansi.Strip(m.View())
+		var rows []string
+		for _, l := range strings.Split(v, "\n") {
+			rows = append(rows, strings.Trim(l, "│ "))
+		}
+		if all := normSpace(strings.Join(rows, " ")); !strings.Contains(all, "Why it asks "+q) {
+			t.Fatalf("%dx%d: the whole question:\n%s", sz[0], sz[1], v)
+		}
+		if strings.Contains(v, "don't ask again") {
+			t.Fatalf("%dx%d: asked every time:\n%s", sz[0], sz[1], v)
+		}
+	}
+}

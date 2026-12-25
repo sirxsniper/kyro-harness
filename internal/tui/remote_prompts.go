@@ -135,6 +135,9 @@ func (m *model) rcPermission(ps *permState) remote.Fields {
 	if r.Verdict.Reason != "" {
 		f["reason"] = r.Verdict.Reason
 	}
+	if r.Verdict.Ask != "" {
+		f["reason"] = r.Verdict.Ask // the check's own question, as the box shows it
+	}
 	if r.Verdict.Detail != "" {
 		f["detail"] = r.Verdict.Detail
 	}

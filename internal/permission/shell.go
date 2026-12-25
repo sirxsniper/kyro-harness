@@ -34,6 +34,13 @@ type Finding struct {
 	hdoc       bool // it reads a heredoc, whose body is not in Detail
 	projWrite  bool // it writes a file in the project (a redirection, cp, sed -i, git stash...)
 	otherWrite bool // one of those is not a plan file (see planFile)
+	// stops are the targets it stops that it writes out (see stopTarget),
+	// and runAs the programs it runs as another user: Checker.judgeOthers
+	// settles them. ask and noOne are then the question put to the user
+	// and what the model is told where no one can be asked.
+	stops      []stopTarget
+	runAs      []runAs
+	ask, noOne string
 }
 
 // Classify parses a shell line and judges every simple command in it,
@@ -163,6 +170,9 @@ type classifier struct {
 	// launching is set while the words of a program Kyro has no model for
 	// are judged as a command (see launched).
 	launching bool
+	// procPipe is what processes a statement reads from a pipe, when the
+	// line names them written out (Get-Process php | Stop-Process).
+	procPipe map[*syntax.Stmt][]stopTarget
 }
 
 // enter counts a step of the walk until leave: a statement, a command, a
@@ -377,6 +387,8 @@ type result struct {
 	secrets bool         // the handler already checked its arguments for secrets
 	inside  bool         // a delete whose every target is inside the project
 	argv    []arg        // the real command and its arguments, after wrappers
+	stops   []stopTarget // what it stops, written out (see Finding.stops)
+	runAs   []runAs      // what it runs as another user (see Finding.runAs)
 }
 
 // meet makes c part of what r found: its category is the stricter of the
@@ -396,6 +408,8 @@ func (r *result) meet(c Category) {
 func (r *result) merge(x result) {
 	r.kinds |= x.kinds
 	r.meet(x.cat)
+	r.stops = append(r.stops, x.stops...)
+	r.runAs = append(r.runAs, x.runAs...)
 }
 
 // arg is one argument after expansion. known is false when its value depends
@@ -644,6 +658,12 @@ func (cl *classifier) stmt(src string, s *syntax.Stmt, sc *scope, piped bool) {
 					cl.stdin = map[*syntax.Stmt]input{}
 				}
 				cl.stdin[x.Y] = in
+			}
+			if ts, ok := cl.procsOut(x.X, &l); ok {
+				if cl.procPipe == nil {
+					cl.procPipe = map[*syntax.Stmt][]stopTarget{}
+				}
+				cl.procPipe[x.Y] = ts
 			}
 			cl.stmt(src, x.X, &l, piped)
 			cl.stmt(src, x.Y, &r, true)
@@ -1461,6 +1481,7 @@ func (cl *classifier) call(src string, st *syntax.Stmt, ce *syntax.CallExpr, sc 
 	f.hdoc = hasHdoc(st)
 	f.readOnly = res.ro && !writes && len(ce.Assigns) == 0 && f.Category == CatShell
 	f.inside = res.inside && f.Category == CatDelete
+	f.stops, f.runAs = res.stops, res.runAs
 	cl.add(f)
 }
 

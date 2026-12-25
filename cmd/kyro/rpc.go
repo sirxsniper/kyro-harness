@@ -205,7 +205,11 @@ func (u *jsonUI) Permission(ctx context.Context, r agent.PermissionRequest) agen
 	if !u.rpc {
 		return agent.PermissionAnswer{Allow: false, Reason: "headless mode cannot approve; use --mode auto or full"}
 	}
-	a, err := u.wait(ctx, "permission", map[string]any{"tool": r.Tool, "summary": r.Summary})
+	ev := map[string]any{"tool": r.Tool, "summary": r.Summary}
+	if r.Verdict.Ask != "" {
+		ev["ask"] = r.Verdict.Ask // what it would stop, or run as whom
+	}
+	a, err := u.wait(ctx, "permission", ev)
 	if err != nil || a != "allow" {
 		return agent.PermissionAnswer{Allow: false, Reason: "the user declined"}
 	}

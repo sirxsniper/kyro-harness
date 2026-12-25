@@ -1,0 +1,682 @@
+package permission
+
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// Stopping a program Kyro did not start. A stop command whose target is
+// written out, a PID or a program's name, is checked against the processes
+// that run (Checker.Procs) when the call is judged: a target that is
+// another program's makes the call asked in every mode, Bypass too, with
+// what it would stop, and refused where no one can be asked. A name that
+// matches only Kyro's own processes, a PID that does not run, and a
+// target Kyro cannot read ($pid, $!, $(...), a pipe from netstat) are left
+// to the mode. So are services (Stop-Service, sc stop): stopping one
+// changes the system.
+
+// Proc is a process that runs, as the stop check sees it.
+type Proc struct {
+	PID  int
+	Name string // its program's name, as the system lists it (php.exe, php)
+	Cmd  string // its command line, where the system gives it ("" elsewhere)
+	Own  bool   // this Kyro started it (see Checker.Procs)
+}
+
+// stopTarget is one target a stop command writes out.
+type stopTarget struct {
+	pid  int             // the PID it names
+	all  bool            // every process it can reach (kill -1, pkill -v)
+	name func(Proc) bool // the processes a name or a pattern names
+}
+
+func (t stopTarget) hits(p Proc) bool {
+	switch {
+	case t.all:
+		return true
+	case t.name != nil:
+		return t.name(p)
+	}
+	return t.pid > 0 && p.PID == t.pid
+}
+
+func pidTarget(s string) (stopTarget, bool) {
+	if !isDigits(s) {
+		return stopTarget{}, false
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n <= 0 {
+		return stopTarget{}, false
+	}
+	return stopTarget{pid: n}, true
+}
+
+// literalRaw reports a Windows argument written out: no variable, no
+// expression, no splatting.
+func literalRaw(s string) bool {
+	return strings.TrimSpace(s) != "" && !strings.ContainsAny(s, "$%`(){}@")
+}
+
+// noExe is a program's name without .exe, in lower case.
+func noExe(s string) string { return strings.TrimSuffix(strings.ToLower(s), ".exe") }
+
+// imageNamed matches a program's name as taskkill /IM, tskill and
+// Stop-Process -Name take it: any case, with or without .exe, * for any
+// characters.
+func imageNamed(pat string) stopTarget {
+	pat = noExe(pat)
+	return stopTarget{name: func(p Proc) bool { return globMatch(pat, noExe(p.Name)) }}
+}
+
+// exactNamed matches as killall's names: the whole name, with or without
+// .exe, in any case with fold. Linux keeps 15 characters of a name.
+func exactNamed(name string, fold bool) stopTarget {
+	return stopTarget{name: func(p Proc) bool {
+		for _, n := range []string{p.Name, strings.TrimSuffix(p.Name, ".exe")} {
+			if n == name || fold && strings.EqualFold(n, name) || len(name) > 15 && len(n) == 15 && strings.HasPrefix(name, n) {
+				return true
+			}
+		}
+		return false
+	}}
+}
+
+var reLeadWord = regexp.MustCompile(`^[A-Za-z0-9_-]+`)
+
+// patternNamed matches as pkill's pattern and killall -r's: an extended
+// regular expression found in the program's name (all of it with exact),
+// or with full in its command line. Where the system gives no command
+// line, the pattern's first word found in the name counts. A pattern Go
+// cannot read is looked for as plain text.
+func patternNamed(pat string, exact, fold, full bool) stopTarget {
+	expr := pat
+	if exact {
+		expr = "^(?:" + pat + ")$"
+	}
+	if fold {
+		expr = "(?i)" + expr
+	}
+	re, err := regexp.Compile(expr)
+	lead := strings.ToLower(reLeadWord.FindString(pat))
+	match := func(s string) bool {
+		if err != nil {
+			return strings.Contains(s, pat) || fold && strings.Contains(strings.ToLower(s), strings.ToLower(pat))
+		}
+		return re.MatchString(s)
+	}
+	return stopTarget{name: func(p Proc) bool {
+		if full && p.Cmd != "" {
+			return match(p.Cmd)
+		}
+		if full && lead != "" && strings.Contains(strings.ToLower(p.Name), lead) {
+			return true
+		}
+		return match(p.Name) || match(strings.TrimSuffix(p.Name, ".exe"))
+	}}
+}
+
+// signalWord reports kill's, pkill's and killall's signal as their first
+// argument: -9, -KILL, -SIGTERM.
+func signalWord(v string) bool {
+	if len(v) < 2 || v[0] != '-' {
+		return false
+	}
+	s := v[1:]
+	return isDigits(s) || len(s) >= 2 && strings.Trim(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+") == ""
+}
+
+// killStops reads kill's targets: PIDs, -1 for every process, -PGID for a
+// process group (judged by its leader), and with util-linux's kill a
+// program's name. A job (%1) is the shell's own; -p only prints PIDs. In
+// Git Bash (msys) kill takes the shell's own PIDs, which are not Windows'
+// and name none Kyro can check, but with -f or -W, which take Windows'.
+func killStops(args []arg, msys bool) []stopTarget {
+	if msys && !anyArg(args, "-f", "-W", "--force", "--winpid") {
+		return nil
+	}
+	var out []stopTarget
+	opts, sig := true, false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !a.known {
+			continue
+		}
+		v := a.val
+		if opts && len(v) > 1 && v[0] == '-' {
+			switch {
+			case v == "--":
+				opts = false
+				continue
+			case sig && isDigits(v[1:]):
+				// after the signal, a process group or every process
+			case v == "-s" || v == "-n" || v == "--signal" || v == "-q" || v == "--queue":
+				i++
+				sig = true
+				continue
+			case v == "--timeout":
+				i += 2
+				continue
+			case strings.HasPrefix(v, "--signal=") || strings.HasPrefix(v, "--queue="):
+				sig = true
+				continue
+			case v == "-p" || v == "--pid":
+				return nil
+			case v == "-f" || v == "-W" || v == "--force" || v == "--winpid" || v == "-a" || v == "--all" || v == "--verbose" || v == "-r" || v == "--require-handler":
+				continue // Cygwin's -f and -W take Windows PIDs
+			default:
+				sig = true // -9, -KILL, -term
+				continue
+			}
+		}
+		opts = false
+		switch {
+		case strings.HasPrefix(v, "%"):
+		case v == "-1":
+			out = append(out, stopTarget{all: true})
+		case strings.HasPrefix(v, "-"):
+			if t, ok := pidTarget(v[1:]); ok {
+				out = append(out, t)
+			}
+		case isDigits(v):
+			if t, ok := pidTarget(v); ok {
+				out = append(out, t)
+			}
+		default:
+			out = append(out, exactNamed(v, false))
+		}
+	}
+	return out
+}
+
+// pkillStops reads pkill's: its pattern; with none, the processes its
+// options pick (a user's, a terminal's), taken as every process; with -v
+// every process the pattern does not name. A PID file names nothing
+// written out.
+func pkillStops(args []arg) []stopTarget {
+	var pattern *arg
+	exact, fold, full, inverse, narrowed, unknown := false, false, false, false, false, false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !a.known {
+			if pattern == nil {
+				unknown = true
+			}
+			continue
+		}
+		v := a.val
+		long, _, eq := strings.Cut(v, "=")
+		switch {
+		case v == "--":
+			if i+1 < len(args) && pattern == nil {
+				pattern = &args[i+1]
+			}
+			i = len(args)
+		case i == 0 && signalWord(v):
+		case strings.HasPrefix(v, "--"):
+			switch long {
+			case "--full":
+				full = true
+			case "--exact":
+				exact = true
+			case "--ignore-case":
+				fold = true
+			case "--inverse":
+				inverse = true
+			case "--pidfile":
+				return nil
+			case "--pgroup", "--group", "--parent", "--session", "--terminal", "--euid", "--uid":
+				narrowed = true
+				if !eq {
+					i++
+				}
+			case "--signal", "--delimiter", "--runstates", "--queue", "--ns", "--nslist", "--cgroup", "--env":
+				if !eq {
+					i++
+				}
+			}
+		case len(v) > 1 && v[0] == '-':
+			for j := 1; j < len(v); j++ {
+				c := v[j]
+				switch c {
+				case 'f':
+					full = true
+				case 'x':
+					exact = true
+				case 'i':
+					fold = true
+				case 'v':
+					inverse = true
+				case 'F':
+					return nil
+				case 'g', 'G', 'P', 's', 't', 'u', 'U', 'd', 'r', 'q':
+					if c != 'd' && c != 'r' && c != 'q' {
+						narrowed = true
+					}
+					if j == len(v)-1 {
+						i++
+					}
+					j = len(v)
+				}
+			}
+		default:
+			if pattern == nil {
+				pattern = &args[i]
+			}
+		}
+	}
+	switch {
+	case pattern != nil && !pattern.known, unknown && pattern == nil:
+		return nil
+	case pattern != nil && inverse:
+		return []stopTarget{{all: true}}
+	case pattern != nil:
+		return []stopTarget{patternNamed(pattern.val, exact, fold, full)}
+	case narrowed:
+		return []stopTarget{{all: true}}
+	}
+	return nil
+}
+
+// killallStops reads killall's names (Linux's psmisc and macOS's): each
+// name whole, or with -r (macOS: -m) as a pattern; with no name, the
+// processes its options pick (-u), taken as every process. -l lists
+// signals, and macOS's -s and -d only show what would be stopped.
+func killallStops(args []arg) []stopTarget {
+	var names []string
+	regex, fold, picked := false, false, false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !a.known {
+			continue
+		}
+		v := a.val
+		long, _, eq := strings.Cut(v, "=")
+		switch {
+		case v == "--":
+			for _, b := range args[i+1:] {
+				if b.known {
+					names = append(names, b.val)
+				}
+			}
+			i = len(args)
+		case i == 0 && signalWord(v):
+		case strings.HasPrefix(v, "--"):
+			switch long {
+			case "--regexp":
+				regex = true
+			case "--ignore-case":
+				fold = true
+			case "--list", "--version":
+				return nil
+			case "--user":
+				picked = true
+				if !eq {
+					i++
+				}
+			case "--signal", "--younger-than", "--older-than", "--ns", "--context":
+				if !eq {
+					i++
+				}
+			}
+		case len(v) > 1 && v[0] == '-':
+			for j := 1; j < len(v); j++ {
+				c := v[j]
+				switch {
+				case c == 'r' || c == 'm':
+					regex = true
+				case c == 'I':
+					fold = true
+				case c == 'l' || c == 'V' || c == 'd' || c == 's' && hostOS == "darwin":
+					return nil
+				case c == 'u' || c == 'c' || c == 't' || c == 's' || c == 'y' || c == 'o' || c == 'n' || c == 'Z':
+					picked = picked || c == 'u' || c == 'c' || c == 't'
+					if j == len(v)-1 {
+						i++
+					}
+					j = len(v)
+				}
+			}
+		default:
+			names = append(names, v)
+		}
+	}
+	var out []stopTarget
+	for _, n := range names {
+		if regex {
+			out = append(out, patternNamed(n, false, fold, false))
+		} else {
+			out = append(out, exactNamed(n, fold))
+		}
+	}
+	if len(names) == 0 && picked {
+		out = append(out, stopTarget{all: true})
+	}
+	return out
+}
+
+// winStops reads the targets of Windows' stop commands: taskkill's /PID,
+// /IM and /FI "IMAGENAME eq" or "PID eq", tskill's, and Stop-Process's.
+// Services, the computer and the sign-in are not processes Kyro checks.
+func (cl *classifier) winStops(base string, raws []string, cx *cmdCtx) []stopTarget {
+	switch base {
+	case "taskkill":
+		return taskkillStops(raws)
+	case "tskill":
+		for _, r := range raws {
+			lr := strings.ToLower(r)
+			switch {
+			case strings.HasPrefix(lr, "/server:"):
+				if !localHost(r[len("/server:"):]) {
+					return nil // another computer's
+				}
+			case strings.HasPrefix(r, "/"):
+			case !literalRaw(r):
+				return nil
+			default:
+				if t, ok := pidTarget(r); ok {
+					return []stopTarget{t}
+				}
+				return []stopTarget{imageNamed(r)}
+			}
+		}
+	case "stop-process", "spps":
+		return cl.psStops(raws, cx)
+	}
+	return nil
+}
+
+// localHost reports a computer name that is this one.
+func localHost(name string) bool {
+	switch strings.ToLower(strings.Trim(name, `\`)) {
+	case "", ".", "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
+}
+
+var reTaskFilter = regexp.MustCompile(`(?i)^\s*(imagename|pid)\s+eq\s+(\S+)\s*$`)
+
+func taskkillStops(raws []string) []stopTarget {
+	var out []stopTarget
+	for i := 0; i < len(raws); i++ {
+		key := strings.ToLower(raws[i])
+		val, hasVal := "", false
+		if len(key) > 1 && (key[0] == '/' || key[0] == '-') {
+			if k, v, ok := strings.Cut(raws[i], ":"); ok {
+				key, val, hasVal = strings.ToLower(k), v, true
+			}
+		}
+		next := func() string {
+			if hasVal {
+				return val
+			}
+			if i+1 < len(raws) {
+				i++
+				return raws[i]
+			}
+			return ""
+		}
+		switch strings.TrimLeft(key, "/-") {
+		case "pid":
+			if v := next(); literalRaw(v) {
+				if t, ok := pidTarget(v); ok {
+					out = append(out, t)
+				}
+			}
+		case "im":
+			if v := next(); literalRaw(v) {
+				out = append(out, imageNamed(v))
+			}
+		case "fi":
+			if m := reTaskFilter.FindStringSubmatch(next()); m != nil && literalRaw(m[2]) {
+				if strings.EqualFold(m[1], "pid") {
+					if t, ok := pidTarget(m[2]); ok {
+						out = append(out, t)
+					}
+				} else {
+					out = append(out, imageNamed(m[2]))
+				}
+			}
+		case "s":
+			if !localHost(next()) {
+				return nil // another computer's
+			}
+		case "u", "p":
+			next()
+		}
+	}
+	return out
+}
+
+// psStops reads Stop-Process's targets (and its aliases spps and kill):
+// -Id and its place, -Name, or what Get-Process pipes to it with names or
+// IDs written out. -WhatIf stops nothing.
+func (cl *classifier) psStops(raws []string, cx *cmdCtx) []stopTarget {
+	pos, named, switches := psArgs(raws, "id", "name", "processname", "inputobject")
+	if hasSwitch(switches, "whatif") {
+		return nil
+	}
+	ids, names := append(named["id"], pos...), append(named["name"], named["processname"]...)
+	if len(ids)+len(names)+len(named["inputobject"]) == 0 && cx.piped && cx.st != nil {
+		return cl.procPipe[cx.st]
+	}
+	return processTargets(ids, names)
+}
+
+// processTargets are the processes IDs and names written out name.
+func processTargets(ids, names []string) []stopTarget {
+	var out []stopTarget
+	for _, v := range ids {
+		if t, ok := pidTarget(v); ok && literalRaw(v) {
+			out = append(out, t)
+		} else if literalRaw(v) && !isDigitsOrDot(v) {
+			out = append(out, imageNamed(v))
+		}
+	}
+	for _, v := range names {
+		if literalRaw(v) {
+			out = append(out, imageNamed(v))
+		}
+	}
+	return out
+}
+
+// passThrough are PowerShell's commands that pass on what they get through
+// a pipe, or some of it.
+var passThrough = set("where-object", "where", "?", "select-object", "select", "sort-object", "sort")
+
+// procsOut is what processes st writes to a pipe when the line names them
+// written out: Get-Process (gps; ps in PowerShell) with names or IDs, and
+// what a filter after it passes on.
+func (cl *classifier) procsOut(st *syntax.Stmt, sc *scope) ([]stopTarget, bool) {
+	if st == nil || st.Negated || st.Background {
+		return nil, false
+	}
+	switch x := st.Cmd.(type) {
+	case *syntax.BinaryCmd:
+		if x.Op != syntax.Pipe {
+			return nil, false
+		}
+		in, ok := cl.procsOut(x.X, sc)
+		if !ok {
+			return nil, false
+		}
+		if ce, ok := x.Y.Cmd.(*syntax.CallExpr); ok && len(ce.Args) > 0 && passThrough[strings.ToLower(ce.Args[0].Lit())] {
+			return in, true
+		}
+	case *syntax.CallExpr:
+		if len(x.Args) == 0 {
+			return nil, false
+		}
+		name := strings.ToLower(x.Args[0].Lit())
+		if name != "get-process" && name != "gps" && !(name == "ps" && cl.ps) {
+			return nil, false
+		}
+		var raws []string
+		for _, w := range x.Args[1:] {
+			raws = append(raws, cl.rawWord(arg{word: w}))
+		}
+		pos, named, _ := psArgs(raws, "name", "id", "processname", "computername", "inputobject", "module", "fileversioninfo", "includeusername")
+		if len(named["computername"]) > 0 || len(named["inputobject"]) > 0 {
+			return nil, false
+		}
+		names := append(append(pos, named["name"]...), named["processname"]...)
+		for _, v := range append(names, named["id"]...) {
+			if !literalRaw(v) {
+				return nil, false
+			}
+		}
+		ts := processTargets(named["id"], names)
+		return ts, len(ts) > 0
+	}
+	return nil, false
+}
+
+var (
+	reWmicName = regexp.MustCompile(`(?i)\bname\s*=\s*['"]?([^'"\s)]+)`)
+	reWmicLike = regexp.MustCompile(`(?i)\bname\s+like\s+['"]([^'"]+)['"]`)
+	reWmicPID  = regexp.MustCompile(`(?i)\b(?:processid|handle)\s*=\s*['"]?(\d+)`)
+)
+
+// wmicStops reads the processes wmic process ... delete (or call
+// terminate) names in its where clause: by name, a name like a pattern, or
+// ID. On another computer (/node) none is checked.
+func wmicStops(raws []string) []stopTarget {
+	alias := ""
+	for _, r := range raws {
+		lr := strings.ToLower(r)
+		if strings.HasPrefix(lr, "/node:") && !localHost(strings.Trim(r[len("/node:"):], `"'`)) {
+			return nil
+		}
+		if !strings.HasPrefix(r, "/") && alias == "" {
+			alias = lr
+		}
+	}
+	line := strings.ToLower(strings.Join(raws, " "))
+	if alias != "process" || !strings.Contains(" "+line+" ", " delete ") && !strings.Contains(line, "call terminate") {
+		return nil
+	}
+	var out []stopTarget
+	for _, m := range reWmicLike.FindAllStringSubmatch(line, -1) {
+		out = append(out, imageNamed(strings.NewReplacer("%", "*", "_", "*").Replace(m[1])))
+	}
+	if len(out) == 0 {
+		for _, m := range reWmicName.FindAllStringSubmatch(line, -1) {
+			if literalRaw(m[1]) {
+				out = append(out, imageNamed(m[1]))
+			}
+		}
+	}
+	for _, m := range reWmicPID.FindAllStringSubmatch(line, -1) {
+		if t, ok := pidTarget(m[1]); ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// judgeOthers settles what a line's findings stop and run as another user:
+// a stop whose target written out is another program's process (Procs),
+// and a run as another user or with more rights, are asked about in every
+// mode, with what they would do, and refused where no one can be asked.
+func (c *Checker) judgeOthers(fs []Finding) {
+	var table []Proc
+	looked := false
+	for i := range fs {
+		f := &fs[i]
+		if f.Category == CatDisaster || f.Category == CatKyroDelete {
+			continue
+		}
+		if f.Category == CatRunAs && len(f.runAs) > 0 {
+			f.Reason, f.ask, f.noOne = reasonRunAs, f.runAs[0].ask(), f.runAs[0].refusal()
+		}
+		if len(f.stops) == 0 || c.Procs == nil || c.remote {
+			continue
+		}
+		if !looked {
+			looked = true
+			if t, err := c.Procs(); err == nil {
+				table = t
+			}
+		}
+		others := otherProcs(f.stops, table)
+		if len(others) == 0 {
+			continue
+		}
+		f.kinds = f.kinds.add(CatStop)
+		if rank(f.Category) < rank(CatOtherStop) {
+			f.Category, f.Reason, f.ask, f.noOne = CatOtherStop, reasonOtherStop, stopAsk(others), stopRefusal(others)
+		}
+	}
+}
+
+// otherProcs are the processes ts name that Kyro did not start.
+func otherProcs(ts []stopTarget, table []Proc) []Proc {
+	var out []Proc
+	seen := map[int]bool{}
+	for _, t := range ts {
+		for _, p := range table {
+			if !p.Own && !seen[p.PID] && t.hits(p) {
+				seen[p.PID] = true
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// procList names processes: "ssh.exe (PID 812)", at most four, then how
+// many more.
+func procList(ps []Proc) string {
+	var parts []string
+	for i, p := range ps {
+		if i == 4 {
+			parts = append(parts, fmt.Sprintf("%d more", len(ps)-4))
+			break
+		}
+		name := p.Name
+		if name == "" {
+			name = "a program"
+		}
+		parts = append(parts, fmt.Sprintf("%s (PID %d)", name, p.PID))
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
+}
+
+// stopAsk is the question for a stop of processes Kyro did not start.
+func stopAsk(ps []Proc) string {
+	if len(ps) == 1 {
+		return fmt.Sprintf("Stop %s, which Kyro did not start? It belongs to another program.", procList(ps))
+	}
+	return fmt.Sprintf("Stop %s, which Kyro did not start? They belong to other programs.", procList(ps))
+}
+
+// stopRefusal is what the model is told of that stop where no one can be
+// asked.
+func stopRefusal(ps []Proc) string {
+	if len(ps) == 1 {
+		return fmt.Sprintf("Not run: %s was not started by Kyro: leave it running. A port it holds is taken: use another port.", procList(ps))
+	}
+	return fmt.Sprintf("Not run: %s were not started by Kyro: leave them running. A port they hold is taken: use another port.", procList(ps))
+}
+
+// onceProcs is list, called at most once.
+func onceProcs(list func() ([]Proc, error)) func() ([]Proc, error) {
+	var (
+		once sync.Once
+		ps   []Proc
+		err  error
+	)
+	return func() ([]Proc, error) {
+		once.Do(func() { ps, err = list() })
+		return ps, err
+	}
+}

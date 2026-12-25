@@ -671,10 +671,17 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 			}
 
 		case "kill":
-			if !anyArg(args, "-l", "-L", "--list", "-0") {
-				r.cat = CatStop
+			switch {
+			case cl.ps: // PowerShell's kill is Stop-Process
+				r.cat, r.stops = CatStop, cl.psStops(cl.rawArgs(args), cx)
+			case !anyArg(args, "-l", "-L", "--list", "-0"):
+				r.cat, r.stops = CatStop, killStops(args, hostOS == "windows")
 			}
-		case "pkill", "killall", "xkill", "skill":
+		case "pkill":
+			r.cat, r.stops = CatStop, pkillStops(args)
+		case "killall":
+			r.cat, r.stops = CatStop, killallStops(args)
+		case "xkill", "skill":
 			r.cat = CatStop
 		case "fuser":
 			if anyFlag(args, "k", "--kill") {

@@ -1,0 +1,227 @@
+package permission
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+// A table of processes, as Checker.Procs gives it: the user's ssh tunnel
+// and nginx, a php server the user started before Kyro, and Kyro's own
+// php servers and node. Nothing here is a real process: the commands are
+// judged, never run.
+var fakeTable = []Proc{
+	{PID: 812, Name: "ssh.exe"},
+	{PID: 4100, Name: "php.exe", Own: true},
+	{PID: 4104, Name: "php.exe", Own: true},
+	{PID: 5000, Name: "php.exe"},
+	{PID: 6000, Name: "node.exe", Own: true},
+	{PID: 7000, Name: "node", Cmd: "node server.js --port 3000", Own: true},
+	{PID: 7100, Name: "nginx", Cmd: "nginx: master process /usr/sbin/nginx"},
+}
+
+func procsChecker(m Mode, table []Proc) *Checker {
+	c := checker(m, Rules{})
+	c.Procs = func() ([]Proc, error) { return table, nil }
+	return c
+}
+
+// A stop whose target written out is a program Kyro did not start is asked
+// in every mode, Bypass too, with what it would stop; where no one can be
+// asked the model is told to leave it running and take another port.
+func TestStopOfAnotherProgramAsksInEveryMode(t *testing.T) {
+	onHost(t, "linux")
+	ssh := "Stop ssh.exe (PID 812), which Kyro did not start? It belongs to another program."
+	cases := map[string]string{
+		`taskkill /PID 812 /F`:         ssh,
+		`taskkill //PID 812 //F`:       ssh,
+		`taskkill /F /FI "PID eq 812"`: ssh,
+		`taskkill /F /IM ssh.exe`:      ssh,
+		`taskkill /F /IM ss*`:          ssh,
+		`cmd /c taskkill /PID 812 /F`:  ssh,
+		`tskill 812`:                   ssh,
+		`tskill ssh`:                   ssh,
+		`kill 812`:                     ssh,
+		`kill -9 812`:                  ssh,
+		`kill -s KILL 812`:             ssh,
+		`kill -TERM -- -812`:           ssh,
+		`kill -f 812`:                  ssh,
+		`kill 4100 812`:                ssh,
+		`timeout 5 kill 812`:           ssh,
+		`Stop-Process -Id 812 -Force`:  ssh,
+		`Stop-Process 812`:             ssh,
+		`pwsh -c "spps -Name ssh"`:     ssh,
+		`powershell -Command "Stop-Process -Name ssh -Force"`: ssh,
+		`pwsh -c "kill 812"`:             ssh,
+		`Get-Process ssh | Stop-Process`: ssh,
+		`Get-Process -Id 812 | Where-Object { $_.CPU -gt 1 } | Stop-Process -Force`: ssh,
+		`wmic process where processid=812 delete`:                                   ssh,
+		`wmic process where "name='ssh.exe'" call terminate`:                        ssh,
+		`taskkill /IM php.exe /F`:                                                   "Stop php.exe (PID 5000), which Kyro did not start? It belongs to another program.",
+		`pkill nginx`:                                                               "Stop nginx (PID 7100), which Kyro did not start? It belongs to another program.",
+		`pkill -f "nginx: master"`:                                                  "Stop nginx (PID 7100), which Kyro did not start? It belongs to another program.",
+		`killall nginx`:                                                             "Stop nginx (PID 7100), which Kyro did not start? It belongs to another program.",
+		`kill -9 -1`:                                                                "Stop ssh.exe (PID 812), php.exe (PID 5000) and nginx (PID 7100), which Kyro did not start? They belong to other programs.",
+	}
+	for cmd, ask := range cases {
+		for _, m := range modes {
+			v := procsChecker(m, fakeTable).Shell(cmd)
+			if v.Decision != AskUser || v.Category != CatOtherStop || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want ask %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+			if flagsText(v) != "stop" {
+				t.Errorf("%q: flags %q", cmd, flagsText(v))
+			}
+		}
+	}
+	v := procsChecker(Full, fakeTable).Shell(`taskkill /PID 812 /F`)
+	if v.Unanswered != "Not run: ssh.exe (PID 812) was not started by Kyro: leave it running. A port it holds is taken: use another port." {
+		t.Errorf("no one to ask: %q", v.Unanswered)
+	}
+	if v.Reason != reasonOtherStop {
+		t.Errorf("reason %q", v.Reason)
+	}
+	v = procsChecker(Full, fakeTable).Shell(`taskkill /IM php.exe /PID 812`)
+	if !strings.HasPrefix(v.Unanswered, "Not run: php.exe (PID 5000) and ssh.exe (PID 812) were not started by Kyro: leave them running.") {
+		t.Errorf("no one to ask, two: %q", v.Unanswered)
+	}
+}
+
+// Kyro's own processes are stopped as before: a PID or name it started, a
+// job, and what it cannot read ($!, $pid, a pipe from lsof) are left to the
+// mode, as are a PID that does not run, a service, and a process list that
+// cannot be read.
+func TestStopOfOwnOrUnknownLeftToTheMode(t *testing.T) {
+	onHost(t, "linux")
+	own := []string{
+		`taskkill /PID 4100 /F`,
+		`taskkill /F /T /PID 4100 /PID 4104`,
+		`Stop-Process -Id 4104`,
+		`kill 4100`,
+		`kill -9 6000`,
+		`kill %1`,
+		`kill $!`,
+		`php -S localhost:18081 -t public & pid=$!; sleep 1; curl -s localhost:18081; kill $pid`,
+		`taskkill /IM node.exe /F`,
+		`Stop-Process -Name node`,
+		`pkill -f "node server.js"`,
+		`killall node`,
+		`taskkill /PID $pid /F`,
+		`Stop-Process -Id $p.Id`,
+		`kill $(lsof -t -i:18080)`,
+		`netstat -ano | grep 18080 | awk '{print $5}' | xargs kill`,
+		`lsof -ti:18080 | xargs kill -9`,
+		`Get-NetTCPConnection -LocalPort 18080 | Stop-Process`,
+		`Get-Process | Where-Object { $_.Id -eq $pid } | Stop-Process`,
+		`kill 99999`,
+		`taskkill /IM nothing.exe`,
+		`taskkill /S otherpc /PID 812`,
+		`Stop-Process -Id 812 -WhatIf`,
+		`Stop-Service spooler`,
+		`wmic process where processid=4100 delete`,
+	}
+	for _, cmd := range own {
+		auto, full := procsChecker(Auto, fakeTable).Shell(cmd), procsChecker(Full, fakeTable).Shell(cmd)
+		if full.Decision != Allow || auto.Category == CatOtherStop || auto.Ask != "" {
+			t.Errorf("%q: Auto %v %s %q, Bypass %v %s", cmd, auto.Decision, auto.Category, auto.Ask, full.Decision, full.Category)
+		}
+	}
+	if v := procsChecker(Auto, fakeTable).Shell(`kill 4100`); v.Decision != AskUser || v.Category != CatStop {
+		t.Errorf("Auto still asks before stopping: %+v", v)
+	}
+	failing := checker(Full, Rules{})
+	failing.Procs = func() ([]Proc, error) { return nil, errors.New("no process list") }
+	for _, c := range []*Checker{failing, checker(Full, Rules{})} {
+		if v := c.Shell(`taskkill /PID 812 /F`); v.Decision != Allow || v.Category != CatStop {
+			t.Errorf("without a process list: %+v", v)
+		}
+	}
+}
+
+// No saved rule lets a stop of another program run unasked, and a deny
+// rule still refuses it. The list is read once for a call, its Bypass
+// judgement and Auto's together, and only for a stop that names a target.
+func TestStopOfAnotherProgramRules(t *testing.T) {
+	for _, allow := range []string{"run_shell_command", "run_shell_command(taskkill*)", "Kind(stop taskkill)"} {
+		c := procsChecker(Full, fakeTable)
+		c.Rules.Allow = []string{allow}
+		if v := c.Shell(`taskkill /PID 812 /F`); v.Decision != AskUser {
+			t.Errorf("allow %s: %+v", allow, v)
+		}
+	}
+	c := procsChecker(Full, fakeTable)
+	c.Rules.Deny = []string{"run_shell_command(taskkill*)"}
+	if v := c.Shell(`taskkill /PID 812 /F`); v.Decision != Deny {
+		t.Errorf("deny: %+v", v)
+	}
+	n := 0
+	c = checker(Full, Rules{})
+	c.Procs = func() ([]Proc, error) { n++; return fakeTable, nil }
+	v := c.Tool("run_shell_command", map[string]any{"command": "taskkill /PID 812 /F"})
+	if v.Decision != AskUser || v.Unasked || n != 1 {
+		t.Errorf("Tool in Bypass: %+v, the list read %d times", v, n)
+	}
+	n = 0
+	c.Tool("run_shell_command", map[string]any{"command": "npm test && kill $!"})
+	if n != 0 {
+		t.Errorf("the list was read for a line without a target written out: %d", n)
+	}
+}
+
+// The way each stop command names its targets.
+func TestStopTargets(t *testing.T) {
+	onHost(t, "linux")
+	pids := func(cmd string) string {
+		var out []string
+		for _, f := range Classify(cmd, testRoot, testHome) {
+			for _, p := range fakeTable {
+				for _, s := range f.stops {
+					if s.hits(p) {
+						out = append(out, p.Name)
+					}
+				}
+			}
+		}
+		return strings.Join(out, ",")
+	}
+	for cmd, want := range map[string]string{
+		`kill -l 9`:                            "",
+		`kill -0 812`:                          "",
+		`kill -p php`:                          "",
+		`pkill -x node`:                        "node.exe,node",
+		`pkill -i NGINX`:                       "nginx",
+		`pkill -u 1000`:                        "ssh.exe,php.exe,php.exe,php.exe,node.exe,node,nginx",
+		`pkill -F /run/x.pid`:                  "",
+		`pkill -v node`:                        "ssh.exe,php.exe,php.exe,php.exe,node.exe,node,nginx",
+		`pkill -9 -f node`:                     "node.exe,node",
+		`killall -r 'ngi.x'`:                   "nginx",
+		`killall -l`:                           "",
+		`killall -I PHP`:                       "php.exe,php.exe,php.exe",
+		`taskkill /FI "IMAGENAME eq node.exe"`: "node.exe,node",
+		`taskkill /FI "USERNAME eq bob"`:       "",
+		`Stop-Process -Name php*`:              "php.exe,php.exe,php.exe",
+		`pwsh -c "gps node | spps"`:            "node.exe,node",
+		`wmic process where "name like 'ph%'" delete`:           "php.exe,php.exe,php.exe",
+		`wmic process where processid=812 get name`:             "",
+		`wmic /node:otherpc process where processid=812 delete`: "",
+	} {
+		if got := pids(cmd); got != want {
+			t.Errorf("%s: %q, want %q", cmd, got, want)
+		}
+	}
+}
+
+// In Git Bash kill takes the shell's own PIDs, not Windows': a number names
+// no process Kyro can check, and is left to the mode, but with -f or -W,
+// which take Windows' PIDs.
+func TestGitBashKillTakesItsOwnPIDs(t *testing.T) {
+	onHost(t, "windows")
+	if v := procsChecker(Full, fakeTable).Shell(`kill 812`); v.Decision != Allow || v.Category != CatStop {
+		t.Errorf("kill 812 in Git Bash: %+v", v)
+	}
+	for _, cmd := range []string{`kill -f 812`, `kill -W 812`, `taskkill /PID 812 /F`, `pwsh -c "kill 812"`, `spps -Name ssh`, `gps ssh | spps`} {
+		if v := procsChecker(Full, fakeTable).Shell(cmd); v.Decision != AskUser || v.Category != CatOtherStop {
+			t.Errorf("%s in Git Bash: %+v", cmd, v)
+		}
+	}
+}
