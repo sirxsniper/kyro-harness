@@ -27,7 +27,7 @@ func TestWindowProofAsksForItsLogic(t *testing.T) {
 		t.Fatal("a window's picture alone proves nothing of its buttons")
 	}
 	n := proveNote(st, root, false)
-	if strings.Contains(n, "browser") || !strings.Contains(n, "test those by calling what they call") {
+	if strings.Contains(n, "browser") || !strings.Contains(n, "test those by calling what they call") || !strings.Contains(n, "curl -fsS localhost:$KYRO_PORT/") {
 		t.Fatalf("the ask: %s", n)
 	}
 }

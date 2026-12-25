@@ -254,3 +254,16 @@ func TestReservedPortInWhatACommandRuns(t *testing.T) {
 		t.Fatalf("one on $KYRO_PORT: %s", r.Content)
 	}
 }
+
+// The hints that name a server's port name the agent's own, $KYRO_PORT,
+// which a command and a picture's address take, never one to copy.
+func TestServerHintsNameTheAgentsPort(t *testing.T) {
+	for _, s := range []string{serverCheckNote, inspectOnlyNote, serveHint(&Env{Port: 8123})} {
+		if !strings.Contains(s, "localhost:$KYRO_PORT/") {
+			t.Errorf("no $KYRO_PORT in %q", s)
+		}
+	}
+	if h := serveHint(&Env{}); !strings.Contains(h, "python -m http.server 8000 ") {
+		t.Errorf("an agent with no port of its own: %q", h)
+	}
+}

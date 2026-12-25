@@ -422,7 +422,7 @@ func serverStart(check string) bool {
 }
 
 // serverCheckNote is verify's refusal of a check that starts a server.
-const serverCheckNote = "%s starts a server, which runs until it is stopped; nothing was run. Start it with run_shell_command and is_background, wait until it listens, then give verify a request to it as the check (curl -fsS localhost:PORT/route | grep -q expected)."
+const serverCheckNote = "%s starts a server, which runs until it is stopped; nothing was run. Start it with run_shell_command and is_background, wait until it listens, then give verify a request to it as the check (curl -fsS localhost:$KYRO_PORT/route | grep -q expected)."
 
 // firstWord is the program a part of a command line runs, past any
 // NAME=value settings, a ! and opening brackets or quotes.
@@ -437,7 +437,7 @@ func firstWord(part string) string {
 
 // inspectOnlyNote is verify's refusal of checks that only look at files or
 // at the code's syntax: the checks, then what else ran.
-const inspectOnlyNote = "These checks only look at files or at the code's syntax (%s), %s, which proves nothing about what you built. Run what you built and compare its output: the script with sample input (python app.py < in.txt | grep -q expected), the server with a request (curl -fsS localhost:PORT/route | grep -q expected), a small test under $KYRO_TMP that calls the new code, the page with screenshots. If it truly cannot run here, end your reply with \"Not verified:\" and why."
+const inspectOnlyNote = "These checks only look at files or at the code's syntax (%s), %s, which proves nothing about what you built. Run what you built and compare its output: the script with sample input (python app.py < in.txt | grep -q expected), the server with a request (curl -fsS localhost:$KYRO_PORT/route | grep -q expected), a small test under $KYRO_TMP that calls the new code, the page with screenshots. If it truly cannot run here, end your reply with \"Not verified:\" and why."
 
 // ChecksWithWords is the refusal of a call whose checks hold one given
 // with what it proves ("" when each is a command alone): verify's and

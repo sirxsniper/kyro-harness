@@ -91,7 +91,7 @@ func proveNote(st *tools.State, root string, host bool) string {
 		// Pictures of a changed page prove it.
 		n += ". Prove it by picturing it after your last change: " + shotWhat(st) + ". Use what the request asks for (click, type, play) with browser, and picture each state it names."
 	default:
-		n += ". Prove it with verify: give it as checks the commands that use what you built and compare the output, e.g. `python app.py 2 3 | grep -qx 5`, `curl -fsS localhost:PORT/ | grep -q '<text>'`, or a small test under $KYRO_TMP that imports and calls the new code. Start a server or an app with run_shell_command is_background first; never give it to verify. Checks that only look at files or the syntax prove nothing."
+		n += ". Prove it with verify: give it as checks the commands that use what you built and compare the output, e.g. `python app.py 2 3 | grep -qx 5`, `curl -fsS localhost:$KYRO_PORT/ | grep -q '<text>'`, or a small test under $KYRO_TMP that imports and calls the new code. Start a server or an app with run_shell_command is_background first; never give it to verify. Checks that only look at files or the syntax prove nothing."
 		if st.UIChanged() || st.WindowChanged() {
 			n += " A changed screen needs its pictures after your last change too: " + shotWhat(st) + "."
 		}

@@ -176,7 +176,7 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 	}
 	switch {
 	case shot.ScriptErrors > 0 && blockedOnDisk(shot.Console) && (!strings.Contains(target, "://") || strings.HasPrefix(strings.ToLower(target), "file:")):
-		msg += "\nThe browser does not load this page's scripts or data from disk: serve its folder (python -m http.server 8000 with is_background) and picture http://localhost:8000/ instead."
+		msg += "\nThe browser does not load this page's scripts or data from disk: " + serveHint(env)
 	case shot.ScriptErrors > 0:
 		msg += "\nA script on the page failed: fix it before judging the picture."
 	}
@@ -278,6 +278,16 @@ func pageFault(body []byte) string {
 		return "the page shows a Python traceback"
 	}
 	return "the page shows a PHP error"
+}
+
+// serveHint is how a page opened from disk is served instead: on the
+// agent's own port, which the picture's address takes as $KYRO_PORT.
+func serveHint(env *Env) string {
+	port := "8000"
+	if env.Port != 0 {
+		port = "$KYRO_PORT"
+	}
+	return fmt.Sprintf("serve its folder (python -m http.server %s with is_background) and picture http://localhost:%s/ instead.", port, port)
 }
 
 // blockedOnDisk reports whether a page opened from a file logged that the
