@@ -62,7 +62,7 @@ A picture counts only when it shows the page as it works:
 - nothing answering at an address is an error before any picture: start the server first;
 - a `file://` page that is not there is an error too;
 - a window that shows a single colour counts for nothing;
-- a picture of only the top of a page taller than its view (the browser's screenshot of what is in view) is no proof of the whole page, and the result says how high the page is;
+- a picture of only the top of a page taller than its view (the browser's screenshot of what is in view) is no proof of the whole page, and the result says how high the page is. A picture of all of a page longer than 5000 pixels holds its top 5000, all a picture holds: it counts as the whole page, and its result and its line say how much of the page it holds;
 - a picture with a layer fixed over the page and the page under it (an open menu, a dialog, a banner), over three tenths of the view or more, shows that state, not the page: it is no proof of the page, and the result says what covers it and to close it. A fixed header covers too little, and a fixed layer with nothing under it is the page itself (an app, a game).
 
 Each picture's result asks the model to fix what is wrong and shoot again, and never to call a visible fault a capture artifact.

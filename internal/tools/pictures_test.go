@@ -197,9 +197,35 @@ func TestPictureLine(t *testing.T) {
 		{Pic{N: 5, Place: "/", W: 390, H: 844, Full: true, Covered: "nav#menu (58% of the view)"}, "#5 / 390×844, full page, as loaded, covered by nav#menu (58% of the view)"},
 		{Pic{N: 6, Place: "index.html", W: 1280, H: 800}, "#6 index.html 1280×800, top of the page, as loaded"},
 		{Pic{N: 7, Place: `window "Snake"`, W: 800, H: 600, Window: true}, `#7 window "Snake" 800×600`},
+		{Pic{N: 8, Place: "/", W: 390, H: 844, Full: true, PageH: 6006}, "#8 / 390×844, full page (its top 5000 of 6006 px), as loaded"},
 	} {
 		if got := c.p.Line(); got != c.want {
 			t.Errorf("got %q, want %q", got, c.want)
 		}
+	}
+}
+
+// A picture of all of a page longer than a picture holds (its top
+// fullMost pixels) is all a picture can show of it: it counts as the whole
+// page, and says how much of it it holds.
+func TestLongPagePicturedWholeIsProof(t *testing.T) {
+	withBrowser(t, true)
+	root := t.TempDir()
+	index := filepath.Join(root, "index.html")
+	os.WriteFile(index, []byte("<!doctype html><section></section>"), 0o644)
+	env := &Env{Root: root, State: NewState()}
+	s := env.State
+	markFile(env, index, nil, fileHead(index), true)
+	s.RecordChecks(true, "", "test passed")
+	long := pageAnswer{Height: 6006, View: 800}
+	for _, w := range []int{1280, 390} {
+		p := long.picture(Pic{Address: fileAddress(index), Place: "index.html", W: w, H: 800}, true)
+		p, look := addPicture(env, p, nil)
+		if !p.Full || p.NoProof != "" || !strings.Contains(look, "write for it seen:") || !strings.Contains(p.sizeWords(), "the whole page 6006 px high, of which the picture holds the top 5000") {
+			t.Fatalf("all of a long page: %+v: %s (%s)", p, look, p.sizeWords())
+		}
+	}
+	if s.ReviewPictures("", reviewed+"\n"+reviewed); s.Unverified() || s.ShotsOwed() {
+		t.Fatalf("pictured whole at both widths and reviewed: %s", s.PicturesOwed())
 	}
 }

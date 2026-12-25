@@ -1172,17 +1172,14 @@ func (b *Browser) picture(ctx context.Context, env *Env, r *openBrowser, full bo
 		why = append(why, "the page logged "+countText(errs, "script error", "script errors")+" (console)")
 	}
 	p, look := addPicture(env, view.picture(Pic{Address: at, Place: pagePlace(env.Root, at), W: w, H: h, State: state, Owner: env.Owner}, full), why)
-	what, size, display := "what is in view", fmt.Sprintf("%d×%d", w, h), fmt.Sprintf("%d×%d", w, h)
+	what, display := "what is in view", fmt.Sprintf("%d×%d", w, h)
 	if full {
 		what = "the page"
 	}
 	if p.Full {
 		display += " · full page"
-		if p.PageH > h {
-			size += fmt.Sprintf(", the whole page %d px high", p.PageH)
-		}
 	}
-	msg := fmt.Sprintf("Screenshot #%d of %s attached (%s), saved at %s. %s", p.N, what, size, path, look)
+	msg := fmt.Sprintf("Screenshot #%d of %s attached (%s), saved at %s. %s", p.N, what, p.sizeWords(), path, look)
 	out, _ := picture.Fit("image/png", png)
 	return Result{Content: b.withNews(r, msg), Images: []Image{{MIME: "image/png", Data: out, Note: p.Line()}}, Display: display, Link: path}, nil
 }
@@ -1273,18 +1270,15 @@ func (r *openBrowser) capture(ctx context.Context, full bool) ([]byte, pageAnswe
 
 // picture fills in what the page's view says of a picture of it: how high
 // the page is (in the picture's pixels), whether the picture shows all of
-// it, and what covers it.
+// it, and what covers it. A picture of all of a page longer than fullMost
+// holds its top fullMost pixels, all a picture holds: it is of the whole
+// page all the same, and says so (sizeWords).
 func (v pageAnswer) picture(p Pic, full bool) Pic {
 	p.PageH = v.Height
 	if v.View > 0 {
 		p.PageH = v.Height * p.H / v.View
 	}
-	switch {
-	case full && p.PageH <= fullMost, !full && v.Height <= v.View+1: // all of it, or it fits the view
-		p.Full = true
-	case full:
-		p.H = fullMost
-	}
+	p.Full = full || v.Height <= v.View+1 // all of it, or it fits the view
 	if v.Over != "" {
 		p.Covered = fmt.Sprintf("%s (%d%% of the view)", v.Over, v.Share)
 	}

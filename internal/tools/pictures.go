@@ -53,6 +53,8 @@ func (p Pic) Line() string {
 	s := fmt.Sprintf("#%d %s %d×%d", p.N, p.Place, p.W, p.H)
 	switch {
 	case p.Window || p.Own:
+	case p.Full && p.PageH > fullMost:
+		s += fmt.Sprintf(", full page (its top %d of %d px)", fullMost, p.PageH)
 	case p.Full:
 		s += ", full page"
 	case p.PageH > p.H:
@@ -68,6 +70,21 @@ func (p Pic) Line() string {
 	}
 	if p.Covered != "" {
 		s += ", covered by " + p.Covered
+	}
+	return s
+}
+
+// sizeWords is a picture's size as its result gives it: the view, and the
+// height of the whole page when it is higher, with what the picture holds
+// of a page longer than a picture holds.
+func (p Pic) sizeWords() string {
+	s := fmt.Sprintf("%d×%d", p.W, p.H)
+	switch {
+	case !p.Full || p.PageH <= p.H:
+	case p.PageH > fullMost:
+		s += fmt.Sprintf(", the whole page %d px high, of which the picture holds the top %d", p.PageH, fullMost)
+	default:
+		s += fmt.Sprintf(", the whole page %d px high", p.PageH)
 	}
 	return s
 }

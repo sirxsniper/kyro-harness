@@ -163,11 +163,7 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 		why = append(why, "the page logged "+countText(shot.ScriptErrors, "script error", "script errors"))
 	}
 	pic, look := addPicture(env, pic, why)
-	size := fmt.Sprintf("%d×%d", w, h)
-	if pic.Full && pic.PageH > h {
-		size += fmt.Sprintf(", the whole page %d px high", pic.PageH)
-	}
-	msg := fmt.Sprintf("Screenshot #%d attached (%s), saved at %s. %s", pic.N, size, shot.Path, look)
+	msg := fmt.Sprintf("Screenshot #%d attached (%s), saved at %s. %s", pic.N, pic.sizeWords(), shot.Path, look)
 	display := fmt.Sprintf("%d×%d", w, h) // the line above names the page
 	if pic.Full {
 		display += " · full page"
