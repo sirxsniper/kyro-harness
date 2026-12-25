@@ -270,7 +270,7 @@ func TestMeasuredAtPhoneWidth(t *testing.T) {
 	env, _ := pageWork(t, map[string]string{"index.html": "<!doctype html><h1>Shop</h1>\n<p>Open daily.</p>\n"})
 	p, look := addPicture(env, Pic{Address: "http://localhost:8000/", Place: "/", W: 390, H: 844, Full: true,
 		Layout: []string{`h1 "Harbour Beans" is 177 px wide, beside a block 87 px wide`}}, nil)
-	if !strings.HasSuffix(look, ` Kyro measured at 390 px: h1 "Harbour Beans" is 177 px wide, beside a block 87 px wide. Say in wrong: whether each is a fault.`) || p.Reviewed {
+	if !strings.HasSuffix(look, ` Kyro measured at 390 px: h1 "Harbour Beans" is 177 px wide, beside a block 87 px wide. Name under wrong: each that is a fault, and under seen: each that is meant.`) || p.Reviewed {
 		t.Fatalf("measured: %s", look)
 	}
 	if _, look := addPicture(env, Pic{Address: "http://localhost:8000/", Place: "/", W: 1280, H: 800, Full: true}, nil); strings.Contains(look, "measured") {
@@ -324,7 +324,7 @@ func TestPhonePictureMeasuresTheLayout(t *testing.T) {
 		t.Fatalf("wide, nothing is measured: %s", got)
 	}
 	wide := squeezedPage(true) + `<div style="width:600px;height:10px"></div>`
-	if got := shoot(wide, 390); !strings.Contains(got, "Kyro measured at 390 px: the page is 600 px wide, so it scrolls sideways by 210 px. Say in wrong:") {
+	if got := shoot(wide, 390); !strings.Contains(got, "Kyro measured at 390 px: the page is 600 px wide, so it scrolls sideways by 210 px. Name under wrong:") {
 		t.Fatalf("a page wider than the phone: %s", got)
 	}
 }

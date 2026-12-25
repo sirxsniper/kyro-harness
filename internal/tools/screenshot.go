@@ -120,7 +120,7 @@ func (p Pic) measured() string {
 	if len(p.Layout) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(" Kyro measured at %d px: %s. Say in wrong: whether each is a fault.", p.W, strings.Join(p.Layout, "; "))
+	return fmt.Sprintf(" Kyro measured at %d px: %s. Name under wrong: each that is a fault, and under seen: each that is meant.", p.W, strings.Join(p.Layout, "; "))
 }
 
 func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result {

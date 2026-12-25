@@ -82,9 +82,33 @@ func TestReviewThatNamesAFaultIsNoProof(t *testing.T) {
 		"seen: x\nwrong: none\nmissing: the opening hours":              true,
 		"seen: x\nwrong:\n- the logo is blurry\nmissing: none":          true,
 		"seen: x; missing: none, wrong: the price is cut off":           true,
+		// Kyro's measure answered: what is meant is no fault.
+		"seen: x; wrong: not a fault: the two-column grid is meant; missing: none": false,
+		"seen: x; wrong: no fault, the row is meant; missing: none":                false,
 	} {
 		if got := faultNamed(text); got != want {
 			t.Errorf("%q: %v", text, got)
+		}
+	}
+}
+
+// The review a reply's words write is the review: its reasoning thinking
+// aloud about a fault it then dismisses (wrong: ... not wrong; wait, a
+// hidden wrong:?) names none.
+func TestReasoningThinkingAloudNamesNoFault(t *testing.T) {
+	withBrowser(t, true)
+	words := "#1 seen: the table, five columns; wrong: none; missing: none.\n#2 seen: the table scrolls inside its card; wrong: none; missing: none."
+	for _, reasoning := range []string{
+		`#2 seen: all 5 columns now visible. wrong: "Alex Ray" wraps to two lines - acceptable, not wrong. missing none.`,
+		`In our previous analysis wrong: none for all. Wait maybe there is a hidden wrong: check screenshots again carefully`,
+	} {
+		s := NewState()
+		s.MarkChanged("/p/web/style.css")
+		s.RecordChecks(true, "", "test passed")
+		s.AddPicture(Pic{Address: "http://localhost:8000/", Place: "/", W: 1280, H: 800, Full: true})
+		s.AddPicture(Pic{Address: "http://localhost:8000/", Place: "/", W: 390, H: 844, Full: true})
+		if missed, faulted := s.ReviewPictures("", words, reasoning); len(missed)+len(faulted) != 0 || len(s.ShotsUnreviewed()) != 0 {
+			t.Errorf("%q: missed %v, faulted %v", reasoning, missed, faulted)
 		}
 	}
 }
