@@ -2,6 +2,7 @@ package tools
 
 import (
 	"bytes"
+	"debug/pe"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -131,7 +132,7 @@ func (env *Env) reservedOf(ports []int) int {
 // one started with is_background, listed, stopped with jobs stop, and
 // stopped when its agent or Kyro ends. It says so for the command's result
 // ("" when nothing was left). What listens on a reserved port is ended
-// instead.
+// instead, and a program opened for the user is let go (forTheUser).
 func adoptLeft(env *Env, g *procGroup, command string) string {
 	left := g.left()
 	if len(left) == 0 {
@@ -145,12 +146,78 @@ func adoptLeft(env *Env, g *procGroup, command string) string {
 		g.release()
 		return fmt.Sprintf("Kyro ended what the command left running, %s: port %d is reserved in Kyro's settings (reserved_ports). Use another port%s.\n", names, p, env.portHint())
 	}
+	if forTheUser(left, ports, command) {
+		g.release()
+		return ""
+	}
 	it := env.bg().adopt(env, g, command, left, ports)
 	end := "Kyro stops it when it exits"
 	if env.Sub != "" {
 		end = "Kyro stops it when you end"
 	}
-	return fmt.Sprintf("Left running when the command ended: %s. It is background job %d now: jobs stop %d ends it, and %s. Start a server with is_background, not &.\n", it.Procs, it.ID, it.ID, end)
+	start := "a program that runs on"
+	if len(ports) > 0 {
+		start = "a server"
+	}
+	return fmt.Sprintf("Left running when the command ended: %s. It is background job %d now: jobs stop %d ends it, and %s. Start %s with is_background, not &.\n", it.Procs, it.ID, it.ID, end, start)
+}
+
+// openers are programs that open a file or an address in the user's own
+// program for it (a browser, an editor) and return.
+var openers = map[string]bool{"xdg-open": true, "gio": true, "gnome-open": true, "kde-open": true, "wslview": true,
+	"sensible-browser": true, "x-www-browser": true, "open": true, "code": true}
+
+// forTheUser reports whether what a command left running is a program it
+// opened for the user (start index.html, Start-Process, code ., xdg-open):
+// a browser, an editor or a file's own program, which listens on no port.
+// On Windows each is a windowed program, a shell Git Bash keeps beside it
+// aside; elsewhere the command ran an opener. It is the user's from then
+// on: no job, never stopped, and its end is no news.
+func forTheUser(left []bg.Running, ports map[int][]int, command string) bool {
+	if len(allPorts(ports)) > 0 {
+		return false
+	}
+	if hostOS != "windows" {
+		for _, part := range reCommandSplit.Split(command, -1) {
+			if openers[programName(firstWord(part))] {
+				return true
+			}
+		}
+		return false
+	}
+	gui := map[string]bool{} // by program file, each read once
+	for _, p := range left {
+		if shellNames[progName(p.Name)] {
+			continue
+		}
+		is, ok := gui[p.Image]
+		if !ok {
+			is = guiProgram(p.Image)
+			gui[p.Image] = is
+		}
+		if !is {
+			return false
+		}
+	}
+	return len(gui) > 0
+}
+
+// guiProgram reports whether a program's file is a windowed Windows
+// program: its PE header names the Windows GUI subsystem. A variable so
+// tests can name one.
+var guiProgram = func(image string) bool {
+	f, err := pe.Open(image)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	switch h := f.OptionalHeader.(type) {
+	case *pe.OptionalHeader32:
+		return h.Subsystem == pe.IMAGE_SUBSYSTEM_WINDOWS_GUI
+	case *pe.OptionalHeader64:
+		return h.Subsystem == pe.IMAGE_SUBSYSTEM_WINDOWS_GUI
+	}
+	return false
 }
 
 // runCheck runs a check's command and ends what it left running: a check

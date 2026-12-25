@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,7 +21,17 @@ import (
 // until it is ended.
 const standInServe = "KYRO_TEST_STAND_IN_SERVE"
 
+// standInOpen makes this test program a stand-in for a program opened for
+// the user when it is started with it set: it writes its PID to the file
+// it names, listens on nothing and ends 3 seconds later.
+const standInOpen = "KYRO_TEST_STAND_IN_OPEN"
+
 func init() {
+	if pidFile, ok := os.LookupEnv(standInOpen); ok {
+		os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)
+		time.Sleep(3 * time.Second)
+		os.Exit(0)
+	}
 	port, ok := os.LookupEnv(standInServe)
 	if !ok {
 		return
@@ -169,5 +180,89 @@ func TestReservedPortIsEnded(t *testing.T) {
 	}
 	if it, _ := env.BG.Get(1); it.Running {
 		t.Fatalf("the job still runs: %+v", it)
+	}
+}
+
+// A windowed program a command opens for the user (start index.html,
+// Start-Process, code .) is theirs: it runs on after the command, as no
+// job, so Kyro never stops it and its end wakes no one.
+func TestProgramOpenedForTheUserRunsOn(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("windowed programs are told by their file on Windows")
+	}
+	sh := DefaultShell()
+	if powerShell(sh) {
+		t.Skip("needs a POSIX shell")
+	}
+	env := bgEnv(t)
+	env.Shell = sh
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	t.Setenv(standInOpen, pidFile)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := guiProgram
+	guiProgram = func(image string) bool { return strings.EqualFold(filepath.Clean(image), filepath.Clean(exe)) }
+	t.Cleanup(func() { guiProgram = was })
+	r := run(t, env, RunShell{}, map[string]any{"command": fmt.Sprintf("%q > /dev/null 2>&1 & sleep 1", filepath.ToSlash(exe))})
+	if r.IsError || strings.Contains(r.Content, "Left running") || len(env.BG.List()) != 0 {
+		t.Fatalf("a program opened for the user is no job: %s %+v", r.Content, env.BG.List())
+	}
+	b, _ := os.ReadFile(pidFile)
+	pid, _ := strconv.Atoi(string(b))
+	created, err := bg.CreatedOf(pid)
+	if err != nil {
+		t.Fatalf("it does not run on: %v", err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); bg.Alive(pid, created); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the stand-in did not end by itself")
+		}
+	}
+}
+
+// What is let go as opened for the user: on Windows windowed programs, a
+// shell beside them aside; elsewhere what an opener started. Nothing that
+// listens on a port, and no console program.
+func TestForTheUser(t *testing.T) {
+	was, wasOS := guiProgram, hostOS
+	t.Cleanup(func() { guiProgram, hostOS = was, wasOS })
+	guiProgram = func(image string) bool { return strings.HasSuffix(image, "msedge.exe") }
+	proc := func(image string) bg.Running {
+		return bg.Running{Proc: bg.Proc{PID: 1, Name: filepath.Base(image), Image: image}}
+	}
+	edge, bash, php := proc(`C:\Edge\msedge.exe`), proc(`C:\Git\usr\bin\bash.exe`), proc(`C:\php\php.exe`)
+	hostOS = "windows"
+	for _, c := range []struct {
+		left  []bg.Running
+		ports map[int][]int
+		want  bool
+	}{
+		{[]bg.Running{edge, edge}, nil, true},
+		{[]bg.Running{bash, edge}, nil, true},
+		{[]bg.Running{edge}, map[int][]int{1: {9222}}, false},
+		{[]bg.Running{edge, php}, nil, false},
+		{[]bg.Running{bash}, nil, false},
+	} {
+		if got := forTheUser(c.left, c.ports, "start index.html"); got != c.want {
+			t.Errorf("%v with ports %v: %v", c.left, c.ports, got)
+		}
+	}
+	hostOS = "linux"
+	firefox := bg.Running{Proc: bg.Proc{PID: 1, Name: "firefox"}}
+	for command, want := range map[string]bool{"xdg-open index.html": true, "cd web && code .": true, "firefox index.html & sleep 1": false, "node server.js &": false} {
+		if got := forTheUser([]bg.Running{firefox}, nil, command); got != want {
+			t.Errorf("%s: %v", command, got)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		exe, _ := os.Executable()
+		if was(exe) {
+			t.Error("the test program is a console program")
+		}
+		if gui := filepath.Join(os.Getenv("SystemRoot"), "explorer.exe"); fileExists(gui) && !was(gui) {
+			t.Errorf("%s is a windowed program", gui)
+		}
 	}
 }
