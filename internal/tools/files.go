@@ -206,6 +206,9 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		}
 		content = keepLineEnds(old, content)
 	}
+	if msg := checkScriptPorts(env, p, content); msg != "" {
+		return errResult("%s", msg)
+	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return errResult("%s cannot be written: its folder cannot be made: %s", Rel(env.Root, p), sysReason(err))
 	}
@@ -484,6 +487,9 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	out, total, hows, fail := applyEdits(list, b, rel, stale)
 	if fail != nil {
 		return *fail
+	}
+	if msg := checkScriptPorts(env, p, out); msg != "" {
+		return errResult("%s", msg)
 	}
 	fi, _ := os.Stat(p)
 	if err := os.WriteFile(p, []byte(out), fi.Mode().Perm()); err != nil {

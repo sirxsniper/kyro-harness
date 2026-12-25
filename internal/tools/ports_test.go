@@ -214,3 +214,43 @@ func TestPortsListenedOnOnlyForAServer(t *testing.T) {
 		t.Fatal("a server's port is looked up")
 	}
 }
+
+// A reserved port is kept off in what a command runs too: a script it
+// runs that names one is not run, nor a project's or a workflow's check
+// that does, and a check script is not written with one.
+func TestReservedPortInWhatACommandRuns(t *testing.T) {
+	env := newEnv(t)
+	env.Reserved = config.Ports{{Lo: 18555, Hi: 18555}}
+	env.Port = 8123
+	os.MkdirAll(filepath.Join(env.Root, ".kyro", "checks"), 0o755)
+	os.WriteFile(filepath.Join(env.Root, ".kyro", "checks", "02-vote.sh"), []byte("curl -fsS -X POST http://127.0.0.1:18555/vote.php\n"), 0o644)
+	os.WriteFile(filepath.Join(env.Root, "ok.sh"), []byte("echo ok\n"), 0o644)
+	os.MkdirAll(ScratchDir(env), 0o700)
+	os.WriteFile(filepath.Join(ScratchDir(env), "t.py"), []byte("import urllib.request as u\nu.urlopen('http://localhost:18555/')\n"), 0o644)
+	want := "Not run: .kyro/checks/02-vote.sh names port 18555, which is reserved in Kyro's settings (reserved_ports): change it to use another port, such as $KYRO_PORT (8123)."
+	if r := run(t, env, Verify{}, map[string]any{"checks": []any{"sh .kyro/checks/02-vote.sh"}}); !r.IsError || r.Content != want {
+		t.Fatalf("verify: %s", r.Content)
+	}
+	for _, c := range []string{"sh .kyro/checks/02-vote.sh", "bash -e ./.kyro/checks/02-vote.sh && echo done", `python3 "$KYRO_TMP/t.py"`} {
+		if r := run(t, env, RunShell{}, map[string]any{"command": c}); !r.IsError || !strings.Contains(r.Content, "names port 18555, which is reserved") {
+			t.Fatalf("%s: %s", c, r.Content)
+		}
+	}
+	for _, checks := range [][]string{{"curl -fsS http://127.0.0.1:18555/"}, {"sh .kyro/checks/02-vote.sh"}} {
+		env.Checks = checks
+		if r := run(t, env, Verify{}, nil); !r.IsError || !strings.Contains(r.Content, "18555") || !strings.HasPrefix(r.Content, "Not run:") {
+			t.Fatalf("the project's check %v: %s", checks, r.Content)
+		}
+	}
+	env.Checks = []string{"sh ok.sh"}
+	if r := run(t, env, Verify{}, nil); strings.Contains(r.Content, "Not run") {
+		t.Fatalf("a script that names no reserved port runs: %s", r.Content)
+	}
+	r := run(t, env, WriteFile{}, map[string]any{"file_path": ".kyro/checks/03-results.sh", "content": "curl -fsS localhost:18555/results.php | grep -q Votes\n"})
+	if !r.IsError || !strings.Contains(r.Content, "Not written: .kyro/checks/03-results.sh would name port 18555") {
+		t.Fatalf("a check script with a reserved port: %s", r.Content)
+	}
+	if r := run(t, env, WriteFile{}, map[string]any{"file_path": ".kyro/checks/03-results.sh", "content": "curl -fsS localhost:$KYRO_PORT/results.php | grep -q Votes\n"}); r.IsError {
+		t.Fatalf("one on $KYRO_PORT: %s", r.Content)
+	}
+}

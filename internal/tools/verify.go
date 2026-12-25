@@ -258,6 +258,9 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if msg, _ := portRefusal(env, strings.Join(checks[always:], "\n")); msg != "" {
 		return errResult("%s", msg)
 	}
+	if msg := reservedRefusal(env, strings.Join(checks[:always], "\n")); msg != "" {
+		return errResult("%s", msg)
+	}
 	if len(checks) == 0 {
 		return errResult("this project has no checks of its own. Call verify again with checks: commands that prove this change works, for example running the script and comparing its output with what is expected. If nothing can be checked, end your final message with 'Not verified:' and why.")
 	}

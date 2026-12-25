@@ -2,6 +2,7 @@ package tools
 
 import (
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -232,11 +233,102 @@ func portsNamed(text string, url bool) []portUse {
 }
 
 // portRefusal says why a command is not run for the ports it names ("" when
-// it is): a reserved port, or a server started on a port a program Kyro did
-// not start listens on. hint is for a run that fails: the port is one Kyro's
-// own job holds.
+// it is): a reserved port, in it or in a script file it runs, or a server
+// started on a port a program Kyro did not start listens on. hint is for a
+// run that fails: the port is one Kyro's own job holds.
 func portRefusal(env *Env, command string) (refuse, hint string) {
+	if msg := scriptRefusal(env, command); msg != "" {
+		return msg, ""
+	}
 	return portsRefusal(env, portsNamed(command, false))
+}
+
+// reservedRefusal is portRefusal for the reserved ports alone, of checks
+// agreed before (the project's, a workflow's): what else they do is theirs.
+func reservedRefusal(env *Env, command string) string {
+	if msg := scriptRefusal(env, command); msg != "" {
+		return msg
+	}
+	for _, u := range portsNamed(command, false) {
+		if env.Reserved.Has(u.port) {
+			return reservedNote(env, u.port, "")
+		}
+	}
+	return ""
+}
+
+// reservedNote is the refusal of a port that is reserved, which file names
+// ("" for the command itself).
+func reservedNote(env *Env, port int, file string) string {
+	if file != "" {
+		return fmt.Sprintf("Not run: %s names port %d, which is reserved in Kyro's settings (reserved_ports): change it to use another port%s.", file, port, env.portHint())
+	}
+	return fmt.Sprintf("Not run: port %d is reserved in Kyro's settings (reserved_ports): leave it alone and use another port%s.", port, env.portHint())
+}
+
+// checkScriptPorts is the refusal of a check script written to hold a
+// reserved port ("" when it holds none): verify would never run it, and a
+// check agreed with a plan is locked.
+func checkScriptPorts(env *Env, p, content string) string {
+	if len(env.Reserved) == 0 || !IsCheckFile(env.Root, p) {
+		return ""
+	}
+	for _, u := range portsNamed(content, false) {
+		if env.Reserved.Has(u.port) {
+			return fmt.Sprintf("Not written: %s would name port %d, which is reserved in Kyro's settings (reserved_ports): use another port%s.", Rel(env.Root, p), u.port, env.portHint())
+		}
+	}
+	return ""
+}
+
+// scriptRunners are programs that run the script file a command gives
+// them.
+var scriptRunners = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "python": true, "python3": true, "py": true,
+	"node": true, "deno": true, "bun": true, "php": true, "ruby": true, "perl": true, "pwsh": true, "powershell": true}
+
+// scriptRefusal is the refusal of a command that runs a script file which
+// names a reserved port ("" when none does): sh .kyro/checks/02-vote.sh,
+// python "$KYRO_TMP/t.py", ./check.sh. Each file is read up to 64 KB.
+func scriptRefusal(env *Env, command string) string {
+	if len(env.Reserved) == 0 {
+		return ""
+	}
+	for _, part := range reCommandSplit.Split(command, -1) {
+		words := strings.Fields(strings.NewReplacer(`"`, " ", `'`, " ").Replace(part))
+		for len(words) > 0 && strings.Contains(words[0], "=") {
+			words = words[1:] // NAME=value before the program
+		}
+		var file string
+		switch {
+		case len(words) == 0:
+			continue
+		case scriptRunners[progName(words[0])]:
+			for _, w := range words[1:] {
+				if !strings.HasPrefix(w, "-") {
+					file = w
+					break
+				}
+			}
+		case strings.ContainsAny(words[0], `/\`):
+			file = words[0] // a script run as a program
+		}
+		if file == "" {
+			continue
+		}
+		file = strings.NewReplacer("${KYRO_TMP}", ScratchPath(env.TmpDir), "$KYRO_TMP", ScratchPath(env.TmpDir)).Replace(file)
+		f, err := os.Open(Resolve(env.Root, file))
+		if err != nil {
+			continue
+		}
+		b, _ := io.ReadAll(io.LimitReader(f, 64<<10))
+		f.Close()
+		for _, u := range portsNamed(string(b), false) {
+			if env.Reserved.Has(u.port) {
+				return reservedNote(env, u.port, file)
+			}
+		}
+	}
+	return ""
 }
 
 // urlRefusal is portRefusal for an address the browser opens or a wait
@@ -252,7 +344,7 @@ func urlRefusal(env *Env, url string) string {
 func portsRefusal(env *Env, uses []portUse) (refuse, hint string) {
 	for _, u := range uses {
 		if env.Reserved.Has(u.port) {
-			return fmt.Sprintf("Not run: port %d is reserved in Kyro's settings (reserved_ports): leave it alone and use another port%s.", u.port, env.portHint()), ""
+			return reservedNote(env, u.port, ""), ""
 		}
 	}
 	if !slices.ContainsFunc(uses, func(u portUse) bool { return u.bind }) {
