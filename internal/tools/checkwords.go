@@ -157,9 +157,13 @@ var writers = map[string]bool{"rm": true, "rmdir": true, "cp": true, "mv": true,
 	"del": true, "erase": true, "copy": true, "move": true, "md": true, "remove-item": true, "ri": true, "copy-item": true, "move-item": true,
 	"new-item": true, "set-content": true, "add-content": true, "clear-content": true, "out-file": true}
 
+// gitWrites are git's commands that only put files back or move them.
+var gitWrites = map[string]bool{"checkout": true, "restore": true, "rm": true, "mv": true, "clean": true, "reset": true, "stash": true}
+
 // writeOnly reports whether a check only writes or removes files, and
 // runs nothing that was built: test data set up or reset (printf '[]' >
-// data.json, rm -f votes.json, cp seed.json data.json). It proves nothing.
+// data.json, > votes.json, rm -f votes.json, cp seed.json data.json, git
+// checkout -- data.json). It proves nothing.
 func writeOnly(check string) bool {
 	wrote := false
 	for _, part := range reCommandSplit.Split(check, -1) {
@@ -167,10 +171,25 @@ func writeOnly(check string) bool {
 		if w == "" {
 			continue
 		}
+		words := strings.Fields(part)
 		switch {
-		case writers[w]:
+		case writers[w], strings.HasPrefix(w, ">"): // a bare > empties the file
 			wrote = true
-		case !inspectors[w] && !neutral[w] && !syntaxOnly(w, strings.Fields(part)):
+		case w == "git":
+			verb := ""
+			for i := 1; i < len(words) && verb == ""; i++ {
+				switch v := words[i]; {
+				case v == "-C" || v == "-c":
+					i++ // the flag's value
+				case !strings.HasPrefix(v, "-"):
+					verb = v
+				}
+			}
+			if !gitWrites[verb] {
+				return false
+			}
+			wrote = true
+		case !inspectors[w] && !neutral[w] && !syntaxOnly(w, words):
 			return false
 		}
 		wrote = wrote || len(fileTargets(part)) > 0
