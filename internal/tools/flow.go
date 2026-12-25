@@ -100,16 +100,32 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		}
 		return errResult("%d steps is too many for a task list; start a workflow instead (workflow action start)", len(list))
 	}
-	env.State.mu.Lock()
+	s := env.State
+	s.mu.Lock()
 	now := time.Now()
 	prev := map[string]Todo{}
-	for _, t := range env.State.Todos {
+	for _, t := range s.Todos {
 		prev[t.Content] = t
 	}
+	var held []string
 	for i := range list {
 		t := &list[i]
-		if p, ok := prev[t.Content]; ok {
+		p, had := prev[t.Content]
+		if had {
 			t.Started, t.Ended = p.Started, p.Ended
+			t.Held = p.Held && t.Status == "in_progress"
+		}
+		if t.Status == "completed" && (!had || p.Status != "completed") && env.Sub == "" {
+			// Ticked now: the work it changed must be proven first. An item
+			// never started is the work since the list was last written.
+			since := t.Started
+			if since.IsZero() {
+				since = s.todosAt
+			}
+			if s.unprovenSinceLocked(since) {
+				t.Status, t.Held = "in_progress", true
+				held = append(held, t.Content)
+			}
 		}
 		if t.Status != "pending" && t.Started.IsZero() {
 			t.Started = now
@@ -121,8 +137,10 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 			t.Ended = time.Time{}
 		}
 	}
-	env.State.Todos = list
-	env.State.mu.Unlock()
+	s.Todos = list
+	s.todosAt = now
+	shots := s.shotsMissing()
+	s.mu.Unlock()
 	done := 0
 	var b strings.Builder
 	for _, t := range list {
@@ -134,9 +152,50 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		case "in_progress":
 			mark = "[>]"
 		}
-		fmt.Fprintf(&b, "%s %s\n", mark, t.Content)
+		fmt.Fprintf(&b, "%s %s", mark, t.Content)
+		if t.Held {
+			b.WriteString(" (held: not proven)")
+		}
+		b.WriteString("\n")
 	}
-	return Result{Content: fmt.Sprintf("Task list saved (%d of %d done).\n%s", done, len(list), b.String()), Display: fmt.Sprintf("%d of %d done", done, len(list))}
+	content := fmt.Sprintf("Task list saved (%d of %d done).\n%s", done, len(list), b.String())
+	display := fmt.Sprintf("%d of %d done", done, len(list))
+	if len(held) > 0 {
+		content += "\n" + heldNote(held, shots)
+		display += fmt.Sprintf(" · %d held for proof", len(held))
+	}
+	return Result{Content: content, Display: display}
+}
+
+// unprovenSinceLocked reports whether files changed at or after since and
+// nothing proved them: the work is unverified, and its changes since then
+// are more than trivial (the docs, comments, a line or two in one file).
+// The caller holds s.mu.
+func (s *State) unprovenSinceLocked(since time.Time) bool {
+	if !s.unverified {
+		return false
+	}
+	set := map[string]*Delta{}
+	for p, d := range s.sinceProof {
+		if !s.changedAt[p].Before(since) {
+			set[p] = d
+		}
+	}
+	return !trivialSet(set)
+}
+
+// heldNote tells the model which items Kyro kept in progress, and why:
+// files changed since each started and nothing proved them.
+func heldNote(items []string, shots []string) string {
+	quoted := make([]string, len(items))
+	for i, it := range items {
+		quoted[i] = fmt.Sprintf("%q", it)
+	}
+	what := "run verify with checks that run what you built"
+	if len(shots) > 0 {
+		what += ", take " + strings.Join(shots, " and ") + " (screenshot tool)"
+	}
+	return "Not ticked: " + strings.Join(quoted, ", ") + ". Files changed since it started, and nothing has proved them since: " + what + ", then mark it completed. If it cannot be proven here, leave it in progress and end your reply with \"Not verified:\" and why."
 }
 
 // ---- workflow -----------------------------------------------------------------

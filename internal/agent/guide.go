@@ -367,7 +367,7 @@ func (a *Agent) guideAfterStep(readOnly bool) string {
 			for _, t := range todos {
 				if t.Status == "in_progress" {
 					a.fire(guideNote{id: "task-list-update:" + t.Content, label: "the task list is out of date",
-						text: fmt.Sprintf("Your task list has not changed in the last %d tool calls and %q is still in progress. Update it as you go: mark finished items completed and start the next.", since, t.Content)})
+						text: fmt.Sprintf("Your task list has not changed in the last %d tool calls and %q is still in progress. Update it as you go: mark an item completed once verify has passed after its change, and start the next.", since, t.Content)})
 					break
 				}
 			}
@@ -438,18 +438,30 @@ func (a *Agent) guideFinish(reply string) string {
 			text: "Your reply ends by saying what you will do next, but you called no tool, so nothing happened and the turn would end here. Do it now with your tools; if the task is in fact done, end with what was done instead."})
 	}
 	todos, _ := a.state.Snapshot()
-	var open []string
+	var open, held []string
 	for _, t := range todos {
 		if t.Status != "completed" {
 			open = append(open, fmt.Sprintf("%q", t.Content))
 		}
+		if t.Held && t.Status != "completed" {
+			held = append(held, fmt.Sprintf("%q", t.Content))
+		}
 	}
-	if len(open) > 0 {
+	if len(open) > 0 && !(len(held) == len(open) && notVerifiedSaid(reply)) { // held items, said to be unverified: the list is as it stands
 		if len(open) > 5 {
 			open = append(open[:5], fmt.Sprintf("and %d more", len(open)-5))
 		}
-		a.fire(guideNote{id: "task-list-open", label: "unfinished task list items",
-			text: "Your task list still has unfinished items: " + strings.Join(open, ", ") + ". Finish them; if one is no longer needed or cannot be done, update the list and say why in your reply."})
+		text := "Your task list still has unfinished items: " + strings.Join(open, ", ") + ". Finish them; if one is no longer needed or cannot be done, update the list and say why in your reply."
+		switch {
+		case len(held) > 0 && !a.state.Unverified():
+			// Ticked before the proof, which came since (Kyro's checks).
+			text += " Kyro kept " + strings.Join(held, ", ") + " in progress until the files changed for it were proven, and they are now: mark it completed."
+		case len(held) > 0:
+			// Ticked on unproven work: an item is done once its change is
+			// proven, and one that cannot be is said to be unverified.
+			text += " Kyro kept " + strings.Join(held, ", ") + " in progress, as nothing proved the files changed for it: it is finished once verify passes after its change, with the screenshots a changed screen needs. If it cannot be proven here, end your reply with \"Not verified:\" and why."
+		}
+		a.fire(guideNote{id: "task-list-open", label: "unfinished task list items", text: text})
 	}
 	g := &a.guide
 	g.mu.Lock()

@@ -329,6 +329,9 @@ type Todo struct {
 	Status  string    `json:"status"` // pending, in_progress, completed
 	Started time.Time `json:"-"`      // when it went in progress
 	Ended   time.Time `json:"-"`      // when it was completed
+	// Held: the model marked it completed, but files changed since it
+	// started and nothing proved them, so Kyro kept it in progress.
+	Held bool `json:"-"`
 }
 
 // Phase names of a workflow, in order: it builds an approved plan, the
@@ -392,6 +395,7 @@ type stamp struct {
 type State struct {
 	mu           sync.Mutex
 	Todos        []Todo
+	todosAt      time.Time // when the task list was last written
 	Workflow     *Workflow
 	read         map[string]stamp
 	unverified   bool
