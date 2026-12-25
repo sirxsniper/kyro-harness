@@ -581,7 +581,27 @@ func (cl *classifier) psStops(raws []string, cx *cmdCtx) []stopTarget {
 	if len(ids)+len(names)+len(named["inputobject"]) == 0 && cx.piped && cx.st != nil {
 		return cl.procPipe[cx.st]
 	}
-	return processTargets(ids, names)
+	var out []stopTarget
+	for _, v := range append(named["inputobject"], ids...) {
+		if in, ok := strings.CutPrefix(v, "("); ok && strings.HasSuffix(in, ")") {
+			out = append(out, cl.procsOfText(in[:len(in)-1], cx.sc)...) // (Get-Process -Id 812)
+		}
+	}
+	return append(out, processTargets(ids, names)...)
+}
+
+// procsOfText is what processes a PowerShell expression written in the
+// line gives, as procsOut reads it: (Get-Process -Id 812).
+func (cl *classifier) procsOfText(src string, sc *scope) []stopTarget {
+	f, err := parseShell(src)
+	if err != nil || len(f.Stmts) != 1 {
+		return nil
+	}
+	saved := cl.src
+	cl.src = src
+	defer func() { cl.src = saved }()
+	ts, _ := cl.procsOut(f.Stmts[0], sc)
+	return ts
 }
 
 // whatIf reports a PowerShell -WhatIf, which only shows what would be
@@ -606,10 +626,16 @@ func psList(r string) string {
 	if !ok {
 		in, ok = strings.CutPrefix(r, "(")
 	}
-	if in, closed := strings.CutSuffix(in, ")"); ok && closed && literalRaw(in) {
-		return in
+	in, closed := strings.CutSuffix(in, ")")
+	if !ok || !closed || !literalRaw(in) {
+		return r
 	}
-	return r
+	for _, w := range strings.Split(in, ",") {
+		if strings.ContainsAny(strings.TrimSpace(w), " \t") {
+			return r // an expression, not a list
+		}
+	}
+	return in
 }
 
 // psPID reads a PID as PowerShell reads a number: 812, 0x32C, 812.0.
@@ -977,4 +1003,43 @@ func onceProcs(list func() ([]Proc, error)) func() ([]Proc, error) {
 		once.Do(func() { ps, err = list() })
 		return ps, err
 	}
+}
+
+var (
+	reKillCall   = regexp.MustCompile(`(?i)\.\s*(kill|terminate)\s*\(`)
+	reProcByID   = regexp.MustCompile(`(?i)\bgetprocessbyid\s*\(\s*\\?['"]?(\w+)`)
+	reProcByName = regexp.MustCompile(`(?i)\bgetprocessesbyname\s*\(\s*\\?['"]([^'"\\]+)`)
+	reGetProcess = regexp.MustCompile(`(?i)(?:^|[\s;|({])(get-process|gps|get-wmiobject|gwmi|get-ciminstance|gcim)\b([^|;(){}\n]*)`)
+)
+
+// killedProcs are what a PowerShell script that calls .Kill() or
+// .Terminate() stops: the processes it names written out, by
+// GetProcessById, GetProcessesByName, Get-Process or a Win32_Process
+// query. One named another way is what Kyro cannot read.
+func killedProcs(src string) []stopTarget {
+	var out []stopTarget
+	for _, m := range reProcByID.FindAllStringSubmatch(src, -1) {
+		if t, ok := psPID(m[1]); ok {
+			out = append(out, t)
+		}
+	}
+	for _, m := range reProcByName.FindAllStringSubmatch(src, -1) {
+		if literalRaw(m[1]) {
+			out = append(out, imageNamed(m[1]))
+		}
+	}
+	for _, m := range reGetProcess.FindAllStringSubmatch(src, -1) {
+		fields := psFields(strings.ReplaceAll(m[2], `\"`, `"`))
+		if n := strings.ToLower(m[1]); n != "get-process" && n != "gps" {
+			pos, named, _ := psArgs(fields, wmiArgs...)
+			ts, _ := wmiProcs(named, pos)
+			out = append(out, ts...)
+			continue
+		}
+		pos, named, _ := psArgs(fields, "name", "id", "processname", "computername", "module")
+		if len(named["computername"]) == 0 && literalWords(append(append(pos, named["name"]...), named["id"]...)) {
+			out = append(out, processTargets(named["id"], append(append(pos, named["name"]...), named["processname"]...))...)
+		}
+	}
+	return out
 }

@@ -1,6 +1,7 @@
 package permission
 
 import (
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -216,6 +217,9 @@ func (cl *classifier) rawWord(a arg) string {
 		default:
 			b.WriteString(text(cl.src, p.Pos(), p.End()))
 		}
+	}
+	if g, ok := cl.groups[b.String()]; ok {
+		return g // a group of a script judged in pieces
 	}
 	return b.String()
 }
@@ -513,7 +517,7 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 	case base == "runas":
 		return cl.runas(raws, cx), true
 	case base == "register-scheduledtask" || base == "set-scheduledtask":
-		return scheduledTask(raws, cx.src, cl.pe.home), true
+		return scheduledTask(raws, cx.src+"\n"+strings.Join(raws, " "), cl.pe.home), true
 	case base == "psexec" || base == "psexec64" || base == "paexec":
 		return cl.psexec(raws, cx)
 	case winSystem[base]:
@@ -1086,4 +1090,79 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 		}
 	}
 	return cl.stdinCode(cx, true)
+}
+
+// reCallOp is PowerShell's call operator (& or .) that starts a statement.
+var reCallOp = regexp.MustCompile(`(^|[;|\n])\s*[&.]\s+`)
+
+// psPieces judges a PowerShell or cmd script bash cannot parse, in pieces,
+// for what it stops and runs as another user only: each ( ) and { } group
+// on its own, then the script with a word in each group's place (whose
+// raw word is the group) and without the call operator & or . that starts
+// a statement. A .Kill() or .Terminate() call stops the processes the
+// script names written out (see killedProcs).
+func (cl *classifier) psPieces(src string, sc *scope) (stops []stopTarget, runAs []runAs) {
+	stops, runAs = cl.aside(func() {
+		rest, groups := psGroups(src)
+		if cl.groups == nil {
+			cl.groups = map[string]string{}
+		}
+		for _, g := range groups {
+			word := fmt.Sprintf("KyroGroup%dQ", len(cl.groups))
+			cl.groups[word] = g
+			rest = strings.Replace(rest, "\x00", word, 1)
+			in := strings.TrimLeft(g, "$@")
+			cl.parseIn(in[1:len(in)-1], sc)
+		}
+		if rest = reCallOp.ReplaceAllString(rest, "$1"); rest != src {
+			cl.parseIn(rest, sc)
+		}
+	})
+	if reKillCall.MatchString(src) {
+		stops = append(stops, killedProcs(src)...)
+	}
+	return stops, runAs
+}
+
+// psGroups is src with "\x00" in the place of each ( ) and { } group outside
+// quotes ($( ), @( ) and @{ } with their sign), and the groups. A group
+// left open is left as it is.
+func psGroups(src string) (rest string, groups []string) {
+	var b strings.Builder
+	depth, start, last := 0, 0, 0
+	var quote byte
+	for i := 0; i < len(src); i++ {
+		c := src[i]
+		switch {
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			}
+		case c == '\\':
+			i++ // as bash reads it, also in "..."
+		case quote == '"':
+			if c == '"' {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '(' || c == '{':
+			if depth == 0 {
+				start = i
+				if i > 0 && (src[i-1] == '$' || src[i-1] == '@') {
+					start = i - 1
+				}
+			}
+			depth++
+		case (c == ')' || c == '}') && depth > 0:
+			if depth--; depth == 0 {
+				b.WriteString(src[last:start])
+				b.WriteString(" \x00 ")
+				groups = append(groups, src[start:i+1])
+				last = i + 1
+			}
+		}
+	}
+	b.WriteString(src[last:])
+	return b.String(), groups
 }

@@ -174,6 +174,10 @@ type classifier struct {
 	// procPipe is what processes a statement reads from a pipe, when the
 	// line names them written out (Get-Process php | Stop-Process).
 	procPipe map[*syntax.Stmt][]stopTarget
+	// groups are the ( ) and { } groups of a PowerShell or cmd script
+	// judged in pieces, by the word that stands in each one's place (see
+	// psPieces): its raw word is the group.
+	groups map[string]string
 }
 
 // enter counts a step of the walk until leave: a statement, a command, a
@@ -196,6 +200,18 @@ func (cl *classifier) spend(n int) {
 }
 
 func (cl *classifier) leave() { cl.nest-- }
+
+// aside walks what fn walks for what it stops and runs as another user
+// only: the rest it finds, and the state it changes, are taken back.
+func (cl *classifier) aside(fn func()) (stops []stopTarget, runAs []runAs) {
+	restore, n := cl.saveState(), len(cl.out)
+	fn()
+	for _, f := range cl.out[n:] {
+		stops, runAs = append(stops, f.stops...), append(runAs, f.runAs...)
+	}
+	restore()
+	return stops, runAs
+}
 
 // saveState returns what puts back the state judging a command may change
 // for the rest of the line: its findings and the counts kept with them,
@@ -489,7 +505,16 @@ func (cl *classifier) parse(src string, sc *scope) {
 	}
 	f, err := parseShell(src)
 	if err != nil {
-		cl.add(unclearFinding(src))
+		u := unclearFinding(src)
+		if cl.ps {
+			// PowerShell's or cmd's own syntax: what it stops and runs as
+			// another user is still judged, in pieces (see psPieces).
+			u.stops, u.runAs = cl.psPieces(src, sc)
+			if len(u.runAs) > 0 {
+				u.Category, u.Reason = CatRunAs, reasonRunAs
+			}
+		}
+		cl.add(u)
 		if !cl.slashed && strings.Contains(src, `\`) && looksWindows(src) {
 			// Written for cmd or PowerShell, where \ escapes nothing (cmd /c
 			// "rd /s /q C:\"): judged once more with / for \, so what it

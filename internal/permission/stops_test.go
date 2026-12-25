@@ -405,3 +405,47 @@ func TestCimAndWmiStops(t *testing.T) {
 		t.Errorf("another class's removal: %+v", v)
 	}
 }
+
+// A PowerShell or cmd script bash cannot parse is judged in pieces for
+// what it stops and runs as another user: each ( ) and { } group on its
+// own, the rest with the call operator & left out, and a .Kill() of a
+// process it names written out. The script stays unclear otherwise.
+func TestScriptsInPiecesStillAsk(t *testing.T) {
+	onHost(t, "windows")
+	ssh := "Stop ssh.exe (PID 812), which Kyro did not start? It belongs to another program."
+	for cmd, ask := range map[string]string{
+		`powershell -c "& taskkill /PID 812 /F"`:                                                                                                      ssh,
+		`powershell -c "& 'C:\Windows\System32\taskkill.exe' /PID 812 /F"`:                                                                            ssh,
+		`powershell -c "Stop-Process -Id 812 -Force; Write-Output (Get-Date)"`:                                                                        ssh,
+		`powershell -c "if ($true) { Stop-Process -Id 812 -Force }"`:                                                                                  ssh,
+		`powershell -c "Stop-Process -InputObject (Get-Process -Id 812)"`:                                                                             ssh,
+		`powershell -c "Stop-Process (Get-Process ssh) -Force"`:                                                                                       ssh,
+		`cmd /c "wmic process where (processid=812) delete"`:                                                                                          ssh,
+		`cmd /c "if exist x.txt (taskkill /PID 812 /F)"`:                                                                                              ssh,
+		`powershell -c "(Get-Process -Id 812).Kill()"`:                                                                                                ssh,
+		`powershell -c "[Diagnostics.Process]::GetProcessById(812).Kill()"`:                                                                           ssh,
+		`powershell -c "$p = Get-Process -Id 812; $p.Kill()"`:                                                                                         ssh,
+		`powershell -c "Get-Process ssh | ForEach-Object { $_.Kill() }"`:                                                                              ssh,
+		`powershell -c "(Get-WmiObject Win32_Process -Filter 'ProcessId=812').Terminate()"`:                                                           ssh,
+		`powershell -c "Register-ScheduledTask -TaskName k -Action (New-ScheduledTaskAction -Execute taskkill -Argument '/PID 812 /F') -User SYSTEM"`: `Run "taskkill /PID 812 /F" as SYSTEM, from a scheduled task?`,
+		`powershell -c "Start-Process cmd -Credential (Get-Credential)"`:                                                                              `Run "cmd" as the user of the credential given?`,
+		`powershell -c "if (Test-Path x) { Start-Process cmd -Verb RunAs }"`:                                                                          `Run "cmd" as an administrator?`,
+	} {
+		for _, m := range modes {
+			if v := procsChecker(m, fakeTable).Shell(cmd); v.Decision != AskUser || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+	for _, cmd := range []string{
+		`powershell -c "Stop-Process -Id 4100 -Force; Write-Output (Get-Date)"`,
+		`powershell -c "if ($p) { Stop-Process -Id $p.Id -Force }"`,
+		`powershell -c "(Get-Process -Id 4100).Kill()"`,
+		`powershell -c "$s = Start-Process php -ArgumentList '-S','127.0.0.1:18080' -PassThru; Start-Sleep 2; $s.Kill()"`,
+		`powershell -c "foreach ($f in (Get-ChildItem *.log)) { Remove-Item $f }"`,
+	} {
+		if v := procsChecker(Full, fakeTable).Shell(cmd); v.Decision != Allow || v.Category != CatUnclear {
+			t.Errorf("%q: %+v", cmd, v)
+		}
+	}
+}
