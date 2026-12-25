@@ -216,7 +216,7 @@ func startElevated(pos []string, named map[string][]string) (result, bool) {
 // or the first word) and that program's words (-ArgumentList, or the words
 // after it).
 func startLine(pos []string, named map[string][]string) []string {
-	return append(append(append([]string(nil), named["filepath"]...), pos...), named["argumentlist"]...)
+	return append(append(append([]string(nil), named["filepath"]...), pos...), psItems(named["argumentlist"])...)
 }
 
 // reTaskPart finds what a line gives a task besides Register-ScheduledTask

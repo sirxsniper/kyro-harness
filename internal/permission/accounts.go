@@ -30,10 +30,10 @@ func lowerFirst(s string) string {
 }
 
 // acctName is an account or group name as the question names it: "" when
-// the command does not write it out ($user, a group of code).
+// the command does not write it out ($user, @params, a group of code).
 func acctName(v string) string {
 	v = strings.Trim(strings.TrimSpace(v), `"'`)
-	if v == "" || strings.ContainsAny(v, "$()%`*/{}") || strings.Contains(v, "KyroGroup") {
+	if v == "" || strings.HasPrefix(v, "@") || strings.ContainsAny(v, "$()%`*/{}") || strings.Contains(v, "KyroGroup") {
 		return ""
 	}
 	return v
@@ -244,14 +244,14 @@ func psAccount(base string, raws []string) result {
 		return accountResult(actPassword(user))
 	case "add-localgroupmember", "remove-localgroupmember", "add-adgroupmember", "remove-adgroupmember":
 		g, rest := who("group", "name", "sid", "inputobject", "identity")
-		ms := append(append(append([]string(nil), named["member"]...), named["members"]...), rest...)
+		ms := psItems(append(append(append([]string(nil), named["member"]...), named["members"]...), rest...))
 		if strings.HasPrefix(base, "add-") {
 			return accountResult(actAdd(ms, g))
 		}
 		return accountResult(actRemove(ms, g))
 	case "add-adprincipalgroupmembership", "remove-adprincipalgroupmembership":
 		u, rest := who("identity")
-		gs := append(append([]string(nil), named["memberof"]...), rest...)
+		gs := psItems(append(append([]string(nil), named["memberof"]...), rest...))
 		if strings.HasPrefix(base, "add-") {
 			return accountResult(actAdd([]string{u}, gs...))
 		}

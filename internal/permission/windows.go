@@ -412,6 +412,26 @@ func splitList(s string) []string {
 	return out
 }
 
+// psItems are the items of a PowerShell array as psArgs splits it, without
+// the @( ) around it and the quotes around each: bob and alice for
+// @('bob','alice').
+func psItems(vs []string) []string {
+	out := make([]string, 0, len(vs))
+	open := false
+	for _, v := range vs {
+		if strings.HasPrefix(v, "@(") {
+			v, open = v[2:], true
+		}
+		if open && strings.HasSuffix(v, ")") && strings.Count(v, "(") < strings.Count(v, ")") {
+			v, open = v[:len(v)-1], false
+		}
+		if v = strings.Trim(strings.TrimSpace(v), `"'`); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 func hasSwitch(switches []string, names ...string) bool {
 	for _, s := range switches {
 		for _, n := range names {

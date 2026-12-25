@@ -209,3 +209,25 @@ func TestMoreAccountTools(t *testing.T) {
 		}
 	}
 }
+
+// A user account the command names only through a splat (@p) or a
+// variable is "a user account" in the question, and a list written
+// @('bob','alice') is its names.
+func TestAccountQuestionsNameWhatIsWritten(t *testing.T) {
+	onHost(t, "windows")
+	for cmd, ask := range map[string]string{
+		`Set-LocalUser @p`:                      `Change a user account?`,
+		`powershell -c "Set-LocalUser @params"`: `Change a user account?`,
+		`Disable-LocalUser @u`:                  `Turn off a user account?`,
+		`Add-LocalGroupMember -Group Administrators -Member @('bob','alice')`:  `Add bob and alice to the group Administrators?`,
+		`Add-LocalGroupMember -Group Administrators -Member @('bob', 'alice')`: `Add bob and alice to the group Administrators?`,
+		`Start-Process cmd -ArgumentList @('/c','whoami') -Verb RunAs`:         `Run "cmd /c whoami" as an administrator?`,
+		`Start-Process cmd -ArgumentList @('/c', 'whoami') -Verb RunAs`:        `Run "cmd /c whoami" as an administrator?`,
+	} {
+		for _, m := range modes {
+			if v := checker(m, Rules{}).Shell(cmd); v.Decision != AskUser || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+}
