@@ -2,6 +2,7 @@ package tools
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +21,7 @@ import (
 const portPoolLo, portPoolHi = 8100, 8999
 
 // fixedPorts are the ports of this computer that checks name by number
-// where $KYRO_PORT belongs: one of Kyro's ports for its agents, or one a
+// where $KYRO_PORT belongs, in their words or in the scripts they run: one of Kyro's ports for its agents, or one a
 // check starts a server on. A reserved port is refused on its own. Of
 // checks the agent runs itself, its own port and those its running jobs
 // listen on are its to name; checks every agent runs (everyAgent) are run
@@ -39,16 +40,36 @@ func fixedPorts(env *Env, checks []string, everyAgent bool) []int {
 	}
 	var out []int
 	for _, c := range checks {
-		for _, u := range portsNamed(c, false) {
-			if own[u.port] || env.Reserved.Has(u.port) || slices.Contains(out, u.port) {
-				continue
+		texts := []string{c}
+		for _, sc := range scriptsRun(env, c) {
+			if checkScript(env, sc.file) {
+				texts = append(texts, sc.text)
 			}
-			if u.bind || u.port >= portPoolLo && u.port <= portPoolHi {
-				out = append(out, u.port)
+		}
+		for _, text := range texts {
+			for _, u := range portsNamed(text, false) {
+				if own[u.port] || env.Reserved.Has(u.port) || slices.Contains(out, u.port) {
+					continue
+				}
+				if u.bind || u.port >= portPoolLo && u.port <= portPoolHi {
+					out = append(out, u.port)
+				}
 			}
 		}
 	}
 	return out
+}
+
+// checkScript reports whether a script a check runs is written to check:
+// one under .kyro/checks/ or $KYRO_TMP, or a shell's script. The project's
+// own program (a server that imports http.server) is read for none.
+func checkScript(env *Env, file string) bool {
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".sh", ".bash", ".zsh", ".ps1":
+		return true
+	}
+	p := Resolve(env.Root, file)
+	return IsCheckFile(env.Root, p) || strings.HasPrefix(p, ScratchPath(env.TmpDir)+string(filepath.Separator))
 }
 
 // fixedPortNote is the line verify and try_checks add for checks they

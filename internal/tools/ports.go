@@ -293,6 +293,24 @@ func scriptRefusal(env *Env, command string) string {
 	if len(env.Reserved) == 0 {
 		return ""
 	}
+	for _, sc := range scriptsRun(env, command) {
+		for _, u := range portsNamed(sc.text, false) {
+			if env.Reserved.Has(u.port) {
+				return reservedNote(env, u.port, sc.file)
+			}
+		}
+	}
+	return ""
+}
+
+// script is a script file a command runs, as it names it, with its text.
+type script struct{ file, text string }
+
+// scriptsRun are the script files a command runs that are there to read
+// (sh .kyro/checks/02-vote.sh, python "$KYRO_TMP/t.py", ./check.sh), each
+// read up to 64 KB.
+func scriptsRun(env *Env, command string) []script {
+	var out []script
 	for _, part := range reCommandSplit.Split(command, -1) {
 		words := strings.Fields(strings.NewReplacer(`"`, " ", `'`, " ").Replace(part))
 		for len(words) > 0 && strings.Contains(words[0], "=") {
@@ -322,13 +340,9 @@ func scriptRefusal(env *Env, command string) string {
 		}
 		b, _ := io.ReadAll(io.LimitReader(f, 64<<10))
 		f.Close()
-		for _, u := range portsNamed(string(b), false) {
-			if env.Reserved.Has(u.port) {
-				return reservedNote(env, u.port, file)
-			}
-		}
+		out = append(out, script{file, string(b)})
 	}
-	return ""
+	return out
 }
 
 // urlRefusal is portRefusal for an address the browser opens or a wait

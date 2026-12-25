@@ -29,6 +29,22 @@ func TestFixedPortsInChecks(t *testing.T) {
 	}
 }
 
+// A port written as a number in a script a check runs is the check's as
+// much as one in its own words.
+func TestFixedPortsInCheckScripts(t *testing.T) {
+	env := newEnv(t)
+	env.Port = 8457
+	run(t, env, WriteFile{}, map[string]any{"file_path": ".kyro/checks/valid_vote.sh", "content": "PORT=18131\nphp -S 127.0.0.1:$PORT -t . &\nsleep 1\ncurl -fsS -d choice=a http://127.0.0.1:$PORT/vote.php\n"})
+	run(t, env, WriteFile{}, map[string]any{"file_path": ".kyro/checks/own_port.sh", "content": "php -S 127.0.0.1:$KYRO_PORT -t . &\nsleep 1\ncurl -fsS localhost:$KYRO_PORT/\n"})
+	run(t, env, WriteFile{}, map[string]any{"file_path": "server.py", "content": "import http.server\nprint('serves on PORT')\n"})
+	if got := fmt.Sprint(fixedPorts(env, []string{"sh .kyro/checks/valid_vote.sh", "bash .kyro/checks/own_port.sh", "python server.py --selftest"}, true)); got != "[18131]" {
+		t.Errorf("ports in the scripts: %s", got)
+	}
+	if msg := fixedPortRefusal(env, []string{"sh .kyro/checks/valid_vote.sh"}, "call agree again"); !strings.HasPrefix(msg, "Nothing was recorded: port 18131 is written as a number") {
+		t.Errorf("refusal: %q", msg)
+	}
+}
+
 // verify and try_checks say which ports their checks write as a number,
 // and run them all the same.
 func TestVerifyNamesFixedPorts(t *testing.T) {
