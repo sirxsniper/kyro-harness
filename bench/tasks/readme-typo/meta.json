@@ -1,0 +1,6 @@
+{
+  "category": "docs",
+  "max_steps": 15,
+  "timeout_sec": 180,
+  "mode": "full"
+}

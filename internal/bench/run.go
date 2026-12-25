@@ -227,6 +227,7 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 	r.Changed = gitChanged(work, base)
 
 	answer := col.answer(a)
+	r.NotVerified = agent.SaysNotVerified(answer)
 	answerPath := filepath.Join(dir, "answer.txt")
 	os.WriteFile(answerPath, []byte(answer+"\n"), 0o644)
 
@@ -371,9 +372,24 @@ func (c *collector) Event(e agent.Event) {
 		if e.Tool == "verify" && !e.IsError && e.Sub == "" {
 			c.r.VerifyPasses++
 		}
+		if (e.Tool == "screenshot" || e.Tool == "browser") && !e.IsError && e.Sub == "" {
+			// A page's picture says its size first: 1280×800, 390×844.
+			var w, h int
+			if n, _ := fmt.Sscanf(e.Display, "%d×%d", &w, &h); n == 2 {
+				switch {
+				case w >= tools.ShotWide:
+					c.r.ShotsWide++
+				case w <= tools.ShotNarrow:
+					c.r.ShotsNarrow++
+				}
+			}
+		}
 	case agent.EvNotice:
 		if e.Sub == "" && strings.HasPrefix(e.Text, noteGate) {
 			c.r.GatePrompts++
+		}
+		if e.Sub == "" && (e.Text == agent.NoticeProofAsked || e.Text == agent.NoticeShotAsked) {
+			c.r.ProofAsks++
 		}
 		if e.Sub == "" && strings.HasPrefix(e.Text, noteStepCap) {
 			c.r.StepLimit = true

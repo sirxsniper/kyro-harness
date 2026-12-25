@@ -1,0 +1,7 @@
+{
+  "category": "desktop-app",
+  "needs": ["python3"],
+  "max_steps": 40,
+  "timeout_sec": 420,
+  "mode": "full"
+}

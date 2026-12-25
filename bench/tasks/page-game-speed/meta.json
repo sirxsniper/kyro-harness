@@ -1,0 +1,7 @@
+{
+  "category": "web-game",
+  "needs": ["node"],
+  "max_steps": 40,
+  "timeout_sec": 420,
+  "mode": "full"
+}
