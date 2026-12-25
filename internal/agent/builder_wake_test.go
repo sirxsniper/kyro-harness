@@ -28,7 +28,7 @@ func TestBuilderWakeAfterScreenshotSaysVerified(t *testing.T) {
 		if r := (tools.WriteFile{}).Run(context.Background(), b.env, map[string]any{"file_path": page, "content": "<h1>Notes</h1>\n"}); r.IsError {
 			t.Fatalf("write: %s", r.Content)
 		}
-		r := (tools.Verify{}).Run(context.Background(), b.env, map[string]any{"checks": []any{"true"}})
+		r := (tools.Verify{}).Run(context.Background(), b.env, map[string]any{"checks": []any{"sh -c 'exit 0'"}})
 		if r.IsError {
 			t.Fatalf("verify: %s", r.Content)
 		}
@@ -67,7 +67,7 @@ func TestBuilderWakeAsksForTheMissingScreenshot(t *testing.T) {
 		if r := (tools.WriteFile{}).Run(context.Background(), b.env, map[string]any{"file_path": filepath.Join(root, "index.html"), "content": "<h1>Notes</h1>\n"}); r.IsError {
 			t.Fatalf("write: %s", r.Content)
 		}
-		r := (tools.Verify{}).Run(context.Background(), b.env, map[string]any{"checks": []any{"true"}})
+		r := (tools.Verify{}).Run(context.Background(), b.env, map[string]any{"checks": []any{"sh -c 'exit 0'"}})
 		if r.IsError || !strings.Contains(r.Content, "take a screenshot") {
 			t.Fatalf("%s: verify of a changed page: %s", phase, r.Content)
 		}

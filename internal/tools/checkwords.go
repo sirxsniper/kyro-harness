@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -114,22 +115,105 @@ var neutral = map[string]bool{"cd": true, "pushd": true, "popd": true, "export":
 var reCommandSplit = regexp.MustCompile("&&|\\|\\||[;|\n`]|\\$\\(|<\\(|\\)")
 
 // InspectOnly reports whether a check only looks at files (ls, cat, grep,
-// test...): every command in it is one of those, so it runs nothing that
-// was built.
+// test...) or at the code's syntax (node --check, php -l, true): every
+// command in it is one of those, so it runs nothing that was built.
 func InspectOnly(check string) bool {
 	for _, part := range reCommandSplit.Split(check, -1) {
-		w := firstWord(part)
+		w := programName(firstWord(part))
 		if w == "" {
 			continue
 		}
-		w = strings.ToLower(filepath.Base(strings.ReplaceAll(w, `\`, "/")))
-		w = strings.TrimSuffix(w, ".exe")
-		if !inspectors[w] && !neutral[w] {
+		if !inspectors[w] && !neutral[w] && !syntaxOnly(w, strings.Fields(part)) {
 			return false
 		}
 	}
 	return true
 }
+
+// allInspect reports whether every one of checks only looks (InspectOnly).
+func allInspect(checks []string) bool {
+	for _, c := range checks {
+		if !InspectOnly(c) {
+			return false
+		}
+	}
+	return true
+}
+
+// programName is a program as a check names it, without its folder and
+// .exe, in lower case.
+func programName(w string) string {
+	w = strings.ToLower(filepath.Base(strings.ReplaceAll(w, `\`, "/")))
+	if w == "." {
+		return ""
+	}
+	return strings.TrimSuffix(w, ".exe")
+}
+
+// syntaxOnly reports whether the command words (its program prog first)
+// only check code's syntax (node --check, php -l, python -m py_compile,
+// sh -n) or do nothing (true, :): the code is never run.
+func syntaxOnly(prog string, words []string) bool {
+	switch prog {
+	case "true", ":":
+		return true
+	case "node":
+		return slices.Contains(words, "--check") || slices.Contains(words, "-c")
+	case "php":
+		return slices.Contains(words, "-l") || slices.Contains(words, "--syntax-check")
+	case "python", "python3", "py":
+		i := slices.Index(words, "-m")
+		return i >= 0 && i+1 < len(words) && (words[i+1] == "py_compile" || words[i+1] == "compileall")
+	case "sh", "bash", "zsh":
+		return slices.Contains(words, "-n")
+	}
+	return false
+}
+
+// serverStart reports whether a check starts a server or a watcher, which
+// runs until it is stopped: verify would wait for it its whole time limit.
+// One sent to the background (&, not && or 2>&1) or run under timeout is
+// left be.
+func serverStart(check string) bool {
+	if strings.Contains(strings.NewReplacer("&&", "", ">&", "", "&>", "").Replace(check), "&") {
+		return false
+	}
+	for _, part := range reCommandSplit.Split(check, -1) {
+		words := strings.Fields(strings.ToLower(part))
+		for len(words) > 0 && strings.Contains(words[0], "=") {
+			words = words[1:] // NAME=value before the program
+		}
+		if len(words) == 0 {
+			continue
+		}
+		prog, rest := programName(words[0]), words[1:]
+		if prog == "npx" || prog == "bunx" {
+			if len(rest) == 0 {
+				continue
+			}
+			prog, rest = programName(rest[0]), rest[1:]
+		}
+		next := func(ws ...string) bool { return len(rest) > 0 && slices.Contains(ws, rest[0]) }
+		switch {
+		case prog == "timeout" || prog == "gtimeout":
+			return false
+		case slices.Contains(rest, "--watch"),
+			prog == "php" && slices.Contains(strings.Fields(part), "-S"), // -s shows the source
+			(prog == "python" || prog == "python3" || prog == "py") && (slices.Contains(rest, "http.server") || slices.Contains(rest, "runserver")),
+			prog == "flask" && next("run"),
+			prog == "uvicorn" || prog == "gunicorn" || prog == "http-server" || prog == "live-server" || prog == "serve" || prog == "nodemon",
+			prog == "vite" && (len(rest) == 0 || next("dev", "serve", "preview")),
+			(prog == "next" || prog == "nuxt") && next("dev", "start"),
+			prog == "rails" && next("s", "server"),
+			(prog == "npm" || prog == "pnpm" || prog == "yarn" || prog == "bun") && (next("dev", "serve") || next("run") && len(rest) > 1 && (rest[1] == "dev" || rest[1] == "serve")):
+			return true
+		}
+	}
+	return false
+}
+
+// serverCheckNote is verify's refusal of a check that starts a server.
+const serverCheckNote = "%s starts a server, which runs until it is stopped; nothing was run. Start it with run_shell_command and is_background, wait until it listens, then give verify a request to it as the check (curl -fsS localhost:PORT/route | grep -q expected)."
 
 // firstWord is the program a part of a command line runs, past any
 // NAME=value settings, a ! and opening brackets or quotes.
@@ -142,8 +226,9 @@ func firstWord(part string) string {
 	return ""
 }
 
-// inspectOnlyNote is verify's refusal of checks that only look at files.
-const inspectOnlyNote = "These checks only look at files (%s), which proves nothing about what you built; nothing was run. Run what you built and compare its output: the script with sample input (python app.py < in.txt | grep -q expected), the server with a request (curl -fsS localhost:PORT/route | grep -q expected), a small test under $KYRO_TMP that calls the new code, the page with screenshots. If it truly cannot run here, end your reply with \"Not verified:\" and why."
+// inspectOnlyNote is verify's refusal of checks that only look at files or
+// at the code's syntax: the checks, then what else ran.
+const inspectOnlyNote = "These checks only look at files or at the code's syntax (%s), %s, which proves nothing about what you built. Run what you built and compare its output: the script with sample input (python app.py < in.txt | grep -q expected), the server with a request (curl -fsS localhost:PORT/route | grep -q expected), a small test under $KYRO_TMP that calls the new code, the page with screenshots. If it truly cannot run here, end your reply with \"Not verified:\" and why."
 
 // ChecksWithWords is the refusal of a call whose checks hold one given
 // with what it proves ("" when each is a command alone): verify's and

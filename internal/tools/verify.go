@@ -127,16 +127,19 @@ func dotnetProject(root string) bool {
 }
 
 // noTests reports whether a check that failed is a test runner that found
-// no tests to run (pytest's exit code 5): it proves nothing, and it is no
-// failure of the change either.
-func noTests(check string, err error) bool {
+// no tests to run (pytest's exit code 5, deno test's "No test modules
+// found"): it proves nothing, and it is no failure of the change either.
+func noTests(check string, err error, output string) bool {
 	var ee *exec.ExitError
-	if !errors.As(err, &ee) || ee.ExitCode() != 5 {
+	if !errors.As(err, &ee) {
 		return false
 	}
 	w := firstWord(check)
 	w = strings.TrimSuffix(strings.ToLower(filepath.Base(filepath.ToSlash(w))), ".exe")
-	return w == "pytest" || w == "py.test" || strings.Contains(check, "-m pytest")
+	if w == "deno" {
+		return strings.Contains(output, "No test modules found")
+	}
+	return ee.ExitCode() == 5 && (w == "pytest" || w == "py.test" || strings.Contains(check, "-m pytest"))
 }
 
 // ProjectChecks are the checks every verify runs: the project's own (its
@@ -209,15 +212,14 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if len(checks) == 0 {
 		return errResult("this project has no checks of its own. Call verify again with checks: commands that prove this change works, for example running the script and comparing its output with what is expected. If nothing can be checked, end your final message with 'Not verified:' and why.")
 	}
-	if always == 0 {
+	if always == 0 && allInspect(checks) {
 		// The given checks are the whole verdict: one that only looks at
 		// files proves nothing.
-		look := true
-		for _, c := range checks {
-			look = look && InspectOnly(c)
-		}
-		if look {
-			return errResult(inspectOnlyNote, strings.Join(checks, "; "))
+		return errResult(inspectOnlyNote, strings.Join(checks, "; "), "and nothing was run")
+	}
+	for _, c := range checks[always:] {
+		if serverStart(c) {
+			return errResult(serverCheckNote, strings.TrimSpace(c))
 		}
 	}
 	shell := env.Shell
@@ -275,6 +277,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 	}
 	ran := 0
+	ranOwn := 0 // the project's and the workflow's checks that passed
 	var missing []string
 	var failing []string // the project's checks that failed
 	failed, empty := 0, 0
@@ -308,7 +311,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			fmt.Fprintf(&out, "STOPPED  %s  %s\n", c, took)
 			break
 		}
-		if err != nil && vctx.Err() == nil && noTests(c, err) {
+		if err != nil && vctx.Err() == nil && noTests(c, err, buf.String()) {
 			// No tests to run: not a failure, and no proof either.
 			empty++
 			fmt.Fprintf(&out, "EMPTY  %s  %s · no tests were collected: this proves nothing\n", checkLine(wfNow, c), took)
@@ -347,6 +350,9 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			continue
 		}
 		passed = append(passed, c)
+		if i < always {
+			ranOwn++
+		}
 		fmt.Fprintf(&out, "PASS  %s  %s%s\n", checkLine(wfNow, c), took, passTail(env, buf.String()))
 	}
 	if nulBefore != nil {
@@ -362,6 +368,12 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	if len(failing) > 0 {
 		env.State.NoteFailing(failing)
+	}
+	if allOK && ranOwn == 0 && len(passed) > 0 && allInspect(passed) {
+		// The project's checks found no tests: what is left only looks at
+		// files, which proves nothing.
+		fmt.Fprintf(&out, "\n"+inspectOnlyNote, strings.Join(passed, "; "), "and the project's checks ran no test")
+		return Result{Content: out.String(), Display: "nothing ran what was built", IsError: true, Empty: empty}
 	}
 	if allOK && len(passed) == 0 && empty > 0 {
 		out.WriteString("\nNo check ran a test, so nothing is verified. Call verify again with checks that run the change: a test you add, the script with sample input and its output compared, the server with a request.")

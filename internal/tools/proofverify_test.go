@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// What only looks at files proves nothing about what was built; anything
-// that runs a program does.
+// What only looks at files, or at the code's syntax, proves nothing about
+// what was built; anything that runs a program does.
 func TestInspectOnly(t *testing.T) {
 	for c, want := range map[string]bool{
 		"ls -la":                                     true,
@@ -25,7 +25,15 @@ func TestInspectOnly(t *testing.T) {
 		"grep -q 42 <(python app.py)":                false,
 		"cd sub && go test ./...":                    false,
 		"FOO=1 npm test":                             false,
-		"true":                                       false,
+		"true":                                       true,
+		":":                                          true,
+		"node --check game.js":                       true,
+		"php -l index.php":                           true,
+		"python -m py_compile app.py":                true,
+		"sh -n run.sh":                               true,
+		"node game.js":                               false,
+		"php index.php | grep -q Shop":               false,
+		"python -m pytest":                           false,
 	} {
 		if got := InspectOnly(c); got != want {
 			t.Errorf("InspectOnly(%q) = %v, want %v", c, got, want)
@@ -52,6 +60,45 @@ func TestVerifyRefusesInspectOnlyChecks(t *testing.T) {
 	run(t, env, WriteFile{}, map[string]any{"file_path": "app.sh", "content": "echo 43\n"})
 	if r := run(t, env, Verify{}, map[string]any{"checks": []any{"ls"}}); r.IsError {
 		t.Fatalf("the project's checks decide: %+v", r)
+	}
+	// Unless they ran no test (pytest found none): then what only looks
+	// is the whole verdict again, and proves nothing.
+	os.WriteFile(filepath.Join(env.Root, "pytest"), []byte("#!/bin/sh\nexit 5\n"), 0o755)
+	env.Checks = []string{"./pytest -q"}
+	run(t, env, WriteFile{}, map[string]any{"file_path": "app.sh", "content": "echo 44\n"})
+	r = run(t, env, Verify{}, map[string]any{"checks": []any{"ls -la"}})
+	if !r.IsError || !strings.Contains(r.Content, "the project's checks ran no test") || !env.State.Unverified() {
+		t.Fatalf("no test ran, and ls proves nothing: %+v", r)
+	}
+}
+
+// A check that starts a server would hold verify until its time limit:
+// it is refused, and the model told to start it in the background.
+func TestVerifyRefusesAServer(t *testing.T) {
+	for c, want := range map[string]bool{
+		"php -S localhost:8000":          true,
+		"python -m http.server 8000":     true,
+		"npx serve .":                    true,
+		"npm run dev":                    true,
+		"vite":                           true,
+		"python manage.py runserver":     true,
+		"tsc --watch":                    true,
+		"npm run dev 2>&1 | tee dev.log": true,
+		"php -S localhost:8000 & sleep 1; curl -fsS localhost:8000/": false,
+		"timeout 5 npm run dev": false,
+		"vite build":            false,
+		"npm run build":         false,
+		"php -l index.php":      false,
+		"curl -fsS localhost:8000/ | grep -q Shop": false,
+	} {
+		if got := serverStart(c); got != want {
+			t.Errorf("serverStart(%q) = %v, want %v", c, got, want)
+		}
+	}
+	env := newEnv(t)
+	r := run(t, env, Verify{}, map[string]any{"checks": []any{"php -S localhost:8000"}})
+	if !r.IsError || !strings.Contains(r.Content, "is_background") {
+		t.Fatalf("a server is started in the background, not in verify: %+v", r)
 	}
 }
 
@@ -91,10 +138,14 @@ func TestDetectMoreChecks(t *testing.T) {
 func TestNoTestsCollected(t *testing.T) {
 	shell := DefaultShell()
 	err := shellCmd(t.Context(), shell, "exit 5").Run()
-	if !noTests("pytest -q", err) || !noTests(".venv/Scripts/pytest.exe -q", err) || !noTests("python -m pytest", err) {
+	if !noTests("pytest -q", err, "") || !noTests(".venv/Scripts/pytest.exe -q", err, "") || !noTests("python -m pytest", err, "") {
 		t.Fatal("pytest's exit 5 is no tests")
 	}
-	if noTests("go test ./...", err) || noTests("pytest -q", shellCmd(t.Context(), shell, "exit 1").Run()) {
+	one := shellCmd(t.Context(), shell, "exit 1").Run()
+	if !noTests("deno test", one, "error: No test modules found\n") {
+		t.Fatal("deno test with no test files is no tests")
+	}
+	if noTests("go test ./...", err, "") || noTests("pytest -q", one, "") || noTests("deno test", one, "FAILED | 1 failed") {
 		t.Fatal("anything else is a failure")
 	}
 }

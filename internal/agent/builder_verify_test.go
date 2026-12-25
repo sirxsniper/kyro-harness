@@ -45,7 +45,7 @@ func shellIn(t *testing.T, env *tools.Env, command string) {
 
 func verifyIn(t *testing.T, env *tools.Env) {
 	t.Helper()
-	if r := (tools.Verify{}).Run(context.Background(), env, map[string]any{"checks": []any{"true"}}); r.IsError {
+	if r := (tools.Verify{}).Run(context.Background(), env, map[string]any{"checks": []any{"sh -c 'exit 0'"}}); r.IsError {
 		t.Fatalf("verify: %s", r.Content)
 	}
 }
