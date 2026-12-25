@@ -15,7 +15,9 @@ import (
 // a test resets it. That is the program at work, not a change to it: a
 // command that writes the data is no change of the work to prove, and none
 // fails the final checks, which only verify. A data file changed with
-// write_file or edit is still a change.
+// write_file or edit is still a change, and so is one a command writes by
+// name (printf … > questions.json, cp seed.json poll.json) with something
+// in it: only a reset to nothing ([] or {}, emptied, deleted) is not.
 
 // dataExts are the kinds of file a program keeps its data in.
 var dataExts = map[string]bool{".json": true, ".jsonl": true, ".ndjson": true, ".csv": true, ".tsv": true,
@@ -125,4 +127,45 @@ func dataFiles(root string, rels []string) map[string]bool {
 		}
 	}
 	return out
+}
+
+// commandData tells which of the files rels a command changed are the
+// project's data it changed as the program at work (dataFiles): not one
+// it wrote by name with something in it ("" for changes no command made).
+func commandData(env *Env, rels []string, command string) map[string]bool {
+	wrote := writtenNames(command)
+	var scan []string
+	for _, r := range rels {
+		if !wrote[path.Base(r)] || emptyData(filepath.Join(env.Root, filepath.FromSlash(r))) {
+			scan = append(scan, r)
+		}
+	}
+	return dataFiles(env.Root, scan)
+}
+
+// emptyData reports whether a data file holds nothing now, as a reset
+// leaves it: it is gone or empty, holds [], {} or null, or only a table's
+// header.
+func emptyData(p string) bool {
+	fi, err := os.Stat(p)
+	switch {
+	case err != nil:
+		return os.IsNotExist(err)
+	case fi.Size() > 4<<10: // more than a header
+		return false
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return false
+	}
+	t := strings.TrimSpace(string(b))
+	switch t {
+	case "", "[]", "{}", "null":
+		return true
+	}
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".csv", ".tsv":
+		return !strings.Contains(t, "\n")
+	}
+	return false
 }

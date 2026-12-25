@@ -288,8 +288,8 @@ func markShellChanges(env *Env, before, after, command string) string {
 		patch, err := read(ctx, before)
 		cancel()
 		if err == nil {
-			MarkDiffBy(env, patch, nil, time.Time{}, "run_shell_command `"+firstLine(command, 80)+"`")
-			return phaseChangeNote(env, patch)
+			markDiff(env, patch, nil, time.Time{}, "run_shell_command `"+firstLine(command, 80)+"`", command)
+			return phaseChangeNote(env, patch, command)
 		}
 	}
 	env.State.MarkChanged("")
@@ -322,8 +322,9 @@ func strayNote(env *Env, before string) string {
 // project files (patch) while the workflow is in a phase that changes
 // none: the critique and the review, where any change is out of place, and
 // the final checks, where one that is not put back before done stops the
-// workflow (the project's data a command wrote aside). "" for none.
-func phaseChangeNote(env *Env, patch string) string {
+// workflow (the project's data the command changed at work aside,
+// commandData). "" for none.
+func phaseChangeNote(env *Env, patch, command string) string {
 	_, wf := env.State.Snapshot()
 	if env.Sub != "" || wf == nil {
 		return ""
@@ -336,7 +337,7 @@ func phaseChangeNote(env *Env, patch string) string {
 		for _, f := range patchFiles(patch) {
 			rels = append(rels, f.path)
 		}
-		skip = dataFiles(env.Root, rels)
+		skip = commandData(env, rels, command)
 	default:
 		return ""
 	}

@@ -3,6 +3,7 @@ package tools
 import (
 	"fmt"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -172,14 +173,15 @@ func writeOnly(check string) bool {
 		case !inspectors[w] && !neutral[w] && !syntaxOnly(w, strings.Fields(part)):
 			return false
 		}
-		wrote = wrote || toFile(part)
+		wrote = wrote || len(fileTargets(part)) > 0
 	}
 	return wrote
 }
 
-// toFile reports whether a command sends its output into a file (> or >>
+// fileTargets are the files a command sends its output into (> or >>
 // outside quotes, not to another stream or to nothing).
-func toFile(part string) bool {
+func fileTargets(part string) []string {
+	var out []string
 	var quote rune
 	rs := []rune(part)
 	for i := 0; i < len(rs); i++ {
@@ -198,14 +200,83 @@ func toFile(part string) bool {
 			if len(target) == 0 || strings.HasPrefix(target[0], "&") {
 				continue
 			}
-			switch strings.ToLower(strings.Trim(target[0], `"'`)) {
+			f := strings.Trim(target[0], `"'`)
+			switch strings.ToLower(f) {
 			case "/dev/null", "/dev/stdout", "/dev/stderr", "nul", "$null":
 				continue
 			}
-			return true
+			out = append(out, f)
 		}
 	}
-	return false
+	return out
+}
+
+// writtenNames are the names of the files a command writes by name, as it
+// names them: what it sends its output into, and what tee, sed -i, cp, mv
+// or PowerShell's Set-Content, Add-Content and Out-File write (a copy
+// into a folder by the name of what it copies).
+func writtenNames(command string) map[string]bool {
+	out := map[string]bool{}
+	add := func(f string) {
+		if f = strings.Trim(f, `"'`); f != "" {
+			out[path.Base(strings.ReplaceAll(f, `\`, "/"))] = true
+		}
+	}
+	for _, part := range reCommandSplit.Split(command, -1) {
+		for _, f := range fileTargets(part) {
+			add(f)
+		}
+		words := strings.Fields(part)
+		for len(words) > 0 && strings.Contains(words[0], "=") {
+			words = words[1:] // NAME=value before the program
+		}
+		if len(words) == 0 {
+			continue
+		}
+		var args []string // the words that are no option, up to a redirect
+		for _, w := range words[1:] {
+			if strings.ContainsAny(w, "<>") {
+				break
+			}
+			if !strings.HasPrefix(w, "-") {
+				args = append(args, w)
+			}
+		}
+		switch programName(words[0]) {
+		case "tee":
+			for _, f := range args {
+				add(f)
+			}
+		case "set-content", "add-content", "out-file", "sc", "ac":
+			if i := slices.IndexFunc(words, func(w string) bool {
+				w = strings.ToLower(w)
+				return w == "-path" || w == "-filepath" || w == "-literalpath"
+			}); i >= 0 && i+1 < len(words) {
+				add(words[i+1])
+			} else if len(args) > 0 {
+				add(args[0])
+			}
+		case "sed":
+			if slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(w, "-i") || w == "--in-place" }) && len(args) > 1 {
+				for _, f := range args[1:] { // after the script
+					add(f)
+				}
+			}
+		case "cp", "mv", "copy", "move", "copy-item", "move-item", "cpi", "mi":
+			if len(args) < 2 {
+				continue
+			}
+			to := args[len(args)-1]
+			if to != "." && !strings.HasSuffix(to, "/") && !strings.HasSuffix(to, `\`) {
+				add(to)
+				continue
+			}
+			for _, f := range args[:len(args)-1] {
+				add(f)
+			}
+		}
+	}
+	return out
 }
 
 // syntaxReads are the files each syntax check reads, by their extension;

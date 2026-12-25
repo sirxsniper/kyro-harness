@@ -437,13 +437,20 @@ func MarkDiff(env *Env, patch string, keep func(abs string) bool, since time.Tim
 // MarkDiffBy is MarkDiff of the changes one call made, by (as the model
 // is told it).
 func MarkDiffBy(env *Env, patch string, keep func(abs string) bool, since time.Time, by string) int {
+	return markDiff(env, patch, keep, since, by, "")
+}
+
+// markDiff is MarkDiffBy of the changes a command made ("" for changes
+// no command made): the project's data it wrote by name with something in
+// it is a change of the work (commandData).
+func markDiff(env *Env, patch string, keep func(abs string) bool, since time.Time, by, command string) int {
 	env.State.inRoot(env.Root)
 	files := patchFiles(patch)
 	var rels []string
 	for _, f := range files {
 		rels = append(rels, f.path)
 	}
-	data := dataFiles(env.Root, rels)
+	data := commandData(env, rels, command)
 	n := 0
 	for _, f := range files {
 		abs := filepath.Join(env.Root, filepath.FromSlash(f.path))

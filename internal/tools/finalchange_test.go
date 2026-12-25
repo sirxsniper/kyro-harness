@@ -1,8 +1,10 @@
 package tools
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,18 +67,39 @@ func TestFinalChecksCompareContent(t *testing.T) {
 	}
 }
 
-// The project's data a command writes (a server answering, a seeded
-// state) is no change in the final checks, even left in place.
+// The project's data a command changes as the program at work (a server
+// answering it, a reset) is no change in the final checks, even left in
+// place; data a command writes by name, with something in it, is.
 func TestFinalChecksLeaveTheProjectsData(t *testing.T) {
 	root := gitProject(t, map[string]string{"index.php": "<?php echo 1;\n", "vote.php": "<?php file_put_contents(__DIR__ . '/votes.json', '{}');\n"})
 	env := diffEnv(t, root)
 	toFinalChecks(t, env)
-	if r := shell(t, env, `printf '{"a": 1}' > votes.json`); strings.Contains(r.Content, "changed project files") {
+	answer(t, env, "votes.json", `{"a": 1}`)
+	if r := shell(t, env, `printf '{}' > votes.json`); strings.Contains(r.Content, "changed project files") {
 		t.Fatalf("data is not told of: %s", r.Content)
 	}
 	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "done"}); r.IsError {
 		t.Fatalf("data is no change: %s", r.Content)
 	}
+
+	root = gitProject(t, map[string]string{"index.php": "<?php echo json_decode(file_get_contents('poll.json'))->question;\n", "poll.json": `{"question":"Best pizza?"}`})
+	env = diffEnv(t, root)
+	toFinalChecks(t, env)
+	if r := shell(t, env, `printf '{"question":"Worst pizza?"}' > poll.json`); !strings.Contains(r.Content, "This command changed project files: poll.json.") {
+		t.Fatalf("data written by name is told of: %s", r.Content)
+	}
+	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "done"}); !r.IsError || !strings.Contains(r.Content, "poll.json (changed, last by run_shell_command") {
+		t.Fatalf("data written by name is a change: %s", r.Content)
+	}
+}
+
+// answer writes a data file as a server answering a request does: by a
+// command that does not name it.
+func answer(t *testing.T, env *Env, name, body string) {
+	t.Helper()
+	script := filepath.Join(ScratchDir(env), "answer.sh")
+	os.WriteFile(script, []byte(fmt.Sprintf("printf '%%s' '%s' > %s\n", body, name)), 0o644)
+	shell(t, env, `sh "$KYRO_TMP/answer.sh"`)
 }
 
 // A change in the final checks stops the workflow with each file named,
@@ -107,10 +130,11 @@ func TestFinalChecksNameWhatChanged(t *testing.T) {
 	}
 }
 
-// A data file the project's code reads, written by a command (the server
-// answering a request, a reset), is no change of the work to prove; one
-// changed with write_file is, as are a file no code names and one the code
-// imports.
+// A data file the project's code reads, changed by a command as the
+// program at work (the server answering a request, a reset to [], its
+// removal), is no change of the work to prove; one a command writes by
+// name with something in it is, as is one changed with write_file, a file
+// no code names and one the code imports.
 func TestCommandWrittenDataIsNoChange(t *testing.T) {
 	root := gitProject(t, map[string]string{
 		"api.php": "<?php $f = __DIR__ . '/notes.json';\n",
@@ -123,8 +147,8 @@ func TestCommandWrittenDataIsNoChange(t *testing.T) {
 	if env.State.Unverified() {
 		t.Fatal("verified")
 	}
-	shell(t, env, `printf '[{"id": 1}]' > notes.json`)
-	shell(t, env, `printf '[]' > notes.json`)
+	answer(t, env, "notes.json", `[{"id": 1}]`)
+	shell(t, env, `printf '[]\n' > notes.json`)
 	if env.State.Unverified() {
 		t.Fatalf("the program's data is no change: %v", env.State.SinceProof())
 	}
@@ -139,12 +163,48 @@ func TestCommandWrittenDataIsNoChange(t *testing.T) {
 			t.Fatalf("%s is a change", c)
 		}
 	}
+	for _, c := range []string{`printf '["Changed?"]\n' > questions.json`, `cp "$KYRO_TMP/questions.json" questions.json`, `cp "$KYRO_TMP/questions.json" .`, `echo '["x"]' | tee questions.json`} {
+		env := diffEnv(t, gitProject(t, map[string]string{"quiz.py": "import json\nprint(json.load(open('questions.json')))\n", "questions.json": `["What is 1+1?"]`}))
+		env.Checks = []string{"grep -q 'What is' questions.json"}
+		os.WriteFile(filepath.Join(ScratchDir(env), "questions.json"), []byte(`["Seeded?"]`), 0o644)
+		run(t, env, Verify{}, nil)
+		shell(t, env, c)
+		if !env.State.Unverified() {
+			t.Fatalf("data written by name is a change: %s", c)
+		}
+	}
 	run(t, env, ReadFile{}, map[string]any{"file_path": "notes.json"})
 	if r := run(t, env, WriteFile{}, map[string]any{"file_path": "notes.json", "content": "[{\"id\": 2}, {\"id\": 3}, {\"id\": 4}]\n"}); r.IsError {
 		t.Fatal(r.Content)
 	}
 	if !env.State.Unverified() {
 		t.Fatal("data written with write_file is a change")
+	}
+}
+
+// The files a command writes by name, as it names them.
+func TestWrittenNames(t *testing.T) {
+	for command, want := range map[string]string{
+		`printf '[]\n' > data/notes.json`:                  "notes.json",
+		`echo x >>log.txt 2>/dev/null`:                     "log.txt",
+		`echo '[1]' | tee -a a.json b.json`:                "a.json b.json",
+		`sed -i 's/x/y/' poll.json`:                        "poll.json",
+		`sed 's/x/y/' poll.json > out.json`:                "out.json",
+		`cp -f seed/votes.json votes.json && rm -f x.json`: "votes.json",
+		`cp seed/votes.json seed/poll.json web/`:           "poll.json votes.json",
+		`Set-Content -Path notes.json -Value '[]'`:         "notes.json",
+		`curl -fsS -X POST localhost:8100/vote.php`:        "",
+		`rm -f votes.json`:                                 "",
+		`php -r "file_put_contents('a.json', '[]');"`:      "",
+	} {
+		var got []string
+		for n := range writtenNames(command) {
+			got = append(got, n)
+		}
+		slices.Sort(got)
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: %q, want %q", command, got, want)
+		}
 	}
 }
 

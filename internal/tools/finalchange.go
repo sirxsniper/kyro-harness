@@ -58,7 +58,8 @@ func finalChange(ctx context.Context, env *Env, wf *Workflow) string {
 // finalFiles lists the files changed in the final checks, which began at
 // start, whose content differs from base (as they began). A file Kyro
 // keeps for itself, a picture and the project's data are left out (data
-// write_file or edit changed is not), and so is a file only the phase's
+// a call changed as a change of the work, write_file, edit or a command
+// that wrote it by name, is not), and so is a file only the phase's
 // checks wrote, as they ran, while it is as their last passing run left it
 // (passed, "" when none passed). Each is named with what was done to it
 // and by what. ok is false when the change cannot be read.
