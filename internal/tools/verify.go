@@ -255,6 +255,9 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			}
 		}
 	}
+	if msg, _ := portRefusal(env, strings.Join(checks[always:], "\n")); msg != "" {
+		return errResult("%s", msg)
+	}
 	if len(checks) == 0 {
 		return errResult("this project has no checks of its own. Call verify again with checks: commands that prove this change works, for example running the script and comparing its output with what is expected. If nothing can be checked, end your final message with 'Not verified:' and why.")
 	}
@@ -349,14 +352,14 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		cctx, cancel := context.WithTimeout(vctx, VerifyLimit)
 		cmd := shellCmd(cctx, shell, c)
 		cmd.Dir = env.Root
-		cmd.Env = commandEnv(ScratchDir(env), nil, c, "CI=1")
+		cmd.Env = commandEnv(ScratchDir(env), nil, c, append(env.portVar(), "CI=1")...)
 		setProcGroup(cmd)
 		env.Sandbox.Wrap(cmd)
 		var buf bytes.Buffer
 		cmd.Stdout = &capped{w: &buf, max: 2 << 20}
 		cmd.Stderr = cmd.Stdout
 		start := time.Now()
-		err := cmd.Run()
+		err := runCheck(cmd, &buf)
 		timedOut := errors.Is(cctx.Err(), context.DeadlineExceeded) && vctx.Err() == nil
 		cancel()
 		took := "(" + Took(time.Since(start)) + ")"

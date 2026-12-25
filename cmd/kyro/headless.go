@@ -130,6 +130,7 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	end := func() error { return runEnd(a, ui.limit, ui.refusal, t.goal) }
 	ans := takeAnswer(ctx, a, cfg.Answer, &t, func() string { return ui.last }, end)
 	err := t.ended(ctx)
+	stopped := a.StopJobs()
 	if t.reply != "" {
 		ui.last = t.reply
 	} else if t.command && ui.last == "" && ui.refusal == "" {
@@ -172,6 +173,9 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		if g := goalJSON(a.State().GoalSnapshot()); g != nil {
 			out["goal"] = g
 		}
+		if len(stopped) > 0 {
+			out["stopped"] = stoppedJSON(stopped)
+		}
 		ans.into(out)
 		b, _ := json.MarshalIndent(out, "", "  ")
 		fmt.Println(string(b))
@@ -184,6 +188,9 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		fmt.Println(string(ans.json)) // the JSON alone, without a code fence
 	} else if ui.last != "" {
 		fmt.Println(ui.last)
+	}
+	if len(stopped) > 0 {
+		fmt.Fprintln(os.Stderr, "  · Stopped what the run left running: "+tools.StoppedLine(stopped))
 	}
 	if err != nil {
 		return err
@@ -204,6 +211,20 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		fmt.Fprintln(os.Stderr, "  · Not verified: the reply says why")
 	}
 	return ended
+}
+
+// stoppedJSON is what a run left running and Kyro stopped at its end, for
+// a JSON result: each job's id, command and ports.
+func stoppedJSON(items []agent.BackgroundItem) []map[string]any {
+	out := make([]map[string]any, 0, len(items))
+	for _, it := range items {
+		j := map[string]any{"job": it.ID, "command": it.Label}
+		if len(it.Ports) > 0 {
+			j["ports"] = it.Ports
+		}
+		out = append(out, j)
+	}
+	return out
 }
 
 // runEnd is how a finished one-task run ends, the same for text, json and

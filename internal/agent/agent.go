@@ -221,6 +221,8 @@ type Config struct {
 	// Sandbox has the system hold the commands the model runs to the
 	// folders they may write to (nil: off).
 	Sandbox *sandbox.Box
+	// ReservedPorts are the ports commands keep off (reserved_ports).
+	ReservedPorts config.Ports
 	// LSP gives code intelligence from language servers (nil = none).
 	LSP *lsp.Manager
 	// Ext are the user's MCP servers, skills and hooks (nil = none).
@@ -456,6 +458,7 @@ func New(cfg Config, ui UI) *Agent {
 		Remote:     &tools.HostLink{},
 		Sandbox:    cfg.Sandbox,
 		AskOutside: func() bool { return !cfg.Headless && a.Mode() != permission.Full },
+		Reserved:   cfg.ReservedPorts, Port: tools.FreePort(cfg.ReservedPorts),
 	}
 	if cfg.Host != nil {
 		a.SetHost(cfg.Host)
@@ -2552,6 +2555,7 @@ func logArgs(args map[string]any) map[string]any {
 func (a *Agent) endEvent(evidence bool) Event {
 	if a.sub == "" {
 		a.joinSnap()
+		a.bg.LearnPorts() // the turn's end names the servers still running, with their ports
 	}
 	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), NoChecks: !a.hasChecks(), ChecksFailed: a.state.ChecksFailed(), Suggest: a.suggest}
 	a.suggest = ""
@@ -3455,7 +3459,7 @@ func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, Browser: a.env.Browser, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
 		Warm: a.env.Warm, Code: a.env.Code, Symbols: a.env.Symbols, MayRead: a.fileReads, Diagnose: a.env.Diagnose, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets, Remote: a.env.Remote,
-		Sandbox: a.env.Sandbox, AskOutside: a.env.AskOutside,
+		Sandbox: a.env.Sandbox, AskOutside: a.env.AskOutside, Reserved: a.env.Reserved, Port: tools.FreePort(a.env.Reserved),
 		Owner: fmt.Sprintf("%s#%d", role, childSeq.Add(1))}
 	child.env.Nested = child.scriptCall
 	// A check of the workflow a reviewer finds failing goes on the main

@@ -137,11 +137,19 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			return errResult("%s", msg)
 		}
 	}
+	refuse, held := portRefusal(env, command)
+	if refuse != "" {
+		return errResult("%s", refuse)
+	}
 	if boolean(args, "is_background") {
 		if strings.HasSuffix(command, "&") {
 			command = strings.TrimSpace(strings.TrimSuffix(command, "&"))
 		}
-		return startJob(env, shell, dir, command, box)
+		r := startJob(env, shell, dir, command, box)
+		if held != "" && (r.IsError || strings.Contains(r.Content, "(already ") && !strings.Contains(r.Content, "(already exited 0)")) {
+			r.Content += "\n" + strings.TrimSpace(held)
+		}
+		return r
 	}
 
 	var before string
@@ -165,7 +173,7 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	defer runCancel()
 	cmd := shellCmd(runCtx, shell, command)
 	cmd.Dir = dir
-	cmd.Env = commandEnv(ScratchDir(env), env.Secrets, command, "CI=1")
+	cmd.Env = commandEnv(ScratchDir(env), env.Secrets, command, append(env.portVar(), "CI=1")...)
 	cmd.Stdin = nil
 	setProcGroup(cmd)
 	box.Wrap(cmd)
@@ -180,16 +188,17 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		cmd.Stderr = io.MultiWriter(cmd.Stderr, feed.stream())
 	}
 	start := time.Now()
-	if err := cmd.Start(); err != nil {
+	g, err := startGroup(cmd)
+	if err != nil {
 		return errResult("cannot run the command: %v", err)
 	}
 	waited := make(chan error, 1)
 	go func() { waited <- cmd.Wait() }()
-	var err error
 	select {
 	case err = <-waited:
 	case <-cctx.Done():
 		if Leaving() {
+			g.release()
 			return leftRunning(cmd.Process.Pid, time.Since(start))
 		}
 		runCancel()
@@ -200,6 +209,18 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 
 	code := 0
 	timedOut := errors.Is(cctx.Err(), context.DeadlineExceeded)
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// It ended well, but a program it left running holds its output
+		// open: that program is taken in below.
+		err = nil
+	}
+	left := ""
+	if timedOut || ctx.Err() != nil {
+		g.kill() // what it started goes with it
+		g.release()
+	} else {
+		left = adoptLeft(env, g, command)
+	}
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
@@ -229,12 +250,23 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		note = sandboxNote(env, said, dir, true)
 	}
-	r := commandResult(ctx, env, command, code, stdout.String(), stderr.String(), took, timeout, timedOut, nulNote(nulGone)+note+changed)
+	if code != 0 {
+		note += held
+	}
+	r := commandResult(ctx, env, command, code, stdout.String(), stderr.String(), took, timeout, timedOut, nulNote(nulGone)+note+changed+left)
 	if changed != "" && readOnlyRole(env) {
 		// It changes nothing in the project: a command that did failed.
 		r.IsError, r.Display = true, r.Display+" · changed project files"
 	}
 	return r
+}
+
+// portVar gives a command the agent's free port as $KYRO_PORT.
+func (env *Env) portVar() []string {
+	if env.Port == 0 {
+		return nil
+	}
+	return []string{"KYRO_PORT=" + strconv.Itoa(env.Port)}
 }
 
 // markShellChanges records the files a command changed, each by its name
@@ -635,12 +667,26 @@ func startJob(env *Env, shell, dir, command string, box *sandbox.Box) Result {
 	if box == nil {
 		explain = nil
 	}
-	it, err := b.StartJob(JobStart{Sandbox: box, Explain: explain, Shell: shell, Dir: dir, Root: env.Root, Command: command, Tmp: env.TmpDir, Owner: env.Sub, OwnerID: env.Owner, Secrets: env.Secrets})
+	it, err := b.StartJob(JobStart{Sandbox: box, Explain: explain, Shell: shell, Dir: dir, Root: env.Root, Command: command, Tmp: env.TmpDir, Owner: env.Sub, OwnerID: env.Owner, Secrets: env.Secrets, Env: env.portVar()})
 	if err != nil {
 		return errResult("%v", err)
 	}
 	// Give servers a moment to print their first lines.
 	got, ended, _ := b.Wait(context.Background(), it.ID, 1500*time.Millisecond)
+	listens := ""
+	if !ended {
+		b.LearnPorts()
+		got, _ = b.Get(it.ID)
+		if p := env.reservedOf(got.Ports); p != 0 {
+			b.Stop(it.ID, "Kyro")
+			b.Wait(context.Background(), it.ID, 5*time.Second)
+			b.MarkSeen(it.ID)
+			return errResult("Kyro stopped background job %d: it listens on port %d, which is reserved in Kyro's settings (reserved_ports). Use another port%s.", it.ID, p, env.portHint())
+		}
+		if len(got.Ports) > 0 {
+			listens = " It listens on " + portWords(got.Ports) + "."
+		}
+	}
 	b2, _ := os.ReadFile(it.Log)
 	head, _ := Cap(string(b2), 3000)
 	state := "running"
@@ -652,7 +698,7 @@ func startJob(env *Env, shell, dir, command string, box *sandbox.Box) Result {
 	if env.Sub != "" {
 		how = "Check it with the jobs tool (output, wait, stop); Kyro stops it when you end."
 	}
-	content := fmt.Sprintf("Started background job %d (%s), pid %d.\nOutput goes to %s. %s\nFirst output:\n%s", it.ID, state, it.PID, it.Log, how, strings.TrimSpace(head))
+	content := fmt.Sprintf("Started background job %d (%s), pid %d.%s\nOutput goes to %s. %s\nFirst output:\n%s", it.ID, state, it.PID, listens, it.Log, how, strings.TrimSpace(head))
 	return Result{Content: content, Display: fmt.Sprintf("background job %d · %s", it.ID, state)}
 }
 

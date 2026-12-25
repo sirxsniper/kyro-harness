@@ -46,6 +46,8 @@ type Options struct {
 	Progress io.Writer // one line per finished task; nil for none
 	Redact   []string  // text never written to results (server address, key)
 
+	ReservedPorts config.Ports // ports the tasks' commands keep off, as in a session
+
 	GuidesOff bool // run without guidance notes, to compare
 	Codemode  bool // give the model the codemode tool, to compare
 }
@@ -195,7 +197,7 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 		Checks:   agent.ChecksFromNotes(notes),
 		MemDir:   filepath.Join(dir, "memory"),
 		TmpDir:   filepath.Join(dir, "tmp"),
-		Shell:    shell, MaxSteps: t.Meta.MaxSteps, MaxSubagents: o.Subagents,
+		Shell:    shell, MaxSteps: t.Meta.MaxSteps, MaxSubagents: o.Subagents, ReservedPorts: o.ReservedPorts,
 		GuidesOff: o.GuidesOff, Codemode: o.Codemode,
 		// Tasks run side by side are conversations of their own: they take
 		// turns on a server that caches one conversation at a time, and none
@@ -210,6 +212,7 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 	start := time.Now()
 	runErr := runPrompt(tctx, a, cfg.Commands, t.Prompt)
 	r.WallMS = time.Since(start).Milliseconds()
+	r.Stopped = tools.StoppedLine(a.StopJobs()) // before check.sh, which may want the port
 	timedOut := errors.Is(tctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 	cancel()
 	log.Close()

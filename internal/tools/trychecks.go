@@ -89,6 +89,9 @@ func (TryChecks) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	if msg := ChecksWithWords("try_checks", args); msg != "" {
 		return errResult("%s", msg)
 	}
+	if msg, _ := portRefusal(env, strings.Join(checks, "\n")); msg != "" {
+		return errResult("%s", msg)
+	}
 	where := strings.TrimSpace(str(args, "where"))
 	variants, err := TryVariantsList(args)
 	if err != nil {
@@ -183,14 +186,14 @@ func runTryCheck(ctx context.Context, env *Env, shell, dir, c string, limit time
 	defer cancel()
 	cmd := shellCmd(cctx, shell, c)
 	cmd.Dir = dir
-	cmd.Env = commandEnv(ScratchDir(env), nil, c, "CI=1")
+	cmd.Env = commandEnv(ScratchDir(env), nil, c, append(env.portVar(), "CI=1")...)
 	setProcGroup(cmd)
 	env.Sandbox.Wrap(cmd)
 	var buf bytes.Buffer
 	cmd.Stdout = &capped{w: &buf, max: 1 << 20}
 	cmd.Stderr = cmd.Stdout
 	start := time.Now()
-	err := cmd.Run()
+	err := runCheck(cmd, &buf)
 	r := tryRun{took: time.Since(start), output: buf.String()}
 	if err != nil {
 		r.code = -1

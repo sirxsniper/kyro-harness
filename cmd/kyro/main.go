@@ -895,7 +895,7 @@ func start(f *startFlags) (err error) {
 		MCPTools: s.MCPTools, MCPConfigured: len(ex.MCP.Status()) > 0,
 		Rebuild:      rebuild,
 		MaxSubagents: s.Subagents(), Ext: ex,
-		ApprovalsFile: config.Path("approvals", slug+".json"), CopyOf: copyOf, PlanReview: s.PlanReview,
+		ApprovalsFile: config.Path("approvals", slug+".json"), CopyOf: copyOf, PlanReview: s.PlanReview, ReservedPorts: s.ReservedPorts,
 		GoalTurns: s.GoalTurns, Options: s.Options, Codemode: s.Codemode, Answer: f.script.answer,
 		// Language servers start on first use, and only in a trusted folder.
 		LSP: lsp.NewManager(root, lsp.Options{Allow: func() bool { return config.IsTrusted(root) }}),

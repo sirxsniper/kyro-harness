@@ -25,6 +25,8 @@ type TaskResult struct {
 	CheckOutput string `json:"check_output,omitempty"` // the end of check.sh's output
 	TimedOut    bool   `json:"timed_out,omitempty"`
 	StepLimit   bool   `json:"step_limit,omitempty"` // stopped at max_steps
+	// Stopped is what the run left running, which Kyro stopped at its end.
+	Stopped string `json:"stopped,omitempty"`
 
 	Steps         int      `json:"steps"`               // model replies in the main conversation
 	ModelCalls    int      `json:"model_calls"`         // every model call, subagents and summaries included

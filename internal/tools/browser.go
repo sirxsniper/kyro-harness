@@ -307,7 +307,11 @@ func (b *Browser) run(ctx context.Context, env *Env, args map[string]any) Result
 	if action == "open" {
 		limit = browserOpening
 		var err error
-		if address, err = browserAddress(env.Root, str(args, "url")); err != nil {
+		target := withPort(env, str(args, "url"))
+		if msg := urlRefusal(env, target); msg != "" {
+			return errResult("%s", msg)
+		}
+		if address, err = browserAddress(env.Root, target); err != nil {
 			return errResult("%v", err)
 		}
 		if r == nil {

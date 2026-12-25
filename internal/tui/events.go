@@ -452,19 +452,27 @@ func countWord(n int, one, many string) string {
 // running as the turn ends: Kyro carries on when it ends.
 func (m *model) stillWorking() string {
 	var names []string
+	jobs := false
 	for _, it := range m.a.Background() {
 		if it.Running && it.Owner == "" {
-			if it.Kind == "agent" {
+			switch {
+			case it.Kind == "agent":
 				names = append(names, fmt.Sprintf("agent %d (%s)", it.ID, it.Role))
-			} else {
-				names = append(names, it.Name())
+			case it.Listens() != "":
+				names, jobs = append(names, it.Name()+" ("+it.Listens()+")"), true
+			default:
+				names, jobs = append(names, it.Name()), true
 			}
 		}
 	}
 	if len(names) == 0 {
 		return ""
 	}
-	return sAccent.Render("◈ Still working: ") + sLight.Render(strings.Join(names, ", ")) + sDim.Render(" · Kyro carries on when it ends · tab to watch")
+	tail := " · Kyro carries on when it ends · tab to watch"
+	if jobs {
+		tail += " · /jobs stop <n> ends a job"
+	}
+	return sAccent.Render("◈ Still working: ") + sLight.Render(strings.Join(names, ", ")) + sDim.Render(tail)
 }
 
 // wakeSoon checks shortly whether background work the main agent started has

@@ -180,7 +180,7 @@ func benchRun(args []string) error {
 		WorkDir: benchWorkDir(*work), Parallel: *par, Repeat: *repeat, Keep: *keep, Progress: os.Stderr,
 		Redact:    []string{main.Client.BaseURL, main.Client.APIKey},
 		GuidesOff: strings.EqualFold(*guides, "off"),
-		Codemode:  *codemode,
+		Codemode:  *codemode, ReservedPorts: s.ReservedPorts,
 	})
 	if err != nil {
 		return err

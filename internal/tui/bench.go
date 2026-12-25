@@ -189,6 +189,7 @@ func (m *model) benchOptions(main agent.Model) bench.PromptOptions {
 	}
 	if s := m.o.Settings; s != nil {
 		o.Rules = permission.Rules{Allow: s.Permissions.Allow, Ask: s.Permissions.Ask, Deny: s.Permissions.Deny}
+		o.ReservedPorts = s.ReservedPorts
 	}
 	if main.Client != nil {
 		o.Redact = []string{main.Client.BaseURL, main.Client.APIKey}
