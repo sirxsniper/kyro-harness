@@ -96,6 +96,7 @@ An answer is not checked when the run ends with an error or with code 3, 4 or 5.
 | `checks` | `checked` (they passed after the last change, or nothing changed), `failing`, or `not_checked` (the folder has no build or tests). `verified` is true for the first. |
 | `evidence` | The checks that passed. |
 | `changed_files` | The files it changed. |
+| `pictures` | Each picture the run took, as taken: `n` (its number, as the reply names it), `of` (the page or window), `url`, `width`, `height`, `full_page`, `state` (what was done on the page before it), `covered_by`, `reviewed`, `no_proof` (why it counts for nothing), `after_last_change`. Only when there is one; with `text`, the same list goes to stderr. |
 | `tools` | Every tool call: `tool`, `summary`, `result`, and `error` when it failed or was refused. |
 | `model`, `context_used`, `cache_percent` | The model and how full its context is. |
 | `error`, `refusal`, `weekly_limit`, `goal` | Only when there is one. |

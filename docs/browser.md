@@ -6,13 +6,13 @@ The `browser` tool lets the model use a page it builds: open it, fill in its for
 
 | Action | What it does |
 | --- | --- |
-| `open` | Opens an address or a local file. |
+| `open` | Opens an address or a local file; with `width` and `height`, or `mobile`, it lays the page out at that size from the start, as `viewport` does. |
 | `read` | The page as short lines of text, with a ref such as `e12` for each thing that can be clicked or typed into. `text` keeps only the lines with that text. A long page is cut, and it says what was left out. |
 | `click`, `type`, `select` | Clicks, fills in a field (`enter` presses Enter after it) or picks an option, by ref. |
 | `press` | A key or a combination: `Enter`, `Escape`, `Control+a`; `hold_ms` holds it down, for a game. |
 | `scroll` | `up`, `down`, `top`, `bottom`, or to a ref. |
 | `wait` | Until a text shows, until the page is quiet, or for `ms` milliseconds (a game, an animation). |
-| `screenshot` | A picture of what the page shows now. It counts as proof only of a page that answered and logged no script error (see [Proving the work](proof.md)). |
+| `screenshot` | A picture of what the page shows now; with `full`, of all of it. It says what was done on the page before it. It counts as proof only of a page that answered and logged no script error, with all of the page in it and nothing fixed over it (an open menu, a dialog), once the model wrote what it saw in it (see [Proving the work](proof.md)). |
 | `viewport` | The page's size: `mobile` for a phone's 390×844, with touch and the page's own viewport rules, or any `width` and `height`. It holds until the browser closes. |
 | `console` | Console errors and failed requests since the last look. |
 | `back`, `close` | The page before; the end of the browser. |
