@@ -487,6 +487,7 @@ func New(cfg Config, ui UI) *Agent {
 	a.env.BG = a.bg
 	a.env.SpawnBackground = a.spawnBackground
 	a.env.StartAgent = a.startTracked
+	a.env.BuilderVerdict = a.builderVerdict
 	a.env.TellAgent = a.tellAgent
 	a.env.Agents = a.HelpersAtOnce
 	a.env.UserSignal = a.inboxSignal

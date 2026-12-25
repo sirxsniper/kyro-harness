@@ -400,11 +400,26 @@ func (AgentTool) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		}
 		return waitAgent(ctx, env, it)
 	}
+	start := time.Now()
 	rep, err := env.Spawn(ctx, role, task)
 	if err != nil {
 		return errResult("the %s subagent failed: %v", role, err)
 	}
-	return Result{Content: rep, Display: role + " · " + fmt.Sprintf("%d lines", strings.Count(rep, "\n")+1)}
+	return Result{Content: rep + builderVerdict(env, role, start), Display: role + " · " + fmt.Sprintf("%d lines", strings.Count(rep, "\n")+1)}
+}
+
+// builderVerdict is what Kyro adds to the report of a builder the main
+// agent waited for, which started at start: its own word on whether the
+// step is verified, so the report is not taken on its word ("" for another
+// role, or where Kyro gives none).
+func builderVerdict(env *Env, role string, start time.Time) string {
+	if role != "builder" || env.BuilderVerdict == nil {
+		return ""
+	}
+	if v := env.BuilderVerdict(start); v != "" {
+		return "\n\n[Kyro] The builder has ended. " + v
+	}
+	return ""
 }
 
 // waitAgent waits for a subagent the main agent started. If the user writes
@@ -447,7 +462,7 @@ func waitAgent(ctx context.Context, env *Env, it BackgroundItem) Result {
 		}
 		return Result{Content: msg, Display: fmt.Sprintf("agent %d · stopped", got.ID), IsError: true}
 	}
-	return Result{Content: got.Report, Display: fmt.Sprintf("%s · agent %d · %d lines", got.Role, got.ID, strings.Count(got.Report, "\n")+1)}
+	return Result{Content: got.Report + builderVerdict(env, got.Role, got.Started), Display: fmt.Sprintf("%s · agent %d · %d lines", got.Role, got.ID, strings.Count(got.Report, "\n")+1)}
 }
 
 // progressText says how far an agent has got: time, tool calls, what now.

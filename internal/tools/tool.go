@@ -148,6 +148,12 @@ type Env struct {
 	// like background work (an id, stoppable), and its steps show in the
 	// conversation while the main agent waits; nil where it cannot.
 	StartAgent func(role, task, title string) (BackgroundItem, error)
+	// BuilderVerdict is Kyro's own word on the work of a builder that
+	// started at start and has ended: whether a verify passed after its last
+	// change, on the files as they are. A builder the main agent waited for
+	// comes back with it, as one in the background wakes it with it. nil
+	// where none is given.
+	BuilderVerdict func(start time.Time) string
 	// UserSignal is closed when the user writes while the main agent works,
 	// so a wait can end early to answer them; nil for subagents.
 	UserSignal func() <-chan struct{}
