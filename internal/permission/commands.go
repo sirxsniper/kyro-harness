@@ -4744,16 +4744,19 @@ func (cl *classifier) curl(args []arg, cx *cmdCtx) result {
 		"--mail-from", "--mail-rcpt", "--mail-auth", "--variable", "--proxy-header", "--request-target")
 	outDir := ""
 	remoteName := false
+	sends := false // data or a method that changes something: it leaves unless only this computer gets it
 	var urls []arg
 	urls = append(urls, pos...)
 	for _, o := range opts {
 		switch o.name {
-		case "-d", "-F", "-T", "--json", "--form", "--form-string", "--upload-file", "--mail-rcpt", "--mail-from", "-K", "--config":
+		case "--mail-rcpt", "--mail-from", "-K", "--config":
 			r.meet(CatLeave)
+		case "-d", "-F", "-T", "--json", "--form", "--form-string", "--upload-file":
+			sends = true
 		case "-X", "--request":
 			m := strings.ToUpper(o.val.val)
 			if !o.val.known || m != "GET" && m != "HEAD" && m != "OPTIONS" {
-				r.meet(CatLeave)
+				sends = true
 			}
 		case "-o", "--output":
 			r.meet(cl.writeCat(o.val, sc))
@@ -4771,9 +4774,12 @@ func (cl *classifier) curl(args []arg, cx *cmdCtx) result {
 			urls = append(urls, o.val)
 		default:
 			if strings.HasPrefix(o.name, "--data") {
-				r.meet(CatLeave)
+				sends = true
 			}
 		}
+	}
+	if sends && !cl.loopbackOnly(urls, opts) {
+		r.meet(CatLeave)
 	}
 	if remoteName {
 		for _, u := range urls {
@@ -4790,6 +4796,131 @@ func (cl *classifier) curl(args []arg, cx *cmdCtx) result {
 		cl.recordDownload(t, sc)
 	}
 	return r
+}
+
+// loopbackOnly reports whether curl surely talks to this computer alone,
+// so what it sends never leaves it (a test's POST to the agent's own
+// server): every address it is given is on localhost, 127.0.0.1 or ::1
+// (loopbackURL), no option sends it anywhere else (a proxy, --resolve or
+// --connect-to, a redirect followed, a socket) and the line sets no proxy
+// for it.
+func (cl *classifier) loopbackOnly(urls []arg, opts []opt) bool {
+	if len(urls) == 0 {
+		return false
+	}
+	for _, o := range opts {
+		switch n := o.name; {
+		case n == "-x", n == "-L", n == "--location", n == "--location-trusted", n == "--resolve", n == "--connect-to",
+			n == "--unix-socket", n == "--abstract-unix-socket", n == "--preproxy",
+			strings.HasPrefix(n, "--proxy"), strings.HasPrefix(n, "--socks"):
+			return false
+		}
+	}
+	if cl.scan == nil || cl.scan.poisoned {
+		return false
+	}
+	for name := range cl.scan.sets {
+		if strings.Contains(strings.ToLower(name), "proxy") {
+			return false
+		}
+	}
+	for _, u := range urls {
+		if !cl.loopbackURL(u) {
+			return false
+		}
+	}
+	return true
+}
+
+// loopbackURL reports whether an address curl is given names this
+// computer: localhost, 127.0.0.1 or [::1], over http or https or with no
+// scheme, with no user before the host. One holding $KYRO_PORT, the port
+// Kyro gives every command, is read with a number in its place.
+func (cl *classifier) loopbackURL(a arg) bool {
+	u := a.val
+	if !a.known {
+		var ok bool
+		if u, ok = cl.portWord(a.word); !ok {
+			return false
+		}
+	}
+	if scheme, rest, ok := strings.Cut(u, "://"); ok {
+		if s := strings.ToLower(scheme); s != "http" && s != "https" {
+			return false
+		}
+		u = rest
+	}
+	if i := strings.IndexAny(u, "/?#"); i >= 0 {
+		u = u[:i]
+	}
+	host, port := u, ""
+	if strings.HasPrefix(u, "[") {
+		end := strings.IndexByte(u, ']')
+		if end < 0 {
+			return false
+		}
+		host, port = u[1:end], u[end+1:]
+		if port != "" && port[0] != ':' {
+			return false
+		}
+		port = strings.TrimPrefix(port, ":")
+	} else {
+		host, port, _ = strings.Cut(u, ":")
+	}
+	if strings.Trim(port, "0123456789") != "" {
+		return false
+	}
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
+}
+
+// portWord is a word written out but for $KYRO_PORT (or ${KYRO_PORT}),
+// with a port number in its place: Kyro sets it for every command, so an
+// address it is in stays the one written. ok is false for any other part
+// that is not written out, a glob or brace outside quotes, and where the
+// line, or the line that started this shell, may set KYRO_PORT itself.
+func (cl *classifier) portWord(w *syntax.Word) (string, bool) {
+	if w == nil || cl.depth > 1 || cl.scan == nil || cl.scan.poisoned || cl.scan.sets["KYRO_PORT"]+cl.scan.unsets["KYRO_PORT"] > 0 {
+		return "", false
+	}
+	var b strings.Builder
+	var add func(parts []syntax.WordPart, quoted bool) bool
+	add = func(parts []syntax.WordPart, quoted bool) bool {
+		for _, p := range parts {
+			switch x := p.(type) {
+			case *syntax.Lit:
+				if strings.Contains(x.Value, `\`) || !quoted && strings.ContainsAny(x.Value, "{}*?[]~") {
+					return false
+				}
+				b.WriteString(x.Value)
+			case *syntax.SglQuoted:
+				if x.Dollar {
+					return false
+				}
+				b.WriteString(x.Value)
+			case *syntax.DblQuoted:
+				if !add(x.Parts, true) {
+					return false
+				}
+			case *syntax.ParamExp:
+				if x.Param == nil || x.Param.Value != "KYRO_PORT" || x.Flags != nil || x.Excl || x.Length || x.Width || x.IsSet ||
+					x.NestedParam != nil || x.Index != nil || len(x.Modifiers) > 0 || x.Slice != nil || x.Repl != nil || x.Names != 0 || x.Exp != nil {
+					return false
+				}
+				b.WriteString("8100")
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	if !add(w.Parts, false) {
+		return "", false
+	}
+	return b.String(), true
 }
 
 func (cl *classifier) wget(args []arg, cx *cmdCtx) result {

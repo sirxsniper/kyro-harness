@@ -53,6 +53,8 @@ In every mode, a call whose permission check found a risky kind is flagged at th
 | reads a secret, or uses a password you typed | **SECRETS** |
 | could destroy the system (runs only in Bypass with the block off) | **DISASTER** |
 
+A `curl` that posts, uploads or deletes only on this computer (`localhost`, `127.0.0.1` or `[::1]`, its port written out or `$KYRO_PORT`) sends nothing out: a test of the agent's own server is not flagged, nor asked about in Auto. One that may reach another computer is: another address, a user before the host, a proxy, `--resolve` or `--connect-to`, a redirect followed (`-L`), a socket.
+
 A ⚑ before the call's icon marks the row, so risky calls stand out down the left edge. In Bypass the **UNASKED** chip comes first. The flags come from the permission check's own findings, the same in Ask, Auto and Bypass and in helpers' calls, and show in the conversation, the work view and the full output (ctrl+o), and in a reopened session. With `--rpc`, `tool_start` and `tool_end` events carry `flags` (`delete`, `leave`, `stop`, `system`, `discard`, `secrets`, `disaster`) and `unasked`; the session log keeps them with each call.
 
 ## Servers and ports
