@@ -306,7 +306,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if always == 0 && noneRuns(env, checks) {
 		// The given checks are the whole verdict: one that only looks at
 		// files proves nothing.
-		return errResult(inspectOnlyNote, lookList(env, checks), "and nothing was run")
+		return errResult("%s", onlyLooksNote(env, checks, "and nothing was run"))
 	}
 	for _, c := range checks[always:] {
 		if serverStart(c) {
@@ -539,7 +539,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		if len(own) == 0 {
 			why = "and this project has no checks of its own that run it"
 		}
-		fmt.Fprintf(&out, "\n"+inspectOnlyNote, lookList(env, passed), why)
+		out.WriteString("\n" + onlyLooksNote(env, passed, why))
 		return Result{Content: out.String(), Display: NothingRan, IsError: true, Empty: empty}
 	}
 	if allOK && len(passed) == 0 && empty > 0 {

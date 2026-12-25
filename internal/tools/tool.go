@@ -892,6 +892,11 @@ func (s *State) shotsMissing() []string {
 func (s *State) PicturedOnly() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.picturedOnly()
+}
+
+// picturedOnly is PicturedOnly for a caller that holds s.mu.
+func (s *State) picturedOnly() bool {
 	if !s.pagesOnly() || s.shotAt.Before(s.lastChange) {
 		return false
 	}

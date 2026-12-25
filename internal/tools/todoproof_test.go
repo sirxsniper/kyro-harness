@@ -114,6 +114,7 @@ func TestTodoHeldNamesThePictures(t *testing.T) {
 func TestTodoHeldPutsAnOwedReviewFirst(t *testing.T) {
 	withBrowser(t, true)
 	env := newEnv(t)
+	env.Checks = []string{"true"}
 	run(t, env, TodoWrite{}, todoList("make the page=in_progress"))
 	run(t, env, WriteFile{}, map[string]any{"file_path": "index.html", "content": "<h1>Shop</h1>\n<p>Open daily.</p>\n<p>Call us.</p>\n"})
 	env.State.AddPicture(Pic{Place: "index.html", W: 1280, H: 800, Own: true})
@@ -123,6 +124,33 @@ func TestTodoHeldPutsAnOwedReviewFirst(t *testing.T) {
 	want := `Not ticked: "make the page". You went on twice without writing what you saw in #1 index.html 1280×800: write seen:, wrong: and missing: (none where none) for each in your next message, then run verify with checks that run what you built, take ` + ShotNarrowName + " of index.html (screenshot tool), and Kyro marks it completed."
 	if !strings.Contains(r.Content, want) || strings.Contains(r.Content, "Not run:") {
 		t.Fatalf("the review first: %s", r.Content)
+	}
+}
+
+// A change of pages alone, in a project with no checks of its own, is
+// proven by its pictures: a tick held for it names only the pictures and
+// their review, never verify, which refuses a check that only fetches a
+// page's files and says so; once they are taken and reviewed, the tick
+// holds.
+func TestTodoHeldOnPagesNamesOnlyThePictures(t *testing.T) {
+	withBrowser(t, true)
+	env := newEnv(t)
+	run(t, env, TodoWrite{}, todoList("make the page=in_progress"))
+	run(t, env, WriteFile{}, map[string]any{"file_path": "index.html", "content": "<h1>Shop</h1>\n<p>Open daily.</p>\n<p>Call us.</p>\n"})
+	r := run(t, env, TodoWrite{}, todoList("make the page=completed"))
+	want := `Not ticked: "make the page". Its pictures prove a change of pages; still to do: take ` + ShotWideName + " of index.html and " + ShotNarrowName + " of index.html (screenshot tool), and Kyro marks it completed."
+	if !strings.Contains(r.Content, want) || strings.Contains(r.Content, "verify") {
+		t.Fatalf("the pictures alone: %s", r.Content)
+	}
+	v := run(t, env, Verify{}, map[string]any{"checks": []any{"curl -fsS http://localhost:8262/index.html | grep -q Shop"}})
+	if !v.IsError || !strings.Contains(v.Content, "a page is proven by its pictures") || strings.Contains(v.Content, "curl -fsS localhost:$KYRO_PORT/route") {
+		t.Fatalf("verify of a page's file: %+v", v)
+	}
+	env.State.AddPicture(Pic{Place: "index.html", W: 1280, H: 800, Own: true})
+	env.State.AddPicture(Pic{Place: "index.html", W: 390, H: 844, Own: true})
+	env.State.ReviewPictures("", reviewed+"\n"+reviewed)
+	if r := run(t, env, TodoWrite{}, todoList("make the page=completed")); r.Display != "1 of 1 done" {
+		t.Fatalf("pictured and reviewed, it is ticked: %+v", r)
 	}
 }
 

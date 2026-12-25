@@ -100,6 +100,9 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		}
 		return errResult("%d steps is too many for a task list; start a workflow instead (workflow action start)", len(list))
 	}
+	// A change of pages alone, in a project with no checks of its own, is
+	// proven by its pictures (PicturedOnly).
+	noChecks := env.Sub == "" && slices.ContainsFunc(list, func(t Todo) bool { return t.Status == "completed" }) && len(ProjectChecks(env)) == 0
 	s := env.State
 	s.mu.Lock()
 	now := time.Now()
@@ -118,7 +121,7 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		if t.Status == "completed" && (!had || p.Status != "completed") && env.Sub == "" {
 			// Ticked now: the work it changed must be proven first.
 			since := s.tickSinceLocked(*t)
-			if s.unprovenSinceLocked(since) {
+			if s.unprovenSinceLocked(since) && !(noChecks && s.picturedOnly()) {
 				t.Status, t.Held = "in_progress", true
 				if t.Started.IsZero() {
 					// Held to the same work however often it is ticked
@@ -140,7 +143,7 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	}
 	s.Todos = list
 	s.todosAt = now
-	passed, shots, review := s.testsOK.After(s.lastChange) && !s.checksFailed(), s.shotsMissing(), ""
+	passed, shots, review, pages := s.testsOK.After(s.lastChange) && !s.checksFailed(), s.shotsMissing(), "", noChecks && s.pagesOnly()
 	if _, rv := s.open(true); len(rv) > 0 && !s.trivial() {
 		review = pictureNumbers(rv)
 	}
@@ -165,7 +168,7 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	content := fmt.Sprintf("Task list saved (%d of %d done).\n%s", done, len(list), b.String())
 	display := fmt.Sprintf("%d of %d done", done, len(list))
 	if len(held) > 0 {
-		content += "\n" + heldNote(held, passed, shots, review, s.ReviewOwed(env.Owner))
+		content += "\n" + heldNote(held, passed, shots, review, s.ReviewOwed(env.Owner), pages)
 		display += fmt.Sprintf(" · %d held for proof", len(held))
 	}
 	return Result{Content: content, Display: display}
@@ -255,19 +258,20 @@ func (s *State) listedLocked() time.Time {
 
 // heldNote tells the model which items Kyro kept in progress, and what
 // their proof still lacks: verify, unless it passed after the last change
-// (passed), the pictures still to take (shots), and the review of those
-// taken (review names them, "" none). Kyro ticks them itself once proven.
-// When the model went on twice from its pictures without that review
-// (owed names them), the review comes first, as the pictures and verify
-// wait for it, and the note says only what follows it.
-func heldNote(items []string, passed bool, shots []string, review, owed string) string {
+// (passed) or the change is of pages alone with no checks to run, which
+// their pictures prove (pages), the pictures still to take (shots), and the
+// review of those taken (review names them, "" none). Kyro ticks them
+// itself once proven. When the model went on twice from its pictures
+// without that review (owed names them), the review comes first, as the
+// pictures and verify wait for it, and the note says only what follows it.
+func heldNote(items []string, passed bool, shots []string, review, owed string, pages bool) string {
 	quoted := make([]string, len(items))
 	for i, it := range items {
 		quoted[i] = fmt.Sprintf("%q", it)
 	}
 	if owed != "" {
 		var then []string
-		if !passed {
+		if !passed && !pages {
 			then = append(then, "run verify with checks that run what you built")
 		}
 		if len(shots) > 0 {
@@ -287,7 +291,10 @@ func heldNote(items []string, passed bool, shots []string, review, owed string) 
 		what = append(what, "write seen:, wrong: and missing: for the pictures "+review)
 	}
 	why := "verify passed after the last change; still to do: "
-	if !passed || len(what) == 0 {
+	switch {
+	case pages && len(what) > 0:
+		why = "Its pictures prove a change of pages; still to do: "
+	case !passed || len(what) == 0:
 		what = append([]string{"run verify with checks that run what you built"}, what...)
 		why = "Files changed since it started, and nothing has proved them since: "
 	}

@@ -461,6 +461,21 @@ func firstWord(part string) string {
 	return ""
 }
 
+// onlyLooksNote is verify's refusal of checks that only look (inspectOnlyNote)
+// with why nothing else ran, or, for a change of pages alone or files
+// fetched from a server that only sends them, pagesLookNote: a page is
+// proven by its pictures.
+func onlyLooksNote(env *Env, checks []string, why string) string {
+	note := inspectOnlyNote
+	if env.State.PagesOnly() || slices.ContainsFunc(checks, func(c string) bool { return !inspectOnly(c, false, nil) && env.looksOnly(c) }) {
+		note = pagesLookNote
+	}
+	return fmt.Sprintf(note, lookList(env, checks), why)
+}
+
+// pagesLookNote is onlyLooksNote's refusal for pages.
+const pagesLookNote = "These checks only look at files or at the code's syntax (%s), %s, which proves nothing about the pages you built: a page is proven by its pictures. Take each changed page whole with the screenshot tool at a wide width (1024 px or more) and a narrow one (480 px or less), and write seen:, wrong: and missing: for each. If it truly cannot be pictured here, end your reply with \"Not verified:\" and why."
+
 // inspectOnlyNote is verify's refusal of checks that only look at files or
 // at the code's syntax: the checks, then what else ran.
 const inspectOnlyNote = "These checks only look at files or at the code's syntax (%s), %s, which proves nothing about what you built. Run what you built and compare its output: the script with sample input (python app.py < in.txt | grep -q expected), the server with a request (curl -fsS localhost:$KYRO_PORT/route | grep -q expected), a small test under $KYRO_TMP that calls the new code, the page with screenshots. If it truly cannot run here, end your reply with \"Not verified:\" and why."
