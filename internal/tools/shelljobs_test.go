@@ -30,6 +30,16 @@ func TestShellJobsAreReadAsCalls(t *testing.T) {
 		{"jobs tell 3 hurry", "", "", true},
 		{"jobs stop 5 & php -S localhost:8000", "", "", true},
 		{"ls && jobs wait 2", "", "", true},
+		// || true after it, as a model writes it to go on whatever happens.
+		{"jobs stop 1 2>/dev/null || true", "stop 1", "", false},
+		{"jobs stop 1 || :; echo after", "stop 1", "echo after", false},
+		{"jobs stop 1 | cat", "", "", true},
+		{"jobs stop 1 || echo failed", "", "", true},
+		{"jobs list endpoint", "", "", true},
+		// The words in quoted text or a here-document are no call.
+		{`git commit -m "Job board: add the page; jobs list now shows the newest first"`, "", `git commit -m "Job board: add the page; jobs list now shows the newest first"`, false},
+		{"cat > NOTES.md <<'EOF'\njobs list shows every job\nEOF", "", "cat > NOTES.md <<'EOF'\njobs list shows every job\nEOF", false},
+		{`echo "(jobs list endpoint)" >> CHANGELOG.md`, "", `echo "(jobs list endpoint)" >> CHANGELOG.md`, false},
 	} {
 		calls, rest, refuse := shellJobs(c.command)
 		var got []string
@@ -50,6 +60,9 @@ func TestShellJobsAreReadAsCalls(t *testing.T) {
 	}
 	if _, _, refuse := shellJobs("jobs stop"); !strings.Contains(refuse, "Call the jobs tool (action stop and the job's number)") {
 		t.Errorf("no number: %s", refuse)
+	}
+	if _, _, refuse := shellJobs("jobs list endpoint"); !strings.Contains(refuse, "Call the jobs tool (action list),") {
+		t.Errorf("a list: %s", refuse)
 	}
 }
 

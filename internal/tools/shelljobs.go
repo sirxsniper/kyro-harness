@@ -7,25 +7,29 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // Kyro's jobs are reached with the jobs tool. A model sometimes types a
 // call of it as a shell command ("jobs stop 13", as Kyro's own words name
 // it), and the shell's own jobs, which knows only the shell's jobs, does
 // nothing with it: the server it meant to stop runs on. Kyro calls the
-// jobs tool for such calls at the start of a command, then runs the rest;
-// one further on is refused with the call to make instead.
+// jobs tool for such calls at the start of a command (with || true after
+// one, too), then runs the rest; one further on, or piped, is refused with
+// the call to make instead. The command is read as bash reads it, so the
+// words in quoted text or a here-document are no call.
 
 // jobsActions are the jobs tool's actions, as a call written as a shell
 // command names them: the shell's own jobs takes none of them.
 const jobsActions = `(stop_all|stop|wait|list|output|tell)`
 
 var (
-	// reLeadJobs is such a call at the start of a command: its action,
-	// what follows it, and the ; && or newline after it.
-	reLeadJobs = regexp.MustCompile(`^\s*jobs[ \t]+` + jobsActions + `\b([^;|\n]*?)[ \t]*(&&|;|\n|$)`)
-	// reLaterJobs is one after another command.
-	reLaterJobs = regexp.MustCompile(`(?:[;&|\n(]|&&|\|\|)\s*jobs[ \t]+` + jobsActions + `\b([^;&|\n)]*)`)
+	// reJobsAction is one of jobsActions alone.
+	reJobsAction = regexp.MustCompile(`^` + jobsActions + `$`)
+	// reLeadJobs is such a call at the start of a command bash cannot
+	// read: its action and what follows it.
+	reLeadJobs = regexp.MustCompile(`^\s*jobs[ \t]+` + jobsActions + `\b([^;&|\n]*)`)
 	// reRedirect is where a command's output or errors go (2>/dev/null).
 	reRedirect = regexp.MustCompile(`\d*(?:>>?|&>)&?[ \t]*\S+`)
 )
@@ -34,38 +38,121 @@ var (
 type shellJob struct {
 	text string         // as written
 	args map[string]any // the jobs tool's arguments; nil when they cannot be read from it
-	sep  string         // what comes after it: "&&", ";", "\n", or "" at the end
+	sep  string         // what comes after it: "&&", ";", or "" at the end
 }
 
 // shellJobs splits off the calls of the jobs tool a command starts with
-// ("jobs stop 5; git status") from the rest of it. refuse is set instead
-// when one cannot be read as a call (jobs tell, a number missing), or
-// when one comes after another command, where it would run out of turn.
+// ("jobs stop 5; git status", "jobs stop 5 || true") from the rest of it.
+// refuse is set instead when one cannot be read as a call (jobs tell, a
+// number missing), or when one comes after another command or is piped,
+// where it would run out of turn. A command bash cannot read is refused
+// when it starts with a call, and else left whole.
 func shellJobs(command string) (calls []shellJob, rest, refuse string) {
-	rest = command
-	for {
-		m := reLeadJobs.FindStringSubmatchIndex(rest)
-		if m == nil {
+	f, ok := readBash(command)
+	if !ok {
+		if m := reLeadJobs.FindStringSubmatch(command); m != nil {
+			return nil, command, jobsRefusal([]shellJob{{text: strings.TrimSpace(m[0]), args: jobsArgs(m[1], m[2])}})
+		}
+		return nil, command, ""
+	}
+	// The command's statements in order, each with the && ; or || before it.
+	type step struct {
+		s  *syntax.Stmt
+		op string
+	}
+	var steps []step
+	var flat func(s *syntax.Stmt, op string)
+	flat = func(s *syntax.Stmt, op string) {
+		if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && b.Op != syntax.Pipe && b.Op != syntax.PipeAll && !s.Negated && !s.Background && len(s.Redirs) == 0 {
+			flat(b.X, op)
+			flat(b.Y, b.Op.String())
+			return
+		}
+		steps = append(steps, step{s, op})
+	}
+	for _, s := range f.Stmts {
+		flat(s, ";")
+	}
+	text := func(n syntax.Node) string { return command[n.Pos().Offset():n.End().Offset()] }
+	lead := map[*syntax.CallExpr]bool{}
+	var bad []shellJob
+	i := 0
+	for i < len(steps) {
+		ce, action, ok := jobsCallIn(steps[i].s.Cmd)
+		if !ok || steps[i].s.Negated || steps[i].s.Background {
 			break
 		}
-		c := shellJob{text: strings.TrimSpace(rest[m[0]:m[5]]), sep: rest[m[6]:m[7]]}
-		c.args = jobsArgs(rest[m[2]:m[3]], rest[m[4]:m[5]])
-		calls = append(calls, c)
-		rest = rest[m[1]:]
-	}
-	var bad []shellJob
-	for _, c := range calls {
+		next := i + 1
+		if next < len(steps) && steps[next].op == "||" {
+			if !trueOnly(steps[next].s) {
+				break
+			}
+			next++ // jobs stop 3 || true: on whatever it gives
+		}
+		end := ce.End().Offset()
+		for _, r := range steps[i].s.Redirs {
+			end = max(end, r.End().Offset())
+		}
+		c := shellJob{text: command[ce.Pos().Offset():end], args: callArgs(command, ce, action)}
 		if c.args == nil {
 			bad = append(bad, c)
 		}
+		if next < len(steps) {
+			c.sep = steps[next].op
+		}
+		calls, lead[ce] = append(calls, c), true
+		i = next
 	}
-	for _, m := range reLaterJobs.FindAllStringSubmatch(rest, -1) {
-		bad = append(bad, shellJob{text: strings.TrimSpace("jobs " + m[1] + " " + strings.TrimSpace(m[2])), args: jobsArgs(m[1], m[2])})
+	if i < len(steps) {
+		rest = strings.TrimSpace(command[steps[i].s.Pos().Offset():])
 	}
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if ce, action, ok := jobsCallIn(n); ok && !lead[ce] {
+			bad = append(bad, shellJob{text: text(ce), args: callArgs(command, ce, action)})
+		}
+		return true
+	})
 	if len(bad) > 0 {
 		return nil, command, jobsRefusal(bad)
 	}
-	return calls, strings.TrimSpace(rest), ""
+	return calls, rest, ""
+}
+
+// readBash reads a command as bash does; false when it cannot, or the
+// command is too long to read (the parser nests as deep as the brackets).
+func readBash(command string) (*syntax.File, bool) {
+	if len(command) > maxNulSource {
+		return nil, false
+	}
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	return f, err == nil
+}
+
+// callArgs are the jobs tool's arguments for a call of it written as a
+// shell command, with its action (jobsArgs).
+func callArgs(command string, ce *syntax.CallExpr, action string) map[string]any {
+	var tail []string
+	for _, w := range ce.Args[2:] {
+		tail = append(tail, command[w.Pos().Offset():w.End().Offset()])
+	}
+	return jobsArgs(action, strings.Join(tail, " "))
+}
+
+// jobsCallIn is the call of the jobs tool a command of the shell is, with
+// its action: "jobs" then one of jobsActions, as plain words.
+func jobsCallIn(n syntax.Node) (*syntax.CallExpr, string, bool) {
+	ce, ok := n.(*syntax.CallExpr)
+	if !ok || len(ce.Args) < 2 || ce.Args[0].Lit() != "jobs" || !reJobsAction.MatchString(ce.Args[1].Lit()) {
+		return nil, "", false
+	}
+	return ce, ce.Args[1].Lit(), true
+}
+
+// trueOnly reports whether a statement is true or : alone, which does
+// nothing.
+func trueOnly(s *syntax.Stmt) bool {
+	ce, ok := s.Cmd.(*syntax.CallExpr)
+	return ok && len(ce.Args) == 1 && len(s.Redirs) == 0 && (ce.Args[0].Lit() == "true" || ce.Args[0].Lit() == ":")
 }
 
 // jobsArgs are the jobs tool's arguments for action with the words after
@@ -97,8 +184,11 @@ func jobsArgs(action, tail string) map[string]any {
 func jobsCall(text string, args map[string]any) string {
 	if args == nil {
 		action := strings.Fields(text)[1]
-		if action == "tell" {
+		switch action {
+		case "tell":
 			return "action tell, the agent's number and the message"
+		case "list", "stop_all":
+			return "action " + action
 		}
 		return "action " + action + " and the job's number"
 	}
