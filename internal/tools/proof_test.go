@@ -179,14 +179,30 @@ func TestScreenOf(t *testing.T) {
 	os.WriteFile(filepath.Join(electron, "package.json"), []byte(`{"devDependencies": {"electron": "^30.0.0"}}`), 0o644)
 	react := t.TempDir()
 	os.WriteFile(filepath.Join(react, "package.json"), []byte(`{"dependencies": {"react": "^19.0.0"}}`), 0o644)
+	express := t.TempDir()
+	os.WriteFile(filepath.Join(express, "package.json"), []byte(`{"dependencies": {"express": "^5.0.0"}}`), 0o644)
+	os.MkdirAll(filepath.Join(express, "coverage"), 0o755)
+	os.WriteFile(filepath.Join(express, "coverage", "index.html"), []byte("<p>report</p>"), 0o644)
 	for _, c := range []struct {
 		root, file, content, want string
 	}{
 		{web, "game.js", "let x = 1", ScreenPage},
 		{web, "src/main.ts", "let x = 1", ScreenPage},
-		{web, "api.php", "<?php echo 1;", ScreenPage},
+		{web, "api.php", "<?php echo json_encode([1]);", ""},
+		{plain, "index.php", "<?php $t = 'Shop'; ?>\n<h1><?= $t ?></h1>\n", ScreenPage},
+		{plain, "views/home.php", "<?php echo $x;", ScreenPage},
 		{plain, "tool.js", "console.log(1)", ""},
+		{plain, "components/Button.js", "export const b = 1", ScreenPage},
 		{react, "src/util.ts", "export const x = 1", ScreenPage},
+		{react, "src/sum.test.js", "test('x', () => {})", ""},
+		{react, "vite.config.ts", "export default {}", ""},
+		{react, "src/__tests__/a.js", "x", ""},
+		{express, "server.js", "const express = require('express')", ""},
+		{express, "src/routes/users.ts", "export const r = 1", ""},
+		{express, "test/users.test.js", "x", ""},
+		{web, "coverage/index.html", "<p>x</p>", ""},
+		{react, "tailwind.config.js", "export default {}", ScreenPage},
+		{plain, "test_gui.py", "import tkinter\n", ""},
 		{electron, "main.js", "const { app } = require('electron')", ScreenWindow},
 		{electron, "index.html", "<p>x</p>", ScreenWindow},
 		{plain, "app.py", "import pygame\n", ScreenWindow},

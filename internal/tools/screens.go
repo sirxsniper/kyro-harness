@@ -5,9 +5,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -51,21 +53,56 @@ func ChangeOf(root, p string, old, new []byte, made bool) Delta {
 func changeOf(root, p string, c *lineChange, new []byte, made bool) Delta {
 	ext := changeExt(p)
 	d := Delta{Made: made, Sized: true, Quiet: true, Screen: screenOf(root, p, new)}
+	var openA, openB []bool // a /* */ comment open before each line, where the language has them
+	if slices.Contains(commentMarks(ext), "/*") {
+		openA, openB = blockOpen(c.al), blockOpen(c.bl)
+	}
 	for _, o := range c.ops {
-		line := ""
+		line, open := "", false
 		switch o.kind {
 		case '+':
 			d.Added++
 			line = c.bl[o.b]
+			open = openB != nil && openB[o.b]
 		case '-':
 			d.Removed++
 			line = c.al[o.a]
+			open = openA != nil && openA[o.a]
 		default:
 			continue
 		}
-		d.Quiet = d.Quiet && commentLine(ext, line)
+		d.Quiet = d.Quiet && commentLine(ext, line, open)
 	}
 	return d
+}
+
+// blockOpen says for each line whether a /* comment is open before it: a
+// line that starts with "* " is a comment there only (in CSS it is also
+// the selector of every element).
+func blockOpen(lines []string) []bool {
+	out := make([]bool, len(lines))
+	open := false
+	for i, l := range lines {
+		out[i] = open
+		open = blockAfter(l, open)
+	}
+	return out
+}
+
+// blockAfter says whether a /* comment is open after a line, from whether
+// one was open before it.
+func blockAfter(line string, open bool) bool {
+	for {
+		mark := "/*"
+		if open {
+			mark = "*/"
+		}
+		j := strings.Index(line, mark)
+		if j < 0 {
+			return open
+		}
+		open, line = !open, line[j+2:]
+	}
 }
 
 // changeExt is a file's extension for its comments: its own, or its name
@@ -79,6 +116,8 @@ func changeExt(p string) string {
 
 // commentMarks are the ways a line of a language's file starts that make
 // it a comment; nil where Kyro does not know them, so every line counts.
+// "* " (a line inside a /* */ comment) counts only inside one, and a PHP
+// attribute (#[Route]) is code.
 func commentMarks(ext string) []string {
 	switch ext {
 	case ".go", ".js", ".mjs", ".cjs", ".ts", ".jsx", ".tsx", ".java", ".kt", ".kts", ".swift", ".c", ".cc", ".cpp", ".h", ".hpp",
@@ -104,8 +143,8 @@ func commentMarks(ext string) []string {
 }
 
 // commentLine reports whether a line is blank or a comment in a file of
-// the extension ext.
-func commentLine(ext, line string) bool {
+// the extension ext; inBlock says a /* */ comment is open before it.
+func commentLine(ext, line string, inBlock bool) bool {
 	t := strings.TrimSpace(line)
 	if t == "" {
 		return true
@@ -115,7 +154,11 @@ func commentLine(ext, line string) bool {
 	}
 	low := strings.ToLower(t)
 	for _, m := range commentMarks(ext) {
-		if strings.HasPrefix(low, m) {
+		switch {
+		case !strings.HasPrefix(low, m):
+		case m == "* " && !inBlock: // CSS's * { margin: 0 }
+		case m == "#" && ext == ".php" && strings.HasPrefix(low, "#["): // an attribute
+		default:
 			return true
 		}
 	}
@@ -169,12 +212,19 @@ var reGUI = map[string]*regexp.Regexp{
 // screenOf is the screen a file draws: a page, a window, or "" for none.
 // content is the file as it is now (nil: read from disk). root is the
 // project, for the files that draw a page only in a web project (a
-// script, a PHP page) or a window only in an Electron app; "" when it is
-// not known.
+// script) or a window only in an Electron app; "" when it is not known. A
+// test, a setting, a server's code and a test report draw none.
 func screenOf(root, p string, content []byte) string {
 	ext := strings.ToLower(filepath.Ext(p))
 	if strings.Contains(p, ":") && !filepath.IsAbs(p) {
 		return "" // a file on a host: nothing here pictures it
+	}
+	rel := filepath.ToSlash(p)
+	if root != "" {
+		rel = Rel(root, p)
+	}
+	if testOrReport(rel) {
+		return ""
 	}
 	if re := reGUI[ext]; re != nil {
 		if content == nil {
@@ -192,23 +242,85 @@ func screenOf(root, p string, content []byte) string {
 		return ScreenWindow // an Electron app's pages show in its own window
 	case pageExt[ext]:
 		return ScreenPage
-	case ext == ".js" || ext == ".mjs" || ext == ".ts" || ext == ".php":
+	case ext == ".js" || ext == ".mjs" || ext == ".ts":
 		switch {
 		case root == "":
 		case electron:
 			return ScreenWindow
+		case serverCode(root, rel):
+			return ""
 		case webProject(root):
 			return ScreenPage
 		}
-		return ""
+	case ext == ".php":
+		// A page of markup, wherever it is; code alone (a model, a route
+		// that answers JSON) draws none.
+		if content == nil {
+			content = fileHead(p)
+		}
+		if reMarkup.Match(content) {
+			return ScreenPage
+		}
 	case notPage[ext]:
 		return ""
 	}
-	s := filepath.ToSlash(p)
-	if strings.Contains(s, "/templates/") || strings.Contains(s, "/views/") || strings.Contains(s, "/components/") {
+	if viewPath(rel) {
 		return ScreenPage
 	}
 	return ""
+}
+
+// viewPath reports whether a file is in a folder of a page's parts:
+// templates, views or components.
+func viewPath(rel string) bool {
+	s := "/" + strings.ToLower(rel)
+	return strings.Contains(s, "/templates/") || strings.Contains(s, "/views/") || strings.Contains(s, "/components/")
+}
+
+// reMarkup is a page's markup in a file that mixes it with code: a
+// document, or one of the tags a page is built of.
+var reMarkup = regexp.MustCompile(`(?i)<(?:!doctype|html|head|body|div|span|p|a|form|input|button|table|ul|ol|li|h[1-6]|section|main|header|footer|nav|img|link|script)[\s>/]`)
+
+// testOrReport reports whether a file (relative to the project, with
+// forward slashes) is a test, a setting or a test report: no page shows
+// it, whatever its kind. Tailwind's settings are the page's own styles.
+func testOrReport(rel string) bool {
+	low := strings.ToLower(rel)
+	base := path.Base(low)
+	for _, mark := range []string{".test.", ".spec.", ".config.", ".e2e."} {
+		if strings.Contains(base, mark) && !strings.HasPrefix(base, "tailwind.") {
+			return true
+		}
+	}
+	if name := strings.TrimSuffix(base, path.Ext(base)); strings.HasPrefix(name, "test_") || strings.HasSuffix(name, "_test") {
+		return true // pytest's and Go's
+	}
+	for _, dir := range strings.Split(path.Dir(low), "/") {
+		switch dir {
+		case "test", "tests", "__tests__", "spec", "e2e", "cypress", "coverage", "htmlcov":
+			return true
+		}
+	}
+	return false
+}
+
+// serverCode reports whether a script is a server's or a tool's, by its
+// name (server.js) or the folder it is in (server, api, routes,
+// middleware, bin, migrations, and a Node project's scripts): it draws no
+// page, even in a web project.
+func serverCode(root, rel string) bool {
+	low := strings.ToLower(rel)
+	for _, dir := range strings.Split(path.Dir(low), "/") {
+		switch dir {
+		case "server", "api", "routes", "middleware", "bin", "migrations":
+			return true
+		case "scripts":
+			if _, err := os.Stat(filepath.Join(root, "package.json")); err == nil {
+				return true
+			}
+		}
+	}
+	return strings.TrimSuffix(path.Base(low), path.Ext(low)) == "server"
 }
 
 // fileHead is the start of a file, enough for its imports.
@@ -222,9 +334,11 @@ func fileHead(p string) []byte {
 	return b
 }
 
-// webDeps are the packages that make a package.json a web project's.
+// webDeps are the packages that make a package.json a web project's: the
+// ones of the pages a browser shows. A server's alone (express) do not:
+// the pages it serves are found by their own files (.html, .ejs, .hbs).
 var webDeps = []string{"react", "react-dom", "vue", "svelte", "vite", "next", "nuxt", "astro", "@angular/core", "preact", "solid-js", "lit",
-	"webpack", "parcel", "three", "phaser", "pixi.js", "jquery", "alpinejs", "htmx.org", "express", "@sveltejs/kit"}
+	"webpack", "parcel", "three", "phaser", "pixi.js", "jquery", "alpinejs", "htmx.org", "@sveltejs/kit"}
 
 // packageDeps are a package.json's dependencies of every kind.
 func packageDeps(root string) map[string]bool {
@@ -252,7 +366,8 @@ func packageDeps(root string) map[string]bool {
 func electronApp(root string) bool { return packageDeps(root)["electron"] }
 
 // webProject reports whether the project makes web pages: it has an HTML
-// file at its top or one folder down, or its package.json is a web one's.
+// file at its top or one folder down (not a test report's or a build's),
+// or its package.json is a web one's.
 func webProject(root string) bool {
 	deps := packageDeps(root)
 	for _, d := range webDeps {
@@ -274,7 +389,7 @@ func webProject(root string) bool {
 		}
 	}
 	for _, e := range top {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || e.Name() == "node_modules" || e.Name() == "vendor" {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || notPages[strings.ToLower(e.Name())] {
 			continue
 		}
 		sub, err := os.ReadDir(filepath.Join(root, e.Name()))
@@ -289,6 +404,10 @@ func webProject(root string) bool {
 	}
 	return false
 }
+
+// notPages are folders whose HTML files are no page of the project's own:
+// packages, test reports and build output.
+var notPages = map[string]bool{"node_modules": true, "vendor": true, "coverage": true, "htmlcov": true, "dist": true, "build": true}
 
 // markFile records a change a tool made to the file p, from what it held
 // before (old, nil for a file it made) to what it holds now.
@@ -326,35 +445,47 @@ type patchFile struct {
 	gone  bool
 }
 
-// patchFiles reads a patch as git diff writes it, file by file.
+// patchFiles reads a patch as git diff writes it, file by file. A file's
+// ---/+++ lines come before its first hunk (@@): after it, a line that
+// starts so is a removed "-- " or an added "++ " line.
 func patchFiles(patch string) []patchFile {
 	var out []patchFile
 	var cur *patchFile
 	ext := ""
+	hunks := false        // the current file's hunks have begun
+	var openA, openB bool // a /* */ comment open on the old side and the new, from the hunk's start
 	for _, l := range strings.Split(strings.ReplaceAll(patch, "\r\n", "\n"), "\n") {
 		switch {
 		case strings.HasPrefix(l, "diff --git "):
 			out = append(out, patchFile{path: headerPath(strings.TrimPrefix(l, "diff --git ")), delta: Delta{Sized: true, Quiet: true}})
 			cur = &out[len(out)-1]
 			ext = changeExt(cur.path)
+			hunks = false
 		case cur == nil:
-		case strings.HasPrefix(l, "new file mode"):
+		case strings.HasPrefix(l, "@@"):
+			hunks, openA, openB = true, false, false
+		case !hunks && strings.HasPrefix(l, "new file mode"):
 			cur.delta.Made = true
-		case strings.HasPrefix(l, "deleted file mode"):
+		case !hunks && strings.HasPrefix(l, "deleted file mode"):
 			cur.gone = true
-		case strings.HasPrefix(l, "Binary files "):
+		case !hunks && strings.HasPrefix(l, "Binary files "):
 			cur.delta.Sized, cur.delta.Quiet = false, false
-		case strings.HasPrefix(l, "+++ "), strings.HasPrefix(l, "--- "):
+		case !hunks && (strings.HasPrefix(l, "+++ ") || strings.HasPrefix(l, "--- ")):
 			if p := patchPath(l[4:]); p != "" {
 				cur.path = p
 				ext = changeExt(p)
 			}
+		case !hunks:
 		case strings.HasPrefix(l, "+"):
 			cur.delta.Added++
-			cur.delta.Quiet = cur.delta.Quiet && commentLine(ext, l[1:])
+			cur.delta.Quiet = cur.delta.Quiet && commentLine(ext, l[1:], openB)
+			openB = blockAfter(l[1:], openB)
 		case strings.HasPrefix(l, "-"):
 			cur.delta.Removed++
-			cur.delta.Quiet = cur.delta.Quiet && commentLine(ext, l[1:])
+			cur.delta.Quiet = cur.delta.Quiet && commentLine(ext, l[1:], openA)
+			openA = blockAfter(l[1:], openA)
+		case strings.HasPrefix(l, " "):
+			openA, openB = blockAfter(l[1:], openA), blockAfter(l[1:], openB)
 		}
 	}
 	return out
