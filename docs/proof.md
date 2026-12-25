@@ -21,6 +21,7 @@ A command whose tools cannot edit files (no `write_file` or `edit`) is held to t
 - **A builder**, and a custom agent that edits the project, proves its work before its report goes back, as the main agent does before it finishes: Kyro runs the checks after its change and a failure goes back to it, and it is asked for proof and pictures. Its report ends with `Checked:` or `Not verified:` and why. Reviewers, critics and explorers change nothing of the project's and are not held to it.
 - When the builder has ended, Kyro says itself whether its verify passed after its last change on the files as they are: in the prompt its report wakes, and after the report of one the main agent waited for.
 - In a workflow step a builder makes, checks that fail go back to the builder: the main agent is told to start it again with what failed, not to fix it itself.
+- A subagent's report ends with what Kyro saw its calls do: the project files they changed, the writes that changed nothing (refused or failed, with why) and the commands refused before they ran. When the report names a file no write of which went through, and the file is as it was, the main agent is told so and not to pass on what the report says was done to it: a builder told the checks were locked cannot report them extended.
 
 ## Task lists
 
