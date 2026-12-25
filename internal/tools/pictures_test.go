@@ -260,3 +260,33 @@ func TestLongPagePicturedWholeIsProof(t *testing.T) {
 		t.Fatalf("pictured whole at both widths and reviewed: %s", s.PicturesOwed())
 	}
 }
+
+// Pictures the model took itself are of no page Kyro knows: they prove the
+// one page that needs pictures, never each of several, which only pictures
+// of each at its own address do.
+func TestOwnPicturesProveOnlyTheOnePage(t *testing.T) {
+	withBrowser(t, true)
+	root := t.TempDir()
+	page := func(name, body string) string {
+		p := filepath.Join(root, name)
+		os.WriteFile(p, []byte(body), 0o644)
+		return p
+	}
+	index := page("index.html", `<!doctype html><a href="admin.html">Admin</a>`)
+	admin := page("admin.html", `<!doctype html><table></table>`)
+	env := &Env{Root: root, State: NewState()}
+	s := env.State
+	markFile(env, index, nil, fileHead(index), true)
+	s.RecordChecks(true, "", "test passed")
+	seen(s, "shots/wide.png", 1280)
+	if !seen(s, "shots/phone.png", 390) {
+		t.Fatalf("the one page, pictured by the model: %v", s.ShotsMissing())
+	}
+	markFile(env, index, fileHead(index), []byte(`<!doctype html><a href="admin.html">Admin</a><p>New</p>`), false)
+	markFile(env, admin, nil, fileHead(admin), true)
+	s.RecordChecks(true, "", "test passed")
+	seen(s, "shots/wide.png", 1280)
+	if seen(s, "shots/phone.png", 390) || len(s.ShotsMissing()) != 4 {
+		t.Fatalf("two pages are not proven by two pictures of neither: %v", s.ShotsMissing())
+	}
+}

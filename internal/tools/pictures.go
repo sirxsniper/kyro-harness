@@ -302,6 +302,7 @@ func pictureNumbers(list []*Pic) string {
 // (one page's own, or any page), wide or narrow, or of a program's window.
 type shotNeed struct {
 	page   string // the page's file, "" for any page
+	alone  bool   // it is the only page that needs pictures of its own
 	wide   bool
 	window bool
 	after  time.Time
@@ -378,7 +379,8 @@ func (s *State) needs(here bool) []shotNeed {
 			if other.After(after) {
 				after = other
 			}
-			out = append(out, shotNeed{page: p, wide: true, after: after}, shotNeed{page: p, after: after})
+			alone := len(pages) == 1
+			out = append(out, shotNeed{page: p, alone: alone, wide: true, after: after}, shotNeed{page: p, alone: alone, after: after})
 		}
 		if anyPage {
 			out = append(out, shotNeed{wide: true, after: other}, shotNeed{after: other})
@@ -421,7 +423,9 @@ func (s *State) met(n shotNeed) bool {
 // fits reports whether a picture is one a need asks for: taken after it, of
 // the window, or of the page at the width with all of the page in it and
 // nothing over it. A picture the model took itself is of a page Kyro does
-// not know, and does for any.
+// not know: it does where any page does, and for a page of its own only
+// when that is the one page that needs pictures, so two of them never
+// prove every page.
 func fits(p *Pic, n shotNeed) bool {
 	switch {
 	case p.At.Before(n.after):
@@ -433,7 +437,13 @@ func fits(p *Pic, n shotNeed) bool {
 	case n.wide && p.W < ShotWide, !n.wide && p.W > ShotNarrow:
 		return false
 	}
-	return n.page == "" || p.Own || showsFile(p.Address, n.page)
+	switch {
+	case n.page == "":
+		return true
+	case p.Own:
+		return n.alone
+	}
+	return showsFile(p.Address, n.page)
 }
 
 // ownPages are the changed files that draw a page of their own, which a
