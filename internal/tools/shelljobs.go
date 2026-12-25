@@ -133,7 +133,10 @@ func runShellJobs(ctx context.Context, env *Env, shell RunShell, args map[string
 	var named, shown []string
 	failed, stop := false, false
 	for _, c := range calls {
-		r := JobsTool{}.Run(ctx, env, c.args)
+		r := Result{Content: ReviewFirst(env, (JobsTool{}).Name(), c.args), Display: "the pictures' review first", IsError: true}
+		if r.Content == "" { // a stop waits for the review of the pictures, as the tool's does
+			r = JobsTool{}.Run(ctx, env, c.args)
+		}
 		named = append(named, "`"+c.text+"` ("+jobsCall(c.text, c.args)+")")
 		shown = append(shown, r.Display)
 		out.WriteString(strings.TrimSpace(r.Content) + "\n")

@@ -91,3 +91,26 @@ func TestShellJobsCallTheJobsTool(t *testing.T) {
 		t.Fatalf("a call that failed before &&: %s", r.Content)
 	}
 }
+
+// "jobs stop N" typed into the shell waits for the review of the pictures
+// as the jobs tool's stop does: a model that went on twice from its
+// pictures without writing what it saw does not stop its server that way.
+func TestShellJobsStopWaitsForTheReview(t *testing.T) {
+	withBrowser(t, true)
+	env, _ := pageWork(t, map[string]string{"index.html": "<!doctype html><h1>Shop</h1>\n<p>Open daily.</p>\n"})
+	env.State.RecordChecks(true, "", "test passed")
+	env.State.AddPicture(Pic{Address: "http://localhost:8000/", Place: "/", W: 1280, H: 800, Full: true})
+	env.State.ReviewPictures("", "Looks right.")
+	env.State.ReviewPictures("", "On to the phone.")
+	env.BG = NewBackground()
+	server := &bgItem{BackgroundItem: BackgroundItem{Kind: KindShell, Label: "php -S localhost:8000"}}
+	env.BG.add(server)
+	t.Cleanup(env.BG.StopAll)
+	r := run(t, env, RunShell{}, map[string]any{"command": fmt.Sprintf("jobs stop %d", server.ID)})
+	if !r.IsError || !strings.Contains(r.Content, "Not run: you went on twice without writing what you saw in #1 / 1280×800") {
+		t.Fatalf("a stop typed into the shell: %+v", r)
+	}
+	if got, _ := env.BG.Get(server.ID); !got.Running {
+		t.Fatal("the server was stopped before the review")
+	}
+}

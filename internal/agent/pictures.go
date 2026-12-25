@@ -57,7 +57,7 @@ func (a *Agent) pictureNotes(missed, faulted []tools.Pic, at time.Time) string {
 	}
 	var notes []string
 	if len(missed) > 0 {
-		notes = append(notes, "You went on without writing what you saw in "+picList(missed)+": they are no proof until you write, for each, seen:, wrong: and missing: (none where none). Write it in your next message, beside its calls: until you do, your screenshot, verify, task tick and jobs stop calls are not run.")
+		notes = append(notes, "You went on without writing what you saw in "+picList(missed)+": they are no proof until you write, for each, seen:, wrong: and missing: (none where none). Write it in your next message, beside its calls: until you do, your screenshot, verify, task tick and job stop (jobs tool, action stop) calls are not run.")
 	}
 	if len(faulted) > 0 {
 		notes = append(notes, "Your review names something wrong or missing in "+picNumbers(faulted)+", so they are no proof: fix it and picture it again, or end your reply with \"Not verified:\" and what is wrong.")
