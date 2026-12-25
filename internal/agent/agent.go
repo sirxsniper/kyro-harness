@@ -2667,6 +2667,13 @@ func (a *Agent) mayUse(name string) bool {
 // write and fix their own throwaway scripts with write_file and edit.
 var scratchWriters = map[string]bool{"reviewer": true, "critic": true, "explorer": true, RoleJudge: true}
 
+// strayChecked are the roles whose commands are watched for changes to the
+// project: a workflow's critic and reviewer, which run while nothing else
+// changes it, so a change around one of their commands is theirs. An
+// explorer may run beside the main agent's edits, and a bench judge tries
+// the finished run's server as a user would.
+var strayChecked = map[string]bool{"reviewer": true, "critic": true}
+
 func (a *Agent) toolDefs() []provider.ToolDef {
 	// The same list every turn, and for subagents the main agent's own,
 	// keeps the server's prompt cache warm; limits are enforced when a call
@@ -3465,6 +3472,12 @@ func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 		child.env.Diff = snap.Diff
 		child.env.Changes = snap.ChangePatch
 	}
+	if strayChecked[role] && snap != nil && snap.Available() {
+		// It changes nothing in the project: the files are compared around
+		// each of its commands, and one that changed them is told so.
+		child.env.Tree = snap.Tree
+		child.env.Changes = snap.ChangePatch
+	}
 	if !cfg.Headless {
 		child.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
 	}
@@ -3489,6 +3502,11 @@ func (a *Agent) endNotes() string {
 	}
 	if msgs := a.takeInbox(); len(msgs) > 0 {
 		notes = append(notes, "[Kyro] It ended before reading what was passed on to it: «"+strings.Join(msgs, "» «")+"».")
+	}
+	if strayChecked[a.sub] && !a.sharesState {
+		if files := a.state.Strays(); len(files) > 0 {
+			notes = append(notes, fmt.Sprintf("[Kyro] The %s's own commands changed project files, which it must not: %s. Whatever its report says, check them (git status, git diff) before you go on.", a.sub, strings.Join(files, ", ")))
+		}
 	}
 	return strings.Join(notes, "\n")
 }

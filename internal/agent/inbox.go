@@ -137,7 +137,7 @@ func (a *Agent) wakePrompt(ended []tools.BackgroundItem) string {
 	if b, ok := lastBuilder(ended); ok && (wf.Phase == "build" || wf.Phase == "fix") {
 		// A corrected check the builder wrote comes first: switching to it
 		// decides what the verdict after it means.
-		head := fmt.Sprintf("[Kyro] The builder of the %s step has ended; its report is above.", step) + correctedCheckNote(a.env.Root, wf, b)
+		head := fmt.Sprintf("[Kyro] The builder of the %s step has ended; its report is above.", step) + correctedCheckNote(a.env.Root, wf, b, a.env.Ask != nil)
 		proof := a.builderVerified(b.Started)
 		if proof == verifiedYes {
 			return head + " " + a.verdictText(proof) + " Tell the user in a line or two where it stands. When the workflow is done, tell the user in a few lines what was done."
@@ -154,8 +154,9 @@ func (a *Agent) wakePrompt(ended []tools.BackgroundItem) string {
 // correctedCheckNote tells the main agent of the check scripts the builder
 // wrote while it ran that no check runs: a corrected check it could not
 // switch to itself, which the main agent deals with before anything else.
-// "" when it wrote none.
-func correctedCheckNote(root string, wf *tools.Workflow, b tools.BackgroundItem) string {
+// Where no one can be asked (asked false), a corrected check can only join
+// the one it corrects. "" when it wrote none.
+func correctedCheckNote(root string, wf *tools.Workflow, b tools.BackgroundItem, asked bool) string {
 	end := b.Ended
 	if end.IsZero() {
 		end = time.Now()
@@ -166,7 +167,11 @@ func correctedCheckNote(root string, wf *tools.Workflow, b tools.BackgroundItem)
 	if len(files) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(" The builder wrote a corrected check (%s). First read its reason in the report. If the reason holds, change the checks to it with workflow action checks (the user approves), then run the verify tool yourself, and if it fails, start the builder again with what failed. If it does not hold, go on as follows.", strings.Join(files, ", "))
+	change := "change the checks to it with workflow action checks (the user approves)"
+	if !asked {
+		change = "add it beside the check it corrects with workflow action checks (no one can be asked here, so checks are only added)"
+	}
+	return fmt.Sprintf(" The builder wrote a corrected check (%s). First read its reason in the report. If the reason holds, %s, then run the verify tool yourself, and if it fails, start the builder again with what failed. If it does not hold, go on as follows.", strings.Join(files, ", "), change)
 }
 
 // lastBuilder is the builder that ended last among ended, if one did.

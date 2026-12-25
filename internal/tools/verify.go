@@ -322,6 +322,12 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			failedWhat = append(failedWhat, p+" changed since it was agreed")
 		}
 	}
+	// What the checks of the final checks write is theirs, not a change
+	// made in them: it is told apart by the files before they ran.
+	inFinal := ""
+	if env.Sub == "" && env.Tree != nil && wfNow != nil && wfNow.Phase == "final_checks" {
+		inFinal = env.Tree()
+	}
 	ran := 0
 	ranOwn := 0    // the project's own checks that passed
 	ranAgreed := 0 // a workflow's, a plan's or a goal's that passed
@@ -418,6 +424,9 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	if tree != "" {
 		env.State.NoteChecksRan(tree) // what the checks wrote is theirs, not a change of the work
+	}
+	if inFinal != "" && tree != "" && tree != inFinal {
+		noteCheckWrites(ctx, env, inFinal)
 	}
 	if len(failing) > 0 {
 		env.State.NoteFailing(failing, missing)

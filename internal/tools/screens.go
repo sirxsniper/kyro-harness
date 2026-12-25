@@ -43,6 +43,7 @@ type Delta struct {
 	Sized          bool   // Added and Removed are known
 	Quiet          bool   // every line it changed is blank or a comment
 	Screen         string // ScreenPage or ScreenWindow when the file draws one
+	By             string // the call that made the change, as the model is told it ("" when not known)
 }
 
 // ChangeOf is the change from old to new of the file p under root; old is
@@ -411,10 +412,12 @@ func webProject(root string) bool {
 // packages, test reports and build output.
 var notPages = map[string]bool{"node_modules": true, "vendor": true, "coverage": true, "htmlcov": true, "dist": true, "build": true}
 
-// markFile records a change a tool made to the file p, from what it held
-// before (old, nil for a file it made) to what it holds now.
+// markFile records a change the edit tool made to the file p, from what
+// it held before (old, nil for a file it made) to what it holds now.
 func markFile(env *Env, p string, old, new []byte, made bool) {
-	env.State.MarkChange(p, ChangeOf(env.Root, p, old, new, made))
+	d := ChangeOf(env.Root, p, old, new, made)
+	d.By = "edit"
+	env.State.MarkChange(p, d)
 }
 
 // MarkDiff records each file a patch from git diff changes, with what it
@@ -422,18 +425,31 @@ func markFile(env *Env, p string, old, new []byte, made bool) {
 // path) to record, nil for all. With since set, each is recorded at its
 // own modification time when that is after since (a change Kyro learns of
 // later), else now. A file Kyro keeps for itself (a plan, a check script,
-// a file the user sent by remote control) and a picture (most often the
-// model's own screenshot of the work, which counts as one when read) are
-// left out. It gives how many it recorded.
+// a file the user sent by remote control), a picture (most often the
+// model's own screenshot of the work, which counts as one when read) and
+// the project's data (dataFiles: a command wrote it, the program at work)
+// are left out. It gives how many it recorded.
 func MarkDiff(env *Env, patch string, keep func(abs string) bool, since time.Time) int {
+	return MarkDiffBy(env, patch, keep, since, "")
+}
+
+// MarkDiffBy is MarkDiff of the changes one call made, by (as the model
+// is told it).
+func MarkDiffBy(env *Env, patch string, keep func(abs string) bool, since time.Time, by string) int {
+	files := patchFiles(patch)
+	var rels []string
+	for _, f := range files {
+		rels = append(rels, f.path)
+	}
+	data := dataFiles(env.Root, rels)
 	n := 0
-	for _, f := range patchFiles(patch) {
+	for _, f := range files {
 		abs := filepath.Join(env.Root, filepath.FromSlash(f.path))
-		if IsPlanFile(env.Root, abs) || IsCheckFile(env.Root, abs) || uploadFile(f.path) || pictureFile(f.path) || keep != nil && !keep(abs) {
+		if notWork(env.Root, abs, f.path) || data[f.path] || keep != nil && !keep(abs) {
 			continue
 		}
 		d := f.delta
-		d.Gone = f.gone
+		d.Gone, d.By = f.gone, by
 		var now []byte
 		var at time.Time
 		if !f.gone {
@@ -447,6 +463,13 @@ func MarkDiff(env *Env, patch string, keep func(abs string) bool, since time.Tim
 		n++
 	}
 	return n
+}
+
+// notWork reports whether a file (abs, and rel relative to the project
+// with forward slashes) is no part of the work a change of it needs
+// proof for: a file Kyro keeps for itself or a picture.
+func notWork(root, abs, rel string) bool {
+	return IsPlanFile(root, abs) || IsCheckFile(root, abs) || uploadFile(rel) || pictureFile(rel)
 }
 
 // uploadFile reports whether a file (relative to the project, with forward

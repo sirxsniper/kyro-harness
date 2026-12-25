@@ -469,6 +469,10 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	if busy := workingAgents(env, wf, to); busy != "" {
 		return errResult("%s still working: wait for its report (jobs wait) before you leave the %s phase; the user can be answered meanwhile", busy, wf.Phase)
 	}
+	changed := ""
+	if to == "done" {
+		changed = finalChange(ctx, env, wf)
+	}
 	switch {
 	case to == "critique" && s.Unverified():
 		if s.ShotDue() {
@@ -482,13 +486,17 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 			return errResult("%s", shotGate(s))
 		}
 		return errResult("the fix is not finished: the verify tool has not passed since the last change. Run it (the checks, and the tests that prove each confirmed item; a screenshot for a screen change), fix what fails, then advance. The final checks only verify: what fails there stops the workflow")
-	case to == "done" && s.ChangedSince(wf.PhaseStart["final_checks"]):
-		return finalChecksFailed(env, "files changed in the final checks, which only verify")
+	case changed != "":
+		return finalChecksChanged(env, changed)
 	case to == "done" && (s.Unverified() || !s.PassedSince(wf.PhaseStart["final_checks"])):
 		if s.ShotDue() && s.PassedSince(wf.PhaseStart["final_checks"]) {
 			return errResult("%s", shotGate(s))
 		}
 		return errResult("the final checks have not passed: run verify in final_checks, after the last change. When it passes, advance to done; when it fails, Kyro stops the workflow as checks failed")
+	}
+	base := ""
+	if to == "final_checks" && env.Tree != nil {
+		base = env.Tree() // what the final checks, which only verify, must leave as it is
 	}
 	s.mu.Lock()
 	s.Workflow.Results[wf.Phase] = result
@@ -499,6 +507,9 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	s.Workflow.PhaseEnd[wf.Phase] = now
 	s.Workflow.PhaseStart[to] = now
 	delete(s.Workflow.PhaseEnd, to) // a phase run again (after a fix) starts afresh
+	if to == "final_checks" {
+		s.Workflow.FinalBase = base
+	}
 	if to == "done" {
 		s.Workflow.PhaseEnd["done"] = now
 	}
@@ -593,7 +604,8 @@ func workingAgents(env *Env, wf *Workflow, to string) string {
 
 // changeChecks replaces a running workflow's checks, only with the user's
 // approval: a check can be wrong (a typo, a command that cannot work), and
-// changing one is also how a test is weakened, so the user decides.
+// changing one is also how a test is weakened, so the user decides. Where
+// no one can be asked, checks are only added (addChecks).
 func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	s := env.State
 	_, wf := s.Snapshot()
@@ -623,7 +635,7 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 		return errResult("that is the list the workflow already runs: nothing to approve. A check script stays as agreed; to correct one, write it under a new name and give the list naming that file")
 	}
 	if env.Ask == nil {
-		return errResult("the checks were agreed at the start and change only with the user's approval, which cannot be asked here: stop, and tell the user which check is wrong and why")
+		return addChecks(env, now, next, reason)
 	}
 	var show strings.Builder
 	show.WriteString("## Now\n")
@@ -651,6 +663,38 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	s.mu.Unlock()
 	s.ResetProof() // what passed before does not prove the new list
 	return Result{Content: fmt.Sprintf("The user approved the new checks; every verify runs these %s from now on. Verify again.", countText(len(next), "check", "checks")), Display: "checks changed"}
+}
+
+// addChecks changes the checks where no one can be asked: only to a list
+// that keeps every check verify runs now (now) and adds to them, which
+// makes them stricter, never weaker. A corrected copy of a check script
+// joins the one it corrects. The change is said in the closing summary.
+func addChecks(env *Env, now, next []string, reason string) Result {
+	var added []string
+	for _, c := range next {
+		if !slices.Contains(now, c) {
+			added = append(added, c)
+		}
+	}
+	for _, c := range now {
+		if !slices.Contains(next, c) {
+			added = nil
+			break
+		}
+	}
+	if len(added) == 0 {
+		return errResult("the checks were agreed at the start and change only with the user's approval, which cannot be asked here. Without it, checks are only added, which makes them stricter: give the whole list with every check verify runs now kept (`%s`) and the new ones after them. A check that must go or be replaced waits for the user: stop, and tell the user which check is wrong and why", strings.Join(now, "`, `"))
+	}
+	s := env.State
+	_, wf := s.Snapshot()
+	plan := planChecksIn(env.Root, wf.PlanFile)
+	s.mu.Lock()
+	s.replaceChecksLocked(env.Root, next, plan)
+	s.goalChecksChangedLocked(wf.Checks, next, s.Workflow.CheckLabels, reason)
+	s.Workflow.CheckChanges = append(s.Workflow.CheckChanges, reason+": added "+strings.Join(added, " | "))
+	s.mu.Unlock()
+	s.ResetProof() // what passed before did not run the new checks
+	return Result{Content: fmt.Sprintf("No one can be asked here, and the new list only adds to the checks verify ran, so it is taken: every verify runs these %s from now on. Verify again.", countText(len(next), "check", "checks")), Display: "checks added"}
 }
 
 // checksDiff shows a change of checks the way an edit shows: the old ones
@@ -1007,6 +1051,6 @@ var phaseHint = map[string]string{
 	"critique":     "Get the critique: use the agent tool with role critic; Kyro adds the workflow's goal, plan, checks and change. The critic compares the result with the plan and proposes changes (approach, design, gaps, quality), each with its reason and evidence. Without subagents, do it yourself. Change nothing in this phase. Then advance to review with the proposals.",
 	"review":       "Get the review: use the agent tool with role reviewer; Kyro adds the goal, the plan, the checks, the change and the critique's proposals. It judges every proposal (confirmed with evidence, or rejected with a reason), adds the real defects it finds, and runs the checks and the tests: one confirmed list. Without subagents, do it yourself. Change nothing in this phase. Then advance: to fix when anything is confirmed, to final_checks when nothing is.",
 	"fix":          "Apply the confirmed list below, and only it: each item fixed at its cause, with a test that proves it. This is the workflow's one fix: what the review rejected or did not confirm stays as it is. Never weaken, skip or delete a test or a check to make it pass, and never special-case what a check looks for. Then run verify (with the screenshots a changed screen needs): when it passes after your last change, advance to final_checks." + fromPlan,
-	"final_checks": "Run verify once. It always runs the project's checks and the workflow's (the approved plan's and any given at start: do not list them again). Add only what none of them runs: the whole test suite if no check runs it (that covers the tests added for this change; do not run those again on their own), and a screenshot for a screen change. This phase only verifies: change nothing and fix nothing. When everything passes, advance to done. When anything fails, Kyro stops the workflow as checks failed: show the user exactly what failed, and the user decides what comes next.",
+	"final_checks": "Run verify once. It always runs the project's checks and the workflow's (the approved plan's and any given at start: do not list them again). Add only what none of them runs: the whole test suite if no check runs it (that covers the tests added for this change; do not run those again on their own), and a screenshot for a screen change. Picture a seeded state (data a page shows) from a copy of the project under $KYRO_TMP, never by writing the project's own data. This phase only verifies: change nothing and fix nothing. When everything passes, advance to done. When anything fails, Kyro stops the workflow as checks failed: show the user exactly what failed, and the user decides what comes next.",
 	"done":         "The workflow is finished: no more workflow calls. Write the closing summary as your reply, in about ten short lines at most (fewer when the user's instructions ask for short replies): what now works, the files changed, the checks that passed in one line, each confirmed item fixed and the proposals the review rejected, in a few words each (why, for a rejection), and anything not done. Leave out how the agents worked (mutants, fuzzing, counts of commands).",
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -370,8 +371,10 @@ type Workflow struct {
 	StoppedIn   string // the phase it was stopped in
 	// Base is the snapshot of the files when it began ("" when unknown);
 	// Dirty lists the files that already had uncommitted changes then.
-	Base  string
-	Dirty []string
+	// FinalBase is the files' content id as the final checks began.
+	Base      string
+	Dirty     []string
+	FinalBase string
 	// StartChecks are the checks given when it started, kept apart from
 	// those a plan adds.
 	StartChecks []string
@@ -460,6 +463,30 @@ type State struct {
 	// hostRan is when a command last ran on a host, for the proof of a
 	// change made there.
 	hostRan time.Time
+	// by is the call that last changed each file, by path; kept is the
+	// work's last proof as the first change after it found it (nil while
+	// the work is proven, or when nothing proved it).
+	by   map[string]string
+	kept *keptProof
+	// strays are the project files a reviewer's or critic's own commands
+	// changed, which they never should.
+	strays []string
+	// checksWrote is when the checks of a workflow's final checks last
+	// changed each file as they ran, by path.
+	checksWrote map[string]time.Time
+}
+
+// keptProof is the work's last proof as the first change after it found
+// it: the files' content id then, when they had last changed and when the
+// checks passed, what proved them and the files changed by then. Files
+// put back to that content make the work proven again, as it was
+// (BackToProof).
+type keptProof struct {
+	tree                    string
+	at, lastChange, testsOK time.Time
+	evidence, shots         []string
+	check                   string
+	changed                 map[string]bool
 }
 
 // HostChange is one write to a file on a host: its host:path and the lines
@@ -594,7 +621,7 @@ func (s *State) RecordChecks(ok bool, tree, evidence string) (verified bool, nee
 // chosen is built, so its checks are done with. The caller holds s.mu.
 func (s *State) proven() {
 	s.unverified = false
-	s.sinceProof, s.sinceShot, s.turn = nil, nil, nil
+	s.sinceProof, s.sinceShot, s.turn, s.kept = nil, nil, nil, nil
 	if len(s.nowChecks) > 0 && s.lastChange.After(s.nowAt) {
 		s.nowChecks = nil
 	}
@@ -635,6 +662,7 @@ func (s *State) ResetProof() {
 	s.testsOK = time.Time{}
 	s.failedAt, s.failing, s.failMissing = time.Time{}, nil, false
 	s.Evidence, s.checkProof, s.shotProofs = nil, "", nil
+	s.kept = nil
 }
 
 // now is the time for a change, a check or a screenshot: always later than
@@ -1021,6 +1049,10 @@ func (s *State) MarkChangeAt(path string, d Delta, at time.Time) {
 		delete(s.changed, path)
 		return
 	}
+	if !s.unverified && s.verifiedTree != "" && s.kept == nil {
+		s.kept = &keptProof{tree: s.verifiedTree, at: t, lastChange: s.lastChange, testsOK: s.testsOK,
+			evidence: slices.Clone(s.Evidence), shots: slices.Clone(s.shotProofs), check: s.checkProof, changed: maps.Clone(s.changed)}
+	}
 	s.unverified = true
 	if t.After(s.lastChange) {
 		s.lastChange = t
@@ -1037,6 +1069,12 @@ func (s *State) MarkChangeAt(path string, d Delta, at time.Time) {
 // holds s.mu.
 func (s *State) note(path string, d Delta, t time.Time) {
 	s.changedAt[path] = t
+	if d.By != "" && path != "" {
+		if s.by == nil {
+			s.by = map[string]string{}
+		}
+		s.by[path] = d.By
+	}
 	if d.Made && path != "" {
 		if s.made == nil {
 			s.made = map[string]bool{}
@@ -1097,6 +1135,82 @@ func (s *State) ChangedAfter(path string, t time.Time) bool {
 		}
 	}
 	return false
+}
+
+// ChangedBy is the call that last changed the file at path, as the model
+// was told it ("" when Kyro did not see one).
+func (s *State) ChangedBy(path string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.by[path]
+}
+
+// BackToProof reports whether the files (tree, their content id now; ""
+// when not known) are as the work was last proven: what changed since was
+// put back, by a command or by hand, or a file made since was deleted
+// again, whatever made it. That is no change: the work is proven again as
+// it was then, with what proved it, and a file changed and put back is not
+// a changed file.
+func (s *State) BackToProof(tree string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if tree == "" {
+		return false
+	}
+	if !s.unverified {
+		return tree == s.verifiedTree
+	}
+	if s.kept == nil || s.kept.tree != tree {
+		return false
+	}
+	s.backToProofLocked()
+	return true
+}
+
+// backToProofLocked makes the work proven as it was before the changes
+// recorded since its last proof (s.kept), which Kyro found to be no change
+// of it. A check that failed since failed on other files. The caller holds
+// s.mu.
+func (s *State) backToProofLocked() {
+	k := s.kept
+	if k == nil {
+		return
+	}
+	for p := range s.sinceProof {
+		if !k.changed[p] {
+			delete(s.changed, p)
+		}
+		delete(s.changedAt, p) // as it was before: a change of it now is new
+	}
+	s.lastChange = k.lastChange
+	if s.verifiedTree != k.tree || s.testsOK.Before(k.testsOK) {
+		s.testsOK, s.verifiedTree = k.testsOK, k.tree
+	}
+	if s.failedAt.After(k.at) {
+		s.failedAt, s.failing, s.failMissing = time.Time{}, nil, false
+	}
+	s.Evidence = slices.Clone(k.evidence)
+	s.checkProof, s.shotProofs = k.check, slices.Clone(k.shots)
+	s.proven()
+}
+
+// NoteStrays notes project files that a reviewer's or critic's own
+// command changed, for its report.
+func (s *State) NoteStrays(files []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, f := range files {
+		if !slices.Contains(s.strays, f) {
+			s.strays = append(s.strays, f)
+		}
+	}
+}
+
+// Strays are the project files NoteStrays noted, in the order they were.
+func (s *State) Strays() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.strays)
 }
 
 // LastChange is when a file last changed (zero: none yet).

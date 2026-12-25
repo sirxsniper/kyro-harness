@@ -222,7 +222,9 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	// as an edit does: the lines it added and removed, and their diff.
 	ch := newLineChange(old, []byte(content))
 	if !scratch && !readOnlyRole(env) && !IsPlanFile(env.Root, p) && !IsCheckFile(env.Root, p) { // a throwaway file, a plan or a check script is not code to check
-		env.State.MarkChange(p, changeOf(env.Root, p, ch, []byte(content), !exists))
+		d := changeOf(env.Root, p, ch, []byte(content), !exists)
+		d.By = "write_file"
+		env.State.MarkChange(p, d)
 	}
 	lines := countLines(content)
 	if !exists {

@@ -428,7 +428,8 @@ func (a *Agent) checksBack() {
 // changed. What a verify's checks wrote is theirs (a build's output, a
 // test's report): the files are compared with what the last verify of the
 // turn left, and nothing is caught while they are as it left them or as
-// the last passing one did. Files recorded since are left as they are.
+// the last passing one did, or as the work was last proven (the changes
+// since went back). Files recorded since are left as they are.
 func (a *Agent) catchUntracked(ctx context.Context, since time.Time) {
 	read := tools.ChangesOf(a.env)
 	if a.sub != "" || read == nil || a.env.Tree == nil {
@@ -439,7 +440,7 @@ func (a *Agent) catchUntracked(ctx context.Context, since time.Time) {
 		return
 	}
 	now := a.env.Tree()
-	if now == "" || now == a.state.VerifiedTree() {
+	if now == "" || now == a.state.VerifiedTree() || a.state.BackToProof(now) {
 		return
 	}
 	from, at := a.turnSnap, since
@@ -455,7 +456,7 @@ func (a *Agent) catchUntracked(ctx context.Context, since time.Time) {
 	if err != nil || patch == "" {
 		return
 	}
-	if n := tools.MarkDiff(a.env, patch, func(abs string) bool { return !a.state.ChangedAfter(abs, at) }, at); n > 0 {
+	if n := tools.MarkDiffBy(a.env, patch, func(abs string) bool { return !a.state.ChangedAfter(abs, at) }, at, "a background job, a server or an agent"); n > 0 {
 		a.cfg.Log.Event("untracked_changes", map[string]any{"files": n})
 	}
 }

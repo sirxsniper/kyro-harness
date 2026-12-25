@@ -214,9 +214,10 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if nulBefore != nil {
 		nulGone = removeNewNulFiles(env.Root, nulBefore, dir, env.Root)
 	}
+	changed := ""
 	if env.Tree != nil && before != "" {
 		if after := env.Tree(); after != before {
-			markShellChanges(env, before)
+			changed = markShellChanges(env, before, after, command)
 		}
 	}
 
@@ -228,25 +229,116 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		note = sandboxNote(env, said, dir, true)
 	}
-	return commandResult(ctx, env, command, code, stdout.String(), stderr.String(), took, timeout, timedOut, nulNote(nulGone)+note)
+	r := commandResult(ctx, env, command, code, stdout.String(), stderr.String(), took, timeout, timedOut, nulNote(nulGone)+note+changed)
+	if changed != "" && readOnlyRole(env) {
+		// It changes nothing in the project: a command that did failed.
+		r.IsError, r.Display = true, r.Display+" · changed project files"
+	}
+	return r
 }
 
 // markShellChanges records the files a command changed, each by its name
-// and what was done to it, from the change since the tree before it ran:
-// a page a generator wrote needs its pictures as one written with
-// write_file does. Where the change cannot be read, it is recorded with no
-// name.
-func markShellChanges(env *Env, before string) {
+// and what was done to it, from the change since the tree before it ran
+// (before; after is the tree now): a page a generator wrote needs its
+// pictures as one written with write_file does. Where the change cannot be
+// read, it is recorded with no name. Files put back as the work was last
+// proven are no change (BackToProof). What it gives is for the command's
+// result: what to do about files changed where nothing should change.
+func markShellChanges(env *Env, before, after, command string) string {
+	if readOnlyRole(env) {
+		return strayNote(env, before)
+	}
+	if env.State.BackToProof(after) {
+		return ""
+	}
 	if read := ChangesOf(env); read != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		patch, err := read(ctx, before)
 		cancel()
 		if err == nil {
-			MarkDiff(env, patch, nil, time.Time{})
-			return
+			MarkDiffBy(env, patch, nil, time.Time{}, "run_shell_command `"+firstLine(command, 80)+"`")
+			return phaseChangeNote(env, patch)
 		}
 	}
 	env.State.MarkChanged("")
+	return ""
+}
+
+// strayNote is what a reviewer or a critic is told of a command of its own
+// that changed project files (since the tree before): it changes nothing
+// in the project. The files are noted for its report.
+func strayNote(env *Env, before string) string {
+	read := ChangesOf(env)
+	if read == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	patch, err := read(ctx, before)
+	cancel()
+	if err != nil {
+		return ""
+	}
+	files := changedNames(patch, nil) // a check script or a plan too: it changes none
+	if len(files) == 0 {
+		return ""
+	}
+	env.State.NoteStrays(files)
+	return fmt.Sprintf("[Kyro] This command changed project files: %s. The %s changes nothing in the project: put them back as they were (delete what it made), and try things on a copy under $KYRO_TMP, with any server started there. Kyro tells the main agent of these files with your report.\n", strings.Join(files, ", "), env.Sub)
+}
+
+// phaseChangeNote is what the main agent is told of a command that changed
+// project files (patch) while the workflow is in a phase that changes
+// none: the critique and the review, where any change is out of place, and
+// the final checks, where one that is not put back before done stops the
+// workflow (the project's data a command wrote aside). "" for none.
+func phaseChangeNote(env *Env, patch string) string {
+	_, wf := env.State.Snapshot()
+	if env.Sub != "" || wf == nil {
+		return ""
+	}
+	var skip map[string]bool
+	switch wf.Phase {
+	case "critique", "review":
+	case "final_checks":
+		var rels []string
+		for _, f := range patchFiles(patch) {
+			rels = append(rels, f.path)
+		}
+		skip = dataFiles(env.Root, rels)
+	default:
+		return ""
+	}
+	files := changedNames(patch, func(rel string) bool {
+		return !skip[rel] && !notWork(env.Root, filepath.Join(env.Root, filepath.FromSlash(rel)), rel)
+	})
+	if len(files) == 0 {
+		return ""
+	}
+	if wf.Phase == "final_checks" {
+		return fmt.Sprintf("[Kyro] This command changed project files: %s. The final checks only verify: put them back as they were before you advance to done (delete what it made), or the workflow stops as checks failed. Seed a state to picture in a copy under $KYRO_TMP.\n", strings.Join(files, ", "))
+	}
+	return fmt.Sprintf("[Kyro] This command changed project files: %s. The %s phase changes no project files: put them back as they were, and try things on a copy under $KYRO_TMP.\n", strings.Join(files, ", "), phaseTitle(wf.Phase))
+}
+
+// changedNames are the files a patch changes (those keep keeps, by path
+// relative to the project; nil keeps all), each with what was done to it
+// when it was made or deleted.
+func changedNames(patch string, keep func(rel string) bool) []string {
+	var out []string
+	for _, f := range patchFiles(patch) {
+		if keep != nil && !keep(f.path) {
+			continue
+		}
+		name := f.path
+		switch {
+		case f.delta.Made:
+			name += " (made)"
+		case f.gone:
+			name += " (deleted)"
+		}
+		out = append(out, name)
+	}
+	return out
 }
 
 // ChangesOf is how the change since a snapshot is read for MarkDiff:
