@@ -528,6 +528,15 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 		if r, ok := cl.wmiStop(base, raws, cx); ok {
 			return r, true
 		}
+	case base == "invoke-expression" || base == "iex":
+		line := raws
+		if len(line) > 0 && psParam(line[0], "command") {
+			line = line[1:]
+		}
+		if len(line) > 0 && allKnown(args) {
+			cl.psScript(strings.Join(line, " "), cx) // the text it runs, written out
+		}
+		return result{cat: CatUnclear}, true
 	case winUnclear[base]:
 		return result{cat: CatUnclear}, true
 	case base == "reg":

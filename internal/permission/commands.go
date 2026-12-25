@@ -402,6 +402,9 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 		switch base {
 		case "eval":
 			r.cat = CatUnclear
+			if len(args) > 0 && allKnown(args) {
+				cl.parse(strings.Join(vals(args), " "), sc) // the text it runs, written out
+			}
 		case "alias":
 			r = cl.alias(args, cx)
 		case "hash":

@@ -449,3 +449,28 @@ func TestScriptsInPiecesStillAsk(t *testing.T) {
 		}
 	}
 }
+
+// eval and Invoke-Expression run the text they are given: written out, it
+// is judged as it runs, and the call stays unclear.
+func TestEvalOfWrittenOutText(t *testing.T) {
+	onHost(t, "windows")
+	for _, cmd := range []string{
+		`eval "taskkill //PID 812 //F"`,
+		`eval 'kill -f 812'`,
+		`eval taskkill //IM ssh.exe`,
+		`powershell -c "iex 'Stop-Process -Id 812 -Force'"`,
+		`powershell -c "Invoke-Expression 'taskkill /PID 812 /F'"`,
+		`powershell -c "Invoke-Expression -Command 'spps -Name ssh'"`,
+	} {
+		for _, m := range modes {
+			if v := procsChecker(m, fakeTable).Shell(cmd); v.Decision != AskUser || v.Category != CatOtherStop {
+				t.Errorf("%q in %v: %+v", cmd, m, v)
+			}
+		}
+	}
+	for _, cmd := range []string{`eval "$(ssh-agent -s)"`, `eval 'kill -f 4100'`, `eval "$cmd"`, `powershell -c "iex 'Stop-Process -Id 4100'"`} {
+		if v := procsChecker(Full, fakeTable).Shell(cmd); v.Decision != Allow || v.Category != CatUnclear {
+			t.Errorf("%q: %+v", cmd, v)
+		}
+	}
+}
