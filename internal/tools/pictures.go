@@ -144,6 +144,11 @@ func reviews(text string) int {
 	return min(n["seen"], n["wrong"], n["missing"])
 }
 
+// noFault are whole answers of a review's wrong: or missing: that name
+// nothing.
+var noFault = map[string]bool{"no": true, "na": true, "nil": true, "ok": true, "okay": true, "fine": true, "good": true,
+	"clean": true, "correct": true, "all good": true, "looks good": true}
+
 // faultNamed reports whether a review names something wrong or missing: a
 // wrong: or missing: that says more than that there is none (none,
 // nothing, n/a, a dash, no …), on its line or in the first line of the
@@ -165,11 +170,11 @@ func faultNamed(text string) bool {
 			say = strings.TrimLeft(strings.TrimSpace(say), "-*•+ ")
 			say, _, _ = strings.Cut(say, "\n")
 		}
-		say = strings.ToLower(strings.Trim(say, " \t*_`;,.:()[]"))
+		say = strings.ToLower(strings.Trim(say, " \t*_`;,.:!()[]-—–"))
 		switch {
-		case say == "", say == "-", say == "—", say == "–", say == "no", say == "na":
+		case say == "", noFault[say]:
 		case strings.HasPrefix(say, "none"), strings.HasPrefix(say, "nothing"), strings.HasPrefix(say, "n/a"),
-			strings.HasPrefix(say, "nil"), strings.HasPrefix(say, "no "), strings.HasPrefix(say, "not applicable"):
+			strings.HasPrefix(say, "no "), strings.HasPrefix(say, "not applicable"):
 		default:
 			return true
 		}

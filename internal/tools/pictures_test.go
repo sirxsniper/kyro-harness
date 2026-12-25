@@ -77,6 +77,7 @@ func TestReviewThatNamesAFaultIsNoProof(t *testing.T) {
 		"seen: x; wrong: -; missing: (none)":                            false,
 		"seen: x\nwrong: no overflow or gaps\nmissing: none found":      false,
 		"seen: x\nwrong:\n- none\nmissing:\n- none":                     false,
+		"seen: x\nwrong: — none\nmissing: all good":                     false,
 		"seen: x; wrong: the button overlaps the footer; missing: none": true,
 		"seen: x\nwrong: none\nmissing: the opening hours":              true,
 		"seen: x\nwrong:\n- the logo is blurry\nmissing: none":          true,
