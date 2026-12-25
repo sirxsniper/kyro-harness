@@ -2,6 +2,7 @@ package permission
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -566,12 +567,16 @@ func taskFilter(field, op, val string) func(Proc) bool {
 
 // psStops reads Stop-Process's targets (and its aliases spps and kill):
 // -Id and its place, -Name, or what Get-Process pipes to it with names or
-// IDs written out. -WhatIf stops nothing.
+// IDs written out. -WhatIf (but -WhatIf:$false) stops nothing.
 func (cl *classifier) psStops(raws []string, cx *cmdCtx) []stopTarget {
-	pos, named, switches := psArgs(raws, "id", "name", "processname", "inputobject")
-	if hasSwitch(switches, "whatif") {
+	if whatIf(raws) {
 		return nil
 	}
+	raws = slices.Clone(raws)
+	for i, r := range raws {
+		raws[i] = psList(r)
+	}
+	pos, named, _ := psArgs(raws, "id", "name", "processname", "inputobject")
 	ids, names := append(named["id"], pos...), append(named["name"], named["processname"]...)
 	if len(ids)+len(names)+len(named["inputobject"]) == 0 && cx.piped && cx.st != nil {
 		return cl.procPipe[cx.st]
@@ -579,11 +584,55 @@ func (cl *classifier) psStops(raws []string, cx *cmdCtx) []stopTarget {
 	return processTargets(ids, names)
 }
 
+// whatIf reports a PowerShell -WhatIf, which only shows what would be
+// done: alone or :$true, not :$false.
+func whatIf(raws []string) bool {
+	for _, r := range raws {
+		if !psParam(r, "whatif") {
+			continue
+		}
+		_, v, ok := strings.Cut(r, ":")
+		if !ok || strings.EqualFold(strings.TrimSpace(v), "$true") {
+			return true
+		}
+	}
+	return false
+}
+
+// psList is what a list written out in @( ) or ( ) holds (@(812, 4100)),
+// for PowerShell reads it as the list.
+func psList(r string) string {
+	in, ok := strings.CutPrefix(r, "@(")
+	if !ok {
+		in, ok = strings.CutPrefix(r, "(")
+	}
+	if in, closed := strings.CutSuffix(in, ")"); ok && closed && literalRaw(in) {
+		return in
+	}
+	return r
+}
+
+// psPID reads a PID as PowerShell reads a number: 812, 0x32C, 812.0.
+func psPID(v string) (stopTarget, bool) {
+	v = strings.TrimSpace(v)
+	base := 10
+	if len(v) > 2 && v[0] == '0' && strings.IndexByte("xXbB", v[1]) >= 0 {
+		base = 0
+	}
+	if n, err := strconv.ParseInt(v, base, 32); err == nil && n > 0 {
+		return stopTarget{pid: int(n)}, true
+	}
+	if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 && f <= math.MaxInt32 && f == math.Trunc(f) {
+		return stopTarget{pid: int(f)}, true
+	}
+	return stopTarget{}, false
+}
+
 // processTargets are the processes IDs and names written out name.
 func processTargets(ids, names []string) []stopTarget {
 	var out []stopTarget
 	for _, v := range ids {
-		if t, ok := pidTarget(v); ok && literalRaw(v) {
+		if t, ok := psPID(v); ok && literalRaw(v) {
 			out = append(out, t)
 		} else if literalRaw(v) && !isDigitsOrDot(v) {
 			out = append(out, imageNamed(v))
