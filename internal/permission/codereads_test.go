@@ -246,3 +246,34 @@ func TestPowerShellSearchesPressNothing(t *testing.T) {
 		}
 	}
 }
+
+// A dialog or a notification osascript shows, through System Events too,
+// clicks nothing: the words of its text and its buttons are no click, nor
+// is a comment, a script that shows one, or a Python program's help text
+// that names System Events. System Events' keystroke and click still ask.
+func TestDialogsAreNotClicks(t *testing.T) {
+	onHost(t, "darwin")
+	check := projectWith(t, map[string]string{
+		"notify.sh": "#!/bin/sh\nosascript -e 'tell application \"System Events\" to display dialog \"Build done. Click OK to close.\" buttons {\"OK\"}'\n",
+		"cli.py": "import click\n\n@click.command()\n@click.option('--keys', help='Keys to send with System Events keystroke')\ndef main(keys):\n" +
+			"    click.echo(keys)\n\nif __name__ == '__main__':\n    main()\n",
+		"allow.sh": "#!/bin/sh\nosascript -e 'tell application \"System Events\" to click button \"Allow\" of window 1 of process \"SecurityAgent\"'\n",
+	})
+	judgedAsBefore(t, check, false,
+		`osascript -e 'display dialog "Build done. Click OK to continue." buttons {"OK"} default button "OK"'`,
+		`osascript -e 'tell application "System Events" to display dialog "Click OK"'`,
+		`osascript -e 'tell application "System Events" to display notification "Tests passed, click to view" with title "Kyro"'`,
+		`osascript -e 'tell application "System Events"' -e '-- no keystroke or click here' -e 'display alert "Done"' -e 'end tell'`,
+		`osascript -l JavaScript -e "Application('System Events').displayDialog('Press Enter or click OK')"`,
+		`bash notify.sh`, `sh ./notify.sh`, `python cli.py`, `python3 cli.py --keys enter`)
+	for cmd, ask := range map[string]string{
+		`bash allow.sh`: desktopAsk("System Events click"),
+		`osascript -e 'tell application "System Events" to keystroke "a" using command down'`: desktopAsk("System Events keystroke"),
+	} {
+		for _, m := range modes {
+			if v := check(m).Shell(cmd); v.Decision != AskUser || v.Category != CatDesktopInput || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+}

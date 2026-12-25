@@ -36,9 +36,9 @@ func (cl *classifier) pyHere(cx *cmdCtx) string {
 }
 
 // readCode is code in lang ("ps", "py", "js", "vbs", "ahk", "applescript"
-// or "" for another program's) as the checks read it. The code of
-// PowerShell, Windows Script Host and AutoHotkey is read whole: their
-// strings may be code they run.
+// or "" for another program's) as the checks read it. The code of Windows
+// Script Host and AutoHotkey is read whole: their strings may be code they
+// run. PowerShell's is read by psView.
 func readCode(src, lang string) codeText {
 	t := codeText{raw: src, code: src, lang: lang}
 	switch lang {
@@ -48,6 +48,10 @@ func readCode(src, lang string) codeText {
 		t.strict, t.code = true, maskCode(src, maskSpec{quotes: "'\"`", slashes: true})
 	case "":
 		t.strict, t.code = true, maskCode(src, maskSpec{quotes: `'"`, triple: true, slashes: true, hash: hashSpaced})
+	case "applescript":
+		// AppleScript's, and JavaScript's for osascript -l JavaScript: the
+		// words of a dialog or a notification click nothing.
+		t.code = maskCode(src, maskSpec{quotes: `"'`, dashes: true, hash: hashSpaced, slashes: true})
 	}
 	return t
 }
