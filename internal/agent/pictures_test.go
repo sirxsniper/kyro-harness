@@ -115,6 +115,9 @@ func TestCheckedBlockLast(t *testing.T) {
 		{"Checked: verify passed;\nthe pictures #1 and #2.", true, true},
 		{"**Checked**\n1. go test ./... passed\n2. go vet ./... clean", true, true},
 		{"Not verified: no browser here.", true, true},
+		{"Made app.py.\n\nChecked:\n- `python app.py` printed:\n\n```\n1\n\n2\n```", true, true},
+		{"**Checked:**\n\n| check | result |\n|---|---|\n| verify | passed |", true, true},
+		{"Checked:\n- verify passed\n\n```\nphp -S localhost:8000\n```\n\nRun it so.", true, false},
 		{"Checked:\n- verify passed\n\nRun it with php -S localhost:8000.", true, false},
 		{"## Checked\nverify passed\n\n## Notes\nmessages.json was reset.", true, false},
 		{"Done. Checked with screenshots at both widths.", false, false},
@@ -137,17 +140,19 @@ func TestCheckedBlockLast(t *testing.T) {
 	if len(seen) != 3 || !strings.HasPrefix(lastText(seen[2]), "[Kyro] Your reply goes on after its \"Checked:\" or \"Not verified:\" block: write it again with that block last") {
 		t.Fatalf("asked once to put it last: %d calls: %s", len(seen), lastText(seen[len(seen)-1]))
 	}
-	seen = nil
-	srv2 := fakeQwen(t, []string{
-		call("write_file", map[string]string{"file_path": "app.py", "content": "print(1)\nprint(2)\nprint(3)\n"}),
-		"Made app.py.",
-		"Never sent.",
-	}, &seen)
-	defer srv2.Close()
-	b, _ := newTestAgent(t, srv2.URL, permission.Full, &recUI{}, true)
-	b.Run(context.Background(), "make app.py")
-	if len(seen) != 2 {
-		t.Fatalf("a reply with no block is not asked for one: %d calls", len(seen))
+	for _, reply := range []string{"Made app.py.", "Made app.py.\n\nChecked:\n- `python app.py` printed:\n\n```\n1\n2\n3\n```"} {
+		seen = nil
+		srv2 := fakeQwen(t, []string{
+			call("write_file", map[string]string{"file_path": "app.py", "content": "print(1)\nprint(2)\nprint(3)\n"}),
+			reply,
+			"Never sent.",
+		}, &seen)
+		defer srv2.Close()
+		b, _ := newTestAgent(t, srv2.URL, permission.Full, &recUI{}, true)
+		b.Run(context.Background(), "make app.py")
+		if len(seen) != 2 {
+			t.Fatalf("a reply with no block, or that ends with it, is not asked for it: %d calls: %q", len(seen), reply)
+		}
 	}
 }
 

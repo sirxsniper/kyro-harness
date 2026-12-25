@@ -94,8 +94,9 @@ var reBlockLine = regexp.MustCompile(`^(?:[ \t]+\S|[ \t]*(?:[-*•+]|\d+[.)])\s)
 
 // checkedLast reports whether a reply has a "Checked:" or "Not verified:"
 // block, and whether it ends with it: after the last line that starts one
-// come only the block's own lines (its list, lines set in, or lines that
-// carry its first paragraph on), never another paragraph of the reply.
+// come only the block's own lines (its list, lines set in, lines that
+// carry its first paragraph on, a table, or what it printed in a fenced
+// block), never another paragraph of the reply.
 func checkedLast(reply string) (has, last bool) {
 	lines := strings.Split(strings.ReplaceAll(strings.TrimSpace(reply), "\r\n", "\n"), "\n")
 	at := -1
@@ -107,12 +108,19 @@ func checkedLast(reply string) (has, last bool) {
 	if at < 0 {
 		return false, false
 	}
-	gap := false
+	gap, fence := false, ""
 	for _, l := range lines[at+1:] {
+		t := strings.TrimSpace(l)
 		switch {
-		case strings.TrimSpace(l) == "":
+		case fence != "": // what a check printed
+			if strings.HasPrefix(t, fence) {
+				fence = ""
+			}
+		case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
+			fence = t[:3]
+		case t == "":
 			gap = true
-		case reBlockLine.MatchString(l):
+		case reBlockLine.MatchString(l), strings.HasPrefix(t, "|"):
 		case gap:
 			return true, false // a paragraph after the block
 		}
