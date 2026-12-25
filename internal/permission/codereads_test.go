@@ -139,9 +139,11 @@ func TestBrowserSendKeysIsNotTheDesktop(t *testing.T) {
 	}
 }
 
-// A program's own function or variable that shares the name of one of
-// Windows' input calls (a terminal library's sendInput, a game's
-// mouse_event) presses nothing; the call declared from user32 still does.
+// A program's own function, method or variable that shares the name of
+// one of Windows' input calls (a terminal library's sendInput, a game's
+// mouse_event, a click handler) presses nothing, though the program uses
+// user32 for something else; the call made on user32 or pywin32, or by a
+// name taken from them, still does.
 func TestNamesLikeInputCallsAreNotInput(t *testing.T) {
 	onHost(t, "windows")
 	check := projectWith(t, map[string]string{
@@ -153,13 +155,31 @@ func TestNamesLikeInputCallsAreNotInput(t *testing.T) {
 		"tap.js": "const ffi = require('ffi-napi');\nconst user32 = ffi.Library('user32', { keybd_event: ['void', ['uint8', 'uint8', 'uint32', 'pointer']] });\n" +
 			"user32.keybd_event(0x0D, 0, 0, null);\n",
 		"post.py": "import win32api, win32con\nwin32api.PostMessage(hwnd, win32con.WM_KEYDOWN, 0x0D, 0)\n",
+		"dpi.py": "import tkinter as tk\nimport ctypes\nctypes.windll.user32.SetProcessDPIAware()\nroot = tk.Tk()\n\n" +
+			"def mouse_event(e):\n    print(e.x, e.y)\n\nroot.bind('<Button-1>', mouse_event)\nroot.mainloop()\n",
+		"meth.py": "from ctypes import windll\nuser32 = windll.user32\n\nclass Game:\n    def mouse_event(self, n):\n        return n\n\n" +
+			"    def run(self):\n        print(user32.GetSystemMetrics(0))\n        self.mouse_event(1)\n\nGame().run()\n",
+		"ffi.js": "const ffi = require('ffi-napi');\nconst user32 = ffi.Library('user32', { GetForegroundWindow: ['pointer', []] });\n" +
+			"function sendInput(d) { console.log(d); }\nsendInput('x');\nconsole.log(user32.GetForegroundWindow());\n",
+		"bound.py":  "import ctypes\nSendInput = ctypes.windll.user32.SendInput\nSendInput(1, ctypes.byref(inp), 40)\n",
+		"fromw.py":  "from win32api import keybd_event\nkeybd_event(0x0D, 0, 0, 0)\n",
+		"aliasw.py": "import win32api as api\napi.mouse_event(2, 0, 0, 0, 0)\n",
+		"koffi.js": "const koffi = require('koffi');\nconst lib = koffi.load('user32.dll');\n" +
+			"const keybd_event = lib.func('void __stdcall keybd_event(uint8_t, uint8_t, uint32_t, uintptr_t)');\nkeybd_event(13, 0, 0, 0);\n",
+		"made.py": "import ctypes\nctypes.WinDLL('user32').mouse_event(2, 0, 0, 0, 0)\n",
 	})
 	judgedAsBefore(t, check, false, `node term.js`, `python game.py`, `python hud.py`, `python -c "mouse_event = 1; print(mouse_event)"`,
-		`node -e "function sendInput(d) { process.stdout.write(d) } sendInput('x')"`)
+		`node -e "function sendInput(d) { process.stdout.write(d) } sendInput('x')"`, `python dpi.py`, `python meth.py`, `node ffi.js`,
+		`python -c "import ctypes; ctypes.windll.user32.SetProcessDPIAware(); mouse_event = lambda e: e; mouse_event(1)"`)
 	for cmd, ask := range map[string]string{
-		`python tap.py`:  desktopAsk("keybd_event"),
-		`node tap.js`:    desktopAsk("keybd_event"),
-		`python post.py`: desktopAsk("PostMessage WM_KEYDOWN"),
+		`python tap.py`:    desktopAsk("keybd_event"),
+		`node tap.js`:      desktopAsk("keybd_event"),
+		`python post.py`:   desktopAsk("PostMessage WM_KEYDOWN"),
+		`python bound.py`:  desktopAsk("SendInput"),
+		`python fromw.py`:  desktopAsk("keybd_event"),
+		`python aliasw.py`: desktopAsk("mouse_event"),
+		`node koffi.js`:    desktopAsk("keybd_event"),
+		`python made.py`:   desktopAsk("mouse_event"),
 	} {
 		for _, m := range modes {
 			if v := check(m).Shell(cmd); v.Decision != AskUser || v.Category != CatDesktopInput || v.Ask != ask {

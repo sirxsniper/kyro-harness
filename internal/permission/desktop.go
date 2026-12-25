@@ -284,12 +284,13 @@ func inputCallName(m string) string {
 // What a program's code (Python, Node and the like) does on the desktop
 // takes a sure sign, each a call that runs: SendKeys of a WScript.Shell
 // object it makes, Windows' input calls (keybd_event, mouse_event,
-// SendInput, a key or click message) where it declares user32's (ctypes,
-// ffi, DllImport) or imports pywin32's, macOS's CGEventPost, X's XTest,
-// Linux's uinput, and a library that presses keys or clicks. A browser
-// driven in its page (Selenium's and WebDriver's sendKeys), a function or
-// a variable of its own that shares a name, and the words of its strings
-// (help text, an osascript line it holds) are none.
+// SendInput, a key or click message) called on user32 (ctypes, ffi) or
+// pywin32, or by a name taken from them (see winInputCall), macOS's
+// CGEventPost, X's XTest, Linux's uinput, and a library that presses keys
+// or clicks. A browser driven in its page (Selenium's and WebDriver's
+// sendKeys), a function, method or variable of its own that shares a
+// name, and the words of its strings (help text, an osascript line it
+// holds) are none.
 var (
 	reCOMShell     = regexp.MustCompile(`(?i)\b(?:dispatch(?:ex)?|activexobject|createobject|object)\s*\(\s*\\?["']wscript\.shell\\?["']`)
 	reSendKeysCall = regexp.MustCompile(`(?i)\.\s*sendkeys\s*\(`)
@@ -298,6 +299,12 @@ var (
 	rePyWin32      = regexp.MustCompile(`(?m)^[ \t]*(?:import|from)[ \t]+win32(?:api|gui)\b`)
 	reWinInput     = regexp.MustCompile(`(?i)\b(keybd_event|mouse_event|sendinput)\s*\(`)
 	reMsgCallRun   = regexp.MustCompile(`(?i)\b((?:post|send)message[aw]?)\s*\(`)
+	reWinInputLib  = regexp.MustCompile(`(?i)\b(?:user32|win32api|win32gui)\b`)
+	reCodeAssign   = regexp.MustCompile(`(?m)([A-Za-z_]\w*)[ \t]*=([^=\n][^\n]*)`)
+	rePyWin32As    = regexp.MustCompile(`(?m)^[ \t]*import[ \t]+win32(?:api|gui)[ \t]+as[ \t]+(\w+)`)
+	rePyWin32From  = regexp.MustCompile(`(?m)^[ \t]*from[ \t]+win32(?:api|gui)[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)`)
+	reCodeName     = regexp.MustCompile(`[A-Za-z_]\w*`)
+	reDeclName     = regexp.MustCompile(`(?:^|[\s;{}(])(?:def|function|func|fn|sub)$|\bextern\b`)
 	reCGEventCall  = regexp.MustCompile(`\b(CGEvent(?:Post(?:ToPid|ToPSN)?|CreateKeyboardEvent|CreateMouseEvent))\s*\(`)
 	reXTestCall    = regexp.MustCompile(`\bXTestFake(?:Key|Button|Motion|RelativeMotion)Event\s*\(|\bxtest\s*\.\s*fake_input\s*\(`)
 )
@@ -310,15 +317,15 @@ func programInput(t codeText) (string, bool) {
 		return sendKeysWhat(t), true
 	}
 	if reUser32.MatchString(code) || t.find(reUser32Lib) != nil || t.lang == "py" && rePyWin32.MatchString(code) {
-		if m := reWinInput.FindStringSubmatch(code); m != nil {
-			return inputCallName(m[1]), true
+		if name := winInputCall(t, reWinInput); name != "" {
+			return inputCallName(name), true
 		}
-		if m := reMsgCallRun.FindStringSubmatch(code); m != nil {
+		if name := winInputCall(t, reMsgCallRun); name != "" {
 			if c := reMsgConst.FindString(code); c != "" {
-				return m[1] + " " + strings.ToUpper(c), true
+				return name + " " + strings.ToUpper(c), true
 			}
 			if reMsgNum.MatchString(code) {
-				return m[1], true
+				return name, true
 			}
 		}
 	}
@@ -335,6 +342,127 @@ func programInput(t codeText) (string, bool) {
 		return lib, true
 	}
 	return "", false
+}
+
+// winInputCall is the first call of Windows' input functions that re
+// finds (its group 1 the name, as written) that the code makes through
+// user32 or pywin32; "" for none. One counts when it is called on user32
+// (windll.user32, a variable given ffi.Library('user32', ...)) or on
+// win32api or win32gui, or by a name the code takes from them: imported
+// from win32api or win32gui, given from user32 (SendInput =
+// user32.SendInput) or declared extern from its DLL. A function or method
+// of the code's own with the name (def mouse_event, self.mouse_event(1),
+// function sendInput) is none.
+func winInputCall(t codeText, re *regexp.Regexp) string {
+	code := t.code
+	libs := user32Names(t)
+	for _, m := range re.FindAllStringSubmatchIndex(code, -1) {
+		name := code[m[2]:m[3]]
+		before := strings.TrimRight(code[:m[2]], " \t")
+		if strings.HasSuffix(before, ".") && user32Object(t, strings.TrimRight(before[:len(before)-1], " \t"), libs) {
+			return name
+		}
+		if reDeclName.MatchString(before[strings.LastIndexByte(before, '\n')+1:]) {
+			continue // where the code declares it, not a call
+		}
+		if user32Name(t, name, libs) {
+			return name
+		}
+	}
+	return ""
+}
+
+// user32Names are the names the code gives user32 or pywin32's modules:
+// variables given them (user32 = windll.user32, lib =
+// koffi.load('user32.dll')) and import win32api as w.
+func user32Names(t codeText) map[string]bool {
+	names := map[string]bool{}
+	for _, a := range reCodeAssign.FindAllStringSubmatchIndex(t.code, -1) {
+		if t.namesUser32(a[4], a[5]) {
+			names[t.code[a[2]:a[3]]] = true
+		}
+	}
+	for _, m := range rePyWin32As.FindAllStringSubmatch(t.code, -1) {
+		names[m[1]] = true
+	}
+	return names
+}
+
+// namesUser32 reports code from i to j that names user32 or pywin32's
+// modules where it runs: by name (windll.user32, win32api.keybd_event) or
+// as the DLL a call loads (ffi.Library('user32', ...)), not in a comment.
+func (t codeText) namesUser32(i, j int) bool {
+	if reWinInputLib.MatchString(t.code[i:j]) {
+		return true
+	}
+	for _, m := range reUser32Lib.FindAllStringIndex(t.raw[i:j], -1) {
+		if t.atCode(i + m[0]) {
+			return true
+		}
+	}
+	return false
+}
+
+// user32Object reports that recv, the text before a call's dot, is user32
+// or pywin32's module: by name (windll.user32, win32api), by a name the
+// code gives it (see user32Names), or made there (ctypes.WinDLL('user32')).
+func user32Object(t codeText, recv string, libs map[string]bool) bool {
+	end := len(recv)
+	if end > 0 && recv[end-1] == ')' {
+		i, depth := end-1, 0
+		for ; i >= 0; i-- {
+			if recv[i] == ')' {
+				depth++
+			} else if recv[i] == '(' {
+				if depth--; depth == 0 {
+					break
+				}
+			}
+		}
+		for i > 0 && (isWordByte(recv[i-1]) || recv[i-1] == '.') {
+			i--
+		}
+		return t.namesUser32(max(i, 0), end)
+	}
+	i := end
+	for i > 0 && isWordByte(recv[i-1]) {
+		i--
+	}
+	switch last := recv[i:end]; strings.ToLower(last) {
+	case "user32", "win32api", "win32gui":
+		return true
+	default:
+		return libs[last]
+	}
+}
+
+// user32Name reports a name the code takes from user32 or pywin32:
+// imported from win32api or win32gui, given from one of them (SendInput
+// = user32.SendInput, a function koffi binds from it) or declared extern
+// from its DLL ([DllImport("user32.dll")] static extern ... keybd_event).
+func user32Name(t codeText, name string, libs map[string]bool) bool {
+	for _, m := range rePyWin32From.FindAllStringSubmatch(t.code, -1) {
+		if strings.TrimSpace(m[1]) == "*" || regexp.MustCompile(`\b`+regexp.QuoteMeta(name)+`\b`).MatchString(m[1]) {
+			return true
+		}
+	}
+	if regexp.MustCompile(`\bextern\b[^;{}]*\b` + regexp.QuoteMeta(name) + `\s*\(`).MatchString(t.code) {
+		return true
+	}
+	for _, a := range reCodeAssign.FindAllStringSubmatchIndex(t.code, -1) {
+		if t.code[a[2]:a[3]] != name {
+			continue
+		}
+		if t.namesUser32(a[4], a[5]) {
+			return true
+		}
+		for _, w := range reCodeName.FindAllString(t.code[a[4]:a[5]], -1) {
+			if libs[w] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // codeLang is the language an interpreter runs, as codeOnly reads it.
