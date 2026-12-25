@@ -484,8 +484,9 @@ func readsCredStore(command string, fs []Finding) bool {
 }
 
 // windows judges Windows commands: PowerShell's, cmd's and Windows'
-// programs. Their paths are read the Windows way (see winTarget).
-func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool) {
+// programs; prog is the program as written (sc.exe). Their paths are read
+// the Windows way (see winTarget).
+func (cl *classifier) windows(base, prog string, args []arg, cx *cmdCtx) (result, bool) {
 	sc := cx.sc
 	raws := cl.rawArgs(args)
 	if winShortAliases[base] && hostOS != "windows" && !cl.ps && !looksWindows(strings.Join(raws, " ")) {
@@ -524,6 +525,11 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 		return cl.psexec(raws, cx)
 	case psAccountCmds[base]:
 		return psAccount(base, raws), true
+	case base == "new-service" || base == "set-service":
+		if r, ok := cl.psService(base, raws, cx); ok {
+			return r, true
+		}
+		return result{cat: CatSystem}, true
 	case winSystem[base]:
 		return result{cat: CatSystem}, true
 	case base == "wmic":
@@ -564,6 +570,12 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 			return result{cat: CatStop}, true
 		case verbIs("query", "queryex", "qc", "qdescription", "getdisplayname", "getkeyname", "enumdepend", "sdshow"):
 			return result{cat: CatShell, ro: true}, true
+		case verbIs("create", "config") && (!cl.ps || cl.cmd || strings.HasSuffix(strings.ToLower(prog), ".exe")):
+			// In PowerShell, plain sc is Set-Content's alias, as below.
+			if r, ok := cl.scService(raws, cx); ok {
+				return r, true
+			}
+			return result{cat: CatSystem}, true
 		case verbIs("start", "config", "create", "delete", "failure", "sdset", "privs", "description", "continue"):
 			return result{cat: CatSystem}, true
 		}

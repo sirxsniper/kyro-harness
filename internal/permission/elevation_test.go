@@ -53,3 +53,55 @@ func TestWindowsSudoRunsAsAnAdministrator(t *testing.T) {
 		t.Errorf("Linux's sudo: %+v", v)
 	}
 }
+
+// A service made, or changed to run another program, runs that program as
+// SYSTEM whenever it starts (LocalSystem is a service's account by
+// default), or as the account obj= or -Credential gives: asked in every
+// mode, with the program, which is judged too. A service changed in
+// another way changes the system, as before; in PowerShell plain sc is
+// Set-Content.
+func TestServicesRunTheirProgramAsSystem(t *testing.T) {
+	onHost(t, "windows")
+	for cmd, ask := range map[string]string{
+		`sc create kx binPath= C:\x\svc.exe`:                               `Run "C:\x\svc.exe" as SYSTEM, as a service?`,
+		`sc config kx binPath= "C:\x\svc.exe --serve"`:                     `Run "C:\x\svc.exe --serve" as SYSTEM, as a service?`,
+		`sc.exe create kx binPath= C:\x\svc.exe start= auto`:               `Run "C:\x\svc.exe" as SYSTEM, as a service?`,
+		`sc create kx binPath= C:\x\svc.exe obj= .\bob password= x`:        `Run "C:\x\svc.exe" as .\bob, as a service?`,
+		`sc create kx binPath= C:\x\svc.exe obj= LocalSystem`:              `Run "C:\x\svc.exe" as SYSTEM, as a service?`,
+		`cmd /c "sc create kx binPath= C:\x\svc.exe"`:                      `Run "C:\x\svc.exe" as SYSTEM, as a service?`,
+		`New-Service -Name kx -BinaryPathName C:\x\svc.exe`:                `Run "C:\x\svc.exe" as SYSTEM, as a service?`,
+		`New-Service kx C:\x\svc.exe -StartupType Automatic`:               `Run "C:\x\svc.exe" as SYSTEM, as a service?`,
+		`New-Service -Name kx -BinaryPathName C:\x\svc.exe -Credential $c`: `Run "C:\x\svc.exe" as the user of the credential given, as a service?`,
+		`Set-Service -Name kx -BinaryPathName C:\x\svc.exe`:                `Run "C:\x\svc.exe" as SYSTEM, as a service?`,
+		`powershell -c "Set-Service kx -BinaryPathName 'C:\x\svc.exe -r'"`: `Run "C:\x\svc.exe -r" as SYSTEM, as a service?`,
+		`sc create kx binPath= "cmd /c taskkill /PID 812 /F"`:              "Stop ssh.exe (PID 812), which Kyro did not start? It belongs to another program.",
+	} {
+		for _, m := range modes {
+			if v := procsChecker(m, fakeTable).Shell(cmd); v.Decision != AskUser || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+	if v := checker(Full, Rules{}).Shell(`sc create kx binPath= C:\x\svc.exe`); v.Category != CatRunAs ||
+		v.Unanswered != `Not run: "C:\x\svc.exe" would run as SYSTEM, which only the user can allow, and no one can be asked here. Do not run anything as another user or with more rights: say what needs it.` {
+		t.Errorf("no one to ask: %s %q", v.Category, v.Unanswered)
+	}
+	ps := checker(Full, Rules{})
+	ps.PowerShell = true
+	if v := ps.Shell(`sc.exe create kx binPath= C:\x\svc.exe`); v.Decision != AskUser || v.Category != CatRunAs {
+		t.Errorf("sc.exe in PowerShell: %+v", v)
+	}
+	for _, c := range []struct {
+		cmd string
+		ps  bool
+	}{
+		{`sc config kx start= auto`, false}, {`sc create kx`, false}, {`Set-Service -Name kx -StartupType Manual`, false},
+		{`New-Service -Name kx -BinaryPathName C:\x\svc.exe -WhatIf`, false}, {`sc create kx binPath= C:\x\svc.exe`, true},
+	} {
+		c0 := checker(Full, Rules{})
+		c0.PowerShell = c.ps
+		if v := c0.Shell(c.cmd); v.Decision != Allow || v.Category == CatRunAs {
+			t.Errorf("%q (PowerShell %v): %+v", c.cmd, c.ps, v)
+		}
+	}
+}

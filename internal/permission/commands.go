@@ -396,7 +396,7 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 	} else if shellNames[base] {
 		r = cl.shellCmd(args, cx)
 		r.eff = a0.word
-	} else if wr, ok := cl.windows(base, args, cx); ok {
+	} else if wr, ok := cl.windows(base, prog, args, cx); ok {
 		r = wr
 		r.eff = a0.word
 	} else if dr, ok := cl.desktopTool(base, args, cx); ok {

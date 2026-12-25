@@ -48,6 +48,7 @@ func isUserOnly(c Category) bool {
 type runAs struct {
 	what, who string // what would run and as whom, in words
 	task      bool   // from a scheduled task
+	service   bool   // as a service
 }
 
 // only is r as what only the user can allow.
@@ -59,6 +60,9 @@ func (r runAs) ask() string {
 	from := ""
 	if r.task {
 		from = ", from a scheduled task"
+	}
+	if r.service {
+		from = ", as a service"
 	}
 	return fmt.Sprintf("Run %s as %s%s?", r.what, r.who, from)
 }
