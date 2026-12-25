@@ -106,6 +106,11 @@ func (a *Agent) pictureLines(t time.Time) []string {
 // "Not verified:", or a heading of their own ("**Checked**").
 var reChecked = regexp.MustCompile(`(?i)^[\s#>*_-]*(?:checked|not verified)\b[*_]*\s*(?::|$)`)
 
+// reCheckedSaid is what a reply checked, said in its words if not as a
+// block of its own: "Checked:" anywhere, or checks, verify or tests that
+// passed or failed ("checks passed", "verify: 3 passed").
+var reCheckedSaid = regexp.MustCompile(`(?i)\bchecked\b[*_]*\s*:|\b(?:checks?|verify|tests?)\b[^.!?\n]{0,40}?\b(?:pass(?:ed|es)?|fail(?:ed|s)?)\b`)
+
 // reBlockLine is a line that belongs to the block above it: an item of its
 // list, or one set in.
 var reBlockLine = regexp.MustCompile(`^(?:[ \t]+\S|[ \t]*(?:[-*•+]|\d+[.)])\s)`)
@@ -116,18 +121,28 @@ var reBlockLine = regexp.MustCompile(`^(?:[ \t]+\S|[ \t]*(?:[-*•+]|\d+[.)])\s)
 // carry its first paragraph on, a table, or what it printed in a fenced
 // block), never another paragraph of the reply.
 func checkedLast(reply string) (has, last bool) {
-	lines := strings.Split(strings.ReplaceAll(strings.TrimSpace(reply), "\r\n", "\n"), "\n")
-	at := -1
+	lines, at, end := checkedBlock(reply)
+	return at >= 0, at >= 0 && end == len(lines)
+}
+
+// checkedBlock splits a reply into lines and finds its last "Checked:" or
+// "Not verified:" block: the line it starts at (-1 when none) and the line
+// of the paragraph after it (len(lines) when it is last), as checkedLast
+// reads them.
+func checkedBlock(reply string) (lines []string, at, end int) {
+	lines = strings.Split(strings.ReplaceAll(strings.TrimSpace(reply), "\r\n", "\n"), "\n")
+	at = -1
 	for i, l := range lines {
 		if reChecked.MatchString(l) {
 			at = i
 		}
 	}
 	if at < 0 {
-		return false, false
+		return lines, -1, len(lines)
 	}
 	gap, fence := false, ""
-	for _, l := range lines[at+1:] {
+	for i := at + 1; i < len(lines); i++ {
+		l := lines[i]
 		t := strings.TrimSpace(l)
 		switch {
 		case fence != "": // what a check printed
@@ -140,21 +155,66 @@ func checkedLast(reply string) (has, last bool) {
 			gap = true
 		case reBlockLine.MatchString(l), strings.HasPrefix(t, "|"):
 		case gap:
-			return true, false // a paragraph after the block
+			return lines, at, i // a paragraph after the block
 		}
 	}
-	return true, true
+	return lines, at, len(lines)
+}
+
+// blockLast is a reply with what it says after its "Checked:" or "Not
+// verified:" block moved before it, so the block ends it.
+func blockLast(reply string) string {
+	lines, at, end := checkedBlock(reply)
+	if at < 0 || end == len(lines) {
+		return reply
+	}
+	var parts []string
+	for _, p := range [][]string{lines[:at], lines[end:], lines[at:end]} {
+		if t := strings.TrimSpace(strings.Join(p, "\n")); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // checkedNote is the one ask for a reply that ends the turn and goes on
-// after its block, with the pictures the turn took since as they were
-// taken, which its claims of pictures go by.
-func (a *Agent) checkedNote(since time.Time) string {
+// after its block, or has none (none), with the pictures the turn took
+// since as they were taken, which its claims of pictures go by.
+func (a *Agent) checkedNote(since time.Time, none bool) string {
 	n := "[Kyro] Your reply goes on after its \"Checked:\" or \"Not verified:\" block: write it again with that block last and nothing after it."
+	if none {
+		n = "[Kyro] Your reply ends the turn without a \"Checked:\" or \"Not verified:\" block: write it again, ending with that block."
+	}
 	if pics := a.pictureLines(since); len(pics) > 0 {
 		n += " The pictures taken: " + strings.Join(pics, "; ") + "."
 	}
 	return n
+}
+
+// setAnswer keeps what the turn that ends on reply delivers as its answer:
+// the reply, or, when it has no "Checked:" or "Not verified:" block (an
+// answer to a note of Kyro's after the report), the turn's last reply that
+// has one (report, given at reportAt), when nothing changed since; with
+// its block last. A reply that must be JSON alone is kept as it is.
+func (a *Agent) setAnswer(reply, report string, reportAt time.Time) {
+	if a.cfg.Answer == nil {
+		if has, _ := checkedLast(reply); !has && report != "" && !a.state.LastChange().After(reportAt) {
+			reply = report
+			a.cfg.Log.Event("answer_kept", nil)
+		}
+		reply = blockLast(reply)
+	}
+	a.mu.Lock()
+	a.delivered = reply
+	a.mu.Unlock()
+}
+
+// Answer is what the last turn delivers as its answer (see setAnswer), ""
+// when it did not end on a reply.
+func (a *Agent) Answer() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.delivered
 }
 
 // unreviewed names the pictures taken whose review is still to write, as

@@ -91,7 +91,7 @@ An answer is not checked when the run ends with an error or with code 3, 4 or 5.
 
 | Field | What it is |
 | --- | --- |
-| `reply` | The answer. |
+| `reply` | The answer: the turn's reply with its `Checked:` or `Not verified:` block last, also when a note of Kyro's drew a shorter reply after it (see [proof.md](proof.md)). |
 | `answer`, `schema_errors` | With `--schema`: the parsed answer, or what does not fit. |
 | `checks` | `checked` (they passed after the last change, or nothing changed: files put back as they were proven, or only the project's data written by a command, are no change), `failing`, or `not_checked` (the folder has no build or tests). `verified` is true for the first. |
 | `evidence` | The checks that passed. |

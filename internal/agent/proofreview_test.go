@@ -36,7 +36,7 @@ func TestCheckOutputIsNoChange(t *testing.T) {
 	srv := fakeQwen(t, []string{
 		call("write_file", map[string]string{"file_path": "calc.sh", "content": "echo 1\necho 2\necho 6\n"}),
 		call("verify", map[string]string{"checks": `["sh calc.sh > out.json && grep -q 6 out.json"]`}),
-		"Done.",
+		"Done.\n\nChecked: sh calc.sh wrote 6.",
 	}, &seen)
 	defer srv.Close()
 	a, _ := snapTestAgent(t, srv.URL, &recUI{})
@@ -82,7 +82,7 @@ func TestDeletedScratchIsNoChange(t *testing.T) {
 		call("write_file", map[string]string{"file_path": "t.sh", "content": "echo x\necho y\necho z\necho w\necho v\n"}),
 		call("verify", map[string]string{"checks": `["sh t.sh | grep -q x"]`}),
 		call("run_shell_command", map[string]string{"command": "rm t.sh"}),
-		"Done.",
+		"Done.\n\nChecked: sh t.sh printed x.",
 	}, &seen)
 	defer srv.Close()
 	a, _ := snapTestAgent(t, srv.URL, &recUI{})
@@ -232,7 +232,7 @@ func TestProvenTrivialScreenForgotten(t *testing.T) {
 		call("edit", map[string]string{"file_path": "style.css", "old_string": "colour: red", "new_string": "color: red"}),
 		"Fixed the typo.",
 		call("write_file", map[string]string{"file_path": "util.py", "content": "def add(a, b):\n    return a + b\n\nX = 1\n"}),
-		"Done.",
+		"Done.\n\nChecked: the project's check passed.",
 	}, &seen)
 	defer srv.Close()
 	a, root := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)

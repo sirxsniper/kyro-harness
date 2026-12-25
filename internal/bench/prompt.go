@@ -306,6 +306,9 @@ func RunPrompt(ctx context.Context, t Test, o PromptOptions, live *Live) *Prompt
 	ui.mu.Lock()
 	stepLimit, limit := ui.stepLimit, ui.limit
 	last := ui.last
+	if s := a.Answer(); s != "" {
+		last = s // the report, when a note of Kyro's drew a shorter reply after it
+	}
 	if t := strings.TrimSpace(ui.text.String()); t != "" {
 		last = t // a reply cut short by a stop or a limit
 	}

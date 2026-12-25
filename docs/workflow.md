@@ -40,4 +40,6 @@ Bypass skips the permission prompts of a workflow's tool calls, its agents' incl
 
 ## With -p
 
-No one can be asked in a headless run, so a change of the checks that drops or replaces one is refused, and the model says which check is wrong and why. Checks that only add to those verify runs make them stricter and are taken: a corrected copy of a check script a builder wrote (`greeting-2.sh`) joins the one it corrects. The closing summary says the checks were changed without asking, and why.
+No one can be asked in a headless run, so a change of the checks that drops or replaces one is refused, and the model says which check is wrong and why. Checks that only add to those verify runs make them stricter and are taken: a corrected copy of a check script a builder wrote (`greeting-2.sh`) joins the one it corrects. The fix's builder is told so with its task, and when a write to a locked script is refused. The closing summary says the checks were changed without asking: a corrected copy in Kyro's own words (a corrected copy of the script, which still runs as agreed), any other added check with the reason given.
+
+When the fix wrote no test file and no check script, the closing summary is told that nothing Kyro runs proves the confirmed items, and names each; nothing is held back for it.

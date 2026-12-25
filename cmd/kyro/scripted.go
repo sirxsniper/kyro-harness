@@ -301,8 +301,12 @@ func (r answer) into(out map[string]any) {
 }
 
 // lastReply is the last answer as the session has it, clean of reasoning
-// marks; streamed is what the run printed, for one that has none.
+// marks: what the last turn delivers (Answer), else its last reply;
+// streamed is what the run printed, for one that has none.
 func lastReply(a *agent.Agent, streamed string) string {
+	if s := a.Answer(); s != "" {
+		return s
+	}
 	msgs := a.Messages()
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if s, ok := msgs[i].Content.(string); ok && msgs[i].Role == "assistant" && strings.TrimSpace(s) != "" {

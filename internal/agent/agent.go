@@ -347,6 +347,7 @@ type Agent struct {
 	notes           notesWatch      // when the instruction files last changed
 	nestedSeen      map[string]bool // folders inside the project whose instructions were looked for
 	suggest         string          // the user's likely next message, from the last reply
+	delivered       string          // what the last turn delivers as its answer (setAnswer), guarded by mu
 
 	bg *tools.Background // shell jobs and agents running beside the conversation
 
@@ -1489,6 +1490,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			a.lastEnd = &end
 		}()
 		a.turnSnap = ""
+		a.mu.Lock()
+		a.delivered = ""
+		a.mu.Unlock()
 		a.inboxMu.Lock()
 		a.words = append([]string{in.Text}, in.Told...)
 		a.inboxMu.Unlock()
@@ -1593,6 +1597,10 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	// so a reply that ends it with its "Checked:" block higher up is asked
 	// once to put it last.
 	heavy, blockAsked := false, false
+	// report is the turn's last reply that ended on that block, and
+	// reportAt the last change when it came: the answer the turn delivers
+	// when a note of Kyro's draws a reply after it without one.
+	report, reportAt := "", time.Time{}
 	turnStart := time.Now()
 	a.turnAt = turnStart
 	// proofFrom is where the changes this turn must prove begin: its own
@@ -1893,6 +1901,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			heavy = heavy || a.picturesCount() && a.state.Unverified() && !a.state.TrivialSince(proofFrom)
 			said := notVerifiedSaid(res.Content)
 			_, words := takeNext(res.Content)
+			if has, _ := checkedLast(words); has {
+				report, reportAt = strings.TrimSpace(words), a.state.LastChange()
+			}
 			// A question at the end of the reply: the model may have stopped
 			// to ask the user how to go on with a failure. An offer of more
 			// work ("Want me to add a footer?") is no reason to leave the
@@ -2014,11 +2025,18 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				// The reply that ends a change's turn ends with what proved
 				// it, or why nothing did: one that goes on after that block
 				// is asked once to put it last, with the pictures as they
-				// were taken. A reply that must be JSON alone is not.
-				if has, last := checkedLast(words); has && !last {
+				// were taken. A reply that must be JSON alone is not. The
+				// main agent's reply without one is asked once for it,
+				// unless it says what it checked or that the work is not
+				// verified, was told to already, reports checks that fail,
+				// or an earlier reply of the turn ended on one, nothing
+				// changed since.
+				has, last := checkedLast(words)
+				none := !has && a.sub == "" && !said && !unprovenNoted && !a.state.ChecksFailed() && !reCheckedSaid.MatchString(words) && (report == "" || a.state.LastChange().After(reportAt))
+				if has && !last || none {
 					blockAsked = true
-					a.cfg.Log.Event("checked_asked", nil)
-					a.add(provider.Message{Role: "user", Content: a.checkedNote(turnStart)})
+					a.cfg.Log.Event("checked_asked", map[string]any{"none": none})
+					a.add(provider.Message{Role: "user", Content: a.checkedNote(turnStart, none)})
 					continue
 				}
 			}
@@ -2028,6 +2046,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				end.Reason = "done"
 			}
 			end.Reply = strings.TrimSpace(res.Content)
+			if a.sub == "" {
+				a.setAnswer(end.Reply, report, reportAt)
+			}
 			// A question in the reply waits for the user, in every mode.
 			end.Asked = a.sub == "" && a.env.Ask != nil && asksInReply(end.Reply)
 			a.ui.Event(a.endEvent(true))
@@ -2087,6 +2108,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		}
 		if note := a.pictureNotes(missed, faulted, stepAt); note != "" && len(outs) > 0 {
 			appendNote(&outs[len(outs)-1], note)
+		}
+		if note := a.tickProven(); note != "" && len(outs) > 0 {
+			appendNote(&outs[len(outs)-1], noteBlock([]string{note}))
 		}
 		heavy = heavy || a.picturesCount() && a.state.Unverified() && !a.state.TrivialSince(proofFrom)
 		if block := a.guideAfterStep(readOnly); block != "" && len(outs) > 0 {
