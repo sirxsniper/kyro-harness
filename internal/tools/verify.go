@@ -405,10 +405,12 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		if vctx.Err() != nil {
 			break
 		}
-		if outside, ok := outsideFiles(env, c); ok && i >= always && startTree != "" && env.State.PassedBefore(c, outside, readTree) {
-			passed, given = append(passed, c), append(given, c)
-			fmt.Fprintf(&out, "PASS  %s · passed at the last verify, and no file changed since: not run again\n", checkLine(wfNow, c))
-			continue
+		if i >= always && startTree != "" {
+			if outside, ok := outsideFiles(env, c); ok && env.State.PassedBefore(c, outside, readTree) {
+				passed, given = append(passed, c), append(given, c)
+				fmt.Fprintf(&out, "PASS  %s · passed at the last verify, and no file changed since: not run again\n", checkLine(wfNow, c))
+				continue
+			}
 		}
 		ran++
 		treeOld = true
