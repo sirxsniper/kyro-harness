@@ -517,7 +517,7 @@ func taskkillStops(raws []string) []stopTarget {
 		return picks
 	}
 	return []stopTarget{{name: func(p Proc) bool {
-		if len(picks) > 0 && !slices.ContainsFunc(picks, func(t stopTarget) bool { return t.hits(p) }) {
+		if len(picks) > 0 && !hitsAny(picks, p) {
 			return false
 		}
 		for _, c := range conds {
@@ -651,8 +651,10 @@ func processTargets(ids, names []string) []stopTarget {
 var passThrough = set("where-object", "where", "?", "select-object", "select", "sort-object", "sort")
 
 // procsOut is what processes st writes to a pipe when the line names them
-// written out: Get-Process (gps; ps in PowerShell) with names or IDs, and
-// what a filter after it passes on.
+// written out: Get-Process (gps; ps in PowerShell) with names or IDs, or
+// with none every process, and what a filter after it passes on. A filter
+// (Where-Object) on an Id or name written out passes on those; every
+// process through any other filter is what Kyro cannot read.
 func (cl *classifier) procsOut(st *syntax.Stmt, sc *scope) ([]stopTarget, bool) {
 	if st == nil || st.Negated || st.Background {
 		return nil, false
@@ -663,12 +665,18 @@ func (cl *classifier) procsOut(st *syntax.Stmt, sc *scope) ([]stopTarget, bool) 
 			return nil, false
 		}
 		in, ok := cl.procsOut(x.X, sc)
-		if !ok {
+		ce, call := x.Y.Cmd.(*syntax.CallExpr)
+		if !ok || !call || len(ce.Args) == 0 || !passThrough[strings.ToLower(ce.Args[0].Lit())] {
 			return nil, false
 		}
-		if ce, ok := x.Y.Cmd.(*syntax.CallExpr); ok && len(ce.Args) > 0 && passThrough[strings.ToLower(ce.Args[0].Lit())] {
-			return in, true
+		every := len(in) == 1 && in[0].all
+		if w, ok := cl.whereNamed(ce); ok {
+			if every {
+				return []stopTarget{w}, true
+			}
+			return []stopTarget{{name: func(p Proc) bool { return w.hits(p) && hitsAny(in, p) }}}, true
 		}
+		return in, !every
 	case *syntax.CallExpr:
 		if len(x.Args) == 0 {
 			return nil, false
@@ -691,10 +699,43 @@ func (cl *classifier) procsOut(st *syntax.Stmt, sc *scope) ([]stopTarget, bool) 
 				return nil, false
 			}
 		}
+		if len(names)+len(named["id"]) == 0 {
+			return []stopTarget{{all: true}}, true
+		}
 		ts := processTargets(named["id"], names)
 		return ts, len(ts) > 0
 	}
 	return nil, false
+}
+
+var (
+	reWhereNamed = regexp.MustCompile(`(?i)^\{?\s*(?:\$_\.|\$psitem\.)?(id|name|processname)\s+-[ic]?(eq|like)\s+['"]?([^'"\s{}]+)['"]?\s*\}?$`)
+	reWhereWords = regexp.MustCompile(`(?i)-(property|value)\s+`)
+)
+
+// whereNamed is the process a Where-Object (where, ?) after Get-Process
+// lets through when it compares its Id or name to one written out:
+// Where-Object Id -eq 812, { $_.Name -like 'php*' }.
+func (cl *classifier) whereNamed(ce *syntax.CallExpr) (stopTarget, bool) {
+	if n := strings.ToLower(ce.Args[0].Lit()); n != "where-object" && n != "where" && n != "?" {
+		return stopTarget{}, false
+	}
+	var raws []string
+	for _, w := range ce.Args[1:] {
+		raws = append(raws, cl.rawWord(arg{word: w}))
+	}
+	m := reWhereNamed.FindStringSubmatch(reWhereWords.ReplaceAllString(strings.Join(raws, " "), ""))
+	if m == nil || !literalRaw(m[3]) {
+		return stopTarget{}, false
+	}
+	if strings.EqualFold(m[1], "id") {
+		return psPID(m[3])
+	}
+	return imageNamed(m[3]), true
+}
+
+func hitsAny(ts []stopTarget, p Proc) bool {
+	return slices.ContainsFunc(ts, func(t stopTarget) bool { return t.hits(p) })
 }
 
 var (
