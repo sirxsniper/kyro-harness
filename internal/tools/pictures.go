@@ -35,6 +35,9 @@ type Pic struct {
 	PageH   int    // the page's height, when known
 	State   string // what was done on the page before it ("" nothing: as it loaded)
 	Covered string // what covers the page in it ("" nothing)
+	// Layout is what Kyro measured of a page pictured at a phone's width
+	// that may not fit it (tight, in the page script).
+	Layout  []string
 	NoProof string // why it is no proof of the page ("" when it is)
 	At      time.Time
 	Owner   string // the agent that took it (Env.Owner)

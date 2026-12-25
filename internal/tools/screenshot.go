@@ -109,9 +109,18 @@ func addPicture(env *Env, p Pic, why []string) (Pic, string) {
 	case p.part():
 		return p, lookNote + fmt.Sprintf(" It shows the top %d px of the page's %d, so it is no proof of all of it: for that, picture all of it (browser screenshot with full, or the screenshot tool).", p.H, p.PageH)
 	case !p.Reviewed:
-		return p, reviewNote
+		return p, reviewNote + p.measured()
 	}
-	return p, lookNote
+	return p, lookNote + p.measured()
+}
+
+// measured is what Kyro measured of the page in a picture at a phone's
+// width that may not fit it, for its review to judge ("" nothing).
+func (p Pic) measured() string {
+	if len(p.Layout) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" Kyro measured at %d px: %s. Say in wrong: whether each is a fault.", p.W, strings.Join(p.Layout, "; "))
 }
 
 func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result {
