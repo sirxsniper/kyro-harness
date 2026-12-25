@@ -28,6 +28,9 @@ func TestRunAsAsksInEveryMode(t *testing.T) {
 		`psexec -s cmd /c whoami`:                                     `Run "cmd /c whoami" as SYSTEM?`,
 		`PsExec64.exe -accepteula -u bob -p x notepad`:                `Run "notepad" as bob?`,
 		`psexec -i 1 -h cmd`:                                          `Run "cmd" as you, with the highest rights?`,
+		`psexec -si cmd`:                                              `Run "cmd" as SYSTEM?`,
+		`psexec -sid cmd.exe`:                                         `Run "cmd.exe" as SYSTEM?`,
+		`psexec -accepteula -hi 1 cmd`:                                `Run "cmd" as you, with the highest rights?`,
 	}
 	for cmd, ask := range cases {
 		for _, m := range modes {
@@ -72,7 +75,7 @@ func TestRunAsLeavesTheUsersOwnToTheMode(t *testing.T) {
 			t.Errorf("%q in Bypass: %+v", cmd, v)
 		}
 	}
-	for _, cmd := range []string{`schtasks /query /fo list`, `runas /showtrustlevels`, `Start-Process notepad`} {
+	for _, cmd := range []string{`schtasks /query /fo list`, `runas /showtrustlevels`, `Start-Process notepad`, `psexec -di 1 notepad`} {
 		if v := checker(Auto, Rules{}).Shell(cmd); v.Category == CatRunAs || v.Category == CatSystem {
 			t.Errorf("%q: %+v", cmd, v)
 		}

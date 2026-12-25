@@ -307,6 +307,15 @@ func (cl *classifier) psexec(raws []string, cx *cmdCtx) (result, bool) {
 			i++
 		case lr == "-i" && i+1 < len(raws) && isDigits(raws[i+1]):
 			i++
+		case len(lr) > 2 && lr[0] == '-' && strings.Trim(lr[1:], "cdefhilsvx") == "":
+			// switches in a group (-sid), read one letter at a time
+			if strings.Contains(lr, "s") {
+				who = "SYSTEM"
+			}
+			highest = highest || strings.Contains(lr, "h")
+			if strings.HasSuffix(lr, "i") && i+1 < len(raws) && isDigits(raws[i+1]) {
+				i++
+			}
 		case strings.HasPrefix(r, "-"):
 		default:
 			prog = raws[i:]
