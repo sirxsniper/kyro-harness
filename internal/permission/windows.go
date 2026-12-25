@@ -1113,13 +1113,13 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 var reCallOp = regexp.MustCompile(`(^|[;|\n])\s*[&.]\s+`)
 
 // psPieces judges a PowerShell or cmd script bash cannot parse, in pieces,
-// for what it stops and runs as another user only: each ( ) and { } group
-// on its own, then the script with a word in each group's place (whose
-// raw word is the group) and without the call operator & or . that starts
-// a statement. A .Kill() or .Terminate() call stops the processes the
-// script names written out (see killedProcs).
-func (cl *classifier) psPieces(src string, sc *scope) (stops []stopTarget, runAs []runAs) {
-	stops, runAs = cl.aside(func() {
+// for what it stops and does that only the user can allow (see userOnly)
+// only: each ( ) and { } group on its own, then the script with a word in
+// each group's place (whose raw word is the group) and without the call
+// operator & or . that starts a statement. A .Kill() or .Terminate() call
+// stops the processes the script names written out (see killedProcs).
+func (cl *classifier) psPieces(src string, sc *scope) (stops []stopTarget, only []userOnly) {
+	stops, only = cl.aside(func() {
 		rest, groups := psGroups(src)
 		if cl.groups == nil {
 			cl.groups = map[string]string{}
@@ -1138,7 +1138,7 @@ func (cl *classifier) psPieces(src string, sc *scope) (stops []stopTarget, runAs
 	if reKillCall.MatchString(src) {
 		stops = append(stops, killedProcs(src)...)
 	}
-	return stops, runAs
+	return stops, only
 }
 
 // psGroups is src with "\x00" in the place of each ( ) and { } group outside

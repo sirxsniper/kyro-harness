@@ -37,7 +37,7 @@ func scriptKind(name string) string {
 // runs as another user: one of at most maxScriptSize in the project or
 // Kyro's scratch folder, judged aside (see aside). A script it runs in
 // turn is read too, once.
-func (cl *classifier) scriptOthers(a arg, kind string, cx *cmdCtx) ([]stopTarget, []runAs) {
+func (cl *classifier) scriptOthers(a arg, kind string, cx *cmdCtx) ([]stopTarget, []userOnly) {
 	if kind == "" || !a.known || cl.pe.remote {
 		return nil, nil
 	}
