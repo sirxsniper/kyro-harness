@@ -100,6 +100,12 @@ func TestTemplateNeedsScreenshotWithABrowser(t *testing.T) {
 	}
 	run(t, env, WriteFile{}, map[string]any{"file_path": "app/templates/page.jinja", "content": "<p>{{ y }}</p>\n<p>{{ z }}</p>\n<p>{{ w }}</p>\n"})
 	run(t, env, Verify{}, nil)
+	// The fix is pictured before the final checks, which only verify.
+	r = run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "final_checks", "result": "fixed"})
+	if !r.IsError || !strings.Contains(r.Content, "take its screenshots (screenshot tool), then advance. Still to take after your last change: "+ShotWideName+" and "+ShotNarrowName) {
+		t.Fatalf("the gate after the fix names the missing screenshot: %s", r.Content)
+	}
+	shootBoth(env.State)
 	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "final_checks", "result": "fixed"}); r.IsError {
 		t.Fatal(r.Content)
 	}
@@ -109,11 +115,6 @@ func TestTemplateNeedsScreenshotWithABrowser(t *testing.T) {
 		t.Fatalf("done needs the final checks: %s", r.Content)
 	}
 	run(t, env, Verify{}, nil)
-	r = run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "done"})
-	if !r.IsError || !strings.Contains(r.Content, "take its screenshots (screenshot tool)") {
-		t.Fatalf("the done gate names the missing screenshot: %s", r.Content)
-	}
-	shootBoth(env.State)
 	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "done"}); r.IsError {
 		t.Fatal(r.Content)
 	}

@@ -166,14 +166,18 @@ func TestFinalChecksStoppedNotToldToFix(t *testing.T) {
 	var seen [][]provider.Message
 	srv := fakeQwen(t, []string{
 		call("write_file", map[string]string{"file_path": "a.py", "content": "a = 1\nb = 2\nc = 3\n"}),
+		call("verify", nil),
 		call("workflow", map[string]string{"action": "advance", "phase": "final_checks", "result": "fixed a.py"}),
 		call("verify", nil),
-		"The final checks failed: false failed.",
+		"The final checks failed: the check failed.",
 		"Never sent.",
 	}, &seen)
 	defer srv.Close()
 	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
-	a.cfg.Checks, a.env.Checks = []string{"false"}, []string{"false"}
+	// The check passes once, for the fix, and fails in the final checks.
+	flag := filepath.ToSlash(filepath.Join(t.TempDir(), "ran.flag"))
+	check := "test ! -f " + flag + " && touch " + flag
+	a.cfg.Checks, a.env.Checks = []string{check}, []string{check}
 	now := time.Now()
 	a.State().Workflow = &tools.Workflow{Goal: "g", Phase: "fix", Started: now, Results: map[string]string{},
 		PhaseStart: map[string]time.Time{"fix": now}, PhaseEnd: map[string]time.Time{}}
@@ -184,7 +188,7 @@ func TestFinalChecksStoppedNotToldToFix(t *testing.T) {
 		}
 		t.Fatal("the final checks failed and stopped the workflow")
 	}
-	if len(seen) != 4 || failedAgainNotes(seen) != 0 {
+	if len(seen) != 5 || failedAgainNotes(seen) != 0 {
 		t.Fatalf("the report ends the turn: %d calls, %d notes", len(seen), failedAgainNotes(seen))
 	}
 }

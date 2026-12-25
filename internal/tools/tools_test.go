@@ -227,6 +227,10 @@ func TestWorkflowOneFixThenFinalChecks(t *testing.T) {
 		t.Fatal("fix goes to the final checks, never straight to done")
 	}
 	run(t, env, WriteFile{}, map[string]any{"file_path": "ok", "content": "b"})
+	if r := adv("final_checks"); !r.IsError || !strings.Contains(r.Content, "the fix is not finished") {
+		t.Fatalf("the fix is proven before the final checks: %s", r.Content)
+	}
+	run(t, env, Verify{}, nil)
 	adv("final_checks")
 	if r := adv("fix"); !r.IsError || !strings.Contains(r.Content, "the final checks only verify: there is no fix after them") {
 		t.Fatalf("no fix after the final checks: %s", r.Content)
@@ -411,6 +415,7 @@ func TestWorkflowHoldsChangesToBuildAndFix(t *testing.T) {
 	if r := write("c.txt"); r.IsError {
 		t.Fatal(r.Content)
 	}
+	run(t, env, Verify{}, nil)
 	adv("final_checks")
 	run(t, env, Verify{}, nil)
 	if r := adv("done"); r.IsError {
