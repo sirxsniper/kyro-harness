@@ -558,7 +558,7 @@ func (cl *classifier) windows(base, prog string, args []arg, cx *cmdCtx) (result
 			r.merge(accountResult(act))
 		}
 		if line, ok := wmicCreate(raws); ok {
-			cl.psScript(line, cx) // the process it starts runs this command line
+			cl.programLine(line, cx) // the process it starts runs this command line
 		}
 		return r, true
 	case wmiStops[base]:
@@ -1032,6 +1032,14 @@ func encodedScript(v string) (string, bool) {
 	}
 	s := string(utf16.Decode(u))
 	return s, utf8.ValidString(s) && !strings.ContainsRune(s, 0)
+}
+
+// programLine judges the command line a process is started with (WMI's
+// and CIM's Win32_Process Create, ShellExecute, Process.Start): its first
+// word is a program, never PowerShell's alias or function, so it is read
+// as cmd /c reads a line, sc as sc.exe and not as Set-Content.
+func (cl *classifier) programLine(line string, cx *cmdCtx) {
+	cl.cmdScript(line, cx)
 }
 
 // cmdScript judges a cmd script (cmd /c), its names read as Windows' and

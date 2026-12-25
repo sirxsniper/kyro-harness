@@ -145,11 +145,12 @@ func litArg(args []string, n int) string {
 }
 
 // codeFound is what code does that only the user can allow (see
-// codeOnly), the command lines it starts judged as commands run in sc.
+// codeOnly), the command lines it starts judged as the programs they run,
+// in sc (see programLine).
 func (cl *classifier) codeFound(t codeText, sc *scope) []userOnly {
 	for _, line := range codeRuns(t) {
 		if strings.TrimSpace(line) != "" {
-			cl.psScript(line, &cmdCtx{sc: sc})
+			cl.programLine(line, &cmdCtx{sc: sc})
 		}
 	}
 	return codeOnly(t)

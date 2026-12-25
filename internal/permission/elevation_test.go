@@ -126,6 +126,8 @@ func TestServicesRunTheirProgramAsSystem(t *testing.T) {
 // A process started through WMI or CIM runs the command line it is given:
 // that line is judged as the command it runs, so a change to an account, a
 // run as another user or a stop of another program in it is asked about.
+// Its first word is a program, as cmd /c reads it, not PowerShell's alias:
+// sc there is sc.exe, not Set-Content.
 func TestWMIProcessesAreJudgedAsTheirCommand(t *testing.T) {
 	onHost(t, "windows")
 	for cmd, ask := range map[string]string{
@@ -136,6 +138,9 @@ func TestWMIProcessesAreJudgedAsTheirCommand(t *testing.T) {
 		`powershell -c "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'net localgroup Administrators bob /add' }"`: `Add bob to the group Administrators?`,
 		`powershell -c "([wmiclass]'Win32_Process').Create('net user Administrator /active:yes')"`:                                                            `Turn on the account Administrator?`,
 		`powershell -c "([wmiclass]'\\.\root\cimv2:Win32_Process').Create('taskkill /PID 812 /F')"`:                                                           "Stop ssh.exe (PID 812), which Kyro did not start? It belongs to another program.",
+		`wmic process call create "sc create kx binPath= C:\kx.exe"`:                                                                                          `Run "C:\kx.exe" as SYSTEM, as a service?`,
+		`Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='sc create kx binPath= C:\kx.exe'}`:                            `Run "C:\kx.exe" as SYSTEM, as a service?`,
+		`powershell -c "([wmiclass]'Win32_Process').Create('sc config kx binPath= C:\kx.exe')"`:                                                               `Run "C:\kx.exe" as SYSTEM, as a service?`,
 	} {
 		for _, m := range modes {
 			if v := procsChecker(m, fakeTable).Shell(cmd); v.Decision != AskUser || v.Ask != ask {
@@ -146,8 +151,10 @@ func TestWMIProcessesAreJudgedAsTheirCommand(t *testing.T) {
 	ps := checker(Full, Rules{})
 	ps.PowerShell = true
 	for cmd, ask := range map[string]string{
-		`([wmiclass]'Win32_Process').Create('net user bob x')`:                                                    `Change the account bob's password?`,
-		`Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='net user bob x'}`: `Change the account bob's password?`,
+		`([wmiclass]'Win32_Process').Create('net user bob x')`:                                                                     `Change the account bob's password?`,
+		`Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='net user bob x'}`:                  `Change the account bob's password?`,
+		`Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='sc create kx binPath= C:\kx.exe'}`: `Run "C:\kx.exe" as SYSTEM, as a service?`,
+		`([wmiclass]'Win32_Process').Create('sc create kx binPath= C:\kx.exe')`:                                                    `Run "C:\kx.exe" as SYSTEM, as a service?`,
 	} {
 		if v := ps.Shell(cmd); v.Decision != AskUser || v.Ask != ask {
 			t.Errorf("%q in PowerShell: %v %s %q, want %q", cmd, v.Decision, v.Category, v.Ask, ask)
