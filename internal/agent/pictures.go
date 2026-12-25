@@ -204,14 +204,19 @@ func (a *Agent) checkedNote(since time.Time, none bool) string {
 }
 
 // setAnswer keeps what the turn that ends on reply delivers as its answer:
-// the reply, or, when it has no "Checked:" or "Not verified:" block (an
-// answer to a note of Kyro's after the report), the turn's last reply that
-// has one (report, given at reportAt), when nothing changed since; with
-// its block last. A reply that must be JSON alone is kept as it is.
+// the reply, with its block last. One with no "Checked:" or "Not
+// verified:" block that answers a note of Kyro's asking nothing of the
+// work (report is the reply with one before that note, given at reportAt;
+// "" for none) goes between the report's words and its block, when
+// nothing changed since, the reply does not say the work is not verified
+// and the checks do not fail. A reply that must be JSON alone is kept as
+// it is.
 func (a *Agent) setAnswer(reply, report string, reportAt time.Time) {
 	if a.cfg.Answer == nil {
-		if has, _ := checkedLast(reply); !has && report != "" && !a.state.LastChange().After(reportAt) {
-			reply = report
+		if has, _ := checkedLast(reply); !has && report != "" && !a.state.LastChange().After(reportAt) && !notVerifiedSaid(reply) && !a.state.ChecksFailed() {
+			lines, at, _ := checkedBlock(blockLast(report))
+			words := strings.TrimSpace(strings.Join(lines[:at], "\n"))
+			reply = strings.TrimSpace(words+"\n\n"+strings.TrimSpace(reply)) + "\n\n" + strings.Join(lines[at:], "\n")
 			a.cfg.Log.Event("answer_kept", nil)
 		}
 		reply = blockLast(reply)
@@ -219,6 +224,15 @@ func (a *Agent) setAnswer(reply, report string, reportAt time.Time) {
 	a.mu.Lock()
 	a.delivered = reply
 	a.mu.Unlock()
+}
+
+// carried is the step a report given for reportStep is delivered for once
+// the reply of step draws a note that asks nothing of the work: the next.
+func carried(reportStep, step int) int {
+	if reportStep == step {
+		return step + 1
+	}
+	return reportStep
 }
 
 // Answer is what the last turn delivers as its answer (see setAnswer), ""

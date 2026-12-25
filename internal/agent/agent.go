@@ -1599,8 +1599,11 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	heavy, blockAsked := false, false
 	// report is the turn's last reply that ended on that block, and
 	// reportAt the last change when it came: the answer the turn delivers
-	// when a note of Kyro's draws a reply after it without one.
-	report, reportAt := "", time.Time{}
+	// when a note of Kyro's that asks nothing of the work (the task list's,
+	// what still runs) draws a reply after it without one. reportStep is
+	// the step whose reply it may still be delivered for: a step that runs
+	// calls, or a note about the proof, moves past it.
+	report, reportAt, reportStep := "", time.Time{}, -1
 	turnStart := time.Now()
 	a.turnAt = turnStart
 	// proofFrom is where the changes this turn must prove begin: its own
@@ -1903,7 +1906,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			said := notVerifiedSaid(res.Content)
 			_, words := takeNext(res.Content)
 			if has, _ := checkedLast(words); has {
-				report, reportAt = strings.TrimSpace(words), a.state.LastChange()
+				report, reportAt, reportStep = strings.TrimSpace(words), a.state.LastChange(), step
 			}
 			// A question at the end of the reply: the model may have stopped
 			// to ask the user how to go on with a failure. An offer of more
@@ -1993,6 +1996,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			}
 			if a.sub == "" && !readOnly {
 				if note := a.guideFinish(res.Content); note != "" {
+					reportStep = carried(reportStep, step)
 					a.add(provider.Message{Role: "user", Content: note})
 					continue
 				}
@@ -2008,6 +2012,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			if a.sub == "" && !reminded {
 				if note := a.finishNote(); note != "" {
 					reminded = true
+					reportStep = carried(reportStep, step)
 					a.add(provider.Message{Role: "user", Content: note})
 					continue
 				}
@@ -2048,7 +2053,11 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			}
 			end.Reply = strings.TrimSpace(res.Content)
 			if a.sub == "" {
-				a.setAnswer(end.Reply, report, reportAt)
+				held := ""
+				if reportStep == step {
+					held = report
+				}
+				a.setAnswer(end.Reply, held, reportAt)
 			}
 			// A question in the reply waits for the user, in every mode.
 			end.Asked = a.sub == "" && a.env.Ask != nil && asksInReply(end.Reply)
