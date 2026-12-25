@@ -18,7 +18,7 @@ func TestPromptGuidance(t *testing.T) {
 		"- Commit, push, stash, branch or change git settings only when the user asks. Work the user left uncommitted is theirs: never commit, stash or discard it on your own, and never offer to as part of other work; say it is there. To commit, push, open a pull request or tag, load the git skill (skill tool) first and follow it.\n",
 		"- Ask the user only when the code and sensible defaults cannot decide it, and then with ask_user and the choices, never by asking them to type a phrase. If the user declines an action, do not reach the same effect another way: ask or stop.\n",
 		"- To pass a change to a running agent, use jobs tell with its number; it reads it at its next step. When the user asks you to stop something, stop exactly that",
-		"- Never stop, restart or work around a program you did not start: a port in use is another program's, so use another port. Serve on $KYRO_PORT, a free port (browser URLs take it too). When an action is refused or access is denied, say so; never get around it (a scheduled task, runas, another user, a service).\n",
+		"- Never stop, restart or work around a program you did not start: a port in use is another program's, so use another port. Serve on $KYRO_PORT, a free port (browser URLs take it too). When an action is refused or access is denied, say so; never get around it (a scheduled task, runas, another user, a service). Never change a user account, or press keys or click for the user (a permission prompt too).\n",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("the main prompt lacks %q", want)
@@ -43,7 +43,7 @@ func TestPromptGuidance(t *testing.T) {
 		t.Error("no long dashes in the prompt")
 	}
 	// A builder, who works on its own, is told the same in its role.
-	if !strings.Contains(rolePrompts["builder"], "Stop only programs you started (a port in use: take another), and report access denied as it is.") {
+	if !strings.Contains(rolePrompts["builder"], "Stop only programs you started (a port in use: take another), never change a user account or press keys or click for the user, and report access denied as it is.") {
 		t.Error("the builder's prompt lacks the rule on programs it did not start")
 	}
 }
