@@ -22,7 +22,7 @@ The task can be a slash command or a goal ([goal.md](goal.md#without-the-screen)
 | Auto | It also edits, builds, tests and uses the web. It does not delete, push, stop programs, change the system or use MCP tools. |
 | Bypass | It does all of that. For a container or a machine you can lose. |
 
-In every mode disasters such as `rm -rf /` are blocked (only `/settings` turns that off, for Bypass). Kyro's own files cannot be changed and its sign-ins cannot be read, as nobody can approve that ([permissions.md](permissions.md)).
+In every mode disasters such as `rm -rf /` are blocked (only `/settings` turns that off, for Bypass). Kyro's own files cannot be changed, its sign-ins cannot be read, a program Kyro did not start cannot be stopped and nothing runs as another user or with more rights, as nobody can approve that: the model is told why and what to do instead, such as taking another port ([permissions.md](permissions.md)).
 
 ## Options for one run
 
