@@ -39,13 +39,15 @@ func TestHeldItemIsNamedAtTheFinish(t *testing.T) {
 }
 
 // The note that the task list has not changed for a while is not given
-// while Kyro holds an item for its proof: the model did tick it, and the
-// hold says what it waits for. Without a held item it is given as before.
+// while Kyro holds an item for its proof, nor while an item in progress
+// would be held if ticked (files changed for it and nothing proved them):
+// the list is as it should be until the proof. An item in progress whose
+// work is proven, or that changed nothing, gets it as before.
 func TestStaleListNoteWaitsForAHeldItem(t *testing.T) {
-	stale := func(tick string) ([]string, [][]string) {
+	stale := func(tick, file string) ([]string, [][]string) {
 		replies := []string{
 			call("todo_write", map[string]string{"todos": `[{"content":"write add.py","status":"in_progress"}]`}),
-			call("write_file", map[string]string{"file_path": "add.py", "content": "import sys\nprint(int(sys.argv[1]) + int(sys.argv[2]))\n"}),
+			call("write_file", map[string]string{"file_path": file, "content": "import sys\nprint(int(sys.argv[1]) + int(sys.argv[2]))\n"}),
 			call("todo_write", map[string]string{"todos": `[{"content":"write add.py","status":"` + tick + `"}]`}),
 		}
 		for i := range staleTodoCalls + 1 {
@@ -59,23 +61,28 @@ func TestStaleListNoteWaitsForAHeldItem(t *testing.T) {
 		}
 		return guidesFired(ui), notes
 	}
-	fired, notes := stale("completed")
+	noted := func(fired []string) bool {
+		for _, g := range fired {
+			if strings.HasPrefix(g, "task-list-update") {
+				return true
+			}
+		}
+		return false
+	}
+	fired, notes := stale("completed", "add.py")
 	for i, n := range notes {
 		if strings.Contains(n[0], "has not changed in the last") {
 			t.Fatalf("request %d: the stale-list note while the item is held: %s", i, n[0])
 		}
 	}
-	for _, g := range fired {
-		if strings.HasPrefix(g, "task-list-update") {
-			t.Fatalf("guides: %v", fired)
-		}
+	if noted(fired) {
+		t.Fatalf("held: %v", fired)
 	}
-	fired, _ = stale("in_progress")
-	found := false
-	for _, g := range fired {
-		found = found || strings.HasPrefix(g, "task-list-update")
+	if fired, _ = stale("in_progress", "add.py"); noted(fired) {
+		t.Fatalf("an item in progress whose files are not proven waits for the proof: %v", fired)
 	}
-	if !found {
-		t.Fatalf("an item left in progress, not held, gets the note: %v", fired)
+	// The docs are no change to prove.
+	if fired, _ = stale("in_progress", "NOTES.md"); !noted(fired) {
+		t.Fatalf("an item left in progress with nothing to prove gets the note: %v", fired)
 	}
 }

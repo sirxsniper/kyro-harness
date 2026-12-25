@@ -2088,6 +2088,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		if note := a.pictureNotes(missed, faulted, stepAt); note != "" && len(outs) > 0 {
 			appendNote(&outs[len(outs)-1], note)
 		}
+		if note := a.tickProven(); note != "" && len(outs) > 0 {
+			appendNote(&outs[len(outs)-1], noteBlock([]string{note}))
+		}
 		heavy = heavy || a.picturesCount() && a.state.Unverified() && !a.state.TrivialSince(proofFrom)
 		if block := a.guideAfterStep(readOnly); block != "" && len(outs) > 0 {
 			appendNote(&outs[len(outs)-1], block)

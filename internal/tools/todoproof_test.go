@@ -30,7 +30,7 @@ func TestTodoTickedOnlyOnProvenWork(t *testing.T) {
 	if r.IsError || list[0].Status != "in_progress" || !list[0].Held || r.Display != "0 of 2 done · 1 held for proof" {
 		t.Fatalf("held: %+v %+v", r, list)
 	}
-	for _, want := range []string{"[>] add the parser (held: not proven)\n[ ] update the docs", `Not ticked: "add the parser". Files changed since it started, and nothing has proved them since: run verify with checks that run what you built, then mark it completed.`, `end your reply with "Not verified:" and why`} {
+	for _, want := range []string{"[>] add the parser (held: not proven)\n[ ] update the docs", `Not ticked: "add the parser". Files changed since it started, and nothing has proved them since: run verify with checks that run what you built, and Kyro marks it completed.`, `end your reply with "Not verified:" and why`} {
 		if !strings.Contains(r.Content, want) {
 			t.Fatalf("the result lacks %q: %s", want, r.Content)
 		}
@@ -76,7 +76,9 @@ func TestTodoTickOfWorkSinceTheList(t *testing.T) {
 	}
 }
 
-// A changed page held for proof names the pictures it needs.
+// A changed page held for proof names what its proof still lacks: after a
+// verify that passed, only the pictures to take and the review of those
+// taken. Once they are done Kyro ticks it itself.
 func TestTodoHeldNamesThePictures(t *testing.T) {
 	withBrowser(t, true)
 	env := newEnv(t)
@@ -85,16 +87,22 @@ func TestTodoHeldNamesThePictures(t *testing.T) {
 	run(t, env, WriteFile{}, map[string]any{"file_path": "index.html", "content": "<h1>Shop</h1>\n<p>Open daily.</p>\n<p>Call us.</p>\n"})
 	run(t, env, Verify{}, nil)
 	r := run(t, env, TodoWrite{}, todoList("make the page=completed"))
-	if !strings.Contains(r.Content, "run verify with checks that run what you built, take "+ShotWideName+" of index.html and "+ShotNarrowName+" of index.html (screenshot tool), then mark it completed") {
+	if !strings.Contains(r.Content, `Not ticked: "make the page". verify passed after the last change; still to do: take `+ShotWideName+" of index.html and "+ShotNarrowName+" of index.html (screenshot tool), and Kyro marks it completed") || strings.Contains(r.Content, "run verify") {
 		t.Fatalf("the pictures are named: %s", r.Content)
 	}
 	env.State.AddPicture(Pic{Place: "index.html", W: 1280, H: 800, Own: true})
 	env.State.AddPicture(Pic{Place: "index.html", W: 390, H: 844, Own: true})
 	r = run(t, env, TodoWrite{}, todoList("make the page=completed"))
-	if !strings.Contains(r.Content, "run verify with checks that run what you built, write seen:, wrong: and missing: for the pictures #1 and #2, then mark it completed") || strings.Contains(r.Content, "take ") {
+	if !strings.Contains(r.Content, "verify passed after the last change; still to do: write seen:, wrong: and missing: for the pictures #1 and #2, and Kyro marks it completed") || strings.Contains(r.Content, "take ") || strings.Contains(r.Content, "run verify") {
 		t.Fatalf("taken, the pictures' list is named: %s", r.Content)
 	}
+	if done := env.State.TickProven(); len(done) != 0 {
+		t.Fatalf("not proven yet: %v", done)
+	}
 	env.State.ReviewPictures("", reviewed+"\n"+reviewed)
+	if done := env.State.TickProven(); len(done) != 1 || done[0] != "make the page" || env.State.TodosOpen() {
+		t.Fatalf("pictured and reviewed, Kyro ticks it: %v", done)
+	}
 	if r := run(t, env, TodoWrite{}, todoList("make the page=completed")); r.Display != "1 of 1 done" {
 		t.Fatalf("pictured, it is ticked: %+v", r)
 	}

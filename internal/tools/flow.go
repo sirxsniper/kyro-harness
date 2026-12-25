@@ -116,18 +116,8 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 			t.Held = p.Held && t.Status == "in_progress"
 		}
 		if t.Status == "completed" && (!had || p.Status != "completed") && env.Sub == "" {
-			// Ticked now: the work it changed must be proven first. An item
-			// never started is the work since the list was last written; one
-			// that changed nothing since it started, the work since the list
-			// was last written before it started (done before it was marked
-			// in progress).
-			since := t.Started
-			switch {
-			case since.IsZero():
-				since = s.todosAt
-			case s.lastChange.Before(since) && !t.listedAt.IsZero():
-				since = t.listedAt
-			}
+			// Ticked now: the work it changed must be proven first.
+			since := s.tickSinceLocked(*t)
 			if s.unprovenSinceLocked(since) {
 				t.Status, t.Held = "in_progress", true
 				if t.Started.IsZero() {
@@ -150,7 +140,7 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	}
 	s.Todos = list
 	s.todosAt = now
-	shots, review := s.shotsMissing(), ""
+	passed, shots, review := s.testsOK.After(s.lastChange) && !s.checksFailed(), s.shotsMissing(), ""
 	if _, rv := s.open(true); len(rv) > 0 && !s.trivial() {
 		review = pictureNumbers(rv)
 	}
@@ -175,10 +165,50 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	content := fmt.Sprintf("Task list saved (%d of %d done).\n%s", done, len(list), b.String())
 	display := fmt.Sprintf("%d of %d done", done, len(list))
 	if len(held) > 0 {
-		content += "\n" + heldNote(held, shots, review)
+		content += "\n" + heldNote(held, passed, shots, review)
 		display += fmt.Sprintf(" · %d held for proof", len(held))
 	}
 	return Result{Content: content, Display: display}
+}
+
+// tickSinceLocked is where the work a tick of t must prove begins: when it
+// started; for an item never started, when the list was last written; for
+// one that changed nothing since it started, when the list was last
+// written before it started (done before it was marked in progress). The
+// caller holds s.mu.
+func (s *State) tickSinceLocked(t Todo) time.Time {
+	since := t.Started
+	switch {
+	case since.IsZero():
+		since = s.todosAt
+	case s.lastChange.Before(since) && !t.listedAt.IsZero():
+		since = t.listedAt
+	}
+	return since
+}
+
+// WaitsForProof reports whether a tick of t would be held now: it is held
+// already, or files changed for it and nothing proved them.
+func (s *State) WaitsForProof(t Todo) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return t.Held || s.unprovenSinceLocked(s.tickSinceLocked(t))
+}
+
+// TickProven marks completed the items Kyro held for proof whose work is
+// proven now, as the model asked, and returns them.
+func (s *State) TickProven() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var done []string
+	for i := range s.Todos {
+		t := &s.Todos[i]
+		if t.Held && t.Status == "in_progress" && !s.unprovenSinceLocked(s.tickSinceLocked(*t)) {
+			t.Status, t.Held, t.Ended = "completed", false, time.Now()
+			done = append(done, t.Content)
+		}
+	}
+	return done
 }
 
 // unprovenSinceLocked reports whether files changed at or after since and
@@ -223,22 +253,28 @@ func (s *State) listedLocked() time.Time {
 	return s.turnAt
 }
 
-// heldNote tells the model which items Kyro kept in progress, and why:
-// files changed since each started and nothing proved them. review names
-// the pictures taken whose list is still to write ("" none).
-func heldNote(items []string, shots []string, review string) string {
+// heldNote tells the model which items Kyro kept in progress, and what
+// their proof still lacks: verify, unless it passed after the last change
+// (passed), the pictures still to take (shots), and the review of those
+// taken (review names them, "" none). Kyro ticks them itself once proven.
+func heldNote(items []string, passed bool, shots []string, review string) string {
 	quoted := make([]string, len(items))
 	for i, it := range items {
 		quoted[i] = fmt.Sprintf("%q", it)
 	}
-	what := "run verify with checks that run what you built"
+	var what []string
 	if len(shots) > 0 {
-		what += ", take " + strings.Join(shots, " and ") + " (screenshot tool)"
+		what = append(what, "take "+strings.Join(shots, " and ")+" (screenshot tool)")
 	}
 	if review != "" {
-		what += ", write seen:, wrong: and missing: for the pictures " + review
+		what = append(what, "write seen:, wrong: and missing: for the pictures "+review)
 	}
-	return "Not ticked: " + strings.Join(quoted, ", ") + ". Files changed since it started, and nothing has proved them since: " + what + ", then mark it completed. If it cannot be proven here, leave it in progress and end your reply with \"Not verified:\" and why."
+	why := "verify passed after the last change; still to do: "
+	if !passed || len(what) == 0 {
+		what = append([]string{"run verify with checks that run what you built"}, what...)
+		why = "Files changed since it started, and nothing has proved them since: "
+	}
+	return "Not ticked: " + strings.Join(quoted, ", ") + ". " + why + strings.Join(what, ", ") + ", and Kyro marks it completed. If it cannot be proven here, leave it in progress and end your reply with \"Not verified:\" and why."
 }
 
 // ---- workflow -----------------------------------------------------------------
