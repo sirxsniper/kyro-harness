@@ -134,6 +134,10 @@ func (s *State) counted(p *Pic) {
 // reReview is a word that heads a part of a picture's review.
 var reReview = regexp.MustCompile(`(?i)\b(seen|wrong|missing)\b\**\s*:`)
 
+// reSeenDash is a review's seen with a dash after it in place of the
+// colon ("seen — the form, the slots"), as models also write it.
+var reSeenDash = regexp.MustCompile(`(?i)\b(seen)\b(\**)\s*(?:[—–]|-\s)`)
+
 // reviews counts the pictures a text reviews: how many times it writes each
 // of seen:, wrong: and missing:, the fewest of the three.
 func reviews(text string) int {
@@ -197,6 +201,7 @@ func (s *State) ReviewPictures(owner, text string) (missed, faulted []Pic) {
 	if len(review) == 0 {
 		return nil, nil
 	}
+	text = reSeenDash.ReplaceAllString(text, "$1$2:")
 	groups := map[string]bool{}
 	for _, p := range review {
 		groups[fmt.Sprintf("%s@%d", p.Place, p.W)] = true

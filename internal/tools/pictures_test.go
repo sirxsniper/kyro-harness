@@ -89,6 +89,25 @@ func TestReviewThatNamesAFaultIsNoProof(t *testing.T) {
 	}
 }
 
+// A review whose seen has a dash for its colon ("seen — the form") is a
+// review all the same: models write it so beside the calls they go on to.
+func TestReviewWithSeenDash(t *testing.T) {
+	withBrowser(t, true)
+	for _, text := range []string{
+		"Screenshot #1 (index, desktop): seen — the form and the slots. wrong: none. missing: none.",
+		"**Seen** – the form\n**Wrong:** none\n**Missing:** none",
+		"seen - the form; wrong: none; missing: none",
+	} {
+		s := NewState()
+		s.MarkChanged("/p/web/style.css")
+		s.RecordChecks(true, "", "test passed")
+		s.AddPicture(Pic{Address: "http://localhost:8000/", Place: "/", W: 1280, H: 800, Full: true})
+		if missed, faulted := s.ReviewPictures("", text); len(missed)+len(faulted) != 0 || len(s.ShotsUnreviewed()) != 0 {
+			t.Fatalf("%q: missed %v, faulted %v", text, missed, faulted)
+		}
+	}
+}
+
 // Another agent's review, or one written before the picture was taken,
 // reviews nothing; a picture taken when no changed screen needs one is
 // never asked about, and one an agent left unreviewed is no proof once it
