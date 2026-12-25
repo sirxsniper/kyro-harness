@@ -1853,7 +1853,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			// A builder (or an agent that edits the main agent's files) is
 			// held to the same before its report goes back: it starts no
 			// agents, and its own run is no reason to wait.
-			gated := (a.sub == "" || a.sharesState) && !readOnly && ctx.Err() == nil
+			// A command with no edit tools still changes files when its
+			// shell commands write them: those are checked as any others.
+			gated := (a.sub == "" || a.sharesState) && (!readOnly || a.state.ChangedSince(turnStart)) && ctx.Err() == nil
 			busy := gated && a.sub == "" && len(a.bg.RunningAgents()) > 0
 			settled := gated && !busy
 			switch {
