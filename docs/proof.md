@@ -25,7 +25,7 @@ A command whose tools cannot edit files (no `write_file` or `edit`) is held to t
 
 ## Task lists
 
-An item of `todo_write`'s list marked completed while files changed since it started and nothing proved them (more than a trivial change) is kept in progress, held for proof: the result names it, says what proves it (verify with checks that run it, the pictures still to take) and to end with `Not verified:` if it cannot be proven. An item never started is the work since the list was last written; one that changed nothing since it started, the work since the list was last written before it started, or since the turn began (done before it was marked in progress). A held item stays held however often it is ticked again; once verify passes, the tick is taken. The reminder of a list left unchanged for many tool calls is not given for a held item. A list is never shown all done on unproven work; at the end of the turn the note on unfinished items names the held ones. A subagent's own list is its own.
+An item of `todo_write`'s list marked completed while files changed since it started and nothing proved them (more than a trivial change) is kept in progress, held for proof: the result names it, says what proves it (verify with checks that run it, the pictures still to take, the seen, wrong and missing list still to write for those taken) and to end with `Not verified:` if it cannot be proven. An item never started is the work since the list was last written; one that changed nothing since it started, the work since the list was last written before it started, or since the turn began (done before it was marked in progress). A held item stays held however often it is ticked again; once verify passes, the tick is taken. The reminder of a list left unchanged for many tool calls is not given for a held item. A list is never shown all done on unproven work; at the end of the turn the note on unfinished items names the held ones. A subagent's own list is its own.
 
 ## Workflows
 
@@ -77,8 +77,7 @@ Every picture sent to the model is at most 2000 pixels on its long edge; the fil
 
 ## Other checks
 
-- A command given to `verify` that only writes files (test data set up or reset: `printf '[]
-' > messages.json`, `rm -f votes.json`) runs where it was given, but it is no check: its line says so and it is not counted; given alone, it is refused as nothing was run. A check that only looks at files or at the syntax, given beside ones that run what was built, passes marked as no proof.
+- A command given to `verify` that only writes files (test data set up or reset: `printf '[]\n' > messages.json`, `rm -f votes.json`) runs where it was given, but it is no check: its line says so and it is not counted; given alone, it is refused as nothing was run. A check that only looks at files or at the syntax, given beside ones that run what was built, passes marked as no proof.
 - A syntax check given a file it does not read is refused before anything runs, with the check that reads it: `php -l app.js` passes any file without `<?php`, so `node --check app.js` is asked for.
 - A check given twice in one call runs once. One that passed at the last passing `verify`, whose checks wrote no file, is not run again while the files are as it left them: its line says it passed and nothing changed.
 - Checks that could not run (their command not installed yet) are tried again once the files change: installing a fresh project's packages turns them back on.
