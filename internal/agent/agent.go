@@ -359,6 +359,9 @@ type Agent struct {
 	// (zero: none). The record of what changed since is kept, and the next
 	// turn that ends with no agent at work asks for its proof as for its own.
 	owedFrom time.Time
+	// turnAt is when the turn under way began: the pictures its end lists
+	// are those taken since.
+	turnAt time.Time
 
 	files review.History // what each turn did to the files, for /diff (guarded by mu)
 
@@ -1584,7 +1587,12 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	var shotAskedAt time.Time
 	failNoted, hostAsked, unprovenNoted := false, false, false
 	touched := false // a call that may change files ran: not one that only looks
+	// heavy: a change of this turn beyond a trivial one was left to prove,
+	// so a reply that ends it with its "Checked:" block higher up is asked
+	// once to put it last.
+	heavy, blockAsked := false, false
 	turnStart := time.Now()
+	a.turnAt = turnStart
 	// proofFrom is where the changes this turn must prove begin: its own
 	// start, or that of an earlier turn that ended while an agent was at
 	// work (a builder's step, a review), which no check followed.
@@ -1833,6 +1841,8 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		for _, tc := range res.ToolCalls {
 			touched = touched || !lookingTools[tc.Function.Name]
 		}
+		// What the reply says is its review of the pictures taken before it.
+		missed := a.reviewPictures(res.Content)
 		if len(res.ToolCalls) == 0 && !toldTools && !usedTools && claimsNoTools(res.Content, res.Reasoning) {
 			// The model sometimes answers as if it were a plain chat with no
 			// tools, though the tools were sent with the request: tell it once.
@@ -1878,6 +1888,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				// nothing: what changed then is the user's own.
 				a.catchUntracked(ctx, turnStart)
 			}
+			heavy = heavy || a.picturesCount() && a.state.Unverified() && !a.state.TrivialSince(proofFrom)
 			said := notVerifiedSaid(res.Content)
 			_, words := takeNext(res.Content)
 			// A question at the end of the reply: the model may have stopped
@@ -1919,9 +1930,12 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 					// Asked again after a later change (a fix of what the
 					// pictures showed), or when the reply took none and does
 					// not say why; twice a turn at most, never for a turn
-					// whose own changes were trivial.
-					if shotAsks < 2 && !(shotAsks > 0 && said) && !a.state.TrivialSince(proofFrom) {
-						if shotAsks > 0 && !a.state.LastChange().After(shotAskedAt) {
+					// whose own changes were trivial. The list of what
+					// pictures taken show is asked for once: a reply still
+					// without it is told the work is unproven.
+					again := shotAsks > 0 && !a.state.LastChange().After(shotAskedAt)
+					if shotAsks < 2 && !(shotAsks > 0 && said) && !(again && len(a.state.ShotsMissing()) == 0) && !a.state.TrivialSince(proofFrom) {
+						if again {
 							note = shotAgainNote(a.state)
 						}
 						shotAsks++
@@ -1994,6 +2008,18 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				a.add(provider.Message{Role: "user", Content: unprovenNote(a.state)})
 				continue
 			}
+			if settled && heavy && !blockAsked && !asking && (a.sub != "" || a.cfg.Answer == nil) {
+				// The reply that ends a change's turn ends with what proved
+				// it, or why nothing did: one that goes on after that block
+				// is asked once to put it last, with the pictures as they
+				// were taken. A reply that must be JSON alone is not.
+				if has, last := checkedLast(words); has && !last {
+					blockAsked = true
+					a.cfg.Log.Event("checked_asked", nil)
+					a.add(provider.Message{Role: "user", Content: a.checkedNote(turnStart)})
+					continue
+				}
+			}
 			if end.Reason == "checks" && !a.state.ChecksFailed() {
 				// The checks failed three times, but the turn went on and
 				// they no longer fail on the files as they are.
@@ -2028,6 +2054,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		_, words := takeNext(res.Content)
 		a.askFirst = a.sub == "" && a.env.Ask != nil && asksInReply(words)
 		a.joinSnap() // no call works on the files before their snapshot is in
+		stepAt := time.Now()
 		var wg sync.WaitGroup
 		for i := 0; i < len(res.ToolCalls); i++ {
 			tc := res.ToolCalls[i]
@@ -2056,6 +2083,10 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			a.turnTools, a.turnShell, a.turnWrite, a.turnCmd = nil, nil, nil, ""
 			a.env.Command, a.env.LiftLimits = "", nil
 		}
+		if note := a.pictureNotes(missed, stepAt); note != "" && len(outs) > 0 {
+			appendNote(&outs[len(outs)-1], note)
+		}
+		heavy = heavy || a.picturesCount() && a.state.Unverified() && !a.state.TrivialSince(proofFrom)
 		if block := a.guideAfterStep(readOnly); block != "" && len(outs) > 0 {
 			appendNote(&outs[len(outs)-1], block)
 		}
@@ -2564,8 +2595,9 @@ func (a *Agent) endEvent(evidence bool) Event {
 		// and what is still to picture.
 		e.Evidence = append([]string(nil), a.state.Evidence...)
 		if e.Unverified {
-			e.Unpictured = a.state.ShotsMissing()
+			e.Unpictured = append(a.state.ShotsMissing(), unreviewed(a.state.ShotsUnreviewed())...)
 		}
+		e.Pictures = a.pictureLines(a.turnAt)
 	}
 	if a.sub == "" && a.turnSnap != "" && a.cfg.Snap != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -3542,6 +3574,9 @@ func (a *Agent) report(ctx context.Context, task string) (string, error) {
 	// it reports, as the main agent does before it finishes; the others
 	// change nothing of the project's.
 	err := a.turn(ctx, in, !a.sharesState)
+	if a.sharesState {
+		a.state.LeavePictures(a.env.Owner) // what it did not look at, no one did
+	}
 	left := a.endNotes()
 	if err != nil {
 		return "", err

@@ -294,6 +294,9 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	if len(stopped) > 0 {
 		res["stopped"] = stoppedJSON(stopped)
 	}
+	if pics := picturesJSON(a.State()); len(pics) > 0 {
+		res["pictures"] = pics
+	}
 	ans.into(res)
 	ui.send(res)
 	if err != nil {

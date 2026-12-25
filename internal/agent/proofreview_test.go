@@ -60,7 +60,7 @@ func TestBuildOutputAndOwnPicturesAreNoChange(t *testing.T) {
 		call("run_shell_command", map[string]string{"command": "cp pics/wide.png shot-wide.png && cp pics/phone.png shot-phone.png"}),
 		call("read_file", map[string]string{"file_path": "shot-wide.png"}),
 		call("read_file", map[string]string{"file_path": "shot-phone.png"}),
-		"Done. Checked: both widths.",
+		"1280: seen: the shop's name; wrong: none; missing: none\n390: seen: the shop's name; wrong: none; missing: none\n\nDone. Checked: both widths.",
 		"Never sent.",
 	}, &seen)
 	defer srv.Close()

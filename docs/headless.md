@@ -96,14 +96,15 @@ An answer is not checked when the run ends with an error or with code 3, 4 or 5.
 | `checks` | `checked` (they passed after the last change, or nothing changed: files put back as they were proven, or only the project's data written by a command, are no change), `failing`, or `not_checked` (the folder has no build or tests). `verified` is true for the first. |
 | `evidence` | The checks that passed. |
 | `changed_files` | The files it changed (not one put back as it was last proven, nor one the turn made and deleted again). |
+| `pictures` | Each picture the run took, as taken: `n` (its number, as the reply names it), `of` (the page or window), `url`, `width`, `height`, `full_page`, `state` (what was done on the page before it), `covered_by`, `reviewed`, `no_proof` (why it counts for nothing), `after_last_change`. Only when there is one; with `text`, the same list goes to stderr. |
 | `tools` | Every tool call: `tool`, `summary`, `result`, and `error` when it failed or was refused. |
 | `model`, `context_used`, `cache_percent` | The model and how full its context is. |
 | `stopped` | What the run left running, which Kyro stopped at its end: each `job`, `command` and `ports`. |
 | `error`, `refusal`, `weekly_limit`, `goal` | Only when there is one. |
 
-`stream-json` sends lines by `type`: `text` (a piece of the answer), `reply_done`, `tool_start`, `tool_end`, `notice`, `goal`, `turn_end`, and at the end `result` with `reply`, `checks`, `changed_files` and the fields above that are there only when needed (`stopped` among them).
+`stream-json` sends lines by `type`: `text` (a piece of the answer), `reply_done`, `tool_start`, `tool_end`, `notice`, `goal`, `turn_end`, and at the end `result` with `reply`, `checks`, `changed_files` and the fields above that are there only when needed (`stopped` and `pictures` among them). A line from a subagent has its name as `agent`. Pass over types you do not know: more may come.
 
-A run never leaves a server behind. When it ends, Kyro stops the jobs it started, a server started with `&` in a command among them (see [permissions.md](permissions.md#servers-and-ports)), and says which on stderr: `· Stopped what the run left running: job 1 (php -S localhost:8123 -t ., port 8123)`. A `/bench` run and each task of `kyro bench run` do the same, and their results keep it as `stopped`. A line from a subagent has its name as `agent`. Pass over types you do not know: more may come.
+A run never leaves a server behind. When it ends, Kyro stops the jobs it started, a server started with `&` in a command among them (see [permissions.md](permissions.md#servers-and-ports)), and says which on stderr: `· Stopped what the run left running: job 1 (php -S localhost:8123 -t ., port 8123)`. A `/bench` run and each task of `kyro bench run` do the same, and their results keep it as `stopped`.
 
 An error before the run starts is `{"error": "..."}` with `json`, and `{"type": "error", "error": "..."}` with `stream-json`.
 

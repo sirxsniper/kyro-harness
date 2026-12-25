@@ -85,10 +85,16 @@ func TestTodoHeldNamesThePictures(t *testing.T) {
 	run(t, env, WriteFile{}, map[string]any{"file_path": "index.html", "content": "<h1>Shop</h1>\n<p>Open daily.</p>\n<p>Call us.</p>\n"})
 	run(t, env, Verify{}, nil)
 	r := run(t, env, TodoWrite{}, todoList("make the page=completed"))
-	if !strings.Contains(r.Content, "run verify with checks that run what you built, take "+ShotWideName+" and "+ShotNarrowName+" (screenshot tool), then mark it completed") {
+	if !strings.Contains(r.Content, "run verify with checks that run what you built, take "+ShotWideName+" of index.html and "+ShotNarrowName+" of index.html (screenshot tool), then mark it completed") {
 		t.Fatalf("the pictures are named: %s", r.Content)
 	}
-	shootBoth(env.State)
+	env.State.AddPicture(Pic{Place: "index.html", W: 1280, H: 800, Own: true})
+	env.State.AddPicture(Pic{Place: "index.html", W: 390, H: 844, Own: true})
+	r = run(t, env, TodoWrite{}, todoList("make the page=completed"))
+	if !strings.Contains(r.Content, "run verify with checks that run what you built, write seen:, wrong: and missing: for the pictures #1 and #2, then mark it completed") || strings.Contains(r.Content, "take ") {
+		t.Fatalf("taken, the pictures' list is named: %s", r.Content)
+	}
+	env.State.ReviewPictures("", reviewed+"\n"+reviewed)
 	if r := run(t, env, TodoWrite{}, todoList("make the page=completed")); r.Display != "1 of 1 done" {
 		t.Fatalf("pictured, it is ticked: %+v", r)
 	}

@@ -125,7 +125,7 @@ func TestPromptHasNoOptOut(t *testing.T) {
 		"2. A screen: screenshots at 1280×800 and 390×844 of every page and state asked for, after clicking through the main flow",
 		"A desktop program (tkinter, pygame, Electron, WPF; not a web page or browser game): start it with is_background, then screenshot with window.",
 		// One rule for the end of the reply: the evidence, then <next>.
-		"3. Before the <next> line, \"Checked:\" with each command and what it printed, each screenshot and what it showed; or \"Not verified:\" and why.\n",
+		"3. Last, before the <next> line and with nothing after it: \"Checked:\" with each command and what it printed, each screenshot by its number and what it showed; or \"Not verified:\" and why.\n",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("the prompt lacks %q", want)

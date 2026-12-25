@@ -43,7 +43,7 @@ func TestScreenshotGivesThePageConsole(t *testing.T) {
 		"[1:1:1127/101010.3:INFO:CONSOLE:9] \"from the app\", source: http://localhost:8080/static/app.js?v=2 (9)",
 		"[1:1:1127/101010.4:WARNING:other.cc(12)] not a console line",
 	}, "\n")+"\n")
-	r := run(t, env, Screenshot{}, map[string]any{"url": "web/index.html"})
+	r := run(t, env, Screenshot{}, map[string]any{"url": "web/index.html", "full_page": false})
 	if r.IsError || len(r.Images) != 1 {
 		t.Fatalf("%+v", r)
 	}
@@ -66,7 +66,7 @@ func TestScreenshotConsoleIsShortAndClean(t *testing.T) {
 	env := newEnv(t)
 	os.WriteFile(filepath.Join(env.Root, "p.html"), []byte("<p>x</p>"), 0o644)
 	fakeBrowser(t, "[1:1:1:INFO:other.cc(1)] started\n")
-	if r := run(t, env, Screenshot{}, map[string]any{"url": "p.html"}); r.IsError || strings.Contains(r.Content, "Page console") || r.Display != "1280×800" {
+	if r := run(t, env, Screenshot{}, map[string]any{"url": "p.html", "full_page": false}); r.IsError || strings.Contains(r.Content, "Page console") || r.Display != "1280×800" {
 		t.Fatalf("a clean page: %+v", r)
 	}
 
@@ -77,7 +77,7 @@ func TestScreenshotConsoleIsShortAndClean(t *testing.T) {
 		fmt.Fprintf(&log, "[1:1:1:INFO:CONSOLE:%d] \"message %d Hunter2!x %s\", source: http://localhost/a.js (%d)\n", i, i, strings.Repeat("y", 300), i)
 	}
 	fakeBrowser(t, log.String())
-	r := run(t, env, Screenshot{}, map[string]any{"url": "p.html"})
+	r := run(t, env, Screenshot{}, map[string]any{"url": "p.html", "full_page": false})
 	block := r.Content[strings.Index(r.Content, "Page console:"):]
 	if n := strings.Count(block, "\n  message "); n != 12 {
 		t.Fatalf("%d messages, want 12", n)

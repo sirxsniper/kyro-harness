@@ -415,6 +415,7 @@ var notPages = map[string]bool{"node_modules": true, "vendor": true, "coverage":
 // markFile records a change the edit tool made to the file p, from what
 // it held before (old, nil for a file it made) to what it holds now.
 func markFile(env *Env, p string, old, new []byte, made bool) {
+	env.State.inRoot(env.Root)
 	d := ChangeOf(env.Root, p, old, new, made)
 	d.By = "edit"
 	env.State.MarkChange(p, d)
@@ -436,6 +437,7 @@ func MarkDiff(env *Env, patch string, keep func(abs string) bool, since time.Tim
 // MarkDiffBy is MarkDiff of the changes one call made, by (as the model
 // is told it).
 func MarkDiffBy(env *Env, patch string, keep func(abs string) bool, since time.Time, by string) int {
+	env.State.inRoot(env.Root)
 	files := patchFiles(patch)
 	var rels []string
 	for _, f := range files {

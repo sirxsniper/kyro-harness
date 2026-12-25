@@ -138,6 +138,6 @@ func TestPageAddressOfALocalFile(t *testing.T) {
 
 // shootBoth records an honest wide and an honest narrow screenshot.
 func shootBoth(s *State) {
-	s.RecordShot("wide shot", 1280, true)
-	s.RecordShot("narrow shot", 390, true)
+	seen(s, "wide shot", 1280)
+	seen(s, "narrow shot", 390)
 }

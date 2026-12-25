@@ -57,6 +57,10 @@ type openBrowser struct {
 	wide, high int
 	status     int
 	docErrors  int
+	// chatty keeps every console message, and the network's errors as
+	// the console says them, not only the page's errors: a screenshot's
+	// browser gives them all, as the page console.
+	chatty bool
 }
 
 type pageRequest struct {
@@ -436,14 +440,14 @@ func (r *openBrowser) event(session, method string, params json.RawMessage) {
 		}
 	case "Log.entryAdded":
 		// The network's own errors come with the requests above.
-		if p.Entry.Level == "error" && p.Entry.Source != "network" {
+		if p.Entry.Level == "error" && (p.Entry.Source != "network" || r.chatty && !strings.HasSuffix(p.Entry.URL, "/favicon.ico")) {
 			r.log.add(logLine(p.Entry.Text, r.near(p.Entry.URL), 0))
 		}
 	case "Runtime.exceptionThrown":
 		r.log.add(r.exceptionLine(p.ExceptionDetails))
 		r.docErrors++
 	case "Runtime.consoleAPICalled":
-		if p.Type != "error" && p.Type != "assert" {
+		if p.Type != "error" && p.Type != "assert" && !r.chatty {
 			return
 		}
 		var parts []string
@@ -729,7 +733,8 @@ func sameSite(a, b string) bool {
 // pageAnswer is what a function of the page script answers.
 type pageAnswer struct {
 	URL, Title                          string
-	N, Index, Top, Height, View         int
+	N, Index, Top, Height, View, Share  int
+	Across                              int // the view's width, as the page lays out
 	Lines, Went, Options                []string
 	Labels                              map[string]string
 	Label, Secret, Over, Value          string

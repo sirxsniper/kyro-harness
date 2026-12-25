@@ -327,7 +327,7 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		if !m.git.known {
 			m.addChanges(e.Changed)
 		}
-		changed, evidence, still, calls := e.Changed, strings.Join(e.Evidence, " · "), m.stillWorking(), m.toolCount
+		changed, evidence, still, calls, pics := e.Changed, strings.Join(e.Evidence, " · "), m.stillWorking(), m.toolCount, e.Pictures
 		if len(e.Unpictured) > 0 && status != "" && status != "checked" {
 			evidence = strings.TrimPrefix(evidence+" · not pictured yet: "+strings.Join(e.Unpictured, " and "), " · ")
 		}
@@ -344,6 +344,11 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 			}
 			if foot := turnFoot(status, evidence, w); foot != "" {
 				lines = append(lines, fit(foot, w-2))
+			}
+			if len(pics) > 0 {
+				// The pictures as they were taken, which the reply's claims
+				// of pictures go by.
+				lines = append(lines, sDim.Render(fit("Pictures: "+strings.Join(pics, " · "), w-2)))
 			}
 			lines = append(lines, sDim.Render(turnMeta(calls, took)))
 			if still != "" {

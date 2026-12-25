@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/picture"
 )
 
@@ -27,16 +28,17 @@ type Screenshot struct{}
 func (Screenshot) Name() string { return "screenshot" }
 
 func (Screenshot) Description() string {
-	return "Picture a web page (default 1280×800, the top of it) in a headless browser to check how it looks; console messages and script errors come back too. A changed page (beyond a line or two) needs a wide (1280×800) and a narrow (390×844) shot after your last change. With window instead of url: the window of a desktop app or game you started with is_background."
+	return "Picture a web page in a headless browser to check how it looks: all of it, in a view of 1280×800 by default; console messages and script errors come back too. A changed page (beyond a line or two) needs a wide (1280×800) and a narrow (390×844) picture of all of it after your last change. With window instead of url: the window of a desktop app or game you started with is_background."
 }
 
 func (Screenshot) Schema() map[string]any {
 	return schema(nil, map[string]any{
-		"url":     prop("string", "http(s) URL or local file."),
-		"window":  prop("string", "Instead of url: the job (job 3), its PID or the window's title."),
-		"width":   map[string]any{"type": "integer"},
-		"height":  map[string]any{"type": "integer"},
-		"wait_ms": prop("integer", "Extra settle time (default 1500)."),
+		"url":       prop("string", "http(s) URL or local file."),
+		"window":    prop("string", "Instead of url: the job (job 3), its PID or the window's title."),
+		"width":     map[string]any{"type": "integer"},
+		"height":    map[string]any{"type": "integer"},
+		"full_page": prop("boolean", "All of the page, not only the top of it (default true)."),
+		"wait_ms":   prop("integer", "Extra settle time (default 1500)."),
 	})
 }
 
@@ -81,6 +83,37 @@ func FindBrowser() string {
 // the request, as the bench's judge does, and to fix what it shows.
 const lookNote = "List what the request asks to see here; mark each seen, wrong or missing from the picture. Fix anything wrong and shoot again. Never call a visible fault a capture artifact: check it with browser (wait, scroll)."
 
+// reviewNote is lookNote for a picture a changed screen needs: it counts
+// once the model has written what it saw in it.
+const reviewNote = "Before your next step, write for it seen:, wrong: and missing: (what the request asks to see here; none where none): it counts as proof once you have. Fix anything wrong and shoot again. Never call a visible fault a capture artifact: check it with browser (wait, scroll)."
+
+// addPicture records a picture of the work, with why it is no proof (why:
+// the page's own faults; something over the page, or only its top, are
+// the picture's), and gives what its result asks of the model.
+func addPicture(env *Env, p Pic, why []string) (Pic, string) {
+	switch {
+	case len(why) > 0:
+		p.NoProof = strings.Join(why, " and ")
+	case p.Covered != "":
+		p.NoProof = "something covers the page: " + p.Covered
+	case p.part():
+		p.NoProof = fmt.Sprintf("it shows the top %d px of the page's %d", p.H, p.PageH)
+	}
+	env.State.inRoot(env.Root)
+	p = env.State.AddPicture(p)
+	switch {
+	case len(why) > 0:
+		return p, "This picture does not count as proof: " + p.NoProof + ". Fix it and take it again."
+	case p.Covered != "":
+		return p, lookNote + " It is no proof of the page under it: " + p.Covered + " is over it (an open menu, a dialog, a banner). If the request asks for that state, look at it as such; for the page, close it (Escape, or its close button) and picture the page again."
+	case p.part():
+		return p, lookNote + fmt.Sprintf(" It shows the top %d px of the page's %d, so it is no proof of all of it: for that, picture all of it (browser screenshot with full, or the screenshot tool).", p.H, p.PageH)
+	case !p.Reviewed:
+		return p, reviewNote
+	}
+	return p, lookNote
+}
+
 func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	target := withPort(env, strings.TrimSpace(str(args, "url")))
 	wait := clamp(num(args, "wait_ms", 1500), 0, 15000)
@@ -95,6 +128,7 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 	}
 	w, h := num(args, "width", 1280), num(args, "height", 800)
 	w, h = clamp(w, 320, 3840), clamp(h, 320, 4000)
+	full := args["full_page"] == nil || boolean(args, "full_page")
 	// A page that does not answer is not pictured: the browser would show
 	// its own error page. One that answers with an error is, but the
 	// picture proves nothing.
@@ -102,11 +136,22 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 	if err != nil {
 		return errResult("%v", err)
 	}
-	shot, err := Picture(ctx, env, target, w, h, time.Duration(wait)*time.Millisecond)
+	address, err := pageAddress(env.Root, target)
 	if err != nil {
 		return errResult("%v", err)
 	}
-	note := fmt.Sprintf("screenshot of %s at %d×%d", target, w, h)
+	pic := Pic{Address: address, Place: pagePlace(env.Root, address), W: w, H: h, Owner: env.Owner}
+	var shot Shot
+	if full {
+		var view pageAnswer
+		shot, view, err = PictureAll(ctx, env, target, w, h, time.Duration(wait)*time.Millisecond)
+		pic = view.picture(pic, true)
+	} else {
+		shot, err = Picture(ctx, env, target, w, h, time.Duration(wait)*time.Millisecond)
+	}
+	if err != nil {
+		return errResult("%v", err)
+	}
 	var why []string
 	if status >= 400 {
 		why = append(why, fmt.Sprintf("the page answered with status %d", status))
@@ -117,10 +162,16 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 	if shot.ScriptErrors > 0 {
 		why = append(why, "the page logged "+countText(shot.ScriptErrors, "script error", "script errors"))
 	}
-	verified := env.State.RecordShot(note, w, len(why) == 0)
-	msg := fmt.Sprintf("Screenshot attached (%d×%d), saved at %s. %s", w, h, shot.Path, lookNote)
-	msg += shotStanding(env, verified, why)
+	pic, look := addPicture(env, pic, why)
+	size := fmt.Sprintf("%d×%d", w, h)
+	if pic.Full && pic.PageH > h {
+		size += fmt.Sprintf(", the whole page %d px high", pic.PageH)
+	}
+	msg := fmt.Sprintf("Screenshot #%d attached (%s), saved at %s. %s", pic.N, size, shot.Path, look)
 	display := fmt.Sprintf("%d×%d", w, h) // the line above names the page
+	if pic.Full {
+		display += " · full page"
+	}
 	if status >= 400 {
 		display += fmt.Sprintf(" · status %d", status)
 	}
@@ -137,23 +188,7 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 		display += " · " + countText(shot.ScriptErrors, "script error", "script errors")
 	}
 	png, _ := picture.Fit("image/png", shot.PNG)
-	return Result{Content: msg, Images: []Image{{MIME: "image/png", Data: png, Note: note}}, Display: display, Link: shot.Path}
-}
-
-// shotStanding is what a picture's result says of the proof: that it does
-// not count and why, that it completed the verification, or which pictures
-// are still to take.
-func shotStanding(env *Env, verified bool, why []string) string {
-	switch {
-	case len(why) > 0:
-		return " This picture does not count as proof: " + strings.Join(why, " and ") + ". Fix it and take it again."
-	case verified:
-		return " Verified: checks had already passed and the screen is now checked."
-	}
-	if miss := env.State.ShotsMissing(); len(miss) > 0 {
-		return " Still to take after your last change: " + strings.Join(miss, " and ") + "."
-	}
-	return ""
+	return Result{Content: msg, Images: []Image{{MIME: "image/png", Data: png, Note: pic.Line()}}, Display: display, Link: shot.Path}
 }
 
 // pageStatus is the status a page served over http answers a request with
@@ -260,6 +295,74 @@ func blockedOnDisk(console []string) bool {
 		}
 	}
 	return false
+}
+
+// PictureAll pictures all of a page, w pixels wide in a view h high, in a
+// headless browser of its own that Kyro drives (the browser tool's): the
+// picture is as high as the page, at most fullMost. It gives what the page
+// wrote to its console and the page as it was pictured: how high it is and
+// what covers it.
+func PictureAll(ctx context.Context, env *Env, target string, w, h int, wait time.Duration) (Shot, pageAnswer, error) {
+	address, err := pageAddress(env.Root, target)
+	if err != nil {
+		return Shot{}, pageAnswer{}, err
+	}
+	c, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	// The page goes wherever it leads, as it does in a screenshot.
+	r, err := launchBrowser(c, env.TmpDir, 0, func(string) permission.Decision { return permission.Allow })
+	if err != nil {
+		if strings.Contains(err.Error(), "no Chrome") {
+			err = errors.New("no Chrome, Chromium, Edge or Brave is installed here, so pages cannot be pictured; do not install one: say in your reply that the screen was not checked by eye")
+		}
+		return Shot{}, pageAnswer{}, err
+	}
+	defer r.close()
+	r.mu.Lock()
+	r.chatty, r.pass = true, address
+	r.mu.Unlock()
+	if err := r.size(c, w, h, false); err != nil {
+		return Shot{}, pageAnswer{}, fmt.Errorf("screenshot failed: %v", err)
+	}
+	var nav struct{ ErrorText string }
+	if err := r.call(c, "Page.navigate", map[string]any{"url": address}, &nav); err != nil {
+		return Shot{}, pageAnswer{}, fmt.Errorf("screenshot failed: %v", err)
+	}
+	if e := strings.TrimPrefix(nav.ErrorText, "net::"); e != "" {
+		return Shot{}, pageAnswer{}, fmt.Errorf("screenshot failed: the browser could not open %s (%s)", shortAddress(address), e)
+	}
+	if _, err := r.settle(c, 10*time.Second); err != nil {
+		return Shot{}, pageAnswer{}, fmt.Errorf("screenshot failed: %v", err)
+	}
+	select {
+	case <-c.Done():
+		return Shot{}, pageAnswer{}, errors.New("screenshot failed: the page took more than 45 seconds")
+	case <-time.After(wait):
+	}
+	png, view, err := r.capture(c, true)
+	if err != nil {
+		if c.Err() != nil && ctx.Err() == nil {
+			err = errors.New("the page took more than 45 seconds")
+		}
+		return Shot{}, pageAnswer{}, fmt.Errorf("screenshot failed: %v", err)
+	}
+	dir := env.TmpDir
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	out := filepath.Join(dir, fmt.Sprintf("shot-%d.png", fileStamp()))
+	if err := os.WriteFile(out, png, 0o600); err != nil {
+		return Shot{}, pageAnswer{}, fmt.Errorf("the picture could not be saved: %v", err)
+	}
+	shot := Shot{PNG: png, Path: out}
+	r.mu.Lock()
+	lines, _ := r.log.since(0, consoleShow)
+	shot.ScriptErrors = r.docErrors
+	r.mu.Unlock()
+	for _, l := range lines {
+		shot.Console = append(shot.Console, env.Secrets.Scrub(l))
+	}
+	return shot, view, nil
 }
 
 // Shot is a picture of a page, with what the page wrote to its console.

@@ -1,0 +1,521 @@
+package tools
+
+import (
+	"fmt"
+	"net/url"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+// A picture proves a changed screen only once the model has looked at it:
+// Kyro keeps each picture of the work with what it shows (the page, its
+// size, all of it or its top, after what), and counts it once the model
+// wrote what it saw in it, seen, wrong and missing. A changed page needs a
+// wide and a narrow picture of the whole page after its last change; a page
+// of its own (an index page, one another changed page links or sends a
+// form to, one pictured already) needs them of itself, at its own address.
+// A picture with something over the page (an open menu, a dialog) shows
+// that state, not the page under it.
+
+// Pic is one picture of the work: what it shows, and whether it counts.
+type Pic struct {
+	N       int    // its number in the session, as the model is told it (#3)
+	Address string // the page's address ("" for a window, or a picture the model took itself)
+	Place   string // what it is of, short: /index.php, index.html, window "Snake", shots/home.png
+	W, H    int    // the view it was taken in
+	Window  bool   // of a program's own window
+	Own     bool   // the model took it itself: of no page or window Kyro knows
+	Full    bool   // it shows the whole page: a full-page picture, or a page that fits the view
+	PageH   int    // the page's height, when known
+	State   string // what was done on the page before it ("" nothing: as it loaded)
+	Covered string // what covers the page in it ("" nothing)
+	NoProof string // why it is no proof of the page ("" when it is)
+	At      time.Time
+	Owner   string // the agent that took it (Env.Owner)
+	// Reviewed: the model wrote what it saw in it, or no changed screen
+	// needed a picture when it was taken.
+	Reviewed bool
+	told     bool // the agent was told it went on without that
+}
+
+// part reports whether the picture is known to show only the top of a page
+// taller than its view.
+func (p *Pic) part() bool { return !p.Full && p.PageH > p.H }
+
+// Line is the picture in a few words, as a list shows it: "#3 /index.php
+// 1280×800, full page, after click on button "Send"".
+func (p Pic) Line() string {
+	s := fmt.Sprintf("#%d %s %d×%d", p.N, p.Place, p.W, p.H)
+	switch {
+	case p.Window || p.Own:
+	case p.Full:
+		s += ", full page"
+	case p.PageH > p.H:
+		s += fmt.Sprintf(", top %d of %d px", p.H, p.PageH)
+	default:
+		s += ", top of the page"
+	}
+	switch {
+	case p.State != "":
+		s += ", " + p.State
+	case !p.Window && !p.Own:
+		s += ", as loaded"
+	}
+	if p.Covered != "" {
+		s += ", covered by " + p.Covered
+	}
+	return s
+}
+
+// pictureKeep is how many pictures the record keeps: the latest.
+const pictureKeep = 32
+
+// AddPicture records a picture of the work and gives it its number. One
+// that is no proof (NoProof says why) is only listed. One taken while no
+// changed screen needs a picture is never asked about; any other counts
+// once its agent has written what it saw in it (ReviewPictures).
+func (s *State) AddPicture(p Pic) Pic {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.picN++
+	p.N, p.At = s.picN, s.now()
+	if p.NoProof == "" {
+		p.Reviewed = !slices.ContainsFunc(s.needs(false), func(n shotNeed) bool { return fits(&p, n) && !s.met(n) })
+	}
+	if s.pics = append(s.pics, &p); len(s.pics) > pictureKeep {
+		s.pics = s.pics[len(s.pics)-pictureKeep:]
+	}
+	if p.Reviewed && p.NoProof == "" {
+		s.counted(&p)
+	}
+	return p
+}
+
+// counted notes that a picture counts now: it is proof of the work, and
+// the work is proven when the checks passed after the last change and no
+// other picture is owed. The caller holds s.mu.
+func (s *State) counted(p *Pic) {
+	if p.At.After(s.shotAt) {
+		s.shotAt = p.At
+	}
+	if !p.At.Before(s.lastChange) { // of the files as they are
+		s.addProof(p.Line(), true)
+	}
+	if take, review := s.open(false); len(take)+len(review) == 0 {
+		s.sinceShot = nil // every changed screen has its pictures
+	}
+	if s.unverified && s.testsOK.After(s.lastChange) && !s.owed() {
+		s.proven()
+	}
+}
+
+// reReview is a word that heads a part of a picture's review.
+var reReview = regexp.MustCompile(`(?i)\b(seen|wrong|missing)\b\**\s*:`)
+
+// reviews counts the pictures a text reviews: how many times it writes each
+// of seen:, wrong: and missing:, the fewest of the three.
+func reviews(text string) int {
+	n := map[string]int{}
+	for _, m := range reReview.FindAllStringSubmatch(text, -1) {
+		n[strings.ToLower(m[1])]++
+	}
+	return min(n["seen"], n["wrong"], n["missing"])
+}
+
+// ReviewPictures reads what the agent owner wrote (a reply's text) as its
+// review of the pictures it took that a changed screen needs: seen:, wrong:
+// and missing: written once for each page and width among them review them
+// all, and they count from then on. It gives the ones it does not review
+// that the agent was not told of yet, and marks them told.
+func (s *State) ReviewPictures(owner, text string) (missed []Pic) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, review := s.open(false)
+	review = slices.DeleteFunc(review, func(p *Pic) bool { return p.Owner != owner })
+	if len(review) == 0 {
+		return nil
+	}
+	groups := map[string]bool{}
+	for _, p := range review {
+		groups[fmt.Sprintf("%s@%d", p.Place, p.W)] = true
+	}
+	if reviews(text) < len(groups) {
+		for _, p := range review {
+			if !p.told {
+				p.told = true
+				missed = append(missed, *p)
+			}
+		}
+		return missed
+	}
+	for _, p := range s.pics {
+		if p.Owner == owner && p.NoProof == "" && !p.Reviewed {
+			p.Reviewed = true
+			s.counted(p)
+		}
+	}
+	return nil
+}
+
+// Pictures lists the pictures taken at or after since, in order.
+func (s *State) Pictures(since time.Time) []Pic {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Pic
+	for _, p := range s.pics {
+		if !p.At.Before(since) {
+			out = append(out, *p)
+		}
+	}
+	return out
+}
+
+// PictureStanding is what is left to picture after the pictures the agent
+// owner took at or after since ("" when it took none, or none is needed):
+// it is told once after a reply's calls have all run, so pictures taken
+// together are counted together.
+func (s *State) PictureStanding(owner string, since time.Time) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !slices.ContainsFunc(s.pics, func(p *Pic) bool { return p.Owner == owner && !p.At.Before(since) }) || s.trivial() {
+		return ""
+	}
+	take, review := s.open(true)
+	if len(take) > 0 {
+		return "Still to take after your last change: " + strings.Join(s.needNames(take), " and ") + "."
+	}
+	if len(review) > 0 {
+		return "That is every picture needed after your last change: they count once you have written seen:, wrong: and missing: for each page and width (" + pictureNumbers(review) + ")."
+	}
+	return ""
+}
+
+// ShotsUnreviewed lists the pictures a changed screen needs that are taken
+// but not reviewed yet, each as Line gives it.
+func (s *State) ShotsUnreviewed() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.trivial() {
+		return nil
+	}
+	_, review := s.open(true)
+	var out []string
+	for _, p := range review {
+		out = append(out, p.Line())
+	}
+	return out
+}
+
+// ShotsOwed reports whether a changed screen still needs pictures after the
+// last change: to take, or to review.
+func (s *State) ShotsOwed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.owed()
+}
+
+// owed is ShotsOwed for a caller that holds s.mu.
+func (s *State) owed() bool {
+	if s.trivial() {
+		return false
+	}
+	take, review := s.open(true)
+	return len(take)+len(review) > 0
+}
+
+// pictureNumbers names pictures by their numbers: "#3 and #4".
+func pictureNumbers(list []*Pic) string {
+	var out []string
+	for _, p := range list {
+		out = append(out, fmt.Sprintf("#%d", p.N))
+	}
+	if len(out) > 1 {
+		return strings.Join(out[:len(out)-1], ", ") + " and " + out[len(out)-1]
+	}
+	return strings.Join(out, "")
+}
+
+// shotNeed is one picture a changed screen needs after a change: of a page
+// (one page's own, or any page), wide or narrow, or of a program's window.
+type shotNeed struct {
+	page   string // the page's file, "" for any page
+	wide   bool
+	window bool
+	after  time.Time
+}
+
+// needNames names the pictures still to take as ShotsMissing does. The
+// caller holds s.mu.
+func (s *State) needNames(list []shotNeed) []string {
+	var out []string
+	for _, n := range list {
+		name := ShotNarrowName
+		switch {
+		case n.window:
+			name = ShotWindowName
+		case n.wide:
+			name = ShotWideName
+		}
+		if n.page != "" {
+			name += " of " + s.pageName(n.page)
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// pageName is a page's file as a picture of it is asked for: its path in
+// the project, or its name where the project is not known.
+func (s *State) pageName(p string) string {
+	if s.root != "" {
+		return filepath.ToSlash(Rel(s.root, p))
+	}
+	return filepath.Base(p)
+}
+
+// inRoot notes the project the work is in.
+func (s *State) inRoot(root string) {
+	if root == "" {
+		return
+	}
+	s.mu.Lock()
+	s.root = root
+	s.mu.Unlock()
+}
+
+// needs are the pictures the screens changed since the last full set need,
+// only of the kinds that can be taken here when here is set. A page of its
+// own needs its own wide and narrow picture after its last change and
+// after that of every file that is not a page of its own (styles, scripts,
+// the server's code); any other file that draws a page needs a wide and a
+// narrow one of any page after that, and a window a picture of the window
+// after the last change. The caller holds s.mu.
+func (s *State) needs(here bool) []shotNeed {
+	own := s.ownPages()
+	anyPage, window := false, false
+	for p, k := range s.sinceShot {
+		anyPage = anyPage || k == ScreenPage && !own[p]
+		window = window || k == ScreenWindow
+	}
+	var other time.Time
+	for p := range s.sinceProof {
+		if at := s.changedAt[p]; !own[p] && at.After(other) {
+			other = at
+		}
+	}
+	var out []shotNeed
+	if (len(own) > 0 || anyPage) && (!here || browserReady()) {
+		var pages []string
+		for p := range own {
+			pages = append(pages, p)
+		}
+		sort.Strings(pages)
+		for _, p := range pages {
+			after := s.changedAt[p]
+			if other.After(after) {
+				after = other
+			}
+			out = append(out, shotNeed{page: p, wide: true, after: after}, shotNeed{page: p, after: after})
+		}
+		if anyPage {
+			out = append(out, shotNeed{wide: true, after: other}, shotNeed{after: other})
+		}
+	}
+	if window && (!here || WindowShotsWork()) {
+		out = append(out, shotNeed{window: true, after: s.lastChange})
+	}
+	return out
+}
+
+// open is what the changed screens still need: the pictures still to take,
+// and those taken that would do but are not reviewed yet. The caller holds
+// s.mu.
+func (s *State) open(here bool) (take []shotNeed, review []*Pic) {
+	for _, n := range s.needs(here) {
+		if s.met(n) {
+			continue
+		}
+		by := slices.DeleteFunc(slices.Clone(s.pics), func(p *Pic) bool { return p.NoProof != "" || !fits(p, n) })
+		if len(by) == 0 {
+			take = append(take, n)
+		}
+		for _, p := range by {
+			if !slices.Contains(review, p) {
+				review = append(review, p)
+			}
+		}
+	}
+	sort.Slice(review, func(i, j int) bool { return review[i].N < review[j].N })
+	return take, review
+}
+
+// met reports whether a picture that counts meets a need. The caller holds
+// s.mu.
+func (s *State) met(n shotNeed) bool {
+	return slices.ContainsFunc(s.pics, func(p *Pic) bool { return p.NoProof == "" && p.Reviewed && fits(p, n) })
+}
+
+// fits reports whether a picture is one a need asks for: taken after it, of
+// the window, or of the page at the width with all of the page in it and
+// nothing over it. A picture the model took itself is of a page Kyro does
+// not know, and does for any.
+func fits(p *Pic, n shotNeed) bool {
+	switch {
+	case p.At.Before(n.after):
+		return false
+	case n.window:
+		return p.Window || p.Own
+	case p.Window || p.Covered != "" || p.part():
+		return false
+	case n.wide && p.W < ShotWide, !n.wide && p.W > ShotNarrow:
+		return false
+	}
+	return n.page == "" || p.Own || showsFile(p.Address, n.page)
+}
+
+// ownPages are the changed files that draw a page of their own, which a
+// browser opens at its own address: an index page, one that another changed
+// page links or sends a form to, and one a picture showed. A part of a
+// page (a template, a component, a file whose name starts with _) is none.
+// The answer is kept until a file changes or a picture is taken. The
+// caller holds s.mu.
+func (s *State) ownPages() map[string]bool {
+	key := fmt.Sprintf("%d/%d/%d", s.lastChange.UnixNano(), s.picN, len(s.sinceShot))
+	if s.pageMemo != nil && s.memoKey == key {
+		return s.pageMemo
+	}
+	var cands []string
+	for p, k := range s.sinceShot {
+		base := strings.ToLower(filepath.Base(p))
+		switch strings.ToLower(filepath.Ext(p)) {
+		case ".html", ".htm", ".php", ".shtml", ".xhtml":
+		default:
+			continue
+		}
+		if k == ScreenPage && !strings.HasPrefix(base, "_") && !viewPath(filepath.ToSlash(p)) && !testOrReport(filepath.ToSlash(p)) {
+			cands = append(cands, p)
+		}
+	}
+	own := map[string]bool{}
+	var heads []string // what the changed pages hold, read once
+	for _, p := range cands {
+		heads = append(heads, string(fileHead(p)))
+	}
+	for _, p := range cands {
+		base := filepath.Base(p)
+		switch {
+		case strings.HasPrefix(strings.ToLower(base), "index."):
+			own[p] = true
+		case slices.ContainsFunc(s.pics, func(q *Pic) bool { return showsFile(q.Address, p) }):
+			own[p] = true
+		default:
+			re := regexp.MustCompile(`(?i)(?:(?:href|action)\s*=\s*["']?|location\s*:\s*)(?:[^"'\s>]*/)?` + regexp.QuoteMeta(base) + `(?:[?#"'\s>);]|$)`)
+			for i, q := range cands {
+				if q != p && re.MatchString(heads[i]) {
+					own[p] = true
+					break
+				}
+			}
+		}
+	}
+	s.pageMemo, s.memoKey = own, key
+	return own
+}
+
+// showsFile reports whether a page's address is that of the file p: a file
+// address of it, or a web address whose path ends as p does, an address
+// of a folder being its index page and one without an extension the file
+// of any. Where the server's folder is, is not known.
+func showsFile(address, p string) bool {
+	u, err := url.Parse(address)
+	if err != nil || address == "" {
+		return false
+	}
+	file := strings.Split(strings.ToLower(filepath.ToSlash(filepath.Clean(p))), "/")
+	switch strings.ToLower(u.Scheme) {
+	case "file":
+		return strings.EqualFold(filepath.Clean(filePath(u)), filepath.Clean(p))
+	case "http", "https":
+	default:
+		return false
+	}
+	segs := strings.Split(strings.Trim(strings.ToLower(u.Path), "/"), "/")
+	if segs[0] == "" {
+		segs = nil
+	}
+	ends := func(want []string, bare bool) bool {
+		if len(want) > len(file) {
+			return false
+		}
+		got := slices.Clone(file[len(file)-len(want):])
+		if bare {
+			last := got[len(got)-1]
+			got[len(got)-1] = strings.TrimSuffix(last, path.Ext(last))
+		}
+		return slices.Equal(got, want)
+	}
+	if strings.HasSuffix(u.Path, "/") || len(segs) == 0 {
+		return ends(append(segs, "index"), true)
+	}
+	if path.Ext(segs[len(segs)-1]) != "" {
+		return ends(segs, false)
+	}
+	return ends(segs, true) || ends(append(segs, "index"), true)
+}
+
+// pagePlace is where a page's address is, short: the path of a web page of
+// this machine, the host and path of another, a project file's path.
+func pagePlace(root, address string) string {
+	u, err := url.Parse(address)
+	if err != nil {
+		return shortLine(address, 80)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "file":
+		return filepath.ToSlash(Rel(root, filePath(u)))
+	case "http", "https":
+		where := u.RequestURI()
+		if h := strings.ToLower(u.Hostname()); h != "localhost" && h != "127.0.0.1" && h != "::1" {
+			where = u.Host + where
+		}
+		return shortLine(where, 80)
+	}
+	return shortLine(address, 80)
+}
+
+// PicturesOwed says what a changed screen still needs after the last
+// change: the pictures still to take, and the review still to write of
+// those taken ("" when nothing).
+func (s *State) PicturesOwed() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.trivial() {
+		return ""
+	}
+	take, review := s.open(true)
+	var parts []string
+	if len(take) > 0 {
+		parts = append(parts, "Still to take after your last change: "+strings.Join(s.needNames(take), " and ")+" (all of each page)")
+	}
+	if len(review) > 0 {
+		parts = append(parts, "Still to write in your reply: seen:, wrong: and missing: for each page and width of "+pictureNumbers(review))
+	}
+	return strings.Join(parts, ". ")
+}
+
+// LeavePictures marks the pictures the agent owner took and did not review
+// as no proof: it has ended, and no one else looked at them.
+func (s *State) LeavePictures(owner string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.pics {
+		if p.Owner == owner && p.NoProof == "" && !p.Reviewed {
+			p.NoProof = "the agent that took it ended without writing what it saw"
+		}
+	}
+}
