@@ -1131,9 +1131,13 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 				i++
 			}
 		case name == "e" || name == "ec" || len(name) >= 2 && strings.HasPrefix("encodedcommand", name) || len(name) >= 3 && strings.HasPrefix("encodedarguments", name):
-			// Unclear, and what the script written out does is judged too.
-			enc := val
-			if !hasVal && i+1 < len(raws) {
+			// Unclear, and what the script written out does is judged too:
+			// after a space or a colon (-enc:...), as written (base64
+			// tells its capitals apart).
+			enc := ""
+			if hasVal {
+				enc = v[strings.IndexByte(v, ':')+1:]
+			} else if i+1 < len(raws) {
 				enc = raws[i+1]
 			}
 			if script, ok := encodedScript(enc); ok && !(len(name) >= 8 && strings.HasPrefix("encodedarguments", name)) {

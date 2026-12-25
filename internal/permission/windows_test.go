@@ -259,3 +259,25 @@ func TestUnknownPlaceIsNotTheRoot(t *testing.T) {
 		}
 	}
 }
+
+// powershell -EncodedCommand is decoded after a colon as after a space
+// (-enc:..., -EncodedCommand:...), its base64 read as written.
+func TestEncodedCommandAfterAColon(t *testing.T) {
+	onHost(t, "windows")
+	keys := "WwBTAHkAcwB0AGUAbQAuAFcAaQBuAGQAbwB3AHMALgBGAG8AcgBtAHMALgBTAGUAbgBkAEsAZQB5AHMAXQA6ADoAUwBlAG4AZABXAGEAaQB0ACgAJwB7AEUATgBUAEUAUgB9ACcAKQA="
+	user := "bgBlAHQAIAB1AHMAZQByACAAYgBvAGIAIAB4AA==" // net user bob x
+	for cmd, ask := range map[string]string{
+		`powershell -enc:` + keys:                          desktopAsk("SendKeys {ENTER}"),
+		`powershell -EncodedCommand:` + keys:               desktopAsk("SendKeys {ENTER}"),
+		`pwsh -NoProfile -ec:` + user:                      `Change the account bob's password?`,
+		`powershell.exe -e:` + user:                        `Change the account bob's password?`,
+		`powershell -EncodedCommand ` + user:               `Change the account bob's password?`,
+		`cmd /c "powershell -encodedcommand:` + user + `"`: `Change the account bob's password?`,
+	} {
+		for _, m := range modes {
+			if v := checker(m, Rules{}).Shell(cmd); v.Decision != AskUser || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+}
