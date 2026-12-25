@@ -60,11 +60,13 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		env.State.MarkRead(p)
 		env.State.MarkLast(env.Owner, p, "read")
+		taken := ownShot(env, p, fi, b)
 		b, scaled := picture.Fit(m, b)
 		said := fmt.Sprintf("Image %s (%d KB) attached.", Rel(env.Root, p), len(b)>>10)
 		if scaled != "" {
 			said = fmt.Sprintf("Image %s (%d KB, %s) attached.", Rel(env.Root, p), len(b)>>10, scaled)
 		}
+		said += taken
 		return Result{Content: said, Images: []Image{{MIME: m, Data: b, Note: Rel(env.Root, p)}}, Display: fmt.Sprintf("%s · image", ShowPath(env.Root, p))}
 	}
 	if strings.ToLower(filepath.Ext(p)) == ".pdf" {

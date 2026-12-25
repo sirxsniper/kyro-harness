@@ -51,6 +51,12 @@ type openBrowser struct {
 	pass     string // the address a judged call is going to now
 	news     []string
 	log      pageLog
+	// wide and high are the page's size (viewport); status is what the
+	// page itself answered with (0 before it did, or for a file), and
+	// docErrors counts the script errors of the document shown.
+	wide, high int
+	status     int
+	docErrors  int
 }
 
 type pageRequest struct {
@@ -169,7 +175,7 @@ func launchBrowser(ctx context.Context, dir string, base int, decide func(string
 		return nil, err
 	}
 	r := &openBrowser{decide: decide, proc: proc, profile: profile, base: base, dead: make(chan struct{}),
-		cleaned: make(chan struct{}), requests: map[string]pageRequest{}}
+		cleaned: make(chan struct{}), requests: map[string]pageRequest{}, wide: browserWide, high: browserHigh}
 	browsersOpen.Lock()
 	browsersOpen.list[r] = true
 	browsersOpen.Unlock()
@@ -369,6 +375,7 @@ func (r *openBrowser) event(session, method string, params json.RawMessage) {
 			r.address = p.Frame.URL
 			r.docs++
 			r.world = 0
+			r.docErrors = 0
 			for id, q := range r.requests {
 				if !q.page && time.Since(q.start) > 2*time.Second {
 					delete(r.requests, id)
@@ -382,6 +389,7 @@ func (r *openBrowser) event(session, method string, params json.RawMessage) {
 	case "Page.frameStartedLoading":
 		if p.FrameID == r.target {
 			r.loading = true
+			r.status = 0
 		}
 	case "Page.frameStoppedLoading":
 		if p.FrameID == r.target {
@@ -400,6 +408,9 @@ func (r *openBrowser) event(session, method string, params json.RawMessage) {
 				page: p.Type == "Document" && p.FrameID == r.target}
 		}
 	case "Network.responseReceived":
+		if r.requests[p.RequestID].page {
+			r.status = p.Response.Status
+		}
 		if p.Response.Status >= 400 && !strings.HasSuffix(p.Response.URL, "/favicon.ico") {
 			what := r.requests[p.RequestID].what
 			if what == "" {
@@ -430,6 +441,7 @@ func (r *openBrowser) event(session, method string, params json.RawMessage) {
 		}
 	case "Runtime.exceptionThrown":
 		r.log.add(r.exceptionLine(p.ExceptionDetails))
+		r.docErrors++
 	case "Runtime.consoleAPICalled":
 		if p.Type != "error" && p.Type != "assert" {
 			return

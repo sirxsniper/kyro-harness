@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -17,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/picture"
 )
 
 type Screenshot struct{}
@@ -24,12 +27,13 @@ type Screenshot struct{}
 func (Screenshot) Name() string { return "screenshot" }
 
 func (Screenshot) Description() string {
-	return "Picture a web page (default 1280×800) in a headless browser to check how it looks; console messages and script errors come back too. For layout changes check 1280×800 and 390×844."
+	return "Picture a web page (default 1280×800, the top of it) in a headless browser to check how it looks; console messages and script errors come back too. A changed page needs a wide (1280×800) and a narrow (390×844) shot after your last change. With window instead of url: the window of a desktop app or game you started with is_background."
 }
 
 func (Screenshot) Schema() map[string]any {
-	return schema([]string{"url"}, map[string]any{
+	return schema(nil, map[string]any{
 		"url":     prop("string", "http(s) URL or local file."),
+		"window":  prop("string", "Instead of url: the job (job 3), its PID or the window's title."),
 		"width":   map[string]any{"type": "integer"},
 		"height":  map[string]any{"type": "integer"},
 		"wait_ms": prop("integer", "Extra settle time (default 1500)."),
@@ -73,25 +77,47 @@ func FindBrowser() string {
 	return ""
 }
 
+// lookNote is what a picture's result asks of the model: to hold it against
+// the request, as the bench's judge does, and to fix what it shows.
+const lookNote = "List what the request asks to see here; mark each seen, wrong or missing from the picture. Fix anything wrong and shoot again. Never call a visible fault a capture artifact: check it with browser (wait, scroll)."
+
 func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	target := strings.TrimSpace(str(args, "url"))
+	wait := clamp(num(args, "wait_ms", 1500), 0, 15000)
+	if win := strings.TrimSpace(str(args, "window")); win != "" && target == "" {
+		return shootWindow(ctx, env, win, time.Duration(wait)*time.Millisecond)
+	}
 	if target == "" {
-		return errResult("url is required")
+		return errResult("url is required, or window for a program's own window")
 	}
 	w, h := num(args, "width", 1280), num(args, "height", 800)
 	w, h = clamp(w, 320, 3840), clamp(h, 320, 4000)
-	wait := clamp(num(args, "wait_ms", 1500), 0, 15000)
+	// A page that does not answer is not pictured: the browser would show
+	// its own error page. One that answers with an error is, but the
+	// picture proves nothing.
+	status, err := pageStatus(ctx, env.Root, target)
+	if err != nil {
+		return errResult("%v", err)
+	}
 	shot, err := Picture(ctx, env, target, w, h, time.Duration(wait)*time.Millisecond)
 	if err != nil {
 		return errResult("%v", err)
 	}
 	note := fmt.Sprintf("screenshot of %s at %d×%d", str(args, "url"), w, h)
-	verified := env.State.RecordShot(note, w, true)
-	msg := fmt.Sprintf("Screenshot attached (%d×%d), saved at %s. Look at it and say what is right and what is wrong.", w, h, shot.Path)
-	if verified {
-		msg += " Verified: checks had already passed and the screen is now checked."
+	var why []string
+	if status >= 400 {
+		why = append(why, fmt.Sprintf("the page answered with status %d", status))
 	}
+	if shot.ScriptErrors > 0 {
+		why = append(why, "the page logged "+countText(shot.ScriptErrors, "script error", "script errors"))
+	}
+	verified := env.State.RecordShot(note, w, len(why) == 0)
+	msg := fmt.Sprintf("Screenshot attached (%d×%d), saved at %s. %s", w, h, shot.Path, lookNote)
+	msg += shotStanding(env, verified, why)
 	display := fmt.Sprintf("%d×%d", w, h) // the line above names the page
+	if status >= 400 {
+		display += fmt.Sprintf(" · status %d", status)
+	}
 	if len(shot.Console) > 0 {
 		msg += "\n\nPage console:\n  " + strings.Join(shot.Console, "\n  ")
 	}
@@ -99,7 +125,77 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 		msg += "\nA script on the page failed: fix it before judging the picture."
 		display += " · " + countText(shot.ScriptErrors, "script error", "script errors")
 	}
-	return Result{Content: msg, Images: []Image{{MIME: "image/png", Data: shot.PNG, Note: note}}, Display: display, Link: shot.Path}
+	png, _ := picture.Fit("image/png", shot.PNG)
+	return Result{Content: msg, Images: []Image{{MIME: "image/png", Data: png, Note: note}}, Display: display, Link: shot.Path}
+}
+
+// shotStanding is what a picture's result says of the proof: that it does
+// not count and why, that it completed the verification, or which pictures
+// are still to take.
+func shotStanding(env *Env, verified bool, why []string) string {
+	switch {
+	case len(why) > 0:
+		return " This picture does not count as proof: " + strings.Join(why, " and ") + ". Fix it and take it again."
+	case verified:
+		return " Verified: checks had already passed and the screen is now checked."
+	}
+	if miss := env.State.ShotsMissing(); len(miss) > 0 {
+		return " Still to take after your last change: " + strings.Join(miss, " and ") + "."
+	}
+	return ""
+}
+
+// pageStatus is the status a page served over http answers a request with
+// (0 for a file, or when it is not known). An address where nothing
+// answers, or a file that is not there, is an error that says so.
+func pageStatus(ctx context.Context, root, target string) (int, error) {
+	if !strings.Contains(target, "://") {
+		return 0, nil // a project file: pageAddress says when it is not there
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		return 0, nil
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "file":
+		p := u.Path
+		if runtime.GOOS == "windows" {
+			p = strings.TrimPrefix(p, "/") // /C:/x is C:/x
+		}
+		if p = filepath.FromSlash(p); p != "" && !filepath.IsAbs(p) {
+			p = Resolve(root, p)
+		}
+		if _, err := os.Stat(p); err != nil {
+			return 0, fmt.Errorf("there is no file at %s: give the page's own path", p)
+		}
+		return 0, nil
+	case "http", "https":
+	default:
+		return 0, nil
+	}
+	c, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(c, http.MethodGet, target, nil)
+	if err != nil {
+		return 0, nil
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		var dns *net.DNSError
+		var op *net.OpError
+		switch {
+		case ctx.Err() != nil:
+			return 0, ctx.Err()
+		case errors.As(err, &dns):
+			return 0, fmt.Errorf("there is no such site: %s", u.Host)
+		case errors.As(err, &op) && op.Op == "dial":
+			return 0, fmt.Errorf("nothing answers at %s: start its server first (run_shell_command with is_background), wait until it listens, then take the screenshot", u.Host)
+		}
+		return 0, nil // a certificate a browser may still take: let it try
+	}
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	return resp.StatusCode, nil
 }
 
 // Shot is a picture of a page, with what the page wrote to its console.

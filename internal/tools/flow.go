@@ -377,14 +377,14 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	switch {
 	case to == "critique" && s.Unverified():
 		if s.ShotDue() {
-			return errResult(shotNeeded)
+			return errResult("%s", shotGate(s))
 		}
 		return errResult("the build is not finished: the verify tool has not passed since the last change. Run it (the plan's checks, the project's and the tests you added; a screenshot for a screen change), fix what fails, then advance")
 	case to == "done" && s.ChangedSince(wf.PhaseStart["final_checks"]):
 		return finalChecksFailed(env, "files changed in the final checks, which only verify")
 	case to == "done" && (s.Unverified() || !s.PassedSince(wf.PhaseStart["final_checks"])):
 		if s.ShotDue() && s.PassedSince(wf.PhaseStart["final_checks"]) {
-			return errResult(shotNeeded)
+			return errResult("%s", shotGate(s))
 		}
 		return errResult("the final checks have not passed: run verify in final_checks, after the last change. When it passes, advance to done; when it fails, Kyro stops the workflow as checks failed")
 	}
@@ -460,7 +460,12 @@ func planTitle(plan, file string) string {
 
 // shotNeeded is the gate's answer when the checks passed after the last
 // change and only the screenshot of a changed screen is missing.
-const shotNeeded = "the checks passed, but a changed file draws a screen: take a screenshot of it (screenshot tool), then advance"
+const shotNeeded = "the checks passed, but a changed file draws a screen: take its screenshots (screenshot tool), then advance"
+
+// shotGate is shotNeeded with the pictures still to take.
+func shotGate(s *State) string {
+	return shotNeeded + ". Still to take after your last change: " + strings.Join(s.ShotsMissing(), " and ")
+}
 
 // workingAgents names the agents the workflow must wait for before it moves
 // on: those started in the phase it leaves, or any started during it on the

@@ -86,7 +86,7 @@ func TestTemplateNeedsScreenshotWithABrowser(t *testing.T) {
 		t.Fatalf("a template needs a screenshot: %+v", r)
 	}
 	r = run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "critique", "result": "built"})
-	if !r.IsError || !strings.Contains(r.Content, "the checks passed, but a changed file draws a screen: take a screenshot of it (screenshot tool), then advance") {
+	if !r.IsError || !strings.Contains(r.Content, "the checks passed, but a changed file draws a screen: take its screenshots (screenshot tool), then advance. Still to take after your last change: "+ShotWideName+" and "+ShotNarrowName) {
 		t.Fatalf("the critique gate names the missing screenshot: %s", r.Content)
 	}
 	shootBoth(env.State)
@@ -110,7 +110,7 @@ func TestTemplateNeedsScreenshotWithABrowser(t *testing.T) {
 	}
 	run(t, env, Verify{}, nil)
 	r = run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "done"})
-	if !r.IsError || !strings.Contains(r.Content, "take a screenshot of it (screenshot tool)") {
+	if !r.IsError || !strings.Contains(r.Content, "take its screenshots (screenshot tool)") {
 		t.Fatalf("the done gate names the missing screenshot: %s", r.Content)
 	}
 	shootBoth(env.State)

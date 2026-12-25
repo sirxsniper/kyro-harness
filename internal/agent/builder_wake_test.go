@@ -75,7 +75,7 @@ func TestBuilderWakeAsksForTheMissingScreenshot(t *testing.T) {
 			t.Fatalf("%s: only the screenshot is due", phase)
 		}
 		got := a.wakePrompt(builderItem(start))
-		if !strings.Contains(got, "take a screenshot of it (screenshot tool), which completes the verify; do not run verify again.") {
+		if !strings.Contains(got, "take its screenshots, wide (1280×800) and narrow (390×844) (screenshot tool), which completes the verify; do not run verify again.") {
 			t.Fatalf("%s: no screenshot asked for: %q", phase, got)
 		}
 		if strings.Contains(got, "It changed files") || strings.Contains(got, "run the verify tool yourself") || strings.Contains(got, "advance without running verify") {

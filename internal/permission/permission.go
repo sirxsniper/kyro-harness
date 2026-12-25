@@ -606,6 +606,10 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 		return toolCall{cat: CatWeb, reason: reasonWeb, detail: raw, ruleArg: []string{raw}}
 	case name == "browser":
 		return c.judgeBrowser(pe, args)
+	case name == "screenshot" && strings.TrimSpace(argString(args, "url")) == "" && strings.TrimSpace(argString(args, "window")) != "":
+		// A window of a program this session started: it only looks, and
+		// the tool pictures no other window.
+		return toolCall{cat: CatOther, reason: reasonOther, detail: "screenshot", helper: true, ruleArg: []string{""}}
 	case webTools[name]:
 		return c.judgeAddress(pe, name, argString(args, "url"))
 	case helperTools[name]:

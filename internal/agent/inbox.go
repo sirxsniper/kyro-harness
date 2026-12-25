@@ -143,7 +143,7 @@ func (a *Agent) wakePrompt(ended []tools.BackgroundItem) string {
 		case verifiedYes:
 			return head + " Its verify passed after its last change and the files are as they were then (Kyro checked): the step is verified, so advance without running verify again. Tell the user in a line or two where it stands. When the workflow is done, tell the user in a few lines what was done."
 		case verifiedNeedsShot:
-			return head + " Its checks passed after its last change, on the files as they still are (Kyro checked), but a changed file draws a screen and no screenshot was taken since: take a screenshot of it (screenshot tool), which completes the verify; do not run verify again." + tail
+			return head + " Its checks passed after its last change, on the files as they still are (Kyro checked), but a changed file draws a screen that was not pictured since: take its screenshots, wide (1280×800) and narrow (390×844) (screenshot tool), which completes the verify; do not run verify again." + tail
 		case verifiedUnknown:
 			return head + " Kyro cannot compare the files here: run the verify tool yourself; if it fails, start the builder again with what failed." + tail
 		}
