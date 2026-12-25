@@ -227,7 +227,7 @@ func TestGitBashKillTakesItsOwnPIDs(t *testing.T) {
 	if v := procsChecker(Full, fakeTable).Shell(`kill 812`); v.Decision != Allow || v.Category != CatStop {
 		t.Errorf("kill 812 in Git Bash: %+v", v)
 	}
-	for _, cmd := range []string{`kill -f 812`, `kill -W 812`, `taskkill /PID 812 /F`, `pwsh -c "kill 812"`, `spps -Name ssh`, `gps ssh | spps`} {
+	for _, cmd := range []string{`kill -f 812`, `kill -W 812`, `/usr/bin/kill -fW 812`, `kill -Wf -9 812`, `kill --forc 812`, `kill --winp 812`, `kill -s KILL -f 812`, `taskkill /PID 812 /F`, `pwsh -c "kill 812"`, `spps -Name ssh`, `gps ssh | spps`} {
 		if v := procsChecker(Full, fakeTable).Shell(cmd); v.Decision != AskUser || v.Category != CatOtherStop {
 			t.Errorf("%s in Git Bash: %+v", cmd, v)
 		}

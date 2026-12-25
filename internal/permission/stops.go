@@ -130,7 +130,7 @@ func signalWord(v string) bool {
 // Git Bash (msys) kill takes the shell's own PIDs, which are not Windows'
 // and name none Kyro can check, but with -f or -W, which take Windows'.
 func killStops(args []arg, msys bool) []stopTarget {
-	if msys && !anyArg(args, "-f", "-W", "--force", "--winpid") {
+	if msys && !anyWinPID(args) {
 		return nil
 	}
 	var out []stopTarget
@@ -160,7 +160,7 @@ func killStops(args []arg, msys bool) []stopTarget {
 				continue
 			case v == "-p" || v == "--pid":
 				return nil
-			case v == "-f" || v == "-W" || v == "--force" || v == "--winpid" || v == "-a" || v == "--all" || v == "--verbose" || v == "-r" || v == "--require-handler":
+			case winPIDWord(v) || v == "-a" || v == "--all" || v == "--verbose" || v == "-r" || v == "--require-handler":
 				continue // Cygwin's -f and -W take Windows PIDs
 			default:
 				sig = true // -9, -KILL, -term
@@ -185,6 +185,25 @@ func killStops(args []arg, msys bool) []stopTarget {
 		}
 	}
 	return out
+}
+
+// winPIDWord reports Git Bash kill's -f (--force) or -W (--winpid), which
+// take Windows' PIDs: alone, in a group (-fW) or a long name cut short
+// (--forc), as its options are read.
+func winPIDWord(v string) bool {
+	if len(v) > 1 && v[0] == '-' && v[1] != '-' {
+		return strings.Trim(v[1:], "fW") == ""
+	}
+	return len(v) >= 3 && strings.HasPrefix(v, "--") && (strings.HasPrefix("--force", v) || strings.HasPrefix("--winpid", v))
+}
+
+func anyWinPID(args []arg) bool {
+	for _, a := range args {
+		if a.known && winPIDWord(a.val) {
+			return true
+		}
+	}
+	return false
 }
 
 // pkillStops reads pkill's: its pattern; with none, the processes its
