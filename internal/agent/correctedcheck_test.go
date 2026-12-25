@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 // the scripts the checks run, are not its corrections.
 func TestBuilderWakeNamesTheCorrectedCheck(t *testing.T) {
 	a, root := newTestAgent(t, "http://127.0.0.1:1", permission.Full, &recUI{}, true)
+	a.env.Ask = func(context.Context, tools.Question) (string, error) { return "", nil } // the user can be asked
 	now := time.Now()
 	a.State().Workflow = &tools.Workflow{Goal: "g", Phase: "build", Started: now, Checks: []string{"sh .kyro/checks/greeting.sh"},
 		Results: map[string]string{}, PhaseStart: map[string]time.Time{"build": now}, PhaseEnd: map[string]time.Time{}}
@@ -40,5 +42,24 @@ func TestBuilderWakeNamesTheCorrectedCheck(t *testing.T) {
 	a.State().Workflow.Checks = append(a.State().Workflow.Checks, "sh .kyro/checks/greeting-2.sh")
 	if got := a.wakePrompt(builderItem(start)); strings.Contains(got, "corrected check") {
 		t.Fatalf("a script the checks run: %q", got)
+	}
+}
+
+// Where no one can be asked, the main agent is told to add a builder's
+// corrected check beside the one it corrects, as only that is taken.
+func TestCorrectedCheckNoteWithNoOneToAsk(t *testing.T) {
+	root := t.TempDir()
+	wf := &tools.Workflow{Checks: []string{"sh .kyro/checks/a.sh"}}
+	start := time.Now().Add(-time.Minute)
+	os.MkdirAll(filepath.Join(root, ".kyro", "checks"), 0o755)
+	for _, f := range []string{"a.sh", "a-2.sh"} {
+		os.WriteFile(filepath.Join(root, ".kyro", "checks", f), []byte("true\n"), 0o644)
+	}
+	b := tools.BackgroundItem{Started: start, Ended: time.Now().Add(time.Minute)}
+	if n := correctedCheckNote(root, wf, b, false); !strings.Contains(n, "add it beside the check it corrects with workflow action checks (no one can be asked here, so checks are only added)") {
+		t.Fatalf("%q", n)
+	}
+	if n := correctedCheckNote(root, wf, b, true); !strings.Contains(n, "change the checks to it with workflow action checks (the user approves)") {
+		t.Fatalf("%q", n)
 	}
 }

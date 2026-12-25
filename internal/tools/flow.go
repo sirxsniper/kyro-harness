@@ -604,7 +604,8 @@ func workingAgents(env *Env, wf *Workflow, to string) string {
 
 // changeChecks replaces a running workflow's checks, only with the user's
 // approval: a check can be wrong (a typo, a command that cannot work), and
-// changing one is also how a test is weakened, so the user decides.
+// changing one is also how a test is weakened, so the user decides. Where
+// no one can be asked, checks are only added (addChecks).
 func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	s := env.State
 	_, wf := s.Snapshot()
@@ -634,7 +635,7 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 		return errResult("that is the list the workflow already runs: nothing to approve. A check script stays as agreed; to correct one, write it under a new name and give the list naming that file")
 	}
 	if env.Ask == nil {
-		return errResult("the checks were agreed at the start and change only with the user's approval, which cannot be asked here: stop, and tell the user which check is wrong and why")
+		return addChecks(env, now, next, reason)
 	}
 	var show strings.Builder
 	show.WriteString("## Now\n")
@@ -662,6 +663,38 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	s.mu.Unlock()
 	s.ResetProof() // what passed before does not prove the new list
 	return Result{Content: fmt.Sprintf("The user approved the new checks; every verify runs these %s from now on. Verify again.", countText(len(next), "check", "checks")), Display: "checks changed"}
+}
+
+// addChecks changes the checks where no one can be asked: only to a list
+// that keeps every check verify runs now (now) and adds to them, which
+// makes them stricter, never weaker. A corrected copy of a check script
+// joins the one it corrects. The change is said in the closing summary.
+func addChecks(env *Env, now, next []string, reason string) Result {
+	var added []string
+	for _, c := range next {
+		if !slices.Contains(now, c) {
+			added = append(added, c)
+		}
+	}
+	for _, c := range now {
+		if !slices.Contains(next, c) {
+			added = nil
+			break
+		}
+	}
+	if len(added) == 0 {
+		return errResult("the checks were agreed at the start and change only with the user's approval, which cannot be asked here. Without it, checks are only added, which makes them stricter: give the whole list with every check verify runs now kept (`%s`) and the new ones after them. A check that must go or be replaced waits for the user: stop, and tell the user which check is wrong and why", strings.Join(now, "`, `"))
+	}
+	s := env.State
+	_, wf := s.Snapshot()
+	plan := planChecksIn(env.Root, wf.PlanFile)
+	s.mu.Lock()
+	s.replaceChecksLocked(env.Root, next, plan)
+	s.goalChecksChangedLocked(wf.Checks, next, s.Workflow.CheckLabels, reason)
+	s.Workflow.CheckChanges = append(s.Workflow.CheckChanges, reason+": added "+strings.Join(added, " | "))
+	s.mu.Unlock()
+	s.ResetProof() // what passed before did not run the new checks
+	return Result{Content: fmt.Sprintf("No one can be asked here, and the new list only adds to the checks verify ran, so it is taken: every verify runs these %s from now on. Verify again.", countText(len(next), "check", "checks")), Display: "checks added"}
 }
 
 // checksDiff shows a change of checks the way an edit shows: the old ones
