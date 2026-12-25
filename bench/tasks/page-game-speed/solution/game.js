@@ -16,8 +16,8 @@ addEventListener("keydown", (e) => { keys[e.key] = true; });
 addEventListener("keyup", (e) => { keys[e.key] = false; });
 
 function step() {
-  if (keys.ArrowLeft) paddle.x = Math.max(0, paddle.x - 6);
-  if (keys.ArrowRight) paddle.x = Math.min(canvas.width - PADDLE_W, paddle.x + 6);
+  if (keys.ArrowLeft) paddle.x = Math.max(0, paddle.x - 3);
+  if (keys.ArrowRight) paddle.x = Math.min(canvas.width - PADDLE_W, paddle.x + 3);
   ball.x += ball.dx;
   ball.y += ball.dy;
   if (ball.x < ball.r || ball.x > canvas.width - ball.r) ball.dx = -ball.dx;
