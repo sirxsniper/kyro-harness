@@ -280,14 +280,27 @@ func writtenNames(command string) map[string]bool {
 }
 
 // syntaxReads are the files each syntax check reads, by their extension;
-// one without an extension is taken as its kind. Any other file passes
-// php -l unread (it is text outside <?php) and fails or proves nothing
-// with the others.
+// one without an extension, or of a kind not known (knownKind), is taken
+// as its kind. A file of another kind passes php -l unread (it is text
+// outside <?php) and fails or proves nothing with the others.
 var syntaxReads = map[string][]string{
 	"php":    {".php", ".phtml", ".inc", ".php5", ".php7", ".php8"},
 	"node":   {".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"},
 	"python": {".py", ".pyw"},
 	"sh":     {".sh", ".bash", ".zsh", ".ksh"},
+}
+
+// otherKinds are extensions of files no syntax check reads but their own
+// kind's, beside those of code (codeExts) and data (dataExts): a syntax
+// check given one of these, or of code of another kind, checks nothing. A
+// file of a kind not known (a Drupal .module, a dotfile) is let be.
+var otherKinds = map[string]bool{".css": true, ".scss": true, ".sass": true, ".less": true, ".md": true, ".markdown": true,
+	".txt": true, ".xml": true, ".yml": true, ".yaml": true, ".toml": true, ".ini": true, ".svg": true, ".png": true,
+	".jpg": true, ".jpeg": true, ".gif": true, ".webp": true}
+
+// knownKind reports whether a file's extension is of a kind Kyro knows.
+func knownKind(ext string) bool {
+	return codeExts[ext] || dataExts[ext] || otherKinds[ext]
 }
 
 // syntaxCheckOf is the syntax check for a file of each extension.
@@ -322,7 +335,7 @@ func wrongSyntaxCheck(check string) string {
 			after := redirect
 			op := strings.TrimLeft(w, "0123456789&")
 			redirect = op == ">" || op == ">>" || op == "<"
-			if i == 0 || after || strings.ContainsAny(f, "<>") || strings.HasPrefix(f, "-") || strings.Contains(f, "=") || ext == "" || slices.Contains(reads, ext) {
+			if i == 0 || after || strings.ContainsAny(f, "<>") || strings.HasPrefix(f, "-") || strings.Contains(f, "=") || !knownKind(ext) || slices.Contains(reads, ext) {
 				continue
 			}
 			use := "a check that runs what reads it"

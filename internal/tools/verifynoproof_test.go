@@ -76,26 +76,32 @@ func TestVerifyMarksALookingCheck(t *testing.T) {
 	}
 }
 
-// A syntax check given a file it does not read checks nothing (php -l
+// A syntax check given a file of another kind checks nothing (php -l
 // passes any file without <?php): refused, with the check that reads it.
+// A file whose kind is not known (a Drupal module, a dotfile) is let be.
 func TestVerifyRefusesAWrongSyntaxCheck(t *testing.T) {
 	for c, want := range map[string]string{
-		"php -l index.php":                     "",
-		"node --check game.js":                 "",
-		"python -m py_compile app.py":          "",
-		"sh -n run":                            "",
-		"node --check src/app.ts":              "",
-		"php -l app.js":                        "php -l app.js proves nothing: php -l reads only .php files, not app.js. For app.js use node --check app.js. Nothing was run.",
-		"php -l index.php && php -l app.js":    "For app.js use node --check app.js.",
-		"node --check index.php":               "For index.php use php -l index.php.",
-		"python3 -m py_compile run.sh":         "For run.sh use bash -n run.sh.",
-		"bash -n deploy.ps1":                   "For deploy.ps1 use a check that runs what reads it.",
-		`php -l "styles.css"`:                  "php -l reads only .php files, not styles.css.",
-		"php -d display_errors=1 -l lib/a.php": "",
-		"php -l index.php > out.txt 2>err.log": "",
-		"php -l index.php >> log.txt":          "",
-		"node app.js | grep -q 42":             "",
-		"curl -fsS localhost:8000/app.js":      "",
+		"php -l index.php":                           "",
+		"node --check game.js":                       "",
+		"python -m py_compile app.py":                "",
+		"sh -n run":                                  "",
+		"node --check src/app.ts":                    "",
+		"php -l app.js":                              "php -l app.js proves nothing: php -l reads only .php files, not app.js. For app.js use node --check app.js. Nothing was run.",
+		"php -l index.php && php -l app.js":          "For app.js use node --check app.js.",
+		"node --check index.php":                     "For index.php use php -l index.php.",
+		"python3 -m py_compile run.sh":               "For run.sh use bash -n run.sh.",
+		"bash -n deploy.ps1":                         "For deploy.ps1 use a check that runs what reads it.",
+		`php -l "styles.css"`:                        "php -l reads only .php files, not styles.css.",
+		"php -d display_errors=1 -l lib/a.php":       "",
+		"php -l index.php > out.txt 2>err.log":       "",
+		"php -l index.php >> log.txt":                "",
+		"node app.js | grep -q 42":                   "",
+		"curl -fsS localhost:8000/app.js":            "",
+		"php -l web/modules/custom/shop/shop.module": "",
+		"php -l shop.install && php -l site.theme":   "",
+		"bash -n .envrc":                             "",
+		"node --check src/index.jsx":                 "node --check reads only .js files, not src/index.jsx.",
+		"php -l README.md":                           "php -l reads only .php files, not README.md.",
 	} {
 		got := wrongSyntaxCheck(c)
 		if want == "" && got != "" || want != "" && !strings.Contains(got, want) {
