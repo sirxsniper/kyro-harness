@@ -136,7 +136,8 @@ func TestUnreviewedPicturesAskedAtTheEnd(t *testing.T) {
 // The reply that ends a change's turn ends with its "Checked:" block: one
 // that goes on after it is asked once to put it last, with the pictures as
 // they were taken, and one with none is asked once for it; one with it
-// last, or that says what it checked in its words, is not asked.
+// last, or that says what it checked in its words (checks that passed),
+// is not asked.
 func TestCheckedBlockLast(t *testing.T) {
 	for _, c := range []struct {
 		reply     string
@@ -171,7 +172,7 @@ func TestCheckedBlockLast(t *testing.T) {
 	if len(seen) != 3 || !strings.HasPrefix(lastText(seen[2]), "[Kyro] Your reply goes on after its \"Checked:\" or \"Not verified:\" block: write it again with that block last") {
 		t.Fatalf("asked once to put it last: %d calls: %s", len(seen), lastText(seen[len(seen)-1]))
 	}
-	for _, reply := range []string{"Made app.py.\n\nChecked:\n- `python app.py` printed:\n\n```\n1\n2\n3\n```", "Made app.py; checked: python app.py printed 1, 2 and 3."} {
+	for _, reply := range []string{"Made app.py.\n\nChecked:\n- `python app.py` printed:\n\n```\n1\n2\n3\n```", "Made app.py; checked: python app.py printed 1, 2 and 3.", "Made app.py; the project's checks passed."} {
 		seen = nil
 		srv2 := fakeQwen(t, []string{
 			call("write_file", map[string]string{"file_path": "app.py", "content": "print(1)\nprint(2)\nprint(3)\n"}),

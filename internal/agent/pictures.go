@@ -106,9 +106,10 @@ func (a *Agent) pictureLines(t time.Time) []string {
 // "Not verified:", or a heading of their own ("**Checked**").
 var reChecked = regexp.MustCompile(`(?i)^[\s#>*_-]*(?:checked|not verified)\b[*_]*\s*(?::|$)`)
 
-// reCheckedSaid is "Checked:" anywhere in a reply: what it checked, said
-// in its words if not as a block of its own.
-var reCheckedSaid = regexp.MustCompile(`(?i)\bchecked\b[*_]*\s*:`)
+// reCheckedSaid is what a reply checked, said in its words if not as a
+// block of its own: "Checked:" anywhere, or checks, verify or tests that
+// passed or failed ("checks passed", "verify: 3 passed").
+var reCheckedSaid = regexp.MustCompile(`(?i)\bchecked\b[*_]*\s*:|\b(?:checks?|verify|tests?)\b[^.!?\n]{0,40}?\b(?:pass(?:ed|es)?|fail(?:ed|s)?)\b`)
 
 // reBlockLine is a line that belongs to the block above it: an item of its
 // list, or one set in.
