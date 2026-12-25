@@ -152,3 +152,47 @@ func TestNamesLikeInputCallsAreNotInput(t *testing.T) {
 		}
 	}
 }
+
+// A module of the project's own named as a library that presses keys (a
+// bot's keyboard.py of reply buttons) is not the library: Python imports
+// the one next to the script first, and the one in the folder python -c
+// runs in. Nor does a library pressed nothing when the code only imports it
+// or calls what does not press: it takes an import and a call of its keys
+// or clicks.
+func TestTheProjectsOwnModuleIsNotTheLibrary(t *testing.T) {
+	onHost(t, "windows")
+	bot := "import keyboard\nfrom telebot import TeleBot\nbot = TeleBot('x')\n\n@bot.message_handler(commands=['start'])\n" +
+		"def start(m):\n    keyboard.send(bot, m.chat.id)\n\nbot.infinity_polling()\n"
+	check := projectWith(t, map[string]string{
+		"bot/bot.py":            bot,
+		"bot/keyboard.py":       "from telebot import types\n\ndef send(bot, chat_id):\n    kb = types.ReplyKeyboardMarkup()\n    kb.add('Help')\n    bot.send_message(chat_id, 'Pick one', reply_markup=kb)\n",
+		"keyboard.py":           "def send(*a):\n    print(a)\n",
+		"other/bot.py":          bot,
+		"pkg/mouse/__init__.py": "def click():\n    pass\n",
+		"pkg/run.py":            "import mouse\nmouse.click()\n",
+		"size.py":               "import pyautogui\nprint(pyautogui.size())\n",
+		"star.py":               "from pyautogui import *\nprint(type(size()))\nkind = type(position())\n",
+		"starpress.py":          "from pyautogui import *\nprint(size())\npress('enter')\n",
+		"listen.py":             "from pynput import keyboard\n\ndef on_press(key):\n    print(key)\n\nwith keyboard.Listener(on_press=on_press) as l:\n    l.join()\n",
+		"press.py":              "from pynput.keyboard import Controller, Key\nkb = Controller()\nkb.press(Key.enter)\n",
+		"hotkey.py":             "from pyautogui import hotkey as hk\nhk('ctrl', 'c')\n",
+		"nut.js":                "const { keyboard, Key } = require('@nut-tree/nut-js');\n(async () => { await keyboard.type('hi'); })();\n",
+		"nutimp.mjs":            "import { mouse } from '@nut-tree-fork/nut-js';\nawait mouse.leftClick();\n",
+	})
+	judgedAsBefore(t, check, false, `python bot/bot.py`, `python pkg/run.py`, `python -c "import keyboard; keyboard.send(1, 2)"`,
+		`python size.py`, `python star.py`, `python listen.py`, `python -c "import pyautogui; print(pyautogui.position())"`)
+	for cmd, ask := range map[string]string{
+		`python other/bot.py`: desktopAsk("keyboard"),
+		`python press.py`:     desktopAsk("pynput"),
+		`python hotkey.py`:    desktopAsk("pyautogui"),
+		`python starpress.py`: desktopAsk("pyautogui"),
+		`node nut.js`:         desktopAsk("@nut-tree/nut-js"),
+		`node nutimp.mjs`:     desktopAsk("@nut-tree-fork/nut-js"),
+	} {
+		for _, m := range modes {
+			if v := check(m).Shell(cmd); v.Decision != AskUser || v.Category != CatDesktopInput || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+}

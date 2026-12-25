@@ -47,30 +47,36 @@ func scriptKind(name string) string {
 // maxScriptSize in the project or Kyro's scratch folder, read once in a
 // line, at most maxScriptReads of them. ok is false for any other.
 func (cl *classifier) scriptText(a arg, cx *cmdCtx) (string, bool) {
+	text, _, ok := cl.scriptRead(a, cx)
+	return text, ok
+}
+
+// scriptRead is scriptText and the script's real path.
+func (cl *classifier) scriptRead(a arg, cx *cmdCtx) (text, real string, ok bool) {
 	if !a.known || cl.pe.remote {
-		return "", false
+		return "", "", false
 	}
 	abs, ok := cl.resolve(a, cx.sc)
 	if !ok {
-		return "", false
+		return "", "", false
 	}
-	real := cl.pe.realPath(abs)
+	real = cl.pe.realPath(abs)
 	if !cl.pe.insideReal(real) && !cl.pe.inScratchReal(real) || cl.scripts[real] || len(cl.scripts) >= maxScriptReads {
-		return "", false
+		return "", "", false
 	}
 	fi, err := statPath(real)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxScriptSize {
-		return "", false
+		return "", "", false
 	}
 	b, err := os.ReadFile(nativePath(real))
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	if cl.scripts == nil {
 		cl.scripts = map[string]bool{}
 	}
 	cl.scripts[real] = true
-	return strings.ReplaceAll(string(b), "\r\n", "\n"), true
+	return strings.ReplaceAll(string(b), "\r\n", "\n"), real, true
 }
 
 // scriptOthers is what the script file a runs, read as kind, stops and
@@ -82,7 +88,7 @@ func (cl *classifier) scriptOthers(a arg, kind string, cx *cmdCtx) ([]stopTarget
 	if kind == "" {
 		return nil, nil
 	}
-	text, ok := cl.scriptText(a, cx)
+	text, real, ok := cl.scriptRead(a, cx)
 	if !ok {
 		return nil, nil
 	}
@@ -104,7 +110,11 @@ func (cl *classifier) scriptOthers(a arg, kind string, cx *cmdCtx) ([]stopTarget
 			if kind == "code" {
 				lang = ""
 			}
-			if found := codeOnly(text, lang); len(found) > 0 {
+			t := readCode(text, lang)
+			if !cl.pe.remote {
+				t.pyDir = path.Dir(real) // Python looks for a module next to the script first
+			}
+			if found := codeOnly(t); len(found) > 0 {
 				cl.textFinding(text, found)
 			}
 		}

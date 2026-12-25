@@ -2735,9 +2735,9 @@ func (cl *classifier) interp(name, base string, args []arg, cx *cmdCtx) result {
 			}
 			return cl.interpStdin(name, cx)
 		case contains(spec.code, v):
-			return inlineCode(name, args[i:])
+			return cl.inlineCode(name, args[i:], cx)
 		case spec.codeShort != "" && len(v) > 1 && v[0] == '-' && v[1] != '-' && strings.ContainsAny(v[1:], spec.codeShort):
-			return inlineCode(name, args[i:])
+			return cl.inlineCode(name, args[i:], cx)
 		case spec.module != "" && strings.HasPrefix(v, spec.module):
 			mod := strings.TrimPrefix(v, spec.module)
 			rest := args[i+1:]
@@ -2766,8 +2766,10 @@ func (cl *classifier) interp(name, base string, args []arg, cx *cmdCtx) result {
 // inlineCode judges code an interpreter is given on its command line
 // (python -c, node -e, osascript -e, each -e of them), read as text for
 // what only the user can allow (see codeOnly).
-func inlineCode(name string, args []arg) result {
-	return onlyResult(codeOnly(strings.Join(vals(args), "\n"), codeLang(name)))
+func (cl *classifier) inlineCode(name string, args []arg, cx *cmdCtx) result {
+	t := readCode(strings.Join(vals(args), "\n"), codeLang(name))
+	t.pyDir = cl.pyHere(cx)
+	return onlyResult(codeOnly(t))
 }
 
 // interpStdin judges an interpreter that reads its program from standard
@@ -2775,7 +2777,9 @@ func inlineCode(name string, args []arg) result {
 func (cl *classifier) interpStdin(name string, cx *cmdCtx) result {
 	code, r, ok := cl.stdinBody(cx)
 	if ok {
-		r.others(nil, codeOnly(code, codeLang(name)))
+		t := readCode(code, codeLang(name))
+		t.pyDir = cl.pyHere(cx)
+		r.others(nil, codeOnly(t))
 	}
 	return r
 }

@@ -15,13 +15,25 @@ import (
 // turned to noText, its lines kept), so a call is found only where it runs.
 // lang is its language as codeOnly takes it; strict is set for a program's
 // code, which counts only what surely presses keys or changes an account.
+// pyDir is the folder Python looks in first for a module the code imports
+// ("" when not known): one there is the project's own (see ownModule).
 type codeText struct {
 	raw, code string
 	lang      string
 	strict    bool
+	pyDir     string
 }
 
 const noText = '\x00'
+
+// pyHere is the folder python -c and python - look in first for a module:
+// the one the command runs in; "" when it is not known or on a host.
+func (cl *classifier) pyHere(cx *cmdCtx) string {
+	if cl.pe.remote || cx == nil {
+		return ""
+	}
+	return knownCwd(cx.sc)
+}
 
 // readCode is code in lang ("ps", "py", "js", "vbs", "ahk", "applescript"
 // or "" for another program's) as the checks read it. The code of

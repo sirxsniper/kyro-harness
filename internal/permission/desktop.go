@@ -116,7 +116,7 @@ func (cl *classifier) desktopTool(base string, args []arg, cx *cmdCtx) (result, 
 				continue
 			}
 			if text, ok := cl.scriptText(a, cx); ok {
-				if found := codeOnly(text, "vbs"); len(found) > 0 {
+				if found := codeOnly(readCode(text, "vbs")); len(found) > 0 {
 					return onlyResult(found), true
 				}
 			}
@@ -133,7 +133,7 @@ func (cl *classifier) desktopTool(base string, args []arg, cx *cmdCtx) (result, 
 				text, ok = cl.scriptText(a, cx)
 			}
 			if ok {
-				if found := codeOnly(text, "vbs"); len(found) > 0 {
+				if found := codeOnly(readCode(text, "vbs")); len(found) > 0 {
 					return onlyResult(found), true
 				}
 			}
@@ -158,7 +158,7 @@ func (cl *classifier) autohotkey(args []arg, cx *cmdCtx) result {
 		}
 		if a.known && a.val == "*" {
 			if code, _, ok := cl.stdinBody(cx); ok {
-				return onlyResult(codeOnly(code, "ahk"))
+				return onlyResult(codeOnly(readCode(code, "ahk")))
 			}
 			return desktopResult("AutoHotkey reading standard input")
 		}
@@ -179,7 +179,7 @@ func (cl *classifier) ahkScript(a arg, cx *cmdCtx) result {
 		}
 		return desktopResult("AutoHotkey " + name)
 	}
-	return onlyResult(codeOnly(text, "ahk"))
+	return onlyResult(codeOnly(readCode(text, "ahk")))
 }
 
 // Code that presses keys or clicks, in any language Kyro reads: SendKeys
@@ -198,21 +198,13 @@ var (
 	reUInput      = regexp.MustCompile(`\bUInput\s*\(`)
 	reSysEvents   = regexp.MustCompile(`(?i)\bsystem events\b`)
 	reSysAction   = regexp.MustCompile(`(?i)\b(keystroke|key\s+code|keycode|key\s+down|key\s+up|click)\b`)
-	reNodeInput   = regexp.MustCompile(`(?:require\s*\(\s*|from\s+|import\s*\(\s*|import\s+)['"](robotjs|@jitsi/robotjs|@hurdlegroup/robotjs|@nut-tree(?:-fork)?/nut-js|@nut-tree(?:-fork)?/libnut|node-key-sender|keysender)['"]`)
 	reAhkComment  = regexp.MustCompile(`(?m)(?:^|[ \t]);.*$|(?s)/\*.*?\*/`)
 	reAhkInput    = regexp.MustCompile(`(?i)(?:^|[\s,:{(])(send(?:input|play|event|raw|text)?|controlclick|controlsend(?:text)?|mouseclick(?:drag)?|click)\b`)
-	rePyImport    = regexp.MustCompile(`\b(?:__import__|import_module)\s*\(\s*['"]([\w.]+)['"]`)
 )
 
-// pyInput are the Python modules that press keys or click.
-var pyInput = set("pyautogui", "pynput", "keyboard", "mouse", "autopy", "pydirectinput", "pywinauto", "uinput", "ahk",
-	"autoit", "pyuinput")
-
-// codeOnly is what code in lang ("ps", "py", "js", "vbs", "ahk",
-// "applescript" or "" for another) does that only the user can allow: keys
-// pressed or clicks on the desktop, and changes to a user account.
-func codeOnly(code, lang string) []userOnly {
-	t := readCode(code, lang)
+// codeOnly is what code does that only the user can allow (see readCode):
+// keys pressed or clicks on the desktop, and changes to a user account.
+func codeOnly(t codeText) []userOnly {
 	var out []userOnly
 	if what, ok := desktopCode(t); ok {
 		out = append(out, desktopOnly(what)...)
@@ -335,44 +327,10 @@ func programInput(t codeText) (string, bool) {
 	if reUInput.MatchString(code) {
 		return "uinput", true
 	}
-	switch t.lang {
-	case "py":
-		if mod := pyInputModule(t.raw); mod != "" {
-			return mod, true
-		}
-	case "js":
-		if m := reNodeInput.FindStringSubmatch(t.raw); m != nil {
-			return m[1], true
-		}
+	if lib := libInput(t); lib != "" {
+		return lib, true
 	}
 	return "", false
-}
-
-// pyInputModule is the first module of pyInput that Python code imports
-// ("" for none): by import, from ... import, __import__ or import_module.
-func pyInputModule(code string) string {
-	top := func(m string) string { return strings.Split(strings.TrimSpace(m), ".")[0] }
-	for _, line := range strings.FieldsFunc(code, func(r rune) bool { return r == '\n' || r == ';' }) {
-		line = strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(line, "import "):
-			for _, m := range strings.Split(line[len("import "):], ",") {
-				if mod := top(strings.Fields(m + " x")[0]); pyInput[mod] {
-					return mod
-				}
-			}
-		case strings.HasPrefix(line, "from "):
-			if f := strings.Fields(line); len(f) > 1 && pyInput[top(f[1])] {
-				return top(f[1])
-			}
-		}
-	}
-	for _, m := range rePyImport.FindAllStringSubmatch(code, -1) {
-		if mod := top(m[1]); pyInput[mod] {
-			return mod
-		}
-	}
-	return ""
 }
 
 // codeLang is the language an interpreter runs, as codeOnly reads it.
@@ -531,7 +489,7 @@ func isWordByte(c byte) bool {
 // and Windows calls do that its commands do not show: keys pressed or
 // clicks on the desktop and changes to a user account (see codeOnly).
 func (cl *classifier) psText(src string) {
-	if found := codeOnly(psCode(src), "ps"); len(found) > 0 {
+	if found := codeOnly(readCode(psCode(src), "ps")); len(found) > 0 {
 		cl.textFinding(src, found)
 	}
 }
