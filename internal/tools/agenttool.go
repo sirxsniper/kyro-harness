@@ -442,7 +442,7 @@ func waitAgent(ctx context.Context, env *Env, it BackgroundItem) Result {
 	if why == "signal" {
 		b.Detach(it.ID)
 		return Result{
-			Content: fmt.Sprintf("Agent %d (%s) is still working. It goes on in the background: its report comes to you when it ends, or wait for it with jobs wait %d. The task is not finished until it has reported. The user wrote while you waited: read their message and answer it, then carry on.", got.ID, got.Role, got.ID) +
+			Content: fmt.Sprintf("Agent %d (%s) is still working. It goes on in the background: its report comes to you when it ends, or wait for it with the jobs tool (action wait, id %d). The task is not finished until it has reported. The user wrote while you waited: read their message and answer it, then carry on.", got.ID, got.Role, got.ID) +
 				"\n\n" + AgentProgress(env, got),
 			Display: fmt.Sprintf("agent %d · still working", got.ID),
 		}

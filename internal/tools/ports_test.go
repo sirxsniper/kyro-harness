@@ -140,7 +140,7 @@ func TestServerPortHeld(t *testing.T) {
 	// The comment stands for a server that finds the port taken and fails.
 	r = run(t, env, RunShell{}, map[string]any{"command": fmt.Sprintf("exit 3 # php -S 127.0.0.1:%d -t .", own)})
 	if !r.IsError || !strings.Contains(r.Content, "exit_code: 3") || !strings.Contains(r.Content, fmt.Sprintf("Port %d is held by job 1 (", own)) ||
-		!strings.Contains(r.Content, "which Kyro started: use it as it is, or stop it first with jobs stop 1.") {
+		!strings.Contains(r.Content, "which Kyro started: use it as it is, or stop it first with the jobs tool (action stop, id 1).") {
 		t.Fatalf("its own job's port: %+v", r)
 	}
 	if r := run(t, env, RunShell{}, map[string]any{"command": fmt.Sprintf("exit 0 # php -S 127.0.0.1:%d -t .", own)}); strings.Contains(r.Content, "is held by") {

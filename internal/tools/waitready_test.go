@@ -78,7 +78,7 @@ func TestSleepWhileAJobRunsPointsToJobsWait(t *testing.T) {
 	run(t, env, RunShell{}, map[string]any{"command": "sleep 30", "is_background": true})
 	for _, c := range []string{"sleep 60", "sleep 30 && cat log", "sleep 1m; curl -s localhost:3000", "  sleep 10"} {
 		r := run(t, env, RunShell{}, map[string]any{"command": c})
-		if !r.IsError || !strings.Contains(r.Content, "Use jobs wait with id 1 instead") {
+		if !r.IsError || !strings.Contains(r.Content, "Use the jobs tool (action wait, id 1) instead") {
 			t.Fatalf("%q: %+v", c, r)
 		}
 	}

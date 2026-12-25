@@ -1320,7 +1320,7 @@ func (JobsTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		if !got.Running {
 			b.MarkSeen(id)
 		}
-		return Result{Content: describe(got, 20), Display: "stopped " + it.Name()}
+		return Result{Content: describe(got, 20) + endedNote(it, got), Display: "stopped " + it.Name()}
 	}
 	return errResult("unknown action %q: use list, output, wait, tell, stop or stop_all", action)
 }
@@ -1362,7 +1362,7 @@ func stopAll(b *Background, env *Env) Result {
 		if !got.Running {
 			b.MarkSeen(it.ID)
 		}
-		out.WriteString(describe(got, 5) + "\n\n")
+		out.WriteString(describe(got, 5) + endedNote(it, got) + "\n\n")
 	}
 	return Result{Content: "Stopped " + workWord(stopped) + ".\n\n" + strings.TrimSpace(out.String()), Display: "stopped " + workWord(stopped)}
 }
@@ -1409,8 +1409,11 @@ func describe(it BackgroundItem, lines int) string {
 	} else {
 		b.WriteString(".")
 	}
-	if it.Procs != "" {
+	switch {
+	case it.Procs != "" && it.Running:
 		b.WriteString(" Left running by its command: " + it.Procs + ".")
+	case it.Procs != "":
+		b.WriteString(" What its command left running has ended: " + it.Procs + ".")
 	}
 	if it.Log == "" {
 		b.WriteString(" Its output is not kept.")
@@ -1423,6 +1426,28 @@ func describe(it BackgroundItem, lines int) string {
 		b.WriteString("\nNo output yet.")
 	}
 	return b.String()
+}
+
+// endedNote says, for a shell job just stopped (it as it was before, got
+// as it is now), whether its PID ended with all it started, and the ports
+// they listened on, so no one ends them again by hand. "" for an agent.
+func endedNote(it, got BackgroundItem) string {
+	if it.Kind != KindShell {
+		return ""
+	}
+	what := fmt.Sprintf("PID %d and all it started", it.PID)
+	if got.Running {
+		return fmt.Sprintf("\n%s has not ended yet: wait for it with the jobs tool (action wait, id %d).", what, it.ID)
+	}
+	ports := it.Ports
+	if len(got.Ports) > len(ports) {
+		ports = got.Ports
+	}
+	s := fmt.Sprintf("\n%s ended: nothing of it runs now", what)
+	if len(ports) > 0 {
+		s += " or listens on " + portWords(ports)
+	}
+	return s + "."
 }
 
 // EndNote is the note that tells the model how a background item ended.
@@ -1441,7 +1466,7 @@ func EndNote(it BackgroundItem) string {
 		// one tool result.
 		rep, cut := Cap(it.Report, 24000)
 		if cut {
-			rep += fmt.Sprintf("\n(The report was cut; jobs output %d gives it in full.)", it.ID)
+			rep += fmt.Sprintf("\n(The report was cut; the jobs tool (action output, id %d) gives it in full.)", it.ID)
 		}
 		return head + ". Its report:\n" + rep
 	}

@@ -388,7 +388,7 @@ func portsRefusal(env *Env, uses []portUse) (refuse, hint string) {
 		}
 		for _, j := range jobs {
 			if l.pid != 0 && slices.ContainsFunc(j.procs, func(p bg.Running) bool { return p.PID == l.pid }) {
-				hint = fmt.Sprintf("Port %d is held by %s (%s), which Kyro started: use it as it is, or stop it first with jobs stop %d.\n", l.port, j.it.Name(), firstLine(j.it.Label, 60), j.it.ID)
+				hint = fmt.Sprintf("Port %d is held by %s (%s), which Kyro started: use it as it is, or stop it first with the jobs tool (action stop, id %d).\n", l.port, j.it.Name(), firstLine(j.it.Label, 60), j.it.ID)
 			}
 		}
 		if l.pid == 0 || !own[l.pid] {

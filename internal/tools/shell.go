@@ -109,13 +109,18 @@ func shellCmd(ctx context.Context, shell, command string) *exec.Cmd {
 	return exec.CommandContext(ctx, shell, "-c", command)
 }
 
-func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
+func (t RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if h := env.host(); h != nil {
 		return hostShell(ctx, env, h, args)
 	}
 	command := strings.TrimSpace(str(args, "command"))
 	if command == "" {
 		return errResult("command is required")
+	}
+	if calls, rest, refuse := shellJobs(command); refuse != "" {
+		return errResult("%s", refuse)
+	} else if len(calls) > 0 {
+		return runShellJobs(ctx, env, t, args, calls, rest)
 	}
 	dir := env.Root
 	if d := str(args, "directory"); d != "" {
@@ -777,5 +782,5 @@ func sleepWait(env *Env, command string) string {
 	if len(running) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("Not run: a fixed sleep waits its whole length even when the job ends at once. Use jobs wait with id %s instead: it returns the moment the job ends, or as soon as it is ready with until (text in its output) or url (a local address that answers).", strings.Join(running, " or "))
+	return fmt.Sprintf("Not run: a fixed sleep waits its whole length even when the job ends at once. Use the jobs tool (action wait, id %s) instead: it returns the moment the job ends, or as soon as it is ready with until (text in its output) or url (a local address that answers).", strings.Join(running, " or "))
 }
