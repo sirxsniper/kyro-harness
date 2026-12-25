@@ -69,6 +69,24 @@ func TestVerifyPutsBackTheProjectsData(t *testing.T) {
 	}
 }
 
+// What the project's own checks write (its build's output, a test's) is
+// theirs and stays; only what the checks the model wrote write is put
+// back, as the first of them found it.
+func TestVerifyKeepsWhatTheProjectsOwnChecksWrite(t *testing.T) {
+	env := dataProject(t)
+	env.Checks = []string{`sh -c 'printf "{\"a\":5}" > votes.json'`}
+	r := run(t, env, Verify{}, map[string]any{"checks": []any{`sh -c 'printf "{\"a\":6}" > votes.json; printf "[]" > messages.json; sh app.sh | grep -q 42'`}})
+	if r.IsError || !strings.Contains(r.Content, "put back as it was before them: messages.json, votes.json.") {
+		t.Fatalf("verify: %+v", r)
+	}
+	if got := projectFile(env, "votes.json"); got != `{"a":5}` {
+		t.Errorf("votes.json: %q, want what the project's own check wrote", got)
+	}
+	if got := projectFile(env, "messages.json"); got != `[{"name":"Ada"}]`+"\n" {
+		t.Errorf("messages.json: %q", got)
+	}
+}
+
 // try_checks in the project puts its data back as verify does; a copy is
 // not the project, and is left as its checks leave it.
 func TestTryChecksPutBackTheProjectsData(t *testing.T) {
