@@ -464,6 +464,7 @@ func New(cfg Config, ui UI) *Agent {
 	if cfg.Snap != nil && cfg.Snap.Available() {
 		a.env.Tree = cfg.Snap.Tree
 		a.env.Diff = cfg.Snap.Diff
+		a.env.Changes = cfg.Snap.ChangePatch
 	}
 	if !cfg.Headless {
 		a.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
@@ -1496,7 +1497,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		}
 		if !a.cfg.Snap.Available() && !a.snapWarned {
 			a.snapWarned = true
-			a.env.Tree, a.env.Diff = nil, nil
+			a.env.Tree, a.env.Diff, a.env.Changes = nil, nil, nil
 			a.ui.Event(Event{Kind: EvNotice, Text: "Snapshots are off here (" + a.cfg.Snap.Reason + "), so /undo cannot restore files in this folder.", Level: "warn"})
 		}
 	}
@@ -1566,7 +1567,11 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	shotAsks, proofAsks := 0, 0
 	var shotAskedAt time.Time
 	failNoted, hostAsked := false, false
+	touched := false // a call that may change files ran: not one that only looks
 	turnStart := time.Now()
+	if a.sub == "" {
+		a.state.BeginTurn() // what this turn changes, apart from what came before
+	}
 	deleteAsked := a.sub == "" && reDeleteAsk.MatchString(in.Text) && !strings.HasSuffix(strings.TrimSpace(in.Text), "?")
 	for step := 0; step < a.cfg.MaxSteps; step++ {
 		if err := a.maybeCompact(ctx); err != nil && ctx.Err() == nil {
@@ -1801,6 +1806,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		if len(res.ToolCalls) > 0 {
 			usedTools = true
 		}
+		for _, tc := range res.ToolCalls {
+			touched = touched || !lookingTools[tc.Function.Name]
+		}
 		if len(res.ToolCalls) == 0 && !toldTools && !usedTools && claimsNoTools(res.Content, res.Reasoning) {
 			// The model sometimes answers as if it were a plain chat with no
 			// tools, though the tools were sent with the request: tell it once.
@@ -1822,15 +1830,24 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			// run, the model proves the change itself; a reply that says
 			// it is not verified, after one ask, ends the turn.
 			settled := a.sub == "" && !readOnly && len(a.bg.RunningAgents()) == 0 && ctx.Err() == nil
-			if settled {
-				a.catchUntracked(ctx, turnStart) // a background job's changes, an agent's, a hook's
+			if settled && (touched || a.bgDuring(turnStart)) {
+				// A background job's changes, an agent's, a hook's. A turn
+				// that only looked, with nothing at work beside it, changed
+				// nothing: what changed then is the user's own.
+				a.catchUntracked(ctx, turnStart)
 			}
 			said := notVerifiedSaid(res.Content)
 			_, words := takeNext(res.Content)
-			asking := strings.HasSuffix(strings.TrimSpace(words), "?") // stopped to ask the user: not finished
-			if settled && a.state.Unverified() && a.state.ChecksFailed() && a.state.FailedSince(turnStart) && !failNoted && !said && !a.state.FailedBefore(turnStart) {
-				// Left failing, with no change since and no proof that it
-				// failed before the change: said once more.
+			// A question at the end of the reply: the model may have stopped
+			// to ask the user how to go on with a failure. An offer of more
+			// work ("Want me to add a footer?") is no reason to leave the
+			// work unproven, so it is asked for proof and pictures all the
+			// same.
+			asking := strings.HasSuffix(strings.TrimSpace(words), "?")
+			if settled && !failNoted && !said && !asking && a.failingNoteDue(turnStart, end.Reason) {
+				// Left failing by this turn's change, with no change since
+				// and no proof that it failed before the change: said once
+				// more.
 				failNoted = true
 				a.cfg.Log.Event("failing_noted", nil)
 				a.add(provider.Message{Role: "user", Content: failedAgainNote})
@@ -1860,7 +1877,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 					// Asked again after a later change (a fix of what the
 					// pictures showed), twice a turn at most; never for a
 					// turn whose own changes were trivial.
-					if shotAsks < 2 && (shotAsks == 0 || a.state.LastChange().After(shotAskedAt)) && !(shotAsks > 0 && said) && !asking && !a.state.TrivialSince(turnStart) {
+					if shotAsks < 2 && (shotAsks == 0 || a.state.LastChange().After(shotAskedAt)) && !(shotAsks > 0 && said) && !a.state.TrivialSince(turnStart) {
 						shotAsks++
 						shotAskedAt = a.state.LastChange()
 						a.cfg.Log.Event("shot_asked", map[string]any{"missing": a.state.ShotsMissing()})
@@ -1869,7 +1886,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 						continue
 					}
 				case checkProveIt:
-					if proofAsks < 2 && !(proofAsks > 0 && said) && !asking && !a.state.TrivialSince(turnStart) {
+					if proofAsks < 2 && !(proofAsks > 0 && said) && !a.state.TrivialSince(turnStart) {
 						proofAsks++
 						a.cfg.Log.Event("proof_asked", map[string]any{"files": len(a.state.SinceProof())})
 						a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: NoticeProofAsked})
@@ -1891,9 +1908,11 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 					}
 				}
 			}
-			if settled && !hostAsked && !said && !asking && a.state.HostProofDue() {
+			if settled && !hostAsked && !said && !asking && a.env.Remote.Get() != nil && a.state.HostProofDue(turnStart) {
 				// Kyro's checks run on this machine, not where the change
-				// was made: the model tries it there.
+				// was made: the model tries it there, while it still can
+				// (host mode is on), for this turn's changes. A question
+				// (shall I restart the service?) waits for the user.
 				hostAsked = true
 				a.add(provider.Message{Role: "user", Content: hostProofNote})
 				continue
@@ -3386,6 +3405,7 @@ func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 		// it passed on, as the main agent's do.
 		child.env.Tree = snap.Tree
 		child.env.Diff = snap.Diff
+		child.env.Changes = snap.ChangePatch
 	}
 	if !cfg.Headless {
 		child.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }

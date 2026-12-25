@@ -81,24 +81,24 @@ func TestMarkDiffNamesEachFile(t *testing.T) {
 		"Binary files a/logo.png and b/logo.png differ",
 		"",
 	}, "\n")
-	if n := MarkDiff(env, patch, nil); n != 4 {
+	if n := MarkDiff(env, patch, nil, time.Time{}); n != 3 {
 		t.Fatalf("recorded %d files", n)
 	}
 	var got []string
 	for _, p := range env.State.SinceProof() {
 		got = append(got, filepath.ToSlash(Rel(env.Root, p)))
 	}
-	if strings.Join(got, ",") != "index.html,logo.png,my notes.md,src/app.py" {
-		t.Fatalf("files: %v", got)
+	if strings.Join(got, ",") != "index.html,my notes.md,src/app.py" {
+		t.Fatalf("files (a picture is no change of the work): %v", got)
 	}
 	if !env.State.UIChanged() || !env.State.DrawsScreen(filepath.Join(env.Root, "index.html")) {
 		t.Fatal("the page a command wrote draws a screen")
 	}
 	if env.State.Trivial() {
-		t.Fatal("a new page and a binary are not trivial")
+		t.Fatal("a new page is not trivial")
 	}
 	only := newEnv(t)
-	MarkDiff(only, patch, func(abs string) bool { return strings.HasSuffix(abs, "app.py") })
+	MarkDiff(only, patch, func(abs string) bool { return strings.HasSuffix(abs, "app.py") }, time.Time{})
 	if !only.State.Trivial() || len(only.State.SinceProof()) != 1 {
 		t.Fatal("a change of comments alone is trivial, and keep picks the files")
 	}
@@ -228,7 +228,7 @@ func TestFailedBeforeNeedsTheLastCommit(t *testing.T) {
 	start := time.Now()
 	s.MarkChanged("/p/a.go")
 	s.MarkChecksFailed()
-	s.NoteFailing([]string{"go test ./..."})
+	s.NoteFailing([]string{"go test ./..."}, nil)
 	if s.FailedBefore(start) {
 		t.Fatal("nothing showed it failed before")
 	}
@@ -249,20 +249,24 @@ func TestFailedBeforeNeedsTheLastCommit(t *testing.T) {
 // it, other than one that only looks, is the try.
 func TestHostProofDue(t *testing.T) {
 	s := NewState()
+	start := time.Now()
 	s.AddHostChange("web1:/srv/app/README.md", 40, 0)
-	if s.HostProofDue() {
+	if s.HostProofDue(start) {
 		t.Fatal("docs need no try")
 	}
 	s.AddHostChange("web1:/srv/app/app.py", 12, 3)
-	if !s.HostProofDue() || s.Unverified() {
+	if !s.HostProofDue(start) || s.Unverified() {
 		t.Fatal("code changed on the host needs a try there, and leaves this machine's checks as they are")
 	}
+	if s.HostProofDue(time.Now().Add(time.Second)) {
+		t.Fatal("a later turn is not asked about a change an earlier one left untried")
+	}
 	s.HostRan()
-	if s.HostProofDue() {
+	if s.HostProofDue(start) {
 		t.Fatal("a command run there after it is the try")
 	}
 	s.AddHostChange("web1:/srv/app/app.py", 1, 1)
-	if s.HostProofDue() {
+	if s.HostProofDue(start) {
 		t.Fatal("a line changed since is trivial")
 	}
 }

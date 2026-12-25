@@ -166,4 +166,9 @@ func TestBuildNowPlanChecksAreRun(t *testing.T) {
 	if _, err := os.Stat(filepath.FromSlash(marker)); err != nil {
 		t.Fatal("the plan's check did not run")
 	}
+	// Built and proven: its checks are done with, and later work is not
+	// held to them.
+	if got := ProjectChecks(env); slices.Contains(got, "touch "+marker) {
+		t.Fatalf("the built plan's checks still run: %v", got)
+	}
 }

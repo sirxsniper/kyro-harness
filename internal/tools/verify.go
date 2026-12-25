@@ -366,8 +366,11 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if env.Tree != nil {
 		tree = env.Tree()
 	}
+	if tree != "" {
+		env.State.NoteChecksRan(tree) // what the checks wrote is theirs, not a change of the work
+	}
 	if len(failing) > 0 {
-		env.State.NoteFailing(failing)
+		env.State.NoteFailing(failing, missing)
 	}
 	if allOK && ranOwn == 0 && len(passed) > 0 && allInspect(passed) {
 		// The project's checks found no tests: what is left only looks at
@@ -404,6 +407,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return Result{Content: out.String(), Display: fmt.Sprintf("%d of %s passed", len(passed), countText(len(checks), "check", "checks")), IsError: true,
 			Missing: missing, Failed: failed}
 	}
+	screen := env.State.UIChanged() // before the proof forgets the screens it proved
 	ok, needShot := env.State.RecordChecks(true, tree, passedLine(passed))
 	switch {
 	case needShot:
@@ -411,7 +415,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	case ok:
 		out.WriteString("\nAll checks passed.")
 	}
-	if env.State.UIChanged() && !browserReady() {
+	if screen && !browserReady() {
 		out.WriteString("\nA changed file draws a screen, but no browser is installed here to picture it: say in your reply that the screen was not checked by eye.")
 	}
 	if empty > 0 {

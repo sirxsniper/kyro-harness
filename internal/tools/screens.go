@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // What a change did decides what Kyro asks for before the work counts as
@@ -38,6 +39,7 @@ const (
 type Delta struct {
 	Added, Removed int
 	Made           bool   // the change made the file
+	Gone           bool   // the change deleted the file
 	Sized          bool   // Added and Removed are known
 	Quiet          bool   // every line it changed is blank or a comment
 	Screen         string // ScreenPage or ScreenWindow when the file draws one
@@ -417,24 +419,50 @@ func markFile(env *Env, p string, old, new []byte, made bool) {
 
 // MarkDiff records each file a patch from git diff changes, with what it
 // did to it, as changes of the work; keep says which of them (by absolute
-// path) to record, nil for all. It gives how many it recorded.
-func MarkDiff(env *Env, patch string, keep func(abs string) bool) int {
+// path) to record, nil for all. With since set, each is recorded at its
+// own modification time when that is after since (a change Kyro learns of
+// later), else now. A file Kyro keeps for itself (a plan, a check script,
+// a file the user sent by remote control) and a picture (most often the
+// model's own screenshot of the work, which counts as one when read) are
+// left out. It gives how many it recorded.
+func MarkDiff(env *Env, patch string, keep func(abs string) bool, since time.Time) int {
 	n := 0
 	for _, f := range patchFiles(patch) {
 		abs := filepath.Join(env.Root, filepath.FromSlash(f.path))
-		if IsPlanFile(env.Root, abs) || IsCheckFile(env.Root, abs) || keep != nil && !keep(abs) {
+		if IsPlanFile(env.Root, abs) || IsCheckFile(env.Root, abs) || uploadFile(f.path) || pictureFile(f.path) || keep != nil && !keep(abs) {
 			continue
 		}
 		d := f.delta
+		d.Gone = f.gone
 		var now []byte
+		var at time.Time
 		if !f.gone {
 			now = fileHead(abs)
+			if fi, err := os.Stat(abs); err == nil && !since.IsZero() && fi.ModTime().After(since) {
+				at = fi.ModTime()
+			}
 		}
 		d.Screen = screenOf(env.Root, abs, now)
-		env.State.MarkChange(abs, d)
+		env.State.MarkChangeAt(abs, d, at)
 		n++
 	}
 	return n
+}
+
+// uploadFile reports whether a file (relative to the project, with forward
+// slashes) is one the user sent by remote control: theirs, not the work's.
+func uploadFile(rel string) bool {
+	return strings.HasPrefix(strings.ToLower(rel), ".kyro/uploads/")
+}
+
+// pictureFile reports whether a file is a picture: a PNG, JPEG, GIF, WebP,
+// BMP or icon.
+func pictureFile(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico":
+		return true
+	}
+	return false
 }
 
 // patchFile is one file of a patch: its path (relative, with forward

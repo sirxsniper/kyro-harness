@@ -233,16 +233,25 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 // write_file does. Where the change cannot be read, it is recorded with no
 // name.
 func markShellChanges(env *Env, before string) {
-	if env.Diff != nil {
+	if read := ChangesOf(env); read != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		patch, err := env.Diff(ctx, before)
+		patch, err := read(ctx, before)
 		cancel()
 		if err == nil {
-			MarkDiff(env, patch, nil)
+			MarkDiff(env, patch, nil, time.Time{})
 			return
 		}
 	}
 	env.State.MarkChanged("")
+}
+
+// ChangesOf is how the change since a snapshot is read for MarkDiff:
+// Changes, else Diff, else nil where there are no snapshots.
+func ChangesOf(env *Env) func(ctx context.Context, from string) (string, error) {
+	if env.Changes != nil {
+		return env.Changes
+	}
+	return env.Diff
 }
 
 // leftRunning is run_shell_command's answer for a command let go of while

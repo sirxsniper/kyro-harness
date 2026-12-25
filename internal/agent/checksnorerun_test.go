@@ -31,13 +31,13 @@ func autoRuns(ui *recUI) int {
 func TestFailedChecksAreNotRunAgainUntilAChange(t *testing.T) {
 	var seen [][]provider.Message
 	srv := fakeQwen(t, []string{
-		call("write_file", map[string]string{"file_path": "a.txt", "content": "x"}),
-		"Wrote a.txt.",
+		call("write_file", map[string]string{"file_path": "a.py", "content": "x = 1"}),
+		"Wrote a.py.",
 		"The failing check was already failing on the last commit; I left it.",
 		"Not verified: false fails the same on the last commit.",
 		"4.",
-		call("write_file", map[string]string{"file_path": "b.txt", "content": "y"}),
-		"Wrote b.txt.",
+		call("write_file", map[string]string{"file_path": "b.py", "content": "y = 2"}),
+		"Wrote b.py.",
 		"Still the same failure as before.",
 		"Not verified: the same failure as before my change.",
 	}, &seen)
@@ -46,7 +46,7 @@ func TestFailedChecksAreNotRunAgainUntilAChange(t *testing.T) {
 	a, _ := newTestAgent(t, srv.URL, permission.Full, ui, true)
 	a.cfg.Checks, a.env.Checks = []string{"false"}, []string{"false"}
 
-	if err := a.Run(context.Background(), "write a.txt"); err != nil {
+	if err := a.Run(context.Background(), "write a.py"); err != nil {
 		t.Fatal(err)
 	}
 	if len(seen) != 4 || autoRuns(ui) != 1 {
@@ -79,7 +79,7 @@ func TestFailedChecksAreNotRunAgainUntilAChange(t *testing.T) {
 	}
 
 	calls, runs = len(seen), autoRuns(ui)
-	if err := a.Run(context.Background(), "write b.txt"); err != nil {
+	if err := a.Run(context.Background(), "write b.py"); err != nil {
 		t.Fatal(err)
 	}
 	if autoRuns(ui)-runs != 1 {

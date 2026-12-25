@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -177,6 +178,10 @@ type Env struct {
 	// Diff is the change from a snapshot to the files as they are now; nil
 	// where there are no snapshots.
 	Diff func(ctx context.Context, from string) (string, error)
+	// Changes is Diff for recording the change file by file (MarkDiff): a
+	// file too big to read line by line is in it as a binary one, so its
+	// lines are never read. nil: Diff is read instead.
+	Changes func(ctx context.Context, from string) (string, error)
 	// Progress takes a line of output from the tool now running, for the
 	// screen; nil where nothing shows it.
 	Progress func(line string)
@@ -409,10 +414,13 @@ type State struct {
 	// The last honest picture of a page ShotWide or more wide, of one
 	// ShotNarrow or less, and of a program's own window (shotAt is of any).
 	shotWide, shotNarrow, shotWindow time.Time
-	// failing are the project's checks that failed at failedAt; headFails
-	// the checks try_checks saw fail on the last commit, and when.
-	failing   []string
-	headFails map[string]time.Time
+	// failing are the project's checks that failed at failedAt, and
+	// failMissing whether each of them only could not run (its command is
+	// not installed); headFails the checks try_checks saw fail on the last
+	// commit, and when.
+	failing     []string
+	failMissing bool
+	headFails   map[string]time.Time
 	// changedAt is when each file last changed, by path. sinceProof is
 	// every file changed since the work was last proven, with what the
 	// changes did to it; sinceShot every file that draws a screen changed
@@ -420,9 +428,21 @@ type State struct {
 	changedAt  map[string]time.Time
 	sinceProof map[string]*Delta
 	sinceShot  map[string]string
+	// turn is what each file changed since the turn began (BeginTurn) and
+	// the work was last proven, summed within that time only; made are the
+	// files the turn made, proven or not: one of them deleted again in the
+	// turn is no change at all.
+	turn map[string]*Delta
+	made map[string]bool
 	// nowChecks are the checks of a plan the user chose to build now,
-	// without a workflow: every verify runs them, as a goal's criteria.
+	// without a workflow: every verify runs them, as a goal's criteria,
+	// until the work is proven after a change made since nowAt.
 	nowChecks []string
+	nowAt     time.Time
+	// ranTree is the files as the last verify left them, what its checks
+	// wrote included, and ranAt when it ended.
+	ranTree string
+	ranAt   time.Time
 	// hostRan is when a command last ran on a host, for the proof of a
 	// change made there.
 	hostRan time.Time
@@ -477,16 +497,18 @@ func (s *State) HostRan() {
 	s.hostRan = s.now()
 }
 
-// HostProofDue reports whether files on a host changed since the last
-// command run there, other than trivially (docs, or two lines or fewer in
-// one file): the change was not tried where it runs.
-func (s *State) HostProofDue() bool {
+// HostProofDue reports whether files on a host changed at or after since
+// (the turn's start) and after the last command run there, other than
+// trivially (docs, or two lines or fewer in one file): the change was not
+// tried where it runs. A change an earlier turn left untried is not asked
+// about again.
+func (s *State) HostProofDue(since time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lines := map[string]int{}
 	docs := true
 	for _, c := range s.hostLog {
-		if !c.at.After(s.hostRan) {
+		if !c.at.After(s.hostRan) || c.at.Before(since) {
 			continue
 		}
 		lines[c.Path] += max(c.Added, c.Removed)
@@ -542,7 +564,7 @@ func (s *State) RecordChecks(ok bool, tree, evidence string) (verified bool, nee
 	if !ok {
 		return false, false
 	}
-	s.failedAt, s.failing = time.Time{}, nil
+	s.failedAt, s.failing, s.failMissing = time.Time{}, nil, false
 	s.testsOK = s.now()
 	s.verifiedTree = tree // also while a screenshot is due: it completes these files' verify
 	s.addProof(evidence, false)
@@ -553,11 +575,40 @@ func (s *State) RecordChecks(ok bool, tree, evidence string) (verified bool, nee
 	return true, false
 }
 
-// proven notes that the work as it is now is proven. The caller holds
-// s.mu.
+// proven notes that the work as it is now is proven: no file changed since
+// needs proof or pictures, and a plan built now with a change since it was
+// chosen is built, so its checks are done with. The caller holds s.mu.
 func (s *State) proven() {
 	s.unverified = false
-	s.sinceProof = nil
+	s.sinceProof, s.sinceShot, s.turn = nil, nil, nil
+	if len(s.nowChecks) > 0 && s.lastChange.After(s.nowAt) {
+		s.nowChecks = nil
+	}
+}
+
+// NoteChecksRan notes the files as a verify run left them (tree), what
+// its checks wrote included, whether they passed or not.
+func (s *State) NoteChecksRan(tree string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ranTree, s.ranAt = tree, s.now()
+}
+
+// ChecksRan is the files as the last verify run left them, and when it
+// ended ("" when none ran or they could not be read).
+func (s *State) ChecksRan() (tree string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ranTree, s.ranAt
+}
+
+// BeginTurn starts the record of what a turn that begins now changes: its
+// changes are told apart from the ones before it (TrivialSince), and a
+// file it makes and deletes again is no change.
+func (s *State) BeginTurn() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.turn, s.made = nil, nil
 }
 
 // ResetProof forgets what passed: the checks changed, so the work must be
@@ -567,7 +618,7 @@ func (s *State) ResetProof() {
 	defer s.mu.Unlock()
 	s.unverified = true
 	s.testsOK = time.Time{}
-	s.failedAt, s.failing = time.Time{}, nil
+	s.failedAt, s.failing, s.failMissing = time.Time{}, nil, false
 	s.Evidence, s.checkProof, s.shotProofs = nil, "", nil
 }
 
@@ -600,11 +651,25 @@ func (s *State) FailedSince(t time.Time) bool {
 }
 
 // NoteFailing names the project's checks that failed on the files as they
-// are now, so a claim that they failed before the change can be tested.
-func (s *State) NoteFailing(checks []string) {
+// are now, so a claim that they failed before the change can be tested;
+// missing are the checks of the run that could not run, their command not
+// installed here.
+func (s *State) NoteFailing(checks, missing []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failing = append([]string(nil), checks...)
+	s.failMissing = len(checks) > 0
+	for _, c := range checks {
+		s.failMissing = s.failMissing && slices.Contains(missing, c)
+	}
+}
+
+// FailingMissing reports whether every check failing now only could not
+// run, its command not installed: nothing the files did.
+func (s *State) FailingMissing() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failMissing && s.checksFailed()
 }
 
 // NoteHeadFail notes that try_checks ran a check on a clean copy of the
@@ -619,9 +684,10 @@ func (s *State) NoteHeadFail(check string) {
 }
 
 // FailedBefore reports whether every check failing now was seen to fail
-// on the last commit too, tried after since and after it failed here: the
-// failure was there before the change. With no failing check named,
-// nothing is shown.
+// on the last commit too, tried at or after since (the turn's start): the
+// failure was there before the change. The last commit is the same before
+// the failure here as after it, so a try before the change counts too.
+// With no failing check named, nothing is shown.
 func (s *State) FailedBefore(since time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -630,7 +696,7 @@ func (s *State) FailedBefore(since time.Time) bool {
 	}
 	for _, c := range s.failing {
 		at, ok := s.headFails[strings.TrimSpace(c)]
-		if !ok || at.Before(since) || at.Before(s.failedAt) {
+		if !ok || at.Before(since) {
 			return false
 		}
 	}
@@ -899,12 +965,36 @@ func (s *State) MarkChanged(path string) {
 }
 
 // MarkChange records a change to a file and what it did to it.
-func (s *State) MarkChange(path string, d Delta) {
+func (s *State) MarkChange(path string, d Delta) { s.MarkChangeAt(path, d, time.Time{}) }
+
+// MarkChangeAt is MarkChange of a change made at a time Kyro learnt later
+// (at, the file's own time; zero for now): a check or a picture taken
+// after it still counts. A time not after the last check, or yet to come,
+// is not taken, as the check did not see the change.
+func (s *State) MarkChangeAt(path string, d Delta, at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.now()
+	if !at.IsZero() && at.Before(t) && at.After(s.testsOK) && at.After(s.failedAt) {
+		t = at
+	}
+	if s.changedAt == nil {
+		s.changedAt = map[string]time.Time{}
+	}
+	if d.Gone && s.made[path] {
+		// Made this turn and deleted again (a scratch test): no change.
+		s.changedAt[path] = t
+		delete(s.made, path)
+		delete(s.sinceProof, path)
+		delete(s.sinceShot, path)
+		delete(s.turn, path)
+		delete(s.changed, path)
+		return
+	}
 	s.unverified = true
-	s.lastChange = t
+	if t.After(s.lastChange) {
+		s.lastChange = t
+	}
 	s.Evidence, s.checkProof, s.shotProofs = nil, "", nil
 	if path != "" {
 		s.changed[path] = true
@@ -912,18 +1002,34 @@ func (s *State) MarkChange(path string, d Delta) {
 	s.note(path, d, t)
 }
 
-// note adds a change to the files changed since the last proof and, for a
-// screen, since the last pictures. The caller holds s.mu.
+// note adds a change to the files changed since the last proof, to the
+// turn's and, for a screen, to those since the last pictures. The caller
+// holds s.mu.
 func (s *State) note(path string, d Delta, t time.Time) {
-	if s.sinceProof == nil {
-		s.sinceProof = map[string]*Delta{}
-	}
-	if s.changedAt == nil {
-		s.changedAt = map[string]time.Time{}
-	}
 	s.changedAt[path] = t
-	if had := s.sinceProof[path]; had != nil {
-		// Changed again: what both did, from the first change on.
+	if d.Made && path != "" {
+		if s.made == nil {
+			s.made = map[string]bool{}
+		}
+		s.made[path] = true
+	}
+	s.sinceProof = addDelta(s.sinceProof, path, d)
+	s.turn = addDelta(s.turn, path, d)
+	if d.Screen != "" {
+		if s.sinceShot == nil {
+			s.sinceShot = map[string]string{}
+		}
+		s.sinceShot[path] = d.Screen
+	}
+}
+
+// addDelta adds what a change did to a file to what the changes before it
+// did, from the first of them on, in m (made when nil).
+func addDelta(m map[string]*Delta, path string, d Delta) map[string]*Delta {
+	if m == nil {
+		m = map[string]*Delta{}
+	}
+	if had := m[path]; had != nil {
 		d.Added += had.Added
 		d.Removed += had.Removed
 		d.Made = had.Made
@@ -933,13 +1039,8 @@ func (s *State) note(path string, d Delta, t time.Time) {
 			d.Screen = had.Screen
 		}
 	}
-	s.sinceProof[path] = &d
-	if d.Screen != "" {
-		if s.sinceShot == nil {
-			s.sinceShot = map[string]string{}
-		}
-		s.sinceShot[path] = d.Screen
-	}
+	m[path] = &d
+	return m
 }
 
 // DrawsScreen reports whether a file changed since the last proof draws a
@@ -952,11 +1053,20 @@ func (s *State) DrawsScreen(path string) bool {
 }
 
 // ChangedAfter reports whether the file at path was recorded as changed
-// after t.
+// after t. Windows' file names are one whatever their case, so a file the
+// model named Index.html is index.html there.
 func (s *State) ChangedAfter(path string, t time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.changedAt[path].After(t)
+	if at, ok := s.changedAt[path]; ok || runtime.GOOS != "windows" {
+		return at.After(t)
+	}
+	for p, at := range s.changedAt {
+		if strings.EqualFold(p, path) && at.After(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // LastChange is when a file last changed (zero: none yet).
@@ -976,14 +1086,16 @@ func (s *State) Trivial() bool {
 	return s.trivial()
 }
 
-// TrivialSince is Trivial of the files changed at or after t alone: what a
-// turn that began at t changed. A change an earlier turn left unproven is
-// not asked about again in a turn that only fixed a typo.
+// TrivialSince is Trivial of the files changed at or after t alone, with
+// what they changed since the turn began (BeginTurn, at t or before): what
+// a turn that began at t changed. A change an earlier turn left unproven
+// is not asked about again in a turn that only fixed a typo, nor added to
+// the typo's lines.
 func (s *State) TrivialSince(t time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	since := map[string]*Delta{}
-	for p, d := range s.sinceProof {
+	for p, d := range s.turn {
 		if !s.changedAt[p].Before(t) {
 			since[p] = d
 		}
@@ -1031,11 +1143,13 @@ func (s *State) SinceProof() []string {
 }
 
 // SetNowChecks keeps the checks of a plan the user chose to build now,
-// without a workflow: every verify runs them from then on.
+// without a workflow: every verify runs them from then on, until the work
+// is proven after a change (the plan is built).
 func (s *State) SetNowChecks(checks []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.nowChecks = append([]string(nil), checks...)
+	s.nowAt = s.now()
 }
 
 // NowChecks are the checks of the plan the user chose to build now.

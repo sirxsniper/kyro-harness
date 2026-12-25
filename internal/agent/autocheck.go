@@ -168,6 +168,13 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 		}
 		return a.proofOutcome()
 	}
+	if a.state.ShotDue() && a.env.Tree != nil {
+		// The checks passed on the files as they are: only the pictures
+		// are missing, and running them again proves nothing more.
+		if tree := a.env.Tree(); tree != "" && tree == a.state.VerifiedTree() {
+			return checkNeedsShot, shotNote(a.state, a.cfg.Root, true)
+		}
+	}
 	e := *a.env
 	if len(skip) > 0 {
 		var run []string
@@ -316,6 +323,23 @@ func (a *Agent) proofOutcome() (checkOutcome, string) {
 	return checkProveIt, proveNote(st, a.cfg.Root, a.env.Remote.Get() != nil)
 }
 
+// failingNoteDue reports whether a reply that leaves the checks failing is
+// told once more to fix them or to show they failed before: they failed
+// this turn, on the files as they are, after a change of the turn that is
+// not trivial (a question about a failure is answered, and a typo cannot
+// have broken them); nothing shows the failure was there before; a check
+// that failed did run (its command is installed); and Kyro has not stopped
+// for them (a workflow's final checks, which fix nothing, or three tries,
+// reason "checks").
+func (a *Agent) failingNoteDue(turnStart time.Time, reason string) bool {
+	st := a.state
+	if reason == "checks" || !st.Unverified() || !st.FailedSince(turnStart) || st.FailedBefore(turnStart) || st.FailingMissing() || st.TrivialSince(turnStart) {
+		return false
+	}
+	_, wf := st.Snapshot()
+	return wf == nil || wf.Stopped != tools.FinalChecksFailed || wf.PhaseEnd["done"].Before(turnStart)
+}
+
 // checksBack tries checks that could not run again once the files changed
 // since: a fresh project's checks need its packages, which the model may
 // have installed meanwhile.
@@ -338,25 +362,54 @@ func (a *Agent) checksBack() {
 
 // catchUntracked records the files the turn changed that no tool recorded:
 // a background job's, an agent's that shares no record with this one, a
-// hook's. They are checked as any other change. Files changed and recorded
-// since the turn began (since) are left as they are.
+// hook's. They are checked as any other change, each from when it
+// changed. What a verify's checks wrote is theirs (a build's output, a
+// test's report): the files are compared with what the last verify of the
+// turn left, and nothing is caught while they are as it left them or as
+// the last passing one did. Files recorded since are left as they are.
 func (a *Agent) catchUntracked(ctx context.Context, since time.Time) {
-	if a.sub != "" || a.env.Diff == nil {
+	read := tools.ChangesOf(a.env)
+	if a.sub != "" || read == nil || a.env.Tree == nil {
 		return
 	}
 	a.joinSnap()
 	if a.turnSnap == "" {
 		return
 	}
+	now := a.env.Tree()
+	if now == "" || now == a.state.VerifiedTree() {
+		return
+	}
+	from, at := a.turnSnap, since
+	if tree, t := a.state.ChecksRan(); tree != "" && !t.Before(since) {
+		if tree == now {
+			return
+		}
+		from, at = tree, t
+	}
 	c, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	patch, err := a.env.Diff(c, a.turnSnap)
+	patch, err := read(c, from)
 	if err != nil || patch == "" {
 		return
 	}
-	if n := tools.MarkDiff(a.env, patch, func(abs string) bool { return !a.state.ChangedAfter(abs, since) }); n > 0 {
+	if n := tools.MarkDiff(a.env, patch, func(abs string) bool { return !a.state.ChangedAfter(abs, at) }, at); n > 0 {
 		a.cfg.Log.Event("untracked_changes", map[string]any{"files": n})
 	}
+}
+
+// bgDuring reports whether background work (a shell job or an agent) ran
+// at some time since t.
+func (a *Agent) bgDuring(t time.Time) bool {
+	if a.bg == nil {
+		return false
+	}
+	for _, it := range a.bg.List() {
+		if it.Running || !it.Ended.Before(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // passedProof is the short proof that checks passed, as verify leaves it:
