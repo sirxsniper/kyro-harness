@@ -364,8 +364,10 @@ func (a *Agent) guideAfterStep(readOnly bool) string {
 		request := g.request
 		g.mu.Unlock()
 		if since >= staleTodoCalls {
+			// An item held for proof was ticked already: Kyro said what it
+			// needs, and a tick before that proof is refused again.
 			for _, t := range todos {
-				if t.Status == "in_progress" {
+				if t.Status == "in_progress" && !t.Held {
 					a.fire(guideNote{id: "task-list-update:" + t.Content, label: "the task list is out of date",
 						text: fmt.Sprintf("Your task list has not changed in the last %d tool calls and %q is still in progress. Update it as you go: mark an item completed once verify has passed after its change, and start the next.", since, t.Content)})
 					break
