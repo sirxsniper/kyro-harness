@@ -3,6 +3,7 @@ package permission
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -445,10 +446,18 @@ func localHost(name string) bool {
 	return false
 }
 
-var reTaskFilter = regexp.MustCompile(`(?i)^\s*(imagename|pid)\s+eq\s+(\S+)\s*$`)
+var reTaskFilter = regexp.MustCompile(`(?i)^\s*(\S+)\s+(eq|ne|gt|lt|ge|le)\s+(.*?)\s*$`)
 
+// taskkillStops reads taskkill's targets: the processes /PID and /IM name,
+// or every process without them, as far as each /FI filter lets through:
+// PID compared to a number, IMAGENAME equal to a name or not. A filter on
+// what the list does not show (USERNAME, SESSION, WINDOWTITLE...) may let
+// any process through, and one Kyro cannot read ($pid, %USERNAME%) leaves
+// the stop to the mode.
 func taskkillStops(raws []string) []stopTarget {
-	var out []stopTarget
+	var picks []stopTarget
+	var conds []func(Proc) bool
+	unread, filtered := false, false
 	for i := 0; i < len(raws); i++ {
 		key := strings.ToLower(raws[i])
 		val, hasVal := "", false
@@ -469,24 +478,28 @@ func taskkillStops(raws []string) []stopTarget {
 		}
 		switch strings.TrimLeft(key, "/-") {
 		case "pid":
-			if v := next(); literalRaw(v) {
-				if t, ok := pidTarget(v); ok {
-					out = append(out, t)
-				}
+			if v := next(); !literalRaw(v) {
+				unread = true
+			} else if t, ok := pidTarget(v); ok {
+				picks = append(picks, t)
 			}
 		case "im":
-			if v := next(); literalRaw(v) {
-				out = append(out, imageNamed(v))
+			if v := next(); !literalRaw(v) {
+				unread = true
+			} else {
+				picks = append(picks, imageNamed(v))
 			}
 		case "fi":
-			if m := reTaskFilter.FindStringSubmatch(next()); m != nil && literalRaw(m[2]) {
-				if strings.EqualFold(m[1], "pid") {
-					if t, ok := pidTarget(m[2]); ok {
-						out = append(out, t)
-					}
-				} else {
-					out = append(out, imageNamed(m[2]))
-				}
+			filtered = true
+			m := reTaskFilter.FindStringSubmatch(next())
+			if m == nil {
+				continue
+			}
+			if !literalRaw(m[3]) {
+				return nil
+			}
+			if c := taskFilter(strings.ToLower(m[1]), strings.ToLower(m[2]), m[3]); c != nil {
+				conds = append(conds, c)
 			}
 		case "s":
 			if !localHost(next()) {
@@ -496,7 +509,59 @@ func taskkillStops(raws []string) []stopTarget {
 			next()
 		}
 	}
-	return out
+	switch {
+	case len(picks) == 0 && (unread || !filtered):
+		return nil
+	case len(conds) == 0 && len(picks) > 0:
+		return picks
+	}
+	return []stopTarget{{name: func(p Proc) bool {
+		if len(picks) > 0 && !slices.ContainsFunc(picks, func(t stopTarget) bool { return t.hits(p) }) {
+			return false
+		}
+		for _, c := range conds {
+			if !c(p) {
+				return false
+			}
+		}
+		return true
+	}}}
+}
+
+// taskFilter is what one taskkill /FI filter lets through: nil for a field
+// the process list does not show, which may let any process through.
+func taskFilter(field, op, val string) func(Proc) bool {
+	switch field {
+	case "pid":
+		n, err := strconv.Atoi(val)
+		if err != nil {
+			return nil
+		}
+		return func(p Proc) bool {
+			switch op {
+			case "eq":
+				return p.PID == n
+			case "ne":
+				return p.PID != n
+			case "gt":
+				return p.PID > n
+			case "lt":
+				return p.PID < n
+			case "ge":
+				return p.PID >= n
+			}
+			return p.PID <= n
+		}
+	case "imagename":
+		named := imageNamed(val)
+		switch op {
+		case "eq":
+			return named.name
+		case "ne":
+			return func(p Proc) bool { return !named.name(p) }
+		}
+	}
+	return nil
 }
 
 // psStops reads Stop-Process's targets (and its aliases spps and kill):
