@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"image/png"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -74,7 +75,7 @@ func TestPhonePictureIsPhoneWide(t *testing.T) {
 // serve serves page at a local address, with X-Frame-Options when frame is
 // not empty.
 func serve(t *testing.T, frame, page string) string {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := pageServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if frame != "" {
 			w.Header().Set("X-Frame-Options", frame)
 		}
@@ -83,6 +84,27 @@ func serve(t *testing.T, frame, page string) string {
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL + "/"
+}
+
+// chromeRefuses lists the ports above 1023 that Chrome will not open
+// (ERR_UNSAFE_PORT). Windows can hand out free ports from 1024 up.
+var chromeRefuses = map[int]bool{1719: true, 1720: true, 1723: true, 2049: true, 3659: true, 4045: true, 4190: true,
+	5060: true, 5061: true, 6000: true, 6566: true, 6665: true, 6666: true, 6667: true, 6668: true, 6669: true,
+	6679: true, 6697: true, 10080: true}
+
+// pageServer is httptest.NewServer on a port Chrome opens.
+func pageServer(h http.Handler) *httptest.Server {
+	s := httptest.NewUnstartedServer(h)
+	for chromeRefuses[s.Listener.Addr().(*net.TCPAddr).Port] {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			panic(err)
+		}
+		s.Listener.Close()
+		s.Listener = l
+	}
+	s.Start()
+	return s
 }
 
 func TestRefusedFrame(t *testing.T) {
