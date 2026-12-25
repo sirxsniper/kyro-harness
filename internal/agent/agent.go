@@ -1843,8 +1843,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		for _, tc := range res.ToolCalls {
 			touched = touched || !lookingTools[tc.Function.Name]
 		}
-		// What the reply says is its review of the pictures taken before it.
-		missed, faulted := a.reviewPictures(res.Content)
+		// What the reply says or thinks is its review of the pictures taken
+		// before it.
+		missed, faulted := a.reviewPictures(res.Content, res.Reasoning)
 		if len(res.ToolCalls) == 0 && !toldTools && !usedTools && claimsNoTools(res.Content, res.Reasoning) {
 			// The model sometimes answers as if it were a plain chat with no
 			// tools, though the tools were sent with the request: tell it once.

@@ -251,3 +251,27 @@ func TestReviewOwedRefusesVerify(t *testing.T) {
 		t.Fatal("proven by the review and verify")
 	}
 }
+
+// A review the model writes while it thinks counts as one it writes in
+// its words: nothing is told or refused, and no more is asked.
+func TestReviewInReasoningCounts(t *testing.T) {
+	withScreens(t)
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{
+		call("write_file", map[string]string{"file_path": "index.html", "content": "<!doctype html>\n<h1>Shop</h1>\n<p>Open daily.</p>\n"}),
+		call("run_shell_command", map[string]string{"command": "cp pics/wide.png s1.png && cp pics/phone.png s2.png"}),
+		call("read_file", map[string]string{"file_path": "s1.png"}) + "\n" + call("read_file", map[string]string{"file_path": "s2.png"}),
+		"<think>Kyro wants seen:, wrong: and missing: for each.\n#1 seen: the name and hours. wrong: none. missing: none.\n#2 seen: the name, stacked. wrong: none. missing: none.</think>\nBoth look right.\n" + call("verify", map[string]string{"checks": `["grep -c Shop index.html | grep -qx 1 && echo ok | grep -q ok"]`}),
+		"Made the page.\n\nChecked: verify passed; #1 and #2 reviewed.",
+		"Never sent.",
+	}, &seen)
+	defer srv.Close()
+	a, root := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	writePicture(t, filepath.Join(root, "pics", "wide.png"), 1280, 800)
+	writePicture(t, filepath.Join(root, "pics", "phone.png"), 390, 844)
+	a.Run(context.Background(), "make a page for the shop")
+	texts := toolTexts(seen[4])
+	if len(seen) != 5 || a.State().Unverified() || len(proofNotes(seen)) != 0 || strings.Contains(texts[len(texts)-1], "went on") || !strings.Contains(texts[len(texts)-1], "PASS") {
+		t.Fatalf("reviewed while it thought: %d calls, unverified %v: %s", len(seen), a.State().Unverified(), texts[len(texts)-1])
+	}
+}

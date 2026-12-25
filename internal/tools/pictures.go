@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // A picture proves a changed screen only once the model has looked at it:
@@ -168,29 +169,25 @@ func (s *State) counted(p *Pic) {
 // reReview is a word that heads a part of a picture's review.
 var reReview = regexp.MustCompile(`(?i)\b(seen|wrong|missing)\b\**\s*:`)
 
-// reviews counts the pictures a text reviews: how many times it writes each
-// of seen:, wrong: and missing:, the fewest of the three.
-func reviews(text string) int {
-	n := map[string]int{}
-	for _, m := range reReview.FindAllStringSubmatch(text, -1) {
-		n[strings.ToLower(m[1])]++
-	}
-	return min(n["seen"], n["wrong"], n["missing"])
-}
+// reLinked is what joins review words a text only mentions: a comma, and,
+// or.
+var reLinked = regexp.MustCompile(`(?i)^[\s,*_]*(?:and|or)?[\s,*_]*$`)
 
-// noFault are whole answers of a review's wrong: or missing: that name
-// nothing.
-var noFault = map[string]bool{"no": true, "na": true, "nil": true, "ok": true, "okay": true, "fine": true, "good": true,
-	"clean": true, "correct": true, "all good": true, "looks good": true}
+// reviewSay is one part of a review: its word (seen, wrong, missing) and
+// what it says, on its line or in the first line of the list under it,
+// lower case and trimmed.
+type reviewSay struct{ word, say string }
 
-// faultNamed reports whether a review names something wrong or missing: a
-// wrong: or missing: that says more than that there is none (none,
-// nothing, n/a, a dash, no …), on its line or in the first line of the
-// list under it.
-func faultNamed(text string) bool {
+// reviewSays are the parts of the reviews a text writes, in order. Words
+// with only a comma, and or or between them are a mention of the words,
+// as in "write seen:, wrong: and missing: for each", and are left out; so
+// is a seen: that says nothing ("seen: ...").
+func reviewSays(text string) []reviewSay {
+	var out []reviewSay
 	ms := reReview.FindAllStringSubmatchIndex(text, -1)
+	linked := func(k int) bool { return k >= 0 && k+1 < len(ms) && reLinked.MatchString(text[ms[k][1]:ms[k+1][0]]) }
 	for k, m := range ms {
-		if strings.EqualFold(text[m[2]:m[3]], "seen") {
+		if linked(k) || linked(k-1) {
 			continue
 		}
 		end := len(text)
@@ -205,8 +202,39 @@ func faultNamed(text string) bool {
 			say, _, _ = strings.Cut(say, "\n")
 		}
 		say = strings.ToLower(strings.Trim(say, " \t*_`;,.:!()[]-—–"))
+		word := strings.ToLower(text[m[2]:m[3]])
+		if word == "seen" && !strings.ContainsFunc(say, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+			continue
+		}
+		out = append(out, reviewSay{word, say})
+	}
+	return out
+}
+
+// reviews counts the pictures a text reviews: how many times it writes each
+// of seen:, wrong: and missing:, the fewest of the three.
+func reviews(text string) int {
+	n := map[string]int{}
+	for _, p := range reviewSays(text) {
+		n[p.word]++
+	}
+	return min(n["seen"], n["wrong"], n["missing"])
+}
+
+// noFault are whole answers of a review's wrong: or missing: that name
+// nothing.
+var noFault = map[string]bool{"no": true, "na": true, "nil": true, "ok": true, "okay": true, "fine": true, "good": true,
+	"clean": true, "correct": true, "all good": true, "looks good": true}
+
+// faultNamed reports whether a review names something wrong or missing: a
+// wrong: or missing: that says more than that there is none (none,
+// nothing, n/a, a dash, no …), on its line or in the first line of the
+// list under it.
+func faultNamed(text string) bool {
+	for _, p := range reviewSays(text) {
+		say := p.say
 		switch {
-		case say == "", noFault[say]:
+		case p.word == "seen", say == "", noFault[say]:
 		case strings.HasPrefix(say, "none"), strings.HasPrefix(say, "nothing"), strings.HasPrefix(say, "n/a"),
 			strings.HasPrefix(say, "no "), strings.HasPrefix(say, "not applicable"):
 		default:
@@ -223,16 +251,17 @@ var reNumber = regexp.MustCompile(`#(\d+)\b`)
 // width and the state.
 func (p *Pic) screen() string { return fmt.Sprintf("%s@%d@%s", p.Place, p.W, p.State) }
 
-// ReviewPictures reads what the agent owner wrote (any text of a reply,
-// beside its calls or not) as its review of the pictures it took that a
-// changed screen needs: seen:, wrong: and missing: written once for each
-// screen among them (page, width and state) review them all, or, written
-// for those it names by number (#3), those; they count from then on,
-// unless the review names something wrong or missing: then they are no
-// proof, and are given as faulted. It gives the ones it does not review
+// ReviewPictures reads what the agent owner wrote (the texts of a reply:
+// its words, beside its calls or not, and its reasoning; the one that
+// reviews most) as its review of the pictures it took that a changed
+// screen needs: seen:, wrong: and missing: written once for each screen
+// among them (page, width and state) review them all, or, written for
+// those it names by number (#3), those; they count from then on, unless a
+// text names something wrong or missing: then they are no proof, and are
+// given as faulted. It gives the ones it does not review
 // that the agent was not told of yet as missed, and marks them told; those
 // it was told of already are due, which some calls wait for.
-func (s *State) ReviewPictures(owner, text string) (missed, faulted []Pic) {
+func (s *State) ReviewPictures(owner string, texts ...string) (missed, faulted []Pic) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, review := s.open(false)
@@ -244,7 +273,12 @@ func (s *State) ReviewPictures(owner, text string) (missed, faulted []Pic) {
 	for _, p := range review {
 		groups[p.screen()] = true
 	}
-	n, of := reviews(text), func(*Pic) bool { return true }
+	text, n, of := "", 0, func(*Pic) bool { return true }
+	for _, t := range texts {
+		if k := reviews(t); k > n {
+			text, n = t, k
+		}
+	}
 	if n > 0 && n < len(groups) {
 		named := map[string]bool{}
 		for _, m := range reNumber.FindAllStringSubmatch(text, -1) {
@@ -261,7 +295,7 @@ func (s *State) ReviewPictures(owner, text string) (missed, faulted []Pic) {
 	left := review
 	if n >= len(groups) {
 		left = slices.DeleteFunc(slices.Clone(review), of)
-		fault := faultNamed(text)
+		fault := slices.ContainsFunc(texts, faultNamed)
 		for _, p := range s.pics {
 			switch {
 			case p.Owner != owner || p.NoProof != "" || p.Reviewed || !of(p):

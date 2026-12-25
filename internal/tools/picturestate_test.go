@@ -231,6 +231,38 @@ func TestReviewOwedHoldsCalls(t *testing.T) {
 	}
 }
 
+// The review words only mentioned ("write seen:, wrong: and missing:"), or
+// a seen: that says nothing, review nothing and name no fault. A reply's
+// reasoning reviews as its words do, the one that reviews most counting,
+// never both added up.
+func TestReviewWordsMentionedAreNoReview(t *testing.T) {
+	for text, want := range map[string]int{
+		"Write seen:, wrong: and missing: (none where none) for each in your next message.":                                         0,
+		"- admin.php (#8): seen: ... wrong: none. missing: none.":                                                                   0,
+		"Kyro wants seen:, wrong: and missing: for each.\n#1 seen: the name. wrong: none. missing: none.":                           1,
+		"**Seen:** the hero\n**Wrong:** none\n**Missing:** none":                                                                    1,
+		"#1 seen: the hero; wrong: none; missing: none\n#2 seen: the form, wrong: - , missing: nothing":                             2,
+		"Write seen:, wrong: and missing: for the pictures #1 and #2, then mark it completed. #1 seen: x wrong: none missing: none": 1,
+	} {
+		if got := reviews(text); got != want || faultNamed(text) {
+			t.Errorf("%q: %d reviews (want %d), fault %v", text, got, want, faultNamed(text))
+		}
+	}
+	withBrowser(t, true)
+	env, _ := pageWork(t, map[string]string{"index.html": "<!doctype html><h1>Shop</h1>\n<p>Open daily.</p>\n"})
+	s := env.State
+	s.RecordChecks(true, "", "test passed")
+	s.AddPicture(Pic{Address: "http://localhost:8000/", Place: "/", W: 1280, H: 800, Full: true})
+	s.AddPicture(Pic{Address: "http://localhost:8000/", Place: "/", W: 390, H: 844, Full: true})
+	one := "#1 seen: the name and hours; wrong: none; missing: none"
+	if missed, _ := s.ReviewPictures("", one, one); len(missed) != 1 || missed[0].N != 2 {
+		t.Fatalf("one review in the words and the same in the reasoning reviews #1 alone: %v", missed)
+	}
+	if missed, _ := s.ReviewPictures("", "Mobile stacks cleanly.", "#2 seen: the name, stacked. wrong: none. missing: none."); len(missed) != 0 || s.Unverified() {
+		t.Fatalf("reviewed while it thought: %v, unverified %v", missed, s.Unverified())
+	}
+}
+
 // A picture at a phone's width says what Kyro measured of the page that
 // may not fit it, for the review to judge.
 func TestMeasuredAtPhoneWidth(t *testing.T) {

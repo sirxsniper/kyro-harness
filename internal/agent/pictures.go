@@ -10,8 +10,9 @@ import (
 )
 
 // A picture of a changed screen counts once the agent that took it wrote
-// what it saw in it (seen, wrong, missing): each reply's words are read as
-// that review before its calls run. A reply that goes on without it is
+// what it saw in it (seen, wrong, missing): each reply's words, and its
+// reasoning, are read as that review before its calls run (a model often
+// writes it while it thinks). A reply that goes on without it is
 // told so once, at the end of its calls' results; one that goes on without
 // it again has its screenshot, verify, task tick and job stop calls
 // refused until a reply writes it (tools.ReviewRefusal). What is left to
@@ -25,15 +26,15 @@ import (
 // record.
 func (a *Agent) picturesCount() bool { return a.sub == "" || a.sharesState }
 
-// reviewPictures reads a reply's words as the review of the pictures the
-// agent took before it, and gives those it goes on from without one that
-// it was not told of yet (missed), and those its review names something
-// wrong or missing in (faulted), which are no proof.
-func (a *Agent) reviewPictures(reply string) (missed, faulted []tools.Pic) {
+// reviewPictures reads a reply's words and its reasoning as the review of
+// the pictures the agent took before it, and gives those it goes on from
+// without one that it was not told of yet (missed), and those its review
+// names something wrong or missing in (faulted), which are no proof.
+func (a *Agent) reviewPictures(words, reasoning string) (missed, faulted []tools.Pic) {
 	if !a.picturesCount() {
 		return nil, nil
 	}
-	return a.state.ReviewPictures(a.env.Owner, reply)
+	return a.state.ReviewPictures(a.env.Owner, words, reasoning)
 }
 
 // reviewFirst is why a call of the agent's waits for its review of the
