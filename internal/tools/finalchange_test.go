@@ -304,3 +304,33 @@ func TestFinalChecksTellTheChecksWritesFromAChange(t *testing.T) {
 		t.Fatalf("a change verified again is still a change in the final checks: %s", r.Content)
 	}
 }
+
+// Which files are the project's data is read once from its code: the
+// answer holds until a code file changes or a turn begins, and a change
+// that holds code is read afresh.
+func TestProjectDataIsReadOnce(t *testing.T) {
+	root := t.TempDir()
+	api := filepath.Join(root, "api.php")
+	os.WriteFile(api, []byte("<?php $f = 'notes.json';\n"), 0o644)
+	s := NewState()
+	is := func(rels ...string) bool { return s.projectData(root, rels)["notes.json"] }
+	if !is("notes.json") {
+		t.Fatal("the code names it")
+	}
+	os.WriteFile(api, []byte("<?php echo 1;\n"), 0o644) // no tool saw it
+	if !is("notes.json") {
+		t.Fatal("the answer is kept while no code change is known")
+	}
+	if is("notes.json", "api.php") {
+		t.Fatal("a change that holds code is read afresh")
+	}
+	os.WriteFile(api, []byte("<?php $f = 'notes.json';\n"), 0o644)
+	s.MarkChange(api, Delta{Sized: true, Added: 1})
+	if !is("notes.json") {
+		t.Fatal("a code change reads the code again")
+	}
+	os.WriteFile(api, []byte("<?php echo 1;\n"), 0o644)
+	if s.BeginTurn(); is("notes.json") {
+		t.Fatal("a turn reads the code again")
+	}
+}

@@ -90,8 +90,8 @@ func finalFiles(ctx context.Context, env *Env, base, passed string, start time.T
 	for _, f := range changed {
 		rels = append(rels, f.path)
 	}
-	data := dataFiles(env.Root, rels)
 	s := env.State
+	data := s.projectData(env.Root, rels)
 	for _, f := range changed {
 		abs := filepath.Join(env.Root, filepath.FromSlash(f.path))
 		byTool := s.ChangedAfter(abs, start)

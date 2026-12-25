@@ -2,12 +2,15 @@ package tools
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 )
 
 // A program's data (the notes a notes app keeps, a poll's votes, a log)
@@ -55,10 +58,14 @@ var codeExts = map[string]bool{".php": true, ".js": true, ".mjs": true, ".cjs": 
 // a require (a bundler builds it in), an embed or an include of its bytes.
 var reImport = regexp.MustCompile(`\b(import|require|embed|include_str|include_bytes)\b`)
 
-// The most code files, and bytes of them, dataFiles reads.
+// The most code files, bytes of them and entries of the project's
+// folders dataNames reads, and the longest it reads them: a large project
+// read cold would hold up the command that changed its data.
 const (
-	dataScanFiles = 2000
-	dataScanBytes = 16 << 20
+	dataScanFiles   = 2000
+	dataScanBytes   = 16 << 20
+	dataScanEntries = 20000
+	dataScanTime    = 2 * time.Second
 )
 
 // dataFiles tells which of the files rels (relative to root, with forward
@@ -67,23 +74,53 @@ const (
 // (an imported one is built into the program, so it is code). The code is
 // read once for them all.
 func dataFiles(root string, rels []string) map[string]bool {
-	names := map[string][]string{} // file name → the rels with it
+	data, _ := dataNames(root, dataNamesOf(rels))
+	return byName(rels, data)
+}
+
+// dataNamesOf are the names of the files rels of a kind that holds data.
+func dataNamesOf(rels []string) []string {
+	var out []string
 	for _, r := range rels {
-		if dataLike(r) {
-			n := path.Base(r)
-			names[n] = append(names[n], r)
+		if n := path.Base(r); dataLike(r) && !slices.Contains(out, n) {
+			out = append(out, n)
 		}
 	}
+	return out
+}
+
+// byName are the files rels whose name data holds.
+func byName(rels []string, data map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for _, r := range rels {
+		if data[path.Base(r)] {
+			out[r] = true
+		}
+	}
+	return out
+}
+
+// dataNames tells, for each of the names of data files, whether the
+// project's code names it and none of it imports it (dataFiles). whole is
+// false when the code was not all read in dataScanTime.
+func dataNames(root string, names []string) (data map[string]bool, whole bool) {
+	data = map[string]bool{}
 	if len(names) == 0 {
-		return nil
+		return data, true
 	}
 	named, imported := map[string]bool{}, map[string]bool{}
-	files, read := 0, 0
+	files, read, entries := 0, 0, 0
+	until := time.Now().Add(dataScanTime)
+	whole = true
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
-		if files >= dataScanFiles || read >= dataScanBytes {
+		if entries++; files >= dataScanFiles || read >= dataScanBytes || entries > dataScanEntries {
+			return fs.SkipAll
+		}
+		if entries%64 == 0 && time.Now().After(until) {
+			whole = false
 			return fs.SkipAll
 		}
 		if d.IsDir() {
@@ -105,7 +142,7 @@ func dataFiles(root string, rels []string) map[string]bool {
 		}
 		files++
 		read += len(b)
-		for n := range names {
+		for _, n := range names {
 			if !bytes.Contains(b, []byte(n)) {
 				continue
 			}
@@ -118,15 +155,56 @@ func dataFiles(root string, rels []string) map[string]bool {
 		}
 		return nil
 	})
-	out := map[string]bool{}
-	for n, rs := range names {
-		if named[n] && !imported[n] {
-			for _, r := range rs {
-				out[r] = true
-			}
+	for _, n := range names {
+		data[n] = named[n] && !imported[n]
+	}
+	return data, whole
+}
+
+// projectData is dataFiles of the work's files, each name's answer kept
+// while no code file changes (codeN) and the turn goes on, so the code is
+// read once for it. A change that holds a code file is read afresh, and
+// an answer from code not all read in time is not kept.
+func (s *State) projectData(root string, rels []string) map[string]bool {
+	names := dataNamesOf(rels)
+	if len(names) == 0 {
+		return nil
+	}
+	fresh := slices.ContainsFunc(rels, func(r string) bool { return codeExts[strings.ToLower(path.Ext(r))] })
+	key := fmt.Sprintf("%s|%d", root, s.codeChanges())
+	s.mu.Lock()
+	if s.dataKey != key || fresh {
+		s.dataMemo, s.dataKey = map[string]bool{}, key
+	}
+	data := map[string]bool{}
+	var ask []string
+	for _, n := range names {
+		if is, ok := s.dataMemo[n]; ok {
+			data[n] = is
+		} else {
+			ask = append(ask, n)
 		}
 	}
-	return out
+	s.mu.Unlock()
+	if len(ask) > 0 {
+		got, whole := dataNames(root, ask)
+		s.mu.Lock()
+		for n, is := range got {
+			data[n] = is
+			if whole && s.dataKey == key {
+				s.dataMemo[n] = is
+			}
+		}
+		s.mu.Unlock()
+	}
+	return byName(rels, data)
+}
+
+// codeChanges counts the changes of code files the work has had.
+func (s *State) codeChanges() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.codeN
 }
 
 // commandData tells which of the files rels a command changed are the
@@ -140,7 +218,7 @@ func commandData(env *Env, rels []string, command string) map[string]bool {
 			scan = append(scan, r)
 		}
 	}
-	return dataFiles(env.Root, scan)
+	return env.State.projectData(env.Root, scan)
 }
 
 // emptyData reports whether a data file holds nothing now, as a reset

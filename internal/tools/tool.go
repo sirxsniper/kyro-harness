@@ -441,6 +441,12 @@ type State struct {
 	picN     int
 	pageMemo map[string]bool
 	memoKey  string
+	// codeN counts the changes of code files (codeExts) the work has had,
+	// and of files not known; dataMemo is which names of data files are
+	// the project's data (projectData), as of dataKey.
+	codeN    int
+	dataMemo map[string]bool
+	dataKey  string
 	// root is the project the changed files are in, as the tools that
 	// change and picture them know it ("" until one did): a page is asked
 	// for by its path in it.
@@ -698,6 +704,7 @@ func (s *State) BeginTurn() {
 	defer s.mu.Unlock()
 	s.turn, s.made = nil, nil
 	s.turnAt = s.now()
+	s.dataMemo, s.dataKey = nil, "" // the user may have changed the code since
 }
 
 // ResetProof forgets what passed: the checks changed, so the work must be
@@ -1049,6 +1056,9 @@ func (s *State) MarkChangeAt(path string, d Delta, at time.Time) {
 // holds s.mu.
 func (s *State) note(path string, d Delta, t time.Time) {
 	s.changedAt[path] = t
+	if path == "" || codeExts[strings.ToLower(filepath.Ext(path))] {
+		s.codeN++
+	}
 	if d.By != "" && path != "" {
 		if s.by == nil {
 			s.by = map[string]string{}
