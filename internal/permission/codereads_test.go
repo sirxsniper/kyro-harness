@@ -64,13 +64,22 @@ func TestAccountReadsInCodeAreNoChange(t *testing.T) {
 		"procs.vbs":  "Set wmi = GetObject(\"winmgmts:\\\\.\\root\\cimv2\")\r\nSet proc = wmi.Get(\"Win32_Process\")\r\nrc = proc.Create(\"notepad.exe\", Null, Null, pid)\r\nWScript.Echo \"started \" & pid\r\n",
 		"search.ps1": "$s = New-Object System.DirectoryServices.DirectorySearcher([ADSI]'LDAP://DC=corp,DC=example')\r\n$s.Filter = '(sAMAccountName=bob)'\r\n[void]$s.PropertiesToLoad.Add('mail')\r\n$s.FindOne().Properties['mail']\r\n",
 		"admins.ps1": "$g = [ADSI]'WinNT://./Administrators,group'\r\n$g.Invoke('Members') | ForEach-Object { $_.GetType().InvokeMember('Name', 'GetProperty', $null, $_, $null) }\r\n",
+		// a list's and a dictionary's Add of a path to search, not a group's
+		"ldaplist.ps1": "$roots = New-Object System.Collections.ArrayList\r\n[void]$roots.Add('LDAP://OU=Staff,DC=corp,DC=example')\r\n" +
+			"foreach ($r in $roots) { (New-Object System.DirectoryServices.DirectorySearcher([ADSI]$r)).FindAll() | ForEach-Object { $_.Path } }\r\n",
+		"ldapgen.ps1": "$roots = [System.Collections.Generic.List[string]]::new()\r\n$roots.Add('LDAP://OU=Staff,DC=corp,DC=example')\r\n" +
+			"foreach ($r in $roots) { (New-Object System.DirectoryServices.DirectorySearcher([ADSI]$r)).FindAll() }\r\n",
+		"ldap.vbs": "Set d = CreateObject(\"Scripting.Dictionary\")\r\nd.Add \"LDAP://OU=Staff,DC=corp,DC=example\", 1\r\n" +
+			"For Each k In d.Keys\r\n  Set o = GetObject(k)\r\n  WScript.Echo o.Name\r\nNext\r\n",
 	})
 	searcher := `$s = New-Object System.DirectoryServices.DirectorySearcher([ADSI]'LDAP://DC=corp,DC=example'); $s.Filter = '(sAMAccountName=bob)'; [void]$s.PropertiesToLoad.Add('mail'); $s.FindOne()`
 	members := `$g = [ADSI]'WinNT://./Administrators,group'; $g.Invoke('Members') | ForEach-Object { $_.GetType().InvokeMember('Name', 'GetProperty', $null, $_, $null) }`
+	roots := `$roots = New-Object System.Collections.ArrayList; [void]$roots.Add('LDAP://OU=Staff,DC=corp,DC=example'); $roots | ForEach-Object { ([ADSI]$_).Name }`
 	judgedAsBefore(t, check, false, `node server.js`, `node cache.js`, `node intranet.js`, `python flaskapp.py`, `cscript procs.vbs`,
 		`cscript //nologo procs.vbs`, `powershell -File search.ps1`, `powershell -File admins.ps1`,
-		`powershell -c "`+searcher+`"`, `powershell -c "`+members+`"`)
-	judgedAsBefore(t, check, true, searcher, members, `./search.ps1`, `.\admins.ps1`)
+		`powershell -c "`+searcher+`"`, `powershell -c "`+members+`"`, `powershell -c "`+roots+`"`,
+		`powershell -File ldaplist.ps1`, `powershell -File ldapgen.ps1`, `cscript ldap.vbs`, `cscript //nologo ldap.vbs`)
+	judgedAsBefore(t, check, true, searcher, members, roots, `./search.ps1`, `.\admins.ps1`, `.\ldaplist.ps1`, `.\ldapgen.ps1`)
 	// A change through ADSI still asks, in a script too.
 	check = projectWith(t, map[string]string{
 		"pass.vbs": "Set u = GetObject(\"WinNT://./bob,user\")\r\nu.SetPassword \"x\"\r\n",
@@ -78,8 +87,15 @@ func TestAccountReadsInCodeAreNoChange(t *testing.T) {
 		"add.ps1":  "$g = [ADSI]'WinNT://./Administrators,group'\r\n$g.Add('WinNT://./bob,user')\r\n",
 		"flag.ps1": "$u = [ADSI]'WinNT://./bob,user'\r\n$u.Put('UserFlags', 2)\r\n$u.SetInfo()\r\n",
 		"mk.vbs":   "Set c = GetObject(\"WinNT://.\")\r\nSet u = c.Create(\"user\", \"eve\")\r\nu.SetInfo\r\n",
+		"add.vbs":  "Set objGroup = GetObject(\"WinNT://./Administrators,group\")\r\nobjGroup.Add \"WinNT://./bob,user\"\r\n",
+		"add.py":   "import win32com.client\ng = win32com.client.GetObject('WinNT://./Administrators,group')\ng.Add('WinNT://./bob,user')\n",
+		"rm.ps1":   "$g = New-Object System.DirectoryServices.DirectoryEntry('WinNT://./Administrators,group')\r\n$g.Remove('WinNT://./bob,user')\r\n",
 	})
 	for cmd, ask := range map[string]string{
+		`cscript add.vbs`:         `Add bob to the group Administrators?`,
+		`python add.py`:           `Add bob to the group Administrators?`,
+		`powershell -File rm.ps1`: `Remove bob from the group Administrators?`,
+		`powershell -c "([ADSI]'WinNT://./Administrators,group').Add('WinNT://./bob,user')"`: `Add bob to the group Administrators?`,
 		`cscript pass.vbs`:          `Change the account bob's password?`,
 		`python pass.py`:            `Change the account bob's password?`,
 		`powershell -File add.ps1`:  `Add bob to the group Administrators?`,

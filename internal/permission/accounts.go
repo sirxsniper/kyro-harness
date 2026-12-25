@@ -712,7 +712,8 @@ func pwpolicy(vs []string) (result, bool) {
 // Windows' own NetUser and NetLocalGroup functions. Only a call that
 // changes an account counts: a password set (SetPassword), an account or
 // a group made or removed (Create, Delete), an account added to or taken
-// from a group (Add, Remove of its path) and changes saved (SetInfo,
+// from a group (Add, Remove of its path, by the group's object bound to
+// ADSI, not a list's or a dictionary's Add) and changes saved (SetInfo,
 // CommitChanges). What only reads the provider (a search, a group's
 // members) changes nothing, nor does a provider named without them. In a
 // program's code the provider must be bound with GetObject, and each call
@@ -725,6 +726,7 @@ var (
 	reADSISave     = regexp.MustCompile(`(?i)\.\s*(?:setinfo|commitchanges)\b`)
 	reADSICreate   = regexp.MustCompile(`(?i)\.\s*(create|delete)\s*\(\s*\\?["'](user|group)\\?["']\s*,\s*\\?["']([^"'\\]+)`)
 	reADSIMember   = regexp.MustCompile(`(?i)\.\s*(add|remove)\s*\(?\s*\\?["']((?:winnt|ldap)://[^"'\\]*)`)
+	reADSIObject   = regexp.MustCompile(`(?i)\[\s*adsi\s*\]|\bdirectoryentry\b|\b(?:getobject|adsgetobject|adsopenobject)\s*\(`)
 	reWinNTUser    = regexp.MustCompile(`(?i)winnt://[^"'\s]*?/([^,"'\s/\\]+)\s*,\s*user`)
 	reWinNTGroup   = regexp.MustCompile(`(?i)winnt://[^"'\s]*?/([^,"'\s/\\]+)\s*,\s*group`)
 	reNetAPI       = regexp.MustCompile(`(?i)\bnet(?:user(?:add|del|setinfo|changepassword)|localgroup(?:add|del|setinfo|addmembers|delmembers|setmembers)|groupadduser|groupdeluser)\s*\(`)
@@ -745,6 +747,66 @@ func adsName(p string) string {
 		return m[1]
 	}
 	return ""
+}
+
+// adsiMember is the first Add or Remove of an ADSI path, as find gives it,
+// that a group's object makes: one bound to ADSI (see adsiBound). A list's
+// or a dictionary's Add of a path (an ArrayList, a List, VBScript's
+// Dictionary) changes no group. nil for none.
+func (t codeText) adsiMember() []int {
+	for _, m := range reADSIMember.FindAllStringSubmatchIndex(t.raw, -1) {
+		if t.atCode(m[0]) && t.adsiBound(m[0]) {
+			return m
+		}
+	}
+	return nil
+}
+
+// adsiBound reports that the object whose method is called at dot (the .
+// before its name) is bound to ADSI ([ADSI], a DirectoryEntry, GetObject,
+// ADsGetObject or ADsOpenObject): written in the parentheses before it,
+// or given to the variable it is ($g = [ADSI]'WinNT://...', Set g =
+// GetObject(...)).
+func (t codeText) adsiBound(dot int) bool {
+	code := t.code
+	end := dot
+	for end > 0 && (code[end-1] == ' ' || code[end-1] == '\t') {
+		end--
+	}
+	start := strings.LastIndexByte(code[:end], '\n') + 1
+	if end > start && code[end-1] == ')' {
+		// The object in parentheses, and the call whose result it is
+		// (GetObject(...)); a PowerShell statement starts after its (.
+		i, depth := end-1, 0
+		for ; i >= start; i-- {
+			if code[i] == ')' {
+				depth++
+			} else if code[i] == '(' {
+				if depth--; depth == 0 {
+					break
+				}
+			}
+		}
+		i = max(i, start)
+		for i > start && (isWordByte(code[i-1]) || code[i-1] == '.') {
+			i--
+		}
+		return reADSIObject.MatchString(code[i:end])
+	}
+	i := end
+	for i > start && isWordByte(code[i-1]) {
+		i--
+	}
+	if i == end {
+		return false
+	}
+	given := regexp.MustCompile(`(?im)(?:^|\W)` + regexp.QuoteMeta(code[i:end]) + `[ \t]*=([^=\n][^\n]*)`)
+	for _, a := range given.FindAllStringSubmatchIndex(code, -1) {
+		if reADSIObject.MatchString(code[a[2]:a[3]]) {
+			return true
+		}
+	}
+	return false
 }
 
 // codeAccount reports code that changes a user account, and what it does.
@@ -779,7 +841,7 @@ func codeAccount(t codeText) (string, bool) {
 	if reADSIPass.MatchString(t.code) || verb == "setpassword" || verb == "changepassword" {
 		return actPassword(user), true
 	}
-	if m := t.find(reADSIMember); m != nil || inv != nil && t.sub(inv, 2) != "" {
+	if m := t.adsiMember(); m != nil || inv != nil && t.sub(inv, 2) != "" {
 		if m == nil {
 			m = inv
 		}
