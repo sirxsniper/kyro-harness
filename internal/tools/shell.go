@@ -154,6 +154,9 @@ func (t RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result
 		if held != "" && (r.IsError || strings.Contains(r.Content, "(already ") && !strings.Contains(r.Content, "(already exited 0)")) {
 			r.Content += "\n" + strings.TrimSpace(held)
 		}
+		if note := servedFromProject(env, dir, command); note != "" && !r.IsError {
+			r.Content += "\n" + note
+		}
 		return r
 	}
 
@@ -258,6 +261,10 @@ func (t RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result
 	if code != 0 {
 		note += held
 	}
+	if left != "" {
+		left += servedFromProject(env, dir, command)
+	}
+	note += verifyRunsNote(env, command, code)
 	r := commandResult(ctx, env, command, code, stdout.String(), stderr.String(), took, timeout, timedOut, nulNote(nulGone)+note+changed+left)
 	if changed != "" && readOnlyRole(env) {
 		// It changes nothing in the project: a command that did failed.

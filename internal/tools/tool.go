@@ -499,6 +499,9 @@ type State struct {
 	// checksWrote is when the checks of a workflow's final checks last
 	// changed each file as they ran, by path.
 	checksWrote map[string]time.Time
+	// toldVerifyRuns is set once the model was told that a request it sent
+	// a local server by hand goes to verify instead.
+	toldVerifyRuns bool
 }
 
 // keptProof is the work's last proof as the first change after it found
