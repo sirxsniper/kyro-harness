@@ -363,7 +363,7 @@ func (a *Agent) guideAfterStep(readOnly bool) string {
 		}
 		request := g.request
 		g.mu.Unlock()
-		if since >= staleTodoCalls {
+		if since >= staleTodoCalls && !anyHeld(todos) { // a held item waits for its proof, not for the list
 			for _, t := range todos {
 				if t.Status == "in_progress" {
 					a.fire(guideNote{id: "task-list-update:" + t.Content, label: "the task list is out of date",
@@ -653,6 +653,17 @@ func newPlaceholder(old, new []byte) string {
 		}
 	}
 	return ""
+}
+
+// anyHeld reports whether Kyro holds an item of the list in progress until
+// its work is proven: the model did tick it.
+func anyHeld(todos []tools.Todo) bool {
+	for _, t := range todos {
+		if t.Held && t.Status != "completed" {
+			return true
+		}
+	}
+	return false
 }
 
 // quoteRequest is the user's request for a note, cut when very long.
