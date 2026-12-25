@@ -1851,8 +1851,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		for _, tc := range res.ToolCalls {
 			touched = touched || !lookingTools[tc.Function.Name]
 		}
-		// What the reply says is its review of the pictures taken before it.
-		missed, faulted := a.reviewPictures(res.Content)
+		// What the reply says or thinks is its review of the pictures taken
+		// before it.
+		missed, faulted := a.reviewPictures(res.Content, res.Reasoning)
 		if len(res.ToolCalls) == 0 && !toldTools && !usedTools && claimsNoTools(res.Content, res.Reasoning) {
 			// The model sometimes answers as if it were a plain chat with no
 			// tools, though the tools were sent with the request: tell it once.
@@ -2902,6 +2903,12 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 		// Planning only looks: the project's own checks show where things stand.
 		reply("Refused: in /plan, verify runs the project's own checks only; call it with no checks. The plan's checks run in the build.")
 		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
+		return nil
+	}
+	if msg := a.reviewFirst(name, args); msg != "" {
+		// It went on twice from its pictures without writing what it saw.
+		reply(msg)
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "the pictures' review first", IsError: true, Sub: a.sub})
 		return nil
 	}
 	if (name == "write_file" || name == "edit") && len(a.turnWrite) > 0 {

@@ -1156,9 +1156,9 @@ func (b *Browser) picture(ctx context.Context, env *Env, r *openBrowser, full bo
 	w, h, status, errs, at := r.wide, r.high, r.status, r.docErrors, r.address
 	r.mu.Unlock()
 	b.mu.Lock()
-	state := ""
+	state, act := "", ""
 	if len(b.acts) > 0 {
-		state = shortLine("after "+strings.Join(b.acts, ", "), 200)
+		state, act = shortLine("after "+strings.Join(b.acts, ", "), 200), screenAct(b.acts[len(b.acts)-1])
 	}
 	b.mu.Unlock()
 	var why []string
@@ -1171,7 +1171,7 @@ func (b *Browser) picture(ctx context.Context, env *Env, r *openBrowser, full bo
 	if errs > 0 {
 		why = append(why, "the page logged "+countText(errs, "script error", "script errors")+" (console)")
 	}
-	p, look := addPicture(env, view.picture(Pic{Address: at, Place: pagePlace(env.Root, at), W: w, H: h, State: state, Owner: env.Owner}, full), why)
+	p, look := addPicture(env, view.picture(Pic{Address: at, Place: pagePlace(env.Root, at), W: w, H: h, State: state, Act: act, Owner: env.Owner}, full), why)
 	what, display := "what is in view", fmt.Sprintf("%d×%d", w, h)
 	if full {
 		what = "the page"
@@ -1270,7 +1270,7 @@ func (r *openBrowser) capture(ctx context.Context, full bool) ([]byte, pageAnswe
 
 // picture fills in what the page's view says of a picture of it: how high
 // the page is (in the picture's pixels), whether the picture shows all of
-// it, and what covers it. A picture of all of a page longer than fullMost
+// it, what covers it, and at a phone's width what it does not fit. A picture of all of a page longer than fullMost
 // holds its top fullMost pixels, all a picture holds: it is of the whole
 // page all the same, and says so (sizeWords).
 func (v pageAnswer) picture(p Pic, full bool) Pic {
@@ -1279,6 +1279,7 @@ func (v pageAnswer) picture(p Pic, full bool) Pic {
 		p.PageH = v.Height * p.H / v.View
 	}
 	p.Full = full || v.Height <= v.View+1 // all of it, or it fits the view
+	p.Layout = v.Tight
 	if v.Over != "" {
 		p.Covered = fmt.Sprintf("%s (%d%% of the view)", v.Over, v.Share)
 	}

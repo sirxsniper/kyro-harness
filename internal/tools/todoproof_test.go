@@ -108,6 +108,24 @@ func TestTodoHeldNamesThePictures(t *testing.T) {
 	}
 }
 
+// A tick held while the model went on twice from its pictures without
+// writing what it saw puts that review first, as the pictures and verify
+// wait for it, then what the proof still lacks; Kyro ticks it itself.
+func TestTodoHeldPutsAnOwedReviewFirst(t *testing.T) {
+	withBrowser(t, true)
+	env := newEnv(t)
+	run(t, env, TodoWrite{}, todoList("make the page=in_progress"))
+	run(t, env, WriteFile{}, map[string]any{"file_path": "index.html", "content": "<h1>Shop</h1>\n<p>Open daily.</p>\n<p>Call us.</p>\n"})
+	env.State.AddPicture(Pic{Place: "index.html", W: 1280, H: 800, Own: true})
+	env.State.ReviewPictures("", "Looks right.")
+	env.State.ReviewPictures("", "Now the phone.")
+	r := run(t, env, TodoWrite{}, todoList("make the page=completed"))
+	want := `Not ticked: "make the page". You went on twice without writing what you saw in #1 index.html 1280×800: write seen:, wrong: and missing: (none where none) for each in your next message, then run verify with checks that run what you built, take ` + ShotNarrowName + " of index.html (screenshot tool), and Kyro marks it completed."
+	if !strings.Contains(r.Content, want) || strings.Contains(r.Content, "Not run:") {
+		t.Fatalf("the review first: %s", r.Content)
+	}
+}
+
 // A held item sent as completed again, with nothing proved since, stays
 // held: it is held to the same changes as at the first tick, whether it
 // was started or ticked at once.

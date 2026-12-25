@@ -117,7 +117,7 @@ func shotNote(st *tools.State, root string, checked bool) string {
 	if len(st.ShotsMissing()) == 0 {
 		// Taken, and not looked at: the reply that says what they show
 		// completes them.
-		return n + ", and its pictures are taken but not reviewed: " + strings.Join(st.ShotsUnreviewed(), "; ") + ". Write your reply again with, for each page and width, seen:, wrong: and missing: (none where none) before its Checked: block; a picture counts as proof only with them. Fix what they show wrong and picture it again."
+		return n + ", and its pictures are taken but not reviewed: " + strings.Join(st.ShotsUnreviewed(), "; ") + ". Write your reply again with, for each picture, seen:, wrong: and missing: (none where none) before its Checked: block; a picture counts as proof only with them. Fix what they show wrong and picture it again."
 	}
 	return n + ": picture it after your last change, " + shotWhat(st) + ". Picture each state the request names too (a form's error and its success, sent in the browser). Fix what they show and picture it again. If it cannot be pictured here, end your reply with \"Not verified:\" and why."
 }

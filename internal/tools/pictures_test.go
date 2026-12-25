@@ -35,7 +35,7 @@ func TestPicturesCountOnceReviewed(t *testing.T) {
 	if !s.Unverified() || len(s.ShotsMissing()) != 0 || len(s.ShotsUnreviewed()) != 2 || !s.ShotDue() {
 		t.Fatalf("taken and not reviewed: missing %v, unreviewed %v", s.ShotsMissing(), s.ShotsUnreviewed())
 	}
-	if g := shotGate(s); g != "the checks passed and the changed screen is pictured. Still to write in your reply: seen:, wrong: and missing: for each page and width of #1 and #2, then advance" {
+	if g := shotGate(s); g != "the checks passed and the changed screen is pictured. Still to write in your next message: seen:, wrong: and missing: for each of #1 and #2, then advance" {
 		t.Fatalf("a workflow's gate: %s", g)
 	}
 	missed, _ := s.ReviewPictures("", "Desktop and phone both look clean.")
@@ -155,8 +155,9 @@ func TestStandingAfterTheBatch(t *testing.T) {
 
 // A page of its own (an index page, a page another changed page sends its
 // form or links to, a page pictured already) needs a wide and a narrow
-// picture of all of itself; a style sheet a picture of any page; a part
-// of a page (a template, an include) none of its own.
+// picture of all of itself; a style sheet those of the pages, or of any
+// page where no page changed; a part of a page (a template, an include)
+// none of its own.
 func TestPicturesOfEachChangedPage(t *testing.T) {
 	withBrowser(t, true)
 	root := t.TempDir()
@@ -180,7 +181,7 @@ func TestPicturesOfEachChangedPage(t *testing.T) {
 	of := func(page string) []string {
 		return []string{ShotWideName + " of " + page, ShotNarrowName + " of " + page}
 	}
-	want := slices.Concat(of("admin.php"), of("book.php"), of("index.php"), []string{ShotWideName, ShotNarrowName})
+	want := slices.Concat(of("admin.php"), of("book.php"), of("index.php")) // the style sheet's are theirs
 	if got := s.ShotsMissing(); !slices.Equal(got, want) {
 		t.Fatalf("missing:\n%q\nwant\n%q", got, want)
 	}

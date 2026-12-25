@@ -374,7 +374,39 @@ K.view = () => {
     res.over = tag(over) + (over.id ? '#' + plain(over.id) : plain(cls));
     res.share = Math.round(most * 100 / 36);
   }
+  if (W <= 480) res.tight = tight(root, W);
   return res;
+};
+// tight is what a page laid out at a phone's width does not fit there: how
+// far it runs past the view's right edge, and the blocks of text under half
+// the view's width, wrapped, with a block beside them (a row that did not
+// stack), the first few.
+const tight = (root, W) => {
+  const out = [], past = Math.round(root.scrollWidth - W);
+  if (past > 1) out.push('the page is ' + (W + past) + ' px wide, so it scrolls sideways by ' + past + ' px');
+  const beside = el => {
+    for (let n = el; n.parentElement && n !== document.body; n = n.parentElement) {
+      const r = n.getBoundingClientRect();
+      if (r.width >= W * .9) return null;
+      for (const s of n.parentElement.children) {
+        const q = s.getBoundingClientRect();
+        if (s === n || q.width < 1 || q.height < 1 || !shown(s)) continue;
+        if (Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > Math.min(r.height, q.height) / 2 && (q.right <= r.left + 1 || q.left >= r.right - 1)) return q;
+      }
+    }
+    return null;
+  };
+  let n = 0, looked = 0;
+  for (const el of document.querySelectorAll('h1,h2,h3,p')) {
+    if (++looked > 400) break;
+    const r = el.getBoundingClientRect(), text = plain(el.innerText);
+    if (text.length < 12 || r.width < 1 || r.width >= W / 2 || !shown(el)) continue;
+    const s = styleOf(el), line = s && parseFloat(s.lineHeight) || (s && parseFloat(s.fontSize) || 16) * 1.2;
+    const q = r.height >= line * 1.8 && beside(el); // wrapped, beside another
+    if (q && ++n <= 3) out.push(tag(el) + ' "' + cut(text, 40) + '" is ' + Math.round(r.width) + ' px wide, beside a block ' + Math.round(q.width) + ' px wide');
+  }
+  if (n > 3) out.push((n - 3) + ' more blocks of text so');
+  return out;
 };
 return K;
 }`

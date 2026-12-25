@@ -165,7 +165,7 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	content := fmt.Sprintf("Task list saved (%d of %d done).\n%s", done, len(list), b.String())
 	display := fmt.Sprintf("%d of %d done", done, len(list))
 	if len(held) > 0 {
-		content += "\n" + heldNote(held, passed, shots, review)
+		content += "\n" + heldNote(held, passed, shots, review, s.ReviewOwed(env.Owner))
 		display += fmt.Sprintf(" · %d held for proof", len(held))
 	}
 	return Result{Content: content, Display: display}
@@ -257,10 +257,27 @@ func (s *State) listedLocked() time.Time {
 // their proof still lacks: verify, unless it passed after the last change
 // (passed), the pictures still to take (shots), and the review of those
 // taken (review names them, "" none). Kyro ticks them itself once proven.
-func heldNote(items []string, passed bool, shots []string, review string) string {
+// When the model went on twice from its pictures without that review
+// (owed names them), the review comes first, as the pictures and verify
+// wait for it, and the note says only what follows it.
+func heldNote(items []string, passed bool, shots []string, review, owed string) string {
 	quoted := make([]string, len(items))
 	for i, it := range items {
 		quoted[i] = fmt.Sprintf("%q", it)
+	}
+	if owed != "" {
+		var then []string
+		if !passed {
+			then = append(then, "run verify with checks that run what you built")
+		}
+		if len(shots) > 0 {
+			then = append(then, "take "+strings.Join(shots, " and ")+" (screenshot tool)")
+		}
+		next := ""
+		if len(then) > 0 {
+			next = ", then " + strings.Join(then, ", ")
+		}
+		return "Not ticked: " + strings.Join(quoted, ", ") + ". You went on twice without writing what you saw in " + owed + ": write seen:, wrong: and missing: (none where none) for each in your next message" + next + ", and Kyro marks it completed."
 	}
 	var what []string
 	if len(shots) > 0 {

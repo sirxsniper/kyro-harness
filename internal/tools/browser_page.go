@@ -736,6 +736,7 @@ type pageAnswer struct {
 	N, Index, Top, Height, View, Share  int
 	Across                              int // the view's width, as the page lays out
 	Lines, Went, Options                []string
+	Tight                               []string // what a page at a phone's width does not fit there
 	Labels                              map[string]string
 	Label, Secret, Over, Value          string
 	X, Y                                float64
