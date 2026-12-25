@@ -610,7 +610,7 @@ func TestCannotRunClearedWhenTreeChanges(t *testing.T) {
 	var seen [][]provider.Message
 	srv := fakeQwen(t, []string{
 		call("write_file", map[string]string{"file_path": "a.txt", "content": "x"}), "Wrote a.txt.",
-		call("write_file", map[string]string{"file_path": "installed.flag", "content": "1\n"}), "Installed.",
+		call("write_file", map[string]string{"file_path": "installed.flag", "content": "1\n"}), "Installed.\n\nChecked: the project's check passed.",
 	}, &seen)
 	defer srv.Close()
 	a, _ := snapTestAgent(t, srv.URL, &recUI{})

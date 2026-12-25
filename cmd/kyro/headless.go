@@ -134,6 +134,8 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	stopped := a.StopJobs()
 	if t.reply != "" {
 		ui.last = t.reply
+	} else if s := a.Answer(); s != "" && ui.refusal == "" {
+		ui.last = s // the report, when a note of Kyro's drew a shorter reply after it
 	} else if t.command && ui.last == "" && ui.refusal == "" {
 		msgs := a.Messages()
 		if n := len(msgs); n > 0 {

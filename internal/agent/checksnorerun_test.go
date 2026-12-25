@@ -97,7 +97,7 @@ func TestPassingChecksClearTheFailure(t *testing.T) {
 		call("write_file", map[string]string{"file_path": "a.txt", "content": "x"}),
 		"Wrote a.txt.",
 		call("write_file", map[string]string{"file_path": "ok", "content": "x"}),
-		"Fixed it.",
+		"Fixed it.\n\nChecked: the project's check passed.",
 	}, &seen)
 	defer srv.Close()
 	ui := &recUI{}

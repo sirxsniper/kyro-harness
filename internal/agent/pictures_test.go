@@ -135,7 +135,8 @@ func TestUnreviewedPicturesAskedAtTheEnd(t *testing.T) {
 
 // The reply that ends a change's turn ends with its "Checked:" block: one
 // that goes on after it is asked once to put it last, with the pictures as
-// they were taken; one with none, or with it last, is not asked.
+// they were taken, and one with none is asked once for it; one with it
+// last, or that says what it checked in its words, is not asked.
 func TestCheckedBlockLast(t *testing.T) {
 	for _, c := range []struct {
 		reply     string
@@ -170,7 +171,7 @@ func TestCheckedBlockLast(t *testing.T) {
 	if len(seen) != 3 || !strings.HasPrefix(lastText(seen[2]), "[Kyro] Your reply goes on after its \"Checked:\" or \"Not verified:\" block: write it again with that block last") {
 		t.Fatalf("asked once to put it last: %d calls: %s", len(seen), lastText(seen[len(seen)-1]))
 	}
-	for _, reply := range []string{"Made app.py.", "Made app.py.\n\nChecked:\n- `python app.py` printed:\n\n```\n1\n2\n3\n```"} {
+	for _, reply := range []string{"Made app.py.\n\nChecked:\n- `python app.py` printed:\n\n```\n1\n2\n3\n```", "Made app.py; checked: python app.py printed 1, 2 and 3."} {
 		seen = nil
 		srv2 := fakeQwen(t, []string{
 			call("write_file", map[string]string{"file_path": "app.py", "content": "print(1)\nprint(2)\nprint(3)\n"}),
@@ -181,8 +182,21 @@ func TestCheckedBlockLast(t *testing.T) {
 		b, _ := newTestAgent(t, srv2.URL, permission.Full, &recUI{}, true)
 		b.Run(context.Background(), "make app.py")
 		if len(seen) != 2 {
-			t.Fatalf("a reply with no block, or that ends with it, is not asked for it: %d calls: %q", len(seen), reply)
+			t.Fatalf("a reply that ends with its block, or says what it checked, is not asked for it: %d calls: %q", len(seen), reply)
 		}
+	}
+	seen = nil
+	srv3 := fakeQwen(t, []string{
+		call("write_file", map[string]string{"file_path": "app.py", "content": "print(1)\nprint(2)\nprint(3)\n"}),
+		"Made app.py.",
+		"Made app.py.",
+		"Never sent.",
+	}, &seen)
+	defer srv3.Close()
+	c, _ := newTestAgent(t, srv3.URL, permission.Full, &recUI{}, true)
+	c.Run(context.Background(), "make app.py")
+	if len(seen) != 3 || !strings.HasPrefix(lastText(seen[2]), "[Kyro] Your reply ends the turn without a \"Checked:\" or \"Not verified:\" block: write it again, ending with that block.") {
+		t.Fatalf("a reply with no block is asked for it once: %d calls: %s", len(seen), lastText(seen[len(seen)-1]))
 	}
 }
 

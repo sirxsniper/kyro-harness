@@ -274,6 +274,9 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	err := t.ended(ctx)
 	stopped := a.StopJobs()
 	reply := ui.reply()
+	if s := a.Answer(); s != "" && ui.refused() == "" {
+		reply = s
+	}
 	if t.reply != "" {
 		reply = t.reply
 	}
@@ -405,6 +408,8 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 				ev := map[string]any{"type": "done", "reply": ui.reply()}
 				if r := ui.refused(); r != "" {
 					ev["refusal"] = r
+				} else if s := a.Answer(); s != "" {
+					ev["reply"] = s
 				}
 				if err != nil {
 					ev["error"] = err.Error()

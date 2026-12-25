@@ -413,6 +413,9 @@ func (c *collector) Ask(ctx context.Context, q tools.Question) (string, error) {
 
 // answer is the agent's last reply, as kyro -p prints it.
 func (c *collector) answer(a *agent.Agent) string {
+	if s := a.Answer(); s != "" {
+		return s // the report, when a note of Kyro's drew a shorter reply after it
+	}
 	c.mu.Lock()
 	last := c.last
 	c.mu.Unlock()
