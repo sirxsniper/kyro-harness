@@ -115,8 +115,9 @@ func TestOfferAtTheEndStillAsked(t *testing.T) {
 }
 
 // The checks still failing are not said again when their command is not
-// installed (nothing the files did), nor after a trivial change (a typo
-// cannot have broken them), nor when the turn changed nothing.
+// installed (nothing the files did: the change is asked for its proof as
+// where there are no checks), nor after a trivial change (a typo cannot
+// have broken them), nor when the turn changed nothing.
 func TestFailingNotSaidAgainWhenNotTheChange(t *testing.T) {
 	// A command that is not installed.
 	var seen [][]provider.Message
@@ -124,14 +125,15 @@ func TestFailingNotSaidAgainWhenNotTheChange(t *testing.T) {
 		call("write_file", map[string]string{"file_path": "a.py", "content": "a = 1\nb = 2\nc = 3\n"}),
 		call("verify", nil),
 		"Done.",
+		"Not verified: kyro-no-such-tool is not installed here.",
 		"Never sent.",
 	}, &seen)
 	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
 	check := "kyro-no-such-tool --check ."
 	a.cfg.Checks, a.env.Checks = []string{check}, []string{check}
 	a.Run(context.Background(), "write a.py")
-	if len(seen) != 3 || failedAgainNotes(seen) != 0 {
-		t.Fatalf("a missing command: %d calls, %d notes", len(seen), failedAgainNotes(seen))
+	if len(seen) != 4 || failedAgainNotes(seen) != 0 || len(proofNotes(seen)) != 1 {
+		t.Fatalf("a missing command: %d calls, %d notes, %d asks for proof", len(seen), failedAgainNotes(seen), len(proofNotes(seen)))
 	}
 	srv.Close()
 	// A typo in a repo whose check fails already.

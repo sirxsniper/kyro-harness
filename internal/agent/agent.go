@@ -1891,7 +1891,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				a.add(provider.Message{Role: "user", Content: a.failedAgainText()})
 				continue
 			}
-			if settled && a.state.Unverified() && !a.state.ChecksFailed() {
+			if settled && a.state.Unverified() && !a.checksBroken() {
 				a.joinSnap()
 				switch out, note := a.autoCheck(ctx); out {
 				case checkFlowEnded:
@@ -1980,7 +1980,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 					continue
 				}
 			}
-			if settled && !unprovenNoted && !said && !asking && end.Reason != "checks" && a.state.Unverified() && !a.state.ChecksFailed() && !a.state.TrivialSince(proofFrom) {
+			if settled && !unprovenNoted && !said && !asking && end.Reason != "checks" && a.state.Unverified() && !a.checksBroken() && !a.state.TrivialSince(proofFrom) {
 				// The asks are used up and the work is still unproven: the
 				// reply that ends the turn says so, whatever else it says.
 				// Failing checks have notes of their own, and a question

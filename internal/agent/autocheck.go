@@ -368,6 +368,14 @@ func (a *Agent) proofOutcome() (checkOutcome, string) {
 	return checkProveIt, proveNote(st, a.cfg.Root, a.env.Remote.Get() != nil)
 }
 
+// checksBroken reports whether the checks failed on the files as they are,
+// and not only because their commands are not installed here: those are no
+// failure of the work, which is then proven as where there are no checks,
+// asked for again and noted when it is not.
+func (a *Agent) checksBroken() bool {
+	return a.state.ChecksFailed() && !a.state.FailingMissing()
+}
+
 // failingNoteDue reports whether a reply that leaves the checks failing is
 // told once more to fix them or to show they failed before: they failed
 // since from (the turn's start, or that of the turn whose agent's work this
