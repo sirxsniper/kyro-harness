@@ -1,0 +1,252 @@
+package tools
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A trivial change costs no extra step: the docs, comments or blank lines
+// only, or two lines or fewer in one file that was there. A new file, three
+// lines, or two files are not trivial, and neither is a list of
+// dependencies however it is named.
+func TestTrivialChanges(t *testing.T) {
+	code := "package a\n\nfunc A() int {\n\treturn 1\n}\n"
+	type change struct{ path, old, new string }
+	cases := []struct {
+		name    string
+		changes []change
+		trivial bool
+	}{
+		{"docs", []change{{"README.md", "# A\n", "# A\n\nMany\nnew\nlines\nof\nprose.\n"}, {"docs/guide.rst", "", "Guide\n=====\n"}}, true},
+		{"comments", []change{{"a.go", code, "// Package a says one.\npackage a\n\n// A is one.\n// Always.\nfunc A() int {\n\treturn 1\n}\n"}}, true},
+		{"two lines", []change{{"a.go", code, "package a\n\nfunc A() int {\n\treturn 2 // two\n}\n"}}, true},
+		{"three lines", []change{{"a.go", code, "package a\n\nfunc A() int {\n\tx := 1\n\ty := 2\n\treturn x + y\n}\n"}}, false},
+		{"a new file", []change{{"b.go", "", "package a\n"}}, false},
+		{"two files", []change{{"a.go", code, strings.Replace(code, "1", "2", 1)}, {"c.go", code, strings.Replace(code, "1", "3", 1)}}, false},
+		{"dependencies", []change{{"requirements.txt", "", "flask\n"}}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			env := newEnv(t)
+			for _, ch := range c.changes {
+				p := filepath.Join(env.Root, ch.path)
+				var old []byte
+				if ch.old != "" {
+					old = []byte(ch.old)
+				}
+				markFile(env, p, old, []byte(ch.new), ch.old == "")
+			}
+			if got := env.State.Trivial(); got != c.trivial {
+				t.Fatalf("trivial: %v, want %v", got, c.trivial)
+			}
+			if !env.State.Unverified() {
+				t.Fatal("any change, trivial or not, is unverified until checked")
+			}
+		})
+	}
+	if docFile("CMakeLists.txt") || docFile("requirements-dev.txt") || !docFile("notes.txt") || !docFile("LICENSE") {
+		t.Error("docs are prose no program reads")
+	}
+}
+
+// A command's changes are named file by file from the patch of them, with
+// what each did, so a page a generator wrote is a page.
+func TestMarkDiffNamesEachFile(t *testing.T) {
+	env := newEnv(t)
+	os.WriteFile(filepath.Join(env.Root, "index.html"), []byte("<h1>x</h1>\n"), 0o644)
+	patch := strings.Join([]string{
+		"diff --git a/index.html b/index.html",
+		"new file mode 100644",
+		"--- /dev/null",
+		"+++ b/index.html",
+		"@@ -0,0 +1 @@",
+		"+<h1>x</h1>",
+		"diff --git a/src/app.py b/src/app.py",
+		"--- a/src/app.py",
+		"+++ b/src/app.py",
+		"@@ -1,2 +1,2 @@",
+		"-# old note",
+		"+# new note",
+		"diff --git a/my notes.md b/my notes.md",
+		"deleted file mode 100644",
+		"--- a/my notes.md",
+		"+++ /dev/null",
+		"@@ -1 +0,0 @@",
+		"-gone",
+		"diff --git a/logo.png b/logo.png",
+		"Binary files a/logo.png and b/logo.png differ",
+		"",
+	}, "\n")
+	if n := MarkDiff(env, patch, nil); n != 4 {
+		t.Fatalf("recorded %d files", n)
+	}
+	var got []string
+	for _, p := range env.State.SinceProof() {
+		got = append(got, filepath.ToSlash(Rel(env.Root, p)))
+	}
+	if strings.Join(got, ",") != "index.html,logo.png,my notes.md,src/app.py" {
+		t.Fatalf("files: %v", got)
+	}
+	if !env.State.UIChanged() || !env.State.DrawsScreen(filepath.Join(env.Root, "index.html")) {
+		t.Fatal("the page a command wrote draws a screen")
+	}
+	if env.State.Trivial() {
+		t.Fatal("a new page and a binary are not trivial")
+	}
+	only := newEnv(t)
+	MarkDiff(only, patch, func(abs string) bool { return strings.HasSuffix(abs, "app.py") })
+	if !only.State.Trivial() || len(only.State.SinceProof()) != 1 {
+		t.Fatal("a change of comments alone is trivial, and keep picks the files")
+	}
+}
+
+// A page needs one wide and one narrow honest shot after the last change:
+// a shot of a page that failed does not count, nor one before a change.
+func TestShotNeedsWideAndNarrow(t *testing.T) {
+	withBrowser(t, true)
+	s := NewState()
+	s.MarkChanged("/p/web/index.html")
+	if ok, need := s.RecordChecks(true, "", "test passed"); ok || !need {
+		t.Fatal("a changed page needs its pictures")
+	}
+	if !slices.Equal(s.ShotsMissing(), []string{ShotWideName, ShotNarrowName}) {
+		t.Fatalf("missing: %v", s.ShotsMissing())
+	}
+	if s.RecordShot("broken wide", 1280, false) || !slices.Contains(s.ShotsMissing(), ShotWideName) {
+		t.Fatal("a shot of a broken page counts for nothing")
+	}
+	if s.RecordShot("wide", 1280, true) || !slices.Equal(s.ShotsMissing(), []string{ShotNarrowName}) || !s.ShotDue() {
+		t.Fatalf("a wide shot alone: %v", s.ShotsMissing())
+	}
+	if s.RecordShot("tablet", 768, true) || !s.ShotDue() {
+		t.Fatal("a shot in between is neither")
+	}
+	if !s.RecordShot("narrow", 390, true) || s.Unverified() || s.ShotDue() {
+		t.Fatal("both shots after the passing checks verify it")
+	}
+	if got := strings.Join(s.Evidence, " | "); got != "test passed | wide | tablet | narrow" {
+		t.Fatalf("evidence: %s", got)
+	}
+	// A change after them needs both again, and a Go file alone none.
+	s.MarkChanged("/p/web/style.css")
+	s.RecordChecks(true, "", "")
+	if !slices.Equal(s.ShotsMissing(), []string{ShotWideName, ShotNarrowName}) {
+		t.Fatalf("after a change: %v", s.ShotsMissing())
+	}
+	s.RecordShot("wide", 1280, true)
+	s.RecordShot("narrow", 390, true)
+	s.MarkChanged("/p/main.go")
+	if len(s.ShotsMissing()) != 0 || s.UIChanged() {
+		t.Fatal("pictures are asked for the screens changed since the last ones, not all the session's")
+	}
+}
+
+// A window shot proves a desktop app's window; a page needs its own.
+func TestWindowNeedsAWindowShot(t *testing.T) {
+	old := WindowShotsWork
+	WindowShotsWork = func() bool { return true }
+	t.Cleanup(func() { WindowShotsWork = old })
+	withBrowser(t, true)
+	root := t.TempDir()
+	app := filepath.Join(root, "app.py")
+	os.WriteFile(app, []byte("import tkinter as tk\nroot = tk.Tk()\nroot.mainloop()\n"), 0o644)
+	s := NewState()
+	s.MarkChange(app, Delta{Made: true, Sized: true, Added: 3, Screen: screenOf(root, app, nil)})
+	if !s.WindowChanged() || s.UIChanged() {
+		t.Fatal("a tkinter program draws a window, not a page")
+	}
+	s.RecordChecks(true, "", "")
+	if !slices.Equal(s.ShotsMissing(), []string{ShotWindowName}) {
+		t.Fatalf("missing: %v", s.ShotsMissing())
+	}
+	if !s.RecordWindowShot("window shot", true) || s.Unverified() {
+		t.Fatal("a window shot after the checks verifies it")
+	}
+}
+
+// Which files draw which screen: a script is a page's in a web project and
+// nowhere else, an Electron app's pages show in its window, and a program
+// that imports a window library opens one.
+func TestScreenOf(t *testing.T) {
+	web := t.TempDir()
+	os.WriteFile(filepath.Join(web, "index.html"), []byte("<canvas></canvas>"), 0o644)
+	plain := t.TempDir()
+	electron := t.TempDir()
+	os.WriteFile(filepath.Join(electron, "package.json"), []byte(`{"devDependencies": {"electron": "^30.0.0"}}`), 0o644)
+	react := t.TempDir()
+	os.WriteFile(filepath.Join(react, "package.json"), []byte(`{"dependencies": {"react": "^19.0.0"}}`), 0o644)
+	for _, c := range []struct {
+		root, file, content, want string
+	}{
+		{web, "game.js", "let x = 1", ScreenPage},
+		{web, "src/main.ts", "let x = 1", ScreenPage},
+		{web, "api.php", "<?php echo 1;", ScreenPage},
+		{plain, "tool.js", "console.log(1)", ""},
+		{react, "src/util.ts", "export const x = 1", ScreenPage},
+		{electron, "main.js", "const { app } = require('electron')", ScreenWindow},
+		{electron, "index.html", "<p>x</p>", ScreenWindow},
+		{plain, "app.py", "import pygame\n", ScreenWindow},
+		{plain, "gui.py", "from PySide6.QtWidgets import QApplication\n", ScreenWindow},
+		{plain, "calc.py", "import sys\nprint(sum(map(int, sys.argv[1:])))\n", ""},
+		{plain, "main.go", "import \"fyne.io/fyne/v2/app\"", ScreenWindow},
+		{plain, "Form1.cs", "using System.Windows.Forms;\n", ScreenWindow},
+		{plain, "MainWindow.xaml", "<Window/>", ScreenWindow},
+		{plain, "style.css", "a{}", ScreenPage},
+		{plain, "main.go", "package main", ""},
+	} {
+		p := filepath.Join(c.root, filepath.FromSlash(c.file))
+		if got := screenOf(c.root, p, []byte(c.content)); got != c.want {
+			t.Errorf("%s: %q, want %q", c.file, got, c.want)
+		}
+	}
+}
+
+// A claim that a failing check failed before the change holds only once
+// try_checks saw it fail on the last commit, after it failed here.
+func TestFailedBeforeNeedsTheLastCommit(t *testing.T) {
+	s := NewState()
+	start := time.Now()
+	s.MarkChanged("/p/a.go")
+	s.MarkChecksFailed()
+	s.NoteFailing([]string{"go test ./..."})
+	if s.FailedBefore(start) {
+		t.Fatal("nothing showed it failed before")
+	}
+	s.NoteHeadFail("go vet ./...")
+	if s.FailedBefore(start) {
+		t.Fatal("another check failing on the last commit shows nothing")
+	}
+	s.NoteHeadFail("go test ./...")
+	if !s.FailedBefore(start) {
+		t.Fatal("the same check failing on the last commit shows it")
+	}
+	if s.FailedBefore(time.Now().Add(time.Second)) {
+		t.Fatal("a run before the turn began does not count")
+	}
+}
+
+// A change made on a host is tried there: a command run on the host after
+// it, other than one that only looks, is the try.
+func TestHostProofDue(t *testing.T) {
+	s := NewState()
+	s.AddHostChange("web1:/srv/app/README.md", 40, 0)
+	if s.HostProofDue() {
+		t.Fatal("docs need no try")
+	}
+	s.AddHostChange("web1:/srv/app/app.py", 12, 3)
+	if !s.HostProofDue() || s.Unverified() {
+		t.Fatal("code changed on the host needs a try there, and leaves this machine's checks as they are")
+	}
+	s.HostRan()
+	if s.HostProofDue() {
+		t.Fatal("a command run there after it is the try")
+	}
+	s.AddHostChange("web1:/srv/app/app.py", 1, 1)
+	if s.HostProofDue() {
+		t.Fatal("a line changed since is trivial")
+	}
+}

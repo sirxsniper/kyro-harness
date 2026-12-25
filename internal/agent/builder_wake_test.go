@@ -33,7 +33,8 @@ func TestBuilderWakeAfterScreenshotSaysVerified(t *testing.T) {
 			t.Fatalf("verify: %s", r.Content)
 		}
 		needShot := strings.Contains(r.Content, "take a screenshot")
-		if got := b.state.RecordShot("screenshot of index.html at 1280×800"); got != needShot {
+		b.state.RecordShot("screenshot of index.html at 1280×800", 1280, true)
+		if got := b.state.RecordShot("screenshot of index.html at 390×844", 390, true); got != needShot {
 			t.Fatalf("%s: the screenshot completes the verify: %v, a screenshot was asked for: %v", phase, got, needShot)
 		}
 		if a.state.Unverified() {

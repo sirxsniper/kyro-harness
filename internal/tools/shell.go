@@ -212,7 +212,7 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	if env.Tree != nil && before != "" {
 		if after := env.Tree(); after != before {
-			env.State.MarkChanged("")
+			markShellChanges(env, before)
 		}
 	}
 
@@ -225,6 +225,24 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		note = sandboxNote(env, said, dir, true)
 	}
 	return commandResult(ctx, env, command, code, stdout.String(), stderr.String(), took, timeout, timedOut, nulNote(nulGone)+note)
+}
+
+// markShellChanges records the files a command changed, each by its name
+// and what was done to it, from the change since the tree before it ran:
+// a page a generator wrote needs its pictures as one written with
+// write_file does. Where the change cannot be read, it is recorded with no
+// name.
+func markShellChanges(env *Env, before string) {
+	if env.Diff != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		patch, err := env.Diff(ctx, before)
+		cancel()
+		if err == nil {
+			MarkDiff(env, patch, nil)
+			return
+		}
+	}
+	env.State.MarkChanged("")
 }
 
 // leftRunning is run_shell_command's answer for a command let go of while

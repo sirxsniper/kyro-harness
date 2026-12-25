@@ -86,7 +86,7 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 		return errResult("%v", err)
 	}
 	note := fmt.Sprintf("screenshot of %s at %d×%d", str(args, "url"), w, h)
-	verified := env.State.RecordShot(note)
+	verified := env.State.RecordShot(note, w, true)
 	msg := fmt.Sprintf("Screenshot attached (%d×%d), saved at %s. Look at it and say what is right and what is wrong.", w, h, shot.Path)
 	if verified {
 		msg += " Verified: checks had already passed and the screen is now checked."

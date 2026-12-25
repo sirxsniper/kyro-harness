@@ -216,17 +216,17 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	}
 	env.State.MarkRead(p)
 	env.State.MarkLast(env.Owner, p, "changed")
+	// A file replaced whole shows as the change it made to what was there,
+	// as an edit does: the lines it added and removed, and their diff.
+	ch := newLineChange(old, []byte(content))
 	if !scratch && !readOnlyRole(env) && !IsPlanFile(env.Root, p) && !IsCheckFile(env.Root, p) { // a throwaway file, a plan or a check script is not code to check
-		env.State.MarkChanged(p)
+		env.State.MarkChange(p, changeOf(env.Root, p, ch, []byte(content), !exists))
 	}
 	lines := countLines(content)
 	if !exists {
 		return finishChange(ctx, env, p, Result{Content: fmt.Sprintf("Created %s (%d line%s).", Rel(env.Root, p), lines, plural(lines)),
 			Change: &FileChange{Path: p, New: []byte(content)}}, nil, false)
 	}
-	// A file replaced whole shows as the change it made to what was there,
-	// as an edit does: the lines it added and removed, and their diff.
-	ch := newLineChange(old, []byte(content))
 	add, del := ch.counts()
 	return finishChange(ctx, env, p, Result{Content: fmt.Sprintf("Replaced %s (%d line%s, +%d -%d).", Rel(env.Root, p), lines, plural(lines), add, del),
 		Change: &FileChange{Path: p, Old: old, New: []byte(content)}}, ch, false)
@@ -490,7 +490,7 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	env.State.MarkLast(env.Owner, p, "changed")
 	if !scratch && !readOnlyRole(env) && !IsPlanFile(env.Root, p) && !IsCheckFile(env.Root, p) {
-		env.State.MarkChanged(p)
+		markFile(env, p, b, []byte(out), false)
 	}
 	content := fmt.Sprintf("Edited %s (%d replacement%s).", rel, total, plural(total))
 	if len(hows) > 0 {

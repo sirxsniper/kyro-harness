@@ -1076,7 +1076,7 @@ func (b *Browser) picture(ctx context.Context, env *Env, r *openBrowser) (Result
 	size := fmt.Sprintf("%d×%d", browserWide, browserHigh)
 	note := fmt.Sprintf("screenshot of %s at %s", shortAddress(r.at()), size)
 	msg := fmt.Sprintf("Screenshot of what is in view attached (%s), saved at %s. Look at it and say what is right and what is wrong.", size, path)
-	if env.State.RecordShot(note) {
+	if env.State.RecordShot(note, browserWide, true) {
 		msg += " Verified: checks had already passed and the screen is now checked."
 	}
 	return Result{Content: b.withNews(r, msg), Images: []Image{{MIME: "image/png", Data: got.Data, Note: note}}, Display: size, Link: path}, nil

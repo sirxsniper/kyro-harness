@@ -50,12 +50,12 @@ func TestNoBrowserScreenChangeNeedsNoScreenshot(t *testing.T) {
 	}
 }
 
-// A native screen (Swift, Kotlin, XAML) and code in a folder of screens
-// cannot be pictured in a browser, so they need no screenshot even where a
-// browser is installed.
+// A phone app's screen (Swift, Kotlin) and code in a folder of screens
+// cannot be pictured here, so they need no screenshot even where a browser
+// is installed.
 func TestNativeScreenNeedsNoScreenshot(t *testing.T) {
 	withBrowser(t, true)
-	for _, f := range []string{"App/Views/Main.swift", "app/src/main/MainActivity.kt", "ui/MainWindow.xaml", "web/components/button.go", "app/views/README.md"} {
+	for _, f := range []string{"App/Views/Main.swift", "app/src/main/MainActivity.kt", "web/components/button.go", "app/views/README.md"} {
 		env := buildingEnv(t)
 		run(t, env, WriteFile{}, map[string]any{"file_path": f, "content": "x\n"})
 		if env.State.UIChanged() {
@@ -89,7 +89,7 @@ func TestTemplateNeedsScreenshotWithABrowser(t *testing.T) {
 	if !r.IsError || !strings.Contains(r.Content, "the checks passed, but a changed file draws a screen: take a screenshot of it (screenshot tool), then advance") {
 		t.Fatalf("the critique gate names the missing screenshot: %s", r.Content)
 	}
-	env.State.RecordShot("shot")
+	shootBoth(env.State)
 	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "critique", "result": "built"}); r.IsError {
 		t.Fatal(r.Content)
 	}
@@ -98,7 +98,7 @@ func TestTemplateNeedsScreenshotWithABrowser(t *testing.T) {
 			t.Fatalf("%s: %s", p, r.Content)
 		}
 	}
-	run(t, env, WriteFile{}, map[string]any{"file_path": "app/templates/page.jinja", "content": "<p>{{ y }}</p>"})
+	run(t, env, WriteFile{}, map[string]any{"file_path": "app/templates/page.jinja", "content": "<p>{{ y }}</p>\n<p>{{ z }}</p>\n<p>{{ w }}</p>\n"})
 	run(t, env, Verify{}, nil)
 	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "final_checks", "result": "fixed"}); r.IsError {
 		t.Fatal(r.Content)
@@ -113,7 +113,7 @@ func TestTemplateNeedsScreenshotWithABrowser(t *testing.T) {
 	if !r.IsError || !strings.Contains(r.Content, "take a screenshot of it (screenshot tool)") {
 		t.Fatalf("the done gate names the missing screenshot: %s", r.Content)
 	}
-	env.State.RecordShot("shot")
+	shootBoth(env.State)
 	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "advance", "phase": "done"}); r.IsError {
 		t.Fatal(r.Content)
 	}
@@ -133,4 +133,10 @@ func TestPageAddressOfALocalFile(t *testing.T) {
 	if !strings.HasPrefix(got, "file:///") || !strings.HasSuffix(got, "/my%20page.html") || strings.Contains(got, "%5C") {
 		t.Fatalf("not an address a browser opens: %s", got)
 	}
+}
+
+// shootBoth records an honest wide and an honest narrow screenshot.
+func shootBoth(s *State) {
+	s.RecordShot("wide shot", 1280, true)
+	s.RecordShot("narrow shot", 390, true)
 }

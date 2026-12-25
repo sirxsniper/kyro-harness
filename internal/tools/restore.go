@@ -170,7 +170,7 @@ func (s *State) Restore(rec StateRecord) {
 	s.unverified = true
 	s.testsOK = time.Time{}
 	s.failedAt = time.Time{}
-	s.Evidence, s.checkProof, s.shotProof = nil, "", ""
+	s.Evidence, s.checkProof, s.shotProofs = nil, "", nil
 	w.PhaseStart[w.Phase] = time.Now()
 }
 

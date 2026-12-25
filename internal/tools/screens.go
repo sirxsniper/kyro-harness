@@ -1,0 +1,414 @@
+package tools
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+)
+
+// What a change did decides what Kyro asks for before the work counts as
+// done. A change to the docs only, to comments or blank lines only, or of
+// two lines or fewer in one file that was there already is trivial: it is
+// never gated, so a typo costs no extra step. A file that draws a screen
+// needs pictures of it: a page a browser pictures (one wide and one narrow
+// shot), or the window of a desktop app or a game (a window shot).
+
+// The kinds of screen a changed file draws.
+const (
+	ScreenPage   = "page"   // a web page, its styles, scripts and templates
+	ScreenWindow = "window" // a desktop app's or a game's own window
+)
+
+// The widths a page is pictured at to count: one shot at least ShotWide
+// pixels wide and one at most ShotNarrow, both after the last change.
+const (
+	ShotWide   = 1024
+	ShotNarrow = 480
+)
+
+// Delta is what a change did to one file.
+type Delta struct {
+	Added, Removed int
+	Made           bool   // the change made the file
+	Sized          bool   // Added and Removed are known
+	Quiet          bool   // every line it changed is blank or a comment
+	Screen         string // ScreenPage or ScreenWindow when the file draws one
+}
+
+// ChangeOf is the change from old to new of the file p under root; old is
+// nil for a file the change made.
+func ChangeOf(root, p string, old, new []byte, made bool) Delta {
+	return changeOf(root, p, newLineChange(old, new), new, made)
+}
+
+// changeOf is ChangeOf with the diff of the change found already.
+func changeOf(root, p string, c *lineChange, new []byte, made bool) Delta {
+	ext := changeExt(p)
+	d := Delta{Made: made, Sized: true, Quiet: true, Screen: screenOf(root, p, new)}
+	for _, o := range c.ops {
+		line := ""
+		switch o.kind {
+		case '+':
+			d.Added++
+			line = c.bl[o.b]
+		case '-':
+			d.Removed++
+			line = c.al[o.a]
+		default:
+			continue
+		}
+		d.Quiet = d.Quiet && commentLine(ext, line)
+	}
+	return d
+}
+
+// changeExt is a file's extension for its comments: its own, or its name
+// for a file such as Makefile that has none.
+func changeExt(p string) string {
+	if e := strings.ToLower(filepath.Ext(p)); e != "" {
+		return e
+	}
+	return strings.ToLower(filepath.Base(p))
+}
+
+// commentMarks are the ways a line of a language's file starts that make
+// it a comment; nil where Kyro does not know them, so every line counts.
+func commentMarks(ext string) []string {
+	switch ext {
+	case ".go", ".js", ".mjs", ".cjs", ".ts", ".jsx", ".tsx", ".java", ".kt", ".kts", ".swift", ".c", ".cc", ".cpp", ".h", ".hpp",
+		".cs", ".rs", ".dart", ".scala", ".scss", ".less", ".zig", ".groovy", ".gradle":
+		return []string{"//", "/*", "* ", "*/"}
+	case ".php":
+		return []string{"//", "/*", "* ", "*/", "#"}
+	case ".css":
+		return []string{"/*", "* ", "*/"}
+	case ".py", ".sh", ".bash", ".zsh", ".rb", ".pl", ".yaml", ".yml", ".toml", ".ps1", ".r", ".cmake", ".mk", ".conf",
+		"makefile", "dockerfile", ".dockerfile", ".gitignore":
+		return []string{"#"}
+	case ".html", ".htm", ".xml", ".vue", ".svelte", ".xaml", ".svg":
+		return []string{"<!--", "-->"}
+	case ".sql", ".lua", ".hs":
+		return []string{"--"}
+	case ".ini", ".cfg":
+		return []string{";", "#"}
+	case ".bat", ".cmd":
+		return []string{"rem ", "::"}
+	}
+	return nil
+}
+
+// commentLine reports whether a line is blank or a comment in a file of
+// the extension ext.
+func commentLine(ext, line string) bool {
+	t := strings.TrimSpace(line)
+	if t == "" {
+		return true
+	}
+	if t == "*" {
+		t = "* "
+	}
+	low := strings.ToLower(t)
+	for _, m := range commentMarks(ext) {
+		if strings.HasPrefix(low, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// docNames are files with no extension that hold docs.
+var docNames = map[string]bool{"readme": true, "license": true, "licence": true, "changelog": true, "authors": true, "notice": true, "copying": true, "contributing": true}
+
+// docFile reports whether a file holds docs only: prose that no build or
+// program reads. A list of dependencies (requirements.txt) and a build
+// file (CMakeLists.txt) are not docs, whatever their extension.
+func docFile(p string) bool {
+	base := strings.ToLower(filepath.Base(p))
+	switch filepath.Ext(base) {
+	case ".md", ".markdown", ".rst", ".adoc":
+		return true
+	case ".txt":
+		return !strings.HasPrefix(base, "requirements") && !strings.HasPrefix(base, "constraints") && base != "cmakelists.txt"
+	case "":
+		return docNames[base]
+	}
+	return false
+}
+
+// pageExt are the files that draw a page a browser pictures, wherever they
+// are.
+var pageExt = map[string]bool{".html": true, ".htm": true, ".css": true, ".scss": true, ".sass": true, ".less": true, ".jsx": true, ".tsx": true,
+	".vue": true, ".svelte": true, ".astro": true, ".twig": true, ".blade": true, ".erb": true, ".hbs": true, ".ejs": true}
+
+// notPage are code, native screens, scripts, settings and text: no browser
+// pictures them, even in a folder of screens. A template language (.jinja,
+// .pug...) is not one of them.
+var notPage = map[string]bool{".go": true, ".rs": true, ".java": true, ".kt": true, ".swift": true, ".c": true, ".cc": true, ".cpp": true,
+	".h": true, ".hpp": true, ".cs": true, ".xaml": true, ".sh": true, ".json": true, ".yaml": true, ".yml": true, ".toml": true,
+	".md": true, ".txt": true, ".py": true, ".js": true, ".mjs": true, ".cjs": true, ".ts": true, ".php": true}
+
+// reGUI is the import of a library that opens a window, by the files of
+// each language that may hold one.
+var reGUI = map[string]*regexp.Regexp{
+	".py":  regexp.MustCompile(`(?m)^\s*(?:import|from)\s+(?:tkinter|Tkinter|customtkinter|pygame|pyglet|arcade|PyQt[456]|PySide[26]?|wx|kivy|dearpygui|flet)\b`),
+	".go":  regexp.MustCompile(`"(?:fyne\.io/fyne|gioui\.org|github\.com/hajimehoshi/ebiten|github\.com/gen2brain/raylib-go|github\.com/wailsapp/wails)`),
+	".rs":  regexp.MustCompile(`(?m)^\s*(?:use|extern crate)\s+(?:eframe|egui|iced|macroquad|bevy|ggez|slint|tauri)\b`),
+	".cs":  regexp.MustCompile(`(?m)^\s*using\s+(?:System\.Windows(?:\.Forms|\.Controls)?|Avalonia|Microsoft\.UI\.Xaml|Raylib_cs|MonoGame|Microsoft\.Xna)\b`),
+	".js":  regexp.MustCompile(`require\(\s*['"]electron['"]\s*\)|from\s+['"]electron['"]`),
+	".mjs": regexp.MustCompile(`from\s+['"]electron['"]`),
+	".cjs": regexp.MustCompile(`require\(\s*['"]electron['"]\s*\)`),
+	".ts":  regexp.MustCompile(`from\s+['"]electron['"]|require\(\s*['"]electron['"]\s*\)`),
+}
+
+// screenOf is the screen a file draws: a page, a window, or "" for none.
+// content is the file as it is now (nil: read from disk). root is the
+// project, for the files that draw a page only in a web project (a
+// script, a PHP page) or a window only in an Electron app; "" when it is
+// not known.
+func screenOf(root, p string, content []byte) string {
+	ext := strings.ToLower(filepath.Ext(p))
+	if strings.Contains(p, ":") && !filepath.IsAbs(p) {
+		return "" // a file on a host: nothing here pictures it
+	}
+	if re := reGUI[ext]; re != nil {
+		if content == nil {
+			content = fileHead(p)
+		}
+		if re.Match(content) {
+			return ScreenWindow
+		}
+	}
+	electron := root != "" && electronApp(root)
+	switch {
+	case ext == ".xaml" || ext == ".pyw": // WPF's screens; a Python program run without a console
+		return ScreenWindow
+	case pageExt[ext] && electron:
+		return ScreenWindow // an Electron app's pages show in its own window
+	case pageExt[ext]:
+		return ScreenPage
+	case ext == ".js" || ext == ".mjs" || ext == ".ts" || ext == ".php":
+		switch {
+		case root == "":
+		case electron:
+			return ScreenWindow
+		case webProject(root):
+			return ScreenPage
+		}
+		return ""
+	case notPage[ext]:
+		return ""
+	}
+	s := filepath.ToSlash(p)
+	if strings.Contains(s, "/templates/") || strings.Contains(s, "/views/") || strings.Contains(s, "/components/") {
+		return ScreenPage
+	}
+	return ""
+}
+
+// fileHead is the start of a file, enough for its imports.
+func fileHead(p string) []byte {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	b, _ := io.ReadAll(io.LimitReader(f, 64<<10))
+	return b
+}
+
+// webDeps are the packages that make a package.json a web project's.
+var webDeps = []string{"react", "react-dom", "vue", "svelte", "vite", "next", "nuxt", "astro", "@angular/core", "preact", "solid-js", "lit",
+	"webpack", "parcel", "three", "phaser", "pixi.js", "jquery", "alpinejs", "htmx.org", "express", "@sveltejs/kit"}
+
+// packageDeps are a package.json's dependencies of every kind.
+func packageDeps(root string) map[string]bool {
+	b, err := os.ReadFile(filepath.Join(root, "package.json"))
+	if err != nil {
+		return nil
+	}
+	var pkg map[string]json.RawMessage
+	if json.Unmarshal(b, &pkg) != nil {
+		return nil
+	}
+	deps := map[string]bool{}
+	for _, k := range []string{"dependencies", "devDependencies", "peerDependencies"} {
+		var m map[string]any
+		if json.Unmarshal(pkg[k], &m) == nil {
+			for d := range m {
+				deps[d] = true
+			}
+		}
+	}
+	return deps
+}
+
+// electronApp reports whether the project is an Electron app.
+func electronApp(root string) bool { return packageDeps(root)["electron"] }
+
+// webProject reports whether the project makes web pages: it has an HTML
+// file at its top or one folder down, or its package.json is a web one's.
+func webProject(root string) bool {
+	deps := packageDeps(root)
+	for _, d := range webDeps {
+		if deps[d] {
+			return true
+		}
+	}
+	top, err := os.ReadDir(root)
+	if err != nil {
+		return false
+	}
+	isPage := func(name string) bool {
+		e := strings.ToLower(filepath.Ext(name))
+		return e == ".html" || e == ".htm"
+	}
+	for _, e := range top {
+		if !e.IsDir() && isPage(e.Name()) {
+			return true
+		}
+	}
+	for _, e := range top {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || e.Name() == "node_modules" || e.Name() == "vendor" {
+			continue
+		}
+		sub, err := os.ReadDir(filepath.Join(root, e.Name()))
+		if err != nil {
+			continue
+		}
+		for _, f := range sub {
+			if !f.IsDir() && isPage(f.Name()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// markFile records a change a tool made to the file p, from what it held
+// before (old, nil for a file it made) to what it holds now.
+func markFile(env *Env, p string, old, new []byte, made bool) {
+	env.State.MarkChange(p, ChangeOf(env.Root, p, old, new, made))
+}
+
+// MarkDiff records each file a patch from git diff changes, with what it
+// did to it, as changes of the work; keep says which of them (by absolute
+// path) to record, nil for all. It gives how many it recorded.
+func MarkDiff(env *Env, patch string, keep func(abs string) bool) int {
+	n := 0
+	for _, f := range patchFiles(patch) {
+		abs := filepath.Join(env.Root, filepath.FromSlash(f.path))
+		if IsPlanFile(env.Root, abs) || IsCheckFile(env.Root, abs) || keep != nil && !keep(abs) {
+			continue
+		}
+		d := f.delta
+		var now []byte
+		if !f.gone {
+			now = fileHead(abs)
+		}
+		d.Screen = screenOf(env.Root, abs, now)
+		env.State.MarkChange(abs, d)
+		n++
+	}
+	return n
+}
+
+// patchFile is one file of a patch: its path (relative, with forward
+// slashes), what was done to it, and whether it was deleted.
+type patchFile struct {
+	path  string
+	delta Delta
+	gone  bool
+}
+
+// patchFiles reads a patch as git diff writes it, file by file.
+func patchFiles(patch string) []patchFile {
+	var out []patchFile
+	var cur *patchFile
+	ext := ""
+	for _, l := range strings.Split(strings.ReplaceAll(patch, "\r\n", "\n"), "\n") {
+		switch {
+		case strings.HasPrefix(l, "diff --git "):
+			out = append(out, patchFile{path: headerPath(strings.TrimPrefix(l, "diff --git ")), delta: Delta{Sized: true, Quiet: true}})
+			cur = &out[len(out)-1]
+			ext = changeExt(cur.path)
+		case cur == nil:
+		case strings.HasPrefix(l, "new file mode"):
+			cur.delta.Made = true
+		case strings.HasPrefix(l, "deleted file mode"):
+			cur.gone = true
+		case strings.HasPrefix(l, "Binary files "):
+			cur.delta.Sized, cur.delta.Quiet = false, false
+		case strings.HasPrefix(l, "+++ "), strings.HasPrefix(l, "--- "):
+			if p := patchPath(l[4:]); p != "" {
+				cur.path = p
+				ext = changeExt(p)
+			}
+		case strings.HasPrefix(l, "+"):
+			cur.delta.Added++
+			cur.delta.Quiet = cur.delta.Quiet && commentLine(ext, l[1:])
+		case strings.HasPrefix(l, "-"):
+			cur.delta.Removed++
+			cur.delta.Quiet = cur.delta.Quiet && commentLine(ext, l[1:])
+		}
+	}
+	return out
+}
+
+// headerPath is the file a diff --git line names: a/X b/X, with the two
+// the same as no renames are looked for.
+func headerPath(rest string) string {
+	if strings.HasPrefix(rest, `"`) {
+		if i := strings.Index(rest, `" `); i > 0 {
+			return patchPath(rest[:i+1])
+		}
+	}
+	if n := len(rest); n >= 5 && (n-1)%2 == 0 {
+		return strings.TrimPrefix(rest[:(n-1)/2], "a/")
+	}
+	if a, _, ok := strings.Cut(rest, " b/"); ok {
+		return strings.TrimPrefix(a, "a/")
+	}
+	return rest
+}
+
+// patchPath is the path of a ---/+++ line, "" for /dev/null.
+func patchPath(s string) string {
+	s = strings.TrimRight(s, "\t")
+	if strings.HasPrefix(s, `"`) {
+		if u, err := strconv.Unquote(s); err == nil {
+			s = u
+		}
+	}
+	if s == "/dev/null" {
+		return ""
+	}
+	if len(s) > 2 && (s[:2] == "a/" || s[:2] == "b/") {
+		return s[2:]
+	}
+	return s
+}
+
+// WindowShotsWork reports whether a window of a program can be pictured
+// here: on Windows always; on macOS with screencapture; on Linux with a
+// display, xdotool and ImageMagick's import.
+var WindowShotsWork = func() bool {
+	switch runtime.GOOS {
+	case "windows":
+		return true
+	case "darwin":
+		_, err := exec.LookPath("screencapture")
+		return err == nil
+	}
+	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		return false
+	}
+	_, e1 := exec.LookPath("import")
+	_, e2 := exec.LookPath("xdotool")
+	return e1 == nil && e2 == nil
+}

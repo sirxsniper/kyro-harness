@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -42,6 +43,8 @@ type Result struct {
 	// command is not installed here; Failed counts every failing check.
 	Missing []string
 	Failed  int
+	// Empty (verify) counts the checks that found no tests to run.
+	Empty int
 	// Link is a file or an address the screen's line for the call links
 	// to, such as the picture a screenshot saved ("" for none).
 	Link string
@@ -383,10 +386,10 @@ type State struct {
 	unverified   bool
 	changed      map[string]bool
 	verifiedTree string
-	Evidence     []string // what proves the work as it is: the latest checks, the latest screenshot
+	Evidence     []string // what proves the work as it is: the latest checks, then each screenshot with its size
 	planReviews  map[string]*planReview
 	checkProof   string
-	shotProof    string
+	shotProofs   []string
 	Goal         *Goal // the goal of /goal (nil: none)
 	tokens       func() int64
 	lastChange   time.Time
@@ -402,6 +405,27 @@ type State struct {
 	// host:path, as a hash; hostLog is every write to a host, in order.
 	hostRead map[string][32]byte
 	hostLog  []HostChange
+
+	// The last honest picture of a page ShotWide or more wide, of one
+	// ShotNarrow or less, and of a program's own window (shotAt is of any).
+	shotWide, shotNarrow, shotWindow time.Time
+	// failing are the project's checks that failed at failedAt; headFails
+	// the checks try_checks saw fail on the last commit, and when.
+	failing   []string
+	headFails map[string]time.Time
+	// changedAt is when each file last changed, by path. sinceProof is
+	// every file changed since the work was last proven, with what the
+	// changes did to it; sinceShot every file that draws a screen changed
+	// since the last full set of pictures, with its kind.
+	changedAt  map[string]time.Time
+	sinceProof map[string]*Delta
+	sinceShot  map[string]string
+	// nowChecks are the checks of a plan the user chose to build now,
+	// without a workflow: every verify runs them, as a goal's criteria.
+	nowChecks []string
+	// hostRan is when a command last ran on a host, for the proof of a
+	// change made there.
+	hostRan time.Time
 }
 
 // HostChange is one write to a file on a host: its host:path and the lines
@@ -409,6 +433,7 @@ type State struct {
 type HostChange struct {
 	Path           string
 	Added, Removed int
+	at             time.Time
 }
 
 // MarkHostRead records what read_file read of a file on a host (key is
@@ -440,8 +465,47 @@ func (s *State) HostReadUnchanged(key string, data []byte) (read bool, unchanged
 func (s *State) AddHostChange(key string, added, removed int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.hostLog = append(s.hostLog, HostChange{key, added, removed})
+	s.hostLog = append(s.hostLog, HostChange{key, added, removed, s.now()})
 	s.changed[key] = true
+}
+
+// HostRan notes that a command ran on a host: what was changed there
+// before it may have been tried.
+func (s *State) HostRan() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hostRan = s.now()
+}
+
+// HostProofDue reports whether files on a host changed since the last
+// command run there, other than trivially (docs, or two lines or fewer in
+// one file): the change was not tried where it runs.
+func (s *State) HostProofDue() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lines := map[string]int{}
+	docs := true
+	for _, c := range s.hostLog {
+		if !c.at.After(s.hostRan) {
+			continue
+		}
+		lines[c.Path] += max(c.Added, c.Removed)
+		_, path, _ := strings.Cut(c.Path, ":")
+		docs = docs && docFile(path)
+	}
+	if len(lines) == 0 || docs {
+		return false
+	}
+	for _, n := range lines {
+		return len(lines) > 1 || n > 2
+	}
+	return false
+}
+
+// hostKey reports whether a changed file is one on a host (host:path), not
+// a path on this machine.
+func hostKey(p string) bool {
+	return strings.Contains(p, ":") && !filepath.IsAbs(p) && !(len(p) > 1 && p[1] == ':')
 }
 
 // HostChanges is the files on hosts changed by the writes from the from-th
@@ -473,21 +537,27 @@ type lastFile struct{ path, how string }
 // be taken, so the checks decide alone (verify says the screen was not
 // seen).
 func (s *State) RecordChecks(ok bool, tree, evidence string) (verified bool, needShot bool) {
-	canShoot := s.UIChanged() && browserReady()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !ok {
 		return false, false
 	}
-	s.failedAt = time.Time{}
+	s.failedAt, s.failing = time.Time{}, nil
 	s.testsOK = s.now()
 	s.verifiedTree = tree // also while a screenshot is due: it completes these files' verify
 	s.addProof(evidence, false)
-	if canShoot && s.shotAt.Before(s.lastChange) {
+	if len(s.shotsMissing()) > 0 {
 		return false, true
 	}
-	s.unverified = false
+	s.proven()
 	return true, false
+}
+
+// proven notes that the work as it is now is proven. The caller holds
+// s.mu.
+func (s *State) proven() {
+	s.unverified = false
+	s.sinceProof = nil
 }
 
 // ResetProof forgets what passed: the checks changed, so the work must be
@@ -497,8 +567,8 @@ func (s *State) ResetProof() {
 	defer s.mu.Unlock()
 	s.unverified = true
 	s.testsOK = time.Time{}
-	s.failedAt = time.Time{}
-	s.Evidence, s.checkProof, s.shotProof = nil, "", ""
+	s.failedAt, s.failing = time.Time{}, nil
+	s.Evidence, s.checkProof, s.shotProofs = nil, "", nil
 }
 
 // now is the time for a change, a check or a screenshot: always later than
@@ -521,6 +591,52 @@ func (s *State) MarkChecksFailed() {
 	s.failedAt = s.now()
 }
 
+// FailedSince reports whether the checks failed on the files as they are
+// now, at or after t.
+func (s *State) FailedSince(t time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checksFailed() && !s.failedAt.Before(t)
+}
+
+// NoteFailing names the project's checks that failed on the files as they
+// are now, so a claim that they failed before the change can be tested.
+func (s *State) NoteFailing(checks []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failing = append([]string(nil), checks...)
+}
+
+// NoteHeadFail notes that try_checks ran a check on a clean copy of the
+// last commit and it failed there too.
+func (s *State) NoteHeadFail(check string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.headFails == nil {
+		s.headFails = map[string]time.Time{}
+	}
+	s.headFails[strings.TrimSpace(check)] = s.now()
+}
+
+// FailedBefore reports whether every check failing now was seen to fail
+// on the last commit too, tried after since and after it failed here: the
+// failure was there before the change. With no failing check named,
+// nothing is shown.
+func (s *State) FailedBefore(since time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.failing) == 0 {
+		return false
+	}
+	for _, c := range s.failing {
+		at, ok := s.headFails[strings.TrimSpace(c)]
+		if !ok || at.Before(since) || at.Before(s.failedAt) {
+			return false
+		}
+	}
+	return true
+}
+
 // ChecksFailed reports whether the checks failed and no file changed since.
 func (s *State) ChecksFailed() bool {
 	s.mu.Lock()
@@ -540,12 +656,12 @@ func (s *State) checksFailed() bool {
 func (s *State) ChecksState() string {
 	s.mu.Lock()
 	failed, unverified := s.checksFailed(), s.unverified
-	shotDue := s.unverified && s.testsOK.After(s.lastChange) && s.shotAt.Before(s.lastChange)
+	shotDue := s.unverified && s.testsOK.After(s.lastChange) && len(s.shotsMissing()) > 0
 	s.mu.Unlock()
 	switch {
 	case failed:
 		return "failing"
-	case shotDue && s.UIChanged() && browserReady():
+	case shotDue:
 		return "shot"
 	case unverified:
 		return "unchecked"
@@ -567,38 +683,153 @@ func (s *State) PassedSince(t time.Time) bool {
 	return !s.testsOK.IsZero() && !s.testsOK.Before(t)
 }
 
-// RecordShot notes a screenshot; it completes verification when checks
-// already passed after the last change.
-func (s *State) RecordShot(evidence string) bool {
+// RecordShot notes a screenshot of a page w pixels wide. Only an honest
+// one counts (ok): of a page that answered, with no script errors. It
+// completes verification when the checks already passed after the last
+// change and no picture is missing.
+func (s *State) RecordShot(evidence string, w int, ok bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.shotAt = s.now()
+	if !ok {
+		return false
+	}
+	t := s.now()
+	s.shotAt = t
+	if w >= ShotWide {
+		s.shotWide = t
+	}
+	if w <= ShotNarrow {
+		s.shotNarrow = t
+	}
+	return s.shotTaken(evidence)
+}
+
+// RecordWindowShot notes a picture of a program's own window; only an
+// honest one counts (ok).
+func (s *State) RecordWindowShot(evidence string, ok bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !ok {
+		return false
+	}
+	t := s.now()
+	s.shotAt, s.shotWindow = t, t
+	return s.shotTaken(evidence)
+}
+
+// shotTaken keeps a picture's proof. Once the changed screens have every
+// picture they need, they are pictured; the work is verified when the
+// checks passed after the last change too. The caller holds s.mu.
+func (s *State) shotTaken(evidence string) bool {
 	s.addProof(evidence, true)
-	if s.unverified && s.testsOK.After(s.lastChange) {
-		s.unverified = false
+	if len(s.shotsNeeded(false)) == 0 {
+		s.sinceShot = nil
+	}
+	if s.unverified && s.testsOK.After(s.lastChange) && len(s.shotsMissing()) == 0 {
+		s.proven()
 		return true
 	}
 	return false
 }
 
+// The pictures a changed screen needs, as ShotsMissing names them.
+const (
+	ShotWideName   = "a wide one (1280×800)"
+	ShotNarrowName = "a narrow one (390×844)"
+	ShotWindowName = "one of the program's window (screenshot with window)"
+)
+
+// ShotsMissing names the pictures the screens changed since the last full
+// set still need after the last change: a page needs a wide and a narrow
+// one, where a browser is installed, and a window a window shot, where one
+// can be taken. A trivial change needs none.
+func (s *State) ShotsMissing() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shotsMissing()
+}
+
+// shotsMissing is ShotsMissing for a caller that holds s.mu.
+func (s *State) shotsMissing() []string {
+	if s.trivial() {
+		return nil
+	}
+	return s.shotsNeeded(true)
+}
+
+// shotsNeeded is the pictures missing whatever the change, only of the
+// kinds that can be taken here when here is set. The caller holds s.mu.
+func (s *State) shotsNeeded(here bool) []string {
+	page, window := false, false
+	for _, k := range s.sinceShot {
+		page = page || k == ScreenPage
+		window = window || k == ScreenWindow
+	}
+	var miss []string
+	if page && (!here || browserReady()) {
+		if s.shotWide.Before(s.lastChange) {
+			miss = append(miss, ShotWideName)
+		}
+		if s.shotNarrow.Before(s.lastChange) {
+			miss = append(miss, ShotNarrowName)
+		}
+	}
+	if window && (!here || WindowShotsWork()) && s.shotWindow.Before(s.lastChange) {
+		miss = append(miss, ShotWindowName)
+	}
+	return miss
+}
+
+// PicturedOnly reports whether every file changed since the last proof
+// draws a screen and the screens have every picture they need after the
+// last change: for a project with no checks, the pictures prove it.
+func (s *State) PicturedOnly() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.sinceProof) == 0 || s.shotAt.Before(s.lastChange) {
+		return false
+	}
+	for _, d := range s.sinceProof {
+		if d.Screen == "" {
+			return false
+		}
+	}
+	return len(s.shotsNeeded(false)) == 0
+}
+
+// ScreensOnly reports whether every file changed since the last proof
+// draws a screen.
+func (s *State) ScreensOnly() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range s.sinceProof {
+		if d.Screen == "" {
+			return false
+		}
+	}
+	return len(s.sinceProof) > 0
+}
+
 // addProof keeps what proves the work as it is now: the latest passing
-// checks and the latest screenshot, one of each, checks first. The caller
-// holds s.mu.
+// checks, then each screenshot taken since the last change (the latest
+// few). The caller holds s.mu.
 func (s *State) addProof(evidence string, shot bool) {
 	if evidence == "" {
 		return
 	}
 	if shot {
-		s.shotProof = evidence
+		s.shotProofs = slices.DeleteFunc(s.shotProofs, func(e string) bool { return e == evidence })
+		if s.shotProofs = append(s.shotProofs, evidence); len(s.shotProofs) > 4 {
+			s.shotProofs = s.shotProofs[len(s.shotProofs)-4:]
+		}
 	} else {
 		s.checkProof = evidence
 	}
 	s.Evidence = s.Evidence[:0]
-	for _, e := range []string{s.checkProof, s.shotProof} {
-		if e != "" {
-			s.Evidence = append(s.Evidence, e)
-		}
+	if s.checkProof != "" {
+		s.Evidence = append(s.Evidence, s.checkProof)
 	}
+	s.Evidence = append(s.Evidence, s.shotProofs...)
 }
 
 // NewState makes an empty state.
@@ -656,24 +887,169 @@ func (s *State) ReadUnchanged(path string) (read bool, unchanged bool) {
 	return true, fi.ModTime().Equal(st.mod) && fi.Size() == st.size
 }
 
-// MarkChanged records a file change: the work becomes unverified, and the
-// checks that passed before it no longer prove anything.
+// MarkChanged records a change to a file, as far as Kyro can tell from
+// its name ("" for one it cannot name): the work becomes unverified, and
+// the checks that passed before it no longer prove anything.
 func (s *State) MarkChanged(path string) {
+	d := Delta{}
+	if path != "" {
+		d.Screen = screenOf("", path, nil)
+	}
+	s.MarkChange(path, d)
+}
+
+// MarkChange records a change to a file and what it did to it.
+func (s *State) MarkChange(path string, d Delta) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	t := s.now()
 	s.unverified = true
-	s.lastChange = s.now()
-	s.Evidence, s.checkProof, s.shotProof = nil, "", ""
+	s.lastChange = t
+	s.Evidence, s.checkProof, s.shotProofs = nil, "", nil
 	if path != "" {
 		s.changed[path] = true
 	}
+	s.note(path, d, t)
+}
+
+// note adds a change to the files changed since the last proof and, for a
+// screen, since the last pictures. The caller holds s.mu.
+func (s *State) note(path string, d Delta, t time.Time) {
+	if s.sinceProof == nil {
+		s.sinceProof = map[string]*Delta{}
+	}
+	if s.changedAt == nil {
+		s.changedAt = map[string]time.Time{}
+	}
+	s.changedAt[path] = t
+	if had := s.sinceProof[path]; had != nil {
+		// Changed again: what both did, from the first change on.
+		d.Added += had.Added
+		d.Removed += had.Removed
+		d.Made = had.Made
+		d.Sized = d.Sized && had.Sized
+		d.Quiet = d.Quiet && had.Quiet
+		if d.Screen == "" {
+			d.Screen = had.Screen
+		}
+	}
+	s.sinceProof[path] = &d
+	if d.Screen != "" {
+		if s.sinceShot == nil {
+			s.sinceShot = map[string]string{}
+		}
+		s.sinceShot[path] = d.Screen
+	}
+}
+
+// DrawsScreen reports whether a file changed since the last proof draws a
+// screen.
+func (s *State) DrawsScreen(path string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.sinceProof[path]
+	return d != nil && d.Screen != ""
+}
+
+// ChangedAfter reports whether the file at path was recorded as changed
+// after t.
+func (s *State) ChangedAfter(path string, t time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.changedAt[path].After(t)
+}
+
+// LastChange is when a file last changed (zero: none yet).
+func (s *State) LastChange() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastChange
+}
+
+// Trivial reports whether every change since the work was last proven is
+// trivial: to the docs only, to comments or blank lines only, or of two
+// lines or fewer in one file that was there already. Such a change is never
+// gated. With nothing changed since, there is nothing to prove.
+func (s *State) Trivial() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.trivial()
+}
+
+// TrivialSince is Trivial of the files changed at or after t alone: what a
+// turn that began at t changed. A change an earlier turn left unproven is
+// not asked about again in a turn that only fixed a typo.
+func (s *State) TrivialSince(t time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	since := map[string]*Delta{}
+	for p, d := range s.sinceProof {
+		if !s.changedAt[p].Before(t) {
+			since[p] = d
+		}
+	}
+	return trivialSet(since)
+}
+
+// trivial is Trivial for a caller that holds s.mu.
+func (s *State) trivial() bool { return trivialSet(s.sinceProof) }
+
+// trivialSet reports whether the changes to the files of set are trivial.
+func trivialSet(set map[string]*Delta) bool {
+	if len(set) == 0 {
+		return true
+	}
+	docs, quiet := true, true
+	for p, d := range set {
+		docs = docs && p != "" && !hostKey(p) && docFile(p)
+		quiet = quiet && d.Sized && d.Quiet
+	}
+	if docs || quiet {
+		return true
+	}
+	if len(set) == 1 {
+		for p, d := range set {
+			return p != "" && d.Sized && !d.Made && max(d.Added, d.Removed) <= 2
+		}
+	}
+	return false
+}
+
+// SinceProof lists the files changed since the work was last proven, in
+// order.
+func (s *State) SinceProof() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for p := range s.sinceProof {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// SetNowChecks keeps the checks of a plan the user chose to build now,
+// without a workflow: every verify runs them from then on.
+func (s *State) SetNowChecks(checks []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nowChecks = append([]string(nil), checks...)
+}
+
+// NowChecks are the checks of the plan the user chose to build now.
+func (s *State) NowChecks() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.nowChecks...)
 }
 
 // MarkVerified clears the unverified flag after a passing check.
 func (s *State) MarkVerified(tree, evidence string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.unverified = false
+	s.proven()
 	s.verifiedTree = tree
 	s.addProof(evidence, false)
 }
@@ -686,13 +1062,13 @@ func (s *State) VerifiedTree() string {
 	return s.verifiedTree
 }
 
-// ShotDue reports whether only a screenshot keeps the work unverified: the
+// ShotDue reports whether only pictures keep the work unverified: the
 // checks passed after the last change, but a changed file draws a screen
-// and none was taken since.
+// that was not pictured as it needs since.
 func (s *State) ShotDue() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.unverified && !s.testsOK.IsZero() && !s.testsOK.Before(s.lastChange)
+	return s.unverified && !s.testsOK.IsZero() && !s.testsOK.Before(s.lastChange) && len(s.shotsMissing()) > 0
 }
 
 // Unverified reports whether files changed since the last passing check.
@@ -714,22 +1090,21 @@ func (s *State) ChangedFiles() []string {
 	return out
 }
 
-// UIChanged reports whether a changed file draws a screen a browser can
-// picture: a web page, its styles or its components. A native screen
-// (Swift, Kotlin, XAML) cannot be pictured, so it needs no screenshot.
-func (s *State) UIChanged() bool {
-	for _, f := range s.ChangedFiles() {
-		switch strings.ToLower(filepath.Ext(f)) {
-		case ".html", ".htm", ".css", ".scss", ".sass", ".less", ".jsx", ".tsx", ".vue", ".svelte", ".astro", ".twig", ".blade", ".erb", ".hbs", ".ejs":
-			return true
-		case ".go", ".rs", ".java", ".kt", ".swift", ".c", ".cc", ".cpp", ".h", ".hpp", ".cs", ".xaml", ".sh", ".json", ".yaml", ".yml", ".toml", ".md", ".txt":
-			// Code, native screens, scripts, settings and text: no browser
-			// pictures them, even in a folder of screens. A template
-			// language (.jinja, .pug...) is not one of them.
-			continue
-		}
-		f = filepath.ToSlash(f)
-		if strings.Contains(f, "/templates/") || strings.Contains(f, "/views/") || strings.Contains(f, "/components/") {
+// UIChanged reports whether a file changed since the last full set of
+// pictures draws a page a browser can picture: a web page, its styles, its
+// components, or a script of a web project. A phone app's screen (Swift,
+// Kotlin) cannot be pictured here, so it needs no screenshot.
+func (s *State) UIChanged() bool { return s.screenChanged(ScreenPage) }
+
+// WindowChanged reports whether a file changed since the last full set of
+// pictures draws a desktop app's or a game's own window.
+func (s *State) WindowChanged() bool { return s.screenChanged(ScreenWindow) }
+
+func (s *State) screenChanged(kind string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range s.sinceShot {
+		if k == kind {
 			return true
 		}
 	}
