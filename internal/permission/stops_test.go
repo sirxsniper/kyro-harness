@@ -201,7 +201,7 @@ func TestStopTargets(t *testing.T) {
 		`pkill -P "$pid" php`:                  "",
 		`pkill -U 1000 php`:                    "php.exe,php.exe,php.exe",
 		`pkill -v node`:                        "ssh.exe,php.exe,php.exe,php.exe,node.exe,node,nginx",
-		`pkill -9 -f node`:                     "node.exe,node",
+		`pkill -9 -f node`:                     "node",
 		`killall -r 'ngi.x'`:                   "nginx",
 		`killall -l`:                           "",
 		`killall -I PHP`:                       "php.exe,php.exe,php.exe",
@@ -256,5 +256,22 @@ func TestPkillParentIsItsChildren(t *testing.T) {
 	}
 	if v := procsChecker(Full, fakeTable).Shell(`pkill -u 1000`); v.Decision != AskUser || v.Category != CatOtherStop {
 		t.Errorf("a user's every process: %+v", v)
+	}
+}
+
+// pkill -f matches command lines: a process whose command line the system
+// does not give (another user's on macOS) is not matched by a word of the
+// pattern found in its name.
+func TestPkillFullNeedsTheCommandLine(t *testing.T) {
+	onHost(t, "darwin")
+	table := []Proc{{PID: 4100, Name: "php", Cmd: "php -S localhost:8000", Own: true}, {PID: 5100, Name: "Python"}, {PID: 5200, Name: "node"}}
+	for _, cmd := range []string{`pkill -f "python -m http.server"`, `pkill -f "node server.js"`, `pkill -f php`} {
+		if v := procsChecker(Full, table).Shell(cmd); v.Decision != Allow || v.Category != CatStop {
+			t.Errorf("%q: %+v", cmd, v)
+		}
+	}
+	table = append(table, Proc{PID: 5300, Name: "Python", Cmd: "/usr/bin/python3 -m http.server 8000"})
+	if v := procsChecker(Full, table).Shell(`pkill -f "python3 -m http.server"`); v.Decision != AskUser || v.Ask != "Stop Python (PID 5300), which Kyro did not start? It belongs to another program." {
+		t.Errorf("a command line the system gives: %+v", v)
 	}
 }

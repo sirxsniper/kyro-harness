@@ -86,13 +86,11 @@ func exactNamed(name string, fold bool) stopTarget {
 	}}
 }
 
-var reLeadWord = regexp.MustCompile(`^[A-Za-z0-9_-]+`)
-
 // patternNamed matches as pkill's pattern and killall -r's: an extended
 // regular expression found in the program's name (all of it with exact),
-// or with full in its command line. Where the system gives no command
-// line, the pattern's first word found in the name counts. A pattern Go
-// cannot read is looked for as plain text.
+// or with full in its command line. A process whose command line the
+// system does not give (another user's on macOS) is not one Kyro can
+// match with full. A pattern Go cannot read is looked for as plain text.
 func patternNamed(pat string, exact, fold, full bool) stopTarget {
 	expr := pat
 	if exact {
@@ -102,7 +100,6 @@ func patternNamed(pat string, exact, fold, full bool) stopTarget {
 		expr = "(?i)" + expr
 	}
 	re, err := regexp.Compile(expr)
-	lead := strings.ToLower(reLeadWord.FindString(pat))
 	match := func(s string) bool {
 		if err != nil {
 			return strings.Contains(s, pat) || fold && strings.Contains(strings.ToLower(s), strings.ToLower(pat))
@@ -110,11 +107,8 @@ func patternNamed(pat string, exact, fold, full bool) stopTarget {
 		return re.MatchString(s)
 	}
 	return stopTarget{name: func(p Proc) bool {
-		if full && p.Cmd != "" {
-			return match(p.Cmd)
-		}
-		if full && lead != "" && strings.Contains(strings.ToLower(p.Name), lead) {
-			return true
+		if full {
+			return p.Cmd != "" && match(p.Cmd)
 		}
 		return match(p.Name) || match(strings.TrimSuffix(p.Name, ".exe"))
 	}}
