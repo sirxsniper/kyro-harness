@@ -543,7 +543,7 @@ changelog/
 
 | Where | What |
 | --- | --- |
-| `~/.kyro/settings.json` | Servers, model, default mode, rules, MCP servers, hooks, other tools' skill folders, theme, status line. |
+| `~/.kyro/settings.json` | Servers, model, default mode, rules, MCP servers, hooks, other tools' skill folders, theme, status line, reserved ports ([docs/permissions.md](docs/permissions.md#servers-and-ports)). |
 | `~/.kyro/themes/` | Your own colour themes. |
 | `~/.kyro/KYRO.md` | Your instructions for every project, made on the first run. |
 | `KYRO.md`, and `AGENTS.md` beside it | The project's instructions (both are read when both are there, KYRO.md first; comments are not). A folder with neither uses its `CLAUDE.md` the same way, except that `@file` lines in it are not followed; `/context` and `kyro doctor` name the file in use. A `## Checks` list sets what verify runs. Those of the folders above it, up to the top of its repository, count too; a folder inside the project with its own reaches the model when work first reaches that folder. An edited one is read again at your next message. |

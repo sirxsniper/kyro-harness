@@ -235,7 +235,7 @@ func TestBackgroundAgentLongReportIsCut(t *testing.T) {
 	}
 	long := report(30000)
 	note := EndNote(long)
-	if len(note) > 24500 || !strings.Contains(note, fmt.Sprintf("jobs output %d gives it in full", long.ID)) {
+	if len(note) > 24500 || !strings.Contains(note, fmt.Sprintf("the jobs tool (action output, id %d) gives it in full", long.ID)) {
 		t.Fatalf("note of %d chars: %q", len(note), note[len(note)-200:])
 	}
 }

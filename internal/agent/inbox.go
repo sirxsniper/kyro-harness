@@ -137,17 +137,12 @@ func (a *Agent) wakePrompt(ended []tools.BackgroundItem) string {
 	if b, ok := lastBuilder(ended); ok && (wf.Phase == "build" || wf.Phase == "fix") {
 		// A corrected check the builder wrote comes first: switching to it
 		// decides what the verdict after it means.
-		head := fmt.Sprintf("[Kyro] The builder of the %s step has ended; its report is above.", step) + correctedCheckNote(a.env.Root, wf, b)
-		tail := " Tell the user in a line or two where it stands, and move the workflow on. When it is done, tell the user in a few lines what was done."
-		switch a.builderVerified(b.Started) {
-		case verifiedYes:
-			return head + " Its verify passed after its last change and the files are as they were then (Kyro checked): the step is verified, so advance without running verify again. Tell the user in a line or two where it stands. When the workflow is done, tell the user in a few lines what was done."
-		case verifiedNeedsShot:
-			return head + " Its checks passed after its last change, on the files as they still are (Kyro checked), but a changed file draws a screen and no screenshot was taken since: take a screenshot of it (screenshot tool), which completes the verify; do not run verify again." + tail
-		case verifiedUnknown:
-			return head + " Kyro cannot compare the files here: run the verify tool yourself; if it fails, start the builder again with what failed." + tail
+		head := fmt.Sprintf("[Kyro] The builder of the %s step has ended; its report is above.", step) + correctedCheckNote(a.env.Root, wf, b, a.env.Ask != nil)
+		proof := a.builderVerified(b.Started)
+		if proof == verifiedYes {
+			return head + " " + a.verdictText(proof) + " Tell the user in a line or two where it stands. When the workflow is done, tell the user in a few lines what was done."
 		}
-		return head + " It changed files after its last passing verify, or none passed: run the verify tool yourself; if it fails, start the builder again with what failed." + tail
+		return head + " " + a.verdictText(proof) + " Tell the user in a line or two where it stands, and move the workflow on. When it is done, tell the user in a few lines what was done."
 	}
 	msg := fmt.Sprintf("[Kyro] An agent of the workflow has ended; its report is above. The workflow is in the %s step: check the work as that step says, tell the user in a line or two where it stands, and move the workflow on. When it is done, tell the user in a few lines what was done.", step)
 	if wf.Phase == "review" {
@@ -159,8 +154,9 @@ func (a *Agent) wakePrompt(ended []tools.BackgroundItem) string {
 // correctedCheckNote tells the main agent of the check scripts the builder
 // wrote while it ran that no check runs: a corrected check it could not
 // switch to itself, which the main agent deals with before anything else.
-// "" when it wrote none.
-func correctedCheckNote(root string, wf *tools.Workflow, b tools.BackgroundItem) string {
+// Where no one can be asked (asked false), a corrected check can only join
+// the one it corrects. "" when it wrote none.
+func correctedCheckNote(root string, wf *tools.Workflow, b tools.BackgroundItem, asked bool) string {
 	end := b.Ended
 	if end.IsZero() {
 		end = time.Now()
@@ -171,7 +167,11 @@ func correctedCheckNote(root string, wf *tools.Workflow, b tools.BackgroundItem)
 	if len(files) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(" The builder wrote a corrected check (%s). First read its reason in the report. If the reason holds, change the checks to it with workflow action checks (the user approves), then run the verify tool yourself, and if it fails, start the builder again with what failed. If it does not hold, go on as follows.", strings.Join(files, ", "))
+	change := "change the checks to it with workflow action checks (the user approves)"
+	if !asked {
+		change = "add it beside the check it corrects with workflow action checks (no one can be asked here, so checks are only added)"
+	}
+	return fmt.Sprintf(" The builder wrote a corrected check (%s). First read its reason in the report. If the reason holds, %s, then run the verify tool yourself, and if it fails, start the builder again with what failed. If it does not hold, go on as follows.", strings.Join(files, ", "), change)
 }
 
 // lastBuilder is the builder that ended last among ended, if one did.
@@ -218,6 +218,25 @@ func (a *Agent) builderVerified(start time.Time) builderProof {
 		return verifiedNeedsShot
 	}
 	return verifiedYes
+}
+
+// verdictText is what Kyro says of a builder's step as it knows it.
+func (a *Agent) verdictText(proof builderProof) string {
+	switch proof {
+	case verifiedYes:
+		return "Its verify passed after its last change and the files are as they were then (Kyro checked): the step is verified, so advance without running verify again."
+	case verifiedNeedsShot:
+		return "Its checks passed after its last change, on the files as they still are (Kyro checked), but a changed file draws a screen that was not pictured since: take " + shotWhat(a.state) + ", which completes the verify; do not run verify again."
+	case verifiedUnknown:
+		return "Kyro cannot compare the files here: run the verify tool yourself; if it fails, start the builder again with what failed."
+	}
+	return "It changed files after its last passing verify, or none passed: run the verify tool yourself; if it fails, start the builder again with what failed."
+}
+
+// builderVerdict is Kyro's word on the step of a builder that started at
+// start, for the result of one the main agent waited for.
+func (a *Agent) builderVerdict(start time.Time) string {
+	return a.verdictText(a.builderVerified(start))
 }
 
 // inboxSignal is closed as soon as the user has written something unread.

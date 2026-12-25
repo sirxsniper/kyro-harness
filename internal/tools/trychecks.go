@@ -89,6 +89,9 @@ func (TryChecks) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	if msg := ChecksWithWords("try_checks", args); msg != "" {
 		return errResult("%s", msg)
 	}
+	if msg, _ := portRefusal(env, strings.Join(checks, "\n")); msg != "" {
+		return errResult("%s", msg)
+	}
 	where := strings.TrimSpace(str(args, "where"))
 	variants, err := TryVariantsList(args)
 	if err != nil {
@@ -123,6 +126,11 @@ func (TryChecks) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		nulBefore = nulFiles(dir, env.Root)
 	}
 	failed := map[string]string{} // by check, how it ended
+	// The project's data the checks write is put back after them.
+	var kept *dataKept
+	if dir == env.Root {
+		kept = keepData(env.Root)
+	}
 	for _, c := range checks {
 		r := runTryCheck(ctx, env, shell, dir, c, limit)
 		writeTryLine(&out, env, c, r, limit)
@@ -137,10 +145,18 @@ func (TryChecks) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		default:
 			failed[c] = "it did not exit by itself"
 		}
+		if _, bad := failed[c]; bad && where == HeadCopyName {
+			env.State.NoteHeadFail(c) // a failure there was there before the change
+		}
 		if ctx.Err() != nil {
 			break
 		}
 	}
+	note := fixedPortNote(env, checks)
+	if kept != nil {
+		note = putBackNote(kept.putBack(env, checks)) + note
+	}
+	out.WriteString(withGap(note))
 	// A failing check found in a workflow's review goes on its confirmed
 	// list, kept by the main agent's record.
 	if env.ReviewFails != nil {
@@ -180,14 +196,14 @@ func runTryCheck(ctx context.Context, env *Env, shell, dir, c string, limit time
 	defer cancel()
 	cmd := shellCmd(cctx, shell, c)
 	cmd.Dir = dir
-	cmd.Env = commandEnv(ScratchDir(env), nil, c, "CI=1")
+	cmd.Env = commandEnv(ScratchDir(env), nil, c, append(env.portVar(), "CI=1")...)
 	setProcGroup(cmd)
 	env.Sandbox.Wrap(cmd)
 	var buf bytes.Buffer
 	cmd.Stdout = &capped{w: &buf, max: 1 << 20}
 	cmd.Stderr = cmd.Stdout
 	start := time.Now()
-	err := cmd.Run()
+	err := runCheck(cmd, &buf)
 	r := tryRun{took: time.Since(start), output: buf.String()}
 	if err != nil {
 		r.code = -1

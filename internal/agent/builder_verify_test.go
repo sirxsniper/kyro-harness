@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func shellIn(t *testing.T, env *tools.Env, command string) {
 
 func verifyIn(t *testing.T, env *tools.Env) {
 	t.Helper()
-	if r := (tools.Verify{}).Run(context.Background(), env, map[string]any{"checks": []any{"true"}}); r.IsError {
+	if r := (tools.Verify{}).Run(context.Background(), env, map[string]any{"checks": []any{"sh -c 'exit 0'"}}); r.IsError {
 		t.Fatalf("verify: %s", r.Content)
 	}
 }
@@ -71,9 +72,12 @@ func TestBuilderShellChangeAfterVerifyIsUnverified(t *testing.T) {
 		t.Fatal("a builder's shell change after its verify leaves the work unverified")
 	}
 	// A reviewer works on a record of its own and changes nothing of the
-	// main agent's.
-	if r := a.child("reviewer", &recUI{}); r.env.Tree != nil {
-		t.Fatal("a reviewer's commands are not the main agent's changes")
+	// main agent's: a command of its that changed a file is told so.
+	r := a.child("reviewer", &recUI{})
+	before := a.state.SinceProof()
+	res := (tools.RunShell{}).Run(context.Background(), r.env, map[string]any{"command": "echo three >> a.txt"})
+	if r.state == a.state || !res.IsError || !slices.Equal(a.state.SinceProof(), before) {
+		t.Fatalf("a reviewer's commands are not the main agent's changes: %+v", res)
 	}
 }
 

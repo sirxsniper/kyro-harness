@@ -60,11 +60,13 @@ func (ReadFile) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		env.State.MarkRead(p)
 		env.State.MarkLast(env.Owner, p, "read")
+		taken := ownShot(env, p, fi, b)
 		b, scaled := picture.Fit(m, b)
 		said := fmt.Sprintf("Image %s (%d KB) attached.", Rel(env.Root, p), len(b)>>10)
 		if scaled != "" {
 			said = fmt.Sprintf("Image %s (%d KB, %s) attached.", Rel(env.Root, p), len(b)>>10, scaled)
 		}
+		said += taken
 		return Result{Content: said, Images: []Image{{MIME: m, Data: b, Note: Rel(env.Root, p)}}, Display: fmt.Sprintf("%s · image", ShowPath(env.Root, p))}
 	}
 	if strings.ToLower(filepath.Ext(p)) == ".pdf" {
@@ -204,6 +206,9 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		}
 		content = keepLineEnds(old, content)
 	}
+	if msg := checkScriptPorts(env, p, content); msg != "" {
+		return errResult("%s", msg)
+	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return errResult("%s cannot be written: its folder cannot be made: %s", Rel(env.Root, p), sysReason(err))
 	}
@@ -216,17 +221,19 @@ func (WriteFile) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	}
 	env.State.MarkRead(p)
 	env.State.MarkLast(env.Owner, p, "changed")
+	// A file replaced whole shows as the change it made to what was there,
+	// as an edit does: the lines it added and removed, and their diff.
+	ch := newLineChange(old, []byte(content))
 	if !scratch && !readOnlyRole(env) && !IsPlanFile(env.Root, p) && !IsCheckFile(env.Root, p) { // a throwaway file, a plan or a check script is not code to check
-		env.State.MarkChanged(p)
+		d := changeOf(env.Root, p, ch, []byte(content), !exists)
+		d.By = "write_file"
+		env.State.MarkChange(p, d)
 	}
 	lines := countLines(content)
 	if !exists {
 		return finishChange(ctx, env, p, Result{Content: fmt.Sprintf("Created %s (%d line%s).", Rel(env.Root, p), lines, plural(lines)),
 			Change: &FileChange{Path: p, New: []byte(content)}}, nil, false)
 	}
-	// A file replaced whole shows as the change it made to what was there,
-	// as an edit does: the lines it added and removed, and their diff.
-	ch := newLineChange(old, []byte(content))
 	add, del := ch.counts()
 	return finishChange(ctx, env, p, Result{Content: fmt.Sprintf("Replaced %s (%d line%s, +%d -%d).", Rel(env.Root, p), lines, plural(lines), add, del),
 		Change: &FileChange{Path: p, Old: old, New: []byte(content)}}, ch, false)
@@ -481,6 +488,9 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if fail != nil {
 		return *fail
 	}
+	if msg := checkScriptPorts(env, p, out); msg != "" {
+		return errResult("%s", msg)
+	}
 	fi, _ := os.Stat(p)
 	if err := os.WriteFile(p, []byte(out), fi.Mode().Perm()); err != nil {
 		return cannotWrite(env.Root, p, err)
@@ -490,7 +500,7 @@ func (Edit) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	env.State.MarkLast(env.Owner, p, "changed")
 	if !scratch && !readOnlyRole(env) && !IsPlanFile(env.Root, p) && !IsCheckFile(env.Root, p) {
-		env.State.MarkChanged(p)
+		markFile(env, p, b, []byte(out), false)
 	}
 	content := fmt.Sprintf("Edited %s (%d replacement%s).", rel, total, plural(total))
 	if len(hows) > 0 {

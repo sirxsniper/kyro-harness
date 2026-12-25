@@ -22,7 +22,7 @@ The task can be a slash command or a goal ([goal.md](goal.md#without-the-screen)
 | Auto | It also edits, builds, tests and uses the web. It does not delete, push, stop programs, change the system or use MCP tools. |
 | Bypass | It does all of that. For a container or a machine you can lose. |
 
-In every mode disasters such as `rm -rf /` are blocked (only `/settings` turns that off, for Bypass). Kyro's own files cannot be changed and its sign-ins cannot be read, as nobody can approve that ([permissions.md](permissions.md)).
+In every mode disasters such as `rm -rf /` are blocked (only `/settings` turns that off, for Bypass). Kyro's own files cannot be changed, its sign-ins cannot be read, a program Kyro did not start cannot be stopped and nothing runs as another user or with more rights, as nobody can approve that: the model is told why and what to do instead, such as taking another port ([permissions.md](permissions.md)).
 
 ## Options for one run
 
@@ -54,7 +54,7 @@ A rule is a tool, or a tool with what it may do in brackets. `*` stands for anyt
 | `Kind(edit project)`, `Kind(web)` | Every edit in the project; every web search and page. Only for `--allow`. |
 | `@me@box run_shell_command(uptime)` | The same on the host of `--host me@box`. With `--host`, `--allow` rules for files and commands need it. |
 
-`--deny` always wins over `--allow`, and the `permissions.deny` and `permissions.ask` rules of your settings win over `--allow` too. No rule lets through a change to Kyro's own files, a look at its sign-ins, or a disaster. A rule that would match nothing, such as `Bash(ls)`, is refused with the right name, so a mistyped `--deny` never passes in silence.
+`--deny` always wins over `--allow`, and the `permissions.deny` and `permissions.ask` rules of your settings win over `--allow` too. No rule lets through a change to Kyro's own files, a look at its sign-ins, a stop of a program Kyro did not start, a run as another user, or a disaster. A rule that would match nothing, such as `Bash(ls)`, is refused with the right name, so a mistyped `--deny` never passes in silence.
 
 A `kyro` the model itself starts with `--allow`, `--mcp`, `--trust` or Bypass is asked about in Auto, so a run cannot give itself more than you did.
 
@@ -91,16 +91,20 @@ An answer is not checked when the run ends with an error or with code 3, 4 or 5.
 
 | Field | What it is |
 | --- | --- |
-| `reply` | The answer. |
+| `reply` | The answer: the turn's reply with its `Checked:` or `Not verified:` block last, also when a note of Kyro's drew a shorter reply after it (see [proof.md](proof.md)). |
 | `answer`, `schema_errors` | With `--schema`: the parsed answer, or what does not fit. |
-| `checks` | `checked` (they passed after the last change, or nothing changed), `failing`, or `not_checked` (the folder has no build or tests). `verified` is true for the first. |
+| `checks` | `checked` (they passed after the last change, or nothing changed: files put back as they were proven, or only the project's data written by a command, are no change), `failing`, or `not_checked` (the folder has no build or tests). `verified` is true for the first. |
 | `evidence` | The checks that passed. |
-| `changed_files` | The files it changed. |
+| `changed_files` | The files it changed (not one put back as it was last proven, nor one the turn made and deleted again). |
+| `pictures` | Each picture the run took, as taken: `n` (its number, as the reply names it), `of` (the page or window), `url`, `width`, `height`, `full_page`, `state` (what was done on the page before it), `covered_by`, `reviewed`, `no_proof` (why it counts for nothing), `after_last_change`. Only when there is one; with `text`, the same list goes to stderr. |
 | `tools` | Every tool call: `tool`, `summary`, `result`, and `error` when it failed or was refused. |
 | `model`, `context_used`, `cache_percent` | The model and how full its context is. |
+| `stopped` | What the run left running, which Kyro stopped at its end: each `job`, `command` and `ports`. |
 | `error`, `refusal`, `weekly_limit`, `goal` | Only when there is one. |
 
-`stream-json` sends lines by `type`: `text` (a piece of the answer), `reply_done`, `tool_start`, `tool_end`, `notice`, `goal`, `turn_end`, and at the end `result` with `reply`, `checks`, `changed_files` and the fields above that are there only when needed. A line from a subagent has its name as `agent`. Pass over types you do not know: more may come.
+`stream-json` sends lines by `type`: `text` (a piece of the answer), `reply_done`, `tool_start`, `tool_end`, `notice`, `goal`, `turn_end`, and at the end `result` with `reply`, `checks`, `changed_files` and the fields above that are there only when needed (`stopped` and `pictures` among them). A line from a subagent has its name as `agent`. Pass over types you do not know: more may come.
+
+A run never leaves a server behind. When it ends, Kyro stops the jobs it started, a server started with `&` in a command among them (see [permissions.md](permissions.md#servers-and-ports)), and says which on stderr: `· Stopped what the run left running: job 1 (php -S localhost:8123 -t ., port 8123)`. A `/bench` run and each task of `kyro bench run` do the same, and their results keep it as `stopped`.
 
 An error before the run starts is `{"error": "..."}` with `json`, and `{"type": "error", "error": "..."}` with `stream-json`.
 

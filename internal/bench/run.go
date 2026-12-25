@@ -46,6 +46,8 @@ type Options struct {
 	Progress io.Writer // one line per finished task; nil for none
 	Redact   []string  // text never written to results (server address, key)
 
+	ReservedPorts config.Ports // ports the tasks' commands keep off, as in a session
+
 	GuidesOff bool // run without guidance notes, to compare
 	Codemode  bool // give the model the codemode tool, to compare
 }
@@ -195,7 +197,7 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 		Checks:   agent.ChecksFromNotes(notes),
 		MemDir:   filepath.Join(dir, "memory"),
 		TmpDir:   filepath.Join(dir, "tmp"),
-		Shell:    shell, MaxSteps: t.Meta.MaxSteps, MaxSubagents: o.Subagents,
+		Shell:    shell, MaxSteps: t.Meta.MaxSteps, MaxSubagents: o.Subagents, ReservedPorts: o.ReservedPorts,
 		GuidesOff: o.GuidesOff, Codemode: o.Codemode,
 		// Tasks run side by side are conversations of their own: they take
 		// turns on a server that caches one conversation at a time, and none
@@ -210,6 +212,7 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 	start := time.Now()
 	runErr := runPrompt(tctx, a, cfg.Commands, t.Prompt)
 	r.WallMS = time.Since(start).Milliseconds()
+	r.Stopped = tools.StoppedLine(a.StopJobs()) // before check.sh, which may want the port
 	timedOut := errors.Is(tctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 	cancel()
 	log.Close()
@@ -227,6 +230,7 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 	r.Changed = gitChanged(work, base)
 
 	answer := col.answer(a)
+	r.NotVerified = agent.SaysNotVerified(answer)
 	answerPath := filepath.Join(dir, "answer.txt")
 	os.WriteFile(answerPath, []byte(answer+"\n"), 0o644)
 
@@ -371,9 +375,24 @@ func (c *collector) Event(e agent.Event) {
 		if e.Tool == "verify" && !e.IsError && e.Sub == "" {
 			c.r.VerifyPasses++
 		}
+		if (e.Tool == "screenshot" || e.Tool == "browser") && !e.IsError && e.Sub == "" {
+			// A page's picture says its size first: 1280×800, 390×844.
+			var w, h int
+			if n, _ := fmt.Sscanf(e.Display, "%d×%d", &w, &h); n == 2 {
+				switch {
+				case w >= tools.ShotWide:
+					c.r.ShotsWide++
+				case w <= tools.ShotNarrow:
+					c.r.ShotsNarrow++
+				}
+			}
+		}
 	case agent.EvNotice:
 		if e.Sub == "" && strings.HasPrefix(e.Text, noteGate) {
 			c.r.GatePrompts++
+		}
+		if e.Sub == "" && (e.Text == agent.NoticeProofAsked || e.Text == agent.NoticeShotAsked) {
+			c.r.ProofAsks++
 		}
 		if e.Sub == "" && strings.HasPrefix(e.Text, noteStepCap) {
 			c.r.StepLimit = true
@@ -394,6 +413,9 @@ func (c *collector) Ask(ctx context.Context, q tools.Question) (string, error) {
 
 // answer is the agent's last reply, as kyro -p prints it.
 func (c *collector) answer(a *agent.Agent) string {
+	if s := a.Answer(); s != "" {
+		return s // the report, when a note of Kyro's drew a shorter reply after it
+	}
 	c.mu.Lock()
 	last := c.last
 	c.mu.Unlock()

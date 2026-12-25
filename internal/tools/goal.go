@@ -456,11 +456,16 @@ func agreeGoal(ctx context.Context, env *Env, args map[string]any) Result {
 		return errResult("at most 12 criteria: merge the ones that prove the same thing")
 	}
 	seen := map[string]bool{}
+	var checks []string
 	for _, c := range crit {
 		if seen[c.Check] {
 			return errResult("%s is in the list twice", c.Check)
 		}
 		seen[c.Check] = true
+		checks = append(checks, c.Check)
+	}
+	if msg := fixedPortRefusal(env, checks, "call agree again"); msg != "" {
+		return errResult("%s", msg)
 	}
 	// A workflow that runs is the goal's, or was started while the goal was
 	// being set up; one of other work stays apart from it.

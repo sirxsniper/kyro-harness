@@ -369,7 +369,9 @@ func TestBenchStoppedWhileJudgedOpensNothing(t *testing.T) {
 		{"server.py", "print('Serving at http://127.0.0.1:8000/')\n"},
 	} {
 		args, _ := json.Marshal(map[string]string{"file_path": c.file, "content": c.content})
-		url, held, _ := benchServer(t, []benchReply{{tool: "write_file", args: string(args)}, {text: "Made it."}, {judge: true, hold: true, text: benchVerdict}})
+		// Nothing proved it: Kyro asks once, and the reply says it is not
+		// verified.
+		url, held, _ := benchServer(t, []benchReply{{tool: "write_file", args: string(args)}, {text: "Made it."}, {text: "Not verified: not run here."}, {judge: true, hold: true, text: benchVerdict}})
 		m := benchModel(t, url, 160, 45)
 		done := startCmds(m.slash("/bench Make it."))
 		waitHeld(t, held)

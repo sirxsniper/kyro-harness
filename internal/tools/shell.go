@@ -89,6 +89,10 @@ func DefaultShell() string {
 	return "/bin/sh"
 }
 
+// IsPowerShell reports whether shell is PowerShell (Windows PowerShell or
+// 7), which reads a command as PowerShell's.
+func IsPowerShell(shell string) bool { return powerShell(shell) }
+
 // powerShell reports whether shell is PowerShell (Windows PowerShell or 7).
 func powerShell(shell string) bool {
 	base := strings.ToLower(filepath.Base(shell))
@@ -105,13 +109,18 @@ func shellCmd(ctx context.Context, shell, command string) *exec.Cmd {
 	return exec.CommandContext(ctx, shell, "-c", command)
 }
 
-func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
+func (t RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if h := env.host(); h != nil {
 		return hostShell(ctx, env, h, args)
 	}
 	command := strings.TrimSpace(str(args, "command"))
 	if command == "" {
 		return errResult("command is required")
+	}
+	if calls, rest, refuse := shellJobs(command); refuse != "" {
+		return errResult("%s", refuse)
+	} else if len(calls) > 0 {
+		return runShellJobs(ctx, env, t, args, calls, rest)
 	}
 	dir := env.Root
 	if d := str(args, "directory"); d != "" {
@@ -133,11 +142,22 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			return errResult("%s", msg)
 		}
 	}
+	refuse, held := portRefusal(env, command)
+	if refuse != "" {
+		return errResult("%s", refuse)
+	}
 	if boolean(args, "is_background") {
 		if strings.HasSuffix(command, "&") {
 			command = strings.TrimSpace(strings.TrimSuffix(command, "&"))
 		}
-		return startJob(env, shell, dir, command, box)
+		r := startJob(env, shell, dir, command, box)
+		if held != "" && (r.IsError || strings.Contains(r.Content, "(already ") && !strings.Contains(r.Content, "(already exited 0)")) {
+			r.Content += "\n" + strings.TrimSpace(held)
+		}
+		if note := servedFromProject(env, dir, command); note != "" && !r.IsError {
+			r.Content += "\n" + note
+		}
+		return r
 	}
 
 	var before string
@@ -161,7 +181,7 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	defer runCancel()
 	cmd := shellCmd(runCtx, shell, command)
 	cmd.Dir = dir
-	cmd.Env = commandEnv(ScratchDir(env), env.Secrets, command, "CI=1")
+	cmd.Env = commandEnv(ScratchDir(env), env.Secrets, command, append(env.portVar(), "CI=1")...)
 	cmd.Stdin = nil
 	setProcGroup(cmd)
 	box.Wrap(cmd)
@@ -176,16 +196,17 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		cmd.Stderr = io.MultiWriter(cmd.Stderr, feed.stream())
 	}
 	start := time.Now()
-	if err := cmd.Start(); err != nil {
+	g, err := startGroup(cmd)
+	if err != nil {
 		return errResult("cannot run the command: %v", err)
 	}
 	waited := make(chan error, 1)
 	go func() { waited <- cmd.Wait() }()
-	var err error
 	select {
 	case err = <-waited:
 	case <-cctx.Done():
 		if Leaving() {
+			g.release()
 			return leftRunning(cmd.Process.Pid, time.Since(start))
 		}
 		runCancel()
@@ -196,6 +217,18 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 
 	code := 0
 	timedOut := errors.Is(cctx.Err(), context.DeadlineExceeded)
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// It ended well, but a program it left running holds its output
+		// open: that program is taken in below.
+		err = nil
+	}
+	left := ""
+	if timedOut || ctx.Err() != nil {
+		g.kill() // what it started goes with it
+		g.release()
+	} else {
+		left = adoptLeft(env, g, command)
+	}
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
@@ -210,9 +243,10 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if nulBefore != nil {
 		nulGone = removeNewNulFiles(env.Root, nulBefore, dir, env.Root)
 	}
+	changed := ""
 	if env.Tree != nil && before != "" {
 		if after := env.Tree(); after != before {
-			env.State.MarkChanged("")
+			changed = markShellChanges(env, before, after, command)
 		}
 	}
 
@@ -224,7 +258,141 @@ func (RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		note = sandboxNote(env, said, dir, true)
 	}
-	return commandResult(ctx, env, command, code, stdout.String(), stderr.String(), took, timeout, timedOut, nulNote(nulGone)+note)
+	if code != 0 {
+		note += held
+	}
+	if left != "" {
+		left += servedFromProject(env, dir, command)
+	}
+	note += verifyRunsNote(env, command, code)
+	r := commandResult(ctx, env, command, code, stdout.String(), stderr.String(), took, timeout, timedOut, nulNote(nulGone)+note+changed+left)
+	if changed != "" && readOnlyRole(env) {
+		// It changes nothing in the project: a command that did failed.
+		r.IsError, r.Display = true, r.Display+" · changed project files"
+	}
+	return r
+}
+
+// portVar gives a command the agent's free port as $KYRO_PORT.
+func (env *Env) portVar() []string {
+	if env.Port == 0 {
+		return nil
+	}
+	return []string{"KYRO_PORT=" + strconv.Itoa(env.Port)}
+}
+
+// markShellChanges records the files a command changed, each by its name
+// and what was done to it, from the change since the tree before it ran
+// (before; after is the tree now): a page a generator wrote needs its
+// pictures as one written with write_file does. Where the change cannot be
+// read, it is recorded with no name. Files put back as the work was last
+// proven are no change (BackToProof). What it gives is for the command's
+// result: what to do about files changed where nothing should change.
+func markShellChanges(env *Env, before, after, command string) string {
+	if readOnlyRole(env) {
+		return strayNote(env, before)
+	}
+	if env.State.BackToProof(after) {
+		return ""
+	}
+	if read := ChangesOf(env); read != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		patch, err := read(ctx, before)
+		cancel()
+		if err == nil {
+			markDiff(env, patch, nil, time.Time{}, "run_shell_command `"+firstLine(command, 80)+"`", command)
+			return phaseChangeNote(env, patch, command)
+		}
+	}
+	env.State.MarkChanged("")
+	return ""
+}
+
+// strayNote is what a reviewer or a critic is told of a command of its own
+// that changed project files (since the tree before): it changes nothing
+// in the project. The files are noted for its report.
+func strayNote(env *Env, before string) string {
+	read := ChangesOf(env)
+	if read == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	patch, err := read(ctx, before)
+	cancel()
+	if err != nil {
+		return ""
+	}
+	files := changedNames(patch, nil) // a check script or a plan too: it changes none
+	if len(files) == 0 {
+		return ""
+	}
+	env.State.NoteStrays(files)
+	return fmt.Sprintf("[Kyro] This command changed project files: %s. The %s changes nothing in the project: put them back as they were (delete what it made), and try things on a copy under $KYRO_TMP, with any server started there. Kyro tells the main agent of these files with your report.\n", strings.Join(files, ", "), env.Sub)
+}
+
+// phaseChangeNote is what the main agent is told of a command that changed
+// project files (patch) while the workflow is in a phase that changes
+// none: the critique and the review, where any change is out of place, and
+// the final checks, where one that is not put back before done stops the
+// workflow (the project's data the command changed at work aside,
+// commandData). "" for none.
+func phaseChangeNote(env *Env, patch, command string) string {
+	_, wf := env.State.Snapshot()
+	if env.Sub != "" || wf == nil {
+		return ""
+	}
+	var skip map[string]bool
+	switch wf.Phase {
+	case "critique", "review":
+	case "final_checks":
+		var rels []string
+		for _, f := range patchFiles(patch) {
+			rels = append(rels, f.path)
+		}
+		skip = commandData(env, rels, command)
+	default:
+		return ""
+	}
+	files := changedNames(patch, func(rel string) bool {
+		return !skip[rel] && !notWork(env.Root, filepath.Join(env.Root, filepath.FromSlash(rel)), rel)
+	})
+	if len(files) == 0 {
+		return ""
+	}
+	if wf.Phase == "final_checks" {
+		return fmt.Sprintf("[Kyro] This command changed project files: %s. The final checks only verify: put them back as they were before you advance to done (delete what it made), or the workflow stops as checks failed. Seed a state to picture in a copy under $KYRO_TMP.\n", strings.Join(files, ", "))
+	}
+	return fmt.Sprintf("[Kyro] This command changed project files: %s. The %s phase changes no project files: put them back as they were, and try things on a copy under $KYRO_TMP.\n", strings.Join(files, ", "), phaseTitle(wf.Phase))
+}
+
+// changedNames are the files a patch changes (those keep keeps, by path
+// relative to the project; nil keeps all), each with what was done to it
+// when it was made or deleted.
+func changedNames(patch string, keep func(rel string) bool) []string {
+	var out []string
+	for _, f := range patchFiles(patch) {
+		if keep != nil && !keep(f.path) {
+			continue
+		}
+		name := f.path
+		switch {
+		case f.delta.Made:
+			name += " (made)"
+		case f.gone:
+			name += " (deleted)"
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// ChangesOf is how the change since a snapshot is read for MarkDiff:
+// Changes, else Diff, else nil where there are no snapshots.
+func ChangesOf(env *Env) func(ctx context.Context, from string) (string, error) {
+	if env.Changes != nil {
+		return env.Changes
+	}
+	return env.Diff
 }
 
 // leftRunning is run_shell_command's answer for a command let go of while
@@ -512,12 +680,26 @@ func startJob(env *Env, shell, dir, command string, box *sandbox.Box) Result {
 	if box == nil {
 		explain = nil
 	}
-	it, err := b.StartJob(JobStart{Sandbox: box, Explain: explain, Shell: shell, Dir: dir, Root: env.Root, Command: command, Tmp: env.TmpDir, Owner: env.Sub, OwnerID: env.Owner, Secrets: env.Secrets})
+	it, err := b.StartJob(JobStart{Sandbox: box, Explain: explain, Shell: shell, Dir: dir, Root: env.Root, Command: command, Tmp: env.TmpDir, Owner: env.Sub, OwnerID: env.Owner, Secrets: env.Secrets, Env: env.portVar()})
 	if err != nil {
 		return errResult("%v", err)
 	}
 	// Give servers a moment to print their first lines.
 	got, ended, _ := b.Wait(context.Background(), it.ID, 1500*time.Millisecond)
+	listens := ""
+	if !ended {
+		b.LearnPorts()
+		got, _ = b.Get(it.ID)
+		if p := env.reservedOf(got.Ports); p != 0 {
+			b.Stop(it.ID, "Kyro")
+			b.Wait(context.Background(), it.ID, 5*time.Second)
+			b.MarkSeen(it.ID)
+			return errResult("Kyro stopped background job %d: it listens on port %d, which is reserved in Kyro's settings (reserved_ports). Use another port%s.", it.ID, p, env.portHint())
+		}
+		if len(got.Ports) > 0 {
+			listens = " It listens on " + portWords(got.Ports) + "."
+		}
+	}
 	b2, _ := os.ReadFile(it.Log)
 	head, _ := Cap(string(b2), 3000)
 	state := "running"
@@ -529,7 +711,7 @@ func startJob(env *Env, shell, dir, command string, box *sandbox.Box) Result {
 	if env.Sub != "" {
 		how = "Check it with the jobs tool (output, wait, stop); Kyro stops it when you end."
 	}
-	content := fmt.Sprintf("Started background job %d (%s), pid %d.\nOutput goes to %s. %s\nFirst output:\n%s", it.ID, state, it.PID, it.Log, how, strings.TrimSpace(head))
+	content := fmt.Sprintf("Started background job %d (%s), pid %d.%s\nOutput goes to %s. %s\nFirst output:\n%s", it.ID, state, it.PID, listens, it.Log, how, strings.TrimSpace(head))
 	return Result{Content: content, Display: fmt.Sprintf("background job %d · %s", it.ID, state)}
 }
 
@@ -607,5 +789,5 @@ func sleepWait(env *Env, command string) string {
 	if len(running) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("Not run: a fixed sleep waits its whole length even when the job ends at once. Use jobs wait with id %s instead: it returns the moment the job ends, or as soon as it is ready with until (text in its output) or url (a local address that answers).", strings.Join(running, " or "))
+	return fmt.Sprintf("Not run: a fixed sleep waits its whole length even when the job ends at once. Use the jobs tool (action wait, id %s) instead: it returns the moment the job ends, or as soon as it is ready with until (text in its output) or url (a local address that answers).", strings.Join(running, " or "))
 }

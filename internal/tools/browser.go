@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/picture"
 )
 
 // BrowserTool lets the model use a page: open it, read it, click and type.
@@ -26,16 +27,22 @@ type BrowserTool struct{}
 func (BrowserTool) Name() string { return "browser" }
 
 func (BrowserTool) Description() string {
-	return "Use and test a page in a headless browser: open it, read it for the ref of each thing to click or type into, act, and check console for errors. Each act answers with what changed."
+	return "Use and test a page in a headless browser: open it, read it for the ref of each thing to click or type into, act, and check console for errors. Each act answers with what changed. open and viewport set the page's size (mobile: a phone's, 390×844); screenshot pictures what is in view (scroll for the rest), or all of the page with full."
 }
 
 func (BrowserTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
-		"action": map[string]any{"type": "string", "enum": browserActions},
-		"url":    prop("string", "open: http(s) URL or local file."),
-		"ref":    prop("string", "e.g. e12, from read."),
-		"text":   prop("string", "What to type; the key (Enter, Control+a); the option to select; text to wait for; up, down, top or bottom; read: only lines with it."),
-		"enter":  prop("boolean", "type: then press Enter."),
+		"action":  map[string]any{"type": "string", "enum": browserActions},
+		"url":     prop("string", "open: http(s) URL or local file."),
+		"ref":     prop("string", "e.g. e12, from read."),
+		"text":    prop("string", "What to type; the key (Enter, Control+a); the option to select; text to wait for; up, down, top or bottom; read: only lines with it."),
+		"enter":   prop("boolean", "type: then press Enter."),
+		"width":   prop("integer", "open, viewport: width in pixels."),
+		"height":  prop("integer", "open, viewport: height in pixels."),
+		"mobile":  prop("boolean", "open, viewport: a phone (390×844 unless given)."),
+		"full":    prop("boolean", "screenshot: all of the page, not only what is in view."),
+		"hold_ms": prop("integer", "press: how long to hold the key (games)."),
+		"ms":      prop("integer", "wait: how long to wait, without text."),
 	})
 }
 
@@ -46,7 +53,7 @@ func (BrowserTool) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	return env.Browser.run(ctx, env, args)
 }
 
-var browserActions = []string{"open", "read", "click", "type", "press", "select", "scroll", "wait", "screenshot", "console", "back", "close"}
+var browserActions = []string{"open", "read", "click", "type", "press", "select", "scroll", "wait", "screenshot", "viewport", "console", "back", "close"}
 
 const (
 	browserIdle    = 10 * time.Minute // unused for this long, the browser is closed
@@ -75,7 +82,8 @@ type Browser struct {
 	told   string       // the page's address as last told to the model
 	labels map[string]string
 	judged []*judgedAct
-	why    string // why the last browser is not there any more
+	why    string   // why the last browser is not there any more
+	acts   []string // what was done on the page since it was opened, the latest few
 	idle   *time.Timer
 }
 
@@ -118,7 +126,7 @@ func (b *Browser) drop(r *openBrowser, why string) {
 	b.mu.Lock()
 	b.base = max(b.base, base)
 	if b.open == r {
-		b.open, b.told, b.labels, b.why = nil, "", nil, why
+		b.open, b.told, b.labels, b.why, b.acts = nil, "", nil, why, nil
 	}
 	b.mu.Unlock()
 	r.close()
@@ -213,6 +221,13 @@ func BrowserWords(args map[string]any, label func(ref string) string) string {
 	}
 	switch action := browserAction(args); action {
 	case "open":
+		w, h, mobile := browserSize(args)
+		switch {
+		case sized(args) && mobile:
+			return "open " + shortLine(str(args, "url"), 160) + " as a phone"
+		case sized(args):
+			return fmt.Sprintf("open %s at %d×%d", shortLine(str(args, "url"), 160), w, h)
+		}
 		return "open " + shortLine(str(args, "url"), 160)
 	case "click":
 		return "click" + at("on")
@@ -239,12 +254,21 @@ func BrowserWords(args map[string]any, label func(ref string) string) string {
 			return "wait for the page to settle"
 		}
 		return "wait for " + quoted(text, 80)
+	case "viewport":
+		w, h, mobile := browserSize(args)
+		if mobile {
+			return "size the page as a phone's"
+		}
+		return fmt.Sprintf("size the page %d×%d", w, h)
 	case "read":
 		if strings.TrimSpace(text) != "" {
 			return "read the lines with " + quoted(text, 80)
 		}
 		return "read the page"
 	case "screenshot":
+		if boolean(args, "full") {
+			return "take a screenshot of the whole page"
+		}
 		return "take a screenshot"
 	case "console":
 		return "read the console"
@@ -296,7 +320,11 @@ func (b *Browser) run(ctx context.Context, env *Env, args map[string]any) Result
 	if action == "open" {
 		limit = browserOpening
 		var err error
-		if address, err = browserAddress(env.Root, str(args, "url")); err != nil {
+		target := withPort(env, str(args, "url"))
+		if msg := urlRefusal(env, target); msg != "" {
+			return errResult("%s", msg)
+		}
+		if address, err = browserAddress(env.Root, target); err != nil {
 			return errResult("%v", err)
 		}
 		if r == nil {
@@ -319,9 +347,25 @@ func (b *Browser) run(ctx context.Context, env *Env, args map[string]any) Result
 	defer cancel()
 	if action == "open" {
 		defer r.watch(cancel)()
+		if w, h, mobile := browserSize(args); sized(args) {
+			// The page is laid out at the size asked for from its start.
+			if err := r.size(c, w, h, mobile); err != nil {
+				return b.failed(ctx, c, r, limit, err)
+			}
+		}
 		res, err := b.goTo(ctx, c, r, address)
 		if err != nil {
 			return b.failed(ctx, c, r, limit, err)
+		}
+		b.mu.Lock()
+		if b.open == r {
+			b.acts = nil
+		}
+		b.mu.Unlock()
+		if sized(args) && !res.IsError {
+			r.mu.Lock()
+			res.Content += fmt.Sprintf("\nThe page is %d×%d.", r.wide, r.high)
+			r.mu.Unlock()
 		}
 		return res
 	}
@@ -608,9 +652,11 @@ func (b *Browser) act(ctx context.Context, env *Env, r *openBrowser, action stri
 	case "read":
 		return b.read(ctx, env, r, strings.TrimSpace(str(args, "text")))
 	case "screenshot":
-		return b.picture(ctx, env, r)
+		return b.picture(ctx, env, r, boolean(args, "full"))
 	case "console":
 		return b.console(r), nil
+	case "viewport":
+		return b.viewport(ctx, r, args)
 	}
 	before, err := r.js(ctx, "mark")
 	if err != nil {
@@ -642,7 +688,8 @@ func (b *Browser) act(ctx context.Context, env *Env, r *openBrowser, action stri
 	case "type":
 		did, err = r.typeInto(ctx, ref, text, boolean(args, "enter"), local, named)
 	case "press":
-		did, err = r.press(ctx, ref, text, local, named)
+		hold := time.Duration(clamp(num(args, "hold_ms", 0), 0, browserHoldMax)) * time.Millisecond
+		did, err = r.press(ctx, ref, text, hold, local, named)
 	case "select":
 		did, err = r.pick(ctx, ref, text, local, named)
 	case "scroll":
@@ -653,6 +700,14 @@ func (b *Browser) act(ctx context.Context, env *Env, r *openBrowser, action stri
 	case "wait":
 		if text = strings.TrimSpace(text); text != "" {
 			did, err = r.waitFor(ctx, text)
+		} else if ms := clamp(num(args, "ms", 0), 0, browserHoldMax); ms > 0 {
+			// A game or an animation runs on by the clock, not the network.
+			select {
+			case <-ctx.Done():
+				err = ctx.Err()
+			case <-time.After(time.Duration(ms) * time.Millisecond):
+			}
+			did, wait = fmt.Sprintf("Waited %d ms.", ms), time.Second
 		} else {
 			did, wait = "Waited for the page to settle.", browserWaiting
 		}
@@ -665,6 +720,17 @@ func (b *Browser) act(ctx context.Context, env *Env, r *openBrowser, action stri
 		if quiet, err = r.settle(ctx, wait); err != nil {
 			return Result{}, err
 		}
+	}
+	if action != "scroll" && action != "wait" {
+		// What a picture of the page shows it after.
+		b.mu.Lock()
+		if b.open == r {
+			b.acts = append(b.acts, BrowserWords(args, func(ref string) string { return b.labels[ref] }))
+			if len(b.acts) > 3 {
+				b.acts = b.acts[len(b.acts)-3:]
+			}
+		}
+		b.mu.Unlock()
 	}
 	return b.changed(ctx, r, did, before, quiet)
 }
@@ -764,7 +830,7 @@ func (r *openBrowser) typeInto(ctx context.Context, ref, text string, enter, loc
 			return "", fmt.Errorf("%s does not take %s; a date is written 2026-12-31, a time 14:30", a.Label, quoted(text, 60))
 		}
 	case text == "":
-		err = r.key(ctx, browserKeys["delete"], 0)
+		err = r.key(ctx, browserKeys["delete"], 0, 0)
 	default:
 		err = r.call(ctx, "Input.insertText", map[string]any{"text": text}, nil)
 	}
@@ -776,7 +842,7 @@ func (r *openBrowser) typeInto(ctx context.Context, ref, text string, enter, loc
 		did = "Emptied " + a.Label
 	}
 	if enter {
-		if err := r.key(ctx, browserKeys["enter"], 0); err != nil {
+		if err := r.key(ctx, browserKeys["enter"], 0, 0); err != nil {
 			return "", err
 		}
 		did += " and pressed Enter"
@@ -894,8 +960,8 @@ func readKey(s string) (k browserKey, held int, err error) {
 	return k, held, nil
 }
 
-// key presses and lets go of a key.
-func (r *openBrowser) key(ctx context.Context, k browserKey, held int) error {
+// key presses and lets go of a key, after holding it for hold.
+func (r *openBrowser) key(ctx context.Context, k browserKey, held int, hold time.Duration) error {
 	p := map[string]any{"type": "rawKeyDown", "key": k.key, "code": k.code, "modifiers": held,
 		"windowsVirtualKeyCode": k.number, "nativeVirtualKeyCode": k.number}
 	if k.text != "" {
@@ -907,14 +973,22 @@ func (r *openBrowser) key(ctx context.Context, k browserKey, held int) error {
 	if err := r.call(ctx, "Input.dispatchKeyEvent", p, nil); err != nil {
 		return err
 	}
+	if hold > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(hold):
+		}
+	}
 	delete(p, "text")
 	delete(p, "commands")
 	p["type"] = "keyUp"
 	return r.call(ctx, "Input.dispatchKeyEvent", p, nil)
 }
 
-// press presses a key where the focus is, or in the thing at ref.
-func (r *openBrowser) press(ctx context.Context, ref, text string, local bool, named func(string) error) (string, error) {
+// press presses a key where the focus is, or in the thing at ref, held
+// down for hold.
+func (r *openBrowser) press(ctx context.Context, ref, text string, hold time.Duration, local bool, named func(string) error) (string, error) {
 	k, held, err := readKey(text)
 	if err != nil {
 		return "", err
@@ -938,10 +1012,13 @@ func (r *openBrowser) press(ctx context.Context, ref, text string, local bool, n
 	if !local && a.Secret != "" && k.text != "" && k.key != "Enter" {
 		return "", secretField(a.Secret)
 	}
-	if err := r.key(ctx, k, held); err != nil {
+	if err := r.key(ctx, k, held, hold); err != nil {
 		return "", err
 	}
 	did := "Pressed " + shortLine(strings.TrimSpace(text), 30)
+	if hold > 0 {
+		did = fmt.Sprintf("Held %s for %d ms", shortLine(strings.TrimSpace(text), 30), hold.Milliseconds())
+	}
 	if a.Label != "" {
 		did += " in " + a.Label
 	}
@@ -1059,10 +1136,12 @@ func (b *Browser) read(ctx context.Context, env *Env, r *openBrowser, only strin
 	return Result{Content: strings.Join(out, "\n"), Display: display}, nil
 }
 
-// picture is a screenshot of the part of the page in view.
-func (b *Browser) picture(ctx context.Context, env *Env, r *openBrowser) (Result, error) {
-	var got struct{ Data []byte }
-	if err := r.call(ctx, "Page.captureScreenshot", map[string]any{"format": "png"}, &got); err != nil {
+// picture is a screenshot of the part of the page in view, or of all of it
+// when full. It counts as proof only of a page that answered and logged no
+// script error, with all of the page in it and nothing fixed over it.
+func (b *Browser) picture(ctx context.Context, env *Env, r *openBrowser, full bool) (Result, error) {
+	png, view, err := r.capture(ctx, full)
+	if err != nil {
 		return Result{}, err
 	}
 	dir := env.TmpDir
@@ -1070,16 +1149,141 @@ func (b *Browser) picture(ctx context.Context, env *Env, r *openBrowser) (Result
 		dir = os.TempDir()
 	}
 	path := filepath.Join(dir, fmt.Sprintf("shot-%d.png", fileStamp()))
-	if err := os.WriteFile(path, got.Data, 0o600); err != nil {
+	if err := os.WriteFile(path, png, 0o600); err != nil {
 		return Result{}, fmt.Errorf("the picture could not be saved: %v", err)
 	}
-	size := fmt.Sprintf("%d×%d", browserWide, browserHigh)
-	note := fmt.Sprintf("screenshot of %s at %s", shortAddress(r.at()), size)
-	msg := fmt.Sprintf("Screenshot of what is in view attached (%s), saved at %s. Look at it and say what is right and what is wrong.", size, path)
-	if env.State.RecordShot(note) {
-		msg += " Verified: checks had already passed and the screen is now checked."
+	r.mu.Lock()
+	w, h, status, errs, at := r.wide, r.high, r.status, r.docErrors, r.address
+	r.mu.Unlock()
+	b.mu.Lock()
+	state, act := "", ""
+	if len(b.acts) > 0 {
+		state, act = shortLine("after "+strings.Join(b.acts, ", "), 200), screenAct(b.acts[len(b.acts)-1])
 	}
-	return Result{Content: b.withNews(r, msg), Images: []Image{{MIME: "image/png", Data: got.Data, Note: note}}, Display: size, Link: path}, nil
+	b.mu.Unlock()
+	var why []string
+	switch {
+	case strings.HasPrefix(at, "chrome-error:"):
+		why = append(why, "it is the browser's own error page")
+	case status >= 400:
+		why = append(why, fmt.Sprintf("the page answered with status %d", status))
+	}
+	if errs > 0 {
+		why = append(why, "the page logged "+countText(errs, "script error", "script errors")+" (console)")
+	}
+	p, look := addPicture(env, view.picture(Pic{Address: at, Place: pagePlace(env.Root, at), W: w, H: h, State: state, Act: act, Owner: env.Owner}, full), why)
+	what, display := "what is in view", fmt.Sprintf("%d×%d", w, h)
+	if full {
+		what = "the page"
+	}
+	if p.Full {
+		display += " · full page"
+	}
+	msg := fmt.Sprintf("Screenshot #%d of %s attached (%s), saved at %s. %s", p.N, what, p.sizeWords(), path, look)
+	out, _ := picture.Fit("image/png", png)
+	return Result{Content: b.withNews(r, msg), Images: []Image{{MIME: "image/png", Data: out, Note: p.Line()}}, Display: display, Link: path}, nil
+}
+
+// browserHoldMax is the longest a key is held, or a wait by the clock
+// lasts, in milliseconds: within the time an action has.
+const browserHoldMax = 10000
+
+// viewport sizes the page: a phone's (mobile, with touch and the page's own
+// viewport rules) or any other size, until the browser closes.
+func (b *Browser) viewport(ctx context.Context, r *openBrowser, args map[string]any) (Result, error) {
+	w, h, mobile := browserSize(args)
+	if err := r.size(ctx, w, h, mobile); err != nil {
+		return Result{}, err
+	}
+	r.settle(ctx, 2*time.Second)
+	kind := ""
+	if mobile {
+		kind = ", as a phone"
+	}
+	return Result{Content: b.withNews(r, fmt.Sprintf("The page is now %d×%d%s. Take a screenshot to see it (full for all of it); scroll for what is below.", w, h, kind)), Display: fmt.Sprintf("viewport %d×%d%s", w, h, kind)}, nil
+}
+
+// browserSize is the page's size a call asks for: a phone's (mobile,
+// 390×844 unless given) or any other, the window's where not given.
+func browserSize(args map[string]any) (w, h int, mobile bool) {
+	mobile = boolean(args, "mobile")
+	w, h = browserWide, browserHigh
+	if mobile {
+		w, h = 390, 844
+	}
+	return clamp(num(args, "width", w), 320, 3840), clamp(num(args, "height", h), 320, 4000), mobile
+}
+
+// sized reports whether a call asks for a size of the page.
+func sized(args map[string]any) bool {
+	return args["width"] != nil || args["height"] != nil || boolean(args, "mobile")
+}
+
+// size sizes the page: a phone's (mobile: touch, and the page's own
+// viewport rules) or any other size.
+func (r *openBrowser) size(ctx context.Context, w, h int, mobile bool) error {
+	if err := r.call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": w, "height": h, "deviceScaleFactor": 1, "mobile": mobile}, nil); err != nil {
+		return err
+	}
+	if err := r.call(ctx, "Emulation.setTouchEmulationEnabled", map[string]any{"enabled": mobile}, nil); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.wide, r.high = w, h
+	r.mu.Unlock()
+	return nil
+}
+
+// fullMost is the highest picture of a whole page: a longer page is
+// pictured this far down.
+const fullMost = 5000
+
+// capture pictures the page: what is in view, or all of it when full (at
+// most fullMost pixels down). It gives the page as it was pictured too:
+// its height and what covers it.
+func (r *openBrowser) capture(ctx context.Context, full bool) ([]byte, pageAnswer, error) {
+	view, err := r.js(ctx, "view")
+	if err != nil {
+		return nil, view, err
+	}
+	shot := map[string]any{"format": "png"}
+	if full {
+		// The clip is in the page's own pixels, which a phone shows smaller
+		// when the page has no viewport rules of its own.
+		r.mu.Lock()
+		across := view.Across
+		if across <= 0 {
+			across = r.wide
+		}
+		scale := float64(r.wide) / float64(across)
+		high := min(view.Height, int(fullMost/scale))
+		shot["captureBeyondViewport"] = true
+		shot["clip"] = map[string]any{"x": 0, "y": 0, "width": across, "height": max(high, view.View), "scale": scale}
+		r.mu.Unlock()
+	}
+	var got struct{ Data []byte }
+	if err := r.call(ctx, "Page.captureScreenshot", shot, &got); err != nil {
+		return nil, view, err
+	}
+	return got.Data, view, nil
+}
+
+// picture fills in what the page's view says of a picture of it: how high
+// the page is (in the picture's pixels), whether the picture shows all of
+// it, what covers it, and at a phone's width what it does not fit. A picture of all of a page longer than fullMost
+// holds its top fullMost pixels, all a picture holds: it is of the whole
+// page all the same, and says so (sizeWords).
+func (v pageAnswer) picture(p Pic, full bool) Pic {
+	p.PageH = v.Height
+	if v.View > 0 {
+		p.PageH = v.Height * p.H / v.View
+	}
+	p.Full = full || v.Height <= v.View+1 // all of it, or it fits the view
+	p.Layout = v.Tight
+	if v.Over != "" {
+		p.Covered = fmt.Sprintf("%s (%d%% of the view)", v.Over, v.Share)
+	}
+	return p
 }
 
 // console is every console error and failed request since it was last

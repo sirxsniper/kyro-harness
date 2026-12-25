@@ -81,8 +81,10 @@ func TestJudgeScoresTheRun(t *testing.T) {
 	if r.Outcome != Finished || r.Judge == nil || r.Judge.Error != "" {
 		t.Fatalf("outcome %q %q, judge %+v", r.Outcome, r.Reason, r.Judge)
 	}
-	// The run's own figures leave the judge out.
-	if r.ToolCalls != 2 || r.ToolErrors != 1 || r.ModelCalls != 3 {
+	// The run's own figures leave the judge out. Nothing proved the page,
+	// in a folder with no checks: Kyro asked once, and the reply said it
+	// was not verified.
+	if r.ToolCalls != 2 || r.ToolErrors != 1 || r.ModelCalls != 4 {
 		t.Fatalf("the run's counts: %d tools, %d errors, %d model calls", r.ToolCalls, r.ToolErrors, r.ModelCalls)
 	}
 	j := r.Judge
@@ -303,6 +305,8 @@ func TestJudgeStoppedWhilePicturing(t *testing.T) {
 					return
 				}
 				io.WriteString(w, `data: {"choices":[{"delta":{"content":"Wrote index.html."}}]}`+"\n\ndata: [DONE]\n\n")
+			case 3: // asked to prove the page, as nothing did
+				io.WriteString(w, `data: {"choices":[{"delta":{"content":"Not verified: no picture was taken."}}]}`+"\n\ndata: [DONE]\n\n")
 			default:
 				t.Error("the judge is not asked once it is stopped")
 			}

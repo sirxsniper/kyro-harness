@@ -31,8 +31,10 @@ type PromptOptions struct {
 	Shell        string       // "" for the usual one
 
 	// Rules are the user's own permission rules, which hold in a run as
-	// they do in a session, after the folder's.
-	Rules permission.Rules
+	// they do in a session, after the folder's; ReservedPorts are the ports
+	// its commands keep off, as in a session.
+	Rules         permission.Rules
+	ReservedPorts config.Ports
 
 	Project  string // the project a test that starts from it copies
 	Home     string // the bench folder: runs/, logs/ and history.jsonl
@@ -105,6 +107,9 @@ type PromptResult struct {
 	// text never kept taken out: the answer itself for a test that asks a
 	// question.
 	Reply string `json:"reply,omitempty"`
+	// Stopped is what the run left running, which Kyro stopped at its end
+	// ("job 3 (php -S localhost:8000, port 8000)").
+	Stopped string `json:"stopped,omitempty"`
 
 	// Checks are the folder's checks Kyro found, run once the work ended.
 	// ChecksRun says they were looked for and ran to their end (none found
@@ -272,7 +277,7 @@ func RunPrompt(ctx context.Context, t Test, o PromptOptions, live *Live) *Prompt
 		System:   agent.SystemPrompt(dir, shell, notesName, notes, "", nil, scratch+tools.PlatformNote(shell)),
 		Checks:   agent.ChecksFromNotes(notes),
 		MemDir:   filepath.Join(logs, "memory"),
-		TmpDir:   tmp, KyroHome: o.KyroHome,
+		TmpDir:   tmp, KyroHome: o.KyroHome, ReservedPorts: o.ReservedPorts,
 		Shell: shell, MaxSubagents: o.Subagents,
 		// The session's own conversation goes first on a server that
 		// serves one at a time: no one waits to read the bench's.
@@ -287,6 +292,7 @@ func RunPrompt(ctx context.Context, t Test, o PromptOptions, live *Live) *Prompt
 	// A server the run left running has let go of its port before the
 	// judge starts its own copy; a job that will not end on a stop is
 	// killed 2 s after it.
+	r.Stopped = tools.StoppedLine(a.StopJobs())
 	a.StopAllBackgroundWait(stopWait)
 	r.AgentMS = time.Since(start).Milliseconds()
 	log.Close()
@@ -300,6 +306,9 @@ func RunPrompt(ctx context.Context, t Test, o PromptOptions, live *Live) *Prompt
 	ui.mu.Lock()
 	stepLimit, limit := ui.stepLimit, ui.limit
 	last := ui.last
+	if s := a.Answer(); s != "" {
+		last = s // the report, when a note of Kyro's drew a shorter reply after it
+	}
 	if t := strings.TrimSpace(ui.text.String()); t != "" {
 		last = t // a reply cut short by a stop or a limit
 	}

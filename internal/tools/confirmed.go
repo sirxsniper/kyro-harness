@@ -3,9 +3,11 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -152,7 +154,13 @@ func stepPart(env *Env, role string) string {
 		b.WriteString("- End your report with a line \"## Confirmed\" and under it each confirmed item on its own line starting with \"- \", with its evidence (\"None\" when nothing holds), then \"## Rejected\" with each rejected proposal and why. Nothing unconfirmed goes under Confirmed: the fix applies that list and nothing else.\n")
 		return b.String()
 	case role == "builder" && wf.Phase == "fix":
-		return "- " + confirmedText(wf.Confirmed) + "\n- Fix only these. What the review rejected or did not confirm stays as it is.\n"
+		part := "- " + confirmedText(wf.Confirmed) + "\n- Fix only these. What the review rejected or did not confirm stays as it is.\n"
+		if scripts := slices.Sorted(maps.Keys(wf.CheckFiles)); len(scripts) > 0 {
+			// Said before the builder tries: a locked script is refused
+			// however it is written to.
+			part += "- The check scripts " + strings.Join(scripts, ", ") + " stay as agreed: every change to them is refused. A check a fix needs beyond them goes in a copy of the script it extends, named as " + nextCheckName(env.Root, scripts[0]) + " for " + scripts[0] + "; " + correctedThen(env, "the script it extends") + ".\n"
+		}
+		return part
 	}
 	return ""
 }
@@ -222,6 +230,39 @@ func confirmedText(list []string) string {
 	return b.String()
 }
 
+// untestedConfirmed is the review's confirmed list when the fix wrote no
+// test file and no check script, so nothing Kyro runs proves any item of
+// it but a check seen failing in the review; none when it wrote one, or
+// there was no fix.
+func untestedConfirmed(env *Env, wf *Workflow) []string {
+	from, to := wf.PhaseStart["fix"], wf.PhaseEnd["fix"]
+	if len(wf.Confirmed) == 0 || from.IsZero() {
+		return nil
+	}
+	if to.Before(from) {
+		to = time.Now() // the fix is under way
+	}
+	s := env.State
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for p, at := range s.changedAt {
+		if !at.Before(from) && !at.After(to) && (testFile(filepath.ToSlash(Rel(env.Root, p))) || IsCheckFile(env.Root, p)) {
+			return nil
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(wf.Confirmed), func(c string) bool { return containsString(wf.ReviewFails, c) })
+}
+
+// numbered lists items on one line, each numbered, cut to n runes and
+// without its full stop.
+func numbered(items []string, n int) string {
+	out := make([]string, len(items))
+	for i, it := range items {
+		out[i] = fmt.Sprintf("%d. %s", i+1, strings.TrimRight(shortLine(it, n), "."))
+	}
+	return strings.Join(out, "; ")
+}
+
 // NoteReviewFails records the workflow's checks a try_checks run in the
 // review found failing, each with how it ended: they go on the confirmed
 // list. Only a run on the project as it is counts (in it, or in a fresh
@@ -267,6 +308,12 @@ const FinalChecksFailedDisplay = "checks failed · workflow stopped"
 // are stopped, the files stay as they are, and its goal is not met. The
 // model is told to show the user exactly what failed and to fix nothing.
 func finalChecksFailed(env *Env, what string) Result {
+	return stopFinalChecks(env, what, "Show the user exactly what failed: each failing check and the lines of its output that say why, in a few lines.")
+}
+
+// stopFinalChecks is finalChecksFailed with what the model shows the user
+// (tell).
+func stopFinalChecks(env *Env, what, tell string) Result {
 	s := env.State
 	_, wf := s.Snapshot()
 	if wf == nil || wf.Phase != "final_checks" {
@@ -296,6 +343,6 @@ func finalChecksFailed(env *Env, what string) Result {
 	if len(names) > 0 {
 		msg += " Stopped with it: " + strings.Join(names, ", ") + "."
 	}
-	msg += " Show the user exactly what failed: each failing check and the lines of its output that say why, in a few lines. Fix nothing and do not carry on with the workflow's work: the user decides what comes next."
+	msg += " " + tell + " Fix nothing and do not carry on with the workflow's work: the user decides what comes next."
 	return Result{Content: msg, Display: FinalChecksFailedDisplay, IsError: true}
 }

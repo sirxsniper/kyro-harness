@@ -100,7 +100,13 @@ const (
 	// CatUnboxed is a command that asks to run outside the sandbox: asked
 	// every time, and refused where no one is asked (Bypass).
 	CatUnboxed Category = "unboxed"
-	CatOther   Category = "other"
+	// CatOtherStop is a stop of a program Kyro did not start (see
+	// Checker.Procs), and CatRunAs running a program as another user or with
+	// more rights: asked every time, in every mode, Bypass included, and
+	// refused where no one can be asked.
+	CatOtherStop Category = "stop-other"
+	CatRunAs     Category = "run-as"
+	CatOther     Category = "other"
 )
 
 // Reason strings shown to the user.
@@ -130,6 +136,8 @@ const (
 	reasonSecretUse = "uses a password or key you typed into the chat: asked every time"
 	reasonKyroRead  = "reads Kyro's own sign-ins or keys: asked every time"
 	reasonUnboxed   = "runs outside the sandbox: asked every time"
+	reasonOtherStop = "stops a program Kyro did not start: asked every time"
+	reasonRunAs     = "runs a program as another user or with more rights: asked every time"
 )
 
 func reasonFor(c Category) string {
@@ -162,6 +170,10 @@ func reasonFor(c Category) string {
 		return reasonKyroRead
 	case CatUnboxed:
 		return reasonUnboxed
+	case CatOtherStop:
+		return reasonOtherStop
+	case CatRunAs:
+		return reasonRunAs
 	case CatSecrets:
 		return reasonSecrets
 	case CatUnclear:
@@ -205,7 +217,7 @@ func rank(c Category) int {
 		return 12
 	case CatKyroDelete:
 		return 13
-	case CatSecretUse, CatKyroSecret:
+	case CatSecretUse, CatKyroSecret, CatOtherStop, CatRunAs:
 		return 12
 	case CatDisaster:
 		return 14
@@ -246,6 +258,12 @@ type Verdict struct {
 	// before anything runs: the model is told it as the tool would tell
 	// it, and no one is asked.
 	Refusal string
+	// Ask, on an AskUser, is the question put to the user with what the
+	// call would do, when the check words it itself ("Stop ssh.exe (PID
+	// 812), which Kyro did not start? ..."); Unanswered is what the model
+	// is told where no one can be asked (kyro -p, /bench): why it did not
+	// run and what to do instead.
+	Ask, Unanswered string
 }
 
 // FlagOrder is the order a call's danger flags are named in: deletes,
@@ -258,6 +276,10 @@ func flagOf(c Category) Category {
 	switch c {
 	case CatSecretUse, CatKyroSecret:
 		return CatSecrets
+	case CatOtherStop:
+		return CatStop
+	case CatRunAs:
+		return CatSystem
 	case CatDelete, CatLeave, CatStop, CatSystem, CatDiscard, CatSecrets, CatDisaster:
 		return c
 	}
@@ -374,6 +396,15 @@ type Checker struct {
 	// model was last told it ("" when none is open), and what the call does
 	// there in words ("click button "Save""); nil where there is no browser.
 	Page func(args map[string]any) (address, what string)
+	// Procs lists the processes that run, for a command that stops one it
+	// names written out (a PID, a program's name): a process is Own when
+	// this Kyro started it. Stopping any other is asked in every mode (see
+	// CatOtherStop). nil, or an error, leaves every stop to the mode.
+	Procs func() ([]Proc, error)
+	// PowerShell is set when the shell that runs the commands is
+	// PowerShell (Windows without Git Bash): a line is read as PowerShell's,
+	// where kill is Stop-Process and start Start-Process.
+	PowerShell bool
 }
 
 // Tools that never need a question: they only touch the harness's own state,
@@ -438,6 +469,7 @@ func (c *Checker) paths() *pathEnv {
 		home, _ = os.UserHomeDir()
 	}
 	pe := newPathEnv(root, home, c.Scratch)
+	pe.ps = c.PowerShell
 	kh := c.KyroHome
 	if kh == "" && home != "" {
 		kh = filepath.Join(home, ".kyro")
@@ -470,6 +502,11 @@ func (c *Checker) local() *Checker {
 // the mode is marked Unasked: judged again as in Auto, it would have been
 // asked about, or blocked.
 func (c *Checker) Tool(name string, args map[string]any) Verdict {
+	if c.Procs != nil {
+		cc := *c
+		cc.Procs = onceProcs(c.Procs) // listed once for both judgements
+		c = &cc
+	}
 	v := c.tool(name, args)
 	if c.Mode == Full && v.Decision == Allow {
 		auto := *c
@@ -505,6 +542,9 @@ func (c *Checker) outside(v Verdict) Verdict {
 		v.Refusal = "Not run: in Bypass no command leaves the sandbox, as no one is asked. Write inside the project or $KYRO_TMP, or say what has to be written elsewhere: the user can add a folder in /settings, Sandbox."
 	case v.Decision == AskUser:
 		v.Reason = strings.TrimSuffix(v.Reason, ": asked every time") + ", and " + reasonUnboxed
+		if v.Ask != "" {
+			v.Ask += " It runs outside the sandbox too."
+		}
 	default:
 		v.Decision, v.Reason = AskUser, reasonUnboxed
 	}
@@ -606,6 +646,10 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 		return toolCall{cat: CatWeb, reason: reasonWeb, detail: raw, ruleArg: []string{raw}}
 	case name == "browser":
 		return c.judgeBrowser(pe, args)
+	case name == "screenshot" && strings.TrimSpace(argString(args, "url")) == "" && strings.TrimSpace(argString(args, "window")) != "":
+		// A window of a program this session started: it only looks, and
+		// the tool pictures no other window.
+		return toolCall{cat: CatOther, reason: reasonOther, detail: "screenshot", helper: true, ruleArg: []string{""}}
 	case webTools[name]:
 		return c.judgeAddress(pe, name, argString(args, "url"))
 	case helperTools[name]:
@@ -764,7 +808,7 @@ func (c *Checker) modeDecision(cat Category, readOnly, helper bool) Decision {
 			return Allow
 		}
 		return AskUser
-	case CatKyroSecret:
+	case CatKyroSecret, CatOtherStop, CatRunAs:
 		return AskUser
 	}
 	// delete, discard, leave, stop, system, secrets, unclear
@@ -809,6 +853,7 @@ func (c *Checker) Shell(command string) (v Verdict) {
 	}
 	pe := c.paths()
 	fs := classifyWith(command, pe)
+	c.judgeOthers(fs)
 	defer func() {
 		other := false
 		var kinds []Category
@@ -850,9 +895,11 @@ func (c *Checker) Shell(command string) (v Verdict) {
 		return verdictOf(Deny, f)
 	}
 	for _, f := range fs {
-		// A change to Kyro's own files, or a read of its sign-ins: asked
-		// every time.
-		if f.Category == CatKyro || f.Category == CatKyroSecret {
+		// A change to Kyro's own files, a read of its sign-ins, a stop of a
+		// program Kyro did not start or a run as another user: asked every
+		// time.
+		switch f.Category {
+		case CatKyro, CatKyroSecret, CatOtherStop, CatRunAs:
 			return verdictOf(AskUser, f)
 		}
 	}
@@ -1020,7 +1067,7 @@ func (c *Checker) matchTool(patterns []string, tool string, args []string) bool 
 }
 
 func verdictOf(d Decision, f Finding) Verdict {
-	return Verdict{Decision: d, Category: f.Category, Reason: f.Reason, Detail: f.Detail}
+	return Verdict{Decision: d, Category: f.Category, Reason: f.Reason, Detail: f.Detail, Ask: f.ask, Unanswered: f.noOne}
 }
 
 func strictest(fs []Finding) Finding {

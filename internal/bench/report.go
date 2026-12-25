@@ -39,6 +39,11 @@ func Report(r *RunResult, cmp *Comparison) string {
 	fmt.Fprintf(&b, "| %d of %d (%s) | %d of %d | %d | %d | %d | %d | %d | %d | %d | %s | %s | %s | %s |\n\n",
 		t.Passed, t.Tasks, pct(t.PassRate), t.Verified, t.Changed, t.Steps, t.ToolCalls, t.ToolErrors, t.TextToolCalls,
 		t.BadJSON, t.GatePrompts, t.TimedOut, short(t.PromptTokens), short(t.CompletionTokens), short(t.CachedTokens), dur(t.AgentMS))
+	if t.ProofAsks+t.ShotsWide+t.ShotsNarrow+t.NotVerified > 0 {
+		fmt.Fprintf(&b, "Proof: Kyro asked %s to prove or picture a change; the model took %s and %s; %s said not verified.\n\n",
+			countWords(t.ProofAsks, "time", "times"), countWords(t.ShotsWide, "wide screenshot", "wide screenshots"),
+			countWords(t.ShotsNarrow, "narrow one", "narrow ones"), countWords(t.NotVerified, "last reply", "last replies"))
+	}
 
 	sets := BySet(r.Tasks)
 	if len(sets) > 1 {

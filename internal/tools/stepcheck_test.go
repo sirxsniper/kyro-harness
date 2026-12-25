@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,11 +22,16 @@ func lockedGreeting(t *testing.T) (*Env, string) {
 	return env, script
 }
 
-const stepCheckText = ".kyro/checks/greeting.sh is a check script the approved plan's checks run, and only the user can change it. If it tests the wrong thing, write the corrected check as .kyro/checks/greeting-2.sh, say in your report which check is wrong and why, and finish the rest of your task: the main agent asks the user to switch to the new check."
+const stepCheckText = ".kyro/checks/greeting.sh is a check script the approved plan's checks run, and only the user can change it. If it tests the wrong thing, write the corrected check as .kyro/checks/greeting-2.sh, say in your report which check is wrong and why, and finish the rest of your task: no one can be asked here, so the main agent adds it beside this one, which still runs as agreed."
+
+// stepCheckAsked is the refusal where the user can be asked.
+const stepCheckAsked = ".kyro/checks/greeting.sh is a check script the approved plan's checks run, and only the user can change it. If it tests the wrong thing, write the corrected check as .kyro/checks/greeting-2.sh, say in your report which check is wrong and why, and finish the rest of your task: the main agent asks the user to switch to the new check."
 
 // A step agent has no workflow tool: told it may not change a locked check
 // script, it is told to write the corrected one, report it and finish its
-// task, while the main agent is still told to change the checks itself.
+// task, and what becomes of it: where no one can be asked (kyro -p) the
+// main agent adds it, else the user is asked to switch to it. The main
+// agent is still told to change the checks itself.
 func TestLockedCheckRefusalForAStepAgent(t *testing.T) {
 	env, script := lockedGreeting(t)
 	main := run(t, env, WriteFile{}, map[string]any{"file_path": script, "content": "true\n"})
@@ -43,6 +49,11 @@ func TestLockedCheckRefusalForAStepAgent(t *testing.T) {
 	if strings.Contains(stepCheckText, "workflow action") {
 		t.Fatal("a step agent is never told to use the workflow tool")
 	}
+	asked := step
+	asked.Ask = func(context.Context, Question) (string, error) { return "", nil }
+	if r := run(t, &asked, WriteFile{}, map[string]any{"file_path": script, "content": "true\n"}); !r.IsError || r.Content != stepCheckAsked {
+		t.Fatalf("a builder with the user there: %s", r.Content)
+	}
 	// The corrected check it is told to write is its to write.
 	if r := run(t, &step, WriteFile{}, map[string]any{"file_path": ".kyro/checks/greeting-2.sh", "content": "grep -qi hello greeting.txt\n"}); r.IsError {
 		t.Fatalf("the corrected check: %s", r.Content)
@@ -58,7 +69,7 @@ func TestChangedCheckInAStepAgentsVerify(t *testing.T) {
 	step := *env
 	step.Sub = "builder"
 	r := run(t, &step, Verify{}, nil)
-	want := "FAIL  .kyro/checks/greeting.sh changed since the checks were agreed with the plan, so it proves nothing: say in your report that it changed and how. Only the user can change the checks: if it tests the wrong thing, write the corrected check as .kyro/checks/greeting-2.sh, say in your report which check is wrong and why, and finish the rest of your task: the main agent asks the user to switch to the new check."
+	want := "FAIL  .kyro/checks/greeting.sh changed since the checks were agreed with the plan, so it proves nothing: say in your report that it changed and how. Only the user can change the checks: if it tests the wrong thing, write the corrected check as .kyro/checks/greeting-2.sh, say in your report which check is wrong and why, and finish the rest of your task: no one can be asked here, so the main agent adds it beside this one, which still runs as agreed."
 	if !r.IsError || !strings.Contains(r.Content, want) || strings.Contains(r.Content, "workflow action") || strings.Contains(r.Content, "put it back") {
 		t.Fatalf("a builder's verify: %s", r.Content)
 	}

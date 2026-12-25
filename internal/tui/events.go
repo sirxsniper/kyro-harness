@@ -327,7 +327,10 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		if !m.git.known {
 			m.addChanges(e.Changed)
 		}
-		changed, evidence, still, calls := e.Changed, strings.Join(e.Evidence, " · "), m.stillWorking(), m.toolCount
+		changed, evidence, still, calls, pics := e.Changed, strings.Join(e.Evidence, " · "), m.stillWorking(), m.toolCount, e.Pictures
+		if len(e.Unpictured) > 0 && status != "" && status != "checked" {
+			evidence = strings.TrimPrefix(evidence+" · not pictured yet: "+strings.Join(e.Unpictured, " and "), " · ")
+		}
 		root := m.o.Root
 		m.cv.lastFoot = plainFoot(status, len(changed), took)
 		// The closing lines are laid out when they are drawn, so they fit
@@ -341,6 +344,11 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 			}
 			if foot := turnFoot(status, evidence, w); foot != "" {
 				lines = append(lines, fit(foot, w-2))
+			}
+			if len(pics) > 0 {
+				// The pictures as they were taken, which the reply's claims
+				// of pictures go by.
+				lines = append(lines, sDim.Render(fit("Pictures: "+strings.Join(pics, " · "), w-2)))
 			}
 			lines = append(lines, sDim.Render(turnMeta(calls, took)))
 			if still != "" {
@@ -361,13 +369,20 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 // turnFoot is the turn's line about the checks: status is "checked",
 // "failing", "unchecked", "no checks" or "" (none).
 func turnFoot(status, evidence string, w int) string {
+	// What proved part of the work is shown with a status that is not
+	// checked too: the checks that passed, the pictures taken, what is
+	// still to picture.
+	more := ""
+	if evidence != "" {
+		more = " · " + evidence
+	}
 	switch status {
 	case "no checks":
-		return sDim.Render("Not checked · Kyro has no checks it can run here")
+		return sDim.Render(truncate("Not checked · Kyro has no checks it can run here"+more, w-4))
 	case "failing":
 		return sWarn.Render("! Checks failing") + sDim.Render(" · the project's checks did not pass after the last change")
 	case "unchecked":
-		return sDim.Render("Not checked since the last change")
+		return sDim.Render(truncate("Not checked since the last change"+more, w-4))
 	case "checked":
 		return sOK.Render(glyphOK+" Checked") + sDim.Render(" · "+truncate(evidence, w-20))
 	}
@@ -442,19 +457,27 @@ func countWord(n int, one, many string) string {
 // running as the turn ends: Kyro carries on when it ends.
 func (m *model) stillWorking() string {
 	var names []string
+	jobs := false
 	for _, it := range m.a.Background() {
 		if it.Running && it.Owner == "" {
-			if it.Kind == "agent" {
+			switch {
+			case it.Kind == "agent":
 				names = append(names, fmt.Sprintf("agent %d (%s)", it.ID, it.Role))
-			} else {
-				names = append(names, it.Name())
+			case it.Listens() != "":
+				names, jobs = append(names, it.Name()+" ("+it.Listens()+")"), true
+			default:
+				names, jobs = append(names, it.Name()), true
 			}
 		}
 	}
 	if len(names) == 0 {
 		return ""
 	}
-	return sAccent.Render("◈ Still working: ") + sLight.Render(strings.Join(names, ", ")) + sDim.Render(" · Kyro carries on when it ends · tab to watch")
+	tail := " · Kyro carries on when it ends · tab to watch"
+	if jobs {
+		tail += " · /jobs stop <n> ends a job"
+	}
+	return sAccent.Render("◈ Still working: ") + sLight.Render(strings.Join(names, ", ")) + sDim.Render(tail)
 }
 
 // wakeSoon checks shortly whether background work the main agent started has

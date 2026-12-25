@@ -19,6 +19,7 @@ type pathEnv struct {
 	fold                 bool // file names ignore case (macOS, Windows)
 	win                  bool // Windows: paths are compared in Kyro's one form (see winCanon)
 	remote               bool // a host's paths, which are never looked up here
+	ps                   bool // the commands run in PowerShell (see Checker.PowerShell)
 	// steps counts the lookups on disk realPath makes while a line is
 	// judged (see classifier.spend), and reals keeps what it found.
 	steps func(int)

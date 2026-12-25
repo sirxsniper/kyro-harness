@@ -87,9 +87,15 @@ func TestChecksStateShot(t *testing.T) {
 		t.Fatalf("checks passed, a page changed and no screenshot: got %q, want shot", got)
 	}
 	// a screenshot from before the change does not count
-	s.shotAt = s.lastChange.Add(-time.Second)
+	early := s.lastChange.Add(-time.Second)
+	s.pics = append(s.pics, &Pic{N: 1, Own: true, W: 1280, H: 800, At: early, Reviewed: true}, &Pic{N: 2, Own: true, W: 390, H: 844, At: early, Reviewed: true})
 	if got := s.ChecksState(); got != "shot" {
 		t.Fatalf("a screenshot before the change: got %q, want shot", got)
+	}
+	// nor does a wide one alone
+	s.pics = append(s.pics, &Pic{N: 3, Own: true, W: 1280, H: 800, At: s.lastChange.Add(time.Second), Reviewed: true})
+	if got := s.ChecksState(); got != "shot" {
+		t.Fatalf("a wide screenshot alone: got %q, want shot", got)
 	}
 }
 
@@ -104,9 +110,9 @@ func TestChecksStateShotNeedsAll(t *testing.T) {
 		{"no screen changed", true, "/p/main.go", func(s *State) { s.testsOK = s.lastChange.Add(time.Second) }},
 		{"checks not passed since", true, "/p/web/index.html", func(s *State) { s.testsOK = s.lastChange.Add(-time.Second) }},
 		{"checks passed at the change", true, "/p/web/index.html", func(s *State) { s.testsOK = s.lastChange }},
-		{"screenshot at the change", true, "/p/web/index.html", func(s *State) {
+		{"screenshots at the change", true, "/p/web/index.html", func(s *State) {
 			s.testsOK = s.lastChange.Add(time.Second)
-			s.shotAt = s.lastChange
+			s.pics = append(s.pics, &Pic{N: 1, Own: true, W: 1280, H: 800, At: s.lastChange, Reviewed: true}, &Pic{N: 2, Own: true, W: 390, H: 844, At: s.lastChange, Reviewed: true})
 		}},
 	}
 	for _, c := range cases {

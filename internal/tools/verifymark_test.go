@@ -105,6 +105,7 @@ func TestVerifyTextsSteerTheLastRun(t *testing.T) {
 	d := Verify{}.Description()
 	for _, want := range []string{
 		"Run the project's checks (build, tests, lint, types), a running workflow's, and any you give; report pass or fail with each check's last lines.",
+		"Give a check here rather than running it in the shell first.",
 		"Once it passes after your last change, Kyro does not run the checks again.",
 	} {
 		if !strings.Contains(d, want) {
@@ -113,7 +114,7 @@ func TestVerifyTextsSteerTheLastRun(t *testing.T) {
 	}
 	props := Verify{}.Schema()["properties"].(map[string]any)
 	got := props["checks"].(map[string]any)["description"]
-	if got != "More commands, each the command alone, to prove this change works: one test, or running the script and comparing its output." {
+	if got != "More commands, each the command alone, to prove this change works: one test, or running the script (or a request to the server) and comparing its output. Commands that only look at files (ls, cat, grep alone) prove nothing." {
 		t.Fatalf("checks: %q", got)
 	}
 }

@@ -34,6 +34,13 @@ type Finding struct {
 	hdoc       bool // it reads a heredoc, whose body is not in Detail
 	projWrite  bool // it writes a file in the project (a redirection, cp, sed -i, git stash...)
 	otherWrite bool // one of those is not a plan file (see planFile)
+	// stops are the targets it stops that it writes out (see stopTarget),
+	// and runAs the programs it runs as another user: Checker.judgeOthers
+	// settles them. ask and noOne are then the question put to the user
+	// and what the model is told where no one can be asked.
+	stops      []stopTarget
+	runAs      []runAs
+	ask, noOne string
 }
 
 // Classify parses a shell line and judges every simple command in it,
@@ -129,6 +136,7 @@ type classifier struct {
 	cdpath   bool                  // CDPATH is set: cd to a plain name may go elsewhere
 	slashed  bool                  // judging a line again with / for \ (see parse)
 	ps       bool                  // judging a PowerShell or cmd script
+	cmd      bool                  // that script is cmd's (cmd /c): start is cmd's own, not Start-Process
 	funcs    map[string]funcDef    // functions the line defines
 	aliases  map[string]string     // aliases the line defines, and the text each stands for
 	top      map[*syntax.Stmt]bool // the outer line's own statements
@@ -163,6 +171,19 @@ type classifier struct {
 	// launching is set while the words of a program Kyro has no model for
 	// are judged as a command (see launched).
 	launching bool
+	// procPipe is what processes a statement reads from a pipe, when the
+	// line names them written out (Get-Process php | Stop-Process).
+	procPipe map[*syntax.Stmt][]stopTarget
+	// groups are the ( ) and { } groups of a PowerShell or cmd script
+	// judged in pieces, by the word that stands in each one's place (see
+	// psPieces): its raw word is the group.
+	groups map[string]string
+	// inAside is set while aside walks, whose steps asideSteps counts.
+	inAside    bool
+	asideSteps int
+	// scripts are the script files read for what they stop (see
+	// scriptOthers), by real path, true while one is judged.
+	scripts map[string]bool
 }
 
 // enter counts a step of the walk until leave: a statement, a command, a
@@ -185,6 +206,35 @@ func (cl *classifier) spend(n int) {
 }
 
 func (cl *classifier) leave() { cl.nest-- }
+
+// aside walks what fn walks for what it stops and runs as another user
+// only: the rest it finds, and the state it changes, are taken back. Its
+// steps are counted apart from the line's, all asides of a line together:
+// past maxSteps one ends with what it found so far, and the line's own
+// walk goes on as before.
+func (cl *classifier) aside(fn func()) (stops []stopTarget, runAs []runAs) {
+	restore, n := cl.saveState(), len(cl.out)
+	outer, steps := !cl.inAside, cl.steps
+	if outer {
+		cl.inAside, cl.steps = true, cl.asideSteps
+	}
+	defer func() {
+		if outer {
+			if e := recover(); e != nil && e != errTooDeep {
+				panic(e)
+			}
+		}
+		for _, f := range cl.out[n:] {
+			stops, runAs = append(stops, f.stops...), append(runAs, f.runAs...)
+		}
+		restore()
+		if outer {
+			cl.inAside, cl.asideSteps, cl.steps = false, cl.steps, steps
+		}
+	}()
+	fn()
+	return stops, runAs
+}
 
 // saveState returns what puts back the state judging a command may change
 // for the rest of the line: its findings and the counts kept with them,
@@ -297,7 +347,7 @@ var modelledNames = set(
 	"defaults", "sysctl", "security", "printenv", "set", "kill", "pkill", "killall", "xkill", "skill", "fuser",
 	"shutdown", "reboot", "halt", "poweroff", "init", "telinit", "systemctl", "service", "launchctl", "pm2",
 	"supervisorctl", "tmux", "screen", "psql", "mysql", "mariadb", "sqlite3", "sqlite", "duckdb", "redis-cli",
-	"mongosh", "mongo", "sudo", "doas", "pkexec", "run0", "su", "runuser", "env", "nice", "nohup", "time", "timeout",
+	"mongosh", "mongo", "sudo", "gsudo", "doas", "pkexec", "run0", "su", "runuser", "env", "nice", "nohup", "time", "timeout",
 	"stdbuf", "ionice", "command", "builtin", "busybox", "setsid", "chronic", "unbuffer", "exec", "caffeinate",
 	"xargs", "export", "declare", "typeset", "local", "readonly", "unset", "read", "mapfile", "readarray", "alias",
 	"ed", "red", "ex", "vi", "vim", "nvim", "view", "rvim", "vimdiff", "split", "gsplit", "csplit", "gcsplit", "awk",
@@ -377,6 +427,8 @@ type result struct {
 	secrets bool         // the handler already checked its arguments for secrets
 	inside  bool         // a delete whose every target is inside the project
 	argv    []arg        // the real command and its arguments, after wrappers
+	stops   []stopTarget // what it stops, written out (see Finding.stops)
+	runAs   []runAs      // what it runs as another user (see Finding.runAs)
 }
 
 // meet makes c part of what r found: its category is the stricter of the
@@ -391,11 +443,22 @@ func (r *result) meet(c Category) {
 	r.cat = stricter(r.cat, c)
 }
 
+// others makes what a script r runs stops and runs as another user part
+// of r (see scriptOthers): a run as another user is asked about.
+func (r *result) others(stops []stopTarget, runAs []runAs) {
+	r.stops, r.runAs = append(r.stops, stops...), append(r.runAs, runAs...)
+	if len(runAs) > 0 {
+		r.meet(CatRunAs)
+	}
+}
+
 // merge makes what an inner result found part of r, as meet does, with
 // every kind the inner result met on its way.
 func (r *result) merge(x result) {
 	r.kinds |= x.kinds
 	r.meet(x.cat)
+	r.stops = append(r.stops, x.stops...)
+	r.runAs = append(r.runAs, x.runAs...)
 }
 
 // arg is one argument after expansion. known is false when its value depends
@@ -417,7 +480,7 @@ func classifyWith(command string, pe *pathEnv) (out []Finding) {
 	defer func() { pe.steps, pe.reals, pe.kyroRead = nil, nil, false }()
 	run := func(distrust bool) *classifier {
 		pe.kyroRead = false
-		cl := &classifier{pe: pe, downloads: map[string]bool{}, distrust: distrust, linked: distrust}
+		cl := &classifier{pe: pe, downloads: map[string]bool{}, distrust: distrust, linked: distrust, ps: pe.ps}
 		pe.steps = cl.spend
 		sc := &scope{cwd: pe.root, known: pe.root != ""}
 		cl.parse(command, sc)
@@ -474,7 +537,16 @@ func (cl *classifier) parse(src string, sc *scope) {
 	}
 	f, err := parseShell(src)
 	if err != nil {
-		cl.add(unclearFinding(src))
+		u := unclearFinding(src)
+		if cl.ps {
+			// PowerShell's or cmd's own syntax: what it stops and runs as
+			// another user is still judged, in pieces (see psPieces).
+			u.stops, u.runAs = cl.psPieces(src, sc)
+			if len(u.runAs) > 0 {
+				u.Category, u.Reason = CatRunAs, reasonRunAs
+			}
+		}
+		cl.add(u)
 		if !cl.slashed && strings.Contains(src, `\`) && looksWindows(src) {
 			// Written for cmd or PowerShell, where \ escapes nothing (cmd /c
 			// "rd /s /q C:\"): judged once more with / for \, so what it
@@ -644,6 +716,12 @@ func (cl *classifier) stmt(src string, s *syntax.Stmt, sc *scope, piped bool) {
 					cl.stdin = map[*syntax.Stmt]input{}
 				}
 				cl.stdin[x.Y] = in
+			}
+			if ts, ok := cl.procsOut(x.X, &l); ok {
+				if cl.procPipe == nil {
+					cl.procPipe = map[*syntax.Stmt][]stopTarget{}
+				}
+				cl.procPipe[x.Y] = ts
 			}
 			cl.stmt(src, x.X, &l, piped)
 			cl.stmt(src, x.Y, &r, true)
@@ -1461,6 +1539,7 @@ func (cl *classifier) call(src string, st *syntax.Stmt, ce *syntax.CallExpr, sc 
 	f.hdoc = hasHdoc(st)
 	f.readOnly = res.ro && !writes && len(ce.Assigns) == 0 && f.Category == CatShell
 	f.inside = res.inside && f.Category == CatDelete
+	f.stops, f.runAs = res.stops, res.runAs
 	cl.add(f)
 }
 
@@ -2807,7 +2886,11 @@ func (cl *classifier) quotedMktemp(w *syntax.Word) bool {
 }
 
 // baseName is the command name used for matching: the last path element,
-// lower-cased (macOS file systems ignore case).
+// after a / or, on Windows, a \, lower-cased (macOS file systems ignore
+// case).
 func baseName(name string) string {
+	if hostOS == "windows" {
+		name = strings.ReplaceAll(name, `\`, "/") // C:\Windows\System32\taskkill.exe
+	}
 	return strings.ToLower(path.Base(name))
 }

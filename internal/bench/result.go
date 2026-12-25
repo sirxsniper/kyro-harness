@@ -25,6 +25,8 @@ type TaskResult struct {
 	CheckOutput string `json:"check_output,omitempty"` // the end of check.sh's output
 	TimedOut    bool   `json:"timed_out,omitempty"`
 	StepLimit   bool   `json:"step_limit,omitempty"` // stopped at max_steps
+	// Stopped is what the run left running, which Kyro stopped at its end.
+	Stopped string `json:"stopped,omitempty"`
 
 	Steps         int      `json:"steps"`               // model replies in the main conversation
 	ModelCalls    int      `json:"model_calls"`         // every model call, subagents and summaries included
@@ -42,6 +44,15 @@ type TaskResult struct {
 	VerifyPasses  int      `json:"verify_passes"`       // verify calls that passed
 	Verified      bool     `json:"verified"`            // no unchecked changes at the end
 	Changed       bool     `json:"changed"`             // the agent changed the project's files
+
+	// How the model proved its work: the times Kyro asked it to prove a
+	// change or to picture a changed screen, its screenshots of a page
+	// ShotWide or more wide and ShotNarrow or less, and whether its last
+	// reply said the work is not verified.
+	ProofAsks   int  `json:"proof_asks,omitempty"`
+	ShotsWide   int  `json:"shots_wide,omitempty"`
+	ShotsNarrow int  `json:"shots_narrow,omitempty"`
+	NotVerified bool `json:"not_verified,omitempty"`
 
 	// A run with codemode on: the scripts run and the tool calls they made.
 	Scripts     int `json:"scripts,omitempty"`
@@ -105,6 +116,11 @@ type Totals struct {
 
 	Scripts     int `json:"scripts,omitempty"`      // codemode scripts run
 	ScriptCalls int `json:"script_calls,omitempty"` // tool calls those scripts made
+
+	ProofAsks   int `json:"proof_asks,omitempty"`
+	ShotsWide   int `json:"shots_wide,omitempty"`
+	ShotsNarrow int `json:"shots_narrow,omitempty"`
+	NotVerified int `json:"not_verified,omitempty"` // runs whose last reply said not verified
 }
 
 // Sum adds up task results.
@@ -137,6 +153,12 @@ func Sum(rs []TaskResult) Totals {
 		t.AgentMS += r.WallMS
 		t.Scripts += r.Scripts
 		t.ScriptCalls += r.ScriptCalls
+		t.ProofAsks += r.ProofAsks
+		t.ShotsWide += r.ShotsWide
+		t.ShotsNarrow += r.ShotsNarrow
+		if r.NotVerified {
+			t.NotVerified++
+		}
 	}
 	if t.Tasks > 0 {
 		t.PassRate = float64(t.Passed) / float64(t.Tasks)

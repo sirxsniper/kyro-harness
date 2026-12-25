@@ -9,7 +9,8 @@ import (
 )
 
 // The browser reads an argument that starts with "-" as one of its options:
-// screenshot gives it only http, https and file addresses, after "--".
+// screenshot gives it only http, https and file addresses, after "--" (a
+// picture of all of the page gives the address over the debugging port).
 func TestScreenshotGivesTheBrowserOnlyAnAddress(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in browser is a shell script")
@@ -47,7 +48,7 @@ func TestScreenshotGivesTheBrowserOnlyAnAddress(t *testing.T) {
 		"page.html":                    "file://" + filepath.ToSlash(filepath.Join(env.Root, "page.html")),
 	} {
 		os.Remove(argv)
-		run(t, env, Screenshot{}, map[string]any{"url": u})
+		run(t, env, Screenshot{}, map[string]any{"url": u, "full_page": false})
 		b, err := os.ReadFile(argv)
 		if err != nil {
 			t.Fatalf("%q did not reach the browser", u)

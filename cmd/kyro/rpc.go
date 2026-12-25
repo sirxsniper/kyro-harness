@@ -205,7 +205,11 @@ func (u *jsonUI) Permission(ctx context.Context, r agent.PermissionRequest) agen
 	if !u.rpc {
 		return agent.PermissionAnswer{Allow: false, Reason: "headless mode cannot approve; use --mode auto or full"}
 	}
-	a, err := u.wait(ctx, "permission", map[string]any{"tool": r.Tool, "summary": r.Summary})
+	ev := map[string]any{"tool": r.Tool, "summary": r.Summary}
+	if r.Verdict.Ask != "" {
+		ev["ask"] = r.Verdict.Ask // what it would stop, or run as whom
+	}
+	a, err := u.wait(ctx, "permission", ev)
 	if err != nil || a != "allow" {
 		return agent.PermissionAnswer{Allow: false, Reason: "the user declined"}
 	}
@@ -268,7 +272,11 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	end := func() error { return runEnd(a, limited(), ui.refused(), t.goal) }
 	ans := takeAnswer(ctx, a, cfg.Answer, &t, ui.reply, end)
 	err := t.ended(ctx)
+	stopped := a.StopJobs()
 	reply := ui.reply()
+	if s := a.Answer(); s != "" && ui.refused() == "" {
+		reply = s
+	}
 	if t.reply != "" {
 		reply = t.reply
 	}
@@ -285,6 +293,12 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	}
 	if limit := limited(); limit != "" {
 		res["weekly_limit"] = limit
+	}
+	if len(stopped) > 0 {
+		res["stopped"] = stoppedJSON(stopped)
+	}
+	if pics := picturesJSON(a.State()); len(pics) > 0 {
+		res["pictures"] = pics
 	}
 	ans.into(res)
 	ui.send(res)
@@ -394,6 +408,8 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 				ev := map[string]any{"type": "done", "reply": ui.reply()}
 				if r := ui.refused(); r != "" {
 					ev["refusal"] = r
+				} else if s := a.Answer(); s != "" {
+					ev["reply"] = s
 				}
 				if err != nil {
 					ev["error"] = err.Error()

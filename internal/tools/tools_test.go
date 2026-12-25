@@ -119,8 +119,11 @@ func TestDoneGateNeedsScreenshotForUI(t *testing.T) {
 	if !strings.Contains(r.Content, "screenshot") || !env.State.Unverified() {
 		t.Fatalf("UI change needs a screenshot: %+v", r)
 	}
-	if !env.State.RecordShot("shot") || env.State.Unverified() {
-		t.Fatal("a screenshot after passing checks must complete verification")
+	if seen(env.State, "wide shot", 1280) || !env.State.Unverified() {
+		t.Fatal("a page needs a narrow shot too")
+	}
+	if !seen(env.State, "narrow shot", 390) || env.State.Unverified() {
+		t.Fatal("a wide and a narrow screenshot after passing checks must complete verification")
 	}
 }
 
@@ -224,6 +227,10 @@ func TestWorkflowOneFixThenFinalChecks(t *testing.T) {
 		t.Fatal("fix goes to the final checks, never straight to done")
 	}
 	run(t, env, WriteFile{}, map[string]any{"file_path": "ok", "content": "b"})
+	if r := adv("final_checks"); !r.IsError || !strings.Contains(r.Content, "the fix is not finished") {
+		t.Fatalf("the fix is proven before the final checks: %s", r.Content)
+	}
+	run(t, env, Verify{}, nil)
 	adv("final_checks")
 	if r := adv("fix"); !r.IsError || !strings.Contains(r.Content, "the final checks only verify: there is no fix after them") {
 		t.Fatalf("no fix after the final checks: %s", r.Content)
@@ -335,10 +342,11 @@ func TestEvidenceIsTheLatestProofOfEachKind(t *testing.T) {
 	s.RecordChecks(true, "t1", "go vet ./..., go test ./... passed")
 	s.MarkChanged("a.go")
 	s.RecordChecks(true, "t2", "go vet ./..., go test ./... passed")
-	s.RecordShot("screenshot at 1280")
+	seen(s, "shots/wide.png", 1280)
+	seen(s, "shots/narrow.png", 390)
 	s.MarkVerified("t3", "3 checks passed (go vet and 2 more)")
 	s.RecordChecks(true, "t3", "go test ./... passed")
-	want := []string{"go test ./... passed", "screenshot at 1280"}
+	want := []string{"go test ./... passed", "#1 shots/wide.png 1280×800", "#2 shots/narrow.png 390×800"}
 	if strings.Join(s.Evidence, " | ") != strings.Join(want, " | ") {
 		t.Errorf("Evidence = %q, want %q", s.Evidence, want)
 	}
@@ -407,6 +415,7 @@ func TestWorkflowHoldsChangesToBuildAndFix(t *testing.T) {
 	if r := write("c.txt"); r.IsError {
 		t.Fatal(r.Content)
 	}
+	run(t, env, Verify{}, nil)
 	adv("final_checks")
 	run(t, env, Verify{}, nil)
 	if r := adv("done"); r.IsError {

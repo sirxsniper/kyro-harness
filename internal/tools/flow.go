@@ -100,19 +100,39 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		}
 		return errResult("%d steps is too many for a task list; start a workflow instead (workflow action start)", len(list))
 	}
-	env.State.mu.Lock()
+	// A change of pages alone, in a project with no checks of its own, is
+	// proven by its pictures (PicturedOnly).
+	noChecks := env.Sub == "" && slices.ContainsFunc(list, func(t Todo) bool { return t.Status == "completed" }) && len(ProjectChecks(env)) == 0
+	s := env.State
+	s.mu.Lock()
 	now := time.Now()
 	prev := map[string]Todo{}
-	for _, t := range env.State.Todos {
+	for _, t := range s.Todos {
 		prev[t.Content] = t
 	}
+	var held []string
 	for i := range list {
 		t := &list[i]
-		if p, ok := prev[t.Content]; ok {
-			t.Started, t.Ended = p.Started, p.Ended
+		p, had := prev[t.Content]
+		if had {
+			t.Started, t.Ended, t.listedAt = p.Started, p.Ended, p.listedAt
+			t.Held = p.Held && t.Status == "in_progress"
+		}
+		if t.Status == "completed" && (!had || p.Status != "completed") && env.Sub == "" {
+			// Ticked now: the work it changed must be proven first.
+			since := s.tickSinceLocked(*t)
+			if s.unprovenSinceLocked(since) && !(noChecks && s.picturedOnly()) {
+				t.Status, t.Held = "in_progress", true
+				if t.Started.IsZero() {
+					// Held to the same work however often it is ticked
+					// again, until it is proven.
+					t.Started = s.workFromLocked(since)
+				}
+				held = append(held, t.Content)
+			}
 		}
 		if t.Status != "pending" && t.Started.IsZero() {
-			t.Started = now
+			t.Started, t.listedAt = now, s.listedLocked()
 		}
 		if t.Status == "completed" && t.Ended.IsZero() {
 			t.Ended = now
@@ -121,8 +141,13 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 			t.Ended = time.Time{}
 		}
 	}
-	env.State.Todos = list
-	env.State.mu.Unlock()
+	s.Todos = list
+	s.todosAt = now
+	passed, shots, review, pages := s.testsOK.After(s.lastChange) && !s.checksFailed(), s.shotsMissing(), "", noChecks && s.pagesOnly()
+	if _, rv := s.open(true); len(rv) > 0 && !s.trivial() {
+		review = pictureNumbers(rv)
+	}
+	s.mu.Unlock()
 	done := 0
 	var b strings.Builder
 	for _, t := range list {
@@ -134,9 +159,146 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		case "in_progress":
 			mark = "[>]"
 		}
-		fmt.Fprintf(&b, "%s %s\n", mark, t.Content)
+		fmt.Fprintf(&b, "%s %s", mark, t.Content)
+		if t.Held {
+			b.WriteString(" (held: not proven)")
+		}
+		b.WriteString("\n")
 	}
-	return Result{Content: fmt.Sprintf("Task list saved (%d of %d done).\n%s", done, len(list), b.String()), Display: fmt.Sprintf("%d of %d done", done, len(list))}
+	content := fmt.Sprintf("Task list saved (%d of %d done).\n%s", done, len(list), b.String())
+	display := fmt.Sprintf("%d of %d done", done, len(list))
+	if len(held) > 0 {
+		content += "\n" + heldNote(held, passed, shots, review, s.ReviewOwed(env.Owner), pages)
+		display += fmt.Sprintf(" · %d held for proof", len(held))
+	}
+	return Result{Content: content, Display: display}
+}
+
+// tickSinceLocked is where the work a tick of t must prove begins: when it
+// started; for an item never started, when the list was last written; for
+// one that changed nothing since it started, when the list was last
+// written before it started (done before it was marked in progress). The
+// caller holds s.mu.
+func (s *State) tickSinceLocked(t Todo) time.Time {
+	since := t.Started
+	switch {
+	case since.IsZero():
+		since = s.todosAt
+	case s.lastChange.Before(since) && !t.listedAt.IsZero():
+		since = t.listedAt
+	}
+	return since
+}
+
+// WaitsForProof reports whether a tick of t would be held now: it is held
+// already, or files changed for it and nothing proved them.
+func (s *State) WaitsForProof(t Todo) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return t.Held || s.unprovenSinceLocked(s.tickSinceLocked(t))
+}
+
+// TickProven marks completed the items Kyro held for proof whose work is
+// proven now, as the model asked, and returns them.
+func (s *State) TickProven() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var done []string
+	for i := range s.Todos {
+		t := &s.Todos[i]
+		if t.Held && t.Status == "in_progress" && !s.unprovenSinceLocked(s.tickSinceLocked(*t)) {
+			t.Status, t.Held, t.Ended = "completed", false, time.Now()
+			done = append(done, t.Content)
+		}
+	}
+	return done
+}
+
+// unprovenSinceLocked reports whether files changed at or after since and
+// nothing proved them: the work is unverified, and its changes since then
+// are more than trivial (the docs, comments, a line or two in one file).
+// The caller holds s.mu.
+func (s *State) unprovenSinceLocked(since time.Time) bool {
+	if !s.unverified {
+		return false
+	}
+	set := map[string]*Delta{}
+	for p, d := range s.sinceProof {
+		if !s.changedAt[p].Before(since) {
+			set[p] = d
+		}
+	}
+	return !trivialSet(set)
+}
+
+// workFromLocked is where the work an item is held to began: since, or,
+// with since zero (no list before), the first change not proven yet. The
+// caller holds s.mu.
+func (s *State) workFromLocked(since time.Time) time.Time {
+	if !since.IsZero() {
+		return since
+	}
+	for p := range s.sinceProof {
+		if at := s.changedAt[p]; since.IsZero() || at.Before(since) {
+			since = at
+		}
+	}
+	return since
+}
+
+// listedLocked is where the work of an item that starts now may have
+// begun: when the list was last written, or when the turn began, if that
+// was later or the list was never written. The caller holds s.mu.
+func (s *State) listedLocked() time.Time {
+	if s.todosAt.After(s.turnAt) {
+		return s.todosAt
+	}
+	return s.turnAt
+}
+
+// heldNote tells the model which items Kyro kept in progress, and what
+// their proof still lacks: verify, unless it passed after the last change
+// (passed) or the change is of pages alone with no checks to run, which
+// their pictures prove (pages), the pictures still to take (shots), and the
+// review of those taken (review names them, "" none). Kyro ticks them
+// itself once proven. When the model went on twice from its pictures
+// without that review (owed names them), the review comes first, as the
+// pictures and verify wait for it, and the note says only what follows it.
+func heldNote(items []string, passed bool, shots []string, review, owed string, pages bool) string {
+	quoted := make([]string, len(items))
+	for i, it := range items {
+		quoted[i] = fmt.Sprintf("%q", it)
+	}
+	if owed != "" {
+		var then []string
+		if !passed && !pages {
+			then = append(then, "run verify with checks that run what you built")
+		}
+		if len(shots) > 0 {
+			then = append(then, "take "+strings.Join(shots, " and ")+" (screenshot tool)")
+		}
+		next := ""
+		if len(then) > 0 {
+			next = ", then " + strings.Join(then, ", ")
+		}
+		return "Not ticked: " + strings.Join(quoted, ", ") + ". You went on twice without writing what you saw in " + owed + ": write seen:, wrong: and missing: (none where none) for each in your next message" + next + ", and Kyro marks it completed."
+	}
+	var what []string
+	if len(shots) > 0 {
+		what = append(what, "take "+strings.Join(shots, " and ")+" (screenshot tool)")
+	}
+	if review != "" {
+		what = append(what, "write seen:, wrong: and missing: for the pictures "+review)
+	}
+	why := "verify passed after the last change; still to do: "
+	switch {
+	case pages && len(what) > 0:
+		why = "Its pictures prove a change of pages; still to do: "
+	case !passed || len(what) == 0:
+		what = append([]string{"run verify with checks that run what you built"}, what...)
+		why = "Files changed since it started, and nothing has proved them since: "
+	}
+	return "Not ticked: " + strings.Join(quoted, ", ") + ". " + why + strings.Join(what, ", ") + ", and Kyro marks it completed. If it cannot be proven here, leave it in progress and end your reply with \"Not verified:\" and why."
 }
 
 // ---- workflow -----------------------------------------------------------------
@@ -374,19 +536,34 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	if busy := workingAgents(env, wf, to); busy != "" {
 		return errResult("%s still working: wait for its report (jobs wait) before you leave the %s phase; the user can be answered meanwhile", busy, wf.Phase)
 	}
+	changed := ""
+	if to == "done" {
+		changed = finalChange(ctx, env, wf)
+	}
 	switch {
 	case to == "critique" && s.Unverified():
 		if s.ShotDue() {
-			return errResult(shotNeeded)
+			return errResult("%s", shotGate(s))
 		}
 		return errResult("the build is not finished: the verify tool has not passed since the last change. Run it (the plan's checks, the project's and the tests you added; a screenshot for a screen change), fix what fails, then advance")
-	case to == "done" && s.ChangedSince(wf.PhaseStart["final_checks"]):
-		return finalChecksFailed(env, "files changed in the final checks, which only verify")
+	case to == "final_checks" && wf.Phase == "fix" && s.Unverified():
+		// The final checks fix nothing: the fix is proven before them, or a
+		// failure there stops the workflow with nothing fixed.
+		if s.ShotDue() {
+			return errResult("%s", shotGate(s))
+		}
+		return errResult("the fix is not finished: the verify tool has not passed since the last change. Run it (the checks, and the tests that prove each confirmed item; a screenshot for a screen change), fix what fails, then advance. The final checks only verify: what fails there stops the workflow")
+	case changed != "":
+		return finalChecksChanged(env, changed)
 	case to == "done" && (s.Unverified() || !s.PassedSince(wf.PhaseStart["final_checks"])):
 		if s.ShotDue() && s.PassedSince(wf.PhaseStart["final_checks"]) {
-			return errResult(shotNeeded)
+			return errResult("%s", shotGate(s))
 		}
 		return errResult("the final checks have not passed: run verify in final_checks, after the last change. When it passes, advance to done; when it fails, Kyro stops the workflow as checks failed")
+	}
+	base := ""
+	if to == "final_checks" && env.Tree != nil {
+		base = env.Tree() // what the final checks, which only verify, must leave as it is
 	}
 	s.mu.Lock()
 	s.Workflow.Results[wf.Phase] = result
@@ -397,6 +574,9 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	s.Workflow.PhaseEnd[wf.Phase] = now
 	s.Workflow.PhaseStart[to] = now
 	delete(s.Workflow.PhaseEnd, to) // a phase run again (after a fix) starts afresh
+	if to == "final_checks" {
+		s.Workflow.FinalBase = base
+	}
 	if to == "done" {
 		s.Workflow.PhaseEnd["done"] = now
 	}
@@ -417,6 +597,9 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	}
 	if to == "done" && len(wf.CheckChanges) > 0 {
 		content += " The checks were changed during the workflow without asking the user: " + strings.Join(wf.CheckChanges, "; ") + ". Say so, with why, in the summary."
+	}
+	if items := untestedConfirmed(env, wf); to == "done" && len(items) > 0 {
+		content += " The fix wrote no test and no check script, so nothing Kyro runs proves these confirmed items: " + numbered(items, 120) + ". Say so of each in the summary."
 	}
 	display := wf.Phase + " → " + to
 	if to == "done" {
@@ -460,7 +643,16 @@ func planTitle(plan, file string) string {
 
 // shotNeeded is the gate's answer when the checks passed after the last
 // change and only the screenshot of a changed screen is missing.
-const shotNeeded = "the checks passed, but a changed file draws a screen: take a screenshot of it (screenshot tool), then advance"
+const shotNeeded = "the checks passed, but a changed file draws a screen: take its screenshots (screenshot tool), then advance"
+
+// shotGate is shotNeeded with the pictures still to take, or, with every
+// one taken, the list still to write of them.
+func shotGate(s *State) string {
+	if len(s.ShotsMissing()) == 0 {
+		return "the checks passed and the changed screen is pictured. " + s.PicturesOwed() + ", then advance"
+	}
+	return shotNeeded + ". " + s.PicturesOwed()
+}
 
 // workingAgents names the agents the workflow must wait for before it moves
 // on: those started in the phase it leaves, or any started during it on the
@@ -486,7 +678,8 @@ func workingAgents(env *Env, wf *Workflow, to string) string {
 
 // changeChecks replaces a running workflow's checks, only with the user's
 // approval: a check can be wrong (a typo, a command that cannot work), and
-// changing one is also how a test is weakened, so the user decides.
+// changing one is also how a test is weakened, so the user decides. Where
+// no one can be asked, checks are only added (addChecks).
 func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	s := env.State
 	_, wf := s.Snapshot()
@@ -515,8 +708,17 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	if slices.Equal(next, now) {
 		return errResult("that is the list the workflow already runs: nothing to approve. A check script stays as agreed; to correct one, write it under a new name and give the list naming that file")
 	}
+	var added []string
+	for _, c := range next {
+		if !slices.Contains(now, c) {
+			added = append(added, c)
+		}
+	}
+	if msg := fixedPortRefusal(env, added, "give the list again"); msg != "" {
+		return errResult("%s", msg)
+	}
 	if env.Ask == nil {
-		return errResult("the checks were agreed at the start and change only with the user's approval, which cannot be asked here: stop, and tell the user which check is wrong and why")
+		return addChecks(env, now, next, reason)
 	}
 	var show strings.Builder
 	show.WriteString("## Now\n")
@@ -544,6 +746,62 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 	s.mu.Unlock()
 	s.ResetProof() // what passed before does not prove the new list
 	return Result{Content: fmt.Sprintf("The user approved the new checks; every verify runs these %s from now on. Verify again.", countText(len(next), "check", "checks")), Display: "checks changed"}
+}
+
+// addChecks changes the checks where no one can be asked: only to a list
+// that keeps every check verify runs now (now) and adds to them, which
+// makes them stricter, never weaker. A corrected copy of a check script
+// joins the one it corrects. The change is said in the closing summary.
+func addChecks(env *Env, now, next []string, reason string) Result {
+	var added []string
+	for _, c := range next {
+		if !slices.Contains(now, c) {
+			added = append(added, c)
+		}
+	}
+	for _, c := range now {
+		if !slices.Contains(next, c) {
+			added = nil
+			break
+		}
+	}
+	if len(added) == 0 {
+		return errResult("the checks were agreed at the start and change only with the user's approval, which cannot be asked here. Without it, checks are only added, which makes them stricter: give the whole list with every check verify runs now kept (`%s`) and the new ones after them. A check that must go or be replaced waits for the user: stop, and tell the user which check is wrong and why", strings.Join(now, "`, `"))
+	}
+	s := env.State
+	_, wf := s.Snapshot()
+	plan := planChecksIn(env.Root, wf.PlanFile)
+	// What the closing summary is told is Kyro's own: a corrected copy of a
+	// script is said to be one, and proves what the script it corrects
+	// does; the reason given goes only with the other checks.
+	labels, other := copyMap(wf.CheckLabels), []string(nil)
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	var told []string
+	for _, c := range added {
+		script, of := correctedOf(c, now)
+		if script == "" {
+			other = append(other, c)
+			continue
+		}
+		told = append(told, fmt.Sprintf("added %s, a corrected copy of %s, which still runs as agreed", c, script))
+		labels[c] = "a corrected copy of " + script
+		if l := labels[of]; l != "" {
+			labels[c] = l + " (" + labels[c] + ")"
+		}
+	}
+	if len(other) > 0 {
+		told = append(told, reason+": added "+strings.Join(other, " | "))
+	}
+	s.mu.Lock()
+	s.replaceChecksLocked(env.Root, next, plan)
+	s.Workflow.CheckLabels = labels
+	s.goalChecksChangedLocked(wf.Checks, next, labels, reason)
+	s.Workflow.CheckChanges = append(s.Workflow.CheckChanges, told...)
+	s.mu.Unlock()
+	s.ResetProof() // what passed before did not run the new checks
+	return Result{Content: fmt.Sprintf("No one can be asked here, and the new list only adds to the checks verify ran, so it is taken: every verify runs these %s from now on. Verify again.", countText(len(next), "check", "checks")), Display: "checks added"}
 }
 
 // checksDiff shows a change of checks the way an edit shows: the old ones
@@ -812,6 +1070,17 @@ func nextCheckName(root, rel string) string {
 	}
 }
 
+// correctedThen is what becomes of a corrected check script a step agent
+// writes: the main agent asks the user to switch to it, or, where no one
+// can be asked, adds it beside the one it corrects (of), as checks are
+// only added then.
+func correctedThen(env *Env, of string) string {
+	if env.Ask == nil {
+		return "no one can be asked here, so the main agent adds it beside " + of + ", which still runs as agreed"
+	}
+	return "the main agent asks the user to switch to the new check"
+}
+
 // changePhases are the phases of a running workflow in which files change.
 var changePhases = map[string]bool{"build": true, "fix": true, "done": true}
 
@@ -829,7 +1098,7 @@ func heldByPhase(env *Env, path, real string, scratch, linked bool) (Result, boo
 		if lockedCheckFile(env, p) {
 			rel := Rel(env.Root, p)
 			if env.Sub != "" { // a step agent: the checks are not its to change
-				return errResult("%s is a check script the approved plan's checks run, and only the user can change it. If it tests the wrong thing, write the corrected check as %s, say in your report which check is wrong and why, and finish the rest of your task: the main agent asks the user to switch to the new check.", rel, nextCheckName(env.Root, rel)), true
+				return errResult("%s is a check script the approved plan's checks run, and only the user can change it. If it tests the wrong thing, write the corrected check as %s, say in your report which check is wrong and why, and finish the rest of your task: %s.", rel, nextCheckName(env.Root, rel), correctedThen(env, "this one")), true
 			}
 			return errResult("%s is a check script the approved plan's checks run, and it stays as agreed. Change a check only when it tests the wrong thing, never for a comment or its wording. If it does: write the corrected check as %s, then workflow action checks with the list naming it in place of this one, and the reason (the user approves it).", rel, nextCheckName(env.Root, rel)), true
 		}
@@ -849,6 +1118,14 @@ func heldByPhase(env *Env, path, real string, scratch, linked bool) (Result, boo
 // Without subagents the main agent does every step itself.
 func delegated(env *Env) bool {
 	return env.Sub == "" && env.SpawnBackground != nil && env.Agents != nil && env.Agents() > 0
+}
+
+// StepToBuilder reports whether the running workflow's step is one the
+// main agent hands to a builder (its build or fix, with subagents on): what
+// fails in it is the builder's to fix, not the main agent's.
+func StepToBuilder(env *Env) bool {
+	_, wf := env.State.Snapshot()
+	return wf != nil && (wf.Phase == "build" || wf.Phase == "fix") && delegated(env)
 }
 
 // hintFor is what the model is told as a phase begins, for who does it.
@@ -891,7 +1168,7 @@ var phaseHint = map[string]string{
 	"build":        "Make the changes in the plan, nothing more: the smallest change that does the job, in the project's style. Read each file before changing it. Write or update the tests that prove the change and run them as you go. The build is finished when the verify tool passes after your last change (the plan's checks, the project's own and the tests you added), with a screenshot when a changed file draws a screen; then advance to critique. A check that cannot work as written (a typo in the command) changes only with the user's approval: fix it in the plan file and call approve_plan, or use action checks with the reason; never to make failing work pass." + fromPlan + " If a project check fails on the last commit too (try_checks where head), ask the user (ask_user) whether to fix it in this work: a project check cannot be left out of verify.",
 	"critique":     "Get the critique: use the agent tool with role critic; Kyro adds the workflow's goal, plan, checks and change. The critic compares the result with the plan and proposes changes (approach, design, gaps, quality), each with its reason and evidence. Without subagents, do it yourself. Change nothing in this phase. Then advance to review with the proposals.",
 	"review":       "Get the review: use the agent tool with role reviewer; Kyro adds the goal, the plan, the checks, the change and the critique's proposals. It judges every proposal (confirmed with evidence, or rejected with a reason), adds the real defects it finds, and runs the checks and the tests: one confirmed list. Without subagents, do it yourself. Change nothing in this phase. Then advance: to fix when anything is confirmed, to final_checks when nothing is.",
-	"fix":          "Apply the confirmed list below, and only it: each item fixed at its cause, with a test that proves it. This is the workflow's one fix: what the review rejected or did not confirm stays as it is. Never weaken, skip or delete a test or a check to make it pass, and never special-case what a check looks for. Then advance to final_checks." + fromPlan,
-	"final_checks": "Run verify once. It always runs the project's checks and the workflow's (the approved plan's and any given at start: do not list them again). Add only what none of them runs: the whole test suite if no check runs it (that covers the tests added for this change; do not run those again on their own), and a screenshot for a screen change. This phase only verifies: change nothing and fix nothing. When everything passes, advance to done. When anything fails, Kyro stops the workflow as checks failed: show the user exactly what failed, and the user decides what comes next.",
+	"fix":          "Apply the confirmed list below, and only it: each item fixed at its cause, with a test that proves it. This is the workflow's one fix: what the review rejected or did not confirm stays as it is. Never weaken, skip or delete a test or a check to make it pass, and never special-case what a check looks for. Then run verify (with the screenshots a changed screen needs): when it passes after your last change, advance to final_checks." + fromPlan,
+	"final_checks": "Run verify once. It always runs the project's checks and the workflow's (the approved plan's and any given at start: do not list them again). Add only what none of them runs: the whole test suite if no check runs it (that covers the tests added for this change; do not run those again on their own), and a screenshot for a screen change. Picture a seeded state (data a page shows) from a copy of the project under $KYRO_TMP, never by writing the project's own data. This phase only verifies: change nothing and fix nothing. When everything passes, advance to done. When anything fails, Kyro stops the workflow as checks failed: show the user exactly what failed, and the user decides what comes next.",
 	"done":         "The workflow is finished: no more workflow calls. Write the closing summary as your reply, in about ten short lines at most (fewer when the user's instructions ask for short replies): what now works, the files changed, the checks that passed in one line, each confirmed item fixed and the proposals the review rejected, in a few words each (why, for a rejection), and anything not done. Leave out how the agents worked (mutants, fuzzing, counts of commands).",
 }

@@ -53,6 +53,7 @@ type WorkflowRecord struct {
 	StoppedIn    string               `json:"stopped_in,omitempty"`
 	Base         string               `json:"base,omitempty"`
 	Dirty        []string             `json:"dirty,omitempty"`
+	FinalBase    string               `json:"final_base,omitempty"`
 	Replaced     bool                 `json:"checks_replaced,omitempty"`
 	ReplacedPlan []string             `json:"replaced_plan,omitempty"`
 	Confirmed    []string             `json:"confirmed,omitempty"`
@@ -98,7 +99,7 @@ func (s *State) Record() StateRecord {
 			CheckFiles: copyMap(w.CheckFiles), CheckLabels: copyMap(w.CheckLabels), CheckChanges: append([]string(nil), w.CheckChanges...),
 			PlanFile: w.PlanFile, Results: map[string]string{}, Started: w.Started,
 			PhaseStart: copyMap(w.PhaseStart), PhaseEnd: copyMap(w.PhaseEnd), Stopped: w.Stopped, StoppedIn: w.StoppedIn,
-			Base: w.Base, Dirty: append([]string(nil), w.Dirty...),
+			Base: w.Base, Dirty: append([]string(nil), w.Dirty...), FinalBase: w.FinalBase,
 			Replaced: w.Replaced, ReplacedPlan: append([]string(nil), w.ReplacedPlan...),
 			Confirmed: append([]string(nil), w.Confirmed...), ReviewFails: append([]string(nil), w.ReviewFails...),
 			Order: OrderCritiqueFirst,
@@ -153,7 +154,7 @@ func (s *State) Restore(rec StateRecord) {
 		CheckLabels: copyMap(r.CheckLabels), CheckChanges: append([]string(nil), r.CheckChanges...),
 		PlanFile: r.PlanFile, Results: copyMap(r.Results), Started: r.Started,
 		PhaseStart: copyMap(r.PhaseStart), PhaseEnd: copyMap(r.PhaseEnd), Stopped: r.Stopped, StoppedIn: r.StoppedIn,
-		Base: r.Base, Dirty: append([]string(nil), r.Dirty...),
+		Base: r.Base, Dirty: append([]string(nil), r.Dirty...), FinalBase: r.FinalBase,
 		Replaced: r.Replaced, ReplacedPlan: append([]string(nil), r.ReplacedPlan...),
 		Confirmed: append([]string(nil), r.Confirmed...), ReviewFails: append([]string(nil), r.ReviewFails...),
 	}
@@ -170,7 +171,7 @@ func (s *State) Restore(rec StateRecord) {
 	s.unverified = true
 	s.testsOK = time.Time{}
 	s.failedAt = time.Time{}
-	s.Evidence, s.checkProof, s.shotProof = nil, "", ""
+	s.Evidence, s.checkProof, s.shotProofs = nil, "", nil
 	w.PhaseStart[w.Phase] = time.Now()
 }
 

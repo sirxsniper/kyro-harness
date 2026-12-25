@@ -364,10 +364,14 @@ func (a *Agent) guideAfterStep(readOnly bool) string {
 		request := g.request
 		g.mu.Unlock()
 		if since >= staleTodoCalls {
+			// An item held for proof was ticked already: Kyro said what it
+			// needs, and a tick before that proof is refused again. One whose
+			// files are not proven yet would be held if ticked now: the
+			// list is as it should be until the proof.
 			for _, t := range todos {
-				if t.Status == "in_progress" {
+				if t.Status == "in_progress" && !a.state.WaitsForProof(t) {
 					a.fire(guideNote{id: "task-list-update:" + t.Content, label: "the task list is out of date",
-						text: fmt.Sprintf("Your task list has not changed in the last %d tool calls and %q is still in progress. Update it as you go: mark finished items completed and start the next.", since, t.Content)})
+						text: fmt.Sprintf("Your task list has not changed in the last %d tool calls and %q is still in progress. Update it as you go: mark an item completed once verify has passed after its change, and start the next.", since, t.Content)})
 					break
 				}
 			}
@@ -437,19 +441,34 @@ func (a *Agent) guideFinish(reply string) string {
 		a.fire(guideNote{id: "announced", label: "said what it would do, then stopped",
 			text: "Your reply ends by saying what you will do next, but you called no tool, so nothing happened and the turn would end here. Do it now with your tools; if the task is in fact done, end with what was done instead."})
 	}
+	// Ticked before the proof, which came since: Kyro ticks them itself, so
+	// no turn is spent on it and the reply stays the answer.
+	ticked := a.tickProven()
 	todos, _ := a.state.Snapshot()
-	var open []string
+	var open, held []string
 	for _, t := range todos {
 		if t.Status != "completed" {
 			open = append(open, fmt.Sprintf("%q", t.Content))
 		}
+		if t.Held && t.Status != "completed" {
+			held = append(held, fmt.Sprintf("%q", t.Content))
+		}
 	}
-	if len(open) > 0 {
+	if len(open) > 0 && !(len(held) == len(open) && notVerifiedSaid(reply)) { // held items, said to be unverified: the list is as it stands
 		if len(open) > 5 {
 			open = append(open[:5], fmt.Sprintf("and %d more", len(open)-5))
 		}
-		a.fire(guideNote{id: "task-list-open", label: "unfinished task list items",
-			text: "Your task list still has unfinished items: " + strings.Join(open, ", ") + ". Finish them; if one is no longer needed or cannot be done, update the list and say why in your reply."})
+		text := "Your task list still has unfinished items: " + strings.Join(open, ", ") + ". Finish them; if one is no longer needed or cannot be done, update the list and say why in your reply."
+		if ticked != "" {
+			text += " " + ticked
+		}
+		switch {
+		case len(held) > 0:
+			// Ticked on unproven work: an item is done once its change is
+			// proven, and one that cannot be is said to be unverified.
+			text += " Kyro kept " + strings.Join(held, ", ") + " in progress, as nothing proved the files changed for it: it is finished once verify passes after its change, with the screenshots a changed screen needs. If it cannot be proven here, end your reply with \"Not verified:\" and why."
+		}
+		a.fire(guideNote{id: "task-list-open", label: "unfinished task list items", text: text})
 	}
 	g := &a.guide
 	g.mu.Lock()
@@ -486,6 +505,23 @@ func (a *Agent) guideFinish(reply string) string {
 		lines = append(lines, "[Kyro] "+n.text)
 	}
 	return strings.Join(lines, "\n\n")
+}
+
+// tickProven marks completed the items Kyro held for proof whose work is
+// proven now, as the model asked, and says so ("" when none).
+func (a *Agent) tickProven() string {
+	if a.sub != "" {
+		return ""
+	}
+	done := a.state.TickProven()
+	if len(done) == 0 {
+		return ""
+	}
+	for i, d := range done {
+		done[i] = fmt.Sprintf("%q", d)
+	}
+	a.cfg.Log.Event("todos_ticked", map[string]any{"items": len(done)})
+	return "The work is proven now, so Kyro marked " + strings.Join(done, ", ") + " completed."
 }
 
 // fire queues a note unless it fired before in this turn (or session, for

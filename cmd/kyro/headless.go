@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
@@ -130,8 +131,11 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	end := func() error { return runEnd(a, ui.limit, ui.refusal, t.goal) }
 	ans := takeAnswer(ctx, a, cfg.Answer, &t, func() string { return ui.last }, end)
 	err := t.ended(ctx)
+	stopped := a.StopJobs()
 	if t.reply != "" {
 		ui.last = t.reply
+	} else if s := a.Answer(); s != "" && ui.refusal == "" {
+		ui.last = s // the report, when a note of Kyro's drew a shorter reply after it
 	} else if t.command && ui.last == "" && ui.refusal == "" {
 		msgs := a.Messages()
 		if n := len(msgs); n > 0 {
@@ -172,6 +176,12 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		if g := goalJSON(a.State().GoalSnapshot()); g != nil {
 			out["goal"] = g
 		}
+		if len(stopped) > 0 {
+			out["stopped"] = stoppedJSON(stopped)
+		}
+		if pics := picturesJSON(a.State()); len(pics) > 0 {
+			out["pictures"] = pics
+		}
 		ans.into(out)
 		b, _ := json.MarshalIndent(out, "", "  ")
 		fmt.Println(string(b))
@@ -185,8 +195,19 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	} else if ui.last != "" {
 		fmt.Println(ui.last)
 	}
+	if len(stopped) > 0 {
+		fmt.Fprintln(os.Stderr, "  · Stopped what the run left running: "+tools.StoppedLine(stopped))
+	}
 	if err != nil {
 		return err
+	}
+	if pics := a.State().Pictures(time.Time{}); len(pics) > 0 {
+		// The pictures as they were taken, which the reply's claims of
+		// pictures go by.
+		fmt.Fprintln(os.Stderr, "  · Pictures:")
+		for _, p := range pics {
+			fmt.Fprintln(os.Stderr, "      "+pictureLine(a.State(), p))
+		}
 	}
 	ended := ans.end(end())
 	switch {
@@ -194,20 +215,80 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		fmt.Fprintln(os.Stderr, "  ! The answer does not fit the schema: "+strings.Join(ans.wrong, "; "))
 	case ended != nil && ended.(*exitCode).code == 4:
 		fmt.Fprintln(os.Stderr, "  ! Goal not met: "+goalWhy(a.State().GoalSnapshot()))
-	case ended != nil && ended.(*exitCode).code == 2:
+	case ended != nil && ended.(*exitCode).code == 2 && a.State().ChecksFailed():
 		fmt.Fprintln(os.Stderr, "  ! Checks failing: the project's checks did not pass after the last change")
+	case ended != nil && ended.(*exitCode).code == 2:
+		fmt.Fprintln(os.Stderr, "  ! Not verified: nothing proved the work after the last change, and the reply does not say so")
+	case ended == nil && a.State().Unverified() && a.State().Trivial():
+		fmt.Fprintln(os.Stderr, "  · Not checked: a small change (docs, comments or a line or two)")
 	case ended == nil && a.State().Unverified():
-		fmt.Fprintln(os.Stderr, "  · Not checked: this folder has no build or tests to run")
+		fmt.Fprintln(os.Stderr, "  · Not verified: the reply says why")
 	}
 	return ended
+}
+
+// stoppedJSON is what a run left running and Kyro stopped at its end, for
+// a JSON result: each job's id, command and ports.
+func stoppedJSON(items []agent.BackgroundItem) []map[string]any {
+	out := make([]map[string]any, 0, len(items))
+	for _, it := range items {
+		j := map[string]any{"job": it.ID, "command": it.Label}
+		if len(it.Ports) > 0 {
+			j["ports"] = it.Ports
+		}
+		out = append(out, j)
+	}
+	return out
+}
+
+// picturesJSON is every picture the run took, as the result lists it: the
+// page, its size, all of it or not, after what, and whether it counts.
+func picturesJSON(st *tools.State) []map[string]any {
+	var out []map[string]any
+	last := st.LastChange()
+	for _, p := range st.Pictures(time.Time{}) {
+		m := map[string]any{"n": p.N, "of": p.Place, "width": p.W, "height": p.H, "full_page": p.Full, "reviewed": p.Reviewed,
+			"after_last_change": !p.At.Before(last)}
+		if p.Address != "" {
+			m["url"] = p.Address
+		}
+		if p.State != "" {
+			m["state"] = p.State
+		}
+		if p.Covered != "" {
+			m["covered_by"] = p.Covered
+		}
+		if p.NoProof != "" {
+			m["no_proof"] = p.NoProof
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// pictureLine is a picture as the end of a run lists it, with whether it
+// counts.
+func pictureLine(st *tools.State, p tools.Pic) string {
+	line := p.Line()
+	switch {
+	case p.NoProof != "":
+		line += " (no proof: " + p.NoProof + ")"
+	case !p.Reviewed:
+		line += " (not reviewed)"
+	}
+	if p.At.Before(st.LastChange()) {
+		line += " (before the last change)"
+	}
+	return line
 }
 
 // runEnd is how a finished one-task run ends, the same for text, json and
 // stream-json: exit code 3 when the server refused it for the weekly limit,
 // 5 when the model declined to answer (refusal, already said), 4 when the
 // run worked on a goal (goal) that is not met at its end, 2 when the
-// project's checks fail after the last change, else nil. kyro exits with the
-// code after everything is stopped.
+// project's checks fail after the last change or the work is not verified
+// and the reply does not say so (a trivial change aside), else nil. kyro
+// exits with the code after everything is stopped.
 func runEnd(a *agent.Agent, limit, refusal string, goal bool) error {
 	if w := a.Week(); limit != "" && w != nil && w.State == "closed" {
 		return &exitCode{code: 3, reported: true}
@@ -218,7 +299,8 @@ func runEnd(a *agent.Agent, limit, refusal string, goal bool) error {
 	if g := a.State().GoalSnapshot(); goal && g != nil && g.Status != "met" {
 		return &exitCode{code: 4, reported: true}
 	}
-	if a.State().Unverified() && a.HasChecks() {
+	st := a.State()
+	if st.Unverified() && (st.ChecksFailed() || !st.Trivial() && !agent.SaysNotVerified(lastReply(a, ""))) {
 		return &exitCode{code: 2, reported: true}
 	}
 	return nil

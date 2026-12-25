@@ -382,6 +382,9 @@ func hostShell(ctx context.Context, env *Env, h *Host, args map[string]any) Resu
 	if code < 0 {
 		code = -1
 	}
+	if !InspectOnly(command) {
+		env.State.HostRan() // what was changed there may have been tried
+	}
 	return commandResult(ctx, env, command, code, string(stdout), string(stderr), took, timeout, timedOut, "")
 }
 

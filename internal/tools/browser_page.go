@@ -51,6 +51,16 @@ type openBrowser struct {
 	pass     string // the address a judged call is going to now
 	news     []string
 	log      pageLog
+	// wide and high are the page's size (viewport); status is what the
+	// page itself answered with (0 before it did, or for a file), and
+	// docErrors counts the script errors of the document shown.
+	wide, high int
+	status     int
+	docErrors  int
+	// chatty keeps every console message, and the network's errors as
+	// the console says them, not only the page's errors: a screenshot's
+	// browser gives them all, as the page console.
+	chatty bool
 }
 
 type pageRequest struct {
@@ -169,7 +179,7 @@ func launchBrowser(ctx context.Context, dir string, base int, decide func(string
 		return nil, err
 	}
 	r := &openBrowser{decide: decide, proc: proc, profile: profile, base: base, dead: make(chan struct{}),
-		cleaned: make(chan struct{}), requests: map[string]pageRequest{}}
+		cleaned: make(chan struct{}), requests: map[string]pageRequest{}, wide: browserWide, high: browserHigh}
 	browsersOpen.Lock()
 	browsersOpen.list[r] = true
 	browsersOpen.Unlock()
@@ -369,6 +379,7 @@ func (r *openBrowser) event(session, method string, params json.RawMessage) {
 			r.address = p.Frame.URL
 			r.docs++
 			r.world = 0
+			r.docErrors = 0
 			for id, q := range r.requests {
 				if !q.page && time.Since(q.start) > 2*time.Second {
 					delete(r.requests, id)
@@ -382,6 +393,7 @@ func (r *openBrowser) event(session, method string, params json.RawMessage) {
 	case "Page.frameStartedLoading":
 		if p.FrameID == r.target {
 			r.loading = true
+			r.status = 0
 		}
 	case "Page.frameStoppedLoading":
 		if p.FrameID == r.target {
@@ -400,6 +412,9 @@ func (r *openBrowser) event(session, method string, params json.RawMessage) {
 				page: p.Type == "Document" && p.FrameID == r.target}
 		}
 	case "Network.responseReceived":
+		if r.requests[p.RequestID].page {
+			r.status = p.Response.Status
+		}
 		if p.Response.Status >= 400 && !strings.HasSuffix(p.Response.URL, "/favicon.ico") {
 			what := r.requests[p.RequestID].what
 			if what == "" {
@@ -425,13 +440,14 @@ func (r *openBrowser) event(session, method string, params json.RawMessage) {
 		}
 	case "Log.entryAdded":
 		// The network's own errors come with the requests above.
-		if p.Entry.Level == "error" && p.Entry.Source != "network" {
+		if p.Entry.Level == "error" && (p.Entry.Source != "network" || r.chatty && !strings.HasSuffix(p.Entry.URL, "/favicon.ico")) {
 			r.log.add(logLine(p.Entry.Text, r.near(p.Entry.URL), 0))
 		}
 	case "Runtime.exceptionThrown":
 		r.log.add(r.exceptionLine(p.ExceptionDetails))
+		r.docErrors++
 	case "Runtime.consoleAPICalled":
-		if p.Type != "error" && p.Type != "assert" {
+		if p.Type != "error" && p.Type != "assert" && !r.chatty {
 			return
 		}
 		var parts []string
@@ -717,8 +733,10 @@ func sameSite(a, b string) bool {
 // pageAnswer is what a function of the page script answers.
 type pageAnswer struct {
 	URL, Title                          string
-	N, Index, Top, Height, View         int
+	N, Index, Top, Height, View, Share  int
+	Across                              int // the view's width, as the page lays out
 	Lines, Went, Options                []string
+	Tight                               []string // what a page at a phone's width does not fit there
 	Labels                              map[string]string
 	Label, Secret, Over, Value          string
 	X, Y                                float64

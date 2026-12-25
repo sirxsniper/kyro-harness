@@ -5,11 +5,12 @@ Every picture Kyro sends to a model is at most 2000 pixels on its long edge. A R
 ## What is scaled
 
 - pictures `read_file` reads;
+- pictures the `screenshot` and `browser` tools take, of a page or a window (the file saved keeps its size);
 - pictures returned by MCP tools;
 - pictures attached with `@`, pasted with Ctrl+V (Alt+V on Windows) or dropped on the terminal;
 - pictures in a session reopened with `kyro -c` or `--resume`, when the session kept them.
 
-The screenshot tool keeps the sizes it is asked for, and so does a screenshot in a reopened session.
+A screenshot in a reopened session keeps the size it was sent at.
 
 ## How
 

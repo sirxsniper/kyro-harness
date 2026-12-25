@@ -1,6 +1,7 @@
 package permission
 
 import (
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -217,6 +218,9 @@ func (cl *classifier) rawWord(a arg) string {
 			b.WriteString(text(cl.src, p.Pos(), p.End()))
 		}
 	}
+	if g, ok := cl.groups[b.String()]; ok {
+		return g // a group of a script judged in pieces
+	}
 	return b.String()
 }
 
@@ -368,10 +372,12 @@ func psArgs(raws []string, valued ...string) (pos []string, named map[string][]s
 				name, val, hasVal = name[:j], r[strings.IndexByte(r, ':')+1:], true
 			}
 			full := ""
+			if contains(valued, name) {
+				full = name // -Name, before -NameSpace
+			}
 			for _, v := range valued {
-				if strings.HasPrefix(v, name) {
+				if full == "" && strings.HasPrefix(v, name) {
 					full = v
-					break
 				}
 			}
 			if full == "" {
@@ -435,6 +441,7 @@ var (
 		"set-netfirewallrule", "remove-netfirewallrule", "enable-psremoting", "disable-netadapter", "set-netipaddress",
 		"initialize-disk", "set-disk", "new-partition", "resize-partition", "set-partition", "mount-diskimage", "dismount-diskimage")
 	winDisaster = set("format-volume", "clear-disk", "remove-partition")
+	wmiStops    = set("invoke-cimmethod", "icim", "invoke-wmimethod", "iwmi", "remove-ciminstance", "rcim", "remove-wmiobject", "rwmi")
 	winUnclear  = set("invoke-expression", "iex", "invoke-command", "icm", "wmic", "diskpart", "start-job", "sajb", "start-threadjob")
 	winDeletes  = set("remove-item", "ri", "del", "erase", "rd", "clear-content", "clc", "clear-item", "cli", "clear-recyclebin")
 	winWrites   = set("set-content", "add-content", "ac", "out-file", "new-item", "ni", "copy-item", "cpi", "copy", "move-item",
@@ -506,9 +513,30 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 		}
 		return result{cat: CatSystem}, true
 	case winStop[base]:
-		return result{cat: CatStop}, true
+		return result{cat: CatStop, stops: cl.winStops(base, raws, cx)}, true
+	case base == "runas":
+		return cl.runas(raws, cx), true
+	case base == "register-scheduledtask" || base == "set-scheduledtask":
+		return scheduledTask(raws, cx.src+"\n"+strings.Join(raws, " "), cl.pe.home), true
+	case base == "psexec" || base == "psexec64" || base == "paexec":
+		return cl.psexec(raws, cx)
 	case winSystem[base]:
 		return result{cat: CatSystem}, true
+	case base == "wmic":
+		return result{cat: CatUnclear, stops: wmicStops(raws)}, true
+	case wmiStops[base]:
+		if r, ok := cl.wmiStop(base, raws, cx); ok {
+			return r, true
+		}
+	case base == "invoke-expression" || base == "iex":
+		line := raws
+		if len(line) > 0 && psParam(line[0], "command") {
+			line = line[1:]
+		}
+		if len(line) > 0 && allKnown(args) {
+			cl.psScript(strings.Join(line, " "), cx) // the text it runs, written out
+		}
+		return result{cat: CatUnclear}, true
 	case winUnclear[base]:
 		return result{cat: CatUnclear}, true
 	case base == "reg":
@@ -560,12 +588,7 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 		}
 		return result{cat: CatShell, ro: true}, true
 	case base == "schtasks":
-		for _, r := range raws {
-			if contains([]string{"/create", "/delete", "/change", "/run", "/end"}, strings.ToLower(r)) {
-				return result{cat: CatSystem}, true
-			}
-		}
-		return result{cat: CatShell}, true
+		return cl.schtasks(raws, cx), true
 	case base == "winget" || base == "choco" || base == "scoop":
 		if verbIs("install", "uninstall", "remove", "upgrade", "update", "add", "import", "reset", "pin", "source", "bucket") {
 			return result{cat: CatSystem}, true
@@ -593,14 +616,16 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 		return result{cat: CatShell}, true
 	case base == "clear-eventlog":
 		return result{cat: CatDelete}, true
+	case base == "start" && (!cl.ps || cl.cmd):
+		return cl.cmdStart(args, cx), true
 	case base == "start-process" || base == "saps" || base == "start":
-		_, named, switches := psArgs(raws, "filepath", "argumentlist", "verb", "workingdirectory", "credential", "redirectstandardoutput", "redirectstandardinput", "redirectstandarderror", "windowstyle")
-		for _, v := range named["verb"] {
-			if strings.EqualFold(v, "runas") {
-				return result{cat: CatSystem}, true
-			}
+		pos, named, _ := psArgs(raws, "filepath", "argumentlist", "verb", "workingdirectory", "credential", "redirectstandardoutput", "redirectstandardinput", "redirectstandarderror", "windowstyle")
+		if line := startLine(pos, named); len(line) > 0 && literalWords(line) {
+			cl.psScript(strings.Join(line, " "), cx) // the program it starts, as it runs
 		}
-		_ = switches
+		if r, ok := startElevated(pos, named); ok {
+			return r, true
+		}
 		if len(named["argumentlist"]) > 0 {
 			return result{cat: CatUnclear}, true // a program with arguments nobody reads here
 		}
@@ -899,18 +924,25 @@ func (cl *classifier) winWrite(base string, raws []string, sc *scope) result {
 	return r
 }
 
-// cmdShell judges cmd: the line after /c (or /k) is run, and judged in
-// turn the Windows way; without one, cmd reads its commands from standard
-// input.
+// cmdShell judges cmd: the line after /c (or /k), also one joined to it
+// (/ctaskkill), is run, and judged in turn the Windows way; without one,
+// cmd reads its commands from standard input.
 func (cl *classifier) cmdShell(raws []string, cx *cmdCtx) result {
 	for i, r := range raws {
-		lr := strings.ToLower(r)
-		if lr == "/c" || lr == "/k" || lr == "/r" || lr == "//c" || lr == "//k" || lr == "//r" {
-			line := strings.Join(raws[i+1:], " ")
+		sw := strings.ToLower(r)
+		if strings.HasPrefix(sw, "//") {
+			sw = sw[1:] // //c from Git Bash
+		}
+		if len(sw) >= 2 && sw[0] == '/' && strings.IndexByte("ckr", sw[1]) >= 0 {
+			words := raws[i+1:]
+			if joined := r[len(r)-len(sw)+2:]; joined != "" {
+				words = append([]string{joined}, words...)
+			}
+			line := strings.Join(words, " ")
 			if line == "" {
 				return result{cat: CatShell}
 			}
-			cl.psScript(line, cx)
+			cl.cmdScript(line, cx)
 			return result{cat: CatShell}
 		}
 		if !strings.HasPrefix(r, "/") {
@@ -920,12 +952,91 @@ func (cl *classifier) cmdShell(raws []string, cx *cmdCtx) result {
 	return cl.stdinCode(cx, true)
 }
 
-// psScript judges a PowerShell or cmd script, its names read as theirs.
+// psScript judges a PowerShell script, its names read as PowerShell's.
 func (cl *classifier) psScript(script string, cx *cmdCtx) {
-	saved := cl.ps
-	cl.ps = true
+	saved, savedCmd := cl.ps, cl.cmd
+	cl.ps, cl.cmd = true, false
 	cl.parseIn(script, cx.sc)
-	cl.ps = saved
+	cl.ps, cl.cmd = saved, savedCmd
+}
+
+// cmdScript judges a cmd script (cmd /c), its names read as Windows' and
+// start as cmd's own.
+func (cl *classifier) cmdScript(script string, cx *cmdCtx) {
+	saved, savedCmd := cl.ps, cl.cmd
+	cl.ps, cl.cmd = true, true
+	cl.parseIn(script, cx.sc)
+	cl.ps, cl.cmd = saved, savedCmd
+}
+
+// cmdStart judges cmd's start, which Git Bash's start runs too: the words
+// after its own switches and a title in quotes are the program it starts
+// and that program's words, judged as cmd runs them. None of them is
+// start's own, as with PowerShell's start (Start-Process).
+func (cl *classifier) cmdStart(args []arg, cx *cmdCtx) result {
+	var line []string
+	var last *syntax.Word
+	titled := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a.word != nil && a.word == last {
+			continue
+		}
+		last = a.word
+		raw := cl.rawWord(a)
+		if line == nil {
+			sw := strings.ToLower(strings.Replace(raw, "//", "/", 1))
+			switch {
+			case !titled && (raw == "" || quotedWord(a.word)):
+				titled = true // the window's title
+				continue
+			case sw == "/d" || sw == "/node" || sw == "/affinity" || sw == "/machine":
+				i++
+				continue
+			case startSwitches[sw] || strings.HasPrefix(sw, "/d") && len(sw) > 2:
+				continue
+			}
+		}
+		line = append(line, raw)
+	}
+	if len(line) > 0 {
+		cl.cmdScript(strings.Join(line, " "), cx)
+	}
+	return result{cat: CatShell}
+}
+
+// startSwitches are cmd's start's switches that take no value.
+var startSwitches = set("/b", "/i", "/min", "/max", "/wait", "/separate", "/shared", "/low", "/normal", "/high", "/realtime",
+	"/abovenormal", "/belownormal")
+
+// quotedWord reports a word written in quotes, all of it.
+func quotedWord(w *syntax.Word) bool {
+	if w == nil || len(w.Parts) != 1 {
+		return false
+	}
+	switch w.Parts[0].(type) {
+	case *syntax.DblQuoted, *syntax.SglQuoted:
+		return true
+	}
+	return false
+}
+
+// literalWords reports words written out, each (see literalRaw).
+func literalWords(ws []string) bool {
+	for _, w := range ws {
+		if !literalRaw(w) {
+			return false
+		}
+	}
+	return true
+}
+
+// psFile judges PowerShell running a script file (-File, a .ps1), read
+// for what it stops and runs as another user (see scriptOthers).
+func (cl *classifier) psFile(a arg, cx *cmdCtx) result {
+	r := cl.scriptRun(a, cx, false)
+	r.others(cl.scriptOthers(a, "ps1", cx))
+	return r
 }
 
 // pwsh judges powershell and pwsh: the text after -Command (or a plain
@@ -940,7 +1051,7 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 		}
 		if !strings.HasPrefix(v, "-") && !strings.HasPrefix(v, "/") {
 			if strings.HasSuffix(strings.ToLower(v), ".ps1") {
-				return cl.scriptRun(arg{val: v, known: true}, cx, false)
+				return cl.psFile(arg{val: v, known: true}, cx)
 			}
 			cl.psScript(strings.Join(raws[i:], " "), cx)
 			return result{cat: CatShell}
@@ -969,10 +1080,10 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 			return result{cat: CatUnclear}
 		case name == "f" || len(name) >= 2 && strings.HasPrefix("file", name):
 			if hasVal {
-				return cl.scriptRun(arg{val: v[strings.IndexByte(v, ':')+1:], known: true}, cx, false)
+				return cl.psFile(arg{val: v[strings.IndexByte(v, ':')+1:], known: true}, cx)
 			}
 			if i+1 < len(raws) {
-				return cl.scriptRun(arg{val: raws[i+1], known: true}, cx, false)
+				return cl.psFile(arg{val: raws[i+1], known: true}, cx)
 			}
 			return result{cat: CatShell}
 		case name == "wd" || len(name) >= 2 && strings.HasPrefix("workingdirectory", name):
@@ -996,4 +1107,79 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 		}
 	}
 	return cl.stdinCode(cx, true)
+}
+
+// reCallOp is PowerShell's call operator (& or .) that starts a statement.
+var reCallOp = regexp.MustCompile(`(^|[;|\n])\s*[&.]\s+`)
+
+// psPieces judges a PowerShell or cmd script bash cannot parse, in pieces,
+// for what it stops and runs as another user only: each ( ) and { } group
+// on its own, then the script with a word in each group's place (whose
+// raw word is the group) and without the call operator & or . that starts
+// a statement. A .Kill() or .Terminate() call stops the processes the
+// script names written out (see killedProcs).
+func (cl *classifier) psPieces(src string, sc *scope) (stops []stopTarget, runAs []runAs) {
+	stops, runAs = cl.aside(func() {
+		rest, groups := psGroups(src)
+		if cl.groups == nil {
+			cl.groups = map[string]string{}
+		}
+		for _, g := range groups {
+			word := fmt.Sprintf("KyroGroup%dQ", len(cl.groups))
+			cl.groups[word] = g
+			rest = strings.Replace(rest, "\x00", word, 1)
+			in := strings.TrimLeft(g, "$@")
+			cl.parseIn(in[1:len(in)-1], sc)
+		}
+		if rest = reCallOp.ReplaceAllString(rest, "$1"); rest != src {
+			cl.parseIn(rest, sc)
+		}
+	})
+	if reKillCall.MatchString(src) {
+		stops = append(stops, killedProcs(src)...)
+	}
+	return stops, runAs
+}
+
+// psGroups is src with "\x00" in the place of each ( ) and { } group outside
+// quotes ($( ), @( ) and @{ } with their sign), and the groups. A group
+// left open is left as it is.
+func psGroups(src string) (rest string, groups []string) {
+	var b strings.Builder
+	depth, start, last := 0, 0, 0
+	var quote byte
+	for i := 0; i < len(src); i++ {
+		c := src[i]
+		switch {
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			}
+		case c == '\\':
+			i++ // as bash reads it, also in "..."
+		case quote == '"':
+			if c == '"' {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '(' || c == '{':
+			if depth == 0 {
+				start = i
+				if i > 0 && (src[i-1] == '$' || src[i-1] == '@') {
+					start = i - 1
+				}
+			}
+			depth++
+		case (c == ')' || c == '}') && depth > 0:
+			if depth--; depth == 0 {
+				b.WriteString(src[last:start])
+				b.WriteString(" \x00 ")
+				groups = append(groups, src[start:i+1])
+				last = i + 1
+			}
+		}
+	}
+	b.WriteString(src[last:])
+	return b.String(), groups
 }

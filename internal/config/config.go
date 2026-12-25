@@ -194,6 +194,11 @@ type Settings struct {
 	// (default 12).
 	InlinePictures string `json:"inline_pictures,omitempty"`
 	PictureRows    int    `json:"picture_rows,omitempty"`
+	// ReservedPorts are ports Kyro's commands keep off: no server it starts
+	// may listen on one, and no command may name one on this computer
+	// (8080, or a range "8090-8092"). Only read from the user's own
+	// settings.
+	ReservedPorts Ports `json:"reserved_ports,omitempty"`
 
 	// synced is each setting as this process last read or wrote it, to
 	// tell on Save what it changed itself (nil: never loaded or saved).

@@ -20,6 +20,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // ---- the tests /bench offers -----------------------------------------------------------
@@ -711,5 +712,23 @@ func TestHistorySkipsLinesItCannotRead(t *testing.T) {
 	}
 	if History(t.TempDir()) != nil || LastRun("", "a", "") != nil {
 		t.Fatal("no history")
+	}
+}
+
+// What a run left running, a program started with & inside a command, is
+// stopped when the run ends and named in its result.
+func TestRunPromptStopsWhatTheRunLeft(t *testing.T) {
+	if tools.IsPowerShell(tools.DefaultShell()) {
+		t.Skip("needs a POSIX shell")
+	}
+	srv := scriptServer(t, map[string][]step{
+		"Start it": {
+			{calls: []provider.ToolCall{native("run_shell_command", `{"command": "sleep 30 > /dev/null 2>&1 &"}`)}},
+			{text: "Started it. Not verified: nothing to check."},
+		},
+	})
+	r := RunPrompt(context.Background(), Typed("Start it."), promptOpts(t, srv.URL), nil)
+	if r.Stopped != "job 1 (sleep 30 > /dev/null 2>&1 &)" {
+		t.Fatalf("stopped: %q (%s %s)", r.Stopped, r.Outcome, r.Reason)
 	}
 }

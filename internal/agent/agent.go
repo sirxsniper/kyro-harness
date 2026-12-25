@@ -221,6 +221,8 @@ type Config struct {
 	// Sandbox has the system hold the commands the model runs to the
 	// folders they may write to (nil: off).
 	Sandbox *sandbox.Box
+	// ReservedPorts are the ports commands keep off (reserved_ports).
+	ReservedPorts config.Ports
 	// LSP gives code intelligence from language servers (nil = none).
 	LSP *lsp.Manager
 	// Ext are the user's MCP servers, skills and hooks (nil = none).
@@ -302,6 +304,12 @@ type Agent struct {
 	// the user, so a call that does more than look waits for their
 	// approval (prepTool).
 	askFirst bool
+	// sharesState: a subagent that works on the main agent's own record of
+	// changes (a builder, a custom agent that edits), so its changes are the
+	// main agent's work: it is held to their proof before it reports.
+	sharesState bool
+	// did is what Kyro saw a subagent's calls do, added to its report.
+	did subWork
 
 	subMu                    sync.Mutex
 	subRunning               int                    // helpers holding a place (takeSlot)
@@ -332,11 +340,14 @@ type Agent struct {
 	noChecksSaid    bool            // the user was told this folder has no checks to run
 	checksCannotRun bool            // every one of the project's checks needs a command not installed here
 	checksMissing   map[string]bool // checks whose command is not installed here: said once, then left out
+	cannotTree      string          // the files when checks were found unable to run: tried again once they change
+	missingSaid     map[string]bool // checks whose missing command the user was told of
 	checksKnown     atomic.Int64    // when hasChecks last looked (unix ns), and what it found
 	checksFound     atomic.Bool
 	notes           notesWatch      // when the instruction files last changed
 	nestedSeen      map[string]bool // folders inside the project whose instructions were looked for
 	suggest         string          // the user's likely next message, from the last reply
+	delivered       string          // what the last turn delivers as its answer (setAnswer), guarded by mu
 
 	bg *tools.Background // shell jobs and agents running beside the conversation
 
@@ -346,6 +357,14 @@ type Agent struct {
 	unfinished  string       // why the last turn ended before the model finished: "steps", "user" or ""
 	inTurn      atomic.Bool  // a turn is running: it ends its lease on the server itself
 	redo        []redoStep   // undos that /redo can take back, newest last
+	// owedFrom is when a main turn began that ended while an agent it
+	// started was still at work, so nothing checked its work at its end
+	// (zero: none). The record of what changed since is kept, and the next
+	// turn that ends with no agent at work asks for its proof as for its own.
+	owedFrom time.Time
+	// turnAt is when the turn under way began: the pictures its end lists
+	// are those taken since.
+	turnAt time.Time
 
 	files review.History // what each turn did to the files, for /diff (guarded by mu)
 
@@ -426,7 +445,8 @@ func New(cfg Config, ui UI) *Agent {
 		reg:     tools.NewRegistry(builtinTools(cfg)...),
 		state:   tools.NewState(),
 		checker: &permission.Checker{Root: cfg.Root, Home: home, Mode: cfg.Mode, Scratch: tools.ScratchPath(cfg.TmpDir), KyroHome: cfg.KyroHome, Sandbox: cfg.Sandbox.Enforced(),
-			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}},
+			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}, Procs: stopTable,
+			PowerShell: tools.IsPowerShell(cfg.Shell)},
 		perm: &sync.RWMutex{},
 	}
 	a.goalCap = DefaultGoalTurns
@@ -444,6 +464,7 @@ func New(cfg Config, ui UI) *Agent {
 		Remote:     &tools.HostLink{},
 		Sandbox:    cfg.Sandbox,
 		AskOutside: func() bool { return !cfg.Headless && a.Mode() != permission.Full },
+		Reserved:   cfg.ReservedPorts, Port: tools.FreePort(cfg.ReservedPorts),
 	}
 	if cfg.Host != nil {
 		a.SetHost(cfg.Host)
@@ -462,6 +483,7 @@ func New(cfg Config, ui UI) *Agent {
 	if cfg.Snap != nil && cfg.Snap.Available() {
 		a.env.Tree = cfg.Snap.Tree
 		a.env.Diff = cfg.Snap.Diff
+		a.env.Changes = cfg.Snap.ChangePatch
 	}
 	if !cfg.Headless {
 		a.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
@@ -475,6 +497,7 @@ func New(cfg Config, ui UI) *Agent {
 	a.env.BG = a.bg
 	a.env.SpawnBackground = a.spawnBackground
 	a.env.StartAgent = a.startTracked
+	a.env.BuilderVerdict = a.builderVerdict
 	a.env.TellAgent = a.tellAgent
 	a.env.Agents = a.HelpersAtOnce
 	a.env.UserSignal = a.inboxSignal
@@ -1246,6 +1269,7 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.inboxMu.Unlock()
 	a.guide = guidance{}
 	a.turnSnap, a.firstSnap = "", ""
+	a.owedFrom = time.Time{} // the work left unchecked was the conversation left's
 	a.mu.Lock()
 	a.lastState, a.resumeNote = "", ""
 	a.mu.Unlock()
@@ -1466,6 +1490,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			a.lastEnd = &end
 		}()
 		a.turnSnap = ""
+		a.mu.Lock()
+		a.delivered = ""
+		a.mu.Unlock()
 		a.inboxMu.Lock()
 		a.words = append([]string{in.Text}, in.Told...)
 		a.inboxMu.Unlock()
@@ -1494,7 +1521,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		}
 		if !a.cfg.Snap.Available() && !a.snapWarned {
 			a.snapWarned = true
-			a.env.Tree, a.env.Diff = nil, nil
+			a.env.Tree, a.env.Diff, a.env.Changes = nil, nil, nil
 			a.ui.Event(Event{Kind: EvNotice, Text: "Snapshots are off here (" + a.cfg.Snap.Reason + "), so /undo cannot restore files in this folder.", Level: "warn"})
 		}
 	}
@@ -1547,7 +1574,6 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		a.add(msg)
 	}
 	gates := 0
-	shotAsked := false // the model was asked once for a screenshot of a changed screen
 	cuts := 0          // replies in a row cut off: the output limit, a loop, calls that did not finish
 	fulls := 0         // replies in a row that filled the context window
 	pauses := 0        // replies in a row the server paused (pause_turn)
@@ -1558,7 +1584,39 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	unasked := false   // a question no one could answer (headless) was put this turn
 	toldUnasked := false
 	askedCall := false // a call written as text was asked for again as a tool call
+	// The asks for proof at the end of the turn: for the pictures of a
+	// changed screen (again after a later change than at the last ask, or
+	// when none was taken), for proof where there are no checks, once more
+	// for checks left failing, to try a change made on a host there, and,
+	// once they are used up, for a reply that says the work is unproven.
+	shotAsks, proofAsks := 0, 0
+	var shotAskedAt time.Time
+	failNoted, hostAsked, unprovenNoted := false, false, false
+	touched := false // a call that may change files ran: not one that only looks
+	// heavy: a change of this turn beyond a trivial one was left to prove,
+	// so a reply that ends it with its "Checked:" block higher up is asked
+	// once to put it last.
+	heavy, blockAsked := false, false
+	// report is the turn's last reply that ended on that block, and
+	// reportAt the last change when it came: the answer the turn delivers
+	// when a note of Kyro's that asks nothing of the work (the task list's,
+	// what still runs) draws a reply after it without one. reportStep is
+	// the step whose reply it may still be delivered for: a step that runs
+	// calls, or a note about the proof, moves past it.
+	report, reportAt, reportStep := "", time.Time{}, -1
 	turnStart := time.Now()
+	a.turnAt = turnStart
+	// proofFrom is where the changes this turn must prove begin: its own
+	// start, or that of an earlier turn that ended while an agent was at
+	// work (a builder's step, a review), which no check followed.
+	proofFrom := turnStart
+	if a.sub == "" {
+		if a.owedFrom.IsZero() {
+			a.state.BeginTurn() // what this turn changes, apart from what came before
+		} else {
+			proofFrom = a.owedFrom
+		}
+	}
 	deleteAsked := a.sub == "" && reDeleteAsk.MatchString(in.Text) && !strings.HasSuffix(strings.TrimSpace(in.Text), "?")
 	for step := 0; step < a.cfg.MaxSteps; step++ {
 		if err := a.maybeCompact(ctx); err != nil && ctx.Err() == nil {
@@ -1793,6 +1851,12 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		if len(res.ToolCalls) > 0 {
 			usedTools = true
 		}
+		for _, tc := range res.ToolCalls {
+			touched = touched || !lookingTools[tc.Function.Name]
+		}
+		// What the reply says or thinks is its review of the pictures taken
+		// before it.
+		missed, faulted := a.reviewPictures(res.Content, res.Reasoning)
 		if len(res.ToolCalls) == 0 && !toldTools && !usedTools && claimsNoTools(res.Content, res.Reasoning) {
 			// The model sometimes answers as if it were a plain chat with no
 			// tools, though the tools were sent with the request: tell it once.
@@ -1805,13 +1869,61 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		}
 		if len(res.ToolCalls) == 0 {
 			// While an agent works on a step, its work is not finished: it is
-			// checked when its report comes.
+			// checked at the end of the turn its report wakes, with the
+			// changes of the turn that started it.
 			// Kyro checks the work itself: the project's own checks run when
 			// the model finishes a change, and a failure goes back to it.
 			// Checks that failed on the files as they are now are not run
 			// again until a file changes: a question after a failure is
-			// answered, not met with the same failure.
-			if a.sub == "" && !readOnly && a.state.Unverified() && !a.state.ChecksFailed() && len(a.bg.RunningAgents()) == 0 && ctx.Err() == nil {
+			// answered, not met with the same failure. With no checks to
+			// run, the model proves the change itself; a reply that says
+			// it is not verified, after one ask, ends the turn.
+			// A builder (or an agent that edits the main agent's files) is
+			// held to the same before its report goes back: it starts no
+			// agents, and its own run is no reason to wait.
+			// A command with no edit tools still changes files when its
+			// shell commands write them: those are checked as any others.
+			gated := (a.sub == "" || a.sharesState) && (!readOnly || a.state.ChangedSince(turnStart)) && ctx.Err() == nil
+			busy := gated && a.sub == "" && len(a.bg.RunningAgents()) > 0
+			settled := gated && !busy
+			switch {
+			case a.sub != "":
+			case busy && a.owedFrom.IsZero():
+				// Nothing is checked while an agent works: the turn that
+				// ends with none at work checks this one's changes, and the
+				// agent's, as its own.
+				a.owedFrom = proofFrom
+			case settled:
+				a.owedFrom = time.Time{}
+			}
+			if settled && (touched || a.bgDuring(turnStart)) {
+				// A background job's changes, an agent's, a hook's. A turn
+				// that only looked, with nothing at work beside it, changed
+				// nothing: what changed then is the user's own.
+				a.catchUntracked(ctx, turnStart)
+			}
+			heavy = heavy || a.picturesCount() && a.state.Unverified() && !a.state.TrivialSince(proofFrom)
+			said := notVerifiedSaid(res.Content)
+			_, words := takeNext(res.Content)
+			if has, _ := checkedLast(words); has {
+				report, reportAt, reportStep = strings.TrimSpace(words), a.state.LastChange(), step
+			}
+			// A question at the end of the reply: the model may have stopped
+			// to ask the user how to go on with a failure. An offer of more
+			// work ("Want me to add a footer?") is no reason to leave the
+			// work unproven, so it is asked for proof and pictures all the
+			// same.
+			asking := strings.HasSuffix(strings.TrimSpace(words), "?")
+			if settled && !failNoted && !said && !asking && a.failingNoteDue(proofFrom, end.Reason) {
+				// Left failing by this turn's change, with no change since
+				// and no proof that it failed before the change: said once
+				// more.
+				failNoted = true
+				a.cfg.Log.Event("failing_noted", nil)
+				a.add(provider.Message{Role: "user", Content: a.failedAgainText()})
+				continue
+			}
+			if settled && a.state.Unverified() && !a.checksBroken() {
 				a.joinSnap()
 				switch out, note := a.autoCheck(ctx); out {
 				case checkFlowEnded:
@@ -1832,8 +1944,29 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 						a.ui.Event(Event{Kind: EvNotice, Level: "warn", Text: "The project's checks still fail after three tries. Tell Kyro how to go on, or look at the failure above."})
 					}
 				case checkNeedsShot:
-					if !shotAsked {
-						shotAsked = true
+					// Asked again after a later change (a fix of what the
+					// pictures showed), or when the reply took none and does
+					// not say why; twice a turn at most, never for a turn
+					// whose own changes were trivial. The list of what
+					// pictures taken show is asked for once: a reply still
+					// without it is told the work is unproven.
+					again := shotAsks > 0 && !a.state.LastChange().After(shotAskedAt)
+					if shotAsks < 2 && !(shotAsks > 0 && said) && !(again && len(a.state.ShotsMissing()) == 0) && !a.state.TrivialSince(proofFrom) {
+						if again {
+							note = shotAgainNote(a.state)
+						}
+						shotAsks++
+						shotAskedAt = a.state.LastChange()
+						a.cfg.Log.Event("shot_asked", map[string]any{"missing": a.state.ShotsMissing()})
+						a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: NoticeShotAsked})
+						a.add(provider.Message{Role: "user", Content: note})
+						continue
+					}
+				case checkProveIt:
+					if proofAsks < 2 && !(proofAsks > 0 && said) && !a.state.TrivialSince(proofFrom) {
+						proofAsks++
+						a.cfg.Log.Event("proof_asked", map[string]any{"files": len(a.state.SinceProof())})
+						a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: NoticeProofAsked})
 						a.add(provider.Message{Role: "user", Content: note})
 						continue
 					}
@@ -1852,8 +1985,18 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 					}
 				}
 			}
+			if settled && !hostAsked && !said && !asking && a.env.Remote.Get() != nil && a.state.HostProofDue(turnStart) {
+				// Kyro's checks run on this machine, not where the change
+				// was made: the model tries it there, while it still can
+				// (host mode is on), for this turn's changes. A question
+				// (shall I restart the service?) waits for the user.
+				hostAsked = true
+				a.add(provider.Message{Role: "user", Content: hostProofNote})
+				continue
+			}
 			if a.sub == "" && !readOnly {
 				if note := a.guideFinish(res.Content); note != "" {
+					reportStep = carried(reportStep, step)
 					a.add(provider.Message{Role: "user", Content: note})
 					continue
 				}
@@ -1869,7 +2012,37 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			if a.sub == "" && !reminded {
 				if note := a.finishNote(); note != "" {
 					reminded = true
+					reportStep = carried(reportStep, step)
 					a.add(provider.Message{Role: "user", Content: note})
+					continue
+				}
+			}
+			if settled && !unprovenNoted && !said && !asking && end.Reason != "checks" && a.state.Unverified() && !a.checksBroken() && !a.state.TrivialSince(proofFrom) {
+				// The asks are used up and the work is still unproven: the
+				// reply that ends the turn says so, whatever else it says.
+				// Failing checks have notes of their own, and a question
+				// waits for the user.
+				unprovenNoted = true
+				a.cfg.Log.Event("unproven_noted", nil)
+				a.add(provider.Message{Role: "user", Content: unprovenNote(a.state)})
+				continue
+			}
+			if settled && heavy && !blockAsked && !asking && (a.sub != "" || a.cfg.Answer == nil) {
+				// The reply that ends a change's turn ends with what proved
+				// it, or why nothing did: one that goes on after that block
+				// is asked once to put it last, with the pictures as they
+				// were taken. A reply that must be JSON alone is not. The
+				// main agent's reply without one is asked once for it,
+				// unless it says what it checked or that the work is not
+				// verified, was told to already, reports checks that fail,
+				// or an earlier reply of the turn ended on one, nothing
+				// changed since.
+				has, last := checkedLast(words)
+				none := !has && a.sub == "" && !said && !unprovenNoted && !a.state.ChecksFailed() && !reCheckedSaid.MatchString(words) && (report == "" || a.state.LastChange().After(reportAt))
+				if has && !last || none {
+					blockAsked = true
+					a.cfg.Log.Event("checked_asked", map[string]any{"none": none})
+					a.add(provider.Message{Role: "user", Content: a.checkedNote(turnStart, none)})
 					continue
 				}
 			}
@@ -1879,6 +2052,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				end.Reason = "done"
 			}
 			end.Reply = strings.TrimSpace(res.Content)
+			if a.sub == "" {
+				held := ""
+				if reportStep == step {
+					held = report
+				}
+				a.setAnswer(end.Reply, held, reportAt)
+			}
 			// A question in the reply waits for the user, in every mode.
 			end.Asked = a.sub == "" && a.env.Ask != nil && asksInReply(end.Reply)
 			a.ui.Event(a.endEvent(true))
@@ -1907,6 +2087,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		_, words := takeNext(res.Content)
 		a.askFirst = a.sub == "" && a.env.Ask != nil && asksInReply(words)
 		a.joinSnap() // no call works on the files before their snapshot is in
+		stepAt := time.Now()
 		var wg sync.WaitGroup
 		for i := 0; i < len(res.ToolCalls); i++ {
 			tc := res.ToolCalls[i]
@@ -1935,6 +2116,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			a.turnTools, a.turnShell, a.turnWrite, a.turnCmd = nil, nil, nil, ""
 			a.env.Command, a.env.LiftLimits = "", nil
 		}
+		if note := a.pictureNotes(missed, faulted, stepAt); note != "" && len(outs) > 0 {
+			appendNote(&outs[len(outs)-1], note)
+		}
+		if note := a.tickProven(); note != "" && len(outs) > 0 {
+			appendNote(&outs[len(outs)-1], noteBlock([]string{note}))
+		}
+		heavy = heavy || a.picturesCount() && a.state.Unverified() && !a.state.TrivialSince(proofFrom)
 		if block := a.guideAfterStep(readOnly); block != "" && len(outs) > 0 {
 			appendNote(&outs[len(outs)-1], block)
 		}
@@ -2434,11 +2622,18 @@ func logArgs(args map[string]any) map[string]any {
 func (a *Agent) endEvent(evidence bool) Event {
 	if a.sub == "" {
 		a.joinSnap()
+		a.bg.LearnPorts() // the turn's end names the servers still running, with their ports
 	}
 	e := Event{Kind: EvTurnEnd, Unverified: a.state.Unverified(), NoChecks: !a.hasChecks(), ChecksFailed: a.state.ChecksFailed(), Suggest: a.suggest}
 	a.suggest = ""
 	if evidence {
+		// Whatever the reply says, the screen shows what proved the work
+		// and what is still to picture.
 		e.Evidence = append([]string(nil), a.state.Evidence...)
+		if e.Unverified {
+			e.Unpictured = append(a.state.ShotsMissing(), unreviewed(a.state.ShotsUnreviewed())...)
+		}
+		e.Pictures = a.pictureLines(a.turnAt)
 	}
 	if a.sub == "" && a.turnSnap != "" && a.cfg.Snap != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -2544,6 +2739,13 @@ func (a *Agent) mayUse(name string) bool {
 // write and fix their own throwaway scripts with write_file and edit.
 var scratchWriters = map[string]bool{"reviewer": true, "critic": true, "explorer": true, RoleJudge: true}
 
+// strayChecked are the roles whose commands are watched for changes to the
+// project: a workflow's critic and reviewer, which run while nothing else
+// changes it, so a change around one of their commands is theirs. An
+// explorer may run beside the main agent's edits, and a bench judge tries
+// the finished run's server as a user would.
+var strayChecked = map[string]bool{"reviewer": true, "critic": true}
+
 func (a *Agent) toolDefs() []provider.ToolDef {
 	// The same list every turn, and for subagents the main agent's own,
 	// keeps the server's prompt cache warm; limits are enforced when a call
@@ -2640,6 +2842,16 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 	if args == nil {
 		args = map[string]any{}
 	}
+	if a.sub != "" {
+		// A subagent's write or command refused here is in its record,
+		// which its report carries.
+		defer func() {
+			if p == nil {
+				s, _ := out.Content.(string)
+				a.noteRefused(name, args, s)
+			}
+		}()
+	}
 	if name == "mcp_call" { // the MCP tool it names, with its own checks
 		real, inner, err := unwrapMCPCall(args)
 		if err != nil {
@@ -2700,6 +2912,12 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 		// Planning only looks: the project's own checks show where things stand.
 		reply("Refused: in /plan, verify runs the project's own checks only; call it with no checks. The plan's checks run in the build.")
 		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "not allowed by this command", IsError: true, Sub: a.sub})
+		return nil
+	}
+	if msg := a.reviewFirst(name, args); msg != "" {
+		// It went on twice from its pictures without writing what it saw.
+		reply(msg)
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "the pictures' review first", IsError: true, Sub: a.sub})
 		return nil
 	}
 	if (name == "write_file" || name == "edit") && len(a.turnWrite) > 0 {
@@ -2766,7 +2984,11 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 		return nil
 	case permission.AskUser:
 		if a.cfg.Headless {
-			reply(fmt.Sprintf("Not run: this %s and needs the user's approval, which headless mode cannot give. Say what you would run instead.", v.Reason))
+			msg := fmt.Sprintf("Not run: this %s and needs the user's approval, which headless mode cannot give. Say what you would run instead.", v.Reason)
+			if v.Unanswered != "" {
+				msg = v.Unanswered // the check's own words: why, and what to do instead
+			}
+			reply(msg)
 			ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "needs approval: " + v.Reason, IsError: true, Sub: a.sub})
 			return nil
 		}
@@ -2935,6 +3157,7 @@ func (a *Agent) finishTool(ctx context.Context, p *pendingCall) []tools.Image {
 		// A subagent's calls are not in the conversation: keep what each one
 		// did, so its work can be checked afterwards.
 		ev["sub"], ev["args"] = a.sub, logArgs(args)
+		a.noteRan(name, args, res, raw)
 		if res.IsError {
 			// What went wrong: a command's error is at the end of its
 			// output, another tool's at the start.
@@ -3317,10 +3540,11 @@ func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 	child := &Agent{
 		cfg: cfg, ui: ui, reg: a.reg, state: state, subTools: custom.Tools, role: prompt, rolePending: pending,
 		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, unasked: a.unasked, week: a.box(), dec: a.dec,
+		sharesState: state == a.state,
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, Browser: a.env.Browser, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
 		Warm: a.env.Warm, Code: a.env.Code, Symbols: a.env.Symbols, MayRead: a.fileReads, Diagnose: a.env.Diagnose, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets, Remote: a.env.Remote,
-		Sandbox: a.env.Sandbox, AskOutside: a.env.AskOutside,
+		Sandbox: a.env.Sandbox, AskOutside: a.env.AskOutside, Reserved: a.env.Reserved, Port: tools.FreePort(a.env.Reserved),
 		Owner: fmt.Sprintf("%s#%d", role, childSeq.Add(1))}
 	child.env.Nested = child.scriptCall
 	// A check of the workflow a reviewer finds failing goes on the main
@@ -3335,6 +3559,13 @@ func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 		// it passed on, as the main agent's do.
 		child.env.Tree = snap.Tree
 		child.env.Diff = snap.Diff
+		child.env.Changes = snap.ChangePatch
+	}
+	if strayChecked[role] && snap != nil && snap.Available() {
+		// It changes nothing in the project: the files are compared around
+		// each of its commands, and one that changed them is told so.
+		child.env.Tree = snap.Tree
+		child.env.Changes = snap.ChangePatch
 	}
 	if !cfg.Headless {
 		child.env.Ask = func(ctx context.Context, q tools.Question) (string, error) { return a.ui.Ask(ctx, q) }
@@ -3360,6 +3591,11 @@ func (a *Agent) endNotes() string {
 	}
 	if msgs := a.takeInbox(); len(msgs) > 0 {
 		notes = append(notes, "[Kyro] It ended before reading what was passed on to it: «"+strings.Join(msgs, "» «")+"».")
+	}
+	if strayChecked[a.sub] && !a.sharesState {
+		if files := a.state.Strays(); len(files) > 0 {
+			notes = append(notes, fmt.Sprintf("[Kyro] The %s's own commands changed project files, which it must not: %s. Whatever its report says, check them (git status, git diff) before you go on.", a.sub, strings.Join(files, ", ")))
+		}
 	}
 	return strings.Join(notes, "\n")
 }
@@ -3387,7 +3623,13 @@ func (a *Agent) report(ctx context.Context, task string) (string, error) {
 		b.WriteString("\n# Your task\n" + task)
 		in.Prompt = b.String()
 	}
-	err := a.turn(ctx, in, true)
+	// A subagent that changes the main agent's files proves its work before
+	// it reports, as the main agent does before it finishes; the others
+	// change nothing of the project's.
+	err := a.turn(ctx, in, !a.sharesState)
+	if a.sharesState {
+		a.state.LeavePictures(a.env.Owner) // what it did not look at, no one did
+	}
 	left := a.endNotes()
 	if err != nil {
 		return "", err
@@ -3405,6 +3647,9 @@ func (a *Agent) report(ctx context.Context, task string) (string, error) {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == "assistant" {
 			if s, ok := msgs[i].Content.(string); ok && strings.TrimSpace(s) != "" {
+				if did := a.workNote(s); did != "" {
+					s += "\n\n" + did
+				}
 				if left != "" {
 					s += "\n\n" + left
 				}

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -624,6 +625,87 @@ func (s *Store) Diff(ctx context.Context, from string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.gitRaw(ctx, append([]string{"diff", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", from, tree, "--"}, Paths...)...)
+}
+
+// The most lines a file's change, and the most bytes the file, may have
+// for ChangePatch to give its lines; a larger one (a data file, a bundle)
+// is given as one of unknown size.
+const (
+	changeLines = 5000
+	changeBytes = 1 << 20
+)
+
+// ChangePatch is Diff for a record of what changed, file by file: a file
+// too big to read line by line, or binary, is in it as a binary file is
+// ("Binary files ... differ"), so only the small ones' lines are read and
+// held. A file it made or deleted says so as in Diff.
+func (s *Store) ChangePatch(ctx context.Context, from string) (string, error) {
+	if !s.Available() || from == "" {
+		return "", errors.New("no snapshot")
+	}
+	tree := s.TreeCtx(ctx)
+	if tree == "" {
+		return "", errors.New("could not read the project files")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if from == tree || s.trees[from] == tree {
+		return "", nil
+	}
+	stat, err := s.gitRaw(ctx, append([]string{"diff", "--numstat", "--summary", "--no-renames", from, tree, "--"}, Paths...)...)
+	if err != nil {
+		return "", err
+	}
+	var big []string
+	mode := map[string]string{} // "new" or "deleted", by path
+	for _, l := range strings.Split(stat, "\n") {
+		for _, m := range []struct{ word, mode string }{{" create mode ", "new"}, {" delete mode ", "deleted"}} {
+			if rest, ok := strings.CutPrefix(l, m.word); ok {
+				if _, p, ok := strings.Cut(rest, " "); ok {
+					mode[unquotePath(p)] = m.mode
+				}
+			}
+		}
+		f := strings.SplitN(l, "\t", 3)
+		if len(f) != 3 {
+			continue
+		}
+		p := unquotePath(f[2])
+		fi, err := os.Stat(filepath.Join(s.root, filepath.FromSlash(p)))
+		if f[0] == "-" || atoi(f[0])+atoi(f[1]) > changeLines || err == nil && fi.Size() > changeBytes {
+			big = append(big, p)
+		}
+	}
+	args := append([]string{"diff", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", from, tree, "--"}, Paths...)
+	for _, p := range big {
+		args = append(args, ":(exclude,literal)"+p)
+	}
+	patch, err := s.gitRaw(ctx, args...)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString(patch)
+	for _, p := range big {
+		q := strconv.Quote(p)
+		fmt.Fprintf(&b, "diff --git %s %s\n", strconv.Quote("a/"+p), strconv.Quote("b/"+p))
+		if m := mode[p]; m != "" {
+			fmt.Fprintf(&b, "%s file mode 100644\n", m)
+		}
+		fmt.Fprintf(&b, "Binary files %s and %s differ\n", q, q)
+	}
+	return b.String(), nil
+}
+
+// unquotePath is a path as git diff writes it, in quotes with escapes when
+// it holds unusual characters, as it is.
+func unquotePath(p string) string {
+	if strings.HasPrefix(p, `"`) {
+		if u, err := strconv.Unquote(p); err == nil {
+			return u
+		}
+	}
+	return p
 }
 
 func atoi(s string) int {
