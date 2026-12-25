@@ -7,9 +7,10 @@ import (
 )
 
 // A script the line runs that the model may have written, in the project
-// or Kyro's scratch folder, is read for what it stops and runs as another
-// user: a stop of another program, or a scheduled task to run as SYSTEM,
-// in a .bat file the line runs is asked about as the same command in the
+// or Kyro's scratch folder, is read for what it stops and does that only
+// the user can allow: a stop of another program, a scheduled task to run
+// as SYSTEM, a change to a user account or keys pressed on the desktop, in
+// a .bat file the line runs, is asked about as the same command in the
 // line is. Nothing else in it changes how the line is judged, so a build
 // script run keeps the category its run has.
 
@@ -19,8 +20,9 @@ const (
 )
 
 // scriptKind is how a script file runs, by its extension: "cmd" for .bat
-// and .cmd, "ps1" for PowerShell's, "sh" for a shell script; "" for any
-// other.
+// and .cmd, "ps1" for PowerShell's, "sh" for a shell script, "py" for
+// Python's, "js" and "vbs" for Node's or Windows Script Host's, "ahk" for
+// AutoHotkey's; "" for any other.
 func scriptKind(name string) string {
 	switch strings.ToLower(path.Ext(strings.ReplaceAll(name, `\`, "/"))) {
 	case ".bat", ".cmd":
@@ -29,39 +31,61 @@ func scriptKind(name string) string {
 		return "ps1"
 	case ".sh", ".bash":
 		return "sh"
+	case ".py", ".pyw":
+		return "py"
+	case ".js", ".mjs", ".cjs":
+		return "js"
+	case ".vbs", ".wsf":
+		return "vbs"
+	case ".ahk", ".ah2":
+		return "ahk"
 	}
 	return ""
 }
 
-// scriptOthers is what the script file a runs, read as kind, stops and
-// runs as another user: one of at most maxScriptSize in the project or
-// Kyro's scratch folder, judged aside (see aside). A script it runs in
-// turn is read too, once.
-func (cl *classifier) scriptOthers(a arg, kind string, cx *cmdCtx) ([]stopTarget, []userOnly) {
-	if kind == "" || !a.known || cl.pe.remote {
-		return nil, nil
+// scriptText is the text of the script file a: one of at most
+// maxScriptSize in the project or Kyro's scratch folder, read once in a
+// line, at most maxScriptReads of them. ok is false for any other.
+func (cl *classifier) scriptText(a arg, cx *cmdCtx) (string, bool) {
+	if !a.known || cl.pe.remote {
+		return "", false
 	}
 	abs, ok := cl.resolve(a, cx.sc)
 	if !ok {
-		return nil, nil
+		return "", false
 	}
 	real := cl.pe.realPath(abs)
 	if !cl.pe.insideReal(real) && !cl.pe.inScratchReal(real) || cl.scripts[real] || len(cl.scripts) >= maxScriptReads {
-		return nil, nil
+		return "", false
 	}
 	fi, err := statPath(real)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxScriptSize {
-		return nil, nil
+		return "", false
 	}
 	b, err := os.ReadFile(nativePath(real))
 	if err != nil {
-		return nil, nil
+		return "", false
 	}
 	if cl.scripts == nil {
 		cl.scripts = map[string]bool{}
 	}
 	cl.scripts[real] = true
-	text := strings.ReplaceAll(string(b), "\r\n", "\n")
+	return strings.ReplaceAll(string(b), "\r\n", "\n"), true
+}
+
+// scriptOthers is what the script file a runs, read as kind, stops and
+// does that only the user can allow (see scriptText), judged aside (see
+// aside). A script it runs in turn is read too, once. Code of another
+// language ("py", "js", "vbs", "applescript" or "code") is read as text
+// (see codeOnly).
+func (cl *classifier) scriptOthers(a arg, kind string, cx *cmdCtx) ([]stopTarget, []userOnly) {
+	if kind == "" {
+		return nil, nil
+	}
+	text, ok := cl.scriptText(a, cx)
+	if !ok {
+		return nil, nil
+	}
 	return cl.aside(func() {
 		switch kind {
 		case "ps1":
@@ -72,9 +96,17 @@ func (cl *classifier) scriptOthers(a arg, kind string, cx *cmdCtx) ([]stopTarget
 					cl.cmdScript(line, cx)
 				}
 			}
-		default:
+		case "sh":
 			cl.ps, cl.cmd = false, false // put back by aside
 			cl.parseIn(text, cx.sc)
+		default:
+			lang := kind
+			if kind == "code" {
+				lang = ""
+			}
+			if found := codeOnly(text, lang); len(found) > 0 {
+				cl.textFinding(text, found)
+			}
 		}
 	})
 }

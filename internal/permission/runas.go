@@ -16,9 +16,10 @@ import (
 // as before.
 
 // userOnly is what a command would do that only the user can allow: run a
-// program as another user or with more rights (CatRunAs). ask is the
-// question put to the user, refusal what the model is told where no one
-// can be asked.
+// program as another user or with more rights (CatRunAs), change a user
+// account (CatAccount), or press keys or click on the desktop
+// (CatDesktopInput). ask is the question put to the user, refusal what the
+// model is told where no one can be asked.
 type userOnly struct {
 	cat          Category
 	ask, refusal string
@@ -40,7 +41,7 @@ func pickOnly(found []userOnly) (userOnly, bool) {
 
 // isUserOnly reports a kind that only the user can allow (see userOnly).
 func isUserOnly(c Category) bool {
-	return c == CatRunAs
+	return c == CatRunAs || c == CatAccount || c == CatDesktopInput
 }
 
 // runAs is a program a command runs as another user or with more rights.

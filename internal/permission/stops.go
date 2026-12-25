@@ -904,9 +904,10 @@ func (cl *classifier) wmiStop(base string, raws []string, cx *cmdCtx) (result, b
 
 // judgeOthers settles what a line's findings stop and do that only the
 // user can allow: a stop whose target written out is another program's
-// process (Procs), and a run as another user or with more rights, are
-// asked about in every mode, with what they would do, and refused where
-// no one can be asked.
+// process (Procs), a run as another user or with more rights, a change to
+// a user account and keys pressed or clicks on the desktop are asked about
+// in every mode, with what they would do, and refused where no one can be
+// asked.
 func (c *Checker) judgeOthers(fs []Finding) {
 	var table []Proc
 	looked := false

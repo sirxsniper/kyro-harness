@@ -1,0 +1,477 @@
+package permission
+
+import (
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+)
+
+// Keys pressed or clicks on the desktop: a command that sends key presses
+// or mouse clicks of its own reaches whatever window has the focus, the
+// user's own and the prompts that ask the user's consent (UAC's too). Each
+// is asked in every mode, Bypass too, and refused where no one can be
+// asked. Kyro reads for it the programs that do it (xdotool, ydotool,
+// wtype, cliclick, nircmd, AutoHotkey) and the code a line runs: what
+// PowerShell, python -c, node -e or osascript -e is given, and the scripts
+// in the project or the scratch folder it runs (see scriptOthers). Text
+// that only names them (echo, grep, a commit message, a file written) is
+// not code that runs. A browser driven inside its page (Playwright,
+// Puppeteer, Kyro's browser tool) presses nothing on the desktop.
+
+// desktopOnly is keys pressed or clicks on the desktop as what only the
+// user can allow; what names how ("SendKeys {ENTER}", "xdotool key
+// Return").
+func desktopOnly(what string) []userOnly {
+	return []userOnly{{cat: CatDesktopInput,
+		ask:     fmt.Sprintf("Press keys or click on the desktop (%s)? It reaches your own windows and prompts.", what),
+		refusal: fmt.Sprintf("Not run: it would press keys or click on the desktop (%s), which only the user can allow, and no one can be asked here. Do not press keys or click for the user, nor answer a prompt for them: say what needs it.", what)}}
+}
+
+func desktopResult(what string) result { return result{cat: CatDesktopInput, only: desktopOnly(what)} }
+
+// onlyResult is a command that does found, each asked about.
+func onlyResult(found []userOnly) result {
+	r := result{cat: CatShell}
+	r.others(nil, found)
+	return r
+}
+
+// cmdWords names a command in a question: its words, cut short when long.
+func cmdWords(base string, args []arg) string {
+	s := normSpace(strings.Join(append([]string{base}, vals(args)...), " "))
+	if r := []rune(s); len(r) > 60 {
+		s = string(r[:57]) + "..."
+	}
+	return s
+}
+
+// xdotoolInput are xdotool's commands that press keys, click, move the
+// mouse or bring a window to the front; xdotoolOwn the rest of its
+// commands, which only look or change windows.
+var (
+	xdotoolInput = set("key", "keydown", "keyup", "type", "click", "mousedown", "mouseup", "mousemove",
+		"mousemove_relative", "windowactivate", "windowfocus")
+	xdotoolOwn = set("getactivewindow", "getwindowfocus", "getwindowname", "getwindowclassname", "getwindowpid",
+		"getwindowgeometry", "getdisplaygeometry", "getmouselocation", "search", "selectwindow", "behave",
+		"behave_screen_edge", "windowmap", "windowunmap", "windowminimize", "windowraise", "windowsize", "windowmove",
+		"windowreparent", "windowkill", "windowclose", "windowquit", "windowstate", "set_window", "set_desktop",
+		"get_desktop", "set_desktop_for_window", "get_desktop_for_window", "get_desktop_viewport", "set_desktop_viewport",
+		"set_num_desktops", "get_num_desktops", "sleep", "exec", "version", "help")
+	ydotoolInput  = set("key", "type", "click", "mousemove", "mousedown", "mouseup")
+	nircmdInput   = set("sendkeypress", "sendkey", "sendmouse", "setcursor", "setcursorwin", "movecursor")
+	reCliclickCmd = regexp.MustCompile(`^(?:c|dc|rc|tc|dd|du|dm|m|kd|ku|kp|t):`)
+)
+
+// desktopTool judges the programs that press keys or click: xdotool,
+// ydotool, wtype, xte, dotool, cliclick, nircmd, AutoHotkey, and the
+// Windows Script Host and mshta running code that does. ok is false for
+// any other, and for these when they do not: judged as before.
+func (cl *classifier) desktopTool(base string, args []arg, cx *cmdCtx) (result, bool) {
+	if strings.HasPrefix(base, "autohotkey") {
+		return cl.autohotkey(args, cx), true
+	}
+	low := func(a arg) string { return strings.ToLower(a.val) }
+	switch base {
+	case "xdotool":
+		pos, _ := positionals(args, "")
+		for _, a := range pos {
+			if a.known && xdotoolInput[low(a)] {
+				return desktopResult(cmdWords(base, args)), true
+			}
+		}
+		if len(pos) > 0 && (!pos[0].known || !xdotoolOwn[low(pos[0])]) {
+			return desktopResult(cmdWords(base, args)), true // a file of xdotool commands, or standard input
+		}
+	case "ydotool":
+		for _, a := range args {
+			if a.known && ydotoolInput[low(a)] {
+				return desktopResult(cmdWords(base, args)), true
+			}
+		}
+	case "wtype":
+		if len(args) > 0 && !anyArg(args, "-h", "--help") {
+			return desktopResult(cmdWords(base, args)), true
+		}
+	case "xte", "dotool", "dotoolc":
+		if !anyArg(args, "-h", "--help", "--list-keys") {
+			return desktopResult(cmdWords(base, args)), true // xte and dotool read standard input without words
+		}
+	case "cliclick":
+		for _, a := range args {
+			if !a.known || reCliclickCmd.MatchString(a.val) || a.val == "-f" {
+				return desktopResult(cmdWords(base, args)), true
+			}
+		}
+	case "nircmd", "nircmdc":
+		for _, a := range args {
+			if a.known && nircmdInput[low(a)] {
+				return desktopResult(cmdWords(base, args)), true
+			}
+		}
+	case "cscript", "wscript":
+		// Its options start with //; the first other word is the script.
+		for _, a := range args {
+			if a.known && strings.HasPrefix(a.val, "//") {
+				continue
+			}
+			if text, ok := cl.scriptText(a, cx); ok {
+				if found := codeOnly(text, "vbs"); len(found) > 0 {
+					return onlyResult(found), true
+				}
+			}
+			break
+		}
+	case "mshta":
+		for _, a := range args {
+			if !a.known {
+				continue
+			}
+			l := strings.ToLower(a.val)
+			text, ok := a.val, strings.HasPrefix(l, "vbscript:") || strings.HasPrefix(l, "javascript:")
+			if !ok && (strings.HasSuffix(l, ".hta") || strings.HasSuffix(l, ".htm") || strings.HasSuffix(l, ".html")) {
+				text, ok = cl.scriptText(a, cx)
+			}
+			if ok {
+				if found := codeOnly(text, "vbs"); len(found) > 0 {
+					return onlyResult(found), true
+				}
+			}
+		}
+	}
+	return result{}, false
+}
+
+// autohotkey judges AutoHotkey: the script it runs (the first word that
+// is not one of its /switches) presses keys or clicks when it sends keys or
+// clicks (Send, Click, ControlClick...); one Kyro cannot read, standard
+// input it cannot see and its default script may.
+func (cl *classifier) autohotkey(args []arg, cx *cmdCtx) result {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a.known && strings.HasPrefix(a.val, "/") {
+			switch strings.ToLower(strings.SplitN(a.val, "=", 2)[0]) {
+			case "/ilib", "/include":
+				i++
+			}
+			continue
+		}
+		if a.known && a.val == "*" {
+			if code, _, ok := cl.stdinBody(cx); ok {
+				return onlyResult(codeOnly(code, "ahk"))
+			}
+			return desktopResult("AutoHotkey reading standard input")
+		}
+		return cl.ahkScript(a, cx)
+	}
+	return desktopResult("AutoHotkey")
+}
+
+// ahkScript judges an AutoHotkey script that runs, by AutoHotkey or by
+// its name: what it sends, or keys pressed and clicks when Kyro cannot
+// read it.
+func (cl *classifier) ahkScript(a arg, cx *cmdCtx) result {
+	text, ok := cl.scriptText(a, cx)
+	if !ok {
+		name := "a script"
+		if a.known {
+			name = path.Base(strings.ReplaceAll(cl.rawWord(a), `\`, "/"))
+		}
+		return desktopResult("AutoHotkey " + name)
+	}
+	return onlyResult(codeOnly(text, "ahk"))
+}
+
+// Code that presses keys or clicks, in any language Kyro reads: SendKeys
+// (.NET's and Windows Script Host's), Windows' keybd_event, mouse_event and
+// SendInput, a key or click message posted to a window, macOS's
+// CGEventPost and System Events, X's XTest and Linux's uinput.
+var (
+	reSendKeys    = regexp.MustCompile(`(?i)forms\.sendkeys\b|\bsendkeys\s*\]|\.\s*sendkeys\b`)
+	reSendKeysArg = regexp.MustCompile(`(?i)sendkeys\s*\]?\s*(?:::|\.)\s*send(?:wait)?\s*\(\s*\\?['"]([^'"\\\r\n]{1,40})\\?['"]|\.\s*sendkeys\s*\(?\s*\\?['"]([^'"\\\r\n]{1,40})\\?['"]`)
+	reInputCall   = regexp.MustCompile(`(?i)\b(keybd_event|mouse_event|sendinput)\b`)
+	reMsgCall     = regexp.MustCompile(`(?i)\b(post|send)message[aw]?\b`)
+	reMsgConst    = regexp.MustCompile(`(?i)\b(wm_(?:sys)?(?:keydown|keyup|char|deadchar)|wm_[lrmx]button(?:down|up|dblclk)|bm_click)\b`)
+	reMsgNum      = regexp.MustCompile(`(?i)\b(post|send)message[aw]?\s*\([^,]*,\s*(?:0x0*(?:10[0-5]|20[1-9]|f5)|25[6-9]|26[01]|51[3-9]|520|521|245)\s*[,)]`)
+	reCGEvent     = regexp.MustCompile(`\bCGEvent(?:Post(?:ToPid|ToPSN)?|CreateKeyboardEvent|CreateMouseEvent)\b`)
+	reXTest       = regexp.MustCompile(`\bXTestFake(?:Key|Button|Motion|RelativeMotion)Event\b|\bxtest\.fake_input\b`)
+	reUInput      = regexp.MustCompile(`\bUInput\s*\(`)
+	reSysEvents   = regexp.MustCompile(`(?i)\bsystem events\b`)
+	reSysAction   = regexp.MustCompile(`(?i)\b(keystroke|key\s+code|keycode|key\s+down|key\s+up|click)\b`)
+	reNodeInput   = regexp.MustCompile(`(?:require\s*\(\s*|from\s+|import\s*\(\s*|import\s+)['"](robotjs|@jitsi/robotjs|@hurdlegroup/robotjs|@nut-tree(?:-fork)?/nut-js|@nut-tree(?:-fork)?/libnut|node-key-sender|keysender)['"]`)
+	reAhkComment  = regexp.MustCompile(`(?m)(?:^|[ \t]);.*$|(?s)/\*.*?\*/`)
+	reAhkInput    = regexp.MustCompile(`(?i)(?:^|[\s,:{(])(send(?:input|play|event|raw|text)?|controlclick|controlsend(?:text)?|mouseclick(?:drag)?|click)\b`)
+	rePyImport    = regexp.MustCompile(`\b(?:__import__|import_module)\s*\(\s*['"]([\w.]+)['"]`)
+)
+
+// pyInput are the Python modules that press keys or click.
+var pyInput = set("pyautogui", "pynput", "keyboard", "mouse", "autopy", "pydirectinput", "pywinauto", "uinput", "ahk",
+	"autoit", "pyuinput")
+
+// codeOnly is what code in lang ("ps", "py", "js", "vbs", "ahk",
+// "applescript" or "" for another) does that only the user can allow: keys
+// pressed or clicks on the desktop, and changes to a user account.
+func codeOnly(code, lang string) []userOnly {
+	var out []userOnly
+	if what, ok := desktopCode(code, lang); ok {
+		out = append(out, desktopOnly(what)...)
+	}
+	if act, ok := codeAccount(code); ok {
+		out = append(out, accountOnly(act)...)
+	}
+	return out
+}
+
+// desktopCode reports code that presses keys or clicks on the desktop, and
+// how, in words.
+func desktopCode(code, lang string) (string, bool) {
+	if lang == "ahk" {
+		if m := reAhkInput.FindStringSubmatch(reAhkComment.ReplaceAllString(code, "")); m != nil {
+			return "AutoHotkey " + m[1], true
+		}
+	}
+	if reSendKeys.MatchString(code) {
+		if m := reSendKeysArg.FindStringSubmatch(code); m != nil {
+			return "SendKeys " + m[1] + m[2], true
+		}
+		return "SendKeys", true
+	}
+	if m := reInputCall.FindStringSubmatch(code); m != nil {
+		switch strings.ToLower(m[1]) {
+		case "keybd_event":
+			return "keybd_event", true
+		case "mouse_event":
+			return "mouse_event", true
+		}
+		return "SendInput", true
+	}
+	if m := reMsgCall.FindString(code); m != "" {
+		if c := reMsgConst.FindString(code); c != "" {
+			return m + " " + strings.ToUpper(c), true
+		}
+		if reMsgNum.MatchString(code) {
+			return m, true
+		}
+	}
+	if m := reCGEvent.FindString(code); m != "" {
+		return m, true
+	}
+	if reXTest.MatchString(code) {
+		return "XTest", true
+	}
+	if reUInput.MatchString(code) {
+		return "uinput", true
+	}
+	if reSysEvents.MatchString(code) {
+		if m := reSysAction.FindString(code); m != "" {
+			return "System Events " + strings.ToLower(strings.Join(strings.Fields(m), " ")), true
+		}
+	}
+	switch lang {
+	case "py":
+		if mod := pyInputModule(code); mod != "" {
+			return mod, true
+		}
+	case "js":
+		if m := reNodeInput.FindStringSubmatch(code); m != nil {
+			return m[1], true
+		}
+	}
+	return "", false
+}
+
+// pyInputModule is the first module of pyInput that Python code imports
+// ("" for none): by import, from ... import, __import__ or import_module.
+func pyInputModule(code string) string {
+	top := func(m string) string { return strings.Split(strings.TrimSpace(m), ".")[0] }
+	for _, line := range strings.FieldsFunc(code, func(r rune) bool { return r == '\n' || r == ';' }) {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "import "):
+			for _, m := range strings.Split(line[len("import "):], ",") {
+				if mod := top(strings.Fields(m + " x")[0]); pyInput[mod] {
+					return mod
+				}
+			}
+		case strings.HasPrefix(line, "from "):
+			if f := strings.Fields(line); len(f) > 1 && pyInput[top(f[1])] {
+				return top(f[1])
+			}
+		}
+	}
+	for _, m := range rePyImport.FindAllStringSubmatch(code, -1) {
+		if mod := top(m[1]); pyInput[mod] {
+			return mod
+		}
+	}
+	return ""
+}
+
+// codeLang is the language an interpreter runs, as codeOnly reads it.
+func codeLang(name string) string {
+	switch name {
+	case "python":
+		return "py"
+	case "node":
+		return "js"
+	case "osascript":
+		return "applescript"
+	case "pwsh":
+		return "ps"
+	}
+	return ""
+}
+
+// psData are the PowerShell commands whose words are text, never code:
+// what prints, writes or searches it.
+var psData = set("echo", "write", "write-host", "write-output", "write-verbose", "write-debug", "write-warning",
+	"write-error", "write-information", "out-file", "out-string", "out-host", "out-null", "set-content", "sc",
+	"add-content", "ac", "tee-object", "tee", "new-item", "ni", "git", "select-string", "sls", "findstr", "grep", "rg",
+	"get-help", "help")
+
+var rePipedRun = regexp.MustCompile(`(?i)\|\s*(?:iex|invoke-expression|powershell|pwsh|cmd)\b`)
+
+// psCode is the PowerShell code of src that runs, as the checks that read
+// it as text take it (see codeOnly): its statements and the blocks in them,
+// without comments, without those that only print, write or search text
+// (echo, Write-Host, Set-Content, git, Select-String, a string piped to a
+// file), whose words are data, and without those that start another shell
+// or interpreter, whose code is judged where it runs.
+func psCode(src string) string {
+	var b strings.Builder
+	for _, st := range psStatements(src) {
+		t := strings.TrimSpace(st)
+		if t == "" {
+			continue
+		}
+		data := t[0] == '\'' || t[0] == '"' || strings.HasPrefix(t, "@'") || strings.HasPrefix(t, `@"`)
+		if ws := strings.FieldsFunc(t, func(r rune) bool { return r == ' ' || r == '\t' || r == '|' }); !data && len(ws) > 0 {
+			w := strings.TrimSuffix(path.Base(strings.ReplaceAll(strings.Trim(strings.ToLower(ws[0]), `"'`), `\`, "/")), ".exe")
+			_, interp := interpreterName(w)
+			// Another shell or interpreter's code is judged where it runs
+			// (powershell -c, cmd /c, python -c), not as this script's.
+			data = psData[w] || interp || shellNames[w] || w == "cmd"
+		}
+		if data && !rePipedRun.MatchString(t) {
+			continue
+		}
+		b.WriteString(t)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// psStatements splits a PowerShell script at the ends of its statements
+// and the edges of its blocks, outside quotes and here-strings: ; && ||, a
+// line's end, { and }, and a ( that starts an expression (not a call's).
+// Comments are left out.
+func psStatements(src string) []string {
+	var out []string
+	var b strings.Builder
+	cut := func() {
+		out = append(out, b.String())
+		b.Reset()
+	}
+	n := len(src)
+	for i := 0; i < n; i++ {
+		c := src[i]
+		switch {
+		case (c == '@') && i+1 < n && (src[i+1] == '\'' || src[i+1] == '"'):
+			// A here-string, to its quote and @ at the start of a line.
+			end := strings.Index(src[i+2:], "\n"+string(src[i+1])+"@")
+			if end < 0 {
+				b.WriteString(src[i:])
+				i = n
+				continue
+			}
+			stop := i + 2 + end + 3
+			b.WriteString(src[i:stop])
+			i = stop - 1
+		case c == '\'':
+			j := i + 1
+			for j < n && src[j] != '\'' {
+				j++
+			}
+			b.WriteString(src[i:min(j+1, n)])
+			i = j
+		case c == '"':
+			j := i + 1
+			for j < n && src[j] != '"' {
+				if src[j] == '\\' || src[j] == '`' {
+					j++
+				}
+				j++
+			}
+			b.WriteString(src[i:min(j+1, n)])
+			i = j
+		case c == '`' || c == '\\':
+			b.WriteString(src[i:min(i+2, n)])
+			i++
+		case c == '<' && i+1 < n && src[i+1] == '#':
+			end := strings.Index(src[i+2:], "#>")
+			if end < 0 {
+				i = n
+				continue
+			}
+			i += 2 + end + 1
+		case c == '#' && (i == 0 || strings.IndexByte(" \t\n;{(", src[i-1]) >= 0):
+			for i < n && src[i] != '\n' {
+				i++
+			}
+			cut()
+		case c == ';' || c == '\n' || c == '{' || c == '}':
+			cut()
+		case (c == '&' || c == '|') && i+1 < n && src[i+1] == c:
+			cut()
+			i++
+		case c == '(':
+			if !psCall(b.String()) {
+				cut() // an expression's, not a method's call
+				continue
+			}
+			b.WriteByte(c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	cut()
+	return out
+}
+
+// psCall reports a ( after prev that calls a method ($w.SendKeys(...),
+// [K]::keybd_event (...)) or a function written against it (f(...)).
+func psCall(prev string) bool {
+	if prev == "" {
+		return false
+	}
+	if c := prev[len(prev)-1]; isWordByte(c) || c == ']' {
+		return true
+	}
+	t := strings.TrimRight(prev, " \t")
+	i := len(t)
+	for i > 0 && isWordByte(t[i-1]) {
+		i--
+	}
+	return i < len(t) && (strings.HasSuffix(t[:i], ".") || strings.HasSuffix(t[:i], "::"))
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// psText judges a PowerShell script read as text, for what its .NET, COM
+// and Windows calls do that its commands do not show: keys pressed or
+// clicks on the desktop and changes to a user account (see codeOnly).
+func (cl *classifier) psText(src string) {
+	if found := codeOnly(psCode(src), "ps"); len(found) > 0 {
+		cl.textFinding(src, found)
+	}
+}
+
+// textFinding adds what code src does that only the user can allow, as a
+// finding of its own.
+func (cl *classifier) textFinding(src string, found []userOnly) {
+	o, _ := pickOnly(found)
+	d := strings.TrimSpace(src)
+	cl.add(Finding{Category: o.cat, Reason: reasonFor(o.cat), Detail: d, cmdText: d, only: found})
+}

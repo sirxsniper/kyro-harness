@@ -109,7 +109,7 @@ func TestWindowsCommands(t *testing.T) {
 		hostOS = "windows"
 		defer func() { hostOS = saved }()
 		c := &Checker{Root: `C:\proj`, Home: `C:\Users\tester`, Mode: Auto}
-		for cmd, cat := range map[string]Category{`sc stop wuauserv`: CatStop, `net stop spooler`: CatStop, `sc delete svc`: CatSystem, `net user bob secret /add`: CatSystem} {
+		for cmd, cat := range map[string]Category{`sc stop wuauserv`: CatStop, `net stop spooler`: CatStop, `sc delete svc`: CatSystem, `net user bob secret /add`: CatAccount} {
 			if v := c.Shell(cmd); v.Decision != AskUser || v.Category != cat {
 				t.Errorf("%q on Windows: %+v", cmd, v)
 			}

@@ -1,12 +1,15 @@
 package permission
 
 import (
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -434,8 +437,7 @@ var (
 		"rename-itemproperty", "set-acl", "start-service", "sasv", "set-service", "new-service", "remove-service", "regedit",
 		"bcdedit", "bootrec", "bcdboot", "fsutil", "cacls", "takeown", "setx", "runas", "dism", "sfc", "manage-bde", "netsh",
 		"powercfg", "mountvol", "label", "install-module", "uninstall-module", "install-package", "uninstall-package",
-		"remove-appxpackage", "add-appxpackage", "new-localuser", "remove-localuser", "set-localuser", "add-localgroupmember",
-		"remove-localgroupmember", "register-scheduledtask", "unregister-scheduledtask", "set-date", "set-timezone",
+		"remove-appxpackage", "add-appxpackage", "register-scheduledtask", "unregister-scheduledtask", "set-date", "set-timezone",
 		"rename-computer", "add-computer", "remove-computer", "enable-windowsoptionalfeature", "disable-windowsoptionalfeature",
 		"set-mppreference", "add-mppreference", "remove-mppreference", "set-netfirewallprofile", "new-netfirewallrule",
 		"set-netfirewallrule", "remove-netfirewallrule", "enable-psremoting", "disable-netadapter", "set-netipaddress",
@@ -520,10 +522,16 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 		return scheduledTask(raws, cx.src+"\n"+strings.Join(raws, " "), cl.pe.home), true
 	case base == "psexec" || base == "psexec64" || base == "paexec":
 		return cl.psexec(raws, cx)
+	case psAccountCmds[base]:
+		return psAccount(base, raws), true
 	case winSystem[base]:
 		return result{cat: CatSystem}, true
 	case base == "wmic":
-		return result{cat: CatUnclear, stops: wmicStops(raws)}, true
+		r := result{cat: CatUnclear, stops: wmicStops(raws)}
+		if act, ok := wmicAccount(raws); ok {
+			r.merge(accountResult(act))
+		}
+		return r, true
 	case wmiStops[base]:
 		if r, ok := cl.wmiStop(base, raws, cx); ok {
 			return r, true
@@ -560,7 +568,10 @@ func (cl *classifier) windows(base string, args []arg, cx *cmdCtx) (result, bool
 			return result{cat: CatSystem}, true
 		}
 		return cl.winWrite("set-content", raws, sc), true // PowerShell's sc: Set-Content
-	case base == "net":
+	case base == "net" || base == "net1":
+		if r, ok := netAccount(raws); ok {
+			return r, true
+		}
 		switch {
 		case verbIs("stop", "pause"):
 			return result{cat: CatStop}, true
@@ -952,12 +963,40 @@ func (cl *classifier) cmdShell(raws []string, cx *cmdCtx) result {
 	return cl.stdinCode(cx, true)
 }
 
-// psScript judges a PowerShell script, its names read as PowerShell's.
+// psScript judges a PowerShell script, its names read as PowerShell's,
+// and its text (see psText).
 func (cl *classifier) psScript(script string, cx *cmdCtx) {
 	saved, savedCmd := cl.ps, cl.cmd
 	cl.ps, cl.cmd = true, false
 	cl.parseIn(script, cx.sc)
 	cl.ps, cl.cmd = saved, savedCmd
+	cl.psText(script)
+}
+
+// psStdin judges PowerShell reading its commands from standard input (see
+// stdinCode), their text read too (see psText).
+func (cl *classifier) psStdin(cx *cmdCtx) result {
+	code, r, ok := cl.stdinBody(cx)
+	if ok {
+		cl.shellIn(code, cx)
+		cl.psText(code)
+	}
+	return r
+}
+
+// encodedScript is the script -EncodedCommand gives PowerShell: base64 of
+// its UTF-16 text; ok is false when it is not that.
+func encodedScript(v string) (string, bool) {
+	b, err := base64.StdEncoding.DecodeString(strings.Trim(v, `"'`))
+	if err != nil || len(b) == 0 || len(b)%2 != 0 {
+		return "", false
+	}
+	u := make([]uint16, len(b)/2)
+	for i := range u {
+		u[i] = uint16(b[2*i]) | uint16(b[2*i+1])<<8
+	}
+	s := string(utf16.Decode(u))
+	return s, utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 
 // cmdScript judges a cmd script (cmd /c), its names read as Windows' and
@@ -1047,7 +1086,7 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 	for i := 0; i < len(raws); i++ {
 		v := raws[i]
 		if v == "-" {
-			return cl.stdinCode(cx, true)
+			return cl.psStdin(cx)
 		}
 		if !strings.HasPrefix(v, "-") && !strings.HasPrefix(v, "/") {
 			if strings.HasSuffix(strings.ToLower(v), ".ps1") {
@@ -1068,7 +1107,7 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 				return result{cat: CatShell}
 			}
 			if rest[0] == "-" {
-				return cl.stdinCode(cx, true)
+				return cl.psStdin(cx)
 			}
 			cl.psScript(strings.Join(rest, " "), cx)
 			return result{cat: CatShell}
@@ -1077,6 +1116,14 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 				i++
 			}
 		case name == "e" || name == "ec" || len(name) >= 2 && strings.HasPrefix("encodedcommand", name) || len(name) >= 3 && strings.HasPrefix("encodedarguments", name):
+			// Unclear, and what the script written out does is judged too.
+			enc := val
+			if !hasVal && i+1 < len(raws) {
+				enc = raws[i+1]
+			}
+			if script, ok := encodedScript(enc); ok && !(len(name) >= 8 && strings.HasPrefix("encodedarguments", name)) {
+				cl.psScript(script, cx)
+			}
 			return result{cat: CatUnclear}
 		case name == "f" || len(name) >= 2 && strings.HasPrefix("file", name):
 			if hasVal {
@@ -1106,7 +1153,7 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 			}
 		}
 	}
-	return cl.stdinCode(cx, true)
+	return cl.psStdin(cx)
 }
 
 // reCallOp is PowerShell's call operator (& or .) that starts a statement.

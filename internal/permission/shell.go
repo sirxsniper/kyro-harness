@@ -36,7 +36,8 @@ type Finding struct {
 	otherWrite bool // one of those is not a plan file (see planFile)
 	// stops are the targets it stops that it writes out (see stopTarget),
 	// and only what it does that only the user can allow (a run as another
-	// user): Checker.judgeOthers settles them. ask and noOne are then the
+	// user, a change to an account, keys pressed on the desktop):
+	// Checker.judgeOthers settles them. ask and noOne are then the
 	// question put to the user and what the model is told where no one can
 	// be asked.
 	stops      []stopTarget
@@ -485,6 +486,9 @@ func classifyWith(command string, pe *pathEnv) (out []Finding) {
 		pe.steps = cl.spend
 		sc := &scope{cwd: pe.root, known: pe.root != ""}
 		cl.parse(command, sc)
+		if pe.ps {
+			cl.psText(command) // the line is PowerShell's
+		}
 		return cl
 	}
 	cl := run(false)
