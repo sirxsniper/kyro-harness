@@ -126,6 +126,11 @@ func (TryChecks) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		nulBefore = nulFiles(dir, env.Root)
 	}
 	failed := map[string]string{} // by check, how it ended
+	// The project's data the checks write is put back after them.
+	var kept *dataKept
+	if dir == env.Root {
+		kept = keepData(env.Root)
+	}
 	for _, c := range checks {
 		r := runTryCheck(ctx, env, shell, dir, c, limit)
 		writeTryLine(&out, env, c, r, limit)
@@ -146,6 +151,9 @@ func (TryChecks) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		if ctx.Err() != nil {
 			break
 		}
+	}
+	if kept != nil {
+		out.WriteString(withGap(putBackNote(kept.putBack(env))))
 	}
 	// A failing check found in a workflow's review goes on its confirmed
 	// list, kept by the main agent's record.

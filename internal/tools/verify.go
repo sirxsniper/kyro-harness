@@ -401,6 +401,8 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return treeNow
 	}
 	var given []string // the given checks that passed, those not run again included
+	// The project's data the checks write is put back after them.
+	kept := keepData(env.Root)
 	for i, c := range checks {
 		if vctx.Err() != nil {
 			break
@@ -494,6 +496,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		fmt.Fprintf(&out, "PASS  %s  %s%s%s\n", checkLine(wfNow, c), took, passTail(env, buf.String()), mark)
 	}
+	out.WriteString(putBackNote(kept.putBack(env)))
 	if nulBefore != nil {
 		out.WriteString(nulNote(removeNewNulFiles(env.Root, nulBefore, env.Root)))
 	}

@@ -1,0 +1,80 @@
+package tools
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// dataProject is a project whose code keeps messages.json, votes.json and
+// data/log.json, with notes.json beside them that no code names.
+func dataProject(t *testing.T) *Env {
+	t.Helper()
+	env := newEnv(t)
+	for rel, s := range map[string]string{
+		"index.php":     "<?php $m = __DIR__ . '/messages.json'; $v = 'votes.json'; $l = 'data/log.json';\n",
+		"messages.json": `[{"name":"Ada"}]` + "\n",
+		"votes.json":    `{"a":3}`,
+		"notes.json":    "[]",
+	} {
+		p := filepath.Join(env.Root, filepath.FromSlash(rel))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(s), 0o644)
+	}
+	run(t, env, WriteFile{}, map[string]any{"file_path": "app.sh", "content": "echo 42\n"})
+	return env
+}
+
+// projectFile is a file of the project, "gone" when it is not there.
+func projectFile(env *Env, rel string) string {
+	b, err := os.ReadFile(filepath.Join(env.Root, filepath.FromSlash(rel)))
+	if err != nil {
+		return "gone"
+	}
+	return string(b)
+}
+
+// What verify's checks write into the project's data is put back once the
+// call is over, a file they made is gone again and one they deleted is
+// back; the checks see each other's writes as they run, and a file the
+// code does not name stays as they left it.
+func TestVerifyPutsBackTheProjectsData(t *testing.T) {
+	env := dataProject(t)
+	r := run(t, env, Verify{}, map[string]any{"checks": []any{
+		`sh -c 'printf "[]" > messages.json; printf "{\"a\":9}" > votes.json; mkdir -p data; printf "{}" > data/log.json; printf "[1]" > notes.json'`,
+		`sh -c 'grep -q 9 votes.json && sh app.sh | grep -q 42'`,
+	}})
+	if r.IsError || r.Display != "2 checks passed" {
+		t.Fatalf("verify: %+v", r)
+	}
+	if !strings.Contains(r.Content, "The project's data the checks wrote was put back as it was before them: data/log.json, messages.json, votes.json.\n") {
+		t.Fatalf("what was put back is not said: %s", r.Content)
+	}
+	for rel, want := range map[string]string{"messages.json": `[{"name":"Ada"}]` + "\n", "votes.json": `{"a":3}`, "data/log.json": "gone", "notes.json": "[1]"} {
+		if got := projectFile(env, rel); got != want {
+			t.Errorf("%s: %q, want %q", rel, got, want)
+		}
+	}
+
+	// A check that deletes the data has it back too, and a call whose
+	// checks leave the data alone says nothing of it.
+	r = run(t, env, Verify{}, map[string]any{"checks": []any{`sh -c 'rm votes.json && sh app.sh | grep -q 42'`}})
+	if r.IsError || projectFile(env, "votes.json") != `{"a":3}` || !strings.Contains(r.Content, "put back as it was before them: votes.json.") {
+		t.Fatalf("a deleted data file: %+v", r)
+	}
+	run(t, env, WriteFile{}, map[string]any{"file_path": "app.sh", "content": "echo 42\necho 43\n"})
+	if r = run(t, env, Verify{}, map[string]any{"checks": []any{"sh app.sh | grep -q 43"}}); r.IsError || strings.Contains(r.Content, "put back") {
+		t.Fatalf("nothing to put back: %+v", r)
+	}
+}
+
+// try_checks in the project puts its data back as verify does; a copy is
+// not the project, and is left as its checks leave it.
+func TestTryChecksPutBackTheProjectsData(t *testing.T) {
+	env := dataProject(t)
+	r := run(t, env, TryChecks{}, map[string]any{"checks": []any{`sh -c 'printf "[]" > messages.json'`}})
+	if r.IsError || projectFile(env, "messages.json") != `[{"name":"Ada"}]`+"\n" || !strings.Contains(r.Content, "put back as it was before them: messages.json.") {
+		t.Fatalf("try_checks in the project: %+v", r)
+	}
+}
