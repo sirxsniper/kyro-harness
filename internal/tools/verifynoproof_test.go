@@ -92,6 +92,8 @@ func TestVerifyRefusesAWrongSyntaxCheck(t *testing.T) {
 		"bash -n deploy.ps1":                   "For deploy.ps1 use a check that runs what reads it.",
 		`php -l "styles.css"`:                  "php -l reads only .php files, not styles.css.",
 		"php -d display_errors=1 -l lib/a.php": "",
+		"php -l index.php > out.txt 2>err.log": "",
+		"php -l index.php >> log.txt":          "",
 		"node app.js | grep -q 42":             "",
 		"curl -fsS localhost:8000/app.js":      "",
 	} {

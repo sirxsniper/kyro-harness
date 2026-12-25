@@ -244,10 +244,14 @@ func wrongSyntaxCheck(check string) string {
 		if reads == nil {
 			continue
 		}
+		redirect := false // the word before sends the output somewhere: this one is no file it reads
 		for i, w := range words {
 			f := strings.Trim(w, `"'`)
 			ext := strings.ToLower(filepath.Ext(f))
-			if i == 0 || strings.HasPrefix(f, "-") || strings.Contains(f, "=") || ext == "" || slices.Contains(reads, ext) {
+			after := redirect
+			op := strings.TrimLeft(w, "0123456789&")
+			redirect = op == ">" || op == ">>" || op == "<"
+			if i == 0 || after || strings.ContainsAny(f, "<>") || strings.HasPrefix(f, "-") || strings.Contains(f, "=") || ext == "" || slices.Contains(reads, ext) {
 				continue
 			}
 			use := "a check that runs what reads it"
