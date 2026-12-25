@@ -154,6 +154,18 @@ func TestPageStatesNeedBothWidths(t *testing.T) {
 	if got := s.ShotsMissing(); len(got) != 0 || len(s.ShotsUnreviewed()) != 2 {
 		t.Fatalf("a state at each width: missing %q, unreviewed %q", got, s.ShotsUnreviewed())
 	}
+	// A state pictured with something over it, then again without: the
+	// second is the one that needs its narrow picture.
+	env, _ = pageWork(t, map[string]string{"index.html": "<!doctype html>\n<form><input name=\"title\">\n<button>Add</button></form>\n"})
+	s = env.State
+	add := Pic{Address: "http://localhost:8923/", Place: "/", W: 1280, H: 800, Full: true, State: `after click on button "Add"`, Act: `click on button "Add"`}
+	covered := add
+	covered.Covered, covered.NoProof = "div.toast (40% of the view)", "something covers the page"
+	s.AddPicture(covered)
+	again := s.AddPicture(add)
+	if got := s.ShotsMissing(); !slices.Contains(got, fmt.Sprintf(`%s of index.html as it is in #%d (after click on button "Add")`, ShotNarrowName, again.N)) {
+		t.Fatalf("the state pictured again, uncovered: %q", got)
+	}
 }
 
 // A model that goes on twice from pictures without writing what it saw in

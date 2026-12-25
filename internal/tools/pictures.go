@@ -309,9 +309,9 @@ func (s *State) ReviewRefusal(owner, what string) string {
 	return "Not run: you went on twice without writing what you saw in " + joinAnd(names) + ". Write seen:, wrong: and missing: (none where none) for each in your next message, then " + what + " again."
 }
 
-// ReviewFirst is why a call the agent env runs for makes waits for its
-// review of its pictures ("" when it runs): a picture (screenshot, or
-// browser screenshot), verify, or the stop of a job that runs, whose
+// ReviewFirst is why a call of the agent env runs for waits for that
+// agent's review of its pictures ("" when it runs): a picture (screenshot,
+// or browser screenshot), verify, or the stop of a job that runs, whose
 // server may be needed to picture a fix (ReviewRefusal). A task tick waits
 // in todo_write, which saves the rest of the list.
 func ReviewFirst(env *Env, name string, args map[string]any) string {
@@ -464,9 +464,9 @@ type shotNeed struct {
 	wide   bool
 	window bool
 	after  time.Time
-	// A page in a state of its own: pic is the picture that shows it at
-	// this width (-1 for one still to take, of the state picture of shows
-	// at the other, after act).
+	// A page in a state of its own: pic is the one picture that shows it at
+	// this width, or -1 for one still to take of the state that picture of
+	// shows at the other width, after act.
 	pic, of int
 	act     string
 }
@@ -506,14 +506,16 @@ func (s *State) stateNeeds(page string, alone bool, after time.Time) []shotNeed 
 	var wide, narrow []*Pic
 	seen := map[string]bool{}
 	for _, p := range s.pics {
-		switch {
-		case p.Act == "" || p.NoProof != "" || p.At.Before(after) || p.Window || p.Own || p.Covered != "" || p.part() || !showsFile(p.Address, page):
-		case p.W >= ShotWide && !seen[p.screen()]:
-			wide = append(wide, p)
-		case p.W <= ShotNarrow && !seen[p.screen()]:
-			narrow = append(narrow, p)
+		if p.Act == "" || p.NoProof != "" || p.At.Before(after) || p.Window || p.Own || p.Covered != "" || p.part() || !showsFile(p.Address, page) || seen[p.screen()] {
+			continue
 		}
 		seen[p.screen()] = true
+		switch {
+		case p.W >= ShotWide:
+			wide = append(wide, p)
+		case p.W <= ShotNarrow:
+			narrow = append(narrow, p)
+		}
 	}
 	paired := map[*Pic]bool{}
 	for _, same := range []func(a, b *Pic) bool{
@@ -540,9 +542,9 @@ func (s *State) stateNeeds(page string, alone bool, after time.Time) []shotNeed 
 	return out
 }
 
-// shownStates are the changed pages that are not pages of its own
-// (they had their pictures since) that a picture shows in a state after
-// their change, with when that was. The caller holds s.mu.
+// shownStates are the changed pages, not of their own any more (they had
+// their pictures), that a picture shows in a state after their change,
+// with when that was. The caller holds s.mu.
 func (s *State) shownStates(own map[string]bool, other time.Time) map[string]time.Time {
 	out := map[string]time.Time{}
 	for p, d := range s.sinceProof {
