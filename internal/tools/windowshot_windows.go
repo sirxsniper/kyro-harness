@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -75,6 +76,64 @@ func procStart(pid int) (int64, bool) {
 
 type winRect struct{ Left, Top, Right, Bottom int32 }
 
+// A window search: EnumWindows calls enumWindow for each window, which
+// keeps the largest visible one of the processes pids whose title holds
+// want. Go keeps every callback it makes for good, and a program may make
+// only so many, so there is one, made once, and one search at a time.
+var (
+	searchMu   sync.Mutex
+	search     windowSearch
+	enumWindow = syscall.NewCallback(func(h windows.HWND, _ uintptr) uintptr {
+		search.look(h)
+		return 1
+	})
+)
+
+type windowSearch struct {
+	pids  map[int]bool
+	want  string
+	best  windows.HWND
+	title string
+	area  int64
+}
+
+// largestWindow is the largest visible window of the processes pids whose
+// title holds want ("" for any; in lower case), and its title; 0 for none.
+func largestWindow(pids map[int]bool, want string) (windows.HWND, string) {
+	searchMu.Lock()
+	defer searchMu.Unlock()
+	search = windowSearch{pids: pids, want: want}
+	windows.EnumWindows(enumWindow, nil)
+	best, title := search.best, search.title
+	search = windowSearch{}
+	return best, title
+}
+
+// look weighs one window for the search.
+func (s *windowSearch) look(h windows.HWND) {
+	var pid uint32
+	if _, err := windows.GetWindowThreadProcessId(h, &pid); err != nil || !s.pids[int(pid)] || !windows.IsWindowVisible(h) {
+		return
+	}
+	if iconic, _, _ := procIsIconic.Call(uintptr(h)); iconic != 0 {
+		return
+	}
+	var r winRect
+	if ok, _, _ := procGetWindowRect.Call(uintptr(h), uintptr(unsafe.Pointer(&r))); ok == 0 {
+		return
+	}
+	area := int64(r.Right-r.Left) * int64(r.Bottom-r.Top)
+	buf := make([]uint16, 512)
+	n, _, _ := procGetWindowTextW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	name := windows.UTF16ToString(buf[:n])
+	if area <= 0 || s.want != "" && !strings.Contains(strings.ToLower(name), s.want) {
+		return
+	}
+	if area > s.area {
+		s.best, s.title, s.area = h, name, area
+	}
+}
+
 // captureWindow pictures the largest visible window of the processes pids
 // whose title holds title ("" for any), with Windows' own PrintWindow: the
 // window as it draws itself, whatever covers it.
@@ -89,35 +148,7 @@ func captureWindow(ctx context.Context, pids map[int]bool, title string) (shotWi
 			defer procSetThreadDpiAwarenessContext.Call(old)
 		}
 	}
-	var best windows.HWND
-	var bestTitle string
-	bestArea := int64(0)
-	want := strings.ToLower(strings.TrimSpace(title))
-	cb := syscall.NewCallback(func(h windows.HWND, _ uintptr) uintptr {
-		var pid uint32
-		if _, err := windows.GetWindowThreadProcessId(h, &pid); err != nil || !pids[int(pid)] || !windows.IsWindowVisible(h) {
-			return 1
-		}
-		if iconic, _, _ := procIsIconic.Call(uintptr(h)); iconic != 0 {
-			return 1
-		}
-		var r winRect
-		if ok, _, _ := procGetWindowRect.Call(uintptr(h), uintptr(unsafe.Pointer(&r))); ok == 0 {
-			return 1
-		}
-		area := int64(r.Right-r.Left) * int64(r.Bottom-r.Top)
-		buf := make([]uint16, 512)
-		n, _, _ := procGetWindowTextW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
-		name := windows.UTF16ToString(buf[:n])
-		if area <= 0 || want != "" && !strings.Contains(strings.ToLower(name), want) {
-			return 1
-		}
-		if area > bestArea {
-			best, bestTitle, bestArea = h, name, area
-		}
-		return 1
-	})
-	windows.EnumWindows(cb, nil)
+	best, bestTitle := largestWindow(pids, strings.ToLower(strings.TrimSpace(title)))
 	if best == 0 {
 		return shotWindow{}, errNoWindow
 	}

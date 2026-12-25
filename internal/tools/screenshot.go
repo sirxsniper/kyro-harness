@@ -27,7 +27,7 @@ type Screenshot struct{}
 func (Screenshot) Name() string { return "screenshot" }
 
 func (Screenshot) Description() string {
-	return "Picture a web page (default 1280×800, the top of it) in a headless browser to check how it looks; console messages and script errors come back too. A changed page needs a wide (1280×800) and a narrow (390×844) shot after your last change. With window instead of url: the window of a desktop app or game you started with is_background."
+	return "Picture a web page (default 1280×800, the top of it) in a headless browser to check how it looks; console messages and script errors come back too. A changed page (beyond a line or two) needs a wide (1280×800) and a narrow (390×844) shot after your last change. With window instead of url: the window of a desktop app or game you started with is_background."
 }
 
 func (Screenshot) Schema() map[string]any {
@@ -95,7 +95,7 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 	// A page that does not answer is not pictured: the browser would show
 	// its own error page. One that answers with an error is, but the
 	// picture proves nothing.
-	status, err := pageStatus(ctx, env.Root, target)
+	status, fault, err := pageStatus(ctx, env.Root, target)
 	if err != nil {
 		return errResult("%v", err)
 	}
@@ -107,6 +107,9 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 	var why []string
 	if status >= 400 {
 		why = append(why, fmt.Sprintf("the page answered with status %d", status))
+	}
+	if fault != "" {
+		why = append(why, fault)
 	}
 	if shot.ScriptErrors > 0 {
 		why = append(why, "the page logged "+countText(shot.ScriptErrors, "script error", "script errors"))
@@ -121,8 +124,13 @@ func (Screenshot) Run(ctx context.Context, env *Env, args map[string]any) Result
 	if len(shot.Console) > 0 {
 		msg += "\n\nPage console:\n  " + strings.Join(shot.Console, "\n  ")
 	}
-	if shot.ScriptErrors > 0 {
+	switch {
+	case shot.ScriptErrors > 0 && blockedOnDisk(shot.Console) && (!strings.Contains(target, "://") || strings.HasPrefix(strings.ToLower(target), "file:")):
+		msg += "\nThe browser does not load this page's scripts or data from disk: serve its folder (python -m http.server 8000 with is_background) and picture http://localhost:8000/ instead."
+	case shot.ScriptErrors > 0:
 		msg += "\nA script on the page failed: fix it before judging the picture."
+	}
+	if shot.ScriptErrors > 0 {
 		display += " · " + countText(shot.ScriptErrors, "script error", "script errors")
 	}
 	png, _ := picture.Fit("image/png", shot.PNG)
@@ -146,56 +154,109 @@ func shotStanding(env *Env, verified bool, why []string) string {
 }
 
 // pageStatus is the status a page served over http answers a request with
-// (0 for a file, or when it is not known). An address where nothing
-// answers, or a file that is not there, is an error that says so.
-func pageStatus(ctx context.Context, root, target string) (int, error) {
+// (0 for a file, or when it is not known), and the error the page shows
+// in its body when it shows one ("" for none). The request is a browser's
+// (its Accept and User-Agent): a server that sends a single-page app's
+// index for every route only to browsers would answer it 404 otherwise.
+// An address where nothing answers, or a file that is not there, is an
+// error that says so.
+func pageStatus(ctx context.Context, root, target string) (status int, fault string, err error) {
 	if !strings.Contains(target, "://") {
-		return 0, nil // a project file: pageAddress says when it is not there
+		return 0, "", nil // a project file: pageAddress says when it is not there
 	}
 	u, err := url.Parse(target)
 	if err != nil {
-		return 0, nil
+		return 0, "", nil
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "file":
-		p := u.Path
-		if runtime.GOOS == "windows" {
-			p = strings.TrimPrefix(p, "/") // /C:/x is C:/x
-		}
-		if p = filepath.FromSlash(p); p != "" && !filepath.IsAbs(p) {
+		p := filePath(u)
+		if p != "" && !filepath.IsAbs(p) {
 			p = Resolve(root, p)
 		}
 		if _, err := os.Stat(p); err != nil {
-			return 0, fmt.Errorf("there is no file at %s: give the page's own path", p)
+			return 0, "", fmt.Errorf("there is no file at %s: give the page's own path", p)
 		}
-		return 0, nil
+		return 0, "", nil
 	case "http", "https":
 	default:
-		return 0, nil
+		return 0, "", nil
 	}
 	c, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(c, http.MethodGet, target, nil)
 	if err != nil {
-		return 0, nil
+		return 0, "", nil
 	}
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		var dns *net.DNSError
 		var op *net.OpError
 		switch {
 		case ctx.Err() != nil:
-			return 0, ctx.Err()
+			return 0, "", ctx.Err()
 		case errors.As(err, &dns):
-			return 0, fmt.Errorf("there is no such site: %s", u.Host)
+			return 0, "", fmt.Errorf("there is no such site: %s", u.Host)
 		case errors.As(err, &op) && op.Op == "dial":
-			return 0, fmt.Errorf("nothing answers at %s: start its server first (run_shell_command with is_background), wait until it listens, then take the screenshot", u.Host)
+			return 0, "", fmt.Errorf("nothing answers at %s: start its server first (run_shell_command with is_background), wait until it listens, then take the screenshot", u.Host)
 		}
-		return 0, nil // a certificate a browser may still take: let it try
+		return 0, "", nil // a certificate a browser may still take: let it try
 	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	resp.Body.Close()
-	return resp.StatusCode, nil
+	return resp.StatusCode, pageFault(body), nil
+}
+
+// filePath is the path of a file address. file:///C:/x and file:///x are
+// the path after the host's empty place; file://C:/x, which a browser
+// opens too, has the drive where the host goes; file://server/share/x is
+// a Windows share.
+func filePath(u *url.URL) string {
+	p, host := u.Path, u.Host
+	switch {
+	case host == "" || strings.EqualFold(host, "localhost"):
+		if runtime.GOOS == "windows" {
+			p = strings.TrimPrefix(p, "/") // /C:/x is C:/x
+		}
+	case len(host) == 2 && host[1] == ':':
+		p = host + p
+	case runtime.GOOS == "windows":
+		p = "//" + host + p
+	}
+	return filepath.FromSlash(p)
+}
+
+// rePageFault is an error a page shows in its body while it answers 200:
+// PHP's (with or without its HTML) and a Python traceback.
+var rePageFault = regexp.MustCompile(`(?:<b>)?(?:Fatal error|Parse error|Warning)(?:</b>)?:  ?[^\n]{0,400}? on line (?:<b>)?\d+|Traceback \(most recent call last\)`)
+
+// pageFault is what a page's body says of an error it shows ("" when it
+// shows none).
+func pageFault(body []byte) string {
+	m := rePageFault.Find(body)
+	switch {
+	case m == nil:
+		return ""
+	case bytes.HasPrefix(m, []byte("Traceback")):
+		return "the page shows a Python traceback"
+	}
+	return "the page shows a PHP error"
+}
+
+// blockedOnDisk reports whether a page opened from a file logged that the
+// browser would not load its scripts or data from disk (modules, fetch):
+// it works only when served.
+func blockedOnDisk(console []string) bool {
+	for _, l := range console {
+		low := strings.ToLower(l)
+		if strings.Contains(low, "cors policy") || strings.Contains(low, "origin 'null'") || strings.Contains(low, "cross origin requests are only supported") {
+			return true
+		}
+	}
+	return false
 }
 
 // Shot is a picture of a page, with what the page wrote to its console.
