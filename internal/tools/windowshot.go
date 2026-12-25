@@ -82,16 +82,14 @@ func shootWindow(ctx context.Context, env *Env, which string, wait time.Duration
 	if got.Title != "" {
 		name = quoted(got.Title, 60)
 	}
-	note := fmt.Sprintf("window shot of %s at %d×%d", name, got.W, got.H)
 	var why []string
 	if blankPicture(got.PNG) {
 		why = append(why, "the window shows nothing but one colour")
 	}
-	verified := env.State.RecordWindowShot(note, len(why) == 0)
-	msg := fmt.Sprintf("Window %s pictured (%d×%d), saved at %s. %s", name, got.W, got.H, path, strings.Replace(lookNote, "check it with browser (wait, scroll)", "wait and picture it again", 1))
-	msg += shotStanding(env, verified, why)
+	p, look := addPicture(env, Pic{Place: "window " + name, W: got.W, H: got.H, Window: true, Owner: env.Owner}, why)
+	msg := fmt.Sprintf("Window %s pictured as #%d (%d×%d), saved at %s. %s", name, p.N, got.W, got.H, path, strings.Replace(look, "check it with browser (wait, scroll)", "wait and picture it again", 1))
 	png, _ := picture.Fit("image/png", got.PNG)
-	return Result{Content: msg, Images: []Image{{MIME: "image/png", Data: png, Note: note}}, Display: fmt.Sprintf("window %d×%d", got.W, got.H), Link: path}
+	return Result{Content: msg, Images: []Image{{MIME: "image/png", Data: png, Note: p.Line()}}, Display: fmt.Sprintf("window %d×%d", got.W, got.H), Link: path}
 }
 
 // windowProcs reads which program a window shot is of: a job's number, or
@@ -218,13 +216,9 @@ func ownShot(env *Env, p string, fi os.FileInfo, b []byte) string {
 	if blankPicture(b) {
 		why = append(why, "it shows nothing but one colour")
 	}
-	note := fmt.Sprintf("picture %s at %d×%d", Rel(env.Root, p), w, h)
-	verified := false
-	if page {
-		verified = env.State.RecordShot(note, width, len(why) == 0)
+	pic, look := addPicture(env, Pic{Place: filepath.ToSlash(Rel(env.Root, p)), W: width, H: h, Own: true, Owner: env.Owner}, why)
+	if len(why) > 0 {
+		return " " + look
 	}
-	if window {
-		verified = env.State.RecordWindowShot(note, len(why) == 0) || verified
-	}
-	return " It counts as a screenshot taken after your last change. " + lookNote + shotStanding(env, verified, why)
+	return fmt.Sprintf(" It counts as screenshot #%d taken after your last change. %s", pic.N, look)
 }

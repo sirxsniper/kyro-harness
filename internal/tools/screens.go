@@ -414,6 +414,7 @@ var notPages = map[string]bool{"node_modules": true, "vendor": true, "coverage":
 // markFile records a change a tool made to the file p, from what it held
 // before (old, nil for a file it made) to what it holds now.
 func markFile(env *Env, p string, old, new []byte, made bool) {
+	env.State.inRoot(env.Root)
 	env.State.MarkChange(p, ChangeOf(env.Root, p, old, new, made))
 }
 
@@ -426,6 +427,7 @@ func markFile(env *Env, p string, old, new []byte, made bool) {
 // model's own screenshot of the work, which counts as one when read) are
 // left out. It gives how many it recorded.
 func MarkDiff(env *Env, patch string, keep func(abs string) bool, since time.Time) int {
+	env.State.inRoot(env.Root)
 	n := 0
 	for _, f := range patchFiles(patch) {
 		abs := filepath.Join(env.Root, filepath.FromSlash(f.path))

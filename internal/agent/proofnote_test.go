@@ -21,7 +21,8 @@ func TestWindowProofAsksForItsLogic(t *testing.T) {
 	os.WriteFile(app, []byte("import tkinter as tk\nroot = tk.Tk()\nroot.mainloop()\n"), 0o644)
 	st := tools.NewState()
 	st.MarkChange(app, tools.ChangeOf(root, app, nil, []byte("import tkinter as tk\nroot = tk.Tk()\nroot.mainloop()\n"), true))
-	st.RecordWindowShot("window shot", true)
+	st.AddPicture(tools.Pic{Place: "window \"counter\"", W: 300, H: 200, Window: true})
+	st.ReviewPictures("", "seen: the count; wrong: none; missing: none")
 	if st.PicturedOnly() {
 		t.Fatal("a window's picture alone proves nothing of its buttons")
 	}

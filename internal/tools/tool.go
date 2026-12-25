@@ -425,9 +425,17 @@ type State struct {
 	hostRead map[string][32]byte
 	hostLog  []HostChange
 
-	// The last honest picture of a page ShotWide or more wide, of one
-	// ShotNarrow or less, and of a program's own window (shotAt is of any).
-	shotWide, shotNarrow, shotWindow time.Time
+	// pics are the latest pictures of the work, picN counts them all, and
+	// shotAt is when the latest that counts was taken. pageMemo is which
+	// changed files are pages of their own (ownPages), as of memoKey.
+	pics     []*Pic
+	picN     int
+	pageMemo map[string]bool
+	memoKey  string
+	// root is the project the changed files are in, as the tools that
+	// change and picture them know it ("" until one did): a page is asked
+	// for by its path in it.
+	root string
 	// failing are the project's checks that failed at failedAt, and
 	// failMissing whether each of them only could not run (its command is
 	// not installed); headFails the checks try_checks saw fail on the last
@@ -582,7 +590,7 @@ func (s *State) RecordChecks(ok bool, tree, evidence string) (verified bool, nee
 	s.testsOK = s.now()
 	s.verifiedTree = tree // also while a screenshot is due: it completes these files' verify
 	s.addProof(evidence, false)
-	if len(s.shotsMissing()) > 0 {
+	if s.owed() {
 		return false, true
 	}
 	s.proven()
@@ -737,7 +745,7 @@ func (s *State) checksFailed() bool {
 func (s *State) ChecksState() string {
 	s.mu.Lock()
 	failed, unverified := s.checksFailed(), s.unverified
-	shotDue := s.unverified && s.testsOK.After(s.lastChange) && len(s.shotsMissing()) > 0
+	shotDue := s.unverified && s.testsOK.After(s.lastChange) && s.owed()
 	s.mu.Unlock()
 	switch {
 	case failed:
@@ -764,55 +772,6 @@ func (s *State) PassedSince(t time.Time) bool {
 	return !s.testsOK.IsZero() && !s.testsOK.Before(t)
 }
 
-// RecordShot notes a screenshot of a page w pixels wide. Only an honest
-// one counts (ok): of a page that answered, with no script errors. It
-// completes verification when the checks already passed after the last
-// change and no picture is missing.
-func (s *State) RecordShot(evidence string, w int, ok bool) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !ok {
-		return false
-	}
-	t := s.now()
-	s.shotAt = t
-	if w >= ShotWide {
-		s.shotWide = t
-	}
-	if w <= ShotNarrow {
-		s.shotNarrow = t
-	}
-	return s.shotTaken(evidence)
-}
-
-// RecordWindowShot notes a picture of a program's own window; only an
-// honest one counts (ok).
-func (s *State) RecordWindowShot(evidence string, ok bool) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !ok {
-		return false
-	}
-	t := s.now()
-	s.shotAt, s.shotWindow = t, t
-	return s.shotTaken(evidence)
-}
-
-// shotTaken keeps a picture's proof. Once the changed screens have every
-// picture they need, they are pictured; the work is verified when the
-// checks passed after the last change too. The caller holds s.mu.
-func (s *State) shotTaken(evidence string) bool {
-	s.addProof(evidence, true)
-	if len(s.shotsNeeded(false)) == 0 {
-		s.sinceShot = nil
-	}
-	if s.unverified && s.testsOK.After(s.lastChange) && len(s.shotsMissing()) == 0 {
-		s.proven()
-		return true
-	}
-	return false
-}
-
 // The pictures a changed screen needs, as ShotsMissing names them.
 const (
 	ShotWideName   = "a wide one (1280×800)"
@@ -821,9 +780,11 @@ const (
 )
 
 // ShotsMissing names the pictures the screens changed since the last full
-// set still need after the last change: a page needs a wide and a narrow
-// one, where a browser is installed, and a window a window shot, where one
-// can be taken. A trivial change needs none.
+// set still need after their last change, to take: a page needs a wide and
+// a narrow one of all of it, where a browser is installed, a page of its
+// own needs them of itself, and a window a window shot, where one can be
+// taken. A trivial change needs none. Pictures taken and not reviewed yet
+// are ShotsUnreviewed.
 func (s *State) ShotsMissing() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -835,44 +796,23 @@ func (s *State) shotsMissing() []string {
 	if s.trivial() {
 		return nil
 	}
-	return s.shotsNeeded(true)
-}
-
-// shotsNeeded is the pictures missing whatever the change, only of the
-// kinds that can be taken here when here is set. The caller holds s.mu.
-func (s *State) shotsNeeded(here bool) []string {
-	page, window := false, false
-	for _, k := range s.sinceShot {
-		page = page || k == ScreenPage
-		window = window || k == ScreenWindow
-	}
-	var miss []string
-	if page && (!here || browserReady()) {
-		if s.shotWide.Before(s.lastChange) {
-			miss = append(miss, ShotWideName)
-		}
-		if s.shotNarrow.Before(s.lastChange) {
-			miss = append(miss, ShotNarrowName)
-		}
-	}
-	if window && (!here || WindowShotsWork()) && s.shotWindow.Before(s.lastChange) {
-		miss = append(miss, ShotWindowName)
-	}
-	return miss
+	take, _ := s.open(true)
+	return s.needNames(take)
 }
 
 // PicturedOnly reports whether every file changed since the last proof
 // draws a page and the pages have every picture they need after the last
-// change: for a project with no checks, the pictures prove it. A window's
-// picture shows how it looks, not that its buttons do what they should,
-// so a desktop program is never proven by pictures alone.
+// change, reviewed: for a project with no checks, the pictures prove it. A
+// window's picture shows how it looks, not that its buttons do what they
+// should, so a desktop program is never proven by pictures alone.
 func (s *State) PicturedOnly() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.pagesOnly() || s.shotAt.Before(s.lastChange) {
 		return false
 	}
-	return len(s.shotsNeeded(false)) == 0
+	take, review := s.open(false)
+	return len(take)+len(review) == 0
 }
 
 // DrawsWindow reports whether a file changed since the last proof draws a
@@ -1212,7 +1152,7 @@ func (s *State) VerifiedTree() string {
 func (s *State) ShotDue() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.unverified && !s.testsOK.IsZero() && !s.testsOK.Before(s.lastChange) && len(s.shotsMissing()) > 0
+	return s.unverified && !s.testsOK.IsZero() && !s.testsOK.Before(s.lastChange) && s.owed()
 }
 
 // Unverified reports whether files changed since the last passing check.

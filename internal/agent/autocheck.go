@@ -87,9 +87,9 @@ func proveNote(st *tools.State, root string, host bool) string {
 		n += " (" + files + ")"
 	}
 	switch {
-	case st.PagesOnly() && len(st.ShotsMissing()) > 0:
+	case st.PagesOnly() && st.ShotsOwed():
 		// Pictures of a changed page prove it.
-		n += ". Prove it by picturing it after your last change: " + shotWhat(st) + ". Use what the request asks for (click, type, play) with browser, and look at each picture against the request."
+		n += ". Prove it by picturing it after your last change: " + shotWhat(st) + ". Use what the request asks for (click, type, play) with browser, and picture each state it names."
 	default:
 		n += ". Prove it with verify: give it as checks the commands that use what you built and compare the output, e.g. `python app.py 2 3 | grep -qx 5`, `curl -fsS localhost:PORT/ | grep -q '<text>'`, or a small test under $KYRO_TMP that imports and calls the new code. Start a server or an app with run_shell_command is_background first; never give it to verify. Checks that only look at files or the syntax prove nothing."
 		if st.UIChanged() || st.WindowChanged() {
@@ -114,34 +114,43 @@ func shotNote(st *tools.State, root string, checked bool) string {
 	if checked {
 		n = "[Kyro] The project's checks pass. " + strings.TrimPrefix(n, "[Kyro] ")
 	}
-	return n + ": picture it after your last change, " + shotWhat(st) + ", and look at each against the request. Fix what they show and picture it again. If it cannot be pictured here, end your reply with \"Not verified:\" and why."
+	if len(st.ShotsMissing()) == 0 {
+		// Taken, and not looked at: the reply that says what they show
+		// completes them.
+		return n + ", and its pictures are taken but not reviewed: " + strings.Join(st.ShotsUnreviewed(), "; ") + ". Write your reply again with, for each page and width, seen:, wrong: and missing: (none where none) before its Checked: block; a picture counts as proof only with them. Fix what they show wrong and picture it again."
+	}
+	return n + ": picture it after your last change, " + shotWhat(st) + ". Picture each state the request names too (a form's error and its success, sent in the browser). Fix what they show and picture it again. If it cannot be pictured here, end your reply with \"Not verified:\" and why."
 }
 
 // shotAgainNote asks once more for the pictures asked for already, when the
 // reply took none and changed nothing since: take them, or say why not.
 func shotAgainNote(st *tools.State) string {
-	return "[Kyro] A file you changed draws a screen, and the pictures asked for are still missing: " + shotWhat(st) + ". Take them now and look at each against the request, or end your reply with \"Not verified:\" and why."
+	return "[Kyro] A file you changed draws a screen, and the pictures asked for are still missing: " + shotWhat(st) + ". Take them now and write what each shows, or end your reply with \"Not verified:\" and why."
 }
 
 // unprovenNote is the one note on a reply that would end the turn with the
 // work unproven once the asks for proof are used up: the reply says so.
 func unprovenNote(st *tools.State) string {
 	what := "nothing has run or tested it since your last change"
-	miss := st.ShotsMissing()
+	miss, todo := st.ShotsMissing(), " of the changed screen are still to take"
+	if seen := st.ShotsUnreviewed(); len(seen) > 0 {
+		miss, todo = append(miss, unreviewed(seen)...), " of the changed screen are still to take or write"
+	}
 	switch {
 	case st.ShotDue():
-		what = "its checks passed, but " + strings.Join(miss, " and ") + " of the changed screen are still to take"
+		what = "its checks passed, but " + strings.Join(miss, " and ") + todo
 	case len(miss) > 0:
-		what += ", and " + strings.Join(miss, " and ") + " of the changed screen are still to take"
+		what += ", and " + strings.Join(miss, " and ") + todo
 	}
 	return "[Kyro] Your reply ends the turn, but the work is not proven: " + what + ". Prove it now, or write your reply again ending with \"Not verified:\" and why."
 }
 
-// shotWhat says which pictures are still to take, and with what.
+// shotWhat says which pictures are still to take, and with what, and which
+// taken are still to review.
 func shotWhat(st *tools.State) string {
-	miss := st.ShotsMissing()
-	if len(miss) == 0 {
-		return "with the screenshot tool"
+	miss, seen := st.ShotsMissing(), st.ShotsUnreviewed()
+	if len(miss) == 0 && len(seen) == 0 {
+		return "with the screenshot tool, all of each page"
 	}
 	var page, win []string
 	for _, m := range miss {
@@ -153,10 +162,13 @@ func shotWhat(st *tools.State) string {
 	}
 	var parts []string
 	if len(page) > 0 {
-		parts = append(parts, strings.Join(page, " and ")+" (screenshot tool, or browser with viewport)")
+		parts = append(parts, strings.Join(page, " and ")+" (all of the page: screenshot tool, or browser screenshot with full)")
 	}
 	if len(win) > 0 {
 		parts = append(parts, "a picture of its window (start it with is_background, then screenshot with window)")
+	}
+	if len(seen) > 0 {
+		parts = append(parts, "and for "+strings.Join(seen, "; ")+", seen:, wrong: and missing: in your reply")
 	}
 	return strings.Join(parts, "; ")
 }
@@ -348,7 +360,7 @@ func (a *Agent) autoCheck(ctx context.Context) (checkOutcome, string) {
 		// Not run again until a file changes (see turn).
 		a.state.MarkChecksFailed()
 		return checkFailed, a.checksFailedText(res.Content)
-	case a.state.Unverified() && len(a.state.ShotsMissing()) > 0:
+	case a.state.Unverified() && a.state.ShotsOwed():
 		return checkNeedsShot, shotNote(a.state, a.cfg.Root, true)
 	}
 	return checkPassed, ""

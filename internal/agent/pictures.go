@@ -1,0 +1,142 @@
+package agent
+
+import (
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/tools"
+)
+
+// A picture of a changed screen counts once the agent that took it wrote
+// what it saw in it (seen, wrong, missing): each reply's words are read as
+// that review before its calls run. A reply that goes on without it is
+// told so once, at the end of its calls' results, and so is what is left
+// to picture after all of them ran: pictures taken together are counted
+// together. The reply that ends the turn ends with its "Checked:" or "Not
+// verified:" block, and the turn's end lists the pictures as they were
+// taken, so a claim of one can be held against them.
+
+// picturesCount reports whether the agent's pictures count for the work:
+// the main agent's, and a builder's, which works on the main agent's
+// record.
+func (a *Agent) picturesCount() bool { return a.sub == "" || a.sharesState }
+
+// reviewPictures reads a reply's words as the review of the pictures the
+// agent took before it, and gives those it goes on from without one that
+// it was not told of yet.
+func (a *Agent) reviewPictures(reply string) []tools.Pic {
+	if !a.picturesCount() {
+		return nil
+	}
+	return a.state.ReviewPictures(a.env.Owner, reply)
+}
+
+// pictureNotes is what the agent is told once a reply's calls have all
+// run: the pictures it went on from without writing what it saw in them
+// (missed), and what is left to picture after those its calls took (at or
+// after at). "" when nothing.
+func (a *Agent) pictureNotes(missed []tools.Pic, at time.Time) string {
+	if !a.picturesCount() {
+		return ""
+	}
+	var notes []string
+	if len(missed) > 0 {
+		notes = append(notes, "You went on without writing what you saw in "+picList(missed)+": they are no proof until your reply holds, for each page and width, seen:, wrong: and missing: (none where none). Write it in your next reply.")
+	}
+	if s := a.state.PictureStanding(a.env.Owner, at); s != "" {
+		notes = append(notes, s)
+	}
+	if len(notes) == 0 {
+		return ""
+	}
+	return noteBlock(notes)
+}
+
+// picList names pictures as their lines: "#3 /index.php 1280×800, full
+// page, as loaded; #4 …".
+func picList(list []tools.Pic) string {
+	var out []string
+	for _, p := range list {
+		out = append(out, p.Line())
+	}
+	return strings.Join(out, "; ")
+}
+
+// pictureLines are the pictures taken since t, as the turn's end lists
+// them: each with whether it counts, and why not.
+func (a *Agent) pictureLines(t time.Time) []string {
+	last := a.state.LastChange()
+	var out []string
+	for _, p := range a.state.Pictures(t) {
+		line := p.Line()
+		switch {
+		case p.NoProof != "":
+			line += " (no proof: " + p.NoProof + ")"
+		case !p.Reviewed:
+			line += " (not reviewed)"
+		}
+		if p.At.Before(last) {
+			line += " (before the last change)"
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// reChecked is a line that starts the block a reply ends with: "Checked:",
+// "Not verified:", or a heading of their own ("**Checked**").
+var reChecked = regexp.MustCompile(`(?i)^[\s#>*_-]*(?:checked|not verified)\b[*_]*\s*(?::|$)`)
+
+// reBlockLine is a line that belongs to the block above it: an item of its
+// list, or one set in.
+var reBlockLine = regexp.MustCompile(`^(?:[ \t]+\S|[ \t]*(?:[-*•+]|\d+[.)])\s)`)
+
+// checkedLast reports whether a reply has a "Checked:" or "Not verified:"
+// block, and whether it ends with it: after the last line that starts one
+// come only the block's own lines (its list, lines set in, or lines that
+// carry its first paragraph on), never another paragraph of the reply.
+func checkedLast(reply string) (has, last bool) {
+	lines := strings.Split(strings.ReplaceAll(strings.TrimSpace(reply), "\r\n", "\n"), "\n")
+	at := -1
+	for i, l := range lines {
+		if reChecked.MatchString(l) {
+			at = i
+		}
+	}
+	if at < 0 {
+		return false, false
+	}
+	gap := false
+	for _, l := range lines[at+1:] {
+		switch {
+		case strings.TrimSpace(l) == "":
+			gap = true
+		case reBlockLine.MatchString(l):
+		case gap:
+			return true, false // a paragraph after the block
+		}
+	}
+	return true, true
+}
+
+// checkedNote is the one ask for a reply that ends the turn and goes on
+// after its block, with the pictures the turn took since as they were
+// taken, which its claims of pictures go by.
+func (a *Agent) checkedNote(since time.Time) string {
+	n := "[Kyro] Your reply goes on after its \"Checked:\" or \"Not verified:\" block: write it again with that block last and nothing after it."
+	if pics := a.pictureLines(since); len(pics) > 0 {
+		n += " The pictures taken: " + strings.Join(pics, "; ") + "."
+	}
+	return n
+}
+
+// unreviewed names the pictures taken whose review is still to write, as
+// what a changed screen still needs: "the review of #3 /index.php …".
+func unreviewed(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = "the review of " + l
+	}
+	return out
+}

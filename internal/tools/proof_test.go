@@ -113,22 +113,24 @@ func TestShotNeedsWideAndNarrow(t *testing.T) {
 	if ok, need := s.RecordChecks(true, "", "test passed"); ok || !need {
 		t.Fatal("a changed page needs its pictures")
 	}
-	if !slices.Equal(s.ShotsMissing(), []string{ShotWideName, ShotNarrowName}) {
+	wide, narrow := ShotWideName+" of index.html", ShotNarrowName+" of index.html"
+	if !slices.Equal(s.ShotsMissing(), []string{wide, narrow}) {
 		t.Fatalf("missing: %v", s.ShotsMissing())
 	}
-	if s.RecordShot("broken wide", 1280, false) || !slices.Contains(s.ShotsMissing(), ShotWideName) {
+	s.AddPicture(Pic{Place: "broken wide", W: 1280, H: 800, Own: true, NoProof: "the page logged 1 script error"})
+	if !slices.Contains(s.ShotsMissing(), wide) {
 		t.Fatal("a shot of a broken page counts for nothing")
 	}
-	if s.RecordShot("wide", 1280, true) || !slices.Equal(s.ShotsMissing(), []string{ShotNarrowName}) || !s.ShotDue() {
+	if seen(s, "wide", 1280) || !slices.Equal(s.ShotsMissing(), []string{narrow}) || !s.ShotDue() {
 		t.Fatalf("a wide shot alone: %v", s.ShotsMissing())
 	}
-	if s.RecordShot("tablet", 768, true) || !s.ShotDue() {
+	if seen(s, "tablet", 768) || !s.ShotDue() {
 		t.Fatal("a shot in between is neither")
 	}
-	if !s.RecordShot("narrow", 390, true) || s.Unverified() || s.ShotDue() {
+	if !seen(s, "narrow", 390) || s.Unverified() || s.ShotDue() {
 		t.Fatal("both shots after the passing checks verify it")
 	}
-	if got := strings.Join(s.Evidence, " | "); got != "test passed | wide | tablet | narrow" {
+	if got := strings.Join(s.Evidence, " | "); got != "test passed | #2 wide 1280×800 | #3 tablet 768×800 | #4 narrow 390×800" {
 		t.Fatalf("evidence: %s", got)
 	}
 	// A change after them needs both again, and a Go file alone none.
@@ -137,8 +139,8 @@ func TestShotNeedsWideAndNarrow(t *testing.T) {
 	if !slices.Equal(s.ShotsMissing(), []string{ShotWideName, ShotNarrowName}) {
 		t.Fatalf("after a change: %v", s.ShotsMissing())
 	}
-	s.RecordShot("wide", 1280, true)
-	s.RecordShot("narrow", 390, true)
+	seen(s, "wide", 1280)
+	seen(s, "narrow", 390)
 	s.MarkChanged("/p/main.go")
 	if len(s.ShotsMissing()) != 0 || s.UIChanged() {
 		t.Fatal("pictures are asked for the screens changed since the last ones, not all the session's")
@@ -163,7 +165,8 @@ func TestWindowNeedsAWindowShot(t *testing.T) {
 	if !slices.Equal(s.ShotsMissing(), []string{ShotWindowName}) {
 		t.Fatalf("missing: %v", s.ShotsMissing())
 	}
-	if !s.RecordWindowShot("window shot", true) || s.Unverified() {
+	s.AddPicture(Pic{Place: "window \"app\"", W: 800, H: 600, Window: true})
+	if s.ReviewPictures("", reviewed); s.Unverified() {
 		t.Fatal("a window shot after the checks verifies it")
 	}
 }

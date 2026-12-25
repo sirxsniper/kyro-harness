@@ -1,0 +1,202 @@
+package tools
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// reviewed is a review of one picture, as the model writes it.
+const reviewed = "seen: the page\nwrong: none\nmissing: none"
+
+// seen records an honest picture w pixels wide that the model took itself
+// (of no page Kyro knows: it does for any), and the model's review of it;
+// it reports whether that proved the work.
+func seen(s *State, place string, w int) bool {
+	was := s.Unverified()
+	s.AddPicture(Pic{Place: place, W: w, H: 800, Own: true})
+	s.ReviewPictures("", reviewed)
+	return was && !s.Unverified()
+}
+
+// A picture of a changed page counts only once the model wrote, for each
+// page and width, what it saw: seen, wrong and missing. A line that calls
+// it clean is no review; the model is told once that it went on without
+// one, and the pictures need no taking again.
+func TestPicturesCountOnceReviewed(t *testing.T) {
+	withBrowser(t, true)
+	s := NewState()
+	s.MarkChanged("/p/web/style.css")
+	s.RecordChecks(true, "", "test passed")
+	wide := s.AddPicture(Pic{Address: "http://localhost:8000/", Place: "/", W: 1280, H: 800, Full: true})
+	narrow := s.AddPicture(Pic{Address: "http://localhost:8000/", Place: "/", W: 390, H: 844, Full: true})
+	if !s.Unverified() || len(s.ShotsMissing()) != 0 || len(s.ShotsUnreviewed()) != 2 || !s.ShotDue() {
+		t.Fatalf("taken and not reviewed: missing %v, unreviewed %v", s.ShotsMissing(), s.ShotsUnreviewed())
+	}
+	missed := s.ReviewPictures("", "Desktop and phone both look clean.")
+	if len(missed) != 2 || missed[0].N != wide.N || missed[1].N != narrow.N || !s.Unverified() {
+		t.Fatalf("a one-line verdict is no review: %v", missed)
+	}
+	if again := s.ReviewPictures("", "Both still clean."); len(again) != 0 {
+		t.Fatalf("told once: %v", again)
+	}
+	if s.ReviewPictures("", "1280: seen: the hero; wrong: none; missing: none"); !s.Unverified() {
+		t.Fatal("one page and width reviewed of two")
+	}
+	s.ReviewPictures("", "**Seen:** the hero, the form\n**Wrong:** none\n**Missing:** none\n\n390:\n- Seen: the form stacks\n- Wrong: a 56 px gap above the button\n- Missing: none")
+	if s.Unverified() || s.ShotDue() || len(s.ShotsUnreviewed()) != 0 {
+		t.Fatal("the review of both completes the proof")
+	}
+	if !strings.Contains(strings.Join(s.Evidence, " | "), "#1 / 1280×800, full page, as loaded") {
+		t.Fatalf("evidence: %q", s.Evidence)
+	}
+}
+
+// Another agent's review, or one written before the picture was taken,
+// reviews nothing; a picture taken when no changed screen needs one is
+// never asked about, and one an agent left unreviewed is no proof once it
+// has ended.
+func TestReviewIsOfTheAgentsOwnPictures(t *testing.T) {
+	withBrowser(t, true)
+	s := NewState()
+	s.AddPicture(Pic{Place: "/", W: 1280, H: 800, Full: true, Own: true})
+	if got := s.Pictures(s.lastChange); len(got) != 1 || !got[0].Reviewed {
+		t.Fatalf("nothing changed: no review asked: %+v", got)
+	}
+	s.MarkChanged("/p/web/style.css")
+	s.ReviewPictures("builder#1", reviewed+"\n"+reviewed)
+	s.AddPicture(Pic{Place: "/", W: 1280, H: 800, Own: true, Owner: "builder#1"})
+	s.AddPicture(Pic{Place: "/", W: 390, H: 800, Own: true, Owner: "builder#1"})
+	if s.ReviewPictures("", reviewed+"\n"+reviewed); len(s.ShotsUnreviewed()) != 2 {
+		t.Fatal("the main agent's words review only its own pictures")
+	}
+	s.LeavePictures("builder#1")
+	if !slices.Equal(s.ShotsMissing(), []string{ShotWideName, ShotNarrowName}) || len(s.ShotsUnreviewed()) != 0 {
+		t.Fatalf("an ended builder's unreviewed pictures are to take again: %v", s.ShotsMissing())
+	}
+}
+
+// What is still to take is said once, after all the pictures of a reply's
+// calls: a wide and a narrow one taken together leave nothing to take.
+func TestStandingAfterTheBatch(t *testing.T) {
+	withBrowser(t, true)
+	s := NewState()
+	s.MarkChanged("/p/web/style.css")
+	before := s.now()
+	if got := s.PictureStanding("", before); got != "" {
+		t.Fatalf("no picture taken: %q", got)
+	}
+	s.AddPicture(Pic{Place: "/", W: 1280, H: 800, Full: true, Own: true})
+	if got := s.PictureStanding("", before); !strings.Contains(got, "Still to take after your last change: "+ShotNarrowName) {
+		t.Fatalf("the wide one alone: %q", got)
+	}
+	s.AddPicture(Pic{Place: "/", W: 390, H: 844, Full: true, Own: true})
+	got := s.PictureStanding("", before)
+	if strings.Contains(got, "Still to take") || !strings.Contains(got, "every picture needed") || !strings.Contains(got, "#1 and #2") {
+		t.Fatalf("both, taken together: %q", got)
+	}
+}
+
+// A page of its own (an index page, a page another changed page sends its
+// form or links to, a page pictured already) needs a wide and a narrow
+// picture of all of itself; a style sheet a picture of any page; a part
+// of a page (a template, an include) none of its own.
+func TestPicturesOfEachChangedPage(t *testing.T) {
+	withBrowser(t, true)
+	root := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(root, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(body), 0o644)
+		return p
+	}
+	index := write("index.php", `<?php include 'header.php'; ?><form action="book.php" method="post"><button>Book</button></form><a href="/admin.php?x=1">Admin</a>`)
+	book := write("book.php", `<?php include 'header.php'; ?><main><p>Booked</p></main>`)
+	admin := write("admin.php", `<table><tr><td>Time</td></tr></table>`)
+	header := write("header.php", `<!doctype html><html><head><link rel="stylesheet" href="style.css"></head>`)
+	part := write("views/card.php", `<div class="card"></div>`)
+	css := write("style.css", "body{margin:0}\n")
+	env := &Env{Root: root, State: NewState()}
+	s := env.State
+	for _, p := range []string{index, book, admin, header, part, css} {
+		markFile(env, p, nil, fileHead(p), true)
+	}
+	of := func(page string) []string {
+		return []string{ShotWideName + " of " + page, ShotNarrowName + " of " + page}
+	}
+	want := slices.Concat(of("admin.php"), of("book.php"), of("index.php"), []string{ShotWideName, ShotNarrowName})
+	if got := s.ShotsMissing(); !slices.Equal(got, want) {
+		t.Fatalf("missing:\n%q\nwant\n%q", got, want)
+	}
+	shoot := func(address string, w int, more Pic) {
+		more.Address, more.Place, more.W, more.H = address, pagePlace(root, address), w, 800
+		s.AddPicture(more)
+		s.ReviewPictures("", reviewed)
+	}
+	shoot("http://localhost:8000/", 1280, Pic{Full: true})
+	shoot("http://localhost:8000/index.php", 390, Pic{Full: true})
+	shoot("http://localhost:8000/book.php", 1280, Pic{Full: true, State: `after click on button "Book"`})
+	shoot("http://localhost:8000/book.php", 390, Pic{PageH: 2000}) // only the top of it
+	shoot("http://localhost:8000/admin.php?x=1", 390, Pic{Full: true, Covered: "nav#menu (58% of the view)"})
+	want = slices.Concat(of("admin.php"), []string{ShotNarrowName + " of book.php"})
+	if got := s.ShotsMissing(); !slices.Equal(got, want) {
+		t.Fatalf("after the pictures:\n%q\nwant\n%q", got, want)
+	}
+	shoot("http://localhost:8000/book.php", 390, Pic{Full: true})
+	shoot("http://localhost:8000/admin.php", 1280, Pic{Full: true})
+	shoot("http://localhost:8000/admin", 390, Pic{Full: true})
+	if got := s.ShotsMissing(); len(got) != 0 {
+		t.Fatalf("every page pictured: %q", got)
+	}
+}
+
+// A page's address is that of its file: a file address of it, or a web
+// address whose path ends as the file's does.
+func TestShowsFile(t *testing.T) {
+	root := t.TempDir()
+	at := func(rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
+	for _, c := range []struct {
+		address, file string
+		want          bool
+	}{
+		{"http://localhost:8000/", "index.php", true},
+		{"http://127.0.0.1:8000/index.html", "index.html", true},
+		{"http://localhost:8000/?page=2", "public/index.php", true},
+		{"http://localhost:8000/admin.php?x=1#top", "admin.php", true},
+		{"http://localhost:8000/admin", "admin.php", true},
+		{"http://localhost:8000/admin", "admin/index.html", true},
+		{"http://localhost:8000/admin/", "admin/index.html", true},
+		{"http://localhost:8000/admin/", "admin.php", false},
+		{"http://localhost:8000/book.php", "admin.php", false},
+		{"http://localhost:8000/sub/page.html", "page.html", false},
+		{"http://localhost:8000/", "about.html", false},
+		{fileAddress(at("web/index.html")), "web/index.html", true},
+		{fileAddress(at("web/index.html")), "index.html", false},
+		{"", "index.html", false},
+	} {
+		if got := showsFile(c.address, at(c.file)); got != c.want {
+			t.Errorf("%s shows %s: %v, want %v", c.address, c.file, got, c.want)
+		}
+	}
+}
+
+// A picture says what it is of: the page, its size, all of it or its top,
+// after what, and what covers it.
+func TestPictureLine(t *testing.T) {
+	for _, c := range []struct {
+		p    Pic
+		want string
+	}{
+		{Pic{N: 3, Place: "/index.php", W: 1280, H: 800, Full: true}, "#3 /index.php 1280×800, full page, as loaded"},
+		{Pic{N: 4, Place: "/", W: 390, H: 844, PageH: 2400, State: `after click on button "Send"`}, `#4 / 390×844, top 844 of 2400 px, after click on button "Send"`},
+		{Pic{N: 5, Place: "/", W: 390, H: 844, Full: true, Covered: "nav#menu (58% of the view)"}, "#5 / 390×844, full page, as loaded, covered by nav#menu (58% of the view)"},
+		{Pic{N: 6, Place: "index.html", W: 1280, H: 800}, "#6 index.html 1280×800, top of the page, as loaded"},
+		{Pic{N: 7, Place: `window "Snake"`, W: 800, H: 600, Window: true}, `#7 window "Snake" 800×600`},
+	} {
+		if got := c.p.Line(); got != c.want {
+			t.Errorf("got %q, want %q", got, c.want)
+		}
+	}
+}

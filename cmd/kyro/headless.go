@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
@@ -172,6 +173,9 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		if g := goalJSON(a.State().GoalSnapshot()); g != nil {
 			out["goal"] = g
 		}
+		if pics := picturesJSON(a.State()); len(pics) > 0 {
+			out["pictures"] = pics
+		}
 		ans.into(out)
 		b, _ := json.MarshalIndent(out, "", "  ")
 		fmt.Println(string(b))
@@ -187,6 +191,14 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 	}
 	if err != nil {
 		return err
+	}
+	if pics := a.State().Pictures(time.Time{}); len(pics) > 0 {
+		// The pictures as they were taken, which the reply's claims of
+		// pictures go by.
+		fmt.Fprintln(os.Stderr, "  · Pictures:")
+		for _, p := range pics {
+			fmt.Fprintln(os.Stderr, "      "+pictureLine(a.State(), p))
+		}
 	}
 	ended := ans.end(end())
 	switch {
@@ -204,6 +216,47 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		fmt.Fprintln(os.Stderr, "  · Not verified: the reply says why")
 	}
 	return ended
+}
+
+// picturesJSON is every picture the run took, as the result lists it: the
+// page, its size, all of it or not, after what, and whether it counts.
+func picturesJSON(st *tools.State) []map[string]any {
+	var out []map[string]any
+	last := st.LastChange()
+	for _, p := range st.Pictures(time.Time{}) {
+		m := map[string]any{"n": p.N, "of": p.Place, "width": p.W, "height": p.H, "full_page": p.Full, "reviewed": p.Reviewed,
+			"after_last_change": !p.At.Before(last)}
+		if p.Address != "" {
+			m["url"] = p.Address
+		}
+		if p.State != "" {
+			m["state"] = p.State
+		}
+		if p.Covered != "" {
+			m["covered_by"] = p.Covered
+		}
+		if p.NoProof != "" {
+			m["no_proof"] = p.NoProof
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// pictureLine is a picture as the end of a run lists it, with whether it
+// counts.
+func pictureLine(st *tools.State, p tools.Pic) string {
+	line := p.Line()
+	switch {
+	case p.NoProof != "":
+		line += " (no proof: " + p.NoProof + ")"
+	case !p.Reviewed:
+		line += " (not reviewed)"
+	}
+	if p.At.Before(st.LastChange()) {
+		line += " (before the last change)"
+	}
+	return line
 }
 
 // runEnd is how a finished one-task run ends, the same for text, json and

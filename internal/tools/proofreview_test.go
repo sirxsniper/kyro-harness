@@ -46,8 +46,8 @@ func TestChangeAtItsOwnTime(t *testing.T) {
 	withBrowser(t, true)
 	s := NewState()
 	before := time.Now()
-	s.RecordShot("wide", 1280, true)
-	s.RecordShot("narrow", 390, true)
+	seen(s, "wide", 1280)
+	seen(s, "narrow", 390)
 	s.MarkChangeAt("/p/web/index.html", Delta{Made: true, Sized: true, Added: 3, Screen: ScreenPage}, before)
 	if len(s.ShotsMissing()) != 0 {
 		t.Fatalf("the shots after the change count: %v", s.ShotsMissing())

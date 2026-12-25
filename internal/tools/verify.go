@@ -466,8 +466,10 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	screen := env.State.UIChanged() // before the proof forgets the screens it proved
 	ok, needShot := env.State.RecordChecks(true, tree, passedLine(passed))
 	switch {
+	case needShot && len(env.State.ShotsMissing()) > 0:
+		out.WriteString("\nAll checks passed, but a changed file draws a screen: take a screenshot of it to finish verifying. " + env.State.PicturesOwed() + ".")
 	case needShot:
-		out.WriteString("\nAll checks passed, but a changed file draws a screen: take a screenshot of it to finish verifying. Still to take after your last change: " + strings.Join(env.State.ShotsMissing(), " and ") + ".")
+		out.WriteString("\nAll checks passed, and the changed screen is pictured. " + env.State.PicturesOwed() + ": that finishes verifying.")
 	case ok:
 		out.WriteString("\nAll checks passed.")
 	}

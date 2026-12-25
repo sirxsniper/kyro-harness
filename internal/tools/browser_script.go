@@ -346,5 +346,34 @@ K.scroll = (to, id) => {
   box.scrollTo({top: to === 'top' ? 0 : to === 'bottom' ? box.scrollHeight : was + (to === 'up' ? -1 : 1) * view * .8, behavior: 'instant'});
   return {...at(), ok: Math.abs(box.scrollTop - was) >= 1, top: Math.round(box.scrollTop), height: Math.round(box.scrollHeight), view: Math.round(view)};
 };
+// view is the page's height and what covers what is in view: a layer
+// fixed over the page (an open menu, a dialog, a banner) with the page
+// under it, over three tenths of the view or more. A fixed layer with
+// nothing under it is the page itself (an app, a game).
+K.view = () => {
+  const root = document.scrollingElement || document.documentElement, W = innerWidth, H = innerHeight;
+  const res = {...at(), height: Math.round(Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0)), view: H, across: W};
+  const layer = el => {
+    let found = null;
+    for (let n = el; n && n.nodeType === 1 && n !== document.body && n !== document.documentElement; n = n.parentElement || (n.getRootNode().host || null)) {
+      const s = styleOf(n);
+      if (s && s.position === 'fixed' && !(+s.zIndex < 0) || tag(n) === 'dialog' && n.open || attr(n, 'aria-modal') === 'true') found = n;
+    }
+    return found;
+  };
+  const hits = new Map();
+  for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) {
+    const x = W * (i + .5) / 6, y = H * (j + .5) / 6, top = deepAt(document, x, y), l = top && layer(top);
+    if (l && document.elementsFromPoint(x, y).some(e => !l.contains(e) && !e.contains(l))) hits.set(l, (hits.get(l) || 0) + 1);
+  }
+  let over = null, most = 0;
+  for (const [l, n] of hits) if (n > most) { over = l; most = n; }
+  if (over && most >= 11) {
+    const cls = over.classList && over.classList.length ? '.' + over.classList[0] : '';
+    res.over = tag(over) + (over.id ? '#' + plain(over.id) : plain(cls));
+    res.share = Math.round(most * 100 / 36);
+  }
+  return res;
+};
 return K;
 }`

@@ -32,10 +32,14 @@ func TestBuilderWakeAfterScreenshotSaysVerified(t *testing.T) {
 		if r.IsError {
 			t.Fatalf("verify: %s", r.Content)
 		}
-		needShot := strings.Contains(r.Content, "take a screenshot")
-		b.state.RecordShot("screenshot of index.html at 1280×800", 1280, true)
-		if got := b.state.RecordShot("screenshot of index.html at 390×844", 390, true); got != needShot {
-			t.Fatalf("%s: the screenshot completes the verify: %v, a screenshot was asked for: %v", phase, got, needShot)
+		if !strings.Contains(r.Content, "take a screenshot") {
+			t.Fatalf("%s: a changed page needs its screenshots: %s", phase, r.Content)
+		}
+		for _, w := range []int{1280, 390} {
+			b.state.AddPicture(tools.Pic{Place: "index.html", W: w, H: 800, Own: true, Owner: b.env.Owner})
+		}
+		if b.state.ReviewPictures(b.env.Owner, "1280: seen: the title; wrong: none; missing: none\n390: seen: the title; wrong: none; missing: none"); b.state.Unverified() {
+			t.Fatalf("%s: the screenshots, reviewed, complete the verify", phase)
 		}
 		if a.state.Unverified() {
 			t.Fatalf("%s: checks and screenshot both passed after the change", phase)
@@ -75,7 +79,7 @@ func TestBuilderWakeAsksForTheMissingScreenshot(t *testing.T) {
 			t.Fatalf("%s: only the screenshot is due", phase)
 		}
 		got := a.wakePrompt(builderItem(start))
-		if !strings.Contains(got, "take a wide one (1280×800) and a narrow one (390×844) (screenshot tool, or browser with viewport), which completes the verify; do not run verify again.") {
+		if !strings.Contains(got, "take a wide one (1280×800) of index.html and a narrow one (390×844) of index.html (all of the page: screenshot tool, or browser screenshot with full), which completes the verify; do not run verify again.") {
 			t.Fatalf("%s: no screenshot asked for: %q", phase, got)
 		}
 		if strings.Contains(got, "It changed files") || strings.Contains(got, "run the verify tool yourself") || strings.Contains(got, "advance without running verify") {

@@ -518,7 +518,8 @@ func TestShotAskedAgainAfterFix(t *testing.T) {
 		call("run_shell_command", map[string]string{"command": "cp pics/wide.png s1.png && cp pics/phone.png s2.png"}),
 		call("read_file", map[string]string{"file_path": "s1.png"}),
 		call("read_file", map[string]string{"file_path": "s2.png"}),
-		call("write_file", map[string]string{"file_path": "index.html", "content": page + "<p>Closed on Sundays.</p>\n<p>Call us.</p>\n<footer>Shop</footer>\n"}),
+		"1280: seen: the name; wrong: the headline is cut off; missing: none\n390: seen: the name; wrong: none; missing: none\n" +
+			call("write_file", map[string]string{"file_path": "index.html", "content": page + "<p>Closed on Sundays.</p>\n<p>Call us.</p>\n<footer>Shop</footer>\n"}),
 		"Fixed the cut-off headline.",
 		"Not verified: no time left.",
 		// the next turn
@@ -546,8 +547,8 @@ func TestShotAskedAgainAfterFix(t *testing.T) {
 			got = fmt.Sprint(m.Content)
 		}
 	}
-	if !strings.Contains(got, "Verified") {
-		t.Fatalf("the two pictures after the checks verified it: %s", got)
+	if !strings.Contains(got, "That is every picture needed after your last change") || strings.Contains(got, "Still to take") {
+		t.Fatalf("the two pictures after the checks are all it needs: %s", got)
 	}
 	// A reply that took no picture and says nothing of why is asked once
 	// more, then to say the work is not verified.
@@ -556,10 +557,10 @@ func TestShotAskedAgainAfterFix(t *testing.T) {
 	if len(seen) != 13 || len(notes) != 4 {
 		t.Fatalf("no picture taken: asked again, then told to say so: %d calls, %d asks", len(seen), len(notes))
 	}
-	if again := notes[3]; !strings.HasPrefix(again, "[Kyro] A file you changed draws a screen, and the pictures asked for are still missing: "+tools.ShotWideName+" and "+tools.ShotNarrowName) || !strings.Contains(again, "or end your reply with \"Not verified:\" and why") {
+	if again := notes[3]; !strings.HasPrefix(again, "[Kyro] A file you changed draws a screen, and the pictures asked for are still missing: "+tools.ShotWideName+" of index.html and "+tools.ShotNarrowName+" of index.html") || !strings.Contains(again, "or end your reply with \"Not verified:\" and why") {
 		t.Fatalf("the second ask: %s", again)
 	}
-	if last := lastText(seen[12]); !strings.HasPrefix(last, "[Kyro] Your reply ends the turn, but the work is not proven: its checks passed, but "+tools.ShotWideName+" and "+tools.ShotNarrowName+" of the changed screen are still to take.") {
+	if last := lastText(seen[12]); !strings.HasPrefix(last, "[Kyro] Your reply ends the turn, but the work is not proven: its checks passed, but "+tools.ShotWideName+" of index.html and "+tools.ShotNarrowName+" of index.html of the changed screen are still to take.") {
 		t.Fatalf("the reply is asked to say it is not verified: %s", last)
 	}
 }

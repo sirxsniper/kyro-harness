@@ -119,10 +119,10 @@ func TestDoneGateNeedsScreenshotForUI(t *testing.T) {
 	if !strings.Contains(r.Content, "screenshot") || !env.State.Unverified() {
 		t.Fatalf("UI change needs a screenshot: %+v", r)
 	}
-	if env.State.RecordShot("wide shot", 1280, true) || !env.State.Unverified() {
+	if seen(env.State, "wide shot", 1280) || !env.State.Unverified() {
 		t.Fatal("a page needs a narrow shot too")
 	}
-	if !env.State.RecordShot("narrow shot", 390, true) || env.State.Unverified() {
+	if !seen(env.State, "narrow shot", 390) || env.State.Unverified() {
 		t.Fatal("a wide and a narrow screenshot after passing checks must complete verification")
 	}
 }
@@ -342,11 +342,11 @@ func TestEvidenceIsTheLatestProofOfEachKind(t *testing.T) {
 	s.RecordChecks(true, "t1", "go vet ./..., go test ./... passed")
 	s.MarkChanged("a.go")
 	s.RecordChecks(true, "t2", "go vet ./..., go test ./... passed")
-	s.RecordShot("screenshot at 1280", 1280, true)
-	s.RecordShot("screenshot at 390", 390, true)
+	seen(s, "shots/wide.png", 1280)
+	seen(s, "shots/narrow.png", 390)
 	s.MarkVerified("t3", "3 checks passed (go vet and 2 more)")
 	s.RecordChecks(true, "t3", "go test ./... passed")
-	want := []string{"go test ./... passed", "screenshot at 1280", "screenshot at 390"}
+	want := []string{"go test ./... passed", "#1 shots/wide.png 1280×800", "#2 shots/narrow.png 390×800"}
 	if strings.Join(s.Evidence, " | ") != strings.Join(want, " | ") {
 		t.Errorf("Evidence = %q, want %q", s.Evidence, want)
 	}

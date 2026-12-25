@@ -150,7 +150,10 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	}
 	s.Todos = list
 	s.todosAt = now
-	shots := s.shotsMissing()
+	shots, review := s.shotsMissing(), ""
+	if _, rv := s.open(true); len(rv) > 0 && !s.trivial() {
+		review = pictureNumbers(rv)
+	}
 	s.mu.Unlock()
 	done := 0
 	var b strings.Builder
@@ -172,7 +175,7 @@ func (TodoWrite) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	content := fmt.Sprintf("Task list saved (%d of %d done).\n%s", done, len(list), b.String())
 	display := fmt.Sprintf("%d of %d done", done, len(list))
 	if len(held) > 0 {
-		content += "\n" + heldNote(held, shots)
+		content += "\n" + heldNote(held, shots, review)
 		display += fmt.Sprintf(" · %d held for proof", len(held))
 	}
 	return Result{Content: content, Display: display}
@@ -221,8 +224,9 @@ func (s *State) listedLocked() time.Time {
 }
 
 // heldNote tells the model which items Kyro kept in progress, and why:
-// files changed since each started and nothing proved them.
-func heldNote(items []string, shots []string) string {
+// files changed since each started and nothing proved them. review names
+// the pictures taken whose list is still to write ("" none).
+func heldNote(items []string, shots []string, review string) string {
 	quoted := make([]string, len(items))
 	for i, it := range items {
 		quoted[i] = fmt.Sprintf("%q", it)
@@ -230,6 +234,9 @@ func heldNote(items []string, shots []string) string {
 	what := "run verify with checks that run what you built"
 	if len(shots) > 0 {
 		what += ", take " + strings.Join(shots, " and ") + " (screenshot tool)"
+	}
+	if review != "" {
+		what += ", write seen:, wrong: and missing: for the pictures " + review
 	}
 	return "Not ticked: " + strings.Join(quoted, ", ") + ". Files changed since it started, and nothing has proved them since: " + what + ", then mark it completed. If it cannot be proven here, leave it in progress and end your reply with \"Not verified:\" and why."
 }
@@ -566,7 +573,7 @@ const shotNeeded = "the checks passed, but a changed file draws a screen: take i
 
 // shotGate is shotNeeded with the pictures still to take.
 func shotGate(s *State) string {
-	return shotNeeded + ". Still to take after your last change: " + strings.Join(s.ShotsMissing(), " and ")
+	return shotNeeded + ". " + s.PicturesOwed()
 }
 
 // workingAgents names the agents the workflow must wait for before it moves

@@ -82,7 +82,8 @@ type Event struct {
 	NoChecks     bool // the project has no checks Kyro can run: not checked, not failing
 	ChecksFailed bool // the checks failed on the files as they are now
 	Evidence     []string
-	Unpictured   []string          // the pictures a changed screen still needs (tools.ShotsMissing)
+	Unpictured   []string          // the pictures a changed screen still needs (tools.ShotsMissing), and the reviews of those taken
+	Pictures     []string          // the pictures the turn took, as tools.Pic.Line gives them, with whether each counts
 	Changed      []snapshot.Change // the files this turn changed, by any means (nil when unknown)
 	// Background is the item an EvBackground event is about.
 	Background *BackgroundItem

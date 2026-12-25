@@ -52,17 +52,21 @@ func TestReadOwnPictureCountsAsShot(t *testing.T) {
 	}
 	writePNG(t, filepath.Join(env.Root, "desktop.png"), 1280, 800)
 	writePNG(t, filepath.Join(env.Root, "phone.png"), 780, 1688) // 390 wide, twice over
-	if r := run(t, env, ReadFile{}, map[string]any{"file_path": "desktop.png"}); !strings.Contains(r.Content, "counts as a screenshot") || !strings.Contains(r.Content, ShotNarrowName) {
+	if r := run(t, env, ReadFile{}, map[string]any{"file_path": "desktop.png"}); !strings.Contains(r.Content, "counts as screenshot #") || !strings.Contains(r.Content, "write for it seen:") {
 		t.Fatalf("a wide picture: %s", r.Content)
 	}
-	if r := run(t, env, ReadFile{}, map[string]any{"file_path": "phone.png"}); !strings.Contains(r.Content, "Verified") || env.State.Unverified() {
-		t.Fatalf("a phone's picture completes it: %s", r.Content)
+	if env.State.ReviewPictures("", reviewed); !slices.Contains(env.State.ShotsMissing(), ShotNarrowName+" of index.html") {
+		t.Fatalf("a wide picture, reviewed: %v", env.State.ShotsMissing())
+	}
+	run(t, env, ReadFile{}, map[string]any{"file_path": "phone.png"})
+	if env.State.ReviewPictures("", reviewed); env.State.Unverified() {
+		t.Fatal("a phone's picture, reviewed, completes it")
 	}
 	// One taken before the last change is not of the files as they are.
 	run(t, env, WriteFile{}, map[string]any{"file_path": "index.html", "content": "<h1>y</h1>\n<p>c</p>\n<p>d</p>\n"})
 	old := time.Now().Add(-time.Hour)
 	os.Chtimes(filepath.Join(env.Root, "desktop.png"), old, old)
-	if r := run(t, env, ReadFile{}, map[string]any{"file_path": "desktop.png"}); strings.Contains(r.Content, "counts as a screenshot") {
+	if r := run(t, env, ReadFile{}, map[string]any{"file_path": "desktop.png"}); strings.Contains(r.Content, "counts as screenshot") {
 		t.Fatalf("an old picture: %s", r.Content)
 	}
 }
@@ -87,7 +91,7 @@ func TestShotWithScriptErrorsIsNotProof(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	run(t, env, WriteFile{}, map[string]any{"file_path": "index.html", "content": "<h1>x</h1>\n<p>a</p>\n<p>b</p>\n"})
+	run(t, env, WriteFile{}, map[string]any{"file_path": "style.css", "content": "h1 { color: red }\np { margin: 0 }\nb { color: blue }\n"})
 	run(t, env, Verify{}, nil)
 	r := run(t, env, Screenshot{}, map[string]any{"url": srv.URL + "/broken"})
 	if r.IsError || !strings.Contains(r.Content, "does not count as proof: the page logged 1 script error") || !slices.Contains(env.State.ShotsMissing(), ShotWideName) {
@@ -106,16 +110,20 @@ func TestShotWithScriptErrorsIsNotProof(t *testing.T) {
 	if r := run(t, env, Screenshot{}, map[string]any{"url": fileAddress(filepath.Join(env.Root, "nope.html"))}); !r.IsError || !strings.Contains(r.Content, "there is no file") {
 		t.Fatalf("a file that is not there: %s", r.Content)
 	}
+	before := time.Now()
 	r = run(t, env, Screenshot{}, map[string]any{"url": srv.URL + "/ok"})
-	if r.IsError || strings.Contains(r.Content, "does not count") || !strings.Contains(r.Content, "Still to take after your last change: "+ShotNarrowName) {
+	if r.IsError || strings.Contains(r.Content, "does not count") || !strings.Contains(env.State.PictureStanding("", before), "Still to take after your last change: "+ShotNarrowName) {
 		t.Fatalf("a page that works, wide: %s", r.Content)
 	}
-	if !strings.Contains(r.Content, "List what the request asks to see here") {
+	if !strings.Contains(r.Content, "write for it seen:, wrong: and missing: (what the request asks to see here") {
 		t.Fatalf("the picture is held against the request: %s", r.Content)
 	}
 	r = run(t, env, Screenshot{}, map[string]any{"url": srv.URL + "/ok", "width": 390, "height": 844})
-	if r.IsError || !strings.Contains(r.Content, "Verified") || env.State.Unverified() {
-		t.Fatalf("and narrow: %s", r.Content)
+	if r.IsError || !env.State.Unverified() {
+		t.Fatalf("and narrow, not looked at yet: %s", r.Content)
+	}
+	if env.State.ReviewPictures("", reviewed+"\n"+reviewed); env.State.Unverified() {
+		t.Fatal("both pictures, reviewed, verify it")
 	}
 }
 
@@ -125,7 +133,7 @@ func TestShotWithScriptErrorsIsNotProof(t *testing.T) {
 func TestBrowserViewportShots(t *testing.T) {
 	u := newBrowserUser(t, nil)
 	u.env.Checks = []string{"true"}
-	run(t, u.env, WriteFile{}, map[string]any{"file_path": "index.html", "content": "<h1>x</h1>\n<p>a</p>\n<p>b</p>\n"})
+	run(t, u.env, WriteFile{}, map[string]any{"file_path": "style.css", "content": "h1 { color: red }\np { margin: 0 }\nb { color: blue }\n"})
 	run(t, u.env, Verify{}, nil)
 	page := serve(t, "", `<!doctype html><meta name="viewport" content="width=device-width"><p id="w"></p>
 <script>function show() { document.getElementById("w").textContent = "wide " + innerWidth }
@@ -136,13 +144,20 @@ show(); addEventListener("resize", show); addEventListener("keydown", function (
 	u.do("open", list("url", page), "wide 1280")
 	u.do("viewport", list("mobile", true), "390×844, as a phone")
 	u.do("read", nil, "wide 390")
-	u.do("screenshot", nil, "390×844", "Still to take after your last change: "+ShotWideName)
+	before := time.Now()
+	u.do("screenshot", nil, "390×844", "write for it seen:")
+	if got := u.env.State.PictureStanding("", before); !strings.Contains(got, "Still to take after your last change: "+ShotWideName) {
+		t.Fatalf("after the narrow one: %q", got)
+	}
 	u.do("press", list("text", "ArrowRight", "hold_ms", 300), "Held ArrowRight for 300 ms", `"down ArrowRight"`)
 	u.do("wait", list("ms", 200), "Waited 200 ms.")
 	u.do("viewport", list("width", 1280, "height", 800), "1280×800")
-	u.do("screenshot", nil, "Verified")
-	if u.env.State.Unverified() {
-		t.Fatal("a narrow and a wide shot after the checks verify the page")
+	u.do("screenshot", nil, "Screenshot #3 of what is in view")
+	if u.env.State.ReviewPictures("", reviewed+"\n"+reviewed); u.env.State.Unverified() {
+		t.Fatal("a narrow and a wide shot after the checks, reviewed, verify the page")
+	}
+	if got := u.env.State.Pictures(before); len(got) != 2 || got[1].State != "after press ArrowRight" || !got[1].Full {
+		t.Fatalf("the pictures say what they show: %+v", got)
 	}
 }
 
