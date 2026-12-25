@@ -302,6 +302,10 @@ type Agent struct {
 	// the user, so a call that does more than look waits for their
 	// approval (prepTool).
 	askFirst bool
+	// sharesState: a subagent that works on the main agent's own record of
+	// changes (a builder, a custom agent that edits), so its changes are the
+	// main agent's work: it is held to their proof before it reports.
+	sharesState bool
 
 	subMu                    sync.Mutex
 	subRunning               int                    // helpers holding a place (takeSlot)
@@ -1844,10 +1848,14 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			// answered, not met with the same failure. With no checks to
 			// run, the model proves the change itself; a reply that says
 			// it is not verified, after one ask, ends the turn.
-			gated := a.sub == "" && !readOnly && ctx.Err() == nil
-			busy := gated && len(a.bg.RunningAgents()) > 0
+			// A builder (or an agent that edits the main agent's files) is
+			// held to the same before its report goes back: it starts no
+			// agents, and its own run is no reason to wait.
+			gated := (a.sub == "" || a.sharesState) && !readOnly && ctx.Err() == nil
+			busy := gated && a.sub == "" && len(a.bg.RunningAgents()) > 0
 			settled := gated && !busy
 			switch {
+			case a.sub != "":
 			case busy && a.owedFrom.IsZero():
 				// Nothing is checked while an agent works: the turn that
 				// ends with none at work checks this one's changes, and the
@@ -3413,6 +3421,7 @@ func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 	child := &Agent{
 		cfg: cfg, ui: ui, reg: a.reg, state: state, subTools: custom.Tools, role: prompt, rolePending: pending,
 		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, unasked: a.unasked, week: a.box(), dec: a.dec,
+		sharesState: state == a.state,
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, Browser: a.env.Browser, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
 		Warm: a.env.Warm, Code: a.env.Code, Symbols: a.env.Symbols, MayRead: a.fileReads, Diagnose: a.env.Diagnose, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets, Remote: a.env.Remote,
@@ -3484,7 +3493,10 @@ func (a *Agent) report(ctx context.Context, task string) (string, error) {
 		b.WriteString("\n# Your task\n" + task)
 		in.Prompt = b.String()
 	}
-	err := a.turn(ctx, in, true)
+	// A subagent that changes the main agent's files proves its work before
+	// it reports, as the main agent does before it finishes; the others
+	// change nothing of the project's.
+	err := a.turn(ctx, in, !a.sharesState)
 	left := a.endNotes()
 	if err != nil {
 		return "", err
