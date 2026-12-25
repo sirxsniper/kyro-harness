@@ -203,9 +203,13 @@ var (
 )
 
 // codeOnly is what code does that only the user can allow (see readCode):
-// keys pressed or clicks on the desktop, and changes to a user account.
+// a program started as an administrator, keys pressed or clicks on the
+// desktop, and changes to a user account.
 func codeOnly(t codeText) []userOnly {
 	var out []userOnly
+	if line, ok := elevated(t); ok {
+		out = append(out, runAs{what: quotedCmd(line, "a program"), who: "an administrator"}.only()...)
+	}
 	if what, ok := desktopCode(t); ok {
 		out = append(out, desktopOnly(what)...)
 	}

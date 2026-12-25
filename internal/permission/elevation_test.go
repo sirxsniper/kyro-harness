@@ -143,3 +143,41 @@ func TestWMIProcessesAreJudgedAsTheirCommand(t *testing.T) {
 		}
 	}
 }
+
+// Code that starts a program as an administrator, through ShellExecute
+// with the runas verb (Shell.Application's or Windows') or a .NET
+// ProcessStartInfo whose Verb is runas, asks as a run as another user does,
+// with the program when it is written out; that program is judged too.
+func TestShellExecuteRunAsRunsAsAnAdministrator(t *testing.T) {
+	onHost(t, "windows")
+	check := projectWith(t, map[string]string{
+		"up.vbs":  "Set sh = CreateObject(\"Shell.Application\")\r\nsh.ShellExecute \"cmd.exe\", \"/c net user bob x\", \"\", \"runas\", 1\r\n",
+		"up.py":   "import ctypes, sys\nctypes.windll.shell32.ShellExecuteW(None, 'runas', sys.executable, ' '.join(sys.argv), None, 1)\n",
+		"up.js":   "const winax = require('winax');\nnew winax.Object('Shell.Application').ShellExecute('cmd.exe', '/c whoami', '', 'runas', 1);\n",
+		"up.ps1":  "$psi = New-Object System.Diagnostics.ProcessStartInfo\r\n$psi.FileName = 'powershell.exe'\r\n$psi.Arguments = '-File setup.ps1'\r\n$psi.Verb = 'runas'\r\n[System.Diagnostics.Process]::Start($psi)\r\n",
+		"open.py": "import ctypes\n# ShellExecuteW(None, 'runas', ...) would ask for rights; this opens the page only\nctypes.windll.shell32.ShellExecuteW(None, 'open', 'https://example.com', None, None, 1)\n",
+		"doc.py":  "def elevate():\n    \"\"\"Use ShellExecute(0, 'runas', 'cmd.exe') when rights are needed.\"\"\"\n    return None\n",
+	})
+	for cmd, ask := range map[string]string{
+		`powershell -c "(New-Object -ComObject Shell.Application).ShellExecute('cmd.exe', '/c whoami', '', 'runas')"`:                              `Run "cmd.exe /c whoami" as an administrator?`,
+		`powershell -c "$psi = New-Object System.Diagnostics.ProcessStartInfo 'cmd.exe'; $psi.Verb = 'runas'; [Diagnostics.Process]::Start($psi)"`: `Run "cmd.exe" as an administrator?`,
+		`cscript //nologo up.vbs`: `Run "cmd.exe /c net user bob x" as an administrator?`,
+		`python up.py`:            `Run a program as an administrator?`,
+		`node up.js`:              `Run "cmd.exe /c whoami" as an administrator?`,
+		`powershell -File up.ps1`: `Run "powershell.exe -File setup.ps1" as an administrator?`,
+		`python -c "import ctypes; ctypes.windll.shell32.ShellExecuteW(None, 'runas', 'cmd.exe', '/c whoami', None, 1)"`: `Run "cmd.exe /c whoami" as an administrator?`,
+	} {
+		for _, m := range modes {
+			if v := check(m).Shell(cmd); v.Decision != AskUser || v.Category != CatRunAs || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+	ps := check(Full)
+	ps.PowerShell = true
+	if v := ps.Shell(`$sh = New-Object -ComObject Shell.Application; $sh.ShellExecute('notepad.exe', '', '', 'runas')`); v.Decision != AskUser || v.Ask != `Run "notepad.exe" as an administrator?` {
+		t.Errorf("in PowerShell: %+v", v)
+	}
+	judgedAsBefore(t, check, false, `python open.py`, `python doc.py`,
+		`powershell -c "(New-Object -ComObject Shell.Application).ShellExecute('notepad.exe')"`)
+}
