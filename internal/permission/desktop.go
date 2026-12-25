@@ -212,11 +212,12 @@ var pyInput = set("pyautogui", "pynput", "keyboard", "mouse", "autopy", "pydirec
 // "applescript" or "" for another) does that only the user can allow: keys
 // pressed or clicks on the desktop, and changes to a user account.
 func codeOnly(code, lang string) []userOnly {
+	t := readCode(code, lang)
 	var out []userOnly
-	if what, ok := desktopCode(code, lang); ok {
+	if what, ok := desktopCode(t); ok {
 		out = append(out, desktopOnly(what)...)
 	}
-	if act, ok := codeAccount(readCode(code, lang)); ok {
+	if act, ok := codeAccount(t); ok {
 		out = append(out, accountOnly(act)...)
 	}
 	return out
@@ -224,26 +225,21 @@ func codeOnly(code, lang string) []userOnly {
 
 // desktopCode reports code that presses keys or clicks on the desktop, and
 // how, in words.
-func desktopCode(code, lang string) (string, bool) {
-	if lang == "ahk" {
-		if m := reAhkInput.FindStringSubmatch(reAhkComment.ReplaceAllString(code, "")); m != nil {
+func desktopCode(t codeText) (string, bool) {
+	if t.lang == "ahk" {
+		if m := reAhkInput.FindStringSubmatch(reAhkComment.ReplaceAllString(t.raw, "")); m != nil {
 			return "AutoHotkey " + m[1], true
 		}
 	}
+	if t.strict {
+		return programInput(t)
+	}
+	code := t.code
 	if reSendKeys.MatchString(code) {
-		if m := reSendKeysArg.FindStringSubmatch(code); m != nil {
-			return "SendKeys " + m[1] + m[2], true
-		}
-		return "SendKeys", true
+		return sendKeysWhat(t), true
 	}
 	if m := reInputCall.FindStringSubmatch(code); m != nil {
-		switch strings.ToLower(m[1]) {
-		case "keybd_event":
-			return "keybd_event", true
-		case "mouse_event":
-			return "mouse_event", true
-		}
-		return "SendInput", true
+		return inputCallName(m[1]), true
 	}
 	if m := reMsgCall.FindString(code); m != "" {
 		if c := reMsgConst.FindString(code); c != "" {
@@ -262,18 +258,90 @@ func desktopCode(code, lang string) (string, bool) {
 	if reUInput.MatchString(code) {
 		return "uinput", true
 	}
-	if reSysEvents.MatchString(code) {
+	if reSysEvents.MatchString(t.raw) {
 		if m := reSysAction.FindString(code); m != "" {
 			return "System Events " + strings.ToLower(strings.Join(strings.Fields(m), " ")), true
 		}
 	}
-	switch lang {
+	return "", false
+}
+
+// sendKeysWhat names a SendKeys call: with the keys it sends when they are
+// written out where it is called.
+func sendKeysWhat(t codeText) string {
+	if m := t.find(reSendKeysArg); m != nil {
+		return "SendKeys " + t.sub(m, 1) + t.sub(m, 2)
+	}
+	return "SendKeys"
+}
+
+func inputCallName(m string) string {
+	switch strings.ToLower(m) {
+	case "keybd_event":
+		return "keybd_event"
+	case "mouse_event":
+		return "mouse_event"
+	}
+	return "SendInput"
+}
+
+// What a program's code (Python, Node and the like) does on the desktop
+// takes a sure sign, each a call that runs: SendKeys of a WScript.Shell
+// object it makes, Windows' input calls (keybd_event, mouse_event,
+// SendInput, a key or click message) where it declares user32's (ctypes,
+// ffi, DllImport) or imports pywin32's, macOS's CGEventPost, X's XTest,
+// Linux's uinput, and a library that presses keys or clicks. A browser
+// driven in its page (Selenium's and WebDriver's sendKeys), a function or
+// a variable of its own that shares a name, and the words of its strings
+// (help text, an osascript line it holds) are none.
+var (
+	reCOMShell     = regexp.MustCompile(`(?i)\b(?:dispatch(?:ex)?|activexobject|createobject|object)\s*\(\s*\\?["']wscript\.shell\\?["']`)
+	reSendKeysCall = regexp.MustCompile(`(?i)\.\s*sendkeys\s*\(`)
+	reUser32       = regexp.MustCompile(`(?i)\buser32\b`)
+	reUser32Lib    = regexp.MustCompile(`(?i)[(,=]\s*[rbu]?["']user32(?:\.dll)?["']`)
+	rePyWin32      = regexp.MustCompile(`(?m)^[ \t]*(?:import|from)[ \t]+win32(?:api|gui)\b`)
+	reWinInput     = regexp.MustCompile(`(?i)\b(keybd_event|mouse_event|sendinput)\s*\(`)
+	reMsgCallRun   = regexp.MustCompile(`(?i)\b((?:post|send)message[aw]?)\s*\(`)
+	reCGEventCall  = regexp.MustCompile(`\b(CGEvent(?:Post(?:ToPid|ToPSN)?|CreateKeyboardEvent|CreateMouseEvent))\s*\(`)
+	reXTestCall    = regexp.MustCompile(`\bXTestFake(?:Key|Button|Motion|RelativeMotion)Event\s*\(|\bxtest\s*\.\s*fake_input\s*\(`)
+)
+
+// programInput reports a program's code that presses keys or clicks on the
+// desktop, and how, in words.
+func programInput(t codeText) (string, bool) {
+	code := t.code
+	if t.find(reCOMShell) != nil && reSendKeysCall.MatchString(code) {
+		return sendKeysWhat(t), true
+	}
+	if reUser32.MatchString(code) || t.find(reUser32Lib) != nil || t.lang == "py" && rePyWin32.MatchString(code) {
+		if m := reWinInput.FindStringSubmatch(code); m != nil {
+			return inputCallName(m[1]), true
+		}
+		if m := reMsgCallRun.FindStringSubmatch(code); m != nil {
+			if c := reMsgConst.FindString(code); c != "" {
+				return m[1] + " " + strings.ToUpper(c), true
+			}
+			if reMsgNum.MatchString(code) {
+				return m[1], true
+			}
+		}
+	}
+	if m := reCGEventCall.FindStringSubmatch(code); m != nil {
+		return m[1], true
+	}
+	if reXTestCall.MatchString(code) {
+		return "XTest", true
+	}
+	if reUInput.MatchString(code) {
+		return "uinput", true
+	}
+	switch t.lang {
 	case "py":
-		if mod := pyInputModule(code); mod != "" {
+		if mod := pyInputModule(t.raw); mod != "" {
 			return mod, true
 		}
 	case "js":
-		if m := reNodeInput.FindStringSubmatch(code); m != nil {
+		if m := reNodeInput.FindStringSubmatch(t.raw); m != nil {
 			return m[1], true
 		}
 	}

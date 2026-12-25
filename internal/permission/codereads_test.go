@@ -94,3 +94,61 @@ func TestAccountReadsInCodeAreNoChange(t *testing.T) {
 		}
 	}
 }
+
+// Selenium's, Nightwatch's and WebDriver's sendKeys type into a browser's
+// page, not the desktop; a program that makes a WScript.Shell object and
+// calls its SendKeys still presses keys.
+func TestBrowserSendKeysIsNotTheDesktop(t *testing.T) {
+	onHost(t, "windows")
+	check := projectWith(t, map[string]string{
+		"seltest.js": "const { Builder, By, Key } = require('selenium-webdriver');\n(async () => {\n  const driver = await new Builder().forBrowser('chrome').build();\n" +
+			"  await driver.get('http://localhost:3000');\n  await driver.findElement(By.name('q')).sendKeys('kyro', Key.RETURN);\n  await driver.quit();\n})();\n",
+		"nightwatch.js": "module.exports = {\n  'search': function (browser) {\n" +
+			"    browser.url('http://localhost:3000').waitForElementVisible('input').sendKeys('input', ['kyro', browser.Keys.ENTER]).end();\n  }\n};\n",
+		"spec.js": "describe('login', () => {\n  it('signs in', async () => {\n    await browser.get('http://localhost:3000');\n" +
+			"    await element(by.css('#user')).sendKeys('bob');\n    await element(by.css('#ok')).click();\n  });\n});\n",
+		"press.py": "import win32com.client\nshell = win32com.client.Dispatch('WScript.Shell')\nshell.SendKeys('{ENTER}')\n",
+		"press.js": "const winax = require('winax');\nconst shell = new winax.Object('WScript.Shell');\nshell.SendKeys('~');\n",
+	})
+	judgedAsBefore(t, check, false, `node seltest.js`, `node nightwatch.js`, `node spec.js`)
+	for cmd, ask := range map[string]string{
+		`python press.py`: desktopAsk("SendKeys {ENTER}"),
+		`node press.js`:   desktopAsk("SendKeys ~"),
+	} {
+		for _, m := range modes {
+			if v := check(m).Shell(cmd); v.Decision != AskUser || v.Category != CatDesktopInput || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+}
+
+// A program's own function or variable that shares the name of one of
+// Windows' input calls (a terminal library's sendInput, a game's
+// mouse_event) presses nothing; the call declared from user32 still does.
+func TestNamesLikeInputCallsAreNotInput(t *testing.T) {
+	onHost(t, "windows")
+	check := projectWith(t, map[string]string{
+		"term.js": "const { Terminal } = require('xterm-headless');\nconst term = new Terminal();\nfunction sendInput(data) { term.write(data); }\n" +
+			"sendInput('ls\\r');\nterm.onData(d => sendInput(d));\n",
+		"game.py": "import pygame\npygame.init()\nfor mouse_event in pygame.event.get():\n    if mouse_event.type == pygame.MOUSEBUTTONDOWN:\n        print(mouse_event.pos)\n",
+		"hud.py":  "from ctypes import windll\nuser32 = windll.user32\nw = user32.GetSystemMetrics(0)\nmouse_event = None  # the last one the game saw\nprint(w, mouse_event)\n",
+		"tap.py":  "from ctypes import windll\nuser32 = windll.user32\nuser32.keybd_event(0x0D, 0, 0, 0)\n",
+		"tap.js": "const ffi = require('ffi-napi');\nconst user32 = ffi.Library('user32', { keybd_event: ['void', ['uint8', 'uint8', 'uint32', 'pointer']] });\n" +
+			"user32.keybd_event(0x0D, 0, 0, null);\n",
+		"post.py": "import win32api, win32con\nwin32api.PostMessage(hwnd, win32con.WM_KEYDOWN, 0x0D, 0)\n",
+	})
+	judgedAsBefore(t, check, false, `node term.js`, `python game.py`, `python hud.py`, `python -c "mouse_event = 1; print(mouse_event)"`,
+		`node -e "function sendInput(d) { process.stdout.write(d) } sendInput('x')"`)
+	for cmd, ask := range map[string]string{
+		`python tap.py`:  desktopAsk("keybd_event"),
+		`node tap.js`:    desktopAsk("keybd_event"),
+		`python post.py`: desktopAsk("PostMessage WM_KEYDOWN"),
+	} {
+		for _, m := range modes {
+			if v := check(m).Shell(cmd); v.Decision != AskUser || v.Category != CatDesktopInput || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
+		}
+	}
+}
