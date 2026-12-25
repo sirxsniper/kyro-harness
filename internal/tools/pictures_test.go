@@ -35,7 +35,7 @@ func TestPicturesCountOnceReviewed(t *testing.T) {
 	if !s.Unverified() || len(s.ShotsMissing()) != 0 || len(s.ShotsUnreviewed()) != 2 || !s.ShotDue() {
 		t.Fatalf("taken and not reviewed: missing %v, unreviewed %v", s.ShotsMissing(), s.ShotsUnreviewed())
 	}
-	if g := shotGate(s); g != "the checks passed and the changed screen is pictured. Still to write in your reply: seen:, wrong: and missing: for each page and width of #1 and #2, then advance" {
+	if g := shotGate(s); g != "the checks passed and the changed screen is pictured. Still to write in your reply: seen:, wrong: and missing: for each of #1 and #2, then advance" {
 		t.Fatalf("a workflow's gate: %s", g)
 	}
 	missed, _ := s.ReviewPictures("", "Desktop and phone both look clean.")

@@ -20,8 +20,10 @@ import (
 // of its own (an index page, one another changed page links or sends a
 // form to, one pictured already) needs them of itself, at its own address;
 // a style sheet or a script those of the pages, or of any page where no
-// page changed. A picture with something over the page (an open menu, a
-// dialog) shows that state, not the page under it.
+// page changed. A page in a state a click or Enter brought it to (a form's
+// error, its thanks) is a screen of its own: pictured at one width, it
+// needs a picture at the other. A picture with something over the page (an
+// open menu, a dialog) shows that state, not the page under it.
 
 // Pic is one picture of the work: what it shows, and whether it counts.
 type Pic struct {
@@ -34,6 +36,7 @@ type Pic struct {
 	Full    bool   // it shows the whole page: a full-page picture, or a page that fits the view
 	PageH   int    // the page's height, when known
 	State   string // what was done on the page before it ("" nothing: as it loaded)
+	Act     string // the last of that, when it made a screen of its own (screenAct)
 	Covered string // what covers the page in it ("" nothing)
 	// Layout is what Kyro measured of a page pictured at a phone's width
 	// that may not fit it (tight, in the page script).
@@ -45,6 +48,26 @@ type Pic struct {
 	// needed a picture when it was taken.
 	Reviewed bool
 	told     bool // the agent was told it went on without that
+}
+
+// screenAct is act, the last thing done on a page before a picture of it,
+// when it brought the page to a screen of its own: a click on anything but
+// a link (which leads to a page, or a place on this one), a field or a
+// list, or Enter pressed (which sends a form). "" for the rest: typing,
+// other keys, scrolling.
+func screenAct(act string) string {
+	if thing, ok := strings.CutPrefix(act, "click on "); ok {
+		kind, _, _ := strings.Cut(thing, `"`)
+		if kind == "link " || kind == "list " || strings.HasSuffix(kind, "field ") {
+			return ""
+		}
+		return act
+	}
+	switch {
+	case act == "click", strings.HasPrefix(act, "press Enter"), strings.HasPrefix(act, "type ") && strings.HasSuffix(act, " and press Enter"):
+		return act
+	}
+	return ""
 }
 
 // part reports whether the picture is known to show only the top of a page
@@ -105,11 +128,11 @@ func (s *State) AddPicture(p Pic) Pic {
 	defer s.mu.Unlock()
 	s.picN++
 	p.N, p.At = s.picN, s.now()
-	if p.NoProof == "" {
-		p.Reviewed = !slices.ContainsFunc(s.needs(false), func(n shotNeed) bool { return fits(&p, n) && !s.met(n) })
-	}
 	if s.pics = append(s.pics, &p); len(s.pics) > pictureKeep {
 		s.pics = s.pics[len(s.pics)-pictureKeep:]
+	}
+	if p.NoProof == "" { // with it: a page's state it shows needs it
+		p.Reviewed = !slices.ContainsFunc(s.needs(false), func(n shotNeed) bool { return fits(&p, n) && !s.met(n) })
 	}
 	if p.Reviewed && p.NoProof == "" {
 		s.counted(&p)
@@ -186,13 +209,17 @@ func faultNamed(text string) bool {
 	return false
 }
 
+// screen is what a picture shows as one review covers it: the page, the
+// width and the state.
+func (p *Pic) screen() string { return fmt.Sprintf("%s@%d@%s", p.Place, p.W, p.State) }
+
 // ReviewPictures reads what the agent owner wrote (a reply's text) as its
 // review of the pictures it took that a changed screen needs: seen:, wrong:
-// and missing: written once for each page and width among them review them
-// all, and they count from then on, unless the review names something
-// wrong or missing: then they are no proof, and are given as faulted. It
-// gives the ones it does not review that the agent was not told of yet
-// as missed, and marks them told.
+// and missing: written once for each screen among them (page, width and
+// state) review them all, and they count from then on, unless the review
+// names something wrong or missing: then they are no proof, and are given
+// as faulted. It gives the ones it does not review that the agent was not
+// told of yet as missed, and marks them told.
 func (s *State) ReviewPictures(owner, text string) (missed, faulted []Pic) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -203,7 +230,7 @@ func (s *State) ReviewPictures(owner, text string) (missed, faulted []Pic) {
 	}
 	groups := map[string]bool{}
 	for _, p := range review {
-		groups[fmt.Sprintf("%s@%d", p.Place, p.W)] = true
+		groups[p.screen()] = true
 	}
 	if reviews(text) < len(groups) {
 		for _, p := range review {
@@ -245,7 +272,8 @@ func (s *State) Pictures(since time.Time) []Pic {
 // PictureStanding is what is left to picture after the pictures the agent
 // owner took at or after since ("" when it took none, or none is needed):
 // it is told once after a reply's calls have all run, so pictures taken
-// together are counted together.
+// together are counted together. A changed page with a form that no
+// picture shows sent is asked once to be sent bad and good.
 func (s *State) PictureStanding(owner string, since time.Time) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -253,14 +281,47 @@ func (s *State) PictureStanding(owner string, since time.Time) string {
 		return ""
 	}
 	take, review := s.open(true)
-	if len(take) > 0 {
-		return "Still to take after your last change: " + strings.Join(s.needNames(take), " and ") + "."
+	var out []string
+	switch {
+	case len(take) > 0:
+		out = append(out, "Still to take after your last change: "+strings.Join(s.needNames(take), " and ")+".")
+		if slices.ContainsFunc(take, func(n shotNeed) bool { return n.of > 0 }) {
+			out = append(out, "browser viewport keeps the page as it is at the other width.")
+		}
+	case len(review) > 0:
+		out = append(out, "That is every picture needed after your last change: they count once you have written seen:, wrong: and missing: for each ("+pictureNumbers(review)+").")
 	}
-	if len(review) > 0 {
-		return "That is every picture needed after your last change: they count once you have written seen:, wrong: and missing: for each page and width (" + pictureNumbers(review) + ")."
+	if form := s.unsentForm(); form != "" {
+		out = append(out, form+" has a form: send it in the browser once with blank or wrong input and once with good input, and picture what each shows; each is a screen of its own.")
+	}
+	return strings.Join(out, " ")
+}
+
+// unsentForm is a changed page of its own with a form, that no picture
+// shows sent and that was not asked of yet ("" none): it is asked of once.
+// The caller holds s.mu.
+func (s *State) unsentForm() string {
+	own := s.ownPages()
+	var pages []string
+	for p := range own {
+		pages = append(pages, p)
+	}
+	sort.Strings(pages)
+	for _, p := range pages {
+		if s.formAsked[p] || !reForm.Match(fileHead(p)) || slices.ContainsFunc(s.pics, func(q *Pic) bool { return q.Act != "" && showsFile(q.Address, p) }) {
+			continue
+		}
+		if s.formAsked == nil {
+			s.formAsked = map[string]bool{}
+		}
+		s.formAsked[p] = true
+		return s.pageName(p)
 	}
 	return ""
 }
+
+// reForm is a form on a page.
+var reForm = regexp.MustCompile(`(?i)<form[\s>]`)
 
 // ShotsUnreviewed lists the pictures a changed screen needs that are taken
 // but not reviewed yet, each as Line gives it.
@@ -315,6 +376,11 @@ type shotNeed struct {
 	wide   bool
 	window bool
 	after  time.Time
+	// A page in a state of its own: pic is the picture that shows it at
+	// this width (-1 for one still to take, of the state picture of shows
+	// at the other, after act).
+	pic, of int
+	act     string
 }
 
 // needNames names the pictures still to take as ShotsMissing does, each
@@ -332,8 +398,75 @@ func (s *State) needNames(list []shotNeed) []string {
 		if n.page != "" {
 			name += " of " + s.pageName(n.page)
 		}
+		if n.of > 0 {
+			name += fmt.Sprintf(" as it is in #%d (after %s)", n.of, n.act)
+		}
 		if !slices.Contains(out, name) {
 			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// stateNeeds are the pictures a page's states need after a time: each
+// state a picture of the page shows it in at one width (a screenAct
+// brought it there; the same state at the same width once) is a screen of
+// its own, which needs that picture reviewed and a picture of a state at
+// the other width: the same (what was done before it), or else one the
+// same act brought, or else any. The caller holds s.mu.
+func (s *State) stateNeeds(page string, alone bool, after time.Time) []shotNeed {
+	var wide, narrow []*Pic
+	seen := map[string]bool{}
+	for _, p := range s.pics {
+		switch {
+		case p.Act == "" || p.NoProof != "" || p.At.Before(after) || p.Window || p.Own || p.Covered != "" || p.part() || !showsFile(p.Address, page):
+		case p.W >= ShotWide && !seen[p.screen()]:
+			wide = append(wide, p)
+		case p.W <= ShotNarrow && !seen[p.screen()]:
+			narrow = append(narrow, p)
+		}
+		seen[p.screen()] = true
+	}
+	paired := map[*Pic]bool{}
+	for _, same := range []func(a, b *Pic) bool{
+		func(a, b *Pic) bool { return a.State == b.State },
+		func(a, b *Pic) bool { return a.Act == b.Act },
+		func(a, b *Pic) bool { return true },
+	} {
+		for _, p := range wide {
+			for _, q := range narrow {
+				if !paired[p] && !paired[q] && same(p, q) {
+					paired[p], paired[q] = true, true
+				}
+			}
+		}
+	}
+	var out []shotNeed
+	for _, p := range slices.Concat(wide, narrow) {
+		isWide := p.W >= ShotWide
+		out = append(out, shotNeed{page: page, alone: alone, wide: isWide, after: after, pic: p.N})
+		if !paired[p] {
+			out = append(out, shotNeed{page: page, alone: alone, wide: !isWide, after: after, pic: -1, of: p.N, act: p.Act})
+		}
+	}
+	return out
+}
+
+// shownStates are the changed pages that are not pages of its own
+// (they had their pictures since) that a picture shows in a state after
+// their change, with when that was. The caller holds s.mu.
+func (s *State) shownStates(own map[string]bool, other time.Time) map[string]time.Time {
+	out := map[string]time.Time{}
+	for p, d := range s.sinceProof {
+		if own[p] || d == nil || d.Screen != ScreenPage || !webPage(p) {
+			continue
+		}
+		after := s.changedAt[p]
+		if other.After(after) {
+			after = other
+		}
+		if slices.ContainsFunc(s.pics, func(q *Pic) bool { return q.Act != "" && !q.At.Before(after) && showsFile(q.Address, p) }) {
+			out[p] = after
 		}
 	}
 	return out
@@ -362,10 +495,10 @@ func (s *State) inRoot(root string) {
 // only of the kinds that can be taken here when here is set. A page of its
 // own needs its own wide and narrow picture after its last change and
 // after that of every file that is not a page of its own (styles, scripts,
-// the server's code); any other file that draws a page needs a wide and a
-// narrow one of any page after that, where no page of its own does, and a
-// window a picture of the window after the last change. The caller holds
-// s.mu.
+// the server's code), and those of its states (stateNeeds); any other file
+// that draws a page needs a wide and a narrow one of any page after that,
+// where no page of its own does, and a window a picture of the window
+// after the last change. The caller holds s.mu.
 func (s *State) needs(here bool) []shotNeed {
 	own := s.ownPages()
 	anyPage, window := false, false
@@ -393,9 +526,22 @@ func (s *State) needs(here bool) []shotNeed {
 			}
 			alone := len(pages) == 1
 			out = append(out, shotNeed{page: p, alone: alone, wide: true, after: after}, shotNeed{page: p, alone: alone, after: after})
+			out = append(out, s.stateNeeds(p, alone, after)...)
 		}
 		if anyPage && len(pages) == 0 {
 			out = append(out, shotNeed{wide: true, after: other}, shotNeed{after: other})
+		}
+	}
+	if !here || browserReady() {
+		// A changed page that had its pictures, then shown in a state.
+		shown := s.shownStates(own, other)
+		var pages []string
+		for p := range shown {
+			pages = append(pages, p)
+		}
+		sort.Strings(pages)
+		for _, p := range pages {
+			out = append(out, s.stateNeeds(p, false, shown[p])...)
 		}
 	}
 	if window && (!here || WindowShotsWork()) {
@@ -434,12 +580,14 @@ func (s *State) met(n shotNeed) bool {
 
 // fits reports whether a picture is one a need asks for: taken after it, of
 // the window, or of the page at the width with all of the page in it and
-// nothing over it. A picture the model took itself is of a page Kyro does
+// nothing over it; for a page's state, the picture that shows it. A picture the model took itself is of a page Kyro does
 // not know: it does where any page does, and for a page of its own only
 // when that is the one page that needs pictures, so two of them never
 // prove every page.
 func fits(p *Pic, n shotNeed) bool {
 	switch {
+	case n.pic != 0: // a page's state: the one picture of it, or none yet
+		return p.N == n.pic
 	case p.At.Before(n.after):
 		return false
 	case n.window:
@@ -471,13 +619,7 @@ func (s *State) ownPages() map[string]bool {
 	}
 	var cands []string
 	for p, k := range s.sinceShot {
-		base := strings.ToLower(filepath.Base(p))
-		switch strings.ToLower(filepath.Ext(p)) {
-		case ".html", ".htm", ".php", ".shtml", ".xhtml":
-		default:
-			continue
-		}
-		if k == ScreenPage && !strings.HasPrefix(base, "_") && !viewPath(filepath.ToSlash(p)) && !testOrReport(filepath.ToSlash(p)) {
+		if k == ScreenPage && webPage(p) {
 			cands = append(cands, p)
 		}
 	}
@@ -505,6 +647,18 @@ func (s *State) ownPages() map[string]bool {
 	}
 	s.pageMemo, s.memoKey = own, key
 	return own
+}
+
+// webPage reports whether a file is a page a browser may open at its own
+// address: a page's file that is not a part of a page (a template, a
+// component, a file whose name starts with _) nor a test's.
+func webPage(p string) bool {
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".html", ".htm", ".php", ".shtml", ".xhtml":
+	default:
+		return false
+	}
+	return !strings.HasPrefix(strings.ToLower(filepath.Base(p)), "_") && !viewPath(filepath.ToSlash(p)) && !testOrReport(filepath.ToSlash(p))
 }
 
 // showsFile reports whether a page's address is that of the file p: a file
@@ -583,7 +737,7 @@ func (s *State) PicturesOwed() string {
 		parts = append(parts, "Still to take after your last change: "+strings.Join(s.needNames(take), " and ")+" (all of each page)")
 	}
 	if len(review) > 0 {
-		parts = append(parts, "Still to write in your reply: seen:, wrong: and missing: for each page and width of "+pictureNumbers(review))
+		parts = append(parts, "Still to write in your reply: seen:, wrong: and missing: for each of "+pictureNumbers(review))
 	}
 	return strings.Join(parts, ". ")
 }

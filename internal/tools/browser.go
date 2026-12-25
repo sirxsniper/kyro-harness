@@ -1156,9 +1156,9 @@ func (b *Browser) picture(ctx context.Context, env *Env, r *openBrowser, full bo
 	w, h, status, errs, at := r.wide, r.high, r.status, r.docErrors, r.address
 	r.mu.Unlock()
 	b.mu.Lock()
-	state := ""
+	state, act := "", ""
 	if len(b.acts) > 0 {
-		state = shortLine("after "+strings.Join(b.acts, ", "), 200)
+		state, act = shortLine("after "+strings.Join(b.acts, ", "), 200), screenAct(b.acts[len(b.acts)-1])
 	}
 	b.mu.Unlock()
 	var why []string
@@ -1171,7 +1171,7 @@ func (b *Browser) picture(ctx context.Context, env *Env, r *openBrowser, full bo
 	if errs > 0 {
 		why = append(why, "the page logged "+countText(errs, "script error", "script errors")+" (console)")
 	}
-	p, look := addPicture(env, view.picture(Pic{Address: at, Place: pagePlace(env.Root, at), W: w, H: h, State: state, Owner: env.Owner}, full), why)
+	p, look := addPicture(env, view.picture(Pic{Address: at, Place: pagePlace(env.Root, at), W: w, H: h, State: state, Act: act, Owner: env.Owner}, full), why)
 	what, display := "what is in view", fmt.Sprintf("%d×%d", w, h)
 	if full {
 		what = "the page"

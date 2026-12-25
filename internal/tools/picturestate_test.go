@@ -1,11 +1,13 @@
 package tools
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // pageWork is a project whose files changed as written: each a page, a
@@ -51,6 +53,105 @@ func TestStylesPicturedByTheirPage(t *testing.T) {
 	css, _ := pageWork(t, map[string]string{"style.css": "body{margin:0}\n.hero{display:flex}\n"})
 	if got := css.State.ShotsMissing(); !slices.Equal(got, []string{ShotWideName, ShotNarrowName}) {
 		t.Fatalf("a style sheet alone: %q", got)
+	}
+}
+
+// What a picture shows the page brought to is a screen of its own when a
+// click (not on a link, a field or a list) or Enter brought it there.
+func TestScreenAct(t *testing.T) {
+	for act, want := range map[string]bool{
+		`click on button "Send message"`:                      true,
+		`click on checkbox "Done"`:                            true,
+		`click on e12`:                                        true,
+		`press Enter in field "Title"`:                        true,
+		`type "milk" into field "Item" and press Enter`:       true,
+		`click on link "Menu"`:                                false,
+		`click on email field "Email"`:                        false,
+		`click on field "Name"`:                               false,
+		`click on list "Colour"`:                              false,
+		`type "not-an-email" into email field "Email"`:        false,
+		`press ArrowLeft`:                                     false,
+		`select "Dark blue" in list "Colour"`:                 false,
+		`scroll down`:                                         false,
+		`press Enter`:                                         true,
+		`click on menu item "Settings"`:                       true,
+		`type "a@b.c" into email field "Email" and press Tab`: false,
+	} {
+		if got := screenAct(act) != ""; got != want {
+			t.Errorf("%q: %v", act, got)
+		}
+	}
+}
+
+// A form's error and its thanks, pictured wide, are screens of their own,
+// before or after the page as it loads had its pictures: each needs a
+// narrow picture of its state (the same, else one the same click brought,
+// else any), and each is reviewed as a picture of its own; the work is
+// proven once they are. A changed page with a form that no picture shows
+// sent is asked once to be sent bad and good.
+func TestPageStatesNeedBothWidths(t *testing.T) {
+	withBrowser(t, true)
+	const send = `click on button "Send"`
+	for _, first := range []bool{true, false} { // the page as it loads pictured and reviewed first, or last
+		env, _ := pageWork(t, map[string]string{
+			"index.php": "<!doctype html>\n<form method=\"post\"><input name=\"email\">\n<button>Send</button></form>\n",
+		})
+		s := env.State
+		shoot := func(w int, state, act string) Pic {
+			before := s.now()
+			p := s.AddPicture(Pic{Address: "http://localhost:8592/index.php", Place: "/index.php", W: w, H: 800, Full: true, State: state, Act: act})
+			if note := s.PictureStanding("", before); strings.Contains(note, "has a form") != (first && p.N == 1) {
+				t.Fatalf("#%d: the form is asked of once, before any picture shows it sent: %q", p.N, note)
+			}
+			return p
+		}
+		loaded := func() {
+			shoot(1280, "", "")
+			shoot(390, "", "")
+		}
+		if first {
+			loaded()
+			if s.ReviewPictures("", reviewed+"\n"+reviewed); len(s.ShotsMissing())+len(s.ShotsUnreviewed()) != 0 {
+				t.Fatalf("the page as loaded, at both widths: %v", s.ShotsMissing())
+			}
+		}
+		bad := shoot(1280, `after type "x" into field "email", `+send, send)
+		good := shoot(1280, `after type "a@b.c" into field "email", `+send, send)
+		if !first {
+			loaded()
+		}
+		s.RecordChecks(true, "", "test passed")
+		want := []string{
+			fmt.Sprintf("%s of index.php as it is in #%d (after %s)", ShotNarrowName, bad.N, send),
+			fmt.Sprintf("%s of index.php as it is in #%d (after %s)", ShotNarrowName, good.N, send),
+		}
+		if got := s.ShotsMissing(); !s.Unverified() || !slices.Equal(got, want) {
+			t.Fatalf("first %v: each state wide needs its narrow picture: missing %q", first, got)
+		}
+		before := s.now()
+		s.AddPicture(Pic{Address: "http://localhost:8592/index.php", Place: "/index.php", W: 390, H: 844, Full: true, State: good.State, Act: send})
+		if got := s.PictureStanding("", before); !strings.Contains(got, "Still to take after your last change: "+want[0]+".") || !strings.Contains(got, "browser viewport keeps the page as it is") {
+			t.Fatalf("first %v: the thanks at 390 is #%d's: %q", first, good.N, got)
+		}
+		s.AddPicture(Pic{Address: "http://localhost:8592/index.php", Place: "/index.php", W: 390, H: 844, Full: true, State: `after click on e9, ` + send, Act: send})
+		if got := s.ShotsMissing(); len(got) != 0 || len(s.ShotsUnreviewed()) < 4 {
+			t.Fatalf("first %v: both states at both widths, to review: missing %q, unreviewed %q", first, got, s.ShotsUnreviewed())
+		}
+		if s.ReviewPictures("", strings.Repeat(reviewed+"\n", 3)); !s.Unverified() {
+			t.Fatalf("first %v: three reviews of four screens", first)
+		}
+		if s.ReviewPictures("", strings.Repeat(reviewed+"\n", 6)); s.Unverified() || s.ShotsOwed() {
+			t.Fatalf("first %v: every state at both widths, reviewed: %s", first, s.PicturesOwed())
+		}
+	}
+	// A list pictured wide after an add and narrow after a delete has a
+	// state at each width: nothing more to take.
+	env, _ := pageWork(t, map[string]string{"index.html": "<!doctype html>\n<form><input name=\"title\">\n<button>Add</button></form>\n"})
+	s := env.State
+	s.AddPicture(Pic{Address: "http://localhost:8923/", Place: "/", W: 1280, H: 800, Full: true, State: `after click on button "Add"`, Act: `click on button "Add"`})
+	s.AddPicture(Pic{Address: "http://localhost:8923/", Place: "/", W: 390, H: 844, Full: true, State: `after click on button "Delete"`, Act: `click on button "Delete"`})
+	if got := s.ShotsMissing(); len(got) != 0 || len(s.ShotsUnreviewed()) != 2 {
+		t.Fatalf("a state at each width: missing %q, unreviewed %q", got, s.ShotsUnreviewed())
 	}
 }
 
@@ -117,5 +218,25 @@ func TestPhonePictureMeasuresTheLayout(t *testing.T) {
 	wide := squeezedPage(true) + `<div style="width:600px;height:10px"></div>`
 	if got := shoot(wide, 390); !strings.Contains(got, "Kyro measured at 390 px: the page is 600 px wide, so it scrolls sideways by 210 px. Say in wrong:") {
 		t.Fatalf("a page wider than the phone: %s", got)
+	}
+}
+
+// A browser picture after a click on a button is of the page in the state
+// the click brought it to, and sizing the page for a phone keeps it: the
+// picture at the other width shows the same state.
+func TestBrowserPictureKeepsItsState(t *testing.T) {
+	u := newBrowserUser(t, nil)
+	s := formServer(t)
+	u.do("open", list("url", s.URL+"/form"))
+	u.do("type", list("ref", u.ref(`field "Name"`), "text", "Ann"))
+	u.do("click", list("ref", u.ref(`button "Save"`)), "Saved Ann")
+	u.do("screenshot", list("full", true))
+	u.do("viewport", list("mobile", true))
+	u.do("screenshot", list("full", true))
+	u.do("click", list("ref", u.ref(`link "About us"`)))
+	u.do("screenshot", list("full", true))
+	pics := u.env.State.Pictures(time.Time{})
+	if len(pics) != 3 || pics[0].Act != `click on button "Save"` || pics[1].State != pics[0].State || pics[1].Act != pics[0].Act || pics[1].W != 390 || pics[2].Act != "" {
+		t.Fatalf("the pictures' states: %+v", pics)
 	}
 }

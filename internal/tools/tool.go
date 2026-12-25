@@ -437,10 +437,12 @@ type State struct {
 	// pics are the latest pictures of the work, picN counts them all, and
 	// shotAt is when the latest that counts was taken. pageMemo is which
 	// changed files are pages of their own (ownPages), as of memoKey.
-	pics     []*Pic
-	picN     int
-	pageMemo map[string]bool
-	memoKey  string
+	// formAsked are the pages with a form asked once to be sent (unsentForm).
+	pics      []*Pic
+	picN      int
+	pageMemo  map[string]bool
+	memoKey   string
+	formAsked map[string]bool
 	// codeN counts the changes of code files (codeExts) the work has had,
 	// and of files not known; dataMemo is which names of data files are
 	// the project's data (projectData), as of dataKey.
