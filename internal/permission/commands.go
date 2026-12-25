@@ -803,6 +803,10 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 			}
 		}
 	}
+	if kind := scriptKind(prog); kind != "" && (strings.Contains(prog, "/") || cl.cmd) {
+		// a script run by its path, or by its name in cmd's folder
+		r.others(cl.scriptOthers(arg{val: prog, known: true}, kind, cx))
+	}
 	if r.cat == "" {
 		r.cat = CatShell
 	}
@@ -2604,7 +2608,11 @@ func (cl *classifier) scriptRun(a arg, cx *cmdCtx, shellFamily bool) result {
 	if given && cl.linked {
 		return result{cat: CatUnclear}
 	}
-	return cl.scriptFile(a, cx)
+	r := cl.scriptFile(a, cx)
+	if shellFamily {
+		r.others(cl.scriptOthers(a, "sh", cx))
+	}
+	return r
 }
 
 // scriptFile judges a script in a file: one the line downloads is unclear.

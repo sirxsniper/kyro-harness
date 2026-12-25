@@ -178,6 +178,12 @@ type classifier struct {
 	// judged in pieces, by the word that stands in each one's place (see
 	// psPieces): its raw word is the group.
 	groups map[string]string
+	// inAside is set while aside walks, whose steps asideSteps counts.
+	inAside    bool
+	asideSteps int
+	// scripts are the script files read for what they stop (see
+	// scriptOthers), by real path, true while one is judged.
+	scripts map[string]bool
 }
 
 // enter counts a step of the walk until leave: a statement, a command, a
@@ -202,14 +208,31 @@ func (cl *classifier) spend(n int) {
 func (cl *classifier) leave() { cl.nest-- }
 
 // aside walks what fn walks for what it stops and runs as another user
-// only: the rest it finds, and the state it changes, are taken back.
+// only: the rest it finds, and the state it changes, are taken back. Its
+// steps are counted apart from the line's, all asides of a line together:
+// past maxSteps one ends with what it found so far, and the line's own
+// walk goes on as before.
 func (cl *classifier) aside(fn func()) (stops []stopTarget, runAs []runAs) {
 	restore, n := cl.saveState(), len(cl.out)
-	fn()
-	for _, f := range cl.out[n:] {
-		stops, runAs = append(stops, f.stops...), append(runAs, f.runAs...)
+	outer, steps := !cl.inAside, cl.steps
+	if outer {
+		cl.inAside, cl.steps = true, cl.asideSteps
 	}
-	restore()
+	defer func() {
+		if outer {
+			if e := recover(); e != nil && e != errTooDeep {
+				panic(e)
+			}
+		}
+		for _, f := range cl.out[n:] {
+			stops, runAs = append(stops, f.stops...), append(runAs, f.runAs...)
+		}
+		restore()
+		if outer {
+			cl.inAside, cl.asideSteps, cl.steps = false, cl.steps, steps
+		}
+	}()
+	fn()
 	return stops, runAs
 }
 
@@ -418,6 +441,15 @@ func (r *result) meet(c Category) {
 	}
 	r.kinds = r.kinds.add(c)
 	r.cat = stricter(r.cat, c)
+}
+
+// others makes what a script r runs stops and runs as another user part
+// of r (see scriptOthers): a run as another user is asked about.
+func (r *result) others(stops []stopTarget, runAs []runAs) {
+	r.stops, r.runAs = append(r.stops, stops...), append(r.runAs, runAs...)
+	if len(runAs) > 0 {
+		r.meet(CatRunAs)
+	}
 }
 
 // merge makes what an inner result found part of r, as meet does, with

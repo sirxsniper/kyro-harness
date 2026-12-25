@@ -1031,6 +1031,14 @@ func literalWords(ws []string) bool {
 	return true
 }
 
+// psFile judges PowerShell running a script file (-File, a .ps1), read
+// for what it stops and runs as another user (see scriptOthers).
+func (cl *classifier) psFile(a arg, cx *cmdCtx) result {
+	r := cl.scriptRun(a, cx, false)
+	r.others(cl.scriptOthers(a, "ps1", cx))
+	return r
+}
+
 // pwsh judges powershell and pwsh: the text after -Command (or a plain
 // first argument) is a script, judged in turn; -File runs a script file;
 // an encoded command cannot be read.
@@ -1043,7 +1051,7 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 		}
 		if !strings.HasPrefix(v, "-") && !strings.HasPrefix(v, "/") {
 			if strings.HasSuffix(strings.ToLower(v), ".ps1") {
-				return cl.scriptRun(arg{val: v, known: true}, cx, false)
+				return cl.psFile(arg{val: v, known: true}, cx)
 			}
 			cl.psScript(strings.Join(raws[i:], " "), cx)
 			return result{cat: CatShell}
@@ -1072,10 +1080,10 @@ func (cl *classifier) pwsh(args []arg, cx *cmdCtx) result {
 			return result{cat: CatUnclear}
 		case name == "f" || len(name) >= 2 && strings.HasPrefix("file", name):
 			if hasVal {
-				return cl.scriptRun(arg{val: v[strings.IndexByte(v, ':')+1:], known: true}, cx, false)
+				return cl.psFile(arg{val: v[strings.IndexByte(v, ':')+1:], known: true}, cx)
 			}
 			if i+1 < len(raws) {
-				return cl.scriptRun(arg{val: raws[i+1], known: true}, cx, false)
+				return cl.psFile(arg{val: raws[i+1], known: true}, cx)
 			}
 			return result{cat: CatShell}
 		case name == "wd" || len(name) >= 2 && strings.HasPrefix("workingdirectory", name):
