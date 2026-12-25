@@ -196,3 +196,53 @@ func TestTheProjectsOwnModuleIsNotTheLibrary(t *testing.T) {
 		}
 	}
 }
+
+// PowerShell that only searches or matches text for the names of those
+// calls presses nothing: Select-String, sls and findstr in a pipeline,
+// -match and -like, Where-Object, a switch of patterns, and a script run
+// with -File that does only that. The same calls written to run still ask.
+func TestPowerShellSearchesPressNothing(t *testing.T) {
+	onHost(t, "windows")
+	check := projectWith(t, map[string]string{
+		"find.ps1": "Get-ChildItem -Recurse -Filter *.cs | Select-String -Pattern 'keybd_event|SendKeys'\r\n" +
+			"$hits = Get-Content log.txt | Where-Object { $_ -match 'mouse_event' }\r\n" +
+			"if ($line -like '*SendInput*') { 'found' }\r\n" +
+			"Get-Content app.log | findstr keybd_event\r\n",
+		"press.ps1": "Get-ChildItem | Select-String 'SendKeys'\r\nAdd-Type -AssemblyName System.Windows.Forms\r\n[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')\r\n",
+	})
+	lines := []string{
+		`Get-ChildItem -Recurse -Filter *.cs | Select-String -Pattern 'keybd_event'`,
+		`gci -r | sls 'keybd_event|mouse_event'`,
+		`gci -r *.ps1 | sls SendKeys]::SendWait`,
+		`Get-Content log.txt | findstr mouse_event`,
+		`if ($line -match 'SendInput') { $n++ }`,
+		`$found = $text -like '*[System.Windows.Forms.SendKeys]::SendWait*'`,
+		`$hits = $lines | Where-Object { $_ -like '*keybd_event*' }`,
+		`Get-ChildItem *.ps1 | Where-Object { (Get-Content $_) -match '\.SendKeys\(' }`,
+		`Get-Process | ? Name -eq keybd_event`,
+		`switch -Regex ($l) { 'keybd_event' { 1 } 'SendKeys]::Send' { 2 } }`,
+	}
+	var wrapped []string
+	for _, l := range lines {
+		wrapped = append(wrapped, `powershell -c "`+l+`"`)
+	}
+	judgedAsBefore(t, check, false, append(wrapped, `powershell -File find.ps1`, `pwsh -NoProfile -File find.ps1`)...)
+	judgedAsBefore(t, check, true, append(lines, `.\find.ps1`)...)
+	for _, m := range modes {
+		if v := check(m).Shell(`powershell -File press.ps1`); v.Decision != AskUser || v.Ask != desktopAsk("SendKeys {ENTER}") {
+			t.Errorf("press.ps1 in %v: %v %s %q", m, v.Decision, v.Category, v.Ask)
+		}
+	}
+	ps := check(Full)
+	ps.PowerShell = true
+	for cmd, ask := range map[string]string{
+		`gci | sls 'x'; [System.Windows.Forms.SendKeys]::SendWait('y')`:                                                desktopAsk("SendKeys y"),
+		`if ($w -match 'Calc') { $w.SendKeys('%{F4}') }`:                                                               desktopAsk("SendKeys %{F4}"),
+		`Get-Content k.txt | ForEach-Object { [System.Windows.Forms.SendKeys]::SendWait($_) }`:                         desktopAsk("SendKeys"),
+		`$src = '[DllImport("user32.dll")] public static extern void keybd_event(byte b, byte s, uint f, UIntPtr e);'`: desktopAsk("keybd_event"),
+	} {
+		if v := ps.Shell(cmd); v.Decision != AskUser || v.Category != CatDesktopInput || v.Ask != ask {
+			t.Errorf("%q in PowerShell: %v %s %q, want %q", cmd, v.Decision, v.Category, v.Ask, ask)
+		}
+	}
+}

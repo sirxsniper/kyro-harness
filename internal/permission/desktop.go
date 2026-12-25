@@ -355,36 +355,146 @@ var psData = set("echo", "write", "write-host", "write-output", "write-verbose",
 	"add-content", "ac", "tee-object", "tee", "new-item", "ni", "git", "select-string", "sls", "findstr", "grep", "rg",
 	"get-help", "help")
 
-var rePipedRun = regexp.MustCompile(`(?i)\|\s*(?:iex|invoke-expression|powershell|pwsh|cmd)\b`)
+// psFilters are the PowerShell commands that keep what matches their
+// words: Where-Object and its aliases.
+var psFilters = set("where-object", "where", "?")
 
-// psCode is the PowerShell code of src that runs, as the checks that read
+var (
+	rePipedRun = regexp.MustCompile(`(?i)\|\s*(?:iex|invoke-expression|powershell|pwsh|cmd)\b`)
+	// rePSCodeText is a statement whose strings are code it runs:
+	// Invoke-Expression's, Add-Type's source and a script block made of one.
+	rePSCodeText = regexp.MustCompile(`(?i)\b(?:iex|invoke-expression|add-type)\b|\[scriptblock\]\s*::\s*create\b`)
+)
+
+// psView is the PowerShell code of src that runs, as the checks that read
 // it as text take it (see codeOnly): its statements and the blocks in them,
-// without comments, without those that only print, write or search text
-// (echo, Write-Host, Set-Content, git, Select-String, a string piped to a
-// file), whose words are data, and without those that start another shell
-// or interpreter, whose code is judged where it runs.
-func psCode(src string) string {
-	var b strings.Builder
+// without comments; without the commands that only print, write, search
+// or match text (echo, Write-Host, Set-Content, git, Select-String,
+// findstr, Where-Object, a string piped to a file), in a pipeline too,
+// whose words are data; and without those that start another shell or
+// interpreter, whose code is judged where it runs. The words of its
+// strings are blanked (a pattern of -match or -like), but for a statement
+// that runs its strings as code (Invoke-Expression, a string piped to iex,
+// Add-Type's source) and the C# source a string holds ([DllImport]).
+func psView(src string) codeText {
+	var raw, code strings.Builder
 	for _, st := range psStatements(src) {
 		t := strings.TrimSpace(st)
+		run := rePipedRun.MatchString(t)
+		if !run {
+			t = psRunning(t)
+		}
 		if t == "" {
 			continue
 		}
-		data := t[0] == '\'' || t[0] == '"' || strings.HasPrefix(t, "@'") || strings.HasPrefix(t, `@"`)
-		if ws := strings.FieldsFunc(t, func(r rune) bool { return r == ' ' || r == '\t' || r == '|' }); !data && len(ws) > 0 {
+		raw.WriteString(t)
+		raw.WriteByte('\n')
+		if run || rePSCodeText.MatchString(t) {
+			code.WriteString(t)
+		} else {
+			code.WriteString(psBlank(t))
+		}
+		code.WriteByte('\n')
+	}
+	return codeText{raw: raw.String(), code: code.String(), lang: "ps"}
+}
+
+// psRunning is a PowerShell statement without the commands of its
+// pipeline whose words are data (see psView); "" when all are.
+func psRunning(st string) string {
+	var keep []string
+	for _, seg := range psPipeline(st) {
+		s := strings.TrimSpace(seg)
+		if s == "" || s[0] == '\'' || s[0] == '"' || strings.HasPrefix(s, "@'") || strings.HasPrefix(s, `@"`) {
+			continue
+		}
+		if ws := strings.Fields(s); len(ws) > 0 {
 			w := strings.TrimSuffix(path.Base(strings.ReplaceAll(strings.Trim(strings.ToLower(ws[0]), `"'`), `\`, "/")), ".exe")
 			_, interp := interpreterName(w)
 			// Another shell or interpreter's code is judged where it runs
 			// (powershell -c, cmd /c, python -c), not as this script's.
-			data = psData[w] || interp || shellNames[w] || w == "cmd"
+			if psData[w] || psFilters[w] || interp || shellNames[w] || w == "cmd" {
+				continue
+			}
 		}
-		if data && !rePipedRun.MatchString(t) {
+		keep = append(keep, s)
+	}
+	return strings.Join(keep, " | ")
+}
+
+// psPipeline splits a PowerShell statement at the | of its pipeline,
+// outside quotes and here-strings.
+func psPipeline(st string) []string {
+	var out []string
+	start := 0
+	for i := 0; i < len(st); i++ {
+		switch c := st[i]; {
+		case c == '@' && i+1 < len(st) && (st[i+1] == '\'' || st[i+1] == '"'),
+			c == '\'' || c == '"':
+			i = psQuoteEnd(st, i)
+		case c == '|':
+			out = append(out, st[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, st[start:])
+}
+
+// psQuoteEnd is the place of the quote that ends the string whose quote
+// (or here-string's @ and quote) is at i: a quote written twice stands for
+// one, and ` escapes in double quotes.
+func psQuoteEnd(s string, i int) int {
+	n := len(s)
+	if s[i] == '@' && i+1 < n {
+		end := strings.Index(s[i+2:], "\n"+s[i+1:i+2]+"@")
+		if end < 0 {
+			return n
+		}
+		return i + 2 + end + 1
+	}
+	q := s[i]
+	j := i + 1
+	for j < n {
+		switch {
+		case q == '"' && (s[j] == '`' || s[j] == '\\'):
+			j += 2
+			continue
+		case s[j] == q && j+1 < n && s[j+1] == q:
+			j += 2
+			continue
+		case s[j] == q:
+			return j
+		}
+		j++
+	}
+	return n
+}
+
+// psBlank is a PowerShell statement with the words of its strings and
+// here-strings turned to noText, but for C# source (see psView).
+func psBlank(st string) string {
+	b := []byte(st)
+	for i := 0; i < len(st); i++ {
+		c := st[i]
+		open := 1
+		switch {
+		case c == '@' && i+1 < len(st) && (st[i+1] == '\'' || st[i+1] == '"'):
+			open = 2
+		case c == '\'' || c == '"':
+		default:
 			continue
 		}
-		b.WriteString(t)
-		b.WriteByte('\n')
+		end := psQuoteEnd(st, i)
+		if inner := st[min(i+open, end):end]; !strings.Contains(strings.ToLower(inner), "dllimport") {
+			for k := i + open; k < end; k++ {
+				if b[k] != '\n' {
+					b[k] = noText
+				}
+			}
+		}
+		i = end
 	}
-	return b.String()
+	return string(b)
 }
 
 // psStatements splits a PowerShell script at the ends of its statements
@@ -489,7 +599,7 @@ func isWordByte(c byte) bool {
 // and Windows calls do that its commands do not show: keys pressed or
 // clicks on the desktop and changes to a user account (see codeOnly).
 func (cl *classifier) psText(src string) {
-	if found := codeOnly(readCode(psCode(src), "ps")); len(found) > 0 {
+	if found := codeOnly(psView(src)); len(found) > 0 {
 		cl.textFinding(src, found)
 	}
 }
