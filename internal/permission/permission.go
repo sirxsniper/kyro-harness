@@ -101,12 +101,16 @@ const (
 	// every time, and refused where no one is asked (Bypass).
 	CatUnboxed Category = "unboxed"
 	// CatOtherStop is a stop of a program Kyro did not start (see
-	// Checker.Procs), and CatRunAs running a program as another user or with
-	// more rights: asked every time, in every mode, Bypass included, and
-	// refused where no one can be asked.
-	CatOtherStop Category = "stop-other"
-	CatRunAs     Category = "run-as"
-	CatOther     Category = "other"
+	// Checker.Procs), CatRunAs running a program as another user or with
+	// more rights, CatAccount a change to a user account or its rights, and
+	// CatDesktopInput keys pressed or clicks on the desktop, where they
+	// reach the user's own windows and prompts: asked every time, in every
+	// mode, Bypass included, and refused where no one can be asked.
+	CatOtherStop    Category = "stop-other"
+	CatRunAs        Category = "run-as"
+	CatAccount      Category = "account"
+	CatDesktopInput Category = "desktop-input"
+	CatOther        Category = "other"
 )
 
 // Reason strings shown to the user.
@@ -138,6 +142,8 @@ const (
 	reasonUnboxed   = "runs outside the sandbox: asked every time"
 	reasonOtherStop = "stops a program Kyro did not start: asked every time"
 	reasonRunAs     = "runs a program as another user or with more rights: asked every time"
+	reasonAccount   = "changes a user account: asked every time"
+	reasonDesktop   = "presses keys or clicks on the desktop: asked every time"
 )
 
 func reasonFor(c Category) string {
@@ -174,6 +180,10 @@ func reasonFor(c Category) string {
 		return reasonOtherStop
 	case CatRunAs:
 		return reasonRunAs
+	case CatAccount:
+		return reasonAccount
+	case CatDesktopInput:
+		return reasonDesktop
 	case CatSecrets:
 		return reasonSecrets
 	case CatUnclear:
@@ -217,7 +227,7 @@ func rank(c Category) int {
 		return 12
 	case CatKyroDelete:
 		return 13
-	case CatSecretUse, CatKyroSecret, CatOtherStop, CatRunAs:
+	case CatSecretUse, CatKyroSecret, CatOtherStop, CatRunAs, CatAccount, CatDesktopInput:
 		return 12
 	case CatDisaster:
 		return 14
@@ -278,7 +288,7 @@ func flagOf(c Category) Category {
 		return CatSecrets
 	case CatOtherStop:
 		return CatStop
-	case CatRunAs:
+	case CatRunAs, CatAccount, CatDesktopInput:
 		return CatSystem
 	case CatDelete, CatLeave, CatStop, CatSystem, CatDiscard, CatSecrets, CatDisaster:
 		return c
@@ -808,7 +818,7 @@ func (c *Checker) modeDecision(cat Category, readOnly, helper bool) Decision {
 			return Allow
 		}
 		return AskUser
-	case CatKyroSecret, CatOtherStop, CatRunAs:
+	case CatKyroSecret, CatOtherStop, CatRunAs, CatAccount, CatDesktopInput:
 		return AskUser
 	}
 	// delete, discard, leave, stop, system, secrets, unclear
@@ -900,6 +910,15 @@ func (c *Checker) Shell(command string) (v Verdict) {
 		// time.
 		switch f.Category {
 		case CatKyro, CatKyroSecret, CatOtherStop, CatRunAs:
+			return verdictOf(AskUser, f)
+		}
+	}
+	for _, f := range fs {
+		// A change to a user account, or keys pressed or clicks on the
+		// desktop: asked every time too, after a run as another user in the
+		// same line, which names the command.
+		switch f.Category {
+		case CatAccount, CatDesktopInput:
 			return verdictOf(AskUser, f)
 		}
 	}

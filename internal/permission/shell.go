@@ -35,11 +35,13 @@ type Finding struct {
 	projWrite  bool // it writes a file in the project (a redirection, cp, sed -i, git stash...)
 	otherWrite bool // one of those is not a plan file (see planFile)
 	// stops are the targets it stops that it writes out (see stopTarget),
-	// and runAs the programs it runs as another user: Checker.judgeOthers
-	// settles them. ask and noOne are then the question put to the user
-	// and what the model is told where no one can be asked.
+	// and only what it does that only the user can allow (a run as another
+	// user, a change to an account, keys pressed on the desktop):
+	// Checker.judgeOthers settles them. ask and noOne are then the
+	// question put to the user and what the model is told where no one can
+	// be asked.
 	stops      []stopTarget
-	runAs      []runAs
+	only       []userOnly
 	ask, noOne string
 }
 
@@ -207,12 +209,12 @@ func (cl *classifier) spend(n int) {
 
 func (cl *classifier) leave() { cl.nest-- }
 
-// aside walks what fn walks for what it stops and runs as another user
-// only: the rest it finds, and the state it changes, are taken back. Its
-// steps are counted apart from the line's, all asides of a line together:
-// past maxSteps one ends with what it found so far, and the line's own
-// walk goes on as before.
-func (cl *classifier) aside(fn func()) (stops []stopTarget, runAs []runAs) {
+// aside walks what fn walks for what it stops and what only the user can
+// allow (see userOnly): the rest it finds, and the state it changes, are
+// taken back. Its steps are counted apart from the line's, all asides of a
+// line together: past maxSteps one ends with what it found so far, and the
+// line's own walk goes on as before.
+func (cl *classifier) aside(fn func()) (stops []stopTarget, only []userOnly) {
 	restore, n := cl.saveState(), len(cl.out)
 	outer, steps := !cl.inAside, cl.steps
 	if outer {
@@ -225,7 +227,7 @@ func (cl *classifier) aside(fn func()) (stops []stopTarget, runAs []runAs) {
 			}
 		}
 		for _, f := range cl.out[n:] {
-			stops, runAs = append(stops, f.stops...), append(runAs, f.runAs...)
+			stops, only = append(stops, f.stops...), append(only, f.only...)
 		}
 		restore()
 		if outer {
@@ -233,7 +235,7 @@ func (cl *classifier) aside(fn func()) (stops []stopTarget, runAs []runAs) {
 		}
 	}()
 	fn()
-	return stops, runAs
+	return stops, only
 }
 
 // saveState returns what puts back the state judging a command may change
@@ -428,7 +430,7 @@ type result struct {
 	inside  bool         // a delete whose every target is inside the project
 	argv    []arg        // the real command and its arguments, after wrappers
 	stops   []stopTarget // what it stops, written out (see Finding.stops)
-	runAs   []runAs      // what it runs as another user (see Finding.runAs)
+	only    []userOnly   // what only the user can allow (see Finding.only)
 }
 
 // meet makes c part of what r found: its category is the stricter of the
@@ -443,12 +445,12 @@ func (r *result) meet(c Category) {
 	r.cat = stricter(r.cat, c)
 }
 
-// others makes what a script r runs stops and runs as another user part
-// of r (see scriptOthers): a run as another user is asked about.
-func (r *result) others(stops []stopTarget, runAs []runAs) {
-	r.stops, r.runAs = append(r.stops, stops...), append(r.runAs, runAs...)
-	if len(runAs) > 0 {
-		r.meet(CatRunAs)
+// others makes what a script r runs stops, and does that only the user
+// can allow, part of r (see scriptOthers): the latter is asked about.
+func (r *result) others(stops []stopTarget, only []userOnly) {
+	r.stops, r.only = append(r.stops, stops...), append(r.only, only...)
+	for _, o := range only {
+		r.meet(o.cat)
 	}
 }
 
@@ -458,7 +460,7 @@ func (r *result) merge(x result) {
 	r.kinds |= x.kinds
 	r.meet(x.cat)
 	r.stops = append(r.stops, x.stops...)
-	r.runAs = append(r.runAs, x.runAs...)
+	r.only = append(r.only, x.only...)
 }
 
 // arg is one argument after expansion. known is false when its value depends
@@ -484,6 +486,9 @@ func classifyWith(command string, pe *pathEnv) (out []Finding) {
 		pe.steps = cl.spend
 		sc := &scope{cwd: pe.root, known: pe.root != ""}
 		cl.parse(command, sc)
+		if pe.ps {
+			cl.psText(command, &scope{cwd: pe.root, known: pe.root != ""}) // the line is PowerShell's
+		}
 		return cl
 	}
 	cl := run(false)
@@ -539,11 +544,12 @@ func (cl *classifier) parse(src string, sc *scope) {
 	if err != nil {
 		u := unclearFinding(src)
 		if cl.ps {
-			// PowerShell's or cmd's own syntax: what it stops and runs as
-			// another user is still judged, in pieces (see psPieces).
-			u.stops, u.runAs = cl.psPieces(src, sc)
-			if len(u.runAs) > 0 {
-				u.Category, u.Reason = CatRunAs, reasonRunAs
+			// PowerShell's or cmd's own syntax: what it stops, and does
+			// that only the user can allow, is still judged, in pieces (see
+			// psPieces).
+			u.stops, u.only = cl.psPieces(src, sc)
+			if o, ok := pickOnly(u.only); ok {
+				u.Category, u.Reason = o.cat, reasonFor(o.cat)
 			}
 		}
 		cl.add(u)
@@ -1539,7 +1545,7 @@ func (cl *classifier) call(src string, st *syntax.Stmt, ce *syntax.CallExpr, sc 
 	f.hdoc = hasHdoc(st)
 	f.readOnly = res.ro && !writes && len(ce.Assigns) == 0 && f.Category == CatShell
 	f.inside = res.inside && f.Category == CatDelete
-	f.stops, f.runAs = res.stops, res.runAs
+	f.stops, f.only = res.stops, res.only
 	cl.add(f)
 }
 

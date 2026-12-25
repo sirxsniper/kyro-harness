@@ -6,7 +6,6 @@ import (
 	"image/color"
 	"image/png"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,7 +88,7 @@ func TestShotWithScriptErrorsIsNotProof(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html")
 		w.Write([]byte("<!doctype html><h1>Broken</h1><script>undefinedCall()</script>"))
 	})
-	srv := httptest.NewServer(mux)
+	srv := pageServer(mux)
 	t.Cleanup(srv.Close)
 	run(t, env, WriteFile{}, map[string]any{"file_path": "style.css", "content": "h1 { color: red }\np { margin: 0 }\nb { color: blue }\n"})
 	run(t, env, Verify{}, nil)
@@ -101,7 +100,7 @@ func TestShotWithScriptErrorsIsNotProof(t *testing.T) {
 	if r.IsError || !strings.Contains(r.Content, "status 404") || !slices.Contains(env.State.ShotsMissing(), ShotWideName) {
 		t.Fatalf("an error page: %s", r.Content)
 	}
-	dead := httptest.NewServer(http.NotFoundHandler())
+	dead := pageServer(http.NotFoundHandler())
 	gone := dead.URL
 	dead.Close()
 	if r := run(t, env, Screenshot{}, map[string]any{"url": gone}); !r.IsError || !strings.Contains(r.Content, "nothing answers") {

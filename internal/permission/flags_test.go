@@ -85,6 +85,7 @@ func TestOneCommandSeveralKinds(t *testing.T) {
 		{"git push origin :main", "leave,discard", CatDiscard, Allow},
 		{"sudo rm -rf /var/lib/x", "delete,system", CatSystem, Allow},
 	} {
+		back := linuxForSudo(c.cmd)
 		for _, m := range []Mode{Auto, Full} {
 			v := checker(m, Rules{}).Tool("run_shell_command", map[string]any{"command": c.cmd})
 			want := AskUser
@@ -95,6 +96,7 @@ func TestOneCommandSeveralKinds(t *testing.T) {
 				t.Errorf("%q in %v: %v/%s flags %q, want %v/%s %q", c.cmd, m, v.Decision, v.Category, flagsText(v), want, c.cat, c.flags)
 			}
 		}
+		back()
 	}
 }
 

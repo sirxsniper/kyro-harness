@@ -15,16 +15,54 @@ import (
 // that runs as the user, with the user's rights, is a change to the system
 // as before.
 
+// userOnly is what a command would do that only the user can allow: run a
+// program as another user or with more rights (CatRunAs), change a user
+// account (CatAccount), or press keys or click on the desktop
+// (CatDesktopInput). ask is the question put to the user, refusal what the
+// model is told where no one can be asked.
+type userOnly struct {
+	cat          Category
+	ask, refusal string
+}
+
+// pickOnly is the one of found the question names: a run as another user
+// first, as it names the command it runs, then the first of the rest.
+func pickOnly(found []userOnly) (userOnly, bool) {
+	for _, o := range found {
+		if o.cat == CatRunAs {
+			return o, true
+		}
+	}
+	if len(found) == 0 {
+		return userOnly{}, false
+	}
+	return found[0], true
+}
+
+// isUserOnly reports a kind that only the user can allow (see userOnly).
+func isUserOnly(c Category) bool {
+	return c == CatRunAs || c == CatAccount || c == CatDesktopInput
+}
+
 // runAs is a program a command runs as another user or with more rights.
 type runAs struct {
 	what, who string // what would run and as whom, in words
 	task      bool   // from a scheduled task
+	service   bool   // as a service
+}
+
+// only is r as what only the user can allow.
+func (r runAs) only() []userOnly {
+	return []userOnly{{cat: CatRunAs, ask: r.ask(), refusal: r.refusal()}}
 }
 
 func (r runAs) ask() string {
 	from := ""
 	if r.task {
 		from = ", from a scheduled task"
+	}
+	if r.service {
+		from = ", as a service"
 	}
 	return fmt.Sprintf("Run %s as %s%s?", r.what, r.who, from)
 }
@@ -115,7 +153,7 @@ func (cl *classifier) schtasks(raws []string, cx *cmdCtx) result {
 		default:
 			what = "a task"
 		}
-		return result{cat: CatRunAs, runAs: []runAs{{what: what, who: who, task: true}}}
+		return result{cat: CatRunAs, only: runAs{what: what, who: who, task: true}.only()}
 	}
 	switch verb {
 	case "create", "delete", "change", "run", "end":
@@ -150,7 +188,7 @@ func (cl *classifier) runas(raws []string, cx *cmdCtx) result {
 	if prog != "" {
 		cl.psScript(prog, cx)
 	}
-	return result{cat: CatRunAs, runAs: []runAs{{what: quotedCmd(prog, "a program"), who: who}}}
+	return result{cat: CatRunAs, only: runAs{what: quotedCmd(prog, "a program"), who: who}.only()}
 }
 
 // startElevated judges Start-Process (saps, start) with -Verb RunAs (as an
@@ -171,14 +209,14 @@ func startElevated(pos []string, named map[string][]string) (result, bool) {
 	if who == "" {
 		return result{}, false
 	}
-	return result{cat: CatRunAs, runAs: []runAs{{what: quotedCmd(strings.Join(startLine(pos, named), " "), "a program"), who: who}}}, true
+	return result{cat: CatRunAs, only: runAs{what: quotedCmd(strings.Join(startLine(pos, named), " "), "a program"), who: who}.only()}, true
 }
 
 // startLine is the command line Start-Process runs: its program (-FilePath
 // or the first word) and that program's words (-ArgumentList, or the words
 // after it).
 func startLine(pos []string, named map[string][]string) []string {
-	return append(append(append([]string(nil), named["filepath"]...), pos...), named["argumentlist"]...)
+	return append(append(append([]string(nil), named["filepath"]...), pos...), psItems(named["argumentlist"])...)
 }
 
 // reTaskPart finds what a line gives a task besides Register-ScheduledTask
@@ -237,7 +275,7 @@ func scheduledTask(raws []string, src, home string) result {
 		pos, a, _ := psArgs(psFields(m[1]), "execute", "argument", "workingdirectory", "id")
 		what = quotedCmd(strings.Join(append(append(a["execute"], pos...), a["argument"]...), " "), what)
 	}
-	return result{cat: CatRunAs, runAs: []runAs{{what: what, who: who, task: true}}}
+	return result{cat: CatRunAs, only: runAs{what: what, who: who, task: true}.only()}
 }
 
 // psFields splits PowerShell words written in a line: at spaces outside
@@ -334,7 +372,29 @@ func (cl *classifier) psexec(raws []string, cx *cmdCtx) (result, bool) {
 	if len(prog) > 0 {
 		cl.psScript(strings.Join(prog, " "), cx)
 	}
-	return result{cat: CatRunAs, runAs: []runAs{{what: quotedCmd(strings.Join(prog, " "), "a program"), who: who}}}, true
+	return result{cat: CatRunAs, only: runAs{what: quotedCmd(strings.Join(prog, " "), "a program"), who: who}.only()}, true
+}
+
+// winSudo judges Windows' own sudo (sudo.exe), on Windows and in a cmd
+// script: the command after its options runs as an administrator, as
+// gsudo's does, and is judged too. One that changes an
+// account or presses keys is asked that, which says what it does. Without
+// a command, and with config, it only shows or sets sudo up.
+func (cl *classifier) winSudo(opts []opt, inner []arg, cx *cmdCtx) result {
+	if len(inner) == 0 || inner[0].known && strings.EqualFold(inner[0].val, "config") {
+		return result{cat: CatSystem, secrets: true}
+	}
+	for _, d := range optVals(opts, "-D", "--chdir") {
+		cx = cl.inFolder(cx, d)
+	}
+	ir := cl.command(inner, cx)
+	r := result{cat: CatSystem, eff: ir.eff, secrets: true, argv: ir.argv}
+	r.merge(ir)
+	if len(r.only) == 0 {
+		r.meet(CatRunAs)
+		r.only = runAs{what: quotedCmd(strings.Join(cl.rawArgs(inner), " "), "a program"), who: "an administrator"}.only()
+	}
+	return r
 }
 
 // gsudo judges gsudo, sudo for Windows: the command after its options runs
@@ -390,6 +450,6 @@ func (cl *classifier) gsudo(args []arg, cx *cmdCtx) result {
 		return r
 	}
 	r.meet(CatRunAs)
-	r.runAs = append([]runAs{{what: quotedCmd(strings.Join(cl.rawArgs(rest), " "), "a shell"), who: who}}, r.runAs...)
+	r.only = append(runAs{what: quotedCmd(strings.Join(cl.rawArgs(rest), " "), "a shell"), who: who}.only(), r.only...)
 	return r
 }

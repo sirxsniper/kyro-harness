@@ -1,12 +1,29 @@
 package permission
 
-import "testing"
+import (
+	"regexp"
+	"testing"
+)
 
 func onHost(t *testing.T, os string) {
 	t.Helper()
 	saved := hostOS
 	hostOS = os
 	t.Cleanup(func() { hostOS = saved })
+}
+
+var reSudoWord = regexp.MustCompile(`\bsudo\b`)
+
+// linuxForSudo takes the host as Linux while a line written for Linux's
+// sudo is judged: on Windows every sudo is Windows' own, which runs as an
+// administrator (see TestWindowsSudoRunsAsAnAdministrator). Other lines
+// keep the host's. It returns what puts the host back.
+func linuxForSudo(cmd string) func() {
+	saved := hostOS
+	if reSudoWord.MatchString(cmd) {
+		hostOS = "linux"
+	}
+	return func() { hostOS = saved }
 }
 
 // PowerShell's and cmd's commands and Windows' programs: what destroys the
@@ -109,7 +126,7 @@ func TestWindowsCommands(t *testing.T) {
 		hostOS = "windows"
 		defer func() { hostOS = saved }()
 		c := &Checker{Root: `C:\proj`, Home: `C:\Users\tester`, Mode: Auto}
-		for cmd, cat := range map[string]Category{`sc stop wuauserv`: CatStop, `net stop spooler`: CatStop, `sc delete svc`: CatSystem, `net user bob secret /add`: CatSystem} {
+		for cmd, cat := range map[string]Category{`sc stop wuauserv`: CatStop, `net stop spooler`: CatStop, `sc delete svc`: CatSystem, `net user bob secret /add`: CatAccount} {
 			if v := c.Shell(cmd); v.Decision != AskUser || v.Category != cat {
 				t.Errorf("%q on Windows: %+v", cmd, v)
 			}
@@ -256,6 +273,28 @@ func TestUnknownPlaceIsNotTheRoot(t *testing.T) {
 		e := &pathEnv{win: win, home: "/c/users/me", realHome: "/c/users/me"}
 		if e.criticalLexical("", true) || !e.criticalLexical("/", true) || !e.criticalLexical("/c/users/me", true) {
 			t.Errorf("windows %v: an unknown place, the root and the home folder: %v %v %v", win, e.criticalLexical("", true), e.criticalLexical("/", true), e.criticalLexical("/c/users/me", true))
+		}
+	}
+}
+
+// powershell -EncodedCommand is decoded after a colon as after a space
+// (-enc:..., -EncodedCommand:...), its base64 read as written.
+func TestEncodedCommandAfterAColon(t *testing.T) {
+	onHost(t, "windows")
+	keys := "WwBTAHkAcwB0AGUAbQAuAFcAaQBuAGQAbwB3AHMALgBGAG8AcgBtAHMALgBTAGUAbgBkAEsAZQB5AHMAXQA6ADoAUwBlAG4AZABXAGEAaQB0ACgAJwB7AEUATgBUAEUAUgB9ACcAKQA="
+	user := "bgBlAHQAIAB1AHMAZQByACAAYgBvAGIAIAB4AA==" // net user bob x
+	for cmd, ask := range map[string]string{
+		`powershell -enc:` + keys:                          desktopAsk("SendKeys {ENTER}"),
+		`powershell -EncodedCommand:` + keys:               desktopAsk("SendKeys {ENTER}"),
+		`pwsh -NoProfile -ec:` + user:                      `Change the account bob's password?`,
+		`powershell.exe -e:` + user:                        `Change the account bob's password?`,
+		`powershell -EncodedCommand ` + user:               `Change the account bob's password?`,
+		`cmd /c "powershell -encodedcommand:` + user + `"`: `Change the account bob's password?`,
+	} {
+		for _, m := range modes {
+			if v := checker(m, Rules{}).Shell(cmd); v.Decision != AskUser || v.Ask != ask {
+				t.Errorf("%q in %v: %v %s %q, want %q", cmd, m, v.Decision, v.Category, v.Ask, ask)
+			}
 		}
 	}
 }

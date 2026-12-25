@@ -878,6 +878,9 @@ func (cl *classifier) wmiStop(base string, raws []string, cx *cmdCtx) (result, b
 		}
 		switch method {
 		case "create":
+			if line, ok := cimCreate(raws); ok {
+				cl.programLine(line, cx) // the process it starts runs this command line
+			}
 			return result{cat: CatUnclear}, true
 		case "":
 			return result{}, false
@@ -902,10 +905,12 @@ func (cl *classifier) wmiStop(base string, raws []string, cx *cmdCtx) (result, b
 	return r, true
 }
 
-// judgeOthers settles what a line's findings stop and run as another user:
-// a stop whose target written out is another program's process (Procs),
-// and a run as another user or with more rights, are asked about in every
-// mode, with what they would do, and refused where no one can be asked.
+// judgeOthers settles what a line's findings stop and do that only the
+// user can allow: a stop whose target written out is another program's
+// process (Procs), a run as another user or with more rights, a change to
+// a user account and keys pressed or clicks on the desktop are asked about
+// in every mode, with what they would do, and refused where no one can be
+// asked.
 func (c *Checker) judgeOthers(fs []Finding) {
 	var table []Proc
 	looked := false
@@ -914,8 +919,8 @@ func (c *Checker) judgeOthers(fs []Finding) {
 		if f.Category == CatDisaster || f.Category == CatKyroDelete {
 			continue
 		}
-		if f.Category == CatRunAs && len(f.runAs) > 0 {
-			f.Reason, f.ask, f.noOne = reasonRunAs, f.runAs[0].ask(), f.runAs[0].refusal()
+		if o, ok := pickOnly(f.only); ok && isUserOnly(f.Category) {
+			f.Category, f.Reason, f.ask, f.noOne = o.cat, reasonFor(o.cat), o.ask, o.refusal
 		}
 		if len(f.stops) == 0 || c.Procs == nil || c.remote {
 			continue
@@ -933,7 +938,7 @@ func (c *Checker) judgeOthers(fs []Finding) {
 		f.kinds = f.kinds.add(CatStop)
 		// What it stops is the question, also of a stop run as another
 		// user (gsudo taskkill): it says what to leave alone.
-		if rank(f.Category) < rank(CatOtherStop) || f.Category == CatRunAs {
+		if rank(f.Category) < rank(CatOtherStop) || isUserOnly(f.Category) {
 			f.Category, f.Reason, f.ask, f.noOne = CatOtherStop, reasonOtherStop, stopAsk(others), stopRefusal(others)
 		}
 	}

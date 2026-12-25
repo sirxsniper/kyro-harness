@@ -290,6 +290,8 @@ func interpreterName(base string) (string, bool) {
 		return "python", true
 	case base == "nodejs":
 		return "node", true
+	case base == "py" || base == "pyw": // Windows' Python launcher
+		return "python", true
 	case base == "powershell":
 		return "pwsh", true
 	case strings.HasPrefix(base, "perl") && (len(base) == 4 || base[4] == '5'):
@@ -394,8 +396,14 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 	} else if shellNames[base] {
 		r = cl.shellCmd(args, cx)
 		r.eff = a0.word
-	} else if wr, ok := cl.windows(base, args, cx); ok {
+	} else if wr, ok := cl.windows(base, prog, args, cx); ok {
 		r = wr
+		r.eff = a0.word
+	} else if dr, ok := cl.desktopTool(base, args, cx); ok {
+		r = dr
+		r.eff = a0.word
+	} else if ar, ok := cl.account(base, args); ok {
+		r = ar
 		r.eff = a0.word
 	} else {
 		unknown := false
@@ -803,7 +811,9 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 			}
 		}
 	}
-	if kind := scriptKind(prog); kind != "" && (strings.Contains(prog, "/") || cl.cmd) {
+	if kind := scriptKind(prog); kind == "ahk" && (strings.Contains(prog, "/") || cl.cmd) {
+		r.merge(cl.ahkScript(arg{val: prog, known: true}, cx)) // AutoHotkey runs it
+	} else if kind != "" && (strings.Contains(prog, "/") || cl.cmd) {
 		// a script run by its path, or by its name in cmd's folder
 		r.others(cl.scriptOthers(arg{val: prog, known: true}, kind, cx))
 	}
@@ -940,7 +950,22 @@ func (cl *classifier) launched(base string, args []arg, cx *cmdCtx) Category {
 			}
 		case eq && !sure || value && leaveAny[programName(strings.TrimSuffix(baseName(v), ".exe"))] && !cl.hostNext(words, cx.sc):
 		case cl.launchWord(words, sure, false, all, lastIn, cx):
-			judge(words, sure, func(c *cmdCtx) Category { return cl.command(words, c).cat })
+			judge(words, sure, func(c *cmdCtx) Category {
+				r := cl.command(words, c)
+				switch {
+				case sure && len(r.only) > 0:
+					// What only the user can allow is asked with what it
+					// does, as a finding of its own.
+					d := normSpace(strings.Join(vals(words), " "))
+					o, _ := pickOnly(r.only)
+					cl.add(Finding{Category: o.cat, Detail: d, cmdText: d, only: r.only})
+				case !sure && r.cat == CatAccount:
+					return CatSystem // a word that may name the program (getent passwd), as before
+				case !sure && r.cat == CatDesktopInput:
+					return CatShell
+				}
+				return r.cat
+			})
 		}
 	}
 	runner := base // the test runner whose options the words are
@@ -1471,6 +1496,12 @@ func (cl *classifier) wrapper(base string, args []arg, cx *cmdCtx) (result, bool
 	case "sudo":
 		opts, rest := leading(args, "ughpCDrtTU", "--user", "--group", "--host", "--prompt", "--close-from", "--chdir", "--role", "--type", "--command-timeout", "--other-user")
 		inner := skipAssigns(rest)
+		// On Windows sudo is Windows' own (sudo.exe), in Git Bash too, which
+		// has none of its own; cmd's is Windows' wherever it is read. On a
+		// host and on Linux or macOS, PowerShell's sudo is the system's.
+		if cl.cmd || hostOS == "windows" && !cl.pe.remote {
+			return cl.winSudo(opts, inner, cx), true
+		}
 		if optHas(opts, "-e", "--edit") || len(inner) == 0 {
 			return result{cat: CatSystem, secrets: true}, true
 		}
@@ -2698,21 +2729,21 @@ func (cl *classifier) interp(name, base string, args []arg, cx *cmdCtx) result {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if !a.known {
-			return cl.scriptRun(a, cx, false)
+			return cl.interpScript(name, a, cx)
 		}
 		v := a.val
 		switch {
 		case v == "-":
-			return cl.stdinCode(cx, false)
+			return cl.interpStdin(name, cx)
 		case v == "--":
 			if i+1 < len(args) {
-				return cl.scriptRun(args[i+1], cx, false)
+				return cl.interpScript(name, args[i+1], cx)
 			}
-			return cl.stdinCode(cx, false)
+			return cl.interpStdin(name, cx)
 		case contains(spec.code, v):
-			return result{cat: CatShell}
+			return cl.inlineCode(name, args[i:], cx)
 		case spec.codeShort != "" && len(v) > 1 && v[0] == '-' && v[1] != '-' && strings.ContainsAny(v[1:], spec.codeShort):
-			return result{cat: CatShell}
+			return cl.inlineCode(name, args[i:], cx)
 		case spec.module != "" && strings.HasPrefix(v, spec.module):
 			mod := strings.TrimPrefix(v, spec.module)
 			rest := args[i+1:]
@@ -2732,10 +2763,44 @@ func (cl *classifier) interp(name, base string, args []arg, cx *cmdCtx) result {
 			i++
 		case strings.HasPrefix(v, "-"):
 		default:
-			return cl.scriptRun(a, cx, false)
+			return cl.interpScript(name, a, cx)
 		}
 	}
-	return cl.stdinCode(cx, false)
+	return cl.interpStdin(name, cx)
+}
+
+// inlineCode judges code an interpreter is given on its command line
+// (python -c, node -e, osascript -e, each -e of them), read as text for
+// what only the user can allow (see codeOnly).
+func (cl *classifier) inlineCode(name string, args []arg, cx *cmdCtx) result {
+	t := readCode(strings.Join(vals(args), "\n"), codeLang(name))
+	t.pyDir = cl.pyHere(cx)
+	return onlyResult(cl.codeFound(t, cx.sc))
+}
+
+// interpStdin judges an interpreter that reads its program from standard
+// input (see stdinCode), the program read as text when the line shows it.
+func (cl *classifier) interpStdin(name string, cx *cmdCtx) result {
+	code, r, ok := cl.stdinBody(cx)
+	if ok {
+		t := readCode(code, codeLang(name))
+		t.pyDir = cl.pyHere(cx)
+		r.others(nil, cl.codeFound(t, cx.sc))
+	}
+	return r
+}
+
+// interpScript judges an interpreter running the script file a (see
+// scriptRun), the script read as text when it is the project's or in the
+// scratch folder (see scriptOthers).
+func (cl *classifier) interpScript(name string, a arg, cx *cmdCtx) result {
+	r := cl.scriptRun(a, cx, false)
+	kind := codeLang(name)
+	if kind == "" {
+		kind = "code"
+	}
+	r.others(cl.scriptOthers(a, kind, cx))
+	return r
 }
 
 // source judges `source file` and `. file`. Code it reads from standard

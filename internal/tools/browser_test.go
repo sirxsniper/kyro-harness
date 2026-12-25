@@ -66,7 +66,7 @@ func formServer(t *testing.T) *httptest.Server {
 		w.WriteHeader(http.StatusUnauthorized)
 	})
 	mux.HandleFunc("/hang", func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
-	s := httptest.NewServer(mux)
+	s := pageServer(mux)
 	t.Cleanup(func() { s.CloseClientConnections(); s.Close() })
 	return s
 }

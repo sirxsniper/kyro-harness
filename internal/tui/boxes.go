@@ -280,7 +280,8 @@ func permOptions(r agent.PermissionRequest) []string {
 		yes = "Yes"
 	}
 	switch r.Verdict.Category {
-	case permission.CatKyro, permission.CatSecretUse, permission.CatKyroSecret, permission.CatUnboxed, permission.CatOtherStop, permission.CatRunAs: // asked every time: no "don't ask again"
+	case permission.CatKyro, permission.CatSecretUse, permission.CatKyroSecret, permission.CatUnboxed, permission.CatOtherStop, permission.CatRunAs,
+		permission.CatAccount, permission.CatDesktopInput: // asked every time: no "don't ask again"
 		return []string{yes, "No, and tell Kyro what to do instead"}
 	}
 	return []string{yes, "Yes, and don't ask again for " + what + " in this project", "No, and tell Kyro what to do instead"}

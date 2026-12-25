@@ -912,9 +912,11 @@ func TestLaunchersAfterAFlag(t *testing.T) {
 			`bear -- toolbox run make`, `bear -- op run -- make`},
 	} {
 		for _, l := range lines {
+			back := linuxForSudo(l)
 			if v := c.Shell(l); v.Decision != AskUser || v.Category != want {
 				t.Errorf("%q should ask as %s: %+v", l, want, v)
 			}
+			back()
 		}
 	}
 	for _, l := range []string{`mpirun --oversubscribe dd if=/dev/zero of=/dev/sda bs=1M`, `srun -l dd if=/dev/zero of=/dev/sda`,
