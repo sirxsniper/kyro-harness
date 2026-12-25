@@ -109,7 +109,8 @@ var inspectors = map[string]bool{"ls": true, "cat": true, "grep": true, "egrep":
 	"get-item": true, "write-output": true, "write-host": true}
 
 // neutral are shell words that run nothing of their own.
-var neutral = map[string]bool{"cd": true, "pushd": true, "popd": true, "export": true, "set": true, "set-location": true, "!": true}
+var neutral = map[string]bool{"cd": true, "pushd": true, "popd": true, "export": true, "set": true, "set-location": true, "!": true,
+	"sleep": true, "kill": true, "wait": true, "exit": true}
 
 // reCommandSplit parts a command line where another command starts: after
 // && || ; | a newline, and inside $( ), <( ) and backquotes.
@@ -123,20 +124,39 @@ func InspectOnly(check string) bool { return inspectOnly(check, true, nil) }
 
 // inspectOnly is InspectOnly, with a request that fetches a file as it is
 // counted as looking at it only when fetches is set; static (nil for none)
-// says which ports a server only serves files on (fetchOnly).
-func inspectOnly(check string, fetches bool, static func(port int) bool) bool {
+// says which addresses the server at a port sends as they are (fetchOnly).
+// Then a server that only serves files, started by the check itself, runs
+// nothing either, and sends every address on the ports it listens on.
+func inspectOnly(check string, fetches bool, static func(port int, p string) bool) bool {
+	var parts []string
 	for _, part := range reCommandSplit.Split(check, -1) {
+		parts = append(parts, reBackground.Split(part, -1)...)
+	}
+	served := map[int]bool{}
+	for _, part := range parts {
+		if fetches && fileServerCommand(part) {
+			for _, u := range portsNamed(part, false) {
+				served[u.port] = served[u.port] || u.bind
+			}
+		}
+	}
+	sends := func(port int, p string) bool { return served[port] || static != nil && static(port, p) }
+	for _, part := range parts {
 		w := programName(firstWord(part))
 		if w == "" {
 			continue
 		}
 		words := strings.Fields(part)
-		if !inspectors[w] && !neutral[w] && !syntaxOnly(w, words) && !(fetches && fetchOnly(words, static)) {
+		if !inspectors[w] && !neutral[w] && !syntaxOnly(w, words) && !(fetches && (fileServerCommand(part) || fetchOnly(words, sends))) {
 			return false
 		}
 	}
 	return true
 }
+
+// reBackground parts a command where it sends one to the background (&,
+// not && nor a redirect's &).
+var reBackground = regexp.MustCompile(`\s&(?:\s|$)`)
 
 // allInspect reports whether every one of checks only looks (looksOnly).
 func allInspect(env *Env, checks []string) bool {

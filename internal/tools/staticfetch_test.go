@@ -79,3 +79,50 @@ func TestVerifyTakesAFileServerFetchAsLooking(t *testing.T) {
 		t.Fatal("looksOnly")
 	}
 }
+
+// A request to a server that only sends files fetches a file as it is,
+// with a query too; so does one to a server of files the check starts
+// itself, and one to PHP's own server for an address that comes to an
+// index.html with no index.php on its way. A request PHP runs is a check.
+func TestFetchFromAServerOfFilesOnlyLooks(t *testing.T) {
+	env := newEnv(t)
+	env.Port = 8262
+	for c, want := range map[string]bool{
+		"python3 -m http.server $KYRO_PORT >/dev/null 2>&1 & S=$!; sleep 1; curl -s localhost:$KYRO_PORT/ | grep -q 'Harbour Beans'; R=$?; kill $S; exit $R": true,
+		`npx serve -l $KYRO_PORT . & sleep 1; curl -s "localhost:$KYRO_PORT/app.js?v=1" | grep -q 'Thank you,'`:                                              true,
+		"python3 -m http.server $KYRO_PORT & sleep 1; node app.js":                                                                                           false,
+		"php -S 127.0.0.1:$KYRO_PORT & sleep 1; curl -s localhost:$KYRO_PORT/api.php | grep -q x":                                                            false,
+	} {
+		if got := env.looksOnly(c); got != want {
+			t.Errorf("looksOnly(%q) = %v, want %v", c, got, want)
+		}
+	}
+
+	env.BG = NewBackground()
+	files := &bgItem{BackgroundItem: BackgroundItem{Kind: KindShell, Command: "python -m http.server 8263", Ports: []int{8263}}}
+	php := &bgItem{BackgroundItem: BackgroundItem{Kind: KindShell, Command: "php -S 127.0.0.1:8264 -t .", Ports: []int{8264}}}
+	routed := &bgItem{BackgroundItem: BackgroundItem{Kind: KindShell, Command: "php -S 127.0.0.1:8265 router.php", Ports: []int{8265}}}
+	env.BG.add(files)
+	env.BG.add(php)
+	env.BG.add(routed)
+	run(t, env, WriteFile{}, map[string]any{"file_path": "index.html", "content": "<h1>Harbour Beans</h1>\n"})
+	for c, want := range map[string]bool{
+		`curl -fsS "localhost:8263/app.js?v=1" | grep -q "Thank you,"`: true,
+		"curl -fsS localhost:8264/ | grep -q Harbour":                  true,
+		"curl -fsS localhost:8264/about | grep -q Harbour":             true,
+		"curl -fsS localhost:8264/api.php | grep -q Harbour":           false,
+		"curl -fsS localhost:8265/ | grep -q Harbour":                  false,
+	} {
+		if got := env.looksOnly(c); got != want {
+			t.Errorf("looksOnly(%q) = %v, want %v", c, got, want)
+		}
+	}
+	run(t, env, WriteFile{}, map[string]any{"file_path": "index.php", "content": "<?php echo 'Harbour Beans';\n"})
+	if env.looksOnly("curl -fsS localhost:8264/ | grep -q Harbour") {
+		t.Error("PHP runs index.php for /")
+	}
+	r := run(t, env, Verify{}, map[string]any{"checks": []any{`curl -fsS "localhost:8263/index.html?v=2" | grep -q Harbour`}})
+	if !r.IsError || !strings.Contains(r.Content, "a page is proven by its pictures") {
+		t.Fatalf("verify of a file a server of files sends: %+v", r)
+	}
+}
