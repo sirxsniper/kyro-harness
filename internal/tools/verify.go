@@ -21,7 +21,7 @@ type Verify struct{}
 func (Verify) Name() string { return "verify" }
 
 func (Verify) Description() string {
-	return "Run the project's checks (build, tests, lint, types), a running workflow's, and any you give; report pass or fail with each check's last lines. Once it passes after your last change, Kyro does not run the checks again."
+	return "Run the project's checks (build, tests, lint, types), a running workflow's, and any you give; report pass or fail with each check's last lines. Give a check here rather than running it in the shell first. Once it passes after your last change, Kyro does not run the checks again."
 }
 
 func (Verify) Schema() map[string]any {
@@ -261,7 +261,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if len(checks) == 0 {
 		return errResult("this project has no checks of its own. Call verify again with checks: commands that prove this change works, for example running the script and comparing its output with what is expected. If nothing can be checked, end your final message with 'Not verified:' and why.")
 	}
-	if always == 0 && allInspect(checks) {
+	if always == 0 && noneRuns(checks) {
 		// The given checks are the whole verdict: one that only looks at
 		// files proves nothing.
 		return errResult(inspectOnlyNote, strings.Join(checks, "; "), "and nothing was run")
@@ -269,6 +269,9 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	for _, c := range checks[always:] {
 		if serverStart(c) {
 			return errResult(serverCheckNote, strings.TrimSpace(c))
+		}
+		if msg := wrongSyntaxCheck(c); msg != "" {
+			return errResult("%s", msg)
 		}
 	}
 	shell := env.Shell
@@ -341,11 +344,32 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if windowsBash(shell) {
 		nulBefore = nulFiles(env.Root)
 	}
+	// A given check that passed at the last passing verify, which wrote no
+	// file, is not run again while the files are as it left them. They are
+	// read again once a check has run here: it may have written.
+	startTree, treeNow, treeOld := "", "", false
+	if len(checks) > always && env.Tree != nil {
+		startTree = env.Tree()
+		treeNow = startTree
+	}
+	readTree := func() string {
+		if treeOld {
+			treeNow, treeOld = env.Tree(), false
+		}
+		return treeNow
+	}
+	var given []string // the given checks that passed, those not run again included
 	for i, c := range checks {
 		if vctx.Err() != nil {
 			break
 		}
+		if i >= always && startTree != "" && env.State.PassedBefore(c, readTree) {
+			passed, given = append(passed, c), append(given, c)
+			fmt.Fprintf(&out, "PASS  %s · passed at the last verify, and no file changed since: not run again\n", checkLine(wfNow, c))
+			continue
+		}
 		ran++
+		treeOld = true
 		if env.Progress != nil {
 			env.Progress(fmt.Sprintf("check %d of %d · %s", i+1, len(checks), firstLine(c, 80)))
 		}
@@ -405,14 +429,26 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			}
 			continue
 		}
+		if i >= always && writeOnly(c) {
+			// Test data set up or reset: run where it was given, never
+			// counted as a check.
+			fmt.Fprintf(&out, "RAN  %s  %s · only writes files (test data set up or reset): not counted as a check\n", checkLine(wfNow, c), took)
+			continue
+		}
 		passed = append(passed, c)
 		switch {
 		case i < always && own[strings.TrimSpace(c)]:
 			ranOwn++
 		case i < always:
 			ranAgreed++
+		default:
+			given = append(given, c)
 		}
-		fmt.Fprintf(&out, "PASS  %s  %s%s\n", checkLine(wfNow, c), took, passTail(env, buf.String()))
+		mark := ""
+		if !own[strings.TrimSpace(c)] && InspectOnly(c) {
+			mark = " · only looks at files or syntax: no proof that it works"
+		}
+		fmt.Fprintf(&out, "PASS  %s  %s%s%s\n", checkLine(wfNow, c), took, passTail(env, buf.String()), mark)
 	}
 	if nulBefore != nil {
 		out.WriteString(nulNote(removeNewNulFiles(env.Root, nulBefore, env.Root)))
@@ -474,6 +510,9 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		out.WriteString("\nVerify failed. Fix the failures above, then run verify again.")
 		return Result{Content: out.String(), Display: fmt.Sprintf("%d of %s passed", len(passed), countText(len(checks), "check", "checks")), IsError: true,
 			Missing: missing, Failed: failed}
+	}
+	if startTree != "" && tree == startTree { // the checks wrote no file
+		env.State.NotePassedGiven(tree, given)
 	}
 	screen := env.State.UIChanged() // before the proof forgets the screens it proved
 	ok, needShot := env.State.RecordChecks(true, tree, passedLine(passed))

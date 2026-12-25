@@ -37,3 +37,45 @@ func TestHeldItemIsNamedAtTheFinish(t *testing.T) {
 		t.Fatalf("the unproven-work note comes once, after the finish note, and the reply that says so ends the turn: %d calls", len(seen))
 	}
 }
+
+// The note that the task list has not changed for a while is not given
+// while Kyro holds an item for its proof: the model did tick it, and the
+// hold says what it waits for. Without a held item it is given as before.
+func TestStaleListNoteWaitsForAHeldItem(t *testing.T) {
+	stale := func(tick string) ([]string, [][]string) {
+		replies := []string{
+			call("todo_write", map[string]string{"todos": `[{"content":"write add.py","status":"in_progress"}]`}),
+			call("write_file", map[string]string{"file_path": "add.py", "content": "import sys\nprint(int(sys.argv[1]) + int(sys.argv[2]))\n"}),
+			call("todo_write", map[string]string{"todos": `[{"content":"write add.py","status":"` + tick + `"}]`}),
+		}
+		for i := range staleTodoCalls + 1 {
+			replies = append(replies, call("run_shell_command", map[string]string{"command": fmt.Sprintf("echo step %d", i)}))
+		}
+		replies = append(replies, "Not verified: Python is not installed here.", "Not verified: Python is not installed here.", "Never sent.")
+		_, ui, seen := runScript(t, "write add.py", replies, func(a *Agent, root string) { a.cfg.Checks, a.env.Checks = nil, nil })
+		var notes [][]string
+		for _, req := range seen {
+			notes = append(notes, []string{noteIn(last(req))})
+		}
+		return guidesFired(ui), notes
+	}
+	fired, notes := stale("completed")
+	for i, n := range notes {
+		if strings.Contains(n[0], "has not changed in the last") {
+			t.Fatalf("request %d: the stale-list note while the item is held: %s", i, n[0])
+		}
+	}
+	for _, g := range fired {
+		if strings.HasPrefix(g, "task-list-update") {
+			t.Fatalf("guides: %v", fired)
+		}
+	}
+	fired, _ = stale("in_progress")
+	found := false
+	for _, g := range fired {
+		found = found || strings.HasPrefix(g, "task-list-update")
+	}
+	if !found {
+		t.Fatalf("an item left in progress, not held, gets the note: %v", fired)
+	}
+}

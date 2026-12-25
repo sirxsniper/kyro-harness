@@ -105,6 +105,7 @@ func TestVerifyTextsSteerTheLastRun(t *testing.T) {
 	d := Verify{}.Description()
 	for _, want := range []string{
 		"Run the project's checks (build, tests, lint, types), a running workflow's, and any you give; report pass or fail with each check's last lines.",
+		"Give a check here rather than running it in the shell first.",
 		"Once it passes after your last change, Kyro does not run the checks again.",
 	} {
 		if !strings.Contains(d, want) {

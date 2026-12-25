@@ -21,6 +21,7 @@ A command whose tools cannot edit files (no `write_file` or `edit`) is held to t
 - **A builder**, and a custom agent that edits the project, proves its work before its report goes back, as the main agent does before it finishes: Kyro runs the checks after its change and a failure goes back to it, and it is asked for proof and pictures. Its report ends with `Checked:` or `Not verified:` and why. Reviewers, critics and explorers change nothing of the project's and are not held to it. A reviewer's or critic's command that changes project files fails, named file by file with what to do (put them back, try things on a copy under `$KYRO_TMP`), and its report ends with a note to the main agent naming those files, whatever the report says.
 - When the builder has ended, Kyro says itself whether its verify passed after its last change on the files as they are: in the prompt its report wakes, and after the report of one the main agent waited for.
 - In a workflow step a builder makes, checks that fail go back to the builder: the main agent is told to start it again with what failed, not to fix it itself.
+- A subagent's report ends with what Kyro saw its calls do: the project files they changed, the writes that changed nothing (refused or failed, with why) and the commands refused before they ran. When the report names a file no write of which went through, and the file is as it was, the main agent is told so and not to pass on what the report says was done to it: a builder told the checks were locked cannot report them extended.
 
 ## Task lists
 
@@ -76,6 +77,10 @@ Every picture sent to the model is at most 2000 pixels on its long edge; the fil
 
 ## Other checks
 
+- A command given to `verify` that only writes files (test data set up or reset: `printf '[]
+' > messages.json`, `rm -f votes.json`) runs where it was given, but it is no check: its line says so and it is not counted; given alone, it is refused as nothing was run. A check that only looks at files or at the syntax, given beside ones that run what was built, passes marked as no proof.
+- A syntax check given a file it does not read is refused before anything runs, with the check that reads it: `php -l app.js` passes any file without `<?php`, so `node --check app.js` is asked for.
+- A check given twice in one call runs once. One that passed at the last passing `verify`, whose checks wrote no file, is not run again while the files are as it left them: its line says it passed and nothing changed.
 - Checks that could not run (their command not installed yet) are tried again once the files change: installing a fresh project's packages turns them back on.
 - "It was already failing" is taken only when `try_checks` ran the failing check on a clean copy of the last commit in the same turn (before the change or after it) and it failed there too; otherwise the model is told once more how to show it. A reply after the model's own failed `verify` gets the same note. It is not said after a trivial change or a turn that changed nothing (a question about the failure is answered), when the only failing checks could not run (their command is not installed), nor once Kyro has stopped for them (a workflow's final checks, or three tries).
 - The checks of a plan approved to be built now run with every `verify`, as a goal's criteria do, until the work is proven after a change: the plan is built, and later work is not held to them. Those that only look at files prove no change of code (see Workflows).

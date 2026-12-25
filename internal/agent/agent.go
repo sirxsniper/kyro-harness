@@ -308,6 +308,8 @@ type Agent struct {
 	// changes (a builder, a custom agent that edits), so its changes are the
 	// main agent's work: it is held to their proof before it reports.
 	sharesState bool
+	// did is what Kyro saw a subagent's calls do, added to its report.
+	did subWork
 
 	subMu                    sync.Mutex
 	subRunning               int                    // helpers holding a place (takeSlot)
@@ -2806,6 +2808,16 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 	if args == nil {
 		args = map[string]any{}
 	}
+	if a.sub != "" {
+		// A subagent's write or command refused here is in its record,
+		// which its report carries.
+		defer func() {
+			if p == nil {
+				s, _ := out.Content.(string)
+				a.noteRefused(name, args, s)
+			}
+		}()
+	}
 	if name == "mcp_call" { // the MCP tool it names, with its own checks
 		real, inner, err := unwrapMCPCall(args)
 		if err != nil {
@@ -3105,6 +3117,7 @@ func (a *Agent) finishTool(ctx context.Context, p *pendingCall) []tools.Image {
 		// A subagent's calls are not in the conversation: keep what each one
 		// did, so its work can be checked afterwards.
 		ev["sub"], ev["args"] = a.sub, logArgs(args)
+		a.noteRan(name, args, res, raw)
 		if res.IsError {
 			// What went wrong: a command's error is at the end of its
 			// output, another tool's at the start.
@@ -3594,6 +3607,9 @@ func (a *Agent) report(ctx context.Context, task string) (string, error) {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == "assistant" {
 			if s, ok := msgs[i].Content.(string); ok && strings.TrimSpace(s) != "" {
+				if did := a.workNote(s); did != "" {
+					s += "\n\n" + did
+				}
 				if left != "" {
 					s += "\n\n" + left
 				}
