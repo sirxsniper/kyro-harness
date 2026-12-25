@@ -65,13 +65,16 @@ func proveNote(st *tools.State, root string, host bool) string {
 		n += " (" + files + ")"
 	}
 	switch {
-	case st.ScreensOnly() && len(st.ShotsMissing()) > 0:
-		// Pictures of a changed screen prove it.
+	case st.PagesOnly() && len(st.ShotsMissing()) > 0:
+		// Pictures of a changed page prove it.
 		n += ". Prove it by picturing it after your last change: " + shotWhat(st) + ". Use what the request asks for (click, type, play) with browser, and look at each picture against the request."
 	default:
-		n += ". Prove it: run it (the script with sample input, the server started with is_background plus a request to it, the page with screenshots), or write a small test under $KYRO_TMP, and pass those commands to verify as checks. Checks that only look at files (ls, cat, grep) prove nothing."
+		n += ". Prove it with verify: give it as checks the commands that use what you built and compare the output, e.g. `python app.py 2 3 | grep -qx 5`, `curl -fsS localhost:PORT/ | grep -q '<text>'`, or a small test under $KYRO_TMP that imports and calls the new code. Start a server or an app with run_shell_command is_background first; never give it to verify. Checks that only look at files or the syntax prove nothing."
 		if st.UIChanged() || st.WindowChanged() {
 			n += " A changed screen needs its pictures after your last change too: " + shotWhat(st) + "."
+		}
+		if st.DrawsWindow() {
+			n += " A window's picture shows how it looks, not what its buttons do: test those by calling what they call."
 		}
 	}
 	if host {

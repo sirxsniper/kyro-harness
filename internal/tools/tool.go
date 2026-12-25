@@ -847,29 +847,44 @@ func (s *State) shotsNeeded(here bool) []string {
 }
 
 // PicturedOnly reports whether every file changed since the last proof
-// draws a screen and the screens have every picture they need after the
-// last change: for a project with no checks, the pictures prove it.
+// draws a page and the pages have every picture they need after the last
+// change: for a project with no checks, the pictures prove it. A window's
+// picture shows how it looks, not that its buttons do what they should,
+// so a desktop program is never proven by pictures alone.
 func (s *State) PicturedOnly() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.sinceProof) == 0 || s.shotAt.Before(s.lastChange) {
+	if !s.pagesOnly() || s.shotAt.Before(s.lastChange) {
 		return false
-	}
-	for _, d := range s.sinceProof {
-		if d.Screen == "" {
-			return false
-		}
 	}
 	return len(s.shotsNeeded(false)) == 0
 }
 
-// ScreensOnly reports whether every file changed since the last proof
-// draws a screen.
-func (s *State) ScreensOnly() bool {
+// DrawsWindow reports whether a file changed since the last proof draws a
+// program's own window, pictured already or not.
+func (s *State) DrawsWindow() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, d := range s.sinceProof {
-		if d.Screen == "" {
+		if d.Screen == ScreenWindow {
+			return true
+		}
+	}
+	return false
+}
+
+// PagesOnly reports whether every file changed since the last proof draws
+// a page a browser pictures.
+func (s *State) PagesOnly() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pagesOnly()
+}
+
+// pagesOnly is PagesOnly for a caller that holds s.mu.
+func (s *State) pagesOnly() bool {
+	for _, d := range s.sinceProof {
+		if d.Screen != ScreenPage {
 			return false
 		}
 	}

@@ -416,7 +416,7 @@ func TestProofAskedAtMostTwice(t *testing.T) {
 	if len(seen) != 4 || len(proofNotes(seen)) != 2 {
 		t.Fatalf("two asks at most: %d calls, %d asks", len(seen), len(proofNotes(seen)))
 	}
-	if !strings.Contains(proofNotes(seen)[0], "Prove it: run it") {
+	if !strings.Contains(proofNotes(seen)[0], "Prove it with verify: give it as checks the commands that use what you built") {
 		t.Fatalf("a script is proved by running it: %s", proofNotes(seen)[0])
 	}
 }

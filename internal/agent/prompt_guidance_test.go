@@ -11,7 +11,7 @@ func TestPromptGuidance(t *testing.T) {
 	p := SystemPrompt(t.TempDir(), "/bin/sh", "", "", "", nil, "")
 	for _, want := range []string{
 		"- The project's checks (its build, tests and linter) must pass after your last change. Run them with verify, not in the shell; while you work, run single tests in the shell as you like, but the last run before your reply is verify. A verify that passed after your last change counts; where the project has checks, Kyro also runs them after your reply and gives you any failure. A check that already failed before your change is not yours to fix unless asked: show it fails the same on the last commit (try_checks where head) and say so. Test a page with forms or buttons with browser.\n",
-		"- Keep replies short and plain. End with what changed, the evidence (see Before you finish), and anything not done.\n",
+		"- Keep replies short and plain: what changed, the evidence (see Before you finish), and anything not done.\n",
 		"- Scratch work (throwaway copies, experiments) goes under $KYRO_TMP, never /tmp or elsewhere outside the project. ",
 		`For a scratch folder, name it as its own statement: d="$KYRO_TMP/<what it is for>"; mkdir -p "$d" (Kyro then knows every path under it; a random mktemp name makes it ask). Python: tempfile.mkdtemp(dir=os.environ["KYRO_TMP"]). Kyro clears old scratch files itself: you need not clean up; if you do, remove only what you made, by its exact name, never by pattern or age.`,
 		"- Change nothing outside the project and $KYRO_TMP unless the request needs it: no system files (/etc, /usr), other folders, global settings (git config --global, shell profiles, ~/.ssh/config) or installs (sudo, apt, brew, or pip and npm outside the project's own environment). When something outside blocks the task, work around it inside the project if you can, and tell the user what to change and why.\n",
@@ -114,11 +114,13 @@ func TestPromptHasNoOptOut(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"\n# Before you finish\nFor any change beyond docs or a typo:\n1. Run verify.\n",
-		"2. Use what you built the way the user will: the script with sample input, the server (is_background) with a request to it, the page in the browser.\n",
-		"3. For a screen: screenshots at 1280×800 and 390×844 of every page and state asked for, after clicking through the main flow",
-		"A desktop app or game: start it with is_background, then screenshot with window.",
-		"4. End your reply with \"Checked:\" and each command and what it printed, each screenshot and what it showed; or \"Not verified:\" and why.\n",
+		// The harness's trivial rule, and verify proves it: what the
+		// harness accepts as proof is what the rule asks for.
+		"\n# Before you finish\nFor any change beyond docs, comments or a line or two in one file:\n1. Prove it with verify: give it as checks commands that use what you built as the user will and compare the output (python app.py 2 3 | grep -qx 5; curl -fsS localhost:PORT/ | grep -q '<text>'). Start a server or app first with run_shell_command is_background; never give it to verify.\n",
+		"2. A screen: screenshots at 1280×800 and 390×844 of every page and state asked for, after clicking through the main flow",
+		"A desktop program (tkinter, pygame, Electron, WPF; not a web page or browser game): start it with is_background, then screenshot with window.",
+		// One rule for the end of the reply: the evidence, then <next>.
+		"3. Before the <next> line, \"Checked:\" with each command and what it printed, each screenshot and what it showed; or \"Not verified:\" and why.\n",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("the prompt lacks %q", want)
@@ -128,9 +130,32 @@ func TestPromptHasNoOptOut(t *testing.T) {
 	if i, j := strings.Index(p, "# Before you finish"), strings.Index(p, "# The end of your turn"); i < 0 || j < i || strings.Count(p[i:j], "\n# ") != 0 {
 		t.Error("the finish block comes right before the end of the turn")
 	}
+	if strings.Contains(p, "End your reply with") || strings.Contains(p, "Keep replies short and plain. End with") {
+		t.Error("one rule says how a reply ends")
+	}
 	for _, role := range []string{"reviewer", "critic"} {
 		if !strings.Contains(rolePrompts[role], "For a change with a screen, take screenshots at both widths (1280×800 and 390×844) and compare them with the request.") {
 			t.Errorf("the %s is not told to look at the screen", role)
+		}
+	}
+}
+
+// A reply says it is not verified as the rule words it: "Not verified:"
+// and why, or a line that starts so. The words inside a sentence about
+// the work's subject do not end the turn.
+func TestNotVerifiedSaid(t *testing.T) {
+	for reply, want := range map[string]bool{
+		"Not verified: Python is not installed here.":                true,
+		"Done. Not verified: the narrow shot could not be taken.":    true,
+		"Checked: sh app.sh printed 42.\n**Not verified** the phone": true,
+		"Unverified: no browser here.":                               true,
+		"Done. Not verified.":                                        true,
+		"Fixed login for unverified users.":                          false,
+		"Users whose email is not verified are now blocked.":         false,
+		"Done.": false,
+	} {
+		if got := notVerifiedSaid(reply); got != want {
+			t.Errorf("notVerifiedSaid(%q) = %v, want %v", reply, got, want)
 		}
 	}
 }
