@@ -117,6 +117,26 @@ func shotNote(st *tools.State, root string, checked bool) string {
 	return n + ": picture it after your last change, " + shotWhat(st) + ", and look at each against the request. Fix what they show and picture it again. If it cannot be pictured here, end your reply with \"Not verified:\" and why."
 }
 
+// shotAgainNote asks once more for the pictures asked for already, when the
+// reply took none and changed nothing since: take them, or say why not.
+func shotAgainNote(st *tools.State) string {
+	return "[Kyro] A file you changed draws a screen, and the pictures asked for are still missing: " + shotWhat(st) + ". Take them now and look at each against the request, or end your reply with \"Not verified:\" and why."
+}
+
+// unprovenNote is the one note on a reply that would end the turn with the
+// work unproven once the asks for proof are used up: the reply says so.
+func unprovenNote(st *tools.State) string {
+	what := "nothing has run or tested it since your last change"
+	miss := st.ShotsMissing()
+	switch {
+	case st.ShotDue():
+		what = "its checks passed, but " + strings.Join(miss, " and ") + " of the changed screen are still to take"
+	case len(miss) > 0:
+		what += ", and " + strings.Join(miss, " and ") + " of the changed screen are still to take"
+	}
+	return "[Kyro] Your reply ends the turn, but the work is not proven: " + what + ". Prove it now, or write your reply again ending with \"Not verified:\" and why."
+}
+
 // shotWhat says which pictures are still to take, and with what.
 func shotWhat(st *tools.State) string {
 	miss := st.ShotsMissing()

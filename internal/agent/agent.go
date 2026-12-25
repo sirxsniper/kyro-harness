@@ -1572,12 +1572,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	toldUnasked := false
 	askedCall := false // a call written as text was asked for again as a tool call
 	// The asks for proof at the end of the turn: for the pictures of a
-	// changed screen (again only after a later change than at the last
-	// ask), for proof where there are no checks, once more for checks left
-	// failing, and to try a change made on a host there.
+	// changed screen (again after a later change than at the last ask, or
+	// when none was taken), for proof where there are no checks, once more
+	// for checks left failing, to try a change made on a host there, and,
+	// once they are used up, for a reply that says the work is unproven.
 	shotAsks, proofAsks := 0, 0
 	var shotAskedAt time.Time
-	failNoted, hostAsked := false, false
+	failNoted, hostAsked, unprovenNoted := false, false, false
 	touched := false // a call that may change files ran: not one that only looks
 	turnStart := time.Now()
 	// proofFrom is where the changes this turn must prove begin: its own
@@ -1910,9 +1911,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 					}
 				case checkNeedsShot:
 					// Asked again after a later change (a fix of what the
-					// pictures showed), twice a turn at most; never for a
-					// turn whose own changes were trivial.
-					if shotAsks < 2 && (shotAsks == 0 || a.state.LastChange().After(shotAskedAt)) && !(shotAsks > 0 && said) && !a.state.TrivialSince(proofFrom) {
+					// pictures showed), or when the reply took none and does
+					// not say why; twice a turn at most, never for a turn
+					// whose own changes were trivial.
+					if shotAsks < 2 && !(shotAsks > 0 && said) && !a.state.TrivialSince(proofFrom) {
+						if shotAsks > 0 && !a.state.LastChange().After(shotAskedAt) {
+							note = shotAgainNote(a.state)
+						}
 						shotAsks++
 						shotAskedAt = a.state.LastChange()
 						a.cfg.Log.Event("shot_asked", map[string]any{"missing": a.state.ShotsMissing()})
@@ -1972,6 +1977,16 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 					a.add(provider.Message{Role: "user", Content: note})
 					continue
 				}
+			}
+			if settled && !unprovenNoted && !said && !asking && end.Reason != "checks" && a.state.Unverified() && !a.state.ChecksFailed() && !a.state.TrivialSince(proofFrom) {
+				// The asks are used up and the work is still unproven: the
+				// reply that ends the turn says so, whatever else it says.
+				// Failing checks have notes of their own, and a question
+				// waits for the user.
+				unprovenNoted = true
+				a.cfg.Log.Event("unproven_noted", nil)
+				a.add(provider.Message{Role: "user", Content: unprovenNote(a.state)})
+				continue
 			}
 			if end.Reason == "checks" && !a.state.ChecksFailed() {
 				// The checks failed three times, but the turn went on and

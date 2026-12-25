@@ -402,22 +402,43 @@ func TestTrivialChangeNoExtraStep(t *testing.T) {
 }
 
 // Asked to prove a change, a model that only says it is done is asked once
-// more, never a third time.
+// more, never a third time: then it is asked once to say in its reply that
+// the work is not verified.
 func TestProofAskedAtMostTwice(t *testing.T) {
 	var seen [][]provider.Message
 	srv := fakeQwen(t, []string{
 		call("write_file", map[string]string{"file_path": "add.py", "content": "import sys\nprint(int(sys.argv[1]) + int(sys.argv[2]))\n"}),
-		"Done.", "Done, it works.", "It is done.",
+		"Done.", "Done, it works.", "It is done.", "Still done.", "Never sent.",
 	}, &seen)
 	defer srv.Close()
 	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
 	a.cfg.Checks, a.env.Checks = nil, nil
 	a.Run(context.Background(), "write add.py")
-	if len(seen) != 4 || len(proofNotes(seen)) != 2 {
-		t.Fatalf("two asks at most: %d calls, %d asks", len(seen), len(proofNotes(seen)))
+	if len(seen) != 5 || len(proofNotes(seen)) != 2 {
+		t.Fatalf("two asks at most, then one note: %d calls, %d asks", len(seen), len(proofNotes(seen)))
 	}
 	if !strings.Contains(proofNotes(seen)[0], "Prove it with verify: give it as checks the commands that use what you built") {
 		t.Fatalf("a script is proved by running it: %s", proofNotes(seen)[0])
+	}
+	if last := lastText(seen[4]); last != "[Kyro] Your reply ends the turn, but the work is not proven: nothing has run or tested it since your last change. Prove it now, or write your reply again ending with \"Not verified:\" and why." {
+		t.Fatalf("the last note: %s", last)
+	}
+}
+
+// A reply that ends on a question waits for the user: once the asks are
+// used up, it is not asked to say the work is not verified.
+func TestQuestionAfterTheAsksIsNotNoted(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{
+		call("write_file", map[string]string{"file_path": "add.py", "content": "import sys\nprint(int(sys.argv[1]) + int(sys.argv[2]))\n"}),
+		"Done.", "Done, it works.", "Python is not installed here: shall I install it to run add.py?", "Never sent.",
+	}, &seen)
+	defer srv.Close()
+	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	a.cfg.Checks, a.env.Checks = nil, nil
+	a.Run(context.Background(), "write add.py")
+	if len(seen) != 4 {
+		t.Fatalf("the question ends the turn: %d calls", len(seen))
 	}
 }
 
@@ -528,9 +549,18 @@ func TestShotAskedAgainAfterFix(t *testing.T) {
 	if !strings.Contains(got, "Verified") {
 		t.Fatalf("the two pictures after the checks verified it: %s", got)
 	}
+	// A reply that took no picture and says nothing of why is asked once
+	// more, then to say the work is not verified.
 	a.Run(context.Background(), "add a nav")
-	if len(seen) != 11 || len(proofNotes(seen)) != 3 {
-		t.Fatalf("no change since the ask: no second ask: %d calls, %d asks", len(seen), len(proofNotes(seen)))
+	notes = proofNotes(seen)
+	if len(seen) != 13 || len(notes) != 4 {
+		t.Fatalf("no picture taken: asked again, then told to say so: %d calls, %d asks", len(seen), len(notes))
+	}
+	if again := notes[3]; !strings.HasPrefix(again, "[Kyro] A file you changed draws a screen, and the pictures asked for are still missing: "+tools.ShotWideName+" and "+tools.ShotNarrowName) || !strings.Contains(again, "or end your reply with \"Not verified:\" and why") {
+		t.Fatalf("the second ask: %s", again)
+	}
+	if last := lastText(seen[12]); !strings.HasPrefix(last, "[Kyro] Your reply ends the turn, but the work is not proven: its checks passed, but "+tools.ShotWideName+" and "+tools.ShotNarrowName+" of the changed screen are still to take.") {
+		t.Fatalf("the reply is asked to say it is not verified: %s", last)
 	}
 }
 
