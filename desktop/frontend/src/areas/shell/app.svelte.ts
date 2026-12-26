@@ -528,9 +528,10 @@ export class App {
 
   private alerted(a: AlertEvent): void {
     // The system notification is the backend's; inside the window a toast
-    // says it when the session is not the one on screen.
+    // says it when the session is not the one on screen. An error, or a goal
+    // that stopped short, stays until closed; the rest go after 5 s.
     if (a.session === this.sessions.activeId && this.focused) return;
-    this.toast({ level: "info", title: a.title, body: a.body, session: a.session, action: { label: "Open", run: () => this.show(a.session) } });
+    this.toast({ level: alertLevel(a.title), title: a.title, body: a.body, session: a.session, action: { label: "Open", run: () => this.show(a.session) } });
   }
 
   /** Quitting while sessions work asks first. */
@@ -574,6 +575,15 @@ export class App {
   keys(action: string): string {
     return this.prefs.keys?.[action] || DefaultKeys[action] || "";
   }
+}
+
+/** A session's call as a toast's level, by the engine's titles (notify.go,
+ * goal.go): "Kyro stopped on an error · …", "Goal blocked · …". */
+export function alertLevel(title: string): Level {
+  if (/^Kyro stopped on an error\b/.test(title)) return "error";
+  if (/^Goal (blocked|not met|paused)\b/.test(title)) return "warn";
+  if (/^(Goal met|Kyro finished)\b/.test(title)) return "ok";
+  return "info";
 }
 
 const key = Symbol("kd-app");

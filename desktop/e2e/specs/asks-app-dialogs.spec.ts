@@ -22,6 +22,7 @@ const script: Script = {
   turns: [
     { name: "long", match: { user: "(?i)^long reply" }, tps: 60, reply: [{ long: 4000 }] },
     { name: "bg", match: { user: "(?i)^write the background file" }, reply: [{ tool: "write_file", args: { file_path: "background.txt", content: "made in the background\n" } }] },
+    { name: "fail", match: { user: "(?i)^fail now" }, reply: [{ error: { status: 400, message: "the fake server refused this request" } }] },
     { name: "other", match: { user: "(?i)^write other" }, reply: [{ tool: "write_file", args: { file_path: "other.txt", content: "other\n" } }] },
     { name: "job", match: { user: "(?i)^start a job" }, reply: [{ text: "Starting it." }, { tool: "run_shell_command", args: { command: "ping -n 120 127.0.0.1", is_background: true } }] },
     { name: "job-started", match: { tool: "run_shell_command", tool_result: "(?i)job 1" }, tps: 60, reply: [{ text: "The job runs. " }, { long: 600 }] },
@@ -255,12 +256,25 @@ test("calls from a session not on screen: its toast and Open; a second launch's 
   await card.getByRole("radio").nth(0).click();
   await expect.poll(() => existsSync(join(other, "other.txt")), { timeout: 20_000 }).toBe(true);
 
+  // A third session, not shown, stops on an error: its call is a toast too.
+  const third = addProject(app.home, "third");
+  const info3 = await app.call<{ id: string }>("OpenSession", { folder: third });
+  await expect.poll(async () => (await app.sessions()).find((s) => s.id === info3.id)?.state, { timeout: 30_000 }).toBe("ready");
+  await page.waitForTimeout(1000);
+  await app.command(info3.id, { type: "send_message", text: "fail now" });
+  await app.waitForEvent("kd:alert", (d) => d.session === info3.id);
+  // an error's toast is an alert, kept until closed
+  await expect(notices.getByRole("alert").filter({ hasText: "Kyro stopped on an error · third" })).toBeVisible();
+  await shot(app, "dialogs-09b-error-call-toast");
+  await notices.getByRole("button", { name: "Open" }).last().click();
+  await expect(page.getByRole("log", { name: "Conversation" })).toContainText("fail now");
+
   // A second launch with a folder (Explorer's "Open in Kyro Desktop") hands
   // it to this window, which starts a session there and shows it.
   const before = (await app.sessions()).map((s) => s.id);
   spawnSync(app.exe, [app.home.project], { env: appEnv(app.home), timeout: 15_000, windowsHide: true });
   await app.waitForEvent("kd:open", (d) => !!d.folder);
-  await expect.poll(async () => (await app.sessions()).length, { timeout: 20_000 }).toBe(3);
+  await expect.poll(async () => (await app.sessions()).length, { timeout: 20_000 }).toBe(4);
   const opened = (await app.sessions()).find((s) => !before.includes(s.id))!;
   expect(opened.folder.toLowerCase()).toBe(app.home.project.toLowerCase());
   await expect(card).toBeHidden();
@@ -285,7 +299,7 @@ test("calls from a session not on screen: its toast and Open; a second launch's 
   await err.getByRole("button", { name: "Close" }).click();
   await expect(err).toBeHidden();
   await page.getByRole("button", { name: "Open it again" }).click();
-  await expect.poll(async () => (await app.sessions()).filter((s) => s.state === "ready").length, { timeout: 30_000 }).toBe(3);
+  await expect.poll(async () => (await app.sessions()).filter((s) => s.state === "ready").length, { timeout: 30_000 }).toBe(4);
   await expect(app.composer()).toBeVisible();
   await expect(page.getByRole("log", { name: "Conversation" })).toContainText("hello before the end");
 });
