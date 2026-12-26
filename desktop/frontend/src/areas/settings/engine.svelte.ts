@@ -129,6 +129,7 @@ export class EngineLink {
   private peeking = new Set<string>();
   /** Flows running now (a peek too): a box that opens meanwhile is theirs. */
   private running = 0;
+  private claims = new Map<string, () => void>();
 
   /** Watches the session's open prompt; call once, stop() when done. */
   start(): void {
@@ -148,6 +149,15 @@ export class EngineLink {
     // Closing the window answers nothing: a box it left open is closed.
     const d = this.dialog;
     if (d && !(d.fields as { resolved?: unknown }).resolved) void this.answer({ dismiss: true });
+    // A box still open after the window goes is the docked cards' again.
+    for (const [id, release] of this.claims) {
+      const it = this.session?.t.items.find((x) => x.id === id);
+      if (it && !(it.fields as { resolved?: unknown }).resolved && it !== d) {
+        release();
+        settingsPrompts.delete(id);
+      }
+    }
+    this.claims.clear();
     this.stopWatch?.();
     this.timers.forEach((t) => clearTimeout(t));
     this.timers.clear();
@@ -419,7 +429,8 @@ export class EngineLink {
   private take(p: Item): void {
     this.seen.add(p.id);
     settingsPrompts.add(p.id);
-    claimPrompt(p.id); // the docked cards leave it to the settings dialog
+    // The docked cards leave it to the settings dialog (while it is open).
+    if (!this.claims.has(p.id)) this.claims.set(p.id, claimPrompt(p.id));
   }
 
   private saw(p: Item | undefined): void {

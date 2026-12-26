@@ -6,7 +6,7 @@
   // server, sign in to the Kyro console, choose a model, how much to ask),
   // each drawn as the wizard's page. Done: the session is shown.
   import "../styles.css";
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import type { AppInfo, Backend, ImportOffer, ImportResult, Item, Project } from "../../../lib/contract";
   import { Session, type Sessions } from "../../../lib/session/store.svelte";
   import { getApp } from "../../shell/app.svelte";
@@ -57,6 +57,13 @@
   let error = $state("");
   let opening = $state(false);
   let autoPicked = "";
+  // Boxes this wizard draws; given back to the docked cards if it closes first.
+  const claims = new Map<string, () => void>();
+  onDestroy(() => {
+    for (const release of claims.values()) release();
+    const open = session?.prompt?.id;
+    if (open) settingsPrompts.delete(open);
+  });
   let main: HTMLElement;
 
   const prompt = $derived(session?.prompt as Item | undefined);
@@ -80,7 +87,7 @@
   $effect(() => {
     const p = prompt;
     if (!p) return;
-    claimPrompt(p.id);
+    if (!claims.has(p.id)) claims.set(p.id, claimPrompt(p.id));
     settingsPrompts.add(p.id);
     const st = stepOf(p);
     if (st && st !== "project") lastStep = st;
