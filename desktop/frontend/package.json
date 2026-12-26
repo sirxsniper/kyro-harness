@@ -13,15 +13,21 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@wailsio/runtime": "3.2.0"
+    "@fontsource-variable/inter": "^6.0.0",
+    "@fontsource-variable/jetbrains-mono": "^6.0.0",
+    "@fontsource-variable/space-grotesk": "^6.0.0",
+    "@wailsio/runtime": "3.2.0",
+    "highlight.js": "^11.13.0",
+    "marked": "^18.4.4"
   },
   "devDependencies": {
-    "@sveltejs/vite-plugin-svelte": "^7.0.0",
-    "svelte": "^5.46.4",
-    "svelte-check": "^4.4.8",
+    "@sveltejs/ts-content-mapper": "0.2.1",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
     "tslib": "^2.6.2",
-    "typescript": "^5.2.2",
-    "vite": "^8.2.4",
-    "vitest": "^4.0.0"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^4.1.12"
   }
 }
