@@ -121,6 +121,43 @@ test("a reply whose words are all in its thinking: the turn ends saying so, its 
   expect(await countIn(app, "Let me weigh the two options")).toBe(0);
 });
 
+test("a reply Kyro asked for again (its Checked block last) folds the first to one line: the summary shows once, the draft opens on a click", async ({ launch }) => {
+  // As Kryo did live: the change proven, then a reply that goes on after its
+  // "Checked:" block, which Kyro asks for again; the reply comes back whole.
+  const draftScript: Script = {
+    models: script.models,
+    turns: [
+      { name: "make", match: { user: "(?i)^make app\\.js" }, reply: [{ text: "Making it." }, { tool: "write_file", args: { file_path: "app.js", content: "console.log(1);\nconsole.log(2);\nconsole.log(3);\n" } }] },
+      { name: "prove", match: { tool: "write_file" }, reply: [{ tool: "verify", args: { checks: ["node app.js"] } }] },
+      { name: "draft", match: { tool: "verify" }, reply: [{ text: "Checked:\n- node app.js printed 1, 2 and 3\n\nRun it with node app.js; these are the draft's words." }] },
+      { name: "again", match: { user: "(?s)^\\[Kyro\\] Your reply goes on after its" }, reply: [{ text: "Made app.js: run it with node app.js.\n\nChecked:\n- node app.js printed 1, 2 and 3" }] },
+    ],
+    default: { reply: [{ text: "Fake reply to: {{user}}" }] },
+  };
+  const app = await launch({ script: draftScript, files, git: true, prefs: dark, settings: { mode: "auto" } });
+  const page = app.page;
+  const id = (await app.sessions())[0].id;
+  const log = page.getByRole("log", { name: "Conversation" });
+  await app.sendMessage("make app.js that prints 1, 2 and 3, and prove it");
+  await app.waitForText("Made app.js: run it with node app.js.");
+  await idle(app, id);
+  expect((await app.fake!.chats()).some((r) => /goes on after its "Checked:"/.test(r.user ?? ""))).toBe(true);
+  // The draft is marked, and folded: its words are not on screen, the summary once.
+  const replies = (await app.transcript(id)).items.filter((i) => i.kind === "assistant_message" && /node app\.js/.test(String(i.fields.text ?? "")));
+  expect(replies.map((r) => !!r.fields.draft)).toEqual([true, false]);
+  const fold = log.getByRole("button", { name: /first draft of the reply below/i });
+  await expect(fold).toBeVisible();
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(log).not.toContainText("these are the draft's words");
+  expect(await countIn(app, "printed 1, 2 and 3")).toBe(1);
+  await shot(app, "conversation-draft-folded");
+  // A click shows it, and folds it again.
+  await fold.click();
+  await expect(log.getByText("these are the draft's words", { exact: false })).toBeVisible();
+  await log.getByRole("button", { name: "First draft" }).click();
+  await expect(log).not.toContainText("these are the draft's words");
+});
+
 test("a Checks row whose failure is long keeps its own summary whole; the failure is what is cut", async ({ launch }) => {
   // As Kryo's live run showed: "Checks  the pr… · These checks only look at files …".
   const checkScript: Script = {

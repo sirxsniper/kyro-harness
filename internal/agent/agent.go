@@ -1605,6 +1605,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	// the step whose reply it may still be delivered for: a step that runs
 	// calls, or a note about the proof, moves past it.
 	report, reportAt, reportStep := "", time.Time{}, -1
+	// draft is the reply (its words) a note of Kyro's about the proof just
+	// asked the model to write again (or to prove first); the reply that
+	// comes back whole in its place, with no calls, makes it a draft on the
+	// screens (EvDraft). A note that asks nothing of the work (the task
+	// list's, what still runs) keeps that reply as the answer (report), so
+	// it never makes a draft.
+	draft := ""
 	turnStart := time.Now()
 	a.turnAt = turnStart
 	// proofFrom is where the changes this turn must prove begin: its own
@@ -1692,6 +1699,16 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			a.cfg.Log.Event("text_tool_call", len(res.ToolCalls))
 		}
 		end.Tools += len(res.ToolCalls)
+		if draft != "" {
+			// The reply asked for again, written whole and ending the turn,
+			// takes the place of the one before it: not a line added to
+			// that one, nor a step with calls (the proof asked for).
+			if _, w := takeNext(res.Content); len(res.ToolCalls) == 0 && (res.FinishReason == "stop" || res.FinishReason == "") && redone(draft, w) {
+				a.ui.Event(Event{Kind: EvDraft, Sub: a.sub})
+				a.cfg.Log.Event("draft", nil)
+			}
+			draft = ""
+		}
 		if res.LastTurn {
 			end.Reason = "last_turn"
 			// The week's last turn: show the reply and end here. Every
@@ -1920,6 +1937,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				// and no proof that it failed before the change: said once
 				// more.
 				failNoted = true
+				draft = words
 				a.cfg.Log.Event("failing_noted", nil)
 				a.add(provider.Message{Role: "user", Content: a.failedAgainText()})
 				continue
@@ -1958,6 +1976,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 						}
 						shotAsks++
 						shotAskedAt = a.state.LastChange()
+						draft = words
 						a.cfg.Log.Event("shot_asked", map[string]any{"missing": a.state.ShotsMissing()})
 						a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: NoticeShotAsked})
 						a.add(provider.Message{Role: "user", Content: note})
@@ -1966,6 +1985,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				case checkProveIt:
 					if proofAsks < 2 && !(proofAsks > 0 && said) && !a.state.TrivialSince(proofFrom) {
 						proofAsks++
+						draft = words
 						a.cfg.Log.Event("proof_asked", map[string]any{"files": len(a.state.SinceProof())})
 						a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: NoticeProofAsked})
 						a.add(provider.Message{Role: "user", Content: note})
@@ -2007,6 +2027,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				// user asked for was not made. Whatever was left undone must
 				// say so, in words a reader cannot miss.
 				toldUnasked = true
+				draft = words
 				a.add(provider.Message{Role: "user", Content: "[Kyro] If you left anything undone that deletes, overwrites or cannot be undone (one the request asked for, or one no one could answer a question about), write your reply again and say in it that it needs the user's approval. Otherwise repeat your reply as it was."})
 				continue
 			}
@@ -2024,6 +2045,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				// Failing checks have notes of their own, and a question
 				// waits for the user.
 				unprovenNoted = true
+				draft = words
 				a.cfg.Log.Event("unproven_noted", nil)
 				a.add(provider.Message{Role: "user", Content: unprovenNote(a.state)})
 				continue
@@ -2042,6 +2064,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				none := !has && a.sub == "" && !said && !unprovenNoted && !a.state.ChecksFailed() && !reCheckedSaid.MatchString(words) && (report == "" || a.state.LastChange().After(reportAt))
 				if has && !last || none {
 					blockAsked = true
+					draft = words
 					a.cfg.Log.Event("checked_asked", map[string]any{"none": none})
 					a.add(provider.Message{Role: "user", Content: a.checkedNote(turnStart, none)})
 					continue
@@ -2185,6 +2208,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	}
 	a.ui.Event(a.endEvent(false))
 	return nil
+}
+
+// redone reports a reply asked for again that was written whole: words of
+// its own at least half as long as the reply before it, not a line added.
+func redone(was, now string) bool {
+	now = strings.TrimSpace(now)
+	return now != "" && 2*len(now) >= len(strings.TrimSpace(was))
 }
 
 // liveTokens is how many tokens a reply has streamed so far, for the speed
