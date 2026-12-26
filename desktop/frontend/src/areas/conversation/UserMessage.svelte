@@ -43,6 +43,17 @@
   }
 
   const s = $derived(app.sessions.get(session));
+  // a message that runs a command starts with it as a code chip ("/plan
+  // dark mode for the settings page", Plan board), when it is one of the
+  // session's commands
+  const lead = $derived.by(() => {
+    if (f.shell || f.private) return "";
+    const m = /^\/([\w-]+)(?=\s|$)/.exec(text);
+    if (!m) return "";
+    const cmds = s?.t.state.commands;
+    if (cmds?.length && !cmds.some((c) => c.name === m[1] || c.aliases?.includes(m[1]))) return "";
+    return m[0];
+  });
   // the engine's own words under the message ("1 password kept out of the
   // chat as $KYRO_SECRET_1: …"), from its notice after it (which the
   // conversation leaves out, so it is said once)
@@ -77,7 +88,7 @@
   {#if text || !(f.attachments?.length || f.pastes?.length)}
     <div class={["bubble", { shell: f.shell || f.private }]}>
       {#if f.shell || f.private}<span class="bang">{f.private ? "!!" : "!"}</span>{/if}
-      {#each parts(head) as p, i (i)}{@render piece(p)}{/each}
+      {#if lead}<code>{lead}</code>{/if}{#each parts(head.slice(lead.length)) as p, i (i)}{@render piece(p)}{/each}
       {#if folded}
         <button type="button" class="more" onclick={() => (full = true)}>… {lines.length - 10} more lines</button>
         {#each parts(tail) as p, i (i)}{@render piece(p)}{/each}

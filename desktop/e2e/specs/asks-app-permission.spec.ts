@@ -301,12 +301,24 @@ test("a long change: the preview cut to its first rows, Show all lines and Ctrl 
   await expect(all).toBeVisible();
   await expect(c).not.toContainText("line 30");
   await all.click();
-  await expect(c).toContainText("line 30");
+  // every line, paged in place twelve rows at a time (8g): the answers stay
+  // in view; PgDn and PgUp move the page
+  await expect(c).toContainText("lines 1–12 of 40");
   await expect(c.getByRole("button", { name: /Show fewer/ })).toBeVisible();
+  await expect(c.getByRole("radio").nth(2)).toBeInViewport();
+  await page.keyboard.press("PageDown");
+  await expect(c).toContainText("lines 13–24 of 40");
+  await page.keyboard.press("PageDown");
+  await expect(c).toContainText("lines 25–36 of 40");
+  await expect(c).toContainText("line 30");
   await shot(app, "permission-08-show-all-lines");
+  await page.keyboard.press("PageUp");
+  await expect(c).toContainText("lines 13–24 of 40");
   await c.getByRole("radio").nth(0).focus();
   await page.keyboard.press("Control+o");
   await expect(c).not.toContainText("line 30");
+  await expect(c).not.toContainText(/lines \d+–\d+ of 40/);
+  await expect(c.getByRole("button", { name: /Show all lines/ })).toBeVisible();
   await page.keyboard.press("1");
   await done(app, id, n);
   expect(readFileSync(join(app.home.project, "long.txt"), "utf8").split("\n").length).toBe(41);
@@ -323,6 +335,8 @@ test("a subagent's card says whose it is; a card answered elsewhere goes; /mode'
   n = await send(app, id, "use a helper");
   const c = await cardShown(page, "Kyro wants to run this command");
   await expect(c).toContainText("for the explorer");
+  // the tag names which agent it is (Permission board: "for the builder · agent 4")
+  await expect(c.getByText(/^for the explorer · agent \d+$/)).toBeVisible();
   await expect(c).toContainText("git push origin main");
   await expect(c).toContainText("sends something off this machine");
   // the right panel's RUNNING has the agent, waiting for the user

@@ -33,6 +33,45 @@ describe("layout", () => {
     expect([b[1].cont, b[3].cont]).toEqual([false, true]);
   });
 
+  it("draws a subagent as one row: its agent item takes the place of the call that started it", () => {
+    const call = (id: string, task: string) => it_(id, "tool_call", { name: "agent", family: "agent", status: "running", input: { role: "explorer", task } });
+    const turns = layout([
+      it_("u1", "user_message", { text: "use helpers" }),
+      call("t1", "Push the branch."),
+      call("t2", "Read the docs."),
+      it_("run1", "agent", { role: "explorer", title: "agent 1", task: "Read the docs.", state: "running" }),
+      it_("u2", "user_message", { text: "again" }),
+      call("t3", "Push it again."),
+    ]);
+    const ids = turns.map((t) => t.blocks.flatMap((b) => b.entries.map((e) => (e.type === "item" ? e.item.id : e.id))));
+    // t2 started run1 (the same task): it goes; t1's agent has not come yet; t3 is another turn's
+    expect(ids).toEqual([["u1", "t1", "run1"], ["u2", "t3"]]);
+  });
+
+  it("shows a call that asked after its answer, and the workflow's echo of its row not at all", () => {
+    const turns = layout([
+      it_("u1", "user_message", { text: "/plan" }),
+      it_("t1", "tool_call", { name: "workflow", status: "done", input: { action: "checks" }, display: "checks changed" }),
+      it_("d1", "document", { title: "CHECKS" }),
+      it_("q1", "question", { header: "Checks", resolved: { by: "remote", option_id: "o0" } }),
+      it_("w1", "workflow_phase", { text: "checks changed" }),
+      it_("w2", "workflow_phase", { text: "build → critique" }),
+      it_("a1", "assistant_message", { text: "On it.", done: true }),
+    ]);
+    const ids = turns[0].blocks.flatMap((b) => b.entries.map((e) => (e.type === "item" ? e.item.id : e.id)));
+    expect(ids).toEqual(["u1", "d1", "q1", "t1", "w2", "a1"]);
+  });
+
+  it("leaves out a picker the user closed, and keeps a question Kyro asked that was skipped", () => {
+    const turns = layout([
+      it_("u1", "user_message", { text: "hi" }),
+      it_("p1", "picker", { title: "Bench: pick a test", resolved: { by: "remote", dismissed: true } }),
+      it_("q1", "question", { text: "Which?", resolved: { by: "remote", dismissed: true } }),
+      it_("p2", "picker", { title: "Model", resolved: { by: "remote", option_id: "m1" } }),
+    ]);
+    expect(turns[0].blocks.map((b) => b.key)).toEqual(["u1", "q1", "p2"]);
+  });
+
   it("opens an empty session on the welcome", () => {
     expect(layout([])[0].blocks[0].entries[0]).toMatchObject({ type: "item", item: { kind: "welcome" } });
     expect(layout([it_("h1", "history", { turns: [] })])[0].blocks[0].entries[0]).toMatchObject({ item: { kind: "history" } });

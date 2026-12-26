@@ -9,7 +9,7 @@
   import { findSession, promptsBackend, showSession } from "../app";
   import { newCommandId } from "../../../lib/contract";
   import { toast } from "../toasts.svelte";
-  import { baseName, tail } from "../logic";
+  import { baseName, pathBreaks, tail } from "../logic";
 
   let { id, folder, mode: startMode, task: startTask, onclose }: { id: number; folder: string; mode: Mode; task: string; onclose: () => void } = $props();
 
@@ -26,10 +26,13 @@
     { value: "bypass", label: "Bypass" },
   ];
 
+  // said when Start finds no task; typing one takes it away
+  const noTask = "Say what the task is.";
+
   async function start() {
     const text = task.trim();
     if (!text) {
-      error = "Say what the task is.";
+      error = noTask;
       return;
     }
     busy = true;
@@ -74,7 +77,7 @@
   <label class="kdp-field">
     Task
     <!-- svelte-ignore a11y_autofocus -->
-    <textarea rows="2" bind:value={task} maxlength="20000" autofocus placeholder="What should Kyro do?" onkeydown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && start()}></textarea>
+    <textarea rows="2" bind:value={task} maxlength="20000" autofocus placeholder="What should Kyro do?" oninput={() => error === noTask && task.trim() && (error = "")} onkeydown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && start()}></textarea>
   </label>
   <div class="row">
     <span class="lbl" id={"kdp-bg-mode-" + id}>Mode</span>
@@ -92,7 +95,7 @@
     </span>
     <button type="button" role="switch" class="kdp-switch" aria-checked={share} aria-labelledby={"kdp-bg-share-" + id} onclick={() => (share = !share)}></button>
   </div>
-  <p class="where">In <code>{folder}</code></p>
+  <p class="where">In <code class="kdp-path">{#each pathBreaks(folder) as part, i (i)}{#if i}<wbr />{/if}{part}{/each}</code></p>
   {#if error}<div class="kdp-error" role="alert">{error}</div>{/if}
   <div class="kdp-buttons">
     <button type="button" class="kdp-btn" disabled={busy} onclick={onclose}>Cancel</button>
@@ -140,6 +143,5 @@
   }
   .where code {
     font: 400 12px var(--mono);
-    overflow-wrap: anywhere;
   }
 </style>

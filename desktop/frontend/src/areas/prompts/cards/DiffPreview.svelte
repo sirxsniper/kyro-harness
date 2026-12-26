@@ -1,8 +1,20 @@
+<script lang="ts" module>
+  /** The rows one page of "Show all lines" shows. */
+  export const pageRows = 12;
+
+  /** A page's first row, kept inside the rows (the last page is a full one). */
+  export function pageStart(start: number, n: number): number {
+    return Math.max(0, Math.min(start, n - pageRows));
+  }
+</script>
+
 <script lang="ts">
   // A change as the permission card previews it (design spec 4, Diff lines;
   // 8g): numbered rows on their bands, changed words lit, the row that makes
-  // it ask marked ▸, cut to about 12 rows with "… N lines" in the gaps, or
-  // every row in a scroll box ("Show all lines", Ctrl O).
+  // it ask marked ▸, cut to about 12 rows with "… N lines" in the gaps; or,
+  // with "Show all lines" (Ctrl O), every row paged in place twelve at a
+  // time ("lines 13–24 of 40 · PgUp PgDn"), so the card's answers stay in
+  // view and only one page of rows is ever drawn.
   import { cutRows, litPieces, plural, type DiffRow } from "../logic";
 
   let {
@@ -11,13 +23,27 @@
     all = false,
     newFile = false,
     label,
-  }: { rows: DiffRow[]; mark?: number; all?: boolean; newFile?: boolean; label: string } = $props();
+    start = $bindable(0),
+  }: { rows: DiffRow[]; mark?: number; all?: boolean; newFile?: boolean; label: string; start?: number } = $props();
 
   const marked = $derived(rows.map((r, i) => (i === mark ? { ...r, marked: true } : r)));
-  const shown = $derived(all ? marked : cutRows(marked, mark));
+  const top = $derived(pageStart(start, marked.length));
+  const paged = $derived(all && marked.length > pageRows);
+  const shown = $derived(all ? marked.slice(top, top + pageRows) : cutRows(marked, mark));
+
+  // The wheel over the rows moves them three at a time; past either end it
+  // scrolls what is behind, as a scroll box would.
+  function onwheel(e: WheelEvent) {
+    if (!paged || !e.deltaY) return;
+    const next = pageStart(top + Math.sign(e.deltaY) * 3, marked.length);
+    if (next === top) return;
+    e.preventDefault();
+    start = next;
+  }
 </script>
 
-<div class={["diff", { all, "new-file": newFile }]} role="figure" aria-label={label}>
+
+<div class={["diff", { "new-file": newFile }]} role="figure" aria-label={label} onwheel={paged ? onwheel : undefined}>
   {#each shown as r, i (i)}
     {#if r.kind === "gap"}
       <div class="row gap"><span></span><span></span><span></span><span class="gap-text">… {r.hidden ? plural(r.hidden, "line", "lines") : "more lines"}</span></div>
@@ -31,6 +57,14 @@
     {/if}
   {/each}
 </div>
+{#if paged}
+  <div class="pager" aria-live="polite">
+    <span class="tnum">lines {top + 1}–{Math.min(top + pageRows, marked.length)} of {marked.length}</span>
+    <span aria-hidden="true">·</span>
+    <button type="button" class="key" aria-label="Earlier lines (PgUp)" disabled={top === 0} onclick={() => (start = pageStart(top - pageRows, marked.length))}><kbd>PgUp</kbd></button>
+    <button type="button" class="key" aria-label="Later lines (PgDn)" disabled={top + pageRows >= marked.length} onclick={() => (start = pageStart(top + pageRows, marked.length))}><kbd>PgDn</kbd></button>
+  </div>
+{/if}
 
 <style>
   .diff {
@@ -41,10 +75,28 @@
     overflow-x: auto;
     flex: none;
   }
-  .diff.all {
-    max-height: min(420px, 45vh);
-    overflow-y: auto;
-    overscroll-behavior: contain;
+  .pager {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: -6px;
+    font: 400 12px/18px var(--font);
+    color: var(--text-3);
+    flex: none;
+  }
+  .key {
+    display: inline-flex;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-chip);
+    background: transparent;
+  }
+  .key:hover:not(:disabled) kbd {
+    color: var(--text);
+    border-color: var(--line-strong);
+  }
+  .key:disabled {
+    opacity: 0.45;
   }
   .row {
     display: grid;

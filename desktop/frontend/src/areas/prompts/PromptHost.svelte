@@ -20,6 +20,7 @@
   import { claimed, giveBack, popoverAsks, typedKey, typing, watchTyping, type Answer, type Gate } from "./held.svelte";
   import { nextMode, pickerKind, settleMs, tail, typingHoldMs } from "./logic";
   import { shell } from "./app";
+  import { draftOf } from "../composer/draft.svelte";
 
   let { session }: { session: Session } = $props();
   const app = shell();
@@ -32,6 +33,19 @@
   const openId = $derived(open?.id);
   const mode = $derived((session.status?.mode ?? "ask") as Mode);
   const folder = $derived(session.status?.folder || session.info?.folder || "");
+  // The subagent a permission card asks for ("agent 4"): the running agent
+  // of the role the card names, the newest when there are more.
+  const agentName = $derived.by(() => {
+    const sub = open?.kind === "permission" ? (open as Item<"permission">).fields.sub : "";
+    if (!sub) return "";
+    const items = session.t.items;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      const f = it.fields as { role?: string; state?: string; title?: string };
+      if (it.kind === "agent" && f.role === sub && f.state === "running") return f.title ?? "";
+    }
+    return "";
+  });
   // Cards waiting behind this one (a field the engine may send; see the report).
   const waiting = $derived(Number((open?.fields as { waiting?: number } | undefined)?.waiting ?? 0));
   const modal = $derived(open?.kind === "picker" && pickerKind((open as Item<"picker">).fields) !== "picker");
@@ -74,12 +88,14 @@
   };
 
   // Typing held by the card: the end of the message with the keys kept for
-  // it, while they are typed. (Typing that stays in the message box, which
-  // keeps the focus while it is written, is the composer's to show.)
+  // it, while they are typed: what the message box holds (its draft, with
+  // the letters typed before the card took its place) and the keys held
+  // after them. (Typing that stays in the message box, which keeps the
+  // focus while it is written, is the composer's to show.)
   const heldShown = $derived.by(() => {
     void tick;
     if (taken || !heldText || now() - heldAt >= typingHoldMs) return "";
-    const text = (typing.at > shownAt - 60_000 ? typing.value : "") + heldText;
+    const text = draftOf(session.id).text + heldText;
     return text.trim() ? tail(text, 40) : "";
   });
 
@@ -202,7 +218,7 @@
   {#key open.id}
     <div class={["dock", { modal }]} data-kdp-prompt={open.id}>
       {#if open.kind === "permission"}
-        <PermissionCard bind:this={card} item={open as Item<"permission">} {mode} {folder} {waiting} {pending} {error} {gate} {answer} {cycleMode} {held} />
+        <PermissionCard bind:this={card} item={open as Item<"permission">} agent={agentName} {mode} {folder} {waiting} {pending} {error} {gate} {answer} {cycleMode} {held} />
       {:else if open.kind === "question"}
         <QuestionCard bind:this={card} item={open as Item<"question">} {waiting} {pending} {error} {gate} {answer} {held} />
       {:else if open.kind === "field"}

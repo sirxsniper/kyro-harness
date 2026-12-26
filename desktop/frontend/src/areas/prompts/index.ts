@@ -26,6 +26,7 @@ import type { Item } from "../../lib/contract";
 import type { Session } from "../../lib/session/store.svelte";
 import { claimed } from "./held.svelte";
 import { pickerKind } from "./logic";
+export { trustDeclined } from "./logic";
 
 export { default as PromptHost } from "./PromptHost.svelte";
 export { default as DialogHost } from "./DialogHost.svelte";

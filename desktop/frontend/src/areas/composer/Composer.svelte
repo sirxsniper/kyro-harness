@@ -53,7 +53,9 @@
   const draft = $derived(draftOf(session.id));
   const st = $derived(session.t.state);
   const status = $derived(st.status);
-  const working = $derived(status?.state === "working");
+  // a session that ended works no more, whatever its last status said
+  const ended = $derived(session.info.state === "ended" || !!session.bye);
+  const working = $derived(status?.state === "working" && !ended);
   const prompt = $derived(session.prompt);
   // a card docks in the box's place (the prompts area says so)
   const docked = $derived(!!prompt && host.docked);
@@ -81,7 +83,8 @@
   const queue = $derived(st.queue ?? []);
   const suggestion = $derived(st.input?.suggestion);
   const goal = $derived(st.desktop?.goal);
-  const goalActive = $derived(!!goal && !["met", "stopped", "not_met"].includes(goal.status));
+  // the target mark: only while the goal is being agreed or worked on, not paused or blocked (6a)
+  const goalActive = $derived(goal?.status === "active" || goal?.status === "agreeing");
   const folderName = $derived((status?.folder || session.info.folder || "").split(/[\\/]/).filter(Boolean).pop() ?? "this folder");
   const commandList = $derived(mergeCommands(st.commands));
   const ctx = $derived(contextFigures(status?.context_used ?? 0, status?.context_max ?? 0, status?.compact_at));
@@ -104,7 +107,6 @@
   // box marks them (only while there is one)
   const runs = $derived(draft.mode === "message" && draft.text.includes("@") ? mentionRuns(draft.text) : undefined);
   const chips = $derived(!!runs?.some((r) => r.at));
-  const ended = $derived(session.info.state === "ended" || !!session.bye);
   const hasText = $derived(draft.text.trim() !== "" || draft.tray.length > 0);
 
   // ---- the box's menus (slash, @)

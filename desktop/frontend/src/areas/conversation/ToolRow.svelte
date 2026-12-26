@@ -65,6 +65,9 @@
     // the time sits in its own column
     if (f.duration_ms !== undefined) d = d.replace(/(?:^|·)\s*\d+(?:\.\d+)?(?:ms|s)\s*$/, "").trim();
     if (f.summary && d.startsWith(f.summary)) d = d.slice(f.summary.length);
+    // a question left unanswered: the engine's words to the model ("(the
+    // user did not answer; use a sensible default…)") say "skipped" here
+    if (f.name === "ask_user" && /^(?:→\s*)?\(the user did not answer\b/i.test(d.trim())) d = "skipped";
     return phases(d.replace(/^[\s·]+|[\s·]+$/g, ""));
   });
   // A workflow's phases by their names ("fix → Final checks"), not the engine's ids.
@@ -72,6 +75,32 @@
     return f.name === "workflow" ? s.replace(/\b(build|critique|review|fix|final_checks|done)\b/g, (m) => phaseName(m)) : s;
   }
   const summary = $derived(phases(f.summary ?? ""));
+
+  // The workflow tool's row in words: what the call did, not its action
+  // verb in mono ("Workflow started · build · .kyro/plans/flow.md",
+  // "Workflow criteria agreed · 1 criterion", "Workflow checks changed").
+  const flow = $derived.by(() => {
+    if (f.name !== "workflow" || f.status === "writing") return undefined;
+    const input = (f.input ?? {}) as { action?: unknown; phase?: unknown };
+    const action = typeof input.action === "string" ? input.action : (f.summary ?? "").split(/\s/)[0];
+    const d = (f.display ?? "").trim();
+    const ok = f.status === "done";
+    switch (ok ? action : "") {
+      case "start":
+        return d ? "started · " + d : "started";
+      case "agree":
+        return /^agreed\b/.test(d) ? "criteria " + d : d || "criteria agreed";
+      case "checks":
+        return d || "checks changed";
+      case "advance": {
+        const to = typeof input.phase === "string" && input.phase ? input.phase : d;
+        return to ? "on to " + phaseName(to) : "moved on";
+      }
+      case "stop":
+        return d || "stopped";
+    }
+    return [action, d].filter(Boolean).join(" · ");
+  });
 
   function openOutput() {
     app.ui.output = { session, item: item.id };
@@ -90,6 +119,38 @@
   }
 
   const outLines = $derived(allOut.slice(0, 12));
+  // Checks as lines (design spec 7): ✓ passed, ✗ failed with up to two
+  // lines of why under it in red (the second only when it names a failure
+  // too), ■ stopped; the rest of the output in the
+  // second text colour. The engine's closing words to the model ("Verify
+  // failed. Fix the failures above, then run verify again.") are not shown.
+  const checkRows = $derived.by(() => {
+    const rows: { kind: "ok" | "fail" | "stop" | "why" | "plain"; text: string }[] = [];
+    let why = 0;
+    for (const l of outLines) {
+      const t = l.trimStart();
+      if (/^Verify\b.*\brun verify again\b/i.test(t)) continue;
+      if (/^(✓|ok\b|PASS)/.test(t)) {
+        rows.push({ kind: "ok", text: t.replace(/^✓\s*/, "") });
+        why = 0;
+      } else if (/^(✗|✕|×|FAIL|not ok)/.test(t)) {
+        rows.push({ kind: "fail", text: t.replace(/^[✗✕×]\s*/, "") });
+        why = 2;
+      } else if (/^(■|stopped)/.test(t)) {
+        rows.push({ kind: "stop", text: t });
+        why = 0;
+      } else if (why > 0 && t) {
+        // the first line under a failure is its why; a second one only when
+        // it says a failure too (not the usage text a program prints after)
+        const reason = why === 2 || failLine(t) || /\b(error|expected|unknown|not found|no such|cannot|failed)\b/i.test(t);
+        rows.push(reason ? { kind: "why", text: t } : { kind: "plain", text: l });
+        why = reason ? why - 1 : 0;
+      } else rows.push({ kind: "plain", text: l || " " });
+    }
+    // no blank lines left trailing where the closing words were
+    while (rows.length && rows[rows.length - 1].kind === "plain" && !rows[rows.length - 1].text.trim()) rows.pop();
+    return rows;
+  });
   const moreOut = $derived(Math.max(0, allOut.length - 12));
   const images = $derived((f.images ?? []) as BlobRef[]);
 </script>
@@ -100,18 +161,23 @@
     <Icon name={look.icon} size={16} style="color: {look.color}; flex: none" />
     {#if f.sub}<Chip kind="role">{f.sub}</Chip>{/if}
     <span class="label">{label}</span>
-    {#if summary}<span class="sum">{summary}</span>{/if}
+    {#if flow !== undefined}
+      {#if flow}<span class="res disp flow">{flow}</span>{/if}
+    {:else if summary}<span class="sum">{summary}</span>{/if}
     {#if f.status === "writing"}
       <span class="res">· {(f.size ?? 0) >= 1000 ? ((f.size ?? 0) / 1000).toFixed(1) + "k" : (f.size ?? 0)} characters so far</span>
     {:else}
       {#if counts}
         <span class="res">·</span>
-        {#if f.removed === 0 && f.added && f.family === "write"}<span class="res">new,</span>{/if}
-        {#if f.added}<span class="add tnum">+{f.added}</span>{/if}
-        {#if f.removed}<span class="del tnum">−{f.removed}</span>{/if}
+        {#if f.removed === 0 && f.added && f.family === "write"}
+          <span class="res">new,</span><span class="add tnum">+{f.added}</span><span class="res">{f.added === 1 ? "line" : "lines"}</span>
+        {:else}
+          {#if f.added}<span class="add tnum">+{f.added}</span>{/if}
+          {#if f.removed}<span class="del tnum">−{f.removed}</span>{/if}
+        {/if}
       {/if}
       {#if exit !== undefined}<span class="res">·</span><span class={exit === 0 ? "add" : "del"}>exit {exit}</span>{/if}
-      {#if display}<span class="res">· {display}</span>{/if}
+      {#if display && flow === undefined}<span class="res disp">· {display}</span>{/if}
       {#if f.status === "denied"}<span class="res">· not allowed</span>{/if}
       {#if f.status === "stopped"}<span class="warnw">· stopped</span>{/if}
       {#if f.auto}<span class="by">by Kyro</span>{/if}
@@ -148,8 +214,12 @@
         <Markdown text={resultText} />
       {:else if checks}
         <div class="checks">
-          {#each outLines as l, i (i)}
-            {@render checkLine(l, i)}
+          {#each checkRows as r, i (i)}
+            {#if r.kind === "ok"}<div class="ck"><span class="okm">✓</span>{r.text}</div>
+            {:else if r.kind === "fail"}<div class="ck"><span class="badm">✗</span>{r.text}</div>
+            {:else if r.kind === "stop"}<div class="ck warnl">{r.text}</div>
+            {:else if r.kind === "why"}<div class="ck why">{r.text}</div>
+            {:else}<div class="ck" data-line={i}>{r.text}</div>{/if}
           {/each}
         </div>
         <div class="outfoot">
@@ -168,15 +238,6 @@
     </div>
   {/if}
 </div>
-
-{#snippet checkLine(l: string, i: number)}
-  {const t = $derived(l.trimStart())}
-  {#if /^(✓|ok\b|PASS)/.test(t)}<div class="ck"><span class="okm">✓</span>{t.replace(/^✓\s*/, "")}</div>
-  {:else if /^(✗|✕|×|FAIL|not ok)/.test(t)}<div class="ck"><span class="badm">✗</span>{t.replace(/^[✗✕×]\s*/, "")}</div>
-  {:else if /^(■|stopped)/.test(t)}<div class="ck warnl">{t}</div>
-  {:else if l.startsWith("  ") || l.startsWith("\t")}<div class="ck why">{t}</div>
-  {:else}<div class="ck" data-line={i}>{l || " "}</div>{/if}
-{/snippet}
 
 <style>
   .tool {
@@ -215,10 +276,13 @@
     min-width: 56px;
     flex: none;
   }
+  /* what the call worked on keeps its room before the result does: a long
+     result ends in "…" first, then the summary */
   .sum {
     font: 400 12.5px var(--mono);
     color: var(--text);
-    flex: 0 1 auto;
+    flex: 0 0 auto;
+    max-width: 60%;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -228,11 +292,14 @@
     white-space: nowrap;
     flex: none;
   }
-  .head > .res:last-of-type {
+  .head > .res.disp {
     flex: 0 1 auto;
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
+  }
+  .flow {
+    color: var(--text);
   }
   .add {
     color: var(--ok-text);

@@ -31,7 +31,7 @@
     <Icon name="job" size={16} style="color: var(--warn); flex: none" />
     <span class="label">Job</span>
     <!-- one row (spec 7): "Started background job: job 1 · php -S localhost:8123" -->
-    <span class="what">{job.state === "running" ? "Started background job" : "Background job"}: {jobName(item)}{job.label && job.label !== job.command ? " · " + job.label : ""}{job.command ? " · " : ""}<span class="mono">{job.command}</span></span>
+    <span class="what">{job.state === "running" ? "Started background job" : "Background job"}: {jobName(item)}{job.label && job.label.trim() !== (job.command ?? "").trim() ? " · " + job.label : ""}{job.command ? " · " : ""}<span class="mono">{job.command}</span></span>
     <span class="time tnum">{took}</span>
     {#if job.state === "running"}<span class="dot" aria-label="running"></span>
     {:else if job.exit_code === 0}<span class="ok">exit 0</span>

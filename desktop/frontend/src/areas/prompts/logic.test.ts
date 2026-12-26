@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Item, PermissionFields, PickerFields, QuestionFields } from "../../lib/contract";
 import {
   checksDoc,
+  choiceLabel,
   codeSpans,
   cutRows,
   firstChoice,
@@ -9,12 +10,14 @@ import {
   goalDoc,
   inline,
   isGuard,
+  kyroAsks,
   litPieces,
   markFirstChange,
   mdBlocks,
   nextMode,
   noticeLook,
   parseNumbered,
+  pathBreaks,
   permissionHead,
   pickerKind,
   signInParts,
@@ -23,6 +26,7 @@ import {
   replaceGoalParts,
   resolvedWords,
   titleWords,
+  trustDeclined,
   trustOptions,
   trustParts,
   undoLine,
@@ -78,6 +82,15 @@ describe("permission", () => {
     expect(undoLine("edit")).toContain("restored with Undo");
     expect(undoLine("leave")).toBe("what is sent off this machine cannot be undone from here");
     expect(undoLine("shell")).toBe("");
+  });
+
+  it("names the edits rule as Settings does, the code chip edits", () => {
+    expect(codeSpans(choiceLabel("Yes, and don't ask again for editing files in this project"))).toEqual([
+      { text: "Yes, and don't ask again for ", code: false },
+      { text: "edits", code: true },
+      { text: " in this project", code: false },
+    ]);
+    expect(choiceLabel("Yes, and don't ask again for `git push` in this project")).toBe("Yes, and don't ask again for `git push` in this project");
   });
 
   it("draws the rule in don't ask again as code", () => {
@@ -173,6 +186,17 @@ describe("pickers", () => {
     ],
   };
 
+  it("says Needs you for what Kyro asks, not for a picker the user opened", () => {
+    const item = (kind: string, fields: object) => ({ id: "x", kind, fields }) as unknown as Item;
+    expect(kyroAsks(item("permission", {}))).toBe(true);
+    expect(kyroAsks(item("question", {}))).toBe(true);
+    expect(kyroAsks(item("picker", trust))).toBe(true);
+    expect(kyroAsks(item("picker", { title: "Fork a new session from where?", options: [] }))).toBe(false);
+    expect(kyroAsks(item("picker", { title: "Go back to before which message?", options: [] }))).toBe(false);
+    expect(kyroAsks(item("field", { label: "API key" }))).toBe(false);
+    expect(kyroAsks(undefined)).toBe(false);
+  });
+
   it("knows the trust and fork questions", () => {
     expect(pickerKind(trust)).toBe("trust");
     expect(pickerKind({ title: "Fork a new session from where? (from before a message, it comes back to change)", options: [] })).toBe("fork");
@@ -197,6 +221,21 @@ describe("pickers", () => {
     expect(p.paragraphs).toHaveLength(2);
     expect(p.warning).toBe("This is your home folder. Kyro could work on everything in it. Better to open a project folder.");
     expect(trustOptions(trust)).toEqual({ yes: "i0", no: "i1" });
+  });
+
+  it("says the trust answer in the dialog's words, and knows a no closed the session", () => {
+    const no = { id: "t1", kind: "picker", fields: { ...trust, resolved: { by: "remote", option_id: "i1" } } } as unknown as Item;
+    const yes = { id: "t2", kind: "picker", fields: { ...trust, resolved: { by: "remote", option_id: "i0" } } } as unknown as Item;
+    expect(resolvedWords(no)).toEqual({ mark: "no", text: "Did not trust this folder" });
+    expect(resolvedWords(yes)).toEqual({ mark: "yes", text: "Trusted this folder" });
+    expect(trustDeclined([no])).toBe(true);
+    expect(trustDeclined([no, yes])).toBe(false);
+    expect(trustDeclined([])).toBe(false);
+  });
+
+  it("cuts a path after its separators, so it wraps at them", () => {
+    expect(pathBreaks("C:\\Users\\you\\my-project")).toEqual(["C:\\", "Users\\", "you\\", "my-project"]);
+    expect(pathBreaks("/home/you/")).toEqual(["/", "home/", "you/"]);
   });
 
   it("words the fork rows as the dialog does", () => {
@@ -258,6 +297,11 @@ describe("lines", () => {
     expect(resolvedWords(k)?.text).toBe("API key: saved");
     const c = { id: "p4", kind: "picker", fields: { options: [{ id: "own", label: "Type your own prompt" }], resolved: { by: "remote", option_id: "own" } } } as unknown as Item;
     expect(resolvedWords(c)?.text).toBe("Chose “Type your own prompt”");
+    // what Kyro asked and you skipped says so; a picker you opened and closed says nothing
+    const skipped = { id: "p4", kind: "question", fields: { resolved: { by: "remote", dismissed: true } } } as unknown as Item;
+    expect(resolvedWords(skipped)).toEqual({ mark: "skip", text: "Skipped" });
+    const closed = { id: "p5", kind: "picker", fields: { title: "Go back to before which message?", options: [], resolved: { by: "remote", dismissed: true } } } as unknown as Item;
+    expect(resolvedWords(closed)).toBeUndefined();
   });
 
   it("gives the title's state word", () => {

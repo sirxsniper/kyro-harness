@@ -730,8 +730,8 @@ func changeChecks(ctx context.Context, env *Env, args map[string]any) Result {
 		show.WriteString("- `" + c + "`\n")
 	}
 	ans, err := env.Ask(ctx, Question{Header: "Checks", Show: show.String(), Recommended: -1,
-		Text:    "Change the workflow's checks? Reason given: " + reason,
-		Options: []string{"Change them"}, Details: []string{"verify runs the proposed list from now on"},
+		Text:    "Change the workflow's checks? Reason given: " + FullStop(reason),
+		Options: []string{"Change them"}, Details: []string{"checks run the proposed list from now on"},
 		Other: "Keep them", OtherDetail: "say why"})
 	if err != nil {
 		return errResult("could not ask: %v", err)
@@ -898,7 +898,7 @@ func stopWorkflow(ctx context.Context, env *Env, args map[string]any) Result {
 			detail = workWord(running) + " it started stop too; " + detail
 		}
 		ans, err := env.Ask(ctx, Question{Header: "Workflow", Recommended: -1,
-			Text:    fmt.Sprintf("Stop the workflow in the %s phase? Reason given: %s", phaseTitle(wf.Phase), reason),
+			Text:    fmt.Sprintf("Stop the workflow in the %s phase? Reason given: %s", phaseTitle(wf.Phase), FullStop(reason)),
 			Options: []string{"Stop it"}, Details: []string{detail},
 			Other: "Keep going", OtherDetail: "say why"})
 		if err != nil {

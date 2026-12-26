@@ -487,7 +487,7 @@ func agreeGoal(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	const yes = "Yes, these are right"
 	ans, err := env.Ask(ctx, Question{Header: "Goal", Show: show.String(), Recommended: 0,
-		Text:    "Are these the success criteria for this goal? Kyro runs each one on every verify. The goal is met only when all of them pass after the last change.",
+		Text:    "Are these the success criteria for this goal? Kyro runs each one on every check. The goal is met only when all of them pass after the last change.",
 		Options: []string{yes}, Details: []string{"Kyro records them and the work starts"},
 		Other: "Change them", OtherDetail: "say what to change"})
 	if err != nil {

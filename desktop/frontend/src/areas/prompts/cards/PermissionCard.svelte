@@ -9,10 +9,11 @@
   import type { Snippet } from "svelte";
   import type { Item, Mode, TextOrBlob } from "../../../lib/contract";
   import Icon from "../Icon.svelte";
-  import DiffPreview from "./DiffPreview.svelte";
+  import DiffPreview, { pageRows, pageStart } from "./DiffPreview.svelte";
   import { scrollBehind, type Answer, type Gate } from "../held.svelte";
   import {
     checksOf,
+    choiceLabel,
     codeSpans,
     commandOf,
     dangerWord,
@@ -30,6 +31,7 @@
 
   let {
     item,
+    agent = "",
     mode,
     folder,
     waiting = 0,
@@ -41,6 +43,8 @@
     held,
   }: {
     item: Item<"permission">;
+    /** The subagent that asks ("agent 4"), for its role tag. */
+    agent?: string;
     mode: Mode;
     folder: string;
     /** Cards waiting behind this one. */
@@ -81,6 +85,8 @@
   let saying = $state(false);
   let say = $state("");
   let all = $state(false);
+  // the first row of the page "Show all lines" shows
+  let start = $state(0);
   let root = $state<HTMLElement>();
   let sayInput = $state<HTMLInputElement>();
 
@@ -127,6 +133,11 @@
     pick(i);
   }
 
+  function showAll(on: boolean) {
+    all = on;
+    start = 0;
+  }
+
   function sendNo() {
     if (pending) return;
     answer({ option_id: "no", text: say.trim() });
@@ -137,6 +148,13 @@
     if (e.key === "Tab" && e.shiftKey) {
       e.preventDefault();
       cycleMode();
+      return;
+    }
+    // PgUp / PgDn page the preview while it shows all lines; else they
+    // scroll the conversation behind the card
+    if (all && rows.length > pageRows && (e.key === "PageUp" || e.key === "PageDown") && !e.shiftKey) {
+      e.preventDefault();
+      start = pageStart(start + (e.key === "PageUp" ? -pageRows : pageRows), rows.length);
       return;
     }
     if (scrollBehind(e)) return;
@@ -159,7 +177,7 @@
     }
     if (e.ctrlKey && (e.key === "o" || e.key === "O")) {
       e.preventDefault();
-      all = !all;
+      showAll(!all);
       return;
     }
     if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -228,13 +246,13 @@
         </h2>
         {#if guard}<span class="kdp-chip warn caps">ASKED EVERY TIME</span>{/if}
       </div>
-      {#if f.sub}<span class="kdp-role">for the {f.sub}</span>{/if}
+      {#if f.sub}<span class="kdp-role">for the {f.sub}{agent ? " · " + agent : ""}</span>{/if}
       {#if guard}<span class="no-again">No “don't ask again” for this kind.</span>{/if}
     </div>
     <div class="head-side">
       {#if waiting > 0}<span class="kdp-chip info">{waiting} more waiting</span>{/if}
       {#if long}
-        <button type="button" class="kdp-btn ghost small" aria-pressed={all} onclick={() => (all = !all)}>{all ? "Show fewer" : "Show all lines"}<kbd>Ctrl O</kbd></button>
+        <button type="button" class="kdp-btn ghost small" aria-pressed={all} onclick={() => showAll(!all)}>{all ? "Show fewer" : "Show all lines"}<kbd>Ctrl O</kbd></button>
       {/if}
     </div>
   </div>
@@ -244,7 +262,7 @@
   {/if}
 
   {#if rows.length}
-    <DiffPreview {rows} {mark} {all} newFile={!!f.preview?.new_file} label={`The change to ${head.path ?? "the file"}, ${rows.length} rows`} />
+    <DiffPreview {rows} {mark} {all} bind:start newFile={!!f.preview?.new_file} label={`The change to ${head.path ?? "the file"}, ${rows.length} rows`} />
   {:else if f.preview?.error}
     <div class="box"><span class="dim">Kyro cannot show this change: {f.preview.error}</span></div>
   {:else if f.preview}
@@ -310,7 +328,7 @@
           onclick={() => click(i)}
         >
           <kbd>{i + 1}</kbd>
-          <span class="label">{#each codeSpans(o.label) as s, j (j)}{#if s.code}<code class="kdp-code">{s.text}</code>{:else}{s.text}{/if}{/each}</span>
+          <span class="label">{#each codeSpans(choiceLabel(o.label)) as s, j (j)}{#if s.code}<code class="kdp-code">{s.text}</code>{:else}{s.text}{/if}{/each}</span>
           {#if sel === i}<span class="kdp-check"><Icon name="check" size={16} /></span>{/if}
         </button>
       {/if}
@@ -320,7 +338,7 @@
   {#if error}<div class="kdp-error" role="alert">{error}</div>{/if}
 
   <div class="kdp-foot">
-    <span>↑↓ choose · 1–{options.length} pick · Enter confirm · Esc decline{long ? " · Ctrl O all lines" : ""}</span>
+    <span>↑↓ choose · 1–{options.length} pick · Enter confirm · Esc decline{long ? (all ? " · Ctrl O fewer lines" : " · Ctrl O all lines") : ""}</span>
     {#if guard}
       <span class="mode-text">Mode: <span class={["mode-word", mode]}>{modeWord(mode)}</span> · this kind still asks</span>
     {:else}

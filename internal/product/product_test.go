@@ -63,6 +63,21 @@ func TestSayIsKyroCodesWordsUntouched(t *testing.T) {
 	if got := Say(lines[4]); got != `fake has no model "m". Change the server in Settings › Models and servers.` {
 		t.Fatalf("desktop words = %q", got)
 	}
+	// the permission rules and the goal's verbs where the window has them
+	for in, want := range map[string]string{
+		"Kyro will not ask again for editing files in this project. /settings → Permission rules to undo it.":                   "Kyro will not ask again for editing files in this project. Undo it in Settings › Permissions and safety › Permission rules.",
+		"Goal paused: two automatic turns in a row ended with the same reply. /goal resume carries it on; /goal clear ends it.": "Goal paused: two automatic turns in a row ended with the same reply. Resume carries it on and Clear ends it, in the Work tab.",
+		"Goal blocked: the tests need a database. /goal resume tries again once that is fixed; /goal clear ends it.":            "Goal blocked: the tests need a database. Resume in the Work tab tries again once that is fixed; Clear ends it.",
+	} {
+		if got := Say(in); got != want {
+			t.Fatalf("desktop words = %q, want %q", got, want)
+		}
+		Set(KyroCode)
+		if got := Say(in); got != in {
+			t.Fatalf("Kyro Code's line changed: %q -> %q", in, got)
+		}
+		Set(KyroDesktop)
+	}
 }
 
 func TestOnSetMakesValuesAgain(t *testing.T) {

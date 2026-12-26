@@ -26,7 +26,7 @@ export interface ConfirmOptions {
 
 export type Dialog =
   | ({ id: number; kind: "confirm"; resolve: (v: string) => void } & ConfirmOptions)
-  | { id: number; kind: "quit"; working: SessionInfo[] }
+  | { id: number; kind: "quit"; working: SessionInfo[]; closing?: boolean }
   | { id: number; kind: "background"; folder: string; mode: Mode; task: string }
   | { id: number; kind: "codemap"; session: string; focus: string };
 
@@ -68,14 +68,15 @@ export function answerDialog(id: number, value: string): void {
 }
 
 /** "Quit Kyro Desktop?" for the sessions that work (quit(false) refused,
- * or the last window's close while they work). */
-export function askQuit(working: SessionInfo[]): void {
+ * or the last window's close while they work: closing, which also offers
+ * to keep working in the background). */
+export function askQuit(working: SessionInfo[], closing = false): void {
   if (shell()) {
-    window.dispatchEvent(new CustomEvent("kd:quit", { detail: { quitting: false, working } }));
+    window.dispatchEvent(new CustomEvent("kd:quit", { detail: { quitting: false, working, closing } }));
     return;
   }
   if (dialogs.list.some((d) => d.kind === "quit")) return;
-  push({ kind: "quit", working });
+  push({ kind: "quit", working, closing });
 }
 
 /** "Run a task in the background" in a folder. */

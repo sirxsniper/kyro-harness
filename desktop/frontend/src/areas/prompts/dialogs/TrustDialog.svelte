@@ -7,7 +7,7 @@
   import Icon from "../Icon.svelte";
   import Modal from "./Modal.svelte";
   import type { Answer, Gate } from "../held.svelte";
-  import { trustOptions, trustParts } from "../logic";
+  import { pathBreaks, trustOptions, trustParts } from "../logic";
 
   let {
     item,
@@ -42,12 +42,12 @@
     <span class="tile" aria-hidden="true"><Icon name="folder" size={20} /></span>
     <div class="head-text">
       <h2 id={item.id + "-t"}>{parts.question || "Do you trust the files in this folder?"}</h2>
-      <code class="where">{where}</code>
+      <code class="where kdp-path">{#each pathBreaks(where) as part, i (i)}{#if i}<wbr />{/if}{part}{/each}</code>
     </div>
   </div>
   <div class="body" id={item.id + "-d"}>
     {#each parts.paragraphs as p, i (i)}
-      <p>{#each p.split(fileRE) as bit, j (j)}{#if j % 2 === 1}<code class="kdp-code">{bit}</code>{:else}{bit}{/if}{/each}</p>
+      <p>{#each p.split(fileRE) as bit, j (j)}{#if j % 2 === 1}<code class="file">{bit}</code>{:else}{bit}{/if}{/each}</p>
     {/each}
     {#if parts.warning}
       <div class="warning" role="note">
@@ -68,7 +68,7 @@
   .head {
     display: flex;
     gap: 12px;
-    align-items: flex-start;
+    align-items: center;
   }
   .tile {
     width: 40px;
@@ -90,7 +90,6 @@
   .where {
     font: 400 13px/18px var(--mono);
     color: var(--text-2);
-    overflow-wrap: anywhere;
   }
   .body {
     display: flex;
@@ -98,22 +97,28 @@
     gap: 12px;
   }
   .body p {
-    color: var(--text);
+    color: var(--text-2);
+  }
+  /* The files named in a paragraph: plain code in the cyan text colour,
+     no chip (FirstRun board). */
+  .file {
+    font: 400 12.5px var(--mono);
+    color: var(--cyan-text);
   }
   .body p.small {
     font-size: 12.5px;
     line-height: 18px;
-    color: var(--text-2);
+    color: var(--text-3);
   }
   .warning {
     display: flex;
     gap: 10px;
     align-items: flex-start;
-    padding: 10px 14px;
-    border-radius: var(--r-btn);
+    padding: 10px 12px;
+    border-radius: var(--r-card);
     background: var(--warn-bg);
     color: var(--text);
-    font: 400 13.5px/20px var(--font);
+    font: 400 13px/20px var(--font);
   }
   .warning :global(svg) {
     color: var(--warn);

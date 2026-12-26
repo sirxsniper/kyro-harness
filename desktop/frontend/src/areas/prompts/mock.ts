@@ -210,8 +210,8 @@ function questions(core: MockCore, word: string): boolean {
         header: "Plan", document: doc, allow_text: true, text_max: 4000, text_label: "Change it", placeholder: "say what to change",
         text: "Approve this plan (.kyro/plans/dark-settings.md)?\nA fresh reviewer read this plan: 2 points fixed, 1 turned down (the toggle stays on the settings page, not the header).",
         options: [
-          { id: "o0", label: "Build it with a workflow", description: "build, critique, review, fix, final checks; recommended for bigger work", recommended: true },
-          { id: "o1", label: "Build it now", description: "no workflow; recommended for small work" },
+          { id: "o0", label: "Build it with a workflow", description: "build, critique, review, fix, final checks; for bigger work", recommended: true },
+          { id: "o1", label: "Build it now", description: "no workflow; for small work" },
           { id: "o2", label: "Keep it for later", description: "approved as it is; /build builds it" },
         ],
       });
@@ -221,7 +221,7 @@ function questions(core: MockCore, word: string): boolean {
       const doc = core.add("document", { header: "Goal", text: goalMd });
       core.add("question", {
         header: "Goal", document: doc, allow_text: true, text_max: 4000, text_label: "Change them", placeholder: "say what to change",
-        text: "Are these the success criteria for this goal? Kyro runs each one on every verify. The goal is met only when all of them pass after the last change.",
+        text: "Are these the success criteria for this goal? Kyro runs each one on every check. The goal is met only when all of them pass after the last change.",
         options: [{ id: "o0", label: "Yes, these are right", description: "Kyro records them and the work starts", recommended: true }],
       });
       return true;
@@ -231,7 +231,7 @@ function questions(core: MockCore, word: string): boolean {
       core.add("question", {
         header: "Checks", document: doc, allow_text: true, text_max: 4000, text_label: "Keep them", placeholder: "say why",
         text: "Change the workflow's checks? Reason given: the e2e suite needs a running server.",
-        options: [{ id: "o0", label: "Change them", description: "verify runs the proposed list from now on" }],
+        options: [{ id: "o0", label: "Change them", description: "checks run the proposed list from now on" }],
       });
       return true;
     }

@@ -19,7 +19,7 @@
 
 {#snippet line(parts: Inline[])}
   {#each parts as p, i (i)}
-    {#if p.t === "code"}<code class="kdp-code">{p.text}</code>{:else if p.t === "b"}<strong>{p.text}</strong>{:else if p.t === "i"}<em>{p.text}</em>{:else if p.t === "link"}<a href={p.href} title={p.href} onclick={(e) => open(e, p.href)}>{p.text}</a>{:else}{p.text}{/if}
+    {#if p.t === "code"}<code class={["kdp-code", { tight: /^[:;,.)!?]/.test(parts[i + 1]?.text ?? "") }]}>{p.text}</code>{:else if p.t === "b"}<strong>{p.text}</strong>{:else if p.t === "i"}<em>{p.text}</em>{:else if p.t === "link"}<a href={p.href} title={p.href} onclick={(e) => open(e, p.href)}>{p.text}</a>{:else}{p.text}{/if}
   {/each}
 {/snippet}
 
@@ -117,5 +117,11 @@
   .kdp-code {
     font-size: 12px;
     padding: 1px 4px;
+  }
+  /* a chip right before punctuation ("`git --version`: git runs") keeps
+     the punctuation close: its faint background made the padding read as
+     a stray space */
+  .kdp-code.tight {
+    padding-right: 1px;
   }
 </style>

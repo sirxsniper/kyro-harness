@@ -16,7 +16,7 @@ import { Session, Sessions } from "../../lib/session/store.svelte";
 import { look } from "../../lib/ui/theme.svelte";
 import { folderName } from "../../lib/ui/format";
 import { tidy } from "../../lib/ui/memory";
-import { sessionName } from "./session";
+import { crashWords, sessionName } from "./session";
 
 export type View = "conversation" | "work" | "changes" | "sessions" | "pictures" | "settings";
 export type PopoverName = "" | "options" | "attach" | "context" | "history" | "model" | "machine";
@@ -132,7 +132,7 @@ export class App {
       }),
       b.on("kd:window", (w) => {
         this.win = w;
-        if (w.closing) void this.askQuit(w.working ?? []);
+        if (w.closing) void this.askQuit(w.working ?? [], true);
       }),
       b.on("kd:update", (u) => (this.update = u)),
       b.on("kd:projects", () => void this.loadProjects()),
@@ -145,8 +145,12 @@ export class App {
         if (e.what === "started" && !this.sessions.activeId) this.show(e.session);
         // the core is up now: tell it again that the user looks at it
         if (e.what === "ready" && e.session === this.looked) void this.backend.focus(e.session, true).catch(() => {});
-        if (e.what === "ended" && e.info.why && e.info.why !== "idle" && e.info.why !== "quit") {
-          this.toast({ level: "error", title: "The session ended", body: e.info.why.split("\n")[0], session: e.session });
+        // an end the user did not choose (a crash) stays until closed; a
+        // choice (Quit, /exit, the trust question's no) needs no toast
+        const crash = e.what === "ended" ? crashWords(e.info.why) : "";
+        if (crash) {
+          const open = e.session !== this.sessions.activeId ? { label: "Open", run: () => this.show(e.session) } : undefined;
+          this.toast({ level: "error", title: "The session ended", body: crash, session: e.session, action: open });
         }
         if (e.what === "ended" || e.what === "changed") void this.loadProjects();
       }),
@@ -275,7 +279,10 @@ export class App {
       this.openView(v, nav);
     };
     const thinking = () => (this.thinkingOpen = !this.thinkingOpen);
-    const quit = (e: Event) => void this.askQuit((e as CustomEvent<QuitResult>).detail?.working ?? []);
+    const quit = (e: Event) => {
+      const d = (e as CustomEvent<QuitResult & { closing?: boolean }>).detail;
+      void this.askQuit(d?.working ?? [], !!d?.closing);
+    };
     window.addEventListener("resize", resize);
     window.addEventListener("focus", focus);
     window.addEventListener("blur", blur);
@@ -422,7 +429,7 @@ export class App {
     if (!r.closed && r.working) {
       const a = await this.ask({
         title: "Close this session?",
-        body: `Kyro is working in ${this.title(s)}. Closing stops it.`,
+        body: `Kyro is working in “${this.title(s)}”. Closing stops it.`,
         buttons: [
           { id: "keep", label: "Keep working", variant: "secondary" },
           { id: "close", label: "Close it", variant: "danger-solid" },
@@ -443,10 +450,12 @@ export class App {
     void this.loadProjects();
   }
 
-  /** A session's name as the rail and the header show it. */
+  /** A session's name as the rail and the header show it: a session
+   * started with a command is named for what follows it ("/goal a hello
+   * file exists" is "A hello file exists"; design boards Plan, Goal). */
   title(s: Session | undefined): string {
     if (!s) return "";
-    return sessionName(s.status?.title) || "New session";
+    return sessionName(s.status?.title, s.t.state.commands) || "New session";
   }
 
   projectName(s: Session | undefined): string {
@@ -571,7 +580,11 @@ export class App {
   }
 
   private asking = false;
-  private async askQuit(working: { id: string }[]): Promise<void> {
+  /** "Quit Kyro Desktop?" (design spec 8h: Keep working · Quit). Asked by
+   * the window's close button (closing, the "Ask" of Settings › Closing
+   * while Kyro works), it also offers to keep working in the background,
+   * apart on the left. */
+  private async askQuit(working: { id: string }[], closing = false): Promise<void> {
     if (this.asking) return;
     this.asking = true;
     const s = this.sessions.get(working[0]?.id ?? "");
@@ -590,7 +603,7 @@ export class App {
       title: "Quit Kyro Desktop?",
       body: `Kyro is working${doing ? ": " + doing : ""}${working.length > 1 ? ` (${working.length} sessions)` : ""}. Quitting stops ${working.length > 1 ? "them" : "it"}${stops}.`,
       buttons: [
-        { id: "background", label: "Keep working in the background", variant: "ghost" },
+        ...(closing ? [{ id: "background", label: "Keep working in the background", variant: "ghost" as const }] : []),
         { id: "keep", label: "Keep working", variant: "secondary" },
         { id: "quit", label: "Quit", variant: "danger-solid" },
       ],

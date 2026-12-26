@@ -41,6 +41,72 @@ function quietEnd(it: Item): boolean {
   return !f.tool_calls && !f.changed?.length && !f.still_working?.length && (f.checks === "none" || f.checks === "no_checks" || !f.checks) && (f.outcome ?? "done") === "done";
 }
 
+/** The agent tool's calls whose subagent has its own item in the same turn:
+ * a subagent is one row (design spec 7), so the call that started it shows
+ * only until its agent item comes. A call pairs with the first agent after
+ * it with the same task (or role); an agent the tool's input does not name
+ * takes the oldest call still unpaired. */
+function startedAgents(top: Item[]): Set<string> {
+  const out = new Set<string>();
+  let calls: Item[] = [];
+  for (const it of top) {
+    if (it.kind === "user_message") calls = [];
+    else if (it.kind === "tool_call" && (it.fields as { name?: string }).name === "agent") calls.push(it);
+    else if (it.kind === "agent" && calls.length) {
+      const a = it.fields as { role?: string; task?: string };
+      const input = (c: Item) => (c.fields as { input?: { role?: unknown; task?: unknown } }).input ?? {};
+      let i = calls.findIndex((c) => !!a.task && input(c).task === a.task);
+      if (i < 0) i = calls.findIndex((c) => !!a.role && input(c).role === a.role);
+      if (i < 0) i = calls.findIndex((c) => input(c).task === undefined && input(c).role === undefined);
+      if (i < 0) continue;
+      out.add(calls[i].id);
+      calls.splice(i, 1);
+    }
+  }
+  return out;
+}
+
+/** The items in the order they read: a call that asked a question (ask_user,
+ * approve_plan, a workflow's agree or checks) comes after its answered
+ * question, with how it went, as it happened; the question and its document
+ * first. */
+function answeredFirst(top: Item[]): Item[] {
+  const after = new Map<string, Item>();
+  for (let i = 0; i < top.length; i++) {
+    const q = top[i];
+    if (q.kind !== "question" || !(q.fields as { resolved?: unknown }).resolved) continue;
+    for (let j = i - 1; j >= 0; j--) {
+      if (top[j].kind !== "tool_call") continue;
+      if (askers.has((top[j].fields as { name?: string }).name ?? "") && ![...after.values()].includes(top[j])) after.set(q.id, top[j]);
+      break;
+    }
+  }
+  if (!after.size) return top;
+  const moved = new Set([...after.values()].map((c) => c.id));
+  const out: Item[] = [];
+  for (const it of top) {
+    if (moved.has(it.id)) continue;
+    out.push(it);
+    const call = after.get(it.id);
+    if (call) out.push(call);
+  }
+  return out;
+}
+
+/** The engine's line after each workflow call (a workflow_phase with the
+ * call's own result, "build · .kyro/plans/flow.md"): the call's row says it
+ * already. */
+function workflowEchoes(top: Item[]): Set<string> {
+  const out = new Set<string>();
+  let said = "";
+  for (const it of top) {
+    const f = it.fields as { name?: string; display?: string; text?: string };
+    if (it.kind === "tool_call" && f.name === "workflow") said = (f.display ?? "").trim();
+    else if (it.kind === "workflow_phase" && said && (f.text ?? "").trim() === said) out.add(it.id);
+  }
+  return out;
+}
+
 /** The turns and blocks of a transcript's items. */
 export function layout(items: Item[], elsewhere: (id: string) => boolean = () => false): Turn[] {
   const turns: Turn[] = [];
@@ -114,24 +180,22 @@ export function layout(items: Item[], elsewhere: (id: string) => boolean = () =>
     const j = /\bbackground job (\d+)\b/.exec(said);
     return !!j && jobIds.has("job" + j[1]);
   };
-  for (const it of top) {
-    if (queuedRan.has(it.id) || quietEnd(it) || asked.has(it.id) || spawned(it)) continue;
-    // a workflow call's "build → critique" again (the console's line): the
-    // Workflow row and the phase divider say it
-    if (it.kind === "workflow_phase") continue;
+  const agentCalls = startedAgents(top);
+  const echoes = workflowEchoes(top);
+  for (const it of answeredFirst(top)) {
+    // a workflow call's "build → critique" again (the console's line,
+    // workflowEchoes): the Workflow row and the phase divider say it
+    if (queuedRan.has(it.id) || quietEnd(it) || asked.has(it.id) || spawned(it) || agentCalls.has(it.id) || echoes.has(it.id)) continue;
     // secrets kept out of a message: its own line under it says so
     if (it.kind === "notice" && (it.fields as { tag?: string }).tag === "secrets") continue;
     const refusal = (it.fields as { refusal?: string }).refusal;
     if (it.kind === "assistant_message" && refusal && said.has(refusal)) continue;
     if (it.kind === "welcome" && started) continue;
-    // the open prompt docks over the composer; answered ones stay as a line
-    if (promptKinds.has(it.kind) && !(it.fields as { resolved?: unknown }).resolved) continue;
-    // a picker the user opened and closed (a /rewind, /fork or /memory list
-    // left with Esc) changed nothing: no "· Skipped" line for it
-    if (it.kind === "picker") {
-      const r = (it.fields as { resolved?: { dismissed?: boolean; by?: string } }).resolved;
-      if (r?.dismissed || r?.by === "cancelled") continue;
-    }
+    // the open prompt docks over the composer; answered ones stay as a line,
+    // but a picker or a field the user opened and closed (a /rewind, /fork
+    // or /memory list left with Esc) changed nothing: no "· Skipped" line
+    const answered = (it.fields as { resolved?: { dismissed?: boolean; by?: string } }).resolved;
+    if (promptKinds.has(it.kind) && (!answered || ((it.kind === "picker" || it.kind === "field") && (answered.dismissed || answered.by === "cancelled")))) continue;
     // a box Settings, the first run or a dialog drew and answered itself,
     // and what the engine said back to a change made in Settings (shown
     // beside its control there)

@@ -7,7 +7,7 @@
   import { findSession, promptsBackend } from "../app";
   import { baseName } from "../logic";
 
-  let { id, working, onclose }: { id: number; working: SessionInfo[]; onclose: () => void } = $props();
+  let { id, working, closing = false, onclose }: { id: number; working: SessionInfo[]; closing?: boolean; onclose: () => void } = $props();
 
   let busy = $state(false);
   let error = $state("");
@@ -32,6 +32,12 @@
     return `${lead} ${stop}${jobs.length ? `, and ${jobs.join(", ")} ${jobs.length > 1 ? "stop" : "stops"} too` : ""}.`;
   });
 
+  async function hide() {
+    onclose();
+    const b = await promptsBackend();
+    await b.window("hide").catch(() => {});
+  }
+
   async function quit() {
     busy = true;
     error = "";
@@ -46,12 +52,6 @@
       busy = false;
     }
   }
-
-  async function hide() {
-    onclose();
-    const b = await promptsBackend();
-    await b.window("hide").catch(() => {});
-  }
 </script>
 
 <Modal labelledby={"kdp-quit-" + id} describedby={"kdp-quit-b-" + id} oncancel={onclose}>
@@ -59,7 +59,7 @@
   <p id={"kdp-quit-b-" + id}>{said}</p>
   {#if error}<div class="kdp-error" role="alert">{error}</div>{/if}
   <div class="kdp-buttons">
-    <button type="button" class="kdp-btn ghost left" disabled={busy} onclick={hide}>Keep working in the background</button>
+    {#if closing}<button type="button" class="kdp-btn ghost left" disabled={busy} onclick={hide}>Keep working in the background</button>{/if}
     <button type="button" class="kdp-btn" disabled={busy} onclick={onclose}>Keep working</button>
     <button type="button" class="kdp-btn danger-solid" disabled={busy} onclick={quit}>Quit</button>
   </div>

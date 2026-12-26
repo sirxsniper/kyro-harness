@@ -221,6 +221,14 @@ export function codeSpans(text: string): { text: string; code: boolean }[] {
   return out;
 }
 
+/** An answer's label as the card draws it: the rule "don't ask again"
+ * saves for file edits is named as Settings › Permission rules names it,
+ * the code chip `edits` (Permission board), not the engine's "editing
+ * files"; a command's rule already comes as code (`git push`). */
+export function choiceLabel(label: string): string {
+  return label.replace(/\bdon't ask again for editing files in this project\b/, "don't ask again for `edits` in this project");
+}
+
 /** The mode Shift+Tab moves to: Ask, Auto, Bypass and round (nextMode). */
 export function nextMode(m: Mode | string | undefined): Mode {
   return m === "ask" ? "auto" : m === "auto" ? "bypass" : "ask";
@@ -474,6 +482,17 @@ export function pickerKind(f: PickerFields): PickerKind {
   return "picker";
 }
 
+/** Whether an open prompt is Kyro asking the user (a permission, a
+ * question, the folder's trust when a session opens), which the title bar
+ * and the rail call "Needs you", as the engine's own title part does; a
+ * picker or a field the user opened (fork, rewind, Bench, a setting's
+ * values, a key) is not. */
+export function kyroAsks(p: Item | undefined): boolean {
+  if (!p) return false;
+  if (p.kind === "permission" || p.kind === "question") return true;
+  return p.kind === "picker" && pickerKind(p.fields as PickerFields) === "trust";
+}
+
 // The engine's question when /goal comes with a goal still set (goal.go
 // newGoal): "A goal is set already: <goal>. Replace it with this one?"
 const replaceGoalLead = "A goal is set already: ";
@@ -552,6 +571,19 @@ export function trustOptions(f: PickerFields): { yes?: string; no?: string } {
   return { yes, no };
 }
 
+/** The folder trust question answered no: the engine closes the session then. */
+export function trustDeclined(items: Item[]): boolean {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind !== "picker") continue;
+    const f = it.fields as PickerFields;
+    if (pickerKind(f) !== "trust") continue;
+    const id = f.resolved?.option_id;
+    return !!id && id === trustOptions(f).no;
+  }
+  return false;
+}
+
 /** A fork row in the dialog's words. */
 export function forkRow(label: string, description = ""): { title: string; sub: string } {
   if (/^all of it$/i.test(label.trim())) return { title: "All of it", sub: "The whole conversation, up to now." };
@@ -594,6 +626,9 @@ export function resolvedWords(it: Item): { mark: "yes" | "no" | "skip"; text: st
   const r = f.resolved;
   if (!r) return undefined;
   if (r.by === "cancelled") return { mark: "skip", text: "Closed without an answer" };
+  // a picker or a field the user opened and closed (rewind, fork, Bench, a
+  // setting's values) leaves no line: only what Kyro asked says Skipped
+  if (r.dismissed && (it.kind === "picker" || it.kind === "field")) return undefined;
   if (r.dismissed) return { mark: "skip", text: it.kind === "permission" ? "Declined" : "Skipped" };
   const label = r.label || f.options?.find((o) => o.id === r.option_id)?.label || "";
   switch (it.kind) {
@@ -605,9 +640,17 @@ export function resolvedWords(it: Item): { mark: "yes" | "no" | "skip"; text: st
       return { mark: "yes", text: "You answered: " + (r.text ?? "") };
     case "field":
       return { mark: "yes", text: f.mask ? (f.label ?? "Key") + ": saved" : (f.label ? f.label + ": " : "") + (r.text ?? "") };
-    case "picker":
+    case "picker": {
+      // the trust question in the dialog's own words, not the engine's rows
+      const pf = it.fields as PickerFields;
+      if (pickerKind(pf) === "trust") {
+        const t = trustOptions(pf);
+        if (r.option_id && r.option_id === t.no) return { mark: "no", text: "Did not trust this folder" };
+        if (r.option_id && r.option_id === t.yes) return { mark: "yes", text: "Trusted this folder" };
+      }
       // quoted, so a choice that reads as a phrase stays one: Chose “Type your own prompt”
       return { mark: "yes", text: label ? `Chose “${label}”` : "Chosen" };
+    }
   }
   return undefined;
 }
@@ -831,6 +874,12 @@ export function tail(s: string, n: number): string {
 /** A plural: "1 line", "3 lines". */
 export function plural(n: number, one: string, many: string): string {
   return `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
+}
+
+/** A path cut after each separator (a backslash or a slash), so it wraps
+ * at them: drawn with a <wbr> between the pieces. */
+export function pathBreaks(path: string): string[] {
+  return path.split(/(?<=[\\/])/).filter(Boolean);
 }
 
 /** The folder's last part: "kyro-console". */
