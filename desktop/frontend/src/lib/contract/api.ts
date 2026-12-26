@@ -32,6 +32,8 @@ export interface Backend {
   pickFiles(req: PickRequest): Promise<string[]>;
   pickSave(req: PickRequest): Promise<string>;
   clipboardWrite(text: string): Promise<void>;
+  /** Opens text in the user's editor; resolves with it as saved when the editor closes. */
+  editText(text: string): Promise<string>;
   update(check: boolean): Promise<UpdateInfo>;
   installUpdate(): Promise<void>;
 
@@ -88,6 +90,7 @@ export const goMethods: Record<Exclude<keyof Backend, "on">, string> = {
   pickFiles: "PickFiles",
   pickSave: "PickSave",
   clipboardWrite: "ClipboardWrite",
+  editText: "EditText",
   update: "Update",
   installUpdate: "InstallUpdate",
   importOffer: "ImportOffer",

@@ -21,6 +21,7 @@ export function wailsBackend(): Backend {
     pickFiles: (req) => call("pickFiles", req),
     pickSave: (req) => call("pickSave", req),
     clipboardWrite: (text) => call("clipboardWrite", text),
+    editText: (text) => call("editText", text),
     update: (check) => call("update", check),
     installUpdate: () => call("installUpdate"),
     importOffer: () => call("importOffer"),

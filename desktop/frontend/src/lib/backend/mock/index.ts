@@ -14,8 +14,7 @@ import type {
 } from "../../contract";
 import { defaultPrefs } from "../../contract";
 import { MockCore } from "./core";
-import { commands } from "./scenarios/commands";
-import { conversation, gallery, prompts } from "./scenarios/conversation";
+import { allScenarios } from "./scenarios";
 
 type Listener = (payload: unknown) => void;
 
@@ -120,6 +119,9 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
         /* no clipboard in this browser */
       }
     },
+    async editText(text) {
+      return `${text} (edited in the mock's editor)`;
+    },
     async update() {
       return { current: "0.1.0-mock", latest: "0.1.1", available: true, state: "idle", notes: "- Faster start" };
     },
@@ -172,7 +174,7 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
       infos.set(id, info);
       const core = new MockCore(id, req.folder, (frame) => emit("kd:frame", { session: id, frame }));
       core.speed = opts.speed ?? 1;
-      core.scenarios = [prompts, gallery, commands, conversation];
+      core.scenarios = allScenarios();
       cores.set(id, core);
       emit("kd:session", { session: id, what: "started", info });
       later(() => {

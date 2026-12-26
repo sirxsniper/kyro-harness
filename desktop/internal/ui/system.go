@@ -31,6 +31,9 @@ func (d *Desktop) ClipboardWrite(text string) error {
 	return nil
 }
 
+// EditText opens text in the user's editor and returns it as saved.
+func (d *Desktop) EditText(text string) (string, error) { return text, errNotYet }
+
 // notify shows a session's call as the system's notification while the
 // window is not in front (S4 builds it; Prefs.Notify decides when).
 func (d *Desktop) notify(session, title, body string) {}

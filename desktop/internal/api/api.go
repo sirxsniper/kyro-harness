@@ -50,6 +50,10 @@ type Backend interface {
 	PickSave(req PickRequest) (string, error)
 	// ClipboardWrite puts text on the clipboard.
 	ClipboardWrite(text string) error
+	// EditText opens text in the user's editor (Notepad on Windows,
+	// $VISUAL or $EDITOR on Linux) and returns it as saved when the editor
+	// closes: "Write in your editor" (Ctrl G), as the terminal's.
+	EditText(text string) (string, error)
 	// Update says whether a newer Kyro Desktop is out (check: ask now).
 	Update(check bool) (UpdateInfo, error)
 	// InstallUpdate downloads and installs the newer version and restarts

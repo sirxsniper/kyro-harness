@@ -1,0 +1,27 @@
+// Every scenario, in the order a mock core tries them: each area's own file
+// first (so an area can take over a message or command it shows), then the
+// base scenarios. Nobody needs to edit this file to add a scenario: add it
+// to your area's list.
+
+import type { Scenario } from "../core";
+import { commands } from "./commands";
+import { composerScenarios } from "./composer";
+import { conversation, gallery, prompts } from "./conversation";
+import { paletteScenarios } from "./palette";
+import { panelScenarios } from "./panel";
+import { settingsScenarios } from "./settings";
+import { shellScenarios } from "./shell";
+
+export function allScenarios(): Scenario[] {
+  return [
+    ...shellScenarios,
+    ...composerScenarios,
+    ...panelScenarios,
+    ...settingsScenarios,
+    ...paletteScenarios,
+    prompts,
+    gallery,
+    commands,
+    conversation,
+  ];
+}
