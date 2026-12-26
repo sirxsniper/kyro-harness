@@ -6,6 +6,7 @@
 // intelligence listed. Each change is checked in the engine's files.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { test, expect, type App } from "../lib/fixtures.ts";
@@ -198,3 +199,130 @@ test("plugins: added from a folder, turned off and on, updated, removed", async 
   await expect(item).toHaveCount(0, { timeout: 20_000 });
   expect(readFileSync(join(src, "plugin.json"), "utf8")).toContain("1.1.0"); // the source is left as it was
 });
+
+/**
+ * An MCP server at an address that asks for a sign-in (OAuth with PKCE, as
+ * MCP's authorization says): 401 with its resource's metadata until a
+ * token comes, the sign-in server's metadata, registration, an authorize
+ * page that sends the browser straight back with a code, the token, then
+ * MCP over HTTP with one tool.
+ */
+async function signInMCP(): Promise<{ url: string; origin: string; log: string[]; stop: () => Promise<void> }> {
+  const log: string[] = [];
+  let origin = "";
+  const tokens = new Set<string>();
+  const body = async (req: IncomingMessage) => {
+    const parts: Buffer[] = [];
+    for await (const b of req) parts.push(b as Buffer);
+    return Buffer.concat(parts).toString("utf8");
+  };
+  const json = (res: ServerResponse, status: number, v: unknown, headers: Record<string, string> = {}) => {
+    res.writeHead(status, { "content-type": "application/json", ...headers });
+    res.end(JSON.stringify(v));
+  };
+  const server = createServer(async (req, res) => {
+    const u = new URL(req.url ?? "/", origin);
+    log.push(`${req.method} ${u.pathname}`);
+    switch (u.pathname) {
+      case "/.well-known/oauth-protected-resource":
+      case "/.well-known/oauth-protected-resource/mcp":
+        return json(res, 200, { resource: origin + "/mcp", authorization_servers: [origin], scopes_supported: ["tools"] });
+      case "/.well-known/oauth-authorization-server":
+        return json(res, 200, {
+          issuer: origin,
+          authorization_endpoint: origin + "/authorize",
+          token_endpoint: origin + "/token",
+          registration_endpoint: origin + "/register",
+          response_types_supported: ["code"],
+          grant_types_supported: ["authorization_code", "refresh_token"],
+          code_challenge_methods_supported: ["S256"],
+          token_endpoint_auth_methods_supported: ["none"],
+          scopes_supported: ["tools"],
+        });
+      case "/register":
+        await body(req);
+        return json(res, 201, { client_id: "kd-client", token_endpoint_auth_method: "none" });
+      case "/authorize": {
+        const back = new URL(u.searchParams.get("redirect_uri") ?? "");
+        back.searchParams.set("code", "kd-code");
+        back.searchParams.set("state", u.searchParams.get("state") ?? "");
+        res.writeHead(302, { location: back.toString() });
+        return res.end();
+      }
+      case "/token": {
+        const form = new URLSearchParams(await body(req));
+        if (form.get("code") !== "kd-code" && form.get("grant_type") !== "refresh_token") return json(res, 400, { error: "invalid_grant" });
+        const t = "mcp-at-" + Math.random().toString(36).slice(2);
+        tokens.add(t);
+        return json(res, 200, { access_token: t, token_type: "Bearer", expires_in: 3600, refresh_token: "mcp-rt-1" });
+      }
+      case "/mcp": {
+        const auth = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+        if (!tokens.has(auth)) {
+          await body(req);
+          res.writeHead(401, { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource", scope="tools"`, "content-type": "application/json" });
+          return res.end(JSON.stringify({ error: "invalid_token" }));
+        }
+        if (req.method !== "POST") {
+          res.writeHead(405);
+          return res.end();
+        }
+        const m = JSON.parse((await body(req)) || "{}");
+        if (m.id === undefined) {
+          res.writeHead(202);
+          return res.end();
+        }
+        if (m.method === "initialize") return json(res, 200, { jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "kd-web", version: "1" } } });
+        if (m.method === "tools/list") return json(res, 200, { jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "lookup", description: "Looks a word up.", inputSchema: { type: "object", properties: { word: { type: "string" } } } }] } });
+        return json(res, 200, { jsonrpc: "2.0", id: m.id, result: {} });
+      }
+    }
+    json(res, 404, { error: "not_found" });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const a = server.address();
+  origin = `http://127.0.0.1:${typeof a === "object" && a ? a.port : 0}`;
+  return { url: origin + "/mcp", origin, log, stop: () => new Promise<void>((r) => server.close(() => r())) };
+}
+
+test("MCP sign-in: a server at an address that needs one, signed in from Settings, its tool then loaded; signed out", async ({ launch }) => {
+  const mcp = await signInMCP();
+  try {
+    // SSH_CONNECTION: the engine shows the page's address instead of opening the tester's browser.
+    const app = await launch({ settings: { mcp_servers: { "kd-web": { url: mcp.url } } }, env: { SSH_CONNECTION: "127.0.0.1 1 127.0.0.1 2" } });
+    const page = app.page;
+    const id = (await app.sessions())[0].id;
+    const sec = await openSettings(app, "extensions");
+    const item = sec.locator(".item").filter({ has: page.locator(".item-name", { hasText: "kd-web" }) });
+    await expect(item).toContainText(/sign-in|sign in/i, { timeout: 30_000 });
+    await shot(app, "extensions-mcp-needs-sign-in");
+    await item.getByRole("button", { name: "Sign in" }).click();
+    // The engine's box: the page's address (not opened here); the browser's visit sends a code back to Kyro.
+    const box = await app.waitForItem(id, (it) => it.kind === "picker" && !it.fields.resolved && /^Sign in to the MCP server kd-web/.test(String(it.fields.title ?? "")), "the sign-in box", 30_000);
+    const text = String(box.fields.title);
+    const at = text.indexOf(mcp.origin + "/authorize");
+    expect(at, text).toBeGreaterThan(0);
+    const address = text.slice(at).split(/\n\s*\n/)[0].replace(/\s+/g, "");
+    await expect(page.getByRole("dialog").filter({ hasText: "Sign in to the MCP server kd-web" })).toBeVisible();
+    await shot(app, "extensions-mcp-sign-in-box");
+    const r = await fetch(address, { redirect: "manual" });
+    expect(r.status).toBe(302);
+    const back = r.headers.get("location")!;
+    expect(back).toMatch(/^http:\/\/127\.0\.0\.1:\d+\//);
+    const done = await fetch(back);
+    expect(done.status).toBe(200);
+    await expect(item).toContainText(/1 tool/, { timeout: 30_000 });
+    await expect(item).toContainText(/signed in/);
+    expect(mcp.log).toContain("POST /token");
+    await shot(app, "extensions-mcp-signed-in");
+
+    // Sign out: the sign-in forgotten, the server asks again.
+    await sec.getByRole("button", { name: "More for kd-web" }).click();
+    await page.getByRole("menuitem", { name: /Sign out/ }).click();
+    await expect(item).toContainText(/sign-in|sign in/i, { timeout: 30_000 });
+    await expect(item).not.toContainText(/1 tool/);
+  } finally {
+    await mcp.stop();
+  }
+});
+
