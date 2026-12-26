@@ -60,8 +60,9 @@ export function typedKey(e: KeyboardEvent): boolean {
 export const claimed = new SvelteSet<string>();
 
 /** Prompts the settings window and the first run opened and answer
- * themselves (its list reads among them): the docked cards and the
- * conversation leave them alone, answered or not. */
+ * themselves (its list reads among them), and the notices and command
+ * output the engine gave back to a change made there: the docked cards and
+ * the conversation leave them alone, answered or not. */
 export const settingsPrompts = new SvelteSet<string>();
 
 /** A prompt the conversation leaves out once answered: another area drew it. */

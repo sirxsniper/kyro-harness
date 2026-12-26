@@ -78,6 +78,7 @@ export const NoSession = "Kyro's settings are read from a session. Open a projec
 const quietMs = 1500;
 const firstMs = 5000;
 const lateMs = 30_000;
+const quietLateMs = 4000;
 
 function norm(s: string): string {
   return s.toLowerCase().replace(/\s+/g, " ").trim();
@@ -134,6 +135,11 @@ export class EngineLink {
   private claims = new Map<string, () => void>();
   /** The user closed the flow's last box without an answer. */
   private closed = false;
+  /** What the engine says a moment after a change (a model switched once
+   * its server answered) is the change's too: kept out of the conversation
+   * until then. */
+  private quietUntil = 0;
+  private itemsSeen = 0;
 
   /** Watches the session's open prompt; call once, stop() when done. */
   start(): void {
@@ -141,6 +147,10 @@ export class EngineLink {
       $effect(() => {
         const p = this.session?.prompt;
         untrack(() => this.saw(p));
+      });
+      $effect(() => {
+        const n = this.session?.t.items.length ?? 0;
+        untrack(() => this.late(n));
       });
       $effect(() => {
         const d = this.dialog;
@@ -172,6 +182,7 @@ export class EngineLink {
   attach(s: Session | undefined): void {
     if (s === this.session) return;
     this.session = s;
+    this.itemsSeen = s?.t.items.length ?? 0;
     this.groups = [];
     this.lists = {};
     this.ext = undefined;
@@ -343,6 +354,7 @@ export class EngineLink {
       if (!opts.peek) {
         this.busy = "";
         this.adoptUntil = Date.now() + lateMs;
+        this.quietUntil = Date.now() + quietLateMs;
         for (const k of opts.affects ?? [key]) {
           this.lists[k] = undefined;
           if (k === "ext") void this.loadExt(true);
@@ -471,10 +483,23 @@ export class EngineLink {
     }
   }
 
+  /** Notices and output that come while a change runs, or just after it,
+   * are said beside its control: the conversation leaves them out. */
+  private late(n: number): void {
+    const items = this.session?.t.items ?? [];
+    const from = Math.min(this.itemsSeen, n);
+    this.itemsSeen = n;
+    if (this.running === 0 && !this.busy && Date.now() > this.quietUntil) return;
+    for (const it of items.slice(from, n)) {
+      if (!it.parent && (it.kind === "notice" || it.kind === "command_output")) settingsPrompts.add(it.id);
+    }
+  }
+
   private printedSince(s: Session, from: number): string[] {
     const out: string[] = [];
     for (const it of s.t.items.slice(from)) {
       if (it.kind !== "command_output") continue;
+      settingsPrompts.add(it.id); // shown here, not in the conversation
       const t = (it.fields as { text?: unknown }).text;
       if (typeof t === "string") out.push(t);
       else if (t && typeof t === "object" && "preview" in t) out.push(String((t as { preview?: string }).preview ?? ""));
@@ -486,6 +511,7 @@ export class EngineLink {
     const out = [...lines];
     for (const it of s.t.items.slice(from)) {
       if (it.kind === "notice") {
+        settingsPrompts.add(it.id); // said beside the control, not in the conversation
         const f = it.fields as { text?: string; level?: string };
         if (f.text) out.push({ text: f.text, level: level(f.level) });
       }

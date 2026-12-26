@@ -88,8 +88,10 @@ export function layout(items: Item[], elsewhere: (id: string) => boolean = () =>
     if (it.kind === "welcome" && started) continue;
     // the open prompt docks over the composer; answered ones stay as a line
     if (promptKinds.has(it.kind) && !(it.fields as { resolved?: unknown }).resolved) continue;
-    // a box Settings, the first run or a dialog drew and answered itself
-    if (promptKinds.has(it.kind) && elsewhere(it.id)) continue;
+    // a box Settings, the first run or a dialog drew and answered itself,
+    // and what the engine said back to a change made in Settings (shown
+    // beside its control there)
+    if ((promptKinds.has(it.kind) || it.kind === "notice" || it.kind === "command_output") && elsewhere(it.id)) continue;
     if (it.kind === "user_message" || !turn) {
       turn = { key: it.id, blocks: [] };
       turns.push(turn);
