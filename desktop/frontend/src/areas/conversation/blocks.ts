@@ -34,7 +34,10 @@ export function layout(items: Item[]): Turn[] {
   let turn: Turn | undefined;
   let block: Block | undefined;
   const top = items.filter((i) => !i.parent);
+  // the welcome of an empty session goes once the conversation starts
+  const started = top.some((i) => i.kind === "user_message");
   for (const it of top) {
+    if (it.kind === "welcome" && started) continue;
     // the open prompt docks over the composer; answered ones stay as a line
     if (promptKinds.has(it.kind) && !(it.fields as { resolved?: unknown }).resolved) continue;
     if (it.kind === "user_message" || !turn) {

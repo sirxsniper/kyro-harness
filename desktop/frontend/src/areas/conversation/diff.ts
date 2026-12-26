@@ -84,9 +84,10 @@ export function wordMarks(a: string, b: string): [[number, number][] | undefined
     } else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
     else j++;
   }
-  const same = keepA.filter(Boolean).length;
+  const words = (t: string[]) => t.filter((w) => w.trim() !== "").length;
+  const same = x.filter((w, k) => keepA[k] && w.trim() !== "").length;
   // mostly different lines: a whole-line band says it better
-  if (same === 0 || same < Math.min(n, m) * 0.3) return [undefined, undefined];
+  if (same === 0 || same < Math.min(words(x), words(y)) * 0.3) return [undefined, undefined];
   return [spans(x, keepA), spans(y, keepB)];
 }
 

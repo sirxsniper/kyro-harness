@@ -94,6 +94,8 @@ export class App {
   width = $state(typeof window === "undefined" ? 1440 : window.innerWidth);
   focused = $state(typeof document === "undefined" ? true : document.hasFocus());
   hidden = $state(typeof document === "undefined" ? false : document.visibilityState === "hidden");
+  /** The saved conversation each session was opened from (the rail lists it once). */
+  openedFrom = $state<Record<string, string>>({});
   /** The time the thinking folds were last toggled with Ctrl T (they all follow it). */
   thinkingOpen = $state(false);
 
@@ -377,6 +379,7 @@ export class App {
     if (session && this.sessions.get(session)) return this.show(session);
     try {
       const info = await this.backend.openSession({ folder, conversation });
+      this.openedFrom[info.id] = conversation;
       this.adopt(info);
       this.show(info.id);
     } catch (e) {

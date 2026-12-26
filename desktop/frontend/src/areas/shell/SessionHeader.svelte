@@ -75,36 +75,40 @@
 </script>
 
 <div class="header">
-  {#if editing}
-    <label class="rename">
-      <span class="sr-only">Session name</span>
-      <input
-        bind:this={input}
-        bind:value={draft}
-        maxlength="120"
-        onkeydown={(e) => {
-          if (e.key === "Enter") rename();
-          else if (e.key === "Escape") {
-            e.stopPropagation();
-            editing = false;
-          }
-        }}
-        onblur={rename} />
-    </label>
-  {:else}
-    <h1 ondblclick={startRename} title={title}>{title}</h1>
-  {/if}
-  {#if branch}<span class="branch"><Icon name="branch" size={14} />{branch}</span>{/if}
-  {#if folder}
-    <button type="button" class="folder" {@attach tooltip("Open the folder")} onclick={() => app.openPath(folder, "default")}>{folder}</button>
-  {/if}
-  {#if st?.host}<Chip kind="warn" icon="host">{st.host}</Chip>{/if}
-  {#if remote}
-    <Chip kind={remote.state === "connected" ? "info" : "warn"} icon="remote" onclick={() => app.run("remote-control", "status", session)}>
-      {remote.state === "connected" ? `${remote.viewers ?? 0} watching` : remote.state === "retrying" ? "not connected" : "connecting…"}
-    </Chip>
-  {/if}
-  {#if ended}<Chip kind="muted">ended</Chip>{/if}
+  <div class="who">
+    {#if editing}
+      <label class="rename">
+        <span class="sr-only">Session name</span>
+        <input
+          bind:this={input}
+          bind:value={draft}
+          maxlength="120"
+          onkeydown={(e) => {
+            if (e.key === "Enter") rename();
+            else if (e.key === "Escape") {
+              e.stopPropagation();
+              editing = false;
+            }
+          }}
+          onblur={rename} />
+      </label>
+    {:else}
+      <h1 ondblclick={startRename} title={title}>{title}</h1>
+    {/if}
+    <div class="meta">
+      {#if branch}<span class="branch"><Icon name="branch" size={12} />{branch}</span>{/if}
+      {#if folder}
+        <button type="button" class="folder" {@attach tooltip("Open the folder")} onclick={() => app.openPath(folder, "default")}>{folder}</button>
+      {/if}
+      {#if st?.host}<Chip kind="warn" icon="host">{st.host}</Chip>{/if}
+      {#if remote}
+        <Chip kind={remote.state === "connected" ? "info" : "warn"} icon="remote" onclick={() => app.run("remote-control", "status", session)}>
+          {remote.state === "connected" ? `${remote.viewers ?? 0} watching` : remote.state === "retrying" ? "not connected" : "connecting…"}
+        </Chip>
+      {/if}
+      {#if ended}<Chip kind="muted">ended</Chip>{/if}
+    </div>
+  </div>
   <div class="right">
     <Button variant="icon" icon="undo" label="Undo last turn" disabled={ended} onclick={doUndo} />
     <Button variant="icon" icon="redo" label="Redo" disabled={ended || !undone} onclick={redo} />
@@ -135,6 +139,14 @@
     border-bottom: 1px solid var(--line-soft);
     min-width: 0;
   }
+  .who {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+  }
   h1 {
     font: 600 15px/20px var(--font);
     color: var(--text);
@@ -142,17 +154,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
-    flex: 0 1 auto;
     cursor: default;
   }
-  .rename {
-    flex: 0 1 360px;
-    min-width: 120px;
-  }
   .rename input {
-    width: 100%;
-    height: 30px;
-    padding: 0 8px;
+    width: min(420px, 100%);
+    height: 24px;
+    padding: 0 6px;
     border-radius: 6px;
     border: 1px solid var(--cyan);
     background: var(--bg);
@@ -160,17 +167,29 @@
     font: 600 15px var(--font);
     outline: 0;
   }
+  .meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    height: 16px;
+  }
+  .meta :global(.kd-chip) {
+    height: 16px;
+    line-height: 16px;
+    font-size: 10.5px;
+  }
   .branch {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    font: 400 12px var(--mono);
+    gap: 4px;
+    font: 400 12px/16px var(--mono);
     color: var(--text-2);
     white-space: nowrap;
     flex: none;
   }
   .folder {
-    font: 400 12px var(--mono);
+    font: 400 12px/16px var(--mono);
     color: var(--text-3);
     border: 0;
     background: transparent;
@@ -213,10 +232,5 @@
   .more[aria-expanded="true"] {
     background: var(--surface-3);
     color: var(--text);
-  }
-  @media (max-width: 980px) {
-    .folder {
-      display: none;
-    }
   }
 </style>

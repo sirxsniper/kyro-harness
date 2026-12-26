@@ -5,7 +5,7 @@
   // Right: what Kyro does now, your status line, the branch and the
   // machine's meters (with their popover). Nothing here animates except
   // the Ultracode wave and the Bypass pulse while Kyro works.
-  import { Chip, Icon, Meter, Popover, UltraWave, contextFigures, tokens, tooltip } from "../../lib/ui";
+  import { Chip, Icon, Meter, Popover, UltraWave, contextFigures, resetsAt, tokens, tooltip } from "../../lib/ui";
   import type { Session } from "../../lib/session/store.svelte";
   import { getApp } from "./app.svelte";
   import { openPopover, toggleRight } from "./actions";
@@ -136,7 +136,7 @@
       {#if week !== undefined}
         <button type="button" class={["seg", "d4", { bad: week >= 90 }]} onclick={() => openPopover("context")}>
           <Icon name="bench" size={14} />
-          {week >= 100 ? `Kyro limit reached${st?.week_resets_at ? " · resets " + st.week_resets_at : ""}` : `Kyro ${Math.round(week)}%${st?.week_resets_at ? " · resets " + st.week_resets_at : ""}`}
+          {week >= 100 ? `Kyro limit reached${st?.week_resets_at ? " · resets " + resetsAt(st.week_resets_at) : ""}` : `Kyro ${Math.round(week)}%${st?.week_resets_at ? " · resets " + resetsAt(st.week_resets_at) : ""}`}
         </button>
       {/if}
       {#if unasked}<span class="seg plain">{unasked} unasked</span>{/if}
@@ -184,10 +184,10 @@
 
 <style>
   .status {
-    min-height: 28px;
+    height: 28px;
     flex: none;
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 2px 10px;
     padding: 3px 8px;
@@ -199,11 +199,12 @@
   }
   .left {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 2px 8px;
     flex: 1 1 auto;
     min-width: 0;
+    overflow: hidden;
   }
   .rightg {
     display: flex;
@@ -211,6 +212,8 @@
     gap: 2px 10px;
     margin-left: auto;
     min-width: 0;
+    flex: 0 1 auto;
+    overflow: hidden;
   }
   .seg {
     height: 22px;

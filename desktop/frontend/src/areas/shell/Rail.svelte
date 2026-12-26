@@ -66,12 +66,12 @@
       for (const s of app.sessions.list) {
         if (!sameFolder(s.info.folder || s.hello?.root, p.folder)) continue;
         seen.add(s.id);
-        if (s.info.conversation) seen.add(s.info.conversation.toLowerCase());
+        for (const c of [s.info.conversation, s.t.state.desktop?.conversation, app.openedFrom[s.id]]) if (c) seen.add(c.toLowerCase());
         rows.push({ key: s.id, title: app.title(s), session: s, when: s.info.started });
       }
       for (const c of p.recent ?? []) {
         if (c.session && app.sessions.get(c.session)) continue;
-        if (seen.has(c.path.toLowerCase())) continue;
+        if (seen.has(c.path.toLowerCase()) || seen.has(c.id.toLowerCase())) continue;
         rows.push({ key: c.path, title: c.title || "New session", conversation: c, when: c.updated });
       }
       const filtered = q ? rows.filter((r) => r.title.toLowerCase().includes(q)) : rows;
@@ -311,6 +311,10 @@
     padding: 0 10px 0 16px;
   }
   .ver {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
     font: 400 11px var(--font);
     color: var(--text-3);
     margin-left: 2px;

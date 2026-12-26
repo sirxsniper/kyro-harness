@@ -29,6 +29,15 @@ export function bytes(n: number | undefined): string {
   return (n / 1024 / 1024).toFixed(1) + " MB";
 }
 
+/** A reset time as the status bar says it: "Mon 09:00" (an ISO time), or
+ * the words as given. */
+export function resetsAt(s: string | undefined): string {
+  if (!s) return "";
+  const d = new Date(s);
+  if (!/\d{4}-\d{2}-\d{2}/.test(s) || isNaN(d.getTime())) return s;
+  return d.toLocaleDateString("en-GB", { weekday: "short" }) + " " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
 /** The last part of a path, either slash. */
 export function basename(p: string | undefined): string {
   if (!p) return "";

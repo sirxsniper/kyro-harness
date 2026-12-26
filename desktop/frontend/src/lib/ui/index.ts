@@ -22,4 +22,4 @@ export type { MenuItem } from "./menu";
 export { contextColor, contextFigures, tokens } from "./context";
 export { look } from "./theme.svelte";
 export { tooltip } from "./tooltip";
-export { ago, duration, bytes, basename, folderName } from "./format";
+export { ago, duration, bytes, basename, folderName, resetsAt } from "./format";

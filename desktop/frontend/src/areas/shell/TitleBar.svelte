@@ -9,7 +9,15 @@
 
   const app = getApp();
   const s = $derived(app.active);
-  const state = $derived(s?.t.state.desktop?.title?.state ?? (s?.status?.state === "working" ? "working" : s?.status?.state === "waiting" ? "needs_you" : "idle"));
+  const state = $derived(
+    !s || s.info.state === "ended"
+      ? "idle"
+      : s.prompt || s.status?.state === "waiting"
+        ? "needs_you"
+        : s.status?.state === "working"
+          ? "working"
+          : (s.t.state.desktop?.title?.state ?? "idle"),
+  );
   const word = $derived(state === "working" ? "Working" : state === "needs_you" ? "Needs you" : state === "done" ? "Done" : "");
   const what = $derived(
     app.ui.view === "settings" ? "Settings" : s ? [app.title(s), app.projectName(s)].filter(Boolean).join(" · ") : "",
