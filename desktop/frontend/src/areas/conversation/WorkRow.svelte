@@ -11,6 +11,16 @@
   const agent = $derived(item.kind === "agent" ? (item.fields as AgentFields) : undefined);
   const job = $derived(item.kind === "job" ? (item.fields as JobFields) : undefined);
   const took = $derived(agent?.ended_at && agent.started_at ? duration(agent.ended_at - agent.started_at) : job?.ended_at && job.started_at ? duration(job.ended_at - job.started_at) : "");
+  // "Started background job: job 1 · php -S localhost:8123" (design spec 7):
+  // the job's name, then its command; a label that is only the command is
+  // not said twice
+  const jobName = $derived.by(() => {
+    if (!job) return "";
+    const label = (job.label ?? "").trim();
+    if (label && label !== (job.command ?? "").trim()) return label;
+    const n = /^job(\d+)$/.exec(item.id)?.[1];
+    return n ? `job ${n}` : label;
+  });
 </script>
 
 <button type="button" class="row" data-kind={item.kind} onclick={() => app.openView("work", { item: item.id })}>
@@ -29,7 +39,7 @@
   {:else if job}
     <Icon name="job" size={16} style="color: var(--warn); flex: none" />
     <span class="label">Job</span>
-    <span class="what">{job.state === "running" ? "Started background job" : "Background job"}: {job.label}{job.command ? " · " : ""}<span class="mono">{job.command}</span></span>
+    <span class="what">{job.state === "running" ? "Started background job" : "Background job"}: {jobName}{jobName && job.command ? " · " : ""}<span class="mono">{job.command}</span></span>
     <span class="time tnum">{took}</span>
     {#if job.state === "running"}<span class="dot" aria-label="running"></span>
     {:else if job.exit_code === 0}<span class="ok">exit 0</span>
