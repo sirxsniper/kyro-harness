@@ -87,7 +87,9 @@ export function endOfPath(p: string, max = 40): string {
     out = next;
   }
   if (out.length > max) out = out.slice(out.length - max + 1);
-  return "…" + (out.startsWith("/") || out.startsWith("\\") ? out : "/" + out);
+  // The path's own separator after the "…" (a Windows path keeps "\").
+  const sep = p.includes("\\") ? "\\" : "/";
+  return "…" + (out.startsWith("/") || out.startsWith("\\") ? out : sep + out);
 }
 
 const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

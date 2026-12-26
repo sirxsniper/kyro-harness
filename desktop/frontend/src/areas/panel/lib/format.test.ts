@@ -21,6 +21,14 @@ describe("format", () => {
 
   it("keeps a path's end", () => {
     expect(endOfPath("a/b/c/d/e/settings.css", 16)).toBe("…/e/settings.css");
+    // a Windows path keeps its own separator after the "…", never a "/"
+    const log = "C:\\Users\\x\\AppData\\Local\\Temp\\kd\\home\\tmp\\project-f5983139\\job-4-4205858096.log";
+    for (const max of [24, 40, 48]) {
+      const s = endOfPath(log, max);
+      expect(s.startsWith("…\\")).toBe(true);
+      expect(s).not.toContain("/");
+      expect(s.endsWith("job-4-4205858096.log")).toBe(true);
+    }
     expect(relativePath("D:\\Projects\\x\\web\\a.css", "D:\\Projects\\x")).toBe("web/a.css");
   });
 
