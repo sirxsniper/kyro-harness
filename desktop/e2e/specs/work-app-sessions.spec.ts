@@ -53,15 +53,17 @@ test("sessions: the timeline, undo and redo, export, rename and search", async (
   await turn(app, id, "second: write beta");
   expect(existsSync(join(project, "beta.txt"))).toBe(true);
 
-  // The live conversation, its two messages newest first, open now.
+  // The live conversation, its two messages oldest first (the Sessions
+  // board: "Your messages · 2 · oldest first"), each with when it was sent.
   const view = await sessionsView(app);
   await expect(view.locator(".count")).toHaveText("1 session in project");
   const detail = view.getByRole("main", { name: "The session" });
   await expect(detail.locator(".dmeta")).toContainText("2 turns");
   await expect(detail.locator(".dmeta")).toContainText("open now");
-  const timeline = detail.getByRole("list", { name: "Its messages, newest first" });
-  await expect(timeline.locator("li .mtext")).toHaveText(["second: write beta", "first: write alpha"]);
-  await expect(timeline.locator("li .when")).toHaveText(["turn 2", "turn 1"]);
+  await expect(detail.locator(".mhead")).toHaveText(/Your messages\s*2 · oldest first/);
+  const timeline = detail.getByRole("list", { name: "Your messages" });
+  await expect(timeline.locator("li .mtext")).toHaveText(["first: write alpha", "second: write beta"]);
+  await expect(timeline.locator("li .when")).toHaveText([/^\d\d:\d\d$/, /^\d\d:\d\d$/]);
   await shot(app, "work-sessions-01-timeline");
 
   // Undo last turn and Redo, from the view: beta.txt goes and comes back.
@@ -101,13 +103,15 @@ test("sessions: the timeline, undo and redo, export, rename and search", async (
   await field.press("Enter");
   await app.waitForText("Named it “Alpha and beta work”");
   await expect(view.getByRole("option", { name: /Alpha and beta work/ })).toBeVisible();
+  // said once: the field going away after Enter does not name it again
+  await expect(page.getByText("Named it “Alpha and beta work”")).toHaveCount(1);
   await expect.poll(async () => (await saved(app)).find((c) => c.path === before.path)?.title).toBe("Alpha and beta work");
   await expect(detail.getByRole("heading", { level: 2 })).toHaveText("Alpha and beta work");
 
   // Search: by a word said in it (marked), then nothing.
   const search = view.getByRole("searchbox");
   await search.fill("alpha");
-  await expect(view.locator(".count")).toHaveText("1 session in project match “alpha”");
+  await expect(view.locator(".count")).toHaveText("1 session in project matches “alpha”");
   await expect(view.locator(".rtitle mark").first()).toHaveText(/alpha/i);
   await shot(app, "work-sessions-04-search");
   await search.fill("zebra crossing");
@@ -174,7 +178,12 @@ test("sessions: rewind to before a message, fork, open a saved one again and del
   const originalRow = view.getByRole("option").filter({ hasNotText: "fork" });
   await originalRow.click();
   await expect(detail.locator(".dmeta")).not.toContainText("open now");
-  await expect(detail.getByRole("list", { name: "Its messages, newest first" }).locator(".mtext")).toHaveText(["second: write beta", "first: write alpha"]);
+  // The saved one says what it holds after the rewind: two messages, two turns, each sent at its time.
+  const savedTimeline = detail.getByRole("list", { name: "Your messages" });
+  await expect(savedTimeline.locator(".mtext")).toHaveText(["first: write alpha", "second: write beta"]);
+  await expect(savedTimeline.locator(".when")).toHaveText([/^\d\d:\d\d$/, /^\d\d:\d\d$/]);
+  await expect(detail.locator(".dmeta")).toContainText("2 turns");
+  await expect(originalRow).toContainText("2 turns");
   await shot(app, "work-sessions-08-saved-one");
   await detail.getByRole("button", { name: "Open", exact: true }).click();
   await expect(view).toBeHidden();
@@ -197,7 +206,7 @@ test("sessions: rewind to before a message, fork, open a saved one again and del
   await app.command(resumed.id, { type: "run_command", name: "new" });
   await expect.poll(async () => (await app.sessions()).find((s) => s.id === resumed.id)?.conversation).not.toBe(original);
   view = await sessionsView(app);
-  await view.getByRole("option").filter({ hasNotText: "fork" }).filter({ hasText: "3 turns" }).click();
+  await view.getByRole("option").filter({ hasNotText: "fork" }).filter({ hasText: "2 turns" }).click();
   await expect(detail.locator(".dmeta")).not.toContainText("open now");
   await detail.getByRole("button", { name: "Delete" }).click();
   const ask = page.getByRole("dialog", { name: /^Delete “/ });
