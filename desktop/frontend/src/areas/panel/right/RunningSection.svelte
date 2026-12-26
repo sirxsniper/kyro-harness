@@ -126,7 +126,7 @@
     <div class="card">
       <div class="row1">
         <Icon name="bench" size={14} class="benchc" />
-        <span class="name">{bench.name}</span>
+        <span class="name bname" title={bench.name}>{bench.name}</span>
         <span class="grow"></span>
         <span class="kdp-meta">{duration(Math.max(0, now - bench.started_at))}</span>
       </div>
@@ -229,6 +229,12 @@
   .card :global(.benchc) {
     color: var(--p-light);
     flex: none;
+  }
+  /* a typed prompt names the bench: long, cut at the card's edge */
+  .bname {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .confirm {
     display: inline-flex;
