@@ -47,6 +47,20 @@ describe("layout", () => {
     expect(ids).toEqual([["u1", "t1", "run1"], ["u2", "t3"]]);
   });
 
+  it("shows a call that asked after its answer, and the workflow's echo of its row not at all", () => {
+    const turns = layout([
+      it_("u1", "user_message", { text: "/plan" }),
+      it_("t1", "tool_call", { name: "workflow", status: "done", input: { action: "checks" }, display: "checks changed" }),
+      it_("d1", "document", { title: "CHECKS" }),
+      it_("q1", "question", { header: "Checks", resolved: { by: "remote", option_id: "o0" } }),
+      it_("w1", "workflow_phase", { text: "checks changed" }),
+      it_("w2", "workflow_phase", { text: "build → critique" }),
+      it_("a1", "assistant_message", { text: "On it.", done: true }),
+    ]);
+    const ids = turns[0].blocks.flatMap((b) => b.entries.map((e) => (e.type === "item" ? e.item.id : e.id)));
+    expect(ids).toEqual(["u1", "d1", "q1", "t1", "w2", "a1"]);
+  });
+
   it("opens an empty session on the welcome", () => {
     expect(layout([])[0].blocks[0].entries[0]).toMatchObject({ type: "item", item: { kind: "welcome" } });
     expect(layout([it_("h1", "history", { turns: [] })])[0].blocks[0].entries[0]).toMatchObject({ item: { kind: "history" } });

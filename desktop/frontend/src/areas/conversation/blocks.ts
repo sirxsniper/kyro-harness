@@ -65,6 +65,47 @@ function startedAgents(top: Item[]): Set<string> {
   return out;
 }
 
+/** The items in the order they read: a call that asked a question (ask_user,
+ * approve_plan, a workflow's agree or checks) comes after its answered
+ * question, with how it went, as it happened; the question and its document
+ * first. */
+function answeredFirst(top: Item[]): Item[] {
+  const after = new Map<string, Item>();
+  for (let i = 0; i < top.length; i++) {
+    const q = top[i];
+    if (q.kind !== "question" || !(q.fields as { resolved?: unknown }).resolved) continue;
+    for (let j = i - 1; j >= 0; j--) {
+      if (top[j].kind !== "tool_call") continue;
+      if (askers.has((top[j].fields as { name?: string }).name ?? "") && ![...after.values()].includes(top[j])) after.set(q.id, top[j]);
+      break;
+    }
+  }
+  if (!after.size) return top;
+  const moved = new Set([...after.values()].map((c) => c.id));
+  const out: Item[] = [];
+  for (const it of top) {
+    if (moved.has(it.id)) continue;
+    out.push(it);
+    const call = after.get(it.id);
+    if (call) out.push(call);
+  }
+  return out;
+}
+
+/** The engine's line after each workflow call (a workflow_phase with the
+ * call's own result, "build · .kyro/plans/flow.md"): the call's row says it
+ * already. */
+function workflowEchoes(top: Item[]): Set<string> {
+  const out = new Set<string>();
+  let said = "";
+  for (const it of top) {
+    const f = it.fields as { name?: string; display?: string; text?: string };
+    if (it.kind === "tool_call" && f.name === "workflow") said = (f.display ?? "").trim();
+    else if (it.kind === "workflow_phase" && said && (f.text ?? "").trim() === said) out.add(it.id);
+  }
+  return out;
+}
+
 /** The turns and blocks of a transcript's items. */
 export function layout(items: Item[], elsewhere: (id: string) => boolean = () => false): Turn[] {
   const turns: Turn[] = [];
@@ -119,8 +160,9 @@ export function layout(items: Item[], elsewhere: (id: string) => boolean = () =>
     }
   }
   const agentCalls = startedAgents(top);
-  for (const it of top) {
-    if (queuedRan.has(it.id) || quietEnd(it) || asked.has(it.id) || agentCalls.has(it.id)) continue;
+  const echoes = workflowEchoes(top);
+  for (const it of answeredFirst(top)) {
+    if (queuedRan.has(it.id) || quietEnd(it) || asked.has(it.id) || agentCalls.has(it.id) || echoes.has(it.id)) continue;
     // secrets kept out of a message: its own line under it says so
     if (it.kind === "notice" && (it.fields as { tag?: string }).tag === "secrets") continue;
     const refusal = (it.fields as { refusal?: string }).refusal;

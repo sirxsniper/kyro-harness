@@ -65,6 +65,33 @@
     return d.replace(/^[\s·]+|[\s·]+$/g, "");
   });
 
+  // The workflow tool's row in words: what the call did, not its action
+  // verb in mono ("Workflow started · build · .kyro/plans/flow.md",
+  // "Workflow criteria agreed · 1 criterion", "Workflow checks changed").
+  const flow = $derived.by(() => {
+    if (f.name !== "workflow" || f.status === "writing") return undefined;
+    const input = (f.input ?? {}) as { action?: unknown; phase?: unknown };
+    const action = typeof input.action === "string" ? input.action : (f.summary ?? "").split(/\s/)[0];
+    const d = (f.display ?? "").trim();
+    const ok = f.status === "done";
+    const phase = (p: string) => p.replace(/_/g, " ");
+    switch (ok ? action : "") {
+      case "start":
+        return d ? "started · " + d : "started";
+      case "agree":
+        return /^agreed\b/.test(d) ? "criteria " + d : d || "criteria agreed";
+      case "checks":
+        return d || "checks changed";
+      case "advance": {
+        const to = typeof input.phase === "string" && input.phase ? input.phase : d;
+        return to ? "on to " + phase(to) : "moved on";
+      }
+      case "stop":
+        return d || "stopped";
+    }
+    return [action, d].filter(Boolean).join(" · ");
+  });
+
   function openOutput() {
     app.ui.output = { session, item: item.id };
   }
@@ -92,7 +119,9 @@
     <Icon name={look.icon} size={16} style="color: {look.color}; flex: none" />
     {#if f.sub}<Chip kind="role">{f.sub}</Chip>{/if}
     <span class="label">{label}</span>
-    {#if f.summary}<span class="sum">{f.summary}</span>{/if}
+    {#if flow !== undefined}
+      {#if flow}<span class="res disp flow">{flow}</span>{/if}
+    {:else if f.summary}<span class="sum">{f.summary}</span>{/if}
     {#if f.status === "writing"}
       <span class="res">· {(f.size ?? 0) >= 1000 ? ((f.size ?? 0) / 1000).toFixed(1) + "k" : (f.size ?? 0)} characters so far</span>
     {:else}
@@ -106,7 +135,7 @@
         {/if}
       {/if}
       {#if exit !== undefined}<span class="res">·</span><span class={exit === 0 ? "add" : "del"}>exit {exit}</span>{/if}
-      {#if display}<span class="res disp">· {display}</span>{/if}
+      {#if display && flow === undefined}<span class="res disp">· {display}</span>{/if}
       {#if f.status === "denied"}<span class="res">· not allowed</span>{/if}
       {#if f.status === "stopped"}<span class="warnw">· stopped</span>{/if}
       {#if f.auto}<span class="by">by Kyro</span>{/if}
@@ -231,6 +260,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
+  }
+  .flow {
+    color: var(--text);
   }
   .add {
     color: var(--ok-text);
