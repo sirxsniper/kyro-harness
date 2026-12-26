@@ -894,6 +894,7 @@ func (m *model) clearConversation() tea.Cmd {
 	m.printed, m.dropped, m.turnAt = []block{m.header}, 0, nil
 	m.lastTool, m.activeTool, m.toolCount = nil, nil, 0
 	m.queued, m.waiting, m.noWake, m.stopSaid = nil, nil, false, false
+	m.rc.items.told, m.rc.items.queued = nil, nil
 	m.setSuggest("") // the last conversation's next message is not this one's
 	m.guidesGiven = map[string]int{}
 	if m.bn != nil && !m.benchRunning() {

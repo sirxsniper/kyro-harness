@@ -989,6 +989,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		unread := m.toldInBox(m.a.TakeInbox()) // written during the turn, after its last step
+		m.rc.items.told = nil                  // read, or sent on now as the next message (shown already)
 		next := m.takeQueued()
 		// The same piece of work goes on; a message sent during a
 		// compaction starts a new one.
@@ -1105,18 +1106,24 @@ func (m *model) takeBackToBox() (tea.Cmd, bool) {
 func (m *model) takeBack() string {
 	var parts []string
 	if m.a != nil {
+		n := m.a.InboxLen() // the newest told messages are the ones not read
 		if unread := strings.TrimSpace(m.toldInBox(m.a.TakeInbox())); unread != "" {
 			parts = append(parts, unread)
 		}
+		// Not read, so not said: their items go from a page's conversation.
+		m.rcDropUnread(&m.rc.items.told, n)
 	}
+	queued := m.rc.items.queued
 	if q := m.takeQueued(); q != "" {
 		parts = append(parts, q)
+		m.rcDropUnread(&queued, len(queued))
 	}
 	return strings.Join(parts, "\n\n")
 }
 
 // takeQueued returns the messages typed while Kyro worked, joined.
 func (m *model) takeQueued() string {
+	m.rc.items.queued = nil // sent on or taken back: no longer waiting
 	if len(m.queued) == 0 {
 		return ""
 	}

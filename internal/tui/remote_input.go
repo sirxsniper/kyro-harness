@@ -98,7 +98,12 @@ func (m *model) rcCommand(c rcCmdMsg) tea.Cmd {
 			break
 		}
 		res.what, res.text = "taken_back", &back
-		cmd = m.say("Taken back from the console: what Kyro had not read yet.", "info")
+		if res.desk {
+			// Kyro Desktop's window puts it in its message box; it has no console.
+			cmd = m.say("Taken back into the message box: what Kyro had not read yet.", "info")
+		} else {
+			cmd = m.say("Taken back from the console: what Kyro had not read yet.", "info")
+		}
 	case "answer_now":
 		if cmd = m.answerNow(); cmd == nil {
 			res.refuse("There is no thinking to cut short now.")
@@ -568,6 +573,7 @@ func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
 		m.queued = append(m.queued, text)
 		rd.res.what = "queued"
 		m.rcUser(text, noteAfterTurn, false, false)
+		m.rc.items.queued = append(m.rc.items.queued, m.rc.items.lastUser)
 		m.rc.cover++
 		defer func() { m.rc.cover-- }()
 		note := m.remoteNote(noteAfterTurn)
@@ -582,6 +588,7 @@ func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
 			rd.res.what = "told"
 		}
 		m.rcUser(text, noteTold, false, false)
+		m.rc.items.told = append(m.rc.items.told, m.rc.items.lastUser)
 		m.rc.cover++
 		defer func() { m.rc.cover-- }()
 		note := m.remoteNote(noteTold)
@@ -593,6 +600,7 @@ func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
 			rd.res.what = "queued"
 		}
 		m.rcUser(text, "· after this step", false, false)
+		m.rc.items.queued = append(m.rc.items.queued, m.rc.items.lastUser)
 		m.rc.cover++
 		defer func() { m.rc.cover-- }()
 		return m.emit(func(w int) string {

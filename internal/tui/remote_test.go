@@ -369,6 +369,46 @@ func TestStoppingLineGoesWhenTheTurnEnds(t *testing.T) {
 	}
 }
 
+// A page's messages Kyro has not read yet (told for its next step, kept for
+// after this turn) show in the conversation while they wait; taken back,
+// they go from it, while one Kyro already read stays: a page never shows as
+// sent what Kyro never read.
+func TestTakenBackMessagesLeaveTheConversation(t *testing.T) {
+	m, _ := rcModel(t, nil)
+	m.startTurn("Write a long story")
+	users := func() (out []string) {
+		for _, it := range m.mirror().Items() {
+			if it.Kind == "user_message" {
+				out = append(out, fmt.Sprint(it.Fields["text"]))
+			}
+		}
+		return out
+	}
+	m.deliver("read the readme first", &rcDeliver{res: &rcResult{id: "a"}})
+	m.a.TakeInbox() // Kyro read it at its next step: the inbox is empty again
+	m.deliver("check the tests too", &rcDeliver{res: &rcResult{id: "b"}})
+	m.deliver("then commit it", &rcDeliver{res: &rcResult{id: "c"}, afterTurn: true})
+	want := []string{"Write a long story", "read the readme first", "check the tests too", "then commit it"}
+	if got := users(); !slices.Equal(got, want) {
+		t.Fatalf("while they wait: %q", got)
+	}
+	back := m.takeBack()
+	if !strings.Contains(back, "check the tests too") || !strings.Contains(back, "then commit it") || strings.Contains(back, "readme") {
+		t.Fatalf("taken back: %q", back)
+	}
+	if got := users(); !slices.Equal(got, want[:2]) {
+		t.Fatalf("after the take back: %q", got)
+	}
+	// Sent again after this turn and sent on when the turn ends: it stays.
+	m.deliver("then commit it", &rcDeliver{res: &rcResult{id: "d"}, afterTurn: true})
+	if next := m.takeQueued(); next != "then commit it" {
+		t.Fatalf("sent on: %q", next)
+	}
+	if m.takeBack() != "" || len(users()) != 3 {
+		t.Fatalf("a message sent on is not taken back: %q", users())
+	}
+}
+
 // A command the screen does not know is refused; a page cannot quit Kyro.
 func TestRemoteRefusesWhatOnlyTheTerminalDoes(t *testing.T) {
 	m, _ := rcModel(t, nil)

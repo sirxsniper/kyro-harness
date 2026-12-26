@@ -32,6 +32,11 @@ type rcItems struct {
 	progress     map[string][]string
 	turnUser     map[int]string // a turn's user message, for a rewind
 	lastUser     string
+	// The user messages Kyro has not read yet, as items: told for its next
+	// step (told, oldest first; the inbox's last ones are the unread ones)
+	// and kept for after this step or turn (queued). Taken back, they go
+	// (rcDropUnread): a page never shows as sent what Kyro never read.
+	told, queued []string
 	todo         string
 	todoTurn     int             // the turn the task list item was written in
 	wf, wfKey    string          // the workflow item, and its fields as last sent
@@ -680,6 +685,28 @@ func (m *model) rcUser(text, note string, shell, private bool) {
 		it.turnUser = map[int]string{}
 	}
 	it.turnUser[turn] = id
+}
+
+// rcDropUnread takes away the last n of ids, user messages Kyro never read
+// (taken back to the box, or given back by a stop), and forgets them all.
+func (m *model) rcDropUnread(ids *[]string, n int) {
+	all := *ids
+	*ids = nil
+	if n > len(all) {
+		n = len(all)
+	}
+	it := &m.rc.items
+	for _, id := range all[len(all)-n:] {
+		m.mirror().Remove(id)
+		if it.lastUser == id {
+			it.lastUser = ""
+		}
+		for turn, u := range it.turnUser {
+			if u == id {
+				delete(it.turnUser, turn)
+			}
+		}
+	}
 }
 
 // rcNotice mirrors a line the screen says, with the fields of a line that

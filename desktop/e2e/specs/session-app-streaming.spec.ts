@@ -77,10 +77,15 @@ test("talking while Kyro works: at its next step, take back, after this turn, th
   await expect.poll(async () => ((await state(app, id)).queue ?? []).length).toBe(1);
   await shot(app, "streaming-queue-next-step");
 
-  // Take back: the text comes back into the box; the queue is empty.
+  // Take back: the text comes back into the box; the queue is empty; the
+  // conversation no longer shows it as sent (Kyro never read it).
+  const conversation = page.getByRole("log", { name: "Conversation" });
+  await expect(conversation).toContainText("also check the readme");
   await queue.getByRole("button", { name: "Take back" }).click();
   await expect.poll(async () => ((await state(app, id)).queue ?? []).length).toBe(0);
   await expect(app.composer()).toHaveValue("also check the readme");
+  await expect(conversation).not.toContainText("also check the readme");
+  await expect(conversation).toContainText("Taken back into the message box");
 
   // The split Send: its menu has the three ways; After this turn queues it for later.
   await box(page).getByRole("button", { name: "More ways to send" }).click();
@@ -97,10 +102,12 @@ test("talking while Kyro works: at its next step, take back, after this turn, th
   await app.composer().fill("and one more");
   await app.composer().press("Tab");
   await expect.poll(async () => ((await state(app, id)).queue ?? []).length).toBe(2);
+  await expect(conversation).toContainText("and one more");
   await app.composer().press("Alt+ArrowUp");
   await expect(app.composer()).toHaveValue(/and one more/);
   await expect.poll(async () => ((await state(app, id)).queue ?? []).length).toBe(0);
   await expect(queue).toBeHidden();
+  await expect(conversation).not.toContainText("and one more");
 
   // Send it after this turn again; when the turn ends, it is sent: the model gets it.
   await app.composer().fill("also check the readme");
@@ -108,7 +115,7 @@ test("talking while Kyro works: at its next step, take back, after this turn, th
   await expect.poll(async () => ((await state(app, id)).queue ?? [])[0]?.when).toBe("after_turn");
   await expect.poll(async () => (await app.fake!.chats()).some((r) => r.user === "also check the readme"), { timeout: 60_000 }).toBe(true);
   await idle(app, id, 60_000);
-  await expect(page.getByRole("log", { name: "Conversation" })).toContainText("Fake reply to: also check the readme");
+  await expect(conversation).toContainText("Fake reply to: also check the readme");
 });
 
 test("live thinking: Show thinking in the strip opens it with its newest lines and caret; after, the fold says how long", async ({ launch }) => {
