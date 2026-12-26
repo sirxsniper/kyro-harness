@@ -25,7 +25,7 @@
   let closed = $state(false);
 
   app.start().then(async () => {
-    if (!first && !params.has("nosession")) await app.openFolder("D:\Projects\kyro-console");
+    if (!first && !params.has("nosession")) await app.openFolder("D:\\Projects\\kyro-console");
     app.ui.view = "settings";
     app.ui.nav = { arg: params.get("section") ?? undefined };
     ready = true;
