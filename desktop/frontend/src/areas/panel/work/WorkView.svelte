@@ -13,6 +13,7 @@
   import BenchDetail from "./BenchDetail.svelte";
   import JobDetail from "./JobDetail.svelte";
   import WorkflowDetail from "./WorkflowDetail.svelte";
+  import Wordmark from "../../../lib/ui/Wordmark.svelte";
   import { runCommand } from "../lib/commands";
   import { age, ago, duration, phaseName, plural } from "../lib/format";
   import { navigate, Toasts } from "../lib/host.svelte";
@@ -175,7 +176,8 @@
   <header class="head">
     <button type="button" class="back" onclick={() => navigate("conversation")}><Icon name="chevron-left" size={16} />Conversation<kbd>Esc</kbd></button>
     <span class="sep" aria-hidden="true"></span>
-    <span class={["mark", work.running > 0 && working && "moving"]} aria-hidden="true">KYRO</span>
+    <!-- The rail's pixel wordmark at 60 wide; its working light runs while anything works. -->
+    <span class="mark"><Wordmark height={12} word={false} working={working || work.running > 0 || benchRuns} /></span>
     <h1 class="title">Work</h1>
     <span class="summary">{summary || "nothing yet"}</span>
     <span class="grow"></span>
@@ -351,12 +353,8 @@
     background: var(--p-line-soft);
   }
   .mark {
-    font: 700 17px/1 var(--p-display);
-    letter-spacing: 0.12em;
-    background: linear-gradient(90deg, var(--p-accent), var(--p-cyan));
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+    display: inline-flex;
+    flex: none;
   }
   .title {
     margin: 0;
