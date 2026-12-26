@@ -98,10 +98,24 @@
     font-weight: 600;
     color: var(--text-2);
   }
+  /* task boxes (design spec 7): an empty 12 px square in text-3, a done
+     one the green check 14 (a disabled native box draws grey whatever its
+     accent colour, and all but vanishes in light) */
   .md :global(li > input[type="checkbox"]) {
-    accent-color: var(--ok);
-    margin: 0 6px 0 -18px;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin: 0 6px 0 -20px;
     vertical-align: -2px;
+    border-radius: 3px;
+    outline: 1px solid var(--text-3);
+    outline-offset: -2px;
+    background: transparent;
+  }
+  .md :global(li > input[type="checkbox"]:checked) {
+    outline: 0;
+    background: var(--ok);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 10.5l3.5 3.5 7.5-8'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
   }
   .md :global(li:has(> input[type="checkbox"])) {
     list-style: none;
