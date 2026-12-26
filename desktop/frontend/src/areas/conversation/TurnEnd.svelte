@@ -18,6 +18,14 @@
   // "Stop job 1": the footer names the job as the "Still working" line does
   const jobName = $derived(/^job \d+/.exec(f.still_working?.[0] ?? "")?.[0] ?? "the job");
   const tps = $derived(f.write_tps ? ` · ${f.write_tps.toFixed(1)} tok/s` : "");
+  // What still goes on is said by the newest footer only: an older one's
+  // "Still working" (with its Watch and Stop) would stack the same row
+  // under every turn while the job runs.
+  const newest = $derived.by(() => {
+    const items = session.t.items;
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "turn_end" && !items[i].parent) return items[i].id === item.id;
+    return false;
+  });
 </script>
 
 <div class="end" data-kind="turn_end">
@@ -57,7 +65,7 @@
     </div>
   {/if}
   <div class="row figs tnum">{f.tool_calls} tool call{f.tool_calls === 1 ? "" : "s"} · {duration(f.duration_ms)}{tps}</div>
-  {#if f.still_working?.length}
+  {#if f.still_working?.length && newest}
     <div class="row wrap">
       <Icon name="agent" size={14} style="color: var(--purple)" />
       <span class="dim">Still working: {f.still_working.join(", ")} · Kyro carries on when it ends</span>
