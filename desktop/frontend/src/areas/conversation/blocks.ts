@@ -24,6 +24,8 @@ export interface Turn {
 
 const replyKinds = new Set(["reasoning", "assistant_message", "tool_call", "todo", "turn_end", "guide", "agent", "job"]);
 const promptKinds = new Set(["permission", "question", "field", "picker"]);
+// The tools that ask the user a question from inside their call.
+const askers = new Set(["ask_user", "approve_plan", "workflow"]);
 
 function isRead(it: Item): boolean {
   const f = it.fields as { family?: string; status?: string; images?: unknown[]; diff?: unknown };
@@ -69,15 +71,23 @@ export function layout(items: Item[], elsewhere: (id: string) => boolean = () =>
   // …"), and nothing of the streamed reply shows
   const said = new Set(top.filter((i) => i.kind === "notice").map((i) => String((i.fields as { text?: string }).text ?? "")));
   // the call a permission card asks about: its row is still "writing" (it
-  // starts once allowed) and the card shows it, so the row waits unseen
+  // starts once allowed) and the card shows it, so the row waits unseen;
+  // and the call that asks a question (ask_user, approve_plan, a workflow's
+  // agree or change): running, its card says what it asks. Each shows
+  // again once answered, with how it went.
   const asked = new Set<string>();
   for (let i = 0; i < top.length; i++) {
     const p = top[i];
-    if (p.kind !== "permission" || (p.fields as { resolved?: unknown }).resolved) continue;
+    if ((p.kind !== "permission" && p.kind !== "question") || (p.fields as { resolved?: unknown }).resolved) continue;
     const tool = (p.fields as { tool?: string }).tool;
     for (let j = i - 1; j >= 0; j--) {
       const f = top[j].fields as { name?: string; status?: string };
-      if (top[j].kind === "tool_call" && f.status === "writing" && (!tool || f.name === tool)) {
+      if (top[j].kind !== "tool_call") continue;
+      if (p.kind === "question") {
+        if (f.status === "running" && askers.has(f.name ?? "")) asked.add(top[j].id);
+        break;
+      }
+      if (f.status === "writing" && (!tool || f.name === tool)) {
         asked.add(top[j].id);
         break;
       }

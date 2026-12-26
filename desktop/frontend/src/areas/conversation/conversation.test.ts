@@ -73,6 +73,15 @@ describe("layout", () => {
     const answered = layout([it_("u1", "user_message", { text: "x" }), { ...call, fields: { ...call.fields, status: "denied" } }, it_("p1", "permission", { tool: "write_file", resolved: { by: "remote", option_id: "no" } })]);
     expect(answered[0].blocks[1].entries[0]).toMatchObject({ item: { id: "t1" } });
   });
+
+  it("leaves out the running call that asks a question while its card waits (a plan's document stays)", () => {
+    const call = it_("t1", "tool_call", { name: "approve_plan", status: "running" });
+    const doc = it_("d1", "document", { header: "Plan", text: "# Plan" });
+    const waiting = layout([it_("u1", "user_message", { text: "x" }), call, doc, it_("p1", "question", { header: "Plan", text: "Approve?" })]);
+    expect(waiting[0].blocks.flatMap((b) => b.entries).map((e) => (e.type === "item" ? e.item.id : e.id))).toEqual(["u1", "d1"]);
+    const other = layout([it_("u1", "user_message", { text: "x" }), it_("t2", "tool_call", { name: "run_shell_command", status: "running" }), it_("p2", "question", { text: "?" })]);
+    expect(other[0].blocks[1].entries[0]).toMatchObject({ item: { id: "t2" } });
+  });
 });
 
 describe("diffs", () => {
