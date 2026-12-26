@@ -290,27 +290,36 @@ test("L3: tools in Ask mode, a permission card for the write and for the command
   const app = await launch(onLive(proxy!, { files: { "README.md": "# Live\n" } }));
   const page = app.page;
   const id = (await app.sessions())[0].id;
+  // The run: a shell command, or Kyro's checks (verify, "Kyro wants to run
+  // these checks"), which its tools guide a model to for running what it
+  // just made and comparing the output; either asks in Ask mode.
+  const runs = (tool?: string) => tool === "run_shell_command" || tool === "verify";
   let first = true;
   const asked = await turn(app, id, "Create hello.py that prints the sum of 2 and 3, then run it.", {
     onCard: async (a) => {
       if (a.kind === "permission") {
-        await snap(app, `03-permission-${a.tool === "run_shell_command" ? "command" : first ? "write" : "more"}`);
-        if (a.tool !== "run_shell_command") first = false;
+        await snap(app, `03-permission-${runs(a.tool) ? "command" : first ? "write" : "more"}`);
+        if (!runs(a.tool)) first = false;
       }
     },
   });
   note(info, `cards: ${asked.map((a) => `${a.kind}:${a.tool ?? ""} "${a.heading}"`).join(" | ")}`);
   expect(asked.some((a) => a.kind === "permission" && /write_file|edit/.test(a.tool ?? ""))).toBe(true);
-  expect(asked.some((a) => a.kind === "permission" && a.tool === "run_shell_command")).toBe(true);
+  expect(asked.some((a) => a.kind === "permission" && runs(a.tool))).toBe(true);
   expect(readFileSync(join(app.home.project, "hello.py"), "utf8")).toMatch(/print/);
 
   const items = (await app.transcript(id)).items.filter((i) => i.kind === "tool_call");
   const write = items.find((i) => /write_file|edit/.test(i.fields.name) && /hello\.py/.test(JSON.stringify(i.fields.input ?? i.fields.path ?? "")));
   expect(write?.fields.status).toBe("done");
-  const runs = items.filter((i) => i.fields.name === "run_shell_command" && i.fields.status === "done");
-  const ran = runs.find((i) => /(^|\D)5(\D|$)/.test(textOf(i.fields.result)));
-  expect(ran, `a command printed 5: ${runs.map((r) => JSON.stringify(textOf(r.fields.result)).slice(0, 200)).join(" | ")}`).toBeTruthy();
-  note(info, `ran: ${JSON.stringify(ran?.fields.input ?? ran?.fields.summary)}`);
+  const done = items.filter((i) => runs(i.fields.name) && i.fields.status === "done");
+  // The shell's output says 5; a check passed that ran hello.py and says 5 (its output, or the comparison it made).
+  const ran = done.find((i) => {
+    const out = textOf(i.fields.result);
+    if (i.fields.name === "verify") return out.split("\n").some((l) => /^PASS\b.*hello\.py/.test(l) && /(^|\D)5(\D|$)/.test(l.replace(/\(\d+(\.\d+)?m?s\)/g, "")));
+    return /(^|\D)5(\D|$)/.test(out);
+  });
+  expect(ran, `a command printed 5: ${done.map((r) => `${r.fields.name} ${JSON.stringify(textOf(r.fields.result)).slice(0, 300)}`).join(" | ")}`).toBeTruthy();
+  note(info, `ran (${ran?.fields.name}): ${JSON.stringify(ran?.fields.input ?? ran?.fields.summary)} -> ${JSON.stringify(textOf(ran?.fields.result)).slice(0, 300)}`);
 
   // On screen: the write's row with its diff, the command's row with its output.
   const rows = log(page).locator(".tool");
@@ -318,9 +327,10 @@ test("L3: tools in Ask mode, a permission card for the write and for the command
   await expect(wrow).toBeVisible();
   if ((await wrow.locator(".head").getAttribute("aria-expanded")) !== "true") await wrow.locator(".head").click();
   await expect(wrow).toContainText("print");
-  const srow = rows.filter({ has: page.locator(".label", { hasText: /^Shell$/ }) }).last();
+  const srow = rows.filter({ has: page.locator(".label", { hasText: ran?.fields.name === "verify" ? /^Checks$/ : /^Shell$/ }) }).last();
   if ((await srow.locator(".head").getAttribute("aria-expanded")) !== "true") await srow.locator(".head").click();
-  await expect(srow).toContainText(/(^|\D)5(\D|$)/);
+  // The shell's row its output 5; the checks' row the check that passed, with the 5 it compared.
+  await expect(srow).toContainText(ran?.fields.name === "verify" ? /PASS\s.*hello\.py.*(^|\D)5(\D|$)/ : /(^|\D)5(\D|$)/);
   // The turn's footer: the file it changed and its figures.
   const foot = log(page).locator("[data-kind=turn_end]").last();
   await expect(foot).toContainText(/Changed \d+ files?/);
@@ -518,11 +528,18 @@ test("L8: Options changes the reasoning level and the next request carries it; C
   await box(page).getByRole("button", { name: /^Options for this session/ }).click();
   const opts = page.getByRole("dialog", { name: "Options for this session" });
   await expect(opts).toBeVisible();
+  // The levels come with the session's first state (a model without levels
+  // lists Default alone): wait for them as the user sees them, never take a
+  // popover opened a moment before that state for a model without levels.
   const levels = opts.getByRole("radiogroup", { name: "Reasoning effort" });
+  await expect(levels).toBeVisible();
+  const radios = levels.getByRole("radio");
+  const labels = await radios.allInnerTexts();
+  // A server that lists the model's levels: the window offers them.
+  const listedLevels = (proxy!.requests().flatMap((r) => r.models ?? []).find((m) => m.id === live.model)?.efforts ?? []).filter((l) => typeof l === "string");
+  if (listedLevels.length) expect(labels.length, `the server lists ${listedLevels.join(", ")}; the window offers ${labels.join(", ")}`).toBeGreaterThan(1);
   let chosen = "";
-  if (await levels.count()) {
-    const radios = levels.getByRole("radio");
-    const labels = await radios.allInnerTexts();
+  if (labels.length > 1) {
     note(info, `levels offered: ${labels.join(", ")}; effort now ${JSON.stringify((await control("effort"))?.value)}`);
     const want = labels.findIndex((l) => /^low$/i.test(l.trim()));
     let pickAt = want;
@@ -539,7 +556,7 @@ test("L8: Options changes the reasoning level and the next request carries it; C
     await expect(radios.nth(pickAt)).toHaveAttribute("aria-checked", "true");
     note(info, `chose ${labels[pickAt]} (effort ${chosen})`);
     await snap(app, "08-options-reasoning");
-  } else note(info, "this model offers no reasoning levels");
+  } else note(info, "this model offers no reasoning levels (Options lists Default alone)");
   await page.keyboard.press("Escape");
   await expect(opts).toBeHidden();
 

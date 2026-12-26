@@ -104,8 +104,8 @@ export interface LiveRequest {
   reasoning: number;
   textHead: string;
   toolCalls: string[];
-  /** GET /models: each row's id, context and whether it is loaded. */
-  models?: { id: string; context?: number; loaded?: boolean }[];
+  /** GET /models: each row's id, context, whether it is loaded and the reasoning levels it lists. */
+  models?: { id: string; context?: number; loaded?: boolean; efforts?: string[] }[];
 }
 
 const samplingKeys = ["temperature", "top_p", "top_k", "min_p", "presence_penalty", "frequency_penalty", "repetition_penalty", "repeat_penalty", "seed", "typical_p"];
@@ -249,7 +249,7 @@ function readWhole(rec: LiveRequest, text: string): void {
   try {
     const j = JSON.parse(text);
     if (Array.isArray(j?.data) && /models$/.test(rec.path)) {
-      rec.models = j.data.map((m: any) => ({ id: m.id, context: m.context_length ?? m.max_model_len, loaded: m.status?.value ? m.status.value === "loaded" : m.loaded }));
+      rec.models = j.data.map((m: any) => ({ id: m.id, context: m.context_length ?? m.max_model_len, loaded: m.status?.value ? m.status.value === "loaded" : m.loaded, efforts: m.reasoning?.supported_efforts ?? m.supported_reasoning_efforts }));
     }
     const c = j?.choices?.[0];
     if (c) {
