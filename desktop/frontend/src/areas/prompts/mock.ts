@@ -210,8 +210,8 @@ function questions(core: MockCore, word: string): boolean {
         header: "Plan", document: doc, allow_text: true, text_max: 4000, text_label: "Change it", placeholder: "say what to change",
         text: "Approve this plan (.kyro/plans/dark-settings.md)?\nA fresh reviewer read this plan: 2 points fixed, 1 turned down (the toggle stays on the settings page, not the header).",
         options: [
-          { id: "o0", label: "Build it with a workflow", description: "build, critique, review, fix, final checks; recommended for bigger work", recommended: true },
-          { id: "o1", label: "Build it now", description: "no workflow; recommended for small work" },
+          { id: "o0", label: "Build it with a workflow", description: "build, critique, review, fix, final checks; for bigger work", recommended: true },
+          { id: "o1", label: "Build it now", description: "no workflow; for small work" },
           { id: "o2", label: "Keep it for later", description: "approved as it is; /build builds it" },
         ],
       });
