@@ -389,6 +389,23 @@ func TestDesktopTakeBackSaysTheMessageBox(t *testing.T) {
 	}
 }
 
+// With no saved rules, Kyro Desktop says where one is saved in its own
+// word: a permission card (the terminal's "permission box" is not there).
+func TestDesktopNoRulesSaysCard(t *testing.T) {
+	m, v := deskModel(t)
+	v.Take()
+	m.configRules()
+	said := ""
+	for _, ev := range v.Take() {
+		if ev["type"] == "item_add" && ev["kind"] == "notice" {
+			said += fmt.Sprint(asJSON(ev["fields"])["text"])
+		}
+	}
+	if !strings.Contains(said, `Answering "don't ask again" on a permission card saves one`) || strings.Contains(said, "permission box") {
+		t.Fatalf("said %q", said)
+	}
+}
+
 // Stopped from the window, the turn's "Stopping…" is the activity strip's
 // word, not a notice the conversation keeps (design spec 6f).
 func TestDesktopStoppingIsNoNotice(t *testing.T) {
