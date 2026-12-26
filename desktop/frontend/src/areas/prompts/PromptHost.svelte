@@ -32,6 +32,12 @@
   // Cards waiting behind this one (a field the engine may send; see the report).
   const waiting = $derived(Number((open?.fields as { waiting?: number } | undefined)?.waiting ?? 0));
   const modal = $derived(open?.kind === "picker" && pickerKind((open as Item<"picker">).fields) !== "picker");
+  // Only what arrives unasked holds keys (the terminal holds its permission
+  // and question boxes): a picker or a field the user just opened takes them
+  // at once; the trust question, which opens by itself, settles too.
+  const holds = $derived(
+    open?.kind === "permission" || open?.kind === "question" || (open?.kind === "picker" && pickerKind((open as Item<"picker">).fields) === "trust"),
+  );
 
   let card = $state<Card>();
   let pending = $state(false);
@@ -47,8 +53,8 @@
   const typedAt = () => Math.max(typing.at, heldAt);
 
   const gate: Gate = {
-    settling: () => now() - shownAt < settleMs,
-    holding: () => now() - shownAt < settleMs || (!taken && now() - typedAt() < typingHoldMs),
+    settling: () => holds && now() - shownAt < settleMs,
+    holding: () => holds && (now() - shownAt < settleMs || (!taken && now() - typedAt() < typingHoldMs)),
     hold(e) {
       if (typedKey(e)) {
         e.preventDefault();
@@ -116,6 +122,10 @@
       queueMicrotask(() => {
         // The card takes the keys once it settles; until then they are held
         // (the message box keeps its own while it has the focus).
+        if (!untrack(() => holds)) {
+          takeFocus();
+          return;
+        }
         if (!composerFocused() && !untrack(() => modal)) (document.querySelector<HTMLElement>(`[data-kdp-prompt="${CSS.escape(id)}"] [data-kdp]`) ?? null)?.focus();
         schedule();
       });

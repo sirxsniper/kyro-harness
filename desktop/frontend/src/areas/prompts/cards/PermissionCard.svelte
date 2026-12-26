@@ -64,14 +64,18 @@
   const cmd = $derived(commandOf(f));
   const options = $derived(f.options ?? []);
 
-  const diffText = $derived(textOf(f.preview?.diff));
+  // A change longer than 256 KB comes as a file: its first part until all
+  // of it is asked for (Show all lines).
+  let fullDiff = $state("");
+  const diffText = $derived(fullDiff || textOf(f.preview?.diff));
+  const diffBlob = $derived(typeof f.preview?.diff === "object" ? f.preview.diff.blob : "");
   const rows = $derived(diffText ? parseNumbered(diffText) : []);
   const mark = $derived(markFirstChange(rows));
   // The command's row that makes it ask, when the check named a part of it.
   const cmdLines = $derived(cmd.command ? cmd.command.replace(/\r/g, "").split("\n") : []);
   const cmdMark = $derived(markLine(cmdLines, f.detail ?? ""));
   const summaryLines = $derived(!cmd.command && !checks.length && !f.preview && f.summary?.trim() ? f.summary.split("\n") : []);
-  const long = $derived(rows.length > 12);
+  const long = $derived(rows.length > 12 || !!diffBlob);
 
   let sel = $state(0);
   let saying = $state(false);
@@ -79,6 +83,14 @@
   let all = $state(false);
   let root = $state<HTMLElement>();
   let sayInput = $state<HTMLInputElement>();
+
+  $effect(() => {
+    if (!all || !diffBlob || fullDiff) return;
+    fetch("/kd/blob/" + diffBlob)
+      .then((r) => (r.ok ? r.text() : ""))
+      .then((t) => (fullDiff = t))
+      .catch(() => {});
+  });
 
   function textOf(t: TextOrBlob | undefined): string {
     if (!t) return "";
