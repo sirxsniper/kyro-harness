@@ -65,8 +65,15 @@
     ];
     if (s.kyro)
       return [
-        { head: "How this computer connects", label: "Sign in with your Kyro account", desc: "Recommended · confirm a code in your browser", icon: "sign-in", onselect: () => serverAct(s, /^Sign in with/) },
-        { label: "Use an API key", desc: "A key from the console's Connect page", icon: "key", onselect: () => serverAct(s, "Use an API key") },
+        {
+          head: "How this computer connects",
+          label: "Sign in with your Kyro account",
+          desc: "Recommended · confirm a code in your browser",
+          icon: "sign-in",
+          checked: /signed in/i.test(s.account),
+          onselect: () => serverAct(s, /^Sign in with/),
+        },
+        { label: "Use an API key", desc: "A key from the console's Connect page", icon: "key", checked: /^key /i.test(s.account), onselect: () => serverAct(s, "Use an API key") },
         { label: "Sign out", side: "on the console too", icon: "sign-out", disabled: !/signed in/i.test(s.account), onselect: () => serverAct(s, "Sign out") },
         ...common,
       ];

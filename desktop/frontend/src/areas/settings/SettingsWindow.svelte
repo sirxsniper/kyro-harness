@@ -5,7 +5,7 @@
   // settings come from the session on screen (EngineLink); the window's own
   // are prefs. The engine's prompts a change opens show in PromptHost.
   import "./styles.css";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import type { AppInfo, Backend, Prefs, UpdateInfo } from "../../lib/contract";
   import { defaultPrefs } from "../../lib/contract";
   import type { Session } from "../../lib/session/store.svelte";
@@ -89,10 +89,17 @@
 
   onMount(() => {
     engine.start();
-    const stops = [store.listen(), backend.on("kd:update", (u) => (update.info = u))];
+    const stops = [
+      store.listen(),
+      backend.on("kd:update", (u) => {
+        update.info = u;
+      }),
+    ];
     backend
       .update(false)
-      .then((u) => (update.info = u))
+      .then((u) => {
+        update.info = u;
+      })
       .catch(() => undefined);
 
     // Sections load when they come within a screen of the view; the nav
@@ -113,7 +120,7 @@
       load.observe(el);
       spy.observe(el);
     }
-    if (section && section !== sections[0].id) jump(section, false);
+    if (section && section !== sections[0].id) void jump(section, false);
     return () => {
       load.disconnect();
       spy.disconnect();
@@ -122,21 +129,32 @@
     };
   });
 
-  function jump(id: string, focus = true, label?: string) {
-    near[id] = true;
+  /** Scrolls the page (only the page: never the window around it) to an element. */
+  function scrollTo(el: HTMLElement, center = false) {
+    const top = el.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+    main.scrollTo({ top: center ? top - main.clientHeight / 2 + el.offsetHeight / 2 : top - 24 });
+  }
+
+  async function jump(id: string, focus = true, label?: string) {
     const el = main.querySelector<HTMLElement>(`section[data-sec="${id}"]`);
     if (!el) return;
-    el.scrollIntoView({ block: "start" });
+    // The sections above load first, so the page does not move once there.
+    const upTo = sections.slice(0, sections.findIndex((s) => s.id === id) + 1);
+    for (const s of upTo) near[s.id] = true;
     current = id;
+    scrollTo(el);
+    await Promise.all(upTo.map((s) => s.load().catch(() => undefined)));
+    await tick();
+    scrollTo(el);
     if (label) {
       // A search result: the row itself, once the section has loaded.
       setTimeout(() => {
         const want = label.toLowerCase();
         const hit = [...el.querySelectorAll<HTMLElement>(".row-label, .caption, .item-name")].find((n) => n.textContent?.trim().toLowerCase().startsWith(want));
         const row = hit?.closest<HTMLElement>(".row, .group, .item") ?? hit;
-        row?.scrollIntoView({ block: "center" });
+        if (row) scrollTo(row, true);
         (row?.querySelector<HTMLElement>("button, input, [tabindex]") ?? row)?.focus({ preventScroll: true });
-      }, 120);
+      }, 160);
     } else if (focus) {
       el.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
     }
@@ -268,7 +286,7 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow: clip;
   }
   .bar {
     height: 40px;
@@ -296,6 +314,8 @@
   }
   .close kbd {
     margin-left: 2px;
+    display: inline-flex;
+    align-items: center;
   }
   .caps {
     display: flex;

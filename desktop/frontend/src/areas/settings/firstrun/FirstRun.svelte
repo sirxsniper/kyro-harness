@@ -346,7 +346,7 @@
     height: 100%;
     min-height: 0;
     display: flex;
-    overflow: hidden;
+    overflow: clip;
   }
   .stepper {
     width: 280px;

@@ -16,6 +16,7 @@ import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import type { CommandAckEvent, DesktopExtensions, DesktopResults, Item, PromptOption } from "../../lib/contract";
 import type { CommandWithoutId, Session } from "../../lib/session/store.svelte";
+import { claimPrompt } from "../prompts/held.svelte";
 
 export interface SettingRow {
   key: string;
@@ -126,6 +127,8 @@ export class EngineLink {
   private stopWatch?: () => void;
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private peeking = new Set<string>();
+  /** Flows running now (a peek too): a box that opens meanwhile is theirs. */
+  private running = 0;
 
   /** Watches the session's open prompt; call once, stop() when done. */
   start(): void {
@@ -142,6 +145,9 @@ export class EngineLink {
   }
 
   stop(): void {
+    // Closing the window answers nothing: a box it left open is closed.
+    const d = this.dialog;
+    if (d && !(d.fields as { resolved?: unknown }).resolved) void this.answer({ dismiss: true });
     this.stopWatch?.();
     this.timers.forEach((t) => clearTimeout(t));
     this.timers.clear();
@@ -289,6 +295,7 @@ export class EngineLink {
     const s = this.session;
     if (!s || !this.usable) return { ok: false, said: [], printed: [], message: NoSession };
     if (!opts.peek) this.busy = key;
+    this.running += 1;
     const from = s.t.items.length;
     let listed: Listed | undefined;
     let lines: Said[] = [];
@@ -313,6 +320,7 @@ export class EngineLink {
       if (!opts.peek) this.say(key, message, "error");
       return { ok: false, said: this.saidSince(s, from, lines), listed, printed: this.printedSince(s, from), message };
     } finally {
+      this.running -= 1;
       if (!opts.peek) {
         this.busy = "";
         this.adoptUntil = Date.now() + lateMs;
@@ -411,6 +419,7 @@ export class EngineLink {
   private take(p: Item): void {
     this.seen.add(p.id);
     settingsPrompts.add(p.id);
+    claimPrompt(p.id); // the docked cards leave it to the settings dialog
   }
 
   private saw(p: Item | undefined): void {
@@ -425,7 +434,7 @@ export class EngineLink {
     }
     // A box that comes a while after a change (a sign-in code the console
     // took a moment to give) belongs to it, while nothing else runs.
-    if (!this.busy && Date.now() < this.adoptUntil && (p.kind === "picker" || p.kind === "field") && settingsPrompts.size > 0) {
+    if (this.running === 0 && !this.busy && Date.now() < this.adoptUntil && (p.kind === "picker" || p.kind === "field")) {
       this.take(p);
       const job = this.queue.then(async () => {
         this.busy = "late";
