@@ -175,7 +175,8 @@ test("first run: welcome, open a project, trust it, the session opens", async ({
   await page.getByRole("button", { name: "Open a folder…" }).click();
   // The wizard stays while it opens the session and asks for trust.
   await app.waitForText("Do you trust the files in this folder?");
-  await expect(page.getByText("Set up Kyro Desktop")).toBeVisible();
+  // (the title bar says "Set up Kyro Desktop" too while the first run shows)
+  await expect(page.getByTestId("first-run").getByText("Set up Kyro Desktop")).toBeVisible();
   await page.getByRole("button", { name: "Yes, trust this folder" }).click();
   await expect(app.composer()).toBeVisible({ timeout: 30_000 });
   await app.waitForText("Ready when you are");
