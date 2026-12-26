@@ -350,6 +350,12 @@
 .kdp .kdp-tab:hover {
   color: var(--p-text);
 }
+/* inside the tab: the tab row scrolls sideways, which cut an outer ring
+   to two bars at the tab's ends */
+.kdp .kdp-tab:focus-visible {
+  outline-offset: -2px;
+  border-radius: 6px;
+}
 
 /* ---- card */
 .kdp .kdp-card {
