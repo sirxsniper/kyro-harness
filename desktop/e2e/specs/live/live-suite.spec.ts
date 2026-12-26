@@ -531,6 +531,10 @@ test("L7: Bypass in a fresh folder, a small page made and checked, nothing asked
     await expect(log(page).locator(".tool img").first()).toBeVisible();
     await snap(app, "07-picture-row");
   }
+  // The end of the turn (the picture row's scroll left it above): its reply and proof.
+  const below = page.getByRole("button", { name: /lines? below/ });
+  if (await below.isVisible().catch(() => false)) await below.click();
+  await expect(below).toBeHidden();
   await snap(app, "07-done");
 });
 

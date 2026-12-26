@@ -440,8 +440,8 @@ export function log(page: Page): Locator {
   return page.getByRole("log", { name: "Conversation" });
 }
 
-/** Markup a reply must never show: a raw thought, a tool call written as text, a chat template's tokens. */
-export const leaks = /<\/?think>|<\/?tool_call>|<\|[a-z_]+\|>|\[TOOL_CALLS\]|\[\/?THINK\]|\[\/?INST\]|<\|im_(start|end)\|>|<function=|"name"\s*:\s*"(write_file|run_shell_command|edit|read_file)"/;
+/** Markup a reply must never show: a raw thought, a tool call written as text (DeepSeek's DSML too), a chat template's tokens (DeepSeek's <｜…｜> too). */
+export const leaks = /<\/?think>|<\/?tool_call>|<\|[a-z_]+\|>|\[TOOL_CALLS\]|\[\/?THINK\]|\[\/?INST\]|<\|im_(start|end)\|>|<\/?[｜|]DSML[｜|]|<｜[^｜\n]{1,40}｜>|<function=|"name"\s*:\s*"(write_file|run_shell_command|edit|read_file)"/;
 
 /** A PNG of a white square with a red disc in it (size x size). */
 export function redDiscPNG(size = 96): Buffer {

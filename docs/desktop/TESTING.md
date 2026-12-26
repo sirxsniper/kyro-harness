@@ -408,7 +408,7 @@ port: what the app asked (model, effort, sampling fields, tools, pictures)
 and what came back (sizes, finish, usage, tok/s) are checked and recorded;
 no header is kept, so never a key. Every request is checked to name
 `-Model`, and every turn's replies to show no raw thought, tool call or
-template tokens (`<think>`, `[THINK]`, `[TOOL_CALLS]`, `<|im_start|>` …).
+template tokens (`<think>`, `[THINK]`, `[TOOL_CALLS]`, `<|im_start|>`, DeepSeek's `<｜…｜>` and DSML …).
 Assertions check behaviour (a file written and run, a card answered from
 the window, a stream stopped, what reached the model), never a model's
 exact words, nor the order of its steps (a tool row is found by its item,
