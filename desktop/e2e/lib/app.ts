@@ -33,6 +33,8 @@ export interface LaunchOptions extends HomeOptions {
   waitReady?: boolean;
   /** Where screenshots go (default: the throwaway folder's shots, removed with it). */
   shots?: string;
+  /** A home made before (kept by an earlier quit({keep: true})): started again in it, as a warm start. */
+  home?: Home;
 }
 
 /** A backend event the page received, as recorded. */
@@ -46,7 +48,8 @@ export class App {
   readonly home: Home;
   readonly fake?: FakeModel;
   readonly cdpPort: number;
-  readonly launchedAt: number;
+  /** When the window's process was started (ms). */
+  launchedAt = 0;
   readonly shots: string;
   proc!: ChildProcess;
   browser!: Browser;
@@ -59,7 +62,6 @@ export class App {
     this.fake = fake;
     this.ownFake = ownFake;
     this.cdpPort = cdpPort;
-    this.launchedAt = Date.now();
     this.shots = shots ?? join(home.root, "shots");
   }
 
@@ -81,19 +83,19 @@ export class App {
     const ownFake = !fake && !o.noServer;
     if (ownFake) fake = await FakeModel.start(o.script ?? { models: [{ id: "fake-model", context: 131072, reasoning: true }] });
     else if (fake && o.script) await fake.setScript(o.script);
-    const root = scratch((o.name ?? "app").replace(/[^a-z0-9]/gi, "").slice(0, 12) + "-");
     let model = o.model;
     if (fake && model === undefined) {
       const s = typeof o.script === "object" ? o.script : undefined;
       model = s?.models?.[0]?.id ?? "fake-model";
     }
-    const home = makeHome(root, { ...o, server: o.noServer ? undefined : fake?.url, model });
+    const home = o.home ?? makeHome(scratch((o.name ?? "app").replace(/[^a-z0-9]/gi, "").slice(0, 12) + "-"), { ...o, server: o.noServer ? undefined : fake?.url, model });
     const port = await freePort();
     const app = new App(home, fake, ownFake, port, o.shots);
     mkdirSync(app.shots, { recursive: true });
     const args: string[] = [];
     const folder = o.folder ?? true;
     if (folder) args.push(typeof folder === "string" ? folder : home.project);
+    app.launchedAt = Date.now();
     app.proc = spawn(exe, args, {
       cwd: home.root,
       env: appEnv(home, { KYRO_DESKTOP_CDP_PORT: String(port), ...(o.env ?? {}) }),
@@ -275,9 +277,14 @@ export class App {
   async sendMessage(text: string): Promise<void> {
     const box = this.composer();
     await box.waitFor({ state: "visible", timeout: 15_000 });
-    await box.click();
     await box.fill(text);
     await box.press("Enter");
+  }
+
+  /** Brings the window back to the front (from minimised too), as starting the app again does: the second launch hands over to this one and exits. */
+  async front(): Promise<void> {
+    spawnSync(appExe(), [], { env: appEnv(this.home), timeout: 15_000, windowsHide: true });
+    await sleep(500);
   }
 
   /** A screenshot into the run's folder; returns its path. */
