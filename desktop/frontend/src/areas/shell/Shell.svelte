@@ -13,6 +13,7 @@
   import { getApp } from "./app.svelte";
   import Divider from "./Divider.svelte";
   import HeaderBar from "./HeaderBar.svelte";
+  import HelpDialog from "./HelpDialog.svelte";
   import Rail from "./Rail.svelte";
   import SessionHeader from "./SessionHeader.svelte";
   import Start from "./Start.svelte";
@@ -129,6 +130,7 @@
 <CommandPalette />
 <DialogHost />
 <ToastHost />
+{#if app.ui.help}<HelpDialog />{/if}
 
 <style>
   .window {

@@ -82,6 +82,11 @@ export function installKeys(): () => void {
         e.preventDefault();
         return;
       }
+      if (app.ui.drawer && app.width < 1280) {
+        app.ui.drawer = false;
+        e.preventDefault();
+        return;
+      }
       if (app.ui.view !== "conversation") {
         app.back();
         e.preventDefault();
