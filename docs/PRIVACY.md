@@ -54,14 +54,14 @@ What a provider does with what you send it is up to that provider and your agree
 
 - **Where:** Exa's hosted service (`https://mcp.exa.ai/mcp`), and the sites the model reads.
 - **What:** for `web_search`, the search words; for `web_fetch`, the address of the page, which Exa reads and returns as text. If Exa cannot read it, Kyro reads the page directly from your computer. Pages on this computer or your local network are always read directly and never named to Exa. With an Exa key you saved, the key goes too. The `User-Agent` is `kyro-harness`.
-- **When:** only when the model calls one of these tools for your task. In **Ask** mode you are asked before each one; in Auto and Bypass they run without asking. `kyro doctor`, `/connect` and Kyro Desktop's **Check this setup** open a connection to Exa to say whether it answers, with no search.
+- **When:** only when the model calls one of these tools for your task. In **Ask** mode you are asked before each one, unless you told Kyro not to ask again about web searches and pages in this project; in Auto and Bypass they run without asking. `kyro doctor`, `/connect` and Kyro Desktop's **Check this setup** open a connection to Exa to say whether it answers, with no search.
 - **Turn it off:** add a deny rule to your settings file, `~/.kyro/settings.json` for Kyro Code or `%APPDATA%\Kyro Desktop\settings.json` for Kyro Desktop:
 
   ```json
   "permissions": { "deny": ["web_search", "web_fetch"] }
   ```
 
-  Answering **No** in Ask mode also stops that one call. See [Exa](https://exa.ai) for how it handles searches.
+  Answering **No** in Ask mode also stops that one call. Exa's [privacy policy](https://exa.ai/privacy-policy) covers what it does with your searches and the pages it reads.
 
 The `screenshot` and `browser` tools open pages in a headless browser on your computer, so those pages are fetched from your computer directly. In Ask mode, acting on a site that is not on this computer asks first.
 
