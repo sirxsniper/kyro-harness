@@ -149,6 +149,12 @@ func HomeOf(app Identity) (dir string, ok bool) {
 	if err != nil {
 		return "", false
 	}
+	if id.HomeDefault != nil {
+		// An app with a folder of its own (Kyro Desktop) never falls back
+		// to Kyro Code's ~/.kyro: its settings, sign-ins and sessions stay
+		// its own even with no config folder to be found.
+		return filepath.Join(h, "."+id.ID), true
+	}
 	return filepath.Join(h, ".kyro"), true
 }
 

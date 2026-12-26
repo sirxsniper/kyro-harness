@@ -78,3 +78,18 @@ func TestHomeOfKyroCodeFromTheDesktop(t *testing.T) {
 		t.Fatalf("Kyro Code's home from the desktop = %s", d)
 	}
 }
+
+// Kyro Desktop with no config folder to be found keeps a folder of its own,
+// never Kyro Code's ~/.kyro.
+func TestDesktopNeverFallsBackToKyroCodesHome(t *testing.T) {
+	t.Setenv("KYRO_DESKTOP_HOME", "")
+	id := KyroDesktop
+	id.HomeDefault = func() string { return "" }
+	d, ok := HomeOf(id)
+	if !ok {
+		t.Skip("no user folder here")
+	}
+	if filepath.Base(d) != ".kyro-desktop" {
+		t.Fatalf("home = %s", d)
+	}
+}
