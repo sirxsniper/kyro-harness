@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
 
@@ -55,5 +56,33 @@ func TestDesktopExtensions(t *testing.T) {
 	}
 	if d, _ := res["dirs"].(map[string]any); d["plugins"] != config.PluginsDir() {
 		t.Fatalf("dirs = %v", res["dirs"])
+	}
+}
+
+// desktop.memory adds, changes and deletes a note as /memory does; the
+// result is the notes as they are then, newest first.
+func TestDesktopMemory(t *testing.T) {
+	m, v := deskModel(t)
+	notes := func(r map[string]any) []any {
+		res, _ := r["result"].(map[string]any)
+		list, _ := res["memory"].([]any)
+		return list
+	}
+	r := deskRun(t, m, v, remote.Command{Type: "desktop.memory", ID: "m1", Args: "add", Value: json.RawMessage(`{"text":"The dev server is on 8123."}`)})
+	list := notes(r)
+	if len(list) != 1 {
+		t.Fatalf("added: %v", r)
+	}
+	id := list[0].(map[string]any)["id"].(string)
+	r = deskRun(t, m, v, remote.Command{Type: "desktop.memory", ID: "m2", Args: "change", Name: id, Value: json.RawMessage(`{"text":"The dev server is on 8124."}`)})
+	if list = notes(r); len(list) != 1 || list[0].(map[string]any)["text"] != "The dev server is on 8124." {
+		t.Fatalf("changed: %v", r)
+	}
+	r = deskRun(t, m, v, remote.Command{Type: "desktop.memory", ID: "m3", Args: "delete", Name: id})
+	if len(notes(r)) != 0 {
+		t.Fatalf("deleted: %v", r)
+	}
+	if r = deskRun(t, m, v, remote.Command{Type: "desktop.memory", ID: "m4", Args: "shout"}); r["status"] != "refused" {
+		t.Fatalf("an unknown action: %v", r)
 	}
 }

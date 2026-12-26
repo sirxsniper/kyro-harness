@@ -1,11 +1,18 @@
 package tui
 
 import (
+	"encoding/json"
+	"os/exec"
 	"sort"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
+	"github.com/sirxsniper/kyro-harness/internal/lsp"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // desktop.extensions: what this session has loaded besides the engine, as
@@ -106,8 +113,27 @@ func (m *model) deskExtensions() map[string]any {
 		}
 		agents = append(agents, row)
 	}
+	memory := []any{}
+	if m.o.MemDir != "" {
+		notes := tools.MemoryNotes(m.o.MemDir)
+		for i := len(notes) - 1; i >= 0; i-- { // the newest first, as /memory lists them
+			n := notes[i]
+			memory = append(memory, map[string]any{"id": n.ID, "text": n.Text, "saved": n.Saved.UnixMilli()})
+		}
+	}
+	code := []any{}
+	for _, s := range lsp.Builtin {
+		found := ""
+		for _, c := range s.Cmds {
+			if _, err := exec.LookPath(c[0]); err == nil {
+				found = c[0]
+				break
+			}
+		}
+		code = append(code, map[string]any{"name": s.Name, "lang": s.Lang, "installed": found != "", "command": found})
+	}
 	return map[string]any{"mcp": mcp, "skills": skills, "hooks": hooks, "guides": guides, "plugins": plugins, "commands": commands,
-		"agents": agents, "untrusted": m.o.Untrusted, "dirs": map[string]any{
+		"agents": agents, "memory": memory, "code": code, "untrusted": m.o.Untrusted, "dirs": map[string]any{
 			"plugins": config.PluginsDir(), "skills": config.SkillsDir(), "commands": config.Path("commands"), "agents": config.Path("agents"),
 			"project_plugins": config.ProjectPluginsDir(m.o.Root)}}
 }
@@ -127,4 +153,43 @@ func nonNil(list []string) []string {
 		return []string{}
 	}
 	return list
+}
+
+// deskMemory is desktop.memory: a memory note added (args add, value
+// {text}), changed (change, name: its id, value {text}) or deleted (delete,
+// name), as /memory does it, said in the conversation the same way.
+func (m *model) deskMemory(c rcCmdMsg, res *rcResult) tea.Cmd {
+	if m.o.MemDir == "" {
+		return res.refuse("This session keeps no memory notes.")
+	}
+	var v struct {
+		Text string `json:"text"`
+	}
+	json.Unmarshal(c.Value, &v)
+	id := strings.TrimSpace(c.Name)
+	var err error
+	var said string
+	switch strings.TrimSpace(c.Args) {
+	case "add":
+		_, err = tools.SaveMemoryNote(m.o.MemDir, v.Text)
+		said = "Memory saved: "
+	case "change":
+		_, err = tools.UpdateMemoryNote(m.o.MemDir, id, v.Text)
+		said = "Memory changed: "
+	case "delete":
+		for _, n := range tools.MemoryNotes(m.o.MemDir) {
+			if n.ID == id {
+				v.Text = n.Text
+			}
+		}
+		_, err = tools.DeleteMemoryNote(m.o.MemDir, id)
+		said = "Memory deleted: "
+	default:
+		return res.refuse("desktop.memory takes add, change or delete.")
+	}
+	if err != nil {
+		return res.refuse("Cannot do it: " + err.Error())
+	}
+	res.result = map[string]any{"memory": m.deskExtensions()["memory"]}
+	return m.memoryChanged(said + truncate(strings.TrimSpace(v.Text), 80))
 }
