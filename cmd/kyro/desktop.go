@@ -26,6 +26,12 @@ import (
 // log, so no stray line breaks a frame.
 var protoIn, protoOut *os.File
 
+// firstMessage is the session's first message, which the window hands over
+// in a file (--desktop-first <file>, read and removed at start), never as
+// words on the command line: a message such as "help" would be taken for
+// a command there, and the programs the session starts never see it.
+var firstMessage string
+
 func init() {
 	product.Set(product.KyroDesktop)
 	protoIn, protoOut = os.Stdin, os.Stdout
@@ -33,7 +39,20 @@ func init() {
 	if null, err := os.Open(os.DevNull); err == nil {
 		os.Stdin = null
 	}
+	for i := 1; i < len(os.Args)-1; i++ {
+		if os.Args[i] == "--desktop-first" {
+			if b, err := os.ReadFile(os.Args[i+1]); err == nil {
+				firstMessage = string(b)
+				os.Remove(os.Args[i+1])
+			}
+			os.Args = append(os.Args[:i:i], os.Args[i+2:]...)
+			break
+		}
+	}
 	runScreen = func(b *tui.Bridge, o tui.Options) error {
+		if firstMessage != "" {
+			o.FirstMessage = firstMessage
+		}
 		return core.Run(b, o, core.Options{
 			In: protoIn, Out: protoOut, Blobs: config.Path("cache", "blobs"),
 			Root: o.Root, Home: config.Dir(), Version: version.Version,

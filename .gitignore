@@ -6,3 +6,6 @@
 kyro-session-*.md
 /cmd/kyro/kyro
 /cmd/kyro/kyro.exe
+
+# Kyro Desktop: the session core's Windows resources exist only while it builds
+cmd/kyro/*.syso
