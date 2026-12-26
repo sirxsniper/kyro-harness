@@ -19,7 +19,7 @@
   let { text = "", onclose }: { text?: string; onclose: () => void } = $props();
 
   type Entry =
-    | { kind: "cmd"; m: Match; head?: string }
+    | { kind: "cmd"; m: Match; head?: string; more?: string }
     | { kind: "choice"; cmd: Cmd; value: string }
     | { kind: "session"; c: Conversation; head?: string }
     | { kind: "setting"; key: string; label: string; value: string; section: string; head?: string }
@@ -106,9 +106,11 @@
         const out: Entry[] = [];
         for (const g of groups) {
           let rows = all.filter((m) => m.cmd.group === g);
-          if (g === "Skills" && rows.length > 2) rows = rows.slice(0, 2);
+          // a few skills, then the line that finds the rest, under them
+          const cut = g === "Skills" && rows.length > 2;
+          if (cut) rows = rows.slice(0, 2);
           rows.forEach((m, i) => {
-            out.push({ kind: "cmd", m, head: i === 0 ? g : undefined });
+            out.push({ kind: "cmd", m, head: i === 0 ? g : undefined, more: cut && i === rows.length - 1 ? "Type /sk to see all skills" : undefined });
             if (m.cmd.name === "goal" && m.cmd.choices) for (const v of m.cmd.choices) out.push({ kind: "choice", cmd: m.cmd, value: v });
           });
         }
@@ -260,11 +262,12 @@
             onclick={() => run(e)}
             onmousemove={() => (sel = i)}>
             <Icon name={e.m.cmd.icon} size={16} class={e.m.cmd.name === "ultracode" ? "ultra" : ""} />
-            <span class="name">/{e.m.cmd.name}</span>
+            <span class={["name", { skill: e.m.cmd.group === "Skills" }]}>/{e.m.cmd.name}</span>
             <span class="desc">{why ?? (e.m.alias ? `${e.m.alias}: ${e.m.cmd.description}` : e.m.cmd.description)}</span>
             {#if e.m.cmd.tag}<span class="tag">{e.m.cmd.tag}</span>{/if}
             {#if e.m.cmd.key}<Kbd keys={e.m.cmd.key.replace(/ /g, "+").replace("Esc+Esc", "Escape Escape")} />{/if}
           </div>
+          {#if e.more}<p class="more">{e.more}</p>{/if}
         {:else if e.kind === "choice"}
           <!-- svelte-ignore a11y_click_events_have_key_events (the field's keys drive the list) -->
           <div
@@ -296,9 +299,6 @@
           </div>
         {/if}
       {/each}
-      {#if ci === 0 && !typed && commands.filter((c) => c.group === "Skills").length > 2}
-        <p class="more">Type /sk to see all skills</p>
-      {/if}
     </div>
   {/each}
   {#if !flat.length}
@@ -404,6 +404,13 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* "/skill:create-command" is longer than the column: the name shows
+     whole, the description gives way */
+  .name.skill {
+    width: auto;
+    min-width: 150px;
+    max-width: 60%;
   }
   .title {
     flex: 0 1 auto;
