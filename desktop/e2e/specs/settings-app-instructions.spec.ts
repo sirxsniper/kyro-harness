@@ -3,7 +3,8 @@
 // KYRO.md files, and in what the model is given), opened in the editor
 // (an editor that only records what it was asked to open), what Kyro
 // reads; memory notes added, changed and deleted; guides; Kyro Desktop's
-// own update checked and downloaded from a fake release feed (never run);
+// own update check (Tell me, Install on their own, Off) and an update
+// checked and downloaded from a fake release feed (never run);
 // "Check this setup"; a bug report; the data folder; the import from a
 // fake Kyro Code folder.
 
@@ -11,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { join } from "node:path";
 import { test, expect } from "../lib/fixtures.ts";
 import { until } from "../lib/env.ts";
-import { drive, editorOpened, idle, openSettings, readJSON, recordingEditor, releaseFeed, row, shot, stub, stubCalls, waitSettings } from "./settings-lib.ts";
+import { drive, editorOpened, idle, openSettings, readJSON, recordingEditor, releaseFeed, row, said, shot, stub, stubCalls, waitPrefs, waitSettings } from "./settings-lib.ts";
 
 /** Every file under a folder whose text contains s (the window's own
  * folder, logs and caches left out: WebView2 holds files there). */
@@ -110,8 +111,31 @@ test("updates and about: a newer version from the feed, downloaded and checked; 
     const sec = await openSettings(app, "updates", "Updates and about");
     await expect(sec).toContainText("Kyro Desktop 0.1.0");
 
+    // Updates: Tell me, Install on their own or Off, saved as prefs.updates
+    // (what the updater reads at each check); the line says what each does,
+    // and the privacy policy opens in the browser (stubbed).
+    const updates = row(sec, /^Updates$/);
+    const choice = updates.getByRole("radiogroup", { name: "Updates" });
+    await expect(choice.getByRole("radio", { name: "Tell me" })).toHaveAttribute("aria-checked", "true");
+    await expect(updates).toContainText("every 2 hours, and tells you here");
+    await expect(sec.getByText("Not checked since Kyro Desktop started.")).toBeVisible();
+    await choice.getByRole("radio", { name: "Off" }).click();
+    await said(sec, /^Updates$/);
+    await waitPrefs(app, (p) => p.updates === "off");
+    await expect(updates).toContainText("asks GitHub only when you press Check now");
+    await shot(app, "updates-off");
+    await choice.getByRole("radio", { name: "Install on their own" }).click();
+    await waitPrefs(app, (p) => p.updates === "auto");
+    await expect(updates).toContainText("installs it when you quit");
+    await choice.getByRole("radio", { name: "Tell me" }).click();
+    await waitPrefs(app, (p) => p.updates === "notify");
+    await stub(app, { OpenExternal: null });
+    await updates.getByRole("button", { name: "Privacy policy" }).click();
+    const opened = await until("the privacy policy opened", async () => (await stubCalls(app, "OpenExternal")).at(-1));
+    expect(opened.args[0]).toBe("https://github.com/sirxsniper/kyro-harness/blob/main/docs/PRIVACY.md");
+
     // Check now: the feed's desktop release (Kyro Code's own release is not it).
-    await row(sec, "Updates").getByRole("button", { name: "Check now" }).click();
+    await sec.getByRole("button", { name: "Check now" }).click();
     await expect(sec.getByText("v0.2.0 available")).toBeVisible({ timeout: 20_000 });
     expect(feed.requests).toContain("/releases");
     await expect(page.getByRole("img", { name: "Update available" })).toBeVisible();
@@ -159,6 +183,11 @@ test("import from Kyro Code, from Settings: a fake ~/.kyro read and left as it w
   const app = await launch({ kyroCode });
   const before = readFileSync(join(app.home.user, ".kyro", "settings.json"), "utf8");
   const sec = await openSettings(app, "updates");
+  // A throwaway home without a feed: this build never checks (no Check
+  // now), and the choice is still there to keep.
+  await expect(sec).toContainText("Off in this build");
+  await expect(sec.getByRole("button", { name: "Check now" })).toHaveCount(0);
+  await expect(row(sec, /^Updates$/).getByRole("radiogroup", { name: "Updates" })).toBeVisible();
   await row(sec, "Import from Kyro Code").getByRole("button", { name: "Import from Kyro Code…" }).click();
   const dlg = app.page.getByRole("dialog", { name: "Import from Kyro Code" });
   await expect(dlg).toBeVisible();

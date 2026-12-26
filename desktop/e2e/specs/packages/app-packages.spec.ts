@@ -4,9 +4,12 @@
 // uninstaller removes it all; the installed app finds a newer release on a
 // fake feed named as a release names its downloads (KyroDesktop-Setup-x64.exe,
 // checksums.txt), downloads and checks it, and only writes down the
-// installer it would run. The installer runs with KD_SETUP_TEST_ROOT,
-// so its folders are the test's and its registry keys are under
-// HKCU\Software\KyroDesktopTest: nothing is installed for real.
+// installer it would run. The installer's /noupdates turns the app's
+// update check off in its prefs, and a silent install over it keeps that;
+// the portable app shows Updates as not applicable. The installer runs
+// with KD_SETUP_TEST_ROOT, so its folders are the test's and its registry
+// keys are under HKCU\Software\KyroDesktopTest: nothing is installed for
+// real.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -15,7 +18,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { test, expect } from "../../lib/fixtures.ts";
 import { removeDir, scratch, until } from "../../lib/env.ts";
-import { openSettings, row } from "../settings-lib.ts";
+import { openSettings, row, shot } from "../settings-lib.ts";
 
 const pkg = process.env.KD_PACKAGE_DIR ?? "";
 const find = (re: RegExp) => (pkg && existsSync(pkg) ? readdirSync(pkg).find((f) => re.test(f)) : undefined);
@@ -64,6 +67,15 @@ test("the portable app runs a session on the core it carries", async ({ launch }
   await app.waitForText("Reply from a packaged app to: package check");
   const cores = readdirSync(join(app.home.dir, "bin")).filter((f) => /^core-.*\.exe$/.test(f));
   expect(cores).toHaveLength(1);
+
+  // It never updates itself: Updates is not applicable, and there is nothing to check.
+  const sec = await openSettings(app, "updates", "Updates and about");
+  const updates = row(sec, /^Updates$/);
+  await expect(updates).toContainText("Not applicable");
+  await expect(updates).toContainText("portable app never checks and does not update itself");
+  await expect(updates.getByRole("radiogroup")).toHaveCount(0);
+  await expect(sec.getByRole("button", { name: "Check now" })).toHaveCount(0);
+  await shot(app, "updates-portable");
 });
 
 test("the installer installs, the installed app runs, the uninstaller removes it", async ({ launch }) => {
@@ -72,7 +84,9 @@ test("the installer installs, the installed app runs, the uninstaller removes it
   const root = scratch("setup-");
   const env = { ...process.env, KD_SETUP_TEST_ROOT: root };
   try {
-    const r = spawnSync(join(pkg, setup!), ["/S"], { env, timeout: 120_000, windowsHide: true });
+    // Silent, with the update check off (/noupdates): the app's prefs say so.
+    const prefs = join(root, "Roaming", "Kyro Desktop", "desktop", "prefs.json");
+    const r = spawnSync(join(pkg, setup!), ["/S", "/noupdates"], { env, timeout: 120_000, windowsHide: true });
     expect(r.status, String(r.stderr)).toBe(0);
     const dir = join(root, "Programs", "Kyro Desktop");
     for (const f of ["kyro-desktop.exe", "kyro-desktop-core.exe", "Uninstall Kyro Desktop.exe"]) expect(existsSync(join(dir, f)), f).toBe(true);
@@ -80,6 +94,13 @@ test("the installer installs, the installed app runs, the uninstaller removes it
     const key = `HKCU\\Software\\KyroDesktopTest\\${root.split(/[\\/]/).pop()}\\Uninstall\\KyroDesktop`;
     const q = spawnSync("reg", ["query", key, "/v", "DisplayName"], { encoding: "utf8", windowsHide: true });
     expect(q.stdout).toContain("Kyro Desktop");
+    expect(JSON.parse(readFileSync(prefs, "utf8")).updates).toBe("off");
+
+    // A silent install over it (as the app's own update runs it) keeps that choice.
+    const again = spawnSync(join(pkg, setup!), ["/S"], { env, timeout: 120_000, windowsHide: true });
+    expect(again.status, String(again.stderr)).toBe(0);
+    expect(existsSync(join(dir, "kyro-desktop.exe"))).toBe(true);
+    expect(JSON.parse(readFileSync(prefs, "utf8")).updates).toBe("off");
 
     // The installed app runs a session, and finds a newer release (a
     // development package's updater is off: that part is skipped).
@@ -89,9 +110,10 @@ test("the installer installs, the installed app runs, the uninstaller removes it
       await app.sendMessage("package installed");
       await app.waitForText("Reply from a packaged app to: package installed");
       const sec = await openSettings(app, "updates", "Updates and about");
+      await expect(row(sec, /^Updates$/).getByRole("radiogroup", { name: "Updates" })).toBeVisible();
       const version = /Kyro Desktop (\d+\.\d+\.\d+\S*)/.exec((await sec.textContent()) ?? "")?.[1] ?? "";
       if (/^\d+\.\d+\.\d+$/.test(version)) {
-        await row(sec, "Updates").getByRole("button", { name: "Check now" }).click();
+        await sec.getByRole("button", { name: "Check now" }).click();
         await expect(sec.getByText("v99.0.0 available")).toBeVisible({ timeout: 20_000 });
         const exited = new Promise<void>((r) => app.proc.once("exit", () => r()));
         await sec.getByRole("button", { name: "Install and restart" }).click();

@@ -1,17 +1,21 @@
 <script lang="ts">
   // Updates and about (SettingsAppearance board, last section): the version,
-  // Kyro Desktop's own updates, "Check this setup", a bug report, the data
-  // folder and the import from Kyro Code.
+  // Kyro Desktop's own updates (Tell me, Install on their own or Off, and
+  // Check now), "Check this setup", a bug report, the data folder and the
+  // import from Kyro Code.
   import { settings } from "../ctx.svelte";
   import type { DoctorLine } from "../../../lib/contract";
   import Icon from "../ui/Icon.svelte";
   import Row from "../ui/Row.svelte";
+  import Segmented from "../ui/Segmented.svelte";
   import Tile from "../ui/Tile.svelte";
   import Wordmark from "../ui/Wordmark.svelte";
+  import { privacyURL, updateKind, updateLine, updateModes } from "./updates";
 
   const ctx = settings();
-  const { app, backend, engine, update, open } = ctx;
+  const { app, backend, engine, update, open, prefs } = ctx;
   const u = $derived(update.info);
+  const kind = $derived(updateKind(app, u));
   let checking = $state(false);
   let installing = $state(false);
   let failed = $state("");
@@ -98,14 +102,28 @@
   <div class="card">
     <Row
       label="Updates"
-      desc={u?.state === "off"
-        ? "Off in this build: a development, isolated or portable Kyro Desktop does not update itself."
-        : "Checked a minute after start and every 2 hours. Installing ends every session as /exit does, then Kyro Desktop starts again."}>
-      <button type="button" class="btn small" disabled={checking || u?.state === "off" || u?.state === "downloading"} onclick={check}>
-        <Icon name={checking ? "spinner" : "refresh"} spin={checking} size={14} />Check now
-      </button>
+      desc={kind === "portable"
+        ? "The portable app never checks and does not update itself: download the new file from the release page instead."
+        : updateLine(prefs.p.updates)}
+      said={prefs.said.updates}>
+      {#snippet extra()}
+        {#if kind !== "portable"}
+          <span class="privacy">
+            What the check sends:
+            <button type="button" class="link" onclick={() => backend.openExternal(privacyURL)}>Privacy policy</button>
+            <Icon name="external" size={12} />
+          </span>
+        {/if}
+      {/snippet}
+      {#if kind === "portable"}
+        <span class="state-word">Not applicable</span>
+      {:else}
+        <Segmented label="Updates" options={updateModes} value={prefs.p.updates} onchange={(v) => prefs.set({ updates: v })} />
+      {/if}
     </Row>
-    {#if u && u.state !== "off"}
+    {#if kind === "build"}
+      <div class="info-line"><Icon name="info" size={14} /><span>Off in this build: a development or isolated Kyro Desktop does not update itself. Your choice is kept.</span></div>
+    {:else if u && kind === "installed"}
       <div class="upd">
         {#if u.state === "downloading"}
           <span class="chip info"><Icon name="update" size={12} />Downloading v{u.latest}</span>
@@ -121,10 +139,21 @@
               {#if installing}<Icon name="spinner" spin size={14} />{/if}Install and restart
             </button>
           </div>
-        {:else if u.state === "failed"}
-          <span class="row-note bad"><Icon name="warn" size={12} />Could not check: {u.error}</span>
         {:else}
-          <span class="hint"><Icon name="check" size={12} />Kyro Desktop {u.current} is the newest.</span>
+          {#if u.state === "failed"}
+            <span class="row-note bad"><Icon name="warn" size={12} />Could not check: {u.error}</span>
+          {:else if u.state === "checking"}
+            <span class="hint"><Icon name="spinner" spin size={12} />Asking GitHub…</span>
+          {:else if u.latest}
+            <span class="hint"><Icon name="check" size={12} />Kyro Desktop {u.current} is the newest.</span>
+          {:else}
+            <span class="hint">Not checked since Kyro Desktop started.</span>
+          {/if}
+          <div class="acts">
+            <button type="button" class="btn small" disabled={checking || u.state === "checking"} onclick={check}>
+              <Icon name={checking ? "spinner" : "refresh"} spin={checking} size={14} />Check now
+            </button>
+          </div>
         {/if}
         {#if failed}<span class="row-note bad">{failed}</span>{/if}
       </div>
@@ -204,6 +233,16 @@
   .ver {
     font: 400 13px/18px var(--k-font);
     color: var(--k-text2);
+  }
+  .privacy {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font: 400 12.5px/18px var(--k-font);
+    color: var(--k-text3);
+  }
+  .privacy :global(svg) {
+    color: var(--k-cyan-text);
   }
   .upd {
     display: flex;

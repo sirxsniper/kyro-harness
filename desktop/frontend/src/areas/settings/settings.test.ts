@@ -11,6 +11,7 @@ import { EngineLink, findOption, settingsPrompts } from "./engine.svelte";
 import { readSignIn, splitTitle, tidy } from "./prompts/text";
 import { clashes, comboOf, showKeys } from "./sections/keys";
 import { stepOf } from "./firstrun/steps";
+import { privacyURL, updateKind, updateLine, updateModes } from "./sections/updates";
 
 const key = (k: string, code: string, mods: Partial<Record<"ctrlKey" | "altKey" | "shiftKey" | "metaKey", boolean>> = {}) => ({
   key: k,
@@ -200,5 +201,30 @@ describe("the engine link", () => {
     expect(r.ok).toBe(true);
     expect(r.said.map((x) => x.text)).toContain("Key saved for llama.cpp (applies from the next start).");
     engine.stop();
+  });
+});
+
+describe("updates", () => {
+  it("names the three choices as Kyro Code does", () => {
+    expect(updateModes.map((m) => m.value)).toEqual(["notify", "auto", "off"]);
+    expect(updateModes.map((m) => m.label)).toEqual(["Tell me", "Install on their own", "Off"]);
+  });
+
+  it("knows which builds update themselves", () => {
+    expect(updateKind({ portable: false }, { state: "idle" })).toBe("installed");
+    expect(updateKind({ portable: false }, undefined)).toBe("installed");
+    // a development or isolated build: its updater is off
+    expect(updateKind({ portable: false }, { state: "off" })).toBe("build");
+    // the portable app never checks, whatever the updater says
+    expect(updateKind({ portable: true }, { state: "off" })).toBe("portable");
+    expect(updateKind({ portable: true }, { state: "idle" })).toBe("portable");
+  });
+
+  it("says what each choice does", () => {
+    expect(updateLine("notify")).toMatch(/every 2 hours, and tells you here/);
+    expect(updateLine("auto")).toMatch(/downloads it, and installs it when you quit/);
+    expect(updateLine("off")).toBe("Kyro Desktop asks GitHub only when you press Check now.");
+    for (const m of ["notify", "auto"] as const) expect(updateLine(m)).toContain("nothing about you or your work");
+    expect(privacyURL).toBe("https://github.com/sirxsniper/kyro-harness/blob/main/docs/PRIVACY.md");
   });
 });

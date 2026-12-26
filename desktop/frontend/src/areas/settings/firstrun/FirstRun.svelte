@@ -7,7 +7,7 @@
   // each drawn as the wizard's page. Done: the session is shown.
   import "../styles.css";
   import { onDestroy, onMount } from "svelte";
-  import type { AppInfo, Backend, ImportOffer, ImportResult, Item, Project } from "../../../lib/contract";
+  import type { AppInfo, Backend, ImportOffer, ImportResult, Item, Project, UpdateInfo } from "../../../lib/contract";
   import { Session, type Sessions } from "../../../lib/session/store.svelte";
   import { getApp } from "../../shell/app.svelte";
   import { claimPrompt } from "../../prompts/held.svelte";
@@ -21,6 +21,7 @@
   import WizardPrompt from "./WizardPrompt.svelte";
   import { steps, stepOf, type StepId } from "./steps";
   import { splitTitle } from "../prompts/text";
+  import { updateKind } from "../sections/updates";
 
   let {
     backend: backendProp,
@@ -48,6 +49,8 @@
   type Page = "welcome" | "project" | "engine";
   let page = $state<Page>("welcome");
   let offer = $state<ImportOffer | undefined>();
+  // The app's own update check: the welcome says it is on, and how to turn it off.
+  let updates = $state<UpdateInfo | undefined>();
   let imported = $state<ImportResult | undefined>();
   let hideImport = $state(false);
   let choice = $state("");
@@ -77,6 +80,10 @@
     backend
       .importOffer()
       .then((o) => (offer = o))
+      .catch(() => undefined);
+    backend
+      .update(false)
+      .then((u) => (updates = u))
       .catch(() => undefined);
     projects = shell?.projects ?? [];
     if (!projects.length) backend.projects().then((p) => (projects = p), () => undefined);
@@ -305,6 +312,16 @@
             <Icon name="info" size={14} />
             <span>Kyro connects it from your first project. A server found running on this computer is offered there too{imported?.copied.length ? "; the servers you imported are ready" : ""}.</span>
           </p>
+          {#if updates && updateKind(app, updates) === "installed"}
+            <p class="note" data-testid="firstrun-updates">
+              <Icon name="update" size={14} />
+              {#if shell?.prefs.updates === "off"}
+                <span>Kyro Desktop asks GitHub for a newer version only when you press Check now in Settings › Updates and about.</span>
+              {:else}
+                <span>Kyro Desktop asks GitHub for a newer version every two hours. To turn that off: Settings › Updates and about › Off.</span>
+              {/if}
+            </p>
+          {/if}
           <div class="nav">
             <button type="button" class="btn ghost" onclick={leave}>Skip for now</button>
             <button type="button" class="btn primary" onclick={() => (page = "project")}>Continue</button>
