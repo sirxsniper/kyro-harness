@@ -169,7 +169,7 @@
     font-size: 12.5px;
     color: var(--p-text-2);
     /* breaks after a separator (<wbr>), never inside a name */
-    overflow-wrap: normal;
+    overflow-wrap: break-word;
   }
   .dim {
     margin: 0;

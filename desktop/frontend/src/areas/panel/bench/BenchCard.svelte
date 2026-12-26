@@ -168,7 +168,7 @@
     font-size: 12.5px;
     line-height: 20px;
     /* breaks after a separator (<wbr>), never inside a name */
-    overflow-wrap: normal;
+    overflow-wrap: break-word;
     word-break: normal;
   }
   .folder :global(.kdp-btn) {
