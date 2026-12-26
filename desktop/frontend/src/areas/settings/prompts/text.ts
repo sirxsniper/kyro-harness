@@ -42,6 +42,36 @@ export function readSignIn(title: string): SignInBox {
   return { code, address, direct, how, left };
 }
 
+export interface McpSignInBox {
+  server: string;
+  /** Where the sign-in page is ("127.0.0.1:7441"). */
+  host: string;
+  /** The page's whole address, when the engine shows it (the browser did not open). */
+  url: string;
+  how: string;
+  /** What the last action said ("Copied the address.", "Not used: …"). */
+  note: string;
+}
+
+/** An MCP server's sign-in box (internal/tui/mcpsignin.go mcpSignInTitle):
+ * its paragraphs, the address joined back from the lines it was wrapped to. */
+export function readMcpSignIn(title: string): McpSignInBox {
+  const paras = tidy(title)
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const server = /^Sign in to the MCP server (.+)$/m.exec(paras[0] ?? "")?.[1]?.trim() ?? "";
+  const host = /The page is on (\S+)/.exec(title)?.[1] ?? "";
+  const url = (paras.find((p) => /^https?:\/\//.test(p)) ?? "").replace(/\s+/g, "");
+  const how = (paras.find((p) => /^(Open the address|The page is open)/.test(p)) ?? "").replace(/\s*\n\s*/g, " ");
+  const note = paras
+    .slice(1)
+    .filter((p) => !/^The page is on /.test(p) && !/^https?:\/\//.test(p) && p.replace(/\s*\n\s*/g, " ") !== how && !/Waiting for you to sign in$/.test(p))
+    .join(" ")
+    .replace(/\s*\n\s*/g, " ");
+  return { server, host, url, how, note };
+}
+
 /** "ABCD-EFGH" style code anywhere in a text (sign-in notices). */
 export function findCode(s: string): string {
   return /\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/.exec(s)?.[1] ?? "";

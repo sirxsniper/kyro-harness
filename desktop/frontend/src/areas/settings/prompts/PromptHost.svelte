@@ -2,14 +2,16 @@
   // The engine's prompts a settings change opens, as dialogs (spec 4 Modal
   // and 8h): its pickers (a server's actions, a model list, a confirm), its
   // fields (a key, an address), a question, a permission, and the Kyro
-  // console's device-code sign-in (Dialogs board). Answers go back through
-  // the EngineLink, which follows the flow to its end.
+  // console's device-code sign-in and an MCP server's sign-in (Dialogs
+  // board). Answers go back through the EngineLink, which follows the flow
+  // to its end.
   import { untrack } from "svelte";
   import type { Backend, PromptOption } from "../../../lib/contract";
   import type { EngineLink } from "../engine.svelte";
   import Modal from "../ui/Modal.svelte";
   import Icon from "../ui/Icon.svelte";
   import SignIn from "./SignIn.svelte";
+  import McpSignIn from "./McpSignIn.svelte";
   import { splitTitle } from "./text";
 
   let { engine, backend }: { engine: EngineLink; backend: Backend } = $props();
@@ -41,6 +43,7 @@
   const f = $derived((p?.fields ?? {}) as Fields);
   const head = $derived(splitTitle(f.title ?? f.label ?? f.header ?? ""));
   const signIn = $derived(p?.kind === "picker" && /^Sign in to your Kyro console/.test(f.title ?? ""));
+  const mcpSignIn = $derived(p?.kind === "picker" && /^Sign in to the MCP server/.test(f.title ?? ""));
 
   let filter = $state("");
   let text = $state("");
@@ -116,6 +119,8 @@
   {#key p.id}
     {#if signIn}
       <SignIn title={f.title ?? ""} options={f.options ?? []} {backend} onpick={pick} ondismiss={dismiss} />
+    {:else if mcpSignIn}
+      <McpSignIn title={f.title ?? ""} options={f.options ?? []} {backend} onpick={pick} ondismiss={dismiss} />
     {:else if p.kind === "picker"}
       <Modal title={head.title} required={f.required} onclose={dismiss} wide={(f.options?.length ?? 0) > 8}>
         {#if head.body}<p class="dlg-body">{head.body}</p>{/if}
