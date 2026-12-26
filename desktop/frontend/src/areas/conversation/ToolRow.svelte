@@ -59,6 +59,9 @@
     // the time sits in its own column
     if (f.duration_ms !== undefined) d = d.replace(/(?:^|·)\s*\d+(?:\.\d+)?(?:ms|s)\s*$/, "").trim();
     if (f.summary && d.startsWith(f.summary)) d = d.slice(f.summary.length);
+    // a question left unanswered: the engine's words to the model ("(the
+    // user did not answer; use a sensible default…)") say "skipped" here
+    if (f.name === "ask_user" && /^(?:→\s*)?\(the user did not answer\b/i.test(d.trim())) d = "skipped";
     return d.replace(/^[\s·]+|[\s·]+$/g, "");
   });
 
@@ -103,7 +106,7 @@
         {/if}
       {/if}
       {#if exit !== undefined}<span class="res">·</span><span class={exit === 0 ? "add" : "del"}>exit {exit}</span>{/if}
-      {#if display}<span class="res">· {display}</span>{/if}
+      {#if display}<span class="res disp">· {display}</span>{/if}
       {#if f.status === "denied"}<span class="res">· not allowed</span>{/if}
       {#if f.status === "stopped"}<span class="warnw">· stopped</span>{/if}
       {#if f.auto}<span class="by">by Kyro</span>{/if}
@@ -207,10 +210,13 @@
     min-width: 56px;
     flex: none;
   }
+  /* what the call worked on keeps its room before the result does: a long
+     result ends in "…" first, then the summary */
   .sum {
     font: 400 12.5px var(--mono);
     color: var(--text);
-    flex: 0 1 auto;
+    flex: 0 0 auto;
+    max-width: 60%;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -220,7 +226,7 @@
     white-space: nowrap;
     flex: none;
   }
-  .head > .res:last-of-type {
+  .head > .res.disp {
     flex: 0 1 auto;
     overflow: hidden;
     text-overflow: ellipsis;
