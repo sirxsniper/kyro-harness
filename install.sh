@@ -151,6 +151,8 @@ if ! command -v rg >/dev/null 2>&1; then
   if [ "$os" = darwin ]; then how="brew install ripgrep"; else how="your package manager's ripgrep"; fi
   printf '  \033[2m· optional: %s makes search faster\033[0m\n' "$how"
 fi
+# Kyro asks GitHub for a newer version by itself: say so, and how to stop it.
+printf '  \033[2m· Kyro checks GitHub for new versions; set Updates to Off in /settings to stop it. Privacy: https://github.com/%s/blob/main/docs/PRIVACY.md\033[0m\n' "$REPO"
 if [ -n "$now" ]; then
   printf '\n  Done. Type %s to start.\n\n' "$(blue kyro)"
 else

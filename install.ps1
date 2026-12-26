@@ -81,6 +81,8 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
   Write-Host "  ! Git for Windows is not installed: Kyro needs it to undo changes and to run bash commands." -ForegroundColor Yellow
   Write-Host "    Get it from https://git-scm.com/download/win (or winget install Git.Git)."
 }
+# Kyro asks GitHub for a newer version by itself: say so, and how to stop it.
+Write-Host "  Kyro checks GitHub for new versions; set Updates to Off in /settings to stop it. Privacy: https://github.com/$Repo/blob/main/docs/PRIVACY.md"
 Write-Host ""
 Write-Host "  Done. Type kyro to start (terminals that were already open need to be opened again)."
 Write-Host ""
