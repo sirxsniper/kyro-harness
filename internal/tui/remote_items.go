@@ -308,8 +308,8 @@ func (m *model) rcToolEnd(e agent.Event, parent string) {
 		status = "attention"
 	case e.IsError && (e.Display == "declined" || strings.HasPrefix(e.Display, "blocked") || strings.HasPrefix(e.Display, "needs approval") || e.Display == "not allowed by this command"):
 		status = "denied"
-	case e.IsError && e.Display == "stopped":
-		status = "stopped"
+	case e.IsError && (e.Display == "stopped" || strings.HasPrefix(e.Display, "stopped ·")):
+		status = "stopped" // "stopped · 1.1s": a command stopped with its agent or turn
 	case e.IsError:
 		status = "error"
 	}
@@ -449,7 +449,7 @@ func (m *model) rcBackground(e agent.Event) {
 		if id == "" {
 			id = "bg" + strconv.Itoa(bg.ID)
 		}
-		f["role"], f["title"], f["task"], f["activity"], f["tool_calls"], f["background"] = bg.Role, bg.Name(), bg.Task, bg.Activity, bg.Tools, true
+		f["role"], f["title"], f["task"], f["activity"], f["tool_calls"], f["background"] = bg.Role, bg.Name(), bg.Task, agentActivity(*bg), bg.Tools, !bg.Inline
 		if bg.Report != "" {
 			f["report"] = remote.Text(bg.Report, "report.md")
 		}
@@ -493,6 +493,18 @@ func (m *model) rcBackground(e agent.Event) {
 	if e.Text != "" && !bg.Running && !bg.Inline {
 		mr.Add("n", "notice", "", remote.Fields{"text": e.Text, "level": levelOf(e.Level), "tag": "background", "item": id})
 	}
+}
+
+// agentActivity is what an agent does now as the screen says it: the
+// tool's label, not its name ("Shell npm test", not "run_shell_command
+// npm test", which is how the model is told it).
+func agentActivity(bg tools.BackgroundItem) string {
+	a := bg.ScreenActivity()
+	name, rest, _ := strings.Cut(a, " ")
+	if l, known := toolLabel[name]; known {
+		return strings.TrimSpace(l + " " + rest)
+	}
+	return a
 }
 
 // rcJobTails sends the last lines of each shell job that runs, when they

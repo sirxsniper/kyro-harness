@@ -15,7 +15,7 @@
   const f = $derived(step.fields);
   const look = $derived(toolLook(f.name, f.family, f.status));
   const live = $derived(f.status === "running" || f.status === "writing");
-  const failed = $derived(f.status === "error" || (f.exit_code !== undefined && f.exit_code !== 0));
+  const failed = $derived(f.status === "error" || (f.status !== "stopped" && f.exit_code !== undefined && f.exit_code !== 0));
   const time = $derived(stepTime(f, now));
   let open = $state(false);
 
@@ -30,6 +30,16 @@
   const hunks = $derived(open && diffText ? parseNumbered(diffText) : []);
   const outLines = $derived(open && !diffText ? result.split("\n").slice(0, 40) : []);
   const canOpen = $derived(!!(result || diffText || f.reason || (live && f.progress?.length)));
+  // The display without what the row says already, as the conversation's
+  // tool rows do: what it ran on, the counts, the exit code, the time.
+  const display = $derived.by(() => {
+    let d = f.display ?? "";
+    if (f.exit_code !== undefined) d = d.replace(/\bexit -?\d+\b/, "");
+    if (f.duration_ms !== undefined) d = d.replace(/(?:^|·)\s*\d+(?:\.\d+)?(?:ms|s)\s*$/, "");
+    d = d.trim();
+    if (f.summary && d.startsWith(f.summary)) d = d.slice(f.summary.length);
+    return d.replace(/^[\s·]+|[\s·]+$/g, "");
+  });
 </script>
 
 <div class="step">
@@ -42,8 +52,8 @@
       <span class="res">· {(f.size / 1000).toFixed(1)}k characters so far</span>
     {:else if f.added || f.removed}
       <span class="res">{#if f.added}<span class="ok">+{f.added}</span>{/if} {#if f.removed}<span class="bad">−{f.removed}</span>{/if}</span>
-    {:else if f.display}
-      <span class={["res", failed && "bad", f.status === "attention" && "warn"]}>· {f.display}</span>
+    {:else if display}
+      <span class={["res", failed && "bad", f.status === "attention" && "warn"]}>· {display}</span>
     {/if}
     {#each f.flags ?? [] as fl (fl)}<span class="kdp-chip danger">{flagWords[fl] ?? fl.toUpperCase()}</span>{/each}
     {#if f.unasked}<span class="kdp-chip unasked">UNASKED</span>{/if}
@@ -53,7 +63,7 @@
   {#if live && f.progress?.length && !open}
     <div class="progress kdp-mono">{#each f.progress.slice(-2) as p, i (i)}<div>{p}</div>{/each}</div>
   {/if}
-  {#if failed && f.reason && !open}
+  {#if f.status === "error" && f.reason && !open}
     <div class="reason">{f.reason.split("\n").slice(0, 2).join(" · ")}</div>
   {/if}
   {#if open}
