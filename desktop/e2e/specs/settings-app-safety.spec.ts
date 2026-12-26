@@ -117,7 +117,9 @@ test("the disaster block, the sandbox and its folders, reserved ports", async ({
   await ports.getByRole("button", { name: "Add" }).click();
   await waitSettings(app, (s) => JSON.stringify(s.reserved_ports ?? "").includes("47123"));
   await expect(ports).toContainText("47123");
-  await expect(ports).toContainText("applies from a session's next start");
+  // As every row (spec 8j): "Saved" beside it, and its amber note on when it applies.
+  await expect(ports.getByRole("status")).toContainText("Saved");
+  await expect(ports).toContainText("Applies from a session's next start");
   await shot(app, "safety-ports");
   await ports.getByRole("button", { name: "Remove port 47123" }).click();
   await waitSettings(app, (s) => !JSON.stringify(s.reserved_ports ?? "").includes("47123"));
