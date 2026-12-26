@@ -248,7 +248,7 @@
       <!-- undone already: what is left to do is take the undo back -->
       <button type="button" class="kdp-btn" onclick={redo} disabled={working || stale} title={working ? "Kyro is working; stop it first (Esc)" : undefined}><Icon name="redo" size={16} />Redo this turn</button>
     {:else if scope === "turn"}
-      <button type="button" class="kdp-btn" onclick={undo} disabled={working || stale || !files.length} title={working ? "Kyro is working; stop it first (Esc)" : undefined}><Icon name="undo" size={16} />Undo this turn</button>
+      <button type="button" class="kdp-btn" onclick={undo} disabled={working || stale || loading || !files.length} title={working ? "Kyro is working; stop it first (Esc)" : undefined}><Icon name="undo" size={16} />Undo this turn</button>
     {/if}
   </header>
 
