@@ -6,17 +6,22 @@
   import { Icon, Kbd, Tile } from "../../lib/ui";
   import { getApp } from "./app.svelte";
   import { openPalette } from "./actions";
+  import { needsYou } from "./session";
 
   const app = getApp();
   const s = $derived(app.active);
+  // needs you only for what Kyro asks: not a picker the window's own dialog answers
+  const asks = $derived(needsYou(s));
   const state = $derived(
     !s || s.info.state === "ended"
       ? "idle"
-      : s.prompt || s.status?.state === "waiting"
+      : asks
         ? "needs_you"
         : s.status?.state === "working"
           ? "working"
-          : (s.t.state.desktop?.title?.state ?? "idle"),
+          : s.t.state.desktop?.title?.state === "needs_you"
+            ? "idle"
+            : (s.t.state.desktop?.title?.state ?? "idle"),
   );
   const word = $derived(state === "working" ? "Working" : state === "needs_you" ? "Needs you" : state === "done" ? "Done" : "");
   const what = $derived(

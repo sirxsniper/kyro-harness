@@ -12,6 +12,7 @@
   import { baseName, clockTime, dayGroup, dayTime, firstLine, plural } from "../lib/format";
   import { getBackend, navigate, Toasts } from "../lib/host.svelte";
   import { useHidden } from "../lib/live.svelte";
+  import { needsYou } from "../../shell/session";
   import type { Backend, Conversation, ConversationTurn, Item, Project } from "../../../lib/contract";
   import type { Session, Sessions } from "../../../lib/session/store.svelte";
 
@@ -436,7 +437,7 @@
                   {#if sel}<span class="kdp-pill" aria-hidden="true"></span>{/if}
                   <span class="rt">
                     <span class="rtitle">{#each marked(r.title) as m, i (i)}{#if m.hl}<mark>{m.t}</mark>{:else}{m.t}{/if}{/each}</span>
-                    {#if rs?.status?.state === "working"}<Icon name="spinner" size={12} spin label="working" />{:else if rs?.prompt}<span class="needs" role="img" aria-label="needs you"></span>{:else if rs || r.session}<span class="open">open</span>{/if}
+                    {#if rs?.status?.state === "working"}<Icon name="spinner" size={12} spin label="working" />{:else if needsYou(rs)}<span class="needs" role="img" aria-label="needs you"></span>{:else if rs || r.session}<span class="open">open</span>{/if}
                   </span>
                   <span class="rmeta kdp-num">{clockTime(r.updated || r.started)} · {plural(sel && timelineRead ? sent : r.turns, "turn")}{r.fork ? " · fork" : ""}{scope === "all" ? " · " + r.project : ""}</span>
                   {#if r.match}<span class="rmatch">{#each marked(firstLine(r.match, 120)) as m, i (i)}{#if m.hl}<mark>{m.t}</mark>{:else}{m.t}{/if}{/each}</span>{/if}

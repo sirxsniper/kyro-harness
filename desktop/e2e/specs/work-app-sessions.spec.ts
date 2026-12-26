@@ -143,6 +143,10 @@ test("sessions: rewind to before a message, fork, open a saved one again and del
   const dlg = page.getByRole("dialog", { name: /What goes back|rewind/i });
   await expect(dlg).toBeVisible();
   await expect(dlg).toContainText("Rewind · step 2 of 2");
+  // spec 8e: the five choices, and when it was sent and how far it goes back
+  await expect(dlg.getByRole("radio")).toHaveCount(5);
+  await expect(dlg.getByText("Conversation, keeping a note", { exact: true })).toBeVisible();
+  await expect(dlg.locator(".sent")).toHaveText(/^Sent at \d\d:\d\d · goes back 1 turn · its files can change back$/);
   await dlg.getByText("Files and conversation", { exact: true }).click();
   await shot(app, "work-sessions-05-rewind-step-2");
   await dlg.getByRole("button", { name: "Rewind" }).click();
@@ -234,7 +238,10 @@ test("sessions: fork from before a message, which comes back to the box to chang
   const fork = page.getByRole("dialog");
   await expect(fork).toContainText("Fork");
   // The row's message is chosen: the fork starts before it.
-  await expect(fork.getByRole("radio", { name: /Before second: write beta/ })).toBeChecked();
+  // the message quoted, as the Dialogs board has it: Before “Add a dark mode toggle…”
+  await expect(fork.getByRole("radio", { name: /Before “second: write beta”/ })).toBeChecked();
+  // a choice the window's own dialog answers is not Kyro needing you
+  await expect(page.locator(".titlebar")).not.toContainText("Needs you");
   await shot(app, "work-sessions-10-fork-from-here");
   await fork.getByRole("button", { name: "Fork", exact: true }).click();
   await expect(fork).toBeHidden();
