@@ -18,6 +18,24 @@
   // "Stop job 1": the footer names the job as the "Still working" line does
   const jobName = $derived(/^job \d+/.exec(f.still_working?.[0] ?? "")?.[0] ?? "the job");
   const tps = $derived(f.write_tps ? ` · ${f.write_tps.toFixed(1)} tok/s` : "");
+  // Checks that failed in this turn although the project's checks passed
+  // (a goal's or an extra check, tried in a fresh copy): the proof says
+  // so too, never a bare "Checked" right under their failure.
+  const failedAbove = $derived.by(() => {
+    if (f.checks !== "checked") return 0;
+    const items = session.t.items;
+    let n = 0;
+    for (let i = items.findIndex((x) => x.id === item.id) - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.parent) continue;
+      if (it.kind === "turn_end" || it.kind === "user_message") break;
+      const t = it.fields as { name?: string; status?: string; display?: string };
+      if (it.kind !== "tool_call" || (t.name !== "try_checks" && t.name !== "verify") || t.status !== "error") continue;
+      const m = /(\d+) of (\d+) checks? passed/.exec(t.display ?? "");
+      n += m ? Math.max(1, Number(m[2]) - Number(m[1])) : 1;
+    }
+    return n;
+  });
   // What still goes on is said by the newest footer only: an older one's
   // "Still working" (with its Watch and Stop) would stack the same row
   // under every turn while the job runs.
@@ -32,7 +50,7 @@
   {#if f.outcome === "stopped" && f.checks === "none"}
     <div class="row"><Icon name="stop" size={16} style="color: var(--warn)" /><span class="b warn">Stopped</span></div>
   {:else if f.checks === "checked"}
-    <div class="row"><Icon name="checks" size={16} style="color: var(--ok)" /><span class="b ok">Checked</span>{#if evidence}<span class="dim">· {evidence}</span>{/if}</div>
+    <div class="row"><Icon name="checks" size={16} style="color: var(--ok)" /><span class="b ok">Checked</span>{#if evidence}<span class="dim">· {evidence}</span>{/if}{#if failedAbove}<span class="warn">· {failedAbove === 1 ? "another check" : `${failedAbove} other checks`} failed above</span>{/if}</div>
   {:else if f.checks === "failing"}
     <div class="row"><Icon name="warn" size={16} style="color: var(--warn)" /><span class="b warn">Checks failing</span><span class="dim">· {evidence || "the project's checks did not pass after the last change"}</span></div>
   {:else if f.checks === "unchecked"}
