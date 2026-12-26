@@ -59,7 +59,9 @@ export const host = {
 
   /** Opens one of the window's views. */
   open(view: View, arg?: string): void {
-    app().openView(view, { arg });
+    // /diff session: the changes view on that scope
+    const scope = view === "changes" && (arg === "turn" || arg === "earlier" || arg === "session" || arg === "uncommitted") ? arg : undefined;
+    app().openView(view, scope ? { scope, arg } : { arg });
   },
 
   /** Shows a saved conversation (or the session it is open in). */

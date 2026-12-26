@@ -12,10 +12,23 @@
 
   let { c, startedAt, onstop, compact = false }: { c: NonNullable<LivePart["compaction"]>; startedAt?: number; onstop: () => void; compact?: boolean } = $props();
 
+  // its clock ticks while it shows and the window is seen
   let now = $state(Date.now());
   $effect(() => {
-    const t = setInterval(() => document.visibilityState === "visible" && (now = Date.now()), 1000);
-    return () => clearInterval(t);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const run = () => {
+      clearInterval(timer);
+      timer = undefined;
+      if (document.visibilityState !== "visible") return;
+      now = Date.now();
+      timer = setInterval(() => (now = Date.now()), 1000);
+    };
+    run();
+    document.addEventListener("visibilitychange", run);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", run);
+    };
   });
 
   // Reading is the first tenth, thinking up to 40%, writing the rest by
