@@ -1,0 +1,253 @@
+<script lang="ts">
+  // The picture viewer (design spec 8c): a modal of 90 % of the window, the
+  // picture fitted (a click shows it at its real size), ← → through the
+  // session's pictures, and a side column with its caption, when, the tool
+  // and turn it came from, its file and how the model reviewed it. Built
+  // when opened, dropped when closed.
+  import "../panel.css";
+  import Icon from "../Icon.svelte";
+  import { ago, dayTime } from "../lib/format";
+  import { openFile } from "../lib/host.svelte";
+  import { caption, review } from "../lib/pictures";
+  import type { DesktopPicture } from "../../../lib/contract";
+
+  let { pictures, index = $bindable(0), onclose, root }: { pictures: DesktopPicture[]; index?: number; onclose: () => void; root?: string } = $props();
+
+  let dlg = $state<HTMLDialogElement>();
+  let real = $state(false);
+  const p = $derived(pictures[index]);
+  const r = $derived(p ? review(p) : "none");
+
+  $effect(() => {
+    const d = dlg;
+    d?.showModal();
+    return () => d?.close();
+  });
+
+  function step(d: number) {
+    if (!pictures.length) return;
+    index = (index + d + pictures.length) % pictures.length;
+    real = false;
+  }
+
+  function keys(e: KeyboardEvent) {
+    if (e.key === "ArrowRight") step(1);
+    else if (e.key === "ArrowLeft") step(-1);
+    else return;
+    e.preventDefault();
+  }
+</script>
+
+<dialog
+  bind:this={dlg}
+  class="kdp lb kdp-dialog-in"
+  aria-label="Picture viewer"
+  onclose={onclose}
+  onkeydown={keys}
+  onclick={(e) => e.target === dlg && dlg?.close()}
+>
+  {#if p}
+    <div class="frame">
+      <div class={["stage", real && "real"]}>
+        <button type="button" class="pic" aria-label={real ? "Fit the picture" : "Show it at its real size"} onclick={() => (real = !real)}>
+          <img src={"/kd/blob/" + p.sha} alt={p.note || caption(p)} />
+        </button>
+        {#if pictures.length > 1}
+          <button type="button" class="nav prev kdp-btn icon" aria-label="Previous picture" onclick={() => step(-1)}><Icon name="chevron-left" size={20} /></button>
+          <button type="button" class="nav next kdp-btn icon" aria-label="Next picture" onclick={() => step(1)}><Icon name="chevron-right" size={20} /></button>
+        {/if}
+      </div>
+      <aside class="side">
+        <div class="top">
+          <span class="kdp-meta kdp-num">{index + 1} of {pictures.length}</span>
+          <button type="button" class="kdp-btn icon small" aria-label="Close" onclick={() => dlg?.close()}><Icon name="close" size={16} /></button>
+        </div>
+        <h2 class="cap kdp-mono">{caption(p)}</h2>
+        <dl>
+          <dt>When</dt>
+          <dd>{dayTime(p.at)} · {ago(p.at)}</dd>
+          <dt>From</dt>
+          <dd>{p.tool} · turn {p.turn}</dd>
+          {#if p.note}
+            <dt>Shows</dt>
+            <dd>{p.note}</dd>
+          {/if}
+          {#if p.path}
+            <dt>File</dt>
+            <dd class="kdp-mono path">{p.path}</dd>
+          {/if}
+        </dl>
+        {#if p.number}
+          <div class="review">
+            <h3 class="kdp-caps">Review</h3>
+            {#if r === "seen"}
+              <p><span class="kdp-chip ok">Seen</span> The model wrote what it saw in it.</p>
+            {:else if r === "wrong"}
+              <p><span class="kdp-chip bad">Wrong</span> {p.no_proof}</p>
+              <p class="dim">No proof until it is fixed and pictured again.</p>
+            {:else}
+              <p><span class="kdp-chip">Not reviewed</span> The model has not said what it saw in it yet.</p>
+            {/if}
+          </div>
+        {/if}
+        {#if p.path}
+          <div class="acts">
+            <button type="button" class="kdp-btn small" onclick={() => openFile(p.path!, "default", root)}><Icon name="external" size={14} />Open</button>
+            <button type="button" class="kdp-btn ghost small" onclick={() => openFile(p.path!, "reveal", root)}><Icon name="folder" size={14} />Show in folder</button>
+          </div>
+        {/if}
+        <p class="keys">← → pictures · click: real size · Esc closes</p>
+      </aside>
+    </div>
+  {/if}
+</dialog>
+
+<style>
+  .lb {
+    width: 90vw;
+    height: 90vh;
+    max-width: none;
+    max-height: none;
+    padding: 0;
+    border: 1px solid var(--p-line);
+    border-radius: 16px;
+    background: var(--p-s2);
+    color: var(--p-text);
+    box-shadow: var(--p-shadow-dialog);
+    overflow: hidden;
+  }
+  .lb::backdrop {
+    background: var(--p-scrim, rgba(3, 7, 16, 0.62));
+  }
+  .frame {
+    display: flex;
+    height: 100%;
+    min-height: 0;
+  }
+  .stage {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    background: var(--p-bg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+  .stage.real {
+    overflow: auto;
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+  .pic {
+    border: 0;
+    padding: 16px;
+    background: transparent;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: zoom-in;
+  }
+  .real .pic {
+    width: auto;
+    height: auto;
+    cursor: zoom-out;
+  }
+  .pic img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    border-radius: 6px;
+  }
+  .real .pic img {
+    max-width: none;
+    max-height: none;
+  }
+  .nav {
+    position: absolute;
+    top: 50%;
+    margin-top: -16px;
+    background: var(--p-s2) !important;
+    border: 1px solid var(--p-line) !important;
+  }
+  .prev {
+    left: 12px;
+  }
+  .next {
+    right: 12px;
+  }
+  .side {
+    width: 300px;
+    flex: none;
+    border-left: 1px solid var(--p-line-soft);
+    padding: 12px 16px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow: auto;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .cap {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  dl {
+    margin: 0;
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr);
+    gap: 6px 10px;
+    font: 400 12.5px/18px var(--p-ui);
+  }
+  dt {
+    color: var(--p-text-3);
+  }
+  dd {
+    margin: 0;
+    color: var(--p-text);
+  }
+  .path {
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .review {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .review p {
+    margin: 0;
+    font: 400 12.5px/18px var(--p-ui);
+    color: var(--p-text-2);
+  }
+  .review .dim {
+    color: var(--p-text-3);
+  }
+  .acts {
+    display: flex;
+    gap: 6px;
+  }
+  .keys {
+    margin: auto 0 0;
+    font: 400 12px/16px var(--p-ui);
+    color: var(--p-text-3);
+  }
+  @media (max-width: 760px) {
+    .frame {
+      flex-direction: column;
+    }
+    .side {
+      width: auto;
+      border-left: 0;
+      border-top: 1px solid var(--p-line-soft);
+      max-height: 40%;
+    }
+  }
+</style>

@@ -1,0 +1,512 @@
+/* The panel area's look (design spec 2 and 4): its names for the app's
+   tokens (styles/tokens.css, which switch with the theme and palette;
+   the design's dark values stand in when a token is missing), and the
+   recipes its views share (buttons, chips, keycaps, section heads, tabs,
+   cards). Everything is under .kdp, the class of each top element. */
+
+.kdp {
+  --p-chrome: var(--chrome, #070d1a);
+  --p-bg: var(--bg, #0b1324);
+  --p-s1: var(--surface-1, #0f1a30);
+  --p-s2: var(--surface-2, #13203a);
+  --p-s3: var(--surface-3, #1a2a4a);
+  --p-s3-hover: var(--surface-3-hover, #213458);
+  --p-sel: var(--selection, #16274a);
+  --p-info-bg: var(--info-bg, #13265a);
+  --p-warn-bg: var(--warn-bg, #3a2a0e);
+  --p-ok-bg: var(--ok-bg, #0f3a28);
+  --p-bad-bg: var(--diff-remove, #3a1418);
+  --p-ultra-bg: var(--ultra-bg, #1a1438);
+  --p-code-bg: var(--code-bg, #16223f);
+  --p-code-box: var(--code-box, #0e1729);
+  --p-line: var(--line, #2c3b5e);
+  --p-line-soft: var(--line-soft, #1c2944);
+  --p-line-strong: var(--line-strong, #53689a);
+  --p-track: var(--track, #26324f);
+  --p-text: var(--text, #e3e8f2);
+  --p-text-2: var(--text-2, #a3b0ca);
+  --p-text-3: var(--text-3, #8b9ab8);
+  --p-accent: var(--accent-text, #7fa5ff);
+  --p-light: var(--light, #bfd2ff);
+  --p-cyan: var(--cyan, #5ed3e0);
+  --p-cyan-text: var(--cyan-text, #5ed3e0);
+  --p-cyan-hover: var(--cyan-hover, #8be3ec);
+  --p-on-cyan: var(--on-cyan, #04262a);
+  --p-ok: var(--ok-text, #34c77b);
+  --p-bad: var(--bad, #ff6b5e);
+  --p-bad-line: var(--bad-line, #6b1f26);
+  --p-warn: var(--warn-text, #f5b547);
+  --p-purple: var(--purple, #b48cff);
+  --p-orange: var(--orange-text, #f08a5d);
+  --p-diff-add: var(--diff-add, #0e2e22);
+  --p-diff-remove: var(--diff-remove, #3a1418);
+  --p-diff-add-word: var(--diff-add-word, #16563b);
+  --p-diff-remove-word: var(--diff-remove-word, #6b1f26);
+  --p-danger-fill: var(--danger-fill, #402c3a);
+  --p-danger-line: var(--danger-line, #7e5046);
+  --p-danger-text: var(--danger-text, #ebab91);
+  --p-reserve: var(--reserve, #441b1c);
+  --p-scrim: var(--scrim, rgba(3, 7, 16, 0.62));
+  --p-on-fill: var(--on-fill, #1a0a0b);
+  --p-shadow-pop: var(--shadow-pop, 0 16px 40px rgba(2, 6, 16, 0.55), 0 2px 6px rgba(2, 6, 16, 0.4));
+  --p-shadow-dialog: var(--shadow-dialog, 0 24px 64px rgba(2, 6, 16, 0.6));
+  --p-shadow-toast: var(--shadow-toast, 0 12px 32px rgba(2, 6, 16, 0.5));
+  --p-ui: var(--font, Inter, "Segoe UI Variable Text", "Segoe UI", Cantarell, "Noto Sans", system-ui, sans-serif);
+  --p-mono: var(--mono, "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace);
+  --p-display: var(--display, "Space Grotesk", Inter, "Segoe UI Variable Display", Cantarell, sans-serif);
+  font-family: var(--p-ui);
+  color: var(--p-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+.kdp *,
+.kdp *::before,
+.kdp *::after {
+  box-sizing: border-box;
+}
+
+.kdp button,
+.kdp input,
+.kdp select,
+.kdp textarea {
+  font: inherit;
+  color: inherit;
+}
+
+.kdp button {
+  cursor: pointer;
+}
+
+.kdp :focus-visible {
+  outline: 2px solid var(--p-cyan);
+  outline-offset: 2px;
+}
+
+.kdp ::selection {
+  background: var(--p-sel);
+}
+
+/* Thin overlay scrollbars (design spec 2c). */
+.kdp .kdp-scroll {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.kdp .kdp-scroll:hover,
+.kdp .kdp-scroll:focus-within {
+  scrollbar-color: var(--p-line) transparent;
+}
+
+.kdp .kdp-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.kdp .kdp-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.kdp .kdp-mono {
+  font-family: var(--p-mono);
+}
+
+/* ---- section head (caption caps) */
+.kdp .kdp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+  min-width: 0;
+}
+.kdp .kdp-caps {
+  margin: 0;
+  font: 600 11px/16px var(--p-ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--p-text-3);
+  white-space: nowrap;
+}
+.kdp .kdp-head .kdp-meta {
+  margin-left: auto;
+}
+.kdp .kdp-meta {
+  font: 400 12px/16px var(--p-ui);
+  color: var(--p-text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---- buttons */
+.kdp .kdp-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--p-line);
+  background: var(--p-s3);
+  color: var(--p-text);
+  font: 500 13px/1 var(--p-ui);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  text-decoration: none;
+  flex: none;
+}
+.kdp .kdp-btn:hover {
+  background: var(--p-s3-hover);
+}
+.kdp .kdp-btn.primary {
+  border: 0;
+  padding: 0 14px;
+  background: var(--p-cyan);
+  color: var(--p-on-cyan);
+  font-weight: 600;
+}
+.kdp .kdp-btn.primary:hover {
+  background: var(--p-cyan-hover);
+}
+.kdp .kdp-btn.ghost {
+  border: 0;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--p-text-2);
+}
+.kdp .kdp-btn.ghost:hover {
+  background: var(--p-s3);
+  color: var(--p-text);
+}
+.kdp .kdp-btn.link {
+  border: 0;
+  padding: 0 8px;
+  background: transparent;
+  color: var(--p-cyan-text);
+}
+.kdp .kdp-btn.link:hover {
+  background: var(--p-s3);
+}
+.kdp .kdp-btn.danger {
+  background: transparent;
+  border-color: var(--p-bad-line);
+  color: var(--p-bad);
+}
+.kdp .kdp-btn.danger:hover {
+  background: var(--p-bad-bg);
+}
+.kdp .kdp-btn.danger-solid {
+  border: 0;
+  background: var(--p-bad);
+  color: var(--p-on-fill);
+  font-weight: 600;
+}
+.kdp .kdp-btn.small {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.kdp .kdp-btn.icon {
+  width: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--p-text-2);
+}
+.kdp .kdp-btn.icon.small {
+  width: 28px;
+}
+.kdp .kdp-btn.icon:hover {
+  background: var(--p-s3);
+  color: var(--p-text);
+}
+.kdp .kdp-btn:disabled,
+.kdp .kdp-btn[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+  pointer-events: none;
+}
+
+/* ---- keycap */
+.kdp kbd,
+.kdp .kdp-kbd {
+  font: 500 11px/18px var(--p-mono);
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--p-line);
+  background: var(--p-s1);
+  color: var(--p-text-3);
+  white-space: nowrap;
+  display: inline-block;
+}
+
+/* ---- chips */
+.kdp .kdp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font: 600 11px/20px var(--p-ui);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  background: var(--p-s3);
+  color: var(--p-text-2);
+  flex: none;
+}
+.kdp .kdp-chip.ok {
+  background: var(--p-ok-bg);
+  color: var(--p-ok);
+}
+.kdp .kdp-chip.info {
+  background: var(--p-info-bg);
+  color: var(--p-light);
+}
+.kdp .kdp-chip.warn {
+  background: var(--p-warn-bg);
+  color: var(--p-warn);
+}
+.kdp .kdp-chip.bad {
+  background: var(--p-bad-bg);
+  color: var(--p-bad);
+}
+.kdp .kdp-chip.role {
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font: 500 12px/18px var(--p-ui);
+  letter-spacing: 0;
+  background: var(--p-ultra-bg);
+  color: var(--p-purple);
+}
+.kdp .kdp-chip.danger {
+  background: var(--p-danger-fill);
+  border: 1px solid var(--p-danger-line);
+  color: var(--p-danger-text);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+/* ---- inline code chip */
+.kdp .kdp-code {
+  font: 400 12.5px/1.4 var(--p-mono);
+  color: var(--p-cyan-text);
+  background: var(--p-code-bg);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+/* ---- segmented control */
+.kdp .kdp-seg {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--p-bg);
+  border: 1px solid var(--p-line);
+  flex: none;
+}
+.kdp .kdp-seg > button {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--p-text-2);
+  font: 500 12px/1 var(--p-ui);
+  white-space: nowrap;
+}
+.kdp .kdp-seg > button[aria-checked="true"],
+.kdp .kdp-seg > button[aria-pressed="true"] {
+  background: var(--p-s3);
+  color: var(--p-text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+/* ---- underline tabs (Changes scopes) */
+.kdp .kdp-tab {
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--p-text-2);
+  font: 500 13px/1 var(--p-ui);
+  box-shadow: inset 0 -2px 0 transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.kdp .kdp-tab[aria-selected="true"] {
+  color: var(--p-text);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--p-cyan);
+}
+.kdp .kdp-tab:hover {
+  color: var(--p-text);
+}
+
+/* ---- card */
+.kdp .kdp-card {
+  background: var(--p-s2);
+  border: 1px solid var(--p-line-soft);
+  border-radius: 10px;
+}
+
+/* ---- progress bar */
+.kdp .kdp-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--p-track);
+  overflow: hidden;
+}
+.kdp .kdp-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--p-ok);
+  transform-origin: left;
+  transition: transform 300ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* ---- notice line */
+.kdp .kdp-note {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font: 400 13px/20px var(--p-ui);
+}
+.kdp .kdp-note.warn {
+  background: var(--p-warn-bg);
+  color: var(--p-text);
+}
+.kdp .kdp-note.warn > .kdp-icon {
+  color: var(--p-warn);
+  margin-top: 2px;
+}
+.kdp .kdp-note.error {
+  background: var(--p-bad-bg);
+}
+.kdp .kdp-note.error > .kdp-icon {
+  color: var(--p-bad);
+  margin-top: 2px;
+}
+
+/* ---- the list-row selection pill */
+.kdp .kdp-pill {
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: 2px;
+  background: var(--p-cyan);
+}
+
+/* ---- motion (design spec 9): only transform and opacity, only while
+   something works or right after the user acts. */
+@keyframes kdp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes kdp-unfold {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes kdp-pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes kdp-dialog {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes kdp-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes kdp-toast {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.kdp .kdp-spin {
+  animation: kdp-spin 800ms linear infinite;
+  transform-origin: 50% 50%;
+}
+.kdp .kdp-unfold {
+  animation: kdp-unfold 160ms ease-out both;
+}
+.kdp .kdp-pop {
+  animation: kdp-pop 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.kdp .kdp-dialog-in {
+  animation: kdp-dialog 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.kdp .kdp-fade {
+  animation: kdp-fade 120ms ease-out both;
+}
+.kdp .kdp-toast-in {
+  animation: kdp-toast 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+/* Hidden or minimised: nothing turns. */
+.kdp.kdp-paused *,
+.kdp.kdp-paused {
+  animation-play-state: paused !important;
+}
+:root[data-motion="reduced"] .kdp .kdp-unfold,
+:root[data-motion="reduced"] .kdp .kdp-pop,
+:root[data-motion="reduced"] .kdp .kdp-dialog-in,
+:root[data-motion="reduced"] .kdp .kdp-toast-in {
+  animation-name: kdp-fade;
+}
+:root[data-motion="off"] .kdp * {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .kdp .kdp-unfold,
+  .kdp .kdp-pop,
+  .kdp .kdp-dialog-in,
+  .kdp .kdp-toast-in {
+    animation-name: kdp-fade;
+  }
+  .kdp .kdp-bar > span {
+    transition: none;
+  }
+}
