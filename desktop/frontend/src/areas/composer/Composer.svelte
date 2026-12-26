@@ -7,7 +7,7 @@
   // the hint row. Options, Attach, Context and the history list are
   // popovers (the Popover API, anchored to the composer) whose content
   // loads when first opened. Every action is a command on the session.
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import type { AttachFile, CommandAckEvent, FileRefLike, Mode } from "../../lib/contract";
   import type { Session } from "../../lib/session/store.svelte";
   import Icon from "../../lib/ui/Icon.svelte";
@@ -225,7 +225,7 @@
   }
   $effect(() => {
     void session.id;
-    if (!docked) takeBackHeld();
+    if (!docked) untrack(takeBackHeld);
   });
   $effect(() => {
     const onappend = (e: Event) => {
@@ -235,7 +235,6 @@
     return () => window.removeEventListener("kd:composer-append", onappend);
   });
 
-
   // ---- Bypass: the toast once it turns on
 
   let bypassToast = $state(0);
@@ -243,9 +242,11 @@
   $effect(() => {
     const m = mode;
     if (lastMode && lastMode !== "bypass" && m === "bypass") {
-      bypassToast += 1;
-      const n = bypassToast;
-      setTimeout(() => n === bypassToast && (bypassToast = -n), 4900);
+      untrack(() => {
+        const n = Math.abs(bypassToast) + 1;
+        bypassToast = n;
+        setTimeout(() => n === bypassToast && (bypassToast = -n), 4900);
+      });
     }
     lastMode = m;
   });
@@ -283,11 +284,13 @@
       if (!text) return;
       const cmd = findCommand(commandList, draft.mode === "goal" ? "goal" : "btw");
       if (!cmd) return note(draft.mode === "goal" ? "This session has no goals." : "This session cannot take a side question.");
-      const back = { text: draft.text, tray: [] };
+      const mentions = tray.filter((x) => x.kind === "mention");
+      const back = { text: draft.text, tray: mentions };
       draft.text = "";
+      draft.tray = tray.filter((x) => x.kind !== "mention");
       draft.mode = "message";
       remember(text);
-      const ack = await runCommand(session, cmd, withMentions(text, tray.filter((x) => x.kind === "mention")));
+      const ack = await runCommand(session, cmd, withMentions(text, mentions));
       if (ack?.status === "refused") put(back);
       return;
     }
@@ -326,8 +329,19 @@
     return deliver(withMentions(text, tray), tray, how);
   }
 
+  /** Sends a message with the tray items given (a shell command takes none:
+   * the tray stays for the next message). */
   async function deliver(text: string, tray: TrayItem[], how: "now" | "after" | "side") {
-    const back = { text: draft.text, tray: draft.tray };
+    const back = { text: draft.text, tray };
+    const shell = draft.mode === "shell";
+    const keep = draft.keep;
+    const undo = () => {
+      put(back);
+      if (shell) {
+        draft.mode = "shell";
+        draft.keep = keep;
+      }
+    };
     const attachments: FileRefLike[] = [];
     const pastes: FileRefLike[] = [];
     const files: Record<string, string> = {};
@@ -337,9 +351,13 @@
       if (it.file.ref.blob && it.file.path) files[it.file.ref.blob] = it.file.path;
     }
     draft.text = "";
-    draft.tray = [];
+    draft.tray = draft.tray.filter((x) => !tray.includes(x));
     draft.walk = -1;
     draft.sending = true;
+    if (shell) {
+      draft.mode = "message";
+      draft.keep = false;
+    }
     remember(text);
     let ack: CommandAckEvent;
     try {
@@ -355,19 +373,19 @@
       );
     } catch (e) {
       draft.sending = false;
-      put(back);
+      undo();
       return note(String((e as Error).message ?? e), "error");
     }
     draft.sending = false;
-    for (const it of tray) if (it.kind === "picture" && it.url) URL.revokeObjectURL(it.url);
     if (ack.status === "refused") {
-      put(back);
+      undo();
       if (ack.what === "no_model") {
         note("No model is chosen. Pick one in Options.");
         show("options", "model");
       } else note(ack.message || "There is nothing to send.");
       return;
     }
+    for (const it of tray) if (it.kind === "picture" && it.url) URL.revokeObjectURL(it.url);
     const refused = ack.files?.filter((f) => f.status === "refused");
     if (refused?.length) note(refused.map((f) => f.message || "A file was not attached.").join(" "));
   }
@@ -481,7 +499,8 @@
         const b64 = bytesBase64(new Uint8Array(await f.arrayBuffer()));
         const mime = f.type || "application/octet-stream";
         const got = await host.backend.attachData(f.name || "picture.png", mime, b64);
-        addFile(got, isPicture(mime) ? URL.createObjectURL(f) : undefined);
+        // the window serves its thumbnail (preview); else the page's own copy
+        addFile(got, isPicture(mime) && !got.preview ? URL.createObjectURL(f) : undefined);
       } catch (e) {
         note(String((e as Error).message ?? e), "error");
       }
@@ -979,7 +998,11 @@
           {#if draft.tray.length}
             <Tray
               items={draft.tray}
-              onremove={(id) => draft.remove(id)}
+              onremove={(id) => {
+                const it = draft.tray.find((x) => x.id === id);
+                if (it?.kind === "picture" && it.url) URL.revokeObjectURL(it.url);
+                draft.remove(id);
+              }}
               onrange={(id, r) => {
                 const it = draft.tray.find((x) => x.id === id);
                 if (it && it.kind === "mention") it.range = r || undefined;
