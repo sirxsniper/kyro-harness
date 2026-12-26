@@ -34,15 +34,15 @@
 
   const pill = $derived(mode === "bypass" ? "BYPASS" : mode === "auto" ? "AUTO" : "ASK");
   const label = $derived(
-    `Options for this session: ${pill.toLowerCase()} mode, ${state === "connecting" ? "connecting" : model ? model + ", reasoning " + (effort ?? "default") : "no model chosen"}`,
+    `Options for this session: ${pill.toLowerCase()} mode, ${state === "connecting" || state === "starting" ? state : model ? model + ", reasoning " + (effort ?? "default") : "no model chosen"}`,
   );
 </script>
 
 <button type="button" class={["opt", { open }]} popovertarget={target} aria-haspopup="dialog" aria-expanded={open} aria-label={label} title="Options (Ctrl .)">
   <Icon name="options" size={16} />
   <span class={["pill", mode]}>{pill}{#key pulse}{#if pulse > 0}<span class="flash kd-pulse" aria-hidden="true"></span>{/if}{/key}</span>
-  {#if state === "connecting"}
-    <span class="dim">Connecting…</span>
+  {#if state === "connecting" || state === "starting"}
+    <span class="dim">{state === "starting" ? "Starting…" : "Connecting…"}</span>
   {:else if !model || state === "no_model"}
     <span class="warn">No model chosen</span>
   {:else}

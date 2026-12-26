@@ -251,6 +251,17 @@
     lastMode = m;
   });
 
+  // each call that ran unasked pulses the BYPASS pill once (the status
+  // chips count them: "7 unasked")
+  const unasked = $derived(Number(/(\d+)\s+unasked/i.exec((status?.chips ?? []).map((c) => c.text).join(" "))?.[1] ?? 0));
+  let pulse = $state(0);
+  let lastUnasked = 0;
+  $effect(() => {
+    const n = unasked;
+    if (n > lastUnasked && mode === "bypass") untrack(() => (pulse += 1));
+    lastUnasked = n;
+  });
+
   // ---- sending
 
   function note(text: string, level: "info" | "warn" | "error" = "warn") {
@@ -270,7 +281,7 @@
   }
 
   async function send(how: "now" | "after" | "side" = "now") {
-    if (ended || draft.sending) return;
+    if (ended) return;
     const text = draft.text.trim();
     const tray = draft.tray;
     draft.note = undefined;
@@ -1080,8 +1091,8 @@
               goal={goalActive}
               planFirst={draft.planFirst}
               host={status?.host}
-              state={status?.state}
-              pulse={0} />
+              state={status?.state ?? "starting"}
+              {pulse} />
             {#if ultra}
               <button
                 type="button"
