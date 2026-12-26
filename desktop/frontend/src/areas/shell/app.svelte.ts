@@ -177,6 +177,11 @@ export class App {
     const route = new URLSearchParams(location.search);
     const routed = route.get("view") === "work" ? route.get("session") : null;
     if (routed && this.sessions.get(routed)) {
+      // this window starts after the session did: its transcript comes as a snapshot
+      void this.sessions
+        .get(routed)!
+        .send({ type: "desktop.resync" })
+        .catch(() => {});
       this.show(routed);
       this.openView("work");
     } else if (boot.open?.session) this.show(boot.open.session);

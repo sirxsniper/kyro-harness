@@ -38,6 +38,19 @@ func (v *View) Close() {
 	}
 }
 
+// Resync starts the viewer again from a snapshot of the transcript and the
+// whole state, at its next Take (Kyro Desktop: another window opened on a
+// session that runs already).
+func (v *View) Resync() {
+	m := v.m
+	m.mu.Lock()
+	if v.q.snapshot == "" {
+		v.q.snapshot = "resync"
+	}
+	m.mu.Unlock()
+	v.q.signal()
+}
+
 // Notify is signalled when something was queued for the viewer since it
 // last took (one signal for any number of changes).
 func (v *View) Notify() <-chan struct{} { return v.q.notify }

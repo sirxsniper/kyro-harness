@@ -654,6 +654,8 @@ export type DesktopCommand =
   | { type: "desktop.context"; id: string }
   /** A background job's log (name: its item, "job4"): its last 5,000 lines. */
   | { type: "desktop.job_log"; id: string; name: string }
+  /** The transcript and state again, as a snapshot (a window opened on a running session). */
+  | { type: "desktop.resync"; id: string }
   /** The desktop part now (as the state carries it). */
   | { type: "desktop.state"; id: string }
   /** What the session loaded: MCP servers, skills, hooks, guides, plugins, commands, agents, memory notes, code intelligence. */
