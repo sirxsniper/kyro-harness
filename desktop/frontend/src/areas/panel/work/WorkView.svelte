@@ -225,8 +225,10 @@
                   <span class="name">Task list</span>
                   <span class="t kdp-num">{done}/{work.todos.length}</span>
                 </span>
+                <!-- the 10-cell progress (design spec 8a), filled as far as the list is done -->
+                {const filled = $derived(work.todos.length ? Math.round((done / work.todos.length) * 10) : 0)}
                 <span class="l2 cells" role="img" aria-label={`${done} of ${work.todos.length} done`}>
-                  {#each work.todos as t, i (i)}<span class={["cell", t.status]}></span>{/each}
+                  {#each { length: 10 } as _, i (i)}<span class={["cell", i < filled ? "completed" : "pending"]}></span>{/each}
                 </span>
               {:else if r.kind === "agent"}
                 {const a = $derived(work.agents.find((x) => x.id === r.id)!)}
