@@ -352,7 +352,12 @@ payload in a test root (registry under `HKCU\Software\KyroDesktopTest`,
 removed after); the E2E specs in `specs/packages` (with
 `-PackageDir desktop\bin\packages`) run the real installer silently with
 `KD_SETUP_TEST_ROOT`, start the installed app and the portable app on the
-fake server, and uninstall. Nothing is ever installed for real by a test.
+fake server, and uninstall. With `-PreviousSetup` (the last release's
+installer, `KD_PREVIOUS_SETUP`) the spec also installs that release with a
+desktop shortcut, runs it, installs this one over it silently as the
+updater does, and checks that the shortcut stays and points at the app, the
+uninstall entry and the window say the new version, and the uninstaller
+removes it all. Nothing is ever installed for real by a test.
 
 ## Known issues the tests found
 
