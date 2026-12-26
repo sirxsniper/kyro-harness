@@ -79,9 +79,11 @@
       </ol>
     {:else if !running}
       <p class="dim">No steps.</p>
-    {/if}
-    {#if running}
-      <p class="now"><Icon name="spinner" size={14} spin /><em>{bench.doing || "starting"}</em></p>
+    {:else if bench.doing}
+      <!-- what it does now is said once, under the title -->
+      <p class="dim">No steps yet.</p>
+    {:else}
+      <p class="now"><Icon name="spinner" size={14} spin /><em>starting</em></p>
     {/if}
   </section>
 
