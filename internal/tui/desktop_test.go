@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/config"
@@ -173,6 +174,7 @@ func TestDesktopCommandsAreTheWindowsAlone(t *testing.T) {
 func TestDesktopKeepsPictures(t *testing.T) {
 	m, v := deskModel(t)
 	m.rcEvent(agent.Event{Kind: agent.EvToolStart, Tool: "screenshot", CallID: "c1", Summary: "the page"})
+	m.a.State().AddPicture(tools.Pic{Place: "/index.html", W: 1280, H: 800, At: time.Now()}) // as the tool does
 	m.rcEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "screenshot", CallID: "c1", Link: "shots/home.png",
 		Images: []tools.Image{{MIME: "image/png", Data: []byte("\x89PNG fake"), Note: "the home page"}}})
 	m.rcState(false)
@@ -180,5 +182,8 @@ func TestDesktopKeepsPictures(t *testing.T) {
 	pics, _ := p["pictures"].([]any)
 	if len(pics) != 1 || pics[0].(map[string]any)["path"] != "shots/home.png" || len(pics[0].(map[string]any)["sha"].(string)) != 64 {
 		t.Fatalf("pictures = %v", p["pictures"])
+	}
+	if pic := pics[0].(map[string]any); pic["number"] != float64(1) || pic["place"] != "/index.html" || pic["size"] != "1280×800" || pic["reviewed"] != true { // none was owed: it counts as it is
+		t.Fatalf("the picture's standing = %v", pic)
 	}
 }

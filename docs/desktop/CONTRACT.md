@@ -285,7 +285,9 @@ them (a console page's are refused). A refusal is `status: refused`,
 `git` {branch, dirty (-1 not known yet)} (read while the window shows the
 session, after each turn and as tools change files) · `changed` [{path,
 added, removed, binary}] (every file this conversation changed, newest
-first) · `pictures` [{path, sha, turn, tool, note, at}] (`/kd/blob/<sha>`;
+first) · `pictures` [{path, sha, turn, tool, note, at, and for a picture of
+the work: number (#N as the model is told it), place, size, reviewed,
+no_proof}] (`/kd/blob/<sha>`;
 "sha", not "blob", as a field named blob is a file reference) · `goal`
 {text, status, turns, auto, why, criteria[{text, proves, last pass/fail,
 met, when}]} · `title` {state idle/working/needs_you/done, phase} (the

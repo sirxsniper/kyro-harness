@@ -31,6 +31,9 @@ type deskPic struct {
 	Tool string `json:"tool"`
 	Note string `json:"note,omitempty"` // what it shows, as the tool said
 	At   int64  `json:"at"`             // Unix ms
+	// N is its number in the session as the model is told it (#3), when
+	// it is a picture Kyro keeps for the proof of the work (0: none).
+	N int `json:"n,omitempty"`
 }
 
 // deskPicsMax is how many pictures the part lists (the newest).
@@ -42,8 +45,30 @@ func (m *model) deskPicture(e agent.Event, blobs []*remote.Blob) {
 		return
 	}
 	turn := len(m.a.Turns())
-	for _, b := range blobs {
-		m.desk.pics = append(m.desk.pics, deskPic{Path: e.Link, Blob: b.SHA(), Turn: turn, Tool: e.Tool, Note: b.Alt, At: time.Now().UnixMilli()})
+	// The pictures Kyro keeps for the proof of the work (the screenshot
+	// tool's) were added as the call ran: the newest ones not known yet
+	// are this call's, in order.
+	var kept []tools.Pic
+	if st := m.a.State(); st != nil {
+		known := map[int]bool{}
+		for _, p := range m.desk.pics {
+			known[p.N] = true
+		}
+		for _, p := range st.Pictures(time.Now().Add(-30 * time.Minute)) {
+			if !known[p.N] {
+				kept = append(kept, p)
+			}
+		}
+		if len(kept) > len(blobs) {
+			kept = kept[len(kept)-len(blobs):]
+		}
+	}
+	for i, b := range blobs {
+		dp := deskPic{Path: e.Link, Blob: b.SHA(), Turn: turn, Tool: e.Tool, Note: b.Alt, At: time.Now().UnixMilli()}
+		if i < len(kept) {
+			dp.N = kept[i].N
+		}
+		m.desk.pics = append(m.desk.pics, dp)
 	}
 	if over := len(m.desk.pics) - deskPicsMax; over > 0 {
 		m.desk.pics = append([]deskPic(nil), m.desk.pics[over:]...)
@@ -54,6 +79,14 @@ func (m *model) deskPicture(e agent.Event, blobs []*remote.Blob) {
 // (plain values: the mirror compares and sends maps).
 func (m *model) deskPics() []any {
 	out := make([]any, 0, len(m.desk.pics))
+	// How the work's pictures stand now: reviewed by the model (its
+	// seen:, wrong:, missing:), and whether one is no proof.
+	byN := map[int]tools.Pic{}
+	if st := m.a.State(); st != nil {
+		for _, p := range st.Pictures(time.Time{}) {
+			byN[p.N] = p
+		}
+	}
 	for i := len(m.desk.pics) - 1; i >= 0; i-- {
 		p := m.desk.pics[i]
 		row := map[string]any{"sha": p.Blob, "turn": p.Turn, "tool": p.Tool, "at": p.At} // "blob" is a file reference's own name
@@ -62,6 +95,13 @@ func (m *model) deskPics() []any {
 		}
 		if p.Note != "" {
 			row["note"] = p.Note
+		}
+		if k, ok := byN[p.N]; ok && p.N > 0 {
+			row["number"], row["place"], row["size"] = k.N, k.Place, fmt.Sprintf("%d×%d", k.W, k.H)
+			row["reviewed"] = k.Reviewed
+			if k.NoProof != "" {
+				row["no_proof"] = k.NoProof
+			}
 		}
 		out = append(out, row)
 	}

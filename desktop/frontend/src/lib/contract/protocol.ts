@@ -559,6 +559,15 @@ export interface DesktopPicture {
   note?: string;
   /** Unix ms. */
   at: number;
+  /** For a picture Kyro keeps as proof of the work (the screenshot tool's):
+   * its number as the model is told it (#3), what it is of, its size, whether
+   * the model reviewed it (seen:, wrong:, missing: in its reply), and why it
+   * is no proof (covered, cut, …) when it is not. */
+  number?: number;
+  place?: string;
+  size?: string;
+  reviewed?: boolean;
+  no_proof?: string;
 }
 
 // ---------------------------------------------------------------- commands
