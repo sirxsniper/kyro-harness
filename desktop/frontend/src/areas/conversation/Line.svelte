@@ -90,7 +90,12 @@
     if (!at || !into) return "";
     const before = kTok(at[1]);
     const after = kTok(into[1]) + (kept ? kTok(kept[1]) : 0);
-    return isFinite(before) && isFinite(after) ? `${tokens(before)} → ${tokens(after)} tokens` : "";
+    if (isFinite(before) && isFinite(after) && after < before) return `${tokens(before)} → ${tokens(after)} tokens`;
+    // A short conversation can come out no smaller (the summary's head
+    // names the files it touched): "6.7k → 7.6k" would read as compaction
+    // growing it, so the line says what was summarised instead.
+    const what = /: (.+?) summarised into ([\d.]+[kM]?) tokens/.exec(t);
+    return what ? `${what[1]} into ${what[2]} tokens` : "";
   });
 
   // The bench's result card (the engine's box, read back into its parts);
