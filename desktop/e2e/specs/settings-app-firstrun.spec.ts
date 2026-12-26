@@ -4,7 +4,8 @@
 // model and how much to ask); the Kyro console's device sign-in against a
 // fake console (the code shown, confirmed, the console's model used); the
 // import from a fake Kyro Code folder, and "Not now". Each path ends with
-// what the engine saved and the session it opened.
+// what the engine saved and the session it opened. The welcome's line on
+// the app's update check, where the app checks.
 
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -13,7 +14,7 @@ import type { Page } from "@playwright/test";
 import { test, expect, type App } from "../lib/fixtures.ts";
 import { FakeModel } from "../lib/fake.ts";
 import { until } from "../lib/env.ts";
-import { FakeConsole, shot, waitPrefs, waitSettings } from "./settings-lib.ts";
+import { FakeConsole, releaseFeed, shot, waitPrefs, waitSettings } from "./settings-lib.ts";
 
 /** One answer to a wizard page whose title matches: a choice (then Continue), a field's text, or a function. */
 interface Step {
@@ -233,6 +234,35 @@ function digest(dir: string): Record<string, string> {
   walk(dir);
   return out;
 }
+
+test("first run: the welcome says the app asks GitHub for a newer version, and how to turn that off", async ({ launch }) => {
+  const feed = await releaseFeed("0.1.0"); // stands for GitHub; nothing is asked before the first minute
+  const first = { noServer: true, folder: false, trust: false, waitReady: false } as const;
+  try {
+    // An app that checks: the line, and the way to turn it off.
+    const app = await launch({ ...first, env: { KYRO_DESKTOP_UPDATE_FEED: feed.url } });
+    await app.waitForText("Welcome to Kyro Desktop.");
+    const line = app.page.locator("[data-testid=firstrun-updates]");
+    await expect(line).toContainText("asks GitHub for a newer version every two hours");
+    await expect(line).toContainText("Settings › Updates and about › Off");
+    await shot(app, "firstrun-welcome-updates");
+    await app.quit();
+
+    // Turned off in the installer (prefs.updates off): it asks only when told to.
+    const off = await launch({ ...first, env: { KYRO_DESKTOP_UPDATE_FEED: feed.url }, prefs: { updates: "off" } });
+    await off.waitForText("Welcome to Kyro Desktop.");
+    await expect(off.page.locator("[data-testid=firstrun-updates]")).toContainText("only when you press Check now in Settings › Updates and about");
+    await off.quit();
+
+    // A build that never checks (a throwaway home without a feed): no line.
+    const never = await launch(first);
+    await never.waitForText("Welcome to Kyro Desktop.");
+    await never.page.waitForTimeout(1000);
+    await expect(never.page.locator("[data-testid=firstrun-updates]")).toHaveCount(0);
+  } finally {
+    await feed.stop();
+  }
+});
 
 test("first run: the import from a fake Kyro Code folder, and Not now", async ({ launch }) => {
   const kyroCode = {

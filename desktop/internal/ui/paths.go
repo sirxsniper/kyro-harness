@@ -26,7 +26,7 @@ type Paths struct {
 	WebView  string // WebView2's data (machine-local)
 	CoreExe  string // the session core's program file
 	Isolated bool   // Home came from $KYRO_DESKTOP_HOME
-	Portable bool   // a "portable" file beside the app: Home is "Kyro Desktop Data" there
+	Portable bool   // the portable app (its build, or a "portable" file beside it): Home is "Kyro Desktop Data" there, unless Isolated
 	// Env is the environment as the app started, before the window's
 	// library changed it (it blanks WebView2's variables): the sessions
 	// get this one, as a terminal would give it.
@@ -47,12 +47,16 @@ func NewPaths() Paths {
 		exeDir = filepath.Dir(exe)
 	}
 	portable := false
-	if !isolated && exeDir != "" {
+	if exeDir != "" {
 		if _, err := os.Stat(filepath.Join(exeDir, "portable")); err == nil || ForcePortable {
 			// Portable: everything beside the app, nothing in the user's
 			// folders (the sessions get the same home through the variable).
+			// A throwaway home (a test's) stays where it is, and the app is
+			// still the portable one: it never updates itself.
 			portable = true
-			os.Setenv("KYRO_DESKTOP_HOME", filepath.Join(exeDir, PortableData))
+			if !isolated {
+				os.Setenv("KYRO_DESKTOP_HOME", filepath.Join(exeDir, PortableData))
+			}
 		}
 	}
 	home, _ := product.Home()

@@ -164,7 +164,7 @@ export const searchIndex: { label: string; section: string; words: string }[] = 
   ["Notifications", "alerts", "notifications windows background"],
   ["Taskbar progress", "alerts", "taskbar progress button flash"],
   ["Keyboard shortcuts", "keyboard", "keys shortcuts keybindings"],
-  ["Updates", "updates", "update version release install automatically tell me"],
+  ["Updates", "updates", "update version release install check github off automatic on their own tell me privacy"],
   ["Install a version", "updates", "install version older newer release"],
   ["Go back to the previous version", "updates", "previous version back rollback downgrade"],
   ["Check this setup", "updates", "doctor check setup report"],

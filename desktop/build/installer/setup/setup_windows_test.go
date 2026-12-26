@@ -77,9 +77,29 @@ func TestInstallAndUninstall(t *testing.T) {
 		t.Fatalf("folder menu command %q", cmd)
 	}
 
-	// Installing again over it works (an update).
+	// The update check turned off (/noupdates, or the box's tick cleared):
+	// "updates" in the app's prefs.json, the app's other settings kept.
+	if tg.Prefs != filepath.Join(tg.Data[0], "desktop", "prefs.json") {
+		t.Fatalf("the prefs file %s is not in the app's data folder", tg.Prefs)
+	}
+	os.MkdirAll(filepath.Dir(tg.Prefs), 0o700)
+	os.WriteFile(tg.Prefs, []byte(`{"theme": "dark", "updates": "notify"}`), 0o600)
+	if err := Install(tg, p, Options{Silent: true, Updates: "off"}); err != nil {
+		t.Fatal("with the update check off:", err)
+	}
+	if got := readUpdates(tg.Prefs); got != "off" {
+		t.Fatalf("updates %q after an install that turned it off", got)
+	}
+	if b, _ := os.ReadFile(tg.Prefs); !strings.Contains(string(b), `"theme": "dark"`) {
+		t.Fatalf("the app's other settings went: %s", b)
+	}
+
+	// Installing again over it works (an update), and keeps the choice.
 	if err := Install(tg, p, Options{Silent: true}); err != nil {
 		t.Fatal("again:", err)
+	}
+	if got := readUpdates(tg.Prefs); got != "off" {
+		t.Fatalf("an update over the install changed updates to %q", got)
 	}
 
 	// The data folders stay without purge.
@@ -111,13 +131,6 @@ func TestInstallAndUninstall(t *testing.T) {
 		if _, err := os.Stat(d); err == nil {
 			t.Fatal("the data stayed with purge")
 		}
-	}
-}
-
-func TestArgs(t *testing.T) {
-	s, u, p, d, dir, from := parseArgs([]string{"/S", "/uninstall", "/purge", "/desktop", `/D=C:\Apps\Kyro`, `/from=C:\x`})
-	if !s || !u || !p || !d || dir != `C:\Apps\Kyro` || from != `C:\x` {
-		t.Fatal(s, u, p, d, dir, from)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,23 +22,23 @@ import (
 func pause(ms int) { time.Sleep(time.Duration(ms) * time.Millisecond) }
 
 func main() {
-	silent, uninst, purge, desktop, dir, from := parseArgs(os.Args[1:])
+	a := parseArgs(os.Args[1:])
 	t := realTarget()
 	if root := os.Getenv("KD_SETUP_TEST_ROOT"); root != "" {
 		t = TestTarget(root)
 	}
-	if dir != "" {
-		t.Dir = dir
+	if a.Dir != "" {
+		t.Dir = a.Dir
 	}
 	var err error
-	if uninst {
-		err = runUninstall(t, silent, purge, from)
+	if a.Uninstall {
+		err = runUninstall(t, a.Silent, a.Purge, a.From)
 	} else {
-		err = runInstall(t, Options{Silent: silent, Desktop: desktop})
+		err = runInstall(t, Options{Silent: a.Silent, Desktop: a.Desktop}, a.NoUpdates)
 	}
 	if err != nil {
 		logLine("error: " + err.Error())
-		if !silent {
+		if !a.Silent {
 			box(err.Error(), AppName+" Setup", windows.MB_OK|windows.MB_ICONERROR)
 		}
 		os.Exit(1)
@@ -54,6 +55,7 @@ func realTarget() Target {
 		StartMenu: filepath.Join(roaming, `Microsoft\Windows\Start Menu\Programs`),
 		Desktop:   filepath.Join(home, "Desktop"),
 		Data:      []string{filepath.Join(roaming, AppName), filepath.Join(local, AppName)},
+		Prefs:     filepath.Join(roaming, AppName, "desktop", "prefs.json"),
 	}
 }
 
@@ -65,6 +67,7 @@ func TestTarget(root string) Target {
 		Desktop:   filepath.Join(root, "Desktop"),
 		RegBase:   `Software\KyroDesktopTest\` + filepath.Base(root),
 		Data:      []string{filepath.Join(root, "Roaming", AppName), filepath.Join(root, "Local", AppName)},
+		Prefs:     filepath.Join(root, "Roaming", AppName, "desktop", "prefs.json"),
 		Test:      true,
 	}
 }
@@ -95,20 +98,26 @@ func (t Target) folderMenuKeys() []string {
 	return []string{t.classes() + `\Directory\shell\KyroDesktop`, t.classes() + `\Directory\Background\shell\KyroDesktop`}
 }
 
-func runInstall(t Target, o Options) error {
+func runInstall(t Target, o Options, noUpdates bool) error {
 	p, err := ReadPayload(payload())
 	if err != nil {
 		return err
 	}
+	// The update check stays as an earlier install left it, unless
+	// /noupdates or the first box turns it off.
+	was := readUpdates(t.Prefs)
+	check := was != "off" && !noUpdates
 	if !o.Silent {
-		msg := fmt.Sprintf("Install %s %s for %s?\n\nIt goes in %s and needs no administrator rights.", AppName, p.Version, os.Getenv("USERNAME"), t.Dir)
-		if box(msg, AppName+" Setup", windows.MB_OKCANCEL|windows.MB_ICONQUESTION) != idOK {
+		ok, on := firstBox(t, p, o, check)
+		if !ok {
 			return nil
 		}
+		check = on
 		if !o.Desktop && !exists(filepath.Join(t.Desktop, AppName+".lnk")) {
 			o.Desktop = box("Add a shortcut to "+AppName+" on your desktop?\n\nThe Start menu entry is added either way.", AppName+" Setup", windows.MB_YESNO|windows.MB_ICONQUESTION) == idYes
 		}
 	}
+	o.Updates = updatesChoice(check, was)
 	if err := Install(t, p, o); err != nil {
 		return err
 	}
@@ -187,6 +196,15 @@ func Install(t Target, p Payload, o Options) error {
 		}
 		c.SetStringValue("", `"`+exe+`" "`+arg+`"`)
 		c.Close()
+	}
+	// The update choice, after the files: a running app asked to quit
+	// above has ended once its program could be replaced, so it no longer
+	// writes its prefs over this.
+	if o.Updates != "" {
+		if err := writeUpdates(t.Prefs, o.Updates); err != nil {
+			return fmt.Errorf("%s is installed, but its update setting could not be saved (%v): change it in Settings › Updates and about", AppName, err)
+		}
+		logLine("updates: " + o.Updates)
 	}
 	return nil
 }
@@ -307,6 +325,10 @@ func shortcut(lnk, target, workDir string) error {
 	if err := os.MkdirAll(filepath.Dir(lnk), 0o755); err != nil {
 		return err
 	}
+	// The shell object lives in this thread's apartment: every call stays
+	// on the thread that joined it.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if err := ole.CoInitializeEx(0, ole.COINIT_APARTMENTTHREADED); err != nil {
 		if oe, ok := err.(*ole.OleError); !ok || (oe.Code() != 1 && oe.Code() != 0) { // S_FALSE: already
 			return err

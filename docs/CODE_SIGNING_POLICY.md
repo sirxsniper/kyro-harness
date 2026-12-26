@@ -49,7 +49,7 @@ The team is one person with two GitHub accounts: @sirxsniper owns the repository
 
 ## What the installers change
 
-- **Kyro Desktop's installer** works for the current user only, with no administrator rights. It puts the app in `%LOCALAPPDATA%\Programs\Kyro Desktop`, adds a Start menu entry, a desktop shortcut if you say yes, "Open in Kyro Desktop" on folders in Explorer, the `kyro-desktop` entry for Win+R, and its uninstall entry in Settings › Apps, all under `HKEY_CURRENT_USER`. Uninstalling removes all of these, and asks before it deletes your sessions and settings.
+- **Kyro Desktop's installer** works for the current user only, with no administrator rights. It puts the app in `%LOCALAPPDATA%\Programs\Kyro Desktop`, adds a Start menu entry, a desktop shortcut if you say yes, "Open in Kyro Desktop" on folders in Explorer, the `kyro-desktop` entry for Win+R, and its uninstall entry in Settings › Apps, all under `HKEY_CURRENT_USER`. Its first box lists these changes before it makes any, says that the app checks GitHub for a newer version every two hours, links the [privacy policy](PRIVACY.md), and has a **Check for updates** tick to turn that check off (`/noupdates` does the same for a silent install). Uninstalling removes all of these, and asks before it deletes your sessions and settings.
 - **Kyro Code's install script** puts `kyro` in `~/.kyro/bin` and adds that folder to your `PATH`: on Windows your user `PATH`, on macOS and Linux a line in your shell's start file (and a link in a folder already on your `PATH`, when there is one you can write to). It prints each change as it makes it. `kyro uninstall` removes them.
 
 ## Privacy
