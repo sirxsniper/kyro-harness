@@ -515,8 +515,6 @@
     min-width: 0;
     overflow: auto;
     padding: 32px clamp(16px, 4vw, 40px) 48px;
-    scrollbar-width: thin;
-    scrollbar-color: var(--k-line) transparent;
   }
   .page {
     max-width: 760px;

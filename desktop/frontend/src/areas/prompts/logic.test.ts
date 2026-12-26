@@ -269,5 +269,11 @@ describe("lines", () => {
     expect(noticeLook("warn")).toEqual({ quiet: false, icon: "warn", tone: "warn" });
     expect(noticeLook("info", "bypass").quiet).toBe(true);
     expect(noticeLook("info", "goal").tone).toBe("goal");
+    // a setting changed is a quiet line, like "· Bypass on"
+    expect(noticeLook("ok", "", "Auto: free hand in the project; asks before deleting.").quiet).toBe(true);
+    expect(noticeLook("ok", "", "Reasoning effort: high.").quiet).toBe(true);
+    expect(noticeLook("ok", "", "Review plans before approval: on").quiet).toBe(true);
+    expect(noticeLook("warn", "", "Subagents: none now.").quiet).toBe(false);
+    expect(noticeLook("ok", "", "Restored 3 files").quiet).toBe(false);
   });
 });

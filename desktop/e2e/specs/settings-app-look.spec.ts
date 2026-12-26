@@ -145,12 +145,13 @@ test("keys: a shortcut changed by pressing it works at once, a clash is named, R
   await waitPrefs(app, (p) => p.keys?.palette === "Ctrl+Shift+K");
   await expect(palette).toContainText("was Ctrl K");
   await expect(sec.locator(".meta").first()).toContainText("1 changed");
-  await expect(page.getByRole("button", { name: "Search or run a command" }).first()).toContainText("Ctrl Shift K");
   await shot(app, "keys-changed");
 
   // The new keys open the palette from the message box; the old ones no longer do.
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-testid=settings]")).toHaveCount(0);
+  // the title bar's search names them (Settings has no search field: design spec 8j)
+  await expect(page.getByRole("button", { name: "Search or run a command" }).first()).toContainText("Ctrl Shift K");
   await app.composer().click();
   await page.keyboard.press("Control+k");
   await page.waitForTimeout(400);

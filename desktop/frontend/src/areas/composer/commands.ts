@@ -164,7 +164,7 @@ export function mergeCommands(part: CommandInfo[] | undefined): Cmd[] {
     const group = groupOf(p);
     out.push({
       name: p.name,
-      description: p.description,
+      description: group === "Skills" ? skillLine(p) : p.description,
       group,
       icon: group === "Skills" ? "sparkle" : "command",
       aliases: p.aliases,
@@ -178,10 +178,34 @@ export function mergeCommands(part: CommandInfo[] | undefined): Cmd[] {
   return out;
 }
 
+// The skills Kyro comes with (ext/builtin), in the desktop's words (design
+// spec 8b: "/skill:create-skill Make a new skill (built in)"): the engine's
+// descriptions are written for the model ("Create or change one of the
+// user's own agents… Use when the user asks…").
+const builtinSkills: Record<string, string> = {
+  "create-skill": "Make a new skill",
+  "create-command": "Make a new command",
+  "create-agent": "Make a new agent",
+  "create-guide": "Make a new guide",
+  "create-plugin": "Make a new plugin",
+  git: "Commits, pushes and pull requests in your words",
+};
+
+/** A skill's line for the user: the desktop's words for a built-in one,
+ * else the first sentence of its description (the rest tells the model
+ * when to use it). */
+function skillLine(p: CommandInfo): string {
+  const name = p.name.replace(/^skill:/, "");
+  if (builtinSkills[name]) return builtinSkills[name];
+  const d = p.description.trim();
+  const end = d.search(/\.(\s|$)/);
+  return end > 0 ? d.slice(0, end) : d;
+}
+
 function tagOf(p: CommandInfo): string | undefined {
   const t = (p as CommandInfo & { source?: string }).source;
-  if (t) return t;
-  if (p.name.startsWith("skill:")) return "skill";
+  if (t) return t === "built-in" || t === "builtin" ? "built in" : t;
+  if (p.name.startsWith("skill:") && builtinSkills[p.name.slice(6)]) return "built in";
   return undefined;
 }
 

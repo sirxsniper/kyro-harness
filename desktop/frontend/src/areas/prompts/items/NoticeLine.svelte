@@ -9,7 +9,7 @@
 
   let { item }: { item: Item<"notice"> } = $props();
   const f = $derived(item.fields);
-  const look = $derived(noticeLook(f.level, f.tag));
+  const look = $derived(noticeLook(f.level, f.tag, f.text));
 </script>
 
 {#if look.quiet}

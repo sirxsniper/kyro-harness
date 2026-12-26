@@ -6,6 +6,7 @@
   import { desktop } from "../lib/commands";
   import { clockTime, num, sessionAge, tokens } from "../lib/format";
   import { lightTheme, rampColour } from "../lib/ramp";
+  import { windowSize } from "../../../lib/ui/context";
   import type { DesktopResults } from "../../../lib/contract";
   import type { Session } from "../../../lib/session/store.svelte";
 
@@ -63,7 +64,25 @@
   );
 
   const since = $derived(session.info?.started ?? 0);
-  const turns = $derived(panelRows.find((r) => r.label === "Turns")?.text);
+  // Turns are your messages, as the Sessions view counts them (the engine's
+  // figure counts its own automatic turns too: "Turns 5" beside 4 messages);
+  // the engine's words after the number stay
+  const mine = $derived.by(() => {
+    let n = 0;
+    for (const it of session.t.items) {
+      if (it.kind === "compacted") return undefined; // earlier messages are in the summary: the engine's count stands
+      if (it.kind === "history") n += ((it.fields as { turns?: unknown[] }).turns ?? []).length;
+      else if (it.kind === "user_message" && !it.parent) {
+        const f = it.fields as { shell?: boolean; private?: boolean };
+        if (!f.shell && !f.private) n++;
+      }
+    }
+    return n;
+  });
+  const turns = $derived.by(() => {
+    const t = panelRows.find((r) => r.label === "Turns")?.text;
+    return t && mine !== undefined && mine > 0 ? t.replace(/^\d+/, String(mine)) : t;
+  });
 
   const facts = $derived(
     [
@@ -95,12 +114,12 @@
     <div class="ctx">
       <div class="ctx-top">
         <span class="lbl">Context</span>
-        <span class="fig kdp-num">{tokens(used)} of {tokens(max)}</span>
+        <span class="fig kdp-num">{tokens(used)} of {windowSize(max)}</span>
         <button type="button" class="details" onclick={() => (onContext ? onContext() : window.dispatchEvent(new CustomEvent("kd:panel-context")))}>
           Details<kbd>Ctrl I</kbd>
         </button>
       </div>
-      <div class="meter" role="img" aria-label={`Context: ${tokens(used)} of ${tokens(max)} used${compactAt ? `, compaction at ${tokens(compactAt)}` : ""}`}>
+      <div class="meter" role="img" aria-label={`Context: ${tokens(used)} of ${windowSize(max)} used${compactAt ? `, compaction at ${tokens(compactAt)}` : ""}`}>
         {#if segs.length}
           {#each segs as s (s.key)}
             <span class="seg" style:flex-basis={s.share + "%"} style:background={s.colour}></span>

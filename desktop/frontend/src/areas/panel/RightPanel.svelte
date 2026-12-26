@@ -124,11 +124,13 @@
     background: var(--p-bg);
     border: 1px solid var(--p-line);
   }
+  /* each tab as wide as its words and some room (the bolder active label
+     filled an equal share to its edges), sharing what is left */
   .tabs button {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
     height: 28px;
-    padding: 0 2px;
+    padding: 0 8px;
     border: 0;
     border-radius: 6px;
     display: inline-flex;

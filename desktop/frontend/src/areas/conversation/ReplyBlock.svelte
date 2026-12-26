@@ -15,7 +15,9 @@
   import ToolRow from "./ToolRow.svelte";
   import TurnEnd from "./TurnEnd.svelte";
   import WorkRow from "./WorkRow.svelte";
+  import { ResolvedPrompt } from "../prompts";
   import { splitThink } from "./text";
+  import { inlineTook, thoughtShows } from "./thinking";
 
   let {
     entries,
@@ -41,14 +43,51 @@
   // the engine's words already start "The model declined to answer: …"
   const declined = (why: string) => (/^the model declined/i.test(why) ? why : "The model declined: " + why);
 
-  const tool = (e: Entry) => e.type === "reads" || (e.type === "item" && (e.item.kind === "tool_call" || e.item.kind === "agent" || e.item.kind === "job" || e.item.kind === "todo"));
+  // rows: tool calls, agents, jobs, the task list and a card's answer line
+  // under its call stand one under the other, with no gap between them
+  const tool = (e: Entry) =>
+    e.type === "reads" || (e.type === "item" && (e.item.kind === "tool_call" || e.item.kind === "agent" || e.item.kind === "job" || e.item.kind === "todo" || e.item.kind === "permission"));
+
+  // A thought the user opened or closed (Ctrl T, its header), by item.
+  const opened = $state<Record<string, boolean | undefined>>({});
+  const mode = $derived(app.prefs.thinking ?? "collapsed");
+
+  /** Whether an entry draws anything: a short thought folded away (or
+   * Hidden) and an empty reply take no room, so they leave no gap. */
+  function shows(e: Entry): boolean {
+    if (e.type === "reads") return true;
+    const it = e.item;
+    if (it.kind === "reasoning") {
+      const f = (it as Item<"reasoning">).fields;
+      return thoughtShows(mode, f.text ?? "", !!f.done, f.took_ms, opened[it.id]);
+    }
+    if (it.kind === "assistant_message") {
+      const f = (it as Item<"assistant_message">).fields;
+      if (f.refusal) return true;
+      const p = splitThink(f.text ?? "");
+      if (p.reply || (p.think === undefined && !f.done)) return true;
+      return p.think !== undefined && thoughtShows(mode, p.think, p.closed, inlineTook(session.id + ":" + it.id, p.closed), opened[it.id]);
+    }
+    return true;
+  }
+
+  // Each entry's spacing comes from the entry drawn before it.
+  const look = $derived.by(() => {
+    let prev: Entry | undefined;
+    return entries.map((e) => {
+      const on = shows(e);
+      const l = { none: !on, first: on && !prev, tight: on && !!prev && tool(e) && tool(prev) };
+      if (on) prev = e;
+      return l;
+    });
+  });
 </script>
 
 <div class="reply">
   <span class="mark">{#if !cont}<Tile size={20} />{:else}<span class="gap"></span>{/if}</span>
   <div class="body">
     {#each entries as e, i (e.type === "reads" ? "r" + e.id : e.item.id)}
-      <div class={["entry", { tool: tool(e), tight: i > 0 && tool(e) && tool(entries[i - 1]) }]} data-item={e.type === "reads" ? e.id : e.item.id}>
+      <div class={["entry", { tool: tool(e), ...look[i] }]} data-item={e.type === "reads" ? e.id : e.item.id}>
         {#if e.type === "reads"}
           <ReadsRow items={e.items} session={session.id} />
         {:else if e.item.kind === "reasoning"}
@@ -66,6 +105,8 @@
         {:else if e.item.kind === "guide"}
           {const g = $derived(e.item.fields as { label?: string; sub?: string })}
           <div class="guide"><Icon name="sparkle" size={12} />{#if g.sub}<span class="role">{g.sub}</span>{/if}{g.label ?? "guidance"}</div>
+        {:else if e.item.kind === "permission"}
+          <div class="answer"><ResolvedPrompt item={e.item} /></div>
         {/if}
       </div>
     {/each}
@@ -73,7 +114,7 @@
 </div>
 
 {#snippet thought(it: Item<"reasoning">)}
-  <Thinking text={it.fields.text ?? ""} done={!!it.fields.done} tookMs={it.fields.took_ms} last={it.id === newest} />
+  <Thinking text={it.fields.text ?? ""} done={!!it.fields.done} tookMs={it.fields.took_ms} last={it.id === newest} bind:userOpen={opened[it.id]} />
 {/snippet}
 
 {#snippet words(it: Item<"assistant_message">)}
@@ -82,7 +123,7 @@
   {:else}
     {const parts = $derived(splitThink(it.fields.text ?? ""))}
     {#if parts.think !== undefined}
-      <Thinking text={parts.think} done={parts.closed} last={it.id === newest} />
+      <Thinking text={parts.think} done={parts.closed} tookMs={inlineTook(session.id + ":" + it.id, parts.closed)} last={it.id === newest} bind:userOpen={opened[it.id]} />
     {/if}
     {#if parts.reply || (parts.think === undefined && !it.fields.done)}
       <Markdown text={parts.reply} done={!!it.fields.done} />
@@ -119,11 +160,23 @@
     display: flex;
     flex-direction: column;
   }
-  .entry + .entry {
+  /* one rhythm step between words and work; rows stand one under another */
+  .entry {
     margin-top: 12px;
   }
+  .entry.first,
   .entry.tight {
     margin-top: 0;
+  }
+  .entry.none {
+    display: none;
+  }
+  /* a card's answer under the call it allowed: its mark under the row's icon */
+  .answer {
+    display: flex;
+    align-items: center;
+    min-height: 24px;
+    padding-left: 22px;
   }
   .guide {
     display: flex;

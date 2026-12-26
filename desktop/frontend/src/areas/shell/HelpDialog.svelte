@@ -3,53 +3,21 @@
   // set them, and the session's commands by group. Esc or Close closes it.
   import { Button, Kbd } from "../../lib/ui";
   import { getApp } from "./app.svelte";
+  // the same words as the palette and Settings › Keyboard
+  import { groupOrder, mergeCommands } from "../composer/commands";
+  import { keyGroups } from "../settings/sections/keys";
 
   const app = getApp();
   let box = $state<HTMLDivElement>();
 
-  const keys: [string, string][] = [
-    ["send", "Send"],
-    ["newline", "New line"],
-    ["afterTurn", "Send after this turn"],
-    ["takeBack", "Take back a message"],
-    ["stop", "Stop"],
-    ["rewind", "Rewind"],
-    ["answerNow", "Answer now"],
-    ["mode", "Next mode (Ask, Auto, Bypass)"],
-    ["palette", "Search or run a command"],
-    ["commands", "Commands"],
-    ["newSession", "New session"],
-    ["newWindow", "New window"],
-    ["openFolder", "Open a folder"],
-    ["toolOutput", "Tool output (on a tool row)"],
-    ["settings", "Settings"],
-    ["options", "Options"],
-    ["attach", "Attach"],
-    ["context", "Context"],
-    ["workView", "The work view"],
-    ["changes", "Changes"],
-    ["sessions", "Sessions"],
-    ["search", "Search in this conversation"],
-    ["history", "Messages you sent here"],
-    ["sidebar", "Show or hide the sessions"],
-    ["rightPanel", "Show or hide the right panel"],
-    ["rename", "Rename the session"],
-    ["editor", "Write in your editor"],
-    ["thinking", "Show thinking"],
-    ["copyLastReply", "Copy the last reply"],
-    ["undo", "Undo last turn"],
-    ["redo", "Redo"],
-    ["quit", "Quit"],
-  ];
+  const keys = keyGroups.flatMap((g) => g.actions);
 
+  // the session's commands as the palette lists them: its groups, its order, its words
   const groups = $derived.by(() => {
-    const out = new Map<string, { name: string; description: string }[]>();
-    for (const c of app.active?.t.state.commands ?? []) {
-      const g = c.group || "Commands";
-      if (!out.has(g)) out.set(g, []);
-      out.get(g)!.push(c);
-    }
-    return [...out.entries()];
+    const part = app.active?.t.state.commands;
+    if (!part?.length) return [];
+    const list = mergeCommands(part);
+    return groupOrder.map((g) => [g, list.filter((c) => c.group === g)] as const).filter(([, l]) => l.length);
   });
 
   $effect(() => {
@@ -74,9 +42,9 @@
     <div class="cols">
       <section>
         <h3 class="caption">Keys</h3>
-        {#each keys as [action, label] (action)}
-          {#if app.keys(action)}
-            <div class="row"><span>{label}</span><Kbd keys={app.keys(action)} /></div>
+        {#each keys as a (a.id)}
+          {#if app.keys(a.id)}
+            <div class="row"><span class="d">{a.label}</span><Kbd keys={app.keys(a.id)} /></div>
           {/if}
         {/each}
       </section>
@@ -84,7 +52,7 @@
         {#each groups as [g, list] (g)}
           <h3 class="caption">{g}</h3>
           {#each list as c (c.name)}
-            <div class="row"><span class="mono">/{c.name}</span><span class="d">{c.description}</span></div>
+            <div class="row cmd"><span class="mono" title={"/" + c.name}>/{c.name}</span><span class="d">{c.description}</span></div>
           {/each}
         {:else}
           <h3 class="caption">Commands</h3>
@@ -127,12 +95,15 @@
   h2 {
     font: 600 17px/22px var(--font);
   }
+  /* the list scrolls under a fade at its foot, so a row cut off says there is more */
   .cols {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
     gap: 24px;
     overflow: auto;
     min-height: 0;
+    padding-bottom: 24px;
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
   }
   section {
     display: flex;
@@ -152,14 +123,25 @@
     color: var(--text);
     border-bottom: 1px solid var(--line-soft);
   }
+  /* a command: its name in a column of its own, its words after it, left-aligned */
+  .row.cmd {
+    justify-content: flex-start;
+    align-items: baseline;
+    padding: 5px 0;
+  }
   .mono {
     font: 400 12.5px var(--mono);
     color: var(--cyan-text);
-    flex: none;
+    flex: 0 0 172px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .d {
+    flex: 1;
+    min-width: 0;
     color: var(--text-2);
     font-size: 12.5px;
-    text-align: right;
+    text-align: left;
   }
 </style>

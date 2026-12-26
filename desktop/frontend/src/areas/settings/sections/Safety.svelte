@@ -40,6 +40,9 @@
   const rules = $derived(
     (engine.lists.rules?.options ?? []).map((o: PromptOption) => {
       const [effect = "", scope = ""] = (o.description ?? "").split(" · ");
+      // a command's start, as the engine words it ("`git push*`"): "Run `git push`"
+      const cmd = /^`([^`]+)`$/.exec(o.label);
+      if (cmd) return { label: o.label, verb: "Run", what: cmd[1].replace(/\*$/, ""), effect: effect.trim(), scope: scope.trim() };
       const m = /^(\S+(?:\s+files\s+matching)?)\s+(.+)$/i.exec(o.label);
       return { label: o.label, verb: m?.[1] ?? "", what: m?.[2] ?? o.label, effect: effect.trim(), scope: scope.trim() };
     }),
@@ -95,6 +98,51 @@
   ];
 
   const effectChip = (e: string) => (e === "allow" ? "ok" : e === "deny" ? "bad" : "warn");
+
+  // Add a rule (SettingsSafety board): a command's start, a tool or a file
+  // pattern, its effect and scope, read back in words before it is added.
+  let adding = $state(false);
+  let pattern = $state("");
+  let ruleEffect = $state<"allow" | "ask" | "deny">("ask");
+  let scope = $state<"yours" | "project" | "local">("yours");
+  let addSaid = $state<{ text: string; level: "ok" | "error" } | undefined>();
+  let addBusy = $state(false);
+  const scopeWords = { yours: "yours", project: "this project", local: "this project, only here" } as const;
+  /** "Run docker compose up", "the tool github__create_issue", "files .env*" (desktop_rules.go reads them the same way). */
+  const readsAs = $derived.by(() => {
+    const w = pattern.trim();
+    if (!w) return "";
+    if (/^Kind\(|^@/.test(w) || /^[^\s(]+\(.*\)$/.test(w)) return w;
+    if (!/\s/.test(w)) {
+      if (/__/.test(w) || /^[a-z_]+$/.test(w)) return "the tool " + w;
+      if (/^\.|[/\\*]/.test(w)) return "files " + w;
+    }
+    return "Run " + w;
+  });
+
+  async function addRule(e: SubmitEvent) {
+    e.preventDefault();
+    const s = engine.session;
+    if (!s || !pattern.trim() || addBusy) return;
+    addBusy = true;
+    addSaid = undefined;
+    try {
+      const ack = await s.send({ type: "desktop.rule", args: pattern.trim(), name: scope, value: { effect: ruleEffect } });
+      if (ack.status === "refused") {
+        addSaid = { text: ack.message || "That rule was not saved.", level: "error" };
+        return;
+      }
+      pattern = "";
+      adding = false;
+      engine.say("rules", "Rule added", "ok");
+      engine.lists.rules = undefined;
+      await engine.refresh();
+    } catch (err) {
+      addSaid = { text: err instanceof Error ? err.message : String(err), level: "error" };
+    } finally {
+      addBusy = false;
+    }
+  }
   const sandboxNote = $derived(
     app.platform === "windows"
       ? "Windows: not enforced yet. Kyro says so in Context."
@@ -164,7 +212,49 @@
           {/each}
         </div>
       {/if}
-      {#if engine.said.rules}<div class="foot"><span class={["saved", engine.said.rules.level]} role="status">{engine.said.rules.text}</span></div>{/if}
+      {#if adding}
+        <form class="addrule plain" onsubmit={addRule}>
+          <div class="ar-row">
+            <label class="ar-field">
+              <span class="ar-cap">Pattern</span>
+              <input class="input mono" bind:value={pattern} placeholder="docker compose up" autocomplete="off" spellcheck="false" disabled={addBusy} {@attach (el) => el.focus()} />
+            </label>
+            <div class="ar-field">
+              <span class="ar-cap" id="kds-rule-effect">Effect</span>
+              <Segmented
+                label="Effect"
+                options={[
+                  { value: "allow", label: "Allow" },
+                  { value: "ask", label: "Ask" },
+                  { value: "deny", label: "Deny" },
+                ]}
+                value={ruleEffect}
+                disabled={addBusy}
+                onchange={(v) => (ruleEffect = v)} />
+            </div>
+            <label class="ar-field">
+              <span class="ar-cap">Scope</span>
+              <select class="input" bind:value={scope} disabled={addBusy}>
+                <option value="yours">Yours</option>
+                <option value="project">This project (shared)</option>
+                <option value="local">This project, only here</option>
+              </select>
+            </label>
+          </div>
+          <p class="ar-hint">A command's start (git push), a tool (github__create_issue) or a file pattern (.env*). Scopes: yours, this project (shared), this project, only here.</p>
+          {#if readsAs}<p class="ar-reads">Reads as: {#if readsAs.startsWith("Run ")}Run <code>{readsAs.slice(4)}</code>{:else}<code>{readsAs}</code>{/if} · {ruleEffect} · {scopeWords[scope]}</p>{/if}
+          {#if addSaid}<p class={["saved", addSaid.level]} role="status">{addSaid.text}</p>{/if}
+          <div class="ar-acts">
+            <button type="button" class="btn ghost small" onclick={() => ((adding = false), (addSaid = undefined))} disabled={addBusy}>Cancel</button>
+            <button type="submit" class="btn primary small" disabled={addBusy || !pattern.trim()}>Add the rule</button>
+          </div>
+        </form>
+      {:else}
+        <div class="foot plain">
+          <button type="button" class="btn primary small" onclick={() => (adding = true)} disabled={engine.busy !== ""}><Icon name="plus" />Add a rule</button>
+          {#if engine.said.rules}<span class={["saved", engine.said.rules.level]} role="status">{engine.said.rules.text}</span>{/if}
+        </div>
+      {/if}
     </div>
     <p class="after">
       Yours live in your settings. This project's: <code>.kyro/settings.json</code> is shared with the project;
@@ -318,6 +408,51 @@
 {/if}
 
 <style>
+  /* Add a rule: the pattern, its effect and scope on one row (wrapping
+     when narrow), the hint, what it reads as, Cancel · Add the rule */
+  .addrule {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 16px 16px;
+    border-top: 1px solid var(--k-line-soft);
+  }
+  .ar-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+  }
+  .ar-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  .ar-field:first-child {
+    flex: 1 1 240px;
+  }
+  .ar-cap {
+    font: 600 11px/16px var(--k-font);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--k-text3);
+  }
+  .ar-hint {
+    margin: 0;
+    font: 400 12px/16px var(--k-font);
+    color: var(--k-text3);
+  }
+  .ar-reads {
+    margin: 0;
+    font: 400 12.5px/18px var(--k-font);
+    color: var(--k-text2);
+  }
+  .ar-acts {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
   .table {
     display: flex;
     flex-direction: column;

@@ -109,20 +109,29 @@
 .kd-indet { animation: kd-indet 1400ms steps(7) infinite; }
 .kd-flash-band { animation: kd-flash-band 1000ms ease-out both; }
 
-/* Popovers made with the Popover API enter from @starting-style. */
+/* Popovers made with the Popover API enter from @starting-style. The box
+   itself is opaque from its first frame (only its place moves), and its
+   content fades in: nothing under a popover ever shows through it. */
 [popover].kd-popover {
-  transition: opacity 140ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), overlay 140ms allow-discrete, display 140ms allow-discrete;
-  opacity: 0;
+  transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), overlay 140ms allow-discrete, display 140ms allow-discrete;
   transform: translateY(4px) scale(0.98);
 }
 [popover].kd-popover:popover-open {
-  opacity: 1;
   transform: none;
+}
+[popover].kd-popover > * {
+  transition: opacity 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  opacity: 0;
+}
+[popover].kd-popover:popover-open > * {
+  opacity: 1;
 }
 @starting-style {
   [popover].kd-popover:popover-open {
-    opacity: 0;
     transform: translateY(6px) scale(0.98);
+  }
+  [popover].kd-popover:popover-open > * {
+    opacity: 0;
   }
 }
 

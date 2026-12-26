@@ -91,7 +91,12 @@
   );
   const effortLine = $derived.by(() => {
     const o = efforts.find((x) => x.value === effortValue);
-    if (effortValue === "default") return "Default · " + (o?.description?.replace(/^The model's own: /i, "") ?? effortWords.default);
+    // "Default · the server's own default (high), no level sent" (design spec 6b): the
+    // engine's sentence goes on after the dot, so it starts in lower case as the other levels' words do
+    if (effortValue === "default") {
+      const d = o?.description?.replace(/^The model's own: /i, "") || effortWords.default;
+      return "Default · " + d.charAt(0).toLowerCase() + d.slice(1);
+    }
     return `${o?.label ?? effortValue} · ${effortWords[effortValue] ?? o?.description ?? ""}`;
   });
   const ultraWaits = $derived(ultra?.value === true && (effortValue === "off" || effortValue === "none"));
@@ -306,7 +311,8 @@
         </section>
       {/if}
 
-      <section class="tight">
+      <!-- rows with a two-line description: the section's own 8 px between them -->
+      <section class="styles">
         <h3>Work style</h3>
         <div class="sw">
           <div class="words"><span class="name">Plan first</span><span class="desc">Your next message plans before anything changes (/plan)</span></div>
@@ -424,6 +430,12 @@
   }
   section.tight > h3 {
     margin-bottom: 4px;
+  }
+  section.styles {
+    gap: 8px;
+  }
+  section.styles .sw {
+    min-height: 40px;
   }
   .cap {
     display: flex;

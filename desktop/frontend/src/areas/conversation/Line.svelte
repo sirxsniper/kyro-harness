@@ -6,12 +6,13 @@
   // question as one line, and the welcome of an empty session. Notices,
   // documents, "Goal met" and answered prompts are the prompts area's
   // components (they know the engine's boxes).
-  import { Button, Chip, Icon, Tile, duration, tokens } from "../../lib/ui";
+  import { Button, Chip, Icon, Tile, duration, tokens, windowSize } from "../../lib/ui";
   import type { Item, WorkflowFields } from "../../lib/contract";
   import type { Session } from "../../lib/session/store.svelte";
   import { getApp } from "../shell/app.svelte";
   import { DocumentCard, GoalMetCard, NoticeLine, ResolvedPrompt } from "../prompts";
   import Markdown from "./Markdown.svelte";
+  import UserMessage from "./UserMessage.svelte";
   import { shown, whole, isBlob } from "./text";
 
   let { item, session }: { item: Item; session: Session } = $props();
@@ -63,6 +64,33 @@
     return (/^[A-Z][^\n│┌└├]*[.!?]$/.test(t.trim()) || /^· [^\n]+$/.test(t.trim())) && !/^\s/.test(t) ? t.trim() : "";
   });
 
+  // the side question itself (/btw), echoed as "› what time is it? · a side
+  // question, not kept": your message, with that note under it
+  const sideAsk = $derived.by(() => {
+    if (item.kind !== "command_output" || isBlob(f.text)) return "";
+    return /^\s*›\s+([\s\S]+?)\s+·\s+a side question, not kept\s*$/.exec(shown(f.text as string))?.[1] ?? "";
+  });
+
+  // The compacted divider says it in one line, "Conversation compacted ·
+  // 6.7k → 7.6k tokens" (design spec 7); the engine's whole sentence ("At
+  // 6.7k of 131.1k context: 3 earlier turns summarised into 62 tokens; the
+  // last 7.5k tokens kept word for word.") goes in the summary's card.
+  const kTok = (s: string) => {
+    const m = /^([\d.]+)([kM]?)$/.exec(s);
+    return m ? Number(m[1]) * (m[2] === "M" ? 1e6 : m[2] === "k" ? 1e3 : 1) : NaN;
+  };
+  const compactFigures = $derived.by(() => {
+    if (item.kind !== "compacted") return "";
+    const t = String(f.figures ?? "");
+    const at = /^At ([\d.]+[kM]?) of /.exec(t);
+    const into = / summarised into ([\d.]+[kM]?) tokens/.exec(t);
+    const kept = /the last ([\d.]+[kM]?) tokens kept/.exec(t);
+    if (!at || !into) return "";
+    const before = kTok(at[1]);
+    const after = kTok(into[1]) + (kept ? kTok(kept[1]) : 0);
+    return isFinite(before) && isFinite(after) ? `${tokens(before)} → ${tokens(after)} tokens` : "";
+  });
+
   async function showAll() {
     full = await whole(f.text as never);
   }
@@ -78,13 +106,20 @@
   <div class="quiet" data-kind="workflow_phase">{String(f.text ?? "")}</div>
 {:else if item.kind === "compacted"}
   <div class="compacted" data-kind="compacted">
-    <div class="divider"><span class="rule"></span><span><Icon name="thinking" size={12} /> {String(f.title ?? "Conversation compacted")}{f.figures ? " · " + String(f.figures) : ""}</span><span class="rule"></span></div>
+    <div class="divider" title={f.figures ? String(f.figures) : undefined}>
+      <span class="rule"></span><span class="what"><Icon name="thinking" size={12} /><span class="cut">{String(f.title ?? "Conversation compacted")}{compactFigures ? " · " + compactFigures : ""}</span></span><span class="rule"></span>
+    </div>
     <div class="card">
       <button type="button" class="sum" aria-expanded={open} onclick={() => (open = !open)}>
         <Icon name={open ? "chevron-down" : "chevron-right"} size={14} /><b>Summary</b>
       </button>
       {#if f.request}<div class="req">Working on: {String(f.request)}</div>{/if}
-      {#if open}<div class="kd-unfold"><Markdown text={shown(f.summary as string)} /></div>{/if}
+      {#if open}
+        <div class="kd-unfold">
+          {#if f.figures}<div class="figs">{String(f.figures)}</div>{/if}
+          <Markdown text={shown(f.summary as string)} />
+        </div>
+      {/if}
     </div>
     <div class="quiet center">Kyro goes on from this summary</div>
   </div>
@@ -104,7 +139,9 @@
 {:else if item.kind === "document"}
   <DocumentCard item={item as Item<"document">} {session} />
 {:else if item.kind === "command_output"}
-  {#if prose}
+  {#if sideAsk}
+    <UserMessage item={{ id: item.id, kind: "user_message", fields: { text: sideAsk, note: "a side question, not kept", from: "terminal" } } as Item<"user_message">} session={session.id} side />
+  {:else if prose}
     <div class="quiet" data-kind="command_output">{prose}</div>
   {:else if side}
     <div class="side" data-kind="side_answer">
@@ -131,7 +168,7 @@
     </div>
     {#if st}
       <div class="meta">
-        {[st.model_name ? `${st.model_name}${st.provider ? " on " + st.provider : ""}` : "No model chosen", st.context_max ? `${tokens(st.context_max)} context` : "", st.reasoning && st.reasoning !== "default" ? st.reasoning : ""].filter(Boolean).join(" · ")}
+        {[st.model_name ? `${st.model_name}${st.provider ? " on " + st.provider : ""}` : "No model chosen", st.context_max ? `${windowSize(st.context_max)} context` : "", st.reasoning && st.reasoning !== "default" ? st.reasoning : ""].filter(Boolean).join(" · ")}
       </div>
       <div class="meta">{app.projectName(session)} · {st.mode === "ask" ? "Ask" : st.mode === "auto" ? "Auto" : "Bypass"}</div>
     {/if}
@@ -170,6 +207,7 @@
   }
   .rule {
     flex: 1;
+    min-width: 24px;
     height: 1px;
     background: var(--line-soft);
   }
@@ -177,6 +215,21 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
+  }
+  /* one line between its rules, however narrow the column */
+  .divider .what {
+    flex: 0 1 auto;
+  }
+  .cut {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .figs {
+    font: 400 12.5px/18px var(--font);
+    color: var(--text-3);
+    margin-bottom: 6px;
   }
   .quiet {
     font: 400 12.5px/18px var(--font);
@@ -246,8 +299,22 @@
     color: var(--text-2);
     font-size: 13px;
   }
+  /* a command's printed output: in the reply's column, in a quiet box */
+  .output {
+    margin-left: 32px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+  }
   .output pre {
+    align-self: stretch;
     margin: 0;
+    padding: 8px 12px;
+    background: var(--code-box);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--r-card);
     font: 400 12.5px/20px var(--mono);
     color: var(--text-2);
     white-space: pre-wrap;

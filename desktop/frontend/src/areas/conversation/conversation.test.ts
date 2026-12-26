@@ -3,7 +3,8 @@ import type { Item } from "../../lib/contract";
 import { layout } from "./blocks";
 import { parseDiff, wordMarks } from "./diff";
 import { renderMarkdown, stableEnd } from "./markdown";
-import { splitThink } from "./text";
+import { commandLines, linesOf, messageParts, pasteTokens, splitThink, withoutAttached } from "./text";
+import { thoughtShows } from "./thinking";
 
 const it_ = (id: string, kind: string, fields: Record<string, unknown> = {}, parent?: string) => ({ id, kind, fields, parent }) as unknown as Item;
 
@@ -66,6 +67,11 @@ describe("layout", () => {
     expect(layout(items, (id) => id === "p1")[0].blocks).toHaveLength(1);
   });
 
+  it("leaves no line for a picker closed without a choice", () => {
+    const turns = layout([it_("u1", "user_message", { text: "x" }), it_("p1", "picker", { title: "Rewind", resolved: { by: "terminal", dismissed: true } })]);
+    expect(turns[0].blocks).toHaveLength(1);
+  });
+
   it("keeps an answered prompt as a line", () => {
     const turns = layout([it_("u1", "user_message", { text: "x" }), it_("p1", "question", { text: "?", resolved: { by: "terminal" } })]);
     expect(turns[0].blocks[1].type).toBe("line");
@@ -79,6 +85,19 @@ describe("layout", () => {
     expect(answered[0].blocks[1].entries[0]).toMatchObject({ item: { id: "t1" } });
   });
 
+  it("keeps an answered permission card's line under its call, in the reply's run of rows", () => {
+    const turns = layout([
+      it_("u1", "user_message", { text: "x" }),
+      it_("t1", "tool_call", { name: "write_file", status: "done" }),
+      it_("p1", "permission", { tool: "write_file", resolved: { by: "terminal", option_id: "once" } }),
+      it_("r1", "reasoning", { text: "next", done: true }),
+      it_("t2", "tool_call", { name: "run_shell_command", status: "done" }),
+    ]);
+    const b = turns[0].blocks;
+    expect(b.map((x) => x.type)).toEqual(["user", "reply"]);
+    expect(b[1].entries.map((e) => (e.type === "item" ? e.item.id : e.id))).toEqual(["t1", "p1", "r1", "t2"]);
+  });
+
   it("leaves out the running call that asks a question while its card waits (a plan's document stays)", () => {
     const call = it_("t1", "tool_call", { name: "approve_plan", status: "running" });
     const doc = it_("d1", "document", { header: "Plan", text: "# Plan" });
@@ -86,6 +105,55 @@ describe("layout", () => {
     expect(waiting[0].blocks.flatMap((b) => b.entries).map((e) => (e.type === "item" ? e.item.id : e.id))).toEqual(["u1", "d1"]);
     const other = layout([it_("u1", "user_message", { text: "x" }), it_("t2", "tool_call", { name: "run_shell_command", status: "running" }), it_("p2", "question", { text: "?" })]);
     expect(other[0].blocks[1].entries[0]).toMatchObject({ item: { id: "t2" } });
+  });
+});
+
+describe("thoughts", () => {
+  it("shows a thought by Show thinking: Hidden never, Full open, Collapsed from 10 s or when opened", () => {
+    expect(thoughtShows("hidden", "x", true, 20_000, true)).toBe(false);
+    expect(thoughtShows("full", "x", true, undefined, undefined)).toBe(true);
+    expect(thoughtShows("full", "x", true, undefined, false)).toBe(false);
+    expect(thoughtShows("collapsed", "x", true, 2_000, undefined)).toBe(false);
+    expect(thoughtShows("collapsed", "x", true, 12_000, undefined)).toBe(true);
+    expect(thoughtShows("collapsed", "x", true, 2_000, true)).toBe(true);
+    expect(thoughtShows("collapsed", "x", false, undefined, false)).toBe(true);
+    expect(thoughtShows("full", "  \n", true, undefined, undefined)).toBe(false);
+  });
+});
+
+describe("output lines", () => {
+  it("counts no line for a trailing newline", () => {
+    expect(linesOf("5\n")).toEqual(["5"]);
+    expect(linesOf("a\n\nb")).toEqual(["a", "", "b"]);
+    expect(linesOf("")).toEqual([]);
+  });
+
+  it("keeps a command's output lines only, as the terminal's preview does", () => {
+    const ok = "exit_code: 0\nstdout:\n5\n";
+    expect(commandLines(ok, false)).toEqual(["5"]);
+    const bad = "exit_code: 3\nstdout:\nboom\nstderr:\nno such file\nThe command failed. Read the error above and fix its cause before running it again; do not repeat it unchanged.\n";
+    expect(commandLines(bad, true)).toEqual(["boom", "no such file"]);
+    expect(commandLines("exit_code: 124\nThe command timed out after 2m0s.\n", true)).toEqual([]);
+  });
+});
+
+describe("your message", () => {
+  it("draws a paste token as the paste chip, inline code and secrets as chips", () => {
+    expect(messageParts("see [pasted text 1 · 60 lines · 889 B] and `x`")).toEqual([
+      { t: "see " },
+      { t: "Pasted text 1 · 60 lines · 889 B", paste: true },
+      { t: " and " },
+      { t: "x", code: true },
+    ]);
+    expect(pasteTokens("[pasted text 1 · 1 line · 12 B]\n[pasted text 2 · 3,000 lines · 260 KB]")).toBe(2);
+  });
+
+  it("leaves out the @path the engine added for a file the window handed over, keeping the user's words", () => {
+    const text = "what is in this picture\n@C:\\Users\\me\\home\\tmp\\desktop-attach\\e6c7\\red-square.png";
+    expect(withoutAttached(text, ["red-square.png"])).toBe("what is in this picture");
+    expect(withoutAttached('look @"D:/my files/a b.png" now', ["a b.png"])).toBe("look now");
+    // a file mentioned by the user that is not an attachment stays
+    expect(withoutAttached("fix @src/app.ts please", ["red-square.png"])).toBe("fix @src/app.ts please");
   });
 });
 

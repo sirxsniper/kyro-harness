@@ -5,8 +5,9 @@
   // Right: what Kyro does now, your status line, the branch and the
   // machine's meters (with their popover). Nothing here animates except
   // the Ultracode wave and the Bypass pulse while Kyro works.
-  import { Chip, Icon, Meter, Popover, UltraWave, contextColor, contextFigures, look, resetsAt, tokens, tooltip } from "../../lib/ui";
+  import { Chip, Icon, Meter, Popover, UltraWave, contextColor, contextFigures, look, resetsAt, tokens, tooltip, windowSize } from "../../lib/ui";
   import type { Session } from "../../lib/session/store.svelte";
+  import { thinksNow } from "../../lib/session/live";
   import { getApp } from "./app.svelte";
   import { openPopover, toggleRight } from "./actions";
   import { working as isWorking } from "./session";
@@ -48,6 +49,8 @@
     lastUnasked = unasked;
   });
 
+  // a boolean of its own: the words change only when it does, not at every streamed frame
+  const thinkingNow = $derived(st?.state === "working" && !!session && thinksNow(session.t.items));
   const stateText = $derived.by(() => {
     if (!session) return { text: "", tps: "", cls: "" };
     if (session.info.state === "ended") return { text: "ended", tps: "", cls: "" };
@@ -63,6 +66,8 @@
         return { text: "no model chosen", tps: "", cls: "warn" };
       case "working": {
         const m = /^(thinking|writing)\s+([\d.]+\s*tok\/s)/.exec(a);
+        // a thought streaming says thinking (also inside the reply's <think> block)
+        if (thinkingNow) return { text: "thinking", tps: m?.[2] ?? "", cls: "" };
         if (m) return { text: m[1], tps: m[2], cls: "" };
         return { text: a && !/tok\/s/.test(a) ? a : "working", tps: "", cls: "" };
       }
@@ -97,9 +102,9 @@
         {st?.model_name || st?.model || "No model"}
       </button>
       {#if st?.context_max}
-        <button type="button" class="seg" aria-label="Context: {tokens(st.context_used)} of {tokens(st.context_max)} used, {fig.leftText}" onclick={() => openPopover("context")}>
+        <button type="button" class="seg" aria-label="Context: {tokens(st.context_used)} of {windowSize(st.context_max)} used, {fig.leftText}" onclick={() => openPopover("context")}>
           <Meter used={st.context_used} max={st.context_max} compactAt={st.compact_at} />
-          <span class="tnum">{tokens(st.context_used)} / {tokens(st.context_max)} ·</span>
+          <span class="tnum">{tokens(st.context_used)} / {windowSize(st.context_max)} ·</span>
           <span class="tnum" style="color: {contextColor(fig.p, look.resolved)}">{fig.past ? "compacts next" : tokens(fig.left) + " left"}</span>
         </button>
       {/if}

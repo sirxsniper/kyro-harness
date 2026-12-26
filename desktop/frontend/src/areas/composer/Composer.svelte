@@ -15,11 +15,13 @@
   import Ring from "../../lib/ui/Ring.svelte";
   import Toggle from "../../lib/ui/Toggle.svelte";
   import { look } from "../../lib/ui/theme.svelte";
+  import { noModelNotice, weekLimited } from "../../lib/ui/format";
+  import { thinksNow } from "../../lib/session/live";
   import UltraWave from "../../lib/ui/UltraWave.svelte";
   import { runCommand, type Popover } from "./actions.svelte";
   import { findCommand, matchCommands, mergeCommands, parseSlash, type Match } from "./commands";
   import { draftOf, focusBox, type TrayItem } from "./draft.svelte";
-  import { contextFigures, resetsAt, tokens } from "./format";
+  import { contextFigures, resetsAt, tokens, windowSize } from "./format";
   import { host } from "./host.svelte";
   import { matches as keyIs } from "./keys";
   import ActivityStrip from "./parts/ActivityStrip.svelte";
@@ -70,7 +72,12 @@
   // the engine's working line says "Working" while the model writes: the
   // strip says Writing (or Thinking) with the speed the status part has
   const speed = $derived(/^(thinking|writing)\s+([\d.]+\s*tok\/s)/.exec(status?.activity ?? ""));
-  const stripText = $derived(!live?.text || live.text === "Working" ? (speed ? (speed[1] === "writing" ? "Writing" : "Thinking") : "Working") : live.text);
+  // a thought streaming (also one inside the reply's <think> block, which
+  // the engine counts as writing) says Thinking from its first line
+  const thinking = $derived(status?.state === "working" && thinksNow(session.t.items));
+  const stripText = $derived(
+    !live?.text || live.text === "Working" ? (thinking ? "Thinking" : speed ? (speed[1] === "writing" ? "Writing" : "Thinking") : "Working") : live.text,
+  );
   const queue = $derived(st.queue ?? []);
   const suggestion = $derived(st.input?.suggestion);
   const goal = $derived(st.desktop?.goal);
@@ -78,9 +85,21 @@
   const folderName = $derived((status?.folder || session.info.folder || "").split(/[\\/]/).filter(Boolean).pop() ?? "this folder");
   const commandList = $derived(mergeCommands(st.commands));
   const ctx = $derived(contextFigures(status?.context_used ?? 0, status?.context_max ?? 0, status?.compact_at));
-  const limited = $derived(
-    !!status && ((status.week_used_percent ?? 0) >= 100 || /limit|reached|exhausted/i.test(status.week_state ?? "")),
-  );
+  const limited = $derived(weekLimited(status));
+  // Why no model is chosen, in the engine's words ("fake has no model
+  // "gone-model"; it has: …"): said here, under the box's own line, and
+  // not again in the conversation (one message for it).
+  const noModelWhy = $derived.by(() => {
+    if (status?.state !== "no_model") return "";
+    const items = session.t.items;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.kind === "user_message") break;
+      const f = it.fields as { code?: string; tag?: string; text?: string };
+      if (it.kind === "notice" && noModelNotice(f)) return /^No model is chosen\b/.test(f.text ?? "") ? "" : (f.text ?? "");
+    }
+    return "";
+  });
   // mentions in the text are drawn as chips: a copy of the text behind the
   // box marks them (only while there is one)
   const runs = $derived(draft.mode === "message" && draft.text.includes("@") ? mentionRuns(draft.text) : undefined);
@@ -897,7 +916,9 @@
     e.preventDefault();
     dragDepth += 1;
     if (!dragging) {
-      const col = wrap?.parentElement?.getBoundingClientRect();
+      // the overlay covers the whole conversation column (design spec 6e),
+      // not only the message box's zone
+      const col = (wrap?.closest("main") ?? wrap?.parentElement)?.getBoundingClientRect();
       if (col) dropBox = { left: col.left, top: col.top, width: col.width, height: col.height };
       dragging = true;
     }
@@ -956,7 +977,7 @@
   const flowing = $derived(mode === "bypass" && working && !prompt);
   const attachCount = $derived(draft.tray.length);
   const contextLabel = $derived(
-    status?.context_max ? `Context: ${tokens(ctx.used)} of ${tokens(ctx.max)} used, ${ctx.leftWords}` : "Context: not known yet",
+    status?.context_max ? `Context: ${tokens(ctx.used)} of ${windowSize(ctx.max)} used, ${ctx.leftWords}` : "Context: not known yet",
   );
   const resets = $derived(resetsAt(status?.week_resets_at));
   const limitLine = $derived(limited ? `Weekly limit reached${resets ? " · resets " + resets : ""}` : "");
@@ -973,7 +994,9 @@
         <button type="button" class="x" aria-label="Close this line" onclick={() => (draft.note = undefined)}><Icon name="close" size={12} /></button>
       </div>
     {:else if status?.state === "no_model"}
-      <div class="note warn" role="status"><Icon name="warn" size={16} /><span>No model is chosen. Pick one in Options.</span></div>
+      <div class="note warn" role="status">
+        <Icon name="warn" size={16} /><span>No model is chosen. Pick one in Options.{#if noModelWhy}<span class="sub">{noModelWhy}</span>{/if}</span>
+      </div>
     {:else if limited}
       <div class="note limit" role="status">
         <Icon name="bench" size={16} />
@@ -1010,7 +1033,7 @@
       <QueueStrip {queue} canTakeBack={!!caps?.take_back} ontakeback={takeBack} />
     {/if}
 
-    <div class="cardwrap">
+    <div class="cardwrap" style="anchor-name: --kdcc-{uid}">
       {#if slashOpen}
         <div class="menu-slot">
           <SlashMenu
@@ -1158,7 +1181,7 @@
               aria-label={contextLabel}
               title="Context (Ctrl I)">
               <Ring used={ctx.used} max={ctx.max} compactAt={status?.compact_at ?? 0} />
-              {#if status?.context_max}<span class="figs tnum">{tokens(ctx.used)} / {tokens(ctx.max)}</span>{/if}
+              {#if status?.context_max}<span class="figs tnum">{tokens(ctx.used)} / {windowSize(ctx.max)}</span>{/if}
             </button>
             <SendControls
               {uid}
@@ -1212,7 +1235,7 @@
     role="dialog"
     aria-label="Options for this session"
     class="pop options kd-popover"
-    style="position-anchor: --kdc-{uid}"
+    style="position-anchor: --kdcc-{uid}; --kdc-zone: --kdc-{uid}"
     ontoggle={(e) => toggleFor("options", e)}>
     {#if open === "options"}
       {#await import("./popovers/OptionsPopover.svelte") then m}
@@ -1236,7 +1259,7 @@
     role="dialog"
     aria-label="Attach"
     class="pop attach kd-popover"
-    style="position-anchor: --kdc-{uid}"
+    style="position-anchor: --kdcc-{uid}; --kdc-zone: --kdc-{uid}"
     ontoggle={(e) => toggleFor("attach", e)}>
     {#if open === "attach"}
       {#await import("./popovers/AttachPopover.svelte") then m}
@@ -1269,7 +1292,7 @@
     role="dialog"
     aria-label="Context"
     class="pop context kd-popover"
-    style="position-anchor: --kdc-{uid}"
+    style="position-anchor: --kdcc-{uid}; --kdc-zone: --kdc-{uid}"
     ontoggle={(e) => toggleFor("context", e)}>
     {#if open === "context"}
       {#await import("./popovers/ContextPopover.svelte") then m}
@@ -1284,7 +1307,7 @@
     role="dialog"
     aria-label="Messages you sent here"
     class="pop history kd-popover"
-    style="position-anchor: --kdc-{uid}"
+    style="position-anchor: --kdcc-{uid}; --kdc-zone: --kdc-{uid}"
     ontoggle={(e) => toggleFor("history", e)}>
     {#if open === "history"}
       {#await import("./popovers/HistoryPopover.svelte") then m}
@@ -1741,13 +1764,15 @@
     color: var(--orange);
   }
 
-  /* the popovers (Popover API, anchored to the composer) */
+  /* the popovers (Popover API): their edges on the message card's (a
+     centred 760 px box, however wide the column), above the composer's
+     whole zone (its notes and strips) */
   .pop {
     position: fixed;
     inset: auto;
     margin: 0;
-    bottom: anchor(top);
-    left: calc(anchor(left) + 28px);
+    bottom: anchor(var(--kdc-zone) top);
+    left: anchor(left);
     max-height: calc(100vh - 160px);
     overflow: visible;
     padding: 0;
@@ -1758,21 +1783,21 @@
     color: var(--text);
   }
   .pop.options {
-    width: min(720px, calc(anchor-size(width) - 56px));
+    width: min(720px, anchor-size(width));
   }
   .pop.attach {
-    width: min(380px, calc(anchor-size(width) - 56px));
+    width: min(380px, anchor-size(width));
     padding: 8px;
     overflow-y: auto;
   }
   .pop.context {
     left: auto;
-    right: calc(anchor(right) + 28px);
-    width: min(460px, calc(anchor-size(width) - 56px));
+    right: anchor(right);
+    width: min(460px, anchor-size(width));
     overflow-y: auto;
   }
   .pop.history {
-    width: min(440px, calc(anchor-size(width) - 56px));
+    width: min(440px, anchor-size(width));
     padding: 8px;
   }
 
@@ -1782,7 +1807,8 @@
     z-index: 50;
     border: 2px dashed var(--cyan);
     border-radius: 16px;
-    background: color-mix(in srgb, var(--cyan) 6%, color-mix(in srgb, var(--bg) 70%, transparent));
+    /* the conversation dims under it, so its words never print over the overlay's */
+    background: color-mix(in srgb, var(--cyan) 6%, color-mix(in srgb, var(--bg) 90%, transparent));
     display: flex;
     flex-direction: column;
     align-items: center;

@@ -54,6 +54,18 @@ test("mode, a rule from a card's don't-ask-again, always asked, trusted folders"
   await until("the rule removed", () => allowed(rulesFile).length === 0);
   await expect(sec.getByText("No rules yet")).toBeVisible({ timeout: 20_000 });
 
+  // Add a rule: a command's start, denied, shared with the project: read back in words, saved in .kyro/settings.json, listed.
+  await sec.getByRole("button", { name: "Add a rule" }).click();
+  await sec.getByPlaceholder("docker compose up").fill("git push");
+  await sec.getByRole("radiogroup", { name: "Effect" }).getByRole("radio", { name: "Deny" }).click();
+  await sec.getByLabel("Scope").selectOption("project");
+  await expect(sec.getByText(/Reads as: Run\s*git push\s*· deny · this project/)).toBeVisible();
+  await sec.getByRole("button", { name: "Add the rule" }).click();
+  const shared = join(app.home.project, ".kyro", "settings.json");
+  await until("the rule added", () => existsSync(shared) && (readJSON(shared)?.permissions?.deny ?? []).includes("run_shell_command(git push*)"));
+  await expect(table).toContainText("git push", { timeout: 20_000 });
+  await expect(table).toContainText("deny");
+
   // The default mode: saved, and this session takes it.
   const mode = sec.getByRole("radiogroup", { name: "Default mode" });
   await mode.getByRole("radio", { name: "Auto" }).click();

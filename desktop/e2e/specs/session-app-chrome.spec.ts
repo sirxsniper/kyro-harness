@@ -122,7 +122,8 @@ test("the status bar: mode, model, context, cache, branch, the machine and the s
   await app.waitForText("Fake reply to: hello there");
   await idle(app, id);
   const meter = status.getByRole("button", { name: /^Context: / });
-  await expect(meter).toContainText(/\/ 131k/);
+  // a 131,072-token window is 128k, as the engine and the design write windows (262,144 is "256k")
+  await expect(meter).toContainText(/\/ 128k/);
   await expect(meter).toContainText(/left|compacts next/);
   await meter.click();
   await expect(page.getByRole("dialog", { name: "Context" })).toBeVisible();

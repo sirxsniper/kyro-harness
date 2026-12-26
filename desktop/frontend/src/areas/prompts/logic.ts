@@ -789,9 +789,15 @@ export interface NoticeLook {
 
 /** A notice's look (design spec 4, notice line): its level's icon and
  * colour; mode changes, Bypass lines and carry-on lines are quiet. */
-export function noticeLook(level: string, tag = ""): NoticeLook {
+// A setting changed (design spec 4, quiet lines "mode changes"): the mode,
+// the reasoning effort, Ultracode, Filters, subagents, the models, plan
+// review. The engine says them at ok or info with no tag of their own.
+const settingSaid = /^(?:(?:Ask|Auto|Bypass|Plan)(?: mode)?: |Reasoning effort: |Ultracode (?:on|off)\b|Filters (?:on|off)\b|Subagents(?: at once)?: |Model: |Vision model: |Subagent model: |Review plans\b)/;
+
+export function noticeLook(level: string, tag = "", text = ""): NoticeLook {
   if (tag === "goal") return { quiet: false, icon: "target", tone: "goal" };
   if (tag === "bypass" || tag === "carry_on" || tag === "mode") return { quiet: true, icon: "", tone: "info" };
+  if ((level === "ok" || level === "info" || !level) && !tag && settingSaid.test(text.trim())) return { quiet: true, icon: "", tone: "info" };
   switch (level) {
     case "ok":
       return { quiet: false, icon: "check", tone: "ok" };

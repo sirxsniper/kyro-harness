@@ -219,9 +219,11 @@
     <span class="sep" aria-hidden="true"></span>
     <h1 class="title">Changes</h1>
     {#if result}
+      <!-- no +0 −0 for a scope with no files: the count says it -->
       <span class="summary kdp-num">
-        {plural(files.length + (result.more ?? 0), "file")} · <span class="add">+{result.added ?? 0}</span>
-        <span class="rem">−{result.removed ?? 0}</span>
+        {plural(files.length + (result.more ?? 0), "file")}{#if files.length}
+          · <span class="add">+{result.added ?? 0}</span>
+          <span class="rem">−{result.removed ?? 0}</span>{/if}
       </span>
     {/if}
     <span class="grow"></span>
@@ -263,15 +265,13 @@
 
   {#if shownTurn}
     <p class="turnline">“{firstLine(shownTurn.text, 160)}” · {ago(shownTurn.when)}{shownTurn.undone ? " · undone" : ""}</p>
-  {:else if result?.name && scope !== "turn" && scope !== "earlier"}
-    <p class="turnline">{result.name}</p>
   {/if}
 
   <div class="body">
     <nav class="files kdp-scroll" aria-label="Changed files">
       <div class="fhead">
         <span class="kdp-caps">{plural(files.length, "file")}</span>
-        {#if result}<span class="kdp-num"><span class="add">+{result.added ?? 0}</span> <span class="rem">−{result.removed ?? 0}</span></span>{/if}
+        {#if result && files.length}<span class="kdp-num"><span class="add">+{result.added ?? 0}</span> <span class="rem">−{result.removed ?? 0}</span></span>{/if}
       </div>
       <div role="listbox" aria-label="Files" class="flist">
         {#each files as f (f.path)}
@@ -649,7 +649,8 @@
     flex-wrap: wrap;
     gap: 8px;
   }
-  .fh .cur {
+  /* the way on (Next change) is marked while it can be taken */
+  .fh .cur:not(:disabled) {
     border-color: var(--p-cyan);
   }
   .diff {

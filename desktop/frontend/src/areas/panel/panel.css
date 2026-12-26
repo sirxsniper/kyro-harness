@@ -86,15 +86,11 @@
   background: var(--p-sel);
 }
 
-/* Thin overlay scrollbars (design spec 2c). */
+/* Thin scrollbars (design spec 2c): base.css's ::-webkit-scrollbar rules,
+   the thumb shown on hover (no scrollbar-color: it brings the system's own
+   scrollbar back, with its arrows). */
 .kdp .kdp-scroll {
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-.kdp .kdp-scroll:hover,
-.kdp .kdp-scroll:focus-within {
-  scrollbar-color: var(--p-line) transparent;
 }
 
 .kdp .kdp-sr {

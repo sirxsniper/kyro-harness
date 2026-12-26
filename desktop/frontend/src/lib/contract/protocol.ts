@@ -649,7 +649,10 @@ export type DesktopCommand =
   /** What the session loaded: MCP servers, skills, hooks, guides, plugins, commands, agents, memory notes, code intelligence. */
   | { type: "desktop.extensions"; id: string }
   /** A memory note added (value.text), changed (name: its id, value.text) or deleted (name), as /memory does. */
-  | { type: "desktop.memory"; id: string; args: "add" | "change" | "delete"; name?: string; value?: { text: string } };
+  | { type: "desktop.memory"; id: string; args: "add" | "change" | "delete"; name?: string; value?: { text: string } }
+  /** A permission rule added (Settings › Permission rules › Add a rule): args what the user wrote (a command's start, a tool, a file
+   * pattern, or a rule as the settings file writes it), name the scope (yours, project: shared, local: this project on this computer). */
+  | { type: "desktop.rule"; id: string; args: string; name?: "yours" | "project" | "local"; value?: { effect: "allow" | "ask" | "deny" } };
 
 export interface DesktopResults {
   "desktop.changes": {
@@ -713,6 +716,8 @@ export interface DesktopResults {
   "desktop.state": DesktopPart;
   "desktop.extensions": DesktopExtensions;
   "desktop.memory": { memory: DesktopExtensions["memory"] };
+  /** The rules saved, as the settings file writes them (a file pattern is one for reading, writing and editing it). */
+  "desktop.rule": { rules: string[]; effect: string; scope: string };
 }
 
 /** What a session loaded besides the engine (desktop.extensions), as /mcp,

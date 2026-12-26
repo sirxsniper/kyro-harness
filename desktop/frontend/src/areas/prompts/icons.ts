@@ -19,6 +19,7 @@ export const icons = {
   fork: '<circle cx="6" cy="4.5" r="1.8"/><circle cx="14" cy="4.5" r="1.8"/><circle cx="10" cy="15.5" r="1.8"/><path d="M6 6.3v1.2c0 2 4 2.5 4 6.2M14 6.3v1.2c0 2-4 2.5-4 6.2"/>',
   map: '<path d="M3 5l4.5-2 5 2 4.5-2v12l-4.5 2-5-2L3 17z"/><path d="M7.5 3v12M12.5 5v12"/>',
   search: '<circle cx="9" cy="9" r="5"/><path d="M13 13l3.5 3.5"/>',
+  text: '<path d="M4 5h12M4 8.5h12M4 12h12M4 15.5h7"/>',
   phone: '<rect x="6" y="2.5" width="8" height="15" rx="2"/><path d="M9 15h2"/>',
   pen: '<path d="M12.5 4.5l3 3L8 15H5v-3z"/><path d="M11 6l3 3"/>',
   external: '<path d="M8 4H5.5A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16h9a1.5 1.5 0 0 0 1.5-1.5V12"/><path d="M11 3.5h5.5V9M16.5 3.5L9.5 10.5"/>',

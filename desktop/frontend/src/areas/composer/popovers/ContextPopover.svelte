@@ -16,7 +16,7 @@
   import ProgressBar from "../../../lib/ui/ProgressBar.svelte";
   import { runCommand, setSetting, settingValues } from "../actions.svelte";
   import { catalogueCommand } from "../commands";
-  import { clock, contextFigures, resetsAt, tokens } from "../format";
+  import { clock, contextFigures, resetsAt, tokens, windowSize } from "../format";
   import { host } from "../host.svelte";
   import CompactionBar from "../parts/CompactionBar.svelte";
 
@@ -90,18 +90,18 @@
   }
 
   const caps = $derived(["All of it", ...["32k", "64k", "128k", "256k"].filter((k) => parseInt(k) * 1000 < max)]);
-  const capShown = $derived(!rows.ctxlimit || /^all/i.test(rows.ctxlimit) ? `All of it · ${tokens(max)}` : rows.ctxlimit.replace(/^at most /i, "At most "));
+  const capShown = $derived(!rows.ctxlimit || /^all/i.test(rows.ctxlimit) ? `All of it · ${windowSize(max)}` : rows.ctxlimit.replace(/^at most /i, "At most "));
 </script>
 
 <div class="wrap" bind:this={box} tabindex="-1">
   <div class="head">
     <h2>Context</h2>
-    <span class="src">{detail?.window_from_server === false ? `capped at ${tokens(max)} in Settings` : "window read from the server"}</span>
+    <span class="src">{detail?.window_from_server === false ? `capped at ${windowSize(max)} in Settings` : "window read from the server"}</span>
   </div>
 
   {#if max}
     <div class="figure">
-      <span class="big tnum">{tokens(used)}</span><span class="of">of {tokens(max)} used</span>
+      <span class="big tnum">{tokens(used)}</span><span class="of">of {windowSize(max)} used</span>
       <span class={["left", { over: f.over }]} style:color={f.over ? undefined : color}>{f.leftWords}</span>
     </div>
 
@@ -191,7 +191,7 @@
         {#if windowMenu}
           <div class="options kd-pop" role="listbox" aria-label="Context window">
             {#each caps as c (c)}
-              <button type="button" role="option" aria-selected={capShown.startsWith(c)} onclick={() => cap(c === "All of it" ? "All" : c)}>{c === "All of it" ? `All of it · ${tokens(max)}` : `At most ${c}`}</button>
+              <button type="button" role="option" aria-selected={capShown.startsWith(c)} onclick={() => cap(c === "All of it" ? "All" : c)}>{c === "All of it" ? `All of it · ${windowSize(max)}` : `At most ${c}`}</button>
             {/each}
           </div>
         {/if}

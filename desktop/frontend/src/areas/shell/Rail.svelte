@@ -9,7 +9,7 @@
   import { openBackgroundTask } from "../prompts";
   import { getApp } from "./app.svelte";
   import { toggleSidebar } from "./actions";
-  import { mark, sameFolder, working } from "./session";
+  import { mark, sameFolder, sessionName, working } from "./session";
 
   let { compact = false }: { compact?: boolean } = $props();
   const app = getApp();
@@ -73,7 +73,7 @@
       for (const c of p.recent ?? []) {
         if (c.session && app.sessions.get(c.session)) continue;
         if (seen.has(c.path.toLowerCase()) || seen.has(c.id.toLowerCase())) continue;
-        rows.push({ key: c.path, title: c.title || "New session", conversation: c, when: c.updated });
+        rows.push({ key: c.path, title: sessionName(c.title) || "New session", conversation: c, when: c.updated });
       }
       const filtered = q ? rows.filter((r) => r.title.toLowerCase().includes(q)) : rows;
       if (q && !filtered.length && !p.name.toLowerCase().includes(q)) continue;
@@ -168,23 +168,34 @@
   ];
 
   const server = $derived(active?.status);
-  const serverName = $derived(server?.provider || (server?.state === "no_model" ? "No model chosen" : server ? "Model server" : "No session"));
+  // a session on screen whose core has not said its state yet is starting
+  const starting = $derived(!!active && !server && active.info.state !== "ended");
+  const serverName = $derived(
+    server?.provider || (server?.state === "no_model" ? "No model chosen" : server ? "Model server" : starting ? "Starting…" : "No session"),
+  );
   const serverLine = $derived(
     !server
-      ? "Open a folder to start"
+      ? starting
+        ? "the session is starting"
+        : "Open a folder to start"
       : server.state === "connecting"
         ? "connecting…"
         : server.state === "no_model"
           ? "choose a model in Options"
           : [server.model_name, "connected"].filter(Boolean).join(" · "),
   );
+  // the avatar's letters are the server's own name's; the placeholders
+  // ("No model chosen", "Starting…", "No session") get the tile instead
   const initials = $derived(
-    (serverName || "K")
-      .split(/\s+/)
-      .map((w) => w[0])
-      .join("")
-      .slice(0, 2)
-      .toUpperCase(),
+    server?.provider
+      ? server.provider
+          .split(/[\s._-]+/)
+          .filter(Boolean)
+          .map((w) => w[0])
+          .join("")
+          .slice(0, 2)
+          .toUpperCase()
+      : "",
   );
 </script>
 
@@ -242,11 +253,11 @@
       </button>
     </div>
     <div class="account">
-      <span class="avatar" aria-hidden="true">{initials}</span>
+      {#if initials}<span class="avatar" aria-hidden="true">{initials}</span>{:else}<span class="avatar tile" aria-hidden="true"><Tile size={28} /></span>{/if}
       <div class="who">
-        <div class="n">{serverName}</div>
-        <div class="l">
-          <span class={["sdot", server?.state === "no_model" ? "warn" : server?.state === "connecting" ? "muted" : server ? "ok" : "muted"]}></span>{serverLine}
+        <div class="n" title={serverName}>{serverName}</div>
+        <div class="l" title={serverLine}>
+          <span class={["sdot", server?.state === "no_model" ? "warn" : server?.state === "connecting" || starting ? "muted" : server ? "ok" : "muted"]}></span><span class="txt">{serverLine}</span>
         </div>
       </div>
       <button type="button" class="gear" aria-label={app.update?.available ? "Settings · an update is ready" : "Settings"} onclick={() => app.openView("settings")}>
@@ -593,6 +604,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .avatar.tile {
+    background: none;
+    display: flex;
+  }
   .l {
     font: 400 12px/16px var(--font);
     color: var(--text-3);
@@ -601,6 +616,12 @@
     gap: 6px;
     white-space: nowrap;
     overflow: hidden;
+  }
+  /* the text is its own box: a long line ends in "…", never cut mid-letter */
+  .l .txt {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .sdot {
     width: 7px;
