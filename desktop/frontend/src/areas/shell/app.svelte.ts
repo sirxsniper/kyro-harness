@@ -469,7 +469,8 @@ export class App {
   async copy(text: string, what = ""): Promise<void> {
     try {
       await this.backend.clipboardWrite(text);
-      const lines = text.split("\n").length;
+      // a trailing newline ends the last line, it is not one more ("5\n" is 1 line)
+      const lines = text ? text.replace(/\r?\n$/, "").split("\n").length : 0;
       this.toast({ level: "ok", title: what || `Copied ${lines} line${lines === 1 ? "" : "s"}` });
     } catch (e) {
       this.toast({ level: "error", title: "Nothing was copied", body: String(e) });

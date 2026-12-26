@@ -31,6 +31,33 @@ export function whole(t: TextOrBlob | undefined): Promise<string> {
   return p;
 }
 
+/** A text's lines: a newline ends a line, so a trailing one starts no empty
+ * line of its own ("5\n" is one line). */
+export function linesOf(t: string): string[] {
+  if (!t) return [];
+  return t.replace(/\r?\n$/, "").split(/\r?\n/);
+}
+
+// What the shell tool adds for the model (tools/shell.go), left out of a
+// command's preview as the terminal leaves it out (tui/render.go kyroLine).
+const kyroAlways = ["The command failed.", "[output was long"];
+const kyroFailed = ["The command timed out", "The command was stopped because", "Verify failed.", "All checks passed", "Verify stopped to read"];
+
+/** A command's output as the lines worth reading (the terminal's
+ * outputLines): no "exit_code: N", no stdout:/stderr: markers, no blank
+ * lines, nothing Kyro added for the model. */
+export function commandLines(out: string, failed: boolean): string[] {
+  const lines: string[] = [];
+  for (const l of out.split(/\r?\n/)) {
+    if (l.startsWith("exit_code:") || l === "stdout:" || l === "stderr:") continue;
+    if (kyroAlways.some((p) => l.startsWith(p))) continue;
+    if (failed && (kyroFailed.some((p) => l.startsWith(p)) || l.includes("is not held any more"))) continue;
+    if (!l.trim()) continue;
+    lines.push(l);
+  }
+  return lines;
+}
+
 /** An output line that says what failed (not a summary such as
  * "1 failed | 34 passed"): drawn in the error colour. */
 export function failLine(line: string): boolean {

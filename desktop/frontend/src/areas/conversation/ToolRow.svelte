@@ -11,7 +11,7 @@
   import { clock } from "../shell/clock.svelte";
   import Diff from "./Diff.svelte";
   import Markdown from "./Markdown.svelte";
-  import { blobUrl, failLine, shown } from "./text";
+  import { blobUrl, commandLines, failLine, linesOf, shown } from "./text";
 
   let { item, session, recent = false }: { item: Item; session: string; recent?: boolean } = $props();
   const app = getApp();
@@ -28,7 +28,12 @@
   const counts = $derived(f.added !== undefined || f.removed !== undefined);
   const resultText = $derived(shown(f.result));
   const reason = $derived((f.reason ?? "").split("\n").filter(Boolean).slice(0, 2));
-  const hasBody = $derived(!!f.diff || !!resultText || (!!f.input && f.family === "command"));
+  // A command's preview holds its output lines only (design spec 4): the
+  // row already says the exit code, and what the shell tool adds for the
+  // model stays in the output viewer.
+  const command = $derived(f.family === "command" && f.result_format !== "markdown" && /^exit_code:/.test(resultText));
+  const allOut = $derived(command ? commandLines(resultText, f.status === "error" || (exit ?? 0) !== 0) : linesOf(resultText));
+  const hasBody = $derived(!!f.diff || allOut.length > 0 || (!!resultText && f.result_format === "markdown"));
   const flagged = $derived(!!f.flags?.length || !!f.unasked);
   const words: Record<string, string> = {
     delete: "DELETES",
@@ -43,7 +48,7 @@
   let userOpen = $state<boolean | undefined>(undefined);
   // Checks show their results as lines (✓ passed, ✗ failed with why) under the row.
   const checks = $derived(toolLook(f.name ?? "", f.family).icon === "checks" && !f.diff && f.result_format !== "markdown");
-  const open = $derived(userOpen ?? (((f.status === "error" || f.status === "attention") && !!resultText) || (recent && !!f.diff && f.status === "done")));
+  const open = $derived(userOpen ?? (((f.status === "error" || f.status === "attention") && hasBody) || (recent && !!f.diff && f.status === "done")));
 
   $effect(() => (f.status === "running" ? clock.use() : undefined));
   const ticking = $derived(f.status === "running" && f.started_at ? duration(Math.max(0, clock.now - f.started_at)) : "");
@@ -78,8 +83,8 @@
     return failLine(line);
   }
 
-  const outLines = $derived(resultText.split("\n").slice(0, 12));
-  const moreOut = $derived(Math.max(0, resultText.split("\n").length - 12));
+  const outLines = $derived(allOut.slice(0, 12));
+  const moreOut = $derived(Math.max(0, allOut.length - 12));
   const images = $derived((f.images ?? []) as BlobRef[]);
 </script>
 
@@ -145,7 +150,7 @@
           {#if moreOut}<span>… {moreOut} more lines</span>{/if}
           <Button variant="ghost" size="sm" kbd="Ctrl+O" onclick={openOutput}>Open output</Button>
         </div>
-      {:else if resultText}
+      {:else if outLines.length}
         <div class="out" role="log">
           {#each outLines as l, i (i)}<div class={{ fail: failing(l) }}>{l || " "}</div>{/each}
         </div>
@@ -306,8 +311,9 @@
     border: 1px solid var(--line-soft);
     border-radius: var(--r-card);
     padding: 8px 12px;
-    white-space: pre;
-    overflow-x: auto;
+    /* a long line wraps (as the terminal's preview does), never cut unseen */
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .out .fail {
     color: var(--bad);
