@@ -285,7 +285,9 @@
             </section>
           {/if}
 
-          <h2 class="h2">Connect a server</h2>
+          <!-- a choice for the Connect step (3): it is made here and taken there,
+               once the project is open (the engine needs the folder first) -->
+          <h2 class="h2">Where do your models run?</h2>
           <div class="choices" role="radiogroup" tabindex="-1" aria-label="Where your models run" onkeydown={choiceKey}>
             {#each choices as c, i (c.value)}
               <button
@@ -303,7 +305,7 @@
           </div>
           <p class="note">
             <Icon name="info" size={14} />
-            <span>Kyro connects it from your first project. A server found running on this computer is offered there too{imported?.copied.length ? "; the servers you imported are ready" : ""}.</span>
+            <span>Kyro connects it once you open a project, the next step; a server running on this computer is offered then too{imported?.copied.length ? ", and the servers you imported are ready" : ""}.</span>
           </p>
           <div class="nav">
             <button type="button" class="btn ghost" onclick={leave}>Skip for now</button>
