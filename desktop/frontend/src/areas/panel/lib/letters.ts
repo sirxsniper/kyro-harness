@@ -34,6 +34,11 @@ export function letterOf(status: string | undefined): Letter {
   }
 }
 
+/** Whether a Changes read gave a letter for this path. */
+export function knowsLetter(path: string): boolean {
+  return known.has(path);
+}
+
 /** The letter for a path of the session's list. */
 export function fileLetter(path: string, f?: { status?: string; new?: boolean; deleted?: boolean }): Letter {
   if (f?.status) return letterOf(f.status);

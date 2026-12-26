@@ -3,10 +3,10 @@
   // changed with its counts (a click opens it in the Changes view), the
   // folder's git, and the Changes view, Undo last turn, Ask for a review.
   import Icon from "../Icon.svelte";
-  import { runCommand } from "../lib/commands";
+  import { desktop, runCommand } from "../lib/commands";
   import { plural } from "../lib/format";
   import { navigate, type Toasts } from "../lib/host.svelte";
-  import { fileLetter } from "../lib/letters";
+  import { fileLetter, knowsLetter, rememberLetters } from "../lib/letters";
   import type { Session } from "../../../lib/session/store.svelte";
 
   let { session, toasts }: { session: Session; toasts: Toasts } = $props();
@@ -15,6 +15,23 @@
   const changed = $derived(desk?.changed ?? []);
   const git = $derived(desk?.git);
   const working = $derived(session.status?.state === "working");
+
+  // The session's list has no letters (A new, D deleted, M changed): they
+  // come with a Changes read, made once for the paths the tab does not
+  // know yet (again when a new one comes), not while Kyro works.
+  let learned = $state(0);
+  let asked = "";
+  $effect(() => {
+    const unknown = changed.filter((c) => !knowsLetter(c.path)).map((c) => c.path);
+    const key = unknown.join("|");
+    if (!unknown.length || working || key === asked) return;
+    asked = key;
+    void desktop(session, { type: "desktop.changes", args: "session" }).then((r) => {
+      if (!r) return;
+      rememberLetters(r.files);
+      learned++;
+    });
+  });
 
   async function undo() {
     const ack = await runCommand(session, "undo", undefined, toasts);
@@ -34,7 +51,7 @@
     <span class="kdp-meta">{changed.length ? plural(changed.length, "file") : ""}</span>
   </div>
   {#each changed as c (c.path)}
-    {const letter = $derived(fileLetter(c.path))}
+    {const letter = $derived((void learned, fileLetter(c.path)))}
     <button type="button" class="file" title={c.path} onclick={() => navigate("changes", { path: c.path, scope: "session" })}>
       <span class={["letter", letter.tone]} title={letter.word}>{letter.letter}</span>
       <span class="path"><bdi>{c.path}</bdi></span>

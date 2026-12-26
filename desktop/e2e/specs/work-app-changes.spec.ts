@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { test, expect } from "../lib/fixtures.ts";
 import type { Script } from "../lib/fake.ts";
 import { runDir } from "../lib/env.ts";
-import { catchCalls, shot, turn, waitCaught, forgetCaught } from "./work-lib.ts";
+import { catchCalls, rightTab, shot, turn, waitCaught, forgetCaught } from "./work-lib.ts";
 
 const app0 = ["// The app.", "const greeting = 'hello world';", "const count = 1;", "", "function main() {", "  console.log(greeting, count);", "}", "", "main();", "const tail = 'end';", ""].join("\n");
 const notes0 = "# Notes\n\nThe first note.\nThe second note.\n";
@@ -56,6 +56,14 @@ test("changes: every scope, letters and counts, word highlights, previous and ne
   await turn(app, id, "change the app please");
   expect(readFileSync(join(project, "app.js"), "utf8")).toContain("hello there");
   expect(existsSync(join(project, "new.txt"))).toBe(true);
+
+  // The right panel's Changes tab, before any Changes view: each file with its letter and counts.
+  const tab = await rightTab(app, "Changes");
+  const tabFile = (name: RegExp) => tab.getByRole("button", { name });
+  await expect(tabFile(/new\.txt/).locator(".letter")).toHaveText("A");
+  await expect(tabFile(/app\.js/).locator(".letter")).toHaveText("M");
+  await expect(tabFile(/app\.js/)).toContainText("+2");
+  await shot(app, "work-changes-00-panel-tab");
 
   // This turn: app.js (M, two changes) and new.txt (A).
   await page.keyboard.press("Control+d");

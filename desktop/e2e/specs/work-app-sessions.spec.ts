@@ -210,3 +210,30 @@ test("sessions: rewind to before a message, fork, open a saved one again and del
   expect(existsSync(original)).toBe(false);
   expect(existsSync(forked)).toBe(true);
 });
+
+test("sessions: fork from before a message, which comes back to the box to change", async ({ launch }) => {
+  const app = await launch({ script, git: true, settings: { mode: "auto" } });
+  const page = app.page;
+  const id = (await app.sessions())[0].id;
+  await turn(app, id, "first: write alpha");
+  await turn(app, id, "second: write beta");
+  const original = (await app.sessions())[0].conversation;
+
+  const view = await sessionsView(app);
+  const detail = view.getByRole("main", { name: "The session" });
+  await detail.locator("li").filter({ hasText: "second: write beta" }).getByRole("button", { name: "Fork from here" }).click();
+  const fork = page.getByRole("dialog");
+  await expect(fork).toContainText("Fork");
+  // The row's message is chosen: the fork starts before it.
+  await expect(fork.getByRole("radio", { name: /Before second: write beta/ })).toBeChecked();
+  await shot(app, "work-sessions-10-fork-from-here");
+  await fork.getByRole("button", { name: "Fork", exact: true }).click();
+  await expect(fork).toBeHidden();
+
+  // The session goes on in the fork, with the message back in the box; the original is kept.
+  await expect(app.composer()).toHaveValue("second: write beta");
+  await expect.poll(async () => (await app.sessions())[0].conversation).not.toBe(original);
+  await expect.poll(async () => (await saved(app)).length).toBe(2);
+  expect(existsSync(original)).toBe(true);
+  expect(existsSync(join(app.home.project, "beta.txt"))).toBe(true); // the files are not touched
+});
