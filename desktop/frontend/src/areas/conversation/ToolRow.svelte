@@ -109,6 +109,34 @@
   }
 
   const outLines = $derived(resultText.split("\n").slice(0, 12));
+  // Checks as lines (design spec 7): ✓ passed, ✗ failed with up to two
+  // lines of why under it in red, ■ stopped; the rest of the output in the
+  // second text colour. The engine's closing words to the model ("Verify
+  // failed. Fix the failures above, then run verify again.") are not shown.
+  const checkRows = $derived.by(() => {
+    const rows: { kind: "ok" | "fail" | "stop" | "why" | "plain"; text: string }[] = [];
+    let why = 0;
+    for (const l of outLines) {
+      const t = l.trimStart();
+      if (/^Verify\b.*\brun verify again\b/i.test(t)) continue;
+      if (/^(✓|ok\b|PASS)/.test(t)) {
+        rows.push({ kind: "ok", text: t.replace(/^✓\s*/, "") });
+        why = 0;
+      } else if (/^(✗|✕|×|FAIL|not ok)/.test(t)) {
+        rows.push({ kind: "fail", text: t.replace(/^[✗✕×]\s*/, "") });
+        why = 2;
+      } else if (/^(■|stopped)/.test(t)) {
+        rows.push({ kind: "stop", text: t });
+        why = 0;
+      } else if (why > 0 && t) {
+        rows.push({ kind: "why", text: t });
+        why--;
+      } else rows.push({ kind: "plain", text: l || " " });
+    }
+    // no blank lines left trailing where the closing words were
+    while (rows.length && rows[rows.length - 1].kind === "plain" && !rows[rows.length - 1].text.trim()) rows.pop();
+    return rows;
+  });
   const moreOut = $derived(Math.max(0, resultText.split("\n").length - 12));
   const images = $derived((f.images ?? []) as BlobRef[]);
 </script>
@@ -172,8 +200,12 @@
         <Markdown text={resultText} />
       {:else if checks}
         <div class="checks">
-          {#each outLines as l, i (i)}
-            {@render checkLine(l, i)}
+          {#each checkRows as r, i (i)}
+            {#if r.kind === "ok"}<div class="ck"><span class="okm">✓</span>{r.text}</div>
+            {:else if r.kind === "fail"}<div class="ck"><span class="badm">✗</span>{r.text}</div>
+            {:else if r.kind === "stop"}<div class="ck warnl">{r.text}</div>
+            {:else if r.kind === "why"}<div class="ck why">{r.text}</div>
+            {:else}<div class="ck" data-line={i}>{r.text}</div>{/if}
           {/each}
         </div>
         <div class="outfoot">
@@ -192,15 +224,6 @@
     </div>
   {/if}
 </div>
-
-{#snippet checkLine(l: string, i: number)}
-  {const t = $derived(l.trimStart())}
-  {#if /^(✓|ok\b|PASS)/.test(t)}<div class="ck"><span class="okm">✓</span>{t.replace(/^✓\s*/, "")}</div>
-  {:else if /^(✗|✕|×|FAIL|not ok)/.test(t)}<div class="ck"><span class="badm">✗</span>{t.replace(/^[✗✕×]\s*/, "")}</div>
-  {:else if /^(■|stopped)/.test(t)}<div class="ck warnl">{t}</div>
-  {:else if l.startsWith("  ") || l.startsWith("\t")}<div class="ck why">{t}</div>
-  {:else}<div class="ck" data-line={i}>{l || " "}</div>{/if}
-{/snippet}
 
 <style>
   .tool {
