@@ -176,6 +176,17 @@ export class App {
     if (boot.open?.session) this.show(boot.open.session);
     else if (boot.open?.folder) void this.openFolder(boot.open.folder);
     else if (this.sessions.list.length) this.show(this.sessions.list[0].id);
+    else if (!this.firstRun) void this.startUp(boot.prefs.onStart);
+  }
+
+  /** The window's start after the first run (Settings › Behaviour › On
+   * start, spec 8k): the last project's last conversation again, or a new
+   * session there. No project yet, or the last one gone: the start view. */
+  private async startUp(how: Prefs["onStart"] | undefined): Promise<void> {
+    const last = this.projects.filter((p) => !p.missing).reduce<Project | undefined>((a, p) => (!a || p.lastOpened > a.lastOpened ? p : a), undefined);
+    if (!last) return;
+    if (how !== "new" && last.recent?.length) await this.openConversation(last.folder, "continue");
+    else await this.openFolder(last.folder);
   }
 
   close(): void {

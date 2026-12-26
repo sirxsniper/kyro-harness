@@ -223,6 +223,10 @@ func (d *Desktop) coreEnv() []string {
 	if d.Paths.Isolated || d.Paths.Portable {
 		env = append(env, "KYRO_DESKTOP_HOME="+d.Paths.Home)
 	}
+	// The browser chosen in Settings for screenshots (the engine reads it first).
+	if b := d.prefs.Get().Browser; b != "" {
+		env = append(env, "KYRO_BROWSER="+b)
+	}
 	return env
 }
 

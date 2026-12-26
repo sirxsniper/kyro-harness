@@ -74,7 +74,13 @@ full/reduced/off (reduced also when the system asks; off: nothing moves) · `fon
 `notify` background/always/never · `closeWhileWorking` ask/background/stop ·
 `idleSessionMinutes` (0 = keep) · `updates` notify/auto/off (a newer
 Kyro Desktop: tell me; download it and install it when the app quits;
-look only when asked) · `sidebar`, `rightPanel`, `rightTab`
+look only when asked) · `onStart` reopen/new (the window's start: the
+last session again, or a new one in the last project) · `browser` (the
+browser screenshots use, a program's path; "" = the one found, which
+`app.browser` names; sessions get it as `KYRO_BROWSER`) · `pictures`,
+`pictureSize` small/medium/large (pictures in the conversation, or a line
+of text each) · `taskbarProgress` (the taskbar button shows working and
+needs you) · `sidebar`, `rightPanel`, `rightTab`
 work/changes/pictures/session, `sidebarWidth`, `rightWidth` · `keys` (action → keys,
 overrides of `DefaultKeys`) · `editor` (`{file}`, `{line}`) · `window`
 (place, kept by the backend) · `importDeclined`.

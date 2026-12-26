@@ -62,4 +62,19 @@ func TestPrefsNormalise(t *testing.T) {
 	if d.Theme != "dark" || d.Keys["send"] != "Ctrl+Enter" {
 		t.Fatalf("patched prefs = %+v", d)
 	}
+	// Settings' newer rows: their defaults, kept in range, patched.
+	n := DefaultPrefs()
+	if n.OnStart != "reopen" || !n.Pictures || n.PictureSize != "medium" || !n.TaskbarProgress || n.Browser != "" {
+		t.Fatalf("default prefs = %+v", n)
+	}
+	n.OnStart, n.PictureSize = "sometimes", "huge"
+	n.Normalise()
+	if n.OnStart != "reopen" || n.PictureSize != "medium" {
+		t.Fatalf("normalised prefs = %+v", n)
+	}
+	off, small, edge := false, "small", `C:\Edge\msedge.exe`
+	PrefsPatch{Pictures: &off, PictureSize: &small, TaskbarProgress: &off, Browser: &edge}.Apply(&n)
+	if n.Pictures || n.PictureSize != "small" || n.TaskbarProgress || n.Browser != edge {
+		t.Fatalf("patched prefs = %+v", n)
+	}
 }

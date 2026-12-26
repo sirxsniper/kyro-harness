@@ -120,8 +120,17 @@
   {#if live && f.progress?.length}
     <div class="progress">{#each f.progress.slice(-2) as p, i (i)}<div>{p}</div>{/each}</div>
   {/if}
-  {#if images.length}
-    <div class="pics">
+  {#if images.length && app.prefs.pictures === false}
+    <!-- Settings › Appearance › Pictures in the conversation off: a line of text each -->
+    <div class="pic-lines">
+      {#each images as im, i (im.blob)}
+        <button type="button" class="pic-line" onclick={() => (f.link ? app.openPath(f.link, "default") : app.openView("pictures", { item: im.blob }))}>
+          <Icon name="image" size={12} />{im.name ?? im.alt ?? `Picture ${i + 1}`}
+        </button>
+      {/each}
+    </div>
+  {:else if images.length}
+    <div class={["pics", app.prefs.pictureSize ?? "medium"]}>
       {#each images as im (im.blob)}
         <button type="button" class="pic" aria-label="Open the picture{im.name ? ' ' + im.name : ''}" onclick={() => (f.link ? app.openPath(f.link, "default") : app.openView("pictures", { item: im.blob }))}>
           <img src={blobUrl(im.blob)} alt={im.alt ?? im.name ?? "A picture the tool took"} loading="lazy" decoding="async" />
@@ -291,6 +300,40 @@
     max-height: 220px;
     max-width: min(100%, 480px);
     object-fit: contain;
+  }
+  /* Settings › Appearance › Picture size (medium: the sizes above) */
+  .pics.small .pic,
+  .pics.small .pic img {
+    max-height: 120px;
+  }
+  .pics.small .pic img {
+    max-width: min(100%, 260px);
+  }
+  .pics.large .pic,
+  .pics.large .pic img {
+    max-height: 380px;
+  }
+  .pics.large .pic img {
+    max-width: min(100%, 760px);
+  }
+  .pic-lines {
+    padding-left: 22px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .pic-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    padding: 0;
+    background: none;
+    font: 400 12.5px/20px var(--font);
+    color: var(--cyan-text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
   .body {
     padding-left: 22px;
