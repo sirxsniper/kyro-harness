@@ -147,7 +147,7 @@ func TestVerifyOfPicturedPagesSaysThePicturesProveThem(t *testing.T) {
 	env.State.AddPicture(Pic{Address: addr, Place: "index.html", W: 390, H: 844, Full: true})
 	env.State.ReviewPictures("", "#1 (1280×800): seen: the title and the button; wrong: none; missing: none\n#2 (390×844): seen: the title and the button; wrong: none; missing: none")
 	r := run(t, env, Verify{}, check)
-	if r.IsError || r.Display != PicturesProve || !strings.Contains(r.Content, "Nothing was run") || !strings.Contains(r.Content, "(grep -q 'Click me' index.html)") || strings.Contains(r.Content, "Take each changed page") {
+	if r.IsError || r.Display != PicturesProve || !strings.Contains(r.Content, "These pages are proven already") || !strings.Contains(r.Content, "were not run") || !strings.Contains(r.Content, "(grep -q 'Click me' index.html)") || strings.Contains(r.Content, "Take each changed page") {
 		t.Fatalf("pictured and reviewed: %+v", r)
 	}
 	run(t, env, WriteFile{}, map[string]any{"file_path": "index.html", "content": "<title>Click Counter</title><button>Click</button>\n"})

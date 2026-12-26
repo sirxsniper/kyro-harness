@@ -252,7 +252,7 @@ const PicturesProve = "the pictures prove these pages"
 
 // picturedPagesNote is verify's answer then: no refusal, no ask for the
 // pictures it has.
-const picturedPagesNote = "Nothing was run: these checks only look at files or at the code's syntax (%s). The pages need no check of that kind: their pictures, taken whole after your last change and reviewed, prove them. Write your reply. A change to a page makes its pictures due again; a change to code that runs needs a check that runs it."
+const picturedPagesNote = "These pages are proven already: their pictures, taken whole after your last change and reviewed, prove them, and nothing more is needed. The checks given only look at files or at the code's syntax (%s), so they were not run. Write your reply now. A change to a page makes its pictures due again; a change to code that runs needs a check that runs it."
 
 // FileChecksOnly reports whether checks that passed, the project's and a
 // plan's, a workflow's or a goal's, prove nothing of the change, as verify
