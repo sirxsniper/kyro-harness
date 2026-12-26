@@ -91,6 +91,14 @@
     settingsPrompts.add(p.id);
     const st = stepOf(p);
     if (st && st !== "project") lastStep = st;
+    if (reconnecting && p.kind === "picker" && (p.fields as { title?: string }).title === "Servers and keys") {
+      const add = ((p.fields as { options?: { id: string; label: string }[] }).options ?? []).find((o) => o.label === "Add a server");
+      reconnecting = false;
+      if (add) {
+        void answer(p, { option_id: add.id });
+        return;
+      }
+    }
     if (p.kind === "picker" && choice && autoPicked !== p.id) {
       const opts = (p.fields as { options?: { id: string; label: string }[] }).options ?? [];
       const isConnect = opts.some((o) => o.label === "A cloud provider") && opts.some((o) => o.label === "Kyro");
@@ -102,6 +110,37 @@
       }
     }
   });
+
+  // "Back" on a page after the ways to connect (a provider's list, an
+  // address, a key, the models) goes back to them: the engine ends its
+  // connect step there, so it is asked again. Not for the ways themselves.
+  let backFrom = $state("");
+  $effect(() => {
+    const s = session;
+    const p = prompt;
+    if (p && p.id !== backFrom) backFrom = "";
+    if (!backFrom || !s || p || ended || s.status?.state !== "no_model") return;
+    backFrom = "";
+    connectAgain(s);
+  });
+
+  // The ways to connect asked again: the engine's Servers and keys › Add a
+  // server (its /connect only lists the servers there are).
+  let reconnecting = false;
+  function connectAgain(s: Session) {
+    reconnecting = true;
+    void s.send({ type: "desktop.setting", name: "servers" }).then((ack) => {
+      if (ack.status === "refused") {
+        reconnecting = false;
+        error = ack.message || "Kyro did not open its servers.";
+      }
+    });
+  }
+
+  function waysToConnect(p: Item): boolean {
+    const opts = (p.fields as { options?: { label: string }[] }).options ?? [];
+    return p.kind === "picker" && opts.some((o) => o.label === "A cloud provider") && opts.some((o) => o.label === "Kyro");
+  }
 
   // Done when the session has a model and nothing more to ask.
   $effect(() => {
@@ -115,6 +154,8 @@
 
   async function answer(p: Item, a: { option_id?: string; action?: string; text?: string; dismiss?: boolean }) {
     error = "";
+    const st = stepOf(p);
+    if (a.dismiss && (st === "connect" || st === "model") && !waysToConnect(p)) backFrom = p.id;
     try {
       const ack = await session!.send({ type: "answer", request_id: p.id, ...a });
       if (ack.status === "refused") error = ack.message || "Kyro did not take that answer.";
@@ -322,7 +363,7 @@
             </div>
             {#if session.status?.state === "no_model"}
               <div class="nav">
-                <button type="button" class="btn primary" onclick={() => session?.send({ type: "run_command", name: "connect" })}>Connect a server</button>
+                <button type="button" class="btn primary" onclick={() => session && connectAgain(session)}>Connect a server</button>
               </div>
             {/if}
           {/if}
