@@ -1,0 +1,111 @@
+# Privacy
+
+This policy covers the two programs built from this repository:
+
+- **Kyro Code**, the terminal app (`kyro`), on macOS, Linux and Windows.
+- **Kyro Desktop**, the Windows app, installed (`KyroDesktop-Setup-x64.exe`) or portable (`KyroDesktop-x64.exe`).
+
+Last changed 26 December 2026. Changes to this page are in the repository's history.
+
+## In short
+
+- Neither app has telemetry, analytics, usage statistics, crash reporting, advertising or an install ID. Nothing about you or your work is sent to the project or its author.
+- Your messages, code, files and pictures go only to the model servers you set up, and to the services you choose to use: a Kyro account sign-in, remote control, MCP servers, plugins.
+- On its own, each app does one thing over the network: it asks GitHub whether a newer version is out. The request carries no personal data, and you can turn it off.
+- When the model searches the web, the search goes through Exa. In Ask mode you are asked first, and a rule turns it off for good.
+
+## What is sent, where and when
+
+### The check for a new version (on unless you turn it off)
+
+**Kyro Code** asks GitHub for the newest release:
+
+- **Where:** `https://api.github.com/repos/sirxsniper/kyro-harness/releases/latest` (GitHub).
+- **What:** one request with the headers `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, Go's standard `User-Agent` (`Go-http-client`), and `If-None-Match` with the tag GitHub gave the last answer, so it can answer "nothing new". Not your Kyro version, your system, an ID, your project or anything you typed: Kyro compares the answer with its own version on your computer.
+- **A GitHub token, only when one is there:** when `KYRO_GITHUB_TOKEN`, `GITHUB_TOKEN` or `GH_TOKEN` is set, or the GitHub CLI is signed in (`gh auth token`), Kyro Code sends that token to GitHub with the request, so GitHub's rate limit counts your account instead of your address. GitHub then knows which GitHub account asked. The token goes to GitHub and nowhere else.
+- **When:** at start, when the last check by any Kyro Code on this computer is more than an hour old, and every 2 hours while the screen is open. Every Kyro Code on the computer shares the last answer (`~/.kyro/update.json`), so GitHub is asked at most once in that time. `kyro -p`, `kyro bg`, `kyro --rpc`, background remote-control sessions (`kyro --rc`), the engine inside Kyro Desktop and builds made from the source never check.
+- **Turn it off:** `/settings` → **Updates** → **Off** (it is saved as `"updates": "off"` in `~/.kyro/settings.json`). **Tell me** (the default) only shows that a new version is out; **Install automatically** also downloads it.
+
+**Kyro Desktop**, installed, asks GitHub for its releases:
+
+- **Where:** `https://api.github.com/repos/sirxsniper/kyro-harness/releases?per_page=40` (GitHub).
+- **What:** one request with the headers `Accept: application/vnd.github+json` and `User-Agent: kyro-desktop/<version>` (for example `kyro-desktop/0.1.0`). No token, no ID, nothing about you or your work.
+- **When:** a minute after the app starts, then every 2 hours while it runs, and when you press **Check now** in Settings › Updates. The portable app and development builds never check.
+- **Turn it off:** with Kyro Desktop closed, set `"updates": "off"` in `%APPDATA%\Kyro Desktop\desktop\prefs.json`. The app then looks only when you press **Check now**. (`"notify"`, the default, only tells you; `"auto"` also downloads a new version and installs it when the app quits.)
+
+As with any connection, GitHub sees your IP address and the time of the request. GitHub's own [privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) covers what it does with them.
+
+### Downloading an update (only when you ask, or set it to automatic)
+
+- **Kyro Code** downloads the build for your system (for example `kyro-windows-amd64.exe`) and the release's `checksums.txt` from GitHub when you run `kyro update`, or by itself when Updates is **Install automatically**. The same token rule applies. Nothing is installed unless the download matches its checksum.
+- **Kyro Desktop** downloads `KyroDesktop-Setup-x64.exe` and `checksums.txt` from the release on GitHub when you press **Install and restart**, or by itself with `"updates": "auto"`, with the same `User-Agent`. It keeps the download in `%APPDATA%\Kyro Desktop\cache\updates` and installs it only if its size and SHA-256 match the release.
+
+### Your model servers (what the apps are for)
+
+- **Where:** only the servers you add: a Kyro console, a cloud provider (OpenAI, Anthropic and the others listed in the README), an open-source server on your computer or network, or any address you type.
+- **What:** your messages and the conversation, the files and command output the model reads, pictures you attach, your key or sign-in token for that server, and a `User-Agent` of `kyro-harness/<version> (<system>)` (Kyro Code) or `kyro-desktop/<version> (Windows)` (Kyro Desktop). Anthropic is reached through Anthropic's own library, which adds its standard headers; its telemetry is turned off.
+- **When:** when you connect (the server's model list) and at every step of a conversation. Kyro also asks the server for a weekly allowance (`/usage`, with the same key) at start, on connecting and when you change model; a Kyro console has one, and other servers answer that they have none.
+- **Finding servers:** at the first start, Kyro looks for model servers running on this computer (`localhost` only). Nothing leaves the computer for this.
+- **Turn it off:** remove the server under `/connect` or Settings › Models and servers.
+
+What a provider does with what you send it is up to that provider and your agreement with it.
+
+### Web search and web pages (when the model uses them)
+
+- **Where:** Exa's hosted service (`https://mcp.exa.ai/mcp`), and the sites the model reads.
+- **What:** for `web_search`, the search words; for `web_fetch`, the address of the page, which Exa reads and returns as text. If Exa cannot read it, Kyro reads the page directly from your computer. Pages on this computer or your local network are always read directly and never named to Exa. With an Exa key you saved, the key goes too. The `User-Agent` is `kyro-harness`.
+- **When:** only when the model calls one of these tools for your task. In **Ask** mode you are asked before each one; in Auto and Bypass they run without asking. `kyro doctor`, `/connect` and Kyro Desktop's **Check this setup** open a connection to Exa to say whether it answers, with no search.
+- **Turn it off:** add a deny rule to your settings file, `~/.kyro/settings.json` for Kyro Code or `%APPDATA%\Kyro Desktop\settings.json` for Kyro Desktop:
+
+  ```json
+  "permissions": { "deny": ["web_search", "web_fetch"] }
+  ```
+
+  Answering **No** in Ask mode also stops that one call. See [Exa](https://exa.ai) for how it handles searches.
+
+The `screenshot` and `browser` tools open pages in a headless browser on your computer, so those pages are fetched from your computer directly. In Ask mode, acting on a site that is not on this computer asks first.
+
+### Kyro account sign-in (only if you choose it)
+
+- **Where:** the Kyro console you sign in to (for example `https://kyro.skynest.uk`, run by the project's author), at the sign-in addresses it publishes (`/.well-known/oauth-authorization-server`).
+- **What:** a standard device sign-in (OAuth 2.0); after it, the access token with each request to that console, and refreshes of that token.
+- **When:** only after you pick **Sign in with your Kyro account**, `kyro login`, or the sign-in in Kyro Desktop's first run or settings. An API key needs no sign-in.
+- **Turn it off:** `kyro logout`, or Sign out under Servers and keys. The tokens are kept in the `signin` folder of the app's own folder until then.
+
+### Remote control (only while you turn it on)
+
+- **Where:** your Kyro console, over HTTPS with your Kyro account sign-in.
+- **What:** what the session shows on screen from the moment you turn it on: your messages and their files, the replies, tool calls and their output, the status bar. Passwords and keys you typed or pasted are sent as their `$NAME`, never their value. Files you send from the page pass through the console, which keeps them in memory only until the remote ends, and are saved on your computer (other than pictures and small texts, in the project's `.kyro/uploads/`).
+- **When:** only after `/remote-control`, `kyro --rc`, or Settings › Remote control in Kyro Desktop. It never starts by itself.
+- **Turn it off:** `/remote-control off`, **End** on the page, signing out, or quitting the session. See [remote-control.md](remote-control.md).
+
+### Extensions you add
+
+MCP servers, plugins and hooks reach only the servers, repositories and commands you add. `kyro plugin add` and `update` fetch the plugin's git repository; `kyro mcp login` signs in to that MCP server. Kyro adds none of these by itself.
+
+### Commands the model runs
+
+The model can run commands and programs for your task, and they may use the network. They run under the permission mode you choose: **Ask** asks before every command that can change something, and Auto asks before risky ones. See [permissions.md](permissions.md).
+
+## What is never sent
+
+- No telemetry, analytics, usage statistics, crash reports or install IDs, to anyone.
+- Bug reports (`/debug` in Kyro Code, **Save a bug report** in Kyro Desktop) are saved on your computer only. Nothing uploads them; share one yourself if you want to.
+- Kyro Desktop's window (Microsoft Edge WebView2) runs with its background networking and component updates turned off.
+
+## What stays on your computer
+
+**Kyro Code** keeps everything in `~/.kyro` (or the folder `KYRO_HOME` names): settings, sessions, memory, undo snapshots, sign-in tokens (`signin/`), logs, and `update.json`. API keys are in the system key store (macOS Keychain, Linux Secret Service, Windows Credential Manager), or in `~/.kyro/keys.json`, readable only by you, where there is no store. A project's own plans, rules and uploads are in its `.kyro` folder.
+
+**Kyro Desktop** keeps everything in `%APPDATA%\Kyro Desktop` (sessions, settings, sign-ins, memory, logs, downloaded updates), with the window's web data in `%LOCALAPPDATA%\Kyro Desktop\WebView2`. API keys are in Windows Credential Manager, under names that start with `Kyro Desktop/`. The portable app keeps all of it in the `Kyro Desktop Data` folder beside itself.
+
+Kyro Desktop looks in Kyro Code's folder only to offer, and on your yes run, the import of your Kyro Code settings, and never changes it.
+
+## Removing the apps and your data
+
+- **Kyro Code:** `kyro uninstall` asks whether to remove the program only, or everything: the program, settings, sessions, memory and keys.
+- **Kyro Desktop:** Settings › Apps › Installed apps › Kyro Desktop › Uninstall. It removes the program, its shortcuts and its registry entries, and asks whether to delete `%APPDATA%\Kyro Desktop` and `%LOCALAPPDATA%\Kyro Desktop` as well. Keys you saved stay in Windows Credential Manager until you remove them there. For the portable app, delete the program and its `Kyro Desktop Data` folder.
+
+## Contact
+
+Questions about this policy, or about what the apps send, go to the project's [GitHub issues](https://github.com/sirxsniper/kyro-harness/issues). The source of both apps is public in this repository, so every claim here can be checked against the code.
