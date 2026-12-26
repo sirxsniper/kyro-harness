@@ -44,8 +44,10 @@ export function layout(items: Item[], elsewhere: (id: string) => boolean = () =>
   let turn: Turn | undefined;
   let block: Block | undefined;
   const top = items.filter((i) => !i.parent);
-  // the welcome of an empty session goes once the conversation starts
-  const started = top.some((i) => i.kind === "user_message");
+  // the welcome of an empty session goes once the conversation starts (a
+  // conversation compacted into its summary has started, though no user
+  // message may be left)
+  const started = top.some((i) => i.kind === "user_message" || i.kind === "compacted");
   // a session's first start sends no welcome item (only /new does): an
   // empty conversation still opens on the welcome
   if (!started && !top.some((i) => i.kind === "welcome" || i.kind === "history")) {

@@ -37,6 +37,11 @@ describe("layout", () => {
     expect(layout([it_("h1", "history", { turns: [] })])[0].blocks[0].entries[0]).toMatchObject({ item: { kind: "history" } });
   });
 
+  it("keeps the welcome off a conversation compacted into its summary", () => {
+    const turns = layout([it_("w1", "welcome"), it_("c1", "compacted", { summary: "s" })]);
+    expect(turns.flatMap((t) => t.blocks.flatMap((b) => b.entries.map((e) => (e.type === "item" ? e.item.kind : e.type))))).toEqual(["compacted"]);
+  });
+
   it("shows a message sent after the turn once, a refusal by its notice, no footer for a turn that only talked", () => {
     const turns = layout([
       it_("u1", "user_message", { text: "first" }),
