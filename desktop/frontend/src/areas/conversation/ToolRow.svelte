@@ -95,9 +95,12 @@
     {:else}
       {#if counts}
         <span class="res">·</span>
-        {#if f.removed === 0 && f.added && f.family === "write"}<span class="res">new,</span>{/if}
-        {#if f.added}<span class="add tnum">+{f.added}</span>{/if}
-        {#if f.removed}<span class="del tnum">−{f.removed}</span>{/if}
+        {#if f.removed === 0 && f.added && f.family === "write"}
+          <span class="res">new,</span><span class="add tnum">+{f.added}</span><span class="res">{f.added === 1 ? "line" : "lines"}</span>
+        {:else}
+          {#if f.added}<span class="add tnum">+{f.added}</span>{/if}
+          {#if f.removed}<span class="del tnum">−{f.removed}</span>{/if}
+        {/if}
       {/if}
       {#if exit !== undefined}<span class="res">·</span><span class={exit === 0 ? "add" : "del"}>exit {exit}</span>{/if}
       {#if display}<span class="res">· {display}</span>{/if}
