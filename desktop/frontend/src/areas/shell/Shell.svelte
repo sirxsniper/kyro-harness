@@ -63,19 +63,25 @@
   // flows (the composer reads data-bypass-flow on its zone).
   const bypassFlow = $derived(!!s && s.status?.mode === "bypass" && working(s));
 
-  // Toasts (design spec 4): bottom right, 16 px above the status bar. With
-  // the right panel shown they keep to its column; without it, a toast that
-  // would cover the composer or its card sits above them instead. Sizes come
-  // from the browser's resize observer (bind:client*), nothing polls.
+  // Toasts (design spec 4): bottom right, up to 380 px wide (so a title
+  // stays on one line), 16 px above the status bar. A toast that would
+  // reach the composer or its card sits above them instead; one that keeps
+  // to the right panel sits above the panel's foot ("Open the work view").
+  // Sizes come from the browser's resize observer (bind:client*), nothing
+  // polls.
   let columnW = $state(0);
   let zoneH = $state(0);
   const statusH = 28;
-  const toastW = $derived(Math.min(380, app.width - 32));
-  const toastRoom = $derived(rightCol ? Math.max(240, Math.min(toastW, rightW - 32)) : toastW);
+  // the right panel's foot: 10 px padding either side of a 20 px line, its rule
+  const panelFootH = 41;
+  const toastRoom = $derived(Math.min(380, app.width - 32));
   const toastBottom = $derived.by(() => {
-    if (rightCol || fullView || whole || !s || !zoneH || !columnW) return statusH + 16;
+    if (fullView || whole || !s || !zoneH || !columnW) return statusH + 16;
     const card = Math.min(760, columnW - 56);
-    return (columnW - card) / 2 < toastRoom + 16 ? statusH + zoneH + 8 : statusH + 16;
+    // from the window's right edge to the composer card's
+    const free = (rightCol ? rightW : 0) + (columnW - card) / 2;
+    if (16 + toastRoom + 8 > free) return statusH + zoneH + 8;
+    return rightCol ? statusH + panelFootH + 8 : statusH + 16;
   });
 </script>
 
