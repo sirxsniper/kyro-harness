@@ -47,6 +47,9 @@ test("Options: mode, model, effort, subagents, show thinking, plan first, a goal
   await optionsButton.click();
   await expect(opts).toBeVisible();
   await expect(opts.getByRole("heading", { name: "Permission mode" })).toBeVisible();
+  // its left edge on the message card's, whatever the column's width
+  const card = (await box(page).getByRole("group", { name: "Message" }).boundingBox())!;
+  expect(Math.abs((await opts.boundingBox())!.x - card.x)).toBeLessThanOrEqual(2);
   await shot(app, "composer-options");
 
   // Permission mode: Auto, then Bypass (its look and toast on the box).
@@ -239,6 +242,10 @@ test("Context: the figures, nothing to compact yet, Compact now with what to kee
   await expect(ctx).toBeVisible();
   await expect(ctx.getByRole("button", { name: /Compact now/ })).not.toHaveAttribute("aria-disabled", "true");
   await ctx.getByPlaceholder("what the summary must keep word for word").fill("the word banana");
+  // its right edge on the message card's
+  const card = (await box(page).getByRole("group", { name: "Message" }).boundingBox())!;
+  const pop = (await ctx.boundingBox())!;
+  expect(Math.abs(pop.x + pop.width - (card.x + card.width))).toBeLessThanOrEqual(2);
   await shot(app, "composer-context");
   await ctx.getByRole("button", { name: /Compact now/ }).click();
   await expect.poll(async () => (await app.transcript(id)).items.some((i) => i.kind === "compacted"), { timeout: 40_000 }).toBe(true);
