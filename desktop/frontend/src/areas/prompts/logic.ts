@@ -792,7 +792,7 @@ export interface NoticeLook {
 // A setting changed (design spec 4, quiet lines "mode changes"): the mode,
 // the reasoning effort, Ultracode, Filters, subagents, the models, plan
 // review. The engine says them at ok or info with no tag of their own.
-const settingSaid = /^(?:(?:Ask|Auto|Bypass|Plan)(?: mode)?: |Reasoning effort: |Ultracode (?:on|off)\b|Filters (?:on|off)\b|Subagents(?: at once)?: |Model: |Vision model: |Subagent model: |Review plans first\b)/;
+const settingSaid = /^(?:(?:Ask|Auto|Bypass|Plan)(?: mode)?: |Reasoning effort: |Ultracode (?:on|off)\b|Filters (?:on|off)\b|Subagents(?: at once)?: |Model: |Vision model: |Subagent model: |Review plans\b)/;
 
 export function noticeLook(level: string, tag = "", text = ""): NoticeLook {
   if (tag === "goal") return { quiet: false, icon: "target", tone: "goal" };
