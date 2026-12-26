@@ -270,6 +270,8 @@
         onclick={() => {
           setScope("earlier", t.index);
           turnsPop?.hidePopover();
+          // the keys go back to the view, not to the tab the menu came from
+          rootEl?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
         }}
       >
         <span class="mt">“{firstLine(t.text, 60)}”</span>
