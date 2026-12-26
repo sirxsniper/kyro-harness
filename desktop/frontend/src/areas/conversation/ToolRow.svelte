@@ -11,7 +11,7 @@
   import { clock } from "../shell/clock.svelte";
   import Diff from "./Diff.svelte";
   import Markdown from "./Markdown.svelte";
-  import { blobUrl, shown } from "./text";
+  import { blobUrl, failLine, shown } from "./text";
 
   let { item, session, recent = false }: { item: Item; session: string; recent?: boolean } = $props();
   const app = getApp();
@@ -70,7 +70,7 @@
   }
 
   function failing(line: string): boolean {
-    return /\b(FAIL|FAILED|failed|Error|ERROR|error:|panic)\b|✗|✕|×/.test(line);
+    return failLine(line);
   }
 
   const outLines = $derived(resultText.split("\n").slice(0, 12));

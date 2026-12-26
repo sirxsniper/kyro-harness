@@ -31,6 +31,12 @@ export function whole(t: TextOrBlob | undefined): Promise<string> {
   return p;
 }
 
+/** An output line that says what failed (not a summary such as
+ * "1 failed | 34 passed"): drawn in the error colour. */
+export function failLine(line: string): boolean {
+  return /^\s*(FAIL|FAILED|✗|✕|×|Error\b|ERROR\b|error(\[|:)|panic|expected\b|AssertionError|not ok\b)/.test(line);
+}
+
 /** The model's reasoning sent inside its reply as a leading <think> block:
  * the thought, whether it is closed, and the reply after it. */
 export function splitThink(text: string): { think?: string; closed: boolean; reply: string } {

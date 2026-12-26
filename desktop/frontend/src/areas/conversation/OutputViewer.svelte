@@ -7,7 +7,7 @@
   import type { Item, ToolCallFields } from "../../lib/contract";
   import { getApp } from "../shell/app.svelte";
   import Diff from "./Diff.svelte";
-  import { whole } from "./text";
+  import { failLine, whole } from "./text";
 
   const app = getApp();
   const sel = $derived(app.ui.output);
@@ -36,7 +36,7 @@
   const shownLines = $derived(lines.length > CAP ? lines.slice(-CAP) : lines);
   const first = $derived(lines.length - shownLines.length);
   const exit = $derived(f?.exit_code);
-  const fail = (l: string) => /\b(FAIL|FAILED|failed|Error|ERROR|error:|panic)\b|✗|✕|×/.test(l);
+  const fail = failLine;
   let top = $state(1);
 
   function go(d: number) {
