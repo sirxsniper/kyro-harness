@@ -73,6 +73,12 @@ export async function runCommand(session: Session, cmd: Cmd, args = ""): Promise
     openCodeMap(session.id, args);
     return;
   }
+  // /mcp, /skills, /hooks, /plugins, /connect: the Settings section that
+  // shows the same; their verbs ("/mcp off github") go to the engine
+  if (cmd.settings && (!args || args.toLowerCase() === "list")) {
+    host.open("settings", cmd.settings);
+    return;
+  }
   switch (cmd.how) {
     case "view":
       host.open(cmd.view as View, args);

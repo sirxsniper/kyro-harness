@@ -42,6 +42,10 @@ export interface Cmd {
   needsArgs?: boolean;
   /** Shown only when the session's commands part lists it (ultracode, filter). */
   offered?: boolean;
+  /** The Settings section that shows what the command lists (the terminal
+   * prints it as a box): opened when it is typed alone or with "list";
+   * its other verbs ("/mcp off github") the engine runs. */
+  settings?: string;
 }
 
 const c = (name: string, group: Group, icon: IconName, description: string, more: Partial<Cmd> = {}): Cmd => ({
@@ -104,10 +108,10 @@ export const catalogue: Cmd[] = [
   c("repomap", "Project", "map", "The code map Kyro gives the model", { usage: "/repomap [path, word or symbol]" }),
   c("worktree", "Project", "worktree", "A session in a git worktree of its own", { aliases: ["worktrees"], usage: "/worktree [new [name] | list]", choices: ["new", "list"] }),
   c("bench", "Project", "bench", "Test Kyro on real work beside the conversation", { usage: "/bench [test]" }),
-  c("mcp", "Project", "plug", "MCP servers", { usage: "/mcp [name] · on | off | reconnect | login | logout <name> · list" }),
-  c("skills", "Project", "sparkle", "Loaded skills", { usage: "/skills" }),
-  c("hooks", "Project", "hook", "Loaded hooks", { usage: "/hooks" }),
-  c("plugins", "Project", "puzzle", "Plugins and what they add", { usage: "/plugins" }),
+  c("mcp", "Project", "plug", "MCP servers", { settings: "mcp", usage: "/mcp [name] · on | off | reconnect | login | logout <name> · empty: Settings › Extensions" }),
+  c("skills", "Project", "sparkle", "Loaded skills", { settings: "skills", usage: "/skills · Settings › Extensions" }),
+  c("hooks", "Project", "hook", "Loaded hooks", { settings: "hooks", usage: "/hooks · Settings › Extensions" }),
+  c("plugins", "Project", "puzzle", "Plugins and what they add", { settings: "plugins", usage: "/plugins · Settings › Extensions" }),
   c("debug", "Project", "file", "Save a bug report", { usage: "/debug · a folder with the conversation and settings, no keys" }),
   c("help", "Project", "help", "Keys and commands", { key: "Ctrl /", aliases: ["?"], how: "view", view: "help", usage: "/help" }),
   c("exit", "Project", "sign-out", "Quit Kyro Desktop", { key: "Ctrl Q", aliases: ["quit"], how: "quit", usage: "/exit · every session ends as it would" }),
@@ -119,7 +123,7 @@ export const catalogue: Cmd[] = [
   c("agents", "Settings", "agent", "Subagents at once", { how: "options", usage: "/agents [auto | 0-8]" }),
   c("ultracode", "Settings", "motion", "Extra passes, slower and smarter", { offered: true, usage: "/ultracode [on | off] · empty: turns it on or off" }),
   c("filter", "Settings", "filter", "The model's filter", { offered: true, aliases: ["filters"], usage: "/filter [on | off] · off: replies are uncensored" }),
-  c("connect", "Settings", "cloud", "Servers and their state", { usage: "/connect" }),
+  c("connect", "Settings", "cloud", "Servers and their state", { settings: "connect", usage: "/connect · Settings › Models and servers" }),
   c("hotkeys", "Settings", "keyboard", "Keyboard shortcuts", { aliases: ["keys"], how: "view", view: "keys", usage: "/hotkeys" }),
 ];
 

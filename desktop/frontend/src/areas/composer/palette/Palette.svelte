@@ -163,7 +163,7 @@
   });
 
   function off(cmd: Cmd): string | undefined {
-    if (!session && cmd.how !== "view" && cmd.how !== "quit") return "Open a session first";
+    if (!session && cmd.how !== "view" && cmd.how !== "quit" && !cmd.settings) return "Open a session first";
     if (working && cmd.waits) return "Kyro is working; stop it first (Esc)";
     return undefined;
   }
@@ -187,6 +187,7 @@
       onclose();
       if (session) await runCommand(session, cmd, args);
       else if (cmd.how === "view") host.open(cmd.view as never, args);
+      else if (cmd.settings) host.open("settings", cmd.settings);
       else if (cmd.how === "quit") void host.quit();
       return;
     }
