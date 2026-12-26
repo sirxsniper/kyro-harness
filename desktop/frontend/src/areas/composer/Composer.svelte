@@ -32,7 +32,7 @@
   import Tray from "./parts/Tray.svelte";
   import WorkStrip from "./parts/WorkStrip.svelte";
   import { takeHeld } from "../prompts";
-  import { bytesBase64, fuzzy, isLongPaste, isPicture, lineCount, mention, mentionAt, splitRange, textBase64, type FileRow } from "./text";
+  import { bytesBase64, fuzzy, isLongPaste, isPicture, lineCount, mention, mentionAt, mentionRuns, splitRange, textBase64, type FileRow } from "./text";
 
   let { session }: { session: Session } = $props();
 
@@ -40,6 +40,7 @@
   const ids = { options: `kdc-options-${uid}`, attach: `kdc-attach-${uid}`, context: `kdc-context-${uid}`, history: `kdc-history-${uid}`, text: `kdc-text-${uid}` };
 
   let ta = $state<HTMLTextAreaElement>();
+  let mirror = $state<HTMLElement>();
   let wrap = $state<HTMLElement>();
   const pops: Partial<Record<Popover, HTMLElement>> = {};
   let open = $state<Popover | undefined>();
@@ -76,6 +77,10 @@
   const limited = $derived(
     !!status && ((status.week_used_percent ?? 0) >= 100 || /limit|reached|exhausted/i.test(status.week_state ?? "")),
   );
+  // mentions in the text are drawn as chips: a copy of the text behind the
+  // box marks them (only while there is one)
+  const runs = $derived(draft.mode === "message" && draft.text.includes("@") ? mentionRuns(draft.text) : undefined);
+  const chips = $derived(!!runs?.some((r) => r.at));
   const ended = $derived(session.info.state === "ended" || !!session.bye);
   const hasText = $derived(draft.text.trim() !== "" || draft.tray.length > 0);
 
@@ -999,6 +1004,10 @@
               <span class={["mark", { bypass: mode === "bypass" }]} aria-hidden="true">{mode === "bypass" ? "»" : "›"}</span>
             {/if}
             <label class="sr-only" for={ids.text}>{boxLabel}</label>
+            <div class="field">
+            {#if chips && runs}
+              <div class="mirror" aria-hidden="true" bind:this={mirror}>{#each runs as r, i (i)}{#if r.at}<mark>{r.t}</mark>{:else}{r.t}{/if}{/each}{"\n"}</div>
+            {/if}
             <textarea
               id={ids.text}
               bind:this={ta}
@@ -1016,7 +1025,9 @@
               {oninput}
               {onpaste}
               onclick={() => ta && (caret = ta.selectionStart)}
-              onkeyup={() => ta && (caret = ta.selectionStart)}></textarea>
+              onkeyup={() => ta && (caret = ta.selectionStart)}
+              onscroll={() => mirror && ta && (mirror.scrollTop = ta.scrollTop)}></textarea>
+            </div>
             {#if !draft.text && suggestion && draft.mode === "message" && !editing}
               <button type="button" class="tabhint" title="Use the suggestion" onclick={useSuggestion}><Kbd keys="Tab" />to use it</button>
             {/if}
@@ -1359,8 +1370,30 @@
   .mark.bypass {
     color: var(--orange);
   }
-  textarea {
+  .field {
     flex: 1;
+    min-width: 0;
+    display: grid;
+  }
+  .field > * {
+    grid-area: 1 / 1;
+  }
+  .mirror {
+    font: 400 14px/24px var(--font);
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    color: transparent;
+    max-height: 240px;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .mirror mark {
+    color: transparent;
+    background: var(--code-bg);
+    border-radius: var(--r-chip);
+    box-shadow: 0 0 0 1px var(--code-line);
+  }
+  textarea {
     min-width: 0;
     resize: none;
     border: 0;

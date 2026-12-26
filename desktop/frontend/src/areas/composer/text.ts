@@ -19,6 +19,23 @@ export function mentionAt(text: string, caret: number): { start: number; end: nu
   return undefined;
 }
 
+/** The text cut where a mention (@path, @"path with spaces") starts and
+ * ends, for the box's chip-styled tokens. An "@" inside a word (an
+ * address) is not a mention. */
+export function mentionRuns(text: string): { t: string; at: boolean }[] {
+  const out: { t: string; at: boolean }[] = [];
+  const re = /(^|\s)(@"[^"\n]*"?|@[^\s"]+)/g;
+  let last = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const start = m.index + m[1].length;
+    if (start > last) out.push({ t: text.slice(last, start), at: false });
+    out.push({ t: m[2], at: true });
+    last = start + m[2].length;
+  }
+  if (last < text.length) out.push({ t: text.slice(last), at: false });
+  return out;
+}
+
 /** A paste the box turns into a chip: more than 12 lines, more than 1,000
  * characters, or any tab (the terminal's rule). */
 export function isLongPaste(text: string): boolean {

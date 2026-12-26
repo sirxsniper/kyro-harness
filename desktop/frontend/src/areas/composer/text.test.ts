@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { catalogue, matchCommands, mergeCommands, parseSlash } from "./commands";
-import { fuzzy, isLongPaste, lineCount, mention, mentionAt, splitPath, splitRange } from "./text";
+import { fuzzy, isLongPaste, lineCount, mention, mentionAt, mentionRuns, splitPath, splitRange } from "./text";
 
 describe("the message box's text", () => {
   it("finds the @ word at the caret", () => {
@@ -8,6 +8,19 @@ describe("the message box's text", () => {
     expect(mentionAt("mail me@host.com", 16)).toBeUndefined();
     expect(mentionAt("@", 1)).toEqual({ start: 0, end: 1, query: "" });
     expect(mentionAt("no mention here", 5)).toBeUndefined();
+  });
+
+  it("cuts the text where mentions are, for their chips", () => {
+    expect(mentionRuns("check @web/a.css#2-4 and me@host.com")).toEqual([
+      { t: "check ", at: false },
+      { t: "@web/a.css#2-4", at: true },
+      { t: " and me@host.com", at: false },
+    ]);
+    expect(mentionRuns('@"my docs/a.md" ok')).toEqual([
+      { t: '@"my docs/a.md"', at: true },
+      { t: " ok", at: false },
+    ]);
+    expect(mentionRuns("plain")).toEqual([{ t: "plain", at: false }]);
   });
 
   it("turns long pastes into chips by the terminal's rule", () => {
