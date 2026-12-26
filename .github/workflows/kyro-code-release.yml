@@ -87,7 +87,7 @@ jobs:
             echo "version=$version"
             echo "sign=$sign"
           } >> "$GITHUB_OUTPUT"
-          echo "Building $ref as Kyro Code ${version:-(the source's version)} (signed: $sign)"
+          echo "Building $ref as Kyro Code ${version:-(the version in the source)} (signed: $sign)"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -181,7 +181,7 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           {
-            echo "### Kyro Code ${VERSION:-(the source's version)} for Windows"
+            echo "### Kyro Code ${VERSION:-(the version in the source)} for Windows"
             echo
             echo "Built from \`$REF\` ($(git rev-parse HEAD)) with $(go version | cut -d' ' -f3)."
             echo
