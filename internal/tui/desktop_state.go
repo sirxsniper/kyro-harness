@@ -175,8 +175,7 @@ var (
 
 // deskCommand runs one of the desktop's own commands.
 func (m *model) deskCommand(c rcCmdMsg, res *rcResult) tea.Cmd {
-	res.what = "done"
-	switch c.Type {
+	switch c.Type { // the result's what: done (rcAck), or refused
 	case "desktop.state":
 		res.result = m.deskPart()
 		return nil

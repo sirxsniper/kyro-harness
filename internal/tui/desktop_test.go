@@ -114,7 +114,7 @@ func TestDesktopPartAndCommands(t *testing.T) {
 		t.Fatalf("a terminal setting opened: %v", ack)
 	}
 
-	if ack := deskRun(t, m, v, remote.Command{Type: "desktop.copy", ID: "d4"}); ack["status"] != remote.Refused || !strings.Contains(ack["message"].(string), "No reply") {
+	if ack := deskRun(t, m, v, remote.Command{Type: "desktop.copy", ID: "d4"}); ack["status"] != remote.Refused || ack["what"] != "refused" || !strings.Contains(ack["message"].(string), "No reply") {
 		t.Fatalf("copy with no reply = %v", ack)
 	}
 	m.a.LoadMessages([]provider.Message{{Role: "user", Content: "hi"}, {Role: "assistant", Content: "Here:\n```go\nfmt.Println(1)\n```\nand\n```sh\nls\n```"}})

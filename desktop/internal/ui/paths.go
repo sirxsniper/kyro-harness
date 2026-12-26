@@ -47,7 +47,7 @@ func NewPaths() Paths {
 	}
 	portable := false
 	if !isolated && exeDir != "" {
-		if _, err := os.Stat(filepath.Join(exeDir, "portable")); err == nil {
+		if _, err := os.Stat(filepath.Join(exeDir, "portable")); err == nil || ForcePortable {
 			// Portable: everything beside the app, nothing in the user's
 			// folders (the sessions get the same home through the variable).
 			portable = true
@@ -90,6 +90,9 @@ func NewPaths() Paths {
 
 // PortableData is the portable app's home, beside it.
 const PortableData = "Kyro Desktop Data"
+
+// ForcePortable: the portable build is portable without a "portable" file.
+var ForcePortable bool
 
 // ExtractCore, when set (the portable build, which carries the session
 // core inside it), writes the core into dir once and gives its path.
