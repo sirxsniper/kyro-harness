@@ -41,7 +41,9 @@ func TestSubagentAndBackgroundJob(t *testing.T) {
 		}
 		t.Fatalf("the subagent did not ask the model: %v", turns)
 	}
-	s.WaitItem("the agent's report", func(it Item) bool { return it.Kind == "agent" && strings.Contains(it.Str("report"), "Report: one file") })
+	s.WaitItem("the agent's report", func(it Item) bool {
+		return it.Kind == "agent" && strings.Contains(it.Str("report"), "Report: one file")
+	})
 	s.WaitItem("the main reply", Kind("assistant_message", "The helper said: Report: one file"))
 	s.Idle()
 

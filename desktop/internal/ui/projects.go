@@ -153,10 +153,10 @@ type convCache struct {
 	reader func(files []string) ([]convRead, error)
 	dir    string // the app's home: its sessions folders are under it
 	mu     sync.Mutex
-	path  string
-	m     map[string]convEntry // by the log's path, as the system writes it
-	dirty bool
-	save  *time.Timer
+	path   string
+	m      map[string]convEntry // by the log's path, as the system writes it
+	dirty  bool
+	save   *time.Timer
 	// filling: the folders whose logs are being read in the background.
 	filling map[string]bool
 }
