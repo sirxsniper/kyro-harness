@@ -9,6 +9,10 @@
   import { promptsBackend, promptsSessions, shell, showSession } from "./app";
   import { closeToast, holdToast, toast, toasts, type Toast, type ToastLevel } from "./toasts.svelte";
 
+  // Where the shell places the stack (its width and its bottom, in px):
+  // inside the right panel's column, or above the composer it would cover.
+  let { width, bottom }: { width?: number; bottom?: number } = $props();
+
   const icon: Record<ToastLevel, "info" | "check" | "warn" | "close" | "bench"> = { info: "info", ok: "check", warn: "warn", error: "close", limit: "bench" };
 
   const app = shell();
@@ -36,7 +40,7 @@
   });
 </script>
 
-<div class="toasts" data-kdp="toasts" role="region" aria-label="Notices">
+<div class="toasts" data-kdp="toasts" role="region" aria-label="Notices" style:width={width ? width + "px" : undefined} style:bottom={bottom ? bottom + "px" : undefined}>
   {#each list as t (t.id)}
     <div
       class={["toast", t.level, t.leaving ? "out" : "kd-toast"]}
@@ -72,7 +76,7 @@
   .toasts {
     position: fixed;
     right: 16px;
-    bottom: var(--kdp-toast-bottom, 40px);
+    bottom: 44px;
     z-index: 50;
     width: min(380px, calc(100vw - 32px));
     display: flex;

@@ -62,6 +62,21 @@
   // Bypass on and a turn running, no card waiting: the composer's frame
   // flows (the composer reads data-bypass-flow on its zone).
   const bypassFlow = $derived(!!s && s.status?.mode === "bypass" && working(s));
+
+  // Toasts (design spec 4): bottom right, 16 px above the status bar. With
+  // the right panel shown they keep to its column; without it, a toast that
+  // would cover the composer or its card sits above them instead. Sizes come
+  // from the browser's resize observer (bind:client*), nothing polls.
+  let columnW = $state(0);
+  let zoneH = $state(0);
+  const statusH = 28;
+  const toastW = $derived(Math.min(380, app.width - 32));
+  const toastRoom = $derived(rightCol ? Math.max(240, Math.min(toastW, rightW - 32)) : toastW);
+  const toastBottom = $derived.by(() => {
+    if (rightCol || fullView || whole || !s || !zoneH || !columnW) return statusH + 16;
+    const card = Math.min(760, columnW - 56);
+    return (columnW - card) / 2 < toastRoom + 16 ? statusH + zoneH + 8 : statusH + 16;
+  });
 </script>
 
 <div class="window" data-view={view} data-platform={app.platform}>
@@ -97,7 +112,7 @@
           <Divider value={railW} min={232} max={360} side="left" label="Resize the sessions" onchange={(w) => (railW = w)} ondone={(w) => app.setPrefs({ sidebarWidth: w })} />
         {/if}
       {/if}
-      <main class="column" aria-label="Session">
+      <main class="column" aria-label="Session" bind:clientWidth={columnW}>
         {#if fullView && s}
           {#if view === "work"}<WorkView session={s} select={app.ui.nav.item} />
           {:else if view === "changes"}<ChangesView session={s} path={app.ui.nav.path} scope={app.ui.nav.scope} />
@@ -110,7 +125,7 @@
             <SessionHeader session={s} />
             {#if app.ui.find}<FindBar session={s} />{/if}
             <Conversation session={s} />
-            <div class="composer-zone" data-bypass-flow={bypassFlow ? "" : undefined}>
+            <div class="composer-zone" data-bypass-flow={bypassFlow ? "" : undefined} bind:clientHeight={zoneH}>
               <PromptHost session={s} />
               <Composer session={s} />
               {#if s.info.state === "ended"}
@@ -144,7 +159,7 @@
 
 <CommandPalette />
 <DialogHost />
-<ToastHost />
+<ToastHost width={toastRoom} bottom={toastBottom} />
 {#if app.ui.help}<HelpDialog />{/if}
 
 <style>
