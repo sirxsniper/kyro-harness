@@ -9,15 +9,16 @@
   import NeedSession from "../ui/NeedSession.svelte";
   import Row from "../ui/Row.svelte";
   import Segmented from "../ui/Segmented.svelte";
+  import Choice from "../ui/Choice.svelte";
   import Toggle from "../ui/Toggle.svelte";
   import { seen } from "../ui/seen";
   import type { IconName } from "../icons";
+  import type { Said } from "../engine.svelte";
 
   const { engine, app, backend } = settings();
   let visible = $state(false);
   let ports = $state<{ list: string[]; message?: string } | undefined>();
   let port = $state("");
-  let portSaid = $state("");
 
   $effect(() => {
     if (!visible || !engine.usable) return;
@@ -62,39 +63,87 @@
     if (f && !extraFolders.includes(f)) setFolders([...extraFolders, f]);
   }
 
+  // What a ports change said, as every row says it (Saved, or why not).
+  let portSaid = $state<Said | undefined>();
+  let portTimer: ReturnType<typeof setTimeout> | undefined;
+  function sayPorts(text: string, level: Said["level"]) {
+    portSaid = { text, level };
+    clearTimeout(portTimer);
+    portTimer = setTimeout(() => (portSaid = undefined), level === "ok" ? 2200 : 8000);
+  }
+
   async function savePorts(list: string[]) {
     try {
       ports = { list: await backend.setReservedPorts(list) };
-      portSaid = "Saved · applies from a session's next start";
+      sayPorts("Saved", "ok");
       port = "";
     } catch (e) {
-      portSaid = e instanceof Error ? e.message : String(e);
+      sayPorts(e instanceof Error ? e.message : String(e), "error");
     }
-    setTimeout(() => (portSaid = ""), 5000);
   }
 
   function addPort(e: SubmitEvent) {
     e.preventDefault();
     const v = port.trim();
     if (!/^\d{1,5}(-\d{1,5})?$/.test(v)) {
-      portSaid = "A port, or a range such as 3000-3005.";
+      sayPorts("A port, or a range such as 3000-3005.", "warn");
       return;
     }
     if (ports && !ports.list.includes(v)) void savePorts([...ports.list, v]);
   }
 
-  const always: [IconName, string][] = [
-    ["file", "Changes one of Kyro's own files"],
-    ["key", "Uses a password or key you typed into the chat"],
-    ["lock", "Reads Kyro's own sign-ins or keys"],
-    ["shield", "Runs outside the sandbox"],
-    ["close", "Stops a program Kyro did not start"],
-    ["user", "Runs a program as another user or with more rights"],
-    ["user", "Changes a user account"],
-    ["keyboard", "Presses keys or clicks on the desktop"],
+  // Always asked (SettingsSafety board): one muted lock for each kind.
+  const always: string[] = [
+    "Changes one of Kyro's own files",
+    "Uses a password or key you typed into the chat",
+    "Reads Kyro's own sign-ins or keys",
+    "Runs outside the sandbox",
+    "Stops a program Kyro did not start",
+    "Runs a program as another user or with more rights",
+    "Changes a user account",
+    "Presses keys or clicks on the desktop",
   ];
 
   const effectChip = (e: string) => (e === "allow" ? "ok" : e === "deny" ? "bad" : "warn");
+
+  // Add a rule (SettingsSafety board): a command's start, a tool or a file
+  // pattern, as Kyro's rules write them (run_shell_command(git push*),
+  // github__create_issue, edit(.env*) and write_file(.env*)).
+  let adding = $state(false);
+  let pattern = $state("");
+  let ruleEffect = $state<"allow" | "ask" | "deny">("ask");
+  let scope = $state<"yours" | "project">("yours");
+  const toolNames = ["read_file", "write_file", "edit", "glob", "grep_search", "repo_map", "web_search", "web_fetch", "screenshot", "browser", "agent", "lsp", "skill", "session_search"];
+  const draft = $derived.by(() => {
+    const p = pattern.trim();
+    if (!p) return undefined;
+    if (/^[\w*-]+\(.*\)$/.test(p) || /^Kind\(/.test(p)) return { rules: [p], verb: "Match", what: p };
+    if (p.includes("__") || toolNames.includes(p)) return { rules: [p], verb: "Use", what: p.replace("__", " · ") };
+    if (!/\s/.test(p) && /[*/\\]|^\./.test(p)) return { rules: [`edit(${p})`, `write_file(${p})`], verb: "Change files matching", what: p };
+    return { rules: [`run_shell_command(${/\*$/.test(p) ? p : p + "*"})`], verb: "Run", what: p.replace(/\*$/, "") };
+  });
+  async function addRule(e: SubmitEvent) {
+    e.preventDefault();
+    const d = draft;
+    if (!d) return;
+    let ok = true;
+    for (const r of d.rules) ok = ok && (await engine.setConfig("rules", "rule_add", { pattern: r, effect: ruleEffect, scope }, { reload: true, affects: ["rules"] }));
+    if (ok) {
+      adding = false;
+      pattern = "";
+    }
+  }
+
+  /** The words before a rule's pattern ("Run", "Change files matching"), or none when the rule is words only. */
+  function ruleParts(label: string): { verb: string; what: string; code: boolean } {
+    const tick = /^`(.+)`$/.exec(label);
+    if (tick) return { verb: "Run", what: tick[1], code: true };
+    const m = /^(\S+(?:\s+files\s+matching)?)\s+(.+)$/i.exec(label);
+    if (!m) return { verb: "", what: label, code: /[*/\\()_.:]/.test(label) };
+    // a pattern is code; plain words ("editing files in this project") stay words
+    const code = /[*/\\()_:`]|\.\w/.test(m[2]) || /^(run|use|change)/i.test(m[1]);
+    return { verb: m[1], what: m[2].replace(/^`|`$/g, ""), code };
+  }
   const sandboxNote = $derived(
     app.platform === "windows"
       ? "Windows: not enforced yet. Kyro says so in Context."
@@ -148,8 +197,9 @@
               ><span class="sr">Remove</span></span>
           </div>
           {#each rules as r (r.label + r.scope)}
+            {const parts = $derived(ruleParts(r.label))}
             <div role="row" class="tr">
-              <span role="cell" class="rule">{r.verb} <code>{r.what}</code></span>
+              <span role="cell" class="rule">{#if parts.code}{parts.verb} <code>{parts.what}</code>{:else}{r.label}{/if}</span>
               <span role="cell"><span class={["chip", effectChip(r.effect)]}>{r.effect || "ask"}</span></span>
               <span role="cell" class="scope">{r.scope}</span>
               <span role="cell">
@@ -164,7 +214,49 @@
           {/each}
         </div>
       {/if}
-      {#if engine.said.rules}<div class="foot"><span class={["saved", engine.said.rules.level]} role="status">{engine.said.rules.text}</span></div>{/if}
+      <div class="foot">
+        <button type="button" class="btn primary small" aria-expanded={adding} onclick={() => (adding = !adding)}><Icon name="plus" size={14} />Add a rule</button>
+        {#if engine.said.rules}<span class={["saved", engine.said.rules.level]} role="status">{engine.said.rules.text}</span>{/if}
+      </div>
+      {#if adding}
+        <form class="addrule kd-unfold" aria-label="Add a rule" onsubmit={addRule}>
+          <span class="add-title">Add a rule</span>
+          <div class="ar-grid">
+            <label class="field-label ar-pat">Pattern<input class="input mono" bind:value={pattern} placeholder="docker compose up" spellcheck="false" autocomplete="off" /></label>
+            <div class="field-label">
+              <span>Effect</span>
+              <Segmented
+                label="Effect"
+                options={[
+                  { value: "allow", label: "Allow" },
+                  { value: "ask", label: "Ask" },
+                  { value: "deny", label: "Deny" },
+                ]}
+                value={ruleEffect}
+                onchange={(v) => (ruleEffect = v)} />
+            </div>
+            <div class="field-label">
+              <span>Scope</span>
+              <Choice
+                label="Scope"
+                options={[
+                  { value: "yours", label: "Yours" },
+                  { value: "project", label: "This project, only here" },
+                ]}
+                value={scope}
+                onchange={(v) => (scope = v)} />
+            </div>
+          </div>
+          <span class="row-desc">A command's start (git push), a tool (github__create_issue) or a file pattern (.env*). Yours count in every project; this project's stay on this computer.</span>
+          <div class="ar-foot">
+            <span class="reads">
+              {#if draft}Reads as: {draft.verb} <code>{draft.what}</code> · {ruleEffect} · {scope === "yours" ? "yours" : "this project, only here"}{/if}
+            </span>
+            <button type="button" class="btn" onclick={() => (adding = false)}>Cancel</button>
+            <button type="submit" class="btn primary" disabled={!draft || engine.busy !== ""}>Add the rule</button>
+          </div>
+        </form>
+      {/if}
     </div>
     <p class="after">
       Yours live in your settings. This project's: <code>.kyro/settings.json</code> is shared with the project;
@@ -177,8 +269,8 @@
     <div class="card">
       <div class="info-line"><Icon name="lock" /><span>Asked every time, even in Bypass. There is no “don't ask again” for these.</span></div>
       <ul class="ask plain">
-        {#each always as [icon, text] (text)}
-          <li><Icon name={icon} size={14} />{text}</li>
+        {#each always as text (text)}
+          <li><Icon name="lock" size={14} />{text}</li>
         {/each}
       </ul>
       <div class="info-line plain quiet">
@@ -280,7 +372,12 @@
   <div class="group">
     <h3 class="caption">Ports</h3>
     <div class="card">
-      <Row label="Reserved ports" labelFor="kds-port" desc="Kyro's commands keep off these in every mode: no server on them, no request to them, no check on them.">
+      <Row
+        label="Reserved ports"
+        labelFor="kds-port"
+        desc="Kyro's commands keep off these in every mode: no server on them, no request to them, no check on them."
+        note="Applies from a session's next start."
+        said={portSaid}>
         {#if ports && !ports.message}
           <div class="folders">
             {#each ports.list as p (p)}
@@ -288,10 +385,10 @@
                   ><Icon name="close" size={12} /></button></span>
             {/each}
             <form class="portform" onsubmit={addPort}>
-              <input id="kds-port" class="input mono" placeholder="A port or a range, 3000-3005" bind:value={port} />
+              <input id="kds-port" class="input mono" placeholder="3000 or 3000-3005" bind:value={port} />
               <button type="submit" class="btn small">Add</button>
             </form>
-            {#if portSaid}<span class="saved info" role="status">{portSaid}</span>{/if}
+
           </div>
         {:else if ports?.message}
           <span class="row-note bad">{ports.message}</span>
@@ -372,7 +469,7 @@
     gap: 8px;
   }
   .ask li :global(svg) {
-    color: var(--k-warn);
+    color: var(--k-text3);
   }
   .quiet {
     color: var(--k-text3);
@@ -426,6 +523,42 @@
   .portform {
     display: flex;
     gap: 6px;
+  }
+  .addrule {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+    background: var(--k-s1);
+    border-radius: 0 0 12px 12px;
+  }
+  .add-title {
+    font: 600 13px/20px var(--k-font);
+    color: var(--k-text);
+  }
+  .ar-grid {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+  }
+  .ar-pat {
+    flex: 1 1 240px;
+  }
+  .ar-pat .input {
+    width: 100%;
+  }
+  .ar-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .reads {
+    margin-right: auto;
+    font: 400 12.5px/18px var(--k-font);
+    color: var(--k-text2);
   }
   .portform .input {
     width: 210px;
