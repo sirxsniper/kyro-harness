@@ -270,6 +270,9 @@
     text-align: left;
     font: 400 13px/18px var(--font);
     width: 100%;
+    /* the list scrolls: a row keeps its own height (shrunk to its 36 px
+       minimum, a long description was cut off) */
+    flex: none;
     content-visibility: auto;
     contain-intrinsic-size: auto 36px;
   }
