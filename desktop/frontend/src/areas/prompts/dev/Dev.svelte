@@ -83,7 +83,7 @@
     <button type="button" class="kdp-btn small" onclick={() => s && openCodeMap(s.id)}>code map</button>
     <button type="button" class="kdp-btn small" onclick={() => s && askQuit([s.info])}>quit</button>
     <button type="button" class="kdp-btn small" onclick={() => toast({ level: "ok", title: "Restored 3 files", body: "The last turn's changes are undone.", actions: [{ label: "Redo", run: () => {} }] })}>toast ok</button>
-    <button type="button" class="kdp-btn small" onclick={() => toast({ level: "info", title: "Kyro Desktop v0.1.1 is out", actions: [{ label: "Restart to use it", primary: true, run: () => {} }, { label: "Release notes", run: () => {} }] })}>toast update</button>
+    <button type="button" class="kdp-btn small" onclick={() => toast({ level: "info", title: "Kyro Desktop v0.1.2 is out", actions: [{ label: "Restart to use it", primary: true, run: () => {} }, { label: "Release notes", run: () => {} }] })}>toast update</button>
     <button type="button" class="kdp-btn small" onclick={() => toast({ level: "warn", title: "Retrying in 3s", body: "The server dropped the connection." })}>toast warn</button>
     <button type="button" class="kdp-btn small" onclick={() => toast({ level: "error", title: "Kyro could not reach Kyro console", body: "Send a message to try again.", actions: [{ label: "Change the server", run: () => {} }] })}>toast error</button>
   </nav>

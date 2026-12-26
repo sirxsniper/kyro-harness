@@ -411,7 +411,7 @@ func TestUpdates(t *testing.T) {
 		t.Fatalf("going back to 0.2.0: %v %+v", err, d3.upd.get())
 	}
 	// Development builds are never updated.
-	Version = "0.1.0-dev"
+	Version = devVersion
 	if !newUpdater(testDesktop(t, nil)).off {
 		t.Fatal("a development build updates itself")
 	}

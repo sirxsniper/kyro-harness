@@ -22,9 +22,12 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/version"
 )
 
+// devVersion is a development build's version: the release being made, -dev.
+const devVersion = "0.1.1-dev"
+
 // Version is the app's version, set at release time with -ldflags
-// "-X github.com/sirxsniper/kyro-harness/desktop/internal/ui.Version=v0.1.0".
-var Version = "0.1.0-dev"
+// "-X github.com/sirxsniper/kyro-harness/desktop/internal/ui.Version=0.1.1".
+var Version = devVersion
 
 // Desktop is the service the frontend calls.
 type Desktop struct {
@@ -152,7 +155,7 @@ func (d *Desktop) Boot() (api.BootInfo, error) {
 }
 
 // isDev reports a development build (KYRO_DESKTOP_DEV=1 or a dev version).
-func isDev() bool { return os.Getenv("KYRO_DESKTOP_DEV") == "1" || Version == "0.1.0-dev" }
+func isDev() bool { return os.Getenv("KYRO_DESKTOP_DEV") == "1" || Version == devVersion }
 
 // SetPrefs changes the window's prefs.
 func (d *Desktop) SetPrefs(p api.PrefsPatch) (api.Prefs, error) {

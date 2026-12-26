@@ -73,7 +73,7 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
     cores,
     async boot(): Promise<BootInfo> {
       return {
-        app: { name: "Kyro Desktop", version: "0.1.0-mock", coreVersion: "mock", platform: "windows", home: "C:\\Users\\you\\AppData\\Roaming\\Kyro Desktop", dev: true, isolated: false, portable: false },
+        app: { name: "Kyro Desktop", version: "0.1.1-mock", coreVersion: "mock", platform: "windows", home: "C:\\Users\\you\\AppData\\Roaming\\Kyro Desktop", dev: true, isolated: false, portable: false },
         prefs,
         window: { maximised: false, fullscreen: false, focused: true, name: "main" },
         projects,
@@ -132,7 +132,7 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
       return `${text} (edited in the mock's editor)`;
     },
     async update() {
-      return { current: "0.1.0-mock", latest: "0.1.1", available: true, state: "idle", notes: "- Faster start" };
+      return { current: "0.1.1-mock", latest: "0.1.2", available: true, state: "idle", notes: "- Faster start" };
     },
     async installUpdate() {},
     async installVersion() {},
