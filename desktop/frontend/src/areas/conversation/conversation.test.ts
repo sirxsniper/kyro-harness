@@ -60,6 +60,14 @@ describe("layout", () => {
     const turns = layout([it_("u1", "user_message", { text: "x" }), it_("p1", "question", { text: "?", resolved: { by: "terminal" } })]);
     expect(turns[0].blocks[1].type).toBe("line");
   });
+
+  it("leaves out the row of the call a permission card waits on, until it is answered", () => {
+    const call = it_("t1", "tool_call", { name: "write_file", status: "writing", size: 12 });
+    const waiting = layout([it_("u1", "user_message", { text: "x" }), call, it_("p1", "permission", { tool: "write_file" })]);
+    expect(waiting[0].blocks).toHaveLength(1);
+    const answered = layout([it_("u1", "user_message", { text: "x" }), { ...call, fields: { ...call.fields, status: "denied" } }, it_("p1", "permission", { tool: "write_file", resolved: { by: "remote", option_id: "no" } })]);
+    expect(answered[0].blocks[1].entries[0]).toMatchObject({ item: { id: "t1" } });
+  });
 });
 
 describe("diffs", () => {

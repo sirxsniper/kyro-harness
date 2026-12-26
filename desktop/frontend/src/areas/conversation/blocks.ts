@@ -66,8 +66,23 @@ export function layout(items: Item[], elsewhere: (id: string) => boolean = () =>
   // a refusal: the engine's notice says it ("The model declined to answer:
   // …"), and nothing of the streamed reply shows
   const said = new Set(top.filter((i) => i.kind === "notice").map((i) => String((i.fields as { text?: string }).text ?? "")));
+  // the call a permission card asks about: its row is still "writing" (it
+  // starts once allowed) and the card shows it, so the row waits unseen
+  const asked = new Set<string>();
+  for (let i = 0; i < top.length; i++) {
+    const p = top[i];
+    if (p.kind !== "permission" || (p.fields as { resolved?: unknown }).resolved) continue;
+    const tool = (p.fields as { tool?: string }).tool;
+    for (let j = i - 1; j >= 0; j--) {
+      const f = top[j].fields as { name?: string; status?: string };
+      if (top[j].kind === "tool_call" && f.status === "writing" && (!tool || f.name === tool)) {
+        asked.add(top[j].id);
+        break;
+      }
+    }
+  }
   for (const it of top) {
-    if (queuedRan.has(it.id) || quietEnd(it)) continue;
+    if (queuedRan.has(it.id) || quietEnd(it) || asked.has(it.id)) continue;
     const refusal = (it.fields as { refusal?: string }).refusal;
     if (it.kind === "assistant_message" && refusal && said.has(refusal)) continue;
     if (it.kind === "welcome" && started) continue;
