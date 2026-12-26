@@ -81,19 +81,26 @@ p {
   margin: 0;
 }
 
-/* Thin overlay scrollbars: 8 px track, the thumb shown on hover. */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-
-*:hover {
-  scrollbar-color: var(--line) transparent;
-}
-
+/* Thin scrollbars (design spec 2c): an 8 px track with no arrow buttons,
+   the thumb (radius 4) shown while the pointer is over the box. Drawn with
+   the ::-webkit-scrollbar rules only: where the standard scrollbar-width or
+   scrollbar-color is set, Chromium (WebView2) ignores them and draws the
+   system's bar with its arrows. */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
+  background: transparent;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 ::-webkit-scrollbar-thumb {
@@ -103,6 +110,17 @@ p {
 
 :hover::-webkit-scrollbar-thumb {
   background: var(--line);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  *:hover {
+    scrollbar-color: var(--line) transparent;
+  }
 }
 
 kbd,
