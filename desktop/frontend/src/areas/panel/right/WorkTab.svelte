@@ -17,9 +17,12 @@
   const goal = $derived(session.t.state.desktop?.goal);
   const working = $derived(session.status?.state === "working");
   const waiting = $derived(session.status?.state === "waiting");
+  // The bench (/bench) runs beside the conversation: RUNNING lists it.
+  const bench = $derived(session.t.state.desktop?.bench);
+  const benchRuns = $derived(!!bench && !bench.ended_at);
   const clock = useNow(() => {
     void session.t.state.status; // a state frame sets the clock too
-    return working || workMoves(work);
+    return working || workMoves(work) || benchRuns;
   });
   const now = $derived(clock.now);
 
@@ -46,7 +49,7 @@
     work.todos.reduce((s, t) => s + (t.took ?? (t.status === "in_progress" && t.started_at ? now - t.started_at : 0)), 0),
   );
 
-  const nothing = $derived(!goal && !wf && !work.todos.length && !runningJobs.length && !runningAgents.length && !ended.length);
+  const nothing = $derived(!goal && !wf && !work.todos.length && !runningJobs.length && !runningAgents.length && !ended.length && !benchRuns);
 </script>
 
 {#if goal}
@@ -120,8 +123,8 @@
   </section>
 {/if}
 
-{#if runningJobs.length || runningAgents.length || ended.length}
-  <RunningSection {session} jobs={runningJobs} agents={runningAgents} {ended} {now} {toasts} {asking} />
+{#if runningJobs.length || runningAgents.length || ended.length || benchRuns}
+  <RunningSection {session} jobs={runningJobs} agents={runningAgents} {ended} {now} {toasts} {asking} bench={benchRuns ? bench : undefined} />
 {/if}
 
 {#if nothing}
