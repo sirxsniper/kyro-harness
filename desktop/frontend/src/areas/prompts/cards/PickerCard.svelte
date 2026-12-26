@@ -177,6 +177,7 @@
           disabled={pending}
           onclick={() => click(o)}
           onfocus={() => (sel = o.id)}
+          title={o.description && o.description.length > 120 ? o.description : undefined}
         >
           <span class="label">{o.label}</span>
           {#if o.current}<span class="current">Current</span>{/if}
@@ -256,7 +257,11 @@
     color: var(--text-3);
     padding: 8px 10px 4px;
   }
+  /* A row keeps its own height in the list's column (it never shrinks to
+     fit the list), and a row off screen is laid out as one with a line of
+     description until it has been drawn once. */
   .row {
+    flex: none;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
@@ -271,7 +276,7 @@
     font: 400 13px/18px var(--font);
     width: 100%;
     content-visibility: auto;
-    contain-intrinsic-size: auto 36px;
+    contain-intrinsic-size: auto 54px;
   }
   .row:hover,
   .row[aria-selected="true"] {
@@ -287,10 +292,17 @@
     font: 500 12px var(--font);
     color: var(--text-3);
   }
+  /* A long description (a bench test's prompt) shows its first two lines;
+     the whole text is the row's tooltip. */
   .desc {
     flex-basis: 100%;
     font: 400 12.5px/18px var(--font);
     color: var(--text-2);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
   }
   .check {
     margin-left: auto;
