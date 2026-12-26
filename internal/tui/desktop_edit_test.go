@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/remote"
 )
 
 // /instructions' "Open in" in a session of Kyro Desktop's opens the file in
@@ -38,5 +39,21 @@ func TestDesktopOpensInstructionsInTheEditor(t *testing.T) {
 	m.desk.edit = nil
 	if m.pickOffPage(edit) == "" {
 		t.Fatal("without the window's editor the row is offered")
+	}
+}
+
+// desktop.extensions lists what the session loaded, as data, every list
+// present (empty, not missing).
+func TestDesktopExtensions(t *testing.T) {
+	m, v := deskModel(t)
+	r := deskRun(t, m, v, remote.Command{Type: "desktop.extensions", ID: "x1"})
+	res, _ := r["result"].(map[string]any)
+	for _, k := range []string{"mcp", "skills", "hooks", "guides", "plugins", "commands", "agents"} {
+		if _, ok := res[k].([]any); !ok {
+			t.Fatalf("%s = %#v", k, res[k])
+		}
+	}
+	if d, _ := res["dirs"].(map[string]any); d["plugins"] != config.PluginsDir() {
+		t.Fatalf("dirs = %v", res["dirs"])
 	}
 }

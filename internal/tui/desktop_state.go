@@ -258,6 +258,9 @@ func (m *model) deskCommand(c rcCmdMsg, res *rcResult) tea.Cmd {
 	case "desktop.context":
 		res.result = m.deskContext()
 		return nil
+	case "desktop.extensions":
+		res.result = m.deskExtensions()
+		return nil
 	case "desktop.changes":
 		return m.deskChanges(c, res)
 	}

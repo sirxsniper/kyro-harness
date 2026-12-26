@@ -149,6 +149,20 @@ func (m *model) skillsView(w int) string {
 	return b.String()
 }
 
+// hookWhat says when each hook event runs and what its output does.
+var hookWhat = map[string]string{
+	ext.EventPreTool:      "before a tool runs; exit code 2 blocks it",
+	ext.EventPostTool:     "after a tool runs; what it prints goes to the model",
+	ext.EventToolFailed:   "after a tool fails; what it prints goes to the model",
+	ext.EventSessionStart: "before the first turn; what it prints joins the instructions",
+	ext.EventUserPrompt:   "when you send a message; what it prints goes to the model with it",
+	ext.EventPreCompact:   "before the conversation is summarised; what it prints is kept in the summary",
+	ext.EventAgentEnd:     "when a subagent ends",
+	ext.EventStop:         "when a turn ends",
+	ext.EventAttention:    "when Kyro waits for you, or finished while you were away",
+	ext.EventSessionEnd:   "when Kyro closes",
+}
+
 func (m *model) hooksView(w int) string {
 	var b strings.Builder
 	b.WriteString(sBold.Render("Hooks") + sDim.Render("  commands run around tool calls and turns") + "\n\n")
@@ -173,20 +187,8 @@ func (m *model) hooksView(w int) string {
 		}
 		b.WriteString("\n")
 	}
-	what := map[string]string{
-		ext.EventPreTool:      "before a tool runs; exit code 2 blocks it",
-		ext.EventPostTool:     "after a tool runs; what it prints goes to the model",
-		ext.EventToolFailed:   "after a tool fails; what it prints goes to the model",
-		ext.EventSessionStart: "before the first turn; what it prints joins the instructions",
-		ext.EventUserPrompt:   "when you send a message; what it prints goes to the model with it",
-		ext.EventPreCompact:   "before the conversation is summarised; what it prints is kept in the summary",
-		ext.EventAgentEnd:     "when a subagent ends",
-		ext.EventStop:         "when a turn ends",
-		ext.EventAttention:    "when Kyro waits for you, or finished while you were away",
-		ext.EventSessionEnd:   "when Kyro closes",
-	}
 	for _, e := range set.Events() {
-		group(e.Event, what[e.Event], e.List, e.Tool)
+		group(e.Event, hookWhat[e.Event], e.List, e.Tool)
 	}
 	if set.Count() == 0 {
 		b.WriteString(sDim.Render("No hooks yet.") + "\n\n")
