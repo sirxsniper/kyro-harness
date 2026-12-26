@@ -15,7 +15,7 @@
   import ToolRow from "./ToolRow.svelte";
   import TurnEnd from "./TurnEnd.svelte";
   import WorkRow from "./WorkRow.svelte";
-  import { splitThink } from "./text";
+  import { guideText, splitThink } from "./text";
 
   let {
     entries,
@@ -65,7 +65,8 @@
           <WorkRow item={e.item} />
         {:else if e.item.kind === "guide"}
           {const g = $derived(e.item.fields as { label?: string; sub?: string })}
-          <div class="guide"><Icon name="sparkle" size={12} />{#if g.sub}<span class="role">{g.sub}</span>{/if}{g.label ?? "guidance"}</div>
+          <!-- spec 7: "guidance · the same command failed twice"; a subagent's after its role tag -->
+          <div class="guide">{#if g.sub}<span class="role">{g.sub}</span>{/if}<Icon name="sparkle" size={12} />{guideText(g.label)}</div>
         {/if}
       </div>
     {/each}

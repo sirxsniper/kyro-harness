@@ -12,7 +12,7 @@
   import { getApp } from "../shell/app.svelte";
   import { DocumentCard, GoalMetCard, NoticeLine, ResolvedPrompt } from "../prompts";
   import Markdown from "./Markdown.svelte";
-  import { shown, whole, isBlob } from "./text";
+  import { guideText, shown, whole, isBlob } from "./text";
   import BenchCard from "../panel/bench/BenchCard.svelte";
   import { parseBenchCard } from "../panel/lib/bench";
 
@@ -158,7 +158,10 @@
 {:else if resolved}
   <ResolvedPrompt {item} />
 {:else if item.kind === "guide"}
-  <div class="quiet guide"><Icon name="sparkle" size={12} />{String(f.label ?? "guidance")}</div>
+  <!-- spec 7: sparkle + "guidance · the same command failed twice"; a subagent's with its role tag -->
+  <div class="quiet guide">
+    {#if f.sub}<Chip kind="role">{String(f.sub)}</Chip>{/if}<Icon name="sparkle" size={12} />{guideText(f.label as string | undefined)}
+  </div>
 {:else}
   <div class="quiet">{String(f.text ?? f.title ?? "")}</div>
 {/if}
