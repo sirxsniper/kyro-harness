@@ -379,7 +379,7 @@ func TestModelsAndWhatTheyRefuse(t *testing.T) {
 	resp, _ = postChat(t, s, chatBody("x", map[string]any{"model": "thinker"}))
 	r, _ = readOAI(t, resp.Body)
 	resp.Body.Close()
-	if r.reasoning != "" || r.content != "<think>hmm</think>\ndone" {
+	if r.reasoning != "" || r.content != "<think>\nhmm\n</think>\n\ndone" {
 		t.Fatalf("think tags: %+v", r)
 	}
 }

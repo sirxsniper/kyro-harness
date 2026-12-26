@@ -40,7 +40,7 @@ func (e *oaiEmitter) head() {}
 func (e *oaiEmitter) closeThink() string {
 	if e.thinkOpen {
 		e.thinkOpen = false
-		return "</think>\n"
+		return "\n</think>\n\n"
 	}
 	return ""
 }
@@ -49,7 +49,7 @@ func (e *oaiEmitter) reasoning(s string) {
 	if e.pl.m.ThinkTags {
 		if !e.thinkOpen {
 			e.thinkOpen = true
-			s = "<think>" + s
+			s = "<think>\n" + s
 		}
 		e.chunk(map[string]any{"content": s}, nil)
 		return
@@ -105,7 +105,7 @@ func (e *oaiEmitter) whole(reasoning, text string, calls []call, reason string, 
 	msg := map[string]any{"role": "assistant", "content": text}
 	if reasoning != "" {
 		if e.pl.m.ThinkTags {
-			msg["content"] = "<think>" + reasoning + "</think>\n" + text
+			msg["content"] = "<think>\n" + reasoning + "\n</think>\n\n" + text
 		} else {
 			msg["reasoning_content"] = reasoning
 		}
