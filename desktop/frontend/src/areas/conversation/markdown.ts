@@ -231,6 +231,7 @@ export class StreamMd {
   private tailCode: Text | undefined;
   private tailSrc = "";
   private caret: HTMLElement | undefined;
+  private blink: ReturnType<typeof setTimeout> | undefined;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -284,19 +285,29 @@ export class StreamMd {
 
   private setCaret(on: boolean): void {
     if (!on) {
+      clearTimeout(this.blink);
       this.caret?.remove();
       this.caret = undefined;
       return;
     }
-    this.caret ??= Object.assign(document.createElement("span"), { className: "md-caret kd-caret", ariaHidden: "true" });
+    this.caret ??= Object.assign(document.createElement("span"), { className: "md-caret", ariaHidden: "true" });
     // the caret sits after the last character written
     let host: Element = this.tail;
     while (host.lastElementChild && host.lastElementChild !== this.caret && !/^(PRE|TABLE|UL|OL)$/.test(host.lastElementChild.tagName)) host = host.lastElementChild;
     if (host.lastElementChild?.tagName === "PRE") host = host.lastElementChild.querySelector("code") ?? host;
-    if (this.caret.parentElement !== host || host.lastChild !== this.caret) host.append(this.caret);
+    if (this.caret.parentElement === host && host.lastChild === this.caret) return;
+    // Moved: it stays lit while the text flows and blinks once the text
+    // rests. A blink started again at every frame never showed (each frame
+    // began it lit) and cost a frame of its own to start each time.
+    const caret = this.caret;
+    caret.classList.remove("kd-caret");
+    host.append(caret);
+    clearTimeout(this.blink);
+    this.blink = setTimeout(() => caret.classList.add("kd-caret"), 500);
   }
 
   private reset(): void {
+    clearTimeout(this.blink);
     this.root.querySelectorAll(".md-block").forEach((b) => b.remove());
     this.done = "";
     this.codes = 0;
