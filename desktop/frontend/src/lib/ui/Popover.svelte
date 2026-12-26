@@ -95,6 +95,8 @@
   class={["kd-popover", "kd-pop-box", cls]}
   {role}
   aria-label={label}
+  inert={!open && closing}
+  aria-hidden={!open && closing ? "true" : undefined}
   ontoggle={toggled}
   style="position-anchor: {name}; position-area: {area[placement]}; margin: {margin}; {extra} {style}">
   {#if open || closing}{@render children()}{/if}

@@ -1258,6 +1258,8 @@
     aria-label="Options for this session"
     class="pop options kd-popover"
     style="position-anchor: --kdc-card-{uid}; bottom: anchor(--kdc-{uid} top)"
+    inert={closing === "options" && open !== "options"}
+    aria-hidden={closing === "options" && open !== "options" ? "true" : undefined}
     ontoggle={(e) => toggleFor("options", e)}>
     {#if open === "options" || closing === "options"}
       {#await import("./popovers/OptionsPopover.svelte") then m}
@@ -1282,6 +1284,8 @@
     aria-label="Attach"
     class="pop attach kd-popover"
     style="position-anchor: --kdc-card-{uid}; bottom: anchor(--kdc-{uid} top)"
+    inert={closing === "attach" && open !== "attach"}
+    aria-hidden={closing === "attach" && open !== "attach" ? "true" : undefined}
     ontoggle={(e) => toggleFor("attach", e)}>
     {#if open === "attach" || closing === "attach"}
       {#await import("./popovers/AttachPopover.svelte") then m}
@@ -1315,6 +1319,8 @@
     aria-label="Context"
     class="pop context kd-popover"
     style="position-anchor: --kdc-card-{uid}; bottom: anchor(--kdc-{uid} top)"
+    inert={closing === "context" && open !== "context"}
+    aria-hidden={closing === "context" && open !== "context" ? "true" : undefined}
     ontoggle={(e) => toggleFor("context", e)}>
     {#if open === "context" || closing === "context"}
       {#await import("./popovers/ContextPopover.svelte") then m}
@@ -1330,6 +1336,8 @@
     aria-label="Messages you sent here"
     class="pop history kd-popover"
     style="position-anchor: --kdc-card-{uid}; bottom: anchor(--kdc-{uid} top)"
+    inert={closing === "history" && open !== "history"}
+    aria-hidden={closing === "history" && open !== "history" ? "true" : undefined}
     ontoggle={(e) => toggleFor("history", e)}>
     {#if open === "history" || closing === "history"}
       {#await import("./popovers/HistoryPopover.svelte") then m}
