@@ -234,3 +234,19 @@ func lockFile(ctx context.Context, path string) (func(), error) {
 		}
 	}
 }
+
+// PathIn is the file a server's sign-in is kept in under another app's
+// home folder (Kyro Desktop's import looks at Kyro Code's, reading only).
+func PathIn(home, server string) string {
+	return filepath.Join(home, "signin", fileName(server)+".json")
+}
+
+// AccountIn is the account a sign-in file names ("" for none; ok false when
+// there is no sign-in there).
+func AccountIn(path string) (name string, ok bool) {
+	st, err := readFile(path)
+	if err != nil || st == nil {
+		return "", false
+	}
+	return st.Name, true
+}

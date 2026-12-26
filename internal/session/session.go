@@ -326,6 +326,7 @@ type Info struct {
 	Started time.Time
 	Title   string // its name, or its first message
 	Named   bool   // the title is a name the user gave it
+	Fork    bool   // a fork of another session
 	Turns   int
 	Text    string // what was said, for searching (the start of it, for a long session)
 }
@@ -489,46 +490,53 @@ func List(dir string) []Info {
 		if !strings.HasSuffix(e.Name(), ".jsonl") {
 			continue
 		}
-		p := filepath.Join(dir, e.Name())
-		info := Info{Path: p}
-		if t, err := time.ParseInLocation("2006-01-02T15-04-05", strings.TrimSuffix(e.Name(), ".jsonl"), time.Local); err == nil {
-			info.Started = t
-		}
-		// A compaction rewrites the messages it keeps after a reset; reading
-		// past resets keeps a compacted session's title and turns, and a
-		// kept message is counted once.
-		msgs, _ := load(p, false)
-		typed := map[string]bool{}
-		var text strings.Builder
-		for _, m := range msgs {
-			if text.Len() < searchMax && (m.Role == "user" || m.Role == "assistant") {
-				t := StripNotes(FlatText(m.Content))
-				if !strings.HasPrefix(t, "[Kyro]") && !strings.HasPrefix(t, "[Summary of") {
-					text.WriteString(t + "\n")
-				}
-			}
-			if m.Role == "user" {
-				if s, ok := TypedText(m.Content); ok && !typed[s] {
-					typed[s] = true
-					if info.Title == "" {
-						info.Title = firstLine(s)
-					}
-					info.Turns++
-				}
-			}
-		}
-		info.Text = text.String()
-		if name, fork := meta(p); name != "" {
-			info.Title, info.Named = name, true
-		} else if fork && info.Title != "" {
-			info.Title += " (fork)"
-		}
-		if info.Turns > 0 {
+		if info, ok := Read(filepath.Join(dir, e.Name())); ok {
 			out = append(out, info)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Started.After(out[j].Started) })
 	return out
+}
+
+// Read describes one saved session, as List does; ok is false for one
+// with no turn yet (List leaves those out).
+func Read(p string) (info Info, ok bool) {
+	info = Info{Path: p}
+	if t, err := time.ParseInLocation("2006-01-02T15-04-05", strings.TrimSuffix(filepath.Base(p), ".jsonl"), time.Local); err == nil {
+		info.Started = t
+	}
+	// A compaction rewrites the messages it keeps after a reset; reading
+	// past resets keeps a compacted session's title and turns, and a
+	// kept message is counted once.
+	msgs, _ := load(p, false)
+	typed := map[string]bool{}
+	var text strings.Builder
+	for _, m := range msgs {
+		if text.Len() < searchMax && (m.Role == "user" || m.Role == "assistant") {
+			t := StripNotes(FlatText(m.Content))
+			if !strings.HasPrefix(t, "[Kyro]") && !strings.HasPrefix(t, "[Summary of") {
+				text.WriteString(t + "\n")
+			}
+		}
+		if m.Role == "user" {
+			if s, ok := TypedText(m.Content); ok && !typed[s] {
+				typed[s] = true
+				if info.Title == "" {
+					info.Title = firstLine(s)
+				}
+				info.Turns++
+			}
+		}
+	}
+	info.Text = text.String()
+	name, fork := meta(p)
+	info.Fork = fork
+	if name != "" {
+		info.Title, info.Named = name, true
+	} else if fork && info.Title != "" {
+		info.Title += " (fork)"
+	}
+	return info, info.Turns > 0
 }
 
 func firstLine(s string) string {

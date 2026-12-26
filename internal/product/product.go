@@ -34,9 +34,12 @@ type Identity struct {
 	// HomeShown is the home folder as the model's instructions name it
 	// ("~/.kyro").
 	HomeShown string
-	// KeyService names the app's keys in the system key store
-	// ("kyro-harness": Windows' Credential Manager entries kyro-harness:<name>).
+	// KeyService names the app's keys in the system key store (the macOS
+	// Keychain's and the Secret Service's service: "kyro-harness").
 	KeyService string
+	// CredPrefix comes before a key's name in Windows' Credential Manager
+	// ("" for Kyro Code's own, kyro-harness:<name>; "Kyro Desktop/").
+	CredPrefix string
 	// Agent is the User-Agent's product word ("kyro-harness").
 	Agent string
 	// Updates: the app updates itself from Kyro Code's releases.
@@ -55,7 +58,7 @@ var KyroCode = Identity{
 // window updates it, never the engine.
 var KyroDesktop = Identity{
 	ID: "kyro-desktop", Name: "Kyro Desktop", Terminal: false, Where: "in the Kyro Desktop app on the user's computer",
-	HomeEnv: "KYRO_DESKTOP_HOME", HomeDefault: DesktopHome, HomeShown: desktopHomeShown(), KeyService: "kyro-desktop",
+	HomeEnv: "KYRO_DESKTOP_HOME", HomeDefault: DesktopHome, HomeShown: desktopHomeShown(), KeyService: "kyro-desktop", CredPrefix: "Kyro Desktop/",
 	Agent: "kyro-desktop", Updates: false,
 }
 
@@ -79,8 +82,13 @@ func Terminal() bool { return cur.Load().Terminal }
 // Home is the app's home folder: $HomeEnv when set, else its default
 // (~/.kyro for Kyro Code). ok is false when no folder can be worked out
 // (no user folder): the caller falls back as it always did.
-func Home() (dir string, ok bool) {
-	id := cur.Load()
+func Home() (dir string, ok bool) { return HomeOf(*cur.Load()) }
+
+// HomeOf is an app's home folder, as Home gives it for that app: Kyro
+// Desktop finds Kyro Code's folder with it (for its import), whichever app
+// runs.
+func HomeOf(app Identity) (dir string, ok bool) {
+	id := &app
 	if id.HomeEnv != "" {
 		if d := os.Getenv(id.HomeEnv); d != "" {
 			return d, true
