@@ -224,7 +224,9 @@
       {/if}
     {/if}
     {#if !ownWindow}
-      <button type="button" class="kdp-btn ghost" onclick={popOut}><Icon name="window" size={16} />Open in its own window</button>
+      <!-- while Stop all asks, its question has the room: this one keeps its icon -->
+      <button type="button" class={["kdp-btn", "ghost", { iconly: stopAllArmed }]} aria-label={stopAllArmed ? "Open in its own window" : undefined} title={stopAllArmed ? "Open in its own window" : undefined} onclick={popOut}
+        ><Icon name="window" size={16} />{#if !stopAllArmed}Open in its own window{/if}</button>
     {/if}
   </header>
 
@@ -409,7 +411,12 @@
   .grow {
     flex: 1;
   }
+  .iconly {
+    padding: 0 8px;
+  }
   .confirm {
+    flex: none;
+    white-space: nowrap;
     display: inline-flex;
     align-items: center;
     gap: 8px;
