@@ -213,12 +213,22 @@
 
   // ---- the popovers
 
+  // A popover's content stays for its 100 ms close (kd-pop-out): the box
+  // fades out with what it showed, never empty.
+  let closing = $state<Popover | undefined>();
   function toggleFor(which: Popover, e: Event) {
     const now = (e as ToggleEvent).newState === "open";
-    if (now) open = which;
-    else if (open === which) {
+    if (now) {
+      open = which;
+      if (closing === which) closing = undefined;
+    } else if (open === which) {
       open = undefined;
-      flyout = undefined;
+      closing = which;
+      setTimeout(() => {
+        if (closing !== which || open === which) return;
+        closing = undefined;
+        if (!open) flyout = undefined;
+      }, 120);
       if (host.popover === which || (which === "options" && host.popover === "model")) host.popover = "";
       // the focus was in the popover: back to the box
       if (!document.activeElement || document.activeElement === document.body || pops[which]?.contains(document.activeElement)) focus();
@@ -1243,7 +1253,7 @@
     class="pop options kd-popover"
     style="position-anchor: --kdc-card-{uid}; bottom: anchor(--kdc-{uid} top)"
     ontoggle={(e) => toggleFor("options", e)}>
-    {#if open === "options"}
+    {#if open === "options" || closing === "options"}
       {#await import("./popovers/OptionsPopover.svelte") then m}
         <m.default
           {session}
@@ -1267,7 +1277,7 @@
     class="pop attach kd-popover"
     style="position-anchor: --kdc-card-{uid}; bottom: anchor(--kdc-{uid} top)"
     ontoggle={(e) => toggleFor("attach", e)}>
-    {#if open === "attach"}
+    {#if open === "attach" || closing === "attach"}
       {#await import("./popovers/AttachPopover.svelte") then m}
         <m.default
           {session}
@@ -1300,7 +1310,7 @@
     class="pop context kd-popover"
     style="position-anchor: --kdc-card-{uid}; bottom: anchor(--kdc-{uid} top)"
     ontoggle={(e) => toggleFor("context", e)}>
-    {#if open === "context"}
+    {#if open === "context" || closing === "context"}
       {#await import("./popovers/ContextPopover.svelte") then m}
         <m.default {session} light={look.resolved === "light"} onclose={() => pops.context?.hidePopover()} />
       {/await}
@@ -1315,7 +1325,7 @@
     class="pop history kd-popover"
     style="position-anchor: --kdc-card-{uid}; bottom: anchor(--kdc-{uid} top)"
     ontoggle={(e) => toggleFor("history", e)}>
-    {#if open === "history"}
+    {#if open === "history" || closing === "history"}
       {#await import("./popovers/HistoryPopover.svelte") then m}
         <m.default
           {session}

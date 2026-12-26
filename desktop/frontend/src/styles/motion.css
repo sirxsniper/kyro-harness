@@ -10,6 +10,7 @@
 @keyframes kd-pop-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
 @keyframes kd-pop-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(4px) scale(0.98); } }
 @keyframes kd-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes kd-pop-move { from { transform: translateY(6px) scale(0.98); } to { transform: none; } }
 @keyframes kd-fade-out { from { opacity: 1; } to { opacity: 0; } }
 @keyframes kd-dialog-in { from { opacity: 0; transform: translateY(-8px) scale(0.98); } to { opacity: 1; transform: none; } }
 @keyframes kd-drawer-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
@@ -89,7 +90,11 @@
 @keyframes kd-diamond { 0%, 49.9% { opacity: 1; } 50%, 100% { opacity: 0; } }
 
 .kd-spin { animation: kd-spin 800ms steps(24) infinite; transform-origin: 50% 50%; }
-.kd-pop { animation: kd-pop-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+/* A menu or a card that pops in is opaque from its first frame: the box
+   moves into place and its content fades in, so nothing under it shows
+   through (no specificity: a child's own animation wins). */
+.kd-pop { animation: kd-pop-move 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+:where(.kd-pop > *) { animation: kd-fade-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
 .kd-fade { animation: kd-fade-in 120ms ease-out both; }
 .kd-dialog { animation: kd-dialog-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .kd-drawer { animation: kd-drawer-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
@@ -111,12 +116,17 @@
 
 /* Popovers made with the Popover API enter from @starting-style. The box
    itself is opaque from its first frame (only its place moves), and its
-   content fades in: nothing under a popover ever shows through it. */
+   content fades in: nothing under a popover ever shows through it while it
+   opens. Closing (kd-pop-out, 100 ms) the whole box fades and drops away,
+   its content kept until it has gone. */
 [popover].kd-popover {
-  transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), overlay 140ms allow-discrete, display 140ms allow-discrete;
+  transition: opacity 100ms ease-in, transform 100ms ease-in, overlay 100ms allow-discrete, display 100ms allow-discrete;
+  opacity: 0;
   transform: translateY(4px) scale(0.98);
 }
 [popover].kd-popover:popover-open {
+  transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), overlay 140ms allow-discrete, display 140ms allow-discrete;
+  opacity: 1;
   transform: none;
 }
 [popover].kd-popover > * {
@@ -142,7 +152,8 @@
   }
   .kd-edge, .kd-edge-work, .kd-shimmer, .kd-pulse, .kd-flash-px, .kd-sweep { opacity: 0 !important; }
   .kd-caret { opacity: 1; }
-  .kd-pop, .kd-dialog, .kd-drawer, .kd-unfold, .kd-toast, .kd-tile-in { animation-name: kd-fade-in; }
+  .kd-dialog, .kd-drawer, .kd-unfold, .kd-toast, .kd-tile-in { animation-name: kd-fade-in; }
+  .kd-pop { animation: none; }
   [popover].kd-popover, [popover].kd-popover:popover-open { transform: none; }
 }
 
@@ -165,7 +176,8 @@
       animation: none !important;
     }
     .kd-edge, .kd-edge-work, .kd-shimmer, .kd-pulse, .kd-flash-px, .kd-sweep { opacity: 0 !important; }
-    .kd-pop, .kd-dialog, .kd-drawer, .kd-unfold, .kd-toast, .kd-tile-in { animation-name: kd-fade-in; }
+    .kd-dialog, .kd-drawer, .kd-unfold, .kd-toast, .kd-tile-in { animation-name: kd-fade-in; }
+    .kd-pop { animation: none; }
     [popover].kd-popover, [popover].kd-popover:popover-open { transform: none; }
   }
 }

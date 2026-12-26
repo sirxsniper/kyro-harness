@@ -2,7 +2,8 @@
   // A popover on the platform (design spec 4): the Popover API (light
   // dismiss, Esc, the top layer) placed by CSS anchor positioning next to
   // its anchor; it enters from @starting-style (motion.css). Its content
-  // exists only while it is open.
+  // exists while it is open, and for its 100 ms close (kd-pop-out), so the
+  // box never fades out empty.
   import type { Snippet } from "svelte";
 
   type Placement = "top-start" | "top-end" | "bottom-start" | "bottom-end" | "right-start" | "left-start" | "top" | "bottom";
@@ -33,6 +34,20 @@
   } = $props();
 
   let el = $state<HTMLDivElement>();
+  let closing = $state(false);
+  let wasOpen = false;
+  $effect(() => {
+    if (open) {
+      wasOpen = true;
+      closing = false;
+      return;
+    }
+    if (!wasOpen) return;
+    wasOpen = false;
+    closing = true;
+    const t = setTimeout(() => (closing = false), 120);
+    return () => clearTimeout(t);
+  });
   const name = "--kd-a" + Math.random().toString(36).slice(2, 8);
   const area: Record<Placement, string> = {
     "top-start": "top span-right",
@@ -82,7 +97,7 @@
   aria-label={label}
   ontoggle={toggled}
   style="position-anchor: {name}; position-area: {area[placement]}; margin: {margin}; {extra} {style}">
-  {#if open}{@render children()}{/if}
+  {#if open || closing}{@render children()}{/if}
 </div>
 
 <style>
