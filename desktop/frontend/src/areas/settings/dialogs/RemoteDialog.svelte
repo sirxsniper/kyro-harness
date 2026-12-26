@@ -55,8 +55,9 @@
     <div class="side">
       <p class="dlg-body">Open this address on your phone or in a browser signed in to your Kyro account.</p>
       {#if remote?.url}
+        <!-- the address on the whole width, broken only after a slash; Copy under it -->
         <div class="url">
-          <span class="mono">{remote.url}</span>
+          <span class="mono">{#each remote.url.split(/(?<=\/)/) as part, i (i)}{part}<wbr />{/each}</span>
           <button type="button" class="btn small" onclick={copy}><Icon name={copied ? "check" : "copy"} size={14} />{copied ? "Copied" : "Copy"}</button>
         </div>
       {/if}
@@ -105,18 +106,20 @@
   }
   .url {
     display: flex;
-    align-items: center;
+    flex-direction: column;
+    align-items: flex-start;
     gap: 8px;
-    padding: 8px 8px 8px 12px;
+    padding: 10px 12px;
     border-radius: 8px;
     background: var(--k-bg);
     border: 1px solid var(--k-line);
   }
   .url .mono {
-    flex: 1;
+    align-self: stretch;
     min-width: 0;
     font-size: 12.5px;
-    overflow-wrap: anywhere;
+    line-height: 18px;
+    overflow-wrap: break-word;
     color: var(--k-cyan-text);
   }
   .state {
