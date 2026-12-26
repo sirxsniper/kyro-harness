@@ -38,8 +38,9 @@ type rcItems struct {
 	wfLast       *tools.Workflow // the workflow it shows
 	turn         int             // the turn running now (0: between turns)
 	runs         map[int]bool
-	from         *rcFrom // the page message being sent now
-	stopping     string  // the "Stopping…" notice
+	runsEnded    map[int]bool // the runs whose item says how they ended (rcRunsEnded)
+	from         *rcFrom      // the page message being sent now
+	stopping     string       // the "Stopping…" notice
 	turnStarted  time.Time
 	noticeAt     map[string]string // the latest notice id by tag
 	thinkMs      int64             // the turn's reasoning so far, in ms
@@ -263,8 +264,44 @@ func (m *model) rcEvent(e agent.Event) {
 			return
 		}
 		m.rcReplyDone("")
+		m.rcRunsEnded()
 		m.rcTurnEnd(e)
 		m.rcWorkflow(false)
+	}
+	if e.Sub == "" && (e.Kind == agent.EvToolEnd || e.Kind == agent.EvNotice) {
+		m.rcRunsEnded()
+	}
+}
+
+// rcRunsEnded ends the items of the subagent runs that ended: a run the
+// turn waited for outside the background list (the reviewer of /review)
+// has no background event to end its item, which said "running" for good.
+func (m *model) rcRunsEnded() {
+	it := &m.rc.items
+	if len(it.runs) == len(it.runsEnded) {
+		return
+	}
+	mr := m.mirror()
+	for _, r := range m.a.Runs() {
+		if r.State == "running" || !it.runs[r.ID] || it.runsEnded[r.ID] {
+			continue
+		}
+		id := "run" + strconv.Itoa(r.ID)
+		if !mr.Has(id) {
+			continue
+		}
+		if it.runsEnded == nil {
+			it.runsEnded = map[int]bool{}
+		}
+		it.runsEnded[r.ID] = true
+		f := remote.Fields{"state": r.State}
+		if !r.Ended.IsZero() {
+			f["ended_at"] = r.Ended.UnixMilli()
+		}
+		if r.Report != "" {
+			f["report"] = remote.Text(r.Report, "report.md")
+		}
+		mr.Update(id, f)
 	}
 }
 
