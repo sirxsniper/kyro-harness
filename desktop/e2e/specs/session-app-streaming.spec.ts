@@ -49,6 +49,10 @@ test("a streamed reply: the strip, tok/s, at most 30 frames a second, drawn by a
   await page.keyboard.press("Escape");
   await idle(app, id);
   await expect(page.getByRole("log", { name: "Conversation" })).toContainText(/Stopped|stopped/);
+  // only the "Stopped." notice stays: no "Stopping…" line, no footer for a
+  // turn that changed nothing (design spec 6f, 7)
+  expect(await countIn(app, "Stopping")).toBe(0);
+  expect(await countIn(app, "Stopped")).toBe(1);
   const req = (await app.fake!.chats()).find((r) => r.turn === "slow");
   expect(req?.outcome).not.toBe("done");
   await shot(app, "streaming-stopped");

@@ -690,6 +690,11 @@ func (m *model) rcUserAdd(f remote.Fields) {
 // rcNotice mirrors a line the screen says, with the fields of a line that
 // says what to do apart (sayHint: hint, code, action; nil for none).
 func (m *model) rcNotice(text, level string, extra map[string]any) {
+	if text == "Stopping…" && m.desk != nil {
+		// Kyro Desktop's activity strip says it while the turn stops; the
+		// conversation keeps only the "Stopped." that follows.
+		return
+	}
 	text = product.Say(text) // Kyro Desktop's words in its window
 	f := remote.Fields{"text": text, "level": levelOf(level)}
 	if tag := noticeTag(text); tag != "" {

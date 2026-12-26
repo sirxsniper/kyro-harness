@@ -278,6 +278,27 @@ func TestDesktopQueuedMessageShowsOnceWhenRead(t *testing.T) {
 	}
 }
 
+// Stopped from the window, the turn's "Stopping…" is the activity strip's
+// word, not a notice the conversation keeps (design spec 6f).
+func TestDesktopStoppingIsNoNotice(t *testing.T) {
+	m, v := deskModel(t)
+	m.running, m.agentTurn = true, true
+	m.cancel = func() {}
+	v.Take()
+	if ack := deskRun(t, m, v, remote.Command{Type: "stop", ID: "d1"}); ack["what"] != "stopping" {
+		t.Fatalf("stop = %v", ack)
+	}
+	m.Update(rcTickMsg{})
+	for _, ev := range v.Take() {
+		if ev["type"] == "item_add" && ev["kind"] == "notice" && strings.Contains(fmt.Sprint(ev["fields"]), "Stopping") {
+			t.Fatalf("a Stopping notice in the conversation: %v", ev)
+		}
+	}
+	if !m.stopping {
+		t.Fatal("the turn is not stopping")
+	}
+}
+
 // The Session tab's tip is in the window's words, picked when a
 // conversation opens and kept through its turns (design spec 5f).
 func TestDesktopTipIsTheWindowsAndChangesOnlyWithTheConversation(t *testing.T) {

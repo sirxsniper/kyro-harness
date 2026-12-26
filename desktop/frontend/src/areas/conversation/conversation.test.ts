@@ -61,6 +61,18 @@ describe("layout", () => {
     expect(turns[1].blocks.map((b) => b.type)).toEqual(["user", "line"]);
   });
 
+  it("has no footer for a turn stopped before it changed or checked anything; one that changed a file keeps it", () => {
+    const quiet = layout([
+      it_("u1", "user_message", { text: "go" }),
+      it_("a1", "assistant_message", { text: "Slowly", done: true }),
+      it_("e1", "turn_end", { outcome: "stopped", tool_calls: 2, checks: "none" }),
+      it_("n1", "notice", { text: "Stopped. Tell Kyro what to do differently.", level: "warn", tag: "stopped" }),
+    ]);
+    expect(quiet[0].blocks.flatMap((b) => b.entries.map((e) => (e.type === "item" ? e.item.id : e.type)))).toEqual(["u1", "a1", "n1"]);
+    const changed = layout([it_("u1", "user_message", { text: "go" }), it_("e1", "turn_end", { outcome: "stopped", tool_calls: 1, checks: "none", changed: [{ path: "a.txt", added: 1, removed: 0 }] })]);
+    expect(changed[0].blocks[1].entries[0]).toMatchObject({ item: { id: "e1" } });
+  });
+
   it("leaves out an answered box another area drew", () => {
     const items = [it_("u1", "user_message", { text: "x" }), it_("p1", "picker", { title: "Settings", resolved: { dismissed: true } })];
     expect(layout(items, (id) => id === "p1")[0].blocks).toHaveLength(1);
