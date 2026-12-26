@@ -13,6 +13,7 @@
   import Row from "../ui/Row.svelte";
   import Segmented from "../ui/Segmented.svelte";
   import Tile from "../ui/Tile.svelte";
+  import { windowSize } from "../../../lib/ui/context";
   import Toggle from "../ui/Toggle.svelte";
   import { seen } from "../ui/seen";
 
@@ -235,7 +236,7 @@
         <Row label="What {status.model_name} offers" desc="Read from its server when it answers; nothing to set here.">
           {#snippet extra()}
             <div class="facts">
-              {#if status.context_max}<span class="fact">Context <b>{Math.round(status.context_max / 1000)}k</b></span>{/if}
+              {#if status.context_max}<span class="fact">Context <b>{windowSize(status.context_max)}</b></span>{/if}
               {#if modelOption?.meta}<span class="fact">{modelOption.meta}</span>{/if}
               {#if status.provider}<span class="fact">on <b>{status.provider}</b></span>{/if}
               {#if status.model_loaded}<span class="fact"><span class="dot ok" aria-hidden="true"></span>loaded</span>{/if}

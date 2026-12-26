@@ -19,7 +19,7 @@
   import { runCommand, type Popover } from "./actions.svelte";
   import { findCommand, matchCommands, mergeCommands, parseSlash, type Match } from "./commands";
   import { draftOf, focusBox, type TrayItem } from "./draft.svelte";
-  import { contextFigures, resetsAt, tokens } from "./format";
+  import { contextFigures, resetsAt, tokens, windowSize } from "./format";
   import { host } from "./host.svelte";
   import { matches as keyIs } from "./keys";
   import ActivityStrip from "./parts/ActivityStrip.svelte";
@@ -958,7 +958,7 @@
   const flowing = $derived(mode === "bypass" && working && !prompt);
   const attachCount = $derived(draft.tray.length);
   const contextLabel = $derived(
-    status?.context_max ? `Context: ${tokens(ctx.used)} of ${tokens(ctx.max)} used, ${ctx.leftWords}` : "Context: not known yet",
+    status?.context_max ? `Context: ${tokens(ctx.used)} of ${windowSize(ctx.max)} used, ${ctx.leftWords}` : "Context: not known yet",
   );
   const resets = $derived(resetsAt(status?.week_resets_at));
   const limitLine = $derived(limited ? `Weekly limit reached${resets ? " · resets " + resets : ""}` : "");
@@ -1160,7 +1160,7 @@
               aria-label={contextLabel}
               title="Context (Ctrl I)">
               <Ring used={ctx.used} max={ctx.max} compactAt={status?.compact_at ?? 0} />
-              {#if status?.context_max}<span class="figs tnum">{tokens(ctx.used)} / {tokens(ctx.max)}</span>{/if}
+              {#if status?.context_max}<span class="figs tnum">{tokens(ctx.used)} / {windowSize(ctx.max)}</span>{/if}
             </button>
             <SendControls
               {uid}

@@ -6,7 +6,7 @@
   // question as one line, and the welcome of an empty session. Notices,
   // documents, "Goal met" and answered prompts are the prompts area's
   // components (they know the engine's boxes).
-  import { Button, Chip, Icon, Tile, duration, tokens } from "../../lib/ui";
+  import { Button, Chip, Icon, Tile, duration, tokens, windowSize } from "../../lib/ui";
   import type { Item, WorkflowFields } from "../../lib/contract";
   import type { Session } from "../../lib/session/store.svelte";
   import { getApp } from "../shell/app.svelte";
@@ -168,7 +168,7 @@
     </div>
     {#if st}
       <div class="meta">
-        {[st.model_name ? `${st.model_name}${st.provider ? " on " + st.provider : ""}` : "No model chosen", st.context_max ? `${tokens(st.context_max)} context` : "", st.reasoning && st.reasoning !== "default" ? st.reasoning : ""].filter(Boolean).join(" · ")}
+        {[st.model_name ? `${st.model_name}${st.provider ? " on " + st.provider : ""}` : "No model chosen", st.context_max ? `${windowSize(st.context_max)} context` : "", st.reasoning && st.reasoning !== "default" ? st.reasoning : ""].filter(Boolean).join(" · ")}
       </div>
       <div class="meta">{app.projectName(session)} · {st.mode === "ask" ? "Ask" : st.mode === "auto" ? "Auto" : "Bypass"}</div>
     {/if}

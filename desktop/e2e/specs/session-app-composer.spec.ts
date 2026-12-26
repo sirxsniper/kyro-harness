@@ -222,7 +222,7 @@ test("Context: the figures, nothing to compact yet, Compact now with what to kee
   const ctx = page.getByRole("dialog", { name: "Context" });
   await page.keyboard.press("Control+i");
   await expect(ctx).toBeVisible();
-  await expect(ctx).toContainText(/of 131k used/);
+  await expect(ctx).toContainText(/of 128k used/);
   await expect(ctx).toContainText(/left until compaction/);
   await expect(ctx.getByRole("button", { name: /Compact now/ })).toHaveAttribute("aria-disabled", "true");
   await expect(ctx).toContainText("Nothing to compact yet.");
@@ -256,7 +256,7 @@ test("the box: the welcome, the slash menu, the @ menu, history, Esc Esc rewinds
 
   // The welcome names the model and the mode.
   await app.waitForText("Ready when you are");
-  await expect(page.locator("[data-kind=welcome]")).toContainText(/fake-model on fake · 131k context/);
+  await expect(page.locator("[data-kind=welcome]")).toContainText(/fake-model on fake · 128k context/);
   await expect(page.locator("[data-kind=welcome]")).toContainText(/project · Ask/);
   await shot(app, "composer-welcome");
 

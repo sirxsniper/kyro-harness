@@ -6,6 +6,7 @@
   import { desktop } from "../lib/commands";
   import { clockTime, num, sessionAge, tokens } from "../lib/format";
   import { lightTheme, rampColour } from "../lib/ramp";
+  import { windowSize } from "../../../lib/ui/context";
   import type { DesktopResults } from "../../../lib/contract";
   import type { Session } from "../../../lib/session/store.svelte";
 
@@ -95,12 +96,12 @@
     <div class="ctx">
       <div class="ctx-top">
         <span class="lbl">Context</span>
-        <span class="fig kdp-num">{tokens(used)} of {tokens(max)}</span>
+        <span class="fig kdp-num">{tokens(used)} of {windowSize(max)}</span>
         <button type="button" class="details" onclick={() => (onContext ? onContext() : window.dispatchEvent(new CustomEvent("kd:panel-context")))}>
           Details<kbd>Ctrl I</kbd>
         </button>
       </div>
-      <div class="meter" role="img" aria-label={`Context: ${tokens(used)} of ${tokens(max)} used${compactAt ? `, compaction at ${tokens(compactAt)}` : ""}`}>
+      <div class="meter" role="img" aria-label={`Context: ${tokens(used)} of ${windowSize(max)} used${compactAt ? `, compaction at ${tokens(compactAt)}` : ""}`}>
         {#if segs.length}
           {#each segs as s (s.key)}
             <span class="seg" style:flex-basis={s.share + "%"} style:background={s.colour}></span>
