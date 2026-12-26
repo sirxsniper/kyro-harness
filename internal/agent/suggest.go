@@ -14,6 +14,12 @@ import (
 
 var reNext = regexp.MustCompile(`(?s)<next>(.*?)</next>`)
 
+// reNoNext is a suggestion that only says there is none: a model told to
+// leave the line out when there is no sensible next step writes
+// <next>nothing else to do</next> instead, which the input box would offer
+// as the user's next message.
+var reNoNext = regexp.MustCompile(`(?i)^\W*(n/?a|none( needed)?|no suggestions?|no (further|more|next) (steps?|actions?|messages?|tasks?)( needed)?|nothing( (else|more|further))?( (to do|needed|to add))?|that'?s all|all done|done)\W*$`)
+
 // takeNext takes the suggestion out of a reply: what it suggests (the last
 // one, one short line) and the reply without it.
 func takeNext(content string) (string, string) {
@@ -22,7 +28,7 @@ func takeNext(content string) (string, string) {
 		return "", content
 	}
 	s := strings.Join(strings.Fields(all[len(all)-1][1]), " ")
-	if len([]rune(s)) > 120 {
+	if len([]rune(s)) > 120 || reNoNext.MatchString(s) {
 		s = ""
 	}
 	return s, strings.TrimSpace(reNext.ReplaceAllString(content, ""))

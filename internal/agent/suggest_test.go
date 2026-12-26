@@ -17,6 +17,17 @@ func TestTakeNext(t *testing.T) {
 	if sug, rest := takeNext("No suggestion here."); sug != "" || rest != "No suggestion here." {
 		t.Fatal("nothing to take")
 	}
+	// A line that only says there is no next step is no suggestion: it goes from the reply and offers nothing.
+	for _, none := range []string{"nothing else to do", "Nothing.", "none", "N/A", "no further steps", "No next step needed", "nothing more to add", "All done!", "that's all"} {
+		if sug, rest := takeNext("The picture shows a red circle.\n\n<next>" + none + "</next>"); sug != "" || rest != "The picture shows a red circle." {
+			t.Fatalf("%q offered as a suggestion: %q / %q", none, sug, rest)
+		}
+	}
+	for _, real := range []string{"make the counter persist across reloads", "do nothing else in this file", "none of the tests should change: run them", "done with this, commit it"} {
+		if sug, _ := takeNext("Done.\n<next>" + real + "</next>"); sug != real {
+			t.Fatalf("%q lost: %q", real, sug)
+		}
+	}
 	var g nextGate
 	shown := g.feed("Done.\n<ne") + g.feed("xt>commit the") + g.feed(" changes</next>") + g.end()
 	if shown != "Done.\n" {
