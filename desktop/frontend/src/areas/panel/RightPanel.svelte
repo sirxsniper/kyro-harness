@@ -163,6 +163,8 @@
     flex-direction: column;
     gap: 20px;
     outline: none;
+    /* room kept for the scrollbar: content does not shift when it comes */
+    scrollbar-gutter: stable;
   }
   .empty {
     margin: 0;

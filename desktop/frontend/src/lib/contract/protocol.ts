@@ -599,6 +599,8 @@ export interface DesktopPicture {
   number?: number;
   place?: string;
   size?: string;
+  /** It shows the whole page (a full-page picture, or a page that fits the view). */
+  full?: boolean;
   reviewed?: boolean;
   no_proof?: string;
   /** What the model wrote of it in its review, one line each as written

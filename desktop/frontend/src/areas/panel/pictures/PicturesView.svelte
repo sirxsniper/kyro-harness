@@ -33,6 +33,11 @@
 
   const shown = $derived(pictures.map((p, i) => ({ p, i })).filter(({ p }) => filter === "all" || review(p) === filter || (filter !== "seen" && reviewLines(p).some((l) => l.kind === filter))));
   const anyWrong = $derived(pictures.some((p) => review(p) === "wrong"));
+  // A thumbnail's width: the view it was taken in against a desktop's 1280.
+  function scaled(p: { size?: string }): string {
+    const w = Number(/^(\d+)×/.exec(p.size ?? "")?.[1]);
+    return w > 0 ? `${Math.min(100, (w / 1280) * 100).toFixed(2)}%` : "100%";
+  }
   const failed = $state<Record<string, boolean>>({});
 </script>
 
@@ -98,13 +103,14 @@
   {:else if shown.length}
     <div class="grid">
       {#each shown as { p, i } (p.sha + i)}
-        {const r = $derived(review(p))}
+        <!-- the badge says what the filter chose it for (Missing under Missing) -->
+        {const r = $derived(filter === "wrong" || filter === "missing" ? (reviewLines(p).some((l) => l.kind === filter) ? filter : review(p)) : review(p))}
         <article class="card">
           <button type="button" class="thumb" aria-label={`Open picture ${caption(p)} in the viewer`} onclick={() => (open = i)}>
             {#if failed[p.sha]}
               <span class="ph" aria-hidden="true"><Icon name="image" size={18} /></span>
             {:else}
-              <img src={"/kd/blob/" + p.sha} alt="" loading="lazy" decoding="async" onerror={() => (failed[p.sha] = true)} />
+              <img src={"/kd/blob/" + p.sha} alt="" loading="lazy" decoding="async" style:width={scaled(p)} onerror={() => (failed[p.sha] = true)} />
             {/if}
             {#if r === "seen"}<span class="kdp-chip ok badge">Seen</span>{:else if r === "wrong"}<span class="kdp-chip bad badge">Wrong</span>{:else if r === "missing"}<span class="kdp-chip warn badge">Missing</span>{:else if p.number}<span class="kdp-chip badge">Not reviewed</span>{/if}
           </button>
@@ -224,16 +230,18 @@
     border: 1px solid var(--p-line);
     border-radius: 8px;
     overflow: hidden;
-    background: var(--p-bg);
+    background: var(--p-s1);
     display: flex;
     align-items: center;
     justify-content: center;
   }
+  /* every picture at one scale, its top first (its width set from the view
+     it was taken in, a desktop's 1280 filling the card): a phone's tall shot
+     is not cropped and blown up beside tiny desktop ones */
   .thumb img {
     width: 100%;
-    height: 100%;
-    object-fit: cover;
-    object-position: top;
+    height: auto;
+    align-self: flex-start;
     display: block;
   }
   .ph {

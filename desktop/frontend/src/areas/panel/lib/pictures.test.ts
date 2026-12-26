@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { names, review, reviewLines } from "./pictures";
+import { caption, names, review, reviewLines } from "./pictures";
 import type { DesktopPicture } from "../../../lib/contract";
 
 const pic = (p: Partial<DesktopPicture>): DesktopPicture => ({ sha: "a", turn: 1, tool: "screenshot", at: 0, number: 1, ...p });
+
+describe("a picture's caption", () => {
+  it("says a whole page as the design does", () => {
+    expect(caption(pic({ number: 3, place: "/settings", size: "1280×800", full: true }))).toBe("#3 /settings · 1280×800 · full page");
+    expect(caption(pic({ number: 4, place: "/settings", size: "390×844" }))).toBe("#4 /settings · 390×844");
+  });
+});
 
 describe("a picture's review", () => {
   it("takes a wrong: or missing: that names nothing as nothing, as Kyro reads it", () => {

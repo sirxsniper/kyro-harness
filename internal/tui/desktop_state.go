@@ -100,6 +100,9 @@ func (m *model) deskPics() []any {
 		if k, ok := byN[p.N]; ok && p.N > 0 {
 			row["number"], row["place"], row["size"] = k.N, k.Place, fmt.Sprintf("%d×%d", k.W, k.H)
 			row["reviewed"] = k.Reviewed
+			if k.Full {
+				row["full"] = true // the whole page: its caption says "full page"
+			}
 			if k.NoProof != "" {
 				row["no_proof"] = k.NoProof
 			}
