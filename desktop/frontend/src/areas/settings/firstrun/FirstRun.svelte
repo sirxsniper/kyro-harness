@@ -411,7 +411,7 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
   }
   li {
     position: relative;
@@ -421,11 +421,11 @@
     min-height: 40px;
     padding: 0 12px;
     border-radius: 8px;
-    font: 500 13.5px/18px var(--k-font);
+    font: 400 13.5px/18px var(--k-font);
     color: var(--k-text3);
   }
   li.done {
-    color: var(--k-text2);
+    color: var(--k-text);
   }
   li.now {
     background: var(--k-sel);
@@ -454,11 +454,14 @@
   }
   li.now .mark {
     border-color: var(--k-cyan);
-    color: var(--k-cyan-text);
+    background: var(--k-cyan);
+    color: var(--k-on-cyan);
+    font-size: 12px;
   }
   .mark.ok {
-    border-color: var(--k-ok);
-    color: var(--k-ok);
+    border: 0;
+    background: var(--k-ok-bg);
+    color: var(--k-ok-text);
   }
   .ver {
     margin-top: auto;
@@ -531,9 +534,13 @@
     margin: 0;
     font: 600 20px/26px var(--k-display);
   }
+  /* the board's caption over the ways to connect */
   .h2 {
-    margin-top: 8px;
-    font-size: 17px;
+    margin: 16px 0 -8px;
+    font: 600 11px/16px var(--k-font);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--k-text3);
   }
   .lead {
     margin: -6px 0 0;
