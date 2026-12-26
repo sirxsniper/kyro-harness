@@ -314,6 +314,35 @@ func TestDesktopMessageWithAFileShowsAsWritten(t *testing.T) {
 	}
 }
 
+// The @ list and the Attach search give each file's size (a picture:
+// "image"), and a file written since the list was read is in the next one.
+func TestDesktopFileListHasSizesAndNewFiles(t *testing.T) {
+	m, _ := deskModel(t)
+	os.WriteFile(filepath.Join(m.o.Root, "README.md"), []byte(strings.Repeat("x", 1250)), 0o644)
+	os.WriteFile(filepath.Join(m.o.Root, "shot.png"), []byte("png"), 0o644)
+	m.rc.files.mu.Lock()
+	m.rc.files.at = time.Time{}
+	m.rc.files.mu.Unlock()
+	details := func() map[string]string {
+		out := map[string]string{}
+		for _, c := range m.rcComplete(remote.Command{ID: "c", What: "file"}).Completions {
+			out[c.Value] = c.Detail
+		}
+		return out
+	}
+	if d := details(); d["README.md"] != "1.2 KB" || d["shot.png"] != "image" {
+		t.Fatalf("details = %v", d)
+	}
+	os.WriteFile(filepath.Join(m.o.Root, "hello.txt"), []byte("hi\n"), 0o644)
+	m.rcTurnEnd(agent.Event{Kind: agent.EvTurnEnd})
+	if d := details(); d["hello.txt"] != "3 B" {
+		t.Fatalf("a file written by the turn is not listed: %v", d)
+	}
+	if got := []string{deskFileDetail("a.go", 640), deskFileDetail("a.go", 24*1024+100), deskFileDetail("a.bin", 3565158)}; !slices.Equal(got, []string{"640 B", "24 KB", "3.4 MB"}) {
+		t.Fatalf("sizes = %v", got)
+	}
+}
+
 // The Context popover's largest items in the window's words (design spec
 // 6i), in thousands of tokens.
 func TestDesktopLargestItemsInTheWindowsWords(t *testing.T) {

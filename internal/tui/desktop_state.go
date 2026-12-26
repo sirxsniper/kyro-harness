@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -502,6 +503,31 @@ func (m *model) deskContext() map[string]any {
 		out["waits"] = waits
 	}
 	return out
+}
+
+// deskFileDetail is what Kyro Desktop's @ list and Attach search show at a
+// file's right (design spec 6d): "image" for a picture, else its size as
+// the window writes sizes (640 B, 1.2 KB, 24 KB, 3.4 MB).
+func deskFileDetail(rel string, size int64) string {
+	switch strings.ToLower(filepath.Ext(rel)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg":
+		return "image"
+	}
+	one := func(v float64, unit string) string {
+		if v < 10 {
+			return strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0") + " " + unit
+		}
+		return fmt.Sprintf("%.0f %s", v, unit)
+	}
+	switch {
+	case size < 1024:
+		return fmt.Sprintf("%d B", size)
+	case size < 1<<20:
+		return one(float64(size)/1024, "KB")
+	case size < 1<<30:
+		return one(float64(size)/(1<<20), "MB")
+	}
+	return one(float64(size)/(1<<30), "GB")
 }
 
 // deskOrdinal is a message's place in words ("first" … "tenth"), its

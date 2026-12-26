@@ -219,7 +219,7 @@
   </div>
   <button type="button" class="item" onclick={oneditor}><Icon name="pen" size={16} /><span>Write in your editor</span><Kbd keys="Ctrl+G" /></button>
   <p class="limits">
-    Text up to 200 KB · pictures up to {pictureMax ? bytes(pictureMax) : "20 MB"}, sent at most 2000 px wide · the vision model describes pictures when {model || "the model"} cannot see
+    Text up to 200 KB · pictures up to {pictureMax ? bytes(pictureMax) : "20 MB"}, sent at most 2000 px wide · the vision model describes pictures when <span class="nowrap">{model || "the model"}</span> cannot see
   </p>
 {/if}
 

@@ -587,6 +587,11 @@ func sameLines(v any, lines []string) bool {
 
 // rcTurnEnd is a turn's closing lines as an item.
 func (m *model) rcTurnEnd(e agent.Event) {
+	// The turn may have written files: the @ list reads the folder again
+	// when next asked (rcComplete), not on a timer.
+	m.rc.files.mu.Lock()
+	m.rc.files.at = time.Time{}
+	m.rc.files.mu.Unlock()
 	status := ""
 	switch {
 	case e.Unverified && e.NoChecks:

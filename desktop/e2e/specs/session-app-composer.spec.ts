@@ -145,6 +145,8 @@ test("Attach: @ search, Files, Picture, Long text, Capture, Run a command, Write
   await expect(attach).toBeVisible();
   await attach.getByPlaceholder("Search project files").fill("notes");
   await expect(attach.getByRole("option", { name: /notes\.txt/ })).toBeVisible();
+  // each file with its size at the right (design spec 6d)
+  await expect(attach.getByRole("option", { name: /notes\.txt/ })).toContainText("11 B");
   await shot(app, "composer-attach");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
