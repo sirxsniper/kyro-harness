@@ -32,6 +32,19 @@
   const openId = $derived(open?.id);
   const mode = $derived((session.status?.mode ?? "ask") as Mode);
   const folder = $derived(session.status?.folder || session.info?.folder || "");
+  // The subagent a permission card asks for ("agent 4"): the running agent
+  // of the role the card names, the newest when there are more.
+  const agentName = $derived.by(() => {
+    const sub = open?.kind === "permission" ? (open as Item<"permission">).fields.sub : "";
+    if (!sub) return "";
+    const items = session.t.items;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      const f = it.fields as { role?: string; state?: string; title?: string };
+      if (it.kind === "agent" && f.role === sub && f.state === "running") return f.title ?? "";
+    }
+    return "";
+  });
   // Cards waiting behind this one (a field the engine may send; see the report).
   const waiting = $derived(Number((open?.fields as { waiting?: number } | undefined)?.waiting ?? 0));
   const modal = $derived(open?.kind === "picker" && pickerKind((open as Item<"picker">).fields) !== "picker");
@@ -194,7 +207,7 @@
   {#key open.id}
     <div class={["dock", { modal }]} data-kdp-prompt={open.id}>
       {#if open.kind === "permission"}
-        <PermissionCard bind:this={card} item={open as Item<"permission">} {mode} {folder} {waiting} {pending} {error} {gate} {answer} {cycleMode} {held} />
+        <PermissionCard bind:this={card} item={open as Item<"permission">} agent={agentName} {mode} {folder} {waiting} {pending} {error} {gate} {answer} {cycleMode} {held} />
       {:else if open.kind === "question"}
         <QuestionCard bind:this={card} item={open as Item<"question">} {waiting} {pending} {error} {gate} {answer} {held} />
       {:else if open.kind === "field"}

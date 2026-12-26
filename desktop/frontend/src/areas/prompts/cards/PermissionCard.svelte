@@ -30,6 +30,7 @@
 
   let {
     item,
+    agent = "",
     mode,
     folder,
     waiting = 0,
@@ -41,6 +42,8 @@
     held,
   }: {
     item: Item<"permission">;
+    /** The subagent that asks ("agent 4"), for its role tag. */
+    agent?: string;
     mode: Mode;
     folder: string;
     /** Cards waiting behind this one. */
@@ -242,7 +245,7 @@
         </h2>
         {#if guard}<span class="kdp-chip warn caps">ASKED EVERY TIME</span>{/if}
       </div>
-      {#if f.sub}<span class="kdp-role">for the {f.sub}</span>{/if}
+      {#if f.sub}<span class="kdp-role">for the {f.sub}{agent ? " · " + agent : ""}</span>{/if}
       {#if guard}<span class="no-again">No “don't ask again” for this kind.</span>{/if}
     </div>
     <div class="head-side">

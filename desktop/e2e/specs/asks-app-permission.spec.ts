@@ -335,6 +335,8 @@ test("a subagent's card says whose it is; a card answered elsewhere goes; /mode'
   n = await send(app, id, "use a helper");
   const c = await cardShown(page, "Kyro wants to run this command");
   await expect(c).toContainText("for the explorer");
+  // the tag names which agent it is (Permission board: "for the builder · agent 4")
+  await expect(c.getByText(/^for the explorer · agent \d+$/)).toBeVisible();
   await expect(c).toContainText("git push origin main");
   await expect(c).toContainText("sends something off this machine");
   // the right panel's RUNNING has the agent, waiting for the user
