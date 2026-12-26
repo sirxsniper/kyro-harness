@@ -36,40 +36,53 @@
     if (found.length && at < found.length) window.dispatchEvent(new CustomEvent("kd:reveal", { detail: { id: found[at].id } }));
   });
 
-  // Mark the words in the conversation's text (CSS.highlights).
+  // Mark the words in the conversation's text (CSS.highlights): every one
+  // found softly, and the ones in the result picked ("2 of 4") strongly.
   $effect(() => {
     const ws = words;
     void found.length;
+    const cur = found[at]?.id;
     const reg = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
-    const HL = (window as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
+    const HL = (window as unknown as { Highlight?: new (...r: Range[]) => { priority: number } }).Highlight;
     if (!reg || !HL) return;
     const t = requestAnimationFrame(() => {
       const root = document.querySelector(".viewport .column");
       if (!root || !ws.length) {
         reg.delete("kd-find");
+        reg.delete("kd-find-cur");
         return;
       }
+      const curEl = cur ? root.querySelector(`[data-item="${CSS.escape(cur)}"]`) : null;
       const ranges: Range[] = [];
+      const here: Range[] = [];
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       for (let n = walker.nextNode(); n && ranges.length < 500; n = walker.nextNode()) {
         const low = (n.nodeValue ?? "").toLowerCase();
+        const mine = !!curEl?.contains(n);
         for (const w of ws) {
           let i = low.indexOf(w);
           while (i >= 0 && ranges.length < 500) {
             const r = new Range();
             r.setStart(n, i);
             r.setEnd(n, i + w.length);
-            ranges.push(r);
+            (mine ? here : ranges).push(r);
             i = low.indexOf(w, i + w.length);
           }
         }
       }
       reg.set("kd-find", new HL(...ranges));
+      const strong = new HL(...here);
+      strong.priority = 1;
+      reg.set("kd-find-cur", strong);
     });
     return () => cancelAnimationFrame(t);
   });
 
-  $effect(() => () => (CSS as unknown as { highlights?: Map<string, unknown> }).highlights?.delete("kd-find"));
+  $effect(() => () => {
+    const reg = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
+    reg?.delete("kd-find");
+    reg?.delete("kd-find-cur");
+  });
 
   function step(d: number) {
     if (!found.length) return;
@@ -137,7 +150,12 @@
     margin-right: auto;
   }
   :global(::highlight(kd-find)) {
-    background-color: color-mix(in srgb, var(--warn) 45%, transparent);
+    background-color: color-mix(in srgb, var(--warn) 28%, transparent);
+    color: var(--text);
+  }
+  /* the words of the result picked */
+  :global(::highlight(kd-find-cur)) {
+    background-color: color-mix(in srgb, var(--cyan) 50%, transparent);
     color: var(--text);
   }
 </style>
