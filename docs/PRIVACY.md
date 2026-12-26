@@ -22,7 +22,7 @@ Last changed 26 December 2026. Changes to this page are in the repository's hist
 
 - **Where:** `https://api.github.com/repos/sirxsniper/kyro-harness/releases/latest` (GitHub).
 - **What:** one request with the headers `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, Go's standard `User-Agent` (`Go-http-client`), and `If-None-Match` with the tag GitHub gave the last answer, so it can answer "nothing new". Not your Kyro version, your system, an ID, your project or anything you typed: Kyro compares the answer with its own version on your computer.
-- **A GitHub token, only when one is there:** when `KYRO_GITHUB_TOKEN`, `GITHUB_TOKEN` or `GH_TOKEN` is set, or the GitHub CLI is signed in (`gh auth token`), Kyro Code sends that token to GitHub with the request, so GitHub's rate limit counts your account instead of your address. GitHub then knows which GitHub account asked. The token goes to GitHub and nowhere else.
+- **No GitHub token:** the check never sends one, even when you have one set up, so GitHub cannot tell whose Kyro Code asked. Only `kyro update`, which you run yourself, sends a token (below).
 - **When:** at start, when the last check by any Kyro Code on this computer is more than an hour old, and every 2 hours while the screen is open. Every Kyro Code on the computer shares the last answer (`~/.kyro/update.json`), so GitHub is asked at most once in that time. `kyro -p`, `kyro bg`, `kyro --rpc`, background remote-control sessions (`kyro --rc`), the engine inside Kyro Desktop and builds made from the source never check.
 - **Turn it off:** `/settings` → **Updates** → **Off** (it is saved as `"updates": "off"` in `~/.kyro/settings.json`). **Tell me** (the default) only shows that a new version is out; **Install automatically** also downloads it.
 
@@ -37,7 +37,8 @@ As with any connection, GitHub sees your IP address and the time of the request.
 
 ### Downloading an update (only when you ask, or set it to automatic)
 
-- **Kyro Code** downloads the build for your system (for example `kyro-windows-amd64.exe`) and the release's `checksums.txt` from GitHub when you run `kyro update`, or by itself when Updates is **Install automatically**. The same token rule applies. Nothing is installed unless the download matches its checksum.
+- **Kyro Code** downloads the build for your system (for example `kyro-windows-amd64.exe`) and the release's `checksums.txt` from GitHub when you run `kyro update`, or by itself when Updates is **Install automatically**. Nothing is installed unless the download matches its checksum.
+- **A GitHub token, only with `kyro update`:** when `KYRO_GITHUB_TOKEN`, `GITHUB_TOKEN` or `GH_TOKEN` is set, or the GitHub CLI is signed in (`gh auth token`), `kyro update` (and `kyro update v0.1.72`) sends that token with its requests to GitHub, so GitHub's rate limit counts your account instead of your address. GitHub then knows which GitHub account asked. The token goes to GitHub and nowhere else. The download Kyro Code makes by itself sends none. Kyro Code's install scripts (`install.sh`, `install.ps1`), which you run too, read the newest release and download the same two files the same way, token included.
 - **Kyro Desktop** downloads `KyroDesktop-Setup-x64.exe` and `checksums.txt` from the release on GitHub when you press **Install and restart**, or by itself with `"updates": "auto"`, with the same `User-Agent`. It keeps the download in `%APPDATA%\Kyro Desktop\cache\updates` and installs it only if its size and SHA-256 match the release.
 
 ### Your model servers (what the apps are for)
