@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
@@ -259,16 +260,14 @@ func (s *Settings) SetSubagents(n int) {
 	s.MaxSubagents = &n
 }
 
-// Dir is Kyro's home folder (~/.kyro, or $KYRO_HOME).
+// Dir is Kyro's home folder (~/.kyro, or $KYRO_HOME): the app's own
+// (product.Home), so Kyro Desktop keeps its settings, sessions and
+// sign-ins in a folder of its own.
 func Dir() string {
-	if d := os.Getenv("KYRO_HOME"); d != "" {
+	if d, ok := product.Home(); ok {
 		return d
 	}
-	h, err := os.UserHomeDir()
-	if err != nil {
-		return ".kyro"
-	}
-	return filepath.Join(h, ".kyro")
+	return ".kyro"
 }
 
 // Path joins parts under Kyro's home folder.
