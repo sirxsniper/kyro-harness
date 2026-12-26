@@ -19,7 +19,7 @@ export { default as UltraWave } from "./UltraWave.svelte";
 export { default as Wordmark } from "./Wordmark.svelte";
 export { icons, toolLook, type IconName } from "./icons";
 export type { MenuItem } from "./menu";
-export { contextColor, contextFigures, tokens } from "./context";
+export { contextColor, contextFigures, contextSize, tokens } from "./context";
 export { look } from "./theme.svelte";
 export { tooltip } from "./tooltip";
 export { ago, duration, bytes, basename, folderName, resetsAt } from "./format";

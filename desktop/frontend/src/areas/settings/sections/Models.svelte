@@ -15,6 +15,8 @@
   import Tile from "../ui/Tile.svelte";
   import Toggle from "../ui/Toggle.svelte";
   import { seen } from "../ui/seen";
+  import { agentsValue, capital, modelFacts, rowValue } from "../ui/words";
+  import { contextSize } from "../../../lib/ui/context";
 
   const ctx = settings();
   const { engine, app, backend } = ctx;
@@ -49,7 +51,7 @@
   let confirm = $state("");
 
   $effect(() => {
-    if (visible && engine.usable && !engine.lists.servers) engine.list("servers");
+    if (visible && engine.usable && engine.wants("servers")) engine.list("servers");
   });
 
   interface Server {
@@ -114,12 +116,29 @@
 
   const onOff = (key: string) => /^on\b/i.test(engine.value(key));
 
-  /** "Kyro console/velo" as the design writes it: "velo · Kyro console". */
-  function modelWords(v: string): string {
-    const m = /^([^/]+)\/(\S+)(.*)$/.exec(v);
-    return m ? `${m[2]} · ${m[1]}${m[3]}` : v;
-  }
   const idleMin = $derived(/(\d+)\s*min/.exec(engine.value("idle"))?.[1] ?? "3");
+
+  // What the model's server reports of it (its option's figures), in the
+  // board's words: "Context 128k · Native tool calls · 1 subagent at once".
+  const facts = $derived(modelFacts(modelOption?.meta));
+  const effortLevels = $derived.by(() => {
+    const c = engine.session?.t.state.controls?.find((x) => x.name === "effort");
+    const lv = (c?.options ?? []).filter((o) => o.value !== "default" && o.value !== "off");
+    return lv.length > 1 ? `${lv[0].label.toLowerCase()} to ${lv.at(-1)!.label.toLowerCase()}` : "";
+  });
+  /** The Ultracode row's mark (SettingsModels board): bar heights and their colour roles. */
+  const ultraBars: [number, string][] = [
+    [3, "--orange"],
+    [5.5, "--pink"],
+    [8, "--purple"],
+    [10, "--blue"],
+    [8, "--cyan-text"],
+    [5.5, "--purple"],
+    [3, "--pink"],
+  ];
+  const subCount = $derived(/^(\d+)/.exec(facts.subagents)?.[1] ?? "");
+  const agents = $derived(agentsValue(engine.value("agents")));
+  const agentChoices = ["auto", "0", "1", "2", "3", "4", "8"].map((v) => ({ value: v, label: v === "auto" ? "Automatic" : v }));
 </script>
 
 {#if !engine.usable}
@@ -152,11 +171,25 @@
               {/if}
               <span class={["acct-line", { ok: /signed in|key /i.test(s.account), warn: /ended|refused|not sent|no key:/i.test(s.account) }]}>
                 {#if !answer(s.name)}<span class={["dot", /signed in|key /i.test(s.account) ? "ok" : /ended|refused/i.test(s.account) ? "warn" : ""]} aria-hidden="true"></span>{/if}
-                {s.account || "no key"}
+                <!-- who, then when: each part whole on a line ("sign-in ends 24 Feb 2027" never breaks at its hyphen) -->
+                <span class="parts">
+                  {#each (s.account || "no key").split(" · ") as part, i (i)}
+                    <span class="part" title={part.length > 34 ? part : undefined}>{i ? capital(part) : part}</span>
+                  {/each}
+                </span>
               </span>
             </div>
+            <div class="item-acts">
+              <button
+                type="button"
+                class="btn small"
+                disabled={engine.busy !== "" || confirm === s.name}
+                onclick={() => serverAct(s, "Test the connection")}>Test</button>
+              <Menu label="More for {s.name}" items={serverMenu(s)} />
+            </div>
             {#if confirm === s.name}
-              <div class="item-acts kd-unfold" role="group" aria-label="Remove {s.name}?">
+              <!-- on a line of its own: the row's columns stay where they were -->
+              <div class="confirm kd-unfold" role="group" aria-label="Remove {s.name}?">
                 <span class="ask">Remove {s.name} and its key?</span>
                 <button
                   type="button"
@@ -167,15 +200,6 @@
                     serverAct(s, "Remove this server");
                   }}>Remove it</button>
                 <button type="button" class="btn small" onclick={() => (confirm = "")}>Keep it</button>
-              </div>
-            {:else}
-              <div class="item-acts">
-                <button
-                  type="button"
-                  class="btn small"
-                  disabled={engine.busy !== ""}
-                  onclick={() => serverAct(s, "Test the connection")}>Test</button>
-                <Menu label="More for {s.name}" items={serverMenu(s)} />
               </div>
             {/if}
           </div>
@@ -205,40 +229,65 @@
     <h3 class="caption">Models</h3>
     <div class="card">
       <Row label="Main model" desc="The model for the conversation in new sessions." said={engine.said.model}>
-        <Pick key="model" label="Main model" value={modelWords(engine.value("model"))} loaded={status?.model_loaded} />
+        <Pick key="model" label="Main model" value={rowValue("model", engine.value("model"))} loaded={status?.model_loaded} />
       </Row>
       <Row
         label="Subagent model"
         desc="The model every helper starts on: explorer, reviewer, critic, builder, the bench judge and your own agents."
         said={engine.said.submodel}>
-        <Pick key="submodel" label="Subagent model" value={modelWords(engine.value("submodel"))} />
+        <Pick key="submodel" label="Subagent model" value={rowValue("submodel", engine.value("submodel"))} />
       </Row>
       <Row label="Vision model" desc="Describes pictures when the main model cannot see. Automatic: a model on your servers that reads images." said={engine.said.vision}>
-        <Pick key="vision" label="Vision model" value={modelWords(engine.value("vision"))} />
+        <Pick key="vision" label="Vision model" value={rowValue("vision", engine.value("vision"))} />
       </Row>
-      <Row label="Subagents at once" desc="Most helpers working beside the main agent. A Kyro console sets its own." said={engine.said.agents}>
-        <Pick key="agents" label="Subagents at once" value={engine.value("agents")} />
+      <Row
+        label="Subagents at once"
+        desc={agents.console
+          ? "Most helpers working beside the main agent. The Kyro console sets how many its models run."
+          : `Most helpers working beside the main agent.${agents.now ? ` Now: ${agents.now}.` : ""}`}
+        said={engine.said.agents}>
+        {#if agents.console}
+          <span class="readonly">{agents.console}</span>
+        {:else}
+          <Segmented
+            label="Subagents at once"
+            options={agentChoices}
+            value={agents.choice}
+            busy={engine.busy === "agents"}
+            disabled={engine.busy !== "" && engine.busy !== "agents"}
+            onchange={(v) => engine.change("agents", [{ pick: v === "auto" ? "Automatic" : v }])} />
+        {/if}
       </Row>
       <Row
         label="Reasoning effort"
         desc="Saved for new sessions; Options changes it for one session. Default sends no level, so the server's own applies."
         said={engine.said.effort}>
-        <Pick key="effort" label="Reasoning effort" value={engine.value("effort")} />
+        <Pick key="effort" label="Reasoning effort" value={rowValue("effort", engine.value("effort"))} />
       </Row>
       <Row
         label="Context window"
         desc="How much of the model's window Kyro uses. A smaller cap compacts sooner; faster on local hardware."
         said={engine.said.ctxlimit}>
-        <Pick key="ctxlimit" label="Context window" value={engine.value("ctxlimit")} />
+        <Pick key="ctxlimit" label="Context window" value={rowValue("ctxlimit", engine.value("ctxlimit"), facts.window || status?.context_max || 0)} />
       </Row>
       {#if status?.model_name}
         <Row label="What {status.model_name} offers" desc="Read from its server when it answers; nothing to set here.">
           {#snippet extra()}
+            {const win = $derived(facts.window || status.context_max || 0)}
             <div class="facts">
-              {#if status.context_max}<span class="fact">Context <b>{Math.round(status.context_max / 1000)}k</b></span>{/if}
-              {#if modelOption?.meta}<span class="fact">{modelOption.meta}</span>{/if}
-              {#if status.provider}<span class="fact">on <b>{status.provider}</b></span>{/if}
-              {#if status.model_loaded}<span class="fact"><span class="dot ok" aria-hidden="true"></span>loaded</span>{/if}
+              {#if win}<span class="fact">Context <b>{contextSize(win)}</b></span>{/if}
+              {#if status.context_max && facts.window && status.context_max < facts.window}
+                <span class="fact">Kyro uses <b>{contextSize(status.context_max)}</b></span>
+              {/if}
+              {#if facts.tools}<span class="fact yes"><Icon name="check" size={14} />Native tool calls</span>{/if}
+              {#if subCount}
+                <span class="fact"><b>{subCount}</b>{subCount === "1" ? "subagent" : "subagents"} at once</span>
+              {:else if facts.subagents}
+                <span class="fact">{capital(facts.subagents)}</span>
+              {/if}
+              {#if effortLevels}<span class="fact">Levels <b>{effortLevels}</b></span>{/if}
+              {#if status.provider}<span class="fact">On <b>{status.provider}</b></span>{/if}
+              {#if status.model_loaded}<span class="fact yes"><span class="dot ok" aria-hidden="true"></span>Loaded</span>{/if}
             </div>
             {#if status.model_description}<span class="row-desc">{status.model_description}</span>{/if}
           {/snippet}
@@ -259,6 +308,12 @@
             label="Ultracode"
             desc="On: extra passes on every reply, slower and smarter. Works only with thinking on. Kept for this server."
             said={engine.said.ultracode}>
+            {#snippet lead()}
+              <!-- the board's Ultracode mark: still pixel bars in Ultracode's colours -->
+              <span class="ultra-mark" aria-hidden="true">
+                {#each ultraBars as [h, c], i (i)}<i style:height="{h}px" style:background="var({c})"></i>{/each}
+              </span>
+            {/snippet}
             <span class="state-word">{onOff("ultracode") ? "On" : "Off"}</span>
             <Toggle
               label="Ultracode"
@@ -332,16 +387,39 @@
     margin-right: 4px;
   }
   .acct {
-    flex: 1 1 160px;
+    flex: 0 1 240px;
     min-width: 0;
     font: 400 12.5px/18px var(--k-font);
     color: var(--k-text3);
   }
   .acct-line {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     gap: 6px;
-    overflow-wrap: anywhere;
+  }
+  .acct-line > .dot {
+    align-self: center;
+  }
+  .parts {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .part {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .part + .part {
+    color: var(--k-text3);
+  }
+  .confirm {
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
   }
   .acct-line.ok {
     color: var(--k-text2);
@@ -349,27 +427,47 @@
   .acct-line.warn {
     color: var(--k-warn-text);
   }
+  .readonly {
+    font: 400 13px/18px var(--k-font);
+    color: var(--k-text2);
+  }
   .facts {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    margin-top: 6px;
+    margin-top: 8px;
   }
   .fact {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 24px;
-    padding: 0 8px;
-    border-radius: 6px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 7px;
     background: var(--k-s1);
     border: 1px solid var(--k-line-soft);
-    font: 400 12px/1 var(--k-font);
+    font: 400 12.5px/1 var(--k-font);
     color: var(--k-text2);
   }
   .fact b {
     color: var(--k-text);
     font-weight: 600;
+  }
+  .fact.yes {
+    color: var(--k-text);
+  }
+  .fact.yes :global(svg) {
+    color: var(--k-ok);
+  }
+  .ultra-mark {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 1.5px;
+    height: 10px;
+  }
+  .ultra-mark i {
+    width: 3px;
+    border-radius: 1px;
   }
   .keyform {
     display: flex;

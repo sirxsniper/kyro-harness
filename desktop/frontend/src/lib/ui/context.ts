@@ -34,6 +34,19 @@ function trim(v: number): string {
   return (Math.round(v * 10) / 10).toString();
 }
 
+/** A context window's size as the engine names it (provider.ContextSize),
+ * in the design's lower case: a binary size by its binary figure (131072 →
+ * "128k", 1048576 → "1M"), a round one by its decimal figure (32000 →
+ * "32k"), so a window reads the same here as in Kyro's own words. */
+export function contextSize(n: number | undefined): string {
+  if (n === undefined || n === null || !isFinite(n) || n <= 0) return "";
+  const i = Math.round(n);
+  if (i % 1048576 === 0) return i / 1048576 + "M";
+  if (i % 1000 !== 0 && i % 1024 === 0) return i / 1024 + "k";
+  if (i >= 999_500) return trim(i / 1e6) + "M";
+  return Math.round(i / 1000) + "k";
+}
+
 /** What the context control says: used, window, left until compaction. */
 export function contextFigures(used = 0, max = 0, compactAt = 0) {
   const limit = compactAt > 0 ? compactAt : max;

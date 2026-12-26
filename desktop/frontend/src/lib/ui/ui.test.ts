@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextColor, contextFigures, tokens } from "./context";
+import { contextColor, contextFigures, contextSize, tokens } from "./context";
 import { duration, resetsAt } from "./format";
 import { toolLook } from "./icons";
 import { pixels } from "./wordmark";
@@ -17,6 +17,16 @@ describe("context", () => {
     expect(contextFigures(38000, 256000, 230000).leftText).toBe("192k left until compaction");
     expect(contextFigures(240000, 256000, 230000).leftText).toBe("compacts at its next step");
     expect(tokens(1_000_000)).toBe("1M");
+  });
+
+  it("names a window as the engine does", () => {
+    expect(contextSize(131_072)).toBe("128k");
+    expect(contextSize(65_536)).toBe("64k");
+    expect(contextSize(32_000)).toBe("32k");
+    expect(contextSize(262_144)).toBe("256k");
+    expect(contextSize(1_048_576)).toBe("1M");
+    expect(contextSize(1_000_000)).toBe("1M");
+    expect(contextSize(0)).toBe("");
   });
 });
 

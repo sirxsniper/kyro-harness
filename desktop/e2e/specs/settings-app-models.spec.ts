@@ -63,11 +63,12 @@ test("models and roles: main, vision and subagent models, subagents at once, eff
   await drive(page, [{ title: /subagent|helper/i, pick: /fake-model/ }]);
   await waitSettings(app, (s) => s.subagent_model?.model === "fake-model");
 
-  // Subagents at once.
-  await sec.getByRole("button", { name: /^Subagents at once:/ }).click();
-  await drive(page, [{ title: /^Subagents at once/, pick: "2" }]);
+  // Subagents at once: the design's segmented control (Automatic · 0 · 1 · 2 · 3 · 4 · 8).
+  const agents = sec.getByRole("radiogroup", { name: "Subagents at once" });
+  await agents.getByRole("radio", { name: "2", exact: true }).click();
   await waitSettings(app, (s) => s.max_subagents === 2);
-  await expect(sec.getByRole("button", { name: /^Subagents at once:/ })).toContainText("2");
+  await settled(agents);
+  await expect(agents.getByRole("radio", { name: "2", exact: true })).toHaveAttribute("aria-checked", "true");
 
   // The context window.
   await sec.getByRole("button", { name: /^Context window:/ }).click();
