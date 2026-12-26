@@ -237,6 +237,20 @@ import offer), `prefs`, `folder` (true = the project, a path, or false),
   streaming with a message sent after the turn (shown once) and nothing
   moving once idle; the first run from welcome to the trusted project.
   `KD_SHOTS=<folder>` also saves a screenshot of each screen.
+- `specs/asks-app-*.spec.ts`, everything Kyro asks and the window's own
+  questions, each answer checked where it lands (the file, the rule saved,
+  what the model was told, the goal's state, trusted.json): permission
+  cards (once, don't ask again, no with words, Esc, keys, typing held as a
+  card arrives, Auto and Bypass, the card's mode control, a subagent's
+  card, a card answered elsewhere); the every-time guards (Kyro's own
+  files, a user account, keys on the desktop, a run as another user,
+  stopping a program the test started itself; never answered by waiting,
+  Bypass or typing); `ask_user`, `/plan` and Plan first, `/goal` agreed,
+  carried on until met, paused, replaced, cleared; the folder trust
+  question, Quit and Close while working, Run a task in the background, a
+  background job, a session not on screen calling (its toast and Open), a
+  second launch's folder, a core that ends unasked, `/fork`, Delete; nothing
+  moving while a card waits. `KD_SHOTS=<folder>` saves the key screens.
 - `specs/smoke/mock-smoke.spec.ts`: the frontend loads on its mock backend
   in Edge without an error.
 - `specs/measure/resources.measure.ts`: the resource probe (below).
