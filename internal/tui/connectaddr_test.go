@@ -166,3 +166,64 @@ func TestKeyHintForVariableNotUsed(t *testing.T) {
 		t.Errorf("https: %q", h)
 	}
 }
+
+// A server by address takes $NAME in its key field: the key in that
+// environment variable is used and the server saved with the variable, the
+// key itself never stored. Unset, or for plain http off the local network,
+// the field stays open and says why.
+func TestKeyFieldTakesAVariable(t *testing.T) {
+	m, _ := connectModel(t)
+	var tested []string
+	m.o.TestServer = func(ctx context.Context, kind, base, key string) ([]provider.ModelInfo, error) {
+		tested = append(tested, base+" key="+key)
+		return []provider.ModelInfo{{ID: "m"}}, nil
+	}
+	t.Setenv("KD_TEST_SERVER_KEY", "from-the-variable")
+	runConnect(m, m.askKeyFor(provider.CustomPreset, "http://127.0.0.1:9123/v1"))
+	if m.input == nil || !strings.Contains(m.input.hint, "Or type $NAME to read it from that environment variable.") {
+		t.Fatalf("input: %+v", m.input)
+	}
+	runConnect(m, m.input.onSubmit("${KD_TEST_SERVER_KEY}"))
+	if len(tested) != 1 || tested[0] != "http://127.0.0.1:9123/v1 key=from-the-variable" {
+		t.Fatalf("tested: %v", tested)
+	}
+	runConnect(m, m.input.onSubmit("mine")) // the server's name
+	saved, ok := m.o.Settings.Provider("mine")
+	if !ok || saved.KeyEnv != "KD_TEST_SERVER_KEY" || saved.KeyName != "" {
+		t.Fatalf("saved: %+v", saved)
+	}
+	if k, _ := saved.Key(); k != "from-the-variable" {
+		t.Fatalf("key: %q", k)
+	}
+
+	// Unset: the field stays open, empty, and nothing is tried.
+	m, _ = connectModel(t)
+	tested = nil
+	m.o.TestServer = func(ctx context.Context, kind, base, key string) ([]provider.ModelInfo, error) {
+		tested = append(tested, base+" key="+key)
+		return []provider.ModelInfo{{ID: "m"}}, nil
+	}
+	m.askKeyFor(provider.CustomPreset, "http://127.0.0.1:9123/v1")
+	first := m.input
+	runConnect(m, first.onSubmit("$KD_TEST_NO_SUCH_VARIABLE"))
+	if len(tested) != 0 || m.input == nil || m.input == first || m.input.text != "" || !m.input.mask {
+		t.Fatalf("unset: tested %v, input %+v", tested, m.input)
+	}
+
+	// Plain http off the local network: never sent there, the field stays open.
+	m.askKeyFor(provider.CustomPreset, "http://203.0.113.5:9123/v1")
+	if strings.Contains(m.input.hint, "$NAME") {
+		t.Errorf("hint off the local network: %q", m.input.hint)
+	}
+	runConnect(m, m.input.onSubmit("$KD_TEST_SERVER_KEY"))
+	if len(tested) != 0 || m.input == nil {
+		t.Fatalf("off the network: tested %v", tested)
+	}
+
+	// A key is a key: only $ and a name read a variable.
+	for s, want := range map[string]string{"$A_1": "A_1", "${B}": "B", " $C ": "C", "$1A": "", "${D": "", "$": "", "sk-$X": "", "$E-F": ""} {
+		if got, ok := keyVariable(s); got != want || ok != (want != "") {
+			t.Errorf("keyVariable(%q) = %q, %v", s, got, ok)
+		}
+	}
+}
