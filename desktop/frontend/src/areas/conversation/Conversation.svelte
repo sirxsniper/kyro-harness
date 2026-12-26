@@ -172,11 +172,15 @@
     overflow-x: hidden;
     outline: none;
     overflow-anchor: none;
+    /* the scrollbar's room is kept on both sides: the column stays centred
+       on the composer's line and never shifts when the bar comes */
+    scrollbar-gutter: stable both-edges;
     /* opaque (the window's own colour): the browser then scrolls it as a
        layer of its own, keeping LCD text, instead of painting the whole
        view again each time a streamed line moves it */
     background: var(--bg);
   }
+  /* the newest content always sits at the bottom (design spec 5a) */
   .column {
     width: 100%;
     max-width: calc(760px + 56px);
@@ -184,6 +188,7 @@
     padding: 20px 28px 24px;
     display: flex;
     flex-direction: column;
+    justify-content: flex-end;
     gap: var(--turn-gap, 24px);
     min-height: 100%;
   }
@@ -197,12 +202,9 @@
   .turn.live {
     content-visibility: visible;
   }
-  .turn:first-child:last-child {
-    flex: 1;
-    justify-content: flex-end;
-  }
   /* an empty session: the welcome stands in the middle */
   .turn:first-child:last-child:has(> div > :global([data-kind="welcome"])) {
+    flex: 1;
     justify-content: center;
   }
   .earlier {
