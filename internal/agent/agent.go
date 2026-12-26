@@ -270,6 +270,7 @@ type Agent struct {
 	msgs       []provider.Message
 	lastPrompt int
 	charsPer   float64 // characters per token, measured on the last call (0: not yet)
+	perPiece   float64 // tokens a streamed piece held on the last reply (0: not yet; see liveTokens)
 	learned    int     // a window the server proved smaller than it reports (0: none)
 	ownID      string  // the conversation's id while there is no session log (see affinity)
 	answeredBy string  // the model the server last said answered in place of the one asked (see answeredLine)
@@ -806,7 +807,7 @@ func (a *Agent) SetModel(m Model) {
 	a.mu.Lock()
 	old := a.cfg.Main
 	a.cfg.Main = m
-	a.learned, a.charsPer = 0, 0 // another model or server: learn afresh
+	a.learned, a.charsPer, a.perPiece = 0, 0, 0 // another model or server: learn afresh
 	a.lastStats.Model, a.lastStats.Provider, a.lastStats.CtxMax = m.Info.ID, m.Provider, windowOf(m.Info.Context, a.cfg.ContextLimit)
 	a.mu.Unlock()
 	a.cfg.Log.Event("model", m.Provider+"/"+m.Info.ID)
@@ -825,7 +826,7 @@ func (a *Agent) SetModel(m Model) {
 func (a *Agent) ClearModel() {
 	a.mu.Lock()
 	a.cfg.Main = Model{}
-	a.learned, a.charsPer = 0, 0
+	a.learned, a.charsPer, a.perPiece = 0, 0, 0
 	a.lastStats.Model, a.lastStats.Provider, a.lastStats.CtxMax = "", "", 0
 	a.mu.Unlock()
 	a.cfg.Log.Event("model", "")
@@ -2186,6 +2187,42 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	return nil
 }
 
+// liveTokens is how many tokens a reply has streamed so far, for the speed
+// shown while it writes. A server that drafts (MTP, a draft model) sends
+// several tokens in one piece (Kyro's engine on DeepSeek: about 2.9), so
+// counting pieces showed half the speed or less. The pieces count with the
+// tokens a piece held on the last reply (perPiece, 0 before one is known),
+// and never fewer than the characters at 4.5 a token, which stays under
+// the tokens of prose, code and tool calls alike, so a server that sends
+// one token a piece still reads by its pieces.
+func liveTokens(pieces, chars int, perPiece float64) float64 {
+	return max(float64(pieces)*max(perPiece, 1), float64(chars)/4.5)
+}
+
+// perPieceOf is the tokens a streamed piece held in a whole reply, as its
+// usage counts them (0 when it does not say, or the reply is too short to
+// tell). Usage that counts tokens the stream never showed (a server's
+// hidden reasoning: fewer than 2 characters a token) is not taken.
+func perPieceOf(res *provider.Result) float64 {
+	if res == nil || res.Usage.CompletionTokens <= 0 || res.Chunks < 16 {
+		return 0
+	}
+	toks := float64(res.Usage.CompletionTokens)
+	if float64(outputChars(res))/toks < 2 {
+		return 0
+	}
+	return min(max(toks/float64(res.Chunks), 1), 8)
+}
+
+// outputChars is what a reply wrote: its words, its thinking and its calls.
+func outputChars(res *provider.Result) int {
+	n := len(res.Content) + len(res.Reasoning)
+	for _, tc := range res.ToolCalls {
+		n += len(tc.Function.Name) + len(tc.Function.Arguments)
+	}
+	return n
+}
+
 // call sends the conversation to the model and streams the reply.
 func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	a.mu.Lock()
@@ -2208,6 +2245,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	a.mu.Lock()
 	a.sentLen = len(a.msgs)
 	system := a.cfg.System
+	perPiece := a.perPiece
 	log, record := a.cfg.Log, a.sub == "" && m.Client.SignsReasoning() && system != a.sysLogged
 	if record {
 		a.sysLogged = system
@@ -2335,7 +2373,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	defer gotFirst.Do(func() { close(firstCh) })
 
 	var first time.Time
-	chunks := 0
+	chunks, outChars := 0, 0
 	lastEmit := time.Now()
 	// Calls written as text stay off the screen; a server whose calls are
 	// always native (Anthropic) has all its words shown. Such a server's
@@ -2383,7 +2421,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			}
 			// The reply starts over: nothing the dropped one streamed counts,
 			// for what is held back, the loop guards or the word filters.
-			first, chunks = time.Time{}, 0
+			first, chunks, outChars = time.Time{}, 0, 0
 			gate, next = callGate{off: gate.off}, nextGate{}
 			argsTool, argsLen, argsSaid = "", 0, time.Time{}
 			argsHead.Reset()
@@ -2451,6 +2489,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			a.ui.Event(Event{Kind: EvStats, Stats: st})
 		}
 		chunks++
+		outChars += len(d.Reasoning) + len(d.Content) + len(d.Args)
 		if d.ToolName != "" {
 			argsTool, argsID, argsLen = d.ToolName, d.ToolID, 0
 			argsHead.Reset()
@@ -2475,7 +2514,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		}
 		if now.Sub(lastEmit) > 250*time.Millisecond && now.Sub(first) > 300*time.Millisecond {
 			lastEmit = now
-			st.LiveTPS = float64(chunks) / now.Sub(first).Seconds()
+			st.LiveTPS = liveTokens(chunks, outChars, perPiece) / now.Sub(first).Seconds()
 			a.ui.Event(Event{Kind: EvStats, Stats: st})
 		}
 	}
@@ -2565,15 +2604,18 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		a.lastPrompt = res.Usage.PromptTokens + res.Usage.CompletionTokens
 		a.charsPer = min(max(float64(sentChars)/float64(res.Usage.PromptTokens), 1.5), 6)
 	}
+	if k := perPieceOf(res); k > 0 {
+		a.perPiece = k
+	}
 	ls := &a.lastStats
 	ls.Working = false
 	ls.LiveTPS = 0
 	if res.GenTime > 0 {
-		toks := res.Usage.CompletionTokens
-		if toks == 0 {
-			toks = res.Chunks
+		toks := float64(res.Usage.CompletionTokens)
+		if toks == 0 { // no usage: its pieces, as the speed while it wrote counted them
+			toks = liveTokens(res.Chunks, outputChars(res), a.perPiece)
 		}
-		ls.LastTPS = float64(toks) / res.GenTime.Seconds()
+		ls.LastTPS = toks / res.GenTime.Seconds()
 	}
 	// A call that went out while another of Kyro's own ran on the server
 	// waited behind it or shared the server with it: its time to the first
