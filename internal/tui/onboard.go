@@ -281,11 +281,14 @@ func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, 
 		}
 		m.a.SetModel(mm)
 		m.stats = m.a.Stats()
-		next := "Type what you want done."
-		if first {
-			next = "One more choice."
+		next := " Type what you want done."
+		switch {
+		case m.desk != nil:
+			next = "" // Kyro Desktop's window says what comes next itself
+		case first:
+			next = " One more choice."
 		}
-		cmds := []tea.Cmd{m.say(fmt.Sprintf("Connected to %s · %s · %s. %s", name, mi.Shown(), mi.Summary(), next)+keyMsg, "ok"), m.weekRefresh(true), m.rcModelsRefresh()}
+		cmds := []tea.Cmd{m.say(fmt.Sprintf("Connected to %s · %s · %s.%s", name, mi.Shown(), mi.Summary(), next)+keyMsg, "ok"), m.weekRefresh(true), m.rcModelsRefresh()}
 		if first {
 			cmds = append(cmds, m.firstModePicker())
 		}

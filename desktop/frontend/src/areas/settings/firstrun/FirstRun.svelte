@@ -188,6 +188,12 @@
   }
 
   function finish(id: string) {
+    // What the engine said along these steps (folder trusted, signed in,
+    // connected, the mode) was this wizard's pages: the session opens on
+    // its empty welcome, which names the model and the mode (spec 8k).
+    for (const it of sessions.get(id)?.t.items ?? []) {
+      if (!it.parent && (it.kind === "notice" || it.kind === "command_output")) settingsPrompts.add(it.id);
+    }
     if (ondoneProp) return ondoneProp(id);
     if (shell) {
       shell.firstRun = false;
