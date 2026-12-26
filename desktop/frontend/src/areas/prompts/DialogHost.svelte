@@ -33,7 +33,7 @@
       if (gone) return;
       offs.push(
         b.on("kd:window", (w: WindowInfo) => {
-          if (w.closing) askQuit(w.working ?? []);
+          if (w.closing) askQuit(w.working ?? [], true);
         }),
         b.on("kd:open", (e: OpenEvent) => {
           routeOpen(e).catch((err) => toast({ level: "error", title: "Could not open it", body: err instanceof Error ? err.message : String(err) }));
@@ -64,7 +64,7 @@
     {#if top.kind === "confirm"}
       <ConfirmDialog id={top.id} title={top.title} body={top.body} buttons={top.buttons} onanswer={(v) => answerDialog(top.id, v)} oncancel={() => closeDialog(top.id)} focus={top.cancel} />
     {:else if top.kind === "quit"}
-      <QuitDialog id={top.id} working={top.working} onclose={() => closeDialog(top.id)} />
+      <QuitDialog id={top.id} working={top.working} closing={top.closing} onclose={() => closeDialog(top.id)} />
     {:else if top.kind === "background"}
       {#await import("./dialogs/BackgroundTaskDialog.svelte") then m}
         <m.default id={top.id} folder={top.folder} mode={top.mode} task={top.task} onclose={() => closeDialog(top.id)} />
