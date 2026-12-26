@@ -5,7 +5,7 @@
   // Right: what Kyro does now, your status line, the branch and the
   // machine's meters (with their popover). Nothing here animates except
   // the Ultracode wave and the Bypass pulse while Kyro works.
-  import { Chip, Icon, Meter, Popover, UltraWave, contextFigures, resetsAt, tokens, tooltip } from "../../lib/ui";
+  import { Chip, Icon, Meter, Popover, UltraWave, contextColor, contextFigures, look, resetsAt, tokens, tooltip } from "../../lib/ui";
   import type { Session } from "../../lib/session/store.svelte";
   import { getApp } from "./app.svelte";
   import { openPopover, toggleRight } from "./actions";
@@ -97,7 +97,7 @@
         <button type="button" class="seg" aria-label="Context: {tokens(st.context_used)} of {tokens(st.context_max)} used, {fig.leftText}" onclick={() => openPopover("context")}>
           <Meter used={st.context_used} max={st.context_max} compactAt={st.compact_at} />
           <span class="tnum">{tokens(st.context_used)} / {tokens(st.context_max)} ·</span>
-          <span class={["tnum", { bad: fig.past }]}>{fig.past ? "compacts next" : tokens(fig.left) + " left"}</span>
+          <span class="tnum" style="color: {contextColor(fig.p, look.resolved)}">{fig.past ? "compacts next" : tokens(fig.left) + " left"}</span>
         </button>
       {/if}
       {#if ultra}

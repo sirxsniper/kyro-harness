@@ -87,8 +87,22 @@
         el.classList.add("flash");
       });
     };
+    // The status bar's checks chip shows the last turn's proof.
+    const proof = () => {
+      const items = session.t.items;
+      for (let i = items.length - 1; i >= 0; i--) {
+        if (items[i].kind === "turn_end") {
+          window.dispatchEvent(new CustomEvent("kd:reveal", { detail: { id: items[i].id } }));
+          return;
+        }
+      }
+    };
     window.addEventListener("kd:reveal", reveal);
-    return () => window.removeEventListener("kd:reveal", reveal);
+    window.addEventListener("kd:show-proof", proof);
+    return () => {
+      window.removeEventListener("kd:reveal", reveal);
+      window.removeEventListener("kd:show-proof", proof);
+    };
   });
 
   function itemOf(e: { type: string; item?: Item }): Item {
