@@ -68,7 +68,12 @@
         if (!sameFolder(s.info.folder || s.hello?.root, p.folder)) continue;
         seen.add(s.id);
         for (const c of [s.info.conversation, s.t.state.desktop?.conversation, app.openedFrom[s.id]]) if (c) seen.add(c.toLowerCase());
-        rows.push({ key: s.id, title: app.title(s), session: s, when: s.info.started });
+        // a fork says so, as its saved conversation does ("… (fork)"), so it
+        // is not a second row of the same words as the session it came from
+        const conv = s.t.state.desktop?.conversation || s.info.conversation;
+        const saved = conv ? (p.recent ?? []).find((c) => c.path.toLowerCase() === conv.toLowerCase()) : undefined;
+        const title = app.title(s);
+        rows.push({ key: s.id, title: saved?.fork && !saved.named && !/\(fork\)$/.test(title) ? title + " (fork)" : title, session: s, when: s.info.started });
       }
       for (const c of p.recent ?? []) {
         if (c.session && app.sessions.get(c.session)) continue;

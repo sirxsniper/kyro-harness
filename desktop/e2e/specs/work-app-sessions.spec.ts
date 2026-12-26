@@ -174,6 +174,8 @@ test("sessions: rewind to before a message, fork, open a saved one again and del
   const forked = (await app.sessions())[0].conversation;
   await expect.poll(async () => (await saved(app)).map((c) => c.path).sort()).toEqual([forked, original].sort());
   expect((await saved(app)).find((c) => c.path === forked)?.fork).toBe(true);
+  // the rail tells the fork from the session it came from, as the list does
+  await expect(page.getByRole("navigation", { name: "Projects and sessions" }).locator(".stitle").filter({ hasText: "(fork)" })).toHaveCount(1);
 
   // Open the original again (resume): a second session on it, with its messages.
   view = await sessionsView(app);
