@@ -56,12 +56,13 @@
       buttons={shellTop.buttons.map((b) => ({ value: b.id, label: b.label, style: style(b.variant) }))}
       onanswer={(v) => shellTop.answer(v)}
       oncancel={() => shellTop.answer(shellTop.cancel ?? "")}
+      focus={shellTop.cancel}
     />
   {/key}
 {:else if top}
   {#key top.id}
     {#if top.kind === "confirm"}
-      <ConfirmDialog id={top.id} title={top.title} body={top.body} buttons={top.buttons} onanswer={(v) => answerDialog(top.id, v)} oncancel={() => closeDialog(top.id)} />
+      <ConfirmDialog id={top.id} title={top.title} body={top.body} buttons={top.buttons} onanswer={(v) => answerDialog(top.id, v)} oncancel={() => closeDialog(top.id)} focus={top.cancel} />
     {:else if top.kind === "quit"}
       <QuitDialog id={top.id} working={top.working} onclose={() => closeDialog(top.id)} />
     {:else if top.kind === "background"}

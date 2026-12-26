@@ -31,6 +31,10 @@
     if (!id || pending || gate.settling()) return;
     answer({ option_id: id });
   }
+
+  // Yes has the focus first, as the terminal's list starts on it (the
+  // dialog's own first focus would be No, which closes the session)
+  const first = (el: HTMLButtonElement) => queueMicrotask(() => el.focus());
 </script>
 
 <Modal labelledby={item.id + "-t"} describedby={item.id + "-d"} cancelable={false}>
@@ -56,7 +60,7 @@
   {#if error}<div class="kdp-error" role="alert">{error}</div>{/if}
   <div class="kdp-buttons">
     <button type="button" class="kdp-btn" disabled={pending || !opts.no} onclick={() => pick(opts.no)}>No, close it</button>
-    <button type="button" class="kdp-btn primary" disabled={pending || !opts.yes} onclick={() => pick(opts.yes)}>Yes, trust this folder</button>
+    <button type="button" class="kdp-btn primary" disabled={pending || !opts.yes} onclick={() => pick(opts.yes)} {@attach first}>Yes, trust this folder</button>
   </div>
 </Modal>
 

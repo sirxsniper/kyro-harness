@@ -16,6 +16,8 @@
   }: { item: Item<"picker">; pending?: boolean; error?: string; gate: Gate; answer: (a: Answer) => void } = $props();
 
   const parts = $derived(replaceGoalParts(item.fields));
+  // the safe answer has the focus, so an Enter typed on keeps the goal
+  const first = (el: HTMLButtonElement) => queueMicrotask(() => el.focus());
 
   function pick(id: string | undefined) {
     if (pending || gate.settling()) return;
@@ -28,7 +30,7 @@
   <p id={item.id + "-d"}>A goal is set already: “{parts.goal}”. Replace it with this one? The current goal and its workflow stop.</p>
   {#if error}<div class="kdp-error" role="alert">{error}</div>{/if}
   <div class="kdp-buttons">
-    <button type="button" class="kdp-btn" disabled={pending} onclick={() => pick(parts.keep)}>Keep the current goal</button>
+    <button type="button" class="kdp-btn" disabled={pending} onclick={() => pick(parts.keep)} {@attach first}>Keep the current goal</button>
     <button type="button" class="kdp-btn primary" disabled={pending || !parts.replace} onclick={() => pick(parts.replace)}>Replace it</button>
   </div>
 </Modal>
