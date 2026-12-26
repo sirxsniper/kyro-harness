@@ -180,15 +180,22 @@ test("run a task in the background: its own session in the mode chosen; Show bri
   await expect(page.getByRole("log", { name: "Conversation" })).toContainText("write the background file");
   await expect(toastBox).not.toContainText("Running in the background");
 
-  // Another one, left alone: its toast (ok) goes by itself after 5 s.
+  // Another one: its toast (ok) waits while the pointer is on it, and goes
+  // by itself 5 s after the pointer leaves.
   await page.getByRole("button", { name: "More ways to start" }).click();
   await page.getByRole("menuitem", { name: /Run a task in the background/ }).click();
   await expect(dlg).toBeVisible();
   await dlg.getByRole("textbox", { name: "Task" }).fill("say hello");
   await dlg.getByRole("button", { name: "Start" }).click();
-  await expect(toastBox).toContainText("Running in the background");
+  const okToast = toastBox.getByRole("status").filter({ hasText: "Running in the background" });
+  await expect(okToast).toBeVisible();
+  await okToast.hover();
+  await page.waitForTimeout(6500);
+  await expect(okToast).toBeVisible();
   await page.mouse.move(10, 400);
-  await expect(toastBox).not.toContainText("Running in the background", { timeout: 8000 });
+  await page.waitForTimeout(3000);
+  await expect(okToast).toBeVisible();
+  await expect(okToast).toBeHidden({ timeout: 5000 });
   await expect.poll(async () => (await app.sessions()).length, { timeout: 20_000 }).toBe(3);
 });
 

@@ -500,13 +500,28 @@ export class App {
     const toast: Toast = { ...t, id: ++this.n };
     this.toasts = [...this.toasts.slice(-2), toast];
     // Info and ok go after 5 s; warnings and errors stay until closed.
-    if (t.level === "info" || t.level === "ok") setTimeout(() => this.dismiss(toast.id), 5000);
+    this.holdToast(toast.id, false);
     return toast.id;
   }
 
   dismiss(id: number): void {
+    clearTimeout(this.toastTimers.get(id));
+    this.toastTimers.delete(id);
     this.toasts = this.toasts.filter((t) => t.id !== id);
   }
+
+  private toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+  /** An info or ok toast waits while the pointer or the focus is on it (its
+   * Open stays under the pointer), and goes 5 s after they leave. */
+  holdToast(id: number, held: boolean): void {
+    const t = this.toasts.find((x) => x.id === id);
+    if (!t || (t.level !== "info" && t.level !== "ok")) return;
+    clearTimeout(this.toastTimers.get(id));
+    this.toastTimers.delete(id);
+    if (!held) this.toastTimers.set(id, setTimeout(() => this.dismiss(id), 5000));
+  }
+
 
   /** Asks a question in a dialog; resolves with the button's id (the cancel one on Esc). */
   ask(d: Omit<Dialog, "id" | "answer">): Promise<string> {

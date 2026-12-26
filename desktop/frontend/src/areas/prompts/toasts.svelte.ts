@@ -70,6 +70,11 @@ export function closeToast(id: number, now = false): void {
 
 /** Holds a toast's timer while the pointer or focus is on it. */
 export function holdToast(id: number, held: boolean): void {
+  const app = shell();
+  if (app && app.toasts.some((x) => x.id === id)) {
+    app.holdToast?.(id, held);
+    return;
+  }
   const t = toasts.list.find((x) => x.id === id);
   if (!t || t.sticky || !(t.level === "info" || t.level === "ok")) return;
   const tm = timers.get(id);

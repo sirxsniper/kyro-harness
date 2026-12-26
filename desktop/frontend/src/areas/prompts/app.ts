@@ -19,6 +19,8 @@ export interface ShellApp {
   toasts: { id: number; level: Level; title: string; body?: string; action?: { label: string; run: () => void }; session?: string }[];
   toast(t: { level: Level; title: string; body?: string; action?: { label: string; run: () => void }; session?: string }): number;
   dismiss(id: number): void;
+  /** Holds an info or ok toast while the pointer or focus is on it. */
+  holdToast?(id: number, held: boolean): void;
   dialogs: { id: number; title: string; body?: string; buttons: { id: string; label: string; variant?: string }[]; cancel?: string; answer: (button: string) => void }[];
   ask(d: { title: string; body?: string; buttons: { id: string; label: string; variant?: "primary" | "secondary" | "danger-solid" | "ghost" }[]; cancel?: string }): Promise<string>;
 }
