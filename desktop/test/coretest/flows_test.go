@@ -58,7 +58,9 @@ func TestPermissionOnceAlwaysAndNo(t *testing.T) {
 		t.Fatalf("permission options %+v", p.Options())
 	}
 	s.Answer(p, "once", nil)
-	s.WaitItem("the write done", func(it Item) bool { return it.Kind == "tool_call" && it.Str("name") == "write_file" && it.Str("status") == "done" })
+	s.WaitItem("the write done", func(it Item) bool {
+		return it.Kind == "tool_call" && it.Str("name") == "write_file" && it.Str("status") == "done"
+	})
 	s.Idle()
 	if b, _ := os.ReadFile(filepath.Join(h.Project, "one.txt")); string(b) != "one\n" {
 		t.Fatalf("one.txt = %q", b)
@@ -452,7 +454,9 @@ func TestRefusalWeeklyLimitAndErrors(t *testing.T) {
 		}
 	}
 	s.Message("weekly")
-	s.WaitItem("the weekly limit", func(it Item) bool { return it.Kind == "notice" && (it.Str("tag") == "weekly_limit" || it.Str("level") == "limit") })
+	s.WaitItem("the weekly limit", func(it Item) bool {
+		return it.Kind == "notice" && (it.Str("tag") == "weekly_limit" || it.Str("level") == "limit")
+	})
 	s.Idle()
 	s.Message("bad request")
 	s.WaitItem("the error", Kind("notice", "HTTP 400", "available context size"))

@@ -8,9 +8,9 @@ import (
 // Request is one request the server got, as tests read it back. It never
 // holds a key: only whether one was sent.
 type Request struct {
-	N      int    `json:"n"`    // its number, from 1
-	At     int64  `json:"at"`   // Unix milliseconds
-	API    string `json:"api"`  // openai or anthropic
+	N      int    `json:"n"`   // its number, from 1
+	At     int64  `json:"at"`  // Unix milliseconds
+	API    string `json:"api"` // openai or anthropic
 	Method string `json:"method"`
 	Path   string `json:"path"`
 	Model  string `json:"model,omitempty"`

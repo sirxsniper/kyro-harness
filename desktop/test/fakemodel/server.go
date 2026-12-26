@@ -556,4 +556,3 @@ func errorType(status int) string {
 	}
 	return "api_error"
 }
-
