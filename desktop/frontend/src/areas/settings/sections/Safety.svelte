@@ -21,9 +21,9 @@
 
   $effect(() => {
     if (!visible || !engine.usable) return;
-    if (!engine.lists.rules) engine.list("rules");
-    if (!engine.lists.trusted) engine.list("trusted");
-    if (!engine.lists.sandbox) engine.list("sandbox");
+    if (engine.wants("rules")) engine.list("rules");
+    if (engine.wants("trusted")) engine.list("trusted");
+    if (engine.wants("sandbox")) engine.list("sandbox");
   });
 
   $effect(() => {

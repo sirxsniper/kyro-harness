@@ -114,6 +114,8 @@ export class EngineLink {
   busy = $state("");
   said = $state<Record<string, Said>>({});
   lists = $state<Record<string, Listed | undefined>>({});
+  /** Lists a change may have altered: still shown, read again. */
+  stale = $state<Record<string, boolean>>({});
   /** Counts changes: a section reads what it shows again when it moves. */
   changes = $state(0);
   /** What the session loaded (desktop.extensions): MCP servers, skills,
@@ -188,6 +190,7 @@ export class EngineLink {
     this.itemsSeen = s?.t.items.length ?? 0;
     this.groups = [];
     this.lists = {};
+    this.stale = {};
     this.ext = undefined;
     this.extError = "";
     this.loaded = false;
@@ -274,13 +277,21 @@ export class EngineLink {
     return this.run(key, { command: name, args }, steps, opts);
   }
 
-  /** Reads a row's list (its picker) unless it is known; again with force. */
+  /** A list to read: not known yet, or a change may have altered it. */
+  wants(key: string): boolean {
+    return !this.lists[key] || !!this.stale[key];
+  }
+
+  /** Reads a row's list (its picker) unless it is known; again with force.
+   * A stale list stays on screen until the new one comes (no flash of an
+   * empty card after each change). */
   list(key: string, start: Start = { setting: key }, force = false): void {
-    if (!this.usable || this.peeking.has(key) || (!force && this.lists[key])) return;
+    if (!this.usable || this.peeking.has(key) || (!force && !this.wants(key))) return;
     this.peeking.add(key);
     void this.run(key, start, [], { peek: true }).then((r) => {
       this.peeking.delete(key);
       this.lists[key] = r.listed ?? { title: "", options: [], empty: r.said.at(-1)?.text ?? r.printed.at(-1), error: r.ok ? undefined : r.message };
+      delete this.stale[key];
     });
   }
 
@@ -359,7 +370,7 @@ export class EngineLink {
         this.adoptUntil = Date.now() + lateMs;
         this.quietUntil = Date.now() + quietLateMs;
         for (const k of opts.affects ?? [key]) {
-          this.lists[k] = undefined;
+          if (this.lists[k]) this.stale[k] = true;
           if (k === "ext") void this.loadExt(true);
         }
         this.changes += 1;
