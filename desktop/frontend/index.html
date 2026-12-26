@@ -3,9 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws://127.0.0.1:* http://127.0.0.1:*; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src 'none'" />
     <link rel="icon" type="image/png" href="/icon.png" />
     <title>Kyro Desktop</title>
+    <!-- the theme's background before the styles load: the window never flashes white -->
+    <style>
+      html { background: #0b1324; }
+      @media (prefers-color-scheme: light) { html { background: #fbfcfe; } }
+    </style>
   </head>
   <body>
     <div id="app"></div>
