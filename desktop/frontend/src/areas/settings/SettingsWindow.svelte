@@ -213,7 +213,8 @@
     }
   }
 
-  const reload = () => engine.command("reload", "reload", "", [], { affects: ["mcp", "skills", "hooks", "plugins", "commands"] });
+  // "ext" reads what the session loaded again, so Extensions shows what the reload picked up
+  const reload = () => engine.command("reload", "reload", "", [], { affects: ["mcp", "skills", "hooks", "plugins", "commands", "ext"] });
   const openData = () => backend.openEngineFile({ which: "home" }).catch(() => backend.openPath({ path: appInfo.home, how: "default" }));
 </script>
 
