@@ -76,6 +76,8 @@ async function guard(page: Page, reason: string, modeWord: string, yes = "Yes, r
   // the mode is said, not offered: this kind still asks
   await expect(c).toContainText(`Mode: ${modeWord} · this kind still asks`);
   await expect(c.getByRole("button", { name: /^Mode:/ })).toHaveCount(0);
+  // the status bar says it waits as soon as the card is there
+  await expect(page.getByRole("contentinfo")).toContainText("waiting for your answer", { timeout: 1000 });
   return c;
 }
 

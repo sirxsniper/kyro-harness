@@ -51,7 +51,9 @@
     if (!session) return { text: "", tps: "", cls: "" };
     if (session.info.state === "ended") return { text: "ended", tps: "", cls: "" };
     const a = st?.activity ?? "";
-    switch (st?.state) {
+    // a card that just opened says so at once (the status part can come
+    // up to 2 s after it)
+    switch (session.prompt && st?.state === "working" ? "waiting" : st?.state) {
       case "waiting":
         return { text: "waiting for your answer", tps: "", cls: "warn" };
       case "connecting":
