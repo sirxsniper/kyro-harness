@@ -420,6 +420,14 @@ test("Bypass's look: the » mark, the toast, the flowing edge while working, the
   // while it works the edge flows
   await app.sendMessage("slow reply please");
   await expect(box(page).locator(".kd-flow")).toBeVisible();
+  // the toast, while it shows, sits above the activity strip, never over its Stop
+  const strip = box(page).getByRole("status").filter({ hasText: /Working|Writing|Thinking/ });
+  const toast = box(page).getByRole("status").filter({ hasText: "Bypass on" });
+  if (await toast.isVisible()) {
+    const t = (await toast.boundingBox())!;
+    const s = (await strip.getByRole("button", { name: /Stop/ }).boundingBox())!;
+    expect(t.y + t.height).toBeLessThanOrEqual(s.y + 1);
+  }
   await shot(app, "composer-bypass-working");
   await page.keyboard.press("Escape");
   await idle(app, id);

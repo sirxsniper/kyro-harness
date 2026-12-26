@@ -966,6 +966,17 @@
 
 <div class="composer" bind:this={wrap} style="anchor-name: --kdc-{uid}" data-testid="composer">
   {#if !docked}
+    {#if bypassToast > 0}
+      <!-- above the whole stack, at the card's right edge: never over the
+           activity strip's Show thinking and Stop (ComposerStates board 8) -->
+      <div class="toastrow">
+        {#key bypassToast}
+          <div class="bypass-toast kd-bypass-toast" role="status">
+            <span class="diamond" aria-hidden="true">◆</span><span><b>Bypass on</b> · this session · tools run unasked</span>
+          </div>
+        {/key}
+      </div>
+    {/if}
     {#if draft.note}
       <div class={["note", draft.note.level]} role="status">
         <Icon name={draft.note.level === "error" ? "close" : draft.note.level === "warn" ? "warn" : "info"} size={16} />
@@ -1172,13 +1183,6 @@
           </div>
         </div>
       </div>
-      {#if bypassToast > 0}
-        {#key bypassToast}
-          <div class="bypass-toast kd-bypass-toast" role="status">
-            <span class="diamond" aria-hidden="true">◆</span><span><b>Bypass on</b> · this session · tools run unasked</span>
-          </div>
-        {/key}
-      {/if}
     </div>
 
     <div class="hints" id="kdc-hint-{uid}">
@@ -1713,23 +1717,40 @@
     color: var(--text-3);
   }
 
-  /* Bypass turned on */
-  .bypass-toast {
+  /* Bypass turned on: a toast above the composer's whole stack (the
+     strips, the card), right-aligned with the card; it floats, so the
+     conversation does not move for it. Shown as it is when nothing moves. */
+  .toastrow {
     position: absolute;
-    right: 0;
-    bottom: calc(100% + 8px);
+    left: 28px;
+    right: 28px;
+    bottom: 100%;
     display: flex;
+    justify-content: flex-end;
+    max-width: 760px;
+    margin: 0 auto;
+    padding-bottom: 2px;
+    pointer-events: none;
+  }
+  @media (max-width: 720px) {
+    .toastrow {
+      left: 12px;
+      right: 12px;
+    }
+  }
+  .bypass-toast {
+    display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 12px;
-    border-radius: var(--r-pop);
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 10px;
     background: var(--ultra-bg);
     border: 1px solid var(--line);
     box-shadow: var(--shadow-toast);
-    font: 400 12.5px/18px var(--font);
+    font: 400 12.5px/1 var(--font);
     color: var(--text);
-    pointer-events: none;
-    opacity: 0;
+    white-space: nowrap;
   }
   .bypass-toast b {
     background: var(--bypass-grad);
