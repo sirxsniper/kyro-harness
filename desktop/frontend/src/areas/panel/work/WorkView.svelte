@@ -477,9 +477,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* the AgentsJobs board's "bg" chip */
   .bg {
-    font: 500 11px/16px var(--p-ui);
-    color: var(--p-purple);
+    flex: none;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--p-s3);
+    color: var(--p-text-2);
+    font: 600 11px/16px var(--p-ui);
   }
   .t {
     margin-left: auto;

@@ -77,13 +77,15 @@
     font: 400 12.5px var(--mono);
     color: var(--text);
   }
+  /* the AgentsJobs board's "bg" chip, as the work view draws it */
   .tag {
-    font-size: 11px;
-    color: var(--text-3);
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    padding: 0 4px;
     flex: none;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--surface-3);
+    color: var(--text-2);
+    font: 600 11px/16px var(--font);
   }
   .time {
     margin-left: auto;
