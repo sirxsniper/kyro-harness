@@ -10,10 +10,11 @@
 // path, scope, session}, "kd:thinking", "kd:quit" (a QuitResult).
 
 import { getContext, setContext } from "svelte";
-import type { AlertEvent, AppInfo, Backend, BootInfo, Level, Prefs, PrefsPatch, Project, QuitResult, UpdateInfo, WindowInfo } from "../../lib/contract";
+import type { AlertEvent, AppInfo, Backend, BootInfo, Level, Prefs, PrefsPatch, Project, QuitResult, UpdateInfo, UserTheme, WindowInfo } from "../../lib/contract";
 import { DefaultKeys, defaultPrefs, newCommandId } from "../../lib/contract";
 import { Session, Sessions } from "../../lib/session/store.svelte";
 import { look } from "../../lib/ui/theme.svelte";
+import { applyOwnTheme, ownID } from "../../lib/ui/owntheme";
 import { folderName } from "../../lib/ui/format";
 import { tidy } from "../../lib/ui/memory";
 import { crashWords, sessionName } from "./session";
@@ -228,7 +229,7 @@ export class App {
     const resolved = p.theme === "system" ? (this.systemDark.matches ? "dark" : "light") : p.theme;
     root.dataset.resolved = resolved;
     look.resolved = resolved;
-    root.dataset.palette = p.palette;
+    this.applyPalette();
     root.dataset.density = p.density;
     // "off" is the Motion setting's third choice (the contract has full and
     // reduced; an "off" the backend keeps is honoured).
@@ -241,6 +242,49 @@ export class App {
     root.style.setProperty("--conv-size", size + "px");
     root.style.setProperty("--conv-line", Math.round(size * 1.58) + "px");
     root.dataset.platform = this.platform;
+  }
+
+  /** Themes of the user's own and the plugins' (read when one is chosen,
+   * or Settings › Appearance lists them). */
+  themes = $state<UserTheme[] | undefined>();
+  private themesRead?: Promise<void>;
+
+  /** The palette on <html>: kyro, mono, ember, or "own" with the chosen
+   * theme's roles in a style of its own (Kyro's while it is read, or when
+   * it is gone). */
+  private applyPalette(): void {
+    const root = document.documentElement;
+    const id = ownID(this.prefs.palette);
+    if (!id) {
+      applyOwnTheme(undefined);
+      root.dataset.palette = this.prefs.palette;
+      return;
+    }
+    const t = this.themes?.find((x) => x.id === id);
+    if (t) {
+      applyOwnTheme(t);
+      root.dataset.palette = "own";
+      return;
+    }
+    root.dataset.palette = "kyro";
+    if (!this.themes) void this.loadThemes();
+  }
+
+  /** Reads the themes again (after an import or an edit) and draws the chosen one. */
+  loadThemes(): Promise<void> {
+    this.themesRead ??= this.backend
+      .themes()
+      .then((list) => {
+        this.themes = list;
+      })
+      .catch(() => {
+        this.themes = [];
+      })
+      .finally(() => {
+        this.themesRead = undefined;
+        this.applyPalette();
+      });
+    return this.themesRead;
   }
 
   setPrefs(patch: PrefsPatch): void {

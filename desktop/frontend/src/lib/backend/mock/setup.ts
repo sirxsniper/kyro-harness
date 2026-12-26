@@ -3,12 +3,28 @@
 // program does (cmd/kyro/desktop_setup.go): a first call that would ask on
 // the terminal comes back with ask; the same call with yes does it.
 
-import type { Backend, DoctorReport, MCPCheck, SetupResult } from "../../contract";
+import type { Backend, DoctorReport, MCPCheck, SetupResult, UserTheme } from "../../contract";
 
-type Setup = Pick<Backend, "plugin" | "mcpServer" | "doctor" | "reservedPorts" | "setReservedPorts" | "openEngineFile">;
+type Setup = Pick<Backend, "plugin" | "mcpServer" | "doctor" | "reservedPorts" | "setReservedPorts" | "openEngineFile" | "themes" | "importTheme" | "saveTheme">;
 
 export function mockSetup(): Setup {
   let ports = ["8080", "8090-8092", "8888", "18080"];
+  // themes of the user's own and the plugins' (ui/themes.go)
+  let themes: UserTheme[] = [
+    { id: "homelab-night", name: "Homelab Night", from: "homelab-kit", dark: { bg: "#101820", "surface-1": "#14202a", accent: "#9ad1a8", cyan: "#9ad1a8" }, light: {} },
+  ];
+  const slug = (name: string) =>
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9._]+/g, "-")
+      .replace(/^[-._]+|[-._]+$/g, "")
+      .slice(0, 64) || "theme";
+  const free = (id: string) => {
+    let n = 2;
+    let at = id;
+    while (themes.some((t) => !t.from && t.id === at)) at = `${id}-${n++}`;
+    return at;
+  };
   const said = (level: string, text: string) => ({ level, text });
   return {
     async plugin(req) {
@@ -115,6 +131,22 @@ export function mockSetup(): Setup {
         home,
       };
       return at[req.which] ?? home;
+    },
+    async themes() {
+      return themes.map((t) => ({ ...t, dark: { ...t.dark }, light: { ...t.light } }));
+    },
+    async importTheme(path) {
+      const name = (path.split(/[\\/]/).pop() ?? "theme").replace(/\.json$/i, "");
+      const t: UserTheme = { id: free(slug(name)), name, dark: { bg: "#1b1410", accent: "#f4a460", cyan: "#f4a460" }, light: { accent: "#a0522d", cyan: "#a0522d" } };
+      themes = [...themes.filter((x) => !x.from), t, ...themes.filter((x) => x.from)];
+      return t;
+    },
+    async saveTheme(t) {
+      if (!t.name.trim()) throw new Error("give the theme a name");
+      const id = !t.id || t.from ? free(slug(t.name)) : t.id;
+      const saved: UserTheme = { id, name: t.name.trim(), description: t.description, dark: { ...t.dark }, light: { ...t.light } };
+      themes = [...themes.filter((x) => !x.from && x.id !== id), saved, ...themes.filter((x) => x.from)];
+      return saved;
     },
   };
 }

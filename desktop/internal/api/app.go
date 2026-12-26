@@ -42,7 +42,8 @@ type Prefs struct {
 	// Theme: system (follows Windows), dark or light.
 	Theme string `json:"theme"`
 	// Palette: kyro, mono or ember (the terminal's themes, as the window
-	// draws them).
+	// draws them), or own:<id>, a theme of the user's own or a plugin's
+	// (themes.go).
 	Palette string `json:"palette"`
 	// Motion: full, reduced (also when the system asks for it) or off
 	// (nothing moves; progress shows without motion).
@@ -291,7 +292,9 @@ func (p *Prefs) Normalise() {
 		*v = def
 	}
 	one(&p.Theme, Themes, d.Theme)
-	one(&p.Palette, Palettes, d.Palette)
+	if !OwnPalette.MatchString(p.Palette) {
+		one(&p.Palette, Palettes, d.Palette)
+	}
 	one(&p.Motion, Motions, d.Motion)
 	one(&p.Density, Densities, d.Density)
 	one(&p.Thinking, ThinkingShows, d.Thinking)

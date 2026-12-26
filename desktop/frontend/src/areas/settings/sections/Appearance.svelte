@@ -4,14 +4,20 @@
   // size and density. Changes show at once. The status bar command is the
   // engine's (its Status line row): its first line shows at the status
   // bar's right.
-  import type { Palette } from "../../../lib/contract";
+  import { onMount } from "svelte";
+  import type { Palette, UserTheme } from "../../../lib/contract";
+  import { ownID } from "../../../lib/ui/owntheme";
+  import { look } from "../../../lib/ui/theme.svelte";
+  import { getApp } from "../../shell/app.svelte";
   import { settings } from "../ctx.svelte";
   import Icon from "../ui/Icon.svelte";
+  import OwnThemes from "./OwnThemes.svelte";
   import Row from "../ui/Row.svelte";
   import Segmented from "../ui/Segmented.svelte";
   import Toggle from "../ui/Toggle.svelte";
 
-  const { prefs, engine } = settings();
+  const { prefs, engine, backend } = settings();
+  const shell = getApp();
   let statusCmd = $state("");
   const statusNow = $derived(engine.value("statusline"));
   const statusOn = $derived(!!statusNow && statusNow !== "off");
@@ -51,13 +57,58 @@
 
   let group: HTMLDivElement;
 
+  // Themes of the user's own and the plugins' (ui/themes.go): "Your own…"
+  // and "From plugins:" under the three.
+  let themes = $state<UserTheme[]>([]);
+  let ownOpen = $state(false);
+  const mine = $derived(themes.filter((t) => !t.from));
+  const plugins = $derived(themes.filter((t) => t.from));
+  const chosenOwn = $derived(ownID(prefs.p.palette));
+  const ownTheme = $derived(mine.find((t) => t.id === chosenOwn));
+  async function readThemes() {
+    themes = await backend.themes().catch(() => []);
+  }
+  onMount(() => {
+    void readThemes();
+  });
+  function useTheme(id: string) {
+    void prefs.set({ palette: `own:${id}` });
+  }
+  async function changed(t: UserTheme) {
+    await readThemes();
+    // the page draws the theme from the shell's list: read it there too
+    await shell?.loadThemes();
+    useTheme(t.id);
+  }
+
+  // ←→ move among the three and Your own… (which opens its themes).
   function key(e: KeyboardEvent) {
-    const i = palettes.findIndex((p) => p.id === prefs.p.palette);
-    const n = e.key === "ArrowRight" || e.key === "ArrowDown" ? (i + 1) % 3 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? (i + 2) % 3 : -1;
-    if (n < 0) return;
+    const n = palettes.length + 1;
+    const at = chosenOwn ? palettes.length : palettes.findIndex((p) => p.id === prefs.p.palette);
+    const next = e.key === "ArrowRight" || e.key === "ArrowDown" ? (at + 1) % n : e.key === "ArrowLeft" || e.key === "ArrowUp" ? (at + n - 1) % n : -1;
+    if (next < 0) return;
     e.preventDefault();
-    void prefs.set({ palette: palettes[n].id });
-    queueMicrotask(() => group.querySelectorAll<HTMLButtonElement>("button")[n]?.focus());
+    if (next < palettes.length) void prefs.set({ palette: palettes[next].id });
+    else pickOwn();
+    queueMicrotask(() => group.querySelectorAll<HTMLButtonElement>(":scope > button")[next]?.focus());
+  }
+
+  // Your own…: its themes open; the first of them is used when none is.
+  function pickOwn() {
+    ownOpen = true;
+    if (!chosenOwn && mine[0]) useTheme(mine[0].id);
+  }
+
+  // A theme's mini window and swatches from its dark roles, Kyro's where it has none.
+  function rolesOf(t: UserTheme): string[] {
+    const k = palettes[0].roles;
+    const d = t.dark;
+    return [d["surface-1"] ?? k[0], d.bg ?? k[1], d["surface-2"] ?? k[2], d.accent ?? k[3], d.selection ?? k[4], d.track ?? k[5], d.user ?? k[6]];
+  }
+  function swatchesOf(t: UserTheme): string[] {
+    const k = palettes[0].swatches;
+    const d = t.dark;
+    return [d.bg ?? k[0], d.accent ?? k[1], d.cyan ?? k[2], d.ok ?? k[3], d.orange ?? k[4]];
   }
 
   const systemDark = typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
@@ -93,7 +144,58 @@
         </span>
       </button>
     {/each}
+    <!-- the fourth card: a theme of your own (chosen: its colours, as the three show theirs) -->
+    {#if ownTheme}
+      {const r = $derived(rolesOf(ownTheme))}
+      <button type="button" role="radio" aria-checked="true" tabindex="0" class="theme" onclick={() => (ownOpen = !ownOpen)}>
+        <span class="mini" aria-hidden="true" style:background={r[1]}>
+          <span class="mini-rail" style:background={r[0]}>
+            <span style:background={r[4]}></span><span style:background={r[5]}></span><span style:background={r[5]}></span>
+          </span>
+          <span class="mini-body">
+            <span class="mini-user" style:background={r[6]}></span>
+            <span class="mini-line" style:background={r[5]}></span>
+            <span class="mini-line short" style:background={r[5]}></span>
+            <span class="mini-box" style:background={r[2]}><span style:background={r[3]}></span></span>
+          </span>
+        </span>
+        <span class="sw" aria-hidden="true">
+          {#each swatchesOf(ownTheme) as c, i (i)}<span style:background={c}></span>{/each}
+        </span>
+        <span class="tname">
+          <span class="tn">{ownTheme.name}<Icon name="check" size={14} /></span>
+          <span class="tl">Your own · its colour roles, edited here</span>
+        </span>
+      </button>
+    {:else}
+      <button
+        type="button"
+        role="radio"
+        aria-checked={!!chosenOwn && !plugins.some((t) => t.id === chosenOwn)}
+        tabindex={palettes.some((p) => p.id === prefs.p.palette) ? -1 : 0}
+        class="theme yours"
+        onclick={() => (ownOpen ? (ownOpen = false) : pickOwn())}>
+        <span class="plus" aria-hidden="true"><Icon name="plus" size={18} /></span>
+        <span class="tn">Your own…</span>
+        <span class="tl">Import a theme file, or edit its colour roles</span>
+      </button>
+    {/if}
   </div>
+  {#if ownOpen}
+    <OwnThemes themes={mine} chosen={chosenOwn} dark={look.resolved !== "light"} onchoose={useTheme} onchanged={changed} />
+  {/if}
+  {#if plugins.length}
+    <div class="from">
+      <span>From plugins:</span>
+      {#each plugins as t (t.id)}
+        <button type="button" class="pill" aria-pressed={chosenOwn === t.id} onclick={() => useTheme(t.id)}>
+          <span class="dots" aria-hidden="true">
+            {#each ["bg", "ok", "warn"] as r (r)}<span style:background={t.dark[r] ?? "transparent"}></span>{/each}
+          </span>{t.name}<span class="tl">· {t.from}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
 </div>
 
 <div class="group">
@@ -228,6 +330,64 @@
   .theme[aria-checked="true"] {
     border-color: var(--k-cyan);
     box-shadow: 0 0 0 1px var(--k-cyan);
+  }
+  /* Your own… (the board's dashed card) */
+  .theme.yours {
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 168px;
+    border: 2px dashed var(--k-line);
+    background: transparent;
+    text-align: center;
+  }
+  .theme.yours[aria-checked="true"] {
+    border-style: solid;
+  }
+  .plus {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: var(--k-s3, var(--k-s2));
+    color: var(--k-text2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .from {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font: 400 12.5px/18px var(--k-font);
+    color: var(--k-text2);
+  }
+  .pill {
+    height: 28px;
+    padding: 0 10px 0 6px;
+    border-radius: 8px;
+    border: 1px solid var(--k-line);
+    background: var(--k-s1);
+    color: var(--k-text);
+    font: 400 12.5px/1 var(--k-font);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .pill[aria-pressed="true"] {
+    border-color: var(--k-cyan);
+    box-shadow: 0 0 0 1px var(--k-cyan);
+  }
+  .dots {
+    display: inline-flex;
+    gap: 3px;
+  }
+  .dots span {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.45);
   }
   .mini {
     height: 76px;

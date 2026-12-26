@@ -13,6 +13,7 @@ import type {
   PrefsPatch,
   QuitResult,
   UpdateInfo,
+  UserTheme,
   WindowAction,
   WindowInfo,
 } from "./app";
@@ -83,6 +84,12 @@ export interface Backend {
   setReservedPorts(ports: string[]): Promise<string[]>;
   /** Opens one of the engine's files in the editor (made when missing); resolves with its path. */
   openEngineFile(req: EngineFileRequest): Promise<string>;
+  /** Themes of the user's own, then the plugins' (Settings › Appearance › Your own…). */
+  themes(): Promise<UserTheme[]>;
+  /** Reads a theme file (Kyro Desktop's or Kyro Code's) and keeps a copy among the user's own. */
+  importTheme(path: string): Promise<UserTheme>;
+  /** Writes a theme of the user's own (a plugin's is saved as a copy). */
+  saveTheme(t: UserTheme): Promise<UserTheme>;
 
   // ---- events (returns a function that stops listening)
   on<E extends keyof BackendEvents>(event: E, f: (payload: BackendEvents[E]) => void): () => void;
@@ -143,6 +150,9 @@ export const goMethods: Record<Exclude<keyof Backend, "on">, string> = {
   reservedPorts: "ReservedPorts",
   setReservedPorts: "SetReservedPorts",
   openEngineFile: "OpenEngineFile",
+  themes: "Themes",
+  importTheme: "ImportTheme",
+  saveTheme: "SaveTheme",
 };
 
 /** The bound Go service's full name prefix. */

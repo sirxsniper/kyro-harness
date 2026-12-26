@@ -7,7 +7,9 @@
 import { test, expect } from "../lib/fixtures.ts";
 import { openSettings, row, said, settled, shot, waitPrefs, waitSettings, recordingEditor, editorOpened, readJSON, prefsFile } from "./settings-lib.ts";
 import { join } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { until } from "../lib/env.ts";
+import { catchCalls } from "./session-lib.ts";
 
 test("appearance: theme, light or dark, motion, text size, density, status bar command", async ({ launch }) => {
   const app = await launch({ prefs: { theme: "dark" } });
@@ -89,6 +91,53 @@ test("appearance: theme, light or dark, motion, text size, density, status bar c
   await waitSettings(app, (s) => !s.status_command);
   await page.keyboard.press("Escape");
   await expect(page.getByText("kd-status-line-ok")).toHaveCount(0, { timeout: 15_000 });
+});
+
+test("your own theme: a Kyro Code theme file imported and chosen, its colour roles edited; a plugin's theme", async ({ launch }) => {
+  const app = await launch({ prefs: { theme: "dark" } });
+  const page = app.page;
+  const root = page.locator("html");
+  const token = (name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
+  // a plugin's theme, and a Kyro Code theme file to import
+  const plug = join(app.home.dir, "plugins", "homelab-kit", "themes");
+  mkdirSync(plug, { recursive: true });
+  writeFileSync(join(plug, "homelab-night.json"), JSON.stringify({ name: "Homelab Night", window: { dark: { bg: "#101820", ok: "#9ad1a8", warn: "#e0b26a" } } }));
+  const file = join(app.home.project, "dusk.json");
+  writeFileSync(file, JSON.stringify({ name: "Dusk", colours: { accent: { dark: "#f4a460", light: "#a0522d" }, panel_bg: { dark: "#1a1410" } } }));
+  const sec = await openSettings(app, "appearance", "Appearance");
+  const themes = sec.getByRole("radiogroup", { name: "Theme" });
+  await expect(sec.getByText("From plugins:")).toBeVisible();
+
+  // Your own…: import a theme file; it is kept among yours and used at once.
+  await themes.getByRole("radio", { name: /Your own/ }).click();
+  await catchCalls(app, { PickFiles: [file] });
+  await sec.getByRole("button", { name: "Import a theme file…" }).click();
+  await waitPrefs(app, (p) => p.palette === "own:dusk");
+  await expect(root).toHaveAttribute("data-palette", "own");
+  await expect.poll(() => token("--accent")).toBe("#f4a460");
+  expect(await token("--surface-1")).toBe("#1a1410");
+  expect(existsSync(join(app.home.dir, "themes", "dusk.json"))).toBe(true);
+  await expect(themes.getByRole("radio", { name: /Dusk/ })).toHaveAttribute("aria-checked", "true");
+  await shot(app, "appearance-your-own");
+
+  // Its colour roles: the page's colour edited, saved in its file, drawn at once.
+  await sec.getByRole("button", { name: "Edit its colour roles" }).click();
+  const editor = sec.getByRole("form", { name: "The theme's colour roles" });
+  await editor.getByLabel("Page").fill("#0a0a0a");
+  await shot(app, "appearance-your-own-editor");
+  await editor.getByRole("button", { name: "Save the theme" }).click();
+  await expect.poll(() => token("--bg")).toBe("#0a0a0a");
+  expect(readJSON(join(app.home.dir, "themes", "dusk.json"))?.window?.dark?.bg).toBe("#0a0a0a");
+  expect(await token("--accent")).toBe("#f4a460");
+
+  // A plugin's theme, from its row; then Kyro again.
+  await sec.getByRole("button", { name: /Homelab Night/ }).click();
+  await waitPrefs(app, (p) => p.palette === "own:homelab-night");
+  await expect.poll(() => token("--bg")).toBe("#101820");
+  await themes.getByRole("radio", { name: /Kyro/ }).click();
+  await expect(root).toHaveAttribute("data-palette", "kyro");
+  await waitPrefs(app, (p) => p.palette === "kyro");
+  expect(await token("--bg")).not.toBe("#101820");
 });
 
 test("alerts: the engine's alerts row and the window's notifications", async ({ launch }) => {

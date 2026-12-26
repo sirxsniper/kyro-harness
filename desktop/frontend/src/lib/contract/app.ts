@@ -27,7 +27,21 @@ export interface AppInfo {
 }
 
 export type Theme = "system" | "dark" | "light";
-export type Palette = "kyro" | "mono" | "ember";
+/** kyro, mono or ember, or own:<id>: a theme of the user's own or a plugin's (UserTheme). */
+export type Palette = "kyro" | "mono" | "ember" | `own:${string}`;
+
+/** A theme of the user's own or a plugin's (Settings › Appearance › Your
+ * own…): the window's roles (its CSS tokens without the leading --) in
+ * dark and in light; a role left out keeps Kyro's colour. */
+export interface UserTheme {
+  id: string;
+  name: string;
+  description?: string;
+  /** The plugin that brings it ("" or absent: the user's own). */
+  from?: string;
+  dark: Record<string, string>;
+  light: Record<string, string>;
+}
 export type Motion = "full" | "reduced" | "off";
 export type Density = "comfortable" | "compact";
 export type ThinkingShow = "collapsed" | "full" | "hidden";

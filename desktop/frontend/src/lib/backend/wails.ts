@@ -53,6 +53,9 @@ export function wailsBackend(): Backend {
     reservedPorts: () => call("reservedPorts"),
     setReservedPorts: (ports) => call("setReservedPorts", ports),
     openEngineFile: (req) => call("openEngineFile", req),
+    themes: () => call("themes"),
+    importTheme: (path) => call("importTheme", path),
+    saveTheme: (t) => call("saveTheme", t),
     on<E extends keyof BackendEvents>(event: E, f: (payload: BackendEvents[E]) => void) {
       return Events.On(event as string, (ev: { data: unknown }) => f(ev.data as BackendEvents[E]));
     },

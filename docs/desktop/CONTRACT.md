@@ -69,7 +69,7 @@ and a flash while a box waits, "Working · <phase> · <session> — Kyro
 Desktop" with a moving bar, else the session looked at.
 
 **Prefs** (the window's own settings; the engine's are the engine's):
-`theme` system/dark/light · `palette` kyro/mono/ember · `motion`
+`theme` system/dark/light · `palette` kyro/mono/ember, or `own:<id>` (a theme of the user's own or a plugin's, `themes`) · `motion`
 full/reduced/off (reduced also when the system asks; off: nothing moves) · `fontSize` 12-20 ·
 `density` comfortable/compact · `thinking` collapsed/full/hidden ·
 `notify` background/always/never · `closeWhileWorking` ask/background/stop ·
@@ -182,6 +182,7 @@ No session is needed. What a session has loaded is its
 | `doctor(folder): DoctorReport` | "Check this setup": `lines` [{group (the app's name, Servers, This folder, Tools), label, detail, level ok/warn/info}]: the engine and its home, the shell and Python, each server (address, account, ping or why not), the model, the folder's instructions and trust, the key store, the sandbox, git, ripgrep, the browser for screenshots. Pings the servers (up to 15 s) |
 | `reservedPorts(): string[]`, `setReservedPorts(ports): string[]` | The ports Kyro's commands keep off (`reserved_ports` in your own settings; "8080", "8090-8092"); a port that is no port is refused. A session applies them from its next start |
 | `openEngineFile({which, folder}): string` | Opens one of the engine's files in the user's editor (`openPath` editor), made first when missing as the engine makes it, and resolves with its path: `instructions` (yours, every project), `project_instructions` (the project's KYRO.md, or the CLAUDE.md / AGENTS.md Kyro reads there), `settings`, `project_settings` (`.kyro/settings.json`), `memory` (the project's notes' folder), `home` (the app's folder, in Explorer) |
+| `themes(): UserTheme[]`, `importTheme(path): UserTheme`, `saveTheme(theme): UserTheme` | Themes of the user's own (the home's `themes/<id>.json`) and the plugins' (`plugins/<plugin>/themes/<id>.json`), for Settings › Appearance › Your own… and From plugins: `{id, name, description, from, dark, light}`, the window's roles (its CSS tokens without `--`: `bg`, `surface-1`, `text`, `accent` …) as `#rrggbb`. A file is Kyro Code's theme format (its terminal roles under `colours`, mapped onto the window's) with the window's own roles under `window: {dark, light}`. `importTheme` reads a theme file and keeps a copy among the user's own (a name of its own when one is taken; refused when it names no colour the window can use); `saveTheme` writes edited roles (Kyro Code's roles kept; a plugin's is saved as a copy). The window reads and writes these files itself, no session needed |
 
 **SetupResult**: `done`, `lines` [{level ok/warn/error/info/dim/title, or
 `text` for a block it printed (a plugin's description, a server's

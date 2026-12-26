@@ -3,6 +3,7 @@ import { contextColor, contextFigures, contextSize, tokens, windowSize } from ".
 import { duration, resetsAt } from "./format";
 import { toolLook } from "./icons";
 import { pixels } from "./wordmark";
+import { ownID, themeCSS } from "./owntheme";
 import { tokens as composerTokens } from "../../areas/composer/format";
 import { tokens as panelTokens } from "../../areas/panel/lib/format";
 
@@ -77,5 +78,17 @@ describe("words", () => {
 
   it("has the wordmark's 192 pixels", () => {
     expect(pixels(4, "#7FA5FF", "#5ED3E0")).toHaveLength(192);
+  });
+});
+
+describe("a theme of your own", () => {
+  it("draws its roles over Kyro's, dark and light, and nothing else", () => {
+    const css = themeCSS({ id: "dusk", name: "Dusk", dark: { bg: "#0A0A0A", accent: "#f4a460", "evil;}": "#ffffff", text: "red" }, light: { accent: "#a0522d" } });
+    expect(css).toContain(':root[data-palette="own"]:not([data-resolved="light"]) { --bg: #0a0a0a; --accent: #f4a460; }');
+    expect(css).toContain(':root[data-palette="own"][data-resolved="light"] { --accent: #a0522d; }');
+    expect(css).not.toContain("evil");
+    expect(css).not.toContain("red");
+    expect(ownID("own:dusk")).toBe("dusk");
+    expect(ownID("mono")).toBe("");
   });
 });

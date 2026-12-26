@@ -171,6 +171,18 @@ type Backend interface {
 	// the project's, the settings, the memory folder…) in the user's
 	// editor, made first when missing, and returns its path.
 	OpenEngineFile(req EngineFileRequest) (string, error)
+
+	// ---- themes of the user's own and the plugins' (themes.go) ----
+
+	// Themes lists them: the user's own (the home's themes folder), then
+	// the plugins' (each plugin's themes folder), by name.
+	Themes() ([]UserTheme, error)
+	// ImportTheme reads a theme file (Kyro Desktop's or Kyro Code's) and
+	// keeps a copy among the user's own.
+	ImportTheme(path string) (UserTheme, error)
+	// SaveTheme writes a theme of the user's own: a new one, or one whose
+	// colour roles were edited (a plugin's is saved as a copy of the user's).
+	SaveTheme(t UserTheme) (UserTheme, error)
 }
 
 // Events the backend sends the frontend (Wails events), by name.
