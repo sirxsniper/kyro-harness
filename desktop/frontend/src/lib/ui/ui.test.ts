@@ -46,6 +46,11 @@ describe("context", () => {
     expect(contextSize(1_000_000)).toBe("1M");
     expect(contextSize(0)).toBe("");
   });
+
+  it("writes a token count one way, the status bar's as the composer's", () => {
+    expect([7_400, 7_000, 9_960, 38_400, 131_072, 999_700, 1_250_000, 612].map(tokens)).toEqual(["7.4k", "7k", "10k", "38k", "131k", "1M", "1.3M", "612"]);
+    expect(tokens(undefined)).toBe("…");
+  });
 });
 
 describe("words", () => {

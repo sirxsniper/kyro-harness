@@ -70,6 +70,10 @@ type rcFrom struct {
 	attachments []any
 	pastes      []any
 	afterTurn   bool
+	// shown is the message as Kyro Desktop's window shows it: as written,
+	// without the lines naming its files, which show as chips under it
+	// ("" for the text sent).
+	shown string
 }
 
 // callItem is the item id of a call: "t." and its id (a made-up one when
@@ -593,6 +597,11 @@ func (m *model) rcTurnEnd(e agent.Event) {
 		m.mirror().Remove(id)
 		m.rc.items.stopping = ""
 	}
+	// The turn may have written files: the @ list reads the folder again
+	// when next asked (rcComplete), not on a timer.
+	m.rc.files.mu.Lock()
+	m.rc.files.at = time.Time{}
+	m.rc.files.mu.Unlock()
 	status := ""
 	switch {
 	case e.Unverified && e.NoChecks:
@@ -657,6 +666,11 @@ func (m *model) rcTurnEnd(e agent.Event) {
 // rcUser mirrors a message the user sent: from the terminal, or from a
 // page (from), with its note.
 func (m *model) rcUser(text, note string, shell, private bool) {
+	m.rcUserAdd(m.rcUserFields(text, note, shell, private))
+}
+
+// rcUserFields are a user message's fields, as rcUser mirrors them.
+func (m *model) rcUserFields(text, note string, shell, private bool) remote.Fields {
 	// at: when it was sent (Kyro Desktop's sessions view shows the time).
 	f := remote.Fields{"text": text, "from": "terminal", "at": time.Now().UnixMilli()}
 	if note != "" {
@@ -670,6 +684,9 @@ func (m *model) rcUser(text, note string, shell, private bool) {
 	}
 	if fr := m.rc.items.from; fr != nil {
 		f["from"], f["command_id"] = "remote", fr.id
+		if fr.shown != "" {
+			f["text"] = fr.shown
+		}
 		if len(fr.attachments) > 0 {
 			f["attachments"] = fr.attachments
 		}
@@ -677,6 +694,11 @@ func (m *model) rcUser(text, note string, shell, private bool) {
 			f["pastes"] = fr.pastes
 		}
 	}
+	return f
+}
+
+// rcUserAdd mirrors a user message with its fields (rcUserFields).
+func (m *model) rcUserAdd(f remote.Fields) {
 	turn := len(m.a.Turns()) + 1
 	f["turn"] = turn
 	id := m.mirror().Add("u", "user_message", "", f)
@@ -713,6 +735,11 @@ func (m *model) rcDropUnread(ids *[]string, n int) {
 // rcNotice mirrors a line the screen says, with the fields of a line that
 // says what to do apart (sayHint: hint, code, action; nil for none).
 func (m *model) rcNotice(text, level string, extra map[string]any) {
+	if text == "Stopping…" && m.desk != nil {
+		// Kyro Desktop's activity strip says it while the turn stops; the
+		// conversation keeps only the "Stopped." that follows.
+		return
+	}
 	text = product.Say(text) // Kyro Desktop's words in its window
 	f := remote.Fields{"text": text, "level": levelOf(level)}
 	if tag := noticeTag(text); tag != "" {

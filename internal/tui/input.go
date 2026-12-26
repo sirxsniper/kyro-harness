@@ -266,11 +266,11 @@ func keptNotice(kept []tools.Kept) string {
 	if len(names) > 1 {
 		what += "s"
 	}
-	n := "1 "
+	n, it := "1 ", "it"
 	if len(names) > 1 {
-		n = fmt.Sprint(len(names), " ")
+		n, it = fmt.Sprint(len(names), " "), "them"
 	}
-	return n + what + " kept out of the chat as " + strings.Join(names, ", ") + ": the commands that need it get it, the model never sees it, and Kyro forgets it when you close this session."
+	return n + what + " kept out of the chat as " + strings.Join(names, ", ") + ": the commands that need " + it + " get " + it + ", the model never sees " + it + ", and Kyro forgets " + it + " when you close this session."
 }
 
 // sendText sends what the user typed: a command, a shell command, or a
@@ -472,8 +472,13 @@ func (m *model) recall(text string) {
 }
 
 // toldMsg is a message told to Kyro while it works: the text its inbox
-// keeps for it, and what the box held.
-type toldMsg struct{ inbox, box string }
+// keeps for it, and what the box held. In a session of Kyro Desktop's,
+// item is its message as the conversation shows it once Kyro has read it
+// (deskToldRead); until then the window's queue strip shows it.
+type toldMsg struct {
+	inbox, box string
+	item       map[string]any
+}
 
 // keepTold remembers what the box held for a message told to Kyro while it
 // works, under the text Kyro's inbox keeps for it. A message that is only

@@ -130,9 +130,13 @@ func TestImportReadsKyroCodeAndNeverChangesIt(t *testing.T) {
 	if !strings.Contains(joined, "kyro: sign in to it again") {
 		t.Fatalf("problems = %q", res.Problems)
 	}
+	// one file is "1 file", never "1 files"
+	if copied := strings.Join(res.Copied, "\n"); !strings.Contains(copied, "Skills (1 file).") || !strings.Contains(copied, "Your commands (1 file).") || strings.Contains(copied, "1 files") {
+		t.Fatalf("copied = %q", res.Copied)
+	}
 	// Again: everything is there already, nothing is replaced.
 	res2, _ := Import(ImportChoice{Servers: []string{"spark"}, Skills: true})
-	if len(res2.Problems) == 0 || !strings.Contains(strings.Join(res2.Problems, "\n"), "kept") {
+	if len(res2.Problems) == 0 || !strings.Contains(strings.Join(res2.Problems, "\n"), "Skills: 1 file Kyro Desktop has already was kept.") {
 		t.Fatalf("a second import = %+v", res2)
 	}
 	if after := treeSum(t, code); after != before {

@@ -132,6 +132,8 @@ var desktopWords = strings.NewReplacer(
 	"/goal resume carries it on; /goal clear ends it.", "Resume carries it on and Clear ends it, in the Work tab.",
 	"/goal resume carries it on.", "Resume in the Work tab carries it on.",
 	"or /goal clear ends it.", "or Clear in the Work tab ends it.",
+	// a window shows no Markdown in a notice: the section by its name
+	`A "## Checks" list in KYRO.md`, "A Checks section in KYRO.md",
 )
 
 // Terminal reports whether the app is the terminal app.

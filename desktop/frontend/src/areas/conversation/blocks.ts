@@ -34,11 +34,15 @@ function isRead(it: Item): boolean {
 }
 
 // A turn that only talked (no tool call, no change, nothing still going)
-// has no footer: the proof is for turns that did something.
+// has no footer: the proof is for turns that did something. Nor has a
+// turn stopped before it changed or checked anything: the "Stopped."
+// notice under it says all there is (design spec 6f).
 function quietEnd(it: Item): boolean {
   if (it.kind !== "turn_end") return false;
   const f = it.fields as { tool_calls?: number; changed?: unknown[]; still_working?: unknown[]; checks?: string; outcome?: string };
-  return !f.tool_calls && !f.changed?.length && !f.still_working?.length && (f.checks === "none" || f.checks === "no_checks" || !f.checks) && (f.outcome ?? "done") === "done";
+  const nothing = !f.changed?.length && !f.still_working?.length && (f.checks === "none" || f.checks === "no_checks" || !f.checks);
+  if (f.outcome === "stopped") return nothing;
+  return nothing && !f.tool_calls;
 }
 
 /** The agent tool's calls whose subagent has its own item in the same turn:

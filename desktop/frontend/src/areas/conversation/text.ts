@@ -71,24 +71,30 @@ export interface MessagePart {
   secret?: boolean;
   /** A long paste's token ("[pasted text 1 · 60 lines · 889 B]"): the paste chip. */
   paste?: boolean;
+  /** An @mention (@file, @"a path") as the box drew it (design spec 6e). */
+  at?: boolean;
 }
 
 // tui/attach.go pasteTokenRe
 const pasteToken = /\[pasted text (\d+) · ([\d,]+ lines? · [\d.]+ (?:B|KB|MB))\]/;
+// an @mention at a word's start: @file or @"a path"
+const mention = /(?<=^|\s)(@"[^"\n]*"?|@[^\s"`]+)/;
 
-/** A message's text in pieces: `code`, $KYRO_SECRET_N and paste tokens as
- * chips (design spec 7), the rest as text. A paste chip reads "Pasted text
- * 1 · 60 lines · 889 B". */
+/** A message's text in pieces: `code`, $KYRO_SECRET_N, paste tokens and
+ * @mentions as chips (design spec 7 and 6e), the rest as text. A paste chip
+ * reads "Pasted text 1 · 60 lines · 889 B"; an "@" inside a word (an
+ * address) is no mention. */
 export function messageParts(s: string): MessagePart[] {
   const out: MessagePart[] = [];
-  const re = new RegExp("`([^`\\n]+)`|(\\$KYRO_SECRET_\\d+)|" + pasteToken.source, "g");
+  const re = new RegExp("`([^`\\n]+)`|(\\$KYRO_SECRET_\\d+)|" + pasteToken.source + "|" + mention.source, "g");
   let pos = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(s))) {
     if (m.index > pos) out.push({ t: s.slice(pos, m.index) });
     if (m[1] !== undefined) out.push({ t: m[1], code: true });
     else if (m[2] !== undefined) out.push({ t: m[2], secret: true });
-    else out.push({ t: `Pasted text ${m[3]} · ${m[4]}`, paste: true });
+    else if (m[3] !== undefined) out.push({ t: `Pasted text ${m[3]} · ${m[4]}`, paste: true });
+    else out.push({ t: m[5], at: true });
     pos = m.index + m[0].length;
   }
   if (pos < s.length) out.push({ t: s.slice(pos) });

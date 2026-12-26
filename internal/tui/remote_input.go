@@ -99,11 +99,10 @@ func (m *model) rcCommand(c rcCmdMsg) tea.Cmd {
 		}
 		res.what, res.text = "taken_back", &back
 		if res.desk {
-			// Kyro Desktop's window puts it in its message box; it has no console.
-			cmd = m.say("Taken back into the message box: what Kyro had not read yet.", "info")
-		} else {
-			cmd = m.say("Taken back from the console: what Kyro had not read yet.", "info")
+			cmd = m.say(deskBackNotice, "info")
+			break
 		}
+		cmd = m.say("Taken back from the console: what Kyro had not read yet.", "info")
 	case "answer_now":
 		if cmd = m.answerNow(); cmd == nil {
 			res.refuse("There is no thinking to cut short now.")
@@ -244,20 +243,36 @@ func (m *model) rcSend(c rcCmdMsg, res *rcResult) tea.Cmd {
 		atts = append(atts, remote.Upload(a, 0))
 		res.files = append(res.files, remote.FileResult{Blob: a.Blob, Status: "attached"})
 	}
+	// The files' mentions and notes go on lines of their own under what was
+	// written (no empty first line when nothing was).
+	under := func(s, more string) string {
+		if s = strings.TrimRight(s, " \n"); s == "" {
+			return more
+		}
+		return s + "\n" + more
+	}
+	written := strings.TrimRight(text, " \n")
 	if len(mentions) > 0 {
-		text = strings.TrimRight(text, " \n") + "\n" + strings.Join(mentions, " ")
+		text = under(text, strings.Join(mentions, " "))
 	}
 	if len(notes) > 0 {
-		text = strings.TrimRight(text, " \n") + "\n" + strings.Join(notes, "\n")
+		text = under(text, strings.Join(notes, "\n"))
 	}
 	if !saysSomething(text, m.pastes) {
 		return res.refuse("There is nothing to send.")
 	}
+	files := text[len(written):] // the lines naming the files ("" when none)
 	text, kept := m.keepSecrets(text)
 	if len(kept) > 0 {
 		m.keptNote = keptNotice(kept)
 	}
-	m.rc.items.from = &rcFrom{id: c.ID, by: c.By, attachments: atts, pastes: pastes, afterTurn: c.AfterTurn}
+	from := &rcFrom{id: c.ID, by: c.By, attachments: atts, pastes: pastes, afterTurn: c.AfterTurn}
+	if m.desk != nil && len(mentions)+len(notes) > 0 && written != "" && strings.HasSuffix(text, files) {
+		// Kyro Desktop shows the message as written; its files are the
+		// chips under it.
+		from.shown = strings.TrimSuffix(text, files)
+	}
+	m.rc.items.from = from
 	defer func() { m.rc.items.from = nil }()
 	m.sentAt = time.Now()
 	cmd := m.deliver(text, &rcDeliver{res: res, afterTurn: c.AfterTurn})
@@ -480,8 +495,12 @@ func (m *model) rcStopWork(c rcCmdMsg, res *rcResult) tea.Cmd {
 	if !m.running && m.noting == nil && m.loading == nil {
 		return res.refuse("Nothing is running.")
 	}
+	var said tea.Cmd
 	if back := m.takeBack(); back != "" {
 		res.text = &back
+		if res.desk {
+			said = m.say(deskBackNotice, "info") // the window puts them back in its message box
+		}
 	}
 	res.what = "stopping"
 	// As ctrl+c on a box (keyPermission, keyAsk): the question on screen
@@ -499,11 +518,15 @@ func (m *model) rcStopWork(c rcCmdMsg, res *rcResult) tea.Cmd {
 		}
 		p.remote = ""
 		if !m.running || m.stopping {
-			return wake
+			return tea.Batch(said, wake)
 		}
 	}
-	return m.stop()
+	return tea.Batch(said, m.stop())
 }
+
+// deskBackNotice is Kyro Desktop's line when the messages Kyro had not read
+// go back into its message box (taken back, or with a stop).
+const deskBackNotice = "Your messages Kyro had not read are back in the message box."
 
 // The agent events of a page's message, as an item's note: Kyro reads it at
 // its next step, or after this turn.
@@ -572,8 +595,12 @@ func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
 		// Tab while Kyro works: kept for after this turn.
 		m.queued = append(m.queued, text)
 		rd.res.what = "queued"
-		m.rcUser(text, noteAfterTurn, false, false)
-		m.rc.items.queued = append(m.rc.items.queued, m.rc.items.lastUser)
+		if m.desk == nil {
+			// Kyro Desktop's queue strip shows it; the next turn's own
+			// message is its place in the conversation.
+			m.rcUser(text, noteAfterTurn, false, false)
+			m.rc.items.queued = append(m.rc.items.queued, m.rc.items.lastUser)
+		}
 		m.rc.cover++
 		defer func() { m.rc.cover-- }()
 		note := m.remoteNote(noteAfterTurn)
@@ -583,12 +610,20 @@ func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
 		// Kyro reads it at its next step, and stops waiting for a
 		// subagent or a job to answer it.
 		m.a.Tell(full)
+		kept := len(m.told)
 		m.keepTold(full, text)
 		if rd != nil {
 			rd.res.what = "told"
 		}
-		m.rcUser(text, noteTold, false, false)
-		m.rc.items.told = append(m.rc.items.told, m.rc.items.lastUser)
+		if m.desk != nil && len(m.told) > kept {
+			// Kyro Desktop's queue strip shows it until Kyro reads it; the
+			// conversation from then on (deskToldRead), never when taken
+			// back.
+			m.told[len(m.told)-1].item = m.rcUserFields(text, noteTold, false, false)
+		} else {
+			m.rcUser(text, noteTold, false, false)
+			m.rc.items.told = append(m.rc.items.told, m.rc.items.lastUser)
+		}
 		m.rc.cover++
 		defer func() { m.rc.cover-- }()
 		note := m.remoteNote(noteTold)
@@ -599,8 +634,10 @@ func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
 		if rd != nil {
 			rd.res.what = "queued"
 		}
-		m.rcUser(text, "· after this step", false, false)
-		m.rc.items.queued = append(m.rc.items.queued, m.rc.items.lastUser)
+		if m.desk == nil {
+			m.rcUser(text, "· after this step", false, false) // Kyro Desktop: its queue strip, then the next turn
+			m.rc.items.queued = append(m.rc.items.queued, m.rc.items.lastUser)
+		}
 		m.rc.cover++
 		defer func() { m.rc.cover-- }()
 		return m.emit(func(w int) string {

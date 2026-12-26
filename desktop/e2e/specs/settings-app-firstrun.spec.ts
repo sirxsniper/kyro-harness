@@ -131,6 +131,8 @@ test("first run: a cloud provider's list, then an open-source server by its addr
     // Done: the session is shown, on the welcome, with the server's model.
     await expect(app.composer()).toBeVisible({ timeout: 30_000 });
     await app.waitForText("Ready when you are");
+    // what the engine said along the steps was the wizard's: the session opens empty
+    await expect(app.page.getByRole("log", { name: "Conversation" })).not.toContainText(/Folder trusted|Connected to|One more choice/);
     await shot(app, "firstrun-done");
     const s = await waitSettings(app, (s) => s.providers?.some((p: any) => p.name === "local") && s.model?.model === "local-coder");
     expect(s.providers.find((p: any) => p.name === "local").base_url).toBe(local.url);
@@ -195,6 +197,8 @@ test("first run: the Kyro console's device sign-in against a fake console, then 
     ]);
     expect(code).toBe("KDTS-7Q4X");
     await expect(app.composer()).toBeVisible({ timeout: 30_000 });
+    await app.waitForText("Ready when you are");
+    await expect(app.page.getByRole("log", { name: "Conversation" })).not.toContainText(/Folder trusted|sign-in code|Signed in as|Connected to|reads freely/);
     await shot(app, "firstrun-kyro-done");
     const s = await waitSettings(app, (s) => s.providers?.some((p: any) => p.preset === "kyro") && s.model?.model === "velo");
     const p = s.providers.find((p: any) => p.preset === "kyro");
@@ -254,6 +258,10 @@ test("first run: the import from a fake Kyro Code folder, and Not now", async ({
   expect(readFileSync(join(app.home.dir, "KYRO.md"), "utf8")).toContain("Prefer small commits.");
   await expect(page.getByText("Server lab")).toBeVisible();
   await expect(page.getByText(/the servers you imported are ready/)).toBeVisible();
+  // the card says it is done, no longer asks; one file is "1 file"
+  await expect(page.getByRole("heading", { name: "Imported from Kyro Code" })).toBeVisible();
+  await expect(page.getByText("Import its servers and your settings?")).toHaveCount(0);
+  await expect(page.getByText("Skills (1 file).")).toBeVisible();
   await shot(app, "firstrun-import-done");
   expect(digest(from)).toEqual(before);
 

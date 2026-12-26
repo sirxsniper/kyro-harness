@@ -91,10 +91,12 @@
   );
   const effortLine = $derived.by(() => {
     const o = efforts.find((x) => x.value === effortValue);
-    // "Default · the server's own default (high), no level sent" (design spec 6b): the
-    // engine's sentence goes on after the dot, so it starts in lower case as the other levels' words do
     if (effortValue === "default") {
-      const d = o?.description?.replace(/^The model's own: /i, "") || effortWords.default;
+      // "Default · the server's own default (high), no level sent" (design spec 6b), in
+      // the same lower case as "high · thinks with care"
+      const own = /^The model's own: (\S+)/i.exec(o?.description ?? "")?.[1];
+      if (own) return `Default · the server's own default (${own}), no level sent`;
+      const d = o?.description || effortWords.default;
       return "Default · " + d.charAt(0).toLowerCase() + d.slice(1);
     }
     return `${o?.label ?? effortValue} · ${effortWords[effortValue] ?? o?.description ?? ""}`;

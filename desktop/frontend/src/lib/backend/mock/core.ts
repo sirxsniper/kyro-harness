@@ -229,7 +229,14 @@ function initialState(folder: string): StateParts {
       branch: "dark-settings",
       chips: [],
       logo: "idle",
-      machine: { cpu: "AMD Ryzen 9 9950X", threads: 32, system: "Windows 11", cpu_load: 18, ram_used: 44040192000, ram_total: 102005473280, gpu: "RTX 5090", gpu_load: 72, gpu_mem_used: 23622320128, gpu_mem_total: 34359738368 },
+      machine: {
+        cpu: "AMD Ryzen 9 9950X", threads: 32, system: "Windows 11", host: "MATRIX", cpu_load: 18, ram_used: 44040192000, ram_total: 102005473280,
+        gpu: "RTX 5090", gpu_load: 72, gpu_mem_used: 23622320128, gpu_mem_total: 34359738368,
+        gpus: [
+          { name: "RTX 5090", load: 72, mem_used: 23622320128, mem_total: 34359738368 },
+          { name: "RTX 5060 Ti", load: 31, mem_used: 3221225472, mem_total: 17179869184 },
+        ],
+      },
     },
     live: {},
     panels: [

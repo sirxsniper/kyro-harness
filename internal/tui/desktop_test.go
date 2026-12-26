@@ -2,6 +2,10 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -212,5 +216,245 @@ func TestDesktopPicksWhatActsOnThisComputer(t *testing.T) {
 	m.desk = nil
 	if m.pickOffPage(open) == "" {
 		t.Fatal("a console page may open the page on this computer")
+	}
+}
+
+// userAdds are the user messages a window was sent, by their text and note.
+func userAdds(evs []map[string]any) []string {
+	var out []string
+	for _, ev := range evs {
+		if ev["type"] == "item_add" && ev["kind"] == "user_message" {
+			f, _ := ev["fields"].(map[string]any)
+			if f == nil {
+				f = asJSON(ev["fields"])
+			}
+			note, _ := f["note"].(string)
+			out = append(out, fmt.Sprint(f["text"])+"|"+note)
+		}
+	}
+	return out
+}
+
+// A message sent while Kyro works shows in Kyro Desktop's queue strip, not
+// in its conversation, until Kyro reads it: taken back, it never shows
+// there; read, it joins the conversation once; kept for after the turn,
+// the next turn's message is its only place (design spec 6g).
+func TestDesktopQueuedMessageShowsOnceWhenRead(t *testing.T) {
+	m, v := deskModel(t)
+	v.Take()
+	m.running, m.agentTurn = true, true
+	queue := func() []any {
+		raw, _ := json.Marshal(m.rcQueue())
+		var q []any
+		json.Unmarshal(raw, &q)
+		return q
+	}
+	if ack := deskRun(t, m, v, remote.Command{Type: "send_message", ID: "d1", Text: "also check the readme"}); ack["what"] != "told" {
+		t.Fatalf("told = %v", ack)
+	}
+	if got := userAdds(v.Take()); len(got) != 0 || len(queue()) != 1 {
+		t.Fatalf("a message Kyro has not read is in the conversation: %v (queue %v)", got, queue())
+	}
+	ack := deskRun(t, m, v, remote.Command{Type: "take_back", ID: "d2"})
+	if ack["what"] != "taken_back" {
+		t.Fatalf("take back = %v", ack)
+	}
+	m.Update(rcTickMsg{})
+	if got := userAdds(v.Take()); len(got) != 0 || len(queue()) != 0 {
+		t.Fatalf("a message taken back is in the conversation: %v (queue %v)", got, queue())
+	}
+
+	deskRun(t, m, v, remote.Command{Type: "send_message", ID: "d3", Text: "and the tests"})
+	m.a.TakeInbox() // Kyro reads it at its next step
+	m.Update(rcTickMsg{})
+	if got := userAdds(v.Take()); len(got) != 1 || got[0] != "and the tests|"+noteTold || len(queue()) != 0 {
+		t.Fatalf("a message Kyro read: %v (queue %v)", got, queue())
+	}
+	m.Update(rcTickMsg{})
+	if got := userAdds(v.Take()); len(got) != 0 {
+		t.Fatalf("a message read shows again: %v", got)
+	}
+
+	if ack := deskRun(t, m, v, remote.Command{Type: "send_message", ID: "d4", Text: "then the docs", AfterTurn: true}); ack["what"] != "queued" {
+		t.Fatalf("after the turn = %v", ack)
+	}
+	if got := userAdds(v.Take()); len(got) != 0 || len(queue()) != 1 {
+		t.Fatalf("a message kept for after the turn is in the conversation: %v (queue %v)", got, queue())
+	}
+}
+
+// A message sent with a file shows as it was written, on its one line, the
+// file a chip under it (design spec 7); the model gets the file's mention
+// on a line of its own as before, and a message of only a file starts with
+// its mention, never an empty line.
+func TestDesktopMessageWithAFileShowsAsWritten(t *testing.T) {
+	m, v := deskModel(t)
+	file := filepath.Join(m.o.Root, "src", "app.ts")
+	os.MkdirAll(filepath.Dir(file), 0o755)
+	os.WriteFile(file, []byte("export const x = 1;\n"), 0o644)
+	m.running, m.agentTurn = true, true // told: the item waits for Kyro to read it
+	v.Take()
+	deskRun(t, m, v, remote.Command{Type: "send_message", ID: "d1", Text: "read it", Attachments: []remote.FileRef{{Blob: strings.Repeat("a", 64), Name: "app.ts", Path: file}}})
+	if len(m.told) != 1 {
+		t.Fatalf("told = %+v", m.told)
+	}
+	if got := m.told[0].item["text"]; got != "read it" {
+		t.Fatalf("shown %q", got)
+	}
+	if atts, _ := m.told[0].item["attachments"].([]any); len(atts) != 1 {
+		t.Fatalf("attachments = %v", m.told[0].item["attachments"])
+	}
+	if box := m.told[0].box; box != "read it\n@src/app.ts" {
+		t.Fatalf("what Kyro is told: %q", box)
+	}
+	m.a.TakeInbox()
+	m.Update(rcTickMsg{})
+	v.Take()
+
+	deskRun(t, m, v, remote.Command{Type: "send_message", ID: "d2", Text: "", Attachments: []remote.FileRef{{Blob: strings.Repeat("b", 64), Name: "app.ts", Path: file}}})
+	if len(m.told) != 1 || m.told[0].box != "@src/app.ts" || m.told[0].item["text"] != "@src/app.ts" {
+		t.Fatalf("a file alone: %+v", m.told)
+	}
+}
+
+// The @ list and the Attach search give each file's size (a picture:
+// "image"), and a file written since the list was read is in the next one.
+func TestDesktopFileListHasSizesAndNewFiles(t *testing.T) {
+	m, _ := deskModel(t)
+	os.WriteFile(filepath.Join(m.o.Root, "README.md"), []byte(strings.Repeat("x", 1250)), 0o644)
+	os.WriteFile(filepath.Join(m.o.Root, "shot.png"), []byte("png"), 0o644)
+	m.rc.files.mu.Lock()
+	m.rc.files.at = time.Time{}
+	m.rc.files.mu.Unlock()
+	details := func() map[string]string {
+		out := map[string]string{}
+		for _, c := range m.rcComplete(remote.Command{ID: "c", What: "file"}).Completions {
+			out[c.Value] = c.Detail
+		}
+		return out
+	}
+	if d := details(); d["README.md"] != "1.2 KB" || d["shot.png"] != "image" {
+		t.Fatalf("details = %v", d)
+	}
+	os.WriteFile(filepath.Join(m.o.Root, "hello.txt"), []byte("hi\n"), 0o644)
+	m.rcTurnEnd(agent.Event{Kind: agent.EvTurnEnd})
+	if d := details(); d["hello.txt"] != "3 B" {
+		t.Fatalf("a file written by the turn is not listed: %v", d)
+	}
+	if got := []string{deskFileDetail("a.go", 640), deskFileDetail("a.go", 24*1024+100), deskFileDetail("a.bin", 3565158)}; !slices.Equal(got, []string{"640 B", "24 KB", "3.4 MB"}) {
+		t.Fatalf("sizes = %v", got)
+	}
+}
+
+// The Context popover's largest items in the window's words (design spec
+// 6i), in thousands of tokens.
+func TestDesktopLargestItemsInTheWindowsWords(t *testing.T) {
+	got := deskLargest([]agent.ContextItem{
+		{Tool: "run_shell_command", Summary: "npm test", Tokens: 4210},
+		{Tool: "read_file", Summary: "web/settings.css", Tokens: 3100},
+		{User: 1, Tokens: 640},
+		{User: 12, Tokens: 12},
+		{Tool: "todo_write", Tokens: 42_400},
+	})
+	want := []string{"Tool output · Shell npm test · 4.2k", "web/settings.css (read) · 3.1k", "Your first message · 0.6k", "Your message 12 · 0.1k", "Tool output · " + label("todo_write") + " · 42k"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("largest =\n%q\nwant\n%q", got, want)
+	}
+}
+
+// Taken back, or with a stop, the messages Kyro had not read go back into
+// the window's message box with Kyro Desktop's line (design spec 6g), not
+// the console's.
+func TestDesktopTakeBackSaysTheMessageBox(t *testing.T) {
+	for _, how := range []string{"take_back", "stop"} {
+		m, v := deskModel(t)
+		m.running, m.agentTurn = true, true
+		m.cancel = func() {}
+		deskRun(t, m, v, remote.Command{Type: "send_message", ID: "d1", Text: "also check the readme"})
+		v.Take()
+		v.Sent("d2")
+		m.Update(rcCmdMsg(remote.Command{Type: how, ID: "d2"}))
+		said, back := "", ""
+		for _, ev := range v.Take() {
+			if ev["type"] == "item_add" && ev["kind"] == "notice" {
+				said += fmt.Sprint(asJSON(ev["fields"])["text"]) + "|"
+			}
+			if ev["type"] == "command_ack" && ev["command_id"] == "d2" {
+				back, _ = asJSON(ev)["text"].(string)
+			}
+		}
+		if back != "also check the readme" {
+			t.Fatalf("%s: given back %q", how, back)
+		}
+		if !strings.Contains(said, deskBackNotice) || strings.Contains(said, "console") {
+			t.Fatalf("%s: said %q", how, said)
+		}
+	}
+}
+
+// With no saved rules, Kyro Desktop says where one is saved in its own
+// word: a permission card (the terminal's "permission box" is not there).
+func TestDesktopNoRulesSaysCard(t *testing.T) {
+	m, v := deskModel(t)
+	v.Take()
+	m.configRules()
+	said := ""
+	for _, ev := range v.Take() {
+		if ev["type"] == "item_add" && ev["kind"] == "notice" {
+			said += fmt.Sprint(asJSON(ev["fields"])["text"])
+		}
+	}
+	if !strings.Contains(said, `Answering "don't ask again" on a permission card saves one`) || strings.Contains(said, "permission box") {
+		t.Fatalf("said %q", said)
+	}
+}
+
+// Stopped from the window, the turn's "Stopping…" is the activity strip's
+// word, not a notice the conversation keeps (design spec 6f).
+func TestDesktopStoppingIsNoNotice(t *testing.T) {
+	m, v := deskModel(t)
+	m.running, m.agentTurn = true, true
+	m.cancel = func() {}
+	v.Take()
+	if ack := deskRun(t, m, v, remote.Command{Type: "stop", ID: "d1"}); ack["what"] != "stopping" {
+		t.Fatalf("stop = %v", ack)
+	}
+	m.Update(rcTickMsg{})
+	for _, ev := range v.Take() {
+		if ev["type"] == "item_add" && ev["kind"] == "notice" && strings.Contains(fmt.Sprint(ev["fields"]), "Stopping") {
+			t.Fatalf("a Stopping notice in the conversation: %v", ev)
+		}
+	}
+	if !m.stopping {
+		t.Fatal("the turn is not stopping")
+	}
+}
+
+// The Session tab's tip is in the window's words, picked when a
+// conversation opens and kept through its turns (design spec 5f).
+func TestDesktopTipIsTheWindowsAndChangesOnlyWithTheConversation(t *testing.T) {
+	m, v := deskModel(t)
+	tip, _ := asJSON(deskPartOf(t, v))["tip"].(string)
+	if !slices.Contains(deskTips, tip) {
+		t.Fatalf("tip %q is not one of the window's", tip)
+	}
+	if len(deskTips) != len(sideTips) {
+		t.Fatalf("%d window tips for the terminal's %d", len(deskTips), len(sideTips))
+	}
+	for _, w := range deskTips {
+		if strings.Contains(w, "tab opens") || strings.Contains(w, "/resume") || strings.Contains(w, "ctrl+") || strings.Contains(w, "/instructions") {
+			t.Fatalf("a terminal tip in the window: %q", w)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		m.deskTurnEnded()
+		time.Sleep(2 * time.Millisecond)
+		if got := m.deskPart()["tip"]; got != tip {
+			t.Fatalf("the tip changed without a new conversation: %q -> %q", tip, got)
+		}
+	}
+	m.desk.tipLog = "another conversation"
+	if got := m.deskPart()["tip"]; got == tip || !slices.Contains(deskTips, got.(string)) {
+		t.Fatalf("another conversation keeps the tip %q (now %q)", tip, got)
 	}
 }

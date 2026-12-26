@@ -988,6 +988,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				cmds = append(cmds, m.emit(static(sDim.Render("  Your messages Kyro had not read are back in the input box."))))
 			}
 		}
+		m.deskToldRead() // what Kyro read joins Kyro Desktop's conversation
+		held := m.deskToldHeld()
 		unread := m.toldInBox(m.a.TakeInbox()) // written during the turn, after its last step
 		m.rc.items.told = nil                  // read, or sent on now as the next message (shown already)
 		next := m.takeQueued()
@@ -998,6 +1000,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case unread != "" && next != "":
 			cmds = append(cmds, m.startTurnShown(unread+"\n\n"+next, false))
 		case unread != "":
+			if m.desk != nil {
+				m.deskToldTurn(unread, held) // the window's queue strip had it, not its conversation
+			}
 			cmds = append(cmds, m.startTurnShown(unread, true))
 		case next != "":
 			cmds = append(cmds, m.startTurn(next))
@@ -1104,6 +1109,7 @@ func (m *model) takeBackToBox() (tea.Cmd, bool) {
 // takeBack takes every message Kyro has not read yet (told for its next
 // step, or kept for after the turn), joined, so it can be changed or kept.
 func (m *model) takeBack() string {
+	m.deskToldRead() // what Kyro read stays in Kyro Desktop's conversation
 	var parts []string
 	if m.a != nil {
 		n := m.a.InboxLen() // the newest told messages are the ones not read

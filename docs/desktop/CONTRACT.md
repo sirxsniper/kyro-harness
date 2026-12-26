@@ -93,8 +93,8 @@ overrides of `DefaultKeys`) · `editor` (`{file}`, `{line}`) · `window`
 Shift+Enter (also Ctrl+J, Alt+Enter in the composer), afterTurn Tab,
 takeBack Alt+↑, stop Esc, rewind Esc Esc, answerNow Ctrl+S, mode Shift+Tab,
 palette Ctrl+K, commands Ctrl+Shift+P, newSession Ctrl+N, newWindow
-Ctrl+Shift+N, openFolder Ctrl+O, toolOutput Ctrl+O (when a tool row has the
-focus), settings Ctrl+,, options Ctrl+., attach Ctrl+U, context Ctrl+I,
+Ctrl+Shift+N, openFolder Ctrl+Shift+O, toolOutput Ctrl+O (when a tool row has
+the focus), settings Ctrl+,, options Ctrl+., attach Ctrl+U, context Ctrl+I,
 workView Ctrl+E, changes Ctrl+D, sessions Ctrl+H, search Ctrl+F, history
 Ctrl+R, sidebar Ctrl+B, rightPanel Ctrl+Alt+B, rightTab1-4 Ctrl+1-4, rename
 F2, help Ctrl+/, quit Ctrl+Q, editor Ctrl+G, thinking Ctrl+T, pastePicture

@@ -6,6 +6,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
 // configIdleCompact is /settings → Compact when idle.
@@ -73,5 +74,9 @@ func idleCompactText(s *config.Settings) string {
 	if mins == 0 {
 		return "off"
 	}
-	return fmt.Sprintf("after %d min, above %d%%", mins, pct)
+	from := "above"
+	if !product.Terminal() {
+		from = "from" // Kyro Desktop's words (it compacts at the share itself too)
+	}
+	return fmt.Sprintf("after %d min, %s %d%%", mins, from, pct)
 }

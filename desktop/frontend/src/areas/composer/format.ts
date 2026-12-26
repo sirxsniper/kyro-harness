@@ -1,8 +1,8 @@
 // Figures as the composer writes them: tokens (38k, 4.2k), sizes (1.2 KB),
 // times (1m 12s), the weekly reset (Mon 09:00), and what the context
 // control says. Plain functions, tested in format.test.ts. The ring's
-// colour ramp is lib/ui/context.ts's.
-
+// colour ramp and the token count are lib/ui/context.ts's, so the composer
+// and the status bar say the same figure.
 import { tokens as count0, windowSize as window0 } from "../../lib/ui/context";
 
 /** 38k, 1.2k, 262k, 1M: a token count, as everywhere in the window (lib/ui). */

@@ -188,6 +188,12 @@
   }
 
   function finish(id: string) {
+    // What the engine said along these steps (folder trusted, signed in,
+    // connected, the mode) was this wizard's pages: the session opens on
+    // its empty welcome, which names the model and the mode (spec 8k).
+    for (const it of sessions.get(id)?.t.items ?? []) {
+      if (!it.parent && (it.kind === "notice" || it.kind === "command_output")) settingsPrompts.add(it.id);
+    }
     if (ondoneProp) return ondoneProp(id);
     if (shell) {
       shell.firstRun = false;
@@ -271,10 +277,16 @@
           {#if showImport && offer}
             <section class="card import" aria-labelledby="kds-import-t">
               <div class="imp-head">
-                <span class="imp-ic" aria-hidden="true"><Icon name="info" /></span>
+                <span class={["imp-ic", { done: imported }]} aria-hidden="true"><Icon name={imported ? "check" : "info"} /></span>
                 <div>
-                  <h2 id="kds-import-t">Kyro Code is set up on this computer.</h2>
-                  <p>Import its servers and your settings? Nothing is moved; Kyro Code keeps working.</p>
+                  {#if imported}
+                    <!-- done: the question is answered; what was copied follows -->
+                    <h2 id="kds-import-t">Imported from Kyro Code</h2>
+                    <p>Nothing was moved; Kyro Code keeps working.</p>
+                  {:else}
+                    <h2 id="kds-import-t">Kyro Code is set up on this computer.</h2>
+                    <p>Import its servers and your settings? Nothing is moved; Kyro Code keeps working.</p>
+                  {/if}
                 </div>
               </div>
               {#if imported}
@@ -564,6 +576,9 @@
   .imp-ic {
     color: var(--k-accent);
     margin-top: 2px;
+  }
+  .imp-ic.done {
+    color: var(--k-ok-text);
   }
   .imp-head h2 {
     margin: 0;

@@ -47,6 +47,9 @@ test("Options: mode, model, effort, subagents, show thinking, plan first, a goal
   await optionsButton.click();
   await expect(opts).toBeVisible();
   await expect(opts.getByRole("heading", { name: "Permission mode" })).toBeVisible();
+  // its left edge on the message card's, whatever the column's width
+  const card = (await box(page).getByRole("group", { name: "Message" }).boundingBox())!;
+  expect(Math.abs((await opts.boundingBox())!.x - card.x)).toBeLessThanOrEqual(2);
   await shot(app, "composer-options");
 
   // Permission mode: Auto, then Bypass (its look and toast on the box).
@@ -142,6 +145,8 @@ test("Attach: @ search, Files, Picture, Long text, Capture, Run a command, Write
   await expect(attach).toBeVisible();
   await attach.getByPlaceholder("Search project files").fill("notes");
   await expect(attach.getByRole("option", { name: /notes\.txt/ })).toBeVisible();
+  // each file with its size at the right (design spec 6d)
+  await expect(attach.getByRole("option", { name: /notes\.txt/ })).toContainText("11 B");
   await shot(app, "composer-attach");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
@@ -150,6 +155,8 @@ test("Attach: @ search, Files, Picture, Long text, Capture, Run a command, Write
   await app.sendMessage("what do the notes say");
   await app.waitForText("The notes say alpha.");
   await idle(app, id);
+  // the file's mention is the chip-styled token the box drew (design spec 6e)
+  await expect(page.getByRole("log", { name: "Conversation" }).locator("[data-kind=user_message] code.at").first()).toHaveText("@notes.txt");
   expect((await app.fake!.chats()).at(-1)?.user).toContain("notes.txt");
 
   // Files…: the system's picker (answered in the page) gives src/app.ts; its contents reach the model.
@@ -164,6 +171,11 @@ test("Attach: @ search, Files, Picture, Long text, Capture, Run a command, Write
   await app.composer().press("Enter");
   await app.waitForText("Got app.ts.");
   await idle(app, id);
+  // the message shows as written, on one line: no line of its own for the
+  // file's mention; the file is the chip under it
+  const sent = page.getByRole("log", { name: "Conversation" }).locator("[data-kind=user_message]").last();
+  expect(await sent.locator(".bubble").innerText()).not.toContain("\n");
+  await expect(sent.locator(".under")).toContainText("app.ts");
 
   // Picture…: a picture in the tray as a thumbnail; the model gets it as an image.
   await catchCalls(app, { PickFiles: [pic] });
@@ -234,11 +246,17 @@ test("Context: the figures, nothing to compact yet, Compact now with what to kee
     await app.waitForText(`Fake reply to: ${m}`);
     await idle(app, id);
   }
-  // the status bar's meter opens the same popover
-  await page.getByRole("contentinfo", { name: "Status" }).getByRole("button", { name: /^Context:/ }).click();
+  // the status bar's meter says the composer's figure ("7.4k / 131k" both) and opens the same popover
+  const meter = page.getByRole("contentinfo", { name: "Status" }).getByRole("button", { name: /^Context:/ });
+  await expect(meter).toContainText((await box(page).locator(".ctx .figs").innerText()).trim());
+  await meter.click();
   await expect(ctx).toBeVisible();
   await expect(ctx.getByRole("button", { name: /Compact now/ })).not.toHaveAttribute("aria-disabled", "true");
   await ctx.getByPlaceholder("what the summary must keep word for word").fill("the word banana");
+  // its right edge on the message card's
+  const card = (await box(page).getByRole("group", { name: "Message" }).boundingBox())!;
+  const pop = (await ctx.boundingBox())!;
+  expect(Math.abs(pop.x + pop.width - (card.x + card.width))).toBeLessThanOrEqual(2);
   await shot(app, "composer-context");
   await ctx.getByRole("button", { name: /Compact now/ }).click();
   await expect.poll(async () => (await app.transcript(id)).items.some((i) => i.kind === "compacted"), { timeout: 40_000 }).toBe(true);
@@ -420,6 +438,14 @@ test("Bypass's look: the » mark, the toast, the flowing edge while working, the
   // while it works the edge flows
   await app.sendMessage("slow reply please");
   await expect(box(page).locator(".kd-flow")).toBeVisible();
+  // the toast, while it shows, sits above the activity strip, never over its Stop
+  const strip = box(page).getByRole("status").filter({ hasText: /Working|Writing|Thinking/ });
+  const toast = box(page).getByRole("status").filter({ hasText: "Bypass on" });
+  if (await toast.isVisible()) {
+    const t = (await toast.boundingBox())!;
+    const s = (await strip.getByRole("button", { name: /Stop/ }).boundingBox())!;
+    expect(t.y + t.height).toBeLessThanOrEqual(s.y + 1);
+  }
   await shot(app, "composer-bypass-working");
   await page.keyboard.press("Escape");
   await idle(app, id);

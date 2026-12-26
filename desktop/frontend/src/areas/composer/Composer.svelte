@@ -989,6 +989,17 @@
 
 <div class="composer" bind:this={wrap} style="anchor-name: --kdc-{uid}" data-testid="composer">
   {#if !docked}
+    {#if bypassToast > 0}
+      <!-- above the whole stack, at the card's right edge: never over the
+           activity strip's Show thinking and Stop (ComposerStates board 8) -->
+      <div class="toastrow">
+        {#key bypassToast}
+          <div class="bypass-toast kd-bypass-toast" role="status">
+            <span class="diamond" aria-hidden="true">◆</span><span><b>Bypass on</b> · this session · tools run unasked</span>
+          </div>
+        {/key}
+      </div>
+    {/if}
     {#if draft.note}
       <div class={["note", draft.note.level]} role="status">
         <Icon name={draft.note.level === "error" ? "close" : draft.note.level === "warn" ? "warn" : "info"} size={16} />
@@ -1035,7 +1046,7 @@
       <QueueStrip {queue} canTakeBack={!!caps?.take_back} ontakeback={takeBack} />
     {/if}
 
-    <div class="cardwrap" style="anchor-name: --kdcc-{uid}">
+    <div class="cardwrap" style="anchor-name: --kdc-card-{uid}">
       {#if slashOpen}
         <div class="menu-slot">
           <SlashMenu
@@ -1197,13 +1208,6 @@
           </div>
         </div>
       </div>
-      {#if bypassToast > 0}
-        {#key bypassToast}
-          <div class="bypass-toast kd-bypass-toast" role="status">
-            <span class="diamond" aria-hidden="true">◆</span><span><b>Bypass on</b> · this session · tools run unasked</span>
-          </div>
-        {/key}
-      {/if}
     </div>
 
     <div class="hints" id="kdc-hint-{uid}">
@@ -1237,7 +1241,7 @@
     role="dialog"
     aria-label="Options for this session"
     class="pop options kd-popover"
-    style="position-anchor: --kdcc-{uid}; --kdc-zone: --kdc-{uid}"
+    style="position-anchor: --kdc-card-{uid}; bottom: anchor(--kdc-{uid} top)"
     ontoggle={(e) => toggleFor("options", e)}>
     {#if open === "options"}
       {#await import("./popovers/OptionsPopover.svelte") then m}
@@ -1261,7 +1265,7 @@
     role="dialog"
     aria-label="Attach"
     class="pop attach kd-popover"
-    style="position-anchor: --kdcc-{uid}; --kdc-zone: --kdc-{uid}"
+    style="position-anchor: --kdc-card-{uid}; bottom: anchor(--kdc-{uid} top)"
     ontoggle={(e) => toggleFor("attach", e)}>
     {#if open === "attach"}
       {#await import("./popovers/AttachPopover.svelte") then m}
@@ -1294,7 +1298,7 @@
     role="dialog"
     aria-label="Context"
     class="pop context kd-popover"
-    style="position-anchor: --kdcc-{uid}; --kdc-zone: --kdc-{uid}"
+    style="position-anchor: --kdc-card-{uid}; bottom: anchor(--kdc-{uid} top)"
     ontoggle={(e) => toggleFor("context", e)}>
     {#if open === "context"}
       {#await import("./popovers/ContextPopover.svelte") then m}
@@ -1309,7 +1313,7 @@
     role="dialog"
     aria-label="Messages you sent here"
     class="pop history kd-popover"
-    style="position-anchor: --kdcc-{uid}; --kdc-zone: --kdc-{uid}"
+    style="position-anchor: --kdc-card-{uid}; bottom: anchor(--kdc-{uid} top)"
     ontoggle={(e) => toggleFor("history", e)}>
     {#if open === "history"}
       {#await import("./popovers/HistoryPopover.svelte") then m}
@@ -1738,23 +1742,40 @@
     color: var(--text-3);
   }
 
-  /* Bypass turned on */
-  .bypass-toast {
+  /* Bypass turned on: a toast above the composer's whole stack (the
+     strips, the card), right-aligned with the card; it floats, so the
+     conversation does not move for it. Shown as it is when nothing moves. */
+  .toastrow {
     position: absolute;
-    right: 0;
-    bottom: calc(100% + 8px);
+    left: 28px;
+    right: 28px;
+    bottom: 100%;
     display: flex;
+    justify-content: flex-end;
+    max-width: 760px;
+    margin: 0 auto;
+    padding-bottom: 2px;
+    pointer-events: none;
+  }
+  @media (max-width: 720px) {
+    .toastrow {
+      left: 12px;
+      right: 12px;
+    }
+  }
+  .bypass-toast {
+    display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 12px;
-    border-radius: var(--r-pop);
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 10px;
     background: var(--ultra-bg);
     border: 1px solid var(--line);
     box-shadow: var(--shadow-toast);
-    font: 400 12.5px/18px var(--font);
+    font: 400 12.5px/1 var(--font);
     color: var(--text);
-    pointer-events: none;
-    opacity: 0;
+    white-space: nowrap;
   }
   .bypass-toast b {
     background: var(--bypass-grad);
@@ -1766,14 +1787,14 @@
     color: var(--orange);
   }
 
-  /* the popovers (Popover API): their edges on the message card's (a
-     centred 760 px box, however wide the column), above the composer's
-     whole zone (its notes and strips) */
+  /* the popovers (Popover API): above the composer's whole stack (its
+     style: bottom on the composer's top), their sides on the message card's
+     (the default anchor), wherever the card sits in a wider column */
   .pop {
     position: fixed;
     inset: auto;
     margin: 0;
-    bottom: anchor(var(--kdc-zone) top);
+    bottom: anchor(top);
     left: anchor(left);
     max-height: calc(100vh - 160px);
     overflow: visible;

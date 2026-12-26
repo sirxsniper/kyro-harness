@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -128,8 +129,69 @@ func (m *model) deskBack(text string) {
 	m.desk.backN++
 }
 
+// deskToldRead mirrors the messages told to Kyro while it works that it has
+// read since: the window shows such a message in its queue strip until
+// Kyro reads it, and in the conversation from then on. Kyro takes its
+// inbox whole, so the messages still in it are the last ones told.
+func (m *model) deskToldRead() {
+	if m.desk == nil || len(m.told) == 0 {
+		return
+	}
+	read := len(m.told) - m.a.InboxLen()
+	if read <= 0 {
+		return
+	}
+	for _, t := range m.told[:read] {
+		if t.item != nil {
+			m.rcUserAdd(t.item)
+		}
+	}
+	m.told = append([]toldMsg(nil), m.told[read:]...)
+}
+
+// deskToldHeld are the messages told that Kyro has not read (call
+// deskToldRead first), as their items would show them.
+func (m *model) deskToldHeld() []map[string]any {
+	if m.desk == nil {
+		return nil
+	}
+	var held []map[string]any
+	for _, t := range m.told {
+		if t.item != nil {
+			held = append(held, t.item)
+		}
+	}
+	return held
+}
+
+// deskToldTurn mirrors the messages told that Kyro never read, which start
+// the next turn as one message (text): one item, the turn's own message,
+// with their attachments and pastes.
+func (m *model) deskToldTurn(text string, held []map[string]any) {
+	f := remote.Fields{"text": text, "from": "terminal"}
+	var atts, pastes []any
+	for _, h := range held {
+		if h["from"] == "remote" && f["from"] != "remote" {
+			f["from"], f["command_id"] = "remote", h["command_id"]
+		}
+		if a, ok := h["attachments"].([]any); ok {
+			atts = append(atts, a...)
+		}
+		if p, ok := h["pastes"].([]any); ok {
+			pastes = append(pastes, p...)
+		}
+	}
+	if len(atts) > 0 {
+		f["attachments"] = atts
+	}
+	if len(pastes) > 0 {
+		f["pastes"] = pastes
+	}
+	m.rcUserAdd(f)
+}
+
 // deskTurnEnded notes a turn's end: "done" in the window's title until the
-// user looks, and a new tip.
+// user looks.
 func (m *model) deskTurnEnded() {
 	if m.desk == nil {
 		return
@@ -137,7 +199,38 @@ func (m *model) deskTurnEnded() {
 	if m.away() {
 		m.desk.unseen = true
 	}
-	m.desk.tip = sideTips[(len(m.a.Turns())+int(time.Now().Unix()/60))%len(sideTips)]
+}
+
+// deskTips are the terminal's tips (sideTips) as the window says them: its
+// keys, buttons and places where the terminal names its own.
+var deskTips = []string{
+	"/plan writes a plan you approve before anything changes",
+	"Add #20-45 after a file to attach just those lines",
+	"!! runs a command for you alone: Kyro does not see it",
+	"Send as a side question to ask without touching the work",
+	"Ctrl R searches every message you sent here",
+	"Fork tries another direction from this point",
+	"Esc Esc goes back to before an earlier message",
+	"Name this session (F2) so you find it later",
+	"Shift Tab moves between Ask, Auto and Bypass",
+	"Compact makes room in the context, keeping a summary",
+	"Your instructions are lines Kyro follows in every project",
+	"Ctrl E opens the work: every agent and job, step by step",
+}
+
+// deskTip is the Session tab's tip: one picked when a conversation opens
+// (the session's start, /new, /resume, /fork), another than the last, and
+// never changed on a timer or by a turn.
+func (m *model) deskTip() string {
+	if log := m.a.LogPath(); m.desk.tip == "" || log != m.desk.tipLog {
+		m.desk.tipLog = log
+		i := int(time.Now().UnixMilli() % int64(len(deskTips)))
+		if deskTips[i] == m.desk.tip {
+			i = (i + 1) % len(deskTips)
+		}
+		m.desk.tip = deskTips[i]
+	}
+	return m.desk.tip
 }
 
 // deskPart is the desktop state part.
@@ -181,10 +274,7 @@ func (m *model) deskPart() map[string]any {
 		t["state"] = "done"
 	}
 	p["title"] = t
-	if m.desk.tip == "" {
-		m.desk.tip = sideTips[int(time.Now().Unix()/60)%len(sideTips)]
-	}
-	p["tip"] = m.desk.tip
+	p["tip"] = m.deskTip()
 	if b := m.deskBench(); b != nil {
 		p["bench"] = b
 	}
@@ -417,13 +507,13 @@ func (m *model) deskSettings() []any {
 func (m *model) deskContext() map[string]any {
 	r := m.a.Context()
 	rows := []any{
-		map[string]any{"label": "System prompt, tools, notes", "tokens": r.System, "key": "system"},
+		map[string]any{"label": "System prompt, tools and notes", "tokens": r.System, "key": "system"},
 		map[string]any{"label": "Summary of earlier turns", "tokens": r.Summary, "key": "summary"},
 		map[string]any{"label": "Conversation", "tokens": r.Conversation, "key": "conversation"},
 		map[string]any{"label": "Tool output", "tokens": r.ToolOutput, "key": "tools"},
 		map[string]any{"label": "Free", "tokens": r.Free, "key": "free"},
 	}
-	out := map[string]any{"rows": rows, "used": r.Used, "max": r.Window, "compact_at": r.CompactAt, "largest": r.Largest,
+	out := map[string]any{"rows": rows, "used": r.Used, "max": r.Window, "compact_at": r.CompactAt, "largest": deskLargest(r.Items),
 		"window_from_server": m.o.Settings == nil || m.o.Settings.ContextLimit == 0}
 	if r.CachePct > 0 {
 		out["cache_percent"] = r.CachePct
@@ -487,6 +577,70 @@ func (m *model) deskJobLog(c rcCmdMsg, res *rcResult) tea.Cmd {
 			return nil
 		})
 	}
+}
+
+// deskFileDetail is what Kyro Desktop's @ list and Attach search show at a
+// file's right (design spec 6d): "image" for a picture, else its size as
+// the window writes sizes (640 B, 1.2 KB, 24 KB, 3.4 MB).
+func deskFileDetail(rel string, size int64) string {
+	switch strings.ToLower(filepath.Ext(rel)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg":
+		return "image"
+	}
+	one := func(v float64, unit string) string {
+		if v < 10 {
+			return strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0") + " " + unit
+		}
+		return fmt.Sprintf("%.0f %s", v, unit)
+	}
+	switch {
+	case size < 1024:
+		return fmt.Sprintf("%d B", size)
+	case size < 1<<20:
+		return one(float64(size)/1024, "KB")
+	case size < 1<<30:
+		return one(float64(size)/(1<<20), "MB")
+	}
+	return one(float64(size)/(1<<30), "GB")
+}
+
+// deskOrdinal is a message's place in words ("first" … "tenth"), its
+// number after that.
+var deskOrdinal = []string{"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"}
+
+// deskLargest names the largest items in the context as the window's
+// Context popover lists them (design spec 6i): "Tool output · Shell npm
+// test · 4.2k", "web/settings.css (read) · 3.1k", "Your first message ·
+// 0.6k".
+func deskLargest(items []agent.ContextItem) []string {
+	out := []string{}
+	for _, it := range items {
+		var name string
+		switch {
+		case it.User > 0 && it.User <= len(deskOrdinal):
+			name = "Your " + deskOrdinal[it.User-1] + " message"
+		case it.User > 0:
+			name = fmt.Sprintf("Your message %d", it.User)
+		case it.Tool == "read_file" && it.Summary != "":
+			name = truncate(it.Summary, 48) + " (read)"
+		default:
+			name = strings.TrimSpace("Tool output · " + label(it.Tool) + " " + truncate(it.Summary, 40))
+		}
+		out = append(out, name+" · "+deskK(it.Tokens))
+	}
+	return out
+}
+
+// deskK is a token count in thousands as the Context popover writes the
+// largest items: 0.6k, 4.2k, 42k, 1.2M (never less than 0.1k).
+func deskK(n int) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 10_000:
+		return fmt.Sprintf("%dk", (n+500)/1000)
+	}
+	return fmt.Sprintf("%.1fk", float64(max(n, 100))/1000)
 }
 
 // deskChanges reads what changed (/diff's scopes) in the background and

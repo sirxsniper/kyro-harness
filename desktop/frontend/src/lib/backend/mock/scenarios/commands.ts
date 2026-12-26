@@ -247,7 +247,7 @@ export const commands: Scenario = async ({ core, cmd }) => {
       case "desktop.context":
         result = {
           rows: [
-            { key: "system", label: "System prompt, tools, notes", tokens: 21000 },
+            { key: "system", label: "System prompt, tools and notes", tokens: 21000 },
             { key: "summary", label: "Summary of earlier turns", tokens: 0 },
             { key: "conversation", label: "Conversation", tokens: 48000 },
             { key: "tools", label: "Tool output", tokens: 28000 },

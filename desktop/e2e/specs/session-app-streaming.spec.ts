@@ -7,7 +7,7 @@
 // and nothing moving once idle.
 
 import { test, expect } from "../lib/fixtures.ts";
-import { box, files, idle, running, script, shot, state, status } from "./session-lib.ts";
+import { box, countIn, files, idle, running, script, shot, state, status } from "./session-lib.ts";
 
 const dark = { theme: "dark", motion: "full", thinking: "collapsed" };
 
@@ -49,6 +49,10 @@ test("a streamed reply: the strip, tok/s, at most 30 frames a second, drawn by a
   await page.keyboard.press("Escape");
   await idle(app, id);
   await expect(page.getByRole("log", { name: "Conversation" })).toContainText(/Stopped|stopped/);
+  // only the "Stopped." notice stays: no "Stopping…" line, no footer for a
+  // turn that changed nothing (design spec 6f, 7)
+  expect(await countIn(app, "Stopping")).toBe(0);
+  expect(await countIn(app, "Stopped")).toBe(1);
   const req = (await app.fake!.chats()).find((r) => r.turn === "slow");
   expect(req?.outcome).not.toBe("done");
   await shot(app, "streaming-stopped");
@@ -75,17 +79,18 @@ test("talking while Kyro works: at its next step, take back, after this turn, th
   await expect(queue).toContainText(/At its next step|Queued/);
   await expect(queue).toContainText("also check the readme");
   await expect.poll(async () => ((await state(app, id)).queue ?? []).length).toBe(1);
+  // Kyro has not read it yet: it is in the queue strip only, not also in the conversation.
+  expect(await countIn(app, "also check the readme")).toBe(0);
   await shot(app, "streaming-queue-next-step");
 
-  // Take back: the text comes back into the box; the queue is empty; the
-  // conversation no longer shows it as sent (Kyro never read it).
+  // Take back: the text comes back into the box; the queue is empty, and the
+  // conversation never shows it, only the line saying where it went.
   const conversation = page.getByRole("log", { name: "Conversation" });
-  await expect(conversation).toContainText("also check the readme");
   await queue.getByRole("button", { name: "Take back" }).click();
   await expect.poll(async () => ((await state(app, id)).queue ?? []).length).toBe(0);
   await expect(app.composer()).toHaveValue("also check the readme");
-  await expect(conversation).not.toContainText("also check the readme");
-  await expect(conversation).toContainText("Taken back into the message box");
+  expect(await countIn(app, "also check the readme")).toBe(0);
+  await expect(conversation).toContainText("Your messages Kyro had not read are back in the message box.");
 
   // The split Send: its menu has the three ways; After this turn queues it for later.
   await box(page).getByRole("button", { name: "More ways to send" }).click();
@@ -102,7 +107,6 @@ test("talking while Kyro works: at its next step, take back, after this turn, th
   await app.composer().fill("and one more");
   await app.composer().press("Tab");
   await expect.poll(async () => ((await state(app, id)).queue ?? []).length).toBe(2);
-  await expect(conversation).toContainText("and one more");
   await app.composer().press("Alt+ArrowUp");
   await expect(app.composer()).toHaveValue(/and one more/);
   await expect.poll(async () => ((await state(app, id)).queue ?? []).length).toBe(0);
@@ -116,6 +120,8 @@ test("talking while Kyro works: at its next step, take back, after this turn, th
   await expect.poll(async () => (await app.fake!.chats()).some((r) => r.user === "also check the readme"), { timeout: 60_000 }).toBe(true);
   await idle(app, id, 60_000);
   await expect(conversation).toContainText("Fake reply to: also check the readme");
+  // once as the turn's own message, once in the reply: never a second bubble
+  expect(await countIn(app, "also check the readme")).toBe(2);
 });
 
 test("live thinking: Show thinking in the strip opens it with its newest lines and caret; after, the fold says how long", async ({ launch }) => {

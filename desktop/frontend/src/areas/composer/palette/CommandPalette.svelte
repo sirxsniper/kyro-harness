@@ -81,13 +81,17 @@
     display: flex;
     flex-direction: column;
   }
+  /* the scrim fades in and out with the panel, never left alone on screen */
   .palette::backdrop {
     background: var(--scrim);
     opacity: 1;
     transition:
-      opacity 120ms ease-out,
-      overlay 120ms allow-discrete,
-      display 120ms allow-discrete;
+      opacity 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      overlay 160ms allow-discrete,
+      display 160ms allow-discrete;
+  }
+  .palette:not([open])::backdrop {
+    opacity: 0;
   }
   @starting-style {
     .palette[open]::backdrop {

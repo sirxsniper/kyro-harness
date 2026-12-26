@@ -100,7 +100,6 @@ export function installKeys(): () => void {
     for (const [action, run] of Object.entries(actions)) {
       const want = app.keys(action);
       if (!want || want.includes(" ") || norm(want) !== name) continue;
-      // Ctrl O on a tool row is that row's output (the row handles it first).
       if (run(e) === false) return;
       e.preventDefault();
       return;

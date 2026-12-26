@@ -21,6 +21,15 @@ type hwInfo struct {
 	GPU                     string
 	GPUMemUsed, GPUMemTotal uint64  // bytes; 0 when unknown
 	GPUPct                  float64 // -1 when unknown
+	// GPUs is every GPU nvidia-smi lists, the first one the GPU above.
+	GPUs []gpuInfo
+}
+
+// gpuInfo is one GPU: its name, memory and load as hwInfo's GPU fields.
+type gpuInfo struct {
+	Name              string
+	MemUsed, MemTotal uint64
+	Pct               float64
 }
 
 // hwSampler reads the machine: the names once, the load at each sample.
@@ -77,7 +86,7 @@ func (s *hwSampler) sample(gpu bool) hwInfo {
 	return s.info
 }
 
-// readGPU asks nvidia-smi for the first GPU's name, memory and load.
+// readGPU asks nvidia-smi for every GPU's name, memory and load.
 func (s *hwSampler) readGPU() {
 	if !s.gpuLooked {
 		s.gpuLooked = true
@@ -101,15 +110,18 @@ func (s *hwSampler) readGPU() {
 	if err != nil {
 		return
 	}
-	line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-	f := strings.Split(line, ",")
-	if len(f) < 4 {
+	gpus := parseGPUs(string(out))
+	if len(gpus) == 0 {
 		return
 	}
-	for i := range f {
-		f[i] = strings.TrimSpace(f[i])
-	}
-	s.info.GPU = shortGPU(f[0])
+	s.info.GPUs = gpus
+	g := gpus[0]
+	s.info.GPU, s.info.GPUMemUsed, s.info.GPUMemTotal, s.info.GPUPct = g.Name, g.MemUsed, g.MemTotal, g.Pct
+}
+
+// parseGPUs reads nvidia-smi's lines (name, memory used and total in MiB,
+// load in percent), one GPU a line.
+func parseGPUs(out string) []gpuInfo {
 	mib := func(v string) uint64 {
 		n, err := strconv.ParseFloat(v, 64)
 		if err != nil {
@@ -117,12 +129,22 @@ func (s *hwSampler) readGPU() {
 		}
 		return uint64(n * 1024 * 1024)
 	}
-	s.info.GPUMemUsed, s.info.GPUMemTotal = mib(f[1]), mib(f[2])
-	if p, err := strconv.ParseFloat(f[3], 64); err == nil {
-		s.info.GPUPct = p
-	} else {
-		s.info.GPUPct = -1
+	var gpus []gpuInfo
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.Split(line, ",")
+		if len(f) < 4 {
+			continue
+		}
+		for i := range f {
+			f[i] = strings.TrimSpace(f[i])
+		}
+		g := gpuInfo{Name: shortGPU(f[0]), MemUsed: mib(f[1]), MemTotal: mib(f[2]), Pct: -1}
+		if p, err := strconv.ParseFloat(f[3], 64); err == nil {
+			g.Pct = p
+		}
+		gpus = append(gpus, g)
 	}
+	return gpus
 }
 
 var (

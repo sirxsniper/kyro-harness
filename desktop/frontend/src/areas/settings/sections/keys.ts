@@ -66,10 +66,6 @@ export const keyGroups: { name: string; actions: KeyAction[] }[] = [
   },
 ];
 
-/** Pairs that share keys on purpose: each works where the other does not
- * (Ctrl O opens a folder, or a tool row's output when one has the focus). */
-const shared = new Set(["openFolder|toolOutput", "toolOutput|openFolder"]);
-
 const labels = new Map(keyGroups.flatMap((g) => g.actions.map((a) => [a.id, a.label])));
 
 export function keysOf(id: string, overrides: Record<string, string>): string {
@@ -82,7 +78,7 @@ export function clashes(id: string, keys: string, overrides: Record<string, stri
   const want = keys.toLowerCase();
   const out: string[] = [];
   for (const other of Object.keys(DefaultKeys)) {
-    if (other === id || shared.has(id + "|" + other)) continue;
+    if (other === id) continue;
     if (keysOf(other, overrides).toLowerCase() === want) out.push(labels.get(other) ?? other);
   }
   for (const a of keyGroups.flatMap((g) => g.actions)) {

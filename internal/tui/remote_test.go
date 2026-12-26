@@ -513,10 +513,30 @@ func TestMachineState(t *testing.T) {
 		t.Fatalf("4 MiB more changes the state: %v vs %v", a["ram_used"], b["ram_used"])
 	}
 	u := rcMachine(hwInfo{CPU: "Ryzen", CPUPct: -1, GPU: "GPU", GPUPct: -1})
-	for _, k := range []string{"cpu_load", "gpu_load", "ram_used", "gpu_mem_used"} {
+	for _, k := range []string{"cpu_load", "gpu_load", "ram_used", "gpu_mem_used", "host", "gpus"} {
 		if _, ok := u[k]; ok {
 			t.Fatalf("%s sent while unknown: %v", k, u)
 		}
+	}
+}
+
+// Every GPU nvidia-smi lists is in the machine part, one row each, with
+// the computer's name (design spec 5g: one row per GPU, "MATRIX · Windows
+// 11"); the first is still the header's GPU.
+func TestMachineStateHasEveryGPUAndTheHost(t *testing.T) {
+	gpus := parseGPUs("NVIDIA GeForce RTX 5090, 19456, 32607, 72\nNVIDIA GeForce RTX 5060 Ti, 3072, 16311, [N/A]\n")
+	if len(gpus) != 2 || gpus[0].Name != "RTX 5090" || gpus[1].Name != "RTX 5060 Ti" || gpus[0].Pct != 72 || gpus[1].Pct != -1 || gpus[1].MemTotal != 16311<<20 {
+		t.Fatalf("gpus = %+v", gpus)
+	}
+	mc := rcMachine(hwInfo{Host: "MATRIX", OS: "Windows 11", CPU: "Ryzen", CPUPct: -1, GPU: gpus[0].Name, GPUPct: gpus[0].Pct, GPUs: gpus})
+	rows, _ := mc["gpus"].([]any)
+	if mc["host"] != "MATRIX" || len(rows) != 2 || mc["gpu"] != "RTX 5090" {
+		t.Fatalf("machine = %v", mc)
+	}
+	if second := rows[1].(map[string]any); second["name"] != "RTX 5060 Ti" || second["mem_total"] != uint64(16311<<20) {
+		t.Fatalf("the second GPU = %v", second)
+	} else if _, ok := second["load"]; ok {
+		t.Fatalf("an unknown load sent: %v", second)
 	}
 }
 

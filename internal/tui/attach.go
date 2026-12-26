@@ -25,7 +25,7 @@ import (
 
 type fileEntry struct {
 	rel, lower, base string
-	mod              int64
+	mod, size        int64
 }
 
 // maxIndexFiles is the most files the @ list looks through.
@@ -54,11 +54,11 @@ func listProjectFiles(root string, limit int) []fileEntry {
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
-		var mod int64
+		var mod, size int64
 		if fi, err := d.Info(); err == nil {
-			mod = fi.ModTime().UnixNano()
+			mod, size = fi.ModTime().UnixNano(), fi.Size()
 		}
-		out = append(out, fileEntry{rel: rel, lower: strings.ToLower(rel), base: strings.ToLower(filepath.Base(rel)), mod: mod})
+		out = append(out, fileEntry{rel: rel, lower: strings.ToLower(rel), base: strings.ToLower(filepath.Base(rel)), mod: mod, size: size})
 		if len(out) >= limit {
 			return stop
 		}
@@ -77,16 +77,25 @@ func listProjectFiles(root string, limit int) []fileEntry {
 // first, then paths containing it, then paths holding its letters in order;
 // newest first within each group.
 func matchFiles(files []fileEntry, q string, limit int) []string {
+	var out []string
+	for _, f := range matchEntries(files, q, limit) {
+		out = append(out, f.rel)
+	}
+	return out
+}
+
+// matchEntries is matchFiles with each file's entry (its size too).
+func matchEntries(files []fileEntry, q string, limit int) []fileEntry {
 	q = strings.ToLower(strings.TrimSpace(q))
-	var tiers [3][]string
+	var tiers [3][]fileEntry
 	for _, f := range files {
 		switch {
 		case q == "" || strings.Contains(f.base, q):
-			tiers[0] = append(tiers[0], f.rel)
+			tiers[0] = append(tiers[0], f)
 		case strings.Contains(f.lower, q):
-			tiers[1] = append(tiers[1], f.rel)
+			tiers[1] = append(tiers[1], f)
 		case subsequence(f.lower, q):
-			tiers[2] = append(tiers[2], f.rel)
+			tiers[2] = append(tiers[2], f)
 		default:
 			continue
 		}
@@ -94,13 +103,13 @@ func matchFiles(files []fileEntry, q string, limit int) []string {
 			break
 		}
 	}
-	var out []string
+	var out []fileEntry
 	for _, t := range tiers {
-		for _, p := range t {
+		for _, f := range t {
 			if len(out) == limit {
 				return out
 			}
-			out = append(out, p)
+			out = append(out, f)
 		}
 	}
 	return out

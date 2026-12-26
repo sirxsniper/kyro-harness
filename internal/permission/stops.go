@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sirxsniper/kyro-harness/internal/product"
+
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -981,7 +983,16 @@ func procList(ps []Proc) string {
 }
 
 // stopAsk is the question for a stop of processes Kyro did not start.
+// Kyro Desktop's card says why it asks on the line above it ("stops a
+// program Kyro did not start"), so its line names what would stop.
 func stopAsk(ps []Proc) string {
+	if !product.Terminal() {
+		who := "which another program started"
+		if len(ps) > 1 {
+			who = "which other programs started"
+		}
+		return fmt.Sprintf("It would stop: %s, %s.", strings.ReplaceAll(procList(ps), "(PID ", "(pid "), who)
+	}
 	if len(ps) == 1 {
 		return fmt.Sprintf("Stop %s, which Kyro did not start? It belongs to another program.", procList(ps))
 	}

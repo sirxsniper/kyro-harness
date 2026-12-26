@@ -3,8 +3,16 @@ import type { Item } from "../../lib/contract";
 import { layout } from "./blocks";
 import { parseDiff, wordMarks } from "./diff";
 import { renderMarkdown, stableEnd } from "./markdown";
-import { commandLines, linesOf, messageParts, pasteTokens, splitThink, withoutAttached } from "./text";
+import { commandLines, guideText, linesOf, messageParts, pasteTokens, splitThink, withoutAttached } from "./text";
 import { thoughtShows } from "./thinking";
+
+describe("guidance", () => {
+  it("says guidance first, as the terminal does", () => {
+    expect(guideText("unfinished task list items")).toBe("guidance · unfinished task list items");
+    expect(guideText("guidance · keep the tests")).toBe("guidance · keep the tests");
+    expect(guideText(undefined)).toBe("guidance");
+  });
+});
 
 const it_ = (id: string, kind: string, fields: Record<string, unknown> = {}, parent?: string) => ({ id, kind, fields, parent }) as unknown as Item;
 
@@ -99,6 +107,18 @@ describe("layout", () => {
     expect(turns.map((t) => t.key)).toEqual(["u1", "u3"]);
     expect(turns[0].blocks.map((b) => b.type)).toEqual(["user"]);
     expect(turns[1].blocks.map((b) => b.type)).toEqual(["user", "line"]);
+  });
+
+  it("has no footer for a turn stopped before it changed or checked anything; one that changed a file keeps it", () => {
+    const quiet = layout([
+      it_("u1", "user_message", { text: "go" }),
+      it_("a1", "assistant_message", { text: "Slowly", done: true }),
+      it_("e1", "turn_end", { outcome: "stopped", tool_calls: 2, checks: "none" }),
+      it_("n1", "notice", { text: "Stopped. Tell Kyro what to do differently.", level: "warn", tag: "stopped" }),
+    ]);
+    expect(quiet[0].blocks.flatMap((b) => b.entries.map((e) => (e.type === "item" ? e.item.id : e.type)))).toEqual(["u1", "a1", "n1"]);
+    const changed = layout([it_("u1", "user_message", { text: "go" }), it_("e1", "turn_end", { outcome: "stopped", tool_calls: 1, checks: "none", changed: [{ path: "a.txt", added: 1, removed: 0 }] })]);
+    expect(changed[0].blocks[1].entries[0]).toMatchObject({ item: { id: "e1" } });
   });
 
   it("leaves out an answered box another area drew", () => {
@@ -205,6 +225,14 @@ describe("your message", () => {
       { t: "x", code: true },
     ]);
     expect(pasteTokens("[pasted text 1 · 1 line · 12 B]\n[pasted text 2 · 3,000 lines · 260 KB]")).toBe(2);
+    // an @mention at a word's start is the box's file chip; an address is no mention
+    expect(messageParts('fix @src/a.ts and @"my notes.md" for me@example.com')).toEqual([
+      { t: "fix " },
+      { t: "@src/a.ts", at: true },
+      { t: " and " },
+      { t: '@"my notes.md"', at: true },
+      { t: " for me@example.com" },
+    ]);
   });
 
   it("leaves out the @path the engine added for a file the window handed over, keeping the user's words", () => {

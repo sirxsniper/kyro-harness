@@ -605,6 +605,7 @@ func (m *model) rcOnTick() tea.Cmd {
 	if !m.rcOn() {
 		return nil
 	}
+	m.deskToldRead() // a message Kyro read leaves the window's queue strip for its conversation
 	m.rcState(false)
 	m.rcWorkflow(false) // a stop from the screen, a new goal, a rewind
 	m.rcJobTails()
@@ -666,11 +667,20 @@ func (m *model) rcComplete(c remote.Command) remote.Ack {
 		files := m.rc.files.files
 		stale := time.Since(m.rc.files.at) > 20*time.Second
 		m.rc.files.mu.Unlock()
-		if stale && m.bridge != nil {
-			m.bridge.send(funcMsg(func(m *model) tea.Cmd { m.rcIndexFiles(); return nil }))
+		if stale && m.o.Root != "" {
+			// Read the folder again now, so a file written since (by a turn,
+			// or by hand) is in this very list.
+			files = listProjectFiles(m.o.Root, maxIndexFiles)
+			m.rc.files.mu.Lock()
+			m.rc.files.files, m.rc.files.at = files, time.Now()
+			m.rc.files.mu.Unlock()
 		}
-		for _, f := range matchFiles(files, c.Query, 50) {
-			out = append(out, remote.Completion{Value: f, Label: filepath.Base(f), Detail: f})
+		for _, f := range matchEntries(files, c.Query, 50) {
+			detail := f.rel
+			if m.desk != nil {
+				detail = deskFileDetail(f.rel, f.size) // Kyro Desktop's rows: the size, or "image"
+			}
+			out = append(out, remote.Completion{Value: f.rel, Label: filepath.Base(f.rel), Detail: detail})
 		}
 	case "history":
 		m.rc.histMu.Lock()

@@ -7,7 +7,7 @@
   import { Button, Icon } from "../../lib/ui";
   import type { BlobRef, Item } from "../../lib/contract";
   import { getApp } from "../shell/app.svelte";
-  import { messageParts as parts, pasteTokens, withoutAttached } from "./text";
+  import { messageParts as parts, pasteTokens, withoutAttached, type MessagePart } from "./text";
 
   let {
     item,
@@ -82,7 +82,7 @@
   });
 </script>
 
-{#snippet piece(p: { t: string; code?: boolean; secret?: boolean; paste?: boolean })}{#if p.code}<code>{p.t}</code>{:else if p.secret}<code class="secret">{p.t}</code>{:else if p.paste}<span class="paste"><Icon name="text" size={12} />{p.t}</span>{:else}{p.t}{/if}{/snippet}
+{#snippet piece(p: MessagePart)}{#if p.code}<code>{p.t}</code>{:else if p.secret}<code class="secret">{p.t}</code>{:else if p.paste}<span class="paste"><Icon name="text" size={12} />{p.t}</span>{:else if p.at && !(f.shell || f.private)}<code class="at">{p.t}</code>{:else}{p.t}{/if}{/snippet}
 
 <div class={["user", { out: takenOut }]} data-kind="user_message">
   {#if text || !(f.attachments?.length || f.pastes?.length)}
@@ -173,6 +173,10 @@
   }
   .out .bubble {
     opacity: 0.55;
+  }
+  /* a file mention, the chip-styled token the box drew */
+  .at {
+    box-shadow: 0 0 0 1px var(--code-line);
   }
   .more {
     display: block;

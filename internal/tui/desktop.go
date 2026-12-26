@@ -48,10 +48,11 @@ type deskState struct {
 	quit  bool // the window asked the session to end
 	// pics are the pictures the session took (desktop_state.go); unseen:
 	// a turn ended while the window did not show the session; tip is the
-	// tip shown now.
+	// tip shown now, picked for the conversation tipLog (deskTip).
 	pics   []deskPic
 	unseen bool
 	tip    string
+	tipLog string
 	// back is a message handed back to the window's message box (a rewind,
 	// a fork from before it), numbered so the same words handed back again
 	// are taken again.

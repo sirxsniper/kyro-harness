@@ -145,8 +145,8 @@ export interface UpdateInfo {
 }
 
 /** The window's key bindings before any change (desktop/internal/api/app.go
- * DefaultKeys): the design spec's table. "Ctrl+O" is both the tool output
- * (a tool row has the focus) and open a folder (elsewhere). */
+ * DefaultKeys): the design spec's table. Ctrl+O is the tool output (as in
+ * the terminal), Ctrl+Shift+O opens a folder. */
 export const DefaultKeys: Record<string, string> = {
   send: "Enter",
   newline: "Shift+Enter",
@@ -160,7 +160,7 @@ export const DefaultKeys: Record<string, string> = {
   commands: "Ctrl+Shift+P",
   newSession: "Ctrl+N",
   newWindow: "Ctrl+Shift+N",
-  openFolder: "Ctrl+O",
+  openFolder: "Ctrl+Shift+O",
   toolOutput: "Ctrl+O",
   settings: "Ctrl+,",
   options: "Ctrl+.",
