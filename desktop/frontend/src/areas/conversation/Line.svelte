@@ -63,6 +63,26 @@
     return (/^[A-Z][^\n│┌└├]*[.!?]$/.test(t.trim()) || /^· [^\n]+$/.test(t.trim())) && !/^\s/.test(t) ? t.trim() : "";
   });
 
+  // The compacted divider says it in one line, "Conversation compacted ·
+  // 6.7k → 7.6k tokens" (design spec 7); the engine's whole sentence ("At
+  // 6.7k of 131.1k context: 3 earlier turns summarised into 62 tokens; the
+  // last 7.5k tokens kept word for word.") goes in the summary's card.
+  const kTok = (s: string) => {
+    const m = /^([\d.]+)([kM]?)$/.exec(s);
+    return m ? Number(m[1]) * (m[2] === "M" ? 1e6 : m[2] === "k" ? 1e3 : 1) : NaN;
+  };
+  const compactFigures = $derived.by(() => {
+    if (item.kind !== "compacted") return "";
+    const t = String(f.figures ?? "");
+    const at = /^At ([\d.]+[kM]?) of /.exec(t);
+    const into = / summarised into ([\d.]+[kM]?) tokens/.exec(t);
+    const kept = /the last ([\d.]+[kM]?) tokens kept/.exec(t);
+    if (!at || !into) return "";
+    const before = kTok(at[1]);
+    const after = kTok(into[1]) + (kept ? kTok(kept[1]) : 0);
+    return isFinite(before) && isFinite(after) ? `${tokens(before)} → ${tokens(after)} tokens` : "";
+  });
+
   async function showAll() {
     full = await whole(f.text as never);
   }
@@ -78,13 +98,20 @@
   <div class="quiet" data-kind="workflow_phase">{String(f.text ?? "")}</div>
 {:else if item.kind === "compacted"}
   <div class="compacted" data-kind="compacted">
-    <div class="divider"><span class="rule"></span><span><Icon name="thinking" size={12} /> {String(f.title ?? "Conversation compacted")}{f.figures ? " · " + String(f.figures) : ""}</span><span class="rule"></span></div>
+    <div class="divider" title={f.figures ? String(f.figures) : undefined}>
+      <span class="rule"></span><span class="what"><Icon name="thinking" size={12} /><span class="cut">{String(f.title ?? "Conversation compacted")}{compactFigures ? " · " + compactFigures : ""}</span></span><span class="rule"></span>
+    </div>
     <div class="card">
       <button type="button" class="sum" aria-expanded={open} onclick={() => (open = !open)}>
         <Icon name={open ? "chevron-down" : "chevron-right"} size={14} /><b>Summary</b>
       </button>
       {#if f.request}<div class="req">Working on: {String(f.request)}</div>{/if}
-      {#if open}<div class="kd-unfold"><Markdown text={shown(f.summary as string)} /></div>{/if}
+      {#if open}
+        <div class="kd-unfold">
+          {#if f.figures}<div class="figs">{String(f.figures)}</div>{/if}
+          <Markdown text={shown(f.summary as string)} />
+        </div>
+      {/if}
     </div>
     <div class="quiet center">Kyro goes on from this summary</div>
   </div>
@@ -170,6 +197,7 @@
   }
   .rule {
     flex: 1;
+    min-width: 24px;
     height: 1px;
     background: var(--line-soft);
   }
@@ -177,6 +205,21 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
+  }
+  /* one line between its rules, however narrow the column */
+  .divider .what {
+    flex: 0 1 auto;
+  }
+  .cut {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .figs {
+    font: 400 12.5px/18px var(--font);
+    color: var(--text-3);
+    margin-bottom: 6px;
   }
   .quiet {
     font: 400 12.5px/18px var(--font);
