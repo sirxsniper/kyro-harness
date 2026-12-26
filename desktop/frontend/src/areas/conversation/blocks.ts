@@ -103,6 +103,12 @@ export function layout(items: Item[], elsewhere: (id: string) => boolean = () =>
     if (it.kind === "welcome" && started) continue;
     // the open prompt docks over the composer; answered ones stay as a line
     if (promptKinds.has(it.kind) && !(it.fields as { resolved?: unknown }).resolved) continue;
+    // a picker the user opened and closed (a /rewind, /fork or /memory list
+    // left with Esc) changed nothing: no "· Skipped" line for it
+    if (it.kind === "picker") {
+      const r = (it.fields as { resolved?: { dismissed?: boolean; by?: string } }).resolved;
+      if (r?.dismissed || r?.by === "cancelled") continue;
+    }
     // a box Settings, the first run or a dialog drew and answered itself,
     // and what the engine said back to a change made in Settings (shown
     // beside its control there)

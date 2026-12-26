@@ -67,6 +67,11 @@ describe("layout", () => {
     expect(layout(items, (id) => id === "p1")[0].blocks).toHaveLength(1);
   });
 
+  it("leaves no line for a picker closed without a choice", () => {
+    const turns = layout([it_("u1", "user_message", { text: "x" }), it_("p1", "picker", { title: "Rewind", resolved: { by: "terminal", dismissed: true } })]);
+    expect(turns[0].blocks).toHaveLength(1);
+  });
+
   it("keeps an answered prompt as a line", () => {
     const turns = layout([it_("u1", "user_message", { text: "x" }), it_("p1", "question", { text: "?", resolved: { by: "terminal" } })]);
     expect(turns[0].blocks[1].type).toBe("line");
