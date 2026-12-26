@@ -8,9 +8,11 @@ package ui
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -190,6 +192,26 @@ func (d *Desktop) Window(ctx context.Context, action string) (api.WindowInfo, er
 	w := d.callerWindow(ctx)
 	if w == nil {
 		return api.WindowInfo{}, errors.New("no window")
+	}
+	// "work:<session>": the work view of a running session in a window of its
+	// own (design spec 8a, "Open in its own window").
+	if id, ok := strings.CutPrefix(action, "work:"); ok {
+		d.mu.Lock()
+		_, running := d.sessions[id]
+		d.mu.Unlock()
+		if !running {
+			return d.windowInfo(w), errors.New("no session " + id + " to show")
+		}
+		if d.newWindow == nil {
+			return d.windowInfo(w), errors.New("no other window can be opened")
+		}
+		nw := d.newWindow()
+		nw.SetURL("/?" + url.Values{"view": {"work"}, "session": {id}}.Encode())
+		d.mu.Lock()
+		d.wins = append(d.wins, nw)
+		d.mu.Unlock()
+		d.watchWindow(nw)
+		return d.windowInfo(nw), nil
 	}
 	switch action {
 	case "minimise":

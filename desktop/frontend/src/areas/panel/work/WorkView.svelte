@@ -16,7 +16,7 @@
   import Wordmark from "../../../lib/ui/Wordmark.svelte";
   import { runCommand } from "../lib/commands";
   import { ago, duration, phaseName, plural, stepDuration } from "../lib/format";
-  import { navigate, Toasts } from "../lib/host.svelte";
+  import { getBackend, navigate, Toasts } from "../lib/host.svelte";
   import { useHidden, useNow } from "../lib/live.svelte";
   import { jobAddress, jobName, jobState, readWork, workflowPosition, workMoves, type AgentView, type JobView } from "../lib/work";
   import type { Session } from "../../../lib/session/store.svelte";
@@ -171,6 +171,17 @@
     void runCommand(session, "jobs", "stop all", toasts);
   }
 
+  // The work view in a window of its own (spec 8a); a window opened so has
+  // no such button again.
+  const ownWindow = typeof location !== "undefined" && new URLSearchParams(location.search).get("view") === "work";
+  async function popOut() {
+    try {
+      await (await getBackend()).window(`work:${session.id}`);
+    } catch (e) {
+      toasts.show({ title: "Could not open another window", body: String(e), level: "error" });
+    }
+  }
+
   const sections = $derived([...new Set(rows.map((r) => r.section))]);
 
   // The view takes the keys when it opens: the chosen item has the focus.
@@ -211,6 +222,9 @@
       {:else}
         <button type="button" class="kdp-btn danger" onclick={() => (stopAllArmed = true)}><Icon name="stop" size={14} />Stop all</button>
       {/if}
+    {/if}
+    {#if !ownWindow}
+      <button type="button" class="kdp-btn ghost" onclick={popOut}><Icon name="window" size={16} />Open in its own window</button>
     {/if}
   </header>
 

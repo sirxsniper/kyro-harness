@@ -173,7 +173,13 @@ export class App {
     for (const info of boot.sessions ?? []) {
       if (!this.sessions.get(info.id)) this.sessions.list.push(new Session(this.backend, info));
     }
-    if (boot.open?.session) this.show(boot.open.session);
+    // A window opened on a session's work ("Open in its own window": ?view=work&session=s2).
+    const route = new URLSearchParams(location.search);
+    const routed = route.get("view") === "work" ? route.get("session") : null;
+    if (routed && this.sessions.get(routed)) {
+      this.show(routed);
+      this.openView("work");
+    } else if (boot.open?.session) this.show(boot.open.session);
     else if (boot.open?.folder) void this.openFolder(boot.open.folder);
     else if (this.sessions.list.length) this.show(this.sessions.list[0].id);
   }
