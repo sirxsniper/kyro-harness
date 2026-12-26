@@ -45,6 +45,8 @@
     return { text: /\d+\s*ms$/.test(last) ? "answers · " + last : last || (p.level === "ok" ? "answers" : "no answer"), level: p.level };
   }
   let exa = $state("");
+  /** The server whose removal waits for a yes (its key goes with it). */
+  let confirm = $state("");
 
   $effect(() => {
     if (visible && engine.usable && !engine.lists.servers) engine.list("servers");
@@ -87,7 +89,7 @@
   function serverMenu(s: Server): MenuItem[] {
     const common: MenuItem[] = [
       { label: "Change the address", icon: "pen", sep: true, onselect: () => serverAct(s, "Change the address") },
-      { label: "Remove this server…", icon: "trash", danger: true, sep: true, onselect: () => serverAct(s, "Remove this server") },
+      { label: "Remove this server…", icon: "trash", danger: true, sep: true, onselect: () => (confirm = s.name) },
     ];
     if (s.kyro)
       return [
@@ -153,14 +155,29 @@
                 {s.account || "no key"}
               </span>
             </div>
-            <div class="item-acts">
-              <button
-                type="button"
-                class="btn small"
-                disabled={engine.busy !== ""}
-                onclick={() => serverAct(s, "Test the connection")}>Test</button>
-              <Menu label="More for {s.name}" items={serverMenu(s)} />
-            </div>
+            {#if confirm === s.name}
+              <div class="item-acts kd-unfold" role="group" aria-label="Remove {s.name}?">
+                <span class="ask">Remove {s.name} and its key?</span>
+                <button
+                  type="button"
+                  class="btn danger-solid small"
+                  disabled={engine.busy !== ""}
+                  onclick={() => {
+                    confirm = "";
+                    serverAct(s, "Remove this server");
+                  }}>Remove it</button>
+                <button type="button" class="btn small" onclick={() => (confirm = "")}>Keep it</button>
+              </div>
+            {:else}
+              <div class="item-acts">
+                <button
+                  type="button"
+                  class="btn small"
+                  disabled={engine.busy !== ""}
+                  onclick={() => serverAct(s, "Test the connection")}>Test</button>
+                <Menu label="More for {s.name}" items={serverMenu(s)} />
+              </div>
+            {/if}
           </div>
         {:else}
           <div class="empty-line">{engine.lists.servers.error ?? "No server yet. Add one to start."}</div>
@@ -309,6 +326,11 @@
 {/if}
 
 <style>
+  .ask {
+    font: 500 12.5px/1 var(--k-font);
+    color: var(--k-text2);
+    margin-right: 4px;
+  }
   .acct {
     flex: 1 1 160px;
     min-width: 0;
