@@ -198,6 +198,9 @@
     /* the scrollbar's room is kept on both sides: the column stays centred
        on the composer's line and never shifts when the bar comes */
     scrollbar-gutter: stable both-edges;
+    /* the welcome of an empty session fits the height left to it (a tall
+       card docked over the composer): Line.svelte asks this container */
+    container: conv / size;
     /* opaque (the window's own colour): the browser then scrolls it as a
        layer of its own, keeping LCD text, instead of painting the whole
        view again each time a streamed line moves it */

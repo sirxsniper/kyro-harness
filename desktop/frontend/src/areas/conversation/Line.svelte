@@ -183,7 +183,7 @@
 {:else if item.kind === "welcome"}
   {const st = $derived(session.status)}
   <div class="welcome" data-kind="welcome">
-    <Tile size={48} />
+    <span class="wtile"><Tile size={48} /></span>
     <h2>Ready when you are</h2>
     <p>Ask about this project, or ask for a change.</p>
     <div class="tips">
@@ -395,5 +395,26 @@
   .meta {
     font-size: 12px;
     color: var(--text-3);
+  }
+  .wtile {
+    display: inline-flex;
+  }
+  /* Little height left (a tall card docked over the composer, as the bench
+     picker is): the welcome gives up its room, then its tips, then its
+     tile, never its top under the session header. */
+  @container conv (max-height: 400px) {
+    .welcome {
+      padding: 16px 0;
+    }
+  }
+  @container conv (max-height: 320px) {
+    .tips {
+      display: none;
+    }
+  }
+  @container conv (max-height: 220px) {
+    .wtile {
+      display: none;
+    }
   }
 </style>
