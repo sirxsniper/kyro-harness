@@ -46,6 +46,9 @@ type Desktop struct {
 	open     api.OpenEvent // what to show at boot (a folder from the command line)
 	quitting bool
 	shown    bool // a window of the app can be seen (windowsShown)
+	// onScreen is the session the user looked at last: the window shows
+	// it, also while it is in the background (the title names it).
+	onScreen string
 
 	sys sysState // notifications, title, taskbar, tray (system.go, title.go)
 	// toolHook answers the engine's requests in tests (nil: the core's

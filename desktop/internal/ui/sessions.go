@@ -592,6 +592,9 @@ func (d *Desktop) Focus(id string, focused bool) error {
 	d.mu.Lock()
 	s.focused = focused
 	s.seen = time.Now()
+	if focused {
+		d.onScreen = id
+	}
 	shown := d.shown
 	d.mu.Unlock()
 	d.retitle()

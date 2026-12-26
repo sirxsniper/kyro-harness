@@ -12,7 +12,10 @@ import (
 // The window's title and taskbar button follow the sessions (design spec
 // 1): "Needs you · <session> — Kyro Desktop" while a session waits for an
 // answer, "Working · <session> — Kyro Desktop" while one works (the one
-// looked at first), else the session looked at, else the app's name.
+// looked at first), "Done · <session> — Kyro Desktop" for a turn that
+// ended unseen, else the session on screen (also while the window is in
+// the background: the taskbar and Alt Tab show the title then), else the
+// app's name.
 
 const (
 	taskbarNone = iota
@@ -58,16 +61,26 @@ func titleFor(list []titleSession) (string, int) {
 		}
 		return w + " · " + name(s) + " — " + app, taskbarWorking
 	}
-	if s, ok := pick(func(s titleSession) bool { return s.focused }); ok {
+	if s, ok := pick(func(s titleSession) bool { return s.desk == "done" }); ok {
+		return "Done · " + name(s) + " — " + app, taskbarNone
+	}
+	if s, ok := pick(func(s titleSession) bool { return s.focused || s.onScreen }); ok {
 		return name(s) + " — " + app, taskbarNone
+	}
+	// nothing looked at yet (the window has not had the focus): the newest
+	// session, the one the window opens on
+	if len(list) > 0 {
+		return name(list[len(list)-1]) + " — " + app, taskbarNone
 	}
 	return app, taskbarNone
 }
 
-// titleSession is what the title needs of a session.
+// titleSession is what the title needs of a session: focused while the
+// user looks at it, onScreen when it was the last one looked at (the
+// window shows it, focused or not).
 type titleSession struct {
 	title, folder, state, desk, phase string
-	focused                           bool
+	focused, onScreen                 bool
 }
 
 // retitle sets the window's title and taskbar button.
@@ -79,7 +92,7 @@ func (d *Desktop) retitle() {
 		if s == nil || s.info.State == "ended" {
 			continue
 		}
-		list = append(list, titleSession{title: s.title, folder: baseName(s.info.Folder), state: s.state, desk: s.desk.State, phase: s.desk.Phase, focused: s.focused})
+		list = append(list, titleSession{title: s.title, folder: baseName(s.info.Folder), state: s.state, desk: s.desk.State, phase: s.desk.Phase, focused: s.focused, onScreen: sid(i) == d.onScreen})
 	}
 	w := d.win
 	d.mu.Unlock()

@@ -256,6 +256,11 @@ func TestTitle(t *testing.T) {
 			"Working · Reviewing · B — Kyro Desktop", taskbarWorking},
 		{[]titleSession{{title: "A", state: "working", focused: true}, {title: "B", state: "waiting"}}, "Needs you · B — Kyro Desktop", taskbarNeedsYou},
 		{[]titleSession{{folder: "kyro-console", state: "working"}}, "Working · kyro-console — Kyro Desktop", taskbarWorking},
+		// the window in the background still names the session it shows; a turn that ended unseen says Done
+		{[]titleSession{{title: "A", state: "idle"}, {title: "B", state: "idle", onScreen: true}}, "B — Kyro Desktop", taskbarNone},
+		{[]titleSession{{title: "A", state: "idle", onScreen: true}, {title: "B", state: "idle", desk: "done"}}, "Done · B — Kyro Desktop", taskbarNone},
+		// nothing looked at yet: the newest session
+		{[]titleSession{{title: "A", state: "idle"}, {title: "B", state: "idle"}}, "B — Kyro Desktop", taskbarNone},
 	}
 	for _, c := range cases {
 		got, bar := titleFor(c.list)
