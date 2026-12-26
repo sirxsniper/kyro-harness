@@ -100,7 +100,7 @@
       label="Updates"
       desc={u?.state === "off"
         ? "Off in this build: a development, isolated or portable Kyro Desktop does not update itself."
-        : "Checked a minute after start and every 6 hours. Installing ends every session as /exit does, then Kyro Desktop starts again."}>
+        : "Checked a minute after start and every 2 hours. Installing ends every session as /exit does, then Kyro Desktop starts again."}>
       <button type="button" class="btn small" disabled={checking || u?.state === "off" || u?.state === "downloading"} onclick={check}>
         <Icon name={checking ? "spinner" : "refresh"} spin={checking} size={14} />Check now
       </button>

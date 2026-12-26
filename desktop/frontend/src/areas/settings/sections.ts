@@ -152,6 +152,7 @@ export const searchIndex: { label: string; section: string; words: string }[] = 
   ["Motion", "appearance", "motion animation reduced"],
   ["Text size", "appearance", "font size text"],
   ["Density", "appearance", "density compact comfortable"],
+  ["Status bar command", "appearance", "status line bar command shell right"],
   ["Alerts", "alerts", "alerts notifications sound bell"],
   ["Notifications", "alerts", "notifications windows background"],
   ["Keyboard shortcuts", "keyboard", "keys shortcuts keybindings"],

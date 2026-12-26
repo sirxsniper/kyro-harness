@@ -1,14 +1,25 @@
 <script lang="ts">
   // Appearance (SettingsAppearance board): the window's own look, kept in
   // its prefs: the palette (Kyro, Mono, Ember), light or dark, motion, text
-  // size and density. Changes show at once.
+  // size and density. Changes show at once. The status bar command is the
+  // engine's (its Status line row): its first line shows at the status
+  // bar's right.
   import type { Palette } from "../../../lib/contract";
   import { settings } from "../ctx.svelte";
   import Icon from "../ui/Icon.svelte";
   import Row from "../ui/Row.svelte";
   import Segmented from "../ui/Segmented.svelte";
 
-  const { prefs } = settings();
+  const { prefs, engine } = settings();
+  let statusCmd = $state("");
+  const statusNow = $derived(engine.value("statusline"));
+  const statusOn = $derived(!!statusNow && statusNow !== "off");
+
+  function setStatus(command: string) {
+    void engine.change("statusline", [{ text: command }]).then((r) => {
+      if (r.ok) statusCmd = "";
+    });
+  }
 
   // Each palette's dark roles (the board's swatches): rail, body, panel,
   // accent, selected, track, user, then the five swatches.
@@ -141,10 +152,40 @@
         value={prefs.p.density}
         onchange={(v) => prefs.set({ density: v })} />
     </Row>
+    {#if engine.usable}
+      <Row
+        label="Status bar command"
+        labelFor="kds-status-cmd"
+        desc="Runs every 10 s in the project, stopped after 2 s; its first line shows at the right of the status bar. Only from your own settings, only in trusted folders."
+        said={engine.said.statusline}>
+        <form
+          class="cmdform"
+          onsubmit={(e) => {
+            e.preventDefault();
+            if (statusCmd.trim()) setStatus(statusCmd.trim());
+          }}>
+          <input id="kds-status-cmd" class="input mono" placeholder={statusOn ? statusNow : "off"} bind:value={statusCmd} spellcheck="false" autocomplete="off" />
+          {#if statusCmd.trim() || !statusOn}
+            <button type="submit" class="btn small" disabled={!statusCmd.trim() || engine.busy !== ""}>Save</button>
+          {:else}
+            <button type="button" class="btn small" disabled={engine.busy !== ""} onclick={() => setStatus("")}>Turn off</button>
+          {/if}
+        </form>
+      </Row>
+    {/if}
   </div>
 </div>
 
 <style>
+  .cmdform {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .cmdform .input {
+    width: 240px;
+  }
   .themes {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
