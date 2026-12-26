@@ -88,7 +88,8 @@ test("MCP servers: one added from the form, its tools, off and on, checked, remo
   // Check all servers: it answers with its tool.
   await sec.getByRole("button", { name: "Check all servers" }).click();
   const checks = sec.getByRole("region", { name: "Server checks" });
-  await expect(checks).toContainText(/kd-echo\s*answers · 1 tools/, { timeout: 30_000 });
+  // one tool, said in the singular
+  await expect(checks).toContainText(/kd-echo\s*answers · 1 tool\b/, { timeout: 30_000 });
   await shot(app, "extensions-mcp-checked");
 
   // The model is offered the tool on the next turn.

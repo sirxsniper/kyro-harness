@@ -458,7 +458,7 @@
     <div class="card">
       <p class="intro lead-in">The model sees each skill's name and line, and reads the whole skill only when it needs it. Use now sends your next message with that skill.</p>
       {#each x?.skills ?? [] as s (s.name + s.source)}
-        <div class="line">
+        <div class="line item">
           <Icon name="sparkle" />
           <span class="ln-name mono" title={s.name}>{s.name}</span>
           <span class="ln-desc" title={s.description}>{s.description}</span>
@@ -635,7 +635,7 @@
     </div>
     <div class="card">
       {#each x?.agents ?? [] as a (a.path)}
-        <div class="line">
+        <div class="line item">
           <Icon name="agent" />
           <span class="ln-name" title={a.name}>{a.name}</span>
           <span class="ln-desc" title={a.description}>{a.description}</span>
@@ -660,7 +660,7 @@
     </div>
     <div class="card">
       {#each x?.commands ?? [] as c (c.name + c.source)}
-        <div class="line">
+        <div class="line item">
           <Icon name="command" />
           <span class="ln-name mono" title={"/" + c.name}>/{c.name}</span>
           <span class="ln-desc" title={c.description}>{c.description}</span>
@@ -756,15 +756,16 @@
   .intro.lead-in {
     padding: 12px 16px;
   }
-  .line {
+  .line.item {
     display: flex;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 4px 12px;
     min-height: 44px;
     padding: 6px 12px 6px 16px;
     color: var(--k-light);
   }
-  .line > :global(svg) {
+  .line.item > :global(svg) {
     flex: none;
   }
   .ln-name {
