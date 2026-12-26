@@ -15,6 +15,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/desktop/core"
+	"github.com/sirxsniper/kyro-harness/internal/desktop/tool"
 	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/tui"
 	"github.com/sirxsniper/kyro-harness/internal/version"
@@ -34,6 +35,16 @@ var firstMessage string
 
 func init() {
 	product.Set(product.KyroDesktop)
+	if len(os.Args) > 1 && os.Args[1] == "--desktop-tool" {
+		// One request of the window's outside a session (read saved
+		// conversations, search them, name one, the import from Kyro
+		// Code), answered, and the program ends.
+		code := 0
+		if tool.Serve(os.Stdin, os.Stdout) != nil {
+			code = 1
+		}
+		os.Exit(code)
+	}
 	protoIn, protoOut = os.Stdin, os.Stdout
 	os.Stdout = os.Stderr
 	if null, err := os.Open(os.DevNull); err == nil {

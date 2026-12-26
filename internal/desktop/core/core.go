@@ -44,7 +44,11 @@ func Run(b *tui.Bridge, o tui.Options, opt Options) error {
 		opt.Every = 33 * time.Millisecond
 	}
 	w := &writer{out: opt.Out}
-	w.frame(wire.Out{T: wire.Hello, Proto: wire.Version, Version: opt.Version, PID: os.Getpid(), Root: opt.Root, Home: opt.Home, Blobs: opt.Blobs})
+	hello := wire.Out{T: wire.Hello, Proto: wire.Version, Version: opt.Version, PID: os.Getpid(), Root: opt.Root, Home: opt.Home, Blobs: opt.Blobs}
+	if o.Agent != nil {
+		hello.Conversation = o.Agent.LogPath()
+	}
+	w.frame(hello)
 	ready := make(chan *tui.DesktopLink, 1)
 	d := tui.Desktop{
 		Ready: func(l *tui.DesktopLink) { ready <- l },

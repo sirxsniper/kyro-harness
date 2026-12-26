@@ -26,6 +26,9 @@ const (
 	Alert = "alert"
 	// Bye is the core's last frame: the session ended.
 	Bye = "bye"
+	// Open asks the window for a session in another folder: /worktree
+	// made a worktree to work in (Folder).
+	Open = "open"
 )
 
 // Command types, window to core.
@@ -51,6 +54,8 @@ type Out struct {
 	Root    string `json:"root,omitempty"` // the session's folder
 	Home    string `json:"home,omitempty"` // the app's home folder
 	Blobs   string `json:"blobs,omitempty"`
+	// Conversation is the session's log ("" before it has one).
+	Conversation string `json:"conversation,omitempty"`
 
 	// events: the console protocol's events, in order
 	Events []json.RawMessage `json:"events,omitempty"`
@@ -62,6 +67,9 @@ type Out struct {
 	// bye
 	Why  string `json:"why,omitempty"`
 	Code int    `json:"code,omitempty"`
+
+	// open
+	Folder string `json:"folder,omitempty"`
 }
 
 // In is a command to the core.
