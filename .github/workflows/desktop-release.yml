@@ -1,0 +1,310 @@
+# Kyro Desktop's release downloads, built from the checked-in source on a
+# GitHub-hosted Windows runner the way desktop/scripts/package.ps1 builds
+# them: the window and the session core (build.ps1), then the installer
+# KyroDesktop-Setup-x64.exe and the portable KyroDesktop-x64.exe with
+# checksums.txt. They are kept as the run's artifact; nothing is published
+# (the owner publishes a release by hand, gh release create ... --latest=false).
+#
+# Code signing (SignPath Foundation) is applied for and not active: the
+# files this workflow makes are unsigned. Once the project is approved, set
+# the repository variable SIGNPATH_ENABLED to true and these:
+#   secret   SIGNPATH_API_TOKEN
+#   vars     SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG,
+#            SIGNPATH_SIGNING_POLICY_SLUG,
+#            SIGNPATH_DESKTOP_ARTIFACT_CONFIGURATION_SLUG (empty: the project's default)
+# Then a desktop-v* tag's run signs in two requests, each approved by hand in
+# SignPath: first the window and the core (the installer and the portable
+# app carry them inside, so they are signed before they are packed), then
+# the installer and the portable app; checksums.txt is made again from the
+# signed files. Both requests send a zip of .exe files, all with the product
+# name "Kyro Desktop" and the version of the tag, e.g.
+#   <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+#     <zip-file>
+#       <pe-file path="*.exe" max-matches="unbounded" product-name="Kyro Desktop">
+#         <authenticode-sign/>
+#       </pe-file>
+#     </zip-file>
+#   </artifact-configuration>
+name: desktop-release
+
+on:
+  push:
+    # A release tag builds the release. Path filters do not apply to tags.
+    tags: ["desktop-v*"]
+    # A change to how the release is built is built on its branch too.
+    branches: ["**"]
+    paths:
+      - .github/workflows/desktop-release.yml
+      - desktop/scripts/build.ps1
+      - desktop/scripts/package.ps1
+      - desktop/build/**
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Tag, branch or commit to build (empty: the one this run is on)"
+        required: false
+        default: ""
+      version:
+        description: "Version to stamp (empty: from a desktop-v<version> tag, else 0.1.0-dev)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  # SignPath reads the job's details and downloads the artifact it signs.
+  actions: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}-${{ inputs.ref }}
+  cancel-in-progress: false
+
+env:
+  # The toolchain package.ps1 builds releases with (go.mod names the oldest
+  # that works); the same toolchain makes the same bytes.
+  GO_VERSION: "1.27.5"
+  # The Node the frontend's lockfile was made with (vite needs 20.19+ or 22.12+).
+  NODE_VERSION: "24.15.0"
+  GOTOOLCHAIN: local
+  CGO_ENABLED: "0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    name: Kyro Desktop for Windows x64
+    runs-on: windows-latest
+    # The build takes about 15 minutes; a signed release also waits for two
+    # approvals in SignPath.
+    timeout-minutes: 120
+    steps:
+      - name: Version and source
+        id: meta
+        env:
+          REF_INPUT: ${{ inputs.ref }}
+          VERSION_INPUT: ${{ inputs.version }}
+          SIGNPATH_ENABLED: ${{ vars.SIGNPATH_ENABLED }}
+        run: |
+          ref="${REF_INPUT:-$GITHUB_REF_NAME}"
+          ref="${ref#refs/tags/}"
+          if [ -n "$VERSION_INPUT" ]; then
+            version="${VERSION_INPUT#v}"
+          else
+            case "$ref" in
+              desktop-v*) version="${ref#desktop-v}" ;;
+              *) version="0.1.0-dev" ;;
+            esac
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::not a version: $version"
+            exit 1
+          fi
+          # Only a release tag's own run is signed: the tag pushed, or the
+          # workflow started on the tag with no other ref and no version given.
+          sign=false
+          if [ "$SIGNPATH_ENABLED" = "true" ]; then
+            if [ "$GITHUB_REF_TYPE" = tag ] && [ -z "$REF_INPUT" ] && [ -z "$VERSION_INPUT" ] && [ "$ref" = "desktop-v$version" ]; then
+              sign=true
+            else
+              echo "::notice::Signing is on, but only a desktop-v* tag's own run is signed; this one is not."
+            fi
+          fi
+          {
+            echo "ref=$ref"
+            echo "version=$version"
+            echo "sign=$sign"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building $ref as Kyro Desktop $version (signed: $sign)"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          # A release is built from nothing a cache could have left.
+          cache: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: wails3, the version desktop/go.mod names
+        run: |
+          wails=$(awk '$1 == "github.com/wailsapp/wails/v3" { print $2; exit }' desktop/go.mod)
+          [ -n "$wails" ] || { echo "::error::desktop/go.mod names no wails version"; exit 1; }
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@$wails"
+          echo "$(go env GOPATH)\\bin" >> "$GITHUB_PATH"
+          go version
+          echo "wails3 $wails"
+
+      - name: The frontend's packages, from the lockfile
+        working-directory: desktop/frontend
+        run: |
+          node --version
+          npm ci --no-audit --no-fund
+
+      - name: The window and the session core
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          ./desktop/scripts/build.ps1 -Version $env:VERSION -Out (Join-Path $env:GITHUB_WORKSPACE 'desktop\bin') -Go (Get-Command go).Source -Wails (Get-Command wails3).Source
+
+      # Signing, part 1: the programs the packages carry.
+      - name: Programs to sign
+        id: programs-to-sign
+        if: steps.meta.outputs.sign == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kyro-desktop-programs-${{ steps.meta.outputs.version }}-to-sign
+          path: |
+            desktop/bin/kyro-desktop.exe
+            desktop/bin/kyro-desktop-core.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Sign the programs (SignPath)
+        if: steps.meta.outputs.sign == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_DESKTOP_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.programs-to-sign.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/signed-programs
+
+      - name: The signed programs in place of the built ones
+        if: steps.meta.outputs.sign == 'true'
+        shell: pwsh
+        run: |
+          $signed = Join-Path $env:RUNNER_TEMP 'signed-programs'
+          foreach ($n in 'kyro-desktop.exe', 'kyro-desktop-core.exe') {
+            $f = Join-Path $signed $n
+            $s = Get-AuthenticodeSignature $f
+            if ($s.Status -ne 'Valid') { throw "$n is not signed: $($s.Status) $($s.StatusMessage)" }
+            "{0}: signed by {1}" -f $n, $s.SignerCertificate.Subject
+            Copy-Item -Force $f (Join-Path $env:GITHUB_WORKSPACE "desktop\bin\$n")
+          }
+
+      - name: The installer and the portable app
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          ./desktop/scripts/package.ps1 -Version $env:VERSION -SkipBuild -Out (Join-Path $env:GITHUB_WORKSPACE 'out\desktop') -Go (Get-Command go).Source -Wails (Get-Command wails3).Source
+
+      - name: Product name and version in every program
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $files = @(Get-Item out\desktop\KyroDesktop-Setup-x64.exe, out\desktop\KyroDesktop-x64.exe, desktop\bin\kyro-desktop.exe, desktop\bin\kyro-desktop-core.exe)
+          foreach ($f in $files) {
+            $i = $f.VersionInfo
+            "{0,-28} {1,12:N0} bytes  {2} {3} (file version {4})" -f $f.Name, $f.Length, $i.ProductName, $i.ProductVersion, $i.FileVersion
+            if ($i.ProductName -ne 'Kyro Desktop') { throw "$($f.Name): product name is '$($i.ProductName)'" }
+            if ($i.ProductVersion -ne $env:VERSION) { throw "$($f.Name): product version is '$($i.ProductVersion)', not $env:VERSION" }
+          }
+
+      # Unsigned files (in a signed run, the programs inside them are signed).
+      - name: Downloads (unsigned)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: KyroDesktop-${{ steps.meta.outputs.version }}-unsigned
+          path: out/desktop/
+          if-no-files-found: error
+
+      # Signing, part 2: the installer and the portable app themselves.
+      - name: Downloads to sign
+        id: packages-to-sign
+        if: steps.meta.outputs.sign == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: KyroDesktop-${{ steps.meta.outputs.version }}-to-sign
+          path: |
+            out/desktop/KyroDesktop-Setup-x64.exe
+            out/desktop/KyroDesktop-x64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Sign the downloads (SignPath)
+        if: steps.meta.outputs.sign == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_DESKTOP_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.packages-to-sign.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/signed-downloads
+
+      - name: Checksums of the signed downloads
+        if: steps.meta.outputs.sign == 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'signed-downloads'
+          $files = foreach ($n in 'KyroDesktop-Setup-x64.exe', 'KyroDesktop-x64.exe') {
+            $f = Get-Item (Join-Path $dir $n)
+            $s = Get-AuthenticodeSignature $f.FullName
+            if ($s.Status -ne 'Valid') { throw "$n is not signed: $($s.Status) $($s.StatusMessage)" }
+            if ($f.VersionInfo.ProductName -ne 'Kyro Desktop' -or $f.VersionInfo.ProductVersion -ne $env:VERSION) { throw "$n lost its product name or version" }
+            "{0}: signed by {1}" -f $n, $s.SignerCertificate.Subject
+            $f
+          }
+          # As package.ps1 writes it, which the app's updater reads.
+          $lines = foreach ($f in $files) { "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLower(), $f.Name }
+          Set-Content -Encoding ASCII (Join-Path $dir 'checksums.txt') $lines
+
+      - name: Downloads (signed)
+        if: steps.meta.outputs.sign == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: KyroDesktop-${{ steps.meta.outputs.version }}-signed
+          path: |
+            ${{ runner.temp }}/signed-downloads/KyroDesktop-Setup-x64.exe
+            ${{ runner.temp }}/signed-downloads/KyroDesktop-x64.exe
+            ${{ runner.temp }}/signed-downloads/checksums.txt
+          if-no-files-found: error
+
+      - name: Summary, and the published release's files compared
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ steps.meta.outputs.ref }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          {
+            echo "### Kyro Desktop $VERSION"
+            echo
+            echo "Built from \`$REF\` ($(git rev-parse HEAD)) with $(go version | cut -d' ' -f3), Node $(node --version)."
+            echo
+            echo '| file | bytes | sha256 |'
+            echo '| --- | ---: | --- |'
+            for f in out/desktop/*.exe; do
+              echo "| $(basename "$f") | $(stat -c %s "$f") | \`$(sha256sum "$f" | cut -d' ' -f1)\` |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          # A release tag's published files, if any: the same bytes show the
+          # release is built from this source.
+          case "$REF" in desktop-v*) ;; *) exit 0 ;; esac
+          published=$(gh release download "$REF" -R "$GITHUB_REPOSITORY" -p checksums.txt -O - 2>/dev/null | tr -d '\r') || true
+          [ -n "$published" ] || { echo "No published checksums for $REF."; exit 0; }
+          echo >> "$GITHUB_STEP_SUMMARY"
+          for f in out/desktop/*.exe; do
+            n=$(basename "$f"); h=$(sha256sum "$f" | cut -d' ' -f1)
+            p=$(printf '%s\n' "$published" | awk -v n="$n" '$2 == n || $2 == "*" n { print $1 }')
+            if [ -z "$p" ]; then r="not in the release"; elif [ "$p" = "$h" ]; then r="same bytes as the release"; else r="differs from the release ($p)"; fi
+            echo "$n: $r" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
