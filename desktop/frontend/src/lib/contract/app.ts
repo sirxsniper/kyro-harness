@@ -20,7 +20,7 @@ export interface AppInfo {
   home: string;
   dev: boolean;
   isolated: boolean;
-  /** The app runs from a folder of its own ("portable" beside it). */
+  /** The portable app (its build, or "portable" beside it): it never updates itself. */
   portable: boolean;
 }
 

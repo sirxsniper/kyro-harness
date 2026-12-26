@@ -26,8 +26,9 @@ type AppInfo struct {
 	// Isolated: the home folder came from $KYRO_DESKTOP_HOME (tests,
 	// portable use).
 	Isolated bool `json:"isolated"`
-	// Portable: the app runs from a folder of its own (a "portable" file
-	// beside it); its home is "Kyro Desktop Data" there.
+	// Portable: the portable app (its build, or a "portable" file beside
+	// it), which never updates itself; its home is "Kyro Desktop Data"
+	// beside it, unless Isolated.
 	Portable bool `json:"portable"`
 }
 
