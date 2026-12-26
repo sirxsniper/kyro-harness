@@ -6,6 +6,7 @@
 import type { CommandAckEvent } from "../../lib/contract";
 import { itemOf } from "../../lib/session/reduce";
 import type { Session } from "../../lib/session/store.svelte";
+import { openCodeMap } from "../prompts";
 import type { Cmd } from "./commands";
 import { draftOf, focusBox } from "./draft.svelte";
 import { host, type View } from "./host.svelte";
@@ -67,6 +68,11 @@ function tell(session: Session, ack: CommandAckEvent | undefined): void {
 export async function runCommand(session: Session, cmd: Cmd, args = ""): Promise<CommandAckEvent | undefined> {
   const d = draftOf(session.id);
   d.note = undefined;
+  // /repomap: the code map in its drawer (the prompts area runs it there)
+  if (cmd.name === "repomap") {
+    openCodeMap(session.id, args);
+    return;
+  }
   switch (cmd.how) {
     case "view":
       host.open(cmd.view as View, args);

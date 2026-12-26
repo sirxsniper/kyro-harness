@@ -3,5 +3,7 @@
 // registry (index.ts) already includes this list.
 
 import type { Scenario } from "../core";
+import { panelPickerScenario, panelWorkScenario } from "../../../../areas/panel/dev/fixture";
 
-export const panelScenarios: Scenario[] = [];
+// "work" in a mock session fills it with work; /rewind and /fork open pickers.
+export const panelScenarios: Scenario[] = [panelWorkScenario, panelPickerScenario];

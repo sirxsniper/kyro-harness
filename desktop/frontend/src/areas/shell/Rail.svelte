@@ -6,6 +6,7 @@
   import { Button, Icon, Kbd, Menu, Spinner, Tile, Wordmark, ago, tooltip, type MenuItem } from "../../lib/ui";
   import type { Conversation, Project } from "../../lib/contract";
   import type { Session } from "../../lib/session/store.svelte";
+  import { openBackgroundTask } from "../prompts";
   import { getApp } from "./app.svelte";
   import { toggleSidebar } from "./actions";
   import { mark, sameFolder, working } from "./session";
@@ -161,6 +162,7 @@
   const newItems: MenuItem[] = [
     { label: "New session", icon: "plus", kbd: "Ctrl+N", run: () => app.newSession() },
     { label: "New session in a worktree…", icon: "worktree", run: () => app.backend.openSession({ folder: app.folder, worktree: "auto" }).then((i) => app.show(i.id)) },
+    { label: "Run a task in the background…", icon: "agent", run: () => openBackgroundTask(app.folder) },
     { label: "Open a folder…", icon: "folder", kbd: "Ctrl+O", run: () => app.openFolder() },
     { label: "New window", icon: "window", kbd: "Ctrl+Shift+N", run: () => app.backend.window("new") },
   ];

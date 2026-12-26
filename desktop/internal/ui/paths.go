@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 
 	"github.com/sirxsniper/kyro-harness/internal/product"
 )
@@ -104,10 +105,24 @@ var reservedPorts = map[int]bool{8080: true, 8090: true, 8091: true, 8092: true,
 // BrowserArgs are WebView2's extra arguments: the debugging port, for the
 // E2E tests only.
 func (p Paths) BrowserArgs() []string {
+	args := lightArgs()
 	if p.DebugPort == 0 {
-		return nil
+		return args
 	}
-	return []string{"--remote-debugging-port=" + strconv.Itoa(p.DebugPort), "--remote-allow-origins=http://127.0.0.1:" + strconv.Itoa(p.DebugPort)}
+	return append(args, "--remote-debugging-port="+strconv.Itoa(p.DebugPort), "--remote-allow-origins=http://127.0.0.1:"+strconv.Itoa(p.DebugPort))
+}
+
+// lightArgs keep WebView2 small: the network service inside the browser
+// process (one process fewer, about 12 MB) and text rastered without the
+// GPU's raster cache (the GPU process stays near 100 MB instead of growing
+// to 170 MB and more as a long conversation streams; measured CPU while
+// streaming unchanged). KYRO_DESKTOP_WEBVIEW_ARGS replaces them, for
+// measuring.
+func lightArgs() []string {
+	if v, ok := os.LookupEnv("KYRO_DESKTOP_WEBVIEW_ARGS"); ok {
+		return strings.Fields(v)
+	}
+	return []string{"--enable-features=NetworkServiceInProcess2", "--disable-gpu-rasterization"}
 }
 
 // InstanceID is the single-instance lock's name: one window per home

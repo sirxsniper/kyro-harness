@@ -227,6 +227,16 @@ import offer), `prefs`, `folder` (true = the project, a path, or false),
 - `specs/packages/app-packages.spec.ts` (with `-PackageDir`): the portable
   app and the installed app each run a session; install and uninstall in a
   test root.
+- `specs/tour/app-tour.spec.ts`, the boards' main paths as the user takes
+  them in the real window: the welcome of an empty session, an Ask-mode
+  permission card answered from the window, the turn's proof (one tile a
+  turn), the work, changes and sessions views (the live conversation
+  listed), the palette, the composer's Options, Attach and Context
+  popovers, Settings; a question card, the every-time guard in Bypass (a
+  change to KYRO.md, two answers only, declined), a refusal said once;
+  streaming with a message sent after the turn (shown once) and nothing
+  moving once idle; the first run from welcome to the trusted project.
+  `KD_SHOTS=<folder>` also saves a screenshot of each screen.
 - `specs/smoke/mock-smoke.spec.ts`: the frontend loads on its mock backend
   in Edge without an error.
 - `specs/measure/resources.measure.ts`: the resource probe (below).

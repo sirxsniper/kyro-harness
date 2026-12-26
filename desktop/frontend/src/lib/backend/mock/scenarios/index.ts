@@ -9,6 +9,7 @@ import { composerScenarios } from "./composer";
 import { conversation, gallery, prompts } from "./conversation";
 import { paletteScenarios } from "./palette";
 import { panelScenarios } from "./panel";
+import { promptScenarios } from "../../../../areas/prompts/mock";
 import { settingsScenarios } from "./settings";
 import { shellScenarios } from "./shell";
 
@@ -17,6 +18,7 @@ export function allScenarios(): Scenario[] {
     ...shellScenarios,
     ...composerScenarios,
     ...panelScenarios,
+    ...promptScenarios,
     ...settingsScenarios,
     ...paletteScenarios,
     prompts,

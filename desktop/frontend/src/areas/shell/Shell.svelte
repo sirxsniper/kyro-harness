@@ -8,7 +8,7 @@
   // take the whole body. The other areas' parts are mounted here by name.
   import { Composer, CommandPalette } from "../composer";
   import { ChangesView, PicturesView, RightPanel, SessionsView, WorkView, setPanelHost } from "../panel";
-  import { DialogHost, PromptHost, ToastHost } from "../prompts";
+  import { DialogHost, PromptHost, ToastHost, docksCard } from "../prompts";
   import { Conversation, FindBar, OutputViewer } from "../conversation";
   import { getApp } from "./app.svelte";
   import Divider from "./Divider.svelte";
@@ -44,6 +44,19 @@
   $effect(() => {
     railW = Math.max(232, Math.min(360, app.prefs.sidebarWidth || 264));
     rightW = Math.max(300, Math.min(560, app.prefs.rightWidth || 360));
+  });
+
+  // A card Kyro asks on its own (a permission, a question) docks over the
+  // composer, which the full views (work, changes, sessions, pictures)
+  // hide: a new one brings the conversation back so it is seen. Pickers
+  // come from what the user just did (a view's rewind or fork draws its
+  // own), so they do not.
+  let cardSeen = "";
+  $effect(() => {
+    const p = s?.prompt as { id?: string; kind?: string } | undefined;
+    if (!p?.id || p.id === cardSeen) return;
+    cardSeen = p.id;
+    if (fullView && p.kind !== "picker" && docksCard(s)) app.back();
   });
 
   // Bypass on and a turn running, no card waiting: the composer's frame
