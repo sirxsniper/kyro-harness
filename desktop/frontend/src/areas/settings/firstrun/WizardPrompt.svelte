@@ -370,6 +370,32 @@
     flex-direction: column;
     gap: 8px;
   }
+  /* More rows below (the overlay scrollbar shows only on hover): the list's
+     foot fades into the page until it is scrolled to its end. Driven by the
+     scroll itself, so nothing runs while it rests; a list that fits has no
+     scroll timeline and no fade. */
+  .listbox::after {
+    content: "";
+    position: sticky;
+    bottom: -2px;
+    flex: none;
+    height: 28px;
+    margin-top: -36px;
+    pointer-events: none;
+    background: linear-gradient(transparent, var(--k-bg));
+    opacity: 0;
+    animation: kd-more-below linear both;
+    animation-timeline: scroll(nearest block);
+    animation-range: 85% 100%;
+  }
+  @keyframes kd-more-below {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
   .listbox .flt {
     position: sticky;
     top: 0;
