@@ -100,7 +100,8 @@ export function appEnv(h: Home, extra: Record<string, string> = {}): NodeJS.Proc
   for (const [k, v] of Object.entries(process.env)) {
     if (!drop.has(k.toUpperCase())) env[k] = v;
   }
-  return { ...env, KYRO_DESKTOP_HOME: h.dir, KYRO_HOME: join(h.user, ".kyro"), KYRO_KILL_SCOPE: h.root, ...extra };
+  // KYRO_NO_LOCAL_SCAN: a first start never asks localhost's model ports (8080 among them)
+  return { ...env, KYRO_DESKTOP_HOME: h.dir, KYRO_HOME: join(h.user, ".kyro"), KYRO_KILL_SCOPE: h.root, KYRO_NO_LOCAL_SCAN: "1", ...extra };
 }
 
 /** Makes another project folder in the home's root and trusts it (as the trust question's yes would). */

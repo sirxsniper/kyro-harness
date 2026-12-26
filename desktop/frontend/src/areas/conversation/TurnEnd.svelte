@@ -15,6 +15,8 @@
   const shownFiles = $derived(changed.slice(0, 4));
   const pictures = $derived((session.t.state.desktop?.pictures ?? []).filter((p) => p.turn === f.turn && p.number).sort((a, b) => (a.number ?? 0) - (b.number ?? 0)));
   const jobs = $derived(session.t.items.filter((i) => i.kind === "job" && (i.fields as { state?: string }).state === "running"));
+  // "Stop job 1": the footer names the job as the "Still working" line does
+  const jobName = $derived(/^job \d+/.exec(f.still_working?.[0] ?? "")?.[0] ?? "the job");
   const tps = $derived(f.write_tps ? ` · ${f.write_tps.toFixed(1)} tok/s` : "");
 </script>
 
@@ -27,7 +29,7 @@
     <div class="row"><Icon name="warn" size={16} style="color: var(--warn)" /><span class="b warn">Checks failing</span><span class="dim">· {evidence || "the project's checks did not pass after the last change"}</span></div>
   {:else if f.checks === "unchecked"}
     <div class="row"><Icon name="info" size={16} style="color: var(--text-2)" /><span class="dim">Not checked since the last change{evidence ? ` · ${evidence}` : ""}</span></div>
-  {:else if f.checks === "no_checks"}
+  {:else if f.checks === "no_checks" && changed.length}
     <div class="row"><Icon name="info" size={16} style="color: var(--text-3)" /><span class="dim3">Not checked · Kyro has no checks it can run here</span></div>
   {/if}
   {#if changed.length}
@@ -61,7 +63,7 @@
       <span class="dim">Still working: {f.still_working.join(", ")} · Kyro carries on when it ends</span>
       <Button variant="ghost" size="sm" kbd="Ctrl+E" onclick={() => app.openView("work")}>Watch</Button>
       {#if jobs.length === 1}
-        <Button variant="danger" size="sm" onclick={() => session.send({ type: "stop", target: jobs[0].id })}>Stop {(jobs[0].fields as { label?: string }).label || "the job"}</Button>
+        <Button variant="danger" size="sm" onclick={() => session.send({ type: "stop", target: jobs[0].id })}>Stop {jobName}</Button>
       {/if}
     </div>
   {/if}

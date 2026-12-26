@@ -203,11 +203,16 @@ func (c *convCache) logs(folder string) []logFile {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
 			continue
 		}
-		fi, err := e.Info()
+		// os.Stat, not the directory entry: on Windows the entry's size
+		// and time stay as they were while a session core keeps its log
+		// open and appends to it, so a live conversation looked unchanged
+		// (and empty) to the cache until the core closed it.
+		p := filepath.Join(dir, e.Name())
+		fi, err := os.Stat(p)
 		if err != nil {
 			continue
 		}
-		out = append(out, logFile{path: filepath.Join(dir, e.Name()), size: fi.Size(), mod: fi.ModTime().UnixNano()})
+		out = append(out, logFile{path: p, size: fi.Size(), mod: fi.ModTime().UnixNano()})
 	}
 	sort.Slice(out, func(i, j int) bool { return filepath.Base(out[i].path) > filepath.Base(out[j].path) })
 	return out

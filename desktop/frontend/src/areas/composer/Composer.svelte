@@ -926,7 +926,8 @@
   const contextLabel = $derived(
     status?.context_max ? `Context: ${tokens(ctx.used)} of ${tokens(ctx.max)} used, ${ctx.leftWords}` : "Context: not known yet",
   );
-  const limitLine = $derived(limited ? `Weekly limit reached · resets ${resetsAt(status?.week_resets_at)}` : "");
+  const resets = $derived(resetsAt(status?.week_resets_at));
+  const limitLine = $derived(limited ? `Weekly limit reached${resets ? " · resets " + resets : ""}` : "");
 </script>
 
 <svelte:window onkeydown={onwindowkey} {ondragenter} {ondragover} {ondragleave} {ondrop} />
@@ -1114,7 +1115,7 @@
               </button>
             {/if}
             <span class="grow"></span>
-            {#if limited}<span class="waits">sends after {resetsAt(status?.week_resets_at)}</span>{/if}
+            {#if limited}<span class="waits">sends after {resets || "the reset"}</span>{/if}
             <button
               type="button"
               class={["ctx", { open: open === "context" }]}

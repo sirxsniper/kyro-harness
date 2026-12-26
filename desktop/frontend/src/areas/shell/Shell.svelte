@@ -31,7 +31,9 @@
   const view = $derived(app.ui.view);
   const wide = $derived(app.width >= 1280);
   const railMode = $derived(app.width < 760 ? "hidden" : app.width < 1100 ? "compact" : "full");
-  const whole = $derived(view === "settings" || (app.firstRun && !s && app.booted));
+  // the wizard stays up while it opens the project's session itself (it
+  // sets firstRun false when it finishes or is skipped)
+  const whole = $derived(view === "settings" || (app.firstRun && app.booted));
   const showRail = $derived(!whole && app.prefs.sidebar && railMode !== "hidden");
   const fullView = $derived(view === "work" || view === "changes" || view === "sessions" || view === "pictures");
   const rightCol = $derived(!whole && !fullView && !!s && wide && app.prefs.rightPanel);

@@ -19,7 +19,7 @@ describe("layout", () => {
       it_("s1", "tool_call", { family: "read", status: "done" }, "agent1"),
       it_("n1", "notice", { text: "Goal · turn 2", level: "info", tag: "goal" }),
       it_("a1", "assistant_message", { text: "done", done: true }),
-      it_("e1", "turn_end", { outcome: "done" }),
+      it_("e1", "turn_end", { outcome: "done", tool_calls: 3 }),
       it_("p1", "permission", { title: "?" }),
     ]);
     expect(turns).toHaveLength(1);
@@ -28,6 +28,32 @@ describe("layout", () => {
     // the welcome went, the reads folded, the agent's step and the open prompt are not here
     expect(b[1].entries.map((e) => (e.type === "reads" ? "reads:" + e.items.length : e.item.id))).toEqual(["r1", "reads:2", "t3"]);
     expect(b[3].entries).toHaveLength(2);
+    // the tile once per turn: the reply after the line goes on
+    expect([b[1].cont, b[3].cont]).toEqual([false, true]);
+  });
+
+  it("opens an empty session on the welcome", () => {
+    expect(layout([])[0].blocks[0].entries[0]).toMatchObject({ type: "item", item: { kind: "welcome" } });
+    expect(layout([it_("h1", "history", { turns: [] })])[0].blocks[0].entries[0]).toMatchObject({ item: { kind: "history" } });
+  });
+
+  it("shows a message sent after the turn once, a refusal by its notice, no footer for a turn that only talked", () => {
+    const turns = layout([
+      it_("u1", "user_message", { text: "first" }),
+      it_("u2", "user_message", { text: "later", note: "· after this turn" }),
+      it_("e1", "turn_end", { outcome: "done", tool_calls: 0, checks: "none" }),
+      it_("u3", "user_message", { text: "later" }),
+      it_("a1", "assistant_message", { refusal: "The model declined to answer: no.", done: true }),
+      it_("n1", "notice", { text: "The model declined to answer: no.", level: "warn" }),
+    ]);
+    expect(turns.map((t) => t.key)).toEqual(["u1", "u3"]);
+    expect(turns[0].blocks.map((b) => b.type)).toEqual(["user"]);
+    expect(turns[1].blocks.map((b) => b.type)).toEqual(["user", "line"]);
+  });
+
+  it("leaves out an answered box another area drew", () => {
+    const items = [it_("u1", "user_message", { text: "x" }), it_("p1", "picker", { title: "Settings", resolved: { dismissed: true } })];
+    expect(layout(items, (id) => id === "p1")[0].blocks).toHaveLength(1);
   });
 
   it("keeps an answered prompt as a line", () => {

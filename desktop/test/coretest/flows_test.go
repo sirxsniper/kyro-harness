@@ -434,7 +434,7 @@ func TestModelKinds(t *testing.T) {
 	s.Idle()
 
 	if thinkTags {
-		KnownIssue(t, "a model that streams its reasoning in <think> tags inside the content shows the tags and the reasoning in the reply item (the engine splits them only from the history)")
+		t.Fatalf("a model that streams its reasoning in <think> tags inside the content shows the tags in the reply item: %q", reply.Str("text"))
 	}
 }
 
@@ -462,7 +462,7 @@ func TestRefusalWeeklyLimitAndErrors(t *testing.T) {
 	s.WaitItem("the error", Kind("notice", "HTTP 400", "available context size"))
 	s.Idle()
 	if emptyRefusal {
-		KnownIssue(t, "an OpenAI-compatible reply that finishes with refusal gives an empty warning line and keeps the declined text (provider sets Refusal only for Anthropic)")
+		t.Fatal("an OpenAI-compatible reply that finishes with refusal gave an empty warning line")
 	}
 }
 

@@ -54,6 +54,15 @@
       : "",
   );
 
+  // a one-line sentence (e.g. "Kyro carries on with what that work was
+  // part of.") is a quiet line, not a command's output block
+  const prose = $derived.by(() => {
+    if (item.kind !== "command_output" || isBlob(f.text)) return "";
+    const t = shown(f.text as string);
+    // "Kyro carries on with what that work was part of." · "· Bypass on"
+    return (/^[A-Z][^\n│┌└├]*[.!?]$/.test(t.trim()) || /^· [^\n]+$/.test(t.trim())) && !/^\s/.test(t) ? t.trim() : "";
+  });
+
   async function showAll() {
     full = await whole(f.text as never);
   }
@@ -95,7 +104,9 @@
 {:else if item.kind === "document"}
   <DocumentCard item={item as Item<"document">} {session} />
 {:else if item.kind === "command_output"}
-  {#if side}
+  {#if prose}
+    <div class="quiet" data-kind="command_output">{prose}</div>
+  {:else if side}
     <div class="side" data-kind="side_answer">
       <div class="sidehead">Side answer · not in the conversation</div>
       <Markdown text={sideText} />

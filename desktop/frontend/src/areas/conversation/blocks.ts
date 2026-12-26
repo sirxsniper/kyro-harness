@@ -13,6 +13,8 @@ export interface Block {
   key: string;
   type: "user" | "reply" | "line";
   entries: Entry[];
+  /** A reply block that goes on after a line inside the same turn: the tile is shown once per turn. */
+  cont?: boolean;
 }
 
 export interface Turn {
@@ -28,18 +30,51 @@ function isRead(it: Item): boolean {
   return it.kind === "tool_call" && f.family === "read" && f.status === "done" && !f.images?.length && !f.diff;
 }
 
+// A turn that only talked (no tool call, no change, nothing still going)
+// has no footer: the proof is for turns that did something.
+function quietEnd(it: Item): boolean {
+  if (it.kind !== "turn_end") return false;
+  const f = it.fields as { tool_calls?: number; changed?: unknown[]; still_working?: unknown[]; checks?: string; outcome?: string };
+  return !f.tool_calls && !f.changed?.length && !f.still_working?.length && (f.checks === "none" || f.checks === "no_checks" || !f.checks) && (f.outcome ?? "done") === "done";
+}
+
 /** The turns and blocks of a transcript's items. */
-export function layout(items: Item[]): Turn[] {
+export function layout(items: Item[], elsewhere: (id: string) => boolean = () => false): Turn[] {
   const turns: Turn[] = [];
   let turn: Turn | undefined;
   let block: Block | undefined;
   const top = items.filter((i) => !i.parent);
   // the welcome of an empty session goes once the conversation starts
   const started = top.some((i) => i.kind === "user_message");
+  // a session's first start sends no welcome item (only /new does): an
+  // empty conversation still opens on the welcome
+  if (!started && !top.some((i) => i.kind === "welcome" || i.kind === "history")) {
+    top.unshift({ id: "welcome", kind: "welcome", fields: {} } as Item);
+  }
+  // a message sent "after this turn" comes again as the next turn's own
+  // message when that turn starts: it shows once, as that turn's
+  const queuedRan = new Set<string>();
+  const later = new Set<string>();
+  for (let i = top.length - 1; i >= 0; i--) {
+    const it = top[i];
+    if (it.kind !== "user_message") continue;
+    const f = it.fields as { text?: string; note?: string };
+    const text = f.text ?? "";
+    if (/after this turn/.test(f.note ?? "") && later.has(text)) queuedRan.add(it.id);
+    else if (!f.note) later.add(text);
+  }
+  // a refusal: the engine's notice says it ("The model declined to answer:
+  // …"), and nothing of the streamed reply shows
+  const said = new Set(top.filter((i) => i.kind === "notice").map((i) => String((i.fields as { text?: string }).text ?? "")));
   for (const it of top) {
+    if (queuedRan.has(it.id) || quietEnd(it)) continue;
+    const refusal = (it.fields as { refusal?: string }).refusal;
+    if (it.kind === "assistant_message" && refusal && said.has(refusal)) continue;
     if (it.kind === "welcome" && started) continue;
     // the open prompt docks over the composer; answered ones stay as a line
     if (promptKinds.has(it.kind) && !(it.fields as { resolved?: unknown }).resolved) continue;
+    // a box Settings, the first run or a dialog drew and answered itself
+    if (promptKinds.has(it.kind) && elsewhere(it.id)) continue;
     if (it.kind === "user_message" || !turn) {
       turn = { key: it.id, blocks: [] };
       turns.push(turn);
@@ -52,7 +87,7 @@ export function layout(items: Item[]): Turn[] {
     }
     if (replyKinds.has(it.kind) && !(it.kind === "guide" && !block)) {
       if (!block || block.type !== "reply") {
-        block = { key: it.id, type: "reply", entries: [] };
+        block = { key: it.id, type: "reply", entries: [], cont: turn.blocks.some((b) => b.type === "reply") };
         turn.blocks.push(block);
       }
       const last = block.entries[block.entries.length - 1];

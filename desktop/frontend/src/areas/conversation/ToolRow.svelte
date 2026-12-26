@@ -51,8 +51,13 @@
   // the display without what the row already says (+N −N, exit N)
   const display = $derived.by(() => {
     let d = f.display ?? "";
-    if (counts) d = d.replace(/\s*[+]\d+\s*[−-]\d+\s*$/, "").replace(/^\s*[+]\d+\s*[−-]?\d*\s*$/, "");
+    // "new, +1 line", "+3 −1", "+27 lines": the row shows the counts itself
+    if (counts) d = d.replace(/(?:\bnew,\s*)?[+]\d+(?:\s+lines?\b)?(?:\s*[−-]\d+(?:\s+lines?\b)?)?/g, "").replace(/(?:\s*·\s*)+$/, "");
     if (exit !== undefined) d = d.replace(/\bexit -?\d+\b/, "").trim();
+    // "not allowed" says it for a declined call
+    if (f.status === "denied" && /^(declined|denied|not allowed)$/i.test(d.trim())) d = "";
+    // the time sits in its own column
+    if (f.duration_ms !== undefined) d = d.replace(/(?:^|·)\s*\d+(?:\.\d+)?(?:ms|s)\s*$/, "").trim();
     if (f.summary && d.startsWith(f.summary)) d = d.slice(f.summary.length);
     return d.replace(/^[\s·]+|[\s·]+$/g, "");
   });

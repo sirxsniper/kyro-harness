@@ -113,7 +113,7 @@
           kind={goal.status === "met" ? "met" : goal.status === "paused" || goal.status === "blocked" ? "warn" : "info"}
           icon="target"
           onclick={() => toggleRight("work")}>
-          {goal.status === "met" ? "goal met" : goal.status === "paused" ? "goal paused" : goal.status === "blocked" ? "goal blocked" : `goal ${goalMet}/${goal.criteria.length}`}
+          {goal.status === "met" ? "goal met" : goal.status === "paused" ? "goal paused" : goal.status === "blocked" ? "goal blocked" : goal.criteria.length ? `goal ${goalMet}/${goal.criteria.length}` : "goal"}
         </Chip>
       {/if}
       {#if jobs}<Chip kind="warn" icon="job" onclick={() => app.openView("work")}>{jobs} job{jobs === 1 ? "" : "s"}</Chip>{/if}

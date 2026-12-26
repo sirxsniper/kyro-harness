@@ -309,29 +309,19 @@ fake server, and uninstall. Nothing is ever installed for real by a test.
 
 ## Known issues the tests found
 
-The tests mark these: core tests skip at the point unless `KD_STRICT=1`;
-E2E specs are `test.fail` (shown as expected failures) unless
-`KD_STRICT=1`, and turn red once fixed, when the marker comes off.
+The tests mark a fault known and reported: core tests skip at the point
+unless `KD_STRICT=1`; E2E specs are `test.fail` (shown as expected
+failures) unless `KD_STRICT=1`, and turn red once fixed, when the marker
+comes off.
 
-The window (services):
-
-- A `state` event carrying the `status` part does not decode into
-  `api.Event` (its `status` is command_ack's string), so the window never
-  learns that a session works: `Quit(false)` quits while Kyro works (spec
-  joins › "quitting while Kyro works is refused until forced").
-- `OpenSession` with a conversation's path ends the core: `--resume` takes
-  ids, names and titles, not paths (spec joins › "a conversation closed and
-  opened again has its history").
-
-Engine behaviour seen through the desktop, reported for the owner of that
-code:
-
-- A model that streams its reasoning inside the content (`<think>` …
-  `</think>`, e.g. a llama.cpp server without a reasoning parser) shows the
-  tags and the reasoning in the reply item; only the history is split.
-- An OpenAI-compatible reply that finishes with `refusal` gives an empty
-  warning line and keeps the declined text (the provider sets `Refusal` only
-  for Anthropic).
+None is open now. Fixed and turned into plain checks: the `state` event's
+`status` part (the window now knows a session works, so `Quit(false)` asks),
+`OpenSession` with a conversation's path, reasoning streamed in `<think>`
+tags inside the content (it streams as thinking), and an OpenAI-compatible
+`refusal` (the notice "The model declined to answer: …", the declined text
+not kept). `TestTheSetupToolSpeaksTheWindowsTypes` runs the built core's
+setup tool (doctor, ports, mcp) and decodes each answer strictly into the
+window's types, so a renamed field fails it.
 
 ## Live checklist (by hand, announced first: it loads models)
 

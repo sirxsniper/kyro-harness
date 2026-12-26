@@ -311,7 +311,7 @@
         <div class="kdp-note error" role="alert"><Icon name="close" /><span>{error}</span></div>
       {:else if result && !files.length}
         <p class="state">{result.note || empty[scope]}</p>
-        {#each result.notes ?? [] as n (n)}<p class="note">{n}</p>{/each}
+        {#each (result.notes ?? []).filter((n) => n !== (result?.note || empty[scope])) as n (n)}<p class="note">{n}</p>{/each}
       {:else if file}
         <div class="fh">
           <Icon name="file" size={16} />

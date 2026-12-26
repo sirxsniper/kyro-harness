@@ -7,6 +7,7 @@
   import { Icon } from "../../lib/ui";
   import type { Session } from "../../lib/session/store.svelte";
   import { getApp } from "../shell/app.svelte";
+  import { drawnElsewhere } from "../prompts";
   import { layout } from "./blocks";
   import Line from "./Line.svelte";
   import ReplyBlock from "./ReplyBlock.svelte";
@@ -18,7 +19,7 @@
 
   const STEP = 16;
   let limit = $state(STEP);
-  const turns = $derived(layout(session.t.items));
+  const turns = $derived(layout(session.t.items, drawnElsewhere));
   const shown = $derived(turns.slice(Math.max(0, turns.length - limit)));
   const hiddenTurns = $derived(Math.max(0, turns.length - limit) + (session.t.omitted ?? 0));
 
@@ -61,6 +62,8 @@
       else scrolled();
     });
     ro.observe(content);
+    // the viewport shrinks too: a card docked over the composer, a grown message box
+    ro.observe(scroller);
     return () => ro.disconnect();
   });
 
@@ -125,7 +128,7 @@
           {#if b.type === "user"}
             <div data-item={b.key}><UserMessage item={itemOf(b.entries[0]) as Item<"user_message">} session={session.id} /></div>
           {:else if b.type === "reply"}
-            <ReplyBlock entries={b.entries} {session} last={ti === shown.length - 1} />
+            <ReplyBlock entries={b.entries} {session} last={ti === shown.length - 1} cont={b.cont} />
           {:else}
             <div data-item={b.key}><Line item={itemOf(b.entries[0])} {session} /></div>
           {/if}
@@ -180,6 +183,10 @@
   .turn:first-child:last-child {
     flex: 1;
     justify-content: flex-end;
+  }
+  /* an empty session: the welcome stands in the middle */
+  .turn:first-child:last-child:has(> div > :global([data-kind="welcome"])) {
+    justify-content: center;
   }
   .earlier {
     align-self: center;

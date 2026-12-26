@@ -52,11 +52,13 @@
   {/if}
 {/snippet}
 
-<section class="running kdp-unfold" aria-labelledby="kdp-run-h">
-  <div class="kdp-head">
-    <h2 class="kdp-caps" id="kdp-run-h">Running</h2>
-    <span class="kdp-meta">{count}</span>
-  </div>
+<section class="running kdp-unfold" aria-labelledby={jobs.length || agents.length ? "kdp-run-h" : undefined} aria-label={jobs.length || agents.length ? undefined : "Just ended"}>
+  {#if jobs.length || agents.length}
+    <div class="kdp-head">
+      <h2 class="kdp-caps" id="kdp-run-h">Running</h2>
+      <span class="kdp-meta">{count}</span>
+    </div>
+  {/if}
   {#each jobs as j (j.id)}
     {const addr = $derived(jobAddress(j))}
     <div class="card">

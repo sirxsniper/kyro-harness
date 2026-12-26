@@ -59,6 +59,16 @@ export function typedKey(e: KeyboardEvent): boolean {
  * picker its row opened): the prompt host leaves them alone. */
 export const claimed = new SvelteSet<string>();
 
+/** Prompts the settings window and the first run opened and answer
+ * themselves (its list reads among them): the docked cards and the
+ * conversation leave them alone, answered or not. */
+export const settingsPrompts = new SvelteSet<string>();
+
+/** A prompt the conversation leaves out once answered: another area drew it. */
+export function drawnElsewhere(id: string): boolean {
+  return claimed.has(id) || settingsPrompts.has(id);
+}
+
 export function claimPrompt(id: string): () => void {
   claimed.add(id);
   return () => claimed.delete(id);

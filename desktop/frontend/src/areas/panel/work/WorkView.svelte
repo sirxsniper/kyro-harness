@@ -228,7 +228,7 @@
                   <span class="t kdp-num">{age(now - j.started_at)}</span>
                 </span>
                 <span class="l2">
-                  {#if st === "running"}{starterOf(j) ? "started by " + starterOf(j) : j.label}{:else}<span class={st === "failed" ? "bad" : ""}>{j.exit_code !== undefined ? "exit " + j.exit_code : st}</span> · ended {j.ended_at ? ago(j.ended_at, now) : ""}{/if}
+                  {#if st === "running"}{starterOf(j) ? "started by " + starterOf(j) : j.label !== j.command ? j.label : "running"}{:else}<span class={st === "failed" ? "bad" : ""}>{j.exit_code !== undefined ? "exit " + j.exit_code : st}</span> · ended {j.ended_at ? ago(j.ended_at, now) : ""}{/if}
                 </span>
               {/if}
             </button>

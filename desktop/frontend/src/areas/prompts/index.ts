@@ -39,7 +39,7 @@ export { default as TitleState } from "./items/TitleState.svelte";
 
 export { toast, closeToast, type Toast, type ToastLevel, type ToastAction } from "./toasts.svelte";
 export { confirmDialog, asks, askQuit, openBackgroundTask, openCodeMap, type ConfirmOptions, type ConfirmButton } from "./dialogs.svelte";
-export { claimPrompt, takeHeld } from "./held.svelte";
+export { claimPrompt, drawnElsewhere, takeHeld } from "./held.svelte";
 export { configurePrompts, routeOpen } from "./app";
 export { titleWords } from "./logic";
 

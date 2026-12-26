@@ -164,7 +164,9 @@ export class App {
     this.prefs = boot.prefs;
     this.win = boot.window;
     this.projects = boot.projects ?? [];
-    this.firstRun = boot.firstRun;
+    // the first run's wizard, unless the app was started with a folder or a
+    // session to show (it then opens that, as any start does)
+    this.firstRun = boot.firstRun && !boot.open?.session && !boot.open?.folder && !(boot.sessions ?? []).length;
     this.ui.rightTab = boot.prefs.rightTab ?? "work";
     this.applyLook();
     for (const info of boot.sessions ?? []) {
@@ -542,10 +544,20 @@ export class App {
     if (this.asking) return;
     this.asking = true;
     const s = this.sessions.get(working[0]?.id ?? "");
-    const doing = s?.t.state.live?.working?.text;
+    const live = s?.t.state.live?.working?.text ?? "";
+    // "Working" says nothing more than "Kyro is working"
+    const doing = /^working\b/i.test(live.trim()) ? "" : live;
+    const jobs: string[] = [];
+    for (const w of working) {
+      for (const it of this.sessions.get(w.id)?.t.items ?? []) {
+        const f = it.fields as { state?: string; label?: string };
+        if (it.kind === "job" && f.state === "running") jobs.push(it.id.replace(/^job/, "job "));
+      }
+    }
+    const stops = jobs.length ? `, and ${jobs.join(", ")} ${jobs.length > 1 ? "stop" : "stops"} too` : "";
     const a = await this.ask({
       title: "Quit Kyro Desktop?",
-      body: `Kyro is working${doing ? ": " + doing : ""}${working.length > 1 ? ` (${working.length} sessions)` : ""}. Quitting stops it, and its background jobs stop too.`,
+      body: `Kyro is working${doing ? ": " + doing : ""}${working.length > 1 ? ` (${working.length} sessions)` : ""}. Quitting stops ${working.length > 1 ? "them" : "it"}${stops}.`,
       buttons: [
         { id: "background", label: "Keep working in the background", variant: "ghost" },
         { id: "keep", label: "Keep working", variant: "secondary" },

@@ -17,13 +17,16 @@
   import WorkRow from "./WorkRow.svelte";
   import { splitThink } from "./text";
 
-  let { entries, session, last = false }: { entries: Entry[]; session: Session; last?: boolean } = $props();
+  let { entries, session, last = false, cont = false }: { entries: Entry[]; session: Session; last?: boolean; cont?: boolean } = $props();
   const app = getApp();
 
   /** The code blocks of a reply, for "Copy code". */
   function codeOf(text: string): string {
     return [...text.matchAll(/^\s{0,3}(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^\s{0,3}\1\s*$/gm)].map((m) => m[2].replace(/\n$/, "")).join("\n\n");
   }
+
+  // the engine's words already start "The model declined to answer: …"
+  const declined = (why: string) => (/^the model declined/i.test(why) ? why : "The model declined: " + why);
 
   const tool = (e: Entry) => e.type === "reads" || (e.type === "item" && (e.item.kind === "tool_call" || e.item.kind === "agent" || e.item.kind === "job" || e.item.kind === "todo"));
   // the newest thought is the one Ctrl T opens
@@ -37,7 +40,7 @@
 </script>
 
 <div class="reply">
-  <span class="mark"><Tile size={20} /></span>
+  <span class="mark">{#if !cont}<Tile size={20} />{:else}<span class="gap"></span>{/if}</span>
   <div class="body">
     {#each entries as e, i (e.type === "reads" ? "r" + e.id : e.item.id)}
       <div class={["entry", { tool: tool(e), tight: i > 0 && tool(e) && tool(entries[i - 1]) }]} data-item={e.type === "reads" ? e.id : e.item.id}>
@@ -70,7 +73,7 @@
 
 {#snippet words(it: Item<"assistant_message">)}
   {#if it.fields.refusal}
-    <div class="refusal"><Icon name="info" size={16} />The model declined: {it.fields.refusal}</div>
+    <div class="refusal"><Icon name="info" size={16} />{declined(it.fields.refusal)}</div>
   {:else}
     {const parts = $derived(splitThink(it.fields.text ?? ""))}
     {#if parts.think !== undefined}
@@ -100,6 +103,10 @@
     flex: none;
     padding-top: 1px;
     height: 22px;
+  }
+  .gap {
+    display: block;
+    width: 20px;
   }
   .body {
     flex: 1;

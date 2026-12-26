@@ -16,7 +16,7 @@ import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import type { CommandAckEvent, DesktopExtensions, DesktopResults, Item, PromptOption } from "../../lib/contract";
 import type { CommandWithoutId, Session } from "../../lib/session/store.svelte";
-import { claimPrompt } from "../prompts/held.svelte";
+import { claimPrompt, settingsPrompts } from "../prompts/held.svelte";
 
 export interface SettingRow {
   key: string;
@@ -68,8 +68,10 @@ export interface RunResult {
 }
 
 /** Prompts the settings window opened and answers itself: the rest of the
- * window (the docked cards, the conversation) leaves them alone. */
-export const settingsPrompts = new SvelteSet<string>();
+ * window (the docked cards, the conversation) leaves them alone. The set
+ * lives with the prompts area so the conversation reads it without this
+ * chunk. */
+export { settingsPrompts };
 
 export const NoSession = "Kyro's settings are read from a session. Open a project to change them.";
 
