@@ -6,11 +6,24 @@
   import { untrack } from "svelte";
   import { Icon } from "../../lib/ui";
   import { getApp } from "../shell/app.svelte";
+  import { thoughtShows } from "./thinking";
 
-  let { text, done, tookMs, last = false }: { text: string; done: boolean; tookMs?: number; last?: boolean } = $props();
+  let {
+    text,
+    done,
+    tookMs,
+    last = false,
+    userOpen = $bindable(),
+  }: {
+    text: string;
+    done: boolean;
+    tookMs?: number;
+    last?: boolean;
+    /** Opened or closed by the user (undefined: as Show thinking says); the reply reads it to leave no room for a thought that shows nothing. */
+    userOpen?: boolean;
+  } = $props();
   const app = getApp();
   const mode = $derived(app.prefs.thinking ?? "collapsed");
-  let userOpen = $state<boolean | undefined>(undefined);
   // Ctrl T opens (and closes) the newest thought, live and in full.
   let toggledAt = app.thinkingOpen;
   $effect(() => {
@@ -29,7 +42,6 @@
     }
   });
   const open = $derived(userOpen ?? mode === "full");
-  const long = $derived((tookMs ?? 0) >= 10_000);
   const secs = $derived(tookMs ? (tookMs / 1000).toFixed(1) + "s" : "");
   const lines = $derived(text.split("\n").filter((l) => l.trim()));
   const big = $derived(text.length > 16384);
@@ -37,20 +49,20 @@
   // the middle of a very long one left out
   const shownLines = $derived(!done && mode !== "full" ? lines.slice(-3) : big ? [...lines.slice(0, 40), "[… the middle of this thought is left out …]", ...lines.slice(-40)] : lines);
   const earlier = $derived(!done && mode !== "full" ? lines.length - shownLines.length : 0);
-  const visible = $derived(mode !== "hidden" && (open || long || (!done && userOpen !== undefined)));
+  const visible = $derived(thoughtShows(mode, text, done, tookMs, userOpen));
 </script>
 
-{#if visible && lines.length}
+{#if visible}
   {#if !open}
     <button type="button" class="fold" aria-expanded="false" onclick={() => (userOpen = true)}>
       <Icon name="thinking" size={14} />
-      <span>{done ? `Thought for ${secs}` : "Thinking"}</span>
+      <span>{done ? (secs ? `Thought for ${secs}` : "Thought") : "Thinking"}</span>
       <Icon name="chevron-right" size={14} />
     </button>
   {:else}
     <div class={["open", "kd-unfold", { dim: mode === "full" }]}>
       <button type="button" class="hd" aria-expanded="true" onclick={() => (userOpen = false)}>
-        {done ? (secs ? `Thought for ${secs}` : "Thinking") : "Thinking"}{earlier > 0 ? ` · ${earlier} earlier line${earlier === 1 ? "" : "s"} above` : ""}
+        {done ? (secs ? `Thought for ${secs}` : "Thought") : "Thinking"}{earlier > 0 ? ` · ${earlier} earlier line${earlier === 1 ? "" : "s"} above` : ""}
         <Icon name="chevron-down" size={12} />
       </button>
       {#each shownLines as l, i (i)}

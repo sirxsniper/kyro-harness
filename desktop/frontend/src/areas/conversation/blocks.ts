@@ -2,7 +2,8 @@
 // blocks. Your message is a block; Kyro's work between two lines of its
 // own is one reply block (the tile at its top, thinking, text, tool rows
 // and the turn's footer under it); notices, dividers and cards stand on
-// their own. Consecutive finished reads fold into one "Read 4 files" row.
+// their own. Consecutive finished reads fold into one "Read 4 files" row;
+// an answered permission card's line stays under its row, in the reply.
 // Only top-level items show here: an agent's steps are in the work view.
 
 import type { Item } from "../../lib/contract";
@@ -116,7 +117,10 @@ export function layout(items: Item[], elsewhere: (id: string) => boolean = () =>
       block = undefined;
       continue;
     }
-    if (replyKinds.has(it.kind) && !(it.kind === "guide" && !block)) {
+    // an answered permission card stays as its line under the call it
+    // allowed, in the reply's run of rows (the next rows keep their rhythm)
+    const answer = it.kind === "permission" && block?.type === "reply";
+    if ((replyKinds.has(it.kind) && !(it.kind === "guide" && !block)) || answer) {
       if (!block || block.type !== "reply") {
         block = { key: it.id, type: "reply", entries: [], cont: turn.blocks.some((b) => b.type === "reply") };
         turn.blocks.push(block);
