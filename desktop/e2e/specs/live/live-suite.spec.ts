@@ -329,13 +329,16 @@ test("L3: tools in Ask mode, a permission card for the write and for the command
   expect(ran, `a command printed 5: ${done.map((r) => `${r.fields.name} ${JSON.stringify(textOf(r.fields.result)).slice(0, 300)}`).join(" | ")}`).toBeTruthy();
   note(info, `ran (${ran?.fields.name}): ${JSON.stringify(ran?.fields.input ?? ran?.fields.summary)} -> ${JSON.stringify(textOf(ran?.fields.result)).slice(0, 300)}`);
 
-  // On screen: the write's row with its diff, the command's row with its output.
-  const rows = log(page).locator(".tool");
-  const wrow = rows.filter({ hasText: "hello.py" }).first();
+  // On screen: the write's row with its diff, the command's row with its
+  // output (each found by its item: a model may look for hello.py first, and
+  // that Find row names it too).
+  const rowOf = (item: { id: string }) => log(page).locator(`.tool[data-item="${item.id}"]`);
+  const wrow = rowOf(write!);
   await expect(wrow).toBeVisible();
   if ((await wrow.locator(".head").getAttribute("aria-expanded")) !== "true") await wrow.locator(".head").click();
   await expect(wrow).toContainText("print");
-  const srow = rows.filter({ has: page.locator(".label", { hasText: ran?.fields.name === "verify" ? /^Checks$/ : /^Shell$/ }) }).last();
+  const srow = rowOf(ran!);
+  await expect(srow.locator(".label").first()).toHaveText(ran?.fields.name === "verify" ? /^Checks$/ : /^Shell$/);
   if ((await srow.locator(".head").getAttribute("aria-expanded")) !== "true") await srow.locator(".head").click();
   // The shell's row its output 5; the checks' row the check that passed, with the 5 it compared.
   await expect(srow).toContainText(ran?.fields.name === "verify" ? /PASS\s.*hello\.py.*(^|\D)5(\D|$)/ : /(^|\D)5(\D|$)/);
@@ -372,7 +375,7 @@ test("L4: an edit shown as a diff, the turn undone from the Changes view, the fi
   note(info, `hello.py now: ${JSON.stringify(now)}`);
   const change = (await app.transcript(id)).items.findLast((i) => i.kind === "tool_call" && /write_file|edit/.test(i.fields.name) && i.fields.status === "done");
   expect(change?.fields.diff ?? change?.fields.added).toBeTruthy();
-  const row = log(page).locator(".tool").filter({ hasText: "hello.py" }).last();
+  const row = log(page).locator(`.tool[data-item="${change!.id}"]`);
   if ((await row.locator(".head").getAttribute("aria-expanded")) !== "true") await row.locator(".head").click();
   await expect(row).toContainText("*");
   await snap(app, "04-diff");
