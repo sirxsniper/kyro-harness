@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -210,6 +211,70 @@ func TestDesktopPicksWhatActsOnThisComputer(t *testing.T) {
 	m.desk = nil
 	if m.pickOffPage(open) == "" {
 		t.Fatal("a console page may open the page on this computer")
+	}
+}
+
+// userAdds are the user messages a window was sent, by their text and note.
+func userAdds(evs []map[string]any) []string {
+	var out []string
+	for _, ev := range evs {
+		if ev["type"] == "item_add" && ev["kind"] == "user_message" {
+			f, _ := ev["fields"].(map[string]any)
+			if f == nil {
+				f = asJSON(ev["fields"])
+			}
+			note, _ := f["note"].(string)
+			out = append(out, fmt.Sprint(f["text"])+"|"+note)
+		}
+	}
+	return out
+}
+
+// A message sent while Kyro works shows in Kyro Desktop's queue strip, not
+// in its conversation, until Kyro reads it: taken back, it never shows
+// there; read, it joins the conversation once; kept for after the turn,
+// the next turn's message is its only place (design spec 6g).
+func TestDesktopQueuedMessageShowsOnceWhenRead(t *testing.T) {
+	m, v := deskModel(t)
+	v.Take()
+	m.running, m.agentTurn = true, true
+	queue := func() []any {
+		raw, _ := json.Marshal(m.rcQueue())
+		var q []any
+		json.Unmarshal(raw, &q)
+		return q
+	}
+	if ack := deskRun(t, m, v, remote.Command{Type: "send_message", ID: "d1", Text: "also check the readme"}); ack["what"] != "told" {
+		t.Fatalf("told = %v", ack)
+	}
+	if got := userAdds(v.Take()); len(got) != 0 || len(queue()) != 1 {
+		t.Fatalf("a message Kyro has not read is in the conversation: %v (queue %v)", got, queue())
+	}
+	ack := deskRun(t, m, v, remote.Command{Type: "take_back", ID: "d2"})
+	if ack["what"] != "taken_back" {
+		t.Fatalf("take back = %v", ack)
+	}
+	m.Update(rcTickMsg{})
+	if got := userAdds(v.Take()); len(got) != 0 || len(queue()) != 0 {
+		t.Fatalf("a message taken back is in the conversation: %v (queue %v)", got, queue())
+	}
+
+	deskRun(t, m, v, remote.Command{Type: "send_message", ID: "d3", Text: "and the tests"})
+	m.a.TakeInbox() // Kyro reads it at its next step
+	m.Update(rcTickMsg{})
+	if got := userAdds(v.Take()); len(got) != 1 || got[0] != "and the tests|"+noteTold || len(queue()) != 0 {
+		t.Fatalf("a message Kyro read: %v (queue %v)", got, queue())
+	}
+	m.Update(rcTickMsg{})
+	if got := userAdds(v.Take()); len(got) != 0 {
+		t.Fatalf("a message read shows again: %v", got)
+	}
+
+	if ack := deskRun(t, m, v, remote.Command{Type: "send_message", ID: "d4", Text: "then the docs", AfterTurn: true}); ack["what"] != "queued" {
+		t.Fatalf("after the turn = %v", ack)
+	}
+	if got := userAdds(v.Take()); len(got) != 0 || len(queue()) != 1 {
+		t.Fatalf("a message kept for after the turn is in the conversation: %v (queue %v)", got, queue())
 	}
 }
 

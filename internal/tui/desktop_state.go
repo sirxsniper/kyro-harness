@@ -124,6 +124,67 @@ func (m *model) deskBack(text string) {
 	m.desk.backN++
 }
 
+// deskToldRead mirrors the messages told to Kyro while it works that it has
+// read since: the window shows such a message in its queue strip until
+// Kyro reads it, and in the conversation from then on. Kyro takes its
+// inbox whole, so the messages still in it are the last ones told.
+func (m *model) deskToldRead() {
+	if m.desk == nil || len(m.told) == 0 {
+		return
+	}
+	read := len(m.told) - m.a.InboxLen()
+	if read <= 0 {
+		return
+	}
+	for _, t := range m.told[:read] {
+		if t.item != nil {
+			m.rcUserAdd(t.item)
+		}
+	}
+	m.told = append([]toldMsg(nil), m.told[read:]...)
+}
+
+// deskToldHeld are the messages told that Kyro has not read (call
+// deskToldRead first), as their items would show them.
+func (m *model) deskToldHeld() []map[string]any {
+	if m.desk == nil {
+		return nil
+	}
+	var held []map[string]any
+	for _, t := range m.told {
+		if t.item != nil {
+			held = append(held, t.item)
+		}
+	}
+	return held
+}
+
+// deskToldTurn mirrors the messages told that Kyro never read, which start
+// the next turn as one message (text): one item, the turn's own message,
+// with their attachments and pastes.
+func (m *model) deskToldTurn(text string, held []map[string]any) {
+	f := remote.Fields{"text": text, "from": "terminal"}
+	var atts, pastes []any
+	for _, h := range held {
+		if h["from"] == "remote" && f["from"] != "remote" {
+			f["from"], f["command_id"] = "remote", h["command_id"]
+		}
+		if a, ok := h["attachments"].([]any); ok {
+			atts = append(atts, a...)
+		}
+		if p, ok := h["pastes"].([]any); ok {
+			pastes = append(pastes, p...)
+		}
+	}
+	if len(atts) > 0 {
+		f["attachments"] = atts
+	}
+	if len(pastes) > 0 {
+		f["pastes"] = pastes
+	}
+	m.rcUserAdd(f)
+}
+
 // deskTurnEnded notes a turn's end: "done" in the window's title until the
 // user looks.
 func (m *model) deskTurnEnded() {

@@ -567,7 +567,11 @@ func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
 		// Tab while Kyro works: kept for after this turn.
 		m.queued = append(m.queued, text)
 		rd.res.what = "queued"
-		m.rcUser(text, noteAfterTurn, false, false)
+		if m.desk == nil {
+			// Kyro Desktop's queue strip shows it; the next turn's own
+			// message is its place in the conversation.
+			m.rcUser(text, noteAfterTurn, false, false)
+		}
 		m.rc.cover++
 		defer func() { m.rc.cover-- }()
 		note := m.remoteNote(noteAfterTurn)
@@ -577,11 +581,19 @@ func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
 		// Kyro reads it at its next step, and stops waiting for a
 		// subagent or a job to answer it.
 		m.a.Tell(full)
+		kept := len(m.told)
 		m.keepTold(full, text)
 		if rd != nil {
 			rd.res.what = "told"
 		}
-		m.rcUser(text, noteTold, false, false)
+		if m.desk != nil && len(m.told) > kept {
+			// Kyro Desktop's queue strip shows it until Kyro reads it; the
+			// conversation from then on (deskToldRead), never when taken
+			// back.
+			m.told[len(m.told)-1].item = m.rcUserFields(text, noteTold, false, false)
+		} else {
+			m.rcUser(text, noteTold, false, false)
+		}
 		m.rc.cover++
 		defer func() { m.rc.cover-- }()
 		note := m.remoteNote(noteTold)
@@ -592,7 +604,9 @@ func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
 		if rd != nil {
 			rd.res.what = "queued"
 		}
-		m.rcUser(text, "· after this step", false, false)
+		if m.desk == nil {
+			m.rcUser(text, "· after this step", false, false) // Kyro Desktop: its queue strip, then the next turn
+		}
 		m.rc.cover++
 		defer func() { m.rc.cover-- }()
 		return m.emit(func(w int) string {

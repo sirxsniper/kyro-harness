@@ -605,6 +605,7 @@ func (m *model) rcOnTick() tea.Cmd {
 	if !m.rcOn() {
 		return nil
 	}
+	m.deskToldRead() // a message Kyro read leaves the window's queue strip for its conversation
 	m.rcState(false)
 	m.rcWorkflow(false) // a stop from the screen, a new goal, a rewind
 	m.rcJobTails()

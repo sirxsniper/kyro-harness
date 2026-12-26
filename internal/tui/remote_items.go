@@ -647,6 +647,11 @@ func (m *model) rcTurnEnd(e agent.Event) {
 // rcUser mirrors a message the user sent: from the terminal, or from a
 // page (from), with its note.
 func (m *model) rcUser(text, note string, shell, private bool) {
+	m.rcUserAdd(m.rcUserFields(text, note, shell, private))
+}
+
+// rcUserFields are a user message's fields, as rcUser mirrors them.
+func (m *model) rcUserFields(text, note string, shell, private bool) remote.Fields {
 	f := remote.Fields{"text": text, "from": "terminal"}
 	if note != "" {
 		f["note"] = note
@@ -666,6 +671,11 @@ func (m *model) rcUser(text, note string, shell, private bool) {
 			f["pastes"] = fr.pastes
 		}
 	}
+	return f
+}
+
+// rcUserAdd mirrors a user message with its fields (rcUserFields).
+func (m *model) rcUserAdd(f remote.Fields) {
 	turn := len(m.a.Turns()) + 1
 	f["turn"] = turn
 	id := m.mirror().Add("u", "user_message", "", f)

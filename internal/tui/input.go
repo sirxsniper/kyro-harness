@@ -472,8 +472,13 @@ func (m *model) recall(text string) {
 }
 
 // toldMsg is a message told to Kyro while it works: the text its inbox
-// keeps for it, and what the box held.
-type toldMsg struct{ inbox, box string }
+// keeps for it, and what the box held. In a session of Kyro Desktop's,
+// item is its message as the conversation shows it once Kyro has read it
+// (deskToldRead); until then the window's queue strip shows it.
+type toldMsg struct {
+	inbox, box string
+	item       map[string]any
+}
 
 // keepTold remembers what the box held for a message told to Kyro while it
 // works, under the text Kyro's inbox keeps for it. A message that is only
