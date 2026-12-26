@@ -45,15 +45,18 @@
     overflow-wrap: anywhere;
     min-width: 0;
   }
+  /* The blocks are spaced by the gap, not by a rule on the block before
+     (.md-block + .md-block): with that rule each block a stream appends
+     made the browser style every block of the reply again. */
+  .md,
   .md :global(.md-block),
   .md :global(.md-tail) {
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
-  .md :global(.md-block + .md-block),
-  .md :global(.md-block + .md-tail:not(:empty)) {
-    margin-top: 10px;
+  .md :global(.md-tail:empty) {
+    display: none;
   }
   .md :global(p),
   .md :global(ul),
