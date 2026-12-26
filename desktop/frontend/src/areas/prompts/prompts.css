@@ -60,6 +60,9 @@
   background: var(--bad);
   filter: brightness(1.08);
 }
+.kdp-btn.ghost.danger-text {
+  color: var(--bad);
+}
 .kdp-btn.small {
   height: 28px;
   padding: 0 10px;

@@ -463,13 +463,55 @@ export function firstChoice(f: QuestionFields): number {
 
 // ---------------------------------------------------------------- pickers
 
-export type PickerKind = "trust" | "fork" | "picker";
+export type PickerKind = "trust" | "fork" | "signin" | "picker";
 
 export function pickerKind(f: PickerFields): PickerKind {
   const t = (f.title ?? "").trimStart();
   if (t.startsWith("Do you trust the files in this folder?")) return "trust";
   if (t.startsWith("Fork a new session from where?")) return "fork";
+  if (t.startsWith("Sign in to your Kyro console") || t.startsWith("Sign in to the MCP server ")) return "signin";
   return "picker";
+}
+
+/** A sign-in wait's parts (signin.go waitSignIn, mcpsignin.go mcpWaitSignIn):
+ * the Kyro console's code and address, or an MCP server's name and page. */
+export interface SignInParts {
+  kind: "kyro" | "mcp";
+  /** "Sign in to your Kyro console", "Sign in to github". */
+  title: string;
+  code: string;
+  address: string;
+  /** The address that fills the code in, when the console gives one. */
+  direct: string;
+  /** The MCP server's name and the site its page is on. */
+  server: string;
+  host: string;
+  /** What to do on the page. */
+  how: string;
+  /** "the code works for 9 min" */
+  expires: string;
+  /** A line the wait says (could not open the browser, an address not used). */
+  note: string;
+}
+
+export function signInParts(title: string): SignInParts {
+  const lines = title.replace(/\r/g, "").split("\n").map((l) => l.replace(/[│╭╮╰╯─┌┐└┘|]/g, "").trim());
+  const first = lines[0] ?? "";
+  const mcp = /^Sign in to the MCP server (.+)$/.exec(first);
+  const out: SignInParts = { kind: mcp ? "mcp" : "kyro", title: mcp ? "Sign in to " + mcp[1] : first, code: "", address: "", direct: "", server: mcp?.[1] ?? "", host: "", how: "", expires: "", note: "" };
+  for (const l of lines.slice(1)) {
+    if (!l) continue;
+    let m: RegExpExecArray | null;
+    if ((m = /^Code\s+(\S.*)$/.exec(l))) out.code = m[1];
+    else if ((m = /^Address\s+(\S+)$/.exec(l))) out.address = m[1];
+    else if ((m = /^Direct\s+(\S+)$/.exec(l))) out.direct = m[1];
+    else if ((m = /^The page is on (\S+)$/.exec(l))) out.host = m[1];
+    else if (/^\S?\s*Waiting for you to/.test(l)) out.expires = /· (the code works for .+)$/.exec(l)?.[1] ?? "";
+    else if (/^https?:\/\//.test(l)) out.address ||= l;
+    else if (/^(Open the address|The page is open)/.test(l)) out.how = l;
+    else if (out.how) out.note = l;
+  }
+  return out;
 }
 
 /** The trust question's parts (onboard.go trustPicker): the question, the

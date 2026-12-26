@@ -38,7 +38,7 @@
   const words = [
     "perm edit", "perm new", "perm shell", "perm rm", "perm checks", "perm mcp",
     "guard stop", "guard account", "guard runas", "guard desktop", "guard kyro",
-    "ask", "ask text", "plan", "goal", "checks", "wfstop", "trust", "fork", "pick", "pick long", "key", "notices", "goal state",
+    "ask", "ask text", "plan", "goal", "checks", "wfstop", "trust", "fork", "signin", "mcp signin", "pick", "pick long", "key", "notices", "goal state",
   ];
 
   onMount(() => {

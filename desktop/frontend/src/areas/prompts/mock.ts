@@ -5,8 +5,8 @@
 //
 //   perm edit · perm new · perm shell · perm rm · perm checks · perm mcp ·
 //   guard stop · guard account · guard runas · guard desktop · guard kyro ·
-//   ask · ask text · plan · goal · checks · wfstop · trust · fork · pick ·
-//   pick long · key · notices · goal state
+//   ask · ask text · plan · goal · checks · wfstop · trust · fork · signin ·
+//   mcp signin · pick · pick long · key · notices · goal state
 //
 // and run_command repomap shows the code map. The registry
 // (lib/backend/mock/scenarios/index.ts) can take promptScenarios; the dev
@@ -282,6 +282,30 @@ function pickers(core: MockCore, word: string): boolean {
       core.add("picker", {
         title: "Resume a conversation", filter: true, selected: "i0",
         options: Array.from({ length: 320 }, (_, i) => ({ id: "i" + i, label: `Conversation ${i + 1}: ${["dark mode", "login redirect", "members paging", "poll counting"][i % 4]}`, description: `${i + 1} turns · ${i}h ago` })),
+      });
+      return true;
+    case "signin":
+      core.add("picker", {
+        title:
+          "Sign in to your Kyro console\n\n╭──────────────────────────────────────────╮\n│  Code     ABCD-EFGH                      │\n│  Address  https://kyro.skynest.uk/device │\n╰──────────────────────────────────────────╯\n\nThe page is open in your browser: check the code matches, then confirm it.\n\n⠋ Waiting for you to confirm · the code works for 9 min",
+        selected: "i0",
+        options: [
+          { id: "i0", label: "Open the page again", description: "in your browser" },
+          { id: "i1", label: "Stop", description: "stop waiting; nothing is saved" },
+        ],
+      });
+      return true;
+    case "mcp signin":
+      core.add("picker", {
+        title:
+          "Sign in to the MCP server github\n\nThe page is on github.com\n\nThe page is open in your browser: sign in there and Kyro goes on by itself.\n\n⠋ Waiting for you to sign in",
+        selected: "i0",
+        options: [
+          { id: "i0", label: "Open the page again", description: "in your browser" },
+          { id: "i1", label: "Copy the address", description: "to open it in another browser" },
+          { id: "i2", label: "Paste the address it came back to", description: "when the browser is on another computer" },
+          { id: "i3", label: "Stop", description: "stop waiting; nothing is saved" },
+        ],
       });
       return true;
     case "key":

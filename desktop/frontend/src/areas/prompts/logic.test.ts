@@ -17,6 +17,7 @@ import {
   parseNumbered,
   permissionHead,
   pickerKind,
+  signInParts,
   planSections,
   questionParts,
   resolvedWords,
@@ -188,6 +189,22 @@ describe("pickers", () => {
   it("words the fork rows as the dialog does", () => {
     expect(forkRow("All of it", "a copy of the whole conversation").sub).toBe("The whole conversation, up to now.");
     expect(forkRow("Before Add a toggle", "12:04")).toEqual({ title: "Before “Add a toggle”", sub: "Sent at 12:04 · the message comes back into the new session’s box." });
+  });
+});
+
+describe("sign-in", () => {
+  const nl = String.fromCharCode(10);
+  it("reads the console's code and address out of the engine's box", () => {
+    const title = ["Sign in to your Kyro console", "", "╭──────╮", "│  Code     ABCD-EFGH  │", "│  Address  https://kyro.skynest.uk/device │", "╰──────╯", "", "The page is open in your browser: check the code matches, then confirm it.", "", "⠋ Waiting for you to confirm · the code works for 9 min"].join(nl);
+    expect(pickerKind({ title, options: [] })).toBe("signin");
+    const p = signInParts(title);
+    expect(p).toMatchObject({ kind: "kyro", code: "ABCD-EFGH", address: "https://kyro.skynest.uk/device", expires: "the code works for 9 min" });
+    expect(p.how).toContain("check the code matches");
+  });
+
+  it("reads an MCP server's sign-in", () => {
+    const p = signInParts(["Sign in to the MCP server github", "", "The page is on github.com", "", "The page is open in your browser: sign in there.", "", "⠋ Waiting for you to sign in"].join(nl));
+    expect(p).toMatchObject({ kind: "mcp", title: "Sign in to github", server: "github", host: "github.com" });
   });
 });
 

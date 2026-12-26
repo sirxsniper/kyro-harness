@@ -25,6 +25,7 @@ export const icons = {
   update: '<path d="M10 3v9M6 8.5l4 4 4-4"/><path d="M4 14v1.5A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5V14"/>',
   refresh: '<path d="M16 10a6 6 0 1 1-1.8-4.3"/><path d="M16.5 3.5v3.5H13"/>',
   flag: '<path d="M5 17V3.5M5 4h9l-2 3.5 2 3.5H5"/>',
+  plug: '<path d="M7 3v4M13 3v4M5 7h10v3a5 5 0 0 1-10 0z"/><path d="M10 15v2.5"/>',
   play: '<path d="M6.5 4.5v11l9-5.5z"/>',
   pause: '<path d="M7 4.5v11M13 4.5v11"/>',
   spinner: '<circle cx="10" cy="10" r="7" stroke-opacity="0.25"/><path d="M17 10a7 7 0 0 0-7-7"/>',

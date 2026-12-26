@@ -15,6 +15,7 @@
   import PickerCard from "./cards/PickerCard.svelte";
   import TrustDialog from "./dialogs/TrustDialog.svelte";
   import ForkDialog from "./dialogs/ForkDialog.svelte";
+  import SignInDialog from "./dialogs/SignInDialog.svelte";
   import { claimed, giveBack, typedKey, typing, watchTyping, type Answer, type Gate } from "./held.svelte";
   import { nextMode, pickerKind, settleMs, tail, typingHoldMs } from "./logic";
   import { shell } from "./app";
@@ -202,6 +203,8 @@
           <TrustDialog item={open as Item<"picker">} {folder} {pending} {error} {gate} {answer} />
         {:else if kind === "fork"}
           <ForkDialog item={open as Item<"picker">} {pending} {error} {gate} {answer} />
+        {:else if kind === "signin"}
+          <SignInDialog item={open as Item<"picker">} {pending} {error} {gate} {answer} />
         {:else}
           <PickerCard bind:this={card} item={open as Item<"picker">} {pending} {error} {gate} {answer} {held} />
         {/if}
