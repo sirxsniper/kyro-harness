@@ -100,7 +100,7 @@
         {#if f.removed}<span class="del tnum">−{f.removed}</span>{/if}
       {/if}
       {#if exit !== undefined}<span class="res">·</span><span class={exit === 0 ? "add" : "del"}>exit {exit}</span>{/if}
-      {#if display}<span class="res">· {display}</span>{/if}
+      {#if display}<span class="res disp" title={display.length > 60 ? display : undefined}>· {display}</span>{/if}
       {#if f.status === "denied"}<span class="res">· not allowed</span>{/if}
       {#if f.status === "stopped"}<span class="warnw">· stopped</span>{/if}
       {#if f.auto}<span class="by">by Kyro</span>{/if}
@@ -217,8 +217,10 @@
     white-space: nowrap;
     flex: none;
   }
-  .head > .res:last-of-type {
-    flex: 0 1 auto;
+  /* What the call came to takes the room the call's own words leave: a long
+     one (a check's failure) is cut, never the summary to "the pr…". */
+  .head > .disp {
+    flex: 0 1000 auto;
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;

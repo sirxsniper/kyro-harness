@@ -10,6 +10,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect } from "../lib/fixtures.ts";
+import type { Script } from "../lib/fake.ts";
 import { catchCalls, countIn, files, idle, prefsFile, readJSON, script, shot, waitCaught, waitPrefs } from "./session-lib.ts";
 
 const dark = { theme: "dark", motion: "full", thinking: "collapsed" };
@@ -118,6 +119,40 @@ test("a reply whose words are all in its thinking: the turn ends saying so, its 
   await idle(app, id);
   expect(await countIn(app, "ended its turn with no reply")).toBe(1);
   expect(await countIn(app, "Let me weigh the two options")).toBe(0);
+});
+
+test("a Checks row whose failure is long keeps its own summary whole; the failure is what is cut", async ({ launch }) => {
+  // As Kryo's live run showed: "Checks  the pr… · These checks only look at files …".
+  const checkScript: Script = {
+    models: script.models,
+    turns: [
+      { name: "make", match: { user: "(?i)^make app\\.js" }, reply: [{ tool: "write_file", args: { file_path: "app.js", content: "console.log(1);\nconsole.log(2);\nconsole.log(3);\n" } }] },
+      { name: "look", match: { tool: "write_file" }, reply: [{ tool: "verify", args: { checks: ["grep -q console app.js"] } }] },
+      { name: "told", match: { tool: "verify" }, reply: [{ text: "Not verified: the checks were refused." }] },
+      { name: "asked", match: { user: "(?s)^\\[Kyro\\]" }, reply: [{ text: "Not verified: the checks were refused." }] },
+    ],
+    default: { reply: [{ text: "Fake reply to: {{user}}" }] },
+  };
+  const app = await launch({ script: checkScript, files, git: true, prefs: dark, settings: { mode: "auto" } });
+  const page = app.page;
+  const id = (await app.sessions())[0].id;
+  const log = page.getByRole("log", { name: "Conversation" });
+  await app.sendMessage("make app.js and check it");
+  await app.waitForText("Not verified: the checks were refused.");
+  await idle(app, id);
+  const row = log.locator(".tool").filter({ has: page.locator(".label", { hasText: /^Checks$/ }) }).last();
+  await expect(row.locator(".disp")).toContainText("only look at files");
+  const cut = await row.locator(".head").evaluate((h) => {
+    const over = (sel: string) => {
+      const el = h.querySelector(sel) as HTMLElement | null;
+      return el ? el.scrollWidth > el.clientWidth + 1 : null;
+    };
+    return { sum: over(".sum"), disp: over(".disp"), text: (h.querySelector(".sum") as HTMLElement | null)?.innerText };
+  });
+  expect(cut.sum, `the summary "${cut.text}" is cut`).toBe(false);
+  expect(cut.disp, "the long failure is the part cut").toBe(true);
+  await row.scrollIntoViewIfNeeded();
+  await shot(app, "conversation-checks-row-long-failure");
 });
 
 test("tool rows: write, edit, reads folded, a command's output, a failure and the task list, each really done", async ({ launch }) => {
