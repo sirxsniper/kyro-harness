@@ -72,16 +72,20 @@
   <div class="body kdp-scroll" id="kdp-tabpanel" role="tabpanel" aria-labelledby={"kdp-tab-" + tab} tabindex="-1">
     {#if !session}
       <p class="empty">Open a session to see its work here.</p>
-    {:else if tab === "work"}
-      <WorkTab {session} {toasts} />
-    {:else if tab === "changes"}
-      <ChangesTab {session} {toasts} />
-    {:else if tab === "pictures"}
-      {#await import("./pictures/PicturesView.svelte") then m}
-        <m.default {session} embedded />
-      {/await}
     {:else}
-      <SessionTab {session} {onContext} />
+      {#key session.id}
+        {#if tab === "work"}
+          <WorkTab {session} {toasts} />
+        {:else if tab === "changes"}
+          <ChangesTab {session} {toasts} />
+        {:else if tab === "pictures"}
+          {#await import("./pictures/PicturesView.svelte") then m}
+            <m.default {session} embedded />
+          {/await}
+        {:else}
+          <SessionTab {session} {onContext} />
+        {/if}
+      {/key}
     {/if}
   </div>
 

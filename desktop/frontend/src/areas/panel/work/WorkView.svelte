@@ -80,6 +80,10 @@
   const anyBackground = $derived(work.jobs.some((j) => jobState(j) === "running") || work.agents.some((a) => a.state === "running" && a.background));
 
   let stopArmed = $state(false);
+  // What S can stop: a running workflow (its turn), a background agent at work, a running job.
+  const stoppable = $derived(
+    (current?.kind === "workflow" && work.workflow?.state === "running") || (agent?.state === "running" && !!agent.background) || (!!job && jobState(job) === "running"),
+  );
   let allOpen = $state<boolean | undefined>(undefined);
   let stopAllArmed = $state(false);
   let agentDetail: AgentDetail | undefined = $state();
@@ -114,7 +118,7 @@
         break;
       case "s":
       case "S":
-        if (stopArmed) return; // the confirm's own buttons take it from here
+        if (stopArmed || !stoppable) return; // the confirm's own buttons take it from here
         stopArmed = true;
         break;
       case "c":

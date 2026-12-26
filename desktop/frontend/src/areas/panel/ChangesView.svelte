@@ -8,5 +8,8 @@
 </script>
 
 {#await import("./changes/ChangesView.svelte") then m}
-  <m.default {...props} />
+  <!-- A view starts afresh for another session. -->
+  {#key props.session?.id}
+    <m.default {...props} />
+  {/key}
 {/await}
