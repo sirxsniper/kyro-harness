@@ -27,6 +27,8 @@ const script: Script = {
   turns: [
     ...writes("one", "two", "three", "four", "five", "six", "seven", "eight", "notes", "old", "nine", "ten"),
     { name: "long", match: { user: "(?i)^write long$" }, reply: [{ tool: "write_file", args: { file_path: "long.txt", content: Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n") + "\n" } }] },
+    { name: "helper", match: { user: "(?i)^use a helper" }, reply: [{ tool: "agent", args: { role: "explorer", task: "Push the branch to origin and report.", title: "Push it" } }] },
+    { name: "sub-push", match: { user: "Push the branch to origin and report" }, reply: [{ tool: "run_shell_command", args: { command: "git push origin main" } }] },
     { name: "after-tool", match: { after: "tool" }, reply: [{ text: "Told: {{tool_result}}" }] },
   ],
   default: { reply: [{ text: "Fake reply to: {{user}}" }] },
@@ -308,4 +310,57 @@ test("a long change: the preview cut to its first rows, Show all lines and Ctrl 
   await page.keyboard.press("1");
   await done(app, id, n);
   expect(readFileSync(join(app.home.project, "long.txt"), "utf8").split("\n").length).toBe(41);
+});
+
+test("a subagent's card says whose it is; a card answered elsewhere goes; /mode's list", async ({ launch }) => {
+  const app = await launch({ script });
+  const page = app.page;
+  const id = (await app.sessions())[0].id;
+  let n = 0;
+
+  // An agent asks: the card names it; no, with words, reaches that agent
+  // (its model), not the main one.
+  n = await send(app, id, "use a helper");
+  const c = await cardShown(page, "Kyro wants to run this command");
+  await expect(c).toContainText("for the explorer");
+  await expect(c).toContainText("git push origin main");
+  await expect(c).toContainText("sends something off this machine");
+  // the right panel's RUNNING has the agent, waiting for the user
+  const running = page.getByRole("complementary").getByRole("region", { name: "Running" });
+  await expect(running).toContainText("explorer");
+  await expect(running).toContainText("waiting for your permission");
+  await shot(app, "permission-09-subagent-card");
+  await page.keyboard.press("3");
+  await c.getByPlaceholder("Tell Kyro what to do instead").fill("Do not push; report what would go.");
+  await page.keyboard.press("Enter");
+  await done(app, id, n);
+  const pushed = (await app.fake!.chats()).find((r) => r.tool_name === "run_shell_command");
+  expect(pushed?.tool_result).toContain("Do not push; report what would go.");
+  expect(pushed?.user).toContain("Push the branch to origin and report");
+
+  // Answered from elsewhere (another window, the console's page): the
+  // docked card goes and the line says how it was answered.
+  n = await send(app, id, "write nine");
+  await cardShown(page, "nine.txt");
+  const p = (await app.transcript(id)).items.findLast((i) => i.kind === "permission" && !i.fields.resolved)!;
+  const ack = await app.command(id, { type: "answer", request_id: p.id, option_id: "no", text: "Not now." });
+  expect(ack.status).not.toBe("refused");
+  await expect(card(page)).toBeHidden();
+  await app.waitForText("Declined: Not now.");
+  await done(app, id, n);
+  expect(existsSync(join(app.home.project, "nine.txt"))).toBe(false);
+  await expect(app.composer()).toBeVisible();
+
+  // /mode with no word opens Options at its Permission mode: Auto from there.
+  await app.sendMessage("/mode");
+  const options = page.getByRole("dialog", { name: "Options for this session" });
+  await expect(options).toBeVisible({ timeout: 15_000 });
+  const modes = options.getByRole("radiogroup", { name: "Permission mode" });
+  await expect(modes.getByRole("radio", { name: "Ask" })).toBeChecked();
+  await shot(app, "permission-10-mode-options");
+  await modes.getByRole("radio", { name: "Auto" }).click();
+  await expect.poll(async () => (await app.transcript(id)).state.status?.mode).toBe("auto");
+  await expect(modes.getByRole("radio", { name: "Auto" })).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(options).toBeHidden();
 });
