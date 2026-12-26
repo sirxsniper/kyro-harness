@@ -1,28 +1,44 @@
 <script lang="ts">
   // What the engine's setup said (kyro plugin, kyro mcp): its lines by
-  // level, the blocks it printed in monospace, or why it was refused.
+  // level, or why it was refused. What it printed (a plugin's manifest, a
+  // server's settings as written) folds into one code block under "Show
+  // what it wrote"; the command line's own hints (/reload, /plugins, the
+  // next start) are left out once the window has loaded the change.
   import type { SetupLine } from "../../../lib/contract";
   import Icon from "./Icon.svelte";
 
-  let { lines = [], error }: { lines?: SetupLine[]; error?: string } = $props();
+  let { lines = [], error, loaded = false }: { lines?: SetupLine[]; error?: string; loaded?: boolean } = $props();
+
+  /** A hint only the terminal needs, or one the window has done. */
+  const cliHint = (t: string) => /\/(reload|plugins|mcp)\b|kyro (mcp|plugin) /i.test(t) || (loaded && /next start|when it next starts/i.test(t));
+  const said = $derived(lines.filter((l) => l.level !== "text" && !(l.level !== "error" && l.level !== "warn" && cliHint(l.text))));
+  const printed = $derived(
+    lines
+      .filter((l) => l.level === "text")
+      .map((l) => l.text)
+      .join("\n"),
+  );
+  let open = $state(false);
 </script>
 
 <div class="lines kd-unfold" role="status">
   {#if error}
     <p class="ln error"><Icon name="warn" size={14} /><span>{error}</span></p>
   {/if}
-  {#each lines as l, i (i)}
-    {#if l.level === "text"}
-      <pre class="blk">{l.text}</pre>
-    {:else}
-      <p class={["ln", l.level]}>
-        {#if l.level === "ok"}<Icon name="check" size={14} />{:else if l.level === "warn" || l.level === "error"}<Icon name="warn" size={14} />{:else if l.level !== "title"}<Icon
-            name="info"
-            size={14} />{/if}
-        <span>{l.text}</span>
-      </p>
-    {/if}
+  {#each said as l, i (i)}
+    <p class={["ln", l.level]}>
+      {#if l.level === "ok"}<Icon name="check" size={14} />{:else if l.level === "warn" || l.level === "error"}<Icon name="warn" size={14} />{:else if l.level !== "title"}<Icon
+          name="info"
+          size={14} />{/if}
+      <span>{l.text}</span>
+    </p>
   {/each}
+  {#if printed}
+    <button type="button" class="more" aria-expanded={open} onclick={() => (open = !open)}>
+      <Icon name="chevron-down" size={14} />{open ? "Hide what it wrote" : "Show what it wrote"}
+    </button>
+    {#if open}<pre class="blk kd-unfold">{printed}</pre>{/if}
+  {/if}
 </div>
 
 <style>
@@ -62,12 +78,36 @@
     font-weight: 600;
     color: var(--k-text);
   }
+  .more {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 22px;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: 500 12.5px/18px var(--k-font);
+    color: var(--k-text2);
+  }
+  .more:hover {
+    color: var(--k-text);
+  }
+  .more[aria-expanded="false"] :global(svg) {
+    transform: rotate(-90deg);
+  }
   .blk {
-    margin: 0;
-    padding: 2px 0 2px 22px;
+    margin: 2px 0 0 22px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--k-code-bg);
+    border: 1px solid var(--k-line-soft);
     font: 400 12px/18px var(--k-mono);
+    font-variant-ligatures: none;
     color: var(--k-text2);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+    max-height: 240px;
+    overflow: auto;
   }
 </style>
