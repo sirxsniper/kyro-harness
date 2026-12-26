@@ -98,6 +98,10 @@ func (m *model) rcCommand(c rcCmdMsg) tea.Cmd {
 			break
 		}
 		res.what, res.text = "taken_back", &back
+		if res.desk {
+			cmd = m.say(deskBackNotice, "info")
+			break
+		}
 		cmd = m.say("Taken back from the console: what Kyro had not read yet.", "info")
 	case "answer_now":
 		if cmd = m.answerNow(); cmd == nil {
@@ -491,8 +495,12 @@ func (m *model) rcStopWork(c rcCmdMsg, res *rcResult) tea.Cmd {
 	if !m.running && m.noting == nil && m.loading == nil {
 		return res.refuse("Nothing is running.")
 	}
+	var said tea.Cmd
 	if back := m.takeBack(); back != "" {
 		res.text = &back
+		if res.desk {
+			said = m.say(deskBackNotice, "info") // the window puts them back in its message box
+		}
 	}
 	res.what = "stopping"
 	// As ctrl+c on a box (keyPermission, keyAsk): the question on screen
@@ -510,11 +518,15 @@ func (m *model) rcStopWork(c rcCmdMsg, res *rcResult) tea.Cmd {
 		}
 		p.remote = ""
 		if !m.running || m.stopping {
-			return wake
+			return tea.Batch(said, wake)
 		}
 	}
-	return m.stop()
+	return tea.Batch(said, m.stop())
 }
+
+// deskBackNotice is Kyro Desktop's line when the messages Kyro had not read
+// go back into its message box (taken back, or with a stop).
+const deskBackNotice = "Your messages Kyro had not read are back in the message box."
 
 // The agent events of a page's message, as an item's note: Kyro reads it at
 // its next step, or after this turn.

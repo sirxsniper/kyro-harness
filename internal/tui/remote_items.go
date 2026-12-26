@@ -224,7 +224,7 @@ func (m *model) rcEvent(e agent.Event) {
 	case agent.EvToolEnd:
 		m.rcToolEnd(e, parent)
 	case agent.EvNotice:
-		f := remote.Fields{"text": e.Text, "level": levelOf(e.Level)}
+		f := remote.Fields{"text": product.Say(e.Text), "level": levelOf(e.Level)} // Kyro Desktop's words in its window
 		if e.Sub != "" {
 			f["sub"] = e.Sub
 		}

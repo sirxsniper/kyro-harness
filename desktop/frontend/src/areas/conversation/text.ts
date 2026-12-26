@@ -14,6 +14,13 @@ export function shown(t: TextOrBlob | undefined): string {
   return t.preview ?? "";
 }
 
+/** A guidance line as the terminal writes it (design spec 7): "guidance ·
+ * the same command failed twice". */
+export function guideLine(label: string | undefined): string {
+  const l = (label ?? "").trim();
+  return !l ? "guidance" : /^guidance\b/i.test(l) ? l : "guidance · " + l;
+}
+
 export function blobUrl(sha: string, type?: string): string {
   return `/kd/blob/${sha}${type ? `?type=${encodeURIComponent(type)}` : ""}`;
 }

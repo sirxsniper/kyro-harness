@@ -123,6 +123,8 @@ var desktopWords = strings.NewReplacer(
 	"change the server in /settings → Servers and keys", "change the server in Settings › Models and servers",
 	"another Kyro Code", "another Kyro Desktop session",
 	"Kyro Code", "Kyro Desktop",
+	// a window shows no Markdown in a notice: the section by its name
+	`A "## Checks" list in KYRO.md`, "A Checks section in KYRO.md",
 )
 
 // Terminal reports whether the app is the terminal app.

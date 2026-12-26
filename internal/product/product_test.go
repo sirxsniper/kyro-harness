@@ -63,6 +63,15 @@ func TestSayIsKyroCodesWordsUntouched(t *testing.T) {
 	if got := Say(lines[4]); got != `fake has no model "m". Change the server in Settings › Models and servers.` {
 		t.Fatalf("desktop words = %q", got)
 	}
+	// nor raw Markdown in a notice
+	checks := `This folder has no build or tests Kyro can run, so the model proves each change itself: it runs it, tests it or pictures it. A "## Checks" list in KYRO.md tells Kyro what to run.`
+	if got := Say(checks); got != "This folder has no build or tests Kyro can run, so the model proves each change itself: it runs it, tests it or pictures it. A Checks section in KYRO.md tells Kyro what to run." {
+		t.Fatalf("desktop words = %q", got)
+	}
+	Set(KyroCode)
+	if got := Say(checks); got != checks {
+		t.Fatalf("Kyro Code's line changed: %q", got)
+	}
 }
 
 func TestOnSetMakesValuesAgain(t *testing.T) {

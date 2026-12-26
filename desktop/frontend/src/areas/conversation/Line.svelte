@@ -12,7 +12,7 @@
   import { getApp } from "../shell/app.svelte";
   import { DocumentCard, GoalMetCard, NoticeLine, ResolvedPrompt } from "../prompts";
   import Markdown from "./Markdown.svelte";
-  import { shown, whole, isBlob } from "./text";
+  import { guideLine, shown, whole, isBlob } from "./text";
 
   let { item, session }: { item: Item; session: Session } = $props();
   const app = getApp();
@@ -139,7 +139,7 @@
 {:else if resolved}
   <ResolvedPrompt {item} />
 {:else if item.kind === "guide"}
-  <div class="quiet guide"><Icon name="sparkle" size={12} />{String(f.label ?? "guidance")}</div>
+  <div class="quiet guide"><Icon name="sparkle" size={12} />{guideLine(f.label as string | undefined)}</div>
 {:else}
   <div class="quiet">{String(f.text ?? f.title ?? "")}</div>
 {/if}

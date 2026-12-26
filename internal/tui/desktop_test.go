@@ -359,6 +359,36 @@ func TestDesktopLargestItemsInTheWindowsWords(t *testing.T) {
 	}
 }
 
+// Taken back, or with a stop, the messages Kyro had not read go back into
+// the window's message box with Kyro Desktop's line (design spec 6g), not
+// the console's.
+func TestDesktopTakeBackSaysTheMessageBox(t *testing.T) {
+	for _, how := range []string{"take_back", "stop"} {
+		m, v := deskModel(t)
+		m.running, m.agentTurn = true, true
+		m.cancel = func() {}
+		deskRun(t, m, v, remote.Command{Type: "send_message", ID: "d1", Text: "also check the readme"})
+		v.Take()
+		v.Sent("d2")
+		m.Update(rcCmdMsg(remote.Command{Type: how, ID: "d2"}))
+		said, back := "", ""
+		for _, ev := range v.Take() {
+			if ev["type"] == "item_add" && ev["kind"] == "notice" {
+				said += fmt.Sprint(asJSON(ev["fields"])["text"]) + "|"
+			}
+			if ev["type"] == "command_ack" && ev["command_id"] == "d2" {
+				back, _ = asJSON(ev)["text"].(string)
+			}
+		}
+		if back != "also check the readme" {
+			t.Fatalf("%s: given back %q", how, back)
+		}
+		if !strings.Contains(said, deskBackNotice) || strings.Contains(said, "console") {
+			t.Fatalf("%s: said %q", how, said)
+		}
+	}
+}
+
 // Stopped from the window, the turn's "Stopping…" is the activity strip's
 // word, not a notice the conversation keeps (design spec 6f).
 func TestDesktopStoppingIsNoNotice(t *testing.T) {

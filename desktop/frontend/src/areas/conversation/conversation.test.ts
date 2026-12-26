@@ -3,7 +3,15 @@ import type { Item } from "../../lib/contract";
 import { layout } from "./blocks";
 import { parseDiff, wordMarks } from "./diff";
 import { renderMarkdown, stableEnd } from "./markdown";
-import { splitThink } from "./text";
+import { guideLine, splitThink } from "./text";
+
+describe("guidance", () => {
+  it("says guidance first, as the terminal does", () => {
+    expect(guideLine("unfinished task list items")).toBe("guidance · unfinished task list items");
+    expect(guideLine("guidance · keep the tests")).toBe("guidance · keep the tests");
+    expect(guideLine(undefined)).toBe("guidance");
+  });
+});
 
 const it_ = (id: string, kind: string, fields: Record<string, unknown> = {}, parent?: string) => ({ id, kind, fields, parent }) as unknown as Item;
 

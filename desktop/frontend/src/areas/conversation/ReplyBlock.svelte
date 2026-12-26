@@ -15,7 +15,7 @@
   import ToolRow from "./ToolRow.svelte";
   import TurnEnd from "./TurnEnd.svelte";
   import WorkRow from "./WorkRow.svelte";
-  import { splitThink } from "./text";
+  import { guideLine, splitThink } from "./text";
 
   let {
     entries,
@@ -65,7 +65,7 @@
           <WorkRow item={e.item} />
         {:else if e.item.kind === "guide"}
           {const g = $derived(e.item.fields as { label?: string; sub?: string })}
-          <div class="guide"><Icon name="sparkle" size={12} />{#if g.sub}<span class="role">{g.sub}</span>{/if}{g.label ?? "guidance"}</div>
+          <div class="guide"><Icon name="sparkle" size={12} />{#if g.sub}<span class="role">{g.sub}</span>{/if}{guideLine(g.label)}</div>
         {/if}
       </div>
     {/each}
