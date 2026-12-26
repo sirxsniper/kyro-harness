@@ -28,6 +28,12 @@ body {
   --font: "Inter Variable", Inter, Cantarell, "Noto Sans", system-ui, sans-serif;
 }
 
+/* The caret blinks only for a while after the user acts (lib/ui/caret.ts),
+   then stays lit: a blink repaints the page twice a second. */
+:root:not([data-caret="blink"]) {
+  caret-animation: manual;
+}
+
 button,
 input,
 textarea,

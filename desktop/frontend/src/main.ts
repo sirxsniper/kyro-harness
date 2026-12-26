@@ -5,5 +5,7 @@ import { mount } from "svelte";
 import "./app.css";
 import App from "./App.svelte";
 import { backend } from "./lib/backend";
+import { caretRests } from "./lib/ui/caret";
 
+caretRests();
 mount(App, { target: document.getElementById("app")!, props: { backend } });
