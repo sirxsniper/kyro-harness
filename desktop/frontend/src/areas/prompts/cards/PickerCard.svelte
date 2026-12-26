@@ -170,7 +170,7 @@
           role="option"
           id={item.id + "-" + o.id}
           data-id={o.id}
-          class="row"
+          class={["row", o.description && "two"]}
           aria-selected={sel === o.id}
           aria-disabled={o.disabled || undefined}
           tabindex={sel === o.id ? 0 : -1}
@@ -270,8 +270,14 @@
     text-align: left;
     font: 400 13px/18px var(--font);
     width: 100%;
+    /* The list scrolls: a row keeps its own height (two lines with a
+       description) rather than being squeezed to fit, which cut it. */
+    flex: none;
     content-visibility: auto;
     contain-intrinsic-size: auto 36px;
+  }
+  .row.two {
+    contain-intrinsic-size: auto 54px;
   }
   .row:hover,
   .row[aria-selected="true"] {
