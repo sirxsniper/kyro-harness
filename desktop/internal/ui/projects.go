@@ -530,6 +530,19 @@ func (d *Desktop) RenameConversation(path, title string) error {
 	return nil
 }
 
+// ConversationTurns are a saved conversation's exchanges (what the user
+// wrote, Kyro's answers without its thinking, its tool calls), for the
+// sessions view's timeline of one not open in a session.
+func (d *Desktop) ConversationTurns(path string) ([]api.ConversationTurn, error) {
+	p, err := d.logPath(path)
+	if err != nil {
+		return nil, err
+	}
+	out := []api.ConversationTurn{}
+	err = d.runTool(map[string]any{"op": "turns", "path": p}, &out)
+	return out, err
+}
+
 // DeleteConversation deletes a saved conversation, as /resume's delete
 // does; never one open in a session (here or in another Kyro Desktop).
 func (d *Desktop) DeleteConversation(path string) error {

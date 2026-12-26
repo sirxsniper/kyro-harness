@@ -181,6 +181,15 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
     async searchConversations(folder, q) {
       return (projects.find((p) => p.folder === folder)?.recent ?? []).filter((c) => c.title.toLowerCase().includes(q.toLowerCase()));
     },
+    async conversationTurns(path) {
+      const c = projects.flatMap((p) => p.recent).find((x) => x.path === path);
+      if (!c) throw new Error("that is not a saved conversation of this app's");
+      return [
+        { index: 0, user: c.title, replies: ["I'll start with the settings page: the form reads its colours from fixed values."], tools: 4 },
+        { index: 1, user: "Keep the toggle's choice when the page reloads", replies: ["Done: the choice is saved on the member's profile, and the page reads it before it draws."], tools: 6 },
+        { index: 2, user: "Run the tests again", replies: ["npm test: 18 passed."], tools: 1 },
+      ];
+    },
     async openSession(req: OpenSessionRequest) {
       next += 1;
       const id = "s" + next;

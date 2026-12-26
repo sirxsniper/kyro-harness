@@ -22,12 +22,12 @@ import (
 
 // Request is one request: Op and its fields.
 type Request struct {
-	Op string `json:"op"` // conversations, search, rename, import_offer, import
+	Op string `json:"op"` // conversations, search, rename, turns, import_offer, import
 
 	Files  []string     `json:"files,omitempty"`  // conversations: the logs to read
 	Folder string       `json:"folder,omitempty"` // search
 	Query  string       `json:"query,omitempty"`  // search
-	Path   string       `json:"path,omitempty"`   // rename
+	Path   string       `json:"path,omitempty"`   // rename, turns
 	Title  string       `json:"title,omitempty"`  // rename
 	Choice ImportChoice `json:"choice,omitzero"`  // import
 	// Declined: the window's prefs say the import was declined.
@@ -115,6 +115,12 @@ func Do(req Request) (any, error) {
 			return nil, errors.New("give it a name")
 		}
 		return nil, session.AddEvent(p, "name", map[string]any{"name": title})
+	case "turns":
+		p, err := sessionLog(req.Path)
+		if err != nil {
+			return nil, err
+		}
+		return Turns(p)
 	case "import_offer":
 		return Offer(req.Declined)
 	case "import":

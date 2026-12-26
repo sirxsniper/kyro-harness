@@ -16,7 +16,7 @@ import type {
   WindowAction,
   WindowInfo,
 } from "./app";
-import type { Conversation, ImportChoice, ImportOffer, ImportResult, Project } from "./projects";
+import type { Conversation, ConversationTurn, ImportChoice, ImportOffer, ImportResult, Project } from "./projects";
 import type { AlertEvent, AttachFile, CloseResult, Completion, FrameEvent, OpenEvent, OpenSessionRequest, SessionEvent, SessionInfo } from "./sessions";
 import type { SessionCommand } from "./protocol";
 import type { DoctorReport, EngineFileRequest, MCPRequest, PluginRequest, SetupResult } from "./setup";
@@ -52,6 +52,8 @@ export interface Backend {
   renameConversation(path: string, title: string): Promise<void>;
   deleteConversation(path: string): Promise<void>;
   searchConversations(folder: string, query: string): Promise<Conversation[]>;
+  /** A saved conversation's exchanges, oldest first (at most the last 400): the sessions view's timeline. */
+  conversationTurns(path: string): Promise<ConversationTurn[]>;
 
   // ---- live sessions
   openSession(req: OpenSessionRequest): Promise<SessionInfo>;
@@ -119,6 +121,7 @@ export const goMethods: Record<Exclude<keyof Backend, "on">, string> = {
   renameConversation: "RenameConversation",
   deleteConversation: "DeleteConversation",
   searchConversations: "SearchConversations",
+  conversationTurns: "ConversationTurns",
   openSession: "OpenSession",
   sessions: "Sessions",
   closeSession: "CloseSession",

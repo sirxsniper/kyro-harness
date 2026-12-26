@@ -82,3 +82,16 @@ export interface ImportResult {
   copied: string[];
   problems: string[];
 }
+
+/** One exchange of a saved conversation (conversationTurns). */
+export interface ConversationTurn {
+  /** Its place among the user's messages (0 the first; -1 where earlier turns were compacted), as /rewind lists them. */
+  index: number;
+  /** What the user wrote (at most 4,000 bytes). */
+  user: string;
+  /** Kyro's answers, without its thinking (at most 6, each at most 1,200 bytes). */
+  replies: string[];
+  tools: number;
+  /** The turns before it were compacted into a summary. */
+  summary?: boolean;
+}

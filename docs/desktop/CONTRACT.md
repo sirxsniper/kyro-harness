@@ -112,6 +112,7 @@ sign in to the Kyro console (device code), choose a model, the first mode.
 | `renameConversation(path, title)` | As `/name` (a name record in its log; a conversation open in a session is named by that session) |
 | `deleteConversation(path)` | As `/resume`'s delete; refused while it is open in a session (here, in another Kyro Desktop, or anything holding its lock) |
 | `searchConversations(folder, query)` | As `/resume`'s search (every word, in its title or anything said); `match` is the line found |
+| `conversationTurns(path): ConversationTurn[]` | A saved conversation's exchanges, oldest first (the last 400 at most), as a reopened session's history reads them: {index (its place among the user's messages, as `/rewind` lists them; -1 where earlier turns were compacted), user (at most 4,000 bytes), replies (Kyro's words without its thinking, at most 6 of 1,200 bytes), tools, summary}. The sessions view's timeline of a conversation not open in a session; rewinding or forking it opens it (`openSession`) and runs `/rewind` or `/fork` there |
 
 Event: `kd:projects` (no payload): read `projects()` again. `projects()`
 never waits on a log: a project's newest conversations not read yet come

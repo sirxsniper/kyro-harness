@@ -35,3 +35,18 @@ type Conversation struct {
 	// Match is the line that matched, for a search ("" otherwise).
 	Match string `json:"match,omitempty"`
 }
+
+// ConversationTurn is one exchange of a saved conversation.
+type ConversationTurn struct {
+	// Index is its place among the conversation's messages from the user
+	// (0 the first; -1 for where earlier turns were compacted), the order
+	// /rewind lists them in.
+	Index int    `json:"index"`
+	User  string `json:"user"` // what the user wrote (a preview: at most 4,000 bytes)
+	// Replies are Kyro's answers in the turn, without its thinking (at
+	// most 6, each at most 1,200 bytes).
+	Replies []string `json:"replies"`
+	Tools   int      `json:"tools"` // the tool calls it made
+	// Summary: the turns before it were compacted into a summary.
+	Summary bool `json:"summary,omitempty"`
+}

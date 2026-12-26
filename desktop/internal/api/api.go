@@ -103,6 +103,9 @@ type Backend interface {
 	// SearchConversations finds words in a folder's conversations, as
 	// /resume's search does.
 	SearchConversations(folder, query string) ([]Conversation, error)
+	// ConversationTurns are a saved conversation's exchanges, the oldest
+	// first (at most the last 400): the sessions view's timeline.
+	ConversationTurns(path string) ([]ConversationTurn, error)
 
 	// ---- live sessions (sessions.go) ----
 

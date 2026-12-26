@@ -57,11 +57,11 @@ describe("the index", () => {
     apply(t, { type: "item_remove", id: "p2" });
     expect(openPrompt(t)).toBeUndefined();
     expect(itemOf(t, "p2")).toBeUndefined();
-    apply(t, { type: "snapshot", reason: "rewind", omitted: 0, items: [{ id: "f9", kind: "field", fields: { label: "Key" } }] });
+    apply(t, { type: "snapshot", reason: "rewind", omitted: 0, items: [{ id: "f9", kind: "field", fields: { label: "Key", text_max: 100 } }] });
     expect(itemOf(t, "a1")).toBeUndefined();
     expect(openPrompt(t)?.id).toBe("f9");
     apply(t, { type: "item_append", id: "f9", field: "label", text: " here" });
-    expect(t.items[0].fields).toEqual({ label: "Key here" });
+    expect(t.items[0].fields).toEqual({ label: "Key here", text_max: 100 });
   });
 
   it("keeps the newest open prompt when a prompt is replaced", () => {

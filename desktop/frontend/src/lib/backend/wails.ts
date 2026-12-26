@@ -35,6 +35,7 @@ export function wailsBackend(): Backend {
     renameConversation: (path, title) => call("renameConversation", path, title),
     deleteConversation: (path) => call("deleteConversation", path),
     searchConversations: (folder, q) => call("searchConversations", folder, q),
+    conversationTurns: (path) => call("conversationTurns", path),
     openSession: (req) => call("openSession", req),
     sessions: () => call("sessions"),
     closeSession: (id, force) => call("closeSession", id, force),
