@@ -93,6 +93,24 @@ func pickNote(t *testing.T, m *model) func() []any {
 	return nil
 }
 
+// The second step says when the message was sent and how far it goes back.
+func TestRewindSaysWhenAndHowFar(t *testing.T) {
+	srv := noteServer("", false)
+	defer srv.Close()
+	m, _ := noteModel(t, srv.URL)
+	m.rewindChoose(1)
+	if m.pick == nil || !strings.HasPrefix(m.pick.note, "Sent at ") || !strings.Contains(m.pick.note, "goes back 2 turns") {
+		t.Fatalf("note: %+v", m.pick)
+	}
+	var labels []string
+	for _, it := range m.pick.items {
+		labels = append(labels, it.Label)
+	}
+	if strings.Join(labels, "|") != "Conversation, keeping a note|Conversation only" {
+		t.Fatalf("choices without a snapshot: %q", labels)
+	}
+}
+
 func TestRewindKeepingANote(t *testing.T) {
 	srv := noteServer("Tried the cache fix. Learned the lock is taken twice. Failed: the cache fix.", false)
 	defer srv.Close()

@@ -153,6 +153,13 @@
     "All of it": "A copy of the whole conversation.",
   };
 
+  // A message as a choice: quoted (the Dialogs board's Before “Add a dark
+  // mode toggle…”), so it does not read as part of the sentence.
+  function shownLabel(label: string): string {
+    if (kind === "fork" && label.startsWith("Before ")) return `Before “${firstLine(label.slice(7), 60).replace(/ …$/, "…")}”`;
+    return label;
+  }
+
   const title = $derived(
     kind === "fork" ? "Fork a new session from where?" : step === 1 ? "Go back to before which message?" : `Rewind to before: “${firstLine(chosenText || message || "", 70)}”`,
   );
@@ -185,6 +192,8 @@
     <button type="button" class="kdp-btn icon small" aria-label="Close" onclick={cancel}><Icon name="close" size={16} /></button>
   </div>
   <h2 id="kdp-rd-t">{title}</h2>
+  <!-- step 2: when it was sent and what goes back (the engine's note) -->
+  {#if kind === "rewind" && step === 2 && fields?.note}<p class="sent">{fields.note}</p>{/if}
 
   {#if busy && !options.length}
     <p class="wait"><Icon name="spinner" spin />Asking the session…</p>
@@ -195,7 +204,7 @@
           <input type="radio" name="kdp-rd" value={o.id} checked={picked === o.id} disabled={o.disabled || busy} onchange={() => (picked = o.id)} />
           <span class="radio" aria-hidden="true"></span>
           <span class="words">
-            <span class="lbl">{o.label}</span>
+            <span class="lbl">{shownLabel(o.label)}</span>
             {#if nice[o.label] || o.description}<span class="desc">{nice[o.label] ?? o.description}</span>{/if}
             {#if nice[o.label] && o.description && kind === "rewind" && step === 1}<span class="desc">{o.description}</span>{/if}
           </span>
@@ -277,6 +286,11 @@
   h2 {
     margin: 0;
     font: 600 17px/22px var(--p-ui);
+  }
+  .sent {
+    margin: -6px 0 0;
+    font: 400 13px/20px var(--p-ui);
+    color: var(--p-text-2);
   }
   .wait {
     margin: 0;
