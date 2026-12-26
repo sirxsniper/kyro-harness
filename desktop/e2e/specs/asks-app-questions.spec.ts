@@ -275,7 +275,14 @@ test("/goal: criteria sent back and agreed, Kyro carries the goal on until it is
   const page = app.page;
   const id = (await app.sessions())[0].id;
 
-  let n = await slash(app, id, "/goal a hello file exists");
+  // Options › Set a goal…: the message box takes the goal's words.
+  await page.locator("[data-testid=composer]").getByRole("button", { name: /^Options for this session/ }).click();
+  await page.getByRole("button", { name: "Set a goal…" }).click();
+  const goalBox = page.getByRole("textbox", { name: "Message: the goal" });
+  await expect(goalBox).toBeVisible();
+  let n = await ends(app, id);
+  await goalBox.fill("a hello file exists");
+  await goalBox.press("Enter");
   let c = await asks(page, "KYRO ASKS · GOAL", "Are these the success criteria for this goal?");
   await expect(c.getByRole("radio")).toHaveCount(2);
   await expect(c.getByRole("radio").nth(0)).toContainText("Yes, these are right");
