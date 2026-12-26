@@ -308,6 +308,7 @@ export class EngineLink {
     if (!s || !this.usable) return { ok: false, said: [], printed: [], message: NoSession };
     if (!opts.peek) this.busy = key;
     this.running += 1;
+    this.closed = false;
     const from = s.t.items.length;
     let listed: Listed | undefined;
     let lines: Said[] = [];

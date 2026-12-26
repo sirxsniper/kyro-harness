@@ -111,6 +111,12 @@
   }
 
   const onOff = (key: string) => /^on\b/i.test(engine.value(key));
+
+  /** "Kyro console/velo" as the design writes it: "velo · Kyro console". */
+  function modelWords(v: string): string {
+    const m = /^([^/]+)\/(\S+)(.*)$/.exec(v);
+    return m ? `${m[2]} · ${m[1]}${m[3]}` : v;
+  }
   const idleMin = $derived(/(\d+)\s*min/.exec(engine.value("idle"))?.[1] ?? "3");
 </script>
 
@@ -182,16 +188,16 @@
     <h3 class="caption">Models</h3>
     <div class="card">
       <Row label="Main model" desc="The model for the conversation in new sessions." said={engine.said.model}>
-        <Pick key="model" label="Main model" value={engine.value("model")} loaded={status?.model_loaded} />
+        <Pick key="model" label="Main model" value={modelWords(engine.value("model"))} loaded={status?.model_loaded} />
       </Row>
       <Row
         label="Subagent model"
         desc="The model every helper starts on: explorer, reviewer, critic, builder, the bench judge and your own agents."
         said={engine.said.submodel}>
-        <Pick key="submodel" label="Subagent model" value={engine.value("submodel")} />
+        <Pick key="submodel" label="Subagent model" value={modelWords(engine.value("submodel"))} />
       </Row>
       <Row label="Vision model" desc="Describes pictures when the main model cannot see. Automatic: a model on your servers that reads images." said={engine.said.vision}>
-        <Pick key="vision" label="Vision model" value={engine.value("vision")} />
+        <Pick key="vision" label="Vision model" value={modelWords(engine.value("vision"))} />
       </Row>
       <Row label="Subagents at once" desc="Most helpers working beside the main agent. A Kyro console sets its own." said={engine.said.agents}>
         <Pick key="agents" label="Subagents at once" value={engine.value("agents")} />
