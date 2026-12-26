@@ -177,9 +177,13 @@ test("first run: the Kyro console's device sign-in against a fake console, then 
         },
       },
       {
-        title: /^Signed in as Test User/,
+        // "Signed in as Test User (member) · 1 model" said above the page's question; still the Sign in step.
+        title: /^Name this server/,
         run: async (p) => {
-          const wp = p.locator("[data-testid=first-run] .wp").first();
+          const fr = p.locator("[data-testid=first-run]");
+          const wp = fr.locator(".wp").first();
+          await expect(wp.locator(".done")).toContainText(/^Signed in as Test User/);
+          await expect(fr.locator("nav[aria-label='Setup steps'] li[aria-current=step]")).toContainText("Sign in");
           await shot(app, "firstrun-kyro-signed-in");
           await wp.locator("form input").fill("kyro");
           await wp.getByRole("button", { name: "Continue" }).click();

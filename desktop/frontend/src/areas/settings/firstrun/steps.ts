@@ -24,7 +24,8 @@ export function stepOf(p: Item | undefined): StepId | undefined {
   const f = p.fields as { title?: string; label?: string; text?: string };
   const t = (f.title ?? f.label ?? f.text ?? "").trim();
   if (/^Do you trust the files/i.test(t)) return "project";
-  if (/^Sign in to your Kyro console/i.test(t)) return "signin";
+  // The sign-in's own pages: the code box, then "Signed in as …, 1 model. Name this server".
+  if (/^Sign in to your Kyro console/i.test(t) || /^Signed in as /i.test(t)) return "signin";
   if (/^How much should Kyro ask/i.test(t)) return "mode";
   if (/^(Choose a model|Which model)/i.test(t) || /^Load .+\?/i.test(t)) return "model";
   return "connect";

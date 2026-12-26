@@ -63,9 +63,24 @@
     return q ? options.filter((o) => (o.label + " " + (o.description ?? "") + " " + (o.group ?? "")).toLowerCase().includes(q)) : options;
   });
 
+  // "Signed in as Daniel (owner), 1 model. Name this server": what just
+  // happened as a status line, the question as the page's title.
+  const done = $derived.by(() => {
+    const m = /^((?:Signed in as|Connected)\b.*?)\.\s+(Name this server.*)$/i.exec(head.title.trim());
+    return m ? { line: m[1].replace(/,\s*(\d+ models?)$/, " · $1"), ask: m[2] } : undefined;
+  });
   const title = $derived(
-    kind === "connect" ? "Connect a server" : kind === "mode" ? "How much should Kyro ask you?" : head.title.replace(/^Welcome to .*?\. /, ""),
+    kind === "connect"
+      ? "Connect a server"
+      : kind === "mode"
+        ? "How much should Kyro ask you?"
+        : (done?.ask ?? head.title.replace(/^Welcome to .*?\. /, "")),
   );
+  // The two modes in the design's sentences (spec 8k), the engine's own words for any other.
+  const modeLines: Record<string, string> = {
+    Ask: "Reads freely; asks before every edit and any command that can change something.",
+    Auto: "Free hand in the project; asks before deleting, pushing, stopping or system changes.",
+  };
 
   function go(id = chosen) {
     if (id) onanswer({ option_id: id });
@@ -85,6 +100,7 @@
 </script>
 
 <div class="wp">
+  {#if done}<p class="done"><Icon name="check" size={16} />{done.line}</p>{/if}
   <h2 class="h">{title}</h2>
   {#if kind === "signin"}
     <SignInBox title={f.title ?? ""} {backend} />
@@ -94,7 +110,6 @@
     </div>
   {:else if kind === "connect" || kind === "mode"}
     {#if kind === "connect" && head.body}<p class="lead">{head.body}</p>{/if}
-    {#if kind === "mode"}<p class="lead">Shift Tab changes it any time.</p>{/if}
     <div
       class={["cards", { two: kind === "mode" }]}
       role="radiogroup"
@@ -118,47 +133,52 @@
           {/if}
           <span class="ct">
             <span class="cl">{o.label === "Kyro" ? "Kyro" : o.label}{#if /on this computer$/.test(o.label)}<span class="chip ok">Found running</span>{/if}</span>
-            {#if o.description}<span class="cd">{o.description}</span>{/if}
+            {#if kind === "mode" && modeLines[o.label]}<span class="cd">{modeLines[o.label]}</span>{:else if o.description}<span class="cd">{o.description}</span>{/if}
           </span>
           <span class="radio" aria-hidden="true"></span>
         </button>
       {/each}
     </div>
-    {#if f.note}<p class="note"><Icon name="info" size={14} />{f.note}</p>{/if}
+    {#if kind === "mode"}
+      <p class="note"><Icon name="info" size={14} />Bypass is for one session at a time: Shift Tab or Options. Shift Tab changes the mode any time.</p>
+    {:else if f.note}<p class="note"><Icon name="info" size={14} />{f.note}</p>{/if}
     <div class="nav">
       {#if !f.required}<button type="button" class="btn" onclick={() => onanswer({ dismiss: true })}>Back</button>{/if}
       <button type="button" class="btn primary" disabled={!chosen} onclick={() => go()}>Continue</button>
     </div>
   {:else if kind === "list"}
     {#if head.body}<p class="lead">{head.body}</p>{/if}
-    {#if f.filter || options.length > 8}
-      <label class="flt">
-        <Icon name="search" />
-        <span class="sr">Filter</span>
-        <input type="search" placeholder="Type to filter" bind:value={filter} />
-      </label>
-    {/if}
-    <div class="rows" role="radiogroup" tabindex="-1" aria-label={title} onkeydown={(e) => radioKey(e, list.map((o) => o.id))}>
-      {#each list as o, i (o.id)}
-        {#if o.group && o.group !== list[i - 1]?.group}<div class="grp">{o.group}</div>{/if}
-        <button
-          type="button"
-          role="radio"
-          data-id={o.id}
-          aria-checked={chosen === o.id}
-          aria-disabled={o.disabled ? "true" : undefined}
-          tabindex={chosen === o.id ? 0 : -1}
-          class="rowc"
-          onclick={() => !o.disabled && (chosen = o.id)}
-          ondblclick={() => !o.disabled && go(o.id)}>
-          <span class="radio" aria-hidden="true"></span>
-          <span class="ct"><span class="cl">{o.label}</span>{#if o.description}<span class="cd">{o.description}</span>{/if}</span>
-          {#if o.current}<span class="cur">Current</span>{/if}
-          {#if o.recommended}<span class="chip ok">Recommended</span>{/if}
-        </button>
-      {:else}
-        <p class="note">Nothing matches.</p>
-      {/each}
+    <!-- the filter scrolls with the rows (sticky on top), so both keep one width beside the scrollbar -->
+    <div class="listbox">
+      {#if f.filter || options.length > 8}
+        <label class="flt">
+          <Icon name="search" />
+          <span class="sr">Filter</span>
+          <input type="search" placeholder="Type to filter" bind:value={filter} />
+        </label>
+      {/if}
+      <div class="rows" role="radiogroup" tabindex="-1" aria-label={title} onkeydown={(e) => radioKey(e, list.map((o) => o.id))}>
+        {#each list as o, i (o.id)}
+          {#if o.group && o.group !== list[i - 1]?.group}<div class="grp">{o.group}</div>{/if}
+          <button
+            type="button"
+            role="radio"
+            data-id={o.id}
+            aria-checked={chosen === o.id}
+            aria-disabled={o.disabled ? "true" : undefined}
+            tabindex={chosen === o.id ? 0 : -1}
+            class="rowc"
+            onclick={() => !o.disabled && (chosen = o.id)}
+            ondblclick={() => !o.disabled && go(o.id)}>
+            <span class="ct"><span class="cl">{o.label}</span>{#if o.description}<span class="cd">{o.description}</span>{/if}</span>
+            {#if o.current}<span class="cur">Current</span>{/if}
+            {#if o.recommended}<span class="chip ok">Recommended</span>{/if}
+            <span class="radio" aria-hidden="true"></span>
+          </button>
+        {:else}
+          <p class="note">Nothing matches.</p>
+        {/each}
+      </div>
     </div>
     {#if f.note}<p class="note"><Icon name="info" size={14} />{f.note}</p>{/if}
     <div class="nav">
@@ -331,13 +351,36 @@
     border-radius: 50%;
     background: var(--k-cyan);
   }
+  .done {
+    margin: 0 0 -8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font: 500 13.5px/20px var(--k-font);
+    color: var(--k-ok-text);
+  }
+  .done :global(svg) {
+    flex: none;
+  }
+  .listbox {
+    max-height: 56vh;
+    overflow: auto;
+    padding: 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .listbox .flt {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    flex: none;
+    box-shadow: 0 -4px 0 4px var(--k-bg);
+  }
   .rows {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    max-height: 52vh;
-    overflow: auto;
-    padding: 2px;
   }
   .rows .rowc {
     min-height: 48px;
@@ -363,6 +406,9 @@
     border: 1px solid var(--k-line-strong);
     background: var(--k-bg);
     color: var(--k-text3);
+  }
+  .flt:focus-within {
+    border-color: var(--k-cyan);
   }
   .flt input {
     flex: 1;
