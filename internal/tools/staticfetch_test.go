@@ -2,6 +2,7 @@ package tools
 
 import (
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -137,7 +138,12 @@ func TestFetchFromAServerOfFilesOnlyLooks(t *testing.T) {
 // past with a check written in Python. A change to the page makes them due
 // again.
 func TestVerifyOfPicturedPagesSaysThePicturesProveThem(t *testing.T) {
+	grep, grepErr := exec.LookPath("grep")
 	withBrowser(t, true)
+	// The checks run grep: keep its folder on PATH (withBrowser empties PATH so no real browser is found).
+	if grepErr == nil {
+		t.Setenv("PATH", filepath.Dir(grep))
+	}
 	env := newEnv(t)
 	run(t, env, WriteFile{}, map[string]any{"file_path": "index.html", "content": "<title>Click Counter</title><button>Click me</button>\n"})
 	check := map[string]any{"checks": []any{"grep -q 'Click me' index.html"}}
