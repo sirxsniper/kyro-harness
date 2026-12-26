@@ -27,6 +27,7 @@ type releases struct {
 	down     bool
 	limitTil time.Time // 403 with X-RateLimit-Reset until then
 	etags    []string  // If-None-Match of each request
+	auths    []string  // Authorization of each request
 }
 
 func newReleases(t *testing.T, tag string) *releases {
@@ -36,6 +37,7 @@ func newReleases(t *testing.T, tag string) *releases {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.etags = append(r.etags, req.Header.Get("If-None-Match"))
+		r.auths = append(r.auths, req.Header.Get("Authorization"))
 		switch {
 		case r.down:
 			hj, _ := w.(http.Hijacker)
@@ -59,7 +61,9 @@ func newReleases(t *testing.T, tag string) *releases {
 	old := releasesURL
 	releasesURL = r.srv.URL + "/repos/sirxsniper/kyro-harness/releases/latest"
 	t.Cleanup(func() { releasesURL = old })
-	t.Setenv("KYRO_GITHUB_TOKEN", "test-token") // no gh auth token run
+	// A token is there, as on a computer signed in to GitHub: the checks
+	// must not send it (and no gh auth token runs if one did look).
+	t.Setenv("KYRO_GITHUB_TOKEN", "test-token")
 	return r
 }
 
@@ -191,6 +195,30 @@ func TestUpdateNotModifiedKeepsLatest(t *testing.T) {
 	}
 	if fmt.Sprint(r.etags) != `[ "v0.1.67"]` {
 		t.Fatalf("If-None-Match sent: %q", r.etags)
+	}
+}
+
+// The checks Kyro makes by itself send no GitHub token, though one is there:
+// not the first, not one after a 304, not one GitHub's rate limit held back.
+func TestUpdateCheckSendsNoToken(t *testing.T) {
+	r := newReleases(t, "v0.1.67")
+	t.Setenv("GITHUB_TOKEN", "test-token-2")
+	t.Setenv("GH_TOKEN", "test-token-3")
+	dir, c, n := t.TempDir(), &clock{time.Now().Truncate(time.Second)}, &atomic.Int32{}
+	u := testUpdater(dir, c, "v0.1.66", "", n)
+	u.check(context.Background(), updateStartAge)
+	c.add(3 * time.Hour)
+	u.check(context.Background(), updateEvery) // a 304
+	r.limitTil = c.t.Add(time.Minute)
+	c.add(3 * time.Hour)
+	u.check(context.Background(), updateEvery) // a 403
+	if r.asked.Load() != 3 {
+		t.Fatalf("%d requests", r.asked.Load())
+	}
+	for i, a := range r.auths {
+		if a != "" {
+			t.Fatalf("request %d sent Authorization %q", i+1, a)
+		}
 	}
 }
 

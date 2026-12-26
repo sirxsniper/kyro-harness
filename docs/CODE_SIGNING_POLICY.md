@@ -25,7 +25,7 @@ The programs inside a download are signed before they are packed into it, so the
 
 **Kyro Code** (releases tagged `v<version>`): the Windows builds, `kyro-windows-amd64.exe` and `kyro-windows-arm64.exe`. The macOS and Linux builds are not part of this.
 
-Every signed file names its product (**Kyro Desktop** or **Kyro Code**) and carries the same product version as its release tag. Kyro Desktop's programs carry both already. Kyro Code's builds carry neither yet, so they will be signed only once they do.
+Every signed file names its product (**Kyro Desktop** or **Kyro Code**) and carries the same product version as its release tag, in its Windows version resource (the file's Properties › Details). Kyro Desktop's programs carry both, and so do Kyro Code's Windows builds from the first release after v0.1.80 (v0.1.80 and earlier carry neither, and stay unsigned).
 
 ## How a signed release is made
 
@@ -50,7 +50,7 @@ The team is one person with two GitHub accounts: @sirxsniper owns the repository
 ## What the installers change
 
 - **Kyro Desktop's installer** works for the current user only, with no administrator rights. It puts the app in `%LOCALAPPDATA%\Programs\Kyro Desktop`, adds a Start menu entry, a desktop shortcut if you say yes, "Open in Kyro Desktop" on folders in Explorer, the `kyro-desktop` entry for Win+R, and its uninstall entry in Settings › Apps, all under `HKEY_CURRENT_USER`. Its first box lists these changes before it makes any, says that the app checks GitHub for a newer version every two hours, links the [privacy policy](PRIVACY.md), and has a **Check for updates** tick to turn that check off (`/noupdates` does the same for a silent install). Uninstalling removes all of these, and asks before it deletes your sessions and settings.
-- **Kyro Code's install script** puts `kyro` in `~/.kyro/bin` and adds that folder to your `PATH`: on Windows your user `PATH`, on macOS and Linux a line in your shell's start file (and a link in a folder already on your `PATH`, when there is one you can write to). It prints each change as it makes it. `kyro uninstall` removes them.
+- **Kyro Code's install script** puts `kyro` in `~/.kyro/bin` and adds that folder to your `PATH`: on Windows your user `PATH`, on macOS and Linux a line in your shell's start file (and a link in a folder already on your `PATH`, when there is one you can write to). It prints each change as it makes it, and when it finishes says that Kyro Code checks GitHub for new versions, how to turn that off and where the privacy policy is. `kyro uninstall` removes them.
 
 ## Privacy
 

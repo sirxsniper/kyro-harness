@@ -4,29 +4,48 @@
 # artifact. Nothing is published: scripts/release.sh still makes and
 # publishes the release (its tests first, every system's files).
 #
-# Code signing (SignPath Foundation) is applied for and not active: the
-# files this workflow makes are unsigned. Once the project is approved, set
-# the repository variable SIGNPATH_ENABLED to true and these:
+# Both programs carry a Windows version resource, product name "Kyro Code"
+# and product version the tag (v0.1.81), made by internal/winres as
+# release.sh makes it; a step checks them.
+#
+# Code signing (SignPath Foundation) is prepared, not applied for yet, and
+# not active: the files this workflow makes are unsigned. Kyro
+# Code has its own switch, apart from Kyro Desktop's SIGNPATH_ENABLED
+# (desktop-release.yml). If the project applies and is approved, set the
+# repository variable SIGNPATH_KYRO_CODE_ENABLED to true, and these, which
+# both workflows share:
 #   secret   SIGNPATH_API_TOKEN
 #   vars     SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG,
 #            SIGNPATH_SIGNING_POLICY_SLUG,
 #            SIGNPATH_CODE_ARTIFACT_CONFIGURATION_SLUG (empty: the project's default)
 # Then a v* tag's run sends a zip of the two .exe files to SignPath (each
-# request approved by hand there) and checksums.txt is made again from the
-# signed files.
-# Before that: release.sh gives kyro.exe no Windows version resource, so the
-# signed files would name no product and version, which SignPath's rules
-# ask for (Kyro Desktop's programs carry them, see desktop/build/windows).
+# request approved by hand there), checks that the signed files still name
+# the product and version, and keeps them as the artifact
+# kyro-code-windows-<tag>-signed with the release's checksums.txt, its two
+# Windows lines made again from the signed files. Nothing is published then
+# either: put the three files on the release yourself, in place of
+# release.sh's,
+#   gh release upload <tag> kyro-windows-amd64.exe kyro-windows-arm64.exe checksums.txt --clobber -R sirxsniper/kyro-harness
+# The artifact configuration in SignPath, e.g.
+#   <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+#     <zip-file>
+#       <pe-file path="kyro-windows-*.exe" max-matches="unbounded" product-name="Kyro Code">
+#         <authenticode-sign/>
+#       </pe-file>
+#     </zip-file>
+#   </artifact-configuration>
 name: kyro-code-release
 
 on:
   push:
     # A release tag builds the release. Path filters do not apply to tags.
     tags: ["v*"]
-    # A change to this workflow is built on its branch too.
+    # A change to how the release is built is built on its branch too.
     branches: ["**"]
     paths:
       - .github/workflows/kyro-code-release.yml
+      - scripts/release.sh
+      - internal/winres/**
   workflow_dispatch:
     inputs:
       ref:
@@ -64,7 +83,7 @@ jobs:
         id: meta
         env:
           REF_INPUT: ${{ inputs.ref }}
-          SIGNPATH_ENABLED: ${{ vars.SIGNPATH_ENABLED }}
+          SIGNPATH_KYRO_CODE_ENABLED: ${{ vars.SIGNPATH_KYRO_CODE_ENABLED }}
         run: |
           ref="${REF_INPUT:-$GITHUB_REF_NAME}"
           ref="${ref#refs/tags/}"
@@ -75,7 +94,7 @@ jobs:
             version="$ref"
           fi
           sign=false
-          if [ "$SIGNPATH_ENABLED" = "true" ]; then
+          if [ "$SIGNPATH_KYRO_CODE_ENABLED" = "true" ]; then
             if [ "$GITHUB_REF_TYPE" = tag ] && [ -z "$REF_INPUT" ] && [ -n "$version" ]; then
               sign=true
             else
@@ -101,21 +120,41 @@ jobs:
           cache: false
 
       - name: Build, as scripts/release.sh does
+        id: build
         env:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           ld="-s -w"
           [ -z "$VERSION" ] || ld="$ld -X github.com/sirxsniper/kyro-harness/internal/version.Version=$VERSION"
+          # The version the programs say: the tag's, else the source's own.
+          stamp="$VERSION"
+          [ -n "$stamp" ] || stamp=$(sed -n 's/^var Version = "\(.*\)"$/\1/p' internal/version/version.go)
+          echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
           # Into dist/, as release.sh: the folder is ignored by git, so the
-          # second build does not see the first as a change (vcs.modified).
+          # second build does not see the first as a change (vcs.modified),
+          # nor the version resources (cmd/kyro/*.syso, ignored too).
           rm -rf dist && mkdir dist
+          go run ./internal/winres -version "$stamp" -out cmd/kyro -arch amd64,arm64
           for arch in amd64 arm64; do
             out="dist/kyro-windows-$arch.exe"
             echo "Building $out"
             CGO_ENABLED=0 GOOS=windows GOARCH=$arch go build -trimpath -ldflags "$ld" -o "$out" ./cmd/kyro
           done
+          rm -f cmd/kyro/zz_kyro_code_windows_*.syso
           (cd dist && sha256sum kyro-* > checksums.txt)
           ls -la dist
+
+      - name: Product name and version in both programs
+        shell: pwsh
+        env:
+          STAMP: ${{ steps.build.outputs.stamp }}
+        run: |
+          foreach ($f in Get-Item dist\kyro-windows-amd64.exe, dist\kyro-windows-arm64.exe) {
+            $i = $f.VersionInfo
+            "{0,-24} {1,12:N0} bytes  {2} {3} (file version {4})" -f $f.Name, $f.Length, $i.ProductName, $i.ProductVersion, $i.FileVersion
+            if ($i.ProductName -ne 'Kyro Code') { throw "$($f.Name): product name is '$($i.ProductName)'" }
+            if ($i.ProductVersion -ne $env:STAMP) { throw "$($f.Name): product version is '$($i.ProductVersion)', not $env:STAMP" }
+          }
 
       - name: Kyro Code (unsigned)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -153,17 +192,36 @@ jobs:
       - name: The signed programs' signatures
         if: steps.meta.outputs.sign == 'true'
         shell: pwsh
+        env:
+          STAMP: ${{ steps.build.outputs.stamp }}
         run: |
           $dir = Join-Path $env:RUNNER_TEMP 'signed-kyro-code'
           foreach ($n in 'kyro-windows-amd64.exe', 'kyro-windows-arm64.exe') {
-            $s = Get-AuthenticodeSignature (Join-Path $dir $n)
+            $f = Get-Item (Join-Path $dir $n)
+            $s = Get-AuthenticodeSignature $f.FullName
             if ($s.Status -ne 'Valid') { throw "$n is not signed: $($s.Status) $($s.StatusMessage)" }
+            if ($f.VersionInfo.ProductName -ne 'Kyro Code' -or $f.VersionInfo.ProductVersion -ne $env:STAMP) { throw "$n lost its product name or version" }
             "{0}: signed by {1}" -f $n, $s.SignerCertificate.Subject
           }
       - name: Checksums file for the signed programs
         if: steps.meta.outputs.sign == 'true'
         working-directory: ${{ runner.temp }}/signed-kyro-code
-        run: sha256sum kyro-* > checksums.txt && cat checksums.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          sha256sum kyro-windows-*.exe > signed.txt
+          # The published release's own list with its two Windows lines
+          # replaced (the macOS and Linux lines kept), so the signed programs
+          # and this one file go on the release together.
+          published=$(gh release download "$VERSION" -R "$GITHUB_REPOSITORY" -p checksums.txt -O - 2>/dev/null | tr -d '\r') || true
+          [ -n "$published" ] || echo "::warning::No published checksums.txt for $VERSION: this one has the two Windows programs only."
+          {
+            [ -z "$published" ] || printf '%s\n' "$published" | awk '$2 !~ /^\*?kyro-windows-(amd64|arm64)\.exe$/'
+            cat signed.txt
+          } > checksums.txt
+          rm signed.txt
+          cat checksums.txt
 
       - name: Kyro Code (signed)
         if: steps.meta.outputs.sign == 'true'

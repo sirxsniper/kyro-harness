@@ -47,7 +47,7 @@ func TestDropKyroLines(t *testing.T) {
 // downloaded.
 func TestUpdateNeedsChecksums(t *testing.T) {
 	rel := &release{Tag: "v9.9.9", Assets: []asset{{ID: 1, Name: assetName(), Size: 10}}}
-	err := installRelease(context.Background(), rel, func(string) { t.Fatal("it started downloading") })
+	err := installRelease(context.Background(), rel, "", func(string) { t.Fatal("it started downloading") })
 	if err == nil || !strings.Contains(err.Error(), "no checksums.txt") {
 		t.Fatalf("err = %v", err)
 	}

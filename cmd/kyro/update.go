@@ -32,6 +32,9 @@ import (
 
 // githubToken finds a GitHub token when there is one, only to lift GitHub's
 // rate limit: KYRO_GITHUB_TOKEN, GITHUB_TOKEN, or the GitHub CLI's sign-in.
+// Only kyro update, which you run, sends it. What Kyro asks GitHub by itself
+// (the check for a new version, and the install when Updates is automatic)
+// goes without one, so GitHub cannot tell whose Kyro asked.
 func githubToken() string {
 	for _, e := range []string{"KYRO_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"} {
 		if v := os.Getenv(e); v != "" {
@@ -55,12 +58,14 @@ type asset struct {
 	Size int64  `json:"size"`
 }
 
-func ghGet(ctx context.Context, url, accept string) (*http.Response, error) {
+// ghGet asks GitHub's API for url, with token when it is not "" (see
+// githubToken).
+func ghGet(ctx context.Context, url, accept, token string) (*http.Response, error) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	if t := githubToken(); t != "" {
-		req.Header.Set("Authorization", "Bearer "+t)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -72,6 +77,9 @@ func ghGet(ctx context.Context, url, accept string) (*http.Response, error) {
 		case 404:
 			return nil, errors.New("release not found on GitHub")
 		case 403, 429:
+			if token != "" {
+				return nil, errors.New("GitHub limits how often one account can ask: try again later")
+			}
 			return nil, errors.New("GitHub limits how often one address can ask: try again later, or set KYRO_GITHUB_TOKEN")
 		}
 		return nil, fmt.Errorf("GitHub answered %d", resp.StatusCode)
@@ -87,9 +95,10 @@ func assetName() string {
 	return n
 }
 
-// latestRelease reads the newest release from GitHub.
-func latestRelease(ctx context.Context) (*release, error) {
-	resp, err := ghGet(ctx, releasesURL, "application/vnd.github+json")
+// latestRelease reads the newest release from GitHub, with token when it is
+// not "".
+func latestRelease(ctx context.Context, token string) (*release, error) {
+	resp, err := ghGet(ctx, releasesURL, "application/vnd.github+json", token)
 	if err != nil {
 		return nil, err
 	}
@@ -104,10 +113,11 @@ func latestRelease(ctx context.Context) (*release, error) {
 // maxDownload is the largest build Kyro downloads.
 const maxDownload = 200 << 20
 
-// installRelease downloads this system's build, checks it and replaces the
-// running program. Nothing is installed unless the release's checksums.txt
-// has the build's checksum and the download matches it.
-func installRelease(ctx context.Context, rel *release, say func(string)) error {
+// installRelease downloads this system's build, with token when it is not
+// "", checks it and replaces the running program. Nothing is installed
+// unless the release's checksums.txt has the build's checksum and the
+// download matches it.
+func installRelease(ctx context.Context, rel *release, token string, say func(string)) error {
 	var bin, sums *asset
 	for i, a := range rel.Assets {
 		switch a.Name {
@@ -124,7 +134,7 @@ func installRelease(ctx context.Context, rel *release, say func(string)) error {
 		return fmt.Errorf("release %s has no checksums.txt, so the download cannot be checked; nothing was installed", rel.Tag)
 	}
 	get := func(a *asset) ([]byte, error) {
-		r, err := ghGet(ctx, fmt.Sprintf("%sassets/%d", releasesAPI(), a.ID), "application/octet-stream")
+		r, err := ghGet(ctx, fmt.Sprintf("%sassets/%d", releasesAPI(), a.ID), "application/octet-stream", token)
 		if err != nil {
 			return nil, err
 		}
@@ -274,11 +284,12 @@ func newer(a, b string) bool {
 }
 
 // updateLatest is a plain kyro update: the newest version, and a held one is
-// let go of.
+// let go of. You run it, so it sends your GitHub token when there is one.
 func updateLatest() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	rel, err := latestRelease(ctx)
+	token := githubToken()
+	rel, err := latestRelease(ctx, token)
 	if err != nil {
 		return err
 	}
@@ -290,7 +301,7 @@ func updateLatest() error {
 	// While it replaces the program, kyro --kill leaves it alone.
 	reg, _ := bg.Register(bg.Entry{Kind: bg.KindUpdate, State: bg.StateWorking}, version.Version)
 	defer reg.Close()
-	if err := installRelease(ctx, rel, func(s string) { tui.Say("", s) }); err != nil {
+	if err := installRelease(ctx, rel, token, func(s string) { tui.Say("", s) }); err != nil {
 		return err
 	}
 	noteUpdate(rel.Tag, true)
@@ -511,7 +522,8 @@ func minTime(a, b time.Time) time.Time {
 
 // askRelease asks GitHub for the newest release's tag, once: same when it
 // answers that nothing changed since etag (which its rate limit does not
-// count); retryAt when it says how long to wait.
+// count); retryAt when it says how long to wait. Kyro asks by itself, so no
+// GitHub token goes with it.
 func askRelease(ctx context.Context, etag string) (tag, newETag string, same bool, retryAt time.Time, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releasesURL, nil)
 	if err != nil {
@@ -521,9 +533,6 @@ func askRelease(ctx context.Context, etag string) (tag, newETag string, same boo
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
-	}
-	if t := githubToken(); t != "" {
-		req.Header.Set("Authorization", "Bearer "+t)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -559,18 +568,19 @@ func rateLimitEnds(h http.Header, now time.Time) time.Time {
 
 // installTag installs the release tag in the background: downloaded,
 // checked against its checksums and put in place of the program, which
-// keeps running (on Windows it is moved aside).
+// keeps running (on Windows it is moved aside). Kyro does it by itself, so
+// no GitHub token goes with it.
 func installTag(ctx context.Context, tag string) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	rel, err := latestRelease(ctx)
+	rel, err := latestRelease(ctx, "")
 	if err != nil {
 		return err
 	}
 	if rel.Tag != tag {
 		return fmt.Errorf("GitHub now has %s, not %s", rel.Tag, tag)
 	}
-	return installRelease(ctx, rel, func(string) {})
+	return installRelease(ctx, rel, "", func(string) {})
 }
 
 // updateCheck is the screen's check: at start the last look may be an hour
