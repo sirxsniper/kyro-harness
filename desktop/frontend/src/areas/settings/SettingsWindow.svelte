@@ -59,8 +59,35 @@
   let near = $state<Record<string, boolean>>({});
   let query = $state("");
   let main: HTMLElement;
-  // svelte-ignore state_referenced_locally (the section asked for when it opens)
-  const section = sectionProp ?? ({ keys: "keyboard" } as Record<string, string>)[shell?.ui.nav.arg ?? ""] ?? shell?.ui.nav.arg;
+  // The section asked for when it opens, by its id or another name for it
+  // (the palette's "keys", a settings row's key, a command's name).
+  const aliases: Record<string, string> = {
+    keys: "keyboard",
+    hotkeys: "keyboard",
+    servers: "models",
+    connect: "models",
+    model: "models",
+    permissions: "safety",
+    rules: "safety",
+    sandbox: "safety",
+    trusted: "safety",
+    rc: "remote",
+    "remote-control": "remote",
+    mcp: "extensions",
+    plugins: "extensions",
+    skills: "extensions",
+    hooks: "extensions",
+    memory: "instructions",
+    theme: "appearance",
+    motion: "appearance",
+    notifications: "alerts",
+    about: "updates",
+    update: "updates",
+    doctor: "updates",
+  };
+  // svelte-ignore state_referenced_locally (read once, when the window opens)
+  const asked = sectionProp ?? shell?.ui.nav.arg ?? "";
+  const section = aliases[asked] ?? asked;
   const onclose = () => (oncloseProp ? oncloseProp() : shell?.back());
 
   setSettings({
@@ -161,7 +188,9 @@
   }
 
   function key(e: KeyboardEvent) {
-    if (e.key === "Escape" && !e.defaultPrevented && !engine.dialog && !dialog) {
+    // Esc closes the window, unless a dialog or a menu takes it first.
+    const busy = engine.dialog || dialog || setup.current || document.querySelector("dialog[open], :popover-open");
+    if (e.key === "Escape" && !e.defaultPrevented && !busy) {
       const t = e.target as HTMLElement;
       if (t.tagName === "INPUT" && (t as HTMLInputElement).value) return;
       e.preventDefault();

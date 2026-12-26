@@ -130,6 +130,8 @@ export class EngineLink {
   /** Flows running now (a peek too): a box that opens meanwhile is theirs. */
   private running = 0;
   private claims = new Map<string, () => void>();
+  /** The user closed the flow's last box without an answer. */
+  private closed = false;
 
   /** Watches the session's open prompt; call once, stop() when done. */
   start(): void {
@@ -321,8 +323,12 @@ export class EngineLink {
       }
       const said = this.saidSince(s, from, lines);
       if (!opts.peek && !opts.quiet) {
+        // "Saved" for a change the engine confirmed (or left unsaid); its
+        // own words for anything else ("Sign-in stopped. Nothing was
+        // saved.", a refusal); nothing when the user closed its box.
         const last = said.at(-1);
-        this.say(key, last && last.level !== "ok" && last.level !== "info" ? last.text : "Saved", last && last.level !== "info" ? last.level : "ok");
+        if (last && last.level !== "ok") this.say(key, last.text.length > 140 ? last.text.slice(0, 139) + "…" : last.text, last.level);
+        else if (last || !this.closed) this.say(key, "Saved", "ok");
       }
       return { ok: true, said, listed, printed: this.printedSince(s, from) };
     } catch (e) {
@@ -349,6 +355,7 @@ export class EngineLink {
   private async follow(first: Item | undefined, steps: Step[], peek: boolean): Promise<Listed | undefined> {
     let p = first;
     let listed: Listed | undefined;
+    this.closed = false;
     while (p) {
       if (isSettingsList(p)) {
         await this.reply(p, { dismiss: true });
@@ -379,7 +386,7 @@ export class EngineLink {
       }
       if (!auto) {
         steps.length = 0; // the user takes over from here
-        await this.ask(p);
+        if (!(await this.ask(p))) this.closed = true;
       }
       p = await this.next(quietMs);
     }
