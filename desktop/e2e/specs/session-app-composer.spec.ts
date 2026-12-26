@@ -153,6 +153,8 @@ test("Attach: @ search, Files, Picture, Long text, Capture, Run a command, Write
   await app.sendMessage("what do the notes say");
   await app.waitForText("The notes say alpha.");
   await idle(app, id);
+  // the file's mention is the chip-styled token the box drew (design spec 6e)
+  await expect(page.getByRole("log", { name: "Conversation" }).locator("[data-kind=user_message] code.at").first()).toHaveText("@notes.txt");
   expect((await app.fake!.chats()).at(-1)?.user).toContain("notes.txt");
 
   // Files…: the system's picker (answered in the page) gives src/app.ts; its contents reach the model.
@@ -167,6 +169,11 @@ test("Attach: @ search, Files, Picture, Long text, Capture, Run a command, Write
   await app.composer().press("Enter");
   await app.waitForText("Got app.ts.");
   await idle(app, id);
+  // the message shows as written, on one line: no line of its own for the
+  // file's mention; the file is the chip under it
+  const sent = page.getByRole("log", { name: "Conversation" }).locator("[data-kind=user_message]").last();
+  expect(await sent.locator(".bubble").innerText()).not.toContain("\n");
+  await expect(sent.locator(".under")).toContainText("app.ts");
 
   // Picture…: a picture in the tray as a thumbnail; the model gets it as an image.
   await catchCalls(app, { PickFiles: [pic] });

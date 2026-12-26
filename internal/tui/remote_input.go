@@ -239,20 +239,36 @@ func (m *model) rcSend(c rcCmdMsg, res *rcResult) tea.Cmd {
 		atts = append(atts, remote.Upload(a, 0))
 		res.files = append(res.files, remote.FileResult{Blob: a.Blob, Status: "attached"})
 	}
+	// The files' mentions and notes go on lines of their own under what was
+	// written (no empty first line when nothing was).
+	under := func(s, more string) string {
+		if s = strings.TrimRight(s, " \n"); s == "" {
+			return more
+		}
+		return s + "\n" + more
+	}
+	written := strings.TrimRight(text, " \n")
 	if len(mentions) > 0 {
-		text = strings.TrimRight(text, " \n") + "\n" + strings.Join(mentions, " ")
+		text = under(text, strings.Join(mentions, " "))
 	}
 	if len(notes) > 0 {
-		text = strings.TrimRight(text, " \n") + "\n" + strings.Join(notes, "\n")
+		text = under(text, strings.Join(notes, "\n"))
 	}
 	if !saysSomething(text, m.pastes) {
 		return res.refuse("There is nothing to send.")
 	}
+	files := text[len(written):] // the lines naming the files ("" when none)
 	text, kept := m.keepSecrets(text)
 	if len(kept) > 0 {
 		m.keptNote = keptNotice(kept)
 	}
-	m.rc.items.from = &rcFrom{id: c.ID, by: c.By, attachments: atts, pastes: pastes, afterTurn: c.AfterTurn}
+	from := &rcFrom{id: c.ID, by: c.By, attachments: atts, pastes: pastes, afterTurn: c.AfterTurn}
+	if m.desk != nil && len(mentions)+len(notes) > 0 && written != "" && strings.HasSuffix(text, files) {
+		// Kyro Desktop shows the message as written; its files are the
+		// chips under it.
+		from.shown = strings.TrimSuffix(text, files)
+	}
+	m.rc.items.from = from
 	defer func() { m.rc.items.from = nil }()
 	m.sentAt = time.Now()
 	cmd := m.deliver(text, &rcDeliver{res: res, afterTurn: c.AfterTurn})

@@ -65,6 +65,10 @@ type rcFrom struct {
 	attachments []any
 	pastes      []any
 	afterTurn   bool
+	// shown is the message as Kyro Desktop's window shows it: as written,
+	// without the lines naming its files, which show as chips under it
+	// ("" for the text sent).
+	shown string
 }
 
 // callItem is the item id of a call: "t." and its id (a made-up one when
@@ -664,6 +668,9 @@ func (m *model) rcUserFields(text, note string, shell, private bool) remote.Fiel
 	}
 	if fr := m.rc.items.from; fr != nil {
 		f["from"], f["command_id"] = "remote", fr.id
+		if fr.shown != "" {
+			f["text"] = fr.shown
+		}
 		if len(fr.attachments) > 0 {
 			f["attachments"] = fr.attachments
 		}

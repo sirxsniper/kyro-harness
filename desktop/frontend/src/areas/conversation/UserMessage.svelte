@@ -21,15 +21,17 @@
     f.private ? "· not shown to Kyro" : f.shell ? "· a command" : f.note ? f.note.replace(/^·?\s*/, "· ").replace("Kyro reads it at its next step", "at its next step") : "",
   );
 
-  // `code` and $KYRO_SECRET_N as chips; the rest as text.
-  function parts(s: string): { t: string; code?: boolean; secret?: boolean }[] {
-    const out: { t: string; code?: boolean; secret?: boolean }[] = [];
-    const re = /`([^`\n]+)`|(\$KYRO_SECRET_\d+)/g;
+  // `code`, $KYRO_SECRET_N and @mentions (@file, @"a path", as the box drew
+  // them: design spec 6e) as chips; the rest as text. An "@" inside a word
+  // (an address) is no mention.
+  function parts(s: string): { t: string; code?: boolean; secret?: boolean; at?: boolean }[] {
+    const out: { t: string; code?: boolean; secret?: boolean; at?: boolean }[] = [];
+    const re = /`([^`\n]+)`|(\$KYRO_SECRET_\d+)|(?<=^|\s)(@"[^"\n]*"?|@[^\s"`]+)/g;
     let pos = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(s))) {
       if (m.index > pos) out.push({ t: s.slice(pos, m.index) });
-      out.push(m[1] !== undefined ? { t: m[1], code: true } : { t: m[2], secret: true });
+      out.push(m[1] !== undefined ? { t: m[1], code: true } : m[2] !== undefined ? { t: m[2], secret: true } : { t: m[3], at: true });
       pos = m.index + m[0].length;
     }
     if (pos < s.length) out.push({ t: s.slice(pos) });
@@ -61,10 +63,10 @@
 <div class="user" data-kind="user_message">
   <div class={["bubble", { shell: f.shell || f.private }]}>
     {#if f.shell || f.private}<span class="bang">{f.private ? "!!" : "!"}</span>{/if}
-    {#each parts(head) as p, i (i)}{#if p.code}<code>{p.t}</code>{:else if p.secret}<code class="secret">{p.t}</code>{:else}{p.t}{/if}{/each}
+    {#each parts(head) as p, i (i)}{#if p.code}<code>{p.t}</code>{:else if p.secret}<code class="secret">{p.t}</code>{:else if p.at && !(f.shell || f.private)}<code class="at">{p.t}</code>{:else}{p.t}{/if}{/each}
     {#if folded}
       <button type="button" class="more" onclick={() => (full = true)}>… {lines.length - 10} more lines</button>
-      {#each parts(tail) as p, i (i)}{#if p.code}<code>{p.t}</code>{:else}{p.t}{/if}{/each}
+      {#each parts(tail) as p, i (i)}{#if p.code}<code>{p.t}</code>{:else if p.at && !(f.shell || f.private)}<code class="at">{p.t}</code>{:else}{p.t}{/if}{/each}
     {/if}
   </div>
   {#if f.attachments?.length || f.pastes?.length || note}
@@ -123,6 +125,10 @@
   }
   .secret {
     border: 1px solid var(--code-line);
+  }
+  /* a file mention, the chip-styled token the box drew */
+  .at {
+    box-shadow: 0 0 0 1px var(--code-line);
   }
   .more {
     display: block;

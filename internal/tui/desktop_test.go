@@ -3,6 +3,8 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -275,6 +277,40 @@ func TestDesktopQueuedMessageShowsOnceWhenRead(t *testing.T) {
 	}
 	if got := userAdds(v.Take()); len(got) != 0 || len(queue()) != 1 {
 		t.Fatalf("a message kept for after the turn is in the conversation: %v (queue %v)", got, queue())
+	}
+}
+
+// A message sent with a file shows as it was written, on its one line, the
+// file a chip under it (design spec 7); the model gets the file's mention
+// on a line of its own as before, and a message of only a file starts with
+// its mention, never an empty line.
+func TestDesktopMessageWithAFileShowsAsWritten(t *testing.T) {
+	m, v := deskModel(t)
+	file := filepath.Join(m.o.Root, "src", "app.ts")
+	os.MkdirAll(filepath.Dir(file), 0o755)
+	os.WriteFile(file, []byte("export const x = 1;\n"), 0o644)
+	m.running, m.agentTurn = true, true // told: the item waits for Kyro to read it
+	v.Take()
+	deskRun(t, m, v, remote.Command{Type: "send_message", ID: "d1", Text: "read it", Attachments: []remote.FileRef{{Blob: strings.Repeat("a", 64), Name: "app.ts", Path: file}}})
+	if len(m.told) != 1 {
+		t.Fatalf("told = %+v", m.told)
+	}
+	if got := m.told[0].item["text"]; got != "read it" {
+		t.Fatalf("shown %q", got)
+	}
+	if atts, _ := m.told[0].item["attachments"].([]any); len(atts) != 1 {
+		t.Fatalf("attachments = %v", m.told[0].item["attachments"])
+	}
+	if box := m.told[0].box; box != "read it\n@src/app.ts" {
+		t.Fatalf("what Kyro is told: %q", box)
+	}
+	m.a.TakeInbox()
+	m.Update(rcTickMsg{})
+	v.Take()
+
+	deskRun(t, m, v, remote.Command{Type: "send_message", ID: "d2", Text: "", Attachments: []remote.FileRef{{Blob: strings.Repeat("b", 64), Name: "app.ts", Path: file}}})
+	if len(m.told) != 1 || m.told[0].box != "@src/app.ts" || m.told[0].item["text"] != "@src/app.ts" {
+		t.Fatalf("a file alone: %+v", m.told)
 	}
 }
 
