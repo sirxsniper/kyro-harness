@@ -668,6 +668,16 @@ func ReadProjectRules(root string) (Rules, error) {
 // settings.local.json that cannot be read is left as it is, with an error:
 // rewriting it would lose its servers, hooks and rules.
 func AddProjectAllow(root, pattern string) error {
+	return AddProjectRule(root, "allow", pattern)
+}
+
+// AddProjectRule saves a rule of a kind (allow, ask or deny) for this
+// project on this computer (.kyro/settings.local.json, kept out of git),
+// as AddProjectAllow does for "always allow".
+func AddProjectRule(root, kind, pattern string) error {
+	if kind != "allow" && kind != "ask" && kind != "deny" {
+		return fmt.Errorf("a rule is allow, ask or deny, not %q", kind)
+	}
 	dir := filepath.Join(root, ".kyro")
 	m := map[string]any{}
 	if _, err := readProjectFile(root, "settings.local.json", &m); err != nil {
@@ -680,18 +690,18 @@ func AddProjectAllow(root, pattern string) error {
 	if perms == nil {
 		perms = map[string]any{}
 	}
-	var allow []any
-	if a, ok := perms["allow"].([]any); ok {
-		allow = a
-	} else if perms["allow"] != nil {
-		return errors.New(`.kyro/settings.local.json has "allow" that is not a list; the rule was not saved`)
+	var list []any
+	if a, ok := perms[kind].([]any); ok {
+		list = a
+	} else if perms[kind] != nil {
+		return fmt.Errorf(`.kyro/settings.local.json has %q that is not a list; the rule was not saved`, kind)
 	}
-	for _, x := range allow {
+	for _, x := range list {
 		if x == pattern {
 			return nil
 		}
 	}
-	perms["allow"] = append(allow, pattern)
+	perms[kind] = append(list, pattern)
 	m["permissions"] = perms
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

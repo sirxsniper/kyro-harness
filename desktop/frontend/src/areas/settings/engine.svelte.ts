@@ -14,7 +14,7 @@
 
 import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
-import type { CommandAckEvent, DesktopExtensions, DesktopResults, Item, PromptOption } from "../../lib/contract";
+import type { CommandAckEvent, DesktopConfig, DesktopExtensions, DesktopResults, Item, PromptOption } from "../../lib/contract";
 import type { CommandWithoutId, Session } from "../../lib/session/store.svelte";
 import { claimPrompt, settingsPrompts } from "../prompts/held.svelte";
 
@@ -122,6 +122,9 @@ export class EngineLink {
    * hooks, guides, plugins, commands, agents, memory, code intelligence. */
   ext = $state<DesktopExtensions | undefined>();
   extError = $state("");
+  /** The settings with no /settings row of their own (desktop.config). */
+  cfg = $state<DesktopConfig | undefined>();
+  cfgError = $state("");
   private extLoading?: Promise<void>;
 
   private queue: Promise<unknown> = Promise.resolve();
@@ -192,6 +195,8 @@ export class EngineLink {
     this.lists = {};
     this.stale = {};
     this.ext = undefined;
+    this.cfg = undefined;
+    this.cfgError = "";
     this.extError = "";
     this.loaded = false;
     this.error = "";
@@ -239,6 +244,64 @@ export class EngineLink {
       }
     })();
     return this.extLoading;
+  }
+
+  /** Reads the settings with no /settings row of their own (desktop.config). */
+  async loadConfig(force = false): Promise<void> {
+    const s = this.session;
+    if (!s || !this.usable || (this.cfg && !force)) return;
+    try {
+      const ack = await s.send({ type: "desktop.config", args: "get" });
+      if (s !== this.session) return;
+      if (ack.status === "refused") this.cfgError = ack.message || "Kyro could not read these settings.";
+      else {
+        this.cfg = ack.result as DesktopConfig;
+        this.cfgError = "";
+      }
+    } catch (e) {
+      this.cfgError = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  /** Sets one of them; "Saved" beside its row (key), or why not. With
+   * reload, a change only a reload loads (hooks, rules, skill folders) is
+   * loaded into this session at once, unless Kyro is working. */
+  async setConfig(key: string, name: string, value: unknown, opts: { reload?: boolean; affects?: string[] } = {}): Promise<boolean> {
+    const s = this.session;
+    if (!s || !this.usable) return false;
+    this.busy = key;
+    try {
+      const ack = await s.send({ type: "desktop.config", args: "set", name, value });
+      if (ack.status === "refused") throw new Error(ack.message || "Kyro did not save that.");
+      this.cfg = ack.result as DesktopConfig;
+      this.busy = "";
+      if (opts.reload) {
+        if (s.status?.state === "working") {
+          this.say(key, "Saved. It loads when Kyro finishes this turn and you reload extensions.", "info");
+          return true;
+        }
+        await this.command(key, "reload", "", [], { quiet: true, affects: opts.affects ?? ["ext"] });
+      }
+      this.say(key, "Saved", "ok");
+      return true;
+    } catch (e) {
+      this.say(key, e instanceof Error ? e.message : String(e), "error");
+      return false;
+    } finally {
+      if (this.busy === key) this.busy = "";
+    }
+  }
+
+  /** How a permission pattern reads ("running git push"), "" when it reads as nothing. */
+  async describe(pattern: string): Promise<string> {
+    const s = this.session;
+    if (!s || !this.usable || !pattern.trim()) return "";
+    try {
+      const ack = await s.send({ type: "desktop.config", args: "describe", value: pattern });
+      return ack.status === "refused" ? "" : ((ack.result as { reads?: string } | undefined)?.reads ?? "");
+    } catch {
+      return "";
+    }
   }
 
   /** Adds, changes or deletes a memory note (desktop.memory), as /memory does. */

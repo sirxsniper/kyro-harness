@@ -2,7 +2,7 @@
 // its picker, /help as printed text, desktop.* with their results, in the
 // shapes the real core gives (internal/tui/desktop_state.go).
 
-import type { DesktopExtensions } from "../../../contract";
+import type { DesktopConfig, DesktopExtensions } from "../../../contract";
 import type { Scenario } from "../core";
 
 const numbered = [
@@ -87,6 +87,58 @@ let memory: DesktopExtensions["memory"] = [
   { id: "20261212-101500", text: "Members never load models; only Daniel presses Load on the console.", saved: Date.now() - 14 * day },
   { id: "20261203-101500", text: "The console runs in its own container; its address for the PC is pinned in three files there.", saved: Date.now() - 23 * day },
 ];
+
+/** What desktop.config gives (the settings with no /settings row). */
+const config: DesktopConfig = {
+  goal_turns: 20,
+  codemode: false,
+  format: false,
+  formatters: { ".py": "black -q {file}" },
+  mcp_tools: "auto",
+  other_skills: [
+    { path: "~/.claude/skills", skills: 1 },
+    { path: "~/.codex/skills", skills: 0 },
+  ],
+  hooks: [{ event: "post_tool", index: 0, match: "edit|write_file", command: "gofmt -w $KYRO_FILE" }],
+  idle_compact_minutes: 10,
+  idle_compact_percent: 15,
+};
+
+/** desktop.config set, as the core does it: what it said, or "!" and why not. */
+function setConfig(name: string, v: never): string {
+  const x = v as unknown;
+  switch (name) {
+    case "goal_turns":
+      if (typeof x !== "number" || x < 0 || x > 1000) return "!The goal turn limit is a whole number from 0 to 1000.";
+      config.goal_turns = x;
+      return `Goal turn limit: ${x} automatic turns.`;
+    case "codemode":
+      config.codemode = !!x;
+      return "Codemode: " + (x ? "on." : "off.");
+    case "formatters":
+      config.formatters = { ...(x as Record<string, string>) };
+      return "Your own formatters saved.";
+    case "mcp_tools":
+      config.mcp_tools = x as DesktopConfig["mcp_tools"];
+      return "MCP tools in the model's list saved (applies from the next start).";
+    case "other_skills":
+      config.other_skills = (x as string[]).map((path) => ({ path, skills: config.other_skills.find((o) => o.path === path)?.skills ?? 0 }));
+      return "Other tools' skill folders saved.";
+    case "hook_add": {
+      const h = x as { event: string; match?: string; command: string };
+      config.hooks = [...config.hooks, { ...h, index: config.hooks.filter((k) => k.event === h.event).length }];
+      return "Hook added. Reload extensions to run it in this session.";
+    }
+    case "hook_remove": {
+      const h = x as { event: string; index: number };
+      config.hooks = config.hooks.filter((k) => !(k.event === h.event && k.index === h.index));
+      return "Hook removed. Reload extensions to stop it in this session.";
+    }
+    case "rule_add":
+      return "Rule saved. Reload extensions to use it in this session.";
+  }
+  return "!Kyro Desktop has no setting " + name + " to set here.";
+}
 
 /** What desktop.extensions gives, as the Extensions board shows it. */
 function extensions(): DesktopExtensions {
@@ -226,6 +278,26 @@ export const commands: Scenario = async ({ core, cmd }) => {
         }
         core.add("notice", { text: { add: "Memory saved: ", change: "Memory changed: ", delete: "Memory deleted: " }[cmd.args] + text.slice(0, 80), level: "ok" });
         result = { memory };
+        break;
+      }
+      case "desktop.config": {
+        if (cmd.args === "describe") {
+          const p = String(cmd.value ?? "").trim();
+          const m = /^(\w+)\((.*)\)$/.exec(p);
+          result = { reads: !p ? "" : m ? `${m[1] === "Bash" ? "running" : m[1] === "Edit" ? "editing" : "using " + m[1]} ${m[2].replace(/:\*$/, "")}` : p };
+          break;
+        }
+        if (cmd.args === "set") {
+          const v = cmd.value as never;
+          const said = setConfig(cmd.name ?? "", v);
+          if (said.startsWith("!")) {
+            core.ack(cmd, { status: "refused", what: "refused", message: said.slice(1) });
+            return true;
+          }
+          core.ack(cmd, { status: "accepted", what: "done", result: config, lines: [{ level: "ok", text: said }] });
+          return true;
+        }
+        result = config;
         break;
       }
     }

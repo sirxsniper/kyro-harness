@@ -304,6 +304,8 @@ func (m *model) deskCommand(c rcCmdMsg, res *rcResult) tea.Cmd {
 		return nil
 	case "desktop.memory":
 		return m.deskMemory(c, res)
+	case "desktop.config":
+		return m.deskConfig(c, res)
 	case "desktop.changes":
 		return m.deskChanges(c, res)
 	}
