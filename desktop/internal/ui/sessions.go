@@ -160,7 +160,7 @@ func coreArgs(folder string, req api.OpenSessionRequest) []string {
 	case "continue":
 		args = append(args, "-c")
 	default:
-		args = append(args, "--resume", c)
+		args = append(args, "--resume="+resumeName(c))
 	}
 	if req.Mode != "" {
 		args = append(args, "--mode", req.Mode)
@@ -185,6 +185,18 @@ func coreArgs(folder string, req api.OpenSessionRequest) []string {
 		args = append(args, "--sandbox")
 	}
 	return args
+}
+
+// resumeName is a conversation as --resume takes it: a saved
+// conversation's path becomes its file's id (its name without .jsonl,
+// which --resume matches in the folder's conversations); an id, number or
+// name stays as it is.
+func resumeName(c string) string {
+	if strings.HasSuffix(strings.ToLower(c), ".jsonl") {
+		b := filepath.Base(c)
+		return b[:len(b)-len(".jsonl")]
+	}
+	return c
 }
 
 // firstFile hands a first message to a core in a file (the core reads and
@@ -254,17 +266,27 @@ func (d *Desktop) frame(s *session, line []byte) {
 // state, its conversation, the results a caller waits on.
 func (d *Desktop) take(s *session, events []json.RawMessage) {
 	for _, raw := range events {
-		var ev api.Event
-		if json.Unmarshal(raw, &ev) != nil {
+		// The type first: a state event's parts are not api.Event's fields
+		// (its status part is an object, command_ack's status a word), and a
+		// snapshot's items are the frontend's to read, not the window's.
+		var head struct {
+			Type  string          `json:"type"`
+			State json.RawMessage `json:"state"`
+		}
+		if json.Unmarshal(raw, &head) != nil {
 			continue
 		}
 		var state json.RawMessage
-		switch ev.Type {
+		switch head.Type {
 		case "state":
 			state = raw
 		case "snapshot":
-			state = ev.State
+			state = head.State
 		case "command_ack":
+			var ev api.Event
+			if json.Unmarshal(raw, &ev) != nil {
+				continue
+			}
 			d.mu.Lock()
 			ch := s.waiting[ev.CommandID]
 			delete(s.waiting, ev.CommandID)
@@ -478,6 +500,11 @@ func (d *Desktop) Command(id string, cmd api.Command, files map[string]string) e
 	}
 	if cmd.Type == "" {
 		return errors.New("a command needs its type")
+	}
+	if cmd.ID == "" {
+		// Its result must come back to the window: a command without an id
+		// would be taken for the console page's.
+		return errors.New("a command needs its id")
 	}
 	for blob, p := range files {
 		// Only files the window prepared (Attach, AttachData) or that the

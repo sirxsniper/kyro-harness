@@ -56,7 +56,7 @@ type CloseResult struct {
 type Command struct {
 	Type string `json:"type"`
 	// ID names the command: its result (command_ack) carries it. The
-	// frontend makes them: "d" and a number.
+	// frontend makes them: "d", its window's mark and a number.
 	ID string `json:"id"`
 
 	// send_message

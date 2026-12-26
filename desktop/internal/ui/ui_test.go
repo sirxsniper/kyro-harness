@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -290,7 +291,10 @@ func TestCoreArgs(t *testing.T) {
 	if got != want {
 		t.Fatalf("args = %s", got)
 	}
-	if got := strings.Join(coreArgs(`D:\p`, api.OpenSessionRequest{Conversation: `C:\x\a.jsonl`, Worktree: "auto"}), " "); got != `-C D:\p --resume C:\x\a.jsonl -w` {
+	if got := strings.Join(coreArgs(`D:\p`, api.OpenSessionRequest{Conversation: `C:\x\a.jsonl`, Worktree: "auto"}), " "); got != `-C D:\p --resume=a -w` {
+		t.Fatalf("args = %s", got) // a saved conversation's path goes as its file's id: --resume takes no path
+	}
+	if got := strings.Join(coreArgs(`D:\p`, api.OpenSessionRequest{Conversation: "-odd name"}), " "); got != `-C D:\p --resume=-odd name` {
 		t.Fatalf("args = %s", got)
 	}
 }
@@ -429,5 +433,38 @@ func TestTrimFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(fresh); err != nil {
 		t.Fatal("a new blob went")
+	}
+}
+
+// A session's state events reach the window: the status part is an object
+// (command_ack's status is a word), and both are read.
+func TestTakeReadsTheStatusPart(t *testing.T) {
+	d := testDesktop(t, nil)
+	s := &session{info: api.SessionInfo{ID: sid(1), State: "ready"}, state: "idle", waiting: map[string]chan api.Event{}}
+	d.next = 1
+	d.sessions[sid(1)] = s
+	ack := make(chan api.Event, 1)
+	s.waiting["k1"] = ack
+	d.take(s, []json.RawMessage{
+		json.RawMessage(`{"type":"state","status":{"state":"working","title":"Fix it"},"desktop":{"title":{"state":"working","phase":"Editing"}}}`),
+		json.RawMessage(`{"type":"command_ack","command_id":"k1","status":"accepted","completions":[{"text":"a.go"}]}`),
+	})
+	if s.state != "working" || s.title != "Fix it" || s.desk.Phase != "Editing" {
+		t.Fatalf("state %q title %q desk %+v", s.state, s.title, s.desk)
+	}
+	if got := d.busySessions(); len(got) != 1 {
+		t.Fatalf("busy sessions = %v", got)
+	}
+	select {
+	case ev := <-ack:
+		if ev.Status != "accepted" || len(ev.Completions) != 1 {
+			t.Fatalf("ack = %+v", ev)
+		}
+	default:
+		t.Fatal("the waited result did not come")
+	}
+	d.take(s, []json.RawMessage{json.RawMessage(`{"type":"snapshot","reason":"new","items":[{"id":"i1","kind":"user_message","fields":{"text":"x"}}],"state":{"status":{"state":"idle"}}}`)})
+	if s.state != "idle" {
+		t.Fatalf("after the snapshot: %q", s.state)
 	}
 }

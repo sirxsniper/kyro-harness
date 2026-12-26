@@ -573,7 +573,7 @@ export interface DesktopPicture {
 // ---------------------------------------------------------------- commands
 
 /** A command to a session (Backend.command). The id is the frontend's own:
- * "d" and a number (newCommandId). */
+ * "d", the window's mark and a number (newCommandId). */
 export type SessionCommand =
   | { type: "send_message"; id: string; text: string; attachments?: FileRefLike[]; pastes?: FileRefLike[]; after_turn?: boolean }
   | { type: "run_command"; id: string; name: string; args?: string }
@@ -680,8 +680,12 @@ export interface DesktopResults {
 }
 
 let seq = 0;
-/** A new command id: "d" and a number, unique in this window. */
+// This window's own mark: every window gets every session's frames, so two
+// windows' "d1" would take each other's results.
+const windowMark = Math.random().toString(36).slice(2, 8);
+/** A new command id: "d", this window's mark and a number, unique across
+ * the app's windows. */
 export function newCommandId(): string {
   seq += 1;
-  return "d" + seq;
+  return "d" + windowMark + "." + seq;
 }

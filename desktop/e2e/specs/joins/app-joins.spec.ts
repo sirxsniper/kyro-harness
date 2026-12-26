@@ -51,10 +51,6 @@ test("a second launch with a folder hands it to the running app and exits", asyn
 });
 
 test("quitting while Kyro works is refused until forced", async ({ launch }) => {
-  // Known: the window's api.Event has status as a string (command_ack's),
-  // so a state event with the status part does not decode and the window
-  // never learns a session works (PLAN.md, Requests from harness).
-  test.fail(process.env.KD_STRICT !== "1", "the window never reads a session's status part: Quit(false) quits while Kyro works");
   const app = await launch({
     folder: false,
     script: { models: [{ id: "fake-model", context: 131072 }], default: { reply: [{ text: "Working" }, { wait_ms: 20_000 }, { text: " done" }] } },
@@ -75,9 +71,6 @@ test("quitting while Kyro works is refused until forced", async ({ launch }) => 
 });
 
 test("a conversation closed and opened again has its history", async ({ launch }) => {
-  // Known: the window passes the conversation's path to the core's --resume,
-  // which matches ids and names only (PLAN.md, Requests from harness).
-  test.fail(process.env.KD_STRICT !== "1", "OpenSession with a conversation's path ends the core: --resume takes no path");
   const app = await launch({
     folder: false,
     script: { models: [{ id: "fake-model", context: 131072 }], default: { reply: [{ text: "Noted: {{user}}" }] } },

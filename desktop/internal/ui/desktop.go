@@ -46,12 +46,12 @@ type Desktop struct {
 	open     api.OpenEvent // what to show at boot (a folder from the command line)
 	quitting bool
 
-	sys  sysState   // notifications, title, taskbar, tray (system.go, title.go)
+	sys sysState // notifications, title, taskbar, tray (system.go, title.go)
 	// toolHook answers the engine's requests in tests (nil: the core's
 	// program does, tool.go).
 	toolHook func(req map[string]any, out any) error
-	upd  *updater   // Kyro Desktop's own updates (updates.go)
-	stop chan struct{}
+	upd      *updater // Kyro Desktop's own updates (updates.go)
+	stop     chan struct{}
 }
 
 var _ api.Backend = (*Desktop)(nil)
@@ -193,7 +193,15 @@ func (d *Desktop) Window(ctx context.Context, action string) (api.WindowInfo, er
 	case "maximise":
 		w.Maximise()
 	case "restore":
-		w.UnMaximise()
+		// Back from minimised (shown and in front), else from fullscreen or
+		// maximised to its place.
+		if w.IsMinimised() {
+			w.UnMinimise()
+			w.Show()
+			w.Focus()
+		} else {
+			w.Restore()
+		}
 	case "toggle":
 		if w.IsMaximised() {
 			w.UnMaximise()

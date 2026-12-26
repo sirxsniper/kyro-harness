@@ -128,16 +128,24 @@ func (c *Core) Done() <-chan struct{} { return c.done }
 // Stop asks the core to end as /exit does (its turn stops, the
 // conversation is saved), and ends it by force after wait.
 func (c *Core) Stop(wait time.Duration) {
-	c.Send(wire.In{T: wire.Quit})
-	c.inMu.Lock()
-	c.in.Close() // its end of the pipe closing ends it too
-	c.inMu.Unlock()
+	// The asking may itself wait (a core that stopped reading leaves its
+	// pipe full, and a write to it holds inMu): it never holds up the
+	// force below.
+	go func() {
+		c.Send(wire.In{T: wire.Quit})
+		c.inMu.Lock()
+		c.in.Close() // its end of the pipe closing ends it too
+		c.inMu.Unlock()
+	}()
 	select {
 	case <-c.done:
 	case <-time.After(wait):
 		if c.cmd.Process != nil {
 			c.cmd.Process.Kill()
 		}
-		<-c.done
+		select {
+		case <-c.done:
+		case <-time.After(5 * time.Second): // its output kept open elsewhere: the window goes on
+		}
 	}
 }
