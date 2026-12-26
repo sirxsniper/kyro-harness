@@ -116,13 +116,16 @@ func (p Paths) BrowserArgs() []string {
 // process (one process fewer, about 12 MB) and text rastered without the
 // GPU's raster cache (the GPU process stays near 100 MB instead of growing
 // to 170 MB and more as a long conversation streams; measured CPU while
-// streaming unchanged). KYRO_DESKTOP_WEBVIEW_ARGS replaces them, for
-// measuring.
+// streaming unchanged), and no background networking or component
+// updates (the page is the app's own, served from the window; WebView2's
+// updater woke the browser process for 1.3 to 1.7 % of a core while the
+// window sat minimised, 0.1 % without). KYRO_DESKTOP_WEBVIEW_ARGS
+// replaces them, for measuring.
 func lightArgs() []string {
 	if v, ok := os.LookupEnv("KYRO_DESKTOP_WEBVIEW_ARGS"); ok {
 		return strings.Fields(v)
 	}
-	return []string{"--enable-features=NetworkServiceInProcess2", "--disable-gpu-rasterization"}
+	return []string{"--enable-features=NetworkServiceInProcess2", "--disable-gpu-rasterization", "--disable-background-networking", "--disable-component-update"}
 }
 
 // InstanceID is the single-instance lock's name: one window per home
