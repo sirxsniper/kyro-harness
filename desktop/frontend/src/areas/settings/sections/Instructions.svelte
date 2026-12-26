@@ -96,6 +96,8 @@
   <div class="group">
     <div class="caption-row">
       <h3 class="caption">Memory</h3>
+      <!-- what a change said, beside the caption: the add field keeps its width -->
+      {#if engine.said.memory}<span class={["saved", engine.said.memory.level]} role="status">{engine.said.memory.text}</span>{/if}
       <span class="meta">{count(notes.length, "note")} for {project || "this project"}</span>
     </div>
     <div class="card">
@@ -159,7 +161,6 @@
           <input class="input full" placeholder="One or two sentences Kyro should keep in mind here" bind:value={memo} />
         </label>
         <button type="submit" class="btn primary small" disabled={!memo.trim()}><Icon name="plus" size={14} />Add a memory</button>
-        {#if engine.said.memory}<span class={["saved", engine.said.memory.level]} role="status">{engine.said.memory.text}</span>{/if}
       </form>
     </div>
   </div>
