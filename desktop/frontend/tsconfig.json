@@ -27,5 +27,8 @@
     {
       "package": "@sveltejs/ts-content-mapper"
     }
+  ],
+  "exclude": [
+    "src/**/vite.config.ts"
   ]
 }
