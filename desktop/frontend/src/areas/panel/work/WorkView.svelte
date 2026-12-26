@@ -121,7 +121,12 @@
     if (!rows.length) return;
     const i = Math.max(0, rows.findIndex((r) => r.id === current?.id));
     choose(rows[(i + d + rows.length) % rows.length].id);
-    queueMicrotask(() => listEl?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }));
+    // The focus follows the choice (its ring is where ↑↓ put it).
+    queueMicrotask(() => {
+      const el = listEl?.querySelector<HTMLElement>('[aria-selected="true"]');
+      el?.scrollIntoView({ block: "nearest" });
+      if (listEl?.contains(document.activeElement) || document.activeElement === rootEl) el?.focus({ preventScroll: true });
+    });
   }
 
   function keys(e: KeyboardEvent) {
@@ -170,15 +175,18 @@
 
   // The view takes the keys when it opens: the chosen item has the focus.
   // It takes them back when the focused button went with what it stopped.
+  // The view gives that focus itself, so it draws no ring (the selection's
+  // fill and pill mark the item); ↑↓ and Tab show it as they move it.
   let rootEl: HTMLElement | undefined = $state();
+  const quietly = { preventScroll: true, focusVisible: false } as FocusOptions;
   $effect(() => {
     const el = listEl?.querySelector<HTMLElement>('[aria-selected="true"]') ?? rootEl;
-    el?.focus({ preventScroll: true });
+    el?.focus(quietly);
   });
   $effect(() => {
     void stoppable;
     queueMicrotask(() => {
-      if (document.activeElement === document.body) (listEl?.querySelector<HTMLElement>('[aria-selected="true"]') ?? rootEl)?.focus({ preventScroll: true });
+      if (document.activeElement === document.body) (listEl?.querySelector<HTMLElement>('[aria-selected="true"]') ?? rootEl)?.focus(quietly);
     });
   });
 </script>
@@ -440,6 +448,10 @@
   }
   .item.sel {
     background: var(--p-sel);
+  }
+  /* the ring inside the row: rows stand 2 px apart */
+  .item:focus-visible {
+    outline-offset: -2px;
   }
   .l1,
   .l2 {
