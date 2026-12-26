@@ -138,10 +138,17 @@
   }
 
   const sections = $derived([...new Set(rows.map((r) => r.section))]);
+
+  // The view takes the keys when it opens: the chosen item has the focus.
+  let rootEl: HTMLElement | undefined = $state();
+  $effect(() => {
+    const el = listEl?.querySelector<HTMLElement>('[aria-selected="true"]') ?? rootEl;
+    el?.focus({ preventScroll: true });
+  });
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class={["kdp", "wv", vis.hidden && "kdp-paused"]} role="region" aria-label="Work" onkeydown={keys}>
+<div class={["kdp", "wv", vis.hidden && "kdp-paused"]} role="region" aria-label="Work" tabindex="-1" bind:this={rootEl} onkeydown={keys}>
   <header class="head">
     <button type="button" class="back" onclick={() => navigate("conversation")}><Icon name="chevron-left" size={16} />Conversation<kbd>Esc</kbd></button>
     <span class="sep" aria-hidden="true"></span>
@@ -269,12 +276,16 @@
 
 <style>
   .wv {
+    container-type: inline-size;
     position: relative;
     height: 100%;
     min-height: 0;
     display: flex;
     flex-direction: column;
     background: var(--p-bg);
+  }
+  .wv:focus {
+    outline: none;
   }
   .head {
     height: 56px;
@@ -540,12 +551,12 @@
     align-items: center;
     gap: 6px;
   }
-  @media (max-width: 1100px) {
+  @container (max-width: 1100px) {
     .insp {
       display: none;
     }
   }
-  @media (max-width: 760px) {
+  @container (max-width: 760px) {
     .body {
       flex-direction: column;
     }

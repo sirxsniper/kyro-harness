@@ -375,7 +375,7 @@
     <label class="search">
       <Icon name="search" size={14} />
       <span class="kdp-sr">Search sessions</span>
-      <input type="search" placeholder="Search sessions by name or words" bind:value={query} />
+      <input type="search" placeholder="Search sessions by name or words" bind:value={query} {@attach (el: HTMLInputElement) => el.focus({ preventScroll: true })} />
       {#if query}<button type="button" class="clear" aria-label="Clear the search" onclick={() => (query = "")}><Icon name="close" size={14} /></button>{/if}
     </label>
     <div class="kdp-seg" role="radiogroup" aria-label="Which sessions">
@@ -533,8 +533,11 @@
       message={dialog.message}
       {toasts}
       onclose={(ok) => {
+        const id = dialog?.session.id;
         dialog = undefined;
-        if (ok) navigate("conversation");
+        if (!ok) return;
+        if (sessions && id) sessions.activeId = id;
+        navigate("conversation", { session: id });
       }}
     />
   {/if}
@@ -543,6 +546,7 @@
 
 <style>
   .sv {
+    container-type: inline-size;
     position: relative;
     height: 100%;
     min-height: 0;
@@ -949,7 +953,7 @@
     justify-content: flex-end;
     gap: 8px;
   }
-  @media (max-width: 1000px) {
+  @container (max-width: 1000px) {
     .list {
       width: 300px;
     }
@@ -961,7 +965,7 @@
       display: none;
     }
   }
-  @media (max-width: 760px) {
+  @container (max-width: 760px) {
     .head {
       flex-wrap: wrap;
       height: auto;

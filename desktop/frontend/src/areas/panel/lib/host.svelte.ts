@@ -1,8 +1,8 @@
 // What the panel needs of the app around it: the backend (files, clipboard,
 // saved conversations), a way to show another view, and short messages
-// ("Copied the report"). The shell sets them once with setPanelHost();
-// until then the views use the app's backend and announce view changes as
-// a window event ("kd:panel-navigate"), so they work on their own too.
+// ("Copied the report"). The shell sets them with setPanelHost(); without
+// it the views use the window's state (getApp) and announce view changes as
+// a window event ("kd:panel-navigate") the shell listens to.
 
 import type { Backend, Level } from "../../../lib/contract";
 import { getApp } from "../../shell/app.svelte";
@@ -45,13 +45,20 @@ export function setPanelHost(h: PanelHost): void {
   host = { ...host, ...h };
 }
 
-let fallback: Promise<Backend> | undefined;
+/** The window's state, when its shell made one. */
+function app(): ReturnType<typeof getApp> | undefined {
+  try {
+    return getApp();
+  } catch {
+    return undefined;
+  }
+}
 
-/** The backend: the shell's, else the app's own (loaded on first use). */
+/** The backend: the one setPanelHost gave, else the window's. */
 export async function getBackend(): Promise<Backend> {
-  if (host.backend) return host.backend;
-  fallback ??= import("../../../lib/backend").then((m) => m.backend);
-  return fallback;
+  const b = host.backend ?? app()?.backend;
+  if (!b) throw new Error("The window is not ready yet.");
+  return b;
 }
 
 /** Shows another view: the shell's navigate, else a window event it may listen to. */
@@ -66,13 +73,8 @@ export function navigate(view: PanelView, opts: NavigateOptions = {}): void {
 /** The window's toasts when the app has them (its shell made one). */
 function windowToast(): PanelHost["toast"] {
   if (host.toast) return host.toast;
-  let app: ReturnType<typeof getApp> | undefined;
-  try {
-    app = getApp();
-  } catch {
-    app = undefined;
-  }
-  return app ? (t) => app.toast(t) : undefined;
+  const a = app();
+  return a ? (t) => a.toast(t) : undefined;
 }
 
 /** The short messages a view shows: the window's toasts, or its own at its

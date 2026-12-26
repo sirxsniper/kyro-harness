@@ -8,7 +8,7 @@
   import Icon from "../Icon.svelte";
   import { runCommand, send } from "../lib/commands";
   import { firstLine } from "../lib/format";
-  import { panelPrompts } from "../lib/prompts.svelte";
+  import { claimPrompt } from "../../prompts";
   import type { Toasts } from "../lib/host.svelte";
   import type { Item, PickerFields } from "../../../lib/contract";
   import type { Session } from "../../../lib/session/store.svelte";
@@ -28,6 +28,14 @@
   let chosenText = $state("");
   let busy = $state(true);
   let autoPicked = false;
+  // The prompt host leaves the pickers this dialog answers alone.
+  const released: (() => void)[] = [];
+  function claim(id: string) {
+    released.push(claimPrompt(id));
+  }
+  function releaseAll() {
+    while (released.length) released.pop()?.();
+  }
 
   const picker = $derived(promptId ? (session.t.items.find((i) => i.id === promptId) as Item<"picker"> | undefined) : undefined);
   const fields = $derived(picker?.fields as PickerFields | undefined);
@@ -38,7 +46,7 @@
     if (!fields?.resolved || kind !== "rewind" || step !== 1) return;
     const next = session.prompt;
     if (next && next.kind === "picker" && next.id !== promptId) {
-      panelPrompts.add(next.id);
+      claim(next.id);
       promptId = next.id;
       step = 2;
       picked = (next.fields as PickerFields).options.find((o) => /keeping a note/i.test(o.label))?.id ?? (next.fields as PickerFields).options[0]?.id;
@@ -69,7 +77,7 @@
       onclose(false);
       return;
     }
-    panelPrompts.add(ack.prompt_id);
+    claim(ack.prompt_id);
     promptId = ack.prompt_id;
     busy = false;
   }
@@ -119,7 +127,7 @@
   }
 
   function done(ok: boolean) {
-    if (promptId) panelPrompts.delete(promptId);
+    releaseAll();
     dlg?.close();
     onclose(ok);
   }
@@ -133,9 +141,7 @@
     const d = dlg;
     d?.showModal();
     void start();
-    return () => {
-      if (promptId) panelPrompts.delete(promptId);
-    };
+    return releaseAll;
   });
 
   const nice: Record<string, string> = {

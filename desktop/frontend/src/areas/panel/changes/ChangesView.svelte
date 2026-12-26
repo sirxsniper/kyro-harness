@@ -193,6 +193,12 @@
     e.preventDefault();
   }
 
+  // The view takes the keys when it opens.
+  let rootEl: HTMLElement | undefined = $state();
+  $effect(() => {
+    rootEl?.focus({ preventScroll: true });
+  });
+
   const working = $derived(session.status?.state === "working");
   const git = $derived(session.t.state.desktop?.git);
   const empty: Record<Scope, string> = {
@@ -204,7 +210,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class={["kdp", "cv", vis.hidden && "kdp-paused"]} role="region" aria-label="Changes" onkeydown={keys}>
+<div class={["kdp", "cv", vis.hidden && "kdp-paused"]} role="region" aria-label="Changes" tabindex="-1" bind:this={rootEl} onkeydown={keys}>
   <header class="head">
     <button type="button" class="back" onclick={() => navigate("conversation")}><Icon name="chevron-left" size={16} />Conversation<kbd>Esc</kbd></button>
     <span class="sep" aria-hidden="true"></span>
@@ -312,13 +318,14 @@
           <span class="fname kdp-mono">{file.old ? `${file.old} → ` : ""}{file.path}</span>
           {#if !file.binary}<span class="add">+{file.added}</span><span class="rem">−{file.removed}</span>{/if}
           <span class="dim">{hunks.length ? plural(hunks.length, "change") : ""}</span>
-          <span class="grow"></span>
+          <span class="fh-acts">
           {#if loading}<Icon name="spinner" size={14} spin />{/if}
           <button type="button" class="kdp-btn small" onclick={() => pickHunk(-1)} disabled={hunks.length < 2 && files.length < 2}><Icon name="chevron-up" size={14} />Previous change<kbd>P</kbd></button>
           <button type="button" class="kdp-btn small cur" onclick={() => pickHunk(1)} disabled={hunks.length < 2 && files.length < 2}><Icon name="chevron-down" size={14} />Next change<kbd>N</kbd></button>
           {#if !file.deleted}
             <button type="button" class="kdp-btn ghost small" onclick={() => openFile(file.path, "editor", session.info?.folder, hunks[hunkAt]?.line, toasts)}><Icon name="external" size={14} />Open in editor</button>
           {/if}
+          </span>
         </div>
         {#each [...(result?.notes ?? []), ...(file.notes ?? [])] as n (n)}<p class="note">{n}</p>{/each}
         {#if file.outside}<p class="note">Someone else changed this file too, between Kyro's turns.</p>{/if}
@@ -356,6 +363,7 @@
 
 <style>
   .cv {
+    container-type: inline-size;
     position: relative;
     height: 100%;
     min-height: 0;
@@ -363,16 +371,19 @@
     flex-direction: column;
     background: var(--p-bg);
   }
+  .cv:focus {
+    outline: none;
+  }
   .head {
-    height: 56px;
+    min-height: 56px;
     flex: none;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
-    padding: 0 16px 0 12px;
+    gap: 8px 10px;
+    padding: 8px 16px 8px 12px;
     border-bottom: 1px solid var(--p-line-soft);
     min-width: 0;
-    overflow: hidden;
   }
   .back {
     height: 32px;
@@ -628,6 +639,13 @@
     color: var(--p-text);
     overflow-wrap: anywhere;
   }
+  .fh-acts {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
   .fh .cur {
     border-color: var(--p-cyan);
   }
@@ -679,12 +697,12 @@
     align-items: center;
     gap: 4px;
   }
-  @media (max-width: 1100px) {
+  @container (max-width: 1100px) {
     .head .kdp-btn {
       padding: 0 8px;
     }
   }
-  @media (max-width: 860px) {
+  @container (max-width: 860px) {
     .body {
       flex-direction: column;
     }
