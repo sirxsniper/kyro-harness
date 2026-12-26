@@ -26,10 +26,13 @@
     { value: "bypass", label: "Bypass" },
   ];
 
+  // said when Start finds no task; typing one takes it away
+  const noTask = "Say what the task is.";
+
   async function start() {
     const text = task.trim();
     if (!text) {
-      error = "Say what the task is.";
+      error = noTask;
       return;
     }
     busy = true;
@@ -74,7 +77,7 @@
   <label class="kdp-field">
     Task
     <!-- svelte-ignore a11y_autofocus -->
-    <textarea rows="2" bind:value={task} maxlength="20000" autofocus placeholder="What should Kyro do?" onkeydown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && start()}></textarea>
+    <textarea rows="2" bind:value={task} maxlength="20000" autofocus placeholder="What should Kyro do?" oninput={() => error === noTask && task.trim() && (error = "")} onkeydown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && start()}></textarea>
   </label>
   <div class="row">
     <span class="lbl" id={"kdp-bg-mode-" + id}>Mode</span>
