@@ -8,7 +8,7 @@
   // take the whole body. The other areas' parts are mounted here by name.
   import { Composer, CommandPalette } from "../composer";
   import { ChangesView, PicturesView, RightPanel, SessionsView, WorkView, setPanelHost } from "../panel";
-  import { DialogHost, PromptHost, ToastHost, docksCard } from "../prompts";
+  import { DialogHost, PromptHost, ToastHost, docksCard, trustDeclined } from "../prompts";
   import { Conversation, FindBar, OutputViewer } from "../conversation";
   import { getApp } from "./app.svelte";
   import Divider from "./Divider.svelte";
@@ -19,7 +19,7 @@
   import Start from "./Start.svelte";
   import StatusBar from "./StatusBar.svelte";
   import TitleBar from "./TitleBar.svelte";
-  import { working } from "./session";
+  import { endedLine, working } from "./session";
   import { openPopover } from "./actions";
 
   const app = getApp();
@@ -115,7 +115,7 @@
               <Composer session={s} />
               {#if s.info.state === "ended"}
                 <div class="ended">
-                  <span>{s.info.why && s.info.why !== "idle" && s.info.why !== "quit" ? `This session ended: ${s.info.why.split("\n")[0]}` : "This session ended. Its conversation is saved."}</span>
+                  <span>{endedLine(s.info.why, trustDeclined(s.t.items))}</span>
                   <button type="button" onclick={() => app.openConversation(s.info.folder, s.info.conversation || "continue")}>Open it again</button>
                 </div>
               {/if}

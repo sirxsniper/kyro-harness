@@ -23,6 +23,7 @@ import {
   replaceGoalParts,
   resolvedWords,
   titleWords,
+  trustDeclined,
   trustOptions,
   trustParts,
   undoLine,
@@ -197,6 +198,16 @@ describe("pickers", () => {
     expect(p.paragraphs).toHaveLength(2);
     expect(p.warning).toBe("This is your home folder. Kyro could work on everything in it. Better to open a project folder.");
     expect(trustOptions(trust)).toEqual({ yes: "i0", no: "i1" });
+  });
+
+  it("says the trust answer in the dialog's words, and knows a no closed the session", () => {
+    const no = { id: "t1", kind: "picker", fields: { ...trust, resolved: { by: "remote", option_id: "i1" } } } as unknown as Item;
+    const yes = { id: "t2", kind: "picker", fields: { ...trust, resolved: { by: "remote", option_id: "i0" } } } as unknown as Item;
+    expect(resolvedWords(no)).toEqual({ mark: "no", text: "Did not trust this folder" });
+    expect(resolvedWords(yes)).toEqual({ mark: "yes", text: "Trusted this folder" });
+    expect(trustDeclined([no])).toBe(true);
+    expect(trustDeclined([no, yes])).toBe(false);
+    expect(trustDeclined([])).toBe(false);
   });
 
   it("words the fork rows as the dialog does", () => {

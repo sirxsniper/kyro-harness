@@ -552,6 +552,19 @@ export function trustOptions(f: PickerFields): { yes?: string; no?: string } {
   return { yes, no };
 }
 
+/** The folder trust question answered no: the engine closes the session then. */
+export function trustDeclined(items: Item[]): boolean {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind !== "picker") continue;
+    const f = it.fields as PickerFields;
+    if (pickerKind(f) !== "trust") continue;
+    const id = f.resolved?.option_id;
+    return !!id && id === trustOptions(f).no;
+  }
+  return false;
+}
+
 /** A fork row in the dialog's words. */
 export function forkRow(label: string, description = ""): { title: string; sub: string } {
   if (/^all of it$/i.test(label.trim())) return { title: "All of it", sub: "The whole conversation, up to now." };
@@ -605,8 +618,16 @@ export function resolvedWords(it: Item): { mark: "yes" | "no" | "skip"; text: st
       return { mark: "yes", text: "You answered: " + (r.text ?? "") };
     case "field":
       return { mark: "yes", text: f.mask ? (f.label ?? "Key") + ": saved" : (f.label ? f.label + ": " : "") + (r.text ?? "") };
-    case "picker":
+    case "picker": {
+      // the trust question in the dialog's own words, not the engine's rows
+      const pf = it.fields as PickerFields;
+      if (pickerKind(pf) === "trust") {
+        const t = trustOptions(pf);
+        if (r.option_id && r.option_id === t.no) return { mark: "no", text: "Did not trust this folder" };
+        if (r.option_id && r.option_id === t.yes) return { mark: "yes", text: "Trusted this folder" };
+      }
       return { mark: "yes", text: label ? "Chose " + label : "Chosen" };
+    }
   }
   return undefined;
 }

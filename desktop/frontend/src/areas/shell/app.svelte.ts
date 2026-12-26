@@ -16,6 +16,7 @@ import { Session, Sessions } from "../../lib/session/store.svelte";
 import { look } from "../../lib/ui/theme.svelte";
 import { folderName } from "../../lib/ui/format";
 import { tidy } from "../../lib/ui/memory";
+import { crashWords } from "./session";
 
 export type View = "conversation" | "work" | "changes" | "sessions" | "pictures" | "settings";
 export type PopoverName = "" | "options" | "attach" | "context" | "history" | "model" | "machine";
@@ -144,8 +145,12 @@ export class App {
         if (e.what === "started" && !this.sessions.activeId) this.show(e.session);
         // the core is up now: tell it again that the user looks at it
         if (e.what === "ready" && e.session === this.looked) void this.backend.focus(e.session, true).catch(() => {});
-        if (e.what === "ended" && e.info.why && e.info.why !== "idle" && e.info.why !== "quit") {
-          this.toast({ level: "error", title: "The session ended", body: e.info.why.split("\n")[0], session: e.session });
+        // an end the user did not choose (a crash) stays until closed; a
+        // choice (Quit, /exit, the trust question's no) needs no toast
+        const crash = e.what === "ended" ? crashWords(e.info.why) : "";
+        if (crash) {
+          const open = e.session !== this.sessions.activeId ? { label: "Open", run: () => this.show(e.session) } : undefined;
+          this.toast({ level: "error", title: "The session ended", body: crash, session: e.session, action: open });
         }
         if (e.what === "ended" || e.what === "changed") void this.loadProjects();
       }),
