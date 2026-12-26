@@ -38,7 +38,10 @@ is the frontend/backend API; [PLAN.md](PLAN.md) is who builds what next.
    default, unchanged; the desktop build sets Kyro Desktop (name, home
    folder `%APPDATA%\Kyro Desktop`, key store names, User-Agent, no
    self-update), and every user-visible string asks it.
-9. The UI process links only light packages (11 MB); the engine is in the
+9. The UI process links only light packages (12.6 MB): what it needs of the
+   engine outside a session (reading saved conversations, searching and
+   naming them, the import from Kyro Code) runs in the core's program, once
+   per request (`kyro-desktop-core --desktop-tool`); the engine is in the
    core (40 MB); WebView2 is the system's. Idle CPU is about zero: no
    frames, no ticks while nothing changes and nobody looks.
 10. Kyro Code is untouched in behaviour: the seams are a hook variable, a
@@ -103,7 +106,10 @@ protocol is the console's own events, which already exist and are tested.
 | `internal/tui/desktop.go` | `RunDesktop`, `DesktopLink` (View, Command, Complete, Focus, Quit), the `Desktop` option, alerts to the window | Only with `Options.Desktop`, which only the core sets |
 | `internal/tui/*` small edits | `rcOn()` = anything watches (link or view); `rcLinked()` = the console link, used where only remote control is meant (its command, chip, registry record, recording); `View`/`signals`/intro/reflow skip work in desktop mode; `alert` goes to the window | `rcOn() == rcLinked()` without a view: identical |
 | `internal/desktop/wire` | The window/core protocol's frame types | Not used |
-| `internal/desktop/core` | The core's side: hello, the pump (≤ 30 frames/s, blobs written once), the reader (commands, focus, quit, local files) | Not used |
+| `internal/desktop/core` | The core's side: hello (with its conversation), the pump (≤ 30 frames/s, 2 a second while the window does not show the session; blobs written once), the reader (commands, focus, quit, local files), the open frame for `/worktree new` | Not used |
+| `internal/desktop/tool` | The engine's work for the window outside a session (`--desktop-tool`: conversations, search, rename, import_offer, import) | Not used |
+| `internal/desktop/home` | What the window reads of the home folder without the engine: a project's sessions folder (the engine's slug, a test keeps them equal), the trusted list | Not used |
+| `internal/tui/desktop_state.go` | The `desktop` state part and the `desktop.*` commands | Only with `m.desk` (the core) |
 | `cmd/kyro/main.go` | `var runScreen = tui.Run`, called where `tui.Run` was | Same call |
 | `cmd/kyro/desktop.go` (`//go:build desktop`) | Sets `product.KyroDesktop`, keeps the protocol's stdin/stdout, sends stray stdout to stderr, reads the first message from a file, sets `runScreen` | Not compiled without the tag |
 | `desktop/` (own Go module) | The app: `main.go`, `internal/ui` (service, sessions, prefs, assets), `internal/coreproc`, `internal/api` (contract), `frontend/`, `build/` (icon, manifests, version info), `scripts/build.ps1` | Its own `go.mod`: Kyro Code's `go.mod` is untouched |
@@ -260,9 +266,12 @@ Targets the next phases keep (PLAN.md, d, says how they are measured):
 | Name in every user-visible string | Kyro Code | Kyro Desktop |
 | The model's first line | "You are Kyro, a coding agent in the user's terminal" | "… in the Kyro Desktop app on the user's computer" |
 | Home folder | `~/.kyro` (`$KYRO_HOME`) | `%APPDATA%\Kyro Desktop` (`$KYRO_DESKTOP_HOME`); Linux later `~/.config/kyro-desktop` |
-| Keys and sign-ins | Credential Manager `kyro-harness:<name>` | Credential Manager `Kyro Desktop/<name>` (design spec; S1) |
-| User-Agent | `kyro-harness/<v> (Windows)` | `kyro-desktop/<v> (Windows)` (S1) |
-| Device name on the console | the computer's name | `<computer>, Kyro Desktop on Windows 11` (S1) |
+| Keys and sign-ins | Credential Manager `kyro-harness:<name>` (for `~/.kyro`; keys.json for another `KYRO_HOME`) | Credential Manager `Kyro Desktop/<name>` for `%APPDATA%\Kyro Desktop` (keys.json for another `KYRO_DESKTOP_HOME`); Keychain/Secret Service `kyro-desktop` |
+| User-Agent | `kyro-harness/<v> (Windows)` | `kyro-desktop/<v> (Windows)` (made again when the core sets the app) |
+| Device name on the console | `<computer>, Windows 11` | `<computer>, Kyro Desktop on Windows 11` |
+| The model's first line | in the user's terminal; `~/.kyro/…` | in the Kyro Desktop app on the user's computer; the home's real path |
+| Words to the user | as they are | `product.Say`: Kyro Code → Kyro Desktop, `kyro login` → the `/connect` sign-in, on every notice, refusal and picker the window shows |
+| `kyro --kill`, `kyro ps` | its own processes | a desktop-tagged core is never taken for Kyro Code (its build's `-tags`), nor the other way round |
 | Updates | Kyro Code's releases | the window's own (S5); the core never updates itself |
 | Process registry (`kyro ps`) | `~/.kyro/run` | the Desktop home's `run`, so `kyro --kill` never touches Kyro Desktop and the other way round |
 
@@ -287,18 +296,18 @@ console's OAuth client id stays `kyro-harness`, so the console lists the
 device's sign-in under Kyro Code's client until it registers a
 `kyro-desktop` client; the remote-control chat list says "Kyro Code" too.
 
-### What still says Kyro Code inside the engine (S1's list)
+### What says Kyro Code inside the engine (S1, done)
 
-`grep -rn "Kyro Code" internal --include=*.go` outside comments finds about
-30 strings (internal/tui: headless.go, remote.go, remote_models.go, mcp.go,
-header.go, worktree.go, onboard.go ("Welcome to Kyro Code."), model.go;
-internal/bg: stop.go, running.go; internal/permission/checkrule.go;
-internal/mcpauth/flow.go; internal/ext/proc_*.go; internal/tools/shell.go;
-internal/config/keys.go; internal/bench/speed.go;
-internal/agent/answerschema.go), plus words that name terminal things
-(`kyro login`, `kyro --rc`, `ctrl+o`, "the terminal"). S1 makes each ask
-`product.Name()` / `product.Terminal()`; for Kyro Code each stays
-character for character (tests pin that).
+The strings a desktop session can show ask `product.Name()` (onboard,
+remote control, remote models, MCP, worktree, header, permission rules,
+MCP sign-in pages, the shell's stop line, bg) and every notice, refusal,
+picker title and note goes through `product.Say`, which for Kyro Code
+returns the text unchanged (tests pin it) and for Kyro Desktop names
+Kyro Desktop and the window's sign-in. Left as they are: the CLI's own
+words (`cmd/kyro`: `kyro ps`, `kyro --kill`, help; never run in a core),
+headless background sessions (`kyro --rc`, Kyro Code only), the bench's
+marker for Kyro Code's own start screen, and one model-facing line in
+`internal/agent/answerschema.go` (not this package's file).
 
 ## 11. Security
 

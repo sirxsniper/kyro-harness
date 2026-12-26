@@ -44,19 +44,26 @@ owns these files; during the frontend phase they are read-only (PLAN.md).
 
 | Method | Does |
 |---|---|
-| `boot(): BootInfo` | The first call. `app` (name, version, coreVersion, platform, home, dev, isolated), `prefs`, `window`, `projects`, `sessions` already open (after a page reload), `firstRun` (no project ever opened: show the welcome), `open` (a folder or session to show at once: the app was started with a folder, a notification was clicked) |
+| `boot(): BootInfo` | The first call. `app` (name, version, coreVersion, platform, home, dev, isolated, portable), `prefs`, `window`, `projects`, `sessions` already open (after a page reload), `firstRun` (no project ever opened: show the welcome), `open` (a folder or session to show at once: the app was started with a folder, a notification was clicked) |
 | `setPrefs(patch): Prefs` | Changes the window's own settings (only the fields given); returns all; `kd:prefs` tells the other windows |
-| `window(action): WindowInfo` | `minimise`, `maximise`, `restore`, `toggle`, `close` (the window; the last one closing is `quit`), `fullscreen`, `new` (another window, `Ctrl Shift N`), `devtools` (development builds) |
+| `window(action): WindowInfo` | Acts on the window it is called from (Wails gives the Go side the caller's window): `minimise`, `maximise`, `restore`, `toggle`, `close` (as the close button: another window just closes; the last one quits, or while sessions work does what `prefs.closeWhileWorking` says: `ask` sends `kd:window` with `closing: true` and `working`, `background` hides the windows with a tray icon (Show, Quit), `stop` quits), `hide` (keep working in the background: the tray icon), `fullscreen`, `new` (another window, `Ctrl Shift N`, same sessions: every event goes to every window), `devtools` (development builds) |
 | `quit(force): QuitResult` | Closes the app; every session ends as `/exit` ends it. Without `force` it does nothing while a session works or waits, and returns those sessions: ask "Quit anyway? Kyro is working in …", then `quit(true)` |
 | `openExternal(url)` | http, https, mailto only, in the default browser |
-| `openPath({path, how, line?, root?})` | `default` (its app), `editor` (the user's editor at `line`: prefs.editor, else VS Code, Cursor, Zed, Notepad++, else the default app), `reveal` (Explorer with it selected). A relative path is taken from `root` |
+| `openPath({path, how, line?, root?})` | `default` (its app; a program or script is never run: it is shown in Explorer instead), `editor` (the user's editor at `line`: prefs.editor with `{file}` and `{line}`, else VS Code, Cursor, Zed, Notepad++, found on PATH or where they install, else the default app; a folder opens in the editor too), `reveal` (Explorer with it selected). A relative path is taken from `root` |
 | `pickFolder(req)`, `pickFiles(req)`, `pickSave(req)` | The system's dialogs; `""` / `[]` when cancelled |
 | `clipboardWrite(text)` | Text to the clipboard (pictures go through the WebView's own clipboard API) |
-| `editText(text): string` | Opens the text in the user's editor (Notepad on Windows) and resolves with it as saved when the editor closes: "Write in your editor" (`Ctrl G`) |
-| `update(check): UpdateInfo`, `installUpdate()` | Kyro Desktop's own updates: `state` idle, checking, downloading (progress), ready (restart to use), failed, off (development or isolated builds) |
+| `editText(text): string` | Opens the text in the user's editor ($VISUAL or $EDITOR as the terminal's, VS Code and Cursor with `--wait`; else Notepad) and resolves with it as saved when the editor closes: "Write in your editor" (`Ctrl G`). The call waits that long: show it as waiting |
+| `update(check): UpdateInfo`, `installUpdate()` | Kyro Desktop's own updates (GitHub releases tagged `desktop-v*`, a minute after start and every 6 h): `state` idle, checking, downloading (`progress` 0-1, `kd:update` as it goes), ready, failed (`error`), off (development, isolated or portable builds). `installUpdate` downloads when not done yet, checks the size and the release's SHA-256, ends every session as `/exit`, runs the per-user installer silently and starts the app again |
 
 Events: `kd:prefs` (Prefs), `kd:window` (WindowInfo: maximised, fullscreen,
-focused), `kd:update` (UpdateInfo), `kd:open` ({session?, folder?}: show it).
+focused, name; `closing` + `working` when the last window's close waits for
+the user), `kd:update` (UpdateInfo), `kd:open` ({session?, folder?, from?}:
+show it; `from` is the session whose `/worktree new` started `session`).
+
+The window's title and taskbar button follow the sessions (the backend sets
+them): "Needs you · <session> — Kyro Desktop" with a full yellow taskbar bar
+and a flash while a box waits, "Working · <phase> · <session> — Kyro
+Desktop" with a moving bar, else the session looked at.
 
 **Prefs** (the window's own settings; the engine's are the engine's):
 `theme` system/dark/light · `palette` kyro/mono/ember · `motion`
@@ -84,8 +91,8 @@ Ctrl+Shift+C. The frontend handles keys; the backend only stores overrides.
 
 | Method | Does |
 |---|---|
-| `importOffer(): ImportOffer` | What Kyro Code's folder (`~/.kyro`) holds that can be copied: servers (name, kind, preset, url, hasKey, signedIn, account, exists here already), your instructions (KYRO.md), skills, commands, agents, MCP servers, plugins, memory, the web search key, other settings. Reads only. `available` false: no Kyro Code here, or declined before |
-| `import(choice): ImportResult` | Copies what was chosen into Kyro Desktop's home: servers with their keys (Kyro Code's key store read, Kyro Desktop's written) and Kyro account sign-ins, files, settings. Never changes `~/.kyro`. Returns one line per thing copied and per problem |
+| `importOffer(): ImportOffer` | What Kyro Code's folder (`~/.kyro`, `$KYRO_HOME`) holds that can be copied: servers (name, kind, preset, url, hasKey, signedIn, account, exists here already), your instructions (KYRO.md), skills, commands, agents, guides, MCP servers, plugins, memory, the web search key, other settings. Reads only. `available` false: nothing to copy, or `declined` before (the lists are filled either way, for Settings › General) |
+| `import(choice): ImportResult` | Copies what was chosen into Kyro Desktop's home: servers with their keys (Kyro Code's key store read, Kyro Desktop's written), the model Kyro Code uses when Kyro Desktop has none, files (only those not there already), settings (never Bypass as the start mode, never the disaster block off, never the terminal's screen settings). Never changes `~/.kyro`. **Kyro account sign-ins are not copied**: the console renews a sign-in's refresh token at each use, so a copy shared by two apps would sign Kyro Code out; the result says to sign in again (Settings › Servers, the device code). Returns one line per thing copied and per problem |
 | `declineImport()` | Not offered again (Settings › General keeps the button) |
 
 The engine's own first steps come as prompts in the first session, as in
@@ -99,12 +106,15 @@ sign in to the Kyro console (device code), choose a model, the first mode.
 |---|---|
 | `projects(): Project[]` | The folders the rail lists, pinned first, then newest: folder, name, pinned, lastOpened, missing (gone), trusted (the engine's list), branch, `recent` (5 newest conversations), `live` (ids of its running sessions). A folder joins the list when a session of it opens |
 | `addProject(folder)`, `forgetProject(folder)`, `pinProject(folder, pinned)` | Forget takes it off the list only: files and conversations stay |
-| `conversations(folder): Conversation[]` | All its saved conversations, newest first, as `/resume` lists them: path, id (as `kyro sessions` shows it), title (its name or first message), named, started, updated, turns, fork, `session` (the running session it is open in) |
-| `renameConversation(path, title)` | As `/name` (a name record in its log) |
-| `deleteConversation(path)` | As `/resume`'s delete; refused while it is open in a session |
-| `searchConversations(folder, query)` | As `/resume`'s search; `match` is the line found |
+| `conversations(folder): Conversation[]` | All its saved conversations, newest first, as `/resume` lists them: path, id (as `kyro sessions` shows it), title (its name or first message), named, started, updated, turns, fork, `session` (the running session it is open in). The engine reads them (the core's program, `--desktop-tool`); what was read is kept by size and time, so a second call is instant |
+| `renameConversation(path, title)` | As `/name` (a name record in its log; a conversation open in a session is named by that session) |
+| `deleteConversation(path)` | As `/resume`'s delete; refused while it is open in a session (here, in another Kyro Desktop, or anything holding its lock) |
+| `searchConversations(folder, query)` | As `/resume`'s search (every word, in its title or anything said); `match` is the line found |
 
-Event: `kd:projects` (no payload): read `projects()` again.
+Event: `kd:projects` (no payload): read `projects()` again. `projects()`
+never waits on a log: a project's newest conversations not read yet come
+with a later `kd:projects`. Paths must be the app's own conversations
+(under its home's `sessions`): any other is refused.
 
 ## 4. Live sessions
 
@@ -116,8 +126,8 @@ Event: `kd:projects` (no payload): read `projects()` again.
 | `focus(id, focused)` | The user looks at this session (the window has the focus and shows it) or not. Alerts wait while they do; the machine's figures are sampled only then (S6); a session not looked at sends at most 2 frames a second (S6) |
 | `command(id, cmd, files?)` | One command of the session protocol (section 5.5); resolves when the core has it; its result is the `command_ack` with `cmd.id`. `Session.send()` in the store wraps this and resolves with the result |
 | `complete(id, what, query): Completion[]` | `file`: the project's files for the `@` list (fuzzy, 50 at most); `history`: the messages sent here, newest first |
-| `attach(paths): AttachFile[]` | Prepares local files: a picture or a text is attached (`ref` goes in `attachments`; its preview is `/kd/blob/<sha>`); any other file is mentioned (`mention` = `@path`, put in the text, as the terminal's `@`) |
-| `attachData(name, mime, base64): AttachFile` | Saves data the window has (a pasted picture, a long paste) as a file and prepares it as `attach` does |
+| `attach(paths): AttachFile[]` | Prepares local files (absolute paths, at most 100): a picture (PNG, JPEG, GIF, WebP) or a text file (UTF-8, no NUL) up to 30 MB is attached (`ref` goes in `attachments`, or `pastes` for a text pasted; a picture's preview is `/kd/blob/<sha>`); any other file, a bigger one or a folder is mentioned (`mention` = `@path`, quoted when it has a space, put in the text, as the terminal's `@`) |
+| `attachData(name, mime, base64): AttachFile` | Saves data the window has (a pasted picture, a long paste; at most 30 MB) as a file under the home's `tmp\desktop-attach` and prepares it as `attach` does. Files there go after 2 days |
 
 **SessionInfo**: id, folder (the worktree's own for `worktree`), pid,
 conversation (its log), `state` starting / ready / ended (the process; the
@@ -126,13 +136,17 @@ when ended, log (the core's log file, for a bug report).
 
 **Events**:
 
-- `kd:session` {session, what: started / ready / ended, info}
+- `kd:session` {session, what: started / ready / changed (its conversation: `/new`, `/resume`, `/fork`) / ended, info}
 - `kd:frame` {session, frame}: one frame of the core, whole (section 5)
 - `kd:alert` {session, title, body}: the session calls the user (section 7)
 
-A core that ends unasked (a crash) gives `kd:session` ended with `why` and
-`code`; the window offers "Open it again" (the conversation is saved:
-`openSession({folder, conversation: info.conversation})`).
+A core that ends unasked (a crash) gives `kd:session` ended with `why` (the
+error and the last lines of its log) and `code`; the window offers "Open it
+again" (the conversation is saved: `openSession({folder, conversation:
+info.conversation})`). A session nobody looked at that stayed idle for
+`prefs.idleSessionMinutes` ends with `why: "idle"` (open it again the same
+way). `command(id, cmd, files)` refuses a `files` entry that is not a
+SHA-256 with an absolute path of a file that exists.
 
 ## 5. The session protocol
 
@@ -219,7 +233,7 @@ A refused answer (the prompt closed meanwhile) comes back `refused`.
 | Command | Fields | Results (`what`) and refusals |
 |---|---|---|
 | `send_message` | text, attachments[FileRef], pastes[FileRef], after_turn | `started` (a turn starts), `told` (Kyro is working: read at its next step), `queued` (after this step, or after the turn with `after_turn`), `waiting_for_connection`, `no_model` (refused: choose a model in the model control), `refused` ("There is nothing to send."). `!cmd` runs a shell command (output shown to Kyro), `!!cmd` runs it for the user alone. It never runs a slash command: use `run_command` |
-| `run_command` | name (without /), args | `ran`, or `prompt` (it opened a picker: `prompt_id`). Refused while Kyro works for work commands and compact/undo/redo/new/rewind/fork (`commands[].while_working`). The console's page cannot run copy, terminal-setup, exit, quit, hotkeys, keys, remote-control, rc, worktree; the desktop view may run remote-control and worktree (S6) |
+| `run_command` | name (without /), args | `ran`, or `prompt` (it opened a picker: `prompt_id`). Refused while Kyro works for work commands and compact/undo/redo/new/rewind/fork (`commands[].while_working`). Never run from a window: copy (use `desktop.copy`), terminal-setup, exit, quit, hotkeys, keys. The desktop window may run `remote-control` (`rc`) and `worktree` (`worktrees`), which the `commands` part leaves out (it is shared with the console's page): the frontend adds them to its `/` menu. `/worktree new` ends the session as the terminal's does; the window starts the session that goes on in the worktree and sends `kd:open {session, from}` |
 | `set_control` | name, value | `changed`. Names: `mode` (ask/auto/bypass; to Bypass with a box open it answers as Shift+Tab does), `effort` (a level of the model's, `default`, `off`), `ultracode` / `filters` (true/false, only when offered), `model` / `submodel` / `vision` (`<server>/<id>`, `same` for submodel; a model the console has not loaded asks first), `agents` (`auto`, 0-8; read-only on a Kyro console) |
 | `answer` | request_id, option_id, action, text, dismiss | `answered` (section 5.4) |
 | `stop` | target? | Without target: the turn stops as Esc, the open box goes unanswered, `text` carries the unread messages taken back (`stopping`); "Nothing is running." when idle. With target `job3`, `run2` or `bg4`: that background job or agent alone |
@@ -243,32 +257,44 @@ where the command was given if no item shows them.
 | `commands` | [{name, description, group, aliases, while_working, choices}] | The `/` menu and the palette |
 | `capabilities` | attachments, attachment_max, pastes, queue, after_turn, take_back, cancel_queued, stop_target, answer_now, shell, complete | What the composer offers |
 | `queue` | [{id, text, when next_step/after_step/after_turn}] | The queue strip |
-| `desktop` | section 6.2 | The window's own (S6) |
+| `desktop` | section 6.2 | The window's own (only Kyro Desktop's sessions send it) |
 
-## 6. The desktop's own (built in the services phase, S6)
+## 6. The desktop's own (the core's `internal/tui/desktop_state.go`)
 
 ### 6.1 Desktop commands
 
 Sent like any command; the result is `command_ack.result`
-(`DesktopResults` in `protocol.ts`).
+(`DesktopResults` in `protocol.ts`). Only Kyro Desktop's window may send
+them (a console page's are refused). A refusal is `status: refused`,
+`what: refused`, `message`.
 
 | Command | Fields | Result |
 |---|---|---|
-| `desktop.changes` | args: turn (default) / earlier / session / uncommitted; value {turn} for earlier | {scope, turn, files[{path, added, removed, binary, new, deleted, diff}]}: what `/diff` shows, structured |
-| `desktop.pictures` | | {pictures[{path, blob, turn, review {seen, wrong, missing}}]}: the pictures this session took |
-| `desktop.copy` | args: "" (last reply), "2" (the one before), "code" (its code blocks), as `/copy` | {text}: the window writes it to the clipboard |
-| `desktop.settings` | | {groups[{name, rows[{key, label, value, desktop: hidden/own}]}]}: the rows of `/settings`, with the keys its picker uses |
-| `desktop.setting` | name: a row's key | Opens that row's own picker or field (a prompt; `status: prompt`) |
-| `desktop.context` | | {rows[{label, tokens, detail}], used, max, compact_at}: what `/context` shows, structured |
+| `desktop.changes` | args: turn (default) / earlier / session / uncommitted; value {turn: an index of `turns`} for earlier | {scope, name, turn, files[{path, status (A/D/M/R/C), old, added, removed, binary, new, deleted, diff (text or blob), diff_format "numbered", cut, notes, outside}], more, added, removed, turns[{index, text, when, files, undone, open}], notes}: what `/diff` reads, file by file. `diff` is in the tool rows' numbered form ("+12 text", "-12 text", " 12 text", " … " at a hunk): word highlights come from a `-` line and the `+` line after it. Read in the background (up to 30 s); the result comes when ready |
+| `desktop.pictures` | | {pictures[DesktopPicture]}: the pictures this session's tools took, newest first |
+| `desktop.copy` | args: "" (last reply), "2" (the one before), "code" (its code blocks), "code 2", as `/copy` | {text}: the window writes it to the clipboard (`clipboardWrite`) |
+| `desktop.settings` | | {groups[{name, rows[{key, label, value, desktop: hidden/own}]}]}: the rows of `/settings` (Model, Behaviour, Screen, Connections, Safety), from the same function the terminal's picker uses. `hidden`: a terminal row (screen layout, theme, colours, status line, pictures, Kyro Code's updates); `own`: the window has its own (motion, thinking: prefs) |
+| `desktop.setting` | name: a row's key | Opens that row's own picker or field (`status: prompt`, `prompt_id`): the same code changes the same file. A hidden row is refused |
+| `desktop.context` | | {rows[{key system/summary/conversation/tools/free, label, tokens}], used, max, compact_at, largest, window_from_server, cache_percent, instructions, model, subagents, server, sandbox, waits[{at, agent, took_ms, why}]}: what `/context` shows |
+| `desktop.state` | | The `desktop` part now |
 
 ### 6.2 The `desktop` state part
 
-`remote` {state, url, viewers, why} (remote control to the console) · `git`
-{branch, dirty, ahead, behind} · `changed` [{path, added, removed, binary,
-turn}] (newest first) · `pictures` [{path, blob, turn, review}] · `goal`
-{text, status, turns, auto, criteria[{text, met, when}]} · `title` {state
-idle/working/needs_you/done, phase} (the window title and the taskbar) ·
-`tip` (the rail's tip).
+`conversation` (its log: changes with `/new`, `/resume`, `/fork`) · `remote`
+{state, url, viewers, why} (remote control to the console, while on) ·
+`git` {branch, dirty (-1 not known yet)} (read while the window shows the
+session, after each turn and as tools change files) · `changed` [{path,
+added, removed, binary}] (every file this conversation changed, newest
+first) · `pictures` [{path, sha, turn, tool, note, at}] (`/kd/blob/<sha>`;
+"sha", not "blob", as a field named blob is a file reference) · `goal`
+{text, status, turns, auto, why, criteria[{text, proves, last pass/fail,
+met, when}]} · `title` {state idle/working/needs_you/done, phase} (the
+window title and the taskbar; done: a turn ended while the window did not
+show the session, until it does) · `tip` (a new one each turn).
+
+A session the window does not show (`focus(id, false)`) sends at most 2
+frames a second and looks at its state every 2 s while idle; the machine's
+figures (`status.machine`) and git are read only while it is shown.
 
 ## 7. Notifications and alerts
 

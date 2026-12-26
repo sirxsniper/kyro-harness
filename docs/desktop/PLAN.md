@@ -159,6 +159,9 @@ Work, in this order (each its own commits, each with tests):
   timeouts; the window's own log (`logs\desktop\desktop.log`, warnings and
   errors, no message text, no keys).
 
+Status (services, 2026-12-26): S1-S7 built, each with tests (see the
+Requests and notes at the end).
+
 Done when: every `api.Backend` method works against a real core (S2-S7),
 `TestContractMatchesTypeScript` passes, the mock answers the same shapes,
 Kyro Code's tests pass at the root, and `go vet` passes in all three ways.
@@ -320,3 +323,42 @@ browser specs, the joins in E2E.
   `checksums.txt` (SHA-256); release notes in plain words. Kyro Code's
   releases (`v*`) are untouched.
 - Signing: not yet (no certificate); SmartScreen will warn on first runs.
+
+## Requests and notes (from services)
+
+- **Frontend (all):** `window(action)`, `pickFolder`, `pickFiles` and
+  `pickSave` act on the calling window (Wails passes it; nothing changes in
+  the TS call). `kd:window` with `closing: true` and `working` asks "Quit
+  anyway?" (then `quit(true)`, or `window("hide")` to keep working with a
+  tray icon). `kd:open {session, from}` shows a session the backend started
+  (`/worktree new`); `kd:session` `changed` carries a new conversation.
+- **F2 (composer):** add `/remote-control` (`/rc`) and `/worktree` to the `/`
+  menu yourselves (the shared `commands` part leaves them out); `/copy` is
+  `desktop.copy` + `clipboardWrite`. Attach results: `ref` for pictures and
+  texts (send it in `attachments`, or `pastes` for a long paste, and pass
+  `files: {[ref.blob]: path}` to `command`), `mention` for anything else
+  (put it in the text).
+- **F3 (panel):** pictures are `desktop.pictures[].sha` (not `blob`):
+  `/kd/blob/<sha>`. `desktop.changes` diffs are the numbered form
+  (`diff_format: "numbered"`), the same as tool rows; word highlights come
+  from pairing a `-` line with the `+` after it. `earlier` takes
+  `value.turn` = an index of `result.turns`.
+- **F4 (settings, first run):** `desktop.settings` rows carry `desktop:
+  hidden` (do not show) or `own` (show the window's own pref instead).
+  `importOffer().servers[].signedIn` means "sign in again in Kyro Desktop":
+  sign-ins are never copied (a shared refresh token would sign Kyro Code
+  out). `available` is false once declined, but the lists are filled for
+  Settings › General.
+- **harness (H4):** the portable build is `go build -tags portable` in
+  `desktop/` after the core is in `desktop/bin/kyro-desktop-core.exe`
+  (`desktop/portable.go` embeds it; `ui.ExtractCore`, `ui.ForcePortable`);
+  its home is `Kyro Desktop Data` beside the exe. Updates look for
+  `KyroDesktop-Setup-<v>.exe` and `checksums.txt` (`<sha256>  <name>` lines)
+  in releases tagged `desktop-v<v>`, and run the installer with `/S`.
+- **harness (H3):** notifications are off with a throwaway home unless
+  `KYRO_DESKTOP_NOTIFY=1` (they register the app with Windows). Any test
+  that runs the app must set `KYRO_HOME` to a fake Kyro Code folder too:
+  `importOffer` reads Kyro Code's folder (read only).
+- **Owner (console side):** the console still sees the desktop's sign-in
+  under Kyro Code's OAuth client id until it registers a `kyro-desktop`
+  one; the device name already says "Kyro Desktop on Windows 11".
