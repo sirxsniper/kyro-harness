@@ -2,9 +2,8 @@
 // Context, the history list), the strips above it (activity, compaction,
 // queue) and the command palette. The shell mounts <Composer session={s} />
 // under the conversation of the session on screen, and <CommandPalette />
-// once; the prompts area asks typing.recently() before a card takes the
-// focus.
+// once. While a card docks (the prompts area's ui.docked) the box keeps
+// only the line of what you were writing; keys the card held come back
+// with kd:composer-append.
 export { default as Composer } from "./Composer.svelte";
 export { default as CommandPalette } from "./palette/CommandPalette.svelte";
-export { typing } from "./typing.svelte";
-export { host as composerHost } from "./host.svelte";

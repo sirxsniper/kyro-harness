@@ -6,6 +6,7 @@
   import type { Item } from "../../../lib/contract";
   import { App, setApp } from "../../shell/app.svelte";
   import { CommandPalette, Composer } from "..";
+  import { PromptHost } from "../../prompts";
 
   const backend = mockBackend();
   const app = new App(backend);
@@ -63,16 +64,7 @@
         {/each}
       {/if}
     </div>
-    {#if s?.prompt}
-      {const p = $derived(s.prompt)}
-      <div class="card">
-        <b>{(p.fields as { title?: string; text?: string }).title ?? (p.fields as { text?: string }).text ?? p.kind}</b>
-        {#each ((p.fields as { options?: { id: string; label: string }[] }).options ?? []) as o (o.id)}
-          <button type="button" onclick={() => s.send({ type: "answer", request_id: p.id, option_id: o.id })}>{o.label}</button>
-        {/each}
-        <button type="button" onclick={() => s.send({ type: "answer", request_id: p.id, dismiss: true })}>Dismiss</button>
-      </div>
-    {/if}
+    {#if s}<PromptHost session={s} />{/if}
     {#if s}<Composer session={s} />{/if}
   </main>
 </div>
@@ -91,8 +83,7 @@
     padding: 6px;
     background: var(--chrome);
   }
-  .bar button,
-  .card button {
+  .bar button {
     height: 24px;
     padding: 0 8px;
     border-radius: 6px;
@@ -130,16 +121,5 @@
     color: var(--text-3);
     font-weight: 500;
     margin-right: 6px;
-  }
-  .card {
-    margin: 0 28px;
-    padding: 12px;
-    border: 1px solid var(--warn);
-    border-radius: 14px;
-    background: var(--surface-2);
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    align-items: center;
   }
 </style>

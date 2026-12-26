@@ -18,7 +18,7 @@
   import { catalogueCommand } from "../commands";
   import type { Draft } from "../draft.svelte";
   import { host } from "../host.svelte";
-  import UltraWave from "../parts/UltraWave.svelte";
+  import UltraWave from "../../../lib/ui/UltraWave.svelte";
   import ModelFlyout from "./ModelFlyout.svelte";
 
   let {
@@ -277,7 +277,7 @@
           <h3>Kyro console</h3>
           {#if ultra}
             <div class="sw">
-              <UltraWave thin />
+              <span class="thinwave"><UltraWave /></span>
               <div class="words"><span class="name">Ultracode</span><span class="desc">{ultra.help ?? "Extra passes, slower and smarter"}</span></div>
               <Toggle checked={ultra.value === true} label="Ultracode" onchange={(v) => set("ultracode", v)} />
             </div>
@@ -612,6 +612,15 @@
     align-items: center;
     gap: 10px;
     min-height: 44px;
+  }
+  .thinwave {
+    width: 16px;
+    display: inline-flex;
+    justify-content: center;
+    overflow: hidden;
+  }
+  .thinwave :global(.wave) {
+    transform: scaleX(0.5);
   }
   .sw > :global(svg) {
     color: var(--text-2);

@@ -15,6 +15,7 @@
   import Ring from "../../lib/ui/Ring.svelte";
   import Toggle from "../../lib/ui/Toggle.svelte";
   import { look } from "../../lib/ui/theme.svelte";
+  import UltraWave from "../../lib/ui/UltraWave.svelte";
   import { runCommand, type Popover } from "./actions.svelte";
   import { findCommand, matchCommands, mergeCommands, parseSlash, type Match } from "./commands";
   import { draftOf, focusBox, type TrayItem } from "./draft.svelte";
@@ -29,8 +30,7 @@
   import SendControls from "./parts/SendControls.svelte";
   import SlashMenu from "./parts/SlashMenu.svelte";
   import Tray from "./parts/Tray.svelte";
-  import UltraWave from "./parts/UltraWave.svelte";
-  import { typing } from "./typing.svelte";
+  import { takeHeld } from "../prompts";
   import { bytesBase64, fuzzy, isLongPaste, isPicture, lineCount, mention, mentionAt, splitRange, textBase64, type FileRow } from "./text";
 
   let { session }: { session: Session } = $props();
@@ -51,6 +51,8 @@
   const status = $derived(st.status);
   const working = $derived(status?.state === "working");
   const prompt = $derived(session.prompt);
+  // a card docks in the box's place (the prompts area says so)
+  const docked = $derived(!!prompt && host.docked);
   const caps = $derived(st.capabilities);
   const controls = $derived(st.controls ?? []);
   const control = (name: string) => controls.find((c) => c.name === name);
@@ -200,28 +202,31 @@
     queueMicrotask(() => show(which, want === "model" ? "model" : undefined, true));
   });
 
-  // ---- a card arrives: popovers close, typing goes on into the message
+  // ---- a card docks in the box's place: the popovers close; keys typed
+  // as it arrives are the card's to hold (the prompts area), and come back
 
-  let holding = $state(false);
-  let holdTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
-    if (!prompt) {
-      holding = false;
-      return;
-    }
-    closeAll();
-    const recent = typing.recently(draft.text && !/\s$/.test(draft.text) ? 1500 : 600);
-    holding = recent && document.activeElement === ta;
-    if (holding) releaseLater();
+    if (docked) closeAll();
   });
 
-  function releaseLater() {
-    clearTimeout(holdTimer);
-    holdTimer = setTimeout(() => {
-      holding = false;
-      ta?.blur();
-    }, 600);
+  // keys a card held for the message come back to it (the prompts area
+  // keeps them; it says so with kd:composer-append)
+  function takeBackHeld() {
+    const t = takeHeld(session.id);
+    if (t) draft.text = draft.text + t;
   }
+  $effect(() => {
+    void session.id;
+    if (!docked) takeBackHeld();
+  });
+  $effect(() => {
+    const onappend = (e: Event) => {
+      if ((e as CustomEvent<{ session: string }>).detail?.session === session.id) takeBackHeld();
+    };
+    window.addEventListener("kd:composer-append", onappend);
+    return () => window.removeEventListener("kd:composer-append", onappend);
+  });
+
 
   // ---- Bypass: the toast once it turns on
 
@@ -505,6 +510,21 @@
     }
   }
 
+  let capturing = $state(false);
+  async function capture() {
+    pops.attach?.hidePopover();
+    capturing = true;
+    try {
+      const f = await host.backend.captureScreen();
+      if (f.path) addFile(f);
+    } catch (e) {
+      note(String((e as Error).message ?? e), "error");
+    } finally {
+      capturing = false;
+      focus();
+    }
+  }
+
   let editing = $state(false);
   async function openEditor() {
     if (editing) return;
@@ -577,8 +597,6 @@
 
   function onkey(e: KeyboardEvent) {
     if (e.isComposing) return;
-    typing.key();
-    if (prompt) releaseLater();
     const user = host.prefs?.keys;
     const plain = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
 
@@ -854,6 +872,8 @@
           ? "Ask beside the work; nothing is kept"
           : editing
             ? "Waiting for your editor; the text comes back when you save and close it"
+            : capturing
+              ? "Choose a part of the screen; it lands in the tray"
             : (suggestion ?? "Ask Kyro to do something · / for commands · @ to attach"),
   );
   const boxLabel = $derived(
@@ -873,20 +893,7 @@
 <svelte:window onkeydown={onwindowkey} {ondragenter} {ondragover} {ondragleave} {ondrop} />
 
 <div class="composer" bind:this={wrap} style="anchor-name: --kdc-{uid}" data-testid="composer">
-  {#if prompt}
-    {#if draft.text.trim() || holding}
-      <div class={["held", { live: holding }]}>
-        <span class="mark" aria-hidden="true">›</span>
-        {#if holding}
-          <label class="sr-only" for={ids.text}>{boxLabel}</label>
-          <textarea id={ids.text} bind:this={ta} bind:value={draft.text} rows="1" onkeydown={onkey} {oninput} class="heldtext"></textarea>
-        {:else}
-          <span class="kept">…{draft.text.trim().slice(-80)}</span>
-        {/if}
-        <span class="why">· kept in your message{holding ? " · the card answers when you stop typing" : ""}</span>
-      </div>
-    {/if}
-  {:else}
+  {#if !docked}
     {#if draft.note}
       <div class={["note", draft.note.level]} role="status">
         <Icon name={draft.note.level === "error" ? "close" : draft.note.level === "warn" ? "warn" : "info"} size={16} />
@@ -1164,7 +1171,7 @@
             pops.attach?.hidePopover();
             void openEditor();
           }}
-          onnote={note} />
+          oncapture={capture} />
       {/await}
     {/if}
   </div>
@@ -1600,40 +1607,6 @@
     padding: 0 10px 4px;
     font: 400 12px/16px var(--font);
     color: var(--text-3);
-  }
-
-  /* a card took the box's place: what you typed stays, under it */
-  .held {
-    width: 100%;
-    max-width: 760px;
-    margin: 0 auto;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 28px;
-    font: 400 12.5px/18px var(--font);
-    color: var(--text-3);
-  }
-  .held .mark {
-    font-size: 13px;
-    line-height: 18px;
-  }
-  .kept {
-    color: var(--text-2);
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .heldtext {
-    flex: 0 1 40%;
-    font: 400 12.5px/18px var(--font);
-    color: var(--text-2);
-    min-height: 18px;
-    max-height: 18px;
-  }
-  .why {
-    white-space: nowrap;
   }
 
   /* Bypass turned on */

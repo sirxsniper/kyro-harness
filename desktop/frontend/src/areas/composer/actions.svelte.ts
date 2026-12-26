@@ -4,6 +4,7 @@
 // mode, desktop.copy, quitting). One function, so the three places agree.
 
 import type { CommandAckEvent } from "../../lib/contract";
+import { itemOf } from "../../lib/session/reduce";
 import type { Session } from "../../lib/session/store.svelte";
 import type { Cmd } from "./commands";
 import { draftOf, focusBox } from "./draft.svelte";
@@ -18,7 +19,7 @@ export type Popover = "options" | "attach" | "context" | "history";
 export async function answerPicker(session: Session, promptId: string | undefined, want: RegExp): Promise<boolean> {
   if (!promptId) return false;
   for (let i = 0; i < 10; i++) {
-    const it = session.t.items.find((x) => x.id === promptId);
+    const it = itemOf(session.t, promptId);
     if (it) {
       const opts = (it.fields as { options?: { id: string; label: string; disabled?: boolean }[] }).options ?? [];
       const o = opts.find((x) => !x.disabled && want.test(x.label));

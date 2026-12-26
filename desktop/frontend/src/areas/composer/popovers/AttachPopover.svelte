@@ -26,7 +26,7 @@
     onpaste,
     onshell,
     oneditor,
-    onnote,
+    oncapture,
   }: {
     session: Session;
     model?: string;
@@ -39,7 +39,7 @@
     onpaste: (text: string) => Promise<void>;
     onshell: (keep: boolean) => void;
     oneditor: () => void;
-    onnote: (text: string, level?: "info" | "warn" | "error") => void;
+    oncapture: () => void;
   } = $props();
 
   const uid = Math.random().toString(36).slice(2, 8);
@@ -150,10 +150,6 @@
     await onclipboard();
   }
 
-  function capture() {
-    onclose();
-    onnote("Press Win Shift S to capture part of the screen, then Ctrl V in the message box.", "info");
-  }
 
   async function attachLong() {
     if (!longText.trim()) return;
@@ -212,7 +208,7 @@
       <Kbd keys="Ctrl+V" />
     {/if}
   </button>
-  <button type="button" class="item" onclick={capture}><Icon name="capture" size={16} /><span>Capture part of the screen</span></button>
+  <button type="button" class="item" onclick={oncapture}><Icon name="capture" size={16} /><span>Capture part of the screen</span></button>
   <button type="button" class="item" onclick={() => (long = true)}><Icon name="text" size={16} /><span>Long text…</span></button>
   <div class="sep" role="separator"></div>
   <div class="shellrow">
