@@ -196,6 +196,10 @@
     font: 500 12px/1 var(--font);
     color: var(--text-2);
     user-select: none;
+    /* a layer of its own whose changes stay inside it: the machine's
+       figures change every 2 s, and redraw only this strip */
+    contain: layout style;
+    will-change: transform;
   }
   .left {
     display: flex;

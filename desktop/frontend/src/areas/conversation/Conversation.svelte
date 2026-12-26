@@ -172,6 +172,10 @@
     overflow-x: hidden;
     outline: none;
     overflow-anchor: none;
+    /* opaque (the window's own colour): the browser then scrolls it as a
+       layer of its own, keeping LCD text, instead of painting the whole
+       view again each time a streamed line moves it */
+    background: var(--bg);
   }
   .column {
     width: 100%;
