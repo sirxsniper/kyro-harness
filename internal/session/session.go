@@ -561,8 +561,8 @@ func turnsKept(path string) int {
 	defer f.Close()
 	compacted := map[string]bool{} // typed before a compaction
 	var seg, before []string       // typed since the last reset, and in the part before it
-	summary, prev := "", ""         // the summary in this part, and in the one before the reset
-	newPart := false                // a reset was read, nothing typed after it yet
+	summary, prev := "", ""        // the summary in this part, and in the one before the reset
+	newPart := false               // a reset was read, nothing typed after it yet
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
 	for sc.Scan() {
