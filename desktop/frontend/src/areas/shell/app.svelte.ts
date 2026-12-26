@@ -16,6 +16,7 @@ import { Session, Sessions } from "../../lib/session/store.svelte";
 import { look } from "../../lib/ui/theme.svelte";
 import { folderName } from "../../lib/ui/format";
 import { tidy } from "../../lib/ui/memory";
+import { sessionName } from "./session";
 
 export type View = "conversation" | "work" | "changes" | "sessions" | "pictures" | "settings";
 export type PopoverName = "" | "options" | "attach" | "context" | "history" | "model" | "machine";
@@ -434,8 +435,7 @@ export class App {
   /** A session's name as the rail and the header show it. */
   title(s: Session | undefined): string {
     if (!s) return "";
-    const t = s.status?.title?.trim();
-    return t || "New session";
+    return sessionName(s.status?.title) || "New session";
   }
 
   projectName(s: Session | undefined): string {

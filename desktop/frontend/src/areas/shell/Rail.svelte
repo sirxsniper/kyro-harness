@@ -9,7 +9,7 @@
   import { openBackgroundTask } from "../prompts";
   import { getApp } from "./app.svelte";
   import { toggleSidebar } from "./actions";
-  import { mark, sameFolder, working } from "./session";
+  import { mark, sameFolder, sessionName, working } from "./session";
 
   let { compact = false }: { compact?: boolean } = $props();
   const app = getApp();
@@ -73,7 +73,7 @@
       for (const c of p.recent ?? []) {
         if (c.session && app.sessions.get(c.session)) continue;
         if (seen.has(c.path.toLowerCase()) || seen.has(c.id.toLowerCase())) continue;
-        rows.push({ key: c.path, title: c.title || "New session", conversation: c, when: c.updated });
+        rows.push({ key: c.path, title: sessionName(c.title) || "New session", conversation: c, when: c.updated });
       }
       const filtered = q ? rows.filter((r) => r.title.toLowerCase().includes(q)) : rows;
       if (q && !filtered.length && !p.name.toLowerCase().includes(q)) continue;

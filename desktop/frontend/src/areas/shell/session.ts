@@ -28,6 +28,19 @@ export function mark(s: Session | undefined): Mark {
   return "";
 }
 
+/** A session's name from the title Kyro gave it (its first message): a
+ * message that ran a command names the session by what it asked ("/plan
+ * make the page faster" → "Make the page faster"), or by the command alone
+ * ("/plan" → "Plan") until Kyro names it. */
+export function sessionName(raw: string | undefined): string {
+  const t = (raw ?? "").trim();
+  const m = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/.exec(t);
+  if (!m) return t;
+  const rest = (m[2] ?? "").trim();
+  const said = rest || m[1].replace(/^skill:/, "");
+  return said.charAt(0).toUpperCase() + said.slice(1);
+}
+
 /** Whether a turn runs now (the logo's band, the spinners). */
 export function working(s: Session | undefined): boolean {
   return !!s && s.info.state !== "ended" && s.status?.state === "working" && !s.prompt;
