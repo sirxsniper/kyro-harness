@@ -62,6 +62,32 @@ func TestBrokenProjectSettingsAreKept(t *testing.T) {
 	}
 }
 
+// A rule added from the desktop's Settings: shared in settings.json (git
+// told nothing) or only here in settings.local.json, with its effect.
+func TestAddProjectRuleSharedOrHere(t *testing.T) {
+	root := t.TempDir()
+	os.Mkdir(filepath.Join(root, ".git"), 0o755)
+	if err := AddProjectRule(root, true, "deny", "run_shell_command(git push*)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddProjectRule(root, false, "ask", "edit(.env*)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddProjectRule(root, false, "never", "glob"); err == nil {
+		t.Fatal("an effect that is not allow, ask or deny was taken")
+	}
+	r := ProjectRules(root)
+	if len(r.Deny) != 1 || r.Deny[0] != "run_shell_command(git push*)" || len(r.Ask) != 1 || r.Ask[0] != "edit(.env*)" || len(r.Allow) != 0 {
+		t.Fatalf("rules = %+v", r)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, ".kyro", "settings.json")); !strings.Contains(string(b), "git push*") {
+		t.Fatalf("settings.json = %s", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, ".gitignore")); !strings.Contains(string(b), ".kyro/settings.local.json") || strings.Contains(string(b), ".kyro/settings.json\n") {
+		t.Fatalf(".gitignore = %q", b)
+	}
+}
+
 // A missing or empty settings.local.json is simply created or filled.
 func TestAddProjectAllowNewFile(t *testing.T) {
 	root := t.TempDir()

@@ -75,6 +75,21 @@ func (a *Agent) DropTools(names []string) {
 	a.perm.Unlock()
 }
 
+// AddRule puts a rule just saved into the running checker at once: effect
+// is allow, ask or deny (anything else is ignored).
+func (a *Agent) AddRule(effect, rule string) {
+	a.perm.Lock()
+	defer a.perm.Unlock()
+	switch effect {
+	case "allow":
+		a.checker.Rules.Allow = append(a.checker.Rules.Allow, rule)
+	case "ask":
+		a.checker.Rules.Ask = append(a.checker.Rules.Ask, rule)
+	case "deny":
+		a.checker.Rules.Deny = append(a.checker.Rules.Deny, rule)
+	}
+}
+
 // DropRule takes a saved rule out of the running checker at once.
 func (a *Agent) DropRule(rule string) {
 	drop := func(l []string) []string {

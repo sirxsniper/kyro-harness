@@ -2,6 +2,8 @@ package coretest
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -163,6 +165,50 @@ func TestDesktopCommands(t *testing.T) {
 	a = s.Send(map[string]any{"type": "desktop.state"})
 	if a.Status != "accepted" || len(a.Result) == 0 {
 		t.Fatalf("desktop.state: %s", a.Raw)
+	}
+}
+
+// Settings' Add a rule: a command's start saved for the project as a rule,
+// in the shared file, and the running checker denies the command at once;
+// a rule the checker cannot read is refused with why.
+func TestDesktopRule(t *testing.T) {
+	sc := oneModel(
+		fm.Turn{Name: "push", Match: fm.Match{User: "^push"}, Reply: []fm.Step{{Tool: "run_shell_command", Args: raw(`{"command":"git push origin main"}`)}}},
+		fm.Turn{Name: "after", Match: fm.Match{Tool: "run_shell_command"}, Reply: []fm.Step{{Text: "Result: {{tool_result}}"}}},
+	)
+	s, srv, h := ready(t, sc, HomeOptions{Git: true}, StartOptions{Args: []string{"--mode", "auto"}})
+	s.Idle()
+	a := s.Send(map[string]any{"type": "desktop.rule", "args": "git push", "name": "project", "value": map[string]any{"effect": "deny"}})
+	if a.Status != "accepted" {
+		t.Fatalf("desktop.rule: %s", a.Raw)
+	}
+	var got struct {
+		Rules         []string
+		Effect, Scope string
+	}
+	json.Unmarshal(a.Result, &got)
+	if len(got.Rules) != 1 || got.Rules[0] != "run_shell_command(git push*)" || got.Effect != "deny" || got.Scope != "project" {
+		t.Fatalf("desktop.rule result: %s", a.Raw)
+	}
+	if b, err := os.ReadFile(filepath.Join(h.Project, ".kyro", "settings.json")); err != nil || !strings.Contains(string(b), "git push*") {
+		t.Fatalf(".kyro/settings.json: %s %v", b, err)
+	}
+	// the checker has it now: the push is refused, never run
+	s.Turn("push it")
+	s.Idle()
+	denied := false
+	for _, r := range srv.Chats() {
+		for _, res := range r.ToolResults {
+			if strings.HasPrefix(res, "Blocked:") {
+				denied = true
+			}
+		}
+	}
+	if !denied {
+		t.Fatalf("the push was not refused by the new rule: %+v", srv.Chats())
+	}
+	if a = s.Send(map[string]any{"type": "desktop.rule", "args": "edit(", "name": "yours", "value": map[string]any{"effect": "allow"}}); a.Status != "refused" {
+		t.Fatalf("a broken rule was taken: %s", a.Raw)
 	}
 }
 
