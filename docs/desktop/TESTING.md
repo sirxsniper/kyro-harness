@@ -251,6 +251,21 @@ import offer), `prefs`, `folder` (true = the project, a path, or false),
   background job, a session not on screen calling (its toast and Open), a
   second launch's folder, a core that ends unasked, `/fork`, Delete; nothing
   moving while a card waits. `KD_SHOTS=<folder>` saves the key screens.
+- `specs/work-app-*.spec.ts`, the work and its views, each action checked
+  where it lands (the project's files, git, the core's items, the saved
+  conversations, the processes): the task list; a workflow through all five
+  phases with its builder, critic, reviewer and fixer, and one stopped while
+  its reviewer works; agents inside the turn and in the background, watched
+  and stopped (their command ends with them); background jobs (live
+  output, the port a server serves, copy, Stop, S, the panel's Stop, Stop
+  all); the bench (picker, your own prompt, a run beside the conversation,
+  its judged card, the work view's Bench, stops); the Changes view (every
+  scope, letters, word highlights, previous / next, a patch git applies,
+  undo and redo); Pictures (real screenshots at both widths, reviews, a
+  fault named, the filters, the viewer); Sessions (timeline, undo and redo,
+  export, rename, search, rewind, fork, resume, delete); a git commit.
+  `work-lib.ts` is their library; `KD_SHOTS_WORK=<folder>` sets where the
+  key screens go.
 - `specs/smoke/mock-smoke.spec.ts`: the frontend loads on its mock backend
   in Edge without an error.
 - `specs/measure/resources.measure.ts`: the resource probe (below).
