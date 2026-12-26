@@ -11,6 +11,7 @@
 
   let {
     text,
+    speed,
     startedAt,
     answerNow,
     answering,
@@ -21,6 +22,8 @@
     onstop,
   }: {
     text: string;
+    /** "42.1 tok/s" while it writes or thinks. */
+    speed?: string;
     startedAt?: number;
     /** A Kyro console reply thinks: Answer now is offered. */
     answerNow: boolean;
@@ -64,6 +67,7 @@
     <Spinner size={14} />
     <span class="word"
       >{stopping ? "Stopping…" : text}<span class="shine kd-shimmer" aria-hidden="true"></span></span>
+    {#if speed && !stopping}<span class="meta tnum">{speed}</span>{/if}
     {#if waitingLoad}
       <span class="meta">Esc stops waiting</span>
     {:else if took}

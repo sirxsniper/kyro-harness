@@ -67,6 +67,10 @@
   const thinkingOff = $derived(effortValue === "off" || effortValue === "none");
   const compaction = $derived(st.live?.compaction);
   const live = $derived(st.live?.working);
+  // the engine's working line says "Working" while the model writes: the
+  // strip says Writing (or Thinking) with the speed the status part has
+  const speed = $derived(/^(thinking|writing)\s+([\d.]+\s*tok\/s)/.exec(status?.activity ?? ""));
+  const stripText = $derived(!live?.text || live.text === "Working" ? (speed ? (speed[1] === "writing" ? "Writing" : "Thinking") : "Working") : live.text);
   const queue = $derived(st.queue ?? []);
   const suggestion = $derived(st.input?.suggestion);
   const goal = $derived(st.desktop?.goal);
@@ -987,7 +991,8 @@
       </div>
     {:else if working}
       <ActivityStrip
-        text={live?.text || "Working"}
+        text={stripText}
+        speed={speed && (stripText === "Writing" || stripText === "Thinking") ? speed[2] : undefined}
         startedAt={live?.started_at}
         answerNow={!!live?.answer_now && !!caps?.answer_now}
         {answering}
