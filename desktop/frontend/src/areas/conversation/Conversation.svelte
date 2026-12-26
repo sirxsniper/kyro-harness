@@ -52,6 +52,11 @@
   let content = $state<HTMLDivElement>();
   let atBottom = $state(true);
   let below = $state(0);
+  // Where the last scroll left the view: only a move up is the user leaving
+  // the end. A scroll event can come a frame after the follow put the view
+  // at the end, when streamed lines have grown the content since; that is
+  // not the user scrolling away.
+  let lastTop = 0;
 
   // A new session on screen starts at its end, with its newest turns.
   let shownId = "";
@@ -67,14 +72,18 @@
   function toEnd() {
     if (!scroller) return;
     scroller.scrollTop = scroller.scrollHeight;
+    lastTop = scroller.scrollTop;
     atBottom = true;
     below = 0;
   }
 
   function scrolled() {
     if (!scroller) return;
-    const rest = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-    atBottom = rest < 24;
+    const top = scroller.scrollTop;
+    const rest = scroller.scrollHeight - top - scroller.clientHeight;
+    if (rest < 24) atBottom = true;
+    else if (top < lastTop - 1) atBottom = false;
+    lastTop = top;
     below = atBottom ? 0 : Math.max(1, Math.round(rest / 22));
   }
 
@@ -83,8 +92,10 @@
   $effect(() => {
     if (!content || !scroller) return;
     const ro = new ResizeObserver(() => {
-      if (atBottom) scroller!.scrollTop = scroller!.scrollHeight;
-      else scrolled();
+      if (atBottom) {
+        scroller!.scrollTop = scroller!.scrollHeight;
+        lastTop = scroller!.scrollTop;
+      } else scrolled();
     });
     ro.observe(content);
     // the viewport shrinks too: a card docked over the composer, a grown message box
