@@ -606,7 +606,8 @@ export function resolvedWords(it: Item): { mark: "yes" | "no" | "skip"; text: st
     case "field":
       return { mark: "yes", text: f.mask ? (f.label ?? "Key") + ": saved" : (f.label ? f.label + ": " : "") + (r.text ?? "") };
     case "picker":
-      return { mark: "yes", text: label ? "Chose " + label : "Chosen" };
+      // quoted, so a choice that reads as a phrase stays one: Chose “Type your own prompt”
+      return { mark: "yes", text: label ? `Chose “${label}”` : "Chosen" };
   }
   return undefined;
 }
