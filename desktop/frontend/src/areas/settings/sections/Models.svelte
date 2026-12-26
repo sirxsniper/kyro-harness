@@ -120,6 +120,19 @@
     const m = /^([^/]+)\/(\S+)(.*)$/.exec(v);
     return m ? `${m[2]} · ${m[1]}${m[3]}` : v;
   }
+  // The selects in the design's words (SettingsModels board: "Same as main",
+  // "Automatic", "Default", "All of it · 256k", "Automatic · 1 at a time"),
+  // not the engine's lower-case row values; a model's own name is left as it is.
+  function said(key: string, v: string): string {
+    const t = v.trim();
+    if (!t) return t;
+    if (key === "ctxlimit" && /^all\b/i.test(t)) return status?.context_max ? `All of it · ${windowSize(status.context_max)}` : "All of it";
+    const auto = /^automatic(?:\s*\([^)]*\)?[^:]*)?(?::\s*(.+))?$/i.exec(t);
+    if (auto) return auto[1] ? `Automatic · ${auto[1]}` : "Automatic";
+    if (/^same as main$/i.test(t)) return "Same as main";
+    if (key === "model" || key === "submodel" || key === "vision") return modelWords(t);
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
   const idleMin = $derived(/(\d+)\s*min/.exec(engine.value("idle"))?.[1] ?? "3");
 </script>
 
@@ -212,25 +225,25 @@
         label="Subagent model"
         desc="The model every helper starts on: explorer, reviewer, critic, builder, the bench judge and your own agents."
         said={engine.said.submodel}>
-        <Pick key="submodel" label="Subagent model" value={modelWords(engine.value("submodel"))} />
+        <Pick key="submodel" label="Subagent model" value={said("submodel", engine.value("submodel"))} />
       </Row>
       <Row label="Vision model" desc="Describes pictures when the main model cannot see. Automatic: a model on your servers that reads images." said={engine.said.vision}>
-        <Pick key="vision" label="Vision model" value={modelWords(engine.value("vision"))} />
+        <Pick key="vision" label="Vision model" value={said("vision", engine.value("vision"))} />
       </Row>
       <Row label="Subagents at once" desc="Most helpers working beside the main agent. A Kyro console sets its own." said={engine.said.agents}>
-        <Pick key="agents" label="Subagents at once" value={engine.value("agents")} />
+        <Pick key="agents" label="Subagents at once" value={said("agents", engine.value("agents"))} />
       </Row>
       <Row
         label="Reasoning effort"
         desc="Saved for new sessions; Options changes it for one session. Default sends no level, so the server's own applies."
         said={engine.said.effort}>
-        <Pick key="effort" label="Reasoning effort" value={engine.value("effort")} />
+        <Pick key="effort" label="Reasoning effort" value={said("effort", engine.value("effort"))} />
       </Row>
       <Row
         label="Context window"
         desc="How much of the model's window Kyro uses. A smaller cap compacts sooner; faster on local hardware."
         said={engine.said.ctxlimit}>
-        <Pick key="ctxlimit" label="Context window" value={engine.value("ctxlimit")} />
+        <Pick key="ctxlimit" label="Context window" value={said("ctxlimit", engine.value("ctxlimit"))} />
       </Row>
       {#if status?.model_name}
         <Row label="What {status.model_name} offers" desc="Read from its server when it answers; nothing to set here.">
