@@ -89,7 +89,7 @@ Then type `kyro`. Where no folder on your PATH can take it, the installer says w
 
 The [install guide](docs/install.md) has each system step by step, a ten-minute tour to try every feature, updating, and removing Kyro cleanly.
 
-The Windows builds are not signed yet: free code signing from the SignPath Foundation has been applied for, and until it is approved every release is unsigned ([code signing policy](docs/CODE_SIGNING_POLICY.md)). Kyro sends nothing to the project; the [privacy policy](docs/PRIVACY.md) lists every connection it makes.
+The Windows builds are not signed: the project is ready for free code signing from the SignPath Foundation but has not applied yet, so every release is unsigned ([code signing policy](docs/CODE_SIGNING_POLICY.md)). Kyro sends nothing to the project; the [privacy policy](docs/PRIVACY.md) lists every connection it makes.
 
 ## Get started
 
@@ -580,7 +580,7 @@ changelog/
 
 ## Code signing and privacy
 
-- **Code signing (applied for, not signed yet).** The Windows programs, Kyro Desktop and Kyro Code's `kyro.exe`, are to be signed through the SignPath Foundation's free code signing for open-source projects. Until the SignPath Foundation approves the project, every release is unsigned and Windows SmartScreen may warn on the first run. Once approved: Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). What is signed, how releases are built and approved, and the team's roles: [docs/CODE_SIGNING_POLICY.md](docs/CODE_SIGNING_POLICY.md).
+- **Code signing (not applied for yet, not signed).** The Windows programs, Kyro Desktop and Kyro Code's `kyro.exe`, are prepared for the SignPath Foundation's free code signing for open-source projects, but the project has not applied yet. Until it applies and is approved, every release is unsigned and Windows SmartScreen may warn on the first run. Once approved: Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). What is signed, how releases are built and approved, and the team's roles: [docs/CODE_SIGNING_POLICY.md](docs/CODE_SIGNING_POLICY.md).
 - **Privacy.** No telemetry, analytics or crash reports, and nothing sent to the project. Your work goes only to the model servers and services you set up or turn on; on their own, the apps only ask GitHub for a newer version, which you can turn off. Every connection, what it sends and how to turn it off: [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## Build from source

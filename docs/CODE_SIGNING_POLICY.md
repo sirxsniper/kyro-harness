@@ -1,8 +1,8 @@
 # Code signing policy
 
-> **Status: applied for, not signed yet.** Free code signing for the Windows programs of this project has been applied for with the [SignPath Foundation](https://signpath.org/). Until the SignPath Foundation approves the project and the first signed release is published, **every release is unsigned**, including all releases so far, and Windows SmartScreen may warn the first time you run one. This page will say when that changes.
+> **Status: not signed, not applied for yet.** The project is ready for free code signing of its Windows programs from the [SignPath Foundation](https://signpath.org/), but has not applied yet. Until it applies, is approved and publishes a first signed release, **every release is unsigned**, including all releases so far, and Windows SmartScreen may warn the first time you run one. This page will say when that changes.
 
-Once the project is approved, its Windows releases will be signed, and this line applies to them:
+If the project applies and is approved, its Windows releases will be signed, and this line applies to them:
 
 > Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
 
