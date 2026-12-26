@@ -185,7 +185,7 @@ test("a slow first token and a very long reply", async ({ launch }) => {
   await app.waitForText("OK.");
 });
 
-test("without native tool calling, and a server that refuses tools: plain answers, no tools sent", async ({ launch }) => {
+test("without native tool calling, and a server that refuses tools: plain answers, the refusal said and the session usable", async ({ launch }) => {
   const script: Script = {
     models: [
       { id: "fake-plain", context: 32768, no_tools: true, no_reasoning: true, loaded: true },
