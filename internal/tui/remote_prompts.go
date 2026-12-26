@@ -312,11 +312,16 @@ func pickTerminalOnly(it pickItem) string {
 // clipboard) happens there, so the window offers it. What needs the
 // terminal itself stays off: an editor that would hold a terminal (the
 // window opens files in their own app), and quitting (the window's own).
+// /instructions' "Open in" is the window's to do: its editor opens the
+// file beside it (Desktop.Edit).
 func (m *model) pickOffPage(it pickItem) string {
 	if m.desk == nil {
 		return pickTerminalOnly(it)
 	}
 	if _, ok := it.Value.(terminalPick); ok {
+		return ""
+	}
+	if it.Value == "edit" && m.desk.edit != nil {
 		return ""
 	}
 	l := strings.ToLower(it.Label)

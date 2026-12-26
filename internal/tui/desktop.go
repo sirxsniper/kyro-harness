@@ -29,6 +29,11 @@ type Desktop struct {
 	// Alert calls the user as the window's own notification (a question
 	// waits, long work ended); nil: no call.
 	Alert func(title, body string)
+	// Edit opens a file in the user's editor, beside the window (the
+	// window's own choice of editor), without waiting for it: where the
+	// terminal hands itself to an editor until it closes (/instructions'
+	// "Open in"). nil: those rows stay off.
+	Edit func(path string, line int)
 	// Width is the width the screen's own printed blocks (a command's
 	// output) are laid out to; 0: 120.
 	Width int
@@ -37,6 +42,8 @@ type Desktop struct {
 // deskState is the model's part while a session of Kyro Desktop's runs.
 type deskState struct {
 	alert func(title, body string)
+	// edit opens a file in the window's editor (nil: no editor rows).
+	edit  func(path string, line int)
 	width int  // the width printed blocks are laid out to
 	quit  bool // the window asked the session to end
 	// pics are the pictures the session took (desktop_state.go); unseen:
@@ -118,7 +125,7 @@ func RunDesktop(b *Bridge, o Options, d Desktop) error {
 	if alert == nil {
 		alert = func(string, string) {}
 	}
-	m.desk = &deskState{alert: alert, width: d.Width}
+	m.desk = &deskState{alert: alert, edit: d.Edit, width: d.Width}
 	view := m.mirror().Watch()
 	m.rc.view = view
 	defer view.Close()

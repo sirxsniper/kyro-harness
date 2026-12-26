@@ -212,7 +212,8 @@ func findEditor() (string, func(string, int) []string) {
 
 // openEditor opens a file at a line (or a folder) in the user's editor:
 // prefs.editor, else the first known editor, else the file's own app (or
-// Notepad for a program or script, which is never run).
+// Notepad for a program or script, which is never run, and for a settings
+// or notes file, which often has no app of its own: KYRO.md, settings.json).
 func (d *Desktop) openEditor(p string, line int, dir bool) error {
 	if tmpl := strings.TrimSpace(d.prefs.Get().Editor); tmpl != "" {
 		args := splitCommand(tmpl)
@@ -240,13 +241,17 @@ func (d *Desktop) openEditor(p string, line int, dir bool) error {
 	if dir {
 		return reveal(p, true)
 	}
-	if runs(p) || runtime.GOOS != "windows" && line > 0 {
+	if runs(p) || runtime.GOOS != "windows" && line > 0 || plainText[strings.ToLower(filepath.Ext(p))] {
 		if runtime.GOOS == "windows" {
 			return startHidden(notepad(), p)
 		}
 	}
 	return openDefault(p)
 }
+
+// plainText are the kinds of file the engine keeps its settings and notes
+// in, which Windows often opens with no app of its own.
+var plainText = map[string]bool{".md": true, ".json": true, ".jsonl": true, ".txt": true, ".toml": true, ".yaml": true, ".yml": true, ".ini": true, ".log": true}
 
 func notepad() string {
 	if w := os.Getenv("SystemRoot"); w != "" {

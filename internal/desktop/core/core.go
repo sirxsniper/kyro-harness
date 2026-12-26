@@ -64,6 +64,7 @@ func Run(b *tui.Bridge, o tui.Options, opt Options) error {
 	d := tui.Desktop{
 		Ready: func(l *tui.DesktopLink) { ready <- l },
 		Alert: func(title, body string) { w.frame(wire.Out{T: wire.Alert, Title: title, Body: body}) },
+		Edit:  func(path string, line int) { w.frame(wire.Out{T: wire.Edit, Path: path, Line: line}) },
 	}
 	stop := make(chan struct{})
 	pumped := make(chan struct{})

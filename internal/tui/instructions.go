@@ -68,13 +68,16 @@ func (m *model) cmdInstructions() tea.Cmd {
 }
 
 func (m *model) instrActions(label, path string) tea.Cmd {
-	editor := "your editor"
-	if ed := editorCommand(); ed != nil {
+	editor, saved := "your editor", "change anything; saved when you close it"
+	if m.desk != nil {
+		// Kyro Desktop opens it beside its window, in the editor it uses.
+		saved = "change anything; Kyro reads it from your next message"
+	} else if ed := editorCommand(); ed != nil {
 		editor = filepath.Base(ed[0])
 	}
 	m.pick = &picker{title: label + " · " + drawableLine(path), items: []pickItem{
 		{Label: "Add a line", Detail: "written at the end", Value: "add"},
-		{Label: "Open in " + editor, Detail: "change anything; saved when you close it", Value: "edit"},
+		{Label: "Open in " + editor, Detail: saved, Value: "edit"},
 		{Label: "Show", Detail: "what Kyro reads", Value: "show"},
 		{Label: "Back", Value: "back"},
 	}, onPick: func(it pickItem) tea.Cmd {
@@ -93,6 +96,15 @@ func (m *model) instrActions(label, path string) tea.Cmd {
 			}}
 			return nil
 		case "edit":
+			if m.desk != nil && m.desk.edit != nil {
+				// The window's editor opens beside it: the session goes on
+				// meanwhile, and the next message reads what was saved.
+				if err := ensureInstrFile(path); err != nil {
+					return m.say("Cannot open it: "+err.Error(), "error")
+				}
+				m.desk.edit(path, 0)
+				return m.say("Opened "+label+" in your editor ("+drawableLine(path)+"). Kyro follows what you save from your next message.", "ok")
+			}
 			if m.running {
 				return m.say("Kyro is working; open the file when it finishes, or press Esc first.", "info")
 			}

@@ -258,6 +258,16 @@ func (d *Desktop) frame(s *session, line []byte) {
 		if f.Folder != "" && len(f.Args) > 0 {
 			go d.openNext(s, f.Folder, f.Args)
 		}
+	case wire.Edit:
+		// The session opens a file in the user's editor (/instructions'
+		// "Open in"): the window's own editor, as OpenPath opens one.
+		if f.Path != "" && filepath.IsAbs(f.Path) {
+			go func() {
+				if err := d.OpenPath(api.OpenPathRequest{Path: f.Path, How: "editor", Line: f.Line}); err != nil {
+					d.log.warn("a session's file could not be opened in the editor: %v", err)
+				}
+			}()
+		}
 	}
 	d.emit(api.EvFrame, api.FrameEvent{Session: s.info.ID, Frame: json.RawMessage(bytes.TrimSpace(line))})
 }

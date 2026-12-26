@@ -29,6 +29,10 @@ const (
 	// Open asks the window for a session in another folder: /worktree
 	// made a worktree to work in (Folder).
 	Open = "open"
+	// Edit asks the window to open a file in the user's editor (Path, at
+	// Line): /instructions' "Open in", which the terminal does by handing
+	// itself to the editor.
+	Edit = "edit"
 )
 
 // Command types, window to core.
@@ -72,6 +76,10 @@ type Out struct {
 	// (kyro-desktop-core's own: -w=<name> --resume <id> --mode …)
 	Folder string   `json:"folder,omitempty"`
 	Args   []string `json:"args,omitempty"`
+
+	// edit: the file (absolute) and the line (0: none)
+	Path string `json:"path,omitempty"`
+	Line int    `json:"line,omitempty"`
 }
 
 // In is a command to the core.
