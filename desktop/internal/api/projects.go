@@ -29,7 +29,8 @@ type Conversation struct {
 	Started int64  `json:"started"` // Unix ms
 	Updated int64  `json:"updated"` // Unix ms: when it was last written
 	Turns   int    `json:"turns"`
-	Fork    bool   `json:"fork"` // a fork of another
+	Files   int    `json:"files,omitempty"` // the files its edit and write calls changed
+	Fork    bool   `json:"fork"`            // a fork of another
 	// Session is the id of the session it is open in ("" when none).
 	Session string `json:"session,omitempty"`
 	// Match is the line that matched, for a search ("" otherwise).

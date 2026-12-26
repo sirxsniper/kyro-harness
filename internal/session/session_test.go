@@ -92,6 +92,29 @@ func TestRewoundTurnsLeaveTheCount(t *testing.T) {
 	}
 }
 
+// The list says how many files a session's edit and write calls changed.
+func TestReadCountsTheFilesChanged(t *testing.T) {
+	dir := t.TempDir()
+	l, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(name, args string) provider.ToolCall {
+		return provider.ToolCall{ID: name, Type: "function", Function: provider.FuncCall{Name: name, Arguments: args}}
+	}
+	l.Message(provider.Message{Role: "user", Content: "fix it"})
+	l.Message(provider.Message{Role: "assistant", ToolCalls: []provider.ToolCall{
+		call("edit", `{"file_path":"web/a.css","old_string":"x","new_string":"y"}`),
+		call("write_file", `{"file_path":"web/b.js","content":"z"}`),
+		call("edit", `{"file_path":"web/a.css","old_string":"y","new_string":"w"}`),
+		call("read_file", `{"file_path":"README.md"}`),
+	}})
+	l.Close()
+	if info, _ := Read(l.Path); info.Files != 2 {
+		t.Fatalf("Files = %d, want the 2 changed (a read is no change)", info.Files)
+	}
+}
+
 // When each typed message was sent is the first time the log wrote it: a
 // compaction writing it again later does not move it.
 func TestSentTimesKeepTheFirstWrite(t *testing.T) {

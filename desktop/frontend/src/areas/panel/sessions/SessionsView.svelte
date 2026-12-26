@@ -439,7 +439,7 @@
                     <span class="rtitle">{#each marked(r.title) as m, i (i)}{#if m.hl}<mark>{m.t}</mark>{:else}{m.t}{/if}{/each}</span>
                     {#if rs?.status?.state === "working"}<Icon name="spinner" size={12} spin label="working" />{:else if needsYou(rs)}<span class="needs" role="img" aria-label="needs you"></span>{:else if rs || r.session}<span class="open">open</span>{/if}
                   </span>
-                  <span class="rmeta kdp-num">{clockTime(r.updated || r.started)} · {plural(sel && timelineRead ? sent : r.turns, "turn")}{r.fork ? " · fork" : ""}{scope === "all" ? " · " + r.project : ""}</span>
+                  <span class="rmeta kdp-num">{clockTime(r.updated || r.started)} · {plural(sel && timelineRead ? sent : r.turns, "turn")}{r.files ? " · " + plural(r.files, "file") : ""}{r.fork ? " · fork" : ""}{scope === "all" ? " · " + r.project : ""}</span>
                   {#if r.match}<span class="rmatch">{#each marked(firstLine(r.match, 120)) as m, i (i)}{#if m.hl}<mark>{m.t}</mark>{:else}{m.t}{/if}{/each}</span>{/if}
                 </button>
                 <span class="acts">
@@ -469,7 +469,7 @@
         <div class="dhead">
           <h2 class="dtitle">{current.title}</h2>
           <p class="dmeta kdp-num">
-            Started {dayTime(current.started)} · {plural(timelineRead ? sent : current.turns, "turn")}{current.fork ? " · a fork" : ""}{scope === "all" ? " · " + current.project : ""}{live ? " · open now" : ""}
+            Started {dayTime(current.started)} · {plural(timelineRead ? sent : current.turns, "turn")}{current.files ? " · " + plural(current.files, "file") : ""}{current.fork ? " · a fork" : ""}{scope === "all" ? " · " + current.project : ""}{live ? " · open now" : ""}
           </p>
           <div class="dacts">
             <button type="button" class="kdp-btn primary" onclick={() => open()}><Icon name="external" size={14} />{live ? "Show it" : "Open"}</button>

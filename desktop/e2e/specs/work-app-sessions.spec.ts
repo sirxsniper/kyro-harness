@@ -61,6 +61,8 @@ test("sessions: the timeline, undo and redo, export, rename and search", async (
   await expect(detail.locator(".dmeta")).toContainText("2 turns");
   await expect(detail.locator(".dmeta")).toContainText("open now");
   await expect(detail.locator(".mhead")).toHaveText(/Your messages\s*2 · oldest first/);
+  // the row says the files it changed too (spec 8e: "… · 6 turns · 3 files")
+  await expect(view.getByRole("option").first().locator(".rmeta")).toContainText("2 turns · 2 files");
   const timeline = detail.getByRole("list", { name: "Your messages" });
   await expect(timeline.locator("li .mtext")).toHaveText(["first: write alpha", "second: write beta"]);
   await expect(timeline.locator("li .when")).toHaveText([/^\d\d:\d\d$/, /^\d\d:\d\d$/]);

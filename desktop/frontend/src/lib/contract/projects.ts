@@ -24,6 +24,8 @@ export interface Conversation {
   started: number;
   updated: number;
   turns: number;
+  /** The files its edit and write calls changed. */
+  files?: number;
   fork: boolean;
   /** The session it is open in. */
   session?: string;

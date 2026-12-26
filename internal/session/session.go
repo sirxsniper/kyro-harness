@@ -329,6 +329,7 @@ type Info struct {
 	Named   bool   // the title is a name the user gave it
 	Fork    bool   // a fork of another session
 	Turns   int
+	Files   int    // the files its edit and write calls changed
 	Text    string // what was said, for searching (the start of it, for a long session)
 }
 
@@ -510,7 +511,19 @@ func Read(p string) (info Info, ok bool) {
 	// past resets keeps a compacted session's title and text.
 	msgs, _ := load(p, false)
 	var text strings.Builder
+	files := map[string]bool{}
 	for _, m := range msgs {
+		for _, tc := range m.ToolCalls {
+			if tc.Function.Name != "write_file" && tc.Function.Name != "edit" {
+				continue
+			}
+			var a struct {
+				Path string `json:"file_path"`
+			}
+			if json.Unmarshal([]byte(tc.Function.Arguments), &a) == nil && a.Path != "" {
+				files[filepath.Clean(a.Path)] = true
+			}
+		}
 		if text.Len() < searchMax && (m.Role == "user" || m.Role == "assistant") {
 			t := StripNotes(FlatText(m.Content))
 			if !strings.HasPrefix(t, "[Kyro]") && !strings.HasPrefix(t, "[Summary of") {
@@ -525,6 +538,7 @@ func Read(p string) (info Info, ok bool) {
 	}
 	info.Text = text.String()
 	info.Turns = turnsKept(p)
+	info.Files = len(files)
 	name, fork := meta(p)
 	info.Fork = fork
 	if name != "" {
