@@ -18,7 +18,7 @@
 
   async function undo() {
     const ack = await runCommand(session, "undo", undefined, toasts);
-    if (ack) toasts.show({ title: "Undoing the last turn's files", level: "ok" });
+    if (ack) toasts.show({ title: "Restored the last turn's files", level: "ok", action: { label: "Redo", run: () => void runCommand(session, "redo", undefined, toasts) } });
   }
 
   async function review() {

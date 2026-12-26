@@ -15,6 +15,7 @@
   const desk = $derived(session.t.state.desktop);
   const panelRows = $derived(session.t.state.panels?.find((p) => p.id === "session")?.rows ?? []);
   let ctx = $state<DesktopResults["desktop.context"] | undefined>();
+  let ext = $state<DesktopResults["desktop.extensions"] | undefined>();
 
   // Read what fills the context now, and again whenever a turn ends.
   let lastState = "";
@@ -26,6 +27,21 @@
     if (asked && !turnEnded) return;
     asked = true;
     void desktop(session, { type: "desktop.context" }).then((r) => r && (ctx = r));
+    // What the session loaded, once (a /reload or a new session makes a new panel).
+    if (!ext) void desktop(session, { type: "desktop.extensions" }).then((r) => r && (ext = r));
+  });
+
+  // "MCP 2 · skills 3 · memory 4 · KYRO.md · gopls"
+  const loaded = $derived.by(() => {
+    if (!ext) return undefined;
+    const parts: string[] = [];
+    const mcp = ext.mcp.filter((m) => m.state === "connected").length;
+    if (mcp) parts.push(`MCP ${mcp}`);
+    if (ext.skills.length) parts.push(`skills ${ext.skills.length}`);
+    if (ext.memory.length) parts.push(`memory ${ext.memory.length}`);
+    if (ctx?.instructions) parts.push(ctx.instructions);
+    parts.push(...ext.code.filter((c) => c.installed).slice(0, 3).map((c) => c.name));
+    return parts.join(" · ") || undefined;
   });
 
   const used = $derived(ctx?.used ?? status?.context_used ?? 0);
@@ -59,7 +75,8 @@
       ["Cache", status?.cache_percent !== undefined ? `${status.cache_percent}% of the last prompt` : undefined],
       ["Server", ctx?.server ?? status?.provider],
       ["Subagents", ctx?.subagents],
-      ["Instructions", ctx?.instructions],
+      ["Loaded", loaded],
+      ["Instructions", loaded ? undefined : ctx?.instructions],
       ["Sandbox", ctx?.sandbox],
     ].filter((f): f is [string, string] => !!f[1]),
   );

@@ -901,12 +901,6 @@
   .macts {
     display: flex;
     gap: 2px;
-    opacity: 0.7;
-    transition: opacity 120ms;
-  }
-  .timeline li:hover .macts,
-  .timeline li:focus-within .macts {
-    opacity: 1;
   }
   .keys {
     height: 28px;
