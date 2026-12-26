@@ -5,8 +5,9 @@
 # checksums.txt. They are kept as the run's artifact; nothing is published
 # (the owner publishes a release by hand, gh release create ... --latest=false).
 #
-# Code signing (SignPath Foundation) is applied for and not active: the
-# files this workflow makes are unsigned. Once the project is approved, set
+# Code signing (SignPath Foundation) is prepared, not applied for yet, and
+# not active: the files this workflow makes are unsigned. If the project
+# applies and is approved, set
 # the repository variable SIGNPATH_ENABLED to true and these:
 #   secret   SIGNPATH_API_TOKEN
 #   vars     SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG,
