@@ -10,7 +10,15 @@
   import { jobAddress, jobName, jobState, type AgentView, type JobView } from "../lib/work";
   import type { Session } from "../../../lib/session/store.svelte";
 
-  let { session, jobs, agents, ended, now, toasts }: { session: Session; jobs: JobView[]; agents: AgentView[]; ended: (JobView | AgentView)[]; now: number; toasts: Toasts } = $props();
+  let {
+    session,
+    jobs,
+    agents,
+    ended,
+    now,
+    toasts,
+    asking = "",
+  }: { session: Session; jobs: JobView[]; agents: AgentView[]; ended: (JobView | AgentView)[]; now: number; toasts: Toasts; asking?: string } = $props();
 
   let confirm = $state<string | undefined>();
   const count = $derived([jobs.length ? plural(jobs.length, "job") : "", agents.length ? plural(agents.length, "agent") : ""].filter(Boolean).join(" · "));
@@ -87,7 +95,9 @@
         <span class="grow"></span>
         <span class="kdp-meta">{duration(now - a.started_at)}</span>
       </div>
-      {#if a.activity || a.task}
+      {#if asking && asking.split(" ")[0] === a.role}
+        <div class="activity warn">waiting for your permission</div>
+      {:else if a.activity || a.task}
         <div class="activity">{a.activity || a.task}</div>
       {/if}
       <div class="row2">
@@ -182,6 +192,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .activity.warn {
+    color: var(--p-warn);
   }
   .confirm {
     display: inline-flex;

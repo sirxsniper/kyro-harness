@@ -24,7 +24,11 @@
   const now = $derived(clock.now);
 
   const runningJobs = $derived(work.jobs.filter((j) => !j.ended_at && (j.state === "running" || !j.state)));
-  const runningAgents = $derived(work.agents.filter((a) => a.state === "running" && a.background));
+  // every agent at work (the status bar counts them all); a background one
+  // can be stopped from here
+  const runningAgents = $derived(work.agents.filter((a) => a.state === "running"));
+  // the agent a permission card waits on ("for the explorer")
+  const asking = $derived(session.prompt?.kind === "permission" ? String((session.prompt.fields as { sub?: string }).sub ?? "") : "");
   const ended = $derived([...justEnded(work.jobs, now), ...justEnded(work.agents.filter((a) => a.background), now)]);
 
   // A row leaves JUST ENDED 8 s after it ended, even when nothing else moves.
@@ -117,7 +121,7 @@
 {/if}
 
 {#if runningJobs.length || runningAgents.length || ended.length}
-  <RunningSection {session} jobs={runningJobs} agents={runningAgents} {ended} {now} {toasts} />
+  <RunningSection {session} jobs={runningJobs} agents={runningAgents} {ended} {now} {toasts} {asking} />
 {/if}
 
 {#if nothing}
