@@ -5,7 +5,7 @@
   import DiffLines from "../DiffLines.svelte";
   import Icon from "../Icon.svelte";
   import { parseNumbered } from "../lib/diff";
-  import { duration } from "../lib/format";
+  import { stepDuration } from "../lib/format";
   import { toolLook } from "../lib/icons";
   import { stepTime } from "../lib/work";
   import type { Item, TextOrBlob } from "../../../lib/contract";
@@ -47,7 +47,7 @@
     {/if}
     {#each f.flags ?? [] as fl (fl)}<span class="kdp-chip danger">{flagWords[fl] ?? fl.toUpperCase()}</span>{/each}
     {#if f.unasked}<span class="kdp-chip unasked">UNASKED</span>{/if}
-    <span class="time kdp-num">{time !== undefined ? duration(time) : ""}</span>
+    <span class="time kdp-num">{stepDuration(time)}</span>
     {#if live}<Icon name="spinner" size={14} spin />{:else if canOpen}<Icon name={open ? "chevron-down" : "chevron-right"} size={14} />{:else}<span class="sp"></span>{/if}
   </button>
   {#if live && f.progress?.length && !open}

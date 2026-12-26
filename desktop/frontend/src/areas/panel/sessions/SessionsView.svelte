@@ -12,7 +12,7 @@
   import { baseName, clockTime, dayGroup, dayTime, firstLine, plural } from "../lib/format";
   import { getBackend, navigate, Toasts } from "../lib/host.svelte";
   import { useHidden } from "../lib/live.svelte";
-  import type { Backend, Conversation, Item, Project } from "../../../lib/contract";
+  import type { Backend, Conversation, ConversationTurn, Item, Project } from "../../../lib/contract";
   import type { Session, Sessions } from "../../../lib/session/store.svelte";
 
   let {
@@ -124,7 +124,14 @@
     if (select && !chosen) chosen = all.find((r) => r.session === select)?.path;
   });
   const current = $derived(rows.find((r) => r.path === chosen) ?? rows[0]);
-  const live = $derived(current?.session ? (sessions?.get(current.session) ?? (session?.id === current.session ? session : undefined)) : undefined);
+  /** The session of this window a conversation is open in (the backend's mark, or the session's own log). */
+  function liveFor(r: Row | undefined): Session | undefined {
+    if (!r) return undefined;
+    if (r.session) return sessions?.get(r.session) ?? (session?.id === r.session ? session : undefined);
+    const all = sessions?.list ?? (session ? [session] : []);
+    return all.find((s) => s.info?.state !== "ended" && (s.info?.conversation === r.path || s.t.state.desktop?.conversation === r.path));
+  }
+  const live = $derived(liveFor(current));
   const isActive = $derived(!!live && live.id === session?.id);
   const liveWorking = $derived(live?.status?.state === "working");
 
@@ -133,9 +140,42 @@
     text: string;
     turn?: number;
     earlier?: boolean;
+    reply?: string;
+    tools?: number;
+    /** The turns before it were compacted. */
+    summary?: boolean;
   }
+
+  // A conversation not open in a session: its exchanges as its log holds them.
+  let turns = $state<ConversationTurn[] | undefined>();
+  let turnsFor = "";
+  $effect(() => {
+    const r = current;
+    if (!r || live) {
+      turnsFor = "";
+      turns = undefined;
+      return;
+    }
+    if (turnsFor === r.path) return;
+    turnsFor = r.path;
+    turns = undefined;
+    void (async () => {
+      try {
+        const b = (backend ??= await getBackend());
+        const t = await b.conversationTurns(r.path);
+        if (turnsFor === r.path) turns = t;
+      } catch {
+        if (turnsFor === r.path) turns = [];
+      }
+    })();
+  });
+
   const messages = $derived.by(() => {
-    if (!live) return [] as Msg[];
+    if (!live) {
+      return (turns ?? [])
+        .map((t) => ({ text: t.user, turn: t.index >= 0 ? t.index + 1 : undefined, earlier: t.index < 0, reply: t.replies[t.replies.length - 1], tools: t.tools, summary: t.summary }) as Msg)
+        .reverse();
+    }
     const out: Msg[] = [];
     for (const it of live.t.items) {
       if (it.kind === "history") {
@@ -163,9 +203,10 @@
 
   async function open(r: Row | undefined = current) {
     if (!r) return;
-    if (r.session && sessions?.get(r.session)) {
-      sessions.activeId = r.session;
-      navigate("conversation", { session: r.session });
+    const open = liveFor(r);
+    if (open && sessions?.get(open.id)) {
+      sessions.activeId = open.id;
+      navigate("conversation", { session: open.id });
       return;
     }
     try {
@@ -210,7 +251,7 @@
   }
 
   function askDelete(r: Row) {
-    if (r.session) {
+    if (r.session || liveFor(r)) {
       toasts.show({ title: "It is open in a session", body: "Close that session first; the open session cannot be deleted.", level: "warn" });
       return;
     }
@@ -240,9 +281,32 @@
       dialog = { kind, message, session: live };
       return;
     }
-    // Not open: open it, then fork it there.
-    await open(current);
-    toasts.show({ title: "Opened it: Fork from the session's ⋯ menu or /fork" });
+    // Not open: open it, and once it is ready rewind or fork it there.
+    const r = current;
+    try {
+      const b = (backend ??= await getBackend());
+      const info = await b.openSession({ folder: r.folder, conversation: r.path });
+      if (sessions) sessions.activeId = info.id;
+      const s = await ready(info.id);
+      if (s && !s.prompt) {
+        dialog = { kind, message, session: s };
+        return;
+      }
+      navigate("conversation", { session: info.id });
+      toasts.show({ title: s?.prompt ? "The session asks something first" : "Opened it", body: `Then ${kind === "fork" ? "fork" : "rewind"} it from the session's ⋯ menu.` });
+    } catch (e) {
+      toasts.show({ title: "Could not open it", body: String(e), level: "error" });
+    }
+  }
+
+  /** The session once it is up and idle (or asks something), within 15 s. */
+  async function ready(id: string): Promise<Session | undefined> {
+    for (let i = 0; i < 150; i++) {
+      const s = sessions?.get(id);
+      if (s?.prompt || (s?.status && s.status.state === "idle")) return s;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return sessions?.get(id);
   }
 
   async function exportAs(how: "md" | "html") {
@@ -332,7 +396,7 @@
         <div role="listbox" aria-label={g.day} tabindex="-1">
           {#each g.rows as r (r.path)}
             {const sel = $derived(r.path === current?.path)}
-            {const rs = $derived(r.session ? sessions?.get(r.session) : undefined)}
+            {const rs = $derived(liveFor(r))}
             <div class={["row", sel && "sel"]}>
               {#if renaming === r.path}
                 <form
@@ -362,7 +426,7 @@
                   {#if sel}<span class="kdp-pill" aria-hidden="true"></span>{/if}
                   <span class="rt">
                     <span class="rtitle">{#each marked(r.title) as m, i (i)}{#if m.hl}<mark>{m.t}</mark>{:else}{m.t}{/if}{/each}</span>
-                    {#if rs?.status?.state === "working"}<Icon name="spinner" size={12} spin label="working" />{:else if rs?.prompt}<span class="needs" role="img" aria-label="needs you"></span>{:else if r.session}<span class="open">open</span>{/if}
+                    {#if rs?.status?.state === "working"}<Icon name="spinner" size={12} spin label="working" />{:else if rs?.prompt}<span class="needs" role="img" aria-label="needs you"></span>{:else if rs || r.session}<span class="open">open</span>{/if}
                   </span>
                   <span class="rmeta kdp-num">{clockTime(r.updated || r.started)} · {plural(r.turns, "turn")}{r.fork ? " · fork" : ""}{scope === "all" ? " · " + r.project : ""}</span>
                   {#if r.match}<span class="rmatch">{#each marked(firstLine(r.match, 120)) as m, i (i)}{#if m.hl}<mark>{m.t}</mark>{:else}{m.t}{/if}{/each}</span>{/if}
@@ -373,8 +437,8 @@
                     type="button"
                     class="kdp-btn icon small"
                     aria-label={`Delete “${r.title}”`}
-                    title={r.session ? "It is open in a session: close it first" : "Delete (Del)"}
-                    aria-disabled={r.session ? "true" : undefined}
+                    title={rs || r.session ? "It is open in a session: close it first" : "Delete (Del)"}
+                    aria-disabled={rs || r.session ? "true" : undefined}
                     onclick={() => askDelete(r)}><Icon name="trash" size={14} /></button
                   >
                 </span>
@@ -405,7 +469,7 @@
               <button type="button" role="menuitem" class="mi" onclick={() => exportAs("md")}><Icon name="file" size={16} /><span>As Markdown</span><span class="dim">.md</span></button>
               <button type="button" role="menuitem" class="mi" onclick={() => exportAs("html")}><Icon name="globe" size={16} /><span>As a web page</span><span class="dim">.html</span></button>
             </div>
-            <button type="button" class="kdp-btn danger" onclick={() => askDelete(current)} aria-disabled={current.session ? "true" : undefined} title={current.session ? "It is open in a session: close it first" : undefined}><Icon name="trash" size={14} />Delete</button>
+            <button type="button" class="kdp-btn danger" onclick={() => askDelete(current)} aria-disabled={live || current.session ? "true" : undefined} title={live || current.session ? "It is open in a session: close it first" : undefined}><Icon name="trash" size={14} />Delete</button>
             {#if isActive && live}
               <span class="vsep" aria-hidden="true"></span>
               <button type="button" class="kdp-btn ghost" disabled={liveWorking} onclick={() => runCommand(live, "undo", undefined, toasts)}><Icon name="undo" size={14} />Undo last turn</button>
@@ -414,26 +478,28 @@
           </div>
         </div>
 
-        {#if live}
-          {#if messages.length}
-            <ol class="timeline" aria-label="Its messages, newest first">
-              {#each messages as m, i (i)}
-                <li>
-                  <span class="when kdp-num">{m.earlier ? "earlier" : m.turn ? "turn " + m.turn : ""}</span>
+        {#if messages.length}
+          <ol class="timeline" aria-label="Its messages, newest first">
+            {#each messages as m, i (i)}
+              <li class={[m.summary && "after-summary"]}>
+                <span class="when kdp-num">{m.earlier ? "earlier" : m.turn ? "turn " + m.turn : ""}</span>
+                <span class="mbody">
                   <span class="mtext">{m.text}</span>
-                  <span class="macts">
-                    <button type="button" class="kdp-btn ghost small" disabled={liveWorking} onclick={() => forkOrRewind("rewind", m.text)}><Icon name="rewind" size={14} />Rewind to before</button>
-                    <button type="button" class="kdp-btn ghost small" disabled={liveWorking} onclick={() => forkOrRewind("fork", m.text)}><Icon name="fork" size={14} />Fork from here</button>
-                  </span>
-                </li>
-              {/each}
-            </ol>
-            {#if liveWorking}<p class="note">Kyro is working in it: rewind and fork wait until it stops.</p>{/if}
-          {:else}
-            <p class="note">No messages in it yet.</p>
-          {/if}
+                  {#if m.reply}<span class="mreply">{firstLine(m.reply, 160)}</span>{/if}
+                  {#if m.summary}<span class="mmark">the turns before it were compacted into a summary</span>{/if}
+                </span>
+                <span class="macts">
+                  <button type="button" class="kdp-btn ghost small" disabled={liveWorking || m.earlier} onclick={() => forkOrRewind("rewind", m.text)}><Icon name="rewind" size={14} />Rewind to before</button>
+                  <button type="button" class="kdp-btn ghost small" disabled={liveWorking || m.earlier} onclick={() => forkOrRewind("fork", m.text)}><Icon name="fork" size={14} />Fork from here</button>
+                </span>
+              </li>
+            {/each}
+          </ol>
+          {#if liveWorking}<p class="note">Kyro is working in it: rewind and fork wait until it stops.</p>{:else if !live}<p class="note">Rewinding or forking opens it in a session first.</p>{/if}
+        {:else if live || turns}
+          <p class="note">No messages in it yet.</p>
         {:else}
-          <p class="note">Open it to see its messages and go back to before one, or fork from one.</p>
+          <p class="note"><Icon name="spinner" size={14} spin /> Reading its messages…</p>
         {/if}
       {:else if !loading}
         <p class="note">Choose a session.</p>
@@ -800,6 +866,24 @@
   .when {
     font: 400 12px/16px var(--p-ui);
     color: var(--p-text-3);
+  }
+  .mbody {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .mreply,
+  .mmark {
+    font: 400 12.5px/18px var(--p-ui);
+    color: var(--p-text-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .note :global(.kdp-icon) {
+    display: inline-block;
+    vertical-align: -2px;
   }
   .mtext {
     font: 400 13.5px/20px var(--p-ui);

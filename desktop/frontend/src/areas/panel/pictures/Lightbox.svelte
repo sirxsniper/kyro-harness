@@ -8,13 +8,14 @@
   import Icon from "../Icon.svelte";
   import { ago, dayTime } from "../lib/format";
   import { openFile } from "../lib/host.svelte";
-  import { caption, review } from "../lib/pictures";
+  import { caption, review, reviewLines } from "../lib/pictures";
   import type { DesktopPicture } from "../../../lib/contract";
 
   let { pictures, index = $bindable(0), onclose, root }: { pictures: DesktopPicture[]; index?: number; onclose: () => void; root?: string } = $props();
 
   let dlg = $state<HTMLDialogElement>();
   let real = $state(false);
+  const broken = $state<Record<string, boolean>>({});
   const p = $derived(pictures[index]);
   const r = $derived(p ? review(p) : "none");
 
@@ -50,7 +51,11 @@
     <div class="frame">
       <div class={["stage", real && "real"]}>
         <button type="button" class="pic" aria-label={real ? "Fit the picture" : "Show it at its real size"} onclick={() => (real = !real)}>
-          <img src={"/kd/blob/" + p.sha} alt={p.note || caption(p)} />
+          {#if broken[p.sha]}
+            <span class="gone"><Icon name="image" size={28} /><span>The picture's file is gone.</span></span>
+          {:else}
+            <img src={"/kd/blob/" + p.sha} alt={p.note || caption(p)} onerror={() => (broken[p.sha] = true)} />
+          {/if}
         </button>
         {#if pictures.length > 1}
           <button type="button" class="nav prev kdp-btn icon" aria-label="Previous picture" onclick={() => step(-1)}><Icon name="chevron-left" size={20} /></button>
@@ -80,14 +85,12 @@
         {#if p.number}
           <div class="review">
             <h3 class="kdp-caps">Review</h3>
-            {#if r === "seen"}
-              <p><span class="kdp-chip ok">Seen</span> The model wrote what it saw in it.</p>
-            {:else if r === "wrong"}
-              <p><span class="kdp-chip bad">Wrong</span> {p.no_proof}</p>
-              <p class="dim">No proof until it is fixed and pictured again.</p>
+            {#each reviewLines(p) as l (l.kind)}
+              <p><span class={["kdp-chip", l.kind === "wrong" ? "bad" : l.kind === "seen" ? "ok" : "warn"]}>{l.kind === "wrong" ? "Wrong" : l.kind === "seen" ? "Seen" : "Missing"}</span> {l.text}</p>
             {:else}
               <p><span class="kdp-chip">Not reviewed</span> The model has not said what it saw in it yet.</p>
-            {/if}
+            {/each}
+            {#if r === "wrong"}<p class="dim">No proof until it is fixed and pictured again.</p>{/if}
           </div>
         {/if}
         {#if p.path}
@@ -160,6 +163,14 @@
     max-height: 100%;
     object-fit: contain;
     border-radius: 6px;
+  }
+  .gone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    color: var(--p-text-3);
+    font: 400 13px/18px var(--p-ui);
   }
   .real .pic img {
     max-width: none;

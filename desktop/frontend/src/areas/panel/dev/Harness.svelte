@@ -5,12 +5,15 @@
   import { mockBackend } from "../../../lib/backend/mock";
   import { Sessions } from "../../../lib/session/store.svelte";
   import { ChangesView, PicturesView, RightPanel, SessionsView, setPanelHost, WorkView, type PanelTab, type PanelView } from "..";
-  import { fillWork } from "./fixture";
+  import { fillWork, panelPickerScenario } from "./fixture";
 
   const q = new URLSearchParams(location.search);
   if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme")!;
   document.documentElement.dataset.motion = q.get("motion") ?? "full";
   const backend = mockBackend({ speed: 0 });
+  // The first saved conversation is the one open in the harness's session.
+  const listed = backend.conversations.bind(backend);
+  backend.conversations = async (folder) => (await listed(folder)).map((c, i) => (i === 0 && sessions.activeId ? { ...c, session: sessions.activeId } : c));
   const sessions = new Sessions(backend);
   let view = $state<PanelView>((q.get("view") as PanelView) || "conversation");
   let tab = $state<PanelTab>((q.get("tab") as PanelTab) || "work");
@@ -32,7 +35,8 @@
       sessions.activeId = info.id;
       setTimeout(() => {
         const core = backend.cores.get(info.id);
-        if (core && q.get("empty") === null) fillWork(core);
+        if (core) core.scenarios.unshift(panelPickerScenario);
+        if (core && q.get("empty") === null) fillWork(core, q.get("idle") === null);
       }, 30);
     });
     return () => sessions.close();

@@ -5,6 +5,7 @@
 // a window event ("kd:panel-navigate"), so they work on their own too.
 
 import type { Backend, Level } from "../../../lib/contract";
+import { getApp } from "../../shell/app.svelte";
 
 /** The right panel's tabs. */
 export type PanelTab = "work" | "changes" | "pictures" | "session";
@@ -33,6 +34,8 @@ export interface Toast {
 export interface PanelHost {
   backend?: Backend;
   navigate?: (view: PanelView, opts?: NavigateOptions) => void;
+  /** The window's toasts (bottom right, above the status bar); else each view shows its own. */
+  toast?: (t: { level: Level; title: string; body?: string; action?: { label: string; run: () => void } }) => void;
 }
 
 let host: PanelHost = {};
@@ -60,12 +63,30 @@ export function navigate(view: PanelView, opts: NavigateOptions = {}): void {
   window.dispatchEvent(new CustomEvent("kd:panel-navigate", { detail: { view, ...opts } }));
 }
 
-/** The short messages a view shows at its bottom right (at most 3). */
+/** The window's toasts when the app has them (its shell made one). */
+function windowToast(): PanelHost["toast"] {
+  if (host.toast) return host.toast;
+  let app: ReturnType<typeof getApp> | undefined;
+  try {
+    app = getApp();
+  } catch {
+    app = undefined;
+  }
+  return app ? (t) => app.toast(t) : undefined;
+}
+
+/** The short messages a view shows: the window's toasts, or its own at its
+ * bottom right (at most 3) when it runs on its own. */
 export class Toasts {
   list = $state<Toast[]>([]);
   private n = 0;
 
   show(t: Omit<Toast, "id" | "level"> & { level?: Level }): void {
+    const win = windowToast();
+    if (win) {
+      win({ level: "info", ...t });
+      return;
+    }
     const toast: Toast = { level: "info", ...t, id: ++this.n };
     this.list = [...this.list.slice(-2), toast];
     // Info and ok go after 5 s; a warning or an error stays until closed.

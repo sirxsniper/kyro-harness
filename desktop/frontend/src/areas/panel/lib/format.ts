@@ -12,6 +12,13 @@ export function duration(ms: number | undefined): string {
   return h + "h " + String(m % 60).padStart(2, "0") + "m";
 }
 
+/** A step's time as tool rows say it: "0.3s", "4.1s", then "18s", "1m 02s". */
+export function stepDuration(ms: number | undefined): string {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 10_000) return (ms / 1000).toFixed(1) + "s";
+  return duration(ms);
+}
+
 /** How long a session has run: "just started", "38m", "1h 03m". */
 export function sessionAge(ms: number): string {
   if (!Number.isFinite(ms) || ms < 60_000) return "just started";

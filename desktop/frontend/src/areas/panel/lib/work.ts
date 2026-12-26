@@ -168,9 +168,11 @@ export function stepTime(f: ToolCallFields, now: number): number | undefined {
   return undefined;
 }
 
-/** Whether anything in the work moves now (a clock worth ticking). */
+/** Whether anything in the work moves now (a clock worth ticking): a
+ * workflow or an agent at work. A server running for hours is not work,
+ * and a task left "in progress" by an ended turn does not tick. */
 export function workMoves(w: WorkModel): boolean {
-  return w.workflow?.state === "running" || w.agents.some((a) => a.state === "running") || w.todos.some((t) => t.status === "in_progress");
+  return w.workflow?.state === "running" || w.agents.some((a) => a.state === "running");
 }
 
 /** Items that ended within the last ms (the "just ended" rows). */

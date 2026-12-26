@@ -9,7 +9,7 @@ import type { Scenario } from "../../../lib/backend/mock/core";
 import type { MockCore } from "../../../lib/backend/mock/core";
 
 /** Fills a mock session with work in progress. */
-export function fillWork(core: MockCore): void {
+export function fillWork(core: MockCore, working = true): void {
   const now = Date.now();
   core.add("user_message", { text: "Add a dark mode toggle to the settings page and remember it per user.", from: "terminal", turn: 1 });
   core.add("user_message", { text: "Build the jobs panel from the plan, with a workflow.", from: "terminal", turn: 2 });
@@ -57,7 +57,7 @@ export function fillWork(core: MockCore): void {
     evidence: ["npm test passed", "not pictured yet: /login"],
     changed: [{ path: "src/results.css", added: 18, removed: 4, binary: false }],
   });
-  const status = { ...core.state.status, state: "working" as const, logo: "working" as const, chips: [{ text: "screenshot due", style: "default" as const }] };
+  const status = { ...core.state.status, state: working ? ("working" as const) : ("idle" as const), logo: working ? ("working" as const) : ("idle" as const), chips: [{ text: "screenshot due", style: "default" as const }] };
   core.setState({
     status,
     live: { working: { text: "Running Checks", started_at: now - 123_000 } },
@@ -77,9 +77,9 @@ export function fillWork(core: MockCore): void {
         ],
       },
       pictures: [
-        { path: "shots/results-768.png", sha: "c".repeat(64), turn: 3, tool: "screenshot", note: "two columns, every label fits", at: now - 60_000, number: 3, place: "/results", size: "768×1024", reviewed: true },
-        { path: "shots/results-390.png", sha: "b".repeat(64), turn: 3, tool: "screenshot", note: "the vote bars overflow the card at 390 wide", at: now - 90_000, number: 2, place: "/results", size: "390×844", reviewed: true, no_proof: "the vote bars overflow the card at 390 wide" },
-        { path: "shots/results-1280.png", sha: "a".repeat(64), turn: 2, tool: "screenshot", note: "bars and totals readable, no overflow", at: now - 120_000, number: 1, place: "/results", size: "1280×800", reviewed: true },
+        { path: "shots/results-768.png", sha: "c".repeat(64), turn: 3, tool: "screenshot", note: "two columns, every label fits", at: now - 60_000, number: 3, place: "/results", size: "768×1024", reviewed: true, review: { seen: "two columns, every label fits", wrong: "", missing: "" } },
+        { path: "shots/results-390.png", sha: "b".repeat(64), turn: 3, tool: "screenshot", note: "the vote bars overflow the card at 390 wide", at: now - 90_000, number: 2, place: "/results", size: "390×844", reviewed: true, review: { seen: "", wrong: "the vote bars overflow the card at 390 wide", missing: "" } },
+        { path: "shots/results-1280.png", sha: "a".repeat(64), turn: 2, tool: "screenshot", note: "bars and totals readable, no overflow", at: now - 120_000, number: 1, place: "/results", size: "1280×800", reviewed: true, review: { seen: "bars and totals readable, no overflow", wrong: "", missing: "/login not pictured yet" } },
         { sha: "d".repeat(64), turn: 1, tool: "browser", note: "the login page as it loaded", at: now - 400_000 },
       ],
       title: { state: "working", phase: "Review" },
@@ -94,4 +94,39 @@ export const panelWorkScenario: Scenario = async ({ core, cmd }) => {
   core.ack(cmd, { status: "accepted", what: "started" });
   fillWork(core);
   return true;
+};
+
+/** /rewind and /fork as the engine asks them: its pickers, answered with option ids. */
+export const panelPickerScenario: Scenario = async ({ core, cmd }) => {
+  const messages = ["Build the jobs panel from the plan, with a workflow.", "Add a dark mode toggle to the settings page and remember it per user."];
+  if (cmd.type === "run_command" && (cmd.name === "rewind" || cmd.name === "fork")) {
+    const rewind = cmd.name === "rewind";
+    const options = rewind
+      ? messages.map((m, i) => ({ id: "i" + i, label: m.slice(0, 40) + (m.length > 40 ? "…" : ""), description: i === 0 ? "12:04" : "11:40 · conversation only" }))
+      : [{ id: "i0", label: "All of it", description: "a copy of the whole conversation" }, ...messages.map((m, i) => ({ id: "i" + (i + 1), label: "Before " + m.slice(0, 40), description: "12:04" }))];
+    const id = core.add("picker", { title: rewind ? "Go back to before which message?" : "Fork a new session from where?", options, selected: "i0", kind_of: cmd.name });
+    core.ack(cmd, { status: "prompt", what: "ran", prompt_id: id });
+    return true;
+  }
+  if (cmd.type === "answer") {
+    const it = core.item(cmd.request_id);
+    const f = it?.fields as { title?: string; resolved?: unknown } | undefined;
+    if (!it || it.kind !== "picker" || f?.resolved || !/which message|from where|Rewind to before/.test(f?.title ?? "")) return false;
+    core.update(cmd.request_id, { resolved: cmd.dismiss ? { by: "remote", command_id: cmd.id, dismissed: true } : { by: "remote", command_id: cmd.id, option_id: cmd.option_id } });
+    core.ack(cmd, { status: "accepted", what: "answered" });
+    if (!cmd.dismiss && /which message/.test(f?.title ?? "")) {
+      core.add("picker", {
+        title: "Rewind to before: " + messages[Number((cmd.option_id ?? "i0").slice(1))],
+        options: [
+          { id: "i0", label: "Files and conversation", description: "put the files back and remove this message and all after it" },
+          { id: "i1", label: "Files and conversation, keeping a note", description: "as files and conversation, and keep a short note of what was tried after it" },
+          { id: "i2", label: "Conversation only", description: "remove this message and all after it; keep the files as they are" },
+          { id: "i3", label: "Files only", description: "put the files back as they were; keep the conversation" },
+        ],
+        selected: "i0",
+      });
+    }
+    return true;
+  }
+  return false;
 };

@@ -69,8 +69,8 @@
       <p class="now">
         <Icon name="spinner" size={14} spin />
         <em>{agent.activity || "thinking…"}</em>
-        {#if agent.words}<span class="words">{agent.words}</span>{/if}
       </p>
+      {#if agent.words}<p class="words">{agent.words}</p>{/if}
     {/if}
   </section>
 
@@ -195,11 +195,15 @@
     color: var(--p-text-2);
   }
   .words {
+    margin: 0 0 0 22px;
+    font: 400 13px/20px var(--p-ui);
     color: var(--p-text-3);
+    max-width: 72ch;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
   }
   .files {
     list-style: none;

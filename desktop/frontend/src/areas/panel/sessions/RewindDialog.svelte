@@ -86,6 +86,7 @@
 
   async function answer() {
     if (!promptId || !picked) return;
+    const at = step;
     busy = true;
     chosenText = options.find((o) => o.id === picked)?.label ?? "";
     const ack = await send(session, { type: "answer", request_id: promptId, option_id: picked }, toasts);
@@ -93,13 +94,13 @@
       busy = false;
       return;
     }
-    if (kind === "fork" || step === 2) {
+    if (kind === "fork" || at === 2) {
       done(true);
       return;
     }
     // A message that can no longer be rewound gets a line, not a second picker.
     setTimeout(() => {
-      if (step === 1 && busy) {
+      if (step === at && busy) {
         toasts.show({ title: "That message cannot be rewound", body: "The conversation shows why.", level: "warn" });
         done(false);
       }

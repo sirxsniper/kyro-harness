@@ -6,7 +6,8 @@
   import "../panel.css";
   import Icon from "../Icon.svelte";
   import { ago } from "../lib/format";
-  import { caption, review } from "../lib/pictures";
+  import { navigate } from "../lib/host.svelte";
+  import { caption, review, reviewLines } from "../lib/pictures";
   import type { TurnEndFields } from "../../../lib/contract";
   import type { Session } from "../../../lib/session/store.svelte";
 
@@ -30,14 +31,30 @@
     return [];
   });
 
-  const shown = $derived(
-    filter === "missing" ? [] : pictures.map((p, i) => ({ p, i })).filter(({ p }) => filter === "all" || review(p) === filter),
-  );
-  const anyWrong = $derived(pictures.some((p) => !!p.no_proof));
+  const shown = $derived(pictures.map((p, i) => ({ p, i })).filter(({ p }) => filter === "all" || review(p) === filter || (filter !== "seen" && reviewLines(p).some((l) => l.kind === filter))));
+  const anyWrong = $derived(pictures.some((p) => review(p) === "wrong"));
   const failed = $state<Record<string, boolean>>({});
 </script>
 
-<div class={["pics", !embedded && "kdp standalone"]}>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div
+  class={["pics", !embedded && "kdp standalone"]}
+  role={embedded ? undefined : "region"}
+  aria-label={embedded ? undefined : "Pictures"}
+  onkeydown={(e) => {
+    if (!embedded && e.key === "Escape" && !(e.target as HTMLElement).closest("input")) {
+      e.preventDefault();
+      navigate("conversation");
+    }
+  }}
+>
+  {#if !embedded}
+    <div class="vhead">
+      <button type="button" class="back" onclick={() => navigate("conversation")}><Icon name="chevron-left" size={16} />Conversation<kbd>Esc</kbd></button>
+      <span class="sep" aria-hidden="true"></span>
+      <h1 class="vtitle">Pictures</h1>
+    </div>
+  {/if}
   <div class="head">
     <h2 class="title kdp-num">
       {pictures.length}
@@ -58,19 +75,19 @@
     </div>
   {/if}
 
-  {#if filter === "missing"}
+  {#if filter === "missing" && !shown.length}
     <div class="grid">
       {#each missing as place (place)}
         <article class="card">
-          <div class="thumb missing"><Icon name="image" size={18} /><span class="kdp-mono">{place}</span></div>
-          <div class="cap"><span class="kdp-mono">{place} · not pictured</span><span class="kdp-chip warn">Missing</span></div>
+          <div class="thumb missing"><Icon name="image" size={18} /><span class="kdp-mono">{place}</span><span class="kdp-chip warn badge">Missing</span></div>
+          <div class="cap"><span class="kdp-mono">{place} · not pictured</span></div>
           <p class="said"><strong>Missing:</strong> {place} not pictured yet</p>
         </article>
       {:else}
         {#if due}
           <article class="card">
-            <div class="thumb missing"><Icon name="image" size={18} /><span>not pictured yet</span></div>
-            <div class="cap"><span>A changed screen</span><span class="kdp-chip warn">Missing</span></div>
+            <div class="thumb missing"><Icon name="image" size={18} /><span>not pictured yet</span><span class="kdp-chip warn badge">Missing</span></div>
+            <div class="cap"><span>A changed screen</span></div>
             <p class="said"><strong>Missing:</strong> a screen that changed since its last picture</p>
           </article>
         {:else}
@@ -89,18 +106,16 @@
             {:else}
               <img src={"/kd/blob/" + p.sha} alt="" loading="lazy" decoding="async" onerror={() => (failed[p.sha] = true)} />
             {/if}
+            {#if r === "seen"}<span class="kdp-chip ok badge">Seen</span>{:else if r === "wrong"}<span class="kdp-chip bad badge">Wrong</span>{:else if r === "missing"}<span class="kdp-chip warn badge">Missing</span>{:else if p.number}<span class="kdp-chip badge">Not reviewed</span>{/if}
           </button>
           <div class="cap">
             <span class="kdp-mono" title={p.path}>{caption(p)}</span>
-            {#if r === "seen"}<span class="kdp-chip ok">Seen</span>{:else if r === "wrong"}<span class="kdp-chip bad">Wrong</span>{:else if p.number}<span class="kdp-chip">Not reviewed</span>{/if}
           </div>
-          {#if r === "wrong"}
-            <p class="said"><strong class="bad">Wrong:</strong> {p.no_proof}</p>
-          {:else if r === "seen"}
-            <p class="said"><strong class="ok">Seen:</strong> {p.note || "the model wrote what it saw in it"}</p>
-          {:else if p.note}
-            <p class="said">{p.note}</p>
-          {/if}
+          {#each reviewLines(p) as l (l.kind)}
+            <p class="said"><strong class={l.kind === "wrong" ? "bad" : l.kind === "seen" ? "ok" : "warnt"}>{l.kind === "wrong" ? "Wrong" : l.kind === "seen" ? "Seen" : "Missing"}:</strong> {l.text}</p>
+          {:else}
+            {#if p.note}<p class="said">{p.note}</p>{/if}
+          {/each}
           <p class="when">{ago(p.at)} · turn {p.turn}</p>
         </article>
       {/each}
@@ -127,9 +142,44 @@
   }
   .standalone {
     height: 100%;
-    padding: 16px 24px;
+    padding: 0 24px 24px;
     overflow: auto;
     background: var(--p-bg);
+  }
+  .vhead {
+    height: 56px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 -24px 4px -12px;
+    padding: 0 16px 0 12px;
+    border-bottom: 1px solid var(--p-line-soft);
+  }
+  .back {
+    height: 32px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--p-text);
+    font: 500 13px/1 var(--p-ui);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .back:hover {
+    background: var(--p-s3);
+  }
+  .sep {
+    width: 1px;
+    height: 20px;
+    background: var(--p-line-soft);
+  }
+  .vtitle {
+    margin: 0;
+    font: 600 20px/26px var(--p-display);
   }
   .head {
     display: flex;
@@ -189,6 +239,12 @@
   .ph {
     color: var(--p-text-3);
   }
+  .badge {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    box-shadow: 0 1px 3px rgba(2, 6, 16, 0.35);
+  }
   .thumb.missing {
     flex-direction: column;
     gap: 6px;
@@ -231,6 +287,9 @@
   }
   .said strong.ok {
     color: var(--p-ok);
+  }
+  .said strong.warnt {
+    color: var(--p-warn);
   }
   .when {
     margin: 0;

@@ -47,7 +47,7 @@
       {#if state === "running"}<span class="kdp-chip warn">running</span>{:else if state === "stopped"}<span class="kdp-chip">stopped</span>{:else if state === "failed"}<span class="kdp-chip bad">exit {job.exit_code ?? "?"}</span>{:else}<span class="kdp-chip ok">exit {job.exit_code ?? 0}</span>{/if}
     </h2>
     <p class="where kdp-num">
-      {#if job.pid}pid {job.pid} · {/if}{duration((job.ended_at ?? now) - job.started_at)}{job.ended_at ? " · ended" : ""}{startedBy ? " · started by " + startedBy : ""}{job.stopped_by ? " · stopped by " + job.stopped_by : ""}
+      {job.pid ? `pid ${job.pid} · ` : ""}{duration((job.ended_at ?? now) - job.started_at)}{job.ended_at ? " · ended" : ""}{startedBy ? " · started by " + startedBy : ""}{job.stopped_by ? " · stopped by " + job.stopped_by : ""}
     </p>
     {#if addr && state === "running"}
       <button type="button" class="addr kdp-mono" onclick={openAddr}><span class="live"></span>serving {addr}<Icon name="external" size={12} /></button>
