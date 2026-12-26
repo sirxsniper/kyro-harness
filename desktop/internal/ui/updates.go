@@ -49,6 +49,11 @@ type updater struct {
 	client *http.Client
 	dir    string
 	off    bool
+	// feed is a test's release feed ($KYRO_DESKTOP_UPDATE_FEED, honoured
+	// only with a throwaway home): checked and downloaded from like
+	// GitHub's, but what it gives is never run (installed.txt in the
+	// updates folder says what would have been).
+	feed string
 }
 
 type releaseAsset struct {
@@ -69,6 +74,9 @@ type release struct {
 func newUpdater(d *Desktop) *updater {
 	u := &updater{d: d, client: &http.Client{Timeout: 30 * time.Minute}, dir: filepath.Join(d.Paths.Home, "cache", "updates")}
 	u.off = isDev() || d.Paths.Isolated || d.Paths.Portable || runtime.GOOS != "windows"
+	if f := strings.TrimSpace(os.Getenv("KYRO_DESKTOP_UPDATE_FEED")); f != "" && d.Paths.Isolated && !d.Paths.Portable && runtime.GOOS == "windows" {
+		u.feed, u.off = f, false
+	}
 	u.info = api.UpdateInfo{Current: Version, State: "idle"}
 	if u.off {
 		u.info.State = "off"
@@ -175,7 +183,11 @@ func (u *updater) check(ctx context.Context) api.UpdateInfo {
 func (u *updater) newest(ctx context.Context) (*release, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", releasesURL, nil)
+	feed := releasesURL
+	if u.feed != "" {
+		feed = u.feed
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", feed, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +395,7 @@ func (d *Desktop) InstallUpdate() error {
 	d.quitting = true
 	d.mu.Unlock()
 	d.stopAll()
-	if err := runInstaller(file, exe); err != nil {
+	if err := u.run(file, exe); err != nil {
 		return err
 	}
 	if d.app != nil {
@@ -423,7 +435,17 @@ func (u *updater) installOnQuit() {
 	if !ready || file == "" {
 		return
 	}
-	if err := runInstaller(file, ""); err != nil {
+	if err := u.run(file, ""); err != nil {
 		u.d.log.warn("the update could not be installed as the app quit: %v", err)
 	}
+}
+
+// run starts the downloaded installer (runInstaller); from a test's feed it
+// only writes down what it would have run.
+func (u *updater) run(file, restart string) error {
+	if u.feed != "" {
+		line := fmt.Sprintf("%s /S\nrestart %s\n", file, restart)
+		return os.WriteFile(filepath.Join(u.dir, "installed.txt"), []byte(line), 0o600)
+	}
+	return runInstaller(file, restart)
 }
