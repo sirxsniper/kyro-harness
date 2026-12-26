@@ -3,7 +3,7 @@
 // card appears, or while the message is being written, go into the message,
 // not the card, and come back to the message box when the card is answered.
 
-import { SvelteSet } from "svelte/reactivity";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 
 /** The message box as it was last typed into (the composer's textarea). */
 export const typing = $state({ value: "", at: -Infinity });
@@ -64,6 +64,24 @@ export const claimed = new SvelteSet<string>();
  * output the engine gave back to a change made there: the docked cards and
  * the conversation leave them alone, answered or not. */
 export const settingsPrompts = new SvelteSet<string>();
+
+/** Sessions whose composer popover waits on a box it asked the engine for
+ * (a /settings row's picker it answers itself, a model's load question): a
+ * picker then is the popover's, so no card docks over the composer (which
+ * would close the popover). By session id, how many such asks are open. */
+export const popoverAsks = new SvelteMap<string, number>();
+
+/** Runs f while a popover of the session waits on a box it asked for. */
+export async function popoverAsking<T>(session: string, f: () => Promise<T>): Promise<T> {
+  popoverAsks.set(session, (popoverAsks.get(session) ?? 0) + 1);
+  try {
+    return await f();
+  } finally {
+    const n = (popoverAsks.get(session) ?? 1) - 1;
+    if (n > 0) popoverAsks.set(session, n);
+    else popoverAsks.delete(session);
+  }
+}
 
 /** A prompt the conversation leaves out once answered: another area drew it. */
 export function drawnElsewhere(id: string): boolean {

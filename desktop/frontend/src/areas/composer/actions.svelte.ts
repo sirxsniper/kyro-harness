@@ -6,7 +6,7 @@
 import type { CommandAckEvent } from "../../lib/contract";
 import { itemOf } from "../../lib/session/reduce";
 import type { Session } from "../../lib/session/store.svelte";
-import { openCodeMap } from "../prompts";
+import { claimPrompt, openCodeMap, popoverAsking } from "../prompts";
 import type { Cmd } from "./commands";
 import { draftOf, focusBox } from "./draft.svelte";
 import { host, type View } from "./host.svelte";
@@ -19,6 +19,8 @@ export type Popover = "options" | "attach" | "context" | "history";
  * the picker stays for the user (the prompts area shows it). */
 export async function answerPicker(session: Session, promptId: string | undefined, want: RegExp): Promise<boolean> {
   if (!promptId) return false;
+  // the popover answers it: the conversation leaves the box out
+  claimPrompt(promptId);
   for (let i = 0; i < 10; i++) {
     const it = itemOf(session.t, promptId);
     if (it) {
@@ -36,9 +38,29 @@ export async function answerPicker(session: Session, promptId: string | undefine
 /** Changes a /settings row the window shows as a switch or a select:
  * opens the row's own picker and answers it with the matching option. */
 export async function setSetting(session: Session, key: string, want: RegExp): Promise<CommandAckEvent> {
-  const ack = await session.send({ type: "desktop.setting", name: key });
-  if (ack.status === "prompt") await answerPicker(session, ack.prompt_id, want);
-  return ack;
+  return await popoverAsking(session.id, async () => {
+    const ack = await session.send({ type: "desktop.setting", name: key });
+    if (ack.status === "prompt" && (await answerPicker(session, ack.prompt_id, want))) await closeSettingsList(session, ack.prompt_id);
+    return ack;
+  });
+}
+
+/** After a /settings row's picker is answered the engine goes back to its
+ * list of every setting, as the terminal does: closed here as Settings
+ * closes it, so it never docks over the composer. Waits for it up to 1.5 s
+ * (only while a change is being made). */
+async function closeSettingsList(session: Session, answered?: string): Promise<void> {
+  for (let i = 0; i < 50; i++) {
+    const p = session.prompt;
+    if (p && p.id !== answered) {
+      if (p.kind === "picker" && (p.fields as { title?: string }).title === "Settings") {
+        claimPrompt(p.id);
+        await session.send({ type: "answer", request_id: p.id, dismiss: true });
+      }
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 30));
+  }
 }
 
 /** The /settings rows (desktop.settings), by key. */

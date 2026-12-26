@@ -17,7 +17,7 @@
   import ForkDialog from "./dialogs/ForkDialog.svelte";
   import SignInDialog from "./dialogs/SignInDialog.svelte";
   import ReplaceGoalDialog from "./dialogs/ReplaceGoalDialog.svelte";
-  import { claimed, giveBack, typedKey, typing, watchTyping, type Answer, type Gate } from "./held.svelte";
+  import { claimed, giveBack, popoverAsks, typedKey, typing, watchTyping, type Answer, type Gate } from "./held.svelte";
   import { nextMode, pickerKind, settleMs, tail, typingHoldMs } from "./logic";
   import { shell } from "./app";
 
@@ -27,7 +27,8 @@
   type Card = { onkey: (e: KeyboardEvent) => void; focusFirst: () => void };
 
   const prompt = $derived(session.prompt);
-  const open = $derived(prompt && !claimed.has(prompt.id) ? prompt : undefined);
+  // a picker a composer popover asked for is the popover's to answer
+  const open = $derived(prompt && !claimed.has(prompt.id) && !(prompt.kind === "picker" && popoverAsks.has(session.id)) ? prompt : undefined);
   const openId = $derived(open?.id);
   const mode = $derived((session.status?.mode ?? "ask") as Mode);
   const folder = $derived(session.status?.folder || session.info?.folder || "");

@@ -10,6 +10,7 @@
   import type { Session } from "../../../lib/session/store.svelte";
   import Icon from "../../../lib/ui/Icon.svelte";
   import { answerPicker } from "../actions.svelte";
+  import { popoverAsking } from "../../prompts";
 
   type Role = "model" | "submodel" | "vision";
   let { session, role = $bindable(), onclose }: { session: Session; role?: Role; onclose: () => void } = $props();
@@ -83,9 +84,12 @@
     }
     busy = true;
     try {
-      const ack = await session.send({ type: "set_control", name: role ?? "model", value: o.value });
-      if (ack.status === "prompt") await answerPicker(session, ack.prompt_id, /^(yes|load)/i);
-      else if (ack.status === "refused") {
+      const ack = await popoverAsking(session.id, async () => {
+        const ack = await session.send({ type: "set_control", name: role ?? "model", value: o.value });
+        if (ack.status === "prompt") await answerPicker(session, ack.prompt_id, /^(yes|load)/i);
+        return ack;
+      });
+      if (ack.status === "refused") {
         problem = { value: o.value, text: ack.message || "That model cannot be chosen now." };
         return;
       }
