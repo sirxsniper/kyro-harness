@@ -19,7 +19,7 @@ const script = {
 };
 
 test("the portable app runs a session on the core it carries", async ({ launch }) => {
-  const portable = find(/portable\.exe$/i);
+  const portable = find(/^KyroDesktop-(x64|.*-portable)\.exe$/i);
   test.skip(!portable, "no portable app in KD_PACKAGE_DIR (scripts/package.ps1)");
   const app = await launch({ exe: join(pkg, portable!), script });
   await app.sendMessage("package check");

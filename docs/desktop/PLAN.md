@@ -134,7 +134,7 @@ Work, in this order (each its own commits, each with tests):
   sessions); idle sessions ended after `idleSessionMinutes` unseen and idle.
 - **S5 Updates.** Kyro Desktop's own releases on GitHub
   (`sirxsniper/kyro-harness`, tags `desktop-v*`, assets
-  `KyroDesktop-Setup-<v>.exe`, `KyroDesktop-<v>-portable.exe`), checked at
+  `KyroDesktop-Setup-x64.exe`, `KyroDesktop-x64.exe`), checked at
   start and every 6 h, `kd:update`, download with progress, verify size and
   SHA-256 from the release's checksums file, run the per-user installer
   silently after the sessions end, restart. Off for dev versions and
@@ -315,7 +315,7 @@ browser specs, the joins in E2E.
   `%APPDATA%\Kyro Desktop` unless the box "Also delete my sessions and
   settings" is ticked. WebView2: present on Windows 11; on Windows 10 the
   installer runs Microsoft's Evergreen bootstrapper when missing.
-- **Portable** "KyroDesktop-<v>-portable.exe": one file, the window with the
+- **Portable** "KyroDesktop-x64.exe": one file, the window with the
   core embedded, extracted once next to it into `Kyro Desktop Data\bin\`;
   its home is `Kyro Desktop Data` beside the exe; nothing written elsewhere
   but WebView2's data, which also goes there.
@@ -353,7 +353,8 @@ browser specs, the joins in E2E.
   `desktop/` after the core is in `desktop/bin/kyro-desktop-core.exe`
   (`desktop/portable.go` embeds it; `ui.ExtractCore`, `ui.ForcePortable`);
   its home is `Kyro Desktop Data` beside the exe. Updates look for
-  `KyroDesktop-Setup-<v>.exe` and `checksums.txt` (`<sha256>  <name>` lines)
+  `KyroDesktop-Setup-x64.exe` (or the first builds' `KyroDesktop-Setup-<v>.exe`)
+  and `checksums.txt` (`<sha256>  <name>` lines)
   in releases tagged `desktop-v<v>`, and run the installer with `/S`.
 - **harness (H3):** notifications are off with a throwaway home unless
   `KYRO_DESKTOP_NOTIFY=1` (they register the app with Windows). Any test

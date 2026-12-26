@@ -343,7 +343,8 @@ func TestUpdates(t *testing.T) {
  {"tag_name":"v0.1.90","assets":[]},
  {"tag_name":"desktop-v0.3.0-beta","prerelease":true,"assets":[]},
  {"tag_name":"desktop-v0.2.0","body":"- Faster","html_url":"https://x/r","assets":[
-   {"name":"KyroDesktop-Setup-0.2.0.exe","browser_download_url":"%[1]s/setup","size":%[2]d},
+   {"name":"KyroDesktop-x64.exe","browser_download_url":"%[1]s/portable","size":5},
+   {"name":"KyroDesktop-Setup-x64.exe","browser_download_url":"%[1]s/setup","size":%[2]d},
    {"name":"checksums.txt","browser_download_url":"%[1]s/sums","size":10}]},
  {"tag_name":"desktop-v0.1.5","assets":[]}
 ]`, srv.URL, len(setup))
@@ -354,7 +355,7 @@ func TestUpdates(t *testing.T) {
 			if bad {
 				s = strings.Repeat("0", 64)
 			}
-			fmt.Fprintf(w, "%s  KyroDesktop-Setup-0.2.0.exe\n%s  KyroDesktop-0.2.0-portable.exe\n", s, strings.Repeat("1", 64))
+			fmt.Fprintf(w, "%s  KyroDesktop-Setup-x64.exe\n%s  KyroDesktop-x64.exe\n", s, strings.Repeat("1", 64))
 		default:
 			http.NotFound(w, r)
 		}

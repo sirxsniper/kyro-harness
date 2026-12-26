@@ -1,8 +1,10 @@
 <#
 .SYNOPSIS
-  Makes Kyro Desktop's two downloads for Windows: the per-user installer
-  "KyroDesktop-Setup-<v>.exe" and the one-file portable app
-  "KyroDesktop-<v>-portable.exe", with checksums.txt, into an output folder.
+  Makes Kyro Desktop's two downloads for Windows x64: the per-user installer
+  "KyroDesktop-Setup-x64.exe" and the one-file portable app
+  "KyroDesktop-x64.exe", with checksums.txt, into an output folder. The
+  version is in each program's file details (and the release's tag,
+  desktop-v<v>), not in the names, so a release's links stay the same.
 
 .DESCRIPTION
   1. Builds the frontend, the window and the session core into desktop\bin
@@ -72,8 +74,8 @@ foreach ($f in "kyro-desktop.exe", "kyro-desktop-core.exe") {
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("kd-pkg-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory $tmp | Out-Null
-$portable = Join-Path $Out "KyroDesktop-$Version-portable.exe"
-$setup = Join-Path $Out "KyroDesktop-Setup-$Version.exe"
+$portable = Join-Path $Out "KyroDesktop-x64.exe"
+$setup = Join-Path $Out "KyroDesktop-Setup-x64.exe"
 try {
   # 2. The portable app: the window with its core inside.
   Write-Info "$desk\build\windows\info.json" "$tmp\info.json"

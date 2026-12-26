@@ -23,7 +23,8 @@ import (
 )
 
 // Kyro Desktop's own updates: its releases on GitHub (tags desktop-v*,
-// assets KyroDesktop-Setup-<v>.exe and checksums.txt), never Kyro Code's.
+// assets KyroDesktop-Setup-x64.exe, or KyroDesktop-Setup-<v>.exe as the
+// first builds named it, and checksums.txt), never Kyro Code's.
 // Checked a minute after start and every 2 hours (prefs.updates: notify,
 // the default, tells; auto also downloads it and installs it when the app
 // quits; off looks only when asked); a newer one is downloaded when asked,
@@ -34,6 +35,9 @@ import (
 
 // releasesURL lists the releases (tests point it at a fake server).
 var releasesURL = "https://api.github.com/repos/sirxsniper/kyro-harness/releases?per_page=40"
+
+// setupAsset is the installer's name in a release (Windows x64).
+const setupAsset = "KyroDesktop-Setup-x64.exe"
 
 // updateEvery is how often a newer version is looked for.
 const updateEvery = 2 * time.Hour
@@ -157,7 +161,9 @@ func (u *updater) check(ctx context.Context) api.UpdateInfo {
 	setup, sums := releaseAsset{}, ""
 	for _, a := range rel.Assets {
 		switch {
-		case strings.EqualFold(a.Name, "KyroDesktop-Setup-"+v+".exe"):
+		case strings.EqualFold(a.Name, setupAsset):
+			setup = a
+		case strings.EqualFold(a.Name, "KyroDesktop-Setup-"+v+".exe") && setup.URL == "":
 			setup = a
 		case strings.EqualFold(a.Name, "checksums.txt"):
 			sums = a.URL

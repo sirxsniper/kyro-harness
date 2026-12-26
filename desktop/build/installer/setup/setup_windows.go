@@ -105,19 +105,23 @@ func runInstall(t Target, o Options) error {
 		if box(msg, AppName+" Setup", windows.MB_OKCANCEL|windows.MB_ICONQUESTION) != idOK {
 			return nil
 		}
+		if !o.Desktop && !exists(filepath.Join(t.Desktop, AppName+".lnk")) {
+			o.Desktop = box("Add a shortcut to "+AppName+" on your desktop?\n\nThe Start menu entry is added either way.", AppName+" Setup", windows.MB_YESNO|windows.MB_ICONQUESTION) == idYes
+		}
 	}
 	if err := Install(t, p, o); err != nil {
 		return err
 	}
 	logLine("installed " + p.Version + " in " + t.Dir)
-	if !webView2Present() {
-		msg := AppName + " needs Microsoft Edge WebView2 Runtime, which this computer does not have. Get it from https://go.microsoft.com/fwlink/p/?LinkId=2124703 (Evergreen Bootstrapper)."
-		logLine(msg)
+	webView := webView2Present()
+	if !webView {
+		msg := AppName + " is installed, but it needs the Microsoft Edge WebView2 Runtime to open, and this computer does not have it.\n\nGet the Evergreen Bootstrapper from Microsoft (no administrator rights needed):\nhttps://go.microsoft.com/fwlink/p/?LinkId=2124703\n\nThen open " + AppName + " from the Start menu."
+		logLine(strings.ReplaceAll(msg, "\n", " "))
 		if !o.Silent {
 			box(msg, AppName+" Setup", windows.MB_OK|windows.MB_ICONWARNING)
 		}
 	}
-	if !o.Silent && !t.Test {
+	if !o.Silent && !t.Test && webView {
 		if box(AppName+" is installed. Open it now?", AppName+" Setup", windows.MB_YESNO|windows.MB_ICONINFORMATION) == idYes {
 			exec.Command(filepath.Join(t.Dir, "kyro-desktop.exe")).Start()
 		}
@@ -139,7 +143,7 @@ func Install(t Target, p Payload, o Options) error {
 	if err := shortcut(filepath.Join(t.StartMenu, AppName+".lnk"), exe, t.Dir); err != nil {
 		return fmt.Errorf("the Start menu entry: %w", err)
 	}
-	if o.Desktop {
+	if o.Desktop || exists(filepath.Join(t.Desktop, AppName+".lnk")) { // an update keeps the shortcut current
 		if err := shortcut(filepath.Join(t.Desktop, AppName+".lnk"), exe, t.Dir); err != nil {
 			return fmt.Errorf("the desktop shortcut: %w", err)
 		}
@@ -363,6 +367,11 @@ func box(text, caption string, style uint32) int32 {
 	c, _ := windows.UTF16PtrFromString(caption)
 	r, _ := windows.MessageBox(0, t, c, style)
 	return r
+}
+
+func exists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 func copyFile(src, dst string) error {

@@ -6,8 +6,8 @@
 // Paths entry (Win+R kyro-desktop) and its uninstall entry in Settings ›
 // Apps, all under HKCU. Built by desktop/scripts/package.ps1.
 //
-//	KyroDesktop-Setup-<v>.exe            ask, install, offer to open it
-//	KyroDesktop-Setup-<v>.exe /S         silent (updates: the app runs it after its sessions end)
+//	KyroDesktop-Setup-x64.exe            ask, install, offer a desktop shortcut and to open it
+//	KyroDesktop-Setup-x64.exe /S         silent (updates: the app runs it after its sessions end)
 //	  /D=<folder>                         install elsewhere
 //	  /desktop                            a desktop shortcut too
 //	"Uninstall Kyro Desktop.exe" /uninstall [/S] [/purge]

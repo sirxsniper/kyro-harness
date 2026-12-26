@@ -320,13 +320,14 @@ all); `-IdleSeconds n` sets the samples' length.
 `desktop\bin` (or `-SkipBuild`) and makes, in `-Out` (default
 `desktop\bin\packages`):
 
-- `KyroDesktop-Setup-<v>.exe` (about 21 MB): the per-user installer, a Go
+- `KyroDesktop-Setup-x64.exe` (about 21 MB): the per-user installer, a Go
   program (`desktop/build/installer/setup`) carrying the window and the core
   gzip-compressed. It installs into `%LOCALAPPDATA%\Programs\Kyro Desktop`
   without administrator rights, adds the Start menu entry "Kyro Desktop",
   "Open in Kyro Desktop" on folders and folder backgrounds in Explorer, App
   Paths (`Win+R kyro-desktop`) and its uninstall entry, all under HKCU; asks
-  a running Kyro Desktop to quit first; `/S` is silent (the updater), `/D=`
+  a running Kyro Desktop to quit first; asked, it offers a desktop shortcut
+  (an update keeps one that is there); `/S` is silent (the updater), `/D=`
   another folder, `/desktop` a desktop shortcut. "Uninstall Kyro
   Desktop.exe" `/uninstall [/S] [/purge]` removes it, keeping
   `%APPDATA%\Kyro Desktop` and `%LOCALAPPDATA%\Kyro Desktop` unless purged
@@ -334,10 +335,15 @@ all); `-IdleSeconds n` sets the samples' length.
   missing (never on Windows 11). No NSIS is needed (none is installed here,
   and installing it needs administrator rights); the plan's NSIS features
   are all in the Go installer.
-- `KyroDesktop-<v>-portable.exe` (about 53 MB): the window with the core
+- `KyroDesktop-x64.exe` (about 53 MB): the portable app, the window with the core
   inside (`-tags portable`); the core goes once into `Kyro Desktop Data\bin`
   beside it, and its home is that folder.
 - `checksums.txt`: `<sha256>  <name>` per file, as the updater reads it.
+
+The names carry no version (it is in each program's file details and the
+release's tag `desktop-v<v>`), so the download links stay the same from one
+release to the next; the updater also takes the first builds'
+`KyroDesktop-Setup-<v>.exe`.
 
 Tests: `go test ./build/installer/...` installs and uninstalls with a fake
 payload in a test root (registry under `HKCU\Software\KyroDesktopTest`,
