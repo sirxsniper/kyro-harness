@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Item, PermissionFields, PickerFields, QuestionFields } from "../../lib/contract";
 import {
   checksDoc,
+  choiceLabel,
   codeSpans,
   cutRows,
   firstChoice,
@@ -80,6 +81,15 @@ describe("permission", () => {
     expect(undoLine("edit")).toContain("restored with Undo");
     expect(undoLine("leave")).toBe("what is sent off this machine cannot be undone from here");
     expect(undoLine("shell")).toBe("");
+  });
+
+  it("names the edits rule as Settings does, the code chip edits", () => {
+    expect(codeSpans(choiceLabel("Yes, and don't ask again for editing files in this project"))).toEqual([
+      { text: "Yes, and don't ask again for ", code: false },
+      { text: "edits", code: true },
+      { text: " in this project", code: false },
+    ]);
+    expect(choiceLabel("Yes, and don't ask again for `git push` in this project")).toBe("Yes, and don't ask again for `git push` in this project");
   });
 
   it("draws the rule in don't ask again as code", () => {

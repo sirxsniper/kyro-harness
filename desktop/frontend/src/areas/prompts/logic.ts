@@ -221,6 +221,14 @@ export function codeSpans(text: string): { text: string; code: boolean }[] {
   return out;
 }
 
+/** An answer's label as the card draws it: the rule "don't ask again"
+ * saves for file edits is named as Settings › Permission rules names it,
+ * the code chip `edits` (Permission board), not the engine's "editing
+ * files"; a command's rule already comes as code (`git push`). */
+export function choiceLabel(label: string): string {
+  return label.replace(/\bdon't ask again for editing files in this project\b/, "don't ask again for `edits` in this project");
+}
+
 /** The mode Shift+Tab moves to: Ask, Auto, Bypass and round (nextMode). */
 export function nextMode(m: Mode | string | undefined): Mode {
   return m === "ask" ? "auto" : m === "auto" ? "bypass" : "ask";

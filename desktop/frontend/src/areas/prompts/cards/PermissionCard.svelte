@@ -13,6 +13,7 @@
   import { scrollBehind, type Answer, type Gate } from "../held.svelte";
   import {
     checksOf,
+    choiceLabel,
     codeSpans,
     commandOf,
     dangerWord,
@@ -327,7 +328,7 @@
           onclick={() => click(i)}
         >
           <kbd>{i + 1}</kbd>
-          <span class="label">{#each codeSpans(o.label) as s, j (j)}{#if s.code}<code class="kdp-code">{s.text}</code>{:else}{s.text}{/if}{/each}</span>
+          <span class="label">{#each codeSpans(choiceLabel(o.label)) as s, j (j)}{#if s.code}<code class="kdp-code">{s.text}</code>{:else}{s.text}{/if}{/each}</span>
           {#if sel === i}<span class="kdp-check"><Icon name="check" size={16} /></span>{/if}
         </button>
       {/if}
