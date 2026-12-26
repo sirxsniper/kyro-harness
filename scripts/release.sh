@@ -21,6 +21,22 @@ go vet ./...
 go test ./...
 
 rm -rf dist && mkdir dist
+
+# The Windows builds name their product and version (the file's Properties,
+# Details), as code signing asks: a resource made from the tag by
+# internal/winres (plain Go, on any system), in cmd/kyro only while they
+# build. A .syso another build left there would go into kyro.exe too.
+for f in cmd/kyro/*.syso; do
+  [ -e "$f" ] || continue
+  case "$f" in
+    cmd/kyro/zz_kyro_code_windows_*.syso) rm -f "$f" ;;
+    *) echo "$f is left from another build (Kyro Desktop's?): remove it first, or it goes into kyro.exe" >&2; exit 1 ;;
+  esac
+done
+trap 'rm -f cmd/kyro/zz_kyro_code_windows_*.syso' EXIT
+trap 'exit 130' INT TERM
+go run ./internal/winres -version "$tag" -out cmd/kyro -arch amd64,arm64
+
 ld="-s -w -X github.com/sirxsniper/kyro-harness/internal/version.Version=$tag"
 for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
   os=${target%/*}; arch=${target#*/}
