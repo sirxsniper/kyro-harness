@@ -3,6 +3,8 @@ package provider
 import (
 	"strings"
 	"testing"
+
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
 // Context sizes read as people say them: binary sizes as K and M, round
@@ -16,6 +18,18 @@ func TestContextSize(t *testing.T) {
 		1_000_000: "1M", 1_500_000: "1.5M", 2_000_000: "2M", 999_999: "1M", 999_400: "999K",
 		131_000: "131K", 8_192: "8K", 4_097: "4K",
 	} {
+		if got := ContextSize(n); got != want {
+			t.Errorf("ContextSize(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+// Kyro Desktop writes thousands with a small k, as its window writes every
+// token figure; millions stay M.
+func TestContextSizeInKyroDesktop(t *testing.T) {
+	product.Set(product.KyroDesktop)
+	t.Cleanup(func() { product.Set(product.KyroCode) })
+	for n, want := range map[int]string{131_072: "128k", 65_536: "64k", 200_000: "200k", 1_048_576: "1M", 1_500_000: "1.5M"} {
 		if got := ContextSize(n); got != want {
 			t.Errorf("ContextSize(%d) = %q, want %q", n, got, want)
 		}

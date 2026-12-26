@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
 // Message is one chat message in OpenAI wire format.
@@ -564,17 +566,22 @@ func (m ModelInfo) Figures() []string {
 // (200,000 is 200K, 128,000 is 128K), one that is a whole number of 1,024
 // as the binary size it is (262,144 is 256K, 1,048,576 is 1M); any other
 // is rounded to thousands, or to a tenth of a million from 999,500 up. 0
-// gives "".
+// gives "". Kyro Desktop writes thousands with a small k (128k), as its
+// window writes every token figure.
 func ContextSize(n int) string {
+	k := "K"
+	if !product.Get().Terminal {
+		k = "k"
+	}
 	switch {
 	case n <= 0:
 		return ""
 	case n%(1<<20) == 0:
 		return fmt.Sprintf("%dM", n>>20)
 	case n%1000 != 0 && n%1024 == 0:
-		return fmt.Sprintf("%dK", n>>10)
+		return fmt.Sprintf("%d%s", n>>10, k)
 	case n >= 999_500:
 		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/1e6), ".0") + "M"
 	}
-	return fmt.Sprintf("%dK", (n+500)/1000)
+	return fmt.Sprintf("%d%s", (n+500)/1000, k)
 }
