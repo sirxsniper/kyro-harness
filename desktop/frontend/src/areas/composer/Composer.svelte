@@ -897,7 +897,9 @@
     e.preventDefault();
     dragDepth += 1;
     if (!dragging) {
-      const col = wrap?.parentElement?.getBoundingClientRect();
+      // the overlay covers the whole conversation column (design spec 6e),
+      // not only the message box's zone
+      const col = (wrap?.closest("main") ?? wrap?.parentElement)?.getBoundingClientRect();
       if (col) dropBox = { left: col.left, top: col.top, width: col.width, height: col.height };
       dragging = true;
     }
@@ -1782,7 +1784,8 @@
     z-index: 50;
     border: 2px dashed var(--cyan);
     border-radius: 16px;
-    background: color-mix(in srgb, var(--cyan) 6%, color-mix(in srgb, var(--bg) 70%, transparent));
+    /* the conversation dims under it, so its words never print over the overlay's */
+    background: color-mix(in srgb, var(--cyan) 6%, color-mix(in srgb, var(--bg) 90%, transparent));
     display: flex;
     flex-direction: column;
     align-items: center;
