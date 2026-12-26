@@ -307,4 +307,9 @@ jobs:
             p=$(printf '%s\n' "$published" | awk -v n="$n" '$2 == n || $2 == "*" n { print $1 }')
             if [ -z "$p" ]; then r="not in the release"; elif [ "$p" = "$h" ]; then r="same bytes as the release"; else r="differs from the release ($p)"; fi
             echo "$n: $r" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ -n "$p" ] && [ "$p" != "$h" ]; then
+              # What Go recorded of each build says why.
+              { gh release download "$REF" -R "$GITHUB_REPOSITORY" -p "$n" -D "$RUNNER_TEMP/published" --clobber 2>/dev/null &&
+                diff <(go version -m "$RUNNER_TEMP/published/$n" | sed '1s|^.*: ||') <(go version -m "$f" | sed '1s|^.*: ||'); } || true
+            fi
           done
