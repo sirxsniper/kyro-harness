@@ -1012,7 +1012,7 @@
       <QueueStrip {queue} canTakeBack={!!caps?.take_back} ontakeback={takeBack} />
     {/if}
 
-    <div class="cardwrap">
+    <div class="cardwrap" style="anchor-name: --kdcc-{uid}">
       {#if slashOpen}
         <div class="menu-slot">
           <SlashMenu
@@ -1214,7 +1214,7 @@
     role="dialog"
     aria-label="Options for this session"
     class="pop options kd-popover"
-    style="position-anchor: --kdc-{uid}"
+    style="position-anchor: --kdcc-{uid}; --kdc-zone: --kdc-{uid}"
     ontoggle={(e) => toggleFor("options", e)}>
     {#if open === "options"}
       {#await import("./popovers/OptionsPopover.svelte") then m}
@@ -1238,7 +1238,7 @@
     role="dialog"
     aria-label="Attach"
     class="pop attach kd-popover"
-    style="position-anchor: --kdc-{uid}"
+    style="position-anchor: --kdcc-{uid}; --kdc-zone: --kdc-{uid}"
     ontoggle={(e) => toggleFor("attach", e)}>
     {#if open === "attach"}
       {#await import("./popovers/AttachPopover.svelte") then m}
@@ -1271,7 +1271,7 @@
     role="dialog"
     aria-label="Context"
     class="pop context kd-popover"
-    style="position-anchor: --kdc-{uid}"
+    style="position-anchor: --kdcc-{uid}; --kdc-zone: --kdc-{uid}"
     ontoggle={(e) => toggleFor("context", e)}>
     {#if open === "context"}
       {#await import("./popovers/ContextPopover.svelte") then m}
@@ -1286,7 +1286,7 @@
     role="dialog"
     aria-label="Messages you sent here"
     class="pop history kd-popover"
-    style="position-anchor: --kdc-{uid}"
+    style="position-anchor: --kdcc-{uid}; --kdc-zone: --kdc-{uid}"
     ontoggle={(e) => toggleFor("history", e)}>
     {#if open === "history"}
       {#await import("./popovers/HistoryPopover.svelte") then m}
@@ -1743,13 +1743,15 @@
     color: var(--orange);
   }
 
-  /* the popovers (Popover API, anchored to the composer) */
+  /* the popovers (Popover API): their edges on the message card's (a
+     centred 760 px box, however wide the column), above the composer's
+     whole zone (its notes and strips) */
   .pop {
     position: fixed;
     inset: auto;
     margin: 0;
-    bottom: anchor(top);
-    left: calc(anchor(left) + 28px);
+    bottom: anchor(var(--kdc-zone) top);
+    left: anchor(left);
     max-height: calc(100vh - 160px);
     overflow: visible;
     padding: 0;
@@ -1760,21 +1762,21 @@
     color: var(--text);
   }
   .pop.options {
-    width: min(720px, calc(anchor-size(width) - 56px));
+    width: min(720px, anchor-size(width));
   }
   .pop.attach {
-    width: min(380px, calc(anchor-size(width) - 56px));
+    width: min(380px, anchor-size(width));
     padding: 8px;
     overflow-y: auto;
   }
   .pop.context {
     left: auto;
-    right: calc(anchor(right) + 28px);
-    width: min(460px, calc(anchor-size(width) - 56px));
+    right: anchor(right);
+    width: min(460px, anchor-size(width));
     overflow-y: auto;
   }
   .pop.history {
-    width: min(440px, calc(anchor-size(width) - 56px));
+    width: min(440px, anchor-size(width));
     padding: 8px;
   }
 
