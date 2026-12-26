@@ -351,6 +351,12 @@ func TestBenchShowsInSidebarJobsAndWorkViewAndStops(t *testing.T) {
 	if len(items) != 1 || items[0].kind != "bench" {
 		t.Fatalf("work items: %+v", items)
 	}
+	// Kyro Desktop's work view lists what it has done, as this one does.
+	if b := m.deskBench(); b == nil {
+		t.Fatal("no bench in the desktop part")
+	} else if steps, _ := b["steps"].([]any); len(steps) < 2 || fmt.Sprint(steps) == "" || !strings.Contains(fmt.Sprint(steps), "index.html") {
+		t.Fatalf("the desktop part's steps: %v", b["steps"])
+	}
 	m.openWork()
 	onAltScreen(m)
 	wv := ansi.Strip(m.View())

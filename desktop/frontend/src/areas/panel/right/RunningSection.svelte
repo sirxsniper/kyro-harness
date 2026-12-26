@@ -8,6 +8,7 @@
   import { duration, plural } from "../lib/format";
   import { getBackend, navigate, type Toasts } from "../lib/host.svelte";
   import { jobAddress, jobName, jobState, type AgentView, type JobView } from "../lib/work";
+  import type { DesktopPart } from "../../../lib/contract";
   import type { Session } from "../../../lib/session/store.svelte";
 
   let {
@@ -18,10 +19,24 @@
     now,
     toasts,
     asking = "",
-  }: { session: Session; jobs: JobView[]; agents: AgentView[]; ended: (JobView | AgentView)[]; now: number; toasts: Toasts; asking?: string } = $props();
+    bench,
+  }: {
+    session: Session;
+    jobs: JobView[];
+    agents: AgentView[];
+    ended: (JobView | AgentView)[];
+    now: number;
+    toasts: Toasts;
+    asking?: string;
+    /** The bench running beside the conversation (/bench), while it runs. */
+    bench?: NonNullable<DesktopPart["bench"]>;
+  } = $props();
 
   let confirm = $state<string | undefined>();
-  const count = $derived([jobs.length ? plural(jobs.length, "job") : "", agents.length ? plural(agents.length, "agent") : ""].filter(Boolean).join(" · "));
+  const count = $derived(
+    [jobs.length ? plural(jobs.length, "job") : "", agents.length ? plural(agents.length, "agent") : "", bench ? "bench" : ""].filter(Boolean).join(" · "),
+  );
+  const anyRunning = $derived(jobs.length > 0 || agents.length > 0 || !!bench);
 
   async function stop(id: string) {
     confirm = undefined;
@@ -60,8 +75,8 @@
   {/if}
 {/snippet}
 
-<section class="running kdp-unfold" aria-labelledby={jobs.length || agents.length ? "kdp-run-h" : undefined} aria-label={jobs.length || agents.length ? undefined : "Just ended"}>
-  {#if jobs.length || agents.length}
+<section class="running kdp-unfold" aria-labelledby={anyRunning ? "kdp-run-h" : undefined} aria-label={anyRunning ? undefined : "Just ended"}>
+  {#if anyRunning}
     <div class="kdp-head">
       <h2 class="kdp-caps" id="kdp-run-h">Running</h2>
       <span class="kdp-meta">{count}</span>
@@ -107,6 +122,21 @@
       </div>
     </div>
   {/each}
+  {#if bench}
+    <div class="card">
+      <div class="row1">
+        <Icon name="bench" size={14} class="benchc" />
+        <span class="name bname" title={bench.name}>{bench.name}</span>
+        <span class="grow"></span>
+        <span class="kdp-meta">{duration(Math.max(0, now - bench.started_at))}</span>
+      </div>
+      <div class="activity">{[bench.category, bench.doing].filter(Boolean).join(" · ") || "starting"}</div>
+      <div class="row2">
+        <span class="grow"></span>
+        <button type="button" class="kdp-btn ghost small" onclick={() => navigate("work", { item: "bench" })}>Open</button>
+      </div>
+    </div>
+  {/if}
   {#if ended.length}
     <h3 class="kdp-caps ended-h">Just ended</h3>
     {#each ended as x (x.id)}
@@ -195,6 +225,16 @@
   }
   .activity.warn {
     color: var(--p-warn);
+  }
+  .card :global(.benchc) {
+    color: var(--p-light);
+    flex: none;
+  }
+  /* a typed prompt names the bench: long, cut at the card's edge */
+  .bname {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .confirm {
     display: inline-flex;

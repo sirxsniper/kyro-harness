@@ -5,22 +5,13 @@
   import { Chip, Icon, Spinner, duration } from "../../lib/ui";
   import type { AgentFields, Item, JobFields } from "../../lib/contract";
   import { getApp } from "../shell/app.svelte";
+  import { jobName, taskHead } from "../panel/lib/work";
 
   let { item }: { item: Item } = $props();
   const app = getApp();
   const agent = $derived(item.kind === "agent" ? (item.fields as AgentFields) : undefined);
   const job = $derived(item.kind === "job" ? (item.fields as JobFields) : undefined);
   const took = $derived(agent?.ended_at && agent.started_at ? duration(agent.ended_at - agent.started_at) : job?.ended_at && job.started_at ? duration(job.ended_at - job.started_at) : "");
-  // "Started background job: job 1 · php -S localhost:8123" (design spec 7):
-  // the job's name, then its command; a label that is only the command is
-  // not said twice
-  const jobName = $derived.by(() => {
-    if (!job) return "";
-    const label = (job.label ?? "").trim();
-    if (label && label !== (job.command ?? "").trim()) return label;
-    const n = /^job(\d+)$/.exec(item.id)?.[1];
-    return n ? `job ${n}` : label;
-  });
 </script>
 
 <button type="button" class="row" data-kind={item.kind} onclick={() => app.openView("work", { item: item.id })}>
@@ -29,7 +20,7 @@
     <Icon name="agent" size={16} style="color: var(--purple); flex: none" />
     <span class="label">Agent</span>
     {#if agent.role}<Chip kind="role">{agent.role}</Chip>{/if}
-    <span class="what">{agent.title}{agent.activity && agent.state === "running" ? ` · ${agent.activity}` : agent.task ? ` · ${agent.task}` : ""}</span>
+    <span class="what">{agent.title}{agent.activity && agent.state === "running" ? ` · ${agent.activity}` : agent.task ? ` · ${taskHead(agent.task)}` : ""}</span>
     {#if agent.background}<span class="tag">bg</span>{/if}
     <span class="time tnum">{took}</span>
     {#if agent.state === "running"}<Spinner size={14} />
@@ -39,7 +30,8 @@
   {:else if job}
     <Icon name="job" size={16} style="color: var(--warn); flex: none" />
     <span class="label">Job</span>
-    <span class="what">{job.state === "running" ? "Started background job" : "Background job"}: {jobName}{jobName && job.command ? " · " : ""}<span class="mono">{job.command}</span></span>
+    <!-- one row (spec 7): "Started background job: job 1 · php -S localhost:8123" -->
+    <span class="what">{job.state === "running" ? "Started background job" : "Background job"}: {jobName(item)}{job.label && job.label !== job.command ? " · " + job.label : ""}{job.command ? " · " : ""}<span class="mono">{job.command}</span></span>
     <span class="time tnum">{took}</span>
     {#if job.state === "running"}<span class="dot" aria-label="running"></span>
     {:else if job.exit_code === 0}<span class="ok">exit 0</span>
@@ -87,13 +79,15 @@
     font: 400 12.5px var(--mono);
     color: var(--text);
   }
+  /* the AgentsJobs board's "bg" chip, as the work view draws it */
   .tag {
-    font-size: 11px;
-    color: var(--text-3);
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    padding: 0 4px;
     flex: none;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--surface-3);
+    color: var(--text-2);
+    font: 600 11px/16px var(--font);
   }
   .time {
     margin-left: auto;

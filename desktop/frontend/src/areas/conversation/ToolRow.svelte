@@ -12,6 +12,7 @@
   import Diff from "./Diff.svelte";
   import Markdown from "./Markdown.svelte";
   import { blobUrl, commandLines, failLine, linesOf, shown } from "./text";
+  import { phaseName } from "../panel/lib/format";
 
   let { item, session, recent = false }: { item: Item; session: string; recent?: boolean } = $props();
   const app = getApp();
@@ -64,8 +65,13 @@
     // the time sits in its own column
     if (f.duration_ms !== undefined) d = d.replace(/(?:^|·)\s*\d+(?:\.\d+)?(?:ms|s)\s*$/, "").trim();
     if (f.summary && d.startsWith(f.summary)) d = d.slice(f.summary.length);
-    return d.replace(/^[\s·]+|[\s·]+$/g, "");
+    return phases(d.replace(/^[\s·]+|[\s·]+$/g, ""));
   });
+  // A workflow's phases by their names ("fix → Final checks"), not the engine's ids.
+  function phases(s: string): string {
+    return f.name === "workflow" ? s.replace(/\b(build|critique|review|fix|final_checks|done)\b/g, (m) => phaseName(m)) : s;
+  }
+  const summary = $derived(phases(f.summary ?? ""));
 
   function openOutput() {
     app.ui.output = { session, item: item.id };
@@ -94,7 +100,7 @@
     <Icon name={look.icon} size={16} style="color: {look.color}; flex: none" />
     {#if f.sub}<Chip kind="role">{f.sub}</Chip>{/if}
     <span class="label">{label}</span>
-    {#if f.summary}<span class="sum">{f.summary}</span>{/if}
+    {#if summary}<span class="sum">{summary}</span>{/if}
     {#if f.status === "writing"}
       <span class="res">· {(f.size ?? 0) >= 1000 ? ((f.size ?? 0) / 1000).toFixed(1) + "k" : (f.size ?? 0)} characters so far</span>
     {:else}

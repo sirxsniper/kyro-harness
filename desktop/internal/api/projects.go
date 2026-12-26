@@ -29,7 +29,8 @@ type Conversation struct {
 	Started int64  `json:"started"` // Unix ms
 	Updated int64  `json:"updated"` // Unix ms: when it was last written
 	Turns   int    `json:"turns"`
-	Fork    bool   `json:"fork"` // a fork of another
+	Files   int    `json:"files,omitempty"` // the files its edit and write calls changed
+	Fork    bool   `json:"fork"`            // a fork of another
 	// Session is the id of the session it is open in ("" when none).
 	Session string `json:"session,omitempty"`
 	// Match is the line that matched, for a search ("" otherwise).
@@ -43,6 +44,8 @@ type ConversationTurn struct {
 	// /rewind lists them in.
 	Index int    `json:"index"`
 	User  string `json:"user"` // what the user wrote (a preview: at most 4,000 bytes)
+	// At is when the user sent it (unix ms), as the log says (0: not known).
+	At int64 `json:"at,omitempty"`
 	// Replies are Kyro's answers in the turn, without its thinking (at
 	// most 6, each at most 1,200 bytes).
 	Replies []string `json:"replies"`

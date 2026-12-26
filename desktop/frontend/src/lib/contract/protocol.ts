@@ -143,9 +143,11 @@ interface Base {
 
 export interface ItemFields {
   welcome: Base & { mode: Mode };
-  history: Base & { turns: { user: string; replies: string[]; tools: number }[]; earlier: number };
+  history: Base & { turns: { user: string; replies: string[]; tools: number; /** When it was sent (unix ms), when the session knows. */ at?: number }[]; earlier: number };
   user_message: Base & {
     text: string;
+    /** When it was sent (unix ms). */
+    at?: number;
     from: "terminal" | "remote";
     note?: string;
     shell?: boolean;
@@ -571,6 +573,10 @@ export interface DesktopPart {
     outcome?: string;
     score?: number;
     stopped?: boolean;
+    /** What it has done: its latest steps (at most 30), oldest first. */
+    steps?: { tool: string; summary: string; error?: boolean; auto?: boolean }[];
+    /** What it came to, once ended, in the result card's words. */
+    came_to?: { score?: string; files: string; checks: string; last_run: string };
   };
 }
 
@@ -593,6 +599,8 @@ export interface DesktopPicture {
   number?: number;
   place?: string;
   size?: string;
+  /** It shows the whole page (a full-page picture, or a page that fits the view). */
+  full?: boolean;
   reviewed?: boolean;
   no_proof?: string;
   /** What the model wrote of it in its review, one line each as written
@@ -644,6 +652,10 @@ export type DesktopCommand =
   /** Opens a /settings row's own picker or field (status "prompt"). */
   | { type: "desktop.setting"; id: string; name: string }
   | { type: "desktop.context"; id: string }
+  /** A background job's log (name: its item, "job4"): its last 5,000 lines. */
+  | { type: "desktop.job_log"; id: string; name: string }
+  /** The transcript and state again, as a snapshot (a window opened on a running session). */
+  | { type: "desktop.resync"; id: string }
   /** The desktop part now (as the state carries it). */
   | { type: "desktop.state"; id: string }
   /** What the session loaded: MCP servers, skills, hooks, guides, plugins, commands, agents, memory notes, code intelligence. */
@@ -714,6 +726,8 @@ export interface DesktopResults {
     waits?: { at: number; agent: string; took_ms: number; why: string }[];
   };
   "desktop.state": DesktopPart;
+  /** The log's last lines (at most 5,000), and whether it has lines before them. */
+  "desktop.job_log": { lines: string[]; earlier: boolean };
   "desktop.extensions": DesktopExtensions;
   "desktop.memory": { memory: DesktopExtensions["memory"] };
   /** The rules saved, as the settings file writes them (a file pattern is one for reading, writing and editing it). */

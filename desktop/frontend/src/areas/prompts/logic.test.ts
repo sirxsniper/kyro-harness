@@ -256,6 +256,8 @@ describe("lines", () => {
     expect(resolvedWords(p)).toEqual({ mark: "no", text: "Declined: use 3001" });
     const k = { id: "p3", kind: "field", fields: { label: "API key", mask: true, resolved: { by: "remote", text: "secret" } } } as unknown as Item;
     expect(resolvedWords(k)?.text).toBe("API key: saved");
+    const c = { id: "p4", kind: "picker", fields: { options: [{ id: "own", label: "Type your own prompt" }], resolved: { by: "remote", option_id: "own" } } } as unknown as Item;
+    expect(resolvedWords(c)?.text).toBe("Chose “Type your own prompt”");
   });
 
   it("gives the title's state word", () => {

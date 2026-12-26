@@ -193,7 +193,7 @@
           role="option"
           id={item.id + "-" + o.id}
           data-id={o.id}
-          class="row"
+          class={["row", o.description && "two"]}
           aria-selected={sel === o.id}
           aria-disabled={o.disabled || undefined}
           tabindex={sel === o.id ? 0 : -1}
@@ -311,6 +311,9 @@
     flex: none;
     content-visibility: auto;
     contain-intrinsic-size: auto 36px;
+  }
+  .row.two {
+    contain-intrinsic-size: auto 54px;
   }
   .row:hover,
   .row[aria-selected="true"] {

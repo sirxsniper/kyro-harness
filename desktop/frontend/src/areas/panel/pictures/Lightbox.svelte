@@ -79,7 +79,7 @@
           {/if}
           {#if p.path}
             <dt>File</dt>
-            <dd class="kdp-mono path">{p.path}</dd>
+            <dd class="kdp-mono path">{#each p.path.split(/(?<=[\\/])/) as part, i (i)}{part}<wbr />{/each}</dd>
           {/if}
         </dl>
         {#if p.number}
@@ -158,11 +158,14 @@
     height: auto;
     cursor: zoom-out;
   }
+  /* framed, so a white page stands off the stage in the light theme too */
   .pic img {
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;
-    border-radius: 6px;
+    border: 1px solid var(--p-line);
+    border-radius: 8px;
+    box-shadow: var(--p-shadow-pop);
   }
   .gone {
     display: flex;
@@ -224,9 +227,11 @@
     margin: 0;
     color: var(--p-text);
   }
+  /* breaks after a separator (<wbr>), never inside a folder's name; a name
+     longer than the column still breaks rather than running out */
   .path {
     font-size: 12px;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
   .review {
     display: flex;

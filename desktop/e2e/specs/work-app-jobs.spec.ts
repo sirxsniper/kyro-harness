@@ -86,9 +86,28 @@ test("jobs: output, the port it serves, copy, and stop from the work view, the p
   // The work view: the list of jobs, the server's detail with its output, address, pid and log.
   await page.keyboard.press("Control+e");
   const view = page.getByRole("region", { name: "Work" });
-  await expect(view.getByRole("listbox", { name: "Jobs" }).getByRole("option")).toHaveCount(3);
+  // the running two under JOBS, the quick one under JUST ENDED (the AgentsJobs board)
+  await expect(view.getByRole("listbox", { name: "Jobs" }).getByRole("option")).toHaveCount(2);
+  await expect(view.getByRole("listbox", { name: "Just ended" }).getByRole("option")).toHaveCount(1);
+  await expect(view.getByRole("listbox", { name: "Just ended" }).getByRole("option")).toContainText(/exit 0 · ended/);
   await expect(view.locator(".summary")).toContainText("2 running");
   await expect(view.locator(".summary")).toContainText("1 finished");
+
+  // Open in its own window (spec 8a): a second window on this session's work
+  // view, with no such button again; closing it leaves the first.
+  await view.getByRole("button", { name: "Open in its own window" }).click();
+  let own = undefined as typeof page | undefined;
+  await expect
+    .poll(() => (own = app.browser.contexts().flatMap((c) => c.pages()).find((p) => p !== page && /view=work/.test(p.url()))) !== undefined, { timeout: 20_000 })
+    .toBe(true);
+  await own!.waitForLoadState("domcontentloaded");
+  const ownView = own!.getByRole("region", { name: "Work" });
+  await expect(ownView).toBeVisible({ timeout: 20_000 });
+  await expect(ownView.getByRole("listbox", { name: "Jobs" }).getByRole("option")).toHaveCount(2);
+  await expect(ownView.getByRole("button", { name: "Open in its own window" })).toHaveCount(0);
+  await own!.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.poll(() => own!.isClosed() || !app.browser.contexts().flatMap((c) => c.pages()).includes(own!), { timeout: 15_000 }).toBe(true);
+  expect(app.proc.exitCode).toBeNull();
   await view.getByRole("option", { name: new RegExp(`${serverId.replace("job", "job ")}\\b.*node serve\\.js`) }).click();
   const detail = view.getByRole("main", { name: "Detail" });
   await expect(detail.getByRole("heading", { level: 2 })).toContainText("running");
@@ -118,7 +137,11 @@ test("jobs: output, the port it serves, copy, and stop from the work view, the p
   await expect(detail.locator(".out")).toContainText(/tick \d+/);
   const first = await detail.locator(".out").innerText();
   await expect.poll(async () => await detail.locator(".out").innerText(), { timeout: 10_000 }).not.toBe(first);
-  await expect(detail.locator(".out")).toContainText("the earlier lines are in the file above");
+  // The log, not the item's last five lines (spec 8a: its last 5,000 lines):
+  // from its first line, so no "earlier lines" note.
+  await expect(detail.locator(".out .ol").first()).toHaveText("ticker started");
+  await expect.poll(async () => await detail.locator(".out .ol").count(), { timeout: 10_000 }).toBeGreaterThan(8);
+  await expect(detail.locator(".out")).not.toContainText("the earlier lines are in the file above");
   await shot(app, "work-jobs-03-ticker-output");
 
   // The quick one ended by itself: exit 0, no Stop.

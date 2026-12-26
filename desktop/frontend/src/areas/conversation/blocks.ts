@@ -94,8 +94,31 @@ export function layout(items: Item[], elsewhere: (id: string) => boolean = () =>
       }
     }
   }
+  // A call that started a subagent or a background job, or wrote the task
+  // list, shows once: as that work's own row (live, and it opens the work
+  // view) or the Tasks block (✓ ■ □), so its tool row goes. A call that
+  // failed keeps its row.
+  const agentTitles = new Set(top.filter((i) => i.kind === "agent").map((i) => String((i.fields as { title?: string }).title ?? "")));
+  const jobIds = new Set(top.filter((i) => i.kind === "job").map((i) => i.id));
+  const hasList = top.some((i) => i.kind === "todo");
+  const spawned = (it: Item): boolean => {
+    if (it.kind !== "tool_call") return false;
+    const f = it.fields as { name?: string; status?: string; display?: string; result?: unknown };
+    if (f.status === "error" || f.status === "denied") return false;
+    if (f.name === "todo_write") return hasList && f.status === "done";
+    const said = `${f.display ?? ""} ${typeof f.result === "string" ? f.result.slice(0, 300) : ""}`;
+    if (f.name === "agent") {
+      const m = /\bagent (\d+)\b/.exec(said);
+      return !!m && agentTitles.has("agent " + m[1]);
+    }
+    const j = /\bbackground job (\d+)\b/.exec(said);
+    return !!j && jobIds.has("job" + j[1]);
+  };
   for (const it of top) {
-    if (queuedRan.has(it.id) || quietEnd(it) || asked.has(it.id)) continue;
+    if (queuedRan.has(it.id) || quietEnd(it) || asked.has(it.id) || spawned(it)) continue;
+    // a workflow call's "build → critique" again (the console's line): the
+    // Workflow row and the phase divider say it
+    if (it.kind === "workflow_phase") continue;
     // secrets kept out of a message: its own line under it says so
     if (it.kind === "notice" && (it.fields as { tag?: string }).tag === "secrets") continue;
     const refusal = (it.fields as { refusal?: string }).refusal;

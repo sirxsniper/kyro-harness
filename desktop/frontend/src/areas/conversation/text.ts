@@ -118,6 +118,13 @@ export function withoutAttached(text: string, names: string[]): string {
   return out.replace(/[ \t]+$/gm, "").replace(/^\s+|\s+$/g, "");
 }
 
+/** A guidance line's words (spec 7): "guidance · the same command failed twice". */
+export function guideText(label: string | undefined): string {
+  const what = (label ?? "").trim();
+  if (!what) return "guidance";
+  return /^guidance\b/i.test(what) ? what : "guidance · " + what;
+}
+
 /** The model's reasoning sent inside its reply as a leading <think> block:
  * the thought, whether it is closed, and the reply after it. */
 export function splitThink(text: string): { think?: string; closed: boolean; reply: string } {

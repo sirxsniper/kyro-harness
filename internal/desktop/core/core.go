@@ -230,6 +230,15 @@ func handle(line []byte, l *tui.DesktopLink, w *writer, shown *atomic.Bool) {
 			return
 		}
 		local(&c, in.Files)
+		if c.Type == "desktop.resync" {
+			// Another window opened on this session: the transcript and the
+			// state again, as a snapshot (every window takes it).
+			l.View().Resync()
+			if ev, err := ackEvent(remote.Ack{CommandID: c.ID, Status: remote.Accepted}); err == nil {
+				w.frame(wire.Out{T: wire.Events, Events: []json.RawMessage{ev}})
+			}
+			return
+		}
 		if c.Type == "complete" {
 			ack := l.Complete(c)
 			if ev, err := ackEvent(ack); err == nil {

@@ -109,8 +109,9 @@ export async function copyText(text: string, what: string, toasts: Toasts): Prom
   try {
     const b = await getBackend();
     await b.clipboardWrite(text);
+    // "Copied the report (12 lines)"; one line (a path) needs no count.
     const lines = text.split("\n").length;
-    toasts.show({ title: `Copied ${what} (${lines} ${lines === 1 ? "line" : "lines"})`, level: "ok" });
+    toasts.show({ title: lines > 1 ? `Copied ${what} (${lines} lines)` : `Copied ${what}`, level: "ok" });
   } catch (e) {
     toasts.show({ title: "Could not copy", body: String(e), level: "error" });
   }

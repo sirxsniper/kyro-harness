@@ -86,7 +86,8 @@ export interface WindowInfo {
   working?: import("./sessions").SessionInfo[];
 }
 
-export type WindowAction = "minimise" | "maximise" | "restore" | "toggle" | "close" | "hide" | "fullscreen" | "new" | "devtools";
+/** work:<session>: another window showing that session's work view ("Open in its own window"). */
+export type WindowAction = "minimise" | "maximise" | "restore" | "toggle" | "close" | "hide" | "fullscreen" | "new" | `work:${string}` | "devtools";
 
 export interface QuitResult {
   quitting: boolean;

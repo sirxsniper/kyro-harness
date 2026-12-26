@@ -59,6 +59,33 @@ func TestViewStartsWithSnapshotThenChanges(t *testing.T) {
 	}
 }
 
+// A view asked to resync gets the whole transcript and state again, once.
+func TestViewResync(t *testing.T) {
+	m := NewMirror()
+	m.Add("u", "user_message", "", Fields{"text": "hi"})
+	m.SetState("status", map[string]any{"state": "idle"})
+	v := m.Watch()
+	defer v.Close()
+	v.Take()
+	m.Add("a", "assistant_message", "", Fields{"text": "hello", "done": true})
+	v.Resync()
+	select {
+	case <-v.Notify():
+	default:
+		t.Fatal("a resync is not signalled")
+	}
+	got := v.Take()
+	if types := evTypes(got); len(types) != 1 || types[0] != "snapshot" || got[0]["reason"] != "resync" {
+		t.Fatalf("after Resync: %v", got)
+	}
+	if items := got[0]["items"].([]any); len(items) != 2 {
+		t.Fatalf("resync items = %d, want 2", len(items))
+	}
+	if again := v.Take(); len(again) != 0 {
+		t.Fatalf("a second take = %v, want nothing", again)
+	}
+}
+
 func TestViewAndLinkQueuesAreSeparate(t *testing.T) {
 	m := NewMirror()
 	link := m.attach() // the console link's queue

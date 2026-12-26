@@ -12,6 +12,8 @@
   --surface-2: #13203a;
   --surface-3: #1a2a4a;
   --surface-3-hover: #213458;
+  /* the secondary button's fill (4, Buttons): surface-3 here, white in the light theme */
+  --button-2: var(--surface-3);
   --user: #152645;
   --user-line: #22355c;
   --selection: #16274a;
@@ -131,6 +133,7 @@
     --surface-2: #ffffff;
     --surface-3: #e9eef8;
     --surface-3-hover: #e9eef8;
+    --button-2: #ffffff;
     --user: #eef3ff;
     --user-line: #c9d3e6;
     --selection: #e3e8f2;
@@ -209,6 +212,7 @@
   --surface-2: #ffffff;
   --surface-3: #e9eef8;
   --surface-3-hover: #e9eef8;
+  --button-2: #ffffff;
   --user: #eef3ff;
   --user-line: #c9d3e6;
   --selection: #e3e8f2;

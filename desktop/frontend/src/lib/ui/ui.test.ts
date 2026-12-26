@@ -17,6 +17,11 @@ describe("context", () => {
     expect(contextFigures(38000, 256000, 230000).leftText).toBe("192k left until compaction");
     expect(contextFigures(240000, 256000, 230000).leftText).toBe("compacts at its next step");
     expect(tokens(1_000_000)).toBe("1M");
+    // the composer's figures: a tenth below 10k (6.9k, never 7k beside 6.9k)
+    expect(tokens(6_900)).toBe("6.9k");
+    expect(tokens(9_960)).toBe("10k");
+    expect(tokens(38_400)).toBe("38k");
+    expect(tokens(950)).toBe("950");
   });
 
   it("writes token figures one way everywhere: counts to a tenth below 10k, windows as the engine does", () => {

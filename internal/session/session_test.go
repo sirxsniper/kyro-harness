@@ -3,6 +3,7 @@ package session
 import (
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/sirxsniper/kyro-harness/internal/provider"
@@ -55,6 +56,94 @@ func TestCompactedSessionStaysInTheList(t *testing.T) {
 	msgs, _ := Load(list[0].Path)
 	if len(msgs) != 3 {
 		t.Fatalf("Load gives %d messages, want the 3 the compaction kept", len(msgs))
+	}
+}
+
+// A rewind takes its messages out of the count, a compaction does not:
+// the list says the turns the conversation has, as its timeline shows them.
+func TestRewoundTurnsLeaveTheCount(t *testing.T) {
+	dir := t.TempDir()
+	l, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"first", "second", "third"} {
+		l.Message(provider.Message{Role: "user", Content: s})
+		l.Message(provider.Message{Role: "assistant", Content: "Done: " + s})
+	}
+	// a compaction folds the first two into its summary
+	summary := provider.Message{Role: "user", Content: "[Summary of the earlier conversation]\nfirst and second done"}
+	l.Reset([]provider.Message{summary, {Role: "user", Content: "third"}, {Role: "assistant", Content: "Done: third"}})
+	l.Message(provider.Message{Role: "user", Content: "fourth"})
+	l.Message(provider.Message{Role: "assistant", Content: "Done: fourth"})
+	l.Close()
+	if info, _ := Read(l.Path); info.Turns != 4 {
+		t.Fatalf("Turns = %d after a compaction, want 4", info.Turns)
+	}
+	// /rewind to before "fourth": the conversation keeps the summary and "third"
+	l2, err := Append(l.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l2.Reset([]provider.Message{summary, {Role: "user", Content: "third"}, {Role: "assistant", Content: "Done: third"}})
+	l2.Close()
+	if info, _ := Read(l.Path); info.Turns != 3 || info.Title != "first" {
+		t.Fatalf("after the rewind: Turns = %d, Title %q; want 3, first", info.Turns, info.Title)
+	}
+}
+
+// The list says how many files a session's edit and write calls changed.
+func TestReadCountsTheFilesChanged(t *testing.T) {
+	dir := t.TempDir()
+	l, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(name, args string) provider.ToolCall {
+		return provider.ToolCall{ID: name, Type: "function", Function: provider.FuncCall{Name: name, Arguments: args}}
+	}
+	l.Message(provider.Message{Role: "user", Content: "fix it"})
+	l.Message(provider.Message{Role: "assistant", ToolCalls: []provider.ToolCall{
+		call("edit", `{"file_path":"web/a.css","old_string":"x","new_string":"y"}`),
+		call("write_file", `{"file_path":"web/b.js","content":"z"}`),
+		call("edit", `{"file_path":"web/a.css","old_string":"y","new_string":"w"}`),
+		call("read_file", `{"file_path":"README.md"}`),
+	}})
+	l.Close()
+	if info, _ := Read(l.Path); info.Files != 2 {
+		t.Fatalf("Files = %d, want the 2 changed (a read is no change)", info.Files)
+	}
+}
+
+// When each typed message was sent is the first time the log wrote it: a
+// compaction writing it again later does not move it.
+func TestSentTimesKeepTheFirstWrite(t *testing.T) {
+	dir := t.TempDir()
+	l, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now()
+	l.Message(provider.Message{Role: "user", Content: "Fix the failing test"})
+	l.Message(provider.Message{Role: "assistant", Content: "Fixed."})
+	time.Sleep(20 * time.Millisecond)
+	l.Message(provider.Message{Role: "user", Content: "Thanks"})
+	sentThanks := time.Now()
+	time.Sleep(20 * time.Millisecond)
+	l.Reset([]provider.Message{
+		{Role: "user", Content: "[Summary of the earlier conversation]\nGoal: fix the test"},
+		{Role: "user", Content: "Thanks"},
+	})
+	l.Close()
+	got := SentTimes(l.Path)
+	if len(got) != 2 {
+		t.Fatalf("SentTimes = %v, want the 2 typed messages", got)
+	}
+	if fix := got["Fix the failing test"]; fix.Before(before.Add(-time.Second)) || fix.After(got["Thanks"]) {
+		t.Fatalf("first message sent at %v, second at %v", fix, got["Thanks"])
+	}
+	if th := got["Thanks"]; th.After(sentThanks) {
+		t.Fatalf("Thanks sent at %v: the compaction's copy (after %v) was taken", th, sentThanks)
 	}
 }
 

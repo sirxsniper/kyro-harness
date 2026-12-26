@@ -3,6 +3,7 @@ package tool
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // A saved conversation's exchanges, for the sessions view: what the user
@@ -19,6 +20,12 @@ func TestTurns(t *testing.T) {
 	turns := got.([]Turn)
 	if len(turns) != 2 || turns[0].User != "fix the login page" || turns[1].Index != 1 {
 		t.Fatalf("turns %+v", turns)
+	}
+	// Each says when it was sent, as the log wrote it.
+	for _, tr := range turns {
+		if at := time.UnixMilli(tr.At); tr.At == 0 || time.Since(at) > time.Minute || time.Since(at) < 0 {
+			t.Fatalf("sent at %d (%v)", tr.At, at)
+		}
 	}
 	if r := strings.Join(turns[0].Replies, "|"); r != "The form posts now." {
 		t.Fatalf("replies %q", r)

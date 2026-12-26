@@ -177,6 +177,10 @@ test("changes: every scope, letters and counts, word highlights, previous and ne
   await expect.poll(() => readFileSync(join(project, "notes.md"), "utf8")).toBe(notes0);
   expect(existsSync(join(project, "old.txt"))).toBe(true);
   expect(readFileSync(join(project, "app.js"), "utf8")).toContain("hello there"); // the first turn stays
+  // the turn now undone: the head offers Redo this turn in Undo's place
+  await expect(view.locator(".turnline")).toContainText("undone");
+  await expect(view.getByRole("button", { name: "Redo this turn" })).toBeEnabled();
+  await expect(view.getByRole("button", { name: "Undo this turn" })).toHaveCount(0);
   await shot(app, "work-changes-06-undone");
   await page.getByRole("button", { name: "Redo" }).last().click();
   await expect.poll(() => readFileSync(join(project, "notes.md"), "utf8")).toContain("longer now");

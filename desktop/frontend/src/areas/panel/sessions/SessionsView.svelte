@@ -12,6 +12,7 @@
   import { baseName, clockTime, dayGroup, dayTime, firstLine, plural } from "../lib/format";
   import { getBackend, navigate, Toasts } from "../lib/host.svelte";
   import { useHidden } from "../lib/live.svelte";
+  import { needsYou } from "../../shell/session";
   import type { Backend, Conversation, ConversationTurn, Item, Project } from "../../../lib/contract";
   import type { Session, Sessions } from "../../../lib/session/store.svelte";
 
@@ -138,6 +139,8 @@
   // The open conversation's messages: what the session's transcript holds.
   interface Msg {
     text: string;
+    /** When it was sent (unix ms), when the log or the session says. */
+    at?: number;
     turn?: number;
     earlier?: boolean;
     reply?: string;
@@ -170,23 +173,28 @@
     })();
   });
 
+  // Oldest first, as the board has it ("Your messages · 6 · oldest first").
   const messages = $derived.by(() => {
     if (!live) {
-      return (turns ?? [])
-        .map((t) => ({ text: t.user, turn: t.index >= 0 ? t.index + 1 : undefined, earlier: t.index < 0, reply: t.replies[t.replies.length - 1], tools: t.tools, summary: t.summary }) as Msg)
-        .reverse();
+      return (turns ?? []).map(
+        (t) => ({ text: t.user, turn: t.index >= 0 ? t.index + 1 : undefined, earlier: t.index < 0, reply: t.replies[t.replies.length - 1], tools: t.tools, summary: t.summary, at: t.at }) as Msg,
+      );
     }
     const out: Msg[] = [];
     for (const it of live.t.items) {
       if (it.kind === "history") {
-        for (const t of (it as Item<"history">).fields.turns ?? []) out.push({ text: t.user, earlier: true });
+        for (const t of (it as Item<"history">).fields.turns ?? []) out.push({ text: t.user, earlier: true, at: t.at });
       } else if (it.kind === "user_message") {
         const f = (it as Item<"user_message">).fields;
-        if (!f.shell && !f.private) out.push({ text: f.text, turn: f.turn });
+        if (!f.shell && !f.private) out.push({ text: f.text, turn: f.turn, at: f.at });
       }
     }
-    return out.reverse();
+    return out;
   });
+  // The messages it holds now (a rewind took some away): the count the head
+  // says once the timeline is read, so the two agree.
+  const sent = $derived(messages.filter((m) => m.text && !m.summary).length);
+  const timelineRead = $derived(!!live || turns !== undefined);
 
   /** An open session's turns as its rows count them: your messages, the earlier ones in brief too. */
   function userTurns(x: Session): number {
@@ -201,10 +209,6 @@
     return n;
   }
 
-  // The rows are your messages: each is numbered by its place among them
-  // (the engine's turn numbers count its own automatic turns too, so the
-  // list read 5, 3, 2, 1 under a session of 4 turns), and the count is theirs.
-  const turnLabel = (i: number) => (messages[i].earlier ? "earlier" : "turn " + (messages.length - i));
 
   const words = $derived(
     query
@@ -255,6 +259,9 @@
   }
 
   async function saveRename(r: Row) {
+    // Enter saves, and the field it unmounts then blurs: only the first
+    // call names it (and Esc, which ends the rename first, saves nothing).
+    if (renaming !== r.path) return;
     const title = newName.trim();
     renaming = undefined;
     if (!title || title === r.title) return;
@@ -407,7 +414,7 @@
   <div class="body">
     <nav class="list kdp-scroll" aria-label="Saved sessions" bind:this={listEl}>
       <p class="count" aria-live="polite">
-        {#if loading && !rows.length}Reading the sessions…{:else if query.trim()}{plural(rows.length, "session")}{scope === "project" && folder ? " in " + baseName(folder) : ""} match “{query.trim()}”{:else}{plural(rows.length, "session")}{scope === "project" && folder ? " in " + baseName(folder) : ""}{/if}
+        {#if loading && !rows.length}Reading the sessions…{:else if query.trim()}{plural(rows.length, "session")}{scope === "project" && folder ? " in " + baseName(folder) : ""} {rows.length === 1 ? "matches" : "match"} “{query.trim()}”{:else}{plural(rows.length, "session")}{scope === "project" && folder ? " in " + baseName(folder) : ""}{/if}
       </p>
       {#each groups as g (g.day)}
         <h2 class="kdp-caps day">{g.day}</h2>
@@ -444,9 +451,9 @@
                   {#if sel}<span class="kdp-pill" aria-hidden="true"></span>{/if}
                   <span class="rt">
                     <span class="rtitle">{#each marked(r.title) as m, i (i)}{#if m.hl}<mark>{m.t}</mark>{:else}{m.t}{/if}{/each}</span>
-                    {#if rs?.status?.state === "working"}<Icon name="spinner" size={12} spin label="working" />{:else if rs?.prompt}<span class="needs" role="img" aria-label="needs you"></span>{:else if rs || r.session}<span class="open">open</span>{/if}
+                    {#if rs?.status?.state === "working"}<Icon name="spinner" size={12} spin label="working" />{:else if needsYou(rs)}<span class="needs" role="img" aria-label="needs you"></span>{:else if rs || r.session}<span class="open">open</span>{/if}
                   </span>
-                  <span class="rmeta kdp-num">{clockTime(r.updated || r.started)} · {plural(rs ? userTurns(rs) : r.turns, "turn")}{r.fork ? " · fork" : ""}{scope === "all" ? " · " + r.project : ""}</span>
+                  <span class="rmeta kdp-num">{clockTime(r.updated || r.started)} · {plural(sel && timelineRead ? sent : rs ? userTurns(rs) : r.turns, "turn")}{r.files ? " · " + plural(r.files, "file") : ""}{r.fork ? " · fork" : ""}{scope === "all" ? " · " + r.project : ""}</span>
                   {#if r.match}<span class="rmatch">{#each marked(firstLine(r.match, 120)) as m, i (i)}{#if m.hl}<mark>{m.t}</mark>{:else}{m.t}{/if}{/each}</span>{/if}
                 </button>
                 <span class="acts">
@@ -476,7 +483,7 @@
         <div class="dhead">
           <h2 class="dtitle">{current.title}</h2>
           <p class="dmeta kdp-num">
-            Started {dayTime(current.started)} · {plural(messages.length || current.turns, "turn")}{current.fork ? " · a fork" : ""}{scope === "all" ? " · " + current.project : ""}{live ? " · open now" : ""}
+            Started {dayTime(current.started)} · {plural(timelineRead ? sent : current.turns, "turn")}{current.files ? " · " + plural(current.files, "file") : ""}{current.fork ? " · a fork" : ""}{scope === "all" ? " · " + current.project : ""}{live ? " · open now" : ""}
           </p>
           <div class="dacts">
             <button type="button" class="kdp-btn primary" onclick={() => open()}><Icon name="external" size={14} />Open</button>
@@ -497,11 +504,14 @@
         </div>
 
         {#if messages.length}
-          <h3 class="kdp-caps tlhead">Your messages · {messages.length} · newest first</h3>
-          <ol class="timeline" aria-label="Its messages, newest first">
+          <div class="mhead">
+            <h3 class="kdp-caps" id="kdp-sv-msgs">Your messages</h3>
+            <span class="kdp-meta">{sent} · oldest first</span>
+          </div>
+          <ol class="timeline" aria-labelledby="kdp-sv-msgs">
             {#each messages as m, i (i)}
               <li class={[m.summary && "after-summary"]}>
-                <span class="when kdp-num">{turnLabel(i)}</span>
+                <span class="when kdp-num" title={m.at ? dayTime(m.at) : undefined}>{m.at ? clockTime(m.at) : m.earlier ? "earlier" : m.turn ? "turn " + m.turn : ""}</span>
                 <span class="mbody">
                   <span class="mtext">{m.text}</span>
                   {#if m.reply}<span class="mreply">{firstLine(m.reply, 160)}</span>{/if}
@@ -742,9 +752,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* The find bar's highlight (an amber wash), which reads on the selected
+     row's fill in both themes; the info fill was the selection's colour in
+     the light theme. */
   mark {
-    background: var(--p-info-bg);
+    background: color-mix(in srgb, var(--warn, #f5b547) 45%, transparent);
     color: var(--p-text);
+    font-weight: 600;
     border-radius: 2px;
   }
   .acts {
@@ -865,8 +879,12 @@
     color: var(--p-text-3);
     font-size: 12px;
   }
-  .tlhead {
-    margin: 0 0 8px;
+  .mhead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    margin-bottom: -8px;
   }
   .timeline {
     list-style: none;
@@ -874,15 +892,16 @@
     padding: 0;
     border: 1px solid var(--p-line-soft);
     border-radius: 10px;
-    background: var(--p-s1);
+    background: var(--p-s2);
+    overflow: hidden;
     max-width: 920px;
   }
   .timeline li {
     display: grid;
-    grid-template-columns: 64px minmax(0, 1fr) auto;
-    gap: 12px;
-    align-items: center;
-    padding: 12px 16px;
+    grid-template-columns: 48px minmax(0, 1fr) auto;
+    gap: 14px;
+    align-items: start;
+    padding: 12px 12px 12px 16px;
     content-visibility: auto;
     contain-intrinsic-size: auto 64px;
   }
@@ -890,8 +909,10 @@
     border-top: 1px solid var(--p-line-soft);
   }
   .when {
-    font: 400 12px/16px var(--p-ui);
+    font: 400 12px/20px var(--p-mono);
     color: var(--p-text-3);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
   .mbody {
     display: flex;

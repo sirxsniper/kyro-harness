@@ -9,7 +9,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, type App } from "../lib/fixtures.ts";
 import type { Script } from "../lib/fake.ts";
-import { catchCalls, idle, shot, waitCaught } from "./work-lib.ts";
+import { catchCalls, idle, rightTab, shot, waitCaught } from "./work-lib.ts";
 
 const verdict = JSON.stringify({
   checklist: [{ requirement: "hello.txt says hi", result: "met", evidence: "hello.txt holds hi" }],
@@ -74,6 +74,11 @@ test("bench: the picker, your own prompt, a run beside the conversation, the jud
   await app.sendMessage("are you free?");
   await app.waitForText("Yes: the bench runs beside us.");
   await app.waitForText("The work view (Ctrl E) shows it");
+  // The right panel's Work tab lists it under RUNNING, and the header's Work counts it.
+  const panel = await rightTab(app, "Work");
+  await expect(panel.getByRole("heading", { name: "Running" })).toBeVisible();
+  await expect(panel.locator(".card").filter({ hasText: "write hello.txt saying hi" })).toBeVisible();
+  await expect(panel).not.toContainText("Nothing is running");
   await shot(app, "work-bench-02-running");
 
   // While it runs: the status bar's bench chip opens the work view on it.
@@ -111,7 +116,12 @@ test("bench: the picker, your own prompt, a run beside the conversation, the jud
   expect(existsSync(join(app.home.project, "hello.txt"))).toBe(false);
   // The work view after it: how it ended, its score; C copies its folder.
   await expect(detail.getByRole("heading", { level: 2 })).toContainText("score 100");
-  await expect(detail).toContainText("How it ended");
+  // Spec 8a: WHAT IT HAS DONE (its steps) and WHAT IT CAME TO (Score, Files, Checks, Last run).
+  await expect(detail.locator("section").filter({ hasText: "What it has done" })).toContainText("hello.txt");
+  const came = detail.locator("section").filter({ hasText: "What it came to" });
+  await expect(came).toContainText(/Score\s*100/);
+  await expect(came).toContainText(/Files\s*1 made: hello\.txt/);
+  await expect(came).toContainText("Last run");
   await expect(detail.getByRole("button", { name: /^Stop/ })).toHaveCount(0);
   await expect(page.locator("footer").getByRole("button", { name: "bench" })).toHaveCount(0);
   await catchCalls(app, ["ClipboardWrite"]);
@@ -121,7 +131,19 @@ test("bench: the picker, your own prompt, a run beside the conversation, the jud
   await shot(app, "work-bench-04-work-view-ended");
   await page.keyboard.press("Escape");
   await expect(view).toBeHidden();
+  // The result card as spec 7 draws it: the test and how it ended, the rows,
+  // the folder in full with Copy; the last run is rated with /bench rate.
+  const benchCard = page.locator("[data-kind=bench_result]").last();
+  await expect(benchCard).toContainText("✓ Finished");
+  await expect(benchCard.locator("dt")).toContainText(["Score", "Time", "Model", "Folder", "Last run"]);
+  await expect(benchCard.locator(".folder .path")).toHaveText(/hello-txt-saying-hi$/);
+  await expect(page.locator("[data-kind=command_output] pre").filter({ hasText: "BENCH" })).toHaveCount(0);
   await shot(app, "work-bench-05-result-card");
+  await benchCard.getByRole("radio", { name: "7" }).click();
+  await benchCard.getByRole("textbox", { name: "A note on your score" }).fill("clean and quick");
+  await benchCard.getByRole("button", { name: "Rate", exact: true }).click();
+  await app.waitForText(/Rated write hello\.txt saying hi: /);
+  await expect(benchCard).toContainText("Rated 7 of 10: clean and quick");
 
   // A run stopped from the work view: S asks, Stop it stops it.
   await app.sendMessage("/bench count to a billion");

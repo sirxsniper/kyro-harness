@@ -24,6 +24,8 @@ export interface Conversation {
   started: number;
   updated: number;
   turns: number;
+  /** The files its edit and write calls changed. */
+  files?: number;
   fork: boolean;
   /** The session it is open in. */
   session?: string;
@@ -89,6 +91,8 @@ export interface ConversationTurn {
   index: number;
   /** What the user wrote (at most 4,000 bytes). */
   user: string;
+  /** When the user sent it (unix ms), as the conversation's log says. */
+  at?: number;
   /** Kyro's answers, without its thinking (at most 6, each at most 1,200 bytes). */
   replies: string[];
   tools: number;

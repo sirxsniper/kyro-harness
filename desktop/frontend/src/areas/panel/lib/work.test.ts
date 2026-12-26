@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item } from "../../../lib/contract";
-import { jobAddress, jobState, phaseAgents, readWork, workflowPosition } from "./work";
+import { agentTask, jobAddress, jobState, phaseAgents, readWork, taskHead, workflowPosition } from "./work";
 
 const t0 = 1_766_700_000_000;
 const items = [
@@ -65,5 +65,14 @@ describe("readWork", () => {
     expect(jobState(w.jobs[0])).toBe("running");
     expect(jobState(w.jobs[1])).toBe("failed");
     expect(jobAddress(w.jobs[0])).toBe("localhost:8123");
+  });
+
+  it("leaves out of an agent's task the lines Kyro adds for the agent", () => {
+    const task = "Critique: compare greet.txt with the plan. Say what is missing.\n\n[Kyro] The workflow this step belongs to is in .kyro/plans/x.md.";
+    expect(agentTask(task)).toBe("Critique: compare greet.txt with the plan. Say what is missing.");
+    expect(taskHead(task)).toBe("Critique: compare greet.txt with the plan.");
+    expect(taskHead("Fix step: capitalise greet.txt. [Kyro] The workflow this step belong…")).toBe("Fix step: capitalise greet.txt.");
+    const w = readWork([{ id: "run9", kind: "agent", fields: { role: "critic", title: "agent 9", task, state: "running", view: "work", started_at: t0 } } as unknown as Item]);
+    expect(w.agents[0].task).not.toContain("[Kyro]");
   });
 });

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -100,6 +101,9 @@ func (m *model) deskPics() []any {
 		if k, ok := byN[p.N]; ok && p.N > 0 {
 			row["number"], row["place"], row["size"] = k.N, k.Place, fmt.Sprintf("%d×%d", k.W, k.H)
 			row["reviewed"] = k.Reviewed
+			if k.Full {
+				row["full"] = true // the whole page: its caption says "full page"
+			}
 			if k.NoProof != "" {
 				row["no_proof"] = k.NoProof
 			}
@@ -187,6 +191,9 @@ func (m *model) deskPart() map[string]any {
 	return p
 }
 
+// deskBenchSteps is how many of the bench's latest steps the work view lists.
+const deskBenchSteps = 30
+
 // deskBench is the bench running now, or the last one, for the work view
 // (nil when none ran): its test, its folder, what it does now, and how it
 // ended with its score.
@@ -196,6 +203,19 @@ func (m *model) deskBench() map[string]any {
 		return nil
 	}
 	b := map[string]any{"name": s.Test.Name, "category": s.Test.Category, "prompt": s.Test.Prompt, "folder": s.Dir, "started_at": s.Started.UnixMilli(), "tool_calls": s.ToolCalls}
+	// What it has done: its latest steps, as the terminal's bench view lists them.
+	steps := []any{}
+	for _, st := range m.bn.live.Last(deskBenchSteps) {
+		row := map[string]any{"tool": label(st.Tool), "summary": st.Summary}
+		if st.IsError {
+			row["error"] = true
+		}
+		if st.Auto {
+			row["auto"] = true
+		}
+		steps = append(steps, row)
+	}
+	b["steps"] = steps
 	if s.Running() {
 		b["doing"] = benchDoing(s)
 		return b
@@ -209,6 +229,17 @@ func (m *model) deskBench() map[string]any {
 		if r.Outcome == bench.Stopped {
 			b["stopped"] = true
 		}
+		// What it came to, in the result card's words.
+		came := map[string]any{"files": filesWords(r), "checks": checksWords(r), "last_run": lastRunWords(r)}
+		if r.Judge != nil {
+			switch {
+			case r.Score != nil:
+				came["score"] = bench.ScoreWords(r)
+			case r.Judge.Error != "":
+				came["score"] = "not judged: " + r.Judge.Error
+			}
+		}
+		b["came_to"] = came
 	}
 	return b
 }
@@ -299,6 +330,8 @@ func (m *model) deskCommand(c rcCmdMsg, res *rcResult) tea.Cmd {
 	case "desktop.context":
 		res.result = m.deskContext()
 		return nil
+	case "desktop.job_log":
+		return m.deskJobLog(c, res)
 	case "desktop.extensions":
 		res.result = m.deskExtensions()
 		return nil
@@ -415,6 +448,43 @@ func (m *model) deskContext() map[string]any {
 		out["waits"] = waits
 	}
 	return out
+}
+
+// Kyro Desktop's work view shows a job's log: its last deskLogLines lines,
+// read from the log's last deskLogBytes.
+const (
+	deskLogLines = 5000
+	deskLogBytes = 2 << 20
+)
+
+// deskJobLog reads a background job's log (name: its item, "job4") in the
+// background: its last lines and whether the file has more before them.
+func (m *model) deskJobLog(c rcCmdMsg, res *rcResult) tea.Cmd {
+	id, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(c.Name), "job"))
+	if err != nil {
+		return res.refuse("Name the job: job1, job2 …")
+	}
+	log := ""
+	for _, it := range m.a.Background() {
+		if it.ID == id && it.Kind == tools.KindShell {
+			log = it.Log
+		}
+	}
+	if log == "" {
+		return res.refuse(fmt.Sprintf("Job %d has no log in this session.", id))
+	}
+	res.deferred = true
+	return func() tea.Msg {
+		lines, earlier := tools.LogLines(log, deskLogLines, deskLogBytes)
+		return funcMsg(func(m *model) tea.Cmd {
+			if lines == nil {
+				lines = []string{}
+			}
+			res.result = map[string]any{"lines": lines, "earlier": earlier}
+			m.rcAck(res, "")
+			return nil
+		})
+	}
 }
 
 // deskChanges reads what changed (/diff's scopes) in the background and

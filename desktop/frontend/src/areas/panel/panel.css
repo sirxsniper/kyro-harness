@@ -54,6 +54,9 @@
   --p-ui: var(--font, Inter, "Segoe UI Variable Text", "Segoe UI", Cantarell, "Noto Sans", system-ui, sans-serif);
   --p-mono: var(--mono, "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace);
   --p-display: var(--display, "Space Grotesk", Inter, "Segoe UI Variable Display", Cantarell, sans-serif);
+  /* the secondary button's fill (4, Buttons): surface-3 in the dark theme,
+     white in the light one, where surface-3 is its hover */
+  --p-btn: var(--button-2, #1a2a4a);
   font-family: var(--p-ui);
   color: var(--p-text);
   -webkit-font-smoothing: antialiased;
@@ -86,11 +89,14 @@
   background: var(--p-sel);
 }
 
-/* Thin scrollbars (design spec 2c): base.css's ::-webkit-scrollbar rules,
-   the thumb shown on hover (no scrollbar-color: it brings the system's own
-   scrollbar back, with its arrows). */
+/* Thin overlay scrollbars (design spec 2c): base.css draws them for every
+   scroller (::-webkit-scrollbar, no step buttons); the thumb also shows
+   while the keys are inside. */
 .kdp .kdp-scroll {
   overflow: auto;
+}
+.kdp .kdp-scroll:focus-within::-webkit-scrollbar-thumb {
+  background: var(--p-line);
 }
 
 .kdp .kdp-sr {
@@ -142,7 +148,7 @@
   padding: 0 12px;
   border-radius: 8px;
   border: 1px solid var(--p-line);
-  background: var(--p-s3);
+  background: var(--p-btn);
   color: var(--p-text);
   font: 500 13px/1 var(--p-ui);
   display: inline-flex;
@@ -345,6 +351,12 @@
 }
 .kdp .kdp-tab:hover {
   color: var(--p-text);
+}
+/* inside the tab: the tab row scrolls sideways, which cut an outer ring
+   to two bars at the tab's ends */
+.kdp .kdp-tab:focus-visible {
+  outline-offset: -2px;
+  border-radius: 6px;
 }
 
 /* ---- card */

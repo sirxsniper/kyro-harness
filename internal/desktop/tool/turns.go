@@ -15,8 +15,10 @@ import (
 type Turn struct {
 	// Index is its place among the conversation's messages from the user,
 	// 0 the first: the order /rewind lists them in.
-	Index   int      `json:"index"`
-	User    string   `json:"user"`
+	Index int    `json:"index"`
+	User  string `json:"user"`
+	// At is when the user sent it (unix ms; 0 when the log does not say).
+	At      int64    `json:"at,omitempty"`
 	Replies []string `json:"replies"`
 	Tools   int      `json:"tools"`
 	// Summary: the turns before it were compacted into a summary.
@@ -38,13 +40,18 @@ func Turns(p string) ([]Turn, error) {
 	if err != nil {
 		return nil, err
 	}
+	sent := session.SentTimes(p)
 	out := []Turn{}
 	n := 0
 	for _, m := range msgs {
 		switch m.Role {
 		case "user":
 			if s, ok := session.TypedText(m.Content); ok {
-				out = append(out, Turn{Index: n, User: cut(session.StripNotes(s), userMax), Replies: []string{}})
+				t := Turn{Index: n, User: cut(session.StripNotes(s), userMax), Replies: []string{}}
+				if at := sent[s]; !at.IsZero() {
+					t.At = at.UnixMilli()
+				}
+				out = append(out, t)
 				n++
 			} else if s := session.FlatText(m.Content); strings.HasPrefix(s, "[Summary of the earlier conversation]") {
 				out = append(out, Turn{Index: -1, Replies: []string{}, Summary: true})

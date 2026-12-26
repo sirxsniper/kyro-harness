@@ -17,7 +17,10 @@
   const branch = $derived(desk?.git?.branch || st?.branch || "");
   const folder = $derived(session.info.folder || st?.folder || "");
   const changed = $derived(desk?.changed?.length ?? 0);
-  const running = $derived(session.t.items.filter((i) => (i.kind === "agent" || i.kind === "job") && (i.fields as { state?: string }).state === "running").length);
+  // agents and jobs at work, and a bench running beside the conversation
+  const running = $derived(
+    session.t.items.filter((i) => (i.kind === "agent" || i.kind === "job") && (i.fields as { state?: string }).state === "running").length + (desk?.bench && !desk.bench.ended_at ? 1 : 0),
+  );
   const ended = $derived(session.info.state === "ended");
   const remote = $derived(desk?.remote && desk.remote.state !== "ended" ? desk.remote : undefined);
   let undone = $state(false);

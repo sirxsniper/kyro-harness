@@ -657,7 +657,8 @@ func (m *model) rcTurnEnd(e agent.Event) {
 // rcUser mirrors a message the user sent: from the terminal, or from a
 // page (from), with its note.
 func (m *model) rcUser(text, note string, shell, private bool) {
-	f := remote.Fields{"text": text, "from": "terminal"}
+	// at: when it was sent (Kyro Desktop's sessions view shows the time).
+	f := remote.Fields{"text": text, "from": "terminal", "at": time.Now().UnixMilli()}
 	if note != "" {
 		f["note"] = note
 	}

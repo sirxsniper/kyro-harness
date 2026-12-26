@@ -53,15 +53,19 @@ test("sessions: the timeline, undo and redo, export, rename and search", async (
   await turn(app, id, "second: write beta");
   expect(existsSync(join(project, "beta.txt"))).toBe(true);
 
-  // The live conversation, its two messages newest first, open now.
+  // The live conversation, its two messages oldest first (the Sessions
+  // board: "Your messages · 2 · oldest first"), each with when it was sent.
   const view = await sessionsView(app);
   await expect(view.locator(".count")).toHaveText("1 session in project");
   const detail = view.getByRole("main", { name: "The session" });
   await expect(detail.locator(".dmeta")).toContainText("2 turns");
   await expect(detail.locator(".dmeta")).toContainText("open now");
-  const timeline = detail.getByRole("list", { name: "Its messages, newest first" });
-  await expect(timeline.locator("li .mtext")).toHaveText(["second: write beta", "first: write alpha"]);
-  await expect(timeline.locator("li .when")).toHaveText(["turn 2", "turn 1"]);
+  await expect(detail.locator(".mhead")).toHaveText(/Your messages\s*2 · oldest first/);
+  // the row says the files it changed too (spec 8e: "… · 6 turns · 3 files")
+  await expect(view.getByRole("option").first().locator(".rmeta")).toContainText("2 turns · 2 files");
+  const timeline = detail.getByRole("list", { name: "Your messages" });
+  await expect(timeline.locator("li .mtext")).toHaveText(["first: write alpha", "second: write beta"]);
+  await expect(timeline.locator("li .when")).toHaveText([/^\d\d:\d\d$/, /^\d\d:\d\d$/]);
   await shot(app, "work-sessions-01-timeline");
 
   // Undo last turn and Redo, from the view: beta.txt goes and comes back.
@@ -101,13 +105,15 @@ test("sessions: the timeline, undo and redo, export, rename and search", async (
   await field.press("Enter");
   await app.waitForText("Named it “Alpha and beta work”");
   await expect(view.getByRole("option", { name: /Alpha and beta work/ })).toBeVisible();
+  // said once: the field going away after Enter does not name it again
+  await expect(page.getByText("Named it “Alpha and beta work”")).toHaveCount(1);
   await expect.poll(async () => (await saved(app)).find((c) => c.path === before.path)?.title).toBe("Alpha and beta work");
   await expect(detail.getByRole("heading", { level: 2 })).toHaveText("Alpha and beta work");
 
   // Search: by a word said in it (marked), then nothing.
   const search = view.getByRole("searchbox");
   await search.fill("alpha");
-  await expect(view.locator(".count")).toHaveText("1 session in project match “alpha”");
+  await expect(view.locator(".count")).toHaveText("1 session in project matches “alpha”");
   await expect(view.locator(".rtitle mark").first()).toHaveText(/alpha/i);
   await shot(app, "work-sessions-04-search");
   await search.fill("zebra crossing");
@@ -139,6 +145,10 @@ test("sessions: rewind to before a message, fork, open a saved one again and del
   const dlg = page.getByRole("dialog", { name: /What goes back|rewind/i });
   await expect(dlg).toBeVisible();
   await expect(dlg).toContainText("Rewind · step 2 of 2");
+  // spec 8e: the five choices, and when it was sent and how far it goes back
+  await expect(dlg.getByRole("radio")).toHaveCount(5);
+  await expect(dlg.getByText("Conversation, keeping a note", { exact: true })).toBeVisible();
+  await expect(dlg.locator(".sent")).toHaveText(/^Sent at \d\d:\d\d · goes back 1 turn · its files can change back$/);
   await dlg.getByText("Files and conversation", { exact: true }).click();
   await shot(app, "work-sessions-05-rewind-step-2");
   await dlg.getByRole("button", { name: "Rewind" }).click();
@@ -166,6 +176,8 @@ test("sessions: rewind to before a message, fork, open a saved one again and del
   const forked = (await app.sessions())[0].conversation;
   await expect.poll(async () => (await saved(app)).map((c) => c.path).sort()).toEqual([forked, original].sort());
   expect((await saved(app)).find((c) => c.path === forked)?.fork).toBe(true);
+  // the rail tells the fork from the session it came from, as the list does
+  await expect(page.getByRole("navigation", { name: "Projects and sessions" }).locator(".stitle").filter({ hasText: "(fork)" })).toHaveCount(1);
 
   // Open the original again (resume): a second session on it, with its messages.
   view = await sessionsView(app);
@@ -174,7 +186,12 @@ test("sessions: rewind to before a message, fork, open a saved one again and del
   const originalRow = view.getByRole("option").filter({ hasNotText: "fork" });
   await originalRow.click();
   await expect(detail.locator(".dmeta")).not.toContainText("open now");
-  await expect(detail.getByRole("list", { name: "Its messages, newest first" }).locator(".mtext")).toHaveText(["second: write beta", "first: write alpha"]);
+  // The saved one says what it holds after the rewind: two messages, two turns, each sent at its time.
+  const savedTimeline = detail.getByRole("list", { name: "Your messages" });
+  await expect(savedTimeline.locator(".mtext")).toHaveText(["first: write alpha", "second: write beta"]);
+  await expect(savedTimeline.locator(".when")).toHaveText([/^\d\d:\d\d$/, /^\d\d:\d\d$/]);
+  await expect(detail.locator(".dmeta")).toContainText("2 turns");
+  await expect(originalRow).toContainText("2 turns");
   await shot(app, "work-sessions-08-saved-one");
   await detail.getByRole("button", { name: "Open", exact: true }).click();
   await expect(view).toBeHidden();
@@ -197,7 +214,7 @@ test("sessions: rewind to before a message, fork, open a saved one again and del
   await app.command(resumed.id, { type: "run_command", name: "new" });
   await expect.poll(async () => (await app.sessions()).find((s) => s.id === resumed.id)?.conversation).not.toBe(original);
   view = await sessionsView(app);
-  await view.getByRole("option").filter({ hasNotText: "fork" }).filter({ hasText: "3 turns" }).click();
+  await view.getByRole("option").filter({ hasNotText: "fork" }).filter({ hasText: "2 turns" }).click();
   await expect(detail.locator(".dmeta")).not.toContainText("open now");
   await detail.getByRole("button", { name: "Delete" }).click();
   const ask = page.getByRole("dialog", { name: /^Delete “/ });
@@ -225,7 +242,10 @@ test("sessions: fork from before a message, which comes back to the box to chang
   const fork = page.getByRole("dialog");
   await expect(fork).toContainText("Fork");
   // The row's message is chosen: the fork starts before it.
-  await expect(fork.getByRole("radio", { name: /Before second: write beta/ })).toBeChecked();
+  // the message quoted, as the Dialogs board has it: Before “Add a dark mode toggle…”
+  await expect(fork.getByRole("radio", { name: /Before “second: write beta”/ })).toBeChecked();
+  // a choice the window's own dialog answers is not Kyro needing you
+  await expect(page.locator(".titlebar")).not.toContainText("Needs you");
   await shot(app, "work-sessions-10-fork-from-here");
   await fork.getByRole("button", { name: "Fork", exact: true }).click();
   await expect(fork).toBeHidden();

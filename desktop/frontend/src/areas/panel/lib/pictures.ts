@@ -4,10 +4,10 @@
 
 import type { DesktopPicture } from "../../../lib/contract";
 
-/** "#3 /settings · 1280×800", or what the tool said it shows. */
+/** "#3 /settings · 1280×800 · full page", or what the tool said it shows. */
 export function caption(p: DesktopPicture): string {
   const head = [p.number ? `#${p.number}` : "", p.place ?? ""].filter(Boolean).join(" ");
-  const parts = [head, p.size ?? ""].filter(Boolean);
+  const parts = [head, p.size ?? "", p.full && p.size ? "full page" : ""].filter(Boolean);
   return parts.length ? parts.join(" · ") : p.note || p.tool;
 }
 

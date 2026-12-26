@@ -34,8 +34,10 @@ type Backend interface {
 	// the last window closing is Quit, or asks first while sessions work:
 	// prefs.closeWhileWorking), hide (keep the sessions working in the
 	// background, a tray icon to show the window again), fullscreen, new
-	// (another window of the app, Ctrl Shift N), devtools (development
-	// builds only). ctx is the calling window's (Wails gives it).
+	// (another window of the app, Ctrl Shift N), work:<session> (another
+	// window showing that session's work view: "Open in its own window"),
+	// devtools (development builds only). ctx is the calling window's
+	// (Wails gives it).
 	Window(ctx context.Context, action string) (WindowInfo, error)
 	// Quit closes the app: every session ends as /exit ends it. Unless
 	// force, it does nothing while a session works or waits for an answer,

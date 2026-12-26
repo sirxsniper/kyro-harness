@@ -106,6 +106,26 @@ describe("layout", () => {
     const other = layout([it_("u1", "user_message", { text: "x" }), it_("t2", "tool_call", { name: "run_shell_command", status: "running" }), it_("p2", "question", { text: "?" })]);
     expect(other[0].blocks[1].entries[0]).toMatchObject({ item: { id: "t2" } });
   });
+
+  it("shows a subagent, a background job and the task list once: as their own rows, not their calls' too", () => {
+    const ids = (items: Item[]) => layout(items).flatMap((t) => t.blocks.flatMap((b) => b.entries)).map((e) => (e.type === "item" ? e.item.id : e.id));
+    expect(
+      ids([
+        it_("u1", "user_message", { text: "x" }),
+        it_("t1", "tool_call", { name: "agent", status: "done", display: "explorer · agent 1 · 1 line" }),
+        it_("run1", "agent", { title: "agent 1", role: "explorer", state: "finished", view: "work" }),
+        it_("t2", "tool_call", { name: "run_shell_command", status: "running", display: "background job 2 · running" }),
+        it_("job2", "job", { label: "node tick.js", command: "node tick.js", state: "running", view: "work" }),
+        it_("t3", "tool_call", { name: "todo_write", status: "done", display: "1 of 3 done" }),
+        it_("td1", "todo", { items: [] }),
+        // a call that failed keeps its row
+        it_("t4", "tool_call", { name: "agent", status: "error", display: "agent 9 · failed" }),
+        // the workflow call's display said again
+        it_("t5", "tool_call", { name: "workflow", status: "done", display: "build → critique" }),
+        it_("wp1", "workflow_phase", { text: "build → critique" }),
+      ]),
+    ).toEqual(["u1", "run1", "job2", "td1", "t4", "t5"]);
+  });
 });
 
 describe("thoughts", () => {

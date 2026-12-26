@@ -13,9 +13,10 @@
   import BenchDetail from "./BenchDetail.svelte";
   import JobDetail from "./JobDetail.svelte";
   import WorkflowDetail from "./WorkflowDetail.svelte";
+  import Wordmark from "../../../lib/ui/Wordmark.svelte";
   import { runCommand } from "../lib/commands";
-  import { age, ago, duration, phaseName, plural } from "../lib/format";
-  import { navigate, Toasts } from "../lib/host.svelte";
+  import { ago, duration, phaseName, plural, stepDuration } from "../lib/format";
+  import { getBackend, navigate, Toasts } from "../lib/host.svelte";
   import { useHidden, useNow } from "../lib/live.svelte";
   import { jobAddress, jobName, jobState, readWork, workflowPosition, workMoves, type AgentView, type JobView } from "../lib/work";
   import type { Session } from "../../../lib/session/store.svelte";
@@ -45,7 +46,8 @@
     if (work.workflow) out.push({ id: work.workflow.id, kind: "workflow", section: "Workflow" });
     if (work.todos.length) out.push({ id: "tasks", kind: "tasks", section: "Tasks" });
     for (const a of work.agents) out.push({ id: a.id, kind: "agent", section: "Agents" });
-    for (const j of work.jobs) out.push({ id: j.id, kind: "job", section: "Jobs" });
+    // Ended jobs go under JUST ENDED, after the running ones (the board).
+    for (const j of work.jobs) out.push({ id: j.id, kind: "job", section: jobState(j) === "running" ? "Jobs" : "Just ended" });
     if (bench) out.push({ id: "bench", kind: "bench", section: "Bench" });
     return out;
   });
@@ -72,16 +74,27 @@
   }
   const inspected = $derived(agent ? (jobsOf(agent).find((j) => jobState(j) === "running") ?? jobsOf(agent)[0]) : undefined);
 
-  const summary = $derived(
-    [
-      work.running + (benchRuns ? 1 : 0) ? `${work.running + (benchRuns ? 1 : 0)} running` : "",
-      work.finished ? `${work.finished} finished` : "",
-      work.stopped ? `${work.stopped} stopped` : "",
-      work.failed ? `${work.failed} failed` : "",
-    ]
+  // How the work stands, every listed item counted: the task list (running
+  // while it has items to do, finished once all are) and the bench too.
+  const summary = $derived.by(() => {
+    let running = work.running,
+      finished = work.finished,
+      stopped = work.stopped,
+      failed = work.failed;
+    if (work.todos.length) {
+      if (work.todos.every((t) => t.status === "completed" || t.status === "cancelled")) finished++;
+      else running++;
+    }
+    if (bench) {
+      if (benchRuns) running++;
+      else if (bench.stopped) stopped++;
+      else if (/^failed/i.test(bench.outcome ?? "")) failed++;
+      else finished++;
+    }
+    return [running ? `${running} running` : "", finished ? `${finished} finished` : "", stopped ? `${stopped} stopped` : "", failed ? `${failed} failed` : ""]
       .filter(Boolean)
-      .join(" · "),
-  );
+      .join(" · ");
+  });
   const anyBackground = $derived(work.jobs.some((j) => jobState(j) === "running") || work.agents.some((a) => a.state === "running" && a.background));
 
   let stopArmed = $state(false);
@@ -108,7 +121,12 @@
     if (!rows.length) return;
     const i = Math.max(0, rows.findIndex((r) => r.id === current?.id));
     choose(rows[(i + d + rows.length) % rows.length].id);
-    queueMicrotask(() => listEl?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }));
+    // The focus follows the choice (its ring is where ↑↓ put it).
+    queueMicrotask(() => {
+      const el = listEl?.querySelector<HTMLElement>('[aria-selected="true"]');
+      el?.scrollIntoView({ block: "nearest" });
+      if (listEl?.contains(document.activeElement) || document.activeElement === rootEl) el?.focus({ preventScroll: true });
+    });
   }
 
   function keys(e: KeyboardEvent) {
@@ -153,19 +171,33 @@
     void runCommand(session, "jobs", "stop all", toasts);
   }
 
+  // The work view in a window of its own (spec 8a); a window opened so has
+  // no such button again.
+  const ownWindow = typeof location !== "undefined" && new URLSearchParams(location.search).get("view") === "work";
+  async function popOut() {
+    try {
+      await (await getBackend()).window(`work:${session.id}`);
+    } catch (e) {
+      toasts.show({ title: "Could not open another window", body: String(e), level: "error" });
+    }
+  }
+
   const sections = $derived([...new Set(rows.map((r) => r.section))]);
 
   // The view takes the keys when it opens: the chosen item has the focus.
   // It takes them back when the focused button went with what it stopped.
+  // The view gives that focus itself, so it draws no ring (the selection's
+  // fill and pill mark the item); ↑↓ and Tab show it as they move it.
   let rootEl: HTMLElement | undefined = $state();
+  const quietly = { preventScroll: true, focusVisible: false } as FocusOptions;
   $effect(() => {
     const el = listEl?.querySelector<HTMLElement>('[aria-selected="true"]') ?? rootEl;
-    el?.focus({ preventScroll: true });
+    el?.focus(quietly);
   });
   $effect(() => {
     void stoppable;
     queueMicrotask(() => {
-      if (document.activeElement === document.body) (listEl?.querySelector<HTMLElement>('[aria-selected="true"]') ?? rootEl)?.focus({ preventScroll: true });
+      if (document.activeElement === document.body) (listEl?.querySelector<HTMLElement>('[aria-selected="true"]') ?? rootEl)?.focus(quietly);
     });
   });
 </script>
@@ -175,9 +207,10 @@
   <header class="head">
     <button type="button" class="back" onclick={() => navigate("conversation")}><Icon name="chevron-left" size={16} />Conversation<kbd>Esc</kbd></button>
     <span class="sep" aria-hidden="true"></span>
-    <span class={["mark", work.running > 0 && working && "moving"]} aria-hidden="true">KYRO</span>
+    <!-- The rail's pixel wordmark at 60 wide; its working light runs while anything works. -->
+    <span class="mark"><Wordmark height={12} word={false} working={working || work.running > 0 || benchRuns} /></span>
     <h1 class="title">Work</h1>
-    <span class="summary">{summary || "nothing yet"}</span>
+    <span class="summary">{rows.length ? summary : "nothing yet"}</span>
     <span class="grow"></span>
     {#if anyBackground}
       {#if stopAllArmed}
@@ -189,6 +222,9 @@
       {:else}
         <button type="button" class="kdp-btn danger" onclick={() => (stopAllArmed = true)}><Icon name="stop" size={14} />Stop all</button>
       {/if}
+    {/if}
+    {#if !ownWindow}
+      <button type="button" class="kdp-btn ghost" onclick={popOut}><Icon name="window" size={16} />Open in its own window</button>
     {/if}
   </header>
 
@@ -253,10 +289,11 @@
                   {#if st === "running"}<Icon name="job" size={14} class="warnc" />{:else}<Mark state={st} size={14} />{/if}
                   <span class="name">{jobName(j)}</span>
                   <span class="cmdh kdp-mono">{j.command || j.label}</span>
-                  <span class="t kdp-num">{age(now - j.started_at)}</span>
+                  <!-- how long it ran (runs), as its detail says it -->
+                  <span class="t kdp-num">{stepDuration(Math.max(0, (j.ended_at ?? now) - j.started_at))}</span>
                 </span>
                 <span class="l2">
-                  {#if st === "running"}{starterOf(j) ? "started by " + starterOf(j) : jobAddress(j) ? "serving " + jobAddress(j) : j.label !== j.command ? j.label : "running"}{:else}<span class={st === "failed" ? "bad" : ""}>{j.exit_code !== undefined ? "exit " + j.exit_code : st}</span> · ended {j.ended_at ? ago(j.ended_at, now) : ""}{/if}
+                  {#if st === "running"}{starterOf(j) ? "started by " + starterOf(j) : jobAddress(j) ? "serving " + jobAddress(j) : j.label !== j.command ? j.label : "running"}{:else}<span class={st === "failed" ? "bad" : ""}>{st === "stopped" ? "stopped" : j.exit_code !== undefined ? "exit " + j.exit_code : st}</span>{j.ended_at ? " · ended " + ago(Math.min(j.ended_at, now), now) : ""}{/if}
                 </span>
               {/if}
             </button>
@@ -353,12 +390,8 @@
     background: var(--p-line-soft);
   }
   .mark {
-    font: 700 17px/1 var(--p-display);
-    letter-spacing: 0.12em;
-    background: linear-gradient(90deg, var(--p-accent), var(--p-cyan));
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+    display: inline-flex;
+    flex: none;
   }
   .title {
     margin: 0;
@@ -432,6 +465,10 @@
   .item.sel {
     background: var(--p-sel);
   }
+  /* the ring inside the row: rows stand 2 px apart */
+  .item:focus-visible {
+    outline-offset: -2px;
+  }
   .l1,
   .l2 {
     display: flex;
@@ -470,9 +507,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* the AgentsJobs board's "bg" chip */
   .bg {
-    font: 500 11px/16px var(--p-ui);
-    color: var(--p-purple);
+    flex: none;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--p-s3);
+    color: var(--p-text-2);
+    font: 600 11px/16px var(--p-ui);
   }
   .t {
     margin-left: auto;

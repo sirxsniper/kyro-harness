@@ -49,6 +49,7 @@ type Conversation struct {
 	Started int64  `json:"started"`
 	Updated int64  `json:"updated"`
 	Turns   int    `json:"turns"`
+	Files   int    `json:"files,omitempty"` // the files its edit and write calls changed
 	Fork    bool   `json:"fork"`
 	Match   string `json:"match,omitempty"`
 	// OK: it has a turn (one without is not listed).
@@ -151,7 +152,7 @@ func Read(p string) Conversation {
 		c.Updated = st.ModTime().UnixMilli()
 	}
 	info, ok := session.Read(p)
-	c.OK, c.Title, c.Named, c.Turns, c.Fork = ok, info.Title, info.Named, info.Turns, info.Fork
+	c.OK, c.Title, c.Named, c.Turns, c.Files, c.Fork = ok, info.Title, info.Named, info.Turns, info.Files, info.Fork
 	c.ID = session.ShortID(session.RemoteID(p))
 	if !info.Started.IsZero() {
 		c.Started = info.Started.UnixMilli()
@@ -185,7 +186,7 @@ func Search(folder, query string) ([]Conversation, error) {
 		if !all {
 			continue
 		}
-		c := Conversation{Path: info.Path, Title: info.Title, Named: info.Named, Turns: info.Turns, Fork: info.Fork, OK: true,
+		c := Conversation{Path: info.Path, Title: info.Title, Named: info.Named, Turns: info.Turns, Files: info.Files, Fork: info.Fork, OK: true,
 			ID: session.ShortID(session.RemoteID(info.Path)), Started: info.Started.UnixMilli()}
 		if st, err := os.Stat(info.Path); err == nil {
 			c.Size, c.Mod, c.Updated = st.Size(), st.ModTime().UnixNano(), st.ModTime().UnixMilli()
