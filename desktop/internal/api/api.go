@@ -26,9 +26,10 @@ type Backend interface {
 	Boot() (BootInfo, error)
 	// SetPrefs changes the window's own settings and returns them all.
 	SetPrefs(p PrefsPatch) (Prefs, error)
-	// Window acts on the window: minimise, maximise, restore, toggle
-	// (maximise or restore), close (as the close button: see Quit),
-	// fullscreen, devtools (development builds only).
+	// Window acts on the window it is called from: minimise, maximise,
+	// restore, toggle (maximise or restore), close (as the close button:
+	// the last window closing is Quit), fullscreen, new (another window of
+	// the app, Ctrl Shift N), devtools (development builds only).
 	Window(action string) (WindowInfo, error)
 	// Quit closes the app: every session ends as /exit ends it. Unless
 	// force, it does nothing while a session works or waits for an answer,

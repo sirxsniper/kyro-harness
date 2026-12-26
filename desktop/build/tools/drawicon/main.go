@@ -1,7 +1,9 @@
-// Command drawicon draws Kyro Desktop's icon, its own KYRO mark: a K of
-// light, cyan to blue, on a deep navy tile, with a spark where its strokes
-// meet. It writes a square PNG of the size asked for; the Windows icon is
-// made from it (wails3 generate icons). Run from desktop/:
+// Command drawicon draws Kyro Desktop's icon, the mark of the design spec
+// (1a): a rounded dark tile with a thin window rule across its top and the
+// pixel K of the KYRO wordmark in Kyro's blue-to-cyan gradient ("Kyro in a
+// window"; never the CODE chip). It writes a square PNG of the size asked
+// for; the Windows icon is made from it (wails3 generate icons). Run from
+// desktop/:
 //
 //	go run ./build/tools/drawicon -size 1024 -o build/appicon.png
 package main
@@ -15,32 +17,6 @@ import (
 	"math"
 	"os"
 )
-
-type pt struct{ x, y float64 }
-
-// capsule is a stroke: a segment with round ends.
-type capsule struct {
-	a, b pt
-	r    float64
-}
-
-func (c capsule) dist(p pt) float64 {
-	vx, vy := c.b.x-c.a.x, c.b.y-c.a.y
-	wx, wy := p.x-c.a.x, p.y-c.a.y
-	t := (wx*vx + wy*vy) / (vx*vx + vy*vy)
-	t = math.Max(0, math.Min(1, t))
-	dx, dy := p.x-(c.a.x+t*vx), p.y-(c.a.y+t*vy)
-	return math.Hypot(dx, dy) - c.r
-}
-
-// roundRect is the distance to a rounded square of side 1, corner radius r,
-// centred at 0.5,0.5 (negative inside).
-func roundRect(p pt, r float64) float64 {
-	qx := math.Abs(p.x-0.5) - (0.5 - r)
-	qy := math.Abs(p.y-0.5) - (0.5 - r)
-	ox, oy := math.Max(qx, 0), math.Max(qy, 0)
-	return math.Hypot(ox, oy) + math.Min(math.Max(qx, qy), 0) - r
-}
 
 func mix(a, b color.NRGBA, t float64) color.NRGBA {
 	t = math.Max(0, math.Min(1, t))
@@ -62,12 +38,29 @@ func over(dst, src color.NRGBA, cov float64) color.NRGBA {
 }
 
 var (
-	navyTop = color.NRGBA{0x13, 0x22, 0x3A, 0xFF}
-	navyBot = color.NRGBA{0x07, 0x0D, 0x18, 0xFF}
-	cyan    = color.NRGBA{0x36, 0xD1, 0xDC, 0xFF}
-	blue    = color.NRGBA{0x5B, 0x86, 0xE5, 0xFF}
-	white   = color.NRGBA{0xF4, 0xFB, 0xFF, 0xFF}
+	tileFill = color.NRGBA{0x0E, 0x1A, 0x36, 0xFF}
+	ruleCol  = color.NRGBA{0x5E, 0xD3, 0xE0, 0x59} // #5ED3E0 at 35%
+	gradFrom = color.NRGBA{0x7F, 0xA5, 0xFF, 0xFF}
+	gradTo   = color.NRGBA{0x5E, 0xD3, 0xE0, 0xFF}
 )
+
+// The mark of the design spec (1a), in its 32-unit square: the tile, its
+// edge and the window rule across its top, and the pixel K of the KYRO
+// wordmark at (10, 13), blue to cyan along (0,0)-(32,20).
+var kRects = [][4]float64{
+	{0, 0, 4, 2}, {8, 0, 4, 2}, {0, 2, 4, 2}, {7, 2, 4, 2}, {0, 4, 9, 2},
+	{0, 6, 9, 2}, {0, 8, 4, 2}, {7, 8, 4, 2}, {0, 10, 4, 2}, {8, 10, 4, 2},
+}
+
+// roundRectAt is the distance to the rounded rectangle x0,y0,w,h with
+// corner radius r (negative inside).
+func roundRectAt(px, py, x0, y0, w, h, r float64) float64 {
+	cx, cy := x0+w/2, y0+h/2
+	qx := math.Abs(px-cx) - (w/2 - r)
+	qy := math.Abs(py-cy) - (h/2 - r)
+	ox, oy := math.Max(qx, 0), math.Max(qy, 0)
+	return math.Hypot(ox, oy) + math.Min(math.Max(qx, qy), 0) - r
+}
 
 func main() {
 	size := flag.Int("size", 1024, "the icon's side, in pixels")
@@ -75,49 +68,54 @@ func main() {
 	flag.Parse()
 	n := *size
 	img := image.NewNRGBA(image.Rect(0, 0, n, n))
-	// The K: a stem and two arms meeting at the spark, in a tile's units.
-	stroke := 0.072
-	stem := capsule{pt{0.335, 0.255}, pt{0.335, 0.745}, stroke}
-	upper := capsule{pt{0.43, 0.505}, pt{0.665, 0.255}, stroke}
-	lower := capsule{pt{0.47, 0.545}, pt{0.665, 0.745}, stroke}
-	spark := pt{0.455, 0.52}
 	const ss = 4 // samples per side
+	scale := 32 / float64(n)
 	for y := 0; y < n; y++ {
 		for x := 0; x < n; x++ {
-			var tile, glyph, glow float64
+			var tile, edge, rule, k float64
 			for sy := 0; sy < ss; sy++ {
 				for sx := 0; sx < ss; sx++ {
-					p := pt{(float64(x) + (float64(sx)+0.5)/ss) / float64(n), (float64(y) + (float64(sy)+0.5)/ss) / float64(n)}
-					if roundRect(p, 0.225) <= 0 {
+					px := (float64(x) + (float64(sx)+0.5)/ss) * scale
+					py := (float64(y) + (float64(sy)+0.5)/ss) * scale
+					if roundRectAt(px, py, 0, 0, 32, 32, 8) <= 0 {
 						tile++
 					}
-					d := math.Min(stem.dist(p), math.Min(upper.dist(p), lower.dist(p)))
-					if d <= 0 {
-						glyph++
+					// the edge: a 1-unit stroke on the rect 0.5,0.5,31,31 rx 7.5
+					if math.Abs(roundRectAt(px, py, 0.5, 0.5, 31, 31, 7.5)) <= 0.5 {
+						edge++
 					}
-					if s := math.Hypot(p.x-spark.x, p.y-spark.y); s < 0.05 {
-						glow++
+					if px >= 5 && px <= 27 && py >= 8 && py <= 9 {
+						rule++
+					}
+					kx, ky := px-10, py-13
+					for _, r := range kRects {
+						if kx >= r[0] && kx <= r[0]+r[2] && ky >= r[1] && ky <= r[1]+r[3] {
+							k++
+							break
+						}
 					}
 				}
 			}
 			tile /= ss * ss
-			glyph /= ss * ss
-			glow /= ss * ss
+			edge /= ss * ss
+			rule /= ss * ss
+			k /= ss * ss
 			if tile == 0 {
 				continue
 			}
-			u, v := float64(x)/float64(n), float64(y)/float64(n)
-			c := mix(navyTop, navyBot, (u+v)/2)
-			// A soft light behind the K.
-			halo := math.Max(0, 1-math.Hypot(u-0.47, v-0.5)/0.42)
-			c = mix(c, color.NRGBA{0x17, 0x3A, 0x5C, 0xFF}, halo*halo*0.75)
+			c := tileFill
 			c.A = uint8(tile*255 + 0.5)
-			if glyph > 0 {
-				g := mix(cyan, blue, (u-0.3)/0.4*0.6+(v-0.25)/0.5*0.4)
-				c = over(c, g, glyph*tile)
+			if edge > 0 {
+				c = over(c, ruleCol, edge*tile)
 			}
-			if glow > 0 {
-				c = over(c, white, glow*0.95*tile)
+			if rule > 0 {
+				c = over(c, ruleCol, rule)
+			}
+			if k > 0 {
+				// the gradient along (0,0)-(32,20), at the pixel's centre
+				px, py := (float64(x)+0.5)*scale, (float64(y)+0.5)*scale
+				t := (px*32 + py*20) / (32*32 + 20*20)
+				c = over(c, mix(gradFrom, gradTo, t), k)
 			}
 			img.SetNRGBA(x, y, c)
 		}

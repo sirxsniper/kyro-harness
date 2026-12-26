@@ -173,36 +173,51 @@ var (
 	RightTabs          = []string{"work", "changes", "pictures"}
 )
 
-// DefaultKeys are the window's key bindings before any change. The
-// terminal's keys map to these (CONTRACT.md, Keys).
+// DefaultKeys are the window's key bindings before any change: the design
+// spec's table (Settings, Keys). Toggles and the actions shared with Kyro
+// Code keep the terminal's keys where the window has them (CONTRACT.md, Keys).
+// "Ctrl+O" is both: the tool output while a tool row has the focus, else
+// open a folder.
 var DefaultKeys = map[string]string{
 	"send":          "Enter",
 	"newline":       "Shift+Enter",
 	"afterTurn":     "Tab",
 	"takeBack":      "Alt+ArrowUp",
 	"stop":          "Escape",
+	"rewind":        "Escape Escape",
 	"answerNow":     "Ctrl+S",
 	"mode":          "Shift+Tab",
 	"palette":       "Ctrl+K",
 	"commands":      "Ctrl+Shift+P",
 	"newSession":    "Ctrl+N",
+	"newWindow":     "Ctrl+Shift+N",
 	"openFolder":    "Ctrl+O",
+	"toolOutput":    "Ctrl+O",
 	"settings":      "Ctrl+,",
+	"options":       "Ctrl+.",
+	"attach":        "Ctrl+U",
+	"context":       "Ctrl+I",
+	"workView":      "Ctrl+E",
+	"changes":       "Ctrl+D",
+	"sessions":      "Ctrl+H",
 	"search":        "Ctrl+F",
 	"history":       "Ctrl+R",
 	"sidebar":       "Ctrl+B",
-	"rightPanel":    "Ctrl+J",
-	"workView":      "Ctrl+Shift+W",
-	"diff":          "Ctrl+Shift+D",
+	"rightPanel":    "Ctrl+Alt+B",
+	"rightTab1":     "Ctrl+1",
+	"rightTab2":     "Ctrl+2",
+	"rightTab3":     "Ctrl+3",
+	"rightTab4":     "Ctrl+4",
+	"rename":        "F2",
+	"help":          "Ctrl+/",
+	"quit":          "Ctrl+Q",
+	"editor":        "Ctrl+G",
 	"thinking":      "Ctrl+T",
-	"model":         "Ctrl+M",
-	"rewind":        "Ctrl+Shift+Z",
-	"nextSession":   "Ctrl+Tab",
-	"prevSession":   "Ctrl+Shift+Tab",
-	"closeSession":  "Ctrl+W",
-	"zoomIn":        "Ctrl+=",
-	"zoomOut":       "Ctrl+-",
-	"zoomReset":     "Ctrl+0",
+	"pastePicture":  "Ctrl+V",
+	"prevMessage":   "Ctrl+ArrowUp",
+	"nextMessage":   "Ctrl+ArrowDown",
+	"undo":          "Ctrl+Z",
+	"redo":          "Ctrl+Y",
 	"copyLastReply": "Ctrl+Shift+C",
 }
 
