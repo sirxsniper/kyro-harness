@@ -1,0 +1,224 @@
+<script lang="ts">
+  // The conversation (design spec 7): turns of blocks in a 760 px column,
+  // the newest at the bottom, followed while you are there; "↓ N lines
+  // below" when you scrolled up. Only the newest turns are in the page
+  // (older ones come back on a click), and each turn off screen skips its
+  // layout and paint (content-visibility), so a long session stays light.
+  import { Icon } from "../../lib/ui";
+  import type { Session } from "../../lib/session/store.svelte";
+  import { getApp } from "../shell/app.svelte";
+  import { layout } from "./blocks";
+  import Line from "./Line.svelte";
+  import ReplyBlock from "./ReplyBlock.svelte";
+  import UserMessage from "./UserMessage.svelte";
+  import type { Item } from "../../lib/contract";
+
+  let { session }: { session: Session } = $props();
+  const app = getApp();
+
+  const STEP = 16;
+  let limit = $state(STEP);
+  const turns = $derived(layout(session.t.items));
+  const shown = $derived(turns.slice(Math.max(0, turns.length - limit)));
+  const hiddenTurns = $derived(Math.max(0, turns.length - limit) + (session.t.omitted ?? 0));
+
+  let scroller = $state<HTMLDivElement>();
+  let content = $state<HTMLDivElement>();
+  let atBottom = $state(true);
+  let below = $state(0);
+
+  // A new session on screen starts at its end, with its newest turns.
+  let shownId = "";
+  $effect(() => {
+    if (session.id !== shownId) {
+      shownId = session.id;
+      limit = STEP;
+      atBottom = true;
+      queueMicrotask(() => toEnd());
+    }
+  });
+
+  function toEnd() {
+    if (!scroller) return;
+    scroller.scrollTop = scroller.scrollHeight;
+    atBottom = true;
+    below = 0;
+  }
+
+  function scrolled() {
+    if (!scroller) return;
+    const rest = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    atBottom = rest < 24;
+    below = atBottom ? 0 : Math.max(1, Math.round(rest / 22));
+  }
+
+  // Follow the end while the user is there: the content's size changes as
+  // frames arrive (no polling, no timers).
+  $effect(() => {
+    if (!content || !scroller) return;
+    const ro = new ResizeObserver(() => {
+      if (atBottom) scroller!.scrollTop = scroller!.scrollHeight;
+      else scrolled();
+    });
+    ro.observe(content);
+    return () => ro.disconnect();
+  });
+
+  // Ctrl End follows again; a find result or a link asks to show an item.
+  function key(e: KeyboardEvent) {
+    if (e.ctrlKey && e.key === "End") {
+      e.preventDefault();
+      toEnd();
+    }
+  }
+
+  $effect(() => {
+    const reveal = (e: Event) => {
+      const id = (e as CustomEvent<{ id: string }>).detail?.id;
+      if (!id) return;
+      const at = turns.findIndex((t) => t.blocks.some((b) => b.key === id || b.entries.some((x) => (x.type === "item" ? x.item.id : x.id) === id)));
+      if (at >= 0 && turns.length - at > limit) limit = turns.length - at + 2;
+      requestAnimationFrame(() => {
+        const el = scroller?.querySelector(`[data-item="${CSS.escape(id)}"]`) as HTMLElement | null;
+        if (!el) return;
+        el.scrollIntoView({ block: "center", behavior: app.ui && document.documentElement.dataset.motion === "full" ? "smooth" : "auto" });
+        el.classList.remove("flash");
+        void el.offsetWidth;
+        el.classList.add("flash");
+      });
+    };
+    window.addEventListener("kd:reveal", reveal);
+    return () => window.removeEventListener("kd:reveal", reveal);
+  });
+
+  function itemOf(e: { type: string; item?: Item }): Item {
+    return e.item as Item;
+  }
+</script>
+
+<div class="conv">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div class="viewport" bind:this={scroller} onscroll={scrolled} onkeydown={key} tabindex="-1" role="log" aria-label="Conversation" aria-live="off">
+  <div class="column" bind:this={content}>
+    {#if hiddenTurns > 0}
+      <button type="button" class="earlier" onclick={() => (limit += STEP)} disabled={turns.length <= limit}>
+        {turns.length > limit ? `Show ${Math.min(STEP, turns.length - limit)} earlier turns` : `${session.t.omitted} earlier items are not shown`}
+      </button>
+    {/if}
+    {#each shown as t, ti (t.key)}
+      <section class={["turn", { live: ti === shown.length - 1 }]}>
+        {#each t.blocks as b (b.key)}
+          {#if b.type === "user"}
+            <div data-item={b.key}><UserMessage item={itemOf(b.entries[0]) as Item<"user_message">} session={session.id} /></div>
+          {:else if b.type === "reply"}
+            <ReplyBlock entries={b.entries} {session} last={ti === shown.length - 1} />
+          {:else}
+            <div data-item={b.key}><Line item={itemOf(b.entries[0])} {session} /></div>
+          {/if}
+        {/each}
+      </section>
+    {/each}
+  </div>
+</div>
+{#if below > 0}
+  <button type="button" class="below kd-pop" onclick={toEnd}>
+    <Icon name="arrow-down" size={14} /><span class="tnum">{below} line{below === 1 ? "" : "s"} below</span><span class="dim">Ctrl End follows</span>
+  </button>
+{/if}
+</div>
+
+<style>
+  .conv {
+    flex: 1 1 0;
+    min-height: 0;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+  .viewport {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    outline: none;
+    overflow-anchor: none;
+  }
+  .column {
+    width: 100%;
+    max-width: calc(760px + 56px);
+    margin: 0 auto;
+    padding: 20px 28px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--turn-gap, 24px);
+    min-height: 100%;
+  }
+  .turn {
+    display: flex;
+    flex-direction: column;
+    gap: var(--conv-gap, 16px);
+    content-visibility: auto;
+    contain-intrinsic-size: auto 480px;
+  }
+  .turn.live {
+    content-visibility: visible;
+  }
+  .turn:first-child:last-child {
+    flex: 1;
+    justify-content: flex-end;
+  }
+  .earlier {
+    align-self: center;
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    background: var(--surface-1);
+    color: var(--text-2);
+    font: 500 12.5px var(--font);
+  }
+  .earlier:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--surface-2);
+  }
+  .earlier:disabled {
+    cursor: default;
+    opacity: 0.7;
+  }
+  :global([data-item].flash) {
+    position: relative;
+  }
+  :global([data-item].flash)::after {
+    content: "";
+    position: absolute;
+    inset: -4px -8px;
+    border-radius: 8px;
+    background: var(--info-bg);
+    opacity: 0;
+    pointer-events: none;
+    z-index: -1;
+    animation: kd-flash-band 1000ms ease-out both;
+  }
+  .below {
+    position: absolute;
+    left: 50%;
+    translate: -50% 0;
+    bottom: 12px;
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 14px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow-composer);
+    font: 500 12.5px var(--font);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    z-index: 3;
+    white-space: nowrap;
+  }
+  .dim {
+    color: var(--text-3);
+  }
+</style>

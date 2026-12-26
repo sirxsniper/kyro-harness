@@ -1,0 +1,294 @@
+<script lang="ts">
+  // The items that stand on their own between turns (design spec 7): the
+  // workflow's phase dividers, the compacted divider with its summary, a
+  // reopened conversation in brief, a document shown before a question, a
+  // command's output (a side answer as its card), "Goal met", an answered
+  // question as one line, and the welcome of an empty session. Notices,
+  // documents, "Goal met" and answered prompts are the prompts area's
+  // components (they know the engine's boxes).
+  import { Button, Chip, Icon, Tile, duration, tokens } from "../../lib/ui";
+  import type { Item, WorkflowFields } from "../../lib/contract";
+  import type { Session } from "../../lib/session/store.svelte";
+  import { getApp } from "../shell/app.svelte";
+  import { DocumentCard, GoalMetCard, NoticeLine, ResolvedPrompt } from "../prompts";
+  import Markdown from "./Markdown.svelte";
+  import { shown, whole, isBlob } from "./text";
+
+  let { item, session }: { item: Item; session: Session } = $props();
+  const app = getApp();
+  const f = $derived(item.fields as Record<string, unknown>);
+  let open = $state(false);
+  let full = $state<string | undefined>();
+
+  const phaseWord = (n: string) => n.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+  const mark = (s: string) => (s === "done" ? "✓" : s === "running" ? "●" : s === "stopped" ? "■" : s === "failed" ? "✗" : s === "skipped" ? "–" : "○");
+
+  const wf = $derived(item.kind === "workflow" ? (f as unknown as WorkflowFields) : undefined);
+  const wfLine = $derived.by(() => {
+    if (!wf) return "";
+    const ph = wf.phases ?? [];
+    if (wf.state === "finished") {
+      const took = ph.reduce((a, p) => a + (p.took_ms ?? 0), 0);
+      return `✓ ${phaseWord(ph[ph.length - 1]?.name ?? "Final checks")} — ✓ Done${took ? " · " + duration(took) : ""}`;
+    }
+    if (wf.state === "stopped" || wf.state === "failed") {
+      const at = ph.find((p) => p.state === "stopped" || p.state === "failed" || p.state === "running");
+      return `■ Workflow ${wf.state} in ${phaseWord(at?.name ?? "")}${typeof wf.why === "string" ? " · " + wf.why : ""}`;
+    }
+    const cur = ph.findIndex((p) => p.state === "running");
+    const prev = cur > 0 ? ph[cur - 1] : undefined;
+    return `${prev ? `✓ ${phaseWord(prev.name)} — ` : ""}● ${phaseWord(ph[cur]?.name ?? ph[0]?.name ?? "Workflow")}${typeof wf.plan === "string" ? " · " + wf.plan : ""}`;
+  });
+
+  const resolved = $derived(f.resolved as { option_id?: string; text?: string; label?: string; dismissed?: boolean; by?: string } | undefined);
+
+  const side = $derived(item.kind === "command_output" && /^\s*┌\s*side answer/.test(shown(f.text as string)));
+  const sideText = $derived(
+    side
+      ? shown(f.text as string)
+          .split("\n")
+          .slice(1)
+          .map((l) => l.replace(/^\s*[│└]\s?/, ""))
+          .join("\n")
+          .trim()
+      : "",
+  );
+
+  async function showAll() {
+    full = await whole(f.text as never);
+  }
+</script>
+
+{#if item.kind === "notice"}
+  <NoticeLine item={item as Item<"notice">} />
+{:else if item.kind === "workflow"}
+  <div class={["divider", { ok: wf?.state === "finished", warn: wf?.state === "stopped" || wf?.state === "failed" }]} data-kind="workflow">
+    <span class="rule"></span><button type="button" onclick={() => app.openView("work", { item: item.id })}>{wfLine}</button><span class="rule"></span>
+  </div>
+{:else if item.kind === "workflow_phase"}
+  <div class="quiet" data-kind="workflow_phase">{String(f.text ?? "")}</div>
+{:else if item.kind === "compacted"}
+  <div class="compacted" data-kind="compacted">
+    <div class="divider"><span class="rule"></span><span><Icon name="thinking" size={12} /> {String(f.title ?? "Conversation compacted")}{f.figures ? " · " + String(f.figures) : ""}</span><span class="rule"></span></div>
+    <div class="card">
+      <button type="button" class="sum" aria-expanded={open} onclick={() => (open = !open)}>
+        <Icon name={open ? "chevron-down" : "chevron-right"} size={14} /><b>Summary</b>
+      </button>
+      {#if f.request}<div class="req">Working on: {String(f.request)}</div>{/if}
+      {#if open}<div class="kd-unfold"><Markdown text={shown(f.summary as string)} /></div>{/if}
+    </div>
+    <div class="quiet center">Kyro goes on from this summary</div>
+  </div>
+{:else if item.kind === "history"}
+  {const turns = $derived((f.turns as { user: string; replies: string[]; tools: number }[]) ?? [])}
+  <div class="history" data-kind="history">
+    <div class="divider"><span class="rule"></span><span>Reopened · {turns.length + Number(f.earlier ?? 0)} turns</span><span class="rule"></span></div>
+    {#if Number(f.earlier ?? 0) > 0}<div class="quiet center">{f.earlier} earlier turn{Number(f.earlier) === 1 ? "" : "s"} not shown</div>{/if}
+    {#each turns as t, i (i)}
+      <div class="hturn">
+        <div class="huser">{t.user}</div>
+        {#each t.replies as r, k (k)}<div class="hreply"><Tile size={16} /><span>{r}</span></div>{/each}
+        {#if t.tools}<div class="quiet">{t.tools} tool call{t.tools === 1 ? "" : "s"}</div>{/if}
+      </div>
+    {/each}
+  </div>
+{:else if item.kind === "document"}
+  <DocumentCard item={item as Item<"document">} {session} />
+{:else if item.kind === "command_output"}
+  {#if side}
+    <div class="side" data-kind="side_answer">
+      <div class="sidehead">Side answer · not in the conversation</div>
+      <Markdown text={sideText} />
+    </div>
+  {:else}
+    <div class="output" data-kind="command_output">
+      <pre>{full ?? shown(f.text as string)}</pre>
+      {#if isBlob(f.text) && full === undefined}<Button variant="ghost" size="sm" onclick={showAll}>Show all</Button>{/if}
+    </div>
+  {/if}
+{:else if item.kind === "goal"}
+  <GoalMetCard item={item as Item<"goal">} {session} />
+{:else if item.kind === "welcome"}
+  {const st = $derived(session.status)}
+  <div class="welcome" data-kind="welcome">
+    <Tile size={48} />
+    <h2>Ready when you are</h2>
+    <p>Ask about this project, or ask for a change.</p>
+    <div class="tips">
+      <span><kbd>/</kbd> commands</span><span><kbd>@</kbd> attach a file</span><span><kbd>!</kbd> run a command</span>
+      <span><kbd>Shift Enter</kbd> new line</span><span><kbd>Shift Tab</kbd> mode</span><span><kbd>Ctrl E</kbd> the work</span><span><kbd>Ctrl R</kbd> your messages</span>
+    </div>
+    {#if st}
+      <div class="meta">
+        {[st.model_name ? `${st.model_name}${st.provider ? " on " + st.provider : ""}` : "No model chosen", st.context_max ? `${tokens(st.context_max)} context` : "", st.reasoning && st.reasoning !== "default" ? st.reasoning : ""].filter(Boolean).join(" · ")}
+      </div>
+      <div class="meta">{app.projectName(session)} · {st.mode === "ask" ? "Ask" : st.mode === "auto" ? "Auto" : "Bypass"}</div>
+    {/if}
+  </div>
+{:else if resolved}
+  <ResolvedPrompt {item} />
+{:else if item.kind === "guide"}
+  <div class="quiet guide"><Icon name="sparkle" size={12} />{String(f.label ?? "guidance")}</div>
+{:else}
+  <div class="quiet">{String(f.text ?? f.title ?? "")}</div>
+{/if}
+
+<style>
+  .divider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font: 600 12px var(--font);
+    color: var(--text-3);
+  }
+  .divider button {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+  }
+  .divider button:hover {
+    color: var(--text);
+  }
+  .divider.ok {
+    color: var(--ok-text);
+  }
+  .divider.warn {
+    color: var(--warn-text);
+  }
+  .rule {
+    flex: 1;
+    height: 1px;
+    background: var(--line-soft);
+  }
+  .divider > span:not(.rule) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .quiet {
+    font: 400 12.5px/18px var(--font);
+    color: var(--text-3);
+  }
+  .center {
+    text-align: center;
+  }
+  .guide {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .compacted {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .card {
+    background: var(--surface-2);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--r-card);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font: 400 13px/20px var(--font);
+  }
+  .sum {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    color: var(--text);
+    font: 400 13px var(--font);
+    align-self: flex-start;
+  }
+  .req {
+    color: var(--text-2);
+  }
+  .history {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .hturn {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .huser {
+    align-self: flex-end;
+    max-width: 85%;
+    background: var(--user);
+    border: 1px solid var(--user-line);
+    border-radius: 14px 14px 4px 14px;
+    padding: 8px 12px;
+    font-size: 13px;
+    opacity: 0.85;
+  }
+  .hreply {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    color: var(--text-2);
+    font-size: 13px;
+  }
+  .output pre {
+    margin: 0;
+    font: 400 12.5px/20px var(--mono);
+    color: var(--text-2);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .side {
+    background: var(--surface-1);
+    border: 1px dashed var(--line);
+    border-radius: var(--r-card);
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .sidehead {
+    font: 600 12px var(--font);
+    color: var(--text-3);
+  }
+  .welcome {
+    margin: auto;
+    padding: 48px 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    text-align: center;
+  }
+  .welcome h2 {
+    font: 600 22px/28px var(--display);
+    margin-top: 8px;
+  }
+  .welcome p {
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  .tips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px 14px;
+    max-width: 520px;
+    margin: 10px 0 6px;
+    font-size: 12.5px;
+    color: var(--text-2);
+  }
+  .tips span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .meta {
+    font-size: 12px;
+    color: var(--text-3);
+  }
+</style>

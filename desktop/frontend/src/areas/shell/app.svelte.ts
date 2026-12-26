@@ -1,0 +1,577 @@
+// The window's own state, one object every area can read (getApp()): the
+// backend, the sessions, the prefs, the projects, the window, which view
+// and popover are open, the toasts and dialogs waiting. The shell makes it
+// once (App.svelte) and keeps it up to date from the backend's events; it
+// also applies the look (theme, palette, motion, text size, density) to
+// <html>, and tells the backend which session the user looks at (focus).
+//
+// The other areas may also talk to the shell with window events, which it
+// listens to: "kd:view" {view, arg}, "kd:panel-navigate" {view, item,
+// path, scope, session}, "kd:thinking", "kd:quit" (a QuitResult).
+
+import { getContext, setContext } from "svelte";
+import type { AlertEvent, AppInfo, Backend, BootInfo, Level, Prefs, PrefsPatch, Project, QuitResult, UpdateInfo, WindowInfo } from "../../lib/contract";
+import { DefaultKeys, defaultPrefs } from "../../lib/contract";
+import { Session, Sessions } from "../../lib/session/store.svelte";
+import { look } from "../../lib/ui/theme.svelte";
+import { folderName } from "../../lib/ui/format";
+
+export type View = "conversation" | "work" | "changes" | "sessions" | "pictures" | "settings";
+export type PopoverName = "" | "options" | "attach" | "context" | "history" | "model" | "machine";
+export type RightTab = "work" | "changes" | "pictures" | "session";
+
+export interface Toast {
+  id: number;
+  level: Level;
+  title: string;
+  body?: string;
+  action?: { label: string; run: () => void };
+  session?: string;
+}
+
+export interface DialogButton {
+  id: string;
+  label: string;
+  variant?: "primary" | "secondary" | "danger-solid" | "ghost";
+}
+
+/** A question the window asks (DialogHost draws the top one and calls answer). */
+export interface Dialog {
+  id: number;
+  title: string;
+  body?: string;
+  buttons: DialogButton[];
+  /** The button Esc and the scrim answer ("" when nothing). */
+  cancel?: string;
+  answer: (button: string) => void;
+}
+
+/** Where a view was asked to start (an item of the work view, a file of the changes view…). */
+export interface Nav {
+  item?: string;
+  path?: string;
+  scope?: "turn" | "earlier" | "session" | "uncommitted";
+  session?: string;
+  arg?: string;
+}
+
+export class App {
+  readonly backend: Backend;
+  readonly sessions: Sessions;
+  info = $state<AppInfo | undefined>();
+  prefs = $state<Prefs>(defaultPrefs());
+  projects = $state<Project[]>([]);
+  win = $state<WindowInfo>({ maximised: false, fullscreen: false, focused: true });
+  update = $state<UpdateInfo | undefined>();
+  /** No project was ever opened: the first run's welcome. */
+  firstRun = $state(false);
+  booted = $state(false);
+  error = $state("");
+  ui = $state({
+    view: "conversation" as View,
+    nav: {} as Nav,
+    /** The command palette: "palette" (Ctrl K) or "commands" (Ctrl Shift P, starts at "/"). */
+    palette: "" as "" | "palette" | "commands",
+    /** The composer's popovers, the status bar's machine popover. */
+    popover: "" as PopoverName,
+    /** The output viewer drawer: a tool call of a session. */
+    output: undefined as undefined | { session: string; item: string },
+    find: false,
+    help: false,
+    /** Narrow windows: the right panel shows as a drawer. */
+    drawer: false,
+    /** A card (permission, question) docks in the composer's place (PromptHost sets it). */
+    docked: false,
+    /** The session whose title is being renamed in place. */
+    rename: "",
+    rightTab: "work" as RightTab,
+    /** The start-up opening of the wordmark has played. */
+    opened: false,
+  });
+  toasts = $state<Toast[]>([]);
+  dialogs = $state<Dialog[]>([]);
+  /** The window's size, for the narrow rules (5a). */
+  width = $state(typeof window === "undefined" ? 1440 : window.innerWidth);
+  focused = $state(typeof document === "undefined" ? true : document.hasFocus());
+  hidden = $state(typeof document === "undefined" ? false : document.visibilityState === "hidden");
+  /** The time the thinking folds were last toggled with Ctrl T (they all follow it). */
+  thinkingOpen = $state(false);
+
+  private stops: (() => void)[] = [];
+  private n = 0;
+  private looked = "";
+  private systemDark: MediaQueryList | undefined;
+  private systemLess: MediaQueryList | undefined;
+
+  constructor(backend: Backend) {
+    this.backend = backend;
+    this.sessions = new Sessions(backend);
+  }
+
+  get active(): Session | undefined {
+    return this.sessions.active;
+  }
+
+  get platform(): "windows" | "linux" {
+    const p = this.info?.platform ?? (navigator.userAgent.includes("Windows") ? "windows" : "linux");
+    return p === "windows" ? "windows" : "linux";
+  }
+
+  /** Listens to the backend and the window, then boots; call once. */
+  async start(): Promise<void> {
+    this.sessions.listen();
+    const b = this.backend;
+    this.stops.push(
+      b.on("kd:prefs", (p) => {
+        this.prefs = p;
+        this.applyLook();
+      }),
+      b.on("kd:window", (w) => {
+        this.win = w;
+        if (w.closing) void this.askQuit(w.working ?? []);
+      }),
+      b.on("kd:update", (u) => (this.update = u)),
+      b.on("kd:projects", () => void this.loadProjects()),
+      b.on("kd:open", (o) => {
+        if (o.session) this.show(o.session);
+        else if (o.folder) void this.openFolder(o.folder);
+      }),
+      b.on("kd:alert", (a) => this.alerted(a)),
+      b.on("kd:session", (e) => {
+        if (e.what === "started" && !this.sessions.activeId) this.show(e.session);
+        if (e.what === "ended" && e.info.why && e.info.why !== "idle" && e.info.why !== "quit") {
+          this.toast({ level: "error", title: "The session ended", body: e.info.why.split("\n")[0], session: e.session });
+        }
+        if (e.what === "ended" || e.what === "changed") void this.loadProjects();
+      }),
+    );
+    this.listenWindow();
+    try {
+      const boot = await b.boot();
+      this.took(boot);
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+    }
+    this.booted = true;
+  }
+
+  private took(boot: BootInfo): void {
+    this.info = boot.app;
+    this.prefs = boot.prefs;
+    this.win = boot.window;
+    this.projects = boot.projects ?? [];
+    this.firstRun = boot.firstRun;
+    this.ui.rightTab = boot.prefs.rightTab ?? "work";
+    this.applyLook();
+    for (const info of boot.sessions ?? []) {
+      if (!this.sessions.get(info.id)) this.sessions.list.push(new Session(this.backend, info));
+    }
+    if (boot.open?.session) this.show(boot.open.session);
+    else if (boot.open?.folder) void this.openFolder(boot.open.folder);
+    else if (this.sessions.list.length) this.show(this.sessions.list[0].id);
+  }
+
+  close(): void {
+    this.stops.forEach((f) => f());
+    this.stops = [];
+    this.sessions.close();
+  }
+
+  // ---------------------------------------------------------------- look
+
+  /** Theme, palette, motion, text size, density and platform on <html>. */
+  applyLook(): void {
+    const root = document.documentElement;
+    const p = this.prefs;
+    this.systemDark ??= matchMedia("(prefers-color-scheme: dark)");
+    this.systemLess ??= matchMedia("(prefers-reduced-motion: reduce)");
+    if (p.theme === "system") delete root.dataset.theme;
+    else root.dataset.theme = p.theme;
+    const resolved = p.theme === "system" ? (this.systemDark.matches ? "dark" : "light") : p.theme;
+    root.dataset.resolved = resolved;
+    look.resolved = resolved;
+    root.dataset.palette = p.palette;
+    root.dataset.density = p.density;
+    // "off" is the Motion setting's third choice (the contract has full and
+    // reduced; an "off" the backend keeps is honoured).
+    const want = String(p.motion) as "full" | "reduced" | "off";
+    const motion = want === "off" ? "off" : want === "reduced" || this.systemLess.matches ? "reduced" : "full";
+    root.dataset.motion = motion;
+    look.motion = motion;
+    const size = Math.max(12, Math.min(20, p.fontSize || 14));
+    root.style.setProperty("--kd-font-size", size + "px");
+    root.style.setProperty("--conv-size", size + "px");
+    root.style.setProperty("--conv-line", Math.round(size * 1.58) + "px");
+    root.dataset.platform = this.platform;
+  }
+
+  setPrefs(patch: PrefsPatch): void {
+    Object.assign(this.prefs, patch);
+    this.applyLook();
+    this.backend.setPrefs(patch).then(
+      (all) => {
+        this.prefs = all;
+        this.applyLook();
+      },
+      (e) => this.toast({ level: "error", title: "The setting was not saved", body: String(e) }),
+    );
+  }
+
+  // ---------------------------------------------------------------- window
+
+  private listenWindow(): void {
+    const resize = () => {
+      // One read a frame at most while the user drags the window's edge.
+      if (this.resizing) return;
+      this.resizing = true;
+      requestAnimationFrame(() => {
+        this.resizing = false;
+        this.width = window.innerWidth;
+      });
+    };
+    const focus = () => {
+      this.focused = true;
+      this.lookAt();
+    };
+    const blur = () => {
+      this.focused = false;
+      this.lookAt();
+    };
+    const vis = () => {
+      this.hidden = document.visibilityState === "hidden";
+      if (this.hidden) document.documentElement.dataset.hidden = "";
+      else delete document.documentElement.dataset.hidden;
+      this.lookAt();
+    };
+    const theme = () => this.applyLook();
+    const view = (e: Event) => {
+      const d = (e as CustomEvent<{ view: string; arg?: string }>).detail;
+      this.openView(d.view, { arg: d.arg });
+    };
+    const panel = (e: Event) => {
+      const d = (e as CustomEvent<Nav & { view: string }>).detail;
+      const { view: v, ...nav } = d;
+      this.openView(v, nav);
+    };
+    const thinking = () => (this.thinkingOpen = !this.thinkingOpen);
+    const quit = (e: Event) => void this.askQuit((e as CustomEvent<QuitResult>).detail?.working ?? []);
+    window.addEventListener("resize", resize);
+    window.addEventListener("focus", focus);
+    window.addEventListener("blur", blur);
+    document.addEventListener("visibilitychange", vis);
+    window.addEventListener("kd:view", view);
+    window.addEventListener("kd:panel-navigate", panel);
+    window.addEventListener("kd:thinking", thinking);
+    window.addEventListener("kd:quit", quit);
+    this.systemDark = matchMedia("(prefers-color-scheme: dark)");
+    this.systemLess = matchMedia("(prefers-reduced-motion: reduce)");
+    this.systemDark.addEventListener("change", theme);
+    this.systemLess.addEventListener("change", theme);
+    this.stops.push(() => {
+      window.removeEventListener("resize", resize);
+      window.removeEventListener("focus", focus);
+      window.removeEventListener("blur", blur);
+      document.removeEventListener("visibilitychange", vis);
+      window.removeEventListener("kd:view", view);
+      window.removeEventListener("kd:panel-navigate", panel);
+      window.removeEventListener("kd:thinking", thinking);
+      window.removeEventListener("kd:quit", quit);
+      this.systemDark?.removeEventListener("change", theme);
+      this.systemLess?.removeEventListener("change", theme);
+    });
+  }
+  private resizing = false;
+
+  /** Tells the backend which session the user looks at: only the one on
+   * screen, only while the window has the focus and is not hidden. */
+  lookAt(): void {
+    const id = this.focused && !this.hidden && this.ui.view !== "settings" ? (this.sessions.activeId ?? "") : "";
+    if (id === this.looked) return;
+    const before = this.looked;
+    this.looked = id;
+    if (before && this.sessions.get(before)?.info.state !== "ended") void this.backend.focus(before, false).catch(() => {});
+    if (id && this.sessions.get(id)?.info.state !== "ended") void this.backend.focus(id, true).catch(() => {});
+  }
+
+  // ---------------------------------------------------------------- views
+
+  /** Shows a session in the conversation view. */
+  show(id: string): void {
+    this.sessions.activeId = id;
+    if (this.ui.view !== "conversation" && this.ui.view !== "work" && this.ui.view !== "changes") this.ui.view = "conversation";
+    this.ui.output = undefined;
+    this.ui.find = false;
+    this.lookAt();
+  }
+
+  openView(view: string, nav: Nav = {}): void {
+    switch (view) {
+      case "settings":
+      case "keys":
+        this.ui.nav = { arg: view === "keys" ? "keys" : nav.arg };
+        this.ui.view = "settings";
+        break;
+      case "find":
+        this.ui.view = "conversation";
+        this.ui.find = true;
+        break;
+      case "help":
+        this.ui.help = true;
+        break;
+      case "conversation":
+      case "work":
+      case "changes":
+      case "sessions":
+      case "pictures":
+        this.ui.nav = nav;
+        this.ui.view = this.ui.view === view && view !== "conversation" && !nav.item && !nav.path ? "conversation" : view;
+        break;
+    }
+    this.lookAt();
+  }
+
+  /** Back to the conversation (Esc in a view). */
+  back(): void {
+    this.ui.view = "conversation";
+    this.ui.nav = {};
+    this.lookAt();
+  }
+
+  // ---------------------------------------------------------------- projects and sessions
+
+  async loadProjects(): Promise<void> {
+    try {
+      this.projects = await this.backend.projects();
+    } catch {
+      // the rail keeps what it had
+    }
+  }
+
+  /** The project the session on screen is in (or the newest). */
+  get folder(): string {
+    return this.active?.info.folder || this.active?.hello?.root || this.projects[0]?.folder || "";
+  }
+
+  /** Opens a folder (asks for one without it) in a new session. */
+  async openFolder(folder?: string): Promise<void> {
+    try {
+      const f = folder || (await this.backend.pickFolder({ title: "Open a folder" }));
+      if (!f) return;
+      const info = await this.backend.openSession({ folder: f });
+      this.adopt(info);
+      this.show(info.id);
+      void this.loadProjects();
+    } catch (e) {
+      this.toast({ level: "error", title: "The folder did not open", body: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /** A new session in a folder (the one on screen without one). */
+  async newSession(folder = this.folder): Promise<void> {
+    if (!folder) return this.openFolder();
+    return this.openFolder(folder);
+  }
+
+  /** Opens a saved conversation (or shows the session it is open in). */
+  async openConversation(folder: string, conversation: string, session?: string): Promise<void> {
+    if (session && this.sessions.get(session)) return this.show(session);
+    try {
+      const info = await this.backend.openSession({ folder, conversation });
+      this.adopt(info);
+      this.show(info.id);
+    } catch (e) {
+      this.toast({ level: "error", title: "The conversation did not open", body: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  private adopt(info: import("../../lib/contract").SessionInfo): void {
+    if (!this.sessions.get(info.id)) this.sessions.list.push(new Session(this.backend, info));
+  }
+
+  /** Ends a session as /exit; asks first while it works. */
+  async closeSession(id: string): Promise<void> {
+    const s = this.sessions.get(id);
+    if (!s) return;
+    if (s.info.state === "ended") {
+      this.forget(id);
+      return;
+    }
+    let r = await this.backend.closeSession(id, false).catch(() => ({ closed: false, working: false }));
+    if (!r.closed && r.working) {
+      const a = await this.ask({
+        title: "Close this session?",
+        body: `Kyro is working in ${this.title(s)}. Closing stops it.`,
+        buttons: [
+          { id: "keep", label: "Keep working", variant: "secondary" },
+          { id: "close", label: "Close it", variant: "danger-solid" },
+        ],
+        cancel: "keep",
+      });
+      if (a !== "close") return;
+      r = await this.backend.closeSession(id, true);
+    }
+    this.forget(id);
+  }
+
+  private forget(id: string): void {
+    const i = this.sessions.list.findIndex((x) => x.id === id);
+    if (i >= 0) this.sessions.list.splice(i, 1);
+    if (this.sessions.activeId === id) this.sessions.activeId = this.sessions.list[0]?.id;
+    this.lookAt();
+    void this.loadProjects();
+  }
+
+  /** A session's name as the rail and the header show it. */
+  title(s: Session | undefined): string {
+    if (!s) return "";
+    const t = s.status?.title?.trim();
+    return t || "New session";
+  }
+
+  projectName(s: Session | undefined): string {
+    return folderName(s?.info.folder || s?.status?.folder || s?.hello?.root);
+  }
+
+  // ---------------------------------------------------------------- commands
+
+  /** Runs a slash command in the session on screen; says a refusal as a toast. */
+  async run(name: string, args = "", s = this.active): Promise<void> {
+    if (!s) return;
+    const ack = await s.send({ type: "run_command", name, args }).catch((e) => ({ status: "refused", message: String(e) }) as const);
+    if (ack.status === "refused") this.toast({ level: "warn", title: ack.message || "Kyro did not run that." });
+  }
+
+  async setControl(name: string, value: unknown, s = this.active): Promise<void> {
+    if (!s) return;
+    const ack = await s.send({ type: "set_control", name, value }).catch((e) => ({ status: "refused", message: String(e) }) as const);
+    if (ack.status === "refused") this.toast({ level: "warn", title: ack.message || "That did not change." });
+  }
+
+  /** Shift Tab: the next permission mode. */
+  cycleMode(s = this.active): void {
+    const ctl = s?.t.state.controls?.find((c) => c.name === "mode");
+    const order = ctl?.options?.map((o) => o.value) ?? ["ask", "auto", "bypass"];
+    const cur = String(ctl?.value ?? s?.status?.mode ?? "ask");
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    void this.setControl("mode", next, s);
+  }
+
+  async copy(text: string, what = ""): Promise<void> {
+    try {
+      await this.backend.clipboardWrite(text);
+      const lines = text.split("\n").length;
+      this.toast({ level: "ok", title: what || `Copied ${lines} line${lines === 1 ? "" : "s"}` });
+    } catch (e) {
+      this.toast({ level: "error", title: "Nothing was copied", body: String(e) });
+    }
+  }
+
+  /** /copy's forms: "" the last reply, "2", "code", "code 2". */
+  async copyFrom(args = "", s = this.active): Promise<void> {
+    if (!s) return;
+    const ack = await s.send({ type: "desktop.copy", args });
+    const text = (ack.result as { text?: string } | undefined)?.text;
+    if (ack.status === "refused" || !text) {
+      this.toast({ level: "info", title: ack.message || "Nothing to copy yet." });
+      return;
+    }
+    await this.copy(text, args.startsWith("code") ? `Copied code block${args.length > 4 ? " " + args.slice(5) : ""}` : "");
+  }
+
+  openExternal(url: string): void {
+    if (!/^(https?:|mailto:)/i.test(url)) return;
+    void this.backend.openExternal(url).catch(() => {});
+  }
+
+  openPath(path: string, how: "default" | "editor" | "reveal" = "editor", line?: number): void {
+    void this.backend.openPath({ path, how, line, root: this.folder }).catch((e) => this.toast({ level: "error", title: "It did not open", body: String(e) }));
+  }
+
+  // ---------------------------------------------------------------- toasts, dialogs, alerts
+
+  toast(t: Omit<Toast, "id">): number {
+    const toast: Toast = { ...t, id: ++this.n };
+    this.toasts = [...this.toasts.slice(-2), toast];
+    // Info and ok go after 5 s; warnings and errors stay until closed.
+    if (t.level === "info" || t.level === "ok") setTimeout(() => this.dismiss(toast.id), 5000);
+    return toast.id;
+  }
+
+  dismiss(id: number): void {
+    this.toasts = this.toasts.filter((t) => t.id !== id);
+  }
+
+  /** Asks a question in a dialog; resolves with the button's id (the cancel one on Esc). */
+  ask(d: Omit<Dialog, "id" | "answer">): Promise<string> {
+    return new Promise((resolve) => {
+      const id = ++this.n;
+      this.dialogs = [
+        ...this.dialogs,
+        {
+          ...d,
+          id,
+          answer: (button) => {
+            this.dialogs = this.dialogs.filter((x) => x.id !== id);
+            resolve(button);
+          },
+        },
+      ];
+    });
+  }
+
+  private alerted(a: AlertEvent): void {
+    // The system notification is the backend's; inside the window a toast
+    // says it when the session is not the one on screen.
+    if (a.session === this.sessions.activeId && this.focused) return;
+    this.toast({ level: "info", title: a.title, body: a.body, session: a.session, action: { label: "Open", run: () => this.show(a.session) } });
+  }
+
+  /** Quitting while sessions work asks first. */
+  async quit(): Promise<void> {
+    const r = await this.backend.quit(false).catch(() => ({ quitting: false, working: [] }) as QuitResult);
+    if (!r.quitting) await this.askQuit(r.working);
+  }
+
+  private asking = false;
+  private async askQuit(working: { id: string }[]): Promise<void> {
+    if (this.asking) return;
+    this.asking = true;
+    const s = this.sessions.get(working[0]?.id ?? "");
+    const doing = s?.t.state.live?.working?.text;
+    const a = await this.ask({
+      title: "Quit Kyro Desktop?",
+      body: `Kyro is working${doing ? ": " + doing : ""}${working.length > 1 ? ` (${working.length} sessions)` : ""}. Quitting stops it, and its background jobs stop too.`,
+      buttons: [
+        { id: "background", label: "Keep working in the background", variant: "ghost" },
+        { id: "keep", label: "Keep working", variant: "secondary" },
+        { id: "quit", label: "Quit", variant: "danger-solid" },
+      ],
+      cancel: "keep",
+    });
+    this.asking = false;
+    if (a === "quit") await this.backend.quit(true);
+    else if (a === "background") await this.backend.window("hide");
+  }
+
+  /** The keys of an action: the user's, else the default. */
+  keys(action: string): string {
+    return this.prefs.keys?.[action] || DefaultKeys[action] || "";
+  }
+}
+
+const key = Symbol("kd-app");
+let current: App | undefined;
+
+export function setApp(app: App): void {
+  current = app;
+  setContext(key, app);
+}
+
+/** The window's state (inside components; outside, the one App.svelte made). */
+export function getApp(): App {
+  try {
+    return (getContext(key) as App | undefined) ?? current!;
+  } catch {
+    return current!;
+  }
+}

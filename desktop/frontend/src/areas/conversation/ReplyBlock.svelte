@@ -1,0 +1,123 @@
+<script lang="ts">
+  // Kyro's part of a turn (design spec 7): the tile at its top, then its
+  // thinking, its words, its tool rows, its task list and the turn's
+  // footer. A reply that streams its reasoning as a leading <think> block
+  // shows that as thinking too; a refusal shows only why.
+  import { Icon, Tile } from "../../lib/ui";
+  import type { Item } from "../../lib/contract";
+  import type { Session } from "../../lib/session/store.svelte";
+  import type { Entry } from "./blocks";
+  import Markdown from "./Markdown.svelte";
+  import ReadsRow from "./ReadsRow.svelte";
+  import Thinking from "./Thinking.svelte";
+  import Todo from "./Todo.svelte";
+  import ToolRow from "./ToolRow.svelte";
+  import TurnEnd from "./TurnEnd.svelte";
+  import WorkRow from "./WorkRow.svelte";
+  import { splitThink } from "./text";
+
+  let { entries, session, last = false }: { entries: Entry[]; session: Session; last?: boolean } = $props();
+
+  const tool = (e: Entry) => e.type === "reads" || (e.type === "item" && (e.item.kind === "tool_call" || e.item.kind === "agent" || e.item.kind === "job" || e.item.kind === "todo"));
+  // the newest thought is the one Ctrl T opens
+  const lastThought = $derived.by(() => {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const e = entries[i];
+      if (e.type === "item" && (e.item.kind === "reasoning" || e.item.kind === "assistant_message")) return e.item.id;
+    }
+    return "";
+  });
+</script>
+
+<div class="reply">
+  <span class="mark"><Tile size={20} /></span>
+  <div class="body">
+    {#each entries as e, i (e.type === "reads" ? "r" + e.id : e.item.id)}
+      <div class={["entry", { tool: tool(e), tight: i > 0 && tool(e) && tool(entries[i - 1]) }]} data-item={e.type === "reads" ? e.id : e.item.id}>
+        {#if e.type === "reads"}
+          <ReadsRow items={e.items} session={session.id} />
+        {:else if e.item.kind === "reasoning"}
+          {@render thought(e.item as Item<"reasoning">)}
+        {:else if e.item.kind === "assistant_message"}
+          {@render words(e.item as Item<"assistant_message">)}
+        {:else if e.item.kind === "tool_call"}
+          <ToolRow item={e.item} session={session.id} recent={last} />
+        {:else if e.item.kind === "todo"}
+          <Todo item={e.item as Item<"todo">} />
+        {:else if e.item.kind === "turn_end"}
+          <TurnEnd item={e.item as Item<"turn_end">} {session} />
+        {:else if e.item.kind === "agent" || e.item.kind === "job"}
+          <WorkRow item={e.item} />
+        {:else if e.item.kind === "guide"}
+          {const g = $derived(e.item.fields as { label?: string; sub?: string })}
+          <div class="guide"><Icon name="sparkle" size={12} />{#if g.sub}<span class="role">{g.sub}</span>{/if}{g.label ?? "guidance"}</div>
+        {/if}
+      </div>
+    {/each}
+  </div>
+</div>
+
+{#snippet thought(it: Item<"reasoning">)}
+  <Thinking text={it.fields.text ?? ""} done={!!it.fields.done} tookMs={it.fields.took_ms} last={it.id === lastThought} />
+{/snippet}
+
+{#snippet words(it: Item<"assistant_message">)}
+  {#if it.fields.refusal}
+    <div class="refusal"><Icon name="info" size={16} />The model declined: {it.fields.refusal}</div>
+  {:else}
+    {const parts = $derived(splitThink(it.fields.text ?? ""))}
+    {#if parts.think !== undefined}
+      <Thinking text={parts.think} done={parts.closed} last={it.id === lastThought} />
+    {/if}
+    {#if parts.reply || (parts.think === undefined && !it.fields.done)}
+      <Markdown text={parts.reply} done={!!it.fields.done} />
+    {/if}
+  {/if}
+{/snippet}
+
+<style>
+  .reply {
+    display: flex;
+    gap: 12px;
+    min-width: 0;
+  }
+  .mark {
+    flex: none;
+    padding-top: 1px;
+    height: 22px;
+  }
+  .body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .entry + .entry {
+    margin-top: 12px;
+  }
+  .entry.tight {
+    margin-top: 0;
+  }
+  .guide {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font: 400 12.5px/18px var(--font);
+    color: var(--text-3);
+    padding-left: 22px;
+  }
+  .role {
+    font: 500 12px/18px var(--font);
+    color: var(--purple);
+    background: var(--ultra-bg);
+    border-radius: 4px;
+    padding: 0 5px;
+  }
+  .refusal {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    font: 400 13px/20px var(--font);
+    color: var(--text-2);
+  }
+</style>
