@@ -15,7 +15,7 @@
   import WorkflowDetail from "./WorkflowDetail.svelte";
   import Wordmark from "../../../lib/ui/Wordmark.svelte";
   import { runCommand } from "../lib/commands";
-  import { age, ago, duration, phaseName, plural } from "../lib/format";
+  import { ago, duration, phaseName, plural } from "../lib/format";
   import { navigate, Toasts } from "../lib/host.svelte";
   import { useHidden, useNow } from "../lib/live.svelte";
   import { jobAddress, jobName, jobState, readWork, workflowPosition, workMoves, type AgentView, type JobView } from "../lib/work";
@@ -46,7 +46,8 @@
     if (work.workflow) out.push({ id: work.workflow.id, kind: "workflow", section: "Workflow" });
     if (work.todos.length) out.push({ id: "tasks", kind: "tasks", section: "Tasks" });
     for (const a of work.agents) out.push({ id: a.id, kind: "agent", section: "Agents" });
-    for (const j of work.jobs) out.push({ id: j.id, kind: "job", section: "Jobs" });
+    // Ended jobs go under JUST ENDED, after the running ones (the board).
+    for (const j of work.jobs) out.push({ id: j.id, kind: "job", section: jobState(j) === "running" ? "Jobs" : "Just ended" });
     if (bench) out.push({ id: "bench", kind: "bench", section: "Bench" });
     return out;
   });
@@ -264,10 +265,11 @@
                   {#if st === "running"}<Icon name="job" size={14} class="warnc" />{:else}<Mark state={st} size={14} />{/if}
                   <span class="name">{jobName(j)}</span>
                   <span class="cmdh kdp-mono">{j.command || j.label}</span>
-                  <span class="t kdp-num">{age(now - j.started_at)}</span>
+                  <!-- how long it ran (runs), as its detail says it -->
+                  <span class="t kdp-num">{duration(Math.max(0, (j.ended_at ?? now) - j.started_at))}</span>
                 </span>
                 <span class="l2">
-                  {#if st === "running"}{starterOf(j) ? "started by " + starterOf(j) : jobAddress(j) ? "serving " + jobAddress(j) : j.label !== j.command ? j.label : "running"}{:else}<span class={st === "failed" ? "bad" : ""}>{j.exit_code !== undefined ? "exit " + j.exit_code : st}</span> · ended {j.ended_at ? ago(j.ended_at, now) : ""}{/if}
+                  {#if st === "running"}{starterOf(j) ? "started by " + starterOf(j) : jobAddress(j) ? "serving " + jobAddress(j) : j.label !== j.command ? j.label : "running"}{:else}<span class={st === "failed" ? "bad" : ""}>{st === "stopped" ? "stopped" : j.exit_code !== undefined ? "exit " + j.exit_code : st}</span>{#if j.ended_at} · ended {ago(Math.min(j.ended_at, now), now)}{/if}{/if}
                 </span>
               {/if}
             </button>

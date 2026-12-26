@@ -86,7 +86,10 @@ test("jobs: output, the port it serves, copy, and stop from the work view, the p
   // The work view: the list of jobs, the server's detail with its output, address, pid and log.
   await page.keyboard.press("Control+e");
   const view = page.getByRole("region", { name: "Work" });
-  await expect(view.getByRole("listbox", { name: "Jobs" }).getByRole("option")).toHaveCount(3);
+  // the running two under JOBS, the quick one under JUST ENDED (the AgentsJobs board)
+  await expect(view.getByRole("listbox", { name: "Jobs" }).getByRole("option")).toHaveCount(2);
+  await expect(view.getByRole("listbox", { name: "Just ended" }).getByRole("option")).toHaveCount(1);
+  await expect(view.getByRole("listbox", { name: "Just ended" }).getByRole("option")).toContainText(/exit 0 · ended/);
   await expect(view.locator(".summary")).toContainText("2 running");
   await expect(view.locator(".summary")).toContainText("1 finished");
   await view.getByRole("option", { name: new RegExp(`${serverId.replace("job", "job ")}\\b.*node serve\\.js`) }).click();
