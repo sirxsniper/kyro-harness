@@ -50,7 +50,7 @@
   );
   const session = $derived(sessionProp ?? shell?.active);
   // svelte-ignore state_referenced_locally (the store follows the prefs from here on)
-  const store = new PrefsStore(backend, prefsProp ?? defaultPrefs(), prefsProp ? undefined : shell);
+  const store = new PrefsStore(backend, prefsProp ?? defaultPrefs(), shell);
   const engine = new EngineLink();
   const setup = new SetupAsks();
   const update = $state<{ info: UpdateInfo | undefined }>({ info: shell?.update });
