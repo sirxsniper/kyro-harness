@@ -370,7 +370,7 @@ has a test that marks it (`test.fail` in the E2E, `KnownIssue` in the core
 tests: they fail with `KD_STRICT=1`, and the E2E marker turns red when
 fixed, so it is removed then).
 
-- **services, the window (bug):** `ui.Desktop.take` decodes each event into
+- **Fixed in review:** **services, the window (bug):** `ui.Desktop.take` decodes each event into
   `api.Event`, whose `Status` is a string (command_ack's). A `state` event
   that carries the `status` part (an object) fails to decode and is
   skipped, so the window never learns a session works or waits:
@@ -379,15 +379,15 @@ fixed, so it is removed then).
   the idle sessions' ending all go without it. Decode the type first (or a
   struct with only the fields `take` needs). Spec: joins › "quitting while
   Kyro works is refused until forced".
-- **services, the window (bug):** `OpenSession({conversation: <path>})`
+- **Fixed in review (the window passes `--resume=<file id>`):** **services, the window (bug):** `OpenSession({conversation: <path>})`
   passes the log's path to the core's `--resume`, which matches ids, names
   and titles only ("No conversation here matches …", the core ends with
   code 1). Pass `session.FileID(path)` (or make `--resume` take a path).
   Spec: joins › "a conversation closed and opened again has its history".
-- **services, the window:** `Window("restore")` only un-maximises; a
+- **Fixed in review:** **services, the window:** `Window("restore")` only un-maximises; a
   minimised window stays minimised. The tests bring it back by starting the
   app again (the single instance restores it).
-- **services or the engine:** a core with no server at all probes
+- **Done in review: `KYRO_NO_LOCAL_SCAN=1` makes `provider.DetectLocal` find nothing.** **services or the engine:** a core with no server at all probes
   localhost's model ports (8080, 11434, 1234 …: `provider.DetectLocal`).
   Please honour a variable (e.g. `KYRO_NO_LOCAL_SCAN=1`) so the first-run
   E2E (no settings, the connect step) can run without touching 8080; until
