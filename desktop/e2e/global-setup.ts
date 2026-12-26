@@ -17,6 +17,8 @@ function goExe(): string {
 
 const projects = process.argv.filter((a) => a.startsWith("--project=")).map((a) => a.slice("--project=".length));
 const onlyMock = projects.length > 0 && projects.every((p) => p === "mock");
+// The live suite talks to a real model server: no fake one is built for it.
+const onlyLive = projects.length > 0 && projects.every((p) => p === "live");
 
 export default async function globalSetup(): Promise<() => Promise<void>> {
   let made = "";
@@ -29,7 +31,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     if (process.env.KD_BUILD === "1" || !existsSync(appExe())) {
       execFileSync("pwsh", ["-NoProfile", "-File", join(desktopDir, "scripts", "build.ps1"), "-Go", goExe()], { stdio: "inherit", cwd: desktopDir });
     }
-    if (!process.env.KD_FAKEMODEL || !existsSync(process.env.KD_FAKEMODEL)) {
+    if (!onlyLive && (!process.env.KD_FAKEMODEL || !existsSync(process.env.KD_FAKEMODEL))) {
       const out = join(process.env.KD_RUN_DIR, "fakemodel.exe");
       execFileSync(goExe(), ["build", "-o", out, "./test/fakemodel/cmd/fakemodel"], { stdio: "inherit", cwd: desktopDir });
       process.env.KD_FAKEMODEL = out;

@@ -13,7 +13,7 @@ it. The plan behind it is [PLAN.md](PLAN.md) (c) and (d).
 | Frontend in a browser | every screen against the mock backend, in the installed Edge | `desktop/e2e/specs/<area>/mock-*.spec.ts` | `pwsh desktop/scripts/e2e.ps1 -Project mock` |
 | E2E, real window | the user's paths in the real WebView2 window, real cores, the fake server | `desktop/e2e/specs/<area>/app-*.spec.ts` | `pwsh desktop/scripts/e2e.ps1` |
 | Resources | idle and streaming CPU, memory, start time, sizes against the budget | `desktop/e2e/specs/measure/*.measure.ts` | `pwsh desktop/scripts/measure.ps1` |
-| Live | real models, by hand | the owner's PC, announced first | the checklist at the end |
+| Live | the user's main paths in the real window against a real model server (any model) | `desktop/e2e/specs/live/live-*.spec.ts` | `pwsh desktop/scripts/live.ps1 -Model <id>` (announced first: it uses the loaded model) |
 
 ## Rules every test keeps
 
@@ -29,6 +29,8 @@ it. The plan behind it is [PLAN.md](PLAN.md) (c) and (d).
   18080 are refused everywhere (the fake server refuses them even when
   asked).
 - **No live models, no GPU** in any automated test: the fake server only.
+  The live suite (below) is the one exception, run only by hand with
+  `live.ps1`, never part of the default run.
 - **Own processes only.** The E2E library ends an app with
   `kyro-desktop --quit` on that app's own home (its process tree is ended
   only if it has not gone 15 s later); a core test closes the core's stdin
@@ -368,7 +370,65 @@ not kept). `TestTheSetupToolSpeaksTheWindowsTypes` runs the built core's
 setup tool (doctor, ports, mcp) and decodes each answer strictly into the
 window's types, so a renamed field fails it.
 
+## Live (`desktop/scripts/live.ps1`)
+
+The main paths in the real window against a real model server, so the app
+is proven with whatever model is loaded, not only the fake one. Not part of
+any default run: the specs skip without `KD_LIVE_MODEL`, and the `live`
+Playwright project is run only by the script. It never starts a model
+server and never loads or switches a model.
+
+```
+pwsh desktop\scripts\live.ps1 -Model Lyra -Vision
+pwsh desktop\scripts\live.ps1 -Model Nova -Grep "L3:|L4:" -SkipBuild -Shots <folder>
+```
+
+The script refuses to start while one of `-HoldFiles` exists (the owner's
+"no GPU now" switches), checks that `-Model` is listed and loaded at `-Base`
+(default `http://127.0.0.1:8090/v1`), reads the server's key from `-KeyFile`
+into the variable `-KeyEnv` (default `KC_LIVE_KEY`; never printed, written
+or put on a command line), builds the app into a run folder under
+`-RunRoot` (default `D:\temp\kdl\<id>`; `-AppDir` or `-SkipBuild` to use a
+built one) and runs the `live` project. Every app gets a throwaway home in
+the run folder (`KYRO_DESKTOP_HOME`, `KYRO_HOME`), `KYRO_KILL_SCOPE` the run
+folder, `KYRO_NO_LOCAL_SCAN=1`, and `reserved_ports` 8080, 8090-8092, 8888
+and 18080 in its settings; its server is saved with `key_env`, never with
+the key. Screenshots (`<model>-<step>.png`, dark, 1440 × 920) and
+`live-results-<model>.json` (each scenario's status, time, notes, every
+request it made, its screenshots) go to `-Shots` (default
+`<RunRoot>\shots\<model>`). The run folder goes when everything passed
+(`-Keep` keeps it); a failure keeps it with the failed scenario's
+screenshot, screen text, events and logs in `results\`.
+
+The specs are driven only by the environment the script sets:
+`KD_LIVE_MODEL`, `KD_LIVE_BASE`, `KD_LIVE_KEY_ENV`, `KD_LIVE_VISION=1` (the
+model takes pictures), `KD_LIVE_SHOTS`, `KD_LIVE_OUT`. Each app talks to
+the server through a recording pass-through proxy (`live-lib.ts`) on a free
+port: what the app asked (model, effort, sampling fields, tools, pictures)
+and what came back (sizes, finish, usage, tok/s) are checked and recorded;
+no header is kept, so never a key. Every request is checked to name
+`-Model`. Assertions check behaviour (a file written and run, a card
+answered from the window, a stream stopped, what reached the model), never
+a model's exact words; timeouts are generous (a tool task may take
+minutes).
+
+| Id | Scenario |
+|---|---|
+| L1 | First run: the welcome's "Any server by address", the project picked and trusted, the live address, the key as `$KC_LIVE_KEY` (the key field takes `$NAME`: the server is saved with `key_env`), the server named, the loaded model taken and listed as loaded and current; the key is nowhere in the home; a first reply |
+| L2 | A Markdown reply with a code block: headings, a list, highlighted code, no `<think>`, tool-call or template markup in it; thinking folded (a thought of 10 s or more as "Thought for …", a shorter one opened with Ctrl T); a turn that only talked has no footer, its speed is the status bar's "last reply" and the Session tab's; the status bar's tokens; no sampling field the user did not set |
+| L3 | Ask mode: "create hello.py … then run it": a permission card for the write and one for the command, answered from the window; the write's row with its diff, the command's output "5", the footer's files and figures; the Changes view lists hello.py |
+| L4 | An edit to hello.py shown as a diff (card and row); Undo this turn in the Changes view; the file as it was |
+| L5 | A long story stopped mid-stream: idle at once, "Stopped", the server's request ended, the box usable; then a message sent "After this turn" (the split Send) while a turn works: queued, sent when the turn ends, answered |
+| L6 | Plan first in Options: the next message plans; the plan approval card; Build it now; the work done |
+| L7 | Bypass chosen in Options (never a start mode), a fresh folder: a small page made and checked; no card asked (a guard asked would be declined, never allowed); the proof and picture rows shown |
+| L8 | Options' reasoning effort changed: the next request carries it; the Context popover and the status: the model's window as the server lists it |
+| L9 | With `-Vision`: a PNG attached with the Attach button; the model says what is in it (a red disc); the request carried the picture to that model |
+| L10 | While a real reply streams: the app's CPU and private memory by process (window, core, WebView2), then idle after the turn; the model's tok/s (the app's and the proxy's); set against the budget in the notes (the resource probe is its gate); after the turn no endless animation runs and the CPU is near nothing |
+| L11 | A second session in a second project (Ctrl O) opened while the first works: both finish; the rail switches between them, each with its own conversation |
+
 ## Live checklist (by hand, announced first: it loads models)
+
+What the live suite does not cover yet:
 
 On the owner's PC, with Kyro Desktop installed or from `desktop\bin`:
 
