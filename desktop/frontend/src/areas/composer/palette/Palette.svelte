@@ -22,7 +22,7 @@
     | { kind: "cmd"; m: Match; head?: string }
     | { kind: "choice"; cmd: Cmd; value: string }
     | { kind: "session"; c: Conversation; head?: string }
-    | { kind: "setting"; key: string; label: string; value: string; head?: string }
+    | { kind: "setting"; key: string; label: string; value: string; section: string; head?: string }
     | { kind: "file"; path: string; hits: number[]; head?: string };
 
   // svelte-ignore state_referenced_locally (the text it opens with)
@@ -38,7 +38,7 @@
   const commands = $derived(mergeCommands(st?.commands));
 
   let conversations = $state<Conversation[]>([]);
-  let settings = $state<{ key: string; label: string; value: string }[]>([]);
+  let settings = $state<{ key: string; label: string; value: string; section: string }[]>([]);
   let files = $state<{ path: string; hits: number[] }[]>([]);
 
   onMount(() => {
@@ -49,8 +49,8 @@
       void session
         .send({ type: "desktop.settings" })
         .then((ack) => {
-          const groups = (ack.result as { groups?: { rows: { key: string; label: string; value: string; desktop?: string }[] }[] } | undefined)?.groups ?? [];
-          settings = groups.flatMap((g) => g.rows.filter((r) => r.desktop !== "hidden"));
+          const groups = (ack.result as { groups?: { name: string; rows: { key: string; label: string; value: string; desktop?: string }[] }[] } | undefined)?.groups ?? [];
+          settings = groups.flatMap((g) => g.rows.filter((r) => r.desktop !== "hidden").map((r) => ({ ...r, section: sectionOf(g.name, r.key) })));
         })
         .catch(() => {});
     }
@@ -85,6 +85,14 @@
     }, 80);
     return () => clearTimeout(t);
   });
+
+  // the Settings window's section for a /settings row
+  function sectionOf(group: string, key: string): string {
+    if (key === "mcp" || key === "skills" || key === "hooks" || key === "plugins") return "extensions";
+    if (key === "motion" || key === "thinking") return "appearance";
+    if (key === "alerts") return "alerts";
+    return { Model: "models", Behaviour: "behaviour", Connections: "models", Safety: "safety", Screen: "appearance" }[group] ?? "models";
+  }
 
   const leftGroups = ["Work", "Your commands", "Skills", "Session"];
   const rightGroups = ["Project", "Settings"];
@@ -187,7 +195,7 @@
     if (e.kind === "session" && session) {
       host.openConversation(session.info.folder, e.c.path, e.c.session);
     } else if (e.kind === "setting") {
-      host.open("settings", e.key);
+      host.open("settings", e.section);
     } else if (e.kind === "file" && session) {
       const d = draftOf(session.id);
       d.add({ kind: "mention", path: e.path, name: e.path.split(/[\\/]/).pop() || e.path });
