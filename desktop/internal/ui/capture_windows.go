@@ -186,3 +186,11 @@ func decodeDIB(b []byte) (image.Image, error) {
 	}
 	return img, nil
 }
+
+// clipboardPNG is the picture on the clipboard now as a PNG (nil: none).
+func clipboardPNG() ([]byte, error) {
+	if b, ok := clipboardPicture(); ok {
+		return b, nil
+	}
+	return nil, nil
+}

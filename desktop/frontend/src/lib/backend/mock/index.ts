@@ -261,6 +261,13 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
       const ref = { blob, name, size: 48213, content_type: "image/png", kind: "picture" as const };
       return { path: "C:\\mock\\attach\\" + name, name, size: 48213, mime: "image/png", kind: "picture" as const, ref, preview: "/icon.png" };
     },
+    async clipboardPicture() {
+      // As if a 1280×800 picture was on the clipboard.
+      const blob = "d".repeat(64);
+      const name = "pasted.png";
+      const ref = { blob, name, size: 96210, content_type: "image/png", kind: "picture" as const };
+      return { path: "C:\\mock\\attach\\" + name, name, size: 96210, mime: "image/png", kind: "picture" as const, ref, preview: "/icon.png" };
+    },
     ...mockSetup(),
     async attachData(name, mime) {
       return { path: "C:\\mock\\attach\\" + name, name, size: 2048, mime, kind: mime.startsWith("image/") ? ("picture" as const) : ("text" as const), ref: { blob: "0".repeat(64), name, size: 2048, content_type: mime, kind: mime.startsWith("image/") ? ("picture" as const) : ("text" as const) } };

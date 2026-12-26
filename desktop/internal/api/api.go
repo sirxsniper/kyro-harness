@@ -142,6 +142,10 @@ type Backend interface {
 	// system's own snipping (Windows: ms-screenclip) and attaches it as a
 	// picture; an empty AttachFile when none was chosen in time (2 min).
 	CaptureScreen() (AttachFile, error)
+	// ClipboardPicture attaches the picture on the clipboard now ("Paste
+	// from the clipboard" in the attach menu, without the page's leave to
+	// read it); an empty AttachFile when there is none.
+	ClipboardPicture() (AttachFile, error)
 
 	// ---- the engine's setup outside a session (setup.go) ----
 

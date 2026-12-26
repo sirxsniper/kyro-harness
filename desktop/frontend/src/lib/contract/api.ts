@@ -67,6 +67,8 @@ export interface Backend {
   attachData(name: string, mime: string, base64: string): Promise<AttachFile>;
   /** The system's own snipping (Windows); an AttachFile with an empty path when none was chosen in time. */
   captureScreen(): Promise<AttachFile>;
+  /** The picture on the clipboard now, attached (the attach menu's "Paste from the clipboard"); an empty path when none. */
+  clipboardPicture(): Promise<AttachFile>;
 
   // ---- the engine's setup outside a session (setup.ts)
   /** kyro plugin: add, update, remove, enable, disable. A question comes back as ask. */
@@ -131,6 +133,7 @@ export const goMethods: Record<Exclude<keyof Backend, "on">, string> = {
   attach: "Attach",
   attachData: "AttachData",
   captureScreen: "CaptureScreen",
+  clipboardPicture: "ClipboardPicture",
   plugin: "Plugin",
   mcpServer: "MCPServer",
   doctor: "Doctor",

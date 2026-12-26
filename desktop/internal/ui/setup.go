@@ -154,3 +154,14 @@ func (d *Desktop) CaptureScreen() (api.AttachFile, error) {
 	}
 	return d.attachBytes("capture "+time.Now().Format("2006-01-02 15-04-05")+".png", "image/png", b)
 }
+
+// ClipboardPicture attaches the picture on the clipboard now (the attach
+// menu's "Paste from the clipboard", without the page asking for leave to
+// read the clipboard); an empty path when there is none.
+func (d *Desktop) ClipboardPicture() (api.AttachFile, error) {
+	b, err := clipboardPNG()
+	if err != nil || b == nil {
+		return api.AttachFile{}, err
+	}
+	return d.attachBytes("pasted "+time.Now().Format("2006-01-02 15-04-05")+".png", "image/png", b)
+}

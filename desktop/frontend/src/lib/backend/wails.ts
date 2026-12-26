@@ -45,6 +45,7 @@ export function wailsBackend(): Backend {
     attach: (paths) => call("attach", paths),
     attachData: (name, mime, b64) => call("attachData", name, mime, b64),
     captureScreen: () => call("captureScreen"),
+    clipboardPicture: () => call("clipboardPicture"),
     plugin: (req) => call("plugin", req),
     mcpServer: (req) => call("mcpServer", req),
     doctor: (folder) => call("doctor", folder),
