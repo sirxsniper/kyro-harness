@@ -15,7 +15,7 @@
   import WorkflowDetail from "./WorkflowDetail.svelte";
   import Wordmark from "../../../lib/ui/Wordmark.svelte";
   import { runCommand } from "../lib/commands";
-  import { ago, duration, phaseName, plural } from "../lib/format";
+  import { ago, duration, phaseName, plural, stepDuration } from "../lib/format";
   import { navigate, Toasts } from "../lib/host.svelte";
   import { useHidden, useNow } from "../lib/live.svelte";
   import { jobAddress, jobName, jobState, readWork, workflowPosition, workMoves, type AgentView, type JobView } from "../lib/work";
@@ -274,10 +274,10 @@
                   <span class="name">{jobName(j)}</span>
                   <span class="cmdh kdp-mono">{j.command || j.label}</span>
                   <!-- how long it ran (runs), as its detail says it -->
-                  <span class="t kdp-num">{duration(Math.max(0, (j.ended_at ?? now) - j.started_at))}</span>
+                  <span class="t kdp-num">{stepDuration(Math.max(0, (j.ended_at ?? now) - j.started_at))}</span>
                 </span>
                 <span class="l2">
-                  {#if st === "running"}{starterOf(j) ? "started by " + starterOf(j) : jobAddress(j) ? "serving " + jobAddress(j) : j.label !== j.command ? j.label : "running"}{:else}<span class={st === "failed" ? "bad" : ""}>{st === "stopped" ? "stopped" : j.exit_code !== undefined ? "exit " + j.exit_code : st}</span>{#if j.ended_at} · ended {ago(Math.min(j.ended_at, now), now)}{/if}{/if}
+                  {#if st === "running"}{starterOf(j) ? "started by " + starterOf(j) : jobAddress(j) ? "serving " + jobAddress(j) : j.label !== j.command ? j.label : "running"}{:else}<span class={st === "failed" ? "bad" : ""}>{st === "stopped" ? "stopped" : j.exit_code !== undefined ? "exit " + j.exit_code : st}</span>{j.ended_at ? " · ended " + ago(Math.min(j.ended_at, now), now) : ""}{/if}
                 </span>
               {/if}
             </button>

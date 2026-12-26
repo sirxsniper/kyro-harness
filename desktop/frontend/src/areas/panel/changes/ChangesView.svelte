@@ -237,8 +237,7 @@
     <h1 class="title">Changes</h1>
     {#if result && !stale}
       <span class="summary kdp-num">
-        {#if files.length + (result.more ?? 0)}{plural(files.length + (result.more ?? 0), "file")}{#if counted} · <span class="add">+{result.added ?? 0}</span>
-            <span class="rem">−{result.removed ?? 0}</span>{/if}{:else}no files{/if}
+        {#if files.length + (result.more ?? 0)}{plural(files.length + (result.more ?? 0), "file")}{#if counted}{" · "}<span class="add">+{result.added ?? 0}</span>{" "}<span class="rem">−{result.removed ?? 0}</span>{/if}{:else}no files{/if}
       </span>
     {/if}
     <span class="grow"></span>
