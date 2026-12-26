@@ -413,6 +413,13 @@ export class EngineLink {
     );
   }
 
+  /** What was said beside a control goes (the change it was about worked since). */
+  unsay(key: string): void {
+    clearTimeout(this.timers.get(key));
+    this.timers.delete(key);
+    delete this.said[key];
+  }
+
   // ---- flows
 
   private run(key: string, start: Start, steps: Step[], opts: RunOptions): Promise<RunResult> {
@@ -450,6 +457,8 @@ export class EngineLink {
         if (last && (last.level !== "ok" || opts.echo)) this.say(key, cut(last.text), last.level === "info" && opts.echo ? "ok" : last.level);
         // with echo and nothing said, the control shows what happened (a switch on, a server reconnected)
         else if (!opts.echo && (last || !this.closed)) this.say(key, "Saved", "ok");
+        // and a warning left from before (remote control needing the sign-in, now done) goes
+        else if (opts.echo && !last) this.unsay(key);
       }
       return { ok: true, said, listed, printed: this.printedSince(s, from) };
     } catch (e) {
