@@ -2,8 +2,10 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -329,6 +331,41 @@ func TestMainFlowsHaveTheirOwnItems(t *testing.T) {
 		if it.Kind == "tool_call" && (it.Fields["diff_format"] != "numbered" || it.Fields["added"] != 1 || it.Fields["removed"] != 1) {
 			t.Fatalf("edit: %v", it.Fields)
 		}
+	}
+}
+
+// Stopping a turn says "Stopping…" while it stops; once the turn has
+// ended (its end says Stopped, and the line after it what to do), that
+// line goes: the conversation says the stop once, not three times.
+func TestStoppingLineGoesWhenTheTurnEnds(t *testing.T) {
+	m, _ := rcModel(t, nil)
+	m.startTurn("Write a long story")
+	m.Update(evMsg(agent.Event{Kind: agent.EvText, Text: "Once upon a time"}))
+	m.stop()
+	notices := func() (out []string) {
+		for _, it := range m.mirror().Items() {
+			if it.Kind == "notice" {
+				out = append(out, fmt.Sprint(it.Fields["text"]))
+			}
+		}
+		return out
+	}
+	if n := notices(); !slices.Contains(n, "Stopping…") {
+		t.Fatalf("while it stops: %q", n)
+	}
+	m.Update(evMsg(agent.Event{Kind: agent.EvTurnEnd}))
+	n := notices()
+	if slices.Contains(n, "Stopping…") || !slices.Contains(n, "Stopped. Tell Kyro what to do differently.") {
+		t.Fatalf("after the turn: %q", n)
+	}
+	var end remote.Item
+	for _, it := range m.mirror().Items() {
+		if it.Kind == "turn_end" {
+			end = it
+		}
+	}
+	if end.Fields["outcome"] != "stopped" {
+		t.Fatalf("the turn's end: %v", end.Fields)
 	}
 }
 

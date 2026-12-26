@@ -40,7 +40,7 @@ type rcItems struct {
 	runs         map[int]bool
 	runsEnded    map[int]bool // the runs whose item says how they ended (rcRunsEnded)
 	from         *rcFrom      // the page message being sent now
-	stopping     string       // the "Stopping…" notice
+	stopping     string       // the "Stopping…" notice, gone when the turn ends
 	turnStarted  time.Time
 	noticeAt     map[string]string // the latest notice id by tag
 	thinkMs      int64             // the turn's reasoning so far, in ms
@@ -583,6 +583,11 @@ func sameLines(v any, lines []string) bool {
 
 // rcTurnEnd is a turn's closing lines as an item.
 func (m *model) rcTurnEnd(e agent.Event) {
+	// The stop is done: "Stopping…" goes, and the turn's end says Stopped.
+	if id := m.rc.items.stopping; id != "" {
+		m.mirror().Remove(id)
+		m.rc.items.stopping = ""
+	}
 	status := ""
 	switch {
 	case e.Unverified && e.NoChecks:
