@@ -43,6 +43,8 @@ type ConversationTurn struct {
 	// /rewind lists them in.
 	Index int    `json:"index"`
 	User  string `json:"user"` // what the user wrote (a preview: at most 4,000 bytes)
+	// At is when the user sent it (unix ms), as the log says (0: not known).
+	At int64 `json:"at,omitempty"`
 	// Replies are Kyro's answers in the turn, without its thinking (at
 	// most 6, each at most 1,200 bytes).
 	Replies []string `json:"replies"`

@@ -143,9 +143,11 @@ interface Base {
 
 export interface ItemFields {
   welcome: Base & { mode: Mode };
-  history: Base & { turns: { user: string; replies: string[]; tools: number }[]; earlier: number };
+  history: Base & { turns: { user: string; replies: string[]; tools: number; /** When it was sent (unix ms), when the session knows. */ at?: number }[]; earlier: number };
   user_message: Base & {
     text: string;
+    /** When it was sent (unix ms). */
+    at?: number;
     from: "terminal" | "remote";
     note?: string;
     shell?: boolean;
