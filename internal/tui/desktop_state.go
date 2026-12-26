@@ -125,7 +125,7 @@ func (m *model) deskBack(text string) {
 }
 
 // deskTurnEnded notes a turn's end: "done" in the window's title until the
-// user looks, and a new tip.
+// user looks.
 func (m *model) deskTurnEnded() {
 	if m.desk == nil {
 		return
@@ -133,7 +133,38 @@ func (m *model) deskTurnEnded() {
 	if m.away() {
 		m.desk.unseen = true
 	}
-	m.desk.tip = sideTips[(len(m.a.Turns())+int(time.Now().Unix()/60))%len(sideTips)]
+}
+
+// deskTips are the terminal's tips (sideTips) as the window says them: its
+// keys, buttons and places where the terminal names its own.
+var deskTips = []string{
+	"/plan writes a plan you approve before anything changes",
+	"Add #20-45 after a file to attach just those lines",
+	"!! runs a command for you alone: Kyro does not see it",
+	"Send as a side question to ask without touching the work",
+	"Ctrl R searches every message you sent here",
+	"Fork tries another direction from this point",
+	"Esc Esc goes back to before an earlier message",
+	"Name this session (F2) so you find it later",
+	"Shift Tab moves between Ask, Auto and Bypass",
+	"Compact makes room in the context, keeping a summary",
+	"Your instructions are lines Kyro follows in every project",
+	"Ctrl E opens the work: every agent and job, step by step",
+}
+
+// deskTip is the Session tab's tip: one picked when a conversation opens
+// (the session's start, /new, /resume, /fork), another than the last, and
+// never changed on a timer or by a turn.
+func (m *model) deskTip() string {
+	if log := m.a.LogPath(); m.desk.tip == "" || log != m.desk.tipLog {
+		m.desk.tipLog = log
+		i := int(time.Now().UnixMilli() % int64(len(deskTips)))
+		if deskTips[i] == m.desk.tip {
+			i = (i + 1) % len(deskTips)
+		}
+		m.desk.tip = deskTips[i]
+	}
+	return m.desk.tip
 }
 
 // deskPart is the desktop state part.
@@ -177,10 +208,7 @@ func (m *model) deskPart() map[string]any {
 		t["state"] = "done"
 	}
 	p["title"] = t
-	if m.desk.tip == "" {
-		m.desk.tip = sideTips[int(time.Now().Unix()/60)%len(sideTips)]
-	}
-	p["tip"] = m.desk.tip
+	p["tip"] = m.deskTip()
 	if b := m.deskBench(); b != nil {
 		p["bench"] = b
 	}

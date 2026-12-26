@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -209,5 +210,34 @@ func TestDesktopPicksWhatActsOnThisComputer(t *testing.T) {
 	m.desk = nil
 	if m.pickOffPage(open) == "" {
 		t.Fatal("a console page may open the page on this computer")
+	}
+}
+
+// The Session tab's tip is in the window's words, picked when a
+// conversation opens and kept through its turns (design spec 5f).
+func TestDesktopTipIsTheWindowsAndChangesOnlyWithTheConversation(t *testing.T) {
+	m, v := deskModel(t)
+	tip, _ := asJSON(deskPartOf(t, v))["tip"].(string)
+	if !slices.Contains(deskTips, tip) {
+		t.Fatalf("tip %q is not one of the window's", tip)
+	}
+	if len(deskTips) != len(sideTips) {
+		t.Fatalf("%d window tips for the terminal's %d", len(deskTips), len(sideTips))
+	}
+	for _, w := range deskTips {
+		if strings.Contains(w, "tab opens") || strings.Contains(w, "/resume") || strings.Contains(w, "ctrl+") || strings.Contains(w, "/instructions") {
+			t.Fatalf("a terminal tip in the window: %q", w)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		m.deskTurnEnded()
+		time.Sleep(2 * time.Millisecond)
+		if got := m.deskPart()["tip"]; got != tip {
+			t.Fatalf("the tip changed without a new conversation: %q -> %q", tip, got)
+		}
+	}
+	m.desk.tipLog = "another conversation"
+	if got := m.deskPart()["tip"]; got == tip || !slices.Contains(deskTips, got.(string)) {
+		t.Fatalf("another conversation keeps the tip %q (now %q)", tip, got)
 	}
 }
