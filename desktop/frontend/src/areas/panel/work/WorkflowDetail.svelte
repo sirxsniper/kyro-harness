@@ -82,7 +82,11 @@
       {/if}
     </div>
     {#if wf.state === "running"}
-      <StopButton label="Stop the workflow" question="Stop the workflow? Its agents and jobs stop too." bind:armed={stopArmed} onstop={() => send(session, { type: "stop", target: "workflow" }, toasts)} />
+      <!-- a slot of its own at the top right: the wider question it opens
+           lies over the intro, never reflowing its lines -->
+      <div class="stop">
+        <StopButton label="Stop the workflow" question="Stop the workflow? Its agents and jobs stop too." bind:armed={stopArmed} onstop={() => send(session, { type: "stop", target: "workflow" }, toasts)} />
+      </div>
     {/if}
   </div>
 
@@ -91,7 +95,9 @@
     {#each wf.phases as p (p.name)}
       {const list = $derived(byPhase.get(p.name) ?? [])}
       {const open = $derived(isOpen(p.name, p.state))}
-      {const done = $derived(list.filter((a) => a.state !== "running").length)}
+      {const done = $derived(list.filter((a) => a.state === "finished").length)}
+      {const stoppedN = $derived(list.filter((a) => a.state === "stopped").length)}
+      {const failedN = $derived(list.filter((a) => a.state === "failed").length)}
       {const head = $derived(list.find((a) => a.state === "running") ?? list[list.length - 1])}
       <li class={["step", open && "open", p.state === "running" && "now"]}>
         <button type="button" class="srow" aria-expanded={open} onclick={() => toggle(p.name, p.state)}>
@@ -115,7 +121,7 @@
                 <span class="sq-row" role="img" aria-label={`${done} of ${list.length} agents done`}>
                   {#each list as a (a.id)}<span class={["sq", square(a)]}></span>{/each}
                 </span>
-                <span>{done} of {list.length} {list.length === 1 ? "agent" : "agents"} done{head?.activity ? " · " + head.activity : ""}</span>
+                <span>{done} of {list.length} {list.length === 1 ? "agent" : "agents"} done{stoppedN ? ` · ${stoppedN} stopped` : ""}{failedN ? ` · ${failedN} failed` : ""}{head?.state === "running" && head.activity ? " · " + head.activity : ""}</span>
               </div>
               <div class="table" role="table" aria-label={`Agents of ${phaseName(p.name)}`}>
                 <div class="tr th" role="row">
@@ -128,8 +134,8 @@
                       <span class="kdp-chip role">{a.role}</span>
                       <button type="button" class="aname" onclick={() => onagent(a.id)}>{a.title}</button>
                     </span>
-                    <span role="cell" class="r kdp-num">{a.tool_calls ?? a.steps.length}</span>
-                    <span role="cell" class="r kdp-num">{duration((a.ended_at ?? now) - a.started_at)}</span>
+                    <span role="cell" class="r kdp-num">{Math.max(a.tool_calls ?? 0, a.steps.length)}</span>
+                    <span role="cell" class="r kdp-num">{duration(Math.max(0, (a.ended_at ?? now) - a.started_at))}</span>
                     <span role="cell" class="act">
                       {#if a.state === "running" && a.background}
                         <StopButton
@@ -180,17 +186,35 @@
     max-width: 920px;
   }
   .top {
+    position: relative;
     display: flex;
     align-items: flex-start;
     gap: 16px;
-    flex-wrap: wrap;
   }
   .intro {
     flex: 1;
-    min-width: 240px;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 6px;
+  }
+  .top:has(.stop) .intro {
+    padding-right: 220px; /* the Stop the workflow button's room */
+  }
+  .stop {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 1;
+    max-width: 100%;
+    display: flex;
+    justify-content: flex-end;
+  }
+  @container (max-width: 760px) {
+    .top:has(.stop) .intro {
+      padding-right: 0;
+      padding-top: 40px;
+    }
   }
   .caps {
     display: inline-flex;
@@ -352,6 +376,11 @@
   .sq.fail {
     background: var(--p-bad);
     border-color: var(--p-bad);
+  }
+  /* stopped: the warn ■ the agent's own mark has */
+  .sq.stop {
+    background: var(--p-warn);
+    border-color: var(--p-warn);
   }
   .table {
     border: 1px solid var(--p-line-soft);

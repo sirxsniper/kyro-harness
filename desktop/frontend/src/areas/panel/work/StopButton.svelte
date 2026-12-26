@@ -49,12 +49,15 @@
 {/if}
 
 <style>
+  /* as tall as the button it replaces (32: 2 + the 28 px buttons + 2), so
+     opening it moves nothing */
   .confirm {
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 10px;
-    padding: 6px 6px 6px 12px;
+    gap: 2px 10px;
+    min-height: 32px;
+    padding: 2px 2px 2px 12px;
     border-radius: 8px;
     background: var(--p-warn-bg);
     max-width: 100%;
