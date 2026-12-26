@@ -8,18 +8,28 @@
 // sizes of the programs and the frontend. It prints a table and writes it
 // as JSON ($KD_MEASURE_JSON, else measure.json in the run folder).
 //
-//   KD_MEASURE_IDLE=60     seconds of each idle sample (default 60; 10 with KD_MEASURE_QUICK=1)
-//   KD_MEASURE_QUICK=1     shorter samples, no wait for idle sessions to end
-//   KD_PACKAGE_DIR=<dir>   where the installer and the portable exe are, for their sizes
+// The idle figures come first from the app started on its own, with no
+// debugger attached (the tests drive the window over CDP, which costs the
+// page some CPU of its own), then from the driven app. Each WebView2
+// process is shown by its kind (browser, GPU, renderer, utility), and the
+// GPU's own use (its engines' utilisation, Windows' GPU Engine counters)
+// beside the CPU.
+//
+//   KD_MEASURE_IDLE=60       seconds of each idle sample (default 60; 10 with KD_MEASURE_QUICK=1)
+//   KD_MEASURE_QUICK=1       shorter samples, no wait for idle sessions to end
+//   KD_PACKAGE_DIR=<dir>     where the installer and the portable exe are, for their sizes
+//   KD_MEASURE_BASELINE=<f>  an earlier run's JSON: the table shows its figures beside these
 
 import { test } from "@playwright/test";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { App } from "../../lib/app.ts";
-import { appDir, desktopDir, runDir, sleep, until } from "../../lib/env.ts";
+import { appDir, appExe, desktopDir, runDir, scratch, sleep, until } from "../../lib/env.ts";
 import { FakeModel } from "../../lib/fake.ts";
-import { sample, usage, describe, type TreeUsage } from "../../lib/procs.ts";
+import { appEnv, makeHome } from "../../lib/home.ts";
+import { sample, treeOf, usage, describe, type Proc, type Sample, type TreeUsage } from "../../lib/procs.ts";
 
 const quick = process.env.KD_MEASURE_QUICK === "1";
 const idleSeconds = Number(process.env.KD_MEASURE_IDLE) || (quick ? 10 : 60);
@@ -31,6 +41,8 @@ interface Row {
   target: string;
   pass: boolean | null;
   note?: string;
+  /** The baseline run's figure for this row (KD_MEASURE_BASELINE). */
+  before?: number | null;
 }
 
 test("Kyro Desktop's resources against its budget", async ({}, testInfo) => {
@@ -48,6 +60,16 @@ test("Kyro Desktop's resources against its budget", async ({}, testInfo) => {
   });
   let app: App | undefined;
   try {
+    // 0. Idle with no debugger attached: the app as the user runs it.
+    const own = await undriven(fake, idleSeconds);
+    details.undriven = own;
+    add("Undriven: idle CPU, window in front", own.front.cpuPct, "% of a core", 0.5, "<", kindsNote(own.front));
+    add("Undriven: idle CPU, window minimised", own.minimised.cpuPct, "% of a core", 0.2, "<", kindsNote(own.minimised));
+    add("Undriven: private memory, one idle session", own.front.privMB, "MB", 320, "<=", memNote(own.front));
+    add("Undriven: WebView2 private memory", own.front.webviewMB, "MB", 200);
+    add("Undriven: private memory, minimised", own.minimised.privMB, "MB", null, "<=", memNote(own.minimised));
+    add("Undriven: GPU engines busy, window in front", own.front.gpuPct ?? null, "%", null);
+
     // 1. The start: a cold one (a new home), then a warm one in the same home.
     app = await App.launch({ fake, name: "measure", files: { "README.md": "# Measured\n" } });
     const cold = await startTimes(app);
@@ -90,6 +112,7 @@ test("Kyro Desktop's resources against its budget", async ({}, testInfo) => {
     const m0 = await metric();
     const t0 = Date.now();
     const streaming = sample(30, 1000);
+    const streamingGpu = gpuUse(() => webviewPids(app!), 15);
     await app.sendMessage("stream a long reply");
     await until("the long reply's end", async () => (await app!.fake!.chats()).some((c) => c.turn === "stream" && c.outcome), 90_000, 250);
     const took = (Date.now() - t0) / 1000;
@@ -98,8 +121,12 @@ test("Kyro Desktop's resources against its budget", async ({}, testInfo) => {
     const st = usage((await streaming).filter((s) => s.at <= t0 + took * 1000 + 500), app.pid, app.webviewDir);
     const frames = framesAfter - framesBefore;
     const perFrame = frames > 0 ? ((m1.script - m0.script + m1.layout - m0.layout + m1.style - m0.style) * 1000) / frames : null;
-    details.streaming = { seconds: took, frames, metrics: { before: m0, after: m1 }, usage: st };
+    const streamKinds = kinds((await streaming).filter((s) => s.at <= t0 + took * 1000 + 500), app.pid, app.webviewDir);
+    streamKinds.gpuPct = await streamingGpu;
+    details.streaming = { seconds: took, frames, metrics: { before: m0, after: m1 }, usage: st, kinds: streamKinds };
     add("Streaming 1,000 tok/s: CPU, all processes", st.total.cpuPct, "% of a core", 10, "<", `window ${st.byRole.window.cpuPct.toFixed(1)} %, core ${st.byRole.core.cpuPct.toFixed(1)} %, WebView2 ${st.byRole.webview.cpuPct.toFixed(1)} %`);
+    add("Streaming: WebView2 CPU by kind", streamKinds.webviewCpuPct, "% of a core", null, "<=", kindsNote(streamKinds));
+    add("Streaming: GPU engines busy (WebView2)", streamKinds.gpuPct ?? null, "%", null);
     add("Streaming: frames a second", frames / took, "frames/s", 30);
     add("Streaming: script + layout + style per frame", perFrame, "ms", 8, "<");
     await app.screenshot("measure-streamed");
@@ -162,6 +189,14 @@ test("Kyro Desktop's resources against its budget", async ({}, testInfo) => {
     add("Frontend bundle (all of dist/assets, gzip)", gz / 1024, "KB", 250);
   }
 
+  const base = process.env.KD_MEASURE_BASELINE;
+  if (base && existsSync(base)) {
+    const old = (JSON.parse(readFileSync(base, "utf8")).rows ?? []) as Row[];
+    for (const r of rows) {
+      const o = old.find((x) => x.what === r.what);
+      if (o) r.before = o.measured;
+    }
+  }
   const table = format(rows);
   console.log("\n" + table + "\n");
   const out = process.env.KD_MEASURE_JSON || join(runDir(), "measure.json");
@@ -188,11 +223,159 @@ async function measure(app: App, seconds: number): Promise<TreeUsage> {
 
 function format(rows: Row[]): string {
   const w = Math.max(...rows.map((r) => r.what.length), 10);
-  const lines = [`${"What".padEnd(w)}  ${"Measured".padStart(12)}  ${"Target".padEnd(22)}  Result`, "-".repeat(w + 50)];
+  const withBefore = rows.some((r) => r.before !== undefined);
+  const fig = (v: number | null | undefined, unit: string) => (v === null || v === undefined ? "-" : `${v} ${unit}`);
+  const head = `${"What".padEnd(w)}  ${withBefore ? "Before".padStart(20) + "  " : ""}${"Measured".padStart(20)}  ${"Target".padEnd(22)}  Result`;
+  const lines = [head, "-".repeat(head.length + 10)];
   for (const r of rows) {
-    const m = r.measured === null ? "-" : `${r.measured} ${r.unit}`;
     const res = r.pass === null ? "" : r.pass ? "pass" : "FAIL";
-    lines.push(`${r.what.padEnd(w)}  ${m.padStart(12)}  ${r.target.padEnd(22)}  ${res}${r.note ? "  (" + r.note + ")" : ""}`);
+    const before = withBefore ? fig(r.before, r.unit).padStart(20) + "  " : "";
+    lines.push(`${r.what.padEnd(w)}  ${before}${fig(r.measured, r.unit).padStart(20)}  ${r.target.padEnd(22)}  ${res}${r.note ? "  (" + r.note + ")" : ""}`);
   }
   return lines.join("\n");
+}
+
+/** A process's kind: the window, a core, or WebView2's browser, gpu, renderer, utility (its --type). */
+function kindOf(p: Proc): string {
+  if (p.name === "kyro-desktop.exe") return "window";
+  if (p.name === "kyro-desktop-core.exe") return "core";
+  const m = /--type=([\w-]+)/.exec(p.cmd);
+  if (!m) return "browser";
+  return m[1] === "gpu-process" ? "gpu" : m[1] === "crashpad-handler" ? "crashpad" : m[1];
+}
+
+interface KindUsage {
+  seconds: number;
+  /** Per kind: the most processes seen at once, mean private MB, CPU % of one core. */
+  kinds: Record<string, { count: number; privMB: number; cpuPct: number }>;
+  privMB: number;
+  webviewMB: number;
+  cpuPct: number;
+  webviewCpuPct: number;
+  /** The GPU engines' utilisation for WebView2's processes (null: not read). */
+  gpuPct?: number | null;
+}
+
+/** What the app's processes used over samples, by kind. */
+function kinds(samples: Sample[], rootPid: number, webviewDir: string): KindUsage {
+  const out: KindUsage = { seconds: 0, kinds: {}, privMB: 0, webviewMB: 0, cpuPct: 0, webviewCpuPct: 0 };
+  if (samples.length < 2) return out;
+  const trees = samples.map((s) => treeOf(s, rootPid, webviewDir));
+  const cpuMs: Record<string, number> = {};
+  trees.forEach((t, i) => {
+    const per: Record<string, { n: number; priv: number }> = {};
+    for (const p of t) {
+      const k = kindOf(p);
+      per[k] ??= { n: 0, priv: 0 };
+      per[k].n++;
+      per[k].priv += p.priv / (1024 * 1024);
+    }
+    for (const [k, v] of Object.entries(per)) {
+      out.kinds[k] ??= { count: 0, privMB: 0, cpuPct: 0 };
+      out.kinds[k].count = Math.max(out.kinds[k].count, v.n);
+      out.kinds[k].privMB += v.priv / trees.length;
+    }
+    if (i === 0) return;
+    const before = new Map(trees[i - 1].map((p) => [p.pid, p]));
+    for (const p of t) {
+      const b = before.get(p.pid);
+      if (b && p.cpu >= b.cpu) cpuMs[kindOf(p)] = (cpuMs[kindOf(p)] ?? 0) + (p.cpu - b.cpu) / 10_000;
+    }
+  });
+  out.seconds = (samples[samples.length - 1].at - samples[0].at) / 1000;
+  for (const [k, v] of Object.entries(out.kinds)) {
+    v.cpuPct = out.seconds > 0 ? ((cpuMs[k] ?? 0) / (out.seconds * 1000)) * 100 : 0;
+    out.privMB += v.privMB;
+    out.cpuPct += v.cpuPct;
+    if (k !== "window" && k !== "core") {
+      out.webviewMB += v.privMB;
+      out.webviewCpuPct += v.cpuPct;
+    }
+  }
+  return out;
+}
+
+const kindsNote = (u: KindUsage) =>
+  Object.entries(u.kinds)
+    .filter(([, v]) => v.cpuPct >= 0.005)
+    .map(([k, v]) => `${k} ${v.cpuPct.toFixed(2)} %`)
+    .join(", ");
+const memNote = (u: KindUsage) =>
+  Object.entries(u.kinds)
+    .map(([k, v]) => `${k} ${v.privMB.toFixed(0)}`)
+    .join(", ") + " MB";
+
+/** The pids of an app's WebView2 processes now. */
+async function webviewPids(app: App): Promise<number[]> {
+  const s = await sample(0);
+  return s.length ? treeOf(s[0], app.pid, app.webviewDir).filter((p) => p.name === "msedgewebview2.exe").map((p) => p.pid) : [];
+}
+
+/**
+ * How busy the GPU is for these processes over seconds: the sum of their
+ * GPU engines' utilisation (Windows' "GPU Engine" counters, 100 = one
+ * engine busy all the time), the mean of one-second samples. null when the
+ * counters cannot be read.
+ */
+async function gpuUse(pids: () => Promise<number[]>, seconds: number): Promise<number | null> {
+  const ids = await pids();
+  if (!ids.length) return null;
+  const counters = ids.map((id) => `'\\GPU Engine(pid_${id}_*)\\Utilization Percentage'`).join(",");
+  const script = [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    `$r = Get-Counter -Counter @(${counters}) -SampleInterval 1 -MaxSamples ${Math.max(1, Math.round(seconds))}`,
+    "if (-not $r) { 'none'; exit }",
+    "($r | ForEach-Object { ($_.CounterSamples | Measure-Object CookedValue -Sum).Sum } | Measure-Object -Average).Average",
+  ].join("\n");
+  return await new Promise((resolve) => {
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true, timeout: (seconds + 30) * 1000 }, (err, out) => {
+      const v = Number(String(out).trim().split(/\r?\n/).pop());
+      resolve(err || !Number.isFinite(v) ? null : Math.round(v * 100) / 100);
+    });
+  });
+}
+
+/**
+ * The app as the user runs it: started on a throwaway home with no
+ * debugging port, idle in front, then minimised (as Windows' own minimise
+ * does it), each for seconds.
+ */
+async function undriven(fake: FakeModel, seconds: number): Promise<{ front: KindUsage; minimised: KindUsage }> {
+  const home = makeHome(scratch("undriven-"), { server: fake.url, model: "fake-model", files: { "README.md": "# Measured\n" } });
+  const exe = appExe();
+  const proc = spawn(exe, [home.project], { cwd: home.root, env: appEnv(home), stdio: "ignore" });
+  const wv = join(home.dir, "desktop", "webview");
+  const show = (cmd: number) =>
+    execFileSync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        `Add-Type -Name W -Namespace KdMeasure -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);'; $h = (Get-Process -Id ${proc.pid}).MainWindowHandle; [void][KdMeasure.W]::ShowWindow($h, ${cmd})`,
+      ],
+      { windowsHide: true },
+    );
+  const pids = async () => {
+    const s = await sample(0);
+    return s.length ? treeOf(s[0], proc.pid!, wv).filter((p) => p.name === "msedgewebview2.exe").map((p) => p.pid) : [];
+  };
+  try {
+    await sleep(15_000); // the opening and the session's start settle
+    const gpuFront = gpuUse(pids, Math.min(seconds, 20));
+    const front = kinds(await sample(seconds, 1000), proc.pid!, wv);
+    front.gpuPct = await gpuFront;
+    console.log("undriven, in front: " + JSON.stringify(front));
+    show(6); // SW_MINIMIZE
+    await sleep(3000);
+    const minimised = kinds(await sample(seconds, 1000), proc.pid!, wv);
+    console.log("undriven, minimised: " + JSON.stringify(minimised));
+    show(9); // SW_RESTORE
+    return { front, minimised };
+  } finally {
+    const exited = new Promise<void>((r) => proc.once("exit", () => r()));
+    spawnSync(exe, ["--quit"], { env: appEnv(home), timeout: 15_000, windowsHide: true });
+    await Promise.race([exited, sleep(15_000)]);
+    if (proc.exitCode === null) spawnSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { windowsHide: true });
+  }
 }

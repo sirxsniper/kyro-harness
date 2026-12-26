@@ -1,10 +1,14 @@
 <#
 .SYNOPSIS
   Measures what Kyro Desktop uses against its budget (ARCHITECTURE.md
-  section 9): start time, idle CPU and memory (window in front and
-  minimised), a reply streamed at 1,000 tokens a second, the memory and
-  start of each more session, idle sessions ended, and the sizes. Prints
-  the table and writes it as JSON.
+  section 9): idle CPU and memory of the app as the user runs it (no
+  debugger attached; window in front and minimised), start time, idle
+  CPU and memory of the driven app, a reply streamed at 1,000 tokens a
+  second, the memory and start of each more session, idle sessions ended,
+  and the sizes. Each WebView2 process shows by its kind (browser, GPU,
+  renderer, utility) and the GPU engines' use beside the CPU. Prints the
+  table (with an earlier run's figures beside it, -Baseline) and writes it
+  as JSON.
 
 .DESCRIPTION
   Builds the production app (unless -SkipBuild or -AppDir) and the fake
@@ -18,6 +22,9 @@
   pwsh desktop\scripts\measure.ps1
 .EXAMPLE
   pwsh desktop\scripts\measure.ps1 -Quick -SkipBuild
+.EXAMPLE
+  pwsh desktop\scripts\measure.ps1 -Quick -IdleSeconds 30 -AppDir C:\old\bin -Json old.json
+  pwsh desktop\scripts\measure.ps1 -Quick -IdleSeconds 30 -Baseline old.json
 #>
 param(
   [switch]$Quick,
@@ -27,6 +34,7 @@ param(
   [string]$PackageDir = "",
   [string]$Json = "",
   [string]$Go = "",
+  [string]$Baseline = "",
   [switch]$Keep
 )
 $ErrorActionPreference = "Stop"
@@ -61,6 +69,7 @@ try {
   if ($Quick) { $env:KD_MEASURE_QUICK = "1" }
   if ($IdleSeconds -gt 0) { $env:KD_MEASURE_IDLE = "$IdleSeconds" }
   if ($PackageDir) { $env:KD_PACKAGE_DIR = $PackageDir }
+  if ($Baseline) { $env:KD_MEASURE_BASELINE = (Resolve-Path $Baseline).Path }
   Push-Location (Join-Path $desk "e2e")
   try {
     if (-not (Test-Path node_modules)) {
@@ -72,7 +81,7 @@ try {
     $failed = [bool]$LASTEXITCODE
   } finally { Pop-Location }
 } finally {
-  foreach ($v in "KD_APP_DIR", "KD_FAKEMODEL", "KD_RUN_DIR", "KD_MEASURE_JSON", "KD_MEASURE_QUICK", "KD_MEASURE_IDLE", "KD_PACKAGE_DIR") { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+  foreach ($v in "KD_APP_DIR", "KD_FAKEMODEL", "KD_RUN_DIR", "KD_MEASURE_JSON", "KD_MEASURE_QUICK", "KD_MEASURE_IDLE", "KD_PACKAGE_DIR", "KD_MEASURE_BASELINE") { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
   if ($failed -or $Keep) { Write-Host "kept: $run" }
   else {
     for ($i = 0; $i -lt 20 -and (Test-Path $run); $i++) {
