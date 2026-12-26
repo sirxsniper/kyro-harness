@@ -3,7 +3,8 @@
   // thinking, its words, its tool rows, its task list and the turn's
   // footer. A reply that streams its reasoning as a leading <think> block
   // shows that as thinking too; a refusal shows only why.
-  import { Icon, Tile } from "../../lib/ui";
+  import { Button, Icon, Tile } from "../../lib/ui";
+  import { getApp } from "../shell/app.svelte";
   import type { Item } from "../../lib/contract";
   import type { Session } from "../../lib/session/store.svelte";
   import type { Entry } from "./blocks";
@@ -17,6 +18,12 @@
   import { splitThink } from "./text";
 
   let { entries, session, last = false }: { entries: Entry[]; session: Session; last?: boolean } = $props();
+  const app = getApp();
+
+  /** The code blocks of a reply, for "Copy code". */
+  function codeOf(text: string): string {
+    return [...text.matchAll(/^\s{0,3}(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^\s{0,3}\1\s*$/gm)].map((m) => m[2].replace(/\n$/, "")).join("\n\n");
+  }
 
   const tool = (e: Entry) => e.type === "reads" || (e.type === "item" && (e.item.kind === "tool_call" || e.item.kind === "agent" || e.item.kind === "job" || e.item.kind === "todo"));
   // the newest thought is the one Ctrl T opens
@@ -72,6 +79,14 @@
     {#if parts.reply || (parts.think === undefined && !it.fields.done)}
       <Markdown text={parts.reply} done={!!it.fields.done} />
     {/if}
+    {#if it.fields.done && parts.reply}
+      <div class="acts">
+        <Button variant="ghost" size="sm" icon="copy" iconSize={12} onclick={() => app.copy(parts.reply)}>Copy</Button>
+        {#if /^\s{0,3}(`{3,}|~{3,})/m.test(parts.reply)}
+          <Button variant="ghost" size="sm" icon="code" iconSize={12} onclick={() => app.copy(codeOf(parts.reply), "Copied the code")}>Copy code</Button>
+        {/if}
+      </div>
+    {/if}
   {/if}
 {/snippet}
 
@@ -112,6 +127,21 @@
     background: var(--ultra-bg);
     border-radius: 4px;
     padding: 0 5px;
+  }
+  .acts {
+    display: flex;
+    gap: 2px;
+    margin: 2px 0 -6px -10px;
+    opacity: 0;
+    transition: opacity 120ms;
+  }
+  .entry:hover .acts,
+  .acts:focus-within {
+    opacity: 1;
+  }
+  .acts :global(button) {
+    height: 24px;
+    font-size: 12px;
   }
   .refusal {
     display: flex;

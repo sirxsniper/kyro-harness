@@ -53,8 +53,9 @@ export function pixels(u: number, a: string, b: string): Pixel[] {
           key: px + "-" + y,
           left: px * u,
           top: y * 2 * u,
-          w: u,
-          h: 2 * u,
+          // a hair wider than the pixel, so fractional sizes leave no seams
+          w: u + 0.35,
+          h: 2 * u + 0.35,
           color: mix(a, b, Math.min(1, (px + y * 2) / 66)),
           dx: ((hash(k + 3) - 0.5) * 18 * u).toFixed(1) + "px",
           dy: ((hash(k + 5) - 0.5) * 7 * u).toFixed(1) + "px",
