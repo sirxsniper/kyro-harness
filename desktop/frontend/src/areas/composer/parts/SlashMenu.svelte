@@ -64,7 +64,7 @@
         onclick={() => onpick(r.i)}
         onmousemove={() => r.i !== selected && onhover(r.i)}>
         <Icon name={r.m.cmd.icon} size={16} />
-        <span class={["name", { skill: r.m.cmd.group === "Skills" }]}
+        <span class="name"
           >/{#if r.m.hit}{r.m.cmd.name.slice(0, r.m.hit[0])}<span class="hit">{r.m.cmd.name.slice(r.m.hit[0], r.m.hit[1])}</span>{r.m.cmd.name.slice(r.m.hit[1])}{:else}{r.m.cmd.name}{/if}</span>
         <span class="desc">
           {#if off}Kyro is working; stop it first (Esc){:else if r.m.alias}{r.m.alias[0].toUpperCase() + r.m.alias.slice(1)}: runs /{r.m.cmd.name}, {r.m.cmd.description.toLowerCase()}{:else}{r.m.cmd.description}{/if}
@@ -147,12 +147,6 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  /* a skill's name shows whole ("/skill:create-command"); the description gives way */
-  .name.skill {
-    width: auto;
-    min-width: 128px;
-    max-width: 60%;
   }
   .hit {
     color: var(--cyan-text);

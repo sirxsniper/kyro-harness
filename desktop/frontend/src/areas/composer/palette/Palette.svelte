@@ -243,7 +243,8 @@
 
 <div class={["list", { two: !typed }]} role="listbox" id="kdc-palette-list" aria-label="Commands" bind:this={list}>
   {#each columns as col, ci (ci)}
-    <!-- the names' column fits the column's longest command name, 150px at least -->
+    <!-- the names' column fits the column's longest command name, 150px at
+         least, the same for every group in it ("/skill:create-command" whole) -->
     <div class="col" style:--kdc-name-w="{col.reduce((n, e) => (e.kind === 'cmd' ? Math.max(n, e.m.cmd.name.length + 1) : n), 0)}ch">
       {#each col as e (e.kind + (e.kind === "cmd" ? e.m.cmd.name : e.kind === "choice" ? e.cmd.name + e.value : e.kind === "session" ? e.c.path : e.kind === "setting" ? e.key : e.path))}
         {const i = $derived(idx(e))}
@@ -263,12 +264,12 @@
             onclick={() => run(e)}
             onmousemove={() => (sel = i)}>
             <Icon name={e.m.cmd.icon} size={16} class={e.m.cmd.name === "ultracode" ? "ultra" : ""} />
-            <span class={["name", { skill: e.m.cmd.group === "Skills" }]}>/{e.m.cmd.name}</span>
+            <span class="name">/{e.m.cmd.name}</span>
             <span class="desc">{why ?? (e.m.alias ? `${e.m.alias}: ${e.m.cmd.description}` : e.m.cmd.description)}</span>
             {#if e.m.cmd.tag}<span class="tag">{e.m.cmd.tag}</span>{/if}
             {#if e.m.cmd.key}<Kbd keys={e.m.cmd.key.replace(/ /g, "+").replace("Esc+Esc", "Escape Escape")} />{/if}
           </div>
-          {#if e.more}<p class="more">{e.more}</p>{/if}
+          {#if e.more}<p class="more"><Icon name="search" size={16} />{e.more}</p>{/if}
         {:else if e.kind === "choice"}
           <!-- svelte-ignore a11y_click_events_have_key_events (the field's keys drive the list) -->
           <div
@@ -406,13 +407,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  /* "/skill:create-command" is longer than the column: the name shows
-     whole, the description gives way */
-  .name.skill {
-    width: auto;
-    min-width: 150px;
-    max-width: 60%;
-  }
   .title {
     flex: 0 1 auto;
     min-width: 0;
@@ -466,10 +460,18 @@
     background: var(--selection);
     color: var(--text);
   }
+  /* the row that finds the rest of the skills (the Palette board) */
   .more {
-    padding: 4px 10px 0 36px;
-    font: 400 12px/16px var(--font);
+    height: 30px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 10px;
+    font: 400 12.5px/1 var(--font);
     color: var(--text-3);
+  }
+  .more > :global(svg) {
+    flex: none;
   }
   .none {
     padding: 10px;
