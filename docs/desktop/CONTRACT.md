@@ -14,7 +14,9 @@ Two implementations of `Backend` exist: the real one
 (`frontend/src/lib/backend/wails.ts`, calling the Go service
 `ui.Desktop`) and the mock (`frontend/src/lib/backend/mock/`), which answers
 with scripted data in a plain browser. The app picks the mock outside the
-window, with `npm run mock`, or with `?mock` in the address.
+window, with `npm run mock`, or with `?mock` in the address, except in a
+production build, which never carries it (its import is dropped at build
+time: no chunk of it is made).
 
 Changing the contract: change the Go type, the TS type, the mock and this
 file together, in one commit. During the backend phase the services agent
