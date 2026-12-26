@@ -53,6 +53,10 @@ export interface RunOptions {
   peek?: boolean;
   /** No "Saved" beside the control (the caller says what happened). */
   quiet?: boolean;
+  /** The engine's own last words beside the control, also when they are a
+   * plain yes ("Reloaded: 6 skills…", "Reconnected kd-echo"): an action
+   * that saves nothing, where "Saved" would be the wrong word. */
+  echo?: boolean;
   /** The lists this change may alter, read again after it. */
   affects?: string[];
 }
@@ -96,6 +100,19 @@ export function findOption(options: PromptOption[], m: string | RegExp): PromptO
 /** The engine's own Settings list (its back() after a pick). */
 export function isSettingsList(p: Item): boolean {
   return p.kind === "picker" && (p.fields as { title?: string }).title === "Settings";
+}
+
+/** The engine's words where they name a terminal way (a slash command, the
+ * command line) for what Settings has a control of its own: the window's
+ * way instead. product.Say already says Kyro Desktop and the /connect
+ * sign-in; here /connect's menu becomes the server's own menu, /mcp and
+ * kyro mcp login the row's Sign in, /mode bypass Options. */
+export function deskWords(s: string): string {
+  return s
+    .replace(/\bSign in with \/connect › Sign in with your Kyro account/g, "Sign in under Models and servers (your Kyro console's ⋯ menu › Sign in with your Kyro account)")
+    .replace(/:?\s*kyro mcp login \S+,?\s*or \/mcp\b/g, ": Sign in on its row")
+    .replace(/,?\s*or \/mcp\b/g, "")
+    .replace(/Shift\+Tab or \/mode bypass/g, "Shift Tab or Options");
 }
 
 function level(l: unknown): Said["level"] {
@@ -374,7 +391,7 @@ export class EngineLink {
   }
 
   say(key: string, text: string, lvl: Said["level"] = "ok"): void {
-    this.said[key] = { text, level: lvl };
+    this.said[key] = { text: deskWords(text), level: lvl };
     clearTimeout(this.timers.get(key));
     this.timers.set(
       key,
@@ -418,7 +435,9 @@ export class EngineLink {
         // own words for anything else ("Sign-in stopped. Nothing was
         // saved.", a refusal); nothing when the user closed its box.
         const last = said.at(-1);
-        if (last && last.level !== "ok") this.say(key, last.text.length > 140 ? last.text.slice(0, 139) + "…" : last.text, last.level);
+        const cut = (t: string) => (t.length > 140 ? t.slice(0, 139) + "…" : t);
+        if (last && (last.level !== "ok" || opts.echo)) this.say(key, cut(last.text), last.level === "info" && opts.echo ? "ok" : last.level);
+        else if (opts.echo && !this.closed) this.say(key, "Done", "ok");
         else if (last || !this.closed) this.say(key, "Saved", "ok");
       }
       return { ok: true, said, listed, printed: this.printedSince(s, from) };

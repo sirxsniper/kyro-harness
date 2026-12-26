@@ -214,7 +214,7 @@
   }
 
   // "ext" reads what the session loaded again, so Extensions shows what the reload picked up
-  const reload = () => engine.command("reload", "reload", "", [], { affects: ["mcp", "skills", "hooks", "plugins", "commands", "ext"] });
+  const reload = () => engine.command("reload", "reload", "", [], { echo: true, affects: ["mcp", "skills", "hooks", "plugins", "commands", "ext"] });
   const openData = () => backend.openEngineFile({ which: "home" }).catch(() => backend.openPath({ path: appInfo.home, how: "default" }));
 </script>
 
@@ -283,7 +283,7 @@
         <Icon name="refresh" spin={engine.busy === "reload"} />Reload extensions
       </button>
       <button type="button" class="btn ghost nav-btn" onclick={openData}><Icon name="folder" />Open the data folder</button>
-      {#if engine.said.reload}<span class={["saved", engine.said.reload.level]} role="status">{engine.said.reload.text}</span>{/if}
+      {#if engine.said.reload}<span class={["saved", "nav-said", engine.said.reload.level]} role="status">{engine.said.reload.text}</span>{/if}
     </nav>
 
     {#if !chrome}
@@ -509,6 +509,11 @@
   .nav-btn {
     justify-content: flex-start;
     gap: 10px;
+  }
+  /* What the reload said, under its button's label (the button's padding + icon + gap) */
+  .nav-said {
+    padding: 2px 10px 0 36px;
+    align-items: flex-start;
   }
   main {
     flex: 1;
