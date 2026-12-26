@@ -84,6 +84,17 @@ const firstMs = 5000;
 const lateMs = 30_000;
 const quietLateMs = 4000;
 
+/** The lines a session says of its own, whatever runs: background work
+ * that ended, Kyro carrying on with it, the goal, a stop, the queue. They
+ * are never what the engine said back to a change made here, so they stay
+ * in the conversation even when they come while one runs. */
+const sessionNews = new Set(["background", "carry_on", "goal", "queued", "stopped", "taken_back", "secrets", "weekly_limit"]);
+export function sessionOwn(it: Item): boolean {
+  const f = it.fields as { tag?: string; text?: unknown };
+  if (it.kind === "notice") return sessionNews.has(f.tag ?? "");
+  return typeof f.text === "string" && /^\s*Kyro carries on\b/.test(f.text);
+}
+
 function norm(s: string): string {
   return s.toLowerCase().replace(/\s+/g, " ").trim();
 }
@@ -588,14 +599,14 @@ export class EngineLink {
     this.itemsSeen = n;
     if (this.running === 0 && !this.busy && Date.now() > this.quietUntil) return;
     for (const it of items.slice(from, n)) {
-      if (!it.parent && (it.kind === "notice" || it.kind === "command_output")) settingsPrompts.add(it.id);
+      if (!it.parent && (it.kind === "notice" || it.kind === "command_output") && !sessionOwn(it)) settingsPrompts.add(it.id);
     }
   }
 
   private printedSince(s: Session, from: number): string[] {
     const out: string[] = [];
     for (const it of s.t.items.slice(from)) {
-      if (it.kind !== "command_output") continue;
+      if (it.kind !== "command_output" || sessionOwn(it)) continue;
       settingsPrompts.add(it.id); // shown here, not in the conversation
       const t = (it.fields as { text?: unknown }).text;
       if (typeof t === "string") out.push(t);
@@ -607,7 +618,7 @@ export class EngineLink {
   private saidSince(s: Session, from: number, lines: Said[]): Said[] {
     const out = [...lines];
     for (const it of s.t.items.slice(from)) {
-      if (it.kind === "notice") {
+      if (it.kind === "notice" && !sessionOwn(it)) {
         settingsPrompts.add(it.id); // said beside the control, not in the conversation
         const f = it.fields as { text?: string; level?: string };
         if (f.text) out.push({ text: f.text, level: level(f.level) });
