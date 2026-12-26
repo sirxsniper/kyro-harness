@@ -97,14 +97,14 @@ The model can run commands and programs for your task, and they may use the netw
 
 **Kyro Code** keeps everything in `~/.kyro` (or the folder `KYRO_HOME` names): settings, sessions, memory, undo snapshots, sign-in tokens (`signin/`), logs, and `update.json`. API keys are in the system key store (macOS Keychain, Linux Secret Service, Windows Credential Manager), or in `~/.kyro/keys.json`, readable only by you, where there is no store. A project's own plans, rules and uploads are in its `.kyro` folder.
 
-**Kyro Desktop** keeps everything in `%APPDATA%\Kyro Desktop` (sessions, settings, sign-ins, memory, logs, downloaded updates), with the window's web data in `%LOCALAPPDATA%\Kyro Desktop\WebView2`. API keys are in Windows Credential Manager, under names that start with `Kyro Desktop/`. The portable app keeps all of it in the `Kyro Desktop Data` folder beside itself.
+**Kyro Desktop** keeps everything in `%APPDATA%\Kyro Desktop` (sessions, settings, sign-ins, memory, logs, downloaded updates), with the window's web data in `%LOCALAPPDATA%\Kyro Desktop\WebView2`. API keys are in Windows Credential Manager, under names that start with `Kyro Desktop/`. The portable app keeps all of it in the `Kyro Desktop Data` folder beside itself, except API keys, which it also keeps in Windows Credential Manager.
 
 Kyro Desktop looks in Kyro Code's folder only to offer, and on your yes run, the import of your Kyro Code settings, and never changes it.
 
 ## Removing the apps and your data
 
 - **Kyro Code:** `kyro uninstall` asks whether to remove the program only, or everything: the program, settings, sessions, memory and keys.
-- **Kyro Desktop:** Settings › Apps › Installed apps › Kyro Desktop › Uninstall. It removes the program, its shortcuts and its registry entries, and asks whether to delete `%APPDATA%\Kyro Desktop` and `%LOCALAPPDATA%\Kyro Desktop` as well. Keys you saved stay in Windows Credential Manager until you remove them there. For the portable app, delete the program and its `Kyro Desktop Data` folder.
+- **Kyro Desktop:** Settings › Apps › Installed apps › Kyro Desktop › Uninstall. It removes the program, its shortcuts and its registry entries, and asks whether to delete `%APPDATA%\Kyro Desktop` and `%LOCALAPPDATA%\Kyro Desktop` as well. Keys you saved stay in Windows Credential Manager until you remove them there. For the portable app, delete the program and its `Kyro Desktop Data` folder; its keys too stay in Windows Credential Manager until you remove them there.
 
 ## Contact
 
