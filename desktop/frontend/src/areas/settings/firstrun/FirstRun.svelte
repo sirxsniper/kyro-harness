@@ -329,7 +329,7 @@
           </div>
           <p class="note">
             <Icon name="info" size={14} />
-            <span>Kyro connects once you open a project; a server running on this computer is offered then.{imported?.copied.length ? " The servers you imported are ready." : ""}</span>
+            <span>Kyro connects once you open a project; a server running on this computer is offered then{imported?.copied.length ? ", and the servers you imported are ready" : ""}.</span>
           </p>
           <div class="nav">
             <button type="button" class="btn ghost" onclick={leave}>Skip for now</button>
