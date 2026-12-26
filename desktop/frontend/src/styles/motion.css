@@ -113,3 +113,16 @@
 :root[data-hidden] *, :root[data-hidden] *::before, :root[data-hidden] *::after {
   animation-play-state: paused !important;
 }
+
+/* The system asks for less motion: Full acts as Reduced (whoever set the
+   attribute). */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="off"]) {
+    .kd-band, .kd-edge-work, .kd-bar, .kd-flow, .kd-shimmer, .kd-caret, .kd-pulse, .kd-sweep, .kd-dust, .kd-wave-px, .kd-flash-px, .kd-edge {
+      animation: none !important;
+    }
+    .kd-edge, .kd-edge-work, .kd-shimmer, .kd-pulse, .kd-flash-px, .kd-sweep { opacity: 0 !important; }
+    .kd-pop, .kd-dialog, .kd-drawer, .kd-unfold, .kd-toast, .kd-tile-in { animation-name: kd-fade-in; }
+    [popover].kd-popover, [popover].kd-popover:popover-open { transform: none; }
+  }
+}

@@ -41,7 +41,9 @@
   };
 
   let userOpen = $state<boolean | undefined>(undefined);
-  const open = $derived(userOpen ?? ((f.status === "error" && !!resultText) || (recent && !!f.diff && f.status === "done")));
+  // Checks show their results as lines (✓ passed, ✗ failed with why) under the row.
+  const checks = $derived(look.icon === "checks" && !f.diff && f.result_format !== "markdown");
+  const open = $derived(userOpen ?? (((f.status === "error" || f.status === "attention") && !!resultText) || (recent && !!f.diff && f.status === "done")));
 
   $effect(() => (f.status === "running" ? clock.use() : undefined));
   const ticking = $derived(f.status === "running" && f.started_at ? duration(Math.max(0, clock.now - f.started_at)) : "");
@@ -128,6 +130,16 @@
         <Diff diff={f.diff} path={f.path || f.summary} newFile={f.family === "write" && !f.removed} more={f.diff_more} onshowall={openOutput} />
       {:else if resultText && f.result_format === "markdown"}
         <Markdown text={resultText} />
+      {:else if checks}
+        <div class="checks">
+          {#each outLines as l, i (i)}
+            {@render checkLine(l, i)}
+          {/each}
+        </div>
+        <div class="outfoot">
+          {#if moreOut}<span>… {moreOut} more lines</span>{/if}
+          <Button variant="ghost" size="sm" kbd="Ctrl+O" onclick={openOutput}>Open output</Button>
+        </div>
       {:else if resultText}
         <div class="out" role="log">
           {#each outLines as l, i (i)}<div class={{ fail: failing(l) }}>{l || " "}</div>{/each}
@@ -140,6 +152,15 @@
     </div>
   {/if}
 </div>
+
+{#snippet checkLine(l: string, i: number)}
+  {const t = $derived(l.trimStart())}
+  {#if /^(✓|ok\b|PASS)/.test(t)}<div class="ck"><span class="okm">✓</span>{t.replace(/^✓\s*/, "")}</div>
+  {:else if /^(✗|✕|×|FAIL|not ok)/.test(t)}<div class="ck"><span class="badm">✗</span>{t.replace(/^[✗✕×]\s*/, "")}</div>
+  {:else if /^(■|stopped)/.test(t)}<div class="ck warnl">{t}</div>
+  {:else if l.startsWith("  ") || l.startsWith("\t")}<div class="ck why">{t}</div>
+  {:else}<div class="ck" data-line={i}>{l || " "}</div>{/if}
+{/snippet}
 
 <style>
   .tool {
@@ -285,6 +306,33 @@
   }
   .out .fail {
     color: var(--bad);
+  }
+  .checks {
+    font: 400 12.5px/22px var(--mono);
+    color: var(--text-2);
+    min-width: 0;
+  }
+  .ck {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .okm,
+  .badm {
+    display: inline-block;
+    width: 18px;
+  }
+  .okm {
+    color: var(--ok);
+  }
+  .badm {
+    color: var(--bad);
+  }
+  .why {
+    color: var(--bad);
+    padding-left: 18px;
+  }
+  .warnl {
+    color: var(--warn-text);
   }
   .outfoot {
     display: flex;

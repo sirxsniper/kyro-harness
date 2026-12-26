@@ -31,7 +31,7 @@ export default defineConfig(({ mode }) => ({
   },
   build: {
     target: "es2022",
-    cssCodeSplit: false,
+    cssCodeSplit: true,
     reportCompressedSize: false,
     chunkSizeWarningLimit: 400,
   },

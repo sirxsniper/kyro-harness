@@ -12,6 +12,8 @@
   // svelte-ignore state_referenced_locally
   const app = new App(backend);
   setApp(app);
+  // Development builds and the mock show the state to the console and tests.
+  if (import.meta.env.DEV) (window as unknown as { kdApp?: App }).kdApp = app;
 
   onMount(() => {
     const keys = installKeys();
