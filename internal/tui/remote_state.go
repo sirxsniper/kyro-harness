@@ -123,26 +123,37 @@ func (m *model) rcStatusPart() map[string]any {
 		st["branch"] = br
 	}
 	var chips []any
-	add := func(text, style string) {
+	// Each chip says what it is (kind), so a page can make it a button
+	// without reading its words: bypass, ultracode (moving while its wave
+	// does), filters, goal, jobs, agents, checks.
+	add := func(text, style, kind string) map[string]any {
 		if text = strings.TrimSpace(ansi.Strip(text)); text != "" {
-			chips = append(chips, map[string]any{"text": text, "style": style})
+			c := map[string]any{"text": text, "style": style, "kind": kind}
+			chips = append(chips, c)
+			return c
 		}
+		return nil
 	}
 	if m.a.Mode() == permission.Full {
-		add("▲ BYPASS", "danger")
+		add("▲ BYPASS", "danger", "bypass")
 	}
-	for _, part := range strings.Split(ansi.Strip(m.switchChips()), "  ") {
-		add(part, "warn")
+	if m.ultraOn() {
+		if c := add(m.ultraChipNow(), "warn", "ultracode"); c != nil && m.ultraWaves() {
+			c["moving"] = true
+		}
 	}
-	add(m.goalChip(), "default")
+	if _, on, ok := m.a.Toggle("filters"); ok && !on {
+		add(uncensoredChip(), "warn", "filters")
+	}
+	add(m.goalChip(), "default", "goal")
 	jobs, agents := m.backgroundCounts()
 	if jobs > 0 {
-		add("↻ "+plural1(jobs, "job", "jobs"), "warn")
+		add("↻ "+plural1(jobs, "job", "jobs"), "warn", "jobs")
 	}
 	if agents > 0 {
-		add("◇ "+plural1(agents, "agent", "agents"), "default")
+		add("◇ "+plural1(agents, "agent", "agents"), "default", "agents")
 	}
-	add(m.checksChip(s), "warn")
+	add(m.checksChip(s), "warn", "checks")
 	if len(chips) > 0 {
 		st["chips"] = chips
 	}

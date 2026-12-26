@@ -428,7 +428,14 @@ export interface StatusPart {
   week_limit_tokens?: number;
   week_remaining_tokens?: number;
   branch?: string;
-  chips?: { text: string; style: "danger" | "warn" | "default" }[];
+  /** kind: what the chip is, to make it a button by (bypass, ultracode, filters,
+   * goal, jobs, agents, checks); moving: Ultracode's wave moves (thinking on). */
+  chips?: {
+    text: string;
+    style: "danger" | "warn" | "default";
+    kind?: "bypass" | "ultracode" | "filters" | "goal" | "jobs" | "agents" | "checks" | string;
+    moving?: boolean;
+  }[];
   logo: "idle" | "working";
   machine?: {
     cpu: string;

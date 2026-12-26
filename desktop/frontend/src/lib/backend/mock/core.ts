@@ -192,6 +192,13 @@ export class MockCore {
     this.setState({ controls });
     if (name === "mode") this.status({ mode: value as StateParts["status"]["mode"] });
     if (name === "effort") this.status({ reasoning: String(value) });
+    // The status bar's chips follow the controls, as the core's do.
+    const on = (n: string) => this.state.controls.find((c) => c.name === n)?.value;
+    const chips: NonNullable<StateParts["status"]["chips"]> = [];
+    if (this.state.status.mode === "bypass") chips.push({ text: "▲ BYPASS", style: "danger", kind: "bypass" });
+    if (on("ultracode") === true) chips.push({ text: "ULTRACODE", style: "warn", kind: "ultracode", moving: this.state.status.state === "working" });
+    if (on("filters") === false) chips.push({ text: "▲ UNCENSORED", style: "warn", kind: "filters" });
+    this.status({ chips });
   }
 }
 
