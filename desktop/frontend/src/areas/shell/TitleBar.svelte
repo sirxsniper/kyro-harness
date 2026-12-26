@@ -6,38 +6,49 @@
   import { Icon, Kbd, Tile } from "../../lib/ui";
   import { getApp } from "./app.svelte";
   import { openPalette } from "./actions";
+  import { needsYou } from "./session";
 
   const app = getApp();
   const s = $derived(app.active);
+  // Settings (design spec 8j: "Settings — Kyro Desktop", no palette field)
+  // and the first run's setup say what they are, not a session's state.
+  const settings = $derived(app.ui.view === "settings");
+  const setup = $derived(app.firstRun && app.booted);
   const state = $derived(
-    !s || s.info.state === "ended"
+    settings || setup || !s || s.info.state === "ended"
       ? "idle"
-      : s.prompt || s.status?.state === "waiting"
+      : needsYou(s)
         ? "needs_you"
-        : s.status?.state === "working"
+        : s.status?.state === "working" || s.t.state.desktop?.title?.state === "working"
           ? "working"
-          : (s.t.state.desktop?.title?.state ?? "idle"),
+          : s.t.state.desktop?.title?.state === "done"
+            ? "done"
+            : "idle",
   );
   const word = $derived(state === "working" ? "Working" : state === "needs_you" ? "Needs you" : state === "done" ? "Done" : "");
-  const what = $derived(
-    app.ui.view === "settings" ? "Settings" : s ? [app.title(s), app.projectName(s)].filter(Boolean).join(" · ") : "",
-  );
+  const what = $derived(settings ? "" : setup ? "Set up Kyro Desktop" : s ? [app.title(s), app.projectName(s)].filter(Boolean).join(" · ") : "");
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <header class="titlebar" style="--wails-draggable: drag" ondblclick={(e) => (e.target as HTMLElement).closest("button,a,input") || app.backend.window("toggle")}>
   <div class="left">
     <Tile size={16} />
-    <span class="name">Kyro Desktop</span>
-    <span class="what">
-      {#if word}<span class={["state", state]}>{word}</span><span class="sep">·</span>{/if}{what}
-    </span>
+    {#if settings}
+      <span class="name">Settings</span><span class="what">— Kyro Desktop</span>
+    {:else}
+      <span class="name">Kyro Desktop</span>
+      <span class="what">
+        {#if word}<span class={["state", state]}>{word}</span><span class="sep">·</span>{/if}{what}
+      </span>
+    {/if}
   </div>
-  <button type="button" class="search" style="--wails-draggable: no-drag" aria-label="Search or run a command" onclick={() => openPalette("palette")}>
-    <Icon name="search" size={14} />
-    <span class="ph">Search or run a command</span>
-    <Kbd keys={app.keys("palette")} />
-  </button>
+  {#if !settings}
+    <button type="button" class="search" style="--wails-draggable: no-drag" aria-label="Search or run a command" onclick={() => openPalette("palette")}>
+      <Icon name="search" size={14} />
+      <span class="ph">Search or run a command</span>
+      <Kbd keys={app.keys("palette")} />
+    </button>
+  {/if}
   <div class="right">
     <div class="caps" style="--wails-draggable: no-drag">
       <button type="button" aria-label="Minimise" onclick={() => app.backend.window("minimise")}>

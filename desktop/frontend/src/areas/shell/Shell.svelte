@@ -139,7 +139,8 @@
       {#if app.ui.output}<OutputViewer />{/if}
     {/if}
   </div>
-  <StatusBar session={whole ? undefined : s} />
+  <!-- Settings stands as a window of its own: no status bar (design spec 8j) -->
+  {#if view !== "settings"}<StatusBar session={whole ? undefined : s} />{/if}
 </div>
 
 <CommandPalette />
