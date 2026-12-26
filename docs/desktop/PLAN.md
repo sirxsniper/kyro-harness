@@ -399,16 +399,17 @@ fixed, so it is removed then).
   OpenAI-compatible reply that finishes with `refusal` gives an empty
   warning line and keeps the declined text (`Refusal` is set only for
   Anthropic). Core tests: `TestModelKinds`, `TestRefusalWeeklyLimitAndErrors`.
-- **The budget (measure.ps1 -Quick on the scaffold UI, 2026-12-26):** warm
-  paint 484 ms (pass), session ready 494 ms, idle memory 288 MB (window 56,
-  core 64, WebView2 168: pass), each more session 56 MB (pass), a session
-  ready 188 ms after OpenSession (pass), frontend 38 KB gzip (pass). Over:
-  idle CPU in front 0.59 % (target < 0.5; WebView2 0.44, core 0.15),
-  minimised 0.44 % (< 0.2; WebView2 0.29), streaming at 1,000 tok/s 30 % of
-  a core (< 10; WebView2 23.5, core 5.4, window 1.2; the page's own script
-  and layout were 2.3 ms a frame at 30 frames a second), and
-  kyro-desktop.exe 12.6 MB (10.5). Three sessions, two unseen, cost
-  1.1 % in the cores while idle.
+- **The budget (measure.ps1, full run, scaffold UI, 2026-12-26 04:00):**
+  pass: warm paint 413 ms, session ready 488 ms after launch, idle memory
+  289 MB (window 57, core 65, WebView2 168), each more session 55 MB, a
+  session ready 204 ms after OpenSession, streaming 30 frames/s with the
+  page's script + layout 2.1 ms a frame, the installer 21.2 MB, the frontend
+  38 KB gzip. Over: idle CPU in front 0.96 % of a core (target < 0.5; core
+  0.47, WebView2 0.44), minimised 4.25 % (< 0.2; WebView2 4.01, core 0.23:
+  the page keeps working while minimised), streaming at 1,000 tok/s 27.8 %
+  (< 10; WebView2 21.5, core 4.8, window 1.5), unseen idle sessions not
+  ended after `idleSessionMinutes: 1` (3 before, 3 after: likely the state
+  bug above), kyro-desktop.exe 12.6 MB (10.5), the core 40.01 MB (40).
 - **Frontend agents:** the E2E library finds the message box by role and
   name (`getByRole("textbox", { name: /message/i })`, or
   `[data-testid=composer] textarea`): keep an accessible name with
