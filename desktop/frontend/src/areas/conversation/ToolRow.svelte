@@ -110,7 +110,8 @@
 
   const outLines = $derived(resultText.split("\n").slice(0, 12));
   // Checks as lines (design spec 7): ✓ passed, ✗ failed with up to two
-  // lines of why under it in red, ■ stopped; the rest of the output in the
+  // lines of why under it in red (the second only when it names a failure
+  // too), ■ stopped; the rest of the output in the
   // second text colour. The engine's closing words to the model ("Verify
   // failed. Fix the failures above, then run verify again.") are not shown.
   const checkRows = $derived.by(() => {
@@ -129,8 +130,11 @@
         rows.push({ kind: "stop", text: t });
         why = 0;
       } else if (why > 0 && t) {
-        rows.push({ kind: "why", text: t });
-        why--;
+        // the first line under a failure is its why; a second one only when
+        // it says a failure too (not the usage text a program prints after)
+        const reason = why === 2 || failLine(t) || /\b(error|expected|unknown|not found|no such|cannot|failed)\b/i.test(t);
+        rows.push(reason ? { kind: "why", text: t } : { kind: "plain", text: l });
+        why = reason ? why - 1 : 0;
       } else rows.push({ kind: "plain", text: l || " " });
     }
     // no blank lines left trailing where the closing words were
