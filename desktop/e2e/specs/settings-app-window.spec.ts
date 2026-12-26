@@ -10,7 +10,7 @@ import { test, expect, type App } from "../lib/fixtures.ts";
 import type { Script } from "../lib/fake.ts";
 import { until } from "../lib/env.ts";
 import { addProject } from "../lib/home.ts";
-import { idle, openSettings, shot, waitPrefs } from "./settings-lib.ts";
+import { idle, openSettings, shot, shotsDir, waitPrefs } from "./settings-lib.ts";
 
 const script: Script = {
   models: [{ id: "fake-model", context: 131072, loaded: true }],
@@ -92,7 +92,7 @@ test("a second window: Ctrl Shift N opens one; closing it leaves the first", asy
   }, 20_000);
   await second.waitForLoadState("domcontentloaded");
   await expect(second.getByRole("button", { name: "Close", exact: true })).toBeVisible({ timeout: 20_000 });
-  await second.screenshot({ path: `${process.env.KD_SETTINGS_SHOTS || "."}/window-second.png` }).catch(() => undefined);
+  await second.screenshot({ path: `${shotsDir}/window-second.png` }).catch(() => undefined);
   await second.getByRole("button", { name: "Close", exact: true }).click();
   await until("the second window closed", () => second.isClosed() || !app.browser.contexts().flatMap((c) => c.pages()).includes(second), 15_000);
   // The first goes on.
