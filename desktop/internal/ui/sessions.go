@@ -14,6 +14,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/desktop/internal/api"
 	"github.com/sirxsniper/kyro-harness/desktop/internal/coreproc"
 	"github.com/sirxsniper/kyro-harness/internal/desktop/wire"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
 // session is one running session core and what the window knows of it.
@@ -350,7 +351,7 @@ func (d *Desktop) ended(s *session, err error) {
 	if !asked && (err != nil || info.Code != 0) {
 		// A crash: why, from the end of its log.
 		if tail := logTail(info.Log, 8); tail != "" {
-			info.Why = strings.TrimSpace(info.Why + "\n" + tail)
+			info.Why = strings.TrimSpace(info.Why + "\n" + product.Say(tail)) // the engine's start says Kyro Code's words
 		}
 		d.log.warn("session %s ended unasked: code %d", info.ID, info.Code)
 	} else if !asked && info.Why == "" {
