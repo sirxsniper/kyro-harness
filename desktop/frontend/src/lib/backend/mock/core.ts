@@ -288,11 +288,15 @@ function initialState(folder: string): StateParts {
     capabilities: { attachments: true, attachment_max: 20971520, pastes: true, queue: true, after_turn: true, take_back: true, cancel_queued: false, stop_target: true, answer_now: true, shell: true, complete: ["file", "history"] },
     queue: [],
     desktop: {
+      conversation: `C:\\Users\\you\\AppData\\Roaming\\Kyro Desktop\\sessions\\${name}-1a2b3c4d\\2026-12-26T09-14-02.jsonl`,
       git: { branch: "dark-settings", dirty: 3 },
       changed: [
         { path: "web/settings.css", added: 42, removed: 6 },
         { path: "web/settings.js", added: 27, removed: 0 },
         { path: "tests/settings.test.js", added: 31, removed: 0 },
+      ],
+      pictures: [
+        { path: "shots/settings-dark.png", sha: "a".repeat(64), turn: 2, tool: "screenshot", note: "the settings page at 1280×800, dark", at: Date.now() - 60_000 },
       ],
       title: { state: "idle" },
       tip: "Tab while Kyro works keeps your message for after this turn.",

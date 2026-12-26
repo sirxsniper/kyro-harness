@@ -63,23 +63,34 @@ func (d *Desktop) OpenSession(req api.OpenSessionRequest) (api.SessionInfo, erro
 			}
 		}
 	}
-	d.next++
-	id := sid(d.next)
 	d.mu.Unlock()
+	conv := ""
+	if c := req.Conversation; c != "" && c != "new" && c != "continue" {
+		if p, err := filepath.Abs(c); err == nil && strings.HasSuffix(strings.ToLower(p), ".jsonl") {
+			conv = p
+		}
+	}
+	return d.start(folder, folder, coreArgs(folder, req), conv, req.Message)
+}
 
+// start starts a session core with its flags: for the folder project
+// (folder is where it works; a worktree's is made by the core).
+func (d *Desktop) start(folder, project string, args []string, conv, message string) (api.SessionInfo, error) {
 	if _, err := os.Stat(d.Paths.CoreExe); err != nil {
 		return api.SessionInfo{}, fmt.Errorf("the session core is missing (%s): reinstall Kyro Desktop", d.Paths.CoreExe)
 	}
-	logPath := filepath.Join(d.Paths.Logs, time.Now().Format("2006-01-02T15-04-05")+"-"+id+".log")
-	s := &session{info: api.SessionInfo{ID: id, Folder: folder, State: "starting", Started: time.Now().UnixMilli(), Log: logPath},
-		project: folder, seen: time.Now(), waiting: map[string]chan api.Event{}}
-	if c := req.Conversation; c != "" && c != "new" && c != "continue" {
-		if p, err := filepath.Abs(c); err == nil && strings.HasSuffix(strings.ToLower(p), ".jsonl") {
-			s.info.Conversation = p
-		}
+	d.mu.Lock()
+	if d.quitting {
+		d.mu.Unlock()
+		return api.SessionInfo{}, errors.New("Kyro Desktop is closing")
 	}
-	args := coreArgs(folder, req)
-	first, err := d.firstFile(id, req.Message)
+	d.next++
+	id := sid(d.next)
+	d.mu.Unlock()
+	logPath := filepath.Join(d.Paths.Logs, time.Now().Format("2006-01-02T15-04-05")+"-"+id+".log")
+	s := &session{info: api.SessionInfo{ID: id, Folder: folder, Conversation: conv, State: "starting", Started: time.Now().UnixMilli(), Log: logPath},
+		project: project, seen: time.Now(), waiting: map[string]chan api.Event{}}
+	first, err := d.firstFile(id, message)
 	if err != nil {
 		return api.SessionInfo{}, err
 	}
@@ -102,9 +113,42 @@ func (d *Desktop) OpenSession(req api.OpenSessionRequest) (api.SessionInfo, erro
 	d.sessions[id] = s
 	info := s.info
 	d.mu.Unlock()
-	d.opened(folder)
+	d.opened(project)
 	d.emit(api.EvSession, api.SessionEvent{Session: id, What: "started", Info: info})
 	return info, nil
+}
+
+// nextFlags are the flags a core may ask the window to start the next
+// session with (/worktree new): the core's own start flags, nothing else.
+var nextFlags = map[string]bool{"-w": true, "--resume": true, "--mode": true, "--model": true, "--effort": true, "--sub-model": true, "--agents": true, "--sandbox": true}
+
+// openNext starts the session a session asked for as it ended (/worktree
+// new goes on in a worktree): the window shows it (kd:open).
+func (d *Desktop) openNext(from *session, folder string, args []string) {
+	f, err := folderOf(folder)
+	if err != nil {
+		d.log.warn("the next session's folder is not there: %v", err)
+		return
+	}
+	for i := 0; i < len(args); i++ {
+		name, _, _ := strings.Cut(args[i], "=")
+		if !nextFlags[name] {
+			d.log.warn("a session asked for a session with the flag %q: refused", name)
+			return
+		}
+		if !strings.Contains(args[i], "=") && name != "-w" && name != "--sandbox" {
+			i++ // its value
+		}
+	}
+	d.mu.Lock()
+	project := from.project
+	d.mu.Unlock()
+	info, err := d.start(f, project, append([]string{"-C", f}, args...), "", "")
+	if err != nil {
+		d.log.warn("the next session could not start: %v", err)
+		return
+	}
+	d.emit(api.EvOpen, api.OpenEvent{Session: info.ID, From: from.info.ID})
 }
 
 // coreArgs are a core's flags for a request: kyro's own start flags.
@@ -196,10 +240,10 @@ func (d *Desktop) frame(s *session, line []byte) {
 	case wire.Alert:
 		d.alert(s, f.Title, f.Body)
 	case wire.Open:
-		// The session asks for another session: /worktree made a worktree
-		// to work in (or a folder to open).
-		if f.Folder != "" {
-			d.emit(api.EvOpen, api.OpenEvent{Folder: f.Folder, From: s.info.ID})
+		// The session asks for the session the user goes on in (/worktree
+		// new): the window starts it and shows it.
+		if f.Folder != "" && len(f.Args) > 0 {
+			go d.openNext(s, f.Folder, f.Args)
 		}
 	}
 	d.emit(api.EvFrame, api.FrameEvent{Session: s.info.ID, Frame: json.RawMessage(bytes.TrimSpace(line))})
@@ -511,6 +555,7 @@ func (d *Desktop) Focus(id string, focused bool) error {
 	s.focused = focused
 	s.seen = time.Now()
 	d.mu.Unlock()
+	d.retitle()
 	return s.core.Send(wire.In{T: wire.Focus, Focused: focused})
 }
 

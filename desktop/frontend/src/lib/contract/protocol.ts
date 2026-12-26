@@ -516,23 +516,49 @@ export interface QueuedMessage {
   when: "next_step" | "after_step" | "after_turn";
 }
 
-/** The desktop's own state part (services phase, S6): what the terminal's
- * sidebar and status bar show that the console's parts do not. */
+/** The desktop's own state part (the core's internal/tui/desktop_state.go):
+ * what the terminal's sidebar, title and status bar show that the console's
+ * parts do not. Sent only to Kyro Desktop's window. */
 export interface DesktopPart {
-  /** Remote control to the console (/remote-control). */
-  remote?: { state: "connecting" | "connected" | "retrying" | "ended"; url?: string; viewers?: number; why?: string };
-  /** The folder's git: branch and files not committed. */
-  git?: { branch: string; dirty: number; ahead?: number; behind?: number };
-  /** The files this session changed, newest first. */
-  changed?: { path: string; added: number; removed: number; binary?: boolean; turn?: number }[];
-  /** Pictures this session took (screenshots), newest first. */
-  pictures?: { path: string; blob?: string; turn?: number; review?: { seen?: string; wrong?: string; missing?: string } }[];
+  /** The session's conversation (its log file): it changes with /new, /resume, /fork. */
+  conversation: string;
+  /** Remote control to the console (/remote-control), while it is on. */
+  remote?: { state: "connecting" | "connected" | "retrying" | "ended" | string; url?: string; viewers?: number; why?: string };
+  /** The folder's git: branch and files not committed (-1: not known yet). */
+  git?: { branch: string; dirty: number };
+  /** The files this session changed (anyone's changes, as the snapshots see them), newest first. */
+  changed: { path: string; added: number; removed: number; binary?: boolean }[];
+  /** Pictures this session's tools took (screenshots), newest first: show /kd/blob/<sha>. */
+  pictures: DesktopPicture[];
   /** The goal of /goal while one is set. */
-  goal?: { text: string; status: string; turns: number; auto: number; criteria: { text: string; met?: boolean; when?: string }[] };
-  /** The window title's state: idle, working (with the phase), needs_you, done. */
-  title?: { state: "idle" | "working" | "needs_you" | "done"; phase?: string };
-  /** The sidebar's tip. */
-  tip?: string;
+  goal?: {
+    text: string;
+    /** agreeing, active, paused, blocked, met, not_met, stopped */
+    status: string;
+    turns: number;
+    auto: number;
+    why?: string;
+    criteria: { text: string; proves?: string; last?: "pass" | "fail" | string; met?: boolean; when?: string }[];
+  };
+  /** The window title's state: idle, working (with the phase), needs_you (a
+   * box waits), done (a turn ended while the window did not show it). */
+  title: { state: "idle" | "working" | "needs_you" | "done"; phase?: string };
+  /** The sidebar's tip (a new one each turn). */
+  tip: string;
+}
+
+export interface DesktopPicture {
+  /** Its file ("" for a picture kept only in the conversation). */
+  path?: string;
+  /** Its SHA-256: /kd/blob/<sha>. */
+  sha: string;
+  turn: number;
+  /** The tool that took it (screenshot, browser…). */
+  tool: string;
+  /** What it shows, as the tool said. */
+  note?: string;
+  /** Unix ms. */
+  at: number;
 }
 
 // ---------------------------------------------------------------- commands
@@ -567,28 +593,81 @@ export interface FileRefLike {
   kind: "picture" | "text" | "file";
 }
 
-/** The desktop's own commands (services phase, S6); results in command_ack.result. */
+/** The desktop's own commands (the core runs them for Kyro Desktop's window
+ * alone; a console page's are refused); results in command_ack.result. */
 export type DesktopCommand =
+  /** What /diff shows. earlier: value.turn is an index of result.turns. */
   | { type: "desktop.changes"; id: string; args?: "turn" | "earlier" | "session" | "uncommitted"; value?: { turn?: number } }
   | { type: "desktop.pictures"; id: string }
+  /** What /copy copies: "" the last reply, "2" the one before, "code" its code blocks, "code 2" the second. */
   | { type: "desktop.copy"; id: string; args?: string }
   | { type: "desktop.settings"; id: string }
+  /** Opens a /settings row's own picker or field (status "prompt"). */
   | { type: "desktop.setting"; id: string; name: string }
-  | { type: "desktop.context"; id: string };
+  | { type: "desktop.context"; id: string }
+  /** The desktop part now (as the state carries it). */
+  | { type: "desktop.state"; id: string };
 
 export interface DesktopResults {
   "desktop.changes": {
+    /** turn, earlier, session, uncommitted */
     scope: string;
+    /** "this turn", "an earlier turn", "this session", "not committed yet" */
+    name?: string;
+    /** The turn shown (an index of turns), for turn and earlier. */
     turn?: number;
-    files: { path: string; added: number; removed: number; binary: boolean; new?: boolean; deleted?: boolean; diff: TextOrBlob }[];
+    files: {
+      path: string;
+      /** git's letter: A added, D deleted, M changed, R moved, C copied */
+      status?: string;
+      old?: string;
+      added: number;
+      removed: number;
+      binary: boolean;
+      new?: boolean;
+      deleted?: boolean;
+      /** The change as tool_call diffs carry it: "numbered" lines ("+12 text", "-12 text", " 12 text", " … " where a hunk begins). Word highlights: compare a - line with the + line after it. */
+      diff: TextOrBlob;
+      diff_format: "numbered";
+      /** Changed lines left out of diff. */
+      cut?: number;
+      notes?: string[];
+      /** Someone else changed it too, between Kyro's turns. */
+      outside?: boolean;
+    }[];
+    /** Files past the ones listed. */
+    more?: number;
+    added?: number;
+    removed?: number;
+    /** This session's turns (for "earlier"), oldest first. */
+    turns: { index: number; text: string; when: number; files: number; undone: boolean; open: boolean }[];
+    notes?: string[];
+    note?: string;
   };
-  "desktop.pictures": { pictures: NonNullable<DesktopPart["pictures"]> };
+  "desktop.pictures": { pictures: DesktopPicture[] };
   "desktop.copy": { text: string };
   "desktop.settings": {
+    /** Model, Behaviour, Screen, Connections, Safety: /settings' rows. desktop "hidden": a terminal row
+     * the window does not show; "own": the window has its own (prefs). */
     groups: { name: string; rows: { key: string; label: string; value: string; desktop?: "hidden" | "own" }[] }[];
   };
   "desktop.setting": Record<string, never>;
-  "desktop.context": { rows: { label: string; tokens: number; detail?: string }[]; used: number; max: number; compact_at?: number };
+  "desktop.context": {
+    rows: { key: "system" | "summary" | "conversation" | "tools" | "free"; label: string; tokens: number }[];
+    used: number;
+    max: number;
+    compact_at?: number;
+    largest?: string[];
+    window_from_server?: boolean;
+    cache_percent?: number;
+    instructions?: string;
+    model?: string;
+    subagents?: string;
+    server?: string;
+    sandbox?: string;
+    waits?: { at: number; agent: string; took_ms: number; why: string }[];
+  };
+  "desktop.state": DesktopPart;
 }
 
 let seq = 0;
