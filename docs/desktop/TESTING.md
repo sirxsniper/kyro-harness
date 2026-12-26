@@ -208,6 +208,27 @@ import offer), `prefs`, `folder` (true = the project, a path, or false),
 | `front()` | brings the window back (from minimised too) |
 | `quit({keep})` | `kyro-desktop --quit` on its home, the fake server stopped, the folder removed |
 
+### The specs there now
+
+- `specs/smoke/app-smoke.spec.ts`: the app starts on the fake server, a
+  message typed in the window gets its streamed reply on screen.
+- `specs/joins/app-joins.spec.ts`, the joins whatever the frontend draws:
+  two sessions in two projects at once; a second launch with a folder
+  handing it over (`kd:open`) and exiting; quitting while Kyro works
+  (marked, see Known issues); a conversation closed and opened again
+  (marked); a permission asked and answered from the window; the import
+  offer reading a fake `~/.kyro` and leaving it byte for byte as it was;
+  the projects list with the live session; the trust question answered
+  from the window; a setting changed through `desktop.setting` saved in
+  `settings.json`; the window's maximised place kept after a restart; the
+  changes view after a turn.
+- `specs/packages/app-packages.spec.ts` (with `-PackageDir`): the portable
+  app and the installed app each run a session; install and uninstall in a
+  test root.
+- `specs/smoke/mock-smoke.spec.ts`: the frontend loads on its mock backend
+  in Edge without an error.
+- `specs/measure/resources.measure.ts`: the resource probe (below).
+
 ### Adding specs
 
 Each frontend area has its own folder, `desktop/e2e/specs/<area>/`

@@ -174,3 +174,67 @@ function digest(dir: string): Record<string, string> {
   walk(dir);
   return out;
 }
+
+test("the trust question is answered from the window", async ({ launch }) => {
+  const app = await launch({ trust: false, folder: false });
+  const s = await app.call("OpenSession", { folder: app.home.project });
+  await app.waitReady();
+  const p = await app.waitForItem(s.id, (it) => it.kind === "picker" && !it.fields.resolved && /trust/i.test(it.fields.title ?? ""), "the trust question");
+  const yes = (p.fields.options as any[]).find((o) => /^yes/i.test(o.label));
+  await app.command(s.id, { type: "answer", request_id: p.id, option_id: yes.id });
+  await app.waitForItem(s.id, (it) => it.kind === "notice" && /Folder trusted/.test(it.fields.text ?? ""), "Folder trusted.");
+  expect(readFileSync(join(app.home.dir, "trusted.json"), "utf8").toLowerCase()).toContain(JSON.stringify(app.home.project).slice(1, -1).toLowerCase());
+});
+
+test("a setting changed from the window is saved in settings.json", async ({ launch }) => {
+  const app = await launch({ folder: false });
+  const s = await app.call("OpenSession", { folder: app.home.project });
+  await app.waitReady();
+  const rows = await app.command(s.id, { type: "desktop.settings" });
+  const all = rows.result.groups.flatMap((g: any) => g.rows);
+  expect(all.find((r: any) => r.key === "format")?.value).toBe("off");
+  const opened = await app.command(s.id, { type: "desktop.setting", name: "format" });
+  expect(opened.status).toBe("prompt");
+  const p = await app.waitForItem(s.id, (it) => it.id === opened.prompt_id, "the row's picker");
+  const on = (p.fields.options as any[]).find((o) => /^on/i.test(o.label));
+  expect(on, JSON.stringify(p.fields.options)).toBeTruthy();
+  await app.command(s.id, { type: "answer", request_id: p.id, option_id: on.id });
+  await until("settings.json saved", () => JSON.parse(readFileSync(join(app.home.dir, "settings.json"), "utf8")).format_after_edit === true);
+});
+
+test("the window's place is kept after a restart", async ({ launch }) => {
+  const first = await launch({ folder: false });
+  const w = await first.call("Window", "maximise");
+  await until("maximised", async () => (await first.call("Boot")).window?.maximised === true || w?.maximised === true, 10_000);
+  await first.quit({ keep: true });
+  const again = await launch({ home: first.home, folder: false, noServer: true });
+  const boot = await again.call("Boot");
+  expect(boot.window.maximised).toBe(true);
+  const prefs = JSON.parse(readFileSync(join(first.home.dir, "desktop", "prefs.json"), "utf8"));
+  expect(prefs.window?.maximised).toBe(true);
+});
+
+test("the changes view lists what a turn changed", async ({ launch }) => {
+  const app = await launch({
+    folder: false,
+    git: true,
+    files: { "README.md": "# Project\n" },
+    script: {
+      models: [{ id: "fake-model", context: 131072 }],
+      turns: [
+        { match: { user: "^write" }, reply: [{ tool: "write_file", args: { file_path: "notes.txt", content: "one\ntwo\n" } }] },
+        { match: { tool: "write_file" }, reply: [{ text: "Wrote notes.txt." }] },
+      ],
+    },
+  });
+  const s = await app.call("OpenSession", { folder: app.home.project, mode: "auto" });
+  await app.waitReady();
+  await app.command(s.id, { type: "send_message", text: "write the notes" });
+  await app.waitForItem(s.id, (it) => it.kind === "turn_end", "the turn's end");
+  const ch = await app.command(s.id, { type: "desktop.changes", args: "turn" });
+  const f = ch.result.files.find((x: any) => x.path.endsWith("notes.txt"));
+  expect(f, JSON.stringify(ch.result)).toBeTruthy();
+  expect(f.added).toBe(2);
+  const part = (await app.transcript(s.id)).state.desktop;
+  expect(part.changed[0].path).toContain("notes.txt");
+});

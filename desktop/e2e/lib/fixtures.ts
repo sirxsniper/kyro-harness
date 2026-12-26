@@ -43,7 +43,8 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       return a;
     });
     const failed = testInfo.status !== testInfo.expectedStatus;
-    for (const [i, a] of apps.entries()) {
+    // Newest first: an app started again in an earlier one's home goes before that home is removed.
+    for (const [i, a] of [...apps.entries()].reverse()) {
       if (failed) {
         try {
           await testInfo.attach(`screen-${i}.png`, { body: await a.page.screenshot(), contentType: "image/png" });
