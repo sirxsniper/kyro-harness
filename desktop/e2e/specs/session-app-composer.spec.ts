@@ -59,6 +59,8 @@ test("Options: mode, model, effort, subagents, show thinking, plan first, a goal
   await expect(box(page).getByRole("status").filter({ hasText: "Bypass on" })).toContainText("this session · tools run unasked");
   await modeGroup.getByRole("radio", { name: /Ask/ }).click();
   await expect.poll(() => control(app, id, "mode")).toBe("ask");
+  // Bypass off again: its toast goes with it (it stayed its 5 s, saying Bypass on)
+  await expect(box(page).getByRole("status").filter({ hasText: "Bypass on" })).toBeHidden({ timeout: 2000 });
 
   // Effort: high, for this session.
   const effort = opts.getByRole("radiogroup", { name: "Reasoning effort" });

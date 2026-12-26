@@ -268,6 +268,9 @@
         bypassToast = n;
         setTimeout(() => n === bypassToast && (bypassToast = -n), 4900);
       });
+    } else if (m !== "bypass") {
+      // Bypass turned off again: its toast goes with it
+      untrack(() => bypassToast > 0 && (bypassToast = -bypassToast));
     }
     lastMode = m;
   });
