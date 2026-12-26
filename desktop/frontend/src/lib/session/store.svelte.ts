@@ -5,7 +5,7 @@
 
 import type { Backend, CommandAckEvent, CoreFrame, Item, SessionCommand, SessionInfo } from "../contract";
 import { newCommandId } from "../contract";
-import { apply, emptyTranscript, openPrompt, type Transcript } from "./reduce";
+import { apply, emptyTranscript, openPrompt, openPrompts, type Transcript } from "./reduce";
 
 type Distribute<T> = T extends unknown ? Omit<T, "id"> : never;
 export type CommandWithoutId = Distribute<SessionCommand>;
@@ -19,6 +19,8 @@ export class Session {
   /** How it ended (bye). */
   bye = $state<Extract<CoreFrame, { t: "bye" }> | undefined>();
   readonly prompt = $derived(openPrompt(this.t) as Item | undefined);
+  /** Every prompt waiting, the oldest first (the newest is prompt). */
+  readonly prompts = $derived(openPrompts(this.t));
   readonly status = $derived(this.t.state.status);
   private waiters = new Map<string, (a: CommandAckEvent) => void>();
   private backend: Backend;

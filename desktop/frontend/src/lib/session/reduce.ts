@@ -150,3 +150,10 @@ export function openPrompt(t: Transcript): Item | undefined {
   }
   return undefined;
 }
+
+/** Every prompt the session waits on, the oldest first: the newest is
+ * openPrompt; the rest wait behind it ("1 more waiting"). */
+export function openPrompts(t: Transcript): Item[] {
+  void t.items.length;
+  return index(t).prompts.filter((it) => !(it.fields as { resolved?: unknown }).resolved);
+}

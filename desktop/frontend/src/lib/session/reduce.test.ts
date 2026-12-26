@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apply, emptyTranscript, itemOf, openPrompt } from "./reduce";
+import { apply, emptyTranscript, itemOf, openPrompt, openPrompts } from "./reduce";
 
 describe("the session protocol's events", () => {
   it("builds a streamed reply and keeps the state", () => {
@@ -72,5 +72,16 @@ describe("the index", () => {
     expect(openPrompt(t)?.id).toBe("p2");
     apply(t, { type: "item_update", id: "p2", fields: { resolved: { by: "cancelled" } } });
     expect(openPrompt(t)?.fields).toEqual({ title: "A again" });
+  });
+});
+
+describe("the prompts waiting", () => {
+  it("lists every unresolved prompt, the oldest first", () => {
+    const t = emptyTranscript();
+    apply(t, { type: "item_add", id: "p1", kind: "permission", fields: { title: "Edit a.css" } });
+    apply(t, { type: "item_add", id: "p2", kind: "permission", fields: { title: "Edit b.css" } });
+    expect(openPrompts(t).map((p) => p.id)).toEqual(["p1", "p2"]);
+    apply(t, { type: "item_update", id: "p1", fields: { resolved: { by: "remote", option_id: "once" } } });
+    expect(openPrompts(t).map((p) => p.id)).toEqual(["p2"]);
   });
 });
