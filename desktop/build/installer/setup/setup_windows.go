@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -324,6 +325,10 @@ func shortcut(lnk, target, workDir string) error {
 	if err := os.MkdirAll(filepath.Dir(lnk), 0o755); err != nil {
 		return err
 	}
+	// The shell object lives in this thread's apartment: every call stays
+	// on the thread that joined it.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if err := ole.CoInitializeEx(0, ole.COINIT_APARTMENTTHREADED); err != nil {
 		if oe, ok := err.(*ole.OleError); !ok || (oe.Code() != 1 && oe.Code() != 0) { // S_FALSE: already
 			return err
