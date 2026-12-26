@@ -3,7 +3,7 @@
 // a fake Kyro Code folder (~/.kyro) for the import offer.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export interface HomeOptions {
@@ -101,4 +101,24 @@ export function appEnv(h: Home, extra: Record<string, string> = {}): NodeJS.Proc
     if (!drop.has(k.toUpperCase())) env[k] = v;
   }
   return { ...env, KYRO_DESKTOP_HOME: h.dir, KYRO_HOME: join(h.user, ".kyro"), KYRO_KILL_SCOPE: h.root, ...extra };
+}
+
+/** Makes another project folder in the home's root and trusts it (as the trust question's yes would). */
+export function addProject(h: Home, name: string, files: Record<string, string> = {}): string {
+  const dir = join(h.root, name);
+  mkdirSync(dir, { recursive: true });
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true });
+    writeFileSync(join(dir, rel), text);
+  }
+  const p = join(h.dir, "trusted.json");
+  let trusted: Record<string, string> = {};
+  try {
+    trusted = JSON.parse(readFileSync(p, "utf8"));
+  } catch {
+    /* none yet */
+  }
+  trusted[dir] = new Date().toISOString();
+  writeFileSync(p, JSON.stringify(trusted, null, 2) + "\n");
+  return dir;
 }

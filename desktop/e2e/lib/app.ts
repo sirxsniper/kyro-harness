@@ -37,6 +37,14 @@ export interface LaunchOptions extends HomeOptions {
   home?: Home;
 }
 
+/** A transcript item (CONTRACT.md 5.3). */
+export interface Item {
+  id: string;
+  kind: string;
+  parent?: string;
+  fields: Record<string, any>;
+}
+
 /** A backend event the page received, as recorded. */
 export interface Recorded {
   name: string;
@@ -226,6 +234,87 @@ export class App {
       if (f?.t === "events") for (const ev of f.events ?? []) out.push({ session: e.data.session, ...ev });
     }
     return out;
+  }
+
+  private nextCommand = 0;
+
+  /**
+   * Sends one command of the session protocol to a session through the
+   * backend (as the frontend's Session.send does) and returns its result
+   * (the command_ack event).
+   */
+  async command(session: string, cmd: Record<string, unknown>, files: Record<string, string> = {}, ms = 30_000): Promise<any> {
+    const id = `e2e${++this.nextCommand}x${Date.now().toString(36)}`;
+    await this.call("Command", session, { ...cmd, id }, files);
+    return await until(`the result of ${String(cmd.type)}`, async () => (await this.protocolEvents()).find((e) => e.type === "command_ack" && e.command_id === id), ms, 50);
+  }
+
+  /**
+   * A session's transcript and state as the frontend's store keeps them,
+   * from the frames recorded (a session started before the recorder was
+   * installed misses its first snapshot: open sessions after launch with
+   * `folder: false` when a test needs all of it).
+   */
+  async transcript(session: string): Promise<{ items: Item[]; state: Record<string, any> }> {
+    const items: Item[] = [];
+    const state: Record<string, any> = {};
+    const at = (id: string) => items.findIndex((x) => x.id === id);
+    const drop = (gone: Set<string>) => {
+      for (let i = 0; i < items.length; ) {
+        const x = items[i];
+        if (gone.has(x.id) || (x.parent && gone.has(x.parent))) {
+          gone.add(x.id);
+          items.splice(i, 1);
+        } else i++;
+      }
+    };
+    for (const ev of await this.protocolEvents()) {
+      if (ev.session !== session) continue;
+      switch (ev.type) {
+        case "snapshot":
+          items.length = 0;
+          for (const it of ev.items ?? []) items.push({ ...it, fields: { ...(it.fields ?? {}) } });
+          for (const k of Object.keys(state)) delete state[k];
+          Object.assign(state, ev.state ?? {});
+          break;
+        case "item_add": {
+          const it = { id: ev.id, kind: ev.kind, parent: ev.parent, fields: { ...(ev.fields ?? {}) } };
+          const i = at(ev.id);
+          if (i >= 0) items[i] = it;
+          else items.push(it);
+          break;
+        }
+        case "item_update": {
+          const i = at(ev.id);
+          if (i >= 0) for (const [k, v] of Object.entries(ev.fields ?? {})) v === null ? delete items[i].fields[k] : (items[i].fields[k] = v);
+          break;
+        }
+        case "item_append": {
+          const i = at(ev.id);
+          if (i >= 0) items[i].fields[ev.field] = (typeof items[i].fields[ev.field] === "string" ? items[i].fields[ev.field] : "") + ev.text;
+          break;
+        }
+        case "item_remove":
+          drop(new Set([ev.id]));
+          break;
+        case "item_truncate": {
+          const i = items.findIndex((x) => x.id === ev.id && !x.parent);
+          if (i >= 0) drop(new Set(items.slice(i).filter((x) => !x.parent).map((x) => x.id)));
+          break;
+        }
+        case "state": {
+          const { type: _t, session: _s, ...parts } = ev;
+          Object.assign(state, parts);
+          break;
+        }
+      }
+    }
+    return { items, state };
+  }
+
+  /** Waits for an item of a session that matches, and returns it. */
+  async waitForItem(session: string, pred: (it: Item) => boolean, what = "an item", ms = 30_000): Promise<Item> {
+    return await until(what, async () => (await this.transcript(session)).items.findLast(pred), ms, 100);
   }
 
   /** The text on screen. */

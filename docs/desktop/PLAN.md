@@ -362,3 +362,56 @@ browser specs, the joins in E2E.
 - **Owner (console side):** the console still sees the desktop's sign-in
   under Kyro Code's OAuth client id until it registers a `kyro-desktop`
   one; the device name already says "Kyro Desktop on Windows 11".
+
+## Requests and notes (from harness)
+
+Found by the core tests and the E2E specs (docs/desktop/TESTING.md); each
+has a test that marks it (`test.fail` in the E2E, `KnownIssue` in the core
+tests: they fail with `KD_STRICT=1`, and the E2E marker turns red when
+fixed, so it is removed then).
+
+- **services, the window (bug):** `ui.Desktop.take` decodes each event into
+  `api.Event`, whose `Status` is a string (command_ack's). A `state` event
+  that carries the `status` part (an object) fails to decode and is
+  skipped, so the window never learns a session works or waits:
+  `Quit(false)` quits while Kyro works, `CloseSession(id, false)` closes a
+  working session, the window title and taskbar from `status.state`, and
+  the idle sessions' ending all go without it. Decode the type first (or a
+  struct with only the fields `take` needs). Spec: joins › "quitting while
+  Kyro works is refused until forced".
+- **services, the window (bug):** `OpenSession({conversation: <path>})`
+  passes the log's path to the core's `--resume`, which matches ids, names
+  and titles only ("No conversation here matches …", the core ends with
+  code 1). Pass `session.FileID(path)` (or make `--resume` take a path).
+  Spec: joins › "a conversation closed and opened again has its history".
+- **services, the window:** `Window("restore")` only un-maximises; a
+  minimised window stays minimised. The tests bring it back by starting the
+  app again (the single instance restores it).
+- **services or the engine:** a core with no server at all probes
+  localhost's model ports (8080, 11434, 1234 …: `provider.DetectLocal`).
+  Please honour a variable (e.g. `KYRO_NO_LOCAL_SCAN=1`) so the first-run
+  E2E (no settings, the connect step) can run without touching 8080; until
+  then the tests always start with the fake server set up and reach the
+  connect step through `/connect`.
+- **Engine (Kyro Code's code, for its owner):** a model that streams its
+  reasoning inside the content (`<think>` … `</think>`) shows the tags and
+  the reasoning in the reply item; only the history is split. An
+  OpenAI-compatible reply that finishes with `refusal` gives an empty
+  warning line and keeps the declined text (`Refusal` is set only for
+  Anthropic). Core tests: `TestModelKinds`, `TestRefusalWeeklyLimitAndErrors`.
+- **The budget (measure.ps1 -Quick on the scaffold UI, 2026-12-26):** warm
+  paint 484 ms (pass), session ready 494 ms, idle memory 288 MB (window 56,
+  core 64, WebView2 168: pass), each more session 56 MB (pass), a session
+  ready 188 ms after OpenSession (pass), frontend 38 KB gzip (pass). Over:
+  idle CPU in front 0.59 % (target < 0.5; WebView2 0.44, core 0.15),
+  minimised 0.44 % (< 0.2; WebView2 0.29), streaming at 1,000 tok/s 30 % of
+  a core (< 10; WebView2 23.5, core 5.4, window 1.2; the page's own script
+  and layout were 2.3 ms a frame at 30 frames a second), and
+  kyro-desktop.exe 12.6 MB (10.5). Three sessions, two unseen, cost
+  1.1 % in the cores while idle.
+- **Frontend agents:** the E2E library finds the message box by role and
+  name (`getByRole("textbox", { name: /message/i })`, or
+  `[data-testid=composer] textarea`): keep an accessible name with
+  "message" on it. Put each area's specs in `desktop/e2e/specs/<area>/`
+  (`app-*.spec.ts` real window, `mock-*.spec.ts` mock in Edge); the
+  `launch` fixture and the `App` class are in `desktop/e2e/lib`.
