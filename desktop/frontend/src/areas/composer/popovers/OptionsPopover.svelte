@@ -256,8 +256,11 @@
           {#if ultraWaits}
             <div class="warnline"><Icon name="warn" size={14} /><span>Ultracode works only with thinking on, so it waits.</span></div>
           {/if}
-        {:else}
+        {:else if effort}
           <p class="line">This model has no reasoning levels.</p>
+        {:else}
+          <!-- the session's first state has not come yet: its levels are not known, not missing -->
+          <p class="line">Reading the model's levels…</p>
         {/if}
       </section>
 
