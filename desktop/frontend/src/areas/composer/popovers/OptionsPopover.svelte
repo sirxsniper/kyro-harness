@@ -55,8 +55,12 @@
   let address = $state("");
   let worktree = $state(false);
 
+  let box = $state<HTMLElement>();
+
   onMount(() => {
     void settingValues(session).then((v) => (rows = v));
+    // the keyboard starts on the mode chosen now
+    if (!role) box?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus();
   });
 
   async function set(name: string, value: unknown) {
@@ -146,7 +150,7 @@
   }
 </script>
 
-<div class="wrap">
+<div class="wrap" bind:this={box}>
   <header>
     <h2>Options</h2>
     <span class="dim">this session</span>

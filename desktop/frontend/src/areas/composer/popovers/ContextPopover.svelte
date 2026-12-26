@@ -40,7 +40,10 @@
   const color = $derived(contextColor(f.p, light ? "light" : "dark"));
   const messages = $derived(session.t.items.filter((i) => i.kind === "user_message" || i.kind === "assistant_message").length);
 
+  let box = $state<HTMLElement>();
+
   onMount(() => {
+    box?.focus();
     void session.send({ type: "desktop.context" }).then((ack) => {
       if (ack.status !== "refused") detail = ack.result as Ctx;
     });
@@ -90,7 +93,7 @@
   const capShown = $derived(!rows.ctxlimit || /^all/i.test(rows.ctxlimit) ? `All of it · ${tokens(max)}` : rows.ctxlimit.replace(/^at most /i, "At most "));
 </script>
 
-<div class="wrap">
+<div class="wrap" bind:this={box} tabindex="-1">
   <div class="head">
     <h2>Context</h2>
     <span class="src">{detail?.window_from_server === false ? `capped at ${tokens(max)} in Settings` : "window read from the server"}</span>
@@ -200,6 +203,7 @@
 
 <style>
   .wrap {
+    outline: 0;
     padding: 14px 16px;
     display: flex;
     flex-direction: column;

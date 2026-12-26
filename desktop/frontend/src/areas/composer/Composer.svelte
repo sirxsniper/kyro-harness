@@ -173,6 +173,8 @@
       open = undefined;
       flyout = undefined;
       if (host.popover === which || (which === "options" && host.popover === "model")) host.popover = "";
+      // the focus was in the popover: back to the box
+      if (!document.activeElement || document.activeElement === document.body || pops[which]?.contains(document.activeElement)) focus();
     }
   }
 
@@ -433,7 +435,8 @@
     const h = await historyOf();
     if (!h.length) return;
     if (draft.walk === -1) draft.stash = draft.text;
-    const next = Math.max(-1, Math.min(h.length - 1, draft.walk - step));
+    // ↑ (1) goes to older messages, ↓ (-1) back towards the draft
+    const next = Math.max(-1, Math.min(h.length - 1, draft.walk + step));
     if (next === draft.walk) return;
     draft.walk = next;
     draft.text = next === -1 ? draft.stash : h[next];
@@ -482,7 +485,7 @@
 
   async function addPaste(text: string) {
     draft.pastes += 1;
-    const label = `Pasted text ${draft.pastes + 1}`;
+    const label = `Pasted text ${draft.pastes}`;
     try {
       const got = await host.backend.attachData(`${label.toLowerCase().replace(/ /g, "-")}.txt`, "text/plain; charset=utf-8", textBase64(text));
       draft.add({ kind: "paste", file: got, label, lines: lineCount(text), size: new TextEncoder().encode(text).length });
