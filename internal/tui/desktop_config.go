@@ -64,6 +64,7 @@ func (m *model) deskConfigNow() map[string]any {
 		"hooks":                hooks,
 		"idle_compact_minutes": mins,
 		"idle_compact_percent": pct,
+		"device":               DeviceName(),
 	}
 }
 

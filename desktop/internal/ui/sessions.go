@@ -224,8 +224,13 @@ func (d *Desktop) coreEnv() []string {
 		env = append(env, "KYRO_DESKTOP_HOME="+d.Paths.Home)
 	}
 	// The browser chosen in Settings for screenshots (the engine reads it first).
-	if b := d.prefs.Get().Browser; b != "" {
-		env = append(env, "KYRO_BROWSER="+b)
+	p := d.prefs.Get()
+	if p.Browser != "" {
+		env = append(env, "KYRO_BROWSER="+p.Browser)
+	}
+	// How the Kyro console lists this computer (Settings › Remote control).
+	if p.DeviceName != "" {
+		env = append(env, "KYRO_DEVICE_NAME="+p.DeviceName)
 	}
 	return env
 }

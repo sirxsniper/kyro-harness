@@ -81,7 +81,10 @@ browser screenshots use, a program's path; "" = the one found, which
 `app.browser` names; sessions get it as `KYRO_BROWSER`) · `pictures`,
 `pictureSize` small/medium/large (pictures in the conversation, or a line
 of text each) · `taskbarProgress` (the taskbar button shows working and
-needs you) · `sidebar`, `rightPanel`, `rightTab`
+needs you) · `remoteNewSessions` (each new session turns remote control on
+once ready) · `deviceName` (how the Kyro console lists this computer; ""
+= the engine's own; sessions get it as `KYRO_DEVICE_NAME`, and
+`desktop.config` says the name in use) · `sidebar`, `rightPanel`, `rightTab`
 work/changes/pictures/session, `sidebarWidth`, `rightWidth` · `keys` (action → keys,
 overrides of `DefaultKeys`) · `editor` (`{file}`, `{line}`) · `window`
 (place, kept by the backend) · `importDeclined`.

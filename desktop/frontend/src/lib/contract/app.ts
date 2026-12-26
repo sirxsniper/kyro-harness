@@ -70,6 +70,10 @@ export interface Prefs {
   pictureSize: PictureSize;
   /** The taskbar button shows Kyro working and waiting for you. */
   taskbarProgress: boolean;
+  /** Remote control turned on in each new session once it is ready. */
+  remoteNewSessions: boolean;
+  /** How the Kyro console lists this computer ("": the engine's own); sessions get it as KYRO_DEVICE_NAME. */
+  deviceName: string;
   window: WindowPlace;
   importDeclined: boolean;
 }
@@ -209,6 +213,8 @@ export function defaultPrefs(): Prefs {
     pictures: true,
     pictureSize: "medium",
     taskbarProgress: true,
+    remoteNewSessions: false,
+    deviceName: "",
     window: { x: 0, y: 0, width: 0, height: 0, maximised: false, known: false },
     importDeclined: false,
   };

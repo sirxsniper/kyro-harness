@@ -47,6 +47,11 @@ var signInTick = tea.Tick
 // "<host>, <system>", as "Daniel-PC, Windows 11" (Kyro Desktop's: "Daniel-PC,
 // Kyro Desktop on Windows 11", so the console tells the two apart).
 func DeviceName() string {
+	// The name Kyro Desktop's Settings gives this computer (This device's
+	// name), passed to its sessions; Kyro Code never sets it.
+	if n := strings.TrimSpace(os.Getenv("KYRO_DEVICE_NAME")); n != "" {
+		return n
+	}
 	host, _ := os.Hostname()
 	if i := strings.IndexByte(host, '.'); i > 0 {
 		host = host[:i]

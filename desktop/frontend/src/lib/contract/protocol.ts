@@ -673,6 +673,8 @@ export interface DesktopConfig {
   hooks: { event: string; index: number; match?: string; command: string }[];
   idle_compact_minutes: number;
   idle_compact_percent: number;
+  /** How the Kyro console lists this computer (prefs.deviceName, else the engine's own). */
+  device: string;
 }
 
 export interface DesktopResults {

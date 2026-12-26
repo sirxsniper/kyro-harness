@@ -19,8 +19,13 @@ func TestDesktopConfigSetsWhatOnlyTheFileSet(t *testing.T) {
 		return deskRun(t, m, v, remote.Command{Type: "desktop.config", ID: id, Args: "set", Name: name, Value: json.RawMessage(value)})
 	}
 	now := asJSON(deskRun(t, m, v, remote.Command{Type: "desktop.config", ID: "c0", Args: "get"})["result"])
-	if now["goal_turns"] != float64(20) || now["mcp_tools"] != "auto" || now["codemode"] != false || now["idle_compact_minutes"] != float64(10) {
+	if now["goal_turns"] != float64(20) || now["mcp_tools"] != "auto" || now["codemode"] != false || now["idle_compact_minutes"] != float64(10) || now["device"] == "" {
 		t.Fatalf("defaults: %v", now)
+	}
+	// This device's name, as Settings gives it to the session.
+	t.Setenv("KYRO_DEVICE_NAME", "Lab PC, Kyro Desktop")
+	if n := asJSON(deskRun(t, m, v, remote.Command{Type: "desktop.config", ID: "c00", Args: "get"})["result"])["device"]; n != "Lab PC, Kyro Desktop" {
+		t.Fatalf("device name: %v", n)
 	}
 
 	if ack := set("c1", "goal_turns", "7"); ack["status"] == remote.Refused || m.a.GoalTurns() != 7 || *m.o.Settings.GoalTurns != 7 {

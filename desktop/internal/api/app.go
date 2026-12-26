@@ -1,5 +1,7 @@
 package api
 
+import "strings"
+
 // BootInfo is what the window starts with.
 type BootInfo struct {
 	App      AppInfo       `json:"app"`
@@ -95,6 +97,12 @@ type Prefs struct {
 	// TaskbarProgress: the taskbar button shows Kyro working and waiting
 	// for you (the default).
 	TaskbarProgress bool `json:"taskbarProgress"`
+	// RemoteNewSessions turns remote control on in each new session once
+	// it is ready (/remote-control); DeviceName is how this computer is
+	// listed on the Kyro console ("": the engine's own, host and system),
+	// given to sessions as KYRO_DEVICE_NAME.
+	RemoteNewSessions bool   `json:"remoteNewSessions"`
+	DeviceName        string `json:"deviceName"`
 	// Window is where the window was, to open it there again.
 	Window WindowPlace `json:"window"`
 	// ImportDeclined: the Kyro Code import was declined.
@@ -125,6 +133,8 @@ type PrefsPatch struct {
 	Pictures           *bool             `json:"pictures,omitempty"`
 	PictureSize        *string           `json:"pictureSize,omitempty"`
 	TaskbarProgress    *bool             `json:"taskbarProgress,omitempty"`
+	RemoteNewSessions  *bool             `json:"remoteNewSessions,omitempty"`
+	DeviceName         *string           `json:"deviceName,omitempty"`
 }
 
 // WindowPlace is the window's place and size, in screen pixels.
@@ -334,6 +344,12 @@ func (q PrefsPatch) Apply(p *Prefs) {
 	}
 	if q.TaskbarProgress != nil {
 		p.TaskbarProgress = *q.TaskbarProgress
+	}
+	if q.RemoteNewSessions != nil {
+		p.RemoteNewSessions = *q.RemoteNewSessions
+	}
+	if q.DeviceName != nil {
+		p.DeviceName = strings.TrimSpace(*q.DeviceName)
 	}
 	if q.FontSize != nil {
 		p.FontSize = *q.FontSize

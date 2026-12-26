@@ -102,6 +102,7 @@ const config: DesktopConfig = {
   hooks: [{ event: "post_tool", index: 0, match: "edit|write_file", command: "gofmt -w $KYRO_FILE" }],
   idle_compact_minutes: 10,
   idle_compact_percent: 15,
+  device: "MATRIX, Kyro Desktop on Windows 11",
 };
 
 /** desktop.config set, as the core does it: what it said, or "!" and why not. */
