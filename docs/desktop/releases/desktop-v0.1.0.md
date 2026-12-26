@@ -13,19 +13,19 @@ Kyro Desktop 0.1.0 is the first release of Kyro Desktop: the Kyro coding agent i
 
 **How to install**
 1. Open https://kyro.skynest.uk/kyro-desktop and download `KyroDesktop-Setup-x64.exe`.
-2. Run it. It needs no administrator rights: it installs for you only, into `%LOCALAPPDATA%\Programs\Kyro Desktop`, adds Kyro Desktop to the Start menu, asks whether you want a desktop shortcut, and adds "Open in Kyro Desktop" to folders in Explorer and `kyro-desktop` to Win+R. Its first box lists all of this before it changes anything, and has a **Check for updates** tick (see Updates below).
+2. Run it. It needs no administrator rights: it installs for you only, into `%LOCALAPPDATA%\Programs\Kyro Desktop`, adds Kyro Desktop to the Start menu, asks whether you want a desktop shortcut, and adds "Open in Kyro Desktop" to folders in Explorer.
 3. Windows SmartScreen may warn the first time, because the program is not signed yet: choose "More info", then "Run anyway".
 4. Open Kyro Desktop. The first run helps you connect a model: sign in to the Kyro console, pick a cloud provider, enter the address of your own server, or import your Kyro Code settings (your Kyro Code folder is only read, never changed).
 
 To remove it, use Settings › Apps › Installed apps › Kyro Desktop › Uninstall. Your sessions and settings in `%APPDATA%\Kyro Desktop` are kept unless you say to delete them.
 
-For a silent install (for example from a script), run `KyroDesktop-Setup-x64.exe /S`; add `/desktop` for a desktop shortcut, and `/noupdates` to turn the update check off.
+For a silent install (for example from a script), run `KyroDesktop-Setup-x64.exe /S`; add `/desktop` for a desktop shortcut.
 
 **The portable app**
 `KyroDesktop-x64.exe` is the whole app in one file that needs no install. It keeps everything in a `Kyro Desktop Data` folder beside itself, so put it in a folder you can write to (a USB stick works). The portable app does not update itself: download the new file instead.
 
 **Updates**
-The installed app asks GitHub for a newer Kyro Desktop a minute after it starts and every two hours, and tells you in Settings › Updates and about. The download is checked against the release's SHA-256 list before it is installed, after your sessions have ended. Settings › Updates and about › Updates chooses what it does: **Tell me** (the default), **Install on their own** (downloads a new version and installs it when you quit), or **Off** (it looks only when you press Check now). You can also turn the check off in the installer's first box, and an update over your install keeps your choice. The first run's welcome says this too. The privacy policy, `docs/PRIVACY.md` in the repository, says what the check sends.
+The installed app looks for a newer Kyro Desktop a minute after it starts and every two hours, and tells you in Settings › Updates. The download is checked against the release's SHA-256 list before it is installed, after your sessions have ended. This version has no switch for it in the window: to have updates installed on their own, or to stop the check, close Kyro Desktop and set `"updates"` to `"auto"` or `"off"` in `%APPDATA%\Kyro Desktop\desktop\prefs.json`. With `"off"` it looks only when you press Check now. The privacy policy, `docs/PRIVACY.md` in the repository, says what the check sends.
 
 **Checking your download**
 `checksums.txt` lists the SHA-256 of both files. In PowerShell: `Get-FileHash .\KyroDesktop-Setup-x64.exe`.
