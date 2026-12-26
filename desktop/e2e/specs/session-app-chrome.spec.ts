@@ -6,6 +6,7 @@
 // says, its state words, chips and the weekly allowance.
 
 import { execFileSync } from "node:child_process";
+import { hostname } from "node:os";
 import { test, expect, type App } from "../lib/fixtures.ts";
 import { control, escape, files, idle, script, shot, waitTitle } from "./session-lib.ts";
 
@@ -140,6 +141,8 @@ test("the status bar: mode, model, context, cache, branch, the machine and the s
   const pop = page.getByRole("dialog", { name: "This computer" });
   await expect(pop).toContainText("CPU");
   await expect(pop).toContainText("RAM");
+  // the computer's name with its system: "MATRIX · Windows 11"
+  await expect(pop).toContainText(hostname().split(".")[0] + " · ");
   await shot(app, "chrome-status-machine");
   await page.keyboard.press("Escape");
   await expect(pop).toBeHidden();

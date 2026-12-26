@@ -179,9 +179,27 @@ func round1(f float64) float64 { return float64(int(f*10+0.5)) / 10 }
 // rcMachine is the header's machine as the page shows it: the loads in
 // whole percents and the memory in steps of 100 MiB (so an idle session's
 // state changes when the figures shown do, not at every sample), the GPU's
-// memory as the header has it, and nothing that is not known yet.
+// memory as the header has it, and nothing that is not known yet; gpus is
+// every GPU (the first is gpu), host the computer's name.
 func rcMachine(hw hwInfo) map[string]any {
 	mc := map[string]any{"cpu": hw.CPU, "threads": hw.Threads, "system": hw.OS}
+	if hw.Host != "" {
+		mc["host"] = hw.Host
+	}
+	if len(hw.GPUs) > 0 {
+		gpus := make([]any, 0, len(hw.GPUs))
+		for _, g := range hw.GPUs {
+			row := map[string]any{"name": g.Name}
+			if g.Pct >= 0 {
+				row["load"] = math.Round(g.Pct)
+			}
+			if g.MemTotal > 0 {
+				row["mem_used"], row["mem_total"] = memStep(g.MemUsed), g.MemTotal
+			}
+			gpus = append(gpus, row)
+		}
+		mc["gpus"] = gpus
+	}
 	if hw.CPUPct >= 0 {
 		mc["cpu_load"] = math.Round(hw.CPUPct)
 	}

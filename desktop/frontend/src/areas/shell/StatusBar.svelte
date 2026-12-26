@@ -72,6 +72,9 @@
   });
 
   const m = $derived(st?.machine);
+  // every GPU, one row each (an engine that sends only the first: that one)
+  const gpus = $derived(m?.gpus?.length ? m.gpus : m?.gpu ? [{ name: m.gpu, load: m.gpu_load, mem_used: m.gpu_mem_used, mem_total: m.gpu_mem_total }] : []);
+  const sys = $derived(m ? [m.host, m.system].filter(Boolean).join(" · ") : "");
   const level = (v: number | undefined) => (v === undefined ? "" : v >= 85 ? "bad" : v >= 60 ? "warn" : "ok");
   const gb = (b: number | undefined) => (b === undefined ? "…" : Math.round(b / 1024 ** 3).toString());
   let machineBtn = $state<HTMLButtonElement>();
@@ -161,7 +164,7 @@
             <Icon name="gpu" size={14} /><span class="tnum">{m.gpu_load === undefined ? "…" : Math.round(m.gpu_load) + "%"}</span>
             <span class={["mini", level(m.gpu_load)]}><span style="transform: scaleX({(m.gpu_load ?? 0) / 100})"></span></span>
           {:else}
-            <Icon name="host" size={14} /><span>SYS {m.system}</span>
+            <Icon name="host" size={14} /><span>SYS {sys}</span>
           {/if}
         </button>
       {/if}
@@ -177,11 +180,11 @@
       <div class="mh">{m.cpu}{m.threads ? ` · ${m.threads} threads` : ""}</div>
       <div class="mrow"><span>CPU</span><span class="bar"><span class={level(m.cpu_load)} style="transform: scaleX({(m.cpu_load ?? 0) / 100})"></span></span><b class="tnum">{m.cpu_load === undefined ? "…" : Math.round(m.cpu_load) + "%"}</b></div>
       <div class="mrow"><span>RAM</span><span class="bar"><span class={level(m.ram_total ? ((m.ram_used ?? 0) / m.ram_total) * 100 : 0)} style="transform: scaleX({m.ram_total ? (m.ram_used ?? 0) / m.ram_total : 0})"></span></span><b class="tnum">{gb(m.ram_used)} / {gb(m.ram_total)} GB</b></div>
-      {#if m.gpu}
-        <div class="mrow"><span>GPU</span><span class="bar"><span class={level(m.gpu_load)} style="transform: scaleX({(m.gpu_load ?? 0) / 100})"></span></span><b class="tnum">{m.gpu_load === undefined ? "…" : Math.round(m.gpu_load) + "%"}</b></div>
-        <div class="mnote">{m.gpu}{m.gpu_mem_total ? ` · ${gb(m.gpu_mem_used)} / ${gb(m.gpu_mem_total)} GB` : ""}</div>
-      {/if}
-      <div class="mnote">{m.system}</div>
+      {#each gpus as g, i (i)}
+        <div class="mrow"><span>GPU</span><span class="bar"><span class={level(g.load)} style="transform: scaleX({(g.load ?? 0) / 100})"></span></span><b class="tnum">{g.load === undefined ? "…" : Math.round(g.load) + "%"}</b></div>
+        <div class="mnote">{g.name}{g.mem_total ? ` · ${gb(g.mem_used)} / ${gb(g.mem_total)} GB` : ""}</div>
+      {/each}
+      <div class="mnote">{sys}</div>
     </div>
   </Popover>
 {/if}

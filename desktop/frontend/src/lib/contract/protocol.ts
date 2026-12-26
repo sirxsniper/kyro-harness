@@ -451,6 +451,10 @@ export interface StatusPart {
     gpu_load?: number;
     gpu_mem_used?: number;
     gpu_mem_total?: number;
+    /** Every GPU, the first one `gpu` above. */
+    gpus?: { name: string; load?: number; mem_used?: number; mem_total?: number }[];
+    /** The computer's name. */
+    host?: string;
   };
   /** Your status command's first line (Settings › Appearance › Status bar command): the status bar's right. */
   hint?: string;
