@@ -115,7 +115,6 @@
       label="Motion"
       desc="Full: the logo, Bypass and Ultracode move while Kyro works. Reduced: everything stays still; working spinners still turn. Off: nothing moves. When the system asks for less motion, Full acts as Reduced."
       said={prefs.said.motion}>
-      {#snippet lead()}<Icon name="motion" size={14} />{/snippet}
       <Segmented
         label="Motion"
         options={[
