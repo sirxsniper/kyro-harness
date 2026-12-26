@@ -1,0 +1,104 @@
+// A throwaway home for Kyro Desktop: the engine's settings.json naming
+// the fake model server, the trusted folders, a project with files, and
+// a fake Kyro Code folder (~/.kyro) for the import offer.
+
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+export interface HomeOptions {
+  /** The fake server's base URL (http://127.0.0.1:<port>/v1); none: no server set up. */
+  server?: string;
+  /** The server's name in settings.json ("fake"). */
+  serverName?: string;
+  /** The chosen model's id ("": none chosen, the session asks). */
+  model?: string;
+  /** The vision and subagent models ("server/id"). */
+  vision?: string;
+  subagent?: string;
+  /** The project is trusted already (no trust question). Default true. */
+  trust?: boolean;
+  /** More settings.json fields. */
+  settings?: Record<string, unknown>;
+  /** No settings.json at all (a first start). */
+  noSettings?: boolean;
+  /** Files in the project (relative paths). */
+  files?: Record<string, string>;
+  /** Make the project a git repository with one commit. */
+  git?: boolean;
+  /** Files of a fake Kyro Code home (relative to ~/.kyro), for the import offer. */
+  kyroCode?: Record<string, string>;
+  /** The window's own prefs (desktop/prefs.json). */
+  prefs?: Record<string, unknown>;
+}
+
+export interface Home {
+  root: string;
+  /** KYRO_DESKTOP_HOME */
+  dir: string;
+  /** The profile folder the app sees (USERPROFILE, HOME). */
+  user: string;
+  project: string;
+}
+
+export function makeHome(root: string, o: HomeOptions = {}): Home {
+  const h: Home = { root, dir: join(root, "home"), user: join(root, "user"), project: join(root, "project") };
+  for (const d of [h.dir, h.user, h.project]) mkdirSync(d, { recursive: true });
+  if (!o.noSettings) {
+    const name = o.serverName ?? "fake";
+    const providers = o.server ? [{ name, kind: "openai", base_url: o.server, preset: "custom" }] : [];
+    const ref = (s?: string) => {
+      const [provider, ...rest] = (s ?? "/").split("/");
+      return { provider, model: rest.join("/") };
+    };
+    const settings: Record<string, unknown> = {
+      providers,
+      model: o.model && o.server ? { provider: name, model: o.model } : { provider: "", model: "" },
+      ...(o.vision ? { vision_model: ref(o.vision) } : {}),
+      ...(o.subagent ? { subagent_model: ref(o.subagent) } : {}),
+      ...(o.settings ?? {}),
+    };
+    writeFileSync(join(h.dir, "settings.json"), JSON.stringify(settings, null, 2) + "\n");
+  }
+  if (o.trust ?? true) {
+    writeFileSync(join(h.dir, "trusted.json"), JSON.stringify({ [h.project]: new Date().toISOString() }, null, 2) + "\n");
+  }
+  for (const [rel, text] of Object.entries(o.files ?? {})) {
+    const p = join(h.project, rel);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, text);
+  }
+  if (o.git) {
+    const env = { ...process.env, HOME: h.user, USERPROFILE: h.user, GIT_CONFIG_NOSYSTEM: "1" };
+    const who = ["-c", "user.name=Kyro Test", "-c", "user.email=test@example.invalid"];
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: h.project, env });
+    execFileSync("git", [...who, "add", "-A"], { cwd: h.project, env });
+    execFileSync("git", [...who, "commit", "-q", "--allow-empty", "-m", "start"], { cwd: h.project, env });
+  }
+  for (const [rel, text] of Object.entries(o.kyroCode ?? {})) {
+    const p = join(h.user, ".kyro", rel);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, text);
+  }
+  if (o.prefs) {
+    mkdirSync(join(h.dir, "desktop"), { recursive: true });
+    writeFileSync(join(h.dir, "desktop", "prefs.json"), JSON.stringify(o.prefs, null, 2) + "\n");
+  }
+  return h;
+}
+
+/**
+ * The environment the app gets: this one, with Kyro Desktop's home and
+ * Kyro Code's (the import offer reads it) inside the throwaway folder, so
+ * neither the real %APPDATA%\Kyro Desktop nor the real ~/.kyro is ever
+ * read or written. The profile folder itself stays the user's: WebView2
+ * opens no debugging port when USERPROFILE is changed.
+ */
+export function appEnv(h: Home, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  const drop = new Set(["KYRO_HOME", "KYRO_DESKTOP_HOME", "KYRO_DESKTOP_CDP_PORT", "KYRO_KILL_SCOPE", "KYRO_DESKTOP_CORE"]);
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!drop.has(k.toUpperCase())) env[k] = v;
+  }
+  return { ...env, KYRO_DESKTOP_HOME: h.dir, KYRO_HOME: join(h.user, ".kyro"), KYRO_KILL_SCOPE: h.root, ...extra };
+}
