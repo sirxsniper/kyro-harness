@@ -48,6 +48,13 @@ export function windowSize(n: number | undefined): string {
   return Math.round(n / 1000) + "k";
 }
 
+/** A token count as every part of the window says it (the status bar, the
+ * message box, the context popover, the panel), so one figure reads the
+ * same everywhere: tokens() for a number that is known. */
+export function tokenCount(n: number): string {
+  return tokens(n);
+}
+
 function trim(v: number): string {
   return (Math.round(v * 10) / 10).toString();
 }

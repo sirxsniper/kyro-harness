@@ -26,8 +26,10 @@ export function inlineTook(key: string, closed: boolean): number | undefined {
   return ms;
 }
 
-export function thoughtShows(mode: ThinkingMode, text: string, done: boolean, tookMs: number | undefined, userOpen: boolean | undefined): boolean {
+/** shown: the fold shows whatever the thought's length, once it is done (a
+ * reply with no words but this thought). */
+export function thoughtShows(mode: ThinkingMode, text: string, done: boolean, tookMs: number | undefined, userOpen: boolean | undefined, shown = false): boolean {
   if (mode === "hidden" || !/\S/.test(text)) return false;
   const open = userOpen ?? mode === "full";
-  return open || (tookMs ?? 0) >= 10_000 || (!done && userOpen !== undefined);
+  return open || (tookMs ?? 0) >= 10_000 || (shown && done) || (!done && userOpen !== undefined);
 }

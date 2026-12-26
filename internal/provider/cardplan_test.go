@@ -315,7 +315,8 @@ func TestOneChatModel(t *testing.T) {
 // A Kyro console's card without "parallel" (it carries "controls" or
 // "loaded") plans one chat whose window is meta.n_ctx, else
 // context_length, from a shared pool of a size not known, and a figure its
-// "parallel" leaves out is filled the same way. A card of any other server
+// "parallel" leaves out is filled the same way; Kyro's engine's own card
+// says its chats in "kyro": {"slots": N}. A card of any other server
 // is not planned, and a llama.cpp row is read from /props as before.
 func TestAConsoleCardWithoutTheParallelFields(t *testing.T) {
 	for _, c := range []struct {
@@ -366,6 +367,46 @@ func TestAConsoleCardWithoutTheParallelFields(t *testing.T) {
 		ms, _ := cl.Models(context.Background())
 		if p := ms[0].Parallel; p == nil || *p != c.want {
 			t.Fatalf("%s: plan %+v, want %+v", c.name, p, c.want)
+		}
+	}
+
+	// Kyro's engine itself (no console in front) says its chats on its own
+	// card, "kyro": {"slots": N}: that many run at once, nothing assumed.
+	for _, c := range []struct {
+		slots int
+		want  Parallel
+		line  string
+	}{
+		{4, Parallel{Chats: 4, ContextPerChat: 1048576, PoolShared: true}, "4 at once · pool not said, planned as shared · budget 1.0M (one chat's window)"},
+		{1, Parallel{Chats: 1, ContextPerChat: 1048576}, "1 chat at a time · own 1.0M"},
+	} {
+		row := fmt.Sprintf(`{"id":"Velo","object":"model","owned_by":"kyro","status":{"value":"loaded"},"meta":{"n_ctx":1048576,"architecture":"qwen4exp"},"controls":{"ultracode":{"type":"toggle","field":"ultracode","default":false,"available":false}},"kyro":{"gpus":2,"kv":"int8","slots":%d},"context_length":1048576}`, c.slots)
+		_, cl := newCardConsole(t, `{"object":"list","data":[`+row+`]}`, nil)
+		ms, _ := cl.Models(context.Background())
+		p := ms[0].Parallel
+		if p == nil || *p != c.want {
+			t.Fatalf("slots %d: plan %+v, want %+v", c.slots, p, c.want)
+		}
+		if line := PlanLine(*p, noLive); line != c.line {
+			t.Fatalf("slots %d: plan line = %q", c.slots, line)
+		}
+		if cl.SideBySide() != (c.slots > 1) {
+			t.Fatalf("slots %d: side by side = %v", c.slots, cl.SideBySide())
+		}
+		if c.slots > 1 {
+			// a second helper gets its seat at once: the engine runs its chats side by side
+			l1, err := cl.HelperSeat(context.Background(), Helper{Model: "Velo"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			l2, err := cl.HelperSeat(ctx, Helper{Model: "Velo"})
+			cancel()
+			if err != nil {
+				t.Fatalf("slots %d: a second helper waited: %v", c.slots, err)
+			}
+			l2()
+			l1()
 		}
 	}
 

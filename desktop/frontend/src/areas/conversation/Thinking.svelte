@@ -14,6 +14,7 @@
     tookMs,
     last = false,
     userOpen = $bindable(),
+    shown = false,
   }: {
     text: string;
     done: boolean;
@@ -21,6 +22,8 @@
     last?: boolean;
     /** Opened or closed by the user (undefined: as Show thinking says); the reply reads it to leave no room for a thought that shows nothing. */
     userOpen?: boolean;
+    /** The fold shows whatever the thought's length (a reply with no words but this thought). */
+    shown?: boolean;
   } = $props();
   const app = getApp();
   const mode = $derived(app.prefs.thinking ?? "collapsed");
@@ -49,7 +52,7 @@
   // the middle of a very long one left out
   const shownLines = $derived(!done && mode !== "full" ? lines.slice(-3) : big ? [...lines.slice(0, 40), "[… the middle of this thought is left out …]", ...lines.slice(-40)] : lines);
   const earlier = $derived(!done && mode !== "full" ? lines.length - shownLines.length : 0);
-  const visible = $derived(thoughtShows(mode, text, done, tookMs, userOpen));
+  const visible = $derived(thoughtShows(mode, text, done, tookMs, userOpen, shown));
 </script>
 
 {#if visible}

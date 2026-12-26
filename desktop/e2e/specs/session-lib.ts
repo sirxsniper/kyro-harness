@@ -58,6 +58,8 @@ export const script: Script = {
   turns: [
     { name: "markdown", match: { user: "(?i)^markdown" }, reply: [{ text: md }] },
     { name: "think", match: { user: "(?i)^think" }, reply: [{ reasoning: "Let me weigh the two options carefully before answering." }, { text: "Thought it through: option two." }] },
+    // the answer written in the thinking, the reply only its suggestion (a model's slip, seen live)
+    { name: "wordless", match: { user: "(?i)^say hello" }, reply: [{ reasoning: "A short hello. Hello from Kyro Desktop." }, { text: "\n\n<next>what can you do?</next>" }] },
     { name: "longthink", match: { user: "(?i)^ponder" }, reply: [{ reasoning: "First I read the code.\nThen I look at the tests.\nThen the build.\nThen the docs.\nThen the page.\n", tps: 40 }, { long_reasoning: 560, tps: 45 }, { text: "Pondered." }] },
     { name: "write", match: { user: "(?i)^write" }, reply: [{ reasoning: "I will write hello.txt." }, { text: "Writing it." }, { tool: "write_file", args: { file_path: "hello.txt", content: "Hello from the fake model.\n" } }] },
     { name: "edit", match: { user: "(?i)^edit" }, reply: [{ tool: "edit", args: { file_path: "notes.txt", old_string: "alpha", new_string: "omega" } }] },

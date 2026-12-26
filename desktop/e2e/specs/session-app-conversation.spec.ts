@@ -93,6 +93,33 @@ test("thinking: Ctrl T opens the newest thought and closes it, Show thinking Ful
   expect(readJSON(prefsFile(app))?.thinking).toBe("hidden");
 });
 
+test("a reply whose words are all in its thinking: the turn ends saying so, its thought folded under the tile, never in silence", async ({ launch }) => {
+  const app = await launch({ script, files, prefs: dark });
+  const page = app.page;
+  const id = (await app.sessions())[0].id;
+  await app.sendMessage("say hello in five words");
+  await app.waitForText("ended its turn with no reply, only its thinking: Ctrl T shows it.");
+  await idle(app, id);
+  const log = page.getByRole("log", { name: "Conversation" });
+  await expect(log).toContainText("fake-model ended its turn with no reply, only its thinking: Ctrl T shows it.");
+  // no reply block of its own, no raw suggestion; the input box offers the suggestion as usual
+  expect(await log.locator(".md").count()).toBe(0);
+  await expect(log).not.toContainText("<next>");
+  await expect(app.composer()).toHaveAttribute("placeholder", "what can you do?");
+  // the thought, short as it is, shows folded and opens on a click
+  const fold = log.getByRole("button", { name: /^Thought/ });
+  await expect(fold).toBeVisible();
+  await shot(app, "conversation-wordless-reply");
+  await fold.click();
+  await expect(log.getByText("A short hello. Hello from Kyro Desktop.")).toBeVisible();
+  // a reply with words after it: nothing more is said, its short thought folds away as before
+  await app.sendMessage("think about it");
+  await app.waitForText("Thought it through: option two.");
+  await idle(app, id);
+  expect(await countIn(app, "ended its turn with no reply")).toBe(1);
+  expect(await countIn(app, "Let me weigh the two options")).toBe(0);
+});
+
 test("tool rows: write, edit, reads folded, a command's output, a failure and the task list, each really done", async ({ launch }) => {
   const app = await launch({ script, files, git: true, prefs: dark, settings: { mode: "auto" } });
   const page = app.page;

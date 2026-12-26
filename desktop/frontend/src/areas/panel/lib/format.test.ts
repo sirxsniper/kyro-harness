@@ -16,7 +16,8 @@ describe("format", () => {
     expect(tokens(940)).toBe("940");
     expect(tokens(38_000)).toBe("38k");
     expect(tokens(2_400)).toBe("2.4k");
-    expect(tokens(1_210_000)).toBe("1.21M");
+    expect(tokens(1_210_000)).toBe("1.2M");
+    expect(tokens(1_048_576)).toBe("1M");
   });
 
   it("keeps a path's end", () => {

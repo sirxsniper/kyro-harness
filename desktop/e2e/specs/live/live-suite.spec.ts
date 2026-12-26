@@ -198,7 +198,15 @@ test("L1: first run, your own server by address with its key in an environment v
   // A session that works: a message, its reply.
   const id = (await app.sessions())[0].id;
   await turn(app, id, "Say hello to Kyro Desktop in five words or fewer.", { ms: 5 * 60_000 });
-  await expect(lastReply(page)).not.toBeEmpty();
+  // The reply; or, from a model that wrote its words only in its thinking
+  // (Velo did once), the notice that says so with the thought folded under
+  // the tile: never a turn that ends in silence.
+  const wordless = log(page).getByText(/ended its turn with no reply/);
+  await expect(lastReply(page).or(wordless).first()).toBeVisible();
+  if (await wordless.isVisible()) {
+    note(info, `the model wrote no reply, only its thinking: "${await wordless.innerText()}"`);
+    await expect(log(page).getByRole("button", { name: /^Thought/ }).last()).toBeVisible();
+  } else await expect(lastReply(page)).not.toBeEmpty();
   await expect(statusBar(page)).toContainText(live.model);
   await snap(app, "01-first-reply");
 });

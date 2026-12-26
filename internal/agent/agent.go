@@ -2067,6 +2067,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				end.Reason = "done"
 			}
 			end.Reply = strings.TrimSpace(res.Content)
+			if a.sub == "" && end.Reply == "" && ctx.Err() == nil {
+				// A reply with no words for the user (a model that wrote its
+				// answer in its thinking, and only its suggestion of the next
+				// message as its reply) would end the turn in silence.
+				a.ui.Event(Event{Kind: EvNotice, Level: "warn", Text: wordlessNotice(a.stats().Model, res.Reasoning)})
+				a.cfg.Log.Event("wordless_reply", map[string]any{"thinking": len(res.Reasoning)})
+			}
 			if a.sub == "" {
 				held := ""
 				if reportStep == step {

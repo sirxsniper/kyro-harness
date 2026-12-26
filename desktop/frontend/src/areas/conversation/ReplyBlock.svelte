@@ -48,6 +48,16 @@
   const tool = (e: Entry) =>
     e.type === "reads" || (e.type === "item" && (e.item.kind === "tool_call" || e.item.kind === "agent" || e.item.kind === "job" || e.item.kind === "todo" || e.item.kind === "permission"));
 
+  // A reply with no words once its turn is over (a model that wrote its
+  // answer in its thinking): the thought shows folded whatever its length,
+  // so what it wrote is a click away, beside the notice that says so.
+  const said = (e: Entry) => {
+    if (e.type !== "item" || e.item.kind !== "assistant_message") return false;
+    const f = (e.item as Item<"assistant_message">).fields;
+    return !!f.refusal || !!splitThink(f.text ?? "").reply.trim();
+  };
+  const wordless = $derived(!(last && session.status?.state === "working") && !entries.some((e) => tool(e) || said(e)));
+
   // A thought the user opened or closed (Ctrl T, its header), by item.
   const opened = $state<Record<string, boolean | undefined>>({});
   const mode = $derived(app.prefs.thinking ?? "collapsed");
@@ -59,14 +69,14 @@
     const it = e.item;
     if (it.kind === "reasoning") {
       const f = (it as Item<"reasoning">).fields;
-      return thoughtShows(mode, f.text ?? "", !!f.done, f.took_ms, opened[it.id]);
+      return thoughtShows(mode, f.text ?? "", !!f.done, f.took_ms, opened[it.id], wordless);
     }
     if (it.kind === "assistant_message") {
       const f = (it as Item<"assistant_message">).fields;
       if (f.refusal) return true;
       const p = splitThink(f.text ?? "");
-      if (p.reply || (p.think === undefined && !f.done)) return true;
-      return p.think !== undefined && thoughtShows(mode, p.think, p.closed, inlineTook(session.id + ":" + it.id, p.closed), opened[it.id]);
+      if (p.reply.trim() || (p.think === undefined && !f.done)) return true;
+      return p.think !== undefined && thoughtShows(mode, p.think, p.closed, inlineTook(session.id + ":" + it.id, p.closed), opened[it.id], wordless);
     }
     return true;
   }
@@ -115,7 +125,7 @@
 </div>
 
 {#snippet thought(it: Item<"reasoning">)}
-  <Thinking text={it.fields.text ?? ""} done={!!it.fields.done} tookMs={it.fields.took_ms} last={it.id === newest} bind:userOpen={opened[it.id]} />
+  <Thinking text={it.fields.text ?? ""} done={!!it.fields.done} tookMs={it.fields.took_ms} last={it.id === newest} bind:userOpen={opened[it.id]} shown={wordless} />
 {/snippet}
 
 {#snippet words(it: Item<"assistant_message">)}
@@ -124,12 +134,12 @@
   {:else}
     {const parts = $derived(splitThink(it.fields.text ?? ""))}
     {#if parts.think !== undefined}
-      <Thinking text={parts.think} done={parts.closed} tookMs={inlineTook(session.id + ":" + it.id, parts.closed)} last={it.id === newest} bind:userOpen={opened[it.id]} />
+      <Thinking text={parts.think} done={parts.closed} tookMs={inlineTook(session.id + ":" + it.id, parts.closed)} last={it.id === newest} bind:userOpen={opened[it.id]} shown={wordless} />
     {/if}
-    {#if parts.reply || (parts.think === undefined && !it.fields.done)}
+    {#if parts.reply.trim() || (parts.think === undefined && !it.fields.done)}
       <Markdown text={parts.reply} done={!!it.fields.done} />
     {/if}
-    {#if it.fields.done && parts.reply}
+    {#if it.fields.done && parts.reply.trim()}
       <div class="acts">
         <Button variant="ghost" size="sm" icon="copy" iconSize={12} onclick={() => app.copy(parts.reply)}>Copy</Button>
         {#if /^\s{0,3}(`{3,}|~{3,})/m.test(parts.reply)}
