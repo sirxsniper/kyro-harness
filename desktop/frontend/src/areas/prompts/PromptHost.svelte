@@ -38,7 +38,7 @@
   let error = $state("");
   let taken = $state(false);
   let heldText = $state("");
-  let heldAt = $state(0);
+  let heldAt = $state(-Infinity);
   let tick = $state(0);
   let shownAt = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -107,7 +107,7 @@
       shownAt = now();
       taken = false;
       heldText = "";
-      heldAt = 0;
+      heldAt = -Infinity;
       pending = false;
       error = "";
       watchTyping();

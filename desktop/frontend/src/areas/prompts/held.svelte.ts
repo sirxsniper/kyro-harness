@@ -6,7 +6,7 @@
 import { SvelteSet } from "svelte/reactivity";
 
 /** The message box as it was last typed into (the composer's textarea). */
-export const typing = $state({ value: "", at: 0 });
+export const typing = $state({ value: "", at: -Infinity });
 
 let watching = false;
 
