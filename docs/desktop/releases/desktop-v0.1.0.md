@@ -25,7 +25,7 @@ For a silent install (for example from a script), run `KyroDesktop-Setup-x64.exe
 `KyroDesktop-x64.exe` is the whole app in one file that needs no install. It keeps everything in a `Kyro Desktop Data` folder beside itself, so put it in a folder you can write to (a USB stick works). The portable app does not update itself: download the new file instead.
 
 **Updates**
-The installed app looks for a newer Kyro Desktop a minute after it starts and every two hours, and tells you in Settings › Updates. The download is checked against the release's SHA-256 list before it is installed, after your sessions have ended. Settings › Updates can also install updates on their own or stop looking.
+The installed app looks for a newer Kyro Desktop a minute after it starts and every two hours, and tells you in Settings › Updates. The download is checked against the release's SHA-256 list before it is installed, after your sessions have ended. This version has no switch for it in the window: to have updates installed on their own, or to stop the check, close Kyro Desktop and set `"updates"` to `"auto"` or `"off"` in `%APPDATA%\Kyro Desktop\desktop\prefs.json`. With `"off"` it looks only when you press Check now. The privacy policy, `docs/PRIVACY.md` in the repository, says what the check sends.
 
 **Checking your download**
 `checksums.txt` lists the SHA-256 of both files. In PowerShell: `Get-FileHash .\KyroDesktop-Setup-x64.exe`.
