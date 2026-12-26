@@ -1116,8 +1116,12 @@ func start(f *startFlags) (err error) {
 	// The screen quits on a hang-up; the ones after it must not stop the
 	// calls above.
 	catchHangups()
-	return tui.Run(bridge, opts)
+	return runScreen(bridge, opts)
 }
+
+// runScreen shows the session: the terminal's screen, or Kyro Desktop's
+// window for a session core (desktop.go, built with the desktop tag).
+var runScreen = tui.Run
 
 // absPath is path made absolute, as the registry keeps it.
 func absPath(path string) string {

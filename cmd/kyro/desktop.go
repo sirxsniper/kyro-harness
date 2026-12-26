@@ -1,0 +1,42 @@
+//go:build desktop
+
+// Built with the desktop tag, this command is a session core of Kyro
+// Desktop (kyro-desktop-core): the desktop app starts one per open session,
+// with the session's folder and conversation as flags, and talks to it on
+// its stdin and stdout (internal/desktop/wire). Everything up to the screen
+// is Kyro Code's own start; the screen is the window instead (runScreen),
+// and the app is Kyro Desktop: its name, its home folder, its key store
+// entries (product.KyroDesktop).
+
+package main
+
+import (
+	"os"
+
+	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/desktop/core"
+	"github.com/sirxsniper/kyro-harness/internal/product"
+	"github.com/sirxsniper/kyro-harness/internal/tui"
+	"github.com/sirxsniper/kyro-harness/internal/version"
+)
+
+// The window's ends of the protocol: the process's own stdin and stdout,
+// kept before anything can write there. Anything else written to standard
+// output goes to standard error, which the window keeps in the session's
+// log, so no stray line breaks a frame.
+var protoIn, protoOut *os.File
+
+func init() {
+	product.Set(product.KyroDesktop)
+	protoIn, protoOut = os.Stdin, os.Stdout
+	os.Stdout = os.Stderr
+	if null, err := os.Open(os.DevNull); err == nil {
+		os.Stdin = null
+	}
+	runScreen = func(b *tui.Bridge, o tui.Options) error {
+		return core.Run(b, o, core.Options{
+			In: protoIn, Out: protoOut, Blobs: config.Path("cache", "blobs"),
+			Root: o.Root, Home: config.Dir(), Version: version.Version,
+		})
+	}
+}
