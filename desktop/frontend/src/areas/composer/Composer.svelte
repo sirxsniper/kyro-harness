@@ -929,9 +929,15 @@
     dragDepth += 1;
     if (!dragging) {
       // the overlay covers the whole conversation column (design spec 6e),
-      // not only the message box's zone
-      const col = (wrap?.closest("main") ?? wrap?.parentElement)?.getBoundingClientRect();
-      if (col) dropBox = { left: col.left, top: col.top, width: col.width, height: col.height };
+      // not only the message box's zone: from under the session header
+      // (where the conversation starts) to the column's foot
+      const main = wrap?.closest("main") ?? wrap?.parentElement;
+      const col = main?.getBoundingClientRect();
+      const conv = main?.querySelector('[role="log"][aria-label="Conversation"]')?.getBoundingClientRect();
+      if (col) {
+        const top = conv && conv.top > col.top ? conv.top : col.top;
+        dropBox = { left: col.left, top, width: col.width, height: col.bottom - top };
+      }
       dragging = true;
     }
   }
