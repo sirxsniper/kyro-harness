@@ -26,12 +26,12 @@ export interface AppInfo {
 
 export type Theme = "system" | "dark" | "light";
 export type Palette = "kyro" | "mono" | "ember";
-export type Motion = "full" | "reduced";
+export type Motion = "full" | "reduced" | "off";
 export type Density = "comfortable" | "compact";
 export type ThinkingShow = "collapsed" | "full" | "hidden";
 export type NotifyWhen = "background" | "always" | "never";
 export type CloseWhileWorking = "ask" | "background" | "stop";
-export type RightTab = "work" | "changes" | "pictures";
+export type RightTab = "work" | "changes" | "pictures" | "session";
 
 export interface Prefs {
   theme: Theme;

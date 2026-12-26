@@ -19,6 +19,7 @@ import type {
 import type { Conversation, ImportChoice, ImportOffer, ImportResult, Project } from "./projects";
 import type { AlertEvent, AttachFile, CloseResult, Completion, FrameEvent, OpenEvent, OpenSessionRequest, SessionEvent, SessionInfo } from "./sessions";
 import type { SessionCommand } from "./protocol";
+import type { DoctorReport, EngineFileRequest, MCPRequest, PluginRequest, SetupResult } from "./setup";
 
 export interface Backend {
   // ---- app and window
@@ -62,6 +63,20 @@ export interface Backend {
   focus(id: string, focused: boolean): Promise<void>;
   attach(paths: string[]): Promise<AttachFile[]>;
   attachData(name: string, mime: string, base64: string): Promise<AttachFile>;
+  /** The system's own snipping (Windows); an AttachFile with an empty path when none was chosen in time. */
+  captureScreen(): Promise<AttachFile>;
+
+  // ---- the engine's setup outside a session (setup.ts)
+  /** kyro plugin: add, update, remove, enable, disable. A question comes back as ask. */
+  plugin(req: PluginRequest): Promise<SetupResult>;
+  /** kyro mcp: add, remove, doctor. */
+  mcpServer(req: MCPRequest): Promise<SetupResult>;
+  /** "Check this setup" (kyro doctor). */
+  doctor(folder: string): Promise<DoctorReport>;
+  reservedPorts(): Promise<string[]>;
+  setReservedPorts(ports: string[]): Promise<string[]>;
+  /** Opens one of the engine's files in the editor (made when missing); resolves with its path. */
+  openEngineFile(req: EngineFileRequest): Promise<string>;
 
   // ---- events (returns a function that stops listening)
   on<E extends keyof BackendEvents>(event: E, f: (payload: BackendEvents[E]) => void): () => void;
@@ -112,6 +127,13 @@ export const goMethods: Record<Exclude<keyof Backend, "on">, string> = {
   focus: "Focus",
   attach: "Attach",
   attachData: "AttachData",
+  captureScreen: "CaptureScreen",
+  plugin: "Plugin",
+  mcpServer: "MCPServer",
+  doctor: "Doctor",
+  reservedPorts: "ReservedPorts",
+  setReservedPorts: "SetReservedPorts",
+  openEngineFile: "OpenEngineFile",
 };
 
 /** The bound Go service's full name prefix. */

@@ -39,7 +39,8 @@ type Prefs struct {
 	// Palette: kyro, mono or ember (the terminal's themes, as the window
 	// draws them).
 	Palette string `json:"palette"`
-	// Motion: full or reduced (also reduced when the system asks for it).
+	// Motion: full, reduced (also when the system asks for it) or off
+	// (nothing moves; progress shows without motion).
 	Motion string `json:"motion"`
 	// FontSize is the conversation's text size in px (12-20).
 	FontSize int `json:"fontSize"`
@@ -58,8 +59,8 @@ type Prefs struct {
 	// that long (its conversation is saved; opening it again resumes it);
 	// 0 keeps them.
 	IdleSessionMinutes int `json:"idleSessionMinutes"`
-	// Sidebar and RightPanel: shown or not; RightTab: work, changes or
-	// pictures.
+	// Sidebar and RightPanel: shown or not; RightTab: work, changes,
+	// pictures or session.
 	Sidebar    bool   `json:"sidebar"`
 	RightPanel bool   `json:"rightPanel"`
 	RightTab   string `json:"rightTab"`
@@ -175,12 +176,12 @@ type UpdateInfo struct {
 var (
 	Themes             = []string{"system", "dark", "light"}
 	Palettes           = []string{"kyro", "mono", "ember"}
-	Motions            = []string{"full", "reduced"}
+	Motions            = []string{"full", "reduced", "off"}
 	Densities          = []string{"comfortable", "compact"}
 	ThinkingShows      = []string{"collapsed", "full", "hidden"}
 	NotifyWhen         = []string{"background", "always", "never"}
 	CloseWhileWorkings = []string{"ask", "background", "stop"}
-	RightTabs          = []string{"work", "changes", "pictures"}
+	RightTabs          = []string{"work", "changes", "pictures", "session"}
 )
 
 // DefaultKeys are the window's key bindings before any change: the design

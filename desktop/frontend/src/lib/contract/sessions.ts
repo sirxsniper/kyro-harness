@@ -109,6 +109,10 @@ export type CoreFrame =
   | { t: "hello"; proto: number; version: string; pid: number; root: string; home: string; blobs: string }
   | { t: "events"; events: ProtocolEvent[] }
   | { t: "alert"; title: string; body: string }
-  | { t: "bye"; why?: string; code?: number };
+  | { t: "bye"; why?: string; code?: number }
+  /** The session went on in another folder (/worktree new): the backend opens it (kd:open). */
+  | { t: "open"; folder: string; args: string[] }
+  /** The session opened a file in the user's editor (/instructions): the backend did it. */
+  | { t: "edit"; path: string; line?: number };
 
 import type { ProtocolEvent } from "./protocol";

@@ -2,6 +2,7 @@
 // its picker, /help as printed text, desktop.* with their results, in the
 // shapes the real core gives (internal/tui/desktop_state.go).
 
+import type { DesktopExtensions } from "../../../contract";
 import type { Scenario } from "../core";
 
 const numbered = [
@@ -79,6 +80,63 @@ const settingsGroups = [
   },
 ];
 
+const day = 86_400_000;
+let memory: DesktopExtensions["memory"] = [
+  { id: "20261226-091500", text: "The theme choice is saved on the member's profile, not only in the browser.", saved: Date.now() - 3_600_000 },
+  { id: "20261220-101500", text: "Use php -S localhost:8123 for the dev server; 8080 is reserved.", saved: Date.now() - 6 * day },
+  { id: "20261212-101500", text: "Members never load models; only Daniel presses Load on the console.", saved: Date.now() - 14 * day },
+  { id: "20261203-101500", text: "The console runs in its own container; its address for the PC is pinned in three files there.", saved: Date.now() - 23 * day },
+];
+
+/** What desktop.extensions gives, as the Extensions board shows it. */
+function extensions(): DesktopExtensions {
+  const home = "C:\\Users\\you\\AppData\\Roaming\\Kyro Desktop";
+  return {
+    mcp: [
+      { name: "github", source: "user", transport: "http", target: "https://api.githubcopilot.com/mcp/", state: "connected", tools: Array.from({ length: 12 }, (_, i) => `github__tool_${i + 1}`), took_ms: 412, signed_in: true },
+      { name: "proxmox", source: "plugin homelab-kit", transport: "http", target: "https://10.11.11.4:8006/mcp", state: "failed", tools: [], error: "your sign-in has ended", needs_sign_in: true },
+      { name: "searxng", source: "user", transport: "http", target: "http://10.11.11.20:8888/mcp", state: "failed", tools: [], error: "connection refused" },
+      { name: "postgres", source: "project", transport: "stdio", target: "npx -y @modelcontextprotocol/server-postgres", state: "off", tools: [] },
+    ],
+    skills: [
+      { name: "frontend-design", description: "Distinctive, production-grade pages", source: "built-in", dir: "" },
+      { name: "changelog-entry", description: "Write a changelog entry. Use when asked for one.", source: "plugin git-tools", dir: home + "\\plugins\\git-tools\\skills\\changelog-entry" },
+      { name: "php-console", description: "How the console's PHP pages are laid out", source: "project", dir: "D:\\Projects\\kyro-console\\.kyro\\skills\\php-console" },
+      { name: "pdf", description: "Read and make PDF files", source: "other (%USERPROFILE%\\.claude\\skills)", dir: "C:\\Users\\you\\.claude\\skills\\pdf" },
+    ],
+    hooks: [
+      { event: "post_tool", what: "after a tool runs; what it prints goes to the model", tool: true, hooks: [{ match: "edit|write_file", command: "npm run lint --silent", plugin: "review-kit" }] },
+      { event: "stop", what: "when a turn ends", tool: false, hooks: [{ command: "notify-send done" }] },
+    ],
+    guides: [{ name: "no-port-8080", when: "command", source: "user", file: home + "\\guides\\no-port-8080.md" }],
+    plugins: [
+      { name: "git-tools", version: "1.2.0", description: "Git helpers", scope: "user", state: "on", dir: home + "\\plugins\\git-tools", adds: "1 skill, 1 command", runs_programs: false, skills: ["changelog-entry"], commands: ["/changelog"], mcp: [], hooks: 0, themes: [], warnings: [] },
+      { name: "homelab-kit", version: "0.4.1", description: "Proxmox and the home lab", scope: "user", state: "on", dir: home + "\\plugins\\homelab-kit", adds: "1 MCP server, 1 theme", runs_programs: true, skills: [], commands: [], mcp: ["proxmox"], hooks: 0, themes: ["dusk"], warnings: [] },
+      { name: "review-kit", version: "2.0.0", description: "Reviews in the house style", scope: "project", state: "on", dir: "D:\\Projects\\kyro-console\\.kyro\\plugins\\review-kit", adds: "1 command, 1 hook", runs_programs: true, skills: [], commands: ["/house-review"], mcp: [], hooks: 1, themes: [], warnings: [] },
+      { name: "review-kit", version: "1.0.0", description: "Reviews in the house style", scope: "user", state: "replaced", dir: home + "\\plugins\\review-kit", adds: "1 command", runs_programs: false, skills: [], commands: ["/house-review"], mcp: [], hooks: 0, themes: [], warnings: [] },
+      { name: "old-notes", version: "", description: "", scope: "user", state: "problem", dir: home + "\\plugins\\old-notes", adds: "nothing", runs_programs: false, skills: [], commands: [], mcp: [], hooks: 0, themes: [], warnings: [], problem: "plugin.json has no name" },
+    ],
+    commands: [
+      { name: "changelog", description: "Add a changelog entry", source: "plugin git-tools" },
+      { name: "deploy-check", description: "Check the console before a deploy", source: "user" },
+      { name: "house-review", description: "Review in the house style", source: "plugin review-kit" },
+    ],
+    agents: [
+      { name: "security-reviewer", description: "Finds what an attacker would", path: home + "\\agents\\security-reviewer.md", edits: false },
+      { name: "php-fixer", description: "Fixes PHP pages to the console's style", path: "D:\\Projects\\kyro-console\\.kyro\\agents\\php-fixer.md", edits: true, model: "Kyro/flash-next" },
+    ],
+    memory,
+    code: [
+      { name: "gopls", lang: "Go", installed: true, command: "gopls" },
+      { name: "typescript-language-server", lang: "TypeScript and JavaScript", installed: true, command: "typescript-language-server" },
+      { name: "pyright", lang: "Python", installed: false, command: "" },
+      { name: "intelephense", lang: "PHP", installed: true, command: "intelephense" },
+    ],
+    untrusted: false,
+    dirs: { plugins: home + "\\plugins", skills: home + "\\skills", commands: home + "\\commands", agents: home + "\\agents", project_plugins: "D:\\Projects\\kyro-console\\.kyro\\plugins" },
+  };
+}
+
 export const commands: Scenario = async ({ core, cmd }) => {
   if (cmd.type === "run_command") {
     switch (cmd.name) {
@@ -154,6 +212,22 @@ export const commands: Scenario = async ({ core, cmd }) => {
       case "desktop.state":
         result = core.state.desktop;
         break;
+      case "desktop.extensions":
+        result = extensions();
+        break;
+      case "desktop.memory": {
+        const text = cmd.value?.text?.trim() ?? "";
+        if (cmd.args === "add" && text) memory = [{ id: String(Date.now()), text, saved: Date.now() }, ...memory];
+        else if (cmd.args === "change" && text) memory = memory.map((n) => (n.id === cmd.name ? { ...n, text } : n));
+        else if (cmd.args === "delete") memory = memory.filter((n) => n.id !== cmd.name);
+        else {
+          core.ack(cmd, { status: "refused", what: "refused", message: "desktop.memory takes add, change or delete." });
+          return true;
+        }
+        core.add("notice", { text: { add: "Memory saved: ", change: "Memory changed: ", delete: "Memory deleted: " }[cmd.args] + text.slice(0, 80), level: "ok" });
+        result = { memory };
+        break;
+      }
     }
     core.ack(cmd, { status: "accepted", what: "done", result });
     return true;

@@ -568,6 +568,9 @@ export interface DesktopPicture {
   size?: string;
   reviewed?: boolean;
   no_proof?: string;
+  /** What the model wrote of it in its review, one line each as written
+   * (the Pictures tab's Seen, Wrong, Missing); absent until it reviewed it. */
+  review?: { seen: string; wrong: string; missing: string };
 }
 
 // ---------------------------------------------------------------- commands
@@ -615,7 +618,11 @@ export type DesktopCommand =
   | { type: "desktop.setting"; id: string; name: string }
   | { type: "desktop.context"; id: string }
   /** The desktop part now (as the state carries it). */
-  | { type: "desktop.state"; id: string };
+  | { type: "desktop.state"; id: string }
+  /** What the session loaded: MCP servers, skills, hooks, guides, plugins, commands, agents, memory notes, code intelligence. */
+  | { type: "desktop.extensions"; id: string }
+  /** A memory note added (value.text), changed (name: its id, value.text) or deleted (name), as /memory does. */
+  | { type: "desktop.memory"; id: string; args: "add" | "change" | "delete"; name?: string; value?: { text: string } };
 
 export interface DesktopResults {
   "desktop.changes": {
@@ -677,6 +684,66 @@ export interface DesktopResults {
     waits?: { at: number; agent: string; took_ms: number; why: string }[];
   };
   "desktop.state": DesktopPart;
+  "desktop.extensions": DesktopExtensions;
+  "desktop.memory": { memory: DesktopExtensions["memory"] };
+}
+
+/** What a session loaded besides the engine (desktop.extensions), as /mcp,
+ * /skills, /hooks and /plugins show it. Adding and removing plugins and MCP
+ * servers is the backend's (plugin, mcpServer); /reload loads a change. */
+export interface DesktopExtensions {
+  mcp: {
+    name: string;
+    /** user, project, plugin <name> */
+    source: string;
+    transport: "stdio" | "http" | string;
+    /** Its command line or address, keys masked. */
+    target: string;
+    state: "connecting" | "connected" | "failed" | "off";
+    tools: string[];
+    error?: string;
+    /** Where a program's own output goes. */
+    log?: string;
+    took_ms?: number;
+    signed_in?: boolean;
+    /** It refused Kyro: signing in may help (/mcp login). */
+    needs_sign_in?: boolean;
+  }[];
+  /** source: built-in, user, project, plugin <name>, other (<folder>) */
+  skills: { name: string; description: string; source: string; dir: string }[];
+  /** By event (pre_tool, post_tool, tool_failed, session_start, user_prompt, pre_compact, agent_end, stop, attention, session_end). */
+  hooks: { event: string; what: string; tool: boolean; hooks: { command: string; match?: string; plugin?: string }[] }[];
+  guides: { name: string; when: string; source: string; file: string }[];
+  plugins: {
+    name: string;
+    version: string;
+    description: string;
+    scope: "user" | "project";
+    state: "on" | "off" | "problem" | "replaced";
+    dir: string;
+    /** "2 skills, 1 command, 1 hook" */
+    adds: string;
+    runs_programs: boolean;
+    skills: string[];
+    commands: string[];
+    mcp: string[];
+    hooks: number;
+    themes: string[];
+    warnings: string[];
+    problem?: string;
+    /** Turned on or off since the start: what /reload makes it. */
+    after_reload?: "on" | "off";
+  }[];
+  /** source: built-in, user, project, plugin <name> */
+  commands: { name: string; description: string; source: string }[];
+  agents: { name: string; description: string; path: string; edits: boolean; model?: string }[];
+  /** The project's memory notes, newest first (saved: Unix ms). */
+  memory: { id: string; text: string; saved: number }[];
+  /** The language servers Kyro knows (code intelligence), and whether one is installed. */
+  code: { name: string; lang: string; installed: boolean; command: string }[];
+  /** The folder is not trusted: its own extensions wait for that. */
+  untrusted: boolean;
+  dirs: { plugins: string; skills: string; commands: string; agents: string; project_plugins: string };
 }
 
 let seq = 0;

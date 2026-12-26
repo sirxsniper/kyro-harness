@@ -15,6 +15,7 @@ import type {
 import { defaultPrefs } from "../../contract";
 import { MockCore } from "./core";
 import { allScenarios } from "./scenarios";
+import { mockSetup } from "./setup";
 
 type Listener = (payload: unknown) => void;
 
@@ -244,6 +245,14 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
         return { path: p, name, size: 1024, mime: "application/octet-stream", kind: "file" as const, ref: { blob: "", name, size: 0, content_type: "", kind: "file" as const }, mention };
       });
     },
+    async captureScreen() {
+      // As if a part of the screen was chosen in Windows' snipping.
+      const blob = "c".repeat(64);
+      const name = "capture.png";
+      const ref = { blob, name, size: 48213, content_type: "image/png", kind: "picture" as const };
+      return { path: "C:\\mock\\attach\\" + name, name, size: 48213, mime: "image/png", kind: "picture" as const, ref, preview: "/icon.png" };
+    },
+    ...mockSetup(),
     async attachData(name, mime) {
       return { path: "C:\\mock\\attach\\" + name, name, size: 2048, mime, kind: mime.startsWith("image/") ? ("picture" as const) : ("text" as const), ref: { blob: "0".repeat(64), name, size: 2048, content_type: mime, kind: mime.startsWith("image/") ? ("picture" as const) : ("text" as const) } };
     },

@@ -135,6 +135,29 @@ type Backend interface {
 	// AttachData saves data the window has (a pasted picture, a long
 	// paste) as a file to attach.
 	AttachData(name string, mime string, base64 string) (AttachFile, error)
+	// CaptureScreen lets the user choose part of the screen with the
+	// system's own snipping (Windows: ms-screenclip) and attaches it as a
+	// picture; an empty AttachFile when none was chosen in time (2 min).
+	CaptureScreen() (AttachFile, error)
+
+	// ---- the engine's setup outside a session (setup.go) ----
+
+	// Plugin adds, updates, removes, turns on or off a plugin, as kyro
+	// plugin does; a question it asks comes back as Ask.
+	Plugin(req PluginRequest) (SetupResult, error)
+	// MCPServer adds or removes an MCP server, or tries them (doctor), as
+	// kyro mcp does.
+	MCPServer(req MCPRequest) (SetupResult, error)
+	// Doctor checks this setup, as kyro doctor does ("Check this setup").
+	Doctor(folder string) (DoctorReport, error)
+	// ReservedPorts are the ports Kyro's commands keep off.
+	ReservedPorts() ([]string, error)
+	// SetReservedPorts saves them (each a port or a range "8090-8092").
+	SetReservedPorts(ports []string) ([]string, error)
+	// OpenEngineFile opens one of the engine's files (your instructions,
+	// the project's, the settings, the memory folder…) in the user's
+	// editor, made first when missing, and returns its path.
+	OpenEngineFile(req EngineFileRequest) (string, error)
 }
 
 // Events the backend sends the frontend (Wails events), by name.

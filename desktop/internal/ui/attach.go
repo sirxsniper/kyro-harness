@@ -211,8 +211,17 @@ func (d *Desktop) AttachData(name, mimeType, data string) (api.AttachFile, error
 	if err != nil {
 		return api.AttachFile{}, errors.New("the data could not be read")
 	}
+	return d.attachBytes(name, mimeType, b)
+}
+
+// attachBytes saves data the window has (pasted, captured) as a file under
+// the home's tmp\desktop-attach and prepares it as Attach does.
+func (d *Desktop) attachBytes(name, mimeType string, b []byte) (api.AttachFile, error) {
 	if len(b) == 0 {
 		return api.AttachFile{}, errors.New("there is nothing in it")
+	}
+	if len(b) > dataMax {
+		return api.AttachFile{}, fmt.Errorf("it is too big (at most %d MB)", dataMax>>20)
 	}
 	sum := sha256.Sum256(b)
 	hexSum := hex.EncodeToString(sum[:])

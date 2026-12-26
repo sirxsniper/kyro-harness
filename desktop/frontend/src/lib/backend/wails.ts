@@ -43,6 +43,13 @@ export function wailsBackend(): Backend {
     focus: (id, focused) => call("focus", id, focused),
     attach: (paths) => call("attach", paths),
     attachData: (name, mime, b64) => call("attachData", name, mime, b64),
+    captureScreen: () => call("captureScreen"),
+    plugin: (req) => call("plugin", req),
+    mcpServer: (req) => call("mcpServer", req),
+    doctor: (folder) => call("doctor", folder),
+    reservedPorts: () => call("reservedPorts"),
+    setReservedPorts: (ports) => call("setReservedPorts", ports),
+    openEngineFile: (req) => call("openEngineFile", req),
     on<E extends keyof BackendEvents>(event: E, f: (payload: BackendEvents[E]) => void) {
       return Events.On(event as string, (ev: { data: unknown }) => f(ev.data as BackendEvents[E]));
     },

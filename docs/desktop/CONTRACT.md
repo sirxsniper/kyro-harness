@@ -67,11 +67,11 @@ Desktop" with a moving bar, else the session looked at.
 
 **Prefs** (the window's own settings; the engine's are the engine's):
 `theme` system/dark/light · `palette` kyro/mono/ember · `motion`
-full/reduced (reduced also when the system asks) · `fontSize` 12-20 ·
+full/reduced/off (reduced also when the system asks; off: nothing moves) · `fontSize` 12-20 ·
 `density` comfortable/compact · `thinking` collapsed/full/hidden ·
 `notify` background/always/never · `closeWhileWorking` ask/background/stop ·
 `idleSessionMinutes` (0 = keep) · `sidebar`, `rightPanel`, `rightTab`
-work/changes/pictures, `sidebarWidth`, `rightWidth` · `keys` (action → keys,
+work/changes/pictures/session, `sidebarWidth`, `rightWidth` · `keys` (action → keys,
 overrides of `DefaultKeys`) · `editor` (`{file}`, `{line}`) · `window`
 (place, kept by the backend) · `importDeclined`.
 
@@ -128,6 +128,7 @@ with a later `kd:projects`. Paths must be the app's own conversations
 | `complete(id, what, query): Completion[]` | `file`: the project's files for the `@` list (fuzzy, 50 at most); `history`: the messages sent here, newest first |
 | `attach(paths): AttachFile[]` | Prepares local files (absolute paths, at most 100): a picture (PNG, JPEG, GIF, WebP) or a text file (UTF-8, no NUL) up to 30 MB is attached (`ref` goes in `attachments`, or `pastes` for a text pasted; a picture's preview is `/kd/blob/<sha>`); any other file, a bigger one or a folder is mentioned (`mention` = `@path`, quoted when it has a space, put in the text, as the terminal's `@`) |
 | `attachData(name, mime, base64): AttachFile` | Saves data the window has (a pasted picture, a long paste; at most 30 MB) as a file under the home's `tmp\desktop-attach` and prepares it as `attach` does. Files there go after 2 days |
+| `captureScreen(): AttachFile` | "Capture part of the screen": starts the system's own snipping (Windows: `ms-screenclip:`), waits up to 2 minutes for the part chosen to reach the clipboard (looking every 200 ms only while it waits; its PNG form, else its bitmap), and attaches it as a picture, as `attachData` does. An empty `path` when nothing was chosen in time; refused on a system without it (Linux, for now). Show it as waiting |
 
 **SessionInfo**: id, folder (the worktree's own for `worktree`), pid,
 conversation (its log), `state` starting / ready / ended (the process; the
@@ -148,6 +149,33 @@ info.conversation})`). A session nobody looked at that stayed idle for
 way). `command(id, cmd, files)` refuses a `files` entry that is not a
 SHA-256 with an absolute path of a file that exists.
 
+## 4b. The engine's setup outside a session
+
+What `kyro plugin`, `kyro mcp` and `kyro doctor` do, from the window
+(Settings › Extensions; Updates and about › Check this setup), the
+reserved ports and the engine's own files. The core's program answers each
+with the command line's own code (`--desktop-tool`,
+`cmd/kyro/desktop_setup.go`): the same checks, files and words, as data.
+No session is needed. What a session has loaded is its
+`desktop.extensions` command (6.1).
+
+| Method | Does |
+|---|---|
+| `plugin(req): SetupResult` | `action` add (`source`: a git address or a folder), update (`name`, "" for all), remove, enable, disable (`name`); `project` (with `folder`) for the project's `.kyro/plugins`. A first call that would ask on the terminal (installing shows what it adds first; an update that changes what runs) returns `done: false`, the plugin's description in `lines` and `ask` {title, detail, options}: show them, then call again with `yes: true`. A remove the window confirmed itself may send `yes` at once |
+| `mcpServer(req): SetupResult` | `action` add (`name`, then `command` + `args` + `env` for a program, or `url` + `headers` (+ `clientId`) for an address; `project` saves it in the project's `.kyro/settings.json`), remove (`name`), doctor (`name` or "" for every one that is on: starts them and lists their tools in `servers`). Adding asks first; a key written out in `env` or `headers` is offered as `${NAME}`: `ask.options` has three choices, and the second call sends `yes` and `answer` (0: `${NAME}` in the file, 1: the key in the file) |
+| `doctor(folder): DoctorReport` | "Check this setup": `lines` [{group (the app's name, Servers, This folder, Tools), label, detail, level ok/warn/info}]: the engine and its home, the shell and Python, each server (address, account, ping or why not), the model, the folder's instructions and trust, the key store, the sandbox, git, ripgrep, the browser for screenshots. Pings the servers (up to 15 s) |
+| `reservedPorts(): string[]`, `setReservedPorts(ports): string[]` | The ports Kyro's commands keep off (`reserved_ports` in your own settings; "8080", "8090-8092"); a port that is no port is refused. A session applies them from its next start |
+| `openEngineFile({which, folder}): string` | Opens one of the engine's files in the user's editor (`openPath` editor), made first when missing as the engine makes it, and resolves with its path: `instructions` (yours, every project), `project_instructions` (the project's KYRO.md, or the CLAUDE.md / AGENTS.md Kyro reads there), `settings`, `project_settings` (`.kyro/settings.json`), `memory` (the project's notes' folder), `home` (the app's folder, in Explorer) |
+
+**SetupResult**: `done`, `lines` [{level ok/warn/error/info/dim/title, or
+`text` for a block it printed (a plugin's description, a server's
+settings): show those monospaced}], `ask`, `servers` (doctor: [{name, from
+(yours, project, plugin x), transport, target (keys masked), state
+connected/off/failed, tookMs, tools, why, log, unset}]), `reload`: saved;
+an open session loads it with `run_command reload` (refused while Kyro
+works: say "from the next start"). A refused request (no such plugin, a
+bad address, a name taken) rejects with the reason in the window's words.
+
 ## 5. The session protocol
 
 ### 5.1 Frames
@@ -160,6 +188,8 @@ SHA-256 with an absolute path of a file that exists.
 | `events` | events: ProtocolEvent[] | The session's changes since the last frame, in order |
 | `alert` | title, body | A call to the user (section 7) |
 | `bye` | why, code | The session ended (then the process ends) |
+| `open` | folder, args | The session goes on in another folder (`/worktree new`): the backend starts it and sends `kd:open` |
+| `edit` | path, line | The session opened a file in the user's editor (`/instructions`' "Open in your editor"): the backend opens it with `prefs.editor` (as `openPath` editor); the frontend need do nothing |
 
 ### 5.2 Events and how to apply them
 
@@ -277,6 +307,8 @@ them (a console page's are refused). A refusal is `status: refused`,
 | `desktop.setting` | name: a row's key | Opens that row's own picker or field (`status: prompt`, `prompt_id`): the same code changes the same file. A hidden row is refused |
 | `desktop.context` | | {rows[{key system/summary/conversation/tools/free, label, tokens}], used, max, compact_at, largest, window_from_server, cache_percent, instructions, model, subagents, server, sandbox, waits[{at, agent, took_ms, why}]}: what `/context` shows |
 | `desktop.state` | | The `desktop` part now |
+| `desktop.extensions` | | What the session loaded, as /mcp, /skills, /hooks, /plugins show it: {mcp[{name, source (user, project, plugin x), transport, target, state connecting/connected/failed/off, tools, error, log, took_ms, signed_in, needs_sign_in}], skills[{name, description, source, dir}], hooks[{event, what, tool, hooks[{command, match, plugin}]}], guides[{name, when, source, file}], plugins[{name, version, description, scope, state on/off/problem/replaced, dir, adds, runs_programs, skills, commands, mcp, hooks, themes, warnings, problem, after_reload}], commands[{name, description, source}], agents[{name, description, path, edits, model}], memory[{id, text, saved}] (newest first), code[{name, lang, installed, command}] (code intelligence), untrusted, dirs{plugins, skills, commands, agents, project_plugins}}. MCP servers are turned on or off, reconnected and signed in to with `/mcp` (its picker); plugins on or off with `/plugins`; adding and removing with the backend's `plugin` and `mcpServer` (4b), then `/reload` |
+| `desktop.memory` | args add (value {text}), change (name: the note's id, value {text}), delete (name) | {memory}: the notes now. As /memory does it: said in the conversation, seen by the model from its next reply |
 
 ### 6.2 The `desktop` state part
 
@@ -287,7 +319,8 @@ session, after each turn and as tools change files) · `changed` [{path,
 added, removed, binary}] (every file this conversation changed, newest
 first) · `pictures` [{path, sha, turn, tool, note, at, and for a picture of
 the work: number (#N as the model is told it), place, size, reviewed,
-no_proof}] (`/kd/blob/<sha>`;
+no_proof, review {seen, wrong, missing}: what the model wrote of it, one
+line each as written, once it reviewed it}] (`/kd/blob/<sha>`;
 "sha", not "blob", as a field named blob is a file reference) · `goal`
 {text, status, turns, auto, why, criteria[{text, proves, last pass/fail,
 met, when}]} · `title` {state idle/working/needs_you/done, phase} (the
@@ -350,6 +383,15 @@ Scenarios live in `mock/scenarios/`: each frontend area has its own file
 (`shell.ts`, `composer.ts`, `panel.ts`, `settings.ts`, `palette.ts`) and adds
 its scenarios to its list; `scenarios/index.ts` already includes every list.
 `speed: 0` runs a scenario without delays (unit tests).
+
+Every `desktop.*` command answers with data shaped as the core's
+(`scenarios/commands.ts`: changes, pictures, copy, settings, setting,
+context, state, extensions as the Extensions board shows them, memory that
+changes). The setup methods (4b) answer as the core's program does
+(`mock/setup.ts`): `plugin` add and remove and `mcpServer` add ask first and
+do it on `yes`; `mcpServer` doctor gives a connected, a failed and an off
+server; `setReservedPorts` refuses a port that is no port. `captureScreen`
+gives a picture as if one was chosen.
 
 ## 11. Where the inventories land
 
