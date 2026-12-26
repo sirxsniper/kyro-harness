@@ -132,7 +132,7 @@ func TestDesktopPortsDoctorAndFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows := res.(map[string]any)["rows"].([]deskDoctorRow)
+	rows := res.(map[string]any)["lines"].([]deskDoctorRow)
 	if len(rows) == 0 || !strings.HasPrefix(rows[0].Label, "Engine ") {
 		t.Fatalf("rows %+v", rows)
 	}

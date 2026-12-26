@@ -443,7 +443,7 @@ func deskDoctor(raw json.RawMessage) (any, error) {
 	}
 	if !config.Exists() {
 		add("Servers", "warn", "Not set up yet", "connect a model server: the first session asks, or /connect")
-		return map[string]any{"rows": rows}, nil
+		return map[string]any{"lines": rows}, nil
 	}
 	if sessions, _ := bg.Clean(); len(sessions) > 0 {
 		add(product.Name(), "ok", plural(len(sessions), "background session")+" running", "")
@@ -492,7 +492,7 @@ func deskDoctor(raw json.RawMessage) (any, error) {
 	} else {
 		add("Tools", "warn", "No browser for screenshots", "no Chrome, Chromium, Edge or Brave: screenshots are off")
 	}
-	return map[string]any{"rows": rows}, nil
+	return map[string]any{"lines": rows}, nil
 }
 
 // ---- reserved ports -------------------------------------------------------------
