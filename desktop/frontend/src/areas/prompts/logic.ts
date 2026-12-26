@@ -847,6 +847,12 @@ export function plural(n: number, one: string, many: string): string {
   return `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
 }
 
+/** A path cut after each separator (a backslash or a slash), so it wraps
+ * at them: drawn with a <wbr> between the pieces. */
+export function pathBreaks(path: string): string[] {
+  return path.split(/(?<=[\\/])/).filter(Boolean);
+}
+
 /** The folder's last part: "kyro-console". */
 export function baseName(path: string): string {
   return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;

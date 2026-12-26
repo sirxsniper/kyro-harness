@@ -371,6 +371,13 @@ dialog.kdp-modal p {
   animation: none;
 }
 
+/* A path in a dialog's words: it wraps at its separators (<wbr> after each,
+   pathBreaks), mid-name only when one name is wider than the line. */
+.kdp-path {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
 /* ---- radios drawn as the spec's circles (fork) */
 .kdp-radio {
   width: 16px;
@@ -472,7 +479,7 @@ dialog.kdp-modal p {
 }
 .kdp-field textarea {
   padding: 8px 10px;
-  resize: vertical;
+  resize: none;
   font-size: 14px;
   line-height: 22px;
 }

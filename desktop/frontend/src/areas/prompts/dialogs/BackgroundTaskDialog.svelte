@@ -9,7 +9,7 @@
   import { findSession, promptsBackend, showSession } from "../app";
   import { newCommandId } from "../../../lib/contract";
   import { toast } from "../toasts.svelte";
-  import { baseName, tail } from "../logic";
+  import { baseName, pathBreaks, tail } from "../logic";
 
   let { id, folder, mode: startMode, task: startTask, onclose }: { id: number; folder: string; mode: Mode; task: string; onclose: () => void } = $props();
 
@@ -95,7 +95,7 @@
     </span>
     <button type="button" role="switch" class="kdp-switch" aria-checked={share} aria-labelledby={"kdp-bg-share-" + id} onclick={() => (share = !share)}></button>
   </div>
-  <p class="where">In <code>{folder}</code></p>
+  <p class="where">In <code class="kdp-path">{#each pathBreaks(folder) as part, i (i)}{#if i}<wbr />{/if}{part}{/each}</code></p>
   {#if error}<div class="kdp-error" role="alert">{error}</div>{/if}
   <div class="kdp-buttons">
     <button type="button" class="kdp-btn" disabled={busy} onclick={onclose}>Cancel</button>
@@ -143,6 +143,5 @@
   }
   .where code {
     font: 400 12px var(--mono);
-    overflow-wrap: anywhere;
   }
 </style>

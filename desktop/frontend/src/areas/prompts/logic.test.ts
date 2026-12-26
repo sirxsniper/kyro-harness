@@ -15,6 +15,7 @@ import {
   nextMode,
   noticeLook,
   parseNumbered,
+  pathBreaks,
   permissionHead,
   pickerKind,
   signInParts,
@@ -208,6 +209,11 @@ describe("pickers", () => {
     expect(trustDeclined([no])).toBe(true);
     expect(trustDeclined([no, yes])).toBe(false);
     expect(trustDeclined([])).toBe(false);
+  });
+
+  it("cuts a path after its separators, so it wraps at them", () => {
+    expect(pathBreaks("C:\\Users\\you\\my-project")).toEqual(["C:\\", "Users\\", "you\\", "my-project"]);
+    expect(pathBreaks("/home/you/")).toEqual(["/", "home/", "you/"]);
   });
 
   it("words the fork rows as the dialog does", () => {
