@@ -160,7 +160,7 @@ export interface ItemFields {
   notice: Base & {
     text: string;
     level: Level;
-    /** queued, stopped, taken_back, carry_on, weekly_limit, hook, bypass, no_model, secrets, goal, background … */
+    /** queued, stopped, taken_back, carry_on, weekly_limit, hook, bypass, mode (Ask and Auto said), no_model, secrets, goal, background … */
     tag?: string;
     sub?: string;
     hint?: string;

@@ -834,6 +834,7 @@ var noticeTags = []struct {
 	{"Queued for when", "queued"}, {"Stopping…", "stopped"}, {"Stopped.", "stopped"}, {"Taken back", "taken_back"},
 	{"Your messages Kyro had not read", "taken_back"}, {"Kyro carries on", "carry_on"}, {"Weekly", "weekly_limit"},
 	{"Hook", "hook"}, {"Bypass", "bypass"}, {"No model is chosen", "no_model"},
+	{"Auto: free hand", "mode"}, {"Ask: reads freely", "mode"}, // setMode's lines: a page draws them quiet
 }
 
 // noticeTag is what kind of line a notice is, from its words.
