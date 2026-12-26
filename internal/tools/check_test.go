@@ -1,6 +1,9 @@
 package tools
 
 import (
+	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -42,10 +45,14 @@ func TestScreenshotGivesTheBrowserOnlyAnAddress(t *testing.T) {
 	}
 
 	os.WriteFile(filepath.Join(env.Root, "page.html"), []byte("<p>hi</p>\n"), 0o644)
+	// A local address is pictured only where something answers.
+	srv := pageServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("<p>hi</p>")) }))
+	defer srv.Close()
+	local := fmt.Sprintf("http://localhost:%d/a?b=-c", srv.Listener.Addr().(*net.TCPAddr).Port)
 	for u, want := range map[string]string{
-		"http://localhost:8080/a?b=-c": "http://localhost:8080/a?b=-c",
-		"HTTPS://example.com/":         "HTTPS://example.com/",
-		"page.html":                    "file://" + filepath.ToSlash(filepath.Join(env.Root, "page.html")),
+		local:                  local,
+		"HTTPS://example.com/": "HTTPS://example.com/",
+		"page.html":            "file://" + filepath.ToSlash(filepath.Join(env.Root, "page.html")),
 	} {
 		os.Remove(argv)
 		run(t, env, Screenshot{}, map[string]any{"url": u, "full_page": false})

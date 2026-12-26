@@ -379,6 +379,7 @@ func TestBrowserClosesAtOnce(t *testing.T) {
 func TestBrowserMissing(t *testing.T) {
 	t.Setenv("KYRO_BROWSER", filepath.Join(t.TempDir(), "none"))
 	env := &Env{Root: t.TempDir(), TmpDir: t.TempDir(), State: NewState(), Browser: NewBrowser(nil)}
+	t.Cleanup(func() { closeBrowsers(5 * time.Minute) }) // where one is installed, it was started
 	r := BrowserTool{}.Run(context.Background(), env, map[string]any{"action": "open", "url": "http://localhost:1/"})
 	if FindBrowser() == os.Getenv("KYRO_BROWSER") && (!r.IsError || !strings.Contains(r.Content, "is installed here")) {
 		t.Fatalf("%v %s", r.IsError, r.Content)
