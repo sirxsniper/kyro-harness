@@ -10,6 +10,7 @@
   import Icon from "../Icon.svelte";
   import { findSession, promptsBackend } from "../app";
   import { baseName } from "../logic";
+  import { claimPrompt } from "../held.svelte";
 
   let { id, session: sid, focus: startFocus, onclose }: { id: number; session: string; focus: string; onclose: () => void } = $props();
 
@@ -37,6 +38,12 @@
   const warning = $derived(answer?.kind === "notice" ? String((answer.fields as { text?: string }).text ?? "") : "");
   const map = $derived(parse(text));
   const folder = $derived(s?.status?.folder || s?.info.folder || "");
+
+  // The map is this drawer's: the conversation leaves its output out (it
+  // printed the whole map at the tile's column, said twice).
+  $effect(() => {
+    if (answer?.kind === "command_output") claimPrompt(answer.id);
+  });
 
   $effect(() => {
     // A map longer than the window keeps: its file, read once.

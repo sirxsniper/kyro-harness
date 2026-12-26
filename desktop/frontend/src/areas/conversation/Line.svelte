@@ -289,8 +289,22 @@
     color: var(--text-2);
     font-size: 13px;
   }
+  /* a command's printed output: in the reply's column, in a quiet box */
+  .output {
+    margin-left: 32px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+  }
   .output pre {
+    align-self: stretch;
     margin: 0;
+    padding: 8px 12px;
+    background: var(--code-box);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--r-card);
     font: 400 12.5px/20px var(--mono);
     color: var(--text-2);
     white-space: pre-wrap;
