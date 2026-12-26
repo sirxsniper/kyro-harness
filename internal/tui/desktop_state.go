@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/bench"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
 	"github.com/sirxsniper/kyro-harness/internal/review"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -180,7 +181,36 @@ func (m *model) deskPart() map[string]any {
 		m.desk.tip = sideTips[int(time.Now().Unix()/60)%len(sideTips)]
 	}
 	p["tip"] = m.desk.tip
+	if b := m.deskBench(); b != nil {
+		p["bench"] = b
+	}
 	return p
+}
+
+// deskBench is the bench running now, or the last one, for the work view
+// (nil when none ran): its test, its folder, what it does now, and how it
+// ended with its score.
+func (m *model) deskBench() map[string]any {
+	s, ok := m.benchNow()
+	if !ok {
+		return nil
+	}
+	b := map[string]any{"name": s.Test.Name, "category": s.Test.Category, "prompt": s.Test.Prompt, "folder": s.Dir, "started_at": s.Started.UnixMilli(), "tool_calls": s.ToolCalls}
+	if s.Running() {
+		b["doing"] = benchDoing(s)
+		return b
+	}
+	b["ended_at"] = s.Ended.UnixMilli()
+	b["outcome"] = outcomeWords(s.Result)
+	if r := s.Result; r != nil {
+		if r.Score != nil {
+			b["score"] = r.Score.Total
+		}
+		if r.Outcome == bench.Stopped {
+			b["stopped"] = true
+		}
+	}
+	return b
 }
 
 // deskPhase is what the work is at, for the window's title: a workflow's

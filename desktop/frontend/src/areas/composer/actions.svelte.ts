@@ -103,6 +103,8 @@ export async function runCommand(session: Session, cmd: Cmd, args = ""): Promise
   }
   switch (cmd.how) {
     case "view":
+      // /jobs stop 3, stop all, stop bench: the engine stops it
+      if (cmd.name === "jobs" && /^stop\b/i.test(args.trim())) break;
       host.open(cmd.view as View, args);
       return;
     case "quit":

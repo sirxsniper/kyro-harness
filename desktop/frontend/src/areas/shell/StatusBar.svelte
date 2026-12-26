@@ -29,6 +29,7 @@
   const items = $derived(session?.t.items ?? []);
   const jobs = $derived(items.filter((i) => i.kind === "job" && (i.fields as { state?: string }).state === "running").length);
   const agents = $derived(items.filter((i) => i.kind === "agent" && (i.fields as { state?: string }).state === "running").length);
+  const benchRuns = $derived(!!desk?.bench && !desk.bench.ended_at);
   const unasked = $derived(mode === "bypass" ? items.filter((i) => i.kind === "tool_call" && (i.fields as { unasked?: boolean }).unasked).length : 0);
   const lastEnd = $derived.by(() => {
     for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "turn_end") return items[i].fields as { checks?: string };
@@ -120,6 +121,7 @@
       {/if}
       {#if jobs}<Chip kind="warn" icon="job" onclick={() => app.openView("work")}>{jobs} job{jobs === 1 ? "" : "s"}</Chip>{/if}
       {#if agents}<Chip kind="info" icon="agent" onclick={() => app.openView("work")}>{agents} agent{agents === 1 ? "" : "s"}</Chip>{/if}
+      {#if benchRuns}<Chip kind="info" icon="bench" onclick={() => app.openView("work", { item: "bench" })}>bench</Chip>{/if}
       {#if lastEnd?.checks === "failing"}<Chip kind="warn" onclick={() => window.dispatchEvent(new CustomEvent("kd:show-proof"))}>checks failing</Chip>
       {:else if lastEnd?.checks === "unchecked"}<Chip kind="muted" onclick={() => window.dispatchEvent(new CustomEvent("kd:show-proof"))}>not checked yet</Chip>{/if}
       {#if remote}

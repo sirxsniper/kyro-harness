@@ -331,7 +331,11 @@ line each as written, once it reviewed it}] (`/kd/blob/<sha>`;
 {text, status, turns, auto, why, criteria[{text, proves, last pass/fail,
 met, when}]} · `title` {state idle/working/needs_you/done, phase} (the
 window title and the taskbar; done: a turn ended while the window did not
-show the session, until it does) · `tip` (a new one each turn).
+show the session, until it does) · `tip` (a new one each turn) · `bench`
+{name, category, prompt, folder, started_at, doing (while it runs),
+tool_calls, and once it ended ended_at, outcome, score, stopped} (the bench
+running now, or the last one: the work view's Bench; stopped with
+`/jobs stop bench`).
 
 An idle session looks at its state every 2 s while the window shows it
 (as often as the machine's figures are sampled; GPU every 10 s), every 5 s

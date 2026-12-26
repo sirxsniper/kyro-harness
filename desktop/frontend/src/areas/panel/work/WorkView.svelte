@@ -10,6 +10,7 @@
   import Mark from "../Mark.svelte";
   import ToastStack from "../ToastStack.svelte";
   import AgentDetail from "./AgentDetail.svelte";
+  import BenchDetail from "./BenchDetail.svelte";
   import JobDetail from "./JobDetail.svelte";
   import WorkflowDetail from "./WorkflowDetail.svelte";
   import { runCommand } from "../lib/commands";
@@ -25,15 +26,18 @@
   const vis = useHidden();
   const work = $derived(readWork(session.t.items));
   const working = $derived(session.status?.state === "working");
+  // The bench (/bench) runs beside the conversation: the last one stays listed.
+  const bench = $derived(session.t.state.desktop?.bench);
+  const benchRuns = $derived(!!bench && !bench.ended_at);
   const clock = useNow(() => {
     void session.t.state.status;
-    return working || workMoves(work);
+    return working || workMoves(work) || benchRuns;
   });
   const now = $derived(clock.now);
 
   interface Row {
     id: string;
-    kind: "workflow" | "tasks" | "agent" | "job";
+    kind: "workflow" | "tasks" | "agent" | "job" | "bench";
     section: string;
   }
   const rows = $derived.by(() => {
@@ -42,6 +46,7 @@
     if (work.todos.length) out.push({ id: "tasks", kind: "tasks", section: "Tasks" });
     for (const a of work.agents) out.push({ id: a.id, kind: "agent", section: "Agents" });
     for (const j of work.jobs) out.push({ id: j.id, kind: "job", section: "Jobs" });
+    if (bench) out.push({ id: "bench", kind: "bench", section: "Bench" });
     return out;
   });
 
@@ -69,7 +74,7 @@
 
   const summary = $derived(
     [
-      work.running ? `${work.running} running` : "",
+      work.running + (benchRuns ? 1 : 0) ? `${work.running + (benchRuns ? 1 : 0)} running` : "",
       work.finished ? `${work.finished} finished` : "",
       work.stopped ? `${work.stopped} stopped` : "",
       work.failed ? `${work.failed} failed` : "",
@@ -82,12 +87,16 @@
   let stopArmed = $state(false);
   // What S can stop: a running workflow (its turn), a background agent at work, a running job.
   const stoppable = $derived(
-    (current?.kind === "workflow" && work.workflow?.state === "running") || (agent?.state === "running" && !!agent.background) || (!!job && jobState(job) === "running"),
+    (current?.kind === "workflow" && work.workflow?.state === "running") ||
+      (agent?.state === "running" && !!agent.background) ||
+      (!!job && jobState(job) === "running") ||
+      (current?.kind === "bench" && benchRuns),
   );
   let allOpen = $state<boolean | undefined>(undefined);
   let stopAllArmed = $state(false);
   let agentDetail: AgentDetail | undefined = $state();
   let jobDetail: JobDetail | undefined = $state();
+  let benchDetail: BenchDetail | undefined = $state();
   let listEl: HTMLElement | undefined = $state();
 
   function choose(id: string) {
@@ -127,6 +136,7 @@
       case "C":
         if (agent) agentDetail?.copyReport();
         else if (job) jobDetail?.copyOutput();
+        else if (current?.kind === "bench") benchDetail?.copyFolder();
         break;
       case "Escape":
         if (stopArmed) stopArmed = false;
@@ -227,6 +237,13 @@
                   <span class="t kdp-num">{duration((a.ended_at ?? now) - a.started_at)}</span>
                 </span>
                 <span class="l2">{a.state === "running" ? a.activity || a.task || "working" : a.state === "finished" ? "reported" : a.state}</span>
+              {:else if r.kind === "bench" && bench}
+                <span class={["l1", !benchRuns && "ended"]}>
+                  <Mark state={benchRuns ? "running" : bench.stopped ? "stopped" : "finished"} size={14} moving={benchRuns} />
+                  <span class="name">{bench.name}</span>
+                  <span class="t kdp-num">{duration((bench.ended_at ?? now) - bench.started_at)}</span>
+                </span>
+                <span class="l2">{benchRuns ? [bench.category, bench.doing].filter(Boolean).join(" · ") || "starting" : bench.outcome || "ended"}</span>
               {:else}
                 {const j = $derived(work.jobs.find((x) => x.id === r.id)!)}
                 {const st = $derived(jobState(j))}
@@ -253,6 +270,8 @@
         <AgentDetail bind:this={agentDetail} {session} {agent} {now} {toasts} bind:stopArmed />
       {:else if job}
         <JobDetail bind:this={jobDetail} {session} {job} {now} {toasts} startedBy={starterOf(job)} bind:stopArmed />
+      {:else if current?.kind === "bench" && bench}
+        <BenchDetail bind:this={benchDetail} {session} {bench} {now} {toasts} bind:stopArmed />
       {:else if current?.kind === "tasks"}
         <div class="tasks">
           <span class="caps"><Icon name="tasks" size={14} />Task list</span>

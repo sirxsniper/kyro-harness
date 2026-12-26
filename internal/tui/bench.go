@@ -132,6 +132,7 @@ func (m *model) benchPicker() tea.Cmd {
 		if !ok {
 			text := []rune("/bench ")
 			m.setInput(text, len(text))
+			m.deskBack(string(text)) // the window's box, where its user types
 			return nil
 		}
 		if m.benchRunning() {
@@ -173,7 +174,11 @@ func (m *model) startBench(t bench.Test) tea.Cmd {
 		defer cancel()
 		return benchDoneMsg{id: id, r: bench.RunPrompt(ctx, t, o, live)}
 	}
-	note := "Bench: " + t.Name + ", " + where + ", in Auto with no one to answer. Tab shows its steps; the result comes here when it ends."
+	shows := "Tab shows its steps"
+	if m.desk != nil {
+		shows = "The work view (Ctrl E) shows it" // Kyro Desktop's window
+	}
+	note := "Bench: " + t.Name + ", " + where + ", in Auto with no one to answer. " + shows + "; the result comes here when it ends."
 	return tea.Batch(m.say(note, "info"), m.startTick(), run)
 }
 

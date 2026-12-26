@@ -556,6 +556,22 @@ export interface DesktopPart {
   title: { state: "idle" | "working" | "needs_you" | "done"; phase?: string };
   /** The sidebar's tip (a new one each turn). */
   tip: string;
+  /** The bench running now, or the last one (/bench): its test, its folder,
+   * what it does now; once ended, how (outcome), its score and whether it
+   * was stopped. */
+  bench?: {
+    name: string;
+    category?: string;
+    prompt: string;
+    folder: string;
+    started_at: number;
+    ended_at?: number;
+    doing?: string;
+    tool_calls?: number;
+    outcome?: string;
+    score?: number;
+    stopped?: boolean;
+  };
 }
 
 export interface DesktopPicture {
