@@ -59,13 +59,29 @@ type Conversation struct {
 	Mod  int64 `json:"mod"`
 }
 
+// More are the requests the program that serves them adds, by op, each
+// given the request whole: cmd/kyro's own, for what only the command
+// line's code does (kyro plugin, kyro mcp, kyro doctor).
+var More = map[string]func(raw json.RawMessage) (any, error){}
+
 // Serve answers one request from in on out.
 func Serve(in io.Reader, out io.Writer) error {
 	var req Request
+	var raw json.RawMessage
 	dec := json.NewDecoder(io.LimitReader(in, 16<<20))
 	var ans Answer
-	if err := dec.Decode(&req); err != nil {
+	err := dec.Decode(&raw)
+	if err == nil {
+		err = json.Unmarshal(raw, &req)
+	}
+	if err != nil {
 		ans.Error = "the request could not be read: " + err.Error()
+	} else if more := More[req.Op]; more != nil {
+		if res, err := more(raw); err != nil {
+			ans.Error = err.Error()
+		} else {
+			ans.Result = res
+		}
 	} else if res, err := Do(req); err != nil {
 		ans.Error = err.Error()
 	} else {
