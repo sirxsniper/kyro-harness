@@ -115,6 +115,44 @@ func TestReadCountsTheFilesChanged(t *testing.T) {
 	}
 }
 
+// Files are counted as turns are: a compaction keeps the files of the
+// turns in its summary, a rewind takes away the files only the turns it
+// left out changed.
+func TestRewoundTurnsLeaveTheFilesCount(t *testing.T) {
+	dir := t.TempDir()
+	l, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(path string) provider.Message {
+		return provider.Message{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: path, Type: "function",
+			Function: provider.FuncCall{Name: "write_file", Arguments: `{"file_path":"` + path + `","content":"x"}`}}}}
+	}
+	l.Message(provider.Message{Role: "user", Content: "alpha"})
+	l.Message(write("alpha.txt"))
+	l.Message(provider.Message{Role: "user", Content: "beta"})
+	l.Message(write("beta.txt"))
+	// a compaction folds alpha into its summary: alpha.txt still counts
+	summary := provider.Message{Role: "user", Content: "[Summary of the earlier conversation]\nalpha done"}
+	l.Reset([]provider.Message{summary, {Role: "user", Content: "beta"}, write("beta.txt")})
+	l.Message(provider.Message{Role: "user", Content: "gamma"})
+	l.Message(write("gamma.txt"))
+	l.Close()
+	if info, _ := Read(l.Path); info.Files != 3 || info.Turns != 3 {
+		t.Fatalf("after the compaction: Files = %d, Turns = %d; want 3, 3", info.Files, info.Turns)
+	}
+	// /rewind to before gamma: gamma.txt leaves the count
+	l2, err := Append(l.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l2.Reset([]provider.Message{summary, {Role: "user", Content: "beta"}, write("beta.txt")})
+	l2.Close()
+	if info, _ := Read(l.Path); info.Files != 2 || info.Turns != 2 {
+		t.Fatalf("after the rewind: Files = %d, Turns = %d; want 2, 2", info.Files, info.Turns)
+	}
+}
+
 // When each typed message was sent is the first time the log wrote it: a
 // compaction writing it again later does not move it.
 func TestSentTimesKeepTheFirstWrite(t *testing.T) {

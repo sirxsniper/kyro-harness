@@ -511,19 +511,7 @@ func Read(p string) (info Info, ok bool) {
 	// past resets keeps a compacted session's title and text.
 	msgs, _ := load(p, false)
 	var text strings.Builder
-	files := map[string]bool{}
 	for _, m := range msgs {
-		for _, tc := range m.ToolCalls {
-			if tc.Function.Name != "write_file" && tc.Function.Name != "edit" {
-				continue
-			}
-			var a struct {
-				Path string `json:"file_path"`
-			}
-			if json.Unmarshal([]byte(tc.Function.Arguments), &a) == nil && a.Path != "" {
-				files[filepath.Clean(a.Path)] = true
-			}
-		}
 		if text.Len() < searchMax && (m.Role == "user" || m.Role == "assistant") {
 			t := StripNotes(FlatText(m.Content))
 			if !strings.HasPrefix(t, "[Kyro]") && !strings.HasPrefix(t, "[Summary of") {
@@ -537,8 +525,7 @@ func Read(p string) (info Info, ok bool) {
 		}
 	}
 	info.Text = text.String()
-	info.Turns = turnsKept(p)
-	info.Files = len(files)
+	info.Turns, info.Files = kept(p)
 	name, fork := meta(p)
 	info.Fork = fork
 	if name != "" {
@@ -549,20 +536,24 @@ func Read(p string) (info Info, ok bool) {
 	return info, info.Turns > 0
 }
 
-// turnsKept counts the messages the user typed that the conversation holds
-// now, or that a compaction folded into its summary (each counted once):
-// a reset followed by a new summary is a compaction, whose earlier turns
-// still count; one without (a rewind) took the messages it left out away.
-func turnsKept(path string) int {
+// kept counts the messages the user typed that the conversation holds now,
+// or that a compaction folded into its summary (each counted once), and the
+// files its edit and write calls changed, counted the same way: a reset
+// followed by a new summary is a compaction, whose earlier turns and files
+// still count; one without (a rewind) took the messages it left out away,
+// and the files only they changed.
+func kept(path string) (turns, files int) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0
+		return 0, 0
 	}
 	defer f.Close()
 	compacted := map[string]bool{} // typed before a compaction
 	var seg, before []string       // typed since the last reset, and in the part before it
-	summary, prev := "", ""        // the summary in this part, and in the one before the reset
-	newPart := false               // a reset was read, nothing typed after it yet
+	compactedFiles := map[string]bool{}
+	segFiles, beforeFiles := map[string]bool{}, map[string]bool{}
+	summary, prev := "", "" // the summary in this part, and in the one before the reset
+	newPart := false        // a reset was read, nothing typed after it yet
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
 	for sc.Scan() {
@@ -576,9 +567,24 @@ func turnsKept(path string) int {
 		switch r.Kind {
 		case "reset":
 			before, seg, prev, summary, newPart = seg, nil, summary, "", true
+			beforeFiles, segFiles = segFiles, map[string]bool{}
 		case "message":
 			var m provider.Message
-			if json.Unmarshal(r.Msg, &m) != nil || m.Role != "user" {
+			if json.Unmarshal(r.Msg, &m) != nil {
+				continue
+			}
+			for _, tc := range m.ToolCalls {
+				if tc.Function.Name != "write_file" && tc.Function.Name != "edit" {
+					continue
+				}
+				var a struct {
+					Path string `json:"file_path"`
+				}
+				if json.Unmarshal([]byte(tc.Function.Arguments), &a) == nil && a.Path != "" {
+					segFiles[filepath.Clean(a.Path)] = true
+				}
+			}
+			if m.Role != "user" {
 				continue
 			}
 			if arr, ok := m.Content.([]any); ok {
@@ -590,7 +596,10 @@ func turnsKept(path string) int {
 					for _, s := range before {
 						compacted[s] = true
 					}
-					before = nil
+					for f := range beforeFiles {
+						compactedFiles[f] = true
+					}
+					before, beforeFiles = nil, map[string]bool{}
 				}
 				summary = t
 				continue
@@ -614,7 +623,10 @@ func turnsKept(path string) int {
 			n++
 		}
 	}
-	return n
+	for f := range segFiles {
+		compactedFiles[f] = true
+	}
+	return n, len(compactedFiles)
 }
 
 func firstLine(s string) string {
