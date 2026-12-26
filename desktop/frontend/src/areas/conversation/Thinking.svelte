@@ -24,8 +24,10 @@
   const secs = $derived(tookMs ? (tookMs / 1000).toFixed(1) + "s" : "");
   const lines = $derived(text.split("\n").filter((l) => l.trim()));
   const big = $derived(text.length > 16384);
-  const shownLines = $derived(open && !done && userOpen === undefined && mode !== "full" ? lines.slice(-3) : big ? [...lines.slice(0, 40), "[… the middle of this thought is left out …]", ...lines.slice(-40)] : lines);
-  const earlier = $derived(lines.length - shownLines.length);
+  // live: its newest lines (the rest counted above); finished: all of it,
+  // the middle of a very long one left out
+  const shownLines = $derived(!done && mode !== "full" ? lines.slice(-3) : big ? [...lines.slice(0, 40), "[… the middle of this thought is left out …]", ...lines.slice(-40)] : lines);
+  const earlier = $derived(!done && mode !== "full" ? lines.length - shownLines.length : 0);
   const visible = $derived(mode !== "hidden" && (open || long || (!done && userOpen !== undefined)));
 </script>
 

@@ -141,6 +141,8 @@ export class App {
       b.on("kd:alert", (a) => this.alerted(a)),
       b.on("kd:session", (e) => {
         if (e.what === "started" && !this.sessions.activeId) this.show(e.session);
+        // the core is up now: tell it again that the user looks at it
+        if (e.what === "ready" && e.session === this.looked) void this.backend.focus(e.session, true).catch(() => {});
         if (e.what === "ended" && e.info.why && e.info.why !== "idle" && e.info.why !== "quit") {
           this.toast({ level: "error", title: "The session ended", body: e.info.why.split("\n")[0], session: e.session });
         }
