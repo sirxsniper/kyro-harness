@@ -266,11 +266,11 @@ func keptNotice(kept []tools.Kept) string {
 	if len(names) > 1 {
 		what += "s"
 	}
-	n := "1 "
+	n, it := "1 ", "it"
 	if len(names) > 1 {
-		n = fmt.Sprint(len(names), " ")
+		n, it = fmt.Sprint(len(names), " "), "them"
 	}
-	return n + what + " kept out of the chat as " + strings.Join(names, ", ") + ": the commands that need it get it, the model never sees it, and Kyro forgets it when you close this session."
+	return n + what + " kept out of the chat as " + strings.Join(names, ", ") + ": the commands that need " + it + " get " + it + ", the model never sees " + it + ", and Kyro forgets " + it + " when you close this session."
 }
 
 // sendText sends what the user typed: a command, a shell command, or a
