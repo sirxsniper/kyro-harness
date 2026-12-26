@@ -22,7 +22,8 @@
   }
 
   // Each palette's dark roles (the board's swatches): rail, body, panel,
-  // accent, selected, track, user, then the five swatches.
+  // accent, selected, track, user (the window's own tokens, styles/tokens.css),
+  // then the five swatches.
   const palettes: { id: Palette; name: string; line: string; roles: string[]; swatches: string[] }[] = [
     {
       id: "kyro",
@@ -35,14 +36,14 @@
       id: "mono",
       name: "Mono",
       line: "Quiet greys with one blue accent",
-      roles: ["#1E2125", "#16181B", "#1E2125", "#6CB6FF", "#272A30", "#2B2E34", "#272A30"],
+      roles: ["#1A1C20", "#16181B", "#1E2125", "#6CB6FF", "#272A30", "#2B2E34", "#22252A"],
       swatches: ["#16181B", "#6CB6FF", "#93BBCF", "#8CC79F", "#D6A784"],
     },
     {
       id: "ember",
       name: "Ember",
       line: "Warm amber on deep brown-black",
-      roles: ["#251810", "#1B120C", "#251810", "#F5A524", "#301F15", "#2F2119", "#301F15"],
+      roles: ["#20150E", "#1B120C", "#251810", "#F5A524", "#301F15", "#2F2119", "#2B1C13"],
       swatches: ["#1B120C", "#F5A524", "#72C9BB", "#A6CF6B", "#FFA470"],
     },
   ];

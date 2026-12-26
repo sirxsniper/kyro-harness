@@ -1,7 +1,7 @@
 /* The design's tokens (design spec 2a-2c): colours by role, dark by default,
    light under the system's light theme unless the window says dark, or when
    it says light (data-theme on <html>, from prefs.theme). The palettes
-   (data-palette: mono, ember) recolour the brand roles only. Every
+   (data-palette: mono, ember) recolour every role, as Kyro's do. Every
    component uses these names; never a hex in a component. */
 
 :root {
@@ -279,53 +279,295 @@
   color-scheme: light;
 }
 
-/* Palettes: the brand roles in other colours (the terminal's mono and ember
-   themes); everything else stays the theme's. */
-:root[data-palette="mono"] {
-  --accent: #c9d3e6;
-  --accent-text: #c9d3e6;
-  --cyan: #e3e8f2;
-  --cyan-text: #e3e8f2;
-  --cyan-hover: #ffffff;
-  --on-cyan: #0b1324;
-  --brand-a: #a3b0ca;
-  --brand-b: #e3e8f2;
-  --light: #e3e8f2;
+/* Palettes (SC-21b, SC-21c): the terminal's mono and ember themes recolour
+   the same roles as Kyro's, surfaces and text too, in dark and in light.
+   Their surfaces step as Kyro's do (chrome, page, rail, cards, raised);
+   the primary (the "cyan" roles: the selection pill, focus, primary
+   buttons) is the palette's one accent. The shell sets data-resolved with
+   data-palette, so these always know dark from light. */
+:root[data-palette="mono"]:not([data-resolved="light"]) {
+  --chrome: #111316;
+  --bg: #16181b;
+  --surface-1: #1a1c20;
+  --surface-2: #1e2125;
+  --surface-3: #2a2d33;
+  --surface-3-hover: #33363d;
+  --user: #22252a;
+  --user-line: #363a42;
+  --selection: #272a30;
+  --info-bg: #1a2236;
+  --warn-bg: #2a251b;
+  --ok-bg: #1a2a20;
+  --ask-bg: #272a30;
+  --ultra-bg: #1e1d2b;
+  --full-bg: #261716;
+  --code-bg: #22252a;
+  --code-line: #30333a;
+  --code-box: #191b1e;
+  --line: #363a42;
+  --line-soft: #26292e;
+  --line-strong: #5a606b;
+  --track: #2b2e34;
+  --reserve: #3a2321;
+  --goal-line: #2e5a3e;
+  --text: #f3f4f6;
+  --text-2: #b9bfc8;
+  --text-3: #a3aab5;
+  --text-off: #6f7681;
+  --caption-glyph: #d1d5db;
+  --accent: #6cb6ff;
+  --accent-text: #6cb6ff;
+  --light: #e5e7eb;
+  --cyan: #6cb6ff;
+  --cyan-text: #6cb6ff;
+  --cyan-hover: #9dcdff;
+  --on-cyan: #0a1a2e;
+  --ok: #8cc79f;
+  --ok-text: #8cc79f;
+  --bad: #ee9389;
+  --bad-line: #4a2b29;
+  --warn: #d9b36e;
+  --warn-text: #d9b36e;
+  --purple: #abadd9;
+  --orange: #d6a784;
+  --orange-text: #d6a784;
+  --pink: #d9a3c2;
+  --blue: #a7b6e0;
+  --on-fill: #1a0e0d;
+  --diff-add: #16241b;
+  --diff-remove: #2a1a19;
+  --diff-add-word: #24402e;
+  --diff-remove-word: #4a2b29;
+  --danger-fill: #3a2b2e;
+  --danger-line: #6e4b45;
+  --danger-text: #e3b3a8;
+  --unasked-flag: #e59a94;
+  --syn-keyword: #abadd9;
+  --syn-string: #8cc79f;
+  --syn-number: #d6a784;
+  --syn-comment: #a3aab5;
+  --syn-name: #93bbcf;
+  --syn-plain: #e5e7eb;
+  --brand-a: #6cb6ff;
+  --brand-b: #93bbcf;
+  --bypass-grad: linear-gradient(90deg, #d6a784, #d9a3c2);
+  --tile-bg: #1a1d22;
+  --scrim: rgba(6, 7, 8, 0.62);
+  --tooltip-bg: #f3f4f6;
+  --tooltip-text: #16181b;
 }
-:root[data-palette="ember"] {
-  --accent: #f5a35b;
-  --accent-text: #f5a35b;
-  --cyan: #f7b267;
-  --cyan-text: #f7b267;
-  --cyan-hover: #fbcb92;
+:root[data-palette="ember"]:not([data-resolved="light"]) {
+  --chrome: #140d08;
+  --bg: #1b120c;
+  --surface-1: #20150e;
+  --surface-2: #251810;
+  --surface-3: #33221a;
+  --surface-3-hover: #3d2a1f;
+  --user: #2b1c13;
+  --user-line: #3f2b1f;
+  --selection: #301f15;
+  --info-bg: #352312;
+  --warn-bg: #36290b;
+  --ok-bg: #1e3316;
+  --ask-bg: #301f15;
+  --ultra-bg: #24131f;
+  --full-bg: #33150e;
+  --code-bg: #2b1c13;
+  --code-line: #3a271b;
+  --code-box: #1e140d;
+  --line: #3f2b1f;
+  --line-soft: #2d1f16;
+  --line-strong: #6b4e3c;
+  --track: #2f2119;
+  --reserve: #4a1e14;
+  --goal-line: #3f6420;
+  --text: #f6eadd;
+  --text-2: #d3bcaa;
+  --text-3: #c2a794;
+  --text-off: #8a705f;
+  --caption-glyph: #e8d3bf;
+  --accent: #f5a524;
+  --accent-text: #f5a524;
+  --light: #fbe3c4;
+  --cyan: #f5a524;
+  --cyan-text: #f5a524;
+  --cyan-hover: #f8be5c;
   --on-cyan: #2a1404;
-  --brand-a: #f08a5d;
-  --brand-b: #f7c76a;
-  --light: #ffd7b0;
+  --ok: #a6cf6b;
+  --ok-text: #a6cf6b;
+  --bad: #ff8a73;
+  --bad-line: #62291c;
+  --warn: #f2c94c;
+  --warn-text: #f2c94c;
+  --purple: #dda3e3;
+  --orange: #ffa470;
+  --orange-text: #ffa470;
+  --pink: #f0a0c8;
+  --blue: #a9b4f0;
+  --on-fill: #1e0b07;
+  --diff-add: #1a2a15;
+  --diff-remove: #3a1a12;
+  --diff-add-word: #2b4721;
+  --diff-remove-word: #62291c;
+  --danger-fill: #4a2418;
+  --danger-line: #8a4a30;
+  --danger-text: #ffb49a;
+  --unasked-flag: #ff9a85;
+  --syn-keyword: #dda3e3;
+  --syn-string: #a6cf6b;
+  --syn-number: #ffa470;
+  --syn-comment: #c2a794;
+  --syn-name: #72c9bb;
+  --syn-plain: #fbe3c4;
+  --brand-a: #f5a524;
+  --brand-b: #ffa470;
+  --bypass-grad: linear-gradient(90deg, #ffa470, #f0a0c8);
+  --tile-bg: #22160e;
+  --scrim: rgba(10, 6, 3, 0.62);
+  --tooltip-bg: #f6eadd;
+  --tooltip-text: #1b120c;
 }
-:root[data-theme="light"][data-palette="mono"],
-:root[data-resolved="light"][data-palette="mono"] {
-  --accent: #3a4566;
-  --accent-text: #3a4566;
-  --cyan: #2a3350;
-  --cyan-text: #2a3350;
-  --cyan-hover: #0b1530;
+:root[data-palette="mono"][data-resolved="light"] {
+  --chrome: #eceef1;
+  --bg: #fbfbfc;
+  --surface-1: #f4f5f7;
+  --surface-2: #ffffff;
+  --surface-3: #eceef1;
+  --surface-3-hover: #e4e6ea;
+  --user: #f2f3f5;
+  --user-line: #d4d7dd;
+  --selection: #e6e8ec;
+  --info-bg: #eaf0fc;
+  --warn-bg: #f7f1e6;
+  --ok-bg: #ebf4ee;
+  --ask-bg: #e6e8ec;
+  --ultra-bg: #eeedf7;
+  --full-bg: #f8eceb;
+  --code-bg: #f1f2f4;
+  --code-line: #d4d7dd;
+  --code-box: #f8f9fa;
+  --line: #d4d7dd;
+  --line-soft: #e4e6ea;
+  --line-strong: #868c96;
+  --track: #e2e4e8;
+  --reserve: #f1d9d6;
+  --goal-line: #a9cdb5;
+  --text: #111827;
+  --text-2: #3a414c;
+  --text-3: #454d59;
+  --text-off: #8a9099;
+  --caption-glyph: #3a414c;
+  --accent: #0969da;
+  --accent-text: #0860c8;
+  --light: #1f2937;
+  --cyan: #0969da;
+  --cyan-text: #0860c8;
+  --cyan-hover: #0757b5;
   --on-cyan: #ffffff;
-  --brand-a: #45537a;
-  --brand-b: #0b1530;
-  --light: #0b1530;
+  --ok: #2f6b45;
+  --ok-text: #2a6040;
+  --bad: #a93a32;
+  --bad-line: #f1c2bc;
+  --warn: #80571a;
+  --warn-text: #744f17;
+  --purple: #57598c;
+  --orange: #8a5530;
+  --orange-text: #7d4c2a;
+  --pink: #8a4a6e;
+  --blue: #3f5694;
+  --on-fill: #ffffff;
+  --diff-add: #ebf4ee;
+  --diff-remove: #f8eceb;
+  --diff-add-word: #d3e8da;
+  --diff-remove-word: #f1d9d6;
+  --danger-fill: #e6d0ce;
+  --danger-line: #d2a79f;
+  --danger-text: #7a3129;
+  --unasked-flag: #a93a32;
+  --syn-keyword: #57598c;
+  --syn-string: #2f6b45;
+  --syn-number: #8a5530;
+  --syn-comment: #454d59;
+  --syn-name: #35657e;
+  --syn-plain: #1f2937;
+  --brand-a: #0969da;
+  --brand-b: #35657e;
+  --bypass-grad: linear-gradient(90deg, #8a5530, #8a4a6e);
+  --tile-bg: #f1f2f4;
+  --scrim: rgba(17, 24, 39, 0.32);
+  --tooltip-bg: #111827;
+  --tooltip-text: #ffffff;
 }
-:root[data-theme="light"][data-palette="ember"],
-:root[data-resolved="light"][data-palette="ember"] {
-  --accent: #b4500c;
-  --accent-text: #a1450a;
-  --cyan: #b4500c;
-  --cyan-text: #9a430a;
-  --cyan-hover: #9a430a;
+:root[data-palette="ember"][data-resolved="light"] {
+  --chrome: #f6ebdd;
+  --bg: #fffcf8;
+  --surface-1: #fdf8f1;
+  --surface-2: #ffffff;
+  --surface-3: #f6ebdd;
+  --surface-3-hover: #f0e1d0;
+  --user: #fbf0e3;
+  --user-line: #e6d4c4;
+  --selection: #f3e2d0;
+  --info-bg: #fbead5;
+  --warn-bg: #fcf1d6;
+  --ok-bg: #eef5e6;
+  --ask-bg: #f3e2d0;
+  --ultra-bg: #f6e9f4;
+  --full-bg: #fbebe7;
+  --code-bg: #f9eee1;
+  --code-line: #e6d4c4;
+  --code-box: #fdf8f1;
+  --line: #e6d4c4;
+  --line-soft: #efe2d5;
+  --line-strong: #9c8070;
+  --track: #efe2d5;
+  --reserve: #f7dbd3;
+  --goal-line: #b9d69c;
+  --text: #1e110a;
+  --text-2: #553a2e;
+  --text-3: #62463a;
+  --text-off: #a08a7e;
+  --caption-glyph: #553a2e;
+  --accent: #a34a06;
+  --accent-text: #96440a;
+  --light: #4a1d0a;
+  --cyan: #a34a06;
+  --cyan-text: #96440a;
+  --cyan-hover: #8a3e05;
   --on-cyan: #ffffff;
-  --brand-a: #c2410c;
-  --brand-b: #d4870f;
-  --light: #7a2e05;
+  --ok: #3d6e1f;
+  --ok-text: #36621b;
+  --bad: #b1301c;
+  --bad-line: #f2c1b6;
+  --warn: #8a5a00;
+  --warn-text: #7d5100;
+  --purple: #8a2e7c;
+  --orange: #b03d0d;
+  --orange-text: #9c360b;
+  --pink: #a3346e;
+  --blue: #3f4fa0;
+  --on-fill: #ffffff;
+  --diff-add: #eef5e6;
+  --diff-remove: #fbebe7;
+  --diff-add-word: #d8eac4;
+  --diff-remove-word: #f7dbd3;
+  --danger-fill: #f0d4cc;
+  --danger-line: #dc9c85;
+  --danger-text: #7f2e14;
+  --unasked-flag: #b1301c;
+  --syn-keyword: #8a2e7c;
+  --syn-string: #3d6e1f;
+  --syn-number: #b03d0d;
+  --syn-comment: #62463a;
+  --syn-name: #2f6f66;
+  --syn-plain: #4a1d0a;
+  --brand-a: #c2570c;
+  --brand-b: #a34a06;
+  --bypass-grad: linear-gradient(90deg, #b03d0d, #a3346e);
+  --tile-bg: #f9eee1;
+  --scrim: rgba(30, 17, 10, 0.32);
+  --tooltip-bg: #1e110a;
+  --tooltip-text: #ffffff;
 }
 
 /* Density: compact tightens the conversation's rhythm. */
