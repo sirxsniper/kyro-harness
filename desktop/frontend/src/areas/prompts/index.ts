@@ -16,7 +16,8 @@
 //   a resolved permission/question/field/picker → ResolvedPrompt
 // The right panel may mount GoalPanel; the title bar TitleState.
 //
-// Others call: toast(), confirmDialog(), askQuit(), openBackgroundTask(),
+// Others call: toast(), confirmDialog(), asks.replaceGoal() and the other
+// questions in the design's words, askQuit(), openBackgroundTask(),
 // openCodeMap(), claimPrompt() (a prompt another area draws itself),
 // takeHeld() (text typed while a card held, for the message box).
 
@@ -37,7 +38,7 @@ export { default as ResolvedPrompt } from "./items/ResolvedPrompt.svelte";
 export { default as TitleState } from "./items/TitleState.svelte";
 
 export { toast, closeToast, type Toast, type ToastLevel, type ToastAction } from "./toasts.svelte";
-export { confirmDialog, askQuit, openBackgroundTask, openCodeMap, type ConfirmOptions, type ConfirmButton } from "./dialogs.svelte";
+export { confirmDialog, asks, askQuit, openBackgroundTask, openCodeMap, type ConfirmOptions, type ConfirmButton } from "./dialogs.svelte";
 export { claimPrompt, takeHeld } from "./held.svelte";
 export { configurePrompts, routeOpen } from "./app";
 export { titleWords } from "./logic";

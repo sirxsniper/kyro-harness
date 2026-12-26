@@ -89,3 +89,63 @@ export function openCodeMap(session: string, focus = ""): void {
   if (open) closeDialog(open.id);
   push({ kind: "codemap", session, focus });
 }
+
+/** The design's questions in their exact words (8h); each resolves true for
+ * the button that goes ahead. */
+export const asks = {
+  /** Sending a new goal while one is set. */
+  replaceGoal: (current: string) =>
+    confirmDialog({
+      title: "Replace the goal?",
+      body: `A goal is set already: “${current}”. Replace it with this one? The current goal and its workflow stop.`,
+      buttons: [
+        { label: "Keep the current goal", value: "keep" },
+        { label: "Replace it", value: "go", style: "primary" },
+      ],
+      cancel: "keep",
+    }).then((v) => v === "go"),
+  /** Settings › Models and servers › a server's menu › Remove this server. */
+  removeServer: (name: string, inUse: boolean) =>
+    confirmDialog({
+      title: `Remove ${name}?`,
+      body: `${inUse ? "It holds the model in use. " : ""}Its sign-in ends on the console too, and its key is deleted from this computer.`,
+      buttons: [
+        { label: "Keep it", value: "keep" },
+        { label: "Remove it", value: "go", style: "danger" },
+      ],
+      cancel: "keep",
+    }).then((v) => v === "go"),
+  /** The sessions view's Delete on a conversation not open. */
+  deleteSession: (title: string) =>
+    confirmDialog({
+      title: `Delete “${title}”?`,
+      body: "It cannot be opened again.",
+      buttons: [
+        { label: "Keep it", value: "keep" },
+        { label: "Delete it", value: "go", style: "danger" },
+      ],
+      cancel: "keep",
+    }).then((v) => v === "go"),
+  /** Opening a conversation another Kyro Desktop window has open. */
+  openCopy: (title: string) =>
+    confirmDialog({
+      title: "This session is open in another window",
+      body: `Go on in a copy? “${title}” stays as it is in the other window.`,
+      buttons: [
+        { label: "Cancel", value: "keep" },
+        { label: "Open a copy", value: "go", style: "primary" },
+      ],
+      cancel: "keep",
+    }).then((v) => v === "go"),
+  /** /worktree new: the session saves and closes, a new one goes on in the worktree. */
+  newWorktree: (branch: string, uncommitted: number) =>
+    confirmDialog({
+      title: "Go on in a new worktree?",
+      body: `This session saves and closes; a new one goes on in ${branch}, from a copy of the conversation.${uncommitted ? ` ${uncommitted} ${uncommitted === 1 ? "file" : "files"} not committed here will not be in it.` : ""}`,
+      buttons: [
+        { label: "Stay here", value: "keep" },
+        { label: "Start it", value: "go", style: "primary" },
+      ],
+      cancel: "keep",
+    }).then((v) => v === "go"),
+};
