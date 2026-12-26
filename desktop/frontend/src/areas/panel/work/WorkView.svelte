@@ -73,16 +73,27 @@
   }
   const inspected = $derived(agent ? (jobsOf(agent).find((j) => jobState(j) === "running") ?? jobsOf(agent)[0]) : undefined);
 
-  const summary = $derived(
-    [
-      work.running + (benchRuns ? 1 : 0) ? `${work.running + (benchRuns ? 1 : 0)} running` : "",
-      work.finished ? `${work.finished} finished` : "",
-      work.stopped ? `${work.stopped} stopped` : "",
-      work.failed ? `${work.failed} failed` : "",
-    ]
+  // How the work stands, every listed item counted: the task list (running
+  // while it has items to do, finished once all are) and the bench too.
+  const summary = $derived.by(() => {
+    let running = work.running,
+      finished = work.finished,
+      stopped = work.stopped,
+      failed = work.failed;
+    if (work.todos.length) {
+      if (work.todos.every((t) => t.status === "completed" || t.status === "cancelled")) finished++;
+      else running++;
+    }
+    if (bench) {
+      if (benchRuns) running++;
+      else if (bench.stopped) stopped++;
+      else if (/^failed/i.test(bench.outcome ?? "")) failed++;
+      else finished++;
+    }
+    return [running ? `${running} running` : "", finished ? `${finished} finished` : "", stopped ? `${stopped} stopped` : "", failed ? `${failed} failed` : ""]
       .filter(Boolean)
-      .join(" · "),
-  );
+      .join(" · ");
+  });
   const anyBackground = $derived(work.jobs.some((j) => jobState(j) === "running") || work.agents.some((a) => a.state === "running" && a.background));
 
   let stopArmed = $state(false);
@@ -179,7 +190,7 @@
     <!-- The rail's pixel wordmark at 60 wide; its working light runs while anything works. -->
     <span class="mark"><Wordmark height={12} word={false} working={working || work.running > 0 || benchRuns} /></span>
     <h1 class="title">Work</h1>
-    <span class="summary">{summary || "nothing yet"}</span>
+    <span class="summary">{rows.length ? summary : "nothing yet"}</span>
     <span class="grow"></span>
     {#if anyBackground}
       {#if stopAllArmed}
