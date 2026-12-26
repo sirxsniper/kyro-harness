@@ -500,18 +500,30 @@
   }
 
   // a mode sent and not shown yet: Shift Tab pressed again goes on from it
-  // (twice quickly is Bypass from Ask, not Auto twice)
+  // (twice quickly is Bypass from Ask, not Auto twice). It is kept until the
+  // session's state shows it, not only until the command's answer: the
+  // state comes after the answer, and a second press in between went on
+  // from the mode before (Auto twice, as a loaded run of the E2E did).
   let modeAsked: Mode | undefined;
+  let modeAskedAt = 0;
+  $effect(() => {
+    if (modeAsked !== undefined && mode === modeAsked) modeAsked = undefined;
+  });
   async function cycleMode() {
     const ctl = control("mode");
     const order = (ctl?.options?.map((o) => o.value) ?? ["ask", "auto", "bypass"]) as Mode[];
-    const next = order[(order.indexOf(modeAsked ?? mode) + 1) % order.length];
+    // one the state never showed is let go after 3 s
+    const from = modeAsked !== undefined && Date.now() - modeAskedAt < 3000 ? modeAsked : mode;
+    const next = order[(order.indexOf(from) + 1) % order.length];
     modeAsked = next;
+    modeAskedAt = Date.now();
+    let accepted = false;
     try {
       const ack = await session.send({ type: "set_control", name: "mode", value: next });
       if (ack.status === "refused") note(ack.message || "The mode did not change.");
+      else accepted = true;
     } finally {
-      if (modeAsked === next) modeAsked = undefined;
+      if (modeAsked === next && (!accepted || mode === next)) modeAsked = undefined;
     }
   }
 

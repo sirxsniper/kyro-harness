@@ -177,14 +177,19 @@ test("changes: every scope, letters and counts, word highlights, previous and ne
   await expect.poll(() => readFileSync(join(project, "notes.md"), "utf8")).toBe(notes0);
   expect(existsSync(join(project, "old.txt"))).toBe(true);
   expect(readFileSync(join(project, "app.js"), "utf8")).toContain("hello there"); // the first turn stays
-  // the turn now undone: the head offers Redo this turn in Undo's place
+  // The turn shown is undone now: the head says so, its button puts it back,
+  // and no second "Undo this turn" is offered (it would take back the first turn's app.js).
   await expect(view.locator(".turnline")).toContainText("undone");
   await expect(view.getByRole("button", { name: "Redo this turn" })).toBeEnabled();
   await expect(view.getByRole("button", { name: "Undo this turn" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Redo", exact: true })).toBeVisible();
   await shot(app, "work-changes-06-undone");
-  await page.getByRole("button", { name: "Redo" }).last().click();
+  await view.getByRole("button", { name: "Redo this turn" }).click();
+  await app.waitForText("Put back the turn's files");
   await expect.poll(() => readFileSync(join(project, "notes.md"), "utf8")).toContain("longer now");
   expect(existsSync(join(project, "old.txt"))).toBe(false);
+  expect(readFileSync(join(project, "app.js"), "utf8")).toContain("hello there");
+  await expect(view.getByRole("button", { name: "Undo this turn" })).toBeEnabled();
 
   // Read again (R) shows the turn's files again; Esc goes back.
   await page.keyboard.press("r");

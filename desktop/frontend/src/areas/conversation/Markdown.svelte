@@ -3,6 +3,7 @@
   // Links open in the browser through the backend; a code block's Copy
   // copies that block.
   import { getApp } from "../shell/app.svelte";
+  import { wordsFlow, wordsRest } from "../../lib/ui/flowing";
   import { StreamMd } from "./markdown";
 
   let { text, done = true, class: cls = "" }: { text: string; done?: boolean; class?: string } = $props();
@@ -10,9 +11,25 @@
 
   function draw(el: HTMLElement) {
     const md = new StreamMd(el);
+    // A reply's words streaming in: the looping decorations rest meanwhile
+    // (lib/ui/flowing.ts), and move again once it is done.
+    let seen = -1;
+    let flowing = false;
     $effect(() => {
-      md.update(text ?? "", done);
+      const t = text ?? "";
+      md.update(t, done);
+      if (!done && seen >= 0 && t.length > seen) {
+        wordsFlow();
+        flowing = true;
+      } else if (done && flowing) {
+        wordsRest();
+        flowing = false;
+      }
+      seen = t.length;
     });
+    return () => {
+      if (flowing) wordsRest();
+    };
   }
 
   function click(e: MouseEvent) {

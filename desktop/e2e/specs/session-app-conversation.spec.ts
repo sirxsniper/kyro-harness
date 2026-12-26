@@ -10,6 +10,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect } from "../lib/fixtures.ts";
+import type { Script } from "../lib/fake.ts";
 import { catchCalls, countIn, files, idle, prefsFile, readJSON, script, shot, waitCaught, waitPrefs } from "./session-lib.ts";
 
 const dark = { theme: "dark", motion: "full", thinking: "collapsed" };
@@ -120,6 +121,77 @@ test("a reply whose words are all in its thinking: the turn ends saying so, its 
   expect(await countIn(app, "Let me weigh the two options")).toBe(0);
 });
 
+test("a reply Kyro asked for again (its Checked block last) folds the first to one line: the summary shows once, the draft opens on a click", async ({ launch }) => {
+  // As Kryo did live: the change proven, then a reply that goes on after its
+  // "Checked:" block, which Kyro asks for again; the reply comes back whole.
+  const draftScript: Script = {
+    models: script.models,
+    turns: [
+      { name: "make", match: { user: "(?i)^make app\\.js" }, reply: [{ text: "Making it." }, { tool: "write_file", args: { file_path: "app.js", content: "console.log(1);\nconsole.log(2);\nconsole.log(3);\n" } }] },
+      { name: "prove", match: { tool: "write_file" }, reply: [{ tool: "verify", args: { checks: ["node app.js"] } }] },
+      { name: "draft", match: { tool: "verify" }, reply: [{ text: "Checked:\n- node app.js printed 1, 2 and 3\n\nRun it with node app.js; these are the draft's words." }] },
+      { name: "again", match: { user: "(?s)^\\[Kyro\\] Your reply goes on after its" }, reply: [{ text: "Made app.js: run it with node app.js.\n\nChecked:\n- node app.js printed 1, 2 and 3" }] },
+    ],
+    default: { reply: [{ text: "Fake reply to: {{user}}" }] },
+  };
+  const app = await launch({ script: draftScript, files, git: true, prefs: dark, settings: { mode: "auto" } });
+  const page = app.page;
+  const id = (await app.sessions())[0].id;
+  const log = page.getByRole("log", { name: "Conversation" });
+  await app.sendMessage("make app.js that prints 1, 2 and 3, and prove it");
+  await app.waitForText("Made app.js: run it with node app.js.");
+  await idle(app, id);
+  expect((await app.fake!.chats()).some((r) => /goes on after its "Checked:"/.test(r.user ?? ""))).toBe(true);
+  // The draft is marked, and folded: its words are not on screen, the summary once.
+  const replies = (await app.transcript(id)).items.filter((i) => i.kind === "assistant_message" && /node app\.js/.test(String(i.fields.text ?? "")));
+  expect(replies.map((r) => !!r.fields.draft)).toEqual([true, false]);
+  const fold = log.getByRole("button", { name: /first draft of the reply below/i });
+  await expect(fold).toBeVisible();
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(log).not.toContainText("these are the draft's words");
+  expect(await countIn(app, "printed 1, 2 and 3")).toBe(1);
+  await shot(app, "conversation-draft-folded");
+  // A click shows it, and folds it again.
+  await fold.click();
+  await expect(log.getByText("these are the draft's words", { exact: false })).toBeVisible();
+  await log.getByRole("button", { name: "First draft" }).click();
+  await expect(log).not.toContainText("these are the draft's words");
+});
+
+test("a Checks row whose failure is long keeps its own summary whole; the failure is what is cut", async ({ launch }) => {
+  // As Kryo's live run showed: "Checks  the pr… · These checks only look at files …".
+  const checkScript: Script = {
+    models: script.models,
+    turns: [
+      { name: "make", match: { user: "(?i)^make app\\.js" }, reply: [{ tool: "write_file", args: { file_path: "app.js", content: "console.log(1);\nconsole.log(2);\nconsole.log(3);\n" } }] },
+      { name: "look", match: { tool: "write_file" }, reply: [{ tool: "verify", args: { checks: ["grep -q console app.js"] } }] },
+      { name: "told", match: { tool: "verify" }, reply: [{ text: "Not verified: the checks were refused." }] },
+      { name: "asked", match: { user: "(?s)^\\[Kyro\\]" }, reply: [{ text: "Not verified: the checks were refused." }] },
+    ],
+    default: { reply: [{ text: "Fake reply to: {{user}}" }] },
+  };
+  const app = await launch({ script: checkScript, files, git: true, prefs: dark, settings: { mode: "auto" } });
+  const page = app.page;
+  const id = (await app.sessions())[0].id;
+  const log = page.getByRole("log", { name: "Conversation" });
+  await app.sendMessage("make app.js and check it");
+  await app.waitForText("Not verified: the checks were refused.");
+  await idle(app, id);
+  const row = log.locator(".tool").filter({ has: page.locator(".label", { hasText: /^Checks$/ }) }).last();
+  await expect(row.locator(".disp")).toContainText("only look at files");
+  const cut = await row.locator(".head").evaluate((h) => {
+    const over = (sel: string) => {
+      const el = h.querySelector(sel) as HTMLElement | null;
+      return el ? el.scrollWidth > el.clientWidth + 1 : null;
+    };
+    return { sum: over(".sum"), disp: over(".disp"), text: (h.querySelector(".sum") as HTMLElement | null)?.innerText };
+  });
+  expect(cut.sum, `the summary "${cut.text}" is cut`).toBe(false);
+  expect(cut.disp, "the long failure is the part cut").toBe(true);
+  await row.scrollIntoViewIfNeeded();
+  await shot(app, "conversation-checks-row-long-failure");
+});
+
 test("tool rows: write, edit, reads folded, a command's output, a failure and the task list, each really done", async ({ launch }) => {
   const app = await launch({ script, files, git: true, prefs: dark, settings: { mode: "auto" } });
   const page = app.page;
@@ -214,6 +286,19 @@ test("the turn's footer: changed files open the Changes view, the figures; a tur
   await expect(end).toContainText(/1 tool call · /);
   await expect(end).toContainText("Not checked · Kyro has no checks it can run here");
   await shot(app, "conversation-turn-footer");
+  // A proof that names much (a turn's pictures, each with its clicks, as
+  // Kryo's did) wraps under itself: its icon stays whole on the first line
+  // (it shrank to a dot, beside a word centred on three lines).
+  const proof = await end.locator(".row.proof").first().evaluate((row) => {
+    const text = row.querySelector("span:last-child") as HTMLElement;
+    text.textContent = ("#1 / 1280×800, full page, after click on button \"Click me\", click on button \"Click me\" · ").repeat(4);
+    const r = row.getBoundingClientRect();
+    const icon = row.querySelector("svg")!.getBoundingClientRect();
+    return { rowH: r.height, iconW: icon.width, iconTop: icon.top - r.top };
+  });
+  expect(proof.rowH).toBeGreaterThan(40);
+  expect(proof.iconW).toBe(16);
+  expect(proof.iconTop).toBeLessThanOrEqual(4);
   await end.getByRole("button", { name: /hello\.txt/ }).click();
   await expect(page.getByRole("tab", { name: "This turn" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByText("Hello from the fake model.").first()).toBeVisible();

@@ -392,7 +392,15 @@ export async function finishTurn(
       // Kyro may go on by itself (checks to prove, a goal, a job's result): done once it stays idle.
       await sleep(3000);
       const again = await app.transcript(id);
-      if (again.items.filter((it) => it.kind === "turn_end").length === ended && /^(ready|idle)$/.test(String(again.state.status?.state))) return asked;
+      if (again.items.filter((it) => it.kind === "turn_end").length === ended && /^(ready|idle)$/.test(String(again.state.status?.state))) {
+        // Whatever the model wrote, no reply of the session shows a raw thought, a tool call or a template's tokens.
+        for (const it of again.items) {
+          if (it.kind !== "assistant_message") continue;
+          const text = typeof it.fields.text === "string" ? it.fields.text : String(it.fields.text?.preview ?? "");
+          expect(text, `a reply with raw markup: ${JSON.stringify(text.slice(0, 300))}`).not.toMatch(leaks);
+        }
+        return asked;
+      }
       continue;
     }
     const c = await openCard(page);
@@ -432,8 +440,8 @@ export function log(page: Page): Locator {
   return page.getByRole("log", { name: "Conversation" });
 }
 
-/** Markup a reply must never show: a raw thought, a tool call written as text, a chat template's tokens. */
-export const leaks = /<\/?think>|<\/?tool_call>|<\|[a-z_]+\|>|\[TOOL_CALLS\]|<\|im_(start|end)\|>|<function=|"name"\s*:\s*"(write_file|run_shell_command|edit|read_file)"/;
+/** Markup a reply must never show: a raw thought, a tool call written as text (DeepSeek's DSML too), a chat template's tokens (DeepSeek's <｜…｜> too). */
+export const leaks = /<\/?think>|<\/?tool_call>|<\|[a-z_]+\|>|\[TOOL_CALLS\]|\[\/?THINK\]|\[\/?INST\]|<\|im_(start|end)\|>|<\/?[｜|]DSML[｜|]|<｜[^｜\n]{1,40}｜>|<function=|"name"\s*:\s*"(write_file|run_shell_command|edit|read_file)"/;
 
 /** A PNG of a white square with a red disc in it (size x size). */
 export function redDiscPNG(size = 96): Buffer {

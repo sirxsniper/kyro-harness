@@ -14,6 +14,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { test, expect } from "../../lib/fixtures.ts";
+import { FakeModel } from "../../lib/fake.ts";
 import { removeDir, scratch, until } from "../../lib/env.ts";
 import { openSettings, row } from "../settings-lib.ts";
 
@@ -64,6 +65,71 @@ test("the portable app runs a session on the core it carries", async ({ launch }
   await app.waitForText("Reply from a packaged app to: package check");
   const cores = readdirSync(join(app.home.dir, "bin")).filter((f) => /^core-.*\.exe$/.test(f));
   expect(cores).toHaveLength(1);
+});
+
+// The last release's installer (KD_PREVIOUS_SETUP, e.g. desktop-v0.1.0's
+// KyroDesktop-Setup-x64.exe) is installed with a desktop shortcut, then this
+// one silently over it, as the updater runs it: the shortcut stays and points
+// at the app, the uninstall entry says the new version, the app runs it.
+test("an update over the last release keeps the desktop shortcut and runs the new version", async ({ launch }) => {
+  test.setTimeout(240_000);
+  const setup = find(/^KyroDesktop-Setup-.*\.exe$/i);
+  const previous = process.env.KD_PREVIOUS_SETUP ?? "";
+  test.skip(!setup || !previous || !existsSync(previous), "needs the installer in KD_PACKAGE_DIR and the last release's in KD_PREVIOUS_SETUP");
+  const root = scratch("update-");
+  const env = { ...process.env, KD_SETUP_TEST_ROOT: root };
+  const dir = join(root, "Programs", "Kyro Desktop");
+  const exe = join(dir, "kyro-desktop.exe");
+  const lnk = join(root, "Desktop", "Kyro Desktop.lnk");
+  const key = `HKCU\\Software\\KyroDesktopTest\\${root.split(/[\\/]/).pop()}\\Uninstall\\KyroDesktop`;
+  const registered = () => /DisplayVersion\s+REG_SZ\s+(\S+)/.exec(spawnSync("reg", ["query", key, "/v", "DisplayVersion"], { encoding: "utf8", windowsHide: true }).stdout ?? "")?.[1] ?? "";
+  const target = (link: string) =>
+    spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(New-Object -ComObject WScript.Shell).CreateShortcut('${link}').TargetPath`], { encoding: "utf8", windowsHide: true }).stdout.trim();
+  const shown = async (app: Awaited<ReturnType<typeof launch>>) => {
+    const sec = await openSettings(app, "updates", "Updates and about");
+    return /Kyro Desktop (\d+\.\d+\.\d+\S*)/.exec((await sec.textContent()) ?? "")?.[1] ?? "";
+  };
+  const fake = await FakeModel.start(script);
+  try {
+    // The last release, with a desktop shortcut, used once.
+    let r = spawnSync(previous, ["/S", "/desktop"], { env, timeout: 120_000, windowsHide: true });
+    expect(r.status, String(r.stderr)).toBe(0);
+    expect(existsSync(lnk), "the last release's desktop shortcut").toBe(true);
+    const old = registered();
+    expect(old).toMatch(/^\d+\.\d+\.\d+/);
+    const first = await launch({ exe, fake, script });
+    await first.sendMessage("package before the update");
+    await first.waitForText("Reply from a packaged app to: package before the update");
+    expect(await shown(first)).toBe(old);
+    await first.quit({ keep: true });
+
+    // This release over it, silently (no /desktop), as the updater runs it.
+    r = spawnSync(join(pkg, setup!), ["/S"], { env, timeout: 120_000, windowsHide: true });
+    expect(r.status, String(r.stderr)).toBe(0);
+    const now = registered();
+    expect(now).not.toBe(old);
+    expect(existsSync(lnk), "the desktop shortcut kept").toBe(true);
+    expect(target(lnk).toLowerCase()).toBe(exe.toLowerCase());
+    expect(existsSync(join(root, "StartMenu", "Kyro Desktop.lnk"))).toBe(true);
+
+    // The updated app starts in the same home and runs the new version.
+    const again = await launch({ exe, fake, home: first.home });
+    await again.sendMessage("package after the update");
+    await again.waitForText("Reply from a packaged app to: package after the update");
+    expect(await shown(again)).toBe(now);
+    await again.quit({ keep: true });
+
+    // The uninstaller removes the updated install, its desktop shortcut too.
+    const u = spawnSync(join(dir, "Uninstall Kyro Desktop.exe"), ["/uninstall", "/S"], { env, timeout: 60_000, windowsHide: true });
+    expect(u.status).toBe(0);
+    await until("the install folder gone", () => !existsSync(dir), 30_000, 250);
+    expect(existsSync(lnk)).toBe(false);
+    expect(existsSync(join(root, "StartMenu", "Kyro Desktop.lnk"))).toBe(false);
+    expect(spawnSync("reg", ["query", key], { encoding: "utf8", windowsHide: true }).status).not.toBe(0);
+  } finally {
+    await fake.stop();
+    await removeDir(root);
+  }
 });
 
 test("the installer installs, the installed app runs, the uninstaller removes it", async ({ launch }) => {

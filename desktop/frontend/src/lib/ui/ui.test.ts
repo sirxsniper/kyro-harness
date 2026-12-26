@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { contextColor, contextFigures, contextSize, tokens, windowSize } from "./context";
+import { wordsFlow, wordsRest } from "./flowing";
 import { duration, resetsAt } from "./format";
 import { toolLook } from "./icons";
 import { pixels } from "./wordmark";
@@ -90,5 +91,28 @@ describe("a theme of your own", () => {
     expect(css).not.toContain("red");
     expect(ownID("own:dusk")).toBe("dusk");
     expect(ownID("mono")).toBe("");
+  });
+});
+
+describe("flowing words", () => {
+  it("rests the loops while a reply's words grow and lets them move 400 ms after the last", () => {
+    vi.useFakeTimers();
+    try {
+      const root = { dataset: {} as Record<string, string | undefined> };
+      wordsFlow(root);
+      expect(root.dataset.flowing).toBe("");
+      vi.advanceTimersByTime(300);
+      wordsFlow(root); // more words: the rest starts again
+      vi.advanceTimersByTime(300);
+      expect(root.dataset.flowing).toBe("");
+      vi.advanceTimersByTime(150);
+      expect(root.dataset.flowing).toBeUndefined();
+      wordsFlow(root);
+      wordsRest(); // the reply is done: at once
+      expect(root.dataset.flowing).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

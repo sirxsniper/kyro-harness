@@ -352,7 +352,12 @@ payload in a test root (registry under `HKCU\Software\KyroDesktopTest`,
 removed after); the E2E specs in `specs/packages` (with
 `-PackageDir desktop\bin\packages`) run the real installer silently with
 `KD_SETUP_TEST_ROOT`, start the installed app and the portable app on the
-fake server, and uninstall. Nothing is ever installed for real by a test.
+fake server, and uninstall. With `-PreviousSetup` (the last release's
+installer, `KD_PREVIOUS_SETUP`) the spec also installs that release with a
+desktop shortcut, runs it, installs this one over it silently as the
+updater does, and checks that the shortcut stays and points at the app, the
+uninstall entry and the window say the new version, and the uninstaller
+removes it all. Nothing is ever installed for real by a test.
 
 ## Known issues the tests found
 
@@ -407,17 +412,20 @@ the server through a recording pass-through proxy (`live-lib.ts`) on a free
 port: what the app asked (model, effort, sampling fields, tools, pictures)
 and what came back (sizes, finish, usage, tok/s) are checked and recorded;
 no header is kept, so never a key. Every request is checked to name
-`-Model`. Assertions check behaviour (a file written and run, a card
-answered from the window, a stream stopped, what reached the model), never
-a model's exact words; timeouts are generous (a tool task may take
-minutes).
+`-Model`, and every turn's replies to show no raw thought, tool call or
+template tokens (`<think>`, `[THINK]`, `[TOOL_CALLS]`, `<|im_start|>`, DeepSeek's `<｜…｜>` and DSML …).
+Assertions check behaviour (a file written and run, a card answered from
+the window, a stream stopped, what reached the model), never a model's
+exact words, nor the order of its steps (a tool row is found by its item,
+not by the file it names: a model may look for hello.py before writing
+it); timeouts are generous (a tool task may take minutes).
 
 | Id | Scenario |
 |---|---|
 | L1 | First run: the welcome's "Any server by address", the project picked and trusted, the live address, the key as `$KC_LIVE_KEY` (the key field takes `$NAME`: the server is saved with `key_env`), the server named, the loaded model taken and listed as loaded and current; the key is nowhere in the home; a first reply (or, from a model that wrote its words only in its thinking, the notice that says so with the thought folded) |
 | L2 | A Markdown reply with a code block: headings, a list, highlighted code, no `<think>`, tool-call or template markup in it; thinking folded (a thought of 10 s or more as "Thought for …", a shorter one opened with Ctrl T); a turn that only talked has no footer, its speed is the status bar's "last reply" and the Session tab's; the status bar's tokens; no sampling field the user did not set |
 | L3 | Ask mode: "create hello.py … then run it": a permission card for the write and one for the command (the shell's, or Kyro's checks', "Kyro wants to run these checks", which its tools steer a model to), answered from the window; the write's row with its diff, the command's output "5" (or the check that passed comparing it), the footer's files and figures; the Changes view lists hello.py |
-| L4 | An edit to hello.py shown as a diff (card and row); Undo this turn in the Changes view; the file as it was |
+| L4 | An edit to hello.py shown as a diff (card and row); Undo this turn in the Changes view; the file as it was, and the view offering Redo this turn (never a second undo, which would take back an earlier turn) |
 | L5 | A long story stopped mid-stream: idle at once, "Stopped", the server's request ended, the box usable; then a message sent "After this turn" (the split Send) while a turn works: queued, sent when the turn ends, answered |
 | L6 | Plan first in Options: the next message plans; the plan approval card; Build it now; the work done |
 | L7 | Bypass chosen in Options (never a start mode), a fresh folder: a small page made and checked; no card asked (a guard asked would be declined, never allowed); the proof and picture rows shown |

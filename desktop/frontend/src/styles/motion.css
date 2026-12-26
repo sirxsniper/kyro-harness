@@ -29,7 +29,8 @@
 /* The looping moves are drawn at 30 frames a second (steps), each eased
    curve as six straight pieces: a move that changes at every frame of a
    240 Hz screen made the compositor draw 240 times a second while Kyro
-   works; a step that has not changed draws nothing. */
+   works; a step that has not changed presents nothing (the compositor
+   still wakes at the screen's rate while one runs: :root[data-flowing]). */
 @keyframes kd-shimmer {
   0% { transform: translateX(-120%); }
   16.667% { transform: translateX(-95.3%); }
@@ -161,6 +162,14 @@
 :root[data-motion="off"] {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .kd-edge, .kd-edge-work, .kd-shimmer, .kd-pulse, .kd-flash-px, .kd-sweep, .kd-flash-band { opacity: 0 !important; }
+}
+
+/* A reply's words streaming in (lib/ui/flowing.ts): the looping
+   decorations rest, as the words show that Kyro works. Steps did not stop
+   the compositor drawing at the screen's rate while one ran (240 times a
+   second on a 240 Hz screen, a presented frame for every step of each). */
+:root[data-flowing] :is(.kd-spin, .kdp-spin, .kd-shimmer, .kd-band, .kd-edge-work, .kd-flow, .kd-sweep, .kd-bar) {
+  animation-play-state: paused !important;
 }
 
 /* A hidden or minimised window: everything waits. */

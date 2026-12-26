@@ -27,6 +27,7 @@ import (
 // rcItems is what the items being written are.
 type rcItems struct {
 	text, reason string    // the main agent's reply and reasoning being streamed (item ids)
+	replies      [2]string // the turn's last two replies done (item ids, the newest last), for EvDraft
 	reasonAt     time.Time // when that reasoning began
 	calls        map[string]string
 	progress     map[string][]string
@@ -59,6 +60,7 @@ func (m *model) rcTurnBegin(n int) {
 	it := &m.rc.items
 	it.turn = n
 	it.thinkMs = 0
+	it.replies = [2]string{}
 	it.inAt, it.outAt = m.a.TokensInOut()
 	m.regSync(true) // kyro ps: working
 }
@@ -164,6 +166,14 @@ func (m *model) rcEvent(e agent.Event) {
 			return
 		}
 		m.rcReplyDone(e.Refusal)
+	case agent.EvDraft:
+		// The reply before the last was a draft Kyro asked for again: a
+		// page folds it under the reply that says it all again.
+		if e.Sub != "" || it.replies[0] == "" || !mr.Has(it.replies[0]) {
+			return
+		}
+		mr.Update(it.replies[0], remote.Fields{"draft": true})
+		it.replies[0] = ""
 	case agent.EvToolArgs:
 		m.rcCloseReasoning()
 		id := m.callItem(e)
@@ -325,6 +335,7 @@ func (m *model) rcReplyDone(refusal string) {
 			mr.Update(it.text, remote.Fields{"text": nil, "refusal": refusal, "done": true})
 		} else {
 			mr.Update(it.text, remote.Fields{"done": true})
+			it.replies = [2]string{it.replies[1], it.text}
 		}
 		it.text = ""
 	} else if refusal != "" {

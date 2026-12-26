@@ -74,6 +74,7 @@
     if (it.kind === "assistant_message") {
       const f = (it as Item<"assistant_message">).fields;
       if (f.refusal) return true;
+      if (f.draft && f.done) return true; // the draft's line, folded or open
       const p = splitThink(f.text ?? "");
       if (p.reply.trim() || (p.think === undefined && !f.done)) return true;
       return p.think !== undefined && thoughtShows(mode, p.think, p.closed, inlineTook(session.id + ":" + it.id, p.closed), opened[it.id], wordless);
@@ -91,6 +92,10 @@
       return l;
     });
   });
+
+  // A draft (Kyro asked for the reply again, and the reply after it says
+  // it all again) folds to one line, open on a click.
+  let draftsOpen = $state<Record<string, boolean>>({});
 </script>
 
 <div class="reply">
@@ -132,8 +137,17 @@
 {#snippet words(it: Item<"assistant_message">)}
   {#if it.fields.refusal}
     <div class="refusal"><Icon name="info" size={16} />{declined(it.fields.refusal)}</div>
+  {:else if it.fields.draft && it.fields.done && !draftsOpen[it.id]}
+    <button type="button" class="draft" aria-expanded="false" onclick={() => (draftsOpen[it.id] = true)}>
+      <Icon name="file" size={14} /><span>A first draft of the reply below: Kyro asked for it again</span><Icon name="chevron-right" size={14} />
+    </button>
   {:else}
     {const parts = $derived(splitThink(it.fields.text ?? ""))}
+    {#if it.fields.draft && it.fields.done}
+      <button type="button" class="draft" aria-expanded="true" onclick={() => (draftsOpen[it.id] = false)}>
+        <Icon name="file" size={14} /><span>First draft</span><Icon name="chevron-down" size={14} />
+      </button>
+    {/if}
     {#if parts.think !== undefined}
       <Thinking text={parts.think} done={parts.closed} tookMs={inlineTook(session.id + ":" + it.id, parts.closed)} last={it.id === newest} bind:userOpen={opened[it.id]} shown={wordless} />
     {/if}
@@ -207,6 +221,24 @@
   }
   .entry {
     position: relative;
+  }
+  .draft {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 28px;
+    padding: 0 10px 0 8px;
+    margin-left: -8px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-3);
+    font: 500 13px var(--font);
+  }
+  .draft:hover {
+    background: var(--surface-1);
+    color: var(--text-2);
   }
   /* over the empty end of the reply's last line: no room taken */
   .acts {

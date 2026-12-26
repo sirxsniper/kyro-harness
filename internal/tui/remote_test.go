@@ -369,6 +369,40 @@ func TestStoppingLineGoesWhenTheTurnEnds(t *testing.T) {
 	}
 }
 
+// A reply Kyro asked for again (its "Checked:" block last) comes back whole:
+// the one before it is marked a draft, so a page folds it instead of
+// showing the summary twice; a reply of the turn before is never marked.
+func TestTheReplyAskedForAgainMakesTheFirstADraft(t *testing.T) {
+	m, _ := rcModel(t, nil)
+	replies := func() (out []remote.Item) {
+		for _, it := range m.mirror().Items() {
+			if it.Kind == "assistant_message" {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+	m.startTurn("What is 2 + 2?")
+	m.Update(evMsg(agent.Event{Kind: agent.EvText, Text: "4"}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvReplyDone}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvTurnEnd}))
+	m.startTurn("Add multiply to calc.py")
+	m.Update(evMsg(agent.Event{Kind: agent.EvDraft})) // nothing of this turn to mark yet
+	m.Update(evMsg(agent.Event{Kind: agent.EvText, Text: "Added multiply.\n\nChecked: python test_calc.py passed.\n\nThe changes are uncommitted."}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvReplyDone}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvText, Text: "Added multiply. The changes are uncommitted.\n\nChecked: python test_calc.py passed."}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvReplyDone}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvDraft}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvTurnEnd}))
+	r := replies()
+	if len(r) != 3 {
+		t.Fatalf("replies: %v", r)
+	}
+	if r[0].Fields["draft"] != nil || r[2].Fields["draft"] != nil || r[1].Fields["draft"] != true {
+		t.Fatalf("only the first reply of the second turn is a draft: %v / %v / %v", r[0].Fields, r[1].Fields, r[2].Fields)
+	}
+}
+
 // A page's messages Kyro has not read yet (told for its next step, kept for
 // after this turn) show in the conversation while they wait; taken back,
 // they go from it, while one Kyro already read stays: a page never shows as

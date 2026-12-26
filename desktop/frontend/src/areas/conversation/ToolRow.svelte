@@ -199,7 +199,7 @@
         {/if}
       {/if}
       {#if exit !== undefined}<span class="res">·</span><span class={exit === 0 ? "add" : "del"}>exit {exit}</span>{/if}
-      {#if display && flow === undefined}<span class="res disp">· {display}</span>{/if}
+      {#if display && flow === undefined}<span class="res disp" title={display.length > 60 ? display : undefined}>· {display}</span>{/if}
       {#if f.status === "denied"}<span class="res">· not allowed</span>{/if}
       {#if f.status === "stopped"}<span class="warnw">· stopped</span>{/if}
       {#if f.auto}<span class="by">by Kyro</span>{/if}
@@ -328,8 +328,10 @@
     white-space: nowrap;
     flex: none;
   }
+  /* What the call came to takes the room the call's own words leave: a long
+     one (a check's failure) is cut first, never the summary to "the pr…". */
   .head > .res.disp {
-    flex: 0 1 auto;
+    flex: 0 1000 auto;
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;

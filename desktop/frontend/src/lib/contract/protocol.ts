@@ -156,7 +156,7 @@ export interface ItemFields {
     attachments?: BlobRef[];
     pastes?: BlobRef[];
   };
-  assistant_message: Base & { text?: string; done: boolean; refusal?: string };
+  assistant_message: Base & { text?: string; done: boolean; refusal?: string; /** A first draft: Kyro asked for the reply again, and the next reply says it all again (folded). */ draft?: boolean };
   reasoning: Base & { text: string; done: boolean; took_ms?: number };
   tool_call: Base & ToolCallFields;
   notice: Base & {

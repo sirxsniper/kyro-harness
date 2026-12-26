@@ -24,6 +24,8 @@
   pwsh desktop\scripts\e2e.ps1 -Project mock
 .EXAMPLE
   pwsh desktop\scripts\e2e.ps1 -SkipBuild -PackageDir desktop\bin\packages -Grep "portable|installer"
+.EXAMPLE
+  pwsh desktop\scripts\e2e.ps1 -SkipBuild -PackageDir desktop\bin\packages -PreviousSetup <last release>\KyroDesktop-Setup-x64.exe -Grep packages
 #>
 param(
   [string]$Project = "app",
@@ -32,7 +34,9 @@ param(
   [switch]$SkipBuild,
   [switch]$Keep,
   [string]$AppDir = "",
-  [string]$PackageDir = ""
+  [string]$PackageDir = "",
+  # The last release's installer: the packages spec updates it to -PackageDir's.
+  [string]$PreviousSetup = ""
 )
 $ErrorActionPreference = "Stop"
 $desk = (Resolve-Path "$PSScriptRoot\..").Path
@@ -68,6 +72,7 @@ try {
   $env:KD_RUN_DIR = $run
   $env:KD_GO = $Go
   if ($PackageDir) { $env:KD_PACKAGE_DIR = (Resolve-Path $PackageDir).Path }
+  if ($PreviousSetup) { $env:KD_PREVIOUS_SETUP = (Resolve-Path $PreviousSetup).Path }
   Push-Location (Join-Path $desk "e2e")
   try {
     if (-not (Test-Path node_modules)) {
@@ -81,7 +86,7 @@ try {
     $failed = [bool]$LASTEXITCODE
   } finally { Pop-Location }
 } finally {
-  foreach ($v in "KD_APP_DIR", "KD_FAKEMODEL", "KD_RUN_DIR", "KD_GO", "KD_PACKAGE_DIR") { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+  foreach ($v in "KD_APP_DIR", "KD_FAKEMODEL", "KD_RUN_DIR", "KD_GO", "KD_PACKAGE_DIR", "KD_PREVIOUS_SETUP") { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
   if ($failed -or $Keep) {
     Write-Host "kept: $run (results\ has each failed test's screenshot, screen text, events and logs)"
   } else {
