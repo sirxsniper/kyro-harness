@@ -25,7 +25,7 @@ The programs inside a download are signed before they are packed into it, so the
 
 **Kyro Code** (releases tagged `v<version>`): the Windows builds, `kyro-windows-amd64.exe` and `kyro-windows-arm64.exe`. The macOS and Linux builds are not part of this.
 
-Every signed file names its product (**Kyro Desktop** or **Kyro Code**) and carries the same product version as its release tag.
+Every signed file names its product (**Kyro Desktop** or **Kyro Code**) and carries the same product version as its release tag. Kyro Desktop's programs carry both already. Kyro Code's builds carry neither yet, so they will be signed only once they do.
 
 ## How a signed release is made
 
@@ -41,11 +41,11 @@ Until signing starts, releases are built with [`scripts/release.sh`](../scripts/
 
 | Role | Who | What they do |
 | --- | --- | --- |
-| Authors (committers) | [Daniel Cojocaru (@sirxsniper)](https://github.com/sirxsniper) | Write and commit the source code. |
-| Reviewers | [Daniel Cojocaru (@sirxsniper)](https://github.com/sirxsniper) | Review every change from someone outside the team before it is merged. |
+| Authors (committers) | Daniel Cojocaru ([@sirxsniper](https://github.com/sirxsniper) and [@exeo-uk](https://github.com/exeo-uk)) | Write and commit the source code. |
+| Reviewers | Daniel Cojocaru ([@sirxsniper](https://github.com/sirxsniper) and [@exeo-uk](https://github.com/exeo-uk)) | Review every change from someone outside the team before it is merged. |
 | Approvers | [Daniel Cojocaru (@sirxsniper)](https://github.com/sirxsniper) | Approve each signing request by hand. |
 
-Everyone who has committed to the project is listed on its [contributors page](https://github.com/sirxsniper/kyro-harness/graphs/contributors). Everyone in these roles must use multi-factor authentication for GitHub and for SignPath.
+The team is one person with two GitHub accounts: @sirxsniper owns the repository, and most commits are made from @exeo-uk. Everyone who has committed to the project is listed on its [contributors page](https://github.com/sirxsniper/kyro-harness/graphs/contributors). Every account in these roles must use multi-factor authentication for GitHub and for SignPath.
 
 ## What the installers change
 
