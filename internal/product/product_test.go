@@ -41,6 +41,7 @@ func TestSayIsKyroCodesWordsUntouched(t *testing.T) {
 		"The console did not take this device's sign-in. Sign in again with kyro login.",
 		"This conversation's chat is in use by another Kyro Code. Close it there.",
 		"Kyro Code has no model x.",
+		"fake has no model \"m\". Change the server in the terminal (/settings › Servers and keys).",
 		"",
 	}
 	for _, l := range lines {
@@ -56,6 +57,10 @@ func TestSayIsKyroCodesWordsUntouched(t *testing.T) {
 		}
 	}
 	if got := Say(lines[0]); got != "Remote control needs the Kyro account sign-in. Sign in with /connect › Sign in with your Kyro account, then turn it on again." {
+		t.Fatalf("desktop words = %q", got)
+	}
+	// a window has no terminal: the server is changed in Settings
+	if got := Say(lines[4]); got != `fake has no model "m". Change the server in Settings › Models and servers.` {
 		t.Fatalf("desktop words = %q", got)
 	}
 }

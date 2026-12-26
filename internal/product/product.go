@@ -118,6 +118,9 @@ var desktopWords = strings.NewReplacer(
 	"sign in to it with kyro login (or /connect › Sign in with your Kyro account)", "sign in to it with /connect › Sign in with your Kyro account",
 	"Sign in again with kyro login", "Sign in again with /connect › Sign in with your Kyro account",
 	"kyro login", "/connect › Sign in with your Kyro account",
+	// the console page's way to another server, and the terminal's command for it
+	"Change the server in the terminal (/settings › Servers and keys)", "Change the server in Settings › Models and servers",
+	"change the server in /settings → Servers and keys", "change the server in Settings › Models and servers",
 	"another Kyro Code", "another Kyro Desktop session",
 	"Kyro Code", "Kyro Desktop",
 )

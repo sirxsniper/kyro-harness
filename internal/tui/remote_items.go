@@ -686,6 +686,9 @@ func (m *model) rcNotice(text, level string, extra map[string]any) {
 		f["tag"] = tag
 	}
 	for k, v := range extra {
+		if hint, ok := v.(string); ok && k == "hint" {
+			v = product.Say(hint) // what to do, in the window's words too
+		}
 		f[k] = v
 	}
 	if code, _ := extra["code"].(string); code == "no_model" {
