@@ -51,7 +51,9 @@
   const draft = $derived(draftOf(session.id));
   const st = $derived(session.t.state);
   const status = $derived(st.status);
-  const working = $derived(status?.state === "working");
+  // a session that ended works no more, whatever its last status said
+  const ended = $derived(session.info.state === "ended" || !!session.bye);
+  const working = $derived(status?.state === "working" && !ended);
   const prompt = $derived(session.prompt);
   // a card docks in the box's place (the prompts area says so)
   const docked = $derived(!!prompt && host.docked);
@@ -85,7 +87,6 @@
   // box marks them (only while there is one)
   const runs = $derived(draft.mode === "message" && draft.text.includes("@") ? mentionRuns(draft.text) : undefined);
   const chips = $derived(!!runs?.some((r) => r.at));
-  const ended = $derived(session.info.state === "ended" || !!session.bye);
   const hasText = $derived(draft.text.trim() !== "" || draft.tray.length > 0);
 
   // ---- the box's menus (slash, @)
