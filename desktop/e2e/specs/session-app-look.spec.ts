@@ -179,7 +179,8 @@ test("motion Full: things move only while Kyro works, only transform and opacity
   await expect(page.locator("html")).toHaveAttribute("data-motion", /full|reduced/);
   // the opening settles: nothing runs once the window is idle
   await expect.poll(() => running(page), { timeout: 10_000 }).toBe(0);
-  await app.sendMessage("slow reply please");
+  // a turn that waits (words flowing rest the loops: the test above)
+  await app.sendMessage("hang on");
   await expect(box(page).getByRole("button", { name: "Stop" }).first()).toBeVisible();
   await expect.poll(() => running(page)).toBeGreaterThan(0);
   expect(await cheapAnimations(page)).toEqual([]);
@@ -194,12 +195,48 @@ test("motion Full: things move only while Kyro works, only transform and opacity
   await page.keyboard.press("Escape");
 });
 
+/** The endless animations (the working loops) by their state. */
+async function loops(page: Page): Promise<{ running: string[]; paused: string[] }> {
+  return await page.evaluate(() => {
+    const all = document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime === Infinity);
+    const name = (a: Animation) => String((a as CSSAnimation).animationName ?? "animation");
+    return { running: all.filter((a) => a.playState === "running").map(name), paused: all.filter((a) => a.playState === "paused").map(name) };
+  });
+}
+
+test("while a reply's words stream in the working loops rest (the compositor drew at the screen's rate for them), and move again when the words stop", async ({ launch }) => {
+  const app = await launch({ script, files, prefs: { theme: "dark", motion: "full" } });
+  const page = app.page;
+  const id = (await app.sessions())[0].id;
+  const html = page.locator("html");
+  await app.sendMessage("slow reply please");
+  await expect(page.getByRole("log", { name: "Conversation" }).locator(".md").last()).toContainText("Slowly");
+  await expect(html).toHaveAttribute("data-flowing", "");
+  await expect.poll(async () => (await loops(page)).running).toEqual([]);
+  const resting = await loops(page);
+  expect(resting.paused).toEqual(expect.arrayContaining(["kd-spin", "kd-shimmer"]));
+  await shot(app, "motion-words-flowing");
+  await page.keyboard.press("Escape");
+  await idle(app, id);
+  await expect(html).not.toHaveAttribute("data-flowing");
+  await expect.poll(async () => (await loops(page)).running).toEqual([]);
+
+  // A wait with no words (here a stream that stops after its first): the spinner turns.
+  await app.sendMessage("hang on");
+  await expect(page.getByRole("log", { name: "Conversation" }).locator(".md").last()).toContainText("Starting");
+  await expect(html).not.toHaveAttribute("data-flowing", { timeout: 3000 });
+  await expect.poll(async () => (await loops(page)).running).toEqual(expect.arrayContaining(["kd-spin"]));
+  await page.keyboard.press("Escape");
+  await idle(app, id);
+  await expect.poll(async () => (await loops(page)).running).toEqual([]);
+});
+
 test("motion Off: nothing moves even while Kyro works; Reduced keeps only the working spinners", async ({ launch }) => {
   const app = await launch({ script, files, prefs: { theme: "dark", motion: "off" } });
   const page = app.page;
   const id = (await app.sessions())[0].id;
   await expect(page.locator("html")).toHaveAttribute("data-motion", "off");
-  await app.sendMessage("slow reply please");
+  await app.sendMessage("hang on"); // a wait: the loops would move (words flowing rest them)
   await expect(box(page).getByRole("button", { name: "Stop" }).first()).toBeVisible();
   await page.waitForTimeout(800);
   expect(await running(page)).toBe(0);
@@ -212,7 +249,7 @@ test("motion Off: nothing moves even while Kyro works; Reduced keeps only the wo
   await waitPrefs(app, (p) => p.motion === "reduced");
   await expect(page.locator("html")).toHaveAttribute("data-motion", "reduced");
   await page.keyboard.press("Escape");
-  await app.sendMessage("slow reply please");
+  await app.sendMessage("hang on");
   await expect(box(page).getByRole("button", { name: "Stop" }).first()).toBeVisible();
   await page.waitForTimeout(800);
   const names = await page.evaluate(() =>

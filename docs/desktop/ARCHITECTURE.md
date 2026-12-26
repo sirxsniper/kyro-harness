@@ -228,6 +228,13 @@ command (`files`), never copies them through the pipe.
   `command_ack` and `alert`; the frontend gets the raw JSON.
 - The frontend's store mutates in place (Svelte 5 `$state` proxies), renders
   per frame, and the conversation list is windowed for long sessions (F1).
+- While a reply's words stream in, the looping decorations (spinners,
+  shimmer, the wordmark's band, the tile's light, Bypass's ring) rest
+  (`:root[data-flowing]`, lib/ui/flowing.ts) and move again 400 ms after the
+  words stop. A running loop keeps WebView2's compositor drawing at the
+  screen's rate whatever its steps: on a 240 Hz screen 240 draws and 60
+  presents a second while a reply streamed, against 31 of each with them
+  resting.
 - Hardware figures, the 250 ms state timer and the model list refresh only
   run while the window watches and (for the first two) while the session is
   shown or working (S6).
