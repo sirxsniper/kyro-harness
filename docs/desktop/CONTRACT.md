@@ -35,7 +35,7 @@ owns these files; during the frontend phase they are read-only (PLAN.md).
   as the system writes them (backslashes on Windows) unless a field says
   "relative to the session's folder".
 - **Ids.** Sessions: `s1`, `s2`… (the window's, never reused while it runs).
-  Commands: `d1`, `d2`… (`newCommandId()`, unique per window). Items and
+  Commands: `d<mark>.1`, `d<mark>.2`… (`newCommandId()`: the window's random mark and a number, unique across windows, since every window gets every frame; a command without an id is refused). Items and
   prompts: the engine's (`u3`, `a12`, `t.call_abc`, `p7`, `run2`, `job3`).
 - **Unknown fields** in items and state parts may appear: keep them, ignore
   them.
