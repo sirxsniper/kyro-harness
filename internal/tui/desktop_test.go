@@ -355,8 +355,9 @@ func TestDesktopLargestItemsInTheWindowsWords(t *testing.T) {
 		{User: 1, Tokens: 640},
 		{User: 12, Tokens: 12},
 		{Tool: "todo_write", Tokens: 42_400},
+		{Tool: "todo_write", Summary: "task list", Tokens: 90},
 	})
-	want := []string{"Tool output · Shell npm test · 4.2k", "web/settings.css (read) · 3.1k", "Your first message · 0.6k", "Your message 12 · 0.1k", "Tool output · " + label("todo_write") + " · 42k"}
+	want := []string{"Tool output · Shell npm test · 4.2k", "web/settings.css (read) · 3.1k", "Your first message · 0.6k", "Your message 12 · 0.1k", "Tool output · " + label("todo_write") + " · 42k", "Tool output · Task list · 0.1k"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("largest =\n%q\nwant\n%q", got, want)
 	}

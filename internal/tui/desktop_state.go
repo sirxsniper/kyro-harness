@@ -624,7 +624,13 @@ func deskLargest(items []agent.ContextItem) []string {
 		case it.Tool == "read_file" && it.Summary != "":
 			name = truncate(it.Summary, 48) + " (read)"
 		default:
-			name = strings.TrimSpace("Tool output · " + label(it.Tool) + " " + truncate(it.Summary, 40))
+			what, sum := label(it.Tool), truncate(it.Summary, 40)
+			// a summary that already names the tool stands alone: "Task
+			// list", not "Tasks task list"
+			if w := strings.TrimSuffix(strings.ToLower(what), "s"); sum != "" && w != "" && strings.HasPrefix(strings.ToLower(sum), w) {
+				what, sum = strings.ToUpper(sum[:1])+sum[1:], ""
+			}
+			name = strings.TrimSpace("Tool output · " + what + " " + sum)
 		}
 		out = append(out, name+" · "+deskK(it.Tokens))
 	}
