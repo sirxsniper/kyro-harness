@@ -141,7 +141,13 @@ summary request and the `compacted` item); models without tool calling,
 without reasoning, with reasoning in think tags, a refused tools request, a
 picture sent to a model without vision going to the vision model; a refusal,
 the weekly limit, a 400; a dropped stream tried again; `ask_user` answered
-and `todo_write`; the server going away mid-stream.
+and `todo_write`; the server going away mid-stream. Kyro Desktop's own
+side: the core says Kyro Desktop (User-Agent `kyro-desktop/…`, the model's
+first line, its home; no item or command says Kyro Code); `desktop.changes`,
+`desktop.copy` (reply and code), `desktop.settings` and a row's own picker
+(a hidden row refused), `desktop.context`, `desktop.state` and the `desktop`
+part; a session the window does not show sending about 2 frames a second
+(28 when shown).
 
 A test in short:
 
@@ -246,10 +252,56 @@ sample's detail) goes to `-Json` (default `%TEMP%\kd-measure-<time>.json`).
 `-Quick` samples 10 s instead of 60 and skips step 6 (about 1 minute in
 all); `-IdleSeconds n` sets the samples' length.
 
+## Packages (`desktop/scripts/package.ps1`)
+
+`pwsh desktop/scripts/package.ps1 -Version 0.1.0` builds the app into
+`desktop\bin` (or `-SkipBuild`) and makes, in `-Out` (default
+`desktop\bin\packages`):
+
+- `KyroDesktop-Setup-<v>.exe` (about 21 MB): the per-user installer, a Go
+  program (`desktop/build/installer/setup`) carrying the window and the core
+  gzip-compressed. It installs into `%LOCALAPPDATA%\Programs\Kyro Desktop`
+  without administrator rights, adds the Start menu entry "Kyro Desktop",
+  "Open in Kyro Desktop" on folders and folder backgrounds in Explorer, App
+  Paths (`Win+R kyro-desktop`) and its uninstall entry, all under HKCU; asks
+  a running Kyro Desktop to quit first; `/S` is silent (the updater), `/D=`
+  another folder, `/desktop` a desktop shortcut. "Uninstall Kyro
+  Desktop.exe" `/uninstall [/S] [/purge]` removes it, keeping
+  `%APPDATA%\Kyro Desktop` and `%LOCALAPPDATA%\Kyro Desktop` unless purged
+  (or the question answered yes). It says so when the WebView2 runtime is
+  missing (never on Windows 11). No NSIS is needed (none is installed here,
+  and installing it needs administrator rights); the plan's NSIS features
+  are all in the Go installer.
+- `KyroDesktop-<v>-portable.exe` (about 53 MB): the window with the core
+  inside (`-tags portable`); the core goes once into `Kyro Desktop Data\bin`
+  beside it, and its home is that folder.
+- `checksums.txt`: `<sha256>  <name>` per file, as the updater reads it.
+
+Tests: `go test ./build/installer/...` installs and uninstalls with a fake
+payload in a test root (registry under `HKCU\Software\KyroDesktopTest`,
+removed after); the E2E specs in `specs/packages` (with
+`-PackageDir desktop\bin\packages`) run the real installer silently with
+`KD_SETUP_TEST_ROOT`, start the installed app and the portable app on the
+fake server, and uninstall. Nothing is ever installed for real by a test.
+
 ## Known issues the tests found
 
+The tests mark these: core tests skip at the point unless `KD_STRICT=1`;
+E2E specs are `test.fail` (shown as expected failures) unless
+`KD_STRICT=1`, and turn red once fixed, when the marker comes off.
+
+The window (services):
+
+- A `state` event carrying the `status` part does not decode into
+  `api.Event` (its `status` is command_ack's string), so the window never
+  learns that a session works: `Quit(false)` quits while Kyro works (spec
+  joins › "quitting while Kyro works is refused until forced").
+- `OpenSession` with a conversation's path ends the core: `--resume` takes
+  ids, names and titles, not paths (spec joins › "a conversation closed and
+  opened again has its history").
+
 Engine behaviour seen through the desktop, reported for the owner of that
-code; the tests skip at these points unless `KD_STRICT=1`:
+code:
 
 - A model that streams its reasoning inside the content (`<think>` …
   `</think>`, e.g. a llama.cpp server without a reasoning parser) shows the
