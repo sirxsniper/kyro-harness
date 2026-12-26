@@ -418,7 +418,7 @@ export class App {
     if (!r.closed && r.working) {
       const a = await this.ask({
         title: "Close this session?",
-        body: `Kyro is working in ${this.title(s)}. Closing stops it.`,
+        body: `Kyro is working in “${this.title(s)}”. Closing stops it.`,
         buttons: [
           { id: "keep", label: "Keep working", variant: "secondary" },
           { id: "close", label: "Close it", variant: "danger-solid" },
