@@ -330,9 +330,12 @@ met, when}]} · `title` {state idle/working/needs_you/done, phase} (the
 window title and the taskbar; done: a turn ended while the window did not
 show the session, until it does) · `tip` (a new one each turn).
 
-A session the window does not show (`focus(id, false)`) sends at most 2
-frames a second and looks at its state every 2 s while idle; the machine's
-figures (`status.machine`) and git are read only while it is shown.
+An idle session looks at its state every 2 s while the window shows it
+(as often as the machine's figures are sampled; GPU every 10 s), every 5 s
+while it does not; a command, an event or a turn sends it at once. A
+session the window does not show (`focus(id, false)`) sends at most 2
+frames a second; the machine's figures (`status.machine`) and git are read
+only while it is shown.
 
 ## 7. Notifications and alerts
 

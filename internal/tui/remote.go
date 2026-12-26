@@ -587,13 +587,13 @@ func (m *model) rcTickOn() tea.Cmd {
 	m.rc.ticking = true
 	every := 250 * time.Millisecond
 	if m.desk != nil && !m.running && !m.rcLinked() {
-		// An idle session of Kyro Desktop's: its state is looked at once a
-		// second while the window shows it, every 2 s while it does not (a
-		// command or an event sends it at once; a turn looks four times a
-		// second again).
-		every = time.Second
+		// An idle session of Kyro Desktop's: its state is looked at every
+		// 2 s while the window shows it (as often as the machine's figures
+		// are sampled), every 5 s while it does not (a command or an event
+		// sends it at once; a turn looks four times a second again).
+		every = hwEvery
 		if m.away() {
-			every = 2 * time.Second
+			every = 5 * time.Second
 		}
 	}
 	return tea.Tick(every, func(time.Time) tea.Msg { return rcTickMsg{} })
