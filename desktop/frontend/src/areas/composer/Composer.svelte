@@ -1606,11 +1606,6 @@
   .ctx.open {
     background: var(--surface-3);
   }
-  @container (max-width: 520px) {
-    .figs {
-      display: none;
-    }
-  }
   @media (max-width: 980px) {
     .figs {
       display: none;

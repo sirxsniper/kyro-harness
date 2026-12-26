@@ -306,7 +306,7 @@
 
 <div class="foot">
   {#if problem}<div class="usage problem" role="alert">{problem}</div>{:else if usage}<div class="usage">{usage}</div>{/if}
-  <div class="keys"><span>↑↓ choose · Enter runs · Tab completes · Esc closes</span><span class="help">Help <Kbd keys="Ctrl+/" /></span></div>
+  <div class="keys"><span>↑↓ choose · Enter runs · Tab completes · Esc closes</span><button type="button" class="help" onclick={() => (onclose(), host.open("help"))}>Help <Kbd keys="Ctrl+/" /></button></div>
 </div>
 
 <style>
@@ -503,5 +503,16 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--r-btn);
+    background: transparent;
+    color: var(--text-2);
+    font: 400 12px/1 var(--font);
+  }
+  .help:hover {
+    background: var(--surface-3);
+    color: var(--text);
   }
 </style>
