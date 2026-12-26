@@ -1,0 +1,490 @@
+<script lang="ts">
+  // The Settings window (spec 8j, boards SettingsModels, SettingsSafety,
+  // SettingsExtensions, SettingsAppearance): a nav of ten sections and one
+  // long page that loads each section as it comes near. Kyro's own
+  // settings come from the session on screen (EngineLink); the window's own
+  // are prefs. The engine's prompts a change opens show in PromptHost.
+  import "./styles.css";
+  import { onMount } from "svelte";
+  import type { AppInfo, Backend, Prefs, UpdateInfo } from "../../lib/contract";
+  import { defaultPrefs } from "../../lib/contract";
+  import type { Session } from "../../lib/session/store.svelte";
+  import { getApp } from "../shell/app.svelte";
+  import { EngineLink } from "./engine.svelte";
+  import { PrefsStore, SetupAsks, setSettings } from "./ctx.svelte";
+  import { sections, searchIndex } from "./sections";
+  import Icon from "./ui/Icon.svelte";
+  import Tile from "./ui/Tile.svelte";
+  import PromptHost from "./prompts/PromptHost.svelte";
+  import SetupAskDialog from "./prompts/SetupAskDialog.svelte";
+
+  // Every prop is optional inside the app: the shell's state (getApp())
+  // gives the backend, the app, the prefs, the session on screen, the
+  // section asked for (ui.nav.arg) and the way back.
+  let {
+    backend: backendProp,
+    app: appProp,
+    prefs: prefsProp,
+    session: sessionProp,
+    section: sectionProp,
+    chrome = false,
+    onclose: oncloseProp,
+  }: {
+    backend?: Backend;
+    app?: AppInfo;
+    prefs?: Prefs;
+    /** The session on screen: Kyro's settings are read through it. */
+    session?: Session;
+    /** The section to show first ("models", "keyboard"…). */
+    section?: string;
+    /** Draw the window's own title bar with its buttons (when Settings is the whole window). */
+    chrome?: boolean;
+    onclose?: () => void;
+  } = $props();
+
+  const shell = getApp();
+  // svelte-ignore state_referenced_locally (props given once, when the window opens)
+  const backend = (backendProp ?? shell?.backend)!;
+  const appInfo = $derived<AppInfo>(
+    appProp ?? shell?.info ?? { name: "Kyro Desktop", version: "", coreVersion: "", platform: "windows", home: "", dev: false, isolated: false, portable: false },
+  );
+  const session = $derived(sessionProp ?? shell?.active);
+  // svelte-ignore state_referenced_locally (the store follows the prefs from here on)
+  const store = new PrefsStore(backend, prefsProp ?? defaultPrefs(), prefsProp ? undefined : shell);
+  const engine = new EngineLink();
+  const setup = new SetupAsks();
+  const update = $state<{ info: UpdateInfo | undefined }>({ info: shell?.update });
+  let dialog = $state<"" | "import" | "remote">("");
+  let current = $state(sections[0].id);
+  let near = $state<Record<string, boolean>>({});
+  let query = $state("");
+  let main: HTMLElement;
+  // svelte-ignore state_referenced_locally (the section asked for when it opens)
+  const section = sectionProp ?? ({ keys: "keyboard" } as Record<string, string>)[shell?.ui.nav.arg ?? ""] ?? shell?.ui.nav.arg;
+  const onclose = () => (oncloseProp ? oncloseProp() : shell?.back());
+
+  setSettings({
+    backend,
+    engine,
+    prefs: store,
+    setup,
+    get app() {
+      return appInfo;
+    },
+    update,
+    get folder() {
+      return session?.info.folder || session?.status?.folder || session?.hello?.root || "";
+    },
+    open: (d) => (dialog = d),
+  });
+
+  $effect(() => engine.attach(session));
+
+  const results = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const words = q.split(/\s+/);
+    return searchIndex.filter((r) => words.every((w) => r.words.includes(w))).slice(0, 12);
+  });
+
+  onMount(() => {
+    engine.start();
+    const stops = [store.listen(), backend.on("kd:update", (u) => (update.info = u))];
+    backend
+      .update(false)
+      .then((u) => (update.info = u))
+      .catch(() => undefined);
+
+    // Sections load when they come within a screen of the view; the nav
+    // follows the section at the top.
+    const load = new IntersectionObserver(
+      (es) => {
+        for (const e of es) if (e.isIntersecting) near[(e.target as HTMLElement).dataset.sec!] = true;
+      },
+      { root: main, rootMargin: "800px 0px" },
+    );
+    const spy = new IntersectionObserver(
+      (es) => {
+        for (const e of es) if (e.isIntersecting) current = (e.target as HTMLElement).dataset.sec!;
+      },
+      { root: main, rootMargin: "0px 0px -75% 0px" },
+    );
+    for (const el of main.querySelectorAll<HTMLElement>("section[data-sec]")) {
+      load.observe(el);
+      spy.observe(el);
+    }
+    if (section && section !== sections[0].id) jump(section, false);
+    return () => {
+      load.disconnect();
+      spy.disconnect();
+      stops.forEach((f) => f());
+      engine.stop();
+    };
+  });
+
+  function jump(id: string, focus = true, label?: string) {
+    near[id] = true;
+    const el = main.querySelector<HTMLElement>(`section[data-sec="${id}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "start" });
+    current = id;
+    if (label) {
+      // A search result: the row itself, once the section has loaded.
+      setTimeout(() => {
+        const want = label.toLowerCase();
+        const hit = [...el.querySelectorAll<HTMLElement>(".row-label, .caption, .item-name")].find((n) => n.textContent?.trim().toLowerCase().startsWith(want));
+        const row = hit?.closest<HTMLElement>(".row, .group, .item") ?? hit;
+        row?.scrollIntoView({ block: "center" });
+        (row?.querySelector<HTMLElement>("button, input, [tabindex]") ?? row)?.focus({ preventScroll: true });
+      }, 120);
+    } else if (focus) {
+      el.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
+    }
+  }
+
+  function key(e: KeyboardEvent) {
+    if (e.key === "Escape" && !e.defaultPrevented && !engine.dialog && !dialog) {
+      const t = e.target as HTMLElement;
+      if (t.tagName === "INPUT" && (t as HTMLInputElement).value) return;
+      e.preventDefault();
+      onclose();
+    }
+  }
+
+  const reload = () => engine.command("reload", "reload", "", [], { affects: ["mcp", "skills", "hooks", "plugins", "commands"] });
+  const openData = () => backend.openEngineFile({ which: "home" }).catch(() => backend.openPath({ path: appInfo.home, how: "default" }));
+</script>
+
+<svelte:window onkeydown={key} />
+
+<div class="kds win" data-testid="settings">
+  <header class="bar" style:--wails-draggable={chrome ? "drag" : undefined}>
+    <div class="bar-title">
+      <Tile size={16} />
+      <span>Settings — {appInfo.name || "Kyro Desktop"}</span>
+    </div>
+    {#if chrome}
+      <div class="caps" style:--wails-draggable="no-drag">
+        <button type="button" aria-label="Minimise" onclick={() => backend.window("minimise")}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor" /></svg>
+        </button>
+        <button type="button" aria-label="Maximise" onclick={() => backend.window("toggle")}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" /></svg>
+        </button>
+        <button type="button" class="x" aria-label="Close settings" onclick={onclose}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M.5.5l9 9M9.5.5l-9 9" stroke="currentColor" /></svg>
+        </button>
+      </div>
+    {:else}
+      <button type="button" class="btn ghost small close" onclick={onclose} aria-keyshortcuts="Escape">
+        <Icon name="close" size={14} />Close<kbd>Esc</kbd>
+      </button>
+    {/if}
+  </header>
+
+  <div class="body">
+    <nav aria-label="Settings sections">
+      <label class="find">
+        <Icon name="search" />
+        <span class="sr">Search settings</span>
+        <input type="search" placeholder="Search settings" bind:value={query} />
+      </label>
+      {#if query.trim()}
+        <div class="results" role="list" aria-label="Settings found">
+          {#each results as r (r.label)}
+            <div role="listitem">
+              <button type="button" class="hit" onclick={() => jump(r.section, true, r.label)}>
+                <span>{r.label}</span>
+                <span class="hit-sec">{sections.find((s) => s.id === r.section)?.title}</span>
+              </button>
+            </div>
+          {:else}
+            <p class="none">Nothing matches “{query.trim()}”.</p>
+          {/each}
+        </div>
+      {:else}
+        {#each sections as s (s.id)}
+          <a
+            href={"#set-" + s.id}
+            class="nav-item"
+            aria-current={current === s.id ? "location" : undefined}
+            onclick={(e) => {
+              e.preventDefault();
+              jump(s.id);
+            }}>
+            {#if current === s.id}<span class="pill" aria-hidden="true"></span>{/if}
+            <Icon name={s.icon} />
+            <span>{s.title}</span>
+            {#if s.id === "updates" && update.info?.available}<span class="upd" role="img" aria-label="Update available"></span>{/if}
+          </a>
+        {/each}
+      {/if}
+      <div role="separator" class="nav-sep"></div>
+      <button type="button" class="btn ghost nav-btn" disabled={!engine.usable || engine.busy !== ""} onclick={reload}>
+        <Icon name="refresh" spin={engine.busy === "reload"} />Reload extensions
+      </button>
+      <button type="button" class="btn ghost nav-btn" onclick={openData}><Icon name="folder" />Open the data folder</button>
+      {#if engine.said.reload}<span class={["saved", engine.said.reload.level]} role="status">{engine.said.reload.text}</span>{/if}
+    </nav>
+
+    <main bind:this={main}>
+      <div class="page">
+        {#each sections as s (s.id)}
+          <section id={"set-" + s.id} data-sec={s.id} aria-labelledby={"h-" + s.id}>
+            <div class="sec-head">
+              <h2 id={"h-" + s.id} tabindex="-1">{s.title}</h2>
+              <p>{s.line}</p>
+            </div>
+            {#if near[s.id]}
+              {#await s.load()}
+                <div class="card" style:min-height="{Math.min(s.est, 400)}px" aria-busy="true"></div>
+              {:then mod}
+                <mod.default />
+              {:catch e}
+                <p class="row-note bad">This section did not load: {String(e)}</p>
+              {/await}
+            {:else}
+              <div style:min-height="{s.est}px"></div>
+            {/if}
+          </section>
+        {/each}
+      </div>
+    </main>
+  </div>
+
+  <PromptHost {engine} {backend} />
+  <SetupAskDialog {setup} />
+  {#if dialog === "import"}
+    {#await import("./dialogs/ImportDialog.svelte") then m}<m.default onclose={() => (dialog = "")} />{/await}
+  {:else if dialog === "remote"}
+    {#await import("./dialogs/RemoteDialog.svelte") then m}<m.default onclose={() => (dialog = "")} />{/await}
+  {/if}
+</div>
+
+<style>
+  .win {
+    position: relative;
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .bar {
+    height: 40px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    background: var(--k-chrome);
+    border-bottom: 1px solid var(--k-line-soft);
+    user-select: none;
+  }
+  .bar-title {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-left: 12px;
+    font: 600 12.5px/1 var(--k-font);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .close {
+    margin-right: 8px;
+  }
+  .close kbd {
+    margin-left: 2px;
+  }
+  .caps {
+    display: flex;
+    height: 100%;
+  }
+  .caps button {
+    width: 46px;
+    height: 40px;
+    border: 0;
+    background: transparent;
+    color: var(--k-text2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .caps button:hover {
+    background: var(--k-s3);
+    color: var(--k-text);
+  }
+  .caps .x:hover {
+    background: #c42b1c;
+    color: #fff;
+  }
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+  nav {
+    width: 248px;
+    flex: none;
+    overflow: auto;
+    background: var(--k-s1);
+    border-right: 1px solid var(--k-line-soft);
+    padding: 16px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .find {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 10px;
+    margin-bottom: 12px;
+    border-radius: 8px;
+    background: var(--k-bg);
+    border: 1px solid var(--k-line-soft);
+    color: var(--k-text3);
+    flex: none;
+  }
+  .find:focus-within {
+    border-color: var(--k-line-strong);
+  }
+  .find input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--k-text);
+    font-size: 13px;
+    outline: none;
+  }
+  .nav-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 36px;
+    padding: 0 10px 0 16px;
+    border-radius: 7px;
+    color: var(--k-text2);
+    text-decoration: none;
+    font: 400 13px/18px var(--k-font);
+    flex: none;
+  }
+  .nav-item:hover {
+    background: var(--k-s3);
+    color: var(--k-text);
+  }
+  .nav-item[aria-current="location"] {
+    background: var(--k-sel);
+    color: var(--k-text);
+    font-weight: 500;
+  }
+  .pill {
+    position: absolute;
+    left: 4px;
+    top: 10px;
+    width: 3px;
+    height: 16px;
+    border-radius: 2px;
+    background: var(--k-cyan);
+  }
+  .upd {
+    margin-left: auto;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--k-cyan);
+  }
+  .results {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .hit {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--k-text);
+    font-size: 13px;
+    text-align: left;
+  }
+  .hit:hover {
+    background: var(--k-s3);
+  }
+  .hit-sec {
+    font-size: 12px;
+    color: var(--k-text3);
+  }
+  .none {
+    margin: 4px 10px;
+    font-size: 12.5px;
+    color: var(--k-text3);
+  }
+  .nav-sep {
+    height: 1px;
+    background: var(--k-line-soft);
+    margin: 12px 4px;
+    flex: none;
+  }
+  .nav-btn {
+    justify-content: flex-start;
+    gap: 10px;
+  }
+  main {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    padding: 32px clamp(16px, 4vw, 40px) 48px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--k-line) transparent;
+  }
+  .page {
+    max-width: 760px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 48px;
+  }
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    scroll-margin-top: 24px;
+  }
+  .sec-head {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  h2 {
+    margin: 0;
+    font: 600 20px/26px var(--k-display);
+    color: var(--k-text);
+    outline: none;
+  }
+  .sec-head p {
+    margin: 0;
+    font: 400 13px/20px var(--k-font);
+    color: var(--k-text2);
+  }
+  @media (max-width: 760px) {
+    .body {
+      flex-direction: column;
+    }
+    nav {
+      width: auto;
+      max-height: 40%;
+      border-right: 0;
+      border-bottom: 1px solid var(--k-line-soft);
+    }
+  }
+</style>

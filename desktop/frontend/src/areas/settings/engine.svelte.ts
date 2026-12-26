@@ -1,0 +1,465 @@
+// The settings window's link to the engine: Kyro's own settings live in the
+// session core (the same code as Kyro Code's /settings), so the window
+// reads their rows (desktop.settings) and changes one by opening that row's
+// own picker or field (desktop.setting) and answering it. A change is a
+// "flow": the engine's prompts one after another (a server's actions, its
+// key field, the sign-in code), answered by a script where the window has
+// its own control (a switch, a segmented choice) and by the user in the
+// settings dialog where the engine asks something only they can answer.
+// After a pick the engine goes back to its Settings list: that one is
+// closed here, as the window shows the rows itself.
+//
+// Lists (servers, MCP servers, plugins, rules…) are read the same way: the
+// row's picker is opened, its rows kept, and it is closed ("peek").
+
+import { untrack } from "svelte";
+import { SvelteSet } from "svelte/reactivity";
+import type { CommandAckEvent, DesktopExtensions, DesktopResults, Item, PromptOption } from "../../lib/contract";
+import type { CommandWithoutId, Session } from "../../lib/session/store.svelte";
+
+export interface SettingRow {
+  key: string;
+  label: string;
+  value: string;
+  desktop?: "hidden" | "own";
+  group: string;
+}
+
+export interface Said {
+  text: string;
+  level: "ok" | "info" | "warn" | "error";
+}
+
+/** A picker read and closed: its rows as the engine lists them. */
+export interface Listed {
+  title: string;
+  options: PromptOption[];
+  note?: string;
+  /** Why there is no list (the engine said so instead of opening one). */
+  empty?: string;
+  error?: string;
+}
+
+/** Where a flow starts: a settings row, or a slash command. */
+export type Start = { setting: string } | { command: string; args?: string };
+
+/** One answer a flow gives by itself: the option whose label matches (and
+ * a picker key, or a field's text to go with it), or a field's text. */
+export type Step = { pick: string | RegExp; action?: string; text?: string } | { text: string };
+
+export interface RunOptions {
+  /** Read the first picker and close it. */
+  peek?: boolean;
+  /** No "Saved" beside the control (the caller says what happened). */
+  quiet?: boolean;
+  /** The lists this change may alter, read again after it. */
+  affects?: string[];
+}
+
+export interface RunResult {
+  ok: boolean;
+  /** What the engine said meanwhile (its notices and the command's lines). */
+  said: Said[];
+  listed?: Listed;
+  /** What the engine printed meanwhile (a view such as /hooks). */
+  printed: string[];
+  message?: string;
+}
+
+/** Prompts the settings window opened and answers itself: the rest of the
+ * window (the docked cards, the conversation) leaves them alone. */
+export const settingsPrompts = new SvelteSet<string>();
+
+export const NoSession = "Kyro's settings are read from a session. Open a project to change them.";
+
+const quietMs = 2200;
+const firstMs = 5000;
+const lateMs = 30_000;
+
+function norm(s: string): string {
+  return s.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/** The option a step names. */
+export function findOption(options: PromptOption[], m: string | RegExp): PromptOption | undefined {
+  if (typeof m === "string") {
+    const want = norm(m);
+    return options.find((o) => norm(o.label) === want) ?? options.find((o) => norm(o.label).startsWith(want));
+  }
+  return options.find((o) => m.test(o.label));
+}
+
+/** The engine's own Settings list (its back() after a pick). */
+export function isSettingsList(p: Item): boolean {
+  return p.kind === "picker" && (p.fields as { title?: string }).title === "Settings";
+}
+
+function level(l: unknown): Said["level"] {
+  return l === "ok" || l === "warn" || l === "error" ? l : "info";
+}
+
+export class EngineLink {
+  session = $state<Session | undefined>();
+  groups = $state<{ name: string; rows: SettingRow[] }[]>([]);
+  readonly rows: Record<string, SettingRow> = $derived(Object.fromEntries(this.groups.flatMap((g) => g.rows.map((r) => [r.key, r]))));
+  loaded = $state(false);
+  error = $state("");
+  /** The engine's prompt the user answers now, in the settings dialog. */
+  dialog = $state<Item | undefined>();
+  /** The row or command a flow runs for ("" when none). */
+  busy = $state("");
+  said = $state<Record<string, Said>>({});
+  lists = $state<Record<string, Listed | undefined>>({});
+  /** Counts changes: a section reads what it shows again when it moves. */
+  changes = $state(0);
+  /** What the session loaded (desktop.extensions): MCP servers, skills,
+   * hooks, guides, plugins, commands, agents, memory, code intelligence. */
+  ext = $state<DesktopExtensions | undefined>();
+  extError = $state("");
+  private extLoading?: Promise<void>;
+
+  private queue: Promise<unknown> = Promise.resolve();
+  private waiter?: { resolve: (p: Item | undefined) => void; timer: ReturnType<typeof setTimeout> };
+  private dialogDone?: (answered: boolean) => void;
+  private seen = new Set<string>();
+  private adoptUntil = 0;
+  private stopWatch?: () => void;
+  private timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private peeking = new Set<string>();
+
+  /** Watches the session's open prompt; call once, stop() when done. */
+  start(): void {
+    this.stopWatch = $effect.root(() => {
+      $effect(() => {
+        const p = this.session?.prompt;
+        untrack(() => this.saw(p));
+      });
+      $effect(() => {
+        const d = this.dialog;
+        if (d && (d.fields as { resolved?: unknown }).resolved) untrack(() => this.dialogClosed());
+      });
+    });
+  }
+
+  stop(): void {
+    this.stopWatch?.();
+    this.timers.forEach((t) => clearTimeout(t));
+    this.timers.clear();
+    if (this.waiter) clearTimeout(this.waiter.timer);
+  }
+
+  /** The session the settings are read from (the one on screen). */
+  attach(s: Session | undefined): void {
+    if (s === this.session) return;
+    this.session = s;
+    this.groups = [];
+    this.lists = {};
+    this.ext = undefined;
+    this.extError = "";
+    this.loaded = false;
+    this.error = "";
+    if (s) void this.refresh();
+  }
+
+  get usable(): boolean {
+    return !!this.session && this.session.info.state !== "ended" && !this.session.bye;
+  }
+
+  /** Reads the rows again (desktop.settings). */
+  async refresh(): Promise<void> {
+    const s = this.session;
+    if (!s) return;
+    try {
+      const ack = await s.send({ type: "desktop.settings" });
+      if (ack.status === "refused") throw new Error(ack.message || "Kyro could not list its settings.");
+      const r = ack.result as DesktopResults["desktop.settings"];
+      if (s !== this.session) return;
+      this.groups = (r.groups ?? []).map((g) => ({ name: g.name, rows: g.rows.map((row) => ({ ...row, group: g.name })) }));
+      this.loaded = true;
+      this.error = "";
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  /** Reads what the session loaded, unless it is known; again with force. */
+  loadExt(force = false): Promise<void> {
+    const s = this.session;
+    if (!s || !this.usable || (this.ext && !force)) return Promise.resolve();
+    this.extLoading ??= (async () => {
+      try {
+        const ack = await s.send({ type: "desktop.extensions" });
+        if (s !== this.session) return;
+        if (ack.status === "refused") this.extError = ack.message || "Kyro could not list what it loaded.";
+        else {
+          this.ext = ack.result as DesktopExtensions;
+          this.extError = "";
+        }
+      } catch (e) {
+        this.extError = e instanceof Error ? e.message : String(e);
+      } finally {
+        this.extLoading = undefined;
+      }
+    })();
+    return this.extLoading;
+  }
+
+  /** Adds, changes or deletes a memory note (desktop.memory), as /memory does. */
+  async memory(args: "add" | "change" | "delete", name?: string, text?: string): Promise<boolean> {
+    const s = this.session;
+    if (!s || !this.usable) return false;
+    try {
+      const ack = await s.send({ type: "desktop.memory", args, name, value: text === undefined ? undefined : { text } });
+      if (ack.status === "refused") throw new Error(ack.message || "Kyro did not change its memory.");
+      const r = ack.result as DesktopResults["desktop.memory"] | undefined;
+      if (r && this.ext) this.ext.memory = r.memory;
+      this.say("memory", { add: "Saved", change: "Changed", delete: "Deleted" }[args], "ok");
+      return true;
+    } catch (e) {
+      this.say("memory", e instanceof Error ? e.message : String(e), "error");
+      return false;
+    }
+  }
+
+  value(key: string): string {
+    return this.rows[key]?.value ?? "";
+  }
+
+  has(key: string): boolean {
+    return key in this.rows;
+  }
+
+  /** Changes a setting: opens its row and answers with steps; whatever
+   * the engine asks beyond them goes to the user. */
+  change(key: string, steps: Step[] = [], opts: RunOptions = {}): Promise<RunResult> {
+    return this.run(key, { setting: key }, steps, opts);
+  }
+
+  /** Runs a slash command the same way (its pickers and fields). */
+  command(key: string, name: string, args = "", steps: Step[] = [], opts: RunOptions = {}): Promise<RunResult> {
+    return this.run(key, { command: name, args }, steps, opts);
+  }
+
+  /** Reads a row's list (its picker) unless it is known; again with force. */
+  list(key: string, start: Start = { setting: key }, force = false): void {
+    if (!this.usable || this.peeking.has(key) || (!force && this.lists[key])) return;
+    this.peeking.add(key);
+    void this.run(key, start, [], { peek: true }).then((r) => {
+      this.peeking.delete(key);
+      this.lists[key] = r.listed ?? { title: "", options: [], empty: r.said.at(-1)?.text ?? r.printed.at(-1), error: r.ok ? undefined : r.message };
+    });
+  }
+
+  /** Answers the prompt in the dialog. */
+  async answer(a: { option_id?: string; action?: string; text?: string; dismiss?: boolean }): Promise<void> {
+    const p = this.dialog;
+    if (!p) return;
+    const done = this.dialogDone;
+    this.dialog = undefined;
+    this.dialogDone = undefined;
+    try {
+      await this.reply(p, a);
+    } catch (e) {
+      this.say(this.busy || "dialog", e instanceof Error ? e.message : String(e), "error");
+    }
+    done?.(!a.dismiss);
+  }
+
+  say(key: string, text: string, lvl: Said["level"] = "ok"): void {
+    this.said[key] = { text, level: lvl };
+    clearTimeout(this.timers.get(key));
+    this.timers.set(
+      key,
+      setTimeout(() => {
+        delete this.said[key];
+        this.timers.delete(key);
+      }, lvl === "ok" ? 2200 : 8000),
+    );
+  }
+
+  // ---- flows
+
+  private run(key: string, start: Start, steps: Step[], opts: RunOptions): Promise<RunResult> {
+    const job = this.queue.then(() => this.runNow(key, start, [...steps], opts));
+    this.queue = job.catch(() => undefined);
+    return job;
+  }
+
+  private async runNow(key: string, start: Start, steps: Step[], opts: RunOptions): Promise<RunResult> {
+    const s = this.session;
+    if (!s || !this.usable) return { ok: false, said: [], printed: [], message: NoSession };
+    if (!opts.peek) this.busy = key;
+    const from = s.t.items.length;
+    let listed: Listed | undefined;
+    let lines: Said[] = [];
+    try {
+      const cmd: CommandWithoutId =
+        "setting" in start ? { type: "desktop.setting", name: start.setting } : { type: "run_command", name: start.command, args: start.args };
+      const ack = await s.send(cmd);
+      lines = (ack.lines ?? []).map((l) => ({ text: l.text, level: level(l.level) }));
+      if (ack.status === "refused") throw new Error(ack.message || "Kyro refused that.");
+      if (ack.status === "prompt") {
+        const first = await this.next(firstMs);
+        listed = await this.follow(first, steps, !!opts.peek);
+      }
+      const said = this.saidSince(s, from, lines);
+      if (!opts.peek && !opts.quiet) {
+        const last = said.at(-1);
+        this.say(key, last && last.level !== "ok" && last.level !== "info" ? last.text : "Saved", last && last.level !== "info" ? last.level : "ok");
+      }
+      return { ok: true, said, listed, printed: this.printedSince(s, from) };
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (!opts.peek) this.say(key, message, "error");
+      return { ok: false, said: this.saidSince(s, from, lines), listed, printed: this.printedSince(s, from), message };
+    } finally {
+      if (!opts.peek) {
+        this.busy = "";
+        this.adoptUntil = Date.now() + lateMs;
+        for (const k of opts.affects ?? [key]) {
+          this.lists[k] = undefined;
+          if (k === "ext") void this.loadExt(true);
+        }
+        this.changes += 1;
+        void this.refresh();
+      }
+    }
+  }
+
+  /** Follows the prompts a flow opens until none comes. Returns the first
+   * picker's rows for a peek. */
+  private async follow(first: Item | undefined, steps: Step[], peek: boolean): Promise<Listed | undefined> {
+    let p = first;
+    let listed: Listed | undefined;
+    while (p) {
+      if (isSettingsList(p)) {
+        await this.reply(p, { dismiss: true });
+        break;
+      }
+      if (peek) {
+        const f = $state.snapshot(p.fields) as { title?: string; options?: PromptOption[]; note?: string; label?: string };
+        listed = { title: f.title ?? f.label ?? "", options: f.options ?? [], note: f.note };
+        await this.reply(p, { dismiss: true });
+        if (p.kind === "field") {
+          // A dismissed field says "Cancelled." and may go back: close that too.
+          const back = await this.next(400);
+          if (back && isSettingsList(back)) await this.reply(back, { dismiss: true });
+        }
+        break;
+      }
+      const step = steps.shift();
+      let auto = false;
+      if (step && p.kind === "picker" && "pick" in step) {
+        const o = findOption((p.fields as { options?: PromptOption[] }).options ?? [], step.pick);
+        if (o && !o.disabled) {
+          await this.reply(p, { option_id: o.id, action: step.action, text: step.text });
+          auto = true;
+        }
+      } else if (step && p.kind === "field" && !("pick" in step)) {
+        await this.reply(p, { text: step.text });
+        auto = true;
+      }
+      if (!auto) {
+        steps.length = 0; // the user takes over from here
+        await this.ask(p);
+      }
+      p = await this.next(quietMs);
+    }
+    return listed;
+  }
+
+  private async reply(p: Item, a: { option_id?: string; action?: string; text?: string; dismiss?: boolean }): Promise<CommandAckEvent> {
+    const s = this.session;
+    if (!s) throw new Error(NoSession);
+    const ack = await s.send({ type: "answer", request_id: p.id, ...a });
+    // Answered: if the engine opens the same box again it is new to us.
+    this.seen.delete(p.id);
+    if (ack.status === "refused") throw new Error(ack.message || "Kyro refused that answer.");
+    return ack;
+  }
+
+  private ask(p: Item): Promise<boolean> {
+    return new Promise((resolve) => {
+      this.dialog = p;
+      this.dialogDone = resolve;
+    });
+  }
+
+  private dialogClosed(): void {
+    const done = this.dialogDone;
+    this.dialog = undefined;
+    this.dialogDone = undefined;
+    done?.(true);
+  }
+
+  /** The next prompt the session opens (one it has open now, not yet taken, counts). */
+  private next(ms: number): Promise<Item | undefined> {
+    const cur = this.session?.prompt;
+    if (cur && !this.seen.has(cur.id)) {
+      this.take(cur);
+      return Promise.resolve(cur);
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.waiter = undefined;
+        resolve(undefined);
+      }, ms);
+      this.waiter = { resolve, timer };
+    });
+  }
+
+  private take(p: Item): void {
+    this.seen.add(p.id);
+    settingsPrompts.add(p.id);
+  }
+
+  private saw(p: Item | undefined): void {
+    if (!p || this.seen.has(p.id)) return;
+    const w = this.waiter;
+    if (w) {
+      this.waiter = undefined;
+      clearTimeout(w.timer);
+      this.take(p);
+      w.resolve(p);
+      return;
+    }
+    // A box that comes a while after a change (a sign-in code the console
+    // took a moment to give) belongs to it, while nothing else runs.
+    if (!this.busy && Date.now() < this.adoptUntil && (p.kind === "picker" || p.kind === "field") && settingsPrompts.size > 0) {
+      this.take(p);
+      const job = this.queue.then(async () => {
+        this.busy = "late";
+        try {
+          await this.follow(p, [], false);
+        } finally {
+          this.busy = "";
+          this.changes += 1;
+          void this.refresh();
+        }
+      });
+      this.queue = job.catch(() => undefined);
+    }
+  }
+
+  private printedSince(s: Session, from: number): string[] {
+    const out: string[] = [];
+    for (const it of s.t.items.slice(from)) {
+      if (it.kind !== "command_output") continue;
+      const t = (it.fields as { text?: unknown }).text;
+      if (typeof t === "string") out.push(t);
+      else if (t && typeof t === "object" && "preview" in t) out.push(String((t as { preview?: string }).preview ?? ""));
+    }
+    return out;
+  }
+
+  private saidSince(s: Session, from: number, lines: Said[]): Said[] {
+    const out = [...lines];
+    for (const it of s.t.items.slice(from)) {
+      if (it.kind === "notice") {
+        const f = it.fields as { text?: string; level?: string };
+        if (f.text) out.push({ text: f.text, level: level(f.level) });
+      }
+    }
+    return out;
+  }
+}

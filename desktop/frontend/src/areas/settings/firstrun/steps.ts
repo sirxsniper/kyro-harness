@@ -1,0 +1,45 @@
+// The first run's steps (spec 8k, FirstRun board) and which one an engine
+// prompt belongs to. The engine asks its first steps in the session, as
+// the terminal does (trust, connect, sign in, model, first mode): the
+// wizard draws each where the stepper says.
+
+import type { Item } from "../../../lib/contract";
+
+export type StepId = "welcome" | "project" | "connect" | "signin" | "model" | "mode";
+
+/** In the order the engine takes them: it needs the folder (and its
+ * trust) before it connects, so the project comes second. */
+export const steps: { id: StepId; label: string }[] = [
+  { id: "welcome", label: "Welcome" },
+  { id: "project", label: "Open a project" },
+  { id: "connect", label: "Connect a server" },
+  { id: "signin", label: "Sign in" },
+  { id: "model", label: "Choose a model" },
+  { id: "mode", label: "How much to ask" },
+];
+
+/** The step an engine prompt is part of. */
+export function stepOf(p: Item | undefined): StepId | undefined {
+  if (!p) return undefined;
+  const f = p.fields as { title?: string; label?: string; text?: string };
+  const t = (f.title ?? f.label ?? f.text ?? "").trim();
+  if (/^Do you trust the files/i.test(t)) return "project";
+  if (/^Sign in to your Kyro console/i.test(t)) return "signin";
+  if (/^How much should Kyro ask/i.test(t)) return "mode";
+  if (/^(Choose a model|Which model)/i.test(t) || /^Load .+\?/i.test(t)) return "model";
+  return "connect";
+}
+
+/** The connect picker's rows, as the Welcome page offers them (onboard.go
+ * connectPicker): what each is called there, and its icon. */
+export const connectChoices: { match: RegExp; icon: "tile" | "server" | "cloud" | "globe"; title?: string }[] = [
+  { match: /on this computer$/i, icon: "server" },
+  { match: /^Kyro$/i, icon: "tile" },
+  { match: /^A cloud provider$/i, icon: "cloud" },
+  { match: /^An open-source server$/i, icon: "server" },
+  { match: /./, icon: "globe" },
+];
+
+export function choiceIcon(label: string): "tile" | "server" | "cloud" | "globe" {
+  return connectChoices.find((c) => c.match.test(label))?.icon ?? "globe";
+}

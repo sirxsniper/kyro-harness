@@ -1,0 +1,736 @@
+/* The settings area's look: the design spec's component recipes (section
+   4) on the app's tokens (styles/tokens.css: dark, light and the palettes
+   follow the root's data-theme and data-palette), scoped to .kds so
+   nothing leaks into the rest of the window. The fallbacks are the dark
+   Kyro values. */
+
+.kds {
+  --k-chrome: var(--chrome, #070d1a);
+  --k-bg: var(--bg, #0b1324);
+  --k-s1: var(--surface-1, #0f1a30);
+  --k-s2: var(--surface-2, #13203a);
+  --k-s3: var(--surface-3, #1a2a4a);
+  --k-s3-hover: var(--surface-3-hover, #213458);
+  --k-sel: var(--selection, #16274a);
+  --k-info-bg: var(--info-bg, #13265a);
+  --k-warn-bg: var(--warn-bg, #3a2a0e);
+  --k-ok-bg: var(--ok-bg, #0f3a28);
+  --k-code-bg: var(--code-bg, #16223f);
+  --k-line: var(--line, #2c3b5e);
+  --k-line-soft: var(--line-soft, #1c2944);
+  --k-line-strong: var(--line-strong, #53689a);
+  --k-track: var(--track, #26324f);
+  --k-text: var(--text, #e3e8f2);
+  --k-text2: var(--text-2, #a3b0ca);
+  --k-text3: var(--text-3, #8b9ab8);
+  --k-accent: var(--accent-text, #7fa5ff);
+  --k-light: var(--light, #bfd2ff);
+  --k-cyan: var(--cyan, #5ed3e0);
+  --k-cyan-hover: var(--cyan-hover, #8be3ec);
+  --k-cyan-text: var(--cyan-text, #5ed3e0);
+  --k-on-cyan: var(--on-cyan, #04262a);
+  --k-ok: var(--ok, #34c77b);
+  --k-ok-text: var(--ok-text, #34c77b);
+  --k-bad: var(--bad, #ff6b5e);
+  --k-bad-line: var(--bad-line, #6b1f26);
+  --k-on-bad: var(--on-fill, #1a0a0b);
+  --k-warn: var(--warn, #f5b547);
+  --k-warn-text: var(--warn-text, #f5b547);
+  --k-purple: var(--purple, #b48cff);
+  --k-orange: var(--orange-text, #f08a5d);
+  --k-scrim: var(--scrim, rgba(3, 7, 16, 0.62));
+  --k-shadow-pop: var(--shadow-pop, 0 16px 40px rgba(2, 6, 16, 0.55), 0 2px 6px rgba(2, 6, 16, 0.4));
+  --k-shadow-dlg: var(--shadow-dialog, 0 24px 64px rgba(2, 6, 16, 0.6));
+  --k-seg-shadow: var(--shadow-seg, 0 1px 2px rgba(0, 0, 0, 0.35));
+  --k-wm-a: var(--brand-a, #7fa5ff);
+  --k-wm-b: var(--brand-b, #5ed3e0);
+  --k-font: var(--font, Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif);
+  --k-mono: var(--mono, "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace);
+  --k-display: var(--display, "Space Grotesk", Inter, "Segoe UI Variable Display", sans-serif);
+  /* The switch's off knob and the chosen segment: dark and light differ. */
+  --k-knob-off: var(--text-3, #8b9ab8);
+  --k-seg-on: var(--surface-3, #1a2a4a);
+}
+:root[data-resolved="light"] .kds,
+:root[data-theme="light"] .kds {
+  --k-knob-off: #ffffff;
+  --k-seg-on: #ffffff;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .kds {
+    --k-knob-off: #ffffff;
+    --k-seg-on: #ffffff;
+  }
+}
+
+.kds {
+  background: var(--k-bg);
+  color: var(--k-text);
+  font: 400 14px/20px var(--k-font);
+  -webkit-font-smoothing: antialiased;
+}
+.kds *,
+.kds *::before,
+.kds *::after {
+  box-sizing: border-box;
+}
+.kds button,
+.kds input,
+.kds textarea,
+.kds select {
+  font: inherit;
+  color: inherit;
+}
+.kds button {
+  cursor: pointer;
+}
+.kds ::placeholder {
+  color: var(--k-text3);
+  opacity: 1;
+}
+.kds :focus-visible {
+  outline: 2px solid var(--k-cyan);
+  outline-offset: 2px;
+}
+.kds code {
+  font: 400 12.5px/18px var(--k-mono);
+  font-variant-ligatures: none;
+  background: var(--k-code-bg);
+  color: var(--k-cyan-text);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.kds .sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.kds .mono {
+  font-family: var(--k-mono);
+  font-variant-ligatures: none;
+}
+.kds .num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- buttons (section 4) */
+.kds .btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--k-line);
+  background: var(--k-s3);
+  color: var(--k-text);
+  font: 500 13px/1 var(--k-font);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex: none;
+}
+.kds .btn:hover {
+  background: var(--k-s3-hover);
+}
+.kds .btn.primary {
+  border: 0;
+  padding: 0 14px;
+  background: var(--k-cyan);
+  color: var(--k-on-cyan);
+  font-weight: 600;
+}
+.kds .btn.primary:hover {
+  background: var(--k-cyan-hover);
+}
+.kds .btn.ghost {
+  border: 0;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--k-text2);
+}
+.kds .btn.ghost:hover {
+  background: var(--k-s3);
+  color: var(--k-text);
+}
+.kds .btn.danger {
+  background: transparent;
+  border-color: var(--k-bad-line);
+  color: var(--k-bad);
+}
+.kds .btn.danger-solid {
+  border: 0;
+  background: var(--k-bad);
+  color: var(--k-on-bad);
+  font-weight: 600;
+}
+.kds .btn.small {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.kds .btn.large {
+  height: 40px;
+  padding: 0 18px;
+  font-size: 14px;
+}
+.kds .btn.icon {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--k-text2);
+}
+.kds .btn.icon:hover,
+.kds .btn.icon[aria-expanded="true"] {
+  background: var(--k-s3);
+  color: var(--k-text);
+}
+.kds .btn.icon.small {
+  width: 28px;
+}
+.kds .btn[aria-disabled="true"],
+.kds .btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.kds .link {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--k-cyan-text);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.kds kbd {
+  font: 500 11px/18px var(--k-mono);
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--k-line);
+  background: var(--k-s1);
+  color: var(--k-text3);
+  white-space: nowrap;
+  display: inline-block;
+}
+
+/* ---- inputs */
+.kds .input {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--k-line-strong);
+  background: var(--k-bg);
+  color: var(--k-text);
+  font: 400 13px var(--k-font);
+  min-width: 0;
+}
+.kds .input.mono {
+  font-family: var(--k-mono);
+  font-size: 12.5px;
+}
+.kds .input[aria-invalid="true"] {
+  border-color: var(--k-bad);
+}
+.kds .field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font: 500 12.5px/16px var(--k-font);
+  color: var(--k-text2);
+}
+
+/* ---- chips */
+.kds .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font: 600 11px/20px var(--k-font);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  background: var(--k-s3);
+  color: var(--k-text2);
+}
+.kds .chip.info {
+  background: var(--k-info-bg);
+  color: var(--k-light);
+}
+.kds .chip.ok {
+  background: var(--k-ok-bg);
+  color: var(--k-ok-text);
+}
+.kds .chip.warn {
+  background: var(--k-warn-bg);
+  color: var(--k-warn-text);
+}
+.kds .chip.bad {
+  background: transparent;
+  border: 1px solid var(--k-bad-line);
+  color: var(--k-bad);
+}
+.kds .dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--k-text3);
+}
+.kds .dot.ok {
+  background: var(--k-ok);
+}
+.kds .dot.warn {
+  background: var(--k-warn);
+}
+.kds .dot.bad {
+  background: var(--k-bad);
+}
+.kds .dot.cyan {
+  background: var(--k-cyan);
+}
+
+/* ---- cards, rows, section heads */
+.kds .group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kds .caption {
+  margin: 0;
+  font: 600 11px/16px var(--k-font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--k-text3);
+}
+.kds .caption-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.kds .caption-row .meta {
+  margin-left: auto;
+  font: 400 12px/16px var(--k-font);
+  color: var(--k-text3);
+  font-variant-numeric: tabular-nums;
+}
+.kds .card {
+  background: var(--k-s2);
+  border: 1px solid var(--k-line-soft);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+}
+.kds .card > * + * {
+  border-top: 1px solid var(--k-line-soft);
+}
+.kds .card > .plain + *,
+.kds .card > * + .plain {
+  border-top: 0;
+}
+.kds .card .pad {
+  padding: 12px 16px;
+}
+.kds .card .intro {
+  margin: 0;
+  padding: 12px 16px 4px;
+  font: 400 12.5px/18px var(--k-font);
+  color: var(--k-text2);
+}
+.kds .row {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  min-height: 60px;
+  padding: 12px 16px;
+}
+.kds .row-text {
+  flex: 1 1 280px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.kds .row-label {
+  font: 500 14px/20px var(--k-font);
+  color: var(--k-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.kds .row-desc {
+  font: 400 12.5px/18px var(--k-font);
+  color: var(--k-text2);
+}
+.kds .row-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 400 12px/16px var(--k-font);
+  color: var(--k-warn-text);
+}
+.kds .row-note.bad {
+  color: var(--k-bad);
+}
+.kds .row-note.quiet {
+  color: var(--k-text3);
+}
+.kds .row-ctl {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
+  max-width: 100%;
+}
+.kds .state-word {
+  font: 500 12.5px/1 var(--k-font);
+  color: var(--k-text3);
+  min-width: 22px;
+  text-align: right;
+}
+.kds .saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 500 12px/16px var(--k-font);
+  color: var(--k-ok-text);
+  animation: kd-fade-in 120ms ease-out both;
+}
+.kds .saved.warn {
+  color: var(--k-warn-text);
+}
+.kds .saved.error {
+  color: var(--k-bad);
+}
+.kds .saved.info {
+  color: var(--k-text2);
+}
+
+/* ---- list rows inside cards (servers, MCP, plugins…) */
+.kds .item {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 56px;
+  padding: 10px 16px;
+}
+.kds .item-icon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 8px;
+  background: var(--k-s3);
+  color: var(--k-text2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.kds .item-main {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.kds .item-name {
+  font: 600 14px/20px var(--k-font);
+  color: var(--k-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kds .item-sub {
+  font: 400 12.5px/18px var(--k-font);
+  color: var(--k-text2);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.kds .item-sub.mono {
+  font: 400 12px/16px var(--k-mono);
+  color: var(--k-text3);
+}
+.kds .item-acts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.kds .src {
+  font: 500 11px/16px var(--k-font);
+  color: var(--k-text3);
+  background: var(--k-s1);
+  border: 1px solid var(--k-line-soft);
+  border-radius: 4px;
+  padding: 0 5px;
+  white-space: nowrap;
+}
+.kds .empty-line {
+  padding: 14px 16px;
+  font: 400 13px/20px var(--k-font);
+  color: var(--k-text3);
+}
+.kds .foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 16px;
+}
+.kds .foot .hint {
+  font: 400 12px/16px var(--k-font);
+  color: var(--k-text3);
+}
+.kds .info-line {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 12px 16px;
+  font: 400 12.5px/18px var(--k-font);
+  color: var(--k-text2);
+}
+.kds .info-line > :first-child {
+  flex: none;
+  margin-top: 1px;
+  color: var(--k-text3);
+}
+.kds .skeleton {
+  height: 56px;
+  margin: 12px 16px;
+  border-radius: 8px;
+  background: var(--k-s1);
+}
+
+/* ---- menus and popovers */
+.kds-pop {
+  position: fixed;
+  margin: 0;
+  inset: auto;
+  min-width: 220px;
+  max-width: min(420px, calc(100vw - 32px));
+  max-height: min(440px, calc(100vh - 32px));
+  overflow: auto;
+  background: var(--k-s2);
+  border: 1px solid var(--k-line);
+  border-radius: 12px;
+  box-shadow: var(--k-shadow-pop);
+  padding: 6px;
+  color: var(--k-text);
+  font: 400 13px/18px var(--k-font);
+  animation: kd-pop-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.kds-pop .mi {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  width: 100%;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--k-text);
+  font: 400 13px/18px var(--k-font);
+  text-align: left;
+}
+.kds-pop .mi:hover,
+.kds-pop .mi:focus-visible,
+.kds-pop .mi.active {
+  background: var(--k-s3);
+}
+.kds-pop .mi:focus-visible {
+  outline-offset: -2px;
+}
+.kds-pop .mi.danger {
+  color: var(--k-bad);
+}
+.kds-pop .mi[aria-disabled="true"] {
+  opacity: 0.45;
+}
+.kds-pop .mi .mi-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.kds-pop .mi .mi-desc {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--k-text3);
+}
+.kds-pop .mi .mi-side {
+  font-size: 12px;
+  color: var(--k-text3);
+}
+.kds-pop .mi-head {
+  font: 600 11px/16px var(--k-font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--k-text3);
+  padding: 8px 10px 4px;
+}
+.kds-pop .sep {
+  height: 1px;
+  background: var(--k-line-soft);
+  margin: 6px 4px;
+}
+
+/* ---- modal dialog */
+.kds-dialog {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  max-width: none;
+  max-height: none;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: auto;
+}
+.kds-dialog::backdrop {
+  background: var(--k-scrim);
+  animation: kd-fade-in 120ms ease-out both;
+}
+.kds-dialog .dlg-wrap {
+  min-height: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: max(16px, min(120px, 12vh)) 16px 16px;
+}
+.kds-dialog .dlg {
+  width: 100%;
+  max-width: 520px;
+  background: var(--k-s2);
+  border: 1px solid var(--k-line);
+  border-radius: 16px;
+  box-shadow: var(--k-shadow-dlg);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  animation: kd-dialog-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.kds-dialog .dlg.wide {
+  max-width: 640px;
+}
+.kds-dialog h2 {
+  margin: 0;
+  font: 600 17px/22px var(--k-font);
+  color: var(--k-text);
+}
+.kds-dialog .dlg-body {
+  margin: 0;
+  font: 400 14px/22px var(--k-font);
+  color: var(--k-text2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kds-dialog .dlg-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ---- motion (spec 9b): transform and opacity only */
+@keyframes kd-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes kd-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes kd-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes kd-unfold {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes kd-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes kd-indet {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(330%);
+  }
+}
+.kds .kd-unfold {
+  animation: kd-unfold 160ms ease-out both;
+}
+.kds .kd-spin {
+  animation: kd-spin 800ms linear infinite;
+  transform-origin: 50% 50%;
+}
+:root[data-motion="reduced"] .kds *,
+:root[data-motion="reduced"] .kds-pop,
+:root[data-motion="reduced"] .kds-dialog * {
+  animation-duration: 1ms !important;
+}
+:root[data-motion="reduced"] .kds .kd-spin {
+  animation-duration: 800ms !important;
+}
+:root[data-motion="off"] .kds *,
+:root[data-motion="off"] .kds-pop,
+:root[data-motion="off"] .kds-dialog *,
+:root[data-motion="off"] .kds-dialog::backdrop {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .kds *,
+  .kds-pop,
+  .kds-dialog *,
+  .kds-dialog::backdrop {
+    animation-duration: 1ms !important;
+    transition: none !important;
+  }
+  .kds .kd-spin {
+    animation-duration: 800ms !important;
+  }
+}

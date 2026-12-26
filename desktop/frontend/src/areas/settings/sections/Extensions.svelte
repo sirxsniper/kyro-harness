@@ -1,0 +1,744 @@
+<script lang="ts">
+  // Extensions (SettingsExtensions board): MCP servers (state, tools, on or
+  // off, reconnect, sign in, add, remove, check), skills, plugins (on or
+  // off, add, update, remove), hooks by event, your agents, your commands
+  // and code intelligence. What the session loaded is desktop.extensions;
+  // turning a server on or off and signing in are /mcp's own picker;
+  // adding, removing and the plugins are the backend's setup (kyro plugin,
+  // kyro mcp), then /reload.
+  import type { DesktopExtensions, MCPCheck, SetupLine, SetupResult } from "../../../lib/contract";
+  import { settings } from "../ctx.svelte";
+  import Icon from "../ui/Icon.svelte";
+  import Menu, { type MenuItem } from "../ui/Menu.svelte";
+  import NeedSession from "../ui/NeedSession.svelte";
+  import Segmented from "../ui/Segmented.svelte";
+  import Toggle from "../ui/Toggle.svelte";
+  import SetupLines from "../ui/SetupLines.svelte";
+  import { seen } from "../ui/seen";
+
+  type Mcp = DesktopExtensions["mcp"][number];
+  type Plugin = DesktopExtensions["plugins"][number];
+
+  const ctx = settings();
+  const { engine, backend, setup } = ctx;
+  let visible = $state(false);
+  let open = $state<Record<string, boolean>>({});
+  let confirm = $state("");
+  let out = $state<Record<string, { lines: SetupLine[]; error?: string }>>({});
+  let busy = $state("");
+
+  $effect(() => {
+    if (visible && engine.usable && !engine.ext) void engine.loadExt();
+  });
+
+  const x = $derived(engine.ext);
+  const from = (src: string) => (src === "user" ? "yours" : src === "project" ? "this project" : src === "built-in" ? "built in" : src.replace(/^plugin /, "plugin: "));
+
+  // ---- after a setup change: /reload loads it into this session when it is idle
+  async function done(key: string, r: SetupResult | undefined, what: string) {
+    if (!r) return;
+    out[key] = { lines: r.lines };
+    if (!r.reload) return;
+    if (engine.session?.status?.state === "working") {
+      engine.say(key, what + ". It applies when Kyro finishes this turn and you reload, or at the next start.", "info");
+      return;
+    }
+    await engine.command(key, "reload", "", [], { quiet: true, affects: ["ext"] });
+    engine.say(key, what + " and loaded.", "ok");
+  }
+
+  async function act(key: string, f: () => Promise<SetupResult | undefined>, what: string) {
+    busy = key;
+    delete out[key];
+    try {
+      await done(key, await f(), what);
+    } catch (e) {
+      out[key] = { lines: [], error: e instanceof Error ? e.message : String(e) };
+    } finally {
+      busy = "";
+    }
+  }
+
+  // ---- MCP servers
+  const mcpState = (m: Mcp) =>
+    m.state === "connected"
+      ? `${m.tools.length} ${m.tools.length === 1 ? "tool" : "tools"}${m.needs_sign_in ? ", but your sign-in has ended" : m.signed_in ? ", signed in" : ""}`
+      : m.state === "failed"
+        ? `failed: ${m.error ?? "no answer"}`
+        : m.state === "off"
+          ? "off"
+          : "connecting…";
+  const level = (m: Mcp) => (m.needs_sign_in ? "warn" : m.state === "failed" ? "bad" : m.state === "connected" ? "ok" : "");
+  const counts = $derived.by(() => {
+    const ms = x?.mcp ?? [];
+    const parts = [`${ms.filter((m) => m.state === "connected" && !m.needs_sign_in).length} connected`];
+    const n = (f: (m: Mcp) => boolean, w: string) => {
+      const c = ms.filter(f).length;
+      if (c) parts.push(`${c} ${w}`);
+    };
+    n((m) => !!m.needs_sign_in, "needs sign-in");
+    n((m) => m.state === "failed" && !m.needs_sign_in, "failed");
+    n((m) => m.state === "off", "off");
+    return parts.join(" · ");
+  });
+
+  function picker(name: string, action: string) {
+    void engine.change("mcp", [{ pick: name }, { pick: action }], { affects: ["mcp", "ext"] });
+  }
+
+  function mcpMenu(m: Mcp): MenuItem[] {
+    const items: MenuItem[] = [
+      m.state === "failed"
+        ? { label: "Show why it failed", icon: "info", onselect: () => (open[m.name] = true) }
+        : { label: open[m.name] ? "Hide its tools" : "Show its tools", icon: "plug", side: String(m.tools.length), onselect: () => (open[m.name] = !open[m.name]) },
+      { label: "Reconnect", icon: "refresh", disabled: m.state === "off", onselect: () => picker(m.name, "Reconnect") },
+      m.state === "off" ? { label: "Turn on", icon: "play", onselect: () => picker(m.name, "Turn on") } : { label: "Turn off", icon: "close", onselect: () => picker(m.name, "Turn off") },
+      m.signed_in ? { label: "Sign out", desc: "forget your sign-in to it", icon: "sign-out", onselect: () => picker(m.name, "Sign out") } : { label: "Sign in", desc: "in your browser", icon: "sign-in", onselect: () => picker(m.name, "Sign in") },
+      { label: "Check it", icon: "checks", onselect: () => check(m.name) },
+    ];
+    if (m.source === "user" || m.source === "project") items.push({ label: "Remove…", icon: "trash", danger: true, sep: true, onselect: () => (confirm = "mcp:" + m.name) });
+    return items;
+  }
+
+  let checks = $state<MCPCheck[] | undefined>();
+  async function check(name = "") {
+    busy = "mcp-check";
+    try {
+      const r = await backend.mcpServer({ action: "doctor", name, folder: ctx.folder });
+      checks = r.servers ?? [];
+      out["mcp-check"] = { lines: r.lines };
+    } catch (e) {
+      out["mcp-check"] = { lines: [], error: e instanceof Error ? e.message : String(e) };
+    } finally {
+      busy = "";
+    }
+  }
+
+  function removeMcp(m: Mcp) {
+    confirm = "";
+    void act("mcp", () => backend.mcpServer({ action: "remove", name: m.name, folder: ctx.folder, project: m.source === "project", yes: true }), `Removed ${m.name}`);
+  }
+
+  // The Add an MCP server form.
+  let adding = $state(false);
+  let kind = $state<"stdio" | "http">("http");
+  let f = $state({ name: "", target: "", args: "", env: "", client: "", share: false });
+  let headers = $state<{ k: string; v: string }[]>([{ k: "", v: "" }]);
+  let formErr = $state("");
+
+  function splitArgs(s: string): string[] {
+    return [...s.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
+  }
+
+  function addMcp(e: SubmitEvent) {
+    e.preventDefault();
+    formErr = "";
+    const name = f.name.trim();
+    if (!/^[A-Za-z0-9_.-]+$/.test(name)) return void (formErr = "Name it with letters, digits, dots, dashes or underscores.");
+    if (!f.target.trim()) return void (formErr = kind === "http" ? "Give the server's address." : "Give the command that starts it.");
+    const env = Object.fromEntries(
+      f.env
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l.includes("="))
+        .map((l) => [l.slice(0, l.indexOf("=")).trim(), l.slice(l.indexOf("=") + 1).trim()]),
+    );
+    const hs = Object.fromEntries(headers.filter((h) => h.k.trim()).map((h) => [h.k.trim(), h.v]));
+    const req =
+      kind === "http"
+        ? { action: "add" as const, name, url: f.target.trim(), headers: hs, clientId: f.client.trim() || undefined }
+        : { action: "add" as const, name, command: f.target.trim(), args: splitArgs(f.args), env };
+    void act(
+      "mcp",
+      async () => {
+        const r = await setup.run((yes, answer) => backend.mcpServer({ ...req, folder: ctx.folder, project: f.share, yes, answer }));
+        if (r?.done) {
+          adding = false;
+          f = { name: "", target: "", args: "", env: "", client: "", share: false };
+          headers = [{ k: "", v: "" }];
+        }
+        return r;
+      },
+      `Added ${name}`,
+    );
+  }
+
+  // ---- plugins
+  function pluginLine(p: Plugin): string {
+    if (p.state === "problem") return "not loaded: " + (p.problem ?? "a problem");
+    if (p.state === "replaced") return "replaced by the project's plugin";
+    return [p.version && "v" + p.version, p.adds].filter(Boolean).join(" · ");
+  }
+
+  function togglePlugin(p: Plugin, on: boolean) {
+    void act(
+      "plugins",
+      () => backend.plugin({ action: on ? "enable" : "disable", name: p.name, folder: ctx.folder, project: p.scope === "project", yes: true }),
+      `${p.name} turned ${on ? "on" : "off"}`,
+    );
+  }
+
+  let plAdding = $state(false);
+  let plSource = $state("");
+  let plProject = $state(false);
+
+  function addPlugin(e: SubmitEvent) {
+    e.preventDefault();
+    const source = plSource.trim();
+    if (!source) return;
+    void act(
+      "plugins",
+      async () => {
+        const r = await setup.run((yes) => backend.plugin({ action: "add", source, folder: ctx.folder, project: plProject, yes }));
+        if (r?.done) {
+          plAdding = false;
+          plSource = "";
+        }
+        return r;
+      },
+      "Installed",
+    );
+  }
+
+  async function pickPluginFolder() {
+    const dir = await backend.pickFolder({ title: "A plugin's folder" }).catch(() => "");
+    if (dir) plSource = dir;
+  }
+
+  const hookWords: Record<string, string> = {
+    session_start: "Session start",
+    user_prompt: "Your message",
+    pre_tool: "Before a tool",
+    post_tool: "After a tool",
+    tool_failed: "A tool failed",
+    pre_compact: "Before compacting",
+    agent_end: "An agent ended",
+    attention: "Kyro needs you",
+    stop: "The turn ended",
+    session_end: "Session end",
+  };
+  const hookCount = $derived((x?.hooks ?? []).reduce((n, h) => n + h.hooks.length, 0));
+</script>
+
+{#if !engine.usable}
+  <NeedSession />
+{:else}
+  <div class="group" {@attach seen(() => (visible = true))}>
+    <div class="caption-row">
+      <h3 class="caption">MCP servers</h3>
+      <span class="meta">{x ? counts : engine.value("mcp")}</span>
+    </div>
+    <div class="card">
+      {#if !x}
+        {#if engine.extError}<div class="empty-line">{engine.extError}</div>{:else}<div class="skeleton" aria-busy="true"></div>{/if}
+      {:else}
+        {#if x.untrusted}
+          <div class="info-line"><Icon name="lock" size={14} /><span>This folder is not trusted yet: its own MCP servers, skills, hooks and plugins wait for that.</span></div>
+        {/if}
+        {#each x.mcp as m (m.name + m.source)}
+          <div class="item">
+            <span class="item-icon" aria-hidden="true"><Icon name="plug" /></span>
+            <div class="item-main">
+              <span class="item-name">{m.name}<span class="src">{from(m.source)}</span></span>
+              <span class={["item-sub", "st", level(m)]}>
+                <span class={["dot", level(m)]} aria-hidden="true"></span>{mcpState(m)}
+                {#if m.needs_sign_in}
+                  · <button type="button" class="link" onclick={() => picker(m.name, "Sign in")}>Sign in</button>
+                {:else if m.state === "failed"}
+                  · <button type="button" class="link" onclick={() => (open[m.name] = !open[m.name])}>{open[m.name] ? "Hide why" : "Show why it failed"}</button>
+                {:else if m.state === "off"}
+                  · <button type="button" class="link" onclick={() => picker(m.name, "Turn on")}>Turn on</button>
+                {/if}
+              </span>
+            </div>
+            {#if confirm === "mcp:" + m.name}
+              <div class="item-acts kd-unfold" role="group" aria-label="Remove {m.name}?">
+                <span class="ask">Remove {m.name}?</span>
+                <button type="button" class="btn danger-solid small" onclick={() => removeMcp(m)}>Remove it</button>
+                <button type="button" class="btn small" onclick={() => (confirm = "")}>Keep it</button>
+              </div>
+            {:else}
+              <div class="item-acts"><Menu label="More for {m.name}" items={mcpMenu(m)} /></div>
+            {/if}
+            {#if open[m.name]}
+              <div class="more kd-unfold">
+                <span class="mono target">{m.transport} · {m.target}</span>
+                {#if m.state === "failed"}
+                  <span class="why">{m.error ?? "It did not answer."}{#if m.log} The last lines it wrote are in <span class="mono">{m.log}</span>.{/if}</span>
+                {:else if m.tools.length}
+                  <div class="tools">{#each m.tools as t (t)}<code>{t}</code>{/each}</div>
+                {:else}
+                  <span class="why">No tools yet.</span>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {:else}
+          <div class="empty-line">No MCP servers yet. Add one, or a plugin that brings one.</div>
+        {/each}
+      {/if}
+      <div class="info-line"><Icon name="info" size={14} /><span>Tools a server marks read-only never ask; others ask, in Auto too.</span></div>
+      {#if checks}
+        <div class="checks kd-unfold" role="region" aria-label="Server checks">
+          {#each checks as c (c.name)}
+            <div class="chk">
+              <span class={["dot", c.state === "connected" ? "ok" : c.state === "failed" ? "bad" : ""]} aria-hidden="true"></span>
+              <span class="cn">{c.name}</span>
+              <span class="cd">
+                {c.state === "connected" ? `answers · ${c.tools.length} tools${c.tookMs ? ` · ${c.tookMs} ms` : ""}` : c.state === "failed" ? `failed: ${c.why ?? ""}` : "off"}
+                {#if c.unset?.length} · not set: {c.unset.join(", ")}{/if}
+              </span>
+            </div>
+          {/each}
+        </div>
+      {/if}
+      <div class="foot">
+        <button type="button" class="btn primary small" aria-expanded={adding} onclick={() => (adding = !adding)}><Icon name="plus" size={14} />Add an MCP server</button>
+        <button type="button" class="btn ghost small" disabled={busy === "mcp-check"} onclick={() => check("")}>
+          <Icon name={busy === "mcp-check" ? "spinner" : "checks"} spin={busy === "mcp-check"} size={14} />Check all servers
+        </button>
+        {#if engine.said.mcp}<span class={["saved", engine.said.mcp.level]} role="status">{engine.said.mcp.text}</span>{/if}
+      </div>
+      {#if out.mcp || out["mcp-check"]}<SetupLines {...out.mcp ?? out["mcp-check"]} />{/if}
+      {#if adding}
+        <form class="add kd-unfold" aria-label="Add an MCP server" onsubmit={addMcp}>
+          <div class="add-head">
+            <span class="row-label">Add an MCP server</span>
+            <Segmented
+              label="How Kyro reaches it"
+              options={[
+                { value: "stdio", label: "Command (stdio)" },
+                { value: "http", label: "Address (HTTP)" },
+              ]}
+              value={kind}
+              onchange={(v) => (kind = v)} />
+          </div>
+          <div class="grid2">
+            <label class="field-label">Name<input class="input" bind:value={f.name} placeholder="sentry" spellcheck="false" /></label>
+            <label class="field-label">{kind === "http" ? "Address" : "Command"}<input
+                class="input mono"
+                bind:value={f.target}
+                placeholder={kind === "http" ? "https://mcp.example.com/mcp" : "npx"}
+                spellcheck="false" /></label>
+          </div>
+          {#if kind === "http"}
+            <div class="field-label">
+              <span>Headers</span>
+              {#each headers as h, i (i)}
+                <div class="grid2">
+                  <label><span class="sr">Header name</span><input class="input mono" bind:value={h.k} placeholder="Authorization" /></label>
+                  <label><span class="sr">Header value</span><input class="input mono" bind:value={h.v} placeholder={"Bearer ${TOKEN}"} /></label>
+                </div>
+              {/each}
+              <button type="button" class="btn ghost small add-h" onclick={() => headers.push({ k: "", v: "" })}><Icon name="plus" size={14} />Add a header</button>
+            </div>
+            <label class="field-label">Client id (optional)<input class="input mono" bind:value={f.client} placeholder="only when the server gives none" /></label>
+          {:else}
+            <label class="field-label">Arguments<input class="input mono" bind:value={f.args} placeholder={"-y @modelcontextprotocol/server-postgres ${DATABASE_URL}"} /></label>
+            <label class="field-label">Environment, one NAME=value a line<textarea class="input mono area" rows="2" bind:value={f.env} placeholder={"API_KEY=${MY_KEY}"}></textarea></label>
+          {/if}
+          <label class="check">
+            <input type="checkbox" bind:checked={f.share} />
+            <span><span>Share with the project</span><span class="row-desc">Saved in .kyro/settings.json for everyone</span></span>
+          </label>
+          <p class="row-desc">Keys stay out of the file: <code>{"${NAME}"}</code> reads one from the environment; Kyro offers that for a key written out here.</p>
+          {#if formErr}<p class="row-note bad" role="alert">{formErr}</p>{/if}
+          <div class="dlg-buttons">
+            <button type="button" class="btn" onclick={() => (adding = false)}>Cancel</button>
+            <button type="submit" class="btn primary" disabled={busy === "mcp"}>{#if busy === "mcp"}<Icon name="spinner" spin size={14} />{/if}Add the server</button>
+          </div>
+        </form>
+      {/if}
+    </div>
+  </div>
+
+  <div class="group">
+    <div class="caption-row">
+      <h3 class="caption">Skills</h3>
+      <span class="meta">{x ? `${x.skills.length} ${x.skills.length === 1 ? "skill" : "skills"}` : ""}</span>
+    </div>
+    <div class="card">
+      <p class="intro plain">The model sees each skill's name and line, and reads the whole skill only when it needs it. Type <code>/name</code> in the message box to use one now.</p>
+      {#each x?.skills ?? [] as s (s.name + s.source)}
+        <div class="item slim plain">
+          <Icon name="sparkle" />
+          <span class="nm mono">{s.name}</span>
+          <span class="item-sub grow">{s.description}</span>
+          <span class="src">{from(s.source)}</span>
+        </div>
+      {:else}
+        <div class="empty-line plain">{x ? "No skills loaded." : ""}</div>
+      {/each}
+    </div>
+  </div>
+
+  <div class="group">
+    <div class="caption-row">
+      <h3 class="caption">Plugins</h3>
+      <span class="meta">{engine.value("plugins")}</span>
+    </div>
+    <div class="card">
+      {#each x?.plugins ?? [] as p (p.name + p.scope)}
+        <div class="item">
+          <span class="item-icon" aria-hidden="true"><Icon name="puzzle" /></span>
+          <div class="item-main">
+            <span class="item-name">{p.name}<span class="src">{from(p.scope)}</span>{#if p.runs_programs}<span class="chip warn">runs programs</span>{/if}</span>
+            <span class={["item-sub", { warnline: p.state === "problem" || p.state === "replaced" }]}>{pluginLine(p)}</span>
+            {#if p.description}<span class="item-sub">{p.description}</span>{/if}
+            {#if p.after_reload}<span class="row-note quiet"><Icon name="info" size={12} />Turned {p.after_reload}: applies when you reload.</span>{/if}
+            {#each p.warnings as w (w)}<span class="row-note"><Icon name="warn" size={12} />{w}</span>{/each}
+          </div>
+          {#if confirm === "pl:" + p.name + p.scope}
+            <div class="item-acts kd-unfold" role="group" aria-label="Remove {p.name}?">
+              <span class="ask">Remove {p.name}?</span>
+              <button
+                type="button"
+                class="btn danger-solid small"
+                onclick={() => {
+                  confirm = "";
+                  void act("plugins", () => backend.plugin({ action: "remove", name: p.name, folder: ctx.folder, project: p.scope === "project", yes: true }), `Removed ${p.name}`);
+                }}>Remove it</button>
+              <button type="button" class="btn small" onclick={() => (confirm = "")}>Keep it</button>
+            </div>
+          {:else}
+            <div class="item-acts">
+              <button
+                type="button"
+                class="btn small"
+                disabled={busy !== ""}
+                onclick={() => act("plugins", () => setup.run((yes) => backend.plugin({ action: "update", name: p.name, folder: ctx.folder, project: p.scope === "project", yes })), `Updated ${p.name}`)}
+                >Update</button>
+              <button type="button" class="btn icon small" aria-label="Remove {p.name}" onclick={() => (confirm = "pl:" + p.name + p.scope)}><Icon name="trash" /></button>
+              <Toggle
+                label="{p.name}, {from(p.scope)}"
+                checked={(p.after_reload ?? p.state) === "on"}
+                disabled={p.state === "problem" || p.state === "replaced"}
+                busy={busy === "plugins"}
+                onchange={(v) => togglePlugin(p, v)} />
+            </div>
+          {/if}
+        </div>
+      {:else}
+        <div class="empty-line">{x ? "No plugins yet." : ""}</div>
+      {/each}
+      <div class="foot">
+        <button type="button" class="btn primary small" aria-expanded={plAdding} onclick={() => (plAdding = !plAdding)}><Icon name="plus" size={14} />Add a plugin</button>
+        <span class="hint">A git address or a folder. Kyro shows everything it runs and adds before you install it.</span>
+        {#if engine.said.plugins}<span class={["saved", engine.said.plugins.level]} role="status">{engine.said.plugins.text}</span>{/if}
+      </div>
+      {#if out.plugins}<SetupLines {...out.plugins} />{/if}
+      {#if plAdding}
+        <form class="add kd-unfold" aria-label="Add a plugin" onsubmit={addPlugin}>
+          <div class="src-row">
+            <label class="field-label grow">Git address or folder<input class="input mono" bind:value={plSource} placeholder="https://github.com/you/kyro-plugin.git" spellcheck="false" /></label>
+            <button type="button" class="btn small" onclick={pickPluginFolder}><Icon name="folder" size={14} />Choose a folder…</button>
+          </div>
+          <label class="check">
+            <input type="checkbox" bind:checked={plProject} />
+            <span><span>This project only</span><span class="row-desc">Kept in this project's .kyro/plugins</span></span>
+          </label>
+          <div class="dlg-buttons">
+            <button type="button" class="btn" onclick={() => (plAdding = false)}>Cancel</button>
+            <button type="submit" class="btn primary" disabled={!plSource.trim() || busy === "plugins"}>{#if busy === "plugins"}<Icon name="spinner" spin size={14} />{/if}Review and install</button>
+          </div>
+        </form>
+      {/if}
+    </div>
+  </div>
+
+  <div class="group">
+    <div class="caption-row">
+      <h3 class="caption">Hooks</h3>
+      <span class="meta">{x ? `${hookCount} ${hookCount === 1 ? "hook" : "hooks"} on ${x.hooks.length} events` : ""}</span>
+    </div>
+    <div class="card">
+      <p class="intro plain">A hook is a command Kyro runs on an event. <code>match</code> picks the tools it runs for, like <code>edit|write_file</code>. Project hooks run only in trusted folders.</p>
+      {#each x?.hooks ?? [] as h (h.event)}
+        <div class="hook plain">
+          <div class="hev">
+            <span class="hn">{hookWords[h.event] ?? h.event}</span>
+            <span class="hw">{h.what}</span>
+          </div>
+          <div class="hl">
+            {#each h.hooks as k, i (i)}
+              <div class="hk">
+                {#if k.match}<span class="hm">match <code>{k.match}</code></span>{/if}
+                <code class="hc">{k.command}</code>
+                {#if k.plugin}<span class="src">plugin: {k.plugin}</span>{/if}
+              </div>
+            {:else}
+              <span class="none">No hooks</span>
+            {/each}
+          </div>
+        </div>
+      {/each}
+    </div>
+  </div>
+
+  <div class="group">
+    <div class="caption-row">
+      <h3 class="caption">Your agents</h3>
+      <span class="meta">{x?.agents.length ?? ""}</span>
+    </div>
+    <div class="card">
+      {#each x?.agents ?? [] as a (a.path)}
+        <div class="item slim">
+          <Icon name="agent" />
+          <span class="nm">{a.name}</span>
+          <span class="item-sub grow">{a.description}</span>
+          <span class="src">{a.edits ? "edits" : "reads only"}{a.model ? " · " + a.model : ""}</span>
+          <button type="button" class="btn icon small" aria-label="Open {a.name} in your editor" onclick={() => backend.openPath({ path: a.path, how: "editor" })}><Icon name="pen" /></button>
+        </div>
+      {:else}
+        <div class="empty-line">{x ? "None yet. Kyro hands work to an agent when the task fits, or when you name it." : ""}</div>
+      {/each}
+      {#if x?.dirs.agents}
+        <div class="foot">
+          <button type="button" class="btn ghost small" onclick={() => backend.openPath({ path: x!.dirs.agents, how: "default" })}><Icon name="folder" size={14} />Open the folder</button>
+          <span class="hint">A Markdown file there is an agent: its name, what it does, its tools and model.</span>
+        </div>
+      {/if}
+    </div>
+  </div>
+
+  <div class="group">
+    <div class="caption-row">
+      <h3 class="caption">Your commands</h3>
+      <span class="meta">{x?.commands.length ?? ""}</span>
+    </div>
+    <div class="card">
+      {#each x?.commands ?? [] as c (c.name + c.source)}
+        <div class="item slim">
+          <Icon name="command" />
+          <span class="nm mono">/{c.name}</span>
+          <span class="item-sub grow">{c.description}</span>
+          <span class="src">{from(c.source)}</span>
+        </div>
+      {:else}
+        <div class="empty-line">{x ? "None yet." : ""}</div>
+      {/each}
+      <div class="foot">
+        {#if x?.dirs.commands}<button type="button" class="btn ghost small" onclick={() => backend.openPath({ path: x!.dirs.commands, how: "default" })}><Icon name="folder" size={14} />Open the folder</button>{/if}
+        <span class="hint">They show in the / menu under Your commands. One with a built-in name replaces it.</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="group">
+    <h3 class="caption">Code intelligence</h3>
+    <div class="card">
+      <ul class="lsp plain">
+        {#each x?.code ?? [] as l (l.name)}
+          <li>
+            <span class="ln"><span class="mono">{l.name}</span><span class="lg">{l.lang}</span></span>
+            <span class={["ls", { ok: l.installed }]}><span class={["dot", { ok: l.installed }]} aria-hidden="true"></span>{l.installed ? "ready" : "not installed"}</span>
+          </li>
+        {/each}
+      </ul>
+      <p class="intro">Read only. Automatic in trusted folders when installed; errors after an edit go back to the model.</p>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .st.ok {
+    color: var(--k-text2);
+  }
+  .st.warn {
+    color: var(--k-warn-text);
+  }
+  .st.bad {
+    color: var(--k-bad);
+  }
+  .warnline {
+    color: var(--k-warn-text);
+  }
+  .ask {
+    font: 500 12.5px/1 var(--k-font);
+    color: var(--k-text2);
+    margin-right: 4px;
+  }
+  .more {
+    flex-basis: 100%;
+    margin-left: 48px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .target {
+    font-size: 12px;
+    color: var(--k-text3);
+    overflow-wrap: anywhere;
+  }
+  .why {
+    font: 400 12.5px/18px var(--k-font);
+    color: var(--k-text2);
+  }
+  .tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .checks {
+    display: flex;
+    flex-direction: column;
+    padding: 8px 16px;
+    gap: 4px;
+  }
+  .chk {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font: 400 12.5px/18px var(--k-font);
+  }
+  .cn {
+    font-weight: 600;
+    min-width: 100px;
+  }
+  .cd {
+    color: var(--k-text2);
+  }
+  .item.slim {
+    min-height: 44px;
+    gap: 12px;
+    flex-wrap: nowrap;
+    color: var(--k-text3);
+  }
+  .nm {
+    font: 500 13px/18px var(--k-font);
+    color: var(--k-text);
+    flex: none;
+    max-width: 36%;
+    overflow-wrap: anywhere;
+  }
+  .nm.mono {
+    font-family: var(--k-mono);
+  }
+  .grow {
+    flex: 1;
+    min-width: 0;
+  }
+  .add {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+    background: var(--k-s1);
+    border-radius: 0 0 12px 12px;
+  }
+  .add-head,
+  .src-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .grid2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 8px 12px;
+  }
+  .grid2 label {
+    display: flex;
+    flex-direction: column;
+  }
+  .add-h {
+    align-self: flex-start;
+  }
+  .area {
+    height: auto;
+    padding: 6px 10px;
+    resize: vertical;
+  }
+  .check {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    font: 500 13px/18px var(--k-font);
+  }
+  .check input {
+    width: 16px;
+    height: 16px;
+    margin: 1px 0 0;
+    accent-color: var(--k-cyan);
+  }
+  .check > span {
+    display: flex;
+    flex-direction: column;
+  }
+  .hook {
+    display: grid;
+    grid-template-columns: minmax(140px, 0.6fr) minmax(0, 1.4fr);
+    gap: 4px 16px;
+    padding: 10px 16px;
+    border-top: 1px solid var(--k-line-soft);
+  }
+  .hev {
+    display: flex;
+    flex-direction: column;
+  }
+  .hn {
+    font: 500 13px/18px var(--k-font);
+  }
+  .hw {
+    font: 400 12px/16px var(--k-font);
+    color: var(--k-text3);
+  }
+  .hl {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .hk {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .hm {
+    font-size: 12px;
+    color: var(--k-text3);
+  }
+  .hc {
+    overflow-wrap: anywhere;
+  }
+  .none {
+    font-size: 12.5px;
+    color: var(--k-text3);
+  }
+  .lsp {
+    list-style: none;
+    margin: 0;
+    padding: 8px 16px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 6px 16px;
+  }
+  .lsp li {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font: 400 12.5px/20px var(--k-font);
+  }
+  .ln {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    min-width: 0;
+  }
+  .lg {
+    font-size: 12px;
+    color: var(--k-text3);
+  }
+  .ls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--k-text3);
+  }
+  .ls.ok {
+    color: var(--k-ok-text);
+  }
+</style>

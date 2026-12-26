@@ -1,0 +1,312 @@
+<script lang="ts">
+  // Models and servers (SettingsModels board): the servers with their
+  // sign-ins and keys, the model for each job, the Kyro console's switches,
+  // the connection. Everything here is the engine's: /settings' rows and
+  // the pickers and fields they open.
+  import type { PromptOption } from "../../../lib/contract";
+  import { settings } from "../ctx.svelte";
+  import type { Step } from "../engine.svelte";
+  import Icon from "../ui/Icon.svelte";
+  import Menu, { type MenuItem } from "../ui/Menu.svelte";
+  import NeedSession from "../ui/NeedSession.svelte";
+  import Pick from "../ui/Pick.svelte";
+  import Row from "../ui/Row.svelte";
+  import Segmented from "../ui/Segmented.svelte";
+  import Tile from "../ui/Tile.svelte";
+  import Toggle from "../ui/Toggle.svelte";
+  import { seen } from "../ui/seen";
+
+  const { engine, app } = settings();
+  let visible = $state(false);
+  let exa = $state("");
+
+  $effect(() => {
+    if (visible && engine.usable && !engine.lists.servers) engine.list("servers");
+  });
+
+  interface Server {
+    name: string;
+    address: string;
+    account: string;
+    kyro: boolean;
+    local: boolean;
+  }
+
+  const servers = $derived(
+    (engine.lists.servers?.options ?? [])
+      .filter((o: PromptOption) => !/^Add a server$/i.test(o.label))
+      .map((o: PromptOption): Server => {
+        const d = o.description ?? "";
+        const cut = d.indexOf(" · ");
+        const url = cut >= 0 ? d.slice(0, cut) : d;
+        const account = cut >= 0 ? d.slice(cut + 3) : "";
+        const address = url.replace(/^https?:\/\//, "").replace(/\/v1\/?$/, "");
+        const kyro = /signed in|sign-in|kyro\./i.test(account + " " + address) || /^kyro/i.test(o.label);
+        return { name: o.label, address, account, kyro, local: /^(localhost|127\.|192\.168\.|10\.|\[::1\])/.test(address) };
+      }),
+  );
+
+  const keyStore = $derived(app.platform === "windows" ? "Windows Credential Manager" : app.platform === "darwin" ? "the Keychain" : "the Secret Service");
+
+  const status = $derived(engine.session?.status);
+  const modelOption = $derived.by(() => {
+    const c = engine.session?.t.state.controls?.find((x) => x.name === "model");
+    return c?.options?.find((o) => o.value === c.value);
+  });
+
+  function serverAct(s: Server, action: string | RegExp, extra: Step[] = []) {
+    void engine.change("servers", [{ pick: s.name }, { pick: action }, ...extra], { affects: ["servers"] });
+  }
+
+  function serverMenu(s: Server): MenuItem[] {
+    const common: MenuItem[] = [
+      { label: "Change the address", icon: "pen", sep: true, onselect: () => serverAct(s, "Change the address") },
+      { label: "Remove this server…", icon: "trash", danger: true, sep: true, onselect: () => serverAct(s, "Remove this server") },
+    ];
+    if (s.kyro)
+      return [
+        { head: "How this computer connects", label: "Sign in with your Kyro account", desc: "Recommended · confirm a code in your browser", icon: "sign-in", onselect: () => serverAct(s, /^Sign in with/) },
+        { label: "Use an API key", desc: "A key from the console's Connect page", icon: "key", onselect: () => serverAct(s, "Use an API key") },
+        { label: "Sign out", side: "on the console too", icon: "sign-out", disabled: !/signed in/i.test(s.account), onselect: () => serverAct(s, "Sign out") },
+        ...common,
+      ];
+    return [
+      { label: "Test the connection", icon: "refresh", onselect: () => serverAct(s, "Test the connection") },
+      { label: "Set or change the key", icon: "key", onselect: () => serverAct(s, "Set or change the key") },
+      ...common,
+    ];
+  }
+
+  const onOff = (key: string) => /^on\b/i.test(engine.value(key));
+  const idleMin = $derived(/(\d+)\s*min/.exec(engine.value("idle"))?.[1] ?? "3");
+</script>
+
+{#if !engine.usable}
+  <NeedSession />
+{:else}
+  <div class="group" {@attach seen(() => (visible = true))}>
+    <div class="caption-row">
+      <h3 class="caption">Servers</h3>
+      <span class="meta">{engine.value("servers")}</span>
+    </div>
+    <div class="card">
+      {#if !engine.lists.servers}
+        <div class="skeleton" aria-busy="true"></div>
+      {:else}
+        {#each servers as s (s.name)}
+          <div class="item">
+            <span class="item-icon" aria-hidden="true">
+              {#if s.kyro}<Tile size={20} />{:else}<Icon name={s.local ? "server" : "cloud"} size={18} />{/if}
+            </span>
+            <div class="item-main">
+              <span class="item-name">{s.name}</span>
+              <span class="item-sub mono">{s.address}</span>
+            </div>
+            <div class="acct">
+              <span class={["acct-line", { ok: /signed in|key /i.test(s.account), warn: /ended|refused|not sent|no key:/i.test(s.account) }]}>
+                <span class={["dot", /signed in|key /i.test(s.account) ? "ok" : /ended|refused/i.test(s.account) ? "warn" : ""]} aria-hidden="true"></span>
+                {s.account || "no key"}
+              </span>
+            </div>
+            <div class="item-acts">
+              <button
+                type="button"
+                class="btn small"
+                disabled={engine.busy !== ""}
+                onclick={() => serverAct(s, "Test the connection")}>Test</button>
+              <Menu label="More for {s.name}" items={serverMenu(s)} />
+            </div>
+          </div>
+        {:else}
+          <div class="empty-line">{engine.lists.servers.error ?? "No server yet. Add one to start."}</div>
+        {/each}
+      {/if}
+      <div class="foot">
+        <button
+          type="button"
+          class="btn primary small"
+          disabled={engine.busy !== ""}
+          onclick={() => engine.change("servers", [{ pick: "Add a server" }], { affects: ["servers"] })}>
+          <Icon name="plus" size={14} />Add a server
+        </button>
+        <span class="hint">Keys and sign-ins live in {keyStore}, never in a settings file.</span>
+        {#if engine.said.servers}<span class={["saved", engine.said.servers.level]} role="status">{engine.said.servers.text}</span>{/if}
+      </div>
+    </div>
+  </div>
+
+  <div class="group">
+    <h3 class="caption">Models</h3>
+    <div class="card">
+      <Row label="Main model" desc="The model for the conversation in new sessions." said={engine.said.model}>
+        <Pick key="model" label="Main model" value={engine.value("model")} loaded={status?.model_loaded} />
+      </Row>
+      <Row
+        label="Subagent model"
+        desc="The model every helper starts on: explorer, reviewer, critic, builder, the bench judge and your own agents."
+        said={engine.said.submodel}>
+        <Pick key="submodel" label="Subagent model" value={engine.value("submodel")} />
+      </Row>
+      <Row label="Vision model" desc="Describes pictures when the main model cannot see. Automatic: a model on your servers that reads images." said={engine.said.vision}>
+        <Pick key="vision" label="Vision model" value={engine.value("vision")} />
+      </Row>
+      <Row label="Subagents at once" desc="Most helpers working beside the main agent. A Kyro console sets its own." said={engine.said.agents}>
+        <Pick key="agents" label="Subagents at once" value={engine.value("agents")} />
+      </Row>
+      <Row
+        label="Reasoning effort"
+        desc="Saved for new sessions; Options changes it for one session. Default sends no level, so the server's own applies."
+        said={engine.said.effort}>
+        <Pick key="effort" label="Reasoning effort" value={engine.value("effort")} />
+      </Row>
+      <Row
+        label="Context window"
+        desc="How much of the model's window Kyro uses. A smaller cap compacts sooner; faster on local hardware."
+        said={engine.said.ctxlimit}>
+        <Pick key="ctxlimit" label="Context window" value={engine.value("ctxlimit")} />
+      </Row>
+      {#if status?.model_name}
+        <Row label="What {status.model_name} offers" desc="Read from its server when it answers; nothing to set here.">
+          {#snippet extra()}
+            <div class="facts">
+              {#if status.context_max}<span class="fact">Context <b>{Math.round(status.context_max / 1000)}k</b></span>{/if}
+              {#if modelOption?.meta}<span class="fact">{modelOption.meta}</span>{/if}
+              {#if status.provider}<span class="fact">on <b>{status.provider}</b></span>{/if}
+              {#if status.model_loaded}<span class="fact"><span class="dot ok" aria-hidden="true"></span>loaded</span>{/if}
+            </div>
+            {#if status.model_description}<span class="row-desc">{status.model_description}</span>{/if}
+          {/snippet}
+        </Row>
+      {/if}
+    </div>
+  </div>
+
+  {#if engine.has("ultracode") || engine.has("filters")}
+    <div class="group">
+      <div class="caption-row">
+        <h3 class="caption">Kyro console switches</h3>
+        <span class="meta">shown while the server offers them</span>
+      </div>
+      <div class="card">
+        {#if engine.has("ultracode")}
+          <Row
+            label="Ultracode"
+            desc="On: extra passes on every reply, slower and smarter. Works only with thinking on. Kept for this server."
+            said={engine.said.ultracode}>
+            <span class="state-word">{onOff("ultracode") ? "On" : "Off"}</span>
+            <Toggle
+              label="Ultracode"
+              checked={onOff("ultracode")}
+              busy={engine.busy === "ultracode"}
+              disabled={engine.busy !== "" && engine.busy !== "ultracode"}
+              onchange={(v) => engine.change("ultracode", [{ pick: v ? "On" : "Off" }])} />
+          </Row>
+        {/if}
+        {#if engine.has("filters")}
+          <Row label="Filters" desc="On: the model's filter applies. Off: the replies are uncensored. Kept for this server." said={engine.said.filters}>
+            {#snippet lead()}<Icon name="filter" size={14} />{/snippet}
+            <span class="state-word">{onOff("filters") ? "On" : "Off"}</span>
+            <Toggle
+              label="Filters"
+              checked={onOff("filters")}
+              busy={engine.busy === "filters"}
+              disabled={engine.busy !== "" && engine.busy !== "filters"}
+              onchange={(v) => engine.change("filters", [{ pick: v ? "On" : "Off" }])} />
+          </Row>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
+  <div class="group">
+    <h3 class="caption">Connection</h3>
+    <div class="card">
+      <Row
+        label="Wait for a silent server"
+        desc="How long to wait when the server sends nothing (long thinking keeps the line busy) before trying again."
+        said={engine.said.idle}>
+        <Segmented
+          label="Wait for a silent server"
+          options={["2", "3", "5", "10", "20", "30"].map((n) => ({ value: n, label: n + " min" }))}
+          value={idleMin}
+          busy={engine.busy === "idle"}
+          disabled={engine.busy !== "" && engine.busy !== "idle"}
+          onchange={(v) => engine.change("idle", [{ pick: v + " min" }])} />
+      </Row>
+      <Row
+        label="Web search key (Exa)"
+        labelFor="kds-exa"
+        desc="For web search and fetch. Empty uses Exa's free access."
+        note="Applies from the next start."
+        said={engine.said.exa}>
+        <form
+          class="keyform"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void engine.change("exa", [{ text: exa.trim() }]).then(() => (exa = ""));
+          }}>
+          <input
+            id="kds-exa"
+            class="input mono"
+            type="password"
+            autocomplete="off"
+            placeholder={engine.value("exa") || "free, no key"}
+            bind:value={exa} />
+          <button type="submit" class="btn small" disabled={engine.busy !== ""}>{exa.trim() ? "Save" : "Use the free access"}</button>
+        </form>
+      </Row>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .acct {
+    flex: 1 1 160px;
+    min-width: 0;
+    font: 400 12.5px/18px var(--k-font);
+    color: var(--k-text3);
+  }
+  .acct-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-wrap: anywhere;
+  }
+  .acct-line.ok {
+    color: var(--k-text2);
+  }
+  .acct-line.warn {
+    color: var(--k-warn-text);
+  }
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .fact {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: var(--k-s1);
+    border: 1px solid var(--k-line-soft);
+    font: 400 12px/1 var(--k-font);
+    color: var(--k-text2);
+  }
+  .fact b {
+    color: var(--k-text);
+    font-weight: 600;
+  }
+  .keyform {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .keyform .input {
+    width: 220px;
+  }
+</style>
