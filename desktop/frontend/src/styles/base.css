@@ -81,28 +81,47 @@ p {
   margin: 0;
 }
 
-/* Thin overlay scrollbars: 8 px track, the thumb shown on hover. */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-
-*:hover {
-  scrollbar-color: var(--line) transparent;
-}
-
+/* Thin overlay scrollbars (spec 2c): 8 px, no arrow buttons, no track, the
+   thumb shown on hover. WebView2 (Chromium) and WebKitGTK draw these
+   ::-webkit-scrollbar rules; scrollbar-width and scrollbar-color would
+   override them there (Chromium then draws the system's bar, with its
+   arrows), so they are only for an engine without them. */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
+  background: transparent;
+}
+
+::-webkit-scrollbar-button,
+::-webkit-scrollbar-corner,
+::-webkit-scrollbar-track {
+  display: none;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
   background: transparent;
   border-radius: 4px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 
 :hover::-webkit-scrollbar-thumb {
-  background: var(--line);
+  background-color: var(--line);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--line-strong);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  *:hover {
+    scrollbar-color: var(--line) transparent;
+  }
 }
 
 kbd,

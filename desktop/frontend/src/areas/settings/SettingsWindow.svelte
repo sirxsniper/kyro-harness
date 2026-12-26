@@ -159,7 +159,9 @@
     spying = true;
     requestAnimationFrame(() => {
       spying = false;
-      const line = main.getBoundingClientRect().top + 120;
+      // the section that fills the view: its head above a line 40% down the page
+      const r = main.getBoundingClientRect();
+      const line = r.top + Math.max(120, r.height * 0.4);
       let at = sections[0].id;
       for (const el of main.querySelectorAll<HTMLElement>("section[data-sec]")) {
         if (el.getBoundingClientRect().top <= line) at = el.dataset.sec!;
@@ -520,8 +522,7 @@
     min-width: 0;
     overflow: auto;
     padding: 32px clamp(16px, 4vw, 40px) 48px;
-    scrollbar-width: thin;
-    scrollbar-color: var(--k-line) transparent;
+    /* the scrollbar: the thin overlay one of styles/base.css */
   }
   .page {
     max-width: 760px;
