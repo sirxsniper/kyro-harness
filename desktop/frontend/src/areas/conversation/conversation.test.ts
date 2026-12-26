@@ -3,7 +3,7 @@ import type { Item } from "../../lib/contract";
 import { layout } from "./blocks";
 import { parseDiff, wordMarks } from "./diff";
 import { renderMarkdown, stableEnd } from "./markdown";
-import { commandLines, linesOf, splitThink } from "./text";
+import { commandLines, linesOf, messageParts, pasteTokens, splitThink, withoutAttached } from "./text";
 import { thoughtShows } from "./thinking";
 
 const it_ = (id: string, kind: string, fields: Record<string, unknown> = {}, parent?: string) => ({ id, kind, fields, parent }) as unknown as Item;
@@ -129,6 +129,26 @@ describe("output lines", () => {
     const bad = "exit_code: 3\nstdout:\nboom\nstderr:\nno such file\nThe command failed. Read the error above and fix its cause before running it again; do not repeat it unchanged.\n";
     expect(commandLines(bad, true)).toEqual(["boom", "no such file"]);
     expect(commandLines("exit_code: 124\nThe command timed out after 2m0s.\n", true)).toEqual([]);
+  });
+});
+
+describe("your message", () => {
+  it("draws a paste token as the paste chip, inline code and secrets as chips", () => {
+    expect(messageParts("see [pasted text 1 · 60 lines · 889 B] and `x`")).toEqual([
+      { t: "see " },
+      { t: "Pasted text 1 · 60 lines · 889 B", paste: true },
+      { t: " and " },
+      { t: "x", code: true },
+    ]);
+    expect(pasteTokens("[pasted text 1 · 1 line · 12 B]\n[pasted text 2 · 3,000 lines · 260 KB]")).toBe(2);
+  });
+
+  it("leaves out the @path the engine added for a file the window handed over, keeping the user's words", () => {
+    const text = "what is in this picture\n@C:\\Users\\me\\home\\tmp\\desktop-attach\\e6c7\\red-square.png";
+    expect(withoutAttached(text, ["red-square.png"])).toBe("what is in this picture");
+    expect(withoutAttached('look @"D:/my files/a b.png" now', ["a b.png"])).toBe("look now");
+    // a file mentioned by the user that is not an attachment stays
+    expect(withoutAttached("fix @src/app.ts please", ["red-square.png"])).toBe("fix @src/app.ts please");
   });
 });
 

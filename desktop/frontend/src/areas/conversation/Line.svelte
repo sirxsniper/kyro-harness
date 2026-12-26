@@ -12,6 +12,7 @@
   import { getApp } from "../shell/app.svelte";
   import { DocumentCard, GoalMetCard, NoticeLine, ResolvedPrompt } from "../prompts";
   import Markdown from "./Markdown.svelte";
+  import UserMessage from "./UserMessage.svelte";
   import { shown, whole, isBlob } from "./text";
 
   let { item, session }: { item: Item; session: Session } = $props();
@@ -61,6 +62,13 @@
     const t = shown(f.text as string);
     // "Kyro carries on with what that work was part of." · "· Bypass on"
     return (/^[A-Z][^\n│┌└├]*[.!?]$/.test(t.trim()) || /^· [^\n]+$/.test(t.trim())) && !/^\s/.test(t) ? t.trim() : "";
+  });
+
+  // the side question itself (/btw), echoed as "› what time is it? · a side
+  // question, not kept": your message, with that note under it
+  const sideAsk = $derived.by(() => {
+    if (item.kind !== "command_output" || isBlob(f.text)) return "";
+    return /^\s*›\s+([\s\S]+?)\s+·\s+a side question, not kept\s*$/.exec(shown(f.text as string))?.[1] ?? "";
   });
 
   // The compacted divider says it in one line, "Conversation compacted ·
@@ -131,7 +139,9 @@
 {:else if item.kind === "document"}
   <DocumentCard item={item as Item<"document">} {session} />
 {:else if item.kind === "command_output"}
-  {#if prose}
+  {#if sideAsk}
+    <UserMessage item={{ id: item.id, kind: "user_message", fields: { text: sideAsk, note: "a side question, not kept", from: "terminal" } } as Item<"user_message">} session={session.id} side />
+  {:else if prose}
     <div class="quiet" data-kind="command_output">{prose}</div>
   {:else if side}
     <div class="side" data-kind="side_answer">

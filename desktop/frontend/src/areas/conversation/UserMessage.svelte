@@ -1,40 +1,40 @@
 <script lang="ts">
-  // Your message (design spec 7): a bubble on the right, inline `code` and
-  // kept-out secrets as chips, a long message folded (8 lines, "… N more
-  // lines", the last 2), its attachments and notes under it, and on hover
-  // Rewind to here, Fork from here and Copy.
-  import { Button, Icon, bytes } from "../../lib/ui";
+  // Your message (design spec 7): a bubble on the right, inline `code`,
+  // kept-out secrets and paste tokens as chips, a long message folded (8
+  // lines, "… N more lines", the last 2), its attachments and notes under
+  // it, and on hover Rewind to here, Fork from here and Copy. A message the
+  // engine took out of the conversation (a refused reply) is drawn dimmed.
+  import { Button, Icon } from "../../lib/ui";
   import type { BlobRef, Item } from "../../lib/contract";
   import { getApp } from "../shell/app.svelte";
+  import { messageParts as parts, pasteTokens, withoutAttached } from "./text";
 
-  let { item, session }: { item: Item<"user_message">; session: string } = $props();
+  let {
+    item,
+    session,
+    side = false,
+  }: {
+    item: Item<"user_message">;
+    session: string;
+    /** A side question (/btw): not in the conversation, so nothing to rewind or fork to. */
+    side?: boolean;
+  } = $props();
   const app = getApp();
   const f = $derived(item.fields);
-  const text = $derived(f.text ?? "");
+  // the @path of a file the window handed over is the engine's, for the
+  // model: the file's chip under the bubble says it
+  const text = $derived(withoutAttached(f.text ?? "", (f.attachments ?? []).map((a) => a.name ?? "").filter(Boolean)));
   const lines = $derived(text.split("\n"));
   let full = $state(false);
   const folded = $derived(!full && lines.length > 12);
   const head = $derived(folded ? lines.slice(0, 8).join("\n") : text);
   const tail = $derived(folded ? lines.slice(-2).join("\n") : "");
   const secret = $derived(/\$KYRO_SECRET_\d+/.test(text));
+  // a paste shows once: as its chip in the bubble, where its token is
+  const pastes = $derived((f.pastes ?? []).slice(pasteTokens(text)));
   const note = $derived(
     f.private ? "· not shown to Kyro" : f.shell ? "· a command" : f.note ? f.note.replace(/^·?\s*/, "· ").replace("Kyro reads it at its next step", "at its next step") : "",
   );
-
-  // `code` and $KYRO_SECRET_N as chips; the rest as text.
-  function parts(s: string): { t: string; code?: boolean; secret?: boolean }[] {
-    const out: { t: string; code?: boolean; secret?: boolean }[] = [];
-    const re = /`([^`\n]+)`|(\$KYRO_SECRET_\d+)/g;
-    let pos = 0;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(s))) {
-      if (m.index > pos) out.push({ t: s.slice(pos, m.index) });
-      out.push(m[1] !== undefined ? { t: m[1], code: true } : { t: m[2], secret: true });
-      pos = m.index + m[0].length;
-    }
-    if (pos < s.length) out.push({ t: s.slice(pos) });
-    return out;
-  }
 
   function chip(b: BlobRef): string {
     const name = b.name ?? "file";
@@ -56,31 +56,52 @@
     }
     return "";
   });
+
+  // the engine took this message out of the conversation (a refused reply):
+  // its notice after it says so, and the model no longer has it
+  const takenOut = $derived.by(() => {
+    if (!s) return false;
+    const items = s.t.items;
+    for (let i = items.findIndex((x) => x.id === item.id) + 1; i > 0 && i < items.length; i++) {
+      const it = items[i];
+      if (it.kind === "user_message") break;
+      if (it.kind === "notice" && /^Your message was taken out of the conversation\b/.test(String((it.fields as { text?: string }).text ?? ""))) return true;
+    }
+    return false;
+  });
 </script>
 
-<div class="user" data-kind="user_message">
-  <div class={["bubble", { shell: f.shell || f.private }]}>
-    {#if f.shell || f.private}<span class="bang">{f.private ? "!!" : "!"}</span>{/if}
-    {#each parts(head) as p, i (i)}{#if p.code}<code>{p.t}</code>{:else if p.secret}<code class="secret">{p.t}</code>{:else}{p.t}{/if}{/each}
-    {#if folded}
-      <button type="button" class="more" onclick={() => (full = true)}>… {lines.length - 10} more lines</button>
-      {#each parts(tail) as p, i (i)}{#if p.code}<code>{p.t}</code>{:else}{p.t}{/if}{/each}
-    {/if}
-  </div>
-  {#if f.attachments?.length || f.pastes?.length || note}
+{#snippet piece(p: { t: string; code?: boolean; secret?: boolean; paste?: boolean })}{#if p.code}<code>{p.t}</code>{:else if p.secret}<code class="secret">{p.t}</code>{:else if p.paste}<span class="paste"><Icon name="text" size={12} />{p.t}</span>{:else}{p.t}{/if}{/snippet}
+
+<div class={["user", { out: takenOut }]} data-kind="user_message">
+  {#if text || !(f.attachments?.length || f.pastes?.length)}
+    <div class={["bubble", { shell: f.shell || f.private }]}>
+      {#if f.shell || f.private}<span class="bang">{f.private ? "!!" : "!"}</span>{/if}
+      {#each parts(head) as p, i (i)}{@render piece(p)}{/each}
+      {#if folded}
+        <button type="button" class="more" onclick={() => (full = true)}>… {lines.length - 10} more lines</button>
+        {#each parts(tail) as p, i (i)}{@render piece(p)}{/each}
+      {/if}
+    </div>
+  {/if}
+  {#if f.attachments?.length || pastes.length || note || takenOut}
     <div class="under">
       {#each f.attachments ?? [] as a (a.blob)}<span class="att"><Icon name={/\.(png|jpe?g|gif|webp)$/i.test(a.name ?? "") ? "image" : "file"} size={12} />{chip(a)}</span>{/each}
-      {#each f.pastes ?? [] as p (p.blob)}<span class="att"><Icon name="text" size={12} />{p.name ?? "Pasted text"}{p.lines ? ` · ${p.lines.toLocaleString()} lines` : ""}</span>{/each}
+      {#each pastes as p (p.blob)}<span class="att"><Icon name="text" size={12} />{p.name ?? "Pasted text"}{p.lines ? ` · ${p.lines.toLocaleString()} lines` : ""}</span>{/each}
       {#if note}<span>{note}</span>{/if}
+      {#if takenOut}<span>· taken out, not sent again</span>{/if}
     </div>
   {/if}
   {#if secret}
     <div class="kept"><Icon name="lock" size={12} />{keptLine || "A password is kept out of the chat: the commands that need it get it, the model never sees it, and Kyro forgets it when you close this session."}</div>
   {/if}
   {#if s && s.info.state !== "ended"}
+    <!-- in the row under the message, shown on hover or focus: never over the reply below -->
     <div class="acts">
-      <Button variant="ghost" size="sm" icon="rewind" iconSize={12} onclick={() => app.run("rewind", "", s)}>Rewind to here</Button>
-      <Button variant="ghost" size="sm" icon="fork" iconSize={12} onclick={() => app.run("fork", "", s)}>Fork from here</Button>
+      {#if !takenOut && !side}
+        <Button variant="ghost" size="sm" icon="rewind" iconSize={12} onclick={() => app.run("rewind", "", s)}>Rewind to here</Button>
+        <Button variant="ghost" size="sm" icon="fork" iconSize={12} onclick={() => app.run("fork", "", s)}>Fork from here</Button>
+      {/if}
       <Button variant="ghost" size="sm" icon="copy" iconSize={12} onclick={() => app.copy(text)}>Copy</Button>
     </div>
   {/if}
@@ -124,6 +145,24 @@
   .secret {
     border: 1px solid var(--code-line);
   }
+  /* the paste chip (design spec 4 Chips: paste) */
+  .paste {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 6px;
+    border: 1px solid var(--user-line);
+    background: var(--code-bg);
+    color: var(--cyan-text);
+    font: 400 12px/18px var(--mono);
+    white-space: nowrap;
+    vertical-align: 1px;
+  }
+  .out .bubble {
+    opacity: 0.55;
+  }
   .more {
     display: block;
     margin: 4px 0;
@@ -158,22 +197,27 @@
     font: 400 12.5px/18px var(--font);
     color: var(--text-2);
   }
+  /* A row of its own under the message, reaching into the gap before the
+     reply but ending above it: shown on hover, it covers nothing. */
   .acts {
     display: flex;
     gap: 2px;
+    height: 24px;
+    margin: -4px 0 -12px;
     opacity: 0;
-    transition: opacity 120ms;
-    position: absolute;
-    bottom: -30px;
-    right: 0;
-    z-index: 1;
+    visibility: hidden;
+    transition:
+      opacity 120ms,
+      visibility 0s 120ms;
   }
   .user:hover .acts,
   .user:focus-within .acts {
     opacity: 1;
+    visibility: visible;
+    transition: opacity 120ms;
   }
   .acts :global(button) {
+    height: 24px;
     font-size: 12px;
-    background: var(--bg);
   }
 </style>
