@@ -216,6 +216,11 @@
   }
 
   // "ext" reads what the session loaded again, so Extensions shows what the reload picked up
+  // What changed, as the toast of spec 8i says it ("Reloaded: new skill
+  // deploy."): the engine's "Now 1 skill · 2 commands, with …" after it
+  // counts only what is not built in, so it would contradict the lists of
+  // this page, and it does not fit under the button.
+  const reloadWords = (t: string) => t.replace(/\s+Now\b[\s\S]*$/, "");
   const reload = () => engine.command("reload", "reload", "", [], { echo: true, affects: ["mcp", "skills", "hooks", "plugins", "commands", "ext"] });
   const openData = () => backend.openEngineFile({ which: "home" }).catch(() => backend.openPath({ path: appInfo.home, how: "default" }));
 </script>
@@ -285,7 +290,7 @@
         <Icon name="refresh" spin={engine.busy === "reload"} />Reload extensions
       </button>
       <button type="button" class="btn ghost nav-btn" onclick={openData}><Icon name="folder" />Open the data folder</button>
-      {#if engine.said.reload}<span class={["saved", "nav-said", engine.said.reload.level]} role="status">{engine.said.reload.text}</span>{/if}
+      {#if engine.said.reload}<span class={["saved", "nav-said", engine.said.reload.level]} role="status">{reloadWords(engine.said.reload.text)}</span>{/if}
     </nav>
 
     {#if !chrome}
