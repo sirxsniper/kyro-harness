@@ -29,9 +29,10 @@ import (
 // pool is planned as a shared pool of a size not known; one that says one
 // chat has that chat's window to itself, whatever it says of a pool. A
 // Kyro console's card (it carries "controls" or "loaded") that says
-// nothing of its chats counts as one chat, with the card's own context as
-// its window and a shared pool of a size not known; a figure its
-// "parallel" leaves out is filled the same way. A llama.cpp server says
+// nothing of its chats runs as many as its engine's "kyro": {"slots": N}
+// says (Kyro's engine itself), else counts as one chat, with the card's
+// own context as its window and a shared pool of a size not known; a
+// figure its "parallel" leaves out is filled the same way. A llama.cpp server says
 // how many slots it has and each one's window in /props (and /slots). With
 // such a plan:
 //
@@ -826,13 +827,20 @@ func consoleCardRow(d map[string]any) bool {
 
 // consolePlan is the plan of a Kyro console's card, p being what its
 // "parallel" says (nil: nothing). A figure it does not say is filled as
-// for a card without the field: one chat (Assumed), whose window is the
-// card's meta.n_ctx, else its context_length (0 when it gives neither),
-// from a pool the chats share, of a size not known. A card that says one
-// chat has that chat's window to itself (parseParallel).
+// for a card without the field: the chats its engine runs, as Kyro's
+// engine says on its own card ("kyro": {"slots": 4}), else one chat
+// (Assumed); each chat's window is the card's meta.n_ctx, else its
+// context_length (0 when it gives neither); two or more chats share a
+// pool of a size not known. A card that says one chat has that chat's
+// window to itself (parseParallel).
 func consolePlan(p *Parallel, d map[string]any) *Parallel {
 	if p == nil {
 		p = &Parallel{}
+	}
+	if p.Chats == 0 {
+		if k, ok := d["kyro"].(map[string]any); ok {
+			p.Chats = count(k["slots"])
+		}
 	}
 	if p.Chats == 0 {
 		p.Chats, p.Assumed = 1, true
