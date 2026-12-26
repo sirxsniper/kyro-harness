@@ -271,6 +271,9 @@ test("a guard is never answered by itself: waiting, moving into Bypass, keys typ
   expect(await page.getByText("Bypass approved the call waiting").count()).toBe(0);
   await app.waitForText("waiting for your answer");
   await shot(app, "guards-06-never-auto-answered");
+  // and nothing moves while it waits (the row of the call it asks about
+  // is not drawn with its spinner)
+  expect(await page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime === Infinity).length)).toBe(0);
 
   // The user's own answer: declined; the message box gets the held "1" back.
   await page.keyboard.press("Escape");

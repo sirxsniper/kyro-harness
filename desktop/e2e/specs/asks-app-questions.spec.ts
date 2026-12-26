@@ -91,6 +91,19 @@ async function asks(page: Page, caption: string, question: string | RegExp): Pro
   return c;
 }
 
+/** The animations running now (their names and where): none while a card waits. */
+async function moving(page: Page): Promise<string[]> {
+  return await page.evaluate(() =>
+    document
+      .getAnimations()
+      .filter((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime === Infinity)
+      .map((a) => {
+        const t = (a.effect as KeyframeEffect | null)?.target as Element | null;
+        return `${(a as CSSAnimation).animationName ?? "animation"} on ${t?.tagName.toLowerCase()}.${t?.getAttribute("class") ?? ""}`;
+      }),
+  );
+}
+
 /** What the model was told for its newest call of a tool. */
 async function told(app: App, tool: string): Promise<string> {
   return (await app.fake!.chats()).filter((c) => c.tool_name === tool).at(-1)?.tool_result ?? "";
@@ -126,6 +139,8 @@ test("ask_user: the Recommended answer, a number, its own answer, Esc, and a que
   await page.waitForTimeout(400);
   expect((await app.transcript(id)).state.status?.mode).toBe("ask");
   await shot(app, "questions-01-ask-user");
+  // nothing moves while it waits: the call that asks has no spinner row
+  expect(await moving(page)).toEqual([]);
   await page.keyboard.press("Enter");
   await app.waitForText("You answered: Blue");
   await done(app, id, n);
@@ -203,7 +218,10 @@ test("/plan: the PLAN document and its approval card, each answer and Esc", asyn
   const doc = page.getByRole("log", { name: "Conversation" });
   await expect(doc.getByText("PLAN", { exact: true }).last()).toBeVisible();
   await expect(doc.getByText("A dark mode toggle on the settings page.").last()).toBeVisible();
+  await expect(page.getByRole("contentinfo")).toContainText("waiting for your answer");
   await shot(app, "plan-01-approval-card");
+  // nothing moves while it waits: the call that asks has no spinner row
+  expect(await moving(page)).toEqual([]);
   await page.keyboard.press("Enter");
   await app.waitForText("You answered: Keep it for later");
   await done(app, id, n);
@@ -268,7 +286,10 @@ test("/goal: criteria sent back and agreed, Kyro carries the goal on until it is
   await expect(log.getByText("git --version", { exact: true }).last()).toBeVisible();
   // the panel's GOAL section says it is being agreed; the status bar's chip
   await expect(page.getByRole("complementary").getByText(/agreeing/).first()).toBeVisible();
+  await expect(page.getByRole("contentinfo")).toContainText("waiting for your answer");
   await shot(app, "goal-01-criteria-card");
+  // nothing moves while it waits: the call that asks has no spinner row
+  expect(await moving(page)).toEqual([]);
 
   // Change them: the model offers them again.
   await page.keyboard.press("2");

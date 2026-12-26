@@ -364,3 +364,41 @@ test("a subagent's card says whose it is; a card answered elsewhere goes; /mode'
   await page.keyboard.press("Escape");
   await expect(options).toBeHidden();
 });
+
+test("a card brings the conversation back from the work view, closes a popover, and the title says Needs you", async ({ launch }) => {
+  const app = await launch({
+    script: {
+      ...script,
+      turns: [
+        { name: "slow", match: { user: "(?i)^slowly write" }, reply: [{ wait_ms: 1500 }, { tool: "write_file", args: { file_path: "slow.txt", content: "slow\n" } }] },
+        ...script.turns!,
+      ],
+    },
+  });
+  const page = app.page;
+  const id = (await app.sessions())[0].id;
+  const banner = page.getByRole("banner");
+
+  // The work view is open when the card comes: the conversation comes back.
+  let n = await send(app, id, "slowly write a");
+  await page.keyboard.press("Control+e");
+  await expect(page.getByRole("log", { name: "Conversation" })).toBeHidden();
+  const c = await cardShown(page, "slow.txt");
+  await expect(page.getByRole("log", { name: "Conversation" })).toBeVisible();
+  await expect(banner).toContainText("Needs you");
+  await page.keyboard.press("Escape");
+  await done(app, id, n);
+  await expect(banner).not.toContainText("Needs you");
+
+  // Options is open when the card comes: it closes.
+  n = await send(app, id, "slowly write b");
+  await page.locator("[data-testid=composer]").getByRole("button", { name: /^Options for this session/ }).click();
+  const options = page.getByRole("dialog", { name: "Options for this session" });
+  await expect(options).toBeVisible();
+  await expect(c).toBeVisible({ timeout: 20_000 });
+  await expect(options).toBeHidden();
+  await expect(c.locator('[role="radio"][aria-checked="true"]')).toBeFocused({ timeout: 5000 });
+  await page.keyboard.press("1");
+  await done(app, id, n);
+  expect(readFileSync(join(app.home.project, "slow.txt"), "utf8")).toBe("slow\n");
+});

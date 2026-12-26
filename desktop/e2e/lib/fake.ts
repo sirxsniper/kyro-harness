@@ -106,6 +106,20 @@ export class FakeModel {
 
   /** Starts the server with a script (an object or a file); its first line is its address. */
   static async start(script?: Script | string): Promise<FakeModel> {
+    // A port fetch() refuses ("bad port": 6000, 6665-6669, 10080 …, which a
+    // low dynamic port range can give) would leave the test unable to reach
+    // it: start again on another.
+    for (let i = 0; ; i++) {
+      const f = await FakeModel.startOnce();
+      if (!fetchRefuses(Number(new URL(f.url).port)) || i === 4) {
+        if (script) await f.setScript(script);
+        return f;
+      }
+      await f.stop();
+    }
+  }
+
+  private static async startOnce(): Promise<FakeModel> {
     const args = ["-addr", "127.0.0.1:0"];
     const proc = spawn(fakeModelExe(), args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     const rl = createInterface({ input: proc.stdout! });
@@ -118,9 +132,7 @@ export class FakeModel {
       proc.once("exit", (code) => rej(new Error(`the fake model server ended (${code})`)));
     });
     rl.close();
-    const f = new FakeModel(url, proc);
-    if (script) await f.setScript(script);
-    return f;
+    return new FakeModel(url, proc);
   }
 
   /** The server's root (http://127.0.0.1:<port>). */
@@ -159,4 +171,15 @@ export class FakeModel {
     await done;
     clearTimeout(t);
   }
+}
+
+/** The ports fetch() never connects to (the Fetch standard's bad ports). */
+const badPorts = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161,
+  179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060,
+  5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+]);
+
+function fetchRefuses(port: number): boolean {
+  return badPorts.has(port);
 }
