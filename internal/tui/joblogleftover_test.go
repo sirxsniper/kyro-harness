@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -13,17 +14,22 @@ import (
 )
 
 // A job that has ended can leave a process behind that writes on to its
-// log: the work view shows what it writes, as c copies it.
+// log: the work view shows what it writes, as c copies it. A process left
+// in the job's group keeps the job running, so this one starts a session
+// of its own.
 func TestWorkViewShowsWhatAJobLeftBehindWritesLater(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs a POSIX shell")
+	}
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("needs setsid")
 	}
 	dir := t.TempDir()
 	flag := filepath.Join(dir, "go.flag")
 	bg := tools.NewBackground()
 	// The process left behind waits for the flag (20 seconds at most), so
 	// the test says when it writes.
-	cmd := `( i=0; until [ -e go.flag ] || [ $i -ge 400 ]; do sleep 0.05; i=$((i+1)); done; echo LATE$((40+2)) ) & echo early-line`
+	cmd := `setsid sh -c 'i=0; until [ -e go.flag ] || [ $i -ge 400 ]; do sleep 0.05; i=$((i+1)); done; echo LATE$((40+2))' & echo early-line`
 	it, err := bg.StartShell("sh", dir, cmd, t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)

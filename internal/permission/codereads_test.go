@@ -7,10 +7,17 @@ import (
 )
 
 // projectWith writes files into a fresh project folder and returns the
-// checker of a mode for it. The files are only read, never run.
+// checker of a mode for it. The files are only read, never run. The folder
+// is named in lower case: a test that takes the host as Windows compares
+// paths in lower case, and on Linux t.TempDir's folder, named after the
+// test, would not be there in lower case.
 func projectWith(t *testing.T, files map[string]string) func(Mode) *Checker {
 	t.Helper()
-	root := t.TempDir()
+	root, err := os.MkdirTemp("", "kyro-project-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
 	for name, text := range files {
 		p := filepath.Join(root, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
