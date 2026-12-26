@@ -282,6 +282,10 @@
   .row[aria-selected="true"] {
     background: var(--surface-3);
   }
+  /* The ring inside the row: the list's scroll box cut its top and bottom. */
+  .row:focus-visible {
+    outline-offset: -2px;
+  }
   .row[aria-disabled="true"] {
     opacity: 0.55;
   }
