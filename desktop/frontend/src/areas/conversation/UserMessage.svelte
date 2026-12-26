@@ -107,7 +107,7 @@
     <div class="kept"><Icon name="lock" size={12} />{keptLine || "A password is kept out of the chat: the commands that need it get it, the model never sees it, and Kyro forgets it when you close this session."}</div>
   {/if}
   {#if s && s.info.state !== "ended"}
-    <!-- in the row under the message, shown on hover or focus: never over the reply below -->
+    <!-- in the gap under the message, shown on hover or focus: never over the reply below -->
     <div class="acts">
       {#if !takenOut && !side}
         <Button variant="ghost" size="sm" icon="rewind" iconSize={12} onclick={() => app.run("rewind", "", s)}>Rewind to here</Button>
@@ -212,13 +212,17 @@
     font: 400 12.5px/18px var(--font);
     color: var(--text-2);
   }
-  /* A row of its own under the message, reaching into the gap before the
-     reply but ending above it: shown on hover, it covers nothing. */
+  /* Under the message, in the 16 px gap before the next item: it takes no
+     room of its own (the rhythm stays 16 between items) and, as tall as
+     that gap, it never covers the reply below. Shown on hover or focus. */
   .acts {
     display: flex;
     gap: 2px;
-    height: 24px;
-    margin: -4px 0 -12px;
+    position: absolute;
+    top: 100%;
+    right: 0;
+    height: 18px;
+    z-index: 1;
     opacity: 0;
     visibility: hidden;
     transition:
@@ -232,7 +236,9 @@
     transition: opacity 120ms;
   }
   .acts :global(button) {
-    height: 24px;
+    height: 18px;
+    padding: 0 6px;
     font-size: 12px;
+    line-height: 18px;
   }
 </style>
