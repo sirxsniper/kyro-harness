@@ -481,7 +481,7 @@ func (m *model) regSync(now bool) {
 			e.ModelName = md.Info.Shown()
 		}
 		e.Mode = m.a.Mode().String()
-		if m.rcOn() || m.rc.linkID != "" {
+		if m.rcLinked() || m.rc.linkID != "" {
 			s := m.rc.status
 			rr := &bg.Remote{Session: m.rc.linkID, URL: s.URL, Server: m.rc.server, State: s.State, Viewers: s.Viewers, Why: s.Why}
 			if rr.URL == "" {
@@ -512,9 +512,9 @@ func (m *model) regSync(now bool) {
 			e.Waiting = m.hlAsked()
 		case m.running:
 			e.State = bg.StateWorking
-		case m.rcOn() && m.rc.status.State == remote.Connecting:
+		case m.rcLinked() && m.rc.status.State == remote.Connecting:
 			e.State = bg.StateConnecting
-		case m.rcOn() && m.rc.status.State == remote.Retrying:
+		case m.rcLinked() && m.rc.status.State == remote.Retrying:
 			e.State = bg.StateRetrying
 		default:
 			e.State = bg.StateIdle

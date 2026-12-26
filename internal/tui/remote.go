@@ -38,6 +38,7 @@ import (
 type rcState struct {
 	mirror  *remote.Mirror // the transcript, kept while remote control is on (rcKeep)
 	link    *remote.Link   // nil while it is off
+	view    *remote.View   // Kyro Desktop's window, which watches for the whole session (desktop.go)
 	server  string         // the server whose sign-in it uses
 	base    string         // and its address
 	status  remote.Status
@@ -84,24 +85,29 @@ func (m *model) mirror() *remote.Mirror {
 	return m.rc.mirror
 }
 
-// rcOn reports whether remote control is on.
-func (m *model) rcOn() bool { return m.rc.link != nil }
+// rcOn reports whether anything watches the mirror: remote control's
+// link, or Kyro Desktop's window. The items, state and prompts are kept
+// and the page's commands run while it does.
+func (m *model) rcOn() bool { return m.rc.link != nil || m.rc.view != nil }
+
+// rcLinked reports whether remote control (the console link) is on.
+func (m *model) rcLinked() bool { return m.rc.link != nil }
 
 // cmdRemote is /remote-control: on (no word or "on"), off, or status.
 func (m *model) cmdRemote(args string) tea.Cmd {
 	switch strings.ToLower(strings.TrimSpace(args)) {
 	case "", "on", "start":
-		if m.rcOn() {
+		if m.rcLinked() {
 			return m.rcShow(true)
 		}
 		return m.rcStart()
 	case "off", "stop", "end":
-		if !m.rcOn() {
+		if !m.rcLinked() {
 			return m.say("Remote control is not on.", "info")
 		}
 		return m.rcStop("off", "Remote control is off: the page shows the session has ended.")
 	case "status":
-		if !m.rcOn() {
+		if !m.rcLinked() {
 			return m.say("Remote control is off. /remote-control turns it on.", "info")
 		}
 		return m.rcShow(true)
@@ -300,6 +306,9 @@ func (m *model) rcKeep() {
 // screen session drops the transcript it kept for the page. A session
 // without a screen keeps it: it ends with its remote control.
 func (m *model) rcMirrorOff() {
+	if m.rc.view != nil {
+		return // Kyro Desktop's window still watches
+	}
 	agent.SetMirrored(false)
 	if !m.o.Headless {
 		m.mirror().Keep(false)
@@ -543,7 +552,7 @@ func (m *model) rcPrint(b block) tea.Cmd {
 // rcChip is the status bar's chip while remote control is on ("" while
 // off).
 func (m *model) rcChip() string {
-	if !m.rcOn() {
+	if !m.rcLinked() {
 		return ""
 	}
 	s := m.rc.status

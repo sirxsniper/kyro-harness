@@ -647,7 +647,7 @@ func (m *model) rcReset(reason string) {
 	// The conversation changed (/new, /resume, /fork): while remote
 	// control is on it keeps the chat, which the new conversation's log
 	// records, so it comes back to this chat when it is opened again.
-	if m.rcOn() {
+	if m.rcLinked() {
 		m.rc.recorded = ""
 		m.rcRecord()
 	}

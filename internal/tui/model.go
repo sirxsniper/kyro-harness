@@ -112,6 +112,9 @@ type Options struct {
 	// Headless: no screen (a background session, kyro --rc --fg). Nothing
 	// is drawn and the terminal is never asked anything (headless.go).
 	Headless bool
+	// Desktop: a session of Kyro Desktop's (desktop.go). Nothing is drawn
+	// either; the window is the way in, through the view it watches.
+	Desktop bool
 	// Registry is this process's entry among the Kyro Code processes
 	// (nil: none), kept up to date with the conversation and remote
 	// control, so kyro ps and kyro --rc see them.
@@ -314,6 +317,7 @@ type model struct {
 	rc rcState
 
 	hl    *headless   // the session without a screen, while it runs (headless.go)
+	desk  *deskState  // the session of Kyro Desktop's, while it runs (desktop.go)
 	upd   updateState // a newer Kyro, as the last check found (updates.go)
 	intro *introState // the start banner's opening in the inline screen, while it plays (intro.go)
 }
@@ -455,6 +459,10 @@ func tick() tea.Cmd {
 }
 
 func (m *model) Init() tea.Cmd {
+	if m.o.Desktop {
+		// The size, the window's view and the first message (desktop.go).
+		return func() tea.Msg { return deskStartMsg{} }
+	}
 	if m.o.Headless {
 		// The size, remote control and the first message, in that order
 		// (headless.go).
@@ -691,7 +699,7 @@ func (m *model) takeIn(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// each would draw the whole screen once more; the timer (ten a second)
 	// and keys look for a gap just as well.
 	_, event := msg.(evMsg)
-	if !m.full && m.sized && m.work == nil && since > 300*time.Millisecond && !working && !event && !m.o.Headless {
+	if !m.full && m.sized && m.work == nil && since > 300*time.Millisecond && !working && !event && !m.o.Headless && !m.o.Desktop {
 		need := 3
 		if m.running {
 			need = 5
@@ -709,6 +717,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case hlMsg:
 		return m, m.hlUpdate(msg)
+	case deskMsg:
+		return m, m.deskUpdate(msg)
 	case screenStopMsg:
 		return m, tea.Quit // saved as at /exit; the goodbye says why
 
@@ -752,7 +762,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.drawnWidth = msg.Width
 			// The logo's opening starts with this first frame; in the
 			// inline screen it plays in the live area (intro.go).
-			if openingPlays && !m.o.Headless {
+			if openingPlays && !m.o.Headless && !m.o.Desktop {
 				m.logo.opened = m.logoClock()
 				m.startIntro()
 			}
@@ -1308,7 +1318,7 @@ func (m *model) clearScreenTo(blocks ...block) tea.Cmd {
 // ---- view ---------------------------------------------------------------------
 
 func (m *model) View() string {
-	if m.o.Headless {
+	if m.o.Headless || m.o.Desktop {
 		return "" // nothing is drawn, and hundreds of events a second lay out no frame
 	}
 	s := m.view()

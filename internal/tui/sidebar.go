@@ -152,7 +152,7 @@ func (m *model) hwLater(after time.Duration) tea.Cmd {
 func (m *model) hwSampled(h hwInfo) tea.Cmd {
 	m.hw = h
 	m.fr.hwArmed = false
-	if m.away() && !m.rcOn() {
+	if m.away() && !m.rcLinked() {
 		return nil
 	}
 	return m.hwLater(hwEvery)

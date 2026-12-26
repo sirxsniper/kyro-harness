@@ -177,7 +177,11 @@ func (m *model) alert(title, body string) tea.Cmd {
 			})
 		}
 		if mode != "off" {
-			sendAlert(mode, title, body)
+			if d := m.desk; d != nil {
+				d.alert(title, body) // Kyro Desktop's window calls you, as itself
+			} else {
+				sendAlert(mode, title, body)
+			}
 		}
 		return nil
 	}
