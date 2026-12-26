@@ -405,7 +405,13 @@ func (AgentTool) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	if err != nil {
 		return errResult("the %s subagent failed: %v", role, err)
 	}
-	return Result{Content: rep + builderVerdict(env, role, start), Display: role + " · " + fmt.Sprintf("%d lines", strings.Count(rep, "\n")+1)}
+	return Result{Content: rep + builderVerdict(env, role, start), Display: role + " · " + reportLines(rep)}
+}
+
+// reportLines is how long a report is: "1 line", "12 lines".
+func reportLines(rep string) string {
+	n := strings.Count(rep, "\n") + 1
+	return fmt.Sprintf("%d line%s", n, plural(n))
 }
 
 // builderVerdict is what Kyro adds to the report of a builder the main
@@ -462,7 +468,7 @@ func waitAgent(ctx context.Context, env *Env, it BackgroundItem) Result {
 		}
 		return Result{Content: msg, Display: fmt.Sprintf("agent %d · stopped", got.ID), IsError: true}
 	}
-	return Result{Content: got.Report + builderVerdict(env, got.Role, got.Started), Display: fmt.Sprintf("%s · agent %d · %d lines", got.Role, got.ID, strings.Count(got.Report, "\n")+1)}
+	return Result{Content: got.Report + builderVerdict(env, got.Role, got.Started), Display: fmt.Sprintf("%s · agent %d · %s", got.Role, got.ID, reportLines(got.Report))}
 }
 
 // progressText says how far an agent has got: time, tool calls, what now.

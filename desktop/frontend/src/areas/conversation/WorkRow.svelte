@@ -5,6 +5,7 @@
   import { Chip, Icon, Spinner, duration } from "../../lib/ui";
   import type { AgentFields, Item, JobFields } from "../../lib/contract";
   import { getApp } from "../shell/app.svelte";
+  import { jobName, taskHead } from "../panel/lib/work";
 
   let { item }: { item: Item } = $props();
   const app = getApp();
@@ -19,7 +20,7 @@
     <Icon name="agent" size={16} style="color: var(--purple); flex: none" />
     <span class="label">Agent</span>
     {#if agent.role}<Chip kind="role">{agent.role}</Chip>{/if}
-    <span class="what">{agent.title}{agent.activity && agent.state === "running" ? ` · ${agent.activity}` : agent.task ? ` · ${agent.task}` : ""}</span>
+    <span class="what">{agent.title}{agent.activity && agent.state === "running" ? ` · ${agent.activity}` : agent.task ? ` · ${taskHead(agent.task)}` : ""}</span>
     {#if agent.background}<span class="tag">bg</span>{/if}
     <span class="time tnum">{took}</span>
     {#if agent.state === "running"}<Spinner size={14} />
@@ -29,7 +30,8 @@
   {:else if job}
     <Icon name="job" size={16} style="color: var(--warn); flex: none" />
     <span class="label">Job</span>
-    <span class="what">{job.state === "running" ? "Started background job" : "Background job"}: {job.label}{job.command ? " · " : ""}<span class="mono">{job.command}</span></span>
+    <!-- one row (spec 7): "Started background job: job 1 · php -S localhost:8123" -->
+    <span class="what">{job.state === "running" ? "Started background job" : "Background job"}: {jobName(item)}{job.label && job.label !== job.command ? " · " + job.label : ""}{job.command ? " · " : ""}<span class="mono">{job.command}</span></span>
     <span class="time tnum">{took}</span>
     {#if job.state === "running"}<span class="dot" aria-label="running"></span>
     {:else if job.exit_code === 0}<span class="ok">exit 0</span>

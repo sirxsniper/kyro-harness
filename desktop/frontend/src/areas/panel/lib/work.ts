@@ -63,9 +63,11 @@ export function readWork(items: Item[]): WorkModel {
       case "todo":
         todo = it as Item<"todo">;
         break;
-      case "agent":
-        agents.set(it.id, { ...(it.fields as AgentFields), id: it.id, steps: [] });
+      case "agent": {
+        const f = it.fields as AgentFields;
+        agents.set(it.id, { ...f, task: agentTask(f.task), id: it.id, steps: [] });
         break;
+      }
       case "job":
         jobs.push({ ...(it.fields as JobFields), id: it.id });
         break;
@@ -113,6 +115,21 @@ function byRunningThenNewest(a: { state: string; started_at: number }, b: { stat
   const ra = a.state === "running" ? 0 : 1;
   const rb = b.state === "running" ? 0 : 1;
   return ra - rb || (b.started_at ?? 0) - (a.started_at ?? 0);
+}
+
+/** An agent's task as the user reads it: without the lines Kyro adds for
+ * the agent itself ("[Kyro] The workflow this step belongs to …"). */
+export function agentTask(task: string | undefined): string | undefined {
+  if (task === undefined) return undefined;
+  const i = task.search(/\s*\[Kyro\]/);
+  return (i >= 0 ? task.slice(0, i) : task).trim();
+}
+
+/** An agent's task in a row: its first sentence (or line). */
+export function taskHead(task: string | undefined): string {
+  const t = (agentTask(task) ?? "").split(/\r?\n/).find((l) => l.trim()) ?? "";
+  const m = /^(.+?[.!?])(\s|$)/.exec(t.trim());
+  return (m ? m[1] : t).trim();
 }
 
 /** A job's state in the agents' words: running, finished, stopped, failed. */
