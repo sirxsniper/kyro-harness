@@ -77,8 +77,8 @@ Every download is checked against the release's SHA-256 list before it is instal
 - It needs the Microsoft Edge WebView2 Runtime. Windows 11 always has it; on Windows 10 the installer tells you if it is missing and where to get it.
 - The programs are not signed. Code signing is prepared, not applied for yet, so SmartScreen warns on the first run.
 - It uses about 310 MB of memory with one idle session, and about 350 MB after a long reply. Each more open session adds about 60 MB.
-- While a reply streams fast, it uses a quarter to a third of one CPU core (24 to 31 % while a 30B model wrote 260 to 440 tokens a second), mostly WebView2 drawing the page. While a turn waits with no words showing (a tool running, or the thinking folded), the spinners use about 5 to 7 %. Turning Motion off in Settings › Appearance lowers both.
-- Idle with the window in front, it uses about 1 % of one core, because the status bar refreshes the machine's figures every two seconds. Minimised, it uses about 0.1 %.
+- While a reply streams, it uses an eighth to a third of one CPU core, more the faster the model writes (13 % at 160 tokens a second, 24 to 31 % at 260 to 440, with a 30B model), mostly WebView2 drawing the page. While a turn waits with no words showing (a tool running, or the thinking folded), the spinners use about 5 to 7 %. Turning Motion off in Settings › Appearance lowers both.
+- Idle with the window in front, it uses up to about 1 % of one core (0.1 to 0.7 % in the last runs), because the status bar refreshes the machine's figures every two seconds. Minimised, it uses about 0.1 %.
 - When several cards wait at once, the one shown does not yet say "1 more waiting".
 - Taking back a queued message takes back all of them, not only the newest.
 - A model server that refuses every request that offers tools gets an error on each turn; Kyro does not yet try again without tools.

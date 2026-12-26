@@ -694,9 +694,10 @@ test("L11: two sessions in two projects, the second opened while the first works
   await app.sendMessage("Write a 300-word story about a fox in a forest. Do not use any tools.");
   await expect.poll(() => status(app, a), { timeout: 30_000 }).toBe("working");
 
-  // Ctrl O: the second project (the folder picker answered in the page), a session of its own.
+  // Ctrl Shift O (Open a folder; Ctrl O is the tool output's): the second project
+  // (the folder picker answered in the page), a session of its own.
   await catchCalls(app, { PickFolder: second });
-  await page.keyboard.press("Control+o");
+  await page.keyboard.press("Control+Shift+O");
   const b = await until("the second session", async () => (await app.sessions()).find((s) => s.id !== a && s.state === "ready")?.id, 30_000, 200);
   await expect(page.getByRole("main", { name: "Session" })).not.toContainText("fox in a forest");
   expect(await status(app, a)).toMatch(/working|waiting/);

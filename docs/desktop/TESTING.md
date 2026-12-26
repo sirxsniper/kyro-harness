@@ -432,7 +432,7 @@ it); timeouts are generous (a tool task may take minutes).
 | L8 | Options' reasoning effort changed (the levels waited for as the window shows them; a server that lists levels the window does not offer fails it): the next request carries it; the Context popover and the status: the model's window as the server lists it |
 | L9 | With `-Vision`: a PNG attached with the Attach button; the model says what is in it (a red disc); the request carried the picture to that model |
 | L10 | While a real reply streams: the app's CPU and private memory by process (window, core, WebView2), then idle after the turn; the model's tok/s (the app's and the proxy's); set against the budget in the notes (the resource probe is its gate); after the turn no endless animation runs and the CPU is near nothing |
-| L11 | A second session in a second project (Ctrl O) opened while the first works: both finish; the rail switches between them, each with its own conversation |
+| L11 | A second session in a second project (Ctrl Shift O) opened while the first works: both finish; the rail switches between them, each with its own conversation |
 
 ## Live checklist (by hand, announced first: it loads models)
 
