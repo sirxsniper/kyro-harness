@@ -5,7 +5,7 @@
   import Icon from "../Icon.svelte";
   import StopButton from "./StopButton.svelte";
   import { stopTarget } from "../lib/commands";
-  import { duration, endOfPath } from "../lib/format";
+  import { ago, endOfPath, stepDuration } from "../lib/format";
   import { copyText, getBackend, openFile, type Toasts } from "../lib/host.svelte";
   import { jobAddress, jobName, jobState, type JobView } from "../lib/work";
   import type { Session } from "../../../lib/session/store.svelte";
@@ -24,6 +24,20 @@
   const tail = $derived(job.tail ?? []);
   const addr = $derived(jobAddress(job));
   const folder = $derived(session.info?.folder ?? "");
+  // "pid 1234 · 4m 10s · ended just now · stopped by the user": only the
+  // parts it has, the time never below 0 (the engine's and the window's
+  // clocks may differ by a little).
+  const where = $derived(
+    [
+      job.pid ? `pid ${job.pid}` : "",
+      stepDuration(Math.max(0, (job.ended_at ?? Math.max(now, job.started_at)) - job.started_at)),
+      job.ended_at ? "ended " + ago(Math.min(job.ended_at, now), now) : "",
+      startedBy ? "started by " + startedBy : "",
+      job.stopped_by ? "stopped by " + job.stopped_by : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  );
 
   export function copyOutput() {
     void copyText(tail.join("\n"), "the output", toasts);
@@ -46,9 +60,7 @@
       {jobName(job)}
       {#if state === "running"}<span class="kdp-chip warn">running</span>{:else if state === "stopped"}<span class="kdp-chip">stopped</span>{:else if state === "failed"}<span class="kdp-chip bad">exit {job.exit_code ?? "?"}</span>{:else}<span class="kdp-chip ok">exit {job.exit_code ?? 0}</span>{/if}
     </h2>
-    <p class="where kdp-num">
-      {job.pid ? `pid ${job.pid} · ` : ""}{duration((job.ended_at ?? now) - job.started_at)}{job.ended_at ? " · ended" : ""}{startedBy ? " · started by " + startedBy : ""}{job.stopped_by ? " · stopped by " + job.stopped_by : ""}
-    </p>
+    <p class="where kdp-num">{where}</p>
     {#if addr && state === "running"}
       <button type="button" class="addr kdp-mono" onclick={openAddr}><span class="live"></span>serving {addr}<Icon name="external" size={12} /></button>
     {/if}

@@ -6,7 +6,7 @@
   import StepRow from "./StepRow.svelte";
   import StopButton from "./StopButton.svelte";
   import { stopTarget } from "../lib/commands";
-  import { duration, phaseName, plural } from "../lib/format";
+  import { ago, phaseName, plural, stepDuration } from "../lib/format";
   import { copyText, type Toasts } from "../lib/host.svelte";
   import type { AgentView } from "../lib/work";
   import type { Session } from "../../../lib/session/store.svelte";
@@ -16,7 +16,18 @@
   let allTask = $state(false);
   const report = $derived(typeof agent.report === "string" ? agent.report : (agent.report?.preview ?? ""));
   const running = $derived(agent.state === "running");
-  const tools = $derived(agent.tool_calls ?? agent.steps.length);
+  // never fewer than the steps listed (the engine's count can lag them)
+  const tools = $derived(Math.max(agent.tool_calls ?? 0, agent.steps.length));
+  // How long it has run: never shorter than its steps took (the engine's and
+  // the window's clocks may differ by a little); short spans to a tenth.
+  const took = $derived.by(() => {
+    let end = agent.ended_at ?? now;
+    for (const s of agent.steps) {
+      const f = s.fields;
+      if (f.started_at && f.duration_ms !== undefined) end = Math.max(end, f.started_at + f.duration_ms);
+    }
+    return stepDuration(Math.max(0, end - agent.started_at));
+  });
   const longTask = $derived((agent.task ?? "").split("\n").length > 4 || (agent.task ?? "").length > 360);
 
   export function copyReport() {
@@ -37,11 +48,11 @@
     </p>
     <p class="stats kdp-num">
       <span><strong>{tools}</strong> {tools === 1 ? "tool" : "tools"}</span>
-      <span><strong>{duration((agent.ended_at ?? now) - agent.started_at)}</strong></span>
+      <span><strong>{took}</strong></span>
       {#if agent.files?.length}<span><strong>{agent.files.length}</strong> {agent.files.length === 1 ? "file" : "files"} changed</span>{/if}
     </p>
     <div class="acts">
-      <button type="button" class="kdp-btn" onclick={copyReport}><Icon name="copy" size={14} />Copy the report<kbd>C</kbd></button>
+      <button type="button" class="kdp-btn" disabled={!report} title={report ? undefined : "Nothing to copy yet: this agent has not reported."} onclick={copyReport}><Icon name="copy" size={14} />Copy the report<kbd>C</kbd></button>
       {#if running && agent.background}
         <StopButton question={`Stop ${agent.title} (${agent.role})?`} bind:armed={stopArmed} onstop={() => stopTarget(session, agent.id, toasts)} />
       {/if}
@@ -98,7 +109,7 @@
     {/if}
   </section>
   {#if !running && agent.ended_at}
-    <p class="small">{plural(tools, "tool call")} · ended {duration(now - agent.ended_at)} ago</p>
+    <p class="small">{plural(tools, "tool call")} · ended {ago(Math.min(agent.ended_at, now), now)}</p>
   {/if}
 </div>
 
