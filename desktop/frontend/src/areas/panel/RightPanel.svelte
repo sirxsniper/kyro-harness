@@ -160,12 +160,14 @@
   .body {
     flex: 1;
     min-height: 0;
-    padding: 8px 16px 16px;
+    /* 8 px on the right plus the 8 px kept for the scrollbar: the content
+       ends 16 px from the edge, as it starts 16 px from the left, and does
+       not shift when the bar comes */
+    padding: 8px 8px 16px 16px;
     display: flex;
     flex-direction: column;
     gap: 20px;
     outline: none;
-    /* room kept for the scrollbar: content does not shift when it comes */
     scrollbar-gutter: stable;
   }
   .empty {
