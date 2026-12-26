@@ -976,7 +976,11 @@ func (m *model) configRules() tea.Cmd {
 	add("ask", "this project", pr.Ask)
 	add("deny", "this project", pr.Deny)
 	if len(items) == 0 {
-		return m.say("No saved rules. Answering \"don't ask again\" in a permission box saves one for this project.", "info")
+		where := "in a permission box"
+		if m.desk != nil {
+			where = "on a permission card" // Kyro Desktop's word for it
+		}
+		return m.say("No saved rules. Answering \"don't ask again\" "+where+" saves one for this project.", "info")
 	}
 	m.pick = &picker{title: "Permission rules", items: items, onPick: func(it pickItem) tea.Cmd {
 		v := it.Value.([3]string)

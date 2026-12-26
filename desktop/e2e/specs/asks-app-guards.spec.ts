@@ -216,7 +216,9 @@ test("stopping a program Kyro did not start: no keeps it running, yes stops it",
 
     let n = await send(app, id, "free the port");
     let c = await guard(page, "stops a program Kyro did not start: asked every time", "Bypass");
-    await expect(c).toContainText(`(PID ${pid}), which Kyro did not start?`);
+    // the question names what would stop (design spec 8g: "It would stop: node.exe (pid 4120), …")
+    await expect(c).toContainText("It would stop: ");
+    await expect(c).toContainText(`(pid ${pid}), which another program started.`);
     await expect(c).toContainText("STOPS");
     await shot(app, "guards-05-stop-other");
     await decline(page, c, "Use port 3001 instead; leave my dev server running.");
