@@ -32,6 +32,7 @@ export type ThinkingShow = "collapsed" | "full" | "hidden";
 export type NotifyWhen = "background" | "always" | "never";
 export type CloseWhileWorking = "ask" | "background" | "stop";
 export type RightTab = "work" | "changes" | "pictures" | "session";
+export type UpdateMode = "notify" | "auto" | "off";
 
 export interface Prefs {
   theme: Theme;
@@ -54,6 +55,8 @@ export interface Prefs {
   keys: Record<string, string>;
   /** Command that opens a file at a line, with {file} and {line} ("" finds one). */
   editor: string;
+  /** A newer Kyro Desktop: notify (tell me), auto (download it, install it when the app quits), off (look only when asked). */
+  updates: UpdateMode;
   window: WindowPlace;
   importDeclined: boolean;
 }
@@ -187,6 +190,7 @@ export function defaultPrefs(): Prefs {
     rightWidth: 340,
     keys: {},
     editor: "",
+    updates: "notify",
     window: { x: 0, y: 0, width: 0, height: 0, maximised: false, known: false },
     importDeclined: false,
   };

@@ -258,6 +258,9 @@ func (d *Desktop) quitNow() {
 	}
 	go func() {
 		d.stopAll()
+		if d.upd != nil {
+			d.upd.installOnQuit() // prefs.updates auto: a downloaded version goes in now
+		}
 		if d.app != nil {
 			d.app.Quit()
 		}

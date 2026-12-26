@@ -51,9 +51,9 @@ func TestEventNamesMatchTypeScript(t *testing.T) {
 
 // TestPrefsNormalise keeps every pref in range.
 func TestPrefsNormalise(t *testing.T) {
-	p := Prefs{Theme: "purple", FontSize: 99, SidebarWidth: 10}
+	p := Prefs{Theme: "purple", FontSize: 99, SidebarWidth: 10, Updates: "sometimes", Motion: "off", RightTab: "session"}
 	p.Normalise()
-	if p.Theme != "system" || p.FontSize != 20 || p.SidebarWidth != 200 || p.Keys == nil {
+	if p.Theme != "system" || p.FontSize != 20 || p.SidebarWidth != 200 || p.Keys == nil || p.Updates != "notify" || p.Motion != "off" || p.RightTab != "session" {
 		t.Fatalf("normalised prefs = %+v", p)
 	}
 	d := DefaultPrefs()

@@ -55,7 +55,7 @@ owns these files; during the frontend phase they are read-only (PLAN.md).
 | `pickFolder(req)`, `pickFiles(req)`, `pickSave(req)` | The system's dialogs; `""` / `[]` when cancelled |
 | `clipboardWrite(text)` | Text to the clipboard (pictures go through the WebView's own clipboard API) |
 | `editText(text): string` | Opens the text in the user's editor ($VISUAL or $EDITOR as the terminal's, VS Code and Cursor with `--wait`; else Notepad) and resolves with it as saved when the editor closes: "Write in your editor" (`Ctrl G`). The call waits that long: show it as waiting |
-| `update(check): UpdateInfo`, `installUpdate()` | Kyro Desktop's own updates (GitHub releases tagged `desktop-v*`, a minute after start and every 6 h): `state` idle, checking, downloading (`progress` 0-1, `kd:update` as it goes), ready, failed (`error`), off (development, isolated or portable builds). `installUpdate` downloads when not done yet, checks the size and the release's SHA-256, ends every session as `/exit`, runs the per-user installer silently and starts the app again |
+| `update(check): UpdateInfo`, `installUpdate()` | Kyro Desktop's own updates (GitHub releases tagged `desktop-v*`, a minute after start and every 2 h, as `prefs.updates` says): `state` idle, checking, downloading (`progress` 0-1, `kd:update` as it goes), ready, failed (`error`), off (development, isolated or portable builds). `installUpdate` downloads when not done yet, checks the size and the release's SHA-256, ends every session as `/exit`, runs the per-user installer silently and starts the app again |
 
 Events: `kd:prefs` (Prefs), `kd:window` (WindowInfo: maximised, fullscreen,
 focused, name; `closing` + `working` when the last window's close waits for
@@ -72,7 +72,9 @@ Desktop" with a moving bar, else the session looked at.
 full/reduced/off (reduced also when the system asks; off: nothing moves) · `fontSize` 12-20 ·
 `density` comfortable/compact · `thinking` collapsed/full/hidden ·
 `notify` background/always/never · `closeWhileWorking` ask/background/stop ·
-`idleSessionMinutes` (0 = keep) · `sidebar`, `rightPanel`, `rightTab`
+`idleSessionMinutes` (0 = keep) · `updates` notify/auto/off (a newer
+Kyro Desktop: tell me; download it and install it when the app quits;
+look only when asked) · `sidebar`, `rightPanel`, `rightTab`
 work/changes/pictures/session, `sidebarWidth`, `rightWidth` · `keys` (action → keys,
 overrides of `DefaultKeys`) · `editor` (`{file}`, `{line}`) · `window`
 (place, kept by the backend) · `importDeclined`.

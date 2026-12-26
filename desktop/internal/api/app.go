@@ -75,6 +75,10 @@ type Prefs struct {
 	// VS Code, Cursor, Zed, Notepad++, else the default app), with {file}
 	// and {line}.
 	Editor string `json:"editor"`
+	// Updates: what the app does with a newer version of itself: notify
+	// (tell me, the default), auto (download it in the background and
+	// install it when the app quits) or off (look only when asked).
+	Updates string `json:"updates"`
 	// Window is where the window was, to open it there again.
 	Window WindowPlace `json:"window"`
 	// ImportDeclined: the Kyro Code import was declined.
@@ -99,6 +103,7 @@ type PrefsPatch struct {
 	RightWidth         *int              `json:"rightWidth,omitempty"`
 	Keys               map[string]string `json:"keys,omitempty"`
 	Editor             *string           `json:"editor,omitempty"`
+	Updates            *string           `json:"updates,omitempty"`
 }
 
 // WindowPlace is the window's place and size, in screen pixels.
@@ -182,6 +187,7 @@ var (
 	NotifyWhen         = []string{"background", "always", "never"}
 	CloseWhileWorkings = []string{"ask", "background", "stop"}
 	RightTabs          = []string{"work", "changes", "pictures", "session"}
+	UpdateModes        = []string{"notify", "auto", "off"}
 )
 
 // DefaultKeys are the window's key bindings before any change: the design
@@ -235,7 +241,7 @@ var DefaultKeys = map[string]string{
 // DefaultPrefs are the prefs before any change.
 func DefaultPrefs() Prefs {
 	return Prefs{Theme: "system", Palette: "kyro", Motion: "full", FontSize: 14, Density: "comfortable", Thinking: "collapsed",
-		Notify: "background", CloseWhileWorking: "ask", IdleSessionMinutes: 30, Sidebar: true, RightPanel: true, RightTab: "work",
+		Notify: "background", CloseWhileWorking: "ask", IdleSessionMinutes: 30, Sidebar: true, RightPanel: true, RightTab: "work", Updates: "notify",
 		SidebarWidth: 264, RightWidth: 340, Keys: map[string]string{}}
 }
 
@@ -259,6 +265,7 @@ func (p *Prefs) Normalise() {
 	one(&p.Notify, NotifyWhen, d.Notify)
 	one(&p.CloseWhileWorking, CloseWhileWorkings, d.CloseWhileWorking)
 	one(&p.RightTab, RightTabs, d.RightTab)
+	one(&p.Updates, UpdateModes, d.Updates)
 	p.FontSize = clamp(p.FontSize, 12, 20, d.FontSize)
 	p.SidebarWidth = clamp(p.SidebarWidth, 200, 480, d.SidebarWidth)
 	p.RightWidth = clamp(p.RightWidth, 260, 640, d.RightWidth)
@@ -293,6 +300,7 @@ func (q PrefsPatch) Apply(p *Prefs) {
 	set(&p.CloseWhileWorking, q.CloseWhileWorking)
 	set(&p.RightTab, q.RightTab)
 	set(&p.Editor, q.Editor)
+	set(&p.Updates, q.Updates)
 	if q.FontSize != nil {
 		p.FontSize = *q.FontSize
 	}

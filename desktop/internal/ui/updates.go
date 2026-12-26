@@ -24,17 +24,19 @@ import (
 
 // Kyro Desktop's own updates: its releases on GitHub (tags desktop-v*,
 // assets KyroDesktop-Setup-<v>.exe and checksums.txt), never Kyro Code's.
-// Checked a minute after start and every 6 hours; a newer one is
-// downloaded when asked, its size and SHA-256 checked against the
-// release's checksums file, and installed with the per-user installer
-// (silent) once every session has ended, the app started again after it.
-// Off for development builds, a throwaway home and the portable app.
+// Checked a minute after start and every 2 hours (prefs.updates: notify,
+// the default, tells; auto also downloads it and installs it when the app
+// quits; off looks only when asked); a newer one is downloaded when asked,
+// its size and SHA-256 checked against the release's checksums file, and
+// installed with the per-user installer (silent) once every session has
+// ended, the app started again after it. Off for development builds, a
+// throwaway home and the portable app.
 
 // releasesURL lists the releases (tests point it at a fake server).
 var releasesURL = "https://api.github.com/repos/sirxsniper/kyro-harness/releases?per_page=40"
 
 // updateEvery is how often a newer version is looked for.
-const updateEvery = 6 * time.Hour
+const updateEvery = 2 * time.Hour
 
 type updater struct {
 	d      *Desktop
@@ -87,7 +89,17 @@ func (u *updater) start() {
 			case <-u.d.stop:
 				return
 			case <-t.C:
-				u.check(context.Background())
+				switch u.d.prefs.Get().Updates {
+				case "off":
+				case "auto":
+					if u.check(context.Background()).Available {
+						if err := u.download(context.Background()); err != nil {
+							u.set(func(i *api.UpdateInfo) { i.State, i.Error = "failed", err.Error() })
+						}
+					}
+				default:
+					u.check(context.Background())
+				}
 				t.Reset(updateEvery)
 			}
 		}
@@ -371,9 +383,23 @@ func (d *Desktop) InstallUpdate() error {
 	d.quitting = true
 	d.mu.Unlock()
 	d.stopAll()
-	// A shell of its own waits for this app to end, runs the installer
-	// silently, then starts the app again.
-	line := fmt.Sprintf(`/s /c "ping -n 3 127.0.0.1 >nul & "%s" /S & start "" "%s""`, file, exe)
+	if err := runInstaller(file, exe); err != nil {
+		return err
+	}
+	if d.app != nil {
+		d.app.Quit()
+	}
+	return nil
+}
+
+// runInstaller starts a shell of its own that waits for this app to end,
+// runs the installer silently, then starts the app again (restart: its
+// path; "": it stays closed).
+func runInstaller(file, restart string) error {
+	line := fmt.Sprintf(`/s /c "ping -n 3 127.0.0.1 >nul & "%s" /S"`, file)
+	if restart != "" {
+		line = fmt.Sprintf(`/s /c "ping -n 3 127.0.0.1 >nul & "%s" /S & start "" "%s""`, file, restart)
+	}
 	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"))
 	hideConsole(cmd)
 	setRawArgs(cmd, line)
@@ -381,8 +407,23 @@ func (d *Desktop) InstallUpdate() error {
 		return fmt.Errorf("the installer could not start: %w", err)
 	}
 	cmd.Process.Release()
-	if d.app != nil {
-		d.app.Quit()
-	}
 	return nil
+}
+
+// installOnQuit installs a downloaded newer version as the app quits, when
+// prefs.updates is auto: the sessions have ended; the app is not started
+// again (the next start is the new version).
+func (u *updater) installOnQuit() {
+	if u.off || u.d.prefs.Get().Updates != "auto" {
+		return
+	}
+	u.mu.Lock()
+	ready, file := u.info.State == "ready", u.file
+	u.mu.Unlock()
+	if !ready || file == "" {
+		return
+	}
+	if err := runInstaller(file, ""); err != nil {
+		u.d.log.warn("the update could not be installed as the app quit: %v", err)
+	}
 }
