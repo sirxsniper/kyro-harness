@@ -93,9 +93,10 @@
   .primary:hover {
     background: var(--cyan-hover);
   }
+  /* white at rest in the light theme, surface-3 (its hover there) in the dark (4, Buttons) */
   .secondary {
     border: 1px solid var(--line);
-    background: var(--surface-3);
+    background: var(--button-2);
     color: var(--text);
   }
   .secondary:hover,

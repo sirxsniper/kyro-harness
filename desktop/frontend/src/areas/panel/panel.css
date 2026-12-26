@@ -56,18 +56,10 @@
   --p-display: var(--display, "Space Grotesk", Inter, "Segoe UI Variable Display", Cantarell, sans-serif);
   /* the secondary button's fill (4, Buttons): surface-3 in the dark theme,
      white in the light one, where surface-3 is its hover */
-  --p-btn: var(--surface-3, #1a2a4a);
+  --p-btn: var(--button-2, #1a2a4a);
   font-family: var(--p-ui);
   color: var(--p-text);
   -webkit-font-smoothing: antialiased;
-}
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) .kdp {
-    --p-btn: var(--surface-2, #ffffff);
-  }
-}
-:root[data-theme="light"] .kdp {
-  --p-btn: var(--surface-2, #ffffff);
 }
 
 .kdp *,
