@@ -144,7 +144,9 @@
 
 <CommandPalette />
 <DialogHost />
-<ToastHost />
+<!-- With the right panel beside the conversation, toasts keep inside its
+     width (16 px either side), off the composer and its hint row. -->
+<div class="toastcol" style:--kdp-toast-w={rightCol ? `${rightW - 32}px` : undefined}><ToastHost /></div>
 {#if app.ui.help}<HelpDialog />{/if}
 
 <style>
@@ -221,5 +223,8 @@
     z-index: 15;
     box-shadow: var(--shadow-pop);
     background: var(--surface-1);
+  }
+  .toastcol {
+    display: contents;
   }
 </style>

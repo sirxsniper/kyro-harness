@@ -74,7 +74,8 @@
     right: 16px;
     bottom: var(--kdp-toast-bottom, 40px);
     z-index: 50;
-    width: min(380px, calc(100vw - 32px));
+    /* 380 at most; within the right panel when it shows (the shell's --kdp-toast-w) */
+    width: min(var(--kdp-toast-w, 380px), 380px, calc(100vw - 32px));
     display: flex;
     flex-direction: column;
     gap: 8px;
