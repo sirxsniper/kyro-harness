@@ -42,7 +42,8 @@
     <h2 class="kdp-caps" id="kdp-goal-h">Goal</h2>
     <span class={["kdp-chip", statusChip[goal.status] ?? "info"]} style="margin-left: auto">{statusWord[goal.status] ?? goal.status}</span>
   </div>
-  <p class="text">{goal.text}</p>
+  <!-- capitalised as the session's name is (the title bar, the header, the rail) -->
+  <p class="text">{goal.text.charAt(0).toUpperCase() + goal.text.slice(1)}</p>
   <p class="line kdp-num">
     {statusWord[goal.status] ?? goal.status} · {goal.turns}
     {goal.turns === 1 ? "turn" : "turns"}{#if goal.auto > 0}, {goal.auto} automatic{/if}
