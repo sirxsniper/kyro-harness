@@ -414,7 +414,7 @@ minutes).
 
 | Id | Scenario |
 |---|---|
-| L1 | First run: the welcome's "Any server by address", the project picked and trusted, the live address, the key as `$KC_LIVE_KEY` (the key field takes `$NAME`: the server is saved with `key_env`), the server named, the loaded model taken and listed as loaded and current; the key is nowhere in the home; a first reply |
+| L1 | First run: the welcome's "Any server by address", the project picked and trusted, the live address, the key as `$KC_LIVE_KEY` (the key field takes `$NAME`: the server is saved with `key_env`), the server named, the loaded model taken and listed as loaded and current; the key is nowhere in the home; a first reply (or, from a model that wrote its words only in its thinking, the notice that says so with the thought folded) |
 | L2 | A Markdown reply with a code block: headings, a list, highlighted code, no `<think>`, tool-call or template markup in it; thinking folded (a thought of 10 s or more as "Thought for …", a shorter one opened with Ctrl T); a turn that only talked has no footer, its speed is the status bar's "last reply" and the Session tab's; the status bar's tokens; no sampling field the user did not set |
 | L3 | Ask mode: "create hello.py … then run it": a permission card for the write and one for the command (the shell's, or Kyro's checks', "Kyro wants to run these checks", which its tools steer a model to), answered from the window; the write's row with its diff, the command's output "5" (or the check that passed comparing it), the footer's files and figures; the Changes view lists hello.py |
 | L4 | An edit to hello.py shown as a diff (card and row); Undo this turn in the Changes view; the file as it was |

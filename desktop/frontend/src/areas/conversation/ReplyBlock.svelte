@@ -42,6 +42,16 @@
   const declined = (why: string) => (/^the model declined/i.test(why) ? why : "The model declined: " + why);
 
   const tool = (e: Entry) => e.type === "reads" || (e.type === "item" && (e.item.kind === "tool_call" || e.item.kind === "agent" || e.item.kind === "job" || e.item.kind === "todo"));
+
+  // A reply with no words once its turn is over (a model that wrote its
+  // answer in its thinking): the thought shows folded whatever its length,
+  // so what it wrote is a click away, beside the notice that says so.
+  const said = (e: Entry) => {
+    if (e.type !== "item" || e.item.kind !== "assistant_message") return false;
+    const f = (e.item as Item<"assistant_message">).fields;
+    return !!f.refusal || !!splitThink(f.text ?? "").reply.trim();
+  };
+  const wordless = $derived(!(last && session.status?.state === "working") && !entries.some((e) => tool(e) || said(e)));
 </script>
 
 <div class="reply">
@@ -73,7 +83,7 @@
 </div>
 
 {#snippet thought(it: Item<"reasoning">)}
-  <Thinking text={it.fields.text ?? ""} done={!!it.fields.done} tookMs={it.fields.took_ms} last={it.id === newest} />
+  <Thinking text={it.fields.text ?? ""} done={!!it.fields.done} tookMs={it.fields.took_ms} last={it.id === newest} shown={wordless} />
 {/snippet}
 
 {#snippet words(it: Item<"assistant_message">)}
@@ -84,10 +94,10 @@
     {#if parts.think !== undefined}
       <Thinking text={parts.think} done={parts.closed} last={it.id === newest} />
     {/if}
-    {#if parts.reply || (parts.think === undefined && !it.fields.done)}
+    {#if parts.reply.trim() || (parts.think === undefined && !it.fields.done)}
       <Markdown text={parts.reply} done={!!it.fields.done} />
     {/if}
-    {#if it.fields.done && parts.reply}
+    {#if it.fields.done && parts.reply.trim()}
       <div class="acts">
         <Button variant="ghost" size="sm" icon="copy" iconSize={12} onclick={() => app.copy(parts.reply)}>Copy</Button>
         {#if /^\s{0,3}(`{3,}|~{3,})/m.test(parts.reply)}

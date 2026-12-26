@@ -99,3 +99,17 @@ func (g *nextGate) end() string {
 	g.f.held = ""
 	return h
 }
+
+// wordlessNotice says that a turn ended with a reply of no words for the
+// user, and where its words are when the model wrote them in its thinking:
+// a model may think its answer through and send only its suggestion of the
+// next message as the reply, which would leave the turn ending in silence.
+func wordlessNotice(model, reasoning string) string {
+	if model == "" {
+		model = "The model"
+	}
+	if strings.TrimSpace(reasoning) != "" {
+		return model + " ended its turn with no reply, only its thinking: Ctrl T shows it."
+	}
+	return model + " ended its turn with no reply."
+}

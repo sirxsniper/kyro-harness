@@ -68,3 +68,48 @@ func TestSuggestionReachesTheEndOfTheTurnOnly(t *testing.T) {
 		t.Fatal("the conversation does not keep it")
 	}
 }
+
+// A reply whose words are all in its thinking, its reply only the
+// suggestion: the turn ends saying so and where the words are, never in
+// silence; a reply with words says nothing more.
+func TestAReplyWithNoWordsIsSaid(t *testing.T) {
+	var bodies []map[string]any
+	srv := scripted(t, [][]string{
+		{`{"choices":[{"delta":{"reasoning_content":"The user wants a hello. Hello from Kyro Desktop."}}]}`, `{"choices":[{"delta":{"content":"\n\n<next>what can you do?</next>"},"finish_reason":"stop"}]}`},
+		{`{"choices":[{"delta":{"content":"Hello from Kyro Desktop."},"finish_reason":"stop"}]}`},
+	}, &bodies)
+	defer srv.Close()
+	ui := &recUI{}
+	a, _ := newTestAgent(t, srv.URL, permission.Full, ui, true)
+	a.cfg.Checks = nil
+	notices := func() []string {
+		var out []string
+		for _, e := range ui.events {
+			if e.Kind == EvNotice {
+				out = append(out, e.Text)
+			}
+		}
+		return out
+	}
+	a.Run(context.Background(), "say hello")
+	if n := notices(); len(n) != 1 || n[0] != "qwen3.8-flash-next ended its turn with no reply, only its thinking: Ctrl T shows it." {
+		t.Fatalf("notices: %q", n)
+	}
+	suggest := ""
+	for _, e := range ui.events {
+		if e.Kind == EvTurnEnd {
+			suggest = e.Suggest
+		}
+	}
+	if suggest != "what can you do?" {
+		t.Fatalf("the suggestion is still offered: %q", suggest)
+	}
+	ui.events = nil
+	a.Run(context.Background(), "say hello again")
+	if n := notices(); len(n) != 0 {
+		t.Fatalf("a reply with words: %q", n)
+	}
+	if got := wordlessNotice("Velo", ""); got != "Velo ended its turn with no reply." {
+		t.Fatal(got)
+	}
+}

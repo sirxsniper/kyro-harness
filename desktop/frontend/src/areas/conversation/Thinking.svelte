@@ -7,7 +7,9 @@
   import { Icon } from "../../lib/ui";
   import { getApp } from "../shell/app.svelte";
 
-  let { text, done, tookMs, last = false }: { text: string; done: boolean; tookMs?: number; last?: boolean } = $props();
+  // shown: the fold shows whatever the thought's length (a reply with no
+  // words but this thought).
+  let { text, done, tookMs, last = false, shown = false }: { text: string; done: boolean; tookMs?: number; last?: boolean; shown?: boolean } = $props();
   const app = getApp();
   const mode = $derived(app.prefs.thinking ?? "collapsed");
   let userOpen = $state<boolean | undefined>(undefined);
@@ -37,14 +39,14 @@
   // the middle of a very long one left out
   const shownLines = $derived(!done && mode !== "full" ? lines.slice(-3) : big ? [...lines.slice(0, 40), "[… the middle of this thought is left out …]", ...lines.slice(-40)] : lines);
   const earlier = $derived(!done && mode !== "full" ? lines.length - shownLines.length : 0);
-  const visible = $derived(mode !== "hidden" && (open || long || (!done && userOpen !== undefined)));
+  const visible = $derived(mode !== "hidden" && (open || long || (shown && done) || (!done && userOpen !== undefined)));
 </script>
 
 {#if visible && lines.length}
   {#if !open}
     <button type="button" class="fold" aria-expanded="false" onclick={() => (userOpen = true)}>
       <Icon name="thinking" size={14} />
-      <span>{done ? `Thought for ${secs}` : "Thinking"}</span>
+      <span>{done ? (secs ? `Thought for ${secs}` : "Thought") : "Thinking"}</span>
       <Icon name="chevron-right" size={14} />
     </button>
   {:else}
