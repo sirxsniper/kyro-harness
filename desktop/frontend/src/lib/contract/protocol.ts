@@ -573,6 +573,10 @@ export interface DesktopPart {
     outcome?: string;
     score?: number;
     stopped?: boolean;
+    /** What it has done: its latest steps (at most 30), oldest first. */
+    steps?: { tool: string; summary: string; error?: boolean; auto?: boolean }[];
+    /** What it came to, once ended, in the result card's words. */
+    came_to?: { score?: string; files: string; checks: string; last_run: string };
   };
 }
 

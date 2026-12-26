@@ -19,8 +19,15 @@
   }: { session: Session; bench: NonNullable<DesktopPart["bench"]>; now: number; toasts: Toasts; stopArmed?: boolean } = $props();
 
   const running = $derived(!bench.ended_at);
+  const steps = $derived(bench.steps ?? []);
+  const came = $derived(bench.came_to);
+  const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
   export function copyFolder() {
+    if (!bench.folder) {
+      toasts.show({ title: "Nothing to copy yet: its folder is not made yet." });
+      return;
+    }
     void copyText(bench.folder, "the bench's folder", toasts);
   }
 </script>
@@ -39,8 +46,8 @@
       <p class="now"><Icon name="spinner" size={14} spin /><em>{bench.doing}</em></p>
     {/if}
     <div class="acts">
-      <button type="button" class="kdp-btn" onclick={copyFolder}><Icon name="copy" size={14} />Copy the folder<kbd>C</kbd></button>
-      <button type="button" class="kdp-btn ghost" onclick={() => openFile(bench.folder, "reveal", undefined, undefined, toasts)}><Icon name="folder" size={14} />Show the folder</button>
+      <button type="button" class="kdp-btn" disabled={!bench.folder} title={bench.folder ? undefined : "Its folder is not made yet"} onclick={copyFolder}><Icon name="copy" size={14} />Copy the folder<kbd>C</kbd></button>
+      <button type="button" class="kdp-btn ghost" disabled={!bench.folder} title={bench.folder ? undefined : "Its folder is not made yet"} onclick={() => openFile(bench.folder, "reveal", undefined, undefined, toasts)}><Icon name="folder" size={14} />Show the folder</button>
       {#if running}
         <StopButton question={`Stop the bench (${bench.name})?`} bind:armed={stopArmed} onstop={() => runCommand(session, "jobs", "stop bench", toasts)} />
       {/if}
@@ -48,20 +55,48 @@
   </div>
 
   <section>
-    <h3 class="kdp-caps">Its prompt</h3>
+    <h3 class="kdp-caps">The prompt</h3>
     <p class="task">{bench.prompt}</p>
   </section>
 
   <section>
     <h3 class="kdp-caps">Its folder</h3>
-    <p class="folder kdp-mono">{bench.folder}</p>
+    {#if bench.folder}<p class="folder kdp-mono">{bench.folder}</p>{:else}<p class="dim">not made yet</p>{/if}
+  </section>
+
+  <section>
+    <h3 class="kdp-caps">What it has done</h3>
+    {#if steps.length}
+      {#if (bench.tool_calls ?? 0) > steps.length}<p class="dim">{plural((bench.tool_calls ?? 0) - steps.length, "earlier step")} before these</p>{/if}
+      <ol class="steps">
+        {#each steps as s, i (i)}
+          <li class={[s.error && "bad"]}>
+            <span class="tool">{s.tool}</span>
+            <span class="sum kdp-mono">{s.summary}</span>
+            {#if s.auto}<span class="by">by Kyro</span>{/if}
+          </li>
+        {/each}
+      </ol>
+    {:else if !running}
+      <p class="dim">No steps.</p>
+    {/if}
+    {#if running}
+      <p class="now"><Icon name="spinner" size={14} spin /><em>{bench.doing || "starting"}</em></p>
+    {/if}
   </section>
 
   {#if !running}
     <section>
-      <h3 class="kdp-caps">How it ended</h3>
-      <p class="task">{bench.outcome || "ended"}</p>
-      <p class="dim">The result card in the conversation has the score's parts, what it made and its report.</p>
+      <h3 class="kdp-caps">What it came to</h3>
+      <dl class="came">
+        {#if bench.stopped || (bench.outcome && !/^finished/i.test(bench.outcome))}<dt>Outcome</dt><dd class={[bench.stopped ? "warn" : "bad"]}>{capital(bench.outcome || "ended")}</dd>{/if}
+        {#if came?.score}<dt>Score</dt><dd>{came.score}</dd>{/if}
+        {#if came}
+          <dt>Files</dt><dd>{came.files}</dd>
+          <dt>Checks</dt><dd>{came.checks}</dd>
+          <dt>Last run</dt><dd>{came.last_run}</dd>
+        {/if}
+      </dl>
     </section>
   {/if}
 </div>
@@ -139,5 +174,68 @@
     margin: 0;
     font: 400 13px/18px var(--p-ui);
     color: var(--p-text-3);
+  }
+  .steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-width: 860px;
+  }
+  .steps li {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-height: 26px;
+    min-width: 0;
+    font: 400 13px/18px var(--p-ui);
+    color: var(--p-text-2);
+  }
+  .tool {
+    flex: none;
+    min-width: 56px;
+    font-weight: 600;
+    color: var(--p-text);
+  }
+  .sum {
+    min-width: 0;
+    font-size: 12.5px;
+    color: var(--p-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .steps li.bad .sum {
+    color: var(--p-bad);
+  }
+  .by {
+    flex: none;
+    font-size: 12px;
+    color: var(--p-text-3);
+  }
+  .came {
+    margin: 0;
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 6px 12px;
+    font: 400 13px/20px var(--p-ui);
+    max-width: 860px;
+  }
+  .came dt {
+    color: var(--p-text-3);
+  }
+  .came dd {
+    margin: 0;
+    color: var(--p-text);
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+  .came dd.warn {
+    color: var(--p-warn);
+  }
+  .came dd.bad {
+    color: var(--p-bad);
   }
 </style>

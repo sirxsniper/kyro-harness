@@ -187,6 +187,9 @@ func (m *model) deskPart() map[string]any {
 	return p
 }
 
+// deskBenchSteps is how many of the bench's latest steps the work view lists.
+const deskBenchSteps = 30
+
 // deskBench is the bench running now, or the last one, for the work view
 // (nil when none ran): its test, its folder, what it does now, and how it
 // ended with its score.
@@ -196,6 +199,19 @@ func (m *model) deskBench() map[string]any {
 		return nil
 	}
 	b := map[string]any{"name": s.Test.Name, "category": s.Test.Category, "prompt": s.Test.Prompt, "folder": s.Dir, "started_at": s.Started.UnixMilli(), "tool_calls": s.ToolCalls}
+	// What it has done: its latest steps, as the terminal's bench view lists them.
+	steps := []any{}
+	for _, st := range m.bn.live.Last(deskBenchSteps) {
+		row := map[string]any{"tool": st.Tool, "summary": st.Summary}
+		if st.IsError {
+			row["error"] = true
+		}
+		if st.Auto {
+			row["auto"] = true
+		}
+		steps = append(steps, row)
+	}
+	b["steps"] = steps
 	if s.Running() {
 		b["doing"] = benchDoing(s)
 		return b
@@ -209,6 +225,17 @@ func (m *model) deskBench() map[string]any {
 		if r.Outcome == bench.Stopped {
 			b["stopped"] = true
 		}
+		// What it came to, in the result card's words.
+		came := map[string]any{"files": filesWords(r), "checks": checksWords(r), "last_run": lastRunWords(r)}
+		if r.Judge != nil {
+			switch {
+			case r.Score != nil:
+				came["score"] = bench.ScoreWords(r)
+			case r.Judge.Error != "":
+				came["score"] = "not judged: " + r.Judge.Error
+			}
+		}
+		b["came_to"] = came
 	}
 	return b
 }
