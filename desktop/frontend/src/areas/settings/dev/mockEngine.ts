@@ -9,8 +9,8 @@ import type { MockCore, Scenario } from "../../../lib/backend/mock/core";
 import type { SessionCommand } from "../../../lib/contract";
 
 type Opt = { label: string; description?: string; current?: boolean; group?: string };
-type OnPick = (i: number, label: string, action?: string, text?: string) => void | Promise<void>;
-type OnText = (text: string) => void | Promise<void>;
+type OnPick = (i: number, label: string, action?: string, text?: string) => unknown;
+type OnText = (text: string) => unknown;
 
 export function mockEngine(core: MockCore, opts: { firstRun?: boolean } = {}): Scenario {
   const st = {

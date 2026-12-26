@@ -22,7 +22,7 @@ function dataCodewords(ver: number): number {
   return Math.floor(rawModules(ver) / 8) - ECC_PER_BLOCK_M[ver] * BLOCKS_M[ver];
 }
 
-function mul(x: number, y: number): number {
+export function mul(x: number, y: number): number {
   let z = 0;
   for (let i = 7; i >= 0; i--) {
     z = (z << 1) ^ ((z >>> 7) * 0x11d);
@@ -31,7 +31,7 @@ function mul(x: number, y: number): number {
   return z;
 }
 
-function rsDivisor(degree: number): number[] {
+export function rsDivisor(degree: number): number[] {
   const r = new Array<number>(degree).fill(0);
   r[degree - 1] = 1;
   let root = 1;
@@ -45,7 +45,7 @@ function rsDivisor(degree: number): number[] {
   return r;
 }
 
-function rsRemainder(data: number[], div: number[]): number[] {
+export function rsRemainder(data: number[], div: number[]): number[] {
   const r = div.map(() => 0);
   for (const b of data) {
     const factor = b ^ (r.shift() as number);

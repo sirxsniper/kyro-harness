@@ -16,8 +16,34 @@
   import Toggle from "../ui/Toggle.svelte";
   import { seen } from "../ui/seen";
 
-  const { engine, app } = settings();
+  const ctx = settings();
+  const { engine, app, backend } = ctx;
   let visible = $state(false);
+  // The servers' answers, from "Check this setup" (it pings each one).
+  let pings = $state<Record<string, { detail: string; level: string }> | undefined>();
+  let pinging = $state(false);
+  let checkedAt = $state(0);
+
+  async function ping() {
+    pinging = true;
+    try {
+      const r = await backend.doctor(ctx.folder);
+      pings = Object.fromEntries(r.lines.filter((l) => l.group === "Servers").map((l) => [l.label, { detail: l.detail ?? "", level: l.level }]));
+      checkedAt = Date.now();
+    } catch (e) {
+      engine.say("servers", e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      pinging = false;
+    }
+  }
+
+  /** "38 ms", "no answer": the last part of the check's line. */
+  function answer(name: string): { text: string; level: string } | undefined {
+    const p = pings?.[name];
+    if (!p) return undefined;
+    const last = p.detail.split(" · ").at(-1) ?? "";
+    return { text: /\d+\s*ms$/.test(last) ? "answers · " + last : last || (p.level === "ok" ? "answers" : "no answer"), level: p.level };
+  }
   let exa = $state("");
 
   $effect(() => {
@@ -110,8 +136,14 @@
               <span class="item-sub mono">{s.address}</span>
             </div>
             <div class="acct">
+              {#if answer(s.name)}
+                {const a = $derived(answer(s.name)!)}
+                <span class={["acct-line", "num", a.level === "ok" ? "ok" : "warn"]}>
+                  <span class={["dot", a.level === "ok" ? "ok" : "bad"]} aria-hidden="true"></span>{a.text}
+                </span>
+              {/if}
               <span class={["acct-line", { ok: /signed in|key /i.test(s.account), warn: /ended|refused|not sent|no key:/i.test(s.account) }]}>
-                <span class={["dot", /signed in|key /i.test(s.account) ? "ok" : /ended|refused/i.test(s.account) ? "warn" : ""]} aria-hidden="true"></span>
+                {#if !answer(s.name)}<span class={["dot", /signed in|key /i.test(s.account) ? "ok" : /ended|refused/i.test(s.account) ? "warn" : ""]} aria-hidden="true"></span>{/if}
                 {s.account || "no key"}
               </span>
             </div>
@@ -136,7 +168,11 @@
           onclick={() => engine.change("servers", [{ pick: "Add a server" }], { affects: ["servers"] })}>
           <Icon name="plus" size={14} />Add a server
         </button>
-        <span class="hint">Keys and sign-ins live in {keyStore}, never in a settings file.</span>
+        <span class="hint">
+          Keys and sign-ins live in {keyStore}, never in a settings file.
+          {#if checkedAt}Checked {new Date(checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} ·{/if}
+          <button type="button" class="link" disabled={pinging} onclick={ping}>{pinging ? "Checking…" : checkedAt ? "Check again" : "Check the servers"}</button>
+        </span>
         {#if engine.said.servers}<span class={["saved", engine.said.servers.level]} role="status">{engine.said.servers.text}</span>{/if}
       </div>
     </div>

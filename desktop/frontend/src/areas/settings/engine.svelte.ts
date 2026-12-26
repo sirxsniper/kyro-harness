@@ -73,7 +73,7 @@ export const settingsPrompts = new SvelteSet<string>();
 
 export const NoSession = "Kyro's settings are read from a session. Open a project to change them.";
 
-const quietMs = 2200;
+const quietMs = 1500;
 const firstMs = 5000;
 const lateMs = 30_000;
 
@@ -329,7 +329,7 @@ export class EngineLink {
           if (k === "ext") void this.loadExt(true);
         }
         this.changes += 1;
-        void this.refresh();
+        await this.refresh();
       }
     }
   }

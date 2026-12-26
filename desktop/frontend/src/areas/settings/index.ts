@@ -17,7 +17,6 @@
 
 export { default as SettingsWindow } from "./SettingsWindow.svelte";
 export { default as FirstRun } from "./firstrun/FirstRun.svelte";
-export { default as RemoteDialog } from "./dialogs/RemoteDialog.svelte";
 export { settingsPrompts } from "./engine.svelte";
 export { applyLook } from "./ctx.svelte";
 export { sections as settingsSections } from "./sections";
