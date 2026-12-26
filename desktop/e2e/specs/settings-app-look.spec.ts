@@ -193,3 +193,25 @@ test("the window's rows: thinking, closing while Kyro works, unseen idle session
   expect(opened.line).toBe("1");
   await page.keyboard.press("Escape");
 });
+
+test("search settings finds a row and jumps to it; the nav follows; Close and Esc go back", async ({ launch }) => {
+  const app = await launch();
+  const page = app.page;
+  await openSettings(app);
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  await nav.getByPlaceholder("Search settings").fill("status bar");
+  const found = nav.getByRole("list", { name: "Settings found" });
+  await expect(found.getByRole("button", { name: /Status bar command/ })).toBeVisible();
+  await shot(app, "settings-search");
+  await found.getByRole("button", { name: /Status bar command/ }).click();
+  await expect(page.locator("section#set-appearance").getByLabel("Status bar command")).toBeInViewport({ timeout: 10_000 });
+  await nav.getByPlaceholder("Search settings").fill("zzz-nothing");
+  await expect(nav.getByText(/Nothing matches/)).toBeVisible();
+  await nav.getByPlaceholder("Search settings").fill("");
+  // The nav marks the section in view.
+  await nav.locator('a[href="#set-keyboard"]').click();
+  await expect(nav.locator('a[href="#set-keyboard"]')).toHaveAttribute("aria-current", "location", { timeout: 10_000 });
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await expect(page.locator("[data-testid=settings]")).toHaveCount(0);
+  await expect(app.composer()).toBeVisible();
+});

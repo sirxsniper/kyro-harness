@@ -37,6 +37,13 @@ test("models and roles: main, vision and subagent models, subagents at once, eff
   const eff = await drive(page, [{ title: /effort|reasoning|thinking/i, pick: /^high/ }]);
   expect(eff.length).toBeGreaterThan(0);
   await waitSettings(app, (s) => s.effort === "high");
+  // The next request carries it.
+  await page.keyboard.press("Escape");
+  await app.sendMessage("how hard do you think");
+  await app.waitForText("Fake reply to: how hard do you think");
+  await idle(app, id);
+  expect(((await app.fake!.chats()).find((c) => c.user === "how hard do you think") as any)?.effort).toBe("high");
+  await openSettings(app, "models");
 
   // Main model.
   await sec.getByRole("button", { name: /^Main model:/ }).click();
