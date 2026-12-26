@@ -246,8 +246,10 @@ test("Context: the figures, nothing to compact yet, Compact now with what to kee
     await app.waitForText(`Fake reply to: ${m}`);
     await idle(app, id);
   }
-  // the status bar's meter opens the same popover
-  await page.getByRole("contentinfo", { name: "Status" }).getByRole("button", { name: /^Context:/ }).click();
+  // the status bar's meter says the composer's figure ("7.4k / 131k" both) and opens the same popover
+  const meter = page.getByRole("contentinfo", { name: "Status" }).getByRole("button", { name: /^Context:/ });
+  await expect(meter).toContainText((await box(page).locator(".ctx .figs").innerText()).trim());
+  await meter.click();
   await expect(ctx).toBeVisible();
   await expect(ctx.getByRole("button", { name: /Compact now/ })).not.toHaveAttribute("aria-disabled", "true");
   await ctx.getByPlaceholder("what the summary must keep word for word").fill("the word banana");

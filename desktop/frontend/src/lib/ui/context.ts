@@ -22,11 +22,14 @@ function mix(a: string, b: string, t: number): string {
   return "#" + [0, 1, 2].map((i) => Math.round(c(a, i) + (c(b, i) - c(a, i)) * t).toString(16).padStart(2, "0")).join("").toUpperCase();
 }
 
-/** 38400 → "38k", 1000000 → "1M", 950 → "950". */
+/** 38400 → "38k", 7400 → "7.4k", 1000000 → "1M", 950 → "950": the one way
+ * the window writes a token count, the composer and the status bar alike
+ * (one decimal under 10k). */
 export function tokens(n: number | undefined): string {
   if (n === undefined || n === null || !isFinite(n)) return "…";
-  if (n >= 1_000_000) return trim(n / 1_000_000) + "M";
-  if (n >= 1000) return Math.round(n / 1000) + "k";
+  if (n >= 999_500) return trim(n / 1_000_000) + "M";
+  if (n >= 9_950) return Math.round(n / 1000) + "k";
+  if (n >= 1000) return trim(n / 1000) + "k";
   return String(Math.round(n));
 }
 

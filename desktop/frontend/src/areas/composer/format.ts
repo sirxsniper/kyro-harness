@@ -1,16 +1,11 @@
 // Figures as the composer writes them: tokens (38k, 4.2k), sizes (1.2 KB),
 // times (1m 12s), the weekly reset (Mon 09:00), and what the context
 // control says. Plain functions, tested in format.test.ts. The ring's
-// colour ramp is lib/ui/context.ts's.
+// colour ramp and the token count are lib/ui/context.ts's, so the composer
+// and the status bar say the same figure.
+import { tokens } from "../../lib/ui/context";
 
-/** 38k, 1.2k, 256k, 1M: a token count as the composer writes it. */
-export function tokens(n: number | undefined): string {
-  if (n === undefined || !isFinite(n)) return "?";
-  if (n < 1000) return String(Math.round(n));
-  if (n < 10_000) return trim((n / 1000).toFixed(1)) + "k";
-  if (n < 1_000_000) return Math.round(n / 1000) + "k";
-  return trim((n / 1_000_000).toFixed(n < 10_000_000 ? 1 : 0)) + "M";
-}
+export { tokens };
 
 function trim(s: string): string {
   return s.endsWith(".0") ? s.slice(0, -2) : s;
