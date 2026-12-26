@@ -45,6 +45,7 @@ type Desktop struct {
 	next     int
 	open     api.OpenEvent // what to show at boot (a folder from the command line)
 	quitting bool
+	shown    bool // a window of the app can be seen (windowsShown)
 
 	sys sysState // notifications, title, taskbar, tray (system.go, title.go)
 	// toolHook answers the engine's requests in tests (nil: the core's
@@ -60,7 +61,7 @@ var _ api.Backend = (*Desktop)(nil)
 func New(p Paths) *Desktop {
 	p.Make()
 	d := &Desktop{Paths: p, prefs: LoadPrefs(p.Own), sessions: map[string]*session{},
-		projects: loadProjects(p.Own), stop: make(chan struct{})}
+		projects: loadProjects(p.Own), stop: make(chan struct{}), shown: true}
 	d.convs = loadConvCache(p.Own, p.Home, func(files []string) ([]convRead, error) {
 		var out []convRead
 		err := d.runTool(map[string]any{"op": "conversations", "files": files}, &out)

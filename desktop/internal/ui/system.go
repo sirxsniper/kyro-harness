@@ -515,6 +515,29 @@ func (d *Desktop) watchWindow(w *application.WebviewWindow) {
 	w.OnWindowEvent(events.Common.WindowLostFocus, func(*application.WindowEvent) { d.emit(api.EvWindow, d.windowInfo(w)) })
 	w.OnWindowEvent(events.Common.WindowMaximise, func(*application.WindowEvent) { d.emit(api.EvWindow, d.windowInfo(w)) })
 	w.OnWindowEvent(events.Common.WindowUnMaximise, func(*application.WindowEvent) { d.emit(api.EvWindow, d.windowInfo(w)) })
+	// Minimised, hidden to the tray or back: the sessions the user looks at
+	// are told, so their alerts call while nobody sees them and their
+	// sampling and frames slow down.
+	for _, ev := range []events.WindowEventType{events.Common.WindowMinimise, events.Common.WindowUnMinimise, events.Common.WindowRestore, events.Common.WindowHide, events.Common.WindowShow} {
+		w.OnWindowEvent(ev, func(*application.WindowEvent) {
+			d.emit(api.EvWindow, d.windowInfo(w))
+			d.windowsShown(d.anyWindowShown())
+		})
+	}
+}
+
+// anyWindowShown reports whether one of the app's windows can be seen:
+// shown and not minimised.
+func (d *Desktop) anyWindowShown() bool {
+	d.mu.Lock()
+	wins := append([]*application.WebviewWindow(nil), d.wins...)
+	d.mu.Unlock()
+	for _, w := range wins {
+		if w.IsVisible() && !w.IsMinimised() {
+			return true
+		}
+	}
+	return false
 }
 
 // dropWindow forgets a closed window (never the main one).

@@ -582,9 +582,33 @@ func (d *Desktop) Focus(id string, focused bool) error {
 	d.mu.Lock()
 	s.focused = focused
 	s.seen = time.Now()
+	shown := d.shown
 	d.mu.Unlock()
 	d.retitle()
-	return s.core.Send(wire.In{T: wire.Focus, Focused: focused})
+	// Looked at only while a window can be seen (windowsShown).
+	return s.core.Send(wire.In{T: wire.Focus, Focused: focused && shown})
+}
+
+// windowsShown tells the sessions the user looks at whether any window of
+// the app can be seen: minimised or in the background nobody looks at them
+// (the frontend's Focus stays as it was, and comes back with the window).
+func (d *Desktop) windowsShown(shown bool) {
+	d.mu.Lock()
+	if d.shown == shown {
+		d.mu.Unlock()
+		return
+	}
+	d.shown = shown
+	var cores []*coreproc.Core
+	for _, s := range d.sessions {
+		if s.focused && s.core != nil && s.info.State != "ended" {
+			cores = append(cores, s.core)
+		}
+	}
+	d.mu.Unlock()
+	for _, c := range cores {
+		c.Send(wire.In{T: wire.Focus, Focused: shown})
+	}
 }
 
 // endIdle ends the sessions nobody looked at for the given time that are
