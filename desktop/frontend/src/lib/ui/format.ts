@@ -38,6 +38,19 @@ export function resetsAt(s: string | undefined): string {
   return d.toLocaleDateString("en-GB", { weekday: "short" }) + " " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 
+/** The weekly allowance is used up: messages wait for the reset (the
+ * composer's limit note says it, once). */
+export function weekLimited(status: { week_used_percent?: number; week_state?: string } | undefined): boolean {
+  return !!status && ((status.week_used_percent ?? 0) >= 100 || /limit|reached|exhausted/i.test(status.week_state ?? ""));
+}
+
+/** A notice of why no model is chosen (the engine's connect step: tag
+ * no_model, or the connection that found no such model): the row over the
+ * message box says it while no model is chosen. */
+export function noModelNotice(f: { code?: string; tag?: string }): boolean {
+  return f.tag === "no_model" || f.code === "no_model" || f.code === "connect_failed";
+}
+
 /** The last part of a path, either slash. */
 export function basename(p: string | undefined): string {
   if (!p) return "";

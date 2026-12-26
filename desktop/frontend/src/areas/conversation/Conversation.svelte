@@ -4,7 +4,7 @@
   // below" when you scrolled up. Only the newest turns are in the page
   // (older ones come back on a click), and each turn off screen skips its
   // layout and paint (content-visibility), so a long session stays light.
-  import { Icon } from "../../lib/ui";
+  import { Icon, noModelNotice, weekLimited } from "../../lib/ui";
   import type { Session } from "../../lib/session/store.svelte";
   import { getApp } from "../shell/app.svelte";
   import { drawnElsewhere } from "../prompts";
@@ -19,7 +19,19 @@
 
   const STEP = 16;
   let limit = $state(STEP);
-  const turns = $derived(layout(session.t.items, drawnElsewhere));
+  // While no model is chosen, or the week's allowance is used up, the row
+  // over the message box says it (as the console's page draws its own row):
+  // the engine's notice of it would say it a second time.
+  const noModel = $derived(session.status?.state === "no_model");
+  const limited = $derived(weekLimited(session.status));
+  const saidAbove = (id: string) => {
+    if (!noModel && !limited) return false;
+    const it = session.t.items.find((x) => x.id === id);
+    if (it?.kind !== "notice") return false;
+    const f = it.fields as { tag?: string; level?: string; code?: string };
+    return (noModel && noModelNotice(f)) || (limited && f.tag === "weekly_limit" && f.level === "limit");
+  };
+  const turns = $derived(layout(session.t.items, (id) => drawnElsewhere(id) || saidAbove(id)));
   const shown = $derived(turns.slice(Math.max(0, turns.length - limit)));
   const hiddenTurns = $derived(Math.max(0, turns.length - limit) + (session.t.omitted ?? 0));
   // the newest thought, the one Ctrl T opens: a reasoning item, or a reply

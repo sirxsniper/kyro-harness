@@ -15,6 +15,7 @@
   import Ring from "../../lib/ui/Ring.svelte";
   import Toggle from "../../lib/ui/Toggle.svelte";
   import { look } from "../../lib/ui/theme.svelte";
+  import { noModelNotice, weekLimited } from "../../lib/ui/format";
   import UltraWave from "../../lib/ui/UltraWave.svelte";
   import { runCommand, type Popover } from "./actions.svelte";
   import { findCommand, matchCommands, mergeCommands, parseSlash, type Match } from "./commands";
@@ -78,9 +79,21 @@
   const folderName = $derived((status?.folder || session.info.folder || "").split(/[\\/]/).filter(Boolean).pop() ?? "this folder");
   const commandList = $derived(mergeCommands(st.commands));
   const ctx = $derived(contextFigures(status?.context_used ?? 0, status?.context_max ?? 0, status?.compact_at));
-  const limited = $derived(
-    !!status && ((status.week_used_percent ?? 0) >= 100 || /limit|reached|exhausted/i.test(status.week_state ?? "")),
-  );
+  const limited = $derived(weekLimited(status));
+  // Why no model is chosen, in the engine's words ("fake has no model
+  // "gone-model"; it has: …"): said here, under the box's own line, and
+  // not again in the conversation (one message for it).
+  const noModelWhy = $derived.by(() => {
+    if (status?.state !== "no_model") return "";
+    const items = session.t.items;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.kind === "user_message") break;
+      const f = it.fields as { code?: string; tag?: string; text?: string };
+      if (it.kind === "notice" && noModelNotice(f)) return /^No model is chosen\b/.test(f.text ?? "") ? "" : (f.text ?? "");
+    }
+    return "";
+  });
   // mentions in the text are drawn as chips: a copy of the text behind the
   // box marks them (only while there is one)
   const runs = $derived(draft.mode === "message" && draft.text.includes("@") ? mentionRuns(draft.text) : undefined);
@@ -975,7 +988,9 @@
         <button type="button" class="x" aria-label="Close this line" onclick={() => (draft.note = undefined)}><Icon name="close" size={12} /></button>
       </div>
     {:else if status?.state === "no_model"}
-      <div class="note warn" role="status"><Icon name="warn" size={16} /><span>No model is chosen. Pick one in Options.</span></div>
+      <div class="note warn" role="status">
+        <Icon name="warn" size={16} /><span>No model is chosen. Pick one in Options.{#if noModelWhy}<span class="sub">{noModelWhy}</span>{/if}</span>
+      </div>
     {:else if limited}
       <div class="note limit" role="status">
         <Icon name="bench" size={16} />
