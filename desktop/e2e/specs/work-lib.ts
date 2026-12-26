@@ -143,7 +143,7 @@ export async function turn(app: App, id: string, text: string, o: { answer?: boo
   const end = Date.now() + (o.ms ?? 45_000);
   for (;;) {
     if ((await turnsEnded(app, id)) > before && /^(ready|idle)$/.test(await status(app, id))) return;
-    if (o.answer !== false && (await app.page.getByRole("radio").count()) > 0) await pick(app.page, 1);
+    if (o.answer !== false && (await app.page.getByRole("radio").filter({ hasText: /^\s*1\s/ }).count()) > 0) await pick(app.page, 1);
     if (Date.now() > end) throw new Error(`the turn of "${text}" did not end`);
     await app.page.waitForTimeout(200);
   }
