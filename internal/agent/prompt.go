@@ -185,11 +185,6 @@ var subagentTools = map[string]bool{
 	"skill": true, "jobs": true, "codemode": true,
 }
 
-// notVerifiedSaid reports whether a reply says plainly that the work is not
-// verified, as the rule words it ("Not verified: why", or a sentence that
-// starts so): after one ask for proof, such a reply ends the turn. The
-// words inside a sentence ("login for unverified users") say nothing of
-// the work.
 // forApp is the prompt's fixed part for the app the engine runs in: Kyro
 // Code's words as they are; Kyro Desktop's place (its app, not a
 // terminal) and its own home folder where Kyro Code's says ~/.kyro.
@@ -205,6 +200,11 @@ func forApp(s string) string {
 	return s
 }
 
+// notVerifiedSaid reports whether a reply says plainly that the work is not
+// verified, as the rule words it ("Not verified: why", or a sentence that
+// starts so): after one ask for proof, such a reply ends the turn. The
+// words inside a sentence ("login for unverified users") say nothing of
+// the work.
 func notVerifiedSaid(s string) bool { return reNotVerified.MatchString(s) }
 
 // reNotVerified is "not verified:" anywhere, a sentence that starts by
