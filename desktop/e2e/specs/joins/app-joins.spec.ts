@@ -79,6 +79,7 @@ test("a conversation closed and opened again has its history", async ({ launch }
   await app.waitReady();
   await app.command(first.id, { type: "send_message", text: "remember the word aubergine" });
   await app.waitForItem(first.id, (it) => it.kind === "turn_end", "the turn's end");
+  await until("the session idle", async () => (await app.transcript(first.id)).state.status?.state === "idle");
   const convs = await until("the conversation listed", async () => {
     const c = await app.call("Conversations", app.home.project);
     return c.find((x: any) => /aubergine/.test(x.title)) ? c : undefined;

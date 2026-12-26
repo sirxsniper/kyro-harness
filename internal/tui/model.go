@@ -1277,6 +1277,9 @@ func (m *model) endRun() {
 	m.reason.buf.Reset()
 	m.argsTool = nil
 	m.regSync(true) // kyro ps: idle, with the conversation's title
+	if m.desk != nil {
+		m.rcState(false) // Kyro Desktop's window learns at once that the session is idle
+	}
 }
 
 // compactTitle heads the compaction notice; only one Kyro started on its
