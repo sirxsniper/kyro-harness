@@ -272,8 +272,16 @@ func onOff(b bool) string {
 	return "off"
 }
 
-// cmdConfig opens the settings screen.
-func (m *model) cmdConfig() tea.Cmd {
+// settingsSection is one group of the settings screen's rows.
+type settingsSection struct {
+	name  string
+	items []pickItem
+}
+
+// settingsSections are the settings screen's rows by group, the key of
+// each row's own picker as its value: the terminal's screen and Kyro
+// Desktop's Settings window show the same rows (desktop_state.go).
+func (m *model) settingsSections() []settingsSection {
 	s := m.o.Settings
 	sub := "same as main"
 	if s.SubagentModel.Model != "" {
@@ -339,10 +347,7 @@ func (m *model) cmdConfig() tea.Cmd {
 	rules := len(s.Permissions.Allow) + len(s.Permissions.Ask) + len(s.Permissions.Deny)
 	pr := config.ProjectRules(m.o.Root)
 	prn := len(pr.Allow) + len(pr.Ask) + len(pr.Deny)
-	sections := []struct {
-		name  string
-		items []pickItem
-	}{
+	return []settingsSection{
 		{"Model", modelRows},
 		{"Behaviour", []pickItem{
 			{"Default mode", modeLabel(s.Mode), "mode"},
@@ -378,6 +383,11 @@ func (m *model) cmdConfig() tea.Cmd {
 			{"Sandbox", sandboxText(s), "sandbox"},
 		}},
 	}
+}
+
+// cmdConfig opens the settings screen.
+func (m *model) cmdConfig() tea.Cmd {
+	sections := m.settingsSections()
 	var items []pickItem
 	groups := map[int]string{}
 	for _, sec := range sections {

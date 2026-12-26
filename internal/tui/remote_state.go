@@ -37,6 +37,9 @@ func (m *model) rcState(first bool) {
 	mr.SetState("commands", m.rcCommandsList())
 	mr.SetState("capabilities", m.rcCapabilities())
 	mr.SetState("queue", m.rcQueue())
+	if m.desk != nil {
+		mr.SetState("desktop", m.deskPart()) // Kyro Desktop's own (desktop_state.go)
+	}
 }
 
 // rcStatusPart is the status bar and the header.

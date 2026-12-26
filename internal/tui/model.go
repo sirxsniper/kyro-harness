@@ -909,6 +909,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.FocusMsg:
 		back := m.away()
 		m.focusKnown, m.focused = true, true
+		if m.desk != nil {
+			m.desk.unseen = false // Kyro Desktop's window shows the session: its work is seen
+		}
 		endNotice(0) // you are here
 		if back {
 			return m, m.focusBack()

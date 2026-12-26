@@ -351,12 +351,15 @@ func (m *model) rcToolEnd(e agent.Event, parent string) {
 	}
 	if len(e.Images) > 0 {
 		var pics []any
+		var blobs []*remote.Blob
 		for i, img := range e.Images {
 			b := remote.NewBlob(img.Data, fmt.Sprintf("%s-%d%s", e.Tool, i+1, extFor(img.MIME)), img.MIME)
 			b.Alt = img.Note
 			pics = append(pics, b)
+			blobs = append(blobs, b)
 		}
 		f["images"] = pics
+		m.deskPicture(e, blobs) // Kyro Desktop's Pictures tab
 	}
 	if e.Took > 0 {
 		f["duration_ms"] = e.Took.Milliseconds()

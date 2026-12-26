@@ -584,7 +584,13 @@ func (m *model) rcTickOn() tea.Cmd {
 		return nil
 	}
 	m.rc.ticking = true
-	return tea.Tick(250*time.Millisecond, func(time.Time) tea.Msg { return rcTickMsg{} })
+	every := 250 * time.Millisecond
+	if m.desk != nil && m.away() && !m.running && !m.rcLinked() {
+		// Kyro Desktop's window does not show this idle session: its state
+		// is looked at less often (a command or an event sends it at once).
+		every = 2 * time.Second
+	}
+	return tea.Tick(every, func(time.Time) tea.Msg { return rcTickMsg{} })
 }
 
 // rcOnTick sends the state that changed and settles results that waited.

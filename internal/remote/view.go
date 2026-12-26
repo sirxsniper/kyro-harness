@@ -50,6 +50,17 @@ func (v *View) Sent(id string) {
 	v.m.mu.Unlock()
 }
 
+// Owns reports whether command id is this viewer's (Sent, its result not
+// routed yet): Kyro Desktop's window may run what a console page may not.
+func (v *View) Owns(id string) bool {
+	if id == "" {
+		return false
+	}
+	v.m.mu.Lock()
+	defer v.m.mu.Unlock()
+	return v.mine[id]
+}
+
 // viewOf is the viewer that sent command id (nil for none: a console
 // page's, or the terminal's). The id is the viewer's no more once its
 // result is routed.

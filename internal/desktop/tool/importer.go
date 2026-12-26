@@ -126,7 +126,9 @@ func count(dir string, match func(e os.DirEntry) bool) int {
 }
 
 func isDir(e os.DirEntry) bool { return e.IsDir() }
-func isMD(e os.DirEntry) bool  { return !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".md") }
+func isMD(e os.DirEntry) bool {
+	return !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".md")
+}
 
 // hasWords reports a KYRO.md with something outside its comments.
 func hasWords(path string) bool {
@@ -494,4 +496,3 @@ func copyTree(src, dst string) (copied, kept int, err error) {
 	})
 	return copied, kept, err
 }
-

@@ -987,6 +987,9 @@ func ackFrame(a *Ack) map[string]any {
 	m := map[string]any{}
 	json.Unmarshal(b, &m)
 	m["type"] = "command_ack"
+	if a.Result != nil {
+		m["result"] = a.Result // as it is: its blobs are written where a viewer reads them (Blobs)
+	}
 	return m
 }
 

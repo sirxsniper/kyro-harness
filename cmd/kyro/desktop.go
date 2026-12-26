@@ -67,6 +67,16 @@ func init() {
 		return core.Run(b, o, core.Options{
 			In: protoIn, Out: protoOut, Blobs: config.Path("cache", "blobs"),
 			Root: o.Root, Home: config.Dir(), Version: version.Version,
+			// /worktree new: the window opens the session that goes on in
+			// the worktree; this process starts nothing itself.
+			Next: func() (string, []string) {
+				if left == nil || left.next == nil {
+					return "", nil
+				}
+				next := left.next
+				left.next = nil
+				return left.root, next
+			},
 		})
 	}
 }

@@ -42,6 +42,12 @@ type rcResult struct {
 	text    *string
 	files   []remote.FileResult
 	wait    bool // its prompt opens later (a list read in the background)
+	// desk: Kyro Desktop's window sent it (its own commands, and what only
+	// it may run). result is a desktop command's result; deferred: it is
+	// sent later, by the work the command started (rcAck).
+	desk     bool
+	result   any
+	deferred bool
 }
 
 // rcPending is a result that waits for the prompt its command opens.
@@ -69,7 +75,7 @@ func (m *model) rcCommand(c rcCmdMsg) tea.Cmd {
 	if !m.rcOn() {
 		return nil
 	}
-	res := &rcResult{id: c.ID, by: c.By}
+	res := &rcResult{id: c.ID, by: c.By, desk: m.desk != nil && m.rc.view != nil && m.rc.view.Owns(c.ID)}
 	m.rc.cmd.res = res
 	before := m.rc.ask.id
 	var cmd tea.Cmd
@@ -101,6 +107,10 @@ func (m *model) rcCommand(c rcCmdMsg) tea.Cmd {
 	case "cancel_queued":
 		cmd = res.refuse("Kyro takes back what it has not read as a whole.")
 	default:
+		if strings.HasPrefix(c.Type, "desktop.") && res.desk {
+			cmd = m.deskCommand(c, res) // Kyro Desktop's own (desktop_state.go)
+			break
+		}
 		cmd = res.refuse("Kyro does not know that command.")
 	}
 	m.rc.cmd.res = nil
@@ -119,6 +129,8 @@ func (m *model) rcCommand(c rcCmdMsg) tea.Cmd {
 	case res.wait:
 		m.rc.cmd.pending = &rcPending{res: res, until: time.Now().Add(8 * time.Second)}
 		return tea.Batch(cmd, m.rcStateNow())
+	case res.deferred:
+		return tea.Batch(cmd, m.rcStateNow()) // the work it started answers
 	}
 	m.rcAck(res, "")
 	return tea.Batch(cmd, m.rcStateNow())
@@ -126,7 +138,7 @@ func (m *model) rcCommand(c rcCmdMsg) tea.Cmd {
 
 // rcAck sends a command's result.
 func (m *model) rcAck(res *rcResult, prompt string) {
-	a := remote.Ack{CommandID: res.id, Status: remote.Accepted, What: res.what, Lines: res.lines, Text: res.text, Files: res.files}
+	a := remote.Ack{CommandID: res.id, Status: remote.Accepted, What: res.what, Lines: res.lines, Text: res.text, Files: res.files, Result: res.result}
 	switch {
 	case res.refused:
 		a.Status, a.Message = remote.Refused, firstOf(res.message, 300)
@@ -311,11 +323,24 @@ func (m *model) remoteNote(note string) string {
 
 // commandsOffPage are the commands a page never runs: what acts only on
 // the terminal, quitting, and remote control itself.
+// commandsOnDesk are those of commandsOffPage that Kyro Desktop's window
+// runs: remote control (its link beside the window), and worktrees (a new
+// one goes on in a session of its own: the window opens it).
+var commandsOnDesk = map[string]bool{"remote-control": true, "rc": true, "worktree": true, "worktrees": true}
+
 var commandsOffPage = map[string]bool{"copy": true, "terminal-setup": true, "exit": true, "quit": true, "remote-control": true, "rc": true, "hotkeys": true, "keys": true, "worktree": true, "worktrees": true}
 
 // rcRun runs a page's command as /name args typed with Enter.
 func (m *model) rcRun(c rcCmdMsg, res *rcResult) tea.Cmd {
 	name := strings.TrimSpace(c.Name)
+	if res.desk && commandsOnDesk[name] {
+		res.what = "ran"
+		line := "/" + name
+		if a := strings.TrimSpace(c.Args); a != "" {
+			line += " " + a
+		}
+		return m.slash(line)
+	}
 	if name == "" || commandsOffPage[name] || strings.ContainsAny(name, " \n") {
 		return res.refuse("/" + name + " is only run in the terminal.")
 	}

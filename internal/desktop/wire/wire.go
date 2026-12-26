@@ -68,8 +68,10 @@ type Out struct {
 	Why  string `json:"why,omitempty"`
 	Code int    `json:"code,omitempty"`
 
-	// open
-	Folder string `json:"folder,omitempty"`
+	// open: the folder, and the flags of the session to start there
+	// (kyro-desktop-core's own: -w=<name> --resume <id> --mode …)
+	Folder string   `json:"folder,omitempty"`
+	Args   []string `json:"args,omitempty"`
 }
 
 // In is a command to the core.

@@ -1,0 +1,414 @@
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/remote"
+	"github.com/sirxsniper/kyro-harness/internal/review"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
+)
+
+// Kyro Desktop's own: the "desktop" state part (what the terminal's
+// sidebar, title and status bar show that the console's parts do not) and
+// the desktop.* commands (what /diff, /copy, /settings and /context show,
+// structured for the window). Only a session of Kyro Desktop's has them
+// (m.desk); every value comes from the same code the terminal draws from.
+
+// deskPic is a picture the session took (a screenshot), for the window's
+// Pictures tab.
+type deskPic struct {
+	Path string `json:"path,omitempty"` // its file ("" for one kept only in the conversation)
+	Blob string `json:"sha"`            // its SHA-256: /kd/blob/<sha>
+	Turn int    `json:"turn"`
+	Tool string `json:"tool"`
+	Note string `json:"note,omitempty"` // what it shows, as the tool said
+	At   int64  `json:"at"`             // Unix ms
+}
+
+// deskPicsMax is how many pictures the part lists (the newest).
+const deskPicsMax = 60
+
+// deskPicture keeps the pictures a tool's result carries (rcToolEnd).
+func (m *model) deskPicture(e agent.Event, blobs []*remote.Blob) {
+	if m.desk == nil {
+		return
+	}
+	turn := len(m.a.Turns())
+	for _, b := range blobs {
+		m.desk.pics = append(m.desk.pics, deskPic{Path: e.Link, Blob: b.SHA(), Turn: turn, Tool: e.Tool, Note: b.Alt, At: time.Now().UnixMilli()})
+	}
+	if over := len(m.desk.pics) - deskPicsMax; over > 0 {
+		m.desk.pics = append([]deskPic(nil), m.desk.pics[over:]...)
+	}
+}
+
+// deskPics are the pictures, the newest first, as the state carries them
+// (plain values: the mirror compares and sends maps).
+func (m *model) deskPics() []any {
+	out := make([]any, 0, len(m.desk.pics))
+	for i := len(m.desk.pics) - 1; i >= 0; i-- {
+		p := m.desk.pics[i]
+		row := map[string]any{"sha": p.Blob, "turn": p.Turn, "tool": p.Tool, "at": p.At} // "blob" is a file reference's own name
+		if p.Path != "" {
+			row["path"] = p.Path
+		}
+		if p.Note != "" {
+			row["note"] = p.Note
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// deskTurnEnded notes a turn's end: "done" in the window's title until the
+// user looks, and a new tip.
+func (m *model) deskTurnEnded() {
+	if m.desk == nil {
+		return
+	}
+	if m.away() {
+		m.desk.unseen = true
+	}
+	m.desk.tip = sideTips[(len(m.a.Turns())+int(time.Now().Unix()/60))%len(sideTips)]
+}
+
+// deskPart is the desktop state part.
+func (m *model) deskPart() map[string]any {
+	p := map[string]any{"conversation": m.a.LogPath()}
+	if m.rcLinked() {
+		s := m.rc.status
+		r := map[string]any{"state": s.State, "viewers": s.Viewers}
+		if s.URL != "" {
+			r["url"] = s.URL
+		}
+		if s.Why != "" {
+			r["why"] = s.Why
+		}
+		p["remote"] = r
+	}
+	if m.git.branch != "" {
+		p["git"] = map[string]any{"branch": m.git.branch, "dirty": m.git.dirty}
+	}
+	changed := []any{}
+	for i := len(m.sessOrder) - 1; i >= 0; i-- {
+		if c := m.sessChanges[m.sessOrder[i]]; c != nil {
+			changed = append(changed, map[string]any{"path": c.Path, "added": c.Added, "removed": c.Removed, "binary": c.Binary})
+		}
+	}
+	p["changed"] = changed
+	p["pictures"] = m.deskPics()
+	if g := m.goalShown(); g != nil {
+		p["goal"] = deskGoal(g)
+	}
+	t := map[string]any{"state": "idle"}
+	switch {
+	case m.perm != nil || m.ask != nil:
+		t["state"] = "needs_you"
+	case m.running:
+		t["state"] = "working"
+		if ph := m.deskPhase(); ph != "" {
+			t["phase"] = ph
+		}
+	case m.desk.unseen:
+		t["state"] = "done"
+	}
+	p["title"] = t
+	if m.desk.tip == "" {
+		m.desk.tip = sideTips[int(time.Now().Unix()/60)%len(sideTips)]
+	}
+	p["tip"] = m.desk.tip
+	return p
+}
+
+// deskPhase is what the work is at, for the window's title: a workflow's
+// phase, a compaction.
+func (m *model) deskPhase() string {
+	if m.compacting {
+		return "Compacting"
+	}
+	if _, wf := m.a.State().Snapshot(); wf != nil && wf.Phase != "" {
+		return strings.ToUpper(wf.Phase[:1]) + wf.Phase[1:]
+	}
+	return ""
+}
+
+// deskGoal is a goal as the window shows it.
+func deskGoal(g *tools.Goal) map[string]any {
+	crit := []any{}
+	for _, c := range g.Criteria {
+		row := map[string]any{"text": c.Check}
+		if c.Proves != "" {
+			row["proves"] = c.Proves
+		}
+		if c.Last != "" {
+			row["last"] = c.Last
+			row["met"] = strings.HasPrefix(strings.ToLower(c.Last), "pass") || strings.HasPrefix(strings.ToLower(c.Last), "met")
+		}
+		if !c.At.IsZero() {
+			row["when"] = c.At.UTC().Format(time.RFC3339)
+		}
+		crit = append(crit, row)
+	}
+	out := map[string]any{"text": g.Text, "status": g.Status, "turns": g.Turns, "auto": g.AutoTurns, "criteria": crit}
+	if g.Why != "" {
+		out["why"] = g.Why
+	}
+	return out
+}
+
+// deskSettingHidden are the /settings rows Kyro Desktop does not show:
+// terminal things (the screen's layout, theme, colours, status line,
+// pictures in the terminal) and Kyro Code's own updates. deskSettingOwn
+// are those the window has its own of (its prefs).
+var (
+	deskSettingHidden = map[string]bool{"screen": true, "theme": true, "colours": true, "statusline": true, "pictures": true, "updates": true}
+	deskSettingOwn    = map[string]bool{"motion": true, "thinking": true}
+)
+
+// deskCommand runs one of the desktop's own commands.
+func (m *model) deskCommand(c rcCmdMsg, res *rcResult) tea.Cmd {
+	res.what = "done"
+	switch c.Type {
+	case "desktop.state":
+		res.result = m.deskPart()
+		return nil
+	case "desktop.pictures":
+		res.result = map[string]any{"pictures": m.deskPics()}
+		return nil
+	case "desktop.copy":
+		text, err := m.deskCopy(c.Args)
+		if err != nil {
+			return res.refuse(err.Error())
+		}
+		res.result = map[string]any{"text": text}
+		return nil
+	case "desktop.settings":
+		res.result = map[string]any{"groups": m.deskSettings()}
+		return nil
+	case "desktop.setting":
+		key := strings.TrimSpace(c.Name)
+		if key == "" || deskSettingHidden[key] {
+			return res.refuse("Kyro Desktop has no setting " + key + " to open.")
+		}
+		known := false
+		for _, sec := range m.settingsSections() {
+			for _, it := range sec.items {
+				if it.Value == key {
+					known = true
+				}
+			}
+		}
+		if !known {
+			return res.refuse("Kyro has no setting " + key + ".")
+		}
+		m.bx.settingsKey = key
+		return m.configItem(key)
+	case "desktop.context":
+		res.result = m.deskContext()
+		return nil
+	case "desktop.changes":
+		return m.deskChanges(c, res)
+	}
+	return res.refuse("Kyro does not know that command.")
+}
+
+// deskCopy is what /copy would copy: "" the last reply, "2" the one
+// before, "code" (and "code 2") its code blocks.
+func (m *model) deskCopy(args string) (string, error) {
+	f := strings.Fields(strings.ToLower(args))
+	code := len(f) > 0 && f[0] == "code"
+	if code {
+		f = f[1:]
+	}
+	n := 0
+	if len(f) > 1 {
+		return "", errors.New(copyUsage)
+	}
+	if len(f) == 1 {
+		if _, err := fmt.Sscan(f[0], &n); err != nil || n < 1 {
+			return "", errors.New(copyUsage)
+		}
+	}
+	if code {
+		r := m.lastReply()
+		if r == "" {
+			return "", errors.New("No reply to copy yet.")
+		}
+		blocks := codeBlocks(r)
+		switch {
+		case len(blocks) == 0:
+			return "", errors.New("The last reply has no code block.")
+		case n > len(blocks):
+			return "", fmt.Errorf("The last reply has %s.", plural1(len(blocks), "code block", "code blocks"))
+		case n > 0:
+			return blocks[n-1], nil
+		}
+		return strings.Join(blocks, "\n\n"), nil
+	}
+	back := max(n, 1)
+	rs := m.replies(back)
+	if len(rs) < back {
+		if len(rs) == 0 {
+			return "", errors.New("No reply to copy yet.")
+		}
+		return "", fmt.Errorf("There %s only %s to copy.", map[bool]string{true: "is", false: "are"}[len(rs) == 1], plural1(len(rs), "reply", "replies"))
+	}
+	return rs[back-1], nil
+}
+
+// deskSettings are the rows of /settings by group, with the key its
+// picker opens them by.
+func (m *model) deskSettings() []any {
+	var groups []any
+	for _, sec := range m.settingsSections() {
+		rows := []any{}
+		for _, it := range sec.items {
+			key, _ := it.Value.(string)
+			row := map[string]any{"key": key, "label": it.Label, "value": it.Detail}
+			switch {
+			case deskSettingHidden[key]:
+				row["desktop"] = "hidden"
+			case deskSettingOwn[key]:
+				row["desktop"] = "own"
+			}
+			rows = append(rows, row)
+		}
+		groups = append(groups, map[string]any{"name": sec.name, "rows": rows})
+	}
+	return groups
+}
+
+// deskContext is what /context shows, as rows.
+func (m *model) deskContext() map[string]any {
+	r := m.a.Context()
+	rows := []any{
+		map[string]any{"label": "System prompt, tools, notes", "tokens": r.System, "key": "system"},
+		map[string]any{"label": "Summary of earlier turns", "tokens": r.Summary, "key": "summary"},
+		map[string]any{"label": "Conversation", "tokens": r.Conversation, "key": "conversation"},
+		map[string]any{"label": "Tool output", "tokens": r.ToolOutput, "key": "tools"},
+		map[string]any{"label": "Free", "tokens": r.Free, "key": "free"},
+	}
+	out := map[string]any{"rows": rows, "used": r.Used, "max": r.Window, "compact_at": r.CompactAt, "largest": r.Largest,
+		"window_from_server": m.o.Settings == nil || m.o.Settings.ContextLimit == 0}
+	if r.CachePct > 0 {
+		out["cache_percent"] = r.CachePct
+	}
+	if name := m.notesInUse(); name != "" {
+		out["instructions"] = agent.NotesShown(name)
+	}
+	if m.a.HasModel() {
+		mm := m.a.Model()
+		out["model"] = mm.Info.Shown()
+		out["subagents"] = m.subagentsLine(false)
+	}
+	if line := m.a.PlanLine(); line != "" {
+		out["server"] = line
+	}
+	if line := m.a.SandboxLine(); line != "" {
+		out["sandbox"] = line
+	}
+	var waits []any
+	for _, wt := range m.a.RecentWaits(contextWaits) {
+		waits = append(waits, map[string]any{"at": wt.At.UnixMilli(), "agent": wt.Agent, "took_ms": wt.Took.Milliseconds(), "why": wt.Why})
+	}
+	if len(waits) > 0 {
+		out["waits"] = waits
+	}
+	return out
+}
+
+// deskChanges reads what changed (/diff's scopes) in the background and
+// answers with the files and their changes: turn (the last), earlier
+// (value.turn: an index of turns), session, uncommitted.
+func (m *model) deskChanges(c rcCmdMsg, res *rcResult) tea.Cmd {
+	h := m.a.Files()
+	what, turn := review.OneTurn, len(h.Turns)-1
+	switch strings.ToLower(strings.TrimSpace(c.Args)) {
+	case "", "turn", "latest":
+	case "earlier":
+		var v struct {
+			Turn *int `json:"turn"`
+		}
+		if json.Unmarshal(c.Value, &v) != nil || v.Turn == nil || *v.Turn < 0 || *v.Turn >= len(h.Turns) {
+			return res.refuse(fmt.Sprintf("Name the turn: value {turn: 0 to %d}.", len(h.Turns)-1))
+		}
+		turn = *v.Turn
+	case review.WholeSession:
+		what = review.WholeSession
+	case review.Uncommitted:
+		what = review.Uncommitted
+	default:
+		return res.refuse("desktop.changes takes turn, earlier, session or uncommitted.")
+	}
+	turns := []any{}
+	for i, t := range h.Turns {
+		turns = append(turns, map[string]any{"index": i, "text": t.Text, "when": t.When.UnixMilli(), "files": t.Files, "undone": t.Undone, "open": t.Open})
+	}
+	if what == review.OneTurn && len(h.Turns) == 0 {
+		res.result = map[string]any{"scope": "turn", "files": []any{}, "turns": turns, "note": "No turn of this session has a snapshot yet."}
+		return nil
+	}
+	p, host := m.diffProject(h), m.hostNote()
+	res.deferred = true
+	scope := map[string]string{review.OneTurn: "turn", review.WholeSession: "session", review.Uncommitted: "uncommitted"}[what]
+	if what == review.OneTurn && turn < len(h.Turns)-1 {
+		scope = "earlier"
+	}
+	name := diffName(what, turn, h)
+	return func() tea.Msg {
+		ctx, stop := context.WithTimeout(context.Background(), diffTime)
+		defer stop()
+		r := readDiff(ctx, what, turn, p, nil)
+		return funcMsg(func(m *model) tea.Cmd {
+			if r.err != "" {
+				res.refused, res.message = true, r.err
+				res.said(r.err, "warn")
+				m.rcAck(res, "")
+				return nil
+			}
+			files := []any{}
+			for _, f := range r.Files {
+				row := map[string]any{"path": f.Path, "added": f.Added, "removed": f.Removed, "binary": f.Binary, "status": string(f.Status),
+					"new": f.Status == 'A', "deleted": f.Status == 'D', "diff": remote.Text(strings.Join(f.Lines, "\n"), "diff.txt"), "diff_format": "numbered"}
+				if f.Old != "" {
+					row["old"] = f.Old
+				}
+				if f.Cut > 0 {
+					row["cut"] = f.Cut
+				}
+				if len(f.Notes) > 0 {
+					row["notes"] = f.Notes
+				}
+				if f.Outside {
+					row["outside"] = true
+				}
+				files = append(files, row)
+			}
+			notes := r.notes
+			if host != "" {
+				notes = append(notes, host)
+			}
+			out := map[string]any{"scope": scope, "name": name, "files": files, "more": r.More, "added": r.Added, "removed": r.Removed, "turns": turns}
+			if what == review.OneTurn {
+				out["turn"] = turn
+			}
+			if len(files) == 0 {
+				notes = append(notes, noDiff(what, turn, h))
+			}
+			if len(notes) > 0 {
+				out["notes"] = notes
+			}
+			res.result = out
+			m.rcAck(res, "")
+			return nil
+		})
+	}
+}

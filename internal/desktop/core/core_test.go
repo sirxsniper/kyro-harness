@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,7 +61,9 @@ func TestPumpFoldsChangesIntoFewFrames(t *testing.T) {
 	w := &writer{out: &out}
 	stop := make(chan struct{})
 	done := make(chan struct{})
-	go pump(v, w, Options{Every: 40 * time.Millisecond}, stop, done)
+	shown := &atomic.Bool{}
+	shown.Store(true)
+	go pump(v, w, Options{Every: 40 * time.Millisecond}, shown, stop, done)
 	id := m.Add("a", "assistant_message", "", remote.Fields{"text": "", "done": false})
 	for i := 0; i < 500; i++ {
 		m.Append(id, "text", "x")
@@ -95,5 +98,35 @@ func TestPumpFoldsChangesIntoFewFrames(t *testing.T) {
 	}
 	if text != strings.Repeat("x", 500) {
 		t.Fatalf("the reply arrived as %d characters, want 500", len(text))
+	}
+}
+
+// TestPumpSlowsForAHiddenSession: a session the window does not show sends
+// at most one frame each Idle.
+func TestPumpSlowsForAHiddenSession(t *testing.T) {
+	m := remote.NewMirror()
+	v := m.Watch()
+	defer v.Close()
+	var out bytes.Buffer
+	w := &writer{out: &out}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	shown := &atomic.Bool{}
+	go pump(v, w, Options{Every: 5 * time.Millisecond, Idle: 300 * time.Millisecond}, shown, stop, done)
+	id := m.Add("a", "assistant_message", "", remote.Fields{"text": "", "done": false})
+	for i := 0; i < 20; i++ {
+		m.Append(id, "text", "x")
+		time.Sleep(20 * time.Millisecond) // 400 ms of changes
+	}
+	close(stop)
+	<-done
+	w.mu.Lock()
+	frames := strings.Count(out.String(), `"t":"events"`)
+	w.mu.Unlock()
+	if frames > 4 {
+		t.Fatalf("a hidden session sent %d frames in 400 ms", frames)
+	}
+	if !strings.Contains(out.String(), "xxxxxxxxxx") {
+		t.Fatal("the changes were lost")
 	}
 }

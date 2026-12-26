@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/desktop/wire"
@@ -33,8 +34,13 @@ type Options struct {
 	// Root, Home and Version go in the hello frame.
 	Root, Home, Version string
 	// Every is the shortest time between two events frames (0: 33 ms, at
-	// most 30 a second): the changes in between fold into one frame.
-	Every time.Duration
+	// most 30 a second): the changes in between fold into one frame. Idle
+	// is that time while the window does not show the session (0: 500 ms).
+	Every, Idle time.Duration
+	// Next, when set, says the session the user went on to as this one
+	// ended (/worktree new): its folder and flags, sent to the window as an
+	// open frame before bye (nil args: none).
+	Next func() (folder string, args []string)
 }
 
 // Run serves one session to the window until it ends: the window asked
@@ -43,6 +49,11 @@ func Run(b *tui.Bridge, o tui.Options, opt Options) error {
 	if opt.Every <= 0 {
 		opt.Every = 33 * time.Millisecond
 	}
+	if opt.Idle <= 0 {
+		opt.Idle = 500 * time.Millisecond
+	}
+	shown := &atomic.Bool{}
+	shown.Store(true) // until the window says otherwise
 	w := &writer{out: opt.Out}
 	hello := wire.Out{T: wire.Hello, Proto: wire.Version, Version: opt.Version, PID: os.Getpid(), Root: opt.Root, Home: opt.Home, Blobs: opt.Blobs}
 	if o.Agent != nil {
@@ -58,14 +69,19 @@ func Run(b *tui.Bridge, o tui.Options, opt Options) error {
 	pumped := make(chan struct{})
 	go func() {
 		l := <-ready
-		go read(opt.In, l, w)
-		pump(l.View(), w, opt, stop, pumped)
+		go read(opt.In, l, w, shown)
+		pump(l.View(), w, opt, shown, stop, pumped)
 	}()
 	err := tui.RunDesktop(b, o, d)
 	close(stop)
 	select {
 	case <-pumped: // the last changes are out
 	case <-time.After(2 * time.Second):
+	}
+	if opt.Next != nil && err == nil {
+		if folder, args := opt.Next(); len(args) > 0 {
+			w.frame(wire.Out{T: wire.Open, Folder: folder, Args: args})
+		}
 	}
 	bye := wire.Out{T: wire.Bye, Why: "ended"}
 	if err != nil {
@@ -104,8 +120,9 @@ func marshal(v any) ([]byte, error) {
 }
 
 // pump sends the view's changes: at most one events frame every
-// opt.Every, with everything that changed since the last.
-func pump(v *remote.View, w *writer, opt Options, stop <-chan struct{}, done chan<- struct{}) {
+// opt.Every (opt.Idle while the window does not show the session), with
+// everything that changed since the last.
+func pump(v *remote.View, w *writer, opt Options, shown *atomic.Bool, stop <-chan struct{}, done chan<- struct{}) {
 	defer close(done)
 	var last time.Time
 	for {
@@ -115,7 +132,11 @@ func pump(v *remote.View, w *writer, opt Options, stop <-chan struct{}, done cha
 			flush(v, w, opt)
 			return
 		}
-		if wait := opt.Every - time.Since(last); wait > 0 {
+		every := opt.Every
+		if !shown.Load() {
+			every = opt.Idle
+		}
+		if wait := every - time.Since(last); wait > 0 {
 			t := time.NewTimer(wait)
 			select {
 			case <-t.C:
@@ -176,7 +197,7 @@ const maxLine = 64 << 20
 
 // read takes the window's commands until its end of the pipe closes, which
 // ends the session as /exit does.
-func read(in io.Reader, l *tui.DesktopLink, w *writer) {
+func read(in io.Reader, l *tui.DesktopLink, w *writer, shown *atomic.Bool) {
 	r := bufio.NewReaderSize(in, 64<<10)
 	for {
 		line, err := r.ReadBytes('\n')
@@ -184,7 +205,7 @@ func read(in io.Reader, l *tui.DesktopLink, w *writer) {
 			line = nil
 		}
 		if len(bytes.TrimSpace(line)) > 0 {
-			handle(line, l, w)
+			handle(line, l, w, shown)
 		}
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
@@ -196,7 +217,7 @@ func read(in io.Reader, l *tui.DesktopLink, w *writer) {
 	}
 }
 
-func handle(line []byte, l *tui.DesktopLink, w *writer) {
+func handle(line []byte, l *tui.DesktopLink, w *writer, shown *atomic.Bool) {
 	var in wire.In
 	if json.Unmarshal(line, &in) != nil {
 		return
@@ -217,6 +238,7 @@ func handle(line []byte, l *tui.DesktopLink, w *writer) {
 		}
 		l.Command(c)
 	case wire.Focus:
+		shown.Store(in.Focused)
 		l.Focus(in.Focused)
 	case wire.Quit:
 		l.Quit()

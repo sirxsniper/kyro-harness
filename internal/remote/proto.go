@@ -160,6 +160,9 @@ type Ack struct {
 	Text        *string      `json:"text,omitempty"`
 	Files       []FileResult `json:"files,omitempty"`
 	Completions []Completion `json:"completions,omitempty"`
+	// Result is a Kyro Desktop command's result (desktop.*): any value,
+	// blobs in it written as their references.
+	Result any `json:"result,omitempty"`
 }
 
 // Refuse is a refused command's result with its line.

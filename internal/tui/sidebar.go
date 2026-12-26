@@ -124,7 +124,7 @@ func (m *model) gitAnswered(g gitState) tea.Cmd {
 // changed files and git state are looked at shortly, once for a run of
 // changes.
 func (m *model) gitChanged() tea.Cmd {
-	if !m.full {
+	if !m.full && !m.o.Desktop {
 		return nil
 	}
 	m.fr.gitWanted = true
@@ -172,7 +172,7 @@ func (m *model) away() bool { return m.focusKnown && !m.focused }
 // focusBack takes the focus coming back to the window: the sidebar and
 // the header are refreshed at once, and sampled again from now on.
 func (m *model) focusBack() tea.Cmd {
-	if !m.full {
+	if !m.full && !m.o.Desktop {
 		return nil
 	}
 	return tea.Batch(m.gitNow(), m.hwLater(0))

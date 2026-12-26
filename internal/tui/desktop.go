@@ -39,6 +39,12 @@ type deskState struct {
 	alert func(title, body string)
 	width int  // the width printed blocks are laid out to
 	quit  bool // the window asked the session to end
+	// pics are the pictures the session took (desktop_state.go); unseen:
+	// a turn ended while the window did not show the session; tip is the
+	// tip shown now.
+	pics   []deskPic
+	unseen bool
+	tip    string
 }
 
 // The messages of a session of Kyro Desktop's.
@@ -140,6 +146,9 @@ func RunDesktop(b *Bridge, o Options, d Desktop) error {
 	close(done)
 	m.rcQuit() // a remote control turned on from the window says bye
 	m.endBench()
+	if err == nil && o.Left != nil && m.left != nil && !m.desk.quit {
+		o.Left(*m.left) // /worktree new: the window opens the session that goes on there
+	}
 	return err
 }
 
@@ -177,5 +186,7 @@ func (m *model) deskWatch() tea.Cmd {
 	agent.SetMirrored(true)
 	m.rcKeep()
 	m.rcState(true)
-	return tea.Batch(m.rcTickOn(), m.rcModelsRefresh())
+	// The header's machine and the git state, as the terminal's full
+	// screen has them: sampled while the window shows the session.
+	return tea.Batch(m.rcTickOn(), m.rcModelsRefresh(), m.hwLater(0), m.gitNow())
 }

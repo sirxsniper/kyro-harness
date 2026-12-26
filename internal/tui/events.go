@@ -358,9 +358,10 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		}
 		gap := m.spaceFor(kindOther) // the closing lines stand apart from the reply
 		var git tea.Cmd
-		if m.full {
+		if m.full || m.o.Desktop {
 			git = m.gitNow() // the sidebar's changed files and git state, as the turn left them
 		}
+		m.deskTurnEnded()
 		return tea.Batch(append(first, gap, m.emit(closing), git)...)
 	}
 	return nil
