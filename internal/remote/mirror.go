@@ -76,6 +76,7 @@ type Mirror struct {
 	stateJS map[string]string // and its JSON, to send a part only when it changed
 	next    map[string]int    // the last id given, by prefix
 	q       *queue            // the link's queue (nil while no link listens)
+	views   []*View           // the local viewers (Watch): each has a queue of its own
 	left    []*op             // results a link that ended had not sent, for the next one
 	seen    *seenIDs          // the commands run in this session, over every link
 	now     func() time.Time
@@ -407,11 +408,11 @@ func (m *Mirror) Reset(reason string, items ...Item) {
 		m.byID[x.ID] = x
 	}
 	m.trim()
-	if m.q != nil {
-		m.q.ops = keepAcks(m.q.ops)
-		m.q.snapshot = reason
-		m.signal()
-	}
+	m.eachQueue(func(q *queue) {
+		q.ops = keepAcks(q.ops)
+		q.snapshot = reason
+		q.signal()
+	})
 }
 
 // Has reports whether the transcript holds id.
@@ -460,10 +461,10 @@ func (m *Mirror) SetState(part string, v any) {
 		return
 	}
 	m.state[part], m.stateJS[part] = w, string(b)
-	if m.q != nil {
-		m.q.parts[part] = true
-		m.signal()
-	}
+	m.eachQueue(func(q *queue) {
+		q.parts[part] = true
+		q.signal()
+	})
 }
 
 // State is the state part as last set (nil for none).
@@ -478,6 +479,11 @@ func (m *Mirror) Ack(a Ack) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	o := &op{Type: "command_ack", Ack: &a}
+	if v := m.viewOf(a.CommandID); v != nil {
+		// A viewer's own command: its result goes to that viewer alone.
+		v.q.add(o)
+		return
+	}
 	if m.q == nil {
 		// The link ended while the command ran: its result goes with the
 		// next one, as the console sends it again to that one.
@@ -487,7 +493,7 @@ func (m *Mirror) Ack(a Ack) {
 		}
 		return
 	}
-	m.queueOp(o)
+	m.q.add(o)
 }
 
 // wired is f as stored: values made sendable, names checked.
@@ -568,10 +574,25 @@ func (m *Mirror) trim() {
 
 // ---- the link's queue ----
 
-func (m *Mirror) signal() {
+// The queues: the console link's (m.q) and each local viewer's (Watch).
+// Every change goes into each, as an op of its own: folding a change into
+// the op still waiting changes that queue's op alone.
+
+func (q *queue) signal() {
 	select {
-	case m.q.notify <- struct{}{}:
+	case q.notify <- struct{}{}:
 	default:
+	}
+}
+
+// eachQueue calls f with every queue that listens: the link's, then the
+// viewers'.
+func (m *Mirror) eachQueue(f func(q *queue)) {
+	if m.q != nil {
+		f(m.q)
+	}
+	for _, v := range m.views {
+		f(v.q)
 	}
 }
 
@@ -580,27 +601,47 @@ func (m *Mirror) signal() {
 // which holds the same, so the queue never grows without end.
 const queuedMax = 5000
 
+// queueOp queues o for every queue: the first takes o itself, any other a
+// copy of its own.
 func (m *Mirror) queueOp(o *op) {
-	if m.q == nil {
-		return
-	}
-	if len(m.q.ops) >= queuedMax && o.Type != "command_ack" {
-		m.q.ops = keepAcks(m.q.ops)
-		if m.q.snapshot == "" {
-			m.q.snapshot = "resync"
+	first := true
+	m.eachQueue(func(q *queue) {
+		if first {
+			first = false
+			q.add(o)
+			return
 		}
-		m.signal()
+		q.add(o.clone())
+	})
+}
+
+// clone is a copy of a new op (one no change was folded into yet).
+func (o *op) clone() *op {
+	c := &op{Type: o.Type, ID: o.ID, Kind: o.Kind, Parent: o.Parent, Field: o.Field, Text: o.Text, Ack: o.Ack}
+	if o.Fields != nil {
+		c.Fields = copyFields(o.Fields)
+	}
+	return c
+}
+
+func (q *queue) add(o *op) {
+	if len(q.ops) >= queuedMax && o.Type != "command_ack" {
+		q.ops = keepAcks(q.ops)
+		if q.snapshot == "" {
+			q.snapshot = "resync"
+		}
+		q.signal()
 		return
 	}
-	m.q.ops = append(m.q.ops, o)
-	m.signal()
+	q.ops = append(q.ops, o)
+	q.signal()
 }
 
 // lastFor is the queued op that last touched id, when no rewind or other
 // event that touches many items came after it.
-func (m *Mirror) lastFor(id string) *op {
-	for i := len(m.q.ops) - 1; i >= 0; i-- {
-		o := m.q.ops[i]
+func (q *queue) lastFor(id string) *op {
+	for i := len(q.ops) - 1; i >= 0; i-- {
+		o := q.ops[i]
 		if o.Type == "item_truncate" {
 			return nil
 		}
@@ -614,10 +655,11 @@ func (m *Mirror) lastFor(id string) *op {
 // queueUpdate queues an update, folded into the add or update of id still
 // waiting, so a call's growing figures go once per send.
 func (m *Mirror) queueUpdate(id string, f Fields) {
-	if m.q == nil {
-		return
-	}
-	if last := m.lastFor(id); last != nil {
+	m.eachQueue(func(q *queue) { q.update(id, f) })
+}
+
+func (q *queue) update(id string, f Fields) {
+	if last := q.lastFor(id); last != nil {
 		switch last.Type {
 		case "item_add":
 			for k, v := range f {
@@ -628,40 +670,41 @@ func (m *Mirror) queueUpdate(id string, f Fields) {
 					last.Fields[k] = v
 				}
 			}
-			m.signal()
+			q.signal()
 			return
 		case "item_update":
 			for k, v := range f {
 				delete(last.grown, k)
 				last.Fields[k] = v
 			}
-			m.signal()
+			q.signal()
 			return
 		}
 	}
-	m.queueOp(&op{Type: "item_update", ID: id, Fields: copyFields(f)})
+	q.add(&op{Type: "item_update", ID: id, Fields: copyFields(f)})
 }
 
 // queueAppend queues an append, folded into the one still waiting.
 func (m *Mirror) queueAppend(id, field, text string) {
-	if m.q == nil {
-		return
-	}
-	if last := m.lastFor(id); last != nil {
+	m.eachQueue(func(q *queue) { q.append(id, field, text) })
+}
+
+func (q *queue) append(id, field, text string) {
+	if last := q.lastFor(id); last != nil {
 		switch {
 		case last.Type == "item_append" && last.Field == field:
 			last.Text = last.add("", last.Text, text)
-			m.signal()
+			q.signal()
 			return
 		case last.Type == "item_add" || last.Type == "item_update":
 			if cur, ok := last.Fields[field].(string); ok {
 				last.Fields[field] = last.add(field, cur, text)
-				m.signal()
+				q.signal()
 				return
 			}
 		}
 	}
-	m.queueOp(&op{Type: "item_append", ID: id, Field: field, Text: text})
+	q.add(&op{Type: "item_append", ID: id, Field: field, Text: text})
 }
 
 // attach starts a link's queue: the link begins with a snapshot. The
@@ -712,7 +755,7 @@ func (m *Mirror) resendWith(q *queue, shas []string) {
 		blobsIn(it.fields(), has)
 		for sha := range has {
 			if want[sha] {
-				m.queueOp(&op{Type: "item_add", ID: it.ID, Kind: it.Kind, Parent: it.Parent, Fields: copyFields(it.fields())})
+				m.q.add(&op{Type: "item_add", ID: it.ID, Kind: it.Kind, Parent: it.Parent, Fields: copyFields(it.fields())})
 				break
 			}
 		}
