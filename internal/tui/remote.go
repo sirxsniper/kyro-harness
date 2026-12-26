@@ -607,6 +607,7 @@ func (m *model) rcOnTick() tea.Cmd {
 	}
 	m.rcState(false)
 	m.rcWorkflow(false) // a stop from the screen, a new goal, a rewind
+	m.rcJobTails()
 	cmd := tea.Batch(m.rcPendingDue(), m.rcModelsDue())
 	if m.rc.status.State == remote.Retrying {
 		m.statusAt = time.Time{} // the countdown on the chip

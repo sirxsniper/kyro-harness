@@ -32,7 +32,7 @@
   async function openAddr() {
     if (!addr) return;
     try {
-      (await getBackend()).openExternal("http://" + addr);
+      await (await getBackend()).openExternal("http://" + addr);
     } catch (e) {
       toasts.show({ title: "Could not open it", body: String(e), level: "error" });
     }
@@ -74,7 +74,7 @@
     </div>
     <div class="out kdp-scroll" aria-live="off">
       {#if tail.length}
-        {#if job.log}<div class="earlier">… the earlier lines are in the file above</div>{/if}
+        {#if job.log && tail.length >= 5}<div class="earlier">… the earlier lines are in the file above</div>{/if}
         {#each tail as l, i (i)}<div class={["ol", /\b(fail(ed)?|error|✗|✕)\b|^\s*X\s/i.test(l) && "bad"]}>{l}</div>{/each}
       {:else}
         <div class="earlier">{state === "running" ? "no output yet" : "it printed nothing"}</div>

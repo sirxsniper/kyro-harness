@@ -495,6 +495,43 @@ func (m *model) rcBackground(e agent.Event) {
 	}
 }
 
+// rcJobTails sends the last lines of each shell job that runs, when they
+// change: a job's start and end come as events, its output does not, and
+// the window's work view (and a console page) show it as it comes. Looked
+// at with the state (four times a second in a turn, every 2 s idle while
+// the window shows the session); a job's log is read once a second at most.
+func (m *model) rcJobTails() {
+	if m.a == nil {
+		return
+	}
+	mr := m.mirror()
+	for _, bg := range m.a.Background() {
+		if bg.Kind != tools.KindShell || !bg.Running || len(bg.Tail) == 0 {
+			continue
+		}
+		id := "job" + strconv.Itoa(bg.ID)
+		if f := mr.Get(id); f == nil || sameLines(f["tail"], bg.Tail) {
+			continue
+		}
+		mr.Update(id, remote.Fields{"tail": anyStrings(bg.Tail)})
+	}
+}
+
+// sameLines reports whether a field sent before holds these lines (as
+// the mirror keeps text: cleaned).
+func sameLines(v any, lines []string) bool {
+	was, _ := v.([]any)
+	if len(was) != len(lines) {
+		return false
+	}
+	for i, l := range lines {
+		if s, _ := was[i].(string); s != remote.Clean(l) {
+			return false
+		}
+	}
+	return true
+}
+
 // rcTurnEnd is a turn's closing lines as an item.
 func (m *model) rcTurnEnd(e agent.Event) {
 	status := ""

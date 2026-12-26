@@ -22,7 +22,7 @@
 
   async function open(addr: string) {
     try {
-      (await getBackend()).openExternal("http://" + addr);
+      await (await getBackend()).openExternal("http://" + addr);
     } catch (e) {
       toasts.show({ title: "Could not open it", body: String(e), level: "error" });
     }

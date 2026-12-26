@@ -16,7 +16,7 @@
   import { age, ago, duration, phaseName, plural } from "../lib/format";
   import { navigate, Toasts } from "../lib/host.svelte";
   import { useHidden, useNow } from "../lib/live.svelte";
-  import { jobName, jobState, readWork, workflowPosition, workMoves, type AgentView, type JobView } from "../lib/work";
+  import { jobAddress, jobName, jobState, readWork, workflowPosition, workMoves, type AgentView, type JobView } from "../lib/work";
   import type { Session } from "../../../lib/session/store.svelte";
 
   let { session, select }: { session: Session; /** The item to show first (job1, run2, the workflow's id, "tasks"). */ select?: string } = $props();
@@ -144,10 +144,17 @@
   const sections = $derived([...new Set(rows.map((r) => r.section))]);
 
   // The view takes the keys when it opens: the chosen item has the focus.
+  // It takes them back when the focused button went with what it stopped.
   let rootEl: HTMLElement | undefined = $state();
   $effect(() => {
     const el = listEl?.querySelector<HTMLElement>('[aria-selected="true"]') ?? rootEl;
     el?.focus({ preventScroll: true });
+  });
+  $effect(() => {
+    void stoppable;
+    queueMicrotask(() => {
+      if (document.activeElement === document.body) (listEl?.querySelector<HTMLElement>('[aria-selected="true"]') ?? rootEl)?.focus({ preventScroll: true });
+    });
   });
 </script>
 
@@ -228,7 +235,7 @@
                   <span class="t kdp-num">{age(now - j.started_at)}</span>
                 </span>
                 <span class="l2">
-                  {#if st === "running"}{starterOf(j) ? "started by " + starterOf(j) : j.label !== j.command ? j.label : "running"}{:else}<span class={st === "failed" ? "bad" : ""}>{j.exit_code !== undefined ? "exit " + j.exit_code : st}</span> · ended {j.ended_at ? ago(j.ended_at, now) : ""}{/if}
+                  {#if st === "running"}{starterOf(j) ? "started by " + starterOf(j) : jobAddress(j) ? "serving " + jobAddress(j) : j.label !== j.command ? j.label : "running"}{:else}<span class={st === "failed" ? "bad" : ""}>{j.exit_code !== undefined ? "exit " + j.exit_code : st}</span> · ended {j.ended_at ? ago(j.ended_at, now) : ""}{/if}
                 </span>
               {/if}
             </button>

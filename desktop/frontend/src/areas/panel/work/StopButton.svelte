@@ -14,8 +14,18 @@
   }: { label?: string; question: string; armed?: boolean; keyHint?: string; small?: boolean; onstop: () => void } = $props();
 
   let keep: HTMLButtonElement | undefined = $state();
+  let button: HTMLButtonElement | undefined = $state();
+  // The keys stay with the view: once the question closes (Keep it running,
+  // Esc), the focus goes back to the button it came from, so S asks again.
+  let refocus = false;
   $effect(() => {
-    if (armed) keep?.focus();
+    if (armed) {
+      keep?.focus();
+      refocus = true;
+    } else if (refocus && button) {
+      refocus = false;
+      button.focus({ preventScroll: true });
+    }
   });
 </script>
 
@@ -33,7 +43,7 @@
     <button bind:this={keep} type="button" class="kdp-btn ghost small keep" onclick={() => (armed = false)}>Keep it running</button>
   </div>
 {:else}
-  <button type="button" class={["kdp-btn", "danger", small && "small"]} onclick={() => (armed = true)}>
+  <button bind:this={button} type="button" class={["kdp-btn", "danger", small && "small"]} onclick={() => (armed = true)}>
     <Icon name="stop" size={14} />{label}{#if keyHint}<kbd>{keyHint}</kbd>{/if}
   </button>
 {/if}
