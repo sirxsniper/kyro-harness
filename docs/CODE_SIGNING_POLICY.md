@@ -25,7 +25,7 @@ The programs inside a download are signed before they are packed into it, so the
 
 **Kyro Code** (releases tagged `v<version>`): the Windows builds, `kyro-windows-amd64.exe` and `kyro-windows-arm64.exe`. The macOS and Linux builds are not part of this.
 
-Every signed file names its product (**Kyro Desktop** or **Kyro Code**) and carries the same product version as its release tag. Kyro Desktop's programs carry both already. Kyro Code's builds carry neither yet, so they will be signed only once they do.
+Every signed file names its product (**Kyro Desktop** or **Kyro Code**) and carries the same product version as its release tag, in its Windows version resource (the file's Properties › Details). Kyro Desktop's programs carry both, and so do Kyro Code's Windows builds from the first release after v0.1.80 (v0.1.80 and earlier carry neither, and stay unsigned).
 
 ## How a signed release is made
 
