@@ -254,6 +254,10 @@ test("first run: the import from a fake Kyro Code folder, and Not now", async ({
   expect(readFileSync(join(app.home.dir, "KYRO.md"), "utf8")).toContain("Prefer small commits.");
   await expect(page.getByText("Server lab")).toBeVisible();
   await expect(page.getByText(/the servers you imported are ready/)).toBeVisible();
+  // the card says it is done, no longer asks; one file is "1 file"
+  await expect(page.getByRole("heading", { name: "Imported from Kyro Code" })).toBeVisible();
+  await expect(page.getByText("Import its servers and your settings?")).toHaveCount(0);
+  await expect(page.getByText("Skills (1 file).")).toBeVisible();
   await shot(app, "firstrun-import-done");
   expect(digest(from)).toEqual(before);
 

@@ -324,14 +324,23 @@ func Import(choice ImportChoice) (ImportResult, error) {
 			return
 		}
 		n, skipped, err := copyTree(filepath.Join(from, name), config.Path(name))
+		files := func(n int) string {
+			if n == 1 {
+				return "1 file"
+			}
+			return fmt.Sprintf("%d files", n)
+		}
 		switch {
 		case err != nil:
 			bad("%s could not all be copied: %v.", what, err)
 		case n > 0:
-			ok("%s (%d files).", what, n)
+			ok("%s (%s).", what, files(n))
 		}
-		if skipped > 0 {
-			bad("%s: %d files Kyro Desktop has already were kept.", what, skipped)
+		switch {
+		case skipped == 1:
+			bad("%s: 1 file Kyro Desktop has already was kept.", what)
+		case skipped > 1:
+			bad("%s: %s Kyro Desktop has already were kept.", what, files(skipped))
 		}
 	}
 	tree(choice.Skills, "skills", "Skills")
