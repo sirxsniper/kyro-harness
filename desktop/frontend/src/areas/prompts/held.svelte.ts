@@ -88,7 +88,7 @@ export interface Answer {
 export function scrollBehind(e: KeyboardEvent): boolean {
   const by = e.key === "PageUp" ? -0.85 : e.key === "PageDown" ? 0.85 : e.shiftKey && e.key === "ArrowUp" ? -0.15 : e.shiftKey && e.key === "ArrowDown" ? 0.15 : 0;
   if (!by) return false;
-  const el = document.querySelector<HTMLElement>('[data-scroll="conversation"]');
+  const el = document.querySelector<HTMLElement>('[data-scroll="conversation"], [role="log"][aria-label="Conversation"]');
   if (!el) return false;
   el.scrollBy({ top: by * el.clientHeight });
   e.preventDefault();

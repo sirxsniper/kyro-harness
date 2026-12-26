@@ -11,6 +11,6 @@ export default defineConfig({
   root,
   mode: "mock",
   cacheDir: root + "node_modules/.vite-prompts-dev",
-  server: { host: "127.0.0.1", strictPort: true },
+  server: { host: "127.0.0.1", strictPort: true, hmr: { overlay: false } },
   plugins: [svelte({ configFile: root + "svelte.config.js" })],
 });

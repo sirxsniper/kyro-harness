@@ -477,3 +477,15 @@ dialog.kdp-modal p {
   font-family: var(--mono);
   font-size: 13px;
 }
+
+/* A short window: each meaning on one line, so the card keeps its choices in view (8g). */
+@media (max-height: 720px) {
+  .kdp-choice-desc {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .kdp-card {
+    max-height: 80vh;
+  }
+}

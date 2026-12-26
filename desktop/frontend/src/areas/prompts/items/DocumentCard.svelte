@@ -99,6 +99,7 @@
 
 <style>
   .doc {
+    container-type: inline-size;
     background: var(--surface-2);
     border: 1px solid var(--line-soft);
     border-radius: var(--r-card);
@@ -224,10 +225,13 @@
     align-self: flex-start;
     margin: 0 10px 10px;
   }
-  @media (max-width: 640px) {
+  @container (max-width: 520px) {
     .sections,
     .checks {
       grid-template-columns: minmax(0, 1fr);
+    }
+    dd {
+      margin-bottom: 6px;
     }
   }
 </style>
