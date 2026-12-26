@@ -113,7 +113,9 @@ func baseName(p string) string {
 // blobs and attached files go (S7).
 func (d *Desktop) housekeeping() {
 	d.trimFiles()
-	t := time.NewTicker(time.Minute)
+	// Every 15 s, so a session ends close to its minute (a minute's tick
+	// could let it run almost a minute more); a look at a few sessions.
+	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
 	n := 0
 	for {
@@ -125,7 +127,7 @@ func (d *Desktop) housekeeping() {
 			if ended := d.endIdle(time.Duration(mins)*time.Minute, now); len(ended) > 0 {
 				d.log.info("ended %d idle sessions", len(ended))
 			}
-			if n++; n%360 == 0 {
+			if n++; n%1440 == 0 {
 				d.trimFiles() // every 6 hours
 			}
 		}

@@ -18,7 +18,7 @@ const script: Script = {
     { name: "own", match: { user: "(?i)^own file" }, reply: [{ tool: "write_file", args: { file_path: "KYRO.md", content: "# Rules\n" } }] },
     { name: "ask", match: { user: "(?i)^ask me" }, reply: [{ tool: "ask_user", args: { question: "Which colour should the button be?", header: "Colour", options: [{ label: "Red", description: "Loud" }, { label: "Blue", description: "Calm", recommended: true }] } }] },
     { name: "refuse", match: { user: "(?i)^refuse" }, finish: "refusal", reply: [{ text: "I can't help with that." }] },
-    { name: "long", match: { user: "(?i)^long" }, tps: 400, reply: [{ long: 1200 }] },
+    { name: "long", match: { user: "(?i)^long" }, tps: 200, reply: [{ long: 1600 }] },
     { name: "after-tool", match: { after: "tool" }, reply: [{ text: "Done: {{tool_result}}" }] },
   ],
   default: { reply: [{ text: "Fake reply to: {{user}}" }] },
@@ -150,7 +150,8 @@ test("streaming: the working strip, a message after the turn shown once, the win
   await shot(app, "09-streaming");
   await app.waitForText("Fake reply to: and one more thing", 60_000);
   await idle(app, id);
-  const shown = (await app.screenText()).split("and one more thing").length - 1;
+  const log = await page.getByRole("log", { name: "Conversation" }).innerText();
+  const shown = log.split("and one more thing").length - 1;
   // once as the message, once in the reply
   expect(shown).toBe(2);
   // Nothing moves while idle.
