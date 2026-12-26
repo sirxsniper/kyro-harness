@@ -2,6 +2,7 @@ package tools
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -124,5 +125,33 @@ func TestFetchFromAServerOfFilesOnlyLooks(t *testing.T) {
 	r := run(t, env, Verify{}, map[string]any{"checks": []any{`curl -fsS "localhost:8263/index.html?v=2" | grep -q Harbour`}})
 	if !r.IsError || !strings.Contains(r.Content, "a page is proven by its pictures") {
 		t.Fatalf("verify of a file a server of files sends: %+v", r)
+	}
+}
+
+// Checks that only look at files, given to verify for pages already
+// pictured whole after the last change and reviewed, are not refused with
+// an ask for those pictures: the pictures prove the pages, and verify says
+// so. Lyra in the live suite took and reviewed both pictures, was told by
+// three refusals to take them, took them twice more, then got past with a
+// check written in Python. A change to the page makes them due again.
+func TestVerifyOfPicturedPagesSaysThePicturesProveThem(t *testing.T) {
+	withBrowser(t, true)
+	env := newEnv(t)
+	run(t, env, WriteFile{}, map[string]any{"file_path": "index.html", "content": "<title>Click Counter</title><button>Click me</button>\n"})
+	check := map[string]any{"checks": []any{"grep -q 'Click me' index.html"}}
+	if r := run(t, env, Verify{}, check); !r.IsError || !strings.Contains(r.Content, "a page is proven by its pictures") {
+		t.Fatalf("before the pictures: %+v", r)
+	}
+	addr := "file:///" + filepath.ToSlash(filepath.Join(env.Root, "index.html"))
+	env.State.AddPicture(Pic{Address: addr, Place: "index.html", W: 1280, H: 800, Full: true})
+	env.State.AddPicture(Pic{Address: addr, Place: "index.html", W: 390, H: 844, Full: true})
+	env.State.ReviewPictures("", "#1 (1280×800): seen: the title and the button; wrong: none; missing: none\n#2 (390×844): seen: the title and the button; wrong: none; missing: none")
+	r := run(t, env, Verify{}, check)
+	if r.IsError || r.Display != PicturesProve || !strings.Contains(r.Content, "Nothing was run") || !strings.Contains(r.Content, "(grep -q 'Click me' index.html)") || strings.Contains(r.Content, "Take each changed page") {
+		t.Fatalf("pictured and reviewed: %+v", r)
+	}
+	run(t, env, WriteFile{}, map[string]any{"file_path": "index.html", "content": "<title>Click Counter</title><button>Click</button>\n"})
+	if r := run(t, env, Verify{}, check); !r.IsError || !strings.Contains(r.Content, "a page is proven by its pictures") {
+		t.Fatalf("changed after its pictures: %+v", r)
 	}
 }

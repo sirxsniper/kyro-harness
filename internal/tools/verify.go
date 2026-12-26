@@ -245,6 +245,15 @@ func outsideFiles(env *Env, check string) (key string, ok bool) {
 // was built: they only look at files or at the code's syntax.
 const NothingRan = "nothing ran what was built"
 
+// PicturesProve is verify's display when the given checks only look at
+// files and the change is of pages pictured whole after it and reviewed:
+// the pictures prove it, and nothing was run.
+const PicturesProve = "the pictures prove these pages"
+
+// picturedPagesNote is verify's answer then: no refusal, no ask for the
+// pictures it has.
+const picturedPagesNote = "Nothing was run: these checks only look at files or at the code's syntax (%s). The pages need no check of that kind: their pictures, taken whole after your last change and reviewed, prove them. Write your reply. A change to a page makes its pictures due again; a change to code that runs needs a check that runs it."
+
 // FileChecksOnly reports whether checks that passed, the project's and a
 // plan's, a workflow's or a goal's, prove nothing of the change, as verify
 // would say if no other check had failed: each only looks at files or at
@@ -305,7 +314,12 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	}
 	if always == 0 && noneRuns(env, checks) {
 		// The given checks are the whole verdict: one that only looks at
-		// files proves nothing.
+		// files proves nothing. Pages already pictured whole after the last
+		// change, and reviewed, are proven by those pictures: the model is
+		// told so, not sent to take them again.
+		if env.State.PicturedOnly() {
+			return Result{Content: fmt.Sprintf(picturedPagesNote, lookList(env, checks)), Display: PicturesProve}
+		}
 		return errResult("%s", onlyLooksNote(env, checks, "and nothing was run"))
 	}
 	for _, c := range checks[always:] {
