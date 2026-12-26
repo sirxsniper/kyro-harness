@@ -105,7 +105,7 @@ test("your own theme: a Kyro Code theme file imported and chosen, its colour rol
   const file = join(app.home.project, "dusk.json");
   writeFileSync(file, JSON.stringify({ name: "Dusk", colours: { accent: { dark: "#f4a460", light: "#a0522d" }, panel_bg: { dark: "#1a1410" } } }));
   const sec = await openSettings(app, "appearance", "Appearance");
-  const themes = sec.getByRole("radiogroup", { name: "Theme" });
+  const themes = sec.getByRole("radiogroup", { name: "Theme", exact: true });
   await expect(sec.getByText("From plugins:")).toBeVisible();
 
   // Your own…: import a theme file; it is kept among yours and used at once.
@@ -118,6 +118,7 @@ test("your own theme: a Kyro Code theme file imported and chosen, its colour rol
   expect(await token("--surface-1")).toBe("#1a1410");
   expect(existsSync(join(app.home.dir, "themes", "dusk.json"))).toBe(true);
   await expect(themes.getByRole("radio", { name: /Dusk/ })).toHaveAttribute("aria-checked", "true");
+  await themes.scrollIntoViewIfNeeded();
   await shot(app, "appearance-your-own");
 
   // Its colour roles: the page's colour edited, saved in its file, drawn at once.
