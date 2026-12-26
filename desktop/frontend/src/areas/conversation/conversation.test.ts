@@ -32,6 +32,21 @@ describe("layout", () => {
     expect([b[1].cont, b[3].cont]).toEqual([false, true]);
   });
 
+  it("draws a subagent as one row: its agent item takes the place of the call that started it", () => {
+    const call = (id: string, task: string) => it_(id, "tool_call", { name: "agent", family: "agent", status: "running", input: { role: "explorer", task } });
+    const turns = layout([
+      it_("u1", "user_message", { text: "use helpers" }),
+      call("t1", "Push the branch."),
+      call("t2", "Read the docs."),
+      it_("run1", "agent", { role: "explorer", title: "agent 1", task: "Read the docs.", state: "running" }),
+      it_("u2", "user_message", { text: "again" }),
+      call("t3", "Push it again."),
+    ]);
+    const ids = turns.map((t) => t.blocks.flatMap((b) => b.entries.map((e) => (e.type === "item" ? e.item.id : e.id))));
+    // t2 started run1 (the same task): it goes; t1's agent has not come yet; t3 is another turn's
+    expect(ids).toEqual([["u1", "t1", "run1"], ["u2", "t3"]]);
+  });
+
   it("opens an empty session on the welcome", () => {
     expect(layout([])[0].blocks[0].entries[0]).toMatchObject({ type: "item", item: { kind: "welcome" } });
     expect(layout([it_("h1", "history", { turns: [] })])[0].blocks[0].entries[0]).toMatchObject({ item: { kind: "history" } });

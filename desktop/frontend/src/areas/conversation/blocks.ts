@@ -40,6 +40,31 @@ function quietEnd(it: Item): boolean {
   return !f.tool_calls && !f.changed?.length && !f.still_working?.length && (f.checks === "none" || f.checks === "no_checks" || !f.checks) && (f.outcome ?? "done") === "done";
 }
 
+/** The agent tool's calls whose subagent has its own item in the same turn:
+ * a subagent is one row (design spec 7), so the call that started it shows
+ * only until its agent item comes. A call pairs with the first agent after
+ * it with the same task (or role); an agent the tool's input does not name
+ * takes the oldest call still unpaired. */
+function startedAgents(top: Item[]): Set<string> {
+  const out = new Set<string>();
+  let calls: Item[] = [];
+  for (const it of top) {
+    if (it.kind === "user_message") calls = [];
+    else if (it.kind === "tool_call" && (it.fields as { name?: string }).name === "agent") calls.push(it);
+    else if (it.kind === "agent" && calls.length) {
+      const a = it.fields as { role?: string; task?: string };
+      const input = (c: Item) => (c.fields as { input?: { role?: unknown; task?: unknown } }).input ?? {};
+      let i = calls.findIndex((c) => !!a.task && input(c).task === a.task);
+      if (i < 0) i = calls.findIndex((c) => !!a.role && input(c).role === a.role);
+      if (i < 0) i = calls.findIndex((c) => input(c).task === undefined && input(c).role === undefined);
+      if (i < 0) continue;
+      out.add(calls[i].id);
+      calls.splice(i, 1);
+    }
+  }
+  return out;
+}
+
 /** The turns and blocks of a transcript's items. */
 export function layout(items: Item[], elsewhere: (id: string) => boolean = () => false): Turn[] {
   const turns: Turn[] = [];
@@ -93,8 +118,9 @@ export function layout(items: Item[], elsewhere: (id: string) => boolean = () =>
       }
     }
   }
+  const agentCalls = startedAgents(top);
   for (const it of top) {
-    if (queuedRan.has(it.id) || quietEnd(it) || asked.has(it.id)) continue;
+    if (queuedRan.has(it.id) || quietEnd(it) || asked.has(it.id) || agentCalls.has(it.id)) continue;
     // secrets kept out of a message: its own line under it says so
     if (it.kind === "notice" && (it.fields as { tag?: string }).tag === "secrets") continue;
     const refusal = (it.fields as { refusal?: string }).refusal;
