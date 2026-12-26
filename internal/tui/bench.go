@@ -226,6 +226,10 @@ func (m *model) benchDone(msg benchDoneMsg) tea.Cmd {
 	r := msg.r
 	m.bnLast = r
 	m.dirty()
+	// A window or a console page learns at once that the bench ended, with
+	// its result card: its running lists and chip no longer say it runs
+	// beside that card until the next look at the state (2 s idle).
+	m.rcState(false)
 	op, wait := m.openBenchResult(r)
 	cmds := []tea.Cmd{m.printBenchCardWith(r, op)}
 	if !r.StoppedByYou() {
