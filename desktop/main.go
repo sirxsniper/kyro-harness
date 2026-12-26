@@ -77,8 +77,18 @@ func main() {
 				ui.OpenFromSecond(svc, folderIn(args, data.WorkingDir))
 			},
 		},
-		Windows: application.WindowsOptions{WebviewUserDataPath: paths.WebView, AdditionalBrowserArgs: paths.BrowserArgs()},
-		Mac:     application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		Windows: application.WindowsOptions{
+			WebviewUserDataPath: paths.WebView,
+			// --expose-gc: the page gives its garbage back after a burst of
+			// work (frontend lib/ui/memory.ts); WebView2 collects only as it
+			// allocates, so an idle window kept 50 MB and more of it.
+			AdditionalBrowserArgs: append(paths.BrowserArgs(), "--js-flags=--expose-gc"),
+			// Skia's Graphite renderer (Dawn) holds about 10 MB more in the
+			// GPU process than the one it replaces, with no gain for a page
+			// of text.
+			DisabledFeatures: []string{"SkiaGraphite"},
+		},
+		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 	})
 	// Past New, this is the only Kyro Desktop of this home folder (a second
 	// one hands its arguments to the first and exits inside New): with

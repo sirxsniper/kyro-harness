@@ -15,6 +15,7 @@ import { DefaultKeys, defaultPrefs } from "../../lib/contract";
 import { Session, Sessions } from "../../lib/session/store.svelte";
 import { look } from "../../lib/ui/theme.svelte";
 import { folderName } from "../../lib/ui/format";
+import { tidy } from "../../lib/ui/memory";
 
 export type View = "conversation" | "work" | "changes" | "sessions" | "pictures" | "settings";
 export type PopoverName = "" | "options" | "attach" | "context" | "history" | "model" | "machine";
@@ -245,8 +246,10 @@ export class App {
     };
     const vis = () => {
       this.hidden = document.visibilityState === "hidden";
-      if (this.hidden) document.documentElement.dataset.hidden = "";
-      else delete document.documentElement.dataset.hidden;
+      if (this.hidden) {
+        document.documentElement.dataset.hidden = "";
+        tidy();
+      } else delete document.documentElement.dataset.hidden;
       this.lookAt();
     };
     const theme = () => this.applyLook();

@@ -5,6 +5,7 @@
 
 import type { Backend, CommandAckEvent, CoreFrame, Item, SessionCommand, SessionInfo } from "../contract";
 import { newCommandId } from "../contract";
+import { tidy } from "../ui/memory";
 import { apply, emptyTranscript, openPrompt, openPrompts, type Transcript } from "./reduce";
 
 type Distribute<T> = T extends unknown ? Omit<T, "id"> : never;
@@ -37,7 +38,8 @@ export class Session {
       case "hello":
         this.hello = frame;
         return;
-      case "events":
+      case "events": {
+        const working = this.t.state.status?.state === "working";
         for (const ev of frame.events) {
           const ack = apply(this.t, ev);
           if (ack) {
@@ -48,7 +50,10 @@ export class Session {
             }
           }
         }
+        // a turn's end: what its stream left behind goes back
+        if (working && this.t.state.status?.state !== "working") tidy();
         return;
+      }
       case "bye":
         this.bye = frame;
         return;
