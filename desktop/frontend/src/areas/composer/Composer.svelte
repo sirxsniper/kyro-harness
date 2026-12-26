@@ -76,7 +76,8 @@
   const queue = $derived(st.queue ?? []);
   const suggestion = $derived(st.input?.suggestion);
   const goal = $derived(st.desktop?.goal);
-  const goalActive = $derived(!!goal && !["met", "stopped", "not_met"].includes(goal.status));
+  // the target mark: only while the goal is being agreed or worked on, not paused or blocked (6a)
+  const goalActive = $derived(goal?.status === "active" || goal?.status === "agreeing");
   const folderName = $derived((status?.folder || session.info.folder || "").split(/[\\/]/).filter(Boolean).pop() ?? "this folder");
   const commandList = $derived(mergeCommands(st.commands));
   const ctx = $derived(contextFigures(status?.context_used ?? 0, status?.context_max ?? 0, status?.compact_at));
