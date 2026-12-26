@@ -1,0 +1,335 @@
+/* The design's tokens (design spec 2a-2c): colours by role, dark by default,
+   light under the system's light theme unless the window says dark, or when
+   it says light (data-theme on <html>, from prefs.theme). The palettes
+   (data-palette: mono, ember) recolour the brand roles only. Every
+   component uses these names; never a hex in a component. */
+
+:root {
+  /* surfaces */
+  --chrome: #070d1a;
+  --bg: #0b1324;
+  --surface-1: #0f1a30;
+  --surface-2: #13203a;
+  --surface-3: #1a2a4a;
+  --surface-3-hover: #213458;
+  --user: #152645;
+  --user-line: #22355c;
+  --selection: #16274a;
+  --info-bg: #13265a;
+  --warn-bg: #3a2a0e;
+  --ok-bg: #0f3a28;
+  --ask-bg: #1e2a47;
+  --ultra-bg: #1a1438;
+  --full-bg: #2a1013;
+  --code-bg: #16223f;
+  --code-line: #22355c;
+  --code-box: #0e1729;
+  --line: #2c3b5e;
+  --line-soft: #1c2944;
+  --line-strong: #53689a;
+  --track: #26324f;
+  --reserve: #441b1c;
+  --goal-line: #1f5b3d;
+
+  /* text */
+  --text: #e3e8f2;
+  --text-2: #a3b0ca;
+  --text-3: #8b9ab8;
+  --text-off: #5d6b8a;
+  --caption-glyph: #c9d3e6;
+
+  /* roles */
+  --accent: #7fa5ff;
+  --accent-text: #7fa5ff;
+  --light: #bfd2ff;
+  --cyan: #5ed3e0;
+  --cyan-text: #5ed3e0;
+  --cyan-hover: #8be3ec;
+  --on-cyan: #04262a;
+  --ok: #34c77b;
+  --ok-text: #34c77b;
+  --bad: #ff6b5e;
+  --bad-line: #6b1f26;
+  --warn: #f5b547;
+  --warn-text: #f5b547;
+  --purple: #b48cff;
+  --orange: #f08a5d;
+  --orange-text: #f08a5d;
+  --pink: #e07bb0;
+  --blue: #8fa8ff;
+  --on-fill: #1a0a0b;
+  --close-hover: #c42b1c;
+
+  /* diffs and danger */
+  --diff-add: #0e2e22;
+  --diff-remove: #3a1418;
+  --diff-add-word: #16563b;
+  --diff-remove-word: #6b1f26;
+  --danger-fill: #402c3a;
+  --danger-line: #7e5046;
+  --danger-text: #ebab91;
+  --unasked-flag: #e88286;
+
+  /* syntax (replies, diffs) */
+  --syn-keyword: #b48cff;
+  --syn-string: #34c77b;
+  --syn-number: #f08a5d;
+  --syn-comment: #8b9ab8;
+  --syn-name: #5ed3e0;
+  --syn-plain: #bfd2ff;
+
+  /* the brand gradient (wordmark, tile K, compaction) and Bypass's */
+  --brand-a: #7fa5ff;
+  --brand-b: #5ed3e0;
+  --bypass-grad: linear-gradient(90deg, #f08a5d, #e07bb0);
+  --tile-bg: #0e1a36;
+
+  --scrim: rgba(3, 7, 16, 0.62);
+  --tooltip-bg: #e3e8f2;
+  --tooltip-text: #0b1324;
+
+  /* elevation */
+  --shadow-pop: 0 16px 40px rgba(2, 6, 16, 0.55), 0 2px 6px rgba(2, 6, 16, 0.4);
+  --shadow-dialog: 0 24px 64px rgba(2, 6, 16, 0.6);
+  --shadow-composer: 0 8px 24px rgba(2, 6, 16, 0.35);
+  --shadow-toast: 0 12px 32px rgba(2, 6, 16, 0.5);
+  --shadow-seg: 0 1px 2px rgba(0, 0, 0, 0.35);
+
+  /* type (2b) */
+  --font: "Inter Variable", Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  --display: "Space Grotesk Variable", "Space Grotesk", "Inter Variable", "Segoe UI Variable Display", Cantarell, sans-serif;
+  /* the conversation's text size (prefs.fontSize) */
+  --conv-size: 14px;
+  --conv-line: 22px;
+
+  /* radii (2c) */
+  --r-chip: 4px;
+  --r-status: 6px;
+  --r-btn: 8px;
+  --r-card: 10px;
+  --r-pop: 12px;
+  --r-composer: 14px;
+  --r-dialog: 16px;
+
+  /* the scaffold's names, kept for code written against them */
+  --surface: var(--surface-1);
+  --dim: var(--text-3);
+  --accent-2: var(--accent);
+  --radius: var(--r-btn);
+
+  color-scheme: dark;
+}
+
+/* Light (2a), the same roles: under the system's light theme, or when the
+   window says light. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --chrome: #eaf0fa;
+    --bg: #fbfcfe;
+    --surface-1: #f3f6fc;
+    --surface-2: #ffffff;
+    --surface-3: #e9eef8;
+    --surface-3-hover: #e9eef8;
+    --user: #eef3ff;
+    --user-line: #c9d3e6;
+    --selection: #e3e8f2;
+    --info-bg: #e3ebff;
+    --warn-bg: #fff1db;
+    --ok-bg: #e7f6ef;
+    --ask-bg: #e3e8f2;
+    --ultra-bg: #eee8ff;
+    --full-bg: #fdf1f0;
+    --code-bg: #eef3ff;
+    --code-line: #c9d3e6;
+    --code-box: #f7f9fd;
+    --line: #c9d3e6;
+    --line-soft: #dce3f0;
+    --line-strong: #7d8bad;
+    --track: #d5dcea;
+    --reserve: #f4d8d6;
+    --goal-line: #9fd3b8;
+    --text: #0b1530;
+    --text-2: #45537a;
+    --text-3: #55648a;
+    --text-off: #8b98b5;
+    --caption-glyph: #45537a;
+    --accent: #1e56f0;
+    --accent-text: #1a4fd8;
+    --light: #0b2e8a;
+    --cyan: #0e7490;
+    --cyan-text: #0b6478;
+    --cyan-hover: #0b6478;
+    --on-cyan: #ffffff;
+    --ok: #0f7b55;
+    --ok-text: #0d6e4c;
+    --bad: #b42318;
+    --bad-line: #f1b5ae;
+    --warn: #a15c00;
+    --warn-text: #8f5200;
+    --purple: #6d28d9;
+    --orange: #c2410c;
+    --orange-text: #a1340f;
+    --pink: #b8327a;
+    --blue: #3451c7;
+    --on-fill: #ffffff;
+    --diff-add: #e7f6ef;
+    --diff-remove: #fdf1f0;
+    --diff-add-word: #c4ebd5;
+    --diff-remove-word: #f8d3cf;
+    --danger-fill: #e8ccca;
+    --danger-line: #dc9c85;
+    --danger-text: #823219;
+    --unasked-flag: #bd3a43;
+    --syn-keyword: #6d28d9;
+    --syn-string: #0d6e4c;
+    --syn-number: #a1340f;
+    --syn-comment: #55648a;
+    --syn-name: #0b6478;
+    --syn-plain: #0b2e8a;
+    --brand-a: #1e56f0;
+    --brand-b: #0e7490;
+    --bypass-grad: linear-gradient(90deg, #c2410c, #b8327a);
+    --scrim: rgba(11, 21, 48, 0.32);
+    --tooltip-bg: #0b1530;
+    --tooltip-text: #ffffff;
+    --shadow-pop: 0 16px 40px rgba(11, 21, 48, 0.14), 0 2px 6px rgba(11, 21, 48, 0.08);
+    --shadow-dialog: 0 24px 64px rgba(11, 21, 48, 0.14);
+    --shadow-composer: 0 8px 24px rgba(11, 21, 48, 0.08);
+    --shadow-toast: 0 12px 32px rgba(11, 21, 48, 0.14);
+    --shadow-seg: 0 1px 2px rgba(11, 21, 48, 0.12);
+    color-scheme: light;
+  }
+}
+
+:root[data-theme="light"] {
+  --chrome: #eaf0fa;
+  --bg: #fbfcfe;
+  --surface-1: #f3f6fc;
+  --surface-2: #ffffff;
+  --surface-3: #e9eef8;
+  --surface-3-hover: #e9eef8;
+  --user: #eef3ff;
+  --user-line: #c9d3e6;
+  --selection: #e3e8f2;
+  --info-bg: #e3ebff;
+  --warn-bg: #fff1db;
+  --ok-bg: #e7f6ef;
+  --ask-bg: #e3e8f2;
+  --ultra-bg: #eee8ff;
+  --full-bg: #fdf1f0;
+  --code-bg: #eef3ff;
+  --code-line: #c9d3e6;
+  --code-box: #f7f9fd;
+  --line: #c9d3e6;
+  --line-soft: #dce3f0;
+  --line-strong: #7d8bad;
+  --track: #d5dcea;
+  --reserve: #f4d8d6;
+  --goal-line: #9fd3b8;
+  --text: #0b1530;
+  --text-2: #45537a;
+  --text-3: #55648a;
+  --text-off: #8b98b5;
+  --caption-glyph: #45537a;
+  --accent: #1e56f0;
+  --accent-text: #1a4fd8;
+  --light: #0b2e8a;
+  --cyan: #0e7490;
+  --cyan-text: #0b6478;
+  --cyan-hover: #0b6478;
+  --on-cyan: #ffffff;
+  --ok: #0f7b55;
+  --ok-text: #0d6e4c;
+  --bad: #b42318;
+  --bad-line: #f1b5ae;
+  --warn: #a15c00;
+  --warn-text: #8f5200;
+  --purple: #6d28d9;
+  --orange: #c2410c;
+  --orange-text: #a1340f;
+  --pink: #b8327a;
+  --blue: #3451c7;
+  --on-fill: #ffffff;
+  --diff-add: #e7f6ef;
+  --diff-remove: #fdf1f0;
+  --diff-add-word: #c4ebd5;
+  --diff-remove-word: #f8d3cf;
+  --danger-fill: #e8ccca;
+  --danger-line: #dc9c85;
+  --danger-text: #823219;
+  --unasked-flag: #bd3a43;
+  --syn-keyword: #6d28d9;
+  --syn-string: #0d6e4c;
+  --syn-number: #a1340f;
+  --syn-comment: #55648a;
+  --syn-name: #0b6478;
+  --syn-plain: #0b2e8a;
+  --brand-a: #1e56f0;
+  --brand-b: #0e7490;
+  --bypass-grad: linear-gradient(90deg, #c2410c, #b8327a);
+  --scrim: rgba(11, 21, 48, 0.32);
+  --tooltip-bg: #0b1530;
+  --tooltip-text: #ffffff;
+  --shadow-pop: 0 16px 40px rgba(11, 21, 48, 0.14), 0 2px 6px rgba(11, 21, 48, 0.08);
+  --shadow-dialog: 0 24px 64px rgba(11, 21, 48, 0.14);
+  --shadow-composer: 0 8px 24px rgba(11, 21, 48, 0.08);
+  --shadow-toast: 0 12px 32px rgba(11, 21, 48, 0.14);
+  --shadow-seg: 0 1px 2px rgba(11, 21, 48, 0.12);
+  color-scheme: light;
+}
+
+/* Palettes: the brand roles in other colours (the terminal's mono and ember
+   themes); everything else stays the theme's. */
+:root[data-palette="mono"] {
+  --accent: #c9d3e6;
+  --accent-text: #c9d3e6;
+  --cyan: #e3e8f2;
+  --cyan-text: #e3e8f2;
+  --cyan-hover: #ffffff;
+  --on-cyan: #0b1324;
+  --brand-a: #a3b0ca;
+  --brand-b: #e3e8f2;
+  --light: #e3e8f2;
+}
+:root[data-palette="ember"] {
+  --accent: #f5a35b;
+  --accent-text: #f5a35b;
+  --cyan: #f7b267;
+  --cyan-text: #f7b267;
+  --cyan-hover: #fbcb92;
+  --on-cyan: #2a1404;
+  --brand-a: #f08a5d;
+  --brand-b: #f7c76a;
+  --light: #ffd7b0;
+}
+:root[data-theme="light"][data-palette="mono"],
+:root[data-resolved="light"][data-palette="mono"] {
+  --accent: #3a4566;
+  --accent-text: #3a4566;
+  --cyan: #2a3350;
+  --cyan-text: #2a3350;
+  --cyan-hover: #0b1530;
+  --on-cyan: #ffffff;
+  --brand-a: #45537a;
+  --brand-b: #0b1530;
+  --light: #0b1530;
+}
+:root[data-theme="light"][data-palette="ember"],
+:root[data-resolved="light"][data-palette="ember"] {
+  --accent: #b4500c;
+  --accent-text: #a1450a;
+  --cyan: #b4500c;
+  --cyan-text: #9a430a;
+  --cyan-hover: #9a430a;
+  --on-cyan: #ffffff;
+  --brand-a: #c2410c;
+  --brand-b: #d4870f;
+  --light: #7a2e05;
+}
+
+/* Density: compact tightens the conversation's rhythm. */
+:root[data-density="compact"] {
+  --conv-gap: 10px;
+  --turn-gap: 16px;
+}
