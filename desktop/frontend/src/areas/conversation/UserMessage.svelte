@@ -43,6 +43,19 @@
   }
 
   const s = $derived(app.sessions.get(session));
+  // the engine's own words under the message ("1 password kept out of the
+  // chat as $KYRO_SECRET_1: …"), from its notice after it (which the
+  // conversation leaves out, so it is said once)
+  const keptLine = $derived.by(() => {
+    if (!secret || !s) return "";
+    const items = s.t.items;
+    for (let i = items.findIndex((x) => x.id === item.id) + 1; i > 0 && i < items.length; i++) {
+      const it = items[i];
+      if (it.kind === "user_message") break;
+      if (it.kind === "notice" && (it.fields as { tag?: string }).tag === "secrets") return String((it.fields as { text?: string }).text ?? "");
+    }
+    return "";
+  });
 </script>
 
 <div class="user" data-kind="user_message">
@@ -62,7 +75,7 @@
     </div>
   {/if}
   {#if secret}
-    <div class="kept"><Icon name="lock" size={12} />A password is kept out of the chat: the commands that need it get it, the model never sees it, and Kyro forgets it when you close this session.</div>
+    <div class="kept"><Icon name="lock" size={12} />{keptLine || "A password is kept out of the chat: the commands that need it get it, the model never sees it, and Kyro forgets it when you close this session."}</div>
   {/if}
   {#if s && s.info.state !== "ended"}
     <div class="acts">

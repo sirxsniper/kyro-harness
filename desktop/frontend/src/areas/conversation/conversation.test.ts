@@ -37,6 +37,11 @@ describe("layout", () => {
     expect(layout([it_("h1", "history", { turns: [] })])[0].blocks[0].entries[0]).toMatchObject({ item: { kind: "history" } });
   });
 
+  it("leaves out the notice of secrets kept out of a message (the message says it)", () => {
+    const turns = layout([it_("u1", "user_message", { text: "pw $KYRO_SECRET_1" }), it_("n1", "notice", { tag: "secrets", text: "1 password kept out of the chat as $KYRO_SECRET_1: …" }), it_("n2", "notice", { text: "other" })]);
+    expect(turns.flatMap((t) => t.blocks.map((b) => b.key))).toEqual(["u1", "n2"]);
+  });
+
   it("keeps the welcome off a conversation compacted into its summary", () => {
     const turns = layout([it_("w1", "welcome"), it_("c1", "compacted", { summary: "s" })]);
     expect(turns.flatMap((t) => t.blocks.flatMap((b) => b.entries.map((e) => (e.type === "item" ? e.item.kind : e.type))))).toEqual(["compacted"]);

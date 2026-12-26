@@ -95,6 +95,8 @@ export function layout(items: Item[], elsewhere: (id: string) => boolean = () =>
   }
   for (const it of top) {
     if (queuedRan.has(it.id) || quietEnd(it) || asked.has(it.id)) continue;
+    // secrets kept out of a message: its own line under it says so
+    if (it.kind === "notice" && (it.fields as { tag?: string }).tag === "secrets") continue;
     const refusal = (it.fields as { refusal?: string }).refusal;
     if (it.kind === "assistant_message" && refusal && said.has(refusal)) continue;
     if (it.kind === "welcome" && started) continue;
