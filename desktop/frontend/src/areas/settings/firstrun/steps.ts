@@ -7,12 +7,15 @@ import type { Item } from "../../../lib/contract";
 
 export type StepId = "welcome" | "project" | "connect" | "signin" | "model" | "mode";
 
-/** In the order the engine takes them: it needs the folder (and its
- * trust) before it connects, so the project comes second. */
+/** Connect comes right after the welcome, as the board has it (the Welcome
+ * page is where the way to connect is chosen). The engine needs the folder
+ * (and its trust) before it connects, so the project comes next and the
+ * engine's own connect pages (a provider, an address, a key) follow it:
+ * Connect is the current step again then, with the project done. */
 export const steps: { id: StepId; label: string }[] = [
   { id: "welcome", label: "Welcome" },
-  { id: "project", label: "Open a project" },
   { id: "connect", label: "Connect a server" },
+  { id: "project", label: "Open a project" },
   { id: "signin", label: "Sign in" },
   { id: "model", label: "Choose a model" },
   { id: "mode", label: "How much to ask" },

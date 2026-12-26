@@ -68,9 +68,21 @@
 
   const prompt = $derived(session?.prompt as Item | undefined);
   const trust = $derived(prompt && stepOf(prompt) === "project" ? prompt : undefined);
-  let lastStep = $state<StepId>("connect");
-  const current = $derived<StepId>(page === "welcome" ? "welcome" : page === "project" || !session ? "project" : (stepOf(prompt) ?? lastStep));
+  // The Welcome page is the Connect step (Welcome done, as the board has
+  // it): the way to connect is chosen there.
+  let lastStep = $state<StepId>("project");
+  const current = $derived<StepId>(page === "welcome" ? "connect" : page === "project" || !session ? "project" : (stepOf(prompt) ?? lastStep));
   const index = $derived(steps.findIndex((s) => s.id === current));
+  /** A step is done once it is behind the user, not by its place alone:
+   * the project is opened between the way to connect (chosen on the
+   * Welcome page) and the engine's own connect pages. */
+  function done(id: StepId, i: number): boolean {
+    if (id === current) return false;
+    if (id === "welcome") return true;
+    if (id === "connect") return page !== "welcome";
+    if (id === "project") return page === "engine" && !!session && !trust;
+    return i < index;
+  }
   const ended = $derived(!!session && (session.info.state === "ended" || !!session.bye));
 
   onMount(() => {
@@ -246,8 +258,8 @@
     <h2 class="sr">Steps</h2>
     <ol>
       {#each steps as s, i (s.id)}
-        <li class={{ done: i < index, now: i === index }} aria-current={i === index ? "step" : undefined}>
-          {#if i < index}
+        <li class={{ done: done(s.id, i), now: i === index }} aria-current={i === index ? "step" : undefined}>
+          {#if done(s.id, i)}
             <span class="mark ok" aria-hidden="true"><Icon name="check" size={14} /></span>{s.label}<span class="sr">, done</span>
           {:else}
             {#if i === index}<span class="pill" aria-hidden="true"></span>{/if}
@@ -297,9 +309,9 @@
             </section>
           {/if}
 
-          <!-- a choice for the Connect step (3): it is made here and taken there,
-               once the project is open (the engine needs the folder first) -->
-          <h2 class="h2">Where do your models run?</h2>
+          <!-- the Connect step: the way is chosen here and taken once the
+               project is open (the engine needs the folder first) -->
+          <h2 class="h2">Connect a server</h2>
           <div class="choices" role="radiogroup" tabindex="-1" aria-label="Where your models run" onkeydown={choiceKey}>
             {#each choices as c, i (c.value)}
               <button
@@ -317,7 +329,7 @@
           </div>
           <p class="note">
             <Icon name="info" size={14} />
-            <span>Kyro connects it once you open a project, the next step; a server running on this computer is offered then too{imported?.copied.length ? ", and the servers you imported are ready" : ""}.</span>
+            <span>Kyro connects once you open a project; a server running on this computer is offered then.{imported?.copied.length ? " The servers you imported are ready." : ""}</span>
           </p>
           <div class="nav">
             <button type="button" class="btn ghost" onclick={leave}>Skip for now</button>
