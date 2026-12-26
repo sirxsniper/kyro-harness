@@ -155,7 +155,9 @@
   });
 </script>
 
-<section
+<div
+  role="alertdialog"
+  aria-modal="false"
   bind:this={root}
   class="kdp-card asks kd-pop"
   data-kdp="question"
@@ -251,7 +253,7 @@
   {/if}
 
   {#if held}{@render held()}{/if}
-</section>
+</div>
 
 <style>
   .cap-row {

@@ -72,7 +72,7 @@
   });
 </script>
 
-<section bind:this={root} class="kdp-card asks kd-pop" data-kdp="field" aria-labelledby={item.id + "-l"} aria-busy={pending} tabindex="-1">
+<div role="dialog" aria-modal="false" bind:this={root} class="kdp-card asks kd-pop" data-kdp="field" aria-labelledby={item.id + "-l"} aria-busy={pending} tabindex="-1">
   <span class="kdp-caption">KYRO ASKS</span>
   <h2 id={item.id + "-l"}>{parts.label || "Your answer"}</h2>
   <div class="kdp-say only">
@@ -102,7 +102,7 @@
     </span>
   </div>
   {#if held}{@render held()}{/if}
-</section>
+</div>
 
 <style>
   .kdp-say.only {

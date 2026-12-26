@@ -196,7 +196,9 @@
   });
 </script>
 
-<section
+<div
+  role="alertdialog"
+  aria-modal="false"
   bind:this={root}
   class="kdp-card warn kd-pop"
   data-kdp="permission"
@@ -317,7 +319,7 @@
   </div>
 
   {#if held}{@render held()}{/if}
-</section>
+</div>
 
 <style>
   .head {

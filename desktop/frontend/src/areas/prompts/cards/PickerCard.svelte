@@ -145,7 +145,7 @@
   });
 </script>
 
-<section bind:this={root} class="kdp-card kd-pop" data-kdp="picker" aria-labelledby={item.id + "-t"} aria-busy={pending} tabindex="-1">
+<div role="dialog" aria-modal="false" bind:this={root} class="kdp-card kd-pop" data-kdp="picker" aria-labelledby={item.id + "-t"} aria-busy={pending} tabindex="-1">
   <div class="head">
     <h2 id={item.id + "-t"}>{title.title}</h2>
     {#if !f.required}<button type="button" class="kdp-btn icon" aria-label="Close" onclick={dismiss}><Icon name="close" size={14} /></button>{/if}
@@ -203,7 +203,7 @@
     {/if}
   </div>
   {#if held}{@render held()}{/if}
-</section>
+</div>
 
 <style>
   .head {

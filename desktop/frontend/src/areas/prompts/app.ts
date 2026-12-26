@@ -6,6 +6,7 @@
 // app's (lib/backend).
 
 import type { Backend, Level } from "../../lib/contract";
+import { backend as appBackend } from "../../lib/backend";
 import type { Session, Sessions } from "../../lib/session/store.svelte";
 
 /** What the area uses of the shell's App (a structural subset of it). */
@@ -33,7 +34,6 @@ interface Config {
 const shellModule = import.meta.glob("../shell/app.svelte.ts", { eager: true }) as Record<string, { getApp?: () => ShellApp | undefined }>;
 
 let config: Config = {};
-let fallback: Backend | undefined;
 
 /** Sets what the area uses instead of the shell's app state. */
 export function configurePrompts(c: Config): void {
@@ -56,10 +56,7 @@ export function shell(): ShellApp | undefined {
 
 /** The backend the area calls. */
 export async function promptsBackend(): Promise<Backend> {
-  const b = config.backend ?? shell()?.backend;
-  if (b) return b;
-  if (!fallback) fallback = (await import("../../lib/backend")).backend;
-  return fallback;
+  return config.backend ?? shell()?.backend ?? appBackend;
 }
 
 /** The app's sessions, when known. */
