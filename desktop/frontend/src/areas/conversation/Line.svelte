@@ -13,6 +13,8 @@
   import { DocumentCard, GoalMetCard, NoticeLine, ResolvedPrompt } from "../prompts";
   import Markdown from "./Markdown.svelte";
   import { shown, whole, isBlob } from "./text";
+  import BenchCard from "../panel/bench/BenchCard.svelte";
+  import { parseBenchCard } from "../panel/lib/bench";
 
   let { item, session }: { item: Item; session: Session } = $props();
   const app = getApp();
@@ -63,6 +65,21 @@
     return (/^[A-Z][^\n│┌└├]*[.!?]$/.test(t.trim()) || /^· [^\n]+$/.test(t.trim())) && !/^\s/.test(t) ? t.trim() : "";
   });
 
+  // The bench's result card (the engine's box, read back into its parts);
+  // the session's last one can be rated.
+  const benchCard = $derived(item.kind === "command_output" && !isBlob(f.text) ? parseBenchCard(shown(f.text as string)) : undefined);
+  const lastBench = $derived.by(() => {
+    if (!benchCard) return false;
+    const items = session.t.items;
+    for (let k = items.length - 1; k >= 0; k--) {
+      const it = items[k];
+      if (it.kind !== "command_output") continue;
+      const t = (it.fields as { text?: unknown }).text;
+      if (!isBlob(t) && /^\s*╭[^\n]*\n[^\n]*BENCH/.test(shown(t as string))) return it.id === item.id;
+    }
+    return false;
+  });
+
   async function showAll() {
     full = await whole(f.text as never);
   }
@@ -106,6 +123,8 @@
 {:else if item.kind === "command_output"}
   {#if prose}
     <div class="quiet" data-kind="command_output">{prose}</div>
+  {:else if benchCard}
+    <BenchCard card={benchCard} {session} last={lastBench} />
   {:else if side}
     <div class="side" data-kind="side_answer">
       <div class="sidehead">Side answer · not in the conversation</div>
