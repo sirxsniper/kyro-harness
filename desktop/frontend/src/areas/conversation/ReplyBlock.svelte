@@ -128,10 +128,18 @@
     border-radius: 4px;
     padding: 0 5px;
   }
+  .entry {
+    position: relative;
+  }
+  /* over the empty end of the reply's last line: no room taken */
   .acts {
+    position: absolute;
+    right: 0;
+    bottom: -2px;
     display: flex;
     gap: 2px;
-    margin: 2px 0 -6px -10px;
+    background: var(--bg);
+    border-radius: 8px;
     opacity: 0;
     transition: opacity 120ms;
   }
