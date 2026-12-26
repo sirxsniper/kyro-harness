@@ -188,6 +188,24 @@
     return out.reverse();
   });
 
+  /** An open session's turns as its rows count them: your messages, the earlier ones in brief too. */
+  function userTurns(x: Session): number {
+    let n = 0;
+    for (const it of x.t.items) {
+      if (it.kind === "history") n += ((it as Item<"history">).fields.turns ?? []).length;
+      else if (it.kind === "user_message" && !it.parent) {
+        const f = (it as Item<"user_message">).fields;
+        if (!f.shell && !f.private) n++;
+      }
+    }
+    return n;
+  }
+
+  // The rows are your messages: each is numbered by its place among them
+  // (the engine's turn numbers count its own automatic turns too, so the
+  // list read 5, 3, 2, 1 under a session of 4 turns), and the count is theirs.
+  const turnLabel = (i: number) => (messages[i].earlier ? "earlier" : "turn " + (messages.length - i));
+
   const words = $derived(
     query
       .trim()
@@ -428,7 +446,7 @@
                     <span class="rtitle">{#each marked(r.title) as m, i (i)}{#if m.hl}<mark>{m.t}</mark>{:else}{m.t}{/if}{/each}</span>
                     {#if rs?.status?.state === "working"}<Icon name="spinner" size={12} spin label="working" />{:else if rs?.prompt}<span class="needs" role="img" aria-label="needs you"></span>{:else if rs || r.session}<span class="open">open</span>{/if}
                   </span>
-                  <span class="rmeta kdp-num">{clockTime(r.updated || r.started)} · {plural(r.turns, "turn")}{r.fork ? " · fork" : ""}{scope === "all" ? " · " + r.project : ""}</span>
+                  <span class="rmeta kdp-num">{clockTime(r.updated || r.started)} · {plural(rs ? userTurns(rs) : r.turns, "turn")}{r.fork ? " · fork" : ""}{scope === "all" ? " · " + r.project : ""}</span>
                   {#if r.match}<span class="rmatch">{#each marked(firstLine(r.match, 120)) as m, i (i)}{#if m.hl}<mark>{m.t}</mark>{:else}{m.t}{/if}{/each}</span>{/if}
                 </button>
                 <span class="acts">
@@ -458,10 +476,10 @@
         <div class="dhead">
           <h2 class="dtitle">{current.title}</h2>
           <p class="dmeta kdp-num">
-            Started {dayTime(current.started)} · {plural(current.turns, "turn")}{current.fork ? " · a fork" : ""}{scope === "all" ? " · " + current.project : ""}{live ? " · open now" : ""}
+            Started {dayTime(current.started)} · {plural(messages.length || current.turns, "turn")}{current.fork ? " · a fork" : ""}{scope === "all" ? " · " + current.project : ""}{live ? " · open now" : ""}
           </p>
           <div class="dacts">
-            <button type="button" class="kdp-btn primary" onclick={() => open()}><Icon name="external" size={14} />{live ? "Show it" : "Open"}</button>
+            <button type="button" class="kdp-btn primary" onclick={() => open()}><Icon name="external" size={14} />Open</button>
             <button type="button" class="kdp-btn" onclick={() => forkOrRewind("fork")} disabled={liveWorking}><Icon name="fork" size={14} />Fork…</button>
             <button type="button" class="kdp-btn exp" popovertarget="kdp-export" disabled={!live} title={live ? undefined : "Open it first"}><Icon name="export" size={14} />Export<Icon name="chevron-down" size={14} /></button>
             <div id="kdp-export" popover="auto" class="menu kdp-pop" role="menu" aria-label="Export" bind:this={exportPop}>
@@ -479,10 +497,11 @@
         </div>
 
         {#if messages.length}
+          <h3 class="kdp-caps tlhead">Your messages · {messages.length} · newest first</h3>
           <ol class="timeline" aria-label="Its messages, newest first">
             {#each messages as m, i (i)}
               <li class={[m.summary && "after-summary"]}>
-                <span class="when kdp-num">{m.earlier ? "earlier" : m.turn ? "turn " + m.turn : ""}</span>
+                <span class="when kdp-num">{turnLabel(i)}</span>
                 <span class="mbody">
                   <span class="mtext">{m.text}</span>
                   {#if m.reply}<span class="mreply">{firstLine(m.reply, 160)}</span>{/if}
@@ -845,6 +864,9 @@
   .dim {
     color: var(--p-text-3);
     font-size: 12px;
+  }
+  .tlhead {
+    margin: 0 0 8px;
   }
   .timeline {
     list-style: none;

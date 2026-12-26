@@ -64,7 +64,25 @@
   );
 
   const since = $derived(session.info?.started ?? 0);
-  const turns = $derived(panelRows.find((r) => r.label === "Turns")?.text);
+  // Turns are your messages, as the Sessions view counts them (the engine's
+  // figure counts its own automatic turns too: "Turns 5" beside 4 messages);
+  // the engine's words after the number stay
+  const mine = $derived.by(() => {
+    let n = 0;
+    for (const it of session.t.items) {
+      if (it.kind === "compacted") return undefined; // earlier messages are in the summary: the engine's count stands
+      if (it.kind === "history") n += ((it.fields as { turns?: unknown[] }).turns ?? []).length;
+      else if (it.kind === "user_message" && !it.parent) {
+        const f = it.fields as { shell?: boolean; private?: boolean };
+        if (!f.shell && !f.private) n++;
+      }
+    }
+    return n;
+  });
+  const turns = $derived.by(() => {
+    const t = panelRows.find((r) => r.label === "Turns")?.text;
+    return t && mine !== undefined && mine > 0 ? t.replace(/^\d+/, String(mine)) : t;
+  });
 
   const facts = $derived(
     [
