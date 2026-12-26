@@ -10,6 +10,10 @@
   const app = getApp();
   const agent = $derived(item.kind === "agent" ? (item.fields as AgentFields) : undefined);
   const job = $derived(item.kind === "job" ? (item.fields as JobFields) : undefined);
+  // a job by its name ("job 1", as the right panel and the quit question
+  // say it), then its own label when that is more than the command again
+  const jobName = $derived(/^job(\d+)$/.exec(item.id) ? item.id.replace(/^job/, "job ") : item.id);
+  const jobLabel = $derived(job?.label && job.label.trim() !== job.command.trim() ? job.label : "");
   const took = $derived(agent?.ended_at && agent.started_at ? duration(agent.ended_at - agent.started_at) : job?.ended_at && job.started_at ? duration(job.ended_at - job.started_at) : "");
 </script>
 
@@ -29,7 +33,7 @@
   {:else if job}
     <Icon name="job" size={16} style="color: var(--warn); flex: none" />
     <span class="label">Job</span>
-    <span class="what">{job.state === "running" ? "Started background job" : "Background job"}: {job.label}{job.command ? " · " : ""}<span class="mono">{job.command}</span></span>
+    <span class="what">{job.state === "running" ? "Started background job" : "Background job"}: {jobName}{jobLabel ? " · " + jobLabel : ""}{job.command ? " · " : ""}<span class="mono">{job.command}</span></span>
     <span class="time tnum">{took}</span>
     {#if job.state === "running"}<span class="dot" aria-label="running"></span>
     {:else if job.exit_code === 0}<span class="ok">exit 0</span>
