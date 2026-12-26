@@ -96,7 +96,12 @@ test("a conversation closed and opened again has its history", async ({ launch }
   await until("the session gone", async () => !(await app.sessions()).some((s) => s.id === first.id));
   const again = await app.call("OpenSession", { folder: app.home.project, conversation: conv.path });
   expect(again.id).not.toBe(first.id);
-  const back = await app.waitForItem(again.id, (it) => JSON.stringify(it.fields).includes("aubergine"), "the history back");
+  let ended = false;
+  const back = await until("the history back", async () => {
+    ended = ended || !(await app.sessions()).some((s) => s.id === again.id);
+    return ended ? { kind: "ended" } : (await app.transcript(again.id)).items.findLast((it) => JSON.stringify(it.fields).includes("aubergine"));
+  });
+  expect(ended, "the reopened session ended").toBe(false);
   expect(["user_message", "history"]).toContain(back.kind);
 });
 

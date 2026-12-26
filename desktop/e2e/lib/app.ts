@@ -35,6 +35,8 @@ export interface LaunchOptions extends HomeOptions {
   shots?: string;
   /** A home made before (kept by an earlier quit({keep: true})): started again in it, as a warm start. */
   home?: Home;
+  /** The window's program (default appExe(): $KD_APP_EXE or desktop/bin): an installed or portable one. */
+  exe?: string;
 }
 
 /** A transcript item (CONTRACT.md 5.3). */
@@ -56,6 +58,8 @@ export class App {
   readonly home: Home;
   readonly fake?: FakeModel;
   readonly cdpPort: number;
+  /** The window's program file. */
+  exe = "";
   /** When the window's process was started (ms). */
   launchedAt = 0;
   readonly shots: string;
@@ -85,7 +89,7 @@ export class App {
 
   /** Starts the app with a throwaway home (and a fake model server) and connects to its window. */
   static async launch(o: LaunchOptions = {}): Promise<App> {
-    const exe = appExe();
+    const exe = o.exe ?? appExe();
     if (!existsSync(exe)) throw new Error(`${exe} is missing: build it with desktop/scripts/build.ps1 (or run scripts/e2e.ps1)`);
     let fake = o.fake;
     const ownFake = !fake && !o.noServer;
@@ -99,6 +103,7 @@ export class App {
     const home = o.home ?? makeHome(scratch((o.name ?? "app").replace(/[^a-z0-9]/gi, "").slice(0, 12) + "-"), { ...o, server: o.noServer ? undefined : fake?.url, model });
     const port = await freePort();
     const app = new App(home, fake, ownFake, port, o.shots);
+    app.exe = exe;
     mkdirSync(app.shots, { recursive: true });
     const args: string[] = [];
     const folder = o.folder ?? true;
@@ -372,7 +377,7 @@ export class App {
 
   /** Brings the window back to the front (from minimised too), as starting the app again does: the second launch hands over to this one and exits. */
   async front(): Promise<void> {
-    spawnSync(appExe(), [], { env: appEnv(this.home), timeout: 15_000, windowsHide: true });
+    spawnSync(this.exe, [], { env: appEnv(this.home), timeout: 15_000, windowsHide: true });
     await sleep(500);
   }
 
@@ -398,7 +403,7 @@ export class App {
     }
     if (this.proc && this.proc.exitCode === null) {
       const exited = new Promise<void>((r) => this.proc.once("exit", () => r()));
-      spawnSync(appExe(), ["--quit"], { env: appEnv(this.home), timeout: 15_000, windowsHide: true });
+      spawnSync(this.exe, ["--quit"], { env: appEnv(this.home), timeout: 15_000, windowsHide: true });
       const ok = await Promise.race([exited.then(() => true), sleep(15_000).then(() => false)]);
       if (!ok && this.proc.exitCode === null) {
         // Not ended: end the window and what it started (its process tree, ours alone).
