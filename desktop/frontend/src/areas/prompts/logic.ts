@@ -626,6 +626,9 @@ export function resolvedWords(it: Item): { mark: "yes" | "no" | "skip"; text: st
   const r = f.resolved;
   if (!r) return undefined;
   if (r.by === "cancelled") return { mark: "skip", text: "Closed without an answer" };
+  // a picker or a field the user opened and closed (rewind, fork, Bench, a
+  // setting's values) leaves no line: only what Kyro asked says Skipped
+  if (r.dismissed && (it.kind === "picker" || it.kind === "field")) return undefined;
   if (r.dismissed) return { mark: "skip", text: it.kind === "permission" ? "Declined" : "Skipped" };
   const label = r.label || f.options?.find((o) => o.id === r.option_id)?.label || "";
   switch (it.kind) {

@@ -168,8 +168,10 @@ export function layout(items: Item[], elsewhere: (id: string) => boolean = () =>
     const refusal = (it.fields as { refusal?: string }).refusal;
     if (it.kind === "assistant_message" && refusal && said.has(refusal)) continue;
     if (it.kind === "welcome" && started) continue;
-    // the open prompt docks over the composer; answered ones stay as a line
-    if (promptKinds.has(it.kind) && !(it.fields as { resolved?: unknown }).resolved) continue;
+    // the open prompt docks over the composer; answered ones stay as a line,
+    // but a picker or a field the user opened and closed leaves none
+    const answered = (it.fields as { resolved?: { dismissed?: boolean } }).resolved;
+    if (promptKinds.has(it.kind) && (!answered || (answered.dismissed && (it.kind === "picker" || it.kind === "field")))) continue;
     // a box Settings, the first run or a dialog drew and answered itself,
     // and what the engine said back to a change made in Settings (shown
     // beside its control there)

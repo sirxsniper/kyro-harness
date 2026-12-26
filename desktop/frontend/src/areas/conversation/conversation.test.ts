@@ -61,6 +61,16 @@ describe("layout", () => {
     expect(ids).toEqual(["u1", "d1", "q1", "t1", "w2", "a1"]);
   });
 
+  it("leaves out a picker the user closed, and keeps a question Kyro asked that was skipped", () => {
+    const turns = layout([
+      it_("u1", "user_message", { text: "hi" }),
+      it_("p1", "picker", { title: "Bench: pick a test", resolved: { by: "remote", dismissed: true } }),
+      it_("q1", "question", { text: "Which?", resolved: { by: "remote", dismissed: true } }),
+      it_("p2", "picker", { title: "Model", resolved: { by: "remote", option_id: "m1" } }),
+    ]);
+    expect(turns[0].blocks.map((b) => b.key)).toEqual(["u1", "q1", "p2"]);
+  });
+
   it("opens an empty session on the welcome", () => {
     expect(layout([])[0].blocks[0].entries[0]).toMatchObject({ type: "item", item: { kind: "welcome" } });
     expect(layout([it_("h1", "history", { turns: [] })])[0].blocks[0].entries[0]).toMatchObject({ item: { kind: "history" } });

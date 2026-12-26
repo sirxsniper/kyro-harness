@@ -295,6 +295,11 @@ describe("lines", () => {
     expect(resolvedWords(p)).toEqual({ mark: "no", text: "Declined: use 3001" });
     const k = { id: "p3", kind: "field", fields: { label: "API key", mask: true, resolved: { by: "remote", text: "secret" } } } as unknown as Item;
     expect(resolvedWords(k)?.text).toBe("API key: saved");
+    // what Kyro asked and you skipped says so; a picker you opened and closed says nothing
+    const skipped = { id: "p4", kind: "question", fields: { resolved: { by: "remote", dismissed: true } } } as unknown as Item;
+    expect(resolvedWords(skipped)).toEqual({ mark: "skip", text: "Skipped" });
+    const closed = { id: "p5", kind: "picker", fields: { title: "Go back to before which message?", options: [], resolved: { by: "remote", dismissed: true } } } as unknown as Item;
+    expect(resolvedWords(closed)).toBeUndefined();
   });
 
   it("gives the title's state word", () => {
