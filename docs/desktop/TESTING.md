@@ -141,7 +141,9 @@ summary request and the `compacted` item); models without tool calling,
 without reasoning, with reasoning in think tags, a refused tools request, a
 picture sent to a model without vision going to the vision model; a refusal,
 the weekly limit, a 400; a dropped stream tried again; `ask_user` answered
-and `todo_write`; the server going away mid-stream. Kyro Desktop's own
+and `todo_write`; a subagent asking the model with its own task and coming
+back as an `agent` item with its report; a background job as a `job` item
+that ends; the server going away mid-stream. Kyro Desktop's own
 side: the core says Kyro Desktop (User-Agent `kyro-desktop/…`, the model's
 first line, its home; no item or command says Kyro Code); `desktop.changes`,
 `desktop.copy` (reply and code), `desktop.settings` and a row's own picker
