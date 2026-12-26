@@ -8,6 +8,7 @@
   import ProgressBar from "../../../lib/ui/ProgressBar.svelte";
   import Spinner from "../../../lib/ui/Spinner.svelte";
   import { elapsed } from "../format";
+  import { host } from "../host.svelte";
 
   let {
     text,
@@ -75,7 +76,7 @@
     {/if}
     <span class="acts">
       {#if showThinking && !waitingLoad}
-        <button type="button" class="ghost" title="Show thinking (Ctrl T)" onclick={onthinking}><Icon name="thinking" size={14} />Show thinking</button>
+        <button type="button" class="ghost" onclick={onthinking}><Icon name="thinking" size={14} />Show thinking<Kbd keys={host.prefs?.keys?.thinking || "Ctrl+T"} /></button>
       {/if}
       {#if answerNow || answering}
         <button type="button" class="secondary" aria-disabled={answering ? "true" : undefined} onclick={() => !answering && onanswer()}
