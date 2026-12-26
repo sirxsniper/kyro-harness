@@ -113,7 +113,9 @@
         move(-1);
         break;
       case "Enter":
-        if (current?.kind !== "workflow" || t.closest("button, a")) return;
+        // On the list's item (where the focus is) Enter folds the phases
+        // rather than choosing the item again; another button keeps it.
+        if (current?.kind !== "workflow" || (t.closest("button, a") && !t.closest('[role="option"]'))) return;
         allOpen = !(allOpen ?? false);
         break;
       case "s":

@@ -1,6 +1,7 @@
 <script lang="ts">
   // The work view's workflow (WorkLinux board): its goal, figures and plan,
-  // Stop the workflow (two-step; it stops the turn it runs in), and its
+  // Stop the workflow (two-step; the turn it runs in and its agents and
+  // jobs stop, also between turns), and its
   // steps, each folding open to its agents: progress squares, a table of
   // Agent · Tools · Time with a two-step stop, and what the main agent does.
   import Icon from "../Icon.svelte";
@@ -81,7 +82,7 @@
       {/if}
     </div>
     {#if wf.state === "running"}
-      <StopButton label="Stop the workflow" question="Stop the workflow? The turn it runs in stops." bind:armed={stopArmed} onstop={() => send(session, { type: "stop" }, toasts)} />
+      <StopButton label="Stop the workflow" question="Stop the workflow? Its agents and jobs stop too." bind:armed={stopArmed} onstop={() => send(session, { type: "stop", target: "workflow" }, toasts)} />
     {/if}
   </div>
 

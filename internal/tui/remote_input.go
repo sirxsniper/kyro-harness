@@ -411,10 +411,35 @@ func (m *model) rcSet(c rcCmdMsg, res *rcResult) tea.Cmd {
 	return res.refuse("Kyro has no setting " + c.Name + " to change from a page.")
 }
 
+// rcStopWorkflow stops the running workflow for the user (a page's "Stop
+// the workflow", target "workflow"): the turn it runs in, when one runs,
+// and its agents and jobs, also those it waits for between turns; the
+// files stay as they are, and it is kept as stopped in its phase.
+func (m *model) rcStopWorkflow(res *rcResult) tea.Cmd {
+	if s := m.a.State(); s == nil {
+		return res.refuse("No workflow is running.")
+	} else if _, wf := s.Snapshot(); wf == nil || wf.Phase == "done" {
+		return res.refuse("No workflow is running.")
+	}
+	var stop tea.Cmd
+	if m.running {
+		stop = m.stop()
+	}
+	res.what = "stopping"
+	a := m.a
+	return tea.Batch(stop, m.say("Stopping the workflow: its agents and jobs stop; the files stay as they are.", "ok"), func() tea.Msg {
+		a.StopWorkflow("the user stopped it")
+		return nil
+	})
+}
+
 // rcStopWork is Esc from a page: the turn stops, and the messages Kyro
 // had not read go back to that page, not into the terminal's box. With a
 // target, that background agent or job alone.
 func (m *model) rcStopWork(c rcCmdMsg, res *rcResult) tea.Cmd {
+	if c.Target == "workflow" {
+		return m.rcStopWorkflow(res)
+	}
 	if t := c.Target; t != "" {
 		var id int
 		switch {
