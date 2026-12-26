@@ -3,6 +3,7 @@
   // one line for thoughts of 10 s or more ("Thought for 12.4s") and opens
   // on a click or Ctrl T (live too); Full shows it open and dimmed; Hidden
   // shows nothing. A live thought ends with the caret.
+  import { untrack } from "svelte";
   import { Icon } from "../../lib/ui";
   import { getApp } from "../shell/app.svelte";
 
@@ -17,6 +18,14 @@
     if (t !== toggledAt) {
       toggledAt = t;
       if (last) userOpen = !(userOpen ?? mode === "full");
+    }
+  });
+  // a new Show thinking choice applies to every thought again
+  let modeSeen = untrack(() => mode);
+  $effect(() => {
+    if (mode !== modeSeen) {
+      modeSeen = mode;
+      userOpen = undefined;
     }
   });
   const open = $derived(userOpen ?? mode === "full");

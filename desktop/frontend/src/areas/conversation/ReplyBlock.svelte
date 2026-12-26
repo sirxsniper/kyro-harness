@@ -17,7 +17,20 @@
   import WorkRow from "./WorkRow.svelte";
   import { splitThink } from "./text";
 
-  let { entries, session, last = false, cont = false }: { entries: Entry[]; session: Session; last?: boolean; cont?: boolean } = $props();
+  let {
+    entries,
+    session,
+    last = false,
+    cont = false,
+    newest = "",
+  }: {
+    entries: Entry[];
+    session: Session;
+    last?: boolean;
+    cont?: boolean;
+    /** The conversation's newest thought (an item id): the one Ctrl T opens. */
+    newest?: string;
+  } = $props();
   const app = getApp();
 
   /** The code blocks of a reply, for "Copy code". */
@@ -29,14 +42,6 @@
   const declined = (why: string) => (/^the model declined/i.test(why) ? why : "The model declined: " + why);
 
   const tool = (e: Entry) => e.type === "reads" || (e.type === "item" && (e.item.kind === "tool_call" || e.item.kind === "agent" || e.item.kind === "job" || e.item.kind === "todo"));
-  // the newest thought is the one Ctrl T opens
-  const lastThought = $derived.by(() => {
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const e = entries[i];
-      if (e.type === "item" && (e.item.kind === "reasoning" || e.item.kind === "assistant_message")) return e.item.id;
-    }
-    return "";
-  });
 </script>
 
 <div class="reply">
@@ -68,7 +73,7 @@
 </div>
 
 {#snippet thought(it: Item<"reasoning">)}
-  <Thinking text={it.fields.text ?? ""} done={!!it.fields.done} tookMs={it.fields.took_ms} last={it.id === lastThought} />
+  <Thinking text={it.fields.text ?? ""} done={!!it.fields.done} tookMs={it.fields.took_ms} last={it.id === newest} />
 {/snippet}
 
 {#snippet words(it: Item<"assistant_message">)}
@@ -77,7 +82,7 @@
   {:else}
     {const parts = $derived(splitThink(it.fields.text ?? ""))}
     {#if parts.think !== undefined}
-      <Thinking text={parts.think} done={parts.closed} last={it.id === lastThought} />
+      <Thinking text={parts.think} done={parts.closed} last={it.id === newest} />
     {/if}
     {#if parts.reply || (parts.think === undefined && !it.fields.done)}
       <Markdown text={parts.reply} done={!!it.fields.done} />

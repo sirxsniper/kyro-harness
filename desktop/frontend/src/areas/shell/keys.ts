@@ -57,7 +57,11 @@ export function installKeys(): () => void {
     },
     help: () => app.openView("help"),
     quit: () => void app.quit(),
-    thinking: () => (app.thinkingOpen = !app.thinkingOpen),
+    // a block: the arrow's value is "not mine" when false (the toggle's
+    // false let the composer toggle it back)
+    thinking: () => {
+      app.thinkingOpen = !app.thinkingOpen;
+    },
     copyLastReply: (e) => {
       if (editable(e.target) && window.getSelection()?.toString()) return false;
       void app.copyFrom("");

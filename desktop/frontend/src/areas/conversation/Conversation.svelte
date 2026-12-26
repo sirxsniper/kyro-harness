@@ -22,6 +22,19 @@
   const turns = $derived(layout(session.t.items, drawnElsewhere));
   const shown = $derived(turns.slice(Math.max(0, turns.length - limit)));
   const hiddenTurns = $derived(Math.max(0, turns.length - limit) + (session.t.omitted ?? 0));
+  // the newest thought, the one Ctrl T opens: a reasoning item, or a reply
+  // that streams its reasoning as a leading <think> block
+  const thought = $derived.by(() => {
+    const items = session.t.items;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.parent) continue;
+      if (it.kind === "reasoning") return it.id;
+      if (it.kind === "assistant_message" && /^\s*<(think|thinking|thought)>/i.test(String((it.fields as { text?: string }).text ?? ""))) return it.id;
+      if (it.kind === "user_message") break;
+    }
+    return "";
+  });
 
   let scroller = $state<HTMLDivElement>();
   let content = $state<HTMLDivElement>();
@@ -128,7 +141,7 @@
           {#if b.type === "user"}
             <div data-item={b.key}><UserMessage item={itemOf(b.entries[0]) as Item<"user_message">} session={session.id} /></div>
           {:else if b.type === "reply"}
-            <ReplyBlock entries={b.entries} {session} last={ti === shown.length - 1} cont={b.cont} />
+            <ReplyBlock entries={b.entries} {session} last={ti === shown.length - 1} cont={b.cont} newest={thought} />
           {:else}
             <div data-item={b.key}><Line item={itemOf(b.entries[0])} {session} /></div>
           {/if}
