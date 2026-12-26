@@ -17,10 +17,28 @@
   const branch = $derived(desk?.git?.branch || st?.branch || "");
   const folder = $derived(session.info.folder || st?.folder || "");
   const changed = $derived(desk?.changed?.length ?? 0);
-  // agents and jobs at work, and a bench running beside the conversation
-  const running = $derived(
-    session.t.items.filter((i) => (i.kind === "agent" || i.kind === "job") && (i.fields as { state?: string }).state === "running").length + (desk?.bench && !desk.bench.ended_at ? 1 : 0),
-  );
+  // what is at work, counted as the work view's "N running" counts it:
+  // agents and jobs running, the workflow while it runs, the task list
+  // while it has items to do, and a bench running beside the conversation
+  const running = $derived.by(() => {
+    let n = desk?.bench && !desk.bench.ended_at ? 1 : 0;
+    let list = false;
+    let flow = false;
+    const items = session.t.items;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      const f = it.fields as { state?: string; items?: { status?: string }[] };
+      if ((it.kind === "agent" || it.kind === "job") && f.state === "running") n++;
+      else if (it.kind === "todo" && !list) {
+        list = true;
+        if ((f.items ?? []).some((t) => t.status !== "completed" && t.status !== "cancelled")) n++;
+      } else if (it.kind === "workflow" && !flow) {
+        flow = true;
+        if (f.state === "running") n++;
+      }
+    }
+    return n;
+  });
   const ended = $derived(session.info.state === "ended");
   const remote = $derived(desk?.remote && desk.remote.state !== "ended" ? desk.remote : undefined);
   let undone = $state(false);
