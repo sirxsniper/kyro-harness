@@ -24,6 +24,26 @@ func bgEnv(t *testing.T) *Env {
 	return env
 }
 
+// A job's log for Kyro Desktop's work view: its last lines, and whether
+// the file has more before them.
+func TestLogLines(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "job.log")
+	var b strings.Builder
+	for i := 1; i <= 30; i++ {
+		fmt.Fprintf(&b, "tick %d\n", i)
+	}
+	os.WriteFile(p, []byte(b.String()), 0o644)
+	if lines, earlier := LogLines(p, 50, 1<<20); len(lines) != 30 || lines[0] != "tick 1" || earlier {
+		t.Fatalf("the whole log: %d lines, earlier %v", len(lines), earlier)
+	}
+	if lines, earlier := LogLines(p, 10, 1<<20); len(lines) != 10 || lines[0] != "tick 21" || !earlier {
+		t.Fatalf("the last 10: %q, earlier %v", lines, earlier)
+	}
+	if lines, earlier := LogLines(filepath.Join(t.TempDir(), "none.log"), 10, 1<<20); lines != nil || earlier {
+		t.Fatalf("no log: %q %v", lines, earlier)
+	}
+}
+
 func TestJobsToolShellJob(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs a POSIX shell")

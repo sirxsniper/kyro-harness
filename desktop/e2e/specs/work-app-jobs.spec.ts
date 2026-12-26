@@ -121,7 +121,11 @@ test("jobs: output, the port it serves, copy, and stop from the work view, the p
   await expect(detail.locator(".out")).toContainText(/tick \d+/);
   const first = await detail.locator(".out").innerText();
   await expect.poll(async () => await detail.locator(".out").innerText(), { timeout: 10_000 }).not.toBe(first);
-  await expect(detail.locator(".out")).toContainText("the earlier lines are in the file above");
+  // The log, not the item's last five lines (spec 8a: its last 5,000 lines):
+  // from its first line, so no "earlier lines" note.
+  await expect(detail.locator(".out .ol").first()).toHaveText("ticker started");
+  await expect.poll(async () => await detail.locator(".out .ol").count(), { timeout: 10_000 }).toBeGreaterThan(8);
+  await expect(detail.locator(".out")).not.toContainText("the earlier lines are in the file above");
   await shot(app, "work-jobs-03-ticker-output");
 
   // The quick one ended by itself: exit 0, no Stop.

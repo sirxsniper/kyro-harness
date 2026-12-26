@@ -138,6 +138,9 @@ func TestDesktopPartAndCommands(t *testing.T) {
 	if ack := deskRun(t, m, v, remote.Command{Type: "desktop.changes", ID: "d9", Args: "earlier", Value: json.RawMessage(`{"turn":3}`)}); ack["status"] != remote.Refused {
 		t.Fatalf("an earlier turn that is not there = %v", ack)
 	}
+	if ack := deskRun(t, m, v, remote.Command{Type: "desktop.job_log", ID: "d10", Name: "job9"}); ack["status"] != remote.Refused || !strings.Contains(ack["message"].(string), "Job 9") {
+		t.Fatalf("the log of a job that is not there = %v", ack)
+	}
 	if r := asJSON(deskRun(t, m, v, remote.Command{Type: "desktop.pictures", ID: "d10"})["result"]); r["pictures"] == nil {
 		t.Fatalf("pictures = %v", r)
 	}

@@ -929,6 +929,21 @@ func lastLines(path string, n, max int) []string {
 	return lines
 }
 
+// LogLines are the last n lines of a job's log (read from its last max
+// bytes), and whether the log has lines before them. For Kyro Desktop's
+// work view, which shows the log's last 5,000 lines.
+func LogLines(path string, n, max int) (lines []string, earlier bool) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, false
+	}
+	lines = lastLines(path, n+1, max)
+	if len(lines) > n {
+		return lines[len(lines)-n:], true
+	}
+	return lines, fi.Size() > int64(max)
+}
+
 // ShellTail returns the last n lines of a shell job's log as one text.
 func ShellTail(it BackgroundItem, n int) string {
 	if it.Log == "" {

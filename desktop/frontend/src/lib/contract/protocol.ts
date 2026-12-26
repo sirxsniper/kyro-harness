@@ -652,6 +652,8 @@ export type DesktopCommand =
   /** Opens a /settings row's own picker or field (status "prompt"). */
   | { type: "desktop.setting"; id: string; name: string }
   | { type: "desktop.context"; id: string }
+  /** A background job's log (name: its item, "job4"): its last 5,000 lines. */
+  | { type: "desktop.job_log"; id: string; name: string }
   /** The desktop part now (as the state carries it). */
   | { type: "desktop.state"; id: string }
   /** What the session loaded: MCP servers, skills, hooks, guides, plugins, commands, agents, memory notes, code intelligence. */
@@ -719,6 +721,8 @@ export interface DesktopResults {
     waits?: { at: number; agent: string; took_ms: number; why: string }[];
   };
   "desktop.state": DesktopPart;
+  /** The log's last lines (at most 5,000), and whether it has lines before them. */
+  "desktop.job_log": { lines: string[]; earlier: boolean };
   "desktop.extensions": DesktopExtensions;
   "desktop.memory": { memory: DesktopExtensions["memory"] };
 }

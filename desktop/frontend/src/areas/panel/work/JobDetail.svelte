@@ -4,7 +4,7 @@
   // (Copy, Open), Copy the output and a two-step Stop.
   import Icon from "../Icon.svelte";
   import StopButton from "./StopButton.svelte";
-  import { stopTarget } from "../lib/commands";
+  import { desktop, stopTarget } from "../lib/commands";
   import { ago, endOfPath, stepDuration } from "../lib/format";
   import { copyText, getBackend, openFile, type Toasts } from "../lib/host.svelte";
   import { jobAddress, jobName, jobState, type JobView } from "../lib/work";
@@ -20,8 +20,49 @@
     stopArmed = $bindable(false),
   }: { session: Session; job: JobView; now: number; toasts: Toasts; startedBy?: string; inspector?: boolean; stopArmed?: boolean } = $props();
 
-  const state = $derived(jobState(job));
-  const tail = $derived(job.tail ?? []);
+  const st = $derived(jobState(job));
+  // The log: its last 5,000 lines (desktop.job_log), read again when the
+  // job's output moves (its tail) or it ends, at most twice a second; the
+  // item's last lines until then, and for a job of an earlier session.
+  let log = $state<{ id: string; lines: string[]; earlier: boolean } | undefined>();
+  let reading = false;
+  let again = false;
+  let lastRead = 0;
+  async function readLog(id: string) {
+    if (reading) {
+      again = true;
+      return;
+    }
+    reading = true;
+    try {
+      const wait = 500 - (Date.now() - lastRead);
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      lastRead = Date.now();
+      const r = await desktop(session, { type: "desktop.job_log", name: id });
+      if (r && id === job.id) log = { id, ...r };
+    } finally {
+      reading = false;
+      if (again) {
+        again = false;
+        void readLog(job.id);
+      }
+    }
+  }
+  $effect(() => {
+    void (job.tail ?? []).join("\n");
+    void job.ended_at;
+    if (job.log) void readLog(job.id);
+  });
+  const fromLog = $derived(log?.id === job.id ? log : undefined);
+  const tail = $derived(fromLog?.lines ?? job.tail ?? []);
+  const earlier = $derived(fromLog ? fromLog.earlier : !!job.log && tail.length >= 5);
+  // The output follows its end while it is scrolled there.
+  let outEl: HTMLElement | undefined = $state();
+  let atEnd = true;
+  $effect(() => {
+    void tail;
+    if (atEnd && outEl) queueMicrotask(() => outEl && (outEl.scrollTop = outEl.scrollHeight));
+  });
   const addr = $derived(jobAddress(job));
   const folder = $derived(session.info?.folder ?? "");
   // "pid 1234 · 4m 10s · ended just now · stopped by the user": only the
@@ -58,10 +99,10 @@
     <span class="caps"><Icon name="job" size={14} />Job</span>
     <h2 class="title">
       {jobName(job)}
-      {#if state === "running"}<span class="kdp-chip warn">running</span>{:else if state === "stopped"}<span class="kdp-chip">stopped</span>{:else if state === "failed"}<span class="kdp-chip bad">exit {job.exit_code ?? "?"}</span>{:else}<span class="kdp-chip ok">exit {job.exit_code ?? 0}</span>{/if}
+      {#if st === "running"}<span class="kdp-chip warn">running</span>{:else if st === "stopped"}<span class="kdp-chip">stopped</span>{:else if st === "failed"}<span class="kdp-chip bad">exit {job.exit_code ?? "?"}</span>{:else}<span class="kdp-chip ok">exit {job.exit_code ?? 0}</span>{/if}
     </h2>
     <p class="where kdp-num">{where}</p>
-    {#if addr && state === "running"}
+    {#if addr && st === "running"}
       <button type="button" class="addr kdp-mono" onclick={openAddr}><span class="live"></span>serving {addr}<Icon name="external" size={12} /></button>
     {/if}
   </div>
@@ -84,19 +125,22 @@
         <button type="button" class="kdp-btn ghost small" onclick={() => openFile(job.log, "editor", folder, undefined, toasts)}><Icon name="external" size={14} />Open</button>
       {/if}
     </div>
-    <div class="out kdp-scroll" aria-live="off">
+    <div class="out kdp-scroll" aria-live="off" bind:this={outEl} onscroll={(e) => {
+      const el = e.currentTarget;
+      atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+    }}>
       {#if tail.length}
-        {#if job.log && tail.length >= 5}<div class="earlier">… the earlier lines are in the file above</div>{/if}
+        {#if earlier}<div class="earlier">… the earlier lines are in the file above</div>{/if}
         {#each tail as l, i (i)}<div class={["ol", /\b(fail(ed)?|error|✗|✕)\b|^\s*X\s/i.test(l) && "bad"]}>{l}</div>{/each}
       {:else}
-        <div class="earlier">{state === "running" ? "no output yet" : "it printed nothing"}</div>
+        <div class="earlier">{st === "running" ? "no output yet" : "it printed nothing"}</div>
       {/if}
     </div>
   </section>
 
   <div class="acts">
     <button type="button" class="kdp-btn" disabled={!tail.length} onclick={copyOutput}><Icon name="copy" size={14} />Copy the output</button>
-    {#if state === "running"}
+    {#if st === "running"}
       <StopButton question={`Stop ${jobName(job)}?`} bind:armed={stopArmed} onstop={() => stopTarget(session, job.id, toasts)} />
     {/if}
   </div>
