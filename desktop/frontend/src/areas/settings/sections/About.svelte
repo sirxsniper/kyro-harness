@@ -6,11 +6,12 @@
   import type { DoctorLine } from "../../../lib/contract";
   import Icon from "../ui/Icon.svelte";
   import Row from "../ui/Row.svelte";
+  import Segmented from "../ui/Segmented.svelte";
   import Tile from "../ui/Tile.svelte";
   import Wordmark from "../ui/Wordmark.svelte";
 
   const ctx = settings();
-  const { app, backend, engine, update, open } = ctx;
+  const { app, backend, engine, update, open, prefs } = ctx;
   const u = $derived(update.info);
   let checking = $state(false);
   let installing = $state(false);
@@ -40,6 +41,20 @@
       await backend.installUpdate();
     } catch (e) {
       failed = e instanceof Error ? e.message : String(e);
+      installing = false;
+    }
+  }
+
+  let version = $state("");
+  /** Another release ("" the one before this), installed as an update is. */
+  async function installVersion(v: string) {
+    installing = true;
+    failed = "";
+    try {
+      await backend.installVersion(v);
+    } catch (e) {
+      failed = e instanceof Error ? e.message : String(e);
+      failed = failed.charAt(0).toUpperCase() + failed.slice(1) + ".";
       installing = false;
     }
   }
@@ -100,7 +115,18 @@
       label="Updates"
       desc={u?.state === "off"
         ? "Off in this build: a development, isolated or portable Kyro Desktop does not update itself."
-        : "Checked a minute after start and every 2 hours. Installing ends every session as /exit does, then Kyro Desktop starts again."}>
+        : "Checks at start and every 2 hours. Installing closes every session (each conversation is saved), then Kyro Desktop starts again."}
+      said={prefs.said.updates}>
+      <Segmented
+        label="Updates"
+        options={[
+          { value: "notify", label: "Tell me" },
+          { value: "auto", label: "Install automatically" },
+          { value: "off", label: "Off" },
+        ]}
+        value={prefs.p.updates}
+        disabled={u?.state === "off"}
+        onchange={(v) => prefs.set({ updates: v })} />
       <button type="button" class="btn small" disabled={checking || u?.state === "off" || u?.state === "downloading"} onclick={check}>
         <Icon name={checking ? "spinner" : "refresh"} spin={checking} size={14} />Check now
       </button>
@@ -128,6 +154,22 @@
         {/if}
         {#if failed}<span class="row-note bad">{failed}</span>{/if}
       </div>
+    {/if}
+    {#if u?.state !== "off"}
+      <Row label="Install a version" labelFor="kds-version" desc="Another release of Kyro Desktop, older or newer, installed as an update is.">
+        <form
+          class="verform"
+          onsubmit={(e) => {
+            e.preventDefault();
+            if (version.trim()) void installVersion(version.trim());
+          }}>
+          <input id="kds-version" class="input mono" placeholder="0.1.0" bind:value={version} spellcheck="false" autocomplete="off" />
+          <button type="submit" class="btn small" disabled={!version.trim() || installing}>Install a version…</button>
+        </form>
+      </Row>
+      <Row label="Go back to the previous version" desc="Installs the release before {app.version || 'this one'}; your sessions and settings stay.">
+        <button type="button" class="btn small" disabled={installing} onclick={() => installVersion("")}>Go back to the previous version</button>
+      </Row>
     {/if}
   </div>
 </div>
@@ -187,6 +229,14 @@
 </div>
 
 <style>
+  .verform {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .verform .input {
+    width: 110px;
+  }
   .about {
     display: flex;
     flex-wrap: wrap;

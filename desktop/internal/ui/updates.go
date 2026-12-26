@@ -158,17 +158,7 @@ func (u *updater) check(ctx context.Context) api.UpdateInfo {
 		return u.get()
 	}
 	v := strings.TrimPrefix(rel.Tag, "desktop-v")
-	setup, sums := releaseAsset{}, ""
-	for _, a := range rel.Assets {
-		switch {
-		case strings.EqualFold(a.Name, setupAsset):
-			setup = a
-		case strings.EqualFold(a.Name, "KyroDesktop-Setup-"+v+".exe") && setup.URL == "":
-			setup = a
-		case strings.EqualFold(a.Name, "checksums.txt"):
-			sums = a.URL
-		}
-	}
+	setup, sums := releaseAssets(rel)
 	if setup.URL == "" || sums == "" {
 		u.set(func(i *api.UpdateInfo) {
 			i.State, i.Latest, i.Available, i.Error = "failed", v, false, "the release "+v+" has no installer or no checksums file"
@@ -187,6 +177,23 @@ func (u *updater) check(ctx context.Context) api.UpdateInfo {
 // newest is the newest Kyro Desktop release newer than this one (nil:
 // none).
 func (u *updater) newest(ctx context.Context) (*release, error) {
+	list, err := u.releases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var best *release
+	for i := range list {
+		r := &list[i]
+		if newer(strings.TrimPrefix(r.Tag, "desktop-v"), Version) && (best == nil || newer(strings.TrimPrefix(r.Tag, "desktop-v"), strings.TrimPrefix(best.Tag, "desktop-v"))) {
+			best = r
+		}
+	}
+	return best, nil
+}
+
+// releases are Kyro Desktop's releases in the feed (no drafts, no
+// pre-releases, only desktop-v tags).
+func (u *updater) releases(ctx context.Context) ([]release, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	feed := releasesURL
@@ -211,17 +218,85 @@ func (u *updater) newest(ctx context.Context) (*release, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&list); err != nil {
 		return nil, fmt.Errorf("the releases could not be read: %w", err)
 	}
-	var best *release
-	for i := range list {
-		r := &list[i]
-		if r.Draft || r.Prerelease || !strings.HasPrefix(r.Tag, "desktop-v") {
-			continue
-		}
-		if newer(strings.TrimPrefix(r.Tag, "desktop-v"), Version) && (best == nil || newer(strings.TrimPrefix(r.Tag, "desktop-v"), strings.TrimPrefix(best.Tag, "desktop-v"))) {
-			best = r
+	var out []release
+	for _, r := range list {
+		if !r.Draft && !r.Prerelease && strings.HasPrefix(r.Tag, "desktop-v") {
+			out = append(out, r)
 		}
 	}
-	return best, nil
+	return out, nil
+}
+
+// releaseAssets are a release's installer and its checksums file's address.
+func releaseAssets(rel *release) (setup releaseAsset, sums string) {
+	v := strings.TrimPrefix(rel.Tag, "desktop-v")
+	for _, a := range rel.Assets {
+		switch {
+		case strings.EqualFold(a.Name, setupAsset):
+			setup = a
+		case strings.EqualFold(a.Name, "KyroDesktop-Setup-"+v+".exe") && setup.URL == "":
+			setup = a
+		case strings.EqualFold(a.Name, "checksums.txt"):
+			sums = a.URL
+		}
+	}
+	return setup, sums
+}
+
+// InstallVersion installs another release than the newest (Settings ›
+// Updates: Install a version…, Go back to the previous version): version
+// ("0.1.2", "v0.1.2"), or "" for the newest one before this. It is
+// downloaded, checked and installed as InstallUpdate does it.
+func (d *Desktop) InstallVersion(version string) error {
+	u := d.upd
+	if u.off {
+		return errors.New("this build of Kyro Desktop is not updated by itself")
+	}
+	if err := u.choose(context.Background(), version); err != nil {
+		return err
+	}
+	return d.InstallUpdate()
+}
+
+// choose makes a release the one InstallUpdate installs: version, or ""
+// for the newest one before this.
+func (u *updater) choose(ctx context.Context, version string) error {
+	want := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(version), "desktop-"), "v")
+	if want != "" && want == strings.TrimPrefix(Version, "v") {
+		return fmt.Errorf("Kyro Desktop %s is the version running", want)
+	}
+	list, err := u.releases(ctx)
+	if err != nil {
+		return err
+	}
+	var pick *release
+	for i := range list {
+		v := strings.TrimPrefix(list[i].Tag, "desktop-v")
+		switch {
+		case want != "":
+			if v == want {
+				pick = &list[i]
+			}
+		case newer(Version, v) && (pick == nil || newer(v, strings.TrimPrefix(pick.Tag, "desktop-v"))):
+			pick = &list[i]
+		}
+	}
+	if pick == nil {
+		if want == "" {
+			return errors.New("there is no earlier Kyro Desktop to go back to")
+		}
+		return fmt.Errorf("there is no Kyro Desktop %s release", want)
+	}
+	v := strings.TrimPrefix(pick.Tag, "desktop-v")
+	setup, sums := releaseAssets(pick)
+	if setup.URL == "" || sums == "" {
+		return fmt.Errorf("the release %s has no installer or no checksums file", v)
+	}
+	u.mu.Lock()
+	u.asset, u.sums, u.file = setup, sums, ""
+	u.mu.Unlock()
+	u.set(func(i *api.UpdateInfo) { i.State, i.Latest, i.Error, i.URL = "idle", v, "", pick.Page })
+	return nil
 }
 
 // newer reports whether version a is newer than b (1.2.10 > 1.2.9; a

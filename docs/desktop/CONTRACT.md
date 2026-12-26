@@ -56,6 +56,7 @@ owns these files; during the frontend phase they are read-only (PLAN.md).
 | `clipboardWrite(text)` | Text to the clipboard (pictures go through the WebView's own clipboard API) |
 | `editText(text): string` | Opens the text in the user's editor ($VISUAL or $EDITOR as the terminal's, VS Code and Cursor with `--wait`; else Notepad) and resolves with it as saved when the editor closes: "Write in your editor" (`Ctrl G`). The call waits that long: show it as waiting |
 | `update(check): UpdateInfo`, `installUpdate()` | Kyro Desktop's own updates (GitHub releases tagged `desktop-v*`, a minute after start and every 2 h, as `prefs.updates` says): `state` idle, checking, downloading (`progress` 0-1, `kd:update` as it goes), ready, failed (`error`), off (development, isolated or portable builds). `installUpdate` downloads when not done yet, checks the size and the release's SHA-256, ends every session as `/exit`, runs the per-user installer silently and starts the app again |
+| `installVersion(version)` | Another release than the newest, downloaded, checked and installed as `installUpdate` does: `version` ("0.1.2"), or `""` for the newest one before this (Settings › Updates: "Install a version…", "Go back to the previous version"). Refused for the version running, a version with no release, or a build that does not update itself |
 
 Events: `kd:prefs` (Prefs), `kd:window` (WindowInfo: maximised, fullscreen,
 focused, name; `closing` + `working` when the last window's close waits for

@@ -9,6 +9,7 @@
   import Icon from "../ui/Icon.svelte";
   import Row from "../ui/Row.svelte";
   import Segmented from "../ui/Segmented.svelte";
+  import Toggle from "../ui/Toggle.svelte";
 
   const { prefs, engine } = settings();
   let statusCmd = $state("");
@@ -142,6 +143,26 @@
         <span class="a big" aria-hidden="true">A</span>
         <span class="px num">{prefs.p.fontSize} px</span>
       </div>
+    </Row>
+    <Row
+      label="Pictures in the conversation"
+      desc="Screenshots and the pictures tools take, shown in the conversation. Off: a line of text each, which opens the picture."
+      said={prefs.said.pictures}>
+      {#snippet lead()}<Icon name="image" size={14} />{/snippet}
+      <span class="state-word">{prefs.p.pictures !== false ? "On" : "Off"}</span>
+      <Toggle label="Pictures in the conversation" checked={prefs.p.pictures !== false} onchange={(v) => prefs.set({ pictures: v })} />
+    </Row>
+    <Row label="Picture size" desc="How large a picture shows in the conversation; a click opens it whole." said={prefs.said.pictureSize}>
+      <Segmented
+        label="Picture size"
+        options={[
+          { value: "small", label: "Small" },
+          { value: "medium", label: "Medium" },
+          { value: "large", label: "Large" },
+        ]}
+        value={prefs.p.pictureSize ?? "medium"}
+        disabled={prefs.p.pictures === false}
+        onchange={(v) => prefs.set({ pictureSize: v })} />
     </Row>
     <Row label="Density" desc="Compact puts more of the conversation and the lists on the screen." said={prefs.said.density}>
       <Segmented
