@@ -79,6 +79,8 @@
   const file = $derived(files.find((f) => f.path === chosen));
   const turns = $derived(result?.turns ?? []);
   const shownTurn = $derived(result?.turn !== undefined ? turns.find((t) => t.index === result!.turn) : undefined);
+  // /redo takes back the newest undo: that is this turn's while no earlier turn is undone too.
+  const redoable = $derived(!!shownTurn && turns.every((t) => t.index === shownTurn.index || !t.undone));
 
   function diffText(d: TextOrBlob, key: string): string {
     if (typeof d === "string") return d;
@@ -145,7 +147,14 @@
   async function undo() {
     const ack = await runCommand(session, "undo", undefined, toasts);
     if (!ack) return;
-    toasts.show({ title: "Restored the last turn's files", level: "ok", action: { label: "Redo", run: () => void runCommand(session, "redo", undefined, toasts) } });
+    toasts.show({ title: "Restored the last turn's files", level: "ok", action: { label: "Redo", run: () => void redo() } });
+    void read();
+  }
+
+  async function redo() {
+    const ack = await runCommand(session, "redo", undefined, toasts);
+    if (!ack) return;
+    toasts.show({ title: "Put back the turn's files", level: "ok" });
     void read();
   }
 
@@ -228,7 +237,16 @@
     <button type="button" class="kdp-btn ghost" onclick={() => read()} disabled={loading}><Icon name="refresh" size={16} />Read again</button>
     <button type="button" class="kdp-btn" onclick={review} disabled={working || !files.length}><Icon name="agent" size={16} />Ask for a review</button>
     <button type="button" class="kdp-btn ghost" onclick={copyPatch} disabled={!files.length}><Icon name="copy" size={16} />Copy as patch</button>
-    {#if scope === "turn"}
+    {#if scope === "turn" && shownTurn?.undone}
+      <!-- Undone already: another undo would take back the turn before it, so the button puts this one back instead. -->
+      <button
+        type="button"
+        class="kdp-btn"
+        onclick={redo}
+        disabled={working || !redoable}
+        title={working ? "Kyro is working; stop it first (Esc)" : !redoable ? "An earlier turn was undone after this one: /redo puts that one back first" : undefined}><Icon name="redo" size={16} />Redo this turn</button
+      >
+    {:else if scope === "turn"}
       <button type="button" class="kdp-btn" onclick={undo} disabled={working || !files.length} title={working ? "Kyro is working; stop it first (Esc)" : undefined}><Icon name="undo" size={16} />Undo this turn</button>
     {/if}
   </header>

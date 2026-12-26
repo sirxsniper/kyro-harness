@@ -387,6 +387,9 @@ test("L4: an edit shown as a diff, the turn undone from the Changes view, the fi
   await view.getByRole("button", { name: "Undo this turn" }).click();
   await app.waitForText("Restored the last turn's files");
   await expect.poll(() => readFileSync(join(app.home.project, "hello.py"), "utf8")).toBe(original);
+  // Undone: the view offers this turn back, never a second undo (that would take back an earlier turn).
+  await expect(view.getByRole("button", { name: "Redo this turn" })).toBeEnabled();
+  await expect(view.getByRole("button", { name: "Undo this turn" })).toHaveCount(0);
   await snap(app, "04-undone");
   await page.keyboard.press("Escape");
 });
