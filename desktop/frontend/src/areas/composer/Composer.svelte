@@ -16,6 +16,7 @@
   import Toggle from "../../lib/ui/Toggle.svelte";
   import { look } from "../../lib/ui/theme.svelte";
   import { noModelNotice, weekLimited } from "../../lib/ui/format";
+  import { thinksNow } from "../../lib/session/live";
   import UltraWave from "../../lib/ui/UltraWave.svelte";
   import { runCommand, type Popover } from "./actions.svelte";
   import { findCommand, matchCommands, mergeCommands, parseSlash, type Match } from "./commands";
@@ -71,7 +72,12 @@
   // the engine's working line says "Working" while the model writes: the
   // strip says Writing (or Thinking) with the speed the status part has
   const speed = $derived(/^(thinking|writing)\s+([\d.]+\s*tok\/s)/.exec(status?.activity ?? ""));
-  const stripText = $derived(!live?.text || live.text === "Working" ? (speed ? (speed[1] === "writing" ? "Writing" : "Thinking") : "Working") : live.text);
+  // a thought streaming (also one inside the reply's <think> block, which
+  // the engine counts as writing) says Thinking from its first line
+  const thinking = $derived(status?.state === "working" && thinksNow(session.t.items));
+  const stripText = $derived(
+    !live?.text || live.text === "Working" ? (thinking ? "Thinking" : speed ? (speed[1] === "writing" ? "Writing" : "Thinking") : "Working") : live.text,
+  );
   const queue = $derived(st.queue ?? []);
   const suggestion = $derived(st.input?.suggestion);
   const goal = $derived(st.desktop?.goal);

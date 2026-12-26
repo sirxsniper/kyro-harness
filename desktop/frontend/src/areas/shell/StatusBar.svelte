@@ -7,6 +7,7 @@
   // the Ultracode wave and the Bypass pulse while Kyro works.
   import { Chip, Icon, Meter, Popover, UltraWave, contextColor, contextFigures, look, resetsAt, tokens, tooltip, windowSize } from "../../lib/ui";
   import type { Session } from "../../lib/session/store.svelte";
+  import { thinksNow } from "../../lib/session/live";
   import { getApp } from "./app.svelte";
   import { openPopover, toggleRight } from "./actions";
   import { working as isWorking } from "./session";
@@ -48,6 +49,8 @@
     lastUnasked = unasked;
   });
 
+  // a boolean of its own: the words change only when it does, not at every streamed frame
+  const thinkingNow = $derived(st?.state === "working" && !!session && thinksNow(session.t.items));
   const stateText = $derived.by(() => {
     if (!session) return { text: "", tps: "", cls: "" };
     if (session.info.state === "ended") return { text: "ended", tps: "", cls: "" };
@@ -63,6 +66,8 @@
         return { text: "no model chosen", tps: "", cls: "warn" };
       case "working": {
         const m = /^(thinking|writing)\s+([\d.]+\s*tok\/s)/.exec(a);
+        // a thought streaming says thinking (also inside the reply's <think> block)
+        if (thinkingNow) return { text: "thinking", tps: m?.[2] ?? "", cls: "" };
         if (m) return { text: m[1], tps: m[2], cls: "" };
         return { text: a && !/tok\/s/.test(a) ? a : "working", tps: "", cls: "" };
       }
