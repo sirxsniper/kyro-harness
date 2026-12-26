@@ -11,7 +11,18 @@
 
   /** A hint only the terminal needs, or one the window has done. */
   const cliHint = (t: string) => /\/(reload|plugins|mcp)\b|kyro (mcp|plugin) /i.test(t) || (loaded && /next start|when it next starts/i.test(t));
-  const said = $derived(lines.filter((l) => l.level !== "text" && !(l.level !== "error" && l.level !== "warn" && cliHint(l.text))));
+  /** A line without its hint sentences ("Updated kd-tools 1.0.0 → 1.1.0.
+   * /reload or the next start loads it." keeps its first sentence). */
+  function withoutHints(t: string): string {
+    const kept = t.split(/(?<=[.;:!?])\s+/).filter((p) => !cliHint(p));
+    return kept.join(" ").trim().replace(/[;:,]$/, ".");
+  }
+  const said = $derived(
+    lines
+      .filter((l) => l.level !== "text")
+      .map((l) => (l.level === "error" || l.level === "warn" ? l : { ...l, text: withoutHints(l.text) }))
+      .filter((l) => l.text),
+  );
   const printed = $derived(
     lines
       .filter((l) => l.level === "text")
@@ -80,12 +91,12 @@
     font-weight: 600;
     color: var(--k-text);
   }
+  /* the chevron in the lines' icon column, its words on their text */
   .more {
     align-self: flex-start;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    margin-left: 22px;
+    gap: 8px;
     padding: 0;
     border: 0;
     background: none;
