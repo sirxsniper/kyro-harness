@@ -427,7 +427,10 @@ func deskDoctor(raw json.RawMessage) (any, error) {
 		if !ok {
 			label, detail = line, ""
 		}
-		add(group, level, strings.ToUpper(label[:1])+label[1:], detail)
+		if label = strings.TrimSpace(label); label != "" {
+			label = strings.ToUpper(label[:1]) + label[1:]
+		}
+		add(group, level, label, detail)
 	}
 	self, _ := os.Executable()
 	add(product.Name(), "ok", "Engine "+version.Version, self)
