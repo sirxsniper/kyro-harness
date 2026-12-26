@@ -475,7 +475,7 @@ func (m *model) deskContext() map[string]any {
 		map[string]any{"label": "Tool output", "tokens": r.ToolOutput, "key": "tools"},
 		map[string]any{"label": "Free", "tokens": r.Free, "key": "free"},
 	}
-	out := map[string]any{"rows": rows, "used": r.Used, "max": r.Window, "compact_at": r.CompactAt, "largest": r.Largest,
+	out := map[string]any{"rows": rows, "used": r.Used, "max": r.Window, "compact_at": r.CompactAt, "largest": deskLargest(r.Items),
 		"window_from_server": m.o.Settings == nil || m.o.Settings.ContextLimit == 0}
 	if r.CachePct > 0 {
 		out["cache_percent"] = r.CachePct
@@ -502,6 +502,45 @@ func (m *model) deskContext() map[string]any {
 		out["waits"] = waits
 	}
 	return out
+}
+
+// deskOrdinal is a message's place in words ("first" … "tenth"), its
+// number after that.
+var deskOrdinal = []string{"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"}
+
+// deskLargest names the largest items in the context as the window's
+// Context popover lists them (design spec 6i): "Tool output · Shell npm
+// test · 4.2k", "web/settings.css (read) · 3.1k", "Your first message ·
+// 0.6k".
+func deskLargest(items []agent.ContextItem) []string {
+	out := []string{}
+	for _, it := range items {
+		var name string
+		switch {
+		case it.User > 0 && it.User <= len(deskOrdinal):
+			name = "Your " + deskOrdinal[it.User-1] + " message"
+		case it.User > 0:
+			name = fmt.Sprintf("Your message %d", it.User)
+		case it.Tool == "read_file" && it.Summary != "":
+			name = truncate(it.Summary, 48) + " (read)"
+		default:
+			name = strings.TrimSpace("Tool output · " + label(it.Tool) + " " + truncate(it.Summary, 40))
+		}
+		out = append(out, name+" · "+deskK(it.Tokens))
+	}
+	return out
+}
+
+// deskK is a token count in thousands as the Context popover writes the
+// largest items: 0.6k, 4.2k, 42k, 1.2M (never less than 0.1k).
+func deskK(n int) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 10_000:
+		return fmt.Sprintf("%dk", (n+500)/1000)
+	}
+	return fmt.Sprintf("%.1fk", float64(max(n, 100))/1000)
 }
 
 // deskChanges reads what changed (/diff's scopes) in the background and

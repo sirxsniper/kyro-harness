@@ -278,6 +278,22 @@ func TestDesktopQueuedMessageShowsOnceWhenRead(t *testing.T) {
 	}
 }
 
+// The Context popover's largest items in the window's words (design spec
+// 6i), in thousands of tokens.
+func TestDesktopLargestItemsInTheWindowsWords(t *testing.T) {
+	got := deskLargest([]agent.ContextItem{
+		{Tool: "run_shell_command", Summary: "npm test", Tokens: 4210},
+		{Tool: "read_file", Summary: "web/settings.css", Tokens: 3100},
+		{User: 1, Tokens: 640},
+		{User: 12, Tokens: 12},
+		{Tool: "todo_write", Tokens: 42_400},
+	})
+	want := []string{"Tool output · Shell npm test · 4.2k", "web/settings.css (read) · 3.1k", "Your first message · 0.6k", "Your message 12 · 0.1k", "Tool output · " + label("todo_write") + " · 42k"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("largest =\n%q\nwant\n%q", got, want)
+	}
+}
+
 // Stopped from the window, the turn's "Stopping…" is the activity strip's
 // word, not a notice the conversation keeps (design spec 6f).
 func TestDesktopStoppingIsNoNotice(t *testing.T) {

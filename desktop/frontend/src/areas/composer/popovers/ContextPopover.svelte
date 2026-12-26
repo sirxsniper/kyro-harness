@@ -143,7 +143,7 @@
     <section>
       <h3>Largest items</h3>
       {#each detail.largest as l (l)}
-        {const m = $derived(/^(.*?)\s*[·:]\s*([\d.]+k?)$/.exec(l))}
+        {const m = $derived(/^(.*?)\s*[·:]\s*([\d.]+[kM]?)$/.exec(l))}
         <div class="li"><span>{m ? m[1] : l}</span>{#if m}<span class="n tnum">{m[2]}</span>{/if}</div>
       {/each}
     </section>
