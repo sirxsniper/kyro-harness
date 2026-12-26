@@ -54,7 +54,7 @@
   }
 
   function square(a: AgentView): string {
-    return a.state === "running" ? "run" : a.state === "failed" ? "fail" : a.state === "finished" ? "done" : "stop";
+    return a.state === "running" ? "run" : a.state === "failed" ? "fail" : a.state === "finished" ? "done" : "halted";
   }
 </script>
 
@@ -377,8 +377,9 @@
     background: var(--p-bad);
     border-color: var(--p-bad);
   }
-  /* stopped: the warn ■ the agent's own mark has */
-  .sq.stop {
+  /* stopped: the warn ■ the agent's own mark has (not "stop": that is the
+     stop slot's class, placed at the top right) */
+  .sq.halted {
     background: var(--p-warn);
     border-color: var(--p-warn);
   }
