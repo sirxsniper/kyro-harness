@@ -155,3 +155,25 @@ func TestOpenAIRefusalFinish(t *testing.T) {
 		t.Fatal("an empty refusal has no line")
 	}
 }
+
+// A server that names the field reasoning (not reasoning_content) has it
+// streamed as reasoning too, and the answer as the answer.
+func TestReasoningFieldNamedReasoning(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sseChunks(w,
+			`{"choices":[{"delta":{"reasoning":"weigh it"}}]}`,
+			`{"choices":[{"delta":{"content":"Yes."},"finish_reason":"stop"}]}`)
+	}))
+	defer srv.Close()
+	var reasoning, content strings.Builder
+	res, err := New(srv.URL, "").Stream(context.Background(), Request{Model: "m", Messages: []Message{{Role: "user", Content: "hi"}}}, func(d Delta) {
+		reasoning.WriteString(d.Reasoning)
+		content.WriteString(d.Content)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reasoning.String() != "weigh it" || content.String() != "Yes." || res.Reasoning != "weigh it" || res.Content != "Yes." {
+		t.Fatalf("streamed %q / %q; reply %q / %q", reasoning.String(), content.String(), res.Reasoning, res.Content)
+	}
+}
