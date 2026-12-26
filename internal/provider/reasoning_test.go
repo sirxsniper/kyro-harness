@@ -179,4 +179,9 @@ func TestLevelsFromTheReasoningControl(t *testing.T) {
 	if m := parseModel(r); m.DefaultEffort != "low" {
 		t.Fatalf("reasoning.default: %q", m.DefaultEffort)
 	}
+	var e map[string]any
+	json.Unmarshal([]byte(`{"id":"m","reasoning":{"supported_efforts":["xhigh","high","low"],"default_effort":"xhigh"}}`), &e)
+	if m := parseModel(e); m.DefaultEffort != "xhigh" {
+		t.Fatalf("reasoning.default_effort: %q", m.DefaultEffort)
+	}
 }

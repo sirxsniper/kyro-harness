@@ -453,6 +453,9 @@ func parseModel(d map[string]any) ModelInfo {
 			}
 		}
 		reasonDefault, _ = r["default"].(string)
+		if reasonDefault == "" {
+			reasonDefault, _ = r["default_effort"].(string)
+		}
 	}
 	// lists of levels: [{"effort": "low"}], [{"level": "off", "value": "none"}] or ["low", …]
 	for _, key := range []string{"supported_reasoning_levels", "reasoning_levels", "reasoning_efforts", "supported_reasoning_efforts"} {
@@ -495,6 +498,12 @@ func parseModel(d map[string]any) ModelInfo {
 	}
 	if l, ok := d["loaded"].(bool); ok {
 		m.LoadReported, m.Loaded = true, l
+	} else if st, ok := d["status"].(map[string]any); ok {
+		// llama.cpp's router and Kyro's engine: status.value is loaded,
+		// loading or unloaded, and naming one not loaded loads it.
+		if v, _ := st["value"].(string); v != "" {
+			m.LoadReported, m.Loaded = true, v == "loaded"
+		}
 	}
 	consoleCard(&m, d)
 	m.Description = readDescription(d)
