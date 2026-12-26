@@ -286,6 +286,19 @@ test("the turn's footer: changed files open the Changes view, the figures; a tur
   await expect(end).toContainText(/1 tool call · /);
   await expect(end).toContainText("Not checked · Kyro has no checks it can run here");
   await shot(app, "conversation-turn-footer");
+  // A proof that names much (a turn's pictures, each with its clicks, as
+  // Kryo's did) wraps under itself: its icon stays whole on the first line
+  // (it shrank to a dot, beside a word centred on three lines).
+  const proof = await end.locator(".row.proof").first().evaluate((row) => {
+    const text = row.querySelector("span:last-child") as HTMLElement;
+    text.textContent = ("#1 / 1280×800, full page, after click on button \"Click me\", click on button \"Click me\" · ").repeat(4);
+    const r = row.getBoundingClientRect();
+    const icon = row.querySelector("svg")!.getBoundingClientRect();
+    return { rowH: r.height, iconW: icon.width, iconTop: icon.top - r.top };
+  });
+  expect(proof.rowH).toBeGreaterThan(40);
+  expect(proof.iconW).toBe(16);
+  expect(proof.iconTop).toBeLessThanOrEqual(4);
   await end.getByRole("button", { name: /hello\.txt/ }).click();
   await expect(page.getByRole("tab", { name: "This turn" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByText("Hello from the fake model.").first()).toBeVisible();

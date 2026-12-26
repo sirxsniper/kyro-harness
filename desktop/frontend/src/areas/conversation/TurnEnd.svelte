@@ -24,13 +24,13 @@
   {#if f.outcome === "stopped" && f.checks === "none"}
     <div class="row"><Icon name="stop" size={16} style="color: var(--warn)" /><span class="b warn">Stopped</span></div>
   {:else if f.checks === "checked"}
-    <div class="row"><Icon name="checks" size={16} style="color: var(--ok)" /><span class="b ok">Checked</span>{#if evidence}<span class="dim">· {evidence}</span>{/if}</div>
+    <div class="row proof"><Icon name="checks" size={16} style="color: var(--ok)" /><span class="b ok">Checked</span>{#if evidence}<span class="dim">· {evidence}</span>{/if}</div>
   {:else if f.checks === "failing"}
-    <div class="row"><Icon name="warn" size={16} style="color: var(--warn)" /><span class="b warn">Checks failing</span><span class="dim">· {evidence || "the project's checks did not pass after the last change"}</span></div>
+    <div class="row proof"><Icon name="warn" size={16} style="color: var(--warn)" /><span class="b warn">Checks failing</span><span class="dim">· {evidence || "the project's checks did not pass after the last change"}</span></div>
   {:else if f.checks === "unchecked"}
-    <div class="row"><Icon name="info" size={16} style="color: var(--text-2)" /><span class="dim">Not checked since the last change{evidence ? ` · ${evidence}` : ""}</span></div>
+    <div class="row proof"><Icon name="info" size={16} style="color: var(--text-2)" /><span class="dim">Not checked since the last change{evidence ? ` · ${evidence}` : ""}</span></div>
   {:else if f.checks === "no_checks" && changed.length}
-    <div class="row"><Icon name="info" size={16} style="color: var(--text-3)" /><span class="dim3">Not checked · Kyro has no checks it can run here</span></div>
+    <div class="row proof"><Icon name="info" size={16} style="color: var(--text-3)" /><span class="dim3">Not checked · Kyro has no checks it can run here</span></div>
   {/if}
   {#if changed.length}
     <div class="row wrap">
@@ -89,6 +89,18 @@
   .wrap {
     flex-wrap: wrap;
     gap: 4px 10px;
+  }
+  /* The proof's icon and word stay on its first line, whole, however long
+     what it names (a turn's pictures, each with its clicks). */
+  .proof {
+    align-items: flex-start;
+  }
+  .proof > :global(svg) {
+    flex: none;
+    margin-top: 2px;
+  }
+  .proof > .b {
+    flex: none;
   }
   .b {
     font-weight: 600;
