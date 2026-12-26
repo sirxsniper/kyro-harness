@@ -215,9 +215,13 @@
     session: "This session changed no files.",
     uncommitted: "Nothing is waiting to be committed.",
   };
-  // The result on screen is for another scope (or turn) than the one chosen:
-  // it is being read.
-  const stale = $derived(!!result && (result.scope !== scope || (scope === "earlier" && result.turn !== turn)));
+  // The result on screen is for another scope (or turn) than the one chosen,
+  // while that one is read. An earlier turn that is the newest comes back
+  // as the engine's "turn": it answers. Once a read is done what came is
+  // shown, so the view never waits for good.
+  const answers = (r: NonNullable<typeof result>, s: Scope, t: number | undefined) =>
+    s === "earlier" ? r.turn === t && (r.scope === "earlier" || r.scope === "turn") : r.scope === s;
+  const stale = $derived(!!result && loading && !answers(result, scope, turn));
   const counted = $derived(!!result && ((result.added ?? 0) > 0 || (result.removed ?? 0) > 0));
   // The engine's caveat that the snapshots cannot tell the user's own edits
   // from Kyro's: said once, on the turn line, not over every file.
@@ -225,8 +229,12 @@
   const notes = $derived((result?.notes ?? []).filter((n) => n !== caveat));
   // Nothing changed: the design's one line (8d); the engine's notes saying
   // the same again ("Nothing is waiting to be committed: …") are left out.
-  const emptyLine = $derived(empty[scope]);
-  const emptyNotes = $derived([...new Set([result?.note, ...notes])].filter((n): n is string => !!n && !n.startsWith(empty[scope].replace(/\.$/, ""))));
+  // While another scope is read, the dimmed pane keeps saying what the
+  // result on it is for (its line and its notes together, never one tab's
+  // line with another's note).
+  const shownScope = $derived<Scope>(stale && result ? (result.scope as Scope) : scope);
+  const emptyLine = $derived(empty[shownScope] ?? empty[scope]);
+  const emptyNotes = $derived([...new Set([result?.note, ...notes])].filter((n): n is string => !!n && !n.startsWith(emptyLine.replace(/\.$/, ""))));
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -268,7 +276,9 @@
         role="menuitem"
         class={["mi", scope === "earlier" && result?.turn === t.index && "cur"]}
         onclick={() => {
-          setScope("earlier", t.index);
+          // the newest turn is This turn's (with its Undo)
+          if (t.index === turns[turns.length - 1]?.index) setScope("turn");
+          else setScope("earlier", t.index);
           turnsPop?.hidePopover();
           // the keys go back to the view, not to the tab the menu came from
           rootEl?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
@@ -349,7 +359,9 @@
           {#if !file.binary}<span class="add">+{file.added}</span><span class="rem">−{file.removed}</span>{/if}
           <span class="dim">{hunks.length ? plural(hunks.length, "change") : ""}</span>
           <span class="fh-acts">
-          {#if loading}<Icon name="spinner" size={14} spin />{/if}
+          <!-- reading again on the same scope (Read again, a turn that ended);
+               another scope's read says so on the turn line, once -->
+          {#if loading && !stale}<Icon name="spinner" size={14} spin />{/if}
           <button type="button" class="kdp-btn small" onclick={() => pickHunk(-1)} disabled={hunks.length < 2 && files.length < 2}><Icon name="chevron-up" size={14} />Previous change<kbd>P</kbd></button>
           <button type="button" class="kdp-btn small cur" onclick={() => pickHunk(1)} disabled={hunks.length < 2 && files.length < 2}><Icon name="chevron-down" size={14} />Next change<kbd>N</kbd></button>
           {#if !file.deleted}
