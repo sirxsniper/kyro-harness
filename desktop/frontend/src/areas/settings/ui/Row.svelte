@@ -1,7 +1,8 @@
 <script lang="ts">
   // One settings row (spec 8j): the label and its line on the left, the
-  // control on the right, a note under them, and the change's own word
-  // ("Saved", or what went wrong) beside the control for a moment.
+  // control on the right, a note under them. A change's "Saved" shows for
+  // a moment on the label's line, and what went wrong as a note under the
+  // line, so the control never moves or wraps while they come and go.
   import type { Snippet } from "svelte";
   import Icon from "./Icon.svelte";
   import type { Said } from "../engine.svelte";
@@ -34,25 +35,29 @@
 
 <div class="row" {id}>
   <div class="row-text">
-    {#if labelFor}
-      <label class="row-label" for={labelFor}>{@render lead?.()}{label}</label>
-    {:else}
-      <span class="row-label">{@render lead?.()}{label}</span>
-    {/if}
+    <span class="row-head">
+      {#if labelFor}
+        <label class="row-label" for={labelFor}>{@render lead?.()}{label}</label>
+      {:else}
+        <span class="row-label">{@render lead?.()}{label}</span>
+      {/if}
+      {#if said?.level === "ok"}
+        <span class="saved ok" role="status"><Icon name="check" size={12} />{said.text}</span>
+      {/if}
+    </span>
     {#if desc}<span class="row-desc">{desc}</span>{/if}
     {@render extra?.()}
     {#if note}
       <span class={["row-note", noteLevel]}><Icon name={noteLevel === "bad" ? "warn" : "info"} size={12} />{note}</span>
     {/if}
+    {#if said && said.level !== "ok"}
+      <span class={["row-note", "said", said.level === "error" ? "bad" : said.level === "info" ? "quiet" : "warn"]} role="status"
+        ><Icon name={said.level === "info" ? "info" : "warn"} size={12} />{said.text}</span>
+    {/if}
   </div>
-  {#if children || said}
+  {#if children}
     <div class="row-ctl">
-      {#if said}
-        <span class={["saved", said.level]} role="status">
-          {#if said.level === "ok"}<Icon name="check" size={12} />{:else if said.level === "error"}<Icon name="warn" size={12} />{/if}{said.text}
-        </span>
-      {/if}
-      {@render children?.()}
+      {@render children()}
     </div>
   {/if}
 </div>
