@@ -28,13 +28,22 @@
   const exit = $derived(f.exit_code ?? (/\bexit (-?\d+)\b/.exec(f.display ?? "")?.[1] !== undefined ? Number(/\bexit (-?\d+)\b/.exec(f.display ?? "")![1]) : undefined));
   const counts = $derived(f.added !== undefined || f.removed !== undefined);
   const resultText = $derived(shown(f.result));
-  const reason = $derived((f.reason ?? "").split("\n").filter(Boolean).slice(0, 2));
+  // A command's reason under the row is what it printed: the row already
+  // says "exit 3" and the time, and the shell tool's framing for the model
+  // (exit_code: 3, stdout:, "The command failed. …") is not shown.
+  const reason = $derived.by(() => {
+    const lines = (f.reason ?? "").split("\n").filter((l) => l.trim());
+    if (f.family !== "command") return lines.slice(0, 2);
+    const own = lines.filter((l) => !/^\s*exit -?\d+(?:\s*·\s*\d+(?:\.\d+)?\s*(?:ms|s|m))?\s*$/.test(l));
+    return commandLines(own.join("\n"), true).slice(0, 2);
+  });
   // A command's preview holds its output lines only (design spec 4): the
   // row already says the exit code, and what the shell tool adds for the
-  // model stays in the output viewer.
+  // model stays in the output viewer. One that printed nothing still opens,
+  // to say so, with Open output.
   const command = $derived(f.family === "command" && f.result_format !== "markdown" && /^exit_code:/.test(resultText));
   const allOut = $derived(command ? commandLines(resultText, f.status === "error" || (exit ?? 0) !== 0) : linesOf(resultText));
-  const hasBody = $derived(!!f.diff || allOut.length > 0 || (!!resultText && f.result_format === "markdown"));
+  const hasBody = $derived(!!f.diff || allOut.length > 0 || (!!resultText && f.result_format === "markdown") || (command && !live));
   const flagged = $derived(!!f.flags?.length || !!f.unasked);
   const words: Record<string, string> = {
     delete: "DELETES",
@@ -243,6 +252,11 @@
           {#if moreOut}<span>… {moreOut} more lines</span>{/if}
           <Button variant="ghost" size="sm" kbd="Ctrl+O" onclick={openOutput}>Open output</Button>
         </div>
+      {:else if command}
+        <div class="out none">No output</div>
+        <div class="outfoot">
+          <Button variant="ghost" size="sm" kbd="Ctrl+O" onclick={openOutput}>Open output</Button>
+        </div>
       {/if}
     </div>
   {/if}
@@ -433,6 +447,9 @@
   }
   .out .fail {
     color: var(--bad);
+  }
+  .out.none {
+    color: var(--text-3);
   }
   .checks {
     font: 400 12.5px/22px var(--mono);
