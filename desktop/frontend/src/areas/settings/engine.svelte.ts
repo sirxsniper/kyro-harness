@@ -133,6 +133,9 @@ export class EngineLink {
   /** Flows running now (a peek too): a box that opens meanwhile is theirs. */
   private running = 0;
   private claims = new Map<string, () => void>();
+  /** Boxes this window answered (a peek's close too): theirs to the end,
+   * even when the window goes before the engine says they are answered. */
+  private answered = new Set<string>();
   /** The user closed the flow's last box without an answer. */
   private closed = false;
   /** What the engine says a moment after a change (a model switched once
@@ -166,7 +169,7 @@ export class EngineLink {
     // A box still open after the window goes is the docked cards' again.
     for (const [id, release] of this.claims) {
       const it = this.session?.t.items.find((x) => x.id === id);
-      if (it && !(it.fields as { resolved?: unknown }).resolved && it !== d) {
+      if (it && !(it.fields as { resolved?: unknown }).resolved && it !== d && !this.answered.has(id)) {
         release();
         settingsPrompts.delete(id);
       }
@@ -411,6 +414,7 @@ export class EngineLink {
   private async reply(p: Item, a: { option_id?: string; action?: string; text?: string; dismiss?: boolean }): Promise<CommandAckEvent> {
     const s = this.session;
     if (!s) throw new Error(NoSession);
+    this.answered.add(p.id);
     const ack = await s.send({ type: "answer", request_id: p.id, ...a });
     // Answered: if the engine opens the same box again it is new to us.
     this.seen.delete(p.id);
