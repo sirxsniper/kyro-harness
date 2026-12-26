@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
 // ProjectNotes reads the project's instructions: KYRO.md (Kyro's own) and
@@ -103,7 +105,7 @@ func SystemPrompt(root, shell string, notesName, notes, userNotes string, memory
 	if platform != "" {
 		platform = "\n" + platform
 	}
-	fmt.Fprintf(&b, `You are Kyro, a coding agent in the user's terminal. You do software work in the project at %s.
+	b.WriteString(forApp(fmt.Sprintf(`You are Kyro, a coding agent in the user's terminal. You do software work in the project at %s.
 
 Environment: %s, shell %s, date %s, git repository: %s.%s
 
@@ -127,7 +129,7 @@ How to work:
 - To pass a change to a running agent, use jobs tell with its number; it reads it at its next step. When the user asks you to stop something, stop exactly that (a workflow with workflow action stop), then say what you stopped. Asked for an update or an ETA, answer from jobs output for each agent at work (Kyro's view of it, with an estimate and its basis), in a few lines: done, doing, next, the ETA and its basis; never guess what a helper is doing.
 - Notes in <system-reminder> tags come from Kyro, not the tool or the user: take them into account and carry on with the user's task.
 - Keep replies short and plain: what changed, the evidence (see Before you finish), and anything not done.
-`, shown, osName, shellName, time.Now().Format("Monday 2 January 2006"), git, platform)
+`, shown, osName, shellName, time.Now().Format("Monday 2 January 2006"), git, platform)))
 	if userNotes != "" {
 		fmt.Fprintf(&b, "\n# The user's instructions for every project\n%s\n", userNotes)
 	}
@@ -188,6 +190,21 @@ var subagentTools = map[string]bool{
 // starts so): after one ask for proof, such a reply ends the turn. The
 // words inside a sentence ("login for unverified users") say nothing of
 // the work.
+// forApp is the prompt's fixed part for the app the engine runs in: Kyro
+// Code's words as they are; Kyro Desktop's place (its app, not a
+// terminal) and its own home folder where Kyro Code's says ~/.kyro.
+func forApp(s string) string {
+	id := product.Get()
+	if id.Terminal {
+		return s
+	}
+	s = strings.Replace(s, "a coding agent in the user's terminal", "a coding agent "+id.Where, 1)
+	if home, ok := product.Home(); ok {
+		s = strings.ReplaceAll(s, "~/.kyro/", strings.TrimRight(home, `\/`)+string(filepath.Separator))
+	}
+	return s
+}
+
 func notVerifiedSaid(s string) bool { return reNotVerified.MatchString(s) }
 
 // reNotVerified is "not verified:" anywhere, a sentence that starts by

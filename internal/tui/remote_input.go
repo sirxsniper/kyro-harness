@@ -15,6 +15,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -59,14 +60,14 @@ type rcPending struct {
 // refuse marks the command refused with its line, which the terminal
 // shows too.
 func (r *rcResult) refuse(line string) tea.Cmd {
-	r.refused, r.message = true, line
+	r.refused, r.message = true, product.Say(line)
 	return nil
 }
 
 // said keeps a line the screen says while the command runs.
 func (r *rcResult) said(text, level string) {
 	if len(r.lines) < 50 {
-		r.lines = append(r.lines, remote.Line{Level: levelOf(level), Text: remote.Clean(text)})
+		r.lines = append(r.lines, remote.Line{Level: levelOf(level), Text: remote.Clean(product.Say(text))})
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"net"
 	"net/http"
 	"net/url"
@@ -121,7 +122,7 @@ func (f *Flow) register(ctx context.Context) error {
 		}
 	}
 	body, _ := json.Marshal(map[string]any{
-		"client_name":                "Kyro Code",
+		"client_name":                product.Name(),
 		"application_type":           "native",
 		"redirect_uris":              []string{f.Return},
 		"grant_types":                []string{"authorization_code", "refresh_token"},
@@ -199,10 +200,10 @@ func (f *Flow) serve(w http.ResponseWriter, r *http.Request) {
 	a, err := f.read(r.URL.Query())
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
-		fmt.Fprintln(w, "This is not the sign-in Kyro Code waits for. Start it again from Kyro Code.")
+		fmt.Fprintln(w, "This is not the sign-in "+product.Name()+" waits for. Start it again from "+product.Name()+".")
 		return
 	}
-	fmt.Fprintln(w, "Kyro Code has the answer. You can close this page and go back to it.")
+	fmt.Fprintln(w, product.Name()+" has the answer. You can close this page and go back to it.")
 	http.NewResponseController(w).Flush() // before Kyro may end
 	f.deliver(a)
 }

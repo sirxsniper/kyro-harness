@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/sandbox"
 )
 
@@ -399,7 +400,7 @@ func ChangesOf(env *Env) func(ctx context.Context, from string) (string, error) 
 // it ran, as Kyro Code stopped at another Kyro Code's request.
 func leftRunning(pid int, took time.Duration) Result {
 	return Result{
-		Content: fmt.Sprintf("exit_code: -1\nKyro Code was asked to stop (kyro stop or kyro --kill) after %s and left this command running: PID %d. Its output from here on is not read.", Took(took), pid),
+		Content: fmt.Sprintf("exit_code: -1\n%s after %s and left this command running: PID %d. Its output from here on is not read.", appStopWords(), Took(took), pid),
 		Display: fmt.Sprintf("left running · PID %d", pid),
 		IsError: true,
 	}
@@ -790,4 +791,13 @@ func sleepWait(env *Env, command string) string {
 		return ""
 	}
 	return fmt.Sprintf("Not run: a fixed sleep waits its whole length even when the job ends at once. Use the jobs tool (action wait, id %s) instead: it returns the moment the job ends, or as soon as it is ready with until (text in its output) or url (a local address that answers).", strings.Join(running, " or "))
+}
+
+// appStopWords says how the app was stopped: Kyro Code by kyro stop or kyro
+// --kill, Kyro Desktop by its window.
+func appStopWords() string {
+	if product.Terminal() {
+		return "Kyro Code was asked to stop (kyro stop or kyro --kill)"
+	}
+	return product.Name() + " was asked to stop"
 }

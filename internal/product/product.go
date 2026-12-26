@@ -11,6 +11,8 @@ package product
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -70,11 +72,55 @@ func init() { cur.Store(&KyroCode) }
 func Get() Identity { return *cur.Load() }
 
 // Set makes id the app: the desktop build calls it first thing, before any
-// folder, key or name is used. Tests set it and set it back.
-func Set(id Identity) { cur.Store(&id) }
+// folder, key or name is used. Tests set it and set it back. What was made
+// from the app at start (the User-Agent) is made again (OnSet).
+func Set(id Identity) {
+	cur.Store(&id)
+	setMu.Lock()
+	fs := append([]func(){}, onSet...)
+	setMu.Unlock()
+	for _, f := range fs {
+		f()
+	}
+}
+
+var (
+	setMu sync.Mutex
+	onSet []func()
+)
+
+// OnSet calls f each time the app is set: for a value a package makes
+// once from the app.
+func OnSet(f func()) {
+	setMu.Lock()
+	onSet = append(onSet, f)
+	setMu.Unlock()
+}
 
 // Name is the app's name ("Kyro Code").
 func Name() string { return cur.Load().Name }
+
+// Say is a line for a person in the app's own words: Kyro Code's as they
+// are; for Kyro Desktop its name, and what the terminal app says to type
+// (kyro login) as the window's way to it (the /connect step's sign-in).
+func Say(s string) string {
+	id := cur.Load()
+	if id.Terminal || s == "" {
+		return s
+	}
+	return desktopWords.Replace(s)
+}
+
+// desktopWords are Kyro Code's words that name the terminal app, as Kyro
+// Desktop says them, the longest first.
+var desktopWords = strings.NewReplacer(
+	"Sign in with kyro login (or /connect › Sign in with your Kyro account)", "Sign in with /connect › Sign in with your Kyro account",
+	"sign in to it with kyro login (or /connect › Sign in with your Kyro account)", "sign in to it with /connect › Sign in with your Kyro account",
+	"Sign in again with kyro login", "Sign in again with /connect › Sign in with your Kyro account",
+	"kyro login", "/connect › Sign in with your Kyro account",
+	"another Kyro Code", "another Kyro Desktop session",
+	"Kyro Code", "Kyro Desktop",
+)
 
 // Terminal reports whether the app is the terminal app.
 func Terminal() bool { return cur.Load().Terminal }

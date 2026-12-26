@@ -18,6 +18,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/bg"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
 	"github.com/sirxsniper/kyro-harness/internal/session"
@@ -206,9 +207,9 @@ func (m *model) rcSessionID() string {
 func RemoteInUse(id, here string) string {
 	e, ok := bg.Holder(id)
 	if !ok {
-		return "This conversation's chat is in use by another Kyro Code. " + here
+		return "This conversation's chat is in use by another " + product.Name() + ". " + here
 	}
-	who := fmt.Sprintf("Kyro Code PID %d", e.PID)
+	who := fmt.Sprintf("%s PID %d", product.Name(), e.PID)
 	if e.ID != "" && e.Kind == bg.KindRemote {
 		who = fmt.Sprintf("the background session %s (PID %d)", e.ID, e.PID)
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
@@ -649,7 +650,7 @@ func (m *model) headerAt(w int, s logoState, t int) string {
 	if m.a.Mode() == permission.Full {
 		mode = bypassWord(modeName)
 	}
-	info := []string{sBold.Render("Kyro Code") + "  " + sDim.Render(m.o.Version), modelLine, shown + sDim.Render(" · ") + mode}
+	info := []string{sBold.Render(product.Name()) + "  " + sDim.Render(m.o.Version), modelLine, shown + sDim.Render(" · ") + mode}
 	// The hints keep to the window's width, whole ones only, so the line
 	// never wraps: the opening draws the banner in the live area and hands
 	// it over printed, and both must take the same rows.

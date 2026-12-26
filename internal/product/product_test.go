@@ -3,6 +3,7 @@ package product
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -27,5 +28,53 @@ func TestHomeFollowsTheApp(t *testing.T) {
 	d, ok := Home()
 	if !ok || d == "" || filepath.Base(d) == ".kyro" {
 		t.Fatalf("Kyro Desktop default home = %q, %v", d, ok)
+	}
+}
+
+// TestSayIsKyroCodesWordsUntouched: Kyro Code's lines are character for
+// character what they were; Kyro Desktop's never name Kyro Code or the
+// terminal's kyro login.
+func TestSayIsKyroCodesWordsUntouched(t *testing.T) {
+	defer Set(KyroCode)
+	lines := []string{
+		"Remote control needs the Kyro account sign-in. Sign in with kyro login (or /connect › Sign in with your Kyro account), then turn it on again.",
+		"The console did not take this device's sign-in. Sign in again with kyro login.",
+		"This conversation's chat is in use by another Kyro Code. Close it there.",
+		"Kyro Code has no model x.",
+		"",
+	}
+	for _, l := range lines {
+		if got := Say(l); got != l {
+			t.Fatalf("Kyro Code's line changed: %q -> %q", l, got)
+		}
+	}
+	Set(KyroDesktop)
+	for _, l := range lines {
+		got := Say(l)
+		if strings.Contains(got, "Kyro Code") || strings.Contains(got, "kyro login") {
+			t.Fatalf("Kyro Desktop says %q", got)
+		}
+	}
+	if got := Say(lines[0]); got != "Remote control needs the Kyro account sign-in. Sign in with /connect › Sign in with your Kyro account, then turn it on again." {
+		t.Fatalf("desktop words = %q", got)
+	}
+}
+
+func TestOnSetMakesValuesAgain(t *testing.T) {
+	defer Set(KyroCode)
+	n := 0
+	OnSet(func() { n++ })
+	Set(KyroDesktop)
+	if n != 1 || Name() != "Kyro Desktop" || Terminal() {
+		t.Fatalf("after Set: n=%d %s", n, Name())
+	}
+}
+
+func TestHomeOfKyroCodeFromTheDesktop(t *testing.T) {
+	defer Set(KyroCode)
+	t.Setenv("KYRO_HOME", filepath.Join(t.TempDir(), "code"))
+	Set(KyroDesktop)
+	if d, ok := HomeOf(KyroCode); !ok || d != os.Getenv("KYRO_HOME") {
+		t.Fatalf("Kyro Code's home from the desktop = %s", d)
 	}
 }

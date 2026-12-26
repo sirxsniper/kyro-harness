@@ -14,6 +14,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/bench"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/signin"
 )
@@ -43,7 +44,8 @@ var beginSignIn = signin.Begin
 var signInTick = tea.Tick
 
 // DeviceName names this computer to a Kyro console when it signs in:
-// "<host>, <system>", as "Daniel-PC, Windows 11".
+// "<host>, <system>", as "Daniel-PC, Windows 11" (Kyro Desktop's: "Daniel-PC,
+// Kyro Desktop on Windows 11", so the console tells the two apart).
 func DeviceName() string {
 	host, _ := os.Hostname()
 	if i := strings.IndexByte(host, '.'); i > 0 {
@@ -53,6 +55,9 @@ func DeviceName() string {
 		host = "this computer"
 	}
 	osName, _ := hwNames()
+	if !product.Terminal() {
+		return host + ", " + product.Name() + " on " + osName
+	}
 	return host + ", " + osName
 }
 

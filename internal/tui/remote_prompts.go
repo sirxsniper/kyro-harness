@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -235,7 +236,7 @@ func (m *model) rcPicker(p *picker) remote.Fields {
 		items = p.all
 	}
 	m.rc.ask.opts = items
-	f := remote.Fields{"title": remote.Clean(p.title)}
+	f := remote.Fields{"title": remote.Clean(product.Say(p.title))}
 	var options []any
 	for i, it := range items {
 		if i >= 1000 {
@@ -277,7 +278,7 @@ func (m *model) rcPicker(p *picker) remote.Fields {
 		f["wrap"] = true
 	}
 	if p.note != "" {
-		f["note"] = p.note
+		f["note"] = product.Say(p.note)
 	}
 	var actions []any
 	for _, k := range p.keys {

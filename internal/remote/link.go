@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"io"
 	"math/rand/v2"
 	"net/http"
@@ -360,9 +361,9 @@ func (l *Link) refused(he *HandshakeError, renewed bool) (outcome, bool) {
 		if !renewed && strings.Contains(he.WWWAuthenticate, "invalid_token") {
 			return outcome{}, true
 		}
-		return outcome{stop: true, endedBy: "signed_out", why: "The console did not take this device's sign-in. Sign in again with kyro login."}, false
+		return outcome{stop: true, endedBy: "signed_out", why: product.Say("The console did not take this device's sign-in. Sign in again with kyro login.")}, false
 	case he.Status == http.StatusForbidden && he.Code == "device_required":
-		return outcome{stop: true, endedBy: "refused", why: NeedsSignIn}, false
+		return outcome{stop: true, endedBy: "refused", why: product.Say(NeedsSignIn)}, false
 	case he.Status == http.StatusForbidden && he.Code == "two_step_required":
 		return outcome{stop: true, endedBy: "refused", why: "Turn on two-step sign-in on the console (Profile › Security) to use remote control."}, false
 	case he.Status == http.StatusForbidden:

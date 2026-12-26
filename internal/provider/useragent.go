@@ -4,18 +4,26 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/version"
 )
 
 // userAgent is the User-Agent of every request Kyro's own client sends (the
-// Anthropic SDK sends its own). Kyro's console labels requests by it.
+// Anthropic SDK sends its own). Kyro's console labels requests by it. It
+// names the app the engine runs in (product): made again when the app is
+// set, which Kyro Desktop's session core does first thing.
 var userAgent = UserAgent(version.Version, runtime.GOOS)
+
+func init() {
+	product.OnSet(func() { userAgent = UserAgent(version.Version, runtime.GOOS) })
+}
 
 // otherApps are words a console reads as another app's requests: a
 // User-Agent holding any of them, in any case, is labelled as that app.
 var otherApps = []string{"claude-cli", "claude-code", "opencode", "codex"}
 
-// UserAgent is "kyro-harness/<version> (<system>)" for a build version and
+// UserAgent is "kyro-harness/<version> (<system>)" (Kyro Desktop's:
+// "kyro-desktop/<version> (<system>)") for a build version and
 // a GOOS: the version without its leading v, the system by its usual name
 // (macOS, Windows, Linux). It never holds another app's name: a version
 // that would add one is left out.
@@ -31,12 +39,16 @@ func UserAgent(ver, goos string) string {
 	if v == "" {
 		v = "dev"
 	}
-	for _, ua := range []string{"kyro-harness/" + v + " (" + sys + ")", "kyro-harness (" + sys + ")"} {
+	word := product.Get().Agent
+	if word == "" {
+		word = "kyro-harness"
+	}
+	for _, ua := range []string{word + "/" + v + " (" + sys + ")", word + " (" + sys + ")"} {
 		if !namesOtherApp(ua) {
 			return ua
 		}
 	}
-	return "kyro-harness"
+	return word
 }
 
 // namesOtherApp reports a User-Agent a console would label as another app.

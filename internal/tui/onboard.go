@@ -12,6 +12,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/signin"
 )
@@ -83,7 +84,7 @@ func (m *model) connectPicker() *picker {
 	)
 	title := "Connect a model server"
 	if len(m.o.Settings.Providers) == 0 {
-		title = "Welcome to Kyro Code. Connect a model server to start."
+		title = "Welcome to " + product.Name() + ". Connect a model server to start."
 	}
 	return &picker{title: title, items: items, labelMax: 26, onPick: func(it pickItem) tea.Cmd {
 		v := it.Value.(string)

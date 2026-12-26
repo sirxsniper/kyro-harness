@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
 	"github.com/sirxsniper/kyro-harness/internal/session"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
@@ -593,6 +594,7 @@ func (m *model) rcUser(text, note string, shell, private bool) {
 // rcNotice mirrors a line the screen says, with the fields of a line that
 // says what to do apart (sayHint: hint, code, action; nil for none).
 func (m *model) rcNotice(text, level string, extra map[string]any) {
+	text = product.Say(text) // Kyro Desktop's words in its window
 	f := remote.Fields{"text": text, "level": levelOf(level)}
 	if tag := noticeTag(text); tag != "" {
 		f["tag"] = tag

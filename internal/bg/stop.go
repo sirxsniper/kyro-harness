@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
 // errNotKyro is a process whose program is not Kyro Code: it is never
@@ -338,7 +339,7 @@ func Descendants(pid int, created string, table []Proc) []Proc {
 // by force: it wrote nothing itself.
 func forcedEnd(e Entry, by string, took time.Duration) {
 	if by == "" {
-		by = "another Kyro Code"
+		by = "another " + product.Name()
 	}
 	url := ""
 	if e.Remote != nil {
