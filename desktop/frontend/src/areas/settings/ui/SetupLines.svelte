@@ -21,6 +21,7 @@
   let open = $state(false);
 </script>
 
+{#if error || said.length || printed}
 <div class="lines kd-unfold" role="status">
   {#if error}
     <p class="ln error"><Icon name="warn" size={14} /><span>{error}</span></p>
@@ -40,6 +41,7 @@
     {#if open}<pre class="blk kd-unfold">{printed}</pre>{/if}
   {/if}
 </div>
+{/if}
 
 <style>
   .lines {
