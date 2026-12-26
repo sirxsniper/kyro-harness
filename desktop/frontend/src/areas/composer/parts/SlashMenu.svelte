@@ -35,6 +35,10 @@
   // matches come in their groups' order; a group's head before its first row
   const rows = $derived(matches.map((m, i) => ({ m, i, head: grouped && (i === 0 || matches[i - 1].cmd.group !== m.cmd.group) ? m.cmd.group : undefined })));
   const chosen = $derived(matches[selected]);
+  // the names' column fits the longest name listed ("/skill:create-agent"
+  // whole), one ch a letter in the mono face: 128px at least, at most half
+  // the row, where the description takes the ellipsis instead
+  const nameCh = $derived(matches.reduce((n, m) => Math.max(n, m.cmd.name.length + 1), 0));
 
   $effect(() => {
     // keep the chosen row in view
@@ -44,7 +48,7 @@
 </script>
 
 <div class="menu kd-pop" aria-label="Commands">
-  <div class="rows" role="listbox" {id} aria-label="Commands" bind:this={list}>
+  <div class="rows" role="listbox" {id} aria-label="Commands" bind:this={list} style:--kdc-name-w="{nameCh}ch">
     {#each rows as r (r.m.cmd.name)}
       {#if r.head}<div class="head" role="presentation">{r.head}</div>{/if}
       {const off = $derived(working && r.m.cmd.waits)}
@@ -137,7 +141,7 @@
     opacity: 0.55;
   }
   .name {
-    width: 128px;
+    width: clamp(128px, var(--kdc-name-w, 0px), 50%);
     flex: none;
     font: 600 13px/1 var(--mono);
     white-space: nowrap;

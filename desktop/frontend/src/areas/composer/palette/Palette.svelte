@@ -241,7 +241,8 @@
 
 <div class={["list", { two: !typed }]} role="listbox" id="kdc-palette-list" aria-label="Commands" bind:this={list}>
   {#each columns as col, ci (ci)}
-    <div class="col">
+    <!-- the names' column fits the column's longest command name, 150px at least -->
+    <div class="col" style:--kdc-name-w="{col.reduce((n, e) => (e.kind === 'cmd' ? Math.max(n, e.m.cmd.name.length + 1) : n), 0)}ch">
       {#each col as e (e.kind + (e.kind === "cmd" ? e.m.cmd.name : e.kind === "choice" ? e.cmd.name + e.value : e.kind === "session" ? e.c.path : e.kind === "setting" ? e.key : e.path))}
         {const i = $derived(idx(e))}
         {#if "head" in e && e.head}<h3>{e.head}</h3>{/if}
@@ -398,7 +399,7 @@
     opacity: 0.55;
   }
   .name {
-    width: 150px;
+    width: clamp(150px, var(--kdc-name-w, 0px), 45%);
     flex: none;
     font: 600 13px/1 var(--mono);
     white-space: nowrap;
