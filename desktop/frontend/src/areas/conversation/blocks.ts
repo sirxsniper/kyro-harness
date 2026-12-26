@@ -70,31 +70,36 @@ function startedAgents(top: Item[]): Set<string> {
   return out;
 }
 
-/** The items in the order they read: a call that asked a question (ask_user,
- * approve_plan, a workflow's agree or checks) comes after its answered
- * question, with how it went, as it happened; the question and its document
- * first. */
-function answeredFirst(top: Item[]): Item[] {
-  const after = new Map<string, Item>();
+/** The items in the order they read: what a call that asked a question
+ * (ask_user, approve_plan, a workflow's agree or checks) showed first (the
+ * plan, the criteria, the checks), then the call's row with how it went,
+ * then the answer as its line under the row, as a permission's answer
+ * stands under the call it allowed. `under` holds those answers. */
+function askedThenAnswered(top: Item[]): { order: Item[]; under: Set<string> } {
+  const callOf = new Map<string, Item>();
+  const used = new Set<string>();
   for (let i = 0; i < top.length; i++) {
     const q = top[i];
     if (q.kind !== "question" || !(q.fields as { resolved?: unknown }).resolved) continue;
     for (let j = i - 1; j >= 0; j--) {
       if (top[j].kind !== "tool_call") continue;
-      if (askers.has((top[j].fields as { name?: string }).name ?? "") && ![...after.values()].includes(top[j])) after.set(q.id, top[j]);
+      if (askers.has((top[j].fields as { name?: string }).name ?? "") && !used.has(top[j].id)) {
+        callOf.set(q.id, top[j]);
+        used.add(top[j].id);
+      }
       break;
     }
   }
-  if (!after.size) return top;
-  const moved = new Set([...after.values()].map((c) => c.id));
-  const out: Item[] = [];
+  const under = new Set(callOf.keys());
+  if (!callOf.size) return { order: top, under };
+  const order: Item[] = [];
   for (const it of top) {
-    if (moved.has(it.id)) continue;
-    out.push(it);
-    const call = after.get(it.id);
-    if (call) out.push(call);
+    if (used.has(it.id)) continue;
+    const call = callOf.get(it.id);
+    if (call) order.push(call);
+    order.push(it);
   }
-  return out;
+  return { order, under };
 }
 
 /** The engine's line after each workflow call (a workflow_phase with the
@@ -186,7 +191,8 @@ export function layout(items: Item[], elsewhere: (id: string) => boolean = () =>
   };
   const agentCalls = startedAgents(top);
   const echoes = workflowEchoes(top);
-  for (const it of answeredFirst(top)) {
+  const { order, under } = askedThenAnswered(top);
+  for (const it of order) {
     // a workflow call's "build → critique" again (the console's line,
     // workflowEchoes): the Workflow row and the phase divider say it
     if (queuedRan.has(it.id) || quietEnd(it) || asked.has(it.id) || spawned(it) || agentCalls.has(it.id) || echoes.has(it.id)) continue;
@@ -215,8 +221,9 @@ export function layout(items: Item[], elsewhere: (id: string) => boolean = () =>
       continue;
     }
     // an answered permission card stays as its line under the call it
-    // allowed, in the reply's run of rows (the next rows keep their rhythm)
-    const answer = it.kind === "permission" && block?.type === "reply";
+    // allowed, in the reply's run of rows (the next rows keep their rhythm);
+    // so does a question's answer under the call that asked it
+    const answer = (it.kind === "permission" || (it.kind === "question" && under.has(it.id))) && block?.type === "reply";
     if ((replyKinds.has(it.kind) && !(it.kind === "guide" && !block)) || answer) {
       if (!block || block.type !== "reply") {
         block = { key: it.id, type: "reply", entries: [], cont: turn.blocks.some((b) => b.type === "reply") };

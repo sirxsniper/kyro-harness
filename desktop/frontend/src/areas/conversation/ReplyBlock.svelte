@@ -46,7 +46,7 @@
   // rows: tool calls, agents, jobs, the task list and a card's answer line
   // under its call stand one under the other, with no gap between them
   const tool = (e: Entry) =>
-    e.type === "reads" || (e.type === "item" && (e.item.kind === "tool_call" || e.item.kind === "agent" || e.item.kind === "job" || e.item.kind === "todo" || e.item.kind === "permission"));
+    e.type === "reads" || (e.type === "item" && (e.item.kind === "tool_call" || e.item.kind === "agent" || e.item.kind === "job" || e.item.kind === "todo" || e.item.kind === "permission" || e.item.kind === "question"));
 
   // A reply with no words once its turn is over (a model that wrote its
   // answer in its thinking): the thought shows folded whatever its length,
@@ -105,7 +105,8 @@
         {:else if e.item.kind === "assistant_message"}
           {@render words(e.item as Item<"assistant_message">)}
         {:else if e.item.kind === "tool_call"}
-          <ToolRow item={e.item} session={session.id} recent={last} />
+          {const next = $derived(entries[i + 1])}
+          <ToolRow item={e.item} session={session.id} recent={last} answered={next?.type === "item" && next.item.kind === "question"} />
         {:else if e.item.kind === "todo"}
           <Todo item={e.item as Item<"todo">} />
         {:else if e.item.kind === "turn_end"}
@@ -116,7 +117,7 @@
           {const g = $derived(e.item.fields as { label?: string; sub?: string })}
           <!-- spec 7: "guidance · the same command failed twice"; a subagent's after its role tag -->
           <div class="guide">{#if g.sub}<span class="role">{g.sub}</span>{/if}<Icon name="sparkle" size={12} />{guideText(g.label)}</div>
-        {:else if e.item.kind === "permission"}
+        {:else if e.item.kind === "permission" || e.item.kind === "question"}
           <div class="answer"><ResolvedPrompt item={e.item} /></div>
         {/if}
       </div>

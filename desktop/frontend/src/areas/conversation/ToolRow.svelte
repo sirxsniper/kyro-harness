@@ -14,7 +14,18 @@
   import { blobUrl, commandLines, failLine, linesOf, shown } from "./text";
   import { phaseName } from "../panel/lib/format";
 
-  let { item, session, recent = false }: { item: Item; session: string; recent?: boolean } = $props();
+  let {
+    item,
+    session,
+    recent = false,
+    answered = false,
+  }: {
+    item: Item;
+    session: string;
+    recent?: boolean;
+    /** The question this call asked stands answered under it (ask_user: its line says the answer). */
+    answered?: boolean;
+  } = $props();
   const app = getApp();
 
   const f = $derived(item.fields as ToolCallFields & { turn?: number });
@@ -77,6 +88,8 @@
     // a question left unanswered: the engine's words to the model ("(the
     // user did not answer; use a sensible default…)") say "skipped" here
     if (f.name === "ask_user" && /^(?:→\s*)?\(the user did not answer\b/i.test(d.trim())) d = "skipped";
+    // the answer's own line under the row says it ("You answered: Red")
+    if (f.name === "ask_user" && answered && f.status === "done") d = "";
     return phases(d.replace(/^[\s·]+|[\s·]+$/g, ""));
   });
   // A workflow's phases by their names ("fix → Final checks"), not the engine's ids.

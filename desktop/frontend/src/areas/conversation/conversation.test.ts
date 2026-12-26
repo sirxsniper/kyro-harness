@@ -56,7 +56,7 @@ describe("layout", () => {
     expect(ids).toEqual([["u1", "t1", "run1"], ["u2", "t3"]]);
   });
 
-  it("shows a call that asked after its answer, and the workflow's echo of its row not at all", () => {
+  it("shows a call that asked after what it showed, its answer under its row, and the workflow's echo of its row not at all", () => {
     const turns = layout([
       it_("u1", "user_message", { text: "/plan" }),
       it_("t1", "tool_call", { name: "workflow", status: "done", input: { action: "checks" }, display: "checks changed" }),
@@ -67,7 +67,22 @@ describe("layout", () => {
       it_("a1", "assistant_message", { text: "On it.", done: true }),
     ]);
     const ids = turns[0].blocks.flatMap((b) => b.entries.map((e) => (e.type === "item" ? e.item.id : e.id)));
-    expect(ids).toEqual(["u1", "d1", "q1", "t1", "w2", "a1"]);
+    expect(ids).toEqual(["u1", "d1", "t1", "q1", "w2", "a1"]);
+    // the answer stands under the call in its run of rows, as a permission's does
+    const call = turns[0].blocks.find((b) => b.entries.some((e) => e.type === "item" && e.item.id === "t1"))!;
+    expect(call.type).toBe("reply");
+    expect(call.entries.map((e) => (e.type === "item" ? e.item.id : e.id)).slice(0, 2)).toEqual(["t1", "q1"]);
+  });
+
+  it("puts an ask_user answer under the row that asked, not above it", () => {
+    const turns = layout([
+      it_("u1", "user_message", { text: "ask me" }),
+      it_("t1", "tool_call", { name: "ask_user", status: "done", display: "→ Red" }),
+      it_("q1", "question", { header: "Colour", resolved: { by: "remote", option_id: "o0" } }),
+      it_("a1", "assistant_message", { text: "Red it is.", done: true }),
+    ]);
+    expect(turns[0].blocks.map((b) => b.type)).toEqual(["user", "reply"]);
+    expect(turns[0].blocks[1].entries.map((e) => (e.type === "item" ? e.item.id : e.id))).toEqual(["t1", "q1", "a1"]);
   });
 
   it("leaves out a picker the user closed, and keeps a question Kyro asked that was skipped", () => {
