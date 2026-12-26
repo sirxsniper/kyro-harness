@@ -23,7 +23,9 @@
 
   function set(v: boolean) {
     void engine.command("remote", "remote-control", v ? "" : "off").then((r) => {
-      if (v && r.ok) open("remote");
+      // The code only when it started: not when the engine said why it could not (no account sign-in, no console).
+      const refused = r.said.some((s) => s.level === "warn" || s.level === "error");
+      if (v && r.ok && !refused) open("remote");
     });
   }
 
