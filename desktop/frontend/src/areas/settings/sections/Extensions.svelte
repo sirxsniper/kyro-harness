@@ -15,6 +15,8 @@
   import Toggle from "../ui/Toggle.svelte";
   import SetupLines from "../ui/SetupLines.svelte";
   import { seen } from "../ui/seen";
+  // the message box's own way to take text handed to it (as a card's held typing)
+  import { giveBack } from "../../prompts/held.svelte";
 
   type Mcp = DesktopExtensions["mcp"][number];
   type Plugin = DesktopExtensions["plugins"][number];
@@ -32,6 +34,15 @@
   });
 
   const x = $derived(engine.ext);
+
+  /** Use now (SettingsExtensions board): /skill:name in the session's
+   * message box, and Settings closes onto it. */
+  function useSkill(name: string) {
+    const s = engine.session;
+    if (!s) return;
+    giveBack(s.id, `/skill:${name} `);
+    window.dispatchEvent(new CustomEvent("kd:view", { detail: { view: "conversation" } }));
+  }
   const from = (src: string) => (src === "user" ? "yours" : src === "project" ? "this project" : src === "built-in" ? "built in" : src.replace(/^plugin /, "plugin: "));
 
   // ---- after a setup change: /reload loads it into this session when it is idle
@@ -360,11 +371,12 @@
     <div class="card">
       <p class="intro plain">The model sees each skill's name and line, and reads the whole skill only when it needs it. Type <code>/name</code> in the message box to use one now.</p>
       {#each x?.skills ?? [] as s (s.name + s.source)}
-        <div class="item slim plain">
+        <div class="item slim plain skill">
           <Icon name="sparkle" />
-          <span class="nm mono">{s.name}</span>
-          <span class="item-sub grow">{s.description}</span>
+          <span class="nm mono" title={s.name}>{s.name}</span>
+          <span class="item-sub grow one" title={s.description}>{s.description}</span>
           <span class="src">{from(s.source)}</span>
+          {#if engine.session}<button type="button" class="btn ghost small" onclick={() => useSkill(s.name)}>Use now</button>{/if}
         </div>
       {:else}
         <div class="empty-line plain">{x ? "No skills loaded." : ""}</div>
@@ -597,6 +609,21 @@
   }
   .cd {
     color: var(--k-text2);
+  }
+  /* a skill: its name in a 136 px column, its line on one line (the whole
+     of it in the tooltip), so the lines start at one edge */
+  .skill .nm {
+    flex: 0 0 136px;
+    max-width: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .item-sub.one {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .item.slim {
     min-height: 44px;
