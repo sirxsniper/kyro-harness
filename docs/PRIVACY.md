@@ -30,15 +30,15 @@ Last changed 26 December 2026. Changes to this page are in the repository's hist
 
 - **Where:** `https://api.github.com/repos/sirxsniper/kyro-harness/releases?per_page=40` (GitHub).
 - **What:** one request with the headers `Accept: application/vnd.github+json` and `User-Agent: kyro-desktop/<version>` (for example `kyro-desktop/0.1.0`). No token, no ID, nothing about you or your work.
-- **When:** a minute after the app starts, then every 2 hours while it runs, and when you press **Check now** in Settings › Updates. The portable app and development builds never check.
-- **Turn it off:** with Kyro Desktop closed, set `"updates": "off"` in `%APPDATA%\Kyro Desktop\desktop\prefs.json`. The app then looks only when you press **Check now**. (`"notify"`, the default, only tells you; `"auto"` also downloads a new version and installs it when the app quits.)
+- **When:** a minute after the app starts, then every 2 hours while it runs, and when you press **Check now** in Settings › Updates and about. The portable app and development builds never check. The installer's first box and the first run's welcome say that the app checks, and how to turn it off.
+- **Turn it off:** Settings › Updates and about › **Updates** › **Off**, or clear **Check for updates** in the installer's first box (`/noupdates` for a silent install, `KyroDesktop-Setup-x64.exe /S /noupdates`). The app then looks only when you press **Check now**. **Tell me** (the default) only tells you; **Install on their own** also downloads a new version and installs it when the app quits. The choice is saved as `"updates"` (`notify`, `auto` or `off`) in `%APPDATA%\Kyro Desktop\desktop\prefs.json`, and an update over an existing install keeps it.
 
 As with any connection, GitHub sees your IP address and the time of the request. GitHub's own [privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) covers what it does with them.
 
 ### Downloading an update (only when you ask, or set it to automatic)
 
 - **Kyro Code** downloads the build for your system (for example `kyro-windows-amd64.exe`) and the release's `checksums.txt` from GitHub when you run `kyro update`, or by itself when Updates is **Install automatically**. The same token rule applies. Nothing is installed unless the download matches its checksum.
-- **Kyro Desktop** downloads `KyroDesktop-Setup-x64.exe` and `checksums.txt` from the release on GitHub when you press **Install and restart**, or by itself with `"updates": "auto"`, with the same `User-Agent`. It keeps the download in `%APPDATA%\Kyro Desktop\cache\updates` and installs it only if its size and SHA-256 match the release.
+- **Kyro Desktop** downloads `KyroDesktop-Setup-x64.exe` and `checksums.txt` from the release on GitHub when you press **Install and restart**, or by itself when Updates is **Install on their own**, with the same `User-Agent`. It keeps the download in `%APPDATA%\Kyro Desktop\cache\updates` and installs it only if its size and SHA-256 match the release.
 
 ### Your model servers (what the apps are for)
 
