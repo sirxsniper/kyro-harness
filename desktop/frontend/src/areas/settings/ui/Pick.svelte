@@ -26,7 +26,7 @@
   aria-busy={busy ? "true" : undefined}
   disabled={!engine.usable || (engine.busy !== "" && !busy)}
   onclick={() => engine.change(key, steps, { affects })}>
-  <span class="v">
+  <span class="v" title={value && value.length > 32 ? value : undefined}>
     {#if loaded}<span class="dot ok" aria-hidden="true"></span>{/if}
     <span class="t">{value || "…"}</span>
   </span>
@@ -37,7 +37,7 @@
   .sel {
     height: 32px;
     min-width: 180px;
-    max-width: 320px;
+    max-width: 360px;
     padding: 0 10px 0 12px;
     border-radius: 8px;
     border: 1px solid var(--k-line-strong);

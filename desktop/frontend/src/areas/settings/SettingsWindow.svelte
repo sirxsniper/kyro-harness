@@ -159,7 +159,9 @@
     spying = true;
     requestAnimationFrame(() => {
       spying = false;
-      const line = main.getBoundingClientRect().top + 120;
+      // the section that fills the view: its head above a line 40% down the page
+      const r = main.getBoundingClientRect();
+      const line = r.top + Math.max(120, r.height * 0.4);
       let at = sections[0].id;
       for (const el of main.querySelectorAll<HTMLElement>("section[data-sec]")) {
         if (el.getBoundingClientRect().top <= line) at = el.dataset.sec!;
@@ -192,8 +194,8 @@
       // A search result: the row itself, once the section has loaded.
       setTimeout(() => {
         const want = label.toLowerCase();
-        const hit = [...el.querySelectorAll<HTMLElement>(".row-label, .caption, .item-name")].find((n) => n.textContent?.trim().toLowerCase().startsWith(want));
-        const row = hit?.closest<HTMLElement>(".row, .group, .item") ?? hit;
+        const hit = [...el.querySelectorAll<HTMLElement>(".row-label, .sub-label, .caption, .item-name")].find((n) => n.textContent?.trim().toLowerCase().startsWith(want));
+        const row = hit?.closest<HTMLElement>(".row, .sub, .group, .item") ?? hit;
         if (row) scrollTo(row, true);
         (row?.querySelector<HTMLElement>("button, input, [tabindex]") ?? row)?.focus({ preventScroll: true });
       }, 160);
@@ -214,7 +216,7 @@
   }
 
   // "ext" reads what the session loaded again, so Extensions shows what the reload picked up
-  const reload = () => engine.command("reload", "reload", "", [], { affects: ["mcp", "skills", "hooks", "plugins", "commands", "ext"] });
+  const reload = () => engine.command("reload", "reload", "", [], { echo: true, affects: ["mcp", "skills", "hooks", "plugins", "commands", "ext"] });
   const openData = () => backend.openEngineFile({ which: "home" }).catch(() => backend.openPath({ path: appInfo.home, how: "default" }));
 </script>
 
@@ -283,7 +285,7 @@
         <Icon name="refresh" spin={engine.busy === "reload"} />Reload extensions
       </button>
       <button type="button" class="btn ghost nav-btn" onclick={openData}><Icon name="folder" />Open the data folder</button>
-      {#if engine.said.reload}<span class={["saved", engine.said.reload.level]} role="status">{engine.said.reload.text}</span>{/if}
+      {#if engine.said.reload}<span class={["saved", "nav-said", engine.said.reload.level]} role="status">{engine.said.reload.text}</span>{/if}
     </nav>
 
     {#if !chrome}
@@ -510,11 +512,17 @@
     justify-content: flex-start;
     gap: 10px;
   }
+  /* What the reload said, under its button's label (the button's padding + icon + gap) */
+  .nav-said {
+    padding: 2px 10px 0 36px;
+    align-items: flex-start;
+  }
   main {
     flex: 1;
     min-width: 0;
     overflow: auto;
     padding: 32px clamp(16px, 4vw, 40px) 48px;
+    /* the scrollbar: the thin overlay one of styles/base.css */
   }
   .page {
     max-width: 760px;

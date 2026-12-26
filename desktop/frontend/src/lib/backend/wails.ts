@@ -24,6 +24,7 @@ export function wailsBackend(): Backend {
     editText: (text) => call("editText", text),
     update: (check) => call("update", check),
     installUpdate: () => call("installUpdate"),
+    installVersion: (version) => call("installVersion", version),
     importOffer: () => call("importOffer"),
     import: (choice) => call("import", choice),
     declineImport: () => call("declineImport"),

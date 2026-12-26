@@ -358,6 +358,13 @@
   flex-direction: column;
   gap: 2px;
 }
+.kds .row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  min-width: 0;
+}
 .kds .row-label {
   font: 500 14px/20px var(--k-font);
   color: var(--k-text);
@@ -371,16 +378,23 @@
 }
 .kds .row-note {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   font: 400 12px/16px var(--k-font);
   color: var(--k-warn-text);
+}
+.kds .row-note > svg {
+  flex: none;
+  margin-top: 2px;
 }
 .kds .row-note.bad {
   color: var(--k-bad);
 }
 .kds .row-note.quiet {
   color: var(--k-text3);
+}
+.kds .row-note.said {
+  animation: kd-fade-in 120ms ease-out both;
 }
 .kds .row-ctl {
   display: flex;

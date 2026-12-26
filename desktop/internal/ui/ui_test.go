@@ -392,6 +392,24 @@ func TestUpdates(t *testing.T) {
 	if entries, _ := os.ReadDir(d2.upd.dir); len(entries) != 0 {
 		t.Fatalf("a bad download was kept: %v", entries)
 	}
+	// Install a version, and go back to the one before this: the release is
+	// chosen (InstallUpdate then installs it as any update).
+	Version = "0.2.0"
+	d3 := testDesktop(t, nil)
+	d3.upd.off = false
+	if err := d3.upd.choose(t.Context(), "v0.2.0"); err == nil || !strings.Contains(err.Error(), "running") {
+		t.Fatalf("the running version chosen: %v", err)
+	}
+	if err := d3.upd.choose(t.Context(), "9.9.9"); err == nil || !strings.Contains(err.Error(), "no Kyro Desktop 9.9.9") {
+		t.Fatalf("a version with no release: %v", err)
+	}
+	if err := d3.upd.choose(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "no installer") {
+		t.Fatalf("going back to 0.1.5, which has no installer: %v", err)
+	}
+	Version = "0.3.0"
+	if err := d3.upd.choose(t.Context(), ""); err != nil || d3.upd.get().Latest != "0.2.0" || d3.upd.asset.URL != srv.URL+"/setup" {
+		t.Fatalf("going back to 0.2.0: %v %+v", err, d3.upd.get())
+	}
 	// Development builds are never updated.
 	Version = "0.1.0-dev"
 	if !newUpdater(testDesktop(t, nil)).off {

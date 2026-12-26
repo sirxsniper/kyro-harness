@@ -67,6 +67,10 @@ type Backend interface {
 	// InstallUpdate downloads and installs the newer version and restarts
 	// the app (sessions end as /exit ends them first).
 	InstallUpdate() error
+	// InstallVersion installs another release than the newest, as
+	// InstallUpdate does: version ("0.1.2"), or "" for the one before this
+	// ("Go back to the previous version").
+	InstallVersion(version string) error
 
 	// ---- first run and import (firstrun.go) ----
 

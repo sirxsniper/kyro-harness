@@ -96,7 +96,7 @@
   overflow: auto;
 }
 .kdp .kdp-scroll:focus-within::-webkit-scrollbar-thumb {
-  background: var(--p-line);
+  background-color: var(--p-line);
 }
 
 .kdp .kdp-sr {

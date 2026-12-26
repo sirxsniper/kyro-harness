@@ -11,7 +11,7 @@
 
 import { getContext, setContext } from "svelte";
 import type { AlertEvent, AppInfo, Backend, BootInfo, Level, Prefs, PrefsPatch, Project, QuitResult, UpdateInfo, WindowInfo } from "../../lib/contract";
-import { DefaultKeys, defaultPrefs } from "../../lib/contract";
+import { DefaultKeys, defaultPrefs, newCommandId } from "../../lib/contract";
 import { Session, Sessions } from "../../lib/session/store.svelte";
 import { look } from "../../lib/ui/theme.svelte";
 import { folderName } from "../../lib/ui/format";
@@ -145,6 +145,10 @@ export class App {
         if (e.what === "started" && !this.sessions.activeId) this.show(e.session);
         // the core is up now: tell it again that the user looks at it
         if (e.what === "ready" && e.session === this.looked) void this.backend.focus(e.session, true).catch(() => {});
+        // Settings › Remote control › Remote control for new sessions
+        if (e.what === "ready" && this.prefs.remoteNewSessions) {
+          void this.backend.command(e.session, { type: "run_command", id: newCommandId(), name: "remote-control", args: "on" }).catch(() => {});
+        }
         // an end the user did not choose (a crash) stays until closed; a
         // choice (Quit, /exit, the trust question's no) needs no toast
         const crash = e.what === "ended" ? crashWords(e.info.why) : "";
@@ -192,6 +196,17 @@ export class App {
     } else if (boot.open?.session) this.show(boot.open.session);
     else if (boot.open?.folder) void this.openFolder(boot.open.folder);
     else if (this.sessions.list.length) this.show(this.sessions.list[0].id);
+    else if (!this.firstRun) void this.startUp(boot.prefs.onStart);
+  }
+
+  /** The window's start after the first run (Settings › Behaviour › On
+   * start, spec 8k): the last project's last conversation again, or a new
+   * session there. No project yet, or the last one gone: the start view. */
+  private async startUp(how: Prefs["onStart"] | undefined): Promise<void> {
+    const last = this.projects.filter((p) => !p.missing).reduce<Project | undefined>((a, p) => (!a || p.lastOpened > a.lastOpened ? p : a), undefined);
+    if (!last) return;
+    if (how !== "new" && last.recent?.length) await this.openConversation(last.folder, "continue");
+    else await this.openFolder(last.folder);
   }
 
   close(): void {

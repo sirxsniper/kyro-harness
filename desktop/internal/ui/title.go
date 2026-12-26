@@ -97,6 +97,9 @@ func (d *Desktop) retitle() {
 	w := d.win
 	d.mu.Unlock()
 	title, bar := titleFor(list)
+	if !d.prefs.Get().TaskbarProgress {
+		bar = taskbarNone // Settings › Alerts › Taskbar progress off
+	}
 	d.sys.mu.Lock()
 	same := d.sys.title == title && d.sys.taskbar == bar
 	d.sys.title, d.sys.taskbar = title, bar

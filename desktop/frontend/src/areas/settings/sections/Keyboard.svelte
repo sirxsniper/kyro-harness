@@ -117,7 +117,8 @@
   }
   .tr {
     display: grid;
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.5fr) auto;
+    /* a fixed last column: a row recording keys (Cancel) keeps the keys where the others have them */
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.5fr) 128px;
     gap: 4px 12px;
     align-items: center;
     min-height: 40px;

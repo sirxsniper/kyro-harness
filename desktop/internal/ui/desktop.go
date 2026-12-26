@@ -144,7 +144,7 @@ func (d *Desktop) Boot() (api.BootInfo, error) {
 	sessions, _ := d.Sessions()
 	info := api.BootInfo{
 		App: api.AppInfo{Name: product.KyroDesktop.Name, Version: Version, CoreVersion: version.Version, Platform: runtime.GOOS,
-			Home: d.Paths.Home, Dev: isDev(), Isolated: d.Paths.Isolated, Portable: d.Paths.Portable},
+			Home: d.Paths.Home, Dev: isDev(), Isolated: d.Paths.Isolated, Portable: d.Paths.Portable, Browser: findBrowser(d.Paths.Env)},
 		Prefs: d.prefs.Get(), Window: d.windowInfo(nil), Projects: projects, Sessions: sessions,
 		FirstRun: len(projects) == 0, Open: open,
 	}
@@ -158,6 +158,9 @@ func isDev() bool { return os.Getenv("KYRO_DESKTOP_DEV") == "1" || Version == "0
 func (d *Desktop) SetPrefs(p api.PrefsPatch) (api.Prefs, error) {
 	v := d.prefs.Change(func(v *api.Prefs) { p.Apply(v) })
 	d.emit(api.EvPrefs, v)
+	if p.TaskbarProgress != nil {
+		d.retitle() // the taskbar button shows or drops its progress now
+	}
 	return v, nil
 }
 

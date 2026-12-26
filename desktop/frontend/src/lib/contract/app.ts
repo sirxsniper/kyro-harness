@@ -22,6 +22,8 @@ export interface AppInfo {
   isolated: boolean;
   /** The app runs from a folder of its own ("portable" beside it). */
   portable: boolean;
+  /** The browser screenshots use when prefs.browser names none, found as the engine looks for it ("": none). */
+  browser?: string;
 }
 
 export type Theme = "system" | "dark" | "light";
@@ -33,6 +35,8 @@ export type NotifyWhen = "background" | "always" | "never";
 export type CloseWhileWorking = "ask" | "background" | "stop";
 export type RightTab = "work" | "changes" | "pictures" | "session";
 export type UpdateMode = "notify" | "auto" | "off";
+export type OnStart = "reopen" | "new";
+export type PictureSize = "small" | "medium" | "large";
 
 export interface Prefs {
   theme: Theme;
@@ -57,6 +61,19 @@ export interface Prefs {
   editor: string;
   /** A newer Kyro Desktop: notify (tell me), auto (download it, install it when the app quits), off (look only when asked). */
   updates: UpdateMode;
+  /** What the window shows when it starts: the last session again, or a new one in the last project. */
+  onStart: OnStart;
+  /** The browser screenshots use, a program's path ("": the one Kyro finds); sessions get it as KYRO_BROWSER. */
+  browser: string;
+  /** Pictures show in the conversation (else a line of text each), at this size. */
+  pictures: boolean;
+  pictureSize: PictureSize;
+  /** The taskbar button shows Kyro working and waiting for you. */
+  taskbarProgress: boolean;
+  /** Remote control turned on in each new session once it is ready. */
+  remoteNewSessions: boolean;
+  /** How the Kyro console lists this computer ("": the engine's own); sessions get it as KYRO_DEVICE_NAME. */
+  deviceName: string;
   window: WindowPlace;
   importDeclined: boolean;
 }
@@ -192,6 +209,13 @@ export function defaultPrefs(): Prefs {
     keys: {},
     editor: "",
     updates: "notify",
+    onStart: "reopen",
+    browser: "",
+    pictures: true,
+    pictureSize: "medium",
+    taskbarProgress: true,
+    remoteNewSessions: false,
+    deviceName: "",
     window: { x: 0, y: 0, width: 0, height: 0, maximised: false, known: false },
     importDeclined: false,
   };

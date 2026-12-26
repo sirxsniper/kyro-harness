@@ -664,7 +664,33 @@ export type DesktopCommand =
   | { type: "desktop.memory"; id: string; args: "add" | "change" | "delete"; name?: string; value?: { text: string } }
   /** A permission rule added (Settings › Permission rules › Add a rule): args what the user wrote (a command's start, a tool, a file
    * pattern, or a rule as the settings file writes it), name the scope (yours, project: shared, local: this project on this computer). */
-  | { type: "desktop.rule"; id: string; args: string; name?: "yours" | "project" | "local"; value?: { effect: "allow" | "ask" | "deny" } };
+  | { type: "desktop.rule"; id: string; args: string; name?: "yours" | "project" | "local"; value?: { effect: "allow" | "ask" | "deny" } }
+  /** The settings with no /settings row of their own: read (get), one set
+   * (set, name, value: goal_turns number, codemode boolean, formatters
+   * {".py": "black -q {file}"}, mcp_tools auto/direct/on_demand,
+   * other_skills [folder], hook_add {event, match, command}, hook_remove
+   * {event, index}, rule_add {pattern, effect allow/ask/deny, scope
+   * yours/project}), or how a permission pattern reads (describe, value: the
+   * pattern). */
+  | { type: "desktop.config"; id: string; args: "get" | "set" | "describe"; name?: string; value?: unknown };
+
+/** desktop.config's result: those settings as they are now. */
+export interface DesktopConfig {
+  goal_turns: number;
+  codemode: boolean;
+  /** Format after edits (its own /settings row too). */
+  format: boolean;
+  formatters: Record<string, string>;
+  mcp_tools: "auto" | "direct" | "on_demand";
+  /** skills: how many this session loaded from it (-1: no folder Kyro reads). */
+  other_skills: { path: string; skills: number }[];
+  /** Your own hooks (settings.json), by event; index is its place in the event's list. */
+  hooks: { event: string; index: number; match?: string; command: string }[];
+  idle_compact_minutes: number;
+  idle_compact_percent: number;
+  /** How the Kyro console lists this computer (prefs.deviceName, else the engine's own). */
+  device: string;
+}
 
 export interface DesktopResults {
   "desktop.changes": {
@@ -732,6 +758,8 @@ export interface DesktopResults {
   "desktop.memory": { memory: DesktopExtensions["memory"] };
   /** The rules saved, as the settings file writes them (a file pattern is one for reading, writing and editing it). */
   "desktop.rule": { rules: string[]; effect: string; scope: string };
+  /** get and set: the settings now; describe: {reads} instead. */
+  "desktop.config": DesktopConfig & { reads?: string };
 }
 
 /** What a session loaded besides the engine (desktop.extensions), as /mcp,

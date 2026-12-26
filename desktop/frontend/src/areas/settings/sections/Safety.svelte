@@ -12,18 +12,18 @@
   import Toggle from "../ui/Toggle.svelte";
   import { seen } from "../ui/seen";
   import type { IconName } from "../icons";
+  import type { Said } from "../engine.svelte";
 
   const { engine, app, backend } = settings();
   let visible = $state(false);
   let ports = $state<{ list: string[]; message?: string } | undefined>();
   let port = $state("");
-  let portSaid = $state("");
 
   $effect(() => {
     if (!visible || !engine.usable) return;
-    if (!engine.lists.rules) engine.list("rules");
-    if (!engine.lists.trusted) engine.list("trusted");
-    if (!engine.lists.sandbox) engine.list("sandbox");
+    if (engine.wants("rules")) engine.list("rules");
+    if (engine.wants("trusted")) engine.list("trusted");
+    if (engine.wants("sandbox")) engine.list("sandbox");
   });
 
   $effect(() => {
@@ -65,36 +65,45 @@
     if (f && !extraFolders.includes(f)) setFolders([...extraFolders, f]);
   }
 
+  // What a ports change said, as every row says it (Saved, or why not).
+  let portSaid = $state<Said | undefined>();
+  let portTimer: ReturnType<typeof setTimeout> | undefined;
+  function sayPorts(text: string, level: Said["level"]) {
+    portSaid = { text, level };
+    clearTimeout(portTimer);
+    portTimer = setTimeout(() => (portSaid = undefined), level === "ok" ? 2200 : 8000);
+  }
+
   async function savePorts(list: string[]) {
     try {
       ports = { list: await backend.setReservedPorts(list) };
-      portSaid = "Saved · applies from a session's next start";
+      sayPorts("Saved", "ok");
       port = "";
     } catch (e) {
-      portSaid = e instanceof Error ? e.message : String(e);
+      sayPorts(e instanceof Error ? e.message : String(e), "error");
     }
-    setTimeout(() => (portSaid = ""), 5000);
   }
 
   function addPort(e: SubmitEvent) {
     e.preventDefault();
     const v = port.trim();
     if (!/^\d{1,5}(-\d{1,5})?$/.test(v)) {
-      portSaid = "A port, or a range such as 3000-3005.";
+      sayPorts("A port, or a range such as 3000-3005.", "warn");
       return;
     }
     if (ports && !ports.list.includes(v)) void savePorts([...ports.list, v]);
   }
 
-  const always: [IconName, string][] = [
-    ["file", "Changes one of Kyro's own files"],
-    ["key", "Uses a password or key you typed into the chat"],
-    ["lock", "Reads Kyro's own sign-ins or keys"],
-    ["shield", "Runs outside the sandbox"],
-    ["close", "Stops a program Kyro did not start"],
-    ["user", "Runs a program as another user or with more rights"],
-    ["user", "Changes a user account"],
-    ["keyboard", "Presses keys or clicks on the desktop"],
+  // Always asked (SettingsSafety board): one muted lock for each kind.
+  const always: string[] = [
+    "Changes one of Kyro's own files",
+    "Uses a password or key you typed into the chat",
+    "Reads Kyro's own sign-ins or keys",
+    "Runs outside the sandbox",
+    "Stops a program Kyro did not start",
+    "Runs a program as another user or with more rights",
+    "Changes a user account",
+    "Presses keys or clicks on the desktop",
   ];
 
   const effectChip = (e: string) => (e === "allow" ? "ok" : e === "deny" ? "bad" : "warn");
@@ -142,6 +151,17 @@
     } finally {
       addBusy = false;
     }
+  }
+
+  /** The words before a rule's pattern ("Run", "Change files matching"), or none when the rule is words only. */
+  function ruleParts(label: string): { verb: string; what: string; code: boolean } {
+    const tick = /^`(.+)`$/.exec(label);
+    if (tick) return { verb: "Run", what: tick[1].replace(/\*$/, ""), code: true };
+    const m = /^(\S+(?:\s+files\s+matching)?)\s+(.+)$/i.exec(label);
+    if (!m) return { verb: "", what: label, code: /[*/\\()_.:]/.test(label) };
+    // a pattern is code; plain words ("editing files in this project") stay words
+    const code = /[*/\\()_:`]|\.\w/.test(m[2]) || /^(run|use|change)/i.test(m[1]);
+    return { verb: m[1], what: m[2].replace(/^`|`$/g, ""), code };
   }
   const sandboxNote = $derived(
     app.platform === "windows"
@@ -196,8 +216,9 @@
               ><span class="sr">Remove</span></span>
           </div>
           {#each rules as r (r.label + r.scope)}
+            {const parts = $derived(ruleParts(r.label))}
             <div role="row" class="tr">
-              <span role="cell" class="rule">{r.verb} <code>{r.what}</code></span>
+              <span role="cell" class="rule">{#if parts.code}{parts.verb} <code>{parts.what}</code>{:else}{r.label}{/if}</span>
               <span role="cell"><span class={["chip", effectChip(r.effect)]}>{r.effect || "ask"}</span></span>
               <span role="cell" class="scope">{r.scope}</span>
               <span role="cell">
@@ -267,8 +288,8 @@
     <div class="card">
       <div class="info-line"><Icon name="lock" /><span>Asked every time, even in Bypass. There is no “don't ask again” for these.</span></div>
       <ul class="ask plain">
-        {#each always as [icon, text] (text)}
-          <li><Icon name={icon} size={14} />{text}</li>
+        {#each always as text (text)}
+          <li><Icon name="lock" size={14} />{text}</li>
         {/each}
       </ul>
       <div class="info-line plain quiet">
@@ -370,7 +391,12 @@
   <div class="group">
     <h3 class="caption">Ports</h3>
     <div class="card">
-      <Row label="Reserved ports" labelFor="kds-port" desc="Kyro's commands keep off these in every mode: no server on them, no request to them, no check on them.">
+      <Row
+        label="Reserved ports"
+        labelFor="kds-port"
+        desc="Kyro's commands keep off these in every mode: no server on them, no request to them, no check on them."
+        note="Applies from a session's next start."
+        said={portSaid}>
         {#if ports && !ports.message}
           <div class="folders">
             {#each ports.list as p (p)}
@@ -378,10 +404,10 @@
                   ><Icon name="close" size={12} /></button></span>
             {/each}
             <form class="portform" onsubmit={addPort}>
-              <input id="kds-port" class="input mono" placeholder="A port or a range, 3000-3005" bind:value={port} />
+              <input id="kds-port" class="input mono" placeholder="3000 or 3000-3005" bind:value={port} />
               <button type="submit" class="btn small">Add</button>
             </form>
-            {#if portSaid}<span class="saved info" role="status">{portSaid}</span>{/if}
+
           </div>
         {:else if ports?.message}
           <span class="row-note bad">{ports.message}</span>
@@ -507,7 +533,7 @@
     gap: 8px;
   }
   .ask li :global(svg) {
-    color: var(--k-warn);
+    color: var(--k-text3);
   }
   .quiet {
     color: var(--k-text3);

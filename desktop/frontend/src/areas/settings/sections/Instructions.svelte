@@ -8,6 +8,7 @@
   import Icon from "../ui/Icon.svelte";
   import NeedSession from "../ui/NeedSession.svelte";
   import { seen } from "../ui/seen";
+  import { count } from "../ui/words";
 
   const ctx = settings();
   const { engine, backend } = ctx;
@@ -95,7 +96,7 @@
   <div class="group">
     <div class="caption-row">
       <h3 class="caption">Memory</h3>
-      <span class="meta">{notes.length} {notes.length === 1 ? "note" : "notes"} for {project || "this project"}</span>
+      <span class="meta">{count(notes.length, "note")} for {project || "this project"}</span>
     </div>
     <div class="card">
       {#if !engine.ext}
@@ -166,7 +167,7 @@
   <div class="group">
     <div class="caption-row">
       <h3 class="caption">Guides</h3>
-      <span class="meta">{guides.length || ""}</span>
+      <span class="meta">{guides.length ? count(guides.length, "guide") : ""}</span>
     </div>
     <div class="card">
       {#each guides as g (g.file)}

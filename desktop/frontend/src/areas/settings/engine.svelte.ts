@@ -14,7 +14,7 @@
 
 import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
-import type { CommandAckEvent, DesktopExtensions, DesktopResults, Item, PromptOption } from "../../lib/contract";
+import type { CommandAckEvent, DesktopConfig, DesktopExtensions, DesktopResults, Item, PromptOption } from "../../lib/contract";
 import type { CommandWithoutId, Session } from "../../lib/session/store.svelte";
 import { claimPrompt, settingsPrompts } from "../prompts/held.svelte";
 
@@ -53,6 +53,10 @@ export interface RunOptions {
   peek?: boolean;
   /** No "Saved" beside the control (the caller says what happened). */
   quiet?: boolean;
+  /** The engine's own last words beside the control, also when they are a
+   * plain yes ("Reloaded: 6 skills…", "Reconnected kd-echo"): an action
+   * that saves nothing, where "Saved" would be the wrong word. */
+  echo?: boolean;
   /** The lists this change may alter, read again after it. */
   affects?: string[];
 }
@@ -98,6 +102,19 @@ export function isSettingsList(p: Item): boolean {
   return p.kind === "picker" && (p.fields as { title?: string }).title === "Settings";
 }
 
+/** The engine's words where they name a terminal way (a slash command, the
+ * command line) for what Settings has a control of its own: the window's
+ * way instead. product.Say already says Kyro Desktop and the /connect
+ * sign-in; here /connect's menu becomes the server's own menu, /mcp and
+ * kyro mcp login the row's Sign in, /mode bypass Options. */
+export function deskWords(s: string): string {
+  return s
+    .replace(/\bSign in with \/connect › Sign in with your Kyro account/g, "Sign in under Models and servers (your Kyro console's ⋯ menu › Sign in with your Kyro account)")
+    .replace(/:?\s*kyro mcp login \S+,?\s*or \/mcp\b/g, ": Sign in on its row")
+    .replace(/,?\s*or \/mcp\b/g, "")
+    .replace(/Shift\+Tab or \/mode bypass/g, "Shift Tab or Options");
+}
+
 function level(l: unknown): Said["level"] {
   return l === "ok" || l === "warn" || l === "error" ? l : "info";
 }
@@ -114,12 +131,17 @@ export class EngineLink {
   busy = $state("");
   said = $state<Record<string, Said>>({});
   lists = $state<Record<string, Listed | undefined>>({});
+  /** Lists a change may have altered: still shown, read again. */
+  stale = $state<Record<string, boolean>>({});
   /** Counts changes: a section reads what it shows again when it moves. */
   changes = $state(0);
   /** What the session loaded (desktop.extensions): MCP servers, skills,
    * hooks, guides, plugins, commands, agents, memory, code intelligence. */
   ext = $state<DesktopExtensions | undefined>();
   extError = $state("");
+  /** The settings with no /settings row of their own (desktop.config). */
+  cfg = $state<DesktopConfig | undefined>();
+  cfgError = $state("");
   private extLoading?: Promise<void>;
 
   private queue: Promise<unknown> = Promise.resolve();
@@ -188,7 +210,10 @@ export class EngineLink {
     this.itemsSeen = s?.t.items.length ?? 0;
     this.groups = [];
     this.lists = {};
+    this.stale = {};
     this.ext = undefined;
+    this.cfg = undefined;
+    this.cfgError = "";
     this.extError = "";
     this.loaded = false;
     this.error = "";
@@ -238,6 +263,64 @@ export class EngineLink {
     return this.extLoading;
   }
 
+  /** Reads the settings with no /settings row of their own (desktop.config). */
+  async loadConfig(force = false): Promise<void> {
+    const s = this.session;
+    if (!s || !this.usable || (this.cfg && !force)) return;
+    try {
+      const ack = await s.send({ type: "desktop.config", args: "get" });
+      if (s !== this.session) return;
+      if (ack.status === "refused") this.cfgError = ack.message || "Kyro could not read these settings.";
+      else {
+        this.cfg = ack.result as DesktopConfig;
+        this.cfgError = "";
+      }
+    } catch (e) {
+      this.cfgError = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  /** Sets one of them; "Saved" beside its row (key), or why not. With
+   * reload, a change only a reload loads (hooks, rules, skill folders) is
+   * loaded into this session at once, unless Kyro is working. */
+  async setConfig(key: string, name: string, value: unknown, opts: { reload?: boolean; affects?: string[] } = {}): Promise<boolean> {
+    const s = this.session;
+    if (!s || !this.usable) return false;
+    this.busy = key;
+    try {
+      const ack = await s.send({ type: "desktop.config", args: "set", name, value });
+      if (ack.status === "refused") throw new Error(ack.message || "Kyro did not save that.");
+      this.cfg = ack.result as DesktopConfig;
+      this.busy = "";
+      if (opts.reload) {
+        if (s.status?.state === "working") {
+          this.say(key, "Saved. It loads when Kyro finishes this turn and you reload extensions.", "info");
+          return true;
+        }
+        await this.command(key, "reload", "", [], { quiet: true, affects: opts.affects ?? ["ext"] });
+      }
+      this.say(key, "Saved", "ok");
+      return true;
+    } catch (e) {
+      this.say(key, e instanceof Error ? e.message : String(e), "error");
+      return false;
+    } finally {
+      if (this.busy === key) this.busy = "";
+    }
+  }
+
+  /** How a permission pattern reads ("running git push"), "" when it reads as nothing. */
+  async describe(pattern: string): Promise<string> {
+    const s = this.session;
+    if (!s || !this.usable || !pattern.trim()) return "";
+    try {
+      const ack = await s.send({ type: "desktop.config", args: "describe", value: pattern });
+      return ack.status === "refused" ? "" : ((ack.result as { reads?: string } | undefined)?.reads ?? "");
+    } catch {
+      return "";
+    }
+  }
+
   /** Adds, changes or deletes a memory note (desktop.memory), as /memory does. */
   async memory(args: "add" | "change" | "delete", name?: string, text?: string): Promise<boolean> {
     const s = this.session;
@@ -274,13 +357,21 @@ export class EngineLink {
     return this.run(key, { command: name, args }, steps, opts);
   }
 
-  /** Reads a row's list (its picker) unless it is known; again with force. */
+  /** A list to read: not known yet, or a change may have altered it. */
+  wants(key: string): boolean {
+    return !this.lists[key] || !!this.stale[key];
+  }
+
+  /** Reads a row's list (its picker) unless it is known; again with force.
+   * A stale list stays on screen until the new one comes (no flash of an
+   * empty card after each change). */
   list(key: string, start: Start = { setting: key }, force = false): void {
-    if (!this.usable || this.peeking.has(key) || (!force && this.lists[key])) return;
+    if (!this.usable || this.peeking.has(key) || (!force && !this.wants(key))) return;
     this.peeking.add(key);
     void this.run(key, start, [], { peek: true }).then((r) => {
       this.peeking.delete(key);
       this.lists[key] = r.listed ?? { title: "", options: [], empty: r.said.at(-1)?.text ?? r.printed.at(-1), error: r.ok ? undefined : r.message };
+      delete this.stale[key];
     });
   }
 
@@ -300,7 +391,7 @@ export class EngineLink {
   }
 
   say(key: string, text: string, lvl: Said["level"] = "ok"): void {
-    this.said[key] = { text, level: lvl };
+    this.said[key] = { text: deskWords(text), level: lvl };
     clearTimeout(this.timers.get(key));
     this.timers.set(
       key,
@@ -344,8 +435,10 @@ export class EngineLink {
         // own words for anything else ("Sign-in stopped. Nothing was
         // saved.", a refusal); nothing when the user closed its box.
         const last = said.at(-1);
-        if (last && last.level !== "ok") this.say(key, last.text.length > 140 ? last.text.slice(0, 139) + "…" : last.text, last.level);
-        else if (last || !this.closed) this.say(key, "Saved", "ok");
+        const cut = (t: string) => (t.length > 140 ? t.slice(0, 139) + "…" : t);
+        if (last && (last.level !== "ok" || opts.echo)) this.say(key, cut(last.text), last.level === "info" && opts.echo ? "ok" : last.level);
+        // with echo and nothing said, the control shows what happened (a switch on, a server reconnected)
+        else if (!opts.echo && (last || !this.closed)) this.say(key, "Saved", "ok");
       }
       return { ok: true, said, listed, printed: this.printedSince(s, from) };
     } catch (e) {
@@ -359,7 +452,7 @@ export class EngineLink {
         this.adoptUntil = Date.now() + lateMs;
         this.quietUntil = Date.now() + quietLateMs;
         for (const k of opts.affects ?? [key]) {
-          this.lists[k] = undefined;
+          if (this.lists[k]) this.stale[k] = true;
           if (k === "ext") void this.loadExt(true);
         }
         this.changes += 1;

@@ -37,6 +37,8 @@ export interface Backend {
   editText(text: string): Promise<string>;
   update(check: boolean): Promise<UpdateInfo>;
   installUpdate(): Promise<void>;
+  /** Installs another release ("0.1.2"; "": the one before this), as installUpdate does. */
+  installVersion(version: string): Promise<void>;
 
   // ---- first run and import
   importOffer(): Promise<ImportOffer>;
@@ -112,6 +114,7 @@ export const goMethods: Record<Exclude<keyof Backend, "on">, string> = {
   editText: "EditText",
   update: "Update",
   installUpdate: "InstallUpdate",
+  installVersion: "InstallVersion",
   importOffer: "ImportOffer",
   import: "Import",
   declineImport: "DeclineImport",

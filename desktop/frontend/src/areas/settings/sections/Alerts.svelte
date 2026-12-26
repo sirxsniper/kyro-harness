@@ -1,10 +1,11 @@
 <script lang="ts">
   // Alerts (SettingsAppearance board): when Kyro calls you (the engine's
   // Alerts row: it decides when) and how the window shows it (its prefs:
-  // system notifications).
+  // system notifications, the taskbar button).
   import { settings } from "../ctx.svelte";
   import Row from "../ui/Row.svelte";
   import Segmented from "../ui/Segmented.svelte";
+  import Toggle from "../ui/Toggle.svelte";
 
   const { engine, prefs } = settings();
 
@@ -51,9 +52,12 @@
         value={prefs.p.notify}
         onchange={(v) => prefs.set({ notify: v })} />
     </Row>
-    <div class="info-line">
-      <span></span>
-      <span>The taskbar button shows progress while Kyro works and turns yellow while a card needs you; it flashes when the window is in the background.</span>
-    </div>
+    <Row
+      label="Taskbar progress"
+      desc="The taskbar button shows progress while Kyro works and turns yellow while a card needs you; it flashes when the window is in the background."
+      said={prefs.said.taskbarProgress}>
+      <span class="state-word">{prefs.p.taskbarProgress !== false ? "On" : "Off"}</span>
+      <Toggle label="Taskbar progress" checked={prefs.p.taskbarProgress !== false} onchange={(v) => prefs.set({ taskbarProgress: v })} />
+    </Row>
   </div>
 </div>

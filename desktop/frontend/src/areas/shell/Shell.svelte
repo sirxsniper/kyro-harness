@@ -154,8 +154,9 @@
       {#if app.ui.output}<OutputViewer />{/if}
     {/if}
   </div>
-  <!-- Settings stands as a window of its own: no status bar (design spec 8j) -->
-  {#if view !== "settings"}<StatusBar session={whole ? undefined : s} />{/if}
+  <!-- Settings stands as a window of its own (design spec 8j) and the first
+       run is a wizard window (8k): no status bar under either -->
+  {#if !whole}<StatusBar session={s} />{/if}
 </div>
 
 <CommandPalette />

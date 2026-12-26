@@ -56,6 +56,7 @@ owns these files; during the frontend phase they are read-only (PLAN.md).
 | `clipboardWrite(text)` | Text to the clipboard (pictures go through the WebView's own clipboard API) |
 | `editText(text): string` | Opens the text in the user's editor ($VISUAL or $EDITOR as the terminal's, VS Code and Cursor with `--wait`; else Notepad) and resolves with it as saved when the editor closes: "Write in your editor" (`Ctrl G`). The call waits that long: show it as waiting |
 | `update(check): UpdateInfo`, `installUpdate()` | Kyro Desktop's own updates (GitHub releases tagged `desktop-v*`, a minute after start and every 2 h, as `prefs.updates` says): `state` idle, checking, downloading (`progress` 0-1, `kd:update` as it goes), ready, failed (`error`), off (development, isolated or portable builds). `installUpdate` downloads when not done yet, checks the size and the release's SHA-256, ends every session as `/exit`, runs the per-user installer silently and starts the app again |
+| `installVersion(version)` | Another release than the newest, downloaded, checked and installed as `installUpdate` does: `version` ("0.1.2"), or `""` for the newest one before this (Settings › Updates: "Install a version…", "Go back to the previous version"). Refused for the version running, a version with no release, or a build that does not update itself |
 
 Events: `kd:prefs` (Prefs), `kd:window` (WindowInfo: maximised, fullscreen,
 focused, name; `closing` + `working` when the last window's close waits for
@@ -74,7 +75,16 @@ full/reduced/off (reduced also when the system asks; off: nothing moves) · `fon
 `notify` background/always/never · `closeWhileWorking` ask/background/stop ·
 `idleSessionMinutes` (0 = keep) · `updates` notify/auto/off (a newer
 Kyro Desktop: tell me; download it and install it when the app quits;
-look only when asked) · `sidebar`, `rightPanel`, `rightTab`
+look only when asked) · `onStart` reopen/new (the window's start: the
+last session again, or a new one in the last project) · `browser` (the
+browser screenshots use, a program's path; "" = the one found, which
+`app.browser` names; sessions get it as `KYRO_BROWSER`) · `pictures`,
+`pictureSize` small/medium/large (pictures in the conversation, or a line
+of text each) · `taskbarProgress` (the taskbar button shows working and
+needs you) · `remoteNewSessions` (each new session turns remote control on
+once ready) · `deviceName` (how the Kyro console lists this computer; ""
+= the engine's own; sessions get it as `KYRO_DEVICE_NAME`, and
+`desktop.config` says the name in use) · `sidebar`, `rightPanel`, `rightTab`
 work/changes/pictures/session, `sidebarWidth`, `rightWidth` · `keys` (action → keys,
 overrides of `DefaultKeys`) · `editor` (`{file}`, `{line}`) · `window`
 (place, kept by the backend) · `importDeclined`.
@@ -318,6 +328,7 @@ them (a console page's are refused). A refusal is `status: refused`,
 | `desktop.rule` | args what the user wrote (a command's start `git push`, a tool `github__create_issue`, a file pattern `.env*`, or a rule as the settings file writes it), name the scope (yours, project: shared in .kyro/settings.json, local: .kyro/settings.local.json), value {effect: allow, ask or deny} | {rules, effect, scope}: the rules saved (a file pattern is one each for read_file, write_file and edit), checked as `kyro -p --allow`/`--deny` check theirs; the running checker takes them at once and the conversation says so |
 | `desktop.job_log` | name: a background job's item (job4) | {lines, earlier}: its log's last 5,000 lines (read from its last 2 MB) and whether the log has lines before them; the work view's OUTPUT. Read in the background; a job of an earlier session is refused |
 | `desktop.resync` | | Accepted at once (the session core answers it itself), then a `snapshot` (reason resync) of the transcript and every state part: a window opened on a session that runs already (the work view's "Open in its own window") starts from it. Every window takes the snapshot |
+| `desktop.config` | args get; set (name, value): `goal_turns` (0-1000), `codemode` (bool), `formatters` ({".py": "black -q {file}"}), `mcp_tools` (auto/direct/on_demand), `other_skills` ([folder]), `hook_add` ({event, match, command}), `hook_remove` ({event, index}), `rule_add` ({pattern, effect allow/ask/deny, scope yours/project}: project = `.kyro/settings.local.json`); describe (value: a permission pattern) | {goal_turns, codemode, format, formatters, mcp_tools, other_skills[{path, skills (-1: no folder)}], hooks[{event, index, match, command}] (yours), idle_compact_minutes, idle_compact_percent}; describe gives {reads}. The settings Kyro Code sets only in settings.json: saved as /settings saves (merged with the file), the line it said in `lines`; a goal's turns, codemode and the formatters are used at once, hooks, rules and skill folders after `run_command reload`, MCP tools in the list from the next start |
 
 ### 6.2 The `desktop` state part
 

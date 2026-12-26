@@ -9,6 +9,7 @@
   import Icon from "../ui/Icon.svelte";
   import Row from "../ui/Row.svelte";
   import Segmented from "../ui/Segmented.svelte";
+  import Toggle from "../ui/Toggle.svelte";
 
   const { prefs, engine } = settings();
   let statusCmd = $state("");
@@ -22,7 +23,8 @@
   }
 
   // Each palette's dark roles (the board's swatches): rail, body, panel,
-  // accent, selected, track, user, then the five swatches.
+  // accent, selected, track, user (the window's own tokens, styles/tokens.css),
+  // then the five swatches.
   const palettes: { id: Palette; name: string; line: string; roles: string[]; swatches: string[] }[] = [
     {
       id: "kyro",
@@ -35,14 +37,14 @@
       id: "mono",
       name: "Mono",
       line: "Quiet greys with one blue accent",
-      roles: ["#1E2125", "#16181B", "#1E2125", "#6CB6FF", "#272A30", "#2B2E34", "#272A30"],
+      roles: ["#1A1C20", "#16181B", "#1E2125", "#6CB6FF", "#272A30", "#2B2E34", "#22252A"],
       swatches: ["#16181B", "#6CB6FF", "#93BBCF", "#8CC79F", "#D6A784"],
     },
     {
       id: "ember",
       name: "Ember",
       line: "Warm amber on deep brown-black",
-      roles: ["#251810", "#1B120C", "#251810", "#F5A524", "#301F15", "#2F2119", "#301F15"],
+      roles: ["#20150E", "#1B120C", "#251810", "#F5A524", "#301F15", "#2F2119", "#2B1C13"],
       swatches: ["#1B120C", "#F5A524", "#72C9BB", "#A6CF6B", "#FFA470"],
     },
   ];
@@ -140,6 +142,26 @@
         <span class="a big" aria-hidden="true">A</span>
         <span class="px num">{prefs.p.fontSize} px</span>
       </div>
+    </Row>
+    <Row
+      label="Pictures in the conversation"
+      desc="Screenshots and the pictures tools take, shown in the conversation. Off: a line of text each, which opens the picture."
+      said={prefs.said.pictures}>
+      {#snippet lead()}<Icon name="image" size={14} />{/snippet}
+      <span class="state-word">{prefs.p.pictures !== false ? "On" : "Off"}</span>
+      <Toggle label="Pictures in the conversation" checked={prefs.p.pictures !== false} onchange={(v) => prefs.set({ pictures: v })} />
+    </Row>
+    <Row label="Picture size" desc="How large a picture shows in the conversation; a click opens it whole." said={prefs.said.pictureSize}>
+      <Segmented
+        label="Picture size"
+        options={[
+          { value: "small", label: "Small" },
+          { value: "medium", label: "Medium" },
+          { value: "large", label: "Large" },
+        ]}
+        value={prefs.p.pictureSize ?? "medium"}
+        disabled={prefs.p.pictures === false}
+        onchange={(v) => prefs.set({ pictureSize: v })} />
     </Row>
     <Row label="Density" desc="Compact puts more of the conversation and the lists on the screen." said={prefs.said.density}>
       <Segmented

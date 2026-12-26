@@ -1,5 +1,7 @@
 package api
 
+import "strings"
+
 // BootInfo is what the window starts with.
 type BootInfo struct {
 	App      AppInfo       `json:"app"`
@@ -29,6 +31,9 @@ type AppInfo struct {
 	// Portable: the app runs from a folder of its own (a "portable" file
 	// beside it); its home is "Kyro Desktop Data" there.
 	Portable bool `json:"portable"`
+	// Browser is the browser screenshots use when prefs.browser names none,
+	// found as the engine looks for it (Chrome, then Edge); "" when none.
+	Browser string `json:"browser,omitempty"`
 }
 
 // Prefs are the window's own settings; the engine's are changed through
@@ -79,6 +84,25 @@ type Prefs struct {
 	// (tell me, the default), auto (download it in the background and
 	// install it when the app quits) or off (look only when asked).
 	Updates string `json:"updates"`
+	// OnStart: what the window shows when it starts: reopen (the last
+	// session, the default) or new (a new session in the last project).
+	OnStart string `json:"onStart"`
+	// Browser is the browser screenshots use, a program's path ("": the one
+	// Kyro finds, Chrome, then Edge); sessions get it as KYRO_BROWSER.
+	Browser string `json:"browser"`
+	// Pictures: pictures show in the conversation (the default), or a line
+	// of text each; PictureSize: small, medium (the default) or large.
+	Pictures    bool   `json:"pictures"`
+	PictureSize string `json:"pictureSize"`
+	// TaskbarProgress: the taskbar button shows Kyro working and waiting
+	// for you (the default).
+	TaskbarProgress bool `json:"taskbarProgress"`
+	// RemoteNewSessions turns remote control on in each new session once
+	// it is ready (/remote-control); DeviceName is how this computer is
+	// listed on the Kyro console ("": the engine's own, host and system),
+	// given to sessions as KYRO_DEVICE_NAME.
+	RemoteNewSessions bool   `json:"remoteNewSessions"`
+	DeviceName        string `json:"deviceName"`
 	// Window is where the window was, to open it there again.
 	Window WindowPlace `json:"window"`
 	// ImportDeclined: the Kyro Code import was declined.
@@ -104,6 +128,13 @@ type PrefsPatch struct {
 	Keys               map[string]string `json:"keys,omitempty"`
 	Editor             *string           `json:"editor,omitempty"`
 	Updates            *string           `json:"updates,omitempty"`
+	OnStart            *string           `json:"onStart,omitempty"`
+	Browser            *string           `json:"browser,omitempty"`
+	Pictures           *bool             `json:"pictures,omitempty"`
+	PictureSize        *string           `json:"pictureSize,omitempty"`
+	TaskbarProgress    *bool             `json:"taskbarProgress,omitempty"`
+	RemoteNewSessions  *bool             `json:"remoteNewSessions,omitempty"`
+	DeviceName         *string           `json:"deviceName,omitempty"`
 }
 
 // WindowPlace is the window's place and size, in screen pixels.
@@ -188,6 +219,8 @@ var (
 	CloseWhileWorkings = []string{"ask", "background", "stop"}
 	RightTabs          = []string{"work", "changes", "pictures", "session"}
 	UpdateModes        = []string{"notify", "auto", "off"}
+	OnStarts           = []string{"reopen", "new"}
+	PictureSizes       = []string{"small", "medium", "large"}
 )
 
 // DefaultKeys are the window's key bindings before any change: the design
@@ -242,7 +275,7 @@ var DefaultKeys = map[string]string{
 func DefaultPrefs() Prefs {
 	return Prefs{Theme: "system", Palette: "kyro", Motion: "full", FontSize: 14, Density: "comfortable", Thinking: "collapsed",
 		Notify: "background", CloseWhileWorking: "ask", IdleSessionMinutes: 30, Sidebar: true, RightPanel: true, RightTab: "work", Updates: "notify",
-		SidebarWidth: 264, RightWidth: 340, Keys: map[string]string{}}
+		SidebarWidth: 264, RightWidth: 340, Keys: map[string]string{}, OnStart: "reopen", Pictures: true, PictureSize: "medium", TaskbarProgress: true}
 }
 
 // Normalise puts every pref in its range: an unknown value takes its
@@ -266,6 +299,8 @@ func (p *Prefs) Normalise() {
 	one(&p.CloseWhileWorking, CloseWhileWorkings, d.CloseWhileWorking)
 	one(&p.RightTab, RightTabs, d.RightTab)
 	one(&p.Updates, UpdateModes, d.Updates)
+	one(&p.OnStart, OnStarts, d.OnStart)
+	one(&p.PictureSize, PictureSizes, d.PictureSize)
 	p.FontSize = clamp(p.FontSize, 12, 20, d.FontSize)
 	p.SidebarWidth = clamp(p.SidebarWidth, 200, 480, d.SidebarWidth)
 	p.RightWidth = clamp(p.RightWidth, 260, 640, d.RightWidth)
@@ -301,6 +336,21 @@ func (q PrefsPatch) Apply(p *Prefs) {
 	set(&p.RightTab, q.RightTab)
 	set(&p.Editor, q.Editor)
 	set(&p.Updates, q.Updates)
+	set(&p.OnStart, q.OnStart)
+	set(&p.Browser, q.Browser)
+	set(&p.PictureSize, q.PictureSize)
+	if q.Pictures != nil {
+		p.Pictures = *q.Pictures
+	}
+	if q.TaskbarProgress != nil {
+		p.TaskbarProgress = *q.TaskbarProgress
+	}
+	if q.RemoteNewSessions != nil {
+		p.RemoteNewSessions = *q.RemoteNewSessions
+	}
+	if q.DeviceName != nil {
+		p.DeviceName = strings.TrimSpace(*q.DeviceName)
+	}
 	if q.FontSize != nil {
 		p.FontSize = *q.FontSize
 	}

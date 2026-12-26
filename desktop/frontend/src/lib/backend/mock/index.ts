@@ -135,6 +135,7 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
       return { current: "0.1.0-mock", latest: "0.1.1", available: true, state: "idle", notes: "- Faster start" };
     },
     async installUpdate() {},
+    async installVersion() {},
     async importOffer() {
       return {
         available: !prefs.importDeclined, declined: !!prefs.importDeclined, from: "C:\\Users\\you\\.kyro",

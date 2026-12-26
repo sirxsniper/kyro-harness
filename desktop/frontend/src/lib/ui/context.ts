@@ -52,6 +52,13 @@ function trim(v: number): string {
   return (Math.round(v * 10) / 10).toString();
 }
 
+/** A context window's size as the engine names it (provider.ContextSize),
+ * windowSize's figure, or nothing when the window is not known (a line that
+ * leaves the part out rather than saying "…"). */
+export function contextSize(n: number | undefined): string {
+  return n !== undefined && n !== null && isFinite(n) && n > 0 ? windowSize(Math.round(n)) : "";
+}
+
 /** What the context control says: used, window, left until compaction. */
 export function contextFigures(used = 0, max = 0, compactAt = 0) {
   const limit = compactAt > 0 ? compactAt : max;

@@ -8,7 +8,7 @@ import { Sessions } from "../../lib/session/store.svelte";
 import { mockEngine } from "./dev/mockEngine";
 import { mul, qr, rsDivisor, rsRemainder } from "./dialogs/qr";
 import { EngineLink, findOption, settingsPrompts } from "./engine.svelte";
-import { readSignIn, splitTitle, tidy } from "./prompts/text";
+import { readMcpSignIn, readSignIn, splitTitle, tidy } from "./prompts/text";
 import { clashes, comboOf, showKeys } from "./sections/keys";
 import { stepOf } from "./firstrun/steps";
 
@@ -87,6 +87,20 @@ describe("prompt texts", () => {
     expect(stepOf(p(box))).toBe("signin");
     expect(stepOf(p("Choose a model to start."))).toBe("model");
     expect(stepOf(p("How much should Kyro ask you? (Shift+Tab changes it any time)"))).toBe("mode");
+    // After the code is confirmed the server is named on the same step, never back on Connect.
+    expect(stepOf({ id: "p2", kind: "field" as const, fields: { label: "Signed in as Test User (member), 1 model. Name this server" } as never })).toBe("signin");
+  });
+
+  it("reads an MCP server's sign-in box, its address joined back", () => {
+    const mcp =
+      "Sign in to the MCP server kd-web\n\nThe page is on 127.0.0.1:7441\n\nhttp://127.0.0.1:7441/authorize?c\nlient_id=kd&state=1CF7\n\nOpen the address in a browser and sign in. When that browser is on another\ncomputer its last page does not load: paste that page's address here.\n\n⠙ Waiting for you to sign in";
+    const b = readMcpSignIn(mcp);
+    expect(b.server).toBe("kd-web");
+    expect(b.host).toBe("127.0.0.1:7441");
+    expect(b.url).toBe("http://127.0.0.1:7441/authorize?client_id=kd&state=1CF7");
+    expect(b.how).toMatch(/^Open the address in a browser and sign in\. When that browser is on another computer/);
+    expect(b.note).toBe("");
+    expect(readMcpSignIn(mcp.replace("⠙ Waiting", "Copied the address.\n\n⠙ Waiting")).note).toBe("Copied the address.");
   });
 });
 
