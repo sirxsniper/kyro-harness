@@ -59,7 +59,8 @@
   const typed = $derived(q.trim());
   const word = $derived(typed.replace(/^\//, ""));
   const slash = $derived(parseSlash(typed.startsWith("/") ? typed : "/" + typed));
-  const withArgs = $derived(!!slash && /\s/.test(word));
+  // "/diff " (Tab completed it): its arguments show before one is typed
+  const withArgs = $derived(!!slash && /\s/.test(q.trimStart().replace(/^\//, "")));
 
   // project files, for what is typed (not a command with arguments)
   let n = 0;

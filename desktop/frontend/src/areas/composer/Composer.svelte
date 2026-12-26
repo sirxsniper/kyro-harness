@@ -461,12 +461,20 @@
     }
   }
 
+  // a mode sent and not shown yet: Shift Tab pressed again goes on from it
+  // (twice quickly is Bypass from Ask, not Auto twice)
+  let modeAsked: Mode | undefined;
   async function cycleMode() {
     const ctl = control("mode");
     const order = (ctl?.options?.map((o) => o.value) ?? ["ask", "auto", "bypass"]) as Mode[];
-    const next = order[(order.indexOf(mode) + 1) % order.length];
-    const ack = await session.send({ type: "set_control", name: "mode", value: next });
-    if (ack.status === "refused") note(ack.message || "The mode did not change.");
+    const next = order[(order.indexOf(modeAsked ?? mode) + 1) % order.length];
+    modeAsked = next;
+    try {
+      const ack = await session.send({ type: "set_control", name: "mode", value: next });
+      if (ack.status === "refused") note(ack.message || "The mode did not change.");
+    } finally {
+      if (modeAsked === next) modeAsked = undefined;
+    }
   }
 
   // ---- history (↑ ↓ on the first and last line, Ctrl R)
