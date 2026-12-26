@@ -202,7 +202,7 @@ func (m *model) deskBench() map[string]any {
 	// What it has done: its latest steps, as the terminal's bench view lists them.
 	steps := []any{}
 	for _, st := range m.bn.live.Last(deskBenchSteps) {
-		row := map[string]any{"tool": st.Tool, "summary": st.Summary}
+		row := map[string]any{"tool": label(st.Tool), "summary": st.Summary}
 		if st.IsError {
 			row["error"] = true
 		}

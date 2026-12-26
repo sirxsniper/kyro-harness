@@ -61,7 +61,7 @@
 
   <section>
     <h3 class="kdp-caps">Its folder</h3>
-    {#if bench.folder}<p class="folder kdp-mono">{bench.folder}</p>{:else}<p class="dim">not made yet</p>{/if}
+    {#if bench.folder}<p class="folder kdp-mono">{#each bench.folder.split(/(?<=[\\/])/) as part, i (i)}{part}<wbr />{/each}</p>{:else}<p class="dim">not made yet</p>{/if}
   </section>
 
   <section>
@@ -168,7 +168,8 @@
     margin: 0;
     font-size: 12.5px;
     color: var(--p-text-2);
-    overflow-wrap: anywhere;
+    /* breaks after a separator (<wbr>), never inside a name */
+    overflow-wrap: normal;
   }
   .dim {
     margin: 0;
