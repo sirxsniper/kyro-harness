@@ -82,7 +82,7 @@
               {#if a.activity}<div class="sub dim">{a.activity}</div>{/if}
             {:else}
               <div class="sub dim">
-                {#if waiting}<span class="warn">waiting for your permission</span>{:else}main · working on it{/if}
+                {#if waiting || session.prompt}<span class="warn">waiting for your {session.prompt?.kind === "permission" ? "permission" : "answer"}</span>{:else}main · working on it{/if}
               </div>
             {/each}
           {/if}

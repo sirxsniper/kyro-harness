@@ -355,3 +355,59 @@ test("/goal: criteria sent back and agreed, Kyro carries the goal on until it is
   await app.waitForText("Goal cleared");
   await expect.poll(async () => (await app.transcript(id)).state.desktop?.goal?.status ?? "none").not.toBe("paused");
 });
+
+const flowPlan = "# Flow\n\n## Goal\nA dark mode toggle.\n\n## Checks\n- `git --version`: git runs\n";
+const workflows: Script = {
+  models: [model],
+  turns: [
+    { name: "plan", match: { user: "(?i)^\\[/plan\\] Plan this work: flow" }, reply: [{ tool: "write_file", args: { file_path: ".kyro/plans/flow.md", content: flowPlan } }] },
+    { name: "approve", match: { tool: "write_file", tool_result: "plans/flow[.]md" }, reply: [{ tool: "approve_plan", args: { plan_file: ".kyro/plans/flow.md", then: "workflow" } }] },
+    { name: "start", match: { tool: "approve_plan", tool_result: "build it with a workflow" }, reply: [{ tool: "workflow", args: { action: "start", plan_file: ".kyro/plans/flow.md" } }] },
+    { name: "checks", match: { tool: "workflow", tool_result: "Workflow started" }, reply: [{ text: "One check needs a change." }, { tool: "workflow", args: { action: "checks", checks: ["git --version", "git status --short"], reason: "the plan's check needs the tree's state too" } }] },
+    { name: "stop", times: 1, match: { tool: "workflow", tool_result: "(?i)checks|kept" }, reply: [{ tool: "workflow", args: { action: "stop", reason: "the plan missed the mobile layout" } }] },
+    { name: "after-tool", match: { after: "tool" }, reply: [{ text: "Told: {{tool_result}}" }] },
+  ],
+  default: { reply: [{ text: "Fake reply to: {{user}}" }] },
+};
+
+test("a running workflow asks: a change of its checks (Now and Proposed), and stopping it", async ({ launch }) => {
+  const app = await launch({ prefs: { theme: "dark" }, script: workflows, git: true, settings: { mode: "auto" } });
+  const page = app.page;
+  const id = (await app.sessions())[0].id;
+  await app.command(id, { type: "set_control", name: "mode", value: "auto" });
+
+  const n = await slash(app, id, "/plan flow: a dark mode toggle");
+  let c = await asks(page, "KYRO ASKS · PLAN", "Approve this plan");
+  await expect(c.getByRole("radio").nth(0)).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Enter");
+
+  // The workflow started; it asks to change its checks, with both lists above.
+  c = await asks(page, "KYRO ASKS · CHECKS", "Change the workflow's checks? Reason given: the plan's check needs the tree's state too");
+  expect(await told(app, "workflow")).toContain("Workflow started at build from the approved plan .kyro/plans/flow.md");
+  const log = page.getByRole("log", { name: "Conversation" });
+  await expect(log.getByText("git status --short", { exact: true }).last()).toBeVisible();
+  await expect(c.getByRole("radio").nth(0)).toContainText("Change them");
+  await expect(c.getByRole("radio").nth(1)).toContainText("Keep them");
+  await expect(c).toContainText("Esc keeps them");
+  expect(await moving(page)).toEqual([]);
+  // the panel's WORKFLOW: its Build phase waits for the answer (not a permission)
+  await expect(page.getByRole("complementary")).toContainText("waiting for your answer");
+  await shot(app, "workflow-01-checks-card");
+  await page.keyboard.press("1");
+
+  // Then it asks to stop: Keep going, with why, first.
+  c = await asks(page, "KYRO ASKS · WORKFLOW", /Stop the workflow in the Build phase\? Reason given: the plan missed the mobile layout/);
+  await expect(c.getByRole("radio").nth(0)).toContainText("Stop it");
+  await expect(c.getByRole("radio").nth(1)).toContainText("Keep going");
+  await shot(app, "workflow-02-stop-card");
+  await page.keyboard.press("2");
+  const why = c.getByPlaceholder("say why");
+  await expect(why).toBeFocused();
+  await why.fill("Finish the build first.");
+  await why.press("Enter");
+  await done(app, id, n);
+  expect(await told(app, "workflow")).toContain("Finish the build first.");
+  // the workflow still runs, with the changed checks
+  const wf = (await app.transcript(id)).items.findLast((i) => i.kind === "workflow");
+  expect(wf?.fields.state).toBe("running");
+});
