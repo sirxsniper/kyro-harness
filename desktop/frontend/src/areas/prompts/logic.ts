@@ -463,14 +463,28 @@ export function firstChoice(f: QuestionFields): number {
 
 // ---------------------------------------------------------------- pickers
 
-export type PickerKind = "trust" | "fork" | "signin" | "picker";
+export type PickerKind = "trust" | "fork" | "signin" | "replace-goal" | "picker";
 
 export function pickerKind(f: PickerFields): PickerKind {
   const t = (f.title ?? "").trimStart();
   if (t.startsWith("Do you trust the files in this folder?")) return "trust";
   if (t.startsWith("Fork a new session from where?")) return "fork";
   if (t.startsWith("Sign in to your Kyro console") || t.startsWith("Sign in to the MCP server ")) return "signin";
+  if (t.startsWith(replaceGoalLead) && t.endsWith(replaceGoalAsk)) return "replace-goal";
   return "picker";
+}
+
+// The engine's question when /goal comes with a goal still set (goal.go
+// newGoal): "A goal is set already: <goal>. Replace it with this one?"
+const replaceGoalLead = "A goal is set already: ";
+const replaceGoalAsk = " Replace it with this one?";
+
+/** The goal set now and the two answers of that question. */
+export function replaceGoalParts(f: PickerFields): { goal: string; replace?: string; keep?: string } {
+  const t = (f.title ?? "").trim();
+  const goal = t.slice(replaceGoalLead.length, t.length - replaceGoalAsk.length).trim().replace(/\.$/, "");
+  const id = (label: string) => f.options?.find((o) => o.label === label)?.id;
+  return { goal, replace: id("Replace it"), keep: id("Keep the current goal") };
 }
 
 /** A sign-in wait's parts (signin.go waitSignIn, mcpsignin.go mcpWaitSignIn):

@@ -16,6 +16,7 @@
   import TrustDialog from "./dialogs/TrustDialog.svelte";
   import ForkDialog from "./dialogs/ForkDialog.svelte";
   import SignInDialog from "./dialogs/SignInDialog.svelte";
+  import ReplaceGoalDialog from "./dialogs/ReplaceGoalDialog.svelte";
   import { claimed, giveBack, typedKey, typing, watchTyping, type Answer, type Gate } from "./held.svelte";
   import { nextMode, pickerKind, settleMs, tail, typingHoldMs } from "./logic";
   import { shell } from "./app";
@@ -205,6 +206,8 @@
           <ForkDialog item={open as Item<"picker">} {pending} {error} {gate} {answer} />
         {:else if kind === "signin"}
           <SignInDialog item={open as Item<"picker">} {pending} {error} {gate} {answer} />
+        {:else if kind === "replace-goal"}
+          <ReplaceGoalDialog item={open as Item<"picker">} {pending} {error} {gate} {answer} />
         {:else}
           <PickerCard bind:this={card} item={open as Item<"picker">} {pending} {error} {gate} {answer} {held} />
         {/if}

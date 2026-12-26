@@ -20,6 +20,7 @@ import {
   signInParts,
   planSections,
   questionParts,
+  replaceGoalParts,
   resolvedWords,
   titleWords,
   trustOptions,
@@ -176,6 +177,18 @@ describe("pickers", () => {
     expect(pickerKind(trust)).toBe("trust");
     expect(pickerKind({ title: "Fork a new session from where? (from before a message, it comes back to change)", options: [] })).toBe("fork");
     expect(pickerKind({ title: "Settings", options: [] })).toBe("picker");
+  });
+
+  it("knows /goal's question when a goal is set already, and its answers", () => {
+    const f: PickerFields = {
+      title: "A goal is set already: Dark mode for the settings page with tests passing. Replace it with this one?",
+      options: [
+        { id: "i0", label: "Replace it", description: "the current goal and its workflow stop; the files stay as they are" },
+        { id: "i1", label: "Keep the current goal" },
+      ],
+    };
+    expect(pickerKind(f)).toBe("replace-goal");
+    expect(replaceGoalParts(f)).toEqual({ goal: "Dark mode for the settings page with tests passing", replace: "i0", keep: "i1" });
   });
 
   it("reads the trust question's parts in the window's words", () => {
