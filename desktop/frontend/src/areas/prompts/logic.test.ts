@@ -1,0 +1,243 @@
+import { describe, expect, it } from "vitest";
+import type { Item, PermissionFields, PickerFields, QuestionFields } from "../../lib/contract";
+import {
+  checksDoc,
+  codeSpans,
+  cutRows,
+  firstChoice,
+  forkRow,
+  goalDoc,
+  inline,
+  isGuard,
+  litPieces,
+  markFirstChange,
+  mdBlocks,
+  nextMode,
+  noticeLook,
+  parseNumbered,
+  permissionHead,
+  pickerKind,
+  planSections,
+  questionParts,
+  resolvedWords,
+  titleWords,
+  trustOptions,
+  trustParts,
+  undoLine,
+  whyRows,
+  wordChanges,
+} from "./logic";
+
+const opts3 = [
+  { id: "once", label: "Yes, change it" },
+  { id: "always", label: "Yes, and don't ask again for `edits` in this project" },
+  { id: "no", label: "No, and tell Kyro what to do instead", with_text: true },
+];
+
+function perm(f: Partial<PermissionFields>): PermissionFields {
+  return { title: "", tool: "edit", summary: "", category: "edit", options: opts3, ...f };
+}
+
+describe("permission", () => {
+  it("knows an every-time guard by its kind or its two answers", () => {
+    expect(isGuard(perm({}))).toBe(false);
+    expect(isGuard(perm({ category: "stop-other", options: [opts3[0], opts3[2]] }))).toBe(true);
+    expect(isGuard(perm({ category: "edit", options: [opts3[0], opts3[2]] }))).toBe(true);
+  });
+
+  it("words the title as the terminal's box does", () => {
+    expect(permissionHead(perm({ preview: { path: "a.css", added: 42, removed: 6, new_file: false, diff_format: "numbered" } }))).toEqual({
+      text: "Kyro wants to change",
+      path: "a.css",
+      added: 42,
+      removed: 6,
+    });
+    expect(permissionHead(perm({ tool: "write_file", preview: { path: "t.css", added: 40, removed: 0, new_file: true, diff_format: "numbered" } })).text).toBe("Kyro wants to create");
+    expect(permissionHead(perm({ tool: "write_file", preview: { path: "t.css", added: 4, removed: 2, new_file: false, diff_format: "numbered" } })).text).toBe("Kyro wants to replace");
+    expect(permissionHead(perm({ tool: "run_shell_command", category: "shell" })).text).toBe("Kyro wants to run this command");
+    expect(permissionHead(perm({ tool: "try_checks", input: { where: "copy", checks: ["npm test"] } })).text).toBe("Kyro wants to run these checks in a fresh copy of the project");
+    expect(permissionHead(perm({ tool: "web_fetch" })).text).toBe("Kyro wants to go on the web");
+    expect(permissionHead(perm({ tool: "browser", input: { action: "open" } })).text).toBe("Kyro wants to open this page in its browser");
+    expect(permissionHead(perm({ tool: "github__create_issue" })).text).toBe("Kyro wants to use github · create_issue");
+    expect(permissionHead(perm({ tool: "something_new", title: "Allow Something?" })).text).toBe("Kyro wants to use Something");
+  });
+
+  it("puts a guard's own question under its kind's reason", () => {
+    const w = whyRows(perm({ category: "stop-other", reason: "It would stop: node.exe (pid 4120)", options: [opts3[0], opts3[2]] }));
+    expect(w.reason).toBe("stops a program Kyro did not start: asked every time");
+    expect(w.question).toBe("It would stop: node.exe (pid 4120)");
+    const a = whyRows(perm({ reason: "edits files", input: { file_path: "web/a.css" } }));
+    expect(a).toEqual({ reason: "edits files", detail: "web/a.css", question: "" });
+    // The whole command is not repeated as the detail.
+    expect(whyRows(perm({ tool: "run_shell_command", reason: "runs a command", detail: "npm  test", input: { command: "npm test" } })).detail).toBe("");
+  });
+
+  it("says what Undo can bring back", () => {
+    expect(undoLine("edit")).toContain("restored with Undo");
+    expect(undoLine("leave")).toBe("what is sent off this machine cannot be undone from here");
+    expect(undoLine("shell")).toBe("");
+  });
+
+  it("draws the rule in don't ask again as code", () => {
+    expect(codeSpans("for `git push` in this project")).toEqual([
+      { text: "for ", code: false },
+      { text: "git push", code: true },
+      { text: " in this project", code: false },
+    ]);
+    expect(codeSpans("odd ` tick")).toEqual([{ text: "odd ` tick", code: false }]);
+  });
+
+  it("steps the mode as Shift Tab", () => {
+    expect(nextMode("ask")).toBe("auto");
+    expect(nextMode("auto")).toBe("bypass");
+    expect(nextMode("bypass")).toBe("ask");
+  });
+});
+
+describe("diffs", () => {
+  const diff = [" 13 .panel {", "-14   background: #fff; color: #1f2328;", "+14   background: var(--surface); color: var(--text);", " 15 }", " … ", " 40 end"].join("\n");
+
+  it("reads the numbered form, gaps with their size", () => {
+    const rows = parseNumbered(diff);
+    expect(rows.map((r) => r.kind)).toEqual(["same", "remove", "add", "same", "gap", "same"]);
+    expect(rows[1].n).toBe(14);
+    expect(rows[4].hidden).toBe(24);
+    expect(markFirstChange(rows)).toBe(1);
+  });
+
+  it("lights the changed words of a removed line and the added one after it", () => {
+    const [a, b] = wordChanges("background: #fff; color: #1f2328;", "background: var(--surface); color: var(--text);");
+    const lit = (t: string, r: [number, number][]) => litPieces(t, r).filter((p) => p.lit).map((p) => p.text);
+    expect(lit("background: #fff; color: #1f2328;", a)).toEqual(["#fff", "#1f2328"]);
+    expect(lit("background: var(--surface); color: var(--text);", b)).toEqual(["var(--surface)", "var(--text)"]);
+    expect(wordChanges("abc", "xyz")).toEqual([[], []]);
+  });
+
+  it("cuts a long preview round the marked row", () => {
+    const long = Array.from({ length: 40 }, (_, i) => (i === 20 ? `-${i + 1} old` : ` ${i + 1} line`)).join("\n");
+    const rows = parseNumbered(long);
+    const cut = cutRows(rows, 20);
+    expect(cut.length).toBeLessThanOrEqual(13);
+    expect(cut.some((r) => r.kind === "remove")).toBe(true);
+    expect(cut[0].n).toBe(1);
+    expect(cut[cut.length - 1].n).toBe(40);
+    const hidden = cut.filter((r) => r.kind === "gap").reduce((n, r) => n + (r.hidden ?? 0), 0);
+    expect(hidden + cut.filter((r) => r.kind !== "gap").length).toBe(40);
+    expect(cutRows(rows.slice(0, 10), 2)).toHaveLength(10);
+  });
+});
+
+describe("questions", () => {
+  const plan: QuestionFields = {
+    header: "Plan",
+    text: "Approve this plan (.kyro/plans/dark.md)?\nA fresh reviewer read this plan: 2 points fixed.",
+    allow_text: true,
+    text_max: 4000,
+    text_label: "Change it",
+    placeholder: "say what to change",
+    options: [
+      { id: "o0", label: "Build it with a workflow" },
+      { id: "o1", label: "Build it now" },
+      { id: "o2", label: "Keep it for later", recommended: true },
+    ],
+  };
+
+  it("splits a plan's question, its note and its file", () => {
+    const p = questionParts(plan);
+    expect(p.caption).toBe("KYRO ASKS · PLAN");
+    expect(p.question).toBe("Approve this plan (.kyro/plans/dark.md)?");
+    expect(p.note).toBe("A fresh reviewer read this plan: 2 points fixed.");
+    expect(p.path).toBe(".kyro/plans/dark.md");
+    expect(p.esc).toBe("Esc sends it back unanswered");
+    expect(firstChoice(plan)).toBe(2);
+  });
+
+  it("says Esc in each header's words", () => {
+    const q = (header: string) => questionParts({ ...plan, header, text: "?" }).esc;
+    expect(q("Goal")).toBe("Esc leaves them unagreed");
+    expect(q("Checks")).toBe("Esc keeps them");
+    expect(q("Storage")).toBe("Esc skip");
+  });
+});
+
+describe("pickers", () => {
+  const trust: PickerFields = {
+    title:
+      "Do you trust the files in this folder?\nC:\\Users\\you\n\nKyro will read files.\nFiles in this folder (KYRO.md) can change what Kyro does.\n\n! This is your home folder. Kyro could work on everything in it. Better to start Kyro inside a project folder.",
+    required: true,
+    options: [
+      { id: "i0", label: "Yes, trust this folder" },
+      { id: "i1", label: "No, exit" },
+    ],
+  };
+
+  it("knows the trust and fork questions", () => {
+    expect(pickerKind(trust)).toBe("trust");
+    expect(pickerKind({ title: "Fork a new session from where? (from before a message, it comes back to change)", options: [] })).toBe("fork");
+    expect(pickerKind({ title: "Settings", options: [] })).toBe("picker");
+  });
+
+  it("reads the trust question's parts in the window's words", () => {
+    const p = trustParts(trust.title);
+    expect(p.folder).toBe("C:\\Users\\you");
+    expect(p.paragraphs).toHaveLength(2);
+    expect(p.warning).toBe("This is your home folder. Kyro could work on everything in it. Better to open a project folder.");
+    expect(trustOptions(trust)).toEqual({ yes: "i0", no: "i1" });
+  });
+
+  it("words the fork rows as the dialog does", () => {
+    expect(forkRow("All of it", "a copy of the whole conversation").sub).toBe("The whole conversation, up to now.");
+    expect(forkRow("Before Add a toggle", "12:04")).toEqual({ title: "Before “Add a toggle”", sub: "Sent at 12:04 · the message comes back into the new session’s box." });
+  });
+});
+
+describe("documents", () => {
+  it("reads a plan's sections", () => {
+    const p = planSections("# Dark mode\n\n## Goal\nA toggle.\n\n## Risks\n- old CSS\n");
+    expect(p?.title).toBe("Dark mode");
+    expect(p?.sections.map((s) => s.name)).toEqual(["Goal", "Risks"]);
+    expect(planSections("just words")).toBeUndefined();
+  });
+
+  it("reads a goal's criteria and a change of checks", () => {
+    const g = goalDoc("Goal: Dark mode\n\n1. `npm test`: the tests pass\n2. `npm run lint`: no errors\n");
+    expect(g?.goal).toBe("Dark mode");
+    expect(g?.criteria).toEqual([
+      { check: "npm test", proves: "the tests pass" },
+      { check: "npm run lint", proves: "no errors" },
+    ]);
+    expect(checksDoc("## Now\n- `a`\n\n## Proposed\n- `a`\n- `b`\n")).toEqual({ now: ["a"], proposed: ["a", "b"] });
+  });
+
+  it("makes Markdown blocks without any HTML", () => {
+    const b = mdBlocks("# T\n\nSome **bold** and `code`.\n\n- one\n- two\n\n```\nx\n```\n<script>alert(1)</script>");
+    expect(b.map((x) => x.t)).toEqual(["h", "p", "ul", "code", "p"]);
+    expect(inline("a [link](https://x.y) b")[1]).toEqual({ t: "link", text: "link", href: "https://x.y" });
+    const last = b[b.length - 1];
+    expect(last.t === "p" && last.text[0].text).toBe("<script>alert(1)</script>");
+  });
+});
+
+describe("lines", () => {
+  it("says how a prompt was answered", () => {
+    const q = { id: "p1", kind: "question", fields: { header: "Goal", options: [{ id: "o0", label: "Yes, these are right" }], resolved: { by: "remote", option_id: "o0" } } } as unknown as Item;
+    expect(resolvedWords(q)).toEqual({ mark: "yes", text: "You agreed: Yes, these are right" });
+    const p = { id: "p2", kind: "permission", fields: { resolved: { by: "remote", option_id: "no", text: "use 3001" } } } as unknown as Item;
+    expect(resolvedWords(p)).toEqual({ mark: "no", text: "Declined: use 3001" });
+    const k = { id: "p3", kind: "field", fields: { label: "API key", mask: true, resolved: { by: "remote", text: "secret" } } } as unknown as Item;
+    expect(resolvedWords(k)?.text).toBe("API key: saved");
+  });
+
+  it("gives the title's state word", () => {
+    expect(titleWords({ state: "working", phase: "Review" })).toEqual({ word: "Working", tone: "work", phase: "Review" });
+    expect(titleWords({ state: "needs_you" }).word).toBe("Needs you");
+    expect(titleWords(undefined, "waiting").word).toBe("Needs you");
+    expect(titleWords({ state: "idle" }).word).toBe("");
+  });
+
+  it("gives a notice its look", () => {
+    expect(noticeLook("warn")).toEqual({ quiet: false, icon: "warn", tone: "warn" });
+    expect(noticeLook("info", "bypass").quiet).toBe(true);
+    expect(noticeLook("info", "goal").tone).toBe("goal");
+  });
+});

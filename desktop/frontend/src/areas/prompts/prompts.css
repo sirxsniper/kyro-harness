@@ -1,0 +1,479 @@
+/* The prompts area's shared recipes (design spec 4, 6h, 8g, 8h): the docked
+   card's frame, its choice rows, buttons, chips and the modal's frame. Every
+   colour is a token of styles/tokens.css; the class names start with kdp-
+   so they never meet another area's. */
+
+/* ---- buttons */
+.kdp-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-btn);
+  border: 1px solid var(--line);
+  background: var(--surface-3);
+  color: var(--text);
+  font: 500 13px/1 var(--font);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex: none;
+}
+.kdp-btn:hover:not(:disabled) {
+  background: var(--surface-3-hover);
+}
+.kdp-btn.primary {
+  padding: 0 14px;
+  border: 0;
+  background: var(--cyan);
+  color: var(--on-cyan);
+  font-weight: 600;
+}
+.kdp-btn.primary:hover:not(:disabled) {
+  background: var(--cyan-hover);
+}
+.kdp-btn.ghost {
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+}
+.kdp-btn.ghost:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.kdp-btn.danger {
+  border: 1px solid var(--bad-line);
+  background: transparent;
+  color: var(--bad);
+}
+.kdp-btn.danger:hover:not(:disabled) {
+  background: var(--diff-remove);
+}
+.kdp-btn.danger-solid {
+  border: 0;
+  background: var(--bad);
+  color: var(--on-fill);
+  font-weight: 600;
+}
+.kdp-btn.danger-solid:hover:not(:disabled) {
+  background: var(--bad);
+  filter: brightness(1.08);
+}
+.kdp-btn.small {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.kdp-btn:disabled {
+  opacity: 0.45;
+}
+.kdp-btn.icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+}
+.kdp-btn.icon:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+/* ---- chips */
+.kdp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--r-status);
+  font: 600 11px/20px var(--font);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex: none;
+}
+.kdp-chip.info {
+  background: var(--info-bg);
+  color: var(--light);
+}
+.kdp-chip.warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.kdp-chip.ok {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+.kdp-chip.caps {
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.kdp-chip.danger {
+  background: var(--danger-fill);
+  border: 1px solid var(--danger-line);
+  color: var(--danger-text);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 18px;
+}
+.kdp-role {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--r-chip);
+  background: var(--ultra-bg);
+  color: var(--purple);
+  font: 500 12px/20px var(--font);
+  white-space: nowrap;
+}
+.kdp-code {
+  font: 400 12.5px var(--mono);
+  padding: 1px 5px;
+  border-radius: var(--r-chip);
+  background: var(--code-bg);
+  color: var(--cyan-text);
+  overflow-wrap: anywhere;
+}
+
+/* ---- the docked card (6h, 8g): where the message box was */
+.kdp-card {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  border-radius: var(--r-composer);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-composer);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 70vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: none;
+  color: var(--text);
+  font: 400 13px/20px var(--font);
+}
+.kdp-card.warn {
+  border-color: var(--warn);
+}
+.kdp-card.asks {
+  border-color: var(--cyan);
+}
+.kdp-card[aria-busy="true"] {
+  cursor: progress;
+}
+.kdp-card h2 {
+  margin: 0;
+  font: 600 15px/22px var(--font);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.kdp-caption {
+  font: 700 11px/16px var(--font);
+  letter-spacing: 0.06em;
+  color: var(--cyan-text);
+}
+.kdp-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font: 400 12px/18px var(--font);
+  color: var(--text-3);
+}
+.kdp-error {
+  font: 400 12.5px/18px var(--font);
+  color: var(--bad);
+}
+
+/* ---- choice rows: a radio group of full-width rows */
+.kdp-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kdp-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font: 500 13.5px/20px var(--font);
+  text-align: left;
+  width: 100%;
+}
+.kdp-choice:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+.kdp-choice[aria-checked="true"] {
+  border-color: var(--cyan);
+  background: var(--selection);
+  font-weight: 600;
+}
+.kdp-choice.tall {
+  min-height: 52px;
+  padding: 5px 12px;
+  gap: 12px;
+}
+.kdp-choice:disabled {
+  opacity: 0.45;
+}
+.kdp-choice .kdp-check {
+  margin-left: auto;
+  color: var(--cyan);
+}
+.kdp-choice-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.kdp-choice-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font: 600 14px/20px var(--font);
+  color: var(--text);
+}
+.kdp-choice-desc {
+  font: 400 12.5px/18px var(--font);
+  color: var(--text-2);
+}
+/* A choice that opened its text field: the row and the field in one frame. */
+.kdp-choice-open {
+  border-radius: 9px;
+  border: 1px solid var(--cyan);
+  background: var(--selection);
+  display: flex;
+  flex-direction: column;
+}
+.kdp-choice-open > .kdp-choice {
+  border: 0;
+  background: transparent;
+}
+.kdp-say {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 12px 12px 41px;
+}
+.kdp-say label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--r-btn);
+  border: 1px solid var(--cyan);
+  background: var(--bg);
+}
+.kdp-say .mark {
+  color: var(--accent);
+  font-weight: 600;
+}
+.kdp-say input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: 400 13.5px/20px var(--font);
+  outline: none;
+}
+.kdp-say .hint {
+  font: 400 12px/18px var(--font);
+  color: var(--text-3);
+}
+
+/* ---- the held row: typing kept in the message while a card waits */
+.kdp-held {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+  font: 400 12.5px/18px var(--font);
+  color: var(--text-3);
+}
+.kdp-held .mark {
+  color: var(--accent);
+  font-weight: 600;
+}
+.kdp-held .typed {
+  color: var(--text-2);
+  white-space: pre;
+}
+
+/* ---- modal dialogs (8h): the native <dialog> in the top layer */
+dialog.kdp-modal {
+  width: calc(100% - 32px);
+  max-width: 520px;
+  max-height: calc(100vh - 64px);
+  margin: 120px auto auto;
+  padding: 24px;
+  border-radius: var(--r-dialog);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: var(--shadow-dialog);
+  font: 400 14px/22px var(--font);
+  overflow: auto;
+}
+dialog.kdp-modal[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+dialog.kdp-modal::backdrop {
+  background: var(--scrim);
+}
+dialog.kdp-modal:focus-visible {
+  outline: none;
+}
+dialog.kdp-modal h2 {
+  margin: 0;
+  font: 600 17px/22px var(--font);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+dialog.kdp-modal p {
+  margin: 0;
+  color: var(--text-2);
+}
+.kdp-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+.kdp-buttons .left {
+  margin-right: auto;
+}
+:root[data-motion="reduced"] dialog.kdp-modal::backdrop,
+:root[data-motion="off"] dialog.kdp-modal::backdrop {
+  animation: none;
+}
+
+/* ---- radios drawn as the spec's circles (fork) */
+.kdp-radio {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+[aria-checked="true"] > .kdp-radio {
+  border-color: var(--cyan);
+}
+[aria-checked="true"] > .kdp-radio::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cyan);
+}
+
+/* ---- the segmented control and the switch */
+.kdp-seg {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.kdp-seg button {
+  height: 26px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font: 500 12.5px/1 var(--font);
+  white-space: nowrap;
+}
+.kdp-seg button[aria-checked="true"] {
+  background: var(--surface-3);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: var(--shadow-seg);
+}
+.kdp-seg button.bypass[aria-checked="true"] {
+  background: var(--bypass-grad);
+  color: var(--on-fill);
+}
+.kdp-switch {
+  width: 36px;
+  height: 20px;
+  flex: none;
+  border-radius: 10px;
+  border: 0;
+  padding: 0;
+  background: var(--track);
+  position: relative;
+}
+.kdp-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-3);
+  transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.kdp-switch[aria-checked="true"] {
+  background: var(--cyan);
+}
+.kdp-switch[aria-checked="true"]::after {
+  background: var(--on-cyan);
+  transform: translateX(16px);
+}
+
+/* ---- text inputs */
+.kdp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font: 500 12.5px/16px var(--font);
+  color: var(--text-2);
+}
+.kdp-field input,
+.kdp-field textarea {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--r-btn);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--text);
+  font: 400 13.5px/20px var(--font);
+}
+.kdp-field textarea {
+  padding: 8px 10px;
+  resize: vertical;
+  font-size: 14px;
+  line-height: 22px;
+}
+.kdp-field input.mono {
+  font-family: var(--mono);
+  font-size: 13px;
+}
