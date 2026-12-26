@@ -43,6 +43,9 @@ describe("keys", () => {
     expect(clashes("openFolder", "Ctrl+O", {})).toEqual([]);
     expect(clashes("palette", "Ctrl+Shift+K", {})).toEqual([]);
     expect(clashes("palette", "Ctrl+Shift+K", { newSession: "Ctrl+Shift+K" })).toEqual(["New session"]);
+    // the message box's other keys for a new line count too
+    expect(clashes("palette", "Ctrl+J", {})).toEqual(["New line"]);
+    expect(clashes("newline", "Ctrl+J", {})).toEqual([]);
   });
 });
 

@@ -76,13 +76,17 @@ export function keysOf(id: string, overrides: Record<string, string>): string {
   return overrides[id] || DefaultKeys[id] || "";
 }
 
-/** The actions besides id that keys are bound to. */
+/** The actions besides id that keys are bound to, their "also" keys too
+ * (Ctrl J is a new line in the message box, whatever else it is set to). */
 export function clashes(id: string, keys: string, overrides: Record<string, string>): string[] {
   const want = keys.toLowerCase();
   const out: string[] = [];
   for (const other of Object.keys(DefaultKeys)) {
     if (other === id || shared.has(id + "|" + other)) continue;
     if (keysOf(other, overrides).toLowerCase() === want) out.push(labels.get(other) ?? other);
+  }
+  for (const a of keyGroups.flatMap((g) => g.actions)) {
+    if (a.id !== id && a.also?.some((k) => k.toLowerCase() === want) && !out.includes(a.label)) out.push(a.label);
   }
   return out;
 }
