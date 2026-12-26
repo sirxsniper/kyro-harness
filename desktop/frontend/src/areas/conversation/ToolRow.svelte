@@ -42,7 +42,7 @@
 
   let userOpen = $state<boolean | undefined>(undefined);
   // Checks show their results as lines (✓ passed, ✗ failed with why) under the row.
-  const checks = $derived(look.icon === "checks" && !f.diff && f.result_format !== "markdown");
+  const checks = $derived(toolLook(f.name ?? "", f.family).icon === "checks" && !f.diff && f.result_format !== "markdown");
   const open = $derived(userOpen ?? (((f.status === "error" || f.status === "attention") && !!resultText) || (recent && !!f.diff && f.status === "done")));
 
   $effect(() => (f.status === "running" ? clock.use() : undefined));
