@@ -38,9 +38,11 @@ describe("keys", () => {
     expect(showKeys("Escape Escape")).toBe("Esc Esc");
   });
 
-  it("names the actions that keys clash with, not the pair that shares on purpose", () => {
+  it("names the actions that keys clash with", () => {
     expect(clashes("palette", "Ctrl+N", {})).toEqual(["New session"]);
-    expect(clashes("openFolder", "Ctrl+O", {})).toEqual([]);
+    // Open a folder is Ctrl Shift O (design spec 8j); Ctrl O is the tool output's alone
+    expect(clashes("openFolder", "Ctrl+Shift+O", {})).toEqual([]);
+    expect(clashes("openFolder", "Ctrl+O", {})).toEqual(["Tool output"]);
     expect(clashes("palette", "Ctrl+Shift+K", {})).toEqual([]);
     expect(clashes("palette", "Ctrl+Shift+K", { newSession: "Ctrl+Shift+K" })).toEqual(["New session"]);
     // the message box's other keys for a new line count too

@@ -15,7 +15,7 @@
 
   const items: MenuItem[] = [
     { label: "New window", kbd: "Ctrl+Shift+N", run: () => app.backend.window("new") },
-    { label: "Open a folder…", kbd: "Ctrl+O", run: () => app.openFolder() },
+    { label: "Open a folder…", kbd: app.keys("openFolder"), run: () => app.openFolder() },
     { label: "Sessions", kbd: "Ctrl+H", run: () => app.openView("sessions") },
     { label: "Settings", kbd: "Ctrl+,", run: () => app.openView("settings") },
     { label: "Keyboard shortcuts", kbd: "Ctrl+/", run: () => app.openView("help") },

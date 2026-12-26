@@ -163,7 +163,7 @@
     { label: "New session", icon: "plus", kbd: "Ctrl+N", run: () => app.newSession() },
     { label: "New session in a worktree…", icon: "worktree", run: () => app.backend.openSession({ folder: app.folder, worktree: "auto" }).then((i) => app.show(i.id)) },
     { label: "Run a task in the background…", icon: "agent", run: () => openBackgroundTask(app.folder) },
-    { label: "Open a folder…", icon: "folder", kbd: "Ctrl+O", run: () => app.openFolder() },
+    { label: "Open a folder…", icon: "folder", kbd: app.keys("openFolder"), run: () => app.openFolder() },
     { label: "New window", icon: "window", kbd: "Ctrl+Shift+N", run: () => app.backend.window("new") },
   ];
 

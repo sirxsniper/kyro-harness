@@ -192,9 +192,9 @@ var (
 
 // DefaultKeys are the window's key bindings before any change: the design
 // spec's table (Settings, Keys). Toggles and the actions shared with Kyro
-// Code keep the terminal's keys where the window has them (CONTRACT.md, Keys).
-// "Ctrl+O" is both: the tool output while a tool row has the focus, else
-// open a folder.
+// Code keep the terminal's keys where the window has them (CONTRACT.md, Keys):
+// Ctrl+O is the tool output (as in the terminal), Ctrl+Shift+O opens a
+// folder.
 var DefaultKeys = map[string]string{
 	"send":          "Enter",
 	"newline":       "Shift+Enter",
@@ -208,7 +208,7 @@ var DefaultKeys = map[string]string{
 	"commands":      "Ctrl+Shift+P",
 	"newSession":    "Ctrl+N",
 	"newWindow":     "Ctrl+Shift+N",
-	"openFolder":    "Ctrl+O",
+	"openFolder":    "Ctrl+Shift+O",
 	"toolOutput":    "Ctrl+O",
 	"settings":      "Ctrl+,",
 	"options":       "Ctrl+.",
