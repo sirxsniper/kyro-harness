@@ -16,6 +16,7 @@
     gate,
     answer,
     held,
+    command,
   }: {
     item: Item<"picker">;
     pending?: boolean;
@@ -23,6 +24,8 @@
     gate: Gate;
     answer: (a: Answer) => void;
     held?: Snippet;
+    /** Closes the picker and runs a command (the bench with the prompt typed in its card). */
+    command?: (name: string, args: string) => void;
   } = $props();
 
   const most = 200;
@@ -82,6 +85,22 @@
     if (!f.required && !pending) answer({ dismiss: true });
   }
 
+  // The bench (design spec 8h, "Bench: pick a test, or type your own
+  // prompt"): a field for your own prompt, and Cancel · Run the bench.
+  // Run the bench runs the prompt typed, else the test chosen.
+  const bench = $derived(/^Bench:/.test(title.title) && !!command);
+  let own = $state("");
+  function runBench() {
+    if (pending) return;
+    const p = own.trim();
+    if (p) {
+      command?.("bench", p);
+      return;
+    }
+    const o = all.find((r) => r.id === sel);
+    if (o) choose(o);
+  }
+
   export function onkey(e: KeyboardEvent): void {
     if (scrollBehind(e)) return;
     if (gate.holding() && !(e.target instanceof HTMLInputElement)) {
@@ -108,6 +127,10 @@
         return;
       case "Enter": {
         e.preventDefault();
+        if (bench && e.target instanceof HTMLInputElement && e.target.dataset.own !== undefined) {
+          runBench();
+          return;
+        }
         const o = shown.find((r) => r.id === sel);
         if (o) choose(o);
         return;
@@ -190,6 +213,14 @@
     {#if rows.length > most}<div class="empty">{rows.length - most} more: type to narrow the list.</div>{/if}
   </div>
 
+  {#if bench}
+    <label class="filter own">
+      <Icon name="text" size={14} />
+      <span class="sr-only">Your own prompt</span>
+      <input bind:value={own} data-own placeholder="Type your own prompt" autocomplete="off" spellcheck="false" disabled={pending} />
+    </label>
+  {/if}
+
   {#if error}<div class="kdp-error" role="alert">{error}</div>{/if}
 
   <div class="kdp-foot">
@@ -199,6 +230,11 @@
         {#each f.actions as a (a.id)}
           <button type="button" class="kdp-btn small" disabled={pending || !sel} onclick={() => { const o = all.find((r) => r.id === sel); if (o) choose(o, a.id); }}>{a.label}</button>
         {/each}
+      </span>
+    {:else if bench}
+      <span class="actions">
+        <button type="button" class="kdp-btn small" disabled={pending} onclick={dismiss}>Cancel</button>
+        <button type="button" class="kdp-btn primary small" disabled={pending || (!own.trim() && !sel)} onclick={runBench}>Run the bench</button>
       </span>
     {/if}
   </div>

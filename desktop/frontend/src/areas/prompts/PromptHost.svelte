@@ -174,6 +174,14 @@
     }
   }
 
+  /** Closes the open picker, then runs a command (the bench with your own prompt). */
+  async function runAfter(name: string, args: string) {
+    await answer({ dismiss: true });
+    if (error) return;
+    const ack = await session.send({ type: "run_command", name, args }).catch((e) => ({ status: "refused" as const, message: String(e) }));
+    if (ack.status === "refused") error = ack.message || "Kyro did not run that.";
+  }
+
   async function cycleMode() {
     const ack = await session.send({ type: "set_control", name: "mode", value: nextMode(mode) }).catch((e) => ({ status: "refused", message: String(e) }));
     if (ack.status === "refused") error = ack.message || "The mode did not change.";
@@ -210,7 +218,7 @@
         {:else if kind === "replace-goal"}
           <ReplaceGoalDialog item={open as Item<"picker">} {pending} {error} {gate} {answer} />
         {:else}
-          <PickerCard bind:this={card} item={open as Item<"picker">} {pending} {error} {gate} {answer} {held} />
+          <PickerCard bind:this={card} item={open as Item<"picker">} {pending} {error} {gate} {answer} {held} command={runAfter} />
         {/if}
       {/if}
     </div>
