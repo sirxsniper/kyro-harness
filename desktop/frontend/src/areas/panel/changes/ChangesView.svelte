@@ -10,7 +10,7 @@
   import ToastStack from "../ToastStack.svelte";
   import { desktop, runCommand } from "../lib/commands";
   import { buildPatch, parseNumbered, type Hunk } from "../lib/diff";
-  import { ago, firstLine, plural } from "../lib/format";
+  import { ago, clockTime, firstLine, plural } from "../lib/format";
   import { copyText, navigate, openFile, Toasts } from "../lib/host.svelte";
   import { letterOf, rememberLetters } from "../lib/letters";
   import { useHidden } from "../lib/live.svelte";
@@ -145,8 +145,13 @@
   async function undo() {
     const ack = await runCommand(session, "undo", undefined, toasts);
     if (!ack) return;
-    toasts.show({ title: "Restored the last turn's files", level: "ok", action: { label: "Redo", run: () => void runCommand(session, "redo", undefined, toasts) } });
+    toasts.show({ title: "Restored the last turn's files", level: "ok", action: { label: "Redo", run: () => void redo() } });
     void read();
+  }
+
+  async function redo() {
+    const ack = await runCommand(session, "redo", undefined, toasts);
+    if (ack) void read();
   }
 
   async function review() {
@@ -210,6 +215,18 @@
     session: "This session changed no files.",
     uncommitted: "Nothing is waiting to be committed.",
   };
+  // The result on screen is for another scope (or turn) than the one chosen:
+  // it is being read.
+  const stale = $derived(!!result && (result.scope !== scope || (scope === "earlier" && result.turn !== turn)));
+  const counted = $derived(!!result && ((result.added ?? 0) > 0 || (result.removed ?? 0) > 0));
+  // The engine's caveat that the snapshots cannot tell the user's own edits
+  // from Kyro's: said once, on the turn line, not over every file.
+  const caveat = $derived((result?.notes ?? []).find((n) => /snapshots cannot tell them apart/.test(n)));
+  const notes = $derived((result?.notes ?? []).filter((n) => n !== caveat));
+  // Nothing changed: the design's one line (8d); the engine's notes saying
+  // the same again ("Nothing is waiting to be committed: …") are left out.
+  const emptyLine = $derived(empty[scope]);
+  const emptyNotes = $derived([...new Set([result?.note, ...notes])].filter((n): n is string => !!n && !n.startsWith(empty[scope].replace(/\.$/, ""))));
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -218,18 +235,21 @@
     <button type="button" class="back" onclick={() => navigate("conversation")}><Icon name="chevron-left" size={16} />Conversation<kbd>Esc</kbd></button>
     <span class="sep" aria-hidden="true"></span>
     <h1 class="title">Changes</h1>
-    {#if result}
+    {#if result && !stale}
       <span class="summary kdp-num">
-        {plural(files.length + (result.more ?? 0), "file")} · <span class="add">+{result.added ?? 0}</span>
-        <span class="rem">−{result.removed ?? 0}</span>
+        {#if files.length + (result.more ?? 0)}{plural(files.length + (result.more ?? 0), "file")}{#if counted} · <span class="add">+{result.added ?? 0}</span>
+            <span class="rem">−{result.removed ?? 0}</span>{/if}{:else}no files{/if}
       </span>
     {/if}
     <span class="grow"></span>
     <button type="button" class="kdp-btn ghost" onclick={() => read()} disabled={loading}><Icon name="refresh" size={16} />Read again</button>
     <button type="button" class="kdp-btn" onclick={review} disabled={working || !files.length}><Icon name="agent" size={16} />Ask for a review</button>
     <button type="button" class="kdp-btn ghost" onclick={copyPatch} disabled={!files.length}><Icon name="copy" size={16} />Copy as patch</button>
-    {#if scope === "turn"}
-      <button type="button" class="kdp-btn" onclick={undo} disabled={working || !files.length} title={working ? "Kyro is working; stop it first (Esc)" : undefined}><Icon name="undo" size={16} />Undo this turn</button>
+    {#if scope === "turn" && shownTurn?.undone}
+      <!-- undone already: what is left to do is take the undo back -->
+      <button type="button" class="kdp-btn" onclick={redo} disabled={working || stale} title={working ? "Kyro is working; stop it first (Esc)" : undefined}><Icon name="redo" size={16} />Redo this turn</button>
+    {:else if scope === "turn"}
+      <button type="button" class="kdp-btn" onclick={undo} disabled={working || stale || !files.length} title={working ? "Kyro is working; stop it first (Esc)" : undefined}><Icon name="undo" size={16} />Undo this turn</button>
     {/if}
   </header>
 
@@ -261,17 +281,23 @@
     {/each}
   </div>
 
-  {#if shownTurn}
-    <p class="turnline">“{firstLine(shownTurn.text, 160)}” · {ago(shownTurn.when)}{shownTurn.undone ? " · undone" : ""}</p>
-  {:else if result?.name && scope !== "turn" && scope !== "earlier"}
-    <p class="turnline">{result.name}</p>
+  <!-- The turn line: the turn's message and when (a session: since its first
+       turn); while another scope is read, saying so. -->
+  {#if stale}
+    <p class="turnline" role="status"><Icon name="spinner" size={14} spin />Reading the changes…</p>
+  {:else if shownTurn || (scope === "session" && turns.length) || caveat}
+    <p class="turnline">
+      {#if shownTurn}<span class="tl">“{firstLine(shownTurn.text, 160)}” · {ago(shownTurn.when)}{shownTurn.undone ? " · undone" : ""}</span>
+      {:else if scope === "session" && turns.length}<span class="tl">Every turn of this session · since {clockTime(turns[0].when)}</span>{/if}
+      {#if caveat && files.length}<span class="caveat" title={caveat}><Icon name="info" size={14} /><span class="tl">{caveat}</span></span>{/if}
+    </p>
   {/if}
 
-  <div class="body">
+  <div class={["body", stale && "stale"]}>
     <nav class="files kdp-scroll" aria-label="Changed files">
       <div class="fhead">
         <span class="kdp-caps">{plural(files.length, "file")}</span>
-        {#if result}<span class="kdp-num"><span class="add">+{result.added ?? 0}</span> <span class="rem">−{result.removed ?? 0}</span></span>{/if}
+        {#if result && counted && !stale}<span class="kdp-num"><span class="add">+{result.added ?? 0}</span> <span class="rem">−{result.removed ?? 0}</span></span>{/if}
       </div>
       <div role="listbox" aria-label="Files" class="flist">
         {#each files as f (f.path)}
@@ -313,8 +339,8 @@
       {:else if error}
         <div class="kdp-note error" role="alert"><Icon name="close" /><span>{error}</span></div>
       {:else if result && !files.length}
-        <p class="state">{result.note || empty[scope]}</p>
-        {#each (result.notes ?? []).filter((n) => n !== (result?.note || empty[scope])) as n (n)}<p class="note">{n}</p>{/each}
+        <p class="state">{emptyLine}</p>
+        {#each emptyNotes as n (n)}<p class="note">{n}</p>{/each}
       {:else if file}
         <div class="fh">
           <Icon name="file" size={16} />
@@ -330,7 +356,7 @@
           {/if}
           </span>
         </div>
-        {#each [...(result?.notes ?? []), ...(file.notes ?? [])] as n (n)}<p class="note">{n}</p>{/each}
+        {#each [...new Set([...notes, ...(file.notes ?? [])])] as n (n)}<p class="note">{n}</p>{/each}
         {#if file.outside}<p class="note">Someone else changed this file too, between Kyro's turns.</p>{/if}
         {#if file.binary}
           <p class="state">A binary file: its change is not shown.</p>
@@ -500,17 +526,37 @@
     flex: none;
     margin: 0;
     padding: 8px 24px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
     font: 400 12.5px/18px var(--p-ui);
     color: var(--p-text-2);
     border-bottom: 1px solid var(--p-line-soft);
     white-space: nowrap;
+  }
+  .tl {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .caveat {
+    margin-left: auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--p-text-3);
   }
   .body {
     flex: 1;
     min-height: 0;
     display: flex;
+  }
+  /* another scope is being read: what shows is the last one's */
+  .body.stale {
+    opacity: 0.5;
   }
   .files {
     width: 280px;
