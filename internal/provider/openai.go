@@ -253,7 +253,10 @@ type wireChunk struct {
 			Content          *string `json:"content"`
 			ReasoningContent *string `json:"reasoning_content"`
 			Reasoning        *string `json:"reasoning"`
-			ToolCalls        []struct {
+			// Refusal is the model declining, in its words (OpenAI's
+			// refusal field): never the reply.
+			Refusal   *string `json:"refusal"`
+			ToolCalls []struct {
 				Index    int    `json:"index"`
 				ID       string `json:"id"`
 				Type     string `json:"type"`
