@@ -3,13 +3,12 @@
 // control says. Plain functions, tested in format.test.ts. The ring's
 // colour ramp is lib/ui/context.ts's.
 
-/** 38k, 1.2k, 256k, 1M: a token count as the composer writes it. */
+import { tokenCount } from "../../lib/ui/context";
+
+/** 38k, 1.2k, 256k, 1M: a token count as the whole window writes it (lib/ui's tokenCount). */
 export function tokens(n: number | undefined): string {
   if (n === undefined || !isFinite(n)) return "?";
-  if (n < 1000) return String(Math.round(n));
-  if (n < 10_000) return trim((n / 1000).toFixed(1)) + "k";
-  if (n < 1_000_000) return Math.round(n / 1000) + "k";
-  return trim((n / 1_000_000).toFixed(n < 10_000_000 ? 1 : 0)) + "M";
+  return tokenCount(n);
 }
 
 function trim(s: string): string {

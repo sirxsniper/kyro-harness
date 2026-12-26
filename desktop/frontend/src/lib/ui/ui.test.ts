@@ -3,6 +3,8 @@ import { contextColor, contextFigures, tokens } from "./context";
 import { duration, resetsAt } from "./format";
 import { toolLook } from "./icons";
 import { pixels } from "./wordmark";
+import { tokens as composerTokens } from "../../areas/composer/format";
+import { tokens as panelTokens } from "../../areas/panel/lib/format";
 
 describe("context", () => {
   it("follows the spec's worked colours", () => {
@@ -17,6 +19,12 @@ describe("context", () => {
     expect(contextFigures(38000, 256000, 230000).leftText).toBe("192k left until compaction");
     expect(contextFigures(240000, 256000, 230000).leftText).toBe("compacts at its next step");
     expect(tokens(1_000_000)).toBe("1M");
+  });
+
+  it("writes a token count one way everywhere (the status bar, the message box, the panel)", () => {
+    expect([950, 7_300, 9_960, 38_400, 262_144, 999_600, 1_048_576, 1_210_000, 12_300_000].map(tokens)).toEqual(["950", "7.3k", "10k", "38k", "262k", "1M", "1M", "1.2M", "12M"]);
+    for (const n of [950, 7_300, 38_400, 1_048_576]) expect(composerTokens(n)).toBe(tokens(n));
+    for (const n of [950, 7_300, 38_400, 1_048_576]) expect(panelTokens(n)).toBe(tokens(n));
   });
 });
 

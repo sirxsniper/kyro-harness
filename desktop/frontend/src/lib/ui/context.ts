@@ -22,12 +22,21 @@ function mix(a: string, b: string, t: number): string {
   return "#" + [0, 1, 2].map((i) => Math.round(c(a, i) + (c(b, i) - c(a, i)) * t).toString(16).padStart(2, "0")).join("").toUpperCase();
 }
 
-/** 38400 → "38k", 1000000 → "1M", 950 → "950". */
+/** 38400 → "38k", 7300 → "7.3k", 1048576 → "1M", 950 → "950". */
 export function tokens(n: number | undefined): string {
   if (n === undefined || n === null || !isFinite(n)) return "…";
-  if (n >= 1_000_000) return trim(n / 1_000_000) + "M";
-  if (n >= 1000) return Math.round(n / 1000) + "k";
-  return String(Math.round(n));
+  return tokenCount(n);
+}
+
+/** A token count as every part of the window says it (the status bar, the
+ * message box, the context popover, the panel), so one figure reads the
+ * same everywhere: "950", "7.3k", "38k", "262k", "1M", "1.2M", "12M". */
+export function tokenCount(n: number): string {
+  if (n < 1000) return String(Math.round(n));
+  if (n < 10_000) return trim(n / 1000) + "k";
+  if (n < 999_500) return Math.round(n / 1000) + "k";
+  if (n < 9_950_000) return trim(n / 1_000_000) + "M";
+  return Math.round(n / 1_000_000) + "M";
 }
 
 function trim(v: number): string {

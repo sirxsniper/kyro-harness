@@ -1,6 +1,8 @@
 // Words and figures the panel shows: times, token counts, paths, days. Plain
 // functions (no framework), so the tests and every component share them.
 
+import { tokenCount } from "../../../lib/ui/context";
+
 /** "18s", "1m 02s", "4m 10s", "1h 03m"; "" for a negative or missing span. */
 export function duration(ms: number | undefined): string {
   if (ms === undefined || !Number.isFinite(ms) || ms < 0) return "";
@@ -38,15 +40,10 @@ export function age(ms: number): string {
   return Math.floor(h / 24) + "d";
 }
 
-/** Token counts as the status bar says them: "940", "38k", "412k", "1.21M". */
+/** Token counts as the status bar says them: "940", "2.4k", "38k", "412k", "1.2M". */
 export function tokens(n: number | undefined): string {
   if (n === undefined || !Number.isFinite(n)) return "";
-  if (n < 1000) return String(Math.round(n));
-  if (n < 1_000_000) {
-    const k = n / 1000;
-    return (k < 10 ? k.toFixed(1).replace(/\.0$/, "") : Math.round(k)) + "k";
-  }
-  return (n / 1_000_000).toFixed(2).replace(/0$/, "").replace(/\.0$/, "") + "M";
+  return tokenCount(n);
 }
 
 /** A whole number with thousands separators: "2,431". */
