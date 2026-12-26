@@ -88,7 +88,7 @@ async function lastPrompt(app: App, id: string) {
 }
 
 test("Ask: once, don't ask again, no with what to do instead, and Esc", async ({ launch }) => {
-  const app = await launch({ script });
+  const app = await launch({ prefs: { theme: "dark" }, script });
   const page = app.page;
   const id = (await app.sessions())[0].id;
   let n = 0;

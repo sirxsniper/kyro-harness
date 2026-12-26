@@ -91,7 +91,7 @@ test("folder trust: no closes the session and trusts nothing", async ({ launch }
 });
 
 test("quit and close while Kyro works: keep working, and quit", async ({ launch }) => {
-  const app = await launch({ script });
+  const app = await launch({ prefs: { theme: "dark" }, script });
   const page = app.page;
   const id = (await app.sessions())[0].id;
 
@@ -234,7 +234,7 @@ test("a background job: running in the panel, named by the quit question, stoppe
 });
 
 test("calls from a session not on screen: its toast and Open; a second launch's folder; an error toast stays until closed", async ({ launch }) => {
-  const app = await launch({ script });
+  const app = await launch({ prefs: { theme: "dark" }, script });
   const page = app.page;
   const first = (await app.sessions())[0].id;
   const other = addProject(app.home, "other");

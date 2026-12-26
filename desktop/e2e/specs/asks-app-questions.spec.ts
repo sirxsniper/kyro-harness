@@ -192,7 +192,7 @@ test("ask_user: the Recommended answer, a number, its own answer, Esc, and a que
 });
 
 test("/plan: the PLAN document and its approval card, each answer and Esc", async ({ launch }) => {
-  const app = await launch({ script: planning, git: true });
+  const app = await launch({ prefs: { theme: "dark" }, script: planning, git: true });
   const page = app.page;
   const id = (await app.sessions())[0].id;
 
@@ -271,7 +271,7 @@ test("/plan: the PLAN document and its approval card, each answer and Esc", asyn
 
 test("/goal: criteria sent back and agreed, Kyro carries the goal on until it is met; paused, replaced, cleared", async ({ launch }) => {
   test.setTimeout(240_000);
-  const app = await launch({ script: goals, git: true });
+  const app = await launch({ prefs: { theme: "dark" }, script: goals, git: true });
   const page = app.page;
   const id = (await app.sessions())[0].id;
 

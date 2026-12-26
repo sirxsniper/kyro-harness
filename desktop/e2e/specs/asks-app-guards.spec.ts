@@ -140,7 +140,7 @@ test("Kyro's own files: asked in Ask, Auto and Bypass, every time; yes writes it
 });
 
 test("a user account, keys on the desktop, a run as another user: asked in Bypass, declined, never run", async ({ launch }) => {
-  const app = await launch({ script });
+  const app = await launch({ prefs: { theme: "dark" }, script });
   const page = app.page;
   const id = (await app.sessions())[0].id;
   await mode(app, id, "bypass");
@@ -202,6 +202,7 @@ test("stopping a program Kyro did not start: no keeps it running, yes stops it",
   };
   try {
     const app = await launch({
+      prefs: { theme: "dark" },
       script: {
         ...script,
         turns: [shell("stop", "(?i)^free the port", `taskkill //PID ${pid} //F`), ...script.turns!],
