@@ -38,7 +38,7 @@
   }
 </script>
 
-<Modal title={box.server ? `Sign in to the MCP server ${box.server}` : "Sign in to the MCP server"} onclose={() => (stop ? onpick(stop) : ondismiss())}>
+<Modal wide title={box.server ? `Sign in to the MCP server ${box.server}` : "Sign in to the MCP server"} onclose={() => (stop ? onpick(stop) : ondismiss())}>
   {#if box.host}
     <p class="where">The page is on <span class="mono">{box.host}</span></p>
   {/if}

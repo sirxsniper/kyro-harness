@@ -437,8 +437,8 @@ export class EngineLink {
         const last = said.at(-1);
         const cut = (t: string) => (t.length > 140 ? t.slice(0, 139) + "…" : t);
         if (last && (last.level !== "ok" || opts.echo)) this.say(key, cut(last.text), last.level === "info" && opts.echo ? "ok" : last.level);
-        else if (opts.echo && !this.closed) this.say(key, "Done", "ok");
-        else if (last || !this.closed) this.say(key, "Saved", "ok");
+        // with echo and nothing said, the control shows what happened (a switch on, a server reconnected)
+        else if (!opts.echo && (last || !this.closed)) this.say(key, "Saved", "ok");
       }
       return { ok: true, said, listed, printed: this.printedSince(s, from) };
     } catch (e) {

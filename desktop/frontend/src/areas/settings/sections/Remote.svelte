@@ -35,7 +35,8 @@
   });
 
   function set(v: boolean) {
-    void engine.command("remote", "remote-control", v ? "" : "off").then((r) => {
+    // the engine's own words beside it (on, off, or why it could not), never "Saved"
+    void engine.command("remote", "remote-control", v ? "" : "off", [], { echo: true }).then((r) => {
       // The code only when it started: not when the engine said why it could not (no account sign-in, no console).
       const refused = r.said.some((s) => s.level === "warn" || s.level === "error");
       if (v && r.ok && !refused) open("remote");
