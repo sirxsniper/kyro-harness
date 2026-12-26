@@ -81,19 +81,35 @@ p {
   margin: 0;
 }
 
-/* Thin overlay scrollbars: 8 px track, the thumb shown on hover. */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-
-*:hover {
-  scrollbar-color: var(--line) transparent;
+/* Thin overlay scrollbars: 8 px track, the thumb shown on hover, no step
+   buttons. WebView2 and WebKit draw them from ::-webkit-scrollbar; the
+   standard scrollbar-width and -color would turn those rules off (Chromium
+   then draws its own thin bar, with ▲ ▼ buttons), so they are only for an
+   engine without them. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  *:hover {
+    scrollbar-color: var(--line) transparent;
+  }
 }
 
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 ::-webkit-scrollbar-thumb {
