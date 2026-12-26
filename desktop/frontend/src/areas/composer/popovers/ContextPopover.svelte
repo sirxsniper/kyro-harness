@@ -118,8 +118,9 @@
     </div>
 
     <div class="legend">
-      {#each parts as p, i (p.key)}
-        <div class={{ wide: i === 0 && parts.length % 2 === 1 }}><span class="sq" style="background: {p.color}"></span><span class="l">{p.label}</span><span class="n tnum">{tokens(p.tokens)}</span></div>
+      {#each parts as p (p.key)}
+        <!-- the system prompt's row is the whole width (the board), its long label on one line -->
+        <div class={{ wide: p.key === "system" }}><span class="sq" style="background: {p.color}"></span><span class="l">{p.label}</span><span class="n tnum">{tokens(p.tokens)}</span></div>
       {/each}
       <div><span class="sq freebox"></span><span class="l">{f.tick !== undefined ? "Free until compaction" : "Free"}</span><span class="n tnum">{tokens(free)}</span></div>
       {#if f.tick !== undefined}
@@ -302,6 +303,9 @@
   .l {
     flex: 1;
     min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .n {
     color: var(--text);

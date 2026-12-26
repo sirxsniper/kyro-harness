@@ -469,7 +469,7 @@ func (m *model) deskSettings() []any {
 func (m *model) deskContext() map[string]any {
 	r := m.a.Context()
 	rows := []any{
-		map[string]any{"label": "System prompt, tools, notes", "tokens": r.System, "key": "system"},
+		map[string]any{"label": "System prompt, tools and notes", "tokens": r.System, "key": "system"},
 		map[string]any{"label": "Summary of earlier turns", "tokens": r.Summary, "key": "summary"},
 		map[string]any{"label": "Conversation", "tokens": r.Conversation, "key": "conversation"},
 		map[string]any{"label": "Tool output", "tokens": r.ToolOutput, "key": "tools"},
