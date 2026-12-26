@@ -439,11 +439,13 @@ export class App {
     void this.loadProjects();
   }
 
-  /** A session's name as the rail and the header show it. */
+  /** A session's name as the rail and the header show it: a session
+   * started with a command is named for what follows it ("/goal a hello
+   * file exists" is "A hello file exists"; design boards Plan, Goal). */
   title(s: Session | undefined): string {
     if (!s) return "";
     const t = s.status?.title?.trim();
-    return t || "New session";
+    return (t && plainTitle(t, s.t.state.commands)) || "New session";
   }
 
   projectName(s: Session | undefined): string {
@@ -605,6 +607,18 @@ export class App {
   keys(action: string): string {
     return this.prefs.keys?.[action] || DefaultKeys[action] || "";
   }
+}
+
+/** A title without the slash command it starts with, when the command is
+ * one of the session's (and a plan's name before a colon, "/plan keep: …"):
+ * what is left, its first letter in capitals; the title as it is when
+ * nothing is left or the first word is no command ("/usr is full"). */
+export function plainTitle(title: string, commands: { name: string; aliases?: string[] }[] | undefined): string {
+  const m = /^\/([\w-]+)\s+(\S[\s\S]*)$/.exec(title);
+  if (!m) return title;
+  if (commands?.length && !commands.some((c) => c.name === m[1] || c.aliases?.includes(m[1]))) return title;
+  const rest = m[1] === "plan" ? m[2].replace(/^[\w-]+:\s+(?=\S)/, "") : m[2];
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
 }
 
 /** A session's call as a toast's level, by the engine's titles (notify.go,
