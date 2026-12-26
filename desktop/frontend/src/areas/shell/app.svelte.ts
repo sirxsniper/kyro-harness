@@ -149,12 +149,12 @@ export class App {
         if (e.what === "ready" && this.prefs.remoteNewSessions) {
           void this.backend.command(e.session, { type: "run_command", id: newCommandId(), name: "remote-control", args: "on" }).catch(() => {});
         }
-        // an end the user did not choose (a crash) stays until closed; a
-        // choice (Quit, /exit, the trust question's no) needs no toast
+        // an end the user did not choose (a crash) stays until closed, for a
+        // session not on screen (the one on screen says it in its own bar);
+        // a choice (Quit, /exit, the trust question's no) needs no toast
         const crash = e.what === "ended" ? crashWords(e.info.why) : "";
-        if (crash) {
-          const open = e.session !== this.sessions.activeId ? { label: "Open", run: () => this.show(e.session) } : undefined;
-          this.toast({ level: "error", title: "The session ended", body: crash, session: e.session, action: open });
+        if (crash && e.session !== this.sessions.activeId) {
+          this.toast({ level: "error", title: "The session ended", body: crash, session: e.session, action: { label: "Open", run: () => this.show(e.session) } });
         }
         if (e.what === "ended" || e.what === "changed") void this.loadProjects();
       }),

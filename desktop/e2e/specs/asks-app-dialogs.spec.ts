@@ -290,25 +290,36 @@ test("calls from a session not on screen: its toast and Open; a second launch's 
   void first;
 
   // The session on screen ends unasked (its core is gone, as in a crash):
-  // an error toast that stays until closed, and "Open it again" with the
-  // conversation kept.
+  // its own bar says so in plain words, once (no toast repeating it), and
+  // "Open it again" reopens it with the conversation kept.
   await app.sendMessage("hello before the end");
   await app.waitForText("Fake reply to: hello before the end");
   const core = (await app.sessions()).find((s) => s.id === opened.id)!;
   process.kill(core.pid);
   await app.waitForEvent("kd:session", (d) => d.session === opened.id && d.what === "ended");
+  await expect(page.getByText("This session ended")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/Kyro stopped unexpectedly/).first()).toBeVisible();
   const err = notices.getByRole("alert").filter({ hasText: "The session ended" });
-  await expect(err).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText("This session ended")).toBeVisible();
+  await page.waitForTimeout(1500);
+  await expect(err).toHaveCount(0);
   await shot(app, "dialogs-10-session-ended");
-  await page.waitForTimeout(6000);
-  await expect(err).toBeVisible();
-  await err.getByRole("button", { name: "Close" }).click();
-  await expect(err).toBeHidden();
   await page.getByRole("button", { name: "Open it again" }).click();
   await expect.poll(async () => (await app.sessions()).filter((s) => s.state === "ready").length, { timeout: 30_000 }).toBe(4);
   await expect(app.composer()).toBeVisible();
   await expect(page.getByRole("log", { name: "Conversation" })).toContainText("hello before the end");
+
+  // A session not on screen ends unasked: an error toast that stays until
+  // closed, with Open, which shows that session and its bar.
+  const core3 = (await app.sessions()).find((s) => s.id === info3.id)!;
+  process.kill(core3.pid);
+  await app.waitForEvent("kd:session", (d) => d.session === info3.id && d.what === "ended");
+  await expect(err).toBeVisible({ timeout: 15_000 });
+  await expect(err).toContainText(/Kyro stopped unexpectedly/);
+  await page.waitForTimeout(6000);
+  await expect(err).toBeVisible();
+  await err.getByRole("button", { name: "Open" }).click();
+  await expect(page.getByText("This session ended")).toBeVisible();
+  await expect(page.getByRole("log", { name: "Conversation" })).toContainText("fail now");
 });
 
 test("fork from a message, and delete a saved conversation: each asked in its dialog", async ({ launch }) => {

@@ -66,7 +66,7 @@ export function crashWords(why: string | undefined): string {
 
 /** The line under a session that ended: why, in plain words. */
 export function endedLine(why: string | undefined, trustDeclined = false): string {
-  if (trustDeclined) return "You did not trust this folder, so the session closed.";
+  if (trustDeclined) return "You did not trust this folder, so the session closed. Its conversation is saved.";
   const crash = crashWords(why);
   return crash ? `This session ended: ${crash} Its conversation is saved.` : "This session ended. Its conversation is saved.";
 }

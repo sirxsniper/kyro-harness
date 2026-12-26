@@ -33,7 +33,7 @@ describe("an ended session", () => {
 
   it("gives the bar's line: the crash, the trust question's no, or the plain end", () => {
     expect(endedLine("exit status 1")).toBe("This session ended: Kyro stopped unexpectedly (exit status 1). Its conversation is saved.");
-    expect(endedLine("ended", true)).toBe("You did not trust this folder, so the session closed.");
+    expect(endedLine("ended", true)).toBe("You did not trust this folder, so the session closed. Its conversation is saved.");
     expect(endedLine("ended")).toBe("This session ended. Its conversation is saved.");
     expect(endedLine("idle")).toBe("This session ended. Its conversation is saved.");
   });
