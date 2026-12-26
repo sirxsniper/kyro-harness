@@ -251,7 +251,8 @@
     </div>
     <div class="head-side">
       {#if waiting > 0}<span class="kdp-chip info">{waiting} more waiting</span>{/if}
-      {#if long}
+      {#if long && (!all || rows.length <= pageRows)}
+        <!-- paged, the preview's foot says "Show fewer" (spec 8g) -->
         <button type="button" class="kdp-btn ghost small" aria-pressed={all} onclick={() => showAll(!all)}>{all ? "Show fewer" : "Show all lines"}<kbd>Ctrl O</kbd></button>
       {/if}
     </div>
@@ -262,7 +263,7 @@
   {/if}
 
   {#if rows.length}
-    <DiffPreview {rows} {mark} {all} bind:start newFile={!!f.preview?.new_file} label={`The change to ${head.path ?? "the file"}, ${rows.length} rows`} />
+    <DiffPreview {rows} {mark} {all} bind:start onfewer={() => showAll(false)} newFile={!!f.preview?.new_file} label={`The change to ${head.path ?? "the file"}, ${rows.length} rows`} />
   {:else if f.preview?.error}
     <div class="box"><span class="dim">Kyro cannot show this change: {f.preview.error}</span></div>
   {:else if f.preview}

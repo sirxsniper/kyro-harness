@@ -13,8 +13,8 @@
   // 8g): numbered rows on their bands, changed words lit, the row that makes
   // it ask marked ▸, cut to about 12 rows with "… N lines" in the gaps; or,
   // with "Show all lines" (Ctrl O), every row paged in place twelve at a
-  // time ("lines 13–24 of 40 · PgUp PgDn"), so the card's answers stay in
-  // view and only one page of rows is ever drawn.
+  // time ("lines 13–24 of 40 · PgUp PgDn · Show fewer"), so the card's
+  // answers stay in view and only one page of rows is ever drawn.
   import { cutRows, litPieces, plural, type DiffRow } from "../logic";
 
   let {
@@ -24,7 +24,8 @@
     newFile = false,
     label,
     start = $bindable(0),
-  }: { rows: DiffRow[]; mark?: number; all?: boolean; newFile?: boolean; label: string; start?: number } = $props();
+    onfewer,
+  }: { rows: DiffRow[]; mark?: number; all?: boolean; newFile?: boolean; label: string; start?: number; onfewer?: () => void } = $props();
 
   const marked = $derived(rows.map((r, i) => (i === mark ? { ...r, marked: true } : r)));
   const top = $derived(pageStart(start, marked.length));
@@ -63,6 +64,10 @@
     <span aria-hidden="true">·</span>
     <button type="button" class="key" aria-label="Earlier lines (PgUp)" disabled={top === 0} onclick={() => (start = pageStart(top - pageRows, marked.length))}><kbd>PgUp</kbd></button>
     <button type="button" class="key" aria-label="Later lines (PgDn)" disabled={top + pageRows >= marked.length} onclick={() => (start = pageStart(top + pageRows, marked.length))}><kbd>PgDn</kbd></button>
+    {#if onfewer}
+      <span aria-hidden="true">·</span>
+      <button type="button" class="fewer" onclick={onfewer}>Show fewer</button>
+    {/if}
   </div>
 {/if}
 
@@ -97,6 +102,17 @@
   }
   .key:disabled {
     opacity: 0.45;
+  }
+  .fewer {
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-chip);
+    background: transparent;
+    color: var(--text-2);
+    font: 500 12px/18px var(--font);
+  }
+  .fewer:hover {
+    color: var(--text);
   }
   .row {
     display: grid;
