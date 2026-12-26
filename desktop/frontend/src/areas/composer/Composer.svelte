@@ -169,6 +169,23 @@
     tick().then(focus);
   });
 
+  // A message Kyro hands back to the box (a rewind, a fork from before it)
+  // goes in once, before what the box holds; one handed back before the
+  // window looked stays out.
+  $effect(() => {
+    const input = st.input;
+    if (!input) return;
+    const back = input.back;
+    untrack(() => {
+      if (draft.backSeen === undefined) draft.backSeen = back?.n ?? 0;
+      else if (back && back.n > draft.backSeen) {
+        draft.backSeen = back.n;
+        draft.text = draft.text.trim() ? back.text + "\n\n" + draft.text : back.text;
+        tick().then(focus);
+      }
+    });
+  });
+
   // ---- the popovers
 
   function toggleFor(which: Popover, e: Event) {

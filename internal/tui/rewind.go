@@ -113,6 +113,7 @@ func (m *model) rewound(i int, text string, conversation bool, msg string, err e
 		}
 	}
 	m.recall(text)
+	m.deskBack(text)
 	m.histIdx = -1
 	var kept tea.Cmd
 	if shown != nil {
@@ -202,6 +203,7 @@ func (m *model) doFork(i int) tea.Cmd {
 		t := turns[i].Text
 		text = "Forked into a new session from before “" + truncate(firstLineOf(t), 60) + "”; the message is in the input box to change and send. The original is kept: /resume opens it. The files are as they are now."
 		m.recall(t)
+		m.deskBack(t)
 	}
 	m.printed = append(m.printed, notice(text+stoppedNote(stopped), "ok"))
 	return tea.Batch(m.reflow(), git)

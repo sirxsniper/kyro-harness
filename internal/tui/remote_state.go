@@ -32,6 +32,9 @@ func (m *model) rcState(first bool) {
 	if m.suggest != "" {
 		in["suggestion"] = m.suggest
 	}
+	if m.desk != nil && m.desk.backN > 0 {
+		in["back"] = map[string]any{"text": m.desk.back, "n": m.desk.backN}
+	}
 	mr.SetState("input", in)
 	mr.SetState("controls", m.rcControls())
 	mr.SetState("commands", m.rcCommandsList())

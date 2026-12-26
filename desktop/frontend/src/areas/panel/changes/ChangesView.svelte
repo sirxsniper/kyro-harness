@@ -93,6 +93,9 @@
   }
 
   const hunks = $derived<Hunk[]>(file ? parseNumbered(diffText(file.diff, file.path)) : []);
+  // Where the editor opens for a change: its first new line, not the
+  // context above it.
+  const changeLine = (h: Hunk | undefined) => h && (h.lines.find((l) => l.sign === "+" && l.n)?.n ?? h.line);
   const prose = $derived(!!file && /\.(md|markdown|txt|rst)$/i.test(file.path));
 
   function pickFile(d: number) {
@@ -323,7 +326,7 @@
           <button type="button" class="kdp-btn small" onclick={() => pickHunk(-1)} disabled={hunks.length < 2 && files.length < 2}><Icon name="chevron-up" size={14} />Previous change<kbd>P</kbd></button>
           <button type="button" class="kdp-btn small cur" onclick={() => pickHunk(1)} disabled={hunks.length < 2 && files.length < 2}><Icon name="chevron-down" size={14} />Next change<kbd>N</kbd></button>
           {#if !file.deleted}
-            <button type="button" class="kdp-btn ghost small" onclick={() => openFile(file.path, "editor", session.info?.folder, hunks[hunkAt]?.line, toasts)}><Icon name="external" size={14} />Open in editor</button>
+            <button type="button" class="kdp-btn ghost small" onclick={() => openFile(file.path, "editor", session.info?.folder, changeLine(hunks[hunkAt]), toasts)}><Icon name="external" size={14} />Open in editor</button>
           {/if}
           </span>
         </div>

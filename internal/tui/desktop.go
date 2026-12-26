@@ -52,6 +52,11 @@ type deskState struct {
 	pics   []deskPic
 	unseen bool
 	tip    string
+	// back is a message handed back to the window's message box (a rewind,
+	// a fork from before it), numbered so the same words handed back again
+	// are taken again.
+	back  string
+	backN int
 }
 
 // The messages of a session of Kyro Desktop's.

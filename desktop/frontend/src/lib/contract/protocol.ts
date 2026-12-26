@@ -390,7 +390,10 @@ export interface StateParts {
   status: StatusPart;
   live: LivePart;
   panels: PanelPart[];
-  input: { suggestion?: string };
+  /** suggestion: the likely next message (Tab takes it); back: a message
+   * Kyro hands back to the box (a rewind, a fork from before it), numbered
+   * so the same words handed back again are taken again. */
+  input: { suggestion?: string; back?: { text: string; n: number } };
   controls: Control[];
   commands: CommandInfo[];
   capabilities: Capabilities;

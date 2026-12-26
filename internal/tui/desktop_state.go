@@ -113,6 +113,16 @@ func (m *model) deskPics() []any {
 	return out
 }
 
+// deskBack hands a message back to the window's message box, where the
+// terminal puts it back in its input box: the input part carries it.
+func (m *model) deskBack(text string) {
+	if m.desk == nil {
+		return
+	}
+	m.desk.back = text
+	m.desk.backN++
+}
+
 // deskTurnEnded notes a turn's end: "done" in the window's title until the
 // user looks, and a new tip.
 func (m *model) deskTurnEnded() {

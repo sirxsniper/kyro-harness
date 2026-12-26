@@ -39,6 +39,8 @@ export class Draft {
   private seq = 0;
   /** "Pasted text 2": the pastes made in this session. */
   pastes = 0;
+  /** The last message Kyro handed back to the box that the box took (input.back's n). */
+  backSeen: number | undefined;
 
   nextId(): number {
     this.seq += 1;

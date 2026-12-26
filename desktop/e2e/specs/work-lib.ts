@@ -126,3 +126,25 @@ export async function rightTab(app: App, tab: "Work" | "Changes" | "Pictures" | 
   await expect(panel.getByRole("tab", { name: tab })).toHaveAttribute("aria-selected", "true");
   return panel;
 }
+
+/** How many turns of the session have ended. */
+export async function turnsEnded(app: App, id: string): Promise<number> {
+  return (await app.transcript(id)).items.filter((it) => it.kind === "turn_end").length;
+}
+
+/**
+ * Sends a message and waits for its turn to end and the session to be
+ * idle; a card the turn asks on the way is answered with its first option
+ * (unless answer is false).
+ */
+export async function turn(app: App, id: string, text: string, o: { answer?: boolean; ms?: number } = {}): Promise<void> {
+  const before = await turnsEnded(app, id);
+  await app.sendMessage(text);
+  const end = Date.now() + (o.ms ?? 45_000);
+  for (;;) {
+    if ((await turnsEnded(app, id)) > before && /^(ready|idle)$/.test(await status(app, id))) return;
+    if (o.answer !== false && (await app.page.getByRole("radio").count()) > 0) await pick(app.page, 1);
+    if (Date.now() > end) throw new Error(`the turn of "${text}" did not end`);
+    await app.page.waitForTimeout(200);
+  }
+}
