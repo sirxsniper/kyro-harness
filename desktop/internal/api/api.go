@@ -13,7 +13,10 @@
 // protocol's events, which the frontend's session store applies.
 package api
 
-import "encoding/json"
+import (
+	"context"
+	"encoding/json"
+)
 
 // Backend is every method the frontend calls. ui.Desktop implements it;
 // the frontend's mock (frontend/src/lib/backend/mock) implements the same
@@ -28,9 +31,12 @@ type Backend interface {
 	SetPrefs(p PrefsPatch) (Prefs, error)
 	// Window acts on the window it is called from: minimise, maximise,
 	// restore, toggle (maximise or restore), close (as the close button:
-	// the last window closing is Quit), fullscreen, new (another window of
-	// the app, Ctrl Shift N), devtools (development builds only).
-	Window(action string) (WindowInfo, error)
+	// the last window closing is Quit, or asks first while sessions work:
+	// prefs.closeWhileWorking), hide (keep the sessions working in the
+	// background, a tray icon to show the window again), fullscreen, new
+	// (another window of the app, Ctrl Shift N), devtools (development
+	// builds only). ctx is the calling window's (Wails gives it).
+	Window(ctx context.Context, action string) (WindowInfo, error)
 	// Quit closes the app: every session ends as /exit ends it. Unless
 	// force, it does nothing while a session works or waits for an answer,
 	// and returns those sessions for the window to ask about.
@@ -43,11 +49,11 @@ type Backend interface {
 	// manager ("reveal").
 	OpenPath(req OpenPathRequest) error
 	// PickFolder asks for a folder (empty when cancelled).
-	PickFolder(req PickRequest) (string, error)
+	PickFolder(ctx context.Context, req PickRequest) (string, error)
 	// PickFiles asks for files to open (empty when cancelled).
-	PickFiles(req PickRequest) ([]string, error)
+	PickFiles(ctx context.Context, req PickRequest) ([]string, error)
 	// PickSave asks where to save a file (empty when cancelled).
-	PickSave(req PickRequest) (string, error)
+	PickSave(ctx context.Context, req PickRequest) (string, error)
 	// ClipboardWrite puts text on the clipboard.
 	ClipboardWrite(text string) error
 	// EditText opens text in the user's editor (Notepad on Windows,
@@ -164,7 +170,7 @@ type FrameEvent struct {
 // SessionEvent is a change of a session's life.
 type SessionEvent struct {
 	Session string      `json:"session"`
-	What    string      `json:"what"` // started, ready, ended
+	What    string      `json:"what"` // started, ready, changed (its conversation: /new, /resume, /fork), ended
 	Info    SessionInfo `json:"info"`
 }
 
@@ -179,4 +185,7 @@ type AlertEvent struct {
 type OpenEvent struct {
 	Session string `json:"session,omitempty"`
 	Folder  string `json:"folder,omitempty"`
+	// From is the session that asked for the folder to be opened (its
+	// /worktree made a worktree to work in): open a session there.
+	From string `json:"from,omitempty"`
 }

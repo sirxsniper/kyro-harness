@@ -2,16 +2,23 @@ package api
 
 // ImportOffer is what Kyro Code's folder holds that can be copied.
 type ImportOffer struct {
+	// Available: there is something to copy and the offer was not
+	// declined. Declined: it was (Settings › General still offers it: the
+	// lists below are filled either way).
 	Available bool   `json:"available"`
+	Declined  bool   `json:"declined"`
 	From      string `json:"from"` // Kyro Code's folder (~/.kyro)
-	// Servers are its model servers: each copied with its key and its Kyro
-	// account sign-in (when it has them).
+	// Servers are its model servers: each copied with its key. A Kyro
+	// account sign-in is not copied (the console renews it at each use, so
+	// a shared copy would sign Kyro Code out): SignedIn says to sign in
+	// again in Kyro Desktop.
 	Servers []ImportServer `json:"servers"`
 	// The other things it holds, by count.
 	Instructions bool `json:"instructions"` // its KYRO.md (yours, for every project)
 	Skills       int  `json:"skills"`
 	Commands     int  `json:"commands"`
 	Agents       int  `json:"agents"`
+	Guides       int  `json:"guides"`
 	MCPServers   int  `json:"mcpServers"`
 	Plugins      int  `json:"plugins"`
 	Memory       int  `json:"memory"` // projects with memory notes
@@ -40,6 +47,7 @@ type ImportChoice struct {
 	Skills       bool     `json:"skills"`
 	Commands     bool     `json:"commands"`
 	Agents       bool     `json:"agents"`
+	Guides       bool     `json:"guides"`
 	MCPServers   bool     `json:"mcpServers"`
 	Plugins      bool     `json:"plugins"`
 	Memory       bool     `json:"memory"`

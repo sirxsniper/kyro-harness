@@ -85,7 +85,8 @@ export interface FrameEvent {
 
 export interface SessionEvent {
   session: string;
-  what: "started" | "ready" | "ended";
+  /** changed: its conversation changed (/new, /resume, /fork): info.conversation. */
+  what: "started" | "ready" | "changed" | "ended";
   info: SessionInfo;
 }
 
@@ -98,6 +99,9 @@ export interface AlertEvent {
 export interface OpenEvent {
   session?: string;
   folder?: string;
+  /** The session that asked for the folder (its /worktree made a worktree to
+   * work in): open a session there. */
+  from?: string;
 }
 
 /** A session core's frame (internal/desktop/wire.Out). */

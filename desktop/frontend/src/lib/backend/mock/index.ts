@@ -72,9 +72,9 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
     cores,
     async boot(): Promise<BootInfo> {
       return {
-        app: { name: "Kyro Desktop", version: "0.1.0-mock", coreVersion: "mock", platform: "windows", home: "C:\\Users\\you\\AppData\\Roaming\\Kyro Desktop", dev: true, isolated: false },
+        app: { name: "Kyro Desktop", version: "0.1.0-mock", coreVersion: "mock", platform: "windows", home: "C:\\Users\\you\\AppData\\Roaming\\Kyro Desktop", dev: true, isolated: false, portable: false },
         prefs,
-        window: { maximised: false, fullscreen: false, focused: true },
+        window: { maximised: false, fullscreen: false, focused: true, name: "main" },
         projects,
         sessions: [...infos.values()].filter((s) => s.state !== "ended"),
         firstRun: projects.length === 0,
@@ -91,8 +91,16 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
       emit("kd:prefs", prefs);
       return prefs;
     },
-    async window() {
-      return { maximised: false, fullscreen: false, focused: true };
+    async window(action) {
+      if (action === "close") {
+        const working = [...cores.values()].filter((c) => c.state.status.state === "working").map((c) => infos.get(c.id)!);
+        if (working.length && prefs.closeWhileWorking === "ask") {
+          const info = { maximised: false, fullscreen: false, focused: true, name: "main", closing: true, working };
+          later(() => emit("kd:window", info));
+          return info;
+        }
+      }
+      return { maximised: false, fullscreen: false, focused: true, name: "main" };
     },
     async quit(force) {
       const working = [...cores.values()].filter((c) => c.state.status.state === "working").map((c) => infos.get(c.id)!);
@@ -128,16 +136,21 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
     async installUpdate() {},
     async importOffer() {
       return {
-        available: true, from: "C:\\Users\\you\\.kyro",
+        available: !prefs.importDeclined, declined: !!prefs.importDeclined, from: "C:\\Users\\you\\.kyro",
         servers: [
           { name: "Kyro", kind: "openai", preset: "kyro", url: "https://kyro.skynest.uk/v1", hasKey: false, signedIn: true, account: "Daniel", exists: false },
           { name: "OpenAI", kind: "openai", preset: "openai", url: "https://api.openai.com/v1", hasKey: true, signedIn: false, exists: false },
         ],
-        instructions: true, skills: 4, commands: 2, agents: 1, mcpServers: 2, plugins: 0, memory: 3, exaKey: true, settings: true,
+        instructions: true, skills: 4, commands: 2, agents: 1, guides: 0, mcpServers: 2, plugins: 0, memory: 3, exaKey: true, settings: true,
       };
     },
     async import(choice) {
-      return { copied: choice.servers.map((s) => "Server " + s), problems: [] };
+      return {
+        copied: choice.servers.map((s) => "Server " + s + (s === "OpenAI" ? " with its key." : ".")),
+        problems: choice.servers.includes("Kyro")
+          ? ["Kyro: sign in to it again in Kyro Desktop (Settings › Servers). A Kyro sign-in belongs to one app: a shared copy would sign Kyro Code out."]
+          : [],
+      };
     },
     async declineImport() {
       prefs = { ...prefs, importDeclined: true };
@@ -214,7 +227,22 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
     },
     async focus() {},
     async attach(paths) {
-      return paths.map((p) => ({ path: p, name: p.split(/[\\/]/).pop() || p, size: 1024, mime: "text/plain", kind: "file" as const, ref: { blob: "", name: p, size: 1024, content_type: "text/plain", kind: "file" as const }, mention: "@" + p }));
+      // As the backend: pictures and texts are attached (a ref), anything
+      // else (or a folder) is mentioned as @path.
+      return paths.map((p, i) => {
+        const name = p.split(/[\\/]/).pop() || p;
+        const ext = (name.split(".").pop() || "").toLowerCase();
+        const picture = ["png", "jpg", "jpeg", "gif", "webp"].includes(ext);
+        const text = ["txt", "md", "ts", "js", "css", "go", "json", "py", "html", "svelte"].includes(ext);
+        const blob = (i + 1).toString(16).padStart(64, "a");
+        if (picture || text) {
+          const mime = picture ? "image/" + (ext === "jpg" ? "jpeg" : ext) : "text/plain; charset=utf-8";
+          const kind = picture ? ("picture" as const) : ("text" as const);
+          return { path: p, name, size: 1024, mime, kind, ref: { blob, name, size: 1024, content_type: mime, kind }, preview: picture ? "/icon.png" : undefined };
+        }
+        const mention = /[\s"]/.test(p) ? `@"${p.replace(/"/g, "")}"` : "@" + p.replace(/\\/g, "/");
+        return { path: p, name, size: 1024, mime: "application/octet-stream", kind: "file" as const, ref: { blob: "", name, size: 0, content_type: "", kind: "file" as const }, mention };
+      });
     },
     async attachData(name, mime) {
       return { path: "C:\\mock\\attach\\" + name, name, size: 2048, mime, kind: mime.startsWith("image/") ? ("picture" as const) : ("text" as const), ref: { blob: "0".repeat(64), name, size: 2048, content_type: mime, kind: mime.startsWith("image/") ? ("picture" as const) : ("text" as const) } };

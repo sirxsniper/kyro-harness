@@ -18,23 +18,35 @@ import (
 
 // session is one running session core and what the window knows of it.
 type session struct {
-	info  api.SessionInfo
-	core  *coreproc.Core
-	state string // the session's own state from its status part: idle, working, waiting, connecting, no_model
+	info    api.SessionInfo
+	project string // the folder it was opened for (its worktree's project with -w)
+	core    *coreproc.Core
+	state   string // the session's own state from its status part: idle, working, waiting, connecting, no_model
+	title   string // its title (the status part's)
+	desk    deskTitle
+	// focused: the user looks at it; seen when they last did (or it last
+	// changed state), for ending it when idle and unseen.
+	focused bool
+	seen    time.Time
+	asked   bool // the window asked it to end
 	// waiting are the commands whose results a caller waits on (Complete),
 	// by command id.
 	waiting map[string]chan api.Event
 	nextCmd int
 }
 
+// deskTitle is the desktop part's title: idle, working (and its phase),
+// needs_you, done.
+type deskTitle struct {
+	State string `json:"state"`
+	Phase string `json:"phase,omitempty"`
+}
+
 // OpenSession starts a session core for a folder and a conversation.
 func (d *Desktop) OpenSession(req api.OpenSessionRequest) (api.SessionInfo, error) {
-	folder, err := filepath.Abs(strings.TrimSpace(req.Folder))
-	if err != nil || req.Folder == "" {
-		return api.SessionInfo{}, errors.New("no folder given")
-	}
-	if st, err := os.Stat(folder); err != nil || !st.IsDir() {
-		return api.SessionInfo{}, fmt.Errorf("%s is not a folder", folder)
+	folder, err := folderOf(req.Folder)
+	if err != nil {
+		return api.SessionInfo{}, err
 	}
 	d.mu.Lock()
 	if d.quitting {
@@ -44,7 +56,7 @@ func (d *Desktop) OpenSession(req api.OpenSessionRequest) (api.SessionInfo, erro
 	// A conversation open in a session already: that session.
 	if c := req.Conversation; c != "" && c != "new" && c != "continue" {
 		for _, s := range d.sessions {
-			if s.info.State != "ended" && (sameFile(s.info.Conversation, c) || strings.HasSuffix(s.info.Conversation, c+".jsonl")) {
+			if s.info.State != "ended" && (sameFile(s.info.Conversation, c) || strings.HasSuffix(strings.ToLower(s.info.Conversation), strings.ToLower(c)+".jsonl")) {
 				info := s.info
 				d.mu.Unlock()
 				return info, nil
@@ -52,7 +64,7 @@ func (d *Desktop) OpenSession(req api.OpenSessionRequest) (api.SessionInfo, erro
 		}
 	}
 	d.next++
-	id := "s" + strconv.Itoa(d.next)
+	id := sid(d.next)
 	d.mu.Unlock()
 
 	if _, err := os.Stat(d.Paths.CoreExe); err != nil {
@@ -60,7 +72,12 @@ func (d *Desktop) OpenSession(req api.OpenSessionRequest) (api.SessionInfo, erro
 	}
 	logPath := filepath.Join(d.Paths.Logs, time.Now().Format("2006-01-02T15-04-05")+"-"+id+".log")
 	s := &session{info: api.SessionInfo{ID: id, Folder: folder, State: "starting", Started: time.Now().UnixMilli(), Log: logPath},
-		waiting: map[string]chan api.Event{}}
+		project: folder, seen: time.Now(), waiting: map[string]chan api.Event{}}
+	if c := req.Conversation; c != "" && c != "new" && c != "continue" {
+		if p, err := filepath.Abs(c); err == nil && strings.HasSuffix(strings.ToLower(p), ".jsonl") {
+			s.info.Conversation = p
+		}
+	}
 	args := coreArgs(folder, req)
 	first, err := d.firstFile(id, req.Message)
 	if err != nil {
@@ -73,6 +90,10 @@ func (d *Desktop) OpenSession(req api.OpenSessionRequest) (api.SessionInfo, erro
 		func(line []byte) { d.frame(s, line) },
 		func(err error) { d.ended(s, err) })
 	if err != nil {
+		if first != "" {
+			os.Remove(first)
+		}
+		d.log.warn("a session could not start: %v", err)
 		return api.SessionInfo{}, err
 	}
 	d.mu.Lock()
@@ -81,6 +102,7 @@ func (d *Desktop) OpenSession(req api.OpenSessionRequest) (api.SessionInfo, erro
 	d.sessions[id] = s
 	info := s.info
 	d.mu.Unlock()
+	d.opened(folder)
 	d.emit(api.EvSession, api.SessionEvent{Session: id, What: "started", Info: info})
 	return info, nil
 }
@@ -141,7 +163,7 @@ func (d *Desktop) coreEnv() []string {
 	if env == nil {
 		env = os.Environ()
 	}
-	if d.Paths.Isolated {
+	if d.Paths.Isolated || d.Paths.Portable {
 		env = append(env, "KYRO_DESKTOP_HOME="+d.Paths.Home)
 	}
 	return env
@@ -162,13 +184,23 @@ func (d *Desktop) frame(s *session, line []byte) {
 		if f.Root != "" {
 			s.info.Folder = f.Root
 		}
+		if f.Conversation != "" {
+			s.info.Conversation = f.Conversation
+		}
 		info := s.info
 		d.mu.Unlock()
 		d.emit(api.EvSession, api.SessionEvent{Session: s.info.ID, What: "ready", Info: info})
+		d.emit(api.EvProjects, nil)
 	case wire.Events:
 		d.take(s, f.Events)
 	case wire.Alert:
 		d.alert(s, f.Title, f.Body)
+	case wire.Open:
+		// The session asks for another session: /worktree made a worktree
+		// to work in (or a folder to open).
+		if f.Folder != "" {
+			d.emit(api.EvOpen, api.OpenEvent{Folder: f.Folder, From: s.info.ID})
+		}
 	}
 	d.emit(api.EvFrame, api.FrameEvent{Session: s.info.ID, Frame: json.RawMessage(bytes.TrimSpace(line))})
 }
@@ -197,17 +229,52 @@ func (d *Desktop) take(s *session, events []json.RawMessage) {
 			}
 		}
 		if len(state) > 0 {
-			var parts struct {
-				Status *struct {
-					State string `json:"state"`
-				} `json:"status"`
-			}
-			if json.Unmarshal(state, &parts) == nil && parts.Status != nil {
-				d.mu.Lock()
-				s.state = parts.Status.State
-				d.mu.Unlock()
-			}
+			d.takeState(s, state)
 		}
+	}
+}
+
+// takeState reads the parts the window uses itself: the session's state
+// and title (the window's title and the taskbar), its conversation.
+func (d *Desktop) takeState(s *session, state json.RawMessage) {
+	var parts struct {
+		Status *struct {
+			State string `json:"state"`
+			Title string `json:"title"`
+		} `json:"status"`
+		Desktop *struct {
+			Title        *deskTitle `json:"title"`
+			Conversation string     `json:"conversation"`
+		} `json:"desktop"`
+	}
+	if json.Unmarshal(state, &parts) != nil {
+		return
+	}
+	changed, conv := false, false
+	d.mu.Lock()
+	if st := parts.Status; st != nil {
+		if s.state != st.State {
+			s.seen = time.Now()
+		}
+		changed = changed || s.state != st.State || s.title != st.Title
+		s.state, s.title = st.State, st.Title
+	}
+	if dp := parts.Desktop; dp != nil {
+		if dp.Title != nil && *dp.Title != s.desk {
+			s.desk, changed = *dp.Title, true
+		}
+		if dp.Conversation != "" && !sameFile(dp.Conversation, s.info.Conversation) {
+			s.info.Conversation, conv = dp.Conversation, true
+		}
+	}
+	info := s.info
+	d.mu.Unlock()
+	if changed {
+		d.retitle()
+	}
+	if conv {
+		d.emit(api.EvSession, api.SessionEvent{Session: info.ID, What: "changed", Info: info})
+		d.emit(api.EvProjects, nil)
 	}
 }
 
@@ -222,6 +289,7 @@ func (d *Desktop) alert(s *session, title, body string) {
 func (d *Desktop) ended(s *session, err error) {
 	d.mu.Lock()
 	s.info.State = "ended"
+	asked := s.asked || d.quitting
 	if err != nil {
 		s.info.Why = err.Error()
 		var ee interface{ ExitCode() int }
@@ -235,7 +303,48 @@ func (d *Desktop) ended(s *session, err error) {
 	}
 	info := s.info
 	d.mu.Unlock()
+	if !asked && (err != nil || info.Code != 0) {
+		// A crash: why, from the end of its log.
+		if tail := logTail(info.Log, 8); tail != "" {
+			info.Why = strings.TrimSpace(info.Why + "\n" + tail)
+		}
+		d.log.warn("session %s ended unasked: code %d", info.ID, info.Code)
+	} else if !asked && info.Why == "" {
+		info.Why = "ended"
+	}
+	d.mu.Lock()
+	s.info.Why = info.Why
+	d.mu.Unlock()
 	d.emit(api.EvSession, api.SessionEvent{Session: s.info.ID, What: "ended", Info: info})
+	d.emit(api.EvProjects, nil)
+	d.retitle()
+}
+
+// logTail is the last lines of a log file, at most 4 KB of it.
+func logTail(path string, lines int) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	const most = 4 << 10
+	from := max(0, st.Size()-most)
+	b := make([]byte, st.Size()-from)
+	if _, err := f.ReadAt(b, from); err != nil && len(b) == 0 {
+		return ""
+	}
+	ls := strings.Split(strings.TrimRight(string(b), "\r\n"), "\n")
+	if from > 0 && len(ls) > 1 {
+		ls = ls[1:] // the first is cut
+	}
+	if len(ls) > lines {
+		ls = ls[len(ls)-lines:]
+	}
+	return strings.TrimSpace(strings.Join(ls, "\n"))
 }
 
 // Sessions are the sessions running now.
@@ -244,7 +353,7 @@ func (d *Desktop) Sessions() ([]api.SessionInfo, error) {
 	defer d.mu.Unlock()
 	out := []api.SessionInfo{}
 	for i := 1; i <= d.next; i++ {
-		if s := d.sessions["s"+strconv.Itoa(i)]; s != nil && s.info.State != "ended" {
+		if s := d.sessions[sid(i)]; s != nil && s.info.State != "ended" {
 			out = append(out, s.info)
 		}
 	}
@@ -261,13 +370,16 @@ func (d *Desktop) live(id string) (*session, error) {
 	return s, nil
 }
 
+// busy: a session works or waits for an answer.
+func busy(state string) bool { return state == "working" || state == "waiting" }
+
 // busySessions are the sessions that work or wait for an answer.
 func (d *Desktop) busySessions() []api.SessionInfo {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var out []api.SessionInfo
-	for _, s := range d.sessions {
-		if s.info.State != "ended" && (s.state == "working" || s.state == "waiting") {
+	for i := 1; i <= d.next; i++ {
+		if s := d.sessions[sid(i)]; s != nil && s.info.State != "ended" && busy(s.state) {
 			out = append(out, s.info)
 		}
 	}
@@ -281,9 +393,12 @@ func (d *Desktop) CloseSession(id string, force bool) (api.CloseResult, error) {
 		return api.CloseResult{Closed: true}, nil
 	}
 	d.mu.Lock()
-	busy := s.state == "working" || s.state == "waiting"
+	b := busy(s.state)
+	if !b || force {
+		s.asked = true
+	}
 	d.mu.Unlock()
-	if busy && !force {
+	if b && !force {
 		return api.CloseResult{Working: true}, nil
 	}
 	go s.core.Stop(10 * time.Second)
@@ -296,6 +411,7 @@ func (d *Desktop) stopAll() {
 	var cores []*coreproc.Core
 	for _, s := range d.sessions {
 		if s.core != nil && s.info.State != "ended" {
+			s.asked = true
 			cores = append(cores, s.core)
 		}
 	}
@@ -318,15 +434,34 @@ func (d *Desktop) Command(id string, cmd api.Command, files map[string]string) e
 	if cmd.Type == "" {
 		return errors.New("a command needs its type")
 	}
+	for blob, p := range files {
+		// Only files the window prepared (Attach, AttachData) or that the
+		// user chose are handed over: absolute paths of files that exist.
+		if !blobRE.MatchString(blob) || !filepath.IsAbs(p) {
+			return errors.New("a file of the message is not one the window prepared")
+		}
+		if st, err := os.Stat(p); err != nil || st.IsDir() {
+			return fmt.Errorf("%s is not there any more", filepath.Base(p))
+		}
+	}
 	raw, err := json.Marshal(cmd)
 	if err != nil {
 		return err
 	}
-	return s.core.Send(wire.In{T: wire.Cmd, Cmd: raw, Files: files})
+	d.mu.Lock()
+	s.seen = time.Now()
+	d.mu.Unlock()
+	return s.core.SendCmd(raw, files)
 }
+
+// completeWait is how long Complete waits for its answer.
+const completeWait = 3 * time.Second
 
 // Complete asks a session for completions and waits for them.
 func (d *Desktop) Complete(id string, what, query string) ([]api.Completion, error) {
+	if what != "file" && what != "history" {
+		return nil, errors.New("complete takes file or history")
+	}
 	s, err := d.live(id)
 	if err != nil {
 		return nil, err
@@ -338,9 +473,14 @@ func (d *Desktop) Complete(id string, what, query string) ([]api.Completion, err
 	s.waiting[cid] = ch
 	d.mu.Unlock()
 	raw, _ := json.Marshal(api.Command{Type: "complete", ID: cid, What: what, Query: query})
-	if err := s.core.Send(wire.In{T: wire.Cmd, Cmd: raw}); err != nil {
+	if err := s.core.SendCmd(raw, nil); err != nil {
+		d.mu.Lock()
+		delete(s.waiting, cid)
+		d.mu.Unlock()
 		return nil, err
 	}
+	t := time.NewTimer(completeWait)
+	defer t.Stop()
 	select {
 	case ev, ok := <-ch:
 		if !ok {
@@ -349,8 +489,11 @@ func (d *Desktop) Complete(id string, what, query string) ([]api.Completion, err
 		if ev.Status == "refused" {
 			return nil, errors.New(ev.Message)
 		}
+		if ev.Completions == nil {
+			return []api.Completion{}, nil
+		}
 		return ev.Completions, nil
-	case <-time.After(3 * time.Second):
+	case <-t.C:
 		d.mu.Lock()
 		delete(s.waiting, cid)
 		d.mu.Unlock()
@@ -364,7 +507,42 @@ func (d *Desktop) Focus(id string, focused bool) error {
 	if err != nil {
 		return err
 	}
+	d.mu.Lock()
+	s.focused = focused
+	s.seen = time.Now()
+	d.mu.Unlock()
 	return s.core.Send(wire.In{T: wire.Focus, Focused: focused})
+}
+
+// endIdle ends the sessions nobody looked at for the given time that are
+// idle: their conversations are saved, and opening one again resumes it.
+func (d *Desktop) endIdle(after time.Duration, now time.Time) []string {
+	if after <= 0 {
+		return nil
+	}
+	var ended []string
+	d.mu.Lock()
+	var cores []*coreproc.Core
+	for _, s := range d.sessions {
+		if s.core == nil || s.info.State == "ended" || s.focused || s.asked {
+			continue
+		}
+		if s.state != "idle" && s.state != "no_model" {
+			continue
+		}
+		if now.Sub(s.seen) < after {
+			continue
+		}
+		s.asked = true
+		s.info.Why = "idle"
+		cores = append(cores, s.core)
+		ended = append(ended, s.info.ID)
+	}
+	d.mu.Unlock()
+	for _, c := range cores {
+		go c.Stop(10 * time.Second)
+	}
+	return ended
 }
 
 func sameFile(a, b string) bool {

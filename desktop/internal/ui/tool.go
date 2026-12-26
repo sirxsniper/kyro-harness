@@ -1,0 +1,74 @@
+package ui
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+// The engine's work outside a session (reading saved conversations,
+// searching them, naming one, the import from Kyro Code) runs in the
+// session core's program, once per request (kyro-desktop-core
+// --desktop-tool, internal/desktop/tool): the window never links the
+// engine, so it stays small and starts fast.
+
+// toolWait is the longest one request may take.
+const toolWait = 2 * time.Minute
+
+// runTool asks the core's program one thing: req goes on its stdin, the
+// answer's result is decoded into out.
+func (d *Desktop) runTool(req map[string]any, out any) error {
+	if d.toolHook != nil {
+		return d.toolHook(req, out)
+	}
+	if _, err := os.Stat(d.Paths.CoreExe); err != nil {
+		return fmt.Errorf("the session core is missing (%s): reinstall Kyro Desktop", d.Paths.CoreExe)
+	}
+	in, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), toolWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, d.Paths.CoreExe, "--desktop-tool")
+	cmd.Env = d.coreEnv()
+	cmd.Stdin = bytes.NewReader(in)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	hideConsole(cmd)
+	if err := cmd.Run(); err != nil && stdout.Len() == 0 {
+		d.log.warn("the engine's %v request failed: %v %s", req["op"], err, firstLine(stderr.String()))
+		return fmt.Errorf("the engine could not answer: %v", err)
+	}
+	var ans struct {
+		Error  string          `json:"error"`
+		Result json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &ans); err != nil {
+		return fmt.Errorf("the engine's answer could not be read: %v", err)
+	}
+	if ans.Error != "" {
+		return errors.New(ans.Error)
+	}
+	if out != nil && len(ans.Result) > 0 {
+		return json.Unmarshal(ans.Result, out)
+	}
+	return nil
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	return s
+}

@@ -32,13 +32,17 @@ export interface Conversation {
 }
 
 export interface ImportOffer {
+  /** Something to copy, and the offer was not declined. */
   available: boolean;
+  /** Declined before (Settings › General still offers it: the lists are filled either way). */
+  declined: boolean;
   from: string;
   servers: ImportServer[];
   instructions: boolean;
   skills: number;
   commands: number;
   agents: number;
+  guides: number;
   mcpServers: number;
   plugins: number;
   memory: number;
@@ -52,6 +56,9 @@ export interface ImportServer {
   preset: string;
   url: string;
   hasKey: boolean;
+  /** Kyro Code is signed in to it. The sign-in is not copied (the console
+   * renews it at each use, so a shared copy would sign Kyro Code out): sign
+   * in again in Kyro Desktop. */
   signedIn: boolean;
   account?: string;
   exists: boolean;
@@ -63,6 +70,7 @@ export interface ImportChoice {
   skills: boolean;
   commands: boolean;
   agents: boolean;
+  guides: boolean;
   mcpServers: boolean;
   plugins: boolean;
   memory: boolean;

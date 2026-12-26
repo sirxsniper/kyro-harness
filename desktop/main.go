@@ -17,10 +17,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
 	"github.com/sirxsniper/kyro-harness/desktop/internal/api"
 	"github.com/sirxsniper/kyro-harness/desktop/internal/ui"
@@ -36,6 +39,7 @@ func main() {
 	paths := ui.NewPaths()
 	svc := ui.New(paths)
 	prefs := ui.PrefsOf(svc)
+	ui.SetTrayIcon(icon)
 	if folder := folderArg(os.Args[1:]); folder != "" {
 		ui.ShowAtBoot(svc, api.OpenEvent{Folder: folder})
 	}
@@ -43,13 +47,21 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	var win *application.WebviewWindow
+	services := []application.Service{application.NewService(svc)}
+	// The system's notifications, as Kyro Desktop. They register the app
+	// with Windows (its name and a click handler for this program), so a
+	// throwaway home (the tests) has none unless asked.
+	var notes *notifications.NotificationService
+	if !paths.Isolated || os.Getenv("KYRO_DESKTOP_NOTIFY") == "1" {
+		notes = notifications.New()
+		services = append(services, application.NewService(notes))
+	}
 	app := application.New(application.Options{
 		Name:        "Kyro Desktop",
 		Description: "The Kyro coding agent on your desktop",
 		Icon:        icon,
 		LogLevel:    slog.LevelWarn,
-		Services:    []application.Service{application.NewService(svc)},
+		Services:    services,
 		Assets:      application.AssetOptions{Handler: ui.Assets(web, paths)},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: paths.InstanceID(),
@@ -62,15 +74,7 @@ func main() {
 					svc.Quit(true)
 					return
 				}
-				if win != nil {
-					win.Restore()
-					win.Show()
-					win.Focus()
-				}
-				if folder := folderIn(args, data.WorkingDir); folder != "" {
-					app := application.Get()
-					app.Event.Emit(api.EvOpen, api.OpenEvent{Folder: folder})
-				}
+				ui.OpenFromSecond(svc, folderIn(args, data.WorkingDir))
 			},
 		},
 		Windows: application.WindowsOptions{WebviewUserDataPath: paths.WebView, AdditionalBrowserArgs: paths.BrowserArgs()},
@@ -82,18 +86,23 @@ func main() {
 	if hasArg(os.Args[1:], "--quit") {
 		return
 	}
-	place := prefs.Window
-	opts := application.WebviewWindowOptions{
-		Name: "main", Title: "Kyro Desktop",
-		Width: 1440, Height: 920, MinWidth: 880, MinHeight: 560,
-		Frameless:        true, // the window draws its own title bar, in the app's theme
-		BackgroundColour: background(prefs.Theme),
-		URL:              "/",
-		EnableFileDrop:   true,
-		Windows: application.WindowsWindow{
-			Theme: map[string]application.Theme{"dark": application.Dark, "light": application.Light}[prefs.Theme],
-		},
+	if notes != nil {
+		ui.SetNotifier(svc, func(session, title, body string) error {
+			return notes.SendNotification(notifications.NotificationOptions{
+				ID: "kd-" + session + "-" + strconv.FormatInt(int64(nextNote.Add(1)), 10), Title: title, Body: body,
+				Data: map[string]any{"session": session},
+			})
+		})
+		notes.OnNotificationResponse(func(r notifications.NotificationResult) {
+			if r.Error != nil {
+				return
+			}
+			s, _ := r.Response.UserInfo["session"].(string)
+			ui.NotificationClicked(svc, s)
+		})
 	}
+	place := prefs.Window
+	opts := windowOptions(prefs.Theme, "main")
 	if place.Known && place.Width >= 600 && place.Height >= 400 {
 		opts.Width, opts.Height = place.Width, place.Height
 		opts.InitialPosition, opts.X, opts.Y = application.WindowXY, place.X, place.Y
@@ -101,8 +110,12 @@ func main() {
 			opts.StartState = application.WindowStateMaximised
 		}
 	}
-	win = app.Window.NewWithOptions(opts)
-	ui.Bind(svc, app, win)
+	win := app.Window.NewWithOptions(opts)
+	var count atomic.Int64
+	ui.Bind(svc, app, win, func() *application.WebviewWindow {
+		n := count.Add(1) + 1
+		return app.Window.NewWithOptions(windowOptions(ui.PrefsOf(svc).Theme, "window-"+strconv.FormatInt(n, 10)))
+	})
 	keep := func(*application.WindowEvent) {
 		if win.IsMinimised() {
 			return
@@ -122,6 +135,25 @@ func main() {
 	win.OnWindowEvent(events.Common.WindowDidResize, keep)
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
+	}
+}
+
+var nextNote atomic.Int64
+
+// windowOptions are a window of the app: frameless (it draws its own title
+// bar, in the app's theme), painted in the theme's background before the
+// page draws so it never flashes.
+func windowOptions(theme, name string) application.WebviewWindowOptions {
+	return application.WebviewWindowOptions{
+		Name: name, Title: "Kyro Desktop",
+		Width: 1440, Height: 920, MinWidth: 880, MinHeight: 560,
+		Frameless:        true,
+		BackgroundColour: background(theme),
+		URL:              "/",
+		EnableFileDrop:   true,
+		Windows: application.WindowsWindow{
+			Theme: map[string]application.Theme{"dark": application.Dark, "light": application.Light}[theme],
+		},
 	}
 }
 

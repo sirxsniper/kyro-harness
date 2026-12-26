@@ -10,11 +10,13 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"strconv"
 	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/sirxsniper/kyro-harness/desktop/internal/api"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/version"
 )
 
@@ -22,22 +24,34 @@ import (
 // "-X github.com/sirxsniper/kyro-harness/desktop/internal/ui.Version=v0.1.0".
 var Version = "0.1.0-dev"
 
-// errNotYet is the answer of a method the next phase builds
-// (docs/desktop/PLAN.md names who).
-var errNotYet = errors.New("not built yet")
-
 // Desktop is the service the frontend calls.
 type Desktop struct {
 	app   *application.App
-	win   *application.WebviewWindow
+	win   *application.WebviewWindow // the main window
 	Paths Paths
 	prefs *Prefs
+	log   *appLog
+
+	projects *projects
+	convs    *convCache
+
+	// Window options for another window (Window("new")), and the windows
+	// open now, the main one first.
+	newWindow func() *application.WebviewWindow
+	wins      []*application.WebviewWindow
 
 	mu       sync.Mutex
 	sessions map[string]*session
 	next     int
 	open     api.OpenEvent // what to show at boot (a folder from the command line)
 	quitting bool
+
+	sys  sysState   // notifications, title, taskbar, tray (system.go, title.go)
+	// toolHook answers the engine's requests in tests (nil: the core's
+	// program does, tool.go).
+	toolHook func(req map[string]any, out any) error
+	upd  *updater   // Kyro Desktop's own updates (updates.go)
+	stop chan struct{}
 }
 
 var _ api.Backend = (*Desktop)(nil)
@@ -45,15 +59,33 @@ var _ api.Backend = (*Desktop)(nil)
 // New is the service, its folders made and its prefs read.
 func New(p Paths) *Desktop {
 	p.Make()
-	return &Desktop{Paths: p, prefs: LoadPrefs(p.Own), sessions: map[string]*session{}}
+	d := &Desktop{Paths: p, prefs: LoadPrefs(p.Own), sessions: map[string]*session{},
+		projects: loadProjects(p.Own), stop: make(chan struct{})}
+	d.convs = loadConvCache(p.Own, p.Home, func(files []string) ([]convRead, error) {
+		var out []convRead
+		err := d.runTool(map[string]any{"op": "conversations", "files": files}, &out)
+		return out, err
+	})
+	d.log = openAppLog(p.Logs)
+	d.upd = newUpdater(d)
+	return d
 }
 
 // Every exported method of Desktop is the frontend's to call (Wails binds
 // them all): the wiring main.go needs is in package functions instead.
 
-// Bind gives the service its app and window, once both are made.
-func Bind(d *Desktop, app *application.App, win *application.WebviewWindow) {
-	d.app, d.win = app, win
+// Bind gives the service its app and main window, once both are made, and
+// starts what runs beside the window: the idle sessions' check, the
+// clean-up of old logs and files, the update check. another makes one more
+// window (Window "new").
+func Bind(d *Desktop, app *application.App, win *application.WebviewWindow, another func() *application.WebviewWindow) {
+	d.app, d.win, d.newWindow = app, win, another
+	d.mu.Lock()
+	d.wins = []*application.WebviewWindow{win}
+	d.mu.Unlock()
+	d.watchWindow(win)
+	go d.housekeeping()
+	d.upd.start()
 }
 
 // PrefsOf are the window's prefs as read at start.
@@ -66,10 +98,27 @@ func ShowAtBoot(d *Desktop, o api.OpenEvent) {
 	d.mu.Unlock()
 }
 
+// OpenFromSecond takes a second launch's request: the window comes to the
+// front and shows the folder it named (kd:open), or quits with --quit.
+func OpenFromSecond(d *Desktop, folder string) {
+	d.showWindow()
+	if folder != "" {
+		d.emit(api.EvOpen, api.OpenEvent{Folder: folder})
+	}
+}
+
 // ServiceShutdown ends every session as the app closes (Wails calls it).
 func (d *Desktop) ServiceShutdown() error {
+	select {
+	case <-d.stop:
+	default:
+		close(d.stop)
+	}
 	d.stopAll()
 	d.prefs.Flush()
+	d.convs.flush()
+	d.sysShutdown()
+	d.log.close()
 	return nil
 }
 
@@ -88,9 +137,9 @@ func (d *Desktop) Boot() (api.BootInfo, error) {
 	projects, _ := d.Projects()
 	sessions, _ := d.Sessions()
 	info := api.BootInfo{
-		App: api.AppInfo{Name: "Kyro Desktop", Version: Version, CoreVersion: version.Version, Platform: runtime.GOOS,
-			Home: d.Paths.Home, Dev: isDev(), Isolated: d.Paths.Isolated},
-		Prefs: d.prefs.Get(), Window: d.windowInfo(), Projects: projects, Sessions: sessions,
+		App: api.AppInfo{Name: product.KyroDesktop.Name, Version: Version, CoreVersion: version.Version, Platform: runtime.GOOS,
+			Home: d.Paths.Home, Dev: isDev(), Isolated: d.Paths.Isolated, Portable: d.Paths.Portable},
+		Prefs: d.prefs.Get(), Window: d.windowInfo(nil), Projects: projects, Sessions: sessions,
 		FirstRun: len(projects) == 0, Open: open,
 	}
 	return info, nil
@@ -112,16 +161,29 @@ func KeepWindowPlace(d *Desktop, w api.WindowPlace) {
 	d.prefs.Change(func(v *api.Prefs) { v.Window = w })
 }
 
-func (d *Desktop) windowInfo() api.WindowInfo {
-	if d.win == nil {
-		return api.WindowInfo{}
+// callerWindow is the window a call came from (the main one when unknown).
+func (d *Desktop) callerWindow(ctx context.Context) *application.WebviewWindow {
+	if ctx != nil {
+		if w, ok := ctx.Value(application.WindowKey).(*application.WebviewWindow); ok && w != nil {
+			return w
+		}
 	}
-	return api.WindowInfo{Maximised: d.win.IsMaximised(), Fullscreen: d.win.IsFullscreen(), Focused: d.win.IsFocused()}
+	return d.win
 }
 
-// Window acts on the window.
-func (d *Desktop) Window(action string) (api.WindowInfo, error) {
-	w := d.win
+func (d *Desktop) windowInfo(w *application.WebviewWindow) api.WindowInfo {
+	if w == nil {
+		w = d.win
+	}
+	if w == nil {
+		return api.WindowInfo{}
+	}
+	return api.WindowInfo{Maximised: w.IsMaximised(), Fullscreen: w.IsFullscreen(), Focused: w.IsFocused(), Name: w.Name()}
+}
+
+// Window acts on the window it is called from.
+func (d *Desktop) Window(ctx context.Context, action string) (api.WindowInfo, error) {
+	w := d.callerWindow(ctx)
 	if w == nil {
 		return api.WindowInfo{}, errors.New("no window")
 	}
@@ -141,16 +203,28 @@ func (d *Desktop) Window(action string) (api.WindowInfo, error) {
 	case "fullscreen":
 		w.ToggleFullscreen()
 	case "close":
-		w.Close()
+		w.Close() // the closing hook decides (closeWhileWorking) for the last window
+	case "hide":
+		d.toBackground()
+	case "new":
+		if d.newWindow == nil {
+			return d.windowInfo(w), errors.New("no other window can be opened")
+		}
+		nw := d.newWindow()
+		d.mu.Lock()
+		d.wins = append(d.wins, nw)
+		d.mu.Unlock()
+		d.watchWindow(nw)
+		return d.windowInfo(nw), nil
 	case "devtools":
 		if !isDev() {
-			return d.windowInfo(), errors.New("devtools are for development builds")
+			return d.windowInfo(w), errors.New("devtools are for development builds")
 		}
 		w.OpenDevTools()
 	default:
-		return d.windowInfo(), errors.New("unknown window action " + action)
+		return d.windowInfo(w), errors.New("unknown window action " + action)
 	}
-	return d.windowInfo(), nil
+	return d.windowInfo(w), nil
 }
 
 // Quit closes the app, every session ended as /exit ends it.
@@ -160,16 +234,25 @@ func (d *Desktop) Quit(force bool) (api.QuitResult, error) {
 			return api.QuitResult{Working: busy}, nil
 		}
 	}
+	d.quitNow()
+	return api.QuitResult{Quitting: true}, nil
+}
+
+// quitNow ends every session and the app.
+func (d *Desktop) quitNow() {
 	d.mu.Lock()
+	already := d.quitting
 	d.quitting = true
 	d.mu.Unlock()
+	if already {
+		return
+	}
 	go func() {
 		d.stopAll()
 		if d.app != nil {
 			d.app.Quit()
 		}
 	}()
-	return api.QuitResult{Quitting: true}, nil
 }
 
 // OpenExternal opens a web address in the default browser.
@@ -184,11 +267,14 @@ func (d *Desktop) OpenExternal(url string) error {
 }
 
 // PickFolder asks for a folder.
-func (d *Desktop) PickFolder(req api.PickRequest) (string, error) {
+func (d *Desktop) PickFolder(ctx context.Context, req api.PickRequest) (string, error) {
 	if d.app == nil {
 		return "", errors.New("no app")
 	}
 	dlg := d.app.Dialog.OpenFile().CanChooseDirectories(true).CanChooseFiles(false).CanCreateDirectories(true)
+	if w := d.callerWindow(ctx); w != nil {
+		dlg.AttachToWindow(w)
+	}
 	if req.Title != "" {
 		dlg.SetTitle(req.Title)
 	}
@@ -197,6 +283,9 @@ func (d *Desktop) PickFolder(req api.PickRequest) (string, error) {
 	}
 	return dlg.PromptForSingleSelection()
 }
+
+// sid is a session's id from its number.
+func sid(n int) string { return "s" + strconv.Itoa(n) }
 
 // background is a context for work the window does not wait on.
 func background() context.Context { return context.Background() }

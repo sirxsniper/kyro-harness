@@ -20,6 +20,8 @@ export interface AppInfo {
   home: string;
   dev: boolean;
   isolated: boolean;
+  /** The app runs from a folder of its own ("portable" beside it). */
+  portable: boolean;
 }
 
 export type Theme = "system" | "dark" | "light";
@@ -71,9 +73,17 @@ export interface WindowInfo {
   maximised: boolean;
   fullscreen: boolean;
   focused: boolean;
+  /** "main", or "window-2"… for another window. */
+  name?: string;
+  /** The close button (or Alt F4) was pressed on the last window while
+   * sessions work and prefs.closeWhileWorking is "ask": ask "Quit anyway?
+   * Kyro is working in …", then quit(true), or window("hide") to keep them
+   * working in the background (a tray icon shows the window again). */
+  closing?: boolean;
+  working?: import("./sessions").SessionInfo[];
 }
 
-export type WindowAction = "minimise" | "maximise" | "restore" | "toggle" | "close" | "fullscreen" | "new" | "devtools";
+export type WindowAction = "minimise" | "maximise" | "restore" | "toggle" | "close" | "hide" | "fullscreen" | "new" | "devtools";
 
 export interface QuitResult {
   quitting: boolean;

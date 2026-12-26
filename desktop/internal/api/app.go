@@ -26,6 +26,9 @@ type AppInfo struct {
 	// Isolated: the home folder came from $KYRO_DESKTOP_HOME (tests,
 	// portable use).
 	Isolated bool `json:"isolated"`
+	// Portable: the app runs from a folder of its own (a "portable" file
+	// beside it); its home is "Kyro Desktop Data" there.
+	Portable bool `json:"portable"`
 }
 
 // Prefs are the window's own settings; the engine's are changed through
@@ -112,6 +115,13 @@ type WindowInfo struct {
 	Maximised  bool `json:"maximised"`
 	Fullscreen bool `json:"fullscreen"`
 	Focused    bool `json:"focused"`
+	// Name is the window's name: "main", or "window-2"… for another.
+	Name string `json:"name,omitempty"`
+	// Closing: the close button (or Alt F4) was pressed on the last window
+	// while sessions work, with prefs.closeWhileWorking "ask": ask "Quit
+	// anyway?", then quit(true), or window("hide") to keep them working.
+	Closing bool          `json:"closing,omitempty"`
+	Working []SessionInfo `json:"working,omitempty"`
 }
 
 // QuitResult is a quit refused while sessions work.

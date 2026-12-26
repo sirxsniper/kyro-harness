@@ -108,6 +108,12 @@ func (c *Core) Send(v wire.In) error {
 	return err
 }
 
+// SendCmd writes one command of the session protocol (its JSON) with the
+// local files it names, by blob.
+func (c *Core) SendCmd(cmd json.RawMessage, files map[string]string) error {
+	return c.Send(wire.In{T: wire.Cmd, Cmd: cmd, Files: files})
+}
+
 // PID is the core's process id.
 func (c *Core) PID() int {
 	if c.cmd.Process == nil {

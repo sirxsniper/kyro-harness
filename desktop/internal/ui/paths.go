@@ -25,6 +25,7 @@ type Paths struct {
 	WebView  string // WebView2's data (machine-local)
 	CoreExe  string // the session core's program file
 	Isolated bool   // Home came from $KYRO_DESKTOP_HOME
+	Portable bool   // a "portable" file beside the app: Home is "Kyro Desktop Data" there
 	// Env is the environment as the app started, before the window's
 	// library changed it (it blanks WebView2's variables): the sessions
 	// get this one, as a terminal would give it.
@@ -38,8 +39,23 @@ type Paths struct {
 // NewPaths works the folders out (it makes none).
 func NewPaths() Paths {
 	product.Set(product.KyroDesktop)
+	env := os.Environ() // as the app started, before a portable home is set
+	isolated := os.Getenv("KYRO_DESKTOP_HOME") != ""
+	exeDir := ""
+	if exe, err := os.Executable(); err == nil {
+		exeDir = filepath.Dir(exe)
+	}
+	portable := false
+	if !isolated && exeDir != "" {
+		if _, err := os.Stat(filepath.Join(exeDir, "portable")); err == nil {
+			// Portable: everything beside the app, nothing in the user's
+			// folders (the sessions get the same home through the variable).
+			portable = true
+			os.Setenv("KYRO_DESKTOP_HOME", filepath.Join(exeDir, PortableData))
+		}
+	}
 	home, _ := product.Home()
-	p := Paths{Home: home, Isolated: os.Getenv("KYRO_DESKTOP_HOME") != "", Env: os.Environ()}
+	p := Paths{Home: home, Isolated: isolated, Portable: portable, Env: env}
 	if n, err := strconv.Atoi(os.Getenv("KYRO_DESKTOP_CDP_PORT")); err == nil && p.Isolated && n > 1024 && n < 65536 && !reservedPorts[n] {
 		p.DebugPort = n
 	}
@@ -48,23 +64,36 @@ func NewPaths() Paths {
 	p.Blobs = filepath.Join(home, "cache", "blobs")
 	p.Attach = filepath.Join(home, "tmp", "desktop-attach")
 	p.WebView = filepath.Join(p.Own, "webview")
-	if !p.Isolated && runtime.GOOS == "windows" {
+	if !p.Isolated && !p.Portable && runtime.GOOS == "windows" {
 		if local, err := os.UserCacheDir(); err == nil { // %LOCALAPPDATA%
 			p.WebView = filepath.Join(local, "Kyro Desktop", "WebView2")
 		}
 	}
 	p.CoreExe = os.Getenv("KYRO_DESKTOP_CORE")
+	if p.CoreExe == "" && ExtractCore != nil {
+		// The single-file app carries its core: put once beside its home.
+		if c, err := ExtractCore(filepath.Join(home, "bin")); err == nil {
+			p.CoreExe = c
+		}
+	}
 	if p.CoreExe == "" {
 		name := "kyro-desktop-core"
 		if runtime.GOOS == "windows" {
 			name += ".exe"
 		}
-		if exe, err := os.Executable(); err == nil {
-			p.CoreExe = filepath.Join(filepath.Dir(exe), name)
+		if exeDir != "" {
+			p.CoreExe = filepath.Join(exeDir, name)
 		}
 	}
 	return p
 }
+
+// PortableData is the portable app's home, beside it.
+const PortableData = "Kyro Desktop Data"
+
+// ExtractCore, when set (the portable build, which carries the session
+// core inside it), writes the core into dir once and gives its path.
+var ExtractCore func(dir string) (string, error)
 
 // reservedPorts are never used, not even by a test.
 var reservedPorts = map[int]bool{8080: true, 8090: true, 8091: true, 8092: true, 8888: true, 18080: true}
@@ -81,7 +110,7 @@ func (p Paths) BrowserArgs() []string {
 // InstanceID is the single-instance lock's name: one window per home
 // folder, so a test's throwaway home never meets the real app.
 func (p Paths) InstanceID() string {
-	if !p.Isolated {
+	if !p.Isolated && !p.Portable {
 		return "uk.skynest.kyro.desktop"
 	}
 	sum := sha256.Sum256([]byte(p.Home))

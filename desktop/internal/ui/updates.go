@@ -1,14 +1,388 @@
 package ui
 
-import "github.com/sirxsniper/kyro-harness/desktop/internal/api"
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
 
-// Kyro Desktop's own updates: its releases, never Kyro Code's. Built in
-// the services phase (docs/desktop/PLAN.md, S5).
+	"github.com/sirxsniper/kyro-harness/desktop/internal/api"
+)
+
+// Kyro Desktop's own updates: its releases on GitHub (tags desktop-v*,
+// assets KyroDesktop-Setup-<v>.exe and checksums.txt), never Kyro Code's.
+// Checked a minute after start and every 6 hours; a newer one is
+// downloaded when asked, its size and SHA-256 checked against the
+// release's checksums file, and installed with the per-user installer
+// (silent) once every session has ended, the app started again after it.
+// Off for development builds, a throwaway home and the portable app.
+
+// releasesURL lists the releases (tests point it at a fake server).
+var releasesURL = "https://api.github.com/repos/sirxsniper/kyro-harness/releases?per_page=40"
+
+// updateEvery is how often a newer version is looked for.
+const updateEvery = 6 * time.Hour
+
+type updater struct {
+	d      *Desktop
+	mu     sync.Mutex
+	info   api.UpdateInfo
+	asset  releaseAsset // the newer release's installer
+	sums   string       // its checksums file's address
+	file   string       // the downloaded installer, checked
+	busy   bool
+	client *http.Client
+	dir    string
+	off    bool
+}
+
+type releaseAsset struct {
+	Name string `json:"name"`
+	URL  string `json:"browser_download_url"`
+	Size int64  `json:"size"`
+}
+
+type release struct {
+	Tag        string         `json:"tag_name"`
+	Body       string         `json:"body"`
+	Page       string         `json:"html_url"`
+	Draft      bool           `json:"draft"`
+	Prerelease bool           `json:"prerelease"`
+	Assets     []releaseAsset `json:"assets"`
+}
+
+func newUpdater(d *Desktop) *updater {
+	u := &updater{d: d, client: &http.Client{Timeout: 30 * time.Minute}, dir: filepath.Join(d.Paths.Home, "cache", "updates")}
+	u.off = isDev() || d.Paths.Isolated || d.Paths.Portable || runtime.GOOS != "windows"
+	u.info = api.UpdateInfo{Current: Version, State: "idle"}
+	if u.off {
+		u.info.State = "off"
+	}
+	return u
+}
+
+// start looks for a newer version now and then.
+func (u *updater) start() {
+	if u.off {
+		return
+	}
+	go func() {
+		t := time.NewTimer(time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-u.d.stop:
+				return
+			case <-t.C:
+				u.check(context.Background())
+				t.Reset(updateEvery)
+			}
+		}
+	}()
+}
+
+func (u *updater) get() api.UpdateInfo {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.info
+}
+
+func (u *updater) set(f func(i *api.UpdateInfo)) {
+	u.mu.Lock()
+	f(&u.info)
+	info := u.info
+	u.mu.Unlock()
+	u.d.emit(api.EvUpdate, info)
+}
+
+// check asks GitHub for the newest Kyro Desktop.
+func (u *updater) check(ctx context.Context) api.UpdateInfo {
+	if u.off {
+		return u.get()
+	}
+	u.mu.Lock()
+	if u.busy || u.info.State == "downloading" || u.info.State == "ready" {
+		info := u.info
+		u.mu.Unlock()
+		return info
+	}
+	u.busy = true
+	u.mu.Unlock()
+	defer func() { u.mu.Lock(); u.busy = false; u.mu.Unlock() }()
+	u.set(func(i *api.UpdateInfo) { i.State, i.Error = "checking", "" })
+	rel, err := u.newest(ctx)
+	if err != nil {
+		u.d.log.warn("update check: %v", err)
+		u.set(func(i *api.UpdateInfo) { i.State, i.Error = "failed", err.Error() })
+		return u.get()
+	}
+	if rel == nil {
+		u.set(func(i *api.UpdateInfo) { i.State, i.Available, i.Latest = "idle", false, Version })
+		return u.get()
+	}
+	v := strings.TrimPrefix(rel.Tag, "desktop-v")
+	setup, sums := releaseAsset{}, ""
+	for _, a := range rel.Assets {
+		switch {
+		case strings.EqualFold(a.Name, "KyroDesktop-Setup-"+v+".exe"):
+			setup = a
+		case strings.EqualFold(a.Name, "checksums.txt"):
+			sums = a.URL
+		}
+	}
+	if setup.URL == "" || sums == "" {
+		u.set(func(i *api.UpdateInfo) {
+			i.State, i.Latest, i.Available, i.Error = "failed", v, false, "the release "+v+" has no installer or no checksums file"
+		})
+		return u.get()
+	}
+	u.mu.Lock()
+	u.asset, u.sums = setup, sums
+	u.mu.Unlock()
+	u.set(func(i *api.UpdateInfo) {
+		i.State, i.Latest, i.Available, i.Notes, i.URL = "idle", v, true, rel.Body, rel.Page
+	})
+	return u.get()
+}
+
+// newest is the newest Kyro Desktop release newer than this one (nil:
+// none).
+func (u *updater) newest(ctx context.Context) (*release, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", releasesURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "kyro-desktop/"+Version)
+	resp, err := u.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("the releases could not be read: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("the releases could not be read: %s", resp.Status)
+	}
+	var list []release
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&list); err != nil {
+		return nil, fmt.Errorf("the releases could not be read: %w", err)
+	}
+	var best *release
+	for i := range list {
+		r := &list[i]
+		if r.Draft || r.Prerelease || !strings.HasPrefix(r.Tag, "desktop-v") {
+			continue
+		}
+		if newer(strings.TrimPrefix(r.Tag, "desktop-v"), Version) && (best == nil || newer(strings.TrimPrefix(r.Tag, "desktop-v"), strings.TrimPrefix(best.Tag, "desktop-v"))) {
+			best = r
+		}
+	}
+	return best, nil
+}
+
+// newer reports whether version a is newer than b (1.2.10 > 1.2.9; a
+// "-dev" or other suffix counts as before its number).
+func newer(a, b string) bool {
+	pa, sa := versionParts(a)
+	pb, sb := versionParts(b)
+	for i := 0; i < 3; i++ {
+		if pa[i] != pb[i] {
+			return pa[i] > pb[i]
+		}
+	}
+	return sa == "" && sb != ""
+}
+
+func versionParts(v string) ([3]int, string) {
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	suffix := ""
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v, suffix = v[:i], v[i:]
+	}
+	var out [3]int
+	for i, p := range strings.SplitN(v, ".", 3) {
+		out[i], _ = strconv.Atoi(p)
+	}
+	return out, suffix
+}
+
+// download fetches the installer, checks it and keeps it ready.
+func (u *updater) download(ctx context.Context) error {
+	u.mu.Lock()
+	a, sums, file := u.asset, u.sums, u.file
+	u.mu.Unlock()
+	if file != "" {
+		return nil
+	}
+	if a.URL == "" {
+		return errors.New("no newer version is known: check first")
+	}
+	want, err := u.checksum(ctx, sums, a.Name)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(u.dir, 0o700); err != nil {
+		return err
+	}
+	dst := filepath.Join(u.dir, filepath.Base(a.Name))
+	part := dst + ".part"
+	u.set(func(i *api.UpdateInfo) { i.State, i.Progress, i.Error = "downloading", 0, "" })
+	req, err := http.NewRequestWithContext(ctx, "GET", a.URL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "kyro-desktop/"+Version)
+	resp, err := u.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("the download failed: %s", resp.Status)
+	}
+	out, err := os.OpenFile(part, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	var got int64
+	last := time.Now()
+	buf := make([]byte, 256<<10)
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			got += int64(n)
+			if a.Size > 0 && got > a.Size {
+				out.Close()
+				os.Remove(part)
+				return errors.New("the download is bigger than the release says")
+			}
+			h.Write(buf[:n])
+			if _, err := out.Write(buf[:n]); err != nil {
+				out.Close()
+				os.Remove(part)
+				return err
+			}
+			if time.Since(last) > 250*time.Millisecond && a.Size > 0 {
+				last = time.Now()
+				p := float64(got) / float64(a.Size)
+				u.set(func(i *api.UpdateInfo) { i.Progress = p })
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			out.Close()
+			os.Remove(part)
+			return rerr
+		}
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(part)
+		return err
+	}
+	if a.Size > 0 && got != a.Size {
+		os.Remove(part)
+		return fmt.Errorf("the download is %d bytes, the release says %d", got, a.Size)
+	}
+	if sum := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(sum, want) {
+		os.Remove(part)
+		return errors.New("the download does not match the release's checksum: it was not kept")
+	}
+	if err := os.Rename(part, dst); err != nil {
+		os.Remove(part)
+		return err
+	}
+	u.mu.Lock()
+	u.file = dst
+	u.mu.Unlock()
+	u.set(func(i *api.UpdateInfo) { i.State, i.Progress = "ready", 1 })
+	return nil
+}
+
+// checksum is the SHA-256 the release's checksums file gives a name.
+func (u *updater) checksum(ctx context.Context, url, name string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "kyro-desktop/"+Version)
+	resp, err := u.client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("the checksums could not be read: %s", resp.Status)
+	}
+	sc := bufio.NewScanner(io.LimitReader(resp.Body, 1<<20))
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) == 2 && strings.EqualFold(strings.TrimPrefix(f[1], "*"), name) && len(f[0]) == 64 {
+			return strings.ToLower(f[0]), nil
+		}
+	}
+	return "", errors.New("the checksums file does not name " + name)
+}
 
 // Update says whether a newer Kyro Desktop is out.
 func (d *Desktop) Update(check bool) (api.UpdateInfo, error) {
-	return api.UpdateInfo{Current: Version, State: "off"}, nil
+	if check {
+		return d.upd.check(context.Background()), nil
+	}
+	return d.upd.get(), nil
 }
 
-// InstallUpdate installs the newer version and restarts.
-func (d *Desktop) InstallUpdate() error { return errNotYet }
+// InstallUpdate downloads (when not done yet) and installs the newer
+// version: every session ends as /exit ends it, the installer runs
+// silently, and the app starts again.
+func (d *Desktop) InstallUpdate() error {
+	u := d.upd
+	if u.off {
+		return errors.New("this build of Kyro Desktop is not updated by itself")
+	}
+	if err := u.download(context.Background()); err != nil {
+		u.set(func(i *api.UpdateInfo) { i.State, i.Error = "failed", err.Error() })
+		return err
+	}
+	u.mu.Lock()
+	file := u.file
+	u.mu.Unlock()
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	d.quitting = true
+	d.mu.Unlock()
+	d.stopAll()
+	// A shell of its own waits for this app to end, runs the installer
+	// silently, then starts the app again.
+	line := fmt.Sprintf(`/s /c "ping -n 3 127.0.0.1 >nul & "%s" /S & start "" "%s""`, file, exe)
+	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"))
+	hideConsole(cmd)
+	setRawArgs(cmd, line)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("the installer could not start: %w", err)
+	}
+	cmd.Process.Release()
+	if d.app != nil {
+		d.app.Quit()
+	}
+	return nil
+}

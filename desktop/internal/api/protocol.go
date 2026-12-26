@@ -74,9 +74,12 @@ var PromptKinds = []string{"permission", "question", "field", "picker"}
 // State parts (CONTRACT.md, Session state, gives each one's fields).
 var StateParts = []string{"status", "live", "panels", "input", "controls", "commands", "capabilities", "queue", "desktop"}
 
+// DesktopCommands are the desktop's own commands (the core runs them).
+var DesktopCommands = []string{"desktop.changes", "desktop.pictures", "desktop.copy", "desktop.settings", "desktop.setting", "desktop.context", "desktop.state"}
+
 // Command types.
 var CommandTypes = []string{
 	"send_message", "run_command", "set_control", "answer", "stop", "take_back", "answer_now", "complete",
 	// the desktop's own: CONTRACT.md, Desktop commands
-	"desktop.changes", "desktop.pictures", "desktop.copy", "desktop.settings", "desktop.setting", "desktop.context",
+	"desktop.changes", "desktop.pictures", "desktop.copy", "desktop.settings", "desktop.setting", "desktop.context", "desktop.state",
 }
